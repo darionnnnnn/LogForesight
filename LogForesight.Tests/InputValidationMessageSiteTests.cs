@@ -242,6 +242,40 @@ public class InputValidationCoverageGuardTests
         }
     }
 
+    [Fact]
+    public void 全部請求模型沒有Display的驗證屬性_實際生效的訊息樣板都不含欄位名佔位字()
+    {
+        // 反射掃描每個 LogForesight.Web.Models* 型別的屬性與建構子參數（第 82 輪 C3）：
+        // 手寫 ErrorMessage 用它本身，沒寫的用 ChineseModelBindingMessages 補上的預設訊息；沒有 [Display] 時 {0} 會代入 C# 屬性名
+        var offenders = new List<string>();
+        var checkedCount = 0;
+        void Check(string where, Type valueType, IEnumerable<object> attributes)
+        {
+            var list = attributes.ToList();
+            var display = list.OfType<System.ComponentModel.DataAnnotations.DisplayAttribute>().FirstOrDefault()?.Name;
+            if (!string.IsNullOrEmpty(display)) return;
+            foreach (var attribute in list.OfType<System.ComponentModel.DataAnnotations.ValidationAttribute>())
+            {
+                var template = !string.IsNullOrEmpty(attribute.ErrorMessage)
+                    ? attribute.ErrorMessage
+                    : ChineseModelBindingMessages.DefaultMessageFor(attribute, valueType, displayName: null);
+                checkedCount++;
+                if (template != null && template.Contains("{0}", StringComparison.Ordinal))
+                    offenders.Add($"{where}[{attribute.GetType().Name}]：{template}");
+            }
+        }
+        foreach (var type in WebModelTypes())
+        {
+            foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                Check($"{type.Name}.{p.Name}", p.PropertyType, p.GetCustomAttributes(true));
+            foreach (var c in type.GetConstructors())
+                foreach (var prm in c.GetParameters())
+                    Check($"{type.Name}({prm.Name})", prm.ParameterType, prm.GetCustomAttributes(true));
+        }
+        Assert.True(checkedCount > 50, $"只檢查到 {checkedCount} 個驗證屬性，守門可能沒掃到請求模型");
+        Assert.True(offenders.Count == 0, "沒有 [Display] 卻在訊息樣板帶 {0}（會露出 C# 屬性名）：" + string.Join("、", offenders));
+    }
+
     [Theory]
     [InlineData(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute))]
     [InlineData(typeof(System.ComponentModel.DataAnnotations.EmailAddressAttribute))]

@@ -408,4 +408,67 @@ public sealed class PrtgValueFillAttemptsTests : IDisposable
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
         }
     }
+
+    [ScaleFact]
+    public void 規模_一萬五千顆sensor_整窗缺口掃描()
+    {
+        // 補抓服務每小時重掃整個範圍（docs/FEEDBACK-82-PLAN.md 第 13 節 B3 的調整），這裡量整個 Scan：
+        // 逐日目標解析（36 天）＋可用小時與紀錄查詢＋規劃。每個 sensor 日只有 1 個可用小時，全部都是缺口（最壞情況）。
+        const int sensors = 15_000, perDevice = 10;
+        var dir = Path.Combine(Path.GetTempPath(), "lf-scan-scale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var dbPath = Path.Combine(dir, "scale.db");
+        var counter = new CountingInterceptor();
+        try
+        {
+            var plain = new DbContextOptionsBuilder<LfDbContext>().UseSqlite($"Data Source={dbPath}").Options;
+            using (var ctx = new LfDbContext(plain)) { ctx.Database.EnsureCreated(); }
+            var now = new DateTime(2026, 12, 1, 15, 0, 0);
+            var today = now.Date;
+            var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(now, TimeSpan.Zero));
+            clock.SetLocalTimeZone(TimeZoneInfo.Utc);
+            var setupStore = new EfPrtgStore(() => new LfDbContext(plain));
+            var devices = sensors / perDevice;
+            setupStore.ReplaceHostMapForDate(today, Enumerable.Range(1, devices).Select(d => new PrtgHostMapRow
+                { DeviceObjid = d, HostId = d, MapStatus = PrtgMapStatus.Ok }).ToArray());
+            setupStore.UpsertSensors(Enumerable.Range(1, sensors).Select(s => new PrtgSensorRow
+                { Objid = s, DeviceObjid = (s - 1) / perDevice + 1, Name = $"s{s}", SensorType = "diskfree" }).ToArray(), DateTime.Now);
+            using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                conn.Open();
+                using var tx = conn.BeginTransaction();
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO lf_prtg_values (sensor_objid, period_start, avg_value, quality, created_at) VALUES ($s,$p,1,'ok',$c)";
+                var ps = cmd.Parameters.Add("$s", SqliteType.Integer);
+                var pp = cmd.Parameters.Add("$p", SqliteType.Text);
+                var pc = cmd.Parameters.Add("$c", SqliteType.Text);
+                for (var s = 1; s <= sensors; s++)
+                    for (var d = 1; d <= 35; d++)
+                    {
+                        ps.Value = s;
+                        pp.Value = today.AddDays(-d).AddHours(3).ToString("yyyy-MM-dd HH:mm:ss");
+                        pc.Value = "2026-11-30 00:00:00";
+                        cmd.ExecuteNonQuery();
+                    }
+                tx.Commit();
+            }
+
+            var tracked = new DbContextOptionsBuilder<LfDbContext>().UseSqlite($"Data Source={dbPath}")
+                .AddInterceptors(counter).Options;
+            var store = new EfPrtgStore(() => new LfDbContext(tracked));
+            var records = new EfAnalysisRecordStore(() => new LfDbContext(tracked), "test");
+            var sw = Stopwatch.StartNew();
+            var plan = PrtgValueGapScanner.Scan(store, records, ["diskfree"], 180, Array.Empty<KnownIssueRule>(), clock);
+            sw.Stop();
+            _out.WriteLine($"整窗掃描耗時 {sw.Elapsed.TotalSeconds:F2} 秒；送出 SQL {counter.Reads} 次；缺口總數 {plan.TotalGaps:N0}；清單 {plan.Items.Count} 筆");
+            Assert.Equal(sensors * 36, plan.TotalGaps);
+            Assert.True(sw.Elapsed.TotalSeconds < 60, $"整窗掃描 {sw.Elapsed.TotalSeconds:F1} 秒，超過 60 秒");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
 }
