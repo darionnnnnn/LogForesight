@@ -4507,6 +4507,50 @@
     ]
   },
   {
+    "name": "報表-問題類型-單位說明常駐",
+    "role": "ui-admin",
+    "path": "/reports?view=category",
+    "widths": [375, 768, 1280, 1920, 2560],
+    "steps": [
+      {
+        "waitFor": "#cat-heat-body table"
+      },
+      {
+        "evalAssert": "const n = document.getElementById('cat-unit-note'); if (!n || !n.offsetParent) return '單位說明沒有顯示'; return n.textContent.includes('問題日') && n.textContent.includes('每個問題') ? null : '單位說明文字不對：' + n.textContent;"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-熱度下鑽說明-五個寬度",
+    "role": "ui-admin",
+    "path": "/records?categories=Storage&riskLevels=%E9%AB%98%2C%E4%B8%AD%2C%E4%BD%8E&via=heat",
+    "widths": [375, 768, 1280, 1920, 2560],
+    "steps": [
+      {
+        "waitFor": "#record-list"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const n = document.getElementById('heat-drill-note'); if (!n || n.classList.contains('d-none') || !n.offsetParent) return '下鑽說明沒有顯示'; return n.textContent.includes('一列是一個主機日') ? null : '下鑽說明文字不對：' + n.textContent;"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-一般進入不顯示熱度下鑽說明",
+    "role": "ui-admin",
+    "path": "/records?categories=Storage",
+    "steps": [
+      {
+        "waitFor": "#record-list"
+      },
+      {
+        "evalAssert": "const n = document.getElementById('heat-drill-note'); return n && n.classList.contains('d-none') && n.textContent === '' ? null : '一般進入不該顯示下鑽說明';"
+      }
+    ]
+  },
+  {
     "name": "報表-視角-問題類型-一屏看完",
     "role": "ui-admin",
     "path": "/reports?view=category",

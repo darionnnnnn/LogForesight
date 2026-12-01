@@ -549,6 +549,36 @@ const cases = {
         assert.equal(cellAriaLabel('硬體', '2026/11', 3), '硬體，2026/11，3 個問題日');
     },
 
+    熱度圖_常駐單位說明_標明問題日並用白話解釋() {
+        for (const id of ['cat-help', 'cat-heat-body', 'cat-unit-note']) dom.byId.set(id, dom.newElement('div'));
+        createCategoryView().render({ from: '2026-11-01', to: '2026-11-14', cellMax: 3, buckets: [{ from: '2026-11-03', to: '2026-11-09', days: 7 }], rows: [{ category: 'Storage', total: 3, cells: [3] }] });
+        const note = dom.byId.get('cat-unit-note').textContent;
+        assert(note.includes('問題日'), `熱度圖要標明單位：${note}`);
+        assert(note.includes('同一台主機') && note.includes('同一天'), `要用白話說明怎麼算：${note}`);
+    },
+    async 熱度下鑽_落地頁說明只在帶辨識參數時出現_且不影響篩選() {
+        const { isHeatDrill, showHeatDrillNote, HEAT_DRILL_PARAM } = await load('core/heat-drill-note.js');
+        const url = new URL(cellDrillUrl('Storage', { from: '2026-11-03', to: '2026-11-09' }), 'http://x');
+        assert.equal(url.searchParams.get(HEAT_DRILL_PARAM), 'heat', '下鑽連結帶辨識參數');
+        assert.equal(url.searchParams.get('categories'), 'Storage', '篩選條件不變');
+        assert.equal(url.searchParams.get('from'), '2026-11-03');
+        assert.equal(url.searchParams.get('to'), '2026-11-09');
+        assert.equal(url.searchParams.get('riskLevels'), '高,中,低');
+
+        const shown = dom.newElement('p'); shown.classList.add('d-none');
+        showHeatDrillNote(shown, url.search);
+        assert(!shown.classList.contains('d-none'), '帶參數要顯示');
+        assert(shown.textContent.includes('一列是一個主機日') && shown.textContent.includes('筆數可能比'), `說明文字：${shown.textContent}`);
+
+        for (const search of ['', '?categories=Storage&from=2026-11-03', '?via=other']) {
+            const el = dom.newElement('p');
+            showHeatDrillNote(el, search);
+            assert(el.classList.contains('d-none'), `一般進入不顯示：${search}`);
+            assert.equal(el.textContent, '');
+        }
+        assert.equal(isHeatDrill('?via=heat&x=1'), true);
+    },
+
     // ── 列印 ──────────────────────────────────────────────────────────────
     async 列印前補載入尚未載入的視角_全部回應後才呼叫print() {
         const order = [];

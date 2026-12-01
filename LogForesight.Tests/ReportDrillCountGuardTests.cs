@@ -9,11 +9,11 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 第 80 輪批次 X4 探針：報表「問題類型」熱度格的數字（問題日＝主機×問題×日）與格子下鑽目的地
-/// （問題查詢預設「明細」視角，一列是一個主機日）的總筆數，單位不同時兩者會不相等。
+/// 第 82 輪批次 C6 守門（原第 80 輪 X4 探針）：報表「問題類型」熱度格的數字（問題日＝主機×問題×日）與格子下鑽目的地
+/// （問題查詢預設「明細」視角，一列是一個主機日）的總筆數，單位不同，同一主機同日多個同類問題時格值大於清單筆數；畫面以單位說明交代（不改數字）。
 /// 下鑽參數與前端 <c>cellDrillUrl</c> 一致：categories＝該類別、riskLevels＝高,中,低、from／to＝該桶起訖。
 /// </summary>
-public class ReportDrillCountProbeXTests : IDisposable
+public class ReportDrillCountGuardTests : IDisposable
 {
     private readonly EfSqliteFixture _fixture = new();
     private readonly EfAnalysisRecordStore _store;
@@ -21,7 +21,7 @@ public class ReportDrillCountProbeXTests : IDisposable
     private readonly FakeSystemSettingsService _settings = new();
     private static readonly DateTime Day = DateTime.Today.AddDays(-5);
 
-    public ReportDrillCountProbeXTests() => _store = new EfAnalysisRecordStore(_fixture.NewContext, "test");
+    public ReportDrillCountGuardTests() => _store = new EfAnalysisRecordStore(_fixture.NewContext, "test");
 
     public void Dispose() => _fixture.Dispose();
 
@@ -31,8 +31,8 @@ public class ReportDrillCountProbeXTests : IDisposable
         Severity = IssueSeverity.High, Category = IssueCategory.Storage, Count = 1
     };
 
-    [Fact(Skip = "第 80 輪批次 X 探針成立，待決：類型熱度格是問題日（主機×問題×日），下鑽到問題查詢預設的明細視角總筆數是主機日，同一主機同日多個同類問題時兩者不等（實測 3 對 2），且清單頁沒有說明；修法需改畫面文案或下鑽目的視角，見回報")]
-    public void ProbeX4_類型熱度格數字_對上下鑽清單總筆數的單位差異()
+    [Fact]
+    public void 類型熱度格數字_不小於下鑽清單總筆數_單位說明存在()
     {
         var h1 = TestData.AddHost(_hosts, "H1");
         var h2 = TestData.AddHost(_hosts, "H2");
@@ -64,8 +64,24 @@ public class ReportDrillCountProbeXTests : IDisposable
             From = DateTime.Parse(bucket.From), To = DateTime.Parse(bucket.To)
         }, 1, 50, null, false).Total;
 
-        // 期望狀態：格內數字與下鑽清單總筆數一致（或畫面明講單位不同）。
-        // 取消 Skip 時的實測：cell＝3（問題日）、listTotal＝2（主機日）。
-        Assert.Equal(cell, listTotal);
+        // 格值是問題日（3）、清單是主機日（2）：格值不得小於清單筆數，差距由兩處單位說明交代
+        Assert.Equal(3, cell);
+        Assert.Equal(2, listTotal);
+        Assert.True(cell >= listTotal);
+
+        var reports = ReadWeb("Views", "Pages", "Reports.cshtml");
+        Assert.Contains("id=\"cat-unit-note\"", reports);
+        var records = ReadWeb("Views", "Pages", "Records.cshtml");
+        Assert.Contains("id=\"heat-drill-note\"", records);
+        Assert.Contains("showHeatDrillNote(", ReadWeb("wwwroot", "js", "pages", "records.js"));
+        Assert.Contains("HEAT_UNIT_NOTE", ReadWeb("wwwroot", "js", "pages", "reports-category.js"));
+    }
+
+    private static string ReadWeb(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        Assert.True(dir != null, "找不到 LogForesight.sln");
+        return File.ReadAllText(Path.Combine(new[] { dir!.FullName, "LogForesight.Web" }.Concat(parts).ToArray()));
     }
 }

@@ -13,6 +13,7 @@
 
 import { api, getAiAvailable, getDisplaySettings, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl, recordDetailUrl, ruleEditUrl } from '../core/paths.js';
+import { showHeatDrillNote } from '../core/heat-drill-note.js';
 import {
     renderTable, renderLoading, renderSpinner, renderEmpty, renderError, toast, renderPagination, renderPager, withBusy, renderChips,
     loadPageSize, PAGE_SIZE_OPTIONS, showDetailModal, button, searchableUserSelect, candidatesToUserOptions, guardLoad,
@@ -64,6 +65,8 @@ let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
 
 async function init() {
+    // 從報表熱度格下鑽來的才顯示單位說明；要在首次 search() 改寫網址前讀
+    showHeatDrillNote(document.getElementById('heat-drill-note'), location.search);
     applyUrlToForm();
     setupMoreFilters();
     currentUser = await getCurrentUser();
