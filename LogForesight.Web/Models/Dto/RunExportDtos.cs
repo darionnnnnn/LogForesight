@@ -23,7 +23,13 @@ public sealed record RunExportDocument
     /// <summary>期間內有記憶體里程碑的趟次（由舊到新，最多 200 筆、超過取最新）</summary>
     public IReadOnlyList<ExportRunMemoryDto> RunMemory { get; init; } = Array.Empty<ExportRunMemoryDto>();
     public ExportAiFormatAnomaliesDto AiFormatAnomalies { get; init; } = new();
+
+    /// <summary>升級期一次性機制的完成狀態（BACKLOG 表每組機制一列；沒有接上登錄表時為空陣列）</summary>
+    public IReadOnlyList<ExportUpgradeMechanismDto> UpgradeMechanisms { get; init; } = Array.Empty<ExportUpgradeMechanismDto>();
 }
+
+/// <summary>升級期機制一列：status 為 completed／pending／undeterminable／no-flag 四種固定字串之一</summary>
+public sealed record ExportUpgradeMechanismDto(string Mechanism, string Status, string Evidence);
 
 public sealed record ExportCountDto(string Name, int Count);
 
