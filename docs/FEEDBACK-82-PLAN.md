@@ -527,4 +527,9 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 | D0 | Sonnet 5.5 subagent | `c8896635` | 主代理重跑 162 筆綠；主代理突變（讀取擲例外改回 completed）2 例轉紅 | 第六組 BACKLOG 兩個機制合成一列；`TopIssueBackfiller` 的完成依據含行程內就緒旗標，重啟後快判完成前顯示 pending（保守方向） |
 | E0 | Sonnet 5.5 subagent | `ebe78b2d` | 主代理突變（主機數與天數對調）1 例轉紅 | `BuildBody` 切 11 段；最大那次的主機數與天數只記在整體；沒有未命中時耗時欄為 null、次數 0 |
 | C6 | Sonnet 5.5 subagent | `7f50b565` | 新行為案例先紅後綠；突變轉紅；新增 3 個量測情境，五個寬度六項皆 0；主代理整合後畫面組＋守門 2,468 筆綠 | 辨識參數 `via=heat` 在首次查詢改寫網址後不保留，重新整理後不再顯示提醒；共用常數放 `core/heat-drill-note.js`（兩頁共用同一個參數契約）；說明書 `15-reports.md`、`15-reports.ai.md` 由主代理同步 |
+| B1 | Sonnet 5.5 subagent | `fa4e6a7f` | 可用小時查詢先紅後綠；SQL Server `ToQueryString` 含 GROUP BY；規模壓測 15,000 顆 × 35 天查詢 1.02 秒、30 次 SQL；主代理突變（拿掉範圍清除連帶）轉紅；定向＋守門 1,370 筆綠 | 兩個「表數量」計數斷言隨新表 +1；`DbSpecModelParityTests` 要求 DB-SPEC 列出每張表，B1 一併補 DB-SPEC；範圍清除逐頁清該頁候選 sensor 的紀錄 |
+| B2 | Sonnet 5.5 subagent | `26d37913` | 52 例；四個突變各轉紅；主代理突變（拿掉第二次詢問）轉紅；定向＋守門 1,520 筆綠 | 401／403 在用戶端包成 `PrtgFailureKind.Credential`，一併歸為拒絕存取；缺口總數不含會被跳過的；窗長抽成 `PrtgTrendWindow`，管線改用同一份規則解析 |
+| B3 | Sonnet 5.5 subagent | `8c02305f` | 26 例；兩個突變轉紅；主代理突變（拿掉退避上限）轉紅；定向＋守門 1,424 筆綠 | 每小時整窗重掃、不分層（定案 10 暫定值的調整：測試資料 300 顆單次 462 毫秒）；共用互斥 `PrtgRequestExclusion`；資源守門新增不等待的 `IsBusyAsync` |
+| B4a | Sonnet 5.5 subagent | 本輪分支 B4a 提交 | 15＋7 例；兩個突變轉紅；主代理突變（預估時數捨去）3 例轉紅；鏡像狀態兩個量測情境五個寬度六項皆 0 | 鏡像頁沒有輪詢，不必標背景；紀錄表沒有 `asked_at` 索引，列入 BACKLOG |
+| B4b | 主代理（Opus 5.5） | 本輪分支 B4b 提交 | `HelpWritingGuide`、`HelpContentServiceTests`、`DocNarrative` 綠 | 說明書使用者版只支援單層標題，「數值缺口補抓」獨立成一節；WEB-SPEC 補鏡像狀態框；PRTG-SPEC §3d、§5 分工；BACKLOG 改正「隔日重試」並新增五條遞延項 |
 

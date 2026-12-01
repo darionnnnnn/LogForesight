@@ -3143,6 +3143,10 @@ PRTG 整合的**靜態設定、唯讀狀態與同步／回填的啟動入口**�
   **監看範圍（可選縮圈）**整卡在擷取參數表單之後（獨立表單，不得巢狀在參數表單內），Bootstrap collapse 預設收合，
   展開狀態以 `ui.js` 的 `bindRememberedCollapse`（`localStorage` 鍵 `lf.collapse.prtg-monitoring`，讀寫皆 try/catch）記住，整個標題列可點；
   同頁籤只有「儲存」一顆實心主要按鈕（DESIGN-SYSTEM §6b）。
+- **鏡像狀態（數值缺口補抓框）**：在「擷取紀錄」之前一個獨立框「數值缺口補抓」（docs/PRTG-SPEC.md §3d），資料來自 `prtg-mirror` 回應的 `valueGapFill`（與排程作業診斷匯出的 `prtgValueGapFill` 同一個組裝點 `PrtgValueGapFillStatusProvider`，不各算一份）。
+  第一行是狀態徽章（運作中 success；暫停 warning；未啟用、連線設定不齊、白名單為空這三種暫停用 neutral）加「運作中／暫停：原因」，暫停時附起始時刻；
+  第二行「待補 N 個缺口（最近掃描：時刻）」，尚未掃描顯示「待補：尚未掃描」；第三行近 24 小時（詢問時刻 ≥ 現在 − 24 小時）補回與確認無資料的個數、停止回報顆數；
+  待補超過 1,440 時多一行「量大，建議改用歷史回填」與以每分鐘 1 個估計的時數。全部 `textContent`。頁面不輪詢這個框，隨使用者重載鏡像狀態更新。
 - **鏡像狀態**：**「同步結構與對應」的入口與上次結果**（docs/PRTG-SPEC.md §5a；
   執行中每 3 秒輪詢，結束後自動重載本頁的鏡像統計；從未執行過顯示「尚未同步」，成功時在時間後標來源「（夜間取數）／（手動）」；
   未啟用時本入口按鈕閘住並指路，見 docs/PRTG-SPEC.md §5a）、

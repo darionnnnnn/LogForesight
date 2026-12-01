@@ -67,7 +67,7 @@
       "keywords": ["NetIQ", "NetIQ維護", "Sentinel", "掃描匯入", "節流間隔", "回望天數", "平行度", "ESM", "診斷", "全選新主機", "網段掃描", "孤兒主機", "可復活", "示範資料"],
       "related": ["hosts", "imports", "scheduler", "settings"] },
     { "id": "prtg", "title": "PRTG 維護", "file": "20-prtg.md", "aiFile": "20-prtg.ai.md", "icon": "diagram-3", "requires": "Maintain",
-      "keywords": ["PRTG", "PRTG 維護", "連線", "擷取參數", "鏡像狀態", "同步結構與對應", "環境探測", "歷史回填", "取數範圍", "監看範圍", "監看範圍外資料", "啟用準備", "使用效果", "sensor", "感測器"],
+      "keywords": ["PRTG", "PRTG 維護", "連線", "擷取參數", "鏡像狀態", "數值缺口補抓", "同步結構與對應", "環境探測", "歷史回填", "取數範圍", "監看範圍", "監看範圍外資料", "啟用準備", "使用效果", "sensor", "感測器"],
       "related": ["resource-guard", "scheduler", "hosts", "settings"] },
     { "id": "resource-guard", "title": "資源守門", "file": "21-resource-guard.md", "aiFile": "21-resource-guard.ai.md", "icon": "activity", "requires": "Maintain",
       "keywords": ["資源守門", "CPU 門檻", "可用記憶體門檻", "暫停", "受監看感測器", "自動偵測並填入", "預覽受監看 sensor", "PRTG"],
