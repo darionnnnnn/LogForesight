@@ -317,6 +317,8 @@ public sealed class PrtgScopePurgeStore
                 row.UpdatedAtUtc = now.UtcDateTime; row.Revision++;
                 ctx.SaveChanges(); tx.Commit(); return row;
             }
+            // 補抓紀錄跟著這一頁數值的 sensor 一起清（同一交易、先於數值刪除取 sensor；只動已判定為候選的 sensor，不另開清除路徑）。
+            DeleteFillAttemptsOfCandidateValues(ctx, valuePage.CandidateIds);
             var deletedValues = valuePage.CandidateIds.Count == 0 ? 0 : ctx.PrtgValues.Where(x => valuePage.CandidateIds.Contains(x.Id)).ExecuteDelete();
             var deletedStates = statePage.CandidateIds.Count == 0 ? 0 : ctx.PrtgStateChanges.Where(x => statePage.CandidateIds.Contains(x.Id)).ExecuteDelete();
             row.DeletedValues += deletedValues;
@@ -480,6 +482,15 @@ public sealed class PrtgScopePurgeStore
         expired.Revision++;
         ctx.SaveChanges(); // Revision is a DB concurrency token; an in-flight batch wins atomically.
         return true;
+    }
+
+    private static void DeleteFillAttemptsOfCandidateValues(LfDbContext ctx, IReadOnlyCollection<long> valueIds)
+    {
+        if (valueIds.Count == 0) return;
+        var ids = valueIds.ToList();
+        var sensors = ctx.PrtgValues.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.SensorObjid).Distinct().ToList();
+        if (sensors.Count == 0) return;
+        ctx.PrtgValueFillAttempts.Where(a => sensors.Contains(a.SensorObjid)).ExecuteDelete();
     }
 
     private static (List<long> CandidateIds, long Cursor) ReadCandidatePage(LfDbContext ctx, bool values,

@@ -203,6 +203,9 @@ public class LfDbContext : DbContext
     /// <summary>快照 sampled 批次提交識別，與值列在同一交易寫入。</summary>
     public DbSet<PrtgSampledBatchRow> PrtgSampledBatches => Set<PrtgSampledBatchRow>();
 
+    /// <summary>PRTG 數值補抓的詢問紀錄（↔ lf_prtg_value_fill_attempts；本站台的作業狀態，不進診斷資料傳輸）</summary>
+    public DbSet<PrtgValueFillAttemptRow> PrtgValueFillAttempts => Set<PrtgValueFillAttemptRow>();
+
     /// <summary>PRTG 主機按日映射（↔ lf_prtg_host_map）</summary>
     public DbSet<PrtgHostMapRow> PrtgHostMaps => Set<PrtgHostMapRow>();
 
@@ -773,6 +776,19 @@ public class LfDbContext : DbContext
             e.Property(x => x.BatchId).HasColumnName("batch_id").HasMaxLength(36);
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.HasIndex(x => x.CreatedAt).HasDatabaseName("IX_lf_prtg_batch_created");
+        });
+
+        b.Entity<PrtgValueFillAttemptRow>(e =>
+        {
+            e.ToTable("lf_prtg_value_fill_attempts");
+            e.HasKey(x => new { x.SensorObjid, x.Day });
+            e.Property(x => x.SensorObjid).HasColumnName("sensor_objid");
+            e.Property(x => x.Day).HasColumnName("day");
+            e.Property(x => x.AskedAt).HasColumnName("asked_at");
+            e.Property(x => x.Result).HasColumnName("result").HasMaxLength(16);
+            e.Property(x => x.DaySettled).HasColumnName("day_settled");
+            e.Property(x => x.UsableBefore).HasColumnName("usable_before");
+            e.Property(x => x.UsableAfter).HasColumnName("usable_after");
         });
 
         b.Entity<PrtgHostMapRow>(e =>
@@ -1359,6 +1375,25 @@ public class PrtgSampledBatchRow
 {
     public string BatchId { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
+/// PRTG 數值補抓的詢問紀錄：每個 sensor 日最後一次詢問 PRTG 的結果。↔ lf_prtg_value_fill_attempts
+/// 本站台的作業狀態，不是量測資料，不進診斷資料傳輸。
+/// </summary>
+public class PrtgValueFillAttemptRow
+{
+    public long SensorObjid { get; set; }
+    /// <summary>資料日（本機時間 00:00）</summary>
+    public DateTime Day { get; set; }
+    /// <summary>詢問時刻（本機時間）</summary>
+    public DateTime AskedAt { get; set; }
+    /// <summary>見 <see cref="PrtgFillAttemptResults"/></summary>
+    public string Result { get; set; } = string.Empty;
+    /// <summary>詢問時該日是否已全日結算</summary>
+    public bool DaySettled { get; set; }
+    public int UsableBefore { get; set; }
+    public int UsableAfter { get; set; }
 }
 
 /// <summary>PRTG 主機對應按日。↔ lf_prtg_host_map</summary>

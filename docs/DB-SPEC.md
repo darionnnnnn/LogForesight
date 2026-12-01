@@ -52,7 +52,7 @@
 `lf_issue_handling`、`lf_issue_cases`、`lf_work_orders`、`lf_work_order_events`、
 `lf_record_handling`、`lf_issue_first_seen`、`lf_risky_events`、`lf_permission_changes`、
 `lf_reports`、`lf_prtg_devices`、`lf_prtg_sensors`、`lf_prtg_state_changes`、
-`lf_prtg_values`、`lf_prtg_scope_purge_jobs`、`lf_prtg_sampled_batches`、`lf_prtg_host_map`、`lf_prtg_manual_map`、`lf_prtg_ip_excludes`、
+`lf_prtg_values`、`lf_prtg_scope_purge_jobs`、`lf_prtg_sampled_batches`、`lf_prtg_value_fill_attempts`、`lf_prtg_host_map`、`lf_prtg_manual_map`、`lf_prtg_ip_excludes`、
 `lf_prtg_transfer_sessions`、`lf_prtg_transfer_chunks`。
 
 每張實體表的欄位區塊（偽 DDL，型別用本文件的通用寫法）都由 `DbSpecModelParityTests` 對 `LfDbContext` 的 EF 模型守門：
@@ -467,6 +467,7 @@ lf_prtg_state_changes: (sensor_objid, changed_at)；(sensor_objid, id) — 範�
 lf_prtg_values:       UNIQUE(sensor_objid, period_start)；(sensor_objid, id) — 範圍清除分批；(created_at)；
                       (period_start) — 同上（`SchemaUpgrader` 補建，不在 EF 模型）
 lf_prtg_sampled_batches: PK(batch_id)；(created_at) — sampled 整批提交的重試冪等識別；與數值同交易寫入
+lf_prtg_value_fill_attempts: PK(sensor_objid, day)
 lf_prtg_host_map:     PK(map_date, device_objid)；(created_at)
 lf_prtg_scope_purge_jobs: PK(job_id)；(status, updated_at_utc)；部分唯一 (active_owner) WHERE active_owner IS NOT NULL — 跨程序唯一執行槽
 lf_prtg_transfer_sessions: PK(transfer_id)；(state, transfer_id)；(state, active_write_until_utc)；(state, updated_at_utc, transfer_id) — 清理掃描
@@ -1028,6 +1029,17 @@ lf_prtg_values                                       -- PRTG 每小時聚合數�
 lf_prtg_sampled_batches                              -- 快照 sampled 整批提交的冪等識別（與數值同交易寫入）
   batch_id         nvarchar(36) PK                    -- 批次 GUID 字串
   created_at       timestamp NOT NULL                 -- 保留期清理依這一欄
+```
+
+```
+lf_prtg_value_fill_attempts                          -- 數值補抓詢問紀錄（每個 sensor 日最後一次；本站台的作業狀態，不進診斷資料傳輸）
+  sensor_objid     bigint PK
+  day              timestamp PK                       -- 資料日（本機 00:00）；保留期清理依這一欄
+  asked_at         timestamp NOT NULL                 -- 詢問時刻（本機時間）
+  result           nvarchar(16) NOT NULL              -- filled／still_short／rejected
+  day_settled      bool NOT NULL                      -- 詢問時該日是否已全日結算
+  usable_before    int NOT NULL
+  usable_after     int NOT NULL
 ```
 
 ```
