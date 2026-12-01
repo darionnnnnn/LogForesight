@@ -15,10 +15,14 @@ export function isHeatDrill(search) {
     return new URLSearchParams(search ?? '').get(HEAT_DRILL_PARAM) === HEAT_DRILL_VALUE;
 }
 
-/** 依查詢字串顯示或隱藏落地頁說明；說明不會自動消失 */
-export function showHeatDrillNote(el, search) {
+/**
+ * 依查詢字串與目前視角顯示或隱藏落地頁說明：只有從熱度格下鑽來、而且在明細視角（一列＝主機日）時顯示。
+ * 切到依問題／依主機／依日期視角時一列不是主機日，說明會變錯，所以隱藏；切回明細再顯示。說明不會自動消失。
+ * `search` 要傳頁面載入時的查詢字串（首次查詢會改寫網址、拿掉辨識參數）。
+ */
+export function showHeatDrillNote(el, search, view = 'detail') {
     if (!el) return;
-    const show = isHeatDrill(search);
+    const show = isHeatDrill(search) && view === 'detail';
     el.textContent = show ? HEAT_DRILL_NOTE : '';
     el.classList.toggle('d-none', !show);
 }

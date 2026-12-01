@@ -1641,7 +1641,7 @@
             "valueGapFill": {
               "paused": true,
               "code": "backoff",
-              "text": "PRTG 請求失敗，退避中",
+              "text": "PRTG 請求失敗，稍後自動再試",
               "pausedSince": "$now-7200",
               "lastScanAt": "$now-600",
               "pendingGaps": 123456,

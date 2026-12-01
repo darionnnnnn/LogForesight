@@ -46,7 +46,7 @@ public static class PrtgValueGapFillCodes
         NightlyFetchPrtgPhase => "夜間取數正在 PRTG 階段，暫停補抓",
         EnvironmentProbeActive => "環境探測執行中，暫停補抓",
         ResourceGuardBusy => "PRTG 主機忙碌（資源守門），暫停補抓",
-        Backoff => "PRTG 請求失敗，退避中",
+        Backoff => "PRTG 請求失敗，稍後自動再試",
         AccessDenied => "PRTG 拒絕存取",
         _ => code
     };

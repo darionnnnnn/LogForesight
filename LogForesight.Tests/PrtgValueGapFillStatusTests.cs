@@ -96,7 +96,7 @@ public sealed class PrtgValueGapFillStatusTests : IDisposable
 
         Assert.True(g.Paused);
         Assert.Equal("backoff", g.Code);
-        Assert.Equal("PRTG 請求失敗，退避中", g.Text);
+        Assert.Equal("PRTG 請求失敗，稍後自動再試", g.Text);
         Assert.Equal(Now.AddHours(-3), g.PausedSince);
         Assert.Equal(12, g.PendingGaps);
     }

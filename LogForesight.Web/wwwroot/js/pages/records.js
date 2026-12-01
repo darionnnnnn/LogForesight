@@ -42,6 +42,8 @@ const form = document.getElementById('filter-form');
 const listContainer = document.getElementById('record-list');
 
 let currentView = 'detail';
+/** 頁面載入時的查詢字串：熱度格下鑽提醒要看它（首次查詢會改寫網址、拿掉辨識參數） */
+const arrivalSearch = location.search;
 let currentPage = 1;
 let pageSize = loadPageSize('records');
 // 表頭排序：key 隨視角而異（明細 date/host/risk；依主機 host/highRisk/...；依日期 date/hostCount/...），
@@ -66,7 +68,7 @@ const activeGroupIds = new Set();  // groupId(string)
 
 async function init() {
     // 從報表熱度格下鑽來的才顯示單位說明；要在首次 search() 改寫網址前讀
-    showHeatDrillNote(document.getElementById('heat-drill-note'), location.search);
+    showHeatDrillNote(document.getElementById('heat-drill-note'), arrivalSearch, currentView);
     applyUrlToForm();
     setupMoreFilters();
     currentUser = await getCurrentUser();
@@ -393,6 +395,7 @@ function setActiveView(view) {
     for (const btn of document.querySelectorAll('#view-toggle [data-view]')) {
         btn.classList.toggle('active', btn.dataset.view === view);
     }
+    showHeatDrillNote(document.getElementById('heat-drill-note'), arrivalSearch, view);
 
     // 明細與依問題視角支援處理狀態篩選（§10：依問題篩的是「處理概況」三態）；依主機／依日期不支援
     const supportsStatus = viewSupports(view, 'statuses');

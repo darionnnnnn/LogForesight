@@ -577,6 +577,15 @@ const cases = {
             assert.equal(el.textContent, '');
         }
         assert.equal(isHeatDrill('?via=heat&x=1'), true);
+
+        // 切到其他視角時一列不是主機日：隱藏；切回明細再顯示
+        const viewed = dom.newElement('p');
+        for (const view of ['issue', 'host', 'date']) {
+            showHeatDrillNote(viewed, url.search, view);
+            assert(viewed.classList.contains('d-none'), `${view} 視角不顯示`);
+        }
+        showHeatDrillNote(viewed, url.search, 'detail');
+        assert(!viewed.classList.contains('d-none'), '切回明細再顯示');
     },
 
     // ── 列印 ──────────────────────────────────────────────────────────────

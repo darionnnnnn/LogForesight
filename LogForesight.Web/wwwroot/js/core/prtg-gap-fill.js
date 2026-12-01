@@ -5,19 +5,28 @@
  * 尚未掃描（pendingGaps 為 null）顯示「尚未掃描」，不顯示空白或 0；掃過沒有缺口顯示待補 0。
  */
 
-/** 不需要人處理的暫停（功能本來就沒開或設定未完成）：狀態詞用灰色，其餘暫停用警示色。 */
-const NEUTRAL_PAUSE_CODES = new Set(['prtg-disabled', 'connection-not-configured', 'whitelist-empty']);
+/** 功能沒開或設定未完成：不是「暫停」，是「未運作」，用灰色、不寫重試。 */
+const NOT_RUNNING_CODES = new Set(['prtg-disabled', 'connection-not-configured', 'whitelist-empty']);
 
-/** 狀態詞的顏色訊號（DESIGN-SYSTEM §8.8，圓點加文字）：運作中＝success、暫停＝warning 或 neutral。 */
+/** 會照節奏自動再試的暫停：附上目前的重試間隔，管理者知道多久後會再試。 */
+const RETRY_CODES = new Set(['backoff', 'access-denied']);
+
+/**
+ * 狀態詞與顏色訊號（DESIGN-SYSTEM §8.8，圓點加文字）：運作中＝success；剛啟動還沒檢查＝準備中（neutral）；
+ * 功能沒開或設定未完成＝未運作（neutral）；其餘暫停＝warning。
+ */
+function stateWord(gap) {
+    if (gap.code === 'starting') return { word: '準備中', tone: 'neutral' };
+    if (!gap.paused) return { word: '運作中', tone: 'success' };
+    if (NOT_RUNNING_CODES.has(gap.code)) return { word: '未運作', tone: 'neutral' };
+    return { word: '暫停', tone: 'warning' };
+}
+
 function stateBadge(gap) {
+    const { word, tone } = stateWord(gap);
     const badge = document.createElement('span');
-    if (!gap.paused) {
-        badge.className = 'lf-badge lf-badge--success';
-        badge.textContent = '運作中';
-    } else {
-        badge.className = `lf-badge lf-badge--${NEUTRAL_PAUSE_CODES.has(gap.code) ? 'neutral' : 'warning'}`;
-        badge.textContent = '暫停';
-    }
+    badge.className = `lf-badge lf-badge--${tone}`;
+    badge.textContent = word;
     return badge;
 }
 
@@ -29,7 +38,9 @@ export function gapFillLines(gap, { formatNumber, formatDateTime }) {
     const n = formatNumber;
     const t = formatDateTime;
     let state = `：${gap.text}`;
-    if (gap.paused && gap.pausedSince) state += `（自 ${t(gap.pausedSince)} 起）`;
+    // 未運作（未啟用、設定不齊）的起始時刻只是站台啟動時間，不是功能關掉的時間，不顯示
+    if (gap.paused && gap.pausedSince && !NOT_RUNNING_CODES.has(gap.code)) state += `（自 ${t(gap.pausedSince)} 起）`;
+    if (RETRY_CODES.has(gap.code) && gap.intervalMinutes) state += `；目前每 ${n(gap.intervalMinutes)} 分鐘再試一次`;
 
     const scanned = gap.pendingGaps !== null && gap.pendingGaps !== undefined;
     const pending = scanned

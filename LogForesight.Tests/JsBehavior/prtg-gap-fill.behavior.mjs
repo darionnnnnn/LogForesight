@@ -34,13 +34,20 @@ const cases = {
     },
 
     pausedShowsReasonAndSince() {
-        const host = render({ ...base, paused: true, code: 'backoff', text: 'PRTG 請求失敗，退避中', pausedSince: '2026-12-01T11:00:00' });
+        const host = render({ ...base, paused: true, code: 'backoff', text: 'PRTG 請求失敗，稍後自動再試', pausedSince: '2026-12-01T11:00:00', intervalMinutes: 4 });
         const text = host.textContent;
-        assert.match(text, /暫停：PRTG 請求失敗，退避中（自 <2026-12-01T11:00:00> 起）/);
+        assert.match(text, /暫停：PRTG 請求失敗，稍後自動再試（自 <2026-12-01T11:00:00> 起）；目前每 4 分鐘再試一次/);
         assert.equal(host.children[0].children[0].className, 'lf-badge lf-badge--warning');
-        // 設定面的暫停（未啟用）不用警示色
-        const off = render({ ...base, paused: true, code: 'prtg-disabled', text: 'PRTG 擷取未啟用' });
-        assert.equal(off.children[0].children[0].className, 'lf-badge lf-badge--neutral');
+        const denied = render({ ...base, paused: true, code: 'access-denied', text: 'PRTG 拒絕存取', intervalMinutes: 8 });
+        assert.match(denied.textContent, /每 8 分鐘再試一次/);
+        // 設定面（未啟用、設定不齊、白名單為空）：不是暫停，徽章寫「未運作」、不用警示色、不寫重試
+        for (const code of ['prtg-disabled', 'connection-not-configured', 'whitelist-empty']) {
+            const off = render({ ...base, paused: true, code, text: '原因', pausedSince: '2026-12-01T11:00:00' });
+            assert.equal(off.children[0].children[0].className, 'lf-badge lf-badge--neutral', code);
+            assert.match(off.textContent, /^未運作：原因/, code);
+            assert.doesNotMatch(off.textContent, /再試/, code);
+            assert.doesNotMatch(off.textContent, /起）/, `${code}：起始時刻只是站台啟動時間，不顯示`);
+        }
     },
 
     noGapsShowsZeroNotUnscanned() {
@@ -54,6 +61,9 @@ const cases = {
     notScannedShowsUnscannedNotBlankOrZero() {
         const host = render({ ...base, code: 'starting', text: '剛啟動，尚未檢查', pendingGaps: null, lastScanAt: null });
         const text = host.textContent;
+        // 剛啟動還沒檢查過：不是「運作中」（成功色），用中性的「準備中」
+        assert.equal(host.children[0].children[0].className, 'lf-badge lf-badge--neutral');
+        assert.match(text, /^準備中：剛啟動，尚未檢查/);
         assert.match(text, /待補：尚未掃描/);
         assert.doesNotMatch(text, /待補 0/);
         assert.doesNotMatch(text, /最近掃描/);
