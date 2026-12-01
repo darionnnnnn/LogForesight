@@ -26,10 +26,41 @@ public sealed record RunExportDocument
 
     /// <summary>升級期一次性機制的完成狀態（BACKLOG 表每組機制一列；沒有接上登錄表時為空陣列）</summary>
     public IReadOnlyList<ExportUpgradeMechanismDto> UpgradeMechanisms { get; init; } = Array.Empty<ExportUpgradeMechanismDto>();
+
+    /// <summary>儀表板摘要主體（未命中快取時）的分段耗時；一次都沒有未命中時仍輸出、次數為 0</summary>
+    public ExportDashboardBodyTimingsDto DashboardBodyTimings { get; init; } = new();
 }
 
 /// <summary>升級期機制一列：status 為 completed／pending／undeterminable／no-flag 四種固定字串之一</summary>
 public sealed record ExportUpgradeMechanismDto(string Mechanism, string Status, string Evidence);
+
+/// <summary>單段（或整體）耗時；毫秒、四捨五入到第 4 位。次數為 0 時耗時欄為 null（沒量過，不是 0 毫秒）。</summary>
+public sealed record ExportTimingStatDto
+{
+    public string Stage { get; init; } = string.Empty;
+    public long Count { get; init; }
+    public double? AvgMs { get; init; }
+    public double? MaxMs { get; init; }
+    public double? LastMs { get; init; }
+
+    /// <summary>最大那一次當時的可見主機數（只有整體有值）</summary>
+    public int? MaxVisibleHosts { get; init; }
+
+    /// <summary>最大那一次當時的查詢天數（只有整體有值）</summary>
+    public int? MaxDays { get; init; }
+}
+
+public sealed record ExportDashboardBodyTimingsDto
+{
+    /// <summary>false＝匯出服務沒有接上統計物件（例如測試），此節的數字都是空的</summary>
+    public bool Attached { get; init; }
+
+    /// <summary>未命中快取（進入摘要主體計算）的次數；行程重啟歸零</summary>
+    public long Misses { get; init; }
+
+    public ExportTimingStatDto Overall { get; init; } = new();
+    public IReadOnlyList<ExportTimingStatDto> Stages { get; init; } = Array.Empty<ExportTimingStatDto>();
+}
 
 public sealed record ExportCountDto(string Name, int Count);
 

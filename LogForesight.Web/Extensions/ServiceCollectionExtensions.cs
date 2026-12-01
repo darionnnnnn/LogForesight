@@ -494,15 +494,17 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IAnalysisRecordQuery>(),
             () => sp.GetRequiredService<RunExportDeidentifierFactory>().Create(),
             sqliteHeap: sp.GetRequiredService<StorageBackend>().TryReadSqliteHeap,
-            upgradeMechanisms: sp.GetRequiredService<UpgradeMechanismRegistry>()));
+            upgradeMechanisms: sp.GetRequiredService<UpgradeMechanismRegistry>(),
+            dashboardTimings: sp.GetRequiredService<DashboardBodyTimings>()));
 
-        // 升級期機制完成狀態登錄表（診斷匯出用，無狀態、只讀既有狀態 API）
+        // 升級期機制完成狀態登錄表（診斷匯出用，無狀態、只讀既有狀態 API）與儀表板摘要分段耗時統計（行程內、固定段數）
         services.AddSingleton<UpgradeMechanismRegistry>(sp => UpgradeMechanismRegistry.ForSite(
             sp.GetRequiredService<StorageBackend>(),
             sp.GetRequiredService<TopIssueBackfiller>(),
             sp.GetRequiredService<WorkOrderBackfiller>(),
             sp.GetRequiredService<DailyRecordBackfiller>(),
             () => sp.GetRequiredService<IssueFirstSeenSeedHostedService>().Progress));
+        services.AddSingleton<DashboardBodyTimings>();
 
         // 郵件通知（回饋十五輪批次D）：Singleton——SchedulerHostedService 是 Singleton 背景服務，
         // 直接建構子注入而非每次觸發解析 Scope，MailNotificationService 的相依（Store 們）
