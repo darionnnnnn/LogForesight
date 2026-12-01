@@ -1,6 +1,6 @@
 # FEEDBACK 第 82 輪規劃：PRTG 數值自動補抓與上一輪留下的三類待辦
 
-> 狀態：規劃中（第二版；設計已依使用者回覆定案，第 9 節是定案紀錄，只剩 D-2 一項要使用者提供資料，不擋開工）
+> 狀態：規劃完成，待開工（第三版；設計定案見第 9 節，階段與實作方式見第 2 節，開工前核對的修正見第 11 節。只剩 D-2 一項要使用者提供資料，不擋開工）
 > 基準：dev@021d1ce4（1.0.81.9；測試基線 Windows 13,014 通過／17 略過、macOS 13,009 通過／32 略過）
 > 來源：使用者詢問 PRTG 偶發不回應時能不能在事後補足資料，讀碼評估後決定規劃自動補抓；另併入 `docs/BACKLOG.md`「下一輪預定」的三類待辦（待決的已知缺陷、升級期一次性機制退場、儀表板摘要效能）。
 > 分支：`feature/feedback-82`（自 dev@021d1ce4 開出）。版號 1.0.82.0。
@@ -28,6 +28,27 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 | E | 儀表板摘要效能：本輪交付分段耗時量測，改法等正式機數字 | 小 | 使用者提供正式站台量測結果 |
 
 順序：A → B（B1 資料層 → B2 規劃與執行 → B3 常駐服務 → B4 狀態顯示與文件）→ C（各條獨立）→ D0、E0 → 交付實測 → 依正式機結果決定 D1、E1 是否在本輪後段做。
+
+### 階段與實作方式
+
+一個階段是一次可獨立驗收、獨立 commit 的變更，實作與它的測試在同一階段。委派的階段一次只派一個會改檔的 subagent，主代理先寫驗收測試、交出該段規格，回來後自己看 diff、重跑驗收並做突變；effort 在派工時依段落評估。每段驗收通過就 commit 並 push，再開下一段。
+
+| 階段 | 內容 | 實作 | 輸入（前段產出） | 驗收篩選（第 11 節有實跑命中數） |
+|---|---|---|---|---|
+| A | `UpsertValues` 覆蓋規則 | 主代理 | 無 | 篩選 A |
+| B1 | 紀錄表、可用小時查詢、紀錄讀寫與清除 | Sonnet 5.5 subagent | A 的覆蓋規則 | 篩選 A＋篩選 B＋守門 |
+| B2 | 缺口規劃（純函式）與單次補抓 | Sonnet 5.5 subagent | B1 的查詢與紀錄介面 | 同上 |
+| B3 | 常駐服務：節奏、不送請求的條件、退避 | Sonnet 5.5 subagent | B2 的規劃與補抓入口 | 同上＋`PrtgSnapshot` |
+| B4a | 維護頁一行狀態、診斷匯出一節 | Sonnet 5.5 subagent | B3 的狀態快照 | 同上＋畫面＋`RunExportService` |
+| B4b | 現行文件與說明書 | 主代理 | B1～B4a 的實際行為 | 守門 |
+| C3、C10 | 驗證訊息、刪除 `Mark` | 主代理 | 無 | 各條篩選＋守門 |
+| C2、C4、C5、C7 | 各一階段，互不相干 | Sonnet 5.5 subagent，一次一條 | 無 | 各條篩選＋守門 |
+| C6 | 熱度格與下鑽的單位說明（畫面） | Sonnet 5.5 subagent | 無 | 探針＋畫面＋守門 |
+| D0 | 診斷匯出「升級期機制完成狀態」一節 | Sonnet 5.5 subagent | B4a 已動過診斷匯出（先 B4a 後 D0） | `RunExportService`＋守門 |
+| E0 | `BuildBody` 分段耗時 | Sonnet 5.5 subagent | D0 之後（同動診斷匯出） | `DashboardService`＋`RunExportService`＋守門 |
+| 收官 | 逐項核對第 8 節、兩平台全量 | 主代理 | 全部 | 全量 |
+
+各階段共同規則：既有測試與本文件的契約衝突時停下回報，不改既有斷言去配合（本文件明寫要改的斷言除外，目前只有 C2 一處）；契約裡標「暫定」的數值可依實作事實調整，調整要回寫本文件。
 
 ## 3. 批次 A：PRTG 數值寫入的覆蓋規則
 
@@ -70,7 +91,7 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 - 上表 8 格各一例，另加「被擋下時 `CreatedAt` 不變、回傳值不計」。
 - 先寫測試，在未修改的建置確認「空值蓋 `ok`」那一格是紅的，再改。主代理突變：把「不動」改回覆蓋，確認轉紅。
 - SQLite 以測試驗證；SQL Server 只到 EF 翻譯層（專案既有限制）。
-- 定向篩選：`EfPrtgStoreTests|PrtgFetchServiceTests|PrtgBackfillRunnerTests|PrtgBackfillRangeRunnerTests|PrtgTriggeredValueFetcherTests|RunNowPrtgValuesTests`（開工時實跑確認命中數與新測試在內）。
+- 定向篩選（篩選 A）：`EfPrtgStoreTests|PrtgFetchServiceTests|PrtgBackfillRunnerTests|PrtgBackfillRangeRunnerTests|PrtgTriggeredValueFetcherTests|RunNowPrtgValuesTests`，加上其餘直接呼叫 `UpsertValues` 布置資料的測試類別 `CalibrationServiceTests|RuleAdminServiceTests|PrtgValueReadinessTests|PrtgTrendEvidenceTests|PrtgScopeProtectionTests|PrtgProbeDataFlowTests|PrtgHostMapperTests|PrtgCrossDaySteadyTests|PrtgBatch4RepeatedLoadTests|PrtgBatch2b|PrtgEndToEndChainTests|PrtgValueRowUsabilityTests|PrtgValueAssessmentTests|PrtgDailyPipelineTests`。後面這一組是覆蓋規則改動的受影響面：其中若有案例靠「空值蓋掉 `ok`」布置資料，會在這裡轉紅，轉紅時停下回報。新測試寫完後回頭確認它在篩選內。
 
 ## 4. 批次 B：PRTG 數值缺口自動補抓
 
@@ -90,6 +111,9 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 | 指定 sensor 取一天數值有入口，只回筆數與失敗數；失敗時在呼叫內等 15 秒起跳再補抓一次 | `PrtgFetchService.FetchValuesForSensorsAsync`（`:694`）、`PrtgValueFetchRetryPolicy` |
 | 數值表自然鍵是（sensor, 小時） | `UpsertValues` 摘要；以時間範圍單獨篩選沒有對應索引（BACKLOG「需要資料表、欄位或索引變更」） |
 | PRTG 狀態類資料表已有先例 | `lf_prtg_sampled_batches`：`LfDbContext`、`SchemaUpgrader`、`EfPrtgStore`、`SchemaUpgraderModelParityTests`、`SchemaUpgraderTypeParityTests`、`SchemaUpgraderPrtgTests` |
+| `FetchValuesForSensorsAsync` 的正式碼呼叫端有四處 | `PrtgBackfillRunner.cs:89`、`:284`、`PrtgProbeDataFlowRunner.cs:53`、`PrtgTriggeredValueFetcher.cs:174`；測試另有 `PrtgEndToEndChainTests`、`PrtgFetchServiceTests`、`PrtgValueFetchRetryPolicyTests` |
+| 「現在能不能向 PRTG 發請求」的互斥條件，快照服務已有一份 | `PrtgSnapshotHostedService.cs:390`（結構同步、手動回填、取數執行的 PRTG 階段、環境探測） |
+| 資源守門只有等待式入口，沒有「現在忙不忙」的查詢 | `PrtgResourceGuard.WaitIfBusyAsync`（`PrtgResourceGuard.cs:151`） |
 | 一次 historicdata 請求涵蓋多天是否可行 | **未實測** |
 
 **缺口什麼時候影響判定**（回答「最後一刻才發現會不會影響隔天」）：
@@ -117,6 +141,8 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 5. **每個缺口只問一次**：送出前先查紀錄（定案 8），已有紀錄的 sensor 日不再問。逾時、連線失敗、5xx、429 不寫紀錄，之後再試。
 6. **寫入範圍**：只寫入請求當下已結算的小時；PRTG 回了尚未結算或未來的小時，一律丟棄不寫。理由是空值會蓋掉之後才到的快照值，進行中的小時也不能當成整小時平均寫成 `ok`。
 7. **不送請求的條件**（每一條有對應的狀態文字）：PRTG 未啟用或憑證不齊；白名單為空；取數執行正在跑 PRTG 階段；手動回填、結構同步或環境探測執行中；資源守門判定 PRTG 主機忙碌；自己在退避中；沒有缺口。
+   - 結構同步、手動回填、取數的 PRTG 階段、環境探測這四條與快照服務現有的條件是同一組：抽成一個共用判定給兩個服務使用，不各寫一份（暫定；抽不動時在回報說明原因）。
+   - 資源守門忙碌時是「這一分鐘不送」，不是在呼叫內等到不忙：在 `PrtgResourceGuard` 上擴充不等待的判定，不另寫一份忙碌門檻。
 8. **紀錄**：新增資料表 `lf_prtg_value_fill_attempts`，主鍵（sensor_objid, day），欄位：詢問時刻、結果、補抓前可用小時數、補抓後可用小時數。
    - 結果三種：`filled`（補到 12 以上）、`still_short`（PRTG 成功回應但仍不足，即 PRTG 也沒有這段資料）、`rejected`（明確不成立的 4xx，例如感測器已刪除）。
    - 出口：日期早於範圍的列每日清除一次；感測器被範圍清除時連帶刪除（`PrtgScopePurgeStore`）；數值保留期清除時連帶處理。
@@ -124,7 +150,7 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
    - 不放進診斷資料傳輸的匯出匯入（它是本站台的作業狀態，不是量測資料）。
 9. **失敗與退避**：一次請求可重試失敗後，檢查間隔加倍（1→2→4…上限 60 分鐘，暫定），成功一次恢復。呼叫內既有的短暫等待與單次補抓照舊（`PrtgValueFetchRetryPolicy`），不另寫重試。
 10. **缺口清單的計算成本**：今天與昨天每小時重算一次，更早的日子每天重算一次（暫定）；每次只取接下來用得到的量（暫定 120 筆）。查詢以 sensor 分批、走（sensor, 小時）鍵，不得只以時間範圍篩選；加慢操作埋點。服務裡的待補清單是有界的（上限即上述筆數），登錄進 `LongLivedCollectionGuardTests`。
-11. **看得到**：PRTG 維護頁「鏡像狀態」多一行「數值缺口補抓：運作中／暫停（原因）、待補 N、近 24 小時補回 K、確認無資料 X」，併入該頁既有的狀態回應，不新增端點；診斷匯出多一節同樣的數字。補完反而變少時寫 Warn（批次 A 的觀察點）。不新增設定、不新增健康警示。
+11. **看得到**：PRTG 維護頁「鏡像狀態」多一行「數值缺口補抓：運作中／暫停（原因）、待補 N、近 24 小時補回 K、確認無資料 X」，併入該頁既有的狀態回應（`PrtgScopeEstimateController.GetPrtgMirrorStatus`、`PrtgMirrorStatusDto`），不新增端點；診斷匯出多一節同樣的數字。本文件的「診斷匯出」一律指排程作業診斷匯出（`RunExportService`），不是診斷資料傳輸（`PrtgDiagnosticExport*`，定案 8 已排除）；新增的值要照該服務的去識別化規則登錄，並通過它的結果掃描。補完反而變少時寫 Warn（批次 A 的觀察點）。不新增設定、不新增健康警示。
 12. **啟用**：PRTG 啟用且憑證齊備就運作，沒有開關。
 
 **速率與補完時間**（暫定值下的估算，供實測後調整）：
@@ -151,7 +177,7 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 - **B1 資料層**：`lf_prtg_value_fill_attempts`（`LfDbContext`、`SchemaUpgrader` 兩個後端）；`EfPrtgStore` 新增「指定 sensor 集合在日期範圍內各 sensor 日的已結算可用小時數」查詢（可用列判定只用 `PrtgValueRowUsability.Usable`）、紀錄的寫入與查詢、過期清除；`PrtgScopePurgeStore` 與保留期清除連帶刪除。
 - **B2 規劃與執行（Core）**：缺口規劃（純函式：目標 sensor、各 sensor 日的可用小時數、紀錄、現在時刻 → 依序的待補清單）；單次補抓（取數 → 丟棄未結算小時 → 重算可用小時 → 寫紀錄）。`FetchValuesForSensorsAsync` 擴充為回報逐顆結果與失敗種類，並接受「只寫入早於某時刻的小時」；既有呼叫端行為不變。
 - **B3 常駐服務（Web）**：每分鐘檢查、定案 7 的條件、定案 9 的退避、定案 10 的重算節奏。時間一律走注入的 `TimeProvider`；PRTG 用戶端一律經 `PrtgClientFactory`（共用請求配額）；輪詢迴圈接受取消。
-- **B4 狀態顯示與文件**：維護頁一行狀態（畫面工作，套 `ui-ux-pro-max` 與 `docs/DESIGN-SYSTEM.md`；頁面若輪詢這個狀態，請求帶 `background: true`）；診斷匯出一節；`docs/PRTG-SPEC.md` §2、§3（新增「數值缺口自動補抓」小節）、§5（與手動回填的分工）、`docs/DB-SPEC.md`、`docs/WEB-SPEC.md` 維護頁段落；`docs/BACKLOG.md` 改正「隔日重試」並新增第 10 節列的條目；`LogForesight.Web/HelpContent/` 有 14 處提到回填，逐處核對並補上自動補抓的說明（依 `docs/HELP-WRITING-GUIDE.md`）。
+- **B4 狀態顯示與文件**：維護頁一行狀態（畫面工作，套 `ui-ux-pro-max` 與 `docs/DESIGN-SYSTEM.md`；頁面若輪詢這個狀態，請求帶 `background: true`）；診斷匯出一節；`docs/PRTG-SPEC.md` §2、§3（新增「數值缺口自動補抓」小節）、§5（與手動回填的分工）、`docs/DB-SPEC.md`、`docs/WEB-SPEC.md` 維護頁段落；`docs/BACKLOG.md` 改正「隔日重試」並新增第 10 節列的條目；`LogForesight.Web/HelpContent/` 有 12 個檔、共 32 行提到回填（含 `manifest.json` 的關鍵字與 `.ai.md` 版本），逐處核對並補上自動補抓的說明（依 `docs/HELP-WRITING-GUIDE.md`）。
 
 不變的行為：手動回填、指定主機補值、接續回填、觸發式取數、快照服務、狀態規則、補評估規劃、排程趟流程。
 
@@ -173,7 +199,9 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 - **畫面**：維護頁在五個寬度下六項量測為 0；全站按鈕與文字角色斷言不變。
 - 主代理突變：判定式的 12 改成 24、拿掉「已結算」過濾、失敗也寫紀錄、每分鐘上限拿掉，各確認轉紅。
 - 測試一律 `new PrtgRequestBudget(new AcceleratedPrtgClock())`，時間用固定時鐘；並行寫入的案例用檔案型資料庫。
-- 定向篩選：批次 A 的篩選加 `PrtgDailyPipelineTests|PrtgValueAssessmentTests|PrtgValueFetchRetryPolicyTests|SchemaUpgrader|PrtgScopePurge|PrtgDiagnosticExport`；畫面段加 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`；每段固定加全專案掃描型守門 `Guard|DocNarrative|ControllerRouteSnapshot|Authorization|HelpContentServiceTests|HelpWritingGuide`（開工時實跑確認命中數）。
+- **既有呼叫端不變**：`FetchValuesForSensorsAsync` 的四個正式碼呼叫端在擴充後行為相同（回傳值、失敗隔離、進度回報），以它們各自的既有測試為準；`PrtgDiagnosticExport` 類測試照綠，確認紀錄表沒有被帶進診斷資料傳輸。
+- **共用互斥判定**：快照服務改用共用判定後，它原有的暫停行為不變（`PrtgSnapshot` 類測試照綠）。
+- 定向篩選：篩選 A 加上篩選 B `PrtgValueFetchRetryPolicyTests|SchemaUpgrader|PrtgScopePurge|PrtgDiagnosticExport|PrtgSnapshot|RunExportService`；畫面段加 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`；每段固定加全專案掃描型守門 `Guard|DocNarrative|ControllerRouteSnapshot|Authorization|HelpContentServiceTests|HelpWritingGuide`。
 
 ## 5. 批次 C：待決的已知缺陷
 
@@ -182,17 +210,19 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 | 編號 | 缺陷 | 定案 | 修法與理由 | 驗收 |
 |---|---|---|---|---|
 | C1 | AI 寫回的樂觀檢查含 NetIQ 嘗試欄位 | **不做** | 後果是偶爾多一次 AI 呼叫、不損資料；修法要拆開指紋的兩種用途，而指紋是本專案出過多次事故的區域（升級當下既有列整批重設）。沒有資料顯示它常發生，風險高於效益。觸發條件維持 | BACKLOG 條目維持 |
-| C2 | 執行失敗原因含例外原文，顯示在排程狀態卡 | 修 | 先盤點流到 `RunFailureReasons.Describe` 的例外型別；自寫中文訊息的型別保留訊息，其餘給固定說明加型別名，原文只進記錄檔（比照 `PrtgFailureText.ForStatus`） | `UserFacingMessageGuardTests` 的「待檢討」放行清單清空且綠；記憶體不足、設定錯誤、框架例外各一例的顯示文字 |
+| C2 | 執行失敗原因含例外原文，顯示在排程狀態卡 | 修 | 先盤點流到 `RunFailureReasons.Describe` 的例外型別；自寫中文訊息的型別保留訊息，其餘給固定說明加型別名，原文只進記錄檔（比照 `PrtgFailureText.ForStatus`） | `UserFacingMessageGuardTests` 的「待檢討」放行清單清空且綠（目前三筆：`PrtgBackfillRunner` 的 `stateChangesError`、`AnalysisOrchestrator` 的「呼叫外部服務逾時」與「NetIQ 分析失敗」）；記憶體不足、設定錯誤、框架例外各一例的顯示文字。`RunFailureReasons.Describe` 目前對記憶體不足以外的例外原樣回傳訊息（`RunFailureReasons.cs:21`），呼叫端四處（`AnalysisOrchestrator.cs:905`、`BatchRunRecorder.cs:362`、`AiAnalysisHostedService.cs:314`、`:333`）都在盤點範圍。`RunMemoryMarkTests.cs:81`、`:89` 兩條斷言守的正是「原樣回傳」，本條明定改寫它們：改成斷言自寫中文訊息的型別保留訊息、框架例外給固定說明加型別名 |
 | C3 | 驗證訊息可能露出 C# 屬性名 | 修（改用小修法） | 兩則訊息改成不帶欄位名的說法，與其他驗證屬性的中文預設訊息一致。不為 153 個屬性補顯示名稱：這兩則只在超出輸入上限或漏必填時出現，畫面本身已有長度限制與必填檢查，為它命名全部欄位不划算。動手前 grep 前端有沒有解析這兩則訊息裡的欄位名 | 超長輸入與缺必填的回應訊息不含屬性名（各一例）；反射守門：`LogForesight.Web.Models*` 的驗證訊息樣板不含 `{0}` |
 | C4 | 資料庫讀不到時，帶 cookie 的頁面得到空白 500 | 修 | 在 cookie 驗證事件內接住讀取失敗並標記，由中介層回站台錯誤頁（不靠清除框架內部快取的驗證結果） | 拿掉 `AuthDbFailureProbeXTests` 的 `Skip` 後通過；API 仍回標準信封；資料庫正常時登入流程不變 |
 | C5 | CSV 匯入錯誤的「第 N 行」在空行之後偏小 | 修 | 改成自己逐行計數的讀取器 | 拿掉 `CsvParserLineNumberProbeXTests` 的 `Skip` 後通過；以原 `TextFieldParser` 當對照，固定種子隨機產生 CSV（引號、跨行欄位、連續分隔符號、分隔符號緊接引號、空行）比對解析結果逐欄相同，並以突變確認比對會紅 |
 | C6 | 問題類型熱度格與下鑽清單的單位不同 | 修：補單位說明 | 熱度圖標明單位是「問題日」，下鑽落地頁說明清單一列是一個主機日、同一主機同日可能有多筆同類問題。不改數字：格改成主機日會讓同一張報表裡其他以問題日計的數字彼此對不上；下鑽改到「依問題」視角則是第三種單位（相異問題數，探針的例子是 3、2、2），兩邊都對不上 | `ReportDrillCountProbeXTests` 改寫成守門：格值不小於清單筆數，且兩處的單位說明文字存在；畫面在五個寬度下六項量測為 0 |
-| C7 | PRTG 快照手動封存在複合情境下少報筆數 | 修 | 封存預覽把記憶體裡尚未落盤的樣本計入 | 拿掉 `PrtgSnapshotArchiveCountProbeXTests` 的 `Skip` 後通過 |
+| C7 | PRTG 快照手動封存在複合情境下少報筆數 | 修 | 封存預覽把記憶體裡尚未落盤的樣本計入 | 拿掉探針的 `Skip` 後通過。探針在檔案 `PrtgSnapshotArchiveCountProbeXTests.cs`，但它是 `PrtgSnapshotHostedServiceTests` 的 partial，以檔名當篩選詞一筆都篩不到；篩選用 `ProbeX3_落盤失敗後又遇來源變更` 或整個 `PrtgSnapshotHostedServiceTests` |
 | C8 | 排程服務的時鐘有三種寫法並存 | **不做** | 沒有使用者看得到的差別，觸發條件（把時鐘注入擴到排程服務）未到。批次 B 的新服務自己用 `TimeProvider`，不經排程服務 | BACKLOG 條目維持 |
 | C9 | 整列連結的截斷欄若有格內互動元素，完整文字提示出不來 | **不做** | 目前沒有表格是這種組合（全站量測為 0） | BACKLOG 條目維持 |
 | C10 | `NetiqSourceAttempt.Mark` 只有測試使用 | 修 | 兩個測試類別改用 `RecordBatch` 布置資料後刪除 `Mark` | `Mark` 在全專案零命中（判準先在刪除前確認會命中）；兩個測試類別綠 |
 
-共同規則：每條先在未修改的建置確認測試會紅（有探針的直接拿掉 `Skip` 看紅），再修；修完主代理各做一次突變；每修完一條就把 BACKLOG 對應條目移除；既有測試與本表衝突時停下回報，不改既有斷言去配合。C6 是畫面工作，套 `ui-ux-pro-max` 與 `docs/DESIGN-SYSTEM.md`。
+共同規則：每條先在未修改的建置確認測試會紅（有探針的直接拿掉 `Skip` 看紅），再修；修完主代理各做一次突變；每修完一條就把 BACKLOG 對應條目移除；既有測試與本表衝突時停下回報，不改既有斷言去配合（C2 表內明寫的兩條除外）。C6 是畫面工作，套 `ui-ux-pro-max` 與 `docs/DESIGN-SYSTEM.md`。
+
+各條定向篩選（每條另加守門那一組）：C2 `UserFacingMessageGuardTests|RunMemoryMarkTests`；C3 `DefaultInputLimits|ChineseModelBinding`；C4 `AuthDbFailureProbeXTests`；C5 `CsvParser`；C6 `ReportDrillCountProbeXTests` 加畫面那一組；C7 `PrtgSnapshotHostedServiceTests`；C10 `NetiqPipelineBaselineTests|RunMonitorServiceTests`。C3、C4 動到登入與輸入驗證的共用層，另加 `Auth|Login`。
 
 ## 6. 批次 D：升級期一次性機制退場
 
@@ -203,11 +233,15 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 ### 定案
 
 - **D0（本輪做）**：診斷匯出多一節「升級期機制完成狀態」，逐項列出該表每一組機制在這個站台是「已完成／未完成／無法判定」與依據值。放診斷匯出的理由：使用者本來就從正式站台取診斷匯出，不必另外連資料庫；行程內狀態也讀得到（SQL 腳本讀不到）。
+  - 表內最後一組（`RemoveRetiredPrtgBlobs`、人工對應自增欄位修正、`rule_id` 長度放寬）沒有完成旗標，每次啟動冪等執行；這一組輸出「無完成旗標」並附站台的 `BuildVersion.Current.Label`，由版本判斷是否已含該修正，不輸出「已完成」。
+  - 首見日種子合併的依據是行程內狀態：行程重啟後還沒回報前輸出「無法判定」。
+  - 輸出的值是程式自己產生的固定字串與數字，照 `RunExportService` 的去識別化規則登錄為整串放行，並通過結果掃描。
 - **D1（條件成立才做）**：使用者提供正式站台清單並回傳每台的診斷匯出，全部「已完成」的機制才移除；任何一台未完成或無法判定，該機制留著。移除時依表內「退場條件」欄一併拿掉相依物（`MigrationGateMiddleware` 的分支與註冊、`export` 目錄概念、就緒前以原鍵比對的查詢路徑）。
 
 ### 測試／驗收
 
-- D0：測試環境分別布置「全部完成」與「其中一項未完成」的資料，輸出逐項正確；讀不到依據時輸出「無法判定」而不是「已完成」。
+- D0：測試環境分別布置「全部完成」與「其中一項未完成」的資料，輸出逐項正確；讀不到依據時輸出「無法判定」而不是「已完成」；沒有完成旗標的那一組輸出「無完成旗標」與版本標籤。表內八組機制每一組在輸出裡都有一列（以 BACKLOG 該表的機制數為準，少一列就紅）。主代理突變：把讀不到依據的分支改成回「已完成」，確認轉紅。
+- 定向篩選：`RunExportService` 加守門那一組。
 - D1：被移除的類別、中介層分支、註冊在全專案零命中（含測試與文件）；移除前先 grep 每個對象的全部呼叫點與測試依賴，列進該段規格；`ControllerRouteSnapshotTests`、`Authorization` 類守門綠；兩平台全量綠。
 
 ## 7. 批次 E：儀表板摘要效能
@@ -216,14 +250,21 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 
 `DashboardService.BuildBody` 開發機實測約 2～3 秒，重點問題排行占大宗（BACKLOG「效能與資源」）。`DashboardService.cs` 目前沒有分段計時。BACKLOG 明訂不以開發機數字定案。
 
+慢操作清單只收超過門檻的操作（`SqlPerformanceMonitor.DefaultThresholdMs` 為 2,000 毫秒，`Record` 在門檻下直接返回，`SqlPerformanceMonitor.cs:31`、`:111`）。`BuildBody` 整體才 2～3 秒，拆成各段後多半在門檻之下，只走慢操作出口會什麼都看不到。
+
 ### 定案
 
-- **E0（本輪做）**：在 `BuildBody` 各段加分段耗時量測，走既有的慢操作與系統健康出口，不另開畫面；量測本身的成本要小到可以常駐。
+- **E0（本輪做）**：在 `BuildBody` 各段加分段耗時量測；量測本身的成本要小到可以常駐。
+  - 統計放在記憶體：每一段記次數、平均、最大與最近一次的毫秒數，另記整體的同四項與「未命中快取的次數」。段數是固定的，集合有界，登錄進 `LongLivedCollectionGuardTests`；行程重啟後歸零。
+  - 出口是診斷匯出多一節「儀表板摘要分段耗時」，與 D0 同一份檔案，使用者從正式站台取一次就同時拿到 D-2 與 E1 要的資料。不新增畫面、不新增設定。
+  - 超過慢操作門檻的段照舊進慢操作清單（沿用 `Measure`），兩個出口不互斥。
+  - 命中快取時不進 `BuildBody`，不計段；同鍵並發經 `SingleFlight` 只算一次，也只計一次。
 - **E1（條件成立才做）**：使用者在正式站台取得各段耗時後，依數字決定改法，另補定案再實作。規劃時以整條流程盤點（資料庫讀取次數、存活集合、快取鍵與版本戳推進點），不逐點改。
 
 ### 測試／驗收
 
-- E0：測試環境開啟儀表板後，系統健康的慢操作清單看得到 `BuildBody` 各段的名稱與耗時；未命中快取與命中快取各量一次，命中時不重複計段。
+- E0：測試環境開啟儀表板後，診斷匯出的「儀表板摘要分段耗時」一節有 `BuildBody` 每一段的名稱、次數與耗時；未命中快取與命中快取各做一次，命中那次各段次數不變。一次都沒有未命中時，這一節輸出次數 0，不是缺節也不是耗時 0 毫秒。各段耗時加總不大於整體耗時。主代理突變：把計段移到快取判斷之前，確認「命中不計」轉紅。
+- 定向篩選：`DashboardService|RunExportService` 加守門那一組。
 
 ## 8. 逐項驗收對照
 
@@ -238,7 +279,7 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 | C1、C8、C9 | BACKLOG 條目維持 | 不做 |
 | D0 | 完成狀態輸出正確 | 未開始 |
 | D1 | 依正式機結果 | 待資料 |
-| E0 | 分段耗時可見 | 未開始 |
+| E0 | 診斷匯出有分段耗時一節；命中快取不計段 | 未開始 |
 | E1 | 依正式機數字 | 待資料 |
 | 文件 | PRTG-SPEC、DB-SPEC、WEB-SPEC、BACKLOG、說明書同步；`DocNarrativeGuardTests` 綠 | 未開始 |
 | 全量 | Windows、macOS 兩平台全量綠，與基線的差只來自本輪新增與拿掉 `Skip` 的測試 | 未開始 |
@@ -256,7 +297,11 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 | C-2 | C1、C8、C9 | 不做 | 評估見第 5 節 |
 | C-3 | C3 的修法 | 改成不帶欄位名的訊息 | 評估見第 5 節 |
 | D-1 | 完成狀態查核放哪 | 診斷匯出 | 評估見第 6 節 |
-| D-2 | 正式站台清單與各台的診斷匯出 | **待使用者提供**（D0 交付後） | D1 的前提，不擋其他批次 |
+| D-2 | 正式站台清單與各台的診斷匯出 | **待使用者提供**（D0、E0 交付後；同一份檔案也含 E1 要的分段耗時） | D1、E1 的前提，不擋其他批次 |
+| D-3 | 沒有完成旗標的那一組機制怎麼輸出 | 「無完成旗標」加版本標籤，不輸出「已完成」 | 第三版核對：該組每次啟動冪等執行，沒有可讀的依據 |
+| E-1 | 分段耗時從哪裡看 | 診斷匯出一節，不走慢操作清單 | 第三版核對：慢操作清單有 2,000 毫秒門檻，各段多半在門檻下；評估見第 7 節 |
+| B-5 | 「診斷匯出」指哪一個 | 排程作業診斷匯出（`RunExportService`） | 第三版核對：專案有兩種匯出，第二版沒有寫明 |
+| B-6 | 不送請求的互斥條件 | 與快照服務共用一份判定；資源守門擴充不等待的判定 | 第三版核對：快照服務已有同一組條件，不堆平行的一份 |
 | F-1 | 「下一輪預定」裡的 G4、G5、G9、G10、G11、G12 群組 | 本輪不納入 | 各自是要先做設計討論的大主題，與本輪合併會讓一輪過大 |
 | F-2 | PRTG 很慢但沒有失敗時主路徑沒有總時限 | 本輪不做，新增 BACKLOG 條目 | 到時限後算部分完成還是失敗，是另一個產品決定；批次 B 已不在排程趟內，不受它影響 |
 | F-3 | 實作方式 | 主代理實作；跨多檔的段落派 Sonnet 5.5 subagent，一次一個，主代理獨立驗收 | 使用者的 subagent 分級規則 |
@@ -293,7 +338,55 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 - **多個行程同時存在**（站台重疊回收）：短時間內兩個行程各自每分鐘 1 次，可能對同一個 sensor 日各問一次；寫入冪等、紀錄表以主鍵擋重複，不另做跨行程協調。
 - **批次之間**：A、B 都動 `PrtgFetchService` 與 `EfPrtgStore`，順序固定 A 先；B4 與 D0 都動診斷匯出，B4 先；C7 動快照封存，與 A、B 不同檔。
 - **目標對得上定案**：使用者三個要求分別對應定案 2（當天發現）、定案 1（每分鐘一點）、定案 1 與 9（速率上限與退避）。「不影響隔天」無法在大範圍中斷時完全做到，已在第 4 節說明這是低速的代價。
-- **尚未實跑的東西**：各批的定向篩選詞只核對過測試類別檔名存在，命中數要在開工時實跑；「已結算延遲 1 小時足夠」與速率估算沒有實機資料；本版沒有任何程式改動。
+- **沒有實機資料的東西**：「已結算延遲 1 小時足夠」與速率估算沒有實機資料；本版沒有任何程式改動。
+
+### 開工前核對（第三版）
+
+在 `feature/feedback-82`（程式內容同 dev@021d1ce4，只差版號）重查本文件引用的程式位置並實跑篩選詞。
+
+**引用位置**：第 3、4、5 節引用的 16 處檔案行號逐一讀過，全部對得上。
+
+**修正的地方**：
+
+| 項目 | 第二版寫的 | 核對結果 | 處置 |
+|---|---|---|---|
+| C7 探針的篩選詞 | 以 `PrtgSnapshotArchiveCountProbeXTests` 當類別 | 那是檔名；類別是 `PrtgSnapshotHostedServiceTests` 的 partial，以檔名篩選實跑「沒有任何測試符合」 | 第 5 節 C7 改用方法名或類別名 |
+| 診斷匯出 | 沒寫是哪一個；篩選詞用 `PrtgDiagnosticExport` | 專案有排程作業診斷匯出（`RunExportService`）與診斷資料傳輸（`PrtgDiagnosticExport*`）兩種，定案 8 已把後者排除 | 定案 B-5；篩選詞加 `RunExportService` |
+| E0 的出口 | 走慢操作清單 | 清單有 2,000 毫秒門檻，各段多半在門檻下，照做會看不到任何一段 | 定案 E-1，第 7 節改寫 |
+| C2 的既有斷言 | 沒提 | `RunMemoryMarkTests` 有兩條斷言守「原樣回傳訊息」，與 C2 的契約相反 | 第 5 節 C2 明寫改這兩條，並列出放行清單三筆與呼叫端四處 |
+| 批次 A 的篩選 | 6 個類別 | 另有 14 個測試類別直接呼叫 `UpsertValues` 布置資料，或經同一條寫入路徑 | 篩選 A 補齊 |
+| 說明書提到回填的數量 | 14 處 | 12 個檔、32 行 | 第 4 節改正 |
+| D0 最後一組機制 | 與其他組同樣三態 | 沒有完成旗標可讀 | 定案 D-3 |
+| 不送請求的條件 | 沒提既有實作 | 快照服務已有同一組四條；資源守門只有等待式入口 | 定案 B-6 |
+
+**篩選詞實跑結果**（macOS，基準建置，全部通過）：
+
+| 篩選 | 命中 | 備註 |
+|---|---|---|
+| 篩選 A | 699 | |
+| 篩選 B | 509 | 1 筆略過是 C7 探針 |
+| 守門 `Guard\|DocNarrative\|ControllerRouteSnapshot\|Authorization\|HelpContentServiceTests\|HelpWritingGuide` | 1,017 | 1 筆略過 |
+| 畫面 `UiTests\|JsModuleImport\|BehaviorTests\|ApiTimeout` | 1,380 | |
+| C2 `UserFacingMessageGuardTests\|RunMemoryMarkTests` | 21 | |
+| C3 `DefaultInputLimits\|ChineseModelBinding` | 6 | |
+| C4 `AuthDbFailureProbeXTests` | 1 | 略過中的探針 |
+| C5 `CsvParser` | 20 | 1 筆略過是探針 |
+| C6 `ReportDrillCountProbeXTests` | 1 | 略過中的探針 |
+| C7 `PrtgSnapshotHostedServiceTests` | 135 | 1 筆略過是探針；`ProbeX3_落盤失敗後又遇來源變更` 單獨篩得到 1 筆 |
+| C10 `NetiqPipelineBaselineTests\|RunMonitorServiceTests` | 137 | |
+| `Auth\|Login` | 766 | 4 筆略過 |
+| D0、E0 `DashboardService\|RunExportService` | 105 | `RunExportService` 單獨 72、`DashboardService` 單獨 33 |
+
+新測試寫完後，各階段回頭確認它落在該段篩選內。
+
+**依骨架複檢**：
+
+- **每條定案都有驗收**：逐條對照第 3～7 節的定案與「測試／驗收」。第二版缺三條，已補：既有呼叫端不變（B2）、共用互斥判定不改變快照服務行為（B3）、D0 每一組機制都有一列。
+- **什麼算一個／一個都沒有**：E0 補「一次都沒有未命中時輸出次數 0」；D0 補「讀不到依據」與「沒有旗標」兩種各自的輸出。
+- **邊界兩側與突變**：D0、E0 各補一個主代理突變；批次 A、B 的第二版已有。
+- **階段之間對得上**：B4a、D0、E0 都動 `RunExportService`，順序固定 B4a → D0 → E0，寫進第 2 節的階段表；B1 → B2 → B3 的輸入輸出寫在同一張表。
+- **新增的長期存活集合**：補抓的待補清單與 E0 的分段統計兩個，都有界、都要登錄 `LongLivedCollectionGuardTests`。
+- **沒有新增設定、端點與健康警示**：定案 11、12 與 E-1 一致，`ControllerRouteSnapshotTests` 的基準檔本輪不該變動；變了就是多開了端點，停下回報。
 
 ## 12. 執行紀錄
 
@@ -301,3 +394,4 @@ PRTG 的 API 偶爾不回應或回應失敗時，事件類資料（結構、狀�
 |---|---|---|---|---|
 | 規劃第一版 | 主代理（Fable 5.2） | 本文件初版；版號改為 1.0.82.0 | `VersionRoundGuard`、`DocNarrativeGuard` 定向 12 筆通過 | 補抓排在排程趟尾段、紀錄用 blob、空值一律不蓋快照值——三條在第二版改掉 |
 | 規劃第二版 | 主代理（Fable 5.2） | 依使用者回覆改為常駐低速補抓、紀錄改資料表、覆蓋規則縮為只保護 `ok`、待決項全數定案 | 同上兩類守門 | 待使用者確認後開工 |
+| 規劃第三版 | 主代理（Fable 5.2） | 重查引用位置、實跑全部篩選詞、拆出階段與實作方式、補三條缺驗收的定案；新增定案 D-3、E-1、B-5、B-6 | 第 11 節「開工前核對」的實跑表；`VersionRoundGuard`、`DocNarrativeGuard` 定向通過 | 八處修正見第 11 節；其中 E0 的出口由慢操作清單改為診斷匯出，是交付形式的改變 |
