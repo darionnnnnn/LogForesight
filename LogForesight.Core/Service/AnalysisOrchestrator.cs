@@ -902,8 +902,9 @@ public class AnalysisOrchestrator
             // 回填與排程狀態卡的「上次執行結果」）能監控到。
             // HttpClient 逾時擲 TaskCanceledException（屬 OCE），但走到這裡代表 ct 並未取消：是逾時不是使用者停止
             var isTimeout = ex is OperationCanceledException;
-            var failureMessage = isTimeout ? $"呼叫外部服務逾時：{ex.Message}" : RunFailureReasons.Describe(ex);
-            console.WriteLine(isTimeout ? $"\n執行失敗：呼叫外部服務逾時：{ex.Message}" : $"\n執行失敗：{ex}");
+            var failureMessage = isTimeout ? RunFailureReasons.DescribeTimeout(ex) : RunFailureReasons.Describe(ex);
+            // 主控台輸出就是「執行紀錄輸出」：原文（含堆疊）只在這裡與記錄檔，狀態卡只給固定說明
+            console.WriteLine($"\n執行失敗：{failureMessage}\n{ex}");
             console.WriteLine($"總執行時間：{FormatElapsed(runStopwatch.Elapsed)}");
             if (isTimeout) Log.Fatal(ex, "呼叫外部服務逾時，總耗時 {ElapsedMs}ms", runStopwatch.ElapsedMilliseconds);
             else Log.Fatal(ex, "執行失敗，總耗時 {ElapsedMs}ms", runStopwatch.ElapsedMilliseconds);
@@ -1371,7 +1372,7 @@ public class AnalysisOrchestrator
         {
             _hostDayTiming?.MarkIncomplete(runRecorder.RunId);
             result.Success = false;
-            result.FailureMessage ??= $"NetIQ 分析失敗：{ex.Message}";
+            result.FailureMessage ??= RunFailureReasons.DescribeNetiq(ex);
             netiqPhase.Complete(RunPhaseOutcomes.Failed);
             // 與本機分析的失敗邊界一致：NetIQ 這段出問題不該讓已經完成的本機分析與寫入作廢，
             // 只記錄失敗、留給下次執行的缺漏日回補機制自動重試

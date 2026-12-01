@@ -126,7 +126,7 @@ public class StorageBackend
                 {
                     // 帶上原始訊息：IOException 不一定是權限（例如 DataRoot 底下已有同名的
                     // 「Db」檔案），只講權限會把診斷帶偏
-                    throw new InvalidOperationException(
+                    throw new LogForesight.Core.Service.RunConfigurationException(
                         $"無法建立資料庫目錄「{dbDir}」（{ex.Message}）：請確認執行帳號對 " +
                         $"Storage:DataRoot（{fallbackDir}）有寫入權限，且該路徑下沒有同名檔案。", ex);
                 }

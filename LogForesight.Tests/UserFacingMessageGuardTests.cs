@@ -17,7 +17,6 @@ public class UserFacingMessageGuardTests
     private const string EventText = "事件／日誌列的 Message 屬性（日誌內文），不是例外訊息";
     private const string WarnText = "PrtgSyncWarning／警示列的 Message，是系統自寫並經 PrtgSyncWarning.Create 截斷的文字，不是例外訊息";
     private const string FieldKey = "SentinelFieldMap.Message 是欄位名稱常數，不是例外訊息";
-    private const string Pending = "已知待檢討：原文流進執行紀錄／狀態，不在第 80 輪批次 D 範圍，另案收斂；放行僅為讓守門先立起來";
 
     // 偵測的是「任何成員存取鏈結尾是 .Message」（ex.Message、e.Message、inner.Message、
     // ex.InnerException.Message、ex.GetBaseException().Message…），不再只認固定的變數名稱——
@@ -81,10 +80,7 @@ public class UserFacingMessageGuardTests
         ("LogForesight.Core/Service/LogAnalysisService.cs", "new[] { entry.Message }", EventText),
         ("LogForesight.Core/Service/PrtgDailyPipeline.cs", "PrtgSyncWarning.Create(w.Code, w.Message)", WarnText),
         ("LogForesight.Core/Service/PrtgStructureSyncRunner.cs", "PrtgSyncWarning.Create(w.Code, w.Message)", WarnText),
-        ("LogForesight.Core/Service/PrtgBackfillRunner.cs", "stateChangesError = ex.Message;", Pending),
         ("LogForesight.Core/Service/AccountDisplayFormatter.cs", "語法錯誤：{ex.Message}", "使用者自填正則的語法檢查（Regex 的 ArgumentException），訊息只描述該樣式的語法問題，回給輸入者本人"),
-        ("LogForesight.Core/Service/AnalysisOrchestrator.cs", "$\"呼叫外部服務逾時：{ex.Message}\" : RunFailureReasons", Pending),
-        ("LogForesight.Core/Service/AnalysisOrchestrator.cs", "$\"NetIQ 分析失敗：{ex.Message}\"", Pending),
         ("LogForesight.Core/Service/HostDayPostProcessor.cs", "evt.Message ?? string.Empty", EventText),
         ("LogForesight.Core/Service/HostDayPostProcessor.cs", "evt.Message == null", EventText),
         ("LogForesight.Core/Service/EventLogService.cs", "Message = entry.Message,", EventText),
