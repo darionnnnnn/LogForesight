@@ -42,7 +42,7 @@ public partial class PrtgSnapshotHostedServiceTests
         Assert.Equal(0, acc.EntryCount);
     }
 
-    [Fact(Skip = "第 80 輪批次 X 探針：僅在「落盤失敗（磁碟錯誤）後又遇來源變更」的複合情境成立——記憶體有未落盤樣本，預覽只數已落盤列而少報；一般路徑（樣本加入後立即落盤、停止後不再累積）不受影響，見回報")]
+    [Fact]
     public void ProbeX3_落盤失敗後又遇來源變更_預覽少報未落盤樣本()
     {
         var now = DateTime.Today.AddHours(12);

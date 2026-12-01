@@ -1456,7 +1456,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                 "這個停止原因不能由畫面封存；請依訊息檢查檔案完整性、容量或服務帳號權限，必要時由維護管理者處理。",
                 0, 0, null, null, null);
         PrtgSnapshotJournalInspection inspection;
-        lock (_pendingWrite) inspection = _journal.Inspect(Now());
+        lock (_pendingWrite) inspection = _journal.Inspect(Now(), _accumulator.CaptureDelta().Upserts);
         if (!inspection.IntegrityOk)
             return new(true, code, message, false, "待寫檔完整性檢查未通過，不能封存：" + inspection.Failure,
                 0, 0, null, null, null);
@@ -1480,7 +1480,7 @@ public class PrtgSnapshotHostedService : BackgroundService
             {
                 _journal.AcquireOwnership();
                 var now = Now();
-                var inspection = _journal.Inspect(now);
+                var inspection = _journal.Inspect(now, _accumulator.CaptureDelta().Upserts);
                 if (!inspection.IntegrityOk)
                     throw DomainException.Conflict("待寫檔完整性檢查未通過，不能封存：" + inspection.Failure);
                 var location = _journal.Archive(code, now);

@@ -813,8 +813,10 @@ internal sealed class PrtgSnapshotJournal : IDisposable
     /// 唯讀檢查待寫檔：完整性（checksum、序號、分段齊全、容量）與樣本時間範圍。
     /// 不比對資料庫識別（資料庫被重建時它必然不同），其餘驗證與正常載入相同；任何一項失敗都回 IntegrityOk=false。
     /// 樣本時間在 <c>now - ReplayDays</c> 當下或之後都算期限內（邊界算期限內）。
+    /// <paramref name="unflushed"/> 是記憶體裡尚未落盤的累積列（落盤失敗後殘留）；與已落盤列以（小時，感測器）去重後併入計數與時間範圍，
+    /// 預覽與實際封存共用這一個計數來源。
     /// </summary>
-    internal PrtgSnapshotJournalInspection Inspect(DateTime now)
+    internal PrtgSnapshotJournalInspection Inspect(DateTime now, IReadOnlyList<PrtgSnapshotAccumulator.CheckpointRow>? unflushed = null)
     {
         lock (_gate)
         {
@@ -841,6 +843,11 @@ internal sealed class PrtgSnapshotJournal : IDisposable
                 }
                 else return new PrtgSnapshotJournalInspection(true, null, 0, 0, null, null);
 
+                if (unflushed is { Count: > 0 })
+                {
+                    var onDisk = accumulator.Select(r => (r.Hour, r.SensorObjid)).ToHashSet();
+                    accumulator = accumulator.Concat(unflushed.Where(r => !onDisk.Contains((r.Hour, r.SensorObjid)))).ToArray();
+                }
                 var times = accumulator.Select(r => r.Hour)
                     .Concat(pending.SelectMany(b => b.Rows).Select(r => r.PeriodStart)).ToList();
                 if (times.Count > MaxRows) throw new InvalidDataException("快照待寫資料達列數上限");
