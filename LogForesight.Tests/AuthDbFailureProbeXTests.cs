@@ -34,7 +34,7 @@ public class AuthDbFailureProbeXTests
         }
     }
 
-    [Fact(Skip = "第 80 輪批次 X 探針成立，待決：Cookie 驗證讀取失敗時，AuthenticationHandler 快取了失敗的 AuthenticateAsync 任務，錯誤頁重跑管線再度擲同一例外（正式環境空白 500、開發環境洩漏例外原文）；修法需改管線或驗證失敗契約，見回報")]
+    [Fact]
     public async Task 有效cookie遇資料庫讀取失敗_頁面與API都回站台錯誤形狀且不含例外原文()
     {
         var root = Path.Combine(Path.GetTempPath(), "lf-probex1-" + Guid.NewGuid().ToString("N"));
