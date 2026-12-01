@@ -841,7 +841,12 @@ internal sealed class PrtgSnapshotJournal : IDisposable
                     accumulator = state.Accumulator;
                     pending = state.Pending;
                 }
-                else return new PrtgSnapshotJournalInspection(true, null, 0, 0, null, null);
+                else
+                {
+                    // 磁碟上還沒有任何待寫檔（例如一開始就寫不進去）：已落盤部分是空的，記憶體裡的未落盤樣本照樣計入
+                    accumulator = Array.Empty<PrtgSnapshotAccumulator.CheckpointRow>();
+                    pending = Array.Empty<Batch>();
+                }
 
                 if (unflushed is { Count: > 0 })
                 {

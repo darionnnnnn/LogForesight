@@ -18,7 +18,7 @@
 
 下列三類也排在下一輪，細節與觸發條件在各自的小節：
 
-- **待決的已知缺陷**（見「待決的已知缺陷」）：共 8 條，逐條決定修不修、選哪個修法。3 條有略過中的重現探針（`CsvParserLineNumberProbeXTests`、`ReportDrillCountProbeXTests`、`PrtgSnapshotArchiveCountProbeXTests`），修好後拿掉 `Skip` 即為驗收。
+- **待決的已知缺陷**（見「待決的已知缺陷」）：共 4 條，逐條決定修不修、選哪個修法。1 條有略過中的重現探針（`ReportDrillCountProbeXTests`），修好後拿掉 `Skip` 即為驗收。
 - **升級期一次性機制退場**（見「升級期一次性機制與退場條件」）：先確認每個正式站台都已升級、表內各項完成旗標都在，再移除。動手前要使用者提供正式站台清單，並在正式機查一次旗標。
 - **儀表板摘要效能**（見「效能與資源」的儀表板摘要主體一條）：先在正式站台量測 `DashboardService.BuildBody` 各段耗時，再決定改法；不以開發機數字定案。
 
@@ -49,13 +49,9 @@
 每條都有明確的修法選項，等使用者決定要不要做、選哪一種；標「探針」的在測試專案留有略過中的重現測試，修好後拿掉 `Skip` 即為驗收。
 
 - **AI 寫回的樂觀檢查含 NetIQ 嘗試欄位**：`ForRecord` 被 `AiAnalysisHostedService` 與 `EfAnalysisRecordStore.TryAttachAiResult` 用來判斷紀錄是否已變；續跑對同一主機日寫入嘗試狀態時，進行中的 AI 結果會被拒、下一輪重做（浪費一次 AI 呼叫，不損資料）。`ForRecord` 同時是失敗路徑的復原判定，修法要分開兩種用途。**觸發時機**：AI 執行紀錄常見「判定版本已更新，拒絕舊 AI 回寫」時。
-- **驗證訊息仍可能露出 C# 屬性名**：`DefaultInputLimitsFilter` 的「「屬性名」的內容過長／項目過多」與沒寫訊息的 `[Required]`（「「{0}」為必填」在沒有 `[Display]` 時代入屬性名）。其他驗證屬性用的是不帶欄位名的中文預設訊息。要讓訊息指出欄位又不露屬性名，需要為請求 DTO 補顯示名稱。**觸發時機**：整理表單錯誤呈現時。
-- **CSV 匯入錯誤的「第 N 行」在空行之後偏小**：`TextFieldParser` 略過空行但 `LineNumber` 不計入，API 也取不到略過的行數。修法是改成自己逐行計數的讀取器。探針 `CsvParserLineNumberProbeXTests`（略過中；跨行引號欄位的案例為有效守門）。**觸發時機**：使用者依錯誤訊息找不到對應的列時。
 - **問題類型熱度格與下鑽清單的單位不同**：格值是問題日（主機×問題×日），下鑽到問題查詢明細視角是主機日；同機同日多個同類問題時清單筆數較少，畫面沒有說明。修法選項：格改主機日、下鑽改到「依問題」視角、或兩邊補單位說明。探針 `ReportDrillCountProbeXTests`（略過中）。**觸發時機**：使用者回報「點進去筆數對不上」時。
-- **PRTG 快照手動封存在複合情境下少報筆數**：累積樣本落盤失敗（磁碟錯誤）後又遇來源變更，封存前的預覽只數已落盤的列，記憶體裡的未落盤樣本不計入。一般路徑（落盤成功）筆數一致，有守門。探針 `PrtgSnapshotArchiveCountProbeXTests`（複合情境略過中）。**觸發時機**：快照落盤錯誤與 PRTG 改位址同時發生時。
 - **排程服務的時鐘有三種寫法並存**：`SchedulerHostedService` 多數地方直接讀 `DateTime.Now`，保留清除重試用 `internal Func<DateTime> Clock` 測試縫，同一輪詢呼叫的郵件服務用注入的 `TimeProvider`。**觸發時機**：把時鐘注入擴到排程服務時整檔改 `TimeProvider`，一併收掉 `Clock` 與 `RetentionOnlyRunner` 兩個縫。
 - **整列連結的截斷欄若同時有格內互動元素，完整文字提示出不來**：`attachTruncateTitle` 在這種格不包連結（連結不能包住按鈕），title 留在 td，而 td 不再被抬到延伸點擊區之上。目前沒有表格是這種組合（全站量測斷言為 0）。**觸發時機**：新增這種欄時，只把文字部分包進帶 title 的 span。
-- **`NetiqSourceAttempt.Mark` 只有測試使用**：正式碼的帳本回寫走 `RecordBatch`；兩個測試類別（`RunMonitorServiceTests`、`NetiqPipelineBaselineTests`）以 `Mark` 布置資料。**觸發時機**：整理帳本測試時一併換成 `RecordBatch` 後刪除。
 
 ## 交辦與多人使用情境（刻意未做）
 

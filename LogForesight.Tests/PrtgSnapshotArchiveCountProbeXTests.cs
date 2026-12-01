@@ -43,6 +43,25 @@ public partial class PrtgSnapshotHostedServiceTests
     }
 
     [Fact]
+    public void 檢查待寫檔_磁碟上沒有任何檔案時仍計入記憶體未落盤樣本()
+    {
+        var now = DateTime.Today.AddHours(12);
+        var journal = new PrtgSnapshotJournal(_backend);
+        var unflushed = new[]
+        {
+            new PrtgSnapshotAccumulator.CheckpointRow(now.AddHours(-1), 101, 10, 1, 10, 10),
+            new PrtgSnapshotAccumulator.CheckpointRow(now, 102, 20, 1, 20, 20)
+        };
+
+        var inspection = journal.Inspect(now, unflushed);
+
+        Assert.True(inspection.IntegrityOk);
+        Assert.Equal(2, inspection.Rows);
+        Assert.Equal(now.AddHours(-1), inspection.Earliest);
+        Assert.Equal(0, journal.Inspect(now).Rows);
+    }
+
+    [Fact]
     public void ProbeX3_落盤失敗後又遇來源變更_預覽少報未落盤樣本()
     {
         var now = DateTime.Today.AddHours(12);
