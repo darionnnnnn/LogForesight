@@ -40,9 +40,15 @@ public static class RunFailureReasons
     public static string Generic(Exception ex)
         => $"執行發生非預期的錯誤（{ex.GetType().Name}），詳細內容見執行紀錄輸出。";
 
-    /// <summary>失敗原因：記憶體不足回 <see cref="MemoryLimit"/>，自寫中文訊息的專屬型別回原訊息，其餘回固定說明</summary>
+    /// <summary>
+    /// 失敗原因：記憶體不足回 <see cref="MemoryLimit"/>，自寫中文訊息的專屬型別回原訊息，
+    /// <see cref="OperationCanceledException"/> 回逾時說明（使用者停止由各呼叫端先行處理，走到這裡的是 HttpClient 逾時），其餘回固定說明
+    /// </summary>
     public static string Describe(Exception ex)
-        => IsOutOfMemory(ex) ? MemoryLimit : HasAuthoredMessage(ex) ? ex.Message : Generic(ex);
+        => IsOutOfMemory(ex) ? MemoryLimit
+            : HasAuthoredMessage(ex) ? ex.Message
+            : ex is OperationCanceledException ? ExternalTimeout
+            : Generic(ex);
 
     /// <summary>逾時的失敗原因：固定說明，不帶例外原文</summary>
     public static string DescribeTimeout() => ExternalTimeout;

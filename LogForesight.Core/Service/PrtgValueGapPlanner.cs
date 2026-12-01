@@ -3,7 +3,7 @@ using LogForesight.Core.Persistence.Sql;
 namespace LogForesight.Core.Service;
 
 /// <summary>
-/// 數值缺口的判定常數與純函式（不碰資料庫與時鐘；docs/FEEDBACK-82-PLAN.md 定案 2、5、13）。
+/// 數值缺口的判定常數與純函式（不碰資料庫與時鐘；docs/PRTG-SPEC.md §3d）。
 /// 「缺口」＝某 sensor 某日已結算可用小時數＋尚未結算的小時數不足 <see cref="PrtgValueAssessment.MinDailyUsableHours"/>。
 /// </summary>
 public static class PrtgValueGap

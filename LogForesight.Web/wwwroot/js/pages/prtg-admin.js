@@ -1278,7 +1278,7 @@ function renderSnapshotArchive(journal, user) {
             })) return;
             try {
                 const result = await api.post('/api/prtg-snapshot-diagnostics/archive-journal', {});
-                toast(`已封存 ${formatNumber(result?.rows ?? 0)} 筆舊樣本到 ${result?.location ?? '封存夾'}，快照重新開始`, 'success');
+                toast(`已放棄 ${formatNumber(result?.rows ?? 0)} 筆舊樣本，待寫檔已搬到 ${result?.location ?? '封存夾'}，快照重新開始`, 'success');
             } catch {
                 // 錯誤訊息已由 api.js 以 toast 顯示
             }

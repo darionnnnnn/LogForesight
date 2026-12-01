@@ -40,7 +40,7 @@ public enum PrtgValueFillOutcome
 
 public sealed record PrtgValueFillResult(PrtgValueFillOutcome Outcome, int Written, int UsableBefore, int UsableAfter);
 
-/// <summary>單次補抓的流程：讀補抓前可用小時 → 單次取數 → 重算 → 寫紀錄（定案 8、14）。</summary>
+/// <summary>單次補抓的流程：讀補抓前可用小時 → 單次取數 → 重算 → 寫紀錄（docs/PRTG-SPEC.md §3d）。</summary>
 public sealed class PrtgValueGapFiller
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
@@ -102,7 +102,7 @@ public sealed class PrtgValueGapFiller
         }
         catch (Exception ex)
         {
-            // 定案 14：寫入衝突、資料庫暫時無法使用等任何例外都只算這一次失敗
+            // 寫入衝突、資料庫暫時無法使用等任何例外都只算這一次失敗
             Log.Warn(ex, "[PRTG] 缺口補抓單次失敗（sensor {Sensor}，{Day:yyyy-MM-dd}）", sensorObjid, date);
             return new PrtgValueFillResult(PrtgValueFillOutcome.Failed, 0, before, before);
         }

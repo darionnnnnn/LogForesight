@@ -41,11 +41,11 @@ public static class PrtgValueGapFillCodes
         PrtgDisabled => "PRTG 擷取未啟用",
         ConnectionNotConfigured => "PRTG 連線設定不齊",
         WhitelistEmpty => "未設定要監看的感測器型別",
-        StructureSyncActive => "結構同步執行中，暫停補抓",
-        BackfillActive => "歷史回填執行中，暫停補抓",
-        NightlyFetchPrtgPhase => "夜間取數正在 PRTG 階段，暫停補抓",
-        EnvironmentProbeActive => "環境探測執行中，暫停補抓",
-        ResourceGuardBusy => "PRTG 主機忙碌（資源守門），暫停補抓",
+        StructureSyncActive => "結構同步執行中",
+        BackfillActive => "歷史回填執行中",
+        NightlyFetchPrtgPhase => "夜間取數正在 PRTG 階段",
+        EnvironmentProbeActive => "環境探測執行中",
+        ResourceGuardBusy => "PRTG 主機忙碌（資源守門）",
         Backoff => "PRTG 請求失敗，稍後自動再試",
         AccessDenied => "PRTG 拒絕存取",
         _ => code
@@ -62,7 +62,7 @@ public static class PrtgValueGapFillCodes
 /// <param name="PausedSince">目前這段暫停的起始時刻（本地時間）；沒有暫停為 null。暫停原因在暫停期間改變不重設</param>
 /// <param name="LastScanAt">最近一次掃描時刻（本地時間）；尚未掃描為 null</param>
 /// <param name="PendingGaps">最近一次掃描的缺口總數（待補 N）；尚未掃描為 null，掃過且沒有缺口是 0</param>
-/// <param name="StoppedSensors">最近一次掃描的停止回報感測器數（定案 13）</param>
+/// <param name="StoppedSensors">最近一次掃描的停止回報感測器數</param>
 /// <param name="IntervalMinutes">目前的檢查間隔分鐘數（含退避；正常 1，上限 60）</param>
 public sealed record PrtgValueGapFillStatus(
     bool Paused, string Code, string Text, DateTime? PausedSince, DateTime? LastScanAt,
@@ -81,7 +81,7 @@ public sealed class PrtgValueGapFillState
 }
 
 /// <summary>
-/// 數值缺口補抓常駐服務（docs/FEEDBACK-82-PLAN.md 定案 1、7、9、10、11、14）：
+/// 數值缺口補抓常駐服務（docs/PRTG-SPEC.md §3d）：
 /// 每分鐘檢查一次，條件允許時最多送出 1 個 historicdata 請求；失敗時間隔加倍（上限 60 分鐘）。
 /// 與快照服務各自常駐，共用的只有 PRTG 請求配額與互斥判定。
 /// </summary>
@@ -184,7 +184,7 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
 
     /// <summary>
     /// 單次檢查（測試以固定時鐘逐次驅動）：最多送出 1 個 historicdata 請求。
-    /// 任何非取消的例外都只算這一次失敗（進退避、記 Error log），不往外拋（定案 14）。
+    /// 任何非取消的例外都只算這一次失敗（進退避、記 Error log），不往外拋。
     /// </summary>
     internal async Task TickAsync(CancellationToken ct)
     {
@@ -212,17 +212,20 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
         // 未啟用或憑證不齊：讀完設定就結束，不查數值表與紀錄表
         if (!settings.PrtgEnabled)
         {
+            ForgetScan();
             Publish(now, PrtgValueGapFillCodes.PrtgDisabled);
             return;
         }
         if (string.IsNullOrWhiteSpace(settings.PrtgUrl) || !PrtgClientFactory.HasUsableCredentials(settings))
         {
+            ForgetScan();
             Publish(now, PrtgValueGapFillCodes.ConnectionNotConfigured);
             return;
         }
         var whitelist = settings.PrtgSensorTypeWhitelist;
         if (whitelist == null || whitelist.Count == 0)
         {
+            ForgetScan();
             Publish(now, PrtgValueGapFillCodes.WhitelistEmpty);
             return;
         }
@@ -285,13 +288,18 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
         }
     }
 
-    /// <summary>請求失敗沒有寫紀錄的缺口放回清單最前面：退避結束後先重試它，不必等每小時重掃（清單長度不變，仍有界）。</summary>
-    private void Requeue(PrtgValueGapItem item)
+    /// <summary>
+    /// 請求失敗沒有寫紀錄的缺口放回清單最後面：它仍在清單內（不會誤報「沒有缺口」、不必等每小時重掃），
+    /// 但不擋住其他缺口——某顆感測器每次都失敗時，放回最前面會讓其餘缺口永遠排不到。清單長度不變，仍有界。
+    /// </summary>
+    private void Requeue(PrtgValueGapItem item) => _pending.Enqueue(item);
+
+    /// <summary>未運作（未啟用、連線設定不齊、白名單為空）時丟掉上次掃描的結果：狀態不顯示過時的待補數，恢復後第一次檢查重新掃描。</summary>
+    private void ForgetScan()
     {
-        var rest = _pending.ToArray();
         _pending.Clear();
-        _pending.Enqueue(item);
-        foreach (var other in rest) _pending.Enqueue(other);
+        _lastPlan = null;
+        _lastScanAt = null;
     }
 
     /// <summary>
@@ -305,8 +313,10 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
         if (!due) return;
 
         var rules = PrtgTrendWindow.EnabledPrtgRules();
-        PurgeAttemptsOutsideRange(now, store, rules, settings.PrtgRetentionDays);
-        var plan = PrtgValueGapScanner.Scan(store, _backend.RecordStore(), whitelist, settings.PrtgRetentionDays,
+        // 數值實際的保留期是兩個保留設定取小（與快照、歷史回填同一個算式）
+        var retentionDays = Math.Min(settings.PrtgRetentionDays, settings.RetentionDays);
+        PurgeAttemptsOutsideRange(now, store, rules, retentionDays);
+        var plan = PrtgValueGapScanner.Scan(store, _backend.RecordStore(), whitelist, retentionDays,
             rules, _clock, PlanLimit);
         _lastPlan = plan;
         _lastScanAt = now;
@@ -315,7 +325,7 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
     }
 
     /// <summary>
-    /// 範圍外的補抓紀錄每天清一次（定案 8 出口第一項）：範圍與掃描同一個 <see cref="PrtgValueGapScanner.WindowDays"/>，
+    /// 範圍外的補抓紀錄每天清一次（補抓紀錄的出口）：範圍與掃描同一個 <see cref="PrtgValueGapScanner.WindowDays"/>，
     /// 掃描涵蓋第 0～N 天，早於第 N 天的紀錄不會再被讀到。保留期清除與範圍清除另外連帶刪除（EfPrtgStore／PrtgScopePurgeStore）。
     /// </summary>
     private void PurgeAttemptsOutsideRange(DateTime now, EfPrtgStore store, IReadOnlyList<KnownIssueRule> rules, int retentionDays)
@@ -352,7 +362,7 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
             _lastPlan?.TotalGaps, _lastPlan?.StoppedSensors ?? 0, _intervalMinutes));
     }
 
-    /// <summary>可恢復的暫停連續超過 24 小時，每 24 小時寫一筆 Warn（定案 11）。</summary>
+    /// <summary>可恢復的暫停連續超過 24 小時，每 24 小時寫一筆 Warn。</summary>
     private void TrackLongPause(DateTime now, string code)
     {
         if (!PrtgValueGapFillCodes.IsRecoverablePause(code))
@@ -378,7 +388,8 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
         }
         // 守門的受監看目標來自鏡像與設定：設定指紋改變或每小時重建一次（重建會重設連續超標計數，可接受）
         var key = string.Join('|', settings.PrtgUrl, settings.PrtgAuthMode, settings.PrtgResourceGuardCheckSeconds,
-            settings.PrtgResourceGuardStrikes, string.Join(",", settings.PrtgResourceGuardSensorObjids ?? []));
+            settings.PrtgResourceGuardStrikes, settings.PrtgResourceGuardCpuPercent, settings.PrtgResourceGuardMemoryFreePercent,
+            string.Join(",", settings.PrtgResourceGuardSensorObjids ?? []));
         if (_guardBuiltAt is { } builtAt && key == _guardKey && now - builtAt < RescanInterval) return _guard;
         DisposeGuard();
         _guard = GuardFactory != null

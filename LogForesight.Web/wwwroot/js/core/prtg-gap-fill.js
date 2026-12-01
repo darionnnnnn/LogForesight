@@ -1,5 +1,5 @@
 /**
- * PRTG 維護頁「鏡像狀態」的「數值缺口補抓」一區（docs/FEEDBACK-82-PLAN.md 定案 11）。
+ * PRTG 維護頁「鏡像狀態」的「數值缺口補抓」一區（docs/PRTG-SPEC.md §3d）。
  *
  * 後端只給計數、代碼與原因文字；這裡只負責排版，所有文字一律 textContent。
  * 尚未掃描（pendingGaps 為 null）顯示「尚未掃描」，不顯示空白或 0；掃過沒有缺口顯示待補 0。

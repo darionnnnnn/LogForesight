@@ -370,6 +370,58 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 未運作時不沿用上次掃描的待補數_恢復後重新掃描()
+    {
+        SeedSensors(2);
+        _settings.Update(s => s.PrtgRetentionDays = 2);
+        SeedFullDays([1001, 1002], 1, 2);
+        Assert.Equal(1, await TickAsync());
+        Assert.Equal(2, _state.Snapshot().PendingGaps);
+
+        _settings.Update(s => s.PrtgEnabled = false);
+        Assert.Equal(0, await TickAsync());
+        Status(PrtgValueGapFillCodes.PrtgDisabled, paused: true);
+        Assert.Null(_state.Snapshot().PendingGaps);
+        Assert.Null(_state.Snapshot().LastScanAt);
+
+        _settings.Update(s => s.PrtgEnabled = true);
+        Assert.Equal(1, await TickAsync());
+        Assert.Equal(1, _state.Snapshot().PendingGaps);   // 重新掃描：1001 已問過，只剩 1002
+    }
+
+    [Fact]
+    public async Task 資源守門門檻改變_下一次檢查就用新門檻_不等每小時重建()
+    {
+        SeedSensors(2);
+        _settings.Update(s =>
+        {
+            s.PrtgResourceGuardEnabled = true;
+            s.PrtgResourceGuardCheckSeconds = 0;
+            s.PrtgResourceGuardStrikes = 1;
+            s.PrtgResourceGuardCpuPercent = 80;
+        });
+        var guardHandler = new GapHandler { Respond = _ => Json("{\"sensors\":[{\"objid\":9001,\"device\":\"D\",\"sensor\":\"CPU\",\"status\":\"Up\",\"lastvalue\":\"90 %\"}]}") };
+        _disposables.Add(guardHandler);
+        var built = 0;
+        _service.GuardFactory = settings =>
+        {
+            built++;
+            return new PrtgResourceGuard(
+                new PrtgClient("https://prtg.example.com", "token123", 30, true, guardHandler, PrtgAuthModes.Token, "", "", "",
+                    new PrtgRequestBudget(new AcceleratedPrtgClock())),
+                settings, new PrtgResourceGuardTargetResult([9001], new Dictionary<long, string> { [9001] = "cpu" }),
+                new BatchRunRecorder(null, "test", []), new Quiet(), null);
+        };
+
+        Assert.Equal(0, await TickAsync());          // 90% 超過門檻 80：忙碌
+        Status(PrtgValueGapFillCodes.ResourceGuardBusy, paused: true);
+
+        _settings.Update(s => s.PrtgResourceGuardCpuPercent = 95);
+        Assert.Equal(1, await TickAsync());          // 門檻調到 95：同一個讀值不再算忙碌
+        Assert.Equal(2, built);
+    }
+
+    [Fact]
     public async Task 資源守門判定忙碌_零請求_回落後恢復()
     {
         SeedSensors(2);
@@ -562,12 +614,57 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
         };
 
         Assert.Equal(1, await TickAsync());          // 1001 失敗 → 退避 2 分鐘
-        Assert.Equal(0, await TickAsync());          // 退避中
+        Assert.Equal(0, await TickAsync());          // 退避中：1001 仍在清單，不顯示「沒有缺口」
         Status(PrtgValueGapFillCodes.Backoff, paused: true);
         fail = false;
-        Assert.Equal(1, await TickAsync());          // 退避結束：先重試失敗的 1001，不是輪到 1002
-        Assert.Equal([1001L, 1001L], requested);
+        Assert.Equal(1, await TickAsync());          // 退避結束：輪到 1002（失敗的排到清單最後）
+        Assert.Equal(1, await TickAsync());          // 接著重試 1001，不必等每小時重掃
+        Assert.Equal([1001L, 1002L, 1001L], requested);
         Status(PrtgValueGapFillCodes.Working, paused: false);
+    }
+
+    [Fact]
+    public async Task 只有一個缺口且請求失敗_退避結束後重試同一個()
+    {
+        SeedSensors(1);
+        _settings.Update(s => s.PrtgRetentionDays = 2);
+        SeedFullDays([1001], 1, 2);
+        var fail = true;
+        _handler.Respond = r => fail ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                                     : Json(Historic(RequestedDay(r), Enumerable.Range(0, 24)));
+
+        Assert.Equal(1, await TickAsync());
+        Assert.Equal(0, await TickAsync());
+        Status(PrtgValueGapFillCodes.Backoff, paused: true);
+        fail = false;
+        Assert.Equal(1, await TickAsync());
+        Status(PrtgValueGapFillCodes.Working, paused: false);
+    }
+
+    [Theory]
+    [InlineData(true)]    // 每次都回 500（可重試）
+    [InlineData(false)]   // 每次都回不是 JSON 的內容（重試也不會變）
+    public async Task 一顆感測器每次都失敗_其他缺口照常補回_不被它卡住(bool retryable)
+    {
+        SeedSensors(3);
+        _settings.Update(s => s.PrtgRetentionDays = 2);
+        SeedFullDays([1001, 1002, 1003], 1, 2);      // 三顆各缺今天；1001 排最前面
+        var requested = new List<long>();
+        _handler.Respond = r =>
+        {
+            var sensor = RequestedSensor(r);
+            requested.Add(sensor);
+            if (sensor != 1001) return Json(Historic(RequestedDay(r), Enumerable.Range(0, 24)));
+            return retryable ? new HttpResponseMessage(HttpStatusCode.InternalServerError) : Json("<html>不是 JSON</html>");
+        };
+
+        for (var i = 0; i < 10; i++) await TickAsync();
+
+        Assert.Contains(1002L, requested);
+        Assert.Contains(1003L, requested);
+        var filled = Store.GetFillAttempts([1002, 1003], Today, Today.AddDays(1));
+        Assert.Equal(2, filled.Count);
+        Assert.Empty(Store.GetFillAttempts([1001], Today, Today.AddDays(1)));   // 失敗的不寫紀錄，之後仍會再試
     }
 
     [Fact]

@@ -668,7 +668,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddHostedService(sp => sp.GetRequiredService<PrtgSnapshotHostedService>());
 
-        // PRTG 數值缺口補抓常駐服務（docs/FEEDBACK-82-PLAN.md 批次 B3）：每分鐘最多一個 historicdata 請求；
+        // PRTG 數值缺口補抓常駐服務（docs/PRTG-SPEC.md §3d）：每分鐘最多一個 historicdata 請求；
         // 與快照服務共用互斥判定（PrtgRequestExclusion）與 PRTG 請求配額，狀態物件給維護頁與診斷匯出讀。
         services.AddSingleton(sp => new PrtgRequestExclusion(
             sp.GetRequiredService<SchedulerRunState>(),

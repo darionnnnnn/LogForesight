@@ -347,7 +347,7 @@ public class EfPrtgStoreTests : IDisposable
         }
     }
 
-    // ── 覆蓋規則（docs/FEEDBACK-82-PLAN.md 第 3 節）：空值（nodata／unknown）不蓋掉既有的 ok，其餘照舊覆蓋 ──
+    // ── 覆蓋規則（docs/PRTG-SPEC.md §2）：空值（nodata／unknown）不蓋掉既有的 ok，其餘照舊覆蓋 ──
 
     private static readonly DateTime OverwritePeriod = new(2026, 8, 31, 9, 0, 0);
     private static readonly DateTime OverwriteT1 = new(2026, 8, 31, 10, 0, 0);

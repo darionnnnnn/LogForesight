@@ -63,6 +63,14 @@ public class RunFailureReasonsTests
     }
 
     [Fact]
+    public void HttpClient逾時的例外走一般入口_也回逾時說明_不是非預期的錯誤()
+    {
+        var ex = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+        Assert.Equal(RunFailureReasons.ExternalTimeout, RunFailureReasons.Describe(ex));
+        Assert.Equal("NetIQ 分析失敗：" + RunFailureReasons.ExternalTimeout, RunFailureReasons.DescribeNetiq(ex));
+    }
+
+    [Fact]
     public void Recorder的Fatal把框架例外原文寫進執行紀錄輸出()
     {
         using var fixture = new EfSqliteFixture();

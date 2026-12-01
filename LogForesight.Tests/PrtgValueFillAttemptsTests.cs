@@ -412,7 +412,7 @@ public sealed class PrtgValueFillAttemptsTests : IDisposable
     [ScaleFact]
     public void 規模_一萬五千顆sensor_整窗缺口掃描()
     {
-        // 補抓服務每小時重掃整個範圍（docs/FEEDBACK-82-PLAN.md 第 13 節 B3 的調整），這裡量整個 Scan：
+        // 補抓服務每小時重掃整個範圍（docs/PRTG-SPEC.md §3d），這裡量整個 Scan：
         // 逐日目標解析（36 天）＋可用小時與紀錄查詢＋規劃。每個 sensor 日只有 1 個可用小時，全部都是缺口（最壞情況）。
         const int sensors = 15_000, perDevice = 10;
         var dir = Path.Combine(Path.GetTempPath(), "lf-scan-scale-" + Guid.NewGuid().ToString("N"));

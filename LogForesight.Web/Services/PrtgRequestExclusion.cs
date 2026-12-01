@@ -16,7 +16,7 @@ public enum PrtgExclusionKind
 }
 
 /// <summary>
-/// 「現在能不能向 PRTG 發請求」的互斥判定（快照服務與數值缺口補抓服務共用；docs/FEEDBACK-82-PLAN.md 定案 B-6）。
+/// 「現在能不能向 PRTG 發請求」的互斥判定（快照服務與數值缺口補抓服務共用；docs/PRTG-SPEC.md §3d）。
 /// 只回答「哪一種維護作業在跑」，暫停文字與狀態代碼由各服務依自己的語境對應。
 /// 判定順序固定：結構同步、手動回填、取數的 PRTG 階段、環境探測。
 /// </summary>

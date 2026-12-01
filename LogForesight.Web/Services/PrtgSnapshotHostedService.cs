@@ -1482,7 +1482,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                 _journalError = null;
                 _journalStopCode = null;
                 _lastSkipReason = null;
-                WriteOutput($"管理者已封存 PRTG 快照待寫檔（{inspection.Rows} 筆，原因 {code}）到 {location}，重新開始採集。", LogLevel.Warn);
+                WriteOutput($"管理者已封存 PRTG 快照待寫檔到 {location}（放棄 {inspection.Rows} 筆舊樣本，含尚未寫入待寫檔的；原因 {code}），重新開始採集。", LogLevel.Warn);
                 RestoreJournalCore(_settingsStore.Get(), allowAutoArchive: false);
                 return new PrtgSnapshotArchiveResult(location, inspection.Rows, inspection.Earliest, inspection.Latest, code);
             }

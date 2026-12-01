@@ -6,7 +6,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 儀表板摘要分段耗時：超過慢操作門檻的段與整體照舊進慢操作清單（docs/FEEDBACK-82-PLAN.md 第 7 節 E0），
+/// 儀表板摘要分段耗時：超過慢操作門檻的段與整體照舊進慢操作清單（docs/WEB-SPEC.md 診斷匯出 `dashboardBodyTimings`），
 /// 未超過門檻的不進清單，兩個出口不互斥。
 /// </summary>
 public class DashboardBodyTimingsSlowOperationTests
