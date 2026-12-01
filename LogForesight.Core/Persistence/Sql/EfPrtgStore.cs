@@ -781,12 +781,14 @@ public sealed class EfPrtgStore
 
     /// <summary>
     /// PRTG 每小時聚合數值 upsert。自然鍵為 (sensor_objid, period_start)。已存在則更新量測欄位與 CreatedAt（供保留期清理），不存在則新增。
+    /// 例外：既有列是 ok 而寫入的是空值（nodata／unknown）時不動該列。回傳實際寫入（新增或覆蓋）的列數。
     /// </summary>
     public int UpsertValues(IReadOnlyList<PrtgValueRow> values)
     {
         var now = DateTime.Now;
         return BatchWrite(values, (ctx, batch) =>
         {
+            var written = 0;
             var sensorIds = batch.Select(v => v.SensorObjid).Distinct().ToList();
             var minTime = batch.Min(v => v.PeriodStart);
             var maxTime = batch.Max(v => v.PeriodStart);
@@ -804,6 +806,9 @@ public sealed class EfPrtgStore
 
                 if (existing.TryGetValue(key, out var row))
                 {
+                    // 空值不蓋掉既有的 ok：兩者都出自 PRTG 自己的小時紀錄，先回過值、之後回空，只可能是 PRTG 端的歷史已清除。
+                    // 被擋下的列不更新 CreatedAt（沒寫入就不延長保留期），也不計入回傳。空值仍覆蓋 sampled（PRTG-SPEC §2）。
+                    if (KeepsExisting(row.Quality, item.Quality)) continue;
                     row.AvgValue = item.AvgValue;
                     row.MinValue = item.MinValue;
                     row.MaxValue = item.MaxValue;
@@ -827,12 +832,18 @@ public sealed class EfPrtgStore
                     ctx.PrtgValues.Add(newRow);
                     existing[key] = newRow;
                 }
+                written++;
             }
 
             ctx.SaveChanges();
-            return batch.Count;
+            return written;
         });
     }
+
+    /// <summary>既有列是 ok、寫入的是空值（nodata／unknown）時保留既有列。</summary>
+    private static bool KeepsExisting(string existingQuality, string incomingQuality) =>
+        existingQuality == PrtgDataQuality.Ok
+        && incomingQuality is PrtgDataQuality.NoData or PrtgDataQuality.Unknown;
 
     /// <summary>
     /// 合併快照計算出的每小時取樣數值（Quality == sampled）。
