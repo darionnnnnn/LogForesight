@@ -422,9 +422,7 @@ internal static class PrtgDailyPipeline
             progress?.Report(RunPhases.PrtgDateRange, days.Count, 0);
 
             // 規則庫判定（迴圈前判一次、印一次既有訊息，所有日期發佈空結果）
-            var prtgRules = KnownIssueCatalog.Rules
-                .Where(r => string.Equals(r.Platform, "prtg", StringComparison.OrdinalIgnoreCase) && r.Enabled)
-                .ToList();
+            var prtgRules = PrtgTrendWindow.EnabledPrtgRules();
 
             var rulesAvailable = prtgRules.Any(r => !string.IsNullOrEmpty(r.PrtgRuleCode));
             rulesAvailableForStat = rulesAvailable;
@@ -1304,17 +1302,14 @@ internal static class PrtgDailyPipeline
     /// <summary>同代碼、同分類有多條啟用規則時取 Id 最小的一條並警告一次（與狀態型規則挑選同一個原則）。</summary>
     private static KnownIssueRule? SelectSingleRule(IReadOnlyList<KnownIssueRule> rules, string code, string category, IRunConsole console)
     {
-        var matches = rules.Where(rule =>
-                string.Equals(rule.PrtgRuleCode, code, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(rule.PrtgSensorCategory, category, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(rule => rule.Id, StringComparer.Ordinal).ToArray();
-        if (matches.Length > 1)
+        var selected = PrtgTrendWindow.SelectRule(rules, code, category, out var matchCount);
+        if (matchCount > 1)
         {
-            var warning = $"PRTG 規則 {code}（分類 {category}）有 {matches.Length} 筆啟用，採用 Id 最小的「{matches[0].Id}」。";
+            var warning = $"PRTG 規則 {code}（分類 {category}）有 {matchCount} 筆啟用，採用 Id 最小的「{selected!.Id}」。";
             Log.Warn(warning);
             console.WriteLine("  ⚠ " + warning);
         }
-        return matches.FirstOrDefault();
+        return selected;
     }
 
     /// <summary>

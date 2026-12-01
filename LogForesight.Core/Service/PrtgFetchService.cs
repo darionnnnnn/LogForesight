@@ -1498,7 +1498,7 @@ public sealed class PrtgFetchService
             }
 
             if (supplement) run.Supplemented[index] = true;
-            var query = $"api/historicdata.json?id={target.Objid}&avg={HistoricAverageSeconds}&sdate={run.Sdate}&edate={run.Edate}";
+            var query = HistoricDayQuery(target.Objid, run.Sdate, run.Edate);
             requestPhase = true;
             sentGeneration = run.Gate.Generation;
             var json = await _client.GetJsonAsync(query, ct);
@@ -1507,13 +1507,12 @@ public sealed class PrtgFetchService
             // 暫停拉起之前就送出的慢回應不算：它不能證明 PRTG 在這次暫停之後恢復了
             run.Session.RecordSuccess(sentGeneration);
 
-            var rows = ParseHistoricData(json, target.Objid, out var unparsed, out var stringFallback, out var zoneDrift);
-            // 有些 PRTG 版本可能忽略 sdate/edate；不能因為 API 回了更多列就寫入請求日以外的資料。
-            var outsideDay = rows.RemoveAll(r => r.PeriodStart < run.Day.Date || r.PeriodStart >= run.Day.Date.AddDays(1));
-            if (outsideDay > 0) Interlocked.Add(ref run.OutsideDay, outsideDay);
-            if (unparsed > 0) Interlocked.Add(ref run.Unparsed, unparsed);
-            if (stringFallback > 0) Interlocked.Add(ref run.StringFallback, stringFallback);
-            if (zoneDrift > 0) Interlocked.Add(ref run.ZoneDrift, zoneDrift);
+            var parsed = ParseHistoricDayRows(json, target.Objid, run.Day);
+            var rows = parsed.Rows;
+            if (parsed.OutsideDay > 0) Interlocked.Add(ref run.OutsideDay, parsed.OutsideDay);
+            if (parsed.Unparsed > 0) Interlocked.Add(ref run.Unparsed, parsed.Unparsed);
+            if (parsed.StringFallback > 0) Interlocked.Add(ref run.StringFallback, parsed.StringFallback);
+            if (parsed.ZoneDrift > 0) Interlocked.Add(ref run.ZoneDrift, parsed.ZoneDrift);
             if (rows.Count > 0)
             {
                 // 逐 sensor 寫入資料庫後立即釋放記憶體，絕不累積成大清單一次寫入
@@ -1537,6 +1536,81 @@ public sealed class PrtgFetchService
             Interlocked.CompareExchange(ref run.FirstFailureMessage, ex.Message, null);
             if (retryable) OnRetryableValueFailure(run, (PrtgClientException)ex, sentGeneration, ct);
         }
+    }
+
+    /// <summary>單顆 sensor 單日的 historicdata 查詢字串（夜間取數與缺口補抓共用）。</summary>
+    private static string HistoricDayQuery(long sensorObjid, string sdate, string edate) =>
+        $"api/historicdata.json?id={sensorObjid}&avg={HistoricAverageSeconds}&sdate={sdate}&edate={edate}";
+
+    /// <summary>historicdata 回應解析並移除請求日以外的列之後的結果與各項計數。</summary>
+    private readonly record struct HistoricDayRows(List<PrtgValueRow> Rows, int OutsideDay, int Unparsed, int StringFallback, int ZoneDrift);
+
+    /// <summary>
+    /// 解析 historicdata 回應，並移除請求日以外的列。
+    /// 有些 PRTG 版本可能忽略 sdate/edate；不能因為 API 回了更多列就寫入請求日以外的資料。
+    /// </summary>
+    private static HistoricDayRows ParseHistoricDayRows(string json, long sensorObjid, DateTime day)
+    {
+        var rows = ParseHistoricData(json, sensorObjid, out var unparsed, out var stringFallback, out var zoneDrift);
+        var outsideDay = rows.RemoveAll(r => r.PeriodStart < day.Date || r.PeriodStart >= day.Date.AddDays(1));
+        return new HistoricDayRows(rows, outsideDay, unparsed, stringFallback, zoneDrift);
+    }
+
+    /// <summary>
+    /// 缺口補抓用的單次取數：只送一個 historicdata 請求，不經暫停閘、補抓輪與資源守門的等待
+    /// （「現在能不能送」由呼叫端在送出之前判斷）。只寫入 <c>PeriodStart &lt; writeBefore</c> 的小時：
+    /// 進行中與未來的小時一律丟棄，免得空值蓋掉之後才到的快照值、或把進行中的小時當整小時寫成 ok。
+    /// 取消（OCE 且 <paramref name="ct"/> 已取消）照常往外擲；其餘失敗一律回報種類、不往外擲。
+    /// </summary>
+    public async Task<PrtgSingleFetchResult> FetchSensorDayOnceAsync(
+        long sensorObjid, DateTime day, DateTime writeBefore, CancellationToken ct)
+    {
+        var query = HistoricDayQuery(sensorObjid, day.Date.ToString("yyyy-MM-dd-00-00-00"),
+            day.Date.AddDays(1).ToString("yyyy-MM-dd-00-00-00"));
+        string json;
+        try
+        {
+            json = await _client.GetJsonAsync(query, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            // HttpClient 逾時的 TaskCanceledException 也是 OCE，但呼叫端沒有取消：可重試
+            return new PrtgSingleFetchResult(PrtgSingleFetchKind.Retryable, 0);
+        }
+        catch (PrtgClientException ex)
+        {
+            return new PrtgSingleFetchResult(ClassifySingleFetchFailure(ex), 0);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "[PRTG] 缺口補抓取數失敗（sensor {Sensor}，{Day:yyyy-MM-dd}）", sensorObjid, day);
+            return new PrtgSingleFetchResult(PrtgSingleFetchKind.Failed, 0);
+        }
+
+        try
+        {
+            var rows = ParseHistoricDayRows(json, sensorObjid, day).Rows;
+            rows.RemoveAll(r => r.PeriodStart >= writeBefore);
+            var written = rows.Count > 0 ? _store.UpsertValues(rows) : 0;
+            return new PrtgSingleFetchResult(PrtgSingleFetchKind.Success, written);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            Log.Warn(ex, "[PRTG] 缺口補抓解析或寫入失敗（sensor {Sensor}，{Day:yyyy-MM-dd}）", sensorObjid, day);
+            return new PrtgSingleFetchResult(PrtgSingleFetchKind.Failed, 0);
+        }
+    }
+
+    /// <summary>憑證被拒（含 HTTP 401／403）→ 拒絕存取；永久拒絕沿用 <see cref="IsPermanentFailure"/>；可重試只看 <see cref="PrtgTablePager.IsRetryable"/>。</summary>
+    private static PrtgSingleFetchKind ClassifySingleFetchFailure(PrtgClientException ex)
+    {
+        if (ex.Kind == PrtgFailureKind.Credential || ex.StatusCode is 401 or 403) return PrtgSingleFetchKind.AccessDenied;
+        if (IsPermanentFailure(ex)) return PrtgSingleFetchKind.Permanent;
+        return PrtgTablePager.IsRetryable(ex) ? PrtgSingleFetchKind.Retryable : PrtgSingleFetchKind.Failed;
     }
 
     /// <summary>可重試失敗的處理：判定在 <see cref="PauseSession"/>（與逐台路徑同一份），這裡只負責出聲與冷卻。</summary>
