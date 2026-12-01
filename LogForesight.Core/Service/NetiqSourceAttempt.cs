@@ -349,19 +349,4 @@ public static class NetiqSourceAttempt
         }
         return total;
     }
-
-    public static void Mark(StorageBackend backend, long hostId, DateTime day, string status)
-    {
-        lock (EfAnalysisRecordStore.LockFor(hostId, day))
-        {
-            using var ctx = backend.CreateContext();
-            var row = ctx.DailyRecords.SingleOrDefault(r => r.HostId == hostId && r.RecordDate == day.Date);
-            if (row == null || row.DetailPruned) return;
-            var record = JsonSerializer.Deserialize<DailyAnalysisRecord>(row.ContentJson);
-            if (record == null || record.LogSource != AnalysisLogSource.Netiq) return;
-            record.LatestNetiqAttemptStatus = status; record.LatestNetiqAttemptAtUtc = DateTime.UtcNow;
-            row.ContentJson = JsonSerializer.Serialize(record);
-            ctx.SaveChanges();
-        }
-    }
 }

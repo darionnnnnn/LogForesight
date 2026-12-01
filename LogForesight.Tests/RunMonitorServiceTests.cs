@@ -88,9 +88,7 @@ public class RunMonitorServiceTests : IDisposable
 
         NetiqSourceAttempt.RecordBatch(_attemptBackend, new[] { host.HostId }, dataDate, 3001, "success");
         NetiqSourceAttempt.RecordBatch(_attemptBackend, new[] { host.HostId }, dataDate, 3002, "running");
-        NetiqSourceAttempt.Mark(_attemptBackend, host.HostId, dataDate, "running");
         NetiqSourceAttempt.RecordBatch(_attemptBackend, new[] { host.HostId }, dataDate, 3002, "failed");
-        NetiqSourceAttempt.Mark(_attemptBackend, host.HostId, dataDate, "failed");
         DailyAnalysisRecord failedRecord;
         using (var ctx = _attemptBackend.CreateContext())
             failedRecord = System.Text.Json.JsonSerializer.Deserialize<DailyAnalysisRecord>(ctx.DailyRecords.Single(row => row.HostId == host.HostId).ContentJson)!;
@@ -104,7 +102,10 @@ public class RunMonitorServiceTests : IDisposable
         Assert.Equal(1, Assert.Single(service.GetDaySummaries(1, 1, 30)).FailedCount);
 
         NetiqSourceAttempt.RecordBatch(_attemptBackend, new[] { host.HostId }, dataDate, 3003, "success");
-        NetiqSourceAttempt.Mark(_attemptBackend, host.HostId, dataDate, "success");
+        // 成功時父紀錄的嘗試狀態由分析管線重寫主機日紀錄寫入（NetiqPipelineService：狀態設 success 後 ReplaceDay），不是帳本
+        failedRecord.LatestNetiqAttemptStatus = "success";
+        failedRecord.LatestNetiqAttemptAtUtc = DateTime.UtcNow;
+        _attemptBackend.RecordStore().ReplaceDay(failedRecord);
         Assert.Equal("success", Assert.Single(RunMonitorServiceTestExtensions.AllDayRows(service, dataDate)).Status);
         Assert.Equal(1, Assert.Single(service.GetDaySummaries(1, 1, 30)).SuccessCount);
         using (var ctx = _attemptBackend.CreateContext())
