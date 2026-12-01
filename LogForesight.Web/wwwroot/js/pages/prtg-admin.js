@@ -22,6 +22,7 @@ import { parseProbeSensorTypes } from '../core/prtg-probe-types.js';
 import { uploadDiagnosticFile, getDiagnosticTransfer, abandonDiagnosticTransfer } from '../core/prtg-diagnostic-upload.js';
 import { evaluateScheduledAcceptance } from '../core/prtg-acceptance.js';
 import { copyText } from '../core/clipboard.js';
+import { renderGapFill } from '../core/prtg-gap-fill.js';
 
 bindTabs(document.getElementById('prtg-tabs'), { hash: true });
 
@@ -1195,6 +1196,7 @@ function renderPrtgMirror(data) {
     setTxt('prtg-mirror-whitelist-count', formatNumber(data.whitelistSensorCount));
     setTxt('prtg-mirror-whitelist-mapped', formatNumber(data.onMappedDeviceCount));
 
+    renderGapFill(document.getElementById('prtg-mirror-gapfill'), data.valueGapFill, { formatNumber, formatDateTime });
     renderPrtgFreshness(data.freshness ?? []);
 }
 

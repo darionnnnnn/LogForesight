@@ -1253,6 +1253,26 @@ public sealed class EfPrtgStore
         return result;
     }
 
+    /// <summary>
+    /// 詢問時刻落在 <paramref name="sinceInclusive"/>（含）之後的補抓紀錄，依結果計數：
+    /// Filled＝補回、StillShort＝確認無資料（Rejected 不計）。只回計數、不把整表讀回記憶體。
+    /// 每個 sensor 日只有最後一次詢問的紀錄，所以同一日重複詢問只算最後那一次。
+    /// </summary>
+    public (int Filled, int StillShort) CountFillAttemptsSince(DateTime sinceInclusive)
+    {
+        using var __perf = _performance.Measure("prtg:CountFillAttemptsSince");
+        using var ctx = _contextFactory();
+        var groups = ctx.PrtgValueFillAttempts.AsNoTracking()
+            .Where(a => a.AskedAt >= sinceInclusive
+                        && (a.Result == PrtgFillAttemptResults.Filled || a.Result == PrtgFillAttemptResults.StillShort))
+            .GroupBy(a => a.Result)
+            .Select(g => new { Result = g.Key, Count = g.Count() })
+            .ToList();
+        return (
+            groups.FirstOrDefault(g => g.Result == PrtgFillAttemptResults.Filled)?.Count ?? 0,
+            groups.FirstOrDefault(g => g.Result == PrtgFillAttemptResults.StillShort)?.Count ?? 0);
+    }
+
     /// <summary>寫入或覆蓋單筆補抓紀錄（同 sensor＋日就更新，第二次詢問覆蓋第一次）。</summary>
     public void SaveFillAttempt(PrtgValueFillAttempt attempt)
     {

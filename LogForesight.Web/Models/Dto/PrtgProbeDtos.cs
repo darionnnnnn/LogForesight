@@ -101,6 +101,37 @@ public class PrtgMirrorStatusDto
     public LogForesight.Web.Controllers.Api.PrtgSnapshotJournalDto? SnapshotJournal { get; set; }
     /// <summary>各類資料最後一次成功擷取的紀錄（鏡像頁「擷取紀錄」表）</summary>
     public List<PrtgFreshnessDto> Freshness { get; set; } = new();
+    /// <summary>數值缺口補抓的狀態（維護頁「鏡像狀態」與診斷匯出共用同一份組裝）</summary>
+    public PrtgValueGapFillDto ValueGapFill { get; set; } = new();
+}
+
+/// <summary>
+/// 數值缺口補抓的狀態：只有計數、代碼與原因文字，不含感測器名稱或編號。
+/// 由 <see cref="LogForesight.Web.Services.PrtgValueGapFillStatusProvider"/> 組裝，維護頁與診斷匯出共用。
+/// </summary>
+public class PrtgValueGapFillDto
+{
+    /// <summary>true＝最近一次檢查沒有送請求且屬於暫停；沒有缺口不算暫停</summary>
+    public bool Paused { get; set; }
+    /// <summary>狀態代碼（<see cref="LogForesight.Web.Services.PrtgValueGapFillCodes"/>）</summary>
+    public string Code { get; set; } = string.Empty;
+    /// <summary>中文原因文字</summary>
+    public string Text { get; set; } = string.Empty;
+    public DateTime? PausedSince { get; set; }
+    public DateTime? LastScanAt { get; set; }
+    /// <summary>待補缺口數；尚未掃描為 null，掃過且沒有缺口是 0</summary>
+    public int? PendingGaps { get; set; }
+    /// <summary>停止回報的感測器數</summary>
+    public int StoppedSensors { get; set; }
+    public int IntervalMinutes { get; set; }
+    /// <summary>近 24 小時補回的缺口數（紀錄結果 filled）</summary>
+    public int FilledLast24h { get; set; }
+    /// <summary>近 24 小時確認 PRTG 端沒有更多資料的缺口數（紀錄結果 still_short）</summary>
+    public int StillShortLast24h { get; set; }
+    /// <summary>待補量大（超過一天能補的量）：建議改用歷史回填</summary>
+    public bool IsHeavy { get; set; }
+    /// <summary>量大時以每分鐘補 1 個估計的補完小時數（無條件進位）；不量大為 null</summary>
+    public int? EstimatedHours { get; set; }
 }
 
 /// <summary>

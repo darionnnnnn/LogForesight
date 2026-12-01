@@ -1606,6 +1606,77 @@
     ]
   },
   {
+    "name": "PRTG維護-鏡像狀態-數值缺口補抓",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "steps": [
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge"
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "近 24 小時補回"
+        }
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "停止回報"
+        }
+      }
+    ]
+  },
+  {
+    "name": "PRTG維護-鏡像狀態-數值缺口補抓量大暫停",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "steps": [
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge"
+      },
+      {
+        "patchApi": {
+          "/api/admin/settings/prtg-mirror": {
+            "valueGapFill": {
+              "paused": true,
+              "code": "backoff",
+              "text": "PRTG 請求失敗，退避中",
+              "pausedSince": "$now-7200",
+              "lastScanAt": "$now-600",
+              "pendingGaps": 123456,
+              "stoppedSensors": 1234,
+              "intervalMinutes": 60,
+              "filledLast24h": 1440,
+              "stillShortLast24h": 99999,
+              "isHeavy": true,
+              "estimatedHours": 2058
+            }
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge--warning",
+        "timeout": 15000
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "建議改用歷史回填"
+        }
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "123,456"
+        }
+      }
+    ]
+  },
+  {
     "name": "互動-PRTG維護-連線測試失敗訊息",
     "role": "ui-admin",
     "path": "/admin/prtg",

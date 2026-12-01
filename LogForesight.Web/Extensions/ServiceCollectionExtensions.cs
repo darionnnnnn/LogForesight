@@ -495,7 +495,8 @@ public static class ServiceCollectionExtensions
             () => sp.GetRequiredService<RunExportDeidentifierFactory>().Create(),
             sqliteHeap: sp.GetRequiredService<StorageBackend>().TryReadSqliteHeap,
             upgradeMechanisms: sp.GetRequiredService<UpgradeMechanismRegistry>(),
-            dashboardTimings: sp.GetRequiredService<DashboardBodyTimings>()));
+            dashboardTimings: sp.GetRequiredService<DashboardBodyTimings>(),
+            valueGapFill: sp.GetRequiredService<PrtgValueGapFillStatusProvider>()));
 
         // 升級期機制完成狀態登錄表（診斷匯出用，無狀態、只讀既有狀態 API）與儀表板摘要分段耗時統計（行程內、固定段數）
         services.AddSingleton<UpgradeMechanismRegistry>(sp => UpgradeMechanismRegistry.ForSite(
@@ -683,6 +684,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<PrtgValueGapFillState>(),
             sp.GetRequiredService<TimeProvider>()));
         services.AddHostedService(sp => sp.GetRequiredService<PrtgValueGapFillHostedService>());
+        // 維護頁鏡像狀態與診斷匯出共用的補抓狀態組裝（狀態快照＋近 24 小時紀錄計數）
+        services.AddSingleton<PrtgValueGapFillStatusProvider>();
 
         // 「重算今天的 PRTG 對應」的共用入口（docs/PRTG-SPEC.md §4）：
         // 人工對應／IP 排除／主機主檔變更三條路徑共用同一份實作

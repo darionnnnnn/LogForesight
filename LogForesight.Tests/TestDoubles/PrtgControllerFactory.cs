@@ -72,13 +72,15 @@ internal static class PrtgControllerFactory
 
     public static PrtgScopeEstimateController ScopeEstimate(ISystemSettingsService settings, StorageBackend backend,
         IHostStore? hosts = null, PrtgSnapshotHostedService? snapshot = null, IVisibilityService? visibility = null,
-        ICurrentUser? currentUser = null, PrtgScopePurgeAuthorizationService? scopePurgeAuthorization = null)
+        ICurrentUser? currentUser = null, PrtgScopePurgeAuthorizationService? scopePurgeAuthorization = null,
+        PrtgValueGapFillStatusProvider? valueGapFill = null)
     {
         hosts ??= Hosts(backend);
         currentUser ??= FullUser();
         return new PrtgScopeEstimateController(settings, backend, hosts, snapshot ?? Snapshot(backend, hosts),
             visibility ?? AllVisible(hosts), currentUser,
-            scopePurgeAuthorization ?? PurgeAuthorization(backend, hosts, currentUser), new LogForesight.Core.Service.PrtgAddressResolver());
+            scopePurgeAuthorization ?? PurgeAuthorization(backend, hosts, currentUser), new LogForesight.Core.Service.PrtgAddressResolver(),
+            valueGapFill ?? new PrtgValueGapFillStatusProvider(new PrtgValueGapFillState(), backend, TimeProvider.System));
     }
 
     public static PrtgBackfillAdminController BackfillAdmin(StorageBackend backend, IAuditService audit,

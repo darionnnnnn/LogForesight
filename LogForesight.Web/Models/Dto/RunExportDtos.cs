@@ -29,6 +29,30 @@ public sealed record RunExportDocument
 
     /// <summary>儀表板摘要主體（未命中快取時）的分段耗時；一次都沒有未命中時仍輸出、次數為 0</summary>
     public ExportDashboardBodyTimingsDto DashboardBodyTimings { get; init; } = new();
+
+    /// <summary>PRTG 數值缺口補抓的狀態（與維護頁鏡像狀態同一份組裝；只有計數、代碼與原因文字）</summary>
+    public ExportPrtgValueGapFillDto PrtgValueGapFill { get; init; } = new();
+}
+
+/// <summary>
+/// 數值缺口補抓的匯出節：attached 為 false＝匯出服務沒有接上補抓狀態（例如測試），其餘欄位都是空值。
+/// 不含感測器名稱或編號。
+/// </summary>
+public sealed record ExportPrtgValueGapFillDto
+{
+    public bool Attached { get; init; }
+    public bool Paused { get; init; }
+    public string? Code { get; init; }
+    public string? Text { get; init; }
+    public string? PausedSince { get; init; }
+    public string? LastScanAt { get; init; }
+    public int? PendingGaps { get; init; }
+    public int StoppedSensors { get; init; }
+    public int IntervalMinutes { get; init; }
+    public int FilledLast24h { get; init; }
+    public int StillShortLast24h { get; init; }
+    public bool IsHeavy { get; init; }
+    public int? EstimatedHours { get; init; }
 }
 
 /// <summary>升級期機制一列：status 為 completed／pending／undeterminable／no-flag 四種固定字串之一</summary>
