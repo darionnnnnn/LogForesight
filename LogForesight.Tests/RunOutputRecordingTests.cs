@@ -157,9 +157,12 @@ public class RunOutputRecordingTests
 
         var fatal = store.GetLogs(runId).Where(l => l.Level == "Fatal").ToList();
         Assert.Single(fatal);
-        Assert.Contains("boom", fatal[0].Message);
+        // 訊息欄是 RunFailureReasons 的固定說明（框架例外不露原文，第 82 輪 C2）；原文在同一列的例外文字欄
+        Assert.DoesNotContain("boom", fatal[0].Message);
+        Assert.Contains("InvalidOperationException", fatal[0].Message);
         Assert.Equal("Orchestrator", fatal[0].Logger);
         Assert.Contains("InvalidOperationException", fatal[0].ExceptionText);
+        Assert.Contains("boom", fatal[0].ExceptionText);
         Assert.Equal(1, store.GetRun(runId)!.ErrorCount);
     }
 
