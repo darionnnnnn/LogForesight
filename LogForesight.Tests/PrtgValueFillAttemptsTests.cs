@@ -458,11 +458,79 @@ public sealed class PrtgValueFillAttemptsTests : IDisposable
                 .AddInterceptors(counter).Options;
             var store = new EfPrtgStore(() => new LfDbContext(tracked));
             var records = new EfAnalysisRecordStore(() => new LfDbContext(tracked), "test");
+            var managedBefore = GC.GetTotalAllocatedBytes(precise: true);
             var sw = Stopwatch.StartNew();
             var plan = PrtgValueGapScanner.Scan(store, records, ["diskfree"], 180, Array.Empty<KnownIssueRule>(), clock);
             sw.Stop();
-            _out.WriteLine($"整窗掃描耗時 {sw.Elapsed.TotalSeconds:F2} 秒；送出 SQL {counter.Reads} 次；缺口總數 {plan.TotalGaps:N0}；清單 {plan.Items.Count} 筆");
+            var allocatedMb = (GC.GetTotalAllocatedBytes(precise: true) - managedBefore) / (1024 * 1024);
+            _out.WriteLine($"整窗掃描耗時 {sw.Elapsed.TotalSeconds:F2} 秒；送出 SQL {counter.Reads} 次；配置約 {allocatedMb:N0} MiB；缺口總數 {plan.TotalGaps:N0}；清單 {plan.Items.Count} 筆");
             Assert.Equal(sensors * 36, plan.TotalGaps);
+            Assert.True(sw.Elapsed.TotalSeconds < 60, $"整窗掃描 {sw.Elapsed.TotalSeconds:F1} 秒，超過 60 秒");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [ScaleFact]
+    public void 規模_一萬五千顆sensor_整窗缺口掃描_紀錄表滿載()
+    {
+        // 紀錄表上限「感測器數 × 範圍天數」：每顆 sensor 過去 35 天都有一筆「補抓後 0」的紀錄（525,000 筆），
+        // 掃描要把範圍內紀錄全部讀進來判定「最多問兩次」與「停止回報」。結果應是全部停止回報、沒有可挑的缺口。
+        const int sensors = 15_000, perDevice = 10;
+        var dir = Path.Combine(Path.GetTempPath(), "lf-scan-scale-att-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var dbPath = Path.Combine(dir, "scale.db");
+        var counter = new CountingInterceptor();
+        try
+        {
+            var plain = new DbContextOptionsBuilder<LfDbContext>().UseSqlite($"Data Source={dbPath}").Options;
+            using (var ctx = new LfDbContext(plain)) { ctx.Database.EnsureCreated(); }
+            var now = new DateTime(2026, 12, 1, 15, 0, 0);
+            var today = now.Date;
+            var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(now, TimeSpan.Zero));
+            clock.SetLocalTimeZone(TimeZoneInfo.Utc);
+            var setupStore = new EfPrtgStore(() => new LfDbContext(plain));
+            var devices = sensors / perDevice;
+            setupStore.ReplaceHostMapForDate(today, Enumerable.Range(1, devices).Select(d => new PrtgHostMapRow
+                { DeviceObjid = d, HostId = d, MapStatus = PrtgMapStatus.Ok }).ToArray());
+            setupStore.UpsertSensors(Enumerable.Range(1, sensors).Select(s => new PrtgSensorRow
+                { Objid = s, DeviceObjid = (s - 1) / perDevice + 1, Name = $"s{s}", SensorType = "diskfree" }).ToArray(), DateTime.Now);
+            using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                conn.Open();
+                using var tx = conn.BeginTransaction();
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO lf_prtg_value_fill_attempts (sensor_objid, day, asked_at, result, day_settled, usable_before, usable_after) VALUES ($s,$d,$a,'still_short',1,0,0)";
+                var ps = cmd.Parameters.Add("$s", SqliteType.Integer);
+                var pd = cmd.Parameters.Add("$d", SqliteType.Text);
+                var pa = cmd.Parameters.Add("$a", SqliteType.Text);
+                for (var s = 1; s <= sensors; s++)
+                    for (var d = 1; d <= 35; d++)
+                    {
+                        ps.Value = s;
+                        pd.Value = today.AddDays(-d).ToString("yyyy-MM-dd HH:mm:ss");
+                        pa.Value = today.AddDays(-d + 1).ToString("yyyy-MM-dd HH:mm:ss");
+                        cmd.ExecuteNonQuery();
+                    }
+                tx.Commit();
+            }
+
+            var tracked = new DbContextOptionsBuilder<LfDbContext>().UseSqlite($"Data Source={dbPath}")
+                .AddInterceptors(counter).Options;
+            var store = new EfPrtgStore(() => new LfDbContext(tracked));
+            var records = new EfAnalysisRecordStore(() => new LfDbContext(tracked), "test");
+            var managedBefore = GC.GetTotalAllocatedBytes(precise: true);
+            var sw = Stopwatch.StartNew();
+            var plan = PrtgValueGapScanner.Scan(store, records, ["diskfree"], 180, Array.Empty<KnownIssueRule>(), clock);
+            sw.Stop();
+            var allocatedMb = (GC.GetTotalAllocatedBytes(precise: true) - managedBefore) / (1024 * 1024);
+            _out.WriteLine($"紀錄表滿載整窗掃描耗時 {sw.Elapsed.TotalSeconds:F2} 秒；送出 SQL {counter.Reads} 次；配置約 {allocatedMb:N0} MiB；缺口總數 {plan.TotalGaps:N0}；停止回報 {plan.StoppedSensors:N0} 顆");
+            Assert.Equal(0, plan.TotalGaps);
+            Assert.Equal(sensors, plan.StoppedSensors);
             Assert.True(sw.Elapsed.TotalSeconds < 60, $"整窗掃描 {sw.Elapsed.TotalSeconds:F1} 秒，超過 60 秒");
         }
         finally

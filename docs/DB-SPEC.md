@@ -521,7 +521,7 @@ lf_prtg_transfer_chunks: PK(transfer_id, ordinal)
 | `AuditRetentionDays` | 730 | 稽核類：`audit`、**`handling_log`（處理歷程）**、`lf_permission_changes`（依 `created_at`，含 `raw_text` 原始訊息全文，見其定義區塊） |
 | `RunLogRetentionDays` | 120 | 執行歷程：`batch_runs`／`batch_run_logs`／`import_logs` |
 | `ReportRetentionDays` | 180 | 報告全文：`lf_reports`（風險報告／體檢報告／權限異動報告），依 `created_at` 判定。**不可大於 `RetentionDays`**（前後端皆驗證，讀取端另取小）：報告全文存在資料庫，而超過 `RetentionDays` 之後對應的分析紀錄已被清除，那些報告在 Web 上不再有任何入口可點開，留著只是佔空間 |
-| `PrtgRetentionDays` | 180 | PRTG 鏡像資料：`lf_prtg_values`／`lf_prtg_sampled_batches`／`lf_prtg_state_changes`／`lf_prtg_host_map`，依 `created_at` 判定。**不可大於 `RetentionDays`**（寫入時驗證，讀取端 `RuntimeSettingsResolver` 另取小）。`lf_prtg_devices`／`lf_prtg_sensors` 是結構鏡像，不依保留期清，但同步成功後會刪除本趟沒刷新到的列，且 sensors 只含取數範圍內裝置（PRTG-SPEC §3c）；`lf_prtg_manual_map` 是人工指定的對應結果、`lf_prtg_ip_excludes` 是人工指定的排除範圍，兩者長期有效，**不清** |
+| `PrtgRetentionDays` | 180 | PRTG 鏡像資料：`lf_prtg_values`／`lf_prtg_sampled_batches`／`lf_prtg_state_changes`／`lf_prtg_host_map`，依 `created_at` 判定；`lf_prtg_value_fill_attempts` 依 `day` 判定（同一截止日），另由補抓服務每天依補抓範圍清除範圍外的列（docs/PRTG-SPEC.md §3d）。**不可大於 `RetentionDays`**（寫入時驗證，讀取端 `RuntimeSettingsResolver` 另取小）。`lf_prtg_devices`／`lf_prtg_sensors` 是結構鏡像，不依保留期清，但同步成功後會刪除本趟沒刷新到的列，且 sensors 只含取數範圍內裝置（PRTG-SPEC §3c）；`lf_prtg_manual_map` 是人工指定的對應結果、`lf_prtg_ip_excludes` 是人工指定的排除範圍，兩者長期有效，**不清** |
 
 七個天數的**下限一律 90 天**（`SystemSettings.MinRetentionDays`），寫入時驗證；
 `RetentionDays`／`RunLogRetentionDays`／`AuditRetentionDays` 讀取端不 clamp，既有部署存過的
@@ -953,6 +953,7 @@ AI 整理的稽核動作為 `ai_note_tidy`，寫在既有稽核紀錄，僅記�
 | `prtg_import_diagnostic_*` | 舊版遺留，已無寫入端；`RetentionPruner` 每輪最多清 100 份 | 舊版隔離診斷匯入 |
 | `permission_changes_dedupe_hash_done` | `PermissionChangeDedupeBackfiller.Run`（回填完成且無 NULL 時寫） | 權限異動去重鍵雜湊欄回填完成的紀錄（版本字串），沒有讀取端：就緒與否每次啟動以索引可 seek 的 `dedupe_key_hash IS NULL` EXISTS 判定，有待補列就由背景回填補齊 |
 | `work_order_outbox_drops` | `WorkOrderOutboxDropStore`（`WorkOrderOutboxStore` 丟棄項目時寫；健康頁讀） | 交辦 outbox 超過上限丟棄的紀錄：近期累計筆數與最近一次丟棄時間；與 outbox 分開，健康頁讀它不必反序列化整份 outbox |
+| `prtg_value_fill_attempts_threshold` | `SchemaUpgrader.InvalidateFillAttemptsOnThresholdChange`（啟動升級時讀寫） | 補抓紀錄的缺口門檻版本（`MinDailyUsableHours`）；與目前門檻不同時清空 `lf_prtg_value_fill_attempts` |
 | `risky_events_source_key_done` | `TopIssueBackfiller.RunRiskySourceKeys`（回填完成且無 NULL 時寫；啟動時讀） | 風險事件來源鍵回填完成標記（版本字串）；存在即不再掃 `lf_risky_events`。只會因「部分還原資料庫」而與實際資料不符，此時刪除該列即可重跑 |
 
 - `lf_blobs.version` 同時作快取版本與 EF 併發權杖；`system_settings` JSON 的 `revision` 每次成功更新換 GUID（舊資料為 `legacy`），API 的預期版本在 `Mutate` 內比對。
