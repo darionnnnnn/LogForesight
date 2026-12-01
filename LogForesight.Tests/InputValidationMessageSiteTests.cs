@@ -182,7 +182,8 @@ public class InputValidationMessageSiteTests
         var at = await site.PostAsync("api/admin/settings/prtg-import-transfers", Body(DefaultInputLimitsFilter.DefaultMaxStringLength));
 
         Assert.True(over.Status == HttpStatusCode.BadRequest, over.Status + " " + over.Message);
-        Assert.Contains("PackageSha256", over.Message);
+        // 訊息不露 C# 屬性名（第 82 輪 C3）：請求 DTO 沒有顯示名稱，以「輸入內容」指稱
+        Assert.DoesNotContain("PackageSha256", over.Message);
         Assert.Contains("內容過長", over.Message);
         Assert.DoesNotContain("內容過長", at.Message);
     }
@@ -237,9 +238,31 @@ public class InputValidationCoverageGuardTests
                 : new System.ComponentModel.DataAnnotations.RequiredAttribute(),
                 typeof(string), displayName: null);
             Assert.NotNull(message);
-            if (type != typeof(System.ComponentModel.DataAnnotations.RequiredAttribute))
-                Assert.DoesNotContain("{0}", message);
+            Assert.DoesNotContain("{0}", message);
         }
+    }
+
+    [Theory]
+    [InlineData(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute))]
+    [InlineData(typeof(System.ComponentModel.DataAnnotations.EmailAddressAttribute))]
+    public void 有Display時訊息以顯示名稱開頭(Type type)
+    {
+        var attribute = (System.ComponentModel.DataAnnotations.ValidationAttribute)Activator.CreateInstance(type)!;
+        var message = ChineseModelBindingMessages.DefaultMessageFor(attribute, typeof(string), displayName: "帳號");
+        Assert.StartsWith("「{0}」", message);
+    }
+
+    [Fact]
+    public void 必填訊息在沒有Display時不代入屬性名()
+    {
+        var attribute = new System.ComponentModel.DataAnnotations.RequiredAttribute
+        {
+            ErrorMessage = ChineseModelBindingMessages.DefaultMessageFor(
+                new System.ComponentModel.DataAnnotations.RequiredAttribute(), typeof(string), displayName: null)
+        };
+        var formatted = attribute.FormatErrorMessage("PackageSha256");
+        Assert.DoesNotContain("PackageSha256", formatted);
+        Assert.Contains("必填", formatted);
     }
 
     // ── E2：請求本文型別一律在 LogForesight.Web.Models* ───────────────────────

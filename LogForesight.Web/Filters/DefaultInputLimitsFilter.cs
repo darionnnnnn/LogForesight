@@ -30,9 +30,9 @@ public sealed class DefaultInputLimitsFilter : IActionFilter
             {
                 var value = property.GetValue(argument);
                 if (value is string text && text.Length > DefaultMaxStringLength)
-                    throw DomainException.Validation($"「{property.Name}」的內容過長（上限 {DefaultMaxStringLength:N0} 字）。");
+                    throw DomainException.Validation($"輸入內容過長（上限 {DefaultMaxStringLength:N0} 字）。");
                 if (CountOf(value) > DefaultMaxCollectionCount)
-                    throw DomainException.Validation($"「{property.Name}」的項目過多（上限 {DefaultMaxCollectionCount:N0} 筆）。");
+                    throw DomainException.Validation($"輸入的項目過多（上限 {DefaultMaxCollectionCount:N0} 筆）。");
             }
         }
     }
