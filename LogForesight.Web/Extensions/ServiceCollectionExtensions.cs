@@ -667,6 +667,23 @@ public static class ServiceCollectionExtensions
         });
         services.AddHostedService(sp => sp.GetRequiredService<PrtgSnapshotHostedService>());
 
+        // PRTG 數值缺口補抓常駐服務（docs/FEEDBACK-82-PLAN.md 批次 B3）：每分鐘最多一個 historicdata 請求；
+        // 與快照服務共用互斥判定（PrtgRequestExclusion）與 PRTG 請求配額，狀態物件給維護頁與診斷匯出讀。
+        services.AddSingleton(sp => new PrtgRequestExclusion(
+            sp.GetRequiredService<SchedulerRunState>(),
+            sp.GetRequiredService<PrtgStructureSyncService>(),
+            sp.GetRequiredService<PrtgBackfillService>(),
+            sp.GetRequiredService<PrtgProbeRunState>()));
+        services.AddSingleton<PrtgValueGapFillState>();
+        services.AddSingleton(sp => new PrtgValueGapFillHostedService(
+            sp.GetRequiredService<ISystemSettingsStore>(),
+            sp.GetRequiredService<StorageBackend>(),
+            sp.GetRequiredService<ISentinelStore>(),
+            sp.GetRequiredService<PrtgRequestExclusion>(),
+            sp.GetRequiredService<PrtgValueGapFillState>(),
+            sp.GetRequiredService<TimeProvider>()));
+        services.AddHostedService(sp => sp.GetRequiredService<PrtgValueGapFillHostedService>());
+
         // 「重算今天的 PRTG 對應」的共用入口（docs/PRTG-SPEC.md §4）：
         // 人工對應／IP 排除／主機主檔變更三條路徑共用同一份實作
         services.AddSingleton<IPrtgHostMapRefresher>(sp => new PrtgHostMapRefresher(

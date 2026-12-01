@@ -55,6 +55,7 @@ public sealed class LongLivedCollectionGuardTests(ITestOutputHelper output)
         ["LogForesight.Web.Services.HostDayWorkflowRecoveryHostedService._waiting"] = "同 _oversized：保留 2 天並等一次深層巡掃",
         ["LogForesight.Web.Services.Import.ImportService.Pending"] = "預覽暫存 30 分鐘，新預覽或套用時清過期；單筆受 ImportMaxRows 限制，只有管理者可上傳",
         ["LogForesight.Web.Services.Mail.MailNotificationService._ledgerFullWarnedAtUtc"] = "每種帳本已滿只警告一次的時間戳；寫入時移除過期項",
+        ["LogForesight.Web.Services.PrtgValueGapFillHostedService._pending"] = "待補清單：上限＝每次掃描的 limit（PrtgValueGap.DefaultPlanLimit，120 筆），每次重新掃描整份替換、取用時逐筆移出",
         ["LogForesight.Web.Services.PrtgBackfillService._fullPreviews"] = "上限 128 筆，建立時清過期",
         ["LogForesight.Web.Services.PrtgProbeRunState._output"] = "開頭最多 1,500 行（OutputHeadLimit），新一趟開始時清空",
         ["LogForesight.Web.Services.PrtgProbeRunState._outputTail"] = "最新 500 行環形保留（OutputTailCapacity），新一趟開始時清空",

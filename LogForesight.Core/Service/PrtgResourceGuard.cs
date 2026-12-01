@@ -31,6 +31,10 @@ public sealed class PrtgResourceGuard : IDisposable
     private DateTime? _lastCheckTime;
     private long _checkVersion;
 
+    // 不等待判定（IsBusyAsync）自己的量測時刻與結論：與等待式入口分開記，兩者的節奏互不影響。
+    private DateTime? _pollLastCheck;
+    private bool _pollBusy;
+
     /// <summary>
     /// 內部等待注入點（測試可替換成立即完成之委派，記錄被要求等待的時間）。
     /// </summary>
@@ -296,6 +300,61 @@ public sealed class PrtgResourceGuard : IDisposable
 
                 // 仍超標，繼續暫停迴圈
             }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 不等待的「現在忙不忙」判定（常駐的低速補抓服務用）：沿用同一組設定（啟用旗標、量測間隔 <c>PrtgResourceGuardCheckSeconds</c>、
+    /// 連續超標次數 <c>PrtgResourceGuardStrikes</c>）與同一個量測／評估（<see cref="PrtgResourceGuardProbe"/>），
+    /// 但忙碌時只回報 true、由呼叫端這一輪不送請求，不在這裡睡眠等待。
+    /// 量測間隔內重複呼叫回上次結論（不另打 PRTG）；守門未啟用、沒有受監看目標、讀取失敗、無法量測一律視為不忙
+    /// （與等待式入口「讀不到就放行」一致）。取消照常往外擲。
+    /// </summary>
+    public async Task<bool> IsBusyAsync(CancellationToken ct)
+    {
+        if (!_settings.PrtgResourceGuardEnabled) return false;
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var now = UtcNow();
+            if (_pollLastCheck.HasValue && _settings.PrtgResourceGuardCheckSeconds > 0 &&
+                (now - _pollLastCheck.Value).TotalSeconds < _settings.PrtgResourceGuardCheckSeconds)
+            {
+                return _pollBusy;
+            }
+
+            if (_targets.SensorObjids == null || _targets.SensorObjids.Count == 0)
+            {
+                _pollLastCheck = now;
+                _pollBusy = false;
+                return false;
+            }
+
+            var probe = await PrtgResourceGuardProbe.FetchSensorValuesAsync(_client, _targets.SensorObjids, ct);
+            _pollLastCheck = UtcNow();
+            if (!probe.IsSuccess)
+            {
+                _consecutiveStrikes = 0;
+                _pollBusy = false;
+                return false;
+            }
+
+            var eval = PrtgResourceGuardProbe.Evaluate(_targets.SensorCategories, probe, _settings);
+            if (!eval.HasMeasurableSensors || !eval.IsOverloaded)
+            {
+                _consecutiveStrikes = 0;
+                _pollBusy = false;
+                return false;
+            }
+
+            _consecutiveStrikes++;
+            _pollBusy = _consecutiveStrikes >= _settings.PrtgResourceGuardStrikes;
+            return _pollBusy;
         }
         finally
         {
