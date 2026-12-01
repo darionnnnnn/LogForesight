@@ -36,7 +36,7 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
     private readonly PrtgStructureSyncRunState _syncState = new();
     private readonly PrtgBackfillRunState _backfillState = new();
     private readonly PrtgProbeRunState _probeState = new();
-    private readonly FakeTimeProvider _clock;
+    private readonly TimerCountingClock _clock;
     private readonly GapHandler _handler = new();
     private readonly PrtgValueGapFillState _state = new();
     private readonly List<string> _warns = [];
@@ -51,7 +51,7 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
             new StorageSettings { Type = "Sqlite", ConnectionString = $"Data Source={Path.Combine(_dir, "test.db")}" },
             _dir, _counter);
         _settings = new SystemSettingsStore(_backend.Blob("system_settings"));
-        _clock = new FakeTimeProvider(new DateTimeOffset(Start, TimeSpan.Zero));
+        _clock = new TimerCountingClock(new DateTimeOffset(Start, TimeSpan.Zero));
         _clock.SetLocalTimeZone(TimeZoneInfo.Utc);
 
         _settings.Update(s =>
@@ -100,6 +100,20 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
         public CancellationToken ApplicationStopping => _cts.Token;
         public CancellationToken ApplicationStopped => _cts.Token;
         public void StopApplication() => _cts.Cancel();
+    }
+
+    /// <summary>記下建立過幾個計時器的固定時鐘：測試據此得知背景迴圈已經進入等待。</summary>
+    private sealed class TimerCountingClock(DateTimeOffset start) : FakeTimeProvider(start)
+    {
+        private int _timers;
+        public int TimersCreated => Volatile.Read(ref _timers);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            Interlocked.Increment(ref _timers);   // 登記完成後才計數
+            return timer;
+        }
     }
 
     /// <summary>計 HTTP 請求數與同時在途數的替身 PRTG。</summary>
@@ -269,11 +283,14 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
         await _service.StartAsync(cts.Token);
         try
         {
-            await Task.Delay(300);
+            // 等服務的等待計時器確實登記到固定時鐘才推進：負載高時背景迴圈還沒走到等待，先推進的那一分鐘就白費了
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (_clock.TimersCreated == 0 && DateTime.UtcNow < deadline) await Task.Delay(20);
+            Assert.Equal(1, _clock.TimersCreated);
             Assert.Equal(0, _handler.Count);
 
             _clock.Advance(TimeSpan.FromMinutes(1));
-            var deadline = DateTime.UtcNow.AddSeconds(10);
+            deadline = DateTime.UtcNow.AddSeconds(30);
             while (_handler.Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(20);
             Assert.Equal(1, _handler.Count);
         }
