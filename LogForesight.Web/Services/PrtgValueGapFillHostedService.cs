@@ -127,6 +127,8 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
 
     private PrtgValueGapPlan? _lastPlan;
     private DateTime? _lastScanAt;
+    /// <summary>最近一次清除範圍外補抓紀錄的日期（一天一次）</summary>
+    private DateTime? _lastAttemptPurgeDate;
     /// <summary>最近一次掃描的缺口多於清單長度：清單用完要立刻重掃。</summary>
     private bool _moreBeyondList;
 
@@ -290,13 +292,27 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
         if (!due && _pending.Count == 0 && _moreBeyondList) due = true;
         if (!due) return;
 
+        var rules = PrtgTrendWindow.EnabledPrtgRules();
+        PurgeAttemptsOutsideRange(now, store, rules, settings.PrtgRetentionDays);
         var plan = PrtgValueGapScanner.Scan(store, _backend.RecordStore(), whitelist, settings.PrtgRetentionDays,
-            PrtgTrendWindow.EnabledPrtgRules(), _clock, PlanLimit);
+            rules, _clock, PlanLimit);
         _lastPlan = plan;
         _lastScanAt = now;
         _moreBeyondList = plan.Items.Count > 0 && plan.TotalGaps > plan.Items.Count;
         _pending.Clear();
         foreach (var item in plan.Items.Take(PlanLimit)) _pending.Enqueue(item);
+    }
+
+    /// <summary>
+    /// 範圍外的補抓紀錄每天清一次（定案 8 出口第一項）：範圍與掃描同一個 <see cref="PrtgValueGapScanner.WindowDays"/>，
+    /// 掃描涵蓋第 0～N 天，早於第 N 天的紀錄不會再被讀到。保留期清除與範圍清除另外連帶刪除（EfPrtgStore／PrtgScopePurgeStore）。
+    /// </summary>
+    private void PurgeAttemptsOutsideRange(DateTime now, EfPrtgStore store, IReadOnlyList<KnownIssueRule> rules, int retentionDays)
+    {
+        if (_lastAttemptPurgeDate == now.Date) return;
+        var windowDays = PrtgValueGapScanner.WindowDays(rules, retentionDays);
+        store.PurgeFillAttemptsBefore(now.Date.AddDays(-windowDays));
+        _lastAttemptPurgeDate = now.Date;
     }
 
     private async Task<PrtgValueFillResult> FillOneAsync(SystemSettings settings, EfPrtgStore store, PrtgValueGapItem item, CancellationToken ct)

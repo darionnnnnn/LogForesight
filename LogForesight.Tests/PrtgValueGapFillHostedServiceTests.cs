@@ -419,6 +419,50 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
         Assert.NotNull(status.LastScanAt);
     }
 
+    // ── 紀錄出口：範圍外的列每日清除（定案 8）──────────────
+
+    private void SeedAttempt(long sensor, int offset) => Store.SaveFillAttempt(new PrtgValueFillAttempt(
+        sensor, Today.AddDays(-offset), DateTime.Now.AddDays(-offset), PrtgFillAttemptResults.StillShort, true, 0, 0));
+
+    private bool HasAttempt(int offset)
+    {
+        var day = Today.AddDays(-offset);
+        using var ctx = _backend.CreateContext();
+        return ctx.PrtgValueFillAttempts.Any(a => a.Day == day);
+    }
+
+    [Fact]
+    public async Task 紀錄出口_早於補抓範圍的紀錄在當天第一次掃描時清除_範圍內保留()
+    {
+        SeedSensors(1);
+        _settings.Update(s => s.PrtgRetentionDays = 20);   // 範圍＝min(趨勢窗 35, 保留期 20)＝第 0～20 天
+        SeedFullDays([1001], 0, 20);
+        SeedAttempt(1001, 20);   // 範圍內最早一天：保留
+        SeedAttempt(1001, 21);   // 範圍外：清除
+        SeedAttempt(1001, 60);   // 範圍外：清除
+
+        await TickAsync();
+
+        using var ctx = _backend.CreateContext();
+        var days = ctx.PrtgValueFillAttempts.Select(a => a.Day).ToList();
+        Assert.Equal([Today.AddDays(-20)], days);
+    }
+
+    [Fact]
+    public async Task 紀錄出口_同一天只清一次_隔天第一次掃描再清()
+    {
+        SeedSensors(1);
+        _settings.Update(s => s.PrtgRetentionDays = 20);
+        SeedFullDays([1001], 0, 20);
+        await TickAsync();                 // 當天第一次掃描（已清過）
+        SeedAttempt(1001, 30);             // 之後才出現的範圍外紀錄
+        await TickAsync(61);               // 同一天的下一次重掃：不再清
+        Assert.True(HasAttempt(30));
+        _clock.Advance(TimeSpan.FromDays(1));
+        await TickAsync(61);               // 隔天第一次掃描：清除（隔天的今天可能另有補抓寫入的新紀錄，只看第 30 天那筆）
+        Assert.False(HasAttempt(30));
+    }
+
     // ── 退避 ────────────────────────────────────────────
 
     [Fact]
@@ -477,6 +521,24 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
         // 間隔到了照節奏再試，再失敗加倍
         Assert.Equal(1, await TickAsync());
         Assert.Equal(4, _state.Snapshot().IntervalMinutes);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task 退避_拒絕存取連續10次後紀錄表仍是空的(HttpStatusCode code)
+    {
+        SeedSensors(3);
+        _handler.Respond = _ => new HttpResponseMessage(code);
+
+        var sent = 0;
+        for (var guard = 0; sent < 10 && guard < 200; guard++)
+            sent += await TickAsync(60);   // 每次推進 60 分鐘，退避到上限後仍每次都送
+
+        Assert.Equal(10, sent);
+        Status(PrtgValueGapFillCodes.AccessDenied, paused: true);
+        using var ctx = _backend.CreateContext();
+        Assert.Equal(0, ctx.PrtgValueFillAttempts.Count());
     }
 
     // ── 清單與重算 ──────────────────────────────────────
