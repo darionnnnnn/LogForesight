@@ -45,7 +45,7 @@ public static class RunFailureReasons
         => IsOutOfMemory(ex) ? MemoryLimit : HasAuthoredMessage(ex) ? ex.Message : Generic(ex);
 
     /// <summary>逾時的失敗原因：固定說明，不帶例外原文</summary>
-    public static string DescribeTimeout(Exception ex) => ExternalTimeout;
+    public static string DescribeTimeout() => ExternalTimeout;
 
     /// <summary>NetIQ 分析失敗的原因：保留「NetIQ 分析失敗」語意，後面接 <see cref="Describe"/></summary>
     public static string DescribeNetiq(Exception ex) => $"NetIQ 分析失敗：{Describe(ex)}";

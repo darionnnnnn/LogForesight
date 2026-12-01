@@ -124,10 +124,14 @@ public class StorageBackend
                 }
                 catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                 {
-                    // 帶上原始訊息：IOException 不一定是權限（例如 DataRoot 底下已有同名的
-                    // 「Db」檔案），只講權限會把診斷帶偏
+                    // 依例外型別講出可能原因：IOException 不一定是權限（例如 DataRoot 底下已有同名的
+                    // 「Db」檔案），只講權限會把診斷帶偏。這則訊息會原樣顯示在排程狀態卡（RunFailureReasons），
+                    // 所以不嵌入框架原文；原文留在內層例外與記錄檔。
+                    var cause = ex is UnauthorizedAccessException
+                        ? "執行帳號沒有寫入權限"
+                        : "路徑下可能已有同名檔案，或磁碟無法寫入";
                     throw new LogForesight.Core.Service.RunConfigurationException(
-                        $"無法建立資料庫目錄「{dbDir}」（{ex.Message}）：請確認執行帳號對 " +
+                        $"無法建立資料庫目錄「{dbDir}」（{cause}）：請確認執行帳號對 " +
                         $"Storage:DataRoot（{fallbackDir}）有寫入權限，且該路徑下沒有同名檔案。", ex);
                 }
                 cs = $"Data Source={dbPath}";

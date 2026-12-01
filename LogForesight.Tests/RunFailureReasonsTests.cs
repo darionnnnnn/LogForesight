@@ -56,8 +56,7 @@ public class RunFailureReasonsTests
     [Fact]
     public void 逾時回固定逾時說明_不含原文()
     {
-        var ex = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
-        var text = RunFailureReasons.DescribeTimeout(ex);
+        var text = RunFailureReasons.DescribeTimeout();
         Assert.Contains("逾時", text);
         Assert.DoesNotContain("HttpClient.Timeout", text);
         Assert.Contains("執行紀錄", text);
@@ -82,5 +81,27 @@ public class RunFailureReasonsTests
         Assert.DoesNotContain("Connection refused", fatal.Message);
         Assert.Contains("執行紀錄", fatal.Message);
         Assert.Contains("Connection refused (10.0.0.5:443)", fatal.ExceptionText);
+    }
+
+    [Fact]
+    public void 資料庫目錄建不起來_設定例外訊息是中文原因_不嵌入框架原文()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "lf-cfgex-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            // DataRoot 底下已有名為 Db 的「檔案」：建 Db 目錄會擲 IOException
+            File.WriteAllText(Path.GetDirectoryName(LogForesight.Core.Persistence.StorageBackend.DefaultSqlitePath(root))!, "x");
+            var ex = Assert.Throws<RunConfigurationException>(() =>
+                new LogForesight.Core.Persistence.StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, root));
+            Assert.NotNull(ex.InnerException);
+            Assert.DoesNotContain(ex.InnerException!.Message, ex.Message);
+            Assert.Contains("同名檔案", ex.Message);
+            Assert.Equal(ex.Message, RunFailureReasons.Describe(ex));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
     }
 }

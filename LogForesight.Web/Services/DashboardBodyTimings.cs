@@ -108,7 +108,7 @@ public sealed class DashboardBodyTimings
     }
 }
 
-/// <summary>單段（或整體）統計；毫秒。最大那次的主機數與天數只有整體有值，各段為 0。</summary>
+/// <summary>單段（或整體）統計；毫秒。最大那次的主機數與天數只有整體有值；各段內部記 0，輸出時為 null（<see cref="Read"/>）。</summary>
 public sealed record DashboardTimingStat(
     string Name, long Count, double? AvgMs, double? MaxMs, double? LastMs, int? MaxVisibleHosts, int? MaxDays);
 

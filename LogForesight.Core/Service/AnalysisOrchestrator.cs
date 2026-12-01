@@ -902,7 +902,7 @@ public class AnalysisOrchestrator
             // 回填與排程狀態卡的「上次執行結果」）能監控到。
             // HttpClient 逾時擲 TaskCanceledException（屬 OCE），但走到這裡代表 ct 並未取消：是逾時不是使用者停止
             var isTimeout = ex is OperationCanceledException;
-            var failureMessage = isTimeout ? RunFailureReasons.DescribeTimeout(ex) : RunFailureReasons.Describe(ex);
+            var failureMessage = isTimeout ? RunFailureReasons.DescribeTimeout() : RunFailureReasons.Describe(ex);
             // 主控台輸出就是「執行紀錄輸出」：原文（含堆疊）只在這裡與記錄檔，狀態卡只給固定說明
             console.WriteLine($"\n執行失敗：{failureMessage}\n{ex}");
             console.WriteLine($"總執行時間：{FormatElapsed(runStopwatch.Elapsed)}");
