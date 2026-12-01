@@ -543,6 +543,51 @@ public sealed class PrtgValueGapFillHostedServiceTests : IDisposable
 
     // ── 清單與重算 ──────────────────────────────────────
 
+    private static long RequestedSensor(HttpRequestMessage request) =>
+        long.Parse(System.Text.RegularExpressions.Regex.Match(request.RequestUri!.Query, @"[?&]id=(\d+)").Groups[1].Value);
+
+    [Fact]
+    public async Task 請求失敗的缺口放回清單_退避結束後先重試同一個_不會顯示沒有缺口()
+    {
+        SeedSensors(2);
+        _settings.Update(s => s.PrtgRetentionDays = 2);
+        SeedFullDays([1001, 1002], 1, 2);           // 兩顆各缺今天：清單依 objid 是 1001、1002
+        var requested = new List<long>();
+        var fail = true;
+        _handler.Respond = r =>
+        {
+            requested.Add(RequestedSensor(r));
+            return fail ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                        : Json(Historic(RequestedDay(r), Enumerable.Range(0, 24)));
+        };
+
+        Assert.Equal(1, await TickAsync());          // 1001 失敗 → 退避 2 分鐘
+        Assert.Equal(0, await TickAsync());          // 退避中
+        Status(PrtgValueGapFillCodes.Backoff, paused: true);
+        fail = false;
+        Assert.Equal(1, await TickAsync());          // 退避結束：先重試失敗的 1001，不是輪到 1002
+        Assert.Equal([1001L, 1001L], requested);
+        Status(PrtgValueGapFillCodes.Working, paused: false);
+    }
+
+    [Fact]
+    public async Task 清單處理完_下一次檢查立刻重掃_待補數與狀態反映現況()
+    {
+        SeedSensors(2);
+        _settings.Update(s => s.PrtgRetentionDays = 2);
+        SeedFullDays([1001, 1002], 1, 2);            // 兩顆各缺今天
+        _handler.Respond = r => Json(Historic(RequestedDay(r), Enumerable.Range(0, 24)));
+
+        Assert.Equal(1, await TickAsync());
+        Assert.Equal(1, await TickAsync());
+        Assert.Equal(2, _state.Snapshot().PendingGaps);   // 上次掃描的數字
+
+        Assert.Equal(0, await TickAsync());          // 清單已空：立刻重掃，兩個都補過 → 沒有缺口
+        Status(PrtgValueGapFillCodes.NoGaps, paused: false);
+        Assert.Equal(0, _state.Snapshot().PendingGaps);
+    }
+
+
     [Fact]
     public async Task 清單用完即重取_300個較早日子缺口_300分鐘送出300個請求()
     {

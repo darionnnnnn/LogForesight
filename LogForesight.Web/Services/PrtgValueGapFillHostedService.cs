@@ -129,8 +129,6 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
     private DateTime? _lastScanAt;
     /// <summary>最近一次清除範圍外補抓紀錄的日期（一天一次）</summary>
     private DateTime? _lastAttemptPurgeDate;
-    /// <summary>最近一次掃描的缺口多於清單長度：清單用完要立刻重掃。</summary>
-    private bool _moreBeyondList;
 
     private int _intervalMinutes = 1;
     private DateTime? _nextAllowedAt;
@@ -275,21 +273,35 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
                 Publish(now, PrtgValueGapFillCodes.Working);
                 break;
             case PrtgValueFillOutcome.AccessDenied:
+                Requeue(item);
                 Backoff(now, PrtgValueGapFillCodes.AccessDenied);
                 Publish(now, PrtgValueGapFillCodes.AccessDenied);
                 break;
             default: // Retryable、Failed
+                Requeue(item);
                 Backoff(now, PrtgValueGapFillCodes.Backoff);
                 Publish(now, PrtgValueGapFillCodes.Backoff);
                 break;
         }
     }
 
-    /// <summary>每小時重掃整個範圍；清單用完而缺口還多於清單時立刻重掃，重掃結果是空的才等下一個節奏。</summary>
+    /// <summary>請求失敗沒有寫紀錄的缺口放回清單最前面：退避結束後先重試它，不必等每小時重掃（清單長度不變，仍有界）。</summary>
+    private void Requeue(PrtgValueGapItem item)
+    {
+        var rest = _pending.ToArray();
+        _pending.Clear();
+        _pending.Enqueue(item);
+        foreach (var other in rest) _pending.Enqueue(other);
+    }
+
+    /// <summary>
+    /// 每小時重掃整個範圍；清單處理完（上次掃描有項目）就立刻重掃，讓待補數與「沒有缺口」反映現況。
+    /// 處理過的缺口都已寫紀錄，重掃不會再挑到；重掃結果是空的才等下一個節奏。
+    /// </summary>
     private void EnsurePending(DateTime now, EfPrtgStore store, SystemSettings settings, IReadOnlyCollection<string> whitelist)
     {
         var due = _lastScanAt is null || now - _lastScanAt.Value >= RescanInterval;
-        if (!due && _pending.Count == 0 && _moreBeyondList) due = true;
+        if (!due && _pending.Count == 0 && _lastPlan is { Items.Count: > 0 }) due = true;
         if (!due) return;
 
         var rules = PrtgTrendWindow.EnabledPrtgRules();
@@ -298,7 +310,6 @@ public sealed class PrtgValueGapFillHostedService : BackgroundService
             rules, _clock, PlanLimit);
         _lastPlan = plan;
         _lastScanAt = now;
-        _moreBeyondList = plan.Items.Count > 0 && plan.TotalGaps > plan.Items.Count;
         _pending.Clear();
         foreach (var item in plan.Items.Take(PlanLimit)) _pending.Enqueue(item);
     }
