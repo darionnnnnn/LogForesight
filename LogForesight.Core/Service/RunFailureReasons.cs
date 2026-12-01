@@ -26,9 +26,13 @@ public static class RunFailureReasons
         return false;
     }
 
-    /// <summary>此例外的訊息是否為程式自寫、可原樣顯示的中文（專屬例外型別，不靠 InvalidOperationException 這類共用型別判定）</summary>
+    /// <summary>
+    /// 此例外的訊息是否為程式自寫、可原樣顯示的中文（專屬例外型別，不靠 InvalidOperationException 這類共用型別判定）。
+    /// <see cref="SentinelClientException"/> 不在內：它的訊息會嵌入內層 HttpClient 例外的英文原文，也有英文訊息。
+    /// <see cref="PrtgClientException"/> 的訊息可留，與 <see cref="LogForesight.PrtgFailureText.ForStatus"/> 同一個判斷。
+    /// </summary>
     public static bool HasAuthoredMessage(Exception ex)
-        => ex is RunConfigurationException or PrtgClientException or SentinelClientException
+        => ex is RunConfigurationException or PrtgClientException
             or WorkOrderRuleException or CryptoKeyUnavailableException
             && !string.IsNullOrWhiteSpace(ex.Message);
 

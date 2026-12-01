@@ -23,8 +23,16 @@ public class RunFailureReasonsTests
     public void 其他自寫訊息的專屬型別保留原訊息()
     {
         Assert.Equal("PRTG 未設定連線位址。", RunFailureReasons.Describe(new PrtgClientException("PRTG 未設定連線位址。")));
-        Assert.Equal("Sentinel 未設定 BaseUrl。", RunFailureReasons.Describe(new SentinelClientException("Sentinel 未設定 BaseUrl。")));
         Assert.Equal("交辦單至少要有一個成員。", RunFailureReasons.Describe(new WorkOrderRuleException("交辦單至少要有一個成員。")));
+    }
+
+    [Fact]
+    public void Sentinel例外會嵌入內層原文_給固定說明()
+    {
+        var ex = new SentinelClientException("連線 Sentinel「S1」失敗（重試已耗盡）：Connection refused (10.0.0.5:8443)");
+        var text = RunFailureReasons.Describe(ex);
+        Assert.DoesNotContain("Connection refused", text);
+        Assert.Contains(nameof(SentinelClientException), text);
     }
 
     public static TheoryData<Exception> 框架例外 => new()
