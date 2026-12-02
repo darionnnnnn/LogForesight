@@ -781,12 +781,14 @@ public sealed class EfPrtgStore
 
     /// <summary>
     /// PRTG 每小時聚合數值 upsert。自然鍵為 (sensor_objid, period_start)。已存在則更新量測欄位與 CreatedAt（供保留期清理），不存在則新增。
+    /// 例外：既有列是 ok 而寫入的是空值（nodata／unknown）時不動該列。回傳實際寫入（新增或覆蓋）的列數。
     /// </summary>
     public int UpsertValues(IReadOnlyList<PrtgValueRow> values)
     {
         var now = DateTime.Now;
         return BatchWrite(values, (ctx, batch) =>
         {
+            var written = 0;
             var sensorIds = batch.Select(v => v.SensorObjid).Distinct().ToList();
             var minTime = batch.Min(v => v.PeriodStart);
             var maxTime = batch.Max(v => v.PeriodStart);
@@ -804,6 +806,9 @@ public sealed class EfPrtgStore
 
                 if (existing.TryGetValue(key, out var row))
                 {
+                    // 空值不蓋掉既有的 ok：兩者都出自 PRTG 自己的小時紀錄，先回過值、之後回空，只可能是 PRTG 端的歷史已清除。
+                    // 被擋下的列不更新 CreatedAt（沒寫入就不延長保留期），也不計入回傳。空值仍覆蓋 sampled（PRTG-SPEC §2）。
+                    if (KeepsExisting(row.Quality, item.Quality)) continue;
                     row.AvgValue = item.AvgValue;
                     row.MinValue = item.MinValue;
                     row.MaxValue = item.MaxValue;
@@ -827,12 +832,18 @@ public sealed class EfPrtgStore
                     ctx.PrtgValues.Add(newRow);
                     existing[key] = newRow;
                 }
+                written++;
             }
 
             ctx.SaveChanges();
-            return batch.Count;
+            return written;
         });
     }
+
+    /// <summary>既有列是 ok、寫入的是空值（nodata／unknown）時保留既有列。</summary>
+    private static bool KeepsExisting(string existingQuality, string incomingQuality) =>
+        existingQuality == PrtgDataQuality.Ok
+        && incomingQuality is PrtgDataQuality.NoData or PrtgDataQuality.Unknown;
 
     /// <summary>
     /// 合併快照計算出的每小時取樣數值（Quality == sampled）。
@@ -1064,7 +1075,7 @@ public sealed class EfPrtgStore
     }
 
     /// <summary>
-    /// 保留期清理：對象三張表（lf_prtg_values、lf_prtg_state_changes、lf_prtg_host_map），
+    /// 保留期清理：對象含 lf_prtg_values、lf_prtg_state_changes、lf_prtg_host_map，另清 lf_prtg_value_fill_attempts（依資料日 day）；
     /// 皆依 created_at &lt; 今天減 retentionDays 刪除。
     /// lf_prtg_devices 與 lf_prtg_sensors 不依保留期清（結構鏡像是現況；過期列由結構同步自己清，見 DeleteDevicesNotSyncedSince／DeleteSensorsNotSyncedSince）。
     /// </summary>
@@ -1162,7 +1173,165 @@ public sealed class EfPrtgStore
                 "PRTG sampled 批次識別", maxRows - total, batchSize);
         }
 
+        if (total < maxRows)
+        {
+            // 補抓紀錄依資料日（day）過期，與數值同一個保留期截止日。
+            total += PurgeFillAttemptsBefore(cutoff, maxRows - total, batchSize);
+        }
+
         return total;
+    }
+
+    /// <summary>已結算可用小時查詢每批的 sensor 數上限（條件走 sensor_objid＋period_start 鍵）。</summary>
+    internal const int SettledUsableHoursSensorBatch = 500;
+
+    /// <summary>
+    /// 各 sensor 日的已結算可用小時數：只計 <c>PeriodStart &lt; settledBefore</c> 的列，
+    /// 可用判定唯一依 <see cref="PrtgValueRowUsability.Usable"/>，GROUP BY 在資料庫端完成。
+    /// 沒有任何可用列的 sensor 日不出現在結果裡，呼叫端視為 0。
+    /// 範圍是 [<paramref name="fromInclusive"/>, <paramref name="toExclusive"/>)；sensor 集合分批查詢。
+    /// </summary>
+    public Dictionary<(long SensorObjid, DateTime Day), int> GetSettledUsableHours(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive, DateTime settledBefore)
+        => GetSettledUsableHours(sensorIds, fromInclusive, toExclusive, settledBefore, SettledUsableHoursSensorBatch);
+
+    internal Dictionary<(long SensorObjid, DateTime Day), int> GetSettledUsableHours(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive, DateTime settledBefore,
+        int sensorBatchSize)
+    {
+        using var __perf = _performance.Measure("prtg:GetSettledUsableHours");
+        var result = new Dictionary<(long, DateTime), int>();
+        if (sensorIds.Count == 0 || fromInclusive >= toExclusive) return result;
+        if (sensorBatchSize < 1) throw new ArgumentOutOfRangeException(nameof(sensorBatchSize));
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorIds.Distinct().Chunk(sensorBatchSize))
+        {
+            foreach (var row in BuildSettledUsableHoursQuery(ctx.PrtgValues.AsNoTracking(), batch,
+                         fromInclusive, toExclusive, settledBefore).ToList())
+                result[(row.SensorObjid, row.Date.Date)] = row.Hours;
+        }
+        return result;
+    }
+
+    /// <summary>已結算可用小時的 SQL 查詢（獨立出來供 SQL Server 翻譯測試）。</summary>
+    internal static IQueryable<SettledUsableHoursRow> BuildSettledUsableHoursQuery(
+        IQueryable<PrtgValueRow> values, long[] sensorIds, DateTime fromInclusive, DateTime toExclusive,
+        DateTime settledBefore)
+    {
+        return values
+            .Where(v => sensorIds.Contains(v.SensorObjid) && v.PeriodStart >= fromInclusive
+                && v.PeriodStart < toExclusive && v.PeriodStart < settledBefore && IsUsable(v))
+            .GroupBy(v => new { v.SensorObjid, Date = v.PeriodStart.Date })
+            .Select(g => new SettledUsableHoursRow { SensorObjid = g.Key.SensorObjid, Date = g.Key.Date, Hours = g.Count() })
+            .ExpandPrtgUsability();
+    }
+
+    internal sealed class SettledUsableHoursRow
+    {
+        public long SensorObjid { get; set; }
+        public DateTime Date { get; set; }
+        public int Hours { get; set; }
+    }
+
+    /// <summary>讀取指定 sensor 集合、日期範圍 [from, to) 內的補抓紀錄。</summary>
+    public Dictionary<(long SensorObjid, DateTime Day), PrtgValueFillAttempt> GetFillAttempts(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetFillAttempts");
+        var result = new Dictionary<(long, DateTime), PrtgValueFillAttempt>();
+        if (sensorIds.Count == 0 || fromInclusive >= toExclusive) return result;
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorIds.Distinct().Chunk(SettledUsableHoursSensorBatch))
+        {
+            var rows = ctx.PrtgValueFillAttempts.AsNoTracking()
+                .Where(a => batch.Contains(a.SensorObjid) && a.Day >= fromInclusive && a.Day < toExclusive)
+                .ToList();
+            foreach (var a in rows)
+                result[(a.SensorObjid, a.Day)] = new PrtgValueFillAttempt(
+                    a.SensorObjid, a.Day, a.AskedAt, a.Result, a.DaySettled, a.UsableBefore, a.UsableAfter);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 詢問時刻落在 <paramref name="sinceInclusive"/>（含）之後的補抓紀錄，依結果計數：
+    /// Filled＝補回、StillShort＝確認無資料（Rejected 不計）。只回計數、不把整表讀回記憶體。
+    /// 每個 sensor 日只有最後一次詢問的紀錄，所以同一日重複詢問只算最後那一次。
+    /// </summary>
+    public (int Filled, int StillShort) CountFillAttemptsSince(DateTime sinceInclusive)
+    {
+        using var __perf = _performance.Measure("prtg:CountFillAttemptsSince");
+        using var ctx = _contextFactory();
+        var groups = ctx.PrtgValueFillAttempts.AsNoTracking()
+            .Where(a => a.AskedAt >= sinceInclusive
+                        && (a.Result == PrtgFillAttemptResults.Filled || a.Result == PrtgFillAttemptResults.StillShort))
+            .GroupBy(a => a.Result)
+            .Select(g => new { Result = g.Key, Count = g.Count() })
+            .ToList();
+        return (
+            groups.FirstOrDefault(g => g.Result == PrtgFillAttemptResults.Filled)?.Count ?? 0,
+            groups.FirstOrDefault(g => g.Result == PrtgFillAttemptResults.StillShort)?.Count ?? 0);
+    }
+
+    /// <summary>寫入或覆蓋單筆補抓紀錄（同 sensor＋日就更新，第二次詢問覆蓋第一次）。</summary>
+    public void SaveFillAttempt(PrtgValueFillAttempt attempt)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        if (!PrtgFillAttemptResults.IsValid(attempt.Result))
+            throw new ArgumentException("補抓紀錄的結果值不合法。", nameof(attempt));
+        using var __perf = _performance.Measure("prtg:SaveFillAttempt");
+        var day = attempt.Day.Date;
+        using var ctx = _contextFactory();
+        var strategy = ctx.Database.CreateExecutionStrategy();
+        strategy.Execute(() =>
+        {
+            ctx.ChangeTracker.Clear();
+            var row = ctx.PrtgValueFillAttempts.FirstOrDefault(a => a.SensorObjid == attempt.SensorObjid && a.Day == day);
+            if (row == null)
+            {
+                row = new PrtgValueFillAttemptRow { SensorObjid = attempt.SensorObjid, Day = day };
+                ctx.PrtgValueFillAttempts.Add(row);
+            }
+            row.AskedAt = attempt.AskedAt;
+            row.Result = attempt.Result;
+            row.DaySettled = attempt.DaySettled;
+            row.UsableBefore = attempt.UsableBefore;
+            row.UsableAfter = attempt.UsableAfter;
+            ctx.SaveChanges();
+        });
+    }
+
+    /// <summary>刪除 <paramref name="day"/> 之前（不含當日）的補抓紀錄，分批；回傳刪除筆數。</summary>
+    public int PurgeFillAttemptsBefore(DateTime day) =>
+        PurgeFillAttemptsBefore(day, BatchedPrune.MaxRowsPerRun, BatchedPrune.BatchSize);
+
+    internal int PurgeFillAttemptsBefore(DateTime day, int maxRows, int batchSize)
+    {
+        var cutoff = day.Date;
+        return BatchedPrune.Run<(long SensorObjid, DateTime Day)>(
+            _contextFactory,
+            (ctx, take) => ctx.PrtgValueFillAttempts
+                .Where(a => a.Day < cutoff)
+                .OrderBy(a => a.Day).ThenBy(a => a.SensorObjid)
+                .Select(a => new { a.SensorObjid, a.Day })
+                .Take(take)
+                .ToList()
+                .Select(a => (a.SensorObjid, a.Day))
+                .ToList(),
+            (ctx, keys) =>
+            {
+                var deleted = 0;
+                foreach (var g in keys.GroupBy(k => k.Day))
+                {
+                    var ids = g.Select(k => k.SensorObjid).ToList();
+                    deleted += ctx.PrtgValueFillAttempts
+                        .Where(a => a.Day == g.Key && ids.Contains(a.SensorObjid))
+                        .ExecuteDelete();
+                }
+                return deleted;
+            },
+            ctx => ctx.PrtgValueFillAttempts.Count(a => a.Day < cutoff),
+            "PRTG 數值補抓紀錄", maxRows, batchSize);
     }
 
     /// <summary>本趟全站裝置同步沒刷新到的裝置（<c>SyncedAt &lt; syncStartedAt</c>），只讀；供清除前判定警告，不改變清除條件。</summary>

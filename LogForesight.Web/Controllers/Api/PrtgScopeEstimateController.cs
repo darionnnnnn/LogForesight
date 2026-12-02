@@ -31,6 +31,7 @@ public class PrtgScopeEstimateController : ControllerBase
     private readonly ICurrentUser _currentUser;
     private readonly PrtgScopePurgeAuthorizationService _scopePurgeAuthorization;
     private readonly IPrtgAddressResolver _addressResolver;
+    private readonly PrtgValueGapFillStatusProvider _valueGapFill;
 
     public PrtgScopeEstimateController(
         ISystemSettingsService settings,
@@ -40,7 +41,8 @@ public class PrtgScopeEstimateController : ControllerBase
         IVisibilityService visibility,
         ICurrentUser currentUser,
         PrtgScopePurgeAuthorizationService scopePurgeAuthorization,
-        IPrtgAddressResolver addressResolver)
+        IPrtgAddressResolver addressResolver,
+        PrtgValueGapFillStatusProvider valueGapFill)
     {
         _settings = settings;
         _backend = backend;
@@ -50,6 +52,7 @@ public class PrtgScopeEstimateController : ControllerBase
         _currentUser = currentUser;
         _scopePurgeAuthorization = scopePurgeAuthorization;
         _addressResolver = addressResolver;
+        _valueGapFill = valueGapFill;
     }
 
     // ── PRTG 資源守門預覽（批次F 階段4）────────────────────────────────────
@@ -433,7 +436,8 @@ public class PrtgScopeEstimateController : ControllerBase
             SnapshotPendingSamples = snapshotPendingSamples,
             SnapshotAlert = snapshotAlert.Stopped ? "stopped" : snapshotAlert.NoRecentSuccess ? "no-recent-success" : "none",
             SnapshotJournal = PrtgSnapshotJournalDto.From(_snapshot.GetJournalPreview()),
-            Freshness = PrtgFreshnessDto.FromStore(new PrtgFreshnessStore(_backend.Blob(PrtgFreshnessStore.BlobKey)))
+            Freshness = PrtgFreshnessDto.FromStore(new PrtgFreshnessStore(_backend.Blob(PrtgFreshnessStore.BlobKey))),
+            ValueGapFill = _valueGapFill.Get()
         });
     }
 

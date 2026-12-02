@@ -224,7 +224,7 @@ public static class PrtgBackfillRunner
             {
                 // 數值與狀態變更互相獨立，前者不因後者失敗而放棄
                 stateChangesFailed = true;
-                stateChangesError = ex.Message;
+                stateChangesError = PrtgFailureText.ForStatus(ex);
                 console.WriteLine($"⚠ 狀態變更取得失敗：{ex.Message}（逐日數值照常回填）");
             }
 

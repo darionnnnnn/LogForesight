@@ -24,10 +24,20 @@ public sealed class CookieSessionEvents : CookieAuthenticationEvents
     internal const string RejectReasonKey = "lf.auth.reject-reason";
 
     /// <summary>
+    /// <c>HttpContext.Items</c> 的鍵：驗證時讀使用者／版號的資料庫失敗（暫時性故障，不是帳號有問題）。
+    /// 這個請求視為未登入，但**不清登入 cookie**（資料庫恢復後同一個 cookie 要能直接進來）；
+    /// <see cref="RedirectToLogin"/> 看到標記就擲例外，交給例外出口回站台錯誤頁／API 標準信封的 500，不轉去登入頁。
+    /// 不靠清除框架快取的驗證結果：錯誤頁重跑管線時拿到的是「驗證未通過」的快取，不會再碰資料庫。
+    /// </summary>
+    internal const string DbFailureKey = "lf.auth.db-failure";
+
+    /// <summary>
     /// 背景輪詢（執行告示、徽章）請求帶的標頭。這類請求不代表使用者在操作，不得滑動延長閒置時限，
     /// 否則前景分頁開著就永不閒置登出（WEB-SPEC §6.1）。
     /// </summary>
     public const string BackgroundHeader = "X-Lf-Background";
+
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
 
     private readonly IUserStore _users;
     private readonly SessionVersionStore _versions;
@@ -83,17 +93,33 @@ public sealed class CookieSessionEvents : CookieAuthenticationEvents
 
         var isServerAdmin = principal.FindFirst(AuthClaims.ServerAdmin)?.Value == "1";
         WebUser? user = null;
-        if (!isServerAdmin)
+        long currentSession;
+        string currentVersion;
+        try
         {
-            user = _users.Get(userId);
-            if (user == null || !user.Active)
+            if (!isServerAdmin)
             {
-                await Reject(context, "您的帳號已停用或不存在，請重新登入。");
-                return;
+                user = _users.Get(userId);
+                if (user == null || !user.Active)
+                {
+                    await Reject(context, "您的帳號已停用或不存在，請重新登入。");
+                    return;
+                }
             }
+
+            currentSession = _versions.Current(isServerAdmin, user);
+            currentVersion = _permissionVersion.Current.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 資料庫讀取失敗：原文只進記錄檔。不呼叫 SignOut（不清 cookie），只讓這個請求不通過驗證。
+            Log.Error(ex, "驗證登入 cookie 時讀取使用者資料失敗，本次請求視為未登入");
+            context.HttpContext.Items[DbFailureKey] = true;
+            context.RejectPrincipal();
+            return;
         }
 
-        if (_versions.Current(isServerAdmin, user) != sessionVersion)
+        if (currentSession != sessionVersion)
         {
             await Reject(context, "您已登出，請重新登入。");
             return;
@@ -102,7 +128,6 @@ public sealed class CookieSessionEvents : CookieAuthenticationEvents
         // serverAdmin 的能力固定，不需更新
         if (user == null) return;
 
-        var currentVersion = _permissionVersion.Current.ToString(CultureInfo.InvariantCulture);
         if (!string.Equals(principal.FindFirst(AuthClaims.PermissionVersion)?.Value, currentVersion, StringComparison.Ordinal))
         {
             // 就地更新：後段的授權判斷與 ICurrentUser 立即讀到新能力；續發 cookie 讓下一個請求版號相符
@@ -124,6 +149,11 @@ public sealed class CookieSessionEvents : CookieAuthenticationEvents
     public override Task RedirectToLogin(RedirectContext<CookieAuthenticationOptions> context)
     {
         var http = context.HttpContext;
+
+        // 驗證時資料庫讀取失敗：不是未登入，不能轉登入頁（使用者登入並沒有問題）；擲固定訊息的例外，
+        // 由例外出口回 /api 的 500 信封或頁面的站台錯誤頁。例外不帶資料庫原文。
+        if (http.Items.ContainsKey(DbFailureKey))
+            throw new InvalidOperationException("驗證登入狀態時資料庫暫時無法讀取。");
 
         // API 與頁面待遇不同：API 回 401 信封讓前端攔截後導頁；頁面直接 302，使用者不會先看到空殼再被踢出去
         if (ApiStatusEnvelope.IsApiRequest(http.Request))

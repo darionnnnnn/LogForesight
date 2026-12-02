@@ -29,6 +29,7 @@ public sealed class SchemaUpgraderTypeParityTests
         new object[] { "lf_prtg_state_changes", SchemaUpgrader.SqliteCreatePrtgStateChanges, SchemaUpgrader.SqlServerCreatePrtgStateChanges },
         new object[] { "lf_prtg_values", SchemaUpgrader.SqliteCreatePrtgValues, SchemaUpgrader.SqlServerCreatePrtgValues },
         new object[] { "lf_prtg_sampled_batches", SchemaUpgrader.SqliteCreatePrtgSampledBatches, SchemaUpgrader.SqlServerCreatePrtgSampledBatches },
+        new object[] { "lf_prtg_value_fill_attempts", SchemaUpgrader.SqliteCreatePrtgValueFillAttempts, SchemaUpgrader.SqlServerCreatePrtgValueFillAttempts },
         new object[] { "lf_prtg_host_map", SchemaUpgrader.SqliteCreatePrtgHostMap, SchemaUpgrader.SqlServerCreatePrtgHostMap },
         new object[] { "lf_prtg_manual_map", SchemaUpgrader.SqliteCreatePrtgManualMap, SchemaUpgrader.SqlServerCreatePrtgManualMap },
         new object[] { "lf_prtg_ip_excludes", SchemaUpgrader.SqliteCreatePrtgIpExcludes, SchemaUpgrader.SqlServerCreatePrtgIpExcludes },

@@ -184,6 +184,26 @@ public class DefaultInputLimitsTests
     }
 
     [Fact]
+    public void 超過預設上限的訊息不含屬性名()
+    {
+        var request = new LogForesight.Web.Models.Dto.WorkOrderCandidatesRequest
+        {
+            Source = new string('x', LogForesight.Web.Filters.DefaultInputLimitsFilter.DefaultMaxStringLength + 1)
+        };
+        var tooLong = Assert.Throws<LogForesight.Web.Models.DomainException>(() => Run(request));
+        Assert.DoesNotContain(nameof(request.Source), tooLong.Message);
+        Assert.Contains("內容過長", tooLong.Message);
+
+        var tooMany = new LogForesight.Web.Models.Dto.WorkOrderCandidatesRequest
+        {
+            HostIds = Enumerable.Range(0, LogForesight.Web.Filters.DefaultInputLimitsFilter.DefaultMaxCollectionCount + 1).Select(i => (long)i).ToList()
+        };
+        var many = Assert.Throws<LogForesight.Web.Models.DomainException>(() => Run(tooMany));
+        Assert.DoesNotContain(nameof(tooMany.HostIds), many.Message);
+        Assert.Contains("項目過多", many.Message);
+    }
+
+    [Fact]
     public void 集合剛好在預設上限通過_多一筆被拒()
     {
         var limit = LogForesight.Web.Filters.DefaultInputLimitsFilter.DefaultMaxCollectionCount;

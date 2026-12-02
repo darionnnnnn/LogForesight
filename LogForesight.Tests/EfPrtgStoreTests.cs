@@ -347,6 +347,110 @@ public class EfPrtgStoreTests : IDisposable
         }
     }
 
+    // ── 覆蓋規則（docs/PRTG-SPEC.md §2）：空值（nodata／unknown）不蓋掉既有的 ok，其餘照舊覆蓋 ──
+
+    private static readonly DateTime OverwritePeriod = new(2026, 8, 31, 9, 0, 0);
+    private static readonly DateTime OverwriteT1 = new(2026, 8, 31, 10, 0, 0);
+    private static readonly DateTime OverwriteT2 = new(2026, 8, 31, 22, 0, 0);
+
+    private static PrtgValueRow OverwriteRow(string quality, DateTime createdAt) => new()
+    {
+        SensorObjid = 6101,
+        PeriodStart = OverwritePeriod,
+        AvgValue = quality is PrtgDataQuality.Ok or PrtgDataQuality.Sampled ? 42.0 : null,
+        MinValue = quality is PrtgDataQuality.Ok or PrtgDataQuality.Sampled ? 40.0 : null,
+        MaxValue = quality is PrtgDataQuality.Ok or PrtgDataQuality.Sampled ? 44.0 : null,
+        Coverage = quality == PrtgDataQuality.Sampled ? 100 : quality == PrtgDataQuality.Ok ? 100 : 0,
+        Quality = quality,
+        CreatedAt = createdAt
+    };
+
+    private PrtgValueRow ReadOverwriteRow()
+    {
+        using var ctx = _fx.NewContext();
+        return ctx.PrtgValues.Single(v => v.SensorObjid == 6101 && v.PeriodStart == OverwritePeriod);
+    }
+
+    [Theory]
+    [InlineData(PrtgDataQuality.Ok)]
+    [InlineData(PrtgDataQuality.NoData)]
+    [InlineData(PrtgDataQuality.Unknown)]
+    public void UpsertValues_覆蓋規則_無既有列一律新增(string incoming)
+    {
+        var store = CreateStore();
+        Assert.Equal(1, store.UpsertValues([OverwriteRow(incoming, OverwriteT1)]));
+        Assert.Equal(incoming, ReadOverwriteRow().Quality);
+    }
+
+    [Theory]
+    [InlineData(PrtgDataQuality.Ok)]
+    [InlineData(PrtgDataQuality.Sampled)]
+    [InlineData(PrtgDataQuality.NoData)]
+    [InlineData(PrtgDataQuality.Unknown)]
+    public void UpsertValues_覆蓋規則_ok一律覆蓋既有列(string existing)
+    {
+        var store = CreateStore();
+        store.UpsertValues([OverwriteRow(existing, OverwriteT1)]);
+        var incoming = OverwriteRow(PrtgDataQuality.Ok, OverwriteT2);
+        incoming.AvgValue = 77.0;
+
+        Assert.Equal(1, store.UpsertValues([incoming]));
+
+        var row = ReadOverwriteRow();
+        Assert.Equal(PrtgDataQuality.Ok, row.Quality);
+        Assert.Equal(77.0, row.AvgValue);
+        Assert.Equal(OverwriteT2, row.CreatedAt);
+    }
+
+    [Theory]
+    [InlineData(PrtgDataQuality.Sampled, PrtgDataQuality.NoData)]
+    [InlineData(PrtgDataQuality.Sampled, PrtgDataQuality.Unknown)]
+    [InlineData(PrtgDataQuality.NoData, PrtgDataQuality.Unknown)]
+    [InlineData(PrtgDataQuality.Unknown, PrtgDataQuality.NoData)]
+    public void UpsertValues_覆蓋規則_空值覆蓋sampled與空值(string existing, string incoming)
+    {
+        var store = CreateStore();
+        store.UpsertValues([OverwriteRow(existing, OverwriteT1)]);
+
+        Assert.Equal(1, store.UpsertValues([OverwriteRow(incoming, OverwriteT2)]));
+
+        var row = ReadOverwriteRow();
+        Assert.Equal(incoming, row.Quality);
+        Assert.Null(row.AvgValue);
+        Assert.Equal(OverwriteT2, row.CreatedAt);
+    }
+
+    [Theory]
+    [InlineData(PrtgDataQuality.NoData)]
+    [InlineData(PrtgDataQuality.Unknown)]
+    public void UpsertValues_覆蓋規則_空值不蓋既有ok_CreatedAt不變且不計入回傳(string incoming)
+    {
+        var store = CreateStore();
+        store.UpsertValues([OverwriteRow(PrtgDataQuality.Ok, OverwriteT1)]);
+
+        Assert.Equal(0, store.UpsertValues([OverwriteRow(incoming, OverwriteT2)]));
+
+        var row = ReadOverwriteRow();
+        Assert.Equal(PrtgDataQuality.Ok, row.Quality);
+        Assert.Equal(42.0, row.AvgValue);
+        Assert.Equal(40.0, row.MinValue);
+        Assert.Equal(44.0, row.MaxValue);
+        Assert.Equal(OverwriteT1, row.CreatedAt);
+    }
+
+    [Fact]
+    public void UpsertValues_覆蓋規則_同一批混合時只計實際寫入的列()
+    {
+        var store = CreateStore();
+        store.UpsertValues([OverwriteRow(PrtgDataQuality.Ok, OverwriteT1)]);
+        var blocked = OverwriteRow(PrtgDataQuality.NoData, OverwriteT2);
+        var fresh = OverwriteRow(PrtgDataQuality.NoData, OverwriteT2);
+        fresh.PeriodStart = OverwritePeriod.AddHours(1);
+
+        Assert.Equal(1, store.UpsertValues([blocked, fresh]));
+        Assert.Equal(PrtgDataQuality.Ok, ReadOverwriteRow().Quality);
+    }
+
     [Fact]
     public void UpsertValues_同sensor同時段就地更新且CreatedAt被更新()
     {

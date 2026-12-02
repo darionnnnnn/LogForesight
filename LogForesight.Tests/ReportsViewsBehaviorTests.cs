@@ -49,6 +49,8 @@ public class ReportsViewsBehaviorTests
     [InlineData("熱度色階_0不上色_最大值落在最高級")]
     [InlineData("熱度表_零的格不可點_非零格有下鑽與可讀名稱")]
     [InlineData("熱度表_下鑽網址與名稱函式")]
+    [InlineData("熱度圖_常駐單位說明_標明問題日並用白話解釋")]
+    [InlineData("熱度下鑽_落地頁說明只在帶辨識參數時出現_且不影響篩選")]
     [InlineData("列印前補載入尚未載入的視角_全部回應後才呼叫print")]
     [InlineData("列印時某視角載入失敗仍會印_並標記失敗")]
     [InlineData("列印整合_頁面的printReport補載入待重載的視角")]

@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using LogForesight.Core.Persistence.Sql;
 using LogForesight.Core.Service;
 using LogForesight.Web.Auth;
@@ -34,6 +35,7 @@ public class DashboardService
     private readonly IIssueExclusionSource _exclusions;
     private readonly PendingDispatchCountsService _pendingCounts;
     private readonly AdminTodoService? _adminTodo;
+    private readonly DashboardBodyTimings? _timings;
 
     public DashboardService(
         IVisibilityService visibility,
@@ -50,8 +52,10 @@ public class DashboardService
         SummaryCache summaryCache,
         EfPrtgStore prtgStore,
         IIssueExclusionSource exclusions,
-        PendingDispatchCountsService pendingCounts, StorageBackend? backend = null, AdminTodoService? adminTodo = null)
+        PendingDispatchCountsService pendingCounts, StorageBackend? backend = null, AdminTodoService? adminTodo = null,
+        DashboardBodyTimings? timings = null)
     {
+        _timings = timings;
         _adminTodo = adminTodo;
         _pendingCounts = pendingCounts;
         _backend = backend;
@@ -146,6 +150,26 @@ public class DashboardService
     /// <summary>與個人能力無關的主體：只由可見主機、期間與靜音條件決定（能力相關欄位由 <see cref="GetSummary"/> 疊上）</summary>
     private DashboardDto BuildBody(int days, List<WebHost> visibleHosts, IssueExclusion exclusion)
     {
+        // 分段耗時（診斷匯出「儀表板摘要分段耗時」）：量測在 BuildBody 內部，所以只有未命中快取才計，
+        // 同鍵並發經 SingleFlight 只算一次也只計一次；沒注入統計物件時完全不做事
+        var overallStart = Stopwatch.GetTimestamp();
+        try
+        {
+            return BuildBodyCore(days, visibleHosts, exclusion);
+        }
+        finally
+        {
+            _timings?.RecordOverall(overallStart, visibleHosts.Count, days, _backend?.Performance);
+        }
+    }
+
+    /// <summary>記錄一段的耗時並回傳下一段的起點（沒有統計物件時只回目前時間戳）</summary>
+    private long Lap(string stage, long since) =>
+        _timings?.Lap(stage, since, _backend?.Performance) ?? Stopwatch.GetTimestamp();
+
+    private DashboardDto BuildBodyCore(int days, List<WebHost> visibleHosts, IssueExclusion exclusion)
+    {
+        var lap = Stopwatch.GetTimestamp();
         // 期間錨點＝昨天，不是今天（回饋十九輪批次C）：分析永遠只產到昨天
         // （AnalysisOrchestrator 固定分析 yesterday），錨在真實今天會讓「今天」按鈕查詢
         // 一個必然是空的區間，還觸發「本期無風險訊號」綠橫幅——把「沒資料」講成「沒事」。
@@ -173,6 +197,7 @@ public class DashboardService
             : _aggregates.AggregateByHost(exclusion, from, anchor, visibleHostIds, riskLevels: riskLevels, visibleSeverities: visibleSeverities);
 
         dto.AnalyzedHostDays = hostRiskAgg.Sum(h => h.HighRiskDays + h.MediumRiskDays + h.LowRiskDays);
+        lap = Lap("hostRisk", lap);
         if (_backend != null)
         {
             var fullIds = visibleHostIds.Where(id => !_visibility.IsCaseGrantOnly(id)).ToArray();
@@ -187,6 +212,8 @@ public class DashboardService
                 r.RecordDate >= from && r.RecordDate <= anchor && (r.RiskReviewStatus == "pending" || r.RiskReviewStatus == "unavailable"));
         }
 
+        lap = Lap("dayCounts", lap);
+
         // 風險類型卡（回饋十九輪批次D、二十輪批次B）：SQL 端聚合，與報表共用同一個查詢方法，
         // 可見嚴重度傳入 visibleSeverities（與下鑽依問題查詢相同），並傳入 riskLevels；全部隱藏時短路為空
         dto.Categories = nothingVisible
@@ -194,10 +221,13 @@ public class DashboardService
             : RecordStatsBuilder.BuildCategoryCards(
                 _aggregates.AggregateByCategory(exclusion, from, anchor, visibleHostIds, visibleSeverities, riskLevels));
 
+        lap = Lap("categories", lap);
+
         dto.HostRanking = RecordStatsBuilder
             .BuildHostRanking(hostRiskAgg, visibleHosts.ToDictionary(h => h.HostId))
             .Take(10)
             .ToList();
+        lap = Lap("hostRanking", lap);
         // 重點問題（§8-1）：五筆足以回答「現在最該處理哪幾個問題」，再多就變成第二張清單頁。
         //
         // 自 P4 起走 SQL 端聚合（docs/archive/SCALE-ISSUE-FIRST-PLAN.md 根因 C）而不是對 records
@@ -208,13 +238,16 @@ public class DashboardService
         var (openIssues, concludedCount) = IssueRankingBuilder.ExcludeConcluded(ranked);
         dto.TopIssues = openIssues.Take(5).ToList();
         dto.ConcludedTopIssueCount = concludedCount;
+        lap = Lap("topIssues", lap);
         // 「N 個靜音中的問題未列出」：與重點問題排行同一段期間與可見主機（排行不套嚴重度／日風險等級母體）
         dto.MutedIssueCount = _aggregates.CountCurrentlyMutedIssues(exclusion, from, anchor, visibleHostIds, null, null);
+        lap = Lap("mutedCount", lap);
 
         // 背景整理中時數字會偏低但看起來正常——必須說出來（G2）
         (dto.IssueStatsPending, dto.IssueStatsPendingHint) = _issueRanking.StatsPending();
         BuildSilentHosts(dto, visibleHosts);
         BuildSilentHostsPrtgDown(dto, visibleHosts);
+        lap = Lap("silentHosts", lap);
 
         // 可行動快照對全站可見範圍**只解析一次**（回饋十九輪批次I 體檢修正）：KPI 卡與逐群組的
         // UnhandledCount 都從同一份解析結果各自彙總——原本逐群組各自呼叫 IssueTodoQuery.Build，
@@ -222,7 +255,9 @@ public class DashboardService
         var actionableResolved = nothingVisible
             ? new List<ResolvedOccurrence>()
             : _issueTodo.ResolveActionable(exclusion, from, anchor, visibleHostIds, riskLevels, visibleSeverities: visibleSeverities);
+        lap = Lap("actionable", lap);
         BuildGroupRisk(dto, hostRiskAgg, visibleHosts, actionableResolved);
+        lap = Lap("groupRisk", lap);
 
         // 全站三個日數從同一個 KPI 聚合取（與報表同一支查詢）。刻意**不**用 hostRiskAgg 加總——
         // 讓「群組加總 == 全站總數」那條測試真的在比對兩支不同查詢，不是同一份資料自己加自己
@@ -246,7 +281,9 @@ public class DashboardService
             dto.Todo = _handling.GetTodoByRange(exclusion, from, anchor, riskLevels);
         }
         // 待辦的問題口徑（回饋十九輪批次D2）：KPI 卡的主要數字，Todo 只供「未處理風險日 M」副標
+        lap = Lap("kpiTodo", lap);
         dto.IssueTodo = _issueTodo.Aggregate(actionableResolved);
+        Lap("issueTodo", lap);
 
         return dto;
     }

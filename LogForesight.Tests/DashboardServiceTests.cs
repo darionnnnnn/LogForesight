@@ -727,9 +727,57 @@ public class DashboardServiceTests : IDisposable
 
     // ── 待派工問題卡（§9.1）──────────────────────────────────────────────────
 
+    // ── 儀表板摘要分段耗時（第 82 輪 E0）────────────────────────────────────
+
+    [Fact]
+    public void 分段耗時_未命中計一次_命中快取不計_段落加總不超過整體_最大那次附實際主機數與天數()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        AddRecord(AddHost("T-A", 1), 0, RiskLevels.High);
+        AddRecord(AddHost("T-B", 1), 0, RiskLevels.Medium);
+        var timings = new DashboardBodyTimings();
+        var cache = new SummaryCache(new DataVersionStamp());
+        var service = ServiceFor(FakeCurrentUser.WithCapabilities(), cache, (_, _, _) => new GapsDto(), timings: timings);
+
+        // 還沒有任何未命中：快照存在、次數 0、耗時欄是 null（不是 0 毫秒）
+        var before = timings.Snapshot();
+        Assert.Equal(0, before.Misses);
+        Assert.Equal(DashboardBodyTimings.StageNames.Count, before.Stages.Count);
+        Assert.All(before.Stages.Append(before.Overall), s => { Assert.Equal(0, s.Count); Assert.Null(s.AvgMs); Assert.Null(s.MaxMs); Assert.Null(s.LastMs); });
+
+        service.GetSummary(7);
+        var first = timings.Snapshot();
+        Assert.Equal(1, first.Misses);
+        Assert.Equal(1, first.Overall.Count);
+        Assert.All(first.Stages, s => Assert.Equal(1, s.Count));
+
+        // 立刻再開一次：命中快取，不進 BuildBody，各段與整體次數都不變
+        service.GetSummary(7);
+        var second = timings.Snapshot();
+        Assert.Equal(1, second.Misses);
+        Assert.Equal(1, second.Overall.Count);
+        Assert.All(second.Stages, s => Assert.Equal(1, s.Count));
+
+        // 各段耗時加總 <= 整體（段落是整體的子區間）
+        Assert.True(second.Stages.Sum(s => s.LastMs!.Value) <= second.Overall.LastMs!.Value + 0.0001);
+
+        // 最大那次附的是該次呼叫的實際可見主機數與天數
+        Assert.Equal(2, second.Overall.MaxVisibleHosts);
+        Assert.Equal(7, second.Overall.MaxDays);
+    }
+
+    [Fact]
+    public void 分段耗時_沒有注入統計物件時摘要照常產出()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        AddRecord(AddHost("T-C", 1), 0, RiskLevels.High);
+        var summary = ServiceFor(FakeCurrentUser.WithCapabilities(), new SummaryCache(new DataVersionStamp()), (_, _, _) => new GapsDto()).GetSummary(7);
+        Assert.Equal(1, summary.HighRiskDays);
+    }
+
     /// <summary>以指定使用者與共用的快取組一個儀表板服務（其餘相依同建構子）；回報每次 gaps 呼叫的參數</summary>
     private DashboardService ServiceFor(FakeCurrentUser user, SummaryCache cache, PendingDispatchGapsProvider gaps,
-        Func<AdminTodoService>? adminTodo = null, AuditLogStore? auditStore = null)
+        Func<AdminTodoService>? adminTodo = null, AuditLogStore? auditStore = null, DashboardBodyTimings? timings = null)
     {
         var visibility = new AlwaysVisibleService(_hosts);
         var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
@@ -748,7 +796,7 @@ public class DashboardServiceTests : IDisposable
             _hostGroups, issueRanking, _settingsStore, aggregates, issueTodo, _severityVisibility, cache,
             new EfPrtgStore(_fixture.NewContext), new FixedIssueExclusionSource(IssueExclusion.None),
             PendingCountsTestFactory.FromGaps(gaps, cache, visibility, new FixedIssueExclusionSource(IssueExclusion.None)),
-            adminTodo: adminTodo?.Invoke());
+            adminTodo: adminTodo?.Invoke(), timings: timings);
     }
 
     /// <summary>

@@ -21,6 +21,7 @@ public sealed class LongLivedCollectionGuardTests(ITestOutputHelper output)
     private static readonly Dictionary<string, string> Registry = new(StringComparer.Ordinal)
     {
         ["LogForesight.Web.Filters.DefaultInputLimitsFilter.UnboundedProperties"] = "以請求 DTO 型別為鍵的反射快取；型別數量固定（程式碼內定義），不隨請求成長",
+        ["LogForesight.Web.Services.DashboardBodyTimings._stages"] = "鍵是固定的 11 個段名（StageNames），建構時一次建好，之後只更新既有項目、不增不減，不隨請求成長；行程重啟歸零",
         ["LogForesight.Core.Analysis.LinuxAuthParser.LoginFailureRuleIds"] = "常數查找表：型別初始化時建好，之後只讀",
         ["LogForesight.Core.Analysis.SentinelQueryBuilder.LinuxNoisyPrograms"] = "常數查找表：型別初始化時建好，之後只讀",
         ["LogForesight.Core.CryptoHelper.ReportedFailures"] = "每種解密失敗只報一次的標記；鍵是憑證名稱（數量有限），重新載入金鑰時清空",
@@ -54,6 +55,7 @@ public sealed class LongLivedCollectionGuardTests(ITestOutputHelper output)
         ["LogForesight.Web.Services.HostDayWorkflowRecoveryHostedService._waiting"] = "同 _oversized：保留 2 天並等一次深層巡掃",
         ["LogForesight.Web.Services.Import.ImportService.Pending"] = "預覽暫存 30 分鐘，新預覽或套用時清過期；單筆受 ImportMaxRows 限制，只有管理者可上傳",
         ["LogForesight.Web.Services.Mail.MailNotificationService._ledgerFullWarnedAtUtc"] = "每種帳本已滿只警告一次的時間戳；寫入時移除過期項",
+        ["LogForesight.Web.Services.PrtgValueGapFillHostedService._pending"] = "待補清單：上限＝每次掃描的 limit（PrtgValueGap.DefaultPlanLimit，120 筆），每次重新掃描整份替換、取用時逐筆移出",
         ["LogForesight.Web.Services.PrtgBackfillService._fullPreviews"] = "上限 128 筆，建立時清過期",
         ["LogForesight.Web.Services.PrtgProbeRunState._output"] = "開頭最多 1,500 行（OutputHeadLimit），新一趟開始時清空",
         ["LogForesight.Web.Services.PrtgProbeRunState._outputTail"] = "最新 500 行環形保留（OutputTailCapacity），新一趟開始時清空",

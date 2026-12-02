@@ -43,9 +43,14 @@ public static class ChineseModelBindingMessages
             _ => null
         };
         if (body == null) return null;
-        // [Required] 維持既有的「{0}」寫法（沒有 [Display] 時 {0} 是屬性名，是既有行為，不在這次收斂範圍）
-        if (attribute is RequiredAttribute) return "「{0}」" + body;
-        return string.IsNullOrEmpty(displayName) ? (attribute is RangeAttribute ? body : "輸入內容" + body) : "「{0}」" + body;
+        if (!string.IsNullOrEmpty(displayName)) return "「{0}」" + body;
+        // 沒有 [Display] 時 {0} 會代入 C# 屬性名，訊息一律不帶欄位名
+        return attribute switch
+        {
+            RequiredAttribute => "有必填的欄位沒有填寫。",
+            RangeAttribute => body,
+            _ => "輸入內容" + body
+        };
     }
 
     public static void Apply(MvcOptions options)

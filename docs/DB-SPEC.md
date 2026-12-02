@@ -52,7 +52,7 @@
 `lf_issue_handling`、`lf_issue_cases`、`lf_work_orders`、`lf_work_order_events`、
 `lf_record_handling`、`lf_issue_first_seen`、`lf_risky_events`、`lf_permission_changes`、
 `lf_reports`、`lf_prtg_devices`、`lf_prtg_sensors`、`lf_prtg_state_changes`、
-`lf_prtg_values`、`lf_prtg_scope_purge_jobs`、`lf_prtg_sampled_batches`、`lf_prtg_host_map`、`lf_prtg_manual_map`、`lf_prtg_ip_excludes`、
+`lf_prtg_values`、`lf_prtg_scope_purge_jobs`、`lf_prtg_sampled_batches`、`lf_prtg_value_fill_attempts`、`lf_prtg_host_map`、`lf_prtg_manual_map`、`lf_prtg_ip_excludes`、
 `lf_prtg_transfer_sessions`、`lf_prtg_transfer_chunks`。
 
 每張實體表的欄位區塊（偽 DDL，型別用本文件的通用寫法）都由 `DbSpecModelParityTests` 對 `LfDbContext` 的 EF 模型守門：
@@ -467,6 +467,7 @@ lf_prtg_state_changes: (sensor_objid, changed_at)；(sensor_objid, id) — 範�
 lf_prtg_values:       UNIQUE(sensor_objid, period_start)；(sensor_objid, id) — 範圍清除分批；(created_at)；
                       (period_start) — 同上（`SchemaUpgrader` 補建，不在 EF 模型）
 lf_prtg_sampled_batches: PK(batch_id)；(created_at) — sampled 整批提交的重試冪等識別；與數值同交易寫入
+lf_prtg_value_fill_attempts: PK(sensor_objid, day)
 lf_prtg_host_map:     PK(map_date, device_objid)；(created_at)
 lf_prtg_scope_purge_jobs: PK(job_id)；(status, updated_at_utc)；部分唯一 (active_owner) WHERE active_owner IS NOT NULL — 跨程序唯一執行槽
 lf_prtg_transfer_sessions: PK(transfer_id)；(state, transfer_id)；(state, active_write_until_utc)；(state, updated_at_utc, transfer_id) — 清理掃描
@@ -520,7 +521,7 @@ lf_prtg_transfer_chunks: PK(transfer_id, ordinal)
 | `AuditRetentionDays` | 730 | 稽核類：`audit`、**`handling_log`（處理歷程）**、`lf_permission_changes`（依 `created_at`，含 `raw_text` 原始訊息全文，見其定義區塊） |
 | `RunLogRetentionDays` | 120 | 執行歷程：`batch_runs`／`batch_run_logs`／`import_logs` |
 | `ReportRetentionDays` | 180 | 報告全文：`lf_reports`（風險報告／體檢報告／權限異動報告），依 `created_at` 判定。**不可大於 `RetentionDays`**（前後端皆驗證，讀取端另取小）：報告全文存在資料庫，而超過 `RetentionDays` 之後對應的分析紀錄已被清除，那些報告在 Web 上不再有任何入口可點開，留著只是佔空間 |
-| `PrtgRetentionDays` | 180 | PRTG 鏡像資料：`lf_prtg_values`／`lf_prtg_sampled_batches`／`lf_prtg_state_changes`／`lf_prtg_host_map`，依 `created_at` 判定。**不可大於 `RetentionDays`**（寫入時驗證，讀取端 `RuntimeSettingsResolver` 另取小）。`lf_prtg_devices`／`lf_prtg_sensors` 是結構鏡像，不依保留期清，但同步成功後會刪除本趟沒刷新到的列，且 sensors 只含取數範圍內裝置（PRTG-SPEC §3c）；`lf_prtg_manual_map` 是人工指定的對應結果、`lf_prtg_ip_excludes` 是人工指定的排除範圍，兩者長期有效，**不清** |
+| `PrtgRetentionDays` | 180 | PRTG 鏡像資料：`lf_prtg_values`／`lf_prtg_sampled_batches`／`lf_prtg_state_changes`／`lf_prtg_host_map`，依 `created_at` 判定；`lf_prtg_value_fill_attempts` 依 `day` 判定（同一截止日），另由補抓服務每天依補抓範圍清除範圍外的列（docs/PRTG-SPEC.md §3d）。**不可大於 `RetentionDays`**（寫入時驗證，讀取端 `RuntimeSettingsResolver` 另取小）。`lf_prtg_devices`／`lf_prtg_sensors` 是結構鏡像，不依保留期清，但同步成功後會刪除本趟沒刷新到的列，且 sensors 只含取數範圍內裝置（PRTG-SPEC §3c）；`lf_prtg_manual_map` 是人工指定的對應結果、`lf_prtg_ip_excludes` 是人工指定的排除範圍，兩者長期有效，**不清** |
 
 七個天數的**下限一律 90 天**（`SystemSettings.MinRetentionDays`），寫入時驗證；
 `RetentionDays`／`RunLogRetentionDays`／`AuditRetentionDays` 讀取端不 clamp，既有部署存過的
@@ -952,6 +953,7 @@ AI 整理的稽核動作為 `ai_note_tidy`，寫在既有稽核紀錄，僅記�
 | `prtg_import_diagnostic_*` | 舊版遺留，已無寫入端；`RetentionPruner` 每輪最多清 100 份 | 舊版隔離診斷匯入 |
 | `permission_changes_dedupe_hash_done` | `PermissionChangeDedupeBackfiller.Run`（回填完成且無 NULL 時寫） | 權限異動去重鍵雜湊欄回填完成的紀錄（版本字串），沒有讀取端：就緒與否每次啟動以索引可 seek 的 `dedupe_key_hash IS NULL` EXISTS 判定，有待補列就由背景回填補齊 |
 | `work_order_outbox_drops` | `WorkOrderOutboxDropStore`（`WorkOrderOutboxStore` 丟棄項目時寫；健康頁讀） | 交辦 outbox 超過上限丟棄的紀錄：近期累計筆數與最近一次丟棄時間；與 outbox 分開，健康頁讀它不必反序列化整份 outbox |
+| `prtg_value_fill_attempts_threshold` | `SchemaUpgrader.InvalidateFillAttemptsOnThresholdChange`（啟動升級時讀寫） | 補抓紀錄的缺口門檻版本（`MinDailyUsableHours`）；與目前門檻不同時清空 `lf_prtg_value_fill_attempts` |
 | `risky_events_source_key_done` | `TopIssueBackfiller.RunRiskySourceKeys`（回填完成且無 NULL 時寫；啟動時讀） | 風險事件來源鍵回填完成標記（版本字串）；存在即不再掃 `lf_risky_events`。只會因「部分還原資料庫」而與實際資料不符，此時刪除該列即可重跑 |
 
 - `lf_blobs.version` 同時作快取版本與 EF 併發權杖；`system_settings` JSON 的 `revision` 每次成功更新換 GUID（舊資料為 `legacy`），API 的預期版本在 `Mutate` 內比對。
@@ -1028,6 +1030,17 @@ lf_prtg_values                                       -- PRTG 每小時聚合數�
 lf_prtg_sampled_batches                              -- 快照 sampled 整批提交的冪等識別（與數值同交易寫入）
   batch_id         nvarchar(36) PK                    -- 批次 GUID 字串
   created_at       timestamp NOT NULL                 -- 保留期清理依這一欄
+```
+
+```
+lf_prtg_value_fill_attempts                          -- 數值補抓詢問紀錄（每個 sensor 日最後一次；本站台的作業狀態，不進診斷資料傳輸）
+  sensor_objid     bigint PK
+  day              timestamp PK                       -- 資料日（本機 00:00）；保留期清理依這一欄
+  asked_at         timestamp NOT NULL                 -- 詢問時刻（本機時間）
+  result           nvarchar(16) NOT NULL              -- filled／still_short／rejected
+  day_settled      bool NOT NULL                      -- 詢問時該日是否已全日結算
+  usable_before    int NOT NULL
+  usable_after     int NOT NULL
 ```
 
 ```

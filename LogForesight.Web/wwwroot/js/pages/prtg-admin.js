@@ -22,6 +22,7 @@ import { parseProbeSensorTypes } from '../core/prtg-probe-types.js';
 import { uploadDiagnosticFile, getDiagnosticTransfer, abandonDiagnosticTransfer } from '../core/prtg-diagnostic-upload.js';
 import { evaluateScheduledAcceptance } from '../core/prtg-acceptance.js';
 import { copyText } from '../core/clipboard.js';
+import { renderGapFill } from '../core/prtg-gap-fill.js';
 
 bindTabs(document.getElementById('prtg-tabs'), { hash: true });
 
@@ -1195,6 +1196,7 @@ function renderPrtgMirror(data) {
     setTxt('prtg-mirror-whitelist-count', formatNumber(data.whitelistSensorCount));
     setTxt('prtg-mirror-whitelist-mapped', formatNumber(data.onMappedDeviceCount));
 
+    renderGapFill(document.getElementById('prtg-mirror-gapfill'), data.valueGapFill, { formatNumber, formatDateTime });
     renderPrtgFreshness(data.freshness ?? []);
 }
 
@@ -1276,7 +1278,7 @@ function renderSnapshotArchive(journal, user) {
             })) return;
             try {
                 const result = await api.post('/api/prtg-snapshot-diagnostics/archive-journal', {});
-                toast(`已封存 ${formatNumber(result?.rows ?? 0)} 筆舊樣本到 ${result?.location ?? '封存夾'}，快照重新開始`, 'success');
+                toast(`已放棄 ${formatNumber(result?.rows ?? 0)} 筆舊樣本，待寫檔已搬到 ${result?.location ?? '封存夾'}，快照重新開始`, 'success');
             } catch {
                 // 錯誤訊息已由 api.js 以 toast 顯示
             }

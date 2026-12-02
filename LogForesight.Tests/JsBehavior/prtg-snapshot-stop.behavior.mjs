@@ -121,7 +121,7 @@ async function clickConfirmedPostsArchiveAndRefreshes() {
     assert.deepEqual(h.log.posts.map(p => p[0]), ['/api/prtg-snapshot-diagnostics/archive-journal']);
     assert.equal(h.log.refreshes, 1);
     assert.equal(h.log.diagnostics, 1);
-    assert.match(h.log.toasts[0][0], /已封存 3 筆/);
+    assert.match(h.log.toasts[0][0], /已放棄 3 筆舊樣本，待寫檔已搬到/);
 }
 
 async function clickDeclinedDoesNothing() {

@@ -136,6 +136,9 @@ public sealed class RunExportService : IRunExportService
     private readonly IAnalysisRecordQuery _records;
     private readonly Func<IRunExportMasker> _maskerFactory;
     private readonly RunExportLimits _limits;
+    private readonly UpgradeMechanismRegistry? _upgradeMechanisms;
+    private readonly DashboardBodyTimings? _dashboardTimings;
+    private readonly PrtgValueGapFillStatusProvider? _valueGapFill;
 
     /// <summary>SQLite 原生堆讀取（匯出 meta.memory 用；null＝不讀，例如測試）</summary>
     private readonly Func<(long? Used, long? Highwater)>? _sqliteHeap;
@@ -143,8 +146,13 @@ public sealed class RunExportService : IRunExportService
     public RunExportService(
         BatchRunStore runs, RunMonitorService monitor, ISystemSettingsStore settings, ScheduleOptionsStore schedule,
         IHostStore hosts, IAnalysisRecordQuery records, Func<IRunExportMasker> maskerFactory,
-        RunExportLimits? limits = null, Func<(long? Used, long? Highwater)>? sqliteHeap = null)
+        RunExportLimits? limits = null, Func<(long? Used, long? Highwater)>? sqliteHeap = null,
+        UpgradeMechanismRegistry? upgradeMechanisms = null, DashboardBodyTimings? dashboardTimings = null,
+        PrtgValueGapFillStatusProvider? valueGapFill = null)
     {
+        _valueGapFill = valueGapFill;
+        _upgradeMechanisms = upgradeMechanisms;
+        _dashboardTimings = dashboardTimings;
         _sqliteHeap = sqliteHeap;
         _runs = runs;
         _monitor = monitor;
@@ -488,6 +496,9 @@ public sealed class RunExportService : IRunExportService
             var memory = BuildMemory();
             var ai = BuildAiSection(caseRecords, caseLowerBound, hostById);
             var context = BuildContext(settings, schedule, hosts);
+            var upgradeMechanisms = BuildUpgradeMechanisms();
+            var dashboardTimings = BuildDashboardTimings();
+            var valueGapFill = BuildPrtgValueGapFill();
 
             // 5. meta 最後組：代號數量要等所有遮罩都做完
             var meta = new RunExportMetaDto
@@ -534,7 +545,10 @@ public sealed class RunExportService : IRunExportService
                 SlowSql = slowSql,
                 AbnormalRuns = abnormal,
                 RunMemory = runMemory,
-                AiFormatAnomalies = ai
+                AiFormatAnomalies = ai,
+                UpgradeMechanisms = upgradeMechanisms,
+                DashboardBodyTimings = dashboardTimings,
+                PrtgValueGapFill = valueGapFill
             };
 
             // 6. 序列化 → 結果掃描（guide 是程式寫死的說明，不進掃描；其餘全掃，只掃值）→ 輸出
@@ -826,6 +840,60 @@ public sealed class RunExportService : IRunExportService
             }
 
             return (result, stacks, runCodes);
+        }
+
+        /// <summary>升級期機制完成狀態：逐列讀登錄表；沒接上登錄表時輸出空陣列（guide 有說明）</summary>
+        private List<ExportUpgradeMechanismDto> BuildUpgradeMechanisms()
+        {
+            if (_s._upgradeMechanisms == null) return new List<ExportUpgradeMechanismDto>();
+            return _s._upgradeMechanisms.Read()
+                .Select(r => new ExportUpgradeMechanismDto(Lit(r.Mechanism), Lit(r.Status), Lit(r.Evidence)))
+                .ToList();
+        }
+
+        /// <summary>數值缺口補抓狀態：與維護頁鏡像狀態共用 <see cref="PrtgValueGapFillStatusProvider"/> 的組裝；沒接上時 attached 為 false</summary>
+        private ExportPrtgValueGapFillDto BuildPrtgValueGapFill() =>
+            _s._valueGapFill == null ? new ExportPrtgValueGapFillDto() : MapPrtgValueGapFill(_s._valueGapFill.Get());
+
+        private ExportPrtgValueGapFillDto MapPrtgValueGapFill(PrtgValueGapFillDto g) => new()
+        {
+            Attached = true,
+            Paused = g.Paused,
+            Code = Lit(g.Code),
+            Text = Lit(g.Text),
+            PausedSince = Ts(g.PausedSince),
+            LastScanAt = Ts(g.LastScanAt),
+            PendingGaps = g.PendingGaps,
+            StoppedSensors = g.StoppedSensors,
+            IntervalMinutes = g.IntervalMinutes,
+            FilledLast24h = g.FilledLast24h,
+            StillShortLast24h = g.StillShortLast24h,
+            IsHeavy = g.IsHeavy,
+            EstimatedHours = g.EstimatedHours
+        };
+
+        /// <summary>儀表板摘要分段耗時：一次都沒有未命中時照樣輸出（次數 0、耗時欄 null）</summary>
+        private ExportDashboardBodyTimingsDto BuildDashboardTimings()
+        {
+            if (_s._dashboardTimings == null) return new ExportDashboardBodyTimingsDto { Overall = new ExportTimingStatDto { Stage = Lit("overall") } };
+            var snap = _s._dashboardTimings.Snapshot();
+            ExportTimingStatDto Map(DashboardTimingStat t, string name) => new()
+            {
+                Stage = Lit(name),
+                Count = t.Count,
+                AvgMs = t.AvgMs is { } a ? Round4(a) : null,
+                MaxMs = t.MaxMs is { } m ? Round4(m) : null,
+                LastMs = t.LastMs is { } l ? Round4(l) : null,
+                MaxVisibleHosts = t.MaxVisibleHosts,
+                MaxDays = t.MaxDays
+            };
+            return new ExportDashboardBodyTimingsDto
+            {
+                Attached = true,
+                Misses = snap.Misses,
+                Overall = Map(snap.Overall, "overall"),
+                Stages = snap.Stages.Select(t => Map(t, t.Name)).ToList()
+            };
         }
 
         private List<ExportSlowSqlDto> BuildSlowSql()
@@ -1442,6 +1510,9 @@ public sealed class RunExportService : IRunExportService
             "【對照組】每個案例最多一筆 control：同一台主機、日期最接近（前後 7 天內，同距離取較新）、AI 正常分析完成的紀錄，只放輸入特徵；找不到是 null，不會換別台主機。comparison 是案例與對照各特徵的中位數與樣本數，任一組樣本為 0 時 features 為 null。請用它判斷是輸入內容造成的，還是模型本來就不穩。",
             "【輸入】input 只給最新的 50 個案例（問題清單與趨勢、關聯提示，已遮罩並限制字數）；詳情已被保留期清除的案例 detailPruned 為 true，沒有回覆與輸入。",
 "【記憶體】meta.memory 是匯出當下站台行程的即時記憶體（每次匯出都不同）；runMemory 是期間內每趟執行開始（start）與結束（end）的記憶體標記，最多 200 趟、由舊到新。數值單位一律 bytes；null 代表讀不到（例如非 Sqlite 沒有 SQLite 堆、舊紀錄沒有標記、行程崩潰的那一趟沒有結束標記）。hardLimitBytes 是 .NET 可用的記憶體總量：有設 gcHeapHardLimitPercent 時就是硬上限，沒設時等於本機實體記憶體。判斷是否有東西沒釋放，看多趟之間 start 的 managedHeapBytes 是否一路上升。",
+            "【升級期機制】upgradeMechanisms 每組一次性升級機制一列，status 只有四種：completed＝完成依據成立；pending＝依據讀得到但尚未成立；undeterminable＝依據讀取失敗，或是行程內狀態、重啟後尚未回報（不代表完成，也不代表未完成）；no-flag＝每次啟動都冪等執行、沒有完成旗標（evidence 是目前版本）。evidence 是簡短的依據值。陣列為空代表匯出服務沒有接上登錄表。",
+            "【儀表板分段耗時】dashboardBodyTimings 記錄儀表板摘要主體「未命中快取」時的計算耗時，單位一律毫秒，行程重啟歸零；命中快取不計。misses 是未命中次數，overall 是整段、stages 是各段（avgMs 平均、maxMs 最大、lastMs 最近一次）；overall.maxVisibleHosts 與 maxDays 是最大那一次當時的可見主機數與查詢天數。count 為 0 時耗時欄是 null（沒量過，不是 0 毫秒）；attached 為 false 代表匯出服務沒有接上統計。各段加總小於 overall，差額是段與段之間未量測的程式碼。",
+            "【PRTG 數值缺口補抓】prtgValueGapFill 與 PRTG 維護頁「鏡像狀態」的「數值缺口補抓」是同一份數字：paused 是否暫停（沒有缺口不算暫停；PRTG 未啟用、連線設定不齊、白名單為空也記為暫停，code 分別是 prtg-disabled、connection-not-configured、whitelist-empty，屬設定狀態不是故障；剛啟動尚未檢查是 code＝starting）、code／text 是狀態代碼與原因文字、intervalMinutes 目前檢查間隔（失敗後加倍，上限 60）、pausedSince 暫停起始、lastScanAt 最近掃描時刻、pendingGaps 待補缺口數（null＝尚未掃描，0＝掃過沒有缺口）、stoppedSensors 停止回報的感測器數、filledLast24h／stillShortLast24h 近 24 小時補回與確認無資料的缺口數、isHeavy 待補超過 1,440 個（建議改用歷史回填）、estimatedHours 量大時以每分鐘補 1 個估計的補完小時數。只有計數與原因文字，不含感測器名稱或編號；attached 為 false 代表匯出服務沒有接上補抓狀態。",
             "【數字】小數一律四捨五入到第 4 位；陣列順序固定，同一份資料重複匯出內容相同（exportedAt 與 meta.memory 除外）。"
         };
     }

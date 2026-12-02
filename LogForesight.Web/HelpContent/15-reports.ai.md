@@ -68,7 +68,8 @@
 ### 問題類型視角（`view=category`，`reports-category.js`）
 - 資料：`GET api/reports/category-trend`（不套顯示範圍）。
 - 熱度表：列＝類別、欄＝時間桶、最右欄合計；格內是問題日（主機 × 問題 × 日去重）。色階五級（`--lf-heat-1`～`--lf-heat-5`），0 的格不上色不可點。
-- 下鑽：非 0 的格導向 `/records?categories={類別}&from=&to=`（該桶起訖）；每格 `aria-label` 寫「類別，期間，N 個問題日」。
+- 熱度表正上方常駐一句單位說明（`#cat-unit-note`）：格內單位是問題日。
+- 下鑽：非 0 的格導向 `/records?categories={類別}&from=&to=&via=heat`（該桶起訖）；每格 `aria-label` 寫「類別，期間，N 個問題日」。落地頁（明細視角，一列＝主機日）見到 `via=heat` 時顯示提醒（`#heat-drill-note`）：筆數可能比格子少。`via` 不參與篩選，首次查詢改寫網址後即不保留，重新整理後不再顯示。
 
 ## 大螢幕模式（戰情中心）
 

@@ -75,10 +75,13 @@ public class RunMemoryMarkTests
     }
 
     [Fact]
-    public void RunFailureReasons_OOM回記憶體上限_一般例外回Message()
+    public void RunFailureReasons_OOM回記憶體上限_自寫中文訊息的專屬型別保留訊息_框架例外給固定說明()
     {
         Assert.Contains("記憶體上限", RunFailureReasons.Describe(new OutOfMemoryException()));
-        Assert.Equal("一般錯誤", RunFailureReasons.Describe(new InvalidOperationException("一般錯誤")));
+        Assert.Equal("一般錯誤", RunFailureReasons.Describe(new RunConfigurationException("一般錯誤")));
+        var framework = RunFailureReasons.Describe(new InvalidOperationException("Sequence contains no elements"));
+        Assert.DoesNotContain("Sequence contains", framework);
+        Assert.Contains(nameof(InvalidOperationException), framework);
     }
 
     [Fact]
@@ -86,7 +89,8 @@ public class RunMemoryMarkTests
     {
         Assert.Contains("記憶體上限", RunFailureReasons.Describe(new InvalidOperationException("外層", new OutOfMemoryException())));
         Assert.Contains("記憶體上限", RunFailureReasons.Describe(new AggregateException(new TimeoutException(), new OutOfMemoryException())));
-        Assert.Equal("一般", RunFailureReasons.Describe(new InvalidOperationException("一般", new TimeoutException())));
+        Assert.Equal("一般", RunFailureReasons.Describe(new RunConfigurationException("一般", new TimeoutException())));
+        Assert.DoesNotContain("一般", RunFailureReasons.Describe(new InvalidOperationException("一般", new TimeoutException())));
     }
 
     [Fact]

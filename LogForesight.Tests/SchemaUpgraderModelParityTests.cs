@@ -27,6 +27,7 @@ public sealed class SchemaUpgraderModelParityTests
         new object[] { "lf_prtg_state_changes", SchemaUpgrader.SqlServerCreatePrtgStateChanges },
         new object[] { "lf_prtg_values", SchemaUpgrader.SqlServerCreatePrtgValues },
         new object[] { "lf_prtg_sampled_batches", SchemaUpgrader.SqlServerCreatePrtgSampledBatches },
+        new object[] { "lf_prtg_value_fill_attempts", SchemaUpgrader.SqlServerCreatePrtgValueFillAttempts },
         new object[] { "lf_prtg_host_map", SchemaUpgrader.SqlServerCreatePrtgHostMap },
         new object[] { "lf_prtg_manual_map", SchemaUpgrader.SqlServerCreatePrtgManualMap },
         new object[] { "lf_prtg_ip_excludes", SchemaUpgrader.SqlServerCreatePrtgIpExcludes },
@@ -46,10 +47,10 @@ public sealed class SchemaUpgraderModelParityTests
     }
 
     [Fact]
-    public void 案例涵蓋二十張表且表名不重複()
+    public void 案例涵蓋二十一張表且表名不重複()
     {
         var names = Cases().Select(c => (string)c[0]).ToList();
-        Assert.Equal(20, names.Count);
+        Assert.Equal(21, names.Count);
         Assert.Equal(names.Count, names.Distinct().Count());
     }
 

@@ -336,6 +336,12 @@ internal static class SchemaUpgrader
         AddIndexIfMissing(ctx, isSqlite, "lf_prtg_sampled_batches",
             "IX_lf_prtg_batch_created", "created_at");
 
+        CreateTableIfMissing(ctx, isSqlite, "lf_prtg_value_fill_attempts",
+            isSqlite ? SqliteCreatePrtgValueFillAttempts : SqlServerCreatePrtgValueFillAttempts);
+
+        // 缺口門檻變動時補抓紀錄全部失效（紀錄是依當時門檻判定的結果）。
+        InvalidateFillAttemptsOnThresholdChange(ctx);
+
         // 第 54 輪起 lf_prtg_observations 已停寫，第 57 輪移除其模型與死碼；舊部署的殘留表在此冪等刪除（索引隨表一併移除）。
         DropTableIfExists(ctx, isSqlite, "lf_prtg_observations");
 
@@ -1560,6 +1566,58 @@ internal static class SchemaUpgrader
             created_at datetime2 NOT NULL
         )
         """;
+
+    internal const string SqliteCreatePrtgValueFillAttempts = """
+        CREATE TABLE lf_prtg_value_fill_attempts (
+            sensor_objid INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            asked_at TEXT NOT NULL,
+            result TEXT NOT NULL,
+            day_settled INTEGER NOT NULL,
+            usable_before INTEGER NOT NULL,
+            usable_after INTEGER NOT NULL,
+            CONSTRAINT PK_lf_prtg_value_fill_attempts PRIMARY KEY (sensor_objid, day)
+        )
+        """;
+
+    internal const string SqlServerCreatePrtgValueFillAttempts = """
+        CREATE TABLE lf_prtg_value_fill_attempts (
+            sensor_objid bigint NOT NULL,
+            day datetime2 NOT NULL,
+            asked_at datetime2 NOT NULL,
+            result nvarchar(16) NOT NULL,
+            day_settled bit NOT NULL,
+            usable_before int NOT NULL,
+            usable_after int NOT NULL,
+            CONSTRAINT PK_lf_prtg_value_fill_attempts PRIMARY KEY (sensor_objid, day)
+        )
+        """;
+
+    /// <summary>存放補抓紀錄所依據的缺口門檻（lf_blobs 一列，內容是門檻整數字串）。</summary>
+    internal const string FillAttemptThresholdBlobKey = "prtg_value_fill_attempts_threshold";
+
+    /// <summary>
+    /// 啟動時比對存值與目前的缺口門檻：不同（或從未存過而表內已有列）就清空整張補抓紀錄並更新存值；
+    /// 相同則不動表。首次建表時表為空，直接寫入存值。
+    /// </summary>
+    internal static void InvalidateFillAttemptsOnThresholdChange(LfDbContext ctx)
+    {
+        if (!TableExists(ctx, ctx.Database.IsSqlite(), "lf_blobs")) return;
+        var current = LogForesight.Core.Service.PrtgValueAssessment.MinDailyUsableHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var row = ctx.Blobs.FirstOrDefault(x => x.BlobKey == FillAttemptThresholdBlobKey);
+        if (row != null && row.Content == current) return;
+        // 表在同一次 Upgrade 稍早已確保存在；存值缺或不同一律清空（缺值但已有列＝來源不明，保守失效）。
+        ctx.PrtgValueFillAttempts.ExecuteDelete();
+        if (row == null)
+            ctx.Blobs.Add(new BlobRow { BlobKey = FillAttemptThresholdBlobKey, Content = current, UpdatedAt = DateTime.Now, Version = 1 });
+        else
+        {
+            row.Content = current;
+            row.UpdatedAt = DateTime.Now;
+            row.Version++;
+        }
+        ctx.SaveChanges();
+    }
 
     internal const string SqliteCreatePrtgHostMap = """
         CREATE TABLE lf_prtg_host_map (

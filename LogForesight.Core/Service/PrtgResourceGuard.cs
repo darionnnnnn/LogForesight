@@ -31,6 +31,10 @@ public sealed class PrtgResourceGuard : IDisposable
     private DateTime? _lastCheckTime;
     private long _checkVersion;
 
+    // 不等待判定（IsBusyAsync）自己的量測時刻與結論：與等待式入口分開記，兩者的節奏互不影響。
+    private DateTime? _pollLastCheck;
+    private bool _pollBusy;
+
     /// <summary>
     /// 內部等待注入點（測試可替換成立即完成之委派，記錄被要求等待的時間）。
     /// </summary>
@@ -196,24 +200,17 @@ public sealed class PrtgResourceGuard : IDisposable
 
             // 讀取即時值
             _checkCount++;
-            var probeResult = await PrtgResourceGuardProbe.FetchSensorValuesAsync(_client, _targets.SensorObjids, ct);
+            var first = await MeasureAsync(ct);
             _lastCheckTime = UtcNow();
 
-            if (!probeResult.IsSuccess)
+            if (first.Unmeasurable is { } unmeasurable)
             {
-                WarnUnmeasurableOnce($"讀取 PRTG 感測器即時值失敗（{probeResult.FailureReason}）");
+                WarnUnmeasurableOnce(unmeasurable);
                 _checkVersion++;
                 return;
             }
 
-            var evalResult = PrtgResourceGuardProbe.Evaluate(_targets.SensorCategories, probeResult, _settings);
-            if (!evalResult.HasMeasurableSensors)
-            {
-                WarnUnmeasurableOnce("受監看感測器目前皆無法量測");
-                _checkVersion++;
-                return;
-            }
-
+            var evalResult = first.Eval!;
             if (!evalResult.IsOverloaded)
             {
                 _consecutiveStrikes = 0;
@@ -256,11 +253,13 @@ public sealed class PrtgResourceGuard : IDisposable
                 }
 
                 _checkCount++;
-                var retryProbe = await PrtgResourceGuardProbe.FetchSensorValuesAsync(_client, _targets.SensorObjids, ct);
-                if (!retryProbe.IsSuccess)
+                var retry = await MeasureAsync(ct);
+                if (retry.Unmeasurable is { } retryUnmeasurable)
                 {
-                    WarnUnmeasurableOnce($"讀取 PRTG 感測器即時值失敗（{retryProbe.FailureReason}）");
-                    var resumeMsg = $"[PRTG資源守門] 離開暫停：讀取感測器即時值失敗，放行不阻擋，第 {_checkCount} 次檢查。";
+                    WarnUnmeasurableOnce(retryUnmeasurable);
+                    var resumeMsg = retry.ProbeFailed
+                        ? $"[PRTG資源守門] 離開暫停：讀取感測器即時值失敗，放行不阻擋，第 {_checkCount} 次檢查。"
+                        : $"[PRTG資源守門] 離開暫停：受監看感測器無法量測，放行不阻擋，第 {_checkCount} 次檢查。";
                     _recorder.Milestone(resumeMsg);
                     _console.WriteLine(resumeMsg);
                     _progress?.Report(RunPhases.GuardResumed, 0, 0);
@@ -269,19 +268,7 @@ public sealed class PrtgResourceGuard : IDisposable
                     return;
                 }
 
-                var retryEval = PrtgResourceGuardProbe.Evaluate(_targets.SensorCategories, retryProbe, _settings);
-                if (!retryEval.HasMeasurableSensors)
-                {
-                    WarnUnmeasurableOnce("受監看感測器目前皆無法量測");
-                    var resumeMsg = $"[PRTG資源守門] 離開暫停：受監看感測器無法量測，放行不阻擋，第 {_checkCount} 次檢查。";
-                    _recorder.Milestone(resumeMsg);
-                    _console.WriteLine(resumeMsg);
-                    _progress?.Report(RunPhases.GuardResumed, 0, 0);
-                    _consecutiveStrikes = 0;
-                    _checkVersion++;
-                    return;
-                }
-
+                var retryEval = retry.Eval!;
                 if (!retryEval.IsOverloaded)
                 {
                     // 資源已回落，離開暫停
@@ -301,6 +288,65 @@ public sealed class PrtgResourceGuard : IDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// 不等待的「現在忙不忙」判定（常駐的低速補抓服務用）：沿用同一組設定（啟用旗標、量測間隔 <c>PrtgResourceGuardCheckSeconds</c>、
+    /// 連續超標次數 <c>PrtgResourceGuardStrikes</c>）與同一個量測／評估（<see cref="PrtgResourceGuardProbe"/>），
+    /// 但忙碌時只回報 true、由呼叫端這一輪不送請求，不在這裡睡眠等待。
+    /// 量測間隔內重複呼叫回上次結論（不另打 PRTG）；守門未啟用、沒有受監看目標、讀取失敗、無法量測一律視為不忙
+    /// （與等待式入口「讀不到就放行」一致）。取消照常往外擲。
+    /// </summary>
+    public async Task<bool> IsBusyAsync(CancellationToken ct)
+    {
+        if (!_settings.PrtgResourceGuardEnabled) return false;
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var now = UtcNow();
+            if (_pollLastCheck.HasValue && _settings.PrtgResourceGuardCheckSeconds > 0 &&
+                (now - _pollLastCheck.Value).TotalSeconds < _settings.PrtgResourceGuardCheckSeconds)
+            {
+                return _pollBusy;
+            }
+
+            if (_targets.SensorObjids == null || _targets.SensorObjids.Count == 0)
+            {
+                _pollLastCheck = now;
+                _pollBusy = false;
+                return false;
+            }
+
+            var reading = await MeasureAsync(ct);
+            _pollLastCheck = UtcNow();
+            if (reading.Unmeasurable != null || !reading.Eval!.IsOverloaded)
+            {
+                _consecutiveStrikes = 0;
+                _pollBusy = false;
+                return false;
+            }
+
+            _consecutiveStrikes++;
+            _pollBusy = _consecutiveStrikes >= _settings.PrtgResourceGuardStrikes;
+            return _pollBusy;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 讀一次受監看感測器的即時值並評估（等待式入口、暫停迴圈與不等待判定共用）。
+    /// 讀不到或無法量測時 <c>Unmeasurable</c> 帶原因（呼叫端一律放行），否則 <c>Eval</c> 帶評估結果。
+    /// </summary>
+    private async Task<(string? Unmeasurable, bool ProbeFailed, PrtgResourceGuardEvaluationResult? Eval)> MeasureAsync(CancellationToken ct)
+    {
+        var probe = await PrtgResourceGuardProbe.FetchSensorValuesAsync(_client, _targets.SensorObjids, ct);
+        if (!probe.IsSuccess) return ($"讀取 PRTG 感測器即時值失敗（{probe.FailureReason}）", true, null);
+        var eval = PrtgResourceGuardProbe.Evaluate(_targets.SensorCategories, probe, _settings);
+        return eval.HasMeasurableSensors ? (null, false, eval) : ("受監看感測器目前皆無法量測", false, null);
     }
 
     private void WarnUnmeasurableOnce(string reason)

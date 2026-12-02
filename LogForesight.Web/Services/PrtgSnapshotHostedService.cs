@@ -82,6 +82,8 @@ public class PrtgSnapshotHostedService : BackgroundService
     private readonly PrtgStructureSyncService _structureSync;
     private readonly PrtgBackfillService _backfill;
     private readonly IHostApplicationLifetime _lifetime;
+    /// <summary>與數值缺口補抓服務共用的互斥判定（結構同步、手動回填、取數 PRTG 階段、環境探測）。</summary>
+    private readonly PrtgRequestExclusion _exclusion;
 
     private readonly PrtgSnapshotAccumulator _accumulator = new();
 
@@ -244,6 +246,7 @@ public class PrtgSnapshotHostedService : BackgroundService
         _structureSync = structureSyncService ?? throw new ArgumentNullException(nameof(structureSyncService));
         _backfill = backfillService ?? throw new ArgumentNullException(nameof(backfillService));
         _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
+        _exclusion = new PrtgRequestExclusion(_schedulerRunState, _structureSync, _backfill, _probeState);
         _diagnosticsStore = new PrtgSnapshotDiagnosticsStore(_backend.Blob("prtg_snapshot_diagnostics_v1"), () =>
         {
             var current = _settingsStore.Get();
@@ -387,8 +390,7 @@ public class PrtgSnapshotHostedService : BackgroundService
         var settings = _settingsStore.Get();
         if (!settings.PrtgEnabled) return;
         if (string.IsNullOrWhiteSpace(settings.PrtgUrl) || !PrtgClientFactory.HasUsableCredentials(settings)) return;
-        if (_structureSync.IsRunning || _backfill.GetStatus().IsRunning ||
-            IsFetchRunningPrtgPhase() || _probeState.Snapshot().IsRunning)
+        if (_exclusion.Current() is not null)
         {
             // 保留更新請求，等下一輪再試，不自行喚醒造成忙碌迴圈。
             _scopeRefreshRequested = true;
@@ -529,13 +531,13 @@ public class PrtgSnapshotHostedService : BackgroundService
 
         // 其他作業只可短暫讓出一個策略採樣間隔，不能讓採樣永久等待。
         // 已有採樣時以最近嘗試為期限起點；首次啟動則從首次等待開始。
-        var maintenance = _structureSync.IsRunning
-            ? (PrtgSnapshotSkipReasonCodes.StructureSyncActive, "結構同步執行中，暫停快照")
-            : _backfill.GetStatus().IsRunning
-                ? (PrtgSnapshotSkipReasonCodes.BackfillActive, "歷史回填執行中，暫停快照")
-                : IsFetchRunningPrtgPhase()
-                    ? (PrtgSnapshotSkipReasonCodes.NightlyFetchPrtgPhase, "夜間取數正在 PRTG 階段，暫停快照")
-                    : ((string, string)?)null;
+        var maintenance = _exclusion.Current(includeProbe: false) switch
+        {
+            PrtgExclusionKind.StructureSync => (PrtgSnapshotSkipReasonCodes.StructureSyncActive, "結構同步執行中，暫停快照"),
+            PrtgExclusionKind.Backfill => (PrtgSnapshotSkipReasonCodes.BackfillActive, "歷史回填執行中，暫停快照"),
+            PrtgExclusionKind.FetchPrtgPhase => (PrtgSnapshotSkipReasonCodes.NightlyFetchPrtgPhase, "夜間取數正在 PRTG 階段，暫停快照"),
+            _ => ((string, string)?)null
+        };
         if (maintenance is { } busy)
         {
             var interval = TimeSpan.FromMinutes(Math.Max(1,
@@ -595,7 +597,7 @@ public class PrtgSnapshotHostedService : BackgroundService
             }
             if (!sampled) return;
 
-            if (maintenance is null && !_probeState.Snapshot().IsRunning)
+            if (maintenance is null && !_exclusion.IsProbeRunning())
             {
                 await RunBoundedScopeWorkAsync(token, async slice =>
                 {
@@ -651,14 +653,6 @@ public class PrtgSnapshotHostedService : BackgroundService
         }
     }
 
-    private bool IsFetchRunningPrtgPhase()
-    {
-        if (!_schedulerRunState.IsRunning) return false;
-        if (_schedulerRunState.PrtgCompleted) return false;
-        // 只看 PRTG 軌的 phase：ProgressPhase 是 NetIQ 軌的，永遠不會以 prtg- 開頭
-        var prtgPhase = _schedulerRunState.PrtgProgressPhase;
-        return prtgPhase != null && prtgPhase.StartsWith("prtg-", StringComparison.OrdinalIgnoreCase);
-    }
 
     private async Task<bool> ExecuteSnapshotAsync(SystemSettings settings, DateTime now, CancellationToken ct)
     {
@@ -945,7 +939,7 @@ public class PrtgSnapshotHostedService : BackgroundService
         var newlyBackfilled = new List<long>();
         // 環境探測執行中不補抓：探測在量 PRTG 的回應時間與併發（步驟 9），疊上補抓的請求會讓量測失真。
         // 快照本身不受這道限制（它一輪只有少數請求，且探測的前置說明已涵蓋）。
-        if (_probeState.Snapshot().IsRunning) return newlyBackfilled;
+        if (_exclusion.IsProbeRunning()) return newlyBackfilled;
 
         try
         {
@@ -1456,7 +1450,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                 "這個停止原因不能由畫面封存；請依訊息檢查檔案完整性、容量或服務帳號權限，必要時由維護管理者處理。",
                 0, 0, null, null, null);
         PrtgSnapshotJournalInspection inspection;
-        lock (_pendingWrite) inspection = _journal.Inspect(Now());
+        lock (_pendingWrite) inspection = _journal.Inspect(Now(), _accumulator.CaptureDelta().Upserts);
         if (!inspection.IntegrityOk)
             return new(true, code, message, false, "待寫檔完整性檢查未通過，不能封存：" + inspection.Failure,
                 0, 0, null, null, null);
@@ -1480,7 +1474,7 @@ public class PrtgSnapshotHostedService : BackgroundService
             {
                 _journal.AcquireOwnership();
                 var now = Now();
-                var inspection = _journal.Inspect(now);
+                var inspection = _journal.Inspect(now, _accumulator.CaptureDelta().Upserts);
                 if (!inspection.IntegrityOk)
                     throw DomainException.Conflict("待寫檔完整性檢查未通過，不能封存：" + inspection.Failure);
                 var location = _journal.Archive(code, now);
@@ -1488,7 +1482,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                 _journalError = null;
                 _journalStopCode = null;
                 _lastSkipReason = null;
-                WriteOutput($"管理者已封存 PRTG 快照待寫檔（{inspection.Rows} 筆，原因 {code}）到 {location}，重新開始採集。", LogLevel.Warn);
+                WriteOutput($"管理者已封存 PRTG 快照待寫檔到 {location}（放棄 {inspection.Rows} 筆舊樣本，含尚未寫入待寫檔的；原因 {code}），重新開始採集。", LogLevel.Warn);
                 RestoreJournalCore(_settingsStore.Get(), allowAutoArchive: false);
                 return new PrtgSnapshotArchiveResult(location, inspection.Rows, inspection.Earliest, inspection.Latest, code);
             }

@@ -157,7 +157,7 @@ public class DbSpecModelParityTests
     [Fact]
     public void ModelHasAllExpectedTables_SoGuardIsNotVacuous()
     {
-        Assert.Equal(24, ModelTables().Count);
+        Assert.Equal(25, ModelTables().Count);
     }
 
     [Fact]

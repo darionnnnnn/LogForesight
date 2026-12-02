@@ -1606,6 +1606,77 @@
     ]
   },
   {
+    "name": "PRTG維護-鏡像狀態-數值缺口補抓",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "steps": [
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge"
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "近 24 小時補回"
+        }
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "停止回報"
+        }
+      }
+    ]
+  },
+  {
+    "name": "PRTG維護-鏡像狀態-數值缺口補抓量大暫停",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "steps": [
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge"
+      },
+      {
+        "patchApi": {
+          "/api/admin/settings/prtg-mirror": {
+            "valueGapFill": {
+              "paused": true,
+              "code": "backoff",
+              "text": "PRTG 請求失敗，稍後自動再試",
+              "pausedSince": "$now-7200",
+              "lastScanAt": "$now-600",
+              "pendingGaps": 123456,
+              "stoppedSensors": 1234,
+              "intervalMinutes": 60,
+              "filledLast24h": 1440,
+              "stillShortLast24h": 99999,
+              "isHeavy": true,
+              "estimatedHours": 2058
+            }
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge--warning",
+        "timeout": 15000
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "建議改用歷史回填"
+        }
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-gapfill",
+          "text": "123,456"
+        }
+      }
+    ]
+  },
+  {
     "name": "互動-PRTG維護-連線測試失敗訊息",
     "role": "ui-admin",
     "path": "/admin/prtg",
@@ -4503,6 +4574,50 @@
       },
       {
         "evalAssert": "const p = document.getElementById('view-category'); return p && !p.classList.contains('d-none') ? null : '目前視角面板沒有顯示：category';"
+      }
+    ]
+  },
+  {
+    "name": "報表-問題類型-單位說明常駐",
+    "role": "ui-admin",
+    "path": "/reports?view=category",
+    "widths": [375, 768, 1280, 1920, 2560],
+    "steps": [
+      {
+        "waitFor": "#cat-heat-body table"
+      },
+      {
+        "evalAssert": "const n = document.getElementById('cat-unit-note'); if (!n || !n.offsetParent) return '單位說明沒有顯示'; return n.textContent.includes('問題日') && n.textContent.includes('每個問題') ? null : '單位說明文字不對：' + n.textContent;"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-熱度下鑽說明-五個寬度",
+    "role": "ui-admin",
+    "path": "/records?categories=Storage&riskLevels=%E9%AB%98%2C%E4%B8%AD%2C%E4%BD%8E&via=heat",
+    "widths": [375, 768, 1280, 1920, 2560],
+    "steps": [
+      {
+        "waitFor": "#record-list"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const n = document.getElementById('heat-drill-note'); if (!n || n.classList.contains('d-none') || !n.offsetParent) return '下鑽說明沒有顯示'; return n.textContent.includes('一列是一個主機日') ? null : '下鑽說明文字不對：' + n.textContent;"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-一般進入不顯示熱度下鑽說明",
+    "role": "ui-admin",
+    "path": "/records?categories=Storage",
+    "steps": [
+      {
+        "waitFor": "#record-list"
+      },
+      {
+        "evalAssert": "const n = document.getElementById('heat-drill-note'); return n && n.classList.contains('d-none') && n.textContent === '' ? null : '一般進入不該顯示下鑽說明';"
       }
     ]
   },

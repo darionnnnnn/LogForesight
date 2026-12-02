@@ -317,6 +317,10 @@ public sealed class PrtgScopePurgeStore
                 row.UpdatedAtUtc = now.UtcDateTime; row.Revision++;
                 ctx.SaveChanges(); tx.Commit(); return row;
             }
+            // 補抓紀錄跟著範圍外 sensor 一起清（同一交易；候選 sensor 集合在預覽時已判定，不另讀數值表、不另開清除路徑）。
+            // 範圍外 sensor 不會再是補抓目標，紀錄先於數值清掉也不會被重問。
+            if (valuePage.CandidateIds.Count > 0 && candidateSensors.Count > 0)
+                ctx.PrtgValueFillAttempts.Where(a => candidateSensors.Contains(a.SensorObjid)).ExecuteDelete();
             var deletedValues = valuePage.CandidateIds.Count == 0 ? 0 : ctx.PrtgValues.Where(x => valuePage.CandidateIds.Contains(x.Id)).ExecuteDelete();
             var deletedStates = statePage.CandidateIds.Count == 0 ? 0 : ctx.PrtgStateChanges.Where(x => statePage.CandidateIds.Contains(x.Id)).ExecuteDelete();
             row.DeletedValues += deletedValues;

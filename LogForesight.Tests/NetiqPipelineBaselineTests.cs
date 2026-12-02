@@ -543,7 +543,8 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
             Summary = "保留既有判定，不以空來源覆蓋。", Action = "依原判定追蹤處置。",
             TopIssues = [new() { LogName = "Security", Source = "Microsoft-Windows-Security-Auditing", EventId = 1102, Count = 1 }]
         });
-        NetiqSourceAttempt.Mark(_backend, host.HostId, date, "failed");
+        // 布置「前一趟失敗」：與正式碼同一個帳本入口寫回執（runId 1、一小時前），父紀錄的嘗試狀態在同一交易內回寫
+        NetiqSourceAttempt.RecordBatch(_backend, new[] { host.HostId }, date, 1, "failed", DateTime.UtcNow.AddHours(-1));
         var original = Assert.Single(store.ReadRecent(date, 1));
         Assert.False(original.CanSupplementWithPrtg());
 

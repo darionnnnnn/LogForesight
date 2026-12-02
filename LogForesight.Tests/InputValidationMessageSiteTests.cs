@@ -182,7 +182,8 @@ public class InputValidationMessageSiteTests
         var at = await site.PostAsync("api/admin/settings/prtg-import-transfers", Body(DefaultInputLimitsFilter.DefaultMaxStringLength));
 
         Assert.True(over.Status == HttpStatusCode.BadRequest, over.Status + " " + over.Message);
-        Assert.Contains("PackageSha256", over.Message);
+        // 訊息不露 C# 屬性名（第 82 輪 C3）：請求 DTO 沒有顯示名稱，以「輸入內容」指稱
+        Assert.DoesNotContain("PackageSha256", over.Message);
         Assert.Contains("內容過長", over.Message);
         Assert.DoesNotContain("內容過長", at.Message);
     }
@@ -237,9 +238,65 @@ public class InputValidationCoverageGuardTests
                 : new System.ComponentModel.DataAnnotations.RequiredAttribute(),
                 typeof(string), displayName: null);
             Assert.NotNull(message);
-            if (type != typeof(System.ComponentModel.DataAnnotations.RequiredAttribute))
-                Assert.DoesNotContain("{0}", message);
+            Assert.DoesNotContain("{0}", message);
         }
+    }
+
+    [Fact]
+    public void 全部請求模型沒有Display的驗證屬性_實際生效的訊息樣板都不含欄位名佔位字()
+    {
+        // 反射掃描每個 LogForesight.Web.Models* 型別的屬性與建構子參數（第 82 輪 C3）：
+        // 手寫 ErrorMessage 用它本身，沒寫的用 ChineseModelBindingMessages 補上的預設訊息；沒有 [Display] 時 {0} 會代入 C# 屬性名
+        var offenders = new List<string>();
+        var checkedCount = 0;
+        void Check(string where, Type valueType, IEnumerable<object> attributes)
+        {
+            var list = attributes.ToList();
+            var display = list.OfType<System.ComponentModel.DataAnnotations.DisplayAttribute>().FirstOrDefault()?.Name;
+            if (!string.IsNullOrEmpty(display)) return;
+            foreach (var attribute in list.OfType<System.ComponentModel.DataAnnotations.ValidationAttribute>())
+            {
+                var template = !string.IsNullOrEmpty(attribute.ErrorMessage)
+                    ? attribute.ErrorMessage
+                    : ChineseModelBindingMessages.DefaultMessageFor(attribute, valueType, displayName: null);
+                checkedCount++;
+                if (template != null && template.Contains("{0}", StringComparison.Ordinal))
+                    offenders.Add($"{where}[{attribute.GetType().Name}]：{template}");
+            }
+        }
+        foreach (var type in WebModelTypes())
+        {
+            foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                Check($"{type.Name}.{p.Name}", p.PropertyType, p.GetCustomAttributes(true));
+            foreach (var c in type.GetConstructors())
+                foreach (var prm in c.GetParameters())
+                    Check($"{type.Name}({prm.Name})", prm.ParameterType, prm.GetCustomAttributes(true));
+        }
+        Assert.True(checkedCount > 50, $"只檢查到 {checkedCount} 個驗證屬性，守門可能沒掃到請求模型");
+        Assert.True(offenders.Count == 0, "沒有 [Display] 卻在訊息樣板帶 {0}（會露出 C# 屬性名）：" + string.Join("、", offenders));
+    }
+
+    [Theory]
+    [InlineData(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute))]
+    [InlineData(typeof(System.ComponentModel.DataAnnotations.EmailAddressAttribute))]
+    public void 有Display時訊息以顯示名稱開頭(Type type)
+    {
+        var attribute = (System.ComponentModel.DataAnnotations.ValidationAttribute)Activator.CreateInstance(type)!;
+        var message = ChineseModelBindingMessages.DefaultMessageFor(attribute, typeof(string), displayName: "帳號");
+        Assert.StartsWith("「{0}」", message);
+    }
+
+    [Fact]
+    public void 必填訊息在沒有Display時不代入屬性名()
+    {
+        var attribute = new System.ComponentModel.DataAnnotations.RequiredAttribute
+        {
+            ErrorMessage = ChineseModelBindingMessages.DefaultMessageFor(
+                new System.ComponentModel.DataAnnotations.RequiredAttribute(), typeof(string), displayName: null)
+        };
+        var formatted = attribute.FormatErrorMessage("PackageSha256");
+        Assert.DoesNotContain("PackageSha256", formatted);
+        Assert.Contains("必填", formatted);
     }
 
     // ── E2：請求本文型別一律在 LogForesight.Web.Models* ───────────────────────
