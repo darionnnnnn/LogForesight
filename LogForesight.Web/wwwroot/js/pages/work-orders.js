@@ -39,6 +39,8 @@ import { createBulkReassignPanel, BULK_REASSIGN_MAX } from './work-orders-bulk.j
 
 // DOM 元素
 const tabsEl = document.getElementById('wo-tabs');
+/** bindTabs 的回傳（`show(name)`），初始化後才有 */
+let tabs = null;
 
 // 管理者提醒區（頁籤列上方；三類都是 0 時不顯示）
 const remindersContainer = document.getElementById('wo-reminders');
@@ -710,6 +712,10 @@ const gapSections = {};
 const gapsGuard = createSeqGuard();
 let gapsMeta = null;
 let gapsCanAssign = false;
+/** 連結帶 `?section=` 指定的落點段（只認三個段名，其他值當沒帶）；落點做完就清成 null，之後的查詢、派工、授權重載不再強制展開 */
+let pendingGapLanding = initialGapLanding(location);
+/** 提醒區載入完成（成功或失敗都算）：落點要等它，晚到的提醒區會把待派內容往下推 */
+let remindersReady = Promise.resolve();
 
 function gapSectionText(name, counts) {
     const issues = counts?.issues ?? 0;
@@ -733,7 +739,7 @@ function buildGapSection(name, data) {
     const count = roleText('lf-text-meta', gapSectionText(name, meta.countOf(data)));
     const body = document.createElement('div');
     body.id = `wo-gaps-section-${name}`;
-    const state = { name, body, page: previous?.page ?? 1, rowsHost: null, pagerHost: null, loaded: false, guard: previous?.guard ?? createSeqGuard() };
+    const state = { name, body, title, page: previous?.page ?? 1, rowsHost: null, pagerHost: null, loaded: false, guard: previous?.guard ?? createSeqGuard() };
     const startOpen = previous ? previous.open : meta.open;
     state.open = startOpen;
     const toggle = disclosure(meta.title === '不會派' ? '不會派的問題' : meta.title === '派不出去' ? '派不出去的原因與問題' : '可派的問題', body, {
@@ -745,6 +751,8 @@ function buildGapSection(name, data) {
     });
     head.append(title, count, toggle);
     section.append(head, body);
+    state.section = section;
+    state.toggle = toggle;
     gapSections[name] = state;
     return { section, state };
 }
@@ -764,6 +772,7 @@ async function loadGaps() {
         gapsContainer.replaceChildren();
         gapsMeta = null;
         loadedTabs.add('gaps');
+        pendingGapLanding = null;   // 三段都沒建立：停在待派頁籤頂端，看「請縮小期間」
         return;
     }
 
@@ -785,6 +794,70 @@ async function loadGaps() {
         }
     }
     loadedTabs.add('gaps');
+    consumeGapLanding();
+}
+
+/**
+ * 進站時的落點：只在頁面開在待派頁籤（#gaps）時生效。換到別的頁籤再重新整理時網址仍留著 `section`，
+ * 那時不該等使用者之後點到待派才突然捲動
+ */
+function initialGapLanding(loc) {
+    return loc.hash === '#gaps' ? gapLandingTarget(loc.search) : null;
+}
+
+/** `?section=` 的值：只認待派三段的段名 */
+function gapLandingTarget(search) {
+    return urlParamChoice(search, 'section', Object.keys(SECTION_META));
+}
+
+/** 有待處理的落點且待派段已建好時做一次，做完清掉（只生效一次） */
+function consumeGapLanding() {
+    const target = pendingGapLanding;
+    if (!target || !gapSections[target]?.section?.isConnected) return;
+    pendingGapLanding = null;
+    landOnGapSection(target);
+}
+
+/**
+ * 落到某一段：展開 → 派不出去另外展開「這些問題」並載入 → 等提醒區 → 捲到段標頭、焦點移到段標題。
+ * 減少動態效果時直接跳到定位。目標段為 0 時照樣捲過去，段內是既有的「沒有…」文字，不送清單請求。
+ */
+async function landOnGapSection(name) {
+    const state = gapSections[name];
+    if (!state) return;
+    if (!state.open) state.toggle?.click();
+    if (name === 'unassignable' && state.rowsToggle && state.rowsToggle.getAttribute('aria-expanded') !== 'true') {
+        state.rowsToggle.click();   // onToggle 會載入清單
+    }
+    await remindersReady;
+    if (!state.section.isConnected) return;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    state.section.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    state.title.setAttribute('tabindex', '-1');
+    state.title.focus?.({ preventScroll: true });
+}
+
+/**
+ * 提醒區連結的點擊：指向本頁且帶落點段的才接手。按著 Ctrl／⌘／Shift／Alt 或非主鍵點擊是「另開分頁／視窗」，交給瀏覽器
+ */
+function handleReminderLinkClick(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target?.closest?.('a[href]');
+    if (!link) return;
+    const url = new URL(link.href, location.href);
+    const target = url.pathname === location.pathname ? gapLandingTarget(url.search) : null;
+    if (!target) return;
+    event.preventDefault();
+    requestGapLanding(target, url.pathname + url.search + url.hash);
+}
+
+/** 已在本頁點到帶落點的連結（提醒區）：網址相同時瀏覽器不會導覽，改在這裡切到待派並落點 */
+function requestGapLanding(target, href) {
+    try { history.replaceState(null, '', href); } catch { /* replaceState 不可用時只略過網址同步 */ }
+    pendingGapLanding = target;
+    const activeTab = tabsEl?.querySelector('[data-tab].active')?.dataset.tab;
+    if (activeTab === 'gaps') consumeGapLanding();
+    else tabs?.show('gaps');   // 切頁籤後由 handleTabChange 或 loadGaps 接手
 }
 
 async function fetchGaps(section, page) {
@@ -861,6 +934,13 @@ function renderUnassignableSummary(state, data) {
             hintLine.classList.add('d-block');
             block.appendChild(hintLine);
         }
+        // 派工池沒有成員：下一步就是去設定派工池（沒有 Maintain 的檢視者進不去，只留「請洽系統管理員」）
+        if (reason.reason === 'no_pool' && data.canGrantAccess) {
+            const action = document.createElement('div');
+            action.className = 'mt-2';
+            action.appendChild(linkButton('到「群組與授權」設定', appUrl('/admin/groups'), { variant: 'outline-secondary' }));
+            block.appendChild(action);
+        }
         if (reason.reason === 'no_visibility') block.appendChild(renderUnseenGroups(data));
         state.body.appendChild(block);
     }
@@ -872,6 +952,7 @@ function renderUnassignableSummary(state, data) {
             expanded: false,
             onToggle: open => { if (open && !state.loaded) loadGapSectionRows(state); }
         });
+        state.rowsToggle = toggle;
         state.body.append(toggle, state.rowsHost);
     }
 }
@@ -965,6 +1046,19 @@ function renderGapSectionRows(state, data) {
     pager.className = 'mt-3';
 
     const rows = data.rows ?? [];
+    if (rows.length === 0 && state.name === 'dispatchable') {
+        // 可以派為 0、下方兩段還有問題：一行帶過並指向下方，不讓大型空狀態佔掉第一屏（三段皆 0 才用空狀態）
+        const others = [['派不出去', data.unassignableSection?.issues], ['不會派', data.notDispatched?.issues]]
+            .filter(([, issues]) => (issues ?? 0) > 0)
+            .map(([label, issues]) => `${label} ${formatNumber(issues)} 個`);
+        if (others.length > 0) {
+            const line = roleText('lf-text-meta', `期間內沒有可以派的問題；${others.join('、')}在下方。`);
+            line.classList.add('d-block');
+            line.dataset.gapEmptyLine = '';
+            host.appendChild(line);
+            return;
+        }
+    }
     if (rows.length === 0) {
         const text = state.name === 'dispatchable'
             ? { title: '目前沒有可以派的問題', hint: '期間內沒有可派給處理人的問題；派不出去或不會派的問題在下面兩段，或調整上方的起訖日期。' }
@@ -1606,15 +1700,15 @@ function renderReminders(data) {
             '看是哪些', rows, escalated);
     }
     if (dispatchable > 0) {
-        addRow(`可派未派的問題：${formatNumber(dispatchable)} 個`, '看待派', appUrl('/work-orders') + '#gaps');
+        addRow(`可派未派的問題：${formatNumber(dispatchable)} 個`, '看待派', appUrl('/work-orders') + '?section=dispatchable#gaps');
     }
     if (unassignable > 0 && data.unassignableLive) {
         // 即時試跑的數字（與待派卡同一份）：不寫夜間派工與彙整時間；明細是夜間快照、與即時數字不一定對得上，不列，改到待派看
-        addRow(`派不出去的問題：${formatNumber(unassignable)} 個`, '看待派', appUrl('/work-orders') + '#gaps');
+        addRow(`派不出去的問題：${formatNumber(unassignable)} 個`, '看待派', appUrl('/work-orders') + '?section=unassignable#gaps');
     } else if (unassignable > 0) {
         const at = data.unassignableAt ? `（彙整於 ${formatDateTime(data.unassignableAt)}）` : '';
         const rows = (data.unassignable ?? []).map(u => [span(`${u.issueLabel}　${UNASSIGNABLE_LABELS[u.reason] ?? u.reason}　${formatNumber(u.hosts)} 台`)]);
-        addRow(`最近一次夜間派工派不出去的問題：${formatNumber(unassignable)} 筆${at}`, '看待派', appUrl('/work-orders') + '#gaps',
+        addRow(`最近一次夜間派工派不出去的問題：${formatNumber(unassignable)} 筆${at}`, '看待派', appUrl('/work-orders') + '?section=unassignable#gaps',
             '看是哪些', rows, unassignable);
     }
     if (noRecipient > 0) {
@@ -1673,6 +1767,8 @@ function loadTab(tabName) {
 function handleTabChange(tabName) {
     if (!loadedTabs.has(tabName)) {
         loadTab(tabName);
+    } else if (tabName === 'gaps') {
+        consumeGapLanding();
     }
 }
 
@@ -1706,6 +1802,9 @@ window.addEventListener('lf:badges', event => {
     if (activeTab === 'active') guardLoad(activeListContainer, loadActive);
     else loadedTabs.delete('active'); // 切回進行中時重查
 });
+
+// 提醒區的「看待派」帶落點段；已在本頁時網址可能完全相同、瀏覽器不會導覽，所以在這裡接手
+remindersContainer?.addEventListener('click', handleReminderLinkClick);
 
 // 待派查詢
 gapsQueryBtn.addEventListener('click', () => {
@@ -1743,8 +1842,8 @@ async function init() {
     if (urlParams.get('reassign') === '1') pendingAutoSelect = true;
 
     setupDismissedToggle();
-    bindTabs(tabsEl, { hash: true, onChange: handleTabChange });
-    loadReminders();
+    remindersReady = loadReminders();
+    tabs = bindTabs(tabsEl, { hash: true, onChange: handleTabChange });
 
     const activeBtn = tabsEl.querySelector('[data-tab].active');
     const initialTab = activeBtn ? activeBtn.dataset.tab : 'active';

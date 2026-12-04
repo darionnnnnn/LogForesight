@@ -5591,11 +5591,55 @@
         "evalAssert": "const names = [...document.querySelectorAll('#wo-gaps [data-gap-section]')].map(s => s.dataset.gapSection);\nif (names.join() !== 'dispatchable,unassignable,notDispatched') return '待派頁三段的順序不是 可以派、派不出去、不會派：' + names.join();\nconst body = n => document.getElementById('wo-gaps-section-' + n);\nif (body('dispatchable').classList.contains('d-none')) return '「可以派」預設要展開';\nif (!body('notDispatched').classList.contains('d-none')) return '「不會派」預設要收合';\nconst card = document.getElementById('wo-dismissed-body');\nif (!card || !card.classList.contains('d-none')) return '「不再自動派工」清單預設要收合';\nif (!document.getElementById('wo-dismissed-count').textContent.trim()) return '「不再自動派工」收合時標頭要有計數';\nreturn null;"
       },
       {
-        "evalAssert": "const body = document.getElementById('wo-gaps-section-dispatchable');\nconst hasTable = body.querySelector('table');\nconst empty = body.querySelector('.lf-empty');\nif (!hasTable && !empty) return '「可以派」既沒有表格也沒有空狀態文字';\nif (empty && !empty.textContent.includes('目前沒有可以派的問題')) return '空狀態文字不是「目前沒有可以派的問題」';\nreturn null;"
+        "evalAssert": "const body = document.getElementById('wo-gaps-section-dispatchable');\nconst hasTable = body.querySelector('table');\nconst empty = body.querySelector('.lf-empty');\nconst line = body.querySelector('[data-gap-empty-line]');\nif (!hasTable && !empty && !line) return '「可以派」既沒有表格、空狀態，也沒有一行說明';\nif (line && empty) return '「可以派」為 0 時一行說明與大型空狀態不得同時出現';\nif (empty && !empty.textContent.includes('目前沒有可以派的問題')) return '空狀態文字不是「目前沒有可以派的問題」';\nreturn null;"
       },
       { "click": "#wo-gaps [data-gap-section=\"notDispatched\"] .lf-disclosure" },
       { "waitFor": "#wo-gaps-section-notDispatched table, #wo-gaps-section-notDispatched .lf-empty" },
       { "assert": { "sel": "#wo-gaps-section-notDispatched", "visible": true } }
+    ]
+  }
+  ,{
+    "name": "版面-交辦總覽-待派可以派為零",
+    "role": "ui-admin",
+    "path": "/work-orders#gaps",
+    "steps": [
+      { "waitFor": "#wo-gaps [data-gap-section=\"notDispatched\"]" },
+      { "patchApi": { "section=dispatchable": { "rows": [], "sectionTotal": 0, "dispatchable": { "issues": 0, "hosts": 0 }, "unassignableReasons": [{ "reason": "no_pool", "issues": 2, "hosts": 2 }] } } },
+      { "reload": true },
+      { "waitFor": "#wo-gaps-section-dispatchable [data-gap-empty-line]" },
+      {
+        "evalAssert": "const body = document.getElementById('wo-gaps-section-dispatchable');\nif (body.classList.contains('d-none')) return '可以派為 0 時段仍要展開';\nif (body.querySelector('.lf-empty')) return '可以派為 0、下方還有問題時不得畫大型空狀態';\nconst line = body.querySelector('[data-gap-empty-line]').textContent;\nif (!line.startsWith('期間內沒有可以派的問題；') || !line.includes('派不出去')) return '一行說明文字不符：' + line;\nconst nd = document.querySelector('#wo-gaps [data-gap-section=\"notDispatched\"]').getBoundingClientRect();\nif (nd.top > innerHeight * 2) return '可以派為 0 時下方兩段仍被推到兩屏之外：top=' + Math.round(nd.top);\nconst groupsLink = [...document.querySelectorAll('#wo-gaps-section-unassignable a')].find(a => a.textContent.includes('群組與授權'));\nif (!groupsLink) return '派工池沒有成員時要有「到『群組與授權』設定」';\nif (!groupsLink.getAttribute('href').endsWith('/admin/groups')) return '設定連結位址不對：' + groupsLink.getAttribute('href');\nreturn null;"
+      }
+    ]
+  }
+  ,{
+    "name": "版面-交辦總覽-待派落點-派不出去",
+    "role": "ui-admin",
+    "path": "/work-orders?section=unassignable#gaps",
+    "steps": [
+      { "waitFor": "#wo-gaps [data-gap-section=\"unassignable\"]" },
+      { "wait": 3000 },
+      {
+        "evalAssert": "const sec = document.querySelector('#wo-gaps [data-gap-section=\"unassignable\"]');\nif (!sec) return '找不到目標段';\nconst head = sec.firstElementChild;\nconst r = head.getBoundingClientRect();\nif (r.top < -1 || r.bottom > innerHeight + 1) return '目標段標頭不在視窗內：top=' + Math.round(r.top) + ' bottom=' + Math.round(r.bottom) + ' vh=' + innerHeight;\nfor (const el of document.querySelectorAll('body *')) {\n  const pos = getComputedStyle(el).position;\n  if (pos !== 'fixed' && pos !== 'sticky') continue;\n  if (el.contains(head)) continue;\n  const o = el.getBoundingClientRect();\n  if (o.width === 0 || o.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;\n  if (o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top) return '目標段標頭被固定元素蓋住：' + (el.id || el.className);\n}\nconst title = sec.querySelector('h3');\nif (document.activeElement !== title) return '焦點不在目標段標題上：' + (document.activeElement && (document.activeElement.id || document.activeElement.tagName));\nreturn null;"
+      },
+      {
+        "evalAssert": "const body = document.getElementById('wo-gaps-section-unassignable');\nif (body.classList.contains('d-none')) return '派不出去段要展開';\nconst rowsToggle = [...body.querySelectorAll('.lf-disclosure')].find(b => b.textContent.includes('這些問題'));\nif (rowsToggle && rowsToggle.getAttribute('aria-expanded') !== 'true') return '「這些問題」要展開';\nreturn null;"
+      }
+    ]
+  }
+  ,{
+    "name": "版面-交辦總覽-待派落點-不會派",
+    "role": "ui-admin",
+    "path": "/work-orders?section=notDispatched#gaps",
+    "steps": [
+      { "waitFor": "#wo-gaps [data-gap-section=\"notDispatched\"]" },
+      { "wait": 3000 },
+      {
+        "evalAssert": "const sec = document.querySelector('#wo-gaps [data-gap-section=\"notDispatched\"]');\nif (!sec) return '找不到目標段';\nconst head = sec.firstElementChild;\nconst r = head.getBoundingClientRect();\nif (r.top < -1 || r.bottom > innerHeight + 1) return '目標段標頭不在視窗內：top=' + Math.round(r.top) + ' bottom=' + Math.round(r.bottom) + ' vh=' + innerHeight;\nfor (const el of document.querySelectorAll('body *')) {\n  const pos = getComputedStyle(el).position;\n  if (pos !== 'fixed' && pos !== 'sticky') continue;\n  if (el.contains(head)) continue;\n  const o = el.getBoundingClientRect();\n  if (o.width === 0 || o.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;\n  if (o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top) return '目標段標頭被固定元素蓋住：' + (el.id || el.className);\n}\nconst title = sec.querySelector('h3');\nif (document.activeElement !== title) return '焦點不在目標段標題上：' + (document.activeElement && (document.activeElement.id || document.activeElement.tagName));\nreturn null;"
+      },
+      {
+        "evalAssert": "if (document.getElementById('wo-gaps-section-notDispatched').classList.contains('d-none')) return '落點段（預設收合的不會派）要被展開';\nreturn null;"
+      }
     ]
   }
   ,{

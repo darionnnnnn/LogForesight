@@ -29,7 +29,8 @@ const FUNCTIONS = [
     'function dispatchPreviewText(', 'function dispatchResultNote(', 'async function runDispatch(',
     'async function loadDismissedCount(', 'function openDismissed(', 'function setupDismissedToggle(',
     'async function loadMutedCount(', 'function updateMutedTabTitle(', 'async function fetchMutedIssues(', 'function loadTab(',
-    'function buildGapSection('
+    'function buildGapSection(', 'function gapLandingTarget(', 'function consumeGapLanding(', 'async function landOnGapSection(',
+    'function requestGapLanding(', 'function initialGapLanding(', 'function handleReminderLinkClick('
 ].map(d => extract(source, d)).join('\n');
 const CONSTS = ['SECTION_META', 'UNASSIGNABLE_HINTS', 'UNASSIGNABLE_HINTS_NO_MAINTAIN', 'UNASSIGNABLE_LABELS', 'EXCLUDED_LABELS'].map(extractConst).join('\n');
 
@@ -38,10 +39,11 @@ const NAMES = [
     'renderLoading', 'renderIssueCell', 'confirmAction', 'api', 'toast', 'withBusy', 'loadGaps', 'loadGapSectionRows', 'createSeqGuard', 'runDispatchStub',
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
-    'activeListContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate'
+    'activeListContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
+    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef'
 ];
 
-function env({ confirm = true, preview = null, result = null, canAssign = true } = {}) {
+function env({ confirm = true, preview = null, result = null, canAssign = true, reduceMotion = false, activeTab = 'gaps' } = {}) {
     const dom = installDom();
     const button = loadButton(dom);
     const { disclosure, roleText } = loadElements(dom);
@@ -95,10 +97,22 @@ function env({ confirm = true, preview = null, result = null, canAssign = true }
         withBusy: () => () => { }, loadGaps, loadGapSectionRows, createSeqGuard, runDispatchStub: null, guardLoad, loadActive, loadLoadBoard, loadMuted,
         gapsContainer: el('div'), gapsFromInput: inputs.from, gapsToInput: inputs.to, gapsAutoDispatchBtn, dismissedCountEl, dismissedBody, dismissedToggleSlot,
         dismissedCard, dismissedContainer: el('div'), dismissedPagerContainer: el('div'), loadDismissed, mutedTabItem, activeListContainer: el('div'),
-        loadContainer: el('div'), mutedContainer: el('div'), loadedTabs, currentUserRef: currentUser, hasCapability, formatDate: v => String(v).slice(0, 10)
+        loadContainer: el('div'), mutedContainer: el('div'), loadedTabs, currentUserRef: currentUser, hasCapability, formatDate: v => String(v).slice(0, 10),
+        urlParamChoice: (search, name, valid) => { const v = new URLSearchParams(search).get(name); return v && valid.includes(v) ? v : null; },
+        windowRef: { matchMedia: () => ({ matches: reduceMotion }) },
+        historyRef: { replaceState: (_s, _t, url) => { log.replaced = url; } },
+        tabsEl: { querySelector: () => ({ dataset: { tab: activeTab } }) },
+        tabsRef: { show: name => { log.shown = name; return true; } },
+        locationRef: { href: 'http://lf.local/lf/work-orders#gaps', pathname: '/lf/work-orders', search: '', hash: '#gaps' }
     };
     const factory = new Function(...NAMES, `
         const currentUser = currentUserRef;
+        const window = windowRef;
+        const history = historyRef;
+        const tabs = tabsRef;
+        const location = locationRef;
+        let pendingGapLanding = null;
+        let remindersReady = Promise.resolve();
         const gapSections = {};
         let gapsCanAssign = false;
         let gapsMeta = null;
@@ -111,6 +125,9 @@ function env({ confirm = true, preview = null, result = null, canAssign = true }
             renderUnassignableSummary, renderUnseenGroups, renderGapSectionBody, gapColumns, dispatchPreviewText, dispatchResultNote, runDispatch,
             loadDismissedCount, setupDismissedToggle, openDismissed, loadMutedCount, fetchMutedIssues, loadTab, buildGapSection, grantHostGroup,
             setCanAssign: v => { gapsCanAssign = v; }, getDismissedOpen: () => dismissedOpen, getDismissedLoaded: () => dismissedLoaded,
+            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding, initialGapLanding, handleReminderLinkClick,
+            setPendingLanding: v => { pendingGapLanding = v; }, getPendingLanding: () => pendingGapLanding,
+            setRemindersReady: p => { remindersReady = p; },
             sections: gapSections
         };`);
     const fns = factory(...NAMES.map(n => args[n]));
@@ -130,6 +147,20 @@ const gapsData = (extra = {}) => ({
     unassignableReasons: [], unseenHostGroups: [], poolGroups: [], canGrantAccess: true, ...extra
 });
 const state = (name, body) => ({ name, body, page: 1, rowsHost: null, loaded: false, guard: { next: () => 1, isCurrent: () => true } });
+
+/** 等微任務跑完（落點裡有 await） */
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+/** 像 loadGaps 一樣建三段並掛到文件上；派不出去段依資料畫原因與「這些問題」 */
+function mountSections(e, data) {
+    const built = {};
+    for (const name of ['dispatchable', 'unassignable', 'notDispatched']) {
+        built[name] = e.buildGapSection(name, data);
+        document.body.appendChild(built[name].section);
+    }
+    e.renderUnassignableSummary(built.unassignable.state, data);
+    return built;
+}
 
 const NO_VIS = gapsData({
     unassignableReasons: [{ reason: 'no_visibility', issues: 3, hosts: 7 }, { reason: 'all_paused', issues: 1, hosts: 2 }],
@@ -389,6 +420,222 @@ const cases = {
         e.openDismissed();
         assert.equal(e.getDismissedOpen(), true);
         assert.equal(e.log.scrolled, true);
+    },
+
+    // C-v3／C-v12：?section= 只認三個段名，其他值與沒帶一樣
+    landingTargetOnlyAcceptsSectionNames() {
+        const e = env();
+        assert.equal(e.gapLandingTarget('?section=unassignable'), 'unassignable');
+        assert.equal(e.gapLandingTarget('?section=dispatchable'), 'dispatchable');
+        assert.equal(e.gapLandingTarget('?section=notDispatched'), 'notDispatched');
+        assert.equal(e.gapLandingTarget('?section=gaps'), null);
+        assert.equal(e.gapLandingTarget('?section='), null);
+        assert.equal(e.gapLandingTarget(''), null);
+    },
+
+    // C-v1：落到派不出去——段展開、「這些問題」載入、捲到段標頭、焦點在段標題；做完清掉（只生效一次）
+    async landingOnUnassignableExpandsLoadsScrollsAndFocuses() {
+        const e = env();
+        const built = mountSections(e, NO_VIS);
+        e.setPendingLanding('unassignable');
+        e.consumeGapLanding();
+        await flush();
+        const target = built.unassignable;
+        assert.deepEqual(e.log.rowLoads, ['unassignable']);
+        assert.equal(target.state.rowsToggle.getAttribute('aria-expanded'), 'true');
+        assert.equal(target.section.scrolledWith.block, 'start');
+        assert.equal(target.state.title.focused, true);
+        assert.equal(target.state.title.getAttribute('tabindex'), '-1');
+        assert.equal(e.getPendingLanding(), null);
+        assert.equal(built.dispatchable.section.scrolledWith, undefined);
+    },
+
+    // C-v2：落到可以派——捲到可以派段，不載入派不出去的清單
+    async landingOnDispatchableScrollsOnlyThere() {
+        const e = env();
+        const built = mountSections(e, NO_VIS);
+        e.setPendingLanding('dispatchable');
+        e.consumeGapLanding();
+        await flush();
+        assert.equal(built.dispatchable.section.scrolledWith.block, 'start');
+        assert.deepEqual(e.log.rowLoads, []);
+    },
+
+    // C-v3：沒有待處理的落點時什麼都不做
+    async noLandingWithoutTarget() {
+        const e = env();
+        const built = mountSections(e, NO_VIS);
+        e.consumeGapLanding();
+        await flush();
+        assert.equal(built.unassignable.section.scrolledWith, undefined);
+        assert.deepEqual(e.log.rowLoads, []);
+    },
+
+    // C-v4：只生效一次——落點後使用者收合該段，再次重載（consume）不會被重新展開或捲動
+    async landingHappensOnlyOnce() {
+        const e = env();
+        const built = mountSections(e, NO_VIS);
+        e.setPendingLanding('unassignable');
+        e.consumeGapLanding();
+        await flush();
+        built.unassignable.state.toggle.click();   // 使用者收合
+        assert.equal(built.unassignable.state.open, false);
+        delete built.unassignable.section.scrolledWith;
+        e.consumeGapLanding();
+        await flush();
+        assert.equal(built.unassignable.state.open, false);
+        assert.equal(built.unassignable.section.scrolledWith, undefined);
+    },
+
+    // C-2b：提醒區還沒載入完時先不捲，載入完才捲
+    async landingWaitsForReminders() {
+        const e = env();
+        const built = mountSections(e, NO_VIS);
+        let release;
+        e.setRemindersReady(new Promise(resolve => { release = resolve; }));
+        e.setPendingLanding('unassignable');
+        e.consumeGapLanding();
+        await flush();
+        assert.equal(built.unassignable.section.scrolledWith, undefined, '提醒區未到前不得捲動');
+        release();
+        await flush();
+        assert.equal(built.unassignable.section.scrolledWith.block, 'start');
+    },
+
+    // C-v14：減少動態效果時直接跳到定位，否則平滑捲動
+    async reducedMotionJumpsInstead() {
+        for (const [reduceMotion, behavior] of [[true, 'auto'], [false, 'smooth']]) {
+            const e = env({ reduceMotion });
+            const built = mountSections(e, NO_VIS);
+            e.setPendingLanding('unassignable');
+            e.consumeGapLanding();
+            await flush();
+            assert.equal(built.unassignable.section.scrolledWith.behavior, behavior);
+        }
+    },
+
+    // C-v15：目標段為 0 時照樣捲過去、不送清單請求、段內是既有的「沒有…」；段沒建立（待派太多）時不擲例外
+    async zeroTargetSectionScrollsWithoutRowRequest() {
+        const e = env();
+        const built = mountSections(e, gapsData());
+        e.setPendingLanding('unassignable');
+        e.consumeGapLanding();
+        await flush();
+        assert.deepEqual(e.log.rowLoads, []);
+        assert.ok(text(built.unassignable.state.body).includes('沒有派不出去的問題。'));
+        assert.equal(built.unassignable.section.scrolledWith.block, 'start');
+
+        const none = env();
+        none.setPendingLanding('unassignable');
+        none.consumeGapLanding();   // 沒有任何段：不擲例外、落點留著等段建立
+        await flush();
+        assert.equal(none.getPendingLanding(), 'unassignable');
+    },
+
+    // 補充契約：已在待派頁籤時點提醒區連結——同步網址並立即落點；在別的頁籤——切到待派、落點留給載入接手
+    async sameTabReminderClickLandsImmediately() {
+        const e = env({ activeTab: 'gaps' });
+        const built = mountSections(e, NO_VIS);
+        e.requestGapLanding('unassignable', '/lf/work-orders?section=unassignable#gaps');
+        await flush();
+        assert.equal(e.log.replaced, '/lf/work-orders?section=unassignable#gaps');
+        assert.equal(built.unassignable.section.scrolledWith.block, 'start');
+        assert.equal(e.log.shown, undefined);
+
+        const other = env({ activeTab: 'active' });
+        other.requestGapLanding('unassignable', '/lf/work-orders?section=unassignable#gaps');
+        assert.equal(other.log.shown, 'gaps');
+        assert.equal(other.getPendingLanding(), 'unassignable');
+    },
+
+    // C-v9：沒有 Assign、沒有 Maintain 的檢視者——落點行為相同，段內文字照角色分流（請洽系統管理員、沒有授權選單）
+    async landingIsSameForViewerWithoutCapabilities() {
+        const e = env({ canAssign: false });
+        const data = { ...NO_VIS, canGrantAccess: false };
+        const built = mountSections(e, data);
+        e.setPendingLanding('unassignable');
+        e.consumeGapLanding();
+        await flush();
+        assert.deepEqual(e.log.rowLoads, ['unassignable']);
+        assert.equal(built.unassignable.section.scrolledWith.block, 'start');
+        assert.equal(built.unassignable.state.title.focused, true);
+        assert.ok(text(built.unassignable.state.body).includes('請洽系統管理員'));
+        assert.equal(flat(built.unassignable.state.body).filter(n => n.tagName === 'SELECT').length, 0);
+    },
+
+    // 自查補：進站落點只在頁面開在待派頁籤時生效（換到別頁籤再重新整理，網址仍留著 section）
+    initialLandingOnlyOnGapsTab() {
+        const e = env();
+        assert.equal(e.initialGapLanding({ search: '?section=unassignable', hash: '#gaps' }), 'unassignable');
+        assert.equal(e.initialGapLanding({ search: '?section=unassignable', hash: '#active' }), null);
+        assert.equal(e.initialGapLanding({ search: '?section=unassignable', hash: '' }), null);
+        assert.equal(e.initialGapLanding({ search: '?section=bogus', hash: '#gaps' }), null);
+    },
+
+    // 自查補：提醒區連結——一般點擊由頁面接手落點；Ctrl／⌘／Shift／Alt 或非主鍵是另開分頁，交給瀏覽器；不帶落點段的連結照常導覽
+    async reminderClickRespectsNewTabModifiers() {
+        const make = (href, extra = {}) => {
+            const ev = { button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false, ...extra,
+                target: { closest: () => ({ href }) } };
+            ev.preventDefault = () => { ev.defaultPrevented = true; };
+            return ev;
+        };
+        for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+            const e = env();
+            const ev = make('http://lf.local/lf/work-orders?section=unassignable#gaps', modifier);
+            e.handleReminderLinkClick(ev);
+            assert.equal(ev.defaultPrevented, false, JSON.stringify(modifier));
+            assert.equal(e.log.replaced, undefined);
+        }
+        const plain = env();
+        const ev = make('http://lf.local/lf/work-orders?section=unassignable#gaps');
+        plain.handleReminderLinkClick(ev);
+        assert.equal(ev.defaultPrevented, true);
+        assert.equal(plain.log.replaced, '/lf/work-orders?section=unassignable#gaps');
+
+        const other = env();
+        const ev2 = make('http://lf.local/lf/work-orders?status=escalated');
+        other.handleReminderLinkClick(ev2);
+        assert.equal(ev2.defaultPrevented, false);
+        const ev3 = make('http://lf.local/lf/work-orders/17');
+        other.handleReminderLinkClick(ev3);
+        assert.equal(ev3.defaultPrevented, false);
+    },
+
+    // C-v5：可以派為 0、下方還有問題 → 一行說明（只提不為 0 的段），不畫大型空狀態；段仍展開
+    emptyDispatchableWithOthersShowsOneLine() {
+        const onlyUnassignable = env();
+        const body = document.createElement('div');
+        onlyUnassignable.renderGapSectionBody(state('dispatchable', body), gapsData({ unassignableSection: { issues: 10, hosts: 24 } }));
+        assert.equal(onlyUnassignable.log.empties.length, 0);
+        const line = flat(body).find(n => n.dataset && 'gapEmptyLine' in n.dataset);
+        assert.equal(text(line), '期間內沒有可以派的問題；派不出去 10 個在下方。');
+
+        const onlyNotDispatched = env();
+        const body2 = document.createElement('div');
+        onlyNotDispatched.renderGapSectionBody(state('dispatchable', body2), gapsData({ notDispatched: { issues: 18, hosts: 18 } }));
+        assert.equal(onlyNotDispatched.log.empties.length, 0);
+        assert.equal(text(flat(body2).find(n => n.dataset && 'gapEmptyLine' in n.dataset)), '期間內沒有可以派的問題；不會派 18 個在下方。');
+
+        const both = env();
+        const body3 = document.createElement('div');
+        both.renderGapSectionBody(state('dispatchable', body3), gapsData({ unassignableSection: { issues: 10, hosts: 24 }, notDispatched: { issues: 18, hosts: 18 } }));
+        assert.equal(text(flat(body3).find(n => n.dataset && 'gapEmptyLine' in n.dataset)), '期間內沒有可以派的問題；派不出去 10 個、不會派 18 個在下方。');
+    },
+
+    // C-v16：派工池沒有成員——有 Maintain 給「群組與授權」連結，沒有 Maintain 不給
+    noPoolOffersGroupsLinkOnlyWithMaintain() {
+        const data = gapsData({ unassignableReasons: [{ reason: 'no_pool', issues: 10, hosts: 24 }] });
+        const e = env();
+        const body = document.createElement('div');
+        e.renderUnassignableSummary(state('unassignable', body), data);
+        assert.ok(flat(body).some(n => n.tagName === 'A' && n.href === '/lf/admin/groups' && n.textContent === '到「群組與授權」設定'));
+
+        const viewer = env();
+        const body2 = document.createElement('div');
+        viewer.renderUnassignableSummary(state('unassignable', body2), { ...data, canGrantAccess: false });
+        assert.ok(!flat(body2).some(n => n.tagName === 'A'));
+        assert.ok(text(body2).includes('請洽系統管理員'));
     },
 
     // 不會派段：預設收合；各段的標題列與統計文字

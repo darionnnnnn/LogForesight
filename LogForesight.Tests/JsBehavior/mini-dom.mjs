@@ -117,6 +117,9 @@ class FakeNode {
     get id() { return this.attributes.id ?? ''; }
     set id(value) { this.attributes.id = String(value); }
     focus() { this.focused = true; }
+    // 真瀏覽器的 click() 會派發 click 事件；捲動只記下最後一次的參數供斷言（替身沒有版面）
+    click() { (this.listeners.click || []).forEach(h => h({ preventDefault() { }, stopPropagation() { }, target: this })); }
+    scrollIntoView(options) { this.scrolledWith = options ?? {}; }
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
     dispatch(type) { (this.listeners[type] || []).forEach(h => h()); }
 

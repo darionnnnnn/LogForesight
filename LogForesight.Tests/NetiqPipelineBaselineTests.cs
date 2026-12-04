@@ -96,7 +96,7 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
     private NetiqPipelineService MakePipeline(bool useAi = false, NetiqOptions? options = null, IHostStore? overrideHosts = null,
         INetiqHostDayTimingCollector? hostDayTiming = null, bool onlyMissingOrFailed = false,
         Func<Sentinel, ISentinelSearchClient>? clientFactory = null, int resumeRetryDays = 0, long runSeed = 0,
-        DateTime? runStartedUtc = null, bool ledgerRetryOnly = false)
+        DateTime? runStartedUtc = null, bool ledgerRetryOnly = false, RerunMode rerunMode = RerunMode.None)
     {
         var netiqOptions = options ?? new NetiqOptions { BackfillDays = 1 };
         var hosts = overrideHosts ?? _hosts;
@@ -118,7 +118,8 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
             _ai, _suppressions, reportService, runRecorder, caseCoordinator, dispatch, console,
             riskyEventStore: null, rawEventRetentionDays: 14, useAi: useAi, progress: null,
             clientFactory: clientFactory ?? FakeSentinelSearchClientFactory.Single(_client), hostDayTiming: hostDayTiming,
-            onlyMissingOrFailed: onlyMissingOrFailed, resumeRetryDays: resumeRetryDays, runStartedUtc: runStartedUtc, ledgerRetryOnly: ledgerRetryOnly);
+            onlyMissingOrFailed: onlyMissingOrFailed, resumeRetryDays: resumeRetryDays, runStartedUtc: runStartedUtc, ledgerRetryOnly: ledgerRetryOnly,
+            rerunMode: rerunMode);
     }
 
     /// <summary>基準 1：全程零事件的乾淨主機——統計模式寫入一筆低風險紀錄，AI 完全不被呼叫。</summary>
@@ -1156,10 +1157,11 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
 
     /// <summary>
     /// 密碼密文解不開：不建 client、不送任何請求（每晚拿空密碼登入會累積 401、有鎖帳號風險），
-    /// 轄下每台計一個失敗主機日（與整台失敗路徑一致，下次重試），輸出與警告講「無法解密」而不是「未設定」。
+    /// 失敗數＝這一趟原本會排進計畫的主機日（回望 1 天時等於轄下台數；多天見 FEEDBACK-83 批次 B 的案例），
+    /// 輸出與警告講「無法解密」而不是「未設定」。
     /// </summary>
     [Fact]
-    public async Task Sentinel密碼解不開_不建client不送請求_失敗主機日等於轄下台數()
+    public async Task Sentinel密碼解不開_不建client不送請求_失敗主機日等於缺漏主機日數()
     {
         var sentinel = _sentinels.Upsert(new Sentinel
         {
@@ -1229,6 +1231,217 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
         Assert.Contains(result.Warnings, w => w.Contains("查詢帳密未設定"));
         Assert.Contains(_console, l => l.Contains("查詢帳密未設定"));
         Assert.DoesNotContain(_console, l => l.Contains("無法解密"));
+    }
+
+    // ── 第 83 輪批次 B：整台 Sentinel 不查時，失敗數以計畫內主機日計 ──────────────────
+
+    private Sentinel AddUndecryptableSentinel(string name = "S-BAD") => _sentinels.Upsert(new Sentinel
+    {
+        Name = name, BaseUrl = "https://x", Username = "u", PasswordEnc = UndecryptableCipher, Active = true
+    });
+
+    /// <summary>把既有的 Sentinel 改成密碼解不開（先以正常密碼跑過一趟、留下紀錄後再壞掉）。</summary>
+    private void BreakPassword(Sentinel sentinel)
+    {
+        sentinel.PasswordEnc = UndecryptableCipher;
+        _sentinels.Upsert(sentinel);
+    }
+
+    /// <summary>B-v1：2 台、回望 3 天、都沒有紀錄 → 失敗 6 個主機日；帳本失敗回執同樣 6 筆。</summary>
+    [Fact]
+    public async Task 整台不查_憑證解不開_回望三天_失敗數為缺漏主機日數()
+    {
+        var sentinel = AddUndecryptableSentinel();
+        var a = AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        var b = AddWindowsHost(sentinel, "10.0.0.2", "HOST-B");
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 3 }, resumeRetryDays: 7)
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(6, result.HostsFailed);
+        var ledger = NetiqSourceAttempt.ReadLatest(_backend, DateTime.Today.AddDays(-3), DateTime.Today.AddDays(-1));
+        Assert.Equal(6, ledger.Count(pair => (pair.Key.HostId == a.HostId || pair.Key.HostId == b.HostId)
+                                             && pair.Value.Status == NetiqAttemptStatus.Failed));
+    }
+
+    /// <summary>B-v3：一台回望內已完成、另一台沒有 → 只計另一台的缺漏日。</summary>
+    [Fact]
+    public async Task 整台不查_一台已完成_只計另一台的缺漏日()
+    {
+        var sentinel = AddSentinel("S-LATER-BAD");
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-DONE");
+        var first = await MakePipeline(options: new NetiqOptions { BackfillDays = 2 })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+        Assert.Equal(2, first.HostDaysAnalyzed);
+        AddWindowsHost(sentinel, "10.0.0.2", "HOST-NEW");
+        BreakPassword(sentinel);
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 2 })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(2, result.HostsFailed);
+    }
+
+    /// <summary>B-v4：全數已完成、非重跑模式（計畫日 0）→ 失敗 0，警告仍在。</summary>
+    [Fact]
+    public async Task 整台不查_計畫日為零_不計失敗但仍警告()
+    {
+        var sentinel = AddSentinel("S-LATER-BAD");
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        await MakePipeline().RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+        BreakPassword(sentinel);
+
+        var result = await MakePipeline().RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(0, result.HostsFailed);
+        Assert.Contains(result.Warnings, w => w.Contains("S-LATER-BAD") && w.Contains("無法解密"));
+    }
+
+    /// <summary>B-v4a：全數已完成但要求重新分析 → 失敗數＝重跑日數（不能因為沒有缺漏日就算 0）。</summary>
+    [Fact]
+    public async Task 整台不查_重新分析模式_重跑日也算失敗()
+    {
+        var sentinel = AddSentinel("S-LATER-BAD");
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        await MakePipeline().RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+        BreakPassword(sentinel);
+
+        var result = await MakePipeline(rerunMode: RerunMode.Unhandled)
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(1, result.HostsFailed);
+    }
+
+    /// <summary>B-v4b：位址不是 IPv4 的主機正常路徑不排計畫，整台不查時也不算進失敗數。</summary>
+    [Fact]
+    public async Task 整台不查_無法查詢的主機不計失敗()
+    {
+        var sentinel = AddUndecryptableSentinel();
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        AddWindowsHost(sentinel, "2001:db8::1", "HOST-V6");
+        _hosts.Upsert(new WebHost
+        {
+            HostName = "HOST-AIX", IpAddress = "10.0.0.7", Os = "aix",
+            SentinelId = sentinel.SentinelId, NetiqServer = sentinel.Name, Source = "netiq", Active = true
+        });
+
+        var result = await MakePipeline().RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(1, result.HostsFailed);
+    }
+
+    /// <summary>B-v4c：空資料待複查且未滿間隔的主機日不算失敗，「空資料複查延後」也不因這個出口增加。</summary>
+    [Fact]
+    public async Task 整台不查_空資料待複查未滿間隔_不計失敗也不計延後()
+    {
+        var sentinel = AddSentinel("S-LATER-BAD");
+        var host = AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        var first = await MakePipeline(resumeRetryDays: 7).RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+        Assert.Equal(1, first.EmptyDeferred);
+        var attemptAt = LastAttemptUtc(host.HostId, DateTime.Today.AddDays(-1));
+        BreakPassword(sentinel);
+
+        var result = await MakePipeline(resumeRetryDays: 7, runStartedUtc: attemptAt.AddMinutes(10))
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(0, result.HostsFailed);
+        Assert.Equal(0, result.EmptyRecheckDeferred);
+    }
+
+    /// <summary>B-v5：整台失敗發生在查詢途中——前一天已分析完成的不重複計，擲例外那一天（已開始、沒計入）算失敗。</summary>
+    [Fact]
+    public async Task 整台失敗發生在查詢途中_已計過的不重複_沒計入的算失敗()
+    {
+        var sentinel = AddSentinel();
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        var throwOn = DateTime.Today.AddDays(-1);
+        _client.Responder = request => request.Start.Date == throwOn.Date
+            ? throw new InvalidOperationException("Sentinel 回應無法處理")
+            : new SentinelSearchResult { Events = Array.Empty<SentinelEvent>(), Found = 0, State = SentinelJobState.Completed };
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 3 })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(2, result.HostDaysAnalyzed);
+        Assert.Equal(1, result.HostsFailed);
+        Assert.Contains(result.Warnings, w => w.Contains("整體失敗"));
+    }
+
+    /// <summary>
+    /// 自查補：同一天兩個批次並行，一批擲出未處理例外時，Parallel.ForEachAsync 會取消同時在跑的另一批；
+    /// 被取消的那批走取消分支（帳本記停止）、沒有計入成功或失敗，整台失敗出口也要把它算進失敗數。
+    /// </summary>
+    [Fact]
+    public async Task 整台失敗時並行中被連帶取消的批次_也算進失敗數()
+    {
+        var sentinel = AddSentinel();
+        foreach (var (ip, name) in new[] { ("10.0.0.1", "HOST-THROW"), ("10.0.0.2", "HOST-WAIT") })
+        {
+            var host = AddWindowsHost(sentinel, ip, name);
+            host.IsHighVolume = true;   // 高流量主機各自一批，同一天才會有兩個並行批次
+            _hosts.Upsert(host);
+        }
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _client.BeforeResponse = async (request, ct) =>
+        {
+            if (request.Filter.Contains("10.0.0.2"))
+            {
+                waiting.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            else
+            {
+                await waiting.Task;   // 另一批確定在等了才擲例外
+            }
+        };
+        _client.Responder = request => request.Filter.Contains("10.0.0.1")
+            ? throw new InvalidOperationException("Sentinel 回應無法處理")
+            : new SentinelSearchResult { Events = Array.Empty<SentinelEvent>(), Found = 0, State = SentinelJobState.Completed };
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 1, MaxParallelQueriesPerServer = 2 })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(0, result.HostDaysAnalyzed);
+        Assert.Equal(2, result.HostsFailed);
+    }
+
+    /// <summary>B-v6：整台失敗發生在建立用戶端階段（什麼都還沒查）→ 以缺漏主機日計。</summary>
+    [Fact]
+    public async Task 整台失敗發生在建立用戶端_回望三天_失敗數為缺漏主機日數()
+    {
+        var sentinel = AddSentinel();
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        AddWindowsHost(sentinel, "10.0.0.2", "HOST-B");
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 3 },
+                clientFactory: _ => throw new InvalidOperationException("Sentinel 連不上"))
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(6, result.HostsFailed);
+    }
+
+    /// <summary>
+    /// 失敗隔離不因失敗計數而破：整台失敗的原因若連分析紀錄都讀不到（資料庫故障），重算計畫日會再擲一次；
+    /// 這時退回以主機數計（至少讓這一趟記為失敗），不得讓例外離開這台 Sentinel 的失敗出口、拖垮其他 Sentinel。
+    /// </summary>
+    [Fact]
+    public async Task 整台失敗且計畫日算不出來_退回主機數_例外不離開失敗出口()
+    {
+        var sentinel = AddSentinel();
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        AddWindowsHost(sentinel, "10.0.0.2", "HOST-B");
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 3 },
+                clientFactory: _ =>
+                {
+                    using (var ctx = _backend.CreateContext())
+                        ctx.Database.ExecuteSqlRaw("ALTER TABLE lf_daily_records RENAME TO zz_daily_records_gone");
+                    throw new InvalidOperationException("Sentinel 連不上");
+                })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(2, result.HostsFailed);
+        Assert.Contains(result.Warnings, w => w.Contains("整體失敗"));
     }
 
     /// <summary>作業系統標記不是 windows／linux 的主機沒有對應查詢形狀：逐台警告、完全不查詢。</summary>

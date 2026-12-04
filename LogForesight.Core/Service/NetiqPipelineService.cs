@@ -80,6 +80,8 @@ public class NetiqPipelineService
     private HashSet<long> _hostsWithRetry = new();
     /// <summary>本趟已送出查詢的主機日：它們的回執由查詢路徑寫，沒開始的才由 <see cref="RecordUnattempted"/> 補記。</summary>
     private readonly ConcurrentDictionary<(long HostId, DateTime Date), byte> _startedHostDays = new();
+    /// <summary>已開始、但查詢階段擲出未處理例外而沒有計入成功或失敗的主機日：整台 Sentinel 的失敗出口要把它們算進失敗數。</summary>
+    private readonly ConcurrentDictionary<(long HostId, DateTime Date), byte> _startedUncountedHostDays = new();
     private readonly Func<Sentinel, ISentinelSearchClient> _clientFactory;
     private readonly PermissionChangeStore? _permissionChangeStore;
     private readonly PermissionFieldMappings? _permissionMappings;
@@ -267,7 +269,7 @@ public class NetiqPipelineService
                     _hostDayTiming?.MarkIncomplete(timingRunId);
                     _console.WriteLine($"  ⚠ Sentinel「{serverName}」密碼無法解密，略過（轄下 {targets.Count} 台主機本次不查詢）");
                     result.AddWarning($"Sentinel「{serverName}」密碼無法解密，轄下 {targets.Count} 台主機本次不查詢");
-                    result.AddFailed(targets.Count);
+                    result.AddFailed(UnfinishedPlannedHostDays(targets));
                     RecordUnattempted(() => MissingHostDays(targets), NetiqAttemptStatus.Failed);
                     return;
                 }
@@ -292,7 +294,7 @@ public class NetiqPipelineService
                     Log.Warn(ex, "[{Server}] NetIQ 分析失敗，轄下主機本次未完成", serverName);
                     _console.WriteLine($"  ✗ Sentinel「{serverName}」整體失敗：{ex.Message}（轄下 {targets.Count} 台主機本次未完成，下次執行自動重試缺漏日）");
                     result.AddWarning($"Sentinel「{serverName}」整體失敗：{ex.Message}");
-                    result.AddFailed(targets.Count);
+                    result.AddFailed(UnfinishedPlannedHostDays(targets));
                     RecordUnattempted(() => MissingHostDays(targets), NetiqAttemptStatus.Failed);
                 }
             });
@@ -353,6 +355,65 @@ public class NetiqPipelineService
     }
 
     /// <summary>
+    /// 一台主機這一趟要處理的主機日：缺漏日（經續跑規則）聯集重跑日。正常路徑的計畫與整台 Sentinel 不查時的
+    /// 失敗計數共用這一份（docs/WEB-SPEC.md「取數前憑證前置檢查」），兩邊才會對同一台主機算出同樣的日子。
+    /// <paramref name="result"/> 為 null 時不計「空資料複查延後」：整台沒查時那個計數會進進度的已處理數，不該增加。
+    /// </summary>
+    private (List<DateTime> TargetDates, List<DateTime> RerunDates, MissingDateScanResult MissingScan) PlanHostDates(
+        NetiqTarget target, IAnalysisRecordReader store, int lookback, NetiqPipelineResult? result)
+    {
+        var missingScan = MissingDateFinder.FindWithExistingDates(
+            // 第二個參數是本趟的今天（見 runToday）
+            store, _today, _hostsWithRetry.Contains(target.HostId) ? Math.Max(lookback, _resumeRetryDays) : lookback,
+            requireAi: _onlyMissingOrFailed, useAi: _useAi);
+        var missingDates = ApplyResumePolicy(target.HostId, missingScan.MissingDates, lookback, result);
+
+        // 缺漏日與重跑日共用同一個回望窗口（回饋三十四輪 C）：兩者找的是同一條時間軸上
+        // 互斥的兩半（沒紀錄的補、有紀錄的依模式重跑），沒有任何模式需要兩個不同的天數。
+        var rerunDates = _rerunMode != RerunMode.None
+            ? RerunDateFinder.Find(store, _today, _backend.IssueHandlingStore(), target.HostName, lookback, _rerunMode)
+            : new List<DateTime>();
+        return (missingDates.Union(rerunDates).OrderBy(d => d).ToList(), rerunDates, missingScan);
+    }
+
+    /// <summary>
+    /// 整台 Sentinel 沒查（憑證解不開、整台失敗）時的失敗主機日數：這一趟對這些主機原本會排進計畫、
+    /// 而且還沒由逐日路徑計過（成功或失敗）的主機日。沒有任何這種主機日時是 0——這一趟本來就不會對它們送查詢。
+    /// 無法查詢的主機（作業系統標記無法辨識、位址不是 IPv4）正常路徑也不排計畫，這裡同樣不算。
+    /// </summary>
+    private int UnfinishedPlannedHostDays(IEnumerable<NetiqTarget> targets)
+    {
+        var lookback = ResolveLookbackDays(_netiqOptions.BackfillDays);
+        try
+        {
+            return targets.Where(IsQueryable).Sum(target =>
+                PlanHostDates(target, _backend.RecordStore(new HostKey { HostId = target.HostId, HostName = target.HostName }), lookback, result: null)
+                    .TargetDates.Count(date => !_startedHostDays.ContainsKey((target.HostId, date.Date))
+                        || _startedUncountedHostDays.ContainsKey((target.HostId, date.Date))));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 這裡在整台 Sentinel 的失敗出口內：計畫日要讀分析紀錄，資料庫正是失敗原因時會再擲一次。
+            // 例外離開失敗出口會連其他 Sentinel 一起中止，所以退回以主機數計——單位不準，但這一趟仍記為失敗
+            Log.Warn(ex, "NetIQ 失敗主機日數算不出來，改以主機數計");
+            return targets.Count();
+        }
+    }
+
+    private bool MarkStartedUncounted(HostPlan[] batch, DateTime date)
+    {
+        foreach (var plan in batch) _startedUncountedHostDays[(plan.Target.HostId, date.Date)] = 0;
+        return false;
+    }
+
+    private static bool IsKnownOs(string? os) =>
+        string.Equals(os, WebHost.OsWindows, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(os, WebHost.OsLinux, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>這台主機有沒有對應的查詢形狀：作業系統標記可辨識、位址是嚴格 IPv4。正常路徑與失敗計數共用。</summary>
+    private static bool IsQueryable(NetiqTarget target) => IsKnownOs(target.Os) && IpSyntax.IsStrictIpv4(target.IpAddress);
+
+    /// <summary>
     /// 排程續跑：這些主機日本趟一個查詢都沒送出（窗口到點、Sentinel 憑證解不開或整台失敗）也要留回執。
     /// 沒有回執就是「從沒嘗試過」，隔天落在常態回望外就再也不會補。已有回執的不動（重查計數與狀態都在），
     /// 本趟已開始的由查詢路徑自己寫（覆寫會把成功蓋成停止）。寫不進去不該蓋掉原本的停止或失敗，只記 log。
@@ -376,7 +437,8 @@ public class NetiqPipelineService
         }
     }
 
-    /// <summary>這些主機在常態回望內還沒完成的日子（整台 Sentinel 沒查時用；這時還沒有逐台計畫）。</summary>
+    /// <summary>這些主機在常態回望內還沒完成的日子（整台 Sentinel 沒查時寫回執用；這時還沒有逐台計畫）。
+    /// 不可用來計失敗數：它不含重跑日、也沒套續跑規則，重新分析模式下會算出 0（失敗數走 <see cref="UnfinishedPlannedHostDays"/>）。</summary>
     private IEnumerable<(long HostId, DateTime Date)> MissingHostDays(IEnumerable<NetiqTarget> targets)
     {
         var lookback = ResolveLookbackDays(_netiqOptions.BackfillDays);
@@ -390,7 +452,7 @@ public class NetiqPipelineService
     /// 排程續跑的待補日：回望窗內照舊（沒紀錄或狀態要重查），窗外只補帳本記著失敗或未完成的日子；
     /// 從沒嘗試過的舊日子不算（否則新主機第一天就補一週）；已達自動重查上限的不再重查。成功的不動。
     /// </summary>
-    private List<DateTime> ApplyResumePolicy(long hostId, List<DateTime> scanned, int lookback, NetiqPipelineResult result)
+    private List<DateTime> ApplyResumePolicy(long hostId, List<DateTime> scanned, int lookback, NetiqPipelineResult? result)
     {
         if (_attemptHistory == null) return scanned;
         var windowStart = _today.AddDays(-lookback);
@@ -403,7 +465,7 @@ public class NetiqPipelineService
             if (history != null && history.LatestStatus == NetiqAttemptStatus.EmptyOnce
                 && _runStartedUtc - history.LastAttemptAtUtc < ScheduleCalculator.EmptyRecheckGap)
             {
-                result.AddEmptyRecheckDeferred();
+                result?.AddEmptyRecheckDeferred();
                 return false;
             }
             return date >= windowStart || (history != null && NetiqAttemptStatus.LedgerNeedsRetry(history.LatestStatus));
@@ -430,9 +492,7 @@ public class NetiqPipelineService
         // （TotalHosts 有算它們，不講就變成「清單上有、查詢裡沒有」）。這些主機沒有進任何計畫，
         // 不進進度分母（HostDaysTotal 只累加計畫內的缺漏日），所以不影響進度到 100%；
         // 也不計入「已完成跳過」——那個計數的語意是「已有分析紀錄」，混進去會讓使用者誤以為它們分析過了。
-        foreach (var t in targets.Where(t =>
-                     !string.Equals(t.Os, WebHost.OsWindows, StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(t.Os, WebHost.OsLinux, StringComparison.OrdinalIgnoreCase)))
+        foreach (var t in targets.Where(t => !IsKnownOs(t.Os)))
         {
             _hostDayTiming?.MarkIncomplete(_runRecorder.RunId);
             _console.WriteLine($"  ⚠ [{sentinel.Name}] 主機 {t.HostName} 的作業系統標記 {t.Os} 無法辨識，未查詢");
@@ -481,20 +541,8 @@ public class NetiqPipelineService
         var plans = new List<HostPlan>();
         foreach (var target in targets)
         {
-            var hostKey = new HostKey { HostId = target.HostId, HostName = target.HostName };
-            var store = _backend.RecordStore(hostKey);
-            var missingScan = MissingDateFinder.FindWithExistingDates(
-                // 第二個參數是本趟的今天（見 runToday）
-                store, _today, _hostsWithRetry.Contains(target.HostId) ? Math.Max(lookback, _resumeRetryDays) : lookback,
-                requireAi: _onlyMissingOrFailed, useAi: _useAi);
-            var missingDates = ApplyResumePolicy(target.HostId, missingScan.MissingDates, lookback, result);
-
-            // 缺漏日與重跑日共用同一個回望窗口（回饋三十四輪 C）：兩者找的是同一條時間軸上
-            // 互斥的兩半（沒紀錄的補、有紀錄的依模式重跑），沒有任何模式需要兩個不同的天數。
-            var rerunDates = _rerunMode != RerunMode.None
-                ? RerunDateFinder.Find(store, _today, _backend.IssueHandlingStore(), target.HostName, lookback, _rerunMode)
-                : new List<DateTime>();
-            var targetDates = missingDates.Union(rerunDates).OrderBy(d => d).ToList();
+            var store = _backend.RecordStore(new HostKey { HostId = target.HostId, HostName = target.HostName });
+            var (targetDates, rerunDates, missingScan) = PlanHostDates(target, store, lookback, result);
 
             // 群組成員資格計畫階段解析一次（回饋十四輪 A3）：取代原本每主機日各自呼叫一次
             // HostStore.Get（整份主機清單 JSON blob 反序列化、無快取）——2000 台×14 天等於
@@ -675,6 +723,15 @@ public class NetiqPipelineService
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             TryRecordAttempt(batch.Select(p => p.Target.HostId).ToArray(), date, _runRecorder.RunId, NetiqAttemptStatus.Stopped);
+            // 這裡的 ct 也會因同一天另一批擲出未處理例外而被 Parallel.ForEachAsync 取消（不是使用者停止）：
+            // 那時整台 Sentinel 走失敗出口，這批沒計入成功或失敗，要算進失敗數。使用者停止時不會走到失敗出口，記下也不會被讀
+            MarkStartedUncounted(batch, date);
+            throw;
+        }
+        // 其餘例外不在這裡處理，會一路傳到整台 Sentinel 的失敗出口；這批已標成「已開始」卻沒有計入成功或失敗，
+        // 篩選條件只記下它們（回傳 false＝不攔截），讓失敗出口把它們算進失敗數
+        catch (Exception) when (MarkStartedUncounted(batch, date))
+        {
             throw;
         }
 
