@@ -546,6 +546,21 @@ const cases = {
         assert.equal(other.getPendingLanding(), 'unassignable');
     },
 
+    // C-v9：沒有 Assign、沒有 Maintain 的檢視者——落點行為相同，段內文字照角色分流（請洽系統管理員、沒有授權選單）
+    async landingIsSameForViewerWithoutCapabilities() {
+        const e = env({ canAssign: false });
+        const data = { ...NO_VIS, canGrantAccess: false };
+        const built = mountSections(e, data);
+        e.setPendingLanding('unassignable');
+        e.consumeGapLanding();
+        await flush();
+        assert.deepEqual(e.log.rowLoads, ['unassignable']);
+        assert.equal(built.unassignable.section.scrolledWith.block, 'start');
+        assert.equal(built.unassignable.state.title.focused, true);
+        assert.ok(text(built.unassignable.state.body).includes('請洽系統管理員'));
+        assert.equal(flat(built.unassignable.state.body).filter(n => n.tagName === 'SELECT').length, 0);
+    },
+
     // C-v5：可以派為 0、下方還有問題 → 一行說明（只提不為 0 的段），不畫大型空狀態；段仍展開
     emptyDispatchableWithOthersShowsOneLine() {
         const onlyUnassignable = env();

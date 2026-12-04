@@ -44,6 +44,7 @@ public sealed class WorkOrdersGapsBehaviorTests
     [InlineData("work-orders-gaps.behavior.mjs", "reducedMotionJumpsInstead")]
     [InlineData("work-orders-gaps.behavior.mjs", "zeroTargetSectionScrollsWithoutRowRequest")]
     [InlineData("work-orders-gaps.behavior.mjs", "sameTabReminderClickLandsImmediately")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingIsSameForViewerWithoutCapabilities")]
     [InlineData("work-orders-gaps.behavior.mjs", "emptyDispatchableWithOthersShowsOneLine")]
     [InlineData("work-orders-gaps.behavior.mjs", "noPoolOffersGroupsLinkOnlyWithMaintain")]
     public void 待派頁的production行為(string scriptName, string caseName)
