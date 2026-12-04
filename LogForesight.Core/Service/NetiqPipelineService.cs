@@ -356,7 +356,7 @@ public class NetiqPipelineService
 
     /// <summary>
     /// 一台主機這一趟要處理的主機日：缺漏日（經續跑規則）聯集重跑日。正常路徑的計畫與整台 Sentinel 不查時的
-    /// 失敗計數共用這一份（docs/archive/FEEDBACK-83-PLAN.md 批次 B），兩邊才會對同一台主機算出同樣的日子。
+    /// 失敗計數共用這一份（docs/WEB-SPEC.md「取數前憑證前置檢查」），兩邊才會對同一台主機算出同樣的日子。
     /// <paramref name="result"/> 為 null 時不計「空資料複查延後」：整台沒查時那個計數會進進度的已處理數，不該增加。
     /// </summary>
     private (List<DateTime> TargetDates, List<DateTime> RerunDates, MissingDateScanResult MissingScan) PlanHostDates(

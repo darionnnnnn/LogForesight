@@ -9,7 +9,7 @@ namespace LogForesight.Tests;
 
 /// <summary>
 /// 使用者取消（呼叫端的權杖已觸發）不是逾時：重試策略不得把它當成可重試的失敗，也不得記「第 N 次重試」警告
-/// （docs/archive/FEEDBACK-83-PLAN.md 批次 A）。未取消的逾時與連線失敗照舊重試、照舊記錄（反例那一側）。
+/// （判定只排除取消例外本身，見 CLAUDE.md「不要做」的重試述詞一條）。未取消的逾時與連線失敗照舊重試、照舊記錄（反例那一側）。
 ///
 /// 紀錄以 NLog 記憶體 target 收集，並以 <see cref="ScopeContext"/> 的逐案識別碼過濾：全量並行時別的測試也會記同一句，
 /// 只比對訊息會把別人的紀錄算進來。ScopeContext 隨 AsyncLocal 流進 Polly 的回呼。
