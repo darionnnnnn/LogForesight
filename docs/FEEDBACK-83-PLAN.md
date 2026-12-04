@@ -116,7 +116,7 @@
 
 ### 定案
 
-- B-1：憑證解不開、整台失敗兩條路徑的失敗數＝**這一趟對這些主機原本會排進計畫的主機日數**，扣掉已由逐日路徑計過成功或失敗的（整台失敗可能發生在跑到一半；判定依據暫定為 `_startedHostDays`）。「原本會排進計畫」與正常路徑用同一份算法：缺漏日經續跑規則、聯集重跑日、排除無法查詢的主機。計畫日的計算抽成一處，正常路徑與這兩個出口共用，不另寫一份。
+- B-1：憑證解不開、整台失敗兩條路徑的失敗數＝**這一趟對這些主機原本會排進計畫的主機日數**，扣掉已由逐日路徑計過成功或失敗的（整台失敗可能發生在跑到一半）。判定依據是「已開始」（`_startedHostDays`）再加回「已開始、但查詢階段擲出未處理例外而沒計入」的主機日（實作時發現只看「已開始」會漏掉擲例外的那一批：它在送查詢前就標成已開始，例外直接傳到整台失敗出口，沒有任何路徑替它計數）。「原本會排進計畫」與正常路徑用同一份算法：缺漏日經續跑規則、聯集重跑日、排除無法查詢的主機。計畫日的計算抽成一處，正常路徑與這兩個出口共用，不另寫一份。
 - B-1a：不直接用 `MissingHostDays(targets)` 的筆數。重新分析模式下，既有紀錄的日子不算缺漏，憑證解不開時會算出 0——使用者要求重跑的主機日一個都沒做，這一趟卻不算失敗。
 - B-1b：共用計畫日算法時，續跑規則裡「空資料複查延後」的計數副作用（`AddEmptyRecheckDeferred`）在這兩個出口不得發生：那個計數會進進度的「已處理」，整台沒查時不該增加。
 - B-1c：回執不動，仍以 `RecordUnattempted(MissingHostDays)` 寫入。回執回答的是「哪些缺漏日沒被嘗試」，重跑日本來就有紀錄；失敗數與回執筆數在非重跑模式下相等，重跑模式下失敗數較大。
@@ -148,7 +148,7 @@
 | B-v8 | 突變：改回 `targets.Count`，B-v1 轉紅；改成 `MissingHostDays` 的筆數，B-v4a 轉紅 |
 | B-v9 | 正常路徑不退化：篩選 B 既有測試全綠（計畫日算法抽出前後結果相同） |
 | B-v10 | 流到使用者眼前的三處文字同一個數字：趟次失敗訊息「NetIQ 分析有 N 個主機日失敗」、階段備註「失敗 N」、`RunResume.Of(run).Describe()` 的「NetIQ N 主機日」，以 B-v1 的情境斷言三處都是 6 |
-| B-v11 | 整趟層級（`AnalysisOrchestrator`）：計畫日為 0 且憑證解不開 → 結果的失敗訊息不含 NetIQ、`RunResume.HasWork` 為 false（不觸發同窗口續跑）；既有的 `密碼解不開_印無法解密_不呼叫client_整體不算成功`（有缺漏日的情境）不動、仍綠 |
+| B-v11 | 整趟層級（`AnalysisOrchestrator`）：計畫日為 0 且憑證解不開 → 結果的失敗訊息不含 NetIQ、`RunResume.HasWork` 為 false（不觸發同窗口續跑）、憑證前置檢查的 Warn 仍是一則；既有的 `Sentinel啟用且有主機_解不開時列名_沒有主機的不檢查`（有缺漏日的整趟情境，仍以結束代碼 1 結束）不動、仍綠 |
 
 明定改寫的既有測試：`Sentinel密碼解不開_不建client不送請求_失敗主機日等於轄下台數` 改名為「等於缺漏主機日數」並併入 B-v1／B-v2；其餘既有斷言不動。
 
@@ -358,3 +358,4 @@
 |---|---|---|---|---|
 | 0 | 主代理（Opus 5.5） | 882eca28 | `VersionRoundGuardTests`、`DocNarrativeGuardTests` 12 筆通過 | 無 |
 | A | 主代理（Opus 5.5） | 兩個用戶端的重試述詞在執行權杖已取消時回 false；新增 `RetryCancellationLoggingTests` 7 筆（紀錄以 ScopeContext 逐案識別碼過濾，避免並行測試互相干擾） | 未修正的建置 2 筆紅（A-v1、A-v3，紅因是「次重試」警告）→ 修正後 7 筆綠；突變（取消判定改成 false）2 筆轉紅、還原後 `cmp` 相同；定向 `SentinelClient|AIService|CancellationSemanticsTests|RetryCancellationLoggingTests|Guard|Wording|Snapshot|Netiq` 1,406 通過／1 略過 | A-v6 由定向內的 `AIServiceCancellationTests`、`CancellationSemanticsTests` 涵蓋 |
+| B | 主代理（Opus 5.5） | 抽出 `PlanHostDates`（正常路徑與失敗計數共用）、`IsQueryable`／`IsKnownOs`；兩個失敗出口改用 `UnfinishedPlannedHostDays`；查詢階段未處理例外以篩選條件記入 `_startedUncountedHostDays`；`ApplyResumePolicy` 的結果參數可為 null（不計延後）；WEB-SPEC 憑證前置檢查一句同步 | `NetiqPipelineBaselineTests` 新增 8 筆、`CredentialPreflightTests` 新增 2 筆（B-v10、B-v11）；突變四種皆轉紅：改回主機數 5 紅＋整趟層級 2 紅、改用缺漏日 3 紅、拿掉未計入加回 1 紅、把延後計數傳給真實結果 1 紅（第一次寫成新物件是等價突變，已改正重做）；定向 `Netiq|Credential|RunResume|EmptyRecheck|Orchestrator|CancellationSemantics|UnsuccessfulRun|BatchRun|Rerun|Guard|Wording|Snapshot|Scenario` 1,575 通過／2 略過 | B-1 判定依據補「已開始未計入」（見 B-1）；B-v11 原指名的既有測試是 NetIQ 探測，不是整趟，改指 `Sentinel啟用且有主機_解不開時列名_沒有主機的不檢查`；B-v2 由既有的 `一台Sentinel密碼解不開_另一台照常查詢`（回望 1 天）涵蓋 |

@@ -49,7 +49,6 @@
 
 - **AI 寫回的樂觀檢查含 NetIQ 嘗試欄位**：`ForRecord` 被 `AiAnalysisHostedService` 與 `EfAnalysisRecordStore.TryAttachAiResult` 用來判斷紀錄是否已變；續跑對同一主機日寫入嘗試狀態時，進行中的 AI 結果會被拒、下一輪重做（浪費一次 AI 呼叫，不損資料）。`ForRecord` 同時是失敗路徑的復原判定，修法要分開兩種用途。**觸發時機**：AI 執行紀錄常見「判定版本已更新，拒絕舊 AI 回寫」時。
 - **排程服務的時鐘有三種寫法並存**：`SchedulerHostedService` 多數地方直接讀 `DateTime.Now`，保留清除重試用 `internal Func<DateTime> Clock` 測試縫，同一輪詢呼叫的郵件服務用注入的 `TimeProvider`。**觸發時機**：把時鐘注入擴到排程服務時整檔改 `TimeProvider`，一併收掉 `Clock` 與 `RetentionOnlyRunner` 兩個縫。
-- **整台 Sentinel 不查時，失敗數算成主機數**：`NetiqPipelineService` 逐日路徑每個主機日 `AddFailed()` 一次，但憑證解不開與整台失敗兩條路徑是 `AddFailed(targets.Count)`，趟次摘要「失敗 N 主機日」在回望多天時少算（6 台缺 3 天只記 6）。「查詢帳密未設定」不計失敗是既有設計，不在此列。修法：兩條路徑都以缺漏主機日數計失敗（與寫入帳本的回執同一份清單），補計數測試；規劃見 `docs/FEEDBACK-83-PLAN.md` 批次 B。**觸發時機**：下次改 NetIQ 失敗統計或趟次摘要時。
 - **儀表板「派不出去 N 個問題」點進去先看到「目前沒有可以派的問題」**：數字本身一致（`dashboard.js` 的 `unassignableCount` 與待派頁「派不出去」段同一份），但連結是 `/work-orders#gaps`，只落到待派分頁頂端；「可以派」段為 0 時仍預設展開並畫出大型空狀態（`renderGapSectionRows`），「派不出去」段在下方、問題清單收在「這些問題」裡，使用者會讀成「點進去沒東西」。「可派未派」、交辦總覽提醒區的「看待派」連結同樣只到分頁頂端。修法方向：連結帶目標段（如 `#gaps-unassignable`），落地時捲到該段並展開清單；「可以派」為 0 時收成一行說明、不畫大型空狀態。屬畫面改動，照 DESIGN-SYSTEM 揭露規則做並跑量測。**觸發時機**：下次改待派分頁或儀表板「需要你處理」時。
 - **整列連結的截斷欄若同時有格內互動元素，完整文字提示出不來**：`attachTruncateTitle` 在這種格不包連結（連結不能包住按鈕），title 留在 td，而 td 不再被抬到延伸點擊區之上。目前沒有表格是這種組合（全站量測斷言為 0）。**觸發時機**：新增這種欄時，只把文字部分包進帶 title 的 span。
 

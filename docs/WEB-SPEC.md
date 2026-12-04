@@ -3865,7 +3865,7 @@ target 的 `Write` 依 scope 識別碼分派給對應的 recorder，**沒有識�
 
 **警告等級**：「模型回了但格式不合格」是 Warn（`ChatJsonAsync` 最終失敗，主機日降級完成），「AI 服務不通」是 Error（傳輸層失敗、`LogAnalysisService` 主分析完全失敗）。PRTG 與 Sentinel 的「略過憑證驗證」提醒是 Info（刻意設定，不讓每趟都變「有警告」）；Security 記錄檔讀不到是真的偵測盲區，維持 Warn，服務帳號取得讀取權後才會消失。結束代碼非 0 的取數趟次至少有一行 Error 說明原因（`UnsuccessfulRunError`，僅在本趟非成功且沒有任何 Error 行時寫入）。
 
-**取數前憑證前置檢查**（`CredentialPreflight`，logger 名稱 `CredentialPreflight`）：`AnalysisOrchestrator.RunAsync` 在三路分析之前，對 `SecretInventory` 中「這趟用得到」的密文逐筆試解（`CryptoHelper.TryDecrypt`），解不開的寫一行 Warn「取數前憑證檢查：下列憑證無法用目前金鑰解密，本趟略過：…」並在執行輸出留一行 ⚠。**只寫 Warn、不寫 Error**：Error 會讓只跑本機分析的趟也被判 failed；失敗的那一路由該路表達（NetIQ：該 Sentinel 轄下主機計失敗主機日並標未完成、不建 client、不送請求；PRTG：`disabled` 加原因）。檢查本身擲例外只記 Warn，不中斷分析。此 logger 計入 `WarnCount`。啟動時 `CryptoKeyBootstrapper.ProbeSecrets` 對同一份清單逐筆試解一次，使健康頁在第一個夜間取數之前就顯示降級，不改任何資料。
+**取數前憑證前置檢查**（`CredentialPreflight`，logger 名稱 `CredentialPreflight`）：`AnalysisOrchestrator.RunAsync` 在三路分析之前，對 `SecretInventory` 中「這趟用得到」的密文逐筆試解（`CryptoHelper.TryDecrypt`），解不開的寫一行 Warn「取數前憑證檢查：下列憑證無法用目前金鑰解密，本趟略過：…」並在執行輸出留一行 ⚠。**只寫 Warn、不寫 Error**：Error 會讓只跑本機分析的趟也被判 failed；失敗的那一路由該路表達（NetIQ：不建 client、不送請求，這一趟對該 Sentinel 轄下主機原本會排進計畫的主機日（缺漏日經續跑規則、聯集重跑日，與正常路徑同一份算法）計為失敗並標未完成；沒有這種主機日時只有這行警告、不計失敗；PRTG：`disabled` 加原因）。檢查本身擲例外只記 Warn，不中斷分析。此 logger 計入 `WarnCount`。啟動時 `CryptoKeyBootstrapper.ProbeSecrets` 對同一份清單逐筆試解一次，使健康頁在第一個夜間取數之前就顯示降級，不改任何資料。
 
 **不計入 `WarnCount` 的 logger** 只有 `SqlPerformanceMonitor`、`AiJsonDiagnostics` 與 `AIServiceAttempt`（`BatchRunRecorder.IsWarnCountExemptLogger`，執行監控頁的異常彙總與診斷匯出的 `excludedFromWarnCount` 共用這個判定）。`AiJsonDiagnostics` 見 §9.10「診斷資料匯出」；`AIServiceAttempt` 是 AI 單次嘗試層級的失敗（JSON 解析失敗、內容檢查未通過、傳輸層第 n 次失敗、網路層第 n 次重試），重試本來就會處理，「最終失敗」由 `AIService` logger 照計；這些行仍寫入執行紀錄，診斷匯出的 `failureHistory` 兩個 logger 都算。
 

@@ -353,6 +353,59 @@ public sealed class CredentialPreflightTests : IDisposable
         Assert.Contains(_console, l => l.Contains("Sentinel「SENT-A」密碼無法解密"));
     }
 
+    // ── 第 83 輪批次 B：整台 Sentinel 不查時的失敗數，流到使用者眼前的各處 ──
+
+    private (WebHost HostA, WebHost HostB) SeedUndecryptableSentinelWithTwoHosts()
+    {
+        var sentinels = new SentinelStore(_backend.Blob("sentinels"));
+        var sentinel = sentinels.Upsert(new Sentinel
+        {
+            Name = "SENT-X", BaseUrl = "https://x.invalid", Username = "u", PasswordEnc = CredentialTestData.Undecryptable, Active = true
+        });
+        var hosts = new HostStore(_backend.Blob("hosts"));
+        var hostA = hosts.Upsert(new WebHost { HostName = "HOST-1", IpAddress = "10.0.0.1", Os = WebHost.OsWindows, SentinelId = sentinel.SentinelId, NetiqServer = "SENT-X", Source = "netiq", Active = true });
+        var hostB = hosts.Upsert(new WebHost { HostName = "HOST-2", IpAddress = "10.0.0.2", Os = WebHost.OsWindows, SentinelId = sentinel.SentinelId, NetiqServer = "SENT-X", Source = "netiq", Active = true });
+        return (hostA, hostB);
+    }
+
+    /// <summary>B-v10：2 台、回望 3 天、憑證解不開 → 失敗訊息、階段備註、續跑摘要三處都是 6 個主機日。</summary>
+    [Fact]
+    public void 整台不查_三處顯示的失敗主機日數一致()
+    {
+        SeedUndecryptableSentinelWithTwoHosts();
+
+        var (result, run, _) = Run(request: new RunRequest { Scope = RunScope.Full, IncludeLocal = false, BackfillOverride = 3 });
+
+        Assert.Contains("NetIQ 分析有 6 個主機日失敗", result.FailureMessage);
+        var netiqPhase = Assert.Single(run.Phases!, p => p.Key == RunTimingPhases.Netiq);
+        Assert.Contains("失敗 6", netiqPhase.Note);
+        Assert.Equal(6, run.NetiqDaysFailed);
+        Assert.Contains("NetIQ 6 主機日", RunResume.Of(run).Describe());
+    }
+
+    /// <summary>B-v11：轄下主機回望內都已有紀錄（計畫日 0）→ 整趟不因 NetIQ 失敗、沒有要續跑的事，憑證警告仍在。</summary>
+    [Fact]
+    public void 整台不查_計畫日為零_整趟不算失敗也不續跑()
+    {
+        var (hostA, hostB) = SeedUndecryptableSentinelWithTwoHosts();
+        var yesterday = DateTime.Today.AddDays(-1);
+        foreach (var (id, name) in new[] { (hostA.HostId, "HOST-1"), (hostB.HostId, "HOST-2") })
+        {
+            _backend.RecordStore(new HostKey { HostId = id, HostName = name }).Append(new DailyAnalysisRecord
+            {
+                HostId = id, Host = name, Date = yesterday, RiskLevel = RiskLevels.Low, TopIssues = []
+            });
+        }
+
+        var (result, run, logs) = Run();
+
+        Assert.DoesNotContain("NetIQ", result.FailureMessage ?? "");
+        Assert.Equal(0, run.NetiqDaysFailed ?? 0);
+        Assert.False(RunResume.Of(run).HasWork);
+        Assert.Single(PreflightLogs(logs));
+        Assert.Contains(_console, l => l.Contains("Sentinel「SENT-X」密碼無法解密"));
+    }
+
     [Fact]
     public void 指定主機的趟_只列那些主機所屬的Sentinel()
     {
