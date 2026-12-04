@@ -1,6 +1,6 @@
 # FEEDBACK 第 83 輪規劃：停止時的重試誤報、整台 Sentinel 不查的失敗計數、派不出去的落點
 
-> 狀態：規劃定案，待開工（第 7 節五項已依建議定案；第二次核對見第 10 節，多角度檢視與補強見第 11 節）
+> 狀態：實作完成，待體檢（交接見第 13 節）
 > 基準：dev@243c7c3f（1.0.82.2；測試基線 Windows 13,219 通過／16 略過、macOS 13,204 通過／31 略過）
 > 來源：使用者於 2026-12-03 提供兩份正式站台的排程作業診斷匯出與兩張畫面截圖，追查「手動執行沒跑完」時讀碼確認的三個小缺陷（`docs/BACKLOG.md`「待決的已知缺陷」前三條）。
 > 分支：`feature/feedback-83`（自 dev 開出）。版號 1.0.83.0。
@@ -362,3 +362,17 @@
 | C1 | 主代理（Opus 5.5），未委派 | `work-orders.js`：`?section=` 落點（`gapLandingTarget`、`consumeGapLanding`、`landOnGapSection`、`requestGapLanding`，提醒區同頁點擊接手）、可以派為 0 的一行說明、派工池沒有成員的設定連結；儀表板與提醒區連結帶目標段；`mini-dom` 補 `click()`、`scrollIntoView()`；`ui-scenarios.json` 新增三個情境（兩個落點、一個可以派為零）並放寬待派三段的空狀態斷言；`ui-shots.mjs` 同網址帶 #片段時改為重新載入 | 行為案例新增 11 筆、改連結斷言兩份；六種突變（段名檢查、一行說明、只生效一次、等提醒區、減少動態、連結權限）皆轉紅；落點情境在未修正的建置五個寬度皆紅（焦點與捲動），修正後交辦總覽 11 個情境 × 五寬度共 55 格、可以派為零 5 格，六項量測與全域斷言皆 0；定向 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout|NodeRuntimeTests|Guard|Wording|Snapshot|UiFixture` 2,166 通過／1 略過 | 委派改為主代理自做：行為測試替身需要切函式與注入多個區域變數，交接成本高於自做。量測工具缺口：同一情境換寬度時網址相同且含 #片段，瀏覽器不重新載入，第二格以後量到的是舊頁（第一次跑 8 格紅），已修工具。落點情境的等待由 1.5 秒改 3 秒、標頭位置容許 1px 次像素誤差。UI 資料集的可以派不為 0，可以派為零的狀態以 `patchApi` 覆寫取得；該情境在舊建置必紅（舊碼沒有 `data-gap-empty-line`），未另跑舊建置 |
 | 收官核對 | 主代理（Opus 5.5） | 逐條對照第 6 節：C-v9（無 Assign／Maintain 的檢視者落點相同）原本沒有明確案例，補 `landingIsSameForViewerWithoutCapabilities` | `WorkOrdersGapsBehaviorTests|NodeRuntimeTests` 57 通過 | C-v15 的「待派太多」只驗到「沒有段時落點不擲例外、留待段建立」；`loadGaps` 內清掉落點那一行不在行為測試的切函式範圍，以讀碼確認 |
 | C2 | 主代理（Opus 5.5） | WEB-SPEC：儀表板「需要你處理」、管理者提醒區兩處連結、待派三段的空狀態與 no_pool 連結、新增「待派落點」一條；說明書 `05-handling`（使用者版兩句、AI 版兩處）、`24-whats-changed`（使用者版表格一列與兩條、AI 版兩條） | `Help|DocNarrativeGuardTests` 96 通過（含說明書句長守門） | 無 |
+
+## 13. 體檢交接
+
+- **起點與範圍**：dev@243c7c3f → `feature/feedback-83`@6fa873ce（`git diff 243c7c3f..6fa873ce`），七個 commit：規劃與版號 882eca28、A 9dc9cec8、B c12dbff1、C1 563ec229、C2 5042eaec、收官核對 6fa873ce；工作區沒有本輪未提交的改動（`ste-zh-tw/` 與本輪無關）。
+- **實作者**：主代理 Opus 5.5 親自實作全部階段（規劃文件第一版由 Opus 5.5 撰寫，第二次核對與多角度補強兩版由 Fable 5.2 撰寫；Fable 5.2 沒有寫程式碼，可擔任體檢模型），沒有委派 subagent。**體檢模型須避開 Opus 5.5**。
+- **全量**：macOS 本機在 6fa873ce 跑兩次——第一次 13,232 通過／31 略過／1 失敗（輸出被截短，失敗的測試名沒留下），第二次 13,233 通過／31 略過、全綠；比基線 13,204 多 29 筆＝本輪新增數（A 7、B 10、C 12）。Windows 由 CI：A、B、C1、C2 四次推送兩平台皆綠；6fa873ce 第一次 Windows 13,247 通過／16 略過／1 失敗（`ApiTimeoutBehaviorTests` 的 `downloadTimeout`，Node 輸出管線 5 秒逾時；本輪沒改到該測試或 `api.js`，本機單獨重跑 31 筆全過），已重跑失敗的 job，結果見下一行。
+- **Windows 重跑結果**：CI run 47295902967 重跑失敗的 job 後兩平台皆綠——Windows 13,248 通過／16 略過（基線 13,219＋29）、macOS 13,233 通過／31 略過；`downloadTimeout` 判定為負載下的偶發。
+- **最沒把握的地方**：
+  1. B 的「已開始但沒計入」只攔查詢階段（`RunBatchDayAsync` 的搜尋 try）擲出的未處理例外；分析迴圈內的例外各主機自己接住、二分重查的子批次走同一個 try，讀碼判斷不會漏，但沒有逐路徑的測試。
+  2. B 把計畫日計算抽成 `PlanHostDates` 後，整台不查時對每台主機多讀一次紀錄與處理狀態（重新分析模式另讀 `IssueHandlingStore`）；Sentinel 台數多、轄下主機多時這條失敗路徑的成本沒有量測。
+  3. C 的落點在真實瀏覽器只量過 ui-admin 一個角色與 UI 資料集一種資料形狀；「可以派為 0」靠 `patchApi` 覆寫取得，沒有真正為 0 的資料集。主管、處理人角色看不到待派頁籤，未量。
+  4. 量測工具的同網址重新載入（`ui-shots.mjs`）改的是全情境共用的導覽；只跑過交辦總覽與診斷情境，其他帶 #片段的情境（說明書章節等）沒有重跑。
+  5. macOS 第一次全量那 1 筆失敗沒有留下名字，無法確認與 Windows 的 `downloadTimeout` 是否同一型。
+
