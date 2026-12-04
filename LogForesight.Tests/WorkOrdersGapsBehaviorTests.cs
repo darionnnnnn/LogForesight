@@ -35,6 +35,17 @@ public sealed class WorkOrdersGapsBehaviorTests
     [InlineData("work-orders-gaps.behavior.mjs", "dismissedIsCollapsedAndLoadsOnFirstExpand")]
     [InlineData("work-orders-gaps.behavior.mjs", "openDismissedExpandsAndScrolls")]
     [InlineData("work-orders-gaps.behavior.mjs", "sectionStatsText")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingTargetOnlyAcceptsSectionNames")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingOnUnassignableExpandsLoadsScrollsAndFocuses")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingOnDispatchableScrollsOnlyThere")]
+    [InlineData("work-orders-gaps.behavior.mjs", "noLandingWithoutTarget")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingHappensOnlyOnce")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingWaitsForReminders")]
+    [InlineData("work-orders-gaps.behavior.mjs", "reducedMotionJumpsInstead")]
+    [InlineData("work-orders-gaps.behavior.mjs", "zeroTargetSectionScrollsWithoutRowRequest")]
+    [InlineData("work-orders-gaps.behavior.mjs", "sameTabReminderClickLandsImmediately")]
+    [InlineData("work-orders-gaps.behavior.mjs", "emptyDispatchableWithOthersShowsOneLine")]
+    [InlineData("work-orders-gaps.behavior.mjs", "noPoolOffersGroupsLinkOnlyWithMaintain")]
     public void 待派頁的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

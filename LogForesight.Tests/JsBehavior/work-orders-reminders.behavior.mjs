@@ -90,7 +90,7 @@ const cases = {
         assert.ok(rows[1].textContent.includes('派不出去的問題：3 筆'));
         assert.ok(rows[2].textContent.includes('沒有任何收件人的單：1 筆'));
         const links = find(remindersContainer, n => n.tagName === 'A');
-        assert.deepEqual(links.map(a => a.href), ['/lf/work-orders?status=escalated', '/lf/work-orders#gaps', '/lf/work-orders/17', '/lf/work-orders/17']);   // 最後一個是明細裡的單號連結
+        assert.deepEqual(links.map(a => a.href), ['/lf/work-orders?status=escalated', '/lf/work-orders?section=unassignable#gaps', '/lf/work-orders/17', '/lf/work-orders/17']);   // 最後一個是明細裡的單號連結
     },
 
     // 只有一類不是 0：只出現那一行
@@ -198,7 +198,7 @@ const cases = {
         assert.ok(text.includes('派不出去的問題：3 個'));
         assert.ok(!text.includes('夜間派工') && !text.includes('彙整於'));
         assert.ok(!text.includes('nic 27'), '快照明細與即時數字對不上，不列');
-        assert.ok(find(remindersContainer, n => n.tagName === 'A').some(a => a.href === '/lf/work-orders#gaps'));
+        assert.ok(find(remindersContainer, n => n.tagName === 'A').some(a => a.href === '/lf/work-orders?section=unassignable#gaps'));
     },
 
     // 提醒信間隔為 0：常駐說明；非 0 不出現
@@ -244,7 +244,7 @@ Object.assign(cases, {
         assert.ok(rows[2].textContent.includes('王小明(wang)') && rows[2].textContent.includes('帳號已停用') && rows[2].textContent.includes('2 張、5 台'));
         assert.ok(rows[3].textContent.includes('未分組主機：3 台'));
         const links = find(remindersContainer, n => n.tagName === 'A').map(a => a.href);
-        assert.deepEqual(links, ['/lf/runs', '/lf/work-orders#gaps', '/lf/work-orders?status=active&handlerInactive=1', '/lf/admin/hosts?status=ungrouped']);
+        assert.deepEqual(links, ['/lf/runs', '/lf/work-orders?section=dispatchable#gaps', '/lf/work-orders?status=active&handlerInactive=1', '/lf/admin/hosts?status=ungrouped']);
     },
 
     // 邊界：只有新類別不是 0 也要顯示提醒區；全 0 與缺欄位（舊回應）不顯示
