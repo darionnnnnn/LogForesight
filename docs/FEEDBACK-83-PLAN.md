@@ -251,7 +251,7 @@
 | 篩選 B | `NetiqPipelineBaselineTests|CredentialStateTests|NetiqPipelineResultConcurrencyTests` | 65 通過 |
 | 篩選 C（抽跑） | `BehaviorTests|FrontendConsistencyUiTests|NodeRuntimeTests` | 1,058 通過 |
 | 篩選 C（完整） | `UiTests|JsModuleImport|BehaviorTests|ApiTimeout|NodeRuntimeTests|DocNarrativeGuardTests|HelpContentServiceTests|HelpWritingGuide` | 專案規則指定的組合；完整組合於 C1 開工前實跑並回填命中數 |
-| 守門 | `Guard|Wording|Snapshot` | 於階段 A 開工前實跑並回填命中數 |
+| 守門 | `Guard|Wording|Snapshot` | 與篩選 A、`Netiq` 合跑 1,406 通過／1 略過（階段 A） |
 
 新增的測試寫完後各篩選重跑一次，確認新測試在命中範圍內。
 
@@ -356,4 +356,5 @@
 
 | 階段 | 執行者 | 結果 | 驗收 | 落差與處置 |
 |---|---|---|---|---|
-| 0 | 主代理 | 本文件、版號 1.0.83.0、BACKLOG 三條已寫入工作區（dev 上未提交） | `VersionRoundGuardTests`、`DocNarrativeGuardTests`、`BuildVersion` 共 20 筆通過 | 開工時自 dev 開 `feature/feedback-83` 提交 |
+| 0 | 主代理（Opus 5.5） | 882eca28 | `VersionRoundGuardTests`、`DocNarrativeGuardTests` 12 筆通過 | 無 |
+| A | 主代理（Opus 5.5） | 兩個用戶端的重試述詞在執行權杖已取消時回 false；新增 `RetryCancellationLoggingTests` 7 筆（紀錄以 ScopeContext 逐案識別碼過濾，避免並行測試互相干擾） | 未修正的建置 2 筆紅（A-v1、A-v3，紅因是「次重試」警告）→ 修正後 7 筆綠；突變（取消判定改成 false）2 筆轉紅、還原後 `cmp` 相同；定向 `SentinelClient|AIService|CancellationSemanticsTests|RetryCancellationLoggingTests|Guard|Wording|Snapshot|Netiq` 1,406 通過／1 略過 | A-v6 由定向內的 `AIServiceCancellationTests`、`CancellationSemanticsTests` 涵蓋 |

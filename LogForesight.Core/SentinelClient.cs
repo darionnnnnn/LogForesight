@@ -258,6 +258,11 @@ public sealed partial class SentinelClient : ISentinelSearchClient
                 && !HttpResponseLimit.IsExceeded(ex))
             .Handle<SentinelTransientException>();
         if (retryTimeouts) predicate = predicate.Handle<TaskCanceledException>();
+        // 呼叫端取消（按「停止」）不是逾時：不重試、不記「第 N 次重試」警告，例外原樣向上傳。
+        // 判定看該次執行的權杖（ExecuteAsync 收到的就是呼叫端的 ct，沒有另包逾時權杖；逾時由 HttpClient.Timeout 負責）
+        Func<RetryPredicateArguments<object>, ValueTask<bool>> handles = predicate;
+        ValueTask<bool> ShouldRetry(RetryPredicateArguments<object> args) =>
+            args.Context.CancellationToken.IsCancellationRequested ? ValueTask.FromResult(false) : handles(args);
         pipelineBuilder.AddRetry(new RetryStrategyOptions
         {
             MaxRetryAttempts = settings.RetryCount,
@@ -265,7 +270,7 @@ public sealed partial class SentinelClient : ISentinelSearchClient
             BackoffType = DelayBackoffType.Exponential,
             // 多個主機分批同時失敗時錯開重試時間
             UseJitter = true,
-            ShouldHandle = predicate,
+            ShouldHandle = ShouldRetry,
             OnRetry = args =>
             {
                 if (_readLimits is null)

@@ -214,6 +214,16 @@ public class AIService : IAiService, IDisposable
         // 空 pipeline 保留 ChatAsync 原有的取消及例外處理；負數仍由 Polly 驗證拒絕。
         if (settings.RetryCount != 0)
         {
+            Func<RetryPredicateArguments<object>, ValueTask<bool>> transientFailure = new PredicateBuilder()
+                // 只重試會好的：連線層失敗（沒有狀態碼）、伺服器錯誤、逾時與限流。
+                // 400（prompt 超過 context）、401／403（金鑰錯）、404（端點錯）重試幾次結果都一樣，只是白等退避時間
+                .Handle<HttpRequestException>(ex => IsTransientHttpFailure(ex))
+                // HttpClient.Timeout 逾時丟的 TaskCanceledException 其 InnerException 是
+                // TimeoutException——這種不重試：地端模型逾時多半是「這個 prompt 就是跑不完」，
+                // 重試只是再等一次同樣長的時間（最壞＝逾時×(重試次數+1)＋退避）。
+                .Handle<TaskCanceledException>(ex => ex.InnerException is not TimeoutException)
+                .Handle<EmptyAiResponseException>()
+                .Handle<AiEnvelopeParseException>();
             retryPipelineBuilder.AddRetry(new RetryStrategyOptions
             {
                 MaxRetryAttempts = settings.RetryCount,
@@ -221,17 +231,11 @@ public class AIService : IAiService, IDisposable
                 BackoffType = DelayBackoffType.Exponential,
                 // 多個背景分片同時失敗時錯開重試時間，不在同一刻一起打回去
                 UseJitter = true,
-                ShouldHandle = new PredicateBuilder()
-                    // 只重試會好的：連線層失敗（沒有狀態碼）、伺服器錯誤、逾時與限流。
-                    // 400（prompt 超過 context）、401／403（金鑰錯）、404（端點錯）重試幾次結果都一樣，只是白等退避時間
-                    .Handle<HttpRequestException>(ex => IsTransientHttpFailure(ex))
-                    // HttpClient.Timeout 逾時丟的 TaskCanceledException 其 InnerException 是
-                    // TimeoutException——這種不重試：地端模型逾時多半是「這個 prompt 就是跑不完」，
-                    // 重試只是再等一次同樣長的時間（最壞＝逾時×(重試次數+1)＋退避）。
-                    // 呼叫端取消（外部 ct 已取消）Polly 本身就不重試，行為不變。
-                    .Handle<TaskCanceledException>(ex => ex.InnerException is not TimeoutException)
-                    .Handle<EmptyAiResponseException>()
-                    .Handle<AiEnvelopeParseException>(),
+                // 呼叫端取消（外部 ct 已取消）不是失敗：不重試、不記「第 N 次重試」，取消原樣穿透。
+                // Polly 收到取消時仍會先問 ShouldHandle、再呼叫 OnRetry，所以要在這裡排除，不能只靠它不重送
+                ShouldHandle = args => args.Context.CancellationToken.IsCancellationRequested
+                    ? ValueTask.FromResult(false)
+                    : transientFailure(args),
                 OnRetry = args =>
                 {
                     AttemptLog.Warn(args.Outcome.Exception, "AI 網路層呼叫失敗，第 {Attempt}/{Total} 次重試", args.AttemptNumber + 1, settings.RetryCount);
