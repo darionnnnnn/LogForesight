@@ -1367,6 +1367,44 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
         Assert.Contains(result.Warnings, w => w.Contains("整體失敗"));
     }
 
+    /// <summary>
+    /// 自查補：同一天兩個批次並行，一批擲出未處理例外時，Parallel.ForEachAsync 會取消同時在跑的另一批；
+    /// 被取消的那批走取消分支（帳本記停止）、沒有計入成功或失敗，整台失敗出口也要把它算進失敗數。
+    /// </summary>
+    [Fact]
+    public async Task 整台失敗時並行中被連帶取消的批次_也算進失敗數()
+    {
+        var sentinel = AddSentinel();
+        foreach (var (ip, name) in new[] { ("10.0.0.1", "HOST-THROW"), ("10.0.0.2", "HOST-WAIT") })
+        {
+            var host = AddWindowsHost(sentinel, ip, name);
+            host.IsHighVolume = true;   // 高流量主機各自一批，同一天才會有兩個並行批次
+            _hosts.Upsert(host);
+        }
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _client.BeforeResponse = async (request, ct) =>
+        {
+            if (request.Filter.Contains("10.0.0.2"))
+            {
+                waiting.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            else
+            {
+                await waiting.Task;   // 另一批確定在等了才擲例外
+            }
+        };
+        _client.Responder = request => request.Filter.Contains("10.0.0.1")
+            ? throw new InvalidOperationException("Sentinel 回應無法處理")
+            : new SentinelSearchResult { Events = Array.Empty<SentinelEvent>(), Found = 0, State = SentinelJobState.Completed };
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 1, MaxParallelQueriesPerServer = 2 })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(0, result.HostDaysAnalyzed);
+        Assert.Equal(2, result.HostsFailed);
+    }
+
     /// <summary>B-v6：整台失敗發生在建立用戶端階段（什麼都還沒查）→ 以缺漏主機日計。</summary>
     [Fact]
     public async Task 整台失敗發生在建立用戶端_回望三天_失敗數為缺漏主機日數()

@@ -713,6 +713,9 @@ public class NetiqPipelineService
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             TryRecordAttempt(batch.Select(p => p.Target.HostId).ToArray(), date, _runRecorder.RunId, NetiqAttemptStatus.Stopped);
+            // 這裡的 ct 也會因同一天另一批擲出未處理例外而被 Parallel.ForEachAsync 取消（不是使用者停止）：
+            // 那時整台 Sentinel 走失敗出口，這批沒計入成功或失敗，要算進失敗數。使用者停止時不會走到失敗出口，記下也不會被讀
+            MarkStartedUncounted(batch, date);
             throw;
         }
         // 其餘例外不在這裡處理，會一路傳到整台 Sentinel 的失敗出口；這批已標成「已開始」卻沒有計入成功或失敗，

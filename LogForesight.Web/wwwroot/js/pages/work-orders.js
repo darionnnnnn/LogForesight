@@ -713,7 +713,7 @@ const gapsGuard = createSeqGuard();
 let gapsMeta = null;
 let gapsCanAssign = false;
 /** 連結帶 `?section=` 指定的落點段（只認三個段名，其他值當沒帶）；落點做完就清成 null，之後的查詢、派工、授權重載不再強制展開 */
-let pendingGapLanding = gapLandingTarget(location.search);
+let pendingGapLanding = initialGapLanding(location);
 /** 提醒區載入完成（成功或失敗都算）：落點要等它，晚到的提醒區會把待派內容往下推 */
 let remindersReady = Promise.resolve();
 
@@ -797,6 +797,14 @@ async function loadGaps() {
     consumeGapLanding();
 }
 
+/**
+ * 進站時的落點：只在頁面開在待派頁籤（#gaps）時生效。換到別的頁籤再重新整理時網址仍留著 `section`，
+ * 那時不該等使用者之後點到待派才突然捲動
+ */
+function initialGapLanding(loc) {
+    return loc.hash === '#gaps' ? gapLandingTarget(loc.search) : null;
+}
+
 /** `?section=` 的值：只認待派三段的段名 */
 function gapLandingTarget(search) {
     return urlParamChoice(search, 'section', Object.keys(SECTION_META));
@@ -827,6 +835,20 @@ async function landOnGapSection(name) {
     state.section.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
     state.title.setAttribute('tabindex', '-1');
     state.title.focus?.({ preventScroll: true });
+}
+
+/**
+ * 提醒區連結的點擊：指向本頁且帶落點段的才接手。按著 Ctrl／⌘／Shift／Alt 或非主鍵點擊是「另開分頁／視窗」，交給瀏覽器
+ */
+function handleReminderLinkClick(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target?.closest?.('a[href]');
+    if (!link) return;
+    const url = new URL(link.href, location.href);
+    const target = url.pathname === location.pathname ? gapLandingTarget(url.search) : null;
+    if (!target) return;
+    event.preventDefault();
+    requestGapLanding(target, url.pathname + url.search + url.hash);
 }
 
 /** 已在本頁點到帶落點的連結（提醒區）：網址相同時瀏覽器不會導覽，改在這裡切到待派並落點 */
@@ -1782,15 +1804,7 @@ window.addEventListener('lf:badges', event => {
 });
 
 // 提醒區的「看待派」帶落點段；已在本頁時網址可能完全相同、瀏覽器不會導覽，所以在這裡接手
-remindersContainer?.addEventListener('click', event => {
-    const link = event.target?.closest?.('a[href]');
-    if (!link) return;
-    const url = new URL(link.href, location.href);
-    const target = url.pathname === location.pathname ? gapLandingTarget(url.search) : null;
-    if (!target) return;
-    event.preventDefault();
-    requestGapLanding(target, url.pathname + url.search + url.hash);
-});
+remindersContainer?.addEventListener('click', handleReminderLinkClick);
 
 // 待派查詢
 gapsQueryBtn.addEventListener('click', () => {

@@ -30,7 +30,7 @@ const FUNCTIONS = [
     'async function loadDismissedCount(', 'function openDismissed(', 'function setupDismissedToggle(',
     'async function loadMutedCount(', 'function updateMutedTabTitle(', 'async function fetchMutedIssues(', 'function loadTab(',
     'function buildGapSection(', 'function gapLandingTarget(', 'function consumeGapLanding(', 'async function landOnGapSection(',
-    'function requestGapLanding('
+    'function requestGapLanding(', 'function initialGapLanding(', 'function handleReminderLinkClick('
 ].map(d => extract(source, d)).join('\n');
 const CONSTS = ['SECTION_META', 'UNASSIGNABLE_HINTS', 'UNASSIGNABLE_HINTS_NO_MAINTAIN', 'UNASSIGNABLE_LABELS', 'EXCLUDED_LABELS'].map(extractConst).join('\n');
 
@@ -40,7 +40,7 @@ const NAMES = [
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
     'activeListContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
-    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef'
+    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef'
 ];
 
 function env({ confirm = true, preview = null, result = null, canAssign = true, reduceMotion = false, activeTab = 'gaps' } = {}) {
@@ -102,13 +102,15 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         windowRef: { matchMedia: () => ({ matches: reduceMotion }) },
         historyRef: { replaceState: (_s, _t, url) => { log.replaced = url; } },
         tabsEl: { querySelector: () => ({ dataset: { tab: activeTab } }) },
-        tabsRef: { show: name => { log.shown = name; return true; } }
+        tabsRef: { show: name => { log.shown = name; return true; } },
+        locationRef: { href: 'http://lf.local/lf/work-orders#gaps', pathname: '/lf/work-orders', search: '', hash: '#gaps' }
     };
     const factory = new Function(...NAMES, `
         const currentUser = currentUserRef;
         const window = windowRef;
         const history = historyRef;
         const tabs = tabsRef;
+        const location = locationRef;
         let pendingGapLanding = null;
         let remindersReady = Promise.resolve();
         const gapSections = {};
@@ -123,7 +125,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
             renderUnassignableSummary, renderUnseenGroups, renderGapSectionBody, gapColumns, dispatchPreviewText, dispatchResultNote, runDispatch,
             loadDismissedCount, setupDismissedToggle, openDismissed, loadMutedCount, fetchMutedIssues, loadTab, buildGapSection, grantHostGroup,
             setCanAssign: v => { gapsCanAssign = v; }, getDismissedOpen: () => dismissedOpen, getDismissedLoaded: () => dismissedLoaded,
-            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding,
+            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding, initialGapLanding, handleReminderLinkClick,
             setPendingLanding: v => { pendingGapLanding = v; }, getPendingLanding: () => pendingGapLanding,
             setRemindersReady: p => { remindersReady = p; },
             sections: gapSections
@@ -559,6 +561,45 @@ const cases = {
         assert.equal(built.unassignable.state.title.focused, true);
         assert.ok(text(built.unassignable.state.body).includes('請洽系統管理員'));
         assert.equal(flat(built.unassignable.state.body).filter(n => n.tagName === 'SELECT').length, 0);
+    },
+
+    // 自查補：進站落點只在頁面開在待派頁籤時生效（換到別頁籤再重新整理，網址仍留著 section）
+    initialLandingOnlyOnGapsTab() {
+        const e = env();
+        assert.equal(e.initialGapLanding({ search: '?section=unassignable', hash: '#gaps' }), 'unassignable');
+        assert.equal(e.initialGapLanding({ search: '?section=unassignable', hash: '#active' }), null);
+        assert.equal(e.initialGapLanding({ search: '?section=unassignable', hash: '' }), null);
+        assert.equal(e.initialGapLanding({ search: '?section=bogus', hash: '#gaps' }), null);
+    },
+
+    // 自查補：提醒區連結——一般點擊由頁面接手落點；Ctrl／⌘／Shift／Alt 或非主鍵是另開分頁，交給瀏覽器；不帶落點段的連結照常導覽
+    async reminderClickRespectsNewTabModifiers() {
+        const make = (href, extra = {}) => {
+            const ev = { button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false, ...extra,
+                target: { closest: () => ({ href }) } };
+            ev.preventDefault = () => { ev.defaultPrevented = true; };
+            return ev;
+        };
+        for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+            const e = env();
+            const ev = make('http://lf.local/lf/work-orders?section=unassignable#gaps', modifier);
+            e.handleReminderLinkClick(ev);
+            assert.equal(ev.defaultPrevented, false, JSON.stringify(modifier));
+            assert.equal(e.log.replaced, undefined);
+        }
+        const plain = env();
+        const ev = make('http://lf.local/lf/work-orders?section=unassignable#gaps');
+        plain.handleReminderLinkClick(ev);
+        assert.equal(ev.defaultPrevented, true);
+        assert.equal(plain.log.replaced, '/lf/work-orders?section=unassignable#gaps');
+
+        const other = env();
+        const ev2 = make('http://lf.local/lf/work-orders?status=escalated');
+        other.handleReminderLinkClick(ev2);
+        assert.equal(ev2.defaultPrevented, false);
+        const ev3 = make('http://lf.local/lf/work-orders/17');
+        other.handleReminderLinkClick(ev3);
+        assert.equal(ev3.defaultPrevented, false);
     },
 
     // C-v5：可以派為 0、下方還有問題 → 一行說明（只提不為 0 的段），不畫大型空狀態；段仍展開

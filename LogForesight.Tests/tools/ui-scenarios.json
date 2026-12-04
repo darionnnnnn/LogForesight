@@ -5604,11 +5604,11 @@
     "path": "/work-orders#gaps",
     "steps": [
       { "waitFor": "#wo-gaps [data-gap-section=\"notDispatched\"]" },
-      { "patchApi": { "section=dispatchable": { "rows": [], "sectionTotal": 0, "dispatchable": { "issues": 0, "hosts": 0 } } } },
+      { "patchApi": { "section=dispatchable": { "rows": [], "sectionTotal": 0, "dispatchable": { "issues": 0, "hosts": 0 }, "unassignableReasons": [{ "reason": "no_pool", "issues": 2, "hosts": 2 }] } } },
       { "reload": true },
       { "waitFor": "#wo-gaps-section-dispatchable [data-gap-empty-line]" },
       {
-        "evalAssert": "const body = document.getElementById('wo-gaps-section-dispatchable');\nif (body.classList.contains('d-none')) return '可以派為 0 時段仍要展開';\nif (body.querySelector('.lf-empty')) return '可以派為 0、下方還有問題時不得畫大型空狀態';\nconst line = body.querySelector('[data-gap-empty-line]').textContent;\nif (!line.startsWith('期間內沒有可以派的問題；') || !line.includes('派不出去')) return '一行說明文字不符：' + line;\nconst nd = document.querySelector('#wo-gaps [data-gap-section=\"notDispatched\"]').getBoundingClientRect();\nif (nd.top > innerHeight * 2) return '可以派為 0 時下方兩段仍被推到兩屏之外：top=' + Math.round(nd.top);\nreturn null;"
+        "evalAssert": "const body = document.getElementById('wo-gaps-section-dispatchable');\nif (body.classList.contains('d-none')) return '可以派為 0 時段仍要展開';\nif (body.querySelector('.lf-empty')) return '可以派為 0、下方還有問題時不得畫大型空狀態';\nconst line = body.querySelector('[data-gap-empty-line]').textContent;\nif (!line.startsWith('期間內沒有可以派的問題；') || !line.includes('派不出去')) return '一行說明文字不符：' + line;\nconst nd = document.querySelector('#wo-gaps [data-gap-section=\"notDispatched\"]').getBoundingClientRect();\nif (nd.top > innerHeight * 2) return '可以派為 0 時下方兩段仍被推到兩屏之外：top=' + Math.round(nd.top);\nconst groupsLink = [...document.querySelectorAll('#wo-gaps-section-unassignable a')].find(a => a.textContent.includes('群組與授權'));\nif (!groupsLink) return '派工池沒有成員時要有「到『群組與授權』設定」';\nif (!groupsLink.getAttribute('href').endsWith('/admin/groups')) return '設定連結位址不對：' + groupsLink.getAttribute('href');\nreturn null;"
       }
     ]
   }
