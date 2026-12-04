@@ -1420,6 +1420,30 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
         Assert.Equal(6, result.HostsFailed);
     }
 
+    /// <summary>
+    /// 失敗隔離不因失敗計數而破：整台失敗的原因若連分析紀錄都讀不到（資料庫故障），重算計畫日會再擲一次；
+    /// 這時退回以主機數計（至少讓這一趟記為失敗），不得讓例外離開這台 Sentinel 的失敗出口、拖垮其他 Sentinel。
+    /// </summary>
+    [Fact]
+    public async Task 整台失敗且計畫日算不出來_退回主機數_例外不離開失敗出口()
+    {
+        var sentinel = AddSentinel();
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        AddWindowsHost(sentinel, "10.0.0.2", "HOST-B");
+
+        var result = await MakePipeline(options: new NetiqOptions { BackfillDays = 3 },
+                clientFactory: _ =>
+                {
+                    using (var ctx = _backend.CreateContext())
+                        ctx.Database.ExecuteSqlRaw("ALTER TABLE lf_daily_records RENAME TO zz_daily_records_gone");
+                    throw new InvalidOperationException("Sentinel 連不上");
+                })
+            .RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(2, result.HostsFailed);
+        Assert.Contains(result.Warnings, w => w.Contains("整體失敗"));
+    }
+
     /// <summary>作業系統標記不是 windows／linux 的主機沒有對應查詢形狀：逐台警告、完全不查詢。</summary>
     [Fact]
     public async Task 作業系統標記無法辨識的主機出現警告且不查詢()

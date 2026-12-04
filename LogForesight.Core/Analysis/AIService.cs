@@ -232,8 +232,10 @@ public class AIService : IAiService, IDisposable
                 // 多個背景分片同時失敗時錯開重試時間，不在同一刻一起打回去
                 UseJitter = true,
                 // 呼叫端取消（外部 ct 已取消）不是失敗：不重試、不記「第 N 次重試」，取消原樣穿透。
-                // Polly 收到取消時仍會先問 ShouldHandle、再呼叫 OnRetry，所以要在這裡排除，不能只靠它不重送
-                ShouldHandle = args => args.Context.CancellationToken.IsCancellationRequested
+                // Polly 收到取消時仍會先問 ShouldHandle、再呼叫 OnRetry，所以要在這裡排除，不能只靠它不重送。
+                // 只排除取消例外本身：取消的同時收到的若是別種失敗（HTTP 500、空回應），照舊交給重試——
+                // Polly 在退避等待時以取消離開；原樣放出去會落到降級失敗路徑，被寫成 AI 失敗而不是留待補跑
+                ShouldHandle = args => args.Outcome.Exception is OperationCanceledException && args.Context.CancellationToken.IsCancellationRequested
                     ? ValueTask.FromResult(false)
                     : transientFailure(args),
                 OnRetry = args =>

@@ -356,7 +356,7 @@ public class NetiqPipelineService
 
     /// <summary>
     /// 一台主機這一趟要處理的主機日：缺漏日（經續跑規則）聯集重跑日。正常路徑的計畫與整台 Sentinel 不查時的
-    /// 失敗計數共用這一份（docs/FEEDBACK-83-PLAN.md 批次 B），兩邊才會對同一台主機算出同樣的日子。
+    /// 失敗計數共用這一份（docs/archive/FEEDBACK-83-PLAN.md 批次 B），兩邊才會對同一台主機算出同樣的日子。
     /// <paramref name="result"/> 為 null 時不計「空資料複查延後」：整台沒查時那個計數會進進度的已處理數，不該增加。
     /// </summary>
     private (List<DateTime> TargetDates, List<DateTime> RerunDates, MissingDateScanResult MissingScan) PlanHostDates(
@@ -384,10 +384,20 @@ public class NetiqPipelineService
     private int UnfinishedPlannedHostDays(IEnumerable<NetiqTarget> targets)
     {
         var lookback = ResolveLookbackDays(_netiqOptions.BackfillDays);
-        return targets.Where(IsQueryable).Sum(target =>
-            PlanHostDates(target, _backend.RecordStore(new HostKey { HostId = target.HostId, HostName = target.HostName }), lookback, result: null)
-                .TargetDates.Count(date => !_startedHostDays.ContainsKey((target.HostId, date.Date))
-                    || _startedUncountedHostDays.ContainsKey((target.HostId, date.Date))));
+        try
+        {
+            return targets.Where(IsQueryable).Sum(target =>
+                PlanHostDates(target, _backend.RecordStore(new HostKey { HostId = target.HostId, HostName = target.HostName }), lookback, result: null)
+                    .TargetDates.Count(date => !_startedHostDays.ContainsKey((target.HostId, date.Date))
+                        || _startedUncountedHostDays.ContainsKey((target.HostId, date.Date))));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 這裡在整台 Sentinel 的失敗出口內：計畫日要讀分析紀錄，資料庫正是失敗原因時會再擲一次。
+            // 例外離開失敗出口會連其他 Sentinel 一起中止，所以退回以主機數計——單位不準，但這一趟仍記為失敗
+            Log.Warn(ex, "NetIQ 失敗主機日數算不出來，改以主機數計");
+            return targets.Count();
+        }
     }
 
     private bool MarkStartedUncounted(HostPlan[] batch, DateTime date)

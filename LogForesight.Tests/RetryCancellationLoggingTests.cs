@@ -9,7 +9,7 @@ namespace LogForesight.Tests;
 
 /// <summary>
 /// 使用者取消（呼叫端的權杖已觸發）不是逾時：重試策略不得把它當成可重試的失敗，也不得記「第 N 次重試」警告
-/// （docs/FEEDBACK-83-PLAN.md 批次 A）。未取消的逾時與連線失敗照舊重試、照舊記錄（反例那一側）。
+/// （docs/archive/FEEDBACK-83-PLAN.md 批次 A）。未取消的逾時與連線失敗照舊重試、照舊記錄（反例那一側）。
 ///
 /// 紀錄以 NLog 記憶體 target 收集，並以 <see cref="ScopeContext"/> 的逐案識別碼過濾：全量並行時別的測試也會記同一句，
 /// 只比對訊息會把別人的紀錄算進來。ScopeContext 隨 AsyncLocal 流進 Polly 的回呼。
@@ -70,6 +70,22 @@ public class RetryCancellationLoggingTests
         {
             lock (Requests) Requests.Add((request.Method, request.RequestUri!.ToString()));
             return OnSend(request, ct);
+        }
+    }
+
+    /// <summary>回應本文讀完的那一刻才取消：HttpClient 已經把完整的失敗回應交出來，取消落在「回應到手」與「重試判定」之間。</summary>
+    private sealed class CancelWhenReadContent(CancellationTokenSource cts) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            cts.Cancel();
+            return Task.CompletedTask;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return true;
         }
     }
 
@@ -167,6 +183,27 @@ public class RetryCancellationLoggingTests
         Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post && r.Url == JobCollectionUrl);
     }
 
+    /// <summary>
+    /// 取消的同時收到的是「不是取消」的失敗（503）：仍以取消離開，不得讓 SentinelTransientException 原樣穿出去——
+    /// 管線會把它當成整台 Sentinel 失敗，使用者按停止卻記成失敗。
+    /// </summary>
+    [Fact]
+    public async Task Sentinel_取消的同時收到503_仍以取消離開()
+    {
+        var handler = new Handler();
+        using var cts = new CancellationTokenSource();
+        handler.OnSend = (_, _) =>
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new CancelWhenReadContent(cts) });
+        };
+
+        await using var client = new SentinelClient(Server(), new NetiqOptions { RetryCount = 3, TimeoutSeconds = 120 }, handler);
+        var ex = await Record.ExceptionAsync(() => client.SearchAsync(Request(), cts.Token));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ex);
+        Assert.Single(handler.Requests);
+    }
+
     // ── AI ──────────────────────────────────────────────────────────────────
 
     private static AIService Ai(Handler handler, int retryCount) => new(
@@ -229,6 +266,27 @@ public class RetryCancellationLoggingTests
         var response = await service.ChatAsync("hi");
 
         Assert.False(response.Success);
+        Assert.Single(handler.Requests);
+    }
+
+    /// <summary>
+    /// 取消的同時收到的是「不是取消」的失敗（HTTP 500）：仍以取消穿透，不得落到降級失敗路徑——
+    /// 否則該筆會被寫成 AI 失敗，而不是留待下次補跑。
+    /// </summary>
+    [Fact]
+    public async Task AI_取消的同時收到500_仍以取消穿透()
+    {
+        var handler = new Handler();
+        using var cts = new CancellationTokenSource();
+        handler.OnSend = (_, _) =>
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new CancelWhenReadContent(cts) });
+        };
+
+        using var service = Ai(handler, retryCount: 3);
+        var ex = await Record.ExceptionAsync(() => service.ChatAsync("hi", ct: cts.Token));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ex);
         Assert.Single(handler.Requests);
     }
 }
