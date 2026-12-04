@@ -1,6 +1,6 @@
 # FEEDBACK 第 83 輪規劃：停止時的重試誤報、整台 Sentinel 不查的失敗計數、派不出去的落點
 
-> 狀態：實作完成，待體檢（交接見第 13 節）
+> 狀態：實作完成，待體檢（交接見第 13 節、實作方自查見第 14 節；體檢重點放在自查修正 commit cafcdf15）
 > 基準：dev@243c7c3f（1.0.82.2；測試基線 Windows 13,219 通過／16 略過、macOS 13,204 通過／31 略過）
 > 來源：使用者於 2026-12-03 提供兩份正式站台的排程作業診斷匯出與兩張畫面截圖，追查「手動執行沒跑完」時讀碼確認的三個小缺陷（`docs/BACKLOG.md`「待決的已知缺陷」前三條）。
 > 分支：`feature/feedback-83`（自 dev 開出）。版號 1.0.83.0。
@@ -400,5 +400,5 @@
 
 驗證：定向 `Netiq|Credential|CancellationSemantics|RetryCancellation|UiTests|JsModuleImport|BehaviorTests|ApiTimeout|NodeRuntimeTests|Guard|Wording|Snapshot|Help|VersionRound|BuildVersion` 2,648 通過／1 略過；量測 182 格皆 0。新增 3 筆測試（C# 1、行為案例 2），本輪新增合計 32 筆。兩平台全量由推送後的 CI 取得（見下一行）。
 
-- **自查後的全量**：（待 CI）
+- **自查後的全量**：CI run 47343053635（cafcdf15）兩平台一次全綠——Windows 13,251 通過／16 略過、macOS 13,236 通過／31 略過，各比基線多 32 筆＝本輪新增數。
 
