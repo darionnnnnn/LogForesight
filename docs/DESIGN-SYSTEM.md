@@ -431,7 +431,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - **標籤外觀的例外**：內含移除鈕的條件標籤（`:has(> button)`，例：問題查詢已選主機）與明確加 `border` 的歸屬標籤（群組、負責人），維持細框標籤、無圓點。
 - **KPI 數字**：見 §8.6；最嚴重的類別卡（`lf-card--critical`，`dashboard.js` 以這個類別判斷告警）不加色條，數字轉危險色。
 - **主機風險月曆**：只有高風險用實色；中風險淡琥珀加 3px 底線（灰階下與低風險分得出）、低風險近中性、無紀錄空框。圖例的色塊用同一組 token 與線索（`data-legend`）。
-- 舊的 Bootstrap 徽章寫法（`badge bg-*`／`text-bg-*`）不再新增。
+- 不使用 Bootstrap 的實心徽章（`badge bg-*`、`text-bg-<語意色>`、以對照表欄位組出的 `bg-*`）：頁面建立的標記一律走 `statusBadge`，頁面固定元素（有 id、由程式換狀態）直接寫 `lf-badge lf-badge--<變體>` 類別；`DesignSystemGuardUiTests` 掃 `wwwroot/js` 與 `Views` 守門。計數不是狀態，寫成純數字（`lf-text-data`），只在需要處理時才加標記。
 
 ### 8.7 驗收工具（LogForesight.Tests）
 

@@ -17,6 +17,7 @@ public class PrtgCalibrationBehaviorTests
     [InlineData("disclosureHiddenWhenZero")]
     [InlineData("disclosureShownWhenNonZero")]
     [InlineData("errorBlockBelowToolbarAndClearedOnSuccess")]
+    [InlineData("statusBadgeVariants")]
     public void 校準卡揭露與錯誤狀態(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

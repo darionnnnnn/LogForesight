@@ -1148,9 +1148,8 @@ function renderMemoryHealth(memory, memoryWarning) {
     if (memoryWarning) {
         const warn = document.createElement('div');
         warn.className = 'mb-2';
-        const badge = document.createElement('span');
-        badge.className = 'badge text-bg-warning me-2';
-        badge.textContent = '警示';
+        const badge = statusBadge('警示', 'warning');
+        badge.classList.add('me-2');
         const text = document.createElement('span');
         text.textContent = hasHardLimit
             ? '.NET 記憶體已接近上限（硬上限），排程可能因記憶體不足中止'

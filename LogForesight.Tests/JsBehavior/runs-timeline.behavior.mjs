@@ -335,7 +335,13 @@ return [notRunCell, recheckCell];`)(document, STATUS_META);
         const meta = block('const PRTG_OUTCOME_META', '{');
         const badge = block('function renderPrtgBadge', '{');
         const cell = block('function renderPrtgDaySummaryCell', '{');
-        const render = new Function('document', `${meta};\n${badge}\n${cell}\nreturn renderPrtgDaySummaryCell;`)(document);
+        const statusBadge = (text, variant) => {
+            const el = document.createElement('span');
+            el.className = `lf-badge lf-badge--${variant}`;
+            el.textContent = text;
+            return el;
+        };
+        const render = new Function('document', 'statusBadge', `${meta};\n${badge}\n${cell}\nreturn renderPrtgDaySummaryCell;`)(document, statusBadge);
         const notes = el => (el.children || []).filter(c => c.className === 'lf-text-meta').map(c => c.textContent);
         const same = render({ date: '2026-11-12', prtgOutcome: 'disabled', prtgNote: 'PRTG 未啟用' });
         assert.deepEqual(notes(same), [], '同義的備註不重印');
@@ -344,6 +350,15 @@ return [notRunCell, recheckCell];`)(document, STATUS_META);
         assert.deepEqual(notes(other), ['憑證無法解密，請重新輸入']);
         const none = render({ date: '2026-11-12', prtgOutcome: 'success', prtgNote: null });
         assert.deepEqual(notes(none), []);
+
+        // D-2：五種結局各對到設計系統標記的變體（只有失敗是 danger，部分失敗與無產出是 warning）
+        const expected = { disabled: ['未啟用', 'neutral'], success: ['成功', 'success'], partial: ['部分失敗', 'warning'],
+            failed: ['失敗', 'danger'], no_output: ['無產出', 'warning'] };
+        for (const [outcome, [text, variant]] of Object.entries(expected)) {
+            const badge = render({ date: '2026-11-12', prtgOutcome: outcome, prtgNote: null }).children[0].children[0];
+            assert.equal(badge.className, `lf-badge lf-badge--${variant}`, outcome);
+            assert.equal(badge.textContent, text, outcome);
+        }
     }
 };
 

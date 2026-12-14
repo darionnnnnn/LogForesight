@@ -15,19 +15,12 @@ const CARD_KEYS = [
     'triggered-fetch-magnitude', 'residual-credential-thresholds'
 ];
 
-function getBadgeClass(status) {
-    switch (status) {
-        case 'Sufficient':
-            return 'badge bg-success';
-        case 'Available':
-            return 'badge bg-info text-dark';
-        case 'Insufficient':
-            return 'badge bg-warning text-dark';
-        case 'Unavailable':
-            return 'badge bg-secondary';
-        default:
-            return 'badge bg-secondary';
-    }
+/** 校準狀態對應的標記變體（DESIGN-SYSTEM §8.8）：只有「不足」需要處理；無法取得與未知值為中性 */
+const STATUS_VARIANT = { Sufficient: 'success', Available: 'info', Insufficient: 'warning' };
+
+/** 卡片上的狀態徽章是頁面固定元素（有 id），只換類別與文字 */
+function badgeClass(status) {
+    return `lf-badge lf-badge--${STATUS_VARIANT[status] ?? 'neutral'}`;
 }
 
 function createMetricRow(label, value) {
@@ -120,7 +113,7 @@ function renderCard(cardKey, itemData, metricLabels) {
 
     const badge = document.getElementById(`badge-${cardKey}`);
     if (badge) {
-        badge.className = getBadgeClass(itemData.status);
+        badge.className = badgeClass(itemData.status);
         badge.textContent = itemData.statusText || itemData.status;
     }
 

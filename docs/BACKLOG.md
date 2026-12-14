@@ -213,8 +213,6 @@ messages 帶時間篩選時 treesize 是否為篩選後筆數尚未證實，讀�
 
 - `recordDetailUrl` 與報告卡的行為案例目前放在側軌相關的測試類別，可搬到各自主題的類別。
 - 處理面板儲存、指派或衝突重載後整個面板重繪，鍵盤焦點會回到頁首；可在重繪後把焦點設到面板標題。
-- 排程作業、PRTG 維護、PRTG 校準、設定、規則維護、儀表板仍有實心 Bootstrap 徽章（`badge bg-*`、`text-bg-*` 字面共 23 處，另加排程作業頁 `PRTG_OUTCOME_META` 以 `bg-*` 字串組出的 5 項；排程作業的「失敗」是實心紅），與其他頁的淡色 `lf-badge` 風格不一致。改走 `format.js` 的淡色徽章工廠，並在 `DesignSystemGuardUiTests` 加一條禁用 `\bbadge (bg|text-bg)-`。
-**觸發時機**：下次動到這些頁面時順手處理。
 
 ### 清單篩選的邊界回應（探針已重現）
 
@@ -706,7 +704,6 @@ IIS 重疊回收期間，新行程拿不到待寫檔擁有權，停止原因落�
 - **快捷期間按鈕組不是切換卻是分段控制外觀**：問題查詢、權限異動、報表的「昨日／近 7 天…」點了只填日期、刻意不留選中態（`core/date-range.js`），但 `.btn-group` 一律畫成凹槽，看起來像「都沒選」的分段控制。**觸發時機**：下一輪做篩選工具列時一起決定（快捷期間會收進日期下拉）。
 - **輸入框旁的按鈕接縫較深**：`input-group` 以 -1px 讓兩條邊框重疊，邊線改成半透明後重疊處顏色加倍（PRTG 主機指派搜尋等）。未量到像素差，外觀影響小。**觸發時機**：下一輪篩選工具列統一輸入與按鈕的組合時。
 - **未勾選的勾選框與開關邊界很淡**：邊線對白底約 1.2:1。**觸發時機**：使用者反映找不到勾選框，或做無障礙稽核時；改用 `--lf-border-strong` 以上的邊線。
-- **舊的 Bootstrap 徽章寫法**：JS 13 處（`prtg-admin.js` 5、`prtg-calibration.js` 5、`dashboard.js`／`rules.js`／`settings.js` 各 1）與 `Prtg.cshtml` 10 處 `badge bg-*`／`text-bg-*`，另有排程作業頁 `PRTG_OUTCOME_META` 以 `bg-*` 字串組出，不在標記形式（DESIGN-SYSTEM §8.8）內。**觸發時機**：動到這些頁面時改成 `statusBadge`。
 - **切換群組統一補 `aria-pressed`**：分段控制同時認 `.active` 與 `aria-pressed`；`core/ui.js`、`settings.js`、`record-detail.js`、`reports.js` 等 8 個檔（共 19 處）已設 `aria-pressed`，`core/date-range.js` 的 `setActiveChip`、`audit.js`、`groups.js`、`records.js`、`runs.js`、`users.js` 的切換函式仍只切換 `.active`，讀屏念不出選中。改的時候集中在 `core/date-range.js` 的 `setActiveChip` 與各頁切換函式。
 - **必填標示有「星號」與「（必填）文字」兩種寫法並存**：表單欄位標籤用 `lf-required-mark` 星號（`Views` 內 17 行含 `lf-required`），原因欄位等處用「原因（必填）」文字（`core/ui.js`、`hide-triage-panel.js`、`issue-mute-modal.js`、`IssueOwners.cshtml`）。低優先。**觸發時機**：下次動到表單欄位標示或做表單一致性整理時，統一成一種寫法並登錄到 DESIGN-SYSTEM。
 - **高風險日逐日色條（未排期）**：對照稿在儀表板「高風險日」卡下方提案一排七格逐日色條，需要後端提供逐日層級。**觸發時機**：使用者希望 KPI 帶趨勢。

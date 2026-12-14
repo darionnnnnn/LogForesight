@@ -54,9 +54,17 @@ function makeMemoryCard() {
     const tables = [];
     const node = () => ({
         className: '', textContent: '', children: [],
+        classList: { add(c) { this.owner.className = `${this.owner.className} ${c}`.trim(); } },
         append(...c) { this.children.push(...c); },
         replaceChildren(...c) { this.children = c; }
     });
+    const badgeNode = (text, variant = 'neutral') => {
+        const n = node();
+        n.classList.owner = n;
+        n.className = `lf-badge lf-badge--${variant}`;
+        n.textContent = text;
+        return n;
+    };
     for (const id of ['health-memory', 'health-memory-caches']) hosts[id] = node();
     const documentStub = {
         getElementById: (id) => hosts[id],
@@ -66,7 +74,8 @@ function makeMemoryCard() {
         '{ renderMemoryHealth }', {
             document: documentStub,
             formatNumber: (n) => n.toLocaleString('en-US'),
-            renderTable: (_c, opts) => { tables.push(opts); }
+            renderTable: (_c, opts) => { tables.push(opts); },
+            statusBadge: badgeNode
         });
     return { inst, hosts, tables };
 }
@@ -207,11 +216,13 @@ function makePrtgNode(tag) {
 function makePrtgCell() {
     return build('runs.js', ['function renderPrtgBadge(', 'function renderPrtgCell('], `
         const PRTG_OUTCOME_META = {
-            disabled: { text: '未啟用', bg: 'bg-secondary' },
-            success: { text: '成功', bg: 'bg-success' }
+            disabled: { text: '未啟用', variant: 'neutral' },
+            success: { text: '成功', variant: 'success' }
         };
     `, '{ renderPrtgCell }', {
-        document: { createElement: makePrtgNode, createTextNode: (text) => ({ textContent: text, children: [] }) }
+        document: { createElement: makePrtgNode, createTextNode: (text) => ({ textContent: text, children: [] }) },
+        // production 的 statusBadge 形狀：一個帶 lf-badge 類別的元素，文字是標記文字
+        statusBadge: (text, variant) => Object.assign(makePrtgNode('span'), { className: `lf-badge lf-badge--${variant}`, textContent: text })
     });
 }
 
@@ -752,7 +763,13 @@ const cases = {
     },
 
     // ---- runs：PRTG 早退原因與憑證無法解密的卡片（第 63-2 輪 A-3）----
-    runs清單PRTG未啟用有原因時徽章旁顯示文字() {
+    PRTG主機對應摘要_衝突主機大於0才是警示標記() {
+        const { mirrorConflictClass } = build('prtg-admin.js', ['function mirrorConflictClass('], '', '{ mirrorConflictClass }');
+        for (const zero of [0, null, undefined]) assert.equal(mirrorConflictClass(zero), 'lf-text-data', String(zero));
+        assert.equal(mirrorConflictClass(1), 'lf-badge lf-badge--warning');
+        assert.equal(mirrorConflictClass(37), 'lf-badge lf-badge--warning');
+    },
+        runs清單PRTG未啟用有原因時徽章旁顯示文字() {
         const { renderPrtgCell } = makePrtgCell();
         const note = '憑證無法解密，請到 PRTG 維護頁重新輸入';
         const cell = renderPrtgCell('disabled', null, null, null, null, note);
@@ -1087,7 +1104,7 @@ const cases = {
         const { inst, hosts, tables } = makeMemoryCard();
         inst.renderMemoryHealth({ workingSetBytes: 1048576 * 100, isServerGc: true, gcConserveMemory: 5, caches: [{ name: 'a', entries: 1, elements: 2, hits: 3, misses: 1 }] }, true);
         const warn = hosts['health-memory'].children[0];
-        assert(warn.children.some((c) => c.className.includes('badge text-bg-warning')), '要有 warning 徽章');
+        assert(warn.children.some((c) => c.className.includes('lf-badge--warning')), '要有 warning 標記');
         assert(warn.children.some((c) => c.textContent.includes('接近上限')), '徽章旁要有文字');
         assert.equal(tables[0].caption, '記憶體指標');
         assert.equal(tables[1].caption, '快取統計');

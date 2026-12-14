@@ -102,6 +102,21 @@ const cases = {
         assert.ok(text.includes('內容過大而略過的紀錄（筆）1'), text);
     },
 
+    /** D-2：校準狀態對到設計系統標記的變體；未知值與無法取得為中性，文字照後端 */
+    statusBadgeVariants() {
+        const { renderAssessment } = load(async () => ({}));
+        const cases = [['Sufficient', 'success'], ['Available', 'info'], ['Insufficient', 'warning'], ['Unavailable', 'neutral'], ['Whatever', 'neutral']];
+        for (const [status, variant] of cases) {
+            const data = residual({});
+            data.residualCredentialThresholds.status = status;
+            data.residualCredentialThresholds.statusText = `文字-${status}`;
+            renderAssessment(data);
+            const badge = byId.get('badge-residual-credential-thresholds');
+            assert.equal(badge.className, `lf-badge lf-badge--${variant}`, status);
+            assert.equal(badge.textContent, `文字-${status}`);
+        }
+    },
+
     /** C2-2／C2-3：失敗說明與重試在工具列下方的區塊（不在按鈕旁的狀態列），卡片收起；重試或重新計算成功後清除 */
     async errorBlockBelowToolbarAndClearedOnSuccess() {
         let fail = true;

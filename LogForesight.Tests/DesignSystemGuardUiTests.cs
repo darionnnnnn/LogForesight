@@ -72,6 +72,35 @@ public sealed class DesignSystemGuardUiTests
     [InlineData("b.className = `badge text-bg-${x}`;")]
     public void 動態語意色判準抓得到三種寫法(string js) => Assert.Matches(DynamicSemanticClass, js);
 
+    // ── §8.8 標記：舊的 Bootstrap 徽章（實心底色膠囊）不得出現，一般標記走 statusBadge／lf-badge ──
+
+    /// <summary>
+    /// 舊徽章的三種寫法：類別字串裡 <c>badge bg-*</c>／<c>badge text-bg-*</c>、單獨的 <c>text-bg-&lt;語意色&gt;</c>、
+    /// 以對照表欄位存 <c>bg: 'bg-*'</c> 再組成類別。toast 的 <c>text-bg-${type}</c> 是樣板字串（不是語意色字面），
+    /// 進度條的 <c>bg-success</c> 不在 badge 類別旁，都不會命中。
+    /// </summary>
+    internal static readonly Regex LegacyBadge = new(
+        @"(?<![\w-])badge\s+(?:text-)?bg-|\btext-bg-(?:primary|secondary|success|danger|warning|info|light|dark)\b|\bbg:\s*['""`]bg-",
+        RegexOptions.Compiled);
+
+    [Fact]
+    public void 不得使用舊的Bootstrap徽章寫法() =>
+        AssertNone(PageScope(), LegacyBadge, "舊的 Bootstrap 徽章（改用 statusBadge 或 lf-badge 類別）");
+
+    [Theory]
+    [InlineData("<span class=\"badge bg-success\" id=\"x\">0</span>")]
+    [InlineData("badge.className = 'badge text-bg-warning me-2';")]
+    [InlineData("chip.className = 'text-bg-secondary d-inline-flex';")]
+    [InlineData("success: { text: '成功', bg: 'bg-success' },")]
+    public void 舊徽章判準抓得到各種寫法(string code) => Assert.Matches(LegacyBadge, code);
+
+    [Theory]
+    [InlineData("el.className = `toast align-items-center text-bg-${type} border-0`;")]
+    [InlineData("bar.classList.toggle('bg-success', settled === total);")]
+    [InlineData("<span class=\"lf-badge lf-badge--success\">0</span>")]
+    [InlineData("const badge = statusBadge('成功', 'success');")]
+    public void 舊徽章判準不誤抓toast進度條與新標記(string code) => Assert.DoesNotMatch(LegacyBadge, code);
+
     [Fact]
     public void 不得以btn_link當按鈕樣式() =>
         AssertNone(Files("wwwroot/js", "*.js").Concat(Files("Views", "*.cshtml")), BtnLink, "btn-link");
