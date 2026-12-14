@@ -19,6 +19,7 @@ public sealed class PrtgCalibrationCaptureBudget : IDisposable
 
     private readonly long _maximumBytes;
     private long _reservedBytes;
+    private long _peakReservedBytes;
     private int _references = 1;
     private int _ownerDisposed;
     private int _released;
@@ -34,6 +35,9 @@ public sealed class PrtgCalibrationCaptureBudget : IDisposable
     public long MaximumBytes => _maximumBytes;
     public long RemainingBytes => Math.Max(0, _maximumBytes - ReservedBytes);
 
+    /// <summary>作業期間保留量的最高值（含暫時保留；失敗嘗試回滾不降低峰值），供量測與記錄。</summary>
+    public long PeakReservedBytes => Interlocked.Read(ref _peakReservedBytes);
+
     /// <summary>Charges a retained allocation before materialization; charges live until operation end.</summary>
     public void Charge(long bytes, string purpose)
     {
@@ -44,7 +48,14 @@ public sealed class PrtgCalibrationCaptureBudget : IDisposable
             var current = Interlocked.Read(ref _reservedBytes);
             if (bytes > _maximumBytes - current)
                 throw new CalibrationCapacityException($"校準作業的總記憶體預算超過 {_maximumBytes / (1024 * 1024)} MiB，拒絕完整擷取（{purpose}）。");
-            if (Interlocked.CompareExchange(ref _reservedBytes, current + bytes, current) == current) return;
+            if (Interlocked.CompareExchange(ref _reservedBytes, current + bytes, current) == current)
+            {
+                var reserved = current + bytes;
+                long peak;
+                while (reserved > (peak = Interlocked.Read(ref _peakReservedBytes)) &&
+                       Interlocked.CompareExchange(ref _peakReservedBytes, reserved, peak) != peak) { }
+                return;
+            }
         }
     }
 
@@ -157,7 +168,7 @@ public sealed class PrtgCalibrationCaptureBudget : IDisposable
     {
         ArgumentNullException.ThrowIfNull(json);
         if (json.Length > MaximumJsonCharacters)
-            throw new CalibrationCapacityException($"{purpose} JSON 單筆超過 {MaximumJsonCharacters} 字元上限，拒絕反序列化。");
+            throw new CalibrationCapacityException($"{purpose} JSON 單筆超過 {MaximumJsonCharacters} 字元上限，拒絕反序列化。", singleRecordLimit: true);
 
         var utf8Length = Encoding.UTF8.GetByteCount(json);
         using var utf8Reservation = ReserveTransient(utf8Length, $"{purpose} UTF-8 parser input");
@@ -172,7 +183,7 @@ public sealed class PrtgCalibrationCaptureBudget : IDisposable
             while (reader.Read())
             {
                 if (++tokens > maximumTokens)
-                    throw new CalibrationCapacityException($"{purpose} JSON 節點超過 {maximumTokens} 個上限，拒絕反序列化。");
+                    throw new CalibrationCapacityException($"{purpose} JSON 節點超過 {maximumTokens} 個上限，拒絕反序列化。", singleRecordLimit: true);
 
                 if (arrays.Count > 0 && reader.CurrentDepth == arrays.Peek().Depth + 1 &&
                     reader.TokenType is not (JsonTokenType.EndArray or JsonTokenType.EndObject))
@@ -182,7 +193,7 @@ public sealed class PrtgCalibrationCaptureBudget : IDisposable
                     arrayItems++;
                     var limit = itemLimitForArray(frame.Name);
                     if (frame.Count > limit || arrayItems > maximumTokens / 2)
-                        throw new CalibrationCapacityException($"{purpose} JSON 陣列項目超過校準反序列化上限，拒絕完整擷取。");
+                        throw new CalibrationCapacityException($"{purpose} JSON 陣列項目超過校準反序列化上限，拒絕完整擷取。", singleRecordLimit: true);
                     arrays.Push(frame);
                 }
 

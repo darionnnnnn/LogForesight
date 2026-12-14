@@ -412,6 +412,8 @@ FROM lf_daily_records WHERE detail_pruned = 0;
 
 | B | 主代理（Opus 5.5） | 紀錄模型新增 `PrtgApplicability()` 三種結果，`CanSupplementWithPrtg` 由它導出；工作流新增 `RecordParentDecidedPrtg` 與 `ExpectedParentDecidedPrtg`，後處理在登記父紀錄後即定案、每日管線收尾跳過 `PrtgDecidedByParent` 的腿、復原對帳與現況判定共用同一份；不適用記為停用＋`prtg-not-applicable`；執行總表 DTO 對它輸出 `not-required` | 定向（工作流、管線、後處理、復原、執行總表、Guard、前端匯入）1,177 通過／1 略過；新測試 `PrtgApplicabilityWorkflowTests` 73 筆（含 64 列真值表）、管線、服務、前端行為各 1；突變兩個（本機改成適用→10 筆紅、拿掉收尾跳過→管線案例紅） | 實作順序與規劃不同：B 先於 A2（A2 的補回條件要用適用性）。B-1「整體已完成」以郵件結案後檢查（郵件腿由郵件服務結案，不在分析後處理）。NetIQ 部分取得後重查成功時，後處理清掉等重查原因、腿回到由評估結果決定（規劃未寫，補上以免腿停在待補） |
 
+| C1 | subagent（Opus 5.5，獨立 worktree）實作＋主代理驗收 | 殘留歷史由新到舊逐筆反序列化、只留日期與明細帳號／來源，整日邊界停止；候選先取中繼資料再逐頁讀內容；單筆超限只略過該筆（`CalibrationCapacityException.SingleRecordLimit`）；狀態只算納入範圍；KeyMetrics 加 `HistoryCoverageFrom`、`CandidatesExcludedByCapacity`、`CandidatesBeyondCountLimit`、`RecordsSkippedOversize`；格式版本 5 | `Calibration`＋`Guard` 487 通過／1 略過；新測試 `CalibrationResidualCapacityTests` 23 筆（C1-1 以修改前邏輯為對照、固定種子比對）；站台規模（980 列、1,636 萬字）預算峰值約 68 MiB、保留期滿（2,520 列）約 74 MiB；修改前建置在站台規模擲出站台同一則訊息；主代理突變（精簡漏留來源）使 9 筆轉紅 | 估算常數依實測改為每筆 704＋每問題 480＋每組明細 112＋2×字數（規劃暫定值低估約一半，另有測試守住估算不低於實測）。三筆既有測試依 C1-8、C1-11 改寫：候選與歷史單筆超限改為略過並揭露、格式版本 5。回看窗含超限歷史的候選計入 `CandidatesExcludedByCapacity`。已知邊緣：候選超過 5,000 筆時，最後一個已取日期若已取者全被排除，相異天數會少算一天（不影響判定列） |
+
 補三的複核改了這些地方：
 
 - 報告輸入指紋必須涵蓋註記（先前寫成不含，照做會讓報告全數寫不進去）。

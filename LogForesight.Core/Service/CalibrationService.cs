@@ -37,9 +37,10 @@ public static class CalibrationConstants
 {
     /// <summary>
     /// 匯出檔案格式版本。4：值型基線 KeyMetrics 補快照狀態四欄、殘留候選補重現組欄位、warning 樣本補 ValueChange7d；
+    /// 5：殘留判定 KeyMetrics 補容量揭露四欄（歷史涵蓋起日、因容量未納入的候選數、超過筆數上限未取的候選數、因單筆超限略過的紀錄數）；
     /// 舊欄位名稱與意義不變，只增不減（讀取端只認欄位名稱，版本號僅供人與工具判讀）。
     /// </summary>
-    public const int CurrentFormatVersion = 4;
+    public const int CurrentFormatVersion = 5;
 
     // ── 1. PRTG 值型基線門檻 ──────────────────────────────────────────
     /// <summary>值型基線所需最少主機數</summary>
@@ -88,6 +89,7 @@ public static class CalibrationConstants
     public const int ResidualCandidateJsonMaxBytes = 32 * 1024 * 1024;
     public const int ResidualHistoryMaxRows = 250_000;
     public const int ResidualHistoryJsonMaxCharacters = 1 * 1024 * 1024;
+    /// <summary>殘留歷史精簡內容的留存上限（估算值）；超過時由新到舊停在整日邊界，較舊的歷史不納入。</summary>
     public const int ResidualHistoryObjectGraphBudgetBytes = 256 * 1024 * 1024;
     public const int ResidualDatabasePageRows = 500;
 }
@@ -405,6 +407,12 @@ public sealed class CalibrationService
     private static CalibrationAssessmentSummary? _cached;
     private static string _cachedAssessmentKey = string.Empty;
     private List<CalibrationResidualCandidateRow>? _capturedResidualRows;
+
+    /// <summary>殘留歷史精簡內容的留存上限；正式路徑固定為 <see cref="CalibrationConstants.ResidualHistoryObjectGraphBudgetBytes"/>，只供測試注入小上限。</summary>
+    internal long ResidualHistoryRetainedBytesLimit { get; init; } = CalibrationConstants.ResidualHistoryObjectGraphBudgetBytes;
+
+    /// <summary>殘留歷史列數上限；正式路徑固定為 <see cref="CalibrationConstants.ResidualHistoryMaxRows"/>，只供測試注入小上限。</summary>
+    internal int ResidualHistoryRowLimit { get; init; } = CalibrationConstants.ResidualHistoryMaxRows;
 
     private readonly object _ruleMagnitudeLock = new();
     private RuleMagnitudeAnalysis? _cachedRuleMagnitudeAnalysis;
@@ -1498,28 +1506,35 @@ public sealed class CalibrationService
             var distinctDays = CandidateRecordsQuery(ctx, cutoff, anchor.Date)
                 .Select(r => r.RecordDate.Date).Distinct().Count();
             cancellationToken.ThrowIfCancellationRequested();
-            var rows = BuildResidualCandidateRowsCore(ctx, anchor, settings.RawEventRetentionDays, cancellationToken, budget);
-            return (CandidateHostDays: candidateHostDays, DistinctDays: distinctDays, Rows: rows);
+            var residual = BuildResidualCandidateRowsCore(ctx, anchor, settings.RawEventRetentionDays, cancellationToken, budget);
+            // 狀態只算實際納入判定的範圍：沒有排除時與全部候選相同
+            var included = residual.HasExclusions
+                ? CountIncludedCandidateScope(ctx, cutoff, anchor.Date, residual)
+                : (HostDays: candidateHostDays, Days: distinctDays);
+            return (AllCandidateHostDays: candidateHostDays, Included: included, Residual: residual);
         });
-        var candidateHostDays = capture.CandidateHostDays;
-        var distinctDays = capture.DistinctDays;
-        _capturedResidualRows = capture.Rows;
+        var residual = capture.Residual;
+        var candidateHostDays = capture.Included.HostDays;
+        var distinctDays = capture.Included.Days;
+        _capturedResidualRows = residual.Rows;
 
         // 註：這裡的候選是「有登入失敗簽章且未精簡」的主機日，與匯出端同一個查詢。
         // 匯出端還會逐筆反序列化後再要求 LoginFailureDetails 非空（明細真的存在），
         // 因此匯出筆數可能少於這裡的計數——差額即「有簽章但明細已不在」的舊資料。
 
-        if (candidateHostDays == 0)
+        if (capture.AllCandidateHostDays == 0)
         {
+            var unavailableMetrics = new Dictionary<string, object>
+            {
+                ["CandidateHostDays"] = 0,
+                ["DistinctCoverageDays"] = 0
+            };
+            AddResidualCapacityMetrics(unavailableMetrics, residual);
             return new CalibrationItemAssessment
             {
                 ItemName = "殘留判定門檻",
                 Status = CalibrationStatus.Unavailable,
-                KeyMetrics = new Dictionary<string, object>
-                {
-                    ["CandidateHostDays"] = 0,
-                    ["DistinctCoverageDays"] = 0
-                },
+                KeyMetrics = unavailableMetrics,
                 CurrentThresholds = thresholds,
                 Explanations = new List<string>
                 {
@@ -1529,6 +1544,7 @@ public sealed class CalibrationService
         }
 
         // 分母為零一律判不足：若候選主機日數或相異天數為 0，不得判為可用
+        // （有候選但全部因容量未納入判定時也落在這裡，原因由下方容量說明交代）
         CalibrationStatus status;
         if (candidateHostDays >= CalibrationConstants.ResidualSufficientHostDays &&
             distinctDays >= CalibrationConstants.ResidualSufficientDays)
@@ -1577,30 +1593,90 @@ public sealed class CalibrationService
             }
         }
 
+        var capacityExplanation = ResidualCapacityExplanation(residual);
+        if (capacityExplanation is not null) explanations.Add(capacityExplanation);
+
         // 截斷比例與命中數要逐筆算指標才知道，與匯出資料集同一份來源（受同一個上限保護）。
         // 這兩個數字是校準的重點之一：截斷比例高代表明細封頂在拖累判定，
         // 命中數則回答「現行門檻下實際命中多少」。
-        var sampledRows = capture.Rows;
+        var sampledRows = residual.Rows;
         var truncatedRatio = sampledRows.Count > 0
             ? Math.Round((double)sampledRows.Count(r => r.IsTruncated) / sampledRows.Count, 3)
             : 0.0;
         var matchedCount = sampledRows.Count(r => r.IsMatch);
 
+        var keyMetrics = new Dictionary<string, object>
+        {
+            ["CandidateHostDays"] = candidateHostDays,
+            ["DistinctCoverageDays"] = distinctDays,
+            ["SampledCandidates"] = sampledRows.Count,
+            ["TruncatedRatio"] = truncatedRatio,
+            ["MatchedCount"] = matchedCount
+        };
+        AddResidualCapacityMetrics(keyMetrics, residual);
         return new CalibrationItemAssessment
         {
             ItemName = "殘留判定門檻",
             Status = status,
-            KeyMetrics = new Dictionary<string, object>
-            {
-                ["CandidateHostDays"] = candidateHostDays,
-                ["DistinctCoverageDays"] = distinctDays,
-                ["SampledCandidates"] = sampledRows.Count,
-                ["TruncatedRatio"] = truncatedRatio,
-                ["MatchedCount"] = matchedCount
-            },
+            KeyMetrics = keyMetrics,
             CurrentThresholds = thresholds,
             Explanations = explanations
         };
+    }
+
+    /// <summary>
+    /// 殘留判定的容量揭露四欄（關鍵數字與匯出摘要共用，匯出摘要即同一份 KeyMetrics）：
+    /// 歷史涵蓋起日（yyyy-MM-dd；歷史全部收齊為 null）、因容量未納入的候選數、超過筆數上限未取的候選數、因單筆超限略過的紀錄數。
+    /// </summary>
+    private static void AddResidualCapacityMetrics(Dictionary<string, object> metrics, ResidualCandidateCapture residual)
+    {
+        metrics["HistoryCoverageFrom"] = residual.HistoryCoverageFrom?.ToString("yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture)!;
+        metrics["CandidatesExcludedByCapacity"] = residual.CandidatesExcludedByCapacity;
+        metrics["CandidatesBeyondCountLimit"] = residual.CandidatesBeyondCountLimit;
+        metrics["RecordsSkippedOversize"] = residual.RecordsSkippedOversize;
+    }
+
+    /// <summary>容量揭露的白話說明；四欄全為零或空時回 null（說明與沒有容量限制時相同）。</summary>
+    private static string? ResidualCapacityExplanation(ResidualCandidateCapture residual)
+    {
+        var parts = new List<string>();
+        if (residual.HistoryCoverageFrom is { } coverageFrom)
+        {
+            var text = $"資料量超過上限，殘留判定只納入 {coverageFrom.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)} 起的歷史";
+            if (residual.CandidatesExcludedByCapacity > 0)
+                text += $"，有 {residual.CandidatesExcludedByCapacity} 筆候選因此未判定";
+            parts.Add(text);
+        }
+        else if (residual.CandidatesExcludedByCapacity > 0)
+        {
+            parts.Add($"有 {residual.CandidatesExcludedByCapacity} 筆候選的前 {ResidualCredentialDetector.HistoryWindowDaysForCalibration - 1} 天有紀錄內容過大而略過，這些候選未判定");
+        }
+        if (residual.RecordsSkippedOversize > 0)
+            parts.Add($"有 {residual.RecordsSkippedOversize} 筆紀錄內容過大，已略過");
+        if (residual.CandidatesBeyondCountLimit > 0)
+            parts.Add($"候選超過 {CalibrationConstants.ResidualCandidateMaxCount} 筆上限，較舊的 {residual.CandidatesBeyondCountLimit} 筆未納入");
+        return parts.Count == 0 ? null : string.Join("；", parts);
+    }
+
+    /// <summary>
+    /// 有排除時，狀態用的候選主機日數與相異天數只算納入判定的範圍：
+    /// 早於「涵蓋起日＋6 天」的候選整段不算（以查詢下推），再扣掉其餘因容量或單筆超限而所有紀錄都未判定的主機日。
+    /// 相異天數只扣「當天已取的候選全部未判定」的日期。
+    /// </summary>
+    private static (int HostDays, int Days) CountIncludedCandidateScope(LfDbContext ctx, DateTime cutoff,
+        DateTime anchorDate, ResidualCandidateCapture residual)
+    {
+        var query = CandidateRecordsQuery(ctx, cutoff, anchorDate);
+        if (residual.JudgedFrom is { } judgedFrom)
+            query = query.Where(r => r.RecordDate >= judgedFrom);
+        var hostDays = query.Select(r => new { r.HostId, Date = r.RecordDate.Date }).Distinct().Count();
+        var days = query.Select(r => r.RecordDate.Date).Distinct().Count();
+        var excluded = residual.ExcludedHostDays
+            .Where(hostDay => residual.JudgedFrom is not { } from || hostDay.Date >= from).ToList();
+        var excludedDays = excluded.Select(hostDay => hostDay.Date).Distinct()
+            .Count(day => !residual.IncludedDates.Contains(day));
+        return (Math.Max(0, hostDays - excluded.Count), Math.Max(0, days - excludedDays));
     }
 
     /// <summary>
@@ -1612,9 +1688,9 @@ public sealed class CalibrationService
         PrtgCalibrationCaptureBudget budget)
     {
         if (_capturedResidualRows is not null) return _capturedResidualRows;
-        var rows = ExecuteResidualSnapshot(budget, cancellationToken,
+        var capture = ExecuteResidualSnapshot(budget, cancellationToken,
             ctx => BuildResidualCandidateRowsCore(ctx, anchor, rawEventRetentionDays, cancellationToken, budget));
-        return _capturedResidualRows = rows;
+        return _capturedResidualRows = capture.Rows;
     }
 
     /// <summary>
@@ -1646,240 +1722,536 @@ public sealed class CalibrationService
         });
     }
 
-    private sealed record ResidualCandidateInput(long RecordId, long HostId, string? HostName,
-        DateTime RecordDate, string? ContentJson, int ContentLength);
-    private sealed record ResidualCandidateMetadata(long RecordId, long HostId, string? HostName,
+    internal sealed record ResidualCandidateMetadata(long RecordId, long HostId, string? HostName,
         DateTime RecordDate, int ContentLength);
+    internal sealed record ResidualHistoryMetadata(long RecordId, long HostId, DateTime RecordDate, int ContentLength);
+    internal sealed record ResidualRecordContent(long RecordId, string? ContentJson);
 
-    private List<CalibrationResidualCandidateRow> BuildResidualCandidateRowsCore(
+    /// <summary>
+    /// 殘留候選的計算結果與容量揭露。<see cref="JudgedFrom"/>＝涵蓋起日＋6 天（早於它的候選回看窗不完整，不判定）；
+    /// <see cref="ExcludedHostDays"/> 是已取的候選全部未判定的主機日，<see cref="IncludedDates"/> 是至少一筆候選納入判定的日期。
+    /// </summary>
+    internal sealed record ResidualCandidateCapture(
+        List<CalibrationResidualCandidateRow> Rows,
+        DateTime? HistoryCoverageFrom,
+        DateTime? JudgedFrom,
+        int CandidatesExcludedByCapacity,
+        int CandidatesBeyondCountLimit,
+        int RecordsSkippedOversize,
+        IReadOnlyCollection<(long HostId, DateTime Date)> ExcludedHostDays,
+        IReadOnlySet<DateTime> IncludedDates)
+    {
+        public bool HasExclusions => JudgedFrom.HasValue || ExcludedHostDays.Count > 0;
+    }
+
+    /// <summary>殘留歷史的單頁內容讀取上限（每筆估 128＋2 × 字數）；與候選單頁上限同值。</summary>
+    private const long ResidualHistoryPageJsonMaxBytes = CalibrationConstants.ResidualCandidateJsonMaxBytes;
+
+    /// <summary>
+    /// 殘留候選中繼資料（不含內容）由新到舊分頁；判定時再以 <see cref="ResidualContentByIdsQuery"/> 逐頁讀內容。
+    /// </summary>
+    internal static IQueryable<ResidualCandidateMetadata> ResidualCandidateMetadataPageQuery(LfDbContext ctx,
+        DateTime cutoff, DateTime anchorDate, DateTime? afterDate, long? afterRecordId, int take)
+    {
+        var candidateQuery = CandidateRecordsQuery(ctx, cutoff, anchorDate);
+        if (afterDate.HasValue)
+        {
+            var date = afterDate.Value;
+            var recordId = afterRecordId!.Value;
+            candidateQuery = candidateQuery.Where(r => r.RecordDate < date ||
+                (r.RecordDate == date && r.RecordId < recordId));
+        }
+        return candidateQuery.OrderByDescending(r => r.RecordDate).ThenByDescending(r => r.RecordId)
+            .Take(take)
+            .Select(r => new ResidualCandidateMetadata(r.RecordId, r.HostId,
+                r.HostName == null ? null : r.HostName.Substring(0,
+                    (r.HostName + "x").Length - 1 > 257 ? 257 : (r.HostName + "x").Length - 1),
+                r.RecordDate,
+                r.ContentJson == null ? 0 : (r.ContentJson + "x").Length - 1));
+    }
+
+    /// <summary>殘留候選總數（只在已取滿筆數上限時查，用來揭露超過上限未取的筆數）。</summary>
+    internal static IQueryable<DailyRecordRow> ResidualCandidateCountQuery(LfDbContext ctx, DateTime cutoff, DateTime anchorDate)
+        => CandidateRecordsQuery(ctx, cutoff, anchorDate);
+
+    /// <summary>
+    /// 殘留歷史中繼資料由新到舊分頁（日期、紀錄編號遞減，與候選分頁同一寫法），讓容量不夠時保留最近的整日。
+    /// </summary>
+    internal static IQueryable<ResidualHistoryMetadata> ResidualHistoryMetadataPageQuery(LfDbContext ctx,
+        IQueryable<long> hostScope, DateTime from, DateTime toExclusive, DateTime? afterDate, long? afterRecordId, int take)
+    {
+        var query = ctx.DailyRecords.AsNoTracking()
+            .Where(r => hostScope.Contains(r.HostId) && !r.DetailPruned &&
+                        r.RecordDate >= from && r.RecordDate < toExclusive);
+        if (afterDate.HasValue)
+        {
+            var date = afterDate.Value;
+            var recordId = afterRecordId!.Value;
+            query = query.Where(r => r.RecordDate < date || (r.RecordDate == date && r.RecordId < recordId));
+        }
+        return query.OrderByDescending(r => r.RecordDate).ThenByDescending(r => r.RecordId)
+            .Take(take)
+            .Select(r => new ResidualHistoryMetadata(r.RecordId, r.HostId, r.RecordDate,
+                r.ContentJson == null ? 0 : (r.ContentJson + "x").Length - 1));
+    }
+
+    /// <summary>依紀錄編號讀內容；超過單筆上限者只讀到上限＋1 字，由驗證判為超限。</summary>
+    internal static IQueryable<ResidualRecordContent> ResidualContentByIdsQuery(LfDbContext ctx, long[] recordIds,
+        int maximumCharacters)
+        => ctx.DailyRecords.AsNoTracking().Where(r => recordIds.Contains(r.RecordId))
+            .Select(r => new ResidualRecordContent(r.RecordId, r.ContentJson == null ? null : r.ContentJson.Substring(0,
+                (r.ContentJson + "x").Length - 1 > maximumCharacters + 1
+                    ? maximumCharacters + 1 : (r.ContentJson + "x").Length - 1)));
+
+    /// <summary>
+    /// 殘留候選列：先取全部候選的中繼資料（最多 <see cref="CalibrationConstants.ResidualCandidateMaxCount"/> 筆，由新到舊），
+    /// 載入回看歷史的精簡內容，再逐頁讀候選內容判定、判定完釋放。容量不足與單筆超限只排除受影響的候選並揭露，
+    /// 其他失敗（擷取期間變更、取消、作業總預算）照舊整體失敗。
+    /// </summary>
+    internal ResidualCandidateCapture BuildResidualCandidateRowsCore(
         LfDbContext ctx, DateTime anchor, int rawEventRetentionDays, CancellationToken cancellationToken,
         PrtgCalibrationCaptureBudget budget)
     {
         var cutoff = anchor.Date.AddDays(-rawEventRetentionDays);
         var candidateRuleIds = LinuxAuthParser.LoginFailureRuleIds;
-        var candidateDailyRows = new List<ResidualCandidateInput>(CalibrationConstants.ResidualCandidateMaxCount);
+        var candidates = new List<ResidualCandidateMetadata>();
         DateTime? afterDate = null;
         long? afterRecordId = null;
-        long candidateBytes = 0;
-        while (candidateDailyRows.Count < CalibrationConstants.ResidualCandidateMaxCount)
+        while (candidates.Count < CalibrationConstants.ResidualCandidateMaxCount)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var candidateQuery = CandidateRecordsQuery(ctx, cutoff, anchor.Date);
-            if (afterDate.HasValue)
-                candidateQuery = candidateQuery.Where(r => r.RecordDate < afterDate.Value ||
-                    (r.RecordDate == afterDate.Value && r.RecordId < afterRecordId!.Value));
             var pageSize = Math.Min(CalibrationConstants.ResidualDatabasePageRows,
-                CalibrationConstants.ResidualCandidateMaxCount - candidateDailyRows.Count);
-            var metadataPage = candidateQuery.OrderByDescending(r => r.RecordDate).ThenByDescending(r => r.RecordId)
-                .Take(pageSize)
-                .Select(r => new ResidualCandidateMetadata(r.RecordId, r.HostId,
-                    r.HostName == null ? null : r.HostName.Substring(0,
-                        (r.HostName + "x").Length - 1 > 257 ? 257 : (r.HostName + "x").Length - 1),
-                    r.RecordDate,
-                    r.ContentJson == null ? 0 : (r.ContentJson + "x").Length - 1))
+                CalibrationConstants.ResidualCandidateMaxCount - candidates.Count);
+            var metadataPage = ResidualCandidateMetadataPageQuery(ctx, cutoff, anchor.Date, afterDate, afterRecordId, pageSize)
                 .ToList();
             if (metadataPage.Count == 0) break;
-            if (metadataPage.Any(row => row.HostName?.Length > 256 ||
-                    row.ContentLength > CalibrationConstants.ResidualCandidateJsonMaxCharacters))
+            if (metadataPage.Any(row => row.HostName?.Length > 256))
                 throw new CalibrationCapacityException("殘留候選資料的單筆內容超過校準匯出安全上限。");
-            var pageBytes = metadataPage.Sum(row => 128L + 2L * ((row.HostName?.Length ?? 0) + row.ContentLength));
-            if (candidateBytes + pageBytes > CalibrationConstants.ResidualCandidateJsonMaxBytes)
-                throw new CalibrationCapacityException("殘留候選資料超過校準匯出總量上限；完整資料未截斷。");
-            budget.Charge(pageBytes, "residual candidate source JSON");
-            var metadataIds = metadataPage.Select(row => row.RecordId).ToArray();
-            var contentByRecordId = ctx.DailyRecords.AsNoTracking().Where(r => metadataIds.Contains(r.RecordId))
-                .Select(r => new
-                {
-                    r.RecordId,
-                    ContentJson = r.ContentJson == null ? null : r.ContentJson.Substring(0,
-                        (r.ContentJson + "x").Length - 1 > CalibrationConstants.ResidualCandidateJsonMaxCharacters + 1
-                            ? CalibrationConstants.ResidualCandidateJsonMaxCharacters + 1 : (r.ContentJson + "x").Length - 1)
-                }).ToDictionary(row => row.RecordId, row => row.ContentJson);
-            if (contentByRecordId.Count != metadataPage.Count)
-                throw new CalibrationCapacityException("殘留候選資料在擷取期間變更，已拒絕不完整輸出。");
-            var page = metadataPage.Select(row => new ResidualCandidateInput(row.RecordId, row.HostId, row.HostName,
-                row.RecordDate, contentByRecordId[row.RecordId], row.ContentLength)).ToList();
-            candidateDailyRows.AddRange(page);
-            candidateBytes += pageBytes;
+            budget.Charge(metadataPage.Sum(row => 96L + 2L * (row.HostName?.Length ?? 0)), "residual candidate metadata");
+            candidates.AddRange(metadataPage);
             afterDate = metadataPage[^1].RecordDate;
             afterRecordId = metadataPage[^1].RecordId;
+        }
+
+        var beyondCountLimit = 0;
+        if (candidates.Count >= CalibrationConstants.ResidualCandidateMaxCount)
+        {
+            var total = ResidualCandidateCountQuery(ctx, cutoff, anchor.Date).Count();
+            beyondCountLimit = Math.Max(0, total - CalibrationConstants.ResidualCandidateMaxCount);
         }
 
         // 條件 4（跨日重現）要看同主機回看窗內的歷史。逐候選各查一次是 N+1
         // （5000 筆候選＝5000 次查詢＋每次最多 7 份 blob 反序列化，同一台主機的 30 個候選日
         // 會把同一批歷史重複反序列化 30 次）。改為一次撈回看窗內全部候選主機的紀錄，
-        // 在記憶體按主機分組、逐份只反序列化一次。
-        var historyByHost = LoadHistoryForHosts(
+        // 在記憶體按主機分組、逐份只反序列化一次，只留判定需要的精簡內容。
+        var history = LoadHistoryForHosts(
             ctx,
-            candidateDailyRows.Select(r => r.HostId).Distinct().ToList(),
-            candidateDailyRows.Count > 0 ? candidateDailyRows.Min(r => r.RecordDate) : anchor.Date,
-            candidateDailyRows.Count > 0 ? candidateDailyRows.Max(r => r.RecordDate) : anchor.Date, cancellationToken, budget);
+            candidates.Select(r => r.HostId).Distinct().ToList(),
+            candidates.Count > 0 ? candidates.Min(r => r.RecordDate) : anchor.Date,
+            candidates.Count > 0 ? candidates.Max(r => r.RecordDate) : anchor.Date, cancellationToken, budget);
 
-        var result = new List<CalibrationResidualCandidateRow>();
-        foreach (var row in candidateDailyRows)
+        // 回看窗不完整的候選不判定：早於「涵蓋起日＋6 天」，或回看窗（前 6 天）含被略過的超限歷史
+        var lookbackDays = ResidualCredentialDetector.HistoryWindowDaysForCalibration - 1;
+        var judgedFrom = history.CoverageFrom?.AddDays(lookbackDays);
+        var oversizeHistoryDatesByHost = history.OversizeRecords
+            .GroupBy(record => record.HostId)
+            .ToDictionary(group => group.Key, group => group.Select(record => record.Date).ToList());
+        var oversizeRecordIds = new HashSet<long>(history.OversizeRecords.Select(record => record.RecordId));
+        var excludedRecordIds = new HashSet<long>();
+        var excludedByCapacity = 0;
+        foreach (var candidate in candidates)
         {
-            if (string.IsNullOrWhiteSpace(row.ContentJson)) continue;
-
-            var graphBytes = budget.ValidateDailyRecordJson(row.ContentJson, "殘留候選");
-            using var graphReservation = budget.ReserveTransient(graphBytes, "residual candidate deserialized object graph");
-
-            DailyAnalysisRecord? record;
-            try
+            var day = candidate.RecordDate.Date;
+            var incompleteLookback = (judgedFrom is { } from && day < from) ||
+                (oversizeHistoryDatesByHost.TryGetValue(candidate.HostId, out var oversizeDates) &&
+                 oversizeDates.Any(date => day > date && day <= date.AddDays(lookbackDays)));
+            if (incompleteLookback)
             {
-                record = JsonSerializer.Deserialize<DailyAnalysisRecord>(row.ContentJson);
+                excludedRecordIds.Add(candidate.RecordId);
+                excludedByCapacity++;
             }
-            catch (Exception ex)
+            else if (candidate.ContentLength > CalibrationConstants.ResidualCandidateJsonMaxCharacters)
             {
-                Log.Warn(ex, "[校準] 反序列化主機 {Host} 日期 {Date:yyyy-MM-dd} 失敗，略過此筆", row.HostName, row.RecordDate);
-                continue;
-            }
-
-            if (record?.TopIssues == null || record.TopIssues.Count == 0) continue;
-
-            foreach (var issue in record.TopIssues)
-            {
-                bool isCandidate = (issue.EventId == 4625 || issue.EventId == 4771) ||
-                                   (string.Equals(issue.LogName, "Linux", StringComparison.OrdinalIgnoreCase) && candidateRuleIds.Contains(issue.EventKey));
-
-                if (!isCandidate || issue.LoginFailureDetails == null || issue.LoginFailureDetails.Count == 0)
-                {
-                    continue;
-                }
-
-                // history 必須傳真的：條件 4（跨日重現）在 history 為 null 時直接判否，
-                // 傳 null 會讓匯出檔的「是否命中」整欄恆為 false——而校準要看的正是
-                // 「現行門檻下實際命中多少」，恆 false 等於這份資料集廢掉
-                var history = HistoryForCandidate(historyByHost, row.HostId, record.Date);
-                var metrics = ResidualCredentialDetector.EvaluateMetrics(issue, history, record.Date);
-                if (metrics == null) continue;
-
-                // 嚴格排除任何使用者帳號與來源明細文字，僅輸出結構統計指標
-                result.Add(new CalibrationResidualCandidateRow(
-                    record.HostId,
-                    record.Host,
-                    record.Date,
-                    metrics.EventId,
-                    issue.LoginFailureDetails.Count,
-                    metrics.TotalDetailCount,
-                    metrics.ConcentrationRatio,
-                    metrics.MechanicalLogonTypeRatio,
-                    metrics.SingleGroupRatio,
-                    metrics.CrossDayDistinctDays,
-                    metrics.IsTruncated,
-                    metrics.IsMatch,
-                    metrics.RecurringGroupCount,
-                    metrics.RecurringGroupShare
-                ));
-
-                if (result.Count >= CalibrationConstants.ResidualCandidateMaxCount)
-                {
-                    return result;
-                }
+                excludedRecordIds.Add(candidate.RecordId);
+                oversizeRecordIds.Add(candidate.RecordId);
             }
         }
 
-        return result;
+        var result = new List<CalibrationResidualCandidateRow>();
+        var index = 0;
+        var full = false;
+        while (!full && index < candidates.Count)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // 單頁內容上限 32 MiB（每筆估 128＋2 × 字數）；單筆最多約 2 MiB，所以每頁至少一筆
+            var page = new List<ResidualCandidateMetadata>();
+            long pageBytes = 0;
+            while (index < candidates.Count && page.Count < CalibrationConstants.ResidualDatabasePageRows)
+            {
+                var candidate = candidates[index];
+                if (excludedRecordIds.Contains(candidate.RecordId) || candidate.ContentLength == 0)
+                {
+                    index++;
+                    continue;
+                }
+                var bytes = 128L + 2L * ((candidate.HostName?.Length ?? 0) + candidate.ContentLength);
+                if (page.Count > 0 && pageBytes + bytes > CalibrationConstants.ResidualCandidateJsonMaxBytes) break;
+                page.Add(candidate);
+                pageBytes += bytes;
+                index++;
+            }
+            if (page.Count == 0) break;
+
+            using var pageReservation = budget.ReserveTransient(pageBytes, "residual candidate source JSON page");
+            var recordIds = page.Select(row => row.RecordId).ToArray();
+            var contentByRecordId = ResidualContentByIdsQuery(ctx, recordIds, CalibrationConstants.ResidualCandidateJsonMaxCharacters)
+                .ToDictionary(row => row.RecordId, row => row.ContentJson);
+            if (contentByRecordId.Count != page.Count)
+                throw new CalibrationCapacityException("殘留候選資料在擷取期間變更，已拒絕不完整輸出。");
+
+            foreach (var row in page)
+            {
+                var contentJson = contentByRecordId[row.RecordId];
+                if (string.IsNullOrWhiteSpace(contentJson)) continue;
+
+                long graphBytes;
+                try
+                {
+                    graphBytes = budget.ValidateDailyRecordJson(contentJson, "殘留候選");
+                }
+                catch (CalibrationCapacityException ex) when (ex.SingleRecordLimit)
+                {
+                    Log.Warn("[校準] 殘留候選主機 {Host} 日期 {Date:yyyy-MM-dd} 內容超過單筆上限，略過此筆", row.HostName, row.RecordDate);
+                    excludedRecordIds.Add(row.RecordId);
+                    oversizeRecordIds.Add(row.RecordId);
+                    continue;
+                }
+                using var graphReservation = budget.ReserveTransient(graphBytes, "residual candidate deserialized object graph");
+
+                DailyAnalysisRecord? record;
+                try
+                {
+                    record = JsonSerializer.Deserialize<DailyAnalysisRecord>(contentJson);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(ex, "[校準] 反序列化主機 {Host} 日期 {Date:yyyy-MM-dd} 失敗，略過此筆", row.HostName, row.RecordDate);
+                    continue;
+                }
+
+                if (record?.TopIssues == null || record.TopIssues.Count == 0) continue;
+
+                foreach (var issue in record.TopIssues)
+                {
+                    bool isCandidate = (issue.EventId == 4625 || issue.EventId == 4771) ||
+                                       (string.Equals(issue.LogName, "Linux", StringComparison.OrdinalIgnoreCase) && candidateRuleIds.Contains(issue.EventKey));
+
+                    if (!isCandidate || issue.LoginFailureDetails == null || issue.LoginFailureDetails.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    // history 必須傳真的：條件 4（跨日重現）在 history 為 null 時直接判否，
+                    // 傳 null 會讓匯出檔的「是否命中」整欄恆為 false——而校準要看的正是
+                    // 「現行門檻下實際命中多少」，恆 false 等於這份資料集廢掉
+                    var historyForCandidate = HistoryForCandidate(history.ByHost, row.HostId, record.Date);
+                    var metrics = ResidualCredentialDetector.EvaluateMetrics(issue, historyForCandidate, record.Date);
+                    if (metrics == null) continue;
+
+                    // 嚴格排除任何使用者帳號與來源明細文字，僅輸出結構統計指標
+                    result.Add(new CalibrationResidualCandidateRow(
+                        record.HostId,
+                        record.Host,
+                        record.Date,
+                        metrics.EventId,
+                        issue.LoginFailureDetails.Count,
+                        metrics.TotalDetailCount,
+                        metrics.ConcentrationRatio,
+                        metrics.MechanicalLogonTypeRatio,
+                        metrics.SingleGroupRatio,
+                        metrics.CrossDayDistinctDays,
+                        metrics.IsTruncated,
+                        metrics.IsMatch,
+                        metrics.RecurringGroupCount,
+                        metrics.RecurringGroupShare
+                    ));
+
+                    if (result.Count >= CalibrationConstants.ResidualCandidateMaxCount)
+                    {
+                        full = true;
+                        break;
+                    }
+                }
+                if (full) break;
+            }
+        }
+
+        var includedHostDays = new HashSet<(long HostId, DateTime Date)>();
+        var excludedHostDays = new HashSet<(long HostId, DateTime Date)>();
+        foreach (var candidate in candidates)
+        {
+            var hostDay = (candidate.HostId, candidate.RecordDate.Date);
+            if (excludedRecordIds.Contains(candidate.RecordId)) excludedHostDays.Add(hostDay);
+            else includedHostDays.Add(hostDay);
+        }
+        excludedHostDays.ExceptWith(includedHostDays);
+
+        return new ResidualCandidateCapture(
+            result,
+            history.CoverageFrom,
+            judgedFrom,
+            excludedByCapacity,
+            beyondCountLimit,
+            oversizeRecordIds.Count,
+            excludedHostDays,
+            includedHostDays.Select(hostDay => hostDay.Date).ToHashSet());
     }
 
+    private sealed record ResidualHistory(
+        Dictionary<long, List<DailyAnalysisRecord>> ByHost,
+        DateTime? CoverageFrom,
+        List<(long RecordId, long HostId, DateTime Date)> OversizeRecords);
+
     /// <summary>
-    /// 一次載入候選主機在整個回看範圍內的紀錄（不含精簡者），按主機分組、每份只反序列化一次。
-    /// 範圍＝最早候選日往前一個回看窗，到最晚候選日（不含）；窗長與判定端同一常數。
+    /// 載入候選主機在整個回看範圍內的紀錄（不含精簡者），範圍＝最早候選日往前一個回看窗，到最晚候選日（不含）；
+    /// 窗長與判定端同一常數。由新到舊逐筆反序列化，完整物件圖當筆用完即釋放，只留判定需要的精簡內容。
+    /// 精簡內容的留存上限（<see cref="ResidualHistoryRetainedBytesLimit"/> 與作業剩餘預算取小）或列數上限不夠時，
+    /// 停在整日邊界：同一資料日要嘛全收要嘛全不收，<c>CoverageFrom</c> 為最早完整收進的日（全部收齊為 null，
+    /// 一天都收不進時為範圍迄日）。單筆超限的紀錄略過並回報，由呼叫端排除回看窗含它的候選。
     /// </summary>
-    private static Dictionary<long, List<DailyAnalysisRecord>> LoadHistoryForHosts(
+    private ResidualHistory LoadHistoryForHosts(
         LfDbContext ctx, IReadOnlyCollection<long> hostIds, DateTime earliestCandidate, DateTime latestCandidate,
         CancellationToken cancellationToken, PrtgCalibrationCaptureBudget budget)
     {
         var byHost = new Dictionary<long, List<DailyAnalysisRecord>>();
-        if (hostIds.Count == 0) return byHost;
+        var oversize = new List<(long RecordId, long HostId, DateTime Date)>();
+        if (hostIds.Count == 0) return new ResidualHistory(byHost, null, oversize);
 
         var from = earliestCandidate.Date.AddDays(-(ResidualCredentialDetector.HistoryWindowDaysForCalibration - 1));
         var toExclusive = latestCandidate.Date;
-        var hostScope = EfPrtgStore.CalibrationSensorIdScope.Create(ctx, hostIds, "ResidualHosts");
-        using (hostScope)
+        var retainedLimit = Math.Min(ResidualHistoryRetainedBytesLimit, budget.RemainingBytes);
+        var rowLimit = ResidualHistoryRowLimit;
+
+        long committedBytes = 0;
+        long committedRows = 0;
+        DateTime? earliestCommittedDay = null;
+        DateTime? coverageFrom = null;
+        var stopped = false;
+
+        // 進行中的一天：收完才併入（Charge），中途超過上限就整日丟掉並退回暫時保留的預算
+        DateTime? pendingDay = null;
+        var pendingRecords = new List<(long HostId, DailyAnalysisRecord Record)>();
+        var pendingOversize = new List<(long RecordId, long HostId, DateTime Date)>();
+        var pendingReservations = new List<IDisposable>();
+        long pendingBytes = 0;
+        var pendingRows = 0;
+
+        void ReleasePending()
         {
-            var query = ctx.DailyRecords.AsNoTracking()
-                .Where(r => hostScope.Query.Contains(r.HostId) && !r.DetailPruned &&
-                            r.RecordDate >= from && r.RecordDate < toExclusive);
-            var rowCount = query.Count();
-            if (rowCount > CalibrationConstants.ResidualHistoryMaxRows)
-                throw new CalibrationCapacityException($"殘留歷史資料超過 {CalibrationConstants.ResidualHistoryMaxRows} 列安全上限；完整回看未截斷。");
-
-            long? afterRecordId = null;
-            long historyBytes = 0;
-            var loadedRows = 0;
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var pageQuery = query;
-                if (afterRecordId.HasValue) pageQuery = pageQuery.Where(r => r.RecordId > afterRecordId.Value);
-                var page = pageQuery.OrderBy(r => r.RecordId).Take(CalibrationConstants.ResidualDatabasePageRows)
-                    .Select(r => new
-                    {
-                        r.RecordId, r.HostId,
-                        ContentLength = r.ContentJson == null ? 0 : (r.ContentJson + "x").Length - 1
-                    }).ToList();
-                if (page.Count == 0) break;
-                if (page.Any(row => row.ContentLength > CalibrationConstants.ResidualHistoryJsonMaxCharacters))
-                    throw new CalibrationCapacityException("殘留歷史單筆內容超過校準反序列化安全上限。");
-                // Budget for the JSON plus a conservative 8x deserialized object-graph expansion.
-                var pageBytes = page.Sum(row => 128L + 16L * row.ContentLength);
-                if (pageBytes > budget.RemainingBytes)
-                    throw new CalibrationCapacityException("殘留歷史反序列化物件圖超過校準作業總預算；完整回看未截斷。" );
-                loadedRows += page.Count;
-
-                var recordIds = page.Select(row => row.RecordId).ToArray();
-                using var pageInputBudget = budget.ReserveTransient(page.Sum(row => 128L + 2L * row.ContentLength),
-                    "residual history JSON page");
-                var contentByRecordId = ctx.DailyRecords.AsNoTracking().Where(r => recordIds.Contains(r.RecordId))
-                    .Select(r => new
-                    {
-                        r.RecordId,
-                        ContentJson = r.ContentJson == null ? null : r.ContentJson.Substring(0,
-                            (r.ContentJson + "x").Length - 1 > CalibrationConstants.ResidualHistoryJsonMaxCharacters + 1
-                                ? CalibrationConstants.ResidualHistoryJsonMaxCharacters + 1 : (r.ContentJson + "x").Length - 1)
-                    }).ToDictionary(row => row.RecordId, row => row.ContentJson);
-                if (contentByRecordId.Count != page.Count)
-                    throw new CalibrationCapacityException("殘留歷史在擷取期間變更，完整回看已拒絕。");
-
-                long pageGraphBytes = 0;
-                foreach (var content in contentByRecordId.Values)
-                {
-                    if (string.IsNullOrWhiteSpace(content)) continue;
-                    pageGraphBytes = checked(pageGraphBytes + budget.ValidateDailyRecordJson(content, "殘留歷史"));
-                }
-                if (historyBytes + pageGraphBytes > CalibrationConstants.ResidualHistoryObjectGraphBudgetBytes)
-                    throw new CalibrationCapacityException("殘留歷史反序列化物件圖超過總量安全上限；完整回看未截斷。");
-                historyBytes += pageGraphBytes;
-                budget.Charge(pageGraphBytes, "residual history deserialized object graphs");
-
-                foreach (var row in page)
-                {
-                    var contentJson = contentByRecordId[row.RecordId];
-                    if (string.IsNullOrWhiteSpace(contentJson)) continue;
-                    try
-                    {
-                        var rec = JsonSerializer.Deserialize<DailyAnalysisRecord>(contentJson);
-                        if (rec == null) continue;
-                        if (!byHost.TryGetValue(row.HostId, out var list))
-                        {
-                            list = new List<DailyAnalysisRecord>();
-                            byHost[row.HostId] = list;
-                        }
-                        list.Add(rec);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Warn(ex, "[校準] 歷史紀錄反序列化失敗，略過此筆");
-                    }
-                }
-                afterRecordId = page[^1].RecordId;
-            }
-            if (loadedRows != rowCount)
-                throw new CalibrationCapacityException("殘留歷史在擷取期間變更，完整回看已拒絕。");
+            foreach (var reservation in pendingReservations) reservation.Dispose();
+            pendingReservations.Clear();
         }
 
-        return byHost;
+        void ResetPending()
+        {
+            ReleasePending();
+            pendingRecords.Clear();
+            pendingOversize.Clear();
+            pendingBytes = 0;
+            pendingRows = 0;
+            pendingDay = null;
+        }
+
+        void CommitPending()
+        {
+            if (pendingDay is null) return;
+            ReleasePending();
+            budget.Charge(pendingBytes, "residual history compact records");
+            foreach (var (hostId, record) in pendingRecords)
+            {
+                if (!byHost.TryGetValue(hostId, out var list))
+                {
+                    list = new List<DailyAnalysisRecord>();
+                    byHost[hostId] = list;
+                }
+                list.Add(record);
+            }
+            oversize.AddRange(pendingOversize);
+            committedBytes += pendingBytes;
+            committedRows += pendingRows;
+            earliestCommittedDay = pendingDay;
+            ResetPending();
+        }
+
+        void StopAtDayBoundary()
+        {
+            ResetPending();
+            stopped = true;
+            coverageFrom = earliestCommittedDay ?? toExclusive;
+        }
+
+        try
+        {
+            using var hostScope = EfPrtgStore.CalibrationSensorIdScope.Create(ctx, hostIds, "ResidualHosts");
+            DateTime? afterDate = null;
+            long? afterRecordId = null;
+            while (!stopped)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var page = ResidualHistoryMetadataPageQuery(ctx, hostScope.Query, from, toExclusive,
+                    afterDate, afterRecordId, CalibrationConstants.ResidualDatabasePageRows).ToList();
+                if (page.Count == 0) break;
+                afterDate = page[^1].RecordDate;
+                afterRecordId = page[^1].RecordId;
+
+                var offset = 0;
+                while (!stopped && offset < page.Count)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // 內容分段讀：每段 32 MiB 估算上限，單筆最多約 2 MiB，所以每段至少一筆
+                    var chunk = new List<ResidualHistoryMetadata>();
+                    long chunkBytes = 0;
+                    while (offset < page.Count)
+                    {
+                        var row = page[offset];
+                        var readable = row.ContentLength > 0 &&
+                                       row.ContentLength <= CalibrationConstants.ResidualHistoryJsonMaxCharacters;
+                        var bytes = readable ? 128L + 2L * row.ContentLength : 0;
+                        if (chunk.Count > 0 && chunkBytes + bytes > ResidualHistoryPageJsonMaxBytes) break;
+                        chunk.Add(row);
+                        chunkBytes += bytes;
+                        offset++;
+                    }
+
+                    var readIds = chunk.Where(row => row.ContentLength > 0 &&
+                            row.ContentLength <= CalibrationConstants.ResidualHistoryJsonMaxCharacters)
+                        .Select(row => row.RecordId).ToArray();
+                    using var chunkReservation = budget.ReserveTransient(chunkBytes, "residual history JSON page");
+                    var contentByRecordId = readIds.Length == 0
+                        ? new Dictionary<long, string?>()
+                        : ResidualContentByIdsQuery(ctx, readIds, CalibrationConstants.ResidualHistoryJsonMaxCharacters)
+                            .ToDictionary(row => row.RecordId, row => row.ContentJson);
+                    if (contentByRecordId.Count != readIds.Length)
+                        throw new CalibrationCapacityException("殘留歷史在擷取期間變更，完整回看已拒絕。");
+
+                    foreach (var row in chunk)
+                    {
+                        var day = row.RecordDate.Date;
+                        if (pendingDay != day)
+                        {
+                            CommitPending();
+                            pendingDay = day;
+                        }
+                        pendingRows++;
+                        if (committedRows + pendingRows > rowLimit)
+                        {
+                            StopAtDayBoundary();
+                            break;
+                        }
+                        if (row.ContentLength > CalibrationConstants.ResidualHistoryJsonMaxCharacters)
+                        {
+                            pendingOversize.Add((row.RecordId, row.HostId, day));
+                            continue;
+                        }
+                        if (!contentByRecordId.TryGetValue(row.RecordId, out var contentJson) ||
+                            string.IsNullOrWhiteSpace(contentJson)) continue;
+
+                        long graphBytes;
+                        try
+                        {
+                            graphBytes = budget.ValidateDailyRecordJson(contentJson, "殘留歷史");
+                        }
+                        catch (CalibrationCapacityException ex) when (ex.SingleRecordLimit)
+                        {
+                            Log.Warn("[校準] 殘留歷史主機 {HostId} 日期 {Date:yyyy-MM-dd} 內容超過單筆上限，略過此筆", row.HostId, day);
+                            pendingOversize.Add((row.RecordId, row.HostId, day));
+                            continue;
+                        }
+
+                        DailyAnalysisRecord compact;
+                        using (budget.ReserveTransient(graphBytes, "residual history deserialized object graph"))
+                        {
+                            DailyAnalysisRecord? full;
+                            try
+                            {
+                                full = JsonSerializer.Deserialize<DailyAnalysisRecord>(contentJson);
+                            }
+                            catch (Exception ex)
+                            {
+                                Log.Warn(ex, "[校準] 歷史紀錄反序列化失敗，略過此筆");
+                                continue;
+                            }
+                            if (full == null) continue;
+                            compact = CompactResidualHistoryRecord(full);
+                        }
+
+                        var compactBytes = EstimateCompactResidualHistoryBytes(compact);
+                        if (committedBytes + pendingBytes + compactBytes > retainedLimit)
+                        {
+                            StopAtDayBoundary();
+                            break;
+                        }
+                        pendingReservations.Add(budget.ReserveTransient(compactBytes, "residual history pending day"));
+                        pendingBytes += compactBytes;
+                        pendingRecords.Add((row.HostId, compact));
+                    }
+                }
+            }
+            if (!stopped) CommitPending();
+        }
+        finally
+        {
+            ReleasePending();
+        }
+
+        return new ResidualHistory(byHost, coverageFrom, oversize);
     }
+
+    /// <summary>
+    /// 殘留歷史的精簡內容：只留判定端讀的欄位——紀錄日期與各問題登入失敗明細的帳號、來源
+    /// （<see cref="ResidualCredentialDetector"/> 的 <c>RecordHasPair</c>，經 <c>HasCrossDayRecurrence</c>／<c>CrossDayDistinctCount</c>）。
+    /// 判定端改讀別的欄位時，這裡與 <see cref="EstimateCompactResidualHistoryBytes"/> 要同步。
+    /// 沒有明細的問題對判定沒有作用，直接不留。
+    /// </summary>
+    internal static DailyAnalysisRecord CompactResidualHistoryRecord(DailyAnalysisRecord full)
+    {
+        var issues = new List<LogIssueSignature>();
+        foreach (var issue in full.TopIssues ?? [])
+        {
+            if (issue?.LoginFailureDetails is not { Count: > 0 } details) continue;
+            var compactDetails = new List<LoginFailureDetail>(details.Count);
+            foreach (var detail in details)
+            {
+                if (detail is null) continue;
+                compactDetails.Add(new LoginFailureDetail { Account = detail.Account, Source = detail.Source });
+            }
+            issues.Add(new LogIssueSignature { LoginFailureDetails = compactDetails });
+        }
+        return new DailyAnalysisRecord { Date = full.Date, HostId = full.HostId, TopIssues = issues };
+    }
+
+    /// <summary>
+    /// 精簡內容的留存估算：每筆 <see cref="ResidualHistoryRecordBytes"/>＋每個留下的問題 <see cref="ResidualHistoryIssueBytes"/>
+    /// ＋每組明細 <see cref="ResidualHistoryDetailBytes"/>＋2 × 帳號與來源字數。
+    /// </summary>
+    internal static long EstimateCompactResidualHistoryBytes(DailyAnalysisRecord compact)
+    {
+        long bytes = ResidualHistoryRecordBytes;
+        foreach (var issue in compact.TopIssues)
+        {
+            bytes += ResidualHistoryIssueBytes;
+            foreach (var detail in issue.LoginFailureDetails!)
+                bytes += ResidualHistoryDetailBytes + 2L * ((detail.Account?.Length ?? 0) + (detail.Source?.Length ?? 0));
+        }
+        return bytes;
+    }
+
+    // 估算常數取自實測配置量（.NET 10、64 位元）：空的精簡紀錄 672 bytes（DailyAnalysisRecord 建構時配置多個空清單）、
+    // 每個問題約 464 bytes（LogIssueSignature 同樣自帶空清單）、每組明細約 64 bytes（物件＋清單槽位）
+    // 另加帳號與來源兩個字串物件的標頭 48 bytes；取整後略高於實測。CalibrationResidualCapacityTests 守住估算不低於實測。
+    internal const long ResidualHistoryRecordBytes = 704;
+    internal const long ResidualHistoryIssueBytes = 480;
+    internal const long ResidualHistoryDetailBytes = 112;
 
     /// <summary>
     /// 某主機日的歷史：從已載入的分組中切出該日往前一個回看窗（不含當日）。
@@ -2276,8 +2648,14 @@ public sealed class CalibrationService
     }
 }
 
-public sealed class CalibrationCapacityException(string message, bool retryable = false)
+public sealed class CalibrationCapacityException(string message, bool retryable = false, bool singleRecordLimit = false)
     : InvalidOperationException(message)
 {
     public bool Retryable { get; } = retryable;
+
+    /// <summary>
+    /// 單筆內容超過字數、節點或陣列上限：呼叫端可只略過這一筆（殘留判定即如此）。
+    /// 作業總預算不足、結構無效與其他容量失敗為 false，照舊整體失敗。
+    /// </summary>
+    public bool SingleRecordLimit { get; } = singleRecordLimit;
 }

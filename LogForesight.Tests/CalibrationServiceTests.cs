@@ -1709,7 +1709,7 @@ public class CalibrationServiceTests : IDisposable
     }
 
     [Fact]
-    public void BuildExportPackage_巨大TopIssues空物件陣列在反序列化前拒絕()
+    public void BuildExportPackage_候選TopIssues空物件陣列超限時在反序列化前略過該筆並揭露()
     {
         var anchor = new DateTime(2026, 7, 17);
         using (var ctx = _fx.NewContext())
@@ -1745,8 +1745,10 @@ public class CalibrationServiceTests : IDisposable
             ctx.SaveChanges();
         }
 
-        var exception = Assert.Throws<CalibrationCapacityException>(() => service.BuildExportPackage(anchor));
-        Assert.Contains("陣列項目", exception.Message, StringComparison.Ordinal);
+        // 單筆超限只略過這一筆（C1-8），不再讓整份匯出失敗
+        var package = service.BuildExportPackage(anchor);
+        Assert.Empty(package.ResidualCandidates);
+        Assert.Equal(1, package.Summary.ResidualCredentialThresholds.KeyMetrics["RecordsSkippedOversize"]);
     }
 
     [Fact]
@@ -1913,7 +1915,7 @@ public class CalibrationServiceTests : IDisposable
     }
 
     [Fact]
-    public void BuildExportPackage_殘留歷史超過單筆容量時明確拒絕完整回看()
+    public void BuildExportPackage_殘留歷史單筆超限時略過並排除回看窗含它的候選()
     {
         var anchor = new DateTime(2026, 7, 17);
         using (var ctx = _fx.NewContext())
@@ -1952,8 +1954,13 @@ public class CalibrationServiceTests : IDisposable
             ctx.SaveChanges();
         }
 
-        var exception = Assert.Throws<CalibrationCapacityException>(() => CreateService().BuildExportPackage(anchor));
-        Assert.Contains("單筆內容", exception.Message, StringComparison.Ordinal);
+        // 回看窗不完整的候選不判定，其餘照常產生（C1-8）
+        var package = CreateService().BuildExportPackage(anchor);
+        Assert.Empty(package.ResidualCandidates);
+        var metrics = package.Summary.ResidualCredentialThresholds.KeyMetrics;
+        Assert.Equal(1, metrics["RecordsSkippedOversize"]);
+        Assert.Equal(1, metrics["CandidatesExcludedByCapacity"]);   // 回看窗不完整的候選也算「因容量未納入」
+        Assert.Contains(package.Summary.ResidualCredentialThresholds.Explanations, text => text.Contains("內容過大", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -2164,7 +2171,7 @@ public class CalibrationServiceTests : IDisposable
     }
 
     [Fact]
-    public void BuildExportPackage_格式版本4_含取樣小時與觀測極值且欄位順序正確()
+    public void BuildExportPackage_格式版本5_含取樣小時與觀測極值且欄位順序正確()
     {
         var store = new EfPrtgStore(_fx.NewContext);
         var anchor = new DateTime(2026, 8, 31);
@@ -2190,7 +2197,7 @@ public class CalibrationServiceTests : IDisposable
         var service = CreateService();
         var package = service.BuildExportPackage(anchor);
 
-        Assert.Equal(4, package.FormatVersion);
+        Assert.Equal(5, package.FormatVersion);
         Assert.Single(package.ValueBaselines);
         var row = package.ValueBaselines[0];
         Assert.Equal(1, row.OkHours);
@@ -2201,7 +2208,7 @@ public class CalibrationServiceTests : IDisposable
         var json = JsonSerializer.Serialize(package);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        Assert.Equal(4, root.GetProperty("FormatVersion").GetInt32());
+        Assert.Equal(5, root.GetProperty("FormatVersion").GetInt32());
 
         var vbElement = root.GetProperty("ValueBaselines")[0];
         Assert.True(vbElement.TryGetProperty("SampledHours", out var sampledHoursProp));
