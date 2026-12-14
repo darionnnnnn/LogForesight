@@ -121,6 +121,7 @@ public class RunDayHostStatusDto
     /// <summary>Persisted host-day workflow snapshot; null means no workflow sidecar has been reconstructed yet.</summary>
     public long? DecisionVersion { get; set; }
     public string? ParentWorkflowState { get; set; }
+    /// <summary>PRTG 腿狀態；永遠不會併入 PRTG 的主機日（本機來源等）為 <c>not-required</c>，全站未啟用為 <c>disabled</c>。</summary>
     public string? PrtgWorkflowState { get; set; }
     public string? PrtgReadinessState { get; set; }
     public string? WorkflowRecoveryState { get; set; }

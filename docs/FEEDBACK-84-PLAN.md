@@ -410,6 +410,8 @@ FROM lf_daily_records WHERE detail_pruned = 0;
 
 | A1 | 主代理（Opus 5.5） | 新增 `ReportNotes` 與合併出口 `UncoveredChecksWithReportNotes`；寫回、報告輸入指紋、產生點、報告與詳情頁、精簡投影改用新欄位；「從缺」用詞改寫 | A1 定向（含 Guard、Fingerprint）701 通過／1 略過；新測試 `AiReportNotesWorkflowTests` 11 筆；突變兩個（說明進父指紋、寫回改回舊欄位）各使 5 筆轉紅 | 既有測試 `AnalysisRecordStoreContractTests`、`LogAnalysisServiceRetryAiTests` 依新契約改寫斷言（說明改在 `ReportNotes`）；`RecordStorageShaperTests` 欄位守門要求 fixture 補新欄位。A1-4 以指紋測試涵蓋，郵件服務既有測試全綠，未另寫郵件端案例 |
 
+| B | 主代理（Opus 5.5） | 紀錄模型新增 `PrtgApplicability()` 三種結果，`CanSupplementWithPrtg` 由它導出；工作流新增 `RecordParentDecidedPrtg` 與 `ExpectedParentDecidedPrtg`，後處理在登記父紀錄後即定案、每日管線收尾跳過 `PrtgDecidedByParent` 的腿、復原對帳與現況判定共用同一份；不適用記為停用＋`prtg-not-applicable`；執行總表 DTO 對它輸出 `not-required` | 定向（工作流、管線、後處理、復原、執行總表、Guard、前端匯入）1,177 通過／1 略過；新測試 `PrtgApplicabilityWorkflowTests` 73 筆（含 64 列真值表）、管線、服務、前端行為各 1；突變兩個（本機改成適用→10 筆紅、拿掉收尾跳過→管線案例紅） | 實作順序與規劃不同：B 先於 A2（A2 的補回條件要用適用性）。B-1「整體已完成」以郵件結案後檢查（郵件腿由郵件服務結案，不在分析後處理）。NetIQ 部分取得後重查成功時，後處理清掉等重查原因、腿回到由評估結果決定（規劃未寫，補上以免腿停在待補） |
+
 補三的複核改了這些地方：
 
 - 報告輸入指紋必須涵蓋註記（先前寫成不含，照做會讓報告全數寫不進去）。

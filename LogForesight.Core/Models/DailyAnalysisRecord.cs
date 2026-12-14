@@ -22,8 +22,17 @@ public class DailyAnalysisRecord
     public DateTime? LatestNetiqAttemptAtUtc { get; set; }
 
     /// <summary>NetIQ 分析產生、或只因 PRTG 而建立、且保有詳情的主機日可接受 PRTG 補充。</summary>
-    public bool CanSupplementWithPrtg() => !DetailPruned && (LogSource == AnalysisLogSource.Prtg ||
-        LogSource == AnalysisLogSource.Netiq && (LatestNetiqAttemptStatus == null || LatestNetiqAttemptStatus == LogForesight.Core.Service.NetiqAttemptStatus.Success));
+    public bool CanSupplementWithPrtg() => PrtgApplicability() == Models.PrtgApplicability.Applicable;
+
+    /// <summary>
+    /// 這個主機日需不需要 PRTG 腿——併入 PRTG finding 與工作流 PRTG 腿的唯一判定（PRTG-SPEC §3c）。
+    /// 本機來源、來源不明（欄位出現前寫入）與詳情已清除的主機日永遠不會併入 PRTG；NetIQ 部分取得或失敗的主機日要等重查。
+    /// </summary>
+    public PrtgApplicability PrtgApplicability() =>
+        DetailPruned || LogSource is AnalysisLogSource.Local or AnalysisLogSource.Unknown ? Models.PrtgApplicability.NotApplicable
+        : LogSource == AnalysisLogSource.Prtg || LatestNetiqAttemptStatus == null ||
+          LatestNetiqAttemptStatus == LogForesight.Core.Service.NetiqAttemptStatus.Success ? Models.PrtgApplicability.Applicable
+        : Models.PrtgApplicability.AwaitingParent;
 
     /// <summary>
     /// 產生本筆紀錄的主機 PK（↔ lf_daily_records.host_id）。**這是紀錄與主機的關聯鍵**——
@@ -316,6 +325,17 @@ public class WeeklyCheckupResult
 }
 
 /// <summary>主機日的實際分析來源；零事件的成功查詢仍保留來源。</summary>
+/// <summary>主機日與 PRTG 腿的關係，見 <see cref="DailyAnalysisRecord.PrtgApplicability"/>。</summary>
+public enum PrtgApplicability
+{
+    /// <summary>可併入 PRTG finding，PRTG 腿由該日評估結果決定</summary>
+    Applicable,
+    /// <summary>NetIQ 部分取得或失敗：資料不完整，等重查後再決定</summary>
+    AwaitingParent,
+    /// <summary>永遠不會併入 PRTG：PRTG 腿不適用</summary>
+    NotApplicable
+}
+
 public enum AnalysisLogSource
 {
     Unknown = 0,

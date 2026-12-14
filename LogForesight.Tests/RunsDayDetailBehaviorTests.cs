@@ -16,6 +16,7 @@ public class RunsDayDetailBehaviorTests
     [NodeTheory]
     [InlineData("eachDayKeepsItsOwnSortAndPage")]
     [InlineData("statusFilterResetsPageAndStaysPerDay")]
+    [InlineData("prtgNotApplicableVersusDisabled")]
     public void 執行總表展開各日獨立狀態(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

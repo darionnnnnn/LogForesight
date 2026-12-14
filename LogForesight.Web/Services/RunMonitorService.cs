@@ -375,7 +375,10 @@ public class RunMonitorService
         if (workflow == null) return;
         dto.DecisionVersion = workflow.DecisionVersion;
         dto.ParentWorkflowState = workflow.Parent.ToString().ToLowerInvariant();
-        dto.PrtgWorkflowState = workflow.Prtg.ToString().ToLowerInvariant();
+        // 停用有兩種：全站未啟用 PRTG（顯示「停用」）與這個主機日永遠不會併入 PRTG（本機來源等，顯示「不適用」）
+        dto.PrtgWorkflowState = workflow.Prtg == WorkflowLegState.Disabled &&
+            workflow.PrtgFailure == HostDayWorkflowState.PrtgNotApplicableReason
+            ? "not-required" : workflow.Prtg.ToString().ToLowerInvariant();
         dto.PrtgReadinessState = workflow.PrtgReadinessState;
         dto.WorkflowRecoveryState = workflow.IsRecoveryWaiting ? "waiting" : null;
         dto.WorkflowRecoveryReason = workflow.RecoveryWaitingReason;

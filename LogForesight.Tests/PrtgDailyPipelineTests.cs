@@ -412,6 +412,46 @@ public class PrtgDailyPipelineTests : IDisposable
     }
 
     /// <summary>
+    /// B-1（每日管線收尾）：腿由父紀錄決定的主機日（本機來源＝不適用、NetIQ 部分取得＝等重查），
+    /// 收尾對帳不以該日評估結果覆寫，版本不推進；適用的 NetIQ 主機日照舊寫成功。
+    /// </summary>
+    [Fact]
+    public async Task 收尾對帳_腿由父紀錄決定的主機日不被評估結果覆寫()
+    {
+        var (_, day, hostStore) = SeedDownSensorForYesterday();
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(_backend));
+        DailyAnalysisRecord Parent(long hostId, AnalysisLogSource source, string? attempt) => new()
+        {
+            HostId = hostId, Host = "B1-" + hostId, Date = day, RiskLevel = RiskLevels.Low,
+            LogSource = source, LatestNetiqAttemptStatus = attempt
+        };
+        var local = Parent(9801, AnalysisLogSource.Local, null);
+        var partial = Parent(9802, AnalysisLogSource.Netiq, NetiqAttemptStatus.Partial);
+        var netiq = Parent(9803, AnalysisLogSource.Netiq, NetiqAttemptStatus.Success);
+        foreach (var record in new[] { local, partial, netiq })
+        {
+            workflow.ParentSucceeded(record.HostId, record.Host, day, "run-1", 0,
+                HostDayWorkflowFingerprint.ForParentRecord(record), prtgEnabled: true, aiEnabled: false);
+            workflow.RecordParentDecidedPrtg(record);
+        }
+        var versions = new[] { local, partial }.ToDictionary(r => r.HostId, r => workflow.Get(r.HostId, day)!.DecisionVersion);
+        var (ctx, _, _, registry) = CreateContext(workflow: workflow);
+
+        await PrtgDailyPipeline.RunAsync(ctx, _backend, hostStore, new[] { day }, Task.CompletedTask, hostIds: null, guard: null);
+
+        Assert.True(registry.IsEvaluated(day));
+        var localLeg = workflow.Get(local.HostId, day)!;
+        Assert.Equal(WorkflowLegState.Disabled, localLeg.Prtg);
+        Assert.Equal(HostDayWorkflowState.PrtgNotApplicableReason, localLeg.PrtgFailure);
+        Assert.Equal(versions[local.HostId], localLeg.DecisionVersion);
+        var partialLeg = workflow.Get(partial.HostId, day)!;
+        Assert.Equal(WorkflowLegState.Waiting, partialLeg.Prtg);
+        Assert.Equal(HostDayWorkflowState.PrtgAwaitingParentReason, partialLeg.PrtgFailure);
+        Assert.Equal(versions[partial.HostId], partialLeg.DecisionVersion);
+        Assert.Equal(WorkflowLegState.Succeeded, workflow.Get(netiq.HostId, day)!.Prtg);
+    }
+
+    /// <summary>
     /// 第二個窗口沿用同步：不打 PRTG，但規則評估與發佈照跑——登錄簿要有內容，
     /// 否則這一趟才落地的主機日拿不到 finding，workflow 也會記成等待。
     /// </summary>

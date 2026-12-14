@@ -121,11 +121,14 @@ public static class HostDayPostProcessor
         r.RecordTiming?.Invoke();
 
         Enter(HostDayPostStep.RegisterParent);
+        var prtgDecidedByParent = false;
         try
         {
             r.Workflow?.ParentSucceeded(r.HostId, r.HostName, r.Date, r.RunId, r.EventCount,
                 HostDayWorkflowFingerprint.ForParentRecord(record), r.PrtgEnabled, r.AiConfigured,
                 parentRecordId: record.RecordId > 0 ? record.RecordId : null);
+            // 本機來源、詳情已清除這類永遠不會併入 PRTG 的主機日，腿在這裡就定案，不等該日評估結果
+            if (r.PrtgEnabled && r.Workflow != null) prtgDecidedByParent = r.Workflow.RecordParentDecidedPrtg(record);
         }
         catch (Exception ex)
         {
@@ -142,7 +145,7 @@ public static class HostDayPostProcessor
         try
         {
             // PRTG 腿與每日管線同一個判準：該日評估完整跑完＝成功，否則等待（停用時 ParentSucceeded 已記為停用）。
-            if (r.PrtgEnabled && r.PrtgFindings.IsPublished(r.Date))
+            if (r.PrtgEnabled && !prtgDecidedByParent && r.PrtgFindings.IsPublished(r.Date))
             {
                 var evaluated = r.PrtgFindings.IsEvaluated(r.Date);
                 r.Workflow?.SetPrtg(r.HostId, r.Date, evaluated ? WorkflowLegState.Succeeded : WorkflowLegState.Waiting,

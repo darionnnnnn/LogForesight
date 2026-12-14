@@ -238,6 +238,40 @@ public class RunMonitorServiceTests : IDisposable
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
 
+    /// <summary>B-2／B-3：永遠不會併入 PRTG 的主機日（本機來源）PRTG 腿顯示不適用；全站未啟用的停用仍是停用</summary>
+    [Fact]
+    public void 單日逐主機_本機來源主機日PRTG腿為不適用_全站未啟用仍為停用()
+    {
+        var dir = Path.Combine(_attemptDir, "wf-applicability");
+        Directory.CreateDirectory(dir);
+        var wfBackend = new StorageBackend(new StorageSettings
+        {
+            Type = "Sqlite", ConnectionString = $"Data Source={Path.Combine(dir, "wf.db")};Pooling=False"
+        }, dir);
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(wfBackend));
+        var service = new RunMonitorService(Runs(), _hosts, Records(), new FakeUserStore(), Options(), _displayNames,
+            workflow: workflow);
+        var dataDate = DateTime.Today.AddDays(-1);
+        var local = _hosts.Upsert(new WebHost { HostName = "srv-local", Source = "local" });
+        var off = _hosts.Upsert(new WebHost { HostName = "srv-prtg-off", Source = "netiq" });
+        var localRecord = Rec(local.HostId, local.HostName, dataDate);
+        localRecord.LogSource = AnalysisLogSource.Local;
+        workflow.ParentSucceeded(local.HostId, local.HostName, dataDate, "run-1", 0,
+            HostDayWorkflowFingerprint.ForParentRecord(localRecord), prtgEnabled: true, aiEnabled: false);
+        Assert.True(workflow.RecordParentDecidedPrtg(localRecord));
+        workflow.ParentSucceeded(off.HostId, off.HostName, dataDate, "run-1", 0,
+            HostDayWorkflowFingerprint.ForParentRecord(Rec(off.HostId, off.HostName, dataDate)), prtgEnabled: false, aiEnabled: false);
+
+        var rows = service.GetDayDetailPage(dataDate, 1, 100, null, null).Items;
+
+        var localRow = Assert.Single(rows, row => row.HostName == local.HostName);
+        Assert.Equal("not-required", localRow.PrtgWorkflowState);
+        Assert.Equal("not-required", localRow.PrtgReadinessState);
+        var offRow = Assert.Single(rows, row => row.HostName == off.HostName);
+        Assert.Equal("disabled", offRow.PrtgWorkflowState);
+        Assert.Equal("not-required", offRow.PrtgReadinessState);
+    }
+
     [Fact]
     public void 單日逐主機分頁_排序與原本前端同語意_分頁接續()
     {

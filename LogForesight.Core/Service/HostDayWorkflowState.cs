@@ -75,6 +75,16 @@ public sealed class HostDayWorkflowState
     public bool IsRecoveryWaiting => RecoveryWaitingRecordId.HasValue &&
         RecoveryWaitingWriteRevision.HasValue && !string.IsNullOrWhiteSpace(RecoveryWaitingReason);
 
+    /// <summary>PRTG 腿不適用（本機來源、來源不明、詳情已清除）的原因代碼：腿記為停用並帶這個原因，執行總表顯示「不適用」。</summary>
+    public const string PrtgNotApplicableReason = "prtg-not-applicable";
+
+    /// <summary>NetIQ 部分取得或失敗、等重查的原因代碼：腿維持待補。</summary>
+    public const string PrtgAwaitingParentReason = "parent-not-eligible-for-prtg";
+
+    /// <summary>PRTG 腿由父紀錄的適用性決定（不適用或等重查），不由該日 PRTG 評估結果決定。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PrtgDecidedByParent => PrtgFailure is PrtgNotApplicableReason or PrtgAwaitingParentReason;
+
     /// <summary>PRTG 腿的就緒狀態：該主機日的 PRTG 評估完成即就緒（資料不足的 sensor 原因另見數值就緒度，不阻擋主機日）。</summary>
     public string PrtgReadinessState => IsRecoveryWaiting ? "recovery-waiting" : Prtg == WorkflowLegState.Disabled ? "not-required" :
         Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Degraded ? "ready" : "waiting";
@@ -584,14 +594,35 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         ClearPrtgEvidenceDeadline(state);
     }
 
+    /// <summary>
+    /// 依父紀錄的 PRTG 適用性寫 PRTG 腿（分析後處理在登記父紀錄後呼叫；全站 PRTG 啟用時才呼叫）。
+    /// 回傳 true＝腿由父紀錄決定（不適用或等重查），呼叫端不再以該日評估結果覆寫；
+    /// 適用時清掉先前「等重查」留下的原因，讓腿回到由評估結果決定。
+    /// </summary>
+    public bool RecordParentDecidedPrtg(LogForesight.Core.Models.DailyAnalysisRecord record)
+    {
+        var decided = false;
+        store.Update(record.HostId, record.Date, state =>
+        {
+            if (ExpectedParentDecidedPrtg(state, record) is not { } expected)
+            {
+                if (state.PrtgFailure == HostDayWorkflowState.PrtgAwaitingParentReason) state.PrtgFailure = null;
+                return;
+            }
+            decided = true;
+            if (state.Prtg != expected.Leg || state.PrtgFailure != expected.Reason)
+                ApplyRecoveredPrtg(state, expected.Leg, false, null, null, expected.Reason);
+        });
+        return decided;
+    }
+
     public HostDayWorkflowState SetPrtg(long hostId, DateTime date, WorkflowLegState result,
         bool evidenceReady, string? evidenceFingerprint = null, DateTime? now = null, string? failure = null) =>
         store.Update(hostId, date, state =>
         {
             var instant = now ?? DateTime.Now;
             state.PrtgAttemptAtUtc = DateTime.UtcNow;
-            state.PrtgFailure = result is WorkflowLegState.Failed or WorkflowLegState.Degraded or WorkflowLegState.Waiting
-                ? failure : null;
+            state.PrtgFailure = PrtgFailureFor(result, failure);
             if (result == WorkflowLegState.Waiting && !evidenceReady)
             {
                 if (state.PrtgFingerprint != null || state.PrtgEvidenceReadyAt != null || state.Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Degraded)
@@ -1064,8 +1095,8 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
                     if (state.Prtg != WorkflowLegState.Disabled)
                         ApplyRecoveredPrtg(state, WorkflowLegState.Disabled, false, null, null, null);
                 }
-                else if (!record.CanSupplementWithPrtg())
-                    ApplyRecoveredPrtg(state, WorkflowLegState.Waiting, false, null, null, "parent-not-eligible-for-prtg");
+                else if (ExpectedParentDecidedPrtg(state, record) is { } decided)
+                    ApplyRecoveredPrtg(state, decided.Leg, false, null, null, decided.Reason);
             }
 
             ApplyRecoveredAi(state, record, aiEnabled);
@@ -1130,13 +1161,17 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         state.AiFailure = null;
     }
 
+    /// <summary>腿的原因代碼：失敗、降級、待補帶原因；停用只帶「不適用」（全站未啟用的停用沒有原因）。</summary>
+    private static string? PrtgFailureFor(WorkflowLegState result, string? failure) =>
+        result is WorkflowLegState.Failed or WorkflowLegState.Degraded or WorkflowLegState.Waiting ? failure
+        : result == WorkflowLegState.Disabled && failure == HostDayWorkflowState.PrtgNotApplicableReason ? failure : null;
+
     private static void ApplyRecoveredPrtg(HostDayWorkflowState state, WorkflowLegState result, bool evidenceReady,
         string? evidenceFingerprint, DateTime? now, string? failure)
     {
         var instant = now ?? DateTime.Now;
         state.PrtgAttemptAtUtc = DateTime.UtcNow;
-        state.PrtgFailure = result is WorkflowLegState.Failed or WorkflowLegState.Degraded or WorkflowLegState.Waiting
-            ? failure : null;
+        state.PrtgFailure = PrtgFailureFor(result, failure);
         if (result == WorkflowLegState.Waiting && !evidenceReady)
         {
             if (state.PrtgFingerprint != null || state.PrtgEvidenceReadyAt != null || state.Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Degraded)
@@ -1198,6 +1233,23 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         state.AiFailure = null;
     }
 
+    /// <summary>
+    /// 父紀錄的適用性決定 PRTG 腿時，腿應該是什麼（<see cref="LogForesight.Core.Models.DailyAnalysisRecord.PrtgApplicability"/>）；
+    /// null＝適用，腿由該日 PRTG 評估結果決定，復原不重判。詳情已清除且腿已有結果（成功、停用）的維持原狀。
+    /// </summary>
+    internal static (WorkflowLegState Leg, string Reason)? ExpectedParentDecidedPrtg(HostDayWorkflowState state,
+        LogForesight.Core.Models.DailyAnalysisRecord record) => record.PrtgApplicability() switch
+    {
+        LogForesight.Core.Models.PrtgApplicability.AwaitingParent =>
+            (WorkflowLegState.Waiting, HostDayWorkflowState.PrtgAwaitingParentReason),
+        LogForesight.Core.Models.PrtgApplicability.NotApplicable when record.DetailPruned &&
+            state.Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Disabled &&
+            state.PrtgFailure != HostDayWorkflowState.PrtgNotApplicableReason => null,
+        LogForesight.Core.Models.PrtgApplicability.NotApplicable =>
+            (WorkflowLegState.Disabled, HostDayWorkflowState.PrtgNotApplicableReason),
+        _ => null
+    };
+
     private static bool IsRecoveryStateCurrent(HostDayWorkflowState state,
         LogForesight.Core.Models.DailyAnalysisRecord record, bool prtgEnabled, bool aiEnabled)
     {
@@ -1215,9 +1267,9 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         {
             if (state.Prtg != WorkflowLegState.Disabled) return false;
         }
-        else if (!record.CanSupplementWithPrtg())
+        else if (ExpectedParentDecidedPrtg(state, record) is { } decided)
         {
-            if (state.Prtg != WorkflowLegState.Waiting || state.PrtgFailure != "parent-not-eligible-for-prtg") return false;
+            if (state.Prtg != decided.Leg || state.PrtgFailure != decided.Reason) return false;
         }
         var candidate = aiEnabled && !record.DetailPruned && record.RiskLevel != RiskLevels.Low;
         if (record.AiAnalyzed) return state.Ai == WorkflowLegState.Succeeded && state.AiInputVersion == state.DecisionVersion && state.AiResultVersion == state.DecisionVersion;
