@@ -1571,8 +1571,16 @@ public sealed class CalibrationService
         {
             if (candidateHostDays < CalibrationConstants.ResidualAvailableHostDays)
             {
-                explanations.Add("請確認 4625／4771 與 Linux 登入失敗規則為啟用狀態、分析排程正常執行");
-                explanations.Add($"目前只有 {candidateHostDays} 個候選主機日，需要 {CalibrationConstants.ResidualAvailableHostDays} 個；可擴大分析天數或等待資料累積");
+                // 候選存在、只是因容量沒納入判定時，原因不是規則沒啟用或資料還沒累積（容量說明在下方交代）
+                if (capture.AllCandidateHostDays >= CalibrationConstants.ResidualAvailableHostDays)
+                {
+                    explanations.Add($"納入判定的只有 {candidateHostDays} 個候選主機日，需要 {CalibrationConstants.ResidualAvailableHostDays} 個");
+                }
+                else
+                {
+                    explanations.Add("請確認 4625／4771 與 Linux 登入失敗規則為啟用狀態、分析排程正常執行");
+                    explanations.Add($"目前只有 {candidateHostDays} 個候選主機日，需要 {CalibrationConstants.ResidualAvailableHostDays} 個；可擴大分析天數或等待資料累積");
+                }
             }
             if (distinctDays < CalibrationConstants.ResidualAvailableDays)
             {

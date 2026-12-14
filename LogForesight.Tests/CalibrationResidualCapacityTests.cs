@@ -439,6 +439,8 @@ public sealed class CalibrationResidualCapacityTests : IDisposable
         Assert.Contains(item.Explanations, text => text.StartsWith("資料量超過上限，殘留判定只納入", StringComparison.Ordinal) &&
                                                    text.Contains($"有 {seeds.Count} 筆候選因此未判定", StringComparison.Ordinal));
         Assert.DoesNotContain(item.Explanations, text => text.Contains("物件圖") || text.Contains("反序列化"));
+        // 全部候選本來就不到門檻（40 個主機日）：規則與累積的提示照舊
+        Assert.Contains(item.Explanations, text => text.Contains("規則為啟用狀態"));
 
         // 列數上限同樣走排除：每天 4 列，40 列放得下 D18..D9
         var rows40 = Capture(CreateService(rowLimit: 40));
@@ -450,6 +452,23 @@ public sealed class CalibrationResidualCapacityTests : IDisposable
         Assert.Empty(rows3.Rows);
         var rowsAll = Capture(CreateService(rowLimit: 19 * 4));
         Assert.Null(rowsAll.HistoryCoverageFrom);
+    }
+
+    /// <summary>
+    /// 候選夠多（11 台 × 20 天＝220 個主機日，過「可用」門檻）、只是因資料量全數沒納入判定：
+    /// 說明不得叫人檢查規則是否啟用或等資料累積（那不是原因），只講納入了多少與容量原因。
+    /// </summary>
+    [Fact]
+    public void C1_5_候選足夠但因容量全數未納入時說明不叫人檢查規則()
+    {
+        Insert(DenseSeeds(hosts: 11, days: 20));
+        var item = CreateService(retainedLimit: 1).AssessStatus(Anchor, forceRefresh: true).ResidualCredentialThresholds;
+
+        Assert.Equal(CalibrationStatus.Insufficient, item.Status);
+        Assert.Equal(0, Convert.ToInt32(item.KeyMetrics["CandidateHostDays"]));
+        Assert.DoesNotContain(item.Explanations, text => text.Contains("規則為啟用狀態") || text.Contains("等待資料累積"));
+        Assert.Contains(item.Explanations, text => text.StartsWith("納入判定的只有 0 個候選主機日", StringComparison.Ordinal));
+        Assert.Contains(item.Explanations, text => text.StartsWith("資料量超過上限，殘留判定只納入", StringComparison.Ordinal));
     }
 
     // ── C1-6 ──────────────────────────────────────────────────────
