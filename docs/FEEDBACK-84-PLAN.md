@@ -33,6 +33,7 @@
 | A | AI 段的報告註記不再改到父指紋；已被重設的主機日由既有復原機制補回 | 中 | 無 |
 | B | 「這個主機日需不需要 PRTG 腿」收成單一判定；不適用的主機日顯示「不適用」 | 小到中 | 在 A 之後（同一檔案） |
 | C | 校準數值匯出：殘留歷史只留需要的欄位、超過上限時留最近的資料並揭露、錯誤狀態版面 | 中 | 無 |
+| D | 舊 Bootstrap 徽章寫法改成設計系統標記（BACKLOG「舊的 Bootstrap 徽章寫法」，C2 動到校準卡使觸發條件成立；使用者 2026-12-14 指示本輪一起改） | 小到中 | 在 C2 之後（同一頁） |
 
 順序：A → B → C。A 與 B 都改 `HostDayWorkflowState.cs`，不並行；C 檔案不重疊，可與 A／B 並行（各自 worktree）。
 
@@ -48,6 +49,7 @@
 | B | PRTG 腿適用性單一判定與顯示 | 主代理 | B-1～B-8 |
 | C1 | 殘留歷史與候選的載入方式、超過上限的行為與揭露 | 主代理先寫會紅的測試；Sonnet 5.5 subagent 實作 | C1-1～C1-13 |
 | C2 | 校準卡的揭露文字、錯誤狀態版面、說明書 | 主代理（套 `ui-ux-pro-max`） | C2-1～C2-5 |
+| D | 24 處舊徽章改寫、守門測試、行為測試替身同步、畫面量測 | 主代理（套 `ui-ux-pro-max`） | D-1～D-8 |
 | 收官 | 逐列核對第 10 節、現行文件與 BACKLOG 同步、兩平台全量 | 主代理 | Z-1～Z-4 |
 
 每個階段的交辦規格都寫明：既有測試與契約衝突時停下回報，不得改寫既有斷言去配合契約。
@@ -207,6 +209,47 @@
 3. 錯誤訊息不出現「物件圖」「反序列化」這類內部用語，附下一步。〔C2-4〕
 4. 說明書（`HelpContent/20-prtg.md`）的校準段落補一句「資料量太大時只算最近的資料，卡片會寫明算到哪一天」，句長與用詞照 HELP-WRITING-GUIDE。〔C2-5〕
 
+## 6a. 批次 D：舊徽章寫法改成設計系統標記
+
+### 現況與核對結果
+
+DESIGN-SYSTEM §8.8：一般標記是 `lf-badge lf-badge--<變體>`（圓點加文字、無底無框），顏色只留給需要處理的訊號；舊的 `badge bg-*`／`text-bg-*` 不再新增，但沒有守門，所以存量一直留著。2026-12-14 在 `wwwroot/js` 與 `Views` 盤點（`grep "badge bg-|text-bg-|PRTG_OUTCOME_META"`）：
+
+| # | 位置 | 內容 | 現況 |
+|---|---|---|---|
+| 1～5 | `prtg-calibration.js` `getBadgeClass` | 校準卡狀態：充足／可用／不足／無法取得／其他 | `badge bg-success`、`bg-info text-dark`、`bg-warning text-dark`、`bg-secondary`×2 |
+| 6～9 | `Prtg.cshtml` 校準卡 | 四張卡的初始「尚未計算」 | `badge bg-secondary`，由 #1～5 改寫類別 |
+| 10～15 | `Prtg.cshtml` 主機對應摘要 | 已對應、衝突、名稱不一致、已排除 IP、白名單 sensor、其中已對應 六個計數 | 六種底色（含 `bg-primary`、`bg-info`），同一列的「未對應主機」已是純數字（`lf-text-data`） |
+| 16～18 | `prtg-admin.js` `mirrorKindBadge` | 衝突型別：IP 對多主機／名稱對多主機／其他 | `bg-info`、`bg-warning`、`bg-secondary` |
+| 19 | `prtg-admin.js` 對應清單 | 「PRTG 已無此裝置」 | `text-bg-warning` |
+| 20 | `prtg-admin.js` 監看範圍 | 已選 sensor 標籤（內含移除鈕） | `text-bg-secondary`，移除鈕是白色 `btn-close-white` |
+| 21 | `runs.js` `PRTG_OUTCOME_META`／`renderPrtgBadge` | 執行總表 PRTG 結局：未啟用／成功／部分失敗／失敗／無產出 | 以 `bg` 欄位組 `badge bg-*` |
+| 22 | `dashboard.js` | 問題列「已標誤報」 | `badge bg-secondary` |
+| 23 | `rules.js` 抑制清單 | 對象型別（規則／主機…） | `badge text-bg-secondary` |
+| 24 | `settings.js` 健康頁記憶體卡 | 「警示」 | `badge text-bg-warning` |
+
+不在範圍：`core/ui.js` 的 toast（`text-bg-${type}` 是 toast 底色，不是標記）、`setup.js` 進度條的 `bg-success`、`core/format.js` 的註解。
+
+受影響的既有測試（改寫時一併同步，不是推翻契約）：`HealthAttentionGuardTests` 以「警示樣式」辨認健康頁的警示卡（`statusBadge(…'warning')` 已在它的正規式內）；`misc-pages.behavior.mjs` 斷言記憶體卡含 `badge text-bg-warning`，且 PRTG 欄的替身寫了 `bg` 欄位；`runs-timeline.behavior.mjs` 以原文切出 `PRTG_OUTCOME_META`＋`renderPrtgBadge`，只注入 `document`；`PrtgOutcomeNoOutputTests` 只檢查結局鍵，不受影響。
+
+### 定案 D
+
+1. **JS 建立的標記一律走 `statusBadge(文字, 變體)`**（`core/format.js`，§8.6 共用出口），不手寫 `lf-badge` 類別字串。頁面新增匯入時，切函式執行的行為測試替身補一份。〔D-1、D-3〕
+2. **變體對照**（顏色只留給需要處理的訊號）〔D-2〕：
+   - 校準狀態：充足 `success`、可用 `info`、不足 `warning`、無法取得與其他 `neutral`；初始「尚未計算」`neutral`。卡片上的徽章是頁面固定元素（有 id），以類別 `lf-badge lf-badge--<變體>` 改寫，變體對照只寫在 `prtg-calibration.js` 一處。
+   - 衝突型別：名稱對多主機 `warning`、IP 對多主機 `info`、其他 `neutral`；「PRTG 已無此裝置」`warning`。
+   - 執行總表 PRTG 結局：`PRTG_OUTCOME_META` 的 `bg` 欄位改為 `variant`：成功 `success`、部分失敗與無產出 `warning`、失敗 `danger`、未啟用 `neutral`。
+   - 「已標誤報」、抑制對象型別 `neutral`；健康頁「警示」`warning`（健康頁警示判定照舊認得，`HealthAttentionGuardTests` 必須維持綠）。
+3. **主機對應摘要的六個計數改成純數字**（`lf-text-data`，比照同一列的「未對應主機」）：計數不是狀態，六種底色只是裝飾。只有「衝突主機」在大於 0 時加 `warning` 標記（需要處理），為 0 時是純數字；判斷只在寫入計數的那一處。〔D-4〕
+4. **已選 sensor 標籤**是 §8.8 的「標籤外觀例外」（內含移除鈕，`:has(> button)` 細框、無圓點）：改成 `statusBadge` 外殼加移除鈕；移除鈕改成一般 `btn-close`（白色版本在無底標籤上看不見），點擊區維持 24×24 以上。〔D-5〕
+5. **守門**：新增測試掃 `wwwroot/js/pages`、`wwwroot/js/core` 與 `Views`，類別字串裡不得出現 Bootstrap 的 `badge` 類別與 `bg-*`／`text-bg-*` 組合（toast 與進度條以白名單列出理由）；先在未修正的程式確認它紅。DESIGN-SYSTEM §8.8 的「不再新增」改寫成「守門測試禁止」。〔D-1〕
+6. 不改：標記的樣式（`components.css`）、`statusBadge` 本身、各處的文字內容與位置。
+
+### 明確不做（批次 D）
+
+- 不新增標記變體或樣式；不調整圓點顏色。
+- 不把其他頁的「計數」一併改寫（本批只處理盤點表內的 24 處）。
+
 ## 7. 角色走查
 
 以四種人各走一次本輪改到的操作，列出走查發現與處置。走查的對象是「挑剔但講理」的讀者：畫面說的話要對得起實際狀態。
@@ -326,6 +369,19 @@
 | C2-3 | 重新計算成功後先前的錯誤訊息不再顯示 | 行為測試 |
 | C2-4 | 校準回應的錯誤訊息不含「物件圖」「反序列化」 | 控制器測試＋`git grep` 使用者可見字串 |
 | C2-5 | 說明書新增句通過句長與結構守門 | `HelpContentServiceTests|HelpWritingGuide` |
+
+### 批次 D
+
+| 編號 | 驗收 | 怎麼驗 |
+|---|---|---|
+| D-1 | `wwwroot/js` 與 `Views` 沒有 Bootstrap `badge` 類別與 `bg-*`／`text-bg-*` 標記寫法（白名單只有 toast 與進度條） | 新守門測試；先在未修正的程式確認紅 |
+| D-2 | 校準狀態四種與未知值、執行總表五種結局各對到定案的變體；文字不變 | 行為測試（`prtg-calibration`、`runs-timeline`） |
+| D-3 | 健康頁記憶體卡警示為真時有 `warning` 標記；`HealthAttentionGuardTests` 綠 | 行為測試＋守門 |
+| D-4 | 衝突主機為 0 時是純數字、大於 0 時是 `warning` 標記；其餘五個計數是純數字 | 行為測試（`prtg-mirror-refresh` 或新增案例） |
+| D-5 | 已選 sensor 標籤的移除鈕在標籤上看得見（不是白色）、點擊區 ≥ 24×24 | 量測情境（`PRTG維護` 監看範圍）＋截圖目視 |
+| D-6 | 改到的頁面（PRTG 維護各頁籤、排程作業、儀表板、規則維護、設定健康頁）五個寬度六項量測為 0；`守門-每列至多一個有底色的標記` 綠 | 量測工具既有情境 |
+| D-7 | 前端定向篩選全綠（`UiTests|JsModuleImport|BehaviorTests|ApiTimeout|NodeRuntimeTests|DesignSystemGuard|HealthAttentionGuard|PrtgOutcome`） | `dotnet test` 定向 |
+| D-8 | BACKLOG 刪除「舊的 Bootstrap 徽章寫法」；DESIGN-SYSTEM §8.8 改寫 | `DocNarrativeGuardTests`＋diff |
 
 ### 收官
 
