@@ -108,6 +108,13 @@ function renderThresholds(cardKey, thresholds) {
     }
 }
 
+/** 指標值為零或空：揭露類指標（只在有排除時才有意義）此時不顯示 */
+const isEmptyMetric = value => value == null || value === '' || value === 0;
+
+/**
+ * metricLabels 每列：[鍵, 標籤, 顯示覆寫?, 選項?]；選項 { hideWhenEmpty: true } 的列在值為零或空時不顯示，
+ * { format: v => 字串 } 自訂顯示。
+ */
 function renderCard(cardKey, itemData, metricLabels) {
     if (!itemData) return;
 
@@ -121,10 +128,12 @@ function renderCard(cardKey, itemData, metricLabels) {
     if (metricsContainer) {
         metricsContainer.replaceChildren();
         if (itemData.keyMetrics) {
-            for (const [key, label, displayOverride] of metricLabels) {
+            for (const [key, label, displayOverride, options] of metricLabels) {
                 if (key in itemData.keyMetrics) {
                     const rawVal = itemData.keyMetrics[key];
-                    const displayVal = displayOverride ?? (typeof rawVal === 'number' ? formatNumber(rawVal) : String(rawVal));
+                    if (options?.hideWhenEmpty && isEmptyMetric(rawVal)) continue;
+                    const displayVal = displayOverride ?? (options?.format ? options.format(rawVal)
+                        : typeof rawVal === 'number' ? formatNumber(rawVal) : String(rawVal));
                     metricsContainer.appendChild(createMetricRow(label, displayVal));
                 }
             }
@@ -203,7 +212,12 @@ function renderAssessment(data) {
         ['DistinctCoverageDays', '相異涵蓋天數'],
         ['SampledCandidates', '已取樣候選數'],
         ['TruncatedRatio', '明細截斷比例'],
-        ['MatchedCount', '現行門檻命中數']
+        ['MatchedCount', '現行門檻命中數'],
+        // 容量揭露：資料量超過上限、只判定了一部分時才出現（後端說明另有一句白話）
+        ['HistoryCoverageFrom', '歷史只納入', undefined, { hideWhenEmpty: true, format: date => `${date} 起` }],
+        ['CandidatesExcludedByCapacity', '因資料量未判定的候選（筆）', undefined, { hideWhenEmpty: true }],
+        ['CandidatesBeyondCountLimit', '超過筆數上限未取的候選（筆）', undefined, { hideWhenEmpty: true }],
+        ['RecordsSkippedOversize', '內容過大而略過的紀錄（筆）', undefined, { hideWhenEmpty: true }]
     ]);
 
     const sizeHint = document.getElementById('calibration-export-size-hint');
@@ -243,14 +257,15 @@ function renderAssessment(data) {
 }
 
 /**
- * 判定查詢是四項重查詢（含逐筆反序列化），動輒數十秒（回饋第 45 輪 B7）：
- * 過去只有按鈕忙碌樣式，四張卡停在空狀態不動，看起來像沒反應。
- * 四張卡先放骨架列，狀態那行放 spinner；失敗時由 guardLoad 收成可重試的狀態
+ * 判定查詢是四項重查詢，動輒數十秒：四張卡先放骨架列，狀態那行放 spinner。
+ * 失敗時由 guardLoad 收成可重試的狀態：說明與「重試」放在工具列下方的整寬區塊（calibration-empty），
+ * 按鈕旁的狀態列只清空——放進狀態列會把「重新計算」擠到垂直置中；四張卡收起，成功（含重試成功）時再出現並清掉錯誤區塊
  * （錯誤 toast 由 api.js 統一發，這裡不再自己發一次）。
  */
 async function runAssessment() {
     const calcBtn = document.getElementById('calibration-calc-btn');
     const hintEl = document.getElementById('calibration-status-hint');
+    const errorEl = document.getElementById('calibration-empty');
     const metricEls = CARD_KEYS
         .map(key => document.getElementById(`metrics-${key}`))
         .filter(Boolean);
@@ -261,12 +276,15 @@ async function runAssessment() {
     metricEls.forEach(el => renderLoading(el, 3));
 
     try {
-        await guardLoad([hintEl, ...metricEls], async () => {
+        const ok = await guardLoad([errorEl, hintEl, ...metricEls], async () => {
             // 四項重查詢動輒數十秒，預設 60 秒會把它打成逾時
             const data = await api.get(`/api/admin/calibration/status`, { timeoutMs: 300000 });
+            showCards();
             renderAssessment(data);
             toast('校準指標評估計算完成', 'success');
+            return true;
         });
+        if (!ok) document.getElementById('calibration-cards')?.classList.add('d-none');
     } finally {
         restore();
     }

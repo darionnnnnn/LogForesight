@@ -1767,6 +1767,52 @@
     ]
   },
   {
+    "name": "PRTG維護-校準判定失敗狀態",
+    "role": "ui-admin",
+    "path": "/admin/prtg#probe",
+    "allowStatus": [
+      413
+    ],
+    "allowConsole": [
+      "[load]"
+    ],
+    "steps": [
+      {
+        "faultApi": {
+          "fail": {
+            "/api/admin/calibration/status": 413
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "[data-panel=\"probe\"]:not(.d-none)"
+      },
+      {
+        "click": "#prtg-calibration-advanced summary"
+      },
+      {
+        "markRect": [
+          "#calibration-calc-btn"
+        ]
+      },
+      {
+        "click": "#calibration-calc-btn"
+      },
+      {
+        "waitFor": "#calibration-empty .lf-empty"
+      },
+      {
+        "sameRect": 1
+      },
+      {
+        "evalAssert": "const hint=document.querySelector('#calibration-status-hint'); const err=document.querySelector('#calibration-empty'); const issues=[]; if(hint.textContent.includes('載入失敗')) issues.push('錯誤說明放在按鈕旁的狀態列'); if(!err.textContent.includes('載入失敗')||!err.querySelector('button')) issues.push('錯誤區塊缺說明或重試'); if(!document.querySelector('#calibration-cards').classList.contains('d-none')) issues.push('失敗時四張卡仍顯示骨架'); return issues.length?issues.join('；'):null;"
+      }
+    ]
+  },
+  {
     "name": "PRTG維護-歷史回填頁籤",
     "role": "ui-admin",
     "path": "/admin/prtg#selected-backfill",
