@@ -1507,9 +1507,9 @@ public sealed class CalibrationService
                 .Select(r => r.RecordDate.Date).Distinct().Count();
             cancellationToken.ThrowIfCancellationRequested();
             var residual = BuildResidualCandidateRowsCore(ctx, anchor, settings.RawEventRetentionDays, cancellationToken, budget);
-            // 狀態只算實際納入判定的範圍：沒有排除時與全部候選相同
+            // 狀態只算實際納入判定的範圍（回看窗不完整、容量或單筆超限、超過筆數上限未取的都不算）：沒有排除時與全部候選相同
             var included = residual.HasExclusions
-                ? CountIncludedCandidateScope(ctx, cutoff, anchor.Date, residual)
+                ? (HostDays: residual.IncludedHostDayCount, Days: residual.IncludedDates.Count)
                 : (HostDays: candidateHostDays, Days: distinctDays);
             return (AllCandidateHostDays: candidateHostDays, Included: included, Residual: residual);
         });
@@ -1660,26 +1660,6 @@ public sealed class CalibrationService
     }
 
     /// <summary>
-    /// 有排除時，狀態用的候選主機日數與相異天數只算納入判定的範圍：
-    /// 早於「涵蓋起日＋6 天」的候選整段不算（以查詢下推），再扣掉其餘因容量或單筆超限而所有紀錄都未判定的主機日。
-    /// 相異天數只扣「當天已取的候選全部未判定」的日期。
-    /// </summary>
-    private static (int HostDays, int Days) CountIncludedCandidateScope(LfDbContext ctx, DateTime cutoff,
-        DateTime anchorDate, ResidualCandidateCapture residual)
-    {
-        var query = CandidateRecordsQuery(ctx, cutoff, anchorDate);
-        if (residual.JudgedFrom is { } judgedFrom)
-            query = query.Where(r => r.RecordDate >= judgedFrom);
-        var hostDays = query.Select(r => new { r.HostId, Date = r.RecordDate.Date }).Distinct().Count();
-        var days = query.Select(r => r.RecordDate.Date).Distinct().Count();
-        var excluded = residual.ExcludedHostDays
-            .Where(hostDay => residual.JudgedFrom is not { } from || hostDay.Date >= from).ToList();
-        var excludedDays = excluded.Select(hostDay => hostDay.Date).Distinct()
-            .Count(day => !residual.IncludedDates.Contains(day));
-        return (Math.Max(0, hostDays - excluded.Count), Math.Max(0, days - excludedDays));
-    }
-
-    /// <summary>
     /// 殘留候選列由同一個 read snapshot 計算，供摘要與匯出共用；不跨請求快取，
     /// 因為 NetIQ 日誌可在同一錨點日期內新增或修正。
     /// </summary>
@@ -1729,7 +1709,8 @@ public sealed class CalibrationService
 
     /// <summary>
     /// 殘留候選的計算結果與容量揭露。<see cref="JudgedFrom"/>＝涵蓋起日＋6 天（早於它的候選回看窗不完整，不判定）；
-    /// <see cref="ExcludedHostDays"/> 是已取的候選全部未判定的主機日，<see cref="IncludedDates"/> 是至少一筆候選納入判定的日期。
+    /// <see cref="ExcludedHostDays"/> 是已取的候選全部未判定的主機日，<see cref="IncludedHostDayCount"/>／<see cref="IncludedDates"/>
+    /// 是至少一筆候選納入判定的主機日數與日期——超過筆數上限未取的候選不在其中。
     /// </summary>
     internal sealed record ResidualCandidateCapture(
         List<CalibrationResidualCandidateRow> Rows,
@@ -1739,9 +1720,10 @@ public sealed class CalibrationService
         int CandidatesBeyondCountLimit,
         int RecordsSkippedOversize,
         IReadOnlyCollection<(long HostId, DateTime Date)> ExcludedHostDays,
+        int IncludedHostDayCount,
         IReadOnlySet<DateTime> IncludedDates)
     {
-        public bool HasExclusions => JudgedFrom.HasValue || ExcludedHostDays.Count > 0;
+        public bool HasExclusions => JudgedFrom.HasValue || ExcludedHostDays.Count > 0 || CandidatesBeyondCountLimit > 0;
     }
 
     /// <summary>殘留歷史的單頁內容讀取上限（每筆估 128＋2 × 字數）；與候選單頁上限同值。</summary>
@@ -2004,6 +1986,7 @@ public sealed class CalibrationService
             beyondCountLimit,
             oversizeRecordIds.Count,
             excludedHostDays,
+            includedHostDays.Count,
             includedHostDays.Select(hostDay => hostDay.Date).ToHashSet());
     }
 

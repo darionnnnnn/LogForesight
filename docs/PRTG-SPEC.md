@@ -519,6 +519,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
   復原對帳、復原的現況判定（`HostDayWorkflowState.ExpectedParentDecidedPrtg`）。不適用記為停用＋`prtg-not-applicable`（主機日可整體完成，執行總表顯示「不適用」），
   等父紀錄記為等待＋`parent-not-eligible-for-prtg`；由父紀錄決定的腿（`PrtgDecidedByParent`）每日管線收尾不覆寫。
   父紀錄之後轉為適用（例：帳本把 NetIQ 嘗試狀態就地回寫為成功）時，後處理與復原把腿放回不帶原因、沒有嘗試時間的等待（`ReleaseParentDecidedPrtg`），交給每日評估或下一條的補回；全站停用 PRTG 時腿一律是不帶原因的停用。
+  PRTG 腿成功表示該日評估完成，不表示 finding 已併進這筆紀錄：finding 只在發佈當下與紀錄寫入時併入當時適用的紀錄，之後才轉為適用的主機日不補併。
 - **被重設的主機日由復原補回**（`PrtgTrackingBackfill`）：父紀錄未變動、帳本已是現況時，若 PRTG 腿適用且為等待、沒有失敗原因與嘗試時間、
   `DecisionVersion` > 1（或為 1 但案件計畫已結）、帳本靜置滿 30 分鐘、該日最新逐日統計為評估完成（success／partial／no_output 且不需重評），就把 PRTG 腿補為成功；
   案件計畫未結的，把當日問題的案件意圖記為略過（`tracking_reset`），不建案、不派工、不推進版本，所以不觸發補寄通知。復原每輪結果與記錄檔含 `backfilled` 筆數。
@@ -633,7 +634,7 @@ AI prompt 的【PRTG 監控訊號】區塊只餵已判定、未抑制的 finding
 - **殘留判定的容量規則**（其他校準項仍是超過上限就拒絕）：回看歷史由新到舊逐筆讀，只保留日期與明細的帳號／來源，到記憶體上限時在整日邊界停止，
   只保留最近的足夠資料量；`HistoryCoverageFrom` 寫實際納入的最早日期，回看窗超出它的候選不判定、計入 `CandidatesExcludedByCapacity`。
   候選先取中繼資料再逐頁讀內容，超過筆數上限的計入 `CandidatesBeyondCountLimit`；單筆內容超過上限只略過該筆（`RecordsSkippedOversize`），不讓整份失敗。
-  判定狀態只以納入範圍計算，說明另有一句白話寫明排除了什麼。
+  判定狀態只以納入範圍計算（不判定、略過與超過筆數上限未取的都不算），說明另有一句白話寫明排除了什麼。
 - 規則門檻重放的「現在」取自注入的時鐘（`StorageBackend.Clock`）：評估日是今天時，當日仍 Down 的持續分鐘只算到評估時刻（`PrtgRuleEvaluator.Evaluate` 的 `asOf`），不算到午夜；過去日照算到當日結束。每日管線不傳 `asOf`。
 - 匯出閘門：四項皆達「可用」才解鎖，否則勾「仍要匯出」覆寫；兩者都寫稽核。
 

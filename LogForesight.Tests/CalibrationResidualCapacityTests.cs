@@ -593,6 +593,20 @@ public sealed class CalibrationResidualCapacityTests : IDisposable
         Assert.Equal(40 * 16, Convert.ToInt32(item.KeyMetrics["CandidatesExcludedByCapacity"]));
     }
 
+    [Fact]
+    public void C1_9_只超過筆數上限時狀態只算已取的候選()
+    {
+        // 100 台 × 51 天＝5,100 筆候選，由新到舊取 5,000 筆：最舊一天的 100 筆未取，狀態不得把它們算進去
+        var seeds = DenseSeeds(hosts: 100, days: 51);
+        Insert(seeds);
+        var item = CreateService().AssessStatus(Anchor, forceRefresh: true).ResidualCredentialThresholds;
+
+        Assert.Equal(100, Convert.ToInt32(item.KeyMetrics["CandidatesBeyondCountLimit"]));
+        Assert.Equal(0, Convert.ToInt32(item.KeyMetrics["CandidatesExcludedByCapacity"]));
+        Assert.Equal(CalibrationConstants.ResidualCandidateMaxCount, Convert.ToInt32(item.KeyMetrics["CandidateHostDays"]));
+        Assert.Equal(50, Convert.ToInt32(item.KeyMetrics["DistinctCoverageDays"]));
+    }
+
     // ── C1-10／C1-11 ──────────────────────────────────────────────
 
     [Fact]

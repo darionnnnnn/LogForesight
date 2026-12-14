@@ -539,8 +539,10 @@ a.lf-badge:hover { text-decoration: underline; }
 
 .lf-badge:has(> .lf-icon)::before { display: none; }
 
-/* 相鄰的標記：沒有底色當邊界，間距要明顯大於圓點到文字的距離，否則下一顆的圓點會被讀成前一顆的尾巴 */
-.lf-badge + .lf-badge { margin-inline-start: .5em; }
+/* 相鄰的標記：沒有底色當邊界，間距要明顯大於圓點到文字的距離，否則下一顆的圓點會被讀成前一顆的尾巴。
+   可移除的條件標籤（內含移除鈕）不加：它有細框當邊界，而且一律放在以 gap 排列、可換行的清單裡，
+   再加左邊距會讓折行後每行第一顆內縮（PRTG 監看範圍已選 sensor、詢問 AI 的焦點）。 */
+.lf-badge + .lf-badge:not(:has(> button)) { margin-inline-start: .5em; }
 
 .lf-badge--danger { --lf-badge-dot: var(--lf-danger); }
 .lf-badge--warning { --lf-badge-dot: var(--lf-warning); }
