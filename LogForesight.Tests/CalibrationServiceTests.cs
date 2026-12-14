@@ -1861,10 +1861,12 @@ public class CalibrationServiceTests : IDisposable
         var envelope = Assert.IsAssignableFrom<ApiResponse<object>>(statusResult.Value);
         Assert.Equal("capacity_exceeded", envelope.Error?.Code);
         // C2-4：回應是白話說明＋下一步，內部原文（JSON 欄位名、物件圖、反序列化）只進記錄檔
-        Assert.Equal(CalibrationController.CapacityExceededMessage, envelope.Error?.Message);
+        Assert.Equal(CalibrationController.StatusCapacityMessage, envelope.Error?.Message);
         foreach (var internalTerm in new[] { "Rules", "JSON", "物件圖", "反序列化" })
             Assert.DoesNotContain(internalTerm, envelope.Error?.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("只匯出摘要", envelope.Error?.Message, StringComparison.Ordinal);
+        // 「重新計算」沒有可勾選的匯出選項，說明不得叫人勾「只匯出摘要」
+        Assert.DoesNotContain("只匯出摘要", envelope.Error?.Message, StringComparison.Ordinal);
+        Assert.Contains("記錄檔", envelope.Error?.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -3196,7 +3198,8 @@ public class CalibrationControllerTests : IDisposable
         var envelope = Assert.IsType<ApiResponse<object>>(problem.Value);
         Assert.False(envelope.Success);
         Assert.Equal("capacity_exceeded", envelope.Error?.Code);
-        Assert.Equal(CalibrationController.CapacityExceededMessage, envelope.Error?.Message);
+        Assert.Equal(CalibrationController.ExportCapacityMessage, envelope.Error?.Message);
+        Assert.Contains("只匯出摘要", envelope.Error?.Message, StringComparison.Ordinal);
         Assert.Contains("需要逐時明細請用診斷資料搬運匯出", envelope.Error?.Message, StringComparison.Ordinal);
         Assert.Empty(_audit.Entries);
     }

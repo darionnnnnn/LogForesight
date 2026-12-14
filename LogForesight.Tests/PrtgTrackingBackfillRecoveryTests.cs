@@ -216,6 +216,55 @@ public sealed class PrtgTrackingBackfillRecoveryTests : IDisposable
         await AssertUntouched(8415, QuietNow(8415, 31));
     }
 
+    /// <summary>
+    /// NetIQ 部分取得的主機日（PRTG 腿等父紀錄）之後紀錄的嘗試狀態改為成功、沒有經過分析後處理：
+    /// 第一輪復原放開等父紀錄的腿（不帶原因與嘗試時間），靜置後下一輪依評估完成的逐日統計補回成功、版本不再推進。
+    /// </summary>
+    [Fact]
+    public async Task 等父紀錄的腿在父紀錄轉為適用後_先放開_靜置後補回()
+    {
+        var record = new DailyAnalysisRecord
+        {
+            HostId = 8416, Host = "BF-8416", Date = Day, RiskLevel = RiskLevels.Low, LogSource = AnalysisLogSource.Netiq,
+            LatestNetiqAttemptStatus = NetiqAttemptStatus.Partial, LatestNetiqAttemptAtUtc = DateTime.UtcNow.AddHours(-5),
+            AiAnalyzed = false
+        };
+        _backend.RecordStore(new HostKey { HostId = 8416, HostName = record.Host }).Append(record);
+        var persisted = Assert.Single(_backend.RecordStore().QueryWorkflowRecoveryPage(Day, Day, 0, 50).Records, r => r.HostId == 8416);
+        _workflow.RestoreFromRecord(persisted, aiEnabled: false);
+        Assert.True(_workflow.RecordParentDecidedPrtg(persisted));
+        _workflow.RecordCases(8416, Day, [], delivered: true);
+        var seeded = _workflow.Get(8416, Day)!;
+        Assert.Equal(1, seeded.DecisionVersion);
+        Assert.True(seeded.CasePlanClosed);
+        Assert.Equal(HostDayWorkflowState.PrtgAwaitingParentReason, seeded.PrtgFailure);
+        SeedDayStat(Day);
+
+        // 紀錄的 NetIQ 嘗試狀態就地改為成功（同一列、內容與父指紋不變），沒有經過分析後處理
+        using (var context = _backend.CreateContext())
+        {
+            var row = context.DailyRecords.Single(r => r.HostId == 8416 && r.RecordDate == Day);
+            Assert.Contains("\"partial\"", row.ContentJson, StringComparison.Ordinal);
+            row.ContentJson = row.ContentJson.Replace("\"partial\"", "\"success\"", StringComparison.Ordinal);
+            row.WriteRevision++;
+            context.SaveChanges();
+        }
+
+        var first = await RunSlice(QuietNow(8416, 31));
+        Assert.Equal(0, first.BackfilledRows);
+        var released = _workflow.Get(8416, Day)!;
+        Assert.Equal(WorkflowLegState.Waiting, released.Prtg);
+        Assert.Null(released.PrtgFailure);
+        Assert.Null(released.PrtgAttemptAtUtc);
+        Assert.False(released.PrtgDecidedByParent);
+
+        var second = await RunSlice(QuietNow(8416, 31));
+        Assert.Equal(1, second.BackfilledRows);
+        var state = _workflow.Get(8416, Day)!;
+        Assert.Equal(WorkflowLegState.Succeeded, state.Prtg);
+        Assert.Equal(released.DecisionVersion, state.DecisionVersion);
+    }
+
     [Theory]
     [InlineData(29, false)]
     [InlineData(30, false)]

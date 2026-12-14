@@ -66,7 +66,7 @@ public class CalibrationController : ControllerBase
         }
         catch (CalibrationCapacityException exception)
         {
-            return CapacityFailure(exception);
+            return CapacityFailure(exception, StatusCapacityMessage);
         }
     }
 
@@ -152,7 +152,7 @@ public class CalibrationController : ControllerBase
         catch (CalibrationCapacityException exception)
         {
             buffer?.Dispose();
-            return CapacityFailure(exception);
+            return CapacityFailure(exception, ExportCapacityMessage);
         }
         catch
         {
@@ -171,23 +171,28 @@ public class CalibrationController : ControllerBase
         StatusCode(statusCode, ApiResponse.Fail(code, message));
 
     /// <summary>
-    /// 容量失敗的回應：另一個擷取進行中（可重試）沿用原訊息；其餘一律回白話說明與下一步，
-    /// 原文（含 JSON、provider 等內部用語）只進記錄檔。
+    /// 容量失敗的回應：另一個擷取進行中（可重試）回固定的稍後重試；其餘一律回該端點的白話說明與下一步，
+    /// 原文（含 JSON、provider 等內部用語）只進記錄檔。不可重試的容量例外除了資料量超限，也包含資料庫不支援一致性讀取、
+    /// 欄位內容超長等環境原因，所以說明兩者並陳、細節指向記錄檔。
     /// </summary>
-    private ObjectResult CapacityFailure(CalibrationCapacityException exception)
+    private ObjectResult CapacityFailure(CalibrationCapacityException exception, string message)
     {
         if (exception.Retryable)
             return CapacityResponse(StatusCodes.Status503ServiceUnavailable, ApiErrorCodes.CaptureBusy,
                 CaptureBusyMessage);
         Log.Warn(exception, "校準資料擷取超過容量上限");
-        return CapacityResponse(StatusCodes.Status413PayloadTooLarge, ApiErrorCodes.CapacityExceeded, CapacityExceededMessage);
+        return CapacityResponse(StatusCodes.Status413PayloadTooLarge, ApiErrorCodes.CapacityExceeded, message);
     }
 
     private const string CaptureBusyMessage = "另一個校準資料擷取或匯出正在執行，請稍後重試。";
 
-    /// <summary>容量超限時給使用者看的說明（固定文字：不夾帶內部用語）</summary>
-    internal const string CapacityExceededMessage =
-        "校準資料量超過系統可安全處理的範圍，這次沒有完成。請勾選「只匯出摘要」再試；需要逐時明細請用診斷資料搬運匯出。仍然失敗請把記錄檔交給系統管理員。";
+    /// <summary>「重新計算」失敗時的說明（固定文字：不夾帶內部用語）</summary>
+    internal const string StatusCapacityMessage =
+        "校準判定沒有完成：資料量超過系統可安全處理的範圍，或資料庫設定不支援一致性讀取。詳細原因已寫入記錄檔，請交給系統管理員查看。";
+
+    /// <summary>匯出失敗時的說明（固定文字：不夾帶內部用語）</summary>
+    internal const string ExportCapacityMessage =
+        "校準匯出沒有完成：資料量超過系統可安全處理的範圍，或資料庫設定不支援一致性讀取。若是完整匯出，可勾選「只匯出摘要」再試；需要逐時明細請用診斷資料搬運匯出。詳細原因已寫入記錄檔。";
 
     private sealed class CalibrationFileStreamResult : FileStreamResult, IDisposable
     {

@@ -627,7 +627,7 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         {
             if (ExpectedParentDecidedPrtg(state, record) is not { } expected)
             {
-                if (state.PrtgFailure == HostDayWorkflowState.PrtgAwaitingParentReason) state.PrtgFailure = null;
+                if (state.PrtgDecidedByParent) ReleaseParentDecidedPrtg(state);
                 return;
             }
             decided = true;
@@ -1124,11 +1124,14 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
             {
                 if (!prtgEnabled)
                 {
-                    if (state.Prtg != WorkflowLegState.Disabled)
+                    // 全站停用一律是不帶原因的停用：啟用期間留下的「不適用」原因不得殘留
+                    if (state.Prtg != WorkflowLegState.Disabled || state.PrtgFailure != null)
                         ApplyRecoveredPrtg(state, WorkflowLegState.Disabled, false, null, null, null);
                 }
                 else if (ExpectedParentDecidedPrtg(state, record) is { } decided)
                     ApplyRecoveredPrtg(state, decided.Leg, false, null, null, decided.Reason);
+                else if (state.PrtgDecidedByParent)
+                    ReleaseParentDecidedPrtg(state);
             }
 
             ApplyRecoveredAi(state, record, aiEnabled);
@@ -1145,14 +1148,15 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
     /// 該資料日的 PRTG 評估已持久化為完成時，把 PRTG 腿補成成功；案件腿以目前紀錄的問題鍵記為略過
     /// （原因 <see cref="TrackingResetReason"/>）——案件掛接與派工在分析當下已同步做完，這裡不建案、不派工。
     /// 不推進 <c>DecisionVersion</c>，不動 AI 腿與郵件腿。
-    /// <c>DecisionVersion</c> 為 1 的待補是分析當下沒跑完（案件可能沒掛接），不補；30 分鐘內更新過的避開正在執行的取數趟。
+    /// <c>DecisionVersion</c> 為 1 且案件計畫未結的待補是分析當下沒跑完（案件可能沒掛接），不補；案件計畫已結的照補
+    /// （例：等父紀錄後由帳本就地回寫 NetIQ 嘗試狀態而被放開的腿，版本仍是 1）；30 分鐘內更新過的避開正在執行的取數趟。
     /// </summary>
     private static bool TryBackfillTracking(HostDayWorkflowState state,
         LogForesight.Core.Models.DailyAnalysisRecord record, PrtgTrackingBackfill backfill)
     {
         if (record.PrtgApplicability() != LogForesight.Core.Models.PrtgApplicability.Applicable ||
             state.Parent != WorkflowLegState.Succeeded || state.Prtg != WorkflowLegState.Waiting ||
-            state.PrtgFailure != null || state.PrtgAttemptAtUtc != null || state.DecisionVersion <= 1 ||
+            state.PrtgFailure != null || state.PrtgAttemptAtUtc != null || (state.DecisionVersion <= 1 && !state.CasePlanClosed) ||
             backfill.NowLocal - state.UpdatedAt <= PrtgTrackingBackfill.QuietPeriod ||
             !backfill.DayEvaluated(record.Date.Date)) return false;
 
@@ -1319,6 +1323,17 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         _ => null
     };
 
+    /// <summary>
+    /// 父紀錄已變成適用（例：NetIQ 重查成功）而腿還留著由父紀錄決定的狀態：放回不帶原因、沒有嘗試時間的等待，交給該日 PRTG 評估
+    /// （每日管線，或復原依持久化的逐日評估補回——補回要求沒有嘗試時間）。腿原本是等待或停用、沒有評估指紋，不推進版本。
+    /// </summary>
+    private static void ReleaseParentDecidedPrtg(HostDayWorkflowState state)
+    {
+        state.Prtg = WorkflowLegState.Waiting;
+        state.PrtgFailure = null;
+        state.PrtgAttemptAtUtc = null;
+    }
+
     private static bool IsRecoveryStateCurrent(HostDayWorkflowState state,
         LogForesight.Core.Models.DailyAnalysisRecord record, bool prtgEnabled, bool aiEnabled)
     {
@@ -1334,12 +1349,13 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
             state.MailIntents.Length == 0 && state.CaseIntents.Length == 0;
         if (!prtgEnabled)
         {
-            if (state.Prtg != WorkflowLegState.Disabled) return false;
+            if (state.Prtg != WorkflowLegState.Disabled || state.PrtgFailure != null) return false;
         }
         else if (ExpectedParentDecidedPrtg(state, record) is { } decided)
         {
             if (state.Prtg != decided.Leg || state.PrtgFailure != decided.Reason) return false;
         }
+        else if (state.PrtgDecidedByParent) return false;
         var candidate = aiEnabled && !record.DetailPruned && record.RiskLevel != RiskLevels.Low;
         if (record.AiAnalyzed) return state.Ai == WorkflowLegState.Succeeded && state.AiInputVersion == state.DecisionVersion && state.AiResultVersion == state.DecisionVersion;
         if (candidate) return state.Ai is (WorkflowLegState.Waiting or WorkflowLegState.Running) &&

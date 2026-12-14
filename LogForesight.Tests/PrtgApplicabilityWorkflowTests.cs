@@ -272,6 +272,51 @@ public sealed class PrtgApplicabilityWorkflowTests : IDisposable
         Assert.Null(state.PrtgFailure);
     }
 
+    /// <summary>
+    /// 帳本把 NetIQ 嘗試狀態就地回寫成成功、沒有經過新一輪分析後處理：復原要放開「等父紀錄」的腿，
+    /// 否則每日管線收尾看到 <c>PrtgDecidedByParent</c> 會一直跳過，腿永遠停在待補。
+    /// </summary>
+    [Fact]
+    public async Task NetIQ部分取得後帳本回寫成功_復原放開等父紀錄的腿_版本不變()
+    {
+        var (record, revision) = Persist(Record(9034, AnalysisLogSource.Netiq, NetiqAttemptStatus.Partial));
+        await PostProcess(record);
+        var before = _workflow.Get(9034, Day)!;
+        Assert.True(before.PrtgDecidedByParent);
+
+        record.LatestNetiqAttemptStatus = NetiqAttemptStatus.Success;
+        _workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled: true, aiEnabled: false);
+
+        var after = _workflow.Get(9034, Day)!;
+        Assert.Equal(WorkflowLegState.Waiting, after.Prtg);
+        Assert.Null(after.PrtgFailure);
+        Assert.False(after.PrtgDecidedByParent);
+        Assert.Equal(before.DecisionVersion, after.DecisionVersion);
+
+        // 再一輪：已是現況，不再改動
+        _workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled: true, aiEnabled: false);
+        Assert.Equal(before.DecisionVersion, _workflow.Get(9034, Day)!.DecisionVersion);
+        Assert.Null(_workflow.Get(9034, Day)!.PrtgFailure);
+    }
+
+    /// <summary>啟用期間記為不適用的本機主機日，全站停用 PRTG 後一律是不帶原因的停用（執行總表顯示「停用」）</summary>
+    [Fact]
+    public void 不適用的主機日在全站停用PRTG後復原為不帶原因的停用()
+    {
+        var (record, revision) = Persist(Record(9012, AnalysisLogSource.Local));
+        _workflow.RestoreFromRecord(record, aiEnabled: false);
+        Assert.True(_workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled: true, aiEnabled: false));
+        AssertNotApplicable(9012);
+        var version = _workflow.Get(9012, Day)!.DecisionVersion;
+
+        _workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled: false, aiEnabled: false);
+
+        var state = _workflow.Get(9012, Day)!;
+        Assert.Equal(WorkflowLegState.Disabled, state.Prtg);
+        Assert.Null(state.PrtgFailure);
+        Assert.Equal(version, state.DecisionVersion);
+    }
+
     // ── B-7：站台現況 ─────────────────────────────────────────
 
     /// <summary>
