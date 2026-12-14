@@ -15,7 +15,7 @@ using Xunit.Abstractions;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 殘留判定的容量行為（docs/FEEDBACK-84-PLAN.md 批次 C1）：歷史只留判定需要的精簡內容、
+/// 殘留判定的容量行為（docs/archive/FEEDBACK-84-PLAN.md 批次 C1）：歷史只留判定需要的精簡內容、
 /// 超過上限時由新到舊停在整日邊界並排除回看窗不完整的候選、候選逐頁處理、單筆超限略過、揭露四欄。
 /// </summary>
 [Collection("CalibrationCacheState")]
