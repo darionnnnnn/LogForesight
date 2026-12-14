@@ -572,7 +572,7 @@ public class LogAnalysisService
     /// （<see cref="HostDayPostProcessor.ReplaceRiskyEvents"/>，每簽章至多 50／每主機日至多 500 筆），
     /// 只要還在保留期內就能重建出報告需要的原始 log 佐證，不必留一份永久缺報告的紀錄。
     /// 暫存已逾期（回補超過保留期，見 <see cref="Analysis.RiskyEventSelector.WithinRetention"/>）
-    /// 或本來就沒有合格事件寫入時，誠實維持 <c>ReportFile=null</c> 並在 UncoveredChecks 追加說明——
+    /// 或本來就沒有合格事件寫入時，誠實維持 <c>ReportFile=null</c> 並在 <see cref="DailyAnalysisRecord.ReportNotes"/> 追加說明——
     /// 不偽造一份沒有佐證的報告。
     /// <see cref="DailyAnalysisRecord.CorrelationAlerts"/> 持久化時只留描述文字（結構化的
     /// <see cref="CorrelationFinding.Severity"/>／<see cref="CorrelationFinding.ElevatesDayRisk"/>

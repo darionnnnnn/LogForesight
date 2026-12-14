@@ -518,8 +518,9 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
   PRTG 獨立主機日、NetIQ 嘗試狀態為空或成功＝適用；其餘（NetIQ 部分取得、待重查）＝等父紀錄。四個寫入入口共用：分析後處理、每日管線收尾、
   復原對帳、復原的現況判定（`HostDayWorkflowState.ExpectedParentDecidedPrtg`）。不適用記為停用＋`prtg-not-applicable`（主機日可整體完成，執行總表顯示「不適用」），
   等父紀錄記為等待＋`parent-not-eligible-for-prtg`；由父紀錄決定的腿（`PrtgDecidedByParent`）每日管線收尾不覆寫。
+  父紀錄之後轉為適用（例：帳本把 NetIQ 嘗試狀態就地回寫為成功）時，後處理與復原把腿放回不帶原因、沒有嘗試時間的等待（`ReleaseParentDecidedPrtg`），交給每日評估或下一條的補回；全站停用 PRTG 時腿一律是不帶原因的停用。
 - **被重設的主機日由復原補回**（`PrtgTrackingBackfill`）：父紀錄未變動、帳本已是現況時，若 PRTG 腿適用且為等待、沒有失敗原因與嘗試時間、
-  `DecisionVersion` > 1、帳本靜置滿 30 分鐘、該日最新逐日統計為評估完成（success／partial／no_output 且不需重評），就把 PRTG 腿補為成功；
+  `DecisionVersion` > 1（或為 1 但案件計畫已結）、帳本靜置滿 30 分鐘、該日最新逐日統計為評估完成（success／partial／no_output 且不需重評），就把 PRTG 腿補為成功；
   案件計畫未結的，把當日問題的案件意圖記為略過（`tracking_reset`），不建案、不派工、不推進版本，所以不觸發補寄通知。復原每輪結果與記錄檔含 `backfilled` 筆數。
 - 每日執行輸出一行 finding 計數（含已抑制、已於 PRTG 確認、跨日升級、長期 Down）與 PRTG 獨立主機日數。
 
