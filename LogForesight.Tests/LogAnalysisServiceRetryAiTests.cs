@@ -332,10 +332,10 @@ public class LogAnalysisServiceRetryAiTests : IDisposable
 
         Assert.Null(outcome.ReportFile); // report persistence belongs to guarded parent attachment
         var draft = Assert.IsType<PreparedRiskReport>(outcome.ReportDraft);
-        Assert.NotNull(outcome.UncoveredChecksAddendum);
-        Assert.Contains(outcome.UncoveredChecksAddendum!, c => c.Contains("風險事件暫存"));
+        Assert.NotNull(outcome.ReportNotes);
+        Assert.Contains(outcome.ReportNotes!, c => c.Contains("風險事件暫存"));
         // 既有申報項目不受影響（追加而非取代，實際落地由 AttachAiResult 的合約測試釘住）
-        Assert.DoesNotContain(outcome.UncoveredChecksAddendum!, c => c.Contains("既有申報項目"));
+        Assert.DoesNotContain(outcome.ReportNotes!, c => c.Contains("既有申報項目"));
         var finalParent = System.Text.Json.JsonSerializer.Deserialize<DailyAnalysisRecord>(
             System.Text.Json.JsonSerializer.Serialize(pending))!;
         finalParent.Headline = outcome.Headline;
@@ -348,10 +348,13 @@ public class LogAnalysisServiceRetryAiTests : IDisposable
         finalParent.RiskBasis = outcome.RiskBasis;
         finalParent.ScreenedTailCount = outcome.ScreenedTailCount;
         finalParent.ScreeningNotes = outcome.ScreeningNotes;
-        finalParent.UncoveredChecks.AddRange(outcome.UncoveredChecksAddendum!);
+        finalParent.ReportNotes = outcome.ReportNotes!.ToList();
         Assert.Equal(HostDayWorkflowFingerprint.ForReportInput(finalParent), draft.DecisionInputFingerprint);
         Assert.Contains("本次報告資料範圍", draft.Content);
         Assert.Contains("有界風險事件暫存", draft.Content);
+        // 報告技術摘要的「本次未能檢查的項目」經合併出口列出報告說明（說明不在統計段的 UncoveredChecks 內）
+        Assert.Contains("    - " + outcome.ReportNotes![0], draft.Content);
+        Assert.DoesNotContain(outcome.ReportNotes![0], finalParent.UncoveredChecks);
     }
 
     [Fact]
@@ -364,8 +367,8 @@ public class LogAnalysisServiceRetryAiTests : IDisposable
         var outcome = await service.RetryAiAsync(PendingRecord(new List<LogIssueSignature> { RuleHitIssue() }), historyDays: 14);
 
         Assert.Null(outcome.ReportFile);
-        Assert.NotNull(outcome.UncoveredChecksAddendum);
-        Assert.Contains(outcome.UncoveredChecksAddendum!, c => c.Contains("原始 log 佐證從缺"));
+        Assert.NotNull(outcome.ReportNotes);
+        Assert.Contains(outcome.ReportNotes!, c => c.Contains("原始 log 佐證從缺"));
     }
 
     [Fact]
@@ -382,7 +385,7 @@ public class LogAnalysisServiceRetryAiTests : IDisposable
         var outcome = await service.RetryAiAsync(PendingRecord(new List<LogIssueSignature> { lowIssue }, riskLevel: "低"), historyDays: 14);
 
         Assert.Null(outcome.ReportFile);
-        Assert.Null(outcome.UncoveredChecksAddendum);   // 低風險日本來就不產報告，講從缺反而多餘
+        Assert.Null(outcome.ReportNotes);   // 低風險日本來就不產報告，講從缺反而多餘
     }
 
     [Fact]
@@ -393,6 +396,6 @@ public class LogAnalysisServiceRetryAiTests : IDisposable
         var outcome = await service.RetryAiAsync(PendingRecord(new List<LogIssueSignature> { RuleHitIssue() }), historyDays: 14);
 
         Assert.Null(outcome.ReportFile);
-        Assert.Null(outcome.UncoveredChecksAddendum);
+        Assert.Null(outcome.ReportNotes);
     }
 }

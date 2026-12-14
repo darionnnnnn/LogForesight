@@ -51,9 +51,10 @@ public class AnalysisRecordStoreContractTests : IDisposable
         final.AiPending = false;
         final.ScreenedTailCount = outcome.ScreenedTailCount;
         final.ScreeningNotes = outcome.ScreeningNotes;
-        if (includeAddendum && outcome.UncoveredChecksAddendum is { Count: > 0 })
-            foreach (var note in outcome.UncoveredChecksAddendum)
-                if (!final.UncoveredChecks.Contains(note, StringComparer.Ordinal)) final.UncoveredChecks.Add(note);
+        if (includeAddendum && outcome.ReportNotes is { Count: > 0 })
+            foreach (var note in outcome.ReportNotes)
+                if (!final.UncoveredChecksWithReportNotes().Contains(note, StringComparer.Ordinal))
+                    (final.ReportNotes ??= new List<string>()).Add(note);
         return HostDayWorkflowFingerprint.ForReportInput(final);
     }
 
@@ -658,11 +659,11 @@ public class AnalysisRecordStoreContractTests : IDisposable
     }
 
     /// <summary>
-    /// 回饋十三輪 C（孤兒補跑產報告）：UncoveredChecksAddendum 是追加，不是覆寫——統計段寫入的
-    /// 既有申報項目（如「趨勢基準建立中」）補跑後仍要看得到，AI 段只把自己才知道的新缺口併進去。
+    /// AI 段的報告說明寫進 ReportNotes，統計段定案的 UncoveredChecks（父指紋涵蓋它）維持原樣；
+    /// 畫面與報告經合併出口看到兩者。
     /// </summary>
     [Fact]
-    public void AttachAiResult_UncoveredChecksAddendum追加而非覆寫既有申報項目()
+    public void AttachAiResult_報告說明寫進ReportNotes且不動統計段申報項目()
     {
         var store = CreateStore();
         var date = DateTime.Today;
@@ -678,15 +679,17 @@ public class AnalysisRecordStoreContractTests : IDisposable
             RiskLevel: "中", RiskBasis: null, AiAnalyzed: true,
             ScreenedTailCount: 0, ScreeningNotes: new List<string>(), ReportFile: null,
             DeepDives: new List<CategoryDeepDive>(),
-            UncoveredChecksAddendum: new List<string> { "風險事件暫存已逾期，補跑報告從缺" }));
+            ReportNotes: new List<string> { "風險事件暫存已逾期，補跑報告從缺" }));
 
         var read = Assert.Single(store.ReadRecent(date, 1));
-        Assert.Equal(new[] { "趨勢基準建立中（歷史 0/13 天）", "風險事件暫存已逾期，補跑報告從缺" }, read.UncoveredChecks);
+        Assert.Equal(new[] { "趨勢基準建立中（歷史 0/13 天）" }, read.UncoveredChecks);
+        Assert.Equal(new[] { "風險事件暫存已逾期，補跑報告從缺" }, read.ReportNotes);
+        Assert.Equal(new[] { "趨勢基準建立中（歷史 0/13 天）", "風險事件暫存已逾期，補跑報告從缺" }, read.UncoveredChecksWithReportNotes());
     }
 
-    /// <summary>UncoveredChecksAddendum 為 null（絕大多數呼叫端，主分析路徑）時完全不影響既有內容</summary>
+    /// <summary>ReportNotes 為 null（絕大多數呼叫端，主分析路徑）時完全不影響既有內容</summary>
     [Fact]
-    public void AttachAiResult_UncoveredChecksAddendum為null時不影響既有內容()
+    public void AttachAiResult_ReportNotes為null時不影響既有內容()
     {
         var store = CreateStore();
         var date = DateTime.Today;
@@ -700,6 +703,7 @@ public class AnalysisRecordStoreContractTests : IDisposable
 
         var read = Assert.Single(store.ReadRecent(date, 1));
         Assert.Equal(new[] { "既有項目" }, read.UncoveredChecks);
+        Assert.Null(read.ReportNotes);
     }
 
     /// <summary>契約同 AttachWeeklyCheckup：找不到對應日期安靜略過，不擲例外、不新增紀錄。</summary>
@@ -1079,7 +1083,7 @@ public class AnalysisRecordStoreContractTests : IDisposable
         const string cacheNote = "本報告原始 log 來自有界風險事件暫存。";
         var currentOutcome = new AiOutcome("標題 A", "摘要 A", "趨勢", "處置", RiskLevels.High, null,
             true, 0, [], null, [], InputPrtgFingerprint: fingerprint,
-            UncoveredChecksAddendum: [cacheNote], ReportPrtgEvidenceFingerprint: fingerprint);
+            ReportNotes: [cacheNote], ReportPrtgEvidenceFingerprint: fingerprint);
         var draftA = new PreparedRiskReport(date, host, $"{date:yyyy-MM-dd}_高風險_儲存裝置.txt",
             "ai-report-content-A", new ReportMeta(RiskLevels.High, "儲存裝置"), fingerprint,
             ExpectedAttachedAiReportInput(parent, currentOutcome));
@@ -1091,7 +1095,8 @@ public class AnalysisRecordStoreContractTests : IDisposable
         var attached = Assert.Single(store.ReadRecent(date, 1));
         Assert.NotNull(attached.ReportFile);
         Assert.Equal(fingerprint, attached.PrtgReportEvidenceFingerprint);
-        Assert.Contains(cacheNote, attached.UncoveredChecks);
+        Assert.Contains(cacheNote, attached.ReportNotes!);
+        Assert.DoesNotContain(cacheNote, attached.UncoveredChecks);
         var reports = new EfReportStore(_fx.NewContext);
         Assert.Equal("ai-report-content-A", reports.Read(host, date, ReportKinds.DailyRisk)?.Content);
 
@@ -1105,7 +1110,7 @@ public class AnalysisRecordStoreContractTests : IDisposable
         Assert.Equal("ai-report-content-A", reports.Read(host, date, ReportKinds.DailyRisk)?.Content);
 
         const string lateProvenanceNote = "本次補跑原始 log 來自有限容量快取。";
-        var incompatibleOutcome = currentOutcome with { UncoveredChecksAddendum = [lateProvenanceNote] };
+        var incompatibleOutcome = currentOutcome with { ReportNotes = [lateProvenanceNote] };
         var incompatibleDraft = draftA with
         {
             Content = "report omits final provenance",

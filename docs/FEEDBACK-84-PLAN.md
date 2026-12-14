@@ -408,6 +408,8 @@ FROM lf_daily_records WHERE detail_pruned = 0;
 | 0（補二） | 主代理（Fable 5.2） | 重新核對 D1～D3；納入使用者的容量規則 | 守門 12 通過 | D2 縮小為只補追蹤狀態；D3 不做，改為超過上限留最近的資料並揭露 |
 | 0（補三） | 主代理（Fable 5.2） | 四個角度複核，逐項驗收改寫 | 守門 12 通過 | 見下方清單 |
 
+| A1 | 主代理（Opus 5.5） | 新增 `ReportNotes` 與合併出口 `UncoveredChecksWithReportNotes`；寫回、報告輸入指紋、產生點、報告與詳情頁、精簡投影改用新欄位；「從缺」用詞改寫 | A1 定向（含 Guard、Fingerprint）701 通過／1 略過；新測試 `AiReportNotesWorkflowTests` 11 筆；突變兩個（說明進父指紋、寫回改回舊欄位）各使 5 筆轉紅 | 既有測試 `AnalysisRecordStoreContractTests`、`LogAnalysisServiceRetryAiTests` 依新契約改寫斷言（說明改在 `ReportNotes`）；`RecordStorageShaperTests` 欄位守門要求 fixture 補新欄位。A1-4 以指紋測試涵蓋，郵件服務既有測試全綠，未另寫郵件端案例 |
+
 補三的複核改了這些地方：
 
 - 報告輸入指紋必須涵蓋註記（先前寫成不含，照做會讓報告全數寫不進去）。

@@ -383,10 +383,11 @@ public class RiskReportService
         sb.AppendLine();
 
         sb.AppendLine("■ 技術摘要");
-        if (record.UncoveredChecks.Count > 0)
+        var uncoveredChecks = record.UncoveredChecksWithReportNotes();
+        if (uncoveredChecks.Count > 0)
         {
             sb.AppendLine("  ⚠ 本次未能檢查的項目（權限或來源限制，非「已檢查且無異常」）：");
-            foreach (var check in record.UncoveredChecks)
+            foreach (var check in uncoveredChecks)
             {
                 sb.AppendLine($"    - {check}");
             }

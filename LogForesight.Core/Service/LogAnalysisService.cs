@@ -615,7 +615,7 @@ public class LogAnalysisService
 
         PreparedRiskReport? reportDraft = null;
         List<CategoryDeepDive> deepDives = new();
-        List<string>? uncoveredChecksAddendum = null;
+        List<string>? reportNotes = null;
 
         if (_riskyEventStore != null)
         {
@@ -642,30 +642,30 @@ public class LogAnalysisService
                 scratch.AiAnalyzed = aiAnalyzed;
                 scratch.AiPending = false;
                 var cacheProvenanceNote = "本報告原始 log 來自有界風險事件暫存（每簽章至多 50 筆），不是完整原始主機日資料。";
-                if (!scratch.UncoveredChecks.Contains(cacheProvenanceNote, StringComparer.Ordinal))
-                    scratch.UncoveredChecks.Add(cacheProvenanceNote);
+                if (!scratch.UncoveredChecksWithReportNotes().Contains(cacheProvenanceNote, StringComparer.Ordinal))
+                    (scratch.ReportNotes ??= new List<string>()).Add(cacheProvenanceNote);
 
                 reportDraft = await GenerateReportIfActionableAsync(scratch, logs, activeSuppressions, ct,
                     reportContextNote: cacheProvenanceNote);
                 deepDives = scratch.DeepDives;
                 if (reportDraft != null)
                 {
-                    uncoveredChecksAddendum = new List<string> { cacheProvenanceNote };
+                    reportNotes = new List<string> { cacheProvenanceNote };
                 }
             }
             else if (RiskLevels.IsActionable(riskLevel))
             {
                 // 只有「這天原本該有報告」時才值得申報從缺——低風險日本來就不產報告，講了反而多餘
-                uncoveredChecksAddendum = new List<string>
+                reportNotes = new List<string>
                 {
-                    "本日報告因執行取消而延後補寫，風險事件暫存已逾期或當初無合格事件寫入，原始 log 佐證從缺"
+                    "本日風險事件暫存沒有合格事件，報告的原始 log 佐證從缺"
                 };
             }
         }
 
         return new AiOutcome(headline, summary, trendAssessment, action, riskLevel, riskBasis, aiAnalyzed,
             pendingRecord.ScreenedTailCount, pendingRecord.ScreeningNotes,
-            null, deepDives, uncoveredChecksAddendum, inputPrtgFingerprint,
+            null, deepDives, reportNotes, inputPrtgFingerprint,
             ReportPrtgEvidenceFingerprint: reportDraft?.PrtgEvidenceFingerprint,
             ReportDraft: reportDraft,
             AiDegraded: main.Degraded,

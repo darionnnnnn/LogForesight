@@ -216,7 +216,7 @@ public class RecordDetailQueryService
             }).ToList(),
             DataIncomplete = record.DataIncomplete,
             SecurityLogAvailable = record.SecurityLogAvailable,
-            UncoveredChecks = record.UncoveredChecks,
+            UncoveredChecks = record.UncoveredChecksWithReportNotes().ToList(),
             // 報告有自己的保留期，可能比紀錄先被清掉——實查有無，不看紀錄上那個永遠留著的旗標，
             // 否則畫面會給出一個點下去必定落空的入口
             HasReport = _reports.Exists(reportHost, date, ReportKinds.DailyRisk),

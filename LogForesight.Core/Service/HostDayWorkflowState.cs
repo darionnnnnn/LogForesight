@@ -1336,12 +1336,20 @@ public static class HostDayWorkflowFingerprint
         bool aiAnalyzed, bool aiPending, bool detailPruned) =>
         ForRecordWithIdentity(record, record.RecordId, aiAnalyzed, aiPending, detailPruned);
 
-    /// <summary>Full report renderer input with SQL identity normalized for pre-Append drafts; includes the four narrative fields rendered verbatim.</summary>
+    /// <summary>
+    /// 報告產生器的完整輸入：紀錄內容（SQL 身分歸零，供落庫前的草稿比對）、照原樣輸出的敘述欄位，以及報告說明（<see cref="LogForesight.Core.Models.DailyAnalysisRecord.ReportNotes"/>）。
+    /// 報告說明只在有值時納入，沒有說明的紀錄指紋值與說明欄位出現前相同。
+    /// </summary>
     public static string ForReportInput(LogForesight.Core.Models.DailyAnalysisRecord record) =>
-        HashParts([ForRecordWithIdentity(record, 0), JsonSerializer.Serialize(new[]
-        {
-            record.Headline, record.Summary, record.TrendAssessment, record.Action, record.Brief
-        })]);
+        HashParts(record.ReportNotes is { Count: > 0 } notes
+            ? [ForRecordWithIdentity(record, 0), JsonSerializer.Serialize(new[]
+                {
+                    record.Headline, record.Summary, record.TrendAssessment, record.Action, record.Brief
+                }), JsonSerializer.Serialize(notes)]
+            : [ForRecordWithIdentity(record, 0), JsonSerializer.Serialize(new[]
+                {
+                    record.Headline, record.Summary, record.TrendAssessment, record.Action, record.Brief
+                })]);
 
     private static string ForRecordWithIdentity(LogForesight.Core.Models.DailyAnalysisRecord record, long recordId,
         bool? aiAnalyzed = null, bool? aiPending = null, bool? detailPruned = null, bool includeAttempt = true)

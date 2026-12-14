@@ -171,6 +171,21 @@ public class DailyAnalysisRecord
     public List<string> UncoveredChecks { get; set; } = new();
 
     /// <summary>
+    /// AI 段產生報告時才知道的說明（報告原始 log 的來源、佐證從缺）。統計段定案的 <see cref="UncoveredChecks"/> 不收這類內容：
+    /// 父指紋與郵件內容指紋只涵蓋統計段，AI 寫回若改到它們，工作流會把已完成的 PRTG 腿與案件腿當成「父紀錄變了」重設。
+    /// 報告輸入指紋涵蓋本欄（報告內容含這段說明）。畫面與報告一律經 <see cref="UncoveredChecksWithReportNotes"/> 讀取。
+    /// 空時為 null、不寫進 JSON，沒有說明的紀錄序列化結果與沒有本欄時相同。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ReportNotes { get; set; }
+
+    /// <summary>給畫面與報告的「本次未能檢查的項目」：<see cref="UncoveredChecks"/> 接 <see cref="ReportNotes"/>，同一句只出現一次
+    /// （較早寫入的紀錄把說明放在 <see cref="UncoveredChecks"/> 內）。</summary>
+    public IReadOnlyList<string> UncoveredChecksWithReportNotes() => ReportNotes is not { Count: > 0 }
+        ? UncoveredChecks
+        : UncoveredChecks.Concat(ReportNotes).Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>
     /// 涵蓋率缺口（docs/archive/HISTORY.md S6）：事件來源不完整，或 Security log 未能讀取。
     /// 不序列化——由 <see cref="DataIncomplete"/>／<see cref="SecurityLogAvailable"/> 算出，
     /// 避免另存一份可能與來源欄位漂移不同步的值。取代原本 Dashboard／Report 各自寫一次的判斷式。
@@ -228,12 +243,9 @@ public class DailyAnalysisRecord
 /// true＝AI 重試耗盡仍是格式異常（有回覆原文）。此時 <see cref="Headline"/> 是規則層結論（不含次數後綴），
 /// 寫入端在同一個交易內把次數 +1、依次數決定是否仍待補並補上標題後綴；<see cref="AiAnalyzed"/> 仍為 true。
 /// 這個旗標會隨 SQL 重試快照一起序列化，預設 false。</param>
-/// <param name="UncoveredChecksAddendum">
-/// 要追加進既有 <see cref="DailyAnalysisRecord.UncoveredChecks"/> 的項目（回饋十三輪 C，
-/// 孤兒補跑產報告）；null／空＝不追加。統計段寫入的 UncoveredChecks 已經定案，
-/// <c>AttachAiResult</c>（見 EfAnalysisRecordStore）只用這個欄位把 AI 段才知道的新缺口
-/// （例如風險事件暫存已逾期，補跑報告從缺）併進去，不是整批覆寫——避免覆寫掉統計段
-/// 已經寫好的既有申報項目。</param>
+/// <param name="ReportNotes">
+/// AI 段才知道的報告說明（報告原始 log 的來源、佐證從缺），寫進 <see cref="DailyAnalysisRecord.ReportNotes"/>；
+/// null／空＝不追加。不寫進統計段定案的 <see cref="DailyAnalysisRecord.UncoveredChecks"/>，理由見該欄說明。</param>
 public sealed record AiOutcome(
     string Headline,
     string Summary,
@@ -246,7 +258,7 @@ public sealed record AiOutcome(
     List<string> ScreeningNotes,
     string? ReportFile,
     List<CategoryDeepDive> DeepDives,
-    List<string>? UncoveredChecksAddendum = null,
+    List<string>? ReportNotes = null,
     string? InputPrtgFingerprint = null,
     string? ReportPrtgEvidenceFingerprint = null,
     LogForesight.Core.Persistence.PreparedRiskReport? ReportDraft = null,
