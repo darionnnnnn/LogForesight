@@ -2517,11 +2517,12 @@ public sealed class CalibrationService
             var magnitudeLookups = PrtgSensorLookups.Build(magnitudeInputs);
             var formalLookups = PrtgSensorLookups.Build(formalInputs);
             // 逐日兩天窗口：每個日曆日只讀一次、sensor 篩選下推（selected 非空：外層已要求 statuses.Count > 0）
-            var stateChangeWindow = new PrtgStateChangeWindow(_prtgStore, selected);
+            var stateChangeWindow = new PrtgStateChangeWindow(_prtgStore, selected,
+                new PrtgStateCoverageStore(new EfJsonBlobStore(_contextFactory, PrtgStateCoverageStore.BlobKey)));
             for (var day = from; day <= to; day = day.AddDays(1))
             {
                 if (mapsByDay.TryGetValue(day, out var dayMaps) && dayMaps.Count > 0) coveredDays.Add(day);
-                var changes = stateChangeWindow.ForDay(day);
+                var changes = stateChangeWindow.ForDay(day, day == to ? dayAsOf : null);
                 if (changes.Count == 0) continue;
                 foreach (var finding in PrtgRuleEvaluator.Evaluate(day, changes, sensorToDevice, magnitudeInputs, lowRules,
                              emptyNames, emptyNames, includeSilent: false, lookups: magnitudeLookups,

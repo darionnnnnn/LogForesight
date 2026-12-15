@@ -470,7 +470,8 @@ internal static class PrtgDailyPipeline
             var policySensorIds = monitoringPolicy.SensorIds.ToHashSet();
             // 狀態變更滑動窗口：逐日評估要前一天＋當天，相鄰回望日共用一天，每個日曆日只讀一次；
             // 監看政策的 sensor 清單（空＝不限）下推到查詢條件。
-            var stateChangeWindow = new PrtgStateChangeWindow(prtgStore, policySensorIds);
+            var stateChangeWindow = new PrtgStateChangeWindow(prtgStore, policySensorIds,
+                new PrtgStateCoverageStore(backend.Blob(PrtgStateCoverageStore.BlobKey)));
 
             // 兩段式：處理最新一天的當下，較舊日期的 finding 還沒評估也還沒寫進資料庫，
             // 跨日判定只查資料庫會少算。所以先對全部日期評估並歸戶（不發佈），再逐日標註、抑制、發佈、追加。
@@ -520,6 +521,10 @@ internal static class PrtgDailyPipeline
                         }
                     }
                     state.Findings = findings.Count;
+                    // 升級後持續中的故障每天都會命中，finding 數變多時從這一行看得出原因
+                    var carriedHits = findings.Count(f => f.SensorObjid is { } sid && stateChangeWindow.LastCarriedOnly.Contains(sid));
+                    if (carriedHits > 0)
+                        prtgConsole.WriteLine($"{day:yyyy-MM-dd} 其中 {carriedHits} 筆的狀態自前幾日延續（當日與前一日沒有新的狀態變更）");
 
                     if (!state.MapAvailable)
                     {
@@ -1401,27 +1406,40 @@ internal static class PrtgDailyPipeline
 internal sealed class PrtgStateChangeWindow
 {
     private readonly Func<DateTime, DateTime, IReadOnlyCollection<long>?, List<PrtgStateChangeRow>> _load;
+    private readonly Func<DateTime, DateTime, IReadOnlyCollection<long>?, List<PrtgStateChangeRow>>? _loadCarry;
     private readonly IReadOnlyCollection<long>? _sensorIds;
     private readonly Dictionary<DateTime, List<PrtgStateChangeRow>> _days = new();
 
     /// <param name="load">讀 [from, to) 範圍的狀態變更（已依 sensor、時間排序），並依第三個參數篩選 sensor（null＝不限）。</param>
     /// <param name="sensorIds">null 或空＝不限（與監看政策「空＝不限」同義）。</param>
+    /// <param name="loadCarry">日初延續：(早於此時刻, 評估到此時刻, sensor 篩選) → 每顆 sensor 可信的最後一筆；null＝不延續。</param>
     public PrtgStateChangeWindow(
         Func<DateTime, DateTime, IReadOnlyCollection<long>?, List<PrtgStateChangeRow>> load,
-        IReadOnlyCollection<long>? sensorIds)
+        IReadOnlyCollection<long>? sensorIds,
+        Func<DateTime, DateTime, IReadOnlyCollection<long>?, List<PrtgStateChangeRow>>? loadCarry = null)
     {
         _load = load;
+        _loadCarry = loadCarry;
         _sensorIds = sensorIds is { Count: > 0 } ? sensorIds : null;
     }
 
-    public PrtgStateChangeWindow(EfPrtgStore store, IReadOnlyCollection<long>? sensorIds)
-        : this(store.GetStateChangesForRuleEvaluation, sensorIds) { }
+    /// <param name="coverage">狀態涵蓋區間；null＝不延續（行為同只讀兩天）。正式路徑（每日管線、校準重放）一律帶。</param>
+    public PrtgStateChangeWindow(EfPrtgStore store, IReadOnlyCollection<long>? sensorIds, PrtgStateCoverageStore? coverage)
+        : this(store.GetStateChangesForRuleEvaluation, sensorIds,
+            coverage == null ? null : CarryLoader(store, coverage)) { }
 
     /// <summary>目前仍留在記憶體的日曆日數（測試與守門用）。</summary>
     internal int ResidentDays => _days.Count;
 
-    /// <summary>取 [day-1, day+1) 的列：前一天＋當天，依 sensor、再依時間排序。</summary>
-    public List<PrtgStateChangeRow> ForDay(DateTime day)
+    /// <summary>最近一次 <see cref="ForDay"/> 中，兩天內沒有任何列、只靠延續列取得起始狀態的 sensor（執行輸出計數用）。</summary>
+    internal IReadOnlySet<long> LastCarriedOnly { get; private set; } = new HashSet<long>();
+
+    /// <summary>
+    /// 取 [day-1, day+1) 的列：前一天＋當天，另為每顆 sensor 帶一筆日初延續列——day-1 00:00 之前的最後一筆，
+    /// 且通過 <see cref="PrtgStateCoverage.IsTrusted"/>（docs/PRTG-SPEC.md §9）。依 sensor、再依時間排序。
+    /// </summary>
+    /// <param name="asOf">評估時刻（評估日是今天時）；涵蓋區間要延伸到這裡延續列才可信。null＝評估到當日結束。</param>
+    public List<PrtgStateChangeRow> ForDay(DateTime day, DateTime? asOf = null)
     {
         var current = day.Date;
         var previous = current.AddDays(-1);
@@ -1429,8 +1447,19 @@ internal sealed class PrtgStateChangeWindow
         var currentRows = Day(current);
         // 處理完的日子釋放：只留這兩天，下一個回望日不論往近或往遠都能沿用其中一天
         foreach (var key in _days.Keys.Where(k => k != previous && k != current).ToList()) _days.Remove(key);
-        // 兩天各自已排序；串接後以穩定排序合併，同 sensor 同時間時前一天的列在前
-        return previousRows.Concat(currentRows)
+        var carried = new List<PrtgStateChangeRow>();
+        var carriedOnly = new HashSet<long>();
+        if (_loadCarry != null)
+        {
+            var dayEnd = current.AddDays(1);
+            var evaluatedThrough = asOf is { } at && at > current && at < dayEnd ? at : dayEnd;
+            carried = _loadCarry(previous, evaluatedThrough, _sensorIds);
+            var present = previousRows.Concat(currentRows).Select(r => r.SensorObjid).ToHashSet();
+            carriedOnly = carried.Select(r => r.SensorObjid).Where(id => !present.Contains(id)).ToHashSet();
+        }
+        LastCarriedOnly = carriedOnly;
+        // 各段各自已排序；串接後以穩定排序合併，同 sensor 同時間時較早段的列在前
+        return carried.Concat(previousRows).Concat(currentRows)
             .OrderBy(r => r.SensorObjid)
             .ThenBy(r => r.ChangedAt)
             .ToList();
@@ -1442,5 +1471,32 @@ internal sealed class PrtgStateChangeWindow
         rows = _load(date, date.AddDays(1), _sensorIds);
         _days[date] = rows;
         return rows;
+    }
+
+    /// <summary>
+    /// 延續列的讀取：涵蓋紀錄與 sensor→裝置對照在視窗存活期間各讀一次；每天一次「每顆 sensor 最後一筆」查詢
+    /// （下限為最早的涵蓋起點），再逐列以所屬裝置的涵蓋區間判定可信。
+    /// </summary>
+    private static Func<DateTime, DateTime, IReadOnlyCollection<long>?, List<PrtgStateChangeRow>> CarryLoader(
+        EfPrtgStore store, PrtgStateCoverageStore coverageStore)
+    {
+        Dictionary<long, PrtgCoverageSpan>? coverage = null;
+        Dictionary<long, long>? sensorDevice = null;
+        return (before, evaluatedThrough, sensorIds) =>
+        {
+            coverage ??= coverageStore.GetAll();
+            if (coverage.Count == 0) return new List<PrtgStateChangeRow>();
+            sensorDevice ??= store.GetMirrorSensorStates(coverage.Keys.ToList())
+                .GroupBy(s => s.Objid).ToDictionary(g => g.Key, g => g.First().DeviceObjid);
+            var candidates = sensorIds == null
+                ? sensorDevice.Keys.ToList()
+                : sensorIds.Where(sensorDevice.ContainsKey).ToList();
+            var lowerBound = coverage.Values.Min(c => c.From);
+            if (candidates.Count == 0 || lowerBound >= before) return new List<PrtgStateChangeRow>();
+            return store.GetLastStateChanges(candidates, lowerBound, before).Values
+                .Where(r => PrtgStateCoverage.IsTrusted(coverage.GetValueOrDefault(sensorDevice[r.SensorObjid]), r.ChangedAt, evaluatedThrough))
+                .Select(r => new PrtgStateChangeRow { SensorObjid = r.SensorObjid, ChangedAt = r.ChangedAt, Status = r.Status, Quality = r.Quality })
+                .ToList();
+        };
     }
 }
