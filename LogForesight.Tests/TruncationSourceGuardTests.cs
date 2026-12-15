@@ -119,7 +119,7 @@ public class TruncationSourceGuardTests
         ["LogForesight.Core/Persistence/WorkOrderCoordinator.cs"] = 2,
         ["LogForesight.Core/PrtgFailureText.cs"] = 1,
         ["LogForesight.Core/Service/BuildVersion.cs"] = 1,
-        ["LogForesight.Core/Service/CalibrationService.cs"] = 7,
+        ["LogForesight.Core/Service/CalibrationService.cs"] = 6,
         ["LogForesight.Core/Service/HostDayWorkflowState.cs"] = 1,
         ["LogForesight.Core/Service/NetiqProbeRunner.cs"] = 1,
         ["LogForesight.Core/Service/NetiqSourceAttempt.cs"] = 2,

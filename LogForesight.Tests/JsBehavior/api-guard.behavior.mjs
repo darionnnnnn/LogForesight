@@ -408,6 +408,30 @@ const cases = {
         assert(container.textContent.includes('找不到資料'), '404 應顯示找不到資料的狀態');
         const retryBtn = container.find(n => n.tagName === 'BUTTON' && n.textContent.includes('重試'));
         assert(retryBtn === null, '404 分支不得顯示重試鈕');
+    },
+
+    /** 資料量超過上限（413）：重新整理不會好，常駐區塊顯示伺服器的白話說明；重試保留（資料或設定可能已調整） */
+    async 資料量超限顯示伺服器說明() {
+        const container = dom.newElement('div');
+        const message = '校準判定沒有完成：資料量超過系統可安全處理的範圍。詳細原因已寫入記錄檔，請交給系統管理員查看。';
+
+        await ui.guardLoad(container, async () => {
+            throw new ApiError('capacity_exceeded', message, 413);
+        });
+
+        assert(container.textContent.includes(message), '413 應在區塊內顯示伺服器的說明');
+        assert(!container.textContent.includes('請重新整理頁面'), '413 不得叫人重新整理頁面');
+        const retryBtn = container.find(n => n.tagName === 'BUTTON' && n.textContent.includes('重試'));
+        assert(retryBtn !== null, '413 仍保留重試鈕');
+    },
+
+    /** 413 沒有伺服器說明時退回固定說明，不顯示空白 */
+    async 資料量超限沒有說明時用固定文字() {
+        const container = dom.newElement('div');
+        await ui.guardLoad(container, async () => {
+            throw new ApiError('capacity_exceeded', '', 413);
+        });
+        assert(container.textContent.includes('資料量超過系統可處理的範圍'), container.textContent);
     }
 };
 

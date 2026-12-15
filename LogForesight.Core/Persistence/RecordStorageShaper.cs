@@ -76,6 +76,7 @@ internal static class RecordStorageShaper
             DataIncomplete = record.DataIncomplete,
             SecurityLogAvailable = record.SecurityLogAvailable,
             UncoveredChecks = record.UncoveredChecks,
+            ReportNotes = record.ReportNotes,  // AI 段的報告說明；漏抄會讓精簡後的低風險日報告少掉來源說明
             ChannelsRead = record.ChannelsRead,  // 趨勢基準的頻道覆蓋判斷（ChannelCoverage.WasRead）依賴它，
                                                  // 漏掉會讓低風險日被當成舊紀錄、新頻道的暖身永遠結束不了
             AiDegradedAttempts = record.AiDegradedAttempts,  // 不進 ContentJson，但精簡後的物件要與原物件一致

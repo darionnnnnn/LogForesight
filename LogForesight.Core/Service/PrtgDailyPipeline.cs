@@ -1003,6 +1003,8 @@ internal static class PrtgDailyPipeline
                     {
                         var prior = workflow!.Get(hostId, day);
                         if (prior == null || prior.Parent != WorkflowLegState.Succeeded) continue;
+                        // 腿由父紀錄的適用性決定（本機來源、等重查）的主機日不以該日評估結果覆寫
+                        if (prtgEnabled && prior.PrtgDecidedByParent) continue;
                         var prtgState = !prtgEnabled ? WorkflowLegState.Disabled :
                             completedRun && dayEvaluated ? WorkflowLegState.Succeeded :
                             completedRun ? WorkflowLegState.Waiting : WorkflowLegState.Degraded;

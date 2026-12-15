@@ -182,6 +182,7 @@ public class RecordStorageShaperTests
             AiDegradedAttempts = 2,
             ScreenedTailCount = 7,
             ScreeningNotes = new List<string> { "note" },
+            ReportNotes = new List<string> { "report-note" },
             ReportFile = "report/path.txt",
             PrtgReportEvidenceFingerprint = "report-evidence-fingerprint",
             RiskReportPending = true,

@@ -112,4 +112,26 @@ public sealed class RecordListDetailAiStateTests : IDisposable
         Assert.Equal(attempts, detail.AiDegradedAttempts);
         Assert.Equal(pending, detail.AiPending);
     }
+
+    /// <summary>詳情頁的「本次未能檢查的項目」含 AI 段的報告說明；舊列（說明已在未涵蓋檢查內）不重複。</summary>
+    [Fact]
+    public void 詳情_未涵蓋檢查含報告說明且不重複()
+    {
+        var withNotes = _hosts.Upsert(new WebHost { HostName = "SRV-NOTES" });
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = withNotes.HostId, Host = withNotes.HostName, Date = Day, RiskLevel = "中",
+            UncoveredChecks = new List<string> { "既有項目", "舊列說明" },
+            ReportNotes = new List<string> { "舊列說明", "報告說明" }
+        });
+        var plain = _hosts.Upsert(new WebHost { HostName = "SRV-PLAIN" });
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = plain.HostId, Host = plain.HostName, Date = Day, RiskLevel = "中",
+            UncoveredChecks = new List<string> { "既有項目" }
+        });
+
+        Assert.Equal(new[] { "既有項目", "舊列說明", "報告說明" }, _detail.GetDetail(withNotes.HostId, Day).UncoveredChecks);
+        Assert.Equal(new[] { "既有項目" }, _detail.GetDetail(plain.HostId, Day).UncoveredChecks);
+    }
 }

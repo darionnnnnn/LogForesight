@@ -266,6 +266,7 @@ public class FrontendMiscBehaviorTests
     [InlineData("郵件帳本提示_滿載時帶出數字時間與收件人")]
     [InlineData("郵件帳本提示_顯示五個佔用分項且各有白話說明")]
     [InlineData("郵件帳本提示_達九成但無滿載紀錄時顯示接近上限")]
+    [InlineData("PRTG主機對應摘要_衝突主機大於0才是警示標記")]
     [InlineData("runs清單PRTG未啟用有原因時徽章旁顯示文字")]
     [InlineData("runs清單PRTG未啟用沒有原因時只有徽章")]
     [InlineData("runs清單PRTG原因一律走textContent不當HTML")]

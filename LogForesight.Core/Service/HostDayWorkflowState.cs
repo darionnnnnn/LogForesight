@@ -39,7 +39,7 @@ public sealed class HostDayWorkflowState
     public string? RecoveryWaitingReason { get; set; }
     public int? RecoveryWaitingReportedCharacters { get; set; }
     public DateTime? RecoveryWaitingCapturedAtUtc { get; set; }
-    /// <summary>標記恢復等待前的 PRTG 腿；恢復只負責解除等待，不重判 PRTG，解除時還原這個狀態。</summary>
+    /// <summary>標記恢復等待前的 PRTG 腿；解除等待時還原這個狀態（PRTG 腿的結果來自每日評估與復原的補回，等待標記不改變它）。</summary>
     public WorkflowLegState? PrtgBeforeRecoveryWaiting { get; set; }
     public WorkflowLegState Ai { get; set; } = WorkflowLegState.Waiting;
     public long? AiInputVersion { get; set; }
@@ -74,6 +74,16 @@ public sealed class HostDayWorkflowState
 
     public bool IsRecoveryWaiting => RecoveryWaitingRecordId.HasValue &&
         RecoveryWaitingWriteRevision.HasValue && !string.IsNullOrWhiteSpace(RecoveryWaitingReason);
+
+    /// <summary>PRTG 腿不適用（本機來源、來源不明、詳情已清除）的原因代碼：腿記為停用並帶這個原因，執行總表顯示「不適用」。</summary>
+    public const string PrtgNotApplicableReason = "prtg-not-applicable";
+
+    /// <summary>NetIQ 部分取得或失敗、等重查的原因代碼：腿維持待補。</summary>
+    public const string PrtgAwaitingParentReason = "parent-not-eligible-for-prtg";
+
+    /// <summary>PRTG 腿由父紀錄的適用性決定（不適用或等重查），不由該日 PRTG 評估結果決定。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PrtgDecidedByParent => PrtgFailure is PrtgNotApplicableReason or PrtgAwaitingParentReason;
 
     /// <summary>PRTG 腿的就緒狀態：該主機日的 PRTG 評估完成即就緒（資料不足的 sensor 原因另見數值就緒度，不阻擋主機日）。</summary>
     public string PrtgReadinessState => IsRecoveryWaiting ? "recovery-waiting" : Prtg == WorkflowLegState.Disabled ? "not-required" :
@@ -457,6 +467,27 @@ public sealed class HostDayWorkflowStore(StorageBackend backend)
 public sealed record HostDayWorkflowKey(string BlobKey, long HostId, DateTime Date);
 
 /// <summary>Transition API used by source, AI and delivery consumers.</summary>
+/// <summary>
+/// 復原服務一輪的補回情境：資料日的 PRTG 評估是否已持久化為完成（逐日統計，延遲載入）、當下時間，以及補回筆數。
+/// </summary>
+public sealed class PrtgTrackingBackfill(Func<DateTime, bool> dayEvaluated, DateTime nowLocal)
+{
+    /// <summary>帳本這段時間內更新過的不補（暫定）：取數趟內登記父紀錄到記 PRTG 腿之間是同一種狀態組合。</summary>
+    public static readonly TimeSpan QuietPeriod = TimeSpan.FromMinutes(30);
+
+    public DateTime NowLocal { get; } = nowLocal;
+    public int Backfilled { get; internal set; }
+    internal bool DayEvaluated(DateTime day) => dayEvaluated(day);
+
+    /// <summary>
+    /// 該資料日最新一筆逐日統計（排除 AI 工作）為評估完成：結果為成功、部分或無輸出，且不需重新評估。
+    /// 查不到（超過執行紀錄保留期）視為未完成。
+    /// </summary>
+    public static bool IsDayEvaluated(IEnumerable<BatchRun> runs, DateTime day) =>
+        BatchRunQueries.LatestPrtgDayStat(runs, day) is { } latest && !latest.Stat.NeedsReevaluation &&
+        latest.Stat.Outcome is BatchRun.PrtgOutcomeSuccess or BatchRun.PrtgOutcomePartial or BatchRun.PrtgOutcomeNoOutput;
+}
+
 public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
 {
     private static readonly TimeSpan SupplementGrace = TimeSpan.FromMinutes(15);
@@ -584,14 +615,35 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         ClearPrtgEvidenceDeadline(state);
     }
 
+    /// <summary>
+    /// 依父紀錄的 PRTG 適用性寫 PRTG 腿（分析後處理在登記父紀錄後呼叫；全站 PRTG 啟用時才呼叫）。
+    /// 回傳 true＝腿由父紀錄決定（不適用或等重查），呼叫端不再以該日評估結果覆寫；
+    /// 適用時清掉先前「等重查」留下的原因，讓腿回到由評估結果決定。
+    /// </summary>
+    public bool RecordParentDecidedPrtg(LogForesight.Core.Models.DailyAnalysisRecord record)
+    {
+        var decided = false;
+        store.Update(record.HostId, record.Date, state =>
+        {
+            if (ExpectedParentDecidedPrtg(state, record) is not { } expected)
+            {
+                if (state.PrtgDecidedByParent) ReleaseParentDecidedPrtg(state);
+                return;
+            }
+            decided = true;
+            if (state.Prtg != expected.Leg || state.PrtgFailure != expected.Reason)
+                ApplyRecoveredPrtg(state, expected.Leg, false, null, null, expected.Reason);
+        });
+        return decided;
+    }
+
     public HostDayWorkflowState SetPrtg(long hostId, DateTime date, WorkflowLegState result,
         bool evidenceReady, string? evidenceFingerprint = null, DateTime? now = null, string? failure = null) =>
         store.Update(hostId, date, state =>
         {
             var instant = now ?? DateTime.Now;
             state.PrtgAttemptAtUtc = DateTime.UtcNow;
-            state.PrtgFailure = result is WorkflowLegState.Failed or WorkflowLegState.Degraded or WorkflowLegState.Waiting
-                ? failure : null;
+            state.PrtgFailure = PrtgFailureFor(result, failure);
             if (result == WorkflowLegState.Waiting && !evidenceReady)
             {
                 if (state.PrtgFingerprint != null || state.PrtgEvidenceReadyAt != null || state.Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Degraded)
@@ -1001,7 +1053,7 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
 
     private static void ClearRecoveryWaiting(HostDayWorkflowState state)
     {
-        // 等待期間沒有別的路徑改寫 PRTG 腿時，還原標記前的狀態（PRTG 腿由每日評估寫入，恢復不重判）。
+        // 等待期間沒有別的路徑改寫 PRTG 腿時，還原標記前的狀態（PRTG 腿由每日評估寫入；等待標記不改變它）。
         if (state.Prtg == WorkflowLegState.Waiting && state.PrtgFailure == state.RecoveryWaitingReason &&
             state.PrtgBeforeRecoveryWaiting is { } prior)
             state.Prtg = prior;
@@ -1040,36 +1092,88 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
             waiting.CapturedWriteRevision, waiting.CapturedAtUtc, waiting.ReasonCode,
             waiting.ReportedPayloadCharacters);
 
-    /// <summary>Recovery variant: one host-day mutation fenced by the exact SQL parent revision.</summary>
+    /// <summary>
+    /// Recovery variant: one host-day mutation fenced by the exact SQL parent revision.
+    /// 帶 <paramref name="backfill"/> 時，父紀錄沒變、但追蹤狀態被重設成待補的主機日依已持久化的逐日評估結果補回
+    /// （<see cref="TryBackfillTracking"/>）；補回筆數累計在 <paramref name="backfill"/>。
+    /// </summary>
     internal bool ReconcileAuthorityRecord(LogForesight.Core.Models.DailyAnalysisRecord record,
-        long capturedWriteRevision, bool prtgEnabled, bool aiEnabled)
+        long capturedWriteRevision, bool prtgEnabled, bool aiEnabled, PrtgTrackingBackfill? backfill = null)
     {
         if (record.HostId <= 0 || record.RecordId <= 0) return false;
-        return store.TryUpdateForRecovery(record.HostId, record.Date, record.RecordId, capturedWriteRevision, state =>
+        var backfilled = false;
+        var applied = store.TryUpdateForRecovery(record.HostId, record.Date, record.RecordId, capturedWriteRevision, state =>
         {
             if (state.RecoveryWaitingRecordId == record.RecordId &&
                 state.RecoveryWaitingWriteRevision is { } waitingRevision && waitingRevision <= capturedWriteRevision)
                 ClearRecoveryWaiting(state);
-            if (IsRecoveryStateCurrent(state, record, prtgEnabled, aiEnabled)) return;
+            if (IsRecoveryStateCurrent(state, record, prtgEnabled, aiEnabled))
+            {
+                // 只在父紀錄這一輪沒被改動時補回：剛被判定為已變更的主機日要等真正的取數趟重做
+                if (backfill != null && prtgEnabled) backfilled = TryBackfillTracking(state, record, backfill);
+                return;
+            }
             if (record.LatestNetiqAttemptStatus == NetiqAttemptStatus.Failed)
                 ApplyRecoveredParentFailure(state, record);
             else
                 ApplyRecoveredParentSuccess(state, record, prtgEnabled, aiEnabled);
 
-            // PRTG 腿由每日評估直接寫入（PrtgDailyPipeline）；恢復只校正停用與不合格父紀錄，不重判 PRTG。
+            // PRTG 腿由每日評估直接寫入（PrtgDailyPipeline）；恢復校正停用與由父紀錄決定的腿，
+            // 並在狀態已是現況時依已持久化的逐日評估結果補回被重設的腿（TryBackfillTracking）。
             if (record.LatestNetiqAttemptStatus != NetiqAttemptStatus.Failed)
             {
                 if (!prtgEnabled)
                 {
-                    if (state.Prtg != WorkflowLegState.Disabled)
+                    // 全站停用一律是不帶原因的停用：啟用期間留下的「不適用」原因不得殘留
+                    if (state.Prtg != WorkflowLegState.Disabled || state.PrtgFailure != null)
                         ApplyRecoveredPrtg(state, WorkflowLegState.Disabled, false, null, null, null);
                 }
-                else if (!record.CanSupplementWithPrtg())
-                    ApplyRecoveredPrtg(state, WorkflowLegState.Waiting, false, null, null, "parent-not-eligible-for-prtg");
+                else if (ExpectedParentDecidedPrtg(state, record) is { } decided)
+                    ApplyRecoveredPrtg(state, decided.Leg, false, null, null, decided.Reason);
+                else if (state.PrtgDecidedByParent)
+                    ReleaseParentDecidedPrtg(state);
             }
 
             ApplyRecoveredAi(state, record, aiEnabled);
         });
+        if (applied && backfilled) backfill!.Backfilled++;
+        return applied;
+    }
+
+    /// <summary>補回的案件意圖處置原因：追蹤紀錄不是分析當下留下的（案件掛接與派工當時已做過）。</summary>
+    public const string TrackingResetReason = "tracking_reset";
+
+    /// <summary>
+    /// 父紀錄沒變、追蹤狀態卻被重設的主機日（工作流在取數趟之外看到父紀錄「變了」而重設 PRTG 腿與案件腿）：
+    /// 該資料日的 PRTG 評估已持久化為完成時，把 PRTG 腿補成成功；案件腿以目前紀錄的問題鍵記為略過
+    /// （原因 <see cref="TrackingResetReason"/>）——案件掛接與派工在分析當下已同步做完，這裡不建案、不派工。
+    /// 不推進 <c>DecisionVersion</c>，不動 AI 腿與郵件腿。
+    /// <c>DecisionVersion</c> 為 1 且案件計畫未結的待補是分析當下沒跑完（案件可能沒掛接），不補；案件計畫已結的照補
+    /// （例：等父紀錄後由帳本就地回寫 NetIQ 嘗試狀態而被放開的腿，版本仍是 1）；30 分鐘內更新過的避開正在執行的取數趟。
+    /// </summary>
+    private static bool TryBackfillTracking(HostDayWorkflowState state,
+        LogForesight.Core.Models.DailyAnalysisRecord record, PrtgTrackingBackfill backfill)
+    {
+        if (record.PrtgApplicability() != LogForesight.Core.Models.PrtgApplicability.Applicable ||
+            state.Parent != WorkflowLegState.Succeeded || state.Prtg != WorkflowLegState.Waiting ||
+            state.PrtgFailure != null || state.PrtgAttemptAtUtc != null || (state.DecisionVersion <= 1 && !state.CasePlanClosed) ||
+            backfill.NowLocal - state.UpdatedAt <= PrtgTrackingBackfill.QuietPeriod ||
+            !backfill.DayEvaluated(record.Date.Date)) return false;
+
+        ApplyRecoveredPrtg(state, WorkflowLegState.Succeeded, evidenceReady: true, null, backfill.NowLocal, null);
+        if (!state.CasePlanClosed)
+        {
+            var keys = (record.TopIssues ?? []).Select(IssueSignatureKey.For).Distinct(StringComparer.Ordinal).ToArray();
+            ApplyCaseIntents(state, keys, null);
+            foreach (var intent in keys.Select(CaseIntentId).Where(state.CaseIntents.Contains))
+            {
+                state.CaseSkippedIntents = Merge(state.CaseSkippedIntents, [intent], 64);
+                state.CaseDispositionReasons[intent] = TrackingResetReason;
+            }
+            state.CaseState = state.CaseTrackingIncomplete ? WorkflowLegState.Degraded :
+                state.CaseIsComplete ? WorkflowLegState.Succeeded : WorkflowLegState.Deferred;
+        }
+        return true;
     }
 
     private static void ApplyRecoveredParentFailure(HostDayWorkflowState state,
@@ -1130,13 +1234,17 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         state.AiFailure = null;
     }
 
+    /// <summary>腿的原因代碼：失敗、降級、待補帶原因；停用只帶「不適用」（全站未啟用的停用沒有原因）。</summary>
+    private static string? PrtgFailureFor(WorkflowLegState result, string? failure) =>
+        result is WorkflowLegState.Failed or WorkflowLegState.Degraded or WorkflowLegState.Waiting ? failure
+        : result == WorkflowLegState.Disabled && failure == HostDayWorkflowState.PrtgNotApplicableReason ? failure : null;
+
     private static void ApplyRecoveredPrtg(HostDayWorkflowState state, WorkflowLegState result, bool evidenceReady,
         string? evidenceFingerprint, DateTime? now, string? failure)
     {
         var instant = now ?? DateTime.Now;
         state.PrtgAttemptAtUtc = DateTime.UtcNow;
-        state.PrtgFailure = result is WorkflowLegState.Failed or WorkflowLegState.Degraded or WorkflowLegState.Waiting
-            ? failure : null;
+        state.PrtgFailure = PrtgFailureFor(result, failure);
         if (result == WorkflowLegState.Waiting && !evidenceReady)
         {
             if (state.PrtgFingerprint != null || state.PrtgEvidenceReadyAt != null || state.Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Degraded)
@@ -1198,6 +1306,34 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
         state.AiFailure = null;
     }
 
+    /// <summary>
+    /// 父紀錄的適用性決定 PRTG 腿時，腿應該是什麼（<see cref="LogForesight.Core.Models.DailyAnalysisRecord.PrtgApplicability"/>）；
+    /// null＝適用，腿由該日 PRTG 評估結果決定（每日評估寫入，或復原依持久化的逐日評估補回）。詳情已清除且腿已有結果（成功、停用）的維持原狀。
+    /// </summary>
+    internal static (WorkflowLegState Leg, string Reason)? ExpectedParentDecidedPrtg(HostDayWorkflowState state,
+        LogForesight.Core.Models.DailyAnalysisRecord record) => record.PrtgApplicability() switch
+    {
+        LogForesight.Core.Models.PrtgApplicability.AwaitingParent =>
+            (WorkflowLegState.Waiting, HostDayWorkflowState.PrtgAwaitingParentReason),
+        LogForesight.Core.Models.PrtgApplicability.NotApplicable when record.DetailPruned &&
+            state.Prtg is WorkflowLegState.Succeeded or WorkflowLegState.Disabled &&
+            state.PrtgFailure != HostDayWorkflowState.PrtgNotApplicableReason => null,
+        LogForesight.Core.Models.PrtgApplicability.NotApplicable =>
+            (WorkflowLegState.Disabled, HostDayWorkflowState.PrtgNotApplicableReason),
+        _ => null
+    };
+
+    /// <summary>
+    /// 父紀錄已變成適用（例：NetIQ 重查成功）而腿還留著由父紀錄決定的狀態：放回不帶原因、沒有嘗試時間的等待，交給該日 PRTG 評估
+    /// （每日管線，或復原依持久化的逐日評估補回——補回要求沒有嘗試時間）。腿原本是等待或停用、沒有評估指紋，不推進版本。
+    /// </summary>
+    private static void ReleaseParentDecidedPrtg(HostDayWorkflowState state)
+    {
+        state.Prtg = WorkflowLegState.Waiting;
+        state.PrtgFailure = null;
+        state.PrtgAttemptAtUtc = null;
+    }
+
     private static bool IsRecoveryStateCurrent(HostDayWorkflowState state,
         LogForesight.Core.Models.DailyAnalysisRecord record, bool prtgEnabled, bool aiEnabled)
     {
@@ -1213,12 +1349,13 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
             state.MailIntents.Length == 0 && state.CaseIntents.Length == 0;
         if (!prtgEnabled)
         {
-            if (state.Prtg != WorkflowLegState.Disabled) return false;
+            if (state.Prtg != WorkflowLegState.Disabled || state.PrtgFailure != null) return false;
         }
-        else if (!record.CanSupplementWithPrtg())
+        else if (ExpectedParentDecidedPrtg(state, record) is { } decided)
         {
-            if (state.Prtg != WorkflowLegState.Waiting || state.PrtgFailure != "parent-not-eligible-for-prtg") return false;
+            if (state.Prtg != decided.Leg || state.PrtgFailure != decided.Reason) return false;
         }
+        else if (state.PrtgDecidedByParent) return false;
         var candidate = aiEnabled && !record.DetailPruned && record.RiskLevel != RiskLevels.Low;
         if (record.AiAnalyzed) return state.Ai == WorkflowLegState.Succeeded && state.AiInputVersion == state.DecisionVersion && state.AiResultVersion == state.DecisionVersion;
         if (candidate) return state.Ai is (WorkflowLegState.Waiting or WorkflowLegState.Running) &&
@@ -1246,7 +1383,7 @@ public sealed class HostDayWorkflowService(HostDayWorkflowStore store)
 
     private static bool IsSha256(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
 
-    private static string CaseIntentId(string value) => Convert.ToHexString(
+    internal static string CaseIntentId(string value) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 }
 
@@ -1336,12 +1473,20 @@ public static class HostDayWorkflowFingerprint
         bool aiAnalyzed, bool aiPending, bool detailPruned) =>
         ForRecordWithIdentity(record, record.RecordId, aiAnalyzed, aiPending, detailPruned);
 
-    /// <summary>Full report renderer input with SQL identity normalized for pre-Append drafts; includes the four narrative fields rendered verbatim.</summary>
+    /// <summary>
+    /// 報告產生器的完整輸入：紀錄內容（SQL 身分歸零，供落庫前的草稿比對）、照原樣輸出的敘述欄位，以及報告說明（<see cref="LogForesight.Core.Models.DailyAnalysisRecord.ReportNotes"/>）。
+    /// 報告說明只在有值時納入，沒有說明的紀錄指紋值與說明欄位出現前相同。
+    /// </summary>
     public static string ForReportInput(LogForesight.Core.Models.DailyAnalysisRecord record) =>
-        HashParts([ForRecordWithIdentity(record, 0), JsonSerializer.Serialize(new[]
-        {
-            record.Headline, record.Summary, record.TrendAssessment, record.Action, record.Brief
-        })]);
+        HashParts(record.ReportNotes is { Count: > 0 } notes
+            ? [ForRecordWithIdentity(record, 0), JsonSerializer.Serialize(new[]
+                {
+                    record.Headline, record.Summary, record.TrendAssessment, record.Action, record.Brief
+                }), JsonSerializer.Serialize(notes)]
+            : [ForRecordWithIdentity(record, 0), JsonSerializer.Serialize(new[]
+                {
+                    record.Headline, record.Summary, record.TrendAssessment, record.Action, record.Brief
+                })]);
 
     private static string ForRecordWithIdentity(LogForesight.Core.Models.DailyAnalysisRecord record, long recordId,
         bool? aiAnalyzed = null, bool? aiPending = null, bool? detailPruned = null, bool includeAttempt = true)

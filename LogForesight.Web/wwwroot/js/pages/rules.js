@@ -1476,9 +1476,8 @@ const SUPPRESSION_COLUMNS = [
 
 function targetCell(s) {
     const wrap = document.createElement('div');
-    const badge = document.createElement('span');
-    badge.className = 'badge text-bg-secondary me-1';
-    badge.textContent = TARGET_TYPE_NAMES[s.targetType] ?? '規則';
+    const badge = statusBadge(TARGET_TYPE_NAMES[s.targetType] ?? '規則', 'neutral');
+    badge.classList.add('me-1');
     wrap.appendChild(badge);
     wrap.appendChild(roleText('lf-text-title', suppressionTargetLabel(s)));
     if (s.retired) {

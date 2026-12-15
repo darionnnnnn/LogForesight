@@ -1361,11 +1361,18 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
         // 404 與其他失敗要分開講（體檢 M1）：「請重新整理再試」對「這筆不存在」永遠不會成功，
         // 是誤導。後端一律回可直接顯示的中文（如「找不到這個使用者，可能已被刪除。」），
         // 過去被一視同仁的文案吞掉、只剩幾秒就消失的 toast。
+        // 資料量超過上限（413）同理：重新整理不會好，顯示後端的白話說明（下一步寫在說明裡）；重試保留
         const notFound = error?.status === 404;
+        const tooLarge = error?.status === 413;
         const state = notFound
             ? {
                 title: '找不到資料',
                 hint: error.message || '這筆資料可能已被刪除。',
+                icon: 'exclamation-triangle'
+            }
+            : tooLarge ? {
+                title: '無法完成',
+                hint: error.message || '資料量超過系統可處理的範圍，請聯絡系統管理員。',
                 icon: 'exclamation-triangle'
             }
             : {

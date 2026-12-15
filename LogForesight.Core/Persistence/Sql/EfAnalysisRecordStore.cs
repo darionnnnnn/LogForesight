@@ -686,12 +686,13 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
             record.AiPending = false;
             record.ScreenedTailCount = attemptOutcome.ScreenedTailCount;
             record.ScreeningNotes = attemptOutcome.ScreeningNotes;
-            if (attemptOutcome.UncoveredChecksAddendum is { Count: > 0 })
+            if (attemptOutcome.ReportNotes is { Count: > 0 })
             {
-                // The report draft must describe the exact final parent, including any retry-only
-                // provenance note. Apply it before validating the captured report-input fingerprint.
-                foreach (var note in attemptOutcome.UncoveredChecksAddendum)
-                    if (!record.UncoveredChecks.Contains(note, StringComparer.Ordinal)) record.UncoveredChecks.Add(note);
+                // 報告草稿描述的是寫回後的最終紀錄（含報告說明），要先套上說明再比對報告輸入指紋。
+                // 說明放在 ReportNotes，不動統計段的 UncoveredChecks（父指紋涵蓋它）；同一句已在任一處就不再加
+                foreach (var note in attemptOutcome.ReportNotes)
+                    if (!record.UncoveredChecksWithReportNotes().Contains(note, StringComparer.Ordinal))
+                        (record.ReportNotes ??= new List<string>()).Add(note);
             }
             var attachedReportFile = attemptOutcome.ReportFile;
             var attachedReportFingerprint = attemptOutcome.ReportPrtgEvidenceFingerprint;
@@ -715,10 +716,6 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
             if (!RiskLevels.IsActionable(record.RiskLevel)) record.RiskReportPending = false;
             else record.RiskReportPending = attachedReportFile == null;
             record.DeepDives = attemptOutcome.DeepDives;
-            if (attemptOutcome.UncoveredChecksAddendum is { Count: > 0 })
-            {
-                // Repeated successful AI work must not change the parent again for an identical note.
-            }
             // 降級（格式異常）：次數 +1 與是否仍待補、標題後綴在同一個 Serializable 交易內決定。
             // 成功的結果不動次數（保留歷史）、AiPending 維持 false。
             var degradedAttempts = row.AiDegradedAttempts;

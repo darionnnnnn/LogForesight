@@ -41,6 +41,8 @@ public class ApiTimeoutBehaviorTests
     [InlineData("逾時在silent時不發toast")]
     [InlineData("載入失敗顯示重試鈕且按下會重跑")]
     [InlineData("找不到資料不顯示重試鈕")]
+    [InlineData("資料量超限顯示伺服器說明")]
+    [InlineData("資料量超限沒有說明時用固定文字")]
     [InlineData("空白403回應仍分類為權限不足")]
     [InlineData("403保留後端明確拒絕原因")]
     [InlineData("JSON下載保留原始內容與子站路徑")]

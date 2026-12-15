@@ -64,6 +64,9 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
     /// <summary>目前這一片的時間（UTC），記憶體項目的「最後看到」用它</summary>
     private DateTime _sliceNowUtc = DateTime.UtcNow;
 
+    /// <summary>這一片的補回情境（逐日評估結果只在第一次需要時讀一次）；逐列對帳共用，片結束時取補回筆數</summary>
+    private PrtgTrackingBackfill? _sliceBackfill;
+
     public HostDayWorkflowRecoveryHostedService(IAnalysisRecordQuery records, StorageBackend backend,
         ISystemSettingsStore settings, IWebAiService ai, HostDayWorkflowService workflow, IAiRequestGate aiGate,
         BackgroundWorkGate? gate = null, IAiService? reportAiService = null)
@@ -111,8 +114,12 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
                 if (result.WaitingRows > 0)
                     Log.Info("Workflow recovery slice passed {Rows} rows still awaiting review; distinct waiting={Cumulative}",
                         result.WaitingRows, result.CumulativeWaitingRows);
-                Log.Info("Workflow recovery slice: hot={Hot} deep={Deep} orphan={Orphans} waiting={Waiting} payloadBytes={Bytes}",
-                    result.HotRows, result.DeepRows, result.OrphanRows, result.WaitingRows, result.PayloadBytesRead);
+                Log.Info("Workflow recovery slice: hot={Hot} deep={Deep} orphan={Orphans} waiting={Waiting} payloadBytes={Bytes} backfilled={Backfilled}",
+                    result.HotRows, result.DeepRows, result.OrphanRows, result.WaitingRows, result.PayloadBytesRead,
+                    result.BackfilledRows);
+                // 補回不是 0 代表有主機日在取數趟之外被重設（升級後頭幾輪是既有的一批）
+                if (result.BackfilledRows > 0)
+                    Log.Info("工作流復原依已完成的 PRTG 逐日評估補回 {Count} 個主機日的追蹤狀態", result.BackfilledRows);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -130,7 +137,8 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
     }
 
     /// <summary>Runs one bounded hot-first slice. Internal visibility allows deterministic worker-level tests.</summary>
-    internal Task<RecoverySliceResult> RunSliceAsync(CancellationToken cancellationToken, DateTime? localToday = null)
+    internal Task<RecoverySliceResult> RunSliceAsync(CancellationToken cancellationToken, DateTime? localToday = null,
+        DateTime? localNow = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var nowUtc = DateTime.UtcNow;
@@ -138,6 +146,7 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
         PruneInMemory(nowUtc);
         var currentSettings = _settings.Get();
         var retentionDays = Math.Max(1, currentSettings.RetentionDays);
+        _sliceBackfill = new PrtgTrackingBackfill(EvaluatedDayLookup(retentionDays), localNow ?? DateTime.Now);
         var hotTo = today.AddDays(-1);
         var hotFrom = hotTo.AddDays(-2);
         var retentionFrom = hotTo.AddDays(-retentionDays + 1);
@@ -184,7 +193,24 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
 
         // 「累計」是目前仍在等待的相異列數，不是每輪重複加總（同一批列每 15 分鐘會再巡到一次）
         result.CumulativeWaitingRows = _waiting.Count;
+        result.BackfilledRows = _sliceBackfill.Backfilled;
         return Task.FromResult(result.ToImmutable());
+    }
+
+    /// <summary>
+    /// 資料日的 PRTG 評估是否已持久化為完成（<see cref="PrtgTrackingBackfill.IsDayEvaluated"/>）。
+    /// 執行紀錄只在第一次有補回對象時讀一次（保留期內、排除 AI 工作），沒有對象的輪次不讀。
+    /// </summary>
+    private Func<DateTime, bool> EvaluatedDayLookup(int retentionDays)
+    {
+        List<BatchRun>? runs = null;
+        return day =>
+        {
+            runs ??= new BatchRunStore(_backend.LogStore("batch_runs"), _backend.LogStore("batch_run_logs"))
+                .GetRecentRuns(retentionDays + 2, null)
+                .Where(run => run.JobType != BatchRun.JobTypeAi).ToList();
+            return PrtgTrackingBackfill.IsDayEvaluated(runs, day);
+        };
     }
 
     private PageOutcome ProcessHotPage(DateTime from, DateTime to, DateTime retentionFrom, DateTime deepTo,
@@ -370,7 +396,7 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
                 continue;
             }
             _waiting.TryRemove(record.RecordId, out _);
-            if (!_workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled, aiEnabled))
+            if (!_workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled, aiEnabled, _sliceBackfill))
                 Log.Warn("Workflow recovery row changed after bounded read; it will be retried on a later pass: recordId={RecordId}", record.RecordId);
         }
         RetryPendingReports(recovered.Count == 0 ? page.Records : page.Records.Concat(recovered).ToList(),
@@ -407,7 +433,7 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
         }
         var record = single.Records[0];
         _waiting.TryRemove(record.RecordId, out _);
-        if (_workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled, aiEnabled))
+        if (_workflow.ReconcileAuthorityRecord(record, revision, prtgEnabled, aiEnabled, _sliceBackfill))
             _oversized[record.RecordId] = new OversizedOutcome(revision, Recovered: true, _sliceNowUtc, prtgEnabled, aiEnabled);
         else
             Log.Warn("Workflow recovery row changed after bounded read; it will be retried on a later pass: recordId={RecordId}", record.RecordId);
@@ -711,8 +737,9 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
             TimeSpan.FromMinutes(6.5), TimeSpan.FromMinutes(7.5));
     }
 
+    /// <param name="BackfilledRows">依已持久化的逐日評估結果補回追蹤狀態的主機日數（升級後頭幾輪一批，之後應為 0）</param>
     internal sealed record RecoverySliceResult(int HotRows, int DeepRows, int OrphanRows, int WaitingRows,
-        long PayloadBytesRead, long CumulativeWaitingRows);
+        long PayloadBytesRead, long CumulativeWaitingRows, int BackfilledRows = 0);
 
     private sealed class MutableSliceResult
     {
@@ -722,13 +749,14 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
         public int WaitingRows;
         public long PayloadBytesRead;
         public long CumulativeWaitingRows;
+        public int BackfilledRows;
         public void Add(PageOutcome outcome)
         {
             WaitingRows += outcome.WaitingRows;
             PayloadBytesRead += outcome.PayloadBytesRead;
         }
         public RecoverySliceResult ToImmutable() => new(HotRows, DeepRows, OrphanRows, WaitingRows,
-            PayloadBytesRead, CumulativeWaitingRows);
+            PayloadBytesRead, CumulativeWaitingRows, BackfilledRows);
     }
 
     private sealed record PageOutcome(bool Acquired, bool Worked, bool CompletedPass, int RawCount,

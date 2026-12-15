@@ -21,6 +21,7 @@ namespace LogForesight.Web.Controllers.Api;
 [Permission(Capability.Maintain)]
 public class CalibrationController : ControllerBase
 {
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
     private const long MaximumExportBytes = 64L * 1024 * 1024;
     private static readonly SemaphoreSlim RequestAdmission = new(1, 1);
     private static readonly JsonSerializerOptions ExportJsonOptions = new()
@@ -65,8 +66,7 @@ public class CalibrationController : ControllerBase
         }
         catch (CalibrationCapacityException exception)
         {
-            return CapacityResponse(exception.Retryable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status413PayloadTooLarge,
-                exception.Retryable ? ApiErrorCodes.CaptureBusy : ApiErrorCodes.CapacityExceeded, exception.Message);
+            return CapacityFailure(exception, StatusCapacityMessage);
         }
     }
 
@@ -80,7 +80,7 @@ public class CalibrationController : ControllerBase
         [FromQuery(Name = "detail")] string? detail = null)
     {
         if (!RequestAdmission.Wait(0))
-            return CapacityResponse(StatusCodes.Status503ServiceUnavailable, ApiErrorCodes.CaptureBusy, "另一個校準資料擷取或匯出正在執行，請稍後重試。");
+            return CapacityResponse(StatusCodes.Status503ServiceUnavailable, ApiErrorCodes.CaptureBusy, CaptureBusyMessage);
         BoundedMemoryStream? buffer = null;
         IDisposable? budgetLifetime = null;
         IDisposable? outputBudgetReservation = null;
@@ -152,8 +152,7 @@ public class CalibrationController : ControllerBase
         catch (CalibrationCapacityException exception)
         {
             buffer?.Dispose();
-            return CapacityResponse(exception.Retryable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status413PayloadTooLarge,
-                exception.Retryable ? ApiErrorCodes.CaptureBusy : ApiErrorCodes.CapacityExceeded, exception.Message);
+            return CapacityFailure(exception, ExportCapacityMessage);
         }
         catch
         {
@@ -170,6 +169,30 @@ public class CalibrationController : ControllerBase
 
     private ObjectResult CapacityResponse(int statusCode, string code, string message) =>
         StatusCode(statusCode, ApiResponse.Fail(code, message));
+
+    /// <summary>
+    /// 容量失敗的回應：另一個擷取進行中（可重試）回固定的稍後重試；其餘一律回該端點的白話說明與下一步，
+    /// 原文（含 JSON、provider 等內部用語）只進記錄檔。不可重試的容量例外除了資料量超限，也包含資料庫不支援一致性讀取、
+    /// 欄位內容超長等環境原因，所以說明兩者並陳、細節指向記錄檔。
+    /// </summary>
+    private ObjectResult CapacityFailure(CalibrationCapacityException exception, string message)
+    {
+        if (exception.Retryable)
+            return CapacityResponse(StatusCodes.Status503ServiceUnavailable, ApiErrorCodes.CaptureBusy,
+                CaptureBusyMessage);
+        Log.Warn(exception, "校準資料擷取超過容量上限");
+        return CapacityResponse(StatusCodes.Status413PayloadTooLarge, ApiErrorCodes.CapacityExceeded, message);
+    }
+
+    private const string CaptureBusyMessage = "另一個校準資料擷取或匯出正在執行，請稍後重試。";
+
+    /// <summary>「重新計算」失敗時的說明（固定文字：不夾帶內部用語）</summary>
+    internal const string StatusCapacityMessage =
+        "校準判定沒有完成：資料量超過系統可安全處理的範圍，或資料庫設定不支援一致性讀取。詳細原因已寫入記錄檔，請交給系統管理員查看。";
+
+    /// <summary>匯出失敗時的說明（固定文字：不夾帶內部用語）</summary>
+    internal const string ExportCapacityMessage =
+        "校準匯出沒有完成：資料量超過系統可安全處理的範圍，或資料庫設定不支援一致性讀取。若是完整匯出，可勾選「只匯出摘要」再試；需要逐時明細請用診斷資料搬運匯出。詳細原因已寫入記錄檔。";
 
     private sealed class CalibrationFileStreamResult : FileStreamResult, IDisposable
     {

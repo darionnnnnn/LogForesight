@@ -150,6 +150,21 @@ const cases = {
         await tickMany();
         assert.ok(lastUrl(spy).startsWith('/api/runs/day/2026-11-02?'));
         assert.equal(query(lastUrl(spy)).get('status'), null, '另一天的篩選不受影響');
+    },
+
+    /** 主機日的 PRTG 腿：永遠不會併入 PRTG 的主機日顯示「不適用」，全站未啟用仍顯示「停用」 */
+    prtgNotApplicableVersusDisabled() {
+        const cell = new Function(`${extract('function workflowSummaryCell')}\nreturn workflowSummaryCell;`)();
+        const host = (prtg, readiness) => ({
+            decisionVersion: 1, workflowOutcome: 'complete', parentWorkflowState: 'succeeded',
+            prtgWorkflowState: prtg, prtgReadinessState: readiness, aiWorkflowState: 'disabled',
+            caseWorkflowState: 'succeeded', mailWorkflowState: 'none'
+        });
+        const notApplicable = cell(host('not-required', 'not-required'));
+        assert.ok(notApplicable.includes('PRTG 不適用 · PRTG就緒度 不適用'), notApplicable);
+        assert.ok(!notApplicable.includes('PRTG 停用'), notApplicable);
+        const disabled = cell(host('disabled', 'not-required'));
+        assert.ok(disabled.includes('PRTG 停用 · PRTG就緒度 不適用'), disabled);
     }
 };
 

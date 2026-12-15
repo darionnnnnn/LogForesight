@@ -1767,6 +1767,52 @@
     ]
   },
   {
+    "name": "PRTG維護-校準判定失敗狀態",
+    "role": "ui-admin",
+    "path": "/admin/prtg#probe",
+    "allowStatus": [
+      413
+    ],
+    "allowConsole": [
+      "[load]"
+    ],
+    "steps": [
+      {
+        "faultApi": {
+          "fail": {
+            "/api/admin/calibration/status": 413
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "[data-panel=\"probe\"]:not(.d-none)"
+      },
+      {
+        "click": "#prtg-calibration-advanced summary"
+      },
+      {
+        "markRect": [
+          "#calibration-calc-btn"
+        ]
+      },
+      {
+        "click": "#calibration-calc-btn"
+      },
+      {
+        "waitFor": "#calibration-empty .lf-empty"
+      },
+      {
+        "sameRect": 1
+      },
+      {
+        "evalAssert": "const hint=document.querySelector('#calibration-status-hint'); const err=document.querySelector('#calibration-empty'); const issues=[]; if(hint.textContent.trim()) issues.push('錯誤說明放在按鈕旁的狀態列'); if(!err.textContent.includes('無法完成')||!err.querySelector('button')) issues.push('錯誤區塊缺 413 的說明或重試'); if(err.textContent.includes('請重新整理頁面')) issues.push('資料量超限卻叫人重新整理頁面'); if(!document.querySelector('#calibration-cards').classList.contains('d-none')) issues.push('失敗時四張卡仍顯示骨架'); return issues.length?issues.join('；'):null;"
+      }
+    ]
+  },
+  {
     "name": "PRTG維護-歷史回填頁籤",
     "role": "ui-admin",
     "path": "/admin/prtg#selected-backfill",
@@ -4423,6 +4469,59 @@
       },
       {
         "evalAssert": "return document.getElementById('prtg-monitoring-body').classList.contains('show') ? null : '點「監看範圍」標題沒有展開';"
+      }
+    ]
+  },
+  {
+    "name": "PRTG維護-監看範圍已選sensor標籤",
+    "role": "ui-admin",
+    "path": "/admin/prtg",
+    "steps": [
+      {
+        "evalAssert": "localStorage.removeItem('lf.collapse.prtg-monitoring'); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "click": "[data-tab=\"params\"]"
+      },
+      {
+        "waitFor": "#prtg-monitoring-toggle"
+      },
+      {
+        "clickIf": "#prtg-monitoring-toggle[aria-expanded=\"false\"]"
+      },
+      {
+        "waitFor": "#prtg-monitoring-body.show"
+      },
+      {
+        "evalAssert": "const host=document.querySelector('#prtg-monitoring-hosts input[type=checkbox]'); if(!host) return '資料集沒有可選主機'; if(!host.checked) host.click(); return null;"
+      },
+      {
+        "waitFor": "#prtg-monitoring-sensors input[type=checkbox]"
+      },
+      {
+        "click": "#prtg-monitoring-sensors input[type=checkbox]:not(:checked)"
+      },
+      {
+        "wait": 400
+      },      {
+        "click": "#prtg-monitoring-sensors input[type=checkbox]:not(:checked)"
+      },
+      {
+        "wait": 400
+      },      {
+        "click": "#prtg-monitoring-sensors input[type=checkbox]:not(:checked)"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "waitFor": "#prtg-monitoring-selected-sensors > .lf-badge"
+      },
+      {
+        "evalAssert": "const chips=[...document.querySelectorAll('#prtg-monitoring-selected-sensors > .lf-badge')]; const issues=[]; if(chips.length<2) issues.push(`已選 sensor 只有 ${chips.length} 顆，量不到相鄰間距`); for(const chip of chips){ const ml=parseFloat(getComputedStyle(chip).marginInlineStart||getComputedStyle(chip).marginLeft); if(ml!==0) issues.push(`標籤 ${chip.textContent} 有 ${ml}px 左邊距（容器已有 gap，折行後行首會內縮）`); const btn=chip.querySelector('button'); const r=btn?.getBoundingClientRect(); if(!btn||r.width<24||r.height<24) issues.push(`標籤 ${chip.textContent} 的移除鈕點擊區不足 24×24`); if(btn&&btn.classList.contains('btn-close-white')) issues.push('移除鈕是白色，在無底標籤上看不見'); } return issues.length?issues.join('；'):null;"
       }
     ]
   },

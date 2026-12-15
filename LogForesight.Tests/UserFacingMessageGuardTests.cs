@@ -42,7 +42,6 @@ public class UserFacingMessageGuardTests
         ("Auth/Ldap/LdapCredentialVerifier.cs", "CredentialCheckResult.Fail($\"AD 驗證發生例外", "FailureReason 只在伺服器內判斷成敗，登入回應一律是「登入失敗」，沒有消費端回給使用者"),
         ("Auth/Ldap/LdapService.cs", "AdSubCodeRegex.Match(ex.Message", "只解析子代碼，不外傳"),
         ("Configuration/AppSettings.cs", "errors.Add(ex.Message)", "啟動前檢查 appsettings 的 InvalidOperationException（自擲中文），只寫啟動失敗輸出，不是 API 回應"),
-        ("Controllers/Api/CalibrationController.cs", "exception.Message);", DomainOnly + "（CalibrationCapacityException）"),
         ("Controllers/Api/PrtgHostMappingAdminController.cs", "catch (PrtgScopeConflictException ex)", DomainOnly),
         ("Controllers/Api/PrtgHostMappingAdminController.cs", "ex is PrtgScopeConflictException or PrtgScopePurgeBusyException ? ex.Message", "先判型別為已登錄的專屬例外才用原訊息，其餘給固定說明"),
         ("Controllers/Api/PrtgScopeEstimateController.cs", "throw DomainException.Validation(ex.Message)", "PrtgScopePurgeStore 自擲的中文預覽狀態訊息（不含 PrtgScopePurgeBusyException）；" + SelfAuthored),

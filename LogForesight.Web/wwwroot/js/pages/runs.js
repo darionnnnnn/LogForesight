@@ -11,7 +11,7 @@ import {
     renderTable, renderLoading, renderEmpty, renderError, labelValue, renderPagination, sortRows, loadPageSize, savePageSize,
     toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, showTab, applyBackfillDaysLimit, setSpinnerText, cssVar, button
 } from '../core/ui.js';
-import { elapsedSinceText, formatDateTime, formatNumber, formatUserName } from '../core/format.js';
+import { elapsedSinceText, formatDateTime, formatNumber, formatUserName, statusBadge } from '../core/format.js';
 import { formatDuration, phaseSeconds, prtgPauseLabel, renderDayTiming, renderDayTimingCell, renderPhaseTimeline } from '../core/run-timeline.js';
 import { prtgHostMapSummary, prtgModuleStateText } from '../core/prtg-scope-labels.js';
 import { appUrl } from '../core/paths.js';
@@ -51,21 +51,18 @@ const STATUS_META = {
 
 const PRTG_OUTCOME_META = {
     // note：後端寫入的備註若與徽章說的是同一件事，總表不重印（後端文字給匯出與其他畫面用，不改）
-    disabled: { text: '未啟用', bg: 'bg-secondary', note: 'PRTG 未啟用' },
-    success: { text: '成功', bg: 'bg-success' },
-    partial: { text: '部分失敗', bg: 'bg-warning text-dark' },
-    failed: { text: '失敗', bg: 'bg-danger' },
+    disabled: { text: '未啟用', variant: 'neutral', note: 'PRTG 未啟用' },
+    success: { text: '成功', variant: 'success' },
+    partial: { text: '部分失敗', variant: 'warning' },
+    failed: { text: '失敗', variant: 'danger' },
     // 階段全部成功但沒有可評估的對象（無規則／鏡像空／無主機對應），原因在 prtgNote
-    no_output: { text: '無產出', bg: 'bg-warning text-dark' }
+    no_output: { text: '無產出', variant: 'warning' }
 };
 
 function renderPrtgBadge(outcome) {
     const meta = PRTG_OUTCOME_META[outcome];
     if (!meta) return null;
-    const badge = document.createElement('span');
-    badge.className = `badge ${meta.bg}`;
-    badge.textContent = meta.text;
-    return badge;
+    return statusBadge(meta.text, meta.variant);
 }
 
 // 執行總表 PRTG 欄：該列資料日的徽章＋finding／sensor 數字；原因放徽章滑鼠提示並在下方小字顯示。

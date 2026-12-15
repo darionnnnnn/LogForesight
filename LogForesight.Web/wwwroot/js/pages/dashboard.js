@@ -11,7 +11,7 @@ import { appUrl, recordsUrl } from '../core/paths.js';
 import { renderTable, renderLoading, renderEmpty, icon, kpiStrip, guardLoad, helpIcon } from '../core/ui.js';
 import { roleText } from '../core/elements.js';
 import { revealFirstRow } from '../core/reveal.js';
-import { categoryName, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineCell, severityCell, issueDensityCell } from '../core/format.js';
+import { categoryName, statusBadge, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineCell, severityCell, issueDensityCell } from '../core/format.js';
 import { categoryColors } from '../core/charts.js';
 import { renderAiInline } from '../core/markdown-lite.js';
 import { bindRangeChips, setActiveChip } from '../core/date-range.js';
@@ -737,10 +737,7 @@ function issueNameCell(issue) {
     }
 
     if (issue.markedFalsePositive) {
-        const badge = document.createElement('span');
-        badge.className = 'badge bg-secondary';
-        badge.textContent = '已標誤報';
-        title.appendChild(badge);
+        title.appendChild(statusBadge('已標誤報', 'neutral'));
     }
     wrap.appendChild(title);
 

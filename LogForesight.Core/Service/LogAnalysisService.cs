@@ -572,7 +572,7 @@ public class LogAnalysisService
     /// （<see cref="HostDayPostProcessor.ReplaceRiskyEvents"/>，每簽章至多 50／每主機日至多 500 筆），
     /// 只要還在保留期內就能重建出報告需要的原始 log 佐證，不必留一份永久缺報告的紀錄。
     /// 暫存已逾期（回補超過保留期，見 <see cref="Analysis.RiskyEventSelector.WithinRetention"/>）
-    /// 或本來就沒有合格事件寫入時，誠實維持 <c>ReportFile=null</c> 並在 UncoveredChecks 追加說明——
+    /// 或本來就沒有合格事件寫入時，誠實維持 <c>ReportFile=null</c> 並在 <see cref="DailyAnalysisRecord.ReportNotes"/> 追加說明——
     /// 不偽造一份沒有佐證的報告。
     /// <see cref="DailyAnalysisRecord.CorrelationAlerts"/> 持久化時只留描述文字（結構化的
     /// <see cref="CorrelationFinding.Severity"/>／<see cref="CorrelationFinding.ElevatesDayRisk"/>
@@ -615,7 +615,7 @@ public class LogAnalysisService
 
         PreparedRiskReport? reportDraft = null;
         List<CategoryDeepDive> deepDives = new();
-        List<string>? uncoveredChecksAddendum = null;
+        List<string>? reportNotes = null;
 
         if (_riskyEventStore != null)
         {
@@ -642,30 +642,30 @@ public class LogAnalysisService
                 scratch.AiAnalyzed = aiAnalyzed;
                 scratch.AiPending = false;
                 var cacheProvenanceNote = "本報告原始 log 來自有界風險事件暫存（每簽章至多 50 筆），不是完整原始主機日資料。";
-                if (!scratch.UncoveredChecks.Contains(cacheProvenanceNote, StringComparer.Ordinal))
-                    scratch.UncoveredChecks.Add(cacheProvenanceNote);
+                if (!scratch.UncoveredChecksWithReportNotes().Contains(cacheProvenanceNote, StringComparer.Ordinal))
+                    (scratch.ReportNotes ??= new List<string>()).Add(cacheProvenanceNote);
 
                 reportDraft = await GenerateReportIfActionableAsync(scratch, logs, activeSuppressions, ct,
                     reportContextNote: cacheProvenanceNote);
                 deepDives = scratch.DeepDives;
                 if (reportDraft != null)
                 {
-                    uncoveredChecksAddendum = new List<string> { cacheProvenanceNote };
+                    reportNotes = new List<string> { cacheProvenanceNote };
                 }
             }
             else if (RiskLevels.IsActionable(riskLevel))
             {
                 // 只有「這天原本該有報告」時才值得申報從缺——低風險日本來就不產報告，講了反而多餘
-                uncoveredChecksAddendum = new List<string>
+                reportNotes = new List<string>
                 {
-                    "本日報告因執行取消而延後補寫，風險事件暫存已逾期或當初無合格事件寫入，原始 log 佐證從缺"
+                    "本日風險事件暫存沒有合格事件，報告的原始 log 佐證從缺"
                 };
             }
         }
 
         return new AiOutcome(headline, summary, trendAssessment, action, riskLevel, riskBasis, aiAnalyzed,
             pendingRecord.ScreenedTailCount, pendingRecord.ScreeningNotes,
-            null, deepDives, uncoveredChecksAddendum, inputPrtgFingerprint,
+            null, deepDives, reportNotes, inputPrtgFingerprint,
             ReportPrtgEvidenceFingerprint: reportDraft?.PrtgEvidenceFingerprint,
             ReportDraft: reportDraft,
             AiDegraded: main.Degraded,

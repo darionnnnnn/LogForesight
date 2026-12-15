@@ -14,7 +14,7 @@ import {
     createHostSearcher, searchableHostSelect
 } from '../core/ui.js';
 import { statusNote } from '../core/elements.js';
-import { formatDate, elapsedSinceText, formatDateTime, formatNumber, formatUserName, prtgFreshnessLabel, toLocalDateString } from '../core/format.js';
+import { formatDate, elapsedSinceText, formatDateTime, formatNumber, formatUserName, prtgFreshnessLabel, statusBadge, toLocalDateString } from '../core/format.js';
 import { initCalibration } from './prtg-calibration.js';
 import { initValueReadiness } from './prtg-value-readiness.js';
 import { toScopeSelectValue, prtgScopeInapplicableText, prtgHostMapSummary } from '../core/prtg-scope-labels.js';
@@ -1146,6 +1146,11 @@ function notifyRemapWarning(res) {
     }
 }
 
+/** 主機對應摘要的計數是純數字；只有衝突主機大於 0 需要處理，才加警示標記（DESIGN-SYSTEM §8.8） */
+function mirrorConflictClass(count) {
+    return (count ?? 0) > 0 ? 'lf-badge lf-badge--warning' : 'lf-text-data';
+}
+
 function renderPrtgMirror(data) {
     if (!data) return;
 
@@ -1190,6 +1195,8 @@ function renderPrtgMirror(data) {
     setTxt('prtg-mirror-map-date', `對應基準日：${data.mapDate ? formatDate(data.mapDate) : '無'}`);
     setTxt('prtg-mirror-map-ok', formatNumber(data.mappedHosts));
     setTxt('prtg-mirror-map-conflict', formatNumber(data.conflictHosts));
+    const conflictEl = document.getElementById('prtg-mirror-map-conflict');
+    if (conflictEl) conflictEl.className = mirrorConflictClass(data.conflictHosts);
     setTxt('prtg-mirror-map-unmatched', formatNumber(data.unmappedHosts));
     setTxt('prtg-mirror-map-name-mismatch', formatNumber(data.nameMismatchHosts));
     setTxt('prtg-mirror-ip-exclude-count', formatNumber(data.ipExcludeCount || 0));
@@ -1631,18 +1638,9 @@ function mirrorDeviceText(item) {
 
 /** 衝突清單的型別徽章（衝突只剩 IP 對多主機、名稱對多主機兩種） */
 function mirrorKindBadge(item) {
-    const kindBadge = document.createElement('span');
-    if (item.conflictKind === 'multi-host') {
-        kindBadge.className = 'badge bg-info text-dark';
-        kindBadge.textContent = 'IP 對多主機';
-    } else if (item.conflictKind === 'hostname-multi') {
-        kindBadge.className = 'badge bg-warning text-dark';
-        kindBadge.textContent = '名稱對多主機';
-    } else {
-        kindBadge.className = 'badge bg-secondary';
-        kindBadge.textContent = item.conflictKind || '-';
-    }
-    return kindBadge;
+    if (item.conflictKind === 'multi-host') return statusBadge('IP 對多主機', 'info');
+    if (item.conflictKind === 'hostname-multi') return statusBadge('名稱對多主機', 'warning');
+    return statusBadge(item.conflictKind || '-', 'neutral');
 }
 
 /** 衝突清單的操作欄：指派＋排除此 IP */
@@ -1875,9 +1873,8 @@ function renderManualMaps(items) {
                         note.appendChild(span);
                     }
                     if (item.missingInMirror) {
-                        const gone = document.createElement('span');
-                        gone.className = 'badge text-bg-warning ms-1';
-                        gone.textContent = 'PRTG 已無此裝置';
+                        const gone = statusBadge('PRTG 已無此裝置', 'warning');
+                        gone.classList.add('ms-1');
                         note.appendChild(gone);
                     }
                     return note;
@@ -3643,15 +3640,15 @@ if (monitoringForm) {
         selectedSensorPageIndex = Math.min(selectedSensorPageIndex, pageCount - 1);
         const rows = filtered.slice(selectedSensorPageIndex * 100, selectedSensorPageIndex * 100 + 100);
         for (const sensorId of rows) {
-            const chip = document.createElement('span'); chip.className = 'badge text-bg-secondary d-inline-flex align-items-center gap-1';
-            const value = document.createElement('span'); value.textContent = String(sensorId);
-            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn-close btn-close-white';
+            // 內含移除鈕的標籤（DESIGN-SYSTEM §8.8 標籤外觀例外：細框、無圓點）；無底色，移除鈕用一般深色 btn-close
+            const chip = statusBadge(String(sensorId), 'neutral');
+            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn-close';
             remove.setAttribute('aria-label', `移除 sensor ${sensorId}`); remove.title = `移除 sensor ${sensorId}`;
             remove.disabled = !monitoring?.canEdit;
             remove.addEventListener('click', () => {
                 sensorSelection.delete(sensorId); invalidateEstimate(); renderMonitoringSensors();
             });
-            chip.append(value, remove); selectedSensorBox.append(chip);
+            chip.append(remove); selectedSensorBox.append(chip);
         }
         const start = filtered.length ? selectedSensorPageIndex * 100 + 1 : 0;
         const end = rows.length ? Math.min(start + rows.length - 1, filtered.length) : 0;
