@@ -29,7 +29,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 | 改規則機制（語意邊界/seed/匯入/DB 映射） | `docs/RULES-SPEC.md`；Linux 規則面 `docs/LINUX-RULES.md` |
 | 改資料庫欄位/索引/保留/Schema 升級 | `docs/DB-SPEC.md` |
 | 改 NetIQ/Sentinel 取數 | `docs/NETIQ-API-REFERENCE.md` |
-| 改 PRTG 整合（鏡像表/取數範圍與過期清除/取數策略與快照/觸發式取數/數值缺口自動補抓/主機對應/規則與分類/跨來源佐證/未回報提示/探測/回填/資料搬運/校準匯出） | `docs/PRTG-SPEC.md` |
+| 改 PRTG 整合（鏡像表/取數範圍與過期清除/取數策略與快照/觸發式取數/數值缺口自動補抓/狀態涵蓋區間與日初延續/主機對應/規則與分類/跨來源佐證/未回報提示/探測/回填/資料搬運/校準匯出） | `docs/PRTG-SPEC.md` |
 | 設計系統色票/字型/token | `docs/DESIGN-SYSTEM.md` |
 | 改操作說明書（`LogForesight.Web/HelpContent/`） | `docs/HELP-WRITING-GUIDE.md`（寫給非 IT 人員：骨架、句長、用詞、排版限制） |
 | 查「已知但刻意未做」 | `docs/BACKLOG.md` |
@@ -127,6 +127,9 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   manifest 只是待比對資料，不是導覽名稱的來源。
 - 不要替 PRTG 數值再加閘門：數值可信＝三條件（該日對應有效、可用列、單位可判，`PrtgValueAssessment` 是唯一評估入口，PRTG-SPEC §9b）。
   不足就顯示原因（`PrtgValueReason`），不要另造證據、資格或授權層——那是已整批移除的形狀（背景見 `docs/archive/README.md`）。可用 % 轉已用 % 只在 `PrtgValueAssessment.UsedPercent` 一處（趨勢評估與持續 Warning 的持平判定共用）。
+- 不要另寫「狀態列能不能當起始狀態」的判定，也不要繞過 `PrtgStateChangeWindow.ForDay` 讀狀態規則的輸入：每日管線與校準重放共用它，
+  延續與依現況對帳共用 `PrtgStateCoverage.IsTrusted`（涵蓋區間沒延伸到評估日就不延續——中間可能漏了「已恢復」）。直接讀前後一天的狀態列，持續好幾天的故障從第三天起就消失。
+  改缺口判定的任一門檻（`MinDailyUsableHours`、`SettledFillTargetHours`）要讓補抓紀錄的門檻存值跟著變（`SchemaUpgrader.FillAttemptThresholdText`），否則結算後問過的終局紀錄把新門檻擋在外面。
 - 不要在不可信範圍做清除：外部查詢未收斂、回傳空資料、權限縮小、範圍異常縮小、沒有成功對應
   或沒有成功寫入時，不得清除 PRTG 鏡像、狀態或數值資料；資源守門使用的裝置／sensor 需保留。
 - 不要把執行總表的列當成執行日：`RunDaySummaryDto.Date`、`GET api/runs/day/{date}`、診斷匯出 `dailyHealth.date` 都是**資料日**（事件發生的那一天），處理日在 `RunDate`。

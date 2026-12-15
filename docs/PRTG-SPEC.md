@@ -54,6 +54,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 | `sampled` | 快照（§3b）自行平均的小時值；`min_value`／`max_value` 為樣本極值，`coverage`＝樣本數 ÷ 期望樣本數 × 100 | 是 |
 | `unknown` | PRTG 回報 unknown，或 coverage 為 0 | 是（數值欄 null） |
 | `nodata` | 該時段沒有資料 | 是（數值欄 null） |
+| `observed` | 狀態變更表專用：站台依 PRTG 當下狀態補上的狀態列（§9「依現況對帳」），不是 PRTG 的訊息紀錄 | 是（`lf_prtg_state_changes`） |
 
 `paused`（暫停的 sensor 整段不抓）與 `untrusted`（尚無判定來源）是保留常數，不會寫入。
 
@@ -68,7 +69,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   空值不蓋 `ok`：兩者都出自 PRTG 的小時紀錄，先回過值、之後回空只可能是 PRTG 端的歷史已清除。空值仍蓋 `sampled`：PRTG 說那個小時沒有量到時，沒有依據認定快照值才對（快照樣本取自感測器最近值，不檢查新鮮度）。
   被擋下的列不更新 `created_at`、不計入 `UpsertValues` 回傳的寫入筆數。快照批次 ID 與 `lf_prtg_sampled_batches` 同交易提交，重試不重複合併。
 - **可用列**＝`ok`，或 `sampled` 且 `coverage ≥ 75`（`PrtgValueUsability.SampledMinCoverage`）。校準（§11）、數值評估（§9b）只認可用列。資料庫端的可用列判定只定義在 `PrtgValueRowUsability.Usable`（一棵 `Expression`，SQLite 與 SQL Server 共用；投影內以 `IsUsable` 等標記呼叫、查詢送出前 `ExpandPrtgUsability()` 展開）；PRTG 回應 JSON 欄位讀取只走 `PrtgJson.GetString`／`GetLong`（字串、數字、布林皆容錯，欄位缺席回 null）。
-- `lf_prtg_state_changes.quality` 一律寫 `ok`（狀態變更沒有品質判定依據）。
+- `lf_prtg_state_changes.quality`：PRTG messages 取回的列寫 `ok`，依現況對帳補上的列寫 `observed`（§9）。
 
 ## 3. 擷取
 
@@ -83,7 +84,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 
 **同日多窗口**：排程趟（Full 範圍）若本趟每一天在同日最新的 `PrtgDayStat.SourceSynced` 都為真，跳過 `FetchDayAsync`（結構同步、狀態變更、主機對應重算、範圍清除、夜間同步狀態），規則評估、發佈、補追加與觸發式取數照跑，全部讀本地鏡像，所以這一趟新落地的主機日仍拿得到 finding。`SourceSynced` 只在 Full 範圍、同步未失敗、沒有影響歷史的失敗且主機對應完成時為真；個別 sensor 取數失敗不影響它。手動與指定主機更新一律重做。白天改的主機對應要到下次重算（隔天排程或手動同步）才生效。觸發式取數排除該日已有 24 列 `ok` 小時值的 sensor；`sampled` 不算，不足 24 列整日重取，只回 nodata 的 sensor 每個窗口重取。
 
-**排程補評估**：排程趟被中斷、或因憑證沒設定／解不開而早退（沒有逐日統計）的那一晚，其對應日子也入選，憑證修好後自然補回（「PRTG 未啟用」的早退不算）。逐日統計（`PrtgDayStat.NeedsReevaluation`）記下「該日未完整評估並發佈、結構同步失敗，結構（裝置鏡像、全站感測器分頁）沒有取齊或狀態變更階段擲例外（`PrtgFetchResult.HistoryAffectingFailure`），或還有待補裝置」——永久失敗的裝置（如已刪除的 404）不進待補，分類填入、數值階段的失敗不影響已落地資料，都不標重評；排程觸發且範圍為全部主機時，`PrtgReevaluationPlanner.Select` 從最近 7 天的執行紀錄挑出這些日子（同一日以最晚一趟為準；當機而沒留下逐日統計的排程執行，以其處理的資料日入選），與昨天聯集一起評估。手動立即執行不自動併入。已知限制：同一日之後若有「指定主機更新」的成功紀錄，會蓋過先前全範圍的失敗。
+**排程補評估**：排程趟被中斷、或因憑證沒設定／解不開而早退（沒有逐日統計）的那一晚，其對應日子也入選，憑證修好後自然補回（「PRTG 未啟用」的早退不算）。逐日統計（`PrtgDayStat.NeedsReevaluation`）記下「該日未完整評估並發佈、結構同步失敗，結構（裝置鏡像、全站感測器分頁）沒有取齊或狀態變更階段擲例外（`PrtgFetchResult.HistoryAffectingFailure`），或還有待補裝置」——永久失敗的裝置（如已刪除的 404）不進待補，分類填入、數值階段的失敗不影響已落地資料，都不標重評；排程觸發且範圍為全部主機時，`PrtgReevaluationPlanner.Select` 從最近 7 天的執行紀錄挑出這些日子（同一日以最晚一趟為準；當機而沒留下逐日統計的排程執行，以其處理的資料日入選），與昨天聯集一起評估。**站台停跑的日子**也入選：最近 7 天內某日沒有逐日統計、隔天也沒有任何排程取數趟（行程不在，不是取數失敗），且不早於最早一份有 `ok` 列的主機對應（`EfPrtgStore.GetEarliestOkHostMapDate`，全新站台不對啟用前的日子評估）。手動立即執行不自動併入。已知限制：同一日之後若有「指定主機更新」的成功紀錄，會蓋過先前全範圍的失敗。
 
 **回望多日**（「立即執行」回望 N 天且範圍為全部主機；其餘只處理昨天）：結構同步與狀態變更只做一次；對應只重算最新一天，較舊日期沿用該日或之前最近一日
 （往回 31 天，`PrtgTriggeredValueFetcher.HostMapLookbackDays`；找不到時沿用之後最早一份，§4）。規則評估兩段：先逐日評估並映射，再逐日跨日標註、抑制、發佈、補追加。
@@ -115,7 +116,11 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 - **數值取數的暫停與補抓**（`PrtgFetchService.FetchValuesAsync` 單點，夜間階段 4、觸發式取數、回填共用；常數在 `PrtgValueFetchRetryPolicy`，不開放設定）：逾時、連線失敗、5xx、429 與 PRTG 空白「OK」頁（`PrtgFailureKind.EmptyPage`：HTTP 200 但內文只有 `<B class="no-content">OK</B>`，PRTG 在伺服器端放棄處理時這樣回，不是認證錯誤）時全部工作共用一個暫停閘，依序等 15、60、180 秒（之後維持 180，加 0～20% 誤差，`Retry-After` 較長時取它），成功一顆就歸零；閘已拉起時其他顆的失敗不讓序列前進。失敗的顆在全部送完後逐顆補抓一次，補抓不推進進度。實際總暫停將達 15 分鐘就停損（另有「連續 10 次可重試失敗」的保險，同一個閘內只算一次，正常時鐘下總暫停上限一定先到，它只防時鐘不走的情況）：剩餘的顆計失敗、不送請求，同一個服務實例冷卻 10 分鐘（期間呼叫直接回全部失敗），避免觸發式輪詢與逐日回填反覆打停機的 PRTG；觸發式輪詢在冷卻期內碰到的新問題主機不算已抓，冷卻結束的下一輪再抓。401、403、其他 4xx、解析與寫入失敗不暫停也不補抓。暫停與補抓寫 Info，停損寫 Warn。PRTG 完全不回時，約 20 分鐘內由總暫停上限停損，與併發數無關。
 - **去重鍵是該 content 真正的唯一鍵**：預設 objid；messages 的 objid 是發出訊息的 sensor，列鍵為「objid＋時間」。
 - **狀態變更逐裝置查**（`PrtgFetchService.FetchStateChangesRangeAsync`）：區間＝最早目標日前一天到今天；不對 `id=0` 查（實機 treesize 封頂 100 萬、
-  `count=5` 也逾時）。要查哪些物件集中在 `StateChangeQueryObjects`。`filter_drel` 取涵蓋區間起點的最小級距（7days／30days／12months），
+  `count=5` 也逾時）。
+- **涵蓋區間與接續**（`PrtgStateCoverage`，blob `prtg_state_coverage`，每台裝置一段「狀態變更已完整取回」的連續區間）：取到今天時，每台裝置的起點＝「上次取到那天的前一天」與本趟起點取較早者，停跑幾天後恢復的第一趟會把中間的訊息補齊。
+  上次取到距今超過 30 天（`MaxCatchUpDays`，對應 messages 的 30 天級距）不追：區間重設，執行輸出印「N 台裝置的狀態紀錄中斷超過 30 天，已自本次重新起算」，持續中的狀態由依現況對帳補上（§9）。
+  只有該台取數成功才更新區間；重疊或相接時合併，較晚且不相接時以本次為新區間。回填（取到過去日）不接續。涵蓋紀錄超過 30 天沒更新等同不存在。
+  要查哪些物件集中在 `StateChangeQueryObjects`。`filter_drel` 取涵蓋區間起點的最小級距（7days／30days／12months），
   用戶端區間過濾仍保留。每頁時間全部可解析、非遞增且早於「區間起點前一天」時提早停止。
 - **PRTG 對大回應回 HTTP 200 空白 HTML**：`PrtgClient.GetJsonAsync` 遇到以 `<` 開頭的內容擲 `PrtgClientException`（含開頭 80 字）。
 - 每個請求有 `PrtgTimeoutSeconds` 逾時，迴圈有上限並接受取消；記憶體有界（每 500 筆寫入一次、每批新 `DbContext`）。單一 sensor 失敗只影響它自己。
@@ -168,7 +173,9 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   確認對話寫出會放棄的筆數、時間範圍與封存位置；不提供強制寫進目前資料庫。封存夾不自動清理，確認不需要重播後可手動刪除。
   `source-changed` 在兩種情況出現：執行中改了 PRTG 位址而記憶體還有樣本，以及重啟時待寫檔記載的來源位址指紋與目前設定不同且檔內有樣本（位址沒變則照舊沿用）。
   待寫檔發布新世代失敗（容量不足、寫入錯誤）時，只清除本次自己建立的世代目錄與暫存 manifest，不動其他世代；新世代指標切換成功後，世代目錄與 manifest 即為正式內容、不會被清除。
-  **不再靜默**：待寫檔停止時診斷小時狀態為 `stopped`（目標數未知記 -1、顯示「未知」，不再顯示「無目標」）；系統健康 PRTG 快照卡在保守策略下「停止」立即警示、「目標非空卻超過 6 小時沒有成功取樣」（從啟動與最近成功取晚者起算）也警示，判定單一入口 `PrtgSnapshotAlert.Evaluate`；
+  **不再靜默**：待寫檔停止時診斷小時狀態為 `stopped`（目標數未知記 -1、顯示「未知」，不再顯示「無目標」）；系統健康 PRTG 快照卡在保守策略下「停止」立即警示、「目標非空卻超過 6 小時沒有成功取樣」（從啟動與最近成功取晚者起算）也警示，
+  **取樣不足**也警示（狀態 `low-sampling`）：近 24 小時內，成功輪數低於期望的 75%（`LowSamplingRoundRatio`；成功輪數＝成功批次 ÷ ⌈目標數 ÷ 100⌉，期望＝每小時採樣輪數）、或沒有診斷紀錄的小時（行程不在，原因「站台未執行」）累計達 6 小時（`LowSamplingHoursThreshold`）；
+  依策略預期的讓出（結構同步、回填、夜間 PRTG 階段）不算，第一筆診斷紀錄之前的小時不算。這條與「最近成功時間」無關，站台重啟或歷史值補抓都遮不住。判定單一入口 `PrtgSnapshotAlert.Evaluate`；
   PRTG 維護頁頁首「啟用準備」多「數值快照」一項；夜間輸出改寫為「取數策略為保守，但數值快照已停止（原因：…），今晚沒有數值來源」並列為警告。
 - 每輪通過前置條件後補抓「範圍內但鏡像沒有感測器」的裝置（每輪最多 50 台，§3c），守門覆寫清單中鏡像找不到的 sensor 所在裝置排最前。
 
@@ -221,7 +228,10 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 
 PRTG 偶爾不回應時，事件類資料（結構、狀態變更）會在同日後續窗口或隔晚重取；數值不會。常駐服務 `PrtgValueGapFillHostedService` 在背景把數值缺口慢慢補回，不掛排程、不佔執行鎖。
 
-- **什麼算缺口**：一個「sensor × 日」，已結算小時中的可用小時數＋尚未結算的小時數 ＜ `PrtgValueAssessment.MinDailyUsableHours`（12，可用列定義見 §2）。小時結束超過 1 小時才算已結算（`PrtgValueGap.SettleGrace`）。今天確定湊不滿 12 就當天進清單，不必等隔天。
+- **什麼算缺口**（`PrtgValueGap.IsGap`，規劃與補抓後的「仍不足」共用）：一個「sensor × 日」，
+  - 尚未全日結算：已結算小時中的可用小時數＋尚未結算的小時數 ＜ `PrtgValueAssessment.MinDailyUsableHours`（12，可用列定義見 §2）。今天確定湊不滿 12 就當天進清單，不必等隔天。
+  - 全日結算後：可用小時數 ＜ `PrtgValueGap.SettledFillTargetHours`（20）。結算後補到 20 小時，不在剛過有效日門檻時停下。
+  小時結束超過 1 小時才算已結算（`PrtgValueGap.SettleGrace`）。
 - **範圍**：今天往前到趨勢評估實際使用的窗長（各類趨勢規則窗長的最大者，`PrtgTrendWindow.MaxWindowDays`，與管線同一份規則解析；沒有啟用的趨勢規則時 35 天），且不超過數值實際的保留期（`PrtgRetentionDays` 與 `RetentionDays` 取小）。
 - **補哪些 sensor**：該日全部 `ok` 對應主機上、白名單型別內、未暫停的 sensor（`PrtgFullBackfillPlanBuilder.ResolveDay` 以全部已對應主機解析，與取數策略無關）。白名單為空不補。
 - **順序與速率**：日期新的先，同日依 objid。每分鐘最多送 1 個 `historicdata` 請求，同時在途 1 個；不啟用呼叫內的暫停與補抓（§3a 的 15 秒起跳再試）。請求經 `PrtgClientFactory`，與其他 PRTG 請求共用配額（§3b）。站台啟動後第一次檢查在 1 分鐘後。
@@ -232,7 +242,7 @@ PRTG 偶爾不回應時，事件類資料（結構、狀態變更）會在同日
 - **退避**：請求可重試失敗、拒絕存取或其他失敗後，檢查間隔加倍（上限 60 分鐘），成功一次恢復 1 分鐘。401／403 顯示「PRTG 拒絕存取」。單次檢查的任何例外只算一次失敗，服務繼續。
 - **清單**：每小時重掃整個範圍（取前 120 筆與缺口總數）；清單處理完就立刻重掃，待補數與「沒有缺口」反映現況。請求失敗沒有寫紀錄的缺口放回清單最後面：仍在清單內、不必等重掃，也不擋住其他缺口。未運作（未啟用、連線不齊、白名單為空）時丟掉上次掃描的結果，恢復後重新掃描。整窗掃描的規模數字與記憶體配置見 `docs/BACKLOG.md`「整窗掃描的短暫記憶體配置」。
 - **多個行程**：站台重疊回收期間新舊兩個行程各自每分鐘 1 個請求；同一個 sensor 日同時寫紀錄時其一撞主鍵、算一次失敗進退避，寫入冪等、會自行恢復，不另做跨行程協調。
-- **紀錄出口**：日期早於範圍的列每天第一次掃描時清除（範圍天數與掃描同一個 `PrtgValueGapScanner.WindowDays`）；保留期清除與範圍清除時連帶刪除（§3c）；門檻 `MinDailyUsableHours` 改變時升級步驟清空整張表（`lf_blobs` 鍵 `prtg_value_fill_attempts_threshold`）。不進診斷資料傳輸（§10）。手動回填與指定主機補值不讀這張表。
+- **紀錄出口**：日期早於範圍的列每天第一次掃描時清除（範圍天數與掃描同一個 `PrtgValueGapScanner.WindowDays`）；保留期清除與範圍清除時連帶刪除（§3c）；`MinDailyUsableHours` 或 `SettledFillTargetHours` 任一改變時升級步驟清空整張表（`lf_blobs` 鍵 `prtg_value_fill_attempts_threshold`，內容「有效日門檻/補齊目標」如 `12/20`）。不進診斷資料傳輸（§10）。手動回填與指定主機補值不讀這張表。
 - **看得到**：維護頁「鏡像狀態」頁籤的「數值缺口補抓」框（狀態與原因、待補 N、近 24 小時補回與確認無資料、停止回報數；待補超過 1,440 時建議改用歷史回填並給預估時數），排程作業診斷匯出同一組數字。可恢復的暫停連續 24 小時寫一筆 Warn；補完後可用小時反而變少寫 Warn。沒有開關：PRTG 啟用且連線齊備就運作。
 
 ## 4. 主機對應
@@ -355,8 +365,13 @@ device 分組鍵用解析層結果。IP 排除清單的儲存鍵是純語法值�
 探測不檢查 `PrtgEnabled`。這是全站診斷：輸出包含不在主機清單內的裝置（§1 的例外之一，頁籤用途區明示）。
 
 **完整環境探測**（唯讀、背景執行，標頭含 InformationalVersion）：版本；device／sensor 總數；sensor type 分布與內建分類；群組樹；
-IP 覆蓋（IPv4／DNS 名稱／無法判定，截斷警告）；分頁語意一行結論（`start` 與 `sortby`）；數值單位判定（四類內建對照各挑一顆）；
+IP 覆蓋（IPv4／DNS 名稱／無法判定，截斷警告）；分頁語意一行結論（`start` 與 `sortby`）；兩來源頻道比對（見下）；
 逐物件查詢驗證（9d-5：`id=<裝置>` 的 sensors 是否只回該裝置、messages 是否含下層感測器訊息）。遇空白 HTML 印「無法量測」並繼續。
+
+**兩來源頻道比對**（步驟 8，不影響探測成敗）：站台 sensor type 白名單（空清單用出廠預設）每個型別挑一顆（優先狀態 Up），固定三個請求——頻道表（`objid,name,lastvalue,lastvalue_raw`）、
+該 sensor 的 `lastvalue_raw`（快照的來源）、最近一個完整小時的 `historicdata`（夜間取數與缺口補抓取第一組 `value_raw`）。`PrtgChannelAgreement` 把兩個值各自對到數值相符的頻道（相對差 ≤ 5%，暫定：一邊瞬時、一邊小時平均；多個相符取差最小者），
+判定「同一頻道」「不是同一頻道（各自對到哪個）」或「對不到頻道（不當成一致）」；環境沒有該型別的 sensor 時印「沒有可探測的 sensor」。不是同一頻道或對不到的型別在最後彙總一行警示：這些型別的數值兩來源不可互換。
+每型別最多列 8 個頻道。只出聲，不改數值評估（單位可判仍只看型別語意對照，§9b）。
 
 **站台對照**（環境探測成功後接著跑，唯讀，`PrtgProbeSiteCheck`；自身出錯不改探測成敗）：
 - [S1] 取數範圍試算：範圍台數與四項組成、鏡像中範圍外幾顆（不代表必然清除，§3c）。
@@ -462,6 +477,17 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 ## 9. 狀態規則
 
 正式每日路徑以 `PrtgRuleEvaluator` 讀 `lf_prtg_state_changes`（目標日前後一天）與感測器鏡像評估 `down`、`flapping`、`warning`、`silent`。
+輸入一律經 `PrtgStateChangeWindow.ForDay`（每日管線與校準重放共用）。
+
+**日初狀態延續**：窗口內沒有列的 sensor，取它在窗口之前的最後一筆狀態當成日初狀態，條件是該列**可信**（`PrtgStateCoverage.IsTrusted`：所屬裝置有涵蓋區間〔§3〕、列的時間不早於區間起點、且區間延伸到評估日結束；評估今天時延伸到評估時刻）。
+涵蓋沒延伸到評估日代表中間可能漏了「已恢復」的訊息，不延續。延續的最後一筆每日只查一次；執行輸出印「{日} 其中 N 筆的狀態自前幾日延續」。
+
+**依現況對帳**（`PrtgStateReconciler`，狀態變更取數成功的裝置在取數後執行）：時間軸可信的最後一筆與鏡像的目前狀態類別（Down／Warning／其他）不一致時，以鏡像同步時間補一筆 `observed` 列
+（訊息「站台依 PRTG 當下狀態補上，不是 PRTG 的訊息紀錄」），時間軸從此自我修正。全新站台、新進範圍、涵蓋中斷、列被保留期清掉、PRTG 沒記下某次轉變都由這一條涵蓋；訊息比鏡像新的 sensor 不對帳；
+本趟沒刷新的鏡像不採用。執行輸出印「依 PRTG 現況補上狀態 N 顆（Down、Warning、解除各幾顆）」；失敗只記錄，下一趟再對。
+Down 的起點是 `observed` 列時，明細標「站台自 … 起觀測到，實際開始時間更早」：持續時間是下界。
+
+Warning 與 Down 的持續時間一樣截到評估時刻（`asOf`）。
 規則存在規則維護頁的 `prtg` 平台，**規則庫是執行期唯一真相**：門檻、分類、嚴重度、重大旗標、描述與知識庫取自命中的規則（`PrtgRuleCatalog` 只提供 seed 預設）。
 
 ### 內建規則（seed v11）
@@ -625,12 +651,14 @@ AI prompt 的【PRTG 監控訊號】區塊只餵已判定、未抑制的 finding
 | 殘留判定門檻 | 含登入失敗明細的主機日 | ≥200 且 ≥14 天 | ≥1000 且 ≥28 天 |
 
 - 分母為零判「不足」；PRTG 未啟用或鏡像無 sensor 判「無法取得」；門檻校準逐規則代碼進行。可用判定內嵌在 EF 查詢投影；判定快取 10 分鐘，匯出前強制重算。
-- 匯出檔：自描述 JSON（`FormatVersion` 5），`MagnitudeSemanticsVersion=3`、`FormalEvaluationScope=state-change-messages`；含值型基線（56 天逐日聚合）、
+- 匯出檔：自描述 JSON（`FormatVersion` 6），`MagnitudeSemanticsVersion=3`、`FormalEvaluationScope=state-change-messages`；含值型基線（56 天逐日聚合）、
   感測器摘要、type 輪廓（24 小時曲線，資料庫端聚合）、規則門檻（逐日命中、以最低門檻重評的 magnitude 樣本與 P50／P90／P99、`CurrentRules`）、
   數值取得量級、殘留判定指標（不含帳號名稱，與正式判定共用 `ResidualCredentialDetector.EvaluateMetrics`）。`detail=summary` 只匯出摘要。
 - 數值取得量級的每夜中位數欄位（`SensorsPerNightMedian`、`RowsPerNightMedian`）是小數：偶數晚數取中間兩值平均，外部讀取程式要以小數讀取。
   第 4 版新增：值型基線 `KeyMetrics` 的 `SnapshotLastSuccessAt`、`SnapshotConsecutiveFailures`、`SnapshotStopReason`、`SnapshotBackingOff`（讓匯出檔自己回答「快照為什麼沒資料」；`SnapshotStopReason` 是待寫檔停止碼，沒有停止時是快照目前的跳過原因）；殘留候選的 `RecurringGroupCount`、`RecurringGroupShare`（最大組以外跨日重現 ≥ 2 天的組數與其明細占比）；warning 樣本的 `ValueChange7d`（近 7 日已用百分比變化，算不到為 null）。舊欄位名稱與意義不變。
   第 5 版新增：殘留判定 `KeyMetrics` 的 `HistoryCoverageFrom`、`CandidatesExcludedByCapacity`、`CandidatesBeyondCountLimit`、`RecordsSkippedOversize`（見下一條）。
+  第 6 版新增：值型基線 `KeyMetrics` 的 `SnapshotLowSamplingHours`、`SnapshotLowSamplingReason`（§3b 取樣不足，與健康頁同一判定）、`SiteProcessStartedAt`（目前行程啟動時刻）、`SiteDowntimeMinutes7d`（近 7 天站台停機分鐘，WEB-SPEC 系統健康「站台連續性」），
+  以及 `SnapshotHours`：近 48 小時逐小時的快照診斷（期望與成功輪數、是否為預期讓出、有沒有診斷紀錄），讓匯出檔自己回答「哪幾個小時、為什麼沒取到」。
 - **殘留判定的容量規則**（其他校準項仍是超過上限就拒絕）：回看歷史由新到舊逐筆讀，只保留日期與明細的帳號／來源，到記憶體上限時在整日邊界停止，
   只保留最近的足夠資料量；`HistoryCoverageFrom` 寫實際納入的最早日期，回看窗超出它的候選不判定、計入 `CandidatesExcludedByCapacity`。
   候選先取中繼資料再逐頁讀內容，超過筆數上限的計入 `CandidatesBeyondCountLimit`；單筆內容超過上限只略過該筆（`RecordsSkippedOversize`），不讓整份失敗。
