@@ -13,7 +13,8 @@ public enum PrtgChannelVerdict
     Unmatched
 }
 
-public sealed record PrtgChannelAgreementResult(PrtgChannelVerdict Verdict, PrtgChannelReading? SnapshotChannel, PrtgChannelReading? HistoryChannel);
+public sealed record PrtgChannelAgreementResult(PrtgChannelVerdict Verdict, PrtgChannelReading? SnapshotChannel, PrtgChannelReading? HistoryChannel,
+    bool SnapshotAmbiguous = false, bool HistoryAmbiguous = false);
 
 /// <summary>
 /// 環境探測步驟 8 的判定（純函式，docs/PRTG-SPEC.md 環境探測）：快照取 sensor 的 <c>lastvalue_raw</c>、歷史取
@@ -43,13 +44,22 @@ public static class PrtgChannelAgreement
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// 某一側的值在容差內對到不只一個頻道（多個頻道的值相同）時，無法確認是哪一個：該側視為對不到並標記 Ambiguous，
+    /// 否則兩側各以 id 字串序挑一個，會把「剛好同值」誤判成同一頻道。
+    /// </summary>
     public static PrtgChannelAgreementResult Compare(IReadOnlyList<PrtgChannelReading> channels, double? snapshotRaw, double? historyRaw)
     {
-        var snapshot = Closest(channels, snapshotRaw);
-        var history = Closest(channels, historyRaw);
+        var snapshotAmbiguous = IsAmbiguous(channels, snapshotRaw);
+        var historyAmbiguous = IsAmbiguous(channels, historyRaw);
+        var snapshot = snapshotAmbiguous ? null : Closest(channels, snapshotRaw);
+        var history = historyAmbiguous ? null : Closest(channels, historyRaw);
         var verdict = snapshot == null || history == null ? PrtgChannelVerdict.Unmatched
             : snapshot.Id == history.Id ? PrtgChannelVerdict.Same
             : PrtgChannelVerdict.Different;
-        return new PrtgChannelAgreementResult(verdict, snapshot, history);
+        return new PrtgChannelAgreementResult(verdict, snapshot, history, snapshotAmbiguous, historyAmbiguous);
     }
+
+    private static bool IsAmbiguous(IEnumerable<PrtgChannelReading> channels, double? value) =>
+        value is { } v && channels.Count(c => c.Raw is { } raw && Matches(raw, v)) > 1;
 }

@@ -1,6 +1,7 @@
 using LogForesight.Core.Persistence;
 using LogForesight.Core.Persistence.Sql;
 using LogForesight.Web.Services;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -155,5 +156,77 @@ public sealed class SiteContinuityTests : IDisposable
         var state = Beaten(T0.AddMinutes(4));
         Assert.Empty(SiteContinuity.Beat(state, T0.AddMinutes(2), T0, "SRV", Tz));
         Assert.Equal(T0.AddMinutes(4), state.LastHeartbeatAt);
+    }
+
+    private static FakeTimeProvider FakeLocal(DateTime localNow)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(
+            TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(localNow, DateTimeKind.Unspecified), TimeZoneInfo.Local), TimeSpan.Zero));
+        clock.SetLocalTimeZone(TimeZoneInfo.Local);
+        return clock;
+    }
+
+    private static async Task<bool> Eventually(Func<bool> condition)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (condition()) return true;
+            await Task.Delay(10);
+        }
+        return condition();
+    }
+
+    [Fact]
+    public async Task C1_3_正常關機經StopAsync寫最後一次心跳()
+    {
+        var store = Store();
+        var clock = FakeLocal(T0);
+        var service = new SiteContinuityHostedService(store, clock, T0, () => "SRV", () => Tz);
+        await service.StartAsync(CancellationToken.None);
+        // ExecuteAsync 在背景執行（.NET 10 BackgroundService），等第一次心跳落地
+        Assert.True(await Eventually(() => store.GetState().LastHeartbeatAt == T0), "啟動後沒有寫心跳");
+
+        clock.Advance(TimeSpan.FromMinutes(3));               // 未到下一輪
+        await service.StopAsync(CancellationToken.None);
+        Assert.Equal(T0.AddMinutes(3), store.GetState().LastHeartbeatAt);
+    }
+
+    [Fact]
+    public async Task C1_9_心跳寫入擲例外後常駐迴圈繼續_下一輪照常寫()
+    {
+        var calls = 0;
+        var store = new SiteContinuityStore(new EfJsonBlobStore(
+            () => Interlocked.Increment(ref calls) == 1 ? throw new InvalidOperationException("內部細節") : _fx.NewContext(),
+            SiteContinuityStore.BlobKey));
+        var clock = FakeLocal(T0);
+        var service = new SiteContinuityHostedService(store, clock, T0, () => "SRV", () => Tz);
+        await service.StartAsync(CancellationToken.None);    // 第一輪寫入失敗，只記錄
+        Assert.True(await Eventually(() => Volatile.Read(ref calls) >= 1), "第一輪沒有嘗試寫入");
+        Assert.Null(Store().GetState().LastHeartbeatAt);
+
+        // 迴圈的等待以注入時鐘計時；等待登記的時點在背景，逐輪推進一個間隔直到下一輪寫入
+        DateTime? written = null;
+        for (var i = 0; i < 100 && written == null; i++)
+        {
+            clock.Advance(SiteContinuity.HeartbeatInterval);
+            await Task.Delay(20);
+            written = Store().GetState().LastHeartbeatAt;
+        }
+        Assert.NotNull(written);
+        Assert.True(written >= T0.Add(SiteContinuity.HeartbeatInterval), "下一輪寫入的時間應晚於第一輪");
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("LogForesight.Core/Service/SiteContinuity.cs")]
+    [InlineData("LogForesight.Core/Persistence/SiteContinuityStore.cs")]
+    [InlineData("LogForesight.Web/Services/SiteContinuityHostedService.cs")]
+    public void C1_12_站台連續性的時間一律取自注入時鐘(string relativePath)
+    {
+        // 判準與交辦路徑的時鐘守門同一份（HandoffClockGuardTests.DirectClockLines）
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var source = File.ReadAllText(Path.Combine(dir!.FullName, relativePath));
+        Assert.Empty(HandoffClockGuardTests.DirectClockLines(source));
     }
 }

@@ -954,7 +954,7 @@ AI 整理的稽核動作為 `ai_note_tidy`，寫在既有稽核紀錄，僅記�
 | `permission_changes_dedupe_hash_done` | `PermissionChangeDedupeBackfiller.Run`（回填完成且無 NULL 時寫） | 權限異動去重鍵雜湊欄回填完成的紀錄（版本字串），沒有讀取端：就緒與否每次啟動以索引可 seek 的 `dedupe_key_hash IS NULL` EXISTS 判定，有待補列就由背景回填補齊 |
 | `work_order_outbox_drops` | `WorkOrderOutboxDropStore`（`WorkOrderOutboxStore` 丟棄項目時寫；健康頁讀） | 交辦 outbox 超過上限丟棄的紀錄：近期累計筆數與最近一次丟棄時間；與 outbox 分開，健康頁讀它不必反序列化整份 outbox |
 | `prtg_value_fill_attempts_threshold` | `SchemaUpgrader.InvalidateFillAttemptsOnThresholdChange`（啟動升級時讀寫） | 補抓紀錄的缺口門檻版本「有效日門檻/補齊目標」（`MinDailyUsableHours`/`SettledFillTargetHours`，如 `12/20`）；與目前值不同時清空 `lf_prtg_value_fill_attempts` |
-| `prtg_state_coverage` | `PrtgStateCoverageStore`（狀態變更取數成功時寫；取數起點接續、日初延續與依現況對帳讀） | 每台裝置「狀態變更已完整取回」的連續區間（From／Through）；超過 30 天沒更新的區間讀取時丟棄（docs/PRTG-SPEC.md §3、§9） |
+| `prtg_state_coverage` | `PrtgStateCoverageStore`（狀態變更取數成功時寫；取數起點接續、日初延續與依現況對帳讀） | 每台裝置「狀態變更已完整取回」的連續區間（From／Through）；超過 30 天沒更新的區間在下次寫回時丟棄；讀取端不延續、不接續過期區間（可信判定與接續判定本身就擋掉），docs/PRTG-SPEC.md §3、§9 |
 | `site_continuity` | `SiteContinuityStore`（`SiteContinuityHostedService` 每 5 分鐘與停止時寫；健康頁、診斷匯出與校準匯出讀） | 站台心跳、主機名稱與時區、停機事件（≥15 分鐘）與環境變更事件；事件保留 30 天、至多 200 筆（docs/WEB-SPEC.md 系統健康「站台連續性」） |
 | `risky_events_source_key_done` | `TopIssueBackfiller.RunRiskySourceKeys`（回填完成且無 NULL 時寫；啟動時讀） | 風險事件來源鍵回填完成標記（版本字串）；存在即不再掃 `lf_risky_events`。只會因「部分還原資料庫」而與實際資料不符，此時刪除該列即可重跑 |
 

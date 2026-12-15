@@ -56,11 +56,23 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
             ? status.LastSuccessAt.Value : status.StartedAt;
         if (now - since > NoSuccessThreshold) return new(false, true, null, since);
 
-        if (firstRecordedHour is not { } first) return None;
+        var (hours, reason) = LowSamplingSummary(fetchStrategy, recent, firstRecordedHour);
+        if (hours < LowSamplingHoursThreshold) return None;
+        return None with { LowSampling = true, LowSamplingHours = hours, LowSamplingReason = reason };
+    }
+
+    /// <summary>
+    /// 取樣不足的小時數與最常見原因：不論是否達警示門檻、也不論停止或逾時是否成立。
+    /// <see cref="Evaluate"/> 以它判門檻；校準匯出直接帶出這個事實——快照停止時正是不足最多的時候，不能因為警示原因換成「停止」就記成 0。
+    /// 早於 <paramref name="firstRecordedHour"/> 的小時不看；沒有第一筆診斷時為 0。
+    /// </summary>
+    public static (int Hours, string? Reason) LowSamplingSummary(string? fetchStrategy,
+        IReadOnlyList<PrtgSnapshotHourDiagnostic> recent, DateTime? firstRecordedHour)
+    {
+        if (firstRecordedHour is not { } first) return (0, null);
         var expected = PrtgSnapshotHostedService.ExpectedRoundsPerHour(fetchStrategy);
         var shortHours = recent.Where(h => h.Hour >= first && IsLowSampling(h, expected)).ToList();
-        if (shortHours.Count < LowSamplingHoursThreshold) return None;
-        return None with { LowSampling = true, LowSamplingHours = shortHours.Count, LowSamplingReason = MostCommonReason(shortHours) };
+        return shortHours.Count == 0 ? (0, null) : (shortHours.Count, MostCommonReason(shortHours));
     }
 
     /// <summary>

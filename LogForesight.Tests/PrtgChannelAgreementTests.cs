@@ -69,4 +69,25 @@ public sealed class PrtgChannelAgreementTests
             """{"histdata":[{"datetime":"x","value":"8 %","value_raw":8,"value":"93 MB","value_raw":93}]}"""));
         Assert.Null(PrtgProbeRunner.ParseFirstHistoricValueRaw("""{"histdata":[]}"""));
     }
+
+    [Theory]
+    [InlineData(95, true)]
+    [InlineData(94.9, false)]
+    public void B1_3_恰好5百分比算相符_超過一點不算(double value, bool matches) =>
+        Assert.Equal(matches, PrtgChannelAgreement.Matches(100, value));
+
+    [Fact]
+    public void 兩個頻道同值_無法分辨是哪一個_不判成同一頻道()
+    {
+        var channels = new List<PrtgChannelReading> { new("0", "A", 0), new("1", "B", 0), new("2", "C", 50) };
+        var result = PrtgChannelAgreement.Compare(channels, 0, 0);
+        Assert.Equal(PrtgChannelVerdict.Unmatched, result.Verdict);
+        Assert.True(result.SnapshotAmbiguous);
+        Assert.True(result.HistoryAmbiguous);
+
+        var unique = PrtgChannelAgreement.Compare(channels, 50, 49);
+        Assert.Equal(PrtgChannelVerdict.Same, unique.Verdict);
+        Assert.False(unique.SnapshotAmbiguous);
+        Assert.Equal("2", unique.SnapshotChannel!.Id);
+    }
 }

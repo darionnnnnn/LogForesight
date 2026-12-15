@@ -1615,7 +1615,7 @@ public sealed class PrtgFetchService
     }
 
     /// <summary>單顆 sensor 單日的 historicdata 查詢字串（夜間取數與缺口補抓共用）。</summary>
-    private static string HistoricDayQuery(long sensorObjid, string sdate, string edate) =>
+    internal static string HistoricDayQuery(long sensorObjid, string sdate, string edate) =>
         $"api/historicdata.json?id={sensorObjid}&avg={HistoricAverageSeconds}&sdate={sdate}&edate={edate}";
 
     /// <summary>historicdata 回應解析並移除請求日以外的列之後的結果與各項計數。</summary>
@@ -2027,7 +2027,7 @@ public sealed class PrtgFetchService
     /// 取出同名屬性中的「第一個」。PRTG 的 historicdata 一列會為每個頻道重複 value／value_raw，
     /// 第一組才是主要頻道；JsonElement.TryGetProperty 在重複鍵時回的是最後一個，不能用。
     /// </summary>
-    private static bool TryGetFirstProperty(JsonElement item, string name, out JsonElement found)
+    internal static bool TryGetFirstProperty(JsonElement item, string name, out JsonElement found)
     {
         foreach (var prop in item.EnumerateObject())
         {
@@ -2044,7 +2044,7 @@ public sealed class PrtgFetchService
     /// <summary>
     /// 讀取 JSON 屬性中的數字：數字型別直接取，字串型別以 InvariantCulture 嘗試解析。
     /// </summary>
-    private static bool TryReadNumber(JsonElement prop, out double value)
+    internal static bool TryReadNumber(JsonElement prop, out double value)
     {
         value = 0;
         if (prop.ValueKind == JsonValueKind.Number) return prop.TryGetDouble(out value);

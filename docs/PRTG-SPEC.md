@@ -481,6 +481,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 
 **日初狀態延續**：窗口內沒有列的 sensor，取它在窗口之前的最後一筆狀態當成日初狀態，條件是該列**可信**（`PrtgStateCoverage.IsTrusted`：所屬裝置有涵蓋區間〔§3〕、列的時間不早於區間起點、且區間延伸到評估日結束；評估今天時延伸到評估時刻）。
 涵蓋沒延伸到評估日代表中間可能漏了「已恢復」的訊息，不延續。延續的最後一筆每日只查一次；執行輸出印「{日} 其中 N 筆的狀態自前幾日延續」。
+持續中的 Warning／Down 因此每天都會命中，下方跨日標註的「連續第 M 日」不會被沒有新訊息的日子打斷：跨日升級、持平降級與長期故障說明依這個連續日數成立；問題鍵為 `prtg:{規則}:{sensor}`，逐日相同，交辦續掛與靜音照常適用。
 
 **依現況對帳**（`PrtgStateReconciler`，狀態變更取數成功的裝置在取數後執行）：時間軸可信的最後一筆與鏡像的目前狀態類別（Down／Warning／其他）不一致時，以鏡像同步時間補一筆 `observed` 列
 （訊息「站台依 PRTG 當下狀態補上，不是 PRTG 的訊息紀錄」），時間軸從此自我修正。全新站台、新進範圍、涵蓋中斷、列被保留期清掉、PRTG 沒記下某次轉變都由這一條涵蓋；訊息比鏡像新的 sensor 不對帳；
@@ -658,7 +659,7 @@ AI prompt 的【PRTG 監控訊號】區塊只餵已判定、未抑制的 finding
   第 4 版新增：值型基線 `KeyMetrics` 的 `SnapshotLastSuccessAt`、`SnapshotConsecutiveFailures`、`SnapshotStopReason`、`SnapshotBackingOff`（讓匯出檔自己回答「快照為什麼沒資料」；`SnapshotStopReason` 是待寫檔停止碼，沒有停止時是快照目前的跳過原因）；殘留候選的 `RecurringGroupCount`、`RecurringGroupShare`（最大組以外跨日重現 ≥ 2 天的組數與其明細占比）；warning 樣本的 `ValueChange7d`（近 7 日已用百分比變化，算不到為 null）。舊欄位名稱與意義不變。
   第 5 版新增：殘留判定 `KeyMetrics` 的 `HistoryCoverageFrom`、`CandidatesExcludedByCapacity`、`CandidatesBeyondCountLimit`、`RecordsSkippedOversize`（見下一條）。
   第 6 版新增：值型基線 `KeyMetrics` 的 `SnapshotLowSamplingHours`、`SnapshotLowSamplingReason`（§3b 取樣不足，與健康頁同一判定）、`SiteProcessStartedAt`（目前行程啟動時刻）、`SiteDowntimeMinutes7d`（近 7 天站台停機分鐘，WEB-SPEC 系統健康「站台連續性」），
-  以及 `SnapshotHours`：近 48 小時逐小時的快照診斷（期望與成功輪數、是否為預期讓出、有沒有診斷紀錄），讓匯出檔自己回答「哪幾個小時、為什麼沒取到」。
+  以及 `SnapshotHours`：近 48 小時逐小時的快照診斷（目標數、嘗試、成功與略過批數、原因碼、有沒有診斷紀錄；成功輪數＝成功批數 ÷ 每輪批數），讓匯出檔自己回答「哪幾個小時、為什麼沒取到」。
 - **殘留判定的容量規則**（其他校準項仍是超過上限就拒絕）：回看歷史由新到舊逐筆讀，只保留日期與明細的帳號／來源，到記憶體上限時在整日邊界停止，
   只保留最近的足夠資料量；`HistoryCoverageFrom` 寫實際納入的最早日期，回看窗超出它的候選不判定、計入 `CandidatesExcludedByCapacity`。
   候選先取中繼資料再逐頁讀內容，超過筆數上限的計入 `CandidatesBeyondCountLimit`；單筆內容超過上限只略過該筆（`RecordsSkippedOversize`），不讓整份失敗。

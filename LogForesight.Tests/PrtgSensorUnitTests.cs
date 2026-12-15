@@ -81,4 +81,52 @@ public sealed class PrtgSensorUnitTests
             dir = dir.Parent;
         return dir!.FullName;
     }
+
+    [Fact]
+    public void 故障時lastvalue為空_同步保留鏡像既有單位_有新單位時照常覆寫()
+    {
+        using var fx = new EfSqliteFixture();
+        var store = new EfPrtgStore(fx.NewContext);
+        var day = new DateTime(2026, 12, 15);
+        store.UpsertSensors([Map("""{"objid":1,"parentid":10,"type":"T","lastvalue":"93 %"}""")!], day);
+        store.UpsertSensors([Map("""{"objid":1,"parentid":10,"type":"T","lastvalue":""}""")!], day);
+        using (var ctx = fx.NewContext()) Assert.Equal("%", ctx.PrtgSensors.Single(s => s.Objid == 1).Unit);
+
+        store.UpsertSensors([Map("""{"objid":1,"parentid":10,"type":"T","lastvalue":"12 ms"}""")!], day);
+        using (var ctx = fx.NewContext()) Assert.Equal("ms", ctx.PrtgSensors.Single(s => s.Objid == 1).Unit);
+    }
+
+    /// <summary>
+    /// B2-5：鏡像單位只供匯出與容量估算呈現。Core 中讀 <c>.Unit</c> 的檔案限於下列白名單——
+    /// 評估路徑（數值評估、規則評估、趨勢、管線）一旦讀單位就會紅，單位有值或全空不會改變評估結果。
+    /// </summary>
+    private static readonly HashSet<string> UnitReaders = new(StringComparer.Ordinal)
+    {
+        "Persistence/Sql/LfDbContext.cs",            // 欄位映射與長度
+        "Persistence/Sql/EfPrtgStore.cs",            // 同步寫入、容量估算
+        "Service/PrtgFetchService.cs",               // 同步回應大小估算
+        "Service/PrtgProbeRunner.cs",                // 探測輸出各型別單位
+        "Service/CalibrationService.cs",             // 校準匯出
+        "Service/PrtgDiagnosticExportSource.cs"      // 診斷匯出
+    };
+
+    private static readonly System.Text.RegularExpressions.Regex UnitRead = new(@"\.Unit\b");
+
+    internal static List<string> UnitReaderFiles(string coreRoot) =>
+        Directory.EnumerateFiles(coreRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => File.ReadLines(f).Any(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal) && UnitRead.IsMatch(l)))
+            .Select(f => Path.GetRelativePath(coreRoot, f).Replace('\\', '/'))
+            .OrderBy(f => f, StringComparer.Ordinal).ToList();
+
+    [Fact]
+    public void B2_5_讀鏡像單位的程式只在白名單內_評估路徑不讀單位()
+    {
+        var coreRoot = Path.Combine(RepoRoot(), "LogForesight.Core");
+        var readers = UnitReaderFiles(coreRoot);
+        Assert.Contains("Service/CalibrationService.cs", readers);   // 判準掃得到真實讀取點
+        Assert.Empty(readers.Where(f => !UnitReaders.Contains(f)));
+        Assert.Matches(UnitRead, "var u = sensor.Unit;");
+        Assert.DoesNotMatch(UnitRead, "var u = sensor.Units;");
+    }
 }

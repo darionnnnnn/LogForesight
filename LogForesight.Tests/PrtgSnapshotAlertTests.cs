@@ -237,4 +237,41 @@ public sealed class PrtgSnapshotAlertTests
         Assert.Contains("21 個小時", health.Message);
         Assert.Contains("snapshot-window-incomplete", health.Message);
     }
+
+    [Fact]
+    public void C2_8_匯出的不足小時數不因快照停止或逾時而歸零()
+    {
+        // 快照停止時正是不足最多的時候：警示原因換成「停止」，但匯出要帶出的「不足小時數」這個事實不變
+        var stopped = PrtgSnapshotAlert.Evaluate(true, PrtgFetchStrategy.Conservative, Status(stop: "journal-locked"), Now, Day(10), FirstHour.AddDays(-3));
+        Assert.True(stopped.Stopped);
+        Assert.False(stopped.LowSampling);
+
+        var (hours, reason) = PrtgSnapshotAlert.LowSamplingSummary(PrtgFetchStrategy.Conservative, Day(10), FirstHour.AddDays(-3));
+        Assert.Equal(10, hours);
+        Assert.NotNull(reason);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(3, 3)]
+    public void C2_8_匯出的不足小時數未達警示門檻也照實帶出(int shortHours, int expected)
+    {
+        var (hours, reason) = PrtgSnapshotAlert.LowSamplingSummary(PrtgFetchStrategy.Conservative, Day(shortHours), FirstHour.AddDays(-3));
+        Assert.Equal(expected, hours);
+        Assert.Equal(expected == 0, reason is null);
+        Assert.Equal(0, PrtgSnapshotAlert.LowSamplingSummary(PrtgFetchStrategy.Conservative, Day(shortHours), null).Hours);
+    }
+
+    [Fact]
+    public void C2_8_校準匯出的快照指標取自不足小時計數_不取自警示結果()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var source = File.ReadAllText(Path.Combine(dir!.FullName, "LogForesight.Web", "Extensions", "ServiceCollectionExtensions.cs"));
+        var start = source.IndexOf("calibration.SnapshotStateProvider", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        var provider = source.Substring(start, source.IndexOf("return calibration;", start, StringComparison.Ordinal) - start);
+        Assert.Contains("PrtgSnapshotAlert.LowSamplingSummary(", provider);
+        Assert.DoesNotContain("PrtgSnapshotAlert.Evaluate(", provider);
+    }
 }

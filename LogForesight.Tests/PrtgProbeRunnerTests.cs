@@ -1334,4 +1334,135 @@ public class PrtgProbeRunnerTests
             Assert.Equal(3, step8);
         }
     }
+
+    /// <summary>
+    /// 步驟 8 替身：sensors 表回 <paramref name="sensorsJson"/>；頻道表、sensor 的 lastvalue_raw、歷史第一組值依 sensor objid 回應。
+    /// </summary>
+    private static async Task<(TestConsole Console, StubHandler Stub)> RunStep8Async(string sensorsJson,
+        Func<long, string> channels, Func<long, double?> snapshot, Func<long, double?> history, IReadOnlyCollection<string>? whitelist = null)
+    {
+        var stub = BuildPagingStub((_, _) => Array.Empty<long>());
+        var inner = stub.OnSend;
+        stub.OnSend = (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("content=sensors") && url.Contains("columns=objid,device,sensor,type,tags,unit"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, sensorsJson));
+            var m = System.Text.RegularExpressions.Regex.Match(url, @"[?&](?:id|filter_objid)=(\d+)");
+            if (m.Success && long.TryParse(m.Groups[1].Value, out var id) && id >= 100)
+            {
+                if (url.Contains("content=channels"))
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, channels(id)));
+                if (url.Contains("columns=objid,lastvalue_raw&filter_objid="))
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                        $@"{{""sensors"": [{{""objid"": {id}, ""lastvalue_raw"": {Json(snapshot(id))}}}]}}"));
+                if (url.Contains("historicdata.json"))
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, $@"{{""histdata"": [{{""value_raw"": {Json(history(id))}}}]}}"));
+            }
+            return inner(req, ct);
+        };
+        using var client = new PrtgClient(BaseUrl, SampleToken, 30, false, stub, PrtgAuthModes.Token, "", "", "",
+            new LogForesight.Core.Service.PrtgRequestBudget(new LogForesight.Tests.TestDoubles.AcceleratedPrtgClock()));
+        var console = new TestConsole();
+        if (whitelist == null) await PrtgProbeRunner.RunAsync(client, console);
+        else await PrtgProbeRunner.RunCoreAsync(client, console, whitelist, CancellationToken.None);
+        return (console, stub);
+
+        static string Json(double? v) => v?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "\"\"";
+    }
+
+    private static bool IsStep8Request(string url, long id) =>
+        (url.Contains("content=channels") && UrlHasId(url, (int)id)) ||
+        url.Contains($"columns=objid,lastvalue_raw&filter_objid={id}") ||
+        (url.Contains("historicdata.json") && UrlHasId(url, (int)id));
+
+    private static string SensorRow(long objid, string type, string status = "Up", double? raw = 5) =>
+        $@"{{""objid"": {objid}, ""device"": ""A"", ""sensor"": ""S{objid}"", ""type"": ""{type}"", ""parentid"": 1, ""status"": ""{status}""" +
+        (raw is { } r ? $@", ""lastvalue_raw"": {r.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "") + "}";
+
+    [Fact]
+    public async Task B1_5_白名單七個型別都有sensor_步驟8共21個請求()
+    {
+        var types = SystemSettings.DefaultPrtgSensorTypeWhitelist.ToList();
+        Assert.Equal(7, types.Count);
+        var rows = types.Select((t, i) => SensorRow(100 + i, t)).ToList();
+        var (_, stub) = await RunStep8Async($@"{{""treesize"": {rows.Count}, ""sensors"": [{string.Join(",", rows)}]}}",
+            _ => @"{""channels"": [{""objid"": 0, ""name"": ""C"", ""lastvalue_raw"": 5}]}", _ => 5, _ => 5);
+
+        var step8 = stub.RequestedUrls.Count(u => Enumerable.Range(100, 7).Any(id => IsStep8Request(u, id)));
+        Assert.Equal(21, step8);
+    }
+
+    [Fact]
+    public async Task B1_5_頻道很多時只列前8個並註明總數()
+    {
+        var channels = string.Join(",", Enumerable.Range(0, 20).Select(i => $@"{{""objid"": {i}, ""name"": ""Ch{i}"", ""lastvalue_raw"": {1000 + i * 100}}}"));
+        var (console, _) = await RunStep8Async($@"{{""treesize"": 1, ""sensors"": [{SensorRow(100, "Ping")}]}}",
+            _ => $@"{{""channels"": [{channels}]}}", _ => 1, _ => 1);
+
+        var line = Assert.Single(console.Lines, l => l.Contains("Ping（sensor 100）：頻道"));
+        Assert.Contains("7「Ch7」", line);
+        Assert.DoesNotContain("8「Ch8」", line);
+        Assert.Contains("等 20 個", line);
+        Assert.Equal(PrtgProbeRunner.MaxChannelsListed, line.Split('「').Length - 1);
+    }
+
+    [Fact]
+    public async Task B1_站台白名單_步驟8只探白名單內的型別_含預設清單外的型別()
+    {
+        var sensors = $@"{{""treesize"": 3, ""sensors"": [{SensorRow(100, "Ping")},{SensorRow(101, "Custom Type X")},{SensorRow(102, "SNMP Linux Meminfo")}]}}";
+        var (console, stub) = await RunStep8Async(sensors,
+            _ => @"{""channels"": [{""objid"": 0, ""name"": ""C"", ""lastvalue_raw"": 5}]}", _ => 5, _ => 5,
+            whitelist: ["Ping", "Custom Type X"]);
+
+        Assert.Contains(console.Lines, l => l.Contains("[8] 兩來源頻道比對（白名單 2 個型別"));
+        Assert.Contains(console.Lines, l => l.Contains("Custom Type X（sensor 101）"));
+        Assert.DoesNotContain(console.Lines, l => l.Contains("SNMP Linux Meminfo（sensor") || l.Contains("SNMP Linux Meminfo：沒有可探測"));
+        Assert.DoesNotContain(stub.RequestedUrls, u => IsStep8Request(u, 102));
+    }
+
+    [Fact]
+    public void B1_正式探測入口把站台白名單傳給步驟8()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var source = File.ReadAllText(Path.Combine(dir!.FullName, "LogForesight.Web", "Services", "PrtgProbeService.cs"));
+        Assert.Contains("PrtgProbeRunner.RunCoreAsync(client, console, s.PrtgSensorTypeWhitelist", source);
+        Assert.DoesNotContain("PrtgProbeRunner.RunAsync(", source);
+    }
+
+    [Fact]
+    public async Task B1_同型別優先挑狀態Up且有值的sensor()
+    {
+        var sensors = $@"{{""treesize"": 2, ""sensors"": [{SensorRow(100, "Ping", raw: null)},{SensorRow(105, "Ping")}]}}";
+        var (console, stub) = await RunStep8Async(sensors,
+            _ => @"{""channels"": [{""objid"": 0, ""name"": ""C"", ""lastvalue_raw"": 5}]}", _ => 5, _ => 5);
+
+        Assert.Contains(console.Lines, l => l.Contains("Ping（sensor 105）"));
+        Assert.DoesNotContain(stub.RequestedUrls, u => IsStep8Request(u, 100));
+    }
+
+    [Fact]
+    public async Task B1_都沒有值時退回只看Up()
+    {
+        var sensors = $@"{{""treesize"": 2, ""sensors"": [{SensorRow(100, "Ping", status: "Down", raw: null)},{SensorRow(105, "Ping", raw: null)}]}}";
+        var (console, _) = await RunStep8Async(sensors,
+            _ => @"{""channels"": [{""objid"": 0, ""name"": ""C"", ""lastvalue_raw"": 5}]}", _ => 5, _ => 5);
+        Assert.Contains(console.Lines, l => l.Contains("Ping（sensor 105）"));
+    }
+
+    [Fact]
+    public async Task B1_3_對不到頻道與多頻道同值_輸出明說且列入警示()
+    {
+        var sensors = $@"{{""treesize"": 2, ""sensors"": [{SensorRow(100, "Ping")},{SensorRow(101, "SNMP Linux Meminfo")}]}}";
+        var (console, _) = await RunStep8Async(sensors,
+            id => id == 100
+                ? @"{""channels"": [{""objid"": 0, ""name"": ""Ping Time"", ""lastvalue_raw"": 12}]}"
+                : @"{""channels"": [{""objid"": 0, ""name"": ""A"", ""lastvalue_raw"": 0}, {""objid"": 1, ""name"": ""B"", ""lastvalue_raw"": 0}]}",
+            id => id == 100 ? 50 : 0, id => id == 100 ? 51 : 0);
+
+        Assert.Contains(console.Lines, l => l.Contains("對不到頻道：快照沒有相符的頻道，歷史沒有相符的頻道") && l.Contains("不當成一致"));
+        Assert.Contains(console.Lines, l => l.Contains("對不到頻道：快照多個頻道的值相同，無法分辨，歷史多個頻道的值相同，無法分辨"));
+        Assert.Contains(console.Lines, l => l.Contains("2 個型別的快照與歷史不是同一頻道或對不到頻道"));
+    }
 }

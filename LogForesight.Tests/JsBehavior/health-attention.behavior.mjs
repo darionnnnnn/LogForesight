@@ -116,7 +116,7 @@ const cases = {
         render(site([]), [{ key: 'lastRun', text: '最近一趟分析執行失敗。' }]);
         assert.equal(find(host, n => (n.className ?? '').includes('lf-status-note')).length, 0);
         assert.equal(tables[0].spec.rows.length, 0);
-        assert.equal(tables[0].spec.empty.title, '近 30 天沒有停機紀錄');
+        assert.equal(tables[0].spec.empty.title, '近 30 天沒有停機或環境變更');
         assert.ok(tables[0].spec.empty.hint.includes('15 分鐘'));
     },
     // C14-a：需要注意 → 一則警告＋逐項原因（每項一行，文字原樣）

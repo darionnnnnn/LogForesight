@@ -809,4 +809,56 @@ public sealed class PrtgEndToEndChainTests : IDisposable
         Assert.Contains(findings, f => f.RuleCode == PrtgRuleEvaluator.RuleWarning && f.SensorObjid == AppDisk);   // 英文：命中
         Assert.DoesNotContain(findings, f => f.RuleCode == PrtgRuleEvaluator.RuleWarning && f.SensorObjid == AppMemory);   // 中文：現況認不出
     }
+
+    /// <summary>
+    /// 第 85 輪 B2-4：sensors 回應只有 <c>lastvalue</c>（如「93 %」）、沒有 unit 欄時，結構同步把單位寫進鏡像，
+    /// 校準匯出與診斷匯出兩條出口的單位都不是空的。
+    /// </summary>
+    [Fact]
+    public async Task B2_4_sensors只回lastvalue_結構同步寫入鏡像單位_校準匯出與診斷匯出單位為百分比()
+    {
+        _server.OmitUnitColumn = true;
+        var (sync, _) = await SyncAsync();
+        Assert.True(sync.Success, sync.ErrorMessage);
+
+        var store = _backend.PrtgStore();
+        var mirror = store.GetAllSensors().ToDictionary(s => s.Objid);
+        Assert.Equal("%", mirror[AppDisk].Unit);
+        Assert.Equal("ms", mirror[DbPing].Unit);
+        Assert.Equal("bytes/s", mirror[AppNetwork].Unit);
+
+        // 診斷匯出（PrtgDiagnosticExportSource）：Sensors 區段每一列都帶單位
+        using var context = _backend.CreateContext();
+        await using (var transaction = await context.Database.BeginTransactionAsync())
+        {
+        var exported = new Dictionary<long, string?>();
+        // 與正式下載同一種讀法：交易內讀 policy 與它的版本，再交給匯出來源
+        var policyRow = EfJsonBlobStore.ReadBoundedInContext(context, PrtgMonitoringPolicyStore.BlobKey, 4 * 1024 * 1024);
+        var policy = policyRow.Version == 0 ? new PrtgMonitoringPolicy()
+            : System.Text.Json.JsonSerializer.Deserialize<PrtgMonitoringPolicy>(policyRow.Prefix!,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        await foreach (var item in new PrtgDiagnosticExportSource().EnumerateRowsAsync(
+            context, Day, Today, policy, policyRow.Version, CancellationToken.None))
+        {
+            if (item.PropertyName != "Sensors") continue;
+            using var doc = System.Text.Json.JsonDocument.Parse(item.JsonUtf8);
+            exported[doc.RootElement.GetProperty("Objid").GetInt64()] =
+                doc.RootElement.GetProperty("Unit").ValueKind == System.Text.Json.JsonValueKind.Null ? null : doc.RootElement.GetProperty("Unit").GetString();
+        }
+        Assert.Equal(MatchedSensors.Length, exported.Count);
+        Assert.Equal("%", exported[AppDisk]);
+        Assert.All(exported.Values, unit => Assert.False(string.IsNullOrEmpty(unit)));
+        }
+
+        // 校準匯出：有數值的 sensor 摘要帶單位
+        store.UpsertValues([new PrtgValueRow
+        {
+            SensorObjid = AppDisk, PeriodStart = Today.AddHours(1), AvgValue = 9.5, Quality = PrtgDataQuality.Ok
+        }]);
+        CalibrationService.ClearAssessmentCache();
+        var calibration = _backend.CalibrationService(_backend.IssueAggregateQuery(_hostStore), _settingsStore, new FakeRuleStore());
+        var package = calibration.BuildExportPackage(Today);
+        var summary = Assert.Single(package.ValueSensorSummaries, v => v.SensorObjid == AppDisk);
+        Assert.Equal("%", summary.Unit);
+    }
 }

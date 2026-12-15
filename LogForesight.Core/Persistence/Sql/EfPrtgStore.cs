@@ -243,7 +243,8 @@ public sealed class EfPrtgStore
                     row.Name = item.Name;
                     row.SensorType = item.SensorType;
                     row.Tags = item.Tags;
-                    row.Unit = item.Unit;
+                    // 故障或無資料時 lastvalue 為空、單位解不出來：保留鏡像既有單位，不把它洗成 null
+                    row.Unit = item.Unit ?? row.Unit;
                     row.Status = item.Status;
                     row.ThresholdsJson = item.ThresholdsJson;
                     row.DependencyObjid = item.DependencyObjid;

@@ -878,7 +878,7 @@ function renderSiteContinuity(site, reasons) {
             { key: 'detail', title: '說明', render: r => (r.kind === 'downtime' ? `停止 ${formatNumber(r.minutes)} 分鐘` : (r.detail ?? '')) }
         ],
         rows: site.events ?? [],
-        empty: { title: '近 30 天沒有停機紀錄', hint: '站台每 5 分鐘寫一次心跳，兩次心跳相隔超過 15 分鐘（行程重啟、主機睡眠）才會記一筆。' }
+        empty: { title: '近 30 天沒有停機或環境變更', hint: '站台每 5 分鐘寫一次心跳，兩次心跳相隔超過 15 分鐘（行程重啟、主機睡眠）才會記一筆。' }
     });
 }
 

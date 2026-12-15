@@ -1668,4 +1668,33 @@ public class RunExportServiceTests
             Assert.Equal(JsonValueKind.Null, byId[legacy.RunId].G("prtgOutcomeNote").ValueKind);
         }
     }
+
+    [Fact]
+    public void C1_診斷匯出帶出近7日停機時段_較舊與環境變更不列_不含主機名稱()
+    {
+        using var h = new RunExportHarness();
+        var store = new SiteContinuityStore(h.Fx.Blob(SiteContinuityStore.BlobKey));
+        var now = DateTime.Now;
+        store.Update(state =>
+        {
+            state.LastHeartbeatAt = now.AddMinutes(-1);
+            state.MachineName = "SRV-SECRET-NAME";
+            state.Events.Add(new SiteContinuityEvent { Kind = SiteContinuityEvent.KindDowntime, From = now.AddDays(-8), Through = now.AddDays(-8).AddMinutes(90) });
+            state.Events.Add(new SiteContinuityEvent { Kind = SiteContinuityEvent.KindDowntime, From = now.AddDays(-2), Through = now.AddDays(-2).AddMinutes(60) });
+            state.Events.Add(new SiteContinuityEvent { Kind = SiteContinuityEvent.KindEnvironment, From = now.AddDays(-1), Through = now.AddDays(-1), Detail = "主機名稱 SRV-SECRET-NAME → SRV-2" });
+        });
+
+        var service = new RunExportService(h.Runs, h.Monitor, h.Settings, h.Schedule, h.Hosts, h.Records, () => h.Factory.Create(),
+            siteContinuity: store);
+        var result = service.Build(14, CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.Bytes);
+        var site = doc.RootElement.G("siteContinuity");
+
+        Assert.True(site.G("attached").GetBoolean());
+        var downtimes = site.G("downtimes7d").L();
+        Assert.Single(downtimes);
+        Assert.Equal(60, downtimes[0].G("minutes").GetInt32());
+        Assert.Equal(60, site.G("downtimeMinutes7d").GetInt32());
+        Assert.DoesNotContain("SRV-SECRET-NAME", System.Text.Encoding.UTF8.GetString(result.Bytes));
+    }
 }
