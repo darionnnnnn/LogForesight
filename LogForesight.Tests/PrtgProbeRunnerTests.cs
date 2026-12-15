@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using LogForesight.Core;
+using LogForesight.Core.Models;
 using LogForesight.Core.Service;
 using Xunit;
 
@@ -1122,7 +1123,8 @@ public class PrtgProbeRunnerTests
 
         Assert.True(result);
         Assert.Contains(console.Lines, l => l.Contains("9d-5：filter_objid 分批取值") && l.Contains("✓ 分批取值可用"));
-        var filterUrl = stub.RequestedUrls.FirstOrDefault(u => u.Contains("columns=objid,lastvalue_raw"));
+        // 步驟 8 的單顆查詢（快照來源）也是這個欄位組合；9d-5 在它之後，取最後一個
+        var filterUrl = stub.RequestedUrls.LastOrDefault(u => u.Contains("columns=objid,lastvalue_raw"));
         Assert.NotNull(filterUrl);
         var filterCount = filterUrl.Split("filter_objid=").Length - 1;
         Assert.Equal(2, filterCount);
@@ -1282,5 +1284,54 @@ public class PrtgProbeRunnerTests
 
         Assert.True(result);
         Assert.Contains(console.Lines, l => l.Contains("9d-5：感測器 objid=101 逐感測器取狀態變更") && l.Contains("回傳 1 筆"));
+    }
+
+    // ---- 第 85 輪 B1：步驟 8 白名單逐型別比對兩來源頻道 ----
+
+    [Fact]
+    public async Task B1_1_B1_4_B1_5_白名單每型別一段_沒有sensor的型別明說_頻道查詢帶lastvalue_raw_每型別三個請求()
+    {
+        var stub = BuildPagingStub((_, _) => Array.Empty<long>());
+        var inner = stub.OnSend;
+        stub.OnSend = (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("content=sensors") && url.Contains("columns=objid,device,sensor,type,tags,unit"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""treesize"": 2, ""sensors"": [
+                    {""objid"": 101, ""device"": ""A"", ""sensor"": ""Ping"", ""type"": ""Ping"", ""parentid"": 1, ""status"": ""Up""},
+                    {""objid"": 201, ""device"": ""A"", ""sensor"": ""Mem"", ""type"": ""SNMP Linux Meminfo"", ""parentid"": 1, ""status"": ""Up""}]}"));
+            if (url.Contains("content=channels") && UrlHasId(url, 101))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""channels"": [{""objid"": 0, ""name"": ""Ping Time"", ""lastvalue_raw"": 12}]}"));
+            if (url.Contains("content=channels") && UrlHasId(url, 201))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""channels"": [{""objid"": 0, ""name"": ""Percent Available"", ""lastvalue_raw"": 8}, {""objid"": 1, ""name"": ""Available"", ""lastvalue_raw"": 93}]}"));
+            if (url.Contains("columns=objid,lastvalue_raw&filter_objid=101"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""sensors"": [{""objid"": 101, ""lastvalue_raw"": 12.2}]}"));
+            if (url.Contains("columns=objid,lastvalue_raw&filter_objid=201"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""sensors"": [{""objid"": 201, ""lastvalue_raw"": 93}]}"));
+            if (url.Contains("historicdata.json") && UrlHasId(url, 101))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""histdata"": [{""value_raw"": 11.9}]}"));
+            if (url.Contains("historicdata.json") && UrlHasId(url, 201))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, @"{""histdata"": [{""value_raw"": 8, ""value_raw"": 93}]}"));
+            return inner(req, ct);
+        };
+
+        using var client = new PrtgClient(BaseUrl, SampleToken, 30, false, stub, PrtgAuthModes.Token, "", "", "", new LogForesight.Core.Service.PrtgRequestBudget(new LogForesight.Tests.TestDoubles.AcceleratedPrtgClock()));
+        var console = new TestConsole();
+        await PrtgProbeRunner.RunAsync(client, console);
+
+        foreach (var type in SystemSettings.DefaultPrtgSensorTypeWhitelist.Except(["Ping", "SNMP Linux Meminfo"]))
+            Assert.Contains(console.Lines, l => l.Contains($"{type}：沒有可探測的 sensor"));
+        Assert.Contains(console.Lines, l => l.Contains("兩來源同一頻道：頻道 0「Ping Time」"));
+        Assert.Contains(console.Lines, l => l.Contains("兩來源不是同一頻道：快照對到 頻道 1「Available」，歷史對到 頻道 0「Percent Available」"));
+        Assert.Contains(console.Lines, l => l.Contains("1 個型別的快照與歷史不是同一頻道") && l.Contains("SNMP Linux Meminfo"));
+        Assert.All(stub.RequestedUrls.Where(u => u.Contains("content=channels")), u => Assert.Contains("lastvalue_raw", u));
+        foreach (var id in new[] { 101, 201 })
+        {
+            var step8 = stub.RequestedUrls.Count(u =>
+                (u.Contains("content=channels") && UrlHasId(u, id)) ||
+                u.Contains($"columns=objid,lastvalue_raw&filter_objid={id}") ||
+                (u.Contains("historicdata.json") && UrlHasId(u, id)));
+            Assert.Equal(3, step8);
+        }
     }
 }
