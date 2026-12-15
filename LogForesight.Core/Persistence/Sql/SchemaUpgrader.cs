@@ -1593,8 +1593,16 @@ internal static class SchemaUpgrader
         )
         """;
 
-    /// <summary>存放補抓紀錄所依據的缺口門檻（lf_blobs 一列，內容是門檻整數字串）。</summary>
+    /// <summary>存放補抓紀錄所依據的缺口門檻（lf_blobs 一列，內容見 <see cref="FillAttemptThresholdText"/>）。</summary>
     internal const string FillAttemptThresholdBlobKey = "prtg_value_fill_attempts_threshold";
+
+    /// <summary>
+    /// 缺口判定的兩個門檻「未結算日／已結算日的補齊目標」（如 <c>12/20</c>）。任一個改變，既有紀錄的「已問過、結果是終局」
+    /// 就不再成立（例：補到 12 小時被記為終局，補齊目標提高到 20 後那一天永遠不會再問），所以兩個都進存值。
+    /// </summary>
+    internal static string FillAttemptThresholdText =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{LogForesight.Core.Service.PrtgValueAssessment.MinDailyUsableHours}/{LogForesight.Core.Service.PrtgValueGap.SettledFillTargetHours}");
 
     /// <summary>
     /// 啟動時比對存值與目前的缺口門檻：不同（或從未存過而表內已有列）就清空整張補抓紀錄並更新存值；
@@ -1603,7 +1611,7 @@ internal static class SchemaUpgrader
     internal static void InvalidateFillAttemptsOnThresholdChange(LfDbContext ctx)
     {
         if (!TableExists(ctx, ctx.Database.IsSqlite(), "lf_blobs")) return;
-        var current = LogForesight.Core.Service.PrtgValueAssessment.MinDailyUsableHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var current = FillAttemptThresholdText;
         var row = ctx.Blobs.FirstOrDefault(x => x.BlobKey == FillAttemptThresholdBlobKey);
         if (row != null && row.Content == current) return;
         // 表在同一次 Upgrade 稍早已確保存在；存值缺或不同一律清空（缺值但已有列＝來源不明，保守失效）。
