@@ -1,3 +1,4 @@
+using LogForesight.Core.Persistence.Sql;
 using LogForesight.Core.Persistence;
 using LogForesight.Core.Service;
 using LogForesight.Web.Configuration;
@@ -46,6 +47,9 @@ public class SchedulerHostedService : BackgroundService
     /// <summary>站台啟動後讓其餘啟動流程先完成的等待時間（測試可縮短）</summary>
     internal TimeSpan StartupDelay { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>停跑日補評估的下限（首次成功對應日）來源；測試建構可省略，省略時停跑日不列入待補。</summary>
+    private readonly EfPrtgStore? _prtgStore;
+
     public SchedulerHostedService(
         WebAppSettings webSettings,
         ScheduleOptionsStore scheduleOptionsStore,
@@ -61,9 +65,11 @@ public class SchedulerHostedService : BackgroundService
         DataVersionStamp dataVersion,
         Func<DateTime, CancellationToken, Task>? sendDailyWeeklyMail = null,
         Func<DateTime, CancellationToken, Task>? sendWorkOrderDigest = null,
-        AdminReminderService? adminReminders = null)
+        AdminReminderService? adminReminders = null,
+        EfPrtgStore? prtgStore = null)
     {
         _adminReminders = adminReminders;
+        _prtgStore = prtgStore;
         // 寄信入口可注入，測試才能驗證「先判斷窗口、後寄信」的順序；預設包 _mail 的兩個方法
         _sendDailyWeeklyMail = sendDailyWeeklyMail ?? ((t, ct) => mail.CheckAndSendDailyWeeklyAsync(t, ct));
         _sendWorkOrderDigest = sendWorkOrderDigest ?? ((t, ct) => mail.CheckAndSendWorkOrderDigestAsync(t, ct));
@@ -720,7 +726,8 @@ public class SchedulerHostedService : BackgroundService
         try
         {
             var runs = _batchRunStore.GetRecentRuns(PrtgReevaluationPlanner.LookbackDays + 1, null);
-            var pending = PrtgReevaluationPlanner.Select(runs, DateTime.Today, settings.RetentionDays);
+            var pending = PrtgReevaluationPlanner.Select(runs, DateTime.Today, settings.RetentionDays,
+                _prtgStore?.GetEarliestOkHostMapDate());
             var lastIssue = PrtgReevaluationPlanner.LastRunIssue(runs);
             return (pending, lastIssue, LastScheduledPrtgDay(runs), PrtgReevaluationPlanner.PendingDeviceCount(runs));
         }

@@ -173,4 +173,18 @@ public sealed class PrtgStateCarryTests : IDisposable
         Assert.DoesNotContain("（自 ", observed);
         Assert.Contains("（自 ", Detail(PrtgDataQuality.Ok));
     }
+
+    [Fact]
+    public void A4_首次成功對應日_只算含ok列的那一份()
+    {
+        _rig.EnablePrtg(seedPolicy: false);
+        var store = _rig.Backend.PrtgStore();
+        Assert.Null(store.GetEarliestOkHostMapDate());
+        _rig.Seed();   // D0～D6 都是 ok 對應
+        store.ReplaceHostMapForDate(_rig.D(10), new List<PrtgHostMapRow>
+        {
+            new() { MapDate = _rig.D(10), DeviceObjid = 1, HostName = "SRV-A", MapStatus = PrtgMapStatus.Unmatched, CreatedAt = DateTime.Now }
+        });
+        Assert.Equal(_rig.D(6), store.GetEarliestOkHostMapDate());
+    }
 }

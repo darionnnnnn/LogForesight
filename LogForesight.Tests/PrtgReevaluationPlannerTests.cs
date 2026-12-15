@@ -132,7 +132,7 @@ public class PrtgReevaluationPlannerTests
             })
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.Contains(targetDate, selected);
     }
@@ -154,7 +154,7 @@ public class PrtgReevaluationPlannerTests
             })
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.DoesNotContain(targetDate, selected);
     }
@@ -176,7 +176,7 @@ public class PrtgReevaluationPlannerTests
             })
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.Contains(targetDate, selected);
     }
@@ -190,7 +190,7 @@ public class PrtgReevaluationPlannerTests
             CreateRun(today.AddDays(-2).AddHours(22), trigger: "schedule", interrupted: true, prtgDays: null)
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         // StartedAt=today-2 22:00 -> StartedAt.Date.AddDays(-1) == today-3
         Assert.Contains(today.AddDays(-3), selected);
@@ -207,7 +207,7 @@ public class PrtgReevaluationPlannerTests
         run.PrtgOutcome = BatchRun.PrtgOutcomeDisabled;
         run.PrtgOutcomeNote = note;
 
-        var selected = PrtgReevaluationPlanner.Select(new[] { run }, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(new[] { run }, today, 180, firstMappedDate: null);
 
         Assert.Equal(expected, selected.Contains(today.AddDays(-3)));
     }
@@ -221,7 +221,7 @@ public class PrtgReevaluationPlannerTests
             CreateRun(today.AddDays(-2).AddHours(22), trigger: "schedule", jobType: BatchRun.JobTypeAi, interrupted: true, prtgDays: null)
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.DoesNotContain(today.AddDays(-3), selected);
     }
@@ -235,7 +235,7 @@ public class PrtgReevaluationPlannerTests
             CreateRun(today.AddDays(-2).AddHours(22), trigger: "manual:admin", interrupted: true, prtgDays: null)
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.Empty(selected);
     }
@@ -254,7 +254,7 @@ public class PrtgReevaluationPlannerTests
             CreateRun(today, trigger: "schedule", interrupted: true, prtgDays: null)
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.DoesNotContain(yesterday, selected);
     }
@@ -273,7 +273,7 @@ public class PrtgReevaluationPlannerTests
         };
 
         // 保留天數只有 3 天，today-4 已早於保留期起點
-        var selected = PrtgReevaluationPlanner.Select(runs, today, retentionDays: 3);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, retentionDays: 3, firstMappedDate: null);
 
         Assert.DoesNotContain(date4DaysAgo, selected);
     }
@@ -295,7 +295,7 @@ public class PrtgReevaluationPlannerTests
             })
         };
 
-        var selected = PrtgReevaluationPlanner.Select(runs, today, 180);
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: null);
 
         Assert.Equal(new[] { d2, d3, d5 }, selected);
     }
@@ -305,8 +305,8 @@ public class PrtgReevaluationPlannerTests
     {
         var today = new DateTime(2026, 10, 20);
 
-        Assert.Empty(PrtgReevaluationPlanner.Select(Array.Empty<BatchRun>(), today, 180));
-        Assert.Empty(PrtgReevaluationPlanner.Select(null!, today, 180));
+        Assert.Empty(PrtgReevaluationPlanner.Select(Array.Empty<BatchRun>(), today, 180, firstMappedDate: null));
+        Assert.Empty(PrtgReevaluationPlanner.Select(null!, today, 180, firstMappedDate: null));
     }
 
     [Fact]
@@ -411,5 +411,51 @@ public class PrtgReevaluationPlannerTests
         var done = PrtgReevaluationPlanner.PendingDevices(new[] { first, second }, new[] { day });
         Assert.Empty(done.Sensors);
         Assert.Empty(done.Messages);
+    }
+    // ---- 第 85 輪 A4：站台停跑的日子（隔天沒有任何排程取數趟）補評估 ----
+
+    private static BatchRun Scheduled(DateTime runDay, DateTime dataDay, long id) =>
+        CreateRun(runDay.AddHours(22), prtgDays: new List<PrtgDayStat> { CreateStat(dataDay, needsReeval: false) }, runId: id);
+
+    [Fact]
+    public void A4_1_前後都有統計_中間兩天隔天沒有排程趟_兩天入選()
+    {
+        var today = new DateTime(2026, 10, 20);
+        // 資料日 D-6、D-3、D-2 有統計；D-5、D-4 的隔天（D-4、D-3）沒有排程趟（站台停機）；D-7 的隔天也沒有
+        var runs = new[] { Scheduled(today.AddDays(-5), today.AddDays(-6), 1), Scheduled(today.AddDays(-2), today.AddDays(-3), 2), Scheduled(today.AddDays(-1), today.AddDays(-2), 3) };
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: today.AddDays(-30));
+        Assert.Equal(new[] { today.AddDays(-4), today.AddDays(-5), today.AddDays(-7) }, selected);
+    }
+
+    [Theory]
+    [InlineData(-4, true)]
+    [InlineData(-3, false)]
+    public void A4_2_早於首次成功對應的日子不入選_等於入選(int mappedOffset, bool expected)
+    {
+        var today = new DateTime(2026, 10, 20);
+        var target = today.AddDays(-4);
+        var runs = new[] { Scheduled(today.AddDays(-2), today.AddDays(-3), 1) };
+        var selected = PrtgReevaluationPlanner.Select(runs, today, 180, firstMappedDate: today.AddDays(mappedOffset));
+        Assert.Equal(expected, selected.Contains(target));
+    }
+
+    [Fact]
+    public void A4_3_沒有任何執行紀錄_首次對應在20天前_回望範圍內的日子入選()
+    {
+        var today = new DateTime(2026, 10, 20);
+        var selected = PrtgReevaluationPlanner.Select(Array.Empty<BatchRun>(), today, 180, firstMappedDate: today.AddDays(-20));
+        Assert.Equal(Enumerable.Range(2, PrtgReevaluationPlanner.LookbackDays - 1).Select(n => today.AddDays(-n)), selected);
+        Assert.Empty(PrtgReevaluationPlanner.Select(Array.Empty<BatchRun>(), today, 180, firstMappedDate: null));
+    }
+
+    [Fact]
+    public void A4_4_隔天的排程趟因PRTG未啟用早退_不入選()
+    {
+        var today = new DateTime(2026, 10, 20);
+        var target = today.AddDays(-4);
+        // 隔天有排程趟，但 PRTG 未啟用沒有寫任何逐日統計
+        var disabled = CreateRun(target.AddDays(1).AddHours(22), prtgDays: null, runId: 1);
+        var selected = PrtgReevaluationPlanner.Select(new[] { disabled }, today, 180, firstMappedDate: today.AddDays(-30));
+        Assert.DoesNotContain(target, selected);
     }
 }

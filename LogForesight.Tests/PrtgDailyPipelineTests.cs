@@ -2783,7 +2783,7 @@ public class PrtgDailyPipelineTests : IDisposable
             }
         };
 
-        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns, prtgEnabled: true);
+        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns, prtgEnabled: true, firstMappedDate: null);
 
         Assert.Equal(new[] { today.AddDays(-1), d2, d4 }, resolved);
     }
@@ -2809,7 +2809,7 @@ public class PrtgDailyPipelineTests : IDisposable
             }
         };
 
-        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns, prtgEnabled: true);
+        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns, prtgEnabled: true, firstMappedDate: null);
 
         Assert.Equal(new[] { today.AddDays(-1) }, resolved);
         Assert.DoesNotContain(d2, resolved);
@@ -2836,7 +2836,7 @@ public class PrtgDailyPipelineTests : IDisposable
             }
         };
 
-        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns, prtgEnabled: false);
+        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns, prtgEnabled: false, firstMappedDate: null);
 
         Assert.Equal(new[] { today.AddDays(-1) }, resolved);
         Assert.DoesNotContain(d2, resolved);
@@ -2849,7 +2849,7 @@ public class PrtgDailyPipelineTests : IDisposable
         var retention = new RetentionOptions { RetentionDays = 180 };
         var request = new RunRequest { Trigger = "schedule", Scope = RunScope.Full };
 
-        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns: null, prtgEnabled: true);
+        var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns: null, prtgEnabled: true, firstMappedDate: null);
 
         Assert.Equal(new[] { today.AddDays(-1) }, resolved);
     }

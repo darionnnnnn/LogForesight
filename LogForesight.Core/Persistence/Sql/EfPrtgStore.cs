@@ -2599,6 +2599,16 @@ public sealed class EfPrtgStore
         return (latestDate.Value, rows);
     }
 
+    /// <summary>PRTG 首次成功主機對應（至少一列 ok）的日期；從未成功回 null。停跑日補評估的下限。</summary>
+    public DateTime? GetEarliestOkHostMapDate()
+    {
+        using var __perf = _performance.Measure("prtg:GetEarliestOkHostMapDate");
+        using var ctx = _contextFactory();
+        return ctx.PrtgHostMaps.AsNoTracking()
+            .Where(m => m.MapStatus == PrtgMapStatus.Ok)
+            .Min(m => (DateTime?)m.MapDate);
+    }
+
     /// <summary>
     /// 某日用哪一份主機對應（docs/PRTG-SPEC.md §4）：只採用「至少有一列 ok」的對應。
     /// 先取 (day - lookbackDays, day]（含 day）內最晚的一份；沒有時往後沿用 day 之後、今天（含）以前最早的一份；

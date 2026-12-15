@@ -740,7 +740,13 @@ public class AnalysisOrchestrator
                     Log.Warn(ex, "讀取近期批次執行失敗，略過 PRTG 補評估規劃");
                 }
 
-                var prtgDays = ResolvePrtgDays(request, retention, runToday, recentRuns, systemSettings.PrtgEnabled);
+                DateTime? firstMappedDate = null;
+                if (systemSettings.PrtgEnabled)
+                {
+                    try { firstMappedDate = backend.PrtgStore().GetEarliestOkHostMapDate(); }
+                    catch (Exception ex) { Log.Warn(ex, "讀取 PRTG 首次成功對應日期失敗，停跑日不補評估"); }
+                }
+                var prtgDays = ResolvePrtgDays(request, retention, runToday, recentRuns, systemSettings.PrtgEnabled, firstMappedDate);
                 if (prtgDays.Count > basePrtgDays.Count)
                 {
                     var extraDays = prtgDays.Except(basePrtgDays).OrderByDescending(d => d).ToList();
@@ -1518,15 +1524,16 @@ public class AnalysisOrchestrator
         RetentionOptions retention,
         DateTime today,
         IReadOnlyList<BatchRun>? recentRuns,
-        bool prtgEnabled)
+        bool prtgEnabled,
+        DateTime? firstMappedDate)
     {
         var baseDays = BuildPrtgDays(request, retention, today);
         if (request.Trigger == LogForesight.Core.Persistence.BatchRunTriggers.Schedule &&
             request.Scope == RunScope.Full &&
             prtgEnabled &&
-            recentRuns != null)
+            (recentRuns != null || firstMappedDate != null))
         {
-            var extraDays = PrtgReevaluationPlanner.Select(recentRuns, today, retention.RetentionDays);
+            var extraDays = PrtgReevaluationPlanner.Select(recentRuns ?? Array.Empty<BatchRun>(), today, retention.RetentionDays, firstMappedDate);
             return baseDays.Concat(extraDays)
                 .Select(d => d.Date)
                 .Distinct()
