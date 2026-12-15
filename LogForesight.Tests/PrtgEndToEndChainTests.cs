@@ -294,6 +294,9 @@ public sealed class PrtgEndToEndChainTests : IDisposable
         Assert.Equal(MatchedDevices.Order(),
             _server.Requests.Where(r => r.Content == "messages").Select(r => r.Id!.Value).Order());
         Assert.All(_server.Requests.Where(r => r.Content == "messages"), r => Assert.Equal("7days", r.DateRel));
+        // B2：感測器同步要 lastvalue（PRTG sensors 表沒有 unit 欄，單位取自它的格式化字串）
+        Assert.All(_server.Requests.Where(r => r.Content == "sensors"),
+            r => Assert.Contains(",lastvalue,", Uri.UnescapeDataString(r.RawQuery), StringComparison.Ordinal));
 
         // 狀態變更：5 筆訊息都落盤，狀態字串與時間（datetime_raw 以 UTC 換回本地）一致
         var changes = store.GetStateChanges(Day, Today.AddDays(1));

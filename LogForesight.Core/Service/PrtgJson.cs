@@ -34,4 +34,29 @@ public static class PrtgJson
                 System.Globalization.CultureInfo.InvariantCulture, out var s)) return s;
         return null;
     }
+
+    /// <summary>
+    /// 從 <c>lastvalue</c> 的格式化字串（如「92 %」「12 kbit/s」「&lt;1 ms」「1,234 msec」）萃取單位（全專案唯一一份；
+    /// PRTG sensors 表沒有 <c>unit</c> 欄，未知欄位被靜默忽略）。只在字串以數值（或比較符號）開頭時視為「數值＋單位」；
+    /// 空白、純文字狀態（如「OK」）、「-」與沒有單位的數字回 null。
+    /// </summary>
+    public static string? UnitFromLastValue(string? lastValue)
+    {
+        if (string.IsNullOrWhiteSpace(lastValue)) return null;
+        var s = lastValue.Trim();
+
+        var first = s[0];
+        if (!char.IsDigit(first) && first != '<' && first != '>' && first != '~' && first != '-' && first != '+')
+            return null;
+        if (s == "-") return null;
+
+        int i = 0;
+        while (i < s.Length && (char.IsDigit(s[i]) || s[i] is '<' or '>' or '=' or '~' or ',' or '.' or ' ' or '-' or '+'))
+        {
+            i++;
+        }
+
+        var unit = s[i..].Trim();
+        return unit.Length == 0 ? null : unit;
+    }
 }

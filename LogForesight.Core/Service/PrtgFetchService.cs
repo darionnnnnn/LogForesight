@@ -1078,7 +1078,7 @@ public sealed class PrtgFetchService
         bool allowPagerRetry = true)
         => RunPagedStageAsync(() => FetchTablePagedAsync<PrtgSensorRow>(
             content: "sensors",
-            columns: "objid,parentid,sensor,type,tags,unit,status,paused,dependency",
+            columns: "objid,parentid,sensor,type,tags,unit,lastvalue,status,paused,dependency",
             extraQuery: extraQuery,
             mapper: el =>
             {
@@ -1093,8 +1093,10 @@ public sealed class PrtgFetchService
             allowPagerRetry: allowPagerRetry,
             stageLabel: stageLabel));
 
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
     /// <summary>sensors 表單列轉鏡像列（唯一一份 mapper）；parentid 不在取數範圍內的列回 null（不寫入）。</summary>
-    private static PrtgSensorRow? MapSensorRow(JsonElement el, IReadOnlySet<long> scopeDevices, DateTime syncedAt)
+    internal static PrtgSensorRow? MapSensorRow(JsonElement el, IReadOnlySet<long> scopeDevices, DateTime syncedAt)
     {
         var objid = PrtgJson.GetLong(el, "objid");
         if (!objid.HasValue) return null;
@@ -1110,7 +1112,9 @@ public sealed class PrtgFetchService
             Name = PrtgJson.GetString(el, "sensor") ?? string.Empty,
             SensorType = ColumnClamp.ClampFor<PrtgSensorRow>(PrtgJson.GetString(el, "type"), nameof(PrtgSensorRow.SensorType)) ?? string.Empty,
             Tags = PrtgJson.GetString(el, "tags"),
-            Unit = PrtgJson.GetString(el, "unit"),
+            // 單位取自 lastvalue 的格式化字串（PRTG sensors 表沒有 unit 欄）；unit 欄保留為退路。只供匯出呈現，
+            // 數值評估的單位可判仍只看型別語意對照（PRTG-SPEC §9b）。超長由 PrepareForSave 依欄位長度截斷（upsert 走 SaveChanges）。
+            Unit = PrtgJson.UnitFromLastValue(PrtgJson.GetString(el, "lastvalue")) ?? NullIfBlank(PrtgJson.GetString(el, "unit")),
             Status = PrtgJson.GetString(el, "status"),
             ThresholdsJson = null,
             DependencyObjid = ParseDependency(el),

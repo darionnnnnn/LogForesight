@@ -705,7 +705,7 @@ public class PrtgProbeRunnerTests
         var result = await PrtgProbeRunner.RunAsync(client, console);
 
         Assert.True(result);
-        Assert.DoesNotContain(stub.RequestedUrls, u => u.Contains("columns=objid,parentid,sensor,type,tags,unit,status,paused,dependency"));
+        Assert.DoesNotContain(stub.RequestedUrls, u => u.Contains("columns=objid,parentid,sensor,type,tags"));
         Assert.DoesNotContain(stub.RequestedUrls, u => u.Contains("content=messages") && (u.Contains("id=0&") || u.Contains("id=0")));
         Assert.DoesNotContain(console.Lines, l => l.Contains("9a：") || l.Contains("9b：") || l.Contains("9c："));
         Assert.DoesNotContain(console.Lines, l => l.Contains("本步驟會發 87 次 historicdata"));
