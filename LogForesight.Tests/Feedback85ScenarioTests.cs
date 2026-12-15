@@ -9,7 +9,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 第 85 輪四個端到端情境（docs/FEEDBACK-85-PLAN.md §8 Z-1～Z-4）：把涵蓋區間（A1）、現況對帳（A2）、日初延續與起點標示（A3）、
+/// 第 85 輪四個端到端情境（docs/archive/FEEDBACK-85-PLAN.md §8 Z-1～Z-4）：把涵蓋區間（A1）、現況對帳（A2）、日初延續與起點標示（A3）、
 /// 停跑日補評估（A4）、站台連續性（C1）、數值缺口（C3）串起來，以「模擬 PRTG 同儕＋夜間趟」跑多日。
 /// 時間全用固定日期，不依賴真實「今天」。
 /// 夜間趟模擬的步驟與正式路徑一致：查詢起點（<see cref="PrtgStateCoverage.ResumeFrom"/>）→ 取回 PRTG 訊息 → 寫涵蓋區間

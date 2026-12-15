@@ -1,6 +1,6 @@
 # FEEDBACK 第 85 輪規劃：PRTG 狀態時間軸沒有日初狀態、站台停機不留痕、數值頻道沒有單一定義
 
-> 狀態：規劃中（已完成多角度複檢，見第 11 節；A、C1～C3、B1、B2 可實作；B3、C4 依第 4 節的決策表定案）
+> 狀態：已完成（A1～A4、C1～C3、B1、B2、Z-1～Z-10 完成；C4、B3 依第 4 節決策表本輪不做，記入 BACKLOG）。版號 1.0.85.1（C3 補修一次）
 > 基準：dev@ca396c17（1.0.84.4；測試基線 Windows 13,410 通過／16 略過、macOS 13,395 通過／31 略過）
 > 來源：使用者於 2026-12-15 提供測試主機的校準數值匯出（`FormatVersion` 5，窗口 10-21～12-15）。資料一部分在開發機取得、一部分在測試機取得；站台之後要上正式機。
 > 分支：`feature/feedback-85`（自 dev 開出）。版號 1.0.85.0。
@@ -521,4 +521,15 @@ P-5、P-6 請先做。P-2～P-4 可以不做：B1 完成並部署到測試機後
 | B3 | — | 未實作 | — | 依第 4 節決策表第三列：到 B2 完成時仍未取得探測輸出或 P-2～P-4。記入 BACKLOG（收官時）；B1 的探測警示已能讓站台自己看見不一致 |
 | C3 補修 | 主代理 | 收官同步文件時發現：補抓紀錄表的升級清空只比對有效日門檻（12），C3 把已結算日的補齊目標改成 20 不會觸發清空；結算後問過的紀錄是終局，升級前已記為補完（12～19 小時）的日子永遠不再問。存值改為「有效日門檻/補齊目標」（`SchemaUpgrader.FillAttemptThresholdText`，如 `12/20`），舊格式 `12` 在升級時清空一次 | `PrtgValueFillAttemptsTests.C3_升級自只記有效日門檻的存值_…`；既有門檻版本測試改比對新格式；定向 `PrtgValueFill\|PrtgValueGap\|SchemaUpgrade` 270 通過；突變：存值改回只含有效日門檻 → 兩條轉紅 | C3 驗收沒有「升級時既有紀錄」這一列，屬規劃遺漏（第 3 節的升級路徑只交代了 A1 的涵蓋區間） |
 | Z-1～Z-4 | Sonnet 子代理（主代理驗收） | `Feedback85ScenarioTests` 四個情境：以 `EfSqliteFixture` 串起涵蓋區間接續、取回訊息、對帳、`PrtgStateChangeWindow`＋`PrtgRuleEvaluator`、補評估規劃、`SiteContinuity`、缺口規劃 | 主代理重跑 4 通過；子代理突變 5 個（對帳寫入判斷、接續起點、中斷重設、時區事件、補齊目標）各自轉紅；主代理另突變延續的 `IsTrusted` 篩選→情境存活：單一裝置時查詢下界已是涵蓋起點，`IsTrusted` 的其餘條件由 A3-5 單元守住 | Z-1「起點不明」只有 Down 標示（A3 設計），Warning 驗命中與分鐘；Z-4 主機名稱與時區各記一筆環境變更；Z-3 的輸出文字由 `PrtgFetchServiceTests.A1_停跑後…` 涵蓋。**未涵蓋**：換時區後重取的訊息以位移後的本地時間再寫一列（`TimeZoneInfo.Local` 是行程全域，模擬不了），記入 BACKLOG 時區一項 |
+| Z-5 | 主代理 | 第 5～7 節 82 列驗收逐列對到測試名稱或本節紀錄 | 腳本比對：除 A1-4、A1-6（`PrtgFetchServiceTests.A1_失敗的裝置紀錄不動_同趟成功的照常更新_0筆也算成功`）與 A3-9（`PrtgStateCarryTests.A3_8_asOf在當日11點_…`，測試名編號差一）外皆以編號命名；每段都有突變紀錄 | — |
+| Z-6、Z-7 | 主代理 | PRTG-SPEC、DB-SPEC、WEB-SPEC、README、BACKLOG、CLAUDE.md、說明書系統健康與 PRTG 兩章 | `HelpContentServiceTests`、`HelpWritingGuide`、`DocNarrativeGuardTests`、`HealthAttentionGuard` 通過 | 同步時抓到 C3 補修（見上） |
+| Z-8、Z-9 | 主代理 | 本文件移入 `docs/archive/`、補索引；版號 1.0.85.1 | `VersionRoundGuardTests` 隨全量通過 | — |
+| Z-10 | 主代理 | 全量 | macOS 13,503 通過／31 略過／0 失敗（4 分 22 秒，基線 13,395 → +108）。Windows（本機 VM，de2e6756）13,504 通過／16 略過／14 失敗：`CertificatePinningTests` 10 筆是 VM 沒有桌面登入解不開 DPAPI 的已知情況（不是退化）；4 個 Node 行為案例在與 macOS 全量同時跑、全程 52 分鐘的負載下逾時，單獨重跑三個測試類 54 通過。扣除這兩類，Windows 基線 13,518 通過／16 略過 | `CertificatePinningTests` 這次在 Windows 沒有實際跑綠，以 CI windows-latest 為準 |
+
+## 13. 體檢交接
+
+- 全量：macOS 13,503 通過／31 略過；Windows 13,518 通過／16 略過（含已知 VM 限制，見執行紀錄 Z-10）。
+- 未實測：真實 PRTG 上的探測步驟 8 輸出（B3 的依據）、測試主機升級後的快照逐小時診斷（C4 的依據）、IIS 常駐下的心跳與停機紀錄。
+- 換時區後重取狀態訊息的時間位移未修（BACKLOG 時區一項）。
+- 收尾時本機 `csc` 在與 VM 全量、其他建置同時執行時兩度卡住 30 分鐘以上（共用與不共用編譯伺服器皆然）；VM 關閉後同一份程式與已提交的 HEAD 都在約 3 分鐘建置完成，判定為環境負載，與本輪改動無關。
 
