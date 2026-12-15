@@ -241,6 +241,8 @@ public sealed class PrtgFetchService
         }
         var sensorTargets = new List<(long Objid, bool Paused)>();
         var devicesRefreshed = false;
+        // 本趟階段 2 的起點；沒做結構同步時為 null，鏡像不是本趟刷新的就不對帳
+        DateTime? mirrorSyncedSince = null;
         // 取數範圍：階段 2 只同步範圍內裝置的感測器、階段 3 只查範圍內裝置的狀態變更；null＝計算失敗（兩階段都略過、不清除）
         PrtgScopeResult? scope = null;
 
@@ -362,6 +364,7 @@ public sealed class PrtgFetchService
             // 階段 2：只同步取數範圍內裝置的感測器
             // 本趟寫入的列 SyncedAt 都等於這個時間（逐台與全站模式共用）；早於它的列就是本趟沒被刷新到的感測器
             var sensorsSyncStartedAt = DateTime.Now;
+            mirrorSyncedSince = sensorsSyncStartedAt;
             // 本趟感測器鏡像是否「完整刷新」——成立時「沒刷新到」才代表範圍外或 PRTG 端已刪除
             var sensorsRefreshed = false;
             IReadOnlyCollection<long> sensorPendingForPurge = Array.Empty<long>();
@@ -533,6 +536,9 @@ public sealed class PrtgFetchService
             var rangeResult = await FetchStateChangesRangeAsync(fromDate, toDate, scope?.DeviceObjids, concurrency, ct, progress);
             stateChangesCount = rangeResult.TotalWritten;
             pendingMessageDevices = rangeResult.PendingDevices;
+            // 鏡像是本趟階段 2 刷新過的才當成現況（階段 2 失敗的裝置 SyncedAt 早於起點，自然排除）
+            if (mirrorSyncedSince is { } freshSince)
+                ReconcileWithMirror(rangeResult.SucceededDevices, freshSince, "[階段 3/4]");
             if (!rangeResult.Converged)
             {
                 // 不標 HistoryAffectingFailure：已取到的裝置是完整的，下一個窗口只補這幾台，不必整段重做
@@ -676,6 +682,8 @@ public sealed class PrtgFetchService
             {
                 var range = await FetchStateChangesRangeAsync(stateChangesFrom, DateTime.Today, inScopeMessages, concurrency, ct, progress);
                 leftMessages = range.PendingDevices;
+                // 續補的裝置感測器可能是當天稍早那一趟刷新的，當天的鏡像都算現況
+                ReconcileWithMirror(range.SucceededDevices, DateTime.Today, "[續補]");
                 _console.WriteLine($"[續補] 狀態變更：{inScopeMessages.Count} 台待補，新增 {range.TotalWritten} 筆，仍待補 {leftMessages.Count} 台。");
             }
             catch (Exception ex) when (!IsUserCancellation(ex, ct))
@@ -688,6 +696,35 @@ public sealed class PrtgFetchService
             }
         }
         return new PrtgPendingRefillResult(leftSensors, leftMessages, stageFailures);
+    }
+
+    /// <summary>
+    /// 依 PRTG 現況對帳（docs/PRTG-SPEC.md §9）：狀態變更取數成功的裝置，時間軸可信的最後一筆與鏡像狀態不一致時補觀測列。
+    /// 失敗只記錄、不影響取數結果——下一趟會再對一次。
+    /// </summary>
+    private void ReconcileWithMirror(IReadOnlyList<long> devices, DateTime mirrorFreshSince, string prefix)
+    {
+        if (_coverage == null || devices.Count == 0) return;
+        try
+        {
+            var coverage = _coverage.GetAll();
+            var sensors = _store.GetMirrorSensorStates(devices);
+            if (sensors.Count == 0) return;
+            var lowerBound = devices.Select(d => coverage.TryGetValue(d, out var span) ? span.From : DateTime.MaxValue).Min();
+            if (lowerBound == DateTime.MaxValue) return;
+            var last = _store.GetLastStateChanges(sensors.Select(x => x.Objid).ToList(), lowerBound, DateTime.MaxValue);
+            var result = PrtgStateReconciler.Reconcile(sensors, last, coverage, mirrorFreshSince, DateTime.Now);
+            if (result.Rows.Count == 0) return;
+            var written = 0;
+            foreach (var group in result.Rows.GroupBy(r => r.ChangedAt.Date))
+                written += _store.AppendStateChanges(group.ToList());
+            _console.WriteLine($"{prefix} 依 PRTG 現況補上狀態 {written} 顆（Down {result.Down}、Warning {result.Warning}、解除 {result.Cleared}）。");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warn(ex, "PRTG 狀態現況對帳失敗，下一趟再對");
+            _console.WriteLine($"{prefix} ⚠ 依 PRTG 現況對帳失敗（{ex.GetType().Name}，詳見記錄檔），下一趟再對。");
+        }
     }
 
     /// <summary>只有「OCE 且 ct 已取消」才是使用者取消；HttpClient 逾時的 TaskCanceledException 也是 OCE，但 ct 沒取消。</summary>

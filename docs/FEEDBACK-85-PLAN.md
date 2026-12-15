@@ -136,7 +136,7 @@ P-5、P-6 請先做。P-2～P-4 可以不做：B1 完成並部署到測試機後
 | 取數是逐裝置查詢，每台各自成功或失敗 | ✅ | `RunDevicesWithPauseAsync` 回傳失敗與待補清單；`StateChangesQuery(objid, from)` 逐台組查詢 |
 | 站台整晚沒跑的日子不會補評估 | ✅ | `PrtgReevaluationPlanner.Select`：沒有逐日統計的日子，只有「有被中斷或因憑證早退的排程趟」才入選；`recentRuns` 為空直接回空 |
 | 鏡像只存當下狀態，沒有狀態起始時間；每顆 sensor 有鏡像同步時間 | ✅ | `PrtgSensorRow.Status`、`SyncedAt` |
-| 評估不排除已暫停的 sensor | ✅ | `PrtgDailyPipeline.cs:437-447` 以全部鏡像 sensor 建對照；評估器沒有暫停判斷 |
+| 評估只看未暫停的 sensor（暫停期間不評估），但恢復後會沿用暫停前的狀態列 | ✅ | `EfPrtgStore.GetSensorStatuses` 篩 `!Paused`；評估器以它建對照 |
 | PRTG 上已刪除或離開範圍的 sensor 會自鏡像清除，評估跳過不在鏡像的 sensor | ✅ | `PrtgFetchService.cs:484`；`PrtgRuleEvaluator` 的 `sensorToDevice` 查不到即略過 |
 | 保留期依取回時間刪，不保留每顆 sensor 的最後一筆 | ✅ | `EfPrtgStore.Prune`：`CreatedAt < cutoff` |
 | 校準重放的 Warning 沒有 `asOf` 截斷 | ✅ | `PrtgRuleEvaluator.cs:159` 的 `downEnd` 只用於 Down；匯出 12-15 的 Warning 樣本為 1440 分 |
@@ -470,7 +470,7 @@ P-5、P-6 請先做。P-2～P-4 可以不做：B1 完成並部署到測試機後
 | 角度 | 發現 | 處置 |
 |---|---|---|
 | 程式 | 健康頁其實已有「連續兩小時資料不足」的警示，原規劃寫成「取樣不足不警示」不正確。真正的漏洞是三個：啟動當小時不算、被歷史值覆蓋不算、沒有紀錄的小時不算 | C2 改為補這三個漏洞，判定仍在 `PrtgSnapshotAlert` 一處；暫停判斷搬到共用位置 |
-| 程式 | 評估不排除已暫停的 sensor。加上延續後，Down 之後被暫停的 sensor 會被一直報成持續故障 | A2：暫停歸「其他」，寫一筆結束列（A2-6） |
+| 程式 | 暫停期間不評估，但 Down 之後被暫停、之後恢復監看的 sensor，加上延續會沿用暫停前的 Down | A2：暫停歸「其他」，寫一筆結束列（A2-6）。實作時更正：原寫「評估不排除已暫停的 sensor」不正確 |
 | 程式 | 裝置待補數日時，延續列可信但涵蓋沒有延伸到評估日，可能把已恢復的故障報成持續中 | 可信判定加上「涵蓋到評估日結束」（A3-5） |
 | 程式 | 原規劃「裝置離開範圍時移除紀錄」會在快照佇列、指定主機回填這類只帶部分裝置的呼叫誤刪 | 改為丟掉 30 天沒更新的紀錄，與範圍無關（A1-7） |
 | 程式 | 停機只在啟動時偵測，抓不到主機睡眠（行程沒重啟） | 每次心跳都比對（C1-4） |
@@ -509,3 +509,4 @@ P-5、P-6 請先做。P-2～P-4 可以不做：B1 完成並部署到測試機後
 | 0 | 主代理 | 規劃文件與版號 | `VersionRoundGuard`、`DocNarrativeGuard` 12 通過 | — |
 | 0 | 主代理 | 多角度複檢後改寫本文件（第 11 節） | 同上 | 相對第一版的設計修正見第 11 節表 |
 | A1 | 主代理 | `PrtgStateCoverage`（純函式）、`PrtgStateCoverageStore`（blob `prtg_state_coverage`）、`FetchStateChangesRangeAsync` 逐裝置起點與寫回；結果加 `SucceededDevices`、`CoverageResetDevices` | `PrtgStateCoverageTests`（A1-1/2/3/5/7、A3-4/5 的可信判定）、`PrtgFetchServiceTests.A1_*`（A1-2/3/4/5/6/8）；PRTG 取數相關定向 554 通過；突變：30 天邊界改 31 → 2 紅 | A1-8 改以守門驗證（正式碼不另建取數服務、`Create` 帶涵蓋 store），四個呼叫點都經同一方法，不逐點寫情境。A1-9 由 blob `Mutate` 的交易保證，不另寫並行測試。A1-10 的「每次一讀一寫」由實作結構保證（`GetAll` 一次、`Apply` 一次） |
+| A2 | 主代理 | `PrtgDataQuality.Observed`；`PrtgStateReconciler`（純函式）；`EfPrtgStore.GetLastStateChanges`／`GetMirrorSensorStates`；`FetchDayAsync` 階段 3 與同日續補後呼叫 `ReconcileWithMirror`；三處最後狀態變更時間排除觀測列 | `PrtgStateReconcilerTests`（A2-1～A2-7、A2-9、最後一筆查詢兩後端翻譯）、`PrtgFetchServiceTests.A2_*`（A2-8、A2-11、取數失敗不對帳）；`Prtg\|Calibration\|Guard\|DbContextStringLimit` 定向 3,274 通過；突變：同步時間比較 `>=` 改 `>` → 1 紅 | 「鏡像是本趟刷新」：每日取數以階段 2 起點判定（沒做結構同步則不對帳），同日續補以當天 00:00 判定（續補的裝置感測器多半是當天稍早刷新）。A2-10 診斷匯出原樣讀表，不另寫測試。對帳失敗只出聲不中斷取數 |

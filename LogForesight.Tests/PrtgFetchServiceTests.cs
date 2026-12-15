@@ -3511,4 +3511,69 @@ public class PrtgFetchServiceTests : IDisposable
             dir = dir.Parent;
         return dir!.FullName;
     }
+
+    // ── 第 85 輪 A2：依 PRTG 現況對帳 ──
+
+    private (PrtgClient Client, StubHandler Handler) ReconcileClient(Func<string> sensorStatus, long? failingMessagesDevice = null)
+    {
+        var devJson = "{\"treesize\":1,\"devices\":[{\"objid\":101,\"device\":\"Server-01\",\"host\":\"192.168.1.10\",\"status\":\"Up\",\"paused\":false}]}";
+        return CreateClient(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("content=devices"))
+                return url.Contains("start=0") ? JsonResponse(devJson) : JsonResponse("{\"treesize\":1,\"devices\":[]}");
+            if (url.Contains("content=sensors"))
+                return url.Contains("start=0")
+                    ? JsonResponse("{\"treesize\":1,\"sensors\":[{\"objid\":201,\"parentid\":101,\"sensor\":\"Disk\",\"type\":\"snmpdiskfree\",\"status\":\"" + sensorStatus() + "\",\"paused\":false}]}")
+                    : JsonResponse("{\"treesize\":1,\"sensors\":[]}");
+            if (url.Contains("content=messages"))
+            {
+                if (failingMessagesDevice.HasValue && HasIdQuery(url, failingMessagesDevice.Value)) throw new HttpRequestException("模擬連線失敗");
+                return JsonResponse("{\"treesize\":0,\"messages\":[]}");
+            }
+            return JsonResponse("{}", HttpStatusCode.NotFound);
+        });
+    }
+
+    [Fact]
+    public async Task A2_每日取數依現況補觀測列並出聲_狀態不變的第二趟零寫入_恢復後寫結束列()
+    {
+        var status = "Warning";
+        var (client, _) = ReconcileClient(() => status);
+        var console = new TestConsole();
+        var service = CoverageService(client, console);
+        var day = DateTime.Today.AddDays(-1);
+
+        await service.FetchDayAsync(day, 1, CancellationToken.None, ScopeOf(101), fetchValues: false);
+        using (var db = _fx.NewContext())
+        {
+            var row = Assert.Single(await db.PrtgStateChanges.ToListAsync());
+            Assert.Equal(PrtgDataQuality.Observed, row.Quality);
+            Assert.Equal("Warning", row.Status);
+        }
+        Assert.Contains(console.Lines, l => l.Contains("依 PRTG 現況補上狀態 1 顆（Down 0、Warning 1、解除 0）"));
+
+        console.Lines.Clear();
+        await service.FetchDayAsync(day, 1, CancellationToken.None, ScopeOf(101), fetchValues: false);
+        using (var db = _fx.NewContext()) Assert.Single(await db.PrtgStateChanges.ToListAsync());
+        Assert.DoesNotContain(console.Lines, l => l.Contains("依 PRTG 現況補上"));
+
+        status = "Up";
+        await service.FetchDayAsync(day, 1, CancellationToken.None, ScopeOf(101), fetchValues: false);
+        using (var db = _fx.NewContext())
+            Assert.Equal(new[] { "Warning", "Up" }, (await db.PrtgStateChanges.OrderBy(r => r.ChangedAt).ToListAsync()).Select(r => r.Status));
+        Assert.Contains(console.Lines, l => l.Contains("解除 1"));
+    }
+
+    [Fact]
+    public async Task A2_狀態變更取數失敗的裝置不對帳()
+    {
+        var (client, _) = ReconcileClient(() => "Down", failingMessagesDevice: 101);
+        var service = CoverageService(client, new TestConsole());
+
+        await service.FetchDayAsync(DateTime.Today.AddDays(-1), 1, CancellationToken.None, ScopeOf(101), fetchValues: false);
+
+        using var db = _fx.NewContext();
+        Assert.Empty(await db.PrtgStateChanges.ToListAsync());
+    }
 }
