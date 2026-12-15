@@ -38,6 +38,9 @@ public class HealthService
     private readonly IAiProbeService? _aiProbe;
     private readonly DispatchReadinessService? _readiness;
 
+    /// <summary>目前行程的啟動時刻（本地時間）；行程內不變</summary>
+    internal static readonly DateTime ProcessStartedAt = System.Diagnostics.Process.GetCurrentProcess().StartTime;
+
     public HealthService(
         StorageBackend backend,
         SchedulerRunState runState,
@@ -226,8 +229,11 @@ public class HealthService
         _aiProbe?.RefreshInBackground();
         var aiProbe = _aiProbe?.LatestResult;
         var dispatchReadiness = _readiness?.Evaluate();
+        var siteContinuity = SiteContinuityDto.From(
+            new SiteContinuityStore(_backend.Blob(SiteContinuityStore.BlobKey)).GetState(), ProcessStartedAt, _clock.LocalNow());
         var reasons = HealthAttention.Evaluate(new HealthAttentionInput
         {
+            SiteDowntimeMinutes24h = siteContinuity.DowntimeMinutes24h,
             DispatchReadinessFailures = dispatchReadiness?.Items.Where(i => !i.Passed && !DispatchReadinessService.NotInHealthStatusIds.Contains(i.Id)).Select(i => i.Detail).ToList()
                                         ?? new List<string>(),
             InvalidMailSchedules = InvalidMailSchedules(healthSettings),
@@ -285,6 +291,7 @@ public class HealthService
                 ? PrtgFreshnessDto.FromStore(new PrtgFreshnessStore(_backend.Blob(PrtgFreshnessStore.BlobKey)))
                 : null,
             PrtgSnapshot = prtgSnapshot,
+            SiteContinuity = siteContinuity,
             SlowThresholdMs = performance.ThresholdMs,
             TotalOperations = performance.TotalOperations,
             SlowOperations = performance.SlowOperations,

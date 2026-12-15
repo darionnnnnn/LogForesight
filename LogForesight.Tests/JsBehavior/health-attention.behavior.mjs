@@ -73,7 +73,52 @@ const reasons = [
     { key: 'freshness', text: '排程資料已超過 48 小時沒有成功更新。' }
 ];
 
+// ── 站台連續性卡片（第 85 輪 C1） ─────────────────────────
+
+function siteEnv() {
+    const dom = installDom();
+    const { statusNote } = loadElements(dom);
+    const host = document.createElement('div');
+    const eventsHost = document.createElement('div');
+    const tables = [];
+    const docStub = {
+        getElementById: id => (id === 'health-site-continuity' ? host : id === 'health-site-continuity-events' ? eventsHost : null),
+        createElement: t => document.createElement(t)
+    };
+    const source = read('pages/settings.js');
+    const factory = new Function('document', 'statusNote', 'formatNumber', 'formatDateTime', 'renderTable',
+        `${extractFunction(source, 'function renderSiteContinuity(')}\nreturn renderSiteContinuity;`);
+    const render = factory(docStub, statusNote, n => String(n), v => `T(${v})`, (container, spec) => tables.push({ container, spec }));
+    return { render, host, tables };
+}
+
+const site = events => ({ processStartedAt: '2026-12-10T08:00:00', lastHeartbeatAt: '2026-12-10T09:00:00', downtimeMinutes24h: 45, events });
+
 const cases = {
+    // C1-8／C1-10：警示文字取自後端原因（不重算門檻）、外部字串原樣成為文字
+    siteContinuityAlertFromReason() {
+        const { render, host, tables } = siteEnv();
+        const evil = '<img src=x onerror=alert(1)>';
+        render(site([{ kind: 'environment', from: 'a', through: 'a', minutes: 0, detail: `主機名稱 ${evil}` },
+                     { kind: 'downtime', from: 'b', through: 'c', minutes: 120, detail: null }]),
+               [{ key: 'siteDowntime', text: '站台近 24 小時停止執行合計 45 分鐘。' }]);
+        const notes = find(host, n => (n.className ?? '').includes('lf-status-note--warning'));
+        assert.equal(notes.length, 1);
+        assert.ok(notes[0].textContent.includes('合計 45 分鐘'));
+        assert.ok(host.textContent.includes('T(2026-12-10T08:00:00)'));
+        const detail = tables[0].spec.columns.find(c => c.key === 'detail');
+        assert.equal(detail.render(tables[0].spec.rows[0]), `主機名稱 ${evil}`);   // 字串交給 renderTable 走 createTextNode
+        assert.equal(detail.render(tables[0].spec.rows[1]), '停止 120 分鐘');
+    },
+    // C1-10：沒有原因時不出警示；沒有紀錄時表格顯示說明句
+    siteContinuityEmptyShowsHint() {
+        const { render, host, tables } = siteEnv();
+        render(site([]), [{ key: 'lastRun', text: '最近一趟分析執行失敗。' }]);
+        assert.equal(find(host, n => (n.className ?? '').includes('lf-status-note')).length, 0);
+        assert.equal(tables[0].spec.rows.length, 0);
+        assert.equal(tables[0].spec.empty.title, '近 30 天沒有停機紀錄');
+        assert.ok(tables[0].spec.empty.hint.includes('15 分鐘'));
+    },
     // C14-a：需要注意 → 一則警告＋逐項原因（每項一行，文字原樣）
     overallShowsStatusAndReasons() {
         const { render, host } = overallEnv();

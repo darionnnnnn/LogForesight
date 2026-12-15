@@ -94,6 +94,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ISystemSettingsStore>()));
         services.AddSingleton<PrtgLegacyJsonTransferValidator>();
         services.AddHostedService<PrtgDiagnosticRetentionHostedService>();
+        // 站台心跳與停機紀錄（健康頁「站台連續性」、診斷匯出、校準匯出讀它）
+        services.AddHostedService<SiteContinuityHostedService>();
 
         // 寫入面：處理狀態（Web 寫）、權限異動（批次寫異動、Web 寫確認）
         //
@@ -496,7 +498,8 @@ public static class ServiceCollectionExtensions
             sqliteHeap: sp.GetRequiredService<StorageBackend>().TryReadSqliteHeap,
             upgradeMechanisms: sp.GetRequiredService<UpgradeMechanismRegistry>(),
             dashboardTimings: sp.GetRequiredService<DashboardBodyTimings>(),
-            valueGapFill: sp.GetRequiredService<PrtgValueGapFillStatusProvider>()));
+            valueGapFill: sp.GetRequiredService<PrtgValueGapFillStatusProvider>(),
+            siteContinuity: new SiteContinuityStore(sp.GetRequiredService<StorageBackend>().Blob(SiteContinuityStore.BlobKey))));
 
         // 升級期機制完成狀態登錄表（診斷匯出用，無狀態、只讀既有狀態 API）與儀表板摘要分段耗時統計（行程內、固定段數）
         services.AddSingleton<UpgradeMechanismRegistry>(sp => UpgradeMechanismRegistry.ForSite(
