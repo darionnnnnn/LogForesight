@@ -821,7 +821,7 @@ function renderPrtgSnapshotHealth(snapshot) {
         host.replaceChildren();
         return;
     }
-    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '可用', covered: '歷史資料覆蓋', insufficient: '資料不足', unknown: '待確認', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣' };
+    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '可用', covered: '歷史資料覆蓋', insufficient: '資料不足', unknown: '待確認', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣', 'low-sampling': '取樣不足' };
     const badge = statusBadge(labels[snapshot.state] ?? '待確認',
         snapshot.warning ? 'warning' : snapshot.state === 'healthy' ? 'success' : 'neutral');
     badge.classList.add('me-2');

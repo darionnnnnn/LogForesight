@@ -38,9 +38,10 @@ public static class CalibrationConstants
     /// <summary>
     /// 匯出檔案格式版本。4：值型基線 KeyMetrics 補快照狀態四欄、殘留候選補重現組欄位、warning 樣本補 ValueChange7d；
     /// 5：殘留判定 KeyMetrics 補容量揭露四欄（歷史涵蓋起日、因容量未納入的候選數、超過筆數上限未取的候選數、因單筆超限略過的紀錄數）；
+    /// 6：值型基線 KeyMetrics 補取樣不足小時數、主要原因碼、行程啟動時刻、近 7 日停機合計；另加 <c>SnapshotHours</c>（近 48 小時逐小時診斷）；
     /// 舊欄位名稱與意義不變，只增不減（讀取端只認欄位名稱，版本號僅供人與工具判讀）。
     /// </summary>
-    public const int CurrentFormatVersion = 5;
+    public const int CurrentFormatVersion = 6;
 
     // ── 1. PRTG 值型基線門檻 ──────────────────────────────────────────
     /// <summary>值型基線所需最少主機數</summary>
@@ -291,7 +292,18 @@ public sealed record CalibrationValueTypeProfile(
 
 /// <summary>快照服務在匯出當下的狀態（值型基線 KeyMetrics 的快照四欄來源）。</summary>
 /// <param name="StopReason">待寫檔停止原因碼；待寫檔沒有停止時是快照目前的跳過原因（未啟用、設定不齊、讓出給同步或回填），都沒有為 null</param>
-public sealed record CalibrationSnapshotState(DateTime? LastSuccessAt, int ConsecutiveFailures, string? StopReason, bool BackingOff);
+/// <param name="LowSamplingHours">近 24 個完整小時取樣不足的小時數（與健康頁「取樣不足」同一判定）</param>
+/// <param name="LowSamplingReason">不足小時中最常見的原因碼；沒有不足為 null</param>
+/// <param name="ProcessStartedAt">目前站台行程的啟動時刻</param>
+/// <param name="DowntimeMinutes7d">近 7 日站台停機合計分鐘（站台連續性紀錄）</param>
+/// <param name="RecentHours">近 48 個完整小時的逐小時診斷</param>
+public sealed record CalibrationSnapshotState(DateTime? LastSuccessAt, int ConsecutiveFailures, string? StopReason, bool BackingOff,
+    int LowSamplingHours = 0, string? LowSamplingReason = null, DateTime? ProcessStartedAt = null, int DowntimeMinutes7d = 0,
+    IReadOnlyList<CalibrationSnapshotHour>? RecentHours = null);
+
+/// <summary>快照的一個完整小時：目標數、嘗試／成功批數、略過次數、原因碼；Recorded 為 false＝那個小時站台沒有任何紀錄。</summary>
+public sealed record CalibrationSnapshotHour(DateTime Hour, int Targets, int Attempts, int Successes, int Skips,
+    IReadOnlyDictionary<string, int> ReasonCodes, bool Recorded);
 
 /// <summary>
 /// 校準匯出上下文環境與口徑說明（匯出用）
@@ -342,6 +354,9 @@ public sealed class CalibrationExportPackage
     public List<CalibrationValueSensorSummary> ValueSensorSummaries { get; init; } = new();
     public List<CalibrationValueTypeProfile> ValueTypeProfiles { get; init; } = new();
     public CalibrationExportContext Context { get; init; } = new();
+
+    /// <summary>近 48 個完整小時的快照逐小時診斷（第 6 版起）；站台沒有快照服務時為空</summary>
+    public List<CalibrationSnapshotHour> SnapshotHours { get; init; } = new();
 }
 
 /// <summary>
@@ -847,7 +862,8 @@ public sealed class CalibrationService
             ResidualCandidates = residualCandidates,
             ValueSensorSummaries = valueSensorSummaries,
             ValueTypeProfiles = valueTypeProfiles,
-            Context = exportContext
+            Context = exportContext,
+            SnapshotHours = ReadSnapshotState()?.RecentHours?.ToList() ?? new List<CalibrationSnapshotHour>()
         };
         if (!string.Equals(ruleAnalysis.RuleStamp, GetValidatedPrtgRuleSnapshot(budget).Stamp, StringComparison.Ordinal))
             throw new InvalidOperationException("校準規則在匯出組裝期間變更，請重試。");
@@ -928,13 +944,21 @@ public sealed class CalibrationService
     /// </summary>
     private void AddSnapshotMetrics(Dictionary<string, object> metrics)
     {
-        CalibrationSnapshotState? state = null;
-        try { state = SnapshotStateProvider?.Invoke(); }
-        catch (Exception ex) { Log.Warn(ex, "[校準] 讀取快照服務狀態失敗，快照欄位以預設值匯出"); }
+        var state = ReadSnapshotState();
         metrics["SnapshotLastSuccessAt"] = state?.LastSuccessAt?.ToString("yyyy-MM-ddTHH:mm:ss") ?? (object)"—";
         metrics["SnapshotConsecutiveFailures"] = state?.ConsecutiveFailures ?? 0;
         metrics["SnapshotStopReason"] = state?.StopReason!;
         metrics["SnapshotBackingOff"] = state?.BackingOff ?? false;
+        metrics["SnapshotLowSamplingHours"] = state?.LowSamplingHours ?? 0;
+        metrics["SnapshotLowSamplingReason"] = state?.LowSamplingReason!;
+        metrics["SiteProcessStartedAt"] = state?.ProcessStartedAt?.ToString("yyyy-MM-ddTHH:mm:ss") ?? (object)"—";
+        metrics["SiteDowntimeMinutes7d"] = state?.DowntimeMinutes7d ?? 0;
+    }
+
+    private CalibrationSnapshotState? ReadSnapshotState()
+    {
+        try { return SnapshotStateProvider?.Invoke(); }
+        catch (Exception ex) { Log.Warn(ex, "[校準] 讀取快照服務狀態失敗，快照欄位以預設值匯出"); return null; }
     }
 
     private CalibrationItemAssessment AssessPrtgValueBaseline(

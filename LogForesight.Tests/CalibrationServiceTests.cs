@@ -2203,7 +2203,7 @@ public class CalibrationServiceTests : IDisposable
         var service = CreateService();
         var package = service.BuildExportPackage(anchor);
 
-        Assert.Equal(5, package.FormatVersion);
+        Assert.Equal(6, package.FormatVersion);
         Assert.Single(package.ValueBaselines);
         var row = package.ValueBaselines[0];
         Assert.Equal(1, row.OkHours);
@@ -2214,7 +2214,7 @@ public class CalibrationServiceTests : IDisposable
         var json = JsonSerializer.Serialize(package);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        Assert.Equal(5, root.GetProperty("FormatVersion").GetInt32());
+        Assert.Equal(6, root.GetProperty("FormatVersion").GetInt32());
 
         var vbElement = root.GetProperty("ValueBaselines")[0];
         Assert.True(vbElement.TryGetProperty("SampledHours", out var sampledHoursProp));
@@ -2683,6 +2683,54 @@ public class CalibrationServiceTests : IDisposable
         // 舊欄位名稱與意義不變
         Assert.True(metrics.ContainsKey("SnapshotTargets"));
         Assert.True(metrics.ContainsKey("ValueBaselineRows"));
+    }
+
+    [Fact]
+    public void C2_8_第6版_關鍵數字含取樣不足與停機_另有近48小時逐小時診斷_第5版欄位的值不變()
+    {
+        var anchor = new DateTime(2026, 8, 31);
+        var store = new EfPrtgStore(_fx.NewContext);
+        var now = DateTime.Now;
+        store.UpsertSensors(new List<PrtgSensorRow>
+        {
+            new() { Objid = 1001, DeviceObjid = 10, Name = "Disk Sensor", SensorType = "SNMP Disk Free", Paused = false }
+        }, now);
+        store.ReplaceHostMapForDate(anchor, new List<PrtgHostMapRow>
+        {
+            new() { MapDate = anchor, DeviceObjid = 10, HostId = 1, HostName = "HOST-1", MapStatus = PrtgMapStatus.Ok, CreatedAt = now }
+        });
+
+        var oldState = new CalibrationSnapshotState(new DateTime(2026, 8, 31, 10, 30, 0), 4, "database-mismatch", true);
+        var hours = Enumerable.Range(0, 48).Select(i => new CalibrationSnapshotHour(anchor.AddHours(i - 24), 150, 2, i % 3 == 0 ? 0 : 2, 0,
+            new Dictionary<string, int> { ["snapshot-window-incomplete"] = 1 }, i != 5)).ToList();
+        var newState = oldState with
+        {
+            LowSamplingHours = 16, LowSamplingReason = "snapshot-window-incomplete",
+            ProcessStartedAt = new DateTime(2026, 8, 31, 9, 0, 0), DowntimeMinutes7d = 135, RecentHours = hours
+        };
+
+        var v5 = CreateService();
+        v5.SnapshotStateProvider = () => oldState;
+        var before = v5.BuildExportPackage(anchor);
+        var v6 = CreateService();
+        v6.SnapshotStateProvider = () => newState;
+        var after = v6.BuildExportPackage(anchor);
+
+        Assert.Equal(6, after.FormatVersion);
+        var m = after.Summary.PrtgValueBaseline.KeyMetrics;
+        Assert.Equal(16, m["SnapshotLowSamplingHours"]);
+        Assert.Equal("snapshot-window-incomplete", m["SnapshotLowSamplingReason"]);
+        Assert.Equal("2026-08-31T09:00:00", m["SiteProcessStartedAt"]);
+        Assert.Equal(135, m["SiteDowntimeMinutes7d"]);
+        Assert.Equal(48, after.SnapshotHours.Count);
+        Assert.False(after.SnapshotHours[5].Recorded);
+        // 第 5 版就有的欄位：名稱與值不變
+        foreach (var (key, value) in before.Summary.PrtgValueBaseline.KeyMetrics)
+            if (key is not ("SnapshotLowSamplingHours" or "SnapshotLowSamplingReason" or "SiteProcessStartedAt" or "SiteDowntimeMinutes7d"))
+                Assert.Equal(value?.ToString(), m[key]?.ToString());
+        Assert.Empty(before.SnapshotHours);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(after));
+        Assert.Equal(48, doc.RootElement.GetProperty("SnapshotHours").GetArrayLength());
     }
 
     [Fact]

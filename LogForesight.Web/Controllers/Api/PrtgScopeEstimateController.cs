@@ -410,7 +410,20 @@ public class PrtgScopeEstimateController : ControllerBase
         snapshotSkipReason = st.LastSkipReason;
         snapshotPendingSamples = st.PendingSamples;
         var settingsNow = _settings.Get();
-        var snapshotAlert = PrtgSnapshotAlert.Evaluate(settingsNow.PrtgEnabled, settingsNow.PrtgFetchStrategy, st, DateTime.Now);
+        var nowForAlert = DateTime.Now;
+        IReadOnlyList<PrtgSnapshotHourDiagnostic> snapshotRecent = Array.Empty<PrtgSnapshotHourDiagnostic>();
+        DateTime? snapshotFirstRecorded = null;
+        try
+        {
+            snapshotRecent = _snapshot.Diagnostics.ReadRecent(nowForAlert, 24);
+            snapshotFirstRecorded = _snapshot.Diagnostics.FirstRecordedHour();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "讀取快照診斷失敗；快照警示只依停止與逾時判定");
+        }
+        var snapshotAlert = PrtgSnapshotAlert.Evaluate(settingsNow.PrtgEnabled, settingsNow.PrtgFetchStrategy, st, nowForAlert,
+            snapshotRecent, snapshotFirstRecorded);
 
         return ApiResponse<PrtgMirrorStatusDto>.Ok(new PrtgMirrorStatusDto
         {
@@ -434,7 +447,7 @@ public class PrtgScopeEstimateController : ControllerBase
             SnapshotBackingOff = snapshotBackingOff,
             SnapshotSkipReason = snapshotSkipReason,
             SnapshotPendingSamples = snapshotPendingSamples,
-            SnapshotAlert = snapshotAlert.Stopped ? "stopped" : snapshotAlert.NoRecentSuccess ? "no-recent-success" : "none",
+            SnapshotAlert = snapshotAlert.Code,
             SnapshotJournal = PrtgSnapshotJournalDto.From(_snapshot.GetJournalPreview()),
             Freshness = PrtgFreshnessDto.FromStore(new PrtgFreshnessStore(_backend.Blob(PrtgFreshnessStore.BlobKey))),
             ValueGapFill = _valueGapFill.Get()

@@ -26,6 +26,20 @@ public sealed record PrtgSnapshotHourDiagnostic(DateTime Hour, PrtgSnapshotHourS
     public int SampledLowCoverageValues { get; init; }
     public int OkValues { get; init; }
     public int DatabaseUsableValues { get; init; }
+
+    /// <summary>這個小時有診斷紀錄（行程在跑）；false＝沒有任何紀錄，計數全為 0</summary>
+    public bool Recorded { get; init; } = true;
+
+    /// <summary>
+    /// 預期中的暫停（夜間取數的 PRTG 階段、結構同步、回填、維護時段）：不算故障也不算取樣不足。
+    /// 健康頁與 <see cref="PrtgSnapshotAlert"/> 共用這一個判斷。
+    /// </summary>
+    public bool IsExpectedPause => Skips > 0 &&
+        (ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.NightlyFetchPrtgPhase)
+            || ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.StructureSyncActive)
+            || ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.BackfillActive)
+            || ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.MaintenanceWindow)
+            || ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.MaintenanceConfirmed));
 }
 
 /// <summary>唯讀彙整持久化執行計數及最近 24 個完整小時的索引範圍數值品質；不保留 sensor 級身分。</summary>
@@ -37,6 +51,13 @@ public sealed class PrtgSnapshotDiagnosticsService
     internal PrtgSnapshotDiagnosticsService(PrtgSnapshotDiagnosticsStore statistics,
         Func<DateTime, DateTime, IReadOnlyList<LogForesight.Core.Persistence.Sql.PrtgSnapshotValueCoverage>>? readCoverage = null)
     { _statistics = statistics; _readCoverage = readCoverage ?? ((_, _) => Array.Empty<LogForesight.Core.Persistence.Sql.PrtgSnapshotValueCoverage>()); }
+
+    /// <summary>快照第一筆診斷紀錄的小時（保留期內）；沒有任何紀錄為 null。取樣不足判定的起算下限。</summary>
+    public DateTime? FirstRecordedHour()
+    {
+        var hours = _statistics.ReadHours();
+        return hours.Count == 0 ? null : hours.Min(h => h.Hour);
+    }
 
     public IReadOnlyList<PrtgSnapshotHourDiagnostic> ReadRecent(DateTime now, int completeHours = 24)
     {
@@ -72,6 +93,7 @@ public sealed class PrtgSnapshotDiagnosticsService
                 s?.Successes ?? 0, s?.Skips ?? 0, s?.WriteFailures ?? 0,
                 s?.Reasons ?? new Dictionary<string, int>())
             {
+                Recorded = s != null,
                 ReasonCodes = s?.ReasonCodes ?? new Dictionary<string, int>(),
                 SampledUsableValues = db?.SampledUsable ?? 0,
                 SampledLowCoverageValues = db?.SampledLowCoverage ?? 0,

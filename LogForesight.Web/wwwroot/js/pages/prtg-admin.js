@@ -37,7 +37,7 @@ function requireScopeRevision() {
 const setupState = {
     settings: null, settingsLoading: true, probe: null, sync: null, rules: null, schedule: null,
     scheduleStatus: undefined, aiStatus: undefined, snapshotHours: undefined,
-    // 鏡像狀態回傳的快照警示：none｜stopped｜no-recent-success；尚未讀到前視為不適用
+    // 鏡像狀態回傳的快照警示：none｜stopped｜no-recent-success｜low-sampling；尚未讀到前視為不適用
     snapshotAlert: 'none'
 };
 

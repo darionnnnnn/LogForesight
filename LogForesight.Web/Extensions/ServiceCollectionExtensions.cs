@@ -717,14 +717,29 @@ public static class ServiceCollectionExtensions
             var snapshot = sp.GetService<PrtgSnapshotHostedService>();
             var settingsStore = sp.GetRequiredService<ISystemSettingsStore>();
             if (snapshot != null)
+            {
+                var siteContinuity = new SiteContinuityStore(sp.GetRequiredService<StorageBackend>().Blob(SiteContinuityStore.BlobKey));
+                var clock = sp.GetRequiredService<TimeProvider>();
                 calibration.SnapshotStateProvider = () =>
                 {
                     var status = snapshot.GetStatus();
-                    var strategyInterval = PrtgFetchStrategy.Profile(settingsStore.Get().PrtgFetchStrategy).SnapshotIntervalMinutes;
+                    var settingsNow = settingsStore.Get();
+                    var strategyInterval = PrtgFetchStrategy.Profile(settingsNow.PrtgFetchStrategy).SnapshotIntervalMinutes;
+                    var now = clock.LocalNow();
+                    var recent48 = snapshot.Diagnostics.ReadRecent(now, 48);
+                    // 取樣不足與健康頁同一判定（近 24 個完整小時）
+                    var alert = PrtgSnapshotAlert.Evaluate(settingsNow.PrtgEnabled, settingsNow.PrtgFetchStrategy, status, now,
+                        recent48.TakeLast(24).ToList(), snapshot.Diagnostics.FirstRecordedHour());
+                    var site = siteContinuity.GetState();
                     return new CalibrationSnapshotState(status.LastSuccessAt, status.ConsecutiveFailures,
                         // 待寫檔停止碼優先；沒有停止時帶目前的跳過原因（未啟用、連線設定不齊、讓出給同步或回填等）
-                        status.JournalStopCode ?? status.LastSkipReason, status.IntervalMinutes > strategyInterval);
+                        status.JournalStopCode ?? status.LastSkipReason, status.IntervalMinutes > strategyInterval,
+                        alert.LowSampling ? alert.LowSamplingHours : 0, alert.LowSampling ? alert.LowSamplingReason : null,
+                        HealthService.ProcessStartedAt, SiteContinuity.DowntimeMinutes(site.Events, now, TimeSpan.FromDays(7)),
+                        recent48.Select(h => new CalibrationSnapshotHour(h.Hour, h.Targets, h.Attempts, h.Successes, h.Skips,
+                            h.ReasonCodes, h.Recorded)).ToList());
                 };
+            }
             return calibration;
         });
 
