@@ -27,11 +27,13 @@ public sealed class PrtgValueGapPlannerTests
 
     // ── 判定式兩側 ─────────────────────────────────────────
 
+    // 第 85 輪 C3-1：全日結算後的門檻是補齊門檻 20，不是有效日門檻 12
     [Theory]
-    [InlineData(11, true)]
-    [InlineData(12, false)]
+    [InlineData(19, true)]
+    [InlineData(20, false)]
+    [InlineData(12, true)]
     [InlineData(0, true)]
-    public void 過去日_可用小時對照門檻(int usableHours, bool isGap)
+    public void 過去日_可用小時對照補齊門檻(int usableHours, bool isGap)
     {
         var day = Today.AddDays(-3);
         var plan = Plan(Now, On(day, 7), usableHours == 0 ? null : new() { [(7, day)] = usableHours });
@@ -53,10 +55,16 @@ public sealed class PrtgValueGapPlannerTests
     public void 判定式使用門檻常數_不是另寫的數字()
     {
         Assert.Equal(12, PrtgValueAssessment.MinDailyUsableHours);
+        Assert.Equal(20, PrtgValueGap.SettledFillTargetHours);
         var day = Today.AddDays(-2);
-        // 恰好等於門檻不是缺口、少一個才是
-        Assert.False(PrtgValueGap.IsGap(PrtgValueAssessment.MinDailyUsableHours, day, PrtgValueGap.SettledBefore(Now)));
-        Assert.True(PrtgValueGap.IsGap(PrtgValueAssessment.MinDailyUsableHours - 1, day, PrtgValueGap.SettledBefore(Now)));
+        var settledBefore = PrtgValueGap.SettledBefore(Now);
+        // 全日結算：恰好等於補齊門檻不是缺口、少一個才是
+        Assert.False(PrtgValueGap.IsGap(PrtgValueGap.SettledFillTargetHours, day, settledBefore));
+        Assert.True(PrtgValueGap.IsGap(PrtgValueGap.SettledFillTargetHours - 1, day, settledBefore));
+        // 未結算（今天）：已結算可用＋未結算對照有效日門檻
+        var unsettled = PrtgValueGap.UnsettledHours(Today, settledBefore);
+        Assert.False(PrtgValueGap.IsGap(PrtgValueAssessment.MinDailyUsableHours - unsettled, Today, settledBefore));
+        Assert.True(PrtgValueGap.IsGap(PrtgValueAssessment.MinDailyUsableHours - unsettled - 1, Today, settledBefore));
     }
 
     // ── 已結算界線 ─────────────────────────────────────────
@@ -152,10 +160,10 @@ public sealed class PrtgValueGapPlannerTests
     }
 
     [Fact]
-    public void 昨天問過未結算_隔天已不是缺口_不挑()
+    public void 昨天問過未結算_隔天已補到20小時_不挑()
     {
         var yesterday = Today.AddDays(-1);
-        var plan = Plan(Now, On(yesterday, 7), usable: new() { [(7, yesterday)] = 12 },
+        var plan = Plan(Now, On(yesterday, 7), usable: new() { [(7, yesterday)] = PrtgValueGap.SettledFillTargetHours },
             attempts: new() { [(7, yesterday)] = Attempt(7, yesterday, PrtgFillAttemptResults.StillShort, settled: false) });
         Assert.Empty(plan.Items);
     }
@@ -228,5 +236,50 @@ public sealed class PrtgValueGapPlannerTests
         var plan = Plan(Now, targets, attempts: Streak(7, 0, 0, 0));
         Assert.Equal(1, plan.StoppedSensors);
         Assert.Empty(plan.Items);
+    }
+
+    // ── 第 85 輪 C3：日結算後補齊 ─────────────────────────────
+
+    [Fact]
+    public void C3_2_未結算時問過_結算後可用15小時_再問一次_再問後仍不足即終局()
+    {
+        var yesterday = Today.AddDays(-1);
+        var first = Plan(Now, On(yesterday, 7), usable: new() { [(7, yesterday)] = 15 },
+            attempts: new() { [(7, yesterday)] = Attempt(7, yesterday, PrtgFillAttemptResults.StillShort, settled: false) });
+        Assert.Equal([new PrtgValueGapItem(7, yesterday)], first.Items);
+        var second = Plan(Now, On(yesterday, 7), usable: new() { [(7, yesterday)] = 15 },
+            attempts: new() { [(7, yesterday)] = Attempt(7, yesterday, PrtgFillAttemptResults.StillShort, settled: true) });
+        Assert.Empty(second.Items);
+    }
+
+    [Fact]
+    public void C3_3_結算後問過_不再問()
+    {
+        var day = Today.AddDays(-3);
+        var plan = Plan(Now, On(day, 7), usable: new() { [(7, day)] = 14 },
+            attempts: new() { [(7, day)] = Attempt(7, day, PrtgFillAttemptResults.Filled, settled: true) });
+        Assert.Empty(plan.Items);
+        Assert.Equal(0, plan.TotalGaps);
+    }
+
+    [Fact]
+    public void C3_6_快照正常_當日24個可用小時_零請求()
+    {
+        var days = Enumerable.Range(1, 5).Select(i => Today.AddDays(-i)).ToList();
+        var usable = days.ToDictionary(d => (7L, d), _ => 24);
+        var plan = Plan(Now, days.ToDictionary(d => d, _ => new long[] { 7 }), usable);
+        Assert.Empty(plan.Items);
+        Assert.Equal(0, plan.TotalGaps);
+    }
+
+    [Fact]
+    public void C3_7_兩千個sensor日同時成為缺口_每輪計畫數不超過上限()
+    {
+        var day = Today.AddDays(-2);
+        var sensors = Enumerable.Range(1, 2000).Select(i => (long)i).ToArray();
+        var usable = sensors.ToDictionary(s => (s, day), _ => 15);
+        var plan = Plan(Now, On(day, sensors), usable);
+        Assert.Equal(2000, plan.TotalGaps);
+        Assert.Equal(PrtgValueGap.DefaultPlanLimit, plan.Items.Count);
     }
 }
