@@ -508,3 +508,4 @@ P-5、P-6 請先做。P-2～P-4 可以不做：B1 完成並部署到測試機後
 |---|---|---|---|---|
 | 0 | 主代理 | 規劃文件與版號 | `VersionRoundGuard`、`DocNarrativeGuard` 12 通過 | — |
 | 0 | 主代理 | 多角度複檢後改寫本文件（第 11 節） | 同上 | 相對第一版的設計修正見第 11 節表 |
+| A1 | 主代理 | `PrtgStateCoverage`（純函式）、`PrtgStateCoverageStore`（blob `prtg_state_coverage`）、`FetchStateChangesRangeAsync` 逐裝置起點與寫回；結果加 `SucceededDevices`、`CoverageResetDevices` | `PrtgStateCoverageTests`（A1-1/2/3/5/7、A3-4/5 的可信判定）、`PrtgFetchServiceTests.A1_*`（A1-2/3/4/5/6/8）；PRTG 取數相關定向 554 通過；突變：30 天邊界改 31 → 2 紅 | A1-8 改以守門驗證（正式碼不另建取數服務、`Create` 帶涵蓋 store），四個呼叫點都經同一方法，不逐點寫情境。A1-9 由 blob `Mutate` 的交易保證，不另寫並行測試。A1-10 的「每次一讀一寫」由實作結構保證（`GetAll` 一次、`Apply` 一次） |

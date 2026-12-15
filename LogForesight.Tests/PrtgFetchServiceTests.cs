@@ -3415,4 +3415,100 @@ public class PrtgFetchServiceTests : IDisposable
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
         return dir?.FullName ?? throw new InvalidOperationException("找不到 LogForesight.sln");
     }
+
+    // ── 第 85 輪 A1：狀態取數涵蓋區間 ──
+
+    private PrtgStateCoverageStore CoverageStore() =>
+        new(new EfJsonBlobStore(_fx.NewContext, PrtgStateCoverageStore.BlobKey));
+
+    private PrtgFetchService CoverageService(PrtgClient client, IRunConsole console) =>
+        new(client, CreateStore(), new PrtgFreshnessStore(new EfJsonBlobStore(_fx.NewContext, PrtgFreshnessStore.BlobKey)),
+            console, new Dictionary<string, string>(), guard: null, retryTransientPaging: false, coverage: CoverageStore());
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(30, true)]
+    [InlineData(31, false)]
+    public async Task A1_停跑後取數自上次取到的位置接續_超過30天不追且出聲(int lastFetchedDaysAgo, bool resumes)
+    {
+        var today = DateTime.Today;
+        CoverageStore().Apply(new Dictionary<long, PrtgCoverageSpan>
+        {
+            [1] = new(today.AddDays(-lastFetchedDaysAgo - 5), today.AddDays(-lastFetchedDaysAgo).AddHours(2))
+        }, today.AddDays(-lastFetchedDaysAgo).AddHours(2));
+        // 停跑期間（上次取到那天）發生的變更：接續才取得到
+        var gapRow = today.AddDays(-lastFetchedDaysAgo).AddHours(12);
+        var (client, _) = CreateMessagesClient(new Dictionary<long, string> { [1] = MessagesJson((201, gapRow)) });
+        var console = new TestConsole();
+
+        var result = await CoverageService(client, console)
+            .FetchStateChangesRangeAsync(today.AddDays(-2), today, [1], 1, CancellationToken.None);
+
+        Assert.True(result.Converged);
+        using var db = _fx.NewContext();
+        Assert.Equal(resumes ? 1 : 0, await db.PrtgStateChanges.CountAsync());
+        var span = CoverageStore().GetAll()[1];
+        Assert.Equal(resumes ? today.AddDays(-lastFetchedDaysAgo - 5) : today.AddDays(-2), span.From);
+        Assert.True(span.Through >= today);
+        Assert.Equal(resumes ? 0 : 1, result.CoverageResetDevices);
+        Assert.Equal(!resumes, console.Lines.Any(l => l.Contains("狀態紀錄中斷超過 30 天")));
+    }
+
+    [Fact]
+    public async Task A1_失敗的裝置紀錄不動_同趟成功的照常更新_0筆也算成功()
+    {
+        var today = DateTime.Today;
+        var old = new PrtgCoverageSpan(today.AddDays(-9), today.AddDays(-3));
+        CoverageStore().Apply(new Dictionary<long, PrtgCoverageSpan> { [1] = old, [2] = old }, today);
+        var (client, _) = CreateMessagesClient(new Dictionary<long, string>(), failingDevice: 1);
+
+        var result = await CoverageService(client, new TestConsole())
+            .FetchStateChangesRangeAsync(today.AddDays(-1), today, [1, 2], 1, CancellationToken.None);
+
+        Assert.Equal(new long[] { 2 }, result.SucceededDevices);
+        var all = CoverageStore().GetAll();
+        Assert.Equal(old.Through, all[1].Through);
+        Assert.Equal(old.From, all[2].From);
+        Assert.True(all[2].Through >= today);
+    }
+
+    [Fact]
+    public async Task A1_取到過去日的呼叫不接續_區間與既有相接時聯集()
+    {
+        var today = DateTime.Today;
+        CoverageStore().Apply(new Dictionary<long, PrtgCoverageSpan> { [1] = new(today.AddDays(-5), today.AddHours(1)) }, today);
+        var (client, _) = CreateMessagesClient(new Dictionary<long, string>());
+
+        await CoverageService(client, new TestConsole())
+            .FetchStateChangesRangeAsync(today.AddDays(-12), today.AddDays(-6), [1], 1, CancellationToken.None);
+
+        var span = CoverageStore().GetAll()[1];
+        Assert.Equal(today.AddDays(-12), span.From);
+        Assert.Equal(today.AddHours(1), span.Through);
+    }
+
+    [Fact]
+    public void A1_正式路徑一律經Create組裝_四個取數呼叫點都更新涵蓋區間()
+    {
+        var root = RepoRoot();
+        var offenders = Directory.EnumerateFiles(Path.Combine(root, "LogForesight.Core"), "*.cs", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(root, "LogForesight.Web"), "*.cs", SearchOption.AllDirectories))
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+            .Where(f => File.ReadAllText(f).Contains("new PrtgFetchService("))
+            .Select(Path.GetFileName)
+            .ToList();
+        // Create 內以目標型別 new(...) 建構；其他地方一律呼叫 Create
+        Assert.Empty(offenders);
+        var fetchSource = File.ReadAllText(Path.Combine(root, "LogForesight.Core", "Service", "PrtgFetchService.cs"));
+        Assert.Contains("new PrtgStateCoverageStore(backend.Blob(PrtgStateCoverageStore.BlobKey))", fetchSource);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln")) &&
+               !Directory.Exists(Path.Combine(dir.FullName, "LogForesight.Core")))
+            dir = dir.Parent;
+        return dir!.FullName;
+    }
 }
