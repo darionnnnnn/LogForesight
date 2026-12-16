@@ -119,7 +119,8 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   `count=5` 也逾時）。
 - **涵蓋區間與接續**（`PrtgStateCoverage`，blob `prtg_state_coverage`，每台裝置一段「狀態變更已完整取回」的連續區間）：取到今天時，每台裝置的起點＝「上次取到那天的前一天」與本趟起點取較早者，停跑幾天後恢復的第一趟會把中間的訊息補齊。
   上次取到距今超過 30 天（`MaxCatchUpDays`，對應 messages 的 30 天級距）不追：區間重設，執行輸出印「N 台裝置的狀態紀錄中斷超過 30 天，已自本次重新起算」，持續中的狀態由依現況對帳補上（§9）。
-  只有該台取數成功才更新區間；重疊或相接時合併，較晚且不相接時以本次為新區間。回填（取到過去日）不接續。涵蓋紀錄超過 30 天沒更新等同不存在。
+  只有該台取數成功才更新區間；重疊或相接時合併，較晚且不相接時以本次為新區間——只取到過去日（回填）時例外，既有區間不動，中間的洞由下一趟取到今天時接續補上。回填不接續。涵蓋紀錄超過 30 天沒更新等同不存在。
+  區間時刻存成不帶時區的本地時間（與狀態列相同）。涵蓋紀錄讀不到（blob 損毀、資料庫暫時失敗）時視為沒有紀錄：不接續、不延續，取數與評估照常；寫回失敗只記錄，不讓已寫入的狀態列被判成取數失敗。
   要查哪些物件集中在 `StateChangeQueryObjects`。`filter_drel` 取涵蓋區間起點的最小級距（7days／30days／12months），
   用戶端區間過濾仍保留。每頁時間全部可解析、非遞增且早於「區間起點前一天」時提早停止。
 - **PRTG 對大回應回 HTTP 200 空白 HTML**：`PrtgClient.GetJsonAsync` 遇到以 `<` 開頭的內容擲 `PrtgClientException`（含開頭 80 字）。
@@ -176,6 +177,8 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   **不再靜默**：待寫檔停止時診斷小時狀態為 `stopped`（目標數未知記 -1、顯示「未知」，不再顯示「無目標」）；系統健康 PRTG 快照卡在保守策略下「停止」立即警示、「目標非空卻超過 6 小時沒有成功取樣」（從啟動與最近成功取晚者起算）也警示，
   **取樣不足**也警示（狀態 `low-sampling`）：近 24 小時內，成功輪數低於期望的 75%（`LowSamplingRoundRatio`；成功輪數＝成功批次 ÷ ⌈目標數 ÷ 100⌉，期望＝每小時採樣輪數）、或沒有診斷紀錄的小時（行程不在，原因「站台未執行」）累計達 6 小時（`LowSamplingHoursThreshold`）；
   依策略預期的讓出（結構同步、回填、夜間 PRTG 階段）不算，第一筆診斷紀錄之前的小時不算。這條與「最近成功時間」無關，站台重啟或歷史值補抓都遮不住。判定單一入口 `PrtgSnapshotAlert.Evaluate`；
+  最常見原因取不足小時的原因碼（沒有原因碼但嘗試批數多於成功批數記 `batch-failed`，都沒有記「取樣輪數不足」），畫面以 `PrtgSnapshotAlert.ReasonLabel` 顯示白話說明、匯出保留原因碼；
+  說明句 `LowSamplingText` 由系統健康 PRTG 快照卡與 PRTG 維護頁鏡像狀態的數值快照列共用，健康卡在取樣不足時改列最近 6 個不足的小時（成功／嘗試批數，沒有紀錄的小時寫「站台未執行」）；
   PRTG 維護頁頁首「啟用準備」多「數值快照」一項；夜間輸出改寫為「取數策略為保守，但數值快照已停止（原因：…），今晚沒有數值來源」並列為警告。
 - 每輪通過前置條件後補抓「範圍內但鏡像沒有感測器」的裝置（每輪最多 50 台，§3c），守門覆寫清單中鏡像找不到的 sensor 所在裝置排最前。
 
@@ -369,8 +372,10 @@ IP 覆蓋（IPv4／DNS 名稱／無法判定，截斷警告）；分頁語意一
 逐物件查詢驗證（9d-5：`id=<裝置>` 的 sensors 是否只回該裝置、messages 是否含下層感測器訊息）。遇空白 HTML 印「無法量測」並繼續。
 
 **兩來源頻道比對**（步驟 8，不影響探測成敗）：站台 sensor type 白名單（空清單用出廠預設）每個型別挑一顆（優先狀態 Up），固定三個請求——頻道表（`objid,name,lastvalue,lastvalue_raw`）、
-該 sensor 的 `lastvalue_raw`（快照的來源）、最近一個完整小時的 `historicdata`（夜間取數與缺口補抓取第一組 `value_raw`）。`PrtgChannelAgreement` 把兩個值各自對到數值相符的頻道（相對差 ≤ 5%，暫定：一邊瞬時、一邊小時平均；多個相符取差最小者），
-判定「同一頻道」「不是同一頻道（各自對到哪個）」或「對不到頻道（不當成一致）」；環境沒有該型別的 sensor 時印「沒有可探測的 sensor」。不是同一頻道或對不到的型別在最後彙總一行警示：這些型別的數值兩來源不可互換。
+該 sensor 的 `lastvalue_raw`（快照的來源）、最近一個完整小時的 `historicdata`（夜間取數與缺口補抓取第一組 `value_raw`）。`PrtgChannelAgreement` 找出兩個值各自在容差內相符的頻道（相對差 ≤ 5%，暫定：一邊瞬時、一邊小時平均），判定四種之一：
+「同一頻道」（兩邊各對到唯一一個且相同）；「不是同一頻道」（兩邊的候選沒有交集，一邊對到多個同值頻道也算）；「對不到頻道」（兩邊都有值但至少一邊沒有相符頻道，不當成一致；輸出提醒小時平均與瞬時值起伏大時可能因此對不到）；
+「無法判定」（一邊沒有值——sensor 目前無值、或上一個整點小時的歷史沒有資料，可能是時區不同——或多個頻道同值而兩邊候選有交集）。環境沒有該型別的 sensor 時印「沒有可探測的 sensor」。
+不是同一頻道或對不到的型別在最後彙總一行警示：這些型別的數值兩來源不可互換；無法判定不列入警示。步驟內的失敗只在主控台顯示 `PrtgFailureText.ForStatus` 的說明，原文寫入記錄檔。
 每型別最多列 8 個頻道。只出聲，不改數值評估（單位可判仍只看型別語意對照，§9b）。
 
 **站台對照**（環境探測成功後接著跑，唯讀，`PrtgProbeSiteCheck`；自身出錯不改探測成敗）：
@@ -658,7 +663,7 @@ AI prompt 的【PRTG 監控訊號】區塊只餵已判定、未抑制的 finding
 - 數值取得量級的每夜中位數欄位（`SensorsPerNightMedian`、`RowsPerNightMedian`）是小數：偶數晚數取中間兩值平均，外部讀取程式要以小數讀取。
   第 4 版新增：值型基線 `KeyMetrics` 的 `SnapshotLastSuccessAt`、`SnapshotConsecutiveFailures`、`SnapshotStopReason`、`SnapshotBackingOff`（讓匯出檔自己回答「快照為什麼沒資料」；`SnapshotStopReason` 是待寫檔停止碼，沒有停止時是快照目前的跳過原因）；殘留候選的 `RecurringGroupCount`、`RecurringGroupShare`（最大組以外跨日重現 ≥ 2 天的組數與其明細占比）；warning 樣本的 `ValueChange7d`（近 7 日已用百分比變化，算不到為 null）。舊欄位名稱與意義不變。
   第 5 版新增：殘留判定 `KeyMetrics` 的 `HistoryCoverageFrom`、`CandidatesExcludedByCapacity`、`CandidatesBeyondCountLimit`、`RecordsSkippedOversize`（見下一條）。
-  第 6 版新增：值型基線 `KeyMetrics` 的 `SnapshotLowSamplingHours`、`SnapshotLowSamplingReason`（§3b 取樣不足，與健康頁同一判定）、`SiteProcessStartedAt`（目前行程啟動時刻）、`SiteDowntimeMinutes7d`（近 7 天站台停機分鐘，WEB-SPEC 系統健康「站台連續性」），
+  第 6 版新增：值型基線 `KeyMetrics` 的 `SnapshotLowSamplingHours`、`SnapshotLowSamplingReason`（§3b 取樣不足，與健康頁同一判定）、`SiteProcessStartedAt`（目前行程啟動時刻）、`SiteDowntimeMinutes7d`（近 7 天站台停機分鐘，WEB-SPEC 系統健康「站台連續性」；讀不到站台連續性紀錄時為「—」，不與沒有停機的 0 混淆），
   以及 `SnapshotHours`：近 48 小時逐小時的快照診斷（目標數、嘗試、成功與略過批數、原因碼、有沒有診斷紀錄；成功輪數＝成功批數 ÷ 每輪批數），讓匯出檔自己回答「哪幾個小時、為什麼沒取到」。
 - **殘留判定的容量規則**（其他校準項仍是超過上限就拒絕）：回看歷史由新到舊逐筆讀，只保留日期與明細的帳號／來源，到記憶體上限時在整日邊界停止，
   只保留最近的足夠資料量；`HistoryCoverageFrom` 寫實際納入的最早日期，回看窗超出它的候選不判定、計入 `CandidatesExcludedByCapacity`。

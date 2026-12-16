@@ -46,20 +46,23 @@ public static class PrtgStateCoverage
         return resume < from ? resume : from;
     }
 
-    /// <summary>本次成功取得的區間（含兩端）。</summary>
+    /// <summary>本次成功取得的區間（含兩端）。時刻存成不帶時區的本地牆鐘時間，與狀態列的時間同一種，換時區時不被位移。</summary>
     public static PrtgCoverageSpan Fetched(DateTime fromDate, DateTime toDate, DateTime queryStartedAt, DateTime today) =>
-        new(fromDate.Date, toDate.Date >= today.Date ? queryStartedAt : toDate.Date.AddDays(1));
+        new(DateTime.SpecifyKind(fromDate.Date, DateTimeKind.Unspecified),
+            DateTime.SpecifyKind(toDate.Date >= today.Date ? queryStartedAt : toDate.Date.AddDays(1), DateTimeKind.Unspecified));
 
     /// <summary>
-    /// 合併：重疊或相接 → 聯集；本次較晚且不相接 → 以本次取代（<paramref name="reset"/> 為 true）；
+    /// 合併：重疊或相接 → 聯集；本次較晚且不相接 → 取到今天時以本次取代（<paramref name="reset"/> 為 true），
+    /// 只取到過去日（回填）時既有不動——中間的洞由下一趟取到今天時自既有位置接續補上；
     /// 本次較早且不相接 → 既有不動。沒有既有紀錄 → 以本次建立。
     /// </summary>
-    public static PrtgCoverageSpan Merge(PrtgCoverageSpan? existing, PrtgCoverageSpan fetched, out bool reset)
+    public static PrtgCoverageSpan Merge(PrtgCoverageSpan? existing, PrtgCoverageSpan fetched, out bool reset, bool reachesToday = true)
     {
         reset = false;
         if (existing == null) return new(fetched.From, fetched.Through);
         if (fetched.From > existing.Through)
         {
+            if (!reachesToday) return new(existing.From, existing.Through);
             reset = true;
             return new(fetched.From, fetched.Through);
         }

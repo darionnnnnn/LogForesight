@@ -241,8 +241,8 @@ public sealed class Feedback85ScenarioTests : IDisposable
             Assert.Null(site.Hit(day, 3, PrtgRuleEvaluator.RuleDown));
 
         // 健康層：一筆 3 天的停機紀錄，近 24 小時合計進健康整體狀態原因
-        var state = new SiteContinuityState { LastHeartbeatAt = lastBeat, ProcessStartedAt = lastBeat, MachineName = "SRV", TimeZoneId = Tz };
-        var added = SiteContinuity.Beat(state, recovery, recovery, "SRV", Tz);
+        var state = new SiteContinuityState { LastHeartbeatAt = lastBeat, MachineName = "SRV", TimeZoneId = Tz };
+        var added = SiteContinuity.Beat(state, recovery, "SRV", Tz);
         var downtime = Assert.Single(added);
         Assert.Equal(SiteContinuityEvent.KindDowntime, downtime.Kind);
         Assert.Equal(lastBeat, downtime.From);
@@ -348,9 +348,9 @@ public sealed class Feedback85ScenarioTests : IDisposable
         // 舊站台最後一次心跳（寫入共用的資料庫），隔 10 分鐘新主機以不同名稱、不同時區啟動——沒超過停機門檻
         var store = ContinuityStore();
         var clock = new MutableClock(new DateTime(2026, 12, 3, 2, 5, 0));
-        new SiteContinuityHostedService(store, clock, clock.Now, () => "SRV-OLD", () => Tz).Beat();
+        new SiteContinuityHostedService(store, clock, () => "SRV-OLD", () => Tz).Beat();
         clock.Now = clock.Now.AddMinutes(10);
-        new SiteContinuityHostedService(store, clock, clock.Now, () => "SRV-NEW", () => "UTC").Beat();
+        new SiteContinuityHostedService(store, clock, () => "SRV-NEW", () => "UTC").Beat();
 
         var events = store.GetState().Events;
         Assert.DoesNotContain(events, e => e.Kind == SiteContinuityEvent.KindDowntime);

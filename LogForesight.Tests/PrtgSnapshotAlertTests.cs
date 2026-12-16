@@ -213,6 +213,19 @@ public sealed class PrtgSnapshotAlertTests
     }
 
     [Fact]
+    public void C2_維護頁鏡像狀態的取樣不足說明與健康頁同一句()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var controller = File.ReadAllText(Path.Combine(dir!.FullName, "LogForesight.Web", "Controllers", "Api", "PrtgScopeEstimateController.cs"));
+        Assert.Contains("SnapshotAlertText = snapshotAlert.LowSampling ? PrtgSnapshotAlert.LowSamplingText(snapshotAlert) : null", controller);
+        var page = File.ReadAllText(Path.Combine(dir.FullName, "LogForesight.Web", "wwwroot", "js", "pages", "prtg-admin.js"));
+        Assert.Contains("if (data.snapshotAlertText) {", page);
+        var health = File.ReadAllText(Path.Combine(dir.FullName, "LogForesight.Web", "Services", "HealthService.cs"));
+        Assert.Contains("PrtgSnapshotAlert.LowSamplingText(alert)", health);
+    }
+
+    [Fact]
     public void C2_7_HealthService不再有自己的預期暫停判斷()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -235,7 +248,32 @@ public sealed class PrtgSnapshotAlertTests
         var health = HealthService.BuildPrtgSnapshotHealth(true, recent, alert);
         Assert.Equal("low-sampling", health.State);
         Assert.Contains("21 個小時", health.Message);
-        Assert.Contains("snapshot-window-incomplete", health.Message);
+        // 畫面顯示原因的白話說明，不是原因碼；匯出仍是原因碼
+        Assert.Contains("一輪快照沒能在採樣間隔內完成", health.Message);
+        Assert.DoesNotContain("snapshot-window-incomplete", health.Message);
+        Assert.Equal("snapshot-window-incomplete", alert.LowSamplingReason);
+        Assert.Contains("站台連續性", health.Message);
+        Assert.DoesNotContain("鏡像狀態查看", health.Message);
+        // 列的是不足的小時（最近 6 個），不是最近兩小時——最近兩小時（22、23 時）也不足，但 9、10、14 時達標不會出現
+        Assert.Equal(HealthService.LowSamplingHoursListed, health.RecentHours.Count);
+        Assert.Equal(Enumerable.Range(18, 6).Select(i => FirstHour.AddHours(i)), health.RecentHours.Select(h => h.Hour));
+        Assert.All(health.RecentHours, h => Assert.Equal((2, 2), (h.Attempts, h.Successes)));
+        // 維護頁鏡像狀態用同一句
+        Assert.StartsWith(PrtgSnapshotAlert.LowSamplingText(alert), health.Message);
+    }
+
+    [Fact]
+    public void C2_沒有原因碼但有批次查詢失敗的小時_原因記為批次失敗並以白話顯示()
+    {
+        var recent = Enumerable.Range(0, 24).Select(i => i < 8
+                ? new PrtgSnapshotHourDiagnostic(FirstHour.AddHours(i), PrtgSnapshotHourState.Insufficient, 150, 0, 8, 2, 0, 0, new Dictionary<string, int>())
+                : Hour(i, 4))
+            .ToList();
+        var alert = Low(recent);
+        Assert.Equal(PrtgSnapshotAlert.BatchFailedReason, alert.LowSamplingReason);
+        Assert.Contains("部分批次查詢 PRTG 失敗", PrtgSnapshotAlert.LowSamplingText(alert));
+        // 沒有失敗批次也沒有原因碼：輪數不足
+        Assert.Equal(PrtgSnapshotAlert.RoundsShortReason, Low(Enumerable.Range(0, 24).Select(i => Hour(i, i < 8 ? 1 : 4)).ToList()).LowSamplingReason);
     }
 
     [Fact]

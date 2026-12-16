@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using LogForesight.Core;
 using LogForesight.Core.Persistence;
 using NLog;
@@ -16,20 +15,18 @@ public sealed class SiteContinuityHostedService : BackgroundService
 
     private readonly SiteContinuityStore _store;
     private readonly TimeProvider _clock;
-    private readonly DateTime _processStartedAt;
     private readonly Func<string> _machineName;
     private readonly Func<string> _timeZoneId;
 
     public SiteContinuityHostedService(StorageBackend backend, TimeProvider clock)
         : this(new SiteContinuityStore(backend.Blob(SiteContinuityStore.BlobKey)), clock,
-            Process.GetCurrentProcess().StartTime, () => Environment.MachineName, () => TimeZoneInfo.Local.Id) { }
+            () => Environment.MachineName, () => TimeZoneInfo.Local.Id) { }
 
-    internal SiteContinuityHostedService(SiteContinuityStore store, TimeProvider clock, DateTime processStartedAt,
+    internal SiteContinuityHostedService(SiteContinuityStore store, TimeProvider clock,
         Func<string> machineName, Func<string> timeZoneId)
     {
         _store = store;
         _clock = clock;
-        _processStartedAt = processStartedAt;
         _machineName = machineName;
         _timeZoneId = timeZoneId;
     }
@@ -39,7 +36,7 @@ public sealed class SiteContinuityHostedService : BackgroundService
     {
         try
         {
-            foreach (var e in _store.Beat(_clock.LocalNow(), _processStartedAt, _machineName(), _timeZoneId()))
+            foreach (var e in _store.Beat(_clock.LocalNow(), _machineName(), _timeZoneId()))
             {
                 if (e.Kind == SiteContinuityEvent.KindDowntime)
                     Log.Warn($"站台停止執行 {(int)(e.Through - e.From).TotalMinutes} 分鐘（{e.From:yyyy-MM-dd HH:mm} 至 {e.Through:yyyy-MM-dd HH:mm}）");
@@ -55,6 +52,8 @@ public sealed class SiteContinuityHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // 第一次心跳要讀寫資料庫：先讓出，不讓資料庫鎖等待拖住其他背景服務的啟動（與同類服務同一寫法）
+        await Task.Yield();
         while (!stoppingToken.IsCancellationRequested)
         {
             Beat();

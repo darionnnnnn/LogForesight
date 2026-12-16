@@ -502,8 +502,10 @@ public class HealthService
             {
                 State = "low-sampling",
                 Warning = true,
-                Message = $"近 24 小時有 {alert.LowSamplingHours} 個小時快照取樣不足（成功輪數未達期望的 {(int)(PrtgSnapshotAlert.LowSamplingRoundRatio * 100)}%），最常見原因：{alert.LowSamplingReason}；請到 PRTG 維護 > 鏡像狀態查看。",
-                RecentHours = recent.TakeLast(2).Select(HourDto).ToList()
+                Message = $"{PrtgSnapshotAlert.LowSamplingText(alert)}。下方列出最近 {LowSamplingHoursListed} 個不足的小時。" +
+                          "先看「站台連續性」卡有沒有停機；沒有停機時，請檢查 PRTG 的連線與回應速度。",
+                // 列不足的小時，不列最近兩小時：最近兩小時可能已被歷史值補齊，與「取樣不足」看起來矛盾
+                RecentHours = recent.Where(h => alert.ShortHours.Contains(h.Hour)).TakeLast(LowSamplingHoursListed).Select(HourDto).ToList()
             };
         if (recent.Count == 0)
             return new() { State = "unknown", Message = "尚無完整小時診斷資料。" };
@@ -570,13 +572,19 @@ public class HealthService
         }
     }
 
+    /// <summary>取樣不足時健康卡列出的不足小時數上限（最近的幾個）</summary>
+    internal const int LowSamplingHoursListed = 6;
+
     private static PrtgSnapshotHourHealthDto HourDto(PrtgSnapshotHourDiagnostic h) => new()
     {
         Hour = h.Hour,
         State = h.State.ToString().ToLowerInvariant(),
         Targets = h.Targets,
         AvailableValues = h.AvailableValues,
-        WriteFailures = h.WriteFailures
+        WriteFailures = h.WriteFailures,
+        Attempts = h.Attempts,
+        Successes = h.Successes,
+        Recorded = h.Recorded
     };
 
     /// <summary>慢操作占比達此百分比即視為 degraded</summary>

@@ -11,6 +11,15 @@ namespace LogForesight.Core.Service;
 /// </summary>
 public static class PrtgProbeRunner
 {
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
+
+    /// <summary>步驟內吞下的失敗：原文進記錄檔，主控台只給 <see cref="PrtgFailureText.ForStatus"/> 的說明（它說「詳細原因見記錄檔」）。</summary>
+    private static string Failed(Exception ex)
+    {
+        Log.Warn(ex, "環境探測步驟失敗");
+        return PrtgFailureText.ForStatus(ex);
+    }
+
     /// <summary>整輪探測的時間上限：超過就停止後續請求，不讓探測無限期佔住 PRTG 配額。</summary>
     public static readonly TimeSpan OverallTimeout = TimeSpan.FromMinutes(10);
 
@@ -109,11 +118,7 @@ public static class PrtgProbeRunner
             {
                 var type = PrtgJson.GetString(el, "type");
                 if (string.IsNullOrWhiteSpace(type)) return null;
-                var unit = PrtgJson.GetString(el, "unit");
-                if (string.IsNullOrWhiteSpace(unit))
-                {
-                    unit = PrtgJson.UnitFromLastValue(PrtgJson.GetString(el, "lastvalue"));
-                }
+                var unit = PrtgJson.SensorUnit(el);
                 int? parentId = null;
                 if (int.TryParse(PrtgJson.GetString(el, "parentid"), out var pid))
                 {
@@ -371,7 +376,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     9d-5：無法量測（{PrtgFailureText.ForStatus(ex)}）");
+            console.WriteLine($"     9d-5：無法量測（{Failed(ex)}）");
         }
 
         console.WriteLine();
@@ -441,7 +446,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            return $"{content} 無法判定（{PrtgFailureText.ForStatus(ex)}）";
+            return $"{content} 無法判定（{Failed(ex)}）";
         }
     }
 
@@ -491,11 +496,14 @@ public static class PrtgProbeRunner
             console.WriteLine(result.Verdict switch
             {
                 PrtgChannelVerdict.Same => $"       兩來源同一頻道：{Describe(result.SnapshotChannel)} ✓",
-                PrtgChannelVerdict.Different => $"       ⚠ 兩來源不是同一頻道：快照對到 {Describe(result.SnapshotChannel)}，歷史對到 {Describe(result.HistoryChannel)}",
-                _ => $"       ⚠ 對不到頻道：快照{Side(result.SnapshotChannel, result.SnapshotAmbiguous)}，" +
-                     $"歷史{Side(result.HistoryChannel, result.HistoryAmbiguous)}（相對差 5% 內才算相符），不當成一致"
+                PrtgChannelVerdict.Different => $"       ⚠ 兩來源不是同一頻道：快照{Side(result.SnapshotChannel, result.SnapshotAmbiguous)}，" +
+                                                $"歷史{Side(result.HistoryChannel, result.HistoryAmbiguous)}",
+                PrtgChannelVerdict.Unmatched => $"       ⚠ 對不到頻道：快照{Side(result.SnapshotChannel, result.SnapshotAmbiguous)}，" +
+                                                $"歷史{Side(result.HistoryChannel, result.HistoryAmbiguous)}（相對差 5% 內才算相符；" +
+                                                "歷史是一小時平均，數值起伏大的型別可能因此對不到），不當成一致",
+                _ => $"       無法判定：{InconclusiveReason(snapshotRaw, historyRaw)}，不列入警示，可換時段再探測一次"
             });
-            return result.Verdict == PrtgChannelVerdict.Same;
+            return result.Verdict is PrtgChannelVerdict.Same or PrtgChannelVerdict.Inconclusive;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -503,13 +511,17 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     {type}（sensor {sample.Objid}）：無法讀取頻道（{PrtgFailureText.ForStatus(ex)}）");
+            console.WriteLine($"     {type}（sensor {sample.Objid}）：無法讀取頻道（{Failed(ex)}）");
             return true;
         }
 
         static string Format(double? v) => v?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "無值";
         static string Side(PrtgChannelReading? c, bool ambiguous) =>
-            ambiguous ? "多個頻道的值相同，無法分辨" : c == null ? "沒有相符的頻道" : $"對到 {Describe(c)}";
+            ambiguous ? "對到多個同值的頻道" : c == null ? "沒有相符的頻道" : $"對到 {Describe(c)}";
+        static string InconclusiveReason(double? snapshot, double? history) =>
+            snapshot is null ? "這顆 sensor 目前沒有值"
+            : history is null ? "上一個整點小時的歷史沒有資料（該小時沒有取樣，或 PRTG 與本站台的時區不同）"
+            : "多個頻道的值相同（例如都是 0），分不出是哪一個";
         static string Describe(PrtgChannelReading? c) => c == null ? "（無）" : $"頻道 {c.Id}「{c.Name}」";
     }
 
@@ -545,7 +557,7 @@ public static class PrtgProbeRunner
         return null;
     }
 
-    /// <summary>historicdata 第一列的第一組 <c>value_raw</c>（與夜間取數、缺口補抓取的是同一組）。</summary>
+    /// <summary>historicdata 第一個有數值的列的第一組 <c>value_raw</c>（與夜間取數、缺口補抓取的是同一組；空值列略過）。</summary>
     internal static double? ParseFirstHistoricValueRaw(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -556,8 +568,8 @@ public static class PrtgProbeRunner
         {
             if (row.ValueKind != JsonValueKind.Object) continue;
             // 與夜間取數同一組解析（第一組 value_raw、數字或數字字串）
-            if (!PrtgFetchService.TryGetFirstProperty(row, "value_raw", out var raw)) continue;
-            return PrtgFetchService.TryReadNumber(raw, out var v) ? v : null;
+            if (PrtgFetchService.TryGetFirstProperty(row, "value_raw", out var raw) && PrtgFetchService.TryReadNumber(raw, out var v))
+                return v;
         }
         return null;
     }
@@ -710,7 +722,7 @@ public static class PrtgProbeRunner
             }
             catch (Exception ex)
             {
-                console.WriteLine($"     9d-5：裝置 objid={deviceId} 無法量測（{PrtgFailureText.ForStatus(ex)}）");
+                console.WriteLine($"     9d-5：裝置 objid={deviceId} 無法量測（{Failed(ex)}）");
             }
         }
 
@@ -755,7 +767,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     9d-5：感測器 objid={firstSensorId} 逐感測器取狀態變更無法量測（{PrtgFailureText.ForStatus(ex)}）");
+            console.WriteLine($"     9d-5：感測器 objid={firstSensorId} 逐感測器取狀態變更無法量測（{Failed(ex)}）");
         }
 
         // (e) 查 filter_objid 分批取值
@@ -812,7 +824,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     9d-5：filter_objid 分批取值無法量測（{PrtgFailureText.ForStatus(ex)}）");
+            console.WriteLine($"     9d-5：filter_objid 分批取值無法量測（{Failed(ex)}）");
         }
     }
 
@@ -898,7 +910,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     ✗ 失敗：{PrtgFailureText.ForStatus(ex)}");
+            console.WriteLine($"     ✗ 失敗：{Failed(ex)}");
             return false;
         }
     }

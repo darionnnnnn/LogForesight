@@ -154,7 +154,7 @@ public sealed class DesignSystemGuardUiTests
         ["pages/handling-panel.js"] = 2,   // 逾期
         ["pages/hosts.js"] = 2,            // 失聯主機
         ["pages/imports.js"] = 2,          // 匯入錯誤筆數
-        ["pages/prtg-admin.js"] = 5,       // 快照落後、取數失敗
+        ["pages/prtg-admin.js"] = 2,       // 快照落後（退避、暫停、取樣不足）、取數失敗
         ["pages/prtg-guard.js"] = 1,       // PRTG 未啟用時的守門提示
         ["pages/record-detail.js"] = 2,    // 逾期、觀察到期
         ["pages/records.js"] = 1,          // 關聯訊號

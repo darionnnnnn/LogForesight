@@ -834,7 +834,9 @@ function renderPrtgSnapshotHealth(snapshot) {
         const date = document.createElement('span');
         date.textContent = `${formatDateTime(hour.hour)}：`;
         const data = document.createElement('span');
-        data.textContent = `${hour.availableValues ?? 0} / ${hour.targets < 0 ? '未知' : (hour.targets ?? 0)} 個目標有可用值${hour.writeFailures ? `，寫入失敗 ${hour.writeFailures} 次` : ''}`;
+        data.textContent = snapshot.state === 'low-sampling'
+            ? (hour.recorded === false ? '站台未執行' : `快照成功 ${hour.successes ?? 0} 批／嘗試 ${hour.attempts ?? 0} 批`)
+            : `${hour.availableValues ?? 0} / ${hour.targets < 0 ? '未知' : (hour.targets ?? 0)} 個目標有可用值${hour.writeFailures ? `，寫入失敗 ${hour.writeFailures} 次` : ''}`;
         line.append(date, data);
         children.push(line);
     }

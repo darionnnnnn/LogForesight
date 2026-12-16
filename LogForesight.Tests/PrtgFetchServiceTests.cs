@@ -3473,6 +3473,43 @@ public class PrtgFetchServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A1_回填只取到過去日且與既有不相接_既有區間不動不重設_下一趟接續補洞()
+    {
+        var today = DateTime.Today;
+        var existing = new PrtgCoverageSpan(today.AddDays(-12), today.AddDays(-10));
+        CoverageStore().Apply(new Dictionary<long, PrtgCoverageSpan> { [1] = existing }, today);
+        var (client, _) = CreateMessagesClient(new Dictionary<long, string>());
+        var console = new TestConsole();
+
+        var result = await CoverageService(client, console)
+            .FetchStateChangesRangeAsync(today.AddDays(-5), today.AddDays(-4), [1], 1, CancellationToken.None);
+
+        Assert.True(result.Converged);
+        Assert.Equal(0, result.CoverageResetDevices);
+        Assert.DoesNotContain(console.Lines, l => l.Contains("狀態紀錄中斷"));
+        var span = CoverageStore().GetAll()[1];
+        Assert.Equal((existing.From, existing.Through), (span.From, span.Through));
+        // 下一趟取到今天：自既有位置的前一天接續，把洞補起來
+        Assert.Equal(today.AddDays(-11), PrtgStateCoverage.ResumeFrom(today.AddDays(-1), today, span, today));
+    }
+
+    [Fact]
+    public async Task A1_涵蓋紀錄讀不到_取數照常且不接續_寫回失敗不讓取數失敗()
+    {
+        var today = DateTime.Today;
+        new EfJsonBlobStore(_fx.NewContext, PrtgStateCoverageStore.BlobKey).Mutate(_ => ("{ 這不是 JSON", 0));
+        var (client, _) = CreateMessagesClient(new Dictionary<long, string> { [1] = MessagesJson((201, today.AddHours(-1))) });
+
+        var result = await CoverageService(client, new TestConsole())
+            .FetchStateChangesRangeAsync(today.AddDays(-1), today, [1], 1, CancellationToken.None);
+
+        Assert.True(result.Converged);
+        Assert.Equal(new long[] { 1 }, result.SucceededDevices);
+        using var db = _fx.NewContext();
+        Assert.Equal(1, await db.PrtgStateChanges.CountAsync());
+    }
+
+    [Fact]
     public async Task A1_取到過去日的呼叫不接續_區間與既有相接時聯集()
     {
         var today = DateTime.Today;

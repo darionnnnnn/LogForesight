@@ -2852,6 +2852,9 @@ public class PrtgDailyPipelineTests : IDisposable
         var resolved = AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns: null, prtgEnabled: true, firstMappedDate: null);
 
         Assert.Equal(new[] { today.AddDays(-1) }, resolved);
+        // 讀不到執行紀錄時即使有首次對應日也不補：不能把讀取失敗當成整週停跑
+        Assert.Equal(new[] { today.AddDays(-1) },
+            AnalysisOrchestrator.ResolvePrtgDays(request, retention, today, recentRuns: null, prtgEnabled: true, firstMappedDate: today.AddDays(-30)));
     }
 
     [Fact]

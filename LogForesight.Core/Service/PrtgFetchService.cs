@@ -1093,7 +1093,17 @@ public sealed class PrtgFetchService
             allowPagerRetry: allowPagerRetry,
             stageLabel: stageLabel));
 
-    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+    /// <summary>讀涵蓋區間；讀不到（blob 損毀、資料庫暫時失敗）視為沒有涵蓋——不接續、也不信任，取數照常。</summary>
+    private Dictionary<long, PrtgCoverageSpan> ReadCoverage()
+    {
+        if (_coverage == null) return new Dictionary<long, PrtgCoverageSpan>();
+        try { return _coverage.GetAll(); }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "讀取狀態變更涵蓋區間失敗；本趟視為沒有涵蓋紀錄");
+            return new Dictionary<long, PrtgCoverageSpan>();
+        }
+    }
 
     /// <summary>sensors 表單列轉鏡像列（唯一一份 mapper）；parentid 不在取數範圍內的列回 null（不寫入）。</summary>
     internal static PrtgSensorRow? MapSensorRow(JsonElement el, IReadOnlySet<long> scopeDevices, DateTime syncedAt)
@@ -1114,7 +1124,7 @@ public sealed class PrtgFetchService
             Tags = PrtgJson.GetString(el, "tags"),
             // 單位取自 lastvalue 的格式化字串（PRTG sensors 表沒有 unit 欄）；unit 欄保留為退路。只供匯出呈現，
             // 數值評估的單位可判仍只看型別語意對照（PRTG-SPEC §9b）。超長由 PrepareForSave 依欄位長度截斷（upsert 走 SaveChanges）。
-            Unit = PrtgJson.UnitFromLastValue(PrtgJson.GetString(el, "lastvalue")) ?? NullIfBlank(PrtgJson.GetString(el, "unit")),
+            Unit = PrtgJson.SensorUnit(el),
             Status = PrtgJson.GetString(el, "status"),
             ThresholdsJson = null,
             DependencyObjid = ParseDependency(el),
@@ -1155,7 +1165,7 @@ public sealed class PrtgFetchService
         var now = DateTime.Now;
         var today = now.Date;
         // 逐裝置起點：取到今天時從上次取到的位置接續（停跑後自動補洞），見 PrtgStateCoverage.ResumeFrom
-        var coverage = _coverage?.GetAll() ?? new Dictionary<long, PrtgCoverageSpan>();
+        var coverage = ReadCoverage();
         var deviceFrom = objects.ToDictionary(id => id,
             id => PrtgStateCoverage.ResumeFrom(from, to, coverage.GetValueOrDefault(id), today));
         var queryStartedAt = new Dictionary<long, DateTime>();
@@ -1319,7 +1329,12 @@ public sealed class PrtgFetchService
         {
             var fetched = succeeded.ToDictionary(id => id,
                 id => PrtgStateCoverage.Fetched(deviceFrom[id], to, queryStartedAt.GetValueOrDefault(id, now), today));
-            coverageResets = _coverage.Apply(fetched, DateTime.Now);
+            try { coverageResets = _coverage.Apply(fetched, DateTime.Now, reachesToday: to.Date >= today); }
+            catch (Exception ex)
+            {
+                // 涵蓋紀錄只是附屬簿記：寫不進去不讓已寫入的狀態列被判成取數失敗，下一趟自起點重取
+                Log.Warn(ex, "狀態變更涵蓋區間寫回失敗；本趟取數結果不受影響");
+            }
             if (coverageResets > 0)
             {
                 _console.WriteLine($"[階段 3/4] ⚠ {coverageResets} 台裝置的狀態紀錄中斷超過 {PrtgStateCoverage.MaxCatchUpDays} 天，已自本次重新起算（持續中的狀態由現況對帳補上）。");

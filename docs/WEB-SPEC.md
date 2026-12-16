@@ -2703,7 +2703,8 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   **資源守門**頁籤：八個 `PrtgResourceGuard*` 欄位、「預覽」與「自動偵測並填入」；清單是夜間自動偵測結果時，清單上方顯示「自動偵測 yyyy-MM-dd」（預覽回傳 `autoDetectedAt`，PRTG-SPEC §12）。
 - **系統健康頁籤**：頂端是整體狀態（`#health-overall`），其下顯示「PRTG 快照」、「站台連續性」、「排程資料新鮮度」、「記憶體」、「慢查詢」、「背景工作」、「登入暫停」與「初始設定」。
   **站台連續性卡**（`#health-site-continuity`、`#health-site-continuity-events`，`data-health-alert="siteDowntime"`；資料 `HealthDetailDto.SiteContinuity`）：目前行程的啟動時刻與最近心跳，下方以表格列近 30 天的停機時段（起訖、分鐘）與環境變更（主機名稱、時區），沒有時顯示「近 30 天沒有停機或環境變更」。
-  來源是 `SiteContinuityHostedService`：每 5 分鐘與站台停止時各寫一次心跳（blob `site_continuity`，DB-SPEC），兩次心跳間隔超過 15 分鐘記一筆停機（第一次啟用不記、時鐘倒退不記）；主機名稱或時區與上次不同記一筆環境變更；事件保留 30 天、至多 200 筆。寫入失敗只記錄。
+  來源是 `SiteContinuityHostedService`：每 5 分鐘與站台停止時各寫一次心跳（blob `site_continuity`，DB-SPEC），兩次心跳間隔超過 15 分鐘記一筆停機（第一次啟用不記、時鐘倒退不記，間隔以 UTC 計算、日光節約時間切換不誤判）；主機名稱或時區與上次不同記一筆環境變更（同一時區的 Windows 與 IANA 識別碼視為相同）。
+  主機名稱改變（資料庫搬到另一台）時兩台之間的空白不記停機，只在環境變更的說明附上前一台的最後心跳——那是搬移空窗，不是這個站台停機；事件保留 30 天、至多 200 筆。寫入失敗只記錄。
   近 24 小時停機合計達 30 分鐘（`SiteContinuity.AlertMinutes`）併入整體狀態原因 `siteDowntime`，文字說明停了多久、PRTG 資料會在之後的取數自動補齊、非預期時檢查應用程式集區常駐設定與主機睡眠設定；超過 24 小時自然消失，不提供手動關閉。
   **派工就緒卡**（`DispatchReadinessService`，`data-health-alert`，頂端整體狀態之下）：逐項列出八種「靜默失效」的狀態——通過／不通過、影響的數量與名單、修正連結：主機都有群組（`/admin/hosts`）、主機群組都有派工池看得到（`/admin/groups`；派工池沒有可接單成員時這項標為略過並說明先處理下一項）、
   有可接單的派工池、自動派工已開啟（`/admin/settings#dispatch`）、AI 執行窗口已設定（`/runs#settings`）、排程已啟用（`/runs#settings`）、管理員有可用的 email、派工池成員都有可用的 email（後兩項只在郵件通知開啟時列入）。

@@ -1462,7 +1462,19 @@ public class PrtgProbeRunnerTests
             id => id == 100 ? 50 : 0, id => id == 100 ? 51 : 0);
 
         Assert.Contains(console.Lines, l => l.Contains("對不到頻道：快照沒有相符的頻道，歷史沒有相符的頻道") && l.Contains("不當成一致"));
-        Assert.Contains(console.Lines, l => l.Contains("對不到頻道：快照多個頻道的值相同，無法分辨，歷史多個頻道的值相同，無法分辨"));
-        Assert.Contains(console.Lines, l => l.Contains("2 個型別的快照與歷史不是同一頻道或對不到頻道"));
+        // 多個頻道同值：無法判定，不列入警示
+        Assert.Contains(console.Lines, l => l.Contains("無法判定：多個頻道的值相同（例如都是 0），分不出是哪一個") && l.Contains("不列入警示"));
+        Assert.Contains(console.Lines, l => l.Contains("1 個型別的快照與歷史不是同一頻道或對不到頻道：Ping；"));
+        Assert.DoesNotContain(console.Lines, l => l.Contains("Meminfo；") || l.Contains("、SNMP Linux Meminfo"));
+    }
+
+    [Fact]
+    public async Task B1_歷史這一小時沒有資料_無法判定並提示時區_不列入警示()
+    {
+        var sensors = $@"{{""treesize"": 1, ""sensors"": [{SensorRow(100, "Ping")}]}}";
+        var (console, _) = await RunStep8Async(sensors,
+            _ => @"{""channels"": [{""objid"": 0, ""name"": ""Ping Time"", ""lastvalue_raw"": 12}]}", _ => 12, _ => null);
+        Assert.Contains(console.Lines, l => l.Contains("無法判定：上一個整點小時的歷史沒有資料") && l.Contains("時區"));
+        Assert.DoesNotContain(console.Lines, l => l.Contains("個型別的快照與歷史不是同一頻道"));
     }
 }

@@ -9,8 +9,10 @@ public enum PrtgChannelVerdict
     Same,
     /// <summary>兩者各自對到不同頻道</summary>
     Different,
-    /// <summary>至少一邊對不到任何頻道（不當成一致）</summary>
-    Unmatched
+    /// <summary>兩邊都有值，但至少一邊對不到任何頻道（不當成一致）</summary>
+    Unmatched,
+    /// <summary>無法判定：一邊沒有值，或多個頻道同值而兩邊可能是同一個（不算一致，也不算不一致）</summary>
+    Inconclusive
 }
 
 public sealed record PrtgChannelAgreementResult(PrtgChannelVerdict Verdict, PrtgChannelReading? SnapshotChannel, PrtgChannelReading? HistoryChannel,
@@ -45,21 +47,27 @@ public static class PrtgChannelAgreement
     }
 
     /// <summary>
-    /// 某一側的值在容差內對到不只一個頻道（多個頻道的值相同）時，無法確認是哪一個：該側視為對不到並標記 Ambiguous，
-    /// 否則兩側各以 id 字串序挑一個，會把「剛好同值」誤判成同一頻道。
+    /// 兩側各自找出容差內相符的頻道：任一側沒有值為無法判定；任一側沒有相符頻道為對不到；兩側都只對到一個時看是不是同一個。
+    /// 某一側對到不只一個頻道（多個頻道同值，例如都是 0）時無法確認是哪一個，該側標記 Ambiguous：
+    /// 兩側的候選沒有交集仍可判不是同一頻道，有交集就是無法判定——不以 id 序挑一個，否則「剛好同值」會被判成同一頻道。
     /// </summary>
     public static PrtgChannelAgreementResult Compare(IReadOnlyList<PrtgChannelReading> channels, double? snapshotRaw, double? historyRaw)
     {
-        var snapshotAmbiguous = IsAmbiguous(channels, snapshotRaw);
-        var historyAmbiguous = IsAmbiguous(channels, historyRaw);
-        var snapshot = snapshotAmbiguous ? null : Closest(channels, snapshotRaw);
-        var history = historyAmbiguous ? null : Closest(channels, historyRaw);
-        var verdict = snapshot == null || history == null ? PrtgChannelVerdict.Unmatched
-            : snapshot.Id == history.Id ? PrtgChannelVerdict.Same
-            : PrtgChannelVerdict.Different;
+        if (snapshotRaw is null || historyRaw is null)
+            return new PrtgChannelAgreementResult(PrtgChannelVerdict.Inconclusive, null, null);
+        var snapshots = Candidates(channels, snapshotRaw.Value);
+        var histories = Candidates(channels, historyRaw.Value);
+        var snapshotAmbiguous = snapshots.Count > 1;
+        var historyAmbiguous = histories.Count > 1;
+        var snapshot = snapshots.Count == 1 ? snapshots[0] : null;
+        var history = histories.Count == 1 ? histories[0] : null;
+        var verdict = snapshots.Count == 0 || histories.Count == 0 ? PrtgChannelVerdict.Unmatched
+            : !snapshots.Select(c => c.Id).Intersect(histories.Select(c => c.Id)).Any() ? PrtgChannelVerdict.Different
+            : snapshot != null && history != null ? PrtgChannelVerdict.Same
+            : PrtgChannelVerdict.Inconclusive;
         return new PrtgChannelAgreementResult(verdict, snapshot, history, snapshotAmbiguous, historyAmbiguous);
     }
 
-    private static bool IsAmbiguous(IEnumerable<PrtgChannelReading> channels, double? value) =>
-        value is { } v && channels.Count(c => c.Raw is { } raw && Matches(raw, v)) > 1;
+    private static List<PrtgChannelReading> Candidates(IEnumerable<PrtgChannelReading> channels, double value) =>
+        channels.Where(c => c.Raw is { } raw && Matches(raw, value)).ToList();
 }

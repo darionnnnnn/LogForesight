@@ -1531,9 +1531,10 @@ public class AnalysisOrchestrator
         if (request.Trigger == LogForesight.Core.Persistence.BatchRunTriggers.Schedule &&
             request.Scope == RunScope.Full &&
             prtgEnabled &&
-            (recentRuns != null || firstMappedDate != null))
+            // 讀不到執行紀錄（null）就略過：當成「沒有任何排程趟」會把回望內每一天都當停跑日重評
+            recentRuns != null)
         {
-            var extraDays = PrtgReevaluationPlanner.Select(recentRuns ?? Array.Empty<BatchRun>(), today, retention.RetentionDays, firstMappedDate);
+            var extraDays = PrtgReevaluationPlanner.Select(recentRuns, today, retention.RetentionDays, firstMappedDate);
             return baseDays.Concat(extraDays)
                 .Select(d => d.Date)
                 .Distinct()

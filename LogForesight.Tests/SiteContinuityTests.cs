@@ -26,7 +26,7 @@ public sealed class SiteContinuityTests : IDisposable
     private SiteContinuityStore Store() => new(new EfJsonBlobStore(_fx.NewContext, SiteContinuityStore.BlobKey));
 
     private static SiteContinuityState Beaten(DateTime at) =>
-        new() { LastHeartbeatAt = at, ProcessStartedAt = at, MachineName = "SRV", TimeZoneId = Tz };
+        new() { LastHeartbeatAt = at, MachineName = "SRV", TimeZoneId = Tz };
 
     [Theory]
     [InlineData(15, false)]
@@ -35,7 +35,7 @@ public sealed class SiteContinuityTests : IDisposable
     {
         var state = Beaten(T0);
         var now = T0.AddMinutes(gapMinutes);
-        var added = SiteContinuity.Beat(state, now, T0, "SRV", Tz);
+        var added = SiteContinuity.Beat(state, now, "SRV", Tz);
         Assert.Equal(expected, added.Count == 1);
         if (expected)
         {
@@ -50,7 +50,7 @@ public sealed class SiteContinuityTests : IDisposable
     public void C1_2_第一次啟用沒有心跳_不記停機()
     {
         var state = new SiteContinuityState();
-        Assert.Empty(SiteContinuity.Beat(state, T0, T0, "SRV", Tz));
+        Assert.Empty(SiteContinuity.Beat(state, T0, "SRV", Tz));
         Assert.Empty(state.Events);
         Assert.Equal(T0, state.LastHeartbeatAt);
     }
@@ -60,12 +60,12 @@ public sealed class SiteContinuityTests : IDisposable
     {
         var store = Store();
         var clock = new MutableClock(T0);
-        var first = new SiteContinuityHostedService(store, clock, T0, () => "SRV", () => Tz);
+        var first = new SiteContinuityHostedService(store, clock, () => "SRV", () => Tz);
         first.Beat();
         clock.Now = T0.AddMinutes(5);
         first.Beat();   // 關機時寫的最後一次
         clock.Now = T0.AddMinutes(125);
-        var second = new SiteContinuityHostedService(store, clock, clock.Now, () => "SRV", () => Tz);
+        var second = new SiteContinuityHostedService(store, clock, () => "SRV", () => Tz);
         second.Beat();
         // 同一個行程，兩次心跳相隔 3 小時（主機睡眠）
         clock.Now = clock.Now.AddHours(3);
@@ -73,20 +73,44 @@ public sealed class SiteContinuityTests : IDisposable
 
         var downtimes = store.GetState().Events.Where(e => e.Kind == SiteContinuityEvent.KindDowntime).ToList();
         Assert.Equal(new[] { 120, 180 }, downtimes.Select(e => (int)(e.Through - e.From).TotalMinutes));
-        Assert.Equal(T0.AddMinutes(125), store.GetState().ProcessStartedAt);
     }
 
     [Fact]
     public void C1_5_主機名稱與時區識別碼改變各記一筆_同時區不記()
     {
         var state = Beaten(T0);
-        var added = SiteContinuity.Beat(state, T0.AddMinutes(5), T0, "SRV2", "UTC");
+        var added = SiteContinuity.Beat(state, T0.AddMinutes(5), "SRV2", "UTC");
         Assert.Equal(2, added.Count);
         Assert.All(added, e => Assert.Equal(SiteContinuityEvent.KindEnvironment, e.Kind));
         Assert.Contains(added, e => e.Detail!.Contains("SRV → SRV2"));
         Assert.Contains(added, e => e.Detail!.Contains($"{Tz} → UTC"));
         // 只比對識別碼：同一識別碼在日光節約切換時位移會變，但識別碼不變，不記
-        Assert.Empty(SiteContinuity.Beat(state, T0.AddMinutes(10), T0, "srv2", "UTC"));
+        Assert.Empty(SiteContinuity.Beat(state, T0.AddMinutes(10), "srv2", "UTC"));
+    }
+
+    [Fact]
+    public void C1_5_資料庫搬到另一台主機_空窗併進環境變更不記停機_同一台的空窗照記()
+    {
+        var state = Beaten(T0);
+        var moved = SiteContinuity.Beat(state, T0.AddDays(3), "SRV-NEW", Tz);
+        var e = Assert.Single(moved);
+        Assert.Equal(SiteContinuityEvent.KindEnvironment, e.Kind);
+        Assert.Contains("SRV → SRV-NEW", e.Detail);
+        Assert.Contains($"前一台最後心跳 {T0:yyyy-MM-dd HH:mm}", e.Detail);
+        Assert.Equal(0, SiteContinuity.DowntimeMinutes(state.Events, T0.AddDays(3), TimeSpan.FromDays(7)));
+
+        // 對照：同一台主機停 3 天照記停機
+        var same = Beaten(T0);
+        Assert.Equal(SiteContinuityEvent.KindDowntime, Assert.Single(SiteContinuity.Beat(same, T0.AddDays(3), "SRV", Tz)).Kind);
+    }
+
+    [Fact]
+    public void C1_5_同一時區的Windows與IANA識別碼視為相同_不記環境變更()
+    {
+        Assert.True(SiteContinuity.SameTimeZone("Taipei Standard Time", "Asia/Taipei"));
+        Assert.False(SiteContinuity.SameTimeZone("Taipei Standard Time", "Tokyo Standard Time"));
+        var state = Beaten(T0);
+        Assert.Empty(SiteContinuity.Beat(state, T0.AddMinutes(5), "SRV", "Asia/Taipei"));
     }
 
     [Fact]
@@ -141,11 +165,11 @@ public sealed class SiteContinuityTests : IDisposable
     public void C1_9_心跳寫入擲例外_服務不中止_下一輪照常寫()
     {
         var broken = new SiteContinuityStore(new EfJsonBlobStore(() => throw new InvalidOperationException("內部細節"), SiteContinuityStore.BlobKey));
-        var service = new SiteContinuityHostedService(broken, new MutableClock(T0), T0, () => "SRV", () => Tz);
+        var service = new SiteContinuityHostedService(broken, new MutableClock(T0), () => "SRV", () => Tz);
         service.Beat();   // 不擲出
 
         var store = Store();
-        var ok = new SiteContinuityHostedService(store, new MutableClock(T0), T0, () => "SRV", () => Tz);
+        var ok = new SiteContinuityHostedService(store, new MutableClock(T0), () => "SRV", () => Tz);
         ok.Beat();
         Assert.Equal(T0, store.GetState().LastHeartbeatAt);
     }
@@ -154,7 +178,7 @@ public sealed class SiteContinuityTests : IDisposable
     public void 兩個行程重疊回收_較舊的心跳不把時間拉回_不產生停機()
     {
         var state = Beaten(T0.AddMinutes(4));
-        Assert.Empty(SiteContinuity.Beat(state, T0.AddMinutes(2), T0, "SRV", Tz));
+        Assert.Empty(SiteContinuity.Beat(state, T0.AddMinutes(2), "SRV", Tz));
         Assert.Equal(T0.AddMinutes(4), state.LastHeartbeatAt);
     }
 
@@ -181,7 +205,7 @@ public sealed class SiteContinuityTests : IDisposable
     {
         var store = Store();
         var clock = FakeLocal(T0);
-        var service = new SiteContinuityHostedService(store, clock, T0, () => "SRV", () => Tz);
+        var service = new SiteContinuityHostedService(store, clock, () => "SRV", () => Tz);
         await service.StartAsync(CancellationToken.None);
         // ExecuteAsync 在背景執行（.NET 10 BackgroundService），等第一次心跳落地
         Assert.True(await Eventually(() => store.GetState().LastHeartbeatAt == T0), "啟動後沒有寫心跳");
@@ -199,7 +223,7 @@ public sealed class SiteContinuityTests : IDisposable
             () => Interlocked.Increment(ref calls) == 1 ? throw new InvalidOperationException("內部細節") : _fx.NewContext(),
             SiteContinuityStore.BlobKey));
         var clock = FakeLocal(T0);
-        var service = new SiteContinuityHostedService(store, clock, T0, () => "SRV", () => Tz);
+        var service = new SiteContinuityHostedService(store, clock, () => "SRV", () => Tz);
         await service.StartAsync(CancellationToken.None);    // 第一輪寫入失敗，只記錄
         Assert.True(await Eventually(() => Volatile.Read(ref calls) >= 1), "第一輪沒有嘗試寫入");
         Assert.Null(Store().GetState().LastHeartbeatAt);

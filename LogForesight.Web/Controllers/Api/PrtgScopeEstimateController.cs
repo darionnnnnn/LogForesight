@@ -448,6 +448,7 @@ public class PrtgScopeEstimateController : ControllerBase
             SnapshotSkipReason = snapshotSkipReason,
             SnapshotPendingSamples = snapshotPendingSamples,
             SnapshotAlert = snapshotAlert.Code,
+            SnapshotAlertText = snapshotAlert.LowSampling ? PrtgSnapshotAlert.LowSamplingText(snapshotAlert) : null,
             SnapshotJournal = PrtgSnapshotJournalDto.From(_snapshot.GetJournalPreview()),
             Freshness = PrtgFreshnessDto.FromStore(new PrtgFreshnessStore(_backend.Blob(PrtgFreshnessStore.BlobKey))),
             ValueGapFill = _valueGapFill.Get()

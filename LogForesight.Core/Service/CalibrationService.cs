@@ -295,10 +295,10 @@ public sealed record CalibrationValueTypeProfile(
 /// <param name="LowSamplingHours">近 24 個完整小時取樣不足的小時數（與健康頁「取樣不足」同一判定）</param>
 /// <param name="LowSamplingReason">不足小時中最常見的原因碼；沒有不足為 null</param>
 /// <param name="ProcessStartedAt">目前站台行程的啟動時刻</param>
-/// <param name="DowntimeMinutes7d">近 7 日站台停機合計分鐘（站台連續性紀錄）</param>
+/// <param name="DowntimeMinutes7d">近 7 日站台停機合計分鐘（站台連續性紀錄）；讀不到紀錄為 null（匯出「—」，不與「沒有停機」的 0 混淆）</param>
 /// <param name="RecentHours">近 48 個完整小時的逐小時診斷</param>
 public sealed record CalibrationSnapshotState(DateTime? LastSuccessAt, int ConsecutiveFailures, string? StopReason, bool BackingOff,
-    int LowSamplingHours = 0, string? LowSamplingReason = null, DateTime? ProcessStartedAt = null, int DowntimeMinutes7d = 0,
+    int LowSamplingHours = 0, string? LowSamplingReason = null, DateTime? ProcessStartedAt = null, int? DowntimeMinutes7d = null,
     IReadOnlyList<CalibrationSnapshotHour>? RecentHours = null);
 
 /// <summary>快照的一個完整小時：目標數、嘗試／成功批數、略過次數、原因碼；Recorded 為 false＝那個小時站台沒有任何紀錄。</summary>
@@ -952,7 +952,7 @@ public sealed class CalibrationService
         metrics["SnapshotLowSamplingHours"] = state?.LowSamplingHours ?? 0;
         metrics["SnapshotLowSamplingReason"] = state?.LowSamplingReason!;
         metrics["SiteProcessStartedAt"] = state?.ProcessStartedAt?.ToString("yyyy-MM-ddTHH:mm:ss") ?? (object)"—";
-        metrics["SiteDowntimeMinutes7d"] = state?.DowntimeMinutes7d ?? 0;
+        metrics["SiteDowntimeMinutes7d"] = state?.DowntimeMinutes7d ?? (object)"—";
     }
 
     private CalibrationSnapshotState? ReadSnapshotState()

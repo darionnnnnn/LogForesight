@@ -1473,6 +1473,17 @@ internal sealed class PrtgStateChangeWindow
         return rows;
     }
 
+    /// <summary>讀不到涵蓋紀錄（blob 損毀、資料庫暫時失敗）就不延續——行為同只讀兩天，評估照常進行。</summary>
+    private static Dictionary<long, PrtgCoverageSpan> ReadCoverageOrEmpty(PrtgStateCoverageStore store)
+    {
+        try { return store.GetAll(); }
+        catch (Exception ex)
+        {
+            LogManager.GetLogger(nameof(PrtgStateChangeWindow)).Warn(ex, "讀取狀態變更涵蓋區間失敗；本次評估不帶日初延續列");
+            return new Dictionary<long, PrtgCoverageSpan>();
+        }
+    }
+
     /// <summary>
     /// 延續列的讀取：涵蓋紀錄與 sensor→裝置對照在視窗存活期間各讀一次；每天一次「每顆 sensor 最後一筆」查詢
     /// （下限為最早的涵蓋起點），再逐列以所屬裝置的涵蓋區間判定可信。
@@ -1484,7 +1495,7 @@ internal sealed class PrtgStateChangeWindow
         Dictionary<long, long>? sensorDevice = null;
         return (before, evaluatedThrough, sensorIds) =>
         {
-            coverage ??= coverageStore.GetAll();
+            coverage ??= ReadCoverageOrEmpty(coverageStore);
             if (coverage.Count == 0) return new List<PrtgStateChangeRow>();
             sensorDevice ??= store.GetMirrorSensorStates(coverage.Keys.ToList())
                 .GroupBy(s => s.Objid).ToDictionary(g => g.Key, g => g.First().DeviceObjid);

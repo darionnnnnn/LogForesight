@@ -248,7 +248,7 @@ public sealed class MemorySnapshotDto
 /// <summary>系統健康頁使用的精簡快照診斷。</summary>
 public sealed class PrtgSnapshotHealthDto
 {
-    /// <summary>disabled｜no-targets｜healthy｜covered｜insufficient｜unknown｜paused｜stopped（待寫檔停擺）｜no-recent-success（逾時沒有成功取樣）</summary>
+    /// <summary>disabled｜no-targets｜healthy｜covered｜insufficient｜unknown｜paused｜stopped（待寫檔停擺）｜no-recent-success（逾時沒有成功取樣）｜low-sampling（取樣不足，RecentHours 改列不足的小時）</summary>
     public string State { get; set; } = "unknown";
     public int ConsecutiveAnomalousHours { get; set; }
     public bool Warning { get; set; }
@@ -264,6 +264,11 @@ public sealed class PrtgSnapshotHourHealthDto
     public int Targets { get; set; }
     public int AvailableValues { get; set; }
     public int WriteFailures { get; set; }
+    /// <summary>快照嘗試與成功的批數（取樣不足時畫面列這兩個數）</summary>
+    public int Attempts { get; set; }
+    public int Successes { get; set; }
+    /// <summary>false＝這個小時沒有任何診斷紀錄（站台未執行）</summary>
+    public bool Recorded { get; set; } = true;
 }
 
 public class SourceMergePreviewDto

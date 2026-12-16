@@ -20,6 +20,9 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
     /// <summary>不足小時中最常見的原因碼；沒有紀錄的小時記為 <see cref="NotRunningReason"/></summary>
     public string? LowSamplingReason { get; init; }
 
+    /// <summary>取樣不足的小時（LowSampling 時有值，由舊到新）：健康頁列出這幾個小時，不列「最近兩小時」</summary>
+    public IReadOnlyList<DateTime> ShortHours { get; init; } = Array.Empty<DateTime>();
+
     public bool Any => Stopped || NoRecentSuccess || LowSampling;
 
     /// <summary>維護頁與檢查清單用的代碼：none｜stopped｜no-recent-success｜low-sampling</summary>
@@ -36,6 +39,32 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
 
     /// <summary>沒有診斷紀錄的小時（行程不在）顯示的原因</summary>
     public const string NotRunningReason = "站台未執行";
+
+    /// <summary>沒有跳過原因碼、但有批次查詢失敗的小時（嘗試批數多於成功批數）</summary>
+    public const string BatchFailedReason = "batch-failed";
+
+    /// <summary>沒有任何原因碼也沒有失敗批次的小時</summary>
+    public const string RoundsShortReason = "取樣輪數不足";
+
+    /// <summary>原因碼的白話說明（畫面用；匯出保留原因碼）。認不得的碼原樣顯示。</summary>
+    public static string ReasonLabel(string? code) => code switch
+    {
+        null => "不明",
+        BatchFailedReason => "部分批次查詢 PRTG 失敗",
+        "snapshot-window-incomplete" => "一輪快照沒能在採樣間隔內完成（PRTG 回應慢）",
+        PrtgSnapshotSkipReasonCodes.PrtgDisabled => "PRTG 擷取未啟用",
+        PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured => "PRTG 連線設定不齊",
+        "snapshot-empty-scope-idle" => "快照範圍為空",
+        "recent-state-queue-deferred" => "近期狀態補抓佇列延後",
+        PrtgSnapshotJournalStopCodes.DatabaseMismatch or PrtgSnapshotJournalStopCodes.SourceChanged or PrtgSnapshotJournalStopCodes.Unavailable
+            => "待寫檔無法使用",
+        _ => code
+    };
+
+    /// <summary>取樣不足的說明句（健康頁與 PRTG 維護頁鏡像狀態共用）。</summary>
+    public static string LowSamplingText(PrtgSnapshotAlert alert) =>
+        $"近 24 小時有 {alert.LowSamplingHours} 個小時快照取樣不足（成功輪數未達期望的 {(int)(LowSamplingRoundRatio * 100)}%），" +
+        $"最常見原因：{ReasonLabel(alert.LowSamplingReason)}";
 
     /// <summary>
     /// 唯一判定點（系統健康與 PRTG 維護頁共用）。
@@ -56,9 +85,13 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
             ? status.LastSuccessAt.Value : status.StartedAt;
         if (now - since > NoSuccessThreshold) return new(false, true, null, since);
 
-        var (hours, reason) = LowSamplingSummary(fetchStrategy, recent, firstRecordedHour);
-        if (hours < LowSamplingHoursThreshold) return None;
-        return None with { LowSampling = true, LowSamplingHours = hours, LowSamplingReason = reason };
+        var shortHours = ShortHourList(fetchStrategy, recent, firstRecordedHour);
+        if (shortHours.Count < LowSamplingHoursThreshold) return None;
+        return None with
+        {
+            LowSampling = true, LowSamplingHours = shortHours.Count, LowSamplingReason = MostCommonReason(shortHours),
+            ShortHours = shortHours.Select(h => h.Hour).ToList()
+        };
     }
 
     /// <summary>
@@ -69,10 +102,16 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
     public static (int Hours, string? Reason) LowSamplingSummary(string? fetchStrategy,
         IReadOnlyList<PrtgSnapshotHourDiagnostic> recent, DateTime? firstRecordedHour)
     {
-        if (firstRecordedHour is not { } first) return (0, null);
-        var expected = PrtgSnapshotHostedService.ExpectedRoundsPerHour(fetchStrategy);
-        var shortHours = recent.Where(h => h.Hour >= first && IsLowSampling(h, expected)).ToList();
+        var shortHours = ShortHourList(fetchStrategy, recent, firstRecordedHour);
         return shortHours.Count == 0 ? (0, null) : (shortHours.Count, MostCommonReason(shortHours));
+    }
+
+    private static List<PrtgSnapshotHourDiagnostic> ShortHourList(string? fetchStrategy,
+        IReadOnlyList<PrtgSnapshotHourDiagnostic> recent, DateTime? firstRecordedHour)
+    {
+        if (firstRecordedHour is not { } first) return new List<PrtgSnapshotHourDiagnostic>();
+        var expected = PrtgSnapshotHostedService.ExpectedRoundsPerHour(fetchStrategy);
+        return recent.Where(h => h.Hour >= first && IsLowSampling(h, expected)).OrderBy(h => h.Hour).ToList();
     }
 
     /// <summary>
@@ -97,7 +136,7 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
             if (!h.Recorded) { counts[NotRunningReason] = counts.GetValueOrDefault(NotRunningReason) + 1; continue; }
             var source = h.ReasonCodes.Count > 0 ? h.ReasonCodes : h.Reasons;
             var top = source.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key).FirstOrDefault()
-                      ?? "取樣輪數不足";
+                      ?? (h.Attempts > h.Successes ? BatchFailedReason : RoundsShortReason);
             counts[top] = counts.GetValueOrDefault(top) + 1;
         }
         return counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).First().Key;

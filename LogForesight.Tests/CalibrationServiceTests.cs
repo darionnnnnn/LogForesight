@@ -2729,6 +2729,8 @@ public class CalibrationServiceTests : IDisposable
             if (key is not ("SnapshotLowSamplingHours" or "SnapshotLowSamplingReason" or "SiteProcessStartedAt" or "SiteDowntimeMinutes7d"))
                 Assert.Equal(value?.ToString(), m[key]?.ToString());
         Assert.Empty(before.SnapshotHours);
+        // 站台連續性讀不到（null）匯出「—」，不是與「沒有停機」相同的 0
+        Assert.Equal("—", before.Summary.PrtgValueBaseline.KeyMetrics["SiteDowntimeMinutes7d"]);
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(after));
         Assert.Equal(48, doc.RootElement.GetProperty("SnapshotHours").GetArrayLength());
     }

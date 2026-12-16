@@ -733,12 +733,19 @@ public static class ServiceCollectionExtensions
                         ? PrtgSnapshotAlert.LowSamplingSummary(settingsNow.PrtgFetchStrategy, recent48.TakeLast(24).ToList(),
                             snapshot.Diagnostics.FirstRecordedHour())
                         : (0, null);
-                    var site = siteContinuity.GetState();
+                    // 站台連續性與快照無關：讀不到只讓這一欄成為「—」，不連帶讓快照四欄退回預設值
+                    int? downtime7d;
+                    try { downtime7d = SiteContinuity.DowntimeMinutes(siteContinuity.GetState().Events, now, TimeSpan.FromDays(7)); }
+                    catch (Exception ex)
+                    {
+                        NLog.LogManager.GetLogger(nameof(SiteContinuityStore)).Warn(ex, "校準匯出讀取站台連續性紀錄失敗");
+                        downtime7d = null;
+                    }
                     return new CalibrationSnapshotState(status.LastSuccessAt, status.ConsecutiveFailures,
                         // 待寫檔停止碼優先；沒有停止時帶目前的跳過原因（未啟用、連線設定不齊、讓出給同步或回填等）
                         status.JournalStopCode ?? status.LastSkipReason, status.IntervalMinutes > strategyInterval,
                         lowHours, lowReason,
-                        HealthService.ProcessStartedAt, SiteContinuity.DowntimeMinutes(site.Events, now, TimeSpan.FromDays(7)),
+                        HealthService.ProcessStartedAt, downtime7d,
                         recent48.Select(h => new CalibrationSnapshotHour(h.Hour, h.Targets, h.Attempts, h.Successes, h.Skips,
                             h.ReasonCodes, h.Recorded)).ToList());
                 };

@@ -15,6 +15,11 @@ public sealed class PrtgSensorUnitTests
     [InlineData("12 kbit/s", "kbit/s")]
     [InlineData("<1 ms", "ms")]
     [InlineData("1,234 msec", "msec")]
+    [InlineData("1\u00A0234 ms", "ms")]
+    [InlineData("1\u202F234 ms", "ms")]
+    [InlineData("-5 dBm", "dBm")]
+    [InlineData("21 °C", "°C")]
+    [InlineData("3 #", "#")]
     public void B2_1_格式化字串取單位(string lastValue, string unit) =>
         Assert.Equal(unit, PrtgJson.UnitFromLastValue(lastValue));
 
@@ -26,6 +31,8 @@ public sealed class PrtgSensorUnitTests
     [InlineData("42")]
     [InlineData("OK")]
     [InlineData("No data")]
+    [InlineData("12:30 h")]
+    [InlineData("1.5E+03 kbit/s")]
     public void B2_2_空白無單位純文字_單位為空不擲例外(string? lastValue) =>
         Assert.Null(PrtgJson.UnitFromLastValue(lastValue));
 
@@ -94,6 +101,10 @@ public sealed class PrtgSensorUnitTests
 
         store.UpsertSensors([Map("""{"objid":1,"parentid":10,"type":"T","lastvalue":"12 ms"}""")!], day);
         using (var ctx = fx.NewContext()) Assert.Equal("ms", ctx.PrtgSensors.Single(s => s.Objid == 1).Unit);
+
+        // 型別變了又沒有新單位：舊單位屬於另一種量，不沿用
+        store.UpsertSensors([Map("""{"objid":1,"parentid":10,"type":"T2","lastvalue":""}""")!], day);
+        using (var ctx = fx.NewContext()) Assert.Null(ctx.PrtgSensors.Single(s => s.Objid == 1).Unit);
     }
 
     /// <summary>

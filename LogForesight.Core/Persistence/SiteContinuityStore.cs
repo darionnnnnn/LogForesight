@@ -15,13 +15,16 @@ public class SiteContinuityStore : JsonBlobSingleton<SiteContinuityState>
 
     public SiteContinuityState GetState() => Get();
 
+    /// <summary>事件清單在 JSON 裡是 null 時補成空清單：心跳與健康頁都直接列舉它。</summary>
+    protected override void OnDeserialized(SiteContinuityState value) => value.Events ??= new();
+
     /// <summary>寫入一次心跳，回傳本次新增的事件。</summary>
-    public List<SiteContinuityEvent> Beat(DateTime now, DateTime processStartedAt, string machineName, string timeZoneId)
+    public List<SiteContinuityEvent> Beat(DateTime now, string machineName, string timeZoneId)
     {
         var added = new List<SiteContinuityEvent>();
         Update(state =>
         {
-            added = SiteContinuity.Beat(state, now, processStartedAt, machineName, timeZoneId);
+            added = SiteContinuity.Beat(state, now, machineName, timeZoneId);
         });
         return added;
     }

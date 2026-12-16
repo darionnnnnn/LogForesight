@@ -21,7 +21,7 @@ public class PrtgStateCoverageStore : JsonBlobSingleton<Dictionary<long, PrtgCov
     /// 把本次成功取得的區間逐台合併寫回，並丟掉過期紀錄。回傳本次被中斷重設的裝置數
     /// （既有紀錄存在、本次較晚且不相接）。
     /// </summary>
-    public int Apply(IReadOnlyDictionary<long, PrtgCoverageSpan> fetched, DateTime now)
+    public int Apply(IReadOnlyDictionary<long, PrtgCoverageSpan> fetched, DateTime now, bool reachesToday = true)
     {
         var resets = 0;
         Update(all =>
@@ -30,7 +30,7 @@ public class PrtgStateCoverageStore : JsonBlobSingleton<Dictionary<long, PrtgCov
             foreach (var (device, span) in fetched)
             {
                 all.TryGetValue(device, out var existing);
-                all[device] = PrtgStateCoverage.Merge(existing, span, out var reset);
+                all[device] = PrtgStateCoverage.Merge(existing, span, out var reset, reachesToday);
                 if (reset) resets++;
             }
             foreach (var key in all.Where(kv => PrtgStateCoverage.IsStale(kv.Value, now)).Select(kv => kv.Key).ToList())
