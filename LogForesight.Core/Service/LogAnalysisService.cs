@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using NLog;
 
 namespace LogForesight.Core.Service;
@@ -12,36 +12,82 @@ public class LogAnalysisService
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
-    /// <summary>
-    /// 低風險日仍執行前置掃描的未分類事件種類門檻。低於此值的低風險日維持零 AI 呼叫；
-    /// 達到此值代表當日有異常大量的未分類事件，規則層依定義沒看過它們，值得付出一次掃描成本。
-    /// </summary>
-    private const int MinTailForLowRiskScreening = 20;
+    /// <summary>低風險日定案文字（統計段與 <see cref="RetryAiAsync"/> 的低風險跳過共用）</summary>
+    public const string LowRiskHeadline = "今日狀況正常，無需處理";
+    private const string LowRiskSummary = "今日無異常訊號，規則/趨勢/慢速趨勢/關聯四層檢查全數通過。";
 
     /// <summary>敘事欄位（story/trend_story/action）的合理長度上限。這些是一到兩句話的白話敘述，
-    /// 不該超過這個長度，超過視為模型異常重複輸出（JSON 語法可能仍合法，但內容不合理），觸發 JSON 重試</summary>
-    private const int MaxSummaryChars = 600;
+    /// 不該超過這個長度，超過視為模型異常重複輸出（JSON 語法可能仍合法，但內容不合理），觸發 JSON 重試。
+    /// 公開是為了讓診斷匯出的說明與案例回覆形狀判定引用同一個值，不各寫一份</summary>
+    public const int MaxSummaryChars = 600;
 
     /// <summary>標題欄位（headline）的長度上限——比敘事欄位更短，一句話而非一段話</summary>
-    private const int MaxHeadlineChars = 60;
+    public const int MaxHeadlineChars = 60;
+
+    /// <summary>「重點速報」（brief）的長度上限。brief 是選填欄位，不進 validate（不合格不重試、不降級），
+    /// 超長時由 <see cref="NormalizeBrief"/> 截到句末或丟棄</summary>
+    public const int MaxBriefChars = 150;
+
+    /// <summary>格式異常降級摘要的說明前綴（嘗試次數前段）；產生處（<see cref="BuildAiFormatAnomalySummary"/>）與
+    /// 診斷匯出的解析（<see cref="TryParseAiFormatAnomalySummary"/>）共用，不各寫一份字面值</summary>
+    public const string AiFormatAnomalySummaryPrefixHead = "（AI 回覆經 ";
+
+    /// <summary>格式異常降級摘要的說明前綴（嘗試次數後段）</summary>
+    public const string AiFormatAnomalySummaryPrefixTail = " 次嘗試仍未通過 JSON 檢查，保留原文供參考）";
+
+    /// <summary>組出格式異常降級的摘要：說明前綴＋截斷後的回覆原文</summary>
+    internal static string BuildAiFormatAnomalySummary(int attempts, string rawContent) =>
+        $"{AiFormatAnomalySummaryPrefixHead}{attempts}{AiFormatAnomalySummaryPrefixTail}{TextTruncation.Truncate(rawContent, MaxSummaryChars)}";
+
+    /// <summary>
+    /// 把格式異常降級摘要拆成「嘗試次數」與「保留的回覆原文」。前綴不存在或次數解析不到時，
+    /// <paramref name="attempts"/> 為 null，<paramref name="reply"/> 為整段摘要（不剝除任何內容）；回傳值表示前綴是否存在。
+    /// </summary>
+    public static bool TryParseAiFormatAnomalySummary(string? summary, out int? attempts, out string reply)
+    {
+        attempts = null;
+        reply = summary ?? string.Empty;
+        if (!reply.StartsWith(AiFormatAnomalySummaryPrefixHead, StringComparison.Ordinal)) return false;
+
+        var tailAt = reply.IndexOf(AiFormatAnomalySummaryPrefixTail, AiFormatAnomalySummaryPrefixHead.Length, StringComparison.Ordinal);
+        if (tailAt < 0) return false;
+
+        var digits = reply.Substring(AiFormatAnomalySummaryPrefixHead.Length, tailAt - AiFormatAnomalySummaryPrefixHead.Length);
+        if (int.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n))
+            attempts = n;
+        reply = reply[(tailAt + AiFormatAnomalySummaryPrefixTail.Length)..];
+        return true;
+    }
+
+    /// <summary>
+    /// 歷史資料的格式異常降級標題（原文保留）。新的降級不再寫入這個標題（改為規則層結論加次數後綴，
+    /// 見 <see cref="AiDegradation"/>）；保留常數是為了讓匯出仍認得存量資料中標題精確等於它的案例。
+    /// </summary>
+    public const string AiFormatAnomalyHeadline = "AI 回覆格式異常，以下為原始內容";
 
     private readonly EventLogService _eventLogService;
     private readonly IAiService _aiService;
     private readonly IAnalysisRecordStore _historyService;
     private readonly ISuppressionStore _suppressionStore;
     private readonly RiskReportService? _reportService;
+
+    /// <summary>組裝時注入的報告服務（工廠組裝驗證用）</summary>
+    internal RiskReportService? ReportService => _reportService;
     private readonly string _serverDescription;
     private readonly string _host;
     private readonly long _hostId;
     private readonly AnalysisPromptBuilder _promptBuilder;
+    private readonly string _hostOs;
     private readonly IRiskyEventStore? _riskyEventStore;
     private readonly IReadOnlyCollection<long> _hostGroupIds;
     private readonly List<RuleSuppression>? _suppressionSnapshot;
+    private readonly AnalysisLogSource _logSource;
+    private readonly Func<DateTime, Func<EventLogEntryData, bool>, EventLogScanResult>? _localSecuritySupplementScanner;
 
     /// <param name="suppressionStore">主機級告警抑制設定（見 docs/RULES-SPEC.md）：只影響「要不要吵」
     /// （通知、風險升級），偵測與紀錄照常——事件照樣聚合、命中規則、寫入歷史，只是不進告警清單、不拉高風險</param>
     /// <param name="serverDescription">伺服器角色描述（如「AD 網域控制站」），會帶入 prompt 讓 AI 依環境判讀；空字串則略過</param>
-    /// <param name="reportService">提供時，風險「中」以上的日期會輸出 export/{日期}.txt 風險報告</param>
+    /// <param name="reportService">提供時，風險「中」以上的日期會產生風險報告全文（存入 lf_reports）</param>
     /// <param name="host">寫入紀錄的主機名稱；null/空字串時預設為 Environment.MachineName（本機情境的自然值）</param>
     /// <param name="hostId">寫入紀錄的主機 PK（主機清單登記後取得）。**紀錄與主機的關聯鍵**；
     /// 0＝取不到主機列時的降級，查詢端會退回以主機名稱比對，分析本身不受影響</param>
@@ -59,11 +105,20 @@ public class LogAnalysisService
     /// 可忽略，不需要快照；也讓「排程執行中使用者新增的抑制」在本機路徑仍是即時生效）。
     /// 快照語意：整趟 run 內看到的是同一份清單，run 開始後才新增的抑制要下次執行才生效——
     /// 對批次規模執行反而更一致（不會同一晚不同主機看到不同的抑制清單）。</param>
+    /// <param name="logSource">事件資料實際來源。只有 Local 分析可補查執行此服務的主機 Security 4624；
+    /// 遠端來源只使用傳入的遠端 4624 與 RDP 事件。</param>
+    /// <param name="localSecuritySupplementScanner">可選的本機 4624 補查提供者，供隔離測試驗證來源邊界；
+    /// 第二個參數是補掃的事件過濾（只留與失敗集合有帳號或 IP 交集的 4624），提供者應照樣套用或原樣回傳皆可；
+    /// null 時由 <see cref="EventLogService.ScanRange"/> 讀取本機 Security log。</param>
     public LogAnalysisService(EventLogService eventLogService, IAiService aiService, IAnalysisRecordStore historyService,
         ISuppressionStore suppressionStore, string serverDescription = "", RiskReportService? reportService = null,
         string? host = null, long hostId = 0, IRiskyEventStore? riskyEventStore = null,
-        IReadOnlyCollection<long>? hostGroupIds = null, List<RuleSuppression>? suppressionSnapshot = null)
+        IReadOnlyCollection<long>? hostGroupIds = null, List<RuleSuppression>? suppressionSnapshot = null,
+        AnalysisLogSource logSource = AnalysisLogSource.Local,
+        Func<DateTime, Func<EventLogEntryData, bool>, EventLogScanResult>? localSecuritySupplementScanner = null,
+        string hostOs = WebHost.OsWindows)
     {
+        _hostOs = hostOs;
         _eventLogService = eventLogService;
         _aiService = aiService;
         _historyService = historyService;
@@ -76,82 +131,123 @@ public class LogAnalysisService
         _riskyEventStore = riskyEventStore;
         _hostGroupIds = hostGroupIds ?? Array.Empty<long>();
         _suppressionSnapshot = suppressionSnapshot;
+        _logSource = logSource;
+        _localSecuritySupplementScanner = localSecuritySupplementScanner;
     }
 
     /// <summary>run 開始時已有快照就用快照，否則即時查 store——見建構子 <c>suppressionSnapshot</c> 參數說明。</summary>
     private List<RuleSuppression> LoadSuppressions() => _suppressionSnapshot ?? _suppressionStore.LoadAll();
 
     /// <summary>
-    /// 分析已抓取好的當日 log（回補多天時用：log 由呼叫端一次掃描、預先分桶，
-    /// 分析迴圈不需等待任何 Event Log I/O，只等 AI 推論）。
+    /// 本機分析統計段並寫入（docs/archive/FEEDBACK-12-PLAN.md §3.3、批次 E）：
+    /// 只做統計段並寫入資料庫（不在此同步呼叫 AI，AI 留給 AI 排程處理）。
+    /// 兩階段脫鉤：統計先寫入，AI 由背景消費者（AI 排程）延後以 <see cref="RetryAiAsync"/> 補上。
     ///
-    /// 組合呼叫：<see cref="BuildStatisticalRecordAsync"/> 算統計段，需要 AI 時立刻接著跑
-    /// <see cref="CompleteAiAsync"/>，行為與拆分前完全相同——本機分析路徑目前仍走這個組合呼叫，
-    /// 兩階段真正脫鉤（統計先寫入、AI 由背景消費者延後補上）只在 NetIQ pipeline 生效
-    /// （docs/archive/FEEDBACK-12-PLAN.md §3.3/§3.4）。
+    /// 參數：<c>useAi</c> false＝統計模式（聚合、規則分類、趨勢比對照常，但不排 AI）；
+    /// <c>dataIncomplete</c> true＝本日事件來源不完整，寫入紀錄供趨勢基準排除；
+    /// <c>securityLogAvailable</c> false 時停用相關規則層偵測並在趨勢基準排除本日 Security 簽章；
+    /// <c>channels</c> 為各頻道讀取三態（null＝舊呼叫端，退回三頻道假設）；
+    /// <c>replaceExisting</c> true 時刪除緊貼 <see cref="IAnalysisRecordStore.Append"/> 之前，
+    /// 分析途中拋例外時舊紀錄仍在。
     /// </summary>
-    /// <param name="useAi">false = 統計模式：聚合、規則分類、趨勢比對照常執行，但不呼叫 AI</param>
-    /// <param name="dataIncomplete">true = 本日事件來源不完整（如 Event Log 回補時已被覆蓋），寫入紀錄供趨勢基準排除</param>
-    /// <param name="securityLogAvailable">本次執行 Security log 是否成功讀取；false 時停用相關規則層偵測、
-    /// 相關關聯模式改標記「未檢查」，並在趨勢基準計算時排除本日的 Security 簽章</param>
-    /// <param name="channels">本次各頻道的讀取三態（成功/被拒/不存在）；null = 舊呼叫端（單日情境），
-    /// 退回三頻道假設。寫入 <see cref="DailyAnalysisRecord.ChannelsRead"/> 供暖身/趨勢基準判斷，
-    /// 並讓 UncoveredChecks 申報被拒的 Defender/RDP 頻道</param>
-    /// <param name="replaceExisting">重新分析既有日（第三十一輪）：true 時在寫入前刪掉這一天的舊紀錄。
-    /// **刪除刻意緊貼 <see cref="IAnalysisRecordStore.Append"/> 之前**——分析途中拋例外（AI 逾時、
-    /// 取消）時舊紀錄還在，不會留下「舊的已刪、新的沒寫」的永久空白日。NetIQ 路徑是同一個順序。</param>
-    public async Task<DailyAnalysisRecord> AnalyzeDayAsync(DateTime targetDate, List<EventLogEntryData> logs, bool useAi = true,
+    public async Task<DailyAnalysisRecord> AnalyzeDayStatisticalAsync(DateTime targetDate, List<EventLogEntryData> logs, bool useAi = true,
         int historyDays = 14, bool dataIncomplete = false, bool? securityLogAvailable = true, ChannelAvailability? channels = null,
-        CancellationToken ct = default, bool replaceExisting = false)
+        CancellationToken ct = default, bool replaceExisting = false, bool deferNonAiReport = false)
     {
+        ct.ThrowIfCancellationRequested();
+
         var sw = Stopwatch.StartNew();
 
-        var (record, workItem) = await BuildStatisticalRecordAsync(
-            targetDate, logs, useAi, historyDays, dataIncomplete, securityLogAvailable, channels, ct);
+        var (record, _) = await BuildStatisticalRecordAsync(
+            targetDate, logs, useAi, historyDays, dataIncomplete, securityLogAvailable, channels, ct,
+            deferNonAiReport: deferNonAiReport);
 
-        if (workItem != null)
+        ct.ThrowIfCancellationRequested();
+
+        if (_hostId == 0)
         {
-            var outcome = await CompleteAiAsync(workItem, ct);
-            ApplyOutcome(record, outcome);
+            record.AiPending = false;
         }
 
-        if (replaceExisting)
-        {
-            _historyService.DeleteDays(new[] { targetDate.Date });
-        }
+        record.RiskReportPending = RiskLevels.IsActionable(record.RiskLevel);
 
-        _historyService.Append(record);
-
-        Log.Info("完成分析 {Date:yyyy-MM-dd}：風險={Risk}, 錯誤={Errors}, 警告={Warnings}, 稽核={Audit}, " +
-                 "aiAnalyzed={AiAnalyzed}, 耗時={ElapsedMs}ms, 報告檔={ReportFile}",
-            targetDate, record.RiskLevel, record.ErrorCount, record.WarningCount, record.AuditEventCount,
-            record.AiAnalyzed, sw.ElapsedMilliseconds, record.ReportFile ?? "(無)");
+        CommitRecord(record, targetDate, replaceExisting, sw.ElapsedMilliseconds);
+        if (!deferNonAiReport) PersistPendingRiskReport(record);
 
         return record;
+    }
+
+    private void CommitRecord(DailyAnalysisRecord record, DateTime targetDate, bool replaceExisting, long elapsedMs)
+    {
+        if (replaceExisting)
+        {
+            // 刪舊日與寫新日同一個交易：寫入失敗時舊紀錄仍在
+            _historyService.ReplaceDay(record);
+        }
+        else
+        {
+            _historyService.Append(record);
+        }
+
+        Log.Info("完成分析 {Date:yyyy-MM-dd}：風險={Risk}, 錯誤={Errors}, 警告={Warnings}, 稽核={Audit}, " +
+                 "aiAnalyzed={AiAnalyzed}, 耗時={ElapsedMs}ms, 報告參照={ReportFile}",
+            targetDate, record.RiskLevel, record.ErrorCount, record.WarningCount, record.AuditEventCount,
+            record.AiAnalyzed, elapsedMs, record.ReportFile ?? "(無)");
+    }
+
+    private void PersistPendingRiskReport(DailyAnalysisRecord record)
+    {
+        var draft = record.PendingRiskReportDraft;
+        if (draft == null) return;
+
+        string? reportFile = null;
+        try
+        {
+            if (record.RecordId > 0 &&
+                StringComparer.Ordinal.Equals(draft.DecisionInputFingerprint,
+                    HostDayWorkflowFingerprint.ForReportInput(record)) &&
+                StringComparer.Ordinal.Equals(draft.PrtgEvidenceFingerprint,
+                    HostDayWorkflowFingerprint.PrtgInputFingerprint(record)))
+                reportFile = _historyService.AttachDailyRiskReport(record.Date, draft, record.RecordId,
+                    HostDayWorkflowFingerprint.ForRecord(record), draft.PrtgEvidenceFingerprint);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warn(ex, "{Date:yyyy-MM-dd} 報告草稿未能在主機日交易中附掛", record.Date);
+        }
+
+        if (reportFile == null)
+        {
+            record.ReportFile = null;
+            record.PrtgReportEvidenceFingerprint = null;
+            Log.Warn("{Date:yyyy-MM-dd} 報告草稿與目前主機日不符或附掛失敗，未發布報告參照", record.Date);
+        }
+        else
+        {
+            record.ReportFile = reportFile;
+            record.PrtgReportEvidenceFingerprint = draft.PrtgEvidenceFingerprint;
+        }
+        record.PendingRiskReportDraft = null;
     }
 
     /// <summary>
     /// 統計段（docs/archive/FEEDBACK-12-PLAN.md §3.3）：聚合、規則分類、趨勢／慢速趨勢／關聯比對——
     /// 全部確定性計算，不呼叫 AI。回傳的 <see cref="DailyAnalysisRecord"/> 在「不需要 AI」時
     /// 已經是定案內容（含報告檔，若風險可行動）；「需要 AI」時則是暫代內容（Headline/Summary
-    /// 顯示排隊中字樣），同時回傳非 null 的 <see cref="AiWorkItem"/> 供 <see cref="CompleteAiAsync"/>
-    /// 之後補完——呼叫端（NetIQ pipeline 的兩階段消費者）據此決定要不要先把這筆統計結果寫入，
-    /// 讓搜尋主線不被 AI 拖住。
+    /// 顯示排隊中字樣、<c>AiPending=true</c>），<c>NeedsAi</c> 為 true，由 AI 排程之後以
+    /// <see cref="RetryAiAsync"/> 補完。
     ///
-    /// 「需要 AI」的判準：<c>useAi &amp;&amp; (!lowRisk || tailIssues.Count >= MinTailForLowRiskScreening)</c>——
-    /// 與拆分前的 <c>shouldScreen</c>／<c>skipAiForLowRisk</c> 語意等價，只是決策時間點提前到
-    /// AI 呼叫本身發生之前：lowRisk 且尾巴事件夠多的日子，統計段還答不出「篩選後到底要不要用 AI
-    /// 內容」，這個問題留給 AI 段自己跑完前置掃描後決定（見 <see cref="CompleteAiAsync"/> 內的
-    /// <c>skipForLowRisk</c>）。
+    /// 「需要 AI」的判準：<c>useAi &amp;&amp; !lowRisk</c>——低風險日（規則／趨勢／慢速趨勢／關聯四層皆無訊號）
+    /// 一律直接定案為「今日狀況正常，無需處理」，不排 AI。
     /// </summary>
     /// <param name="hostOs">'windows'（預設）｜'linux'（docs/archive/FEEDBACK-12-PLAN.md §4.3）：Linux 主機
     /// 跳過跨 log 關聯比對（<see cref="CorrelationAnalyzer"/> 目前無 Platform 概念，Linux 事件
     /// 餵進去會被 Windows 事件 ID 群組靜默誤讀）並在 UncoveredChecks 誠實申報「不適用」，
     /// 不是還沒做完；本機路徑固定 Windows，不傳這個參數。</param>
-    internal async Task<(DailyAnalysisRecord Record, AiWorkItem? WorkItem)> BuildStatisticalRecordAsync(
+    internal async Task<(DailyAnalysisRecord Record, bool NeedsAi)> BuildStatisticalRecordAsync(
         DateTime targetDate, List<EventLogEntryData> logs, bool useAi = true, int historyDays = 14,
         bool dataIncomplete = false, bool? securityLogAvailable = true, ChannelAvailability? channels = null,
-        CancellationToken ct = default, string hostOs = WebHost.OsWindows)
+        CancellationToken ct = default, string hostOs = WebHost.OsWindows, bool deferNonAiReport = false)
     {
         Log.Info("開始分析 {Date:yyyy-MM-dd}：log 筆數={LogCount}, useAi={UseAi}", targetDate, logs.Count, useAi);
 
@@ -165,33 +261,26 @@ public class LogAnalysisService
         // 抑制掛載點，是 A1 指出的核心缺口。TargetType=Signature 的抑制以 IssueSignatureKey 比對，
         // 不看有沒有命中規則——同一個 issue 也可能同時被 Rule 與 Signature 兩種抑制命中，兩者是
         // 「或」的關係，任一命中即算抑制。
-        var activeSuppressions = SuppressionFilter.ActiveForHost(LoadSuppressions(), _host, _hostGroupIds, DateTime.Now);
-        if (activeSuppressions.Count > 0)
-        {
-            var suppressedRuleIds = SuppressionFilter.ToRuleIdSet(activeSuppressions);
-            var suppressedSignatureKeys = SuppressionFilter.ToSignatureKeySet(activeSuppressions);
-            foreach (var issue in issues)
-            {
-                bool ruleSuppressed = issue.RuleId != null && suppressedRuleIds.Contains(issue.RuleId);
-                // 物件版重載（含 EventKey 第五段）：與 IssueDto.IssueKey／前端建立簽章抑制時
-                // 送出的鍵一致，四參數版在 Linux「同 program 命中不同規則」時會漏掉區分段，
-                // 導致抑制鍵對不上、簽章抑制對這類問題永遠不生效
-                bool signatureSuppressed = suppressedSignatureKeys.Contains(IssueSignatureKey.For(issue));
-                if (ruleSuppressed || signatureSuppressed)
-                {
-                    issue.Suppressed = true;
-                }
-            }
-        }
+        //
+        // 問題靜音（IssueMute）：由完整清單取出，以紀錄日（targetDate）判定，不以執行時間判定——
+        // 重新分析過去的日子永遠得到同一個答案。activeSuppressions 本身不含靜音項目。
+        var allSuppressions = LoadSuppressions();
+        var activeSuppressions = SuppressionFilter.ActiveForHost(allSuppressions, _host, _hostGroupIds, DateTime.Now);
+        var mutes = SuppressionFilter.MutesOf(allSuppressions);
+        SuppressionFilter.MarkSuppressed(issues, activeSuppressions, mutes, targetDate);
+        // 傳給報告（含 AI 段的報告）的抑制清單：生效中抑制＋當日命中的靜音項目，供「已抑制的告警」反查原因
+        var reportSuppressions = activeSuppressions.Concat(SuppressionFilter.MutesOn(mutes, targetDate)).ToList();
 
         // EntryType 0 是 classic API 讀到的 Critical 等級事件（如 Kernel-Power 41），計入錯誤
-        var errorCount = logs.Count(l => l.EntryType == EventLogEntryType.Error || (int)l.EntryType == 0);
-        var warningCount = logs.Count(l => l.EntryType == EventLogEntryType.Warning);
-        var auditCount = logs.Count(l => l.EntryType is EventLogEntryType.FailureAudit or EventLogEntryType.SuccessAudit);
+        var errorCount = logs.Count(l => l.EntryType == LogEntryType.Error || (int)l.EntryType == 0);
+        var warningCount = logs.Count(l => l.EntryType == LogEntryType.Warning);
+        var auditCount = logs.Count(l => l.EntryType is LogEntryType.FailureAudit or LogEntryType.SuccessAudit);
 
         // 錨定在被分析的那一天：回補中間缺漏日時，檔案裡已經有該日之後的紀錄，
         // 而 TrendAnalyzer 不自行過濾日期——不錨定就等於拿後來發生的事去判斷這一天
-        var history = _historyService.ReadRecent(targetDate, historyDays);
+        // 只有 PRTG finding 的主機日事件數全零，不能進日誌基線（會壓低中位數、冒充「多數日無錯誤」）
+        var history = _historyService.ReadRecent(targetDate, historyDays)
+            .Where(r => r.LogSource != AnalysisLogSource.Prtg).ToList();
 
         // 基準一律排除被分析日自己：ReadRecent 窗口含錨定日，正常缺日分析時該日沒有紀錄、
         // 這行是 no-op；但重新分析既有日（replaceExisting）時舊紀錄要到寫入前才刪，不排除的話
@@ -235,7 +324,7 @@ public class LogAnalysisService
 
             if (bruteForceSignature != null)
             {
-                successfulLogonMatch = await DetectSuccessfulLogonAfterBruteForceAsync(targetDate, logs);
+                successfulLogonMatch = await DetectSuccessfulLogonAfterBruteForceAsync(targetDate, logs, ct);
             }
         }
 
@@ -279,13 +368,11 @@ public class LogAnalysisService
         bool lowRisk = ruleRisk == RiskLevels.Low;
 
         // 判定依據（docs/archive/HISTORY.md #11）：純顯示用途，說明「為什麼是這個風險等級」，
-        // 不影響任何判定邏輯本身。AI 若把風險往上拉，CompleteAiAsync 會覆寫為 "ai_raise"
+        // 不影響任何判定邏輯本身。AI 若把風險往上拉，AI 排程補跑時會覆寫為 "ai_raise"
         var riskBasis = DescribeRiskBasis(issues, correlations, trendAlerts, ruleRisk);
 
-        // 前置掃描與主分析都移到 CompleteAiAsync；這裡只需要「日後要不要進 AI 段」的判準，
-        // 見本方法 XML 文件的說明
-        var tailIssues = AnalysisPromptBuilder.GetTailIssues(issues);
-        bool needsAi = useAi && (!lowRisk || tailIssues.Count >= MinTailForLowRiskScreening);
+        // 只需要「日後要不要進 AI 段」的判準，見本方法 XML 文件的說明：低風險日不排 AI
+        bool needsAi = useAi && !lowRisk;
 
         var uncoveredChecks = BuildUncoveredChecks(securityLogAvailable, channels);
 
@@ -347,6 +434,7 @@ public class LogAnalysisService
         var record = new DailyAnalysisRecord
         {
             Date = targetDate.Date,
+            LogSource = AnalysisLogSource.Local,
             HostId = _hostId,
             Host = _host,
             ErrorCount = errorCount,
@@ -360,6 +448,8 @@ public class LogAnalysisService
             SuppressedTrendAlerts = suppressedTrendAlerts,
             SuppressedCorrelationAlerts = suppressedCorrelations.Select(c => c.Description).ToList(),
             RiskLevel = ruleRisk,
+            // This survives later report-render/attach failure and is independent of AiPending.
+            RiskReportPending = RiskLevels.IsActionable(ruleRisk),
             RiskBasis = riskBasis,
             AiAnalyzed = false,
             DataIncomplete = dataIncomplete,
@@ -373,132 +463,102 @@ public class LogAnalysisService
             record.Headline = "（統計已完成，AI 分析排隊中）";
             record.Summary = "（統計已完成，AI 分析排隊中）";
             record.AiPending = true;
-
-            // Logs 窄化為風險事件選取結果（回饋十四輪 A2，取代原本呼叫端事後補窄化）：這裡已經
-            // 持有 issues（規則命中／趨勢比對皆已完成），窄化的不變量因此進到型別建構本身，
-            // 不再依賴唯一呼叫端手動記得補——見 RiskyEventSelector.SelectSourceEvents 文件。
-            // 本機與 NetIQ 兩條路徑統一套用同一份窄化結果（含深析報告的原始 log 選取池），
-            // 已知行為：報告池從全量縮成 risky 池（≤500 筆），fallback 焦點問題若不在池內
-            // 顯示「（無對應的原始 log）」——報告已有此優雅降級，非新增缺口。
-            var workItem = new AiWorkItem(targetDate, issues, trendAlerts, correlations, ruleRisk, riskBasis,
-                uncoveredChecks, dataIncomplete, errorCount, warningCount, auditCount, historyDays,
-                RiskyEventSelector.SelectSourceEvents(issues, logs), activeSuppressions);
-            return (record, workItem);
+            return (record, true);
         }
 
         // 不需要 AI：lowRisk 且尾巴事件不夠多（既有 skipAiForLowRisk 語意），或 useAi 全域關閉——
         // 兩者都在這裡直接定案，不進 AI 段
         bool skipAiForLowRisk = useAi && lowRisk;
-        record.Headline = skipAiForLowRisk ? "今日狀況正常，無需處理" : "（統計模式紀錄，未呼叫 AI 分析）";
-        record.Summary = skipAiForLowRisk
-            ? "今日無異常訊號，規則/趨勢/慢速趨勢/關聯四層檢查全數通過。"
-            : "（統計模式紀錄，未呼叫 AI 分析）";
+        // 沒有 AI 摘要時全站同一個出口（NoAiSummary）：標題是當日最重的問題名稱與白話說明，摘要留空不重複
+        record.Headline = skipAiForLowRisk ? LowRiskHeadline : NoAiSummary.HeadlineFor(issues, record.HasCoverageGap);
+        record.Summary = skipAiForLowRisk ? LowRiskSummary : string.Empty;
 
         // record 此時已是完整定案內容（Headline/Summary/RiskLevel/TrendAlerts/CorrelationAlerts/
-        // UncoveredChecks/DataIncomplete 皆已設好），直接傳給報告產生器，GenerateAsync 會就地
+        // UncoveredChecks/DataIncomplete 皆已設好），直接傳給報告產生器，PrepareAsync 會就地
         // 把 DeepDives 寫進同一個物件，不需要另外合併
-        record.ReportFile = await GenerateReportIfActionableAsync(record, logs, activeSuppressions, ct);
+        if (!deferNonAiReport)
+            record.PendingRiskReportDraft = await GenerateReportIfActionableAsync(record, logs, reportSuppressions, ct);
 
-        return (record, null);
+        return (record, false);
     }
 
-    /// <summary>
-    /// AI 段（docs/archive/FEEDBACK-12-PLAN.md §3.3）：對 <see cref="BuildStatisticalRecordAsync"/>
-    /// 判定需要 AI 的主機日執行前置掃描＋主分析＋深析報告，回傳定案結果供呼叫端合併進已寫入的
-    /// 統計紀錄——<see cref="AnalyzeDayAsync"/> 的組合呼叫直接套用；NetIQ pipeline 的兩階段
-    /// 消費者則透過類似 <c>AttachWeeklyCheckup</c> 的讀-改-寫回樣板套用（見 <c>AttachAiResult</c>）。
-    ///
-    /// 歷史在這裡才重讀，不是統計段算好傳進來：讓 <see cref="AiFollowupQueue{T}"/> 的 FIFO
-    /// 保序保證的「前一天已定案」語意在讀取當下自然成立，隔日 prompt 引用前一天 AI 摘要的
-    /// 既有語意不因兩階段化而降級。
-    /// </summary>
-    internal async Task<AiOutcome> CompleteAiAsync(AiWorkItem item, CancellationToken ct = default)
+    /// <summary>Generate the non-AI report only after the authoritative PRTG attachment has updated the saved host-day.</summary>
+    internal async Task<bool> FinalizeNonAiReportAfterPrtgAttachmentAsync(
+        DailyAnalysisRecord record, List<EventLogEntryData> logs, CancellationToken ct = default)
     {
-        var history = _historyService.ReadRecent(item.TargetDate, item.HistoryDays);
-        var tailIssues = AnalysisPromptBuilder.GetTailIssues(item.Issues);
-        bool lowRisk = item.RuleRisk == RiskLevels.Low;
+        if (record.AiAnalyzed) return false;
 
-        // 前置掃描：Other 類事件種類超過主 prompt 呈現上限時，超出的項目先分批給獨立的
-        // AI 呼叫逐項篩選（這些項目彼此不需要一起看，適合拆分），值得注意的帶著掃描意見
-        // 回流主分析——主呼叫維持全局判讀，不因折疊漏看、也不因塞滿明細稀釋注意力。
-        bool shouldScreen = tailIssues.Count > 0 && (!lowRisk || tailIssues.Count >= MinTailForLowRiskScreening);
-        AnalysisPromptBuilder.ScreeningOutcome? screening = null;
-        if (shouldScreen)
+        return await FinalizeGuardedReportAsync(record, logs, ct, reportContextNote: null,
+            allowAiDeepDive: false);
+    }
+
+    /// <summary>Retries a durably marked report from the saved host-day and bounded event cache; never calls AI.</summary>
+    internal Task<bool> FinalizePendingRiskReportAsync(DailyAnalysisRecord record, CancellationToken ct = default)
+    {
+        if (!record.RiskReportPending) return Task.FromResult(true);
+        var expectedParent = HostDayWorkflowFingerprint.ForRecord(record);
+        var expectedPrtg = HostDayWorkflowFingerprint.PrtgInputFingerprint(record);
+        if (!RiskLevels.IsActionable(record.RiskLevel))
+            return Task.FromResult(_historyService.TryClearPendingDailyRiskReport(record.Date, record.RecordId,
+                expectedParent, expectedPrtg));
+
+        var cached = _riskyEventStore?.QueryDay(record.HostId, record.Date) ?? [];
+        var logs = cached.Select(ToEventLogEntryData).ToList();
+        var cacheContext = cached.Count == 0
+            ? "風險事件快取為空；本報告不含原始事件摘錄。未重新查詢來源。"
+            : $"原始事件摘錄取自每主機日有界風險事件快取（最多 {RiskyEventSelector.MaxPerHostDay} 筆），不代表完整日誌。未重新查詢來源。";
+        return FinalizeGuardedReportAsync(record, logs, ct, cacheContext, allowAiDeepDive: false);
+    }
+
+    private async Task<bool> FinalizeGuardedReportAsync(DailyAnalysisRecord record,
+        List<EventLogEntryData> logs, CancellationToken ct, string? reportContextNote, bool allowAiDeepDive)
+    {
+
+        var allSuppressions = LoadSuppressions();
+        var activeSuppressions = SuppressionFilter.ActiveForHost(allSuppressions, _host, _hostGroupIds, DateTime.Now);
+        var reportSuppressions = activeSuppressions
+            .Concat(SuppressionFilter.MutesOn(SuppressionFilter.MutesOf(allSuppressions), record.Date))
+            .ToList();
+        var expectedParentRecordId = record.RecordId;
+        var expectedDecisionFingerprint = HostDayWorkflowFingerprint.ForRecord(record);
+        var expectedReportInputFingerprint = HostDayWorkflowFingerprint.ForReportInput(record);
+        var expectedPrtgFingerprint = HostDayWorkflowFingerprint.PrtgInputFingerprint(record);
+        var reportDraft = await GenerateReportIfActionableAsync(record, logs, reportSuppressions, ct,
+            reportContextNote, allowAiDeepDive);
+        if (reportDraft == null) return false;
+
+        // A concurrent PRTG refresh must not leave the persisted record claiming this report describes a different evidence set.
+        string? reportFile = null;
+        try
         {
-            screening = await _promptBuilder.ScreenTailAsync(item.TargetDate, tailIssues, ct);
-            Log.Info("前置掃描完成：共 {Total} 項，值得注意 {Notable} 項，一般雜訊 {Clean} 項，掃描失敗 {Failed} 項",
-                tailIssues.Count, screening.Notable.Count, screening.CleanCount, screening.FailedCount);
+            if (expectedParentRecordId > 0 &&
+                StringComparer.Ordinal.Equals(expectedDecisionFingerprint, HostDayWorkflowFingerprint.ForRecord(record)) &&
+                StringComparer.Ordinal.Equals(expectedReportInputFingerprint, reportDraft.DecisionInputFingerprint) &&
+                StringComparer.Ordinal.Equals(expectedReportInputFingerprint,
+                    HostDayWorkflowFingerprint.ForReportInput(record)) &&
+                StringComparer.Ordinal.Equals(expectedPrtgFingerprint,
+                    HostDayWorkflowFingerprint.PrtgInputFingerprint(record)))
+                reportFile = _historyService.AttachDailyRiskReport(record.Date, reportDraft, expectedParentRecordId,
+                    expectedDecisionFingerprint, expectedPrtgFingerprint);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warn(ex, "{Date:yyyy-MM-dd} PRTG 報告附掛失敗", record.Date);
+        }
+        if (reportFile == null)
+        {
+            Log.Warn("{Date:yyyy-MM-dd} 報告參照未能安全附掛到目前主機日；保留未驗證狀態", record.Date);
+            record.ReportFile = null;
+            record.PrtgReportEvidenceFingerprint = null;
+            record.PendingRiskReportDraft = null;
+            return false;
         }
 
-        // 低風險日（四層皆無訊號）不呼叫主分析：沒有訊號就沒有故事可講，白話翻譯的價值趨近於零，
-        // 2026-07-20 AI 角色轉換——2000 台規模下這是 AI 時間預算能否成立的關鍵之一。
-        // 但前置掃描若在未分類事件裡找到值得注意的項目，仍要跑主分析——掃描結果必須能拉高當日
-        // 風險等級（MoreSevere），否則掃描發現的異常只會躺在 ScreeningNotes 裡不影響任何判定。
-        bool skipForLowRisk = lowRisk && (screening?.Notable.Count ?? 0) == 0;
-
-        string riskLevel = item.RuleRisk;
-        string? riskBasis = item.RiskBasis;
-        string headline;
-        string summary;
-        string trendAssessment = string.Empty;
-        string action = string.Empty;
-        bool aiAnalyzed;
-        int screenedTailCount = screening != null ? tailIssues.Count : 0;
-        List<string> screeningNotes = screening?.Notable
-            .Select(n => $"{n.Issue.LogName}/{n.Issue.Source} EventId {n.Issue.EventId} x{n.Issue.Count}：{n.Reason}")
-            .ToList() ?? new List<string>();
-
-        if (skipForLowRisk)
-        {
-            aiAnalyzed = false;
-            headline = "今日狀況正常，無需處理";
-            summary = "今日無異常訊號，規則/趨勢/慢速趨勢/關聯四層檢查全數通過。";
-        }
-        else
-        {
-            var (h, s, t, a, rl, riskBasisOverride, analyzed) = await RunMainAnalysisAsync(
-                item.TargetDate, item.Issues, item.ErrorCount, item.WarningCount, item.AuditCount,
-                history, item.TrendAlerts, item.Correlations, screening, item.DataIncomplete,
-                item.UncoveredChecks, item.RuleRisk, ct);
-            headline = h;
-            summary = s;
-            trendAssessment = t;
-            action = a;
-            riskLevel = rl;
-            aiAnalyzed = analyzed;
-            if (riskBasisOverride != null) riskBasis = riskBasisOverride;
-        }
-
-        // CompleteAiAsync 沒有自己的持久化紀錄，組一個形狀跟原本單階段版本完全一樣的暫用物件
-        // 餵給報告產生器——少任何一個 BuildReport 會讀的欄位，報告內容就會缺一塊
-        // （這裡曾經漏掉，只給 TopIssues/RiskLevel/AiAnalyzed 幾個欄位，體檢時抓到）
-        var scratch = new DailyAnalysisRecord
-        {
-            Date = item.TargetDate,
-            HostId = _hostId,
-            Host = _host,
-            ErrorCount = item.ErrorCount,
-            WarningCount = item.WarningCount,
-            AuditEventCount = item.AuditCount,
-            TopIssues = item.Issues,
-            TrendAlerts = item.TrendAlerts,
-            CorrelationAlerts = item.Correlations.Select(c => c.Description).ToList(),
-            RiskLevel = riskLevel,
-            RiskBasis = riskBasis,
-            Headline = headline,
-            Summary = summary,
-            TrendAssessment = trendAssessment,
-            Action = action,
-            AiAnalyzed = aiAnalyzed,
-            ScreenedTailCount = screenedTailCount,
-            ScreeningNotes = screeningNotes,
-            DataIncomplete = item.DataIncomplete,
-            UncoveredChecks = item.UncoveredChecks
-        };
-        var reportFile = await GenerateReportIfActionableAsync(scratch, item.Logs, item.ActiveSuppressions, ct);
-
-        return new AiOutcome(headline, summary, trendAssessment, action, riskLevel, riskBasis,
-            aiAnalyzed, screenedTailCount, screeningNotes, reportFile, scratch.DeepDives);
+        record.ReportFile = reportFile;
+        record.PrtgReportEvidenceFingerprint = expectedPrtgFingerprint;
+        record.RiskReportPending = false;
+        record.PendingRiskReportDraft = null;
+        return true;
     }
 
     /// <summary>
@@ -512,7 +572,7 @@ public class LogAnalysisService
     /// （<see cref="HostDayPostProcessor.ReplaceRiskyEvents"/>，每簽章至多 50／每主機日至多 500 筆），
     /// 只要還在保留期內就能重建出報告需要的原始 log 佐證，不必留一份永久缺報告的紀錄。
     /// 暫存已逾期（回補超過保留期，見 <see cref="Analysis.RiskyEventSelector.WithinRetention"/>）
-    /// 或本來就沒有合格事件寫入時，誠實維持 <c>ReportFile=null</c> 並在 UncoveredChecks 追加說明——
+    /// 或本來就沒有合格事件寫入時，誠實維持 <c>ReportFile=null</c> 並在 <see cref="DailyAnalysisRecord.ReportNotes"/> 追加說明——
     /// 不偽造一份沒有佐證的報告。
     /// <see cref="DailyAnalysisRecord.CorrelationAlerts"/> 持久化時只留描述文字（結構化的
     /// <see cref="CorrelationFinding.Severity"/>／<see cref="CorrelationFinding.ElevatesDayRisk"/>
@@ -521,9 +581,22 @@ public class LogAnalysisService
     /// <see cref="DailyAnalysisRecord.RiskLevel"/>，不看這裡重建的嚴重度，所以這個簡化
     /// 不影響風險判定正確性。
     /// </summary>
-    internal async Task<AiOutcome> RetryAiAsync(DailyAnalysisRecord pendingRecord, int historyDays, CancellationToken ct = default)
+    public async Task<AiOutcome> RetryAiAsync(DailyAnalysisRecord pendingRecord, int historyDays, CancellationToken ct = default)
     {
-        var history = _historyService.ReadRecent(pendingRecord.Date, historyDays);
+        var inputPrtgFingerprint = HostDayWorkflowFingerprint.PrtgInputFingerprint(pendingRecord);
+
+        // 低風險日（四層皆無訊號，且 AI 沒有把它拉高過）不呼叫 AI：沒有訊號就沒有故事可講，
+        // 2000 台規模下這是 AI 時間預算能否成立的關鍵。舊資料中被標待補的低風險日，補跑到這裡也一併清掉待補。
+        if (pendingRecord.RiskLevel == RiskLevels.Low && pendingRecord.RiskBasis != "ai_raise")
+        {
+            return new AiOutcome(LowRiskHeadline, LowRiskSummary, string.Empty, string.Empty,
+                pendingRecord.RiskLevel, pendingRecord.RiskBasis, false,
+                pendingRecord.ScreenedTailCount, pendingRecord.ScreeningNotes,
+                null, new List<CategoryDeepDive>(),
+                InputPrtgFingerprint: inputPrtgFingerprint, Skipped: true);
+        }
+        var history = _historyService.ReadRecent(pendingRecord.Date, historyDays)
+            .Where(r => r.LogSource != AnalysisLogSource.Prtg).ToList();
         // PatternId 重建不出來：持久化時只留描述文字（同 Severity/ElevatesDayRisk 的既有簡化，
         // 見本方法 XML 文件），空字串不影響 prompt 組裝，也不會被誤判成任何已知模式（不落在
         // CorrelationPatternIds.All 內，Web 層驗證與抑制比對都用得到這個目錄，這裡只是重建輸入不比對）
@@ -531,15 +604,18 @@ public class LogAnalysisService
             .Select(desc => new CorrelationFinding { Description = desc, Severity = IssueSeverity.High, ElevatesDayRisk = false, PatternId = "" })
             .ToList();
 
-        var (headline, summary, trendAssessment, action, riskLevel, riskBasisOverride, aiAnalyzed) = await RunMainAnalysisAsync(
+        var main = await RunMainAnalysisAsync(
             pendingRecord.Date, pendingRecord.TopIssues, pendingRecord.ErrorCount, pendingRecord.WarningCount,
-            pendingRecord.AuditEventCount, history, pendingRecord.TrendAlerts, correlations, screening: null,
-            pendingRecord.DataIncomplete, pendingRecord.UncoveredChecks, pendingRecord.RiskLevel, ct);
-        var riskBasis = riskBasisOverride ?? pendingRecord.RiskBasis;
+            pendingRecord.AuditEventCount, history, pendingRecord.TrendAlerts, correlations,
+            pendingRecord.DataIncomplete, pendingRecord.UncoveredChecks, pendingRecord.RiskLevel,
+            _hostId != 0 ? _hostId : pendingRecord.HostId, ct);
+        var (headline, summary, trendAssessment, action, riskLevel, aiAnalyzed, brief) =
+            (main.Headline, main.Summary, main.TrendAssessment, main.Action, main.RiskLevel, main.AiAnalyzed, main.Brief);
+        var riskBasis = main.RiskBasisOverride ?? pendingRecord.RiskBasis;
 
-        string? reportFile = null;
+        PreparedRiskReport? reportDraft = null;
         List<CategoryDeepDive> deepDives = new();
-        List<string>? uncoveredChecksAddendum = null;
+        List<string>? reportNotes = null;
 
         if (_riskyEventStore != null)
         {
@@ -547,55 +623,116 @@ public class LogAnalysisService
             if (riskyEvents.Count > 0)
             {
                 var logs = riskyEvents.Select(ToEventLogEntryData).ToList();
-                var activeSuppressions = SuppressionFilter.ActiveForHost(LoadSuppressions(), _host, _hostGroupIds, DateTime.Now);
+                // 已抑制段反查原因：生效中抑制＋紀錄日命中的靜音項目（同統計段的口徑）
+                var allSuppressions = LoadSuppressions();
+                var activeSuppressions = SuppressionFilter.ActiveForHost(allSuppressions, _host, _hostGroupIds, DateTime.Now)
+                    .Concat(SuppressionFilter.MutesOn(SuppressionFilter.MutesOf(allSuppressions), pendingRecord.Date))
+                    .ToList();
 
-                // 形狀比照 CompleteAiAsync 的 scratch：GenerateReportIfActionableAsync 只看
+                // 形狀要與持久化紀錄一致的 scratch：GenerateReportIfActionableAsync 只看
                 // record 上這些欄位，少一個報告內容就缺一塊
-                var scratch = new DailyAnalysisRecord
-                {
-                    Date = pendingRecord.Date,
-                    HostId = pendingRecord.HostId,
-                    Host = pendingRecord.Host,
-                    ErrorCount = pendingRecord.ErrorCount,
-                    WarningCount = pendingRecord.WarningCount,
-                    AuditEventCount = pendingRecord.AuditEventCount,
-                    TopIssues = pendingRecord.TopIssues,
-                    TrendAlerts = pendingRecord.TrendAlerts,
-                    CorrelationAlerts = pendingRecord.CorrelationAlerts,
-                    RiskLevel = riskLevel,
-                    RiskBasis = riskBasis,
-                    Headline = headline,
-                    Summary = summary,
-                    TrendAssessment = trendAssessment,
-                    Action = action,
-                    AiAnalyzed = aiAnalyzed,
-                    ScreenedTailCount = pendingRecord.ScreenedTailCount,
-                    ScreeningNotes = pendingRecord.ScreeningNotes,
-                    DataIncomplete = pendingRecord.DataIncomplete,
-                    UncoveredChecks = pendingRecord.UncoveredChecks
-                };
+                var scratch = CloneForReport(pendingRecord);
+                scratch.RiskLevel = riskLevel;
+                scratch.RiskBasis = riskBasis;
+                scratch.Headline = headline;
+                scratch.Brief = brief;
+                scratch.Summary = summary;
+                scratch.TrendAssessment = trendAssessment;
+                scratch.Action = action;
+                scratch.AiAnalyzed = aiAnalyzed;
+                scratch.AiPending = false;
+                var cacheProvenanceNote = "本報告原始 log 來自有界風險事件暫存（每簽章至多 50 筆），不是完整原始主機日資料。";
+                if (!scratch.UncoveredChecksWithReportNotes().Contains(cacheProvenanceNote, StringComparer.Ordinal))
+                    (scratch.ReportNotes ??= new List<string>()).Add(cacheProvenanceNote);
 
-                reportFile = await GenerateReportIfActionableAsync(scratch, logs, activeSuppressions, ct);
+                reportDraft = await GenerateReportIfActionableAsync(scratch, logs, activeSuppressions, ct,
+                    reportContextNote: cacheProvenanceNote);
                 deepDives = scratch.DeepDives;
-                if (reportFile != null)
+                if (reportDraft != null)
                 {
-                    uncoveredChecksAddendum = new List<string> { "原始 log 取自風險事件暫存（每簽章至多 50 筆），非本次即時查詢結果" };
+                    reportNotes = new List<string> { cacheProvenanceNote };
                 }
             }
             else if (RiskLevels.IsActionable(riskLevel))
             {
                 // 只有「這天原本該有報告」時才值得申報從缺——低風險日本來就不產報告，講了反而多餘
-                uncoveredChecksAddendum = new List<string>
+                reportNotes = new List<string>
                 {
-                    "本日報告因執行取消而延後補寫，風險事件暫存已逾期或當初無合格事件寫入，原始 log 佐證從缺"
+                    "本日風險事件暫存沒有合格事件，報告的原始 log 佐證從缺"
                 };
             }
         }
 
         return new AiOutcome(headline, summary, trendAssessment, action, riskLevel, riskBasis, aiAnalyzed,
             pendingRecord.ScreenedTailCount, pendingRecord.ScreeningNotes,
-            reportFile, deepDives, uncoveredChecksAddendum);
+            null, deepDives, reportNotes, inputPrtgFingerprint,
+            ReportPrtgEvidenceFingerprint: reportDraft?.PrtgEvidenceFingerprint,
+            ReportDraft: reportDraft,
+            AiDegraded: main.Degraded,
+            Brief: brief);
     }
+
+    // 句末：全形。！？；，或後面接空白／結尾的半形 .!?（半形句點夾在數字之間是版本號或小數，不是句尾）
+    private static readonly System.Text.RegularExpressions.Regex BriefSentenceEnd = new(
+        @"[。！？；]|[.!?](?=\s|$)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // Event ID 的寫法容許空白、底線、連字號（Event-ID、Event_ID、EventId）；IPv6 與主機名稱不擋，prompt 只禁 IP 與 Event ID
+    private static readonly System.Text.RegularExpressions.Regex BriefForbiddenPattern = new(
+        @"(?<!\d)\d{1,3}(\.\d{1,3}){3}(?!\d)|Event[\s_\-]*ID|事件[\s_\-]*ID|事件編號",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 「重點速報」後處理（只在 AI 成功路徑套用）：trim；超過 <see cref="MaxBriefChars"/> 時在前 150 字內最後一個
+    /// 句末標點（。！？；與半形 . ! ?）截斷，找不到就丟棄；截斷後含 IPv4／Event ID／事件編號字樣一律丟棄。
+    /// 丟棄＝回空字串並以 <paramref name="droppedReason"/> 說明原因（呼叫端記 Debug）；不影響 AI 判讀本身。
+    /// </summary>
+    internal static string NormalizeBrief(string? raw, out string? droppedReason)
+    {
+        droppedReason = null;
+        // 換行一律壓成單一空白（brief 是一段可照念的話，不留段落結構）
+        var text = System.Text.RegularExpressions.Regex.Replace((raw ?? string.Empty).Trim(), @"\s*[\r\n]+\s*", " ");
+        if (text.Length == 0) return string.Empty;
+
+        if (text.Length > MaxBriefChars)
+        {
+            // 句末要在完整字串上判定：對截出的前 150 字判定時，正則的 $ 會在第 150 字成立，
+            // 「…v1.」後面接著數字也會被當句尾而截成半截版本號
+            var cut = -1;
+            foreach (System.Text.RegularExpressions.Match m in BriefSentenceEnd.Matches(text))
+            {
+                if (m.Index >= MaxBriefChars) break;
+                cut = m.Index;
+            }
+            if (cut < 0)
+            {
+                droppedReason = $"超過 {MaxBriefChars} 字且前 {MaxBriefChars} 字內沒有句末標點";
+                return string.Empty;
+            }
+            text = text[..(cut + 1)];
+        }
+
+        if (BriefForbiddenPattern.IsMatch(text))
+        {
+            droppedReason = "含 IP 位址或 Event ID／事件編號字樣";
+            return string.Empty;
+        }
+        // 只剩標點或符號（例如「。。。」）不是一句話，不顯示
+        if (!text.Any(char.IsLetterOrDigit))
+        {
+            droppedReason = "沒有任何文字，只有標點或符號";
+            return string.Empty;
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// <see cref="RunMainAnalysisAsync"/> 的結果。<c>RiskBasisOverride</c>：null＝AI 沒有把風險往上拉，
+    /// 呼叫端應維持原本的 RiskBasis；非 null（恆為 "ai_raise"）＝呼叫端應覆寫 RiskBasis。
+    /// <c>Degraded</c>：AI 重試耗盡仍是格式異常（標題為規則層結論，後綴與次數由寫入端補）。
+    /// </summary>
+    private sealed record MainAnalysisResult(
+        string Headline, string Summary, string TrendAssessment, string Action, string RiskLevel,
+        string? RiskBasisOverride, bool AiAnalyzed, bool Degraded = false, string Brief = "");
 
     /// <summary>
     /// 風險事件暫存 → 原始 log（回饋十三輪 C）：欄位形狀足以餵報告產生器
@@ -603,6 +740,18 @@ public class LogAnalysisService
     /// <see cref="RiskReportService.FormatRawLog"/> 只讀 Message/TimeGenerated）——唯一缺的
     /// InstanceId 兩者皆不使用，留預設值 0 無妨。
     /// </summary>
+    private static DailyAnalysisRecord CloneForReport(DailyAnalysisRecord record)
+    {
+        // Preserve every input included in the report fingerprint. Hand-built scratch rows drifted
+        // from the persisted parent as that contract grew (channels and suppression outcomes were omitted).
+        var clone = System.Text.Json.JsonSerializer.Deserialize<DailyAnalysisRecord>(
+            System.Text.Json.JsonSerializer.Serialize(record))
+            ?? throw new InvalidDataException("Could not clone the report input record.");
+        clone.RecordId = record.RecordId;
+        clone.PendingRiskReportDraft = null;
+        return clone;
+    }
+
     private static EventLogEntryData ToEventLogEntryData(RiskyEvent e) => new()
     {
         TimeGenerated = e.EventTime,
@@ -614,100 +763,89 @@ public class LogAnalysisService
     };
 
     /// <summary>
-    /// 主分析 AI 呼叫本體，<see cref="CompleteAiAsync"/> 與 <see cref="RetryAiAsync"/> 共用——
-    /// 兩者唯一的差異是輸入資料的來源（新鮮算出的 <see cref="AiWorkItem"/> vs. 從既有紀錄重建），
-    /// AI 呼叫、JSON 契約驗證、三種降級分支完全相同，不該各寫一份。
+    /// 主分析 AI 呼叫本體，由 <see cref="RetryAiAsync"/> 呼叫（輸入從既有紀錄重建）：
+    /// AI 呼叫、JSON 契約驗證、三種降級分支都在這裡。
     /// </summary>
     /// <param name="ruleRisk">程式規則層判定的風險下限，AI 只能把它往上拉（見
     /// <see cref="RiskLevels.MoreSevere"/>），不能往下壓</param>
-    /// <returns><c>RiskBasisOverride</c>：null＝AI 沒有把風險往上拉，呼叫端應維持原本的
-    /// RiskBasis；非 null（恆為 "ai_raise"）＝呼叫端應覆寫 RiskBasis</returns>
-    private async Task<(string Headline, string Summary, string TrendAssessment, string Action, string RiskLevel,
-        string? RiskBasisOverride, bool AiAnalyzed)> RunMainAnalysisAsync(
+    private async Task<MainAnalysisResult> RunMainAnalysisAsync(
         DateTime date, List<LogIssueSignature> issues, int errorCount, int warningCount, int auditCount,
         List<DailyAnalysisRecord> history, List<string> trendAlerts, List<CorrelationFinding> correlations,
-        AnalysisPromptBuilder.ScreeningOutcome? screening, bool dataIncomplete, List<string> uncoveredChecks,
-        string ruleRisk, CancellationToken ct)
+        bool dataIncomplete, List<string> uncoveredChecks,
+        string ruleRisk, long hostId, CancellationToken ct)
     {
         var prompt = AnalysisPromptBuilder.BuildPrompt(date, issues, errorCount, warningCount, auditCount, history,
-            trendAlerts, correlations, screening, dataIncomplete, uncoveredChecks, _serverDescription);
+            trendAlerts, correlations, dataIncomplete, uncoveredChecks, _serverDescription, _hostOs);
 
         // response_format=json_object 只保證「合法 JSON」，不保證是我們要的物件形狀
         // （模型可能回傳陣列、或欄位塞入異常冗長的重複文字）；驗證失敗會自動重新請求
-        var result = await _aiService.ChatJsonAsync<AiAnalysisResult>(prompt, AnalysisPromptBuilder.SystemPrompt,
+        var result = await _aiService.ChatJsonAsync<AiAnalysisResult>(prompt, AnalysisPromptBuilder.SystemPromptFor(_hostOs),
             validate: r => r.RiskLevel.Length > 0 && r.Headline.Length > 0 && r.Story.Length > 0
                            && r.Headline.Length <= MaxHeadlineChars && r.Story.Length <= MaxSummaryChars
                            && r.TrendStory.Length <= MaxSummaryChars && r.Action.Length <= MaxSummaryChars,
-            label: $"daily-{date:yyyyMMdd}", ct: ct);
+            // label 帶主機識別（第 63 輪 F-3）：失敗診斷才對得回「哪一台、哪一天」
+            label: $"daily-{date:yyyyMMdd}-h{hostId}", ct: ct);
 
         if (result.Success)
         {
             // AI 判斷與程式判斷取較嚴重者：即使模型輕忽了，規則與趨勢比對的結論也會強制拉高風險等級
-            var riskLevel = RiskLevels.MoreSevere(RiskLevels.Normalize(result.Value!.RiskLevel), ruleRisk);
-            return (result.Value.Headline, result.Value.Story, result.Value.TrendStory, result.Value.Action,
-                riskLevel, riskLevel != ruleRisk ? "ai_raise" : null, true);
+            var normalized = RiskLevels.Normalize(result.Value!.RiskLevel);
+            if (normalized == "未知")
+            {
+                // 不改判定（MoreSevere 仍以規則風險為準），但出一行聲：AI 給了無法歸一化的等級字串
+                Log.Warn("{Date:yyyy-MM-dd} AI 回覆的風險等級無法歸一化（原字串：{Raw}），風險維持規則層判定", date, result.Value.RiskLevel);
+            }
+            var riskLevel = RiskLevels.MoreSevere(normalized, ruleRisk);
+            var brief = NormalizeBrief(result.Value.Brief, out var droppedReason);
+            if (droppedReason != null)
+                Log.Debug("{Date:yyyy-MM-dd} 主機日 {Label} 的 brief 已丟棄：{Reason}", date, $"daily-{date:yyyyMMdd}-h{hostId}", droppedReason);
+            return new MainAnalysisResult(result.Value.Headline, result.Value.Story, result.Value.TrendStory, result.Value.Action,
+                riskLevel, riskLevel != ruleRisk ? "ai_raise" : null, true, Brief: brief);
         }
 
         if (result.RawContent.Length > 0)
         {
             // 網路正常但重試 JsonRetryCount 次後仍不合格：保留原文（截斷避免報告膨脹），不當機、不遺失資訊；
-            // 仍算完成 AI 分析，只是白話翻譯品質降級
-            var riskLevel = RiskLevels.MoreSevere(RiskLevels.Normalize(result.RawContent), ruleRisk);
-            Log.Warn("{Date:yyyy-MM-dd} 主分析降級為原文保留（{Attempts} 次嘗試仍未通過 JSON 檢查）", date, result.Attempts);
-            return ("AI 回覆格式異常，以下為原始內容",
-                $"（AI 回覆經 {result.Attempts} 次嘗試仍未通過 JSON 檢查，保留原文供參考）{TextTruncation.Truncate(result.RawContent, MaxSummaryChars)}",
-                string.Empty, string.Empty, riskLevel, riskLevel != ruleRisk ? "ai_raise" : null, true);
+            // 仍算完成 AI 分析（AiAnalyzed=true），只是白話翻譯品質降級；標題改用規則層結論，
+            // 次數後綴與「是否仍待補」由寫入端在交易內決定（Degraded=true）
+            // 原文是格式不合格的自由文字，不從中推風險（單字比對會把「其中」「中斷」誤判成等級）；風險維持規則層判定
+            var riskLevel = ruleRisk;
+            Log.Warn("{Date:yyyy-MM-dd} 主分析降級為原文保留（{Attempts} 次嘗試仍未通過 JSON 檢查）：{Error}",
+                date, result.Attempts, result.Error);
+            return new MainAnalysisResult(AiDegradation.BuildRuleLayerHeadline(issues),
+                BuildAiFormatAnomalySummary(result.Attempts, result.RawContent),
+                string.Empty, string.Empty, riskLevel, null, true, Degraded: true);
         }
 
         // 重試耗盡仍完全失敗（如 llama.cpp 未啟動、網路不通）時降級為統計模式紀錄。
         // 偵測（規則/趨勢/關聯）與規則命中問題的處置建議（靜態知識庫）完全不受影響，
         // 只是少了白話摘要——降級語意刻意用正面表述，AI 已不是偵測的必要環節
-        // headline 帶「AI 待補」是刻意的（回饋二十輪 N）：ApplyOutcome 會把這種主機日標為
+        // headline 用規則層結論（與格式異常降級共用），並帶「AI 待補」後綴（回饋二十輪 N）：這種主機日維持
         // AiPending 讓「只補跑失敗或未執行」撿得到，但前端對 AiPending 一律顯示「AI 分析中」——
         // 沒有這個標記，失敗的主機日會永久顯示成「分析中」，使用者看不出它其實已經失敗
         Log.Error("{Date:yyyy-MM-dd} 主分析完全失敗，降級為統計模式：{Error}", date, result.Error);
-        return ("今日分析摘要暫缺（AI 服務未回應，AI 待補）",
+        return new MainAnalysisResult(AiDegradation.BuildServiceFailedHeadline(issues),
             $"偵測與處置建議仍完整，僅白話摘要因 AI 服務未回應而從缺（{result.Error}）。可用排程頁「只補跑失敗或未執行」補回。",
             string.Empty, string.Empty, ruleRisk, null, false);
     }
 
-    /// <summary>把 AI 段的定案結果套用到統計段已建立的紀錄——只有 <see cref="AnalyzeDayAsync"/>
-    /// 的組合呼叫用得到（兩段緊接著跑完才寫入一次）；NetIQ pipeline 的兩階段消費者統計段已經
-    /// 先寫入一次，AI 段完成後改走 <c>AttachAiResult</c> 的讀-改-寫回，不能重複使用這個方法。</summary>
-    private static void ApplyOutcome(DailyAnalysisRecord record, AiOutcome outcome)
-    {
-        record.Headline = outcome.Headline;
-        record.Summary = outcome.Summary;
-        record.TrendAssessment = outcome.TrendAssessment;
-        record.Action = outcome.Action;
-        record.RiskLevel = outcome.RiskLevel;
-        record.RiskBasis = outcome.RiskBasis;
-        record.AiAnalyzed = outcome.AiAnalyzed;
-        // AI 失敗且非低風險才標待補（回饋二十輪 N）：低風險日本來就不會呼叫 AI
-        // （見 needsAi 的判準），標了會讓「只補跑」把它們全撿回來重跑一遍統計
-        record.AiPending = !outcome.AiAnalyzed && record.RiskLevel != RiskLevels.Low;
-        record.ScreenedTailCount = outcome.ScreenedTailCount;
-        record.ScreeningNotes = outcome.ScreeningNotes;
-        record.ReportFile = outcome.ReportFile;
-        record.DeepDives.AddRange(outcome.DeepDives);
-    }
-
     /// <summary>
     /// 風險「中」以上輸出報告檔（含第二階段 AI 深入分析與原始 log）。統計段（不需要 AI）與
-    /// AI 段（<see cref="CompleteAiAsync"/>）都會呼叫——判準只看 <paramref name="record"/> 最終的
+    /// AI 補跑（<see cref="RetryAiAsync"/>）都會呼叫——判準只看 <paramref name="record"/> 最終的
     /// <see cref="DailyAnalysisRecord.RiskLevel"/>，不管風險是規則判定還是 AI 拉高的，這與拆分前
     /// 「report 生成不看 useAi、只看最終風險等級」的既有行為一致（統計模式下規則本身判定
     /// 中/高風險一樣會出報告，只是報告內容不含 AI 深析）。
     ///
-    /// <paramref name="record"/> 必須已填好 <see cref="RiskReportService.GenerateAsync"/> 會讀取的
+    /// <paramref name="record"/> 必須已填好 <see cref="RiskReportService.PrepareAsync"/> 會讀取的
     /// 全部欄位（Headline/Summary/TrendAssessment/Action/TopIssues/TrendAlerts/CorrelationAlerts/
     /// UncoveredChecks/DataIncomplete/ScreeningNotes/AiAnalyzed）——呼叫端若沒有現成的完整紀錄
-    /// （<see cref="CompleteAiAsync"/> 沒有自己的持久化紀錄），要組一個形狀完全對齊的暫用物件，
+    /// （例如補跑時組出的暫用物件），要組一個形狀完全對齊的物件，
     /// 少任何一個欄位，報告內容就會缺一塊。<see cref="DailyAnalysisRecord.DeepDives"/> 由
-    /// <see cref="RiskReportService.GenerateAsync"/> 就地寫入同一個 <paramref name="record"/>。
+    /// <see cref="RiskReportService.PrepareAsync"/> 就地寫入同一個 <paramref name="record"/>。
     /// </summary>
-    private async Task<string?> GenerateReportIfActionableAsync(
-        DailyAnalysisRecord record, List<EventLogEntryData> logs, List<RuleSuppression> activeSuppressions, CancellationToken ct)
+    private async Task<PreparedRiskReport?> GenerateReportIfActionableAsync(
+        DailyAnalysisRecord record, List<EventLogEntryData> logs, List<RuleSuppression> activeSuppressions,
+        CancellationToken ct, string? reportContextNote = null, bool allowAiDeepDive = true)
     {
         if (_reportService == null || !RiskLevels.IsActionable(record.RiskLevel))
         {
@@ -716,9 +854,12 @@ public class LogAnalysisService
 
         try
         {
-            return await _reportService.GenerateAsync(record, logs, _serverDescription, activeSuppressions, ct: ct);
+            // 主機一定要帶：多台主機同一天、同風險等級、同類別組合的報告只差在這個鍵
+            return await _reportService.PrepareAsync(record, logs, _serverDescription, activeSuppressions,
+                host: new HostKey { HostId = _hostId, HostName = _host }, ct: ct,
+                reportContextNote: reportContextNote, allowAiDeepDive: allowAiDeepDive);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             Log.Error(ex, "風險報告輸出失敗：{Date:yyyy-MM-dd}", record.Date);
             return null;
@@ -730,8 +871,10 @@ public class LogAnalysisService
     /// 平時不收 4624（SuccessAudit 量極大），只在已有暴力破解訊號時才多查一次，兼顧偵測面與效能。
     /// 此外加上時序條件：成功登入必須晚於或等於該帳號/IP 當日首次失敗時間，避免正常登入後續遭排程失敗污染而誤判。
     /// </summary>
-    private async Task<SuccessfulLogonMatch?> DetectSuccessfulLogonAfterBruteForceAsync(DateTime targetDate, List<EventLogEntryData> logs)
+    private async Task<SuccessfulLogonMatch?> DetectSuccessfulLogonAfterBruteForceAsync(DateTime targetDate, List<EventLogEntryData> logs,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var failedEntries = logs
             .Where(l => l.LogName.Equals("Security", StringComparison.OrdinalIgnoreCase) && l.EventId == 4625);
         var (failedAccounts, failedIps, earliestFailureByAccount, earliestFailureByIp) =
@@ -742,10 +885,34 @@ public class LogAnalysisService
             return null;
         }
 
-        var scan = await Task.Run(() =>
-            _eventLogService.ScanRange(targetDate.Date, targetDate.Date.AddDays(1), "Security", securityExtraEventIds: new[] { 4624 }));
+        // Remote source events belong to the analyzed host; reading this process host's
+        // Security log here would create cross-host success evidence. Keep the historical
+        // conditional local supplement only for local analysis. Remote-provided 4624 records
+        // remain valid evidence when the source supplied them.
+        IEnumerable<EventLogEntryData> logonSuccessEntries = logs.Where(l =>
+            l.LogName.Equals("Security", StringComparison.OrdinalIgnoreCase) && l.EventId == 4624);
+        if (_logSource == AnalysisLogSource.Local)
+        {
+            // 串流過濾：最終結果只看「成功集合 ∩ 失敗集合」與交集項目的最晚成功時間，
+            // 帳號與 IP 都不在失敗集合的成功登入不影響結論，掃描時就丟掉，不讓整天 4624 常駐記憶體。
+            // 抽取走與後續解析相同的 LogAggregator.ExtractAccountsAndIps。
+            bool KeepRelevantLogon(EventLogEntryData e)
+            {
+                if (e.EventId != 4624 || string.IsNullOrEmpty(e.Message))
+                {
+                    return false;
+                }
 
-        var logonSuccessEntries = scan.Entries.Where(l => l.EventId == 4624);
+                var (accounts, ips) = LogAggregator.ExtractAccountsAndIps(new[] { e.Message });
+                return accounts.Any(failedAccounts.Contains) || ips.Any(failedIps.Contains);
+            }
+
+            var scan = await Task.Run(() => _localSecuritySupplementScanner?.Invoke(targetDate.Date, KeepRelevantLogon) ??
+                _eventLogService.ScanRange(targetDate.Date, targetDate.Date.AddDays(1), "Security",
+                    securityExtraEventIds: new[] { 4624 }, keep: KeepRelevantLogon, ct: ct), ct);
+            ct.ThrowIfCancellationRequested();
+            logonSuccessEntries = logonSuccessEntries.Concat(scan.Entries.Where(l => l.EventId == 4624));
+        }
 
         // RDP 成功登入（LSM 21/25、RCM 1149）已在主掃描收進 logs（Operational 頻道 watchlist），
         // 一併納入成功登入面：暴力破解未必走 4624，也可能直接以 RDP 工作階段得手

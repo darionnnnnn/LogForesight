@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LogForesight.Core.Configuration;
 using NLog;
 
 namespace LogForesight.Core.Service;
@@ -35,8 +36,9 @@ public static class RuntimeSettingsResolver
             // AI 呼叫失敗時各日自動降級為統計模式，規則/趨勢/關聯偵測不受影響
             if (systemSettings.UpdatedAt != null)
                 settings.Ai.BaseUrl = systemSettings.AiBaseUrl.Trim();
+            // 解不開（金鑰不符）當成未設定，不讓分析整趟失敗（AI 呼叫失敗時各日自動降級）
             if (CryptoHelper.IsEncrypted(systemSettings.AiApiKeyEnc))
-                settings.Ai.ApiKey = CryptoHelper.Decrypt(systemSettings.AiApiKeyEnc);
+                settings.Ai.ApiKey = CryptoHelper.TryDecrypt(systemSettings.AiApiKeyEnc, out var aiKey) ? aiKey : "";
 
             settings.Ai.Provider = AiProviders.Normalize(systemSettings.AiProvider);
             settings.Ai.Model = string.IsNullOrWhiteSpace(systemSettings.AiModel)
@@ -44,7 +46,7 @@ public static class RuntimeSettingsResolver
                 : systemSettings.AiModel.Trim();
             settings.Ai.AzureDeployment = systemSettings.AiAzureDeployment?.Trim() ?? "";
             settings.Ai.AzureApiVersion = string.IsNullOrWhiteSpace(systemSettings.AiAzureApiVersion)
-                ? "2024-10-21"
+                ? AiProviders.DefaultAzureApiVersion
                 : systemSettings.AiAzureApiVersion.Trim();
 
             ApplyAiAdvanced(settings.Ai, systemSettings);
@@ -75,18 +77,60 @@ public static class RuntimeSettingsResolver
             }
             else
             {
-                Log.Warn("系統設定的原始事件內容保留天數（{RawEventRetentionDays}）超出合理範圍（1~{RetentionDays}），改用內建預設值。",
-                    systemSettings.RawEventRetentionDays, retention.RetentionDays);
+                // 回退值同樣不可大於 RetentionDays（同 PrtgRetentionDays 的修正理由）：
+                // 內建預設 120 在 RetentionDays 調成 90 時會違反「原始事件內容 ≤ 歷史資料」的不變式
+                var fallback = Math.Min(SystemSettings.DefaultRawEventRetentionDays, retention.RetentionDays);
+                Log.Warn("系統設定的原始事件內容保留天數（{RawEventRetentionDays}）超出合理範圍（1~{RetentionDays}），改用 {Fallback} 天。",
+                    systemSettings.RawEventRetentionDays, retention.RetentionDays, fallback);
+                retention = retention with { RawEventRetentionDays = fallback };
             }
 
-            if (systemSettings.ReportRetentionDays >= SystemSettings.MinRetentionDays && systemSettings.ReportRetentionDays <= 3650)
+            // 上限收斂為歷史資料保留天數：報告全文改存資料庫後，超過 RetentionDays 的報告
+            // 在站上已無入口可點（分析紀錄已被清除），留著只是佔空間。
+            // 舊部署可能存著大於 RetentionDays 的值（早期版本兩者互不約束），**取小**而不是
+            // 退回預設值——退回預設會把使用者刻意調短的設定悄悄調長，方向剛好相反。
+            if (systemSettings.ReportRetentionDays >= SystemSettings.MinRetentionDays)
             {
-                retention = retention with { ReportRetentionDays = systemSettings.ReportRetentionDays };
+                var effective = Math.Min(systemSettings.ReportRetentionDays, retention.RetentionDays);
+                if (effective != systemSettings.ReportRetentionDays)
+                {
+                    Log.Info("系統設定的報告保留天數（{ReportRetentionDays}）大於歷史資料保留天數（{RetentionDays}），" +
+                             "本次以 {Effective} 天計算——超過歷史資料保留天數的報告在站上已無入口可點。",
+                        systemSettings.ReportRetentionDays, retention.RetentionDays, effective);
+                }
+                retention = retention with { ReportRetentionDays = effective };
             }
             else
             {
-                Log.Warn("系統設定的報告檔保留天數（{ReportRetentionDays}）超出合理範圍（{MinRetentionDays}~3650），改用內建預設值。",
-                    systemSettings.ReportRetentionDays, SystemSettings.MinRetentionDays);
+                // 回退值同樣要與 RetentionDays 取小（同 PrtgRetentionDays 的修正理由）：
+                // 只記 log 不改值會讓它停在內建預設 180，在 RetentionDays 較小時
+                // 反而變成「報告留得比分析紀錄久」，違反上面那條上限收斂的不變式
+                var fallback = Math.Min(SystemSettings.DefaultReportRetentionDays, retention.RetentionDays);
+                Log.Warn("系統設定的報告保留天數（{ReportRetentionDays}）低於下限（{MinRetentionDays}），改用 {Fallback} 天。",
+                    systemSettings.ReportRetentionDays, SystemSettings.MinRetentionDays, fallback);
+                retention = retention with { ReportRetentionDays = fallback };
+            }
+
+            if (systemSettings.PrtgRetentionDays >= SystemSettings.MinRetentionDays)
+            {
+                var effective = Math.Min(systemSettings.PrtgRetentionDays, retention.RetentionDays);
+                if (effective != systemSettings.PrtgRetentionDays)
+                {
+                    Log.Info("系統設定的 PRTG 保留天數（{PrtgRetentionDays}）大於歷史資料保留天數（{RetentionDays}），" +
+                             "本次以 {Effective} 天計算——不可大於分析紀錄保留期。",
+                        systemSettings.PrtgRetentionDays, retention.RetentionDays, effective);
+                }
+                retention = retention with { PrtgRetentionDays = effective };
+            }
+            else
+            {
+                // 真的要改成預設值，而且預設值同樣不可大於分析紀錄保留期——
+                // 只記 log 不改值的話，低於下限的設定反而會讓它停在 record 預設的 180，
+                // 在 RetentionDays 較小時變成「PRTG 留得比分析紀錄還久」，正好違反上面那條不變式。
+                var fallback = Math.Min(SystemSettings.DefaultPrtgRetentionDays, retention.RetentionDays);
+                Log.Warn("系統設定的 PRTG 保留天數（{PrtgRetentionDays}）低於下限（{MinRetentionDays}），改用 {Fallback} 天。",
+                    systemSettings.PrtgRetentionDays, SystemSettings.MinRetentionDays, fallback);
+                retention = retention with { PrtgRetentionDays = fallback };
             }
         }
         catch (Exception ex)
@@ -108,7 +152,8 @@ public static class RuntimeSettingsResolver
     public static void ApplyAiAdvanced(AiSettings ai, SystemSettings db)
     {
         if (db.AiTimeoutSeconds >= 1) ai.TimeoutSeconds = db.AiTimeoutSeconds;
-        if (db.AiRetryCount >= 0) ai.RetryCount = db.AiRetryCount;
+        // Match the persisted settings API: invalid legacy/blob values retain the working default.
+        if (db.AiRetryCount is >= 1 and <= 10) ai.RetryCount = db.AiRetryCount;
         if (db.AiRetryDelaySeconds >= 0) ai.RetryDelaySeconds = db.AiRetryDelaySeconds;
         if (db.AiJsonRetryCount >= 0) ai.JsonRetryCount = db.AiJsonRetryCount;
         if (db.AiMaxTokens >= 0) ai.MaxTokens = db.AiMaxTokens;

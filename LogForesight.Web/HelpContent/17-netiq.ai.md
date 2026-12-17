@@ -9,7 +9,7 @@
   - Sentinel 儲存：`POST /api/admin/sentinels`，對應 `SentinelAdminController.Save`。
   - Sentinel 啟用切換：`PUT /api/admin/sentinels/{id}/active`，對應 `SentinelAdminController.SetActive`。
   - Sentinel 刪除：`DELETE /api/admin/sentinels/{id}`，對應 `SentinelAdminController.Delete`。
-  - Sentinel 測試連線：`POST /api/admin/sentinels/test-connection`，對應 `SentinelAdminController.TestConnection`。
+  - Sentinel 測試連線：`POST /api/admin/sentinels/test-connection`，對應 `SentinelAdminController.TestConnection`；結果與缺欄位提示顯示在編輯視窗內。
   - 節流參數讀取與儲存：`GET /api/admin/netiq/options`、`PUT /api/admin/netiq/options`，對應 `NetiqOptionsController` 與 `NetiqOptionsService`。
   - 網段掃描：`POST /api/admin/netiq/scan`，對應 `NetiqImportController.Scan`。
   - 匯入提交：`POST /api/admin/netiq/import`，對應 `NetiqImportController.Apply`。
@@ -25,7 +25,7 @@
   1. `名稱`：`s.name`。
   2. `連線位址`：`s.baseUrl`。
   3. `作業系統`：`s.os === 'linux' ? 'Linux' : 'Windows'`。
-  4. `探索帳密`：若 `canDiscover` 為 true 顯示綠色徽章「已設定」；若 `hasPassword` 但缺帳號顯示「缺帳號」；否則顯示「未設定」。
+  4. `探索帳密`：若密碼狀態（`credentialState`）為 `undecryptable`（密文存在但用目前金鑰解不開，金鑰檔與資料庫不相符）先顯示紅色徽章「密碼無法解密」（滑鼠提示「金鑰檔與資料庫不相符，請編輯後重新輸入密碼」），此判斷優先於下一條，因為 `canDiscover` 只看欄位非空；否則若 `canDiscover` 為 true 顯示綠色徽章「已設定」；若 `hasPassword` 但缺帳號顯示「缺帳號」；否則顯示「未設定」。
   5. `主機數`：轄下關聯之主機總數。
   6. `狀態`：`active` 為 true 顯示綠色徽章「啟用」；false 顯示灰色徽章「停用（暫停輪巡）」。
   7. `操作`：
@@ -37,7 +37,7 @@
 - `#sentinel-name`：名稱（文字，必填）。
 - `#sentinel-base-url`：連線位址（例如 `https://sentinel.corp.local`）。
 - `#sentinel-username`：探索帳號。
-- `#sentinel-password`：探索密碼（write-only 欄位，留空表示沿用既有密碼不變更）。
+- `#sentinel-password`：探索密碼（write-only 欄位，留空表示沿用既有密碼不變更）。密碼無法解密時，欄位下方提示改寫「已儲存的密碼無法解密（金鑰檔與資料庫不相符），請重新輸入。」，不重新輸入就不會恢復。
 - `#sentinel-os`：作業系統下拉選單（`windows` / `linux`）。
 - `#sentinel-use-esm`：以 ESM 事件來源目錄探索（核取方塊）。
   - ESM 目錄包含已註冊但目前無事件回報的主機完整清單。
@@ -55,10 +55,11 @@
 - `#opt-max-results`（`maxResultsPerJob`）：單一查詢最多筆數（1~10000000），超過時截斷防爆量。
 - `#opt-timeout`（`timeoutSeconds`）：逾時秒數（1~3600 秒）。
 - `#opt-retry-count`（`retryCount`）：失敗重試次數（0~20 次）。
-- `#opt-backfill-days`（`backfillDays`）：每次執行回望天數（1~30 天），每台主機執行時往回檢查缺漏天數（已完成者略過）。正式環境建議為 1。
+- `#opt-backfill-days`（`backfillDays`）：每次執行回望天數（1 至有效上限；有效上限＝歷史資料保留天數與 365 取小，`NetiqOptions.GetEffectiveBackfillDaysLimit`，畫面提示會顯示目前上限），每台主機執行時往回檢查缺漏天數（已完成者略過）。正式環境建議為 1。
 - `#opt-max-parallel-servers`（`maxParallelServers`）：同時處理幾台 Sentinel（1~3），硬性上限為 3（同進程架構限制）。
 - `#opt-max-parallel-queries`（`maxParallelQueriesPerServer`）：單台 Sentinel 內查詢平行度（1~4）。
-- `#opt-allow-invalid-certs`（`allowInvalidCertificates`）：略過憑證驗證（核取方塊）。
+- `#opt-allow-invalid-certs`（`allowInvalidCertificates`）：略過憑證驗證（核取方塊）；有填信任指紋時不生效，沒填又勾選時健康頁列為需要注意。
+- `#opt-trusted-cert`（`trustedCertificateSha256`）：信任的 Sentinel 憑證指紋（SHA-256，單一指紋內可含冒號或空白，存成大寫無分隔）。欄位是多行輸入，可填多個指紋（一行一個，或以逗號、分號分隔，存成逗號分隔），任何一個相符即信任；任何一項格式不對整欄儲存被拒。套用於全部 Sentinel；有填時只接受指紋在清單內的憑證。Sentinel 編輯表單的「測試連線」結果下方顯示伺服器出示的指紋；指紋不符時失敗訊息指明並附新指紋。
 - `#opt-offline-demo`（`useOfflineDemoData`）：使用離線示範資料（僅非 Production 環境可見，容器 `#opt-offline-demo-wrap`；開啟時顯示黃色徽章 `#opt-offline-demo-badge`「示範資料開啟中」）。
 - `#opt-chat-live-fetch`（`chatLiveFetchEnabled`）：詢問 AI 查無暫存時即時向 Sentinel 查詢現場事件（容器 `#opt-chat-live-fetch-wrap`，僅在 AI 服務可用時顯示；全站併發限制 1、快取 10 分鐘，僅對 NetIQ 主機有效）。
 - `#netiq-options-save`：儲存按鈕，呼叫 `PUT /api/admin/netiq/options`。
@@ -69,9 +70,10 @@
 由獨立模組 `netiq-import-wizard.js` 管理：
 
 ### 1. 掃描選擇器（`#netiq-scan-picker`）
-- `#scan-sentinel-select`：Sentinel 下拉選單，過濾僅列出啟用且帳密齊備者（`active && canDiscover`）。
+- `#scan-sentinel-select`：Sentinel 下拉選單，過濾僅列出啟用、帳密齊備且密碼可解的（`active && canDiscover && credentialState !== 'undecryptable'`；`canDiscover` 只看欄位非空，所以另外排除 `undecryptable`）。沒有可選項時不顯示下拉，依原因寫一句提示：有啟用且帳密齊備、但密碼解不開的寫「有 Sentinel 的密碼無法解密，請至「設定」分頁重新輸入密碼。」，其餘寫「目前沒有帳密齊備且啟用中的 Sentinel，請至「設定」分頁補上探索帳密。」。後端對解不開的 Sentinel 仍保留錯誤「Sentinel「名稱」的密碼無法解密（金鑰檔與資料庫不相符），無法主動掃描。請到「設定」分頁編輯該 Sentinel 重新輸入密碼。」作為保險；診斷分頁的下拉則照常列出並在名稱後標「（密碼無法解密）」，執行診斷時輸出「密碼無法解密…略過」。夜間取數對這台不建連線、不送請求，轄下主機計失敗主機日。
 - `#scan-subnet-input`：網段輸入框（必填，支援前綴如 `192.168.0` 或 CIDR `192.168.0.0/24`）。
-- 點擊「掃描匯入」呼叫 `POST /api/admin/netiq/scan`，取得 `NetiqScanResultDto` 並開啟精靈 Modal `#netiq-wizard-modal`。
+- 掃描前可選「掃描粒度」（「每段 254 台（預設）」／「每段 62 台（最細）」；事件量大的網段選細粒度可避免安靜主機被吵雜主機擠掉，代價是掃描較久）與「併發」（「單一查詢（預設）」／「同時 2 個查詢」／「同時 3 個查詢」）。
+- 點選「掃描匯入」呼叫 `POST /api/admin/netiq/scan` 建立掃描工作（回傳 `jobId`），再輪詢 `GET /api/admin/netiq/scan/{jobId}` 取得 `NetiqScanResultDto`（可取消），並開啟精靈 Modal `#netiq-wizard-modal`。
 
 ### 2. 掃描匯入精靈 Modal（`#netiq-wizard-modal`）
 - **步驟一：網段主機勾選（`#wizard-pane-subnets`）**：
@@ -106,15 +108,17 @@
 - `#probe-sample-ip`：樣本 Windows IP（選填，用於核對主機歸屬鍵、頻道覆蓋、時間邊界）。
 - `#probe-sample-linux-ip`：樣本 Linux IP（選填）。
 - `#probe-start`：「執行診斷」按鈕。
-  - 點擊後呼叫 `POST /api/admin/netiq/probe/start`，將按鈕設為 disabled。
+  - 點選後呼叫 `POST /api/admin/netiq/probe/start`，將按鈕設為 disabled。
   - 背景啟動非同步診斷工作，前端啟動輪詢（每 2 秒向 `GET /api/admin/netiq/probe/status` 查詢狀態）。
 
 ### 2. 狀態與輸出
 - `#probe-state`：顯示執行狀態與進度訊息（執行中顯示 Spinner 與最新步驟訊息；完成後顯示上次執行時間與成功/錯誤狀態）。
 - `#probe-output`：唯讀 `<textarea>`，以等寬字體顯示診斷詳細輸出日誌（自動捲動至底部）。
-- `#probe-copy`：「複製」按鈕，點擊將診斷輸出內容複製至剪貼簿。
+- `#probe-copy`：「複製」按鈕，點選將診斷輸出內容複製至剪貼簿。
 
 ## 常見問答與邊界狀況（Q&A）
+
+安全欄位形狀探測使用 `POST /api/admin/netiq/probe/metadata/start`，狀態沿用 `GET /api/admin/netiq/probe/status`，需要 Maintain；`mode=metadata-shape` 的輸出顯示在獨立唯讀文字框。固定一小時、三事件、一頁、12 次 HTTP、每回應 512 KiB、報告 32 KiB、整輪 30 秒，與一般診斷共用 busy gate。報告只含欄位形狀及版本／查詢 UTC 窗口，來源值與例外明細不外洩；超限必須失敗。結果不能授予原生參照、資源語意、來源時基或正式規則資格。
 
 - **Q: 刪除一台 Sentinel 後，原本掛在該 Sentinel 下的主機會遺失嗎？**
   - **A**: 不會遺失。刪除 Sentinel 時，其轄下主機會被設定為停用（`Active = false`）並標記為孤兒主機（`Orphan = true`），過往的所有分析紀錄與稽核軌跡完全保留。管理員可在「系統管理 > 主機」頁中將孤兒主機重新綁定至其他 Sentinel，或在網段掃描精靈中透過「可復活」勾選重新啟用。

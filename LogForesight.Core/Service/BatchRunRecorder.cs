@@ -1,10 +1,9 @@
 using NLog;
-using NLog.Targets;
 
 namespace LogForesight.Core.Service;
 
 /// <summary>
-/// 批次執行紀錄的收集（docs/WEB-SPEC.md §2.1 Phase 4、§11-5）。
+/// 批次執行紀錄的收集（docs/WEB-SPEC.md §11、§10.1）。
 ///
 /// 啟動時登記一列（FinishedAt=null），結束時回填——於是「異常中斷的執行」變成可查詢的狀態，
 /// 比等到「今天沒紀錄」才發現早一步。
@@ -16,11 +15,36 @@ public class BatchRunRecorder : IDisposable
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
+    /// <summary>
+    /// 慢 SQL 效能監控器名稱：資料層效能告警 ≠ 這趟分析有問題。
+    /// 慢查詢 Warn 仍照常寫入執行詳情供排查，但不計入 WarnCount，避免整趟成功執行被判成 warning。
+    /// </summary>
+    public const string ExemptWarnLogger = "SqlPerformanceMonitor";
+
+    /// <summary>執行輸出（<c>IRunConsole</c> 的白話訊息）寫進執行紀錄時的 logger 名稱；寫入端與診斷匯出的判讀共用</summary>
+    public const string OutputLogger = "Output";
+
+    /// <summary>
+    /// 不計入 WarnCount 的 logger 短名稱（依名稱判定，不比對訊息內容）：慢 SQL 監控、
+    /// AI JSON 失敗診斷（<see cref="AiJsonDiagnostics.LoggerName"/>，只給匯出用的證據行，
+    /// 不是這趟分析的新問題），以及 AI 單次嘗試層級的失敗（<see cref="AIService.AttemptLoggerName"/>，
+    /// 重試機制本來就會處理，「最終失敗」另由原 logger 照計）。三者仍照常寫入執行紀錄。
+    /// 執行監控頁（RunMonitorService）與診斷匯出（RunExportService）共用此判定。
+    /// </summary>
+    public static bool IsWarnCountExemptLogger(string? loggerName) =>
+        string.Equals(loggerName, ExemptWarnLogger, StringComparison.Ordinal)
+        || string.Equals(loggerName, AiJsonDiagnostics.LoggerName, StringComparison.Ordinal)
+        || string.Equals(loggerName, AIService.AttemptLoggerName, StringComparison.Ordinal);
+
     private readonly BatchRunStore? _store;
     private readonly BatchRun _run;
-    private readonly BatchRunNLogTarget? _target;
+    private RunLogQueue? _queue;
     private readonly CancellationToken _ct;
-    private bool _finished;
+    private volatile bool _finished;
+    private IDisposable? _scope;
+
+    /// <summary>這個 recorder 實例的識別碼（見 <see cref="RunLogCapture.ScopeKey"/>）</summary>
+    private readonly string _scopeToken = Guid.NewGuid().ToString("N");
 
     /// <param name="ct">執行用的取消權杖（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.4）：優雅停止時
     /// <see cref="OperationCanceledException"/> 會在 using 範圍結束時經 <see cref="Dispose"/> 回填——
@@ -32,18 +56,33 @@ public class BatchRunRecorder : IDisposable
     /// 使用者只能翻 log 檔才查得到。呼叫端（Web）可傳入把這句話送進 <c>IRunConsole</c>，
     /// 讓狀態卡與執行明細看得到「這趟執行本次不會出現在執行監控」；null＝維持原本只寫 log。
     /// </param>
+    /// <param name="jobType">作業類型（選填）：<see cref="BatchRun.JobTypeAi"/>＝AI 分析排程；null＝一般批次/取數執行。</param>
+    /// <param name="startedAt">整趟的起點（選填）：recorder 建構前已有前置作業時由呼叫端傳入，讓紀錄與「總執行時間」同一個起點。</param>
+    /// <remarks>
+    /// 【AsyncLocal 作用域限制】<see cref="ScopeContext"/> 底層是 <see cref="AsyncLocal{T}"/>：
+    /// 它沿著非同步呼叫鏈**向下**傳遞，但不會向外（向上）傳播。因此 recorder 必須在
+    /// 「涵蓋整趟執行的那個方法本體」內建構（現況是 <c>AnalysisOrchestrator.RunAsync</c> 的本體），
+    /// 之後所有 <c>await</c>、<c>Task.WhenAll</c>、<c>Parallel.ForEachAsync</c> 子任務才繼承得到這個 scope。
+    /// 若日後把建構搬進一個被 <c>await</c> 的輔助 async 方法，scope 會在該方法返回時就消失，
+    /// 整趟執行的 Warn 全部靜默丟失且沒有任何訊號。
+    /// </remarks>
     public BatchRunRecorder(BatchRunStore? store, string hostName, string[] args, string? trigger = null,
-        CancellationToken ct = default, Action<string>? onRegistrationFailed = null)
+        CancellationToken ct = default, Action<string>? onRegistrationFailed = null, string? jobType = null,
+        bool catchUp = false, DateTime? startedAt = null, string? scope = null, DateTime? windowInstanceStart = null)
     {
         _store = store;
         _ct = ct;
         _run = new BatchRun
         {
             HostName = hostName,
-            StartedAt = DateTime.Now,
-            AppVersion = typeof(BatchRunRecorder).Assembly.GetName().Version?.ToString() ?? "unknown",
+            StartedAt = startedAt ?? DateTime.Now,
+            AppVersion = BuildVersion.Current.Label,
             Args = string.Join(" ", args),
-            Trigger = trigger
+            Trigger = trigger,
+            JobType = jobType,
+            Scope = scope,
+            CatchUp = catchUp ? true : null,
+            WindowInstanceStart = windowInstanceStart
         };
 
         if (_store == null) return;
@@ -52,13 +91,18 @@ public class BatchRunRecorder : IDisposable
         {
             _store.StartRun(_run);
 
-            // 掛上 NLog target：Warn 以上自動流入執行紀錄，不需要在 codebase 各處加呼叫。
-            // 完整診斷仍在 logs\logforesight.log，這裡只收「一眼確認有沒有問題」需要的部分
-            _target = new BatchRunNLogTarget(_store, _run.RunId, OnLogRecorded);
-            _target.Attach();
+            // 常駐 NLog target 依 scope 識別把 Warn 以上分派到這個 recorder，不需要在 codebase 各處加呼叫。
+            // 完整診斷仍在 logs\logforesight.log，這裡只收「一眼確認有沒有問題」需要的部分。
+            // 寫庫由佇列的背景執行緒做，記錄路徑不等資料庫
+            RunLogCapture.EnsureInstalled();
+            _queue = new RunLogQueue(_run.RunId, WriteLogRow, OnDropNoteWritten);
+            RunLogCapture.Register(_scopeToken, Capture);
+            _scope = ScopeContext.PushProperty(RunLogCapture.ScopeKey, _scopeToken);
         }
         catch (Exception ex)
         {
+            RunLogCapture.Unregister(_scopeToken);
+            _queue = null;
             Log.Warn(ex, "批次執行紀錄登記失敗（不影響本次分析）：{0}", ex.Message);
             onRegistrationFailed?.Invoke($"執行紀錄登記失敗（不影響本次分析，但這趟執行本次不會出現在執行監控）：{ex.Message}");
             _store = null;
@@ -71,10 +115,276 @@ public class BatchRunRecorder : IDisposable
     // 呼叫 Log.Warn 時），一併納入同一把鎖。
     private readonly object _countLock = new();
 
+    // 快照與結束列互斥：結束後才落地的舊快照（FinishedAt 為空）會讓這趟永遠顯示執行中。
+    // 鎖序固定 _rowLock → _countLock；_countLock 內不呼叫 store（store 內的 Warn 會經 NLog target 回來取 _countLock）。
+    private readonly object _rowLock = new();
+    private readonly List<PhaseScope> _openPhases = new();
+
     public long RunId => _run.RunId;
+
+    /// <summary>Whether this recorder still owns the live parent run with the supplied durable id.</summary>
+    public bool OwnsRun(long runId) => _store != null && runId > 0 && _run.RunId == runId && !_finished && !_ct.IsCancellationRequested;
+
+    public int DaysAnalyzed
+    {
+        get { lock (_countLock) return _run.DaysAnalyzed; }
+        set { lock (_countLock) _run.DaysAnalyzed = value; }
+    }
+
+    public int AiCalls
+    {
+        get { lock (_countLock) return _run.AiCalls; }
+        set { lock (_countLock) _run.AiCalls = value; }
+    }
+
+    public int AiFailures
+    {
+        get { lock (_countLock) return _run.AiFailures; }
+        set { lock (_countLock) _run.AiFailures = value; }
+    }
+
+    /// <summary>本趟累計的 Error 行數（含 Fatal），收尾判斷「非成功卻沒有任何 Error」用。</summary>
+    public int ErrorCount
+    {
+        get { lock (_countLock) return _run.ErrorCount; }
+    }
+
+    public bool Stopped
+    {
+        get { lock (_countLock) return _run.Stopped; }
+        set { lock (_countLock) _run.Stopped = value; }
+    }
+
+    /// <summary>
+    /// 開始一個階段。頂層階段的起訖各記一則里程碑，結束時追加一列快照（執行中與異常中斷的趟也看得到已完成的階段）；
+    /// 子階段只隨結束列寫出，避免一趟的列數隨天數成長。同一個鍵可以有多個實例（多日的觸發式取數），以回傳的 scope 配對。
+    /// </summary>
+    public PhaseScope Phase(string key, string? note = null)
+    {
+        var record = new RunPhaseRecord(key, DateTime.Now) { Note = note };
+        var scope = new PhaseScope(this, record);
+        bool late;
+        lock (_countLock)
+        {
+            late = _finished;
+            if (!late)
+            {
+                (_run.Phases ??= new List<RunPhaseRecord>()).Add(record);
+                _openPhases.Add(scope);
+            }
+        }
+        // 不在 _countLock 內寫 log：NLog target 的 Write 先持 target 鎖再回頭取 _countLock，反過來拿就會死鎖
+        if (late)
+        {
+            Log.Warn("執行紀錄已結束，略過階段 {0}", key);
+            scope.Abandon();
+            return scope;
+        }
+
+        if (RunTimingPhases.IsTopLevel(key))
+        {
+            Milestone($"{RunTimingPhases.Label(key)}開始{(note == null ? "" : $"（{note}）")}");
+        }
+        return scope;
+    }
+
+    private void CompletePhase(PhaseScope scope, RunPhaseRecord record, string outcome, string? note)
+    {
+        bool late;
+        lock (_countLock)
+        {
+            late = _finished;
+            if (!late)
+            {
+                record.FinishedAt = DateTime.Now;
+                record.Outcome = outcome;
+                if (note != null) record.Note = note;
+                _openPhases.Remove(scope);
+            }
+        }
+        if (late)
+        {
+            Log.Warn("執行紀錄已結束，略過階段 {0} 的結果", record.Key);
+            return;
+        }
+
+        if (!RunTimingPhases.IsTopLevel(record.Key)) return;
+
+        var elapsed = record.FinishedAt!.Value - record.StartedAt;
+        Milestone($"{RunTimingPhases.Label(record.Key)}結束：{RunPhaseOutcomes.Label(outcome)}" +
+                  $"{(record.Note == null ? "" : $"（{record.Note}）")}，耗時 {elapsed.ToString(@"hh\:mm\:ss")}");
+        WriteSnapshot();
+    }
+
+    private void WriteSnapshot()
+    {
+        if (_store == null) return;
+        try
+        {
+            lock (_rowLock)
+            {
+                BatchRun copy;
+                lock (_countLock)
+                {
+                    if (_finished) return;
+                    copy = _run.Snapshot();
+                }
+                _store.FinishRun(copy);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "階段快照寫入失敗（不影響本次分析）：{0}", ex.Message);
+        }
+    }
+
+    /// <summary>沒明講結果就離開（例外或取消）時依取消權杖判定，例外路徑不留懸空階段</summary>
+    private string ImplicitOutcome() => _ct.IsCancellationRequested ? RunPhaseOutcomes.Stopped : RunPhaseOutcomes.Failed;
+
+    /// <summary>單一階段的範圍：<see cref="Complete"/> 寫結果（只有第一次有效），未呼叫就 Dispose 視為停止或失敗</summary>
+    public sealed class PhaseScope : IDisposable
+    {
+        private readonly BatchRunRecorder _owner;
+        private readonly RunPhaseRecord _record;
+        private int _completed;
+
+        internal PhaseScope(BatchRunRecorder owner, RunPhaseRecord record)
+        {
+            _owner = owner;
+            _record = record;
+        }
+
+        internal void Abandon() => _completed = 1;
+
+        public void Complete(string outcome, string? note = null)
+        {
+            if (Interlocked.Exchange(ref _completed, 1) == 1) return;
+            _owner.CompletePhase(this, _record, outcome, note);
+        }
+
+        public void Dispose() => Complete(_owner.ImplicitOutcome());
+    }
 
     /// <summary>里程碑：固定的 Info 級紀錄（開始/掃描完成/逐日分析完成/結束）</summary>
     public void Milestone(string message) => Append("Info", "Milestone", message, null);
+
+    /// <summary>每趟直接寫入的執行輸出行數上限；超過後只保留最新 <see cref="OutputTailCapacity"/> 行</summary>
+    private const int OutputHeadLimit = 1500;
+
+    /// <summary>超過上限後環形緩衝保留的最新行數（結束時寫出）</summary>
+    private const int OutputTailCapacity = 500;
+
+    // 輸出可能來自並行的本機／NetIQ 兩路，計數與緩衝用專用鎖保護
+    private readonly object _outputLock = new();
+    private int _outputWritten;
+    private int _outputSkipped;
+    private readonly Queue<(DateTime LoggedAt, string Message)> _outputTail = new();
+    private bool _outputFlushed;
+
+    /// <summary>
+    /// 執行輸出（IRunConsole 的白話訊息）寫進執行紀錄：Logger="Output"、Level="Info"。
+    /// 不靠放寬 NLog 層級（會把 EF／HttpClient 的 Info 全寫進資料庫），而是由 console 包裝層親自呼叫。
+    /// 前 1500 行直接寫入；之後只保留最新 500 行，於結束時連同略過行數一起寫出。空白行不記。
+    /// </summary>
+    public void Message(string message)
+    {
+        if (_store == null || string.IsNullOrWhiteSpace(message)) return;
+
+        lock (_outputLock)
+        {
+            if (_outputFlushed) return;
+            if (_outputWritten < OutputHeadLimit)
+            {
+                _outputWritten++;
+                Append("Info", OutputLogger, message, null);
+                return;
+            }
+
+            _outputTail.Enqueue((DateTime.Now, message));
+            if (_outputTail.Count > OutputTailCapacity)
+            {
+                _outputTail.Dequeue();
+                _outputSkipped++;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 記錄記憶體里程碑：start=true 寫 <see cref="BatchRun.MemoryStart"/>，否則寫 <see cref="BatchRun.MemoryEnd"/>，
+    /// 並在診斷行留一句白話。結束那一次必須在 <see cref="Finish"/> 之前呼叫才會進最終列。失敗不中斷分析。
+    /// </summary>
+    public void RecordMemory(bool start, MemorySnapshot snapshot)
+    {
+        if (_store == null) return;
+        try
+        {
+            var mark = new RunMemoryMark(
+                snapshot.CapturedAt,
+                snapshot.WorkingSetBytes,
+                snapshot.PeakWorkingSetBytes,
+                snapshot.ManagedHeapBytes,
+                snapshot.GcCommittedBytes,
+                snapshot.LohSizeBytes,
+                snapshot.HardLimitBytes,
+                snapshot.SqliteHeapHighwaterBytes,
+                snapshot.NlogRuleCount);
+            lock (_countLock)
+            {
+                if (start) _run.MemoryStart = mark;
+                else _run.MemoryEnd = mark;
+            }
+            // 開始標記要立刻寫成一列：行程中途被殺（吃光記憶體最常見的結局）時沒有任何階段會結束，
+            // 等第一個階段快照才落地的話，站台重啟補上的「異常中斷」列連開始標記都沒有。
+            // 結束標記由呼叫端接著的 Finish 寫出，不必多一列。
+            if (start) WriteSnapshot();
+
+            var parts = new List<string>();
+            if (mark.WorkingSetBytes is { } ws) parts.Add($"工作集 {ToMb(ws)} MB");
+            if (mark.PeakWorkingSetBytes is { } peak) parts.Add($"峰值 {ToMb(peak)} MB");
+            if (mark.ManagedHeapBytes is { } heap) parts.Add($".NET 堆 {ToMb(heap)} MB");
+            if (mark.SqliteHeapHighwaterBytes is { } sqlite) parts.Add($"SQLite 峰值 {ToMb(sqlite)} MB");
+            Milestone($"記憶體（{(start ? "開始" : "結束")}）：{string.Join("、", parts)}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "記憶體里程碑記錄失敗（不影響本次分析）：{0}", ex.Message);
+        }
+    }
+
+    private static long ToMb(long bytes) => (long)Math.Round(bytes / 1048576.0, MidpointRounding.AwayFromZero);
+
+    /// <summary>致命原因親自寫進紀錄：最外層 catch 執行 Log.Fatal 時 NLog target 已卸除，靠它會遺失</summary>
+    public void Fatal(Exception ex)
+    {
+        if (_store == null) return;
+        lock (_countLock) _run.ErrorCount++;
+        // 記憶體不足要在執行詳情的診斷行也看得到固定字樣，不只在排程狀態卡
+        Append("Fatal", "Orchestrator", RunFailureReasons.Describe(ex), ex.ToString());
+    }
+
+    /// <summary>寫出超過上限後保留的最新輸出（任何結束路徑都經 Finish 呼叫；只寫一次）</summary>
+    private void FlushOutputTail()
+    {
+        lock (_outputLock)
+        {
+            if (_outputFlushed) return;
+            _outputFlushed = true;
+            if (_outputSkipped > 0)
+                Append("Info", OutputLogger, $"（中間略過 {_outputSkipped} 行輸出）", null);
+            // 保留行的時間是當下記的：尾段才寫入不代表它們都發生在結束時刻
+            while (_outputTail.Count > 0)
+            {
+                var (loggedAt, message) = _outputTail.Dequeue();
+                Append("Info", OutputLogger, message, null, loggedAt);
+            }
+        }
+    }
+
+    /// <summary>這一趟目前還剩多少失敗與待補（趟末里程碑用；判定本身在 <see cref="RunResume"/>）。</summary>
+    public RunResume CurrentResume()
+    {
+        lock (_countLock) return RunResume.Of(_run);
+    }
 
     public void RecordDayAnalyzed()
     {
@@ -90,53 +400,191 @@ public class BatchRunRecorder : IDisposable
         }
     }
 
+    public void RecordLocalOutcome(int daysAnalyzed, int daysFailed)
+    {
+        if (_store == null) return;
+        lock (_countLock)
+        {
+            _run.LocalDaysAnalyzed = daysAnalyzed;
+            _run.LocalDaysFailed = daysFailed;
+        }
+    }
+
+    public void RecordNetiqOutcome(int daysAnalyzed, int daysFailed, int hostsSkipped, int? emptyPending = null)
+    {
+        if (_store == null) return;
+        lock (_countLock)
+        {
+            _run.NetiqDaysAnalyzed = daysAnalyzed;
+            _run.NetiqDaysFailed = daysFailed;
+            _run.NetiqHostsSkipped = hostsSkipped;
+            _run.NetiqEmptyPending = emptyPending;
+        }
+    }
+
+    public void RecordPrtgOutcome(string outcome, int sensorsFetched, int sensorsFailed, int triggeredHosts, string? strategy = null,
+        string? note = null)
+    {
+        if (_store == null) return;
+        lock (_countLock)
+        {
+            _run.PrtgOutcome = outcome;
+            _run.PrtgOutcomeNote = note;
+            _run.PrtgStrategy = strategy;
+            _run.PrtgSensorsFetched = sensorsFetched;
+            _run.PrtgSensorsFailed = sensorsFailed;
+            _run.PrtgTriggeredHosts = triggeredHosts;
+        }
+    }
+
+    public void RecordPrtgDays(IReadOnlyList<PrtgDayStat> days)
+    {
+        if (_store == null) return;
+        lock (_countLock)
+        {
+            _run.PrtgDays = days.ToList();
+        }
+    }
+
     public void Finish(int exitCode)
     {
         if (_finished || _store == null) return;
-        _finished = true;
+
+        // 還開著的階段先收掉（例外直接離開、沒走到各自的 Complete），結束列才看得到完整的階段
+        List<PhaseScope> open;
+        lock (_countLock) open = _openPhases.ToList();
+        foreach (var phase in open) phase.Dispose();
 
         try
         {
-            _target?.Detach();
-            _run.FinishedAt = DateTime.Now;
-            _run.ExitCode = exitCode;
-            _store.FinishRun(_run);
+            lock (_rowLock)
+            {
+                BatchRun final;
+                lock (_countLock)
+                {
+                    if (_finished) return;
+                    _finished = true;
+                    _run.FinishedAt = DateTime.Now;
+                    _run.ExitCode = exitCode;
+                    // 上面收階段與進鎖之間才開、或 Complete 已過了只做一次的閘門但還沒取到鎖的階段：
+                    // 直接掃紀錄本身，沒有訖的在同一把鎖內收掉，結束列不留永遠「進行中」的階段
+                    var implicitOutcome = ImplicitOutcome();
+                    foreach (var record in _run.Phases ?? Enumerable.Empty<RunPhaseRecord>())
+                    {
+                        if (record.FinishedAt != null) continue;
+                        record.FinishedAt = _run.FinishedAt;
+                        record.Outcome = implicitOutcome;
+                    }
+                    foreach (var straggler in _openPhases) straggler.Abandon();
+                    _openPhases.Clear();
+                    final = _run.Snapshot();
+                }
+                FlushOutputTail();
+                // 停止收件並排空：結束列落地前，所有已記錄的警告與診斷行都已寫完
+                RunLogCapture.Unregister(_scopeToken);
+                DrainQueue();
+                _scope?.Dispose();
+                _scope = null;
+                // 排空時可能多了一筆「佇列已滿」說明並計入警告數，結束列要含它
+                lock (_countLock) final = _run.Snapshot();
+                _store.FinishRun(final);
+            }
         }
         catch (Exception ex)
         {
+            RunLogCapture.Unregister(_scopeToken);
             Log.Warn(ex, "批次執行紀錄回填失敗：{0}", ex.Message);
         }
     }
 
-    private void OnLogRecorded(string level)
+    /// <summary>
+    /// 常駐 target 分派進來的事件（在記 log 的執行緒上同步呼叫）：只做記憶體內的計數與入佇列，不碰資料庫。
+    /// 計數不受佇列上限影響（丟棄的只是診斷行，不是警告數）。
+    /// </summary>
+    private void Capture(LogEventInfo logEvent)
+    {
+        // 寫入自己失敗時記的警告不能再被擷取回同一條寫入路徑（呼叫端直接寫的路徑上它帶著本趟識別），否則寫入一直失敗就無限遞迴
+        if (_writingRow) return;
+        var level = logEvent.Level.Name;
+        var shortLogger = RunLogCapture.ShortLoggerName(logEvent.LoggerName);
+        OnLogRecorded(level, shortLogger);
+        _queue?.TryEnqueueCaptured(new BatchRunLog
+        {
+            RunId = _run.RunId,
+            LoggedAt = logEvent.TimeStamp,
+            Level = level,
+            Logger = shortLogger,
+            Message = logEvent.FormattedMessage,
+            ExceptionText = logEvent.Exception?.ToString()
+        });
+    }
+
+    private void OnLogRecorded(string level, string loggerName)
     {
         lock (_countLock)
         {
-            if (level is "Error" or "Fatal") _run.ErrorCount++;
-            else if (level == "Warn") _run.WarnCount++;
+            if (level is "Error" or "Fatal")
+            {
+                _run.ErrorCount++;
+            }
+            else if (level == "Warn")
+            {
+                if (!IsWarnCountExemptLogger(loggerName))
+                    _run.WarnCount++;
+            }
         }
     }
 
-    private void Append(string level, string logger, string message, string? exceptionText)
+    /// <summary>佇列滿而丟棄時寫了一筆說明：這件事本身就是這趟的一個警告</summary>
+    private void OnDropNoteWritten(long dropped) => OnLogRecorded("Warn", RunLogQueue.DropNoteLogger);
+
+    /// <summary>等已入佇列的行寫完（排空失敗只記本地 log，不中斷結束流程）</summary>
+    private void DrainQueue()
+    {
+        var queue = _queue;
+        if (queue == null) return;
+        if (!queue.Complete(TimeSpan.FromSeconds(30)))
+            Log.Warn("執行紀錄寫入佇列 30 秒內沒有排空，結束列照常寫出（部分診斷行可能缺漏）");
+    }
+
+    [ThreadStatic]
+    private static bool _writingRow;
+
+    private void WriteLogRow(BatchRunLog row)
     {
         if (_store == null) return;
-
+        var outer = _writingRow;
+        _writingRow = true;
         try
         {
-            _store.AppendLog(new BatchRunLog
-            {
-                RunId = _run.RunId,
-                LoggedAt = DateTime.Now,
-                Level = level,
-                Logger = logger,
-                Message = message,
-                ExceptionText = exceptionText
-            });
+            _store.AppendLog(row);
         }
         catch (Exception ex)
         {
             Log.Warn(ex, "批次執行紀錄寫入失敗：{0}", ex.Message);
         }
+        finally
+        {
+            _writingRow = outer;
+        }
+    }
+
+    private void Append(string level, string logger, string message, string? exceptionText, DateTime? loggedAt = null)
+    {
+        if (_store == null) return;
+
+        var row = new BatchRunLog
+        {
+            RunId = _run.RunId,
+            LoggedAt = loggedAt ?? DateTime.Now,
+            Level = level,
+            Logger = logger,
+            Message = message,
+            ExceptionText = exceptionText
+        };
+        // 與擷取事件同一條佇列才保有先後順序；佇列已結束（結束後才補寫的行）直接寫
+        if (_queue is { } queue && queue.TryEnqueueForced(row)) return;
+        WriteLogRow(row);
     }
 
     /// <summary>
@@ -154,76 +602,7 @@ public class BatchRunRecorder : IDisposable
         }
 
         Finish(_run.ExitCode ?? 1);
-    }
-
-    /// <summary>
-    /// 把 NLog 的 Warn 以上事件轉寫進執行紀錄。
-    /// 用 target 而不是在各處加呼叫：既有程式碼已經在該記的地方記了 log，
-    /// 逐處改呼叫既繁瑣又一定會漏。
-    /// </summary>
-    private class BatchRunNLogTarget : TargetWithLayout
-    {
-        private readonly BatchRunStore _store;
-        private readonly long _runId;
-        private readonly Action<string> _onRecorded;
-
-        public BatchRunNLogTarget(BatchRunStore store, long runId, Action<string> onRecorded)
-        {
-            _store = store;
-            _runId = runId;
-            _onRecorded = onRecorded;
-            Name = "batchrun";
-        }
-
-        public void Attach()
-        {
-            var config = LogManager.Configuration;
-            if (config == null) return;
-
-            config.AddTarget(this);
-            config.AddRule(LogLevel.Warn, LogLevel.Fatal, this);
-            LogManager.ReconfigExistingLoggers();
-        }
-
-        public void Detach()
-        {
-            var config = LogManager.Configuration;
-            if (config == null) return;
-
-            config.RemoveTarget(Name);
-            LogManager.ReconfigExistingLoggers();
-        }
-
-        protected override void Write(LogEventInfo logEvent)
-        {
-            try
-            {
-                var level = logEvent.Level.Name;
-                _onRecorded(level);
-
-                _store.AppendLog(new BatchRunLog
-                {
-                    RunId = _runId,
-                    LoggedAt = logEvent.TimeStamp,
-                    Level = level,
-                    Logger = ShortLoggerName(logEvent.LoggerName),
-                    Message = logEvent.FormattedMessage,
-                    ExceptionText = logEvent.Exception?.ToString()
-                });
-            }
-            catch
-            {
-                // 這裡在 NLog 的寫入路徑上——拋出例外會讓記 log 這件事本身變成故障點。
-                // 執行紀錄寫不進去是可惜，讓分析因此中斷是更糟的結果
-            }
-        }
-
-        private static string ShortLoggerName(string? loggerName)
-        {
-            if (string.IsNullOrEmpty(loggerName)) return string.Empty;
-
-            var lastDot = loggerName.LastIndexOf('.');
-            return lastDot >= 0 ? loggerName[(lastDot + 1)..] : loggerName;
-        }
+        _scope?.Dispose();
+        _scope = null;
     }
 }

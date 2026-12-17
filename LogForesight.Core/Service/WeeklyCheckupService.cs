@@ -24,6 +24,7 @@ internal class WeeklyCheckupService
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
     private const int MaxSignatureLines = 40;
+    private const int MaxPrtgLines = 20;
     private const int MaxLastConclusionChars = 300;
     private const int MaxOutputTokens = 1536;
 
@@ -31,7 +32,7 @@ internal class WeeklyCheckupService
         "你是資深 Windows Server 維運與資安分析師，同時也是把技術判讀翻譯成白話的溝通者。" +
         "程式已確定這段期間內有值得回顧的訊號（風險日、趨勢異常或關聯訊號），你的工作是把它們" +
         "接續上次體檢的結論，寫成一段給不懂 Event Log 的人也能看懂的回顧文字——不要引用 Event ID 或" +
-        "程式碼層級術語，只根據使用者提供的資料撰寫，不要臆測資料中不存在的事件。" + PromptGuidelines.Language +
+        "程式碼層級術語，只根據使用者提供的資料撰寫，不要臆測資料中不存在的事件。" + PromptDataFence.SystemNotice + PromptGuidelines.Language +
         "直接以 { 開始輸出，不要有任何前言、推理過程或說明文字，也不要使用 markdown code fence，" +
         "回覆的第一個字元必須是 {，只輸出一個符合使用者指定結構的 JSON 物件。";
 
@@ -72,13 +73,18 @@ internal class WeeklyCheckupService
     }
 
     /// <param name="intervalDays">體檢窗口天數，通常等於 <see cref="AnalysisSettings.CheckupIntervalDays"/></param>
-    /// <param name="host">主機識別，單機情境留空即可</param>
+    /// <param name="host">主機識別。null 時退回本機（<c>Environment.MachineName</c>，host_id 未知）</param>
     /// <param name="useAi">false＝AI 未設定（docs/archive/FEEDBACK-7-PLAN.md）。窗口內無訊號時不受影響
     /// （本來就不呼叫 AI）；有訊號時不嘗試呼叫，回傳 Completed=false 讓呼叫端沿用既有
     /// 「未完成不寫入歷史、下次執行自動補跑」語意——AI 設定好之後這期的體檢會自動補上。</param>
-    public async Task<WeeklyCheckupResult> RunAsync(DateTime checkupDate, int intervalDays, string serverDescription = "", string host = "", bool useAi = true)
+    public async Task<WeeklyCheckupResult> RunAsync(DateTime checkupDate, int intervalDays, string serverDescription = "", HostKey? host = null, bool useAi = true,
+        CancellationToken ct = default)
     {
-        var window = _historyReader.ReadRecent(checkupDate, intervalDays);
+        ct.ThrowIfCancellationRequested();
+        // 週檢是「日誌分析過的日子」的回顧：只有 PRTG 訊號的主機日（當日沒有日誌分析）不算分析天數、
+        // 也不拿它的風險觸發 AI 敘事（docs/PRTG-SPEC.md §9）
+        var window = _historyReader.ReadRecent(checkupDate, intervalDays)
+            .Where(record => record.LogSource != AnalysisLogSource.Prtg).ToList();
 
         // 確定性閘門：窗口內三層（風險等級/趨勢異常/關聯訊號）皆無訊號時，不呼叫 AI——
         // 安靜的期間沒有故事可講，直接寫固定結論。TrendAlerts 已含 SlowTrendAnalyzer 的慢速惡化告警，
@@ -120,7 +126,8 @@ internal class WeeklyCheckupService
         var prompt = BuildPrompt(checkupDate, window, serverDescription, lastCheckup);
 
         var result = await _aiService.ChatJsonAsync<WeeklyCheckupAiResult>(prompt, SystemPrompt,
-            validate: r => r.Conclusion.Length > 0, maxTokens: MaxOutputTokens, label: $"checkup-{checkupDate:yyyyMMdd}");
+            validate: r => r.Conclusion.Length > 0, maxTokens: MaxOutputTokens, label: $"checkup-{checkupDate:yyyyMMdd}", ct: ct);
+        ct.ThrowIfCancellationRequested();
 
         var outcome = new WeeklyCheckupResult { CheckupDate = checkupDate };
 
@@ -143,11 +150,15 @@ internal class WeeklyCheckupService
         // 檔名沿用既有 "_週檢.txt" 慣例（docs/archive/HISTORY.md 已承諾「輸出不變」），內部語意雖已從
         // 固定星期改為 due-date 輪巡，但對外的檔案格式與既有部署/查閱習慣不需要跟著變動
         var fileName = $"{checkupDate:yyyy-MM-dd}_週檢.txt";
+        // 抑制設定只讀一次：生效中抑制段與靜音到期段共用同一份讀取結果；store 為 null 時兩段都略過
+        var allSuppressions = _suppressionStore != null ? _suppressionStore.LoadAll() : new List<RuleSuppression>();
         var activeSuppressions = _suppressionStore != null
-            ? SuppressionFilter.ActiveForHost(_suppressionStore.LoadAll(), Environment.MachineName, _hostGroupIds, DateTime.Now)
+            ? SuppressionFilter.ActiveForHost(allSuppressions, Environment.MachineName, _hostGroupIds, DateTime.Now)
             : new List<RuleSuppression>();
-        var content = BuildReportText(checkupDate, window, outcome, activeSuppressions);
-        outcome.ReportFile = await _reportSink.WriteAsync(ReportKind.WeeklyCheckup, host, fileName, content);
+        var content = BuildReportText(checkupDate, window, outcome, activeSuppressions, allSuppressions);
+        ct.ThrowIfCancellationRequested();
+        outcome.ReportFile = await _reportSink.WriteAsync(ReportKind.WeeklyCheckup,
+            host ?? new HostKey { HostName = Environment.MachineName }, fileName, content);
 
         Log.Info("{Date:yyyy-MM-dd} 體檢完成：有發現={HasFindings}", checkupDate, outcome.HasFindings);
         return outcome;
@@ -165,28 +176,37 @@ internal class WeeklyCheckupService
                       "（程式已確定這段期間內有風險日、趨勢異常或關聯訊號），請做期間回顧，" +
                       "把這些已確定的訊號接續之前的脈絡寫成一段給人看的回顧文字。");
 
+        // 段落標題與程式寫的指引句留在界線外；伺服器描述、上次體檢結論、每日摘要、簽章與 PRTG 名稱這些外部文字
+        // 經 PromptDataFence 逐區塊包住（同一份 fence，隨機值相同、聲明只出現一次）。
+        var fence = new PromptDataFence();
+
         if (serverDescription.Length > 0)
         {
-            sb.AppendLine($"【伺服器環境】{serverDescription}");
+            sb.AppendLine();
+            sb.AppendLine("【伺服器環境】");
+            sb.Append(fence.Block(serverDescription));
         }
 
         if (lastCheckup != null)
         {
             sb.AppendLine();
-            sb.AppendLine($"【上次體檢結論】（{lastCheckup.CheckupDate:yyyy-MM-dd}）{TextTruncation.Truncate(lastCheckup.Conclusion, MaxLastConclusionChars)}");
+            sb.AppendLine($"【上次體檢結論】（{lastCheckup.CheckupDate:yyyy-MM-dd}）");
+            sb.Append(fence.Block(TextTruncation.Truncate(lastCheckup.Conclusion, MaxLastConclusionChars)));
         }
 
         sb.AppendLine();
         sb.AppendLine("【每日風險與摘要】");
+        var dayData = new StringBuilder();
         foreach (var day in window)
         {
             // day.AiAnalyzed 守衛（回饋十四輪 B2，比照 AnalysisPromptBuilder 同一守衛）：Summary
             // 在「AI 排隊中」（AiPending）與「統計模式／低風險跳過 AI」時是程式寫的樣板字串
             // （如「（統計已完成，AI 分析排隊中）」「今日無異常訊號…」），不是真正的 AI 判讀。
             // 不加這道守衛，體檢 prompt 會把樣板字串當成「當日結論」引給 AI，把它當真敘事引用。
-            sb.AppendLine($"- {day.Date:MM-dd}：風險{day.RiskLevel}，錯誤{day.ErrorCount} 警告{day.WarningCount} 稽核{day.AuditEventCount}" +
+            dayData.AppendLine($"- {day.Date:MM-dd}：風險{day.RiskLevel}，錯誤{day.ErrorCount} 警告{day.WarningCount} 稽核{day.AuditEventCount}" +
                           (day.AiAnalyzed && day.Summary.Length > 0 ? $"，結論：{TextTruncation.Truncate(day.Summary, 60)}" : ""));
         }
+        sb.Append(fence.Block(dayData.ToString()));
 
         // 每個簽章一行，含窗口內逐日次數——彙整由程式先算好（確定性計算），AI 只需解讀不需自己加總
         var signatureLines = BuildSignatureLines(window);
@@ -194,13 +214,34 @@ internal class WeeklyCheckupService
         {
             sb.AppendLine();
             sb.AppendLine("【本期各問題簽章的逐日次數】（依嚴重度排序，程式已彙整，只需解讀趨勢）");
+            var data = new StringBuilder();
             foreach (var line in signatureLines.Take(MaxSignatureLines))
             {
-                sb.AppendLine($"- {line}");
+                data.AppendLine($"- {line}");
             }
+            sb.Append(fence.Block(data.ToString()));
             if (signatureLines.Count > MaxSignatureLines)
             {
                 sb.AppendLine($"（另有 {signatureLines.Count - MaxSignatureLines} 種較低嚴重度的簽章未逐項列出）");
+            }
+        }
+
+        // PRTG finding 自成一段（比照 AnalysisPromptBuilder）：Count 恆 1、EventId 恆 0，混在事件列裡
+        // 讀不出意義，且同一規則跨 sensor 會被合成一列——這裡依 EventKey（規則代碼＋objid）逐 sensor 列出
+        var prtgLines = BuildPrtgLines(window);
+        if (prtgLines.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("【PRTG 監控訊號】（獨立來源 finding，由程式依規則確定性判定；與事件日誌在同一觀察期出現不表示資源或時間相符）");
+            var data = new StringBuilder();
+            foreach (var line in prtgLines.Take(MaxPrtgLines))
+            {
+                data.AppendLine(line);
+            }
+            sb.Append(fence.Block(data.ToString()));
+            if (prtgLines.Count > MaxPrtgLines)
+            {
+                sb.AppendLine($"另有 {prtgLines.Count - MaxPrtgLines} 項 PRTG 訊號未列出");
             }
         }
 
@@ -225,7 +266,8 @@ internal class WeeklyCheckupService
 
         foreach (var day in window)
         {
-            foreach (var issue in day.TopIssues)
+            // PRTG finding 另成一段（見 BuildPrtgLines），不混進事件簽章列
+            foreach (var issue in day.TopIssues.Where(i => !PrtgFindingMapper.IsPrtg(i)))
             {
                 var key = (issue.LogName, issue.Source, issue.EventId);
                 if (!bySignature.TryGetValue(key, out var entry))
@@ -254,6 +296,33 @@ internal class WeeklyCheckupService
             .ToList();
     }
 
+    /// <summary>
+    /// 窗口內未抑制的 PRTG finding 依 EventKey 分組，每組一行：最高嚴重度、規則描述、命中天數、
+    /// 規則代碼與最近一天的明細。排序＝最高嚴重度降冪、再依命中天數降冪。
+    /// </summary>
+    private static List<string> BuildPrtgLines(List<DailyAnalysisRecord> window)
+    {
+        return window
+            .SelectMany(d => d.TopIssues
+                .Where(i => PrtgFindingMapper.IsPrtg(i) && !i.Suppressed)
+                .Select(i => (d.Date, Issue: i)))
+            .GroupBy(x => x.Issue.EventKey, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var latest = g.OrderByDescending(x => x.Date).First();
+                var severity = g.Max(x => x.Issue.Severity);
+                var days = g.Select(x => x.Date.Date).Distinct().Count();
+                PrtgFindingMapper.TryGetRuleCode(latest.Issue.Source, out var code);
+                var detail = latest.Issue.SampleMessages.FirstOrDefault() ?? string.Empty;
+                return (Severity: severity, Days: days,
+                    Line: $"- [{severity}] {(string.IsNullOrWhiteSpace(latest.Issue.KnownIssue) ? $"PRTG 規則 {code}" : latest.Issue.KnownIssue)}：窗口內 {days} 天（{code}），最近一次：{detail}");
+            })
+            .OrderByDescending(x => x.Severity)
+            .ThenByDescending(x => x.Days)
+            .Select(x => x.Line)
+            .ToList();
+    }
+
     /// <summary>簡單的粗略判定（給 AI 一個提示字樣，不是精確統計檢定；權威判定由 SlowTrendAnalyzer 負責）：
     /// 後半窗口總量明顯高於前半窗口</summary>
     private static bool IsRisingAcrossWindow(List<int> dailyCounts)
@@ -270,7 +339,7 @@ internal class WeeklyCheckupService
     }
 
     private static string BuildReportText(DateTime checkupDate, List<DailyAnalysisRecord> window, WeeklyCheckupResult outcome,
-        List<RuleSuppression> activeSuppressions)
+        List<RuleSuppression> activeSuppressions, List<RuleSuppression> allSuppressions)
     {
         var sb = new StringBuilder();
         sb.AppendLine("══════════════════════════════════════════════════════════");
@@ -317,7 +386,7 @@ internal class WeeklyCheckupService
                 {
                     // 物件版重載（含 EventKey 第五段，理由同 LogAnalysisService 的標記邏輯）
                     SuppressionTargetTypes.Signature => window.SelectMany(d => d.TopIssues)
-                        .Where(i => string.Equals(IssueSignatureKey.For(i), s.SignatureKey, StringComparison.OrdinalIgnoreCase))
+                        .Where(i => IssueSignatureKeyComparer.Instance.Equals(IssueSignatureKey.For(i), s.SignatureKey))
                         .Sum(i => i.Count),
                     // 舊紀錄無 CorrelationAlertRefs（回饋十五輪 A 之前寫入），這裡會低估、不會誤報——
                     // 與專案一貫的零遷移降級原則一致，寧可少算也不編造一個查無來源的數字
@@ -331,7 +400,39 @@ internal class WeeklyCheckupService
             }
         }
 
+        AppendExpiringMutes(sb, checkupDate, window, allSuppressions);
+
         return sb.ToString();
+    }
+
+    /// <summary>靜音到期窗口：迄日落在 [體檢日, 體檢日＋此值]（含首尾，共 7 天）</summary>
+    private const int ExpiringMuteWindowDays = 6;
+
+    /// <summary>
+    /// 7 天內到期、且本期仍有發生的問題靜音：到期後告警會恢復，提醒先確認問題是否已排除。
+    /// 來源是合成的 <see cref="SuppressionTargetTypes.IssueMute"/> 抑制項目（已生效：起日不晚於體檢日）。
+    /// 沒有符合項目時不輸出段落。
+    /// </summary>
+    private static void AppendExpiringMutes(StringBuilder sb, DateTime checkupDate, List<DailyAnalysisRecord> window,
+        List<RuleSuppression> allSuppressions)
+    {
+        var day = checkupDate.Date;
+        var lines = allSuppressions
+            .Where(s => s.TargetType == SuppressionTargetTypes.IssueMute
+                        && s.SourceName != null && s.EventId != null && s.MuteFrom != null && s.MuteTo != null
+                        && s.MuteFrom.Value.Date <= day
+                        && s.MuteTo.Value.Date >= day && s.MuteTo.Value.Date <= day.AddDays(ExpiringMuteWindowDays))
+            .Select(s => (Mute: s, Count: window.SelectMany(d => d.TopIssues)
+                .Where(i => i.EventId == s.EventId && SourceKeyComparer.Instance.Equals(i.Source, s.SourceName))
+                .Sum(i => i.Count)))
+            .Where(x => x.Count > 0)
+            .ToList();
+        if (lines.Count == 0) return;
+
+        sb.AppendLine();
+        sb.AppendLine("■ 7 天內到期的靜音（到期後恢復告警，請確認問題是否已排除）");
+        foreach (var (s, n) in lines)
+            sb.AppendLine($"  - {s.SourceName}/{s.EventId}：靜音至 {s.MuteTo:yyyy-MM-dd}，本期仍發生 {n} 次｜原因：{s.Reason}");
     }
 
     private class WeeklyCheckupAiResult

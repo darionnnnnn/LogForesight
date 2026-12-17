@@ -1,3 +1,4 @@
+using LogForesight.Core.Models;
 using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Services;
@@ -21,6 +22,7 @@ public class IssueRankingBuilder
 {
     private readonly IIssueAggregateQuery _aggregates;
     private readonly IHostStore _hosts;
+    private readonly IIssueExclusionSource _exclusions;
     private readonly IssueHandlingRollupQuery? _rollup;
     private readonly TopIssueBackfiller? _backfiller;
     private readonly StorageBackend? _backend;
@@ -37,6 +39,7 @@ public class IssueRankingBuilder
     public IssueRankingBuilder(
         IIssueAggregateQuery aggregates,
         IHostStore hosts,
+        IIssueExclusionSource exclusions,
         IssueHandlingRollupQuery? rollup = null,
         TopIssueBackfiller? backfiller = null,
         StorageBackend? backend = null,
@@ -46,6 +49,7 @@ public class IssueRankingBuilder
     {
         _aggregates = aggregates;
         _hosts = hosts;
+        _exclusions = exclusions;
         _rollup = rollup;
         _backfiller = backfiller;
         _backend = backend;
@@ -101,39 +105,49 @@ public class IssueRankingBuilder
     /// 傳進來就不再自己打一次整份主機表（報表一次請求原本要載入三次）。null 時退回自行查詢。
     /// 只用來查主機分級，而分級只問「本期有命中的主機」，那些主機必然在可見範圍內。
     /// </summary>
-    public List<IssueRankingDto> Build(
+    public IReadOnlyList<IssueRankingDto> Build(
         DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds, int totalHosts,
-        IReadOnlyCollection<WebHost>? hostSnapshot = null)
+        IReadOnlyCollection<WebHost>? hostSnapshot = null) =>
+        Build(_exclusions.Current(), from, to, visibleHostIds, totalHosts, hostSnapshot);
+
+    /// <summary>
+    /// 同上，靜音排除條件由呼叫端傳入：儀表板／報表在同一次請求只取一次
+    /// <see cref="IIssueExclusionSource.Current"/>，這份排行與同頁其他查詢才會用同一份規則。
+    /// 機房首見日不套靜音（見該呼叫處註解），其餘聚合一律套用。
+    /// </summary>
+    public IReadOnlyList<IssueRankingDto> Build(
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds, int totalHosts,
+        IReadOnlyCollection<WebHost>? hostSnapshot)
     {
         // 跨請求快取（回饋二十七輪作業 F4）：儀表板與報表共用這份投影，
         // 使用者在兩頁間切換時同一組聚合幾秒內會被整套重算——短 TTL 內直接沿用
-        var cacheKey = _cache == null ? null : IssueRankingCache.KeyOf(from, to, visibleHostIds, totalHosts);
-        if (cacheKey != null)
+        var cacheVersion = _cache?.Version ?? 0;
+        var cacheKey = _cache == null ? null : IssueRankingCache.KeyOf(cacheVersion, from, to, visibleHostIds, totalHosts, exclusion.CacheToken);
+        return cacheKey == null
+            ? Compute()
+            : _cache!.GetOrAdd(cacheKey, cacheVersion, Compute);
+
+        List<IssueRankingDto> Compute()
         {
-            var cached = _cache!.TryGet(cacheKey);
-            if (cached != null) return cached;
+            var periodDays = Math.Max(1, (to.Date - from.Date).Days + 1);
+
+            // 前期對比用**等長**的前一個期間——拿一週跟一個月比毫無意義（沿用報表既有規則）
+            var previousTo = from.Date.AddDays(-1);
+            var previousFrom = previousTo.AddDays(-periodDays + 1);
+            // 鍵一律正規化成大寫（回饋二十輪 I）：Aggregate 已把大小寫不同的同名來源合併成一筆，
+            // 但輸出的 Source 是該期間內任一個原始寫法——本期與前期各自取到的寫法可能不同，
+            // 用原始字串當鍵會讓前期對比靜默落空、老問題被當成新問題
+            // 前一期只用得到主機數與總次數，走輕量聚合
+            var previous = _aggregates.AggregateHostTotals(exclusion, previousFrom, previousTo, visibleHostIds)
+                .ToDictionary(a => IssueProfile.KeyOf(a.Source, a.EventId));
+
+            var current = _aggregates.Aggregate(exclusion, from, to, visibleHostIds);
+            return BuildFromAggregates(exclusion, current, previous, from, to, visibleHostIds, totalHosts, hostSnapshot, periodDays);
         }
-
-        var periodDays = Math.Max(1, (to.Date - from.Date).Days + 1);
-
-        // 前期對比用**等長**的前一個期間——拿一週跟一個月比毫無意義（沿用報表既有規則）
-        var previousTo = from.Date.AddDays(-1);
-        var previousFrom = previousTo.AddDays(-periodDays + 1);
-        // 鍵一律正規化成大寫（回饋二十輪 I）：Aggregate 已把大小寫不同的同名來源合併成一筆，
-        // 但輸出的 Source 是該期間內任一個原始寫法——本期與前期各自取到的寫法可能不同，
-        // 用原始字串當鍵會讓前期對比靜默落空、老問題被當成新問題
-        var previous = _aggregates.Aggregate(previousFrom, previousTo, visibleHostIds)
-            .ToDictionary(a => IssueProfile.KeyOf(a.Source, a.EventId));
-
-        var current = _aggregates.Aggregate(from, to, visibleHostIds);
-        var result = BuildFromAggregates(current, previous, from, to, visibleHostIds, totalHosts, hostSnapshot, periodDays);
-
-        if (cacheKey != null) _cache!.Set(cacheKey, result);
-        return result;
     }
 
     private List<IssueRankingDto> BuildFromAggregates(
-        List<IssueAggregate> current, Dictionary<(string SourceUpper, int EventId), IssueAggregate> previous,
+        IssueExclusion exclusion, List<IssueAggregate> current, Dictionary<(string SourceUpper, int EventId), IssueHostTotals> previous,
         DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds, int totalHosts,
         IReadOnlyCollection<WebHost>? hostSnapshot, int periodDays)
     {
@@ -144,8 +158,11 @@ public class IssueRankingBuilder
         var issuesOnPage = current.Select(a => (a.Source, a.EventId)).Distinct().ToList();
         var (baselineFrom, baselineTo) = IssueBaselineCalculator.Window(to);
         var baselines = IssueBaselineCalculator.Compute(
-            _aggregates.DailyHostCounts(issuesOnPage, baselineFrom, baselineTo, visibleHostIds));
-        var fleetFirstSeen = _aggregates.FirstSeenFor(issuesOnPage);
+            _aggregates.DailyHostCounts(exclusion, issuesOnPage, baselineFrom, baselineTo, visibleHostIds,
+                // 與本方法主聚合（Build 的 Aggregate）同一個值：排行不限日風險等級
+                dayRiskLevels: null));
+        // 靜音不排除：機房首見日是跨主機的機房級事實，與顯示決定無關
+        var fleetFirstSeen = _aggregates.FirstSeenFor(IssueExclusion.None, issuesOnPage);
 
         // 規則白話說明：以當頁問題為範圍批次查表（反映 Web 編輯），不在逐列時重覆讀取規則檔
         var rules = KnownIssueCatalog.ResolveRules(_rules);
@@ -156,14 +173,53 @@ public class IssueRankingBuilder
 
         // PriorityScore 的 tierW（§G3）：受影響主機各自的分級，取最高者代表這個問題的分級權重——
         // 一台核心主機中鏢，即使其餘都是測試機，也不該被稀釋成「一般」
-        var hostIdsByIssue = _aggregates.HostIdsByIssue(issuesOnPage, from, to, visibleHostIds);
+        var hostIdsByIssue = _aggregates.HostIdsByIssue(exclusion, issuesOnPage, from, to, visibleHostIds);
         var tierByHostId = (hostSnapshot ?? _hosts.GetAll()).ToDictionary(h => h.HostId, h => h.Tier);
 
         // 處理概況（§10.6）：由本類別內建計算，不留給呼叫端傳字典——這個參數過去就是
         // 「呼叫端自己組字典」的形式存在，結果兩個正式呼叫端都忘了傳，一直是死碼
         // （回饋十九輪查證抓到）。_rollup 為 null 時（測試未注入）OpenHostCount／
         // ResolvedHostCount 維持 0，不影響其餘欄位。
-        var handlingByIssue = _rollup?.Build(current, from, to, visibleHostIds);
+        var handlingByIssue = _rollup?.Build(exclusion, current, from, to, visibleHostIds);
+
+        // PRTG 30 日誤報窗：該簽章在期間內每台主機的最近一次出現都被誤報窗涵蓋，才標註 MarkedFalsePositive
+        //（只有部分主機標了誤報時，其餘主機仍是未處理的出現，不得整列顯示「已標誤報」）
+        var prtgIssues = current.Where(a => Core.Service.PrtgFindingMapper.TryGetRuleCode(a.Source, out _)).ToList();
+        var prtgOccurrenceCounts = new Dictionary<(string SourceUpper, int EventId), (int Total, int Covered)>();
+        if (prtgIssues.Count > 0 && _backend != null)
+        {
+            var prtgKeys = prtgIssues.Select(a => (a.Source, a.EventId)).Distinct().ToList();
+            var occurrences = _aggregates.LatestOccurrences(exclusion, prtgKeys, from, to, visibleHostIds);
+            if (occurrences.Count > 0)
+            {
+                var hostsById = (hostSnapshot ?? _hosts.GetAll()).ToDictionary(h => h.HostId);
+                var hostNames = occurrences
+                    .Select(o => hostsById.TryGetValue(o.HostId, out var h) ? h.HostName : null)
+                    .Where(n => n != null)
+                    .Select(n => n!)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (hostNames.Count > 0)
+                {
+                    var queryFrom = PrtgFalsePositiveWindow.HandlingLookbackFrom(from);
+                    var handlingsByHost = _backend.IssueHandlingStore().GetMany(hostNames, queryFrom, to)
+                        .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var occurrence in occurrences)
+                    {
+                        if (IssueSignatureKey.TryParseSignature(occurrence.IssueKey) is not { } sig) continue;
+                        var key = IssueProfile.KeyOf(sig.Source, sig.EventId);
+                        var covered = hostsById.TryGetValue(occurrence.HostId, out var host)
+                            && handlingsByHost.TryGetValue(host.HostName, out var hostHandlings)
+                            && PrtgFalsePositiveWindow.Covering(occurrence.IssueKey, occurrence.LastSeen, hostHandlings) != null;
+                        var counts = prtgOccurrenceCounts.GetValueOrDefault(key);
+                        prtgOccurrenceCounts[key] = (counts.Total + 1, counts.Covered + (covered ? 1 : 0));
+                    }
+                }
+            }
+        }
 
         // 距今天數以查詢期間的 to 為準，不是另外抓一次真實今天（回饋十九輪批次C）：
         // 分析資料只到昨天，呼叫端（Dashboard/Report）傳的 to 本來就是「現在能看到的最後一天」；
@@ -176,7 +232,7 @@ public class IssueRankingBuilder
             {
                 previous.TryGetValue(IssueProfile.KeyOf(a.Source, a.EventId), out var prev);
                 var rollup = LookupRollup(handlingByIssue, a);
-                var baselineKey = (SourceKey: a.Source.ToUpperInvariant(), a.EventId);
+                var baselineKey = (SourceKey: WorkOrderIssueKey.SourceKeyOf(a.Source), a.EventId);
                 baselines.TryGetValue(baselineKey, out var baseline);
                 fleetFirstSeen.TryGetValue(baselineKey, out var firstSeenInFleet);
                 var resolvedFleetFirstSeen = firstSeenInFleet == default ? a.FirstSeen : firstSeenInFleet;
@@ -187,7 +243,7 @@ public class IssueRankingBuilder
                     : WebHost.TierStandard;
 
                 var score = IssuePriorityScorer.Score(new IssuePriorityScorer.ScoreInput(
-                    MaxSeverity: (IssueSeverity)a.MaxSeverityRank,
+                    MaxSeverity: LegacySeverityRank.ToSeverity(a.MaxSeverityRank),
                     HostRatio: totalHosts > 0 ? (double)a.HostCount / totalHosts : 0,
                     BaselineDeviationMultiplier: baseline.DeviationMultiplier,
                     FleetFirstSeenDaysAgo: Math.Max(0, (today - resolvedFleetFirstSeen.Date).Days),
@@ -195,12 +251,16 @@ public class IssueRankingBuilder
                     HostCount: a.HostCount,
                     HighestAffectedTier: highestTier));
 
+                var markedFalsePositive = prtgOccurrenceCounts.TryGetValue(IssueProfile.KeyOf(a.Source, a.EventId), out var fpCounts)
+                    && fpCounts.Total > 0 && fpCounts.Covered == fpCounts.Total;
+
                 return new IssueRankingDto
                 {
                     Source = a.Source,
                     EventId = a.EventId,
+                    IssueLabel = IssueNames.ForRules(rules, a.Source, a.EventId),
                     Category = a.Category,
-                    MaxSeverity = ((IssueSeverity)a.MaxSeverityRank).ToString(),
+                    MaxSeverity = LegacySeverityRank.ToSeverity(a.MaxSeverityRank).ToString(),
                     HostCount = a.HostCount,
                     DayCount = a.DayCount,
                     TotalCount = (int)Math.Min(a.TotalCount, int.MaxValue),
@@ -220,6 +280,7 @@ public class IssueRankingBuilder
 
                     OpenHostCount = rollup?.OpenHostCount ?? 0,
                     ResolvedHostCount = rollup?.ResolvedHostCount ?? 0,
+                    MarkedFalsePositive = markedFalsePositive,
 
                     BaselineMedianHostCount = baseline.MedianHostCount,
                     BaselineLatestHostCount = baseline.LatestHostCount,
@@ -241,7 +302,7 @@ public class IssueRankingBuilder
             // 那套排序看不出「這個問題今天特別該優先處理」。同分時仍以嚴重度→主機數→總次數
             // 為次要排序鍵，確保排序穩定、不會因為 SQL 回傳順序不保證而每次跑出不同順位
             .OrderByDescending(i => i.PriorityScore)
-            .ThenByDescending(i => Enum.TryParse<IssueSeverity>(i.MaxSeverity, out var s) ? (int)s : -1)
+            .ThenByDescending(i => InputParsing.TryParseDefinedEnum<IssueSeverity>(i.MaxSeverity, out var s) ? (int)s : -1)
             .ThenByDescending(i => i.HostCount)
             .ThenByDescending(i => i.TotalCount)
             .ToList();

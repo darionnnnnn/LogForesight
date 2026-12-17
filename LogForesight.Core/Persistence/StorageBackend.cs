@@ -1,7 +1,9 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using LogForesight.Core.Persistence.Sql;
+using LogForesight.Core.Service;
 using NLog;
 
 namespace LogForesight.Core.Persistence;
@@ -13,7 +15,7 @@ namespace LogForesight.Core.Persistence;
 /// <see cref="LogStore"/>／<see cref="RecordStore"/> 都重用同一個 DbContext 工廠，
 /// 不需要每次重新確認 schema。
 ///
-/// **全部資料走 SQL，無檔案**：分析紀錄以正規化列＋JSON 存（lf_daily_records/lf_top_issues），
+/// **業務資料走 SQL**（PRTG 暫存復原佇列除外）：分析紀錄以正規化列＋JSON 存（lf_daily_records/lf_top_issues），
 /// webdata 各 store 透過 <see cref="EfJsonBlobStore"/>（整份型 → lf_blobs）與
 /// <see cref="EfJsonLogStore"/>（append-only → lf_log_lines）走資料庫，store 業務邏輯不受
 /// 後端影響。LINQ 保持 provider 中立，SQLite 上跑合約測試驗證語意。
@@ -22,14 +24,52 @@ public class StorageBackend
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
+    // 每趟分析都會 new 一個 StorageBackend：設定類提示整個行程只記一次，不每趟洗版
+    private static int _sqliteKeysIgnoredWarned;
+    private static int _softHeapLimitLogged;
+
     private readonly Func<LfDbContext> _dbFactory;
     private readonly string _dbDesc;
+
+    /// <summary>資料根目錄（升級前的 <c>export\</c> 報告檔落點，供一次性遷移掃描）</summary>
+    private readonly string _dataRoot;
+
+    /// <summary>暫存恢復佇列使用的資料根目錄；業務資料仍以 SQL 為準。</summary>
+    public string DataRoot => _dataRoot;
+
+    /// <summary>
+    /// 交辦、靜音、觀察中這條路徑的時鐘：本類別建出的案件／處理／交辦／處理歷程 store 都用它判斷「現在」「今天」。
+    /// 預設系統時鐘（行為不變）；站台由 DI 注入同一個 <see cref="TimeProvider"/>，情境測試可換成可撥動的假時鐘。
+    /// 以 init 設定、不加建構式參數，才不必改動既有的建構點。
+    /// </summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>目前是否為 Sqlite 後端（建構時依設定決定；健康頁記憶體詳情用）。</summary>
+    public bool IsSqlite { get; }
+
+    /// <summary>
+    /// 讀取 SQLite 原生堆的目前用量與歷史高水位（位元組）。非 Sqlite 後端回 (null, null)。
+    /// SQLitePCL provider 尚未初始化時原生呼叫會擲例外，一律吞掉回 (null, null)——
+    /// 記憶體監測不得影響健康頁。
+    /// </summary>
+    public (long? Used, long? Highwater) TryReadSqliteHeap()
+    {
+        if (!IsSqlite) return (null, null);
+        try
+        {
+            return (SQLitePCL.raw.sqlite3_memory_used(), SQLitePCL.raw.sqlite3_memory_highwater(0));
+        }
+        catch (Exception)
+        {
+            return (null, null);
+        }
+    }
 
     public const int ForegroundCommandTimeoutSeconds = 60;
     public const int AnalysisCommandTimeoutSeconds = 300;
 
     /// <summary>Sqlite 未指定 ConnectionString 時，db 檔所在的子資料夾（相對於 DataRoot）。
-    /// 資料檔集中在此，與 <c>export\</c> 等產出目錄分開。</summary>
+    /// 資料檔集中在此，與診斷 log 等產出目錄分開。</summary>
     private const string DefaultSqliteDirectoryName = "Db";
 
     /// <summary>Sqlite 未指定 ConnectionString 時的 db 檔名</summary>
@@ -51,10 +91,25 @@ public class StorageBackend
     /// 僅對 SqlServer 生效：Sqlite 走本機檔案且本類別一律關掉 pooling（見
     /// <see cref="DisableSqlitePoolingIfUnset"/>），沒有池可限。</param>
     public StorageBackend(StorageSettings settings, string fallbackDir, int? maxPoolSize = null)
+        : this(settings, fallbackDir, maxPoolSize, null)
+    {
+    }
+
+    internal StorageBackend(StorageSettings settings, string fallbackDir, DbCommandInterceptor commandInterceptor)
+        : this(settings, fallbackDir, null, commandInterceptor)
+    {
+    }
+
+    private StorageBackend(StorageSettings settings, string fallbackDir, int? maxPoolSize,
+        DbCommandInterceptor? commandInterceptor)
     {
         DbContextOptions<LfDbContext> options;
-        if (settings.Type == "Sqlite")
+        IsSqlite = settings.IsSqlite;
+        long softHeapLimit = 0;
+        if (settings.IsSqlite)
         {
+            var (cacheSizeKb, mmapSizeBytes, softHeapLimitBytes) = SqlitePragmaInterceptor.ResolveMemorySettings(settings);
+            softHeapLimit = softHeapLimitBytes;
             string cs;
             if (string.IsNullOrWhiteSpace(settings.ConnectionString))
             {
@@ -69,10 +124,14 @@ public class StorageBackend
                 }
                 catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                 {
-                    // 帶上原始訊息：IOException 不一定是權限（例如 DataRoot 底下已有同名的
-                    // 「Db」檔案），只講權限會把診斷帶偏
-                    throw new InvalidOperationException(
-                        $"無法建立資料庫目錄「{dbDir}」（{ex.Message}）：請確認執行帳號對 " +
+                    // 依例外型別講出可能原因：IOException 不一定是權限（例如 DataRoot 底下已有同名的
+                    // 「Db」檔案），只講權限會把診斷帶偏。這則訊息會原樣顯示在排程狀態卡（RunFailureReasons），
+                    // 所以不嵌入框架原文；原文留在內層例外與記錄檔。
+                    var cause = ex is UnauthorizedAccessException
+                        ? "執行帳號沒有寫入權限"
+                        : "路徑下可能已有同名檔案，或磁碟無法寫入";
+                    throw new LogForesight.Core.Service.RunConfigurationException(
+                        $"無法建立資料庫目錄「{dbDir}」（{cause}）：請確認執行帳號對 " +
                         $"Storage:DataRoot（{fallbackDir}）有寫入權限，且該路徑下沒有同名檔案。", ex);
                 }
                 cs = $"Data Source={dbPath}";
@@ -82,11 +141,21 @@ public class StorageBackend
                 cs = settings.ConnectionString;
             }
             cs = DisableSqlitePoolingIfUnset(cs);
-            options = new DbContextOptionsBuilder<LfDbContext>().UseSqlite(cs).Options;
+            // 連線層 PRAGMA 調校（回饋三十六輪批次B）：關池後 page cache 逐連線歸零，
+            // 只能在每次連線開啟時重設——理由與各 PRAGMA 取值見 SqlitePragmaInterceptor
+            var sqliteOptions = new DbContextOptionsBuilder<LfDbContext>()
+                .UseSqlite(cs)
+                .AddInterceptors(new SqlitePragmaInterceptor(settings.SqliteWal, cacheSizeKb, mmapSizeBytes));
+            if (commandInterceptor is not null) sqliteOptions.AddInterceptors(commandInterceptor);
+            options = sqliteOptions.Options;
             _dbDesc = $"Sqlite（{cs}）";
+            _schemaMutexName = BuildSchemaMutexName(isSqlite: true, cs);
         }
         else
         {
+            if ((settings.SqliteCacheSizeKb != null || settings.SqliteMmapSizeBytes != null || settings.SqliteSoftHeapLimitBytes != null)
+                && Interlocked.Exchange(ref _sqliteKeysIgnoredWarned, 1) == 0)
+                Log.Warn("[SQL] Storage:SqliteCacheSizeKb／SqliteMmapSizeBytes／SqliteSoftHeapLimitBytes 僅 Sqlite 適用，SqlServer 後端已忽略");
             var cs = ApplyMaxPoolSizeIfUnset(settings.ConnectionString, maxPoolSize);
             // 依用途分流逾時長度：
             // 前景站台（maxPoolSize == null）逾時設 60 秒，比預設寬一點吸收尖峰，但仍要在使用者放棄之前失敗。
@@ -95,14 +164,17 @@ public class StorageBackend
 
             // 暫時性錯誤（failover／節流等）自動重試；Sqlite 是本機檔案，沒有這類網路層
             // 暫時性錯誤，不需要
-            options = new DbContextOptionsBuilder<LfDbContext>()
+            var sqlServerOptions = new DbContextOptionsBuilder<LfDbContext>()
                 .UseSqlServer(cs, o => o
                     .EnableRetryOnFailure(maxRetryCount: 5)
-                    .CommandTimeout(timeoutSeconds))
-                .Options;
+                    .CommandTimeout(timeoutSeconds));
+            if (commandInterceptor is not null) sqlServerOptions.AddInterceptors(commandInterceptor);
+            options = sqlServerOptions.Options;
             _dbDesc = $"SqlServer（{MaskConnectionString(cs)}）";
+            _schemaMutexName = BuildSchemaMutexName(isSqlite: false, cs);
         }
 
+        _dataRoot = fallbackDir;
         _dbFactory = () => new LfDbContext(options);
 
         Log.Info("[SQL] 啟用 {Desc} 後端（全資料走 SQL，無檔案）。正在確保 schema…", _dbDesc);
@@ -114,7 +186,7 @@ public class StorageBackend
             //
             // 用**獨立的** mutex 名稱（不是排程那把 Global\LogForesight）：schema 確認不該排在
             // 一場正在跑的夜間分析後面等，那會讓站台啟動被分析時間綁架。
-            var gate = new NamedMutexGate(SchemaMutexName);
+            var gate = new NamedMutexGate(_schemaMutexName);
             var exclusive = gate.RunExclusive(() =>
             {
                 using var ctx = _dbFactory();
@@ -130,6 +202,7 @@ public class StorageBackend
                 // 這裡只做毫秒級的「需不需要搬」判定並寫下狀態，搬移交給背景服務。
                 HandlingMigrator.Evaluate();
                 PermissionChangeMigrator.Evaluate();
+                ReportFileMigrator.Evaluate();
             }, SchemaMutexTimeout);
 
             if (!exclusive)
@@ -142,6 +215,14 @@ public class StorageBackend
             }
 
             Log.Info("[SQL] schema 確認完成");
+
+            // SQLite 原生堆軟上限是整個行程一份：provider 要等第一條連線開啟才初始化，所以放在 schema 確認之後設
+            if (softHeapLimit > 0)
+            {
+                SQLitePCL.raw.sqlite3_soft_heap_limit64(softHeapLimit);
+                if (Interlocked.Exchange(ref _softHeapLimitLogged, 1) == 0)
+                    Log.Info("[SQL] SQLite 原生堆軟上限 {Mb} MB（Storage:SqliteSoftHeapLimitBytes）", softHeapLimit / 1048576);
+            }
         }
         catch (Exception ex)
         {
@@ -153,6 +234,39 @@ public class StorageBackend
 
     /// <summary>schema 建立/升級的跨行程互斥名稱——刻意與排程的 <c>Global\LogForesight</c> 分開</summary>
     private const string SchemaMutexName = @"Global\LogForesight-Schema";
+
+    private readonly string _schemaMutexName;
+
+    /// <summary>
+    /// schema 互斥的實際名稱。SQL Server 維持原常數（滾動升級期間新舊行程必須拿同一把鎖，
+    /// 連線字串寫法差異也不能讓互斥失效）；SQLite 依資料檔絕對路徑分名——不同檔案本來就沒有互斥的必要，
+    /// 共用一把會讓各自開暫存 DB 的測試整批排成單線。雜湊只用來組名稱，不寫 log。
+    /// </summary>
+    internal static string BuildSchemaMutexName(bool isSqlite, string connectionString)
+    {
+        if (!isSqlite) return SchemaMutexName;
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder(connectionString);
+            var dataSource = builder.DataSource;
+            string identity;
+            if (builder.Mode == SqliteOpenMode.Memory || dataSource == ":memory:")
+                identity = connectionString;
+            else if (string.IsNullOrWhiteSpace(dataSource) || dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                return SchemaMutexName; // URI 形式沒有可靠的路徑正規化，寧可多互斥也不能失去互斥
+            else
+                identity = Path.GetFullPath(dataSource);
+
+            // Windows 路徑不分大小寫：同一個檔案的不同寫法必須拿到同一把鎖
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(identity.ToUpperInvariant())));
+            return SchemaMutexName + "-" + hash[..16];
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or FormatException or IOException)
+        {
+            return SchemaMutexName;
+        }
+    }
 
     /// <summary>
     /// schema 互斥的等待上限。取不到不會跳過（見 <see cref="NamedMutexGate.RunExclusive"/>），
@@ -167,37 +281,70 @@ public class StorageBackend
     /// </summary>
     public SqlPerformanceMonitor Performance { get; } = new();
 
+    /// <summary>建立使用此後端既有 provider 與連線設定的短生命週期 EF context。</summary>
+    public LfDbContext CreateContext() => _dbFactory();
+
     /// <summary>store 的底層 blob（整份 JSON 存 lf_blobs 一列，key 為鍵）</summary>
     public EfJsonBlobStore Blob(string key) => new(_dbFactory, key, Performance);
 
+    public EfJsonBlobStore Blob(string key, bool serializeSqlServerWriters) =>
+        new(_dbFactory, key, Performance, serializeSqlServerWriters);
+
     /// <summary>store 的底層 append-only 逐行資料（lf_log_lines，key 為鍵）</summary>
-    public EfJsonLogStore LogStore(string key) => new(_dbFactory, key);
+    public EfJsonLogStore LogStore(string key) => new(_dbFactory, key, Performance);
 
     /// <summary>EF 分析紀錄 store。ownerHost 由批次傳入（缺日判定與趨勢基準只看這台主機自己的
     /// 紀錄），Web 查詢端不傳（維持不分主機）</summary>
     public EfAnalysisRecordStore RecordStore(HostKey? ownerHost = null) =>
         new(_dbFactory, _dbDesc, ownerHost, Performance);
 
-    /// <summary>風險 log 暫存 store</summary>
-    public EfRiskyEventStore RiskyEventStore() => new(_dbFactory);
+    /// <summary>風險 log 暫存 store；ready 為 null 時維持舊的 Source UPPER 查詢路徑。</summary>
+    public EfRiskyEventStore RiskyEventStore(Func<bool>? sourceKeyReady = null) =>
+        new(_dbFactory, sourceKeyReady);
 
     // ── 處理狀態三表（docs/archive/SCALE-ISSUE-FIRST-PLAN.md P3）──────────────────────
     // 這三個過去是 Blob("issue_handling") 等整份型 store，現在走真表；
     // 介面不變，呼叫端與 DI 註冊只換建構方式。
 
-    public EfIssueHandlingStore IssueHandlingStore() => new(_dbFactory, Performance);
+    public EfIssueHandlingStore IssueHandlingStore() => new(_dbFactory, Performance, Clock);
 
-    public EfIssueCaseStore IssueCaseStore() => new(_dbFactory);
+    public EfIssueCaseStore IssueCaseStore() => new(_dbFactory, Clock);
 
-    public EfRecordHandlingStore RecordHandlingStore() => new(_dbFactory, LogStore("handling_log"));
+    /// <summary>交辦單 store（↔ lf_work_orders ＋ lf_work_order_events）</summary>
+    public EfWorkOrderStore WorkOrderStore() => new(_dbFactory, Clock);
+
+    public EfRecordHandlingStore RecordHandlingStore() => new(_dbFactory, LogStore("handling_log"), Clock);
 
     /// <summary>權限異動檢核 store（↔ lf_permission_changes）</summary>
-    public PermissionChangeStore PermissionChanges() => new(_dbFactory);
+    public PermissionChangeStore PermissionChanges() =>
+        new(_dbFactory, Performance, () => PermissionChangeDedupeBackfiller().Ready);
+
+    /// <summary>權限異動去重鍵雜湊欄的背景回填與就緒旗標；全站同一個實例（旗標只升不降，所有 store 共用）。</summary>
+    public PermissionChangeDedupeBackfiller PermissionChangeDedupeBackfiller() =>
+        LazyInitializer.EnsureInitialized(ref _permissionChangeDedupeBackfiller, () => new PermissionChangeDedupeBackfiller(_dbFactory));
+
+    private PermissionChangeDedupeBackfiller? _permissionChangeDedupeBackfiller;
+
+    /// <summary>報告全文 store（↔ lf_reports）：同時是 <see cref="IReportSink"/> 與
+    /// <see cref="IReportReader"/> 的實作</summary>
+    public EfReportStore ReportStore() => new(_dbFactory);
+
+    /// <summary>PRTG 鏡像資料 store（↔ lf_prtg_* 五張表）</summary>
+    public EfPrtgStore PrtgStore() => new(_dbFactory, Performance);
+
+    /// <summary>校準狀態判定與數值匯出（docs/archive/FEEDBACK-37-PLAN.md 批次A）。
+    /// 相依的三個 store／查詢由呼叫端持有——本類別只提供資料庫連線工廠。</summary>
+    public CalibrationService CalibrationService(
+        IIssueAggregateQuery issueQuery,
+        ISystemSettingsStore settingsStore,
+        IKnownIssueRuleStore ruleStore) =>
+        new(_dbFactory, PrtgStore(), issueQuery, settingsStore, ruleStore, clock: Clock);
 
     /// <summary>問題聚合查詢（docs/archive/SCALE-ISSUE-FIRST-PLAN.md P4／根因 C）。
     /// <paramref name="hosts"/> 用於查詢當下把 host_id 解析回存活主機（主機合併鏈），
     /// 呼叫端另外持有——本類別不擁有主機清單的生命週期。</summary>
-    public EfIssueAggregateQuery IssueAggregateQuery(IHostStore hosts) => new(_dbFactory, hosts, Performance);
+    public EfIssueAggregateQuery IssueAggregateQuery(IHostStore hosts, Func<bool>? sourceKeyReady = null) =>
+        new(_dbFactory, hosts, Performance, sourceKeyReady);
 
     /// <summary>
     /// 處理狀態自 blob 搬進真表的遷移器（docs/archive/SCALE-FIX-PLAN-2026-08-06.md §三）。
@@ -216,6 +363,14 @@ public class StorageBackend
         new PermissionChangeMigrator(_dbFactory, Blob, new PermissionChangeMigrationStateStore(Blob(PermissionChangeMigrator.StateBlobKey)));
 
     private PermissionChangeMigrator? _permissionChangeMigrator;
+
+    /// <summary>
+    /// 既有 <c>export\</c> 報告檔搬進 lf_reports 的遷移器（背景一次性工作，同樣每個後端一份）。
+    /// </summary>
+    public ReportFileMigrator ReportFileMigrator => _reportFileMigrator ??=
+        new ReportFileMigrator(_dbFactory, new ReportMigrationStateStore(Blob(ReportFileMigrator.StateBlobKey)), _dataRoot);
+
+    private ReportFileMigrator? _reportFileMigrator;
 
     /// <summary>既有 NetIQ 權限異動列的重剖回填（背景一次性工作，同樣每個後端一份）</summary>
     public PermissionChangeReparser PermissionChangeReparser => _permissionChangeReparser ??=
@@ -294,12 +449,20 @@ public class StorageBackend
         return new SqlConnectionStringBuilder(connectionString) { MaxPoolSize = maxPoolSize.Value }.ConnectionString;
     }
 
-    /// <summary>連線字串遮罩：log 與 Location 顯示用，不外流密碼</summary>
-    private static string MaskConnectionString(string cs)
+    /// <summary>
+    /// 連線字串遮罩：log 與 Location 顯示用，不外流密碼。
+    /// 以官方建構器解析——密碼可用引號包住並含分號（<c>Password="a;b"</c>），自己以分號切段會把後半段當成別的鍵留下
+    /// </summary>
+    internal static string MaskConnectionString(string cs)
     {
-        var parts = cs.Split(';', StringSplitOptions.RemoveEmptyEntries)
-            .Where(p => !p.TrimStart().StartsWith("Password", StringComparison.OrdinalIgnoreCase) &&
-                        !p.TrimStart().StartsWith("Pwd", StringComparison.OrdinalIgnoreCase));
-        return string.Join(";", parts);
+        SqlConnectionStringBuilder builder;
+        try { builder = new SqlConnectionStringBuilder(cs); }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or KeyNotFoundException)
+        {
+            // 解析不了就整段不顯示：寧可少一行說明，也不冒險把殘段印出來
+            return "連線字串格式無法解析";
+        }
+        builder.Remove("Password");
+        return builder.ConnectionString;
     }
 }

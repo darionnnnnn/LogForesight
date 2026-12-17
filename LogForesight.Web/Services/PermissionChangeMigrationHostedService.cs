@@ -11,15 +11,30 @@ namespace LogForesight.Web.Services;
 /// </summary>
 public class PermissionChangeMigrationHostedService : BackgroundService
 {
+    private readonly DataVersionStamp _dataVersion;
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
     private readonly StorageBackend _backend;
     private readonly ISystemSettingsStore _systemSettings;
+    private readonly Action<CancellationToken> _migrate;
 
-    public PermissionChangeMigrationHostedService(StorageBackend backend, ISystemSettingsStore systemSettings)
+    internal TimeSpan InitialDelay { get; set; } = TimeSpan.FromSeconds(3);
+
+    public PermissionChangeMigrationHostedService(StorageBackend backend, ISystemSettingsStore systemSettings, DataVersionStamp dataVersion)
     {
+        _dataVersion = dataVersion;
         _backend = backend;
         _systemSettings = systemSettings;
+        _migrate = ct => _backend.PermissionChangeMigrator.Run(ct);
+    }
+
+    /// <summary>測試用：只替換第一步遷移；遷移失敗或取消時後續步驟不會執行，因此不需要 backend。</summary>
+    internal PermissionChangeMigrationHostedService(Action<CancellationToken> migrate, DataVersionStamp dataVersion)
+    {
+        _dataVersion = dataVersion;
+        _backend = null!;
+        _systemSettings = null!;
+        _migrate = migrate;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -27,7 +42,7 @@ public class PermissionChangeMigrationHostedService : BackgroundService
         // 讓站台其餘啟動流程先完成（同 HandlingMigrationHostedService 的作法）。
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
+            if (InitialDelay > TimeSpan.Zero) await Task.Delay(InitialDelay, stoppingToken);
         }
         catch (OperationCanceledException)
         {
@@ -39,7 +54,11 @@ public class PermissionChangeMigrationHostedService : BackgroundService
         {
             try
             {
-                _backend.PermissionChangeMigrator.Run(stoppingToken);
+                _migrate(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;   // 站台停機：不是錯誤
             }
             catch (Exception ex)
             {
@@ -54,6 +73,10 @@ public class PermissionChangeMigrationHostedService : BackgroundService
                 // 帶上欄位對應：訊息用非標準欄位名的站台，沒帶就等於白跑（重剖是一次性的）
                 _backend.PermissionChangeReparser.Run(
                     stoppingToken, PermissionFieldMappings.FromSystemSettings(_systemSettings.Get()));
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;   // 站台停機：不是錯誤，也不要接著做清理
             }
             catch (Exception ex)
             {
@@ -75,6 +98,10 @@ public class PermissionChangeMigrationHostedService : BackgroundService
             {
                 Log.Error(ex, "[SQL] 舊彙總列清理失敗（不影響新資料）：{Msg}", ex.Message);
             }
+
+            // 資料已被背景改寫（重剖與清理都會改列），儀表板／報表快取要失效：背景服務不走 HTTP 管線。
+            // 放在清理之後：清理刪列後若沒有推進版本，快取會繼續算進已刪的彙總列
+            _dataVersion.Bump();
         }, stoppingToken);
     }
 

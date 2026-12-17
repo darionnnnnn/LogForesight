@@ -1,6 +1,8 @@
 using LogForesight.Web.Auth;
 using LogForesight.Web.Repositories;
 using LogForesight.Web.Services;
+using LogForesight.Core.Analysis;
+using LogForesight.Core.Models;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -41,10 +43,85 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
             new FakeNoiseMarkStore(),
             new FakeRuleStore(),
             FakeCurrentUser.WithCapabilities(),
-            new FakeSystemSettingsStore());
+            new FakeSystemSettingsStore(),
+            new FixedIssueExclusionSource(IssueExclusion.None),
+            new FakeIssueOwnerStore());
     }
 
     public void Dispose() => _fixture.Dispose();
+
+    [Fact]
+    public void Detail_projects_bounded_native_source_provenance_without_inventing_missing_facts()
+    {
+        var host = AddHost("source-proof-host");
+        var evidence = new SourceEvidence
+        {
+            SourceKind = SourceEvidenceKind.Prtg,
+            ResourceScope = SourceResourceScope.Volume,
+            ExactHostKey = $"host-id:{host.HostId}",
+            ExactResourceKey = "volume:D:",
+            EventTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(Today, DateTimeKind.Utc)),
+            SourceReference = "prtg:device:70:sensor:700:epoch:2",
+            SourceReferenceQuality = SourceReferenceQuality.ExactNative,
+            ProjectionFingerprint = SourceEvidence.Fingerprint("internal-only")
+        };
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Today, RiskLevel = "低",
+            TopIssues = new()
+            {
+                new LogIssueSignature
+                {
+                    LogName = "PRTG", Source = "disk", EventId = 0,
+                    EntryType = LogForesight.Core.Models.LogEntryType.Warning,
+                    Count = 1, SourceObservations = new() { evidence }
+                }
+            }
+        });
+
+        var issue = Assert.Single(_service.GetDetail(host.HostId, Today).TopIssues);
+        var observation = Assert.Single(issue.SourceObservations);
+        Assert.Equal("volume:D:", observation.ExactResourceKey);
+        Assert.Equal($"host-id:{host.HostId}", observation.ExactHostKey);
+        Assert.Equal(evidence.SourceReference, observation.NativeReference);
+        Assert.Null(observation.WindowStartUtc);
+        Assert.Null(observation.WindowEndUtc);
+        Assert.DoesNotContain("ProjectionFingerprint", System.Text.Json.JsonSerializer.Serialize(observation));
+    }
+
+    [Fact]
+    public void Detail_keeps_observation_transport_within_native_count_and_byte_bounds()
+    {
+        var host = AddHost("source-proof-bounded");
+        var observations = Enumerable.Range(0, 64).Select(index => new SourceEvidence
+        {
+            SourceKind = SourceEvidenceKind.LocalEventRecord,
+            ResourceScope = SourceResourceScope.Host,
+            ExactHostKey = $"host-id:{host.HostId}", ExactResourceKey = $"host-id:{host.HostId}",
+            EventTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(Today, DateTimeKind.Utc)).AddMinutes(index),
+            SourceReference = $"event-record:{new string('x', 500)}:{index}",
+            SourceReferenceQuality = SourceReferenceQuality.ExactNative
+        }).ToList();
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Today, RiskLevel = "低",
+            TopIssues = new()
+            {
+                new LogIssueSignature
+                {
+                    LogName = "System", Source = Source, EventId = EventId,
+                    EntryType = LogForesight.Core.Models.LogEntryType.Error,
+                    Count = observations.Count, SourceObservations = observations
+                }
+            }
+        });
+
+        var issue = Assert.Single(_service.GetDetail(host.HostId, Today).TopIssues);
+        Assert.InRange(issue.SourceObservations.Count, 1, 64);
+        Assert.True(issue.SourceObservationsTruncated);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(
+            System.Text.Json.JsonSerializer.Serialize(issue.SourceObservations)) <= SourceEvidence.MaximumSerializedBytes);
+    }
 
     private WebHost AddHost(string name) => TestData.AddHost(_hosts, name);
 
@@ -63,7 +140,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "System",
                     Source = Source,
                     EventId = EventId,
-                    EntryType = System.Diagnostics.EventLogEntryType.Error,
+                    EntryType = LogForesight.Core.Models.LogEntryType.Error,
                     Count = 3,
                     Severity = IssueSeverity.High,
                     FirstSeen = "00:00",
@@ -72,7 +149,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
             }
         });
 
-    private static string IssueKey => IssueSignatureKey.For("System", Source, EventId, System.Diagnostics.EventLogEntryType.Error);
+    private static string IssueKey => IssueSignatureKey.For("System", Source, EventId, LogForesight.Core.Models.LogEntryType.Error);
 
     // ── HasPriorHandling 旗標 ──────────────────────────────────────────────────
 
@@ -262,7 +339,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "Security",
                     Source = "Microsoft-Windows-Security-Auditing",
                     EventId = 4625,
-                    EntryType = System.Diagnostics.EventLogEntryType.FailureAudit,
+                    EntryType = LogForesight.Core.Models.LogEntryType.FailureAudit,
                     Count = 43,
                     Severity = IssueSeverity.High,
                     FirstSeen = "00:00",
@@ -333,7 +410,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "System",
                     Source = Source,
                     EventId = EventId,
-                    EntryType = System.Diagnostics.EventLogEntryType.Error,
+                    EntryType = LogForesight.Core.Models.LogEntryType.Error,
                     Count = 1,
                     Severity = IssueSeverity.Low,
                     FirstSeen = "00:00",
@@ -368,7 +445,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "Security",
                     Source = "Microsoft-Windows-Security-Auditing",
                     EventId = 4625,
-                    EntryType = System.Diagnostics.EventLogEntryType.FailureAudit,
+                    EntryType = LogForesight.Core.Models.LogEntryType.FailureAudit,
                     Count = 40,
                     Severity = IssueSeverity.Medium,
                     FirstSeen = "00:00",
@@ -404,7 +481,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "Security",
                     Source = "Microsoft-Windows-Security-Auditing",
                     EventId = 4771,
-                    EntryType = System.Diagnostics.EventLogEntryType.FailureAudit,
+                    EntryType = LogForesight.Core.Models.LogEntryType.FailureAudit,
                     Count = 10,
                     Severity = IssueSeverity.High,
                     FirstSeen = "00:00",
@@ -451,7 +528,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "Security",
                     Source = "Microsoft-Windows-Security-Auditing",
                     EventId = 4625,
-                    EntryType = System.Diagnostics.EventLogEntryType.FailureAudit,
+                    EntryType = LogForesight.Core.Models.LogEntryType.FailureAudit,
                     Count = 5,
                     Severity = IssueSeverity.Low,
                     FirstSeen = "00:00",
@@ -498,7 +575,7 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
                     LogName = "Security",
                     Source = "Microsoft-Windows-Security-Auditing",
                     EventId = 4625,
-                    EntryType = System.Diagnostics.EventLogEntryType.FailureAudit,
+                    EntryType = LogForesight.Core.Models.LogEntryType.FailureAudit,
                     Count = 2,
                     Severity = IssueSeverity.Low,
                     FirstSeen = "00:00",
@@ -524,5 +601,95 @@ public class RecordQueryServiceIssueHistoryTests : IDisposable
         var item = Assert.Single(issue.LoginFailureDetails!);
 
         Assert.Equal("原因不明", item.ReasonText);
+    }
+
+    // ── 詳情頁靜音資訊（批次 B-2b）─────────────────────────────────────────
+
+    private RecordDetailQueryService DetailWith(IssueExclusion exclusion, IIssueOwnerStore owners)
+    {
+        var visibility = new AlwaysVisibleService(_hosts);
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, new FakeSystemSettingsService());
+        return new RecordDetailQueryService(
+            repository, new NullReportReader(), _hosts, _users, new FakeHostGroupStore(), visibility,
+            _issueHandlingStore, _caseStore, new FakeNoiseMarkStore(), new FakeRuleStore(),
+            FakeCurrentUser.WithCapabilities(), new FakeSystemSettingsStore(),
+            new FixedIssueExclusionSource(exclusion), owners);
+    }
+
+    private static MuteInterval Span(int fromDaysAgo, int toDaysAgo, string reason, string account) => new()
+    {
+        From = Today.AddDays(-fromDaysAgo), To = Today.AddDays(-toDaysAgo), Reason = reason, ByAccount = account
+    };
+
+    private static (IssueExclusion, FakeIssueOwnerStore) MuteSetup(params MuteInterval[] spans)
+    {
+        var owners = new FakeIssueOwnerStore();
+        owners.Upsert(new IssueProfile { SourceName = "DISK", EventId = EventId, Mutes = spans.ToList() });
+        return (IssueExclusion.From(owners.GetAll(), Today), owners);
+    }
+
+    [Fact]
+    public void 詳情靜音_紀錄日在已到期區間_帶該區間且IsMuted為true()
+    {
+        var host = AddHost("HOST-A");
+        AddRecord(host, Today.AddDays(-15));
+        var (exclusion, owners) = MuteSetup(Span(20, 10, "機房搬遷", "DOMAIN\\old"));
+
+        var issue = DetailWith(exclusion, owners).GetDetail(host.HostId, Today.AddDays(-15)).TopIssues.Single();
+
+        Assert.True(issue.IsMuted);
+        Assert.Equal(exclusion.IsMuted(Source, EventId, Today.AddDays(-15)), issue.IsMuted);
+        Assert.Equal(Today.AddDays(-20).ToString("yyyy-MM-dd"), issue.MuteFrom);
+        Assert.Equal(Today.AddDays(-10).ToString("yyyy-MM-dd"), issue.MuteTo);
+        Assert.Equal("機房搬遷", issue.MuteReason);
+        Assert.Equal("DOMAIN\\old", issue.MutedByAccount);
+    }
+
+    [Fact]
+    public void 詳情靜音_目前靜音中但紀錄日在區間前_帶今天所在區間()
+    {
+        var host = AddHost("HOST-A");
+        AddRecord(host, Today.AddDays(-5));
+        var (exclusion, owners) = MuteSetup(Span(20, 10, "舊", "DOMAIN\\old"), Span(2, -5, "等候廠商", "DOMAIN\\new"));
+
+        var issue = DetailWith(exclusion, owners).GetDetail(host.HostId, Today.AddDays(-5)).TopIssues.Single();
+
+        Assert.True(issue.IsMuted);
+        Assert.Equal(Today.AddDays(-2).ToString("yyyy-MM-dd"), issue.MuteFrom);
+        Assert.Equal(Today.AddDays(5).ToString("yyyy-MM-dd"), issue.MuteTo);
+        Assert.Equal("等候廠商", issue.MuteReason);
+        Assert.Equal("DOMAIN\\new", issue.MutedByAccount);
+    }
+
+    [Fact]
+    public void 詳情靜音_紀錄日不在區間且目前未靜音_全部null()
+    {
+        var host = AddHost("HOST-A");
+        AddRecord(host, Today.AddDays(-5));
+        var (exclusion, owners) = MuteSetup(Span(20, 10, "舊", "DOMAIN\\old"));
+
+        var issue = DetailWith(exclusion, owners).GetDetail(host.HostId, Today.AddDays(-5)).TopIssues.Single();
+
+        Assert.False(issue.IsMuted);
+        Assert.Equal(exclusion.IsMuted(Source, EventId, Today.AddDays(-5)), issue.IsMuted);
+        Assert.Null(issue.MuteFrom);
+        Assert.Null(issue.MuteTo);
+        Assert.Null(issue.MuteReason);
+        Assert.Null(issue.MutedByAccount);
+    }
+
+    [Fact]
+    public void 詳情靜音_無任何靜音_全部null()
+    {
+        var host = AddHost("HOST-A");
+        AddRecord(host, Today);
+
+        var issue = _service.GetDetail(host.HostId, Today).TopIssues.Single();
+
+        Assert.False(issue.IsMuted);
+        Assert.Null(issue.MuteFrom);
+        Assert.Null(issue.MuteTo);
+        Assert.Null(issue.MuteReason);
+        Assert.Null(issue.MutedByAccount);
     }
 }

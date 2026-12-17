@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
+using System.Runtime.Versioning;
+using LogForesight.Core.Models;
 using NLog;
 
 namespace LogForesight.Core.Service;
@@ -22,6 +24,12 @@ public class EventLogScanResult
     public bool ReadFailed { get; init; }
 
     /// <summary>
+    /// 本平台不支援讀取 Windows Event Log（非 Windows）時 true；此時 <see cref="ReadFailed"/> 亦為 true、Entries 為空。
+    /// 與一般讀取失敗分開：這是平台限制，不是權限或故障，呼叫端據此只輸出一行說明、不計警告。
+    /// </summary>
+    public bool PlatformUnsupported { get; init; }
+
+    /// <summary>
     /// 頻道在本機不存在（未安裝對應角色，如無 Defender 或未啟用 RDP）時 true。
     /// 與 <see cref="ReadFailed"/> 刻意分開：不存在屬預期、該偵測不適用，不算故障、不觸發 DataIncomplete。
     /// </summary>
@@ -36,6 +44,9 @@ public class MultiSourceScanResult
 {
     public List<EventLogEntryData> Entries { get; init; } = new();
     public Dictionary<string, EventLogScanResult> BySource { get; init; } = new();
+
+    /// <summary>任一來源因平台不支援（非 Windows）而未讀取。</summary>
+    public bool PlatformUnsupported => BySource.Values.Any(r => r.PlatformUnsupported);
 
     /// <summary>Security 來源本次是否可讀（null = 未包含在本次掃描的來源清單中）</summary>
     public bool? SecurityAvailable => BySource.TryGetValue("Security", out var r) ? !r.ReadFailed : null;
@@ -73,6 +84,25 @@ public class EventLogService
 {
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
+    /// <summary>
+    /// 讀取記錄檔失敗的警告範本（NLog 範本，保留 {LogName} 佔位）。權限被拒（Security 記錄檔常見）時直接告訴管理者處理方式。
+    /// </summary>
+    internal static string ReadFailureTemplate(Exception ex) =>
+        ex is System.Security.SecurityException or UnauthorizedAccessException
+            ? "讀取 {LogName} 記錄檔被拒：執行站台的帳號需加入本機「Event Log Readers」群組，或改以系統管理員身分執行"
+            : "讀取 {LogName} Event Log 失敗";
+
+    /// <summary>非 Windows 平台讀取 Event Log 時回報的固定原因字串。</summary>
+    public const string UnsupportedPlatformReason = "此平台不支援 Windows Event Log 讀取";
+
+    private readonly Func<bool> _isWindows;
+
+    /// <param name="isWindows">平台判定；預設 <see cref="OperatingSystem.IsWindows"/>，可注入以便在 Windows 上測非 Windows 分支。</param>
+    public EventLogService(Func<bool>? isWindows = null)
+    {
+        _isWindows = isWindows ?? OperatingSystem.IsWindows;
+    }
+
     /// <summary>預設分析的日誌來源。Security 需要系統管理員權限，讀不到時會略過並提示</summary>
     public static readonly string[] DefaultLogNames = { "System", "Application", "Security" };
 
@@ -95,16 +125,39 @@ public class EventLogService
     /// <see cref="EventLog"/>（維持既有識別鍵、不斷舊歷史趨勢），Defender/RDP 等 Operational 頻道
     /// 走 <see cref="EventLogReader"/>（classic API 讀不到的新式頻道）。
     /// </summary>
-    public EventLogScanResult ScanRange(DateTime startDate, DateTime endDateExclusive, string logName, int[]? securityExtraEventIds = null)
+    /// <param name="keep">可選的事件過濾：通過 <see cref="ShouldInclude"/> 的事件建成物件後再問一次，
+    /// 回 false 的不進結果清單（暫時物件立即可回收）。供只需要一小部分事件的補掃避免整天事件常駐記憶體；
+    /// null＝全留，其餘行為（不完整判定、頻道狀態）不變。</param>
+    /// <param name="ct">取消權杖：進入時與逐筆迴圈檢查，取消時擲 <see cref="OperationCanceledException"/>
+    /// （不當成讀取失敗吞掉，也不回「讀取失敗」的假結果）。</param>
+    public EventLogScanResult ScanRange(DateTime startDate, DateTime endDateExclusive, string logName,
+        int[]? securityExtraEventIds = null, Func<EventLogEntryData, bool>? keep = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        // 注入的委派分析器看不懂，故同時以 OperatingSystem.IsWindows() 讓 CA1416 通過。
+        if (!_isWindows() || !OperatingSystem.IsWindows())
+        {
+            // 不寫 Warn：平台限制不是故障，不該計入本趟警告數；由呼叫端整趟只輸出一行說明。
+            return new EventLogScanResult { Entries = new(), Complete = false, ReadFailed = true, PlatformUnsupported = true };
+        }
+
+        return ScanRangeWindows(startDate, endDateExclusive, logName, securityExtraEventIds, keep, ct);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private EventLogScanResult ScanRangeWindows(DateTime startDate, DateTime endDateExclusive, string logName,
+        int[]? securityExtraEventIds, Func<EventLogEntryData, bool>? keep, CancellationToken ct)
         => ClassicApiLogs.Contains(logName)
-            ? ScanRangeClassic(startDate, endDateExclusive, logName, securityExtraEventIds)
-            : ScanRangeModern(startDate, endDateExclusive, logName, securityExtraEventIds);
+            ? ScanRangeClassic(startDate, endDateExclusive, logName, securityExtraEventIds, keep, ct)
+            : ScanRangeModern(startDate, endDateExclusive, logName, securityExtraEventIds, keep, ct);
 
     /// <summary>
     /// 新式 Operational 頻道（Defender/RDP）的 EventLogReader 掃描。這些頻道沒有遷移前的歷史，
     /// <c>Source</c> 用 <see cref="EventRecord.ProviderName"/>（完整 manifest 名）不影響任何舊資料。
     /// </summary>
-    private EventLogScanResult ScanRangeModern(DateTime startDate, DateTime endDateExclusive, string logName, int[]? securityExtraEventIds = null)
+    [SupportedOSPlatform("windows")]
+    private EventLogScanResult ScanRangeModern(DateTime startDate, DateTime endDateExclusive, string logName,
+        int[]? securityExtraEventIds = null, Func<EventLogEntryData, bool>? keep = null, CancellationToken ct = default)
     {
         var logs = new List<EventLogEntryData>();
         var policy = ChannelCatalog.Resolve(logName);
@@ -130,6 +183,7 @@ public class EventLogService
             {
                 for (EventRecord? record = reader.ReadEvent(); record != null; record = reader.ReadEvent())
                 {
+                    ct.ThrowIfCancellationRequested();
                     using (record)
                     {
                         if (record.TimeCreated is not { } time || time < startDate || time >= endDateExclusive)
@@ -138,13 +192,13 @@ public class EventLogService
                         }
 
                         var entryType = EventRecordMapper.MapEntryType(record.Level, record.Keywords, isAuditChannel);
-                        if (!ShouldInclude(policy, entryType, record.Id, securityExtraEventIds))
+                        if (!ShouldInclude(policy, entryType, record.ProviderName ?? string.Empty, record.Id, securityExtraEventIds))
                         {
                             continue;
                         }
 
                         var mapped = EventRecordMapper.Map(record, logName, isAuditChannel);
-                        if (mapped != null)
+                        if (mapped != null && (keep == null || keep(mapped)))
                         {
                             logs.Add(mapped);
                         }
@@ -164,10 +218,15 @@ public class EventLogService
             }
 
             // 只記筆數，不記事件內容——完整訊息本來就會存進歷史/報告，這裡的 log 只是流程追蹤
-            Log.Info("{LogName} 掃描完成：{Count} 筆事件（{Start:yyyy-MM-dd}~{End:yyyy-MM-dd}），Complete={Complete}",
-                logName, logs.Count, startDate, endDateExclusive, complete);
+            Log.Info("{LogName} 掃描完成：{Count} 筆事件{Filtered}（{Start:yyyy-MM-dd}~{End:yyyy-MM-dd}），Complete={Complete}",
+                logName, logs.Count, keep == null ? "" : "（已依條件過濾）", startDate, endDateExclusive, complete);
 
             return new EventLogScanResult { Entries = logs, Complete = complete, EarliestAvailable = earliestAvailable };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 使用者取消不是讀取故障：往上傳，由呼叫端標為已停止
+            throw;
         }
         catch (EventLogNotFoundException ex)
         {
@@ -179,7 +238,7 @@ public class EventLogService
         catch (Exception ex)
         {
             // 其他例外（含權限不足 UnauthorizedAccessException）：存在但讀不到，屬偵測盲區。
-            Log.Warn(ex, "讀取 {LogName} Event Log 失敗", logName);
+            Log.Warn(ex, ReadFailureTemplate(ex), logName);
             return new EventLogScanResult { Entries = logs, Complete = false, ReadFailed = true };
         }
     }
@@ -188,6 +247,7 @@ public class EventLogService
     /// 取該日誌目前實際保留、可回溯到的最早事件時間（正向讀第一筆即最舊一筆，惰性讀取只讀一筆）。
     /// 空日誌回傳 null。
     /// </summary>
+    [SupportedOSPlatform("windows")]
     private static DateTime? ReadEarliestTime(string logName)
     {
         var query = new EventLogQuery(logName, PathType.LogName) { ReverseDirection = false };
@@ -201,7 +261,9 @@ public class EventLogService
     /// 與遷移前完全相同，維持既有識別鍵（尤其 <c>Source</c> 為註冊短來源名），不斷舊 history.txt 趨勢。
     /// 見 <see cref="ClassicApiLogs"/> 的說明。
     /// </summary>
-    private EventLogScanResult ScanRangeClassic(DateTime startDate, DateTime endDateExclusive, string logName, int[]? securityExtraEventIds = null)
+    [SupportedOSPlatform("windows")]
+    private EventLogScanResult ScanRangeClassic(DateTime startDate, DateTime endDateExclusive, string logName,
+        int[]? securityExtraEventIds = null, Func<EventLogEntryData, bool>? keep = null, CancellationToken ct = default)
     {
         var logs = new List<EventLogEntryData>();
         var policy = ChannelCatalog.Resolve(logName);
@@ -219,6 +281,7 @@ public class EventLogService
 
             for (; i >= 0; i--)
             {
+                ct.ThrowIfCancellationRequested();
                 var entry = eventLog.Entries[i];
 
                 if (entry.TimeGenerated < scanFloor)
@@ -232,22 +295,41 @@ public class EventLogService
                 }
 
                 int eventId = (int)(entry.InstanceId & 0xFFFF);
+                var entryType = EventRecordMapper.FromClassic(entry.EntryType);
 
-                if (!ShouldInclude(policy, entry.EntryType, eventId, securityExtraEventIds))
+                if (!ShouldInclude(policy, entryType, entry.Source ?? string.Empty, eventId, securityExtraEventIds))
                 {
                     continue;
                 }
 
-                logs.Add(new EventLogEntryData
+                var built = new EventLogEntryData
                 {
                     TimeGenerated = entry.TimeGenerated,
-                    EntryType = entry.EntryType,
+                    EntryType = entryType,
                     LogName = logName,
                     Source = entry.Source,
                     Message = entry.Message,
                     InstanceId = entry.InstanceId,
-                    EventId = eventId
-                });
+                    EventId = eventId,
+                    SourceEvidence = new SourceEvidence
+                    {
+                        SourceKind = SourceEvidenceKind.LocalClassicEventLog,
+                        ResourceScope = SourceResourceScope.Host,
+                        ExactResourceKey = $"host:{Environment.MachineName.ToUpperInvariant()}",
+                        ExactHostKey = $"host:{Environment.MachineName.ToUpperInvariant()}",
+                        EventTimeUtc = new DateTimeOffset(DateTime.SpecifyKind(entry.TimeGenerated, DateTimeKind.Local).ToUniversalTime()),
+                        SourceReference = $"classic-eventlog:{Environment.MachineName}:{logName}:{entry.Index}",
+                        SourceReferenceQuality = SourceReferenceQuality.ExactNative,
+                        ProjectionFingerprint = SourceEvidence.Fingerprint(Environment.MachineName, logName,
+                            entry.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            entry.TimeGenerated.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                            entry.Source, entry.Message)
+                    }
+                };
+                if (keep == null || keep(built))
+                {
+                    logs.Add(built);
+                }
             }
 
             bool complete = true;
@@ -259,14 +341,19 @@ public class EventLogService
                     logName, earliestAvailable, startDate);
             }
 
-            Log.Info("{LogName} 掃描完成：{Count} 筆事件（{Start:yyyy-MM-dd}~{End:yyyy-MM-dd}），Complete={Complete}",
-                logName, logs.Count, startDate, endDateExclusive, complete);
+            Log.Info("{LogName} 掃描完成：{Count} 筆事件{Filtered}（{Start:yyyy-MM-dd}~{End:yyyy-MM-dd}），Complete={Complete}",
+                logName, logs.Count, keep == null ? "" : "（已依條件過濾）", startDate, endDateExclusive, complete);
 
             return new EventLogScanResult { Entries = logs, Complete = complete, EarliestAvailable = earliestAvailable };
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 使用者取消不是讀取故障：往上傳，由呼叫端標為已停止
+            throw;
+        }
         catch (Exception ex)
         {
-            Log.Warn(ex, "讀取 {LogName} Event Log 失敗", logName);
+            Log.Warn(ex, ReadFailureTemplate(ex), logName);
             return new EventLogScanResult { Entries = logs, Complete = false, ReadFailed = true };
         }
     }
@@ -276,10 +363,11 @@ public class EventLogService
     /// 供回補流程判斷哪些日期的統計不完整（DataIncomplete）、Security 是否可讀（SecurityLogAvailable）。
     /// </summary>
     public async Task<MultiSourceScanResult> ScanRangeFromAllAsync(
-        DateTime startDate, DateTime endDateExclusive, string[]? logNames = null)
+        DateTime startDate, DateTime endDateExclusive, string[]? logNames = null, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var names = logNames ?? DefaultLogNames;
-        var tasks = names.Select(name => Task.Run(() => (name, result: ScanRange(startDate, endDateExclusive, name))));
+        var tasks = names.Select(name => Task.Run(() => (name, result: ScanRange(startDate, endDateExclusive, name, ct: ct)), ct));
         var results = await Task.WhenAll(tasks);
 
         return new MultiSourceScanResult
@@ -289,11 +377,57 @@ public class EventLogService
         };
     }
 
-    private static bool ShouldInclude(ChannelPolicy policy, EventLogEntryType type, int eventId, int[]? securityExtraEventIds)
+    /// <summary>
+    /// 本機回補的預設掃描區塊天數。回補區間可長達 InitialHistoryDays（120 天），
+    /// 一次全載會讓一台吵雜主機的事件塞爆記憶體；切塊掃描讓同時間只有一塊的事件在記憶體裡。
+    /// <para>取捨：classic <see cref="EventLog"/> 是由新到舊倒序遍歷、早於區間起點才停，
+    /// 所以掃較舊的區塊時要先跳過所有較新的項目——區塊切得越細，重複遍歷的次數越多
+    /// （只讀時間戳、不物化訊息，但仍有成本）。14 天是「記憶體上界」與「遍歷次數」的折衷：
+    /// 120 天首跑分 9 塊，峰值降到約整段的十四分之一。</para>
+    /// </summary>
+    public const int DefaultScanChunkDays = 14;
+
+    /// <summary>
+    /// 將指定日期區間 [startDate, endDateExclusive) 依區塊天數切分成連續區塊清單，由舊到新排序。
+    /// 最後一個區塊長度可不足 chunkSizeDays 天。若區間無效（startDate >= endDateExclusive）則回傳空清單。
+    /// </summary>
+    public static List<(DateTime Start, DateTime EndExclusive)> SplitDateRange(
+        DateTime startDate, DateTime endDateExclusive, int chunkSizeDays = DefaultScanChunkDays)
     {
-        // Critical 等級事件 EntryType 為 0（EventLogEntryType 列舉沒有 Critical 值，見 EventRecordMapper），
+        if (chunkSizeDays <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(chunkSizeDays), "區塊天數必須大於 0。");
+        }
+
+        var chunks = new List<(DateTime Start, DateTime EndExclusive)>();
+        var current = startDate;
+
+        while (current < endDateExclusive)
+        {
+            var next = current.AddDays(chunkSizeDays);
+            if (next > endDateExclusive)
+            {
+                next = endDateExclusive;
+            }
+
+            chunks.Add((current, next));
+            current = next;
+        }
+
+        return chunks;
+    }
+
+    internal static bool ShouldInclude(ChannelPolicy policy, LogEntryType type, string source, int eventId, int[]? securityExtraEventIds)
+    {
+        // Critical 等級事件 EntryType 為 0（LogEntryType 列舉沒有 Critical 值，見 EventRecordMapper），
         // 這類事件最嚴重，所有頻道一律收，絕不能被過濾掉
-        if (type is EventLogEntryType.Error or EventLogEntryType.Warning || (int)type == 0)
+        if (type is LogEntryType.Error or LogEntryType.Warning || (int)type == 0)
+        {
+            return true;
+        }
+
+        // 明列清單（提供者＋事件編號）：資訊等級也收，清單外的資訊等級事件不受影響
+        if (policy.IsInformationalAllowed(source, eventId))
         {
             return true;
         }
@@ -301,11 +435,11 @@ public class EventLogService
         switch (policy.Kind)
         {
             case ChannelInclusionKind.SecurityAudit:
-                if (type == EventLogEntryType.FailureAudit)
+                if (type == LogEntryType.FailureAudit)
                 {
                     return true;
                 }
-                if (type == EventLogEntryType.SuccessAudit)
+                if (type == LogEntryType.SuccessAudit)
                 {
                     return KnownIssueCatalog.SecurityAuditWatchlist.Contains(eventId)
                            || (securityExtraEventIds != null && securityExtraEventIds.Contains(eventId));

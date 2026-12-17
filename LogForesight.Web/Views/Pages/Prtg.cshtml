@@ -1,0 +1,892 @@
+﻿@{
+    ViewData["Title"] = "PRTG 維護";
+}
+
+<section class="lf-card mb-3" aria-labelledby="prtg-setup-title">
+    <div class="lf-card__header"><h2 class="lf-card__title" id="prtg-setup-title">啟用準備</h2></div>
+    <div class="lf-card__body">
+        <p class="lf-text-meta mb-2">依已儲存設定與最近一次檢查結果顯示；設定齊全不代表站台資料完整或預警已驗證。</p>
+        <div id="prtg-setup-summary" role="status" aria-live="polite">正在確認 PRTG 啟用狀態…</div>
+        <ul id="prtg-setup-steps" class="small mb-0 mt-2"></ul>
+        <div id="prtg-acceptance" class="mt-3" role="status" aria-live="polite" hidden></div>
+    </div>
+</section>
+<div id="prtg-rule-banner"></div>
+<div id="prtg-schedule-banner"></div>
+
+<ul class="nav nav-tabs mb-3" id="prtg-tabs">
+    <li class="nav-item"><button class="nav-link active" data-tab="connection" type="button">連線</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="params" type="button">擷取參數</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="mirror" type="button">鏡像狀態</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="probe" type="button">環境探測</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="selected-backfill" type="button">歷史回填</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="effectiveness" type="button">使用效果</button></li>
+</ul>
+
+<div data-panel="effectiveness" class="d-none">
+    <section class="lf-card mb-4" id="prtg-effectiveness" aria-labelledby="prtg-effectiveness-title">
+        <div class="lf-card__header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h2 class="lf-card__title" id="prtg-effectiveness-title">PRTG 使用效果</h2>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="統計 PRTG 對分析的幫助：抓到幾個問題、建了多少交辦、被日誌佐證多少、被標誤報多少。想決定規則門檻要不要調，或要不要改用激進策略時來看。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+        </div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta">各數字的分母不同，不能互相換算成比例；「—」代表資料不足以計算，不代表 0。</p>
+            <div class="row g-2 align-items-end mb-3">
+                <div class="col-12 col-sm-5 col-md-4"><label class="form-label" for="prtg-effectiveness-from">起始日期</label><input class="form-control" type="date" id="prtg-effectiveness-from" /></div>
+                <div class="col-12 col-sm-5 col-md-4"><label class="form-label" for="prtg-effectiveness-through">結束日期</label><input class="form-control" type="date" id="prtg-effectiveness-through" /></div>
+                    <div class="col-12 col-sm-auto"><button type="button" class="btn btn-primary" id="prtg-effectiveness-refresh">查詢</button></div>
+            </div>
+            <div id="prtg-effectiveness-status" class="lf-text-meta mb-3" role="status" aria-live="polite" aria-atomic="true">選擇日期後按「查詢」載入資料。</div>
+            <div id="prtg-effectiveness-error" class="mb-3" aria-live="polite"></div>
+            <div id="prtg-effectiveness-metrics" class="row g-2 d-none" aria-label="使用效果指標"></div>
+            <div id="prtg-effectiveness-rule-marks"></div>
+            <details class="small mt-3" id="prtg-effectiveness-details">
+                <summary class="py-1">指標定義與限制</summary>
+                <p class="mt-2 mb-1" id="prtg-effectiveness-semantics"></p>
+                <p class="mb-0 text-muted" id="prtg-effectiveness-limitations"></p>
+            </details>
+        </div>
+    </section>
+
+    <section class="lf-card mb-3" aria-labelledby="prtg-operations-title">
+        <div class="lf-card__header"><h2 class="lf-card__title" id="prtg-operations-title">通知處理狀態</h2></div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta">只顯示可見主機。PRTG 問題只進每日／每週摘要，不寄即時信；SMTP 接受不代表信箱實收。</p>
+            <button type="button" class="btn btn-outline-secondary" id="prtg-operations-refresh">重新查詢</button>
+            <div id="prtg-operations-status" class="small mt-2" role="status" aria-live="polite"></div>
+        </div>
+    </section>
+</div>
+
+<div data-panel="selected-backfill" class="d-none">
+    <section class="lf-card" aria-labelledby="prtg-full-backfill-title">
+        <div class="lf-card__header"><h2 class="lf-card__title" id="prtg-full-backfill-title">全量歷史回填</h2>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="把過去幾天的 PRTG 逐小時數值補進來，保守策略補全部已對應主機。第一次啟用 PRTG，或想補齊過去日子的數值時來這裡。預估依已儲存的回填天數、各日主機對應與 sensor 白名單：保守策略補全部已對應主機，激進策略依「夜間數值取數對象」；只含主機清單內的主機，不是全站所有 PRTG sensor。狀態變更的分頁數及來源回應時間無法預估。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta">預估只讀本機鏡像與紀錄，不連線 PRTG。不會重新判斷過去的風險；要重算請到排程作業頁用「立即執行」回望。</p>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                <button type="button" class="btn btn-outline-secondary" id="prtg-full-backfill-preview">預估全量工作量</button>
+                <button type="button" class="btn btn-outline-danger" id="prtg-full-backfill-start" disabled>確認並開始全量回填</button>
+            </div>
+            <div id="prtg-full-backfill-preview-result" data-runs-url="@Url.Content("~/runs")" aria-live="polite" aria-atomic="true"></div>
+        </div>
+    </section>
+
+    <section class="lf-card" aria-labelledby="prtg-selected-backfill-title">
+        <div class="lf-card__header"><h2 class="lf-card__title" id="prtg-selected-backfill-title">指定主機歷史數值補值</h2></div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta">只補指定主機與日期的 PRTG 歷史數值，不會重跑歷史 finding 評估，也不會建立或派送案件／交辦。最多選 5 台主機、最多 7 天。</p>
+            <div class="row g-3 mb-3">
+                <div class="col-12 col-lg-6">
+                    <label for="prtg-selected-backfill-search" class="form-label">搜尋已儲存主機</label>
+                    <input id="prtg-selected-backfill-search" class="form-control" type="search" autocomplete="off" aria-controls="prtg-selected-backfill-hosts" placeholder="輸入主機名稱或 IP" />
+                    <div class="form-text" id="prtg-selected-backfill-host-help">使用方向鍵、空白鍵或滑鼠選取，最多 5 台。</div>
+                    <div id="prtg-selected-backfill-hosts" class="border rounded mt-2 p-2 lf-scroll-lg" role="group" aria-describedby="prtg-selected-backfill-host-help">
+                        <span class="lf-text-meta">載入主機清單中…</span>
+                    </div>
+                    <div class="small mt-1" id="prtg-selected-backfill-selection" aria-live="polite"></div>
+                </div>
+                <div class="col-12 col-lg-6"><div class="row g-3">
+                    <div class="col-12 col-sm-6"><label for="prtg-selected-backfill-from" class="form-label">起始日期</label><input id="prtg-selected-backfill-from" class="form-control" type="date" /></div>
+                    <div class="col-12 col-sm-6"><label for="prtg-selected-backfill-to" class="form-label">結束日期</label><input id="prtg-selected-backfill-to" class="form-control" type="date" /></div>
+                </div><div class="form-text mt-2">含起訖日；日期需在 PRTG 歷史保留範圍內。</div></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mb-3"><button type="button" class="btn btn-outline-secondary" id="prtg-selected-backfill-preview">預覽工作量</button><button type="button" class="btn btn-primary" id="prtg-selected-backfill-start" disabled>確認並開始補值</button></div>
+            <div id="prtg-selected-backfill-preview-result" aria-live="polite" aria-atomic="true"></div>
+            <div class="border rounded p-3 mt-3" id="prtg-selected-backfill-status" aria-live="polite"><div class="d-flex flex-wrap align-items-center gap-2"><span id="prtg-selected-backfill-status-text">讀取回填狀態中…</span><button type="button" class="btn btn-sm btn-outline-danger d-none" id="prtg-selected-backfill-cancel">停止回填</button><button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-selected-backfill-status-retry">重新整理狀態</button></div><div class="lf-text-meta mt-1" id="prtg-selected-backfill-progress"></div></div>
+        </div>
+    </section>
+</div>
+
+<div data-panel="connection">
+    <form id="prtg-connection-form">
+        <div class="lf-card">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">連線</h2>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="設定本系統連到 PRTG 的位址與認證，並測試連線。第一次啟用，或 PRTG 換位址、換帳號時來這裡。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+            </div>
+            <div class="lf-card__body">
+                <p class="lf-text-meta">不會開始取數；取數要到「擷取參數」勾選啟用。</p>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <label for="prtg-url" class="form-label">PRTG 位址</label>
+                        <input type="text" class="form-control" id="prtg-url" placeholder="https://prtg.example.local" />
+                    </div>
+                    <div class="col-md-6">
+                        <label for="prtg-auth-mode" class="form-label">認證方式</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="PRTG 21.x 之後版本建議使用 API token；舊版 PRTG 或特定環境可切換為帳號密碼。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                        <select class="form-select" id="prtg-auth-mode">
+                            <option value="token">API token（推薦，PRTG 21+）</option>
+                            <option value="password">帳號密碼（PRTG 傳統 API / passhash）</option>
+                            <option value="passhash">帳號＋passhash</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="prtg-auth-username-field" class="d-none">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="prtg-username" class="form-label">使用者帳號</label>
+                            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="具備讀取權限的 PRTG 登入帳號。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                            <input type="text" class="form-control" id="prtg-username" placeholder="prtgadmin" />
+                        </div>
+                    </div>
+                </div>
+
+                <div id="prtg-auth-token-fields">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="prtg-api-token" class="form-label">API token</label>
+                            <input type="password" class="form-control" id="prtg-api-token" autocomplete="new-password" placeholder="留空＝沿用既有 API token" />
+                            <div class="form-text" id="prtg-api-token-hint"></div>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="prtg-clear-token" />
+                                <label class="form-check-label" for="prtg-clear-token">清除目前的 API token</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="prtg-auth-password-fields" class="d-none">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="prtg-password" class="form-label">密碼</label>
+                            <input type="password" class="form-control" id="prtg-password" autocomplete="new-password" placeholder="留空＝沿用既有密碼" />
+                            <div class="form-text" id="prtg-password-hint"></div>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="prtg-clear-password" />
+                                <label class="form-check-label" for="prtg-clear-password">清除目前的密碼</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="prtg-auth-passhash-fields" class="d-none">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="prtg-passhash" class="form-label">PRTG passhash</label>
+                            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" aria-label="passhash 取得方式" data-bs-content="passhash 可在 PRTG 的使用者帳號設定頁取得（Show passhash），或自行呼叫 /api/getpasshash.htm 換取。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                            <input type="password" class="form-control" id="prtg-passhash" autocomplete="new-password" placeholder="留空＝沿用既有 passhash" />
+                            <div class="form-text" id="prtg-passhash-hint"></div>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="prtg-clear-passhash" />
+                                <label class="form-check-label" for="prtg-clear-passhash">清除目前的 passhash</label>
+                            </div>
+                            <div class="form-text">LogForesight 不會儲存密碼，也不會替你換取 passhash。</div>
+                        </div>
+                    </div>
+                </div>
+
+                <hr />
+
+                <div class="mb-3">
+                    <h3 class="h6">測試連線</h3>
+                    <p class="lf-text-meta">用目前填的值試連線，不必先儲存；token 或密碼欄留空時沿用已儲存的值。</p>
+                    <div class="d-flex align-items-center gap-2 mb-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-test-btn">測試連線</button>
+                    </div>
+                    <div id="prtg-test-result"></div>
+                </div>
+
+                <div class="d-flex align-items-center gap-3 mt-3">
+                    <button type="submit" class="btn btn-primary" id="prtg-connection-save">儲存</button>
+                    <span class="lf-text-meta" id="prtg-config-updated"></span>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+
+<div data-panel="params" class="d-none">
+    <form id="prtg-params-form">
+        <div class="lf-card">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">擷取參數</h2>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="決定要不要啟用 PRTG 擷取、多久取一次數值、取哪些類型。第一次啟用，或要調整取數頻率與監看類型時來這裡。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+            </div>
+            <div class="lf-card__body">
+                <p class="lf-text-meta">按「儲存」前不生效；不會補過去的數值（到「歷史回填」）。</p>
+                <div class="mb-3">
+                    <label for="prtg-fetch-strategy" class="form-label fw-semibold">取數策略</label>
+                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                            data-bs-content="保守：每 15 分鐘對 PRTG 查一次快照目標感測器的目前值（一天約 96 次，每 100 顆一個請求，最多三批快照在途，與其他作業共用配額並保留 Profile 位置），夜間不逐顆查詢，數值全由快照供應。激進：每 5 分鐘一次（一天約 288 次），另在夜間對觸發主機逐顆查詢歷史值（每晚數百次、單次 5～70 秒），PRTG 負擔明顯較高。實際的快照目標感測器數與每日寫入列數，請按下方「估算規模」查看。兩種策略下快照連續失敗 3 次都會自動拉長間隔（上限 60 分鐘）。快照是對 PRTG 發一次全量查詢取即時值，由站台自己平均成小時值。">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                    </button>
+                    <select class="form-select" id="prtg-fetch-strategy">
+                        <option value="conservative">保守（預設）：每 15 分鐘快照一次，夜間不逐顆查詢</option>
+                        <option value="aggressive">激進：每 5 分鐘快照一次，夜間另逐顆查詢觸發主機</option>
+                    </select>
+                    <div class="lf-status-note lf-status-note--warning mt-2 d-none" id="prtg-strategy-aggressive-hint" role="status">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#exclamation-triangle"></use></svg>
+                        <span>PRTG 負載明顯較高。請先用保守策略觀察執行輸出裡的快照耗時與失敗數，確認 PRTG 承受得住再切換；切換後若看到快照間隔被自動拉長，代表 PRTG 已經回不來，請切回保守。</span>
+                    </div>
+                    <div class="lf-text-meta mt-2 d-none" id="prtg-strategy-suggested-hint">已帶入建議設定（併發請求數與逾時秒數），仍可依環境需求修改。</div>
+                </div>
+
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="prtg-enabled" />
+                    <label class="form-check-label fw-semibold" for="prtg-enabled">啟用 PRTG 擷取</label>
+                    <div class="form-text">啟用後，依已對應的監看裝置同步感測器與狀態變更。</div>
+                </div>
+
+                <div class="mb-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="prtg-value-fetch-scope" class="form-label fw-semibold mb-0">夜間數值取數對象</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                data-bs-content="PRTG 擷取由上方開關控制。數值取數對象只決定激進策略夜間要抓哪些主機的歷史值；保守策略仍同步監看裝置的感測器與狀態變更，數值由快照供應。預設只抓當日出問題的主機。要為值型規則累積基線時才放寬，並先估算站台負載。保守策略下此範圍不適用（歷史回填與立即執行的「一併補齊」會補全部已對應主機）；切回激進策略時保留上次設定。停用 PRTG 擷取時，夜間擷取、歷史回填與排程結構同步不執行；維護者仍可手動同步結構。環境探測與資源守門預覽不受影響。 「全部已對應主機」要求 sensor type 白名單非空——留空等於對全部 sensor 取數。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <span class="lf-text-meta d-none" id="prtg-scope-inapplicable-hint">保守策略下不適用</span>
+                    </div>
+                    <select class="form-select mt-2" id="prtg-value-fetch-scope">
+                        <option value="triggered">只抓觸發主機</option>
+                        <option value="all-mapped">全部已對應主機</option>
+                        <option value="triggered-plus-list">觸發主機＋指定清單</option>
+                    </select>
+                </div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="prtg-ignore-ssl" />
+                            <label class="form-check-label" for="prtg-ignore-ssl">忽略憑證錯誤</label>
+                            <div class="form-text">沒填信任指紋時才生效；建議改填下方的憑證指紋。</div>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <label for="prtg-trusted-cert" class="form-label">信任的憑證指紋（SHA-256）</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="憑證更新後指紋會改變，要把新的指紋貼回這裡；把簽發的 CA 憑證裝進這台主機的作業系統，就不必填也不必維護。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                        <input type="text" class="form-control lf-text-data" id="prtg-trusted-cert" autocomplete="off" spellcheck="false" maxlength="200" aria-describedby="prtg-trusted-cert-help" />
+                        <div class="form-text" id="prtg-trusted-cert-help">PRTG 使用自簽憑證時填寫。按「測試連線」會顯示伺服器出示的指紋，核對後貼上；可含冒號或空白。</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="prtg-timeout-seconds" class="form-label">請求逾時（秒）</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="historicdata 單次實測最長超過 100 秒，激進策略或執行歷史回填時建議設 120 以上。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                        <input type="number" class="form-control" id="prtg-timeout-seconds" min="5" max="600" />
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label for="prtg-fetch-concurrency" class="form-label">併發請求數</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="保守策略建議 2、激進策略建議 4；實測併發 8 時 PRTG 端開始排隊，單次延遲可能超過請求逾時。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                        <input type="number" class="form-control" id="prtg-fetch-concurrency" min="1" max="8" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="prtg-backfill-days" class="form-label">歷史回填天數</label>
+                        <input type="number" class="form-control" id="prtg-backfill-days" min="1" max="365" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="prtg-retention-days" class="form-label">PRTG 資料保留天數</label>
+                        <input type="number" class="form-control" id="prtg-retention-days" min="90" max="3650" />
+                        <div class="form-text">不得大於歷史資料保留天數。</div>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <div class="d-flex align-items-center justify-content-between mb-1">
+                        <div class="d-flex align-items-center gap-1">
+                            <label for="prtg-sensor-type-whitelist" class="form-label mb-0">擷取數值的 sensor type 白名單</label>
+                            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                    data-bs-content="一行一個 PRTG sensor type，不分大小寫。只有白名單內的 type 會擷取數值資料。留空代表不限制（會對全部 sensor 取數，大型環境不建議）。">
+                                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                            </button>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-sensor-whitelist-probe-fill-btn">從環境探測填入</button>
+                    </div>
+                    <textarea class="form-control lf-mono" id="prtg-sensor-type-whitelist" rows="6"
+                              placeholder="SNMP Disk Free&#10;SNMP CPU Load"></textarea>
+                    <div class="form-text">探測抽樣僅為估算值，填入後請確認內容再儲存。</div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="prtg-sensor-type-category-overrides" class="form-label">sensor type 分類補充對照</label>
+                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                            data-bs-content="一行一個『type=分類』，不分大小寫。分類可填 traffic、disk、cpu、memory、availability、hardware。這裡優先於內建對照，下次結構同步後生效，並會重新套用在先前自動分類的 sensor 上。注意：資源守門的自動偵測依 cpu／memory 分類挑 sensor，改動會影響偵測結果。可加語意：SNMP Linux Meminfo=memory:memory-percent-free；語意可用 cpu-percent-used、memory-percent-free、disk-percent-free、ping-ms。">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                    </button>
+                    <textarea class="form-control lf-mono" id="prtg-sensor-type-category-overrides" rows="4"
+                              placeholder="SNMP Dell PowerEdge System Health=hardware"></textarea>
+                </div>
+
+                <div class="mb-3 d-none" id="prtg-value-fetch-extra-hosts-group">
+                    <label for="prtg-value-fetch-extra-hosts" class="form-label">額外納入的主機名稱</label>
+                    <textarea class="form-control lf-mono" id="prtg-value-fetch-extra-hosts" rows="4"
+                              placeholder="SRV-DB01&#10;SRV-APP02"></textarea>
+                    <div class="form-text">對不到主機主檔的會在執行輸出列出並略過。</div>
+                </div>
+
+                <div class="d-flex align-items-center flex-wrap gap-3 mt-3">
+                    <button type="submit" class="btn btn-primary" id="prtg-params-save">儲存</button>
+                    <button type="button" class="btn btn-outline-secondary" id="prtg-scope-estimate-btn">估算規模</button>
+                    <span id="prtg-scope-estimate-result" class="small"></span>
+                    <span class="small d-block" id="prtg-snapshot-estimate-result"></span>
+                </div>
+            </div>
+        </div>
+
+        <div class="alert alert-light border mt-3 mb-0 small" role="note">
+            <strong>資源守門</strong>已移到
+            <a href="@Url.Content("~/admin/settings")#guard">系統管理 &gt; 設定 &gt; 資源守門</a>。
+        </div>
+    </form>
+
+    <section class="lf-card mt-3" aria-labelledby="prtg-monitoring-title">
+        <div class="lf-card__header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h2 class="lf-card__title" id="prtg-monitoring-title">監看範圍（可選縮圈）</h2>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-toggle" data-bs-toggle="collapse"
+                    data-bs-target="#prtg-monitoring-body" aria-expanded="false" aria-controls="prtg-monitoring-body">展開</button>
+        </div>
+        <div class="collapse" id="prtg-monitoring-body">
+        <div class="lf-card__body">
+            <p class="lf-text-meta">不選任何主機與 sensor＝評估全部已對應主機與其 sensor。指定 sensor 時須同時勾選所屬主機。改 PRTG 連線位址只會重算對應，不會影響既有數值歷史。</p>
+            <form id="prtg-monitoring-form">
+                <label class="form-label" for="prtg-monitoring-host-search">搜尋主機（勾選狀態會跨頁保留）</label>
+                <p class="lf-text-meta" id="prtg-monitoring-selection-limits">超過選取上限會明確拒絕，不會截斷。</p>
+                <input class="form-control mb-2" id="prtg-monitoring-host-search" maxlength="128" autocomplete="off" />
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-host-prev" type="button">上一頁</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-host-next" type="button">下一頁</button>
+                    <span class="lf-text-meta" id="prtg-monitoring-host-page-info"></span>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-host-select-page" type="button">勾選本頁主機</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-host-clear-page" type="button">取消本頁主機</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-host-select-search" type="button">加入目前主機搜尋結果</button>
+                    <button class="btn btn-sm btn-outline-danger d-none" id="prtg-monitoring-host-select-cancel" type="button">停止批次</button>
+                    <span class="lf-text-meta" id="prtg-monitoring-host-batch-status" role="status" aria-live="polite"></span>
+                </div>
+                <div id="prtg-monitoring-hosts" class="border rounded p-2 mb-2 lf-scroll-md" aria-label="監看主機"></div>
+                <div class="lf-text-meta mb-1">已儲存主機（包含停用、合併或已移除的舊項目）。移除舊項目不會自動移除 sensor，請在下方另行核對。</div>
+                <label class="form-label" for="prtg-monitoring-saved-host-search">搜尋已儲存主機</label>
+                <input class="form-control mb-2" id="prtg-monitoring-saved-host-search" maxlength="128" autocomplete="off" />
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-saved-host-prev" type="button">上一頁</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-saved-host-next" type="button">下一頁</button>
+                    <span class="lf-text-meta" id="prtg-monitoring-saved-host-page-info"></span>
+                </div>
+                <div id="prtg-monitoring-saved-hosts" class="border rounded p-2 mb-3 lf-scroll-md" aria-label="已儲存主機管理"></div>
+                <label class="form-label" for="prtg-monitoring-sensor-search">搜尋所選主機的 sensor</label>
+                <input class="form-control mb-2" id="prtg-monitoring-sensor-search" maxlength="128" autocomplete="off" />
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-sensor-prev" type="button">上一頁</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-sensor-next" type="button">下一頁</button>
+                    <span class="lf-text-meta" id="prtg-monitoring-sensor-page-info"></span>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-sensor-select-page" type="button">勾選本頁 sensor</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-sensor-clear-page" type="button">取消本頁 sensor</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-sensor-select-search" type="button">加入目前 sensor 搜尋結果</button>
+                    <button class="btn btn-sm btn-outline-danger d-none" id="prtg-monitoring-sensor-select-cancel" type="button">停止批次</button>
+                    <span class="lf-text-meta" id="prtg-monitoring-sensor-batch-status" role="status" aria-live="polite"></span>
+                </div>
+                <div id="prtg-monitoring-sensors" class="border rounded p-2 mb-2 lf-scroll-xl" aria-label="監看感測器"></div>
+                <div class="lf-text-meta mb-2">已選 sensor（包含目前篩選之外及已不在目錄中的 ID）。</div>
+                <label class="form-label" for="prtg-monitoring-selected-sensor-search">搜尋已選 sensor ID</label>
+                <input class="form-control mb-2" id="prtg-monitoring-selected-sensor-search" maxlength="32" inputmode="numeric" autocomplete="off" />
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-selected-sensor-prev" type="button">上一頁</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="prtg-monitoring-selected-sensor-next" type="button">下一頁</button>
+                    <span class="lf-text-meta" id="prtg-monitoring-selected-sensor-page-info"></span>
+                </div>
+                <div id="prtg-monitoring-selected-sensors" class="d-flex flex-wrap gap-1 mb-2" aria-label="已選 sensor"></div>
+                <button class="btn btn-outline-secondary mt-2" id="prtg-monitoring-estimate" type="button">估算所選範圍</button>
+                <div id="prtg-monitoring-estimate-result" class="small mt-2" role="status" aria-live="polite"></div>
+                <button class="btn btn-outline-secondary mt-2" type="submit" disabled>儲存監看範圍</button>
+            </form>
+            <div id="prtg-monitoring-status" class="small mt-2" role="status" aria-live="polite"></div>
+            <button type="button" class="btn btn-outline-secondary mt-2" id="prtg-monitoring-preview">預覽已儲存範圍的實際作用範圍</button>
+            <div id="prtg-monitoring-preview-result" class="small mt-2" role="status" aria-live="polite"></div>
+        </div>
+        </div>
+    </section>
+</div>
+
+<div data-panel="mirror" class="d-none">
+    <section class="lf-card mb-3" aria-labelledby="prtg-snapshot-diagnostics-title">
+        <div class="lf-card__header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-1">
+                <h2 class="lf-card__title" id="prtg-snapshot-diagnostics-title">快照最近 24 個完整小時</h2>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" aria-label="快照診斷口徑說明" data-bs-content="品質達標列數與診斷目標數是小時彙總，未逐顆核對；數值品質與快照執行成功分開顯示。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-snapshot-diagnostics-retry">重新載入</button>
+        </div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta">只讀站內已儲存資料，不會呼叫 PRTG。無目標或資料未知不代表健康。</p>
+            <div id="prtg-snapshot-diagnostics" aria-live="polite" aria-atomic="false"></div>
+        </div>
+    </section>
+    <div class="lf-card">
+        <div class="lf-card__header">
+            <h2 class="lf-card__title">鏡像狀態</h2>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="看 PRTG 資料有沒有完整複製過來、哪些主機還沒對應到 PRTG 裝置，並在這裡同步或指派。新增主機後、主機頁出現「PRTG 未對應」，或排程作業頁顯示同步失敗時來這裡。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+        </div>
+        <div class="lf-card__body">
+            <div id="prtg-mirror-section">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <p class="lf-text-meta mb-0">
+                        只列主機清單內的主機；不會改主機清單，也不會補過去的數值。
+                    </p>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-mirror-refresh">重新整理</button>
+                </div>
+
+                <div class="border rounded p-3 mb-3" id="prtg-structure-sync-card">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                        <div>
+                            <div class="fw-semibold">同步結構與對應</div>
+                            <div class="lf-text-meta">取樣停用時也可手動更新鏡像；不會啟用數值取樣。平常由夜間排程自動進行。</div>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-structure-sync-btn">同步結構與對應</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger d-none" id="prtg-structure-sync-cancel-btn">停止同步</button>
+                        </div>
+                    </div>
+                    <div class="lf-text-meta mt-2 d-none" id="prtg-structure-sync-disabled-hint">
+                        請先儲存 PRTG 位址與認證，才能同步結構與對應。
+                    </div>
+                    <div class="small mt-2" id="prtg-structure-sync-status">上次同步：載入中…</div>
+                    <div class="mt-2" id="prtg-structure-sync-warnings"></div>
+                    <div class="lf-text-meta" id="prtg-structure-sync-progress"></div>
+                </div>
+                <div id="prtg-mirror-stats-error"></div>
+                <div class="row g-3 mb-3" id="prtg-mirror-stats">
+                    <div class="col-md-4">
+                        <div class="border rounded p-2 bg-light">
+                            <div class="lf-text-meta">已對應主機</div>
+                            <div class="fs-5 fw-semibold" id="prtg-mirror-mapped-hosts">-</div>
+                            <div class="lf-text-meta" id="prtg-mirror-unmapped-sub">未對應 - 台</div>
+                            <div class="lf-text-meta" id="prtg-mirror-last-device-sync">結構最後同步：-</div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="border rounded p-2 bg-light">
+                            <div class="lf-text-meta">監看感測器數</div>
+                            <div class="fs-5 fw-semibold" id="prtg-mirror-sensor-count">-</div>
+                            <div class="lf-text-meta" id="prtg-mirror-last-sensor-sync">最後同步：-</div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="border rounded p-2 bg-light">
+                            <div class="lf-text-meta">最新歷史資料時間</div>
+                            <div class="lf-text-label" id="prtg-mirror-last-value-at">數值：-</div>
+                            <div class="lf-text-label" id="prtg-mirror-last-state-change-at">狀態變更：-</div>
+                            <div class="lf-text-label" id="prtg-mirror-snapshot">數值快照：-</div>
+                            <div id="prtg-mirror-snapshot-archive"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="border rounded p-3 mb-3">
+                    <div class="lf-text-label mb-2">數值缺口補抓</div>
+                    <div class="lf-text-meta mb-2">背景每分鐘最多補抓一個缺口；連續確認無資料的停止回報感測器不重複詢問。</div>
+                    <div id="prtg-mirror-gapfill"><div class="lf-text-label">載入中…</div></div>
+                </div>
+                <div class="border rounded p-3 mb-3">
+                    <div class="lf-text-label mb-2">擷取紀錄</div>
+                    <div class="lf-text-meta mb-2">曾經有資料卻連續多次取得 0 筆時標示警示。</div>
+                    <div id="prtg-mirror-freshness"></div>
+                </div>
+
+                <div class="border rounded p-3 mb-3" id="prtg-scope-purge">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <span class="lf-text-label">監看範圍外資料</span>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="prtg-scope-purge-btn" disabled>確認清除</button>
+                    </div>
+                    <div class="lf-text-meta mb-2">
+                        不屬於任何監看裝置的數值與狀態變更。夜間同步會自動清除；監看裝置數驟減或第一次時不自動清，需在這裡確認。
+                    </div>
+                    <div class="lf-text-meta d-none" id="prtg-scope-purge-blocked" role="status"></div>
+                    <div class="small" id="prtg-scope-purge-summary">載入中…</div>
+                    <details class="lf-text-meta mt-1 d-none" id="prtg-scope-purge-devices-details">
+                        <summary>涉及的裝置名稱（範圍外資料，多半不在主機清單內）</summary>
+                        <div id="prtg-scope-purge-devices"></div>
+                    </details>
+                </div>
+
+                <div class="border rounded p-3 mb-3">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <span class="lf-text-label">主機對應摘要</span>
+                        <span class="lf-text-meta" id="prtg-mirror-map-date">對應基準日：-</span>
+                    </div>
+                    <div class="d-flex flex-wrap gap-4 small mb-2">
+                        <div>已對應主機：<span class="lf-text-data" id="prtg-mirror-map-ok">0</span></div>
+                        <div>衝突主機：<span class="lf-text-data" id="prtg-mirror-map-conflict">0</span></div>
+                        <div>未對應主機：<button type="button" class="lf-nav-item d-inline-block w-auto m-0 lf-text-data" id="prtg-mirror-map-unmatched" aria-label="跳至未對應主機清單" title="跳至未對應主機清單">0</button></div>
+                        <div>名稱不一致：<span class="lf-text-data" id="prtg-mirror-map-name-mismatch">0</span></div>
+                        <div>已排除 IP：<span class="lf-text-data" id="prtg-mirror-ip-exclude-count">0</span></div>
+                        <div>白名單 sensor：<span class="lf-text-data" id="prtg-mirror-whitelist-count">0</span></div>
+                        <div>其中已對應主機：<span class="lf-text-data" id="prtg-mirror-whitelist-mapped">0</span></div>
+                    </div>
+                    <div class="lf-text-meta mb-3">白名單 sensor 是每日實際會擷取數值的量級。</div>
+                      <div class="small border rounded p-2 mb-3" id="prtg-risk-review" role="status">歷史風險重評：載入中…</div>
+                      <button class="btn btn-sm btn-outline-secondary mb-3" type="button" id="prtg-risk-review-retry">重試歷史風險重評（最多 100 筆）</button>
+
+                    <div class="mb-3" id="prtg-conflicts-section">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <div class="lf-text-label">對應衝突清單</div>
+                        </div>
+                        <div class="p-2 mb-2 bg-light border rounded d-flex flex-wrap align-items-center gap-2" id="prtg-conflict-batch-bar">
+                            <span class="lf-text-label" id="prtg-conflict-selected-count">已選 0 台</span>
+                            <div class="d-flex flex-wrap align-items-center gap-1 mw-100">
+                                <label for="prtg-conflict-batch-host" class="lf-text-meta mb-0">目標主機：</label>
+                                <select class="form-select form-select-sm w-auto mw-100 lf-minw-md" id="prtg-conflict-batch-host">
+                                    <option value="">請選擇目標主機…</option>
+                                </select>
+                            </div>
+                            <div class="d-flex align-items-center gap-1">
+                                <label for="prtg-conflict-batch-note" class="lf-text-meta mb-0">說明：</label>
+                                <input type="text" class="form-control form-control-sm w-auto lf-minw-sm" id="prtg-conflict-batch-note" placeholder="可選說明" maxlength="512" />
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-conflict-batch-submit" disabled>一次送出</button>
+                        </div>
+                        <!-- 表格由 prtg-admin.js 以 renderTable 填入（含表頭全選 checkbox） -->
+                        <div id="prtg-mirror-conflicts-table"><div class="lf-text-meta text-center py-2">載入中…</div></div>
+                        <div id="prtg-conflicts-pagination" class="mt-2"></div>
+                    </div>
+
+                    <div class="mt-4" id="prtg-unmatched-section" tabindex="-1">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <div class="lf-text-label">未對應主機（主機清單內沒有對應到 PRTG 的主機）</div>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="prtg-unmatched-toggle-btn" aria-expanded="true" aria-controls="prtg-unmatched-collapse">
+                                收合
+                            </button>
+                        </div>
+                        <div class="collapse show" id="prtg-unmatched-collapse">
+                            <div id="prtg-unmatched-table"><div class="lf-text-meta text-center py-2">載入中…</div></div>
+                            <div id="prtg-unmatched-pagination" class="mt-2"></div>
+                        </div>
+                    </div>
+
+                    <div class="mt-3 d-none" id="prtg-name-mismatch-section">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <div class="lf-text-label">名稱不一致（主機名稱可能已變更）</div>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="prtg-name-mismatch-toggle-btn" data-bs-toggle="collapse" data-bs-target="#prtg-name-mismatch-collapse" aria-expanded="false" aria-controls="prtg-name-mismatch-collapse">展開</button>
+                        </div>
+                        <div class="collapse" id="prtg-name-mismatch-collapse">
+                            <div class="lf-text-meta mb-2">IP 已對上 PRTG 裝置，但名稱不同；僅提醒，不影響對應。</div>
+                            <div id="prtg-name-mismatch-table"></div>
+                        </div>
+                    </div>
+
+                    <div class="mt-4">
+                        <div class="lf-text-label mb-1">人工對應清單</div>
+                        <div id="prtg-mirror-manual-maps-table"><div class="lf-text-meta text-center py-2">無人工對應項目</div></div>
+                    </div>
+
+                    <div class="mt-4">
+                        <div class="lf-text-label mb-1">IP 排除清單</div>
+                        <div class="lf-text-meta mb-2">排除的 IP 不會進行 PRTG 主機對應，其底下的 device 也不會取數。</div>
+                        <div id="prtg-ip-excludes-table"><div class="lf-text-meta text-center py-2">載入中…</div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<div data-panel="probe" class="d-none">
+    <div class="lf-card mb-4" id="prtg-probe">
+        <div class="lf-card__header">
+            <h2 class="lf-card__title">環境探測</h2>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="檢查 PRTG 連得上、資料取得到，並估算取數規模。第一次啟用、調整範圍前，或取數結果異常時來這裡。「小範圍資料流驗證」會從已對應主機挑一顆符合白名單的 sensor，讀取昨天一天的 PRTG 歷史數值，沿正式取值路徑寫入並讀回資料庫；只證明 API→資料庫資料流，不證明 28 天趨勢。「完整環境探測」唯讀檢查全站結構、分頁行為與四類數值 sensor 的單位判定。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+        </div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta mb-3">驗證成功不會自動啟用規則。結果包含不在主機清單內的裝置（全站診斷用）。</p>
+            <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+                <button type="button" class="btn btn-primary" id="prtg-probe-flow-start">驗證小範圍資料流</button>
+                <button type="button" class="btn btn-outline-secondary" id="prtg-probe-start">完整環境探測</button>
+                <button type="button" class="btn btn-outline-danger d-none" id="prtg-probe-cancel">停止探測</button>
+                <div class="lf-text-meta" id="prtg-probe-status"></div>
+            </div>
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                <label for="prtg-probe-output" class="form-label lf-text-label mb-0">探測輸出</label>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-probe-copy" disabled>複製</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-probe-download" disabled>下載探測結果</button>
+            </div>
+            <p class="lf-text-meta">完整探測文字檔可能含主機名稱、IP 與 PRTG 訊息，分享前請先檢查並遮蔽。</p>
+            <textarea class="form-control font-monospace small" id="prtg-probe-output" rows="18" readonly placeholder="尚未執行過探測。"></textarea>
+        </div>
+    </div>
+
+    <section class="lf-card mb-4" id="prtg-value-readiness" aria-labelledby="prtg-value-readiness-title">
+        <div class="lf-card__header d-flex align-items-center flex-wrap gap-2">
+            <h2 class="lf-card__title" id="prtg-value-readiness-title">數值資料就緒度</h2>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" aria-label="就緒度口徑說明" data-bs-content="取數範圍內、最新對應正常的 CPU／記憶體／磁碟／Ping sensor，近 28 天有幾天可用於數值規則。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+            <span class="me-auto"></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-value-readiness-refresh">重新整理</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="prtg-value-readiness-backfill">前往歷史回填</button>
+        </div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta mb-2">唯讀，不呼叫 PRTG。</p>
+            <div id="prtg-value-readiness-status" class="small mb-2" role="status" aria-live="polite"></div>
+            <div id="prtg-value-readiness-groups" class="d-flex flex-wrap gap-2 mb-3"></div>
+            <!-- 明細表由 prtg-value-readiness.js 以 renderTable 填入 -->
+            <div class="mb-2" id="prtg-value-readiness-table-region" role="region" aria-labelledby="prtg-value-readiness-title"></div>
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-value-readiness-prev">上一頁</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-value-readiness-next">下一頁</button>
+                <span class="lf-text-meta" id="prtg-value-readiness-page-info"></span>
+            </div>
+        </div>
+    </section>
+
+    <details class="lf-card mb-4" id="prtg-calibration-advanced">
+        <summary class="lf-card__header">
+            <h2 class="lf-card__title">校準數值匯出</h2>
+            <span class="lf-text-meta">展開進階校準</span>
+        </summary>
+        <div class="lf-card__body">
+            <p class="lf-text-meta mb-3">
+                四項資料量指標達標不代表逐規則證據已就緒或已取得正式啟用資格，仍須通過個別規則準備度與授權試用流程。完整與摘要匯出都會讀取完整基線範圍；超過安全容量時會明確拒絕，不會截斷或抽樣。只有殘留判定的回看歷史例外：資料量太大時只納入最近的資料，卡片會寫明算到哪一天。需要逐時明細請使用診斷資料搬運匯出。
+            </p>
+
+            <div class="d-flex align-items-center gap-3 mb-4">
+                <button type="button" class="btn btn-outline-secondary" id="calibration-calc-btn">
+                    <svg class="lf-icon me-1" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#arrow-counterclockwise"></use></svg>
+                    重新計算
+                </button>
+                <div class="lf-text-meta" id="calibration-status-hint">尚未計算</div>
+            </div>
+
+            <div id="calibration-empty" class="mb-4"></div>
+
+            <div class="row g-3 mb-4 d-none" id="calibration-cards">
+                <!-- 1. PRTG 值型基線 -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 h-100 bg-light" id="calibration-card-prtg-value-baseline">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h3 class="h6 fw-bold mb-0">PRTG 值型基線</h3>
+                            <span class="lf-badge lf-badge--neutral" id="badge-prtg-value-baseline">尚未計算</span>
+                        </div>
+                        <div class="mb-3" id="metrics-prtg-value-baseline"></div>
+                        <div class="mb-3">
+                            <div class="lf-text-label mb-1">門檻現值</div>
+                            <div id="thresholds-prtg-value-baseline">
+                                <div class="lf-text-meta">-</div>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="lf-text-label mb-1">補充說明</div>
+                            <ul class="list-unstyled mb-0 lf-text-meta" id="explanations-prtg-value-baseline">
+                                <li>-</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. PRTG 狀態規則門檻 -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 h-100 bg-light" id="calibration-card-prtg-rule-thresholds">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h3 class="h6 fw-bold mb-0">PRTG 狀態規則門檻</h3>
+                            <span class="lf-badge lf-badge--neutral" id="badge-prtg-rule-thresholds">尚未計算</span>
+                        </div>
+                        <p class="lf-text-meta">此卡依狀態變更訊息重算 down、flapping、warning；silent 與磁碟趨勢不在此卡評估，未評估不代表零命中。</p>
+                        <div class="mb-3" id="metrics-prtg-rule-thresholds"></div>
+                        <div class="mb-3">
+                            <div class="lf-text-label mb-1">校準資料量門檻</div>
+                            <div id="thresholds-prtg-rule-thresholds">
+                                <div class="lf-text-meta">-</div>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="lf-text-label mb-1">補充說明</div>
+                            <ul class="list-unstyled mb-0 lf-text-meta" id="explanations-prtg-rule-thresholds">
+                                <li>-</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. 數值取得量級 -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 h-100 bg-light" id="calibration-card-triggered-fetch-magnitude">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h3 class="h6 fw-bold mb-0">數值取得量級</h3>
+                            <span class="lf-badge lf-badge--neutral" id="badge-triggered-fetch-magnitude">尚未計算</span>
+                        </div>
+                        <div class="mb-3" id="metrics-triggered-fetch-magnitude"></div>
+                        <div class="mb-3">
+                            <div class="lf-text-label mb-1">門檻現值</div>
+                            <div id="thresholds-triggered-fetch-magnitude">
+                                <div class="lf-text-meta">-</div>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="lf-text-label mb-1">補充說明</div>
+                            <ul class="list-unstyled mb-0 lf-text-meta" id="explanations-triggered-fetch-magnitude">
+                                <li>-</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4. 殘留判定門檻 -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 h-100 bg-light" id="calibration-card-residual-credential-thresholds">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h3 class="h6 fw-bold mb-0">殘留判定門檻</h3>
+                            <span class="lf-badge lf-badge--neutral" id="badge-residual-credential-thresholds">尚未計算</span>
+                        </div>
+                        <div class="mb-3" id="metrics-residual-credential-thresholds"></div>
+                        <div class="mb-3">
+                            <div class="lf-text-label mb-1">門檻現值</div>
+                            <div id="thresholds-residual-credential-thresholds">
+                                <div class="lf-text-meta">-</div>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="lf-text-label mb-1">補充說明</div>
+                            <ul class="list-unstyled mb-0 lf-text-meta" id="explanations-residual-credential-thresholds">
+                                <li>-</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <hr class="my-4" />
+
+            <!-- 匯出操作區 -->
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                <div class="d-flex flex-column gap-1">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="calibration-summary-check" />
+                        <label class="form-check-label small" for="calibration-summary-check">
+                            只匯出摘要（不含逐日原始列，檔案小、適合直接閱讀）
+                        </label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="calibration-override-check" />
+                        <label class="form-check-label small" for="calibration-override-check">
+                            仍要匯出（若指標未全數達標，強制覆寫閘門限制進行匯出）
+                        </label>
+                    </div>
+                </div>
+                <span class="lf-text-meta" id="calibration-export-size-hint"></span>
+                <button type="button" class="btn btn-outline-secondary" id="calibration-export-btn" disabled>
+                    <svg class="lf-icon me-1" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#file-earmark-text"></use></svg>
+                    匯出校準數值
+                </button>
+            </div>
+        </div>
+    </details>
+
+    <details class="lf-card d-none" id="prtg-data-transfer-advanced">
+        <summary class="lf-card__header">
+            <h2 class="lf-card__title">診斷資料搬運</h2>
+            <span class="lf-text-meta">展開匯出與可續傳匯入</span>
+        </summary>
+        <div class="lf-card__body">
+            <div class="row g-3 mb-3">
+                <div class="col-md-4">
+                    <label for="prtg-export-from" class="form-label small">匯出起始日期</label>
+                    <input type="date" class="form-control form-control-sm" id="prtg-export-from" />
+                </div>
+                <div class="col-md-4">
+                    <label for="prtg-export-to" class="form-label small">匯出結束日期</label>
+                    <input type="date" class="form-control form-control-sm" id="prtg-export-to" />
+                </div>
+                <div class="col-md-4 d-flex align-items-end">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-export-btn">匯出資料</button>
+                </div>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-md-8">
+                    <label for="prtg-import-file" class="form-label small">匯入 JSON 檔</label>
+                    <input type="file" class="form-control form-control-sm" id="prtg-import-file" accept=".json" />
+                </div>
+                <div class="col-md-4 d-flex align-items-end">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-import-btn">匯入資料</button>
+                </div>
+            </div>
+            <div id="prtg-import-result" class="small mb-2"></div>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-import-cancel-btn" disabled>取消本次操作</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-import-status-btn" disabled>查詢保留傳輸</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="prtg-import-abandon-btn" disabled>放棄保留傳輸</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-import-forget-btn" disabled>清除此頁續傳紀錄</button>
+            </div>
+            <div class="form-text">匯入會將診斷包隔離儲存，正式監控資料與判定不變。</div>
+        </div>
+    </details>
+</div>
+
+<div class="modal fade" id="prtg-assign-modal" tabindex="-1" aria-labelledby="prtg-assign-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="prtg-assign-modal-title">指派 PRTG 裝置給主機</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+            </div>
+            <form id="prtg-assign-form" novalidate>
+                <div class="modal-body">
+                    <div id="prtg-assign-device-choice" class="mb-3 d-none"></div>
+                    <div id="prtg-assign-host-fixed" class="mb-3 d-none"></div>
+                    <div class="mb-3" id="prtg-assign-host-select-group">
+                        <label for="prtg-assign-host" class="form-label">目標主機</label>
+                        <select class="form-select form-select-sm" id="prtg-assign-host">
+                            <option value="">請選擇主機…</option>
+                        </select>
+                        <div class="d-none" id="prtg-assign-host-search"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="prtg-assign-note" class="form-label">備註（選填）</label>
+                        <input type="text" class="form-control form-control-sm" id="prtg-assign-note" placeholder="例如：手動指定對應原因" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="btn btn-primary btn-sm" id="prtg-assign-submit">確認指派</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="prtg-host-assign-modal" tabindex="-1" aria-labelledby="prtg-host-assign-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="prtg-host-assign-title">指派 PRTG 裝置給主機</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+            </div>
+            <form id="prtg-host-assign-form" novalidate>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <div class="lf-text-meta">目標主機</div>
+                        <div><span class="fw-semibold" id="prtg-host-assign-host">-</span>
+                            <span class="font-monospace text-muted ms-2" id="prtg-host-assign-ip">-</span></div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="prtg-host-assign-query" class="form-label">搜尋 PRTG 裝置（名稱或 IP，至少 2 字）</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control" id="prtg-host-assign-query" maxlength="128" autocomplete="off" />
+                            <button type="button" class="btn btn-outline-secondary" id="prtg-host-assign-search">搜尋</button>
+                        </div>
+                    </div>
+                    <div id="prtg-host-assign-results" class="mb-2"></div>
+                    <div class="lf-text-meta mb-2 d-none" id="prtg-host-assign-more">結果超過 20 筆，請輸入更完整的名稱或 IP</div>
+                    <div class="mb-1">
+                        <label for="prtg-host-assign-note" class="form-label">說明（選填）</label>
+                        <input type="text" class="form-control form-control-sm" id="prtg-host-assign-note" maxlength="512" placeholder="例如：手動指定對應原因" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="btn btn-primary btn-sm" id="prtg-host-assign-submit" disabled>確認指派</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/pages/prtg-admin.js" asp-append-version="true"></script>
+}

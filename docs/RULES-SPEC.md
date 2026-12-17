@@ -14,7 +14,7 @@
 
 ## 目標與整體流程
 
-1. **規則從寫死改為外部維護**：初次部署時把內建種子（`KnownIssueSeed.CreateRules()`）寫入
+1. **規則外部維護（不寫死）**：初次部署時把內建種子（`KnownIssueSeed.CreateRules()`）寫入
    `rules.json`（未來 DB 後端則寫入資料表），之後在該檔案/資料表直接維護，不需要重新編譯部署。
 2. **啟動流程**：`rules.json` 不存在 → 寫入種子（僅此一次）；存在 → 載入＋驗證（單條不合格
    跳過、遮蔽偵測只警告）→ 呼叫 `KnownIssueCatalog.Initialize` 生效。全程見
@@ -67,7 +67,7 @@
 
 ## 規則模型
 
-`KnownIssueRule`（`Analysis/KnownIssueCatalog.cs`）新增六個管理欄位：
+`KnownIssueRule`（`Analysis/KnownIssueCatalog.cs`）的管理欄位：
 
 | 欄位 | 用途 |
 |---|---|
@@ -75,17 +75,19 @@
 | `Origin` | `builtin`（程式內建，seed/匯入會更新其內容）／`custom`（使用者自訂，程式永不覆寫） |
 | `Enabled` | 停用開關，語意見上方「三條邊界」第 1 點 |
 | `Scope` | 生效範圍，此版本只接受 `"all"`，為未來多主機/群組規則卡位（見下） |
-| `MatchAllEventIds` | 顯式宣告「不看 EventIds，來源命中就算」，取代舊版「EventIds 空陣列＝全比對」的隱含語意 |
+| `MatchAllEventIds` | 顯式宣告「不看 EventIds，來源命中就算」，避免「EventIds 空陣列＝全比對」的隱含語意 |
 | `MatchFilter` | 為未來「同規則同主機下只關閉部分比對範圍」卡位，此版本必須為 `null` |
-| `Platform` | `windows`（預設）／`linux`，決定用哪組比對欄位（見下） |
+| `Platform` | `windows`（預設）／`linux`／`prtg`，決定用哪組比對欄位（見下；prtg 的比對欄位是 `PrtgRuleCode`／`PrtgThreshold`／`PrtgSensorCategory`，語意見 docs/PRTG-SPEC.md §9） |
 
-### 雙平台（docs/LINUX-RULES.md）
+### 多平台（docs/LINUX-RULES.md、docs/PRTG-SPEC.md §9）
 
 Linux syslog 沒有 Event ID，所以規則模型多了一個 `Platform` 欄位與三個 Linux 專用比對欄位
-（`ProgramPattern`／`EventNamePattern`／`MessagePatterns`），**共用同一份規則儲存與同一套抑制、
-匯入、驗證、Web CRUD 機制**——不分兩套 store。兩個平台的比對欄位互斥（Windows 規則不可填 Linux
-欄位，反之亦然），由 `RuleValidator` 平台條件式驗證把關；`FindRule`／`FindLinuxRule` 依平台分路，
-遮蔽偵測也按平台分區（Windows 規則永遠不會遮蔽 Linux 規則）。完整語意見該文件 §1。
+（`ProgramPattern`／`EventNamePattern`／`MessagePatterns`）；PRTG 規則另有三個專用欄位
+（`PrtgRuleCode`／`PrtgThreshold`／`PrtgSensorCategory`）。三個平台**共用同一份規則儲存與同一套抑制、
+匯入、驗證、Web CRUD 機制**——不分多套 store。各平台的比對欄位互斥（一個平台的規則不可填另一平台的欄位），
+由 `RuleValidator` 平台條件式驗證把關（prtg 另驗代碼合法、門檻依代碼、`silent` 不可填分類）；
+`FindRule`／`FindLinuxRule` 依平台分路，PRTG 規則不走 `Classify`；`down`／`flapping`／`warning` 由 `PrtgCoveredRuleEvaluator` 依有效 timeline 與 sensor 分類挑選，`silent` 則由 `PrtgSilentPresenceFormalConsumer` 依完整原生 presence 快照及持續 timeline 評估為 device-level 規則；
+遮蔽偵測按平台分區（一個平台的規則永遠不會遮蔽另一平台）。完整語意見各該文件。
 
 一個容易踩的點：`ProgramPattern` 沿用 `SourcePattern` 的子字串比對語意，所以 program 名稱有包含
 關係時（`"sudo"` 包含 `"su"`）順序有意義，具體的必須排在泛用的前面。
@@ -129,6 +131,12 @@ Linux syslog 沒有 Event ID，所以規則模型多了一個 `Platform` 欄位�
 的比對範圍已被前面且啟用中的規則完全涵蓋，就永遠不會被命中。只警告不跳過，由人決定是否調整
 順序或縮小範圍——這是判斷力的問題，程式不擅自代勞。
 
+**下推落差警告**（Linux 規則，併入同一份警告清單、只警告不拒絕）：`MessagePatterns` 在本地是不分大小寫的子字串比對，
+下推到 Sentinel 是整詞片語。啟用中的 Linux 規則若片語頭或尾是某個更長詞的片段（例如 `Fail` 對 `Failed password`），
+本地會命中、Sentinel 取不到，驗證會警告。判斷依據是一份保守的常見 syslog 詞表（`RuleValidator.PushdownVocabulary`，詞表外的片段不警告；與內建種子相同的片語視為已驗證）；已是完整詞、
+或片語以空白起訖表示詞界者不警告。本地比對把訊息視為前面有一個空白，所以 `" Ban "` 能命中開頭的 Ban、不會命中 Unban。
+內建種子的 sshd 成功登入規則片語是 OpenSSH 的認證方法清單（`Accepted password`、`Accepted publickey`、`Accepted keyboard-interactive`、`Accepted hostbased`、`Accepted gssapi-with-mic`、`Accepted gssapi-keyex`、`Accepted none`），涵蓋任何認證方式，又不命中 VERBOSE 另記的 `Accepted key … found at …`；種子內容有變就遞增 `KnownIssueSeed.Version`（目前 15）。
+
 ## 儲存後端與 Interface
 
 沿用專案既有的 Strategy + Factory 模式（與 `IAnalysisRecordStore` 同一套）：
@@ -154,14 +162,14 @@ Web DI 以 `StorageBackend.Blob("rules")`/`Blob("suppressions")` 組出兩個 st
   程式降級用內建種子（規則）或空清單（抑制）繼續執行，不因內容壞掉而整個中斷。
 - **單一物件解析失敗只跳過該條**，其餘照常載入（逐元素 try/catch，而非整份反序列化）。
 - **原子寫入**：由 `EfJsonBlobStore.Mutate` 的單一交易保證（含 `UpdatedAt` 樂觀鎖與重試），
-  取代檔案時代的「寫 `.tmp` 再 `File.Move`」手法——批次與 Web 併發寫入不會有一方被靜默蓋掉。
+  不使用檔案時代的「寫 `.tmp` 再 `File.Move`」手法——批次與 Web 併發寫入不會有一方被靜默蓋掉。
 - Enum（`Category`/`Severity`）以字串儲存（`JsonStringEnumConverter`），不是數字——
   值本身可讀，也對應下方 DB 正規化草案的 `CHECK` 約束設計。
 
 ## Seed／匯入政策
 
-> **現況（console 退場後）**：下文的 `--import-rules`／`--apply`／`--overwrite-builtin` 這組
-> CLI 旗標已隨批次 console 專案退場移除，現行入口是 **Web 規則維護頁的「內建規則升級」
+> **現況**：下文的 `--import-rules`／`--apply`／`--overwrite-builtin` 這組
+> CLI 旗標不存在（專案沒有批次 console），現行入口是 **Web 規則維護頁的「內建規則升級」
 > 橫幅**（預覽差異 modal＋「覆蓋已修改的內建規則」勾選＝同一套語意，分類/套用邏輯
 > 在 Core 純函數 `RuleImportPlanner`）。本節描述的**合併語意逐條不變**，原文保留。
 
@@ -215,7 +223,7 @@ Web DI 以 `StorageBackend.Blob("rules")`/`Blob("suppressions")` 組出兩個 st
 |---|---|---|---|
 | `Rule`（預設，舊資料反序列化到此值，零遷移） | `RuleId` | 命中規則的問題 | `LogIssueSignature.Suppressed`；`ComputeRuleBasedRisk` 排除該簽章的 `ElevatesDayRisk`／`Severity==High` 貢獻 |
 | `Signature` | `SignatureKey`（`IssueSignatureKey.For(LogIssueSignature)` 物件版，含 Linux 專用的第五段 `EventKey`） | 未命中規則的問題簽章（`RuleId==null`，即 Other 類別） | 同上 `Suppressed`／風險計算，補上 A1 指出的核心缺口——過去只有命中規則的簽章才有抑制掛載點 |
-| `Correlation` | `CorrelationPatternId`（`Analysis/CorrelationPatternIds.cs`，17 個 Windows＋2 個 Linux 模式） | 跨 log 關聯訊號（攻擊鏈／故障鏈組合） | 命中的模式整批移出 `correlations`，不參與 `ComputeRuleBasedRisk`、不進 prompt、不進告警清單——這是四型中**影響面最大**的一種（`correlations.Count>0` 本身即可判中風險，`ElevatesDayRisk` 的模式直接判高風險），建立時 UI 強制理由必填＋強警告 |
+| `Correlation` | `CorrelationPatternId`（`Analysis/CorrelationPatternIds.cs`，18 個 Windows、2 個 Linux、3 個 PRTG 跨來源模式，共 23 個；引用已移除模式的既有抑制列在規則頁標「已退役」，仍可刪除） | 跨 log 關聯訊號（攻擊鏈／故障鏈組合） | 命中的模式整批移出 `correlations`，不參與 `ComputeRuleBasedRisk`、不進 prompt、不進告警清單——這是四型中**影響面最大**的一種（`correlations.Count>0` 本身即可判中風險，`ElevatesDayRisk` 的模式直接判高風險），建立時 UI 強制理由必填＋強警告 |
 | `Volume` | `VolumeKind`（`error`／`audit`，見 `VolumeKinds`） | 整體錯誤量／安全稽核事件量突增的趨勢告警 | `TrendAnalyzer` 略過對應的總量突增判定，不產生趨勢告警、不參與風險計算 |
 
 **四型互相獨立、比對邏輯不重疊**：`SuppressionFilter.ToRuleIdSet`／`ToSignatureKeySet`／
@@ -240,9 +248,11 @@ Web DI 以 `StorageBackend.Blob("rules")`/`Blob("suppressions")` 組出兩個 st
 
 - **`NoiseMark`／`INoiseMarkStore`**（webdata blob，主機＋簽章為鍵，見 docs/WEB-SPEC.md §9.4）：
   **處理狀態層級**的記憶，純 Web UI 便利——標記後，之後同主機同簽章的新問題在畫面上自動顯示
-  「已知雜訊（自動）」，省去每天重新標記同一個問題的處理狀態。**完全不影響批次分析**：
-  不改變風險等級判定、不讓問題從「重點問題」清單消失、不影響 `Suppressed` 旗標——單純是
-  「這個問題我看過了，知道是雜訊，處理狀態幫我自動填」。
+  「已知雜訊（自動）」，省去每天重新標記同一個問題的處理狀態。**不影響風險判定**：
+  不改變風險等級、不讓問題從「重點問題」清單消失、不影響 `Suppressed` 旗標——單純是
+  「這個問題我看過了，知道是雜訊，處理狀態幫我自動填」。唯一的批次側效果是**派工閘門**：
+  夜間續掛、問題負責人與自動派工都略過有 `NoiseMark` 的（主機, 簽章），不為已知雜訊派工
+  （docs/WEB-SPEC.md §9.4b）。
 - **`Signature` 型 `RuleSuppression`**：**批次分析／風險判定層級**的關閉，效果與 `Rule` 型抑制
   完全對等——影響 `ComputeRuleBasedRisk`、有明確的 `Host`／`Group`／`Site` 範圍（NoiseMark
   只能逐主機標記，沒有群組/全站批次能力）與選填到期日，且仍受「抑制只關通知、事件照常
@@ -253,6 +263,24 @@ Web DI 以 `StorageBackend.Blob("rules")`/`Blob("suppressions")` 組出兩個 st
 等級、且範圍可能不只一台主機 → 用 `Signature` 型抑制（「告警抑制」分頁）。兩者可以同時對
 同一個（主機、簽章）成立，互不衝突——`NoiseMark` 決定畫面上的處理狀態怎麼預填，
 `Signature` 抑制決定這個問題還算不算進風險等級，是完全正交的兩個問題。
+
+### 讓告警安靜的工具（決策表）
+
+四種工具的層級與期限不同，選錯會變成盲區或白做。畫面上同一份表放在規則頁「告警抑制」頁籤頂端與
+設定頁「自動派工」段（文字只寫在 `core/alert-tools-table.js`）：
+
+| 工具 | 適用情境 | 在哪裡設定 | 範圍與期限 | 效果 |
+|---|---|---|---|---|
+| 靜音 | 這個問題暫時不用看，到期自動恢復 | 問題負責與靜音、問題查詢「依問題」 | 全機房（一個 Source＋EventId）；1～365 天 | 分析側標 `Suppressed`；讀取側整個問題不列、不進待辦、不派工；到期自動回來 |
+| 抑制 | 某些主機或群組的這個問題永遠不告警 | 規則維護「告警抑制」 | 主機／群組／全站；天數或永久 | 只關通知與風險升級，事件照常聚合與紀錄，畫面照常列出 |
+| 統一標記 | 這個問題在沒人接手的主機上一次下結論 | 問題查詢「依問題」 | 查詢期間內一次性；可勾「之後新日子自動套用」 | 寫結案類處理狀態（機房結論） |
+| 不再打擾 | 這台主機的這個問題已知，別再派工 | 風險日詳情把問題標為不處理、誤報或已知雜訊 | 單一主機 | 之後再出現不自動派工（resolved 除外） |
+
+**靜音與抑制的實作關係**：靜音區間存在問題負責與靜音（`IssueProfile.Mutes`），分析側以包裝層
+`MuteAwareSuppressionStore` 在讀取時合成 `IssueMute` 型抑制項目、寫入時濾除，只包在分析側的
+入口（`AnalysisOrchestrator`、`PrtgDailyPipeline`）——所以 `SuppressionFilter.MarkSuppressed` 以**紀錄日**判定靜音（重新分析舊日子永遠同答案），
+規則頁的抑制清單看不到它，`ActiveForHost` 等「現在生效中」的篩選也排除它（體檢與到期提醒不會把
+過去的區間當成生效中）。報告 txt「已抑制」段反查原因時多一條路：「靜音至 yyyy-MM-dd：原因」。
 
 **生效範圍三選一**（`SuppressionScopes`）：2000 台規模下同一條規則要在每台
 同類主機上各設一次抑制，維護成本最終只會讓人乾脆停用整條規則，反而失去分類與知識庫——
@@ -265,7 +293,7 @@ Web DI 以 `StorageBackend.Blob("rules")`/`Blob("suppressions")` 組出兩個 st
 - **`Site`**：不限主機或群組，全站生效。
 
 **主機與到期比對**（`Analysis/SuppressionFilter.cs`，純函數）：`Host` 範圍不分大小寫比對
-`Environment.MachineName`；`Group` 範圍比對呼叫端注入的「該主機所屬群組 Id 集合」是否包含
+被分析主機的名稱（`ActiveForHost` 的 host 參數；只有週期體檢的本機路徑傳入 `Environment.MachineName`）；`Group` 範圍比對呼叫端注入的「該主機所屬群組 Id 集合」是否包含
 `HostGroupId`（`SuppressionFilter` 本身是純函數，不依賴群組 store，群組成員展開由呼叫端——
 `LogAnalysisService`／`NetiqPipelineService`／`AnalysisOrchestrator`／`WeeklyCheckupService`
 ——各自解析後傳入）；`Site` 範圍一律生效。`ExpiresAt` 已到期的項目不生效，但**不自動刪除**——
@@ -359,7 +387,7 @@ docs/DETECTION-SPEC.md）。詳情頁的簽章／關聯抑制入口本來就硬�
 
 `rules.json` 是巢狀 JSON，但 DB 階段**不做「序列化成 JSON 字串塞進 nvarchar 欄位」**——那只是
 把檔案格式的習慣搬進關聯式資料庫，改一條處置步驟要整包字串解析/編輯/跳脫，DB 的型別檢查與
-約束完全幫不上忙，也違背了「規則搬進 DB 好維護」的初衷。改為正規化的 1 主表＋3 子表：
+約束完全幫不上忙，也違背了「規則搬進 DB 好維護」的初衷。因此採正規化的 1 主表＋3 子表：
 
 ```
 lf_rules（每條規則一列）

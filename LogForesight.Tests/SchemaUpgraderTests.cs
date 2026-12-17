@@ -185,8 +185,8 @@ public class SchemaUpgraderTests : IDisposable
 
         using (var ctx = NewContext())
         {
-            var row = ctx.Blobs.Single();
-            Assert.Equal("hosts", row.BlobKey);
+            // 升級器另外預建 PRTG 範圍互斥列；這裡只看既有列有沒有補上 version。
+            var row = ctx.Blobs.Single(b => b.BlobKey == "hosts");
             Assert.Equal(0, row.Version); // 預設值為 0
 
             ctx.Blobs.Add(new BlobRow { BlobKey = "new_store", Content = "[]", Version = 42 });
@@ -725,4 +725,80 @@ public class SchemaUpgraderTests : IDisposable
         EventId = eventId, EntryType = 2, EventCount = 1, Category = "Storage",
         SeverityRank = (int)IssueSeverity.High, EventKey = ""
     };
+
+    /// <summary>
+    /// 批次C 驗收：以 PRAGMA index_list('lf_daily_records') 斷言新索引存在，
+    /// 且 SchemaUpgrader 重複執行兩次不會出錯（冪等）。
+    /// </summary>
+    [Fact]
+    public void 舊schema升級後_ai_pending複合索引存在且SchemaUpgrader重複執行冪等()
+    {
+        CreateOldSchema();
+
+        using (var ctx = NewContext())
+        {
+            SchemaUpgrader.Upgrade(ctx);
+            // 連續執行第二次：必須冪等、不拋例外
+            SchemaUpgrader.Upgrade(ctx);
+        }
+
+        using (var ctx = NewContext())
+        {
+            var indexNames = ctx.Database.SqlQueryRaw<string>(
+                "SELECT name FROM pragma_index_list('lf_daily_records')").ToList();
+
+            Assert.Contains("IX_lf_daily_records_ai_pending_record_date", indexNames);
+        }
+    }
+
+    [Fact]
+    public void 新schema建庫後_ai_pending複合索引存在且SchemaUpgrader執行冪等()
+    {
+        using var ctx = NewContext();
+        ctx.Database.EnsureCreated();
+
+        var indexNames = ctx.Database.SqlQueryRaw<string>(
+            "SELECT name FROM pragma_index_list('lf_daily_records')").ToList();
+        Assert.Contains("IX_lf_daily_records_ai_pending_record_date", indexNames);
+
+        // 升級執行兩次仍維持冪等
+        SchemaUpgrader.Upgrade(ctx);
+        SchemaUpgrader.Upgrade(ctx);
+    }
+
+    /// <summary>舊 schema 缺 ai_degraded_attempts 欄——升級後補上、既存列為 0，可讀寫且重複升級冪等</summary>
+    [Fact]
+    public void 舊schema缺ai_degraded_attempts欄_升級後補上且既存列為0()
+    {
+        CreateOldSchema();
+        using (var raw = _connection.CreateCommand())
+        {
+            raw.CommandText = "INSERT INTO lf_daily_records (host_id, host_name, record_date, risk_level, content_json, created_at) " +
+                               "VALUES (1, 'HOST-A', '2026-01-01', '高', '{}', '2026-01-01')";
+            raw.ExecuteNonQuery();
+        }
+
+        using (var ctx = NewContext())
+        {
+            SchemaUpgrader.Upgrade(ctx);
+            SchemaUpgrader.Upgrade(ctx);   // 冪等
+        }
+
+        using (var ctx = NewContext())
+        {
+            var columns = ctx.Database.SqlQueryRaw<string>(
+                "SELECT name AS Value FROM pragma_table_info('lf_daily_records')").ToList();
+            Assert.Contains("ai_degraded_attempts", columns);
+            Assert.Equal(0, ctx.DailyRecords.Single().AiDegradedAttempts);
+
+            var row = ctx.DailyRecords.Single();
+            row.AiDegradedAttempts = 2;
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = NewContext())
+        {
+            Assert.Equal(2, ctx.DailyRecords.Single().AiDegradedAttempts);
+        }
+    }
 }

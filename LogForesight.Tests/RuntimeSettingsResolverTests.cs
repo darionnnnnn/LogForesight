@@ -15,6 +15,33 @@ public class RuntimeSettingsResolverTests
 {
     private readonly FakeSystemSettingsStore _store = new();
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(11)]
+    public void InvalidStoredAiRetryCountRetainsConstructibleRuntimeDefault(int invalidCount)
+    {
+        _store.Update(s => s.AiRetryCount = invalidCount);
+        var settings = new AppSettings();
+        RuntimeSettingsResolver.ApplySystemSettingsOverrides(settings, _store);
+        Assert.Equal(3, settings.Ai.RetryCount);
+        // DB 設定仍沿用管理介面的 1..10 範圍；壞值保留可建立 consumer 的預設值。
+        // 建構本身不發出 HTTP 請求。
+        _ = new LogForesight.Core.Analysis.AIService(settings.Ai, LogForesight.Core.Analysis.NullAiRequestGate.Instance);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(10)]
+    public void ValidStoredAiRetryBoundariesReachActualConsumer(int validCount)
+    {
+        _store.Update(s => s.AiRetryCount = validCount);
+        var settings = new AppSettings();
+        RuntimeSettingsResolver.ApplySystemSettingsOverrides(settings, _store);
+        Assert.Equal(validCount, settings.Ai.RetryCount);
+        _ = new LogForesight.Core.Analysis.AIService(settings.Ai, LogForesight.Core.Analysis.NullAiRequestGate.Instance);
+    }
+
     [Fact]
     public void DB值覆寫AI進階參數與分析參數()
     {

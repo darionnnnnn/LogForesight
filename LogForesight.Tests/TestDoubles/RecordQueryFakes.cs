@@ -34,23 +34,35 @@ internal class RecordQueryServiceFacade
         IIssueAggregateQuery aggregates,
         OccurrenceStatusResolver statusResolver,
         IIssueOwnerStore? issueOwners = null,
-        ISystemSettingsService? settingsService = null)
+        ISystemSettingsService? settingsService = null,
+        NextUnhandledSequenceCache? nextUnhandledCache = null)
     {
         _list = new RecordListQueryService(
             repository, hosts, users, handlings, issueHandlings, cases, settings,
-            settingsService ?? new FakeSystemSettingsService(), visibility, aggregates, statusResolver, issueOwners, rules);
+            settingsService ?? new FakeSystemSettingsService(), visibility, aggregates, statusResolver,
+            new UserDisplayNameService(settings),
+            nextUnhandledCache ?? new NextUnhandledSequenceCache(new DataVersionStamp()),
+            new FixedIssueExclusionSource(IssueExclusion.None),
+            issueOwners, rules);
         _detail = new RecordDetailQueryService(
-            repository, reports, hosts, users, hostGroups, visibility, issueHandlings, cases, noiseMarks, rules, currentUser, settings);
+            repository, reports, hosts, users, hostGroups, visibility, issueHandlings, cases, noiseMarks, rules, currentUser, settings,
+            new FixedIssueExclusionSource(IssueExclusion.None), new FakeIssueOwnerStore());
     }
 
     public PagedResult<RecordListItemDto> Search(RecordSearchRequest request) => _list.Search(request);
+    public NextUnhandledDto? FindNextUnhandled(long hostId, DateTime date) => _list.FindNextUnhandled(hostId, date);
+
+    /// <summary>C5 的可觀測手段：底層服務至今真正推導過幾次日狀態</summary>
+    public int ProgressDerivationCount => _list.ProgressDerivationCount;
     public PagedResult<RecordHostGroupDto> SearchByHost(RecordSearchRequest request) => _list.SearchByHost(request);
     public PagedResult<RecordDateGroupDto> SearchByDate(RecordSearchRequest request) => _list.SearchByDate(request);
     public IssueSearchResultDto SearchByIssue(RecordSearchRequest request) => _list.SearchByIssue(request);
+    public PagedResult<IssueHostRowDto> SearchIssueHosts(RecordSearchRequest request) => _list.SearchIssueHosts(request);
     public List<IssueClusterDto> ClusterSignatures(RecordSearchRequest request) => _list.ClusterSignatures(request);
 
     public RecordDetailDto GetDetail(long hostId, DateTime date) => _detail.GetDetail(hostId, date);
     public string? GetReport(long hostId, DateTime date) => _detail.GetReport(hostId, date);
+    public ReportViewDto? GetReportView(long hostId, DateTime date, string kind) => _detail.GetReportView(hostId, date, kind);
     public IssueHistoryDto GetIssueHistory(long hostId, DateTime date, string issueKey) => _detail.GetIssueHistory(hostId, date, issueKey);
     public HostDetailDto GetHostDetail(long hostId, int days) => _detail.GetHostDetail(hostId, days);
     public HostIssueOccurrenceDto GetHostIssueOccurrences(long hostId, string source, int eventId, int days) =>

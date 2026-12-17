@@ -23,6 +23,42 @@ export function appUrl(path) {
 }
 
 /**
+ * 網址參數 `name` 的值若在 validValues 內就回傳，沒帶或不認得回 null（沿用頁面預設，網址優先於預設）。
+ * 清單的排序、狀態等下拉共用，不要各頁自己寫一份。
+ */
+export function urlParamChoice(search, name, validValues) {
+    const value = new URLSearchParams(search).get(name);
+    return value && validValues.includes(value) ? value : null;
+}
+
+/** 問題查詢下鑽路徑。參數只在這裡編碼；呼叫端寫入 href 時才套 appUrl。 */
+export function recordsUrl(filters = {}) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+        if (value === null || value === undefined || value === '') continue;
+        params.set(key, String(value));
+    }
+    const query = params.toString();
+    return query ? `/records?${query}` : '/records';
+}
+
+/**
+ * 規則維護頁直接開某條規則的編輯（`?ruleId=`）。回傳 app 內路徑，呼叫端寫入 href／location 時才套 appUrl。
+ * 交辦單頁與問題查詢的「調整這條規則」共用這一個出口，參數只在這裡編碼。
+ */
+export function ruleEditUrl(ruleId) {
+    return `/admin/rules?${new URLSearchParams({ ruleId: String(ruleId) })}`;
+}
+
+/**
+ * 風險日詳情路徑。`handle: true` 是「去處理」意圖（帶 `#handling`，詳情頁會展開右側處理面板）；
+ * 一般「查看」不帶 hash。回傳 app 內路徑，呼叫端寫入 href 時才套 appUrl（或交給 rowHref）。
+ */
+export function recordDetailUrl(hostId, date, { handle = false } = {}) {
+    return `/records/${hostId}/${date}${handle ? '#handling' : ''}`;
+}
+
+/**
  * 目前頁面在 app 內的路徑（已去掉掛載前綴），供路由比對用。
  * 直接比對 `location.pathname` 在子 Application 下會失準，而且是**靜默失效**不是 404：
  * 選單不會高亮、登入頁判斷會失敗，畫面卻看起來正常。

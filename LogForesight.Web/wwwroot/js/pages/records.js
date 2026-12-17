@@ -11,20 +11,29 @@
  * 風險層級與風險類型是即點即篩的 chip；主機／日期／Event ID 走表單套用。
  */
 
-import { api, getDisplaySettings, getCurrentUser, hasCapability } from '../core/api.js';
-import { appUrl } from '../core/paths.js';
+import { api, getAiAvailable, getDisplaySettings, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
+import { appUrl, recordDetailUrl, ruleEditUrl } from '../core/paths.js';
+import { showHeatDrillNote } from '../core/heat-drill-note.js';
 import {
-    renderTable, renderLoading, renderSpinner, renderEmpty, toast, renderPagination, withBusy, renderChips,
-    loadPageSize, savePageSize, PAGE_SIZE_OPTIONS, showDetailModal, button, searchableUserSelect, guardLoad,
-    headerWithHelp, icon
+    renderTable, renderLoading, renderSpinner, renderEmpty, renderError, toast, renderPagination, renderPager, withBusy, renderChips,
+    loadPageSize, PAGE_SIZE_OPTIONS, showDetailModal, button, searchableUserSelect, candidatesToUserOptions, guardLoad,
+    headerWithHelp, icon, bindPastDateCheck, linkButton
 } from '../core/ui.js';
+import { statusNote, roleText, filterDisclosure, disclosure } from '../core/elements.js';
+import { HIDE_GUIDE_COLUMNS, HIDE_GUIDE_ROWS, HIDE_GUIDE_LEAD } from '../core/hide-guide.js';
+import { statusesWhere, statusMeta } from '../core/handling-statuses.js';
 import {
-    riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_NAMES, CATEGORY_ORDER, severityName, formatNumber,
-    formatUserName, toLocalDateString, todayLocal, analysisAnchorLocal, isAiRetryPending, issueBaselineCell
+    riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_ORDER, categoryName, severityName, formatNumber,
+    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineCell, severityCell, issueDensityCell
 } from '../core/format.js';
 import { renderAiText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
+import { openIssueMuteModal } from './issue-mute-modal.js';
+import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips } from '../core/date-range.js';
+import { createSeqGuard } from '../core/async-guards.js';
+import { copyText } from '../core/clipboard.js';
+import { compareText } from '../core/collation.js';
 
 // 預設不顯示低風險：清單常被低風險的雜訊淹沒，真正要處理的高／中反而被推到後面
 const DEFAULT_RISKS = ['高', '中'];
@@ -33,12 +42,16 @@ const form = document.getElementById('filter-form');
 const listContainer = document.getElementById('record-list');
 
 let currentView = 'detail';
+/** 頁面載入時的查詢字串：熱度格下鑽提醒要看它（首次查詢會改寫網址、拿掉辨識參數） */
+const arrivalSearch = location.search;
 let currentPage = 1;
 let pageSize = loadPageSize('records');
 // 表頭排序：key 隨視角而異（明細 date/host/risk；依主機 host/highRisk/...；依日期 date/hostCount/...），
 // 因此視角切換時重設（見 view-toggle 事件），不像篩選條件那樣沿用
 let sort = { key: '', dir: 'desc' };
 let lastResult = null;
+/** 產生 lastResult 那次查詢的風險層級篩選（畫面上的 chip 之後可能又改過，彙總欄位要對照查詢當下的條件） */
+let lastRiskLevels = [];
 // 全站「日風險等級顯示」設定允許的等級（見 syncRiskChipSemantics）
 let dayRiskVisible = new Set(['高', '中', '低']);
 
@@ -54,7 +67,10 @@ let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
 
 async function init() {
+    // 從報表熱度格下鑽來的才顯示單位說明；要在首次 search() 改寫網址前讀
+    showHeatDrillNote(document.getElementById('heat-drill-note'), arrivalSearch, currentView);
     applyUrlToForm();
+    setupMoreFilters();
     currentUser = await getCurrentUser();
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
     await search();
@@ -103,37 +119,56 @@ function syncRiskChipSemantics() {
  * 自動呼叫會塞爆 AI 佇列）。只在明細視角、且 AI 可用時顯示按鈕。
  */
 async function initAiSummary() {
-    try {
-        const status = await api.get('/api/ai/status', { silent: true });
-        aiAvailable = !!status?.available;
-    } catch {
-        aiAvailable = false;
-    }
+    aiAvailable = await getAiAvailable();
     updateAiSummaryButton();
 
-    document.getElementById('btn-ai-summary').addEventListener('click', async () => {
-        const area = document.getElementById('ai-summary');
-        const button = document.getElementById('btn-ai-summary');
-        const restore = withBusy(button, '歸納中');
-        try {
-            const params = new URLSearchParams(location.search);
-            const result = await api.get(`/api/ai/query-summary?${params.toString()}`, { silent: true });
-            area.replaceChildren();
-            if (!result || !result.text) {
-                toast('目前沒有跨主機的共通訊號可歸納', 'info');
-                return;
-            }
-            const box = document.createElement('div');
-            box.className = 'alert alert-light border mb-0';
-            // AI 產出走 markdown-lite 唯一渲染出口（S7）：DOM 組裝、不解析 HTML
-            renderAiText(box, result.text, { badge: 'AI 歸納', badgeClassName: 'lf-badge lf-badge--secondary me-2' });
-            area.appendChild(box);
-        } catch {
-            // 靜默
-        } finally {
-            restore();
+    document.getElementById('btn-ai-summary').addEventListener('click', runAiSummary);
+}
+
+// 失敗提示放在摘要區內最後一列；下一次成功或篩選變更（search() 清空摘要區）時一併清掉
+function showAiSummaryNotice(area, text) {
+    area.querySelector?.('[data-role="ai-summary-notice"]')?.remove();
+    const note = document.createElement('div');
+    note.className = 'lf-text-meta';
+    note.setAttribute('data-role', 'ai-summary-notice');
+    note.textContent = text;
+    area.appendChild(note);
+}
+
+async function runAiSummary() {
+    const area = document.getElementById('ai-summary');
+    const button = document.getElementById('btn-ai-summary');
+    const restore = withBusy(button, '歸納中');
+    // 點擊當下的查詢字串：等回應期間使用者改了篩選，這份歸納就是別組條件的，回來時直接丟棄
+    const queryAtClick = location.search;
+    const isStale = () => location.search !== queryAtClick;
+    try {
+        const params = new URLSearchParams(queryAtClick);
+        const result = await api.get(`/api/ai/query-summary?${params.toString()}`, { silent: true });
+        if (isStale()) return;
+        area.replaceChildren();
+        if (!result || !result.text) {
+            toast('目前沒有跨主機的共通訊號可歸納', 'info');
+            return;
         }
-    });
+        const box = document.createElement('div');
+        box.className = 'alert alert-light border mb-0';
+        // AI 產出走 markdown-lite 唯一渲染出口（S7）：DOM 組裝、不解析 HTML
+        renderAiText(box, result.text, { badge: 'AI 歸納', badgeClassName: 'lf-badge lf-badge--secondary me-2' });
+        area.appendChild(box);
+    } catch (err) {
+        if (isStale()) return;
+        // 失敗一律不清空既有摘要，只在最後一列補一行中性提示（同一列覆寫，不疊兩行）
+        if (err?.status === 429) {
+            showAiSummaryNotice(area, err.retryAfterSeconds
+                ? `AI 暫時休息，約 ${err.retryAfterSeconds} 秒後再試。`
+                : 'AI 暫時休息，請稍後再試。');
+        } else {
+            showAiSummaryNotice(area, '這次歸納沒有成功，請稍後再試。');
+        }
+    } finally {
+        restore();
+    }
 }
 
 function updateAiSummaryButton() {
@@ -174,8 +209,7 @@ function renderHostChips() {
 
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'btn-close btn-close-sm';
-        remove.style.fontSize = '.6rem';
+        remove.className = 'btn-close btn-close-sm lf-close-xs';
         remove.setAttribute('aria-label', `移除主機：${name}`);
         remove.addEventListener('click', () => {
             selectedHosts.delete(id);
@@ -245,7 +279,7 @@ function setupHostAutocomplete() {
         // 只出現 20 筆而不說明，使用者會合理地認為「就只有這 20 台」
         if (result.truncated) {
             const note = document.createElement('div');
-            note.className = 'dropdown-item-text small text-muted border-top';
+            note.className = 'dropdown-item-text lf-text-meta border-top';
             note.textContent = `顯示前 ${result.items.length} 筆，共 ${result.total} 筆符合，請再輸入以縮小範圍`;
             suggestions.appendChild(note);
         }
@@ -285,6 +319,16 @@ async function loadGroupOptions() {
             search();
         }
     });
+}
+
+/** Event ID 與來源是次要條件：收進「更多條件」，標籤帶已填的條件數（URL 帶進來時預設展開） */
+function setupMoreFilters() {
+    const more = document.getElementById('filter-more');
+    const inputs = [document.getElementById('filter-event-id'), document.getElementById('filter-source')];
+    const { button, refresh } = filterDisclosure(more,
+        () => inputs.filter(input => input.value.trim() !== '').length, { className: 'align-self-end' });
+    more.before(button);
+    inputs.forEach(input => input.addEventListener('input', refresh));
 }
 
 /** URL → 表單／chip。下鑽進來的連結帶著條件，畫面必須反映它們 */
@@ -332,13 +376,29 @@ function activeChips(containerId, attr) {
         .map(btn => btn.dataset[attr]);
 }
 
+/**
+ * 各視角支援哪些處理狀態類篩選條件。對應後端 `RecordQuerySupport`（Models/Dto/RecordQuery.cs）的支援矩陣，
+ * 兩邊一起改：不支援的條件後端會直接忽略，前端不送也不顯示標籤，免得畫面宣稱篩選生效卻沒作用。
+ */
+const VIEW_FILTER_SUPPORT = {
+    detail: ['statuses', 'overdue', 'unassigned'],
+    issue: ['statuses', 'unassigned'],
+    host: [],
+    date: []
+};
+
+function viewSupports(view, filterKey) {
+    return (VIEW_FILTER_SUPPORT[view] ?? []).includes(filterKey);
+}
+
 function setActiveView(view) {
     for (const btn of document.querySelectorAll('#view-toggle [data-view]')) {
         btn.classList.toggle('active', btn.dataset.view === view);
     }
+    showHeatDrillNote(document.getElementById('heat-drill-note'), arrivalSearch, view);
 
     // 明細與依問題視角支援處理狀態篩選（§10：依問題篩的是「處理概況」三態）；依主機／依日期不支援
-    const supportsStatus = view === 'detail' || view === 'issue';
+    const supportsStatus = viewSupports(view, 'statuses');
     for (const btn of document.querySelectorAll('#filter-status-chips button')) {
         btn.disabled = !supportsStatus;
         btn.title = supportsStatus
@@ -350,7 +410,10 @@ function setActiveView(view) {
 
     // 未指派 chip 僅「依問題」視角顯示（§10）：問題角度的分派入口
     document.getElementById('filter-unassigned-group').classList.toggle('d-none', view !== 'issue');
-    if (view !== 'issue') document.getElementById('filter-unassigned-chip').classList.remove('active');
+    const unassignedChip = document.getElementById('filter-unassigned-chip');
+    if (view !== 'issue') unassignedChip.classList.remove('active');
+    // 切回支援的視角時依 URL 恢復（篩選值保留在 URL，不因經過不支援的視角而清掉）
+    else if (new URLSearchParams(location.search).get('unassigned') === 'true') unassignedChip.classList.add('active');
 }
 
 function collectFilters() {
@@ -378,7 +441,12 @@ function collectFilters() {
     };
 }
 
-function buildQueryString(filters, page) {
+/**
+ * @param keepUnsupported true＝連目前視角不支援的條件也寫入（同步網址用，讓切回支援的視角時能恢復）；
+ *   預設 false＝只含 API 會處理的條件（送出查詢用）
+ */
+function buildQueryString(filters, page, { keepUnsupported = false } = {}) {
+    const sends = key => keepUnsupported || viewSupports(currentView, key);
     const params = new URLSearchParams();
     if (filters.hostIds.length) params.set('hostIds', filters.hostIds.join(','));
     if (filters.groupIds.length) params.set('groupIds', filters.groupIds.join(','));
@@ -389,9 +457,9 @@ function buildQueryString(filters, page) {
     if (filters.to) params.set('to', filters.to);
     if (filters.eventId) params.set('eventId', filters.eventId);
     if (filters.severity) params.set('severity', filters.severity);
-    if (filters.statuses) params.set('statuses', filters.statuses);
-    if (filters.overdue) params.set('overdue', filters.overdue);
-    if (filters.unassigned) params.set('unassigned', 'true');
+    if (filters.statuses && sends('statuses')) params.set('statuses', filters.statuses);
+    if (filters.overdue && sends('overdue')) params.set('overdue', filters.overdue);
+    if (filters.unassigned && sends('unassigned')) params.set('unassigned', 'true');
     if (filters.source) params.set('source', filters.source);
     if (currentView !== 'detail') params.set('view', currentView);
     if (sort.key) {
@@ -405,23 +473,43 @@ function buildQueryString(filters, page) {
     return params.toString();
 }
 
-/** 明細視角才支援處理狀態／逾期篩選；彙總視角不帶這兩個參數 */
 const ENDPOINT = {
     detail: '/api/records', host: '/api/records/by-host', date: '/api/records/by-date',
     issue: '/api/records/by-issue'
 };
 
+// 查詢序號守門：視角切換、連續篩選都會重發查詢，舊回應晚到不得蓋掉新結果
+const searchGuard = createSeqGuard();
+
 async function search() {
+    const seq = searchGuard.next();
+    const view = currentView;
     const filters = collectFilters();
     const query = buildQueryString(filters, currentPage);
 
-    // 同步網址：可直接複製分享，重新整理回到同一個結果與同一個視角
-    history.replaceState(null, '', query ? `?${query}` : location.pathname);
+    // 同步網址：可直接複製分享，重新整理回到同一個結果與同一個視角；
+    // 目前視角不支援的條件仍保留在網址（只是不送給 API），切回支援的視角時自動恢復
+    const urlQuery = buildQueryString(filters, currentPage, { keepUnsupported: true });
+    history.replaceState(null, '', urlQuery ? `?${urlQuery}` : location.pathname);
 
     renderActiveConditions(filters);
     document.getElementById('ai-summary').replaceChildren();   // 篩選變了，舊的 AI 歸納作廢
     renderLoading(listContainer, 6);
-    lastResult = await api.get(`${ENDPOINT[currentView]}?${query}`);
+    // 帶處理狀態篩選時是整個保留期的記憶體推導，大站台會超過預設 60 秒
+    let result;
+    try {
+        result = await api.get(`${ENDPOINT[view]}?${query}`, { timeoutMs: 120000 });
+    } catch {
+        // 過期請求的失敗不用理；目前這一次失敗才顯示失敗態（骨架列不可永留）
+        if (searchGuard.isCurrent(seq) && view === currentView) {
+            renderError(listContainer, { onRetry: search });
+        }
+        return;
+    }
+    // 視角已切換或已有更新的查詢：舊回應的資料形狀可能與目前視角不符，直接丟棄
+    if (!searchGuard.isCurrent(seq) || view !== currentView) return;
+    lastResult = result;
+    lastRiskLevels = filters.riskLevels ?? [];
     render();
 }
 
@@ -436,13 +524,22 @@ function renderActiveConditions(filters) {
 
     const tags = [];
     if (filters.severity) tags.push({ label: `嚴重度：${severityName(filters.severity)}`, param: 'severity' });
-    if (filters.overdue === 'true') tags.push({ label: '只看逾期', param: 'overdue' });
-    // 未指派在非 issue 視角沒有 chip 可解除（§5 報表下鑽帶入）——顯性化成可移除標籤
-    if (filters.unassigned && currentView !== 'issue') tags.push({ label: '僅未指派', param: 'unassigned' });
+    // 目前視角不支援的條件不顯示標籤（後端會忽略），改在列尾一句話說明被略過了什麼
+    const skipped = [];
+    if (filters.overdue === 'true') {
+        if (viewSupports(currentView, 'overdue')) tags.push({ label: '只看逾期', param: 'overdue' });
+        else skipped.push('只看逾期');
+    }
+    if (filters.unassigned) {
+        // 未指派在非 issue 視角沒有 chip 可解除（§5 報表下鑽帶入）——顯性化成可移除標籤
+        if (!viewSupports(currentView, 'unassigned')) skipped.push('僅未指派');
+        else if (currentView !== 'issue') tags.push({ label: '僅未指派', param: 'unassigned' });
+    }
+    if (filters.statuses && !viewSupports(currentView, 'statuses')) skipped.push('處理狀態');
     // 來源（§4 起）已是可見表單欄位，不再作為可移除條件標籤——清空欄位即可
 
     // 空白時整列連同上邊界一起隱藏，不留一條沒東西的空行
-    container.classList.toggle('d-none', tags.length === 0);
+    container.classList.toggle('d-none', tags.length === 0 && skipped.length === 0);
 
     for (const tag of tags) {
         const chip = document.createElement('span');
@@ -454,9 +551,8 @@ function renderActiveConditions(filters) {
 
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'btn-close btn-close-sm';
+        remove.className = 'btn-close btn-close-sm lf-close-xs';
         remove.setAttribute('aria-label', `移除條件：${tag.label}`);
-        remove.style.fontSize = '.6rem';
         remove.addEventListener('click', () => {
             // severity/overdue 只存在 URL，移除＝從 URL 拿掉再重查
             const params = new URLSearchParams(location.search);
@@ -467,6 +563,14 @@ function renderActiveConditions(filters) {
         });
         chip.appendChild(remove);
         container.appendChild(chip);
+    }
+
+    if (skipped.length) {
+        const hint = document.createElement('span');
+        hint.className = 'lf-text-meta';
+        hint.setAttribute('data-role', 'unsupported-filters-hint');
+        hint.textContent = `目前的檢視不支援：${skipped.join('、')}（切回明細可套用）`;
+        container.appendChild(hint);
     }
 }
 
@@ -479,14 +583,33 @@ function render() {
     if (currentView === 'issue' && lastResult.total > 0 && Number.isInteger(lastResult.distinctHostCount)) {
         countText += `，共 ${lastResult.distinctHostCount} 台主機（去重）`;
     }
-    document.getElementById('result-count').textContent = countText;
+    const countNodes = [document.createTextNode(countText)];
+    // 靜音中的問題不列在依問題視角（docs/archive/FEEDBACK-47-PLAN.md 15.3 (2)）：計數列尾端誠實說出少了幾個。
+    // 查出零筆時更要說——期間內的問題若全被靜音，畫面只剩空清單，看起來像「沒有問題」
+    const mutedIssueCount = lastResult.mutedIssueCount;
+    if (currentView === 'issue' && Number.isInteger(mutedIssueCount) && mutedIssueCount > 0) {
+        const lead = countText ? '；另有 ' : '另有 ';
+        if (hasCapability(currentUser, 'Maintain')) {
+            const link = document.createElement('a');
+            link.href = appUrl('/work-orders') + '#muted';
+            link.textContent = `${mutedIssueCount} 個問題靜音中`;
+            countNodes.push(document.createTextNode(lead), link, document.createTextNode('（未列出）'));
+        } else {
+            countNodes.push(document.createTextNode(`${lead}${mutedIssueCount} 個問題靜音中（未列出）`));
+        }
+    }
+    document.getElementById('result-count').replaceChildren(...countNodes);
 
+    renderHideGuide(currentView === 'issue' && lastResult.items.length > 0);
     if (currentView === 'host') renderHostView();
     else if (currentView === 'date') renderDateView();
     else if (currentView === 'issue') renderIssueView();
     else renderDetailView();
 
-    renderPager();
+    renderPager('pager', lastResult, {
+        pageSizeKey: 'records',
+        onPage: (page, size) => { currentPage = page; pageSize = size; search(); }
+    });
 }
 
 // ── 明細視角 ─────────────────────────────────────────────────────────────────
@@ -494,8 +617,8 @@ function render() {
 function renderDetailView() {
     renderTable(listContainer, {
         columns: [
-            { title: '日期', sortKey: 'date', sortDefaultDir: 'desc', render: r => r.date },
-            { title: '主機', sortKey: 'host', render: r => r.hostName },
+            { title: '日期', sortKey: 'date', sortDefaultDir: 'desc', render: r => roleText('lf-text-data text-nowrap', r.date) },
+            { title: '主機', sortKey: 'host', truncate: true, render: r => roleText('lf-text-title', r.hostName) },
             { title: '風險', sortKey: 'risk', render: r => riskBadge(r.riskLevel) },
             { title: '狀況', render: r => headlineCell(r) },
             { title: '類型', render: r => categoryBadges(r.categories) },
@@ -508,7 +631,7 @@ function renderDetailView() {
         rowHref: r => `/records/${r.hostId}/${r.date}${detailQuery()}`,
         empty: {
             title: '沒有符合條件的資料',
-            hint: '請調整日期區間或篩選條件；若剛部署，請先確認批次分析已執行過。'
+            hint: '請調整篩選條件或日期區間；若剛部署，請先確認批次分析已執行過。'
         }
     });
 }
@@ -529,20 +652,17 @@ function detailQuery() {
 function headlineCell(record) {
     const wrap = document.createElement('span');
 
-    if (record.aiAnalyzed && record.headline) {
+    // 降級待補／已放棄（看欄位，不比對標題文字）要排在「AI」徽章前面：降級的主機日 aiAnalyzed 也是 true
+    const degradedBadge = aiDegradedBadge(record, 'me-1');
+    if (degradedBadge) {
+        wrap.appendChild(degradedBadge);
+    } else if (record.aiAnalyzed && record.headline) {
         const badge = document.createElement('span');
         badge.className = 'lf-badge lf-badge--secondary me-1';
         badge.textContent = 'AI';
         badge.title = 'AI 產出摘要';
         wrap.appendChild(badge);
-    } else if (record.aiPending && isAiRetryPending(record.headline)) {
-        // AI 曾嘗試但完全失敗、已標為待補（回饋二十輪 N）：與「分析中」區分開
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--warning me-1';
-        badge.textContent = 'AI 待補';
-        badge.title = 'AI 服務當時未回應，可用排程頁「只補跑失敗或未執行」補回';
-        wrap.appendChild(badge);
-    } else if (record.aiPending) {
+    } else if (aiStateOf(record) === 'pending') {
         // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
         // 中性色，跟灰字的「統計模式」區分開，不能看起來像失敗
         const badge = document.createElement('span');
@@ -552,9 +672,18 @@ function headlineCell(record) {
         wrap.appendChild(badge);
     }
 
+    if (record.prtgOnly) {
+        const badge = document.createElement('span');
+        badge.className = 'lf-badge lf-badge--info me-1';
+        badge.textContent = 'PRTG';
+        badge.title = '當日沒有日誌分析，只有 PRTG 訊號';
+        wrap.appendChild(badge);
+    }
+
     const text = document.createElement('span');
-    text.textContent = record.headline || '（無 AI 摘要）';
-    if (!record.aiAnalyzed && !record.aiPending) text.className = 'text-muted';
+    // 沒有 AI 摘要時標題由伺服器補成當日最重的問題（NoAiSummary 唯一出口），前端不再自備佔位字
+    text.textContent = record.headline ?? '';
+    if (!record.aiAnalyzed && !record.aiPending) text.className = 'lf-text-meta';
     wrap.appendChild(text);
 
     if (record.hasCorrelation) {
@@ -593,7 +722,7 @@ function handlingCell(record) {
     // 問題結案進度（方案 B）：未全部結案時顯示 N/M，讓「處理中」看得出還剩幾項
     if (record.totalIssues > 0 && record.closedIssues < record.totalIssues) {
         const progress = document.createElement('span');
-        progress.className = 'text-muted small ms-2';
+        progress.className = 'lf-text-meta ms-2';
         progress.textContent = `${record.closedIssues}/${record.totalIssues}`;
         progress.title = '已結案問題數 / 當日問題總數';
         wrap.appendChild(progress);
@@ -607,9 +736,11 @@ function handlingCell(record) {
 function handlerCell(record) {
     if (!record.handlerId || !record.handlerName) return record.handlerName ?? '';
 
-    const suffix = record.handlerFromCase ? '（案件）' : '';
-    const link = document.createElement('a');
-    link.href = appUrl(`/handlers/${record.handlerId}`);
+    const suffix = record.handlerFromCase ? '（交辦）' : '';
+    // 只有本人或具 Assign／ViewAll 才開得了處理人頁，其餘只輸出姓名文字
+    const linkable = canViewHandlerPage(currentUser, record.handlerId);
+    const link = document.createElement(linkable ? 'a' : 'span');
+    if (linkable) link.href = appUrl(`/handlers/${record.handlerId}`);
     link.textContent = formatUserName(record.handlerName, record.handlerAccount) + suffix;
     link.addEventListener('click', event => event.stopPropagation());
     return link;
@@ -617,16 +748,25 @@ function handlerCell(record) {
 
 // ── 依主機視角（日期合併）────────────────────────────────────────────────────
 
+/**
+ * 風險層級欄位的數字：查詢只篩一個風險層級時，其他兩個層級的資料已被篩掉，
+ * 顯示 0 會被讀成「這台沒有那一級的風險」——改顯示「—」。篩兩個以上或不限時，三欄都是實際計數。
+ */
+function riskCountCell(count, level) {
+    const only = lastRiskLevels.length === 1 ? lastRiskLevels[0] : null;
+    return roleText('lf-text-data', only !== null && only !== level ? '—' : String(count));
+}
+
 function renderHostView() {
     renderTable(listContainer, {
         columns: [
-            { title: '主機', sortKey: 'host', render: h => textCell(h.hostName) },
-            { title: '高風險', className: 'text-end', sortKey: 'highRisk', sortDefaultDir: 'desc', render: h => String(h.highRiskDays) },
-            { title: '中風險', className: 'text-end', sortKey: 'mediumRisk', sortDefaultDir: 'desc', render: h => String(h.mediumRiskDays) },
-            { title: '低風險', className: 'text-end', sortKey: 'lowRisk', sortDefaultDir: 'desc', render: h => String(h.lowRiskDays) },
+            { title: '主機', sortKey: 'host', truncate: true, render: h => roleText('lf-text-title', h.hostName) },
+            { title: '高風險', className: 'text-end', sortKey: 'highRisk', sortDefaultDir: 'desc', render: h => riskCountCell(h.highRiskDays, '高') },
+            { title: '中風險', className: 'text-end', sortKey: 'mediumRisk', sortDefaultDir: 'desc', render: h => riskCountCell(h.mediumRiskDays, '中') },
+            { title: '低風險', className: 'text-end', sortKey: 'lowRisk', sortDefaultDir: 'desc', render: h => riskCountCell(h.lowRiskDays, '低') },
             { title: '關聯訊號', className: 'text-end', sortKey: 'correlation', sortDefaultDir: 'desc', render: h => correlationCell(h.correlationDays) },
             { title: '類型', render: h => categoryBadges(h.categories) },
-            { title: '最新狀況', render: h => `${h.latestDate}　${h.latestHeadline}` }
+            { title: '最新狀況', render: h => latestStatusCell(h, [h.latestDate, h.latestHeadline].filter(Boolean).join('　')) }
         ],
         rows: lastResult.items,
         sort,
@@ -641,11 +781,11 @@ function renderHostView() {
 function renderDateView() {
     renderTable(listContainer, {
         columns: [
-            { title: '日期', sortKey: 'date', sortDefaultDir: 'desc', render: d => d.date },
-            { title: '主機數', className: 'text-end', sortKey: 'hostCount', sortDefaultDir: 'desc', render: d => String(d.hostCount) },
-            { title: '高風險', className: 'text-end', sortKey: 'highRisk', sortDefaultDir: 'desc', render: d => String(d.highRiskHosts) },
-            { title: '中風險', className: 'text-end', sortKey: 'mediumRisk', sortDefaultDir: 'desc', render: d => String(d.mediumRiskHosts) },
-            { title: '低風險', className: 'text-end', sortKey: 'lowRisk', sortDefaultDir: 'desc', render: d => String(d.lowRiskHosts) },
+            { title: '日期', sortKey: 'date', sortDefaultDir: 'desc', render: d => roleText('lf-text-title text-nowrap', d.date) },
+            { title: '主機數', className: 'text-end', sortKey: 'hostCount', sortDefaultDir: 'desc', render: d => roleText('lf-text-data', String(d.hostCount)) },
+            { title: '高風險', className: 'text-end', sortKey: 'highRisk', sortDefaultDir: 'desc', render: d => riskCountCell(d.highRiskHosts, '高') },
+            { title: '中風險', className: 'text-end', sortKey: 'mediumRisk', sortDefaultDir: 'desc', render: d => riskCountCell(d.mediumRiskHosts, '中') },
+            { title: '低風險', className: 'text-end', sortKey: 'lowRisk', sortDefaultDir: 'desc', render: d => riskCountCell(d.lowRiskHosts, '低') },
             { title: '關聯訊號', className: 'text-end', sortKey: 'correlation', sortDefaultDir: 'desc', render: d => correlationCell(d.correlationHosts) },
             { title: '類型', render: d => categoryBadges(d.categories) }
         ],
@@ -679,8 +819,8 @@ function renderIssueView() {
     // 這是天天都有的背景值、還是近三天才冒出來的新問題。
     const columns = [
         { title: '問題', className: 'lf-issue-col', render: i => issueGroupCell(i) },
-        { title: '分類', render: i => CATEGORY_NAMES[i.category] ?? i.category },
-        { title: '嚴重度', sortKey: 'severity', render: i => issueSeverityCell(i) },
+        { title: '分類', className: 'text-nowrap', render: i => roleText('lf-text-meta', categoryName(i.category)) },
+        { title: '嚴重度', sortKey: 'severity', render: i => severityCell(i.maxSeverity, i.elevatesDayRisk) },
         {
             title: '主機數 / 主機日',
             // 兩個數字上下兩行（回饋二十六輪 E1）：單行 nowrap 時這一欄要 12 個字寬，
@@ -691,10 +831,10 @@ function renderIssueView() {
             render: i => {
                 const wrap = document.createElement('div');
                 const hosts = document.createElement('div');
-                hosts.className = 'text-nowrap';
+                hosts.className = 'lf-text-data text-nowrap';
                 hosts.textContent = `${formatNumber(i.hostCount)} 台`;
                 const days = document.createElement('div');
-                days.className = 'small text-muted text-nowrap';
+                days.className = 'lf-text-meta text-nowrap';
                 days.textContent = `${formatNumber(i.dayCount)} 主機日`;
                 wrap.append(hosts, days);
                 return wrap;
@@ -718,23 +858,24 @@ function renderIssueView() {
             title: '出現密度',
             className: 'text-center text-nowrap',
             renderHeader: () => headerWithHelp('出現密度', '查詢期間內有發生此問題的天數比例（出現天數 / 查詢天數）。比例高（如 30/30）代表天天發生的背景雜訊；比例低（如 2/30）代表近期或零星爆發的突發狀況。', '出現密度'),
-            render: i => issueDensityCell(i)
+            render: i => issueDensityCell(i, { layout: 'column' })
         },
         {
             title: '總次數',
             className: 'text-end',
             sortKey: 'totalCount', sortDefaultDir: 'desc',
             renderHeader: () => headerWithHelp('總次數', '在本次查詢日期區間內，所有受影響主機累計觸發此事件記錄的總次數。', '總次數'),
-            render: i => formatNumber(i.totalCount)
+            render: i => roleText('lf-text-data', formatNumber(i.totalCount))
         },
         { title: '最近出現', className: 'text-nowrap', sortKey: 'lastSeen', sortDefaultDir: 'desc', render: i => issueLastSeenCell(i) },
         {
             title: '處理概況',
             className: 'text-nowrap',
-            renderHeader: () => headerWithHelp('處理概況', '受此問題影響的主機目前處理狀態分佈。分為未指派或待確認的「未處理」、已有案件或跟進中的「處理中」，以及已結案或確認為雜訊/誤報的「已處理」台數。', '處理概況'),
+            renderHeader: () => headerWithHelp('處理概況', '受此問題影響的主機目前處理狀態分佈。分為未指派或待確認的「未處理」、已有交辦或跟進中的「處理中」，以及已結案或確認為雜訊/誤報的「已處理」台數。沒有任何標記、只因嚴重度不在需處理名單而視為已處理的，另列「預設不處理」，不與已處理合計。', '處理概況'),
             render: i => issueHandlingSummaryCell(i)
         },
-        { title: '處理人', render: i => issueHandlersCell(i) }
+        { title: '處理人', render: i => issueHandlersCell(i) },
+        { title: '已交辦', render: i => issueAssignedCell(i) }
     ];
 
     // 動作欄：admin 的「指派」與處理人自己的「回覆處理狀態」（§11）共用同一欄——
@@ -760,82 +901,120 @@ function renderIssueView() {
     });
 }
 
+/** 展開列每頁幾台主機 */
+const ISSUE_HOSTS_PAGE_SIZE = 20;
+
 /**
- * 依問題視角的列展開（§10）：列出該問題目前查詢範圍內的受影響主機×日期，每列直連該主機
- * 該日的風險日詳情。重用明細端點（/api/records，全角色、可見範圍已過濾），不另建 API。
+ * 依問題視角的列展開（§10）：這個問題的受影響主機，一台一列——看得出哪台已經連續多天。
+ * 母體與該列相同（後端 issue-hosts 沿用依問題視角的篩選與可見範圍），各列天數加總＝該列主機日數。
+ * 日期標籤各連到該主機該日的風險日詳情並展開處理狀態；伺服器端分頁。
+ * 篩選條件在展開當下讀一次（filterQuery），換頁與重試沿用——表單之後被改但沒送出時，同一列的各頁仍是同一組條件。
  */
-async function renderIssueOccurrences(cell, group) {
+async function renderIssueOccurrences(cell, group, page = 1, filterQuery = buildQueryString(collectFilters(), 1)) {
     cell.replaceChildren();
     const wrap = document.createElement('div');
     wrap.className = 'p-2';
     renderLoading(wrap, 3);
     cell.appendChild(wrap);
 
-    const filters = collectFilters();
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(filterQuery);
+    ['view', 'sort', 'dir', 'page'].forEach(key => params.delete(key));
     params.set('source', group.source);
     params.set('eventId', String(group.eventId));
-    if (filters.from) params.set('from', filters.from);
-    if (filters.to) params.set('to', filters.to);
-    params.set('riskLevels', '高,中,低');   // 問題的出現橫跨各風險層級，不套當前風險 chip
-    params.set('pageSize', '100');
+    params.set('pageSize', String(ISSUE_HOSTS_PAGE_SIZE));
+    if (page > 1) params.set('page', String(page));
 
     let result;
     try {
-        result = await api.get(`/api/records?${params}`, { silent: true });
+        result = await api.get(`/api/records/issue-hosts?${params}`, { silent: true });
     } catch {
-        renderEmpty(wrap, { title: '載入受影響主機失敗' });
+        renderError(wrap, { message: '載入受影響主機失敗', onRetry: () => renderIssueOccurrences(cell, group, page, filterQuery) });
+        return;
+    }
+
+    // 換頁期間資料變少、原頁已不存在：退回最後一頁
+    // 只在要求的頁碼真的超過最後一頁時退一次（退到的那頁必小於原頁碼，不會反覆重打）
+    const lastPage = Math.ceil(result.total / result.pageSize);
+    if (!result.items.length && lastPage >= 1 && page > lastPage) {
+        renderIssueOccurrences(cell, group, lastPage, filterQuery);
         return;
     }
 
     if (!result.items.length) {
-        renderEmpty(wrap, { title: '此範圍內沒有可展開的主機日' });
+        renderEmpty(wrap, { title: '此範圍內沒有可展開的主機日', hint: '可能因目前的篩選條件或權限限制未包含此問題的主機日，可調整篩選或切換至明細視角。' });
         return;
     }
 
     const inner = document.createElement('div');
     renderTable(inner, {
         columns: [
-            { title: '主機', render: r => r.hostName },
-            { title: '日期', render: r => r.date },
-            { title: '風險', render: r => riskBadge(r.riskLevel) },
-            { title: '處理狀態', render: r => handlingCell(r) },
-            { title: '處理人', render: r => handlerCell(r) },
-            { title: '', className: 'text-end', render: r => goHandleLink(r) }
+            { title: '主機', truncate: true, render: r => roleText('lf-text-title', r.hostName) },
+            { title: '天數', className: 'text-end lf-col-nowrap', render: r => issueHostDaysCell(r) },
+            { title: '出現日', render: r => issueHostDateTags(r, group) },
+            { title: '最高嚴重度', className: 'lf-col-nowrap', render: r => severityBadge(r.maxSeverity) },
+            { title: '處理概況', className: 'lf-col-nowrap', render: r => handlingBadge(r.status) },
+            { title: '處理人', render: r => r.handlerName ? roleText('lf-text-meta', r.handlerName) : '' },
+            { title: '', className: 'text-end', render: r => linkButton('去處理', appUrl(recordDetailUrl(r.hostId, r.lastSeen, { handle: true }))) }
         ],
         rows: result.items,
-        rowHref: r => `/records/${r.hostId}/${r.date}`,
-        empty: { title: '沒有資料' }
+        // 整列點擊與列尾「去處理」同一個意圖：到最近出現那一天並展開處理狀態；日期標籤是各自的連結
+        rowHref: r => recordDetailUrl(r.hostId, r.lastSeen, { handle: true }),
+        empty: { title: '沒有符合條件的主機', hint: '請調整篩選條件或日期區間。' }
     });
 
-    // 保留原本「切到明細視角看全部」的出口（不再是整列導向，改成明確連結）
-    const foot = document.createElement('div');
-    foot.className = 'small mt-2 d-flex align-items-center gap-2';
-    if (result.total > result.items.length) {
-        const truncNote = document.createElement('span');
-        truncNote.className = 'text-muted';
-        truncNote.textContent = `共 ${formatNumber(result.total)} 筆（不套用風險層級篩選），僅顯示前 ${result.items.length} 筆。`;
-        foot.appendChild(truncNote);
-    }
+    const pager = document.createElement('div');
+    renderPagination(pager, {
+        page: result.page,
+        totalPages: Math.ceil(result.total / result.pageSize),
+        onPage: next => renderIssueOccurrences(cell, group, next, filterQuery)
+    });
+
+    // 保留「切到明細視角看全部」的出口
+    // 一段文字裡的行內連結（不用 flex：flex 子項不算行內，點擊區要另滿 24px）
+    const foot = document.createElement('p');
+    foot.className = 'lf-text-meta mt-2 mb-0';
     const allLink = document.createElement('a');
     allLink.href = detailForIssue(group);
     allLink.textContent = '在明細視角檢視這個問題的全部風險日 →';
-    foot.appendChild(allLink);
+    foot.append(`共 ${formatNumber(result.total)} 台主機。`, allLink);
 
-    wrap.replaceChildren(inner, foot);
+    wrap.replaceChildren(inner, pager, foot);
 }
 
-/** 展開列內每列的「去處理」連結，連到該主機該日風險日詳情 */
-function goHandleLink(record) {
-    const link = document.createElement('a');
-    link.href = appUrl(`/records/${record.hostId}/${record.date}`);
-    link.className = 'btn btn-sm btn-outline-primary';
-    link.textContent = '去處理';
-    return link;
+/** 「天數」格：天數；最近出現日是期間最後一天時接「仍在發生」 */
+function issueHostDaysCell(row) {
+    const box = document.createElement('div');
+    box.className = 'd-flex flex-column align-items-end';
+    box.appendChild(roleText('lf-text-data', formatNumber(row.dayCount)));
+    if (row.ongoingAtPeriodEnd) box.appendChild(roleText('lf-text-meta text-nowrap', '仍在發生'));
+    return box;
+}
+
+/** 出現日標籤（新到舊）：各連到該日詳情並展開處理狀態；超過上限的以「另有 N 天」連到明細視角（鎖定這台主機） */
+function issueHostDateTags(row, group) {
+    const box = document.createElement('div');
+    box.className = 'd-flex flex-wrap gap-1';
+    for (const date of row.dates) {
+        const tag = document.createElement('a');
+        tag.className = 'lf-chip lf-mono';
+        tag.href = appUrl(recordDetailUrl(row.hostId, date, { handle: true }));
+        tag.textContent = date;
+        box.appendChild(tag);
+    }
+    if (row.moreDays > 0) {
+        const params = new URLSearchParams(detailForIssue(group).slice(1));
+        params.set('hostIds', String(row.hostId));
+        const more = document.createElement('a');
+        more.className = 'lf-chip';
+        more.href = `?${params}`;
+        more.textContent = `另有 ${formatNumber(row.moreDays)} 天`;
+        box.appendChild(more);
+    }
+    return box;
 }
 
 /**
- * 依問題視角「處理人」欄：每個名字連到其工作頁（docs/archive/FEEDBACK-4-PLAN.md §4/§6）。
+ * 依問題視角「處理人」欄：每個名字連到「這個問題、這個人」的交辦單（回饋第 47 輪定案 49）。
  * 超過 3 人時收斂成「第一人 等 N 人」——第一個名字仍是連結，收斂在前端做
  * 就是為了這個（伺服器端收斂成純文字，連結就斷了）。
  */
@@ -848,8 +1027,12 @@ function issueHandlersCell(group) {
     shown.forEach((h, index) => {
         if (index > 0) wrap.appendChild(document.createTextNode('、'));
         const link = document.createElement('a');
-        link.href = appUrl(`/handlers/${h.handlerId}`);
-        link.textContent = formatUserName(h.displayName, h.account);
+        const name = formatUserName(h.displayName, h.account);
+        link.href = appUrl('/work-orders') + '?' + new URLSearchParams({
+            source: group.source, eventId: String(group.eventId), handlerId: String(h.handlerId)
+        });
+        link.textContent = name;
+        link.title = `檢視 ${name} 在這個問題的交辦單`;
         link.addEventListener('click', event => event.stopPropagation());
         wrap.appendChild(link);
     });
@@ -860,44 +1043,72 @@ function issueHandlersCell(group) {
 }
 
 /**
- * 嚴重度欄：徽章＋「重大」旗標（規劃 §10.2 維度 1 的既有缺口——這個旗標過去只在
- * 風險日詳情看得到，而它正是「disk 153 該排第一」的理由之一）。
+ * 已交辦欄：顯示該問題已在進行中交辦單內的主機數與總主機數。
+ * 零台時整格顯示灰字「未交辦」；有交辦時為連往總覽頁該問題篩選的連結。
  */
-function issueSeverityCell(group) {
-    const wrap = document.createElement('span');
-    wrap.className = 'd-inline-flex align-items-center gap-1';
-    wrap.appendChild(severityBadge(group.maxSeverity));
+function issueAssignedCell(group) {
+    const assigned = group.assignedHostCount || 0;
+    const total = group.hostCount || 0;
 
-    if (group.elevatesDayRisk) {
-        const flag = document.createElement('span');
-        flag.className = 'lf-badge lf-badge--danger';
-        flag.textContent = '重大';
-        flag.title = '此問題曾命中「命中即列為高風險日」的規則旗標';
-        wrap.appendChild(flag);
+    if (assigned === 0) {
+        const span = document.createElement('span');
+        span.className = 'lf-text-meta';
+        span.textContent = '未交辦';
+        return span;
     }
+
+    const wrap = document.createElement('div');
+    const line1 = document.createElement('div');
+    line1.className = 'text-nowrap';
+
+    const params = new URLSearchParams({
+        source: group.source,
+        eventId: String(group.eventId)
+    });
+    const link = document.createElement('a');
+    link.href = `${appUrl('/work-orders')}?${params.toString()}`;
+    link.title = '檢視這個問題的交辦單';
+    link.textContent = `${assigned}／${total} 台`;
+    link.addEventListener('click', event => event.stopPropagation());
+    line1.appendChild(link);
+    wrap.appendChild(line1);
+
+    if (assigned < total) {
+        const line2 = document.createElement('div');
+        line2.className = 'lf-text-meta text-nowrap';
+        line2.textContent = `還有 ${total - assigned} 台未交辦`;
+        wrap.appendChild(line2);
+    }
+
     return wrap;
 }
 
 /**
- * 處理概況：三種狀態各一行（未處理／處理中／已處理），數量為 0 時淡色呈現
+ * 處理概況：三種狀態各一行（未處理／處理中／已處理），數量為 0 時淡色呈現；預設不處理另列一行，有才顯示
  */
 function issueHandlingSummaryCell(group) {
     const wrap = document.createElement('div');
-    wrap.className = 'small lf-mono';
 
     const unhandled = document.createElement('div');
-    unhandled.className = group.unhandledCount > 0 ? '' : 'text-muted';
+    unhandled.className = group.unhandledCount > 0 ? 'lf-text-data' : 'lf-text-meta';
     unhandled.textContent = `${formatNumber(group.unhandledCount)} 台未處理`;
 
     const inProgress = document.createElement('div');
-    inProgress.className = group.inProgressCount > 0 ? '' : 'text-muted';
+    inProgress.className = group.inProgressCount > 0 ? 'lf-text-data' : 'lf-text-meta';
     inProgress.textContent = `${formatNumber(group.inProgressCount)} 台處理中`;
 
     const resolved = document.createElement('div');
-    resolved.className = group.resolvedCount > 0 ? '' : 'text-muted';
+    resolved.className = group.resolvedCount > 0 ? 'lf-text-data' : 'lf-text-meta';
     resolved.textContent = `${formatNumber(group.resolvedCount)} 台已處理`;
 
     wrap.append(unhandled, inProgress, resolved);
+    // 預設不處理（沒有任何標記、嚴重度不在需處理名單）不與已處理合計；沒有時不佔行
+    if (group.defaultIgnoredCount > 0) {
+        const ignored = document.createElement('div');
+        ignored.className = 'lf-text-data';
+        ignored.textContent = `${formatNumber(group.defaultIgnoredCount)} 台預設不處理`;
+        wrap.append(ignored);
+    }
     return wrap;
 }
 
@@ -915,13 +1126,13 @@ function issueFirstSeenCell(group) {
     wrap.title = '機房首見：此問題在全機房歷史記錄中首次出現的日期。\n本期首見：此問題在本次查詢區間內首次出現的日期。';
 
     const fleetLine = document.createElement('div');
-    fleetLine.className = 'lf-mono small';
+    fleetLine.className = 'lf-text-data';
     fleetLine.textContent = fleetFirst;
     wrap.appendChild(fleetLine);
 
     if (periodFirst && periodFirst !== fleetFirst) {
         const periodLine = document.createElement('div');
-        periodLine.className = 'lf-mono small text-muted d-flex align-items-center gap-1 mt-1';
+        periodLine.className = 'lf-text-meta d-flex align-items-center gap-1 mt-1';
         const date = document.createElement('span');
         date.textContent = periodFirst;
         periodLine.appendChild(date);
@@ -940,32 +1151,6 @@ function issueFirstSeenCell(group) {
 
 
 /**
- * 出現密度：出現天數 ÷ 期間天數（§10.3）。
- * 數字在上、進度條換行在下，欄寬不變。既有的數字文字與 tooltip 內容保留。
- */
-function issueDensityCell(group) {
-    const wrap = document.createElement('div');
-    wrap.className = 'd-inline-flex flex-column align-items-center';
-
-    const text = document.createElement('span');
-    text.className = 'lf-mono small';
-    text.textContent = `${group.activeDays}/${group.periodDays}`;
-    wrap.appendChild(text);
-
-    const ratio = group.periodDays > 0 ? group.activeDays / group.periodDays : 0;
-    const bar = document.createElement('span');
-    bar.className = 'lf-density mt-1';
-    bar.title = `期間 ${group.periodDays} 天內出現 ${group.activeDays} 天（${Math.round(ratio * 100)}%）`;
-    const fill = document.createElement('span');
-    fill.className = 'lf-density__fill';
-    fill.style.width = `${Math.max(4, Math.round(ratio * 100))}%`;
-    bar.appendChild(fill);
-    wrap.appendChild(bar);
-
-    return wrap;
-}
-
-/**
  * 最近出現：日期＋「還在不在發生」（§10.3）。
  * 目前的排行把「90 天前爆發過、之後再也沒出現」與「今天正在發生」視為同等——
  * 前者其實該自動退場，而使用者只看日期得自己心算。
@@ -974,20 +1159,18 @@ function issueLastSeenCell(group) {
     const wrap = document.createElement('div');
 
     const date = document.createElement('div');
-    date.className = 'lf-mono small';
+    date.className = 'lf-text-data';
     date.textContent = group.lastSeen;
     wrap.appendChild(date);
 
+    // 還在發生與三天內是一般文字（持續中是事實陳述，不是逾期、失敗這類風險狀態）；久未出現退為次要資訊
     const hint = document.createElement('div');
-    hint.className = 'small';
     if (group.daysSinceLastSeen === 0) {
-        hint.className += ' text-danger fw-semibold';
         hint.textContent = '昨日仍在發生';
     } else if (group.daysSinceLastSeen <= 3) {
-        hint.className += ' text-danger';
         hint.textContent = `${group.daysSinceLastSeen} 天前`;
     } else {
-        hint.className += ' text-muted';
+        hint.className = 'lf-text-meta';
         hint.textContent = `已 ${group.daysSinceLastSeen} 天未再出現`;
     }
     wrap.appendChild(hint);
@@ -998,8 +1181,8 @@ function issueLastSeenCell(group) {
 function issueGroupCell(group) {
     const wrap = document.createElement('div');
     const title = document.createElement('div');
-    title.className = 'fw-semibold';
-    title.textContent = `${group.source} (${group.eventId})`;
+    title.className = 'lf-text-title';
+    title.textContent = group.issueLabel;
     wrap.appendChild(title);
 
     // 白話說明：在來源(EventId)之下多一行；單行截斷、設最大寬度、hover/focus 可看完整內容。
@@ -1027,7 +1210,7 @@ function issueGroupCell(group) {
     // 與下方 issueHandlersCell（現在誰在處理）是不同概念，見後端 IssueGroupDto.IssueOwnerNames 註解。
     if (group.issueOwnerNames?.length > 0) {
         const owner = document.createElement('div');
-        owner.className = 'small mt-1';
+        owner.className = 'mt-1';
         const badge = document.createElement('span');
         badge.className = 'lf-badge lf-badge--info';
         badge.textContent = `負責人：${group.issueOwnerNames.join('、')}`;
@@ -1037,7 +1220,7 @@ function issueGroupCell(group) {
 
     if (group.knownIssue) {
         const known = document.createElement('div');
-        known.className = 'small text-muted';
+        known.className = 'lf-text-meta';
         known.textContent = group.knownIssue;
         wrap.appendChild(known);
     }
@@ -1057,69 +1240,203 @@ function detailForIssue(group) {
 }
 
 /**
- * 依問題視角的動作欄：admin 可指派（§4）與統一標記（§6，回饋第十一輪）；
- * 處理人清單含自己時可一次回覆處理狀態（§11）。都沒有時回空字串——不留一顆按不下去的按鈕。
+ * 「不再顯示這個問題：選哪一種」比較表（N1）：緊接在依問題視角的表格上方，與列上「更多」選單裡的靜音、統一標記同一組選擇。
+ * 預設收合；只有能做其中任何一種的人（指派、維護或處理能力）才看得到。內容與操作說明書共用 core/hide-guide.js。
+ */
+function renderHideGuide(visible) {
+    const container = document.getElementById('issue-hide-guide');
+    if (!container) return;
+    container.replaceChildren();
+    const canAny = ['Assign', 'Maintain', 'Handle'].some(cap => hasCapability(currentUser, cap));
+    container.classList.toggle('d-none', !(visible && canAny));
+    if (!visible || !canAny) return;
+
+    const body = document.createElement('div');
+    body.className = 'mt-2';
+    const lead = document.createElement('p');
+    lead.className = 'lf-text-meta mb-2';
+    lead.textContent = HIDE_GUIDE_LEAD;
+    // 連到分流入口（批次 N）：比較表是「選哪一種」的說明，真的要套用走每一列「更多」裡的「不再顯示這個問題…」
+    const entryHint = document.createElement('p');
+    entryHint.className = 'lf-text-meta mb-2';
+    entryHint.textContent = hasCapability(currentUser, 'Maintain')
+        ? '不想自己選？從下方每個問題的「更多」選「不再顯示這個問題…」，回答三個問題就會套用對應的做法。'
+        : '要套用這些做法，請洽具維護權限的管理者，他可以從每個問題的「更多」選「不再顯示這個問題…」。';
+    const tableHost = document.createElement('div');
+    // 這裡只有一張表：不用 lf-table-aligned（同卡多表才需要的固定版面，會讓不換行的名稱欄在 1% 寬度下溢出），維持自動版面
+    body.append(lead, entryHint, tableHost);
+    const lines = texts => {
+        const wrap = document.createElement('div');
+        for (const text of texts) {
+            const line = document.createElement('div');
+            line.textContent = text;
+            wrap.appendChild(line);
+        }
+        return wrap;
+    };
+    renderTable(tableHost, {
+        columns: [
+            { title: HIDE_GUIDE_COLUMNS[0], className: 'lf-col-nowrap', render: r => roleText('lf-text-label', r.name) },
+            { title: HIDE_GUIDE_COLUMNS[1], render: r => lines(r.scope) },
+            { title: HIDE_GUIDE_COLUMNS[2], render: r => lines(r.orders) },
+            { title: HIDE_GUIDE_COLUMNS[3], render: r => lines(r.dispatch) }
+        ],
+        rows: HIDE_GUIDE_ROWS,
+        caption: '不再顯示這個問題：六種做法的比較'
+    });
+    container.append(disclosure('不再顯示這個問題：選哪一種', body, { expanded: false }), body);
+}
+
+/**
+ * 依問題視角的動作欄：依能力組出可用的動作，依固定優先序排——回覆處理狀態（§11）→ 交辦（§4）→
+ * 統一標記（§6）→ 靜音。兩個以內全部橫排在列上；三個以上第一個留在列上、其餘收進「更多」選單，
+ * 動作欄窄到不再蓋住其他欄（原本直排三、四顆，列高約 135px、FHD 下仍蓋住「處理」欄）。
+ * 都沒有時回空字串——不留一顆按不下去的按鈕。
  */
 function issueActionsCell(group) {
+    const actions = issueActions(group);
+    if (actions.length === 0) return '';
     const wrap = document.createElement('div');
-    // 直排（E1）：三顆按鈕橫排時這一欄約 15 個字寬，是全表最寬的欄之一
-    wrap.className = 'd-flex flex-column gap-1 align-items-end';
+    wrap.className = 'lf-row-actions';
+    const inline = actions.length <= 2 ? actions : actions.slice(0, 1);
+    for (const action of inline) wrap.appendChild(issueActionButton(action));
+    if (actions.length > 2) wrap.appendChild(issueMoreMenu(actions.slice(1)));
+    return wrap;
+}
 
+/** 這一列可用的動作（依優先序）；每個動作是 { text, title, run } */
+function issueActions(group) {
+    const list = [];
     // 「是我的案件」還不夠，還要「動得了」（體檢 H2）：被指派但沒有 Handle 能力的人
     // （manager／dev／未分群組且非負責人）過去看得到這顆按鈕，按下去必定 403。
     // 後端才是真正的防線，但前端不該擺一顆一定失敗的按鈕。
     const isMyIssue = (group.handlers ?? []).some(h => h.handlerId === currentUser?.userId);
-    if (isMyIssue && hasCapability(currentUser, 'Handle')) wrap.appendChild(issueReplyButton(group));
-    // 統一標記要 Assign＋Handle 兩者（後端同一條規則）——實務上就是 admin
-    if (hasCapability(currentUser, 'Assign') && hasCapability(currentUser, 'Handle')) {
-        wrap.appendChild(issueBulkCloseButton(group));
+    if (isMyIssue && hasCapability(currentUser, 'Handle')) {
+        list.push({
+            text: '回覆處理狀態',
+            title: '一次回覆這個問題在所有指派給您的主機上的處理狀態',
+            run: () => openIssueStatusReplyModal(group, search)
+        });
     }
-    if (hasCapability(currentUser, 'Assign')) wrap.appendChild(issueAssignButton(group));
-
-    return wrap.children.length > 0 ? wrap : '';
+    if (hasCapability(currentUser, 'Assign')) {
+        list.push({ text: '交辦', title: '把這個問題交辦給處理人（建立交辦單）', run: () => openWorkOrderModal(group) });
+    }
+    // 統一標記具 Handle 即可（後端 O1 規則）：Assign＋Handle（管理者）不限主機，只具 Handle（主機負責人）只標到自己負責的主機
+    // 只具 Handle 又不是任何主機的負責人時，可標的主機是空的：不擺一顆必定沒有對象的按鈕
+    // 具 Assign（不限主機）＋Handle，或具 Handle 且至少負責一台主機（只標自己負責的）；範圍限制的防線在後端
+    if (hasCapability(currentUser, 'Handle') && (hasCapability(currentUser, 'Assign') || currentUser?.ownsAnyHost === true)) {
+        list.push({
+            text: '統一標記',
+            title: hasCapability(currentUser, 'Assign')
+                ? '把這個問題在尚未有人接手的主機上一次標成結論'
+                : '把這個問題在你負責、且尚未有人接手的主機上一次標成結論',
+            run: () => openBulkCloseModal(group)
+        });
+    }
+    // 靜音（B-3）：把這個問題在一段期間內完全噤聲，到期自動恢復。modal 是共用元件（問題負責與靜音頁的
+    // 「靜音／延長」走同一顆）。依問題視角的列不含靜音區間，傳 null 就是「新設定一段靜音」的版面；
+    // 後端在今天已靜音時本來就會延長，不會因此多出一段區間。
+    if (hasCapability(currentUser, 'Maintain')) {
+        list.push({
+            text: '靜音',
+            title: '暫時不看這個問題（到期自動恢復）',
+            run: () => openIssueMuteModal({
+                source: group.source,
+                eventId: group.eventId,
+                issueLabel: group.issueLabel,
+                currentMute: null,
+                onApplied: search
+            })
+        });
+    }
+    // 不再顯示這個問題…（批次 N）：三個問句選對應的做法（靜音、機房結論、規則抑制），先說後果再套用；原有各入口保留
+    if (hasCapability(currentUser, 'Maintain')) {
+        list.push({
+            text: HIDE_TRIAGE_ACTION.text,
+            title: HIDE_TRIAGE_ACTION.title,
+            run: () => openHideTriage({
+                source: group.source,
+                eventId: group.eventId,
+                issueLabel: group.issueLabel,
+                ruleId: group.ruleId ?? null,
+                onApplied: search
+            })
+        });
+    }
+    // 調整這條規則：到規則維護直接開那條規則的編輯（連結，不是對話框）；只有命中規則、且具 Maintain 的人才有
+    if (hasCapability(currentUser, 'Maintain') && group.ruleId) {
+        list.push({
+            text: '調整這條規則',
+            title: '到規則維護開啟這條規則的編輯',
+            href: appUrl(ruleEditUrl(group.ruleId)),
+            run: () => { location.href = appUrl(ruleEditUrl(group.ruleId)); }
+        });
+    }
+    return list;
 }
 
-/** 統一標記（§6）：把這個問題在還沒有人接手的主機上一次標成結論 */
-function issueBulkCloseButton(group) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn-sm btn-outline-secondary';
-    btn.textContent = '統一標記';
-    btn.title = '把這個問題在尚未有人接手的主機上一次標成結論';
-    btn.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        openBulkCloseModal(group);
+/** 列上的動作按鈕：列內重複動作用無框品牌色文字（DESIGN-SYSTEM §6b）；不觸發整列展開 */
+function issueActionButton(action) {
+    // 換頁的動作是連結（中鍵、新分頁可用），點擊不觸發整列展開
+    if (action.href) {
+        const link = linkButton(action.text, action.href, { variant: 'outline-primary', title: action.title });
+        link.addEventListener('click', event => event.stopPropagation());
+        return link;
+    }
+    return button(action.text, {
+        variant: 'outline-primary',
+        opens: 'dialog',
+        title: action.title,
+        onClick: event => {
+            event.preventDefault();
+            event.stopPropagation();
+            action.run();
+        }
     });
-    return btn;
 }
 
-/** 回覆處理狀態（§11）：modal 本身是共用元件（處理人工作頁的依問題視角也用同一個） */
-function issueReplyButton(group) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn-sm btn-outline-secondary';
-    btn.textContent = '回覆處理狀態';
-    btn.title = '一次回覆這個問題在所有指派給您的主機上的處理狀態';
-    btn.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        openIssueStatusReplyModal(group, search);
-    });
-    return btn;
-}
+/**
+ * 「更多」選單：表格容器會裁切溢出的內容，選單以 fixed 定位才能完整顯示在容器外；
+ * 固定末欄每格各自一層，展開中的那一格由樣式表提到最上層（不被下一列的固定格蓋住）。
+ * 選單項先把焦點交回「更多」再開視窗：視窗關閉時焦點回到開啟者，而選單項那時已經隱藏。
+ */
+function issueMoreMenu(actions) {
+    const wrap = document.createElement('div');
+    wrap.className = 'dropdown';
+    const toggle = button('更多', { className: 'dropdown-toggle', title: '其他動作' });
+    toggle.setAttribute('data-bs-toggle', 'dropdown');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('data-bs-popper-config', '{"strategy":"fixed"}');
+    // 不在「更多」上阻止冒泡：Bootstrap 收起其他已開選單的處理掛在 document 的冒泡階段，擋掉會讓兩列的選單同時開著；
+    // 整列展開本來就略過按鈕上的點擊（ui.js 的列點擊排除 a／button）
 
-function issueAssignButton(group) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn-sm btn-outline-primary';
-    btn.textContent = '指派';
-    btn.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        openBulkAssignModal(group);
-    });
-    return btn;
+    const menu = document.createElement('ul');
+    menu.className = 'dropdown-menu dropdown-menu-end';
+    // 選單的留白（ul／li）不是按鈕，點到會被整列展開的處理接走；在選單這一層擋下
+    menu.addEventListener('click', event => event.stopPropagation());
+    for (const action of actions) {
+        // 換頁的動作用連結（不是按鈕、不宣告會開對話框）；其餘照舊先收選單再開視窗
+        const item = document.createElement(action.href ? 'a' : 'button');
+        item.className = 'dropdown-item';
+        item.textContent = action.text;
+        item.title = action.title;
+        if (action.href) {
+            item.href = action.href;
+        } else {
+            item.type = 'button';
+            item.setAttribute('aria-haspopup', 'dialog');
+            item.addEventListener('click', () => {
+                bootstrap.Dropdown.getOrCreateInstance(toggle).hide();
+                toggle.focus();
+                action.run();
+            });
+        }
+        const li = document.createElement('li');
+        li.appendChild(item);
+        menu.appendChild(li);
+    }
+    wrap.append(toggle, menu);
+    return wrap;
 }
 
 /**
@@ -1136,11 +1453,11 @@ function openBulkCloseModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入受影響主機…');
 
-    showDetailModal({ title: `統一標記：${group.source} (${group.eventId})`, body, size: 'modal-lg' });
-    loadBulkCloseForm(group, body);
+    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg' });
+    loadBulkCloseForm(group, body, modal);
 }
 
-async function loadBulkCloseForm(group, body) {
+async function loadBulkCloseForm(group, body, modal) {
     const filters = collectFilters();
     const params = new URLSearchParams({ source: group.source, eventId: String(group.eventId) });
     if (filters.from) params.set('from', filters.from);
@@ -1151,17 +1468,14 @@ async function loadBulkCloseForm(group, body) {
         preview = await api.get(`/api/handling/issue-cases/close-preview?${params.toString()}`, { silent: true });
     } catch (error) {
         body.replaceChildren();
-        const msg = document.createElement('div');
-        msg.className = 'text-danger';
-        msg.textContent = error?.message || '載入受影響主機失敗';
-        body.appendChild(msg);
+        body.appendChild(statusNote('error', error?.message || '載入受影響主機失敗'));
         return;
     }
 
-    renderBulkCloseForm(body, group, preview);
+    renderBulkCloseForm(body, group, preview, modal);
 }
 
-function renderBulkCloseForm(body, group, preview) {
+function renderBulkCloseForm(body, group, preview, modal) {
     body.replaceChildren();
 
     const targets = preview.hosts.filter(h => !h.skipReason && h.dayCount > 0);
@@ -1178,7 +1492,9 @@ function renderBulkCloseForm(body, group, preview) {
 
     const scopeNote = document.createElement('div');
     scopeNote.className = 'lf-hint mb-3';
-    scopeNote.textContent = '只套用到「尚未有人接手」的主機——已建立案件的主機一律略過（要換結論請由處理人回覆或先改派）。' +
+    const canAutoApply = hasCapability(currentUser, 'Assign');
+    scopeNote.textContent = (canAutoApply ? '' : '只會標到你負責的主機，其他主機會列為略過（不是你負責的主機）。') +
+        '只套用到「尚未有人接手」的主機——已建立交辦的主機一律略過（要換結論請由處理人回覆或先改派）。' +
         '本操作只對上列期間內的既有紀錄下結論；規則未調整前，之後的新日子仍會產生同類問題' +
         '（標「已知雜訊」除外——會為這些主機寫入雜訊記憶，之後同問題自動標示）。';
     form.appendChild(scopeNote);
@@ -1186,7 +1502,7 @@ function renderBulkCloseForm(body, group, preview) {
     // 摘要一律用**總數**而不是本頁列出的筆數（體檢 M10）：逐台清單有 200 筆上限，
     // 拿截斷後的長度當摘要會讓「我到底影響了多少」少報，而那正是這個操作最需要準確的數字
     const summary = document.createElement('div');
-    summary.className = 'mb-3 small fw-semibold';
+    summary.className = 'mb-3 lf-text-title';
     const overwriteDays = targets.reduce((sum, h) => sum + h.overwriteDayCount, 0);
     const affectedHosts = preview.totalHostCount - preview.skippedHostCount;
     summary.textContent = `將標記 ${formatNumber(affectedHosts)} 台主機、共 ${formatNumber(preview.totalDayCount)} 天` +
@@ -1207,28 +1523,30 @@ function renderBulkCloseForm(body, group, preview) {
     table.className = 'mb-3';
     renderTable(table, {
         columns: [
-            { title: '主機', render: h => h.hostName },
+            { title: '主機', truncate: true, render: h => h.hostName },
             { title: '將標記天數', className: 'text-end', render: h => (h.skipReason ? '—' : String(h.dayCount)) },
             { title: '覆蓋處理中', className: 'text-end', render: h => (h.overwriteDayCount > 0 ? `${h.overwriteDayCount} 天` : '') },
             { title: '已有結論', className: 'text-end', render: h => (h.alreadyClosedDayCount > 0 ? `${h.alreadyClosedDayCount} 天` : '') },
             { title: '狀態', render: h => bulkCloseStatusCell(h) }
         ],
         rows: preview.hosts,
-        empty: { title: '目前查詢範圍內沒有受影響的主機' }
+        empty: { title: '目前查詢範圍內沒有受影響的主機', hint: '所選問題在目前查詢範圍內沒有可批次套用結論的主機，請調整查詢條件後再試。' }
     });
     form.appendChild(table);
 
     const statusLabel = document.createElement('label');
-    statusLabel.className = 'form-label small text-muted';
+    statusLabel.className = 'form-label lf-text-label';
     statusLabel.textContent = '結論';
     const statusSelect = document.createElement('select');
     statusSelect.className = 'form-select form-select-sm mb-3';
-    for (const option of [
-        { value: 'resolved', label: '已處理' },
-        { value: 'wont_fix', label: '不處理' },
-        { value: 'false_positive', label: '誤報' },
-        { value: 'known_noise', label: '已知雜訊' }
-    ]) {
+    statusSelect.id = 'bulk-close-status';
+    statusLabel.htmlFor = statusSelect.id;
+    // 不預選結論（與回覆彈窗同一原則）：有預設值時填了原因就能直接套用成「已處理」，一次寫進很多台又沒有復原
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = '請選擇結論…';
+    statusSelect.appendChild(placeholder);
+    for (const option of statusesWhere(s => s.closed).map(s => ({ value: s.value, label: s.shortLabel }))) {
         const el = document.createElement('option');
         el.value = option.value;
         el.textContent = option.label;
@@ -1237,7 +1555,7 @@ function renderBulkCloseForm(body, group, preview) {
     form.append(statusLabel, statusSelect);
 
     const noteLabel = document.createElement('label');
-    noteLabel.className = 'form-label small text-muted';
+    noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '原因（必填）';
     const noteInput = document.createElement('textarea');
     noteInput.className = 'form-control form-control-sm mb-3';
@@ -1247,31 +1565,35 @@ function renderBulkCloseForm(body, group, preview) {
 
     // 機房結論自動套用（回饋十九輪批次F，§2 決策一）：這次操作只處理上方列出的既有日子，
     // 勾選後才會另外把這個問題設成機房結論，讓之後新出現的主機日也自動套用同一個結論
-    const autoApplyWrap = document.createElement('div');
-    autoApplyWrap.className = 'form-check mb-3';
-    const autoApplyInput = document.createElement('input');
-    autoApplyInput.type = 'checkbox';
-    autoApplyInput.className = 'form-check-input';
-    autoApplyInput.id = 'bulk-close-auto-apply';
-    const autoApplyLabel = document.createElement('label');
-    autoApplyLabel.className = 'form-check-label small';
-    autoApplyLabel.htmlFor = 'bulk-close-auto-apply';
-    autoApplyLabel.textContent = '之後新出現的主機日也自動套用這個結論（設為機房結論）';
-    autoApplyWrap.append(autoApplyInput, autoApplyLabel);
-    form.appendChild(autoApplyWrap);
+    // 機房結論是全站的決定，只有具 Assign 的管理者能用（後端同一條規則）；只具 Handle 的主機負責人看不到這個勾選框
+    let autoApplyInput = { checked: false };
+    if (canAutoApply) {
+        const autoApplyWrap = document.createElement('div');
+        autoApplyWrap.className = 'form-check mb-3';
+        autoApplyInput = document.createElement('input');
+        autoApplyInput.type = 'checkbox';
+        autoApplyInput.className = 'form-check-input';
+        autoApplyInput.id = 'bulk-close-auto-apply';
+        const autoApplyLabel = document.createElement('label');
+        autoApplyLabel.className = 'form-check-label';
+        autoApplyLabel.htmlFor = 'bulk-close-auto-apply';
+        autoApplyLabel.textContent = '之後新出現的主機日也自動套用這個結論（設為機房結論）';
+        autoApplyWrap.append(autoApplyInput, autoApplyLabel);
+        form.appendChild(autoApplyWrap);
+    }
 
-    const submit = document.createElement('button');
-    submit.type = 'submit';
-    submit.className = 'btn btn-sm btn-primary';
-    submit.textContent = '套用';
+    const submit = button('套用', { variant: 'primary', size: '', type: 'submit' });
     // 上限用總數判斷，不是本頁列出的筆數——列表被截斷不代表可以送出更多
     const overLimit = preview.totalDayCount > BULK_CLOSE_DAY_LIMIT;
-    submit.disabled = targets.length === 0 || overLimit;
+    // 還沒選結論時不能套用；選了才啟用（對象為 0 或超過上限時一律停用）
+    const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value; };
+    statusSelect.addEventListener('change', syncSubmit);
+    syncSubmit();
     form.appendChild(submit);
 
     if (overLimit) {
         const limitNote = document.createElement('div');
-        limitNote.className = 'alert alert-danger py-2 mt-3 mb-0 small';
+        limitNote.className = 'alert alert-danger py-2 mt-3 mb-0';
         limitNote.textContent = `本次將寫入 ${formatNumber(preview.totalDayCount)} 筆，超過單次上限 `
             + `${formatNumber(BULK_CLOSE_DAY_LIMIT)} 筆。請縮小日期區間或改用更精確的問題條件，分次執行。`;
         form.appendChild(limitNote);
@@ -1280,6 +1602,10 @@ function renderBulkCloseForm(body, group, preview) {
     form.addEventListener('submit', async event => {
         event.preventDefault();
 
+        if (!statusSelect.value) {
+            toast('請選擇結論', 'warning');
+            return;
+        }
         if (!noteInput.value.trim()) {
             toast('請填寫原因', 'warning');
             return;
@@ -1306,7 +1632,7 @@ function renderBulkCloseForm(body, group, preview) {
                 toast('若要根治誤報，請至「規則維護」調整對應規則的門檻或條件。', 'info', 8000);
             }
 
-            body.closest('.modal')?.querySelector('[data-bs-dismiss="modal"]')?.click();
+            modal.close();
             // 影響範圍的追溯出口（體檢 X6）：批次寫入沒有復原機制，至少要查得到影響了哪些。
             // 導向依問題視角並鎖定同一個問題與期間，剛寫入的結論就在那裡逐台可查
             showBulkCloseTraceLink(result);
@@ -1345,150 +1671,390 @@ function showBulkCloseTraceLink(result) {
 function bulkCloseStatusCell(host) {
     const span = document.createElement('span');
     if (host.skipReason) {
-        span.className = 'text-muted small';
+        span.className = 'lf-text-meta';
         span.textContent = `略過：${host.skipReason}`;
     } else {
-        span.className = 'text-success small';
         span.textContent = '將標記';
     }
     return span;
 }
 
 /**
- * 跨主機批次指派 modal（docs/archive/FEEDBACK-4-PLAN.md §4）：開啟時先載入受影響主機預覽
- * （已由他人案件涵蓋的主機標出既有處理人、預設不勾），選處理人／說明／預計完成日後送出。
+ * 交辦 modal（依問題視角建立交辦單）。
  */
-function openBulkAssignModal(group) {
+function openWorkOrderModal(group) {
     const body = document.createElement('div');
     const loadingWrap = document.createElement('div');
     loadingWrap.className = 'd-flex justify-content-center py-3';
     body.appendChild(loadingWrap);
-    renderSpinner(loadingWrap, '載入受影響主機…');
+    renderSpinner(loadingWrap, '載入中…');
 
-    showDetailModal({ title: `批次指派：${group.source} (${group.eventId})`, body, size: 'modal-lg' });
-    loadBulkAssignForm(group, body);
+    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg' });
+    loadWorkOrderForm(group, body, modal);
 }
 
-async function loadBulkAssignForm(group, body) {
-    const filters = collectFilters();
-    const params = new URLSearchParams({ source: group.source, eventId: String(group.eventId) });
-    if (filters.from) params.set('from', filters.from);
-    if (filters.to) params.set('to', filters.to);
-
-    let preview, users, groups;
+async function loadWorkOrderForm(group, body, modal) {
+    let users, groups;
     try {
-        [preview, users, groups] = await Promise.all([
-            api.get(`/api/handling/issue-cases/preview?${params.toString()}`, { silent: true }),
-            api.get('/api/admin/users', { silent: true }),
-            // 群組指派（docs/archive/FEEDBACK-10-PLAN.md §12）：一次把整個問題的主機分攤給一個群組的成員
+        // 人選走派工人選端點（啟用且具 Handle，附看得到幾台／暫停／最近處理過）；
+        // 主機取自篩選列選的主機，未選主機（群組或全站）時傳空集合，不標「看不到」
+        const filters = collectFilters();
+        const [candidates, loadedGroups] = await Promise.all([
+            api.post('/api/work-orders/candidates', {
+                hostIds: filters.hostIds.map(Number),
+                source: group.source,
+                eventId: group.eventId != null ? Number(group.eventId) : null
+            }, { silent: true }),
             api.get('/api/admin/groups', { silent: true })
         ]);
+        users = candidatesToUserOptions(candidates);
+        groups = loadedGroups;
     } catch (error) {
         body.replaceChildren();
-        const msg = document.createElement('div');
-        msg.className = 'text-danger';
-        msg.textContent = error?.message || '載入受影響主機失敗';
-        body.appendChild(msg);
+        body.appendChild(statusNote('error', error?.message || '載入資料失敗'));
         return;
     }
 
-    renderBulkAssignForm(body, group, preview, users, groups);
+    renderWorkOrderForm(body, group, users, groups, modal);
+}
+
+/** 交辦範圍由頁面篩選推導：有選主機→Hosts；否則有選主機群組→Groups；都沒有→All（payload 與畫面共用） */
+function workOrderScopeKind(filters) {
+    if (filters.hostIds.length > 0) return 'Hosts';
+    if (filters.groupIds.length > 0) return 'Groups';
+    return 'All';
+}
+
+function workOrderScopeText(scopeKind, filters) {
+    if (scopeKind === 'Hosts') return `指定主機（篩選列選的 ${formatNumber(filters.hostIds.length)} 台）`;
+    if (scopeKind === 'Groups') {
+        const names = filters.groupIds.map(id => {
+            const found = hostGroups.find(g => String(g.groupId) === String(id));
+            return found ? found.groupName : `群組 #${id}`;
+        });
+        return `主機群組：${names.join('、')}`;
+    }
+    return '全站（依目前篩選的期間）';
+}
+
+/** 預覽清單「狀態」欄文字：一般／處理中／已結案／先前判定不處理（帳號或日期缺就省略該段） */
+export function workOrderHostStatusText(host) {
+    const MD = /^\d{4}-(\d{2})-(\d{2})/.exec(String(host.closedAt ?? ''));
+    const tail = [host.closedByAccount || null, MD ? `${MD[1]}-${MD[2]}` : null].filter(Boolean).join('，');
+    const paren = tail ? `（${tail}）` : '';
+    if (host.closedReason === 'closed') {
+        const status = statusMeta(host.closedStatus)?.shortLabel ?? host.closedStatus ?? '';
+        return `已結案${status ? '：' + status : ''}${paren}`;
+    }
+    if (host.closedReason === 'dismissed') return `先前判定不處理${paren}`;
+    if (host.existingHandlerName) return `處理中（目前：${host.existingHandlerName}）`;
+    return '未處理';
 }
 
 /**
- * 批次指派 modal（docs/archive/FEEDBACK-4-PLAN.md §4；docs/archive/FEEDBACK-10-PLAN.md §9／§12 擴充）。
- *
- * 三件事在同一張預覽表上完成，因為它們回答的是同一個問題「每一台主機由誰處理」：
- *   - 指派：沒有既有處理人的主機 → 建案
- *   - 改派（§9）：已有他人進行中案件的主機，勾「改派」才換人，否則維持原處理人
- *   - 分攤（§12）：指派對象選「使用者群組」時，把主機分給群組成員（輪流或依負載）
+ * 交辦預覽的主機表格（勾選、主機、狀態）。一般主機勾選＝不在 excludedHostIds；
+ * 已結案／不再打擾的主機預設不勾，勾了才進 reopenHostIds。表頭全選只作用在本頁的一般主機。
+ * state 的兩個 Set 跨頁保存；任何勾選變動後呼叫 onChange（重新預覽）。
  */
-function renderBulkAssignForm(body, group, preview, users, groups) {
+export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, reopenHostIds }, onChange) {
+    const isClosedRow = host => Boolean(host.closedReason);
+    const ordinary = hosts.filter(h => !isClosedRow(h));
+    const selectedCount = ordinary.filter(h => !excludedHostIds.has(h.hostId)).length;
+
+    const columns = [
+        {
+            key: 'select', title: '選取', className: 'lf-col-nowrap',
+            renderHeader: () => {
+                const all = document.createElement('input');
+                all.type = 'checkbox';
+                all.className = 'form-check-input mt-0';
+                all.setAttribute('aria-label', '全選或全不選本頁的一般主機');
+                all.disabled = ordinary.length === 0;
+                all.checked = ordinary.length > 0 && selectedCount === ordinary.length;
+                all.indeterminate = selectedCount > 0 && selectedCount < ordinary.length;
+                all.addEventListener('change', () => {
+                    for (const h of ordinary) {
+                        if (all.checked) excludedHostIds.delete(h.hostId);
+                        else excludedHostIds.add(h.hostId);
+                    }
+                    onChange();
+                });
+                return all;
+            },
+            render: host => {
+                const closed = isClosedRow(host);
+                const check = document.createElement('input');
+                check.type = 'checkbox';
+                check.className = 'form-check-input mt-0';
+                check.id = `wo-host-${host.hostId}`;
+                check.setAttribute('aria-label', `選取 ${host.hostName}`);
+                check.checked = closed ? reopenHostIds.has(host.hostId) : !excludedHostIds.has(host.hostId);
+                check.addEventListener('change', () => {
+                    if (closed) {
+                        if (check.checked) reopenHostIds.add(host.hostId); else reopenHostIds.delete(host.hostId);
+                    } else if (check.checked) {
+                        excludedHostIds.delete(host.hostId);
+                    } else {
+                        excludedHostIds.add(host.hostId);
+                    }
+                    onChange();
+                });
+                return check;
+            }
+        },
+        {
+            key: 'hostName', title: '主機',
+            render: host => {
+                const label = document.createElement('label');
+                label.setAttribute('for', `wo-host-${host.hostId}`);
+                label.textContent = host.hostName;
+                return label;
+            }
+        },
+        {
+            key: 'status', title: '狀態',
+            render: host => {
+                const notes = [workOrderHostStatusText(host)];
+                if (host.noiseExcluded) notes.push('已知雜訊');
+                if (host.manuallyExcluded) notes.push('已排除');
+                const span = document.createElement('span');
+                span.className = 'lf-text-meta';
+                span.textContent = notes.join('・');
+                return span;
+            }
+        }
+    ];
+    renderTable(container, { columns, rows: hosts, caption: '受影響主機' });
+    // 說明放在表格上方而不是狀態欄標頭：窄螢幕下欄標頭寬度只剩一兩個字，說明會被截斷看不到
+    const hint = document.createElement('div');
+    hint.className = 'lf-text-meta mb-1';
+    hint.textContent = '已處理的主機要逐台勾選才會重新交辦';
+    container.prepend(hint);
+}
+
+/** 交辦預覽摘要（台數、排除說明、可見範圍提示、分配）；寫進 summaryWrap，供行為測試單獨載入 */
+/**
+ * 交辦彈窗的期限預填：預覽回來的 suggestedDueDate（依嚴重度，可清除）填進預計完成日。
+ * 使用者動過期限欄（改日期或清掉，input／change 事件）之後記下「已編輯」，之後的預覽不再覆蓋；
+ * 沒動過就跟著最新的建議走（建議消失時一併清掉預填，並藏起說明）。程式設值不會觸發事件，不會誤記為使用者編輯。
+ */
+function createSuggestedDuePrefill(dueInput, hintEl) {
+    let userEdited = false;
+    const markEdited = () => { userEdited = true; };
+    dueInput.addEventListener('input', markEdited);
+    dueInput.addEventListener('change', markEdited);
+    return {
+        apply(preview) {
+            const suggested = preview?.suggestedDueDate ? String(preview.suggestedDueDate).slice(0, 10) : '';
+            hintEl.classList.toggle('d-none', !suggested);
+            if (userEdited) return;
+            dueInput.value = suggested;
+        }
+    };
+}
+
+function renderWorkOrderPreviewSummary(summaryWrap, preview) {
+    summaryWrap.replaceChildren();
+
+    const primaryLine = document.createElement('div');
+    primaryLine.className = 'lf-text-title mb-1';
+    primaryLine.textContent = `將交辦 ${formatNumber(preview.affectedHosts ?? 0)} 台（${formatNumber(preview.affectedMembers ?? 0)} 個問題成員）`;
+    summaryWrap.appendChild(primaryLine);
+
+    const secondaryLine = document.createElement('div');
+    secondaryLine.className = 'lf-text-meta mb-1';
+    const daysLabel = preview.estimatedHostDaysLabel || '期間內';
+    secondaryLine.textContent = `${daysLabel} 預估 ${formatNumber(preview.estimatedHostDays ?? 0)} 主機日`;
+    summaryWrap.appendChild(secondaryLine);
+
+    const exclusions = [];
+    if (preview.noiseExcludedHosts > 0) {
+        exclusions.push(`已知雜訊排除 ${formatNumber(preview.noiseExcludedHosts)} 台`);
+    }
+    if (preview.manuallyExcludedHosts > 0) {
+        exclusions.push(`手動排除 ${formatNumber(preview.manuallyExcludedHosts)} 台`);
+    }
+    if (preview.closedSkippedHosts > 0) {
+        exclusions.push(`已結案略過 ${formatNumber(preview.closedSkippedHosts)} 台`);
+    }
+    if (preview.dismissedSkippedHosts > 0) {
+        exclusions.push(`先前判定不處理略過 ${formatNumber(preview.dismissedSkippedHosts)} 台`);
+    }
+    if (preview.pausedMembersExcluded > 0) {
+        exclusions.push(`暫停接單略過 ${formatNumber(preview.pausedMembersExcluded)} 位成員`);
+    }
+    for (const ex of exclusions) {
+        const exDiv = document.createElement('div');
+        exDiv.className = 'lf-text-meta mb-1';
+        exDiv.textContent = ex;
+        summaryWrap.appendChild(exDiv);
+    }
+
+    if (preview.assigneeNoAccessTotal > 0) {
+        const names = (preview.assigneeNoAccess || []).slice(0, 5).map(a => a.hostName).filter(Boolean);
+        const note = statusNote('warning', `${formatNumber(preview.assigneeNoAccessTotal)} 台不在對方的檢視範圍（對方仍可經由交辦看到被交辦的問題）`);
+        if (names.length > 0) note.title = `例如：${names.join('、')}`;
+        summaryWrap.appendChild(note);
+    }
+
+    if (preview.allocation && preview.allocation.length > 0) {
+        const allocWrap = document.createElement('div');
+        allocWrap.className = 'mt-2 pt-2 border-top';
+        for (const a of preview.allocation) {
+            const row = document.createElement('div');
+            const mergeNote = a.mergeIntoWorkOrderId != null
+                ? `併入單號 #${a.mergeIntoWorkOrderId}`
+                : '新建單';
+            row.textContent = `${a.handlerName} ${formatNumber(a.hostCount)} 台（${mergeNote}）`;
+            allocWrap.appendChild(row);
+        }
+        summaryWrap.appendChild(allocWrap);
+    }
+}
+
+function renderWorkOrderForm(body, group, users, groups, modal) {
     body.replaceChildren();
 
-    const hosts = preview.hosts;
-    if (hosts.length === 0) {
-        renderEmpty(body, { title: '目前查詢範圍內沒有受影響的主機' });
-        return;
-    }
+    const filters = collectFilters();
+    let assignMode = 'single';
+    const excludedHostIds = new Set();
+    const reopenHostIds = new Set();   // 已結案／不再打擾的主機，逐台勾了才重新交辦
+    let currentPage = 1;
+    const previewGuard = createSeqGuard();
+    let isFetchingPreview = false;
+    let pendingFetch = null;
 
     const form = document.createElement('form');
 
-    // 逐台清單有 200 筆上限（體檢 M10）：常見問題在 6000 台環境會把 modal 塞爆。
-    // 截斷必須說出來，而且要講清楚「本次只會指派列出的這些」——
-    // 靜默截斷會讓使用者以為整批都指派了
-    if (preview.truncated) {
-        const truncNote = document.createElement('div');
-        truncNote.className = 'alert alert-warning py-2 mb-3';
-        truncNote.textContent = `這個問題共影響 ${formatNumber(preview.totalHostCount)} 台主機，`
-            + `本次只列出並指派前 ${hosts.length} 台。其餘主機請調整篩選條件後分批指派。`;
-        form.appendChild(truncNote);
-    }
+    // 1. 常駐說明（lf-hint）
+    const hint = document.createElement('div');
+    hint.className = 'lf-hint mb-3';
+    hint.textContent = '交辦會建立交辦單：這個問題在選取主機上的交辦都掛在同一張單，處理人回覆一次就套用到整張單。之後同一問題的新風險日會自動掛進單裡，直到結案。';
+    form.appendChild(hint);
 
-    // §6：講清楚「一次性 vs 持續」——指派會建立案件，這些主機之後同問題的新風險日會自動掛進
-    // 案件並同步狀態，直到結案（不是只處理當下這些日子）
-    const persistNote = document.createElement('div');
-    persistNote.className = 'lf-hint mb-3';
-    persistNote.textContent = '指派會為勾選的主機建立案件；這些主機之後同一問題的新風險日會自動掛進案件並同步處理狀態，直到結案。';
-    form.appendChild(persistNote);
-
-    // ── 指派對象：單一使用者／使用者群組（§12）──────────────────────────────
+    // 2. 交辦給：單一使用者／使用者群組（平均分攤）
     const modeWrap = document.createElement('div');
     modeWrap.className = 'mb-3';
     const modeLabel = document.createElement('div');
-    modeLabel.className = 'form-label small text-muted';
-    modeLabel.textContent = '指派給';
+    modeLabel.className = 'form-label lf-text-label';
+    modeLabel.textContent = '交辦給';
     const modeGroup = document.createElement('div');
     modeGroup.className = 'btn-group btn-group-sm mb-2';
-    const modeUserBtn = button('單一使用者', { variant: 'outline-secondary', onClick: () => setMode('user') });
+    const modeUserBtn = button('單一使用者', { variant: 'outline-secondary', onClick: () => setMode('single') });
     const modeGroupBtn = button('使用者群組（平均分攤）', { variant: 'outline-secondary', onClick: () => setMode('group') });
+    modeUserBtn.classList.add('active');
     modeGroup.append(modeUserBtn, modeGroupBtn);
     modeWrap.append(modeLabel, modeGroup);
     form.appendChild(modeWrap);
 
-    // 單一使用者：可搜尋處理人選單（帳號/顯示名稱關鍵字過濾），與處理面板共用同一元件
-    const { element: handlerSelectWrap, select: handlerSelect } = searchableUserSelect(users);
+    // 單一使用者：searchableUserSelect
+    const defaultUser = users.find(u => u.active);
+    // 停用帳號後端一定拒絕，不擺必定失敗的選項
+    const { element: handlerSelectWrap, select: handlerSelect } = searchableUserSelect(users.filter(u => u.active), {
+        selectedId: defaultUser ? defaultUser.userId : null,
+        onChange: () => {
+            currentPage = 1;
+            requestPreview(1);
+        }
+    });
     handlerSelectWrap.classList.add('mb-3');
     form.appendChild(handlerSelectWrap);
 
-    // 群組模式：選群組＋分攤方式
+    // 使用者群組：群組下拉＋分攤方式
     const groupWrap = document.createElement('div');
     groupWrap.className = 'mb-3 d-none';
 
     const groupSelect = document.createElement('select');
     groupSelect.className = 'form-select form-select-sm mb-2';
-    for (const g of groups) {
+    for (const g of groups.filter(x => x.active)) {
         const option = document.createElement('option');
         option.value = String(g.groupId);
         option.textContent = `${g.groupName}（${g.role}）`;
         groupSelect.appendChild(option);
     }
+    groupSelect.addEventListener('change', () => {
+        currentPage = 1;
+        requestPreview(1);
+    });
 
     const splitWrap = document.createElement('div');
     splitWrap.className = 'd-flex align-items-center gap-2 flex-wrap';
     const splitLabel = document.createElement('span');
-    splitLabel.className = 'small text-muted';
+    splitLabel.className = 'lf-text-label';
     splitLabel.textContent = '分攤方式';
     const splitSelect = document.createElement('select');
     splitSelect.className = 'form-select form-select-sm w-auto';
     for (const option of [
-        { value: 'round-robin', label: '平均輪流（每人台數盡量相同）' },
-        { value: 'load', label: '依現有負載（手上案件少的人多分）' }
+        { value: 'byLoad', label: '依現有負載（手上交辦少的人多分）' },
+        { value: 'roundRobin', label: '平均輪流（每人台數盡量相同）' }
     ]) {
         const el = document.createElement('option');
         el.value = option.value;
         el.textContent = option.label;
         splitSelect.appendChild(el);
     }
-    const memberHint = document.createElement('span');
-    memberHint.className = 'small text-muted';
-    splitWrap.append(splitLabel, splitSelect, memberHint);
-
+    splitSelect.addEventListener('change', () => {
+        currentPage = 1;
+        requestPreview(1);
+    });
+    splitWrap.append(splitLabel, splitSelect);
     groupWrap.append(groupSelect, splitWrap);
     form.appendChild(groupWrap);
 
+    function setMode(next) {
+        if (assignMode === next) return;
+        assignMode = next;
+        modeUserBtn.classList.toggle('active', assignMode === 'single');
+        modeGroupBtn.classList.toggle('active', assignMode === 'group');
+        handlerSelectWrap.classList.toggle('d-none', assignMode !== 'single');
+        groupWrap.classList.toggle('d-none', assignMode !== 'group');
+        currentPage = 1;
+        requestPreview(1);
+    }
+
+    // 範圍：由頁面篩選推導（有選主機→Hosts；否則有選主機群組→Groups；都沒有→All），不另設選單
+    const scopeKind = workOrderScopeKind(filters);
+    const scopeWrap = document.createElement('div');
+    scopeWrap.className = 'mb-3';
+    const scopeLine = document.createElement('div');
+    scopeLine.className = 'lf-text-meta mb-1';
+    scopeLine.textContent = `範圍：${workOrderScopeText(scopeKind, filters)}`;
+    scopeWrap.appendChild(scopeLine);
+
+    const autoAttachLabel = document.createElement('label');
+    autoAttachLabel.className = 'form-check-label d-flex align-items-center gap-1';
+    const autoAttachCheck = document.createElement('input');
+    autoAttachCheck.type = 'checkbox';
+    autoAttachCheck.className = 'form-check-input mt-0';
+    autoAttachCheck.checked = true;
+    autoAttachLabel.append(autoAttachCheck, document.createTextNode('續掛新主機'));
+    const autoAttachHelp = document.createElement('div');
+    autoAttachHelp.className = 'form-text';
+    if (scopeKind !== 'Hosts') {
+        scopeWrap.append(autoAttachLabel, autoAttachHelp);
+    }
+    form.appendChild(scopeWrap);
+
+    // 手動排除任一台主機時停用續掛並取消勾選；排除全部取消後恢復可用並回到預設勾選
+    let autoAttachWanted = true;   // 使用者自己的選擇（預設勾）；因排除而停用期間不改它
+    autoAttachCheck.addEventListener('change', () => { autoAttachWanted = autoAttachCheck.checked; });
+
+    function updateAutoAttachState() {
+        const hasExcluded = excludedHostIds.size > 0 || reopenHostIds.size > 0;
+        if (hasExcluded) {
+            autoAttachCheck.checked = false;
+            autoAttachHelp.textContent = '已手動排除主機時不提供續掛（被排除的主機之後再出現會被自動加回）。';
+        } else {
+            autoAttachCheck.checked = autoAttachWanted;
+            autoAttachHelp.textContent = '之後這個範圍內新出現此問題、還沒有人處理的主機，夜間自動加入這張單。';
+        }
+        autoAttachCheck.disabled = hasExcluded;
+    }
+    updateAutoAttachState();
+
+    // 3. 說明（note，選填，textarea）與期限（dueDate，選填，input type="date"）
     const noteLabel = document.createElement('label');
-    noteLabel.className = 'form-label small text-muted';
+    noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '說明（選填）';
     const noteInput = document.createElement('textarea');
     noteInput.className = 'form-control form-control-sm mb-3';
@@ -1496,281 +2062,282 @@ function renderBulkAssignForm(body, group, preview, users, groups) {
     form.append(noteLabel, noteInput);
 
     const dueLabel = document.createElement('label');
-    dueLabel.className = 'form-label small text-muted';
+    dueLabel.className = 'form-label lf-text-label';
     dueLabel.textContent = '預計完成日（選填）';
     const dueInput = document.createElement('input');
     dueInput.type = 'date';
-    dueInput.className = 'form-control form-control-sm mb-3';
-    form.append(dueLabel, dueInput);
+    dueInput.className = 'form-control form-control-sm';
+    // 預計完成日不可早於今天：change／blur 即時檢查，送出前再檢查一次（後端另有同一條防線）
+    const dueError = document.createElement('div');
+    dueError.className = 'invalid-feedback d-block mb-3';
+    dueError.setAttribute('aria-live', 'polite');
+    const dueCheck = bindPastDateCheck(dueInput, dueError, { message: '預計完成日不可早於今天' });
+    const dueHint = document.createElement('div');
+    dueHint.className = 'lf-text-meta mt-1 d-none';
+    dueHint.textContent = '依嚴重度預設，可清除';
+    const duePrefill = createSuggestedDuePrefill(dueInput, dueHint);
+    form.append(dueLabel, dueInput, dueHint, dueError);
 
-    const hostListLabel = document.createElement('div');
-    hostListLabel.className = 'form-label small text-muted';
-    hostListLabel.textContent = `受影響主機（${hosts.length} 台，已由他人案件涵蓋的預設不勾）`;
-    form.appendChild(hostListLabel);
+    // 4. 衝突處理
+    const conflictWrap = document.createElement('div');
+    conflictWrap.className = 'mb-3';
 
-    // §6：台數多時的操作——主機名關鍵字過濾＋全選/全不選（只作用於目前過濾可見的項目）
-    const hostTools = document.createElement('div');
-    hostTools.className = 'd-flex gap-2 align-items-center mb-2';
-    const hostFilter = document.createElement('input');
-    hostFilter.type = 'text';
-    hostFilter.className = 'form-control form-control-sm';
-    hostFilter.placeholder = '過濾主機名稱…';
-    hostFilter.autocomplete = 'off';
-    const selectAllBtn = button('全選', { onClick: () => setAllVisible(true) });
-    const selectNoneBtn = button('全不選', { onClick: () => setAllVisible(false) });
-    hostTools.append(hostFilter, selectAllBtn, selectNoneBtn);
-    form.appendChild(hostTools);
+    const conflictList = document.createElement('div');
+    conflictList.className = 'lf-text-meta mb-1 d-none';
+
+    const reassignCheckLabel = document.createElement('label');
+    reassignCheckLabel.className = 'form-check-label d-flex align-items-center gap-1';
+    const reassignCheck = document.createElement('input');
+    reassignCheck.type = 'checkbox';
+    reassignCheck.className = 'form-check-input mt-0';
+    reassignCheck.addEventListener('change', () => {
+        currentPage = 1;
+        requestPreview(1);
+    });
+    reassignCheckLabel.append(reassignCheck, document.createTextNode('把已由他人處理中的主機一併改派給新處理人'));
+    conflictWrap.append(conflictList, reassignCheckLabel);
+    form.appendChild(conflictWrap);
+
+    // 5. 預覽摘要（每次預覽回來就重畫）
+    const summaryWrap = document.createElement('div');
+    summaryWrap.className = 'mb-3';
+    form.appendChild(summaryWrap);
+
+    // 6. 主機清單（可展開／收合，預設收合，標題「檢視受影響主機（{totalHosts} 台）」）
+    const hostDetails = document.createElement('details');
+    hostDetails.className = 'mb-3';
+    const hostSummary = document.createElement('summary');
+    hostSummary.className = 'form-label lf-text-label lf-pointer';
+    hostSummary.textContent = '檢視受影響主機（0 台）';
+    hostDetails.appendChild(hostSummary);
+
+    const hostDetailsBody = document.createElement('div');
+    hostDetailsBody.className = 'mt-2';
 
     const hostList = document.createElement('div');
-    hostList.className = 'lf-bulk-assign-hosts mb-3';
-    const rows = [];
-    for (const host of hosts) {
-        const wrap = document.createElement('div');
-        wrap.className = 'd-flex align-items-center gap-2 py-1';
+    hostList.className = 'lf-bulk-assign-hosts mb-2';
 
-        const check = document.createElement('input');
-        check.type = 'checkbox';
-        check.className = 'form-check-input mt-0';
-        // 已有他人案件的主機預設不勾——先不勾更誠實：使用者一眼看得出「這台不會變」，
-        // 要換人就勾旁邊的「改派」（§9）
-        check.checked = !host.existingHandlerName;
-        check.dataset.hostId = host.hostId;
+    const hostPager = document.createElement('div');
+    hostDetailsBody.append(hostList, hostPager);
+    hostDetails.appendChild(hostDetailsBody);
+    form.appendChild(hostDetails);
 
-        const name = document.createElement('span');
-        name.className = 'small flex-grow-1';
-        name.textContent = host.hostName;
+    // 7. 立即通知（預設不勾：通知照交辦摘要時刻寄出）
+    const notifyNowLabel = document.createElement('label');
+    notifyNowLabel.className = 'form-check-label d-flex align-items-center gap-1 mb-3';
+    const notifyNowCheck = document.createElement('input');
+    notifyNowCheck.type = 'checkbox';
+    notifyNowCheck.className = 'form-check-input mt-0';
+    notifyNowLabel.append(notifyNowCheck, document.createTextNode('立即通知處理人（不等摘要時刻）'));
+    form.appendChild(notifyNowLabel);
 
-        wrap.append(check, name);
+    // 8. 送出按鈕
+    const submitBtn = button('建立交辦單', { variant: 'primary', size: '', type: 'submit' });
+    form.appendChild(submitBtn);
 
-        // 已有處理人的主機多一個「改派」勾（§9）：不勾＝維持原處理人（既有語意）
-        let reassignCheck = null;
-        if (host.existingHandlerName) {
-            const existing = document.createElement('span');
-            existing.className = 'small text-muted';
-            existing.textContent = `目前：${formatUserName(host.existingHandlerName, host.existingHandlerAccount)}`;
+    body.appendChild(form);
 
-            const reassignLabel = document.createElement('label');
-            reassignLabel.className = 'form-check-label small d-flex align-items-center gap-1 text-nowrap';
-            reassignCheck = document.createElement('input');
-            reassignCheck.type = 'checkbox';
-            reassignCheck.className = 'form-check-input mt-0';
-            reassignCheck.dataset.hostId = host.hostId;
-            reassignLabel.append(reassignCheck, document.createTextNode('改派'));
+    // ── 預覽與送出共用的組請求函式 ───────────────────────────────────────
+    function buildWorkOrderPayload(page = 1) {
+        return {
+            source: group.source,
+            eventId: group.eventId != null ? Number(group.eventId) : null,
+            from: filters.from || null,
+            to: filters.to || null,
+            hostIds: filters.hostIds.length > 0 ? filters.hostIds.map(Number) : null,
+            groupIds: filters.groupIds.length > 0 ? filters.groupIds.map(Number) : null,
+            excludeHostIds: [...excludedHostIds],
+            reopenHostIds: [...reopenHostIds],
+            assignMode,
+            handlerId: assignMode === 'single' ? (Number(handlerSelect.value) || null) : null,
+            groupId: assignMode === 'group' ? (Number(groupSelect.value) || null) : null,
+            splitMode: assignMode === 'group' ? splitSelect.value : null,
+            reassignConflicts: Boolean(reassignCheck.checked),
+            scopeKind,
+            autoAttach: scopeKind !== 'Hosts' && autoAttachCheck.checked && excludedHostIds.size === 0 && reopenHostIds.size === 0,
+            note: noteInput.value.trim() || null,
+            dueDate: dueInput.value || null,
+            notifyNow: Boolean(notifyNowCheck.checked),
+            page
+        };
+    }
 
-            // 勾了改派就必須連帶勾選這台主機，否則送出時它根本不在名單裡、改派不會發生
-            reassignCheck.addEventListener('change', () => {
-                if (reassignCheck.checked) check.checked = true;
-                renderPlanHint();
-            });
-
-            wrap.append(existing, reassignLabel);
+    // ── 預覽時機與排程 ───────────────────────────────────────────────────
+    async function requestPreview(page = currentPage) {
+        if (isFetchingPreview) {
+            pendingFetch = page;
+            return;
         }
-
-        // 群組分攤模式下顯示這台會分給誰（可個別改人）
-        const assigneeSelect = document.createElement('select');
-        assigneeSelect.className = 'form-select form-select-sm w-auto d-none';
-        for (const user of users.filter(u => u.active)) {
-            const option = document.createElement('option');
-            option.value = String(user.userId);
-            option.textContent = formatUserName(user.displayName, user.account);
-            assigneeSelect.appendChild(option);
-        }
-        wrap.appendChild(assigneeSelect);
-
-        hostList.appendChild(wrap);
-        rows.push({ wrap, check, reassignCheck, assigneeSelect, host, name: host.hostName.toLowerCase() });
-    }
-    form.appendChild(hostList);
-
-    const planHint = document.createElement('div');
-    planHint.className = 'small text-muted mb-3';
-    form.appendChild(planHint);
-
-    function applyHostFilter() {
-        const f = hostFilter.value.trim().toLowerCase();
-        for (const row of rows) row.wrap.classList.toggle('d-none', !!f && !row.name.includes(f));
-    }
-    function setAllVisible(checked) {
-        for (const row of rows) {
-            if (!row.wrap.classList.contains('d-none')) row.check.checked = checked;
-        }
-        onSelectionChanged();
-    }
-    hostFilter.addEventListener('input', applyHostFilter);
-    for (const row of rows) row.check.addEventListener('change', onSelectionChanged);
-
-    /**
-     * 勾選變動後：群組模式要**重算分攤**而不只是重畫提示——新勾進來的主機若沿用下拉的
-     * 預設值（清單第一個人），會讓實際落盤與「平均分攤」的承諾不符，而且畫面上看不出來。
-     */
-    function onSelectionChanged() {
-        if (mode === 'group') applySplit();
-        else renderPlanHint();
-    }
-
-    // ── 指派對象模式切換與分攤計算（§12）────────────────────────────────────
-    let mode = 'user';
-    let candidates = [];
-
-    function setMode(next) {
-        mode = next;
-        modeUserBtn.classList.toggle('active', mode === 'user');
-        modeGroupBtn.classList.toggle('active', mode === 'group');
-        handlerSelectWrap.classList.toggle('d-none', mode !== 'user');
-        groupWrap.classList.toggle('d-none', mode !== 'group');
-        for (const row of rows) row.assigneeSelect.classList.toggle('d-none', mode !== 'group');
-        if (mode === 'group') loadCandidates();
-        else renderPlanHint();
-    }
-
-    async function loadCandidates() {
-        memberHint.textContent = '載入成員…';
+        isFetchingPreview = true;
         try {
-            candidates = await api.get(`/api/handling/issue-cases/handler-candidates?groupId=${groupSelect.value}`, { silent: true });
-        } catch {
-            candidates = [];
+            do {
+                const fetchPage = pendingFetch !== null ? pendingFetch : page;
+                pendingFetch = null;
+                const currentRequestId = previewGuard.next();
+                const payload = buildWorkOrderPayload(fetchPage);
+                if (payload.assignMode === 'single' && !payload.handlerId) break;
+                if (payload.assignMode === 'group' && !payload.groupId) break;
+
+                try {
+                    const preview = await api.post('/api/work-orders/preview', payload, { silent: true });
+                    if (previewGuard.isCurrent(currentRequestId)) {
+                        duePrefill.apply(preview);
+                        renderPreview(preview);
+                    }
+                } catch (error) {
+                    if (previewGuard.isCurrent(currentRequestId)) {
+                        summaryWrap.replaceChildren();
+                        summaryWrap.appendChild(statusNote('error', error?.message || '預覽失敗'));
+                    }
+                }
+            } while (pendingFetch !== null);
+        } finally {
+            isFetchingPreview = false;
         }
-        memberHint.textContent = candidates.length > 0
-            ? `${candidates.length} 位啟用中的成員`
-            : '這個群組沒有啟用中的成員';
-        applySplit();
     }
 
-    /**
-     * 分攤計算（§12），兩種模式都是**確定性**的——同一組輸入永遠得到同一個結果，
-     * 預覽看到的就是實際會落盤的分配：
-     *   round-robin：主機依名稱排序、成員依帳號排序，逐台輪流
-     *   load：每次分給「既有案件數＋本次已分到的台數」最少的人，同分時帳號序決勝
-     */
-    function applySplit() {
-        if (mode !== 'group' || candidates.length === 0) {
-            renderPlanHint();
-            return;
-        }
-
-        const selected = rows.filter(r => r.check.checked)
-            .sort((a, b) => a.host.hostName.localeCompare(b.host.hostName, 'en'));
-        const load = new Map(candidates.map(c => [c.userId, c.openCaseCount]));
-
-        selected.forEach((row, index) => {
-            let target;
-            if (splitSelect.value === 'round-robin') {
-                target = candidates[index % candidates.length];
-            } else {
-                target = candidates.reduce((best, c) => (load.get(c.userId) < load.get(best.userId) ? c : best), candidates[0]);
-                load.set(target.userId, load.get(target.userId) + 1);
+    function renderPreview(preview) {
+        // 衝突處理清單
+        conflictList.replaceChildren();
+        if (preview.conflicts && preview.conflicts.length > 0) {
+            for (const c of preview.conflicts) {
+                const item = document.createElement('div');
+                item.textContent = `${c.handlerName}：${formatNumber(c.hostCount)} 台`;
+                conflictList.appendChild(item);
             }
-            row.assigneeSelect.value = String(target.userId);
+            conflictList.classList.remove('d-none');
+        } else {
+            conflictList.classList.add('d-none');
+        }
+
+        // 預覽摘要
+        renderWorkOrderPreviewSummary(summaryWrap, preview);
+
+        // 主機清單
+        hostSummary.textContent = `檢視受影響主機（${formatNumber(preview.totalHosts ?? 0)} 台）`;
+        hostList.replaceChildren();
+
+        if (preview.hosts && preview.hosts.length > 0) {
+            renderWorkOrderHostTable(hostList, preview.hosts, { excludedHostIds, reopenHostIds }, () => {
+                updateAutoAttachState();
+                requestPreview(currentPage);
+            });
+        } else {
+            const empty = document.createElement('div');
+            empty.className = 'lf-text-meta py-2';
+            empty.textContent = '沒有受影響的主機';
+            hostList.appendChild(empty);
+        }
+
+        const pageSize = preview.pageSize || 100;
+        const totalPages = Math.ceil((preview.totalHosts || 0) / pageSize);
+        renderPagination(hostPager, {
+            page: preview.page || currentPage,
+            totalPages,
+            onPage: page => {
+                currentPage = page;
+                requestPreview(page);
+            }
         });
-
-        renderPlanHint();
     }
 
-    groupSelect.addEventListener('change', loadCandidates);
-    splitSelect.addEventListener('change', applySplit);
-
-    /** 送出前把「誰分到幾台」講出來——分攤規則再確定，看不到結果的人也不會信任它 */
-    function renderPlanHint() {
-        const selected = rows.filter(r => r.check.checked);
-        if (mode !== 'group' || candidates.length === 0) {
-            planHint.textContent = selected.length > 0 ? `將指派 ${selected.length} 台主機。` : '';
-            return;
-        }
-
-        const counts = new Map();
-        for (const row of selected) {
-            const id = Number(row.assigneeSelect.value);
-            counts.set(id, (counts.get(id) ?? 0) + 1);
-        }
-        const parts = candidates
-            .filter(c => counts.has(c.userId))
-            .map(c => `${formatUserName(c.displayName, c.account)} ${counts.get(c.userId)} 台`);
-        planHint.textContent = parts.length > 0 ? `分攤結果：${parts.join('、')}` : '';
-    }
-
-    const submit = document.createElement('button');
-    submit.type = 'submit';
-    submit.className = 'btn btn-sm btn-primary';
-    submit.textContent = '送出指派';
-    form.appendChild(submit);
-
+    // ── 送出建立交辦單 ───────────────────────────────────────────────────
     form.addEventListener('submit', async event => {
         event.preventDefault();
 
-        const selected = rows.filter(r => r.check.checked);
-        if (selected.length === 0) {
-            toast('請至少勾選一台主機', 'warning');
+        if (assignMode === 'single' && !handlerSelect.value) {
+            toast('請選擇處理人', 'warning');
             return;
         }
-        if (mode === 'group' && candidates.length === 0) {
-            toast('這個群組沒有啟用中的成員，無法分攤', 'warning');
+        if (assignMode === 'group' && !groupSelect.value) {
+            toast('請選擇使用者群組', 'warning');
             return;
         }
 
-        const restore = withBusy(submit, '送出中');
+        if (!dueCheck.validate()) {
+            dueInput.focus();
+            return;
+        }
+
+        const payload = buildWorkOrderPayload(1);
+        const restore = withBusy(submitBtn, '建立中');
+
         try {
-            const result = await api.post('/api/handling/issue-cases/bulk-assign', {
-                source: group.source,
-                eventId: group.eventId,
-                hostIds: selected.map(r => Number(r.check.dataset.hostId)),
-                // 單人模式送 handlerId，群組模式逐台送 assignments（後端一支 API 兩用）
-                handlerId: mode === 'user' ? Number(handlerSelect.value) : 0,
-                assignments: mode === 'group'
-                    ? selected.map(r => ({ hostId: r.host.hostId, handlerId: Number(r.assigneeSelect.value) }))
-                    : [],
-                reassignHostIds: selected.filter(r => r.reassignCheck?.checked).map(r => r.host.hostId),
-                note: noteInput.value.trim() || null,
-                dueDate: dueInput.value || null
-            });
+            const result = await api.post('/api/work-orders', payload);
 
-            const parts = [`已建立 ${result.created} 個案件`];
-            if (result.reassigned?.length) parts.push(`改派 ${result.reassigned.length} 台`);
-            if (result.skipped?.length) parts.push(`${result.skipped.length} 台已由他人案件涵蓋，未變更`);
-            toast(parts.join('；'), 'success');
+            const orders = result.orders || [];
+            const createdCount = orders.filter(o => o.createdOrder).length;
+            const mergedCount = orders.filter(o => !o.createdOrder).length;
+            const totalCases = orders.reduce((sum, o) => sum + (o.newCases || 0) + (o.linkedExisting || 0) + (o.reassigned || 0), 0);
 
-            // 被指派者看不到主機時提醒指派的人（§7）：指派成立，但對方只看得到這個問題
-            if (result.assigneeNoAccess?.length) {
-                const names = [...new Set(result.assigneeNoAccess.map(a => a.handlerName))];
-                toast(`${names.join('、')} 沒有部分主機的檢視權限（${result.assigneeNoAccess.length} 台），` +
-                    '只看得到被指派的這個問題。若需要完整權限，請至「群組與授權」調整。', 'warning', 10000);
+            const noEmailNote = result.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : '';
+            // 單號連結：1 張直接「查看單號 #N」；多張列前 3 張，其餘以「等 N 張」連到第一張
+            const orderIds = [...new Set(orders.map(o => o.workOrderId))];
+            const orderHref = id => appUrl('/work-orders/' + id);
+            let orderLinks = [];
+            if (orderIds.length === 1) {
+                orderLinks = [{ href: orderHref(orderIds[0]), text: `查看單號 #${orderIds[0]}` }];
+            } else if (orderIds.length > 1) {
+                orderLinks = orderIds.slice(0, 3).map(id => ({ href: orderHref(id), text: `#${id}` }));
+                if (orderIds.length > 3) orderLinks.push({ href: orderHref(orderIds[0]), text: `等 ${orderIds.length} 張` });
+            }
+            // 全部成員都因問題簽章過長被略過、沒有任何單成立時，只顯示下面的警告（不先報「已建立 0 張」的成功）
+            const nothingCreated = orders.length === 0 && (result.overlongSkipped?.length ?? 0) > 0;
+            if (!nothingCreated) {
+                toast(`已建立 ${createdCount} 張、併入 ${mergedCount} 張，共 ${totalCases} 台${noEmailNote}`, 'success', 8000, { link: orderLinks });
             }
 
-            // 被指派者**動不了**（體檢 H1）：與「看不到」是兩件事，分開講。
-            // 看不到還能被授與範圍；動不了則是工作進了對方清單、對方做不了任何事，
-            // 而指派的人過去完全不知情
-            if (result.assigneeCannotHandle?.length) {
-                const detail = result.assigneeCannotHandle
-                    .map(a => `${a.handlerName}（${a.hostCount} 台）`)
-                    .join('、');
-                toast(`${detail} 沒有「處理」能力，收到交辦後無法回覆處理狀態。` +
-                    '指派已完成；若要讓對方能處理，請至「群組與授權」把他加入具處理能力的群組，' +
-                    '或在主機頁指定為負責人。', 'warning', 12000);
+            if (result.daySyncPendingCases > 0) {
+                toast('逐日同步在背景進行，儀表板數字會在數分鐘內更新', 'info');
             }
 
-            body.closest('.modal')?.querySelector('[data-bs-dismiss="modal"]')?.click();
-            currentPage = 1;
+            if (result.skipped && result.skipped.length > 0) {
+                toast(`${result.skipped.length} 台略過（已由他人處理中）`, 'warning');
+            }
+
+            if (result.overlongSkipped && result.overlongSkipped.length > 0) {
+                // 訊息由後端組好（主機、長度、上限）；最多列 3 筆，其餘以件數帶過
+                const shown = result.overlongSkipped.slice(0, 3).map(o => o.message);
+                const rest = result.overlongSkipped.length - shown.length;
+                toast(shown.join('') + (rest > 0 ? `另有 ${rest} 台同樣未建立。` : ''), 'warning');
+            }
+
+            if (result.assigneeCannotHandle && result.assigneeCannotHandle.length > 0) {
+                for (const a of result.assigneeCannotHandle) {
+                    toast(`${a.handlerName} 沒有處理權限（${a.hostCount} 台）`, 'warning');
+                }
+            }
+
+            const closedSkipped = (result.closedSkippedHosts ?? 0) + (result.dismissedSkippedHosts ?? 0);
+            if (closedSkipped > 0) {
+                const parts = [];
+                if (result.closedSkippedHosts > 0) parts.push(`已結案 ${formatNumber(result.closedSkippedHosts)} 台`);
+                if (result.dismissedSkippedHosts > 0) parts.push(`先前判定不處理 ${formatNumber(result.dismissedSkippedHosts)} 台`);
+                toast(`${parts.join('、')}未重新交辦（需要時請在預覽清單逐台勾選）`, 'info');
+            }
+
+            if (result.assigneeNoAccessTotal > 0) {
+                toast(`${result.assigneeNoAccessTotal} 台不在對方的檢視範圍（對方仍可經由交辦看到被交辦的問題）`, 'warning');
+            }
+
+            modal.close();
             search();
-        } catch (error) {
+        } catch {
+            // 錯誤訊息已由 api.js 顯示
             restore();
         }
     });
 
-    body.appendChild(form);
-    setMode('user');
+    // 初次載入預覽
+    requestPreview(1);
 }
 
 // ── 共用元件 ─────────────────────────────────────────────────────────────────
 
-function textCell(value) {
-    const span = document.createElement('span');
-    span.textContent = value;
-    return span;
-}
-
 function correlationCell(count) {
     if (!count) return '';
     const span = document.createElement('span');
-    span.className = 'text-danger fw-semibold';
+    span.className = 'lf-text-alert';
     span.textContent = String(count);
     span.title = '有攻擊鏈／故障鏈的關聯訊號';
     return span;
@@ -1783,37 +2350,17 @@ function categoryBadges(categories) {
     const active = new Set(activeChips('filter-category-chips', 'category'));
     const wrap = document.createElement('span');
     const sorted = [...(categories ?? [])].sort((a, b) =>
-        (categoryOrderMap.get(a) ?? 999) - (categoryOrderMap.get(b) ?? 999) || a.localeCompare(b)
+        (categoryOrderMap.get(a) ?? 999) - (categoryOrderMap.get(b) ?? 999) || compareText(a, b)
     );
     for (const category of sorted) {
         const badge = document.createElement('span');
         badge.className = active.has(category)
             ? 'lf-badge lf-badge--primary me-1'
             : 'lf-badge lf-badge--light border me-1';
-        badge.textContent = CATEGORY_NAMES[category] ?? category;
+        badge.textContent = categoryName(category);
         wrap.appendChild(badge);
     }
     return wrap;
-}
-
-function renderPager() {
-    const totalPages = Math.ceil(lastResult.total / lastResult.pageSize);
-    renderPagination(document.getElementById('pager'), {
-        page: lastResult.page,
-        totalPages,
-        onPage: page => {
-            currentPage = page;
-            search();
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        },
-        pageSize,
-        onPageSize: size => {
-            pageSize = size;
-            savePageSize('records', size);
-            currentPage = 1;
-            search();
-        }
-    });
 }
 
 // ── 事件 ─────────────────────────────────────────────────────────────────────
@@ -1874,12 +2421,9 @@ document.getElementById('btn-copy-csv').addEventListener('click', async () => {
     const lines = [csvHeader().join(',')];
     for (const item of lastResult.items) lines.push(csvRow(item).join(','));
 
-    try {
-        await navigator.clipboard.writeText(lines.join('\r\n'));
-        toast(`已複製 ${lastResult.items.length} 筆資料`, 'success');
-    } catch {
-        toast('複製失敗，瀏覽器可能不允許存取剪貼簿', 'danger');
-    }
+    const copied = await copyText(lines.join('\r\n'));
+    if (copied.ok) toast(`已複製 ${lastResult.items.length} 筆資料`, 'success');
+    else toast(`複製失敗：${copied.reason}`, 'danger');
 });
 
 function csvHeader() {
@@ -1900,7 +2444,7 @@ function csvHeader() {
 }
 
 function csvRow(item) {
-    const cats = c => quote((c ?? []).map(x => CATEGORY_NAMES[x] ?? x).join(';'));
+    const cats = c => quote((c ?? []).map(x => categoryName(x)).join(';'));
     if (currentView === 'host') {
         return [quote(item.hostName), item.highRiskDays, item.mediumRiskDays, item.lowRiskDays,
             item.correlationDays, cats(item.categories), item.latestDate, quote(item.latestHeadline)];
@@ -1910,7 +2454,7 @@ function csvRow(item) {
             item.correlationHosts, cats(item.categories)];
     }
     if (currentView === 'issue') {
-        return [quote(item.source), item.eventId, CATEGORY_NAMES[item.category] ?? item.category,
+        return [quote(item.source), item.eventId, categoryName(item.category),
             severityName(item.maxSeverity), item.elevatesDayRisk ? '是' : '',
             item.hostCount,
             item.firstSeen, item.lastSeen, item.daysSinceLastSeen,
@@ -1921,7 +2465,7 @@ function csvRow(item) {
             quote(item.handlingSummary), quote((item.handlers ?? []).map(h => h.displayName).join('、'))];
     }
     const handler = item.handlerName
-        ? formatUserName(item.handlerName, item.handlerAccount) + (item.handlerFromCase ? '（案件）' : '')
+        ? formatUserName(item.handlerName, item.handlerAccount) + (item.handlerFromCase ? '（交辦）' : '')
         : '';
     return [item.date, quote(item.hostName), item.riskLevel, quote(item.headline),
         cats(item.categories), quote(item.handlingStatusText), quote(handler)];

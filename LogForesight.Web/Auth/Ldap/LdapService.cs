@@ -22,6 +22,15 @@ public sealed class LdapService
 
     private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
 
+    /// <summary>單台伺服器 bind 的等待上限：逾時視為該台不可用，改試下一台。</summary>
+    private static readonly TimeSpan BindTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>一次 Authenticate 對全部伺服器的總時長上限：超過就不再試剩下的伺服器。</summary>
+    private static readonly TimeSpan AuthenticateBudget = TimeSpan.FromSeconds(20);
+
+    /// <summary>DirectorySearcher 的用戶端／伺服端逾時。</summary>
+    private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(10);
+
     private readonly LdapOptions _options;
     private readonly IReadOnlyList<string> _servers;
 
@@ -63,14 +72,46 @@ public sealed class LdapService
         using (root)
         {
             if (status != LdapAuthStatus.Success || root == null) return default;
-
-            using var searcher = new DirectorySearcher(root, BuildFilter(userId));
-            var result = searcher.FindOne();
-            if (result == null) return default;
-
-            using var entry = result.GetDirectoryEntry();
-            return projector(entry);
+            return Search(root, userId, projector);
         }
+    }
+
+    /// <summary>
+    /// 驗證帳密並在同一次 bind 內取得使用者屬性（登入用）。屬性查詢失敗不影響驗證結果，<paramref name="userInfo"/> 留 null。
+    /// 先驗證再呼叫 <see cref="GetUser"/> 會對 AD 連 bind 兩次：AD 慢的時候每次登入多占一倍的時間與連線。
+    /// </summary>
+    public LdapAuthStatus AuthenticateWithUser(string userId, string password, out LdapUserInfo? userInfo)
+    {
+        userInfo = null;
+        var status = Authenticate(userId, password, out var root);
+        using (root)
+        {
+            if (status != LdapAuthStatus.Success || root == null) return status;
+            try
+            {
+                userInfo = Search(root, userId, BuildUserInfo);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "AD 驗證成功但查詢使用者屬性失敗（帳號 {0}），略過自動補資料", userId);
+            }
+        }
+        return status;
+    }
+
+    private TResult? Search<TResult>(DirectoryEntry root, string userId, Func<DirectoryEntry, TResult> projector)
+    {
+        using var searcher = new DirectorySearcher(root, BuildFilter(userId))
+        {
+            ClientTimeout = SearchTimeout,
+            ServerTimeLimit = SearchTimeout,
+            SizeLimit = 1
+        };
+        var result = searcher.FindOne();
+        if (result == null) return default;
+
+        using var entry = result.GetDirectoryEntry();
+        return projector(entry);
     }
 
     private LdapUserInfo BuildUserInfo(DirectoryEntry entry)
@@ -105,13 +146,32 @@ public sealed class LdapService
 
         var lastStatus = LdapAuthStatus.ServerUnavailable;
 
+        var budget = System.Diagnostics.Stopwatch.StartNew();
         foreach (var server in _servers)
         {
+            if (budget.Elapsed >= AuthenticateBudget)
+            {
+                Log.Warn("LDAP 驗證已超過總時長上限 {0} 秒，不再嘗試剩餘伺服器。", AuthenticateBudget.TotalSeconds);
+                return LdapAuthStatus.ServerUnavailable;
+            }
+
             var candidate = new DirectoryEntry(BuildPath(server), userId, password, _options.AuthenticationType);
             try
             {
                 // 存取 NativeObject 會觸發實際的 LDAP bind，藉此驗證帳密。
-                _ = candidate.NativeObject;
+                // 放在背景執行緒並限時等待：伺服器不回應時 bind 本身沒有可用的逾時。
+                var bind = Task.Run(() => { _ = candidate.NativeObject; });
+                // 用 WaitAny 而不是 Wait：Wait 在工作失敗時丟 AggregateException，下方依型別分辨
+                // 「帳密錯誤」與「連線失敗」的 catch 會全部對不上；WaitAny 只等不丟，例外由 GetResult 原樣拋出
+                if (Task.WaitAny(new Task[] { bind }, BindTimeout) < 0)
+                {
+                    Log.Warn("LDAP 伺服器 {0} bind 超過 {1} 秒未回應，視為不可用，改試下一台。", server, BindTimeout.TotalSeconds);
+                    // 背景那條還在用這個 DirectoryEntry，等它自己結束後再 Dispose
+                    bind.ContinueWith(_ => candidate.Dispose(), TaskScheduler.Default);
+                    lastStatus = LdapAuthStatus.ServerUnavailable;
+                    continue;
+                }
+                bind.GetAwaiter().GetResult();
                 entry = candidate;
                 return LdapAuthStatus.Success;
             }

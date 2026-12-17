@@ -371,7 +371,7 @@ public class SentinelQueryBuilderTests
     [Fact]
     public void BuildSubnetProbeFilter_非法網段仍擲ArgumentException()
     {
-        Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.BuildSubnetProbeFilter("10"));
+        Assert.ThrowsAny<ArgumentException>(() => SentinelQueryBuilder.BuildSubnetProbeFilter("10"));
     }
 
     [Theory]
@@ -379,14 +379,14 @@ public class SentinelQueryBuilderTests
     [InlineData("   ")]
     public void NormalizeSubnetPrefix_空白輸入擲例外(string input)
     {
-        Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix(input));
+        Assert.Throws<SubnetPrefixFormatException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix(input));
     }
 
     [Fact]
     public void NormalizeSubnetPrefix_單段前綴太籠統擲例外()
     {
         // 只有一段等同「查所有 10.x.x.x」，量級與全站同一數量級
-        var ex = Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix("10"));
+        var ex = Assert.Throws<SubnetPrefixFormatException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix("10"));
         Assert.Contains("太籠統", ex.Message);
     }
 
@@ -394,7 +394,7 @@ public class SentinelQueryBuilderTests
     public void NormalizeSubnetPrefix_完整四段IP不帶CIDR時擲例外()
     {
         // 這是探索「網段」的功能，不是查單一台主機——repip:x.x.x.x.* 語法上也不合法
-        var ex = Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix("10.1.2.5"));
+        var ex = Assert.Throws<SubnetPrefixFormatException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix("10.1.2.5"));
         Assert.Contains("單一 IP", ex.Message);
     }
 
@@ -404,7 +404,7 @@ public class SentinelQueryBuilderTests
     [InlineData("10.1.2.0/abc")]  // 非數字
     public void NormalizeSubnetPrefix_不支援的CIDR遮罩擲例外(string input)
     {
-        Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix(input));
+        Assert.Throws<SubnetPrefixFormatException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix(input));
     }
 
     [Theory]
@@ -415,14 +415,14 @@ public class SentinelQueryBuilderTests
     [InlineData("10.1.2; DROP")]  // 注入嘗試——白名單天然免疫，這裡驗證確實被擋下而不是被靜默接受
     public void NormalizeSubnetPrefix_格式不正確擲例外(string input)
     {
-        Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix(input));
+        Assert.Throws<SubnetPrefixFormatException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix(input));
     }
 
     [Fact]
     public void NormalizeSubnetPrefix_CIDR位元數大於實際段數時擲例外()
     {
         // /24 需要 3 段，只給 2 段
-        Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix("10.1/24"));
+        Assert.Throws<SubnetPrefixFormatException>(() => SentinelQueryBuilder.NormalizeSubnetPrefix("10.1/24"));
     }
 
     // ── 真實種子規則表的結構性驗證（自已退場的 console selftest RunSentinelQueryChecks
@@ -526,7 +526,7 @@ public class SentinelQueryBuilderTests
     [InlineData("")]                 // 空字串
     public void ExpandToSlash24Prefixes_不合法輸入擲ArgumentException(string input)
     {
-        Assert.Throws<ArgumentException>(() => SentinelQueryBuilder.ExpandToSlash24Prefixes(input));
+        Assert.ThrowsAny<ArgumentException>(() => SentinelQueryBuilder.ExpandToSlash24Prefixes(input));
     }
 
     // ── ExpandToSegments（粒度展開，task-B2b-step1）───────────────────────────
@@ -624,5 +624,48 @@ public class SentinelQueryBuilderTests
     public void ParseGranularity_各種格式正確解析與容錯(string? input, ScanGranularity expected)
     {
         Assert.Equal(expected, SentinelQueryBuilder.ParseGranularity(input));
+    }
+
+    [Fact]
+    public void BuildIpClause_只放行合法IPv4_壞值不進子句()
+    {
+        var clause = SentinelQueryBuilder.BuildIpClause(new[] { "10.0.0.1", "2001:db8::1", "10.1", "abc" });
+
+        Assert.Contains("10.0.0.1", clause);
+        Assert.DoesNotContain("2001", clause);
+        Assert.DoesNotContain("abc", clause);
+        Assert.DoesNotContain("repip:10.1)", clause);
+        Assert.DoesNotContain(" OR ", clause);   // 只剩一個合法位址
+    }
+
+    /// <summary>IP 原樣插進 Lucene：帶空白的值不得放行，否則子句變成 <c>host: 10.0.0.2</c> 讓同批主機一起被拒</summary>
+    [Fact]
+    public void BuildIpClause_帶空白的IP不進子句()
+    {
+        var clause = SentinelQueryBuilder.BuildIpClause(new[] { "10.0.0.1", " 10.0.0.2", "10.0.0.3\t" });
+
+        Assert.DoesNotContain("10.0.0.2", clause);
+        Assert.DoesNotContain("10.0.0.3", clause);
+        Assert.DoesNotContain(" OR ", clause);
+    }
+
+    /// <summary>帶前導零的清單值合法但 Sentinel 存的是標準寫法：子句與排除子句都要用標準寫法，字面比對才對得到。</summary>
+    [Fact]
+    public void BuildIpClause_前導零以標準寫法進子句()
+    {
+        var clause = SentinelQueryBuilder.BuildIpClause(new[] { "010.001.002.003" });
+        var suffix = SentinelQueryBuilder.BuildExclusionSuffix(new[] { "010.001.002.003", "10.1.2.3" });
+
+        Assert.Contains(":10.1.2.3", clause);
+        Assert.DoesNotContain("010.001", clause);
+        Assert.DoesNotContain("010.001", suffix);
+        Assert.DoesNotContain(" OR ", suffix);   // 兩個寫法同一台，標準化後去重只剩一個
+    }
+
+    [Fact]
+    public void BuildIpClause_全部不合法_擲ArgumentException不建空子句()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            SentinelQueryBuilder.BuildIpClause(new[] { "2001:db8::1", "abc" }));
     }
 }

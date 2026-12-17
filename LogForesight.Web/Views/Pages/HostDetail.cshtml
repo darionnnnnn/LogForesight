@@ -5,11 +5,11 @@
 <div id="host-detail" data-host-id="@ViewData["HostId"]">
     <div id="host-header"></div>
 
-    <div class="modal fade" id="host-update-modal" tabindex="-1">
+    <div class="modal fade" id="host-update-modal" tabindex="-1" aria-labelledby="host-update-modal-title">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">指定主機更新</h5>
+                    <h5 class="modal-title" id="host-update-modal-title">指定主機更新</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
                 </div>
                 <form id="host-update-form" novalidate>
@@ -20,7 +20,7 @@
                                 data-bs-content="往回檢查幾天內有沒有缺漏或需要補跑的日子，已完成的日子不會重跑。只影響這次執行，不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機不受此影響）。">
                             <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                         </button>
-                        <input type="number" class="form-control form-control-sm" id="host-update-backfill" min="1" style="max-width: 120px;" />
+                        <input type="number" class="form-control form-control-sm lf-input-narrow" id="host-update-backfill" min="1" />
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
@@ -31,25 +31,34 @@
         </div>
     </div>
 
+    <section class="lf-card mt-3" id="host-orders-card">
+        <div class="lf-card__header">
+            <h2 class="lf-card__title">這台的交辦</h2>
+            <div class="d-flex flex-wrap align-items-center gap-2 lf-no-print" id="host-orders-actions">
+                <span id="host-orders-selected" class="lf-text-meta text-nowrap d-none"></span>
+            </div>
+        </div>
+        <div class="lf-card__body p-0" id="host-orders"></div>
+    </section>
+
     <section class="lf-card mt-3">
         <div class="lf-card__header">
             <h2 class="lf-card__title">風險時間軸</h2>
             <div class="btn-group btn-group-sm lf-no-print">
-                <button type="button" class="btn btn-outline-primary" data-days="14">14 天</button>
-                <button type="button" class="btn btn-outline-primary active" data-days="30">30 天</button>
-                <button type="button" class="btn btn-outline-primary" data-days="90">90 天</button>
+                <button type="button" class="btn btn-outline-primary" data-days="14" aria-pressed="false">14 天</button>
+                <button type="button" class="btn btn-outline-primary active" data-days="30" aria-pressed="true">30 天</button>
+                <button type="button" class="btn btn-outline-primary" data-days="90" aria-pressed="false">90 天</button>
             </div>
         </div>
         <div class="lf-card__body">
             <div id="host-timeline"></div>
-            <div class="d-flex gap-3 mt-3 small text-muted flex-wrap" id="timeline-legend"></div>
+            <div class="d-flex gap-3 mt-3 flex-wrap" id="timeline-legend"></div>
         </div>
     </section>
 
     <section class="lf-card mt-3">
         <div class="lf-card__header">
             <h2 class="lf-card__title">重點問題（期間彙總）</h2>
-            <span class="text-muted small">依來源／Event 分組，點列前往最近一次出現的當日詳情</span>
         </div>
         <div class="lf-card__body p-0" id="host-issues"></div>
     </section>
@@ -59,6 +68,13 @@
             <h2 class="lf-card__title">最近一次體檢</h2>
         </div>
         <div class="lf-card__body" id="host-checkup"></div>
+    </section>
+
+    <section class="lf-card mt-3">
+        <div class="lf-card__header">
+            <h2 class="lf-card__title">PRTG 監控對應</h2>
+        </div>
+        <div class="lf-card__body" id="host-prtg"></div>
     </section>
 </div>
 

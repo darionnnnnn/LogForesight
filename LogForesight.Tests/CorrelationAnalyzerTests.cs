@@ -276,6 +276,113 @@ public class CorrelationAnalyzerTests
     }
 
     [Fact]
+    public void 暴力破解RDP得手_舊紀錄只有KeyDetails的IPv4與新紀錄KeyIps可比對()
+    {
+        // 舊紀錄（沒有結構化 KeyIps）走字串 fallback；新紀錄走 KeyIps。IPv4 兩側寫法必須相同。
+        var yesterdayBrute = HistoryDay(DateTime.Today.AddDays(-1), "Security-Auditing", 4625, 15, IssueSeverity.High,
+            "Security", IssueCategory.Security, keyDetails: "來源IP(2個): 198.51.100.1, 203.0.113.7");
+        var rdp = Sig(ChannelCatalog.RdpRcmChannel, "Microsoft-Windows-TerminalServices-RemoteConnectionManager", 1149, 3,
+            IssueSeverity.Low, IssueCategory.Security, keyDetails: "來源IP(1個): 203.0.113.7");
+        rdp.KeyIps = new List<string> { "203.0.113.7" };
+
+        var findings = CorrelationAnalyzer.Detect(
+            new List<LogIssueSignature> { rdp }, new List<DailyAnalysisRecord> { yesterdayBrute }, DateTime.Today);
+
+        Assert.Contains(findings, f => f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+    }
+
+    /// <summary>以現行解析器從原始訊息取得「新紀錄」的來源位址集合（與落庫的 KeyIps 同一出口）。</summary>
+    private static List<string> ParsedIps(string address) =>
+        LogAggregator.ExtractAccountsAndIps(new[] { "Account Name:\tbob\nSource Network Address:\t" + address }).Ips.ToList();
+
+    [Fact]
+    public void 暴力破解RDP得手_舊紀錄持久化的IPv4_KeyIps與新解析結果以位址交集命中()
+    {
+        // 舊列：升級前持久化的 KeyIps（IPv4 原字串，沒有 KeyDetails）；新側：現行解析器從原始訊息解出的位址。
+        var yesterdayBrute = HistoryDay(DateTime.Today.AddDays(-1), "Security-Auditing", 4625, 15, IssueSeverity.High,
+            "Security", IssueCategory.Security);
+        yesterdayBrute.TopIssues[0].KeyIps = new List<string> { "198.51.100.1", "203.0.113.7" };
+        var history = new List<DailyAnalysisRecord> { yesterdayBrute };
+
+        LogIssueSignature Rdp(string address)
+        {
+            var sig = Sig(ChannelCatalog.RdpRcmChannel, "Microsoft-Windows-TerminalServices-RemoteConnectionManager", 1149, 3,
+                IssueSeverity.Low, IssueCategory.Security);
+            sig.KeyIps = ParsedIps(address);
+            return sig;
+        }
+
+        Assert.Equal(new[] { "203.0.113.7" }, ParsedIps("203.0.113.7"));
+        Assert.Contains(CorrelationAnalyzer.Detect(new List<LogIssueSignature> { Rdp("203.0.113.7") }, history, DateTime.Today),
+            f => f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+        // 邊界另一側：位址不在舊列集合內不命中
+        Assert.DoesNotContain(CorrelationAnalyzer.Detect(new List<LogIssueSignature> { Rdp("203.0.113.8") }, history, DateTime.Today),
+            f => f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+    }
+
+    [Fact]
+    public void 暴力破解RDP得手_舊列的壓縮IPv6與新解析的完整大寫寫法視為同一位址()
+    {
+        var yesterdayBrute = HistoryDay(DateTime.Today.AddDays(-1), "Security-Auditing", 4625, 15, IssueSeverity.High,
+            "Security", IssueCategory.Security);
+        yesterdayBrute.TopIssues[0].KeyIps = new List<string> { "2001:db8::7" };
+        var rdp = Sig(ChannelCatalog.RdpRcmChannel, "Microsoft-Windows-TerminalServices-RemoteConnectionManager", 1149, 3,
+            IssueSeverity.Low, IssueCategory.Security);
+        rdp.KeyIps = ParsedIps("2001:0DB8:0000:0000:0000:0000:0000:0007");
+
+        Assert.Equal(new[] { "2001:db8::7" }, rdp.KeyIps);
+        Assert.Contains(
+            CorrelationAnalyzer.Detect(new List<LogIssueSignature> { rdp }, new List<DailyAnalysisRecord> { yesterdayBrute }, DateTime.Today),
+            f => f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+    }
+
+    [Fact]
+    public void 暴力破解RDP得手_舊紀錄KeyDetails的IPv6與新紀錄KeyIps可比對_不同位址不命中()
+    {
+        var yesterdayBrute = HistoryDay(DateTime.Today.AddDays(-1), "Security-Auditing", 4625, 15, IssueSeverity.High,
+            "Security", IssueCategory.Security, keyDetails: "來源IP(1個): 2001:db8::7");
+        var same = Sig(ChannelCatalog.RdpRcmChannel, "Microsoft-Windows-TerminalServices-RemoteConnectionManager", 1149, 3,
+            IssueSeverity.Low, IssueCategory.Security, keyDetails: "來源IP(1個): 2001:db8::7");
+        same.KeyIps = new List<string> { "2001:db8::7" };
+        var other = Sig(ChannelCatalog.RdpRcmChannel, "Microsoft-Windows-TerminalServices-RemoteConnectionManager", 1149, 3,
+            IssueSeverity.Low, IssueCategory.Security, keyDetails: "來源IP(1個): 2001:db8::8");
+        other.KeyIps = new List<string> { "2001:db8::8" };
+        var history = new List<DailyAnalysisRecord> { yesterdayBrute };
+
+        Assert.Contains(CorrelationAnalyzer.Detect(new List<LogIssueSignature> { same }, history, DateTime.Today),
+            f => f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+        Assert.DoesNotContain(CorrelationAnalyzer.Detect(new List<LogIssueSignature> { other }, history, DateTime.Today),
+            f => f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+    }
+
+    [Fact]
+    public void 暴力破解RDP得手_第6個以後的來源IP也能比對到()
+    {
+        // KeyDetails 顯示字串只列前 5 個 IP，交集落在第 6 個時單靠字串永遠比對不到。
+        // 判定改讀未截斷的結構化 KeyIps 後才會命中。
+        var manyIps = new List<string>
+        {
+            "198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5",
+            "203.0.113.7", "198.51.100.6"
+        };
+
+        var yesterdayBrute = HistoryDay(DateTime.Today.AddDays(-1), "Security-Auditing", 4625, 15, IssueSeverity.High,
+            "Security", IssueCategory.Security,
+            keyDetails: "來源IP(7個): 198.51.100.1, 198.51.100.2, 198.51.100.3, 198.51.100.4, 198.51.100.5…");
+        yesterdayBrute.TopIssues[0].KeyIps = manyIps;
+
+        var rdp = Sig(ChannelCatalog.RdpRcmChannel, "Microsoft-Windows-TerminalServices-RemoteConnectionManager", 1149, 3,
+            IssueSeverity.Low, IssueCategory.Security, keyDetails: "來源IP(1個): 203.0.113.7");
+        rdp.KeyIps = new List<string> { "203.0.113.7" };
+
+        var findings = CorrelationAnalyzer.Detect(
+            new List<LogIssueSignature> { rdp }, new List<DailyAnalysisRecord> { yesterdayBrute }, DateTime.Today);
+
+        Assert.Contains(findings, f => f.Description.Contains("【暴力破解→RDP 得手】") &&
+            f.PatternId == CorrelationPatternIds.XdayBruteRdp);
+    }
+
+    [Fact]
     public void 暴力破解RDP得手_IP不重疊時不觸發()
     {
         var yesterdayBrute = HistoryDay(DateTime.Today.AddDays(-1), "Security-Auditing", 4625, 15, IssueSeverity.High,
@@ -454,6 +561,144 @@ public class CorrelationAnalyzerTests
 
         var wrongLogName = Sig("System", "Security-Auditing", 4625, 10, IssueSeverity.High, IssueCategory.Security);
         Assert.False(CorrelationAnalyzer.IsBruteForceAnchor(wrongLogName));
+    }
+
+    // ── C3：只認達門檻簽章／滅跡收窄／時間偏移限事件 Id ───────────────────
+
+    private static LogIssueSignature Classified(string log, string source, int id, int count)
+    {
+        var sig = Sig(log, source, id, count, IssueSeverity.Low, IssueCategory.Other);
+        KnownIssueCatalog.Classify(sig);
+        return sig;
+    }
+
+    private static int ThresholdOf(string source, int id) =>
+        KnownIssueCatalog.Rules.First(r => r.Enabled && r.Platform != "linux" &&
+            r.SourcePattern.Contains(source, StringComparison.OrdinalIgnoreCase) && r.EventIds.Contains(id)).CountThreshold;
+
+    private static List<CorrelationFinding> DetectOnly(List<LogIssueSignature> issues) =>
+        CorrelationAnalyzer.Detect(issues, new List<DailyAnalysisRecord>(), DateTime.Today);
+
+    [Fact]
+    public void 提權植入_4703未達門檻不成立_達門檻成立()
+    {
+        int th = ThresholdOf("Security-Auditing", 4703);
+        Assert.True(th > 1);
+        var below = DetectOnly(new()
+        {
+            Classified("Security", "Security-Auditing", 4703, 1),
+            Sig("System", "Service Control Manager", 7045, 1, IssueSeverity.High, IssueCategory.Security)
+        });
+        Assert.DoesNotContain(below, f => f.PatternId == CorrelationPatternIds.PrivImplant);
+
+        var met = DetectOnly(new()
+        {
+            Classified("Security", "Security-Auditing", 4703, th),
+            Sig("System", "Service Control Manager", 7045, 1, IssueSeverity.High, IssueCategory.Security)
+        });
+        Assert.Contains(met, f => f.PatternId == CorrelationPatternIds.PrivImplant);
+    }
+
+    [Fact]
+    public void 提權植入_被抑制但達門檻仍成立()
+    {
+        var priv = Classified("Security", "Security-Auditing", 4703, ThresholdOf("Security-Auditing", 4703));
+        priv.Suppressed = true;
+        var findings = DetectOnly(new()
+        {
+            priv,
+            Sig("System", "Service Control Manager", 7045, 1, IssueSeverity.High, IssueCategory.Security)
+        });
+        Assert.Contains(findings, f => f.PatternId == CorrelationPatternIds.PrivImplant);
+    }
+
+    [Fact]
+    public void 崩潰服務失敗_單筆未達門檻不成立_達門檻成立()
+    {
+        int thCrash = ThresholdOf(".NET Runtime", 1026);
+        int thSvc = ThresholdOf("Service Control Manager", 7034);
+        Assert.True(thCrash > 1 || thSvc > 1);
+        var below = DetectOnly(new()
+        {
+            Classified("Application", ".NET Runtime", 1026, 1),
+            Classified("System", "Service Control Manager", 7034, 1)
+        });
+        Assert.DoesNotContain(below, f => f.PatternId == CorrelationPatternIds.CrashServiceFail);
+
+        var met = DetectOnly(new()
+        {
+            Classified("Application", ".NET Runtime", 1026, thCrash),
+            Classified("System", "Service Control Manager", 7034, thSvc)
+        });
+        Assert.Contains(met, f => f.PatternId == CorrelationPatternIds.CrashServiceFail);
+    }
+
+    [Fact]
+    public void 滅跡_4907加只有低嚴重度簽章不成立()
+    {
+        var rdp = Sig("Security", "Security-Auditing", 4624, 3, IssueSeverity.Low, IssueCategory.Security);
+        var findings = DetectOnly(new()
+        {
+            Sig("Security", "Security-Auditing", 4907, 1, IssueSeverity.Medium, IssueCategory.Security),
+            rdp
+        });
+        Assert.DoesNotContain(findings, f => f.PatternId == CorrelationPatternIds.AuditTamper);
+    }
+
+    [Fact]
+    public void 滅跡_4719加低嚴重度或4907不成立()
+    {
+        var low = DetectOnly(new()
+        {
+            Sig("Security", "Security-Auditing", 4719, 1, IssueSeverity.High, IssueCategory.Security),
+            Sig("Security", "Security-Auditing", 4624, 3, IssueSeverity.Low, IssueCategory.Security)
+        });
+        Assert.DoesNotContain(low, f => f.PatternId == CorrelationPatternIds.AuditTamper);
+
+        var with4907 = DetectOnly(new()
+        {
+            Sig("Security", "Security-Auditing", 4719, 1, IssueSeverity.High, IssueCategory.Security),
+            Sig("Security", "Security-Auditing", 4907, 1, IssueSeverity.Medium, IssueCategory.Security)
+        });
+        Assert.DoesNotContain(with4907, f => f.PatternId == CorrelationPatternIds.AuditTamper);
+    }
+
+    [Fact]
+    public void 滅跡_1102加Medium以上非tamper安全簽章成立_未達門檻不算()
+    {
+        var ok = DetectOnly(new()
+        {
+            Sig("Security", "Security-Auditing", 1102, 1, IssueSeverity.Critical, IssueCategory.Security),
+            Sig("Security", "Security-Auditing", 4720, 1, IssueSeverity.Medium, IssueCategory.Security)
+        });
+        Assert.Contains(ok, f => f.PatternId == CorrelationPatternIds.AuditTamper);
+
+        var belowOther = Sig("Security", "Security-Auditing", 4720, 1, IssueSeverity.Medium, IssueCategory.Security);
+        belowOther.BelowThreshold = true;
+        var no = DetectOnly(new()
+        {
+            Sig("Security", "Security-Auditing", 1102, 1, IssueSeverity.Critical, IssueCategory.Security),
+            belowOther
+        });
+        Assert.DoesNotContain(no, f => f.PatternId == CorrelationPatternIds.AuditTamper);
+    }
+
+    [Fact]
+    public void 時間偏移驗證失敗_限定事件Id()
+    {
+        var bad = DetectOnly(new()
+        {
+            Sig("System", "Time-Service", 1, 3, IssueSeverity.Medium, IssueCategory.Config),
+            Sig("Security", "Security-Auditing", 4625, 15, IssueSeverity.High, IssueCategory.Security)
+        });
+        Assert.DoesNotContain(bad, f => f.PatternId == CorrelationPatternIds.TimeSkewAuth);
+
+        var good = DetectOnly(new()
+        {
+            Sig("System", "Time-Service", 36, 3, IssueSeverity.Medium, IssueCategory.Config),
+            Sig("Security", "Security-Auditing", 4625, 15, IssueSeverity.High, IssueCategory.Security)
+        });
+        Assert.Contains(good, f => f.PatternId == CorrelationPatternIds.TimeSkewAuth);
     }
 
     private static void AssertPattern(string pattern, string expectedPatternId, List<LogIssueSignature> issues)

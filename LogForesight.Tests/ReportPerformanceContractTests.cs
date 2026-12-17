@@ -15,18 +15,25 @@ namespace LogForesight.Tests;
 public class ReportPerformanceContractTests : IDisposable
 {
     private readonly EfSqliteFixture _fx = new();
+    private readonly string _backendDir = Path.Combine(Path.GetTempPath(), "lf-test-report-perf-" + Guid.NewGuid().ToString("N"));
     private readonly EfAnalysisRecordStore _records;
     private readonly FakeHostStore _hosts = new();
 
     public ReportPerformanceContractTests() => _records = new EfAnalysisRecordStore(_fx.NewContext, "test");
 
-    public void Dispose() { _fx.Dispose(); GC.SuppressFinalize(this); }
+    public void Dispose()
+    {
+        _fx.Dispose();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { if (Directory.Exists(_backendDir)) Directory.Delete(_backendDir, recursive: true); } catch (IOException) { }
+        GC.SuppressFinalize(this);
+    }
 
     private EfIssueAggregateQuery Query() => new(_fx.NewContext, _hosts);
 
     private static LogIssueSignature Issue(string source, int eventId, IssueSeverity severity = IssueSeverity.High) => new()
     {
-        LogName = "System", Source = source, EventId = eventId, EntryType = EventLogEntryType.Warning,
+        LogName = "System", Source = source, EventId = eventId, EntryType = LogEntryType.Warning,
         Category = IssueCategory.Other, Severity = severity, Count = 1
     };
 
@@ -55,10 +62,10 @@ public class ReportPerformanceContractTests : IDisposable
         Add(a.HostId, "A", previousFrom, RiskLevels.Low, Issue("net", 9));
 
         var query = Query();
-        var expectedCurrent = query.AggregateReportKpi(from, to, null, null, null);
-        var expectedPrevious = query.AggregateReportKpi(previousFrom, previousTo, null, null, null);
+        var expectedCurrent = query.AggregateReportKpi(IssueExclusion.None, from, to, null, null, null);
+        var expectedPrevious = query.AggregateReportKpi(IssueExclusion.None, previousFrom, previousTo, null, null, null);
 
-        var (current, previous) = query.AggregateReportKpiPair(from, to, previousFrom, previousTo, null, null, null);
+        var (current, previous) = query.AggregateReportKpiPair(IssueExclusion.None, from, to, previousFrom, previousTo, null, null, null);
 
         Assert.Equal(expectedCurrent, current);
         Assert.Equal(expectedPrevious, previous);
@@ -79,10 +86,10 @@ public class ReportPerformanceContractTests : IDisposable
         Add(a.HostId, "A", new DateTime(2026, 2, 1), RiskLevels.High, Issue("disk", 7));   // 兩期之間
 
         var query = Query();
-        var expectedCurrent = query.AggregateReportKpi(from, to, null, null, null);
-        var expectedPrevious = query.AggregateReportKpi(previousFrom, previousTo, null, null, null);
+        var expectedCurrent = query.AggregateReportKpi(IssueExclusion.None, from, to, null, null, null);
+        var expectedPrevious = query.AggregateReportKpi(IssueExclusion.None, previousFrom, previousTo, null, null, null);
 
-        var (current, previous) = query.AggregateReportKpiPair(from, to, previousFrom, previousTo, null, null, null);
+        var (current, previous) = query.AggregateReportKpiPair(IssueExclusion.None, from, to, previousFrom, previousTo, null, null, null);
 
         Assert.Equal(expectedCurrent, current);
         Assert.Equal(expectedPrevious, previous);
@@ -106,7 +113,7 @@ public class ReportPerformanceContractTests : IDisposable
         Add(merged.HostId, "A", to, RiskLevels.High, Issue("disk", 7));
         Add(survivor.HostId, "B", to.AddDays(-1), RiskLevels.High, Issue("disk", 7));
 
-        var (current, _) = Query().AggregateReportKpiPair(from, to, previousFrom, previousTo, null, null, null);
+        var (current, _) = Query().AggregateReportKpiPair(IssueExclusion.None, from, to, previousFrom, previousTo, null, null, null);
 
         Assert.Equal(1, current.AffectedHosts);   // 不是 2
         Assert.Equal(2, current.HighRiskDays);    // 主機日數不受合併影響
@@ -121,7 +128,7 @@ public class ReportPerformanceContractTests : IDisposable
         Add(a.HostId, "A", to, RiskLevels.High, Issue("disk", 7));
 
         var (current, previous) = Query().AggregateReportKpiPair(
-            to.AddDays(-6), to, to.AddDays(-13), to.AddDays(-7), Array.Empty<long>(), null, null);
+            IssueExclusion.None, to.AddDays(-6), to, to.AddDays(-13), to.AddDays(-7), Array.Empty<long>(), null, null);
 
         Assert.Equal(new ReportKpiAggregate(0, 0, 0, 0, 0), current);
         Assert.Equal(new ReportKpiAggregate(0, 0, 0, 0, 0), previous);
@@ -165,11 +172,11 @@ public class ReportPerformanceContractTests : IDisposable
             : null;
 
         var query = Query();
-        var expectedCurrent = query.AggregateReportKpi(from, to, hostIds, riskLevels, severities);
-        var expectedPrevious = query.AggregateReportKpi(previousFrom, previousTo, hostIds, riskLevels, severities);
+        var expectedCurrent = query.AggregateReportKpi(IssueExclusion.None, from, to, hostIds, riskLevels, severities);
+        var expectedPrevious = query.AggregateReportKpi(IssueExclusion.None, previousFrom, previousTo, hostIds, riskLevels, severities);
 
         var (current, previous) = query.AggregateReportKpiPair(
-            from, to, previousFrom, previousTo, hostIds, riskLevels, severities);
+            IssueExclusion.None, from, to, previousFrom, previousTo, hostIds, riskLevels, severities);
 
         Assert.Equal(expectedCurrent, current);
         Assert.Equal(expectedPrevious, previous);
@@ -178,7 +185,7 @@ public class ReportPerformanceContractTests : IDisposable
     // ── F4：問題排行快取 ────────────────────────────────────────────────────
 
     private IssueRankingBuilder BuilderWith(FakeIssueAggregateQuery aggregates, IssueRankingCache? cache) =>
-        new(aggregates, _hosts, cache: cache);
+        new(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None), cache: cache);
 
     /// <summary>
     /// 快取要在 Build 這一層真的生效——只測 Cache 物件本身等於在測一個字典加 TTL，
@@ -189,7 +196,7 @@ public class ReportPerformanceContractTests : IDisposable
     {
         var aggregates = new FakeIssueAggregateQuery();
         var now = new DateTime(2026, 8, 21, 10, 0, 0);
-        var builder = BuilderWith(aggregates, new IssueRankingCache(() => now));
+        var builder = BuilderWith(aggregates, new IssueRankingCache(new DataVersionStamp(), () => now));
         var from = new DateTime(2026, 8, 1);
         var to = new DateTime(2026, 8, 20);
 
@@ -208,7 +215,7 @@ public class ReportPerformanceContractTests : IDisposable
     {
         var aggregates = new FakeIssueAggregateQuery();
         var now = new DateTime(2026, 8, 21, 10, 0, 0);
-        var builder = BuilderWith(aggregates, new IssueRankingCache(() => now));
+        var builder = BuilderWith(aggregates, new IssueRankingCache(new DataVersionStamp(), () => now));
         var from = new DateTime(2026, 8, 1);
         var to = new DateTime(2026, 8, 20);
 
@@ -226,7 +233,7 @@ public class ReportPerformanceContractTests : IDisposable
     {
         var aggregates = new FakeIssueAggregateQuery();
         var clock = new DateTime(2026, 8, 21, 10, 0, 0);
-        var builder = BuilderWith(aggregates, new IssueRankingCache(() => clock));
+        var builder = BuilderWith(aggregates, new IssueRankingCache(new DataVersionStamp(), () => clock));
         var from = new DateTime(2026, 8, 1);
         var to = new DateTime(2026, 8, 20);
 
@@ -258,7 +265,7 @@ public class ReportPerformanceContractTests : IDisposable
     // ── B2：AI 用量 API（終檢指出規劃驗收要求的 API 測試原本沒做）────────────
 
     private SettingsController AiUsageController(AiUsageStore store, RecordingAuditService audit) =>
-        new(new FakeSystemSettingsService(), store, audit);
+        new(new FakeSystemSettingsService(), store, audit, new StorageBackend(new StorageSettings { Type = "Sqlite" }, _backendDir));
 
     [Fact]
     public void AiUsageApi_讀取回傳今日與累計()
@@ -300,17 +307,17 @@ public class ReportPerformanceContractTests : IDisposable
     };
 
     [Fact]
-    public void 排行快取_同鍵在TTL內回傳快取且回傳副本()
+    public void 排行快取_同鍵在TTL內回傳同一份唯讀清單()
     {
         var now = new DateTime(2026, 8, 21, 10, 0, 0);
-        var cache = new IssueRankingCache(() => now);
-        var key = IssueRankingCache.KeyOf(new DateTime(2026, 8, 1), new DateTime(2026, 8, 20), new long[] { 1, 2 }, 2);
+        var cache = new IssueRankingCache(new DataVersionStamp(), () => now);
+        var key = IssueRankingCache.KeyOf(0, new DateTime(2026, 8, 1), new DateTime(2026, 8, 20), new long[] { 1, 2 }, 2, IssueExclusion.None.CacheToken);
 
         cache.Set(key, Ranking("disk"));
 
         var first = cache.TryGet(key);
         Assert.NotNull(first);
-        first!.Clear();   // 呼叫端亂改不得污染快取
+        Assert.Same(first, cache.TryGet(key));   // 命中不複製：唯讀型別保證呼叫端改不到共用清單
 
         var second = cache.TryGet(key);
         Assert.NotNull(second);
@@ -322,8 +329,8 @@ public class ReportPerformanceContractTests : IDisposable
     {
         var now = new DateTime(2026, 8, 21, 10, 0, 0);
         var clock = now;
-        var cache = new IssueRankingCache(() => clock);
-        var key = IssueRankingCache.KeyOf(new DateTime(2026, 8, 1), new DateTime(2026, 8, 20), null, 5);
+        var cache = new IssueRankingCache(new DataVersionStamp(), () => clock);
+        var key = IssueRankingCache.KeyOf(0, new DateTime(2026, 8, 1), new DateTime(2026, 8, 20), null, 5, IssueExclusion.None.CacheToken);
 
         cache.Set(key, Ranking("disk"));
         clock = now.AddSeconds(IssueRankingCache.TtlSeconds - 1);
@@ -333,6 +340,34 @@ public class ReportPerformanceContractTests : IDisposable
         Assert.Null(cache.TryGet(key));
     }
 
+    [Fact]
+    public void 排行快取_版本推進後不命中_未推進則命中()
+    {
+        var stamp = new DataVersionStamp();
+        var cache = new IssueRankingCache(stamp, () => new DateTime(2026, 8, 21, 10, 0, 0));
+        var from = new DateTime(2026, 8, 1);
+        var to = new DateTime(2026, 8, 20);
+        var calls = 0;
+        IReadOnlyList<IssueRankingDto> GetOrAdd()
+        {
+            var key = IssueRankingCache.KeyOf(cache.Version, from, to, null, 5, IssueExclusion.None.CacheToken);
+            var hit = cache.TryGet(key);
+            if (hit != null) return hit;
+            calls++;
+            var v = Ranking("disk");
+            cache.Set(key, v);
+            return v;
+        }
+
+        GetOrAdd();
+        GetOrAdd();
+        Assert.Equal(1, calls);
+
+        stamp.Bump();
+        GetOrAdd();
+        Assert.Equal(2, calls);
+    }
+
     /// <summary>不同可見範圍是不同的鍵——授權範圍串味等於越權看到別人的資料。</summary>
     [Fact]
     public void 排行快取_可見範圍不同即不同鍵()
@@ -340,16 +375,16 @@ public class ReportPerformanceContractTests : IDisposable
         var from = new DateTime(2026, 8, 1);
         var to = new DateTime(2026, 8, 20);
 
-        var keyA = IssueRankingCache.KeyOf(from, to, new long[] { 1, 2 }, 2);
-        var keyB = IssueRankingCache.KeyOf(from, to, new long[] { 1 }, 2);
-        var keyUnlimited = IssueRankingCache.KeyOf(from, to, null, 2);
+        var keyA = IssueRankingCache.KeyOf(0, from, to, new long[] { 1, 2 }, 2, IssueExclusion.None.CacheToken);
+        var keyB = IssueRankingCache.KeyOf(0, from, to, new long[] { 1 }, 2, IssueExclusion.None.CacheToken);
+        var keyUnlimited = IssueRankingCache.KeyOf(0, from, to, null, 2, IssueExclusion.None.CacheToken);
 
         Assert.NotEqual(keyA, keyB);
         Assert.NotEqual(keyA, keyUnlimited);
         Assert.NotEqual(keyB, keyUnlimited);
 
         // 同一集合不同順序視為同一鍵
-        Assert.Equal(keyA, IssueRankingCache.KeyOf(from, to, new long[] { 2, 1 }, 2));
+        Assert.Equal(keyA, IssueRankingCache.KeyOf(0, from, to, new long[] { 2, 1 }, 2, IssueExclusion.None.CacheToken));
     }
 
     [Fact]
@@ -357,10 +392,10 @@ public class ReportPerformanceContractTests : IDisposable
     {
         var from = new DateTime(2026, 8, 1);
         var to = new DateTime(2026, 8, 20);
-        var baseKey = IssueRankingCache.KeyOf(from, to, null, 2);
+        var baseKey = IssueRankingCache.KeyOf(0, from, to, null, 2, IssueExclusion.None.CacheToken);
 
-        Assert.NotEqual(baseKey, IssueRankingCache.KeyOf(from, to.AddDays(-1), null, 2));
-        Assert.NotEqual(baseKey, IssueRankingCache.KeyOf(from.AddDays(-1), to, null, 2));
-        Assert.NotEqual(baseKey, IssueRankingCache.KeyOf(from, to, null, 3));
+        Assert.NotEqual(baseKey, IssueRankingCache.KeyOf(0, from, to.AddDays(-1), null, 2, IssueExclusion.None.CacheToken));
+        Assert.NotEqual(baseKey, IssueRankingCache.KeyOf(0, from.AddDays(-1), to, null, 2, IssueExclusion.None.CacheToken));
+        Assert.NotEqual(baseKey, IssueRankingCache.KeyOf(0, from, to, null, 3, IssueExclusion.None.CacheToken));
     }
 }

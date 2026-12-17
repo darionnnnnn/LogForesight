@@ -1,4 +1,4 @@
-using LogForesight.Web.Models.Dto;
+﻿using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Services;
 
 namespace LogForesight.Tests;
@@ -27,7 +27,7 @@ internal class AlwaysVisibleService : IVisibilityService
     public IReadOnlySet<long> GetGroupVisibleHostIdsFor(long userId) => GetVisibleHostIds();
 
     // 全部主機本來就可見，沒有「只靠案件授與才看得到」的情況（§7）
-    public IReadOnlyDictionary<string, IReadOnlySet<string>> GetCaseGrants() => new Dictionary<string, IReadOnlySet<string>>();
+    public IReadOnlyList<string> GetCaseGrantHostNames() => Array.Empty<string>();
     public bool IsCaseGrantOnly(long hostId) => false;
 
     /// <summary>null＝不限制問題（這個替身對全部主機都有一般檢視權）</summary>
@@ -50,6 +50,8 @@ internal class FakeSystemSettingsService : ISystemSettingsService
 
     public SystemSettingsDto Update(UpdateSystemSettingsRequest request) => throw new NotSupportedException("測試未使用此方法");
 
+    public SystemSettingsDto UpdatePrtg(UpdatePrtgSettingsRequest request) => throw new NotSupportedException("測試未使用此方法");
+
     public HashSet<string>? GetVisibleSeverities() => VisibleSeverities;
 
     public IReadOnlySet<string>? GetVisibleDayRiskLevels() => VisibleDayRiskLevels;
@@ -58,5 +60,8 @@ internal class FakeSystemSettingsService : ISystemSettingsService
         throw new NotSupportedException("測試未使用此方法");
 
     public Task<TestMailResultDto> TestMail(TestMailRequest request) =>
+        throw new NotSupportedException("測試未使用此方法");
+
+    public Task<TestPrtgConnectionResultDto> TestPrtgAsync(TestPrtgConnectionRequest request, CancellationToken ct) =>
         throw new NotSupportedException("測試未使用此方法");
 }

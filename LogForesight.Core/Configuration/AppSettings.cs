@@ -28,8 +28,8 @@ public class AiSettings
     /// <summary>Azure OpenAI 部署名稱（deployment）</summary>
     public string AzureDeployment { get; set; } = "";
 
-    /// <summary>Azure OpenAI API 版本，預設 2024-10-21</summary>
-    public string AzureApiVersion { get; set; } = "2024-10-21";
+    /// <summary>Azure OpenAI API 版本，預設值見 <see cref="AiProviders.DefaultAzureApiVersion"/></summary>
+    public string AzureApiVersion { get; set; } = AiProviders.DefaultAzureApiVersion;
 
     /// <summary>
     /// AI 是否已設定——批次／排程執行以此判斷要不要呼叫 AI，未設定時
@@ -61,7 +61,7 @@ public class AiSettings
     public int JsonRetryCount { get; set; } = 2;
 
     /// <summary>
-    /// 一般（終端 JSON 較短）呼叫的 token 上限，用於每日總覽分析與前置掃描。0 = 不設上限。
+    /// 一般（終端 JSON 較短）呼叫的 token 上限，用於每日總覽分析等短回應呼叫。0 = 不設上限。
     /// 這類回應正常應該只有幾百字元；上限故意抓緊，是因為觀察到模型退化重複輸出時會一路
     /// 生成到頂到上限才停——上限越大不會讓成功率變高，只會讓失敗的嘗試多跑幾十秒才觸頂、
     /// 白白浪費時間。如果模型的「思考/推理」長度本身沒有上限，一直調高這個值也只是把
@@ -109,7 +109,7 @@ public class AiSettings
     /// OpenAI 相容 API 的標準欄位，llama.cpp 也支援。
     /// 0.3 實測不足以壓下這個模型的退化傾向，調到 0.5 後從 log 觀察似乎依然明顯，
     /// 這裡先調到 0.8 作為下一步嘗試；若持續無效，可能代表這個 server/模型組合下
-    /// OpenAI 相容層的 frequency_penalty 沒有確實生效，改靠上面的 repeat_penalty
+    /// OpenAI 相容層的 frequency_penalty 沒有確實生效，改靠上面的 rep_pen
     /// 或請維護伺服器的人確認實際支援的取樣參數。
     /// </summary>
     public double? FrequencyPenalty { get; set; } = 0.8;
@@ -198,6 +198,13 @@ public class SentinelServer
 
     /// <summary>帳密齊備才可主動掃描（缺任一則精靈的掃描鈕停用並提示設定不完整）</summary>
     public bool CanDiscover => !string.IsNullOrWhiteSpace(Username) && !string.IsNullOrWhiteSpace(Password);
+
+    /// <summary>
+    /// 密碼的可用狀態，由 <c>SentinelConnectionFactory.ToConnectable</c> 填入：
+    /// <see cref="LogForesight.Core.Models.CredentialState.Undecryptable"/> 時 <see cref="Password"/> 是空字串，
+    /// 但原因是金鑰不符而不是沒填——呼叫端要分開講。手動建構的物件預設 Ok（只有工廠會判定）。
+    /// </summary>
+    public LogForesight.Core.Models.CredentialState CredentialState { get; set; } = LogForesight.Core.Models.CredentialState.Ok;
 }
 
 /// <summary>
@@ -215,15 +222,42 @@ public class StorageSettings
 
     /// <summary>
     /// 資料根目錄：Sqlite 未設定 ConnectionString 時，預設 db 檔位置的退路；
-    /// export\ 報告全文等交付檔案的所在。空字串＝執行檔自身目錄。
+    /// 診斷 log 等產出檔案的所在。空字串＝執行檔自身目錄。
     /// </summary>
     public string DataRoot { get; set; } = "";
 
     /// <summary>SQL 後端的連線字串</summary>
     public string ConnectionString { get; set; } = "";
 
+    /// <summary>
+    /// SQLite 使用 WAL 日誌模式（讀寫不互擋）。關閉會切回 DELETE 模式；
+    /// 開啟時備份須連同 db 檔旁的 <c>-wal</c>、<c>-shm</c> 兩檔一起帶走。
+    /// </summary>
+    public bool SqliteWal { get; set; } = true;
+
+    /// <summary>
+    /// 僅 Sqlite：每條連線的 page cache 上限（KB）。留空＝<see cref="SqlitePragmaInterceptor.DefaultCacheSizeKb"/>。
+    /// 是上限、按需成長，不是預先配置；連線池關閉，同時開幾條連線最壞就是幾份。必須大於 0。
+    /// </summary>
+    public long? SqliteCacheSizeKb { get; set; }
+
+    /// <summary>
+    /// 僅 Sqlite：記憶體對映讀取上限（位元組）。留空＝<see cref="SqlitePragmaInterceptor.DefaultMmapSizeBytes"/>。
+    /// 映射頁走 OS 檔案快取、跨連線共享，不計入行程私有記憶體；0＝不使用記憶體對映。不可為負。
+    /// </summary>
+    public long? SqliteMmapSizeBytes { get; set; }
+
+    /// <summary>
+    /// 僅 Sqlite：整個行程 SQLite 原生堆的軟上限（位元組，<c>sqlite3_soft_heap_limit64</c>）。
+    /// 達到時 SQLite 主動釋放 page cache；留空或 0＝不設。不可為負。
+    /// </summary>
+    public long? SqliteSoftHeapLimitBytes { get; set; }
+
     /// <summary>Type 是否為受支援的後端（不分大小寫）</summary>
     public bool IsValidType => ValidTypes.Contains(Type, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>是否為 Sqlite 後端（不分大小寫、容忍前後空白）</summary>
+    public bool IsSqlite => string.Equals(Type?.Trim(), "Sqlite", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>實際生效的資料根目錄：未設定時回退到執行檔目錄</summary>
     public string ResolveDataRoot() =>

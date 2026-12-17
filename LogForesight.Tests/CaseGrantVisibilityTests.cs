@@ -92,9 +92,20 @@ public class CaseGrantVisibilityTests : IDisposable
             Action = "建議處置",
             AiAnalyzed = true,
             ReportFile = "report.txt",
+            RiskReportPending = true,
             TopIssues = issues.ToList(),
             CorrelationAlerts = new List<string> { "關聯訊號" },
-            TrendAlerts = new List<string> { "趨勢異常" }
+            TrendAlerts = new List<string> { "趨勢異常" },
+            DataIncomplete = true,
+            SecurityLogAvailable = false,
+            UncoveredChecks = new List<string> { "Security log 未讀取" },
+            WeeklyCheckup = new WeeklyCheckupResult
+            {
+                CheckupDate = date,
+                HasFindings = true,
+                Conclusion = "整日週檢結論",
+                ReportFile = "weekly-report.txt"
+            }
         });
 
     private VisibilityService Visibility() =>
@@ -103,7 +114,7 @@ public class CaseGrantVisibilityTests : IDisposable
     private RecordQueryServiceFacade Query(IVisibilityService visibility) =>
         new(
             repository: new RecordRepository(_recordStore, _hosts, visibility, new FakeSystemSettingsService()),
-            reports: new NullReportReader(),
+            reports: new StubReportReader(),
             hosts: _hosts,
             users: _users,
             hostGroups: new FakeHostGroupStore(),
@@ -173,7 +184,12 @@ public class CaseGrantVisibilityTests : IDisposable
         Assert.False(detail.AiAnalyzed);
         Assert.Empty(detail.CorrelationAlerts);
         Assert.Empty(detail.TrendAlerts);
+        Assert.False(detail.DataIncomplete);
+        Assert.Null(detail.SecurityLogAvailable);
+        Assert.Empty(detail.UncoveredChecks);
+        Assert.Null(detail.WeeklyCheckup);
         Assert.False(detail.HasReport);
+        Assert.Null(detail.RiskReportPending);
 
         // 直接打報告端點也拿不到（回 null 而非拋例外——見 GetReport 的說明）
         Assert.Null(query.GetReport(_grantedHost.HostId, Day));
@@ -255,6 +271,61 @@ public class CaseGrantVisibilityTests : IDisposable
     }
 
     /// <summary>
+    /// 讀取日層級處理狀態：處理面板每次載入都先讀這裡，所以不能拒絕（面板會壞），
+    /// 但整天的狀態、處理人、期限、備註、負責人不給；一般授權主機的回應不受影響。
+    /// </summary>
+    [Fact]
+    public void 被指派者_讀日層級處理狀態只拿到識別與能力旗標()
+    {
+        const string sentinelNote = "整日備註-哨兵";
+        _handlings.Save(new RecordHandling
+        {
+            HostName = _grantedHost.HostName, Date = Day, Status = HandlingStatuses.InProgress,
+            HandlerId = _user.UserId, DueDate = Day.AddDays(3), Note = sentinelNote
+        });
+        // 負責人是另一位使用者（被交辦者本人當負責人就變成完整授權，不是這個情境）
+        var owner = _users.Upsert(new WebUser { Account = "owner", DisplayName = "負責人-哨兵" });
+        _grantedHost.OwnerUserIds = new List<long> { owner.UserId };
+        _hosts.Upsert(_grantedHost);
+        Assert.True(Visibility().IsCaseGrantOnly(_grantedHost.HostId), "前提：這台主機對檢視者是僅案件授與");
+
+        var dto = Handling(Visibility()).Get(_grantedHost.HostId, Day);
+
+        Assert.Equal(_grantedHost.HostId, dto.HostId);
+        Assert.True(dto.CanHandle);
+        Assert.False(dto.CanAssign);
+        Assert.Null(dto.Note);
+        Assert.Null(dto.HandlerId);
+        Assert.Null(dto.HandlerName);
+        Assert.Null(dto.DueDate);
+        Assert.Null(dto.DerivedStatus);
+        Assert.Empty(dto.OwnerNames);
+        Assert.Equal(0, dto.TotalIssues);
+        Assert.Equal(0, dto.OpenCaseCount);
+        var json = System.Text.Json.JsonSerializer.Serialize(dto);
+        Assert.DoesNotContain(sentinelNote, json);
+        Assert.DoesNotContain("負責人-哨兵", json);
+
+        // 邊界另一側：有完整權限的主機照常拿到整天的處理狀態
+        _handlings.Save(new RecordHandling { HostName = _ownHost.HostName, Date = Day, Status = HandlingStatuses.InProgress, Note = sentinelNote });
+        Assert.Equal(sentinelNote, Handling(Visibility()).Get(_ownHost.HostId, Day).Note);
+    }
+
+    /// <summary>
+    /// 報告全文是整台主機當日的完整敘事，案件授與者不得取得——三種報告同一套判斷，
+    /// 不能只擋住風險報告那一種。
+    /// </summary>
+    [Fact]
+    public void 僅案件授與_三種報告全文皆取不到()
+    {
+        var query = Query(Visibility());
+
+        Assert.Null(query.GetReportView(_grantedHost.HostId, Day, ReportKinds.DailyRisk));
+        Assert.Null(query.GetReportView(_grantedHost.HostId, Day, ReportKinds.WeeklyCheckup));
+        Assert.Null(query.GetReport(_grantedHost.HostId, Day));
+    }
+
+    /// <summary>
     /// 本來就有完整權限的主機不受任何影響——裁剪只針對「僅案件授與」的主機，
     /// 不能因為這個功能讓正常授權的頁面也變殘缺。
     /// </summary>
@@ -268,6 +339,64 @@ public class CaseGrantVisibilityTests : IDisposable
         Assert.False(detail.CaseGrantOnly);
         Assert.Equal(2, detail.TopIssues.Count);
         Assert.Equal("整日敘事：這一天發生了很多事", detail.Headline);
+        Assert.True(detail.AiAnalyzed);
+        Assert.True(detail.DataIncomplete);
+        Assert.False(detail.SecurityLogAvailable);
+        Assert.Equal(new[] { "Security log 未讀取" }, detail.UncoveredChecks);
+        Assert.NotNull(detail.WeeklyCheckup);
+        Assert.Equal("整日週檢結論", detail.WeeklyCheckup.Conclusion);
         Assert.True(detail.HasReport);
+        Assert.True(detail.RiskReportPending);
+    }
+
+    [Fact]
+    public void 案件授與者的主機時間軸不洩漏整日報告待補狀態()
+    {
+        var detail = Query(Visibility()).GetHostDetail(_grantedHost.HostId, days: 7);
+
+        Assert.True(detail.CaseGrantOnly);
+        Assert.All(detail.Timeline, day => Assert.False(day.HasRecord));
+        Assert.Empty(detail.TopSignatures);
+        Assert.Null(detail.LatestCheckup);
+
+        var day = Assert.Single(detail.Timeline, item => item.Date == Day.ToString("yyyy-MM-dd"));
+        Assert.Null(day.RiskReportPending);
+    }
+
+    [Fact]
+    public void 案件授與者在主機時間軸與紀錄清單看不到未授與問題的無AI摘要標題()
+    {
+        // 無 AI 摘要的紀錄：標題會由整筆 TopIssues 的最重問題組出來，授與者不該因此看到沒被授與的問題名稱
+        var host = _hosts.Upsert(new WebHost { HostName = "SRV-NOAI", GroupIds = new List<long> { 30 } });
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Day, RiskLevel = "高", Headline = "",
+            TopIssues = new List<LogIssueSignature> { _otherIssue, _grantedIssue }
+        });
+        _cases.Save(new IssueCase
+        {
+            CaseId = "case-noai", HostName = host.HostName, IssueKey = IssueSignatureKey.For(_grantedIssue),
+            IssueLabel = "disk 153", HandlerId = _user.UserId, Status = IssueHandlingStatuses.InProgress,
+            FirstLinkedDate = Day, LastLinkedDate = Day
+        });
+        var query = Query(Visibility());
+
+        var timeline = query.GetHostDetail(host.HostId, days: 7).Timeline;
+        Assert.All(timeline, d => Assert.DoesNotContain(_otherIssue.SourceEventLabel, d.Headline ?? ""));
+
+        var rows = query.Search(new RecordSearchRequest { HostIds = new List<long> { host.HostId } }).Items;
+        Assert.All(rows, r => Assert.DoesNotContain(_otherIssue.SourceEventLabel, r.Headline ?? ""));
+    }
+
+    [Fact]
+    public void 一般可見主機的主機詳情仍包含已授權的紀錄摘要()
+    {
+        AddRecord(_ownHost, Day, _grantedIssue, _otherIssue);
+
+        var detail = Query(Visibility()).GetHostDetail(_ownHost.HostId, days: 7);
+
+        Assert.False(detail.CaseGrantOnly);
+        Assert.Contains(detail.Timeline, item => item.Date == Day.ToString("yyyy-MM-dd") && item.HasRecord);
+        Assert.Equal(2, detail.TopSignatures.Count);
     }
 }

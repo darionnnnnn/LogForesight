@@ -1,3 +1,4 @@
+using LogForesight.Core.Time;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
@@ -24,6 +25,9 @@ internal class HandlingServiceFacade
     private readonly IssueHandlingCommandService _issue;
     private readonly HandlingHistoryQueryService _history;
 
+    /// <summary>門面內部組裝的交辦單 store：供測試斷言單與事件（日層級指派建單／收單）</summary>
+    public FakeWorkOrderStore WorkOrders { get; }
+
     public HandlingServiceFacade(
         IRecordHandlingStore store,
         IIssueHandlingStore issueStore,
@@ -40,39 +44,44 @@ internal class HandlingServiceFacade
         IUserGroupStore? groups = null,
         IIssueOwnerStore? issueOwners = null,
         LogForesight.Web.Services.Mail.MailNotificationService? mail = null,
-        IIssueAggregateQuery? issueAggregates = null)
+        IIssueAggregateQuery? issueAggregates = null,
+        IIssueExclusionSource? exclusions = null)
     {
-        var progress = new HandlingProgressCalculator(issueStore, store, cases, settings);
+        var progress = new HandlingProgressCalculator(issueStore, store, cases, settings, new FixedIssueExclusionSource(IssueExclusion.None));
         // 能力解析（體檢 H1 的指派前檢查）：預設給一份空的群組 store——
-        // 多數測試不在意「對方動不動得了」，在意的那幾條會明確傳入
         var capabilities = new LogForesight.Web.Auth.UserCapabilityResolver(groups ?? new FakeUserGroupStore(), hosts, issueOwners);
+        var displayNames = new UserDisplayNameService(settings);
+        var workOrderStore = new FakeWorkOrderStore(cases);
+        WorkOrders = workOrderStore;
+        var workOrders = new WorkOrderCoordinator(workOrderStore, cases, issueStore, caseCoordinator, store, hosts);
         var issueOwnerAdmin = new IssueOwnerAdminService(
             issueOwners ?? new FakeIssueOwnerStore(), issueAggregates ?? new FakeIssueAggregateQuery(), users,
-            audit, currentUser);
+            audit, currentUser, displayNames, workOrderStore, workOrders, TestPermissionStamps.Shared, new FakeRuleStore());
         _day = new DayHandlingCommandService(
-            store, issueStore, caseCoordinator, repository, hosts, users, visibility, currentUser, audit, settings, progress, capabilities,
-            mail, issueOwners);
+            store, issueStore, workOrders, repository, hosts, users, visibility, currentUser, audit, settings, progress, capabilities,
+            displayNames, new FakeRuleStore(), mail, issueOwners, noiseMarks, cases, exclusions);
         _issue = new IssueHandlingCommandService(
-            store, issueStore, cases, caseCoordinator, noiseMarks, repository, hosts, users, visibility, currentUser, audit, progress, capabilities,
-            issueOwnerAdmin, mail);
+            store, issueStore, cases, caseCoordinator, workOrders, noiseMarks, repository, hosts, users, visibility, currentUser, audit, progress, capabilities,
+            issueOwnerAdmin, displayNames, mail);
         _history = new HandlingHistoryQueryService(
-            store, issueStore, cases, hosts, users, visibility, settings, repository, progress, issueAggregates ?? new FakeIssueAggregateQuery());
+            store, issueStore, cases, hosts, users, visibility, settings, repository, progress, issueAggregates ?? new FakeIssueAggregateQuery(),
+            displayNames, new FixedIssueExclusionSource(IssueExclusion.None), currentUser: currentUser);
     }
 
     public HandlingDto Get(long hostId, DateTime date) => _day.Get(hostId, date);
     public HandlingDto Update(long hostId, DateTime date, UpdateHandlingRequest request) => _day.Update(hostId, date, request);
     public HandlingDto Assign(long hostId, DateTime date, long? handlerId, bool reassign = false) => _day.Assign(hostId, date, handlerId, reassign);
+    public HandlingAssignPreviewDto PreviewAssign(long hostId, DateTime date, long handlerId) => _day.PreviewAssign(hostId, date, handlerId);
     public IssueStatusResultDto SetIssueStatus(long hostId, DateTime date, SetIssueStatusRequest request) => _issue.SetIssueStatus(hostId, date, request);
     public BatchIssueStatusResultDto SetIssueStatusBatch(long hostId, DateTime date, BatchSetIssueStatusRequest request) => _issue.SetIssueStatusBatch(hostId, date, request);
-    public IssueCaseAssignPreviewDto PreviewIssueCaseAssign(string source, int eventId, DateTime? from, DateTime? to) => _issue.PreviewIssueCaseAssign(source, eventId, from, to);
-    public BulkAssignIssueCaseResultDto BulkAssignIssueCase(BulkAssignIssueCaseRequest request) => _issue.BulkAssignIssueCase(request);
-    public BulkIssueStatusResultDto BulkSetIssueStatusByHandler(BulkIssueStatusRequest request) => _issue.BulkSetIssueStatusByHandler(request);
     public IssueBulkClosePreviewDto PreviewBulkClose(string source, int eventId, DateTime? from, DateTime? to) => _issue.PreviewBulkClose(source, eventId, from, to);
     public BulkCloseIssueResultDto BulkCloseIssue(BulkCloseIssueRequest request) => _issue.BulkCloseIssue(request);
-    public List<HandlerCandidateDto> GetHandlerCandidates(long userGroupId) => _issue.GetHandlerCandidates(userGroupId);
     public List<HandlingLogDto> GetLogs(long hostId, DateTime date) => _history.GetLogs(hostId, date);
     public HandlingTodoDto GetTodo(IReadOnlyCollection<DailyAnalysisRecord> records) => _history.GetTodo(records);
-    public HandlerWorkloadDto GetHandlerWorkload(long userId, bool includeResolvedDays) => _history.GetHandlerWorkload(userId, includeResolvedDays);
+    public HandlerWorkloadDto GetHandlerWorkload(
+        long userId, bool includeResolvedDays, int casesPage = 1, int daysPage = 1, int pageSize = 20, bool unresolvedOnly = false,
+        string? hostNameFilter = null) =>
+        _history.GetHandlerWorkload(userId, includeResolvedDays, casesPage, daysPage, pageSize, unresolvedOnly, hostNameFilter);
 }
 
 /// <summary>可見範圍固定為空——供工作頁的「檢視者可見範圍過濾」測試使用</summary>
@@ -82,7 +91,7 @@ internal class RestrictedVisibleService : IVisibilityService
     public IReadOnlySet<long> GetVisibleHostIdsFor(long userId) => new HashSet<long>();
     public IReadOnlySet<long> GetOwnedHostIdsFor(long userId) => new HashSet<long>();
     public IReadOnlySet<long> GetGroupVisibleHostIdsFor(long userId) => new HashSet<long>();
-    public IReadOnlyDictionary<string, IReadOnlySet<string>> GetCaseGrants() => new Dictionary<string, IReadOnlySet<string>>();
+    public IReadOnlyList<string> GetCaseGrantHostNames() => Array.Empty<string>();
     public bool IsCaseGrantOnly(long hostId) => false;
     public IReadOnlySet<string>? GetIssueKeyRestriction(long hostId) => null;
     public List<WebHost> GetVisibleHosts() => new();
@@ -102,6 +111,23 @@ internal class FakeRecordRepository : IRecordRepository, IAnalysisRecordQuery
     private readonly List<DailyAnalysisRecord> _records = new();
 
     public FakeRecordRepository(FakeHostStore hosts) => _hosts = hosts;
+
+    public void Add(DailyAnalysisRecord record) => _records.Add(record);
+
+    List<DiskTrendEvidenceRecord> IAnalysisRecordQuery.QueryDiskTrendEvidence(
+        IReadOnlyCollection<(long HostId, string SensorId)> hostSensors, DateTime from, DateTime to) =>
+        hostSensors.Take(100).SelectMany(pair => _records.Where(r => r.HostId == pair.HostId
+                && r.Date.Date >= from.Date && r.Date.Date <= to.Date
+                && r.TopIssues.Any(i => i.Source == "PRTG:disk_free_trend" && i.LogName == "PRTG"
+                    && i.EventId == 0 && i.EntryType == LogForesight.Core.Models.LogEntryType.Warning
+                    && i.EventKey == $"prtg:disk_free_trend:{pair.SensorId}"))
+            .OrderByDescending(r => r.Date).Take(1)
+            .Select(r => new DiskTrendEvidenceRecord(r.HostId, r.Date, pair.SensorId,
+                r.TopIssues.First(i => i.Source == "PRTG:disk_free_trend" && i.LogName == "PRTG"
+                    && i.EventId == 0 && i.EntryType == LogForesight.Core.Models.LogEntryType.Warning
+                    && i.EventKey == $"prtg:disk_free_trend:{pair.SensorId}")
+                    .SampleMessages?.FirstOrDefault()?.Trim() is { Length: > 0 } detail
+                        ? detail[..Math.Min(detail.Length, 200)] : null))).ToList();
 
     public DailyAnalysisRecord AddRecord(string hostName, DateTime date, params LogIssueSignature[] issues) =>
         AddRecord(hostName, date, "高", issues);
@@ -166,8 +192,42 @@ internal class FakeRecordRepository : IRecordRepository, IAnalysisRecordQuery
     PagedResult<DailyAnalysisRecord> IAnalysisRecordQuery.QueryPage(RecordQueryFilter filter, int page, int pageSize, string? sortKey, bool ascending) =>
         throw new NotImplementedException();
 
-    HashSet<(long HostId, DateTime Date)> IAnalysisRecordQuery.ListHostDates(DateTime from, DateTime to) =>
+    HashSet<(long HostId, DateTime Date)> IAnalysisRecordQuery.ListHostDates(DateTime from, DateTime to, bool logAnalysisOnly) =>
         throw new NotImplementedException();
+
+    List<DailyAnalysisRecord> IAnalysisRecordQuery.QueryAiDegradedCases(DateTime from, DateTime to, int take) =>
+        _records.Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date
+                && ((r.AiDegradedAttempts > 0 && (r.AiPending || r.AiDegradedAttempts >= AiDegradation.MaxAttempts))
+                    || string.Equals(r.Headline, LogAnalysisService.AiFormatAnomalyHeadline, StringComparison.Ordinal)))
+            .OrderByDescending(r => r.Date.Date).ThenBy(r => r.HostId).ThenBy(r => r.RecordId)
+            .Take(Math.Max(take, 0)).ToList();
+
+    List<DailyAnalysisRecord> IAnalysisRecordQuery.QueryPendingAi(int batchSize, PendingAiQuery? query) =>
+        PendingAiFake.Query(_records, batchSize, query);
+
+    int IAnalysisRecordQuery.CountPendingAi() => _records.Count(r => r.AiPending);
+
+    /// <summary>批次候選日：主機比對沿用上方 Query，逐筆 TopIssues 以 IssueSignatureKey.For 組鍵（語意同 EF 實作）</summary>
+    List<IssueDayHit> IAnalysisRecordQuery.IssueDaysFor(IReadOnlyCollection<HostKey> hosts, IReadOnlyCollection<string> issueKeys)
+    {
+        if (hosts.Count == 0 || issueKeys.Count == 0) return new List<IssueDayHit>();
+        var keys = issueKeys.ToHashSet(StringComparer.Ordinal);
+        return ((IAnalysisRecordQuery)this).Query(new RecordQueryFilter { Hosts = hosts })
+            .SelectMany(r => r.TopIssues
+                .Select(IssueSignatureKey.For)
+                .Where(keys.Contains)
+                .Select(key => new IssueDayHit(r.HostId, key, r.Date.Date)))
+            .Distinct()
+            .ToList();
+    }
+
+    /// <summary>強制重新分析：判準同正式實作——低風險日一律不標</summary>
+    int IAnalysisRecordQuery.MarkAllForAiRerun()
+    {
+        var targets = _records.Where(r => r.RiskLevel != RiskLevels.Low).ToList();
+        foreach (var r in targets) r.AiPending = true;
+        return targets.Count;
+    }
 
     public PagedResult<DailyAnalysisRecord> QueryPage(RecordQueryFilter filter, int page, int pageSize, string? sortKey = null, bool ascending = false)
     {
@@ -210,8 +270,12 @@ internal class FakeIssueHandlingStore : IIssueHandlingStore
         _items.Where(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase) &&
                           h.Date.Date == date.Date).ToList();
 
+    /// <summary>測試掛鉤：每次 GetMany 之前呼叫，用來模擬「計畫之後、協調器寫入之前」資料被別人改掉的競態</summary>
+    public Action? BeforeGetMany { get; set; }
+
     public List<IssueHandling> GetMany(IEnumerable<string> hostNames, DateTime from, DateTime to)
     {
+        BeforeGetMany?.Invoke();
         var names = hostNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return _items.Where(h => names.Contains(h.HostName) &&
                                  h.Date.Date >= from.Date && h.Date.Date <= to.Date).ToList();
@@ -219,6 +283,12 @@ internal class FakeIssueHandlingStore : IIssueHandlingStore
 
     public List<IssueHandling> GetByCase(string caseId) =>
         _items.Where(h => h.CaseId == caseId).ToList();
+
+    public List<IssueHandling> GetByCases(IReadOnlyCollection<string> caseIds)
+    {
+        var ids = caseIds.ToHashSet(StringComparer.Ordinal);
+        return _items.Where(h => h.CaseId != null && ids.Contains(h.CaseId)).ToList();
+    }
 
     public void Save(IssueHandling handling) => SaveMany(new[] { handling });
 
@@ -263,6 +333,24 @@ internal class FakeIssueCaseStore : IIssueCaseStore
 
     public List<IssueCase> GetByHandler(long userId) => _items.Where(c => c.HandlerId == userId).ToList();
 
+    public bool HasCaseOnHost(long handlerId, string hostName) =>
+        _items.Any(c => c.HandlerId == handlerId && !c.Cancelled && HostNameKey.Of(c.HostName) == HostNameKey.Of(hostName));
+
+    public HashSet<string> IssueKeysOnHost(long handlerId, string hostName) =>
+        _items.Where(c => c.HandlerId == handlerId && !c.Cancelled && HostNameKey.Of(c.HostName) == HostNameKey.Of(hostName))
+            .Select(c => c.IssueKey)
+            .ToHashSet(StringComparer.Ordinal);
+
+    public List<string> HostNamesWithCases(long handlerId) =>
+        _items.Where(c => c.HandlerId == handlerId && !c.Cancelled)
+            .Select(c => c.HostName)
+            .Distinct()
+            .ToList();
+
+    /// <summary>同 EF 版：結案時間 &gt;= since 且狀態為 resolved</summary>
+    public List<IssueCase> GetResolvedSince(DateTime since) =>
+        _items.Where(c => c.ClosedAt != null && c.ClosedAt >= since && c.Status == IssueHandlingStatuses.Resolved).ToList();
+
     public List<IssueCase> GetOpenForHost(string hostName) =>
         _items.Where(c => string.Equals(c.HostName, hostName, StringComparison.OrdinalIgnoreCase) && c.ClosedAt == null).ToList();
 
@@ -275,6 +363,15 @@ internal class FakeIssueCaseStore : IIssueCaseStore
     public List<IssueCase> GetOpenByHandler(long userId) =>
         _items.Where(c => c.HandlerId == userId && c.ClosedAt == null).ToList();
 
+    public int GetOpenKeysCalls { get; private set; }
+
+    /// <summary>同 EF 版：全部進行中案件的（host_name_key, issue_key）</summary>
+    public List<(string HostNameKey, string IssueKey)> GetOpenKeys()
+    {
+        GetOpenKeysCalls++;
+        return _items.Where(c => c.ClosedAt == null).Select(c => (HostNameKey.Of(c.HostName), c.IssueKey)).ToList();
+    }
+
     public IssueCase? Get(string caseId) => _items.FirstOrDefault(c => c.CaseId == caseId);
 
     /// <summary>批次入口與逐筆同語意——假實作沒有「整份讀改寫」的成本，行為一致即可</summary>
@@ -286,7 +383,15 @@ internal class FakeIssueCaseStore : IIssueCaseStore
     public void Save(IssueCase issueCase)
     {
         var existing = _items.FirstOrDefault(c => c.CaseId == issueCase.CaseId);
-        if (existing == null) { _items.Add(issueCase); return; }
+        if (existing == null)
+        {
+            // 同 EF 版：SourceName／EventId 由 IssueKey 算出，不採呼叫端填的值
+            var parsed = IssueSignatureKey.TryParseSignature(issueCase.IssueKey);
+            issueCase.SourceName = parsed?.Source;
+            issueCase.EventId = parsed?.EventId;
+            _items.Add(issueCase);
+            return;
+        }
         existing.Status = issueCase.Status;
         existing.HandlerId = issueCase.HandlerId;
         existing.Note = issueCase.Note;
@@ -295,6 +400,118 @@ internal class FakeIssueCaseStore : IIssueCaseStore
         existing.LastLinkedDate = issueCase.LastLinkedDate;
         existing.ClosedAt = issueCase.ClosedAt;
         existing.UpdatedAt = issueCase.UpdatedAt;
+        existing.WorkOrderId = issueCase.WorkOrderId;
+        existing.DaySyncPending = issueCase.DaySyncPending;
+        existing.Cancelled = issueCase.Cancelled;
+        existing.BlocksRedispatch = issueCase.BlocksRedispatch;
+        existing.DaySyncIntent = issueCase.DaySyncIntent;
+    }
+
+    private static bool SameIssue(IssueCase c, string source, int eventId) =>
+        c.SourceName != null && c.EventId == eventId &&
+        c.SourceName.ToUpperInvariant() == source.ToUpperInvariant();
+
+    public List<IssueCase> GetOpenByIssue(string source, int eventId) =>
+        _items.Where(c => c.ClosedAt == null && SameIssue(c, source, eventId)).ToList();
+
+    public List<IssueCase> GetOpenMany(IEnumerable<string> hostNames, string source, int eventId)
+    {
+        var names = hostNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return _items.Where(c => names.Contains(c.HostName) && c.ClosedAt == null && SameIssue(c, source, eventId)).ToList();
+    }
+
+    public List<IssueCase> GetByWorkOrder(long workOrderId, int skip, int take) =>
+        _items.Where(c => c.WorkOrderId == workOrderId)
+            .OrderBy(c => c.HostName.ToUpperInvariant(), StringComparer.Ordinal)
+            .ThenBy(c => c.CaseId, StringComparer.Ordinal)
+            .Skip(skip).Take(take).ToList();
+
+    public int CountByWorkOrder(long workOrderId) => _items.Count(c => c.WorkOrderId == workOrderId);
+
+    /// <summary>讀取側改用的「今天」（觀察期、逾期判定）；測試注入假時鐘，沒設時用系統日期</summary>
+    public TimeProvider? Clock { get; set; }
+
+    public int GetActiveMemberSummariesCalls { get; private set; }
+    public int GetClosedHistoryCalls { get; private set; }
+    public int CountDistinctHostsCalls { get; private set; }
+
+    /// <summary>同 EF 版：進行中且屬於某張單的成員；null＝全部交辦單</summary>
+    public List<IssueCase> GetActiveMemberSummaries(IReadOnlyCollection<long>? workOrderIds)
+    {
+        GetActiveMemberSummariesCalls++;
+        return _items.Where(c => c.ClosedAt == null && c.WorkOrderId != null
+                                 && (workOrderIds == null || workOrderIds.Contains(c.WorkOrderId.Value))).ToList();
+    }
+
+    /// <summary>同 EF 版：已結案、未取消、指定主機與問題（來源不分大小寫）、結案時間不早於下限</summary>
+    public List<IssueCase> GetClosedHistory(IEnumerable<string> hostNames, IReadOnlyCollection<(string Source, int EventId)> issues, DateTime? closedSince)
+    {
+        GetClosedHistoryCalls++;
+        var names = hostNames.Select(HostNameKey.Of).ToHashSet(StringComparer.Ordinal);
+        var wanted = issues.Select(i => (WorkOrderIssueKey.SourceKeyOf(i.Source), i.EventId)).ToHashSet();
+        return _items.Where(c => c.ClosedAt != null && !c.Cancelled && c.SourceName != null && c.EventId != null
+                                 && (closedSince == null || c.ClosedAt >= closedSince)
+                                 && names.Contains(HostNameKey.Of(c.HostName))
+                                 && wanted.Contains((WorkOrderIssueKey.SourceKeyOf(c.SourceName), c.EventId.Value))).ToList();
+    }
+
+    /// <summary>同 EF 版：每張單 host_name_key 去重的主機數，零成員的單不出現</summary>
+    public Dictionary<long, int> CountDistinctHosts(IReadOnlyCollection<long> workOrderIds)
+    {
+        CountDistinctHostsCalls++;
+        return _items.Where(c => c.WorkOrderId != null && workOrderIds.Contains(c.WorkOrderId.Value))
+            .GroupBy(c => c.WorkOrderId!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(c => HostNameKey.Of(c.HostName)).Distinct().Count());
+    }
+
+    /// <summary>同 EF 版：狀態與主機名（大寫鍵）篩選，依主機名大寫、CaseId 排序後分頁</summary>
+    public (List<IssueCase> Items, int Total) QueryMembers(WorkOrderMemberQuery q)
+    {
+        WorkOrderQueries.Validate(q);
+        var today = Clock?.LocalToday() ?? DateTime.Today;
+        var keys = q.HostNameKeys?.Select(HostNameKey.Of).ToHashSet(StringComparer.Ordinal);
+
+        var matched = _items.Where(c => c.WorkOrderId == q.WorkOrderId)
+            .Where(c => keys == null || keys.Contains(HostNameKey.Of(c.HostName)))
+            .Where(c => q.Status switch
+            {
+                WorkOrderQueries.StatusActive => c.ClosedAt == null,
+                WorkOrderQueries.StatusClosed => c.ClosedAt != null,
+                WorkOrderQueries.StatusEscalated => c.ClosedAt == null && c.Status == IssueHandlingStatuses.Escalated,
+                WorkOrderQueries.StatusOverdue => WorkOrderQueries.IsOverdue(c, today),
+                _ => true
+            })
+            .ToList();
+
+        // 同 EF 版：「全部」＝主機、建立日新到舊、案件編號；其餘＝主機、案件編號
+        matched = (q.Status == WorkOrderQueries.StatusAll
+                ? matched.OrderBy(c => HostNameKey.Of(c.HostName), StringComparer.Ordinal)
+                    .ThenByDescending(c => c.CreatedAt).ThenBy(c => c.CaseId, StringComparer.Ordinal)
+                : matched.OrderBy(c => HostNameKey.Of(c.HostName), StringComparer.Ordinal)
+                    .ThenBy(c => c.CaseId, StringComparer.Ordinal))
+            .ToList();
+
+        return (matched.Skip((q.Page - 1) * q.PageSize).Take(q.PageSize).ToList(), matched.Count);
+    }
+
+    /// <summary>同 EF 版：旗標為真者依 UpdatedAt、CaseId 升冪取前 take 筆</summary>
+    public List<IssueCase> GetDaySyncPending(int take) =>
+        _items.Where(c => c.DaySyncPending)
+            .OrderBy(c => c.UpdatedAt)
+            .ThenBy(c => c.CaseId, StringComparer.Ordinal)
+            .Take(take).ToList();
+
+    public int CountDaySyncPending() => _items.Count(c => c.DaySyncPending);
+
+    /// <summary>同 EF 版：存的意圖序列化字串與傳入者相等才清</summary>
+    public bool ClearDaySyncPendingIfUnchanged(string caseId, CaseDayIntent intent)
+    {
+        var existing = _items.FirstOrDefault(c => c.CaseId == caseId);
+        if (existing == null || existing.DaySyncIntent == null) return false;
+        if (EfIssueCaseStore.SerializeIntent(existing.DaySyncIntent) != EfIssueCaseStore.SerializeIntent(intent)) return false;
+        existing.DaySyncPending = false;
+        existing.DaySyncIntent = null;
+        return true;
     }
 }
 
@@ -307,6 +524,8 @@ internal class FakeNoiseMarkStore : INoiseMarkStore
 
     public NoiseMark? Get(string hostName, string issueKey) =>
         _items.FirstOrDefault(m => Same(m, hostName, issueKey));
+
+    public List<NoiseMark> GetAll() => _items.ToList();
 
     public void Save(NoiseMark mark)
     {
@@ -343,6 +562,10 @@ internal class FakeSystemSettingsStore : ISystemSettingsStore
 
 internal class FakeHandlingStore : IRecordHandlingStore
 {
+    public List<RecordHandlingLog> GetReassignments(long previousHandlerId, DateTime from) =>
+        _logs.Where(l => l.Action == HandlingActions.CaseReassign && l.PreviousHandlerId == previousHandlerId &&
+                         l.CaseId != null && l.CreatedAt >= from)
+            .OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.LogId).ToList();
     private readonly List<RecordHandling> _handlings = new();
     private readonly List<RecordHandlingLog> _logs = new();
     private long _nextLogId = 1;
@@ -387,10 +610,32 @@ internal class FakeHandlingStore : IRecordHandlingStore
         _logs.Add(log);
     }
 
+    public void AppendLogs(IReadOnlyList<RecordHandlingLog> logs)
+    {
+        foreach (var log in logs)
+        {
+            ((IRecordHandlingStore)this).AppendLog(log);
+        }
+    }
+
     public List<RecordHandlingLog> GetLogs(string hostName, DateTime date) =>
         _logs.Where(l =>
                 string.Equals(l.HostName, hostName, StringComparison.OrdinalIgnoreCase) &&
                 l.Date.Date == date.Date)
             .OrderBy(l => l.LogId)
             .ToList();
+}
+
+internal class FakeAiProbeService : IAiProbeService
+{
+    public AiProbeResult LatestResult { get; set; } = new(false, AiProbeStatus.NotProbed, "AI 尚未探活", DateTime.MinValue);
+
+    public Func<CancellationToken, Task<AiProbeResult>>? OnRefresh { get; set; }
+
+    public Task<AiProbeResult> RefreshAsync(CancellationToken ct = default)
+    {
+        if (OnRefresh != null)
+            return OnRefresh(ct);
+        return Task.FromResult(LatestResult);
+    }
 }

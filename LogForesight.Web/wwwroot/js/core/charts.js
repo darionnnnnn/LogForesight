@@ -5,83 +5,114 @@
  *   1. 注入設計 token 的色盤與字型（語意色全站一致，§8.2 原則 3）
  *   2. 統一 tooltip / legend / 座標軸樣式
  *   3. 接上下鑽（§8.4）：點擊資料點 → 導向帶篩選條件的明細頁
- *   4. 提供折線/長條圖的「表格」切換，與占比圓餅圖的右側文字條列
- *      （2026-07-28 起不再提供 PNG 下載，見 attachToolbar／attachDoughnutLegend）
+ *   4. 提供折線/長條圖的「表格」切換（attachToolbar）
  *
  * 換圖表庫時只需要重寫這個模組——這是防廢棄的實際手段，不是原則宣示。
  */
 
 import { appUrl } from './paths.js';
 import { formatNumber } from './format.js';
-
-/** 自 CSS 變數讀取設計 token：顏色只在 site.css 定義一次 */
-function token(name, fallback) {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return value || fallback;
-}
+import { cssVar, linkButton } from './ui.js';
+import { FONT_SCALE_EVENT } from './reveal.js';
 
 /** 8 類風險類型的固定色盤：同一類別在所有圖表中同色 */
 export function categoryColors() {
     return {
-        Storage: token('--lf-cat-storage', '#1d4ed8'),
-        Hardware: token('--lf-cat-hardware', '#7c3aed'),
-        Security: token('--lf-cat-security', '#dc2626'),
-        Service: token('--lf-cat-service', '#ea580c'),
-        Backup: token('--lf-cat-backup', '#0d9488'),
-        Config: token('--lf-cat-config', '#64748b'),
-        Resource: token('--lf-cat-resource', '#db2777'),
-        Other: token('--lf-cat-other', '#94a3b8')
+        Storage: cssVar('--lf-cat-storage', '#1d4ed8'),
+        Hardware: cssVar('--lf-cat-hardware', '#7c3aed'),
+        Security: cssVar('--lf-cat-security', '#dc2626'),
+        Service: cssVar('--lf-cat-service', '#ea580c'),
+        Backup: cssVar('--lf-cat-backup', '#0d9488'),
+        Config: cssVar('--lf-cat-config', '#64748b'),
+        Resource: cssVar('--lf-cat-resource', '#db2777'),
+        Other: cssVar('--lf-cat-other', '#94a3b8')
     };
 }
 
 /** docs/archive/HISTORY.md #1（B1 三級化）：Critical 收斂進 High，色盤剩三級 */
 export function severityColors() {
     return {
-        High: token('--lf-severity-high', '#ea580c'),
-        Medium: token('--lf-severity-medium', '#0284c7'),
-        Low: token('--lf-severity-low', '#94a3b8')
+        High: cssVar('--lf-severity-high', '#ea580c'),
+        Medium: cssVar('--lf-severity-medium', '#0284c7'),
+        Low: cssVar('--lf-severity-low', '#94a3b8')
     };
 }
 
 export function riskColors() {
     return {
-        高: token('--lf-risk-high', '#dc2626'),
-        中: token('--lf-risk-mid', '#d97706'),
-        低: token('--lf-risk-low', '#64748b')
+        高: cssVar('--lf-risk-high', '#dc2626'),
+        中: cssVar('--lf-risk-mid', '#d97706'),
+        低: cssVar('--lf-risk-low', '#64748b')
     };
 }
 
-/** 占比圖表用的中性色（docs/archive/HISTORY.md #6：受影響主機占比／處理進度） */
+/**
+ * 處理狀態用色（報表處理進度條）：已處理＝成功綠、處理中＝資訊藍、未處理＝中性灰。
+ * 刻意不用風險色（紅／琥珀）——同一張卡的第二條是風險層級，兩條用同色系會互相混淆。
+ */
 export function statusColors() {
     return {
-        success: token('--lf-success', '#16a34a'),
-        neutral: token('--lf-gray-300', '#cbd5e1')
+        success: cssVar('--lf-success', '#16a34a'),
+        inProgress: cssVar('--lf-info', '#0284c7'),
+        unhandled: cssVar('--lf-gray-400', '#94a3b8')
     };
 }
 
-const FONT_FAMILY = '"Segoe UI", "Microsoft JhengHei", system-ui, sans-serif';
+/**
+ * 圖表文字的字級（DESIGN-SYSTEM §3）：座標、圖例用 --lf-chart-text-size，提示框用 --lf-chart-tooltip-size。
+ * 對應到哪一級寫在樣式表（一般模式 xs／sm，大螢幕模式改指 sm／base），這裡只負責讀出實際 px。
+ */
+const pxCache = new Map();
 
-// 圓形圖（甜甜圈／圓餅）沒有 XY 軸，也不該用 index 模式的共用提示——
-// 兩者都是為折線／長條圖準備的，套到圓形圖上會多畫出一組 0～1 的空軸並吃掉繪圖區。
-const CIRCULAR_TYPES = new Set(['doughnut', 'pie', 'polarArea']);
+/**
+ * 圖表文字實際的 px（kind：'text' 座標與圖例、'tooltip' 提示框）。用樣式表的離屏探針 .lf-chart-probe__* 讀計算值——
+ * 偏好倍率、瀏覽器字級設定、12px 下限、大螢幕倍率都寫在樣式表，JS 不重寫一份換算規則。
+ * 根字級與 <html> 類別相同時結果不變，以兩者當快取鍵（圖表每畫一次會讀很多次）。
+ */
+export function textPx(kind) {
+    const root = document.documentElement;
+    const key = `${getComputedStyle(root).fontSize}|${root.className}|${kind}`;
+    if (!pxCache.has(key)) {
+        const probe = document.createElement('span');
+        probe.className = `lf-chart-probe lf-chart-probe__${kind}`;
+        document.body.appendChild(probe);
+        // 讀不到探針（樣式表未載入）時退回根字級，不在 JS 寫字級數字
+        pxCache.set(key, parseFloat(getComputedStyle(probe).fontSize) || parseFloat(getComputedStyle(root).fontSize));
+        probe.remove();
+    }
+    return pxCache.get(key);
+}
 
-function baseOptions({ drillTo, onDrill, type }) {
-    const circular = CIRCULAR_TYPES.has(type);
+const fontFamily = () => cssVar('--lf-font-family', 'system-ui, sans-serif');
+/** Chart.js 的字型設定接受函式：每次重畫時重新解析，字級偏好改變後 update() 就會換成新字級 */
+const textFont = () => ({ family: fontFamily(), size: textPx('text') });
+const tooltipFont = () => ({ family: fontFamily(), size: textPx('tooltip') });
+
+/**
+ * 字級偏好切換時，現存的圖表重新解析字級並重畫；已銷毀的圖表不在 Chart.instances 裡，不會被呼叫。
+ * 只用到色盤的頁面（儀表板）會匯入本模組卻沒有載入 Chart.js，那時沒有圖表可重畫
+ */
+export function refreshFonts() {
+    if (typeof Chart === 'undefined') return;
+    for (const chart of Object.values(Chart.instances ?? {})) chart.update('none');
+}
+if (typeof window !== 'undefined') window.addEventListener(FONT_SCALE_EVENT, refreshFonts);
+
+function baseOptions({ drillTo, onDrill }) {
     const options = {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: circular
-            ? { mode: 'nearest', intersect: true }
-            : { mode: 'index', intersect: false },
+        interaction: { mode: 'index', intersect: false },
         plugins: {
             legend: {
                 position: 'bottom',
-                labels: { font: { family: FONT_FAMILY, size: 12 }, usePointStyle: true, boxWidth: 8 }
+                // 圖例色點與間距跟著字級（Chart.js 不接受函式，建立圖表時取一次；大螢幕倍率改變時頁面會重建圖表）
+                labels: { font: textFont, usePointStyle: true, boxWidth: Math.round(textPx('text') * 2 / 3), boxHeight: Math.round(textPx('text') * 2 / 3), padding: Math.round(textPx('text') * 7 / 6) }
             },
             tooltip: {
-                backgroundColor: 'rgba(27, 42, 65, .92)',
-                titleFont: { family: FONT_FAMILY, size: 13 },
-                bodyFont: { family: FONT_FAMILY, size: 12 },
+                backgroundColor: cssVar('--lf-chart-tooltip-bg', '#1b2a41'),
+                titleFont: tooltipFont,
+                bodyFont: tooltipFont,
                 padding: 10,
                 displayColors: true
             }
@@ -104,21 +135,19 @@ function baseOptions({ drillTo, onDrill, type }) {
         },
         onHover: (event, elements) => {
             // 可下鑽時把游標變成手指——沒有這個提示，使用者不會知道圖是可以點的
-            event.native.target.style.cursor = drillTo && elements.length > 0 ? 'pointer' : 'default';
+            event.native.target.classList.toggle('lf-pointer', Boolean(drillTo) && elements.length > 0);
         }
     };
 
-    if (!circular) {
-        options.scales = {
-            x: { grid: { display: false }, ticks: { font: { family: FONT_FAMILY, size: 11 } } },
-            y: {
-                beginAtZero: true,
-                grid: { color: 'rgba(0,0,0,.06)' },
-                // 問題數是整數，Y 軸出現 0.5 這種刻度只會讓人困惑
-                ticks: { font: { family: FONT_FAMILY, size: 11 }, precision: 0 }
-            }
-        };
-    }
+    options.scales = {
+        x: { grid: { display: false }, ticks: { font: textFont } },
+        y: {
+            beginAtZero: true,
+            grid: { color: cssVar('--lf-chart-grid', '#0000000f') },
+            // 問題數是整數，Y 軸出現 0.5 這種刻度只會讓人困惑
+            ticks: { font: textFont, precision: 0 }
+        }
+    };
 
     return options;
 }
@@ -131,11 +160,7 @@ function merge(base, extra) {
         plugins: { ...base.plugins, ...(extra.plugins ?? {}) }
     };
 
-    // 圓形圖的 base 沒有 scales，這裡也不能無條件補一個空物件回去——
-    // Chart.js 會照 options.scales 逐項建軸，不因圖型是甜甜圈而略過。
-    if (base.scales || extra.scales) {
-        merged.scales = { ...base.scales, ...(extra.scales ?? {}) };
-    }
+    merged.scales = { ...base.scales, ...(extra.scales ?? {}) };
 
     return merged;
 }
@@ -148,10 +173,18 @@ export function create(canvas, spec) {
     // 前一次可能顯示過「沒有資料」——重新畫圖時要把提示收掉，並讓 canvas 回到可見狀態
     clearNoData(canvas.parentElement);
 
+    const options = merge(baseOptions(spec), spec.options);
+    // 頁面自訂的座標軸會整組取代共用設定，刻度字級就退回 Chart.js 預設 12px（根層的 options.font 對座標軸無效）：
+    // 補進沒有自己指定字級的座標軸，頁面自己指定的優先
+    for (const [axis, cfg] of Object.entries(options.scales ?? {})) {
+        if (cfg?.ticks?.font) continue;
+        options.scales[axis] = { ...cfg, ticks: { ...(cfg?.ticks ?? {}), font: textFont } };
+    }
+
     const chart = new Chart(canvas, {
         type: spec.type,
         data: spec.data,
-        options: merge(baseOptions(spec), spec.options)
+        options
     });
 
     return chart;
@@ -159,7 +192,6 @@ export function create(canvas, spec) {
 
 export const line = (canvas, spec) => create(canvas, { ...spec, type: 'line' });
 export const bar = (canvas, spec) => create(canvas, { ...spec, type: 'bar' });
-export const doughnut = (canvas, spec) => create(canvas, { ...spec, type: 'doughnut' });
 
 /**
  * 圖卡的工具列：表格切換（§8.3 規則 4）。
@@ -173,7 +205,7 @@ export const doughnut = (canvas, spec) => create(canvas, { ...spec, type: 'dough
 /** 追蹤每個 container 上一次由 attachToolbar 插入的 tableWrapper，供清除用 */
 const _toolbarTableMap = new WeakMap();
 
-export function attachToolbar(container, { canvasWrapper, tableColumns, tableRows, title }) {
+export function attachToolbar(container, { canvasWrapper, tableColumns, tableRows, title, csvHref }) {
     // 清除上一次由 attachToolbar 產生的 toolbar（以 data-lf-toolbar 標記）
     container.querySelectorAll('[data-lf-toolbar]').forEach(el => el.remove());
 
@@ -204,46 +236,13 @@ export function attachToolbar(container, { canvasWrapper, tableColumns, tableRow
     });
 
     toolbar.appendChild(toggleButton);
-    container.appendChild(toolbar);
-}
-
-/**
- * 圓餅圖左圖右文字條列（docs/archive/HISTORY.md #3）：取代表格切換＋PNG 下載——
- * 圓餅圖本來就沒有 XY 軸，數字已經在條列裡，不需要再切換一次表格模式。
- * 每列「色點＋名稱＋數值＋百分比」，列本身可點（沿用該分段的 drillTo URL，
- * 與點圖同一個下鑽目的地）；沒有 url 的列（如彙總的「其餘」）不做成連結。
- * items: [{ label, value, color, url }]
- */
-export function attachDoughnutLegend(container, items) {
-    const total = items.reduce((sum, item) => sum + item.value, 0);
-
-    const list = document.createElement('div');
-    list.className = 'lf-legend-list';
-
-    for (const item of items) {
-        const percent = total > 0 ? Math.round((item.value / total) * 100) : 0;
-
-        const row = document.createElement(item.url ? 'a' : 'div');
-        row.className = 'lf-legend-row' + (item.url ? ' lf-legend-row--link' : '');
-        if (item.url) row.href = appUrl(item.url);
-
-        const dot = document.createElement('span');
-        dot.className = 'lf-legend-row__dot';
-        dot.style.backgroundColor = item.color;
-
-        const label = document.createElement('span');
-        label.className = 'lf-legend-row__label';
-        label.textContent = item.label;
-
-        const value = document.createElement('span');
-        value.className = 'lf-legend-row__value';
-        value.textContent = `${formatNumber(item.value)}（${percent}%）`;
-
-        row.append(dot, label, value);
-        list.appendChild(row);
+    // 完整 CSV（F20-4）：一般連結讓瀏覽器直接下載，檔名與內容由伺服器決定；整份資料，不只畫面上的列
+    if (csvHref) {
+        const csvLink = linkButton('下載 CSV', csvHref, { variant: 'outline-secondary' });
+        csvLink.setAttribute('aria-label', `下載「${title}」的完整資料（CSV）`);
+        toolbar.appendChild(csvLink);
     }
-
-    container.replaceChildren(list);
+    container.appendChild(toolbar);
 }
 
 function buildTable(columns, rows) {
@@ -301,41 +300,4 @@ export function clearNoData(container) {
     if (!container) return;
     container.classList.remove('lf-chart--empty');
     container.querySelector(':scope > .lf-empty')?.remove();
-}
-
-/**
- * 甜甜圈中央疊加文字（docs/archive/HISTORY.md #6：受影響主機占比／處理進度的百分比）。
- * canvasWrapper 需為 .lf-chart（position: relative）；文字絕對定位置中，不影響圖表本身。
- */
-export function setCenterText(canvasWrapper, text) {
-    let label = canvasWrapper.querySelector('.lf-chart__center-text');
-    if (!label) {
-        label = document.createElement('div');
-        label.className = 'lf-chart__center-text';
-        canvasWrapper.appendChild(label);
-    }
-    label.textContent = text;
-
-    // 甜甜圈取容器短邊畫圓，容器變扁時圓會縮小而固定字級不會——跟著短邊縮放，
-    // 字才不會溢出圓環。**observer 掛在 wrapper 上、每個 wrapper 只掛一次**：
-    // renderNoData 會把 label 移除，若跟著 label 建立，每次「沒資料→有資料」都會多一個
-    // observer，而舊的那些還抓著已脫離 DOM 的節點。callback 每次自己重查當前 label。
-    if (!canvasWrapper.__lfCenterTextObserver) {
-        canvasWrapper.__lfCenterTextObserver = new ResizeObserver(() => {
-            const current = canvasWrapper.querySelector('.lf-chart__center-text');
-            if (current) fitCenterText(canvasWrapper, current);
-        });
-        canvasWrapper.__lfCenterTextObserver.observe(canvasWrapper);
-    }
-
-    fitCenterText(canvasWrapper, label);
-}
-
-function fitCenterText(canvasWrapper, label) {
-    const rect = canvasWrapper.getBoundingClientRect();
-    const shortSide = Math.min(rect.width, rect.height);
-    if (shortSide <= 0) return;
-    // 甜甜圈預設環寬約半徑的一半，內圈直徑約短邊的一半——字寬控制在內圈以內
-    const size = Math.max(11, Math.min(20, shortSide * 0.18));
-    label.style.fontSize = `${size.toFixed(1)}px`;
 }

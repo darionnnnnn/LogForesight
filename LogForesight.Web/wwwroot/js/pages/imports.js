@@ -7,7 +7,9 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderLoading, toast, confirmAction, withBusy, guardLoad } from '../core/ui.js';
+import { renderTable, renderLoading, confirmAction, withBusy, guardLoad, renderPageHeader } from '../core/ui.js';
+import { statusNote } from '../core/elements.js';
+import { appUrl } from '../core/paths.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 
 const previewCard = document.getElementById('preview-card');
@@ -16,6 +18,13 @@ const previewSummary = document.getElementById('preview-summary');
 const previewWarnings = document.getElementById('preview-warnings');
 const previewRows = document.getElementById('preview-rows');
 const applyButton = document.getElementById('preview-apply');
+const importStatus = document.getElementById('import-status');
+
+/** 上傳與套用的結果訊息（statusNote；失敗帶 role=alert）；傳 null 清除 */
+function showStatus(type, text) {
+    if (!importStatus) return;
+    importStatus.replaceChildren(...(text ? [statusNote(type, text)] : []));
+}
 
 // 已退役類型（Users／Hosts／GroupAccess）保留顯示名稱：歷次匯入紀錄裡還有它們的資料列
 const KIND_NAMES = { Users: '使用者', Hosts: '主機', GroupAccess: '群組授權', Owners: '負責人', Netiq: 'NetIQ 掃描匯入' };
@@ -29,11 +38,28 @@ const ACTION_META = {
 let currentPlan = null;
 let currentKind = null;
 
+// 頁首：說明其他資料的建立入口（含三個站內連結，連結走 appUrl 以相容子 Application 掛載）
+function pageLink(path, text) {
+    const a = document.createElement('a');
+    a.href = appUrl(path);
+    a.textContent = text;
+    return a;
+}
+renderPageHeader(document.getElementById('page-header'), {
+    subtitle: [
+        '主機的建立來源是「', pageLink('/admin/netiq', 'NetIQ 維護 > 匯入'),
+        '」掃描匯入與批次自動登錄；使用者請於「', pageLink('/admin/users', '使用者'),
+        '」頁新增（支援一次多筆），群組授權請於「', pageLink('/admin/groups', '群組與授權'),
+        '」頁的授權矩陣設定。'
+    ]
+});
+
 for (const input of document.querySelectorAll('[data-upload]')) {
     input.addEventListener('change', async () => {
         const file = input.files?.[0];
         if (!file) return;
 
+        showStatus(null);
         const kind = input.dataset.upload;
         const formData = new FormData();
         formData.append('file', file);
@@ -45,13 +71,13 @@ for (const input of document.querySelectorAll('[data-upload]')) {
         try {
             // 檔案上傳同樣走 api.js（它認得 FormData，會讓瀏覽器自己帶 multipart boundary）：
             // CSRF 標頭、信封解析、401 導頁、掛載前綴都在那裡一次處理好
-            // silent：下面的 catch 自己跳 toast（含較長的停留時間），不加會跳兩次
+            // silent：下面的 catch 自己在上傳欄位下方顯示 statusNote，不加會再跳一次 toast
             currentPlan = await api.post(`/api/imports/${kind}/preview`, formData, { silent: true });
             currentKind = kind;
             renderPreview();
         } catch (error) {
             previewCard.classList.add('d-none');
-            toast(error.message, 'danger', 8000);
+            showStatus('error', error.message);
         } finally {
             input.value = '';   // 清空以便重新選同一個檔案
         }
@@ -87,7 +113,8 @@ function renderSummary() {
         box.className = 'text-center px-3';
 
         const value = document.createElement('div');
-        value.className = `lf-stat__value text-${item.variant}`;
+        // 只有錯誤筆數是需要注意的結果（lf-text-alert）；新增／更新／不變是一般數字，不上色
+        value.className = item.label === '錯誤' ? 'lf-stat__value lf-text-alert' : 'lf-stat__value';
         value.textContent = String(item.value);
 
         const label = document.createElement('div');
@@ -100,12 +127,21 @@ function renderSummary() {
 
     previewSummary.replaceChildren(wrap);
 
-    if (currentPlan.newUsers && currentPlan.newUsers.length > 0) {
-        const note = document.createElement('div');
-        note.className = 'alert alert-info mt-3 mb-0';
-        note.textContent = `套用時將自動建立 ${currentPlan.newUsers.length} 個使用者帳號：${currentPlan.newUsers.join('、')}`;
-        previewSummary.appendChild(note);
-    }
+    const newUsersNoteEl = newUsersNote(currentPlan.newUsers);
+    if (newUsersNoteEl) previewSummary.appendChild(newUsersNoteEl);
+}
+
+/**
+ * 將自動建立的帳號：用警告色醒目標示（不是一般資訊）——帳號拼錯時套用後會多出一個沒人用的帳號，
+ * 要在套用前看到。沒有要建立的帳號回 null，預覽不多任何東西。
+ */
+function newUsersNote(newUsers) {
+    if (!newUsers || newUsers.length === 0) return null;
+    const note = statusNote('warning',
+        `套用時將自動建立 ${newUsers.length} 個使用者帳號：${newUsers.join('、')}。` +
+        '這些帳號目前不存在，建立後為啟用狀態、不屬於任何群組；請確認帳號沒有拼錯。');
+    note.classList.add('mt-3');
+    return note;
 }
 
 function renderWarnings() {
@@ -113,15 +149,10 @@ function renderWarnings() {
     if (!currentPlan.warnings || currentPlan.warnings.length === 0) return;
 
     const box = document.createElement('div');
-    box.className = 'alert alert-warning';
-
-    const title = document.createElement('div');
-    title.className = 'fw-semibold mb-2';
-    title.textContent = '請確認以下事項';
-    box.appendChild(title);
+    box.appendChild(statusNote('warning', '請確認以下事項'));
 
     const list = document.createElement('ul');
-    list.className = 'mb-0 ps-3';
+    list.className = 'mb-0 mt-2 ps-3';
     for (const warning of currentPlan.warnings) {
         const item = document.createElement('li');
         item.textContent = warning;
@@ -158,7 +189,8 @@ function actionBadge(action) {
 applyButton.addEventListener('click', async () => {
     const confirmed = await confirmAction({
         title: `套用${KIND_NAMES[currentKind] ?? currentKind}匯入`,
-        message: `將新增 ${currentPlan.addCount} 筆、更新 ${currentPlan.updateCount} 筆資料。`,
+        message: `將新增 ${currentPlan.addCount} 筆、更新 ${currentPlan.updateCount} 筆資料。` +
+            (currentKind === 'Owners' ? '檔案中出現的主機，既有負責人會被整組取代。' : ''),
         confirmText: '套用',
         confirmVariant: 'primary'
     });
@@ -168,11 +200,11 @@ applyButton.addEventListener('click', async () => {
     try {
         const result = await api.post(`/api/imports/${currentKind}/apply`, { token: currentPlan.token });
 
-        toast(`匯入完成：新增 ${result.added}、更新 ${result.updated}`, 'success', 6000);
+        showStatus('success', `匯入完成：新增 ${result.added}、更新 ${result.updated}`);
 
         previewCard.classList.add('d-none');
         currentPlan = null;
-        await loadLogs();
+        await guardLoad(document.getElementById('import-logs'), loadLogs);
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {

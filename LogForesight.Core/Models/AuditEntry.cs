@@ -70,6 +70,13 @@ public static class AuditActions
     public const string LoginFailed = "login_failed";
     public const string SessionExpired = "session_expired";
 
+    // 登入節流（LoginThrottle）：同一次暫停只在第一次被擋時寫一筆
+    public const string LoginThrottled = "login_throttled";
+    public const string LoginThrottleCleared = "login_throttle_cleared";
+
+    /// <summary>權限不足被拒（PermissionAttribute 寫入）：嘗試存取自己沒有能力的功能</summary>
+    public const string AccessDenied = "access_denied";
+
     // 處理流程
     public const string HandlingAssign = "handling_assign";
     public const string HandlingStatus = "handling_status";
@@ -81,6 +88,21 @@ public static class AuditActions
     /// 稽核查詢要能單獨篩出這種大範圍操作。
     /// </summary>
     public const string IssueBulkClose = "issue_bulk_close";
+
+    // 交辦單命令（交辦單 API）
+    public const string WorkOrderCreate = "work_order_create";
+    public const string WorkOrderAppend = "work_order_append";
+    public const string WorkOrderReassign = "work_order_reassign";
+    public const string WorkOrderSplit = "work_order_split";
+    public const string WorkOrderCancel = "work_order_cancel";
+    public const string WorkOrderAdminClose = "work_order_admin_close";
+    public const string WorkOrderReturn = "work_order_return";
+    public const string WorkOrderAutoDispatchRun = "work_order_auto_dispatch_run";
+    public const string WorkOrderDismissRestore = "work_order_dismiss_restore";
+
+    /// <summary>上報（無法處理）時沒有任何管理者收件人，上報信寄不出去（系統帳號寫入，含單號）</summary>
+    public const string EscalationNoRecipient = "escalation_no_recipient";
+    public const string WorkOrderDueDate = "work_order_due_date";
 
     // 權限異動確認
     public const string PermConfirmAuthorized = "perm_confirm_authorized";
@@ -101,18 +123,24 @@ public static class AuditActions
     // 帳號/主機/群組
     public const string UserCreate = "user_create";
     public const string UserUpdate = "user_update";
+    public const string UserDispatchPaused = "user_dispatch_paused";
     public const string HostUpdate = "host_update";
     public const string HostMerge = "host_merge";
     public const string HostUnmerge = "host_unmerge";
     public const string GroupCreate = "group_create";
     public const string GroupUpdate = "group_update";
     public const string GroupDelete = "group_delete";
+    public const string GroupDispatchPool = "group_dispatch_pool";
     public const string AccessGrant = "access_grant";
     public const string AccessRevoke = "access_revoke";
 
     // 問題負責人（回饋十八輪批次F）
     public const string IssueOwnerUpdate = "issue_owner_update";
     public const string IssueOwnerDelete = "issue_owner_delete";
+
+    // 問題靜音
+    public const string IssueMute = "issue_mute";
+    public const string IssueUnmute = "issue_unmute";
 
     // 匯入
     public const string ImportApply = "import_apply";
@@ -136,8 +164,52 @@ public static class AuditActions
     public const string ScheduleManualRun = "schedule_manual_run";
     public const string ScheduleManualCancel = "schedule_manual_cancel";
 
+    // 健康檢查（任務 A-3）
+    /// <summary>確認資料過期提醒</summary>
+    public const string HealthFreshnessAck = "health_freshness_ack";
+
     // NetIQ API 診斷（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.11）：對 Sentinel 的主動查詢操作
     public const string NetiqProbeRun = "netiq_probe_run";
+
+    // PRTG 測試連線（PRTG 第 1 輪批次B）
+    public const string PrtgConnectionTest = "prtg_connection_test";
+
+    // PRTG API 探測（PRTG 第 1 輪批次B-3）：對 PRTG 的主動查詢操作
+    public const string PrtgProbeRun = "prtg_probe_run";
+    public const string PrtgProbeCancel = "prtg_probe_cancel";
+
+    // PRTG 歷史回填（PRTG 第 1 輪批次E）
+    public const string PrtgBackfillRun = "prtg_backfill_run";
+    public const string PrtgBackfillCancel = "prtg_backfill_cancel";
+    public const string PrtgStructureSyncRun = "prtg_structure_sync_run";
+    public const string PrtgStructureSyncCancel = "prtg_structure_sync_cancel";
+    public const string PrtgScopePurge = "prtg_scope_purge";
+    /// <summary>PRTG 快照待寫檔停擺後封存（自動：資料庫識別不符且無期限內樣本；手動：維護頁按鈕）</summary>
+    public const string PrtgSnapshotJournalArchive = "prtg_snapshot_journal_archive";
+
+    // PRTG 人工主機對應（PRTG 第 2 輪任務E-1）
+    public const string PrtgManualMapSet = "prtg_manual_map_set";
+    public const string PrtgManualMapDelete = "prtg_manual_map_delete";
+
+    // PRTG IP 排除清單（批次B 階段2）
+    public const string PrtgIpExcludeSet = "prtg_ip_exclude_set";
+    public const string PrtgIpExcludeDelete = "prtg_ip_exclude_delete";
+
+    // PRTG 鏡像資料匯出／匯入（PRTG 任務G）
+    public const string PrtgDataExport = "prtg_data_export";
+    public const string PrtgDataImport = "prtg_data_import";
+
+    // PRTG 設定維護（docs/archive/FEEDBACK-37-PLAN.md 批次F1）
+    public const string PrtgSettingsUpdate = "prtg_settings_update";
+
+    // 校準數值匯出（docs/archive/FEEDBACK-37-PLAN.md 批次A4）
+    public const string CalibrationExport = "calibration_export";
+
+    /// <summary>排程作業診斷匯出（第 63 輪）：DetailJson 只含天數、組數、趟數、位元組數與各類代號數，不含任何內容</summary>
+    public const string RunDiagnosticsExport = "run_diagnostics_export";
+
+    /// <summary>處理說明 AI 整理（回饋第 50 輪批次C-3）：DetailJson 只含長度／問題名稱／結果，不含原文與輸出</summary>
+    public const string AiNoteTidy = "ai_note_tidy";
 
     /// <summary>系統自動行為的帳號值（如負責人唯一時自動帶入處理人）</summary>
     public const string SystemAccount = "(system)";
@@ -146,6 +218,7 @@ public static class AuditActions
 /// <summary>稽核查詢條件（全部為選用，null = 不限）</summary>
 public class AuditQuery
 {
+    public string? TargetId { get; set; }
     public DateTime? From { get; set; }
     public DateTime? To { get; set; }
     public long? UserId { get; set; }

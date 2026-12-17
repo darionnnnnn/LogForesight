@@ -26,9 +26,25 @@ public class RulesController : ControllerBase
         ApiResponse<List<RuleDto>>.Ok(_service.GetRules());
 
     /// <summary>儲存前的即時驗證（不寫入）</summary>
+    [SkipDataVersionBump]
     [HttpPost("validate")]
     public ApiResponse<RuleValidationDto> Validate([FromBody] SaveRuleRequest request) =>
         ApiResponse<RuleValidationDto>.Ok(_service.ValidateRule(request));
+
+    /// <summary>磁碟趨勢草稿唯讀預覽；支援 Enabled=false，最多 730 個已完成日、每頁最多 100 筆日期×sensor 結果。</summary>
+    [SkipDataVersionBump]
+    [HttpPost("disk-trend-preview")]
+    public ApiResponse<DiskTrendRulePreviewDto> PreviewDiskTrend([FromBody] DiskTrendRulePreviewRequest request) =>
+        ApiResponse<DiskTrendRulePreviewDto>.Ok(_service.PreviewDiskTrend(request, HttpContext.RequestAborted));
+
+    /// <summary>
+    /// 規則試算（F19-2）：草稿規則套在近 30 天既有問題子列上的影響（命中主機日、會被派工的（主機, 問題））。
+    /// 唯讀，不寫入任何資料；門檻調低時結果是下限估計。
+    /// </summary>
+    [SkipDataVersionBump]
+    [HttpPost("trial")]
+    public ApiResponse<RuleTrialDto> Trial([FromBody] SaveRuleRequest request) =>
+        ApiResponse<RuleTrialDto>.Ok(_service.TrialRule(request));
 
     [HttpPost]
     public ApiResponse<RuleDto> Save([FromBody] SaveRuleRequest request) =>
@@ -122,51 +138,4 @@ public class RulesController : ControllerBase
     [HttpPost("import-apply")]
     public ApiResponse<RuleImportApplyResultDto> ApplyImport([FromBody] ApplyRuleImportRequest request) =>
         ApiResponse<RuleImportApplyResultDto>.Ok(_service.ApplyImport(request.OverwriteBuiltin));
-}
-
-/// <summary>執行監控（§9.10）。需 DevMonitor 或 Maintain 能力（dev / admin / serverAdmin，
-/// docs/archive/FEEDBACK-6-PLAN.md §2——排程作業頁併入本頁後，serverAdmin 要能看見執行紀錄佐證排程活著）</summary>
-[ApiController]
-[Route("api/runs")]
-[Permission(Capability.DevMonitor, Capability.Maintain)]
-public class RunsController : ControllerBase
-{
-    /// <summary>days 未指定時的預設天數（§12：原 appsettings 的 Ui:RunMatrixDays，
-    /// 前端期間鈕本來就明傳 days，這個值只是 API 的 fallback，改為常數）</summary>
-    public const int DefaultRunSummaryDays = 14;
-
-    private readonly RunMonitorService _service;
-
-    public RunsController(RunMonitorService service)
-    {
-        _service = service;
-    }
-
-    [HttpGet("summary")]
-    public ApiResponse<List<RunDaySummaryDto>> Summary([FromQuery] int? days) =>
-        ApiResponse<List<RunDaySummaryDto>>.Ok(
-            _service.GetDaySummaries(Math.Clamp(days ?? DefaultRunSummaryDays, 1, 90)));
-
-    [HttpGet("day/{date}")]
-    public ApiResponse<List<RunDayHostStatusDto>> DayDetail(string date)
-    {
-        if (!DateTime.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out var parsed))
-            throw DomainException.Validation("日期格式必須為 yyyy-MM-dd。");
-
-        return ApiResponse<List<RunDayHostStatusDto>>.Ok(_service.GetDayDetail(parsed));
-    }
-
-    [HttpGet("{runId:long}")]
-    public ApiResponse<RunDetailDto> Detail(long runId) =>
-        ApiResponse<RunDetailDto>.Ok(_service.GetDetail(runId));
-
-    [HttpGet("errors")]
-    public ApiResponse<List<RunErrorGroupDto>> Errors([FromQuery] int days = 14) =>
-        ApiResponse<List<RunErrorGroupDto>>.Ok(_service.GetErrorSummary(Math.Clamp(days, 1, 90)));
-
-    /// <summary>執行紀錄分頁（回饋十七輪批次F-3）：每一筆 BatchRun 的扁平清單</summary>
-    [HttpGet("list")]
-    public ApiResponse<List<RunListItemDto>> List([FromQuery] int days = 14) =>
-        ApiResponse<List<RunListItemDto>>.Ok(_service.GetRunList(Math.Clamp(days, 1, 90)));
 }

@@ -1,7 +1,13 @@
-using LogForesight.Core.Service;
+﻿using LogForesight.Core.Service;
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
 using LogForesight.Web.Models;
+using LogForesight.Web.Controllers.Api;
 using LogForesight.Web.Services;
 using LogForesight.Web.Services.Mail;
+using Microsoft.AspNetCore.Mvc;
+using System.Text;
+using System.Text.Json;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -31,6 +37,16 @@ public class MailNotificationServiceTests : IDisposable
     private readonly FakeIssueHandlingStore _issueHandlings = new();
     private readonly FakeIssueCaseStore _cases = new();
     private readonly EfSqliteFixture _fx = new();
+    private readonly BatchRunStore _batchRuns;
+    private readonly ScheduleOptionsStore _scheduleOptions;
+    private readonly ScheduleFreshnessService _freshness;
+
+    public MailNotificationServiceTests()
+    {
+        _batchRuns = new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs"));
+        _scheduleOptions = new ScheduleOptionsStore(_fx.Blob("schedule_options"));
+        _freshness = new ScheduleFreshnessService(_batchRuns, _scheduleOptions);
+    }
 
     /// <summary>分析永遠只產出到昨天——所有測試紀錄以此為基準日，而非 DateTime.Today</summary>
     private static readonly DateTime Yesterday = DateTime.Today.AddDays(-1);
@@ -42,7 +58,8 @@ public class MailNotificationServiceTests : IDisposable
     /// 的既有慣例，同 _issueOwners／_issueAggregates 選填）。</summary>
     private MailNotificationService Create() =>
         new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
-            new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _issueOwners, _issueAggregates);
+            new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates);
 
     /// <summary>含問題優先摘要：串真的 OccurrenceStatusResolver（逾期判定需要），
     /// _issueAggregates 仍是 Fake——測試以 _issueAggregates.Result／AggregateOverride／
@@ -50,10 +67,18 @@ public class MailNotificationServiceTests : IDisposable
     private MailNotificationService CreateWithIssueDigest()
     {
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore);
-        var issueDigest = new MailIssueDigest(_issueAggregates, statusResolver, _settingsStore);
+        var issueDigest = new MailIssueDigest(_issueAggregates, statusResolver, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         return new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
-            new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _issueOwners, _issueAggregates, issueDigest);
+            new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates, issueDigest);
     }
+
+    /// <summary>主機日上的一筆問題列；問題優先區塊只統計郵件範圍內主機日真的帶有的問題。</summary>
+    private static LogIssueSignature DigestIssue(string source, int eventId) => new()
+    {
+        LogName = "System", Source = source, EventId = eventId, EventKey = $"{source}/{eventId}",
+        Category = IssueCategory.Other, Severity = IssueSeverity.High, Count = 1
+    };
 
     private static DailyAnalysisRecord Record(long hostId, string host, DateTime date, string riskLevel,
         string headline = "", string? riskBasis = null, params LogIssueSignature[] issues) => new()
@@ -89,6 +114,263 @@ public class MailNotificationServiceTests : IDisposable
         });
     }
 
+    /// <summary>
+    /// 郵件由關轉開的預填：窗口內每個主機日的 key 只由 ListHostDates 的輕量投影產生，
+    /// 不再另外整批 Query（含 ContentJson 反序列化）——即時信的 key 在無工作流版本時與摘要 key 逐字相同。
+    /// </summary>
+    [Fact]
+    public void 啟用預填_只用輕量主機日投影_不整批查詢紀錄且兩集合內容相同()
+    {
+        var host1 = _hosts.Upsert(new WebHost { HostName = "prefill-1", Active = true });
+        var host2 = _hosts.Upsert(new WebHost { HostName = "prefill-2", Active = true });
+        _records.Add(Record(host1.HostId, host1.HostName, Yesterday, RiskLevels.High));
+        _records.Add(Record(host2.HostId, host2.HostName, Yesterday.AddDays(-2), RiskLevels.Low));
+        var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+            state, _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates);
+
+        service.MarkExistingRecordsAsNotified(summary: true, urgent: true);
+
+        var expected = new[]
+        {
+            $"{host1.HostId}|{Yesterday:yyyy-MM-dd}",
+            $"{host2.HostId}|{Yesterday.AddDays(-2):yyyy-MM-dd}"
+        };
+        var s = state.Get();
+        Assert.Equal(expected.OrderBy(k => k), s.SummarySentKeys.OrderBy(k => k));
+        Assert.Equal(expected.OrderBy(k => k), s.UrgentSentKeys.OrderBy(k => k));
+        Assert.Null(_records.LastFilter);   // 沒有任何 Query() 呼叫
+    }
+
+    [Theory]
+    [InlineData("summary", 50)]
+    [InlineData("urgent", 20)]
+    [InlineData("daily", 50)]
+    public async Task TruncatedMailBodyAcceptsOnlyRenderedIssuesAndNextRunDeliversTheRemainder(string lane, int limit)
+    {
+        const string recipient = "tiny-truncation@test.local";
+        CreateViewAllAccount(recipient);
+        EnableMail(settings =>
+        {
+            settings.MailOnRunCompleted = lane == "summary";
+            settings.MailUrgentEnabled = lane == "urgent";
+            settings.MailDailyEnabled = lane == "daily";
+            settings.MailDailyTime = "08:00";
+            settings.MailMinRiskLevel = RiskLevels.Medium;
+            settings.MailRecipients = [recipient];
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "tiny-truncation", Active = true, Source = "netiq" });
+        // One host/day crosses the actual production body boundary by one small issue.
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High,
+            issues: Enumerable.Range(1, limit + 1).Select(id => new LogIssueSignature
+            {
+                Source = "APP", EventId = id, EventKey = $"APP|{id}", LogName = "Application",
+                Severity = IssueSeverity.High, ElevatesDayRisk = true
+            }).ToArray());
+        record.RecordId = 5201;
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        _issueAggregates.AggregateOverride = (from, to) => from.Date <= Yesterday && to.Date >= Yesterday
+            ? record.TopIssues.Select(issue => new IssueAggregate
+            {
+                Source = issue.Source, EventId = issue.EventId, Category = "Application",
+                MaxSeverityRank = (int)IssueSeverity.High, ElevatesDayRisk = true, HostCount = 1,
+                DayCount = 1, ActiveDays = 1, FirstSeen = Yesterday, LastSeen = Yesterday,
+                IssueKeys = [issue.EventKey]
+            }).ToList() : [];
+        var root = Path.Combine(Path.GetTempPath(), "lf-mail-tiny-truncation-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, root);
+            var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+            workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
+            var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+            var digest = new MailIssueDigest(_issueAggregates,
+                new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore),
+                _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+            var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups,
+                _groupAccess, _records, _handlings, state, _freshness,
+                new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates,
+                issueDigest: digest, workflow: workflow);
+            Task Send() => lane == "daily" ? service.CheckAndSendDailyWeeklyAsync(DateTime.Today.AddHours(9)) : service.NotifyAfterRunAsync();
+            await Send();
+            Assert.Single(_sender.Sent);
+            Assert.DoesNotContain($"APP/{limit + 1}", _sender.Sent[0].Message.Body);
+            Assert.Equal(limit, state.Get().AcceptedMailContributionReceipts.Count);
+            if (lane == "daily") Assert.Null(state.Get().LastDailySentDate);
+            else Assert.False(workflow.Get(host.HostId, Yesterday)!.MailIsComplete);
+            await Send();
+            Assert.Equal(2, _sender.Sent.Count);
+            Assert.Contains($"APP/{limit + 1}", _sender.Sent[1].Message.Body);
+            Assert.DoesNotContain("APP/1：", _sender.Sent[1].Message.Body);
+            Assert.Equal(limit + 1, state.Get().AcceptedMailContributionReceipts.Count);
+            if (lane == "daily") Assert.Equal(DateTime.Today.ToString("yyyy-MM-dd"), state.Get().LastDailySentDate);
+            else Assert.True(workflow.Get(host.HostId, Yesterday)!.MailIsComplete);
+            await Send();
+            Assert.Equal(2, _sender.Sent.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("accepted")]
+    [InlineData("disabled")]
+    [InlineData("below-threshold")]
+    [InlineData("no-recipient")]
+    [InlineData("partial")]
+    [InlineData("cancelled")]
+    [InlineData("stale")]
+    [InlineData("statistics-only")]
+    [InlineData("statistics-only-failed")]
+    [InlineData("statistics-only-stale")]
+    public async Task ActualNotifyReceiverClosesOnlyCurrentEvaluatedPlan(string scenario)
+    {
+        EnableMail(settings =>
+        {
+            settings.MailEnabled = scenario != "disabled";
+            settings.MailOnRunCompleted = true; settings.MailUrgentEnabled = false;
+            settings.MailMinRiskLevel = RiskLevels.Medium;
+            settings.MailRecipients = scenario is "partial" or "cancelled" ? ["a@test.local", "b@test.local"] : ["a@test.local"];
+            if (scenario == "no-recipient") settings.MailRecipients.Clear();
+        });
+        if (scenario is not ("no-recipient" or "statistics-only" or "statistics-only-failed" or "statistics-only-stale"))
+            CreateViewAllAccount("a@test.local");
+        if (scenario is "partial" or "cancelled") CreateViewAllAccount("b@test.local");
+        var host = _hosts.Upsert(new WebHost { HostName = "MAIL-WORKFLOW", Active = true });
+        var record = Record(host.HostId, host.HostName, Yesterday,
+            scenario == "below-threshold" ? RiskLevels.Low : RiskLevels.High);
+        record.RecordId = 4001; record.LogSource = AnalysisLogSource.Netiq;
+        record.LatestNetiqAttemptStatus = "success"; record.LatestNetiqAttemptAtUtc = DateTime.UtcNow;
+        _records.Add(record);
+        var root = Path.Combine(Path.GetTempPath(), "lf-mail-workflow-" + Guid.NewGuid().ToString("N"));
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var backend = new StorageBackend(new StorageSettings { Type = "Sqlite" }, root);
+            var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+            workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
+            Assert.False(workflow.Get(host.HostId, Yesterday)!.MailIsComplete);
+            if (scenario == "partial") _sender.ThrowOnSendForRecipient = "b@test.local";
+            if (scenario == "cancelled") _sender.OnSend = _ => cts.Cancel();
+            if (scenario is "stale" or "statistics-only-stale") _sender.OnSend = _ => workflow.ParentSucceeded(host.HostId, host.HostName,
+                Yesterday, "replacement", 0, "changed", false, false, parentRecordId: 4002);
+            if (scenario == "statistics-only-failed") _sender.ThrowOnSendForRecipient = "a@test.local";
+            var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+                _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+                new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+                _issueOwners, _issueAggregates, workflow: workflow);
+            await service.NotifyAfterRunAsync(cts.Token);
+            var restored = new HostDayWorkflowService(new HostDayWorkflowStore(backend)).Get(host.HostId, Yesterday)!;
+            if (scenario == "partial")
+            {
+                Assert.False(restored.MailIsComplete);
+                Assert.Single(restored.MailDeliveredPartsByIntent.Values.Single());
+                Assert.Single(restored.MailFailedPartsByIntent.Values.Single());
+                _sender.ThrowOnSendForRecipient = null;
+                await service.NotifyAfterRunAsync(cts.Token);
+                restored = new HostDayWorkflowService(new HostDayWorkflowStore(backend)).Get(host.HostId, Yesterday)!;
+                Assert.True(restored.MailIsComplete);
+                Assert.Equal(2, restored.MailDeliveredPartsByIntent.Values.Single().Length);
+                Assert.Empty(restored.MailFailedPartsByIntent.Values.Single());
+                Assert.Equal(3, _sender.Attempts.Count); // second pass sends only the unresolved recipient part.
+            }
+            if (scenario == "statistics-only-failed")
+            {
+                Assert.True(restored.MailPlanClosed);
+                Assert.False(restored.MailIsComplete);
+                Assert.Single(restored.MailExpectedPartsByIntent.Values.Single());
+                Assert.Single(restored.MailFailedPartsByIntent.Values.Single());
+                _sender.ThrowOnSendForRecipient = null;
+                await service.NotifyAfterRunAsync(cts.Token);
+                restored = new HostDayWorkflowService(new HostDayWorkflowStore(backend)).Get(host.HostId, Yesterday)!;
+                Assert.True(restored.MailIsComplete);
+                Assert.Empty(restored.MailFailedPartsByIntent.Values.Single());
+                Assert.Single(restored.MailDeliveredPartsByIntent.Values.Single());
+                await service.NotifyAfterRunAsync(cts.Token);
+                Assert.Equal(2, _sender.Attempts.Count);
+                Assert.Single(_sender.Sent);
+            }
+            if (scenario == "statistics-only")
+            {
+                Assert.True(restored.MailPlanClosed);
+                Assert.Single(restored.MailExpectedPartsByIntent.Values.Single());
+                Assert.Single(restored.MailDeliveredPartsByIntent.Values.Single());
+                Assert.Empty(restored.MailFailedPartsByIntent.Values.Single());
+                Assert.DoesNotContain("MAIL-WORKFLOW", _sender.Sent.Single().Message.Body);
+                await service.NotifyAfterRunAsync(cts.Token);
+                Assert.Single(_sender.Attempts);
+                Assert.Single(_sender.Sent);
+            }
+            var complete = scenario is "accepted" or "disabled" or "below-threshold" or "partial" or
+                "statistics-only" or "statistics-only-failed";
+            Assert.Equal(complete, restored.MailIsComplete);
+            Assert.Equal(complete, restored.MailPlanClosed);
+            if (scenario == "partial")
+            {
+                Assert.Single(restored.MailIntents);
+                Assert.Equal(2, restored.MailExpectedPartsByIntent.Values.Single().Length);
+                Assert.Equal(2, restored.MailDeliveredPartsByIntent.Values.Single().Length);
+                Assert.Empty(restored.MailFailedPartsByIntent.Values.Single());
+            }
+            if (scenario == "cancelled") Assert.Single(restored.MailDeliveredPartsByIntent.Values.Single());
+            if (scenario is "stale" or "statistics-only-stale")
+            {
+                Assert.Equal(4002, restored.ParentRecordId);
+                Assert.Empty(restored.MailIntents);
+                if (scenario == "statistics-only-stale") Assert.Single(_sender.Sent);
+            }
+            if (scenario is "disabled" or "below-threshold") Assert.Empty(_sender.Attempts);
+            if (scenario == "no-recipient") Assert.Equal("no-qualified-recipient-or-current-receipt", restored.MailPlanReason);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task NotifyAfterRunAsync_skipsHostDayQuarantinedByBoundedRecovery()
+    {
+        EnableMail(settings =>
+        {
+            settings.MailOnRunCompleted = true;
+            settings.MailUrgentEnabled = false;
+            settings.MailMinRiskLevel = RiskLevels.Medium;
+        });
+        CreateViewAllAccount("ops@test.local");
+        var host = _hosts.Upsert(new WebHost { HostName = "RECOVERY-QUARANTINE", Active = true });
+        var backendRoot = Path.Combine(Path.GetTempPath(), "lf-mail-recovery-wait-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, backendRoot);
+            var source = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High);
+            source.LogSource = AnalysisLogSource.Netiq;
+            source.LatestNetiqAttemptStatus = "success";
+            source.LatestNetiqAttemptAtUtc = DateTime.UtcNow.AddMinutes(-10);
+            backend.RecordStore().Append(source);
+            var page = backend.RecordStore().QueryWorkflowRecoveryPage(Yesterday, Yesterday, 0, 10);
+            var record = Assert.Single(page.Records);
+            _records.Add(record);
+
+            var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+            workflow.ParentSucceeded(record.HostId, record.Host, record.Date, "parent", record.AuditEventCount,
+                HostDayWorkflowFingerprint.ForParentRecord(record), prtgEnabled: false, aiEnabled: false,
+                parentRecordId: record.RecordId);
+            Assert.True(workflow.MarkRecoveryWaiting(new WorkflowRecoveryWaitingHostDay(record.RecordId,
+                record.HostId, record.Date, "recovery-payload-invalid", 140_000,
+                page.CapturedWriteRevisions![record.RecordId], DateTime.UtcNow)));
+
+            var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups,
+                _groupAccess, _records, _handlings,
+                new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+                new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+                _issueOwners, _issueAggregates, workflow: workflow);
+            await service.NotifyAfterRunAsync();
+
+            Assert.Empty(_sender.Sent);
+            Assert.True(workflow.IsRecoveryWaiting(record.HostId, record.Date, record.RecordId));
+        }
+        finally { if (Directory.Exists(backendRoot)) Directory.Delete(backendRoot, true); }
+    }
+
     // ── NotifyAfterRunAsync：執行摘要 + 高風險即時通知 ──────────────────────
 
     [Fact]
@@ -108,7 +390,7 @@ public class MailNotificationServiceTests : IDisposable
     public async Task NotifyAfterRunAsync_窗口涵蓋MissingDateFinder會回補的日期()
     {
         var store = new FakeAnalysisRecordReader();
-        var missingDates = MissingDateFinder.Find(store, lookbackDays: 3);
+        var missingDates = MissingDateFinder.Find(store, DateTime.Today, lookbackDays: 3);
         // 今天永遠不在缺漏日清單裡（offset 從 1 起算）——這正是頭號發現的根因
         Assert.DoesNotContain(DateTime.Today, missingDates);
         Assert.Contains(Yesterday, missingDates);
@@ -176,7 +458,8 @@ public class MailNotificationServiceTests : IDisposable
         CreateViewAllAccount("ops@test.local");
         EnableMail(s => { s.MailOnRunCompleted = true; s.MailMinRiskLevel = RiskLevels.Medium; });
         var host = _hosts.Upsert(new WebHost { HostName = "host1" });
-        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High));
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High,
+            issues: Enumerable.Range(0, 55).Select(i => DigestIssue($"issue{i}", i)).ToArray()));
         for (var i = 0; i < 55; i++)
         {
             _issueAggregates.Result.Add(new IssueAggregate
@@ -193,6 +476,183 @@ public class MailNotificationServiceTests : IDisposable
         Assert.Contains("issue49/49", sent.Message.Body);
         Assert.DoesNotContain("issue50/50", sent.Message.Body);
         Assert.Contains("其餘 5 個問題請至站台", sent.Message.Body);
+    }
+
+    [Fact]
+    public void MailContributionReservationIsAtomicBoundedAndUnknownOutcomeNeverExpiresIntoRetry()
+    {
+        var firstStore = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var secondStore = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var firstKey = new string('A', 64);
+        var secondKey = new string('B', 64);
+        var now = DateTime.UtcNow;
+
+        var reservation = firstStore.TryReserveMailContributionKeys([firstKey], now, maximumKeys: 1);
+        Assert.NotNull(reservation);
+        Assert.Null(secondStore.TryReserveMailContributionKeys([secondKey], now, maximumKeys: 1));
+        Assert.True(firstStore.MarkMailContributionAttemptStarted(reservation!, now));
+        Assert.True(firstStore.CompleteMailContributionReservation(reservation!,
+            MailContributionReservationOutcome.Unknown, now));
+
+        var state = secondStore.Get();
+        Assert.Equal("unknown", Assert.Single(state.MailContributionReservations).Value.Status);
+        Assert.Null(secondStore.TryReserveMailContributionKeys([firstKey], now.AddDays(181), maximumKeys: 1));
+        Assert.Null(secondStore.TryReserveMailContributionKeys([secondKey], now.AddDays(181), maximumKeys: 1));
+    }
+
+    [Fact]
+    public void 收據保留期_超過常數天數清除_未超過保留()
+    {
+        var store = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var now = DateTime.UtcNow;
+        var oldKey = new string('E', 64);
+        var freshKey = new string('F', 64);
+        var heldOld = new string('9', 64);
+        var heldFresh = new string('8', 64);
+        var days = MailNotifyStateStore.ContributionReceiptRetentionDays;
+        store.Update(state =>
+        {
+            state.AcceptedMailContributionReceipts[oldKey] = now.AddDays(-(days + 1));
+            state.AcceptedMailContributionReceipts[freshKey] = now.AddDays(-(days - 1));
+            state.HeldLegacyMailContributionReceipts[heldOld] = now.AddDays(-(days + 1));
+            state.HeldLegacyMailContributionReceipts[heldFresh] = now.AddDays(-(days - 1));
+        });
+
+        Assert.NotNull(store.TryReserveMailContributionKeys([new string('7', 64)], now, maximumKeys: 100));
+
+        var after = store.Get();
+        Assert.DoesNotContain(oldKey, after.AcceptedMailContributionReceipts.Keys);
+        Assert.Contains(freshKey, after.AcceptedMailContributionReceipts.Keys);
+        Assert.DoesNotContain(heldOld, after.HeldLegacyMailContributionReceipts.Keys);
+        Assert.Contains(heldFresh, after.HeldLegacyMailContributionReceipts.Keys);
+    }
+
+    [Fact]
+    public void 收據保留期_必須涵蓋最長回看窗口且遠小於舊值()
+    {
+        // 14 天補寄窗 + 週報前期 14 天 = 28 天；保留期至少要蓋住，且不再是 180 天。
+        Assert.True(MailNotifyStateStore.ContributionReceiptRetentionDays >= 28);
+        Assert.True(MailNotifyStateStore.ContributionReceiptRetentionDays < 90);
+    }
+
+    [Fact]
+    public async Task 連線被拒_真實sender對本機未開port_判為連線前失敗並釋放預約()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var sender = new SystemNetSmtpMailSender();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var error = await Xunit.Record.ExceptionAsync(() => sender.SendAsync(
+            new SmtpConnectionSpec("127.0.0.1", port, false, "", null),
+            new MailMessageSpec("from@test.local", ["to@test.local"], "s", "b"), cts.Token));
+
+        Assert.NotNull(error);
+        var chain = new List<string>();
+        for (var e = error; e != null; e = e.InnerException) chain.Add(e.GetType().Name);
+        Assert.True(MailNotificationService.IsConnectionEstablishmentFailure(error!),
+            "實際例外鏈：" + string.Join(" -> ", chain));
+
+        var store = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var key = new string('A', 64);
+        var now = DateTime.UtcNow;
+        var id = store.TryReserveMailContributionKeys([key], now, maximumKeys: 10)!;
+        Assert.True(store.MarkMailContributionAttemptStarted(id, now));
+        var outcome = MailNotificationService.IsConnectionEstablishmentFailure(error!)
+            ? MailContributionReservationOutcome.DefinitelyRejected : MailContributionReservationOutcome.Unknown;
+        Assert.True(store.CompleteMailContributionReservation(id, outcome, now));
+        Assert.NotNull(store.TryReserveMailContributionKeys([key], now, maximumKeys: 10));
+    }
+
+    [Fact]
+    public void 連線層判定_DATA後逾時或一般SmtpException仍為不確定()
+    {
+        var generalSmtp = new System.Net.Mail.SmtpException(System.Net.Mail.SmtpStatusCode.GeneralFailure, "timeout after DATA");
+        Assert.False(MailNotificationService.IsConnectionEstablishmentFailure(generalSmtp));
+        var ioTimeout = new System.Net.Mail.SmtpException("failure",
+            new IOException("read", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)));
+        Assert.False(MailNotificationService.IsConnectionEstablishmentFailure(ioTimeout));
+        Assert.False(MailNotificationService.IsConnectionEstablishmentFailure(new TimeoutException()));
+        // 伺服器已回覆（有明確狀態碼）的例外，即使內含 SocketException 也不算連線前失敗
+        var replied = new System.Net.Mail.SmtpException(System.Net.Mail.SmtpStatusCode.MailboxBusy, "busy");
+        Assert.False(MailNotificationService.IsConnectionEstablishmentFailure(replied));
+    }
+
+    [Theory]
+    [InlineData(System.Net.Sockets.SocketError.ConnectionRefused)]
+    [InlineData(System.Net.Sockets.SocketError.HostNotFound)]
+    [InlineData(System.Net.Sockets.SocketError.NetworkUnreachable)]
+    [InlineData(System.Net.Sockets.SocketError.HostUnreachable)]
+    public void 連線層判定_連線建立前的SocketError皆為確定未送出(System.Net.Sockets.SocketError code)
+    {
+        var inner = new System.Net.Sockets.SocketException((int)code);
+        Assert.True(MailNotificationService.IsConnectionEstablishmentFailure(
+            new System.Net.Mail.SmtpException("Failure sending mail.", new IOException("x", inner))));
+    }
+
+    [Fact]
+    public void 連線層判定_TLS交握失敗為確定未送出()
+    {
+        var tls = new System.Security.Authentication.AuthenticationException("handshake");
+        Assert.True(MailNotificationService.IsConnectionEstablishmentFailure(
+            new System.Net.Mail.SmtpException("Failure sending mail.", tls)));
+    }
+
+    [Fact]
+    public void AcceptedReservationCommitsItsReservedReceiptAndKnownSingleRecipientRejectionReleasesIt()
+    {
+        var store = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var acceptedKey = new string('C', 64);
+        var rejectedKey = new string('D', 64);
+        var now = DateTime.UtcNow;
+
+        var accepted = store.TryReserveMailContributionKeys([acceptedKey], now, maximumKeys: 2)!;
+        Assert.True(store.MarkMailContributionAttemptStarted(accepted, now));
+        Assert.True(store.CompleteMailContributionReservation(accepted,
+            MailContributionReservationOutcome.Accepted, now));
+        Assert.Contains(acceptedKey, store.Get().AcceptedMailContributionReceipts.Keys);
+        Assert.Null(store.TryReserveMailContributionKeys([acceptedKey], now, maximumKeys: 2));
+
+        var rejected = store.TryReserveMailContributionKeys([rejectedKey], now, maximumKeys: 2)!;
+        Assert.True(store.MarkMailContributionAttemptStarted(rejected, now));
+        Assert.True(store.CompleteMailContributionReservation(rejected,
+            MailContributionReservationOutcome.DefinitelyRejected, now));
+        Assert.NotNull(store.TryReserveMailContributionKeys([rejectedKey], now, maximumKeys: 2));
+    }
+
+    [Fact]
+    public void RenderedIssueSelectionAndReceiptScopeUseTheSameTruncatedEventRows()
+    {
+        var issues = Enumerable.Range(0, 3).Select(index => new LogIssueSignature
+        {
+            LogName = "Application", Source = $"EV{index}", EventId = index + 1,
+            EventKey = $"EV{index}|{index + 1}", Severity = IssueSeverity.High
+        }).ToArray();
+        var record = Record(1, "host", Yesterday, RiskLevels.High, issues: issues);
+        record.RecordId = 17;
+        var rows = issues.Select(issue => new MailIssueRow(issue.Source, issue.EventId, "Application",
+            1, 0, MailIssueBucket.New, (int)issue.Severity)).ToArray();
+        var current = issues.Select(issue => new MailIssueHostDayContribution(issue.Source, issue.EventId,
+            1, Yesterday, (int)issue.Severity, record.RecordId, "17|1",
+            JsonSerializer.Serialize(issue), issue.EventKey)).ToArray();
+
+        var rendered = MailNotificationService.CreateRenderedMailContributions([record], rows,
+            new MailIssueContributionScope(current, []), rowLimit: 2);
+
+        Assert.Equal(2, rendered.Rows!.Count);
+        Assert.Equal(2, Assert.Single(rendered.Records).TopIssues.Count);
+        Assert.Equal(2, rendered.Scope!.Current.Count);
+        var body = new StringBuilder();
+        var append = typeof(MailNotificationService).GetMethod("AppendIssueRows",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        append.Invoke(null, [body, rendered.Rows.ToList(), 2, rows.Length]);
+        Assert.Contains("EV0/1", body.ToString());
+        Assert.Contains("EV1/2", body.ToString());
+        Assert.DoesNotContain("EV2/3", body.ToString());
+        // 渲染列已截在上限內，截斷前的總數仍要告訴收件人還有幾個沒列出。
+        Assert.Contains("其餘 1 個問題", body.ToString());
     }
 
     [Fact]
@@ -261,7 +721,7 @@ public class MailNotificationServiceTests : IDisposable
         CreateViewAllAccount("ops@test.local");
         EnableMail(s => s.MailUrgentEnabled = true);
         var host = _hosts.Upsert(new WebHost { HostName = "host1" });
-        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High));
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: DigestIssue("disk", 153)));
         _issueAggregates.Result.Add(new IssueAggregate
         {
             Source = "disk", EventId = 153, Category = "Storage",
@@ -409,6 +869,48 @@ public class MailNotificationServiceTests : IDisposable
         Assert.Contains(_sender.Sent, s => s.Message.To[0] == "owner1@test.local" && s.Message.Body.Contains("host1"));
     }
 
+    /// <summary>
+    /// G3：收件人資格單一出口。停用的主機負責人在即時、每日、每週三條路徑都不該收到含主機名與日期的信；
+    /// 同一個設定下啟用中的負責人照常收到（證明不是整條路徑都沒寄）。交辦摘要見 WorkOrderDigestTests.E4。
+    /// </summary>
+    [Theory]
+    [InlineData("urgent")]
+    [InlineData("daily")]
+    [InlineData("weekly")]
+    public async Task G3_停用的主機負責人不收信_啟用的負責人照常收(string lane)
+    {
+        CreateViewAllAccount("ops@test.local");
+        var disabledOwner = _users.Upsert(new WebUser { Account = "owner-off", Email = "off@test.local", Active = false });
+        var activeOwner = _users.Upsert(new WebUser { Account = "owner-on", Email = "on@test.local", Active = true });
+        var hostOff = _hosts.Upsert(new WebHost { HostName = "host-off", OwnerUserIds = new List<long> { disabledOwner.UserId } });
+        var hostOn = _hosts.Upsert(new WebHost { HostName = "host-on", OwnerUserIds = new List<long> { activeOwner.UserId } });
+        // 每日與每週用固定時鐘（2026-08-11 是星期二）；即時通知的主機日以昨天為準（與本檔其他即時通知案例相同）
+        var now = new DateTime(2026, 8, 11, 9, 0, 0);
+        var day = lane == "urgent" ? Yesterday : now.Date.AddDays(-1);
+        EnableMail(s =>
+        {
+            s.MailNotifyHostOwners = true;
+            s.MailMinRiskLevel = RiskLevels.Medium;
+            s.MailUrgentEnabled = lane == "urgent";
+            s.MailDailyEnabled = lane == "daily";
+            s.MailDailyTime = "08:00";
+            s.MailWeeklyEnabled = lane == "weekly";
+            s.MailWeeklyDayOfWeek = "Tuesday";
+            s.MailWeeklyTime = "08:00";
+        });
+        _records.Add(Record(hostOff.HostId, "host-off", day, RiskLevels.High));
+        _records.Add(Record(hostOn.HostId, "host-on", day, RiskLevels.High));
+        var service = Create();
+
+        if (lane == "urgent") await service.NotifyAfterRunAsync();
+        else await service.CheckAndSendDailyWeeklyAsync(now);
+
+        var recipients = _sender.Sent.SelectMany(s => s.Message.To).ToList();
+        Assert.Contains("ops@test.local", recipients);
+        Assert.Contains("on@test.local", recipients);
+        Assert.DoesNotContain("off@test.local", recipients);
+    }
+
     /// <summary>負責人信箱與全域收件人相同（不分大小寫）時，不重複收信——他已經在全域信
     /// 裡看到全部內容，不需要再收一封只列自己主機的信。</summary>
     [Fact]
@@ -441,7 +943,7 @@ public class MailNotificationServiceTests : IDisposable
         var host = _hosts.Upsert(new WebHost { HostName = "host1", OwnerUserIds = new List<long> { hostOwner.UserId } });
         _issueOwners.Upsert(new IssueProfile { SourceName = "disk", EventId = 153, OwnerUserIds = new List<long> { issueOwner.UserId } });
         EnableMail(s => { s.MailUrgentEnabled = true; s.MailNotifyHostOwners = true; });
-        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: Issue("disk", 153)));
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: DigestIssue("disk", 153)));
 
         await Create().NotifyAfterRunAsync();
 
@@ -459,11 +961,59 @@ public class MailNotificationServiceTests : IDisposable
         var host = _hosts.Upsert(new WebHost { HostName = "host1", OwnerUserIds = new List<long> { hostOwner.UserId } });
         _issueOwners.Upsert(new IssueProfile { SourceName = "network", EventId = 999, OwnerUserIds = new List<long> { hostOwner.UserId } });
         EnableMail(s => { s.MailUrgentEnabled = true; s.MailNotifyHostOwners = true; });
-        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: Issue("disk", 153)));
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: DigestIssue("disk", 153)));
 
         await Create().NotifyAfterRunAsync();
 
         Assert.Contains(_sender.Sent, s => s.Message.To[0] == "hostowner@test.local");
+    }
+
+    /// <summary>命中問題負責人規則的問題若被抑制（含靜音），不觸發問題負責人路由，落回主機負責人。</summary>
+    [Fact]
+    public async Task NotifyAfterRunAsync_命中負責人規則的問題被抑制時不通知問題負責人而落回主機負責人()
+    {
+        CreateViewAllAccount("ops@test.local");
+        var hostOwner = _users.Upsert(new WebUser { Account = "hostowner", Email = "hostowner@test.local", Active = true });
+        var issueOwner = _users.Upsert(new WebUser { Account = "issueowner", Email = "issueowner@test.local", Active = true });
+        var host = _hosts.Upsert(new WebHost { HostName = "host1", OwnerUserIds = new List<long> { hostOwner.UserId } });
+        _issueOwners.Upsert(new IssueProfile { SourceName = "disk", EventId = 153, OwnerUserIds = new List<long> { issueOwner.UserId } });
+        EnableMail(s => { s.MailUrgentEnabled = true; s.MailNotifyHostOwners = true; });
+
+        var issue = Issue("disk", 153);
+        issue.Suppressed = true;
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: issue));
+
+        await Create().NotifyAfterRunAsync();
+
+        Assert.Equal(2, _sender.Sent.Count);   // 全域收件人 ops + 主機負責人 hostowner
+        Assert.Contains(_sender.Sent, s => s.Message.To[0] == "hostowner@test.local" && s.Message.Body.Contains("host1"));
+        Assert.DoesNotContain(_sender.Sent, s => s.Message.To[0] == "issueowner@test.local");
+    }
+
+    /// <summary>同日有多個問題命中負責人規則時，被抑制問題的負責人不收到，但未抑制問題的負責人仍正常收到，且不落回主機負責人。</summary>
+    [Fact]
+    public async Task NotifyAfterRunAsync_同日另有未抑制問題命中時問題負責人仍收到()
+    {
+        CreateViewAllAccount("ops@test.local");
+        var hostOwner = _users.Upsert(new WebUser { Account = "hostowner", Email = "hostowner@test.local", Active = true });
+        var ownerA = _users.Upsert(new WebUser { Account = "ownera", Email = "ownera@test.local", Active = true });
+        var ownerB = _users.Upsert(new WebUser { Account = "ownerb", Email = "ownerb@test.local", Active = true });
+        var host = _hosts.Upsert(new WebHost { HostName = "host1", OwnerUserIds = new List<long> { hostOwner.UserId } });
+        _issueOwners.Upsert(new IssueProfile { SourceName = "disk", EventId = 153, OwnerUserIds = new List<long> { ownerA.UserId } });
+        _issueOwners.Upsert(new IssueProfile { SourceName = "network", EventId = 999, OwnerUserIds = new List<long> { ownerB.UserId } });
+        EnableMail(s => { s.MailUrgentEnabled = true; s.MailNotifyHostOwners = true; });
+
+        var issueA = Issue("disk", 153);
+        issueA.Suppressed = true;
+        var issueB = Issue("network", 999);
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: new[] { issueA, issueB }));
+
+        await Create().NotifyAfterRunAsync();
+
+        Assert.Equal(2, _sender.Sent.Count);   // 全域收件人 ops + 問題負責人 ownerb
+        Assert.Contains(_sender.Sent, s => s.Message.To[0] == "ownerb@test.local" && s.Message.Body.Contains("host1"));
+        Assert.DoesNotContain(_sender.Sent, s => s.Message.To[0] == "ownera@test.local");
+        Assert.DoesNotContain(_sender.Sent, s => s.Message.To[0] == "hostowner@test.local");
     }
 
     /// <summary>同一批通知裡，不同主機日各自路由到不同對象——這是逐 record 的判定，不是全站開關。</summary>
@@ -477,7 +1027,7 @@ public class MailNotificationServiceTests : IDisposable
         var host2 = _hosts.Upsert(new WebHost { HostName = "host2", OwnerUserIds = new List<long> { hostOwner.UserId } });
         _issueOwners.Upsert(new IssueProfile { SourceName = "disk", EventId = 153, OwnerUserIds = new List<long> { issueOwner.UserId } });
         EnableMail(s => { s.MailUrgentEnabled = true; s.MailNotifyHostOwners = true; });
-        _records.Add(Record(host1.HostId, "host1", Yesterday, RiskLevels.High, issues: Issue("disk", 153)));
+        _records.Add(Record(host1.HostId, "host1", Yesterday, RiskLevels.High, issues: DigestIssue("disk", 153)));
         _records.Add(Record(host2.HostId, "host2", Yesterday, RiskLevels.High, issues: Issue("network", 999)));
 
         await Create().NotifyAfterRunAsync();
@@ -498,7 +1048,7 @@ public class MailNotificationServiceTests : IDisposable
         var host = _hosts.Upsert(new WebHost { HostName = "host1" });
         _issueAggregates.HostIdsForResult = new HashSet<long> { host.HostId };
         EnableMail(s => { s.MailUrgentEnabled = true; s.MailRecipients = new List<string> { "issueowner@test.local" }; });
-        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: Issue("disk", 153)));
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High, issues: DigestIssue("disk", 153)));
 
         await Create().NotifyAfterRunAsync();
 
@@ -905,7 +1455,9 @@ public class MailNotificationServiceTests : IDisposable
     {
         _settingsStore.ThrowOnGet = new InvalidOperationException("blob 讀取失敗");
 
-        await Create().NotifyAfterRunAsync();
+        // 意圖：不擲例外
+        var ex = await Xunit.Record.ExceptionAsync(() => Create().NotifyAfterRunAsync());
+        Assert.Null(ex);
     }
 
     [Fact]
@@ -918,7 +1470,8 @@ public class MailNotificationServiceTests : IDisposable
 
         // SendSafeAsync 內部已 try/catch 到底——這裡不拋例外就是通過，呼叫端（排程輪詢／
         // 執行收尾）不該因為一封信寄失敗而受影響
-        await Create().NotifyAfterRunAsync();
+        var ex = await Xunit.Record.ExceptionAsync(() => Create().NotifyAfterRunAsync());
+        Assert.Null(ex);
     }
 
     // ── CheckAndSendDailyWeeklyAsync：每日／每週定時彙總 ────────────────────
@@ -1040,7 +1593,7 @@ public class MailNotificationServiceTests : IDisposable
         var to = now.Date.AddDays(-1);
         var host1 = _hosts.Upsert(new WebHost { HostName = "host1" });
         _records.Add(Record(host1.HostId, "host1", to.AddDays(-1), RiskLevels.High));
-        _records.Add(Record(host1.HostId, "host1", to, RiskLevels.Medium));
+        _records.Add(Record(host1.HostId, "host1", to, RiskLevels.Medium, issues: DigestIssue("disk", 153)));
         _records.Add(Record(host1.HostId, "host1", to.AddDays(-9), RiskLevels.High));   // 窗口外，不計入
         _handlings.Save(new RecordHandling { HostName = "host1", Date = to.AddDays(-1), Status = HandlingStatuses.Open });
         _issueAggregates.Result.Add(new IssueAggregate
@@ -1197,6 +1750,953 @@ public class MailNotificationServiceTests : IDisposable
         await Create().NotifyEscalationAsync(Notice());
 
         Assert.Empty(_sender.Sent);
+    }
+
+    // ── 週報靜音中問題段（回饋第 47 輪 E-1e）─────────────────────────────────────
+
+    [Fact]
+    public async Task 週報_有目前靜音中的問題時附靜音段()
+    {
+        CreateViewAllAccount("ops@test.local");
+        var now = new DateTime(2026, 8, 10, 9, 0, 0);
+        EnableMail(s =>
+        {
+            s.MailWeeklyEnabled = true;
+            s.MailWeeklyDayOfWeek = now.DayOfWeek.ToString();
+            s.MailWeeklyTime = "08:00";
+        });
+        var to = now.Date.AddDays(-1);
+        var host1 = _hosts.Upsert(new WebHost { HostName = "host1" });
+        _records.Add(Record(host1.HostId, "host1", to, RiskLevels.High));
+
+        _issueOwners.Upsert(new IssueProfile
+        {
+            SourceName = "disk",
+            EventId = 153,
+            Mutes = new List<MuteInterval>
+            {
+                new()
+                {
+                    From = now.Date.AddDays(-2),
+                    To = now.Date.AddDays(5),
+                    Reason = "更換硬碟",
+                    ByAccount = "alice"
+                }
+            }
+        });
+        _issueOwners.Upsert(new IssueProfile
+        {
+            SourceName = "DCOM",
+            EventId = 10016,
+            Mutes = new List<MuteInterval>
+            {
+                new()
+                {
+                    From = now.Date.AddDays(-10),
+                    To = now.Date.AddDays(-1),
+                    Reason = "已排查完畢",
+                    ByAccount = "bob"
+                }
+            }
+        });
+
+        await Create().CheckAndSendDailyWeeklyAsync(now);
+
+        var sent = Assert.Single(_sender.Sent);
+        Assert.Contains("目前靜音中的問題（共 1 個，到期後恢復告警）：", sent.Message.Body);
+        Assert.Contains($"disk/153：靜音至 {now.Date.AddDays(5):yyyy-MM-dd}", sent.Message.Body);
+        // 第 79 輪批次 G13：管理者填的原因與設定者帳號不寄給收件人
+        Assert.DoesNotContain("更換硬碟", sent.Message.Body);
+        Assert.DoesNotContain("alice", sent.Message.Body);
+        Assert.DoesNotContain("DCOM/10016", sent.Message.Body);
+        Assert.DoesNotContain("已排查完畢", sent.Message.Body);
+        // 收件人不一定有 Maintain：不指向需要管理權限的頁面，改請洽管理者
+        Assert.Contains("靜音原因與設定者請洽站台管理者", sent.Message.Body);
+        Assert.DoesNotContain("問題負責與靜音頁", sent.Message.Body);
+    }
+
+    [Fact]
+    public async Task 週報_沒有靜音中的問題時不出現靜音段()
+    {
+        CreateViewAllAccount("ops@test.local");
+        var now = new DateTime(2026, 8, 10, 9, 0, 0);
+        EnableMail(s =>
+        {
+            s.MailWeeklyEnabled = true;
+            s.MailWeeklyDayOfWeek = now.DayOfWeek.ToString();
+            s.MailWeeklyTime = "08:00";
+        });
+        var to = now.Date.AddDays(-1);
+        var host1 = _hosts.Upsert(new WebHost { HostName = "host1" });
+        _records.Add(Record(host1.HostId, "host1", to, RiskLevels.High));
+
+        _issueOwners.Upsert(new IssueProfile
+        {
+            SourceName = "DCOM",
+            EventId = 10016,
+            Mutes = new List<MuteInterval>
+            {
+                new()
+                {
+                    From = now.Date.AddDays(-10),
+                    To = now.Date.AddDays(-1),
+                    Reason = "已過期",
+                    ByAccount = "bob"
+                }
+            }
+        });
+
+        await Create().CheckAndSendDailyWeeklyAsync(now);
+
+        var sent = Assert.Single(_sender.Sent);
+        Assert.DoesNotContain("目前靜音中的問題", sent.Message.Body);
+    }
+
+    [Fact]
+    public async Task 摘要信_過期狀態下第一封含警示_隔天不含()
+    {
+        CreateViewAllAccount("ops@test.local");
+        EnableMail(s =>
+        {
+            s.MailDailyEnabled = true;
+            s.MailDailyTime = "08:00";
+        });
+
+        var now1 = DateTime.Today.AddHours(9);
+        // 直接寫 blob：ScheduleOptionsStore.Update 會把 UpdatedAt 蓋成現在，無法模擬「排程早已啟用」
+        _fx.Blob("schedule_options").Mutate(_ =>
+        {
+            var opt = new ScheduleOptions { Enabled = true, UpdatedAt = now1.AddHours(-72) };
+            return (System.Text.Json.JsonSerializer.Serialize(opt, LfJsonOptions.Pretty), opt);
+        });
+        var runId = _batchRuns.StartRun(new BatchRun
+        {
+            HostName = "host1",
+            StartedAt = now1.AddHours(-73),
+            Trigger = "schedule"
+        });
+        _batchRuns.FinishRun(new BatchRun
+        {
+            RunId = runId,
+            HostName = "host1",
+            StartedAt = now1.AddHours(-73),
+            FinishedAt = now1.AddHours(-72),
+            Trigger = "schedule",
+            ExitCode = 0
+        });
+
+        var service = Create();
+
+        await service.CheckAndSendDailyWeeklyAsync(now1);
+
+        var sent1 = Assert.Single(_sender.Sent);
+        Assert.Contains("超過 48 小時沒有成功更新", sent1.Message.Body);
+
+        _sender.Sent.Clear();
+
+        var now2 = now1.AddDays(1);
+        await service.CheckAndSendDailyWeeklyAsync(now2);
+
+        var sent2 = Assert.Single(_sender.Sent);
+        Assert.DoesNotContain("超過 48 小時沒有成功更新", sent2.Message.Body);
+    }
+
+    [Fact]
+    public async Task 摘要信_過期狀態下過了7天再次含警示()
+    {
+        CreateViewAllAccount("ops@test.local");
+        EnableMail(s =>
+        {
+            s.MailDailyEnabled = true;
+            s.MailDailyTime = "08:00";
+        });
+
+        var now1 = DateTime.Today.AddHours(9);
+        // 直接寫 blob：ScheduleOptionsStore.Update 會把 UpdatedAt 蓋成現在，無法模擬「排程早已啟用」
+        _fx.Blob("schedule_options").Mutate(_ =>
+        {
+            var opt = new ScheduleOptions { Enabled = true, UpdatedAt = now1.AddHours(-72) };
+            return (System.Text.Json.JsonSerializer.Serialize(opt, LfJsonOptions.Pretty), opt);
+        });
+        var runId = _batchRuns.StartRun(new BatchRun
+        {
+            HostName = "host1",
+            StartedAt = now1.AddHours(-73),
+            Trigger = "schedule"
+        });
+        _batchRuns.FinishRun(new BatchRun
+        {
+            RunId = runId,
+            HostName = "host1",
+            StartedAt = now1.AddHours(-73),
+            FinishedAt = now1.AddHours(-72),
+            Trigger = "schedule",
+            ExitCode = 0
+        });
+
+        var service = Create();
+
+        await service.CheckAndSendDailyWeeklyAsync(now1);
+        var sent1 = Assert.Single(_sender.Sent);
+        Assert.Contains("超過 48 小時沒有成功更新", sent1.Message.Body);
+
+        _sender.Sent.Clear();
+
+        var now7 = now1.AddDays(7);
+        await service.CheckAndSendDailyWeeklyAsync(now7);
+
+        var sent7 = Assert.Single(_sender.Sent);
+        Assert.Contains("超過 48 小時沒有成功更新", sent7.Message.Body);
+    }
+
+    [Fact]
+    public async Task 郵件貢獻帳本滿載_收件人本輪略過並記WARN()
+    {
+        const string recipient = "ledger-full@test.local";
+        CreateViewAllAccount(recipient);
+        EnableMail(settings =>
+        {
+            settings.MailOnRunCompleted = false;
+            settings.MailUrgentEnabled = true;
+            settings.MailDailyEnabled = false;
+            settings.MailMinRiskLevel = RiskLevels.Medium;
+            settings.MailRecipients = [recipient];
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "ledger-full", Active = true, Source = "netiq" });
+        var issue = new LogIssueSignature
+        {
+            Source = "APP", EventId = 1, EventKey = "APP|1", LogName = "Application",
+            Severity = IssueSeverity.High, ElevatesDayRisk = true
+        };
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High, issues: issue);
+        record.RecordId = 5301;
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        _issueAggregates.AggregateOverride = (from, to) => from.Date <= Yesterday && to.Date >= Yesterday
+            ? [new IssueAggregate
+            {
+                Source = issue.Source, EventId = issue.EventId, Category = "Application",
+                MaxSeverityRank = (int)IssueSeverity.High, ElevatesDayRisk = true, HostCount = 1,
+                DayCount = 1, ActiveDays = 1, FirstSeen = Yesterday, LastSeen = Yesterday,
+                IssueKeys = [issue.EventKey]
+            }]
+            : [];
+        var root = Path.Combine(Path.GetTempPath(), "lf-mail-ledger-full-" + Guid.NewGuid().ToString("N"));
+        var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, root);
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+        workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
+        var digest = new MailIssueDigest(_issueAggregates,
+            new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore),
+            _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+
+        // 先把帳本佔滿（上限注入 3）：三把已接受的 key，新收件人的內容放不進去。
+        var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var now = DateTime.UtcNow;
+        var filled = state.TryReserveMailContributionKeys([new string('1', 64), new string('2', 64), new string('3', 64)], now, maximumKeys: 3)!;
+        Assert.True(state.MarkMailContributionAttemptStarted(filled, now));
+        Assert.True(state.CompleteMailContributionReservation(filled, MailContributionReservationOutcome.Accepted, now));
+        Assert.Equal(3, state.Get().AcceptedMailContributionReceipts.Count);
+
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+            _records, _handlings, state, _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+            _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow, acceptedMailContributionLimit: 3);
+
+        var target = new NLog.Targets.MemoryTarget("ledger-full-capture-" + Guid.NewGuid().ToString("N")) { Layout = "${level}|${message}" };
+        var config = NLog.LogManager.Configuration ??= new NLog.Config.LoggingConfiguration();
+        config.AddTarget(target);
+        var rule = new NLog.Config.LoggingRule("*", NLog.LogLevel.Warn, target);
+        config.LoggingRules.Add(rule);
+        NLog.LogManager.ReconfigExistingLoggers();
+        try
+        {
+            await service.NotifyAfterRunAsync();
+
+            Assert.Empty(_sender.Sent);
+            Assert.Equal(3, state.Get().AcceptedMailContributionReceipts.Count);
+            Assert.Contains(target.Logs, line => line.Contains("郵件貢獻帳本已滿（3/3）") && line.Contains(recipient));
+        }
+        finally
+        {
+            config.LoggingRules.Remove(rule);
+            NLog.LogManager.ReconfigExistingLoggers();
+        }
+    }
+
+    /// <summary>帳本狀態測試共用情境：一位收件人、一筆高風險記錄；limit 為 null 時用預設上限。</summary>
+    private (MailNotificationService Service, MailNotifyStateStore State) CreateLedgerScenario(
+        string recipient, int? limit, int prefill)
+    {
+        CreateViewAllAccount(recipient);
+        EnableMail(settings =>
+        {
+            settings.MailOnRunCompleted = false;
+            settings.MailUrgentEnabled = true;
+            settings.MailDailyEnabled = false;
+            settings.MailMinRiskLevel = RiskLevels.Medium;
+            settings.MailRecipients = [recipient];
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "ledger-status", Active = true, Source = "netiq" });
+        var issue = new LogIssueSignature
+        {
+            Source = "APP", EventId = 1, EventKey = "APP|1", LogName = "Application",
+            Severity = IssueSeverity.High, ElevatesDayRisk = true
+        };
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High, issues: issue);
+        record.RecordId = 5302;
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        _issueAggregates.AggregateOverride = (from, to) => from.Date <= Yesterday && to.Date >= Yesterday
+            ? [new IssueAggregate
+            {
+                Source = issue.Source, EventId = issue.EventId, Category = "Application",
+                MaxSeverityRank = (int)IssueSeverity.High, ElevatesDayRisk = true, HostCount = 1,
+                DayCount = 1, ActiveDays = 1, FirstSeen = Yesterday, LastSeen = Yesterday,
+                IssueKeys = [issue.EventKey]
+            }]
+            : [];
+        var root = Path.Combine(Path.GetTempPath(), "lf-mail-ledger-status-" + Guid.NewGuid().ToString("N"));
+        var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, root);
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+        workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
+        var digest = new MailIssueDigest(_issueAggregates,
+            new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore),
+            _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+
+        var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        if (prefill > 0)
+        {
+            var now = DateTime.UtcNow;
+            var keys = Enumerable.Range(1, prefill).Select(i => new string((char)('0' + i), 64)).ToArray();
+            var filled = state.TryReserveMailContributionKeys(keys, now, maximumKeys: prefill)!;
+            Assert.True(state.MarkMailContributionAttemptStarted(filled, now));
+            Assert.True(state.CompleteMailContributionReservation(filled, MailContributionReservationOutcome.Accepted, now));
+        }
+        var service = limit is { } l
+            ? new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+                _records, _handlings, state, _freshness,
+                new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+                _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow, acceptedMailContributionLimit: l)
+            : new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+                _records, _handlings, state, _freshness,
+                new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+                _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow);
+        return (service, state);
+    }
+
+    [Fact]
+    public async Task 郵件貢獻帳本滿載_狀態回報佔用數上限與最近略過的收件人()
+    {
+        const string recipient = "ledger-status-full@test.local";
+        var (service, _) = CreateLedgerScenario(recipient, limit: 3, prefill: 3);
+
+        var before = service.GetContributionLedgerStatus();
+        Assert.Equal(3, before.OccupiedKeys);
+        Assert.Equal(3, before.Limit);
+        Assert.Null(before.LastFullAtUtc);
+        Assert.Null(before.LastFullRecipient);
+
+        var started = DateTime.UtcNow;
+        await service.NotifyAfterRunAsync();
+
+        Assert.Empty(_sender.Sent);
+        var status = service.GetContributionLedgerStatus();
+        Assert.Equal(3, status.OccupiedKeys);
+        Assert.Equal(3, status.Limit);
+        Assert.Equal(recipient, status.LastFullRecipient);
+        Assert.NotNull(status.LastFullAtUtc);
+        Assert.True(status.LastFullAtUtc >= started.AddSeconds(-1));
+    }
+
+    [Fact]
+    public async Task 郵件貢獻帳本滿載_同一收件人一小時內只寫一次警告_健康細節照常更新()
+    {
+        const string recipient = "ledger-warn-throttle@test.local";
+        var (service, _) = CreateLedgerScenario(recipient, limit: 3, prefill: 3);
+
+        var target = new NLog.Targets.MemoryTarget("ledger-throttle-capture-" + Guid.NewGuid().ToString("N")) { Layout = "${level}|${message}" };
+        var config = NLog.LogManager.Configuration ??= new NLog.Config.LoggingConfiguration();
+        config.AddTarget(target);
+        var rule = new NLog.Config.LoggingRule("*", NLog.LogLevel.Warn, target);
+        config.LoggingRules.Add(rule);
+        NLog.LogManager.ReconfigExistingLoggers();
+        try
+        {
+            await service.NotifyAfterRunAsync();
+            var firstFullAt = service.GetContributionLedgerStatus().LastFullAtUtc;
+            Assert.NotNull(firstFullAt);
+            await Task.Delay(20);
+            await service.NotifyAfterRunAsync();
+            await service.NotifyAfterRunAsync();
+
+            Assert.Empty(_sender.Sent);
+            Assert.Single(target.Logs, line => line.Contains("郵件貢獻帳本已滿") && line.Contains(recipient));
+            var status = service.GetContributionLedgerStatus();
+            Assert.Equal(recipient, status.LastFullRecipient);
+            Assert.True(status.LastFullAtUtc > firstFullAt, "略過警告被節流時，健康細節的最近滿載時間仍應更新");
+        }
+        finally
+        {
+            config.LoggingRules.Remove(rule);
+            NLog.LogManager.ReconfigExistingLoggers();
+        }
+    }
+
+    [Fact]
+    public void 郵件貢獻帳本狀態_佔用數拆成五個分項且加總等於佔用數()
+    {
+        var (service, state) = CreateLedgerScenario("ledger-breakdown@test.local", limit: null, prefill: 3);
+        var now = DateTime.UtcNow;
+        state.Update(s =>
+        {
+            s.HeldLegacyMailContributionReceipts[new string('a', 64)] = now;
+            s.HeldLegacyMailContributionReceipts[new string('b', 64)] = now;
+            s.MailContributionReservations[new string('c', 64)] = new MailContributionReservation { ReservationId = "r", Status = "reserved", CreatedAtUtc = now };
+            s.MailContributionReservations[new string('d', 64)] = new MailContributionReservation { ReservationId = "a", Status = "attempted", CreatedAtUtc = now };
+            s.MailContributionReservations[new string('e', 64)] = new MailContributionReservation { ReservationId = "a", Status = "attempted", CreatedAtUtc = now };
+            s.MailContributionReservations[new string('f', 64)] = new MailContributionReservation { ReservationId = "u", Status = "unknown", CreatedAtUtc = now };
+        });
+
+        var status = service.GetContributionLedgerStatus();
+
+        Assert.Equal(3, status.AcceptedKeys);
+        Assert.Equal(2, status.HeldKeys);
+        Assert.Equal(1, status.ReservedKeys);
+        Assert.Equal(2, status.AttemptedKeys);
+        Assert.Equal(1, status.UnknownKeys);
+        Assert.Equal(status.OccupiedKeys,
+            status.AcceptedKeys + status.HeldKeys + status.ReservedKeys + status.AttemptedKeys + status.UnknownKeys);
+    }
+
+    [Fact]
+    public void 郵件貢獻帳本狀態_已逾時的reserved不計入預約數()
+    {
+        var (service, state) = CreateLedgerScenario("ledger-stale@test.local", limit: null, prefill: 0);
+        var now = DateTime.UtcNow;
+        state.Update(s =>
+        {
+            s.MailContributionReservations[new string('1', 64)] = new MailContributionReservation { ReservationId = "old", Status = "reserved", CreatedAtUtc = now.AddMinutes(-6) };
+            s.MailContributionReservations[new string('2', 64)] = new MailContributionReservation { ReservationId = "new", Status = "reserved", CreatedAtUtc = now.AddMinutes(-1) };
+        });
+
+        var status = service.GetContributionLedgerStatus();
+
+        Assert.Equal(1, status.ReservedKeys);
+    }
+
+    [Fact]
+    public async Task 郵件貢獻帳本未滿_正常寄送後不記為滿載()
+    {
+        const string recipient = "ledger-status-ok@test.local";
+        var (service, _) = CreateLedgerScenario(recipient, limit: null, prefill: 0);
+
+        await service.NotifyAfterRunAsync();
+
+        Assert.NotEmpty(_sender.Sent);
+        var status = service.GetContributionLedgerStatus();
+        Assert.True(status.OccupiedKeys > 0);
+        Assert.Equal(12000, status.Limit);
+        Assert.Null(status.LastFullAtUtc);
+        Assert.Null(status.LastFullRecipient);
+    }
+
+    private static LogIssueSignature ActionablePrtg() => new()
+    {
+        LogName = "PRTG", Source = "PRTG:disk_free_trend", EventId = 0,
+        EventKey = "prtg:disk_free_trend:10:core:resource", ElevatesDayRisk = true,
+        Severity = IssueSeverity.High
+    };
+
+    [Fact]
+    public async Task PRTG晚到finding不重寄即時通知_只進摘要()
+    {
+        CreateViewAllAccount("ops@test.local");
+        var host = _hosts.Upsert(new WebHost { HostName = "host", Active = true });
+        EnableMail(s => { s.MailUrgentEnabled = true; s.PrtgEnabled = true; });
+        var record = Record(host.HostId, "host", Yesterday, RiskLevels.High);
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        var service = Create();
+        await service.NotifyAfterRunAsync();
+        record.TopIssues.Add(ActionablePrtg());
+        await service.NotifyAfterRunAsync();
+        await service.NotifyAfterRunAsync();
+        // PRTG finding 只進摘要信：即時通知的判斷先剔除 PRTG，同一主機日不因晚到的 PRTG 重寄。
+        Assert.Single(_sender.Sent);
+    }
+
+    [Fact]
+    public async Task 只有PRTG撐起的高風險不建立即時通知()
+    {
+        var host = _hosts.Upsert(new WebHost { HostName = "host", Active = true });
+        EnableMail(s => { s.MailUrgentEnabled = true; s.PrtgEnabled = true; });
+        var record = Record(host.HostId, "host", Yesterday, RiskLevels.High, issues: ActionablePrtg());
+        record.LogSource = AnalysisLogSource.Netiq; _records.Add(record);
+        await Create().NotifyAfterRunAsync();
+        var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state")).Get();
+        Assert.Empty(state.UrgentSentKeys);
+        Assert.Empty(state.UrgentOutbox);
+        Assert.Empty(_sender.Attempts);
+    }
+
+    [Theory]
+    [InlineData("failed-or-unknown")]
+    [InlineData("sending-result-unknown")]
+    public async Task NetiqUrgentStatisticsOnlyRecipientTracksFailureThenAcceptedRetry(string legacyRecipientStatus)
+    {
+        // A free-text global address receives only the statistics block. It has no issue-detail
+        // coverage, but a completed SMTP delivery must still be reflected in the intent status.
+        EnableMail(s =>
+        {
+            s.MailOnRunCompleted = false;
+            s.MailUrgentEnabled = true;
+            s.MailNotifyHostOwners = false;
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "host", Active = true, Source = "netiq" });
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High);
+        record.RecordId = 4001;
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        _sender.ThrowOnSendForRecipient = "ops@test.local";
+        var workflowRoot = Path.Combine(Path.GetTempPath(), "lf-mail-stat-workflow-" + Guid.NewGuid().ToString("N"));
+        var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, workflowRoot);
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+        workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+            _issueOwners, _issueAggregates, workflow: workflow);
+
+        try
+        {
+        await service.NotifyAfterRunAsync();
+        var workflowAfterFailure = workflow.Get(host.HostId, Yesterday)!;
+        Assert.True(workflowAfterFailure.MailPlanClosed);
+        Assert.False(workflowAfterFailure.MailIsComplete);
+        Assert.Single(workflowAfterFailure.MailExpectedPartsByIntent.Values.Single());
+        Assert.Single(workflowAfterFailure.MailFailedPartsByIntent.Values.Single());
+
+        var stateStore = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var key = Assert.Single(stateStore.Get().UrgentOutbox.Keys);
+        var failed = stateStore.Get().UrgentOutbox[key];
+        Assert.Equal("pending", failed.Status);
+        Assert.Equal("failed-or-unknown", failed.Recipients["ops@test.local"]);
+        Assert.Empty(failed.SmtpAcceptedAtUtc);
+        Assert.Empty(stateStore.Get().UrgentSentKeys);
+
+        // Reproduce a persisted legacy status from before statistics-only recipients were
+        // accounted for. The durable failure fact must make this same intent retryable.
+        stateStore.Update(s =>
+        {
+            s.UrgentOutbox[key].Status = "no-qualified-recipient";
+            s.UrgentOutbox[key].Recipients["ops@test.local"] = legacyRecipientStatus;
+        });
+
+        _sender.ThrowOnSendForRecipient = null;
+        await service.RetryPendingUrgentAsync();
+
+        var acceptedState = stateStore.Get();
+        var accepted = Assert.Single(acceptedState.UrgentOutbox.Values);
+        Assert.Equal(key, accepted.Key);
+        Assert.Equal("smtp-accepted", accepted.Status);
+        Assert.Equal("smtp-accepted", accepted.Recipients["ops@test.local"]);
+        Assert.Contains("ops@test.local", accepted.SmtpAcceptedAtUtc.Keys);
+        Assert.Single(acceptedState.UrgentSentKeys);
+        Assert.Equal(2, _sender.Attempts.Count);
+        Assert.Single(_sender.Sent);
+        Assert.DoesNotContain("host", _sender.Sent[0].Message.Body);
+        var workflowAfterAccept = workflow.Get(host.HostId, Yesterday)!;
+        Assert.True(workflowAfterAccept.MailPlanClosed);
+        Assert.True(workflowAfterAccept.MailIsComplete);
+        Assert.Single(workflowAfterAccept.MailDeliveredPartsByIntent.Values.Single());
+        Assert.Empty(workflowAfterAccept.MailFailedPartsByIntent.Values.Single());
+        var deliveryVersion = workflow.CaptureDeliveryVersion(host.HostId, Yesterday, record.RecordId)!;
+        workflow.ReplaceMailPlan(host.HostId, Yesterday, "urgent",
+            new Dictionary<string, IReadOnlyCollection<string>>(), deliveryVersion);
+        workflow.CloseMailPlan(host.HostId, Yesterday, deliveryVersion, ["urgent"], "recipient-plan-evaluated");
+        Assert.False(workflow.Get(host.HostId, Yesterday)!.MailPlanClosed);
+        await service.NotifyAfterRunAsync();
+        Assert.Equal(2, _sender.Attempts.Count);
+        Assert.Single(_sender.Sent);
+        Assert.True(workflow.Get(host.HostId, Yesterday)!.MailIsComplete);
+
+        // An accepted-looking row without its durable UTC recipient receipt is not enough to
+        // recreate the workflow delivery part, and does not trigger another SMTP send.
+        workflow.ReplaceMailPlan(host.HostId, Yesterday, "urgent",
+            new Dictionary<string, IReadOnlyCollection<string>>(), deliveryVersion);
+        workflow.CloseMailPlan(host.HostId, Yesterday, deliveryVersion, ["urgent"], "recipient-plan-evaluated");
+        stateStore.Update(s => s.UrgentOutbox[key].SmtpAcceptedAtUtc.Remove("ops@test.local"));
+        await service.NotifyAfterRunAsync();
+        var missingReceipt = workflow.Get(host.HostId, Yesterday)!;
+        Assert.True(missingReceipt.MailPlanClosed);
+        Assert.False(missingReceipt.MailIsComplete);
+        Assert.Empty(missingReceipt.MailDeliveredPartsByIntent.Values.Single());
+        Assert.Equal(2, _sender.Attempts.Count);
+        Assert.Single(_sender.Sent);
+
+        var acceptedAtUtc = accepted.SmtpAcceptedAtUtc["ops@test.local"];
+        var acceptedIntent = acceptedState.UrgentOutbox[key];
+        var invalidReceipts = new[]
+        {
+            default(DateTime),
+            DateTime.UtcNow.AddMinutes(5),
+            acceptedIntent.CreatedAtUtc.AddTicks(-1)
+        };
+        foreach (var invalidReceipt in invalidReceipts)
+        {
+            workflow.ReplaceMailPlan(host.HostId, Yesterday, "urgent",
+                new Dictionary<string, IReadOnlyCollection<string>>(), deliveryVersion);
+            workflow.CloseMailPlan(host.HostId, Yesterday, deliveryVersion, ["urgent"], "recipient-plan-evaluated");
+            stateStore.Update(s => s.UrgentOutbox[key].SmtpAcceptedAtUtc["ops@test.local"] = invalidReceipt);
+            await service.NotifyAfterRunAsync();
+            var invalid = workflow.Get(host.HostId, Yesterday)!;
+            Assert.True(invalid.MailPlanClosed);
+            Assert.False(invalid.MailIsComplete);
+            Assert.Empty(invalid.MailDeliveredPartsByIntent.Values.Single());
+            Assert.Equal(2, _sender.Attempts.Count);
+            Assert.Single(_sender.Sent);
+        }
+
+        workflow.ReplaceMailPlan(host.HostId, Yesterday, "urgent",
+            new Dictionary<string, IReadOnlyCollection<string>>(), deliveryVersion);
+        workflow.CloseMailPlan(host.HostId, Yesterday, deliveryVersion, ["urgent"], "recipient-plan-evaluated");
+        stateStore.Update(s => s.UrgentOutbox[key].SmtpAcceptedAtUtc["ops@test.local"] = acceptedAtUtc);
+        await service.NotifyAfterRunAsync();
+        Assert.True(workflow.Get(host.HostId, Yesterday)!.MailIsComplete);
+        Assert.Equal(2, _sender.Attempts.Count);
+        Assert.Single(_sender.Sent);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(workflowRoot)) Directory.Delete(workflowRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StatisticsOnlyUrgentAcceptanceAfterParentReplacementDoesNotCloseStaleWorkflowMail()
+    {
+        EnableMail(s =>
+        {
+            s.MailOnRunCompleted = false;
+            s.MailUrgentEnabled = true;
+            s.MailNotifyHostOwners = false;
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "host", Active = true, Source = "netiq" });
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High);
+        record.RecordId = 4011;
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        var workflowRoot = Path.Combine(Path.GetTempPath(), "lf-mail-stat-stale-" + Guid.NewGuid().ToString("N"));
+        var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, workflowRoot);
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+        workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
+        _sender.OnSend = _ => workflow.ParentSucceeded(host.HostId, host.HostName, Yesterday,
+            "replacement", 0, "changed", false, false, parentRecordId: record.RecordId + 1);
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+            _issueOwners, _issueAggregates, workflow: workflow);
+        try
+        {
+            await service.NotifyAfterRunAsync();
+            var replaced = workflow.Get(host.HostId, Yesterday)!;
+            Assert.Equal(record.RecordId + 1, replaced.ParentRecordId);
+            Assert.Empty(replaced.MailIntents);
+            Assert.False(replaced.MailIsComplete);
+            Assert.Single(_sender.Sent); // SMTP accepted after the concurrent parent replacement.
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(workflowRoot)) Directory.Delete(workflowRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StatisticsOnlyAggregateReceiptDoesNotBecomeFormalPrtgAcceptance()
+    {
+        EnableMail(s =>
+        {
+            s.MailOnRunCompleted = false;
+            s.MailUrgentEnabled = true;
+            s.MailNotifyHostOwners = false;
+        });
+        var prtgHost = _hosts.Upsert(new WebHost { HostName = "PRTG-HOST", Active = true, Source = "netiq" });
+        var netiqHost = _hosts.Upsert(new WebHost { HostName = "NETIQ-HOST", Active = true, Source = "netiq" });
+        var prtgRecord = Record(prtgHost.HostId, prtgHost.HostName, Yesterday, RiskLevels.High, issues: ActionablePrtg());
+        prtgRecord.RecordId = 5011;
+        prtgRecord.LogSource = AnalysisLogSource.Netiq;
+        var netiqRecord = Record(netiqHost.HostId, netiqHost.HostName, Yesterday, RiskLevels.High);
+        netiqRecord.RecordId = 5012;
+        netiqRecord.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(prtgRecord);
+        _records.Add(netiqRecord);
+        var workflowRoot = Path.Combine(Path.GetTempPath(), "lf-mail-stat-formal-" + Guid.NewGuid().ToString("N"));
+        var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, workflowRoot);
+        var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
+        workflow.RestoreFromRecord(prtgRecord, aiEnabled: false, prtgEnabled: false);
+        workflow.RestoreFromRecord(netiqRecord, aiEnabled: false, prtgEnabled: false);
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
+            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
+            _issueOwners, _issueAggregates, workflow: workflow);
+        try
+        {
+            await service.NotifyAfterRunAsync();
+            Assert.Single(_sender.Sent);
+            Assert.DoesNotContain("PRTG-HOST", _sender.Sent[0].Message.Body);
+            var notifyState = new MailNotifyStateStore(_fx.Blob("mail_notify_state")).Get();
+            // 只有 PRTG 撐起高風險的主機日不進即時通知（PRTG 只進摘要），只剩 NetIQ 那筆。
+            var intent = Assert.Single(notifyState.UrgentOutbox.Values);
+            Assert.Equal("smtp-accepted", intent.Status);
+            Assert.True(workflow.Get(netiqHost.HostId, Yesterday)!.MailIsComplete);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(workflowRoot)) Directory.Delete(workflowRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task LegacyAcceptedStatisticsOnlyStatusIsProjectedWithoutResendOrFormalAcceptance()
+    {
+        EnableMail(s =>
+        {
+            s.MailOnRunCompleted = false;
+            s.MailUrgentEnabled = true;
+            s.MailNotifyHostOwners = false;
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "host", Active = true, Source = "netiq" });
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High);
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+        var service = Create();
+        await service.NotifyAfterRunAsync();
+
+        var stateStore = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
+        var sentState = stateStore.Get();
+        var key = Assert.Single(sentState.UrgentOutbox.Keys);
+        Assert.Contains(key, sentState.UrgentSentKeys);
+        Assert.Equal(DateTimeKind.Utc, sentState.UrgentOutbox[key].SmtpAcceptedAtUtc["ops@test.local"].Kind);
+
+        // Model the old persisted inconsistency without changing any durable acceptance facts.
+        stateStore.Update(s => s.UrgentOutbox[key].Status = "no-qualified-recipient");
+        var legacyState = stateStore.Get();
+        Assert.Equal("smtp-accepted", MailNotificationService.EffectiveUrgentStatusForRead(
+            legacyState.UrgentOutbox[key], legacyState.UrgentSentKeys));
+        Assert.Equal("no-qualified-recipient", legacyState.UrgentOutbox[key].Status);
+        var unknownWithoutDurableAcceptance = new MailUrgentIntent
+        {
+            Key = "unknown-legacy-intent",
+            Status = "no-qualified-recipient",
+            Recipients = new Dictionary<string, string> { ["ops@test.local"] = "sending-result-unknown" }
+        };
+        Assert.Equal("no-qualified-recipient", MailNotificationService.EffectiveUrgentStatusForRead(
+            unknownWithoutDurableAcceptance, new HashSet<string> { unknownWithoutDurableAcceptance.Key }));
+
+        await service.RetryPendingUrgentAsync();
+
+        var afterRetry = stateStore.Get();
+        Assert.Equal("no-qualified-recipient", afterRetry.UrgentOutbox[key].Status);
+        Assert.Single(_sender.Attempts);
+        Assert.Single(_sender.Sent);
+    }
+
+    [Fact]
+    public void OperationsGetProjectsLegacyAcceptedOnlyForVisibleHostsWithoutWritingOrSending()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "lf-mail-operations-read-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var backend = new StorageBackend(new LogForesight.Core.Configuration.StorageSettings { Type = "Sqlite" }, root);
+            var hosts = new HostStore(backend.Blob("hosts"));
+            var visibleHost = hosts.Upsert(new WebHost { HostName = "VISIBLE-MAIL", Active = true, Source = "netiq" });
+            var privateHost = hosts.Upsert(new WebHost { HostName = "PRIVATE-MAIL", Active = true, Source = "netiq" });
+            var stateStore = new MailNotifyStateStore(backend.Blob("mail_notify_state"));
+            var acceptedAt = DateTime.UtcNow;
+            var visibleKey = $"{visibleHost.HostId}|{Yesterday:yyyy-MM-dd}|visible-intent";
+            var privateKey = $"{privateHost.HostId}|{Yesterday:yyyy-MM-dd}|private-intent";
+            stateStore.Update(state =>
+            {
+                foreach (var (key, hostId) in new[] { (visibleKey, visibleHost.HostId), (privateKey, privateHost.HostId) })
+                {
+                    state.UrgentOutbox[key] = new MailUrgentIntent
+                    {
+                        Key = key, HostId = hostId, RecordDate = Yesterday, CreatedAtUtc = acceptedAt.AddMinutes(-1), UpdatedAtUtc = acceptedAt,
+                        Status = "no-qualified-recipient",
+                        Recipients = new Dictionary<string, string> { ["ops@test.local"] = "smtp-accepted" },
+                        SmtpAcceptedAtUtc = new Dictionary<string, DateTime> { ["ops@test.local"] = acceptedAt }
+                    };
+                    state.UrgentSentKeys.Add(key);
+                }
+            });
+            new SystemSettingsStore(backend.Blob("system_settings")).Update(settings => settings.Revision = "fixture-revision");
+            var beforeRawState = backend.Blob("mail_notify_state").Read();
+            var controller = new PrtgOperationsController(backend, new FixedVisibility(hosts, visibleHost.HostId),
+                stateStore);
+
+            var response = Assert.IsType<OkObjectResult>(controller.Get());
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(response.Value));
+            var notifications = json.RootElement.GetProperty("Data").GetProperty("Notifications").EnumerateArray().ToArray();
+            var visibleRow = Assert.Single(notifications);
+            Assert.Equal(visibleHost.HostId, visibleRow.GetProperty("HostId").GetInt64());
+            Assert.Equal("smtp-accepted", visibleRow.GetProperty("Status").GetString());
+            Assert.DoesNotContain(notifications, row => row.GetProperty("HostId").GetInt64() == privateHost.HostId);
+
+            Assert.Equal(beforeRawState, backend.Blob("mail_notify_state").Read());
+            Assert.Empty(_sender.Attempts);
+            Assert.Empty(_sender.Sent);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NetiqUrgentWithNoRecipientsRemainsNoQualifiedRecipient()
+    {
+        EnableMail(s =>
+        {
+            s.MailOnRunCompleted = false;
+            s.MailUrgentEnabled = true;
+            s.MailNotifyHostOwners = false;
+            s.MailRecipients.Clear();
+        });
+        var host = _hosts.Upsert(new WebHost { HostName = "host", Active = true, Source = "netiq" });
+        var record = Record(host.HostId, host.HostName, Yesterday, RiskLevels.High);
+        record.LogSource = AnalysisLogSource.Netiq;
+        _records.Add(record);
+
+        await Create().NotifyAfterRunAsync();
+
+        var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state")).Get();
+        var intent = Assert.Single(state.UrgentOutbox.Values);
+        Assert.Equal("no-qualified-recipient", intent.Status);
+        Assert.Equal("no-qualified-recipient", MailNotificationService.EffectiveUrgentStatusForRead(intent, state.UrgentSentKeys));
+        Assert.Empty(_sender.Attempts);
+        Assert.Empty(state.UrgentSentKeys);
+    }
+
+    // ── 站台網址與信件連結（第 76-2 輪批次 C-3）──────────────────────────────
+
+    private const string SiteUrl = "https://x.example/lf";
+
+    /// <summary>四種批次／即時信（上報、高風險、執行摘要、每日／每週）各寄一封，回傳 (種類, 內文)</summary>
+    private async Task<List<(string Kind, string Body)>> SendEveryMailKindAsync(string siteBaseUrl)
+    {
+        var group = _userGroups.Upsert(new UserGroup { GroupName = "admins", Role = UserRole.Admin, Active = true });
+        _users.Upsert(new WebUser { Account = "ops", Email = "ops@test.local", Active = true, GroupIds = new List<long> { group.GroupId } });
+        var host = _hosts.Upsert(new WebHost { HostName = "host1" });
+        _records.Add(Record(host.HostId, "host1", Yesterday, RiskLevels.High));
+        var today = DateTime.Today;
+        var weekday = today.DayOfWeek.ToString();
+        var results = new List<(string, string)>();
+
+        async Task<string> Capture(Func<MailNotificationService, Task> act, Action<SystemSettings> cfg)
+        {
+            _sender.Sent.Clear();
+            EnableMail(s => { s.SiteBaseUrl = siteBaseUrl; s.MailMinRiskLevel = RiskLevels.Medium; cfg(s); });
+            await act(Create());
+            return Assert.Single(_sender.Sent).Message.Body;
+        }
+
+        results.Add(("上報信", await Capture(m => m.NotifyEscalationAsync(new EscalationNotice("disk 7", "host1", "user1", "無法修", 42)), _ => { })));
+        results.Add(("高風險信", await Capture(m => m.NotifyAfterRunAsync(), s => s.MailUrgentEnabled = true)));
+        _sender.Sent.Clear();
+        results.Add(("執行摘要", await Capture(m => m.NotifyAfterRunAsync(), s => { s.MailUrgentEnabled = false; s.MailOnRunCompleted = true; })));
+        results.Add(("每日摘要", await Capture(m => m.CheckAndSendDailyWeeklyAsync(today.AddHours(9)),
+            s => { s.MailOnRunCompleted = false; s.MailDailyEnabled = true; s.MailDailyTime = "08:00"; })));
+        results.Add(("每週摘要", await Capture(m => m.CheckAndSendDailyWeeklyAsync(today.AddHours(9)),
+            s => { s.MailDailyEnabled = false; s.MailWeeklyEnabled = true; s.MailWeeklyDayOfWeek = weekday; s.MailWeeklyTime = "08:00"; })));
+        return results;
+    }
+
+    /// <summary>C8-a：站台網址填了，上報信、高風險信、執行摘要、每日、每週各一封，內文都含以站台網址開頭的連結</summary>
+    [Fact]
+    public async Task C8a_站台網址有填_每種信件內文含以子路徑開頭的連結()
+    {
+        var mails = await SendEveryMailKindAsync(SiteUrl);
+
+        Assert.Equal(5, mails.Count);
+        foreach (var (kind, body) in mails)
+            Assert.True(body.Contains(SiteUrl + "/"), $"{kind}沒有以 {SiteUrl}/ 開頭的連結：\n{body}");
+        Assert.Contains($"{SiteUrl}/work-orders/42", mails[0].Body);      // 上報信連到該交辦單
+        foreach (var (kind, body) in mails.Skip(1))
+            Assert.Contains($"{SiteUrl}/records", body);                    // 其餘連到問題查詢
+    }
+
+    /// <summary>C8-b：沒填站台網址，每種信件內文都不含 http</summary>
+    [Fact]
+    public async Task C8b_站台網址沒填_每種信件內文不含http()
+    {
+        var mails = await SendEveryMailKindAsync("");
+
+        Assert.Equal(5, mails.Count);
+        foreach (var (kind, body) in mails)
+            Assert.False(body.Contains("http", StringComparison.OrdinalIgnoreCase), $"{kind}不該含連結：\n{body}");
+    }
+
+    /// <summary>C11：上報信與高風險信寫的頁面名稱等於 layout.js 的導覽文字；上報信不再用舊名稱「交辦單」頁</summary>
+    [Fact]
+    public async Task C11_上報信與高風險信的頁面名稱等於導覽文字()
+    {
+        var mails = await SendEveryMailKindAsync("");
+        var layout = File.ReadAllText(Path.Combine(MailLinksGuardRoot.Find(), "LogForesight.Web", "wwwroot", "js", "core", "layout.js"));
+
+        foreach (var name in new[] { MailLinks.MyWorkOrdersName, MailLinks.WorkOrdersName, MailLinks.RecordsName })
+            Assert.Contains($"label: '{name}'", layout);
+
+        var escalation = mails.Single(m => m.Kind == "上報信").Body;
+        Assert.Contains($"「{MailLinks.WorkOrdersName}」", escalation);
+        Assert.Contains($"「{MailLinks.RecordsName}」", escalation);
+        Assert.DoesNotContain("『交辦單』", escalation);
+        Assert.Contains($"「{MailLinks.RecordsName}」", mails.Single(m => m.Kind == "高風險信").Body);
+    }
+
+    private sealed class MailLinksGuardRoot
+    {
+        public static string Find()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+            return dir?.FullName ?? throw new DirectoryNotFoundException("找不到專案根目錄");
+        }
+    }
+
+    /// <summary>C8-c：信件服務內組網址的程式只在共用函式——Services/Mail 除 MailLinks.cs 外沒有任何 http 字樣（註解除外）</summary>
+    [Fact]
+    public void C8c_信件服務內只有MailLinks碰網址()
+    {
+        var dir = Path.Combine(MailLinksGuardRoot.Find(), "LogForesight.Web", "Services", "Mail");
+        var offenders = Directory.GetFiles(dir, "*.cs")
+            .Where(f => Path.GetFileName(f) != "MailLinks.cs")
+            .SelectMany(f => File.ReadAllLines(f).Select((line, i) => (File: Path.GetFileName(f), Line: i + 1, Text: line.Trim())))
+            .Where(x => !x.Text.StartsWith("//") && x.Text.Contains("http", StringComparison.OrdinalIgnoreCase))
+            .Select(x => $"{x.File}:{x.Line} {x.Text}")
+            .ToList();
+
+        Assert.True(offenders.Count == 0, "信件服務不得自行組網址，請改用 MailLinks.Build：\n" + string.Join("\n", offenders));
+    }
+
+    private sealed class FixedVisibility(IHostStore hosts, params long[] visibleIds) : IVisibilityService
+    {
+        private readonly HashSet<long> _visibleIds = visibleIds.ToHashSet();
+        public IReadOnlySet<long> GetVisibleHostIds() => _visibleIds;
+        public IReadOnlySet<long> GetVisibleHostIdsFor(long userId) => _visibleIds;
+        public IReadOnlySet<long> GetOwnedHostIdsFor(long userId) => _visibleIds;
+        public IReadOnlySet<long> GetGroupVisibleHostIdsFor(long userId) => _visibleIds;
+        public IReadOnlyList<string> GetCaseGrantHostNames() => [];
+        public bool IsCaseGrantOnly(long hostId) => false;
+        public IReadOnlySet<string>? GetIssueKeyRestriction(long hostId) => null;
+        public List<WebHost> GetVisibleHosts() => hosts.GetAll().Where(host => _visibleIds.Contains(host.HostId)).ToList();
+        public void EnsureVisible(long hostId)
+        {
+            if (!_visibleIds.Contains(hostId)) throw new InvalidOperationException("The host is outside the test visibility scope.");
+        }
     }
 }
 

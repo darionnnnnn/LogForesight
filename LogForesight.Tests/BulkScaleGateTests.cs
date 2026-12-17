@@ -1,7 +1,9 @@
-﻿using LogForesight.Web.Models;
+﻿using LogForesight.Web.Auth;
+using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Repositories;
 using LogForesight.Web.Services;
+using LogForesight.Web.Services.Mail;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -36,21 +38,54 @@ public class BulkScaleGateTests : IDisposable
     }
 
     /// <summary>groups 影響「被指派者動不動得了」的判定（H1），多數測試給空的即可</summary>
-    private IssueHandlingCommandService NewService(FakeUserGroupStore groups)
+    private IssueHandlingCommandService NewService(FakeUserGroupStore groups, FakeCurrentUser? user = null)
     {
         var visibility = new AlwaysVisibleService(_hosts);
         var repository = new RecordRepository(_recordStore, _hosts, visibility, new FakeSystemSettingsService());
-        var currentUser = FakeCurrentUser.WithCapabilities(LogForesight.Web.Auth.Capability.Assign, LogForesight.Web.Auth.Capability.Handle);
+        var currentUser = user ?? FakeCurrentUser.WithCapabilities(LogForesight.Web.Auth.Capability.Assign, LogForesight.Web.Auth.Capability.Handle);
+        var displayNames = new UserDisplayNameService(_settingsStore);
+        var caseCoordinator = new IssueCaseCoordinator(_caseStore, _issueHandlingStore, _handlingStore, _recordStore, _hosts, new FakeIssueOwnerStore());
+        var workOrderStore = new FakeWorkOrderStore(_caseStore);
+        var workOrders = new WorkOrderCoordinator(workOrderStore, _caseStore, _issueHandlingStore, caseCoordinator, _handlingStore, _hosts);
         var issueOwnerAdmin = new IssueOwnerAdminService(
-            new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(), _users, new RecordingAuditService(), currentUser);
-
+            new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(), _users, new RecordingAuditService(), currentUser, displayNames,
+            workOrderStore, workOrders, TestPermissionStamps.Shared, new FakeRuleStore());
         return new IssueHandlingCommandService(
             _handlingStore, _issueHandlingStore, _caseStore,
-            new IssueCaseCoordinator(_caseStore, _issueHandlingStore, _handlingStore, _recordStore, _hosts, new FakeIssueOwnerStore()),
+            caseCoordinator,
+            workOrders,
             new FakeNoiseMarkStore(), repository, _hosts, _users, visibility,
             currentUser,
-            new RecordingAuditService(), new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore),
-            new LogForesight.Web.Auth.UserCapabilityResolver(groups, _hosts), issueOwnerAdmin);
+            new RecordingAuditService(), new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None)),
+            new LogForesight.Web.Auth.UserCapabilityResolver(groups, _hosts), issueOwnerAdmin, displayNames);
+    }
+
+    private WorkOrderCommandService NewWorkOrderService(FakeUserGroupStore groups)
+    {
+        var visibility = new AlwaysVisibleService(_hosts);
+        var severity = new FakeSystemSettingsService();
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, severity);
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
+        var displayNames = new UserDisplayNameService(_settingsStore);
+        var workOrderStore = new FakeWorkOrderStore(_caseStore);
+        var caseCoordinator = new IssueCaseCoordinator(_caseStore, _issueHandlingStore, _handlingStore, _recordStore, _hosts, new FakeIssueOwnerStore());
+        var coordinator = new WorkOrderCoordinator(workOrderStore, _caseStore, _issueHandlingStore, caseCoordinator, _handlingStore, _hosts);
+        var query = new RecordListQueryService(
+            repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore, severity,
+            visibility, aggregates, statusResolver, displayNames, new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
+        var freshness = new ScheduleFreshnessService(
+            new BatchRunStore(_fixture.LogStore("batch_runs"), _fixture.LogStore("batch_run_logs")),
+            new ScheduleOptionsStore(_fixture.Blob("schedule_options")));
+        var mail = new MailNotificationService(
+            _settingsStore, new FakeSmtpMailSender(), _hosts, _users, groups, new FakeGroupAccessStore(),
+            new FakeAnalysisRecordQuery(), _handlingStore, new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
+            freshness, new WorkOrderOutboxStore(_fixture.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), new FakeIssueOwnerStore());
+        return new WorkOrderCommandService(
+            query, aggregates, coordinator, workOrderStore, _caseStore, new FakeNoiseMarkStore(),
+            _hosts, _users, visibility, new UserCapabilityResolver(groups, _hosts),
+            FakeCurrentUser.WithCapabilities(Capability.Assign, Capability.Handle),
+            new RecordingAuditService(), displayNames, mail, new FakeRuleStore());
     }
 
     public void Dispose() => _fixture.Dispose();
@@ -138,8 +173,35 @@ public class BulkScaleGateTests : IDisposable
     /// 而逾時之後使用者不知道到底寫進去多少、重按一次又是一輪。上限要**擋在寫入之前**，
     /// 而且錯誤訊息要說得出「怎麼縮小範圍」。
     /// </summary>
+    /// <summary>負責人範圍的預檢只計他負責的主機：可見範圍內符合的項目很多、負責的很少時不被上限擋下</summary>
     [Fact]
-    public void 統一標記_超過單次寫入上限時擋下並說明怎麼分批()
+    public void 統一標記_負責人預檢只計負責的主機_可見很多負責很少時不被上限擋()
+    {
+        SeedHosts(IssueHandlingCommandService.MaxBulkCloseDayWrites + 1, days: 1);
+        var owned = _hosts.GetAll().First(h => h.HostName == "SRV-0000");
+        owned.OwnerUserIds = new List<long> { 42 };
+        _hosts.Upsert(owned);
+        var owner = NewService(new FakeUserGroupStore(),
+            FakeCurrentUser.ForUser(42, LogForesight.Web.Auth.Capability.Handle));
+
+        var preview = owner.PreviewBulkClose("DistributedCOM", 10016, null, null);
+
+        Assert.Equal(1, preview.TotalDayCount);
+        Assert.Equal(1, preview.TotalHostCount - preview.SkippedHostCount);
+
+        // 負責的主機自己就超過上限時仍擋下
+        var tooMany = NewService(new FakeUserGroupStore(),
+            FakeCurrentUser.ForUser(43, LogForesight.Web.Auth.Capability.Handle));
+        foreach (var host in _hosts.GetAll())
+        {
+            host.OwnerUserIds = new List<long> { 43 };
+            _hosts.Upsert(host);
+        }
+        Assert.Throws<DomainException>(() => tooMany.PreviewBulkClose("DistributedCOM", 10016, null, null));
+    }
+
+    [Fact]
+    public void 統一標記_符合條件的項目超過上限時在讀取階段擋下_不截斷()
     {
         // 每台 1 天，台數超過上限即可觸發（不必真的造五千筆多天資料）
         SeedHosts(IssueHandlingCommandService.MaxBulkCloseDayWrites + 1, days: 1);
@@ -152,11 +214,25 @@ public class BulkScaleGateTests : IDisposable
             Note = "壓測"
         }));
 
-        Assert.Contains("超過單次上限", ex.Message);
-        Assert.Contains("分次執行", ex.Message);
+        Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
+        Assert.Contains("符合條件的項目超過 5,000 筆", ex.Message);
+        Assert.Contains("依主機群組篩選後分次批次結案", ex.Message);
+        // 預覽走同一份規劃，同樣擋下，不回傳被截斷的半套結果
+        var preview = Assert.Throws<DomainException>(() => _service.PreviewBulkClose("DistributedCOM", 10016, null, null));
+        Assert.Equal(ApiErrorCodes.ValidationFailed, preview.Code);
         // 擋下就是完全沒寫——半套結果比擋下來難收拾得多
         Assert.Empty(_issueHandlingStore.GetMany(
             new[] { "SRV-0000", "SRV-0001" }, DateTime.Today.AddDays(-1), DateTime.Today));
+    }
+
+    [Fact]
+    public void 統一標記_剛好等於上限時照常規劃()
+    {
+        SeedHosts(IssueHandlingCommandService.MaxBulkCloseDayWrites, days: 1);
+
+        var preview = _service.PreviewBulkClose("DistributedCOM", 10016, null, null);
+
+        Assert.Equal(IssueHandlingCommandService.MaxBulkCloseDayWrites, preview.TotalHostCount);
     }
 
     [Fact]
@@ -186,7 +262,7 @@ public class BulkScaleGateTests : IDisposable
     /// **不擋、只提示**——把工作知會給主管是合理用法。
     /// </summary>
     [Fact]
-    public void 批次指派_對方沒有處理能力時要回報但不擋()
+    public void 交辦單建立_對方沒有處理能力時要回報但不擋()
     {
         SeedHosts(2, days: 1);
         // manager 群組只有 ViewAll，沒有 Handle
@@ -198,17 +274,20 @@ public class BulkScaleGateTests : IDisposable
             GroupIds = new List<long> { managerGroup.GroupId }
         });
 
-        var service = NewService(groups);
-        var result = service.BulkAssignIssueCase(new BulkAssignIssueCaseRequest
+        var result = NewWorkOrderService(groups).Create(new CreateWorkOrderRequest
         {
             Source = "DistributedCOM",
             EventId = 10016,
+            From = DateTime.Today.AddDays(-7),
+            To = DateTime.Today,
+            AssignMode = "single",
             HandlerId = manager.UserId,
+            ScopeKind = WorkOrderScopes.Hosts,
             HostIds = _hosts.GetAll().Select(h => h.HostId).ToList()
         });
 
         // 指派本身仍然成立（不擋）
-        Assert.Equal(2, result.Created);
+        Assert.Equal(2, result.Orders.Sum(o => o.NewCases));
         // 但要講：一個處理人只回報一次，帶上影響的主機數
         var warning = Assert.Single(result.AssigneeCannotHandle);
         Assert.Contains("王主管", warning.HandlerName);
@@ -217,7 +296,7 @@ public class BulkScaleGateTests : IDisposable
 
     /// <summary>有 Handle 的人不該被誤報——負責人隱含能力（§2b）也算數</summary>
     [Fact]
-    public void 批次指派_對方有處理能力時不回報()
+    public void 交辦單建立_對方有處理能力時不回報()
     {
         SeedHosts(1, days: 1);
         var groups = new FakeUserGroupStore();
@@ -228,28 +307,19 @@ public class BulkScaleGateTests : IDisposable
             GroupIds = new List<long> { userGroup.GroupId }
         });
 
-        var result = NewService(groups).BulkAssignIssueCase(new BulkAssignIssueCaseRequest
+        var result = NewWorkOrderService(groups).Create(new CreateWorkOrderRequest
         {
             Source = "DistributedCOM",
             EventId = 10016,
+            From = DateTime.Today.AddDays(-7),
+            To = DateTime.Today,
+            AssignMode = "single",
             HandlerId = handler.UserId,
+            ScopeKind = WorkOrderScopes.Hosts,
             HostIds = _hosts.GetAll().Select(h => h.HostId).ToList()
         });
 
-        Assert.Equal(1, result.Created);
+        Assert.Equal(1, result.Orders.Sum(o => o.NewCases));
         Assert.Empty(result.AssigneeCannotHandle);
-    }
-
-    [Fact]
-    public void 批次指派預覽_逐台清單有上限_但總數誠實回報()
-    {
-        var hostCount = IssueHandlingCommandService.PreviewHostLimit + 8;
-        SeedHosts(hostCount, days: 1);
-
-        var preview = _service.PreviewIssueCaseAssign("DistributedCOM", 10016, null, null);
-
-        Assert.Equal(IssueHandlingCommandService.PreviewHostLimit, preview.Hosts.Count);
-        Assert.True(preview.Truncated);
-        Assert.Equal(hostCount, preview.TotalHostCount);
     }
 }

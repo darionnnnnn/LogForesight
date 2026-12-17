@@ -29,6 +29,7 @@ public class AdminController : ControllerBase
     private readonly IUserStore _userStore;
     private readonly IWebHostEnvironment _env;
     private readonly ISystemSettingsStore _settingsStore;
+    private readonly IUserDisplayNameService _userDisplayNames;
 
     public AdminController(
         UserAdminService users,
@@ -42,7 +43,8 @@ public class AdminController : ControllerBase
         IAuditService audit,
         IUserStore userStore,
         IWebHostEnvironment env,
-        ISystemSettingsStore settingsStore)
+        ISystemSettingsStore settingsStore,
+        IUserDisplayNameService userDisplayNames)
     {
         _users = users;
         _hosts = hosts;
@@ -56,6 +58,7 @@ public class AdminController : ControllerBase
         _userStore = userStore;
         _env = env;
         _settingsStore = settingsStore;
+        _userDisplayNames = userDisplayNames;
     }
 
     // ── 使用者 ───────────────────────────────────────────────────────────────
@@ -68,6 +71,21 @@ public class AdminController : ControllerBase
     [HttpGet("users/{userId:long}/detail")]
     public ApiResponse<UserDetailDto> GetUserDetail(long userId) =>
         ApiResponse<UserDetailDto>.Ok(_users.GetUserDetail(userId));
+
+    /// <summary>使用者看得到的主機（含可見來源），伺服器端分頁</summary>
+    [HttpGet("users/{userId:long}/visible-hosts")]
+    public ApiResponse<PagedResult<UserVisibleHostDto>> GetUserVisibleHosts(long userId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20) =>
+        ApiResponse<PagedResult<UserVisibleHostDto>>.Ok(_users.GetVisibleHosts(userId, page, pageSize));
+
+    /// <summary>
+    /// 使用者編輯視窗的群組即時摘要（能力、可見主機台數、是否在派工池）：依目前勾選、尚未儲存的群組算出，不寫入。
+    /// <paramref name="userId"/> 省略＝新增中的使用者。
+    /// </summary>
+    [HttpGet("users/group-preview")]
+    public ApiResponse<UserGroupPreviewDto> PreviewUserGroups(
+        [FromServices] UserGroupPreviewService preview,
+        [FromQuery] long? userId, [FromQuery] List<long>? groupIds, [FromQuery] bool active = true) =>
+        ApiResponse<UserGroupPreviewDto>.Ok(preview.Preview(userId, groupIds ?? new List<long>(), active));
 
     [HttpPost("users")]
     public ApiResponse<UserDto> SaveUser([FromBody] SaveUserRequest request) =>
@@ -82,6 +100,13 @@ public class AdminController : ControllerBase
     public ApiResponse<UserDto> SetUserGroups(long userId, [FromBody] SetUserGroupsRequest request) =>
         ApiResponse<UserDto>.Ok(_users.SetUserGroups(userId, request.GroupIds));
 
+    [HttpPut("users/{userId:long}/dispatch-paused")]
+    public ApiResponse<SetUserDispatchPausedResultDto> SetDispatchPaused(long userId, [FromBody] SetUserDispatchPausedRequest request) =>
+        ApiResponse<SetUserDispatchPausedResultDto>.Ok(new SetUserDispatchPausedResultDto
+        {
+            ActiveWorkOrders = _users.SetDispatchPaused(userId, request.Paused)
+        });
+
     // ── 使用者群組 ───────────────────────────────────────────────────────────
 
     [HttpGet("groups")]
@@ -91,6 +116,13 @@ public class AdminController : ControllerBase
     [HttpPost("groups")]
     public ApiResponse<UserGroupDto> SaveUserGroup([FromBody] SaveUserGroupRequest request) =>
         ApiResponse<UserGroupDto>.Ok(_groups.SaveUserGroup(request));
+
+    [HttpPut("groups/{groupId:long}/dispatch-pool")]
+    public ApiResponse SetDispatchPool(long groupId, [FromBody] SetGroupDispatchPoolRequest request)
+    {
+        _groups.SetDispatchPool(groupId, request.InPool);
+        return ApiResponse.Ok();
+    }
 
     [HttpDelete("groups/{groupId:long}")]
     public ApiResponse DeleteUserGroup(long groupId)
@@ -108,6 +140,7 @@ public class AdminController : ControllerBase
         [FromQuery] string? sentinel = null,
         [FromQuery] string? groupIds = null,
         [FromQuery] string? os = null,
+        [FromQuery] string? prtgMap = null,
         [FromQuery] string sort = "name",
         [FromQuery] string dir = "asc",
         [FromQuery] int page = 1,
@@ -120,6 +153,7 @@ public class AdminController : ControllerBase
             Sentinel = sentinel,
             GroupIds = QueryStringParsing.ParseLongs(groupIds),
             Os = os,
+            PrtgMap = prtgMap,
             Sort = sort,
             Dir = dir,
             Page = page,
@@ -141,6 +175,7 @@ public class AdminController : ControllerBase
         [FromQuery] string? sentinel = null,
         [FromQuery] string? groupIds = null,
         [FromQuery] string? os = null,
+        [FromQuery] string? prtgMap = null,
         [FromQuery] string sort = "name",
         [FromQuery] string dir = "asc")
     {
@@ -151,6 +186,7 @@ public class AdminController : ControllerBase
             Sentinel = sentinel,
             GroupIds = QueryStringParsing.ParseLongs(groupIds),
             Os = os,
+            PrtgMap = prtgMap,
             Sort = sort,
             Dir = dir
         };
@@ -175,6 +211,11 @@ public class AdminController : ControllerBase
     [HttpPut("hosts/tier/batch")]
     public ApiResponse<HostTierBatchResultDto> SetTierBatch([FromBody] SetTierBatchRequest request) =>
         ApiResponse<HostTierBatchResultDto>.Ok(_hosts.SetTierBatch(request.HostIds, request.Tier));
+
+    /// <summary>批次指派負責人（回饋第 50 輪批次F-2）</summary>
+    [HttpPut("hosts/owners/batch")]
+    public ApiResponse<HostOwnersBatchResultDto> SetOwnersBatch([FromBody] SetOwnersBatchRequest request) =>
+        ApiResponse<HostOwnersBatchResultDto>.Ok(_hosts.SetOwnersBatch(request.HostIds, request.OwnerUserIds, request.Mode));
 
     [HttpPut("hosts/{hostId:long}/owners")]
     public ApiResponse<HostDto> SetHostOwners(long hostId, [FromBody] SetIdsRequest request) =>
@@ -259,6 +300,7 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>批次加入成員的預覽（網段／關鍵字命中主機，不寫入）</summary>
+    [SkipDataVersionBump]
     [HttpPost("host-groups/{groupId:long}/members/preview")]
     public ApiResponse<HostGroupMemberPreviewDto> PreviewMembers(
         long groupId, [FromBody] HostGroupMemberQueryRequest request) =>
@@ -266,14 +308,15 @@ public class AdminController : ControllerBase
 
     /// <summary>把選定主機加入群組（可選同時移出原群組）</summary>
     [HttpPost("host-groups/{groupId:long}/members")]
-    public ApiResponse<HostGroupMemberPreviewDto> AddMembers(
+    public ApiResponse<AddHostGroupMembersResultDto> AddMembers(
         long groupId, [FromBody] AddHostGroupMembersRequest request) =>
-        ApiResponse<HostGroupMemberPreviewDto>.Ok(_groups.AddMembers(groupId, request));
+        ApiResponse<AddHostGroupMembersResultDto>.Ok(_groups.AddMembers(groupId, request));
 
-    /// <summary>「目前成員」頁籤：本群組現有成員清單</summary>
+    /// <summary>「目前成員」頁籤：本群組現有成員清單（伺服器分頁，依 IP 排序）</summary>
     [HttpGet("host-groups/{groupId:long}/members")]
-    public ApiResponse<List<HostGroupMemberDto>> GetMembers(long groupId) =>
-        ApiResponse<List<HostGroupMemberDto>>.Ok(_groups.GetMembers(groupId));
+    public ApiResponse<PagedResult<HostGroupMemberDto>> GetMembers(
+        long groupId, [FromQuery] int page = 1, [FromQuery] int pageSize = 50) =>
+        ApiResponse<PagedResult<HostGroupMemberDto>>.Ok(_groups.GetMembers(groupId, page, pageSize));
 
     /// <summary>把選定主機移出群組</summary>
     [HttpPost("host-groups/{groupId:long}/members/remove")]
@@ -288,11 +331,8 @@ public class AdminController : ControllerBase
         ApiResponse<AccessMatrixDto>.Ok(_groups.GetAccessMatrix());
 
     [HttpPut("access/{userGroupId:long}")]
-    public ApiResponse SetAccess(long userGroupId, [FromBody] SetAccessRequest request)
-    {
-        _groups.SetAccess(userGroupId, request.HostGroupIds);
-        return ApiResponse.Ok();
-    }
+    public ApiResponse<AccessChangeResultDto> SetAccess(long userGroupId, [FromBody] SetAccessRequest request) =>
+        ApiResponse<AccessChangeResultDto>.Ok(_groups.ChangeAccess(userGroupId, request.Grant, request.Revoke));
 
     // ── Sentinel ─────────────────────────────────────────────────────────────
 
@@ -316,6 +356,7 @@ public class AdminController : ControllerBase
         ApiResponse<SentinelDto>.Ok(_sentinels.SetActive(sentinelId, request.Active));
 
     /// <summary>測試連線（項目 6）：驗證網址／帳密是否正確，不落地任何東西</summary>
+    [SkipDataVersionBump]
     [HttpPost("sentinels/test-connection")]
     public async Task<ApiResponse<TestSentinelConnectionResultDto>> TestSentinelConnection(
         [FromBody] TestSentinelConnectionRequest request, CancellationToken ct) =>
@@ -341,6 +382,7 @@ public class AdminController : ControllerBase
         TimeoutSeconds = o.TimeoutSeconds,
         RetryCount = o.RetryCount,
         AllowInvalidCertificates = o.AllowInvalidCertificates,
+        TrustedCertificateSha256 = o.TrustedCertificateSha256,
         BackfillDays = o.BackfillDays,
         MaxParallelServers = o.MaxParallelServers,
         MaxParallelQueriesPerServer = o.MaxParallelQueriesPerServer,
@@ -351,7 +393,7 @@ public class AdminController : ControllerBase
         UpdatedByAccount = o.UpdatedByAccount,
         UpdatedByDisplayName = string.IsNullOrEmpty(o.UpdatedByAccount)
             ? null
-            : _userStore.FindByAccount(o.UpdatedByAccount)?.DisplayName,
+            : (_userStore.FindByAccount(o.UpdatedByAccount) is { } u ? _userDisplayNames.Of(u.DisplayName) : null),
         MaxBackfillDays = NetiqOptions.GetEffectiveBackfillDaysLimit(_settingsStore.Get().RetentionDays)
     };
 
@@ -373,6 +415,22 @@ public class AdminController : ControllerBase
             targetKind: "sentinel",
             targetId: sentinel.SentinelId.ToString(),
             detail: new { sentinel.Name, request.SampleIp, request.SampleLinuxIp });
+
+        return ApiResponse<StartNetiqProbeResultDto>.Ok(new StartNetiqProbeResultDto { Started = true });
+    }
+
+    [HttpPost("netiq/probe/metadata/start")]
+    public ApiResponse<StartNetiqProbeResultDto> StartNetiqMetadataProbe([FromBody] StartNetiqMetadataProbeRequest request)
+    {
+        if (!_probe.TryStartMetadata(request.SentinelId, out var sentinel, out var error))
+            throw DomainException.Validation(error ?? "無法啟動欄位形狀探測。");
+
+        _audit.Record(
+            action: AuditActions.NetiqProbeRun,
+            summary: "執行 NetIQ 安全欄位形狀探測",
+            targetKind: "sentinel",
+            targetId: sentinel!.SentinelId.ToString(),
+            detail: new { Mode = "metadata-shape", MaximumEvents = 3, TimeWindowHours = 1 });
 
         return ApiResponse<StartNetiqProbeResultDto>.Ok(new StartNetiqProbeResultDto { Started = true });
     }

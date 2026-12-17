@@ -31,21 +31,74 @@ public class PermissionChangeStore
 {
     private readonly Func<LfDbContext> _contextFactory;
 
-    public PermissionChangeStore(Func<LfDbContext> contextFactory)
+    /// <summary>
+    /// 慢操作監控（可選相依，與 <see cref="Sql.EfAnalysisRecordStore"/> 等 store 同一套）。
+    /// 權限異動是多條件組合＋分頁排序下推的查詢，一台吵雜的 DC 一天可達數萬則——
+    /// 過去一個埋點都沒有，慢的時候健康頁上看不到任何線索（回饋四十五輪 B6）。
+    /// </summary>
+    private readonly SqlPerformanceMonitor? _performance;
+
+    /// <summary>
+    /// 去重鍵雜湊欄是否已回填完成（<see cref="PermissionChangeDedupeBackfiller.Ready"/>，只升不降）。
+    /// 未就緒（含測試未傳入）時依去重鍵的四個方法走原鍵比對；就緒後改走雜湊索引並再比對原鍵。
+    /// </summary>
+    private readonly Func<bool> _dedupeHashReady;
+
+    public PermissionChangeStore(
+        Func<LfDbContext> contextFactory,
+        SqlPerformanceMonitor? performance = null,
+        Func<bool>? dedupeHashReady = null)
     {
         _contextFactory = contextFactory;
+        _performance = performance;
+        _dedupeHashReady = dedupeHashReady ?? (() => false);
     }
 
-    /// <summary>批次寫入本次偵測到的異動</summary>
+    /// <summary>以單一去重鍵找列：<paramref name="useHash"/> 走 (dedupe_key_hash 索引 ＋ 原鍵比對)，否則走原鍵比對；兩條路徑結果相同。</summary>
+    internal static IQueryable<PermissionChangeRow> ByDedupeKey(IQueryable<PermissionChangeRow> source, string dedupeKey, bool useHash)
+    {
+        if (!useHash) return source.Where(r => r.DedupeKey == dedupeKey);
+        var hash = PermissionChangeDedupeHash.Of(dedupeKey);
+        return source.Where(r => r.DedupeKeyHash == hash && r.DedupeKey == dedupeKey);
+    }
+
+    /// <summary>以一組去重鍵找列，規則同 <see cref="ByDedupeKey"/>。</summary>
+    internal static IQueryable<PermissionChangeRow> ByDedupeKeys(IQueryable<PermissionChangeRow> source, List<string> dedupeKeys, bool useHash)
+    {
+        if (!useHash) return source.Where(r => dedupeKeys.Contains(r.DedupeKey));
+        var hashes = dedupeKeys.Select(PermissionChangeDedupeHash.Of).ToList();
+        return source.Where(r => hashes.Contains(r.DedupeKeyHash!) && dedupeKeys.Contains(r.DedupeKey));
+    }
+
+    /// <summary>單次 SaveChanges 的列數上限（回饋三十四輪 A4）：一台吵雜的 DC 一天可達數萬則，
+    /// 整批塞進同一個 DbContext 後才存檔，變更追蹤器會同時追蹤全部列，記憶體峰值等於整批再翻一倍。</summary>
+    private const int AppendBatchSize = 500;
+
+    /// <summary>批次寫入本次偵測到的異動（每 <see cref="AppendBatchSize"/> 筆存一次檔）</summary>
     public void AppendChanges(IEnumerable<PermissionChangeRecord> changes)
     {
         var list = changes.ToList();
         if (list.Count == 0) return;
 
+        // 整批共用同一個時間值：分批只是寫入策略，不該讓同一次偵測的列拿到不同的 created_at
+        // （保留期清理與「本次新增」的判斷都看它）
         var now = DateTime.Now;
+
+        for (var offset = 0; offset < list.Count; offset += AppendBatchSize)
+        {
+            // GetRange 而非 Skip/Take（回饋三十五輪批次E）：List 上的 Skip 每批都要從頭
+            // 重新列舉，整體是 O(n²)；GetRange 直接切片，配置量仍以單批為上界。
+            AppendBatch(list.GetRange(offset, Math.Min(AppendBatchSize, list.Count - offset)), now);
+        }
+    }
+
+    /// <summary>單一批次的寫入。任一批失敗時例外照樣往外傳——呼叫端會記錄警告；
+    /// 絕不吞掉例外或靜默跳過剩餘批次（那會變成「前半批進了、後半批無聲消失」）。</summary>
+    private void AppendBatch(IEnumerable<PermissionChangeRecord> batch, DateTime now)
+    {
         using var ctx = _contextFactory();
 
-        foreach (var change in list)
+        foreach (var change in batch)
         {
             if (string.IsNullOrWhiteSpace(change.ChangeId))
                 change.ChangeId = Guid.NewGuid().ToString("N");
@@ -94,7 +147,7 @@ public class PermissionChangeStore
     public void UpsertByDedupeKey(PermissionChangeRecord change, string dedupeKey)
     {
         using var ctx = _contextFactory();
-        var existing = ctx.PermissionChanges.FirstOrDefault(r => r.DedupeKey == dedupeKey);
+        var existing = ByDedupeKey(ctx.PermissionChanges, dedupeKey, _dedupeHashReady()).FirstOrDefault();
 
         if (existing != null)
         {
@@ -154,16 +207,15 @@ public class PermissionChangeStore
         if (keys.Count == 0) return 0;
 
         using var ctx = _contextFactory();
-        return ctx.PermissionChanges
-            .Where(r => keys.Contains(r.DedupeKey))
-            .ExecuteDelete();
+        return ByDedupeKeys(ctx.PermissionChanges, keys, _dedupeHashReady()).ExecuteDelete();
     }
 
     /// <summary>某去重鍵是否已有列（供彙總列判斷「這天先前已看過完整的例行同步」使用）。</summary>
     public bool ExistsByDedupeKey(string dedupeKey)
     {
+        using var __perf = _performance.Measure("permchange:ExistsByDedupeKey");
         using var ctx = _contextFactory();
-        return ctx.PermissionChanges.AsNoTracking().Any(r => r.DedupeKey == dedupeKey);
+        return ByDedupeKey(ctx.PermissionChanges.AsNoTracking(), dedupeKey, _dedupeHashReady()).Any();
     }
 
     /// <summary>
@@ -174,7 +226,7 @@ public class PermissionChangeStore
     public bool DeleteByDedupeKey(string dedupeKey)
     {
         using var ctx = _contextFactory();
-        var existing = ctx.PermissionChanges.FirstOrDefault(r => r.DedupeKey == dedupeKey);
+        var existing = ByDedupeKey(ctx.PermissionChanges, dedupeKey, _dedupeHashReady()).FirstOrDefault();
         if (existing == null) return false;
 
         ctx.PermissionChanges.Remove(existing);
@@ -203,6 +255,7 @@ public class PermissionChangeStore
     /// <summary>多條件篩選、排序與分頁查詢（全部條件下推 SQL）</summary>
     public PagedResult<PermissionChangeRecord> Query(PermissionChangeQueryFilter filter)
     {
+        using var __perf = _performance.Measure("permchange:Query");
         if (filter.HostNames != null && filter.HostNames.Count == 0)
         {
             return new PagedResult<PermissionChangeRecord>
@@ -249,6 +302,7 @@ public class PermissionChangeStore
     /// <summary>依篩選條件查詢符合的 ChangeId 清單（含總符合筆數與上限截斷）</summary>
     public (List<string> Ids, int Total) QueryIds(PermissionChangeQueryFilter filter, int maxCount)
     {
+        using var __perf = _performance.Measure("permchange:QueryIds");
         if (filter.HostNames != null && filter.HostNames.Count == 0)
         {
             return (new List<string>(), 0);
@@ -332,7 +386,7 @@ public class PermissionChangeStore
             PageSize = maxCount
         }).Items;
 
-    private static IQueryable<PermissionChangeRow> ApplyOrdering(
+    internal static IQueryable<PermissionChangeRow> ApplyOrdering(
         IQueryable<PermissionChangeRow> query,
         string? sort,
         bool ascending)
@@ -346,10 +400,12 @@ public class PermissionChangeStore
             sortKey = "detectedat";
         }
 
+        // 主機名排序用正規化鍵（大寫），不用原值：原值排序在 SQLite 區分大小寫、SQL Server 不區分，兩個後端順序會不同；
+        // 鍵上也有 (host_name_key, detected_at) 索引
         return (sortKey, ascending) switch
         {
-            ("hostname", true) => query.OrderBy(r => r.HostName).ThenByDescending(r => r.DetectedAt).ThenBy(r => r.Id),
-            ("hostname", false) => query.OrderByDescending(r => r.HostName).ThenByDescending(r => r.DetectedAt).ThenByDescending(r => r.Id),
+            ("hostname", true) => query.OrderBy(r => r.HostNameKey).ThenByDescending(r => r.DetectedAt).ThenBy(r => r.Id),
+            ("hostname", false) => query.OrderByDescending(r => r.HostNameKey).ThenByDescending(r => r.DetectedAt).ThenByDescending(r => r.Id),
 
             ("category", true) => query.OrderBy(r => r.Category).ThenByDescending(r => r.DetectedAt).ThenBy(r => r.Id),
             ("category", false) => query.OrderByDescending(r => r.Category).ThenByDescending(r => r.DetectedAt).ThenByDescending(r => r.Id),
@@ -365,6 +421,7 @@ public class PermissionChangeStore
     /// <summary>單列查詢</summary>
     public PermissionChangeRecord? Get(string changeId)
     {
+        using var __perf = _performance.Measure("permchange:Get");
         if (string.IsNullOrWhiteSpace(changeId)) return null;
 
         using var ctx = _contextFactory();
@@ -377,6 +434,7 @@ public class PermissionChangeStore
     /// <summary>批次查詢多筆異動紀錄</summary>
     public List<PermissionChangeRecord> GetByChangeIds(IEnumerable<string> changeIds)
     {
+        using var __perf = _performance.Measure("permchange:GetByChangeIds");
         var ids = changeIds.Distinct().ToList();
         if (ids.Count == 0) return new List<PermissionChangeRecord>();
 
@@ -391,6 +449,7 @@ public class PermissionChangeStore
     /// <summary>取得指定異動的確認狀態清單</summary>
     public List<PermissionChangeConfirmation> GetConfirmations(IEnumerable<string> changeIds)
     {
+        using var __perf = _performance.Measure("permchange:GetConfirmations");
         var ids = changeIds.Distinct().ToList();
         if (ids.Count == 0) return new List<PermissionChangeConfirmation>();
 
@@ -419,18 +478,23 @@ public class PermissionChangeStore
         }).ToList();
     }
 
-    /// <summary>去重鍵快照（只投影 dedupe_key 欄位）</summary>
-    public virtual HashSet<string> GetDedupeKeys(DateTime? appendedSince = null)
+    /// <summary>
+    /// 單一主機、單一時間區間內既有列的去重鍵（回饋三十四輪 A2）。
+    /// 取代「開跑時把整個查詢窗的去重鍵全部載進記憶體」的做法——正式環境權限異動每日近十萬筆，
+    /// 回望天數一拉大就是千萬筆鍵、數 GB 記憶體，且整趟執行都不釋放。
+    /// 查詢走既有的 (host_name_key, detected_at) 複合索引，**不以 dedupe_key 為條件**
+    /// （該欄在 SqlServer 上是 nvarchar(max)，不能直接建索引）。
+    /// </summary>
+    /// <param name="from">起（含）</param>
+    /// <param name="toInclusive">迄（含）——呼叫端以本批紀錄的最早／最晚偵測時間為界</param>
+    public virtual HashSet<string> GetDedupeKeysForHost(string hostName, DateTime from, DateTime toInclusive)
     {
+        using var __perf = _performance.Measure("permchange:GetDedupeKeysForHost");
+        var hostKey = HostNameKey.Of(hostName);
         using var ctx = _contextFactory();
-        IQueryable<PermissionChangeRow> query = ctx.PermissionChanges.AsNoTracking();
 
-        if (appendedSince.HasValue)
-        {
-            query = query.Where(r => r.CreatedAt >= appendedSince.Value);
-        }
-
-        return query
+        return ctx.PermissionChanges.AsNoTracking()
+            .Where(r => r.HostNameKey == hostKey && r.DetectedAt >= from && r.DetectedAt <= toInclusive)
             .Select(r => r.DedupeKey)
             .ToHashSet(StringComparer.Ordinal);
     }
@@ -472,6 +536,11 @@ public class PermissionChangeStore
         var ids = changeIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         if (ids.Count == 0) return 0;
 
+        // ExecuteUpdate 不經 SaveChanges，PrepareForSave 的截斷管不到：有長度上限的帳號欄位在這裡依模型截斷
+        // （狀態只接受 PermissionConfirmStatuses 的常數；確認備註欄沒有長度上限）。
+        confirmedByAccount = ColumnClamp.ClampFor<PermissionChangeRow>(
+            confirmedByAccount, nameof(PermissionChangeRow.ConfirmedByAccount))!;
+
         using var ctx = _contextFactory();
         return ctx.PermissionChanges
             .Where(r => ids.Contains(r.ChangeId) && r.Status == PermissionConfirmStatuses.Pending)
@@ -486,6 +555,7 @@ public class PermissionChangeStore
     /// <summary>待確認筆數（SQL COUNT 下推）</summary>
     public int CountPending(IReadOnlyCollection<string>? hostNames)
     {
+        using var __perf = _performance.Measure("permchange:CountPending");
         if (hostNames != null && hostNames.Count == 0)
             return 0;
 
@@ -509,13 +579,20 @@ public class PermissionChangeStore
     /// 依它清理會讓剛匯入的資料一寫入就消失。重跑不會刷新 created_at（去重鍵讓明細列不重寫，
     /// 彙總列走 UpsertByDedupeKey 只更新描述性欄位），所以舊資料不會因重跑而續命。
     /// </summary>
-    public int Prune(int retentionDays)
+    public int Prune(int retentionDays) => Prune(retentionDays, BatchedPrune.MaxRowsPerRun, BatchedPrune.BatchSize);
+
+    /// <summary>可注入單次上限與批次大小的清除（測試用）；走 <see cref="BatchedPrune"/> 只撈主鍵分批刪除。</summary>
+    internal int Prune(int retentionDays, int maxRows, int batchSize)
     {
         var cutoff = DateTime.Today.AddDays(-retentionDays);
-        using var ctx = _contextFactory();
-        return ctx.PermissionChanges
-            .Where(r => r.CreatedAt < cutoff)
-            .ExecuteDelete();
+        return BatchedPrune.Run<long>(
+            _contextFactory,
+            (ctx, take) => ctx.PermissionChanges.Where(r => r.CreatedAt < cutoff).OrderBy(r => r.Id).Select(r => r.Id).Take(take).ToList(),
+            (ctx, keys) => ctx.PermissionChanges.Where(r => keys.Contains(r.Id)).ExecuteDelete(),
+            ctx => ctx.PermissionChanges.Count(r => r.CreatedAt < cutoff),
+            "權限異動",
+            maxRows,
+            batchSize);
     }
 
     private static PermissionChangeRecord ToModel(PermissionChangeRow row) => new()

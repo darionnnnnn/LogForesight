@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 風險日詳情（docs/WEB-SPEC.md §9.3）。
  *
  * 兩層呈現（DB-PLAN 定案）：
@@ -6,17 +6,76 @@
  *   - 全文層：報告 txt 原樣以等寬字型呈現
  */
 
-import { api, getCurrentUser, hasCapability, getDisplaySettings } from '../core/api.js';
-import { appUrl } from '../core/paths.js';
-import { renderTable, renderLoading, renderEmpty, toast, icon, confirmAction, confirmActionWithReason, withBusy, showDetailModal, guardLoad, helpIcon, button } from '../core/ui.js';
-import { riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, CATEGORY_NAMES, severityName, SEVERITY_ORDER, todayLocal, isAiRetryPending } from '../core/format.js';
-import { initHandlingPanel, refreshSelection } from './handling-panel.js';
+import { api, getAiAvailable, getCurrentUser, hasCapability, getDisplaySettings, canViewHandlerPage } from '../core/api.js';
+import { appUrl, recordsUrl, recordDetailUrl } from '../core/paths.js';
+import { renderTable, renderLoading, renderEmpty, toast, icon, confirmAction, confirmActionWithReason, withBusy, showDetailModal, guardLoad, helpIcon, button, button as makeButton, linkButton, collapsibleText, toggleAllTableDetails, bindRememberedCollapse } from '../core/ui.js';
+import { categoryName, riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, severityName, SEVERITY_ORDER, todayLocal, aiStateOf, aiDegradedBadge, severityCell, logSourceName, netiqAttemptStatusName } from '../core/format.js';
+import { initHandlingPanel, refreshSelection, derivedStatusLabel, derivedStatusShortLabel, issueOrdersOf } from './handling-panel.js';
+import { createSideRail } from '../core/side-rail.js';
 import { initChatPanel, updateIssueOptions } from './chat-panel.js';
 import { renderAiText, renderAiInline } from '../core/markdown-lite.js';
+import { metaLine, disclosure, statusNote } from '../core/elements.js';
+import { reportCard } from '../core/report-view.js';
+import { statusesWhere, statusVariant } from '../core/handling-statuses.js';
+import { copyText } from '../core/clipboard.js';
+import { escapeSelectorValue } from '../core/selectors.js';
 
 const root = document.getElementById('record-detail');
 const hostId = Number(root.dataset.hostId);
 const date = root.dataset.date;
+
+function initRecordSections() {
+    // 類型分布留在右欄（側軌有按鈕）、詢問 AI 留在主欄重點問題下方，兩者不搬（第 73 輪 B）
+    const destinations = [
+        ['report-cards', 'record-evidence-main'],
+        ['alerts-card', 'record-evidence-side'],
+        ['coverage-card', 'record-evidence-side']
+    ];
+    for (const [sourceId, destinationId] of destinations) {
+        const source = document.getElementById(sourceId);
+        const destination = document.getElementById(destinationId);
+        if (source && destination) destination.appendChild(source);
+    }
+
+    const sections = ['record-evidence']
+        .map(id => document.getElementById(id)).filter(Boolean);
+    let printing = false;
+    let priorOpen = [];
+    for (const section of sections) {
+        const key = `lf.recordDetail.section.${section.id}`;
+        try { section.open = localStorage.getItem(key) === 'true'; } catch { /* 儲存空間不可用時維持預設收合 */ }
+        section.addEventListener('toggle', () => {
+            if (printing) return;
+            try { localStorage.setItem(key, String(section.open)); } catch { /* 無法保存偏好不影響操作 */ }
+        });
+    }
+    window.addEventListener('beforeprint', () => {
+        printing = true;
+        priorOpen = sections.map(section => section.open);
+        sections.forEach(section => { section.open = true; });
+    });
+    window.addEventListener('afterprint', () => {
+        sections.forEach((section, index) => { section.open = priorOpen[index]; });
+        requestAnimationFrame(() => { printing = false; });
+    });
+}
+
+initRecordSections();
+// 詢問 AI 預設收合、記住使用者的開合（不列印，所以列印前不必展開）
+bindRememberedCollapse(document.getElementById('chat-collapse'), document.getElementById('chat-toggle'), 'record-detail-chat',
+    { header: document.querySelector('#chat-card > .lf-card__header') });
+// 收合時訊息區是 display:none，捲到底無效（例如收合狀態下用「放大檢視」對話後關閉）；每次展開完成再捲到最新一則
+document.getElementById('chat-collapse')?.addEventListener('shown.bs.collapse', () => {
+    const messages = document.getElementById('chat-messages');
+    if (messages) messages.scrollTop = messages.scrollHeight;
+});
+
+// 頁面層級動作「下一筆未處理」放在頁首卡的標題列右側（renderHeader），不另佔一整列頁首。
+// 先以 d-none 建立（保留原 id），待 load() 之後的 setupNextUnhandled() 取得下一筆再顯示；
+// 每次 renderHeader 重繪都把同一個元素接回去，已取得的連結不會因重繪消失。
+const nextUnhandledLink = linkButton('下一筆未處理 →', '', { variant: 'outline-secondary' });
+nextUnhandledLink.classList.add('d-none', 'lf-no-print', 'ms-auto');
+nextUnhandledLink.id = 'next-unhandled';
 
 // 預設只顯示系統設定「未處理計算」勾選的層級——重點問題頁常被
 // 未勾選層級的雜訊淹沒，真正要看的反而被推到下面（與清單頁預設排除低風險同一個取捨）。
@@ -31,6 +90,10 @@ let currentDisplaySettings = null;
 // （見 handling-panel.js），不再逐列各自跳出面板。每次 load() 重新整理時清空。
 const selectedIssueKeys = new Set();
 
+// 使用者展開過的問題列（issueKey）：批次套用或改狀態後就地重繪，展開的列維持展開。
+// 不清空——同一頁停留期間都有效，換頁自然重來
+const expandedIssueKeys = new Set();
+
 // 標「已知雜訊」時要不要提議建立抑制規則，取決於能否維護規則（Maintain）
 let canMaintainRules = false;
 // AI 判讀（W2）只在 AI 可用時提供
@@ -44,22 +107,26 @@ let aiAvailable = false;
  *   others     他人處理中：進行中案件的處理人是別人
  *   done       已完成：結案四態＋「不處理（預設）」＋「已知雜訊（自動）」
  *
- * 四個選項是這四個桶的組合。**預設不顯示他人處理中**——同一個問題同時有兩個人在動，
+ * 三個選項是這四個桶的組合，字面與內容一致、計數＝切過去實際列出的列數：
+ *   待處理              pending＋mine（不含他人處理中、不含已完成）
+ *   全部（含已完成）     四個桶全列；未處理與處理中排在每個分節的最前面，已完成排在後面，不收合
+ *   只看已完成          done
+ * **預設不顯示他人處理中**（只有「全部」看得到）——同一個問題同時有兩個人在動，
  * 後標的會蓋掉先標的，那是這個功能要防的事（後端另有一道拒絕，見 IssueHandlingCommandService）。
- * 「已完成」平常維持既有的「分節底部收合列」呈現，只有選「僅已完成」時才平鋪出來。
+ * 沒有「已處理／已有結論」收合區：收合區裡的列是選了範圍卻看不到的列，三個選項下都不留這種地方。
  */
 const SCOPE_OPTIONS = [
-    { value: 'pending', label: '待處理', buckets: ['pending', 'mine'], collapseDone: true },
-    { value: 'all', label: '顯示所有問題', buckets: ['pending', 'mine', 'others'], collapseDone: true },
-    { value: 'hide-done', label: '隱藏已完成', buckets: ['pending', 'mine', 'others'], collapseDone: false },
-    { value: 'done-only', label: '僅已完成', buckets: ['done'], collapseDone: false }
+    { value: 'pending', label: '待處理', buckets: ['pending', 'mine'] },
+    { value: 'all', label: '全部（含已完成）', buckets: ['pending', 'mine', 'others', 'done'] },
+    { value: 'done-only', label: '只看已完成', buckets: ['done'] }
 ];
 
 let currentScope = 'pending';
 let currentUserId = null;
+let currentUser = null;
 
-/** 結案類：與後端 IssueHandlingStatuses.IsClosed 同一組值 */
-const CLOSED_STATUSES = new Set(['resolved', 'wont_fix', 'false_positive', 'known_noise']);
+/** 結案類：由 core/handling-statuses.js 衍生（與後端 IssueHandlingStatuses.Closed 以測試對照） */
+const CLOSED_STATUSES = new Set(statusesWhere(s => s.closed).map(s => s.value));
 
 /** 單一問題屬於哪個桶（四桶互斥，判定順序即優先序：已完成 → 誰在處理 → 未處理） */
 function issueBucket(issue) {
@@ -90,13 +157,14 @@ function inCurrentScope(issue) {
 }
 
 async function load() {
-    renderLoading(document.getElementById('detail-issues'), 5);
+    // 只有第一次載入顯示骨架列：批次套用後的重載若先換成骨架，頁面高度瞬間縮短、捲動位置跟著跳走
+    if (!currentDetail) renderLoading(document.getElementById('detail-issues'), 5);
     selectedIssueKeys.clear();
 
-    const [detail, user, aiStatus, displaySettings] = await Promise.all([
+    const [detail, user, aiReady, displaySettings] = await Promise.all([
         api.get(`/api/records/${hostId}/${date}`),
         getCurrentUser(),
-        api.get('/api/ai/status', { silent: true }).catch(() => null),
+        getAiAvailable(),
         getDisplaySettings()
     ]);
     // SiteHidden 模式的過濾已由後端 RecordRepository 統一套用（docs/archive/HISTORY.md S1）：
@@ -107,7 +175,8 @@ async function load() {
     // 「這個案件是不是我的」要靠 userId 比對（§8）；ServerAdmin 沒有對應的 WebUser，
     // userId 為 0，比對永遠不成立——它本來就看不到業務資料，行為正確
     currentUserId = user.userId;
-    aiAvailable = !!aiStatus?.available;
+    currentUser = user;
+    aiAvailable = aiReady;
 
     const allowed = allowedSeverities();
     if (activeSeverities === null) {
@@ -129,92 +198,298 @@ async function load() {
     // 詢問 AI 的下拉只列出目前嚴重度篩選後仍可見的問題（docs/archive/HISTORY.md #4）
     initChatPanel(hostId, date, visibleTopIssues(), aiAvailable);
 
+    // 側軌只建立一次：load() 因批次儲存重繪時不得重建、也不得重置展開狀態與手動選擇旗標
+    if (!sideRail) {
+        if (!currentDetail.caseGrantOnly) sideRail = setupSideRail();
+        // 案件授與檢視沒有側軌：右欄直接展開，維持原本的堆疊內容
+        else document.getElementById('record-layout')?.classList.add('lf-detail-layout--side-open');
+    }
+    // 類型分布的側軌摘要：每次載入都依當日類別數更新（重繪後類別數可能不同）
+    sideRail?.setSummary('categories', `${currentDetail.categories.length} 類`);
+
     await initHandlingPanel(hostId, date, () => selectedIssueKeys, onBatchSaved, {
         canMaintainRules,
+        // 本日有問題層級交辦時，處理人列改列各張單與各自的處理人（案件處理人與單號來自問題列）
+        getIssueOrders: () => issueOrdersOf(currentDetail.topIssues),
+        // 勾選的問題「不再打擾」滿 30 天都會自動解除（伺服器的 dismissalReleases）：處理面板的不處理類後果提示換句；前端不判斷嚴重度
+        dismissalReleases: keys => keys.size > 0
+            && [...keys].every(key => currentDetail.topIssues.find(i => i.issueKey === key)?.dismissalReleases === true),
+        // 側軌摘要的唯一更新路徑：面板每次載完（含自行重載）都會回呼
+        onRefreshed: updateSideRail,
         // §7：案件授與檢視時，處理面板收斂成「只標記自己被交辦的問題」
         caseGrantOnly: currentDetail.caseGrantOnly
     });
 
-    if (currentDetail.hasReport) await loadReport();
+    await loadReports();
 
     setupNextUnhandled();
 }
 
+/** 側軌（第 66 輪 D2）：由 load() 建立一次；案件授與檢視不建立 */
+let sideRail = null;
+// 進頁面時讀一次 hash：「去處理」連結帶 #handling，處理面板載入完成後展開一次、用完即清
+let pendingHandlingHash = location.hash === '#handling';
+
+function setupSideRail() {
+    return createSideRail({
+        layout: document.getElementById('record-layout'),
+        side: document.getElementById('record-side'),
+        items: [
+            { key: 'handling', label: '處理狀態', target: document.getElementById('handling-panel').closest('section') },
+            { key: 'log', label: '處理歷程', target: document.getElementById('handling-log-card') },
+            { key: 'categories', label: '類型分布', target: document.getElementById('categories-card') }
+        ]
+    });
+}
+
+// 處理狀態按鈕的原摘要（不含勾選數）：完整寫法給提示文字、短寫法給按鈕；勾選數量變動時以它們為底重組
+let railHandlingSummary = '';
+let railHandlingShort = '';
+
+/**
+ * 側軌「處理狀態」摘要：直式按鈕只放得下約十個字，按鈕上只顯示一件事——有勾選時是「已勾選 N 個」
+ * （右欄收合時勾選也有回饋），沒有勾選時是短狀態（逾期在最前面）；完整文字一律放提示文字
+ */
+function refreshRailSelectionSummary() {
+    if (!sideRail) return;
+    const count = selectedIssueKeys.size;
+    const full = count > 0 ? `已勾選 ${count} 個・${railHandlingSummary}` : railHandlingSummary;
+    sideRail.setSummary('handling', count > 0 ? `已勾選 ${count} 個` : railHandlingShort, full);
+}
+
+function updateSideRail(panelInfo) {
+    if (sideRail && panelInfo) {
+        const { handling, logCount } = panelInfo;
+        // 逾期放最前面：側軌空間窄、摘要會被截斷，最該先看到的是逾期
+        const overdue = handling.isOverdue ? '逾期・' : '';
+        railHandlingSummary = overdue + derivedStatusLabel(handling);
+        railHandlingShort = overdue + derivedStatusShortLabel(handling);
+        refreshRailSelectionSummary();
+        sideRail.setSummary('log', `${logCount ?? 0} 筆`);
+    }
+
+    // hash 的讀取與清除不看側軌在不在：案件授與檢視沒有側軌，#handling 一樣要清掉
+    if (pendingHandlingHash) {
+        pendingHandlingHash = false;
+        // < lg 右欄本來就展開，什麼都不做；只清 hash
+        if (sideRail && sideRail.isRailMode()) {
+            sideRail.expand('handling', { focus: false, scroll: true });
+        }
+        try { history.replaceState(null, '', location.pathname + location.search); } catch { /* 清不掉 hash 不影響使用 */ }
+    }
+}
+
+/**
+ * 勾選問題時右欄自動展開（使用者沒手動操作過側軌才做；勾選清空不自動收合）。
+ * 展開後左欄變窄、問題列變高，剛勾的那列會被往下推出視窗——依 anchor（剛勾的勾選框）捲回原本的視窗位置。
+ * 重排不是在 expand() 當下同步完成，而是分散在之後幾個畫面格（實測第二格才開始變、且不只變一次），
+ * 所以接下來 RAIL_SETTLE_FRAMES 格每格都量一次差值補捲，直到版面穩定。
+ */
+function expandSideRailForSelection(anchor) {
+    const RAIL_SETTLE_FRAMES = 20;
+    if (sideRail && !sideRail.hasUserChoice() && !sideRail.isExpanded()) {
+        const before = anchor?.getBoundingClientRect().top;
+        sideRail.expand('handling', { focus: false, scroll: false });
+        if (before === undefined) return;
+        let frames = RAIL_SETTLE_FRAMES;
+        const settle = () => {
+            const drift = anchor.getBoundingClientRect().top - before;
+            if (drift !== 0) window.scrollBy(0, drift);
+            if (--frames > 0) requestAnimationFrame(settle);
+        };
+        requestAnimationFrame(settle);
+    }
+}
+
 /** 批次套用成功後：重載頁面，已知雜訊另接治本提議（建立抑制規則） */
 async function onBatchSaved(result) {
-    await load();
+    await guardLoad(document.getElementById('detail-issues'), load);
     if (result?.status === 'known_noise') await offerBatchSuppression(result.issueKeys);
 }
 
-/**
- * 報告全文預設收合（§5.1 D-1 #1）：一天的報告全文很長，多數時候只需要看結構化的
- * 重點問題，全文留給少數需要逐字核對的場合。展開狀態記 localStorage——
- * 常看全文的人不必每次進來都重新展開。
- *
- * 整個 header 都可點開合（docs/archive/HISTORY.md #10）：原本只有標題那顆
- * btn-link 可點，右側複製/列印鈕之外的空白區點了沒反應。複製/列印鈕各自
- * stopPropagation，不被 header 的點擊攔截。
- */
-function setupReportToggle() {
-    const header = document.getElementById('report-header');
-    const body = document.getElementById('report-body');
-    const caret = document.getElementById('report-caret');
-
-    const expanded = localStorage.getItem('lf.recordDetail.reportExpanded') === 'true';
-    applyReportExpanded(expanded);
-
-    header.addEventListener('click', () => toggleReport());
-    header.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            toggleReport();
-        }
-    });
-
-    for (const id of ['btn-copy-report', 'btn-print']) {
-        document.getElementById(id).addEventListener('click', event => event.stopPropagation());
-    }
-
-    function toggleReport() {
-        applyReportExpanded(body.classList.contains('d-none'));
-    }
-
-    function applyReportExpanded(nowOpen) {
-        body.classList.toggle('d-none', !nowOpen);
-        caret.classList.toggle('lf-collapse-caret--open', nowOpen);
-        header.setAttribute('aria-expanded', String(nowOpen));
-        localStorage.setItem('lf.recordDetail.reportExpanded', String(nowOpen));
-    }
-}
 
 /**
  * 「下一筆未處理」捷徑：處理完一天後不必手動返回清單再自己找下一筆。
- * 沿用問題查詢的緊急程度排序（未結案的高＋中風險日），跳到目前這筆之後的下一筆。
- * 目前這筆已不在未處理清單（剛結案）時，跳到清單第一筆；全部處理完則按鈕不顯示。
+ * 「下一筆是哪一筆」全由後端決定（/api/records/next-unhandled，沿用問題查詢的緊急程度排序
+ * 與未結案的高＋中風險日條件）——前端拿到什麼就連到什麼，不再把整份清單拉回來自己找。
+ * 沒有下一筆（全部處理完／已是最後一筆）時後端回 null，按鈕不顯示。
+ *
+ * 刻意在主要內容載入完成之後才發出、而且不被 await：這條捷徑走的是記錄查詢的慢路徑，
+ * 串在主載入流程裡會讓整頁陪它一起等。取不到就不顯示捷徑，不打斷詳情頁。
  */
 async function setupNextUnhandled() {
     const button = document.getElementById('next-unhandled');
     if (!button) return;
 
-    let items;
+    let next;
     try {
-        const result = await api.get(
-            `/api/records?statuses=open,in_progress&riskLevels=${encodeURIComponent('高,中')}&pageSize=200`,
+        next = await api.get(
+            `/api/records/next-unhandled?hostId=${encodeURIComponent(hostId)}&date=${encodeURIComponent(date)}`,
             { silent: true });
-        items = result.items;
     } catch {
         return;   // 取不到就不顯示捷徑，不打斷詳情頁
     }
 
-    if (!items || items.length === 0) return;
-
-    const currentIndex = items.findIndex(r => r.hostId === hostId && r.date === date);
-    // 目前這筆還在未處理清單 → 取它之後的下一筆；已不在（剛結案）→ 取第一筆
-    const next = currentIndex >= 0 ? items[currentIndex + 1] : items[0];
     if (!next) return;   // 這是最後一筆未處理
 
-    button.href = appUrl(`/records/${next.hostId}/${next.date}`);
+    button.href = appUrl(recordDetailUrl(next.hostId, next.date, { handle: true }));
     button.classList.remove('d-none');
+}
+
+/**
+ * 標題列的 AI 狀態徽章（沒有要顯示的回 null）。狀態一律看欄位（aiStateOf），不比對標題文字：
+ * 降級待補／已放棄 → 排隊或執行中「AI 分析中」 → 未分析「統計模式」。案件授與檢視不顯示 AI 狀態。
+ */
+function aiStatusBadge(detail) {
+    if (detail.caseGrantOnly) return null;
+
+    const degradedBadge = aiDegradedBadge(detail);
+    if (degradedBadge) return degradedBadge;
+
+    if (aiStateOf(detail) === 'pending') {
+        // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
+        // 中性色，不能顯示成跟「統計模式（AI 未分析）」一樣，那看起來像失敗
+        const badge = document.createElement('span');
+        badge.className = 'lf-badge lf-badge--info';
+        badge.textContent = 'AI 分析中';
+        badge.title = '統計結果已完成，AI 白話摘要正在背景處理，稍後重新整理即可看到';
+        return badge;
+    }
+    if (!detail.aiAnalyzed) {
+        const badge = document.createElement('span');
+        badge.className = 'lf-badge lf-badge--secondary';
+        badge.textContent = '統計模式（AI 未分析）';
+        badge.title = '這天沒有呼叫 AI，規則與趨勢告警照常運作';
+        return badge;
+    }
+    return null;
+}
+
+/**
+ * 風險日詳情頁首的 AI 摘要（結論列、重點速報＋建議處置、狀況＋趨勢）；沒有任何文字時回 null。
+ * 層級由版面表達：標題是唯一的大字，建議處置是唯一有底色的面（僅 AI 完成時），其餘只靠眉標與細線分區。
+ * statusBadge 是 aiStatusBadge 的結果：有結論列時放進結論列（降級／放棄時不放「AI 摘要」徽章），
+ * 沒有結論列就不收，由呼叫端留在第一行。從 renderHeader 抽出，行為測試可單獨執行。
+ */
+function aiSummaryBlock(detail, statusBadge = null) {
+    // headline/brief/summary/trendAssessment/action 皆為 AI 產出（見 DailyAnalysisRecord）。
+    // 刻意用 renderAiInline 而非區塊版：prompt 要求這幾欄是散文短句（一句話標題、白話說明），
+    // 清單／表格不在預期輸出內；inline 附加而不清空。
+    // aiAnalyzed 為 false 時這些欄位其實是統計模式的替代文字，不是 AI 產出：版面相同，
+    // 但不放「AI 摘要」徽章、不顯示重點速報、建議處置不上底色。
+    const aiOn = Boolean(detail.aiAnalyzed);
+    const brief = aiOn ? detail.brief : '';
+    if (!detail.headline && !brief && !detail.summary && !detail.trendAssessment && !detail.action) return null;
+
+    const root = document.createElement('div');
+    root.className = 'lf-briefing';
+
+    // 結論列：標題＋「AI 摘要」徽章（或狀態徽章）；整個頁首只有這一個 AI 標記
+    if (detail.headline || (aiOn && !statusBadge)) {
+        const row = document.createElement('div');
+        row.className = 'lf-briefing__conclusion';
+        if (detail.headline) {
+            const headline = document.createElement('div');
+            headline.className = 'lf-briefing__headline';
+            renderAiInline(headline, detail.headline);
+            row.appendChild(headline);
+        }
+        if (aiOn && !statusBadge) {
+            const badge = document.createElement('span');
+            badge.className = 'lf-badge lf-badge--secondary';
+            badge.textContent = 'AI 摘要';
+            row.appendChild(badge);
+        }
+        if (statusBadge) row.appendChild(statusBadge);
+        root.appendChild(row);
+    }
+
+    // 四段共用同一種眉標（lf-text-label、h3）：重點速報、建議處置、狀況、趨勢
+    const section = (className, labelText, text) => {
+        const item = document.createElement('section');
+        item.className = className;
+        const label = document.createElement('h3');
+        label.className = 'lf-text-label lf-briefing__label';
+        label.textContent = labelText;
+        item.appendChild(label);
+        const body = document.createElement('div');
+        body.className = 'lf-briefing__text';
+        renderAiInline(body, text);
+        item.appendChild(body);
+        return item;
+    };
+
+    // 重點速報＋建議處置：寬螢幕並排、窄螢幕直排；只有其中一個時佔滿
+    const briefNode = brief ? briefBlock(brief) : null;
+    const actionNode = detail.action
+        ? section(aiOn ? 'lf-briefing__action lf-briefing__action--tinted' : 'lf-briefing__action', '建議處置', detail.action)
+        : null;
+    if (briefNode || actionNode) {
+        const lead = document.createElement('div');
+        lead.className = briefNode && actionNode ? 'lf-briefing__lead lf-briefing__lead--split' : 'lf-briefing__lead';
+        if (briefNode) lead.appendChild(briefNode);
+        if (actionNode) lead.appendChild(actionNode);
+        root.appendChild(lead);
+    }
+
+    // 狀況＋趨勢：細線分隔、兩欄並排；缺的段不渲染，兩段都沒有時連細線與容器都不出現
+    const detailItems = [['狀況', detail.summary], ['趨勢', detail.trendAssessment]].filter(([, text]) => text);
+    if (detailItems.length > 0) {
+        const grid = document.createElement('div');
+        grid.className = 'lf-briefing__detail';
+        for (const [label, text] of detailItems) grid.appendChild(section('lf-briefing__item', label, text));
+        root.appendChild(grid);
+    }
+    return root;
+}
+
+/** 「重點速報」：可直接照念的 2～3 句，眉標列右側附一鍵複製（列印時不顯示按鈕） */
+function briefBlock(text) {
+    const wrap = document.createElement('section');
+    wrap.className = 'lf-briefing__brief';
+    const head = document.createElement('div');
+    head.className = 'lf-briefing__brief-head';
+    const label = document.createElement('h3');
+    label.className = 'lf-text-label lf-briefing__label';
+    label.textContent = '重點速報';
+    head.appendChild(label);
+    const copy = button('', { icon: 'copy', title: '複製重點速報' });
+    copy.classList.add('lf-no-print');
+    copy.setAttribute('aria-label', '複製重點速報');
+    // 複製的是畫面上渲染後的文字（不帶 markdown 符號），所以段落要先建好、點擊時才讀 textContent
+    const p = document.createElement('p');
+    copy.addEventListener('click', async () => {
+        const copied = await copyText(p.textContent);
+        if (copied.ok) toast('已複製', 'success');
+        else toast(`無法複製：${copied.reason}`, 'warning');
+    });
+    head.appendChild(copy);
+    wrap.appendChild(head);
+    p.className = 'lf-briefing__brief-text';
+    renderAiInline(p, text);
+    wrap.appendChild(p);
+    return wrap;
+}
+
+/** 頁首次要資訊行的身分項目：系統類型；IP 只在與主機名不同時才放（NetIQ 主機的主機名就是 IP，不重複） */
+function identityFacts(detail) {
+    const os = detail.hostOs === 'linux' ? 'Linux' : 'Windows';
+    const ip = detail.hostIpAddress && detail.hostIpAddress !== detail.hostName ? detail.hostIpAddress : null;
+    return [os, ip];
+}
+
+/** 頁首「資料來源」：把後端列舉值轉成白話，並說明這一天還能不能補 PRTG 資料 */
+function sourceLine(detail) {
+    if (detail.logSource === 'Prtg') {
+        return '資料來源：PRTG（當日沒有日誌分析；之後補到日誌分析會更新為同一筆紀錄並保留這些 PRTG 問題）';
+    }
+    const state = detail.latestNetiqAttemptStatus == null
+        ? '已儲存的分析結果'
+        : `最近一次取數：${netiqAttemptStatusName(detail.latestNetiqAttemptStatus)}`;
+    const supplement = detail.prtgSupplementEligible
+        ? '可再補 PRTG 資料'
+        : '不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ';
+    return `資料來源：${logSourceName(detail.logSource)}（${state}；${supplement}）`;
 }
 
 function renderHeader(detail) {
@@ -222,6 +497,7 @@ function renderHeader(detail) {
 
     const card = document.createElement('div');
     card.className = 'lf-card';
+    // 案件授與檢視不帶整日風險等級與事件數（只給被交辦的問題），這三項不顯示
     if (detail.riskLevel === '高') card.classList.add('lf-card--critical');
     else if (detail.riskLevel === '中') card.classList.add('lf-card--warning');
 
@@ -233,22 +509,22 @@ function renderHeader(detail) {
     if (detail.caseGrantOnly) {
         const notice = document.createElement('div');
         notice.className = 'alert alert-info py-2 px-3 mb-3';
-        notice.textContent = '您以案件處理人的身分檢視這一頁：僅顯示指派給您的問題，' +
+        notice.textContent = '您以交辦單處理人的身分檢視這一頁：僅顯示指派給您的問題，' +
             '這台主機當日的其他問題、白話總覽與報告全文不在您的檢視範圍內。';
         body.appendChild(notice);
     }
 
     const top = document.createElement('div');
-    top.className = 'd-flex align-items-center gap-3 mb-2 flex-wrap';
+    top.className = 'lf-entity-head';
 
     const hostLink = document.createElement('a');
     hostLink.href = appUrl(`/hosts/${detail.hostId}`);
-    hostLink.className = 'fs-5 fw-semibold text-decoration-none';
+    hostLink.className = 'lf-entity-head__title lf-entity-head__title--context lf-entity-head__link';
     // NetIQ 主機以 IP 登錄，光看 hostName 認不出是哪台機器——有 Sentinel 回報的顯示名就一併帶出
     hostLink.textContent = detail.hostDisplayName ? `${detail.hostName}（${detail.hostDisplayName}）` : detail.hostName;
 
     const dateSpan = document.createElement('span');
-    dateSpan.className = 'text-muted';
+    dateSpan.className = 'lf-text-meta lf-text-data';
     dateSpan.textContent = detail.date;
 
     // 判定依據（docs/archive/HISTORY.md #11）：日風險等級與問題嚴重度是刻意分開的兩套層級，
@@ -256,107 +532,60 @@ function renderHeader(detail) {
     // 沒有明確依據（舊紀錄／低風險日）時給通用說明，不留使用者自己猜
     const riskBasisTitle = detail.riskBasisText ??
         '日風險等級由規則命中／趨勢異常／關聯訊號／AI 判讀綜合判定，與單一問題嚴重度非同一套層級。';
-    top.append(hostLink, dateSpan, riskBadge(detail.riskLevel, { title: riskBasisTitle }));
+    top.append(hostLink, dateSpan);
+    if (!detail.caseGrantOnly) top.appendChild(riskBadge(detail.riskLevel, { title: riskBasisTitle }));
 
-    // docs/LINUX-RULES.md：詳情頁除 hostname 外，加 IP 與作業系統類型
-    const osBadge = document.createElement('span');
-    osBadge.className = 'lf-badge lf-badge--light border';
-    osBadge.textContent = detail.hostOs === 'linux' ? 'Linux' : 'Windows';
-    top.appendChild(osBadge);
-
-    if (detail.hostIpAddress) {
-        const ipSpan = document.createElement('span');
-        ipSpan.className = 'text-muted small font-monospace';
-        ipSpan.textContent = detail.hostIpAddress;
-        top.appendChild(ipSpan);
-    }
-
-    if (detail.aiPending && isAiRetryPending(detail.headline)) {
-        // AI 曾嘗試但完全失敗、已標為待補（回饋二十輪 N）：不能顯示成「分析中」——
-        // 那會讓人以為稍後重整就有，實際要靠排程「只補跑失敗或未執行」才補得回來
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--warning';
-        badge.textContent = 'AI 待補';
-        badge.title = 'AI 服務當時未回應，白話摘要從缺；可用排程頁「只補跑失敗或未執行」補回';
-        top.appendChild(badge);
-    } else if (detail.aiPending) {
-        // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
-        // 中性色，不能顯示成跟「統計模式（AI 未分析）」一樣，那看起來像失敗
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--info';
-        badge.textContent = 'AI 分析中';
-        badge.title = '統計結果已完成，AI 白話摘要正在背景處理，稍後重新整理即可看到';
-        top.appendChild(badge);
-    } else if (!detail.aiAnalyzed) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary';
-        badge.textContent = '統計模式（AI 未分析）';
-        badge.title = 'AI 未呼叫或呼叫失敗，規則與趨勢告警照常運作';
-        top.appendChild(badge);
-    }
+    // AI 狀態徽章：有結論列就放結論列（由 aiSummaryBlock 收下），沒有才留在第一行
+    const aiBadge = aiStatusBadge(detail);
+    const aiBlock = aiSummaryBlock(detail, aiBadge);
+    if (aiBadge && !(aiBlock && aiBlock.querySelector('.lf-briefing__conclusion'))) top.appendChild(aiBadge);
+    top.appendChild(nextUnhandledLink);
 
     body.appendChild(top);
 
-    // headline/summary/trendAssessment/action 皆為 AI 產出（見 DailyAnalysisRecord）。
-    // 刻意用 renderAiInline 而非區塊版：prompt 要求這幾欄是散文短句（一句話標題、白話說明），
-    // 清單／表格不在預期輸出內；inline 附加而不清空，「狀況：」這類標籤才能維持純文字。
-    // aiAnalyzed 為 false 時這些欄位其實是統計模式的替代文字，不是 AI 產出，不包框。
-    const textParts = [];
-    if (detail.headline) textParts.push({ headline: true, text: detail.headline });
-    for (const [label, text] of [['狀況', detail.summary], ['趨勢', detail.trendAssessment], ['建議處置', detail.action]]) {
-        if (text) textParts.push({ label, text });
+    // 一行次要資訊：系統類型與 IP（docs/LINUX-RULES.md）、資料來源、三種事件數、主機角色
+    // （取代原本分散在卡片底部的統計列與單獨的角色行）
+    const stat = (label, value) => {
+        const span = document.createElement('span');
+        span.append(`${label} `);
+        const strong = document.createElement('strong');
+        strong.className = 'lf-text-data';
+        strong.textContent = formatNumber(value);
+        span.appendChild(strong);
+        return span;
+    };
+    const facts = metaLine([
+        ...identityFacts(detail),
+        detail.logSource ? sourceLine(detail) : null,
+        detail.caseGrantOnly ? null : stat('錯誤', detail.errorCount),
+        detail.caseGrantOnly ? null : stat('警告', detail.warningCount),
+        detail.caseGrantOnly ? null : stat('稽核事件', detail.auditEventCount),
+        detail.hostRoleDesc ? `主機角色：${detail.hostRoleDesc}` : null
+    ], { className: 'lf-entity-head__facts' });
+    if (facts) body.appendChild(facts);
+    if (detail.riskReview) {
+        const review = document.createElement('div');
+        review.className = 'alert alert-warning small';
+        review.textContent = detail.riskReview.reason;
+        body.appendChild(review);
+        const history = document.createElement('details');
+        const label = document.createElement('summary');
+        label.textContent = `原始歷史判定（${detail.riskReview.originalRiskLevel}）；以下敘事已被修訂，不能作現行佐證`;
+        history.appendChild(label);
+        const oldText = document.createElement('p');
+        oldText.className = 'lf-text-meta';
+        oldText.textContent = [detail.riskReview.originalHeadline, detail.riskReview.originalSummary].filter(Boolean).join('；');
+        history.appendChild(oldText);
+        body.appendChild(history);
     }
 
-    if (textParts.length > 0) {
-        const target = document.createElement('div');
-        if (detail.aiAnalyzed) {
-            target.className = 'lf-ai-block mb-2';
-            const badge = document.createElement('span');
-            badge.className = 'lf-badge lf-badge--secondary mb-2';
-            badge.textContent = 'AI 摘要';
-            target.appendChild(badge);
-        }
-
-        for (const part of textParts) {
-            if (part.headline) {
-                const headline = document.createElement('div');
-                headline.className = 'fs-5 mb-2';
-                renderAiInline(headline, part.text);
-                target.appendChild(headline);
-                continue;
-            }
-            const p = document.createElement('p');
-            p.className = 'mb-2';
-            const strong = document.createElement('strong');
-            strong.textContent = `${part.label}：`;
-            p.appendChild(strong);
-            renderAiInline(p, part.text);
-            target.appendChild(p);
-        }
-
-        body.appendChild(target);
-    }
-
-    const stats = document.createElement('div');
-    stats.className = 'd-flex gap-4 mt-3 pt-3 border-top small text-muted';
-    stats.innerHTML =
-        `<span>錯誤 <strong>${formatNumber(detail.errorCount)}</strong></span>` +
-        `<span>警告 <strong>${formatNumber(detail.warningCount)}</strong></span>` +
-        `<span>稽核事件 <strong>${formatNumber(detail.auditEventCount)}</strong></span>`;
-    body.appendChild(stats);
-
-    if (detail.hostRoleDesc) {
-        const role = document.createElement('div');
-        role.className = 'small text-muted mt-2';
-        role.textContent = `主機角色：${detail.hostRoleDesc}`;
-        body.appendChild(role);
-    }
+    if (aiBlock) body.appendChild(aiBlock);
 
     // docs/archive/HISTORY.md #11：SiteHidden 模式下部分問題被全站顯示設定隱藏時要明講，
     // 否則使用者會誤以為「風險等級判定的依據」就是眼前看到的這些問題
     if (detail.hiddenIssueCount > 0) {
         const hiddenNote = document.createElement('div');
-        hiddenNote.className = 'small text-muted mt-2';
+        hiddenNote.className = 'lf-text-meta mt-2';
         hiddenNote.textContent =
             `另有 ${detail.hiddenIssueCount} 項問題已依全站顯示設定隱藏；風險等級以完整資料判定，不受此設定影響。`;
         body.appendChild(hiddenNote);
@@ -375,13 +604,14 @@ function renderHeader(detail) {
  * 正在惡化」與「誰在處理」，這兩者不適合塞進合併欄。
  * 「選取」不再獨立佔欄（原本欄寬窄、checkbox 不好點）：全選移到「處理狀態」表頭
  * 右側，逐列 checkbox 移到「處理狀態」欄內容右上角、加大點擊範圍（見 statusCell／
- * site.css .lf-status-cell__checkbox）。sectionIssues 是這張表要渲染的那批問題
+ * 樣式表 .lf-status-cell__checkbox）。sectionIssues 是這張表要渲染的那批問題
  * （全選 checkbox 的作用範圍）。
  */
 function issueColumns(sectionIssues) {
+    // 同一張卡片內的各類別表共用欄寬（容器帶 lf-table-aligned）：「問題」是吸收欄，趨勢與處理狀態固定寬
     const statusColumn = {
         title: '處理狀態',
-        className: 'lf-status-cell',
+        className: 'lf-status-cell lf-col-w-md',
         render: i => statusCell(i, sectionIssues)
     };
     if (currentDetail.canHandle) {
@@ -391,7 +621,7 @@ function issueColumns(sectionIssues) {
     return [
         // 「問題」合併欄留在第一欄：renderTable 的展開箭頭（guidancePanel）固定插在第一欄最前面
         { title: '問題', render: i => issueCell(i) },
-        { title: '趨勢', className: 'lf-trend-cell', render: i => i.trendText },
+        { title: '趨勢', className: 'lf-trend-cell lf-col-w-lg', render: i => trendCell(i.trendText) },
         statusColumn
     ];
 }
@@ -411,7 +641,7 @@ function statusHeader(sectionIssues) {
 
 /**
  * 「處理狀態」欄內容：canHandle 時右上角疊一顆勾選 checkbox（絕對定位，見
- * site.css .lf-status-cell__wrap），下方是既有的 statusControl 內容（狀態文字／
+ * 樣式表 .lf-status-cell__wrap），下方是既有的 statusControl 內容（狀態文字／
  * 快速動作）。批次套用允許覆蓋任何問題的狀態（後端 SetIssueStatusBatch 不區分），
  * 前端沒理由把「不處理（預設）」「已知雜訊（自動）」擋在批次選取之外。
  */
@@ -426,6 +656,9 @@ function statusCell(issue, sectionIssues) {
     // 案件徽章（docs/archive/FEEDBACK-10-PLAN.md §6）：「誰在處理」是處理狀態資訊，放這一欄
     // 才和狀態文字、預計完成日在一起——原本掛在「問題」欄，跟問題本身的識別資訊混雜
     if (issue.caseHandlerName) wrap.appendChild(caseBadge(issue));
+    // 交辦單單號（回饋第 47 輪 D-2c）：案件掛在哪張單上是「誰在處理」的下一個問題，
+    // 徽章旁附一個單號連結直接進交辦單詳情；沒有單（舊案件未整併）時整個不出現
+    if (issue.workOrderId) wrap.appendChild(workOrderBadge(issue.workOrderId));
     // 先前處理過（docs/archive/FEEDBACK-5-PLAN.md §4）：canHandle 與否都顯示——唯讀角色
     // 同樣需要參考上次怎麼解的，不是只有能操作的人才看得到
     if (issue.hasPriorHandling) wrap.appendChild(priorHandlingTrigger(issue));
@@ -438,11 +671,8 @@ function statusCell(issue, sectionIssues) {
  * 點開 modal 看上次案件摘要＋逐日結案標記（只含結案類，處理中／未處理的歷史不列入）。
  */
 function priorHandlingTrigger(issue) {
-    const trigger = document.createElement('button');
-    trigger.type = 'button';
-    trigger.className = 'btn btn-link btn-sm p-0 lf-no-print mt-1';
-    trigger.textContent = '先前處理';
-    trigger.title = '這個問題之前結案過，點開看上次怎麼處理的';
+    const trigger = button('先前處理', { icon: 'journal-text', opens: 'dialog', title: '這個問題之前結案過，點開看上次怎麼處理的' });
+    trigger.classList.add('lf-no-print', 'mt-1');
 
     trigger.addEventListener('click', async event => {
         event.stopPropagation();
@@ -455,6 +685,8 @@ function priorHandlingTrigger(issue) {
                 body: issueHistoryBody(history),
                 size: 'modal-lg'
             });
+        } catch {
+            // 錯誤已由 api.js 顯示
         } finally {
             restore();
         }
@@ -463,17 +695,13 @@ function priorHandlingTrigger(issue) {
     return trigger;
 }
 
-const ISSUE_HISTORY_STATUS_VARIANTS = {
-    resolved: 'success', wont_fix: 'secondary', false_positive: 'secondary', known_noise: 'secondary'
-};
-
 /** modal 內容：已結案案件摘要（較接近「上次怎麼解的」）＋逐日結案標記，兩者可能重疊，分開呈現不強行去重 */
 function issueHistoryBody(history) {
     const wrap = document.createElement('div');
 
     if (history.cases.length > 0) {
         const heading = document.createElement('h6');
-        heading.textContent = '上次案件';
+        heading.textContent = '上次交辦';
         wrap.appendChild(heading);
         for (const c of history.cases) wrap.appendChild(issueHistoryCaseItem(c));
     }
@@ -487,7 +715,7 @@ function issueHistoryBody(history) {
     }
 
     if (history.cases.length === 0 && history.entries.length === 0) {
-        renderEmpty(wrap, { title: '查無先前處理紀錄' });
+        renderEmpty(wrap, { title: '查無先前處理紀錄', hint: '此問題在此主機過去未曾有結案或處理歷程。' });
     }
 
     return wrap;
@@ -501,7 +729,7 @@ function issueHistoryCaseItem(c) {
     head.className = 'd-flex align-items-center gap-2 flex-wrap';
 
     const status = document.createElement('span');
-    status.className = `lf-badge lf-badge--${ISSUE_HISTORY_STATUS_VARIANTS[c.status] ?? 'secondary'}`;
+    status.className = `lf-badge lf-badge--${statusVariant(c.status)}`;
     status.textContent = c.statusText;
     head.appendChild(status);
 
@@ -516,7 +744,7 @@ function issueHistoryCaseItem(c) {
 
     if (c.note) {
         const note = document.createElement('div');
-        note.className = 'small text-muted mt-1';
+        note.className = 'lf-text-meta mt-1';
         note.textContent = c.note;
         item.appendChild(note);
     }
@@ -532,20 +760,20 @@ function issueHistoryEntryItem(entry) {
     head.className = 'd-flex align-items-center gap-2 flex-wrap';
 
     const status = document.createElement('span');
-    status.className = `lf-badge lf-badge--${ISSUE_HISTORY_STATUS_VARIANTS[entry.status] ?? 'secondary'}`;
+    status.className = `lf-badge lf-badge--${statusVariant(entry.status)}`;
     status.textContent = entry.statusText;
     head.appendChild(status);
 
     const date = document.createElement('span');
-    date.className = 'small text-muted';
-    date.textContent = `${entry.date}　${formatUserName(entry.actorDisplayName, entry.actorAccount)}${entry.fromCase ? '（案件同步）' : ''}`;
+    date.className = 'lf-text-meta';
+    date.textContent = `${entry.date}　${formatUserName(entry.actorDisplayName, entry.actorAccount)}${entry.fromCase ? '（交辦逐日同步）' : ''}`;
     head.appendChild(date);
 
     item.appendChild(head);
 
     if (entry.note) {
         const note = document.createElement('div');
-        note.className = 'small text-muted mt-1';
+        note.className = 'lf-text-meta mt-1';
         note.textContent = entry.note;
         item.appendChild(note);
     }
@@ -569,7 +797,7 @@ function selectCheckbox(issue, sectionIssues) {
         // tooltip 必須掛在**非 disabled** 的外層（體檢 M4）：瀏覽器不對 disabled 元素派送
         // 滑鼠事件，title 寫在 checkbox 上永遠不會出現——使用者看到的就是一個勾不動、
         // 也沒有解釋的 checkbox。文案本身沒問題，問題只在掛載點。
-        const reason = `此問題由 ${formatUserName(issue.caseHandlerName, issue.caseHandlerAccount)} 的案件處理中，如需接手請由管理者改派`;
+        const reason = `此問題已在 ${formatUserName(issue.caseHandlerName, issue.caseHandlerAccount)} 的交辦單處理中，如需接手請由管理者改派`;
         const lock = document.createElement('span');
         lock.className = 'lf-status-cell__checkbox lf-no-print';
         lock.title = reason;
@@ -587,6 +815,8 @@ function selectCheckbox(issue, sectionIssues) {
     check.addEventListener('change', () => {
         if (check.checked) selectedIssueKeys.add(issue.issueKey);
         else selectedIssueKeys.delete(issue.issueKey);
+        if (check.checked) expandSideRailForSelection(check);
+        refreshRailSelectionSummary();
         refreshSelection();
 
         const headerCheck = check.closest('table')?.querySelector('thead input[type="checkbox"]');
@@ -619,7 +849,9 @@ function selectAllCheckbox(sectionIssues) {
                 rowCheck.checked = check.checked;
             }
         }
+        refreshRailSelectionSummary();
         refreshSelection();
+        if (check.checked) expandSideRailForSelection(check);
     });
 
     return check;
@@ -645,18 +877,6 @@ function severityNeutralBadge(text) {
     span.className = 'lf-badge lf-badge--neutral';
     span.textContent = text;
     return span;
-}
-
-/**
- * 嚴重度徽章＋「重大」旗標（docs/archive/HISTORY.md #1，B1 三級化）：命中帶
- * ElevatesDayRisk 旗標規則的問題，一眼看得出「這條問題特別嚴重、是它讓今天變高風險日」。
- */
-function severityCell(issue) {
-    const wrap = document.createElement('span');
-    wrap.className = 'd-inline-flex align-items-center gap-1';
-    wrap.appendChild(severityBadge(issue.severity));
-    if (issue.elevatesDayRisk) wrap.appendChild(elevatesBadge());
-    return wrap;
 }
 
 /**
@@ -696,7 +916,17 @@ function defaultUnhandledControl(issue) {
     badge.title = '低風險問題預設不處理；沒有實際落盤，可在此確認或調回未處理';
     wrap.appendChild(badge);
 
-    const confirmBtn = smallActionButton('確認不處理', () => setIssueStatus(issue, 'wont_fix', wrap, { note: null }));
+    // 「不處理」一律要理由（與處理表單、交辦單回覆同一條必填規則），預設不處理的確認也不例外
+    const confirmBtn = smallActionButton('確認不處理', async () => {
+        const reason = await confirmActionWithReason({
+            title: '確認不處理？',
+            message: '這個問題會標為「不處理」，請留下理由供日後回頭確認判斷依據。',
+            reasonLabel: '不處理的理由（必填）',
+            confirmText: '確認不處理',
+            confirmVariant: 'primary'
+        });
+        if (reason) await setIssueStatus(issue, 'wont_fix', wrap, { note: reason });
+    });
     const reopenBtn = smallActionButton('調回未處理', () => setIssueStatus(issue, 'open', wrap, { forgetNoise: false }));
     wrap.append(confirmBtn, reopenBtn);
     return wrap;
@@ -739,12 +969,7 @@ function autoNoiseControl(issue) {
 }
 
 function smallActionButton(text, onClick) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn-sm btn-link p-0';
-    btn.textContent = text;
-    btn.addEventListener('click', event => { event.stopPropagation(); onClick(); });
-    return btn;
+    return button(text, { onClick: event => { event.stopPropagation(); onClick(); } });
 }
 
 /**
@@ -759,7 +984,6 @@ function statusLabel(issue) {
     const hasStatus = issue.handlingStatus && issue.handlingStatus !== 'open';
 
     const label = document.createElement('div');
-    label.className = 'small';
     label.textContent = hasStatus ? issue.handlingStatusText : '未處理';
     wrap.appendChild(label);
 
@@ -768,7 +992,7 @@ function statusLabel(issue) {
         const isOverdue = issue.dueDate < todayLocal();
 
         const due = document.createElement('div');
-        due.className = `small lf-issue-status__due ${isOverdue ? 'text-danger fw-semibold' : 'text-muted'}`;
+        due.className = `lf-issue-status__due ${isOverdue ? 'lf-text-alert' : 'lf-text-meta'}`;
         due.textContent = `${isOverdue ? '逾期' : '預計'} ${issue.dueDate.slice(5)}`;
         wrap.appendChild(due);
     }
@@ -779,7 +1003,7 @@ function statusLabel(issue) {
         const isExpired = issue.dueDate < todayLocal();
 
         const observe = document.createElement('div');
-        observe.className = `small lf-issue-status__due ${isExpired ? 'text-danger fw-semibold' : 'text-muted'}`;
+        observe.className = `lf-issue-status__due ${isExpired ? 'lf-text-alert' : 'lf-text-meta'}`;
         if (isExpired) {
             observe.textContent = `觀察到期 ${issue.dueDate.slice(5)}，問題仍在發生`;
         } else {
@@ -799,14 +1023,19 @@ function statusLabel(issue) {
  * 那套推導邏輯只在後端算一次（單一事實來源），前端用哪個值必須問後端要。
  */
 async function setIssueStatus(issue, status, wrap, extra = {}) {
+    let result;
     try {
-        const result = await api.put(`/api/records/${hostId}/${date}/handling/issues`, {
+        result = await api.put(`/api/records/${hostId}/${date}/handling/issues`, {
             issueKey: issue.issueKey,
             status,
             note: extra.note ?? null,
             forgetNoise: !!extra.forgetNoise
         });
+    } catch {
+        return;   // api.js 已顯示錯誤訊息，不再重複 toast
+    }
 
+    try {
         const fresh = await api.get(`/api/records/${hostId}/${date}`, { silent: true });
         const updated = fresh.topIssues.find(i => i.issueKey === issue.issueKey);
         if (updated) Object.assign(issue, updated);
@@ -819,10 +1048,11 @@ async function setIssueStatus(issue, status, wrap, extra = {}) {
 
         // 案件同步提示（docs/archive/FEEDBACK-4-PLAN.md §2）：這個問題有進行中案件時，這次標記
         // 也會連動到案件涵蓋的其他日子，提示使用者「不是只改了眼前這一列」
-        const caseNote = result?.caseSyncedDayCount > 0 ? `（已同步案件涵蓋的 ${result.caseSyncedDayCount} 天）` : '';
+        const caseNote = result?.caseSyncedDayCount > 0 ? `（已同步交辦涵蓋的 ${result.caseSyncedDayCount} 天）` : '';
         toast((status ? `已標為「${issue.handlingStatusText || '未處理'}」` : '已清除處理標記') + caseNote, 'success');
-    } catch (error) {
-        toast(error?.message || '更新失敗', 'danger');
+    } catch {
+        // 標記已成立，失敗的是 silent 的重新取回：api.js 沒出過訊息，這裡要自己講
+        toast('已更新，但重新載入狀態失敗，請重新整理頁面', 'warning');
     }
 }
 
@@ -919,7 +1149,7 @@ async function createSignatureSuppressions(issues) {
 
 /**
  * 未處理判定（含明確 open 或從沒標記過、且不是低風險預設不處理／已知雜訊自動判讀的問題）：
- * renderProgress 的三段計數器與 renderIssues 的排序／收合共用同一份判斷（D2/D3），
+ * renderProgress 的三段計數器與 renderIssues 的排序共用同一份判斷（D2/D3），
  * 避免計數器說的「未處理」跟畫面上排在最前面的列對不起來。
  */
 function isUnresolvedIssue(issue) {
@@ -930,8 +1160,7 @@ function isUnresolvedIssue(issue) {
 function isInProgressIssue(issue) {
     // 觀察中一併算「還在進行」（docs/archive/FEEDBACK-10-PLAN.md §8 體檢）：它是非結案類，
     // 日層級推導本來就把它視同處理中（docs/archive/FEEDBACK-8-PLAN.md #4）。
-    // 少了它，觀察中的問題會被收進標示「已處理／已有結論」的收合區——標籤與內容不符，
-    // 而且顯示範圍下拉把它算進「待處理」，數字對得上、卻要展開「已有結論」才找得到。
+    // 少了它，觀察中的問題在「全部」範圍會被排進已完成那一層——標籤與內容不符。
     // escalated（回饋十八輪批次G）同理：上報中＝有人在管、還沒有結論。
     return issue.handlingStatus === 'in_progress' || issue.handlingStatus === 'observing' ||
         issue.handlingStatus === 'escalated';
@@ -977,6 +1206,11 @@ function highlightedCategories() {
  * 切換時共用同一份判斷，避免多處篩選邏輯各自維護後兜不起來。
  * 嚴重度與顯示範圍（§8）是 AND 關係——兩個條件都通過才看得到。
  */
+/** 「全部」範圍的排序層級：未處理 0、處理中 1、其餘（已有結論）2 */
+function issueRank(issue) {
+    return isUnresolvedIssue(issue) ? 0 : (isInProgressIssue(issue) ? 1 : 2);
+}
+
 /**
  * 管理者顯示設定允許的嚴重度（回饋二十輪 L）。與使用者自己的篩選（activeSeverities）
  * 是兩件事：被管理者隱藏的層級不該長出篩選鈕、也不該算進「另有 N 項未顯示」——
@@ -985,6 +1219,28 @@ function highlightedCategories() {
  */
 function allowedSeverities() {
     return new Set(currentDisplaySettings?.visibleSeverities ?? SEVERITY_ORDER);
+}
+
+/**
+ * 清單重繪的單一出口（嚴重度篩選、顯示範圍、重載都經 renderIssues）：取消不在目前可見清單內的勾選。
+ * 送出對象必須等於畫面上看得到的對象——否則「套用到 3 個問題」會改到使用者已經篩掉、看不到的問題。
+ * 有取消時同步側軌摘要並請面板說明一次；回傳取消的數量。
+ */
+function pruneHiddenSelection() {
+    if (selectedIssueKeys.size === 0) return 0;
+    const visible = new Set(visibleTopIssues().map(issue => issue.issueKey));
+    let pruned = 0;
+    for (const key of [...selectedIssueKeys]) {
+        if (!visible.has(key)) {
+            selectedIssueKeys.delete(key);
+            pruned++;
+        }
+    }
+    if (pruned > 0) {
+        refreshRailSelectionSummary();
+        refreshSelection({ prunedCount: pruned });
+    }
+    return pruned;
 }
 
 function visibleTopIssues() {
@@ -1014,7 +1270,7 @@ function countIssues(issues, { severity = null, scoped = true, scopeValue = null
 
 /**
  * 找出「切過去真的看得到」的顯示範圍。預設不處理的低嚴重度問題落在 done 桶，
- * 而「顯示所有問題」的桶不含 done——直接寫死切到 all 會切了還是空的。
+ * 「待處理」的桶不含 done——直接寫死切到 pending 會切了還是空的。
  * 回傳 null 代表沒有任何範圍看得到（不該出現捷徑按鈕）。
  */
 function scopeThatReveals(issues) {
@@ -1058,7 +1314,7 @@ function renderScopeFilter(detail) {
         select.appendChild(el);
     }
 
-    // 沒有任何他人處理中的問題時，「待處理」與「顯示所有問題」看到的東西完全一樣——
+    // 沒有任何他人處理中或已完成的問題時，「待處理」與「全部」看到的東西完全一樣——
     // 下拉仍保留（選項數固定比較好預期），但預設值不需要使用者操心
     select.onchange = () => changeScope(select.value);
 }
@@ -1084,14 +1340,14 @@ function renderSeverityFilter(detail) {
     container.replaceChildren();
     for (const severity of present) {
         const count = countIssues(detail.topIssues, { severity, scoped: true });
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-outline-secondary' + (activeSeverities.has(severity) ? ' active' : '');
-        btn.textContent = `${severityName(severity)} ${count}`;
+        const btn = button(`${severityName(severity)} ${count}`, { size: '' });
+        btn.classList.toggle('active', activeSeverities.has(severity));
+        btn.setAttribute('aria-pressed', String(activeSeverities.has(severity)));
         btn.addEventListener('click', () => {
             if (activeSeverities.has(severity)) activeSeverities.delete(severity);
             else activeSeverities.add(severity);
             btn.classList.toggle('active');
+            btn.setAttribute('aria-pressed', String(activeSeverities.has(severity)));
             renderIssues(currentDetail);
             // 顯示範圍下拉的數量是「嚴重度篩選後」的數量（§8），改嚴重度就要重算，
             // 否則下拉會停在舊數字、與實際看到的列數對不起來
@@ -1103,6 +1359,39 @@ function renderSeverityFilter(detail) {
 }
 
 /**
+ * 處理人被帶到風險日詳情時，點出「這些問題其實是某張交辦單的一部分」——
+ * 到我的交辦可以一次回覆同一張單的所有主機，不必逐日逐主機處理。
+ * workOrderId 是該問題進行中案件所屬的交辦單（RecordDetailQueryService 以 openCase.WorkOrderId 填入）。
+ */
+function renderWorkOrderHint(detail, container) {
+    const myIssues = detail.topIssues.filter(i => i.caseHandlerId === currentUserId && i.workOrderId != null);
+    if (myIssues.length === 0) return;
+
+    const orderIds = [...new Set(myIssues.map(i => i.workOrderId))];
+    const shown = orderIds.slice(0, 3);
+    let orderText = shown.map(id => `#${id}`).join('、');
+    if (orderIds.length > 3) {
+        orderText += ` 等 ${orderIds.length} 張`;
+    }
+
+    const hintEl = document.createElement('div');
+    hintEl.className = 'lf-hint p-3 border-bottom';
+    hintEl.appendChild(icon('info-circle'));
+
+    const span = document.createElement('span');
+    span.textContent = `這一天有 ${myIssues.length} 個問題屬於你的交辦單（${orderText}）——到「我的交辦」可以一次回覆同一張單的所有主機。`;
+
+    const link = document.createElement('a');
+    link.href = appUrl(`/handlers/${currentUserId}?order=${orderIds[0]}`);
+    link.textContent = '前往我的交辦';
+    link.className = 'ms-1';
+    span.appendChild(link);
+
+    hintEl.appendChild(span);
+    container.appendChild(hintEl);
+}
+
+/**
  * 重點問題依類別分節，對齊報告 txt 的「■【類別】重點問題 N 項」——
  * 一天常同時有硬體＋資源＋服務的問題，合併成一張平面表會讓「這項屬於哪一類」
  * 從畫面上消失，儀表板分類卡下鑽進來就對不上自己點的類別。
@@ -1110,6 +1399,7 @@ function renderSeverityFilter(detail) {
  */
 function renderIssues(detail) {
     const container = document.getElementById('detail-issues');
+    pruneHiddenSelection();
 
     if (detail.topIssues.length === 0) {
         renderEmpty(container, {
@@ -1122,15 +1412,12 @@ function renderIssues(detail) {
     const highlighted = highlightedCategories();
     container.replaceChildren();
 
+    renderWorkOrderHint(detail, container);
     renderProgress();
 
     let shown = 0;
     let hidden = 0;
     const allowed = allowedSeverities();
-
-    // 顯示範圍（§8）：collapseDone 決定「已完成」是維持既有的分節底部收合列（待處理／
-    // 顯示所有問題），還是整組不出現（隱藏已完成）／整組平鋪（僅已完成）
-    const { collapseDone } = currentScopeOption();
 
     for (const category of detail.categories) {
         const all = detail.topIssues.filter(i => i.category === category.category);
@@ -1152,38 +1439,25 @@ function renderIssues(detail) {
         if (highlighted.has(category.category)) section.classList.add('lf-issue-group--hit');
 
         const header = document.createElement('div');
-        header.className = `lf-issue-group__header lf-issue-group__header--${category.maxSeverity.toLowerCase()} d-flex align-items-center gap-2`;
+        header.className = `lf-issue-group__header lf-issue-group__header--${category.maxSeverity.toLowerCase()} d-flex align-items-center flex-wrap gap-2`;
 
         const title = document.createElement('span');
         title.className = 'fw-semibold';
-        title.textContent = `【${CATEGORY_NAMES[category.category] ?? category.category}】重點問題 ${issues.length} 項`;
+        title.textContent = `【${categoryName(category.category)}】重點問題 ${issues.length} 項`;
         header.append(title, severityBadge(category.maxSeverity));
         section.appendChild(header);
 
-        // 已結案排序收合（docs/archive/HISTORY.md #8/D2，僅風險日詳情——問題查詢清單
-        // 維持既有緊急程度排序不動）：未處理→處理中排在最前面直接可見，其餘（已處理/
-        // 不處理/誤報/已知雜訊/預設不處理/自動雜訊——已經有結論的）收合到分節底部。
-        // 顯示範圍為「隱藏已完成」「僅已完成」時不再分主表／收合區（§8）：前者已經沒有
-        // 已完成的列可收，後者整張表就是已完成的列——再收合一次等於什麼都看不到
-        const primary = collapseDone
-            ? issues.filter(i => isUnresolvedIssue(i) || isInProgressIssue(i))
-            : issues;
-        const rest = collapseDone
-            ? issues.filter(i => !isUnresolvedIssue(i) && !isInProgressIssue(i))
-            : [];
+        // 三個顯示範圍都平鋪、不收合（H10）。「全部」時未處理→處理中排在最前面、已完成在後（穩定排序，
+        // 同一層級維持原順序）；其餘範圍維持原順序。僅風險日詳情——問題查詢清單維持既有緊急程度排序不動。
+        const rows = currentScope === 'all' ? issues.slice().sort((x, y) => issueRank(x) - issueRank(y)) : issues;
 
         const body = document.createElement('div');
-        if (primary.length > 0) {
-            // 規則命中問題掛「處置參考」可展開列，讓「這問題怎麼辦」與問題本身直接對齊
-            renderTable(body, { columns: issueColumns(primary), rows: primary, rowDetail: guidancePanel });
-        } else {
-            renderEmpty(body, { title: '本類別問題皆已有結論', hint: '展開下方「已處理／已有結論」檢視。' });
-        }
+        body.className = 'lf-table-aligned';
+        // 規則命中問題掛「處置參考」可展開列，讓「這問題怎麼辦」與問題本身直接對齊
+        renderTable(body, { columns: issueColumns(rows), rows, rowDetail: evidencePanel, rowKey: i => i.issueKey, expandedKeys: expandedIssueKeys });
+        const expandAll = expandAllToggle(body);
+        if (expandAll) header.appendChild(expandAll);
         section.appendChild(body);
-
-        if (rest.length > 0) {
-            section.appendChild(collapsedRestSection(rest));
-        }
 
         // 「其他」類別（未命中規則）沒有逐列處置參考，改在分節末尾附上 AI 深入分析——
         // 取代舊版獨立的深入分析卡，讓分析與所屬類別至少對齊在同一個區塊
@@ -1205,7 +1479,6 @@ function renderIssues(detail) {
                 hint: `有 ${unscopedCount} 項符合目前嚴重度篩選的問題不在「${currentScopeOption().label}」這個顯示範圍內。`
             });
             const btn = button(`切換為「${target.label}」`, {
-                variant: 'outline-primary',
                 size: 'sm',
                 onClick: () => changeScope(target.value)
             });
@@ -1228,7 +1501,7 @@ function renderIssues(detail) {
     // 有被使用者篩掉的項數在底部提示，「沒看到」與「不存在」要分得清楚（README 的核心誠實原則）
     if (hidden > 0) {
         const note = document.createElement('div');
-        note.className = 'text-muted small px-3 py-2 border-top';
+        note.className = 'lf-text-meta px-3 py-2 border-top';
         note.textContent = `另有 ${hidden} 項因嚴重度篩選或顯示範圍未顯示。`;
         container.appendChild(note);
     }
@@ -1238,145 +1511,305 @@ function renderIssues(detail) {
 }
 
 /**
- * 已結案／已有結論問題的收合區塊（#8）：分節底部一條「展開▾」列，點開才渲染完整表格。
- * 每次 renderIssues 重繪都重新收合（不記憶展開狀態）——批次套用後常有列從上方主表
- * 「搬」進這裡，維持收合預設值最不會讓人意外。
+ * 分節標頭的「全部展開／全部收合」：一次看完整個分節的佐證（入侵判讀常要比對多個事件的帳號與明細）。
+ * 沒有任何可展開列的分節不出現；列被個別展開或收合後，標籤跟著目前狀態更新。
  */
-function collapsedRestSection(rest) {
-    const wrap = document.createElement('div');
-    wrap.className = 'border-top';
+function expandAllToggle(container) {
+    const rows = () => [...container.querySelectorAll('tbody tr.lf-row-expandable')];
+    if (rows().length === 0) return null;
 
     const toggle = document.createElement('button');
     toggle.type = 'button';
-    toggle.className = 'btn btn-link btn-sm text-decoration-none text-body d-flex align-items-center gap-2 px-3 py-2 lf-no-print';
-
-    const caret = document.createElement('span');
-    caret.className = 'lf-collapse-caret';
-    caret.appendChild(icon('chevron-down'));
-
+    toggle.className = 'lf-disclosure lf-no-print lf-issue-group__expand-all';
+    toggle.appendChild(icon('chevron-down', 'lf-disclosure__icon'));
     const label = document.createElement('span');
-    label.textContent = `已處理／已有結論 ${rest.length} 項`;
-    toggle.append(caret, label);
+    toggle.appendChild(label);
 
-    const body = document.createElement('div');
-    body.className = 'd-none';
-    renderTable(body, { columns: issueColumns(rest), rows: rest, rowDetail: guidancePanel });
-
-    toggle.addEventListener('click', () => {
-        const nowOpen = body.classList.toggle('d-none') === false;
-        caret.classList.toggle('lf-collapse-caret--open', nowOpen);
-
-        // keyDetails 的「顯示全部」按鈕靠量測裁切狀態決定要不要出現，但這批列是在 d-none
-        // 容器裡建構的、當時量不到——展開（列第一次現身）時補量（見 keyDetailsBlock）
-        if (nowOpen) {
-            for (const details of body.querySelectorAll('.lf-issue-details--clamped')) {
-                details.dispatchEvent(new Event('lf-remeasure'));
-            }
-        }
+    const sync = () => {
+        const allOpen = rows().every(tr => tr.getAttribute('aria-expanded') === 'true');
+        toggle.setAttribute('aria-expanded', String(allOpen));
+        label.textContent = allOpen ? '全部收合' : '全部展開';
+    };
+    toggle.addEventListener('click', event => {
+        event.stopPropagation();
+        toggleAllTableDetails(container, toggle.getAttribute('aria-expanded') !== 'true');
+        sync();
     });
-
-    wrap.append(toggle, body);
-    return wrap;
+    // 個別列展開／收合（點列或按 Enter）之後同步標籤；事件冒泡到容器時列的狀態已更新
+    container.addEventListener('click', sync);
+    container.addEventListener('keydown', sync);
+    sync();
+    return toggle;
 }
 
 /**
- * 「問題」合併欄（docs/archive/FEEDBACK-3-PLAN.md #5）：取代原本各自獨立的來源/Event、
- * 次數、嚴重度、時段、說明五欄。由上而下：標題行（來源/Event＋log 名＋已抑制徽章）、
- * meta 行（嚴重度／重大徽章・次數・時段）、說明、keyDetails（見 keyDetailsBlock）、
- * 相異訊息數／原始訊息連結。
+ * 「問題」欄的判斷層（docs/DESIGN-SYSTEM.md §8.5）：回答「要不要處理」。
+ * 由上而下：嚴重度＋標題 → 白話說明 → 已知問題 → 一行次要資訊（次數、時段、記錄檔、相異訊息數）
+ * → 狀態徽章 → 帳號／來源摘要 → 「原始訊息」。佐證（處置參考、登入失敗明細、數值趨勢、
+ * 殘留憑證判定、來源觀測）放在列展開的 evidencePanel，內容一字不減、列印全顯示。
  */
 function issueCell(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-issue-cell';
 
-    const title = document.createElement('div');
-    title.className = 'fw-semibold';
+    const head = document.createElement('div');
+    head.className = 'lf-issue-cell__head';
+    head.appendChild(severityCell(issue.severity, issue.elevatesDayRisk));
+    const title = document.createElement('span');
+    title.className = 'lf-text-title lf-issue-cell__title';
     title.textContent = issue.sourceEventLabel;
-    wrap.appendChild(title);
+    head.appendChild(title);
+    wrap.appendChild(head);
 
-    const logName = document.createElement('div');
-    logName.className = 'small text-muted';
-    logName.textContent = issue.logName;
-    wrap.appendChild(logName);
-
-    if (issue.suppressed) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary';
-        badge.textContent = '已抑制';
-        badge.title = '此規則已被本機抑制：只關掉通知與風險升級，事件仍照常紀錄';
-        wrap.appendChild(badge);
+    // 白話說明緊接標題：第一眼就看得到「這是什麼」，不必展開列；與 knownIssue 同文只留一個
+    const explanation = (issue.guidance?.explanation || '').trim();
+    if (explanation) {
+        const explain = document.createElement('div');
+        explain.className = 'lf-issue-cell__explain';
+        explain.textContent = explanation;
+        wrap.appendChild(collapsibleText(explain));
+    }
+    const knownIssue = (issue.knownIssue || '').trim();
+    if (knownIssue && knownIssue !== explanation) {
+        const text = document.createElement('div');
+        text.className = 'lf-text-meta';
+        text.textContent = issue.knownIssue;
+        wrap.appendChild(collapsibleText(text));
     }
 
-    const meta = document.createElement('div');
-    meta.className = 'lf-issue-cell__meta d-flex flex-wrap align-items-center gap-2 small text-muted mt-1';
-    meta.appendChild(severityCell(issue));
-    const count = document.createElement('span');
-    count.textContent = `次數 ${formatNumber(issue.count)}`;
-    meta.appendChild(count);
+    // 時段是這一組事件在當日最早到最晚出現的時間（不是來源提供的時間）——口徑放在 title，來源實際時間在佐證的來源觀測區
     const period = document.createElement('span');
     period.className = 'text-nowrap';
-    period.textContent = `${issue.firstSeen}~${issue.lastSeen}`;
-    meta.appendChild(period);
-    wrap.appendChild(meta);
+    period.textContent = `${issue.firstSeen}–${issue.lastSeen}`;
+    period.title = '這組事件當天最早與最晚出現的時間；來源實際提供的時間請看佐證裡的來源觀測';
+    const meta = metaLine([
+        `${formatNumber(issue.count)} 次`,
+        period,
+        issue.logName,
+        issue.distinctMessageCount > 1 ? `${issue.distinctMessageCount} 種訊息` : null
+    ]);
+    if (meta) wrap.appendChild(meta);
 
-    if (issue.knownIssue) {
-        const text = document.createElement('div');
-        text.className = 'mt-1';
-        text.textContent = issue.knownIssue;
-        wrap.appendChild(text);
-    }
+    const badges = issueStateBadges(issue);
+    if (badges) wrap.appendChild(badges);
 
-    // Security 事件的帳號/IP 彙總是入侵分析最關鍵的依據，不能真的藏起來——
-    // 超長時只是視覺上先收合（keyDetailsBlock），有明確的「顯示全部」可以展開，
-    // 不是把內容拿掉
+    // Security 事件的帳號／IP 彙總是入侵判讀的依據，留在判斷層（不藏進展開列）；
+    // 詳情已清除時明講，不讓空白被誤讀成「沒有帳號」
     if (currentDetail.detailPruned) {
         const prunedHint = document.createElement('div');
-        prunedHint.className = 'small mt-1 px-2 py-1 rounded';
-        prunedHint.style.backgroundColor = 'var(--lf-info-soft)';
-        prunedHint.style.color = 'var(--lf-info-text)';
+        prunedHint.className = 'lf-text-meta';
         prunedHint.textContent = '這一天的詳情已超過保留期並清除，統計、風險等級與問題清單仍然保留。';
         wrap.appendChild(prunedHint);
     } else {
-        if (issue.residualCredentialBasis) wrap.appendChild(residualCredentialBlock(issue));
-
-        if (issue.loginFailureDetails?.length) wrap.appendChild(loginFailureDetailsTable(issue));
-
         if (issue.keyDetails) wrap.appendChild(keyDetailsBlock(issue.keyDetails));
-
-        if (issue.distinctMessageCount > 1) {
-            const distinct = document.createElement('div');
-            distinct.className = 'small text-muted mt-1';
-            distinct.textContent = `${issue.distinctMessageCount} 種相異訊息`;
-            wrap.appendChild(distinct);
-        }
-
         if (issue.sampleMessages?.length) wrap.appendChild(sampleMessagesTrigger(issue));
     }
 
     return wrap;
 }
 
+/** 問題狀態徽章（已抑制、靜音、殘留憑證）；一個都沒有時回 null */
+function issueStateBadges(issue) {
+    const items = [];
+    if (issue.suppressed) {
+        const badge = document.createElement('span');
+        badge.className = 'lf-badge lf-badge--secondary';
+        badge.textContent = '已抑制';
+        badge.title = '此規則已被本機抑制：只關掉通知與風險升級，事件仍照常紀錄';
+        items.push(badge);
+    }
+    // 靜音中的問題（docs/archive/FEEDBACK-47-PLAN.md 15.3 (3)）：只在「全部（含已完成）」範圍看得到，這是預期
+    if (issue.isMuted && issue.muteTo) {
+        const badge = document.createElement('span');
+        badge.className = 'lf-badge lf-badge--secondary';
+        badge.textContent = `靜音至 ${issue.muteTo}`;
+        const tip = [];
+        if (issue.muteReason) tip.push(`原因：${issue.muteReason}`);
+        if (issue.mutedByAccount) tip.push(`設定者：${issue.mutedByAccount}`);
+        if (tip.length > 0) badge.title = tip.join('｜');
+        items.push(badge);
+    }
+    if (issue.residualCredentialBasis && !currentDetail.detailPruned) {
+        const badge = document.createElement('span');
+        badge.className = 'lf-badge lf-badge--secondary';
+        badge.textContent = issue.residualCredentialRetry ? '疑似殘留憑證重試' : '可能由殘留憑證觸發';
+        badge.title = '判定依據在展開列的「殘留憑證判定」';
+        items.push(badge);
+    }
+    if (items.length === 0) return null;
+    const row = document.createElement('div');
+    row.className = 'lf-issue-cell__badges';
+    row.append(...items);
+    return row;
+}
+
 /**
- * 殘留徽章與判定依據（A6）：
- * 當 issue.residualCredentialBasis 有值時呈現疑似殘留或由殘留觸發的徽章與說明。
+ * 佐證層（列展開）：回答「憑什麼」。依序為處置參考／AI 判讀、登入失敗明細、數值趨勢、殘留憑證判定、來源觀測；
+ * 一區都沒有時回 null，renderTable 就不替該列加展開列（不出現空面板）。
+ * 詳情已清除的日子只剩處置參考（知識庫內容，不屬於被清除的詳情）。
  */
+function evidencePanel(issue) {
+    const sections = [];
+    const add = (label, content) => { if (content) sections.push([label, content]); };
+
+    add(issue.guidance ? '處置參考' : 'AI 判讀', guidancePanel(issue));
+    if (!currentDetail.detailPruned) {
+        if (issue.loginFailureDetails?.length) add('登入失敗明細', loginFailureDetailsTable(issue));
+        if (issue.prtgTrendEvidence) add('數值趨勢', prtgTrendEvidenceBlock(issue.prtgTrendEvidence));
+        if (issue.residualCredentialBasis) add('殘留憑證判定', residualCredentialBlock(issue));
+        add('來源觀測', sourceEvidenceBlock(issue));
+        // 面板有其他佐證但沒有來源觀測：明講「沒保存」，讀的人才分得出「沒有」與「漏顯示」；
+        // 只為這一句不另開面板（四區皆無的列維持不可展開）
+        if (sections.length > 0 && !(issue.sourceObservations || []).length) {
+            add('來源觀測', metaLine(['未儲存可核對的來源觀測', issue.sourceObservationsTruncated ? '清單已截斷' : null]));
+        }
+    }
+    if (sections.length === 0) return null;
+
+    const panel = document.createElement('div');
+    panel.className = 'lf-evidence';
+    for (const [label, content] of sections) {
+        const section = document.createElement('section');
+        section.className = 'lf-evidence__section';
+        const heading = document.createElement('h3');
+        heading.className = 'lf-text-label lf-evidence__label';
+        heading.textContent = label;
+        section.append(heading, content);
+        panel.appendChild(section);
+    }
+    return panel;
+}
+
+
+/**
+ * 來源觀測（佐證層）：有界清單，每筆的外部值一律當文字呈現、不做成連結。
+ * 沒有任何觀測時回 null；面板有其他佐證時由 evidencePanel 補一句「未保存」。
+ * 摘要用白話與當地時間說「有幾筆、什麼時候」（「3 筆事件：01:00、01:02、01:04」）；
+ * 來源種類、範圍、主機、資源、UTC 時間與來源提供的編號這些原始欄位收進「技術細節」展開區，
+ * 每筆只印有值的行（沒有值的不逐筆印「未知」，由摘要承擔）。本頁主機的內部鍵（host-id:N）顯示主機名稱，
+ * 資源鍵與主機鍵相同時不重複；其他鍵原樣顯示，不猜別台主機的名稱（第 73 輪 E）。
+ */
+function sourceEvidenceBlock(issue) {
+    const observations = (issue.sourceObservations || []).slice(0, 64);
+    if (observations.length === 0) return null;
+
+    const block = document.createElement('div');
+    block.className = 'lf-source-obs';
+    block.appendChild(metaLine(sourceEvidenceSummaryParts(observations, issue.sourceObservationsTruncated)));
+
+    const sourceNames = {
+        Prtg: 'PRTG', SentinelWindows: 'Sentinel Windows', SentinelLinux: 'Sentinel Linux',
+        LocalClassicEventLog: '本機事件記錄', LocalEventRecord: '本機 Event Record'
+    };
+    const scopes = { Host: '主機', Volume: '磁碟區', Device: '裝置', Sensor: '感測器' };
+    const ownHostKey = currentDetail?.hostId != null ? `host-id:${currentDetail.hostId}` : null;
+    const hostLabel = key => (key && key === ownHostKey && currentDetail.hostName ? currentDetail.hostName : key || '未知');
+    const list = document.createElement('ol');
+    list.className = 'lf-source-obs__list';
+    // 每筆的欄位名淡化、值用正文色（文字內容與順序不變，只分開包裝）；時間值是技術值
+    const sourceLine = (fields, valueClass) => {
+        const line = document.createElement('div');
+        fields.forEach(([key, value], index) => {
+            if (index > 0) line.appendChild(document.createTextNode('；'));
+            const keyEl = document.createElement('span');
+            keyEl.className = 'lf-source-obs__key';
+            keyEl.textContent = `${key}：`;
+            const valueEl = document.createElement('span');
+            if (valueClass) valueEl.className = valueClass;
+            valueEl.textContent = value;
+            line.append(keyEl, valueEl);
+        });
+        return line;
+    };
+    for (const item of observations) {
+        const row = document.createElement('li');
+        const fields = [['來源', sourceNames[item.sourceKind] || '未知'], ['範圍', scopes[item.resourceScope] || '未知'], ['主機', hostLabel(item.exactHostKey)]];
+        if ((item.exactResourceKey ?? null) !== (item.exactHostKey ?? null)) fields.push(['資源', item.exactResourceKey || '未知']);
+        row.appendChild(sourceLine(fields));
+
+        // 當地時間為主；原始 UTC 值留在技術細節對照
+        if (item.eventTimeUtc) {
+            row.appendChild(sourceLine([['時間', formatSourceLocal(item.eventTimeUtc)], ['UTC', formatSourceUtc(item.eventTimeUtc)]], 'lf-text-data'));
+        } else if (item.windowStartUtc && item.windowEndUtc) {
+            row.appendChild(sourceLine([['時段', `${formatSourceLocal(item.windowStartUtc)} 至 ${formatSourceLocal(item.windowEndUtc)}（不含迄點）`],
+                ['UTC', `[${formatSourceUtc(item.windowStartUtc)}, ${formatSourceUtc(item.windowEndUtc)})`]], 'lf-text-data'));
+        } else {
+            row.appendChild(sourceLine([['時間／時段', '未知']]));
+        }
+        if (item.windowResolution) row.appendChild(sourceLine([['時間依據', item.windowResolution]]));
+        if (item.nativeReference) row.appendChild(sourceLine([['來源事件編號', item.nativeReference]], 'lf-text-data'));
+        list.appendChild(row);
+    }
+    block.append(disclosure('技術細節', list, { className: 'mt-1' }), list);
+    return block;
+}
+
+/**
+ * 來源觀測摘要（白話、當地時間）：事件幾筆在哪些時間、時間區間幾筆、沒有時間資訊幾筆；
+ * 沒有時間依據的筆數另外直說「看不出是否連續發生」。時間跨日時每個時間帶月-日。
+ * 時間點最多列 8 個、區間最多 4 個，超過以「…」收尾（清單本身另有 64 筆上限）。
+ */
+function sourceEvidenceSummaryParts(observations, truncated) {
+    const events = observations.filter(item => item.eventTimeUtc);
+    const windows = observations.filter(item => !item.eventTimeUtc && item.windowStartUtc && item.windowEndUtc);
+    const untimed = observations.length - events.length - windows.length;
+    const unresolved = observations.filter(item => !item.windowResolution).length;
+
+    const parts = [];
+    // 所有時間落在同一個當地日才省略日期；跨日時全部帶月-日，避免 23:50 與 00:10 看起來是同一天
+    const stamps = [...events.map(item => item.eventTimeUtc), ...windows.flatMap(item => [item.windowStartUtc, item.windowEndUtc])];
+    const days = new Set(stamps.map(value => localDayKey(value)));
+    const showDate = days.size > 1;
+    const clip = (items, max) => items.length > max ? `${items.slice(0, max).join('、')}…` : items.join('、');
+
+    if (events.length > 0) {
+        const times = events.map(item => item.eventTimeUtc).sort((a, b) => new Date(a) - new Date(b))
+            .map(value => formatSourceClock(value, showDate));
+        parts.push(`${events.length} 筆事件：${clip(times, 8)}`);
+    }
+    if (windows.length > 0) {
+        const spans = windows.map(item => `${formatSourceClock(item.windowStartUtc, showDate)}–${formatSourceClock(item.windowEndUtc, showDate)}`);
+        parts.push(`${windows.length} 筆時間區間：${clip(spans, 4)}`);
+    }
+    if (untimed > 0) parts.push(`${untimed} 筆沒有時間資訊`);
+    if (unresolved > 0) parts.push(`${unresolved} 筆缺少時間依據，看不出是否連續發生`);
+    if (truncated) parts.push('清單已截斷');
+    return parts;
+}
+
+/** 當地日期鍵（跨日判斷用）；無法解析的值各自獨立，不與其他值併成同一天 */
+function localDayKey(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? `?${value}` : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+/** 當地時間的「HH:mm」（withDate 時前面加「MM-DD 」）；無法解析回「未知」 */
+function formatSourceClock(value, withDate) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '未知';
+    const pad = n => String(n).padStart(2, '0');
+    const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return withDate ? `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}` : clock;
+}
+
+/** 當地時間的「YYYY-MM-DD HH:mm:ss」；無法解析回「未知」 */
+function formatSourceLocal(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '未知';
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function formatSourceUtc(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '未知' : date.toISOString();
+}
+
+/** 殘留憑證判定依據（佐證層；徽章在判斷層 issueStateBadges） */
 function residualCredentialBlock(issue) {
-    const wrap = document.createElement('div');
-    wrap.className = 'small mt-1 px-2 py-1 rounded';
-    wrap.style.backgroundColor = 'var(--lf-info-soft)';
-    wrap.style.color = 'var(--lf-info-text)';
-
-    const badge = document.createElement('span');
-    badge.className = 'lf-badge lf-badge--secondary';
-    badge.textContent = issue.residualCredentialRetry ? '疑似殘留憑證重試' : '可能由殘留憑證觸發';
-    wrap.appendChild(badge);
-
     const basis = document.createElement('div');
-    basis.className = 'mt-1';
     basis.textContent = issue.residualCredentialBasis;
-    wrap.appendChild(basis);
-
-    return wrap;
+    return collapsibleText(basis);
 }
 
 /**
@@ -1388,65 +1821,43 @@ function loginFailureDetailsTable(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'mt-1';
 
-    const table = document.createElement('table');
-    table.className = 'table table-sm mb-0';
-
-    const thead = document.createElement('thead');
-    const headerRow = document.createElement('tr');
-    const headers = ['帳號', '來源', '類型', '原因', '次數'];
-    for (const h of headers) {
-        const th = document.createElement('th');
-        th.textContent = h;
-        if (h === '次數') th.className = 'text-end';
-        headerRow.appendChild(th);
-    }
-    thead.appendChild(headerRow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
     const maxRows = 10;
-    const displayed = details.slice(0, maxRows);
-    for (const d of displayed) {
-        const tr = document.createElement('tr');
-
-        const accountTd = document.createElement('td');
-        const accountSpan = document.createElement('span');
-        accountSpan.textContent = d.account ? d.account : '（不明）';
-        accountTd.appendChild(accountSpan);
-        if (d.isComputerAccount) {
-            const note = document.createElement('span');
-            note.className = 'text-muted small ms-1';
-            note.textContent = '（電腦帳號）';
-            accountTd.appendChild(note);
-        }
-        tr.appendChild(accountTd);
-
-        const sourceTd = document.createElement('td');
-        sourceTd.textContent = d.source ? d.source : '（不明）';
-        tr.appendChild(sourceTd);
-
-        const typeTd = document.createElement('td');
-        typeTd.textContent = d.logonTypeText ? d.logonTypeText : '—';
-        tr.appendChild(typeTd);
-
-        const reasonTd = document.createElement('td');
-        reasonTd.textContent = d.reasonText ? d.reasonText : '（不明）';
-        tr.appendChild(reasonTd);
-
-        const countTd = document.createElement('td');
-        countTd.className = 'text-end';
-        countTd.textContent = formatNumber(d.count);
-        tr.appendChild(countTd);
-
-        tbody.appendChild(tr);
-    }
-    table.appendChild(tbody);
-    wrap.appendChild(table);
+    // 解析正常時不會觸發，是給歷史資料的護欄：帳號／來源／原因超過這個字數才收合
+    const CELL_COLLAPSE_LIMIT = 80;
+    const guardCell = el => ((el.textContent || '').length > CELL_COLLAPSE_LIMIT ? collapsibleText(el, { limit: CELL_COLLAPSE_LIMIT }) : el);
+    const textSpan = text => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span;
+    };
+    renderTable(wrap, {
+        columns: [
+            {
+                title: '帳號',
+                render: d => {
+                    const accountTd = document.createElement('span');
+                    accountTd.appendChild(document.createTextNode(d.account ? d.account : '（不明）'));
+                    if (d.isComputerAccount) {
+                        const note = document.createElement('span');
+                        note.className = 'lf-text-meta ms-1';
+                        note.textContent = '（電腦帳號）';
+                        accountTd.appendChild(note);
+                    }
+                    return guardCell(accountTd);
+                }
+            },
+            { title: '來源', render: d => guardCell(textSpan(d.source ? d.source : '（不明）')) },
+            { title: '類型', render: d => (d.logonTypeText ? d.logonTypeText : '—') },
+            { title: '原因', render: d => guardCell(textSpan(d.reasonText ? d.reasonText : '（不明）')) },
+            { title: '次數', className: 'text-end', render: d => formatNumber(d.count) }
+        ],
+        rows: details.slice(0, maxRows)
+    });
 
     if (details.length > maxRows || issue.loginFailureDetailsTruncated) {
         const remaining = details.length - maxRows;
         const note = document.createElement('div');
-        note.className = 'text-muted small mt-1';
+        note.className = 'lf-text-meta mt-1';
         // 後端明細封頂 50 組——截斷時不能拿清單長度冒充全貌，改報總次數並言明已截斷
         note.textContent = issue.loginFailureDetailsTruncated
             ? `另有 ${remaining} 筆明細未顯示（實際共 ${issue.loginFailureTotalCount} 次登入失敗，明細僅保留前 ${details.length} 組）`
@@ -1469,92 +1880,149 @@ function caseBadge(issue) {
         : issue.caseStatus === 'observing' ? '觀察中' : '處理中';
     const handlerText = formatUserName(issue.caseHandlerName, issue.caseHandlerAccount);
     // 有處理人 Id 時做成連結，點了直接看這個人的工作頁（docs/archive/FEEDBACK-4-PLAN.md §6）
-    const badge = document.createElement(issue.caseHandlerId ? 'a' : 'span');
+    // 只有本人或具 Assign／ViewAll 才開得了處理人頁，其餘只輸出徽章文字
+    const linkable = issue.caseHandlerId && canViewHandlerPage(currentUser, issue.caseHandlerId);
+    const badge = document.createElement(linkable ? 'a' : 'span');
     // d-inline-block + mt-1：徽章現在接在狀態文字／預計完成日之下，需要自己撐開行距
-    badge.className = 'lf-badge lf-badge--primary d-inline-block mt-1';
-    if (issue.caseHandlerId) {
+    badge.className = 'lf-badge lf-badge--primary lf-badge--wrap d-inline-block mt-1';
+    if (linkable) {
         badge.href = appUrl(`/handlers/${issue.caseHandlerId}`);
         badge.addEventListener('click', event => event.stopPropagation());
     }
     badge.textContent = `${handlerText} ${statusText}`;
-    badge.title = `案件處理人：${handlerText}（自 ${issue.caseFirstLinkedDate} 起追蹤，跨日同步狀態）`;
+    badge.title = `交辦處理人：${handlerText}（自 ${issue.caseFirstLinkedDate} 起追蹤，跨日同步狀態）`;
     return badge;
 }
 
 /**
- * keyDetails 收合（docs/archive/FEEDBACK-3-PLAN.md #5）：常見數百字的帳號/IP 彙總
- * （4703 這類事件動輒 11 個帳號欄位）會把合併欄撐得極長，先用 CSS line-clamp
- * 收 3 行，超過才出現「顯示全部」——沒被裁切的短內容不多一次點擊。
- * scrollHeight 是否大於 clientHeight 是判斷有沒有被裁切的標準手法，line-clamp
- * 要等這一輪繪製完成才量得準，故延到 requestAnimationFrame。
- * 列印時 @media print 解除裁切（site.css）：紙本一律看得到完整內容。
+ * 交辦單單號徽章（回饋第 47 輪 D-2c）：點了進交辦單詳情。
+ * stopPropagation 同案件徽章——問題列自己有展開／點擊行為，不能被連結一起觸發。
+ */
+function workOrderBadge(workOrderId) {
+    const link = document.createElement('a');
+    link.className = 'lf-badge lf-badge--secondary d-inline-block mt-1';
+    link.href = appUrl(`/work-orders/${workOrderId}`);
+    link.title = '檢視交辦單';
+    link.textContent = `#${workOrderId}`;
+    link.addEventListener('click', event => event.stopPropagation());
+    return link;
+}
+
+/**
+ * 帳號／來源 IP 摘要（判斷層）：後端組的字串形如「相關帳號(3個): a, b, c；來源IP(1個): 10.0.0.1」，
+ * 以「；」切段、每段在第一個冒號分成標籤與值，各自一行（標籤用 lf-text-label、值用 lf-text-data）。
+ * 切不出這個形狀（舊資料、格式改變）就整段原樣顯示——前端不判斷值的內容對不對，只負責不撐破版面。
+ * 這是佐證資訊不是風險訊號，不上紅字（docs/DESIGN-SYSTEM.md §8.1）。超長的值交給共用收合，不截斷。
  */
 function keyDetailsBlock(keyDetails) {
     const wrap = document.createElement('div');
-    wrap.className = 'mt-1';
+    // lf-break-anywhere：值是外部資料、沒有長度保證（帳號清單、舊版整段訊息），一律可在任意位置折行。
+    // 它同時讓值脫離「表格內 lf-text-data 不斷行」：格線欄 minmax(0, 1fr) 的最小寬度是 0，
+    // 不斷行的長值會越過格子、蓋住趨勢與處理狀態欄（第 73 輪 D）
+    wrap.className = 'lf-key-details lf-break-anywhere';
 
-    const clampedClass = 'lf-issue-details--clamped';
-    const details = document.createElement('div');
-    details.className = `small text-danger ${clampedClass}`;
-    details.textContent = keyDetails;
-    wrap.appendChild(details);
+    const segments = keyDetails.split('；').map(s => s.trim()).filter(Boolean);
+    const parsed = segments.map(segment => /^([^:：]{1,24})[:：]\s*([\s\S]+)$/.exec(segment));
+    if (parsed.length === 0 || parsed.some(m => !m)) {
+        const raw = document.createElement('div');
+        raw.className = 'lf-text-data';
+        raw.textContent = keyDetails;
+        wrap.appendChild(collapsibleText(raw));
+        return wrap;
+    }
 
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'btn btn-link btn-sm p-0 small lf-no-print d-none';
-    toggle.textContent = '顯示全部';
-    wrap.appendChild(toggle);
-
-    // 呼叫當下這個節點還沒接上文件（renderTable 會在整列組好後才一次性 replaceChildren），
-    // scrollHeight/clientHeight 量到的都是 0——延到下一輪事件迴圈（setTimeout 0）才量得準。
-    // 用 setTimeout 而非 requestAnimationFrame：後者綁在合成/繪製管線上，分頁不在前景時
-    // 可能整批延後或不觸發（ResizeObserver 的回呼派發同樣綁在繪製步驟，一樣不可靠）。
-    //
-    // 「已處理／已有結論」收合區的列在 d-none 容器裡建構，setTimeout 量測時兩個高度都是 0
-    // （看起來像「沒被裁切」），按鈕會永遠不出現——收合區展開是這些列唯一的現身路徑，
-    // 由 collapsedRestSection 在展開時對區塊內的 keyDetails 派發 lf-remeasure 事件補量，
-    // 確定性觸發、不依賴任何繪製時機。evaluate 冪等：量得到就定案，重複呼叫無副作用。
-    const evaluate = () => {
-        if (details.clientHeight === 0) return;   // 仍隱藏中，等下一次 lf-remeasure
-        if (details.scrollHeight > details.clientHeight + 1) toggle.classList.remove('d-none');
-    };
-
-    details.addEventListener('lf-remeasure', evaluate);
-    setTimeout(evaluate, 0);
-
-    toggle.addEventListener('click', event => {
-        event.stopPropagation();
-        const nowClamped = details.classList.toggle(clampedClass);
-        toggle.textContent = nowClamped ? '顯示全部' : '收合';
-    });
-
+    for (const [, label, value] of parsed) {
+        const row = document.createElement('div');
+        row.className = 'lf-key-details__row';
+        const labelEl = document.createElement('span');
+        labelEl.className = 'lf-text-label';
+        labelEl.textContent = label.trim();
+        const valueEl = document.createElement('span');
+        valueEl.className = 'lf-text-data';
+        valueEl.textContent = value.trim();
+        row.append(labelEl, collapsibleText(valueEl));
+        wrap.appendChild(row);
+    }
     return wrap;
 }
 
 /**
- * 原始訊息（docs/archive/HISTORY.md #14，取代舊「範例訊息」名稱與 hover 泡泡）：
- * 這個問題實際觸發的事件訊息樣本，供比對確認——舊名稱「範例訊息」看不出指的是什麼。
- * hover popover 在窄欄位下常被 Popper 定位空間壓縮、內容擠成一團，且與點擊維持顯示
- * 兩套手勢並存會曖昧；改為點擊開 modal，寬度不受定位限制，逐則訊息各自成段落，
- * 不再把 `---` 當分隔字串塞進同一段文字裡。
+ * 原始訊息（docs/archive/HISTORY.md #14）：這個問題實際觸發的事件訊息樣本，點了開 modal，
+ * 寬度不受定位限制，逐則訊息各自成段落。開視窗的動作用外框按鈕（§8.2），數量寫在標籤上。
  */
 function sampleMessagesTrigger(issue) {
-    const trigger = document.createElement('button');
-    trigger.type = 'button';
-    trigger.className = 'btn btn-link btn-sm p-0 lf-no-print';
-    trigger.textContent = `原始訊息 ${issue.sampleMessages.length} 則`;
-    trigger.title = '這個問題實際觸發的事件訊息樣本，供比對確認';
-
-    trigger.addEventListener('click', event => {
-        event.stopPropagation();
-        showDetailModal({
-            title: `原始訊息（${issue.sourceEventLabel}，共 ${issue.sampleMessages.length} 則）`,
-            body: sampleMessagesBody(issue.sampleMessages),
-            size: 'modal-lg'
-        });
+    const trigger = button(`原始訊息 ${issue.sampleMessages.length}`, {
+        icon: 'file-earmark-text',
+        opens: 'dialog',
+        title: '這個問題實際觸發的事件訊息樣本，供比對確認',
+        onClick: event => {
+            event.stopPropagation();
+            showDetailModal({
+                title: `原始訊息（${issue.sourceEventLabel}，共 ${issue.sampleMessages.length} 則）`,
+                body: sampleMessagesBody(issue.sampleMessages),
+                size: 'modal-lg'
+            });
+        }
     });
-
+    trigger.classList.add('lf-no-print', 'lf-issue-cell__action');
     return trigger;
+}
+
+/**
+ * 趨勢欄：後端以換行串起「狀態詞＋數字」（首次出現／頻率上升／重複發生／頻率下降，接著前一日、歷史基準、近期出現天數）。
+ * 狀態詞獨立一行、數字收成一行次要資訊；沒有狀態詞（舊紀錄只有數字）時整段都當數字。
+ */
+const TREND_WORDS = new Set(['首次出現', '頻率上升', '重複發生', '頻率下降']);
+function trendCell(text) {
+    const parts = (text || '').split('\n').map(s => s.trim()).filter(Boolean);
+    if (parts.length === 0) return document.createTextNode('');
+    const wrap = document.createElement('div');
+    wrap.className = 'lf-trend';
+    const numbers = TREND_WORDS.has(parts[0]) ? parts.slice(1) : parts;
+    if (TREND_WORDS.has(parts[0])) {
+        const word = document.createElement('div');
+        word.className = `lf-trend__word${parts[0] === '頻率上升' || parts[0] === '首次出現' ? ' lf-trend__word--up' : ''}`;
+        word.textContent = parts[0];
+        wrap.appendChild(word);
+    }
+    const meta = metaLine(numbers);
+    if (meta) wrap.appendChild(meta);
+    return wrap;
+}
+
+function prtgTrendEvidenceBlock(evidence) {
+    const dl = document.createElement('dl');
+    dl.className = 'row small mb-2 mt-2';
+    const slopeStr = evidence.slopePerDay != null
+        ? `${evidence.slopePerDay >= 0 ? '+' : ''}${evidence.slopePerDay.toFixed(2)}${evidence.unit || ''}`
+        : '—';
+    const currentStr = evidence.currentValue != null
+        ? `${evidence.currentValue.toFixed(1)}${evidence.unit || ''}`
+        : '—';
+    const targetStr = evidence.targetValue != null
+        ? `${evidence.targetValue.toFixed(1)}${evidence.unit || ''}`
+        : '—';
+
+    const items = [
+        ['規則', evidence.ruleCode],
+        ['窗口起訖', `${evidence.windowStart} ～ ${evidence.windowEnd}`],
+        ['有效日／窗口日', `${evidence.validDays}／${evidence.windowDays} 日`],
+        ['目前值', currentStr],
+        ['每日斜率', slopeStr],
+        ['門檻', targetStr],
+        ['預估到達日', evidence.projectedDate || '未預估'],
+        ['來源 sensor objid', String(evidence.sensorObjid)]
+    ];
+    for (const [dtText, ddText] of items) {
+        const dt = document.createElement('dt');
+        dt.className = 'col-sm-3 text-muted';
+        dt.textContent = dtText;
+        const dd = document.createElement('dd');
+        dd.className = 'col-sm-9 mb-1';
+        dd.textContent = ddText;
+        dl.append(dt, dd);
+    }
+    return dl;
 }
 
 /** 逐則訊息各自成段落（等寬字型、保留原始換行）；textContent 純文字組裝，訊息是攻擊者可控字串，不解析 HTML */
@@ -1593,7 +2061,10 @@ const CORRELATION_PATTERN_HINTS = {
     'xday-av-off-malware': '觸發條件：昨日防護被關閉，今日偵測到惡意程式。',
     'xday-brute-rdp': '觸發條件：昨日大量登入失敗的來源 IP，今日以遠端桌面成功登入同一 IP。',
     'linux-ssh-brute-success': '觸發條件：同日大量 SSH 登入失敗後，相同帳號或來源 IP 出現成功登入。',
-    'linux-ssh-brute-uncertain': '觸發條件：同日大量 SSH 登入失敗與成功登入同時存在，但部分事件無法解析帳號／IP。'
+    'linux-ssh-brute-uncertain': '觸發條件：同日大量 SSH 登入失敗與成功登入同時存在，但部分事件無法解析帳號／IP。',
+    'prtg-storage-corroborated': '觸發條件：事件日誌的磁碟 I/O 錯誤（磁碟／NTFS／控制器），加上 PRTG 硬體健康 sensor 同日 Warning 或 Down。',
+    'prtg-capacity-corroborated': '觸發條件：事件日誌的磁碟空間即將不足（srv 2013），加上 PRTG 磁碟可用空間 sensor 同日 Warning。',
+    'prtg-outage-corroborated': '觸發條件：事件日誌的非預期關機（Kernel-Power 41／EventLog 6008），加上 PRTG 連通性 sensor 同日 Down 或震盪。'
 };
 
 const TREND_BASIS_HINT = '「可靠歷史」＝排除資料不完整日與該頻道未讀取日的歷史。' +
@@ -1610,9 +2081,17 @@ function renderAlerts(detail) {
     const container = document.getElementById('detail-alerts');
     container.replaceChildren();
 
+    if (detail.caseGrantOnly) {
+        renderEmpty(container, {
+            title: '不在交辦單檢視範圍',
+            hint: '此頁僅顯示受交辦問題；整日關聯與趨勢訊號未提供。'
+        });
+        return;
+    }
+
     const hasSuppressed = detail.suppressedTrendAlerts?.length > 0 || detail.suppressedCorrelationAlerts?.length > 0;
     if (detail.correlationAlerts.length === 0 && detail.trendAlerts.length === 0 && !hasSuppressed) {
-        renderEmpty(container, { title: '無關聯或趨勢訊號' });
+        renderEmpty(container, { title: '無關聯或趨勢訊號', hint: '當日未偵測到跨事件關聯或異常趨勢告警。' });
         return;
     }
 
@@ -1649,7 +2128,8 @@ function renderCorrelationBox(detail) {
 
 function correlationAlertItem(ref) {
     const item = document.createElement('li');
-    item.className = 'd-flex align-items-start justify-content-between gap-2 mb-1';
+    // lf-list-row：清單列內重複的動作（抑制鈕）維持無框，不套頁面層級按鈕的細環
+    item.className = 'd-flex align-items-start justify-content-between gap-2 mb-1 lf-list-row';
 
     const text = document.createElement('span');
     text.className = 'lf-alert-item__text';
@@ -1693,7 +2173,7 @@ function renderTrendBox(detail) {
 
 function trendAlertItem(ref) {
     const item = document.createElement('li');
-    item.className = 'd-flex align-items-start justify-content-between gap-2 mb-1';
+    item.className = 'd-flex align-items-start justify-content-between gap-2 mb-1 lf-list-row';
 
     // 文字側必須能收縮（lf-alert-item__text）：flex 子項預設 min-width:auto，
     // 而這裡的內容是「Microsoft-Windows-Security-Auditing EventId 4719」這種不含空白的
@@ -1701,7 +2181,7 @@ function trendAlertItem(ref) {
     if (ref.kind === 'signature' && ref.issueKey) {
         const link = document.createElement('button');
         link.type = 'button';
-        link.className = 'btn btn-link p-0 text-body text-start lf-alert-item__text';
+        link.className = 'lf-nav-item lf-alert-item__text';
         link.textContent = ref.text;
         link.addEventListener('click', () => scrollToIssue(ref.issueKey));
         item.appendChild(link);
@@ -1737,21 +2217,18 @@ function renderSuppressedAlertsBox(detail) {
     const box = document.createElement('div');
     box.className = 'alert alert-secondary mb-0 mt-2';
 
-    const summary = document.createElement('button');
-    summary.type = 'button';
-    summary.className = 'btn btn-link p-0 text-body text-decoration-none fw-semibold';
     const count = (detail.suppressedTrendAlerts?.length ?? 0) + (detail.suppressedCorrelationAlerts?.length ?? 0);
-    summary.textContent = `已抑制的告警 ${count} 項（通知已關閉，偵測與紀錄照常）`;
-
     const list = document.createElement('ul');
-    list.className = 'mb-0 mt-2 ps-3 small d-none';
+    list.className = 'mb-0 mt-2 ps-3 small';
     for (const text of [...(detail.suppressedCorrelationAlerts ?? []), ...(detail.suppressedTrendAlerts ?? [])]) {
         list.appendChild(plainAlertItem(text));
     }
+    const summary = disclosure(`已抑制的告警 ${count} 項`, list);
+    const note = document.createElement('div');
+    note.className = 'lf-text-meta';
+    note.textContent = '通知已關閉，偵測與紀錄照常。';
 
-    summary.addEventListener('click', () => list.classList.toggle('d-none'));
-
-    box.append(summary, list);
+    box.append(summary, note, list);
     return box;
 }
 
@@ -1830,7 +2307,7 @@ function renderCategories(detail) {
     const container = document.getElementById('detail-categories');
 
     if (detail.categories.length === 0) {
-        renderEmpty(container, { title: '無分類資料' });
+        renderEmpty(container, { title: '無分類資料', hint: '當日未偵測到任何類別的問題事件。' });
         return;
     }
 
@@ -1841,18 +2318,18 @@ function renderCategories(detail) {
 
         const nav = document.createElement('button');
         nav.type = 'button';
-        nav.className = 'btn btn-link p-0 text-body text-decoration-none text-start flex-grow-1 d-flex justify-content-between align-items-center';
+        nav.className = 'lf-nav-item flex-grow-1 d-flex justify-content-between align-items-center';
         nav.addEventListener('click', () => scrollToCategory(category.category));
 
         const name = document.createElement('span');
-        name.textContent = CATEGORY_NAMES[category.category] ?? category.category;
+        name.textContent = categoryName(category.category);
 
         const right = document.createElement('span');
         right.className = 'd-flex align-items-center gap-2';
         right.append(severityBadge(category.maxSeverity));
 
         const count = document.createElement('span');
-        count.className = 'text-muted small';
+        count.className = 'lf-text-meta';
         count.textContent = `${category.issueCount} 項 / ${formatNumber(category.totalEvents)} 筆`;
         right.appendChild(count);
 
@@ -1860,8 +2337,8 @@ function renderCategories(detail) {
 
         // 跨日：帶條件回問題查詢（§8.4），次要動作、圖示連結不搶主視線
         const cross = document.createElement('a');
-        cross.className = 'lf-no-print ms-2 text-muted';
-        cross.href = appUrl(`/records?categories=${category.category}&riskLevels=${encodeURIComponent('高,中,低')}&from=${detail.date}&to=${detail.date}`);
+        cross.className = 'lf-icon-link lf-no-print ms-2';
+        cross.href = appUrl(recordsUrl({ categories: category.category, riskLevels: '高,中,低', from: detail.date, to: detail.date }));
         cross.title = '在問題查詢中看這一類（可跨日）';
         cross.appendChild(icon('search'));
 
@@ -1877,7 +2354,7 @@ function renderCategories(detail) {
  * （例如只有 Low 問題、而 Low 被關掉），提示使用者放寬篩選，而不是靜默沒反應。
  */
 function scrollToCategory(category) {
-    const section = document.querySelector(`.lf-issue-group[data-category="${category}"]`);
+    const section = document.querySelector(`.lf-issue-group[data-category="${escapeSelectorValue(category)}"]`);
     if (!section) {
         toast('這一類的問題目前被嚴重度篩選隱藏了，請在上方放寬篩選。', 'info');
         return;
@@ -1896,13 +2373,18 @@ function renderCoverage(detail) {
     const container = document.getElementById('detail-coverage');
     container.replaceChildren();
 
+    if (detail.caseGrantOnly) {
+        renderEmpty(container, {
+            title: '資料完整度不在交辦單檢視範圍',
+            hint: '本頁不呈現整日檢查範圍；不能由此判斷資料完整、檢查已執行或沒有告警。'
+        });
+        return;
+    }
+
     const hasGap = detail.dataIncomplete || detail.securityLogAvailable === false;
 
     if (!hasGap) {
-        const ok = document.createElement('div');
-        ok.className = 'text-success';
-        ok.textContent = '✓ 本日資料完整，所有偵測項目皆已執行。';
-        container.appendChild(ok);
+        container.appendChild(statusNote('success', '本日資料完整，所有偵測項目皆已執行。'));
         return;
     }
 
@@ -1946,30 +2428,22 @@ function guidancePanel(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-guidance';
 
-    if (g.explanation) {
-        const label = document.createElement('div');
-        label.className = 'lf-guidance__label';
-        label.textContent = '說明';
-        const text = document.createElement('div');
-        text.className = 'small';
-        text.textContent = g.explanation;
-        wrap.append(label, text);
-    }
-
+    // 白話說明已顯示在問題標題下（issueCell），展開列不重複
     if (g.impact) {
         const label = document.createElement('div');
         label.className = 'lf-guidance__label';
         label.textContent = '影響';
         const text = document.createElement('div');
-        text.className = 'small';
         text.textContent = g.impact;
-        wrap.append(label, text);
+        wrap.append(label, collapsibleText(text));
     }
 
-    appendList(wrap, '可能原因', g.likelyCauses, 'lf-guidance__label');
-    appendList(wrap, '處置步驟', g.nextSteps, 'lf-guidance__label');
+    // 三層：區標題（evidencePanel 的眉標）→ 小標（正文色、粗體）→ 內文（一般字級）；處置步驟有先後，用編號清單
+    appendList(wrap, '可能原因', g.likelyCauses, 'lf-guidance__label', { listClass: 'lf-guidance__list' });
+    appendList(wrap, '處置步驟', g.nextSteps, 'lf-guidance__label', { listClass: 'lf-guidance__list', ordered: true });
 
-    return wrap;
+    // 只剩白話說明（已在問題列顯示）時沒有可展開的內容：回 null 讓列不掛展開列
+    return wrap.children.length > 0 ? wrap : null;
 }
 
 /**
@@ -1980,10 +2454,7 @@ function aiInterpretPanel(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-guidance';
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-sm btn-outline-secondary';
-    button.textContent = 'AI 判讀';
+    const button = makeButton('產生判讀');
 
     const output = document.createElement('div');
     output.className = 'small mt-2';
@@ -1999,13 +2470,17 @@ function aiInterpretPanel(issue) {
                 output.classList.add('text-muted');
             } else {
                 renderAiText(output, result.text, { badge: 'AI 判讀', badgeClassName: 'lf-badge lf-badge--secondary me-2' });
+                // 內容寫好才判斷要不要收合；collapsibleText 會把 output 搬進包裝元素，所以把包裝接回 wrap
+                const block = collapsibleText(output);
+                if (block !== output) wrap.appendChild(block);
+                // 只有真的拿到判讀結果才鎖：逾時或回空時鎖死，使用者只能重整整頁才能再試一次
+                button.disabled = true;
             }
-        } catch {
-            output.textContent = 'AI 目前無法判讀這個問題。';
+        } catch (err) {
+            output.textContent = err?.status === 429 ? err.message : 'AI 目前無法判讀這個問題。';
             output.classList.add('text-muted');
         } finally {
             restore();
-            button.disabled = true;   // 判讀過就不重複呼叫
         }
     });
 
@@ -2041,7 +2516,7 @@ function otherAnalysis(detail) {
 
         if (finding.impact) {
             const impact = document.createElement('div');
-            impact.className = 'small text-muted mb-1';
+            impact.className = 'lf-text-meta mb-1';
             impact.appendChild(document.createTextNode('影響：'));
             renderAiInline(impact, finding.impact);
             item.appendChild(impact);
@@ -2050,13 +2525,13 @@ function otherAnalysis(detail) {
         appendList(item, '可能原因', finding.likelyCauses);
         appendList(item, '處置步驟', finding.nextSteps);
 
-        box.appendChild(item);
+        box.appendChild(collapsibleText(item));
     }
 
     return box;
 }
 
-function appendList(parent, label, items, labelClass = 'small fw-semibold mt-1') {
+function appendList(parent, label, items, labelClass = 'small fw-semibold mt-1', { listClass = 'small mb-1 ps-3', ordered = false } = {}) {
     if (!items || items.length === 0) return;
 
     const title = document.createElement('div');
@@ -2064,8 +2539,8 @@ function appendList(parent, label, items, labelClass = 'small fw-semibold mt-1')
     title.textContent = label;
     parent.appendChild(title);
 
-    const list = document.createElement('ul');
-    list.className = 'small mb-1 ps-3';
+    const list = document.createElement(ordered ? 'ol' : 'ul');
+    list.className = listClass;
     for (const item of items) {
         const li = document.createElement('li');
         renderAiInline(li, item);
@@ -2074,24 +2549,40 @@ function appendList(parent, label, items, labelClass = 'small fw-semibold mt-1')
     parent.appendChild(list);
 }
 
-async function loadReport() {
-    const content = await api.get(`/api/records/${hostId}/${date}/report`);
-    if (!content) return;
+/**
+ * 報告全文（風險／體檢）。兩者共用 core/report-view.js 的同一個卡片元件——
+ * 版面、鍵盤開合與複製/下載/列印行為完全一致。
+ *
+ * 預設收合（§5.1 D-1 #1）：一天的報告全文很長，多數時候只需要看結構化的重點問題，
+ * 全文留給少數需要逐字核對的場合。每次進頁面都收合，不記展開狀態。
+ */
+const riskReportCard = reportCard();
+const checkupReportCard = reportCard();
+const reportCards = document.getElementById('report-cards');
+const riskReportPendingNotice = document.createElement('p');
+riskReportPendingNotice.className = 'lf-text-meta mb-0';
+riskReportPendingNotice.hidden = true;
+reportCards.before(riskReportPendingNotice);
+reportCards.append(riskReportCard.el, checkupReportCard.el);
 
-    document.getElementById('report-card').classList.remove('d-none');
-    document.getElementById('detail-report').textContent = content;
-    setupReportToggle();
+async function loadReports() {
+    riskReportPendingNotice.hidden = currentDetail.riskReportPending !== true;
+    riskReportPendingNotice.textContent = currentDetail.hasReport
+        ? '風險報告待補，背景自動重試；舊報告仍保留。'
+        : '風險報告待補，背景自動重試；目前沒有已儲存的報告。';
+    // 兩份報告各自可有可無，分開請求；任一份查無或失敗（已過保留期、暫時錯誤）都只讓該份顯示為空，
+    // 不得拖垮整個 load（否則 setupNextUnhandled 也不會跑）
+    const [risk, checkup] = await Promise.all([
+        currentDetail.hasReport
+            ? api.get(`/api/records/${hostId}/${date}/report`).catch(() => null)
+            : Promise.resolve(null),
+        currentDetail.weeklyCheckup?.hasReport
+            ? api.get(`/api/records/${hostId}/${date}/report?kind=weekly_checkup`).catch(() => null)
+            : Promise.resolve(null)
+    ]);
+
+    riskReportCard.setReport(risk);
+    checkupReportCard.setReport(checkup);
 }
-
-document.getElementById('btn-copy-report').addEventListener('click', async () => {
-    try {
-        await navigator.clipboard.writeText(document.getElementById('detail-report').textContent);
-        toast('已複製報告全文', 'success');
-    } catch {
-        toast('複製失敗，瀏覽器可能不允許存取剪貼簿', 'danger');
-    }
-});
-
-document.getElementById('btn-print').addEventListener('click', () => window.print());
 
 guardLoad(document.getElementById('detail-issues'), load);

@@ -5,7 +5,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// SentinelClient 的 REST 協定層測試（docs/NETIQ-API-REFERENCE.md §3.1、§7）：認證生命週期、
+/// SentinelClient 的 REST 協定層測試（docs/NETIQ-API-REFERENCE.md §2、§3、§7）：認證生命週期、
 /// event-search job 生命週期、清理保證、重試/不重試邊界。用 <see cref="StubHandler"/> 取代真實
 /// HTTP 連線，不需要真 Sentinel 環境。
 /// </summary>
@@ -36,6 +36,48 @@ public class SentinelClientTests
         var resp = new HttpResponseMessage(code) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
         if (locationHeader != null) resp.Headers.Location = new Uri(locationHeader);
         return resp;
+    }
+
+    /// <summary>E4：回應超過整包讀取上限回專屬 safeCode、不重試（重試次數 3 也只打一次）；未超限的同一流程正常完成（邊界兩側）。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 回應超過讀取上限_擲專屬例外且不重試_未超限正常(bool oversize)
+    {
+        var handler = new StubHandler();
+        var jobUrl = JobUrl("77");
+        var resultsUrl = "https://sentinel.local:8443/SentinelRESTServices/objects/event?query=_jobid_.77&page=1&pagesize=2";
+        var pad = oversize ? new string('x', 8192) : "x";
+        handler.OnSend = (req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (req.Method == HttpMethod.Post && url == AuthUrl())
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, "{\"Token\":\"tok-1\"}"));
+            if (req.Method == HttpMethod.Post && url == JobCollectionUrl())
+                return Task.FromResult(JsonResponse(HttpStatusCode.Created, "{}", locationHeader: jobUrl));
+            if (req.Method == HttpMethod.Get && url == jobUrl)
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    $"{{\"status\":2,\"found\":1,\"avail\":1,\"results\":{{\"@href\":\"{resultsUrl}\"}}}}"));
+            if (req.Method == HttpMethod.Get && url.Contains("page=1"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $"[{{\"evt\":\"A\",\"pad\":\"{pad}\"}}]"));
+            if (req.Method == HttpMethod.Delete && url == jobUrl)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            throw new InvalidOperationException($"未預期的請求：{req.Method} {url}");
+        };
+
+        await using var client = new SentinelClient(Server(), Settings(retryCount: 3, pageSize: 2), handler, maxResponseBytes: 1024);
+        var search = client.SearchAsync(new SentinelSearchRequest(
+            "evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, PageSize: 2));
+
+        if (!oversize)
+        {
+            Assert.Single((await search).Events);
+            return;
+        }
+        var ex = await Assert.ThrowsAsync<SentinelClientException>(() => search);
+        Assert.Equal(SentinelClientException.ResponseTooLargeCode, ex.SafeCode);
+        Assert.Contains("上限", ex.Message);
+        Assert.Single(handler.Requests, r => r.Url.Contains("page=1"));
     }
 
     [Fact]
@@ -161,6 +203,72 @@ public class SentinelClientTests
         Assert.Equal(2, authCalls);
         Assert.Equal(2, jobCreateCalls);
         Assert.Equal(SentinelJobState.Completed, result.State);
+    }
+
+    private static StubHandler ReauthStub(HttpStatusCode deleteStatus, List<string> log)
+    {
+        var handler = new StubHandler();
+        var authCalls = 0;
+        var jobCreateCalls = 0;
+        handler.OnSend = (req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (req.Method == HttpMethod.Post && url == AuthUrl())
+            {
+                authCalls++;
+                log.Add($"POST auth -> tok-{authCalls}");
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $"{{\"Token\":\"tok-{authCalls}\"}}"));
+            }
+            if (req.Method == HttpMethod.Delete && url.StartsWith(AuthUrl() + "/"))
+            {
+                log.Add($"DELETE {url[(AuthUrl().Length + 1)..]}");
+                return Task.FromResult(new HttpResponseMessage(deleteStatus));
+            }
+            if (req.Method == HttpMethod.Post && url == JobCollectionUrl())
+            {
+                jobCreateCalls++;
+                if (jobCreateCalls == 1)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+                return Task.FromResult(JsonResponse(HttpStatusCode.Created, "{}", locationHeader: JobUrl("1")));
+            }
+            if (req.Method == HttpMethod.Get && url == JobUrl("1"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    "{\"status\":2,\"found\":0,\"avail\":0,\"results\":null}"));
+            if (req.Method == HttpMethod.Delete)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            throw new InvalidOperationException($"未預期的請求：{req.Method} {url}");
+        };
+        return handler;
+    }
+
+    [Fact]
+    public async Task token過期重新認證前_先登出舊token再登入()
+    {
+        var log = new List<string>();
+        var handler = ReauthStub(HttpStatusCode.OK, log);
+
+        await using var client = new SentinelClient(Server(), Settings(), handler);
+        var result = await client.SearchAsync(new SentinelSearchRequest("evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow));
+
+        Assert.Equal(SentinelJobState.Completed, result.State);
+        Assert.Equal(1, log.Count(l => l == "DELETE tok-1"));
+        var deleteIdx = log.IndexOf("DELETE tok-1");
+        var secondLoginIdx = log.IndexOf("POST auth -> tok-2");
+        Assert.True(deleteIdx >= 0 && secondLoginIdx > deleteIdx, "必須先登出舊 token 再重新登入：" + string.Join(" | ", log));
+    }
+
+    [Fact]
+    public async Task 登出舊token回500_重新認證仍成功()
+    {
+        var log = new List<string>();
+        var handler = ReauthStub(HttpStatusCode.InternalServerError, log);
+
+        await using var client = new SentinelClient(Server(), Settings(retryCount: 0), handler);
+        var result = await client.SearchAsync(new SentinelSearchRequest("evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow));
+
+        Assert.Equal(SentinelJobState.Completed, result.State);
+        Assert.Contains("DELETE tok-1", log);
+        Assert.Contains("POST auth -> tok-2", log);
     }
 
     [Fact]
@@ -338,6 +446,88 @@ public class SentinelClientTests
             client.SearchAsync(new SentinelSearchRequest("evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow), cts.Token));
 
         Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Delete && r.Url == JobUrl("1"));
+    }
+
+    [Fact]
+    public async Task 呼叫端取消時HttpClient擲取消_不包成SentinelClientException()
+    {
+        // retryCount: 0 不掛 Polly 策略，HttpClient 的取消例外直達 catch 篩選（有重試策略時 Polly 自己會改擲 OCE）
+        var handler = new StubHandler();
+        using var cts = new CancellationTokenSource();
+        handler.OnSend = async (req, ct) =>
+        {
+            if (req.RequestUri!.ToString() == AuthUrl())
+            {
+                cts.Cancel();
+                await Task.Yield();
+                throw new TaskCanceledException("模擬 HttpClient 在 ct 取消時的行為", null, ct);
+            }
+            throw new InvalidOperationException($"未預期的請求：{req.Method} {req.RequestUri}");
+        };
+
+        await using var client = new SentinelClient(Server(), Settings(retryCount: 0), handler);
+        var ex = await Record.ExceptionAsync(() => client.SearchAsync(
+            new SentinelSearchRequest("evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow), cts.Token));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ex);
+        Assert.IsNotType<SentinelClientException>(ex);
+    }
+
+    [Fact]
+    public async Task 回報有資料但結果頁為空_標記為無法讀取而非截斷依據()
+    {
+        var handler = new StubHandler();
+        handler.OnSend = (req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (req.Method == HttpMethod.Post && url == AuthUrl())
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, "{\"Token\":\"tok-1\"}"));
+            if (req.Method == HttpMethod.Post && url == JobCollectionUrl())
+                return Task.FromResult(JsonResponse(HttpStatusCode.Created, "{}", locationHeader: JobUrl("1")));
+            if (req.Method == HttpMethod.Get && url == JobUrl("1"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    "{\"status\":2,\"found\":10,\"avail\":0,\"results\":{\"@href\":\"https://sentinel.local:8443/SentinelRESTServices/objects/event?page=1\"}}"));
+            if (req.Method == HttpMethod.Delete)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            throw new InvalidOperationException($"未預期的請求：{req.Method} {url}");
+        };
+
+        await using var client = new SentinelClient(Server(), Settings(), handler);
+        var result = await client.SearchAsync(new SentinelSearchRequest(
+            "evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow));
+
+        Assert.Equal(10, result.Found);
+        Assert.Equal(0, result.Retrieved);
+        Assert.True(result.Unreadable);
+    }
+
+    [Fact]
+    public async Task 取回部分筆數的截斷_不算無法讀取()
+    {
+        var handler = new StubHandler();
+        handler.OnSend = (req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (req.Method == HttpMethod.Post && url == AuthUrl())
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, "{\"Token\":\"tok-1\"}"));
+            if (req.Method == HttpMethod.Post && url == JobCollectionUrl())
+                return Task.FromResult(JsonResponse(HttpStatusCode.Created, "{}", locationHeader: JobUrl("1")));
+            if (req.Method == HttpMethod.Get && url == JobUrl("1"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    "{\"status\":2,\"found\":100,\"avail\":2,\"results\":{\"@href\":\"https://sentinel.local:8443/SentinelRESTServices/objects/event?page=1\"}}"));
+            if (req.Method == HttpMethod.Get && url.Contains("/objects/event?"))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, "[{\"evt\":\"A\"},{\"evt\":\"B\"}]"));
+            if (req.Method == HttpMethod.Delete)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            throw new InvalidOperationException($"未預期的請求：{req.Method} {url}");
+        };
+
+        await using var client = new SentinelClient(Server(), Settings(), handler);
+        var result = await client.SearchAsync(new SentinelSearchRequest(
+            "evt:test", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, MaxResults: 2));
+
+        Assert.True(result.Truncated);
+        Assert.False(result.Unreadable);
     }
 
     [Fact]
@@ -636,7 +826,7 @@ public class SentinelClientTests
     [Fact]
     public void ParseEventsPage_純陣列根節點()
     {
-        var events = SentinelClient.ParseEventsPage("[{\"evt\":\"A\",\"sev\":\"3\"},{\"evt\":\"B\"}]");
+        var events = SentinelClient.ParseEventsPage("[{\"evt\":\"A\",\"sev\":\"3\"},{\"evt\":\"B\"}]", keepFields: null);
 
         Assert.Equal(2, events.Count);
         Assert.Equal("A", events[0].Fields["evt"]);
@@ -652,7 +842,7 @@ public class SentinelClientTests
     public void ParseEventsPage_物件包裝常見鍵名(string key)
     {
         var json = $"{{\"{key}\":[{{\"evt\":\"A\"}}]}}";
-        var events = SentinelClient.ParseEventsPage(json);
+        var events = SentinelClient.ParseEventsPage(json, keepFields: null);
 
         Assert.Single(events);
         Assert.Equal("A", events[0].Fields["evt"]);
@@ -661,16 +851,44 @@ public class SentinelClientTests
     [Fact]
     public void ParseEventsPage_未知鍵名_保底取第一個陣列屬性()
     {
-        var events = SentinelClient.ParseEventsPage("{\"totalCount\":1,\"unknownKey\":[{\"evt\":\"A\"}]}");
+        var events = SentinelClient.ParseEventsPage("{\"totalCount\":1,\"unknownKey\":[{\"evt\":\"A\"}]}", keepFields: null);
 
         Assert.Single(events);
         Assert.Equal("A", events[0].Fields["evt"]);
     }
 
+    /// <summary>
+    /// 投影過濾（回饋三十五輪批次E1）：回應帶回投影以外的屬性時只保留要用的欄位——
+    /// 單筆事件的字典大小必須有上界，否則取數期間十萬筆 × 十二個並行 job 會把記憶體吃光。
+    /// </summary>
+    [Fact]
+    public void ParseEventsPage_只保留指定欄位_其餘屬性不入袋()
+    {
+        var json = "[{\"msg\":\"訊息\",\"repip\":\"10.0.0.1\",\"noise1\":\"" + new string('x', 500) + "\",\"noise2\":\"y\"}]";
+
+        var events = SentinelClient.ParseEventsPage(json, SentinelFieldMap.ParseKeepFields);
+
+        var fields = Assert.Single(events).Fields;
+        Assert.Equal("訊息", fields[SentinelFieldMap.Message]);
+        Assert.Equal("10.0.0.1", fields[SentinelFieldMap.HostIp]);
+        Assert.False(fields.ContainsKey("noise1"));
+        Assert.False(fields.ContainsKey("noise2"));
+    }
+
+    /// <summary>診斷路徑（keepFields=null）要看真實回應的全部欄位，不得被過濾。</summary>
+    [Fact]
+    public void ParseEventsPage_未指定保留欄位_全部屬性保留()
+    {
+        var events = SentinelClient.ParseEventsPage("[{\"msg\":\"A\",\"unknown_field\":\"B\"}]", keepFields: null);
+
+        var fields = Assert.Single(events).Fields;
+        Assert.Equal("B", fields["unknown_field"]);
+    }
+
     [Fact]
     public void ParseEventsPage_不是合法JSON_回空清單不擲例外()
     {
-        var events = SentinelClient.ParseEventsPage("<html>not json</html>");
+        var events = SentinelClient.ParseEventsPage("<html>not json</html>", keepFields: null);
 
         Assert.Empty(events);
     }
@@ -678,7 +896,7 @@ public class SentinelClientTests
     [Fact]
     public void ParseEventsPage_找不到任何陣列_回空清單()
     {
-        var events = SentinelClient.ParseEventsPage("{\"status\":\"ok\"}");
+        var events = SentinelClient.ParseEventsPage("{\"status\":\"ok\"}", keepFields: null);
 
         Assert.Empty(events);
     }
@@ -762,6 +980,39 @@ public class SentinelClientTests
                 request.Headers.Authorization?.ToString(), body));
 
             return await OnSend(request, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task 略過憑證驗證的提醒寫Info且訊息逐字不變()
+    {
+        var target = new NLog.Targets.MemoryTarget("lf-sentinel-ssl-" + Guid.NewGuid().ToString("N")) { Layout = "${level}|${message}" };
+        var config = NLog.LogManager.Configuration ??= new NLog.Config.LoggingConfiguration();
+        config.AddTarget(target);
+        config.AddRule(NLog.LogLevel.Trace, NLog.LogLevel.Fatal, target, typeof(SentinelClient).FullName!);
+        NLog.LogManager.ReconfigExistingLoggers();
+        try
+        {
+            var settings = Settings();
+            settings.AllowInvalidCertificates = true;
+            var server = Server("https://sentinel-ssl-info.local:8443");
+
+            // 不注入 handler：由 client 自己建 handler，才會走到「略過憑證驗證」的提醒
+            await using var client = new SentinelClient(server, settings);
+
+            // 其他測試類也可能同時建立同類 client，只看這台伺服器的提醒；每一則都必須是 Info
+            var lines = target.Logs.Where(l => l.Contains("AllowInvalidCertificates") && l.Contains("SENTINEL-A")).ToList();
+            Assert.NotEmpty(lines);
+            Assert.All(lines, l => Assert.StartsWith("Info|", l));
+            Assert.Contains(
+                "Info|[SENTINEL-A] AllowInvalidCertificates 已啟用，本連線不驗證 Sentinel 憑證（自簽憑證環境的逃生門，正式環境建議改安裝 CA 憑證）",
+                lines);
+        }
+        finally
+        {
+            config.RemoveTarget(target.Name);
+            config.LoggingRules.Where(r => r.Targets.Contains(target)).ToList().ForEach(r => config.LoggingRules.Remove(r));
+            NLog.LogManager.ReconfigExistingLoggers();
         }
     }
 }

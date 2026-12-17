@@ -5,53 +5,268 @@
  * 而「沒有紀錄」看起來跟「一切正常」一模一樣。
  */
 
-import { api, getCurrentUser, hasCapability } from '../core/api.js';
+import { api, getAiAvailable, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.js';
+import { PROGRESS_PHASE_LABEL, PROGRESS_PHASE_UNIT } from '../core/run-phases.js';
 import {
-    renderTable, renderLoading, renderEmpty, labelValue, renderPagination, sortRows, loadPageSize, savePageSize,
-    toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, applyBackfillDaysLimit
+    renderTable, renderLoading, renderEmpty, renderError, labelValue, renderPagination, sortRows, loadPageSize, savePageSize,
+    toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, showTab, applyBackfillDaysLimit, setSpinnerText, cssVar, button
 } from '../core/ui.js';
-import { formatDateTime, formatNumber, formatUserName } from '../core/format.js';
+import { elapsedSinceText, formatDateTime, formatNumber, formatUserName, statusBadge } from '../core/format.js';
+import { formatDuration, phaseSeconds, prtgPauseLabel, renderDayTiming, renderDayTimingCell, renderPhaseTimeline } from '../core/run-timeline.js';
+import { prtgHostMapSummary, prtgModuleStateText } from '../core/prtg-scope-labels.js';
+import { appUrl } from '../core/paths.js';
+import { createSeqGuard, pollWhile } from '../core/async-guards.js';
+import { disclosure, statusNote } from '../core/elements.js';
 
-/* 色值對齊 site.css 語意 token（§8.2 原則 3：同一語意全站同色）——圖例色塊/狀態字
-   是 style 直塗、吃不到 CSS class，故以字面值對齊：success=--lf-success、
-   warning=--lf-warning、failed=--lf-danger、stopped=--lf-severity-high、
-   running=--lf-primary、stuck=--lf-cat-hardware、none=--lf-gray-200 */
+/* 色值於執行期讀樣式表語意 token（§8.2 原則 3：同一語意全站同色）——圖例色塊/狀態字
+   是 style 直塗、吃不到 CSS class，故以 cssVar 取值：success=--lf-success、
+   backfilled=--lf-success-muted、warning=--lf-warning、failed=--lf-danger、
+   stopped=--lf-severity-high、running=--lf-primary、stuck=--lf-cat-hardware、
+   none=--lf-gray-200、local_disabled=--lf-gray-400。color 用 getter，每次取用才讀 token。
+   textToken（選填）：數字的文字色另取——淺灰色塊在圖例上分得出，當成白底上的文字卻看不見 */
+function statusMeta(label, tokenName, textToken = null) {
+    return {
+        label,
+        get color() { return cssVar(tokenName); },
+        get textColor() { return textToken ? cssVar(textToken) : cssVar(tokenName); }
+    };
+}
+
 const STATUS_META = {
-    success: { label: '成功', color: '#16a34a' },
+    success: statusMeta('成功', '--lf-success'),
     // 已回補（§3）：當天沒有 BatchRun，但事後回補的分析紀錄補上了這天——與「當天真的有跑」
     // 分色（淺綠），符合本頁「沒跑不能冒充有跑」的誠實原則
-    backfilled: { label: '已回補', color: '#65a30d' },
-    warning: { label: '有警告', color: '#d97706' },
-    failed: { label: '失敗', color: '#dc2626' },
-    stopped: { label: '已停止', color: '#ea580c' },   // 優雅停止（手動或窗口結束）——不是失敗
-    running: { label: '執行中', color: '#1e40af' },
-    stuck: { label: '異常中斷', color: '#7c3aed' },
-    none: { label: '未執行', color: '#e2e8f0' },
+    backfilled: statusMeta('已回補', '--lf-success-muted'),
+    warning: statusMeta('有警告', '--lf-warning'),
+    failed: statusMeta('失敗', '--lf-danger'),
+    stopped: statusMeta('已停止', '--lf-severity-high'),   // 優雅停止（手動或窗口結束）——不是失敗
+    running: statusMeta('執行中', '--lf-primary'),
+    stuck: statusMeta('異常中斷', '--lf-cat-hardware'),
+    none: statusMeta('未執行', '--lf-gray-200', '--lf-text-muted'),
+    // NetIQ 回空資料、等複查（同窗口約 60 分後或下一窗口）：不是漏跑，所以不併進「未執行」
+    recheck: statusMeta('空資料待複查', '--lf-info'),
     // 本機分析已停用（批次D）：設定行為不是漏跑，與「未執行」分開顯示（--lf-gray-400）
-    local_disabled: { label: '本機分析已停用', color: '#94a3b8' }
+    local_disabled: statusMeta('本機分析已停用', '--lf-gray-400', '--lf-text-muted')
 };
 
+const PRTG_OUTCOME_META = {
+    // note：後端寫入的備註若與徽章說的是同一件事，總表不重印（後端文字給匯出與其他畫面用，不改）
+    disabled: { text: '未啟用', variant: 'neutral', note: 'PRTG 未啟用' },
+    success: { text: '成功', variant: 'success' },
+    partial: { text: '部分失敗', variant: 'warning' },
+    failed: { text: '失敗', variant: 'danger' },
+    // 階段全部成功但沒有可評估的對象（無規則／鏡像空／無主機對應），原因在 prtgNote
+    no_output: { text: '無產出', variant: 'warning' }
+};
+
+function renderPrtgBadge(outcome) {
+    const meta = PRTG_OUTCOME_META[outcome];
+    if (!meta) return null;
+    return statusBadge(meta.text, meta.variant);
+}
+
+// 執行總表 PRTG 欄：該列資料日的徽章＋finding／sensor 數字；原因放徽章滑鼠提示並在下方小字顯示。
+// 沒有任何趟處理過這個資料日時「—」帶提示，分得出「沒跑」與「漏顯示」（第 73 輪 F）
+function renderPrtgDaySummaryCell(s) {
+    const badge = s.prtgOutcome == null ? null : renderPrtgBadge(s.prtgOutcome);
+    if (!badge) {
+        const none = document.createElement('span');
+        none.textContent = '—';
+        none.title = '這個資料日沒有 PRTG 處理紀錄';
+        return none;
+    }
+    badge.title = `資料日 ${s.date}`;
+    const wrap = document.createElement('div');
+    const line = document.createElement('span');
+    line.className = 'd-inline-flex align-items-center gap-1';
+    line.appendChild(badge);
+    if (s.prtgFindings != null) {
+        const findings = document.createElement('small');
+        findings.textContent = `finding ${s.prtgFindings}`;
+        line.appendChild(findings);
+    }
+    if (s.prtgTargetSensors != null && s.prtgTargetSensors > 0) {
+        const sensors = document.createElement('small');
+        sensors.textContent = `sensor ${s.prtgTargetSensors}`;
+        line.appendChild(sensors);
+    }
+    wrap.appendChild(line);
+    if (s.prtgNote != null) {
+        badge.title = `資料日 ${s.date}：${s.prtgNote}`;
+        if (PRTG_OUTCOME_META[s.prtgOutcome]?.note === s.prtgNote) return wrap;
+        const note = document.createElement('div');
+        note.className = 'lf-text-meta';
+        note.textContent = s.prtgNote;
+        wrap.appendChild(note);
+    }
+    return wrap;
+}
+
+function formatLocalBranch(analyzed, failed) {
+    if (analyzed == null) return '—';
+    return `${analyzed}${failed > 0 ? `（失敗 ${failed}）` : ''}`;
+}
+
+function formatNetiqBranch(analyzed, failed, skipped) {
+    if (analyzed == null) return '—';
+    let text = `${analyzed}`;
+    if (failed > 0) text += `（失敗 ${failed}）`;
+    if (skipped > 0) text += `（跳過 ${skipped}）`;
+    return text;
+}
+
+// 清單與詳情的 PRTG 欄：note 是趟次層原因（disabled 早退：未啟用／尚未設定認證資訊／憑證無法解密），
+// 徽章旁直接顯示文字，不只放在滑鼠提示；文字一律走 textContent
+function renderPrtgCell(outcome, fetched, failed, triggeredHosts, strategy, note = null) {
+    if (outcome == null) return document.createTextNode('—');
+    const badge = renderPrtgBadge(outcome);
+    if (!badge) return document.createTextNode('—');
+    if (outcome === 'disabled') {
+        if (!note) return badge;
+        badge.title = note;
+        const disabledWrap = document.createElement('span');
+        disabledWrap.className = 'd-inline-flex align-items-center gap-1';
+        disabledWrap.appendChild(badge);
+        const reason = document.createElement('span');
+        reason.className = 'lf-text-meta';
+        reason.textContent = note;
+        disabledWrap.appendChild(reason);
+        return disabledWrap;
+    }
+    const wrap = document.createElement('span');
+    wrap.className = 'd-inline-flex align-items-center gap-1';
+    wrap.appendChild(badge);
+    // 保守策略夜間不逐顆取數，sensor 數恆為 0——顯示「sensor 0」會被讀成「什麼都沒抓到」
+    if (strategy === 'conservative') {
+        const note = document.createElement('span');
+        note.textContent = '保守策略（數值由快照供應）';
+        wrap.appendChild(note);
+        return wrap;
+    }
+    let text = `sensor ${fetched ?? 0}`;
+    if ((failed ?? 0) > 0) {
+        text += `／失敗 ${failed}`;
+    }
+    // 觸發主機數：sensor 數是「抓了多少」，觸發主機數才答得出「為誰抓的」，
+    // 兩者一起看才知道當晚的觸發式取數規模是否合理。
+    if ((triggeredHosts ?? 0) > 0) {
+        text += `（觸發主機 ${triggeredHosts} 台）`;
+    }
+    const sensorSpan = document.createElement('span');
+    sensorSpan.textContent = text;
+    wrap.appendChild(sensorSpan);
+    return wrap;
+}
+
 let currentDays = 14;
+// 「全部」按鈕的天數由後端 MaxDays（RunLogRetentionDays）決定，不寫死
+let summaryMaxDays = null;
+// 執行總表分頁狀態（批次G）：切換天數時重設為第 1 頁
+let currentSummaryPage = 1;
 
 // 異常彙總（本地排序，筆數通常不多，不加分頁）
 let currentErrors = [];
 let errorsSort = { key: 'count', dir: 'desc' };
+// 異常彙總的等級門檻（error＝Error 以上、warn＝Warn 以上）：整頁 load() 與單獨換等級共用同一份
+/** 等級下拉的值只認 warn，其餘一律 error（送後端的值也只有這兩種） */
+function normalizeMinLevel(value) {
+    return value === 'warn' ? 'warn' : 'error';
+}
+
+// 初值讀下拉目前的值：瀏覽器重新整理時可能還原表單狀態，寫死 'error' 會讓畫面與選單不一致
+let errorsMinLevel = normalizeMinLevel(document.getElementById('run-errors-level')?.value);
+
+// load（整頁三塊）與 loadSummary（只換總表）共用同一個序號守門：任一方開始就讓更早的總表回應過期，
+// 慢的舊 loadSummary 不得覆寫剛換天數的總表。load 自己另有一個序號，連點天數時舊的整批回應整份丟掉。
+const summaryGuard = createSeqGuard();
+const loadGuard = createSeqGuard();
+// 異常彙總另有序號：換等級只重取這一塊，慢的舊回應不得覆寫較新的結果（整頁 load 也會推進它）
+const errorsGuard = createSeqGuard();
 
 async function load() {
+    const seq = loadGuard.next();
+    const summarySeq = summaryGuard.next();
+    const errorsSeq = errorsGuard.next();
+    hideErrorsNotice();
     renderLoading(document.getElementById('run-summary'), 4);
     renderLoading(document.getElementById('run-errors'), 3);
     renderLoading(document.getElementById('run-list'), 4);
 
-    const [summaries, errors, runList] = await Promise.all([
-        api.get(`/api/runs/summary?days=${currentDays}`),
-        api.get(`/api/runs/errors?days=${currentDays}`),
-        api.get(`/api/runs/list?days=${currentDays}`)
-    ]);
+    let summaryPage, errors, runList;
+    try {
+        [summaryPage, errors, runList] = await Promise.all([
+            api.get(`/api/runs/summary?days=${currentDays}&page=${currentSummaryPage}`),
+            api.get(`/api/runs/errors?days=${currentDays}&minLevel=${errorsMinLevel}`),
+            api.get(`/api/runs/list?days=${currentDays}`)
+        ]);
+    } catch (err) {
+        // 過期請求的失敗不處理：失敗態只該屬於最新一次載入（交給 guardLoad 呈現）
+        if (!loadGuard.isCurrent(seq)) return;
+        throw err;
+    }
+    if (!loadGuard.isCurrent(seq)) return;
+
+    // 記住後端告知的最大天數供「全部」按鈕使用（不寫死）
+    if (summaryPage.maxDays != null) summaryMaxDays = summaryPage.maxDays;
 
     renderLegend();
-    renderSummary(summaries);
-    renderErrors(errors);
+    // 載入期間若使用者又換了總表頁（loadSummary 推進了序號），總表交給較新的那次，errors／list 照常渲染
+    if (summaryGuard.isCurrent(summarySeq)) renderSummary(summaryPage);
+    // 載入期間若使用者換了等級（loadErrors 推進了序號），異常彙總交給較新的那次
+    if (errorsGuard.isCurrent(errorsSeq)) renderErrors(errors);
     renderRunList(runList);
+}
+
+/** 只重新取異常彙總（換等級時用）；失敗走 guardLoad 的失敗態，不影響總表與執行紀錄 */
+function reloadErrors() {
+    return guardLoad([document.getElementById('run-errors')], loadErrors);
+}
+
+async function loadErrors() {
+    const seq = errorsGuard.next();
+    hideErrorsNotice();
+    renderLoading(document.getElementById('run-errors'), 3);
+    let errors;
+    try {
+        errors = await api.get(`/api/runs/errors?days=${currentDays}&minLevel=${errorsMinLevel}`);
+    } catch (err) {
+        // 過期請求的失敗不處理：失敗態只該屬於最新一次
+        if (!errorsGuard.isCurrent(seq)) return;
+        throw err;
+    }
+    if (!errorsGuard.isCurrent(seq)) return;
+    renderErrors(errors);
+}
+
+function runLoadContainers() {
+    return [
+        document.getElementById('run-summary'),
+        document.getElementById('run-errors'),
+        document.getElementById('run-list')
+    ];
+}
+
+/** 重新載入整頁三塊；失敗走 guardLoad 的失敗態，不留未處理的 rejection */
+function reloadRuns() {
+    return guardLoad(runLoadContainers(), load);
+}
+
+/** 只重新取執行總表（換頁時用，errors/list 不必重取） */
+async function loadSummary() {
+    const seq = summaryGuard.next();
+    const summaryEl = document.getElementById('run-summary');
+    renderLoading(summaryEl, 4);
+    let summaryPage;
+    try {
+        summaryPage = await api.get(`/api/runs/summary?days=${currentDays}&page=${currentSummaryPage}`);
+    } catch {
+        if (summaryGuard.isCurrent(seq)) renderError(summaryEl, { onRetry: loadSummary });
+        return;
+    }
+    // 連續換頁時舊回應晚到不得蓋掉新頁
+    if (!summaryGuard.isCurrent(seq)) return;
+    if (summaryPage.maxDays != null) summaryMaxDays = summaryPage.maxDays;
+    renderSummary(summaryPage);
 }
 
 function renderLegend() {
@@ -63,10 +278,8 @@ function renderLegend() {
         item.className = 'd-flex align-items-center gap-1';
 
         const swatch = document.createElement('span');
-        swatch.className = 'rounded d-inline-block';
-        swatch.style.width = '12px';
-        swatch.style.height = '12px';
-        swatch.style.background = meta.color;
+        swatch.className = 'rounded d-inline-block lf-swatch lf-swatch--md';
+        swatch.style.setProperty('--lf-swatch', meta.color);
 
         const label = document.createElement('span');
         label.textContent = meta.label;
@@ -79,146 +292,318 @@ function renderLegend() {
 /**
  * 執行總表改每日一列（§5.4 D-4）：取代舊版「主機×日期」矩陣——
  * 兩千台規模下矩陣會炸出過大的 DOM（2000×90 格），彙總後點日期才下鑽看逐主機明細。
+ * 批次G：改接收 summaryPage 物件（含 items 清單與分頁資訊）。
  */
-function renderSummary(summaries) {
+function renderSummary(summaryPage) {
     const container = document.getElementById('run-summary');
+    const pagerEl = document.getElementById('run-summary-pager');
+    const summaries = summaryPage.items;
 
     if (summaries.every(s => s.totalHosts === 0)) {
         renderEmpty(container, {
             title: '尚無執行紀錄',
             hint: '分析執行後會自動登記；請至上方「排程設定」啟用排程，或按「立即執行」手動觸發。'
         });
+        if (pagerEl) pagerEl.replaceChildren();
         return;
     }
 
     renderTable(container, {
         columns: [
-            { title: '日期', render: s => s.date },
-            { title: '成功', className: 'text-end', render: s => countCell(s.successCount, 'success') },
-            { title: '已回補', className: 'text-end', render: s => countCell(s.backfilledCount, 'backfilled') },
-            { title: '有警告', className: 'text-end', render: s => countCell(s.warningCount, 'warning') },
-            { title: '失敗', className: 'text-end', render: s => countCell(s.failedCount, 'failed') },
-            { title: '已停止', className: 'text-end', render: s => countCell(s.stoppedCount, 'stopped') },
-            { title: '異常中斷', className: 'text-end', render: s => countCell(s.stuckCount, 'stuck') },
-            { title: '執行中', className: 'text-end', render: s => countCell(s.runningCount, 'running') },
-            { title: '未執行', className: 'text-end', render: s => countCell(s.notRunCount, 'none') },
-            { title: '本機停用', className: 'text-end', render: s => countCell(s.localDisabledCount, 'local_disabled') },
-            { title: '失敗主機', render: s => failedHostsCell(s) }
+            // 每列是資料日（事件發生的那一天）；執行日只出現在「執行日與時間」欄（第 73 輪 F）
+            { title: '資料日', className: 'text-nowrap', render: dataDateCell },
+            { title: '執行日與時間', className: 'lf-minw-sm', render: s => renderDayTimingCell(s.timing, { runDate: s.runDate, pendingText: s.pendingSummary, inProgress: s.inProgress, catchUp: s.catchUpStartedAt, catchUpMore: s.catchUpMore }) },
+            // 一句結論由後端產生（RunDayConclusion）；十多欄計數收進展開（renderDayCounts）
+            { title: '結論', className: 'lf-minw-sm', render: s => conclusionCell(s) },
+            { title: 'PRTG', render: s => renderPrtgDaySummaryCell(s) },
+            { title: '', className: 'text-end', render: s => rerunCell(s) }
         ],
         rows: [...summaries].reverse(),   // 最新日期在最上面，跟其他頁的時間排序習慣一致
         // 點日期就地展開該天每台主機的狀態（§2）：懶載入，展開才 fetch，各列狀態獨立
-        onRowExpand: (summary, cell) => renderDayDetailInto(cell, summary.date),
-        empty: { title: '尚無執行紀錄' }
+        onRowExpand: (summary, cell) => {
+            const hosts = document.createElement('div');
+            cell.replaceChildren(renderDayCounts(summary), renderDayTiming(summary.timing), hosts);
+            renderDayDetailInto(hosts, summary.date);
+        },
+        empty: { title: '尚無執行紀錄', hint: '分析執行後會自動登記；請至上方「排程設定」啟用排程，或按「立即執行」手動觸發。' }
     });
+
+    // 分頁控制（批次G）：總頁數由後端回傳，只有多頁時才顯示（renderPagination 自動判定）
+    if (pagerEl && summaryPage.totalPages != null) {
+        renderPagination(pagerEl, {
+            page: summaryPage.page,
+            totalPages: summaryPage.totalPages,
+            onPage: p => { currentSummaryPage = p; loadSummary(); }
+        });
+    }
+}
+
+/** 「資料日」格：日期；今天處理的那一列下方標「今日處理」（執行中再加「・執行中」） */
+function dataDateCell(s) {
+    if (!s.isToday) return s.date;
+    const wrap = document.createElement('div');
+    const day = document.createElement('div');
+    day.textContent = s.date;
+    const tag = document.createElement('div');
+    tag.className = 'lf-text-meta';
+    tag.textContent = s.inProgress ? '今日處理・執行中' : '今日處理';
+    wrap.append(day, tag);
+    return wrap;
+}
+
+/** 進度條寬度是動態量值：設 CSS 變數，由 .lf-progress-fill 消費 */
+function setBarProgress(barEl, percent) {
+    barEl.classList.add('lf-progress-fill');
+    barEl.style.setProperty('--lf-progress', `${percent}%`);
+}
+
+function notRunCell(s) {
+    return s.isToday && s.notRunCount > 0 ? `${s.notRunCount}（尚未處理）` : countCell(s.notRunCount, 'none');
+}
+
+/** 「空資料待複查」格：台數；還在進行的那一天下方寫何時再查（後端 RecheckTiming 產生，不在這裡組字） */
+function recheckCell(s) {
+    const count = countCell(s.recheckCount, 'recheck');
+    if (!(s.recheckCount > 0) || !s.recheckNote) return count;
+    const wrap = document.createElement('div');
+    const note = document.createElement('div');
+    note.className = 'lf-text-meta text-nowrap';
+    note.textContent = s.recheckNote;
+    wrap.append(count, note);
+    return wrap;
 }
 
 function countCell(count, status) {
     if (count === 0) return document.createTextNode('');
     const span = document.createElement('span');
-    span.style.color = STATUS_META[status].color;
-    span.style.fontWeight = '600';
+    span.className = 'lf-status-count';
+    const meta = STATUS_META[status];
+    span.style.setProperty('--lf-status-color', meta.textColor ?? meta.color);
     span.textContent = String(count);
     return span;
 }
 
-function failedHostsCell(summary) {
-    const total = summary.failedCount + summary.stuckCount;
-    if (total === 0) return document.createTextNode('');
+/** 結論格：後端一句話；失敗或異常中斷時用警示色（顏色之外文字本身已說明，不靠顏色傳達） */
+function conclusionCell(s) {
+    const span = document.createElement('span');
+    span.textContent = s.conclusion || '';
+    return span;
+}
 
+/** 十多欄計數收進展開：只列不為 0 的狀態，加上 PRTG 與失敗主機的完整名單 */
+function renderDayCounts(s) {
     const wrap = document.createElement('div');
-    wrap.className = 'small';
-    wrap.textContent = summary.failedHostNames.join('、');
-
-    if (summary.otherFailedCount > 0) {
-        const more = document.createElement('span');
-        more.className = 'text-muted';
-        more.textContent = `　其他 ${summary.otherFailedCount} 台`;
-        wrap.appendChild(more);
+    wrap.className = 'd-flex flex-wrap gap-3 mb-2 lf-day-counts';
+    const items = [
+        ['成功', s.successCount, 'success'], ['已回補', s.backfilledCount, 'backfilled'], ['有警告', s.warningCount, 'warning'],
+        ['失敗', s.failedCount, 'failed'], ['已停止', s.stoppedCount, 'stopped'], ['異常中斷', s.stuckCount, 'stuck'],
+        ['執行中', s.runningCount, 'running'], ['未執行', s.notRunCount, 'none'], ['空資料待複查', s.recheckCount, 'recheck'],
+        ['本機停用', s.localDisabledCount, 'local_disabled']
+    ];
+    for (const [label, count, status] of items) {
+        if (!(count > 0)) continue;
+        const item = document.createElement('span');
+        item.className = 'text-nowrap';
+        const name = document.createElement('span');
+        name.className = 'lf-text-label me-1';
+        name.textContent = `${label}`;
+        item.append(name, countCell(count, status));
+        wrap.appendChild(item);
+    }
+    const failed = s.failedCount + s.stuckCount;
+    if (failed > 0 && s.failedHostNames?.length) {
+        const names = document.createElement('div');
+        names.className = 'w-100';
+        const label = document.createElement('span');
+        label.className = 'lf-text-label me-1';
+        label.textContent = '失敗主機';
+        const text = document.createElement('span');
+        text.textContent = s.failedHostNames.join('、') + (s.otherFailedCount > 0 ? `　其他 ${s.otherFailedCount} 台` : '');
+        names.append(label, text);
+        wrap.appendChild(names);
     }
     return wrap;
 }
 
+/**
+ * 立即執行要帶入的參數（執行總表「補跑這些主機」）：模式固定「只補跑失敗或未執行」；
+ * 資料日換成回望天數（立即執行以回望天數涵蓋日子，從今天往前數到那個資料日）；
+ * 主機是後端算好的可補跑名單（超過上限為空，改用全部主機）。
+ * @returns {{mode: string, backfillDays: number, dataDate: string, hostNames: string[], hostCount: number}}
+ */
+function runNowCarryFor(summary, now = new Date()) {
+    const [y, m, d] = summary.date.split('-').map(Number);
+    const dataDay = new Date(y, m - 1, d);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const backfillDays = Math.max(1, Math.round((today - dataDay) / 86400000));
+    return {
+        mode: 'None',
+        backfillDays,
+        dataDate: summary.date,
+        hostNames: summary.rerunHostNames ?? [],
+        hostCount: summary.rerunHostCount ?? 0
+    };
+}
+
+/** 把補跑參數帶進既有的立即執行彈窗；預覽與確認流程完全沿用 */
+function openRunNowForDay(summary) {
+    const carry = runNowCarryFor(summary);
+    document.getElementById('run-now-form').reset();
+    const useHosts = carry.hostNames.length > 0;
+    document.getElementById('run-now-scope-hosts-row').classList.toggle('d-none', !useHosts);
+    document.getElementById('run-now-scope-hosts').checked = useHosts;
+    document.getElementById('run-now-scope-all').checked = !useHosts;
+    document.getElementById('run-now-scope-hosts-label').textContent =
+        `指定主機（${carry.hostCount} 台：${carry.hostNames.slice(0, 3).join('、')}${carry.hostNames.length > 3 ? ' 等' : ''}）`;
+    runNowHostNames = useHosts ? carry.hostNames : [];
+    document.getElementById('run-now-segment-field').classList.add('d-none');
+    document.getElementById('run-now-backfill').value = String(carry.backfillDays);
+    document.getElementById('run-now-rerun-mode').value = carry.mode;
+    updateRerunModeUI();
+    updateRunNowPreview();
+    refreshScheduleStatus();
+    runNowModal.show();
+}
+
+/** 「補跑這些主機」鈕：只給有 Maintain 的人（data-maintain-only；沒有可補跑的主機不出現） */
+function rerunCell(s) {
+    if (!s.canRerun) return document.createTextNode('');
+    const btn = button('補跑這些主機', {
+        variant: 'outline-primary', opens: 'dialog',
+        title: `只補跑 ${s.date} 失敗或未執行的 ${s.rerunHostCount} 台`,
+        onClick: event => { event.stopPropagation(); openRunNowForDay(s); }
+    });
+    btn.dataset.maintainOnly = '';
+    btn.dataset.maintainAction = '';
+    // 沒有 Maintain 時整顆隱藏；Maintain 判定在排程設定載入時完成，先到的列由 loadSchedule 的 data-maintain-action 揭開
+    if (canMaintainSchedule !== true) btn.classList.add('d-none');
+    return btn;
+}
+
+// 排序在後端（RunMonitorService.GetDayDetailPage），這裡只宣告可排序的鍵
 const DAY_DETAIL_COLUMNS = [
-    { title: '主機', sortKey: 'hostName', sortValue: h => h.hostName, render: h => h.hostName },
-    { title: '狀態', sortKey: 'status', sortValue: h => h.status, render: h => statusBadgeCell(h.status) },
+    { title: '主機', sortKey: 'hostName', truncate: true, render: h => h.hostName },
+    { title: '狀態', sortKey: 'status', render: h => statusBadgeCell(h.status, h.statusNote ?? (h.legacy ? '無階段資料（升級前紀錄）' : null)) },
+    {
+        title: '整體工作流', sortKey: 'workflowComplete',
+        render: h => workflowSummaryCell(h)
+    },
     {
         title: '分析天數', className: 'text-end', sortKey: 'daysAnalyzed', sortDefaultDir: 'desc',
-        sortValue: h => h.runId != null ? h.daysAnalyzed : -1,
         render: h => h.runId != null ? String(h.daysAnalyzed) : ''
     },
     {
         title: '警告 / 錯誤', className: 'text-end', sortKey: 'errorCount', sortDefaultDir: 'desc',
-        sortValue: h => h.runId != null ? h.errorCount : -1,
         render: h => h.runId != null ? `${h.warnCount} / ${h.errorCount}` : ''
     },
     { title: '', className: 'text-end', render: h => h.runId != null ? viewRunButton(h.runId) : '' }
 ];
 
+function workflowSummaryCell(host) {
+    if (host.decisionVersion == null) return '尚未重建';
+    const labels = {
+        succeeded: '完成', failed: '失敗', disabled: '停用', degraded: '降級', waiting: '待補',
+        running: '進行中', deferred: '延後', overdue: '逾期', none: '不需通知', delivered: '已送交 SMTP', 'smtp-accepted': '已送交 SMTP',
+        partial: '部分失敗', pending: '待送達', ready: '已就緒', insufficient: '證據不足',
+        'not-required': '不適用', 'recovery-waiting': '原始資料待修復'
+    };
+    const part = (name, value) => `${name} ${labels[value] ?? value ?? '未知'}`;
+    const overall = host.workflowOutcome === 'failed' ? '主流程失敗' :
+        host.workflowOutcome === 'partial' ? '已完成但部分降級／失敗' :
+        host.workflowOutcome === 'complete' ? '整體已完成' : '仍有待補';
+    return [overall,
+        part('NetIQ', host.parentWorkflowState), part('PRTG', host.prtgWorkflowState),
+        part('PRTG就緒度', host.prtgReadinessState),
+        host.workflowRecoveryState ? `資料恢復 ${labels[host.workflowRecoveryState] ?? host.workflowRecoveryState}${host.workflowRecoveryReason ? ` (${host.workflowRecoveryReason})` : ''}` : null,
+        part('AI', host.aiWorkflowState), part('案件', host.caseWorkflowState), part('郵件', host.mailWorkflowState)
+    ].filter(Boolean).join(' · ');
+}
+
 /**
- * 日期列就地展開（§2）：懶載入該天每台主機的狀態，render 進展開列。
- * 每個日期各持有獨立的排序/分頁狀態（允許同時展開多天，互不干擾）——
- * 2000 台規模下曾整表一次 render，這裡沿用本地排序＋分頁（資料一次取回，不重打 API）。
+ * 日期列就地展開（§2）：該天每台主機的狀態，render 進展開列。
+ * 排序與分頁在後端（3000 台時整份回傳約數 MB）；每個日期各持有獨立的排序／分頁狀態，允許同時展開多天、互不干擾。
  */
 async function renderDayDetailInto(cell, date) {
     cell.replaceChildren();
     const listEl = document.createElement('div');
     const pagerEl = document.createElement('nav');
     pagerEl.className = 'mt-2';
-    cell.append(listEl, pagerEl);
 
-    renderLoading(listEl, 6);
+    const state = { sort: { key: 'hostName', dir: 'asc' }, page: 1, pageSize: loadPageSize('runs-day-detail'), status: '' };
+    const dayPageGuard = createSeqGuard();
 
-    let hosts;
-    try {
-        hosts = await api.get(`/api/runs/day/${date}`);
-    } catch {
-        renderEmpty(listEl, { title: '載入當日明細失敗' });
-        return;
+    // 狀態篩選（後端篩、總數跟著變）：3000 台時要找「這天失敗的那幾台」不必翻頁；換狀態回到第 1 頁
+    const bar = document.createElement('div');
+    bar.className = 'd-flex flex-wrap align-items-center gap-2 mb-2';
+    const statusLabel = document.createElement('label');
+    statusLabel.className = 'lf-text-label text-nowrap';
+    statusLabel.textContent = '狀態';
+    const statusSelect = document.createElement('select');
+    statusSelect.className = 'form-select form-select-sm w-auto';
+    statusSelect.id = `runs-day-status-${date}`;
+    statusLabel.htmlFor = statusSelect.id;
+    for (const [value, label] of [['', '全部'], ...Object.entries(STATUS_META).map(([key, meta]) => [key, meta.label])]) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        statusSelect.appendChild(option);
     }
+    statusSelect.addEventListener('change', () => { state.status = statusSelect.value; state.page = 1; loadDayPage(); });
+    bar.append(statusLabel, statusSelect);
+    cell.append(bar, listEl, pagerEl);
 
-    const state = { sort: { key: 'hostName', dir: 'asc' }, page: 1, pageSize: loadPageSize('runs-day-detail') };
-
-    function render() {
-        const sorted = sortRows(hosts, DAY_DETAIL_COLUMNS, state.sort);
-        const totalPages = Math.max(1, Math.ceil(sorted.length / state.pageSize));
-        if (state.page > totalPages) state.page = totalPages;
-        const pageRows = sorted.slice((state.page - 1) * state.pageSize, state.page * state.pageSize);
+    async function loadDayPage() {
+        const mine = dayPageGuard.next();
+        renderLoading(listEl, 6);
+        const params = new URLSearchParams({
+            page: String(state.page), pageSize: String(state.pageSize), sort: state.sort.key, dir: state.sort.dir
+        });
+        if (state.status) params.set('status', state.status);
+        let result;
+        try {
+            result = await api.get(`/api/runs/day/${date}?${params}`);
+        } catch {
+            if (dayPageGuard.isCurrent(mine)) renderError(listEl, { message: '載入當日明細失敗', onRetry: () => loadDayPage() });
+            return;
+        }
+        if (!dayPageGuard.isCurrent(mine)) return;   // 連點排序或換頁時，只畫最後一次的結果
 
         renderTable(listEl, {
             columns: DAY_DETAIL_COLUMNS,
-            rows: pageRows,
+            rows: result.items,
             sort: state.sort,
-            onSort: (key, dir) => { state.sort = { key, dir }; state.page = 1; render(); },
-            empty: { title: '這天沒有任何主機資料' }
+            onSort: (key, dir) => { state.sort = { key, dir }; state.page = 1; loadDayPage(); },
+            empty: state.status
+                ? { title: '這天沒有這個狀態的主機', hint: '可把「狀態」改回「全部」查看這天的所有主機。' }
+                : { title: '這天沒有任何主機資料', hint: '目前查無該日主機分析資料。需要回補時，可按「立即執行」並設定回望天數。' }
         });
 
         renderPagination(pagerEl, {
-            page: state.page,
-            totalPages: hosts.length ? totalPages : 0,
-            onPage: page => { state.page = page; render(); },
+            page: result.page,
+            totalPages: result.total ? Math.ceil(result.total / result.pageSize) : 0,
+            onPage: page => { state.page = page; loadDayPage(); },
             pageSize: state.pageSize,
             onPageSize: size => {
                 state.pageSize = size;
                 savePageSize('runs-day-detail', size);
                 state.page = 1;
-                render();
+                loadDayPage();
             }
         });
     }
 
-    render();
+    await loadDayPage();
 }
 
-function statusBadgeCell(status) {
+function statusBadgeCell(status, note = null) {
     const meta = STATUS_META[status] ?? STATUS_META.none;
     const span = document.createElement('span');
     span.className = 'd-inline-flex align-items-center gap-2';
+    if (note) span.title = note;
 
     const swatch = document.createElement('span');
-    swatch.className = 'rounded d-inline-block';
-    swatch.style.width = '10px';
-    swatch.style.height = '10px';
-    swatch.style.background = meta.color;
+    swatch.className = 'rounded d-inline-block lf-swatch lf-swatch--sm';
+    swatch.style.setProperty('--lf-swatch', meta.color);
 
     const text = document.createElement('span');
     text.textContent = meta.label;
@@ -228,26 +613,73 @@ function statusBadgeCell(status) {
 }
 
 function viewRunButton(runId) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-sm btn-outline-primary';
-    button.textContent = '檢視執行';
-    button.addEventListener('click', () => showDetail(runId));
-    return button;
+    return button('檢視執行', { variant: 'outline-primary', opens: 'dialog', onClick: () => showDetail(runId) });
+}
+
+/** 站台清單缺欄時當空清單，一列壞資料不讓整張表渲染失敗 */
+function hostsOf(group) {
+    return Array.isArray(group.affectedHosts) ? group.affectedHosts : [];
 }
 
 const ERROR_COLUMNS = [
-    { title: '等級', sortKey: 'level', sortValue: e => e.level, render: e => levelBadge(e.level) },
+    { title: '等級', sortKey: 'level', sortValue: e => e.level, render: e => errorLevelCell(e) },
     { title: '訊息', render: e => messageCell(e) },
     { title: '次數', className: 'text-end', sortKey: 'count', sortDefaultDir: 'desc', sortValue: e => e.count, render: e => formatNumber(e.count) },
-    { title: '影響主機', sortKey: 'affectedHosts', sortDefaultDir: 'desc', sortValue: e => e.affectedHosts.length, render: e => e.affectedHosts.join('、') },
+    // 影響趟數＝組內去重後的執行趟數；「次數」是診斷行數，同一趟可以出現很多次
+    { title: '影響趟數', className: 'text-end', sortKey: 'affectedRuns', sortDefaultDir: 'desc', sortValue: e => e.affectedRuns, render: e => formatNumber(e.affectedRuns) },
+    // 這一欄的資料來源是 BatchRun.HostName＝**跑批次的站台**，不是被分析的主機。
+    // 標成「影響主機」會讓人把站台名誤讀成問題主機（回饋 2.5 的誤判成因之一）。
+    { title: '執行站台', sortKey: 'affectedHosts', sortDefaultDir: 'desc', sortValue: e => hostsOf(e).length, render: e => hostsOf(e).join('、') },
     { title: '最近發生', sortKey: 'lastSeen', sortDefaultDir: 'desc', sortValue: e => e.lastSeen, render: e => formatDateTime(e.lastSeen) },
     { title: '', className: 'text-end', render: e => detailButton(e.latestRunId) }
 ];
 
-function renderErrors(errors) {
-    currentErrors = errors;
+/** 接收完整回應 { groups, failedWithoutErrorRuns } */
+function renderErrors(data) {
+    currentErrors = data?.groups ?? [];
+    renderErrorsNotice(data?.failedWithoutErrorRuns);
     renderErrorsTable();
+}
+
+function hideErrorsNotice() {
+    document.getElementById('run-errors-notice')?.classList.add('d-none');
+}
+
+/** 沒有錯誤紀錄卻失敗或中斷的趟數：大於 0 才顯示，等於 0 不佔版面 */
+function renderErrorsNotice(count) {
+    const box = document.getElementById('run-errors-notice');
+    if (!box) return;
+    const n = Number(count) || 0;
+    if (n > 0) {
+        document.getElementById('run-errors-notice-text').textContent = `另有 ${formatNumber(n)} 趟中斷或失敗，但沒有錯誤紀錄。`;
+        box.classList.remove('d-none');
+    } else {
+        box.classList.add('d-none');
+    }
+}
+
+/** 等級徽章；Warn 組若不計入該趟警告數（慢 SQL 監控），加小標說明 */
+function errorLevelCell(group) {
+    const wrap = document.createElement('div');
+    wrap.appendChild(levelBadge(group.level));
+    if (group.excludedFromWarnCount) {
+        const note = document.createElement('div');
+        note.className = 'lf-text-meta';
+        note.textContent = '不計入警告數';
+        wrap.appendChild(note);
+    }
+    return wrap;
+}
+
+/** 空狀態文字隨等級門檻變：Error 組不能暗示一切正常 */
+function errorsEmptyState() {
+    if (errorsMinLevel === 'warn') {
+        return { title: '此期間沒有 Warn 以上的紀錄', hint: '這段期間的執行紀錄中沒有警告、錯誤或嚴重錯誤等級的訊息。' };
+    }
+    return {
+        title: '此期間沒有 Error 或 Fatal 等級的紀錄',
+        hint: '這不代表一切正常：可把「顯示等級」改成 Warn 以上，或到「執行紀錄」頁籤逐趟檢視。'
+    };
 }
 
 function renderErrorsTable() {
@@ -259,7 +691,7 @@ function renderErrorsTable() {
             errorsSort = { key, dir };
             renderErrorsTable();
         },
-        empty: { title: '此期間沒有錯誤紀錄', hint: '所有批次執行都沒有產生 Error 或 Fatal 等級的訊息。' }
+        empty: errorsEmptyState()
     });
 }
 
@@ -268,23 +700,62 @@ function renderErrorsTable() {
 let currentRunList = [];
 let runListSort = { key: 'startedAt', dir: 'desc' };
 
+const RUN_SCOPE_TEXT = { full: '完整', local: '僅本機', 'netiq-hosts': '指定主機' };
+
+/** 清單的觸發來源：範圍縮小的趟次要一眼看得出來（它不算資料更新）；完整範圍是常態，不多寫 */
+function runTriggerText(run) {
+    return run.scope && run.scope !== 'full' && RUN_SCOPE_TEXT[run.scope]
+        ? `${run.triggerText}・${RUN_SCOPE_TEXT[run.scope]}`
+        : run.triggerText;
+}
+
 const RUN_LIST_COLUMNS = [
-    { title: '主機', sortKey: 'hostName', sortValue: r => r.hostName, render: r => r.hostName },
+    { title: '主機', sortKey: 'hostName', sortValue: r => r.hostName, truncate: true, render: r => r.hostName },
+    // 作業類型（批次D）：取數分析與 AI 分析的執行同列在這張表，一眼分得出來
+    { title: '作業', sortKey: 'jobTypeText', sortValue: r => r.jobTypeText, render: r => r.jobTypeText },
     { title: '狀態', sortKey: 'status', sortValue: r => r.status, render: r => statusBadgeCell(r.status) },
     { title: '開始時間', sortKey: 'startedAt', sortDefaultDir: 'desc', sortValue: r => r.startedAt, render: r => formatDateTime(r.startedAt) },
     {
         title: '耗時', className: 'text-end', sortKey: 'durationSeconds', sortDefaultDir: 'desc',
         sortValue: r => r.durationSeconds ?? -1,
-        render: r => r.durationSeconds != null ? formatDuration(r.durationSeconds) : '進行中'
+        render: r => r.interrupted ? '—（異常中斷）' : (r.durationSeconds != null ? formatDuration(r.durationSeconds) : '進行中')
     },
-    { title: '觸發來源', sortKey: 'triggerText', sortValue: r => r.triggerText, render: r => r.triggerText },
+    { title: '觸發來源', sortKey: 'triggerText', sortValue: r => r.triggerText, render: r => r.resumeSummary ? `${runTriggerText(r)}　仍待補：${r.resumeSummary}` : runTriggerText(r) },
     { title: '分析天數', className: 'text-end', sortKey: 'daysAnalyzed', sortDefaultDir: 'desc', sortValue: r => r.daysAnalyzed, render: r => String(r.daysAnalyzed) },
+    {
+        title: '本機', className: 'text-end', sortKey: 'localDaysAnalyzed', sortDefaultDir: 'desc',
+        sortValue: r => r.localDaysAnalyzed ?? -1,
+        render: r => withPhaseDuration(formatLocalBranch(r.localDaysAnalyzed, r.localDaysFailed), r, 'local')
+    },
+    {
+        title: 'NetIQ', className: 'text-end', sortKey: 'netiqDaysAnalyzed', sortDefaultDir: 'desc',
+        sortValue: r => r.netiqDaysAnalyzed ?? -1,
+        render: r => withPhaseDuration(formatNetiqBranch(r.netiqDaysAnalyzed, r.netiqDaysFailed, r.netiqHostsSkipped), r, 'netiq')
+    },
+    {
+        title: 'PRTG', className: 'text-end', sortKey: 'prtgOutcome',
+        sortValue: r => r.prtgOutcome ?? '',
+        render: r => withPhaseDuration(renderPrtgCell(r.prtgOutcome, r.prtgSensorsFetched, r.prtgSensorsFailed, r.prtgTriggeredHosts, r.prtgStrategy, r.prtgOutcomeNote), r, 'prtg')
+    },
     {
         title: '警告 / 錯誤', className: 'text-end', sortKey: 'errorCount', sortDefaultDir: 'desc',
         sortValue: r => r.errorCount, render: r => `${r.warnCount} / ${r.errorCount}`
     },
     { title: '', className: 'text-end', render: r => viewRunButton(r.runId) }
 ];
+
+/** 分路欄：原本的內容下面加一行小字耗時，不加新欄（手機上表格已經夠寬） */
+function withPhaseDuration(content, run, key) {
+    const seconds = phaseSeconds(run.phases, key);
+    if (seconds == null) return content;
+    const wrap = document.createElement('div');
+    wrap.append(content);
+    const time = document.createElement('div');
+    time.className = 'lf-text-meta';
+    time.textContent = formatDuration(seconds);
+    wrap.appendChild(time);
+    return wrap;
+}
 
 function renderRunList(runs) {
     currentRunList = runs;
@@ -300,47 +771,66 @@ function renderRunListTable() {
             runListSort = { key, dir };
             renderRunListTable();
         },
-        empty: { title: '此期間沒有執行紀錄' }
+        onRowExpand: (run, cell) => cell.replaceChildren(renderPhaseTimeline(run)),
+        empty: { title: '此期間沒有執行紀錄', hint: '請調整上方的查詢期間，或至排程設定確認執行週期。' }
     });
 }
 
 function messageCell(group) {
     const div = document.createElement('div');
-    div.className = 'small';
-    div.style.maxWidth = '40rem';
+    div.className = 'lf-maxw-xl';
     div.textContent = group.message;
     return div;
 }
 
 function levelBadge(level) {
     const span = document.createElement('span');
-    span.className = `lf-badge lf-badge--${level === 'Fatal' ? 'dark' : 'danger'}`;
+    span.className = `lf-badge lf-badge--${level === 'Fatal' ? 'dark' : (level === 'Warn' ? 'warning' : 'danger')}`;
     span.textContent = level;
     return span;
 }
 
 function detailButton(runId) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-sm btn-outline-primary';
-    button.textContent = '檢視執行';
-    button.addEventListener('click', () => showDetail(runId));
-    return button;
+    return button('檢視執行', { variant: 'outline-primary', opens: 'dialog', onClick: () => showDetail(runId) });
 }
 
 // ── 執行詳情（改 modal，§2：取代舊版跳到頁面最下方的 run-detail-card）──────────────
 
-async function showDetail(runId) {
-    const body = document.createElement('div');
+/** bytes 轉 MB 文字（整數、千分位）；null 或非數字回傳 null 讓呼叫端省略該項 */
+function megabytesOrNull(bytes) {
+    if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return null;
+    return `${formatNumber(Math.round(bytes / 1048576))} MB`;
+}
+
+/** 執行詳情的記憶體一行：開始｜結束；null 項目省略，一邊沒有就只顯示另一邊，都沒有回傳空字串 */
+function runMemoryText(start, end) {
+    const part = (label, value) => {
+        const text = megabytesOrNull(value);
+        return text === null ? null : `${label} ${text}`;
+    };
+    const join = items => items.filter(Boolean).join('、');
+    const startText = start ? join([part('工作集', start.workingSetBytes), part('.NET 堆', start.managedHeapBytes)]) : '';
+    const endText = end ? join([
+        part('工作集', end.workingSetBytes), part('.NET 堆', end.managedHeapBytes),
+        part('峰值', end.peakWorkingSetBytes), part('SQLite 峰值', end.sqliteHeapHighwaterBytes)
+    ]) : '';
+    const sides = [];
+    if (startText) sides.push(`開始：${startText}`);
+    if (endText) sides.push(`結束：${endText}`);
+    return sides.join('｜');
+}
+
+async function showDetail(runId, retryBody = null) {
+    const body = retryBody ?? document.createElement('div');
     renderLoading(body, 5);
-    showDetailModal({ title: '執行詳情', body, size: 'modal-xl' });
+    if (!retryBody) showDetailModal({ title: '執行詳情', body, size: 'modal-xl' });
 
     let detail;
     try {
         detail = await api.get(`/api/runs/${runId}`);
     } catch {
         body.replaceChildren();
-        renderEmpty(body, { title: '載入執行詳情失敗' });
+        renderError(body, { message: '載入執行詳情失敗', onRetry: () => showDetail(runId, body) });
         return;
     }
 
@@ -348,7 +838,7 @@ async function showDetail(runId) {
 
     // 主機＋起始時間放在 body 標頭（modal 標題已固定「執行詳情」）
     const heading = document.createElement('div');
-    heading.className = 'fw-semibold mb-3';
+    heading.className = 'lf-text-title mb-3';
     heading.textContent = `${detail.hostName}　${formatDateTime(detail.startedAt)}`;
     body.appendChild(heading);
 
@@ -357,13 +847,64 @@ async function showDetail(runId) {
     renderStats(statsRow, detail);
     body.appendChild(statsRow);
 
+    if (detail.phases?.length) {
+        const timeline = renderPhaseTimeline(detail);
+        timeline.classList.add('mb-3');
+        body.appendChild(timeline);
+    }
+
+    // 記憶體：每趟開始與結束的標記（舊紀錄或讀不到時為 null，兩邊都沒有就不顯示）
+    const memoryText = runMemoryText(detail.memoryStart, detail.memoryEnd);
+    if (memoryText) {
+        const memoryTitle = document.createElement('div');
+        memoryTitle.className = 'lf-text-label d-block mb-2';
+        memoryTitle.textContent = '記憶體';
+        const memoryLine = document.createElement('div');
+        memoryLine.className = 'lf-text-meta mb-3';
+        memoryLine.textContent = memoryText;
+        body.append(memoryTitle, memoryLine);
+    }
+
+    // PRTG 逐日：每個資料日的結局與取數數字（舊紀錄或 PRTG 未產出時沒有這張表）
+    if (Array.isArray(detail.prtgDays) && detail.prtgDays.length > 0) {
+        const prtgTitle = document.createElement('div');
+        prtgTitle.className = 'lf-text-label d-block mb-2';
+        prtgTitle.textContent = 'PRTG 逐日';
+        const prtgEl = document.createElement('div');
+        prtgEl.className = 'mb-3';
+        body.append(prtgTitle, prtgEl);
+        // 觸發主機／目標 sensor／失敗 sensor 只屬於激進策略的夜間逐顆取數；保守策略下顯示「—」並說明
+        const conservative = detail.prtgStrategy === 'conservative';
+        const triggerCount = value => (conservative ? '—' : formatNumber(value));
+        renderTable(prtgEl, {
+            columns: [
+                { title: '資料日', className: 'text-nowrap', render: d => String(d.date).slice(0, 10) },
+                { title: '結局', render: d => renderPrtgBadge(d.outcome) ?? d.outcome },
+                { title: 'finding', render: d => formatNumber(d.findings) },
+                { title: '歸戶主機', render: d => formatNumber(d.attributedHosts) },
+                { title: '對應', render: d => (d.mapAvailable ? '有' : '無') },
+                { title: '觸發主機', render: d => triggerCount(d.triggerHosts) },
+                { title: '目標 sensor', render: d => triggerCount(d.targetSensors) },
+                { title: '失敗 sensor', render: d => triggerCount(d.failedSensors) },
+                { title: '說明', render: d => d.note || '—' }
+            ],
+            rows: detail.prtgDays
+        });
+        if (conservative) {
+            const hint = document.createElement('div');
+            hint.className = 'lf-text-meta mt-1';
+            hint.textContent = '保守策略：夜間不逐顆查詢數值（數值由快照供應），觸發主機、目標 sensor、失敗 sensor 不適用。';
+            prtgEl.appendChild(hint);
+        }
+    }
+
     // 等級過濾（原本在 cshtml 的 log-level-filter，改建在 modal 內）
     const filterWrap = document.createElement('div');
     filterWrap.className = 'd-flex justify-content-end mb-2';
     const levelSelect = document.createElement('select');
-    levelSelect.className = 'form-select form-select-sm';
-    levelSelect.style.width = '130px';
-    for (const [value, text] of [['', '全部等級'], ['Warn', 'Warn 以上'], ['Error', 'Error 以上']]) {
+    levelSelect.className = 'form-select form-select-sm lf-w-lg';
+    // 預設「重要紀錄」：執行輸出（Logger=Output）量大，預設隱藏，只看里程碑／警告／錯誤
+    for (const [value, text] of [['important', '重要紀錄'], ['', '全部（含執行輸出）'], ['Warn', 'Warn 以上'], ['Error', 'Error 以上']]) {
         const option = document.createElement('option');
         option.value = value;
         option.textContent = text;
@@ -378,15 +919,17 @@ async function showDetail(runId) {
     function renderLogs() {
         const level = levelSelect.value;
         const order = { Info: 0, Warn: 1, Error: 2, Fatal: 3 };
-        const filtered = level
-            ? detail.logs.filter(l => (order[l.level] ?? 0) >= (order[level] ?? 0))
-            : detail.logs;
+        const filtered = level === 'important'
+            ? detail.logs.filter(l => l.logger !== 'Output')
+            : level
+                ? detail.logs.filter(l => (order[l.level] ?? 0) >= (order[level] ?? 0))
+                : detail.logs;
 
         renderTable(logsEl, {
             columns: [
                 { title: '時間', render: l => formatDateTime(l.loggedAt) },
                 { title: '等級', render: l => logLevelBadge(l.level) },
-                { title: '來源', render: l => l.logger },
+                { title: '來源', render: l => logSourceText(l.logger) },
                 { title: '訊息', render: l => logMessageCell(l) }
             ],
             rows: filtered,
@@ -401,36 +944,50 @@ async function showDetail(runId) {
 function renderStats(container, detail) {
     const stats = [
         { label: '狀態', value: statusText(detail) },
-        { label: '耗時', value: detail.durationSeconds != null ? formatDuration(detail.durationSeconds) : '—' },
+        { label: '耗時', value: detail.interrupted ? '—（異常中斷）' : detail.durationSeconds != null ? formatDuration(detail.durationSeconds) : '—' },
         { label: '分析天數', value: detail.daysAnalyzed },
         // AI 未設定時這欄多半是「0（失敗 0）」的雜訊；歷史上真的呼叫過 AI 的執行紀錄仍如實顯示
         // （docs/archive/FEEDBACK-7-PLAN.md）
-        ...(aiAvailable || detail.aiCalls > 0
+        ...(aiAvailable === true || detail.aiCalls > 0
             ? [{ label: 'AI 呼叫', value: `${detail.aiCalls}（失敗 ${detail.aiFailures}）` }]
             : []),
         { label: '警告 / 錯誤', value: `${detail.warnCount} / ${detail.errorCount}` },
-        { label: '版本', value: detail.appVersion }
+        { label: '版本', value: detail.appVersion },
+        ...(RUN_SCOPE_TEXT[detail.scope] ? [{ label: '範圍', value: RUN_SCOPE_TEXT[detail.scope] }] : []),
+        { label: '本機', value: formatLocalBranch(detail.localDaysAnalyzed, detail.localDaysFailed) },
+        { label: 'NetIQ', value: formatNetiqBranch(detail.netiqDaysAnalyzed, detail.netiqDaysFailed, detail.netiqHostsSkipped) },
+        { label: 'PRTG', node: renderPrtgCell(detail.prtgOutcome, detail.prtgSensorsFetched, detail.prtgSensorsFailed, detail.prtgTriggeredHosts, detail.prtgStrategy, detail.prtgOutcomeNote) }
     ];
 
     for (const stat of stats) {
         const col = document.createElement('div');
         col.className = 'col-6 col-md-2';
-        col.append(...labelValue(stat.label, stat.value, { labelClass: 'lf-stat__label' }));
+        if (stat.node) {
+            const labelEl = document.createElement('div');
+            labelEl.className = 'lf-stat__label';
+            labelEl.textContent = stat.label;
+            const valueEl = document.createElement('div');
+            valueEl.className = 'lf-text-title';
+            valueEl.appendChild(stat.node);
+            col.append(labelEl, valueEl);
+        } else {
+            col.append(...labelValue(stat.label, stat.value, { labelClass: 'lf-stat__label' }));
+        }
         container.appendChild(col);
     }
 }
 
+// 狀態與列表同一份判定（後端 BatchRunStatus.Compute），這裡只負責文字
 function statusText(detail) {
-    if (detail.finishedAt == null) return '未回報結束';
-    if (detail.stopped) return '已停止（手動停止或執行窗口結束）';
-    return detail.exitCode === 0 ? '成功' : `失敗（exit ${detail.exitCode}）`;
+    if (detail.status === 'stopped') return '已停止（手動停止或執行窗口結束）';
+    return STATUS_META[detail.status]?.label ?? detail.status;
 }
 
-function formatDuration(seconds) {
-    if (seconds < 60) return `${seconds} 秒`;
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
-    return `${Math.floor(minutes / 60)} 時 ${minutes % 60} 分`;
+// 執行詳情「來源」欄：紀錄器內建的兩種來源顯示中文，其他（NLog logger 短名）照舊
+function logSourceText(logger) {
+    if (logger === 'Output') return '執行輸出';
+    if (logger === 'Milestone') return '里程碑';
+    return logger;
 }
 
 function logLevelBadge(level) {
@@ -445,37 +1002,96 @@ function logMessageCell(log) {
     const wrap = document.createElement('div');
 
     const message = document.createElement('div');
-    message.className = 'small';
     message.textContent = log.message;
     wrap.appendChild(message);
 
     // 完整堆疊只有 Error/Fatal 有，展開才顯示——清單要保持可掃視
     if (log.exceptionText) {
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'btn btn-link btn-sm p-0';
-        toggle.textContent = '完整堆疊';
-
         const box = document.createElement('pre');
-        box.className = 'report-text small mt-1 d-none';
+        box.className = 'report-text small mt-1';
         box.textContent = log.exceptionText;
 
-        toggle.addEventListener('click', () => box.classList.toggle('d-none'));
-        wrap.append(toggle, box);
+        wrap.append(disclosure('完整堆疊', box), box);
     }
 
     return wrap;
 }
 
+/** 依天數鈕的值更新 currentDays；「全部」尚未收到後端最大天數時回 false（不動作） */
+function applyDaysSelection(raw) {
+    if (raw === 'all') {
+        // 「全部」：天數來自後端告知的 MaxDays（RunLogRetentionDays），不寫死
+        if (summaryMaxDays == null) return false;
+        currentDays = summaryMaxDays;
+    } else {
+        currentDays = Number(raw);
+    }
+    return true;
+}
+
 for (const button of document.querySelectorAll('[data-days]')) {
     button.addEventListener('click', () => {
-        currentDays = Number(button.dataset.days);
+        if (!applyDaysSelection(button.dataset.days)) return;
+        // 切換天數時重設為第 1 頁
+        currentSummaryPage = 1;
         for (const other of document.querySelectorAll('[data-days]')) {
             other.classList.toggle('active', other === button);
         }
-        load();
+        reloadRuns();
     });
 }
+
+// 異常彙總的等級下拉：只重取這一塊，不重整總表與執行紀錄
+document.getElementById('run-errors-level')?.addEventListener('change', (event) => {
+    errorsMinLevel = normalizeMinLevel(event.target.value);
+    reloadErrors();
+});
+
+// 提示列的按鈕：切到「執行紀錄」頁籤（走 showTab，與使用者點頁籤同一條路：同步更新 hash）
+document.getElementById('run-errors-notice-go')?.addEventListener('click', () => {
+    showTab('runs-tabs', 'list');
+});
+
+// ── 匯出分析資料（批次D）：需要 ViewAll；範圍就是目前選的天數 ──────────────────────────
+async function initExportButton() {
+    try {
+        const user = await getCurrentUser();
+        if (hasCapability(user, 'ViewAll')) {
+            document.getElementById('runs-export-wrap')?.classList.remove('d-none');
+        }
+    } catch {
+        // 取不到使用者就維持隱藏；頁面其餘功能不受影響
+    }
+}
+
+/** 讀檔案的 meta.hasData 決定提示文字；讀不到時當作有資料，提示不得影響已完成的下載 */
+async function hasExportData(blob) {
+    try {
+        return JSON.parse(await blob.text())?.meta?.hasData !== false;
+    } catch {
+        return true;
+    }
+}
+
+async function exportDiagnostics() {
+    const button = document.getElementById('runs-export-btn');
+    const days = currentDays;
+    const restore = withBusy(button, '匯出中…');
+    try {
+        const { blob, filename } = await api.download(`/api/runs/export?days=${days}`,
+            { timeoutMs: 300000, silent: true });
+        saveBlobAsFile(blob, filename || `run-diagnostics-${days}d.json`);
+        toast(await hasExportData(blob)
+            ? `已匯出最近 ${days} 天的分析資料，交給外部 AI 前請先瀏覽內容。`
+            : `已匯出，但最近 ${days} 天沒有執行紀錄，檔案只有設定與說明。`, 'success');
+    } catch (error) {
+        toast(error?.message || '匯出失敗，請稍後再試。', 'danger');
+    } finally {
+        restore();
+    }
+}
+
+document.getElementById('runs-export-btn')?.addEventListener('click', exportDiagnostics);
 
 // ── 排程設定（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.5）──────────────────────────────
 // 這頁的權限是 DevMonitor 或 Maintain 任一（見 PagesController.Runs）：dev 進得來但只能看，
@@ -483,39 +1099,121 @@ for (const button of document.querySelectorAll('[data-days]')) {
 // 在沒有 Maintain 時整批隱藏，而不是逐一判斷。
 
 let scheduleWindows = [];
+let scheduleAiWindows = [];
 let canMaintainSchedule = false;
 // AI 未設定時「AI 診斷傾印」開關與徽章整組隱藏（docs/archive/FEEDBACK-7-PLAN.md）：這是除錯用的手動
 // 開關，本身不預設開啟，但 AI 沒設定時這個功能沒有意義，不該佔畫面。開關值照常載入/回傳，
 // 只是不顯示——避免隱藏期間存檔把設定意外歸零。
-let aiAvailable = false;
+// 三態（回饋第 45 輪終檢）：null＝還沒問到。初值用 false 的話，狀態卡可能在 AI 狀態回來之前
+// 先把兩顆啟動鈕藏起來並顯示「AI 服務未設定」——把「還不知道」畫成「已知是關的」，
+// 與同頁 prtgModuleEnabled 的三態原則同一個理由。
+let aiAvailable = null;
+let lastAiScheduleStatus = null;
+/**
+ * 取數排程是否執行中（回饋四十五輪批次A2）。AI 卡的兩顆啟動鈕要在取數執行中隱藏，
+ * 而取數與 AI 兩份狀態同在 `refreshScheduleStatus` 取得、取數先套用，因此存下來給 AI 卡讀，
+ * 不另打 API。
+ * **null＝尚未得知**（還沒取得或那支請求失敗）：未知時不隱藏——隱藏表達的是「暫時互斥」，
+ * 未知就藏會讓人以為功能不見了；後端的 409 才是最後防線。
+ * 這與 PRTG 的 `prtgModuleEnabled`（未知視同未啟用）刻意相反：那裡擋的是「功能未啟用」。
+ */
+let fetchScheduleRunning = null;
 // 分析本機主機開關（回饋十八輪批次D）：影響「立即執行」modal 的「全部主機」描述文字。
 let localAnalysisEnabled = true;
 const runNowModal = new bootstrap.Modal(document.getElementById('run-now-modal'));
+const aiRerunModalEl = document.getElementById('schedule-ai-rerun-modal');
+const aiRerunModal = aiRerunModalEl ? new bootstrap.Modal(aiRerunModalEl) : null;
+/** 強制重新分析 modal 是否開啟中，以及開啟期間是否已有別的 AI 執行開始（回饋四十五輪批次A2）。 */
+let aiRerunModalOpen = false;
+let aiRerunModalBlocked = false;
+aiRerunModalEl?.addEventListener('show.bs.modal', () => {
+    aiRerunModalOpen = true;
+    aiRerunModalBlocked = false;
+    // 開啟當下先依最後一次狀態把文案與防護套好，不必等下一輪輪詢
+    if (lastAiScheduleStatus) renderAiRerunModal(lastAiScheduleStatus);
+});
+aiRerunModalEl?.addEventListener('hidden.bs.modal', () => {
+    // 關閉即解除封鎖：使用者重新確認一次，代表他知道現在有執行在跑
+    aiRerunModalOpen = false;
+    aiRerunModalBlocked = false;
+    const confirmBtn = document.getElementById('schedule-ai-rerun-confirm');
+    if (confirmBtn) confirmBtn.disabled = false;
+    document.getElementById('schedule-ai-rerun-blocked')?.classList.add('d-none');
+});
+
+/** 沒有 Maintain 時，PRTG 設定、結構同步、回填三個端點都會被拒（且每次寫一筆被拒稽核）：不送請求，直接標明原因 */
+const NEEDS_MAINTAIN_TEXT = '需要維護權限才能檢視';
 
 async function loadSchedule() {
     const user = await getCurrentUser();
     canMaintainSchedule = hasCapability(user, 'Maintain');
     if (!canMaintainSchedule) {
-        for (const el of document.querySelectorAll('[data-maintain-only]')) el.classList.add('d-none');
+        // 動作類（按鈕）隱藏；設定類（輸入控制項）改成唯讀——整塊藏起來會連「目前設定是什麼」
+        // 都看不到，而那正是 DevMonitor 需要的資訊。
+        for (const el of document.querySelectorAll('[data-maintain-only]')) {
+            if (el.tagName === 'BUTTON' || el.querySelector('button')) {
+                el.classList.add('d-none');
+            } else {
+                el.disabled = true;
+            }
+        }
+        document.getElementById('schedule-readonly-hint')?.classList.remove('d-none');
+    } else {
+        for (const el of document.querySelectorAll('[data-maintain-action]')) el.classList.remove('d-none');
+        for (const el of document.querySelectorAll('[data-maintain-only]')) {
+            if (el.matches('input, select, textarea')) el.disabled = false;
+        }
     }
 
-    const [options, aiStatus] = await Promise.all([
+    const statusPromise = refreshScheduleStatus();
+    const [options, aiReady, settings, scheduleStatus] = await Promise.all([
         api.get('/api/admin/schedule/options'),
-        api.get('/api/ai/status', { silent: true }).catch(() => null)
+        getAiAvailable(),
+        // /api/admin/settings 需要 Maintain：沒有就不送（DevMonitor 的 PRTG 狀態改由排程狀態的精簡投影帶）
+        canMaintainSchedule ? api.get('/api/admin/settings', { silent: true }).catch(() => null) : Promise.resolve(null),
+        statusPromise
     ]);
-    aiAvailable = !!aiStatus?.available;
-    document.getElementById('schedule-debug-dump-wrap').classList.toggle('d-none', !aiAvailable);
+    aiAvailable = aiReady;
+    document.getElementById('schedule-debug-dump-wrap').classList.toggle('d-none', aiAvailable !== true);
+    if (lastAiScheduleStatus) applyAiScheduleStatus(lastAiScheduleStatus);
 
     applyScheduleOptions(options);
-    await refreshScheduleStatus();
+    if (settings) {
+        // 啟用開關在 PRTG 維護頁「擷取參數」的「啟用 PRTG 擷取」勾選框，本頁只顯示狀態。
+        prtgFetchStrategy = settings.prtgFetchStrategy ?? null;
+        renderPrtgModuleState(Boolean(settings.prtgEnabled), settings.prtgValueFetchScope, prtgFetchStrategy, settings.prtgCredentialState);
+        // 立即執行前要判斷「連線已設定但擷取未啟用」：位址已填且後端判定憑證可用（單一出口 prtgCredentialState，前端不再自己湊判定）
+        prtgConnectionConfigured = Boolean(settings.prtgUrl) && settings.prtgCredentialState === 'ok';
+        // 天數設定在 PRTG 維護頁，這裡只顯示按下去會回填幾天（沿用同一次整包設定，不另打 API）
+        const daysHintEl = document.getElementById('prtg-backfill-days-hint');
+        if (daysHintEl && settings.prtgBackfillDays) {
+            daysHintEl.textContent = `往前 ${settings.prtgBackfillDays} 天`;
+        }
+    } else if (scheduleStatus) {
+        // DevMonitor cannot read the settings endpoint. The schedule status route exposes this
+        // small operational projection without connection details or credentials.
+        prtgFetchStrategy = scheduleStatus.prtgFetchStrategy ?? null;
+        renderPrtgModuleState(Boolean(scheduleStatus.prtgEnabled), scheduleStatus.prtgValueFetchScope, prtgFetchStrategy, scheduleStatus.prtgCredentialState);
+        prtgConnectionConfigured = false;
+        const daysHintEl = document.getElementById('prtg-backfill-days-hint');
+        if (daysHintEl && scheduleStatus.prtgBackfillDays) {
+            daysHintEl.textContent = `往前 ${scheduleStatus.prtgBackfillDays} 天`;
+        }
+    } else {
+        // 設定 API 需要 Maintain：沒有 Maintain 就明講原因，不能讓「載入中…」永遠掛著
+        const stateEl = document.getElementById('prtg-module-state');
+        if (stateEl) stateEl.textContent = canMaintainSchedule ? '—' : NEEDS_MAINTAIN_TEXT;
+    }
 }
 
 function applyScheduleOptions(options) {
     scheduleWindows = options.windows.map(w => ({ ...w }));
+    scheduleAiWindows = (options.aiWindows && options.aiWindows.length > 0 ? options.aiWindows : [{ start: '00:00', end: '23:59' }]).map(w => ({ ...w }));
     document.getElementById('schedule-enabled').checked = options.enabled;
     document.getElementById('schedule-debug-dump').checked = options.debugDump;
-    document.getElementById('schedule-debug-dump-badge').classList.toggle('d-none', !options.debugDump || !aiAvailable);
+    document.getElementById('schedule-debug-dump-badge').classList.toggle('d-none', !options.debugDump || aiAvailable !== true);
     document.getElementById('schedule-local-analysis').checked = options.localAnalysisEnabled;
+    document.getElementById('schedule-auto-catchup').checked = options.autoCatchUp;
     localAnalysisEnabled = options.localAnalysisEnabled;
     const scopeAllLabel = document.getElementById('run-now-scope-all-label');
     if (scopeAllLabel) {
@@ -523,7 +1221,16 @@ function applyScheduleOptions(options) {
             ? '全部主機（等同排程觸發的完整執行）'
             : '全部主機（不含本機——本機分析已停用，等同排程觸發的完整執行）';
     }
-    renderScheduleWindows();
+
+
+    const aiConcurrencyInput = document.getElementById('schedule-ai-concurrency');
+    if (aiConcurrencyInput) {
+        aiConcurrencyInput.value = options.aiConcurrency ?? 1;
+        aiConcurrencyInput.disabled = !canMaintainSchedule;
+    }
+
+    renderScheduleWindows('schedule-windows', scheduleWindows);
+    renderScheduleWindows('schedule-ai-windows', scheduleAiWindows);
 
     document.getElementById('schedule-updated').textContent = options.updatedAt
         ? `最後更新：${formatDateTime(options.updatedAt)}${options.updatedByAccount ? `（${formatUserName(options.updatedByDisplayName, options.updatedByAccount)}）` : ''}`
@@ -535,49 +1242,49 @@ function applyScheduleOptions(options) {
         document.getElementById('schedule-next-trigger').textContent = formatDateTime(options.nextTriggerTime);
     }
 
-    // 重跑天數與回望天數共用同一個有效上限（＝歷史資料保留天數）：不在前端擋的話，
-    // 使用者要送出後才被後端 400 打回
-    const rerunDaysInput = document.getElementById('run-now-rerun-days');
-    if (rerunDaysInput && options.maxBackfillDays) {
-        rerunDaysInput.max = options.maxBackfillDays;
-        const hint = document.getElementById('run-now-rerun-days-hint');
-        if (hint) hint.textContent = `預設 30 天；上限 ${options.maxBackfillDays} 天（歷史資料保留天數）`;
+    const aiNextTriggerEl = document.getElementById('schedule-ai-next-trigger');
+    if (aiNextTriggerEl) {
+        // AI 沒有啟用開關：這一列說的是背景補跑窗口。後端在窗口內時回 null。
+        // 與 ai-status 那條路徑同一套判斷，否則載入瞬間會先閃「隨時可跑」再被改成「未設定」。
+        renderAiWindowState(aiNextTriggerEl, aiAvailable, options.nextAiTriggerTime, options.aiWindowConfigured);
     }
 
+    // 回望天數是缺漏補跑與重新分析共用的單一欄位（回饋三十四輪 C），
+    // 有效上限＝歷史資料保留天數：不在前端擋的話，使用者要送出後才被後端 400 打回
     applyBackfillDaysLimit(
         'run-now-backfill',
         'run-now-backfill-help',
         options.maxBackfillDays,
-        `檢查最近幾天內有沒有缺漏或需要補跑的日子（上限 ${options.maxBackfillDays} 天），已完成的日子不會重跑。僅影響 NetIQ 主機，只作用於這次執行、不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數。本機主機（若「分析本機主機」已啟用）每次執行都會自動回補趨勢窗口內的缺漏日，不受此欄位影響。`
+        `檢查最近幾天內的日子（上限 ${options.maxBackfillDays} 天）：沒有分析紀錄的補跑，已有紀錄的依下方「執行模式」重新分析。本機主機與 NetIQ 主機都適用。只作用於這次執行、不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機留空時回補趨勢窗口內的缺漏日）。`
     );
 }
 
-function renderScheduleWindows() {
-    const container = document.getElementById('schedule-windows');
+function renderScheduleWindows(containerId = 'schedule-windows', windowsList = scheduleWindows) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
     container.replaceChildren();
 
-    scheduleWindows.forEach((window_, index) => {
+    windowsList.forEach((window_, index) => {
         const row = document.createElement('div');
-        row.className = 'd-flex align-items-center gap-2 mb-2';
+        // lf-list-row：每個窗口一列，列尾的「移除」是清單列內重複動作
+        row.className = 'd-flex flex-wrap align-items-center gap-2 mb-2 lf-list-row';
 
         const start = document.createElement('input');
         start.type = 'time';
-        start.className = 'form-control form-control-sm';
-        // 固定寬度而非上限：瀏覽器原生 time picker（HH:MM + 時鐘圖示）實測約需 140~150px，
-        // 130px 的上限會把數字擠掉（使用者回報時間被遮擋）。
-        start.style.width = '150px';
+        // 寬度交給 .lf-time-input 的 min-width：原生 time picker 在 12 小時制地區
+        // （「上午 01:00」＋時鐘圖示）比固定值寬，寫死 px 會把數字裁掉。
+        start.className = 'form-control form-control-sm lf-time-input';
         start.value = window_.start;
         start.disabled = !canMaintainSchedule;
         start.addEventListener('change', () => { window_.start = start.value; });
 
         const arrow = document.createElement('span');
-        arrow.className = 'text-muted';
+        arrow.className = 'lf-text-meta';
         arrow.textContent = '→';
 
         const end = document.createElement('input');
         end.type = 'time';
-        end.className = 'form-control form-control-sm';
-        end.style.width = '150px';
+        end.className = 'form-control form-control-sm lf-time-input';
         end.value = window_.end;
         end.disabled = !canMaintainSchedule;
         end.addEventListener('change', () => { window_.end = end.value; });
@@ -585,16 +1292,15 @@ function renderScheduleWindows() {
         row.append(start, arrow, end);
 
         if (canMaintainSchedule) {
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'btn btn-sm btn-outline-danger';
-            remove.textContent = '移除';
-            remove.disabled = scheduleWindows.length <= 1;
-            remove.title = scheduleWindows.length <= 1 ? '至少要保留一個窗口' : '';
-            remove.addEventListener('click', () => {
-                scheduleWindows.splice(index, 1);
-                renderScheduleWindows();
+            const remove = button('移除', {
+                variant: 'outline-danger',
+                title: windowsList.length <= 1 ? '至少要保留一個窗口' : '',
+                onClick: () => {
+                    windowsList.splice(index, 1);
+                    renderScheduleWindows(containerId, windowsList);
+                }
             });
+            remove.disabled = windowsList.length <= 1;
             row.appendChild(remove);
         }
 
@@ -602,17 +1308,32 @@ function renderScheduleWindows() {
     });
 }
 
-document.getElementById('schedule-add-window')?.addEventListener('click', () => {
-    if (scheduleWindows.length >= 4) {
+function addScheduleWindow(containerId, windowsList) {
+    if (windowsList.length >= 4) {
         toast('執行窗口最多 4 組', 'warning');
         return;
     }
-    scheduleWindows.push({ start: '01:00', end: '07:00' });
-    renderScheduleWindows();
+    windowsList.push({ start: '01:00', end: '07:00' });
+    renderScheduleWindows(containerId, windowsList);
+}
+
+document.getElementById('schedule-add-window')?.addEventListener('click', () => {
+    addScheduleWindow('schedule-windows', scheduleWindows);
+});
+
+document.getElementById('schedule-ai-add-window')?.addEventListener('click', () => {
+    addScheduleWindow('schedule-ai-windows', scheduleAiWindows);
 });
 
 document.getElementById('schedule-form').addEventListener('submit', async event => {
     event.preventDefault();
+
+    const concurrencyInput = document.getElementById('schedule-ai-concurrency');
+    const concurrencyVal = parseInt(concurrencyInput?.value, 10);
+    if (isNaN(concurrencyVal) || concurrencyVal < 1 || concurrencyVal > 8) {
+        toast('AI 分析併發數必須在 1 到 8 之間。', 'warning');
+        return;
+    }
 
     const saveButton = document.getElementById('schedule-save');
     const restore = withBusy(saveButton, '儲存中');
@@ -621,7 +1342,10 @@ document.getElementById('schedule-form').addEventListener('submit', async event 
             enabled: document.getElementById('schedule-enabled').checked,
             windows: scheduleWindows,
             debugDump: document.getElementById('schedule-debug-dump').checked,
-            localAnalysisEnabled: document.getElementById('schedule-local-analysis').checked
+            localAnalysisEnabled: document.getElementById('schedule-local-analysis').checked,
+            autoCatchUp: document.getElementById('schedule-auto-catchup').checked,
+            aiWindows: scheduleAiWindows,
+            aiConcurrency: concurrencyVal
         });
         applyScheduleOptions(saved);
         toast('已儲存排程設定', 'success');
@@ -633,52 +1357,159 @@ document.getElementById('schedule-form').addEventListener('submit', async event 
 });
 
 // 執行中／閒置輪詢間隔不同（docs/archive/FEEDBACK-8-PLAN.md #2）：執行中要讓進度條「看得出在動」，
-// 閒置時沒有進度可看，維持原本的低頻率即可。自我重新排程（而非 setInterval）方便依上一次
-// 拿到的狀態決定下一輪間隔。
+// 閒置時沒有進度可看，維持原本的低頻率即可。走共用輪詢 pollWhile：間隔函式依上一次
+// 拿到的狀態決定下一輪，背景分頁暫停、回前景立即補一次。
 let wasScheduleRunning = false;
-let scheduleStatusTimer = null;
+let wasAiScheduleRunning = false;
+let scheduleAnyRunning = false;   // 取數或 AI 排程任一在跑：決定下一輪輪詢間隔
+let scheduleStatusPoll = null;
 
-async function refreshScheduleStatus() {
-    const status = await api.get('/api/admin/schedule/status', { silent: true }).catch(() => null);
-    if (status) applyScheduleStatus(status);
+/**
+ * @param {{background?: boolean}} [options] background＝常駐輪詢那一輪（不是使用者操作）：請求帶背景標頭，
+ *   伺服器不滑動延長閒置時限，否則開著這一頁就永遠不會閒置登出。按鈕觸發的更新不帶。
+ */
+async function refreshScheduleStatus(options) {
+    const background = options?.background === true;   // 簽章不用解構：測試以第一個大括號擷取函式主體
+    let status = null;
+    let aiStatus = null;
+    try {
+        [status, aiStatus] = await Promise.all([
+            api.get('/api/admin/schedule/status', { silent: true, background }).catch(() => null),
+            api.get('/api/admin/schedule/ai-status', { silent: true, background }).catch(() => null),
+            // PRTG 同步／回填卡跟著常駐輪詢：夜間排程或其他分頁啟動的也要看得到進度與停止鈕。
+            // 兩者自帶錯誤吞掉，且快速輪詢「執行中才開、已存在就不重建」，重複呼叫不會疊輪詢
+            refreshPrtgSyncStatus({ background }),
+            refreshPrtgBackfillStatus({ background })
+        ]);
+        if (status) {
+            applyScheduleStatus(status);
+            applyPrtgOperationalStatus(status);
+        }
+        if (aiStatus) applyAiScheduleStatus(aiStatus);
+    } finally {
+        // 任一 apply 擲例外也要記下狀態並確保常駐輪詢存在（pollWhile 吞例外續排），否則常駐輪詢整條靜默死亡
+        scheduleAnyRunning = (status?.isRunning ?? false) || (aiStatus?.isRunning ?? false);
+        scheduleStatusPoll ??= pollWhile(() => refreshScheduleStatus({ background: true }),
+            () => (scheduleAnyRunning ? 3000 : 10000), { pauseWhenHidden: true });
+    }
+    return status;
+}
 
-    clearTimeout(scheduleStatusTimer);
-    const interval = status?.isRunning ? 3000 : 10000;
-    scheduleStatusTimer = setTimeout(refreshScheduleStatus, interval);
+// This projection is available to DevMonitor as well as Maintain. It contains only
+// non-secret operational settings; connection configuration remains a Maintain-only read.
+function applyPrtgOperationalStatus(status) {
+    if (!status) return;
+    prtgFetchStrategy = status.prtgFetchStrategy ?? null;
+    renderPrtgModuleState(Boolean(status.prtgEnabled), status.prtgValueFetchScope, prtgFetchStrategy, status.prtgCredentialState);
+    const daysHintEl = document.getElementById('prtg-backfill-days-hint');
+    if (daysHintEl && status.prtgBackfillDays) {
+        daysHintEl.textContent = `往前 ${status.prtgBackfillDays} 天`;
+    }
+
+    const pendingRow = document.getElementById('prtg-pending-reeval-row');
+    const pendingVal = document.getElementById('prtg-pending-reeval');
+    const pendingDays = status.prtgPendingDays;
+    if (pendingRow && pendingVal) {
+        if (pendingDays && pendingDays.length > 0) {
+            const earliest = pendingDays[pendingDays.length - 1];
+            const [y, m, d] = earliest.split('-').map(Number);
+            const earliestDate = new Date(y, m - 1, d);
+            const now = new Date();
+            const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            const diffDays = Math.max(1, Math.round((today - earliestDate) / (1000 * 60 * 60 * 24)));
+            const devices = status.prtgPendingDevices > 0 ? `，含 ${status.prtgPendingDevices} 台裝置` : '';
+            pendingVal.textContent = `${pendingDays.length} 天待補（最早 ${earliest}${devices}），下一次排程自動補；要現在補請用「立即執行」回望 ${diffDays} 天`;
+            pendingRow.classList.remove('d-none');
+        } else if (status.prtgPendingDevices > 0) {
+            // 待補評估日不含昨天，但昨天的裝置也可能還沒補完
+            pendingVal.textContent = `${status.prtgPendingDevices} 台裝置待補，下一次排程自動補`;
+            pendingRow.classList.remove('d-none');
+        } else {
+            pendingRow.classList.add('d-none');
+        }
+    }
+
+    const lastIssueRow = document.getElementById('prtg-last-issue-row');
+    const lastIssueVal = document.getElementById('prtg-last-issue');
+    if (lastIssueRow && lastIssueVal) {
+        if (status.prtgLastIssueOutcome) {
+            const outcomeMeta = PRTG_OUTCOME_META[status.prtgLastIssueOutcome];
+            const outcomeText = outcomeMeta ? outcomeMeta.text : status.prtgLastIssueOutcome;
+            const note = status.prtgLastIssueNote ?? '';
+            lastIssueVal.textContent = note
+                ? `${status.prtgLastIssueDate} ${outcomeText}：${note}`
+                : `${status.prtgLastIssueDate} ${outcomeText}`;
+            if (note.startsWith('規則庫沒有啟用中的 PRTG 規則')) {
+                const link = document.createElement('a');
+                link.href = appUrl('/admin/rules');
+                link.className = 'ms-1';
+                link.textContent = '前往規則維護';
+                lastIssueVal.appendChild(link);
+            }
+            lastIssueRow.classList.remove('d-none');
+        } else {
+            lastIssueRow.classList.add('d-none');
+        }
+    }
 }
 
 /**
  * 開始時間／已耗時（回饋十七輪批次F-2）：後端 status.startedAt 早就有了，只是畫面上原本
  * 只顯示「執行中」，看不出何時開始、跑了多久。每秒本地計時（不是等輪詢間隔才更新，執行中
  * 輪詢是 3 秒一次，數字跳動會不夠即時），輪詢回來時用 status.startedAt 重設一次校正飄移
- * （分頁背景分頁、系統睡眠都可能讓 setInterval 累積誤差）。
+ * （分頁背景分頁、系統睡眠都可能讓計時累積誤差）。
  */
-let elapsedTimer = null;
+const elapsedTicks = new Map();
 
-function startElapsedTicker(startedAt) {
+/**
+ * 已耗時計時器：取數排程與 AI 排程各有一個顯示元素，行為完全相同，
+ * 因此共用同一份實作，以元素 id 為鍵各自持有自己的輪詢控制代碼。
+ */
+function startElapsedTicker(startedAt, elementId = 'schedule-elapsed') {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+
     const start = new Date(startedAt).getTime();
-    const el = document.getElementById('schedule-elapsed');
-    el.classList.remove('d-none');
+    // 值本身在 lf-kv 列裡，要顯示／隱藏的是整列（標籤＋值），不是值本身
+    (document.getElementById(`${elementId}-row`) ?? el).classList.remove('d-none');
 
-    clearInterval(elapsedTimer);
+    elapsedTicks.get(elementId)?.stop();
     function tick() {
         const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
-        el.textContent = `開始於 ${formatDateTime(startedAt)}・已耗時 ${formatDuration(seconds)}`;
+        el.textContent = `${formatDuration(seconds)}（開始於 ${formatDateTime(startedAt)}）`;
     }
     tick();
-    elapsedTimer = setInterval(tick, 1000);
+    elapsedTicks.set(elementId, pollWhile(tick, 1000));
 }
 
-function stopElapsedTicker() {
-    clearInterval(elapsedTimer);
-    elapsedTimer = null;
-    document.getElementById('schedule-elapsed').classList.add('d-none');
+function stopElapsedTicker(elementId = 'schedule-elapsed') {
+    elapsedTicks.get(elementId)?.stop();
+    elapsedTicks.delete(elementId);
+    const el = document.getElementById(elementId);
+    (document.getElementById(`${elementId}-row`) ?? el)?.classList.add('d-none');
 }
 
 function applyScheduleStatus(status) {
-    document.getElementById('schedule-status-text').textContent = status.isRunning ? '執行中' : '閒置';
+    fetchScheduleRunning = status.isRunning;
+
+    // 立即執行 modal 的提示：手動回填執行中時，這趟的 PRTG 日路徑會先等它（docs/PRTG-SPEC.md §5a）。
+    // 看排程狀態的布林而不看回填狀態端點：後者對權限只及部分主機的維護者回 403，提示會永遠不出現（體檢輪）。
+    const backfillHint = document.getElementById('run-now-prtg-backfill-hint');
+    if (backfillHint) backfillHint.hidden = !status.prtgBackfillWaiting;
+
+    const pausedBadge = document.getElementById('schedule-paused-badge');
+    if (pausedBadge) {
+        if (status.pausedReason) {
+            pausedBadge.textContent = status.pausedReason;
+            pausedBadge.classList.remove('d-none');
+        } else {
+            pausedBadge.classList.add('d-none');
+            pausedBadge.textContent = '';
+        }
+    }
+
     document.getElementById('schedule-run-state').textContent = status.isRunning
-        ? `執行中（${status.triggerText}）`
+        ? `執行中（${status.triggerText}${status.catchUpDeadline ? `，補跑到 ${formatDateTime(status.catchUpDeadline)} 停止` : status.windowEnd ? `，本趟到 ${formatDateTime(status.windowEnd)} 停止` : ''}）${status.windowNote ? `　${status.windowNote}` : ''}`
         : '閒置';
 
     if (status.isRunning && status.startedAt) {
@@ -692,59 +1523,325 @@ function applyScheduleStatus(status) {
     const messageEl = document.getElementById('schedule-latest-message');
     if (status.isRunning) {
         messageEl.textContent = status.latestMessage ?? '';
-        messageEl.classList.remove('text-danger');
-        messageEl.classList.add('text-muted');
+        setMessageTone(messageEl, false);
     } else {
         // 閒置時顯示「上次執行到底成不成功」（docs/archive/FEEDBACK-7-PLAN.md）：原本失敗只寫 log，
         // 使用者看到「已開始執行」的 toast 之後就再也沒有回饋，只能翻 log 檔才知道其實炸了。
         renderLastRunOutcome(messageEl, status);
     }
 
-    const stopButton = document.getElementById('schedule-stop');
-    if (canMaintainSchedule) stopButton.classList.toggle('d-none', !status.canStop);
+    // 執行中只留「停止執行」，閒置只留「立即執行」——兩顆並排時使用者得自己判斷哪顆有效。
+    // 用 d-none 而非 disabled：灰掉的鈕仍佔位，讀起來像「壞了」而不是「現在不適用」。
+    if (canMaintainSchedule) {
+        const runNowButton = document.getElementById('schedule-run-now');
+        const stopButton = document.getElementById('schedule-stop');
+        runNowButton?.classList.toggle('d-none', status.isRunning);
+        stopButton?.classList.toggle('d-none', !status.canStop);
+    }
 
+    const nextTriggerEl = document.getElementById('schedule-next-trigger');
     if (status.scheduleEnabled && status.nextTriggerTime) {
-        document.getElementById('schedule-next-trigger').textContent = formatDateTime(status.nextTriggerTime);
+        nextTriggerEl.textContent = formatDateTime(status.nextTriggerTime);
     } else if (!status.scheduleEnabled) {
-        document.getElementById('schedule-next-trigger').textContent = '排程未啟用';
+        nextTriggerEl.textContent = '排程未啟用';
+    }
+
+    // 手動執行佔用了排程窗口：手動觸發不受窗口 End 停止，一趟大回填可以吃掉整段窗口，
+    // 而畫面上原本只看得到「排程設了卻沒跑」。
+    const skippedEl = document.getElementById('schedule-skipped-window');
+    if (skippedEl) {
+        if (status.skippedScheduleAt) {
+            skippedEl.textContent =
+                `排程窗口（${formatDateTime(status.skippedScheduleAt)}）已被本次手動執行佔用；結束後若仍在窗口內會立即補跑，否則等下一個窗口。`;
+            skippedEl.classList.remove('d-none');
+        } else {
+            skippedEl.textContent = '';
+            skippedEl.classList.add('d-none');
+        }
     }
 
     // 執行完自動刷新總表（docs/archive/FEEDBACK-8-PLAN.md #2）：isRunning 由 true → false 時，
     // 使用者不必手動重新整理才看得到剛跑完的這趟（手動與排程觸發都經過這條輪詢，天然涵蓋兩者）
     if (wasScheduleRunning && !status.isRunning) {
-        toast('執行已結束，執行總表已刷新', 'info');
-        load();
+        toast('執行已結束，執行總表已更新', 'info');
+        currentSummaryPage = 1;   // 重設回最新頁，讓使用者一眼看到剛跑完的結果
+        reloadRuns();
     }
     wasScheduleRunning = status.isRunning;
 }
 
-// netiq-ai（docs/archive/FEEDBACK-12-PLAN.md §3.7）：搜尋全部完成、AI 佇列還在背景消化白話摘要的
-// 第二階段——統計與紀錄早就寫入了，這裡純粹是白話摘要/風險再判定的補寫進度，用詞刻意
-// 跟「NetIQ 機房分析」（還在查詢中）區分開，避免使用者以為又要重新查一次
-// netiq-backpressure（回饋十三輪 A7）：AI 待處理佇列滿載（AiFollowupQueue.Capacity=200）時，
-// 搜尋主線在 NetiqPipelineService 背壓等待——外觀上與「卡住」無法區分，必須獨立標示原因，
-// 否則使用者回報的症狀就是「進度條不動了」。
-// 回饋二十七輪：done/total 改為 AI 消化件數（與 netiq-ai 同一組數字），不再沿用主機日——
-// 背壓期間搜尋已停，主機日數字到等待結束都不會變，顯示它等於畫一條凍住的進度條。
-const PROGRESS_PHASE_LABEL = {
-    local: '本機分析', netiq: 'NetIQ 機房分析', 'netiq-ai': 'AI 白話分析補寫中',
-    'netiq-backpressure': '搜尋暫停：AI 佇列消化中'
+/**
+ * 「背景補跑窗口」那一列的唯一出口（設定載入與狀態輪詢共用）。四種狀態各一句：
+ * AI 未設定；還不知道（—）；沒有設定任何窗口（說明不會自動執行並連到窗口設定）；有窗口（下一次時間，在窗口內時為「窗口內，隨時可跑」）。
+ * 後端在「窗口內」與「沒有任何窗口」兩種情況都把下一次時間回成 null，所以要看 windowConfigured 才分得出來；
+ * windowConfigured 沒帶（舊回應）時照「有窗口」處理，不誤報沒設定。
+ */
+function renderAiWindowState(el, available, nextTriggerTime, windowConfigured) {
+    el.replaceChildren();
+    if (available === false) {
+        el.textContent = 'AI 服務未設定';
+    } else if (available === null) {
+        el.textContent = '—';   // 還不知道 AI 設定狀態，不落到最樂觀的那句
+    } else if (windowConfigured === false) {
+        el.append('未設定窗口，AI 不會自動執行　');
+        const link = document.createElement('a');
+        link.href = `${appUrl('/runs')}#settings`;   // bindTabs 只認頁籤名；窗口設定在「設定」頁籤
+        link.textContent = '前往設定窗口';
+        el.append(link);
+    } else if (nextTriggerTime) {
+        el.textContent = formatDateTime(nextTriggerTime);
+    } else {
+        el.textContent = '窗口內，隨時可跑';
+    }
+}
+
+// AI 排程閒置原因的文案（後端 AiIdleReasons 的字面值）。
+// 'disabled' 另有帶件數的既有文案；'no-pending' 不需要說明（待補為 0 本身就講完了）。
+// 對照表查無此值時不顯示提示，絕不把裸值印給使用者。
+const AI_IDLE_REASON_TEXT = {
+    'disabled': 'AI 服務未設定，待補不會被處理；請到「設定 > AI 服務」完成設定。',
+    'backfill-pending': '站台啟動後正在校正既有分析資料，完成前 AI 分析不會開始；稍後重新整理即可。',
+    'outside-window': '目前不在 AI 執行窗口內，待補會等到下一個窗口才處理。',
+    'no-window': '未設定窗口，AI 不會自動執行；請到「AI 分析」設定背景補跑窗口，或按「立即補跑」。',
+    'waiting-fetch': '取數執行中，最近兩天的待補要等當日 PRTG 訊號算完才會判讀。',
+    'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑」）'
 };
-const PROGRESS_PHASE_UNIT = { 'netiq-ai': '件', 'netiq-backpressure': '件' };
+
+// 閒置提示文案：退避中且後端給了 nextRetryAt 時，句尾補「，約 HH:mm 再試」；其餘原樣取對照表
+function aiIdleHintText(status) {
+    const base = AI_IDLE_REASON_TEXT[status.idleReason] ?? '';
+    if (status.idleReason === 'backoff' && status.nextRetryAt) {
+        const clock = formatDateTime(status.nextRetryAt).slice(-5);
+        if (clock) return `${base}，約 ${clock} 再試`;
+    }
+    return base;
+}
+
+function applyAiScheduleStatus(status) {
+    lastAiScheduleStatus = status;
+    // idleReason 是即時判定（docs/WEB-SPEC.md §9.10）：AI 設定狀態跟著它走，別的分頁改了設定這張卡不會一半新一半舊
+    aiAvailable = status.idleReason !== 'disabled';
+    const runStateEl = document.getElementById('schedule-ai-run-state');
+    if (runStateEl) {
+        runStateEl.textContent = status.isRunning
+            ? `執行中（${status.triggerText ?? '手動'}）`
+            : '閒置';
+    }
+
+    if (status.isRunning && status.startedAt) {
+        startElapsedTicker(status.startedAt, 'schedule-ai-elapsed');
+    } else {
+        stopElapsedTicker('schedule-ai-elapsed');
+    }
+
+    const pendingEl = document.getElementById('schedule-ai-pending-total');
+    if (pendingEl) {
+        if (status.pendingTotal > 0) {
+            pendingEl.textContent = `${formatNumber(status.pendingTotal)} 件`;
+            pendingEl.classList.add('lf-text-accent');
+            pendingEl.classList.remove('text-muted');
+        } else {
+            // pendingTotal 只數待處理項目；目前批次可能已領走最後一件但尚未完成。
+            // 執行中時不可把零待補誤報成整輪工作已完成；AI 未設定或資料校正中時，0 件也不代表做完了。
+            pendingEl.textContent = status.isRunning ? '0 件（本次分析尚未結束）'
+                : status.idleReason === 'disabled' ? '0 件（AI 服務未設定）'
+                : status.idleReason === 'backfill-pending' ? '0 件（資料校正中，稍後再看）'
+                : '0 件（已全部完成）';
+            pendingEl.classList.remove('lf-text-accent');
+            pendingEl.classList.add('text-muted');
+        }
+    }
+
+    const hintEl = document.getElementById('ai-schedule-disabled-hint');
+    if (hintEl) {
+        // 閒置時說明「為什麼沒在跑」：只顯示「閒置 + N 件待補」的話，
+        // 使用者無從分辨是設定沒開、不在窗口、還是真的沒事做。
+        let hint = '';
+        // 不以 aiAvailable 為前提：AI 未設定正是 `disabled` 這條原因要說的事。
+        // 這兩種原因即使待補 0 件也要說：0 件此時不代表做完了
+        if (!status.isRunning && (status.pendingTotal > 0 || ['disabled', 'backfill-pending', 'no-window'].includes(status.idleReason))) {
+            hint = aiIdleHintText(status);
+        }
+
+        hintEl.textContent = hint;
+        hintEl.classList.toggle('d-none', hint === '');
+    }
+
+    renderAiScheduleProgress(status);
+
+    const messageEl = document.getElementById('schedule-ai-latest-message');
+    if (messageEl) {
+        if (status.isRunning) {
+            messageEl.textContent = status.latestMessage ?? '';
+            setMessageTone(messageEl, false);
+        } else {
+            renderLastRunOutcome(messageEl, status, 'AI 分析');
+        }
+    }
+
+    // 同取數卡：執行中只留「停止」，閒置只留兩顆啟動鈕（見 docs/WEB-SPEC.md §9.10）
+    // 兩顆啟動鈕的隱藏條件是三個因子的 OR（回饋四十五輪批次A2）：
+    //   1) AI 自己執行中　2) 取數排程執行中（按了會被後端 409）　3) AI 服務未設定（按了只會空跑）
+    // 取數狀態未知（null）時不算執行中，故用 `=== true`。
+    if (canMaintainSchedule) {
+        const fetchRunning = fetchScheduleRunning === true;
+        // aiAvailable 為 null（還沒問到）時不隱藏：未知不等於未設定
+        const hideAiStart = status.isRunning || fetchRunning || aiAvailable === false;
+        document.getElementById('schedule-ai-stop')?.classList.toggle('d-none', !status.canStop);
+        document.getElementById('schedule-ai-run-now')?.classList.toggle('d-none', hideAiStart);
+        document.getElementById('schedule-ai-force-rerun')?.classList.toggle('d-none', hideAiStart);
+        renderAiActionsHint(fetchRunning);
+    }
+
+    renderAiRerunModal(status);
+
+    const nextTriggerEl = document.getElementById('schedule-ai-next-trigger');
+    if (nextTriggerEl) {
+        // AI 一律啟用；這一列說的是「積壓什麼時候會被背景消化」。
+        // 已在窗口內時後端回 null，代表現在就會跑。
+        renderAiWindowState(nextTriggerEl, aiAvailable, status.nextTriggerTime, status.aiWindowConfigured);
+    }
+
+    if (wasAiScheduleRunning && !status.isRunning) {
+        toast('AI 分析已結束', 'info');
+        reloadRuns();
+    }
+    wasAiScheduleRunning = status.isRunning;
+}
+
+/**
+ * AI 卡按鈕列的說明（回饋四十五輪批次A2）：兩顆啟動鈕被藏起來時，那一列不能只剩空白——
+ * 使用者會以為功能消失。說明元素放在按鈕列容器內，也讓三張卡靠 `.lf-run-actions`
+ * 的 `margin-top:auto` 撐出的等高不會因為整列變空而塌掉。
+ * 兩條原因互斥、只顯示一條：未設定優先（那是要先解決的前提），其次才是取數執行中。
+ */
+function renderAiActionsHint(fetchRunning) {
+    const el = document.getElementById('schedule-ai-actions-hint');
+    if (!el) return;
+    const textEl = document.getElementById('schedule-ai-actions-hint-text');
+    const linkEl = document.getElementById('schedule-ai-actions-hint-link');
+
+    let text = '';
+    let showLink = false;
+    if (aiAvailable === false) {
+        text = 'AI 服務未設定，請先到系統設定完成設定：';
+        showLink = true;
+    } else if (fetchRunning) {
+        text = '取數執行中，AI 會自動跟隨取數進度判讀；結束後可手動補跑。';
+    }
+
+    if (textEl) textEl.textContent = text;
+    linkEl?.classList.toggle('d-none', !showLink);
+    el.classList.toggle('d-none', text === '');
+}
+
+/**
+ * 強制重新分析 modal 的即時防護與文案（回饋四十五輪批次A2）。
+ * 後端在 AI 已執行中時會先優雅停止當前執行再整批重標重跑；而 modal 開著時狀態輪詢
+ * 不會關掉它，於是 3 秒窗口內仍可能按下確認、把別人剛啟動的執行砍掉。
+ * 因此：modal 開啟期間偵測到 AI 由「非執行中」變成「執行中」就停用確認鈕，並說明要關閉後重確認。
+ * `wasAiScheduleRunning` 在 applyAiScheduleStatus 尾端才更新，這裡讀到的仍是上一輪的值。
+ */
+function renderAiRerunModal(status) {
+    const currentEl = document.getElementById('schedule-ai-rerun-current');
+    if (currentEl) {
+        // 帶出觸發者：使用者要知道自己會中斷的是誰的執行。AI 沒在跑就不顯示這一句。
+        if (status.isRunning) {
+            currentEl.textContent =
+                `目前由${status.triggerText ?? '手動'}觸發的 AI 執行將被停止後重新開始。`;
+            currentEl.classList.remove('d-none');
+        } else {
+            currentEl.textContent = '';
+            currentEl.classList.add('d-none');
+        }
+    }
+
+    if (aiRerunModalOpen && status.isRunning && !wasAiScheduleRunning) {
+        aiRerunModalBlocked = true;
+    }
+
+    const blocked = aiRerunModalOpen && aiRerunModalBlocked;
+    const confirmBtn = document.getElementById('schedule-ai-rerun-confirm');
+    if (confirmBtn) confirmBtn.disabled = blocked;
+    document.getElementById('schedule-ai-rerun-blocked')?.classList.toggle('d-none', !blocked);
+}
+
+// 取數執行進度軌：本機、NetIQ、PRTG（AI 補寫已拆成獨立排程，進度在 AI 分析狀態卡）。
+// 放模組層而非函式內：狀態卡執行中每 3 秒重繪一次，對照表是常數，不必每次重建。
+/**
+ * PRTG 模組總開關的目前值。完工文字要靠它分辨「沒開」與「開了但沒抓到」，
+ * 而那個判斷發生在狀態輪詢裡（每 3 秒一次），不能每次都重打設定 API。
+ * **null＝尚未從設定得知**：狀態輪詢與設定查詢是並行發出的，狀態可能先回來。
+ * 判斷一律只認明確的 `true`（回饋四十五輪批次A2）：`null` 與 `false` 都視為未啟用。
+ * 原本寫成 `=== false` 時，設定還沒回來的空窗期會讓「同步結構與對應」與「開始回填」
+ * 被輪詢設成可按，點擊時的第二道檢查也擋不住，請求會真的送出去。
+ */
+let prtgModuleEnabled = null;
+/** PRTG 連線是否已設定（位址＋認證齊備）。立即執行的提醒條件之一。 */
+let prtgConnectionConfigured = false;
+/** PRTG 取數策略（aggressive | conservative）。立即執行的提醒條件之一。 */
+let prtgFetchStrategy = null;
+
+
+/**
+ * 進度條渲染邏輯共用函式（窗口與進度條渲染皆僅維持單一實作）。
+ * 執行中且有量化進度（total > 0）畫百分比進度條＋文字；total=0 畫不定進度（有 labelPrefix 則「${labelPrefix}　準備中…」）；非執行中整組隱藏。
+ * 若 completed 為 true，畫滿格（100%）、移除條紋動畫，並顯示「已完成」文字。
+ */
+function updateProgressBar({ wrapEl, barEl, textEl }, isVisible, done, total, labelPrefix, unit = '主機日', customLabel = null, completed = false) {
+    if (!isVisible) {
+        wrapEl?.classList.add('d-none');
+        textEl?.classList.add('d-none');
+        return;
+    }
+    wrapEl?.classList.remove('d-none');
+    textEl?.classList.remove('d-none');
+
+    if (completed) {
+        const defaultLabel = total > 0
+            ? (labelPrefix ? `${labelPrefix}　已完成 ${done} / ${total} ${unit}` : `已完成 ${done} / ${total} ${unit}`)
+            : (labelPrefix ? `${labelPrefix}　已完成` : '已完成');
+        const label = customLabel || defaultLabel;
+        barEl?.classList.remove('progress-bar-striped', 'progress-bar-animated');
+        if (barEl) {
+            setBarProgress(barEl, 100);
+            barEl.title = label;
+        }
+        if (textEl) textEl.textContent = label;
+        return;
+    }
+
+    if (total > 0) {
+        const pct = Math.min(100, Math.round((done / total) * 100));
+        const label = customLabel || (labelPrefix ? `${labelPrefix}　${done} / ${total} ${unit}` : `${done} / ${total} ${unit}`);
+        barEl?.classList.remove('progress-bar-striped', 'progress-bar-animated');
+        if (barEl) {
+            setBarProgress(barEl, pct);
+            barEl.title = label;
+        }
+        if (textEl) textEl.textContent = label;
+    } else {
+        const label = customLabel || (labelPrefix ? `${labelPrefix}　準備中…` : '準備中…');
+        barEl?.classList.add('progress-bar-striped', 'progress-bar-animated');
+        if (barEl) {
+            setBarProgress(barEl, 100);
+            barEl.title = label;
+        }
+        if (textEl) textEl.textContent = label;
+    }
+}
 
 /** 執行中且有量化進度（total>0）畫百分比進度條＋「階段　x / y 主機日」文字（數字自己會說話，
  * 不只給百分比）；剛啟動／清理階段（total=0）畫不定進度；閒置時整組隱藏。
  * （docs/archive/FEEDBACK-8-PLAN.md #2）
  *
- * 子進度（回饋十四輪 UI-6）：netiq-ai／netiq-backpressure 這條 AI 背景消化軌與主進度
- * （netiq，搜尋仍在往下一台主機推進）可能同時在跑——兩者原本共用一組欄位，後回報的會
- * 直接蓋掉先回報的，畫面症狀是「進度卡住不動」。SchedulerRunState 已把兩者分成獨立欄位，
- * 這裡只需各自畫一條：主進度在上（沿用既有邏輯不變），子進度在下、只在有值時才顯示。
+ * （原「子進度」netiq-ai 軌已隨 AI 拆離移除：取數執行不再含 AI 段，
+ * AI 補寫進度改在 AI 分析狀態卡自己那條進度條。）
  *
  * 本機進度（回饋十七輪批次E）：本機與 NetIQ 改並行執行後，本機也是獨立一條軌，畫在主進度
- * 之上。與子進度同樣採「有值才顯示」——不像主進度（NetIQ）執行中就無條件顯示「準備中」，
+ * 之上。與子進度同樣採「有值才顯示」——不像主進度（NetIQ）執行中就無條件顯示「NetIQ 機房分析　準備中…」，
  * 因為 NetiqHosts 範圍（僅指定 NetIQ 主機）時本機根本不會執行，不該一直顯示一條空的
- * 「本機分析 準備中」軌。 */
+ * 「本機分析　準備中…」軌。 */
 function renderScheduleProgress(status) {
     const localWrap = document.getElementById('schedule-local-progress-wrap');
     const localBar = document.getElementById('schedule-local-progress-bar');
@@ -752,127 +1849,219 @@ function renderScheduleProgress(status) {
     const wrap = document.getElementById('schedule-progress-wrap');
     const bar = document.getElementById('schedule-progress-bar');
     const text = document.getElementById('schedule-progress-text');
-    const subWrap = document.getElementById('schedule-subprogress-wrap');
-    const subBar = document.getElementById('schedule-subprogress-bar');
-    const subText = document.getElementById('schedule-subprogress-text');
+    const prtgWrap = document.getElementById('schedule-prtg-progress-wrap');
+    const prtgBar = document.getElementById('schedule-prtg-progress-bar');
+    const prtgText = document.getElementById('schedule-prtg-progress-text');
 
-    if (!status.isRunning) {
-        localWrap.classList.add('d-none');
-        localText.classList.add('d-none');
-        wrap.classList.add('d-none');
-        text.classList.add('d-none');
-        subWrap.classList.add('d-none');
-        subText.classList.add('d-none');
-        return;
+    updateProgressBar(
+        { wrapEl: localWrap, barEl: localBar, textEl: localText },
+        status.isRunning && (!!status.localProgressPhase || !!status.localCompleted),
+        status.localProgressDone,
+        status.localProgressTotal,
+        PROGRESS_PHASE_LABEL[status.localProgressPhase] ?? (status.localProgressPhase || '本機分析'),
+        PROGRESS_PHASE_UNIT[status.localProgressPhase] ?? '主機日',
+        null,
+        status.localCompleted
+    );
+
+    updateProgressBar(
+        { wrapEl: wrap, barEl: bar, textEl: text },
+        status.isRunning && (!!status.progressPhase || !!status.netiqCompleted),
+        status.progressDone,
+        status.progressTotal,
+        PROGRESS_PHASE_LABEL[status.progressPhase] ?? (status.progressPhase || 'NetIQ 機房分析'),
+        PROGRESS_PHASE_UNIT[status.progressPhase] ?? '主機日',
+        null,
+        status.netiqCompleted
+    );
+
+    let prtgPhaseLabel = PROGRESS_PHASE_LABEL[status.prtgProgressPhase] ?? (status.prtgProgressPhase || 'PRTG 擷取');
+    if (status.prtgDayCount > 1 && status.prtgDayIndex > 0) {
+        prtgPhaseLabel += `（第 ${status.prtgDayIndex}／${status.prtgDayCount} 天）`;
     }
 
-    if (!status.localProgressPhase) {
-        localWrap.classList.add('d-none');
-        localText.classList.add('d-none');
-    } else {
-        localWrap.classList.remove('d-none');
-        localText.classList.remove('d-none');
-
-        if (status.localProgressTotal > 0) {
-            const localPct = Math.min(100, Math.round((status.localProgressDone / status.localProgressTotal) * 100));
-            const localUnit = PROGRESS_PHASE_UNIT[status.localProgressPhase] ?? '主機日';
-            const localLabel = `${PROGRESS_PHASE_LABEL[status.localProgressPhase] ?? status.localProgressPhase}　` +
-                               `${status.localProgressDone} / ${status.localProgressTotal} ${localUnit}`;
-            localBar.classList.remove('progress-bar-striped', 'progress-bar-animated');
-            localBar.style.width = `${localPct}%`;
-            localBar.title = localLabel;
-            localText.textContent = localLabel;
+    let prtgCustomLabel = status.isRunning ? prtgPauseLabel(status) : null;
+    if (prtgCustomLabel) {
+        // 暫停或停損優先：這時進度數字不動，使用者要知道的是「為什麼不動」
+    } else if (!status.prtgCompleted && status.prtgProgressPhase === 'prtg-triggered' && status.prtgProgressTotal === 0 && status.prtgProgressDone > 0) {
+        prtgCustomLabel = `${prtgPhaseLabel}　已取 ${status.prtgProgressDone} 個 sensor（等待分析結果）`;
+    } else if (status.prtgCompleted) {
+        // prtg-done(0,0) 會保留前一階段的進度；那可能是「同步 20 台中的 20 台」，
+        // 不能把它解讀成「取了 20 個 sensor」。數值結果應讀執行詳情。
+        if (prtgModuleEnabled !== true) {
+            prtgCustomLabel = 'PRTG 擷取　未啟用';
+        } else if (prtgFetchStrategy === 'conservative') {
+            prtgCustomLabel = 'PRTG 擷取　已完成；保守策略的數值由快照累積，歷史數值請用回填';
         } else {
-            localBar.classList.add('progress-bar-striped', 'progress-bar-animated');
-            localBar.style.width = '100%';
-            localBar.title = '準備中…';
-            localText.textContent = '準備中…';
+            prtgCustomLabel = 'PRTG 擷取　已完成；實際數值筆數與感測器數請看執行詳情';
         }
     }
 
-    // 主進度（NetIQ）：回饋十七輪批次E 前是「執行中就無條件顯示，total=0 畫不定進度」——那時
-    // 本機與 NetIQ 依序執行，這條「準備中」占位最多只會出現在本機剛跑完、NetIQ 還沒回報第一次
-    // 進度的短暫空檔。並行後兩者同時開跑，若這次執行根本沒有 NetIQ 主機（NetiqPipelineService
-    // 一開始就直接 return，永遠不會呼叫 Report("netiq",...)），這個「準備中」會卡在畫面上長達
-    // 整段本機執行時間，變成誤導（瀏覽器實測跑一次純本機執行時抓到）。改成與本機／子進度同一套
-    // 「有回報過才顯示」：沒有 NetIQ 工作時這條軌乾脆不出現，比一直閃著假的「準備中」誠實。
-    if (!status.progressPhase) {
-        wrap.classList.add('d-none');
-        text.classList.add('d-none');
-    } else {
-        wrap.classList.remove('d-none');
-        text.classList.remove('d-none');
+    updateProgressBar(
+        { wrapEl: prtgWrap, barEl: prtgBar, textEl: prtgText },
+        status.isRunning && (!!status.prtgProgressPhase || !!status.prtgCompleted),
+        status.prtgProgressDone,
+        status.prtgProgressTotal,
+        prtgPhaseLabel,
+        PROGRESS_PHASE_UNIT[status.prtgProgressPhase] ?? 'sensor',
+        prtgCustomLabel,
+        status.prtgCompleted
+    );
+}
 
-        if (status.progressTotal > 0) {
-            const pct = Math.min(100, Math.round((status.progressDone / status.progressTotal) * 100));
-            const unit = PROGRESS_PHASE_UNIT[status.progressPhase] ?? '主機日';
-            const label = `${PROGRESS_PHASE_LABEL[status.progressPhase] ?? status.progressPhase}　${status.progressDone} / ${status.progressTotal} ${unit}`;
-            bar.classList.remove('progress-bar-striped', 'progress-bar-animated');
-            bar.style.width = `${pct}%`;
-            bar.title = label;
-            text.textContent = label;
-        } else {
-            bar.classList.add('progress-bar-striped', 'progress-bar-animated');
-            bar.style.width = '100%';
-            bar.title = '準備中…';
-            text.textContent = '準備中…';
-        }
-    }
+// ── PRTG 卡：模組狀態與結構同步摘要（回饋第 40 輪批次A）────────────────
 
-    // 子進度：沒有回報過（subProgressPhase 為 null，如純本機執行、或 NetIQ 還沒進到 AI 消化階段）
-    // 就整組隱藏，不畫一條空的第二軌出來
-    if (!status.subProgressPhase) {
-        subWrap.classList.add('d-none');
-        subText.classList.add('d-none');
+let prtgSyncTimer = null;
+
+/**
+ * 「尚未同步」與「同步到 0 筆」是兩件事，文案必須分得出來——
+ * 前者要引導使用者去按同步，後者代表按過了但 PRTG 上沒有對得上的裝置。
+ */
+function renderPrtgSyncSummary(status) {
+    const el = document.getElementById('prtg-sync-summary');
+    if (!el) return;
+
+    if (status.isRunning) {
+        el.textContent = '同步中…';
         return;
     }
-    subWrap.classList.remove('d-none');
-    subText.classList.remove('d-none');
 
-    if (status.subProgressTotal > 0) {
-        const subPct = Math.min(100, Math.round((status.subProgressDone / status.subProgressTotal) * 100));
-        const subUnit = PROGRESS_PHASE_UNIT[status.subProgressPhase] ?? '主機日';
-        const subLabel = `${PROGRESS_PHASE_LABEL[status.subProgressPhase] ?? status.subProgressPhase}　` +
-                         `${status.subProgressDone} / ${status.subProgressTotal} ${subUnit}`;
-        subBar.classList.remove('progress-bar-striped', 'progress-bar-animated');
-        subBar.style.width = `${subPct}%`;
-        subBar.title = subLabel;
-        subText.textContent = subLabel;
-    } else {
-        subBar.classList.add('progress-bar-striped', 'progress-bar-animated');
-        subBar.style.width = '100%';
-        subBar.title = '準備中…';
-        subText.textContent = '準備中…';
+    if (!status.lastCompletedAt) {
+        el.textContent = '尚未同步';
+        return;
     }
+
+    if (!status.lastSuccess) {
+        el.textContent = `${formatDateTime(status.lastCompletedAt)} 未成功`;
+        return;
+    }
+
+    const sourceLabel = status.lastSource === 'nightly' ? '（夜間取數）' : '（手動）';
+    // 時間與對應數各成一段：窄卡片換行時整段換到下一行，不會把「台」單獨擠到第二行
+    const when = document.createElement('span');
+    when.className = 'lf-kv__part';
+    when.textContent = `${formatDateTime(status.lastCompletedAt)}${sourceLabel}`;
+    const mapped = document.createElement('span');
+    mapped.className = 'lf-kv__part';
+    mapped.textContent = prtgHostMapSummary(status);
+    el.replaceChildren(when, mapped);
+}
+
+async function refreshPrtgSyncStatus(options) {
+    const background = options?.background === true;   // 簽章不用解構：測試以第一個大括號擷取函式主體
+    if (!canMaintainSchedule) {
+        // 端點需要 Maintain：不送請求（否則每次輪詢都被拒並寫一筆被拒稽核）
+        const summaryEl = document.getElementById('prtg-sync-summary');
+        if (summaryEl) summaryEl.textContent = NEEDS_MAINTAIN_TEXT;
+        return;
+    }
+    try {
+        const status = await api.get('/api/admin/settings/prtg-structure-sync/status', { silent: true, background });
+        renderPrtgSyncSummary(status);
+
+        // 停止鈕只在真的有東西可停時出現：沒有執行中時後端一律回 409。
+        // 這裡會動 d-none，而 data-maintain-only 的隱藏也是靠 d-none——沒有 Maintain 時
+        // 不能碰它，否則輪詢會把唯讀使用者看不到的停止鈕重新露出來。
+        const cancelBtn = document.getElementById('prtg-sync-cancel');
+        if (cancelBtn && canMaintainSchedule) {
+            cancelBtn.classList.toggle('d-none', !status.isRunning);
+            if (!status.isRunning) cancelBtn.disabled = false;
+        }
+
+        if (status.isRunning) {
+            if (!prtgSyncTimer) prtgSyncTimer = pollWhile(() => refreshPrtgSyncStatus({ background: true }), 3000);
+        } else if (prtgSyncTimer) {
+            prtgSyncTimer.stop();
+            prtgSyncTimer = null;
+        }
+    } catch {
+        // 失敗時不干擾整體頁面
+    }
+}
+
+function bindPrtgSync() {
+    const cancelBtn = document.getElementById('prtg-sync-cancel');
+    cancelBtn?.addEventListener('click', async () => {
+        const restore = withBusy(cancelBtn, '停止中');
+        try {
+            await api.post('/api/admin/settings/prtg-structure-sync/cancel', {});
+            toast('已送出停止要求，進行中的查詢會被中斷', 'success');
+            await refreshPrtgSyncStatus();
+        } catch {
+            // 錯誤已由 api.js 顯示
+        } finally {
+            restore();
+        }
+    });
+}
+
+/** PRTG 模組總開關的狀態文字：關閉時整條路徑短路，畫面要說得出來。 */
+function renderPrtgModuleState(enabled, scope, strategy = prtgFetchStrategy, credentialState = null) {
+    prtgModuleEnabled = enabled;
+    const el = document.getElementById('prtg-module-state');
+    if (el) {
+        // 啟用時把生效範圍一起說出來——「已啟用」三個字看不出夜間到底會抓哪些主機；
+        // 憑證解不開時改說憑證問題（夜間會因此略過 PRTG，不能讓卡片只寫「已啟用」）
+        el.textContent = prtgModuleStateText(enabled, scope, strategy, credentialState);
+        el.classList.toggle('text-muted', !enabled);
+    }
+
+    // 未啟用時指路
+    document.getElementById('prtg-disabled-hint')?.classList.toggle('d-none', enabled === true);
+    // 已啟用但憑證解不開：指到 PRTG 維護頁「連線」頁籤重新輸入
+    document.getElementById('prtg-credential-hint')?.classList.toggle('d-none', !(enabled === true && credentialState === 'undecryptable'));
+}
+
+function renderAiScheduleProgress(status) {
+    const wrap = document.getElementById('schedule-ai-progress-wrap');
+    const bar = document.getElementById('schedule-ai-progress-bar');
+    const text = document.getElementById('schedule-ai-progress-text');
+
+    updateProgressBar(
+        { wrapEl: wrap, barEl: bar, textEl: text },
+        status.isRunning,
+        status.progressDone,
+        status.progressTotal,
+        'AI 分析',
+        status.unitText ?? '件'
+    );
 }
 
 /**
  * 閒置時的「上次執行結果」（docs/archive/FEEDBACK-7-PLAN.md）：站台重啟後 lastRunEndedAt 為 null，
- * 顯示「—」即可——完整歷史查執行總表，這裡只回答「剛剛那次到底成不成功」。
+ * 顯示「—」即可。此處回報主程序是否正常結束；各來源、AI 與後續工作是否完整由執行總表判斷。
  * 使用者手動取消不算失敗（AnalysisOrchestrator 把取消也回報成 Success=false，
  * FailureMessage="使用者取消"），這裡特判成中性語氣，不用紅字嚇人。
  */
-function renderLastRunOutcome(messageEl, status) {
-    if (!status.lastRunEndedAt) {
-        messageEl.textContent = '';
-        messageEl.classList.remove('text-danger');
-        messageEl.classList.add('text-muted');
+function setMessageTone(messageEl, failed) {
+    messageEl.classList.toggle('lf-text-alert', failed);
+    messageEl.classList.toggle('lf-text-meta', !failed);
+}
+
+function renderLastRunOutcome(messageEl, status, operation = '主程序') {
+    const endedAt = status.lastRunEndedAt ?? status.completedAt;
+    if (!endedAt) {
+        messageEl.textContent = status.latestMessage ?? '';
+        setMessageTone(messageEl, false);
         return;
     }
 
-    const when = formatDateTime(status.lastRunEndedAt);
-    if (status.lastRunSuccess) {
-        messageEl.textContent = `上次執行：成功（${status.lastRunTriggerText}，${when}）`;
-        messageEl.classList.remove('text-danger');
-        messageEl.classList.add('text-muted');
-    } else if (status.lastRunMessage === '使用者取消') {
-        messageEl.textContent = `上次執行：已停止（${status.lastRunTriggerText}，${when}）`;
-        messageEl.classList.remove('text-danger');
-        messageEl.classList.add('text-muted');
+    const when = formatDateTime(endedAt);
+    if (status.lastRunSuccess === true) {
+        const trigger = status.lastRunTriggerText ? `（${status.lastRunTriggerText}，${when}）` : `（${when}）`;
+        messageEl.textContent = `上次${operation}：正常結束${trigger}；各來源與待補工作請看執行總表。`;
+        setMessageTone(messageEl, false);
+    } else if (status.lastRunSuccess == null) {
+        messageEl.textContent = `上次${operation}：結果未知（${when}）；請看執行總表核對。`;
+        setMessageTone(messageEl, false);
+    } else if (status.lastRunMessage === '使用者取消' || status.lastRunMessage === '執行已停止（優雅停止）。') {
+        const trigger = status.lastRunTriggerText ? `（${status.lastRunTriggerText}，${when}）` : `（${when}）`;
+        messageEl.textContent = `上次${operation}：已停止${trigger}`;
+        setMessageTone(messageEl, false);
     } else {
-        messageEl.textContent = `上次執行：失敗（${status.lastRunTriggerText}，${when}）— ${status.lastRunMessage ?? ''}`;
-        messageEl.classList.remove('text-muted');
-        messageEl.classList.add('text-danger');
+        const trigger = status.lastRunTriggerText ? `（${status.lastRunTriggerText}，${when}）` : `（${when}）`;
+        messageEl.textContent = `上次${operation}：失敗${trigger}— ${status.lastRunMessage ?? ''}`;
+        setMessageTone(messageEl, true);
     }
 }
 
@@ -885,37 +2074,109 @@ document.getElementById('schedule-stop')?.addEventListener('click', async () => 
     });
     if (!confirmed) return;
 
+    // 防連點（回饋四十五輪批次A2）：第二下會打到已無執行中的後端而吐紅字
+    const stopBtn = document.getElementById('schedule-stop');
+    const restore = withBusy(stopBtn, '停止中');
     try {
         await api.post('/api/admin/schedule/cancel', {});
         toast('已送出停止要求', 'success');
         await refreshScheduleStatus();
     } catch {
         // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
+    }
+});
+
+document.getElementById('schedule-ai-run-now')?.addEventListener('click', async () => {
+    const btn = document.getElementById('schedule-ai-run-now');
+    const restore = withBusy(btn, '啟動中');
+    try {
+        const result = await api.post('/api/admin/schedule/ai-run', { forceRerun: false });
+        toast(result.message, result.started ? 'success' : 'warning');
+        await refreshScheduleStatus();
+    } catch {
+        // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
+    }
+});
+
+document.getElementById('schedule-ai-stop')?.addEventListener('click', async () => {
+    const confirmed = await confirmAction({
+        title: '停止 AI 分析',
+        message: '將優雅停止目前進行中的 AI 分析（停在單筆邊界，已完成的部分保留）。要繼續嗎？',
+        confirmText: '停止',
+        confirmVariant: 'danger'
+    });
+    if (!confirmed) return;
+
+    // 防連點（回饋四十五輪批次A2）：同取數卡的停止鈕
+    const aiStopBtn = document.getElementById('schedule-ai-stop');
+    const restore = withBusy(aiStopBtn, '停止中');
+    try {
+        await api.post('/api/admin/schedule/ai-cancel', {});
+        toast('已送出停止 AI 分析要求', 'success');
+        await refreshScheduleStatus();
+    } catch {
+        // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
+    }
+});
+
+document.getElementById('schedule-ai-force-rerun')?.addEventListener('click', () => {
+    aiRerunModal?.show();
+});
+
+document.getElementById('schedule-ai-rerun-confirm')?.addEventListener('click', async () => {
+    const confirmBtn = document.getElementById('schedule-ai-rerun-confirm');
+    const restore = withBusy(confirmBtn, '啟動中');
+    try {
+        const result = await api.post('/api/admin/schedule/ai-run', { forceRerun: true });
+        toast(result.message, result.started ? 'success' : 'warning');
+        aiRerunModal?.hide();
+        await refreshScheduleStatus();
+    } catch {
+        // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
     }
 });
 
 // ── 立即執行（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.4，「host」範圍另放在主機詳情頁）──────
 
 let runNowPreviewDebounce = null;
+let runNowAiDisabled = null;
+/** 執行總表「補跑這些主機」帶入的主機名單（scope=hosts 時送出）；一般的立即執行為空 */
+let runNowHostNames = [];
 
 const RERUN_MODE_CONFIG = {
     None: {
         label: '只補跑失敗或未執行（預設）',
+        rebuilds: '缺漏或失敗日',
+        keeps: '已有的成功結果與處理結論',
         variant: null,
         consequence: ''
     },
     Unhandled: {
         label: '重新分析未處理的日子',
+        rebuilds: '未處理日的分析、AI 判讀與深度分析',
+        keeps: '已指派、已完成的日子',
         variant: 'warning',
         consequence: '將刪除選定日子中「沒有人處理過」的既有分析結果（含 AI 判讀與深度分析）並以目前的規則重新產生。來源已無資料的日子會保留原結果。'
     },
     UnhandledAndAssigned: {
         label: '重新分析未處理與處理中的日子',
+        rebuilds: '未處理與處理中日的分析結果',
+        keeps: '已完成的日子與處理結論',
         variant: 'warning',
         consequence: '除了未處理的日子，已指派但尚未完成處理的日子也會被刪除並重新分析。處理結論本身不會被刪除，同一個問題會自動接回。'
     },
     All: {
         label: '全部重新分析（含已處理完的）',
+        rebuilds: '所有選定日的分析結果',
+        keeps: '處理結論；問題不再出現時原紀錄可能失去對應',
         variant: 'danger',
         consequence: '已處理完成的日子也會被刪除重建：這些日子的既有分析結果（含 AI 判讀與深度分析）會被刪除，並以目前的規則重新產生。處理結論本身不會被刪除，同一個問題會自動接回；若新規則不再產生該問題，舊的處理紀錄會成為孤兒紀錄保留在歷史中。'
     }
@@ -923,32 +2184,45 @@ const RERUN_MODE_CONFIG = {
 
 function updateRerunModeUI() {
     const rerunMode = document.getElementById('run-now-rerun-mode')?.value || 'None';
-    const daysWrap = document.getElementById('run-now-rerun-days-wrap');
     const warningEl = document.getElementById('run-now-rerun-warning');
     const config = RERUN_MODE_CONFIG[rerunMode];
+    const rebuildsEl = document.getElementById('run-now-rerun-rebuilds');
+    const keepsEl = document.getElementById('run-now-rerun-keeps');
+    if (rebuildsEl) rebuildsEl.textContent = config?.rebuilds ?? '';
+    if (keepsEl) keepsEl.textContent = config?.keeps ?? '';
 
     if (!config || rerunMode === 'None') {
-        if (daysWrap) daysWrap.hidden = true;
         if (warningEl) {
             warningEl.hidden = true;
             warningEl.textContent = '';
         }
     } else {
-        if (daysWrap) daysWrap.hidden = false;
         if (warningEl) {
-            warningEl.className = `alert alert-${config.variant} py-2 px-3 mb-3`;
-            warningEl.textContent = config.consequence;
+            warningEl.className = 'mb-3';
+            warningEl.replaceChildren(statusNote(config.variant === 'danger' ? 'error' : 'warning', config.consequence));
             warningEl.hidden = false;
         }
     }
 }
 
+function updateRunNowAiDisabledHint() {
+    const hint = document.getElementById('run-now-ai-disabled-hint');
+    if (!hint) return;
+    const rerunMode = document.getElementById('run-now-rerun-mode')?.value || 'None';
+    const show = runNowAiDisabled === true && rerunMode === 'None';
+    hint.textContent = show ? 'AI 未設定，此模式僅補跑失敗或未執行項目。' : '';
+    hint.hidden = !show;
+}
+
 document.getElementById('schedule-run-now')?.addEventListener('click', () => {
     document.getElementById('run-now-form').reset();
+    runNowHostNames = [];
+    document.getElementById('run-now-scope-hosts-row').classList.add('d-none');
     document.getElementById('run-now-scope-all').checked = true;
     document.getElementById('run-now-segment-field').classList.add('d-none');
     updateRerunModeUI();
     updateRunNowPreview();
+    refreshScheduleStatus();
     runNowModal.show();
 });
 
@@ -981,6 +2255,8 @@ async function updateRunNowPreview() {
     const onlyMissingOrFailed = rerunMode === 'None';
     const backfillDays = document.getElementById('run-now-backfill')?.value;
     const previewEl = document.getElementById('run-now-preview');
+    // Keep the hint synchronized even when the segment is empty and preview returns early.
+    updateRunNowAiDisabledHint();
 
     if (scope === 'segment' && !segment) {
         previewEl.textContent = '請輸入要執行的網段（如 192.168.0 或 192.168.0.0/24）。';
@@ -990,6 +2266,7 @@ async function updateRunNowPreview() {
 
     const params = new URLSearchParams({ scope });
     if (scope === 'segment') params.set('segment', segment);
+    if (scope === 'hosts') for (const name of runNowHostNames) params.append('hostNames', name);
     if (onlyMissingOrFailed) params.set('onlyMissingOrFailed', 'true');
     if (backfillDays) params.set('backfillDays', backfillDays);
 
@@ -1004,12 +2281,8 @@ async function updateRunNowPreview() {
         previewEl.textContent = text;
         previewEl.className = heavy ? 'alert alert-warning py-2 px-3 mb-0' : 'alert alert-secondary py-2 px-3 mb-0';
 
-        // 當 AI 未設定時，在「只補跑失敗或未執行的主機」選項旁顯示提示文字
-        const aiDisabledHint = document.getElementById('run-now-ai-disabled-hint');
-        if (aiDisabledHint) {
-            aiDisabledHint.textContent = result.aiDisabled ? 'AI 未設定，此選項僅補跑缺漏日' : '';
-            aiDisabledHint.hidden = !result.aiDisabled;
-        }
+        runNowAiDisabled = result.aiDisabled === true;
+        updateRunNowAiDisabledHint();
     } catch (err) {
         previewEl.textContent = err?.message || '無法預覽，請確認網段格式。';
         previewEl.className = 'alert alert-danger py-2 px-3 mb-0';
@@ -1024,21 +2297,58 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
     const backfillDays = document.getElementById('run-now-backfill').value;
     const rerunMode = document.getElementById('run-now-rerun-mode')?.value || 'None';
     const onlyMissingOrFailed = rerunMode === 'None';
-    const rerunDaysInput = document.getElementById('run-now-rerun-days')?.value.trim();
-    const rerunDays = rerunMode !== 'None' && rerunDaysInput !== '' && !Number.isNaN(Number(rerunDaysInput))
-        ? Number(rerunDaysInput)
-        : null;
+    // 回望天數是缺漏補跑與重新分析共用的單一欄位（回饋三十四輪 C）：留空＝沿用設定天數
+    const days = backfillDays.trim() === '' ? null : Number(backfillDays);
+    if (days !== null && (!Number.isFinite(days) || days < 1)) {
+        toast('回望天數必須是大於等於 1 的整數。', 'warning');
+        return;
+    }
 
     if (rerunMode === 'UnhandledAndAssigned' || rerunMode === 'All') {
         const config = RERUN_MODE_CONFIG[rerunMode];
-        const daysText = rerunDays !== null ? `${rerunDays} 天` : '未指定';
+        const daysText = days !== null ? `${days} 天` : '沿用設定天數';
         const confirmed = await confirmAction({
             title: '確認重新分析',
             message: `模式：${config.label}\n回望天數：${daysText}\n\n${config.consequence}`,
             confirmText: '確定重新分析',
-            confirmVariant: config.variant
+            // 三種範圍都會刪除既有分析結果：確認鈕一律是危險樣式，輕重差別由上方提示框的顏色表達
+            confirmVariant: 'danger'
         });
         if (!confirmed) return;
+    }
+
+    // 「連線填好了卻忘了開擷取」是最常見的踩雷，執行前提醒一次。
+    // 完全沒設定 PRTG 的站台不提醒——每次手動執行都被問一次只會讓人麻痺。
+    if (prtgModuleEnabled !== true && prtgConnectionConfigured) {
+        const goOn = await confirmAction({
+            title: 'PRTG 尚未啟用',
+            message: '這次執行不會做 PRTG 擷取（連線已設定，但擷取未啟用）。\n'
+                + '要啟用請到 PRTG 維護頁「擷取參數」勾選「啟用 PRTG 擷取」並儲存。\n\n仍要開始執行嗎？',
+            confirmText: '仍要開始',
+            confirmVariant: 'primary'
+        });
+        if (!goOn) return;
+    }
+
+    // 一併補齊 PRTG 逐小時數值：只有保守策略才問（激進本來就逐顆取），勾選結果隨請求送出，
+    // 後端在同一趟結束前接續回填（回填若等這趟結束後另開，會被「取數執行中」擋下）
+    let includePrtgValues = false;
+    if (prtgModuleEnabled === true && days !== null && days > 1) {
+        if (prtgFetchStrategy === 'aggressive') {
+            if (scope === 'all') {
+                const confirmed = await confirmAction({
+                    title: 'PRTG 將逐日查詢歷史值',
+                    message: `PRTG 採激進策略：這次會對 ${days} 天的觸發主機逐顆查詢歷史值，可能耗時數小時並明顯增加 PRTG 負載。\n可先縮小回望天數，或到 PRTG 維護頁「擷取參數」改為保守策略。\n\n仍要開始執行嗎？`,
+                    confirmText: '仍要開始',
+                    confirmVariant: 'primary'
+                });
+                if (!confirmed) return;
+            }
+        } else {
+            const answer = await confirmRunWithPrtgValues(days, scope === 'segment' ? segment : null);
+            if (!answer.confirmed) return;
+            includePrtgValues = answer.includePrtgValues;
+        }
     }
 
     const submitButton = document.getElementById('run-now-submit');
@@ -1047,10 +2357,11 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         const result = await api.post('/api/admin/schedule/run', {
             scope,
             segment: scope === 'segment' ? segment : null,
-            backfillDays: backfillDays ? Number(backfillDays) : null,
+            hostNames: scope === 'hosts' ? runNowHostNames : null,
+            backfillDays: days,
             onlyMissingOrFailed,
             rerunMode,
-            rerunDays
+            includePrtgValues
         });
         toast(result.message, result.started ? 'success' : 'warning');
         if (result.started) {
@@ -1064,13 +2375,231 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
     }
 });
 
+/**
+ * 保守策略的立即執行確認框：多一個預設勾選的「一併補齊這 N 天的 PRTG 逐小時數值」。
+ * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組，版面比照 confirmAction。
+ * 估算取不到時只顯示不帶數字的勾選文字。
+ * @param {number} days 回望天數
+ * @param {string|null} segment 網段範圍（null＝全部主機）；估算只算那些主機
+ * @returns {Promise<{confirmed: boolean, includePrtgValues: boolean}>}
+ */
+function confirmRunWithPrtgValues(days, segment) {
+    return new Promise(resolve => {
+        const body = document.createElement('div');
+        const message = document.createElement('p');
+        message.className = 'lf-pre-line';
+        message.textContent = `PRTG 會補齊這 ${days} 天的狀態變更與規則評估，讓重跑的日子也帶到 PRTG 訊號。\n\n仍要開始執行嗎？`;
+
+        const check = document.createElement('div');
+        check.className = 'form-check mb-0';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'form-check-input';
+        input.id = 'run-now-include-prtg-values';
+        input.checked = true;
+        const label = document.createElement('label');
+        label.className = 'form-check-label';
+        label.htmlFor = input.id;
+        const baseText = `一併補齊這 ${days} 天的 PRTG 逐小時數值`;
+        label.textContent = `${baseText}（估算中…）`;
+        check.append(input, label);
+        body.append(message, check);
+
+        let confirmed = false;
+        showDetailModal({
+            title: 'PRTG 回望範圍',
+            body,
+            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
+        });
+
+        // showDetailModal 只有「關閉」鈕：改成「取消」並補上確認鈕，與 confirmAction 同一組按鈕
+        const modalEl = body.closest('.modal');
+        modalEl.querySelector('.modal-dialog').classList.add('modal-dialog-centered');
+        const footer = modalEl.querySelector('.modal-footer');
+        footer.querySelector('[data-bs-dismiss="modal"]').textContent = '取消';
+        const okButton = button('仍要開始', {
+            variant: 'primary',
+            size: null,
+            onClick: () => {
+                confirmed = true;
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+        });
+        footer.appendChild(okButton);
+        // 估算回來前先停用「仍要開始」：查詢量大時勾選要改成預設不勾，太早按會用到預設的勾選
+        okButton.disabled = true;
+
+        const params = new URLSearchParams({ days: String(days) });
+        if (segment) params.set('segment', segment);
+        api.get(`/api/admin/settings/prtg-estimate?${params}`, { silent: true, timeoutMs: 15000 })
+            .then(estimate => {
+                okButton.disabled = false;
+                label.textContent = baseText;
+                if (!estimate || !Number.isFinite(estimate.queries)) return;
+                if (estimate.blockedReason || estimate.sensors === 0) {
+                    input.checked = false;
+                    input.disabled = true;
+                    label.textContent = estimate.blockedReason
+                        ? `${baseText}（無法補：${estimate.blockedReason}）`
+                        : `${baseText}（沒有可補的 sensor：尚無已對應主機或白名單 sensor）`;
+                    return;
+                }
+                // 保守策略補的是全部已對應主機；量大時預設不勾，讓使用者看過估算再主動勾
+                const minutesText = estimate.minutes > 0 ? `，至少約 ${formatNumber(estimate.minutes)} 分鐘` : '';
+                label.textContent = `${baseText}（全部已對應主機 ${formatNumber(estimate.hosts)} 台、`
+                    + `sensor ${formatNumber(estimate.sensors)} 顆、約 ${formatNumber(estimate.queries)} 次查詢${minutesText}）`;
+                if (estimate.large) input.checked = false;
+            })
+            .catch(() => {
+                okButton.disabled = false;
+                label.textContent = baseText;
+                // 取不到估算就不顯示數字，勾選照常可用
+            });
+    });
+}
+
+// ── PRTG 擷取開關與歷史回填 ─────────────────────────────────────────────────
+
+
+let prtgBackfillPollTimer = null;
+let prtgBackfillCancelTarget = null;
+
+function renderPrtgBackfillStatus(status) {
+    const statusEl = document.getElementById('prtg-backfill-status');
+    const wrapEl = document.getElementById('prtg-backfill-progress-wrap');
+    const barEl = document.getElementById('prtg-backfill-progress-bar');
+    const textEl = document.getElementById('prtg-backfill-progress-text');
+
+    if (!statusEl) return;
+
+    // Capture only the authorized identity shown by this poll. A selected run requires its exact ID.
+    prtgBackfillCancelTarget = status.isRunning && typeof status.runId === 'string' && status.runId.trim() &&
+        ['full', 'tail', 'selected'].includes(status.runKind)
+        ? { runId: status.runId, runKind: status.runKind } : null;
+
+    const dateStr = status.currentDate ? String(status.currentDate).slice(0, 10) : '';
+    // daysDone 是「已完成」天數，正在處理的是第 daysDone + 1 天
+    const currentDayNo = Math.min(status.daysDone + 1, status.daysTotal || 0);
+    const dayLabel = dateStr
+        ? `第 ${currentDayNo} / ${status.daysTotal} 天（${dateStr}）：sensor ${status.sensorsDone} / ${status.sensorsTotal}`
+        : `已完成 ${status.daysDone} / ${status.daysTotal} 天`;
+    // 逐裝置查狀態變更在逐日之前、可能要好幾分鐘：這段不顯示進度，畫面會一直停在 sensor 0 / 0
+    // stateChangesRead／stateChangesTotal 是「已完成台數／總台數」
+    let label = status.daysTotal > 0 ? dayLabel : null;
+    if (status.readingStateChanges) {
+        const done = status.stateChangesRead || 0;
+        const total = status.stateChangesTotal || 0;
+        label = total > 0
+            ? `讀取狀態變更：${formatNumber(done)} / ${formatNumber(total)} 台`
+            : `讀取狀態變更：${formatNumber(done)} 台`;
+    }
+
+    updateProgressBar(
+        { wrapEl, barEl, textEl },
+        status.isRunning,
+        status.daysDone,
+        status.daysTotal,
+        null,
+        '天',
+        label
+    );
+
+    // 停止鈕只在真的有東西可停時出現：沒有執行中時後端一律回 409。
+    // 這裡會動 d-none，而 data-maintain-only 的隱藏也是靠 d-none——沒有 Maintain 時
+    // 不能碰它，否則輪詢會把唯讀使用者看不到的停止鈕重新露出來。
+    const cancelBtn = document.getElementById('prtg-backfill-cancel');
+    if (cancelBtn && canMaintainSchedule) {
+        cancelBtn.classList.toggle('d-none', !prtgBackfillCancelTarget);
+        if (!status.isRunning) cancelBtn.disabled = false;
+    }
+
+    if (status.isRunning) {
+        setSpinnerText(statusEl, `回填中…${elapsedSinceText(status.startedAt)}${status.latestMessage ? ' ' + status.latestMessage : ''}`);
+        return;
+    }
+
+    if (!status.completedAt) {
+        // 從未回填過：空白會讓人以為欄位壞了，「—」又說不出是「沒做過」還是「取不到」
+        statusEl.textContent = '尚未回填';
+        return;
+    }
+    if (status.cancelled) {
+        statusEl.textContent = `上次執行：${formatDateTime(status.completedAt)} ■ 已停止`;
+        return;
+    }
+    statusEl.textContent = `上次執行：${formatDateTime(status.completedAt)} ` +
+        (status.success ? '✓ 完成（可至 PRTG 維護頁查看鏡像狀態）' : '✗ 執行中發生錯誤');
+}
+
+async function refreshPrtgBackfillStatus(options) {
+    const background = options?.background === true;   // 簽章不用解構：測試以第一個大括號擷取函式主體
+    if (!canMaintainSchedule) {
+        // 端點需要 Maintain：不送請求（否則每次輪詢都被拒並寫一筆被拒稽核）
+        const statusEl = document.getElementById('prtg-backfill-status');
+        if (statusEl) statusEl.textContent = NEEDS_MAINTAIN_TEXT;
+        return;
+    }
+    let status;
+    try {
+        status = await api.get('/api/admin/settings/prtg-backfill/status', { silent: true, background });
+    } catch {
+        return;
+    }
+    renderPrtgBackfillStatus(status);
+
+    if (status.isRunning && !prtgBackfillPollTimer) {
+        prtgBackfillPollTimer = pollWhile(async () => {
+            const latest = await api.get('/api/admin/settings/prtg-backfill/status', { silent: true, background: true }).catch(() => null);
+            if (!latest) return;
+            renderPrtgBackfillStatus(latest);
+            if (!latest.isRunning) {
+                prtgBackfillPollTimer.stop();
+                prtgBackfillPollTimer = null;
+                return false;
+            }
+        }, 2000);
+    }
+}
+
+function bindPrtgBackfill() {
+    const cancelBtn = document.getElementById('prtg-backfill-cancel');
+    cancelBtn?.addEventListener('click', async () => {
+        const target = prtgBackfillCancelTarget;
+        if (!target) return;
+        const restore = withBusy(cancelBtn, '停止中');
+        try {
+            // Full/tail use the generic contract; selected never borrows a newer poll's identity.
+            await api.post('/api/admin/settings/prtg-backfill/cancel',
+                target.runKind === 'selected' ? { runId: target.runId } : null);
+            toast('已送出停止，回填會在目前這一步結束後停下', 'success');
+            await refreshPrtgBackfillStatus();
+        } catch {
+            // 錯誤已由 api.js 顯示
+        } finally {
+            restore();
+        }
+    });
+}
+
 // 三頁籤（回饋十七輪批次F-1）共用同一份天數篩選、同一次 load() 取回的資料——頁籤切換
 // 只是顯示/隱藏面板，不重新打 API（三個面板的資料本來就一起抓，見 load()）
-bindTabs(document.getElementById('runs-tabs'));
+// 天數與圖例只對三個報表頁籤有意義；切到「排程設定」時整組隱藏，
+// 留著會讓人以為那個天數也在篩設定。
+bindTabs(document.getElementById('runs-tabs'), {
+    hash: true,
+    onChange: (tab) => {
+        document.getElementById('runs-toolbar')?.classList.toggle('d-none', tab === 'settings');
+    }
+});
 
 loadSchedule();
-guardLoad([
-    document.getElementById('run-summary'),
-    document.getElementById('run-errors'),
-    document.getElementById('run-list')
-], load);
+initExportButton();
+bindPrtgBackfill();
+bindPrtgSync();
+refreshPrtgBackfillStatus();
+refreshPrtgSyncStatus();
+reloadRuns();
+
+// PRTG 維護頁「最近一次排程驗收」的「檢視執行」（core/prtg-acceptance.js）：?run=<id> 直接開該趟執行詳情
+const linkedRunId = new URLSearchParams(location.search).get('run');
+if (/^\d+$/.test(linkedRunId ?? '')) showDetail(Number(linkedRunId));

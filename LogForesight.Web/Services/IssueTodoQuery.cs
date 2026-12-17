@@ -1,4 +1,5 @@
 using LogForesight.Core.Analysis;
+using LogForesight.Core.Time;
 using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Services;
@@ -21,15 +22,23 @@ public class IssueTodoQuery
 
     private readonly IIssueAggregateQuery _aggregates;
     private readonly OccurrenceStatusResolver _statusResolver;
+    private readonly IIssueExclusionSource _exclusions;
+    private readonly ActionableSnapshotCache? _cache;
+    private readonly TimeProvider _clock;
 
-    public IssueTodoQuery(IIssueAggregateQuery aggregates, OccurrenceStatusResolver statusResolver)
+    public IssueTodoQuery(IIssueAggregateQuery aggregates, OccurrenceStatusResolver statusResolver,
+        IIssueExclusionSource exclusions, ActionableSnapshotCache? cache = null, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _aggregates = aggregates;
         _statusResolver = statusResolver;
+        _exclusions = exclusions;
+        _cache = cache;
     }
 
+    /// <summary>單次彙總：本次呼叫取一次靜音排除條件（靜音問題不進待辦）。</summary>
     public IssueTodoDto Build(DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds, IReadOnlySet<string>? riskLevels = null) =>
-        Aggregate(ResolveActionable(from, to, visibleHostIds, riskLevels));
+        Aggregate(ResolveActionable(_exclusions.Current(), from, to, visibleHostIds, riskLevels, null));
 
     /// <summary>
     /// 解析一次、彙總多次（回饋十九輪批次I 體檢修正）：儀表板的全站 KPI 與逐群組的
@@ -39,29 +48,47 @@ public class IssueTodoQuery
     /// <c>IssueHandlingRollupQuery</c> 註解裡點名要避免的那種 N+1。呼叫端改為：
     /// 對全站可見範圍解析一次，再用 <see cref="Aggregate"/> 對各群組的主機子集各自彙總。
     /// </summary>
-    public List<ResolvedOccurrence> ResolveActionable(
+    /// <param name="exclusion">呼叫端同一次請求取得的靜音排除條件（儀表板與同頁其他查詢共用一份）</param>
+    public IReadOnlyList<ResolvedOccurrence> ResolveActionable(
+        IssueExclusion exclusion,
         DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds,
-        IReadOnlySet<string>? riskLevels = null,
-        IReadOnlySet<IssueSeverity>? visibleSeverities = null)
+        IReadOnlySet<string>? riskLevels,
+        IReadOnlySet<IssueSeverity>? visibleSeverities)
     {
-        var occurrences = _aggregates.ActionableOccurrences(
-            from, to, visibleHostIds, riskLevels: riskLevels, visibleSeverities: visibleSeverities);
-        if (occurrences.Count == 0) return new List<ResolvedOccurrence>();
+        // 跨請求快取：鍵含資料版本戳，同版本下不同外層鍵的請求共用同一份快照，
+        // TTL 是背景寫入期間（版本戳不推進）的上限——理由詳見 ActionableSnapshotCache
+        var cacheVersion = _cache?.Version ?? 0;
+        var cacheKey = _cache == null
+            ? null
+            : ActionableSnapshotCache.KeyOf(cacheVersion, from, to, visibleHostIds, riskLevels,
+                visibleSeverities?.Select(s => s.ToString()).ToList(), exclusion.CacheToken);
+        return cacheKey == null
+            ? Compute()
+            : _cache!.GetOrAdd(cacheKey, cacheVersion, Compute);
 
-        return _statusResolver.Resolve(occurrences, from, to);
+        // 空結果也要快取——「這段期間沒有可行動項目」同樣是花了整趟查詢換來的答案
+        List<ResolvedOccurrence> Compute()
+        {
+            var occurrences = _aggregates.ActionableOccurrences(
+                exclusion, from, to, visibleHostIds, riskLevels: riskLevels, visibleSeverities: visibleSeverities);
+            return occurrences.Count == 0
+                ? new List<ResolvedOccurrence>()
+                : _statusResolver.Resolve(occurrences, from, to);
+        }
     }
 
     /// <summary>純彙總（無 I/O）：問題計數以 (Source, EventId) 去重——同一個問題在多台主機
     /// 都未處理只算一個問題，「影響幾台」交給 AffectedHostCount 另外回答，
     /// 兩件事不要混在同一個數字裡。</summary>
-    public static IssueTodoDto Aggregate(IEnumerable<ResolvedOccurrence> resolved)
+    public IssueTodoDto Aggregate(IEnumerable<ResolvedOccurrence> resolved)
     {
+        var today = _clock.LocalToday();
         var openIssues = new HashSet<(string Source, int EventId)>(IssueComparer);
         var inProgressIssues = new HashSet<(string, int)>(IssueComparer);
         var overdueIssues = new HashSet<(string, int)>(IssueComparer);
-        var openHosts = new HashSet<long>();
+        var resolvedList = resolved as IReadOnlyCollection<ResolvedOccurrence> ?? resolved.ToList();
 
-        foreach (var r in resolved)
+        foreach (var r in resolvedList)
         {
             var signature = IssueSignatureKey.TryParseSignature(r.Occurrence.IssueKey);
             if (signature == null) continue;
@@ -70,7 +97,6 @@ public class IssueTodoQuery
             {
                 case HostIssueStatus.Open:
                     openIssues.Add(signature.Value);
-                    openHosts.Add(r.Occurrence.HostId);
                     break;
                 case HostIssueStatus.Processing:
                     inProgressIssues.Add(signature.Value);
@@ -79,8 +105,14 @@ public class IssueTodoQuery
 
             // 逾期是「處理中但預計完成日已過」，獨立於三態之外——in_progress 本身不分「按時」
             // 與「拖過頭」，這裡補上這一層，供批次H 郵件的逾期區塊共用同一個口徑
-            if (IsOverdueInProgress(r)) overdueIssues.Add(signature.Value);
+            if (IsOverdueInProgress(r, today)) overdueIssues.Add(signature.Value);
         }
+
+        // 影響台數＝未處理問題在母體內出現過的全部主機（與問題查詢下鑽的 distinctHostCount 同口徑）
+        var openHosts = resolvedList
+            .Where(r => IssueSignatureKey.TryParseSignature(r.Occurrence.IssueKey) is { } sig && openIssues.Contains(sig))
+            .Select(r => r.Occurrence.HostId)
+            .ToHashSet();
 
         return new IssueTodoDto
         {
@@ -93,9 +125,8 @@ public class IssueTodoQuery
 
     /// <summary>逾期＝處理中但預計完成日已過。internal 供 <c>MailIssueDigest</c>（回饋十九輪批次H）
     /// 共用同一個口徑，不是各自訂一套逾期規則（見上方呼叫處註解）。</summary>
-    internal static bool IsOverdueInProgress(ResolvedOccurrence r)
+    internal static bool IsOverdueInProgress(ResolvedOccurrence r, DateTime today)
     {
-        var today = DateTime.Today;
         if (r.OpenCase != null)
             return r.OpenCase.Status == IssueHandlingStatuses.InProgress && r.OpenCase.DueDate?.Date < today;
 

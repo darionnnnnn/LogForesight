@@ -15,6 +15,25 @@ public interface IHostStore
 {
     List<WebHost> GetAll();
 
+    /// <summary>Capture a bounded immutable catalogue view for PRTG and visibility consumers.</summary>
+    PrtgHostSnapshot CapturePrtgSnapshot()
+    {
+        var before = DataVersion;
+        var hosts = GetAll();
+        var after = DataVersion;
+        if (before != after)
+            throw new InvalidDataException("Host catalogue changed while its compatibility snapshot was being captured.");
+        return PrtgHostSnapshot.FromWebHosts(hosts, after);
+    }
+
+    /// <summary>Capacity-aware snapshot hook. Production HostStore reserves and validates raw JSON before materializing it.</summary>
+    PrtgHostSnapshot CapturePrtgSnapshot(LogForesight.Core.Service.PrtgCalibrationCaptureBudget budget)
+    {
+        var snapshot = CapturePrtgSnapshot();
+        budget.Charge(snapshot.Hosts.Count * 1024L, "bounded compatibility host snapshot");
+        return snapshot;
+    }
+
     /// <summary>
     /// 主機資料的版本；內容每被寫入一次就前進（回饋二十七輪作業 F）。
     /// 供上層快取判定「用主機清單建出來的索引要不要重建」——刻意探測版本而不設 TTL：
@@ -135,6 +154,15 @@ public interface IGroupAccessStore
     /// <summary>整組取代某使用者群組可存取的主機群組</summary>
     void SetForUserGroup(long userGroupId, IEnumerable<long> hostGroupIds);
 
+    /// <summary>
+    /// 增減式寫入：在同一次讀改寫內，以「當下」的授權狀態套用 <paramref name="grant"/> 與 <paramref name="revoke"/>。
+    /// 不吃整份清單，兩個各持舊畫面的管理員才不會互相覆蓋。已存在的再授權、本來沒有的再收回都不算變更。
+    /// </summary>
+    GroupAccessChange ApplyChange(long userGroupId, IReadOnlyCollection<long> grant, IReadOnlyCollection<long> revoke);
+
     /// <summary>整份取代（CSV 匯入 group_access.csv 的全量取代語意）</summary>
     void ReplaceAll(IEnumerable<GroupAccess> accesses);
 }
+
+/// <summary><see cref="IGroupAccessStore.ApplyChange"/> 的結果：實際增加、實際收回與套用後的完整清單</summary>
+public sealed record GroupAccessChange(List<long> Added, List<long> Removed, List<long> Final);

@@ -35,7 +35,7 @@
 
 <div class="lf-card">
     <div class="lf-card__header">
-        <h2 class="lf-card__title">使用者 <span class="text-muted small" id="user-count"></span></h2>
+        <h2 class="lf-card__title">使用者 <span class="lf-text-meta" id="user-count"></span></h2>
     </div>
     <div class="lf-card__body p-0" id="user-list"></div>
     <div class="lf-card__body pt-0">
@@ -44,7 +44,7 @@
 </div>
 
 <!-- 編輯對話框 -->
-<div class="modal fade" id="user-modal" tabindex="-1">
+<div class="modal fade" id="user-modal" tabindex="-1" aria-labelledby="user-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
@@ -53,6 +53,7 @@
             </div>
             <form id="user-form" novalidate>
                 <div class="modal-body">
+                    <div class="mb-3 d-none" id="user-conflict" aria-live="polite"></div>
                     <div class="btn-group btn-group-sm mb-3 d-none" id="user-mode-toggle" role="group" aria-label="新增筆數">
                         <button type="button" class="btn btn-outline-secondary active" data-mode="single">單筆</button>
                         <button type="button" class="btn btn-outline-secondary" data-mode="batch">多筆</button>
@@ -60,13 +61,17 @@
 
                     <div class="row g-3 mb-3">
                         <div class="col-md-6" id="user-account-single-group">
-                            <label for="user-account" class="form-label">帳號 <span class="text-danger">*</span></label>
+                            <label for="user-account" class="form-label">帳號 <span class="lf-required-mark" aria-hidden="true">*</span></label>
+                            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                    data-bs-content="AD 帳號，例如 DOMAIN\user1。">
+                                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                            </button>
                             <input type="text" class="form-control" id="user-account" required />
-                            <div class="form-text">AD 帳號，例如 DOMAIN\user1。建立後不可修改。</div>
+                            <div class="form-text">建立後不可修改。</div>
                         </div>
 
                         <div class="col-12 d-none" id="user-account-batch-group">
-                            <label for="user-accounts-batch" class="form-label">帳號 <span class="text-danger">*</span></label>
+                            <label for="user-accounts-batch" class="form-label">帳號 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                                     data-bs-content="一行一個帳號（也接受逗號分隔）。顯示名稱預設為帳號本身，若之後以 AD 登入會自動補上真實姓名與 Email。">
                                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
@@ -94,12 +99,13 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">所屬群組</label>
+                        <span class="form-label d-inline-block" id="user-groups-label">所屬群組</span>
                         <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                                 data-bs-content="群組決定這個人的角色與可看見的主機。">
                             <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                         </button>
-                        <div id="user-groups" class="border rounded p-2" style="max-height: 200px; overflow-y: auto;"></div>
+                        <div id="user-groups" role="group" aria-labelledby="user-groups-label" class="border rounded p-2 lf-scroll-sm"></div>
+                        <div id="user-group-summary" class="lf-text-meta mt-2" role="status" aria-live="polite"></div>
                     </div>
                 </div>
                 <div class="modal-footer">

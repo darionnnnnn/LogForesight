@@ -5,59 +5,79 @@
     等前端 fetch 回來才替換會閃動，所以伺服器端就渲染好。
 *@
 @using Microsoft.AspNetCore.Mvc.ViewFeatures
+@using LogForesight.Web.Security
 @inject LogForesight.Web.Services.IBrandProvider Brand
 @{
     // 頁尾顯示版本號（docs/archive/HISTORY.md P1-4）：報修時能確認回報者手上的部署是哪個版本
     // （Directory.Build.props 的 <Version>，全專案共用同一個版本號）。
     var appVersion = typeof(LogForesight.Web.Configuration.WebAppSettings).Assembly.GetName().Version;
     var brand = Brand.Get();
+    // 報表頁在網址帶 display=wall 時設 ViewData["DisplayMode"]="wall"（大螢幕模式）；其他頁不設，<html> 完全不加類別
+    var wallMode = ViewData["DisplayMode"] as string == "wall";
 }
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" class="@(wallMode ? "lf-wall" : null)">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>@ViewData["Title"] - @brand.Name</title>
     <link rel="icon" href="~/favicon.ico" />
-    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <partial name="_Styles" />
     @* 站台掛載路徑（IIS 子 Application 時是 /LogForesight 這種前綴）：前端的連結組裝與
        API 呼叫靠它補前綴，見 wwwroot/js/core/paths.js 的 appUrl()。必須早於任何 module。 *@
-    <script>window.LF_BASE = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Context.Request.PathBase.ToUriComponent()));</script>
+    <script nonce="@Context.GetCspNonce()">window.LF_BASE = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Context.Request.PathBase.ToUriComponent()));</script>
+    @* JsonSerializer 預設 encoder 會跳脫 HTML 特殊字元；模組載入前提供單一顯示字典。 *@
+    <script nonce="@Context.GetCspNonce()">window.LF_LABELS = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(new {
+        categories = LogForesight.Core.Analysis.IssueCategoryNames.All,
+        severities = new Dictionary<string, string> { ["High"] = "高", ["Medium"] = "中", ["Low"] = "低" }
+    }));</script>
 </head>
 <body>
     <div class="lf-layout">
         <aside class="lf-sidebar lf-no-print">
             <partial name="_Brand" model="brand" view-data='new ViewDataDictionary(ViewData) { ["BrandVariant"] = "sidebar", ["BrandHref"] = Url.Content("~/") }' />
+            <button type="button" class="lf-mobile-menu-toggle" id="lf-mobile-menu" aria-controls="lf-nav" aria-expanded="false">選單</button>
             <nav class="lf-sidebar__nav" id="lf-nav"></nav>
             <div class="lf-sidebar__footer">
                 <div class="lf-sidebar__user">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#people"></use></svg>
                     <span id="lf-current-user" class="text-truncate"></span>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-light w-100" id="lf-logout">
+                <button type="button" class="btn btn-sm btn-outline-light" id="lf-logout">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#box-arrow-right"></use></svg>
                     登出
                 </button>
-                <div class="lf-sidebar__version text-muted small">v@(appVersion)</div>
+                <div class="lf-sidebar__version">v@(appVersion)</div>
             </div>
         </aside>
 
         <div class="lf-main">
             <header class="lf-topbar lf-no-print">
                 <h1 class="lf-topbar__title">@ViewData["Title"]</h1>
+                @* 主機快速搜尋：名稱或 IP，結果由伺服器依登入者的可見範圍過濾（core/host-quick-search.js）；載入後才顯示 *@
+                <div class="lf-host-search d-none lf-no-print" id="lf-host-search" role="search">
+                    <label for="lf-host-search-input" class="visually-hidden">搜尋主機（名稱或 IP）</label>
+                    <input type="search" id="lf-host-search-input" class="form-control form-control-sm" placeholder="搜尋主機（名稱或 IP）" autocomplete="off" aria-controls="lf-host-search-results">
+                    <div id="lf-host-search-results" class="lf-host-search__results d-none" aria-live="polite"></div>
+                </div>
                 <div class="btn-group btn-group-sm" role="group" aria-label="字級" id="lf-font-scale">
                     <button type="button" class="btn btn-outline-secondary" data-scale="small" title="小字級">小</button>
                     <button type="button" class="btn btn-outline-secondary" data-scale="medium" title="標準字級">中</button>
                     <button type="button" class="btn btn-outline-secondary" data-scale="large" title="大字級">大</button>
+                    <button type="button" class="btn btn-outline-secondary" data-scale="xlarge" title="特大字級">特大</button>
+                    <button type="button" class="btn btn-outline-secondary" data-scale="xxlarge" title="最大字級（適合寬螢幕）">最大</button>
                 </div>
             </header>
 
-            @* 回到啟動精靈提示列（回饋十八輪批次H）：從精靈「前往設定」點過來時顯示，
-               layout.js 依 ?from=setup 判斷是否要顯示，內容純前端組裝 *@
-            <div id="lf-setup-return-banner" class="d-none lf-no-print"></div>
+            @* 頁頂提醒區（F1c 提醒協調）：收納 setup、health、run activity，超出顯示摘要 *@
+            <div id="lf-top-alerts" class="lf-no-print">
+                <div id="lf-setup-return-banner" class="d-none lf-no-print"></div>
+                <div id="lf-health-banner" class="lf-no-print"></div>
+                <div id="lf-run-activity-banner" class="lf-no-print"></div>
+                <div id="lf-alerts-summary" class="d-none lf-no-print"></div>
+            </div>
 
-            <main class="lf-content">
+            <main class="lf-content@(ViewData["ContentWidth"] as string == "bounded" ? " lf-content--bounded" : "")">
                 @RenderBody()
             </main>
         </div>

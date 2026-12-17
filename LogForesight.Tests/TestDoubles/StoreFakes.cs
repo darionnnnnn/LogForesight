@@ -109,8 +109,12 @@ internal class FakeHostStore : IHostStore
         return existing;
     }
 
+    /// <summary>SetGroups 被呼叫的次數（真實 store 每次都是一次整份 blob 讀改寫）</summary>
+    public int SetGroupsCalls { get; private set; }
+
     public void SetGroups(long hostId, IEnumerable<long> groupIds)
     {
+        SetGroupsCalls++;
         var host = Get(hostId);
         if (host != null) host.GroupIds = groupIds.Distinct().ToList();
     }
@@ -283,6 +287,22 @@ internal class FakeGroupAccessStore : IGroupAccessStore
             _accesses.Add(new GroupAccess { UserGroupId = userGroupId, HostGroupId = hostGroupId });
     }
 
+    public GroupAccessChange ApplyChange(long userGroupId, IReadOnlyCollection<long> grant, IReadOnlyCollection<long> revoke)
+    {
+        var added = new List<long>();
+        var removed = new List<long>();
+        foreach (var id in grant.Distinct())
+        {
+            if (_accesses.Any(a => a.UserGroupId == userGroupId && a.HostGroupId == id)) continue;
+            _accesses.Add(new GroupAccess { UserGroupId = userGroupId, HostGroupId = id });
+            added.Add(id);
+        }
+        foreach (var id in revoke.Distinct())
+            if (_accesses.RemoveAll(a => a.UserGroupId == userGroupId && a.HostGroupId == id) > 0) removed.Add(id);
+        return new GroupAccessChange(added, removed,
+            _accesses.Where(a => a.UserGroupId == userGroupId).Select(a => a.HostGroupId).ToList());
+    }
+
     public void ReplaceAll(IEnumerable<GroupAccess> accesses) => _accesses = accesses.ToList();
 }
 
@@ -311,12 +331,43 @@ internal class FakeUserStore : IUserStore
         // 逐欄與 UserStore.Upsert 對齊（Account 原本漏抄）。
         // LastLoginAt 刻意不覆寫：唯一寫入點是 TouchLogin，
         // 讓 Upsert 帶進來的 null 蓋掉真實登入時間會讓「最近登入」永遠是空的
+        // SessionVersion 不抄；啟用轉停用時遞增（與 UserStore.Upsert 對齊）
+        if (existing.Active && !user.Active) existing.SessionVersion++;
         existing.Account = user.Account;
         existing.DisplayName = user.DisplayName;
         existing.Email = user.Email;
         existing.Active = user.Active;
         existing.GroupIds = user.GroupIds;
         return existing;
+    }
+
+    private readonly object _saveLock = new();
+
+    public UserSaveResult SaveIfUnchanged(WebUser user, string? expectedVersion, IReadOnlyCollection<long>? groupIds)
+    {
+        lock (_saveLock)
+        {
+            var existing = FindByAccount(user.Account);
+            if (existing == null)
+            {
+                user.UserId = _nextId++;
+                if (groupIds != null) user.GroupIds = groupIds.Distinct().ToList();
+                _users.Add(user);
+                return new UserSaveResult(null, user);
+            }
+
+            if (!string.Equals(expectedVersion, UserVersion.Of(existing), StringComparison.Ordinal))
+                throw ConcurrentUpdateException.StaleVersion();
+
+            var before = UserVersion.Snapshot(existing);
+            if (existing.Active && !user.Active) existing.SessionVersion++;
+            existing.Account = user.Account;
+            existing.DisplayName = user.DisplayName;
+            existing.Email = user.Email;
+            existing.Active = user.Active;
+            if (groupIds != null) existing.GroupIds = groupIds.Distinct().ToList();
+            return new UserSaveResult(before, existing);
+        }
     }
 
     public void SetGroups(long userId, IEnumerable<long> groupIds)
@@ -330,6 +381,23 @@ internal class FakeUserStore : IUserStore
         var user = Get(userId);
         if (user != null) user.LastLoginAt = at;
     }
+
+    // 替身把登入時間留在 WebUser.LastLoginAt（UserAdminService 查不到字典時退回的舊欄位），這裡回空
+    public IReadOnlyDictionary<long, DateTime> GetLastLogins() => new Dictionary<long, DateTime>();
+
+    public void SetDispatchPaused(long userId, bool paused)
+    {
+        var user = Get(userId);
+        if (user != null) user.DispatchPaused = paused;
+    }
+
+    public long BumpSessionVersion(long userId)
+    {
+        var user = Get(userId);
+        return user == null ? 0 : ++user.SessionVersion;
+    }
+
+    public long GetSessionVersion(WebUser user) => user.SessionVersion;
 }
 
 internal class FakeUserGroupStore : IUserGroupStore
@@ -361,7 +429,53 @@ internal class FakeUserGroupStore : IUserGroupStore
         return existing;
     }
 
+    public void SetDispatchPool(long groupId, bool inPool)
+    {
+        var group = Get(groupId);
+        if (group != null) group.DispatchPool = inPool;
+    }
+
     public void Delete(long groupId) => _groups.RemoveAll(g => g.GroupId == groupId);
+}
+
+/// <summary>
+/// 兩個記錄查詢替身共用的待補 AI 查詢：條件、排序與輕量投影都與 <c>EfAnalysisRecordStore.QueryPendingAi</c> 同語意。
+/// </summary>
+internal static class PendingAiFake
+{
+    public static List<DailyAnalysisRecord> Query(IEnumerable<DailyAnalysisRecord> records, int batchSize, PendingAiQuery? query)
+    {
+        if (batchSize <= 0) return new List<DailyAnalysisRecord>();
+        query ??= PendingAiQuery.All;
+        var pending = records.Where(r => r.AiPending && !r.DetailPruned &&
+            (query.From is not { } from || r.Date.Date >= from.Date) &&
+            (query.ToExclusive is not { } to || r.Date.Date < to.Date));
+        return (query.OldestFirst ? pending.OrderBy(r => r.Date.Date) : pending.OrderByDescending(r => r.Date.Date))
+            .ThenBy(r => r.HostId)
+            .ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
+            .Take(batchSize)
+            // 與正式實作同形狀（體檢輪）：QueryPendingAi 是不讀 ContentJson 的輕量投影——
+            // TrendAlerts/AuditEventCount 不填、CorrelationAlerts 是佔位字串。替身若回完整
+            // 紀錄，「補跑必須先完整載入」的缺陷在測試裡就永遠測不到。
+            .Select(r => new DailyAnalysisRecord
+            {
+                HostId = r.HostId,
+                Host = r.Host,
+                Date = r.Date,
+                RiskLevel = r.RiskLevel,
+                Headline = r.Headline,
+                ErrorCount = r.ErrorCount,
+                WarningCount = r.WarningCount,
+                DataIncomplete = r.DataIncomplete,
+                SecurityLogAvailable = r.SecurityLogAvailable,
+                AiAnalyzed = r.AiAnalyzed,
+                AiPending = r.AiPending,
+                DetailPruned = r.DetailPruned,
+                CorrelationAlerts = r.CorrelationAlerts.Count > 0 ? new List<string> { "(lightweight)" } : new List<string>(),
+                TopIssues = r.TopIssues
+            })
+            .ToList();
+    }
 }
 
 /// <summary>
@@ -372,11 +486,32 @@ internal class FakeAnalysisRecordQuery : IAnalysisRecordQuery
 {
     private readonly List<DailyAnalysisRecord> _records = new();
 
+    public Func<DateTime, DateTime, long, int, WorkflowRecoveryPage>? WorkflowRecoveryPageOverride { get; set; }
+    public List<int> WorkflowTakeRequests { get; } = new();
+    public int WorkflowRecoveryPageCalls { get; private set; }
+
     /// <summary>最近一次 Query() 收到的 filter（回饋十八輪批次A-4）：郵件下推測試斷言用，
     /// 確認 MailNotificationService 真的把 RiskLevels 帶進查詢，而不是只在記憶體篩。</summary>
     public RecordQueryFilter? LastFilter { get; private set; }
 
     public void Add(DailyAnalysisRecord record) => _records.Add(record);
+
+    public bool Remove(DailyAnalysisRecord record) => _records.Remove(record);
+
+    public List<DiskTrendEvidenceRecord> QueryDiskTrendEvidence(
+        IReadOnlyCollection<(long HostId, string SensorId)> hostSensors, DateTime from, DateTime to) =>
+        hostSensors.SelectMany(pair => _records
+                .Where(r => r.HostId == pair.HostId && r.Date.Date >= from.Date && r.Date.Date <= to.Date
+                    && r.TopIssues.Any(i => i.Source == "PRTG:disk_free_trend" && i.LogName == "PRTG"
+                        && i.EventId == 0 && i.EntryType == LogForesight.Core.Models.LogEntryType.Warning
+                        && i.EventKey == $"prtg:disk_free_trend:{pair.SensorId}"))
+                .OrderByDescending(r => r.Date)
+                .Take(1)
+                .Select(r => new DiskTrendEvidenceRecord(r.HostId, r.Date,
+                    pair.SensorId, r.TopIssues.First(i => i.Source == "PRTG:disk_free_trend" && i.LogName == "PRTG"
+                        && i.EventId == 0 && i.EntryType == LogForesight.Core.Models.LogEntryType.Warning
+                        && i.EventKey == $"prtg:disk_free_trend:{pair.SensorId}").SampleMessages?.FirstOrDefault())))
+            .ToList();
 
     public List<DailyAnalysisRecord> Query(RecordQueryFilter filter)
     {
@@ -388,6 +523,48 @@ internal class FakeAnalysisRecordQuery : IAnalysisRecordQuery
             .Where(r => filter.To == null || r.Date.Date <= filter.To.Value.Date)
             .Where(r => filter.RiskLevels == null || filter.RiskLevels.Count == 0 || filter.RiskLevels.Contains(r.RiskLevel))
             .ToList();
+    }
+
+    public List<NotificationWorkflowRecord> QueryNotificationWorkflowPage(DateTime from, DateTime to, long afterRecordId, int take) =>
+        _records.Where(record => record.RecordId > afterRecordId && record.Date.Date >= from.Date && record.Date.Date <= to.Date)
+            .OrderBy(record => record.RecordId).Take(take)
+            .Select(record => new NotificationWorkflowRecord(record.RecordId, record.HostId, record.Date, record.RiskLevel)).ToList();
+
+    public WorkflowRecoveryPage QueryWorkflowRecoveryPage(DateTime from, DateTime to, long afterRecordId, int take)
+    {
+        WorkflowRecoveryPageCalls++;
+        WorkflowTakeRequests.Add(take);
+        if (take is < 1 or > WorkflowRecoveryPage.MaximumRows) throw new ArgumentOutOfRangeException(nameof(take));
+        if (WorkflowRecoveryPageOverride != null) return WorkflowRecoveryPageOverride(from, to, afterRecordId, take);
+
+        var rows = _records.Where(record => record.RecordId > afterRecordId && record.Date.Date >= from.Date && record.Date.Date <= to.Date)
+            .OrderBy(record => record.RecordId).Take(take).ToList();
+        var valid = new List<DailyAnalysisRecord>();
+        var waiting = new List<WorkflowRecoveryWaitingHostDay>();
+        var capturedAtUtc = DateTime.UtcNow;
+        long bytes = 0;
+        foreach (var record in rows)
+        {
+            var payload = System.Text.Json.JsonSerializer.Serialize(record);
+            var payloadBytes = System.Text.Encoding.UTF8.GetByteCount(payload);
+            bytes += payloadBytes;
+            if (record.HostId <= 0)
+                waiting.Add(new WorkflowRecoveryWaitingHostDay(record.RecordId, record.HostId, record.Date,
+                    "recovery-host-id-invalid", payload.Length, 0, capturedAtUtc));
+            else if (payloadBytes > WorkflowRecoveryPage.MaximumPayloadBytes)
+                waiting.Add(new WorkflowRecoveryWaitingHostDay(record.RecordId, record.HostId, record.Date,
+                    "recovery-payload-over-limit", payload.Length, 0, capturedAtUtc));
+            else valid.Add(record);
+        }
+        var revisions = valid.Where(record => record.RecordId > 0).ToDictionary(record => record.RecordId, _ => 0L);
+        return new WorkflowRecoveryPage(valid, waiting, rows.Count, rows.LastOrDefault()?.RecordId, bytes, revisions);
+    }
+
+    public HashSet<(long HostId, DateTime Date)> ExistingHostDays(IReadOnlyCollection<(long HostId, DateTime Date)> keys)
+    {
+        if (keys.Count > WorkflowRecoveryPage.MaximumRows) throw new ArgumentOutOfRangeException(nameof(keys));
+        return _records.Where(record => keys.Contains((record.HostId, record.Date.Date)))
+            .Select(record => (record.HostId, record.Date.Date)).ToHashSet();
     }
 
     public DailyAnalysisRecord? GetOne(IReadOnlyCollection<HostKey> hosts, DateTime date)
@@ -405,14 +582,49 @@ internal class FakeAnalysisRecordQuery : IAnalysisRecordQuery
 
     /// <summary>與 EfAnalysisRecordStore.ListHostDates 同語意（回饋十八輪批次C 測試所需）：
     /// 窗口內 HostId／Date 的輕量投影，HostId=0（無主機識別的舊列）不列入。</summary>
-    public HashSet<(long HostId, DateTime Date)> ListHostDates(DateTime from, DateTime to) =>
+    public HashSet<(long HostId, DateTime Date)> ListHostDates(DateTime from, DateTime to, bool logAnalysisOnly = false) =>
         _records
-            .Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date && r.HostId != 0)
+            .Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date && r.HostId != 0 &&
+                (!logAnalysisOnly || r.LogSource != AnalysisLogSource.Prtg))
             .Select(r => (r.HostId, r.Date.Date))
             .ToHashSet();
+
+    public List<DailyAnalysisRecord> QueryAiDegradedCases(DateTime from, DateTime to, int take) =>
+        _records.Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date
+                && ((r.AiDegradedAttempts > 0 && (r.AiPending || r.AiDegradedAttempts >= AiDegradation.MaxAttempts))
+                    || string.Equals(r.Headline, LogAnalysisService.AiFormatAnomalyHeadline, StringComparison.Ordinal)))
+            .OrderByDescending(r => r.Date.Date).ThenBy(r => r.HostId).ThenBy(r => r.RecordId)
+            .Take(Math.Max(take, 0)).ToList();
+
+    public List<DailyAnalysisRecord> QueryPendingAi(int batchSize, PendingAiQuery? query = null) =>
+        PendingAiFake.Query(_records, batchSize, query);
+
+    public int CountPendingAi() => _records.Count(r => r.AiPending);
+
+    /// <summary>強制重新分析：判準同正式實作——低風險日一律不標</summary>
+    public int MarkAllForAiRerun()
+    {
+        var targets = _records.Where(r => r.RiskLevel != RiskLevels.Low).ToList();
+        foreach (var r in targets) r.AiPending = true;
+        return targets.Count;
+    }
+
+    /// <summary>批次候選日：主機比對沿用 Query，逐筆 TopIssues 以 IssueSignatureKey.For 組鍵（語意同 EF 實作）</summary>
+    public List<IssueDayHit> IssueDaysFor(IReadOnlyCollection<HostKey> hosts, IReadOnlyCollection<string> issueKeys)
+    {
+        if (hosts.Count == 0 || issueKeys.Count == 0) return new List<IssueDayHit>();
+        var keys = issueKeys.ToHashSet(StringComparer.Ordinal);
+        return Query(new RecordQueryFilter { Hosts = hosts })
+            .SelectMany(r => r.TopIssues
+                .Select(IssueSignatureKey.For)
+                .Where(keys.Contains)
+                .Select(key => new IssueDayHit(r.HostId, key, r.Date.Date)))
+            .Distinct()
+            .ToList();
+    }
 }
 
-/// <summary>問題檔案的記憶體實作（回饋十八輪批次F 建立、回饋十九輪批次F 擴欄）：與正式的
+/// <summary>問題負責與靜音的記憶體實作（回饋十八輪批次F 建立、回饋十九輪批次F 擴欄）：與正式的
 /// IssueOwnerStore 同語意（(Source,EventId) 不分大小寫為鍵）。</summary>
 internal class FakeIssueOwnerStore : IIssueOwnerStore
 {
@@ -441,7 +653,22 @@ internal class FakeIssueOwnerStore : IIssueOwnerStore
         existing.ConcludedByAccount = rule.ConcludedByAccount;
         existing.ConcludedAt = rule.ConcludedAt;
         existing.AutoApply = rule.AutoApply;
+        // 與正式 IssueOwnerStore.Upsert 逐欄複製保持一致（替身 Get 回傳同一個參考，漏欄缺陷要靠真實 store 的測試抓）
+        existing.Mutes = rule.Mutes;
         return existing;
+    }
+
+    public IssueProfile Update(string source, int eventId, Action<IssueProfile> apply)
+    {
+        var row = _rules.FirstOrDefault(r => Matches(r, source, eventId));
+        if (row == null)
+        {
+            row = new IssueProfile { SourceName = source, EventId = eventId };
+            _rules.Add(row);
+        }
+        apply(row);
+        row.UpdatedAt = DateTime.Now;
+        return row;
     }
 
     public void Delete(string source, int eventId) => _rules.RemoveAll(r => Matches(r, source, eventId));
@@ -471,7 +698,7 @@ internal class FakeSmtpMailSender : ISmtpMailSender
     public string? ThrowOnSendForRecipient { get; set; }
 
     /// <summary>與 <see cref="ThrowOnSendForRecipient"/> 搭配：丟這個例外實例而非預設的
-    /// InvalidOperationException——「取消時已全數寄成功的 record 仍落地標記」的測試需要
+    /// SmtpFailedRecipientException——「取消時已全數寄成功的 record 仍落地標記」的測試需要
     /// 對特定收件人模擬 OperationCanceledException。</summary>
     public Exception? ThrowOnSendForRecipientError { get; set; }
 
@@ -487,7 +714,8 @@ internal class FakeSmtpMailSender : ISmtpMailSender
         if (ThrowOnSendForRecipient != null &&
             message.To.Any(to => string.Equals(to, ThrowOnSendForRecipient, StringComparison.OrdinalIgnoreCase)))
         {
-            throw ThrowOnSendForRecipientError ?? new InvalidOperationException($"smtp down for {ThrowOnSendForRecipient}");
+            throw ThrowOnSendForRecipientError ?? new System.Net.Mail.SmtpFailedRecipientException(
+                System.Net.Mail.SmtpStatusCode.MailboxUnavailable, ThrowOnSendForRecipient);
         }
         Sent.Add((connection, message));
         return Task.CompletedTask;

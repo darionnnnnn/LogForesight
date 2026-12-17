@@ -2,11 +2,18 @@
 
 public class DashboardDto
 {
+    /// <summary>淺層複本：快取內的共用主體不能被改，疊上能力相關欄位前先複製（清單等巢狀物件共用、不被改動）</summary>
+    public DashboardDto ShallowCopy() => (DashboardDto)MemberwiseClone();
+
     public int Days { get; set; }
     public string From { get; set; } = string.Empty;
     public string To { get; set; } = string.Empty;
 
     public int TotalHosts { get; set; }
+    public int AnalyzedHostDays { get; set; }
+    /// <summary>只有 PRTG finding、當日沒有日誌分析的主機日數（不計入 <see cref="AnalyzedHostDays"/>）。</summary>
+    public int PrtgOnlyHostDays { get; set; }
+    public int PendingRiskReviewDays { get; set; }
     public int HighRiskDays { get; set; }
     public int MediumRiskDays { get; set; }
 
@@ -40,6 +47,9 @@ public class DashboardDto
     /// （§10.6：不讓已結案的問題佔用重點清單版面，但卡底要誠實說出來，不是悄悄少了幾筆）</summary>
     public int ConcludedTopIssueCount { get; set; }
 
+    /// <summary>目前靜音中、與重點問題同一段期間與可見主機下有出現但未列出的相異問題數</summary>
+    public int MutedIssueCount { get; set; }
+
     /// <summary>
     /// 問題統計是否還在背景整理（回填或搬移中，docs/archive/SCALE-FIX-PLAN-2026-08-06.md G2）。
     ///
@@ -57,8 +67,52 @@ public class DashboardDto
     /// 兩千台規模下這個清單可能本身就有數百筆）。點卡片導向主機頁的「未回報」篩選</summary>
     public int SilentHostsCount { get; set; }
 
+    /// <summary>
+    /// 可見範圍內未回報主機的名稱，依名稱排序、最多 <see cref="LogForesight.Web.Services.DashboardService.SilentHostNameLimit"/> 台
+    /// （完整清單在主機頁，只有 Maintain 進得去；其他角色的卡片提示用這份）。0 台時為空。
+    /// </summary>
+    public List<string> SilentHostNames { get; set; } = new();
+
+    /// <summary>可見未回報主機中 PRTG 現況提示為 down 的台數（PRTG 未啟用時為 0）</summary>
+    public int SilentHostsPrtgDownCount { get; set; }
+
     /// <summary>依主機群組的風險概況（§5.4 D-4）：兩千台規模下「先看部門、再下鑽」是主要動線</summary>
     public List<DashboardGroupRiskDto> GroupRisk { get; set; } = new();
+
+    /// <summary>待派工問題（§9.1）：僅具 Assign 者填，其餘為 null——前端據此決定要不要建卡片</summary>
+    public PendingDispatchDto? PendingDispatch { get; set; }
+
+    /// <summary>
+    /// 「需要你處理」列的資料（與交辦總覽提醒區同一個彙整，<c>AdminReminderService.Compute</c>）：僅具 Assign 者填，Manager、Dev 為 null。
+    /// 各項數字為 0 的類別不顯示；全部為 0 時畫面收成一行「目前沒有需要你處理的項目」。
+    /// </summary>
+    public AdminReminderDto? AdminTodo { get; set; }
+}
+
+/// <summary>儀表板「待派工問題」卡：資料同交辦總覽待派頁籤的試跑（近 7 天）</summary>
+public class PendingDispatchDto
+{
+    /// <summary>
+    /// 卡片的待派問題數＝「可以派」＋「派不出去」兩段的問題數相加（<see cref="DispatchableIssueCount"/> ＋ <see cref="UnassignableIssueCount"/>，
+    /// 與待派頁兩段的問題數一致）。「不會派」（嚴重度未達、不再打擾等）不計入。同一問題在不同主機上分屬兩段時各算一次。
+    /// <see cref="TooLarge"/> 時為 0 且不可信。
+    /// </summary>
+    public int IssueCount { get; set; }
+
+    /// <summary>第一段「可以派」的問題數；沒有可派項目時為 0（畫面顯示空狀態文字）</summary>
+    public int DispatchableIssueCount { get; set; }
+
+    /// <summary>第二段「派不出去」（無可接單人選）的問題數</summary>
+    public int UnassignableIssueCount { get; set; }
+
+    /// <summary>出現點超過試跑上限：不計數，請到待派頁籤縮小期間</summary>
+    public bool TooLarge { get; set; }
+
+    /// <summary>試跑期間起日（yyyy-MM-dd）</summary>
+    public string From { get; set; } = string.Empty;
+
+    /// <summary>試跑期間迄日（yyyy-MM-dd）</summary>
+    public string To { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -73,6 +127,9 @@ public class IssueRankingDto
 {
     public string Source { get; set; } = string.Empty;
     public int EventId { get; set; }
+
+    /// <summary>顯示用的問題名稱（<see cref="IssueNames.ForRules"/>，全站唯一出口）：事件編號為 0 時只顯示來源並附規則名稱（恰好一條規則命中才附），不顯示「0」。前端一律用它，不自行組來源與事件編號。</summary>
+    public string IssueLabel { get; set; } = string.Empty;
     public string Category { get; set; } = string.Empty;
 
     /// <summary>期間內這個問題出現過的最高嚴重度</summary>
@@ -133,6 +190,9 @@ public class IssueRankingDto
 
     /// <summary>已有結論的主機數</summary>
     public int ResolvedHostCount { get; set; }
+
+    /// <summary>PRTG 問題：期間內每台主機的最近一次出現都在 30 日誤報窗內（<see cref="LogForesight.Core.Models.PrtgFalsePositiveWindow"/>）</summary>
+    public bool MarkedFalsePositive { get; set; }
 
     // ── 機房級基準線（回饋十九輪批次G1）──────────────────────────────────────
     //
@@ -210,6 +270,11 @@ public class DashboardHostDto
     public int CorrelationDays { get; set; }
     public string LatestRiskLevel { get; set; } = string.Empty;
     public string LatestHeadline { get; set; } = string.Empty;
+    public bool LatestAiPending { get; set; }
+    public int LatestAiDegradedAttempts { get; set; }
+
+    /// <summary>主機顯示名（<c>WebHost.DisplayName</c>，空白視為 null）；NetIQ 主機的 <see cref="HostName"/> 是 IP，畫面靠它辨識</summary>
+    public string? DisplayName { get; set; }
 }
 
 /// <summary>依主機群組的風險概況（§5.4 D-4）</summary>
@@ -240,8 +305,8 @@ public class ReportSummaryDto
     /// <summary>趨勢折線：逐日的高/中風險數</summary>
     public List<ReportTrendPointDto> Trend { get; set; } = new();
 
-    /// <summary>類型分布：類別 × 嚴重度（堆疊長條）</summary>
-    public List<DashboardCategoryDto> Categories { get; set; } = new();
+    /// <summary>前一期（或去年同期）逐日高／中風險數；DayIndex 與 <see cref="Trend"/> 依期間第幾天對齊，長度相同。比較期整段超出保留期時為空陣列</summary>
+    public List<ReportPreviousTrendPointDto> PreviousTrend { get; set; } = new();
 
     /// <summary>主機排行（水平長條 Top 10）</summary>
     public List<DashboardHostDto> HostRanking { get; set; } = new();
@@ -252,11 +317,7 @@ public class ReportSummaryDto
     /// <summary>Top 10 以外主機的合計（高＋中風險日），供「其他 N 台」彙總條；無其他主機時為 null</summary>
     public HostRankingOthersDto? Others { get; set; }
 
-    /// <summary>
-    /// 問題排行（docs/archive/FEEDBACK-11-PLAN.md §8-2）：與主機排行**同一張卡的另一個模式**
-    /// （卡 header 的「主機｜問題」切換），不另開第五張卡——報表一頁化的高度是由外而內
-    /// 分配的（docs/archive/FEEDBACK-10-PLAN.md §5），多一張常駐卡會讓整組高度重算。
-    /// </summary>
+    /// <summary>問題排行：報表總覽與主機排行並排的另一張卡，與儀表板「重點問題」同一份投影（IssueRankingBuilder）</summary>
     public List<IssueRankingDto> IssueRanking { get; set; } = new();
 
     /// <summary>本期出現過的相異問題總數——Top 10 之外還有多少個，畫面要說得出來</summary>
@@ -269,6 +330,9 @@ public class ReportSummaryDto
     /// （§10.6，與 <see cref="DashboardDto.ConcludedTopIssueCount"/> 同一件事）</summary>
     public int ConcludedIssueCount { get; set; }
 
+    /// <summary>目前靜音中、與問題排行同一段期間與可見主機下有出現但未列出的相異問題數</summary>
+    public int MutedIssueCount { get; set; }
+
     /// <summary>問題統計是否還在背景整理——與 <see cref="DashboardDto.IssueStatsPending"/> 同一件事</summary>
     public bool IssueStatsPending { get; set; }
 
@@ -277,6 +341,8 @@ public class ReportSummaryDto
     /// <summary>可見且啟用的主機總數（docs/archive/HISTORY.md #6）——與儀表板 TotalHosts 同一來源，
     /// 供「受影響主機占比」圖表當分母（Kpi.AffectedHosts / TotalHosts）</summary>
     public int TotalHosts { get; set; }
+    public int AnalyzedHostDays { get; set; }
+    public int PendingRiskReviewDays { get; set; }
 
     /// <summary>期間內高＋中風險日的處理彙總（docs/archive/HISTORY.md #6）——與儀表板待辦
     /// 同一套 HandlingHistoryQueryService.GetTodo 規則，供「處理進度」圖表（ResolvedCount / TotalCount）</summary>
@@ -304,6 +370,28 @@ public class ReportSummaryDto
     /// 「去年同期超出保留期」標註都要用它——不帶出來的話前端只能寫死一個猜測的天數。
     /// </summary>
     public int RetentionDays { get; set; }
+
+    /// <summary>資料完整度（與顯示範圍、處理狀態無關，同一份）</summary>
+    public ReportCoverageDto Coverage { get; set; } = new();
+}
+
+/// <summary>
+/// 報表「資料完整度」。與 <see cref="ReportKpiDto.CoverageGapDays"/> 不同：後者只數「有紀錄且標了缺口」的主機日，
+/// 整晚取數失敗、完全沒有紀錄的主機日不在內；這裡把那種主機日也算進 <see cref="MissingHostDays"/>。
+/// </summary>
+public class ReportCoverageDto
+{
+    /// <summary>缺漏主機日（應有日誌分析紀錄卻沒有）＋既有缺口紀錄數</summary>
+    public int MissingHostDays { get; set; }
+
+    /// <summary>期間內最後一個有任何主機日誌分析紀錄的日期（yyyy-MM-dd），沒有則 null</summary>
+    public string? DataThrough { get; set; }
+
+    /// <summary>資料落後：<see cref="DataThrough"/> 早於「應有資料的最後一天」＝ min(期間終點, 昨天)</summary>
+    public bool Lagging { get; set; }
+
+    /// <summary>沒有可評估的資料：可見且啟用的主機數為 0，或期間內沒有任何日誌分析紀錄</summary>
+    public bool NoData { get; set; }
 }
 
 /// <summary>主機排行 Top 10 之外的彙總（避免主機量大時尾端主機完全隱形）</summary>

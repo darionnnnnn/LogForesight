@@ -1,4 +1,5 @@
 using LogForesight.Core.Persistence;
+using LogForesight.Core.Service;
 
 namespace LogForesight.Core.Analysis;
 
@@ -40,6 +41,12 @@ public static class LegacySeverityRank
     public static int Normalize(int rank) =>
         rank == (int)IssueSeverity.Critical ? (int)IssueSeverity.High : rank;
 
+    /// <summary>
+    /// 排名→嚴重度的唯一轉換：先正規化（Critical 降為 High）再轉列舉。
+    /// 派工試跑以出現點的 severity_rank 組回簽章時用，舊資料的 Critical 才會跟夜間派工看到的 High 一致。
+    /// </summary>
+    public static IssueSeverity ToSeverity(int rank) => (IssueSeverity)Normalize(rank);
+
     /// <summary>是否因為原始值是 Critical 而必須強制視為「重大」</summary>
     public static bool ForcesElevate(int rank) => rank == (int)IssueSeverity.Critical;
 
@@ -56,6 +63,8 @@ public static class LegacySeverityRank
     }
 }
 
+/// <remarks>陣列與比對字串屬性收到 null（直接改 DB 的 blob、舊版匯入檔）時一律轉成空值：
+/// 驗證器與比對端都把它們當成非 null 使用，一條壞規則不能讓整批驗證擲例外。</remarks>
 public class KnownIssueRule
 {
     // ── 規則管理欄位（規則外部化，見 docs/RULES-SPEC.md）─────────────────────
@@ -91,8 +100,8 @@ public class KnownIssueRule
     /// init 預設值就是「windows」——不需要額外的載入期正規化程式碼。</summary>
     public string Platform { get; init; } = "windows";
 
-    public string SourcePattern { get; init; } = string.Empty;
-    public int[] EventIds { get; init; } = Array.Empty<int>();
+    public string SourcePattern { get; init => field = value ?? string.Empty; } = string.Empty;
+    public int[] EventIds { get; init => field = value ?? Array.Empty<int>(); } = Array.Empty<int>();
 
     // ── Linux 專用比對欄位（docs/LINUX-RULES.md §1.1/§1.2）─────────────────
     // Windows 規則（Platform="windows"）這三欄恆空；Linux 規則的 SourcePattern/EventIds/
@@ -102,16 +111,36 @@ public class KnownIssueRule
 
     /// <summary>Linux：syslog identifier／process 名稱比對（如 sshd、sudo、kernel），
     /// 語意與 SourcePattern 相同（不分大小寫 Contains）。</summary>
-    public string ProgramPattern { get; init; } = string.Empty;
+    public string ProgramPattern { get; init => field = value ?? string.Empty; } = string.Empty;
 
     /// <summary>Linux：Sentinel 正規化事件名比對（collector 有做正規化的環境用這條路，
     /// 不需要另外比對訊息內容，最穩定）。可空——只靠 ProgramPattern+MessagePatterns 的規則不填。</summary>
-    public string EventNamePattern { get; init; } = string.Empty;
+    public string EventNamePattern { get; init => field = value ?? string.Empty; } = string.Empty;
 
     /// <summary>Linux：訊息子字串清單，OR 語意、不分大小寫 Contains，任一命中即算。
     /// 空陣列＝不看訊息內容，ProgramPattern 命中就算（如帳號異動類事件）。
     /// 刻意用子字串而非 regex——人工在 Web 頁維護時所見即所得，見 docs/LINUX-RULES.md §1.2。</summary>
-    public string[] MessagePatterns { get; init; } = Array.Empty<string>();
+    public string[] MessagePatterns { get; init => field = value ?? Array.Empty<string>(); } = Array.Empty<string>();
+
+    // ── PRTG 專用比對欄位 ───────────────────────────────────────────
+    /// <summary>PRTG 規則代碼（狀態、磁碟趨勢或資源壓力 rule）。僅 platform=prtg 使用。</summary>
+    public string? PrtgRuleCode { get; init; }
+
+    /// <summary>PRTG 規則門檻。語意依規則代碼而定：down／warning 為分鐘數，flapping 為往返次數，
+    /// silent 不使用（填 0）。刻意不重用 CountThreshold——它的語意是「當日發生次數，未達只降級不排除」，
+    /// 承載不了分鐘數，也沒有「未達即不成立」的語意。</summary>
+    public int PrtgThreshold { get; init; }
+
+    /// <summary>磁碟可用空間趨勢專用門檻；只供 disk_free_trend 使用，與分鐘／次數門檻完全分離。</summary>
+    public PrtgDiskTrendThresholds? PrtgDiskTrendThresholds { get; init; }
+
+    /// <summary>趨勢專用門檻（只供三條趨勢規則）。</summary>
+    public PrtgTrendThresholds? PrtgTrendThresholds { get; init; }
+
+    /// <summary>PRTG 規則適用的 sensor 語意分類（見 <see cref="PrtgSensorCategories"/>）；null＝不限分類。
+    /// 同一代碼可同時有不限分類的規則與分類規則，評估時分類相符者優先（見 PrtgRuleEvaluator）。
+    /// silent 規則與非 prtg 規則恆為 null（由 RuleValidator 把關）。</summary>
+    public string? PrtgSensorCategory { get; init; }
 
     public IssueCategory Category { get; init; }
 
@@ -148,10 +177,10 @@ public class KnownIssueRule
     public string Impact { get; init; } = string.Empty;
 
     /// <summary>常見原因，依可能性高低排序</summary>
-    public string[] LikelyCauses { get; init; } = Array.Empty<string>();
+    public string[] LikelyCauses { get; init => field = value ?? Array.Empty<string>(); } = Array.Empty<string>();
 
     /// <summary>具體處置步驟</summary>
-    public string[] NextSteps { get; init; } = Array.Empty<string>();
+    public string[] NextSteps { get; init => field = value ?? Array.Empty<string>(); } = Array.Empty<string>();
 
     // ── 修改追蹤（2026-07-21 Web 規則維護頁新增）──────────────────────────
     // null = 從未被人改過。用途有二：規則清單標示「已修改的 builtin」，
@@ -188,6 +217,11 @@ public class KnownIssueRule
         ProgramPattern = ProgramPattern,
         EventNamePattern = EventNamePattern,
         MessagePatterns = MessagePatterns,
+        PrtgRuleCode = PrtgRuleCode,
+        PrtgThreshold = PrtgThreshold,
+        PrtgDiskTrendThresholds = PrtgDiskTrendThresholds,
+        PrtgTrendThresholds = PrtgTrendThresholds,
+        PrtgSensorCategory = PrtgSensorCategory,
         Category = Category,
         Severity = Severity,
         ElevatesDayRisk = ElevatesDayRisk,
@@ -337,12 +371,86 @@ public static class KnownIssueCatalog
     /// Linux 規則；聚合層沒有訊息內容，無法套 MessagePatterns，因此**只在恰好一條規則
     /// 命中該 program 時**才給說明——兩條以上時給不出「是哪一種」，寧可不顯示也不要顯示錯的。
     /// </summary>
+    /// <summary>
+    /// 「規則可能命中哪個問題」的唯一判定（以聚合層看得到的來源／事件 ID 判斷，看不到訊息內容）：
+    /// PRTG 以 <c>PrtgFindingMapper.TryGetRuleCode</c> 從 Source（PRTG finding 固定為 <c>PRTG:{代碼}</c>，
+    /// 與 EventKey 前綴 <c>prtg:{代碼}:</c> 的代碼同源）解出代碼，與 <see cref="KnownIssueRule.PrtgRuleCode"/> 不分大小寫比對；
+    /// Linux 以 Source 包含 <see cref="KnownIssueRule.ProgramPattern"/>；Windows 以 Source 包含
+    /// <see cref="KnownIssueRule.SourcePattern"/> 且（<see cref="KnownIssueRule.MatchAllEventIds"/> 或事件 ID 在清單內）。
+    /// 比分析當下的訊息層條件寬：可能多判命中、不會少判。消費端：抑制影響面預覽、派工試跑的 Rule 型抑制。
+    /// </summary>
+    public static bool RuleMayHit(KnownIssueRule rule, string source, int eventId)
+    {
+        if (string.Equals(rule.Platform, "prtg", StringComparison.OrdinalIgnoreCase))
+            return PrtgFindingMapper.TryGetRuleCode(source, out var code) &&
+                   string.Equals(code, rule.PrtgRuleCode, StringComparison.OrdinalIgnoreCase);
+
+        if (string.Equals(rule.Platform, "linux", StringComparison.OrdinalIgnoreCase))
+            return source.Contains(rule.ProgramPattern, StringComparison.OrdinalIgnoreCase);
+
+        return source.Contains(rule.SourcePattern, StringComparison.OrdinalIgnoreCase)
+               && (rule.MatchAllEventIds || rule.EventIds.Contains(eventId));
+    }
+
+    /// <summary>聚合層（來源, 事件 ID）對得到的規則名稱（<see cref="KnownIssueRule.Description"/> 的第一段，到全形分號為止），問題名稱 <see cref="IssueNames"/> 附註用；找不到或空白回 null。</summary>
+    public static string? RuleNameFor(IReadOnlyList<KnownIssueRule> rules, string source, int eventId)
+    {
+        var rule = FindRuleByAggregateKey(rules, source, eventId);
+        if (string.IsNullOrWhiteSpace(rule?.Description)) return null;
+        // Description 常帶「；單日 ≥3 次才升為 Medium」這類門檻說明，名稱只取第一段
+        var cut = rule.Description.IndexOf('；');
+        var name = (cut > 0 ? rule.Description[..cut] : rule.Description).Trim();
+        return name.Length == 0 ? null : name;
+    }
+
     public static string? PlainExplanationFor(IReadOnlyList<KnownIssueRule> rules, string source, int eventId)
     {
-        var rule = eventId == 0
+        if (PrtgFindingMapper.TryGetRuleCode(source, out var prtgCode))
+        {
+            // 已退役的規則代碼：歷史 finding 保留可讀，說明一律回「規則已移除」，不沿用停用列的舊說明。
+            if (PrtgRuleCatalog.IsRetired(prtgCode)) return PrtgRuleCatalog.RetiredRuleNote;
+            var prtgRule = FindPrtgRuleByCode(rules, prtgCode);
+            return string.IsNullOrWhiteSpace(prtgRule?.PlainExplanation) ? null : prtgRule.PlainExplanation;
+        }
+
+        var rule = FindRuleByAggregateKey(rules, source, eventId);
+        return string.IsNullOrWhiteSpace(rule?.PlainExplanation) ? null : rule.PlainExplanation;
+    }
+
+    /// <summary>
+    /// 以聚合層看得到的（來源, 事件 ID）找「目前生效的」規則（不含已退役的 PRTG 代碼）：PRTG 走規則代碼、Linux（EventId 0）走 program、
+    /// 其餘走 Windows 的來源＋事件 ID。白話說明與「不再打擾」30 天解除的嚴重度判斷共用這一份，找不到或說不出是哪一條回 null。
+    /// </summary>
+    public static KnownIssueRule? FindRuleByAggregateKey(IReadOnlyList<KnownIssueRule> rules, string source, int eventId)
+    {
+        if (PrtgFindingMapper.TryGetRuleCode(source, out var prtgCode))
+            return PrtgRuleCatalog.IsRetired(prtgCode) ? null : FindPrtgRuleByCode(rules, prtgCode);
+
+        return eventId == 0
             ? FindLinuxRuleByProgram(rules, source)
             : FindRule(rules, source, eventId);
-        return string.IsNullOrWhiteSpace(rule?.PlainExplanation) ? null : rule.PlainExplanation;
+    }
+
+    /// <summary>
+    /// 依 PRTG 規則代碼找啟用中的 prtg 規則：恰一條就是它；多條時取不限分類（<c>PrtgSensorCategory</c> 為 null）的那條——
+    /// 聚合層跨 sensor 合成一列，說明要講代碼的通用語意，不是某個分類的；不限分類的也有多條時只認
+    /// <c>builtin-prtg-{代碼}</c>，沒有就回 null（不猜是哪一條自訂規則）。
+    /// </summary>
+    private static KnownIssueRule? FindPrtgRuleByCode(IReadOnlyList<KnownIssueRule> rules, string code)
+    {
+        var candidates = rules
+            .Where(r => r.Enabled &&
+                        string.Equals(r.Platform, "prtg", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(r.PrtgRuleCode, code, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (candidates.Count == 1) return candidates[0];
+
+        var uncategorized = candidates.Where(r => r.PrtgSensorCategory == null).ToList();
+        if (uncategorized.Count == 1) return uncategorized[0];
+
+        var builtinId = $"builtin-prtg-{code}";
+        return uncategorized.FirstOrDefault(r => string.Equals(r.Id, builtinId, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -408,7 +516,7 @@ public static class KnownIssueCatalog
     {
         foreach (var rule in Rules)
         {
-            if (rule.Platform != "linux")
+            if (rule.Platform != "linux" || !rule.Enabled)
             {
                 continue;
             }
@@ -420,7 +528,7 @@ public static class KnownIssueCatalog
             bool programMatch = !string.IsNullOrEmpty(rule.ProgramPattern) &&
                 program.Contains(rule.ProgramPattern, StringComparison.OrdinalIgnoreCase) &&
                 (rule.MessagePatterns.Length == 0 ||
-                 rule.MessagePatterns.Any(p => message.Contains(p, StringComparison.OrdinalIgnoreCase)));
+                 rule.MessagePatterns.Any(p => MessagePatternHits(message, p)));
 
             if (eventNameMatch || programMatch)
             {
@@ -430,6 +538,15 @@ public static class KnownIssueCatalog
 
         return null;
     }
+
+    /// <summary>
+    /// 訊息片語的本地比對：不分大小寫的子字串，但訊息視為前面有一個空白，
+    /// 讓以空白開頭的片語（如 <c>" Ban "</c>）表示「詞首邊界」——能命中訊息開頭的 Ban、
+    /// 又不會命中 Unban 的結尾（子字串比對下 <c>"Ban "</c> 會吃到 <c>"Unban "</c>）。
+    /// 沒有前導空白的片語行為不變。下推到 Sentinel 的整詞片語本來就不會命中 Unban。
+    /// </summary>
+    internal static bool MessagePatternHits(string message, string pattern) =>
+        (" " + message).Contains(pattern, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>用規則表為聚合後的事件簽章標記類別、嚴重度與命中的規則 Id</summary>
     public static void Classify(LogIssueSignature signature)
@@ -472,13 +589,27 @@ public static class KnownIssueCatalog
     private static void ApplyRule(LogIssueSignature signature, KnownIssueRule rule)
     {
         signature.Category = rule.Category;
-        var thresholdMet = signature.Count >= rule.CountThreshold;
-        signature.Severity = thresholdMet ? rule.Severity : Downgrade(rule.Severity);
-        // 未達次數門檻時降級，旗標也跟著不算——舊制下「降到 High、沒到 Critical」本來就不會
-        // 讓當天判定成高風險日，旗標要複製同一個行為（docs/archive/HISTORY.md #1）
-        signature.ElevatesDayRisk = thresholdMet && rule.ElevatesDayRisk;
+        var outcome = OutcomeFor(rule, signature.Count);
+        signature.BelowThreshold = !outcome.ThresholdMet;
+        signature.Severity = outcome.Severity;
+        signature.ElevatesDayRisk = outcome.ElevatesDayRisk;
         signature.KnownIssue = rule.Description;
         signature.RuleId = rule.Id;
+    }
+
+    /// <summary>規則對某個次數的判定結果（<see cref="OutcomeFor"/>）</summary>
+    public readonly record struct RuleOutcome(bool ThresholdMet, IssueSeverity Severity, bool ElevatesDayRisk);
+
+    /// <summary>
+    /// 規則套在「當日發生 <paramref name="count"/> 次」上的嚴重度與重大旗標判定——正式分析（<see cref="ApplyRule"/>）
+    /// 與規則試算（<c>RuleAdminService.TrialRule</c>）共用這唯一一份：達次數門檻才給完整嚴重度與旗標，
+    /// 未達則降一級、旗標不算（舊制下「降到 High、沒到 Critical」本來就不會讓當天判定成高風險日，
+    /// 旗標要複製同一個行為，docs/archive/HISTORY.md #1）。
+    /// </summary>
+    public static RuleOutcome OutcomeFor(KnownIssueRule rule, int count)
+    {
+        var thresholdMet = count >= rule.CountThreshold;
+        return new RuleOutcome(thresholdMet, thresholdMet ? rule.Severity : Downgrade(rule.Severity), thresholdMet && rule.ElevatesDayRisk);
     }
 
     private static void ClearToOther(LogIssueSignature signature)
@@ -486,6 +617,7 @@ public static class KnownIssueCatalog
         signature.Category = IssueCategory.Other;
         signature.Severity = IssueSeverity.Low;
         signature.ElevatesDayRisk = false;
+        signature.BelowThreshold = false;
     }
 
     private static IssueSeverity Downgrade(IssueSeverity s) =>

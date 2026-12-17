@@ -14,6 +14,13 @@ public class SentinelDto
     public bool HasPassword { get; set; }
 
     public bool CanDiscover { get; set; }
+
+    /// <summary>
+    /// 密碼可用狀態（<c>ok</c>／<c>not_configured</c>／<c>undecryptable</c>）。<see cref="CanDiscover"/> 只看欄位是否非空，
+    /// 解不開時仍是 true；畫面要區分「解不開」請讀這個欄位。
+    /// </summary>
+    public string CredentialState { get; set; } = "not_configured";
+
     public bool Active { get; set; }
 
     /// <summary>'windows'／'linux'——這台 Sentinel 轄下主機的作業系統，掃描匯入精靈以此預填</summary>
@@ -86,6 +93,9 @@ public class TestSentinelConnectionRequest
 
 public class TestSentinelConnectionResultDto
 {
+    /// <summary>Sentinel 出示的憑證指紋（SHA-256）；http 連線或連不上 TLS 前就失敗時為 null</summary>
+    public string? PresentedCertificateSha256 { get; set; }
+
     public bool Success { get; set; }
 
     /// <summary>成功時為「連線成功」，失敗時為可直接顯示的原因（不含密碼）。</summary>

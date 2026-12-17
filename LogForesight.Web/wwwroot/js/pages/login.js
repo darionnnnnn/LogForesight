@@ -6,7 +6,11 @@
 import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { withBusy } from '../core/ui.js';
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { initBrandAlign } from '../core/brand-align.js';
+import { isSafeReturnUrl } from '../core/safe-return-url.js';
+import { statusNote } from '../core/elements.js';
+import { takeSessionNotice } from '../core/session-notice.js';
 
 const form = document.getElementById('lf-login-form');
 const accountInput = document.getElementById('account');
@@ -43,15 +47,14 @@ form.addEventListener('submit', async event => {
 
     const account = accountInput.value.trim();
     if (!account) {
-        accountInput.classList.add('is-invalid');
-        document.getElementById('account-error').textContent = '請輸入帳號';
+        setFieldError(accountInput, '請輸入帳號', { feedback: document.getElementById('account-error') });
         return;
     }
-    accountInput.classList.remove('is-invalid');
+    clearFieldError(accountInput);
 
     const restore = withBusy(submitButton, '登入中');
     try {
-        await api.post('/api/auth/login', {
+        const result = await api.post('/api/auth/login', {
             account,
             password: passwordInput.value || null
         }, { silent: true });
@@ -61,16 +64,12 @@ form.addEventListener('submit', async event => {
         // returnUrl 存的是 app 內路徑（不含掛載前綴），用 appUrl 還原成真正的網址
         const params = new URLSearchParams(location.search);
         const returnUrl = params.get('returnUrl');
-        location.href = appUrl(isSafeReturnUrl(returnUrl) ? returnUrl : '/');
+        location.href = appUrl(isSafeReturnUrl(returnUrl) ? returnUrl : (result.landingPath || '/'));
     } catch (error) {
         showError(error.message);
         restore();
     }
 });
-
-function isSafeReturnUrl(url) {
-    return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//');
-}
 
 function showError(message) {
     errorBox.textContent = message;
@@ -81,6 +80,13 @@ function hideError() {
     errorBox.classList.add('d-none');
 }
 
+/** 被踢回登入頁的原因（api.js 轉址前記下）：顯示一次，textContent 出口 */
+function showSessionNotice() {
+    const message = takeSessionNotice();
+    if (message) form.before(statusNote('info', message));
+}
+
+showSessionNotice();
 init();
 
 initBrandAlign();

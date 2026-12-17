@@ -31,6 +31,9 @@ internal sealed class FakeSentinelSearchClient : ISentinelSearchClient
     /// 多個平行呼叫可能剛好序列化執行也測不出峰值差異——給一個小延遲讓呼叫真的有機會重疊。</summary>
     public TimeSpan Delay { get; set; } = TimeSpan.Zero;
 
+    /// <summary>可選的非同步閘門，讓併發測試以明確訊號協調查詢，而不依賴短暫延遲。</summary>
+    public Func<SentinelSearchRequest, CancellationToken, Task>? BeforeResponse { get; set; }
+
     /// <summary>觀察到的「同時執行中」SearchAsync 呼叫數峰值——驗證呼叫端有沒有真的平行送出查詢，
     /// 以及有沒有超過呼叫端自己設定的並行度上限（回饋十三輪 D，client pool）。</summary>
     public int PeakConcurrency { get; private set; }
@@ -47,8 +50,9 @@ internal sealed class FakeSentinelSearchClient : ISentinelSearchClient
         }
         try
         {
+            if (BeforeResponse != null) await BeforeResponse(request, ct);
             if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ct);
-            return Responder(request);
+            return ApplyStreaming(request, Responder(request));
         }
         finally
         {
@@ -60,6 +64,41 @@ internal sealed class FakeSentinelSearchClient : ISentinelSearchClient
     {
         Disposed = true;
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// 比照真實 <see cref="SentinelClient"/> 的分頁契約（回饋三十四輪 A3）：
+    /// 串流模式下事件只經 PageObserver 交付、結果的 Events 為空，取回筆數另外回報。
+    /// Responder 的設定方式不變（照樣給整份事件），由這裡切頁餵給觀察者。
+    /// </summary>
+    private static SentinelSearchResult ApplyStreaming(SentinelSearchRequest request, SentinelSearchResult result)
+    {
+        if (!request.StreamOnly) return result;
+
+        if (request.PageObserver == null)
+        {
+            throw new ArgumentException("串流模式必須提供 PageObserver。", nameof(request));
+        }
+
+        var pageSize = request.PageSize ?? 500;
+        var all = result.Events;
+        var delivered = 0;
+
+        for (var offset = 0; offset < all.Count; offset += pageSize)
+        {
+            var page = all.Skip(offset).Take(pageSize).ToList();
+            delivered += page.Count;
+            if (!request.PageObserver(page)) break;
+        }
+
+        return new SentinelSearchResult
+        {
+            Events = Array.Empty<SentinelEvent>(),
+            Retrieved = delivered,
+            Found = result.Found,
+            State = result.State,
+            Unreadable = result.Unreadable
+        };
     }
 }
 

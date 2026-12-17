@@ -1,3 +1,5 @@
+﻿using LogForesight.Core.Service;
+
 namespace LogForesight.Web.Models.Dto;
 
 /// <summary>
@@ -8,6 +10,9 @@ public class IssueSearchResultDto : PagedResult<IssueGroupDto>
 {
     /// <summary>期間內符合條件的問題所影響的相異存活主機去重計數（定義同風險類型卡的主機數）</summary>
     public int DistinctHostCount { get; set; }
+
+    /// <summary>目前靜音中、在同一組期間／可見範圍下有出現但未列出的相異問題數</summary>
+    public int MutedIssueCount { get; set; }
 }
 
 /// <summary>問題查詢的清單列</summary>
@@ -32,10 +37,17 @@ public class RecordListItemDto
 
     public bool AiAnalyzed { get; set; }
 
+    /// <summary>當日沒有日誌分析、只有 PRTG 訊號的主機日（<c>AnalysisLogSource.Prtg</c>），清單標「PRTG」徽章</summary>
+    public bool PrtgOnly { get; set; }
+
     /// <summary>統計已完成、AI 分析還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
     /// 與 AiAnalyzed=false 不同：那是「AI 已定案不需要或已嘗試但失敗」，這是「還沒定案」。
     /// 前端顯示「AI 分析中」而非「統計模式」，避免看起來像失敗。</summary>
     public bool AiPending { get; set; }
+
+    /// <summary>AI 回覆格式異常而降級的次數（0＝沒降級過）。前端以 <c>aiStateOf</c> 搭配 <see cref="AiPending"/> 判定
+    /// 「降級待補（第 N 次）」「已放棄」；已恢復成功的主機日次數仍保留，但不待補、未達上限，畫面視為一般完成。</summary>
+    public int AiDegradedAttempts { get; set; }
 
     /// <summary>處理狀態（由問題層級推導：全結案→已處理、部分→處理中、未標記→退回日層級）</summary>
     public string HandlingStatus { get; set; } = HandlingStatuses.Open;
@@ -84,6 +96,8 @@ public class RecordHostGroupDto
     public string LatestDate { get; set; } = string.Empty;
     public string LatestRiskLevel { get; set; } = string.Empty;
     public string LatestHeadline { get; set; } = string.Empty;
+    public bool LatestAiPending { get; set; }
+    public int LatestAiDegradedAttempts { get; set; }
 }
 
 /// <summary>
@@ -115,6 +129,12 @@ public class IssueGroupDto
 {
     public string Source { get; set; } = string.Empty;
     public int EventId { get; set; }
+
+    /// <summary>
+    /// 顯示用的問題名稱（<see cref="IssueNames.For"/>，全站問題名稱的唯一出口）：事件編號大於 0 是「來源 EventId 編號」，
+    /// 為 0（Linux、PRTG）只顯示來源，不顯示「0」。一列一個問題（來源＋事件編號）；前端一律用它，不自行組「來源 (編號)」。
+    /// </summary>
+    public string IssueLabel { get; set; } = string.Empty;
     public string Category { get; set; } = string.Empty;
 
     /// <summary>期間內這個問題出現過的最高嚴重度</summary>
@@ -122,6 +142,9 @@ public class IssueGroupDto
 
     /// <summary>影響範圍：出現過這個問題的相異主機數</summary>
     public int HostCount { get; set; }
+
+    /// <summary>這個問題已在進行中交辦單內的主機數（分母是 HostCount）</summary>
+    public int AssignedHostCount { get; set; }
 
     /// <summary>出現過的主機日總數（同一台主機多天各算一次）</summary>
     public int DayCount { get; set; }
@@ -156,6 +179,13 @@ public class IssueGroupDto
     /// <summary>白話說明（取自命中規則的 PlainExplanation；未命中或規則無說明時為 null）</summary>
     public string? PlainExplanation { get; set; }
 
+    /// <summary>
+    /// 命中規則的 Id（與白話說明同一個查法：<c>KnownIssueCatalog.FindRuleByAggregateKey</c>）；未命中、規則已退役為 null。
+    /// 「調整這條規則」的目的地；不分檢視者（規則 Id 不是敏感資料，能不能開規則頁由畫面依 Maintain 決定、後端另擋），
+    /// 所以不影響依檢視者分流的快取。
+    /// </summary>
+    public string? RuleId { get; set; }
+
     /// <summary>「N 台未處理／M 台處理中／K 台已處理」三態摘要（依各主機進行中案件與
     /// 最近一次出現的標記彙總）</summary>
     public string HandlingSummary { get; set; } = string.Empty;
@@ -166,8 +196,15 @@ public class IssueGroupDto
     /// <summary>處理概況：處理中台數（與 HandlingSummary 來源一致）</summary>
     public int InProgressCount { get; set; }
 
-    /// <summary>處理概況：已處理台數（與 HandlingSummary 來源一致）</summary>
+    /// <summary>處理概況：已處理台數（與 HandlingSummary 來源一致）。只算有人標記的結案類；不含 <see cref="DefaultIgnoredCount"/></summary>
     public int ResolvedCount { get; set; }
+
+    /// <summary>
+    /// 處理概況：預設不處理的台數。一台主機算一台，條件是這台主機在這個問題上的每個出現點都沒有任何標記
+    /// （沒有進行中案件、沒有逐日處理標記），只因嚴重度不在「需處理」名單內而被視為已處理。
+    /// 沒有任何一台時為 0。與 <see cref="ResolvedCount"/> 不合計：未處理＋處理中＋已處理＋預設不處理＝受影響主機數。
+    /// </summary>
+    public int DefaultIgnoredCount { get; set; }
 
     /// <summary>群組層級處理概況的對外三態（§10 篩選用）：open｜in_progress｜resolved
     /// ——有未處理→open，否則有處理中→in_progress，否則 resolved</summary>
@@ -196,6 +233,36 @@ public class IssueGroupDto
 }
 
 /// <summary>依問題視角「處理人」欄的單一處理人（姓名＋工作頁連結用的 Id）</summary>
+/// <summary>依問題視角展開列的一列：這個問題在一台主機上的出現情形（<c>GET api/records/issue-hosts</c>）</summary>
+public class IssueHostRowDto
+{
+    public long HostId { get; set; }
+    public string HostName { get; set; } = string.Empty;
+
+    /// <summary>期間內有這個問題的天數（合併主機的同一天只算一天）</summary>
+    public int DayCount { get; set; }
+
+    public string LastSeen { get; set; } = string.Empty;
+
+    /// <summary>最近出現日＝期間最後一天（畫面標「仍在發生」）</summary>
+    public bool OngoingAtPeriodEnd { get; set; }
+
+    /// <summary>出現日（新到舊），最多 <c>RecordListQueryService.IssueHostDateTagLimit</c> 個</summary>
+    public List<string> Dates { get; set; } = new();
+
+    /// <summary>超過標籤上限沒列出的天數</summary>
+    public int MoreDays { get; set; }
+
+    /// <summary>期間內這個問題在這台主機的最高嚴重度</summary>
+    public string MaxSeverity { get; set; } = string.Empty;
+
+    /// <summary>處理概況（open／in_progress／resolved），同依問題列的判定：這台主機取最差狀態</summary>
+    public string Status { get; set; } = HandlingStatuses.Open;
+
+    /// <summary>進行中案件的處理人（顯示名稱(帳號)）；沒有案件為 null</summary>
+    public string? HandlerName { get; set; }
+}
+
 public class IssueGroupHandlerDto
 {
     public long HandlerId { get; set; }
@@ -227,12 +294,20 @@ public class RecordDetailDto
     /// <summary>日風險等級的判定依據說明（docs/archive/HISTORY.md #11），已轉為白話文字；
     /// null＝舊紀錄（本欄位問世前寫入），前端顯示通用說明。</summary>
     public string? RiskBasisText { get; set; }
+    public LogForesight.Core.Models.HistoricalRiskReview? RiskReview { get; set; }
+    public string? LogSource { get; set; }
+    public string? LatestNetiqAttemptStatus { get; set; }
+    public DateTime? LatestNetiqAttemptAtUtc { get; set; }
+    public bool? PrtgSupplementEligible { get; set; }
 
     /// <summary>因全站嚴重度顯示設定被隱藏的問題數（0＝無隱藏或非 SiteHidden 模式）；
     /// 風險等級判定不受此設定影響，這個數字只用來解釋「為什麼看到的問題比判定依據少」</summary>
     public int HiddenIssueCount { get; set; }
 
     public string Headline { get; set; } = string.Empty;
+
+    /// <summary>重點速報（brief，2～3 句、可直接照念）；空＝沒有</summary>
+    public string Brief { get; set; } = string.Empty;
     public string Summary { get; set; } = string.Empty;
     public string TrendAssessment { get; set; } = string.Empty;
     public string Action { get; set; } = string.Empty;
@@ -241,6 +316,9 @@ public class RecordDetailDto
     /// <summary>統計已完成、AI 分析還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5），
     /// 見 <see cref="RecordListItemDto.AiPending"/> 的說明。</summary>
     public bool AiPending { get; set; }
+
+    /// <summary>AI 回覆格式異常而降級的次數，見 <see cref="RecordListItemDto.AiDegradedAttempts"/> 的說明。</summary>
+    public int AiDegradedAttempts { get; set; }
 
     /// <summary>原始樣本訊息與詳情已超過保留期並清除（整列與統計欄、問題清單仍保留）</summary>
     public bool DetailPruned { get; set; }
@@ -277,6 +355,8 @@ public class RecordDetailDto
     public List<string> UncoveredChecks { get; set; } = new();
 
     public bool HasReport { get; set; }
+    /// <summary>Risk report content is awaiting background regeneration; null when whole-day status is not visible.</summary>
+    public bool? RiskReportPending { get; set; }
     public WeeklyCheckupDto? WeeklyCheckup { get; set; }
 
     /// <summary>
@@ -334,9 +414,18 @@ public class IssueDto
     /// 徽章——這條問題就是讓當天判定為高風險日的原因，取代原本「嚴重」等級給人的直覺。</summary>
     public bool ElevatesDayRisk { get; set; }
 
+    /// <summary>
+    /// 這個問題的「不再打擾」滿 30 天會自動解除（目前規則嚴重度高或重大，見 <c>DismissalRelease.AppliesTo</c>）。
+    /// 處理面板選到不處理類時據此換後果提示，前端不自己判斷嚴重度。
+    /// </summary>
+    public bool DismissalReleases { get; set; }
+
     public string? KnownIssue { get; set; }
     public string FirstSeen { get; set; } = string.Empty;
     public string LastSeen { get; set; } = string.Empty;
+    /// <summary>Bounded source observations; fields absent from the native source remain null.</summary>
+    public List<IssueSourceObservationDto> SourceObservations { get; set; } = new();
+    public bool SourceObservationsTruncated { get; set; }
     public int DistinctMessageCount { get; set; }
     public string? KeyDetails { get; set; }
 
@@ -355,6 +444,7 @@ public class IssueDto
     /// <summary>殘留憑證重試（或 4740 由殘留觸發）的白話判定依據，未命中為 null。</summary>
     public string? ResidualCredentialBasis { get; set; }
     public List<string> SampleMessages { get; set; } = new();
+    public PrtgTrendEvidence? PrtgTrendEvidence { get; set; }
     public bool Suppressed { get; set; }
 
     /// <summary>趨勢的白話描述（含比對數字），前端直接顯示不再自行組裝</summary>
@@ -405,6 +495,9 @@ public class IssueDto
     public string? CaseStatus { get; set; }
     public string? CaseFirstLinkedDate { get; set; }
 
+    /// <summary>這個問題在本機的進行中案件所屬的交辦單；沒有案件或舊案件未整併時為 null</summary>
+    public long? WorkOrderId { get; set; }
+
     /// <summary>
     /// true＝這個問題簽章在本主機更早的日期有結案過的紀錄（逐日標記或已結案案件皆算）
     /// ——docs/archive/FEEDBACK-5-PLAN.md §4「之前處理過的問題再次發生」。前端據此顯示「先前處理」
@@ -413,12 +506,41 @@ public class IssueDto
     /// </summary>
     public bool HasPriorHandling { get; set; }
 
+    /// <summary>這一列是否被靜音（與讀取側排除 <c>IssueExclusion.IsMuted(來源, 事件編號, 紀錄日)</c> 同一判定）</summary>
+    public bool IsMuted { get; set; }
+
+    /// <summary>顯示用的靜音區間起日（yyyy-MM-dd）：紀錄日所在區間優先，否則今天所在區間；都沒有為 null</summary>
+    public string? MuteFrom { get; set; }
+
+    /// <summary>顯示用的靜音區間迄日（yyyy-MM-dd），取法同 <see cref="MuteFrom"/></summary>
+    public string? MuteTo { get; set; }
+
+    /// <summary>該區間的靜音原因</summary>
+    public string? MuteReason { get; set; }
+
+    /// <summary>該區間的設定者帳號</summary>
+    public string? MutedByAccount { get; set; }
+
     /// <summary>
     /// 規則命中問題的處置參考（知識庫），null＝未命中規則或該規則無知識內容。
     /// 掛在問題列下方（可展開），讓「這個問題怎麼辦」與問題本身直接對齊，
     /// 不必再到獨立的深入分析卡玩多對多連連看。
     /// </summary>
     public IssueGuidanceDto? Guidance { get; set; }
+}
+
+/// <summary>Safe presentation projection of source provenance; projection fingerprints are intentionally omitted.</summary>
+public sealed class IssueSourceObservationDto
+{
+    public string SourceKind { get; set; } = "Unknown";
+    public string ResourceScope { get; set; } = "Unknown";
+    public string? ExactHostKey { get; set; }
+    public string? ExactResourceKey { get; set; }
+    public DateTimeOffset? EventTimeUtc { get; set; }
+    public DateTimeOffset? WindowStartUtc { get; set; }
+    public DateTimeOffset? WindowEndUtc { get; set; }
+    public string? WindowResolution { get; set; }
+    public string? NativeReference { get; set; }
 }
 
 public class LoginFailureDetailDto
@@ -440,6 +562,27 @@ public class IssueGuidanceDto
     public string Impact { get; set; } = string.Empty;
     public List<string> LikelyCauses { get; set; } = new();
     public List<string> NextSteps { get; set; } = new();
+
+    /// <summary>
+    /// 規則的處置參考（風險日問題列與交辦單頁共用的唯一組法）：白話說明、影響、可能原因、處置步驟都沒有內容時回 null，
+    /// 前端就不掛展開面板；規則為 null（未命中、已退役的 PRTG 代碼）同樣回 null。
+    /// </summary>
+    public static IssueGuidanceDto? From(KnownIssueRule? rule)
+    {
+        if (rule == null) return null;
+        var hasContent = !string.IsNullOrWhiteSpace(rule.PlainExplanation) ||
+                         !string.IsNullOrWhiteSpace(rule.Impact) ||
+                         rule.LikelyCauses.Length > 0 || rule.NextSteps.Length > 0;
+        if (!hasContent) return null;
+
+        return new IssueGuidanceDto
+        {
+            Explanation = rule.PlainExplanation,
+            Impact = rule.Impact,
+            LikelyCauses = rule.LikelyCauses.ToList(),
+            NextSteps = rule.NextSteps.ToList()
+        };
+    }
 }
 
 /// <summary>
@@ -516,6 +659,49 @@ public class WeeklyCheckupDto
     public string CheckupDate { get; set; } = string.Empty;
     public bool HasFindings { get; set; }
     public string Conclusion { get; set; } = string.Empty;
+
+    /// <summary>這次體檢有沒有留下報告全文可看（有結論不代表有全文——AI 失敗那次不寫入）</summary>
+    public bool HasReport { get; set; }
+}
+
+/// <summary>
+/// 報告全文與它的顯示欄位（三種報告共用同一個形狀，前端也就共用同一個檢視元件）。
+/// </summary>
+public class ReportViewDto
+{
+    /// <summary>種類字面值（daily_risk／weekly_checkup／permission）</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>種類的中文名稱，直接當卡片標題用</summary>
+    public string KindName { get; set; } = string.Empty;
+
+    public string ReportDate { get; set; } = string.Empty;
+
+    /// <summary>下載時的檔名（沿用產生當時的命名慣例）</summary>
+    public string FileName { get; set; } = string.Empty;
+
+    public string? RiskLevel { get; set; }
+
+    /// <summary>當日發現的類別串（僅風險報告）</summary>
+    public string? Categories { get; set; }
+
+    public string Content { get; set; } = string.Empty;
+
+    /// <summary>current/stale/unknown for daily risk reports; reports without a saved fingerprint remain unverified.</summary>
+    public string PrtgEvidenceVersionStatus { get; set; } = "not_applicable";
+
+    /// <summary>儲存層的報告 → 畫面 DTO。三種報告共用同一條轉換，避免各服務各寫一份而漂移。</summary>
+    public static ReportViewDto From(ReportContent content, string prtgEvidenceVersionStatus = "not_applicable") => new()
+    {
+        Kind = content.Kind,
+        KindName = ReportKinds.Zh(content.Kind),
+        ReportDate = content.ReportDate.ToString("yyyy-MM-dd"),
+        FileName = content.FileName,
+        RiskLevel = content.RiskLevel,
+        Categories = content.Categories,
+        Content = content.Content,
+        PrtgEvidenceVersionStatus = prtgEvidenceVersionStatus
+    };
 }
 
 /// <summary>主機時間軸的單日格子</summary>
@@ -526,11 +712,15 @@ public class TimelineDayDto
     public string Headline { get; set; } = string.Empty;
     public bool HasRecord { get; set; }
     public bool HasCoverageGap { get; set; }
+    /// <summary>Saved daily risk report is awaiting background regeneration; null for case-grant-only viewers.</summary>
+    public bool? RiskReportPending { get; set; }
 }
 
 public class HostDetailDto
 {
     public long HostId { get; set; }
+    /// <summary>True when this host is visible only through an issue-specific case grant.</summary>
+    public bool CaseGrantOnly { get; set; }
     public string HostName { get; set; } = string.Empty;
     public string? DisplayName { get; set; }
     public string RoleDesc { get; set; } = string.Empty;
@@ -573,6 +763,9 @@ public class HostIssueSummaryDto
 {
     public string Source { get; set; } = string.Empty;
     public int EventId { get; set; }
+
+    /// <summary>顯示用的問題名稱（<see cref="IssueNames.ForRules"/>，全站唯一出口）：事件編號為 0 時只顯示來源並附規則名稱（恰好一條規則命中才附），不顯示「0」。前端一律用它，不自行組來源與事件編號。</summary>
+    public string IssueLabel { get; set; } = string.Empty;
     public string Category { get; set; } = string.Empty;
 
     /// <summary>期間內出現過的最高嚴重度（High/Medium/Low）</summary>

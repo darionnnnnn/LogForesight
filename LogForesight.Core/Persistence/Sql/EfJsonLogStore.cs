@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using NLog;
 
 namespace LogForesight.Core.Persistence.Sql;
 
@@ -13,18 +16,50 @@ public sealed class EfJsonLogStore
     private readonly Func<LfDbContext> _contextFactory;
     private readonly string _key;
     private readonly object _lock = new();
+    private readonly EfJsonBlobStore _idAllocator;
+    private static readonly Logger Log = LogManager.GetCurrentClassLogger();
 
-    public EfJsonLogStore(Func<LfDbContext> contextFactory, string key)
+    /// <summary>
+    /// 慢操作監控（可選相依，與 <see cref="EfJsonBlobStore"/> 同一套）。
+    /// 稽核與執行紀錄是千萬列級的表，整份讀回或分頁掃描慢起來沒有任何線索可看（回饋四十五輪 B6）。
+    /// </summary>
+    private readonly SqlPerformanceMonitor? _performance;
+
+    public EfJsonLogStore(Func<LfDbContext> contextFactory, string key, SqlPerformanceMonitor? performance = null)
     {
         _contextFactory = contextFactory;
         _key = key;
+        _performance = performance;
+        _idAllocator = new EfJsonBlobStore(contextFactory, $"log_id_allocator:{key}", performance, serializeSqlServerWriters: true);
     }
 
     public string Location => $"db:{_key}";
 
+    /// <summary>
+    /// 以資料庫交易配發高於既有紀錄下限的單調序號。Blob counter 透過 SQL Server application lock
+    /// 或 SQLite 寫入交易跨 store instance 與 process 序列化；損毀的 counter fail closed，避免重號。
+    /// </summary>
+    public long ReserveMonotonicId(long initialFloor) => ReserveMonotonicId(initialFloor, failClosedIfCounterMissing: false);
+
+    /// <summary>
+    /// Reserve after a bounded probe. When the probe found rows but none were parseable, only an
+    /// already durable allocator can safely continue; an absent counter must not seed from zero.
+    /// </summary>
+    internal long ReserveMonotonicId(long initialFloor, bool failClosedIfCounterMissing) => _idAllocator.MutateWithContext((_, current) =>
+    {
+        if (current == null && failClosedIfCounterMissing)
+            throw new InvalidDataException($"Log '{_key}' has an unreadable tail and no durable ID counter; refusing to guess the next ID.");
+        var persisted = current == null
+            ? 0
+            : long.Parse(current, NumberStyles.None, CultureInfo.InvariantCulture);
+        var next = checked(Math.Max(persisted, initialFloor) + 1);
+        return (next.ToString(CultureInfo.InvariantCulture), next);
+    }, maxCurrentCharacters: 19);
+
     /// <summary>全部行，依附加順序</summary>
     public IReadOnlyList<string> ReadLines()
     {
+        using var __perf = _performance.Measure($"log:{_key}:ReadLines");
         using var ctx = _contextFactory();
         return ctx.LogLines.AsNoTracking()
             .Where(l => l.LogKey == _key)
@@ -47,6 +82,7 @@ public sealed class EfJsonLogStore
     /// </summary>
     public IReadOnlyList<string> ReadLastLines(int count)
     {
+        using var __perf = _performance.Measure($"log:{_key}:ReadLastLines");
         using var ctx = _contextFactory();
         return ctx.LogLines.AsNoTracking()
             .Where(l => l.LogKey == _key)
@@ -54,6 +90,41 @@ public sealed class EfJsonLogStore
             .Select(l => l.Line)
             .Take(count)
             .ToList();
+    }
+
+    /// <summary>
+    /// 續號起點＝尾端 <paramref name="lines"/> 行裡**解析得出來的最大** id（執行紀錄、處理歷程、稽核、匯入紀錄共用）。
+    ///
+    /// 不取「最後一行」：那一行剛好損毀就會從 1 重新續號；並行附加（結束列帶開始時配的 id）
+    /// 或批次插入（seq 不保證照清單順序）時，最後一行也不一定是最大號——兩者都會與既有紀錄重號。
+    /// 全部無法解析才回 0 並記 Warn：那代表尾端整段損毀，值得被看見而不是安靜地重號。
+    /// 仍是索引 (log_key, seq) 的同一次反向 seek，不整表讀回。
+    /// </summary>
+    public long ProbeMaxId<T>(Func<T, long> idOf, int lines, string what, JsonSerializerOptions options) where T : class
+        => ProbeMaxId(idOf, lines, what, options, out _);
+
+    /// <summary>Also reports the unsafe case where the log is nonempty but every probed line is unreadable.</summary>
+    internal long ProbeMaxId<T>(Func<T, long> idOf, int lines, string what, JsonSerializerOptions options,
+        out bool nonemptyTailHasNoParseableIds) where T : class
+    {
+        var tail = ReadLastLines(lines);
+        nonemptyTailHasNoParseableIds = false;
+        if (tail.Count == 0) return 0;
+
+        long? max = null;
+        foreach (var line in tail)
+        {
+            var parsed = JsonLogParser.Parse<T>(new[] { line }, options);
+            if (parsed.Count == 0) continue;
+            var id = idOf(parsed[0]);
+            if (max == null || id > max) max = id;
+        }
+        if (max != null) return max.Value;
+
+        Log.Warn("[{Key}] {What}最後 {Count} 行都無法解析，無法從舊紀錄確認續號下限；需有耐久計數器才能安全續號，請檢查 lf_log_lines 的內容。",
+            _key, what, tail.Count);
+        nonemptyTailHasNoParseableIds = true;
+        return 0;
     }
 
     /// <summary>附加一行（O(1)）</summary>
@@ -66,6 +137,46 @@ public sealed class EfJsonLogStore
             ctx.SaveChanges();
         }
     }
+
+    /// <summary>批次附加多行（同一交易內寫入；SQL Server 批次插入不保證 seq 照清單順序配發，需要順序的呼叫端自帶序號）：一個 context、分批 SaveChanges，
+    /// 取代迴圈逐行 <see cref="AppendLine"/>（每行一次連線與交易）</summary>
+    public void AppendLines(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0) return;
+
+        lock (_lock)
+        {
+            using var probe = _contextFactory();
+            var strategy = probe.Database.CreateExecutionStrategy();
+
+            strategy.Execute(() =>
+            {
+                using var ctx = _contextFactory();
+                using var tx = ctx.Database.BeginTransaction();
+
+                const int batchSize = 1000;
+                for (var i = 0; i < lines.Count; i += batchSize)
+                {
+                    var count = Math.Min(batchSize, lines.Count - i);
+                    var batch = new List<LogLineRow>(count);
+                    for (var j = 0; j < count; j++)
+                    {
+                        batch.Add(new LogLineRow
+                        {
+                            LogKey = _key,
+                            Line = lines[i + j],
+                            CreatedAt = DateTime.Now
+                        });
+                    }
+                    ctx.LogLines.AddRange(batch);
+                    ctx.SaveChanges();
+                }
+
+                tx.Commit();
+            });
+        }
+    }
+
 
     /// <summary>
     /// 刪除附加時間早於 cutoff 的行，回傳刪除筆數（docs/archive/HISTORY.md P0-3）。
@@ -121,12 +232,49 @@ public sealed class EfJsonLogStore
     /// </summary>
     public IReadOnlyList<string> ReadLines(DateTime? from, DateTime? to)
     {
+        using var __perf = _performance.Measure($"log:{_key}:ReadLinesByDate");
         using var ctx = _contextFactory();
         return ApplyDateRange(ctx.LogLines.AsNoTracking().Where(l => l.LogKey == _key), from, to)
             .OrderBy(l => l.Seq)
             .Select(l => l.Line)
             .ToList();
     }
+
+    /// <summary>
+    /// <see cref="ReadLines(DateTime?,DateTime?)"/> 的分頁版本：依附加順序逐行吐出，記憶體峰值只有一頁（<see cref="EnumeratePageSize"/> 行）。
+    /// 篩選語意與緩衝版完全相同（沿用 <see cref="ApplyDateRange"/>），以 <c>Seq</c> 做鍵集分頁、不用 OFFSET。
+    /// **每一頁讀完就釋放 DbContext 與連線，再把那一頁交給呼叫端**：若整段列舉都抓著讀取交易，SQLite 非 WAL
+    /// （journal_mode=DELETE）模式下會擋住同一段時間的寫入——診斷匯出跑幾秒，recorder 的 AppendLog 就卡到逾時、
+    /// 那幾行執行紀錄靜默遺失。呼叫端因此可以在回呼裡對同一個 store 讀寫。
+    /// 慢操作量測（<c>log:{key}:EnumerateLinesByDate</c>）涵蓋整段列舉。
+    /// </summary>
+    public IEnumerable<string> EnumerateLines(DateTime? from, DateTime? to)
+    {
+        using var __perf = _performance.Measure($"log:{_key}:EnumerateLinesByDate");
+        long? lastSeq = null;
+        while (true)
+        {
+            List<(long Seq, string Line)> page;
+            using (var ctx = _contextFactory())
+            {
+                var query = ApplyDateRange(ctx.LogLines.AsNoTracking().Where(l => l.LogKey == _key), from, to);
+                if (lastSeq is { } after) query = query.Where(l => l.Seq > after);
+                page = query.OrderBy(l => l.Seq)
+                    .Take(EnumeratePageSize)
+                    .Select(l => new { l.Seq, l.Line })
+                    .AsEnumerable()
+                    .Select(l => (l.Seq, l.Line))
+                    .ToList();
+            }
+
+            foreach (var row in page) yield return row.Line;
+            if (page.Count < EnumeratePageSize) yield break;
+            lastSeq = page[^1].Seq;
+        }
+    }
+
+    /// <summary><see cref="EnumerateLines"/> 每頁行數：一頁的 JSON 約數 MB 以內，連線持有時間毫秒級</summary>
+    internal const int EnumeratePageSize = 2000;
 
     /// <summary>
     /// 全表分頁讀取（依附加順序，預設新到舊），SQL 端 OFFSET/FETCH，不必先讀全表。
@@ -136,6 +284,7 @@ public sealed class EfJsonLogStore
     /// </summary>
     public (IReadOnlyList<string> Items, int Total) ReadPage(int skip, int take, bool ascending = false)
     {
+        using var __perf = _performance.Measure($"log:{_key}:ReadPage");
         using var ctx = _contextFactory();
         var q = ctx.LogLines.AsNoTracking().Where(l => l.LogKey == _key);
 

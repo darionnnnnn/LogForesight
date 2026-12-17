@@ -1,7 +1,9 @@
+using LogForesight.Core.Models;
+
 namespace LogForesight.Core.Analysis;
 
 /// <summary>
-/// 規則表→Lucene filter 的純函數產生器（docs/NETIQ-API-REFERENCE.md §4「watchlist→Lucene 產生器」）。
+/// 規則表→Lucene filter 的純函數產生器（docs/NETIQ-API-REFERENCE.md §5 查詢 payload）。
 /// Windows／Linux 各自的 <c>Build{Os}Filter</c> 分支，皆依真實 probe 樣本定案
 /// （docs/archive/FEEDBACK-12-PLAN.md §4.0，四輪 probe，Sentinel「118_linux」）。
 /// </summary>
@@ -37,9 +39,22 @@ public static class SentinelQueryBuilder
         return $"{ipClause} AND {contentClause}";
     }
 
-    /// <summary>單獨曝露 IP 批次子句，供 Q3（風險主機原始 log，單台小查詢）等其他查詢重用同一組寫法。</summary>
-    public static string BuildIpClause(IReadOnlyList<string> hostIps) =>
-        $"({string.Join(" OR ", hostIps.Select(ip => $"{SentinelFieldMap.HostIp}:{ip}"))})";
+    /// <summary>
+    /// 單獨曝露 IP 批次子句，供 Q3（風險主機原始 log，單台小查詢）等其他查詢重用同一組寫法。
+    /// 只放行合法 IPv4（見 <see cref="IpSyntax.IsStrictIpv4"/>）：IP 會原樣插進 Lucene，一個壞值
+    /// （IPv6、短格式、亂字串）會讓同批所有主機被 Sentinel 以 400 整批拒絕。
+    /// </summary>
+    /// <exception cref="ArgumentException">沒有任何合法 IPv4——不建只剩空括號的子句。</exception>
+    public static string BuildIpClause(IReadOnlyList<string> hostIps)
+    {
+        var valid = hostIps.Select(IpSyntax.CanonicalIpv4).Where(ip => ip != null).ToList();
+        if (valid.Count == 0)
+        {
+            throw new ArgumentException("沒有任何合法的 IPv4 位址可建立查詢子句。", nameof(hostIps));
+        }
+
+        return $"({string.Join(" OR ", valid.Select(ip => $"{SentinelFieldMap.HostIp}:{ip}"))})";
+    }
 
     /// <summary>
     /// 事件內容子句：規則事件 ID 聯集 OR generic 錯誤收集。兩者是 OR，任一命中即收——
@@ -315,23 +330,13 @@ public static class SentinelQueryBuilder
         if (excludeIps is null || excludeIps.Count == 0) return string.Empty;
 
         var valid = excludeIps
-            .Where(IsValidIpv4)
+            .Select(IpSyntax.CanonicalIpv4)
+            .Where(ip => ip != null)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (valid.Count == 0) return string.Empty;
 
         return $" AND NOT ({string.Join(" OR ", valid.Select(ip => $"{SentinelFieldMap.HostIp}:{ip}"))})";
-    }
-
-    /// <summary>完整四段 IPv4 且每段 0~255。刻意不接受簡寫或前綴——排除清單的每一筆
-    /// 都該是一台明確的主機，模糊的排除會讓涵蓋保證失去意義。</summary>
-    private static bool IsValidIpv4(string? ip)
-    {
-        if (string.IsNullOrWhiteSpace(ip)) return false;
-
-        var octets = ip.Split('.');
-        return octets.Length == 4 &&
-               octets.All(o => o.Length > 0 && int.TryParse(o, out var v) && v is >= 0 and <= 255);
     }
 
     /// <summary>
@@ -352,14 +357,15 @@ public static class SentinelQueryBuilder
     /// <c>NetiqDiscoveryException</c> 直接轉傳 <c>ex.Message</c>），而
     /// <c>ArgumentException(message, paramName)</c> 會在 Message 後面自動附上
     /// 「(Parameter 'subnetInput')」——參數名對管理員毫無意義，只是把實作細節漏到畫面上。
-    /// 型別維持 <see cref="ArgumentException"/>（呼叫端的 catch 與既有測試都以它為準）。
+    /// 型別是專屬的 <see cref="SubnetPrefixFormatException"/>（繼承 <see cref="ArgumentException"/> 相容既有 catch），
+    /// 呼叫端只攔它才能原樣顯示訊息，不會連框架的 ArgumentException 一起回給使用者。
     /// </summary>
     public static string NormalizeSubnetPrefix(string subnetInput)
     {
         var trimmed = subnetInput?.Trim() ?? string.Empty;
         if (trimmed.Length == 0)
         {
-            throw new ArgumentException("請輸入網段（如 192.168.0 或 192.168.0.0/24）。");
+            throw new SubnetPrefixFormatException("請輸入網段（如 192.168.0 或 192.168.0.0/24）。");
         }
 
         // CIDR：只接受 /16、/24（能對齊八位組邊界才轉得成前綴；/8 太籠統會被下面的量級守則
@@ -371,7 +377,7 @@ public static class SentinelQueryBuilder
         {
             if (!int.TryParse(cidrSplit[1], out var bits) || bits is not (16 or 24))
             {
-                throw new ArgumentException(
+                throw new SubnetPrefixFormatException(
                     $"CIDR 遮罩「/{cidrSplit[1]}」不支援，僅接受 /16、/24（能對齊八位組邊界）。");
             }
             cidrBits = bits;
@@ -380,7 +386,7 @@ public static class SentinelQueryBuilder
         var octets = ipPart.Split('.');
         if (octets.Length is < 1 or > 4 || octets.Any(o => o.Length == 0))
         {
-            throw new ArgumentException($"網段格式不正確：「{subnetInput}」。");
+            throw new SubnetPrefixFormatException($"網段格式不正確：「{subnetInput}」。");
         }
 
         var parsed = new List<int>();
@@ -388,7 +394,7 @@ public static class SentinelQueryBuilder
         {
             if (!int.TryParse(octet, out var value) || value is < 0 or > 255)
             {
-                throw new ArgumentException($"網段格式不正確：「{subnetInput}」（「{octet}」不是合法的 0~255 數字）。");
+                throw new SubnetPrefixFormatException($"網段格式不正確：「{subnetInput}」（「{octet}」不是合法的 0~255 數字）。");
             }
             parsed.Add(value);
         }
@@ -400,7 +406,7 @@ public static class SentinelQueryBuilder
             var wantedOctets = cidrBits.Value / 8;
             if (parsed.Count < wantedOctets)
             {
-                throw new ArgumentException(
+                throw new SubnetPrefixFormatException(
                     $"「{subnetInput}」的位址段數不足以對應 /{cidrBits.Value}。");
             }
             parsed = parsed.Take(wantedOctets).ToList();
@@ -409,14 +415,14 @@ public static class SentinelQueryBuilder
         {
             // 沒帶 CIDR 卻打了完整四段：這是單一 IP 而不是網段，不在這個函數的支援範圍——
             // 明確拒絕比默默截成 /24 安全，使用者原意可能真的只想查一台
-            throw new ArgumentException(
+            throw new SubnetPrefixFormatException(
                 $"「{subnetInput}」是完整的單一 IP，不是網段——查單一台主機請用主機頁或 CSV 匯入；" +
                 "要掃描它所在的網段請改輸入前三段（如 192.168.0 或 192.168.0.0/24）。");
         }
 
         if (parsed.Count < MinPrefixOctets)
         {
-            throw new ArgumentException(
+            throw new SubnetPrefixFormatException(
                 $"網段太籠統：「{subnetInput}」只有 {parsed.Count} 段，至少需要 {MinPrefixOctets} 段" +
                 "（如 192.168），避免掃描範圍等同全站。");
         }
@@ -506,3 +512,8 @@ public enum ScanGranularity { Slash24, Slash26 }
 /// null 代表用 Prefix 的前綴萬用字元查詢（/24）。</summary>
 public sealed record ScanSegment(string Prefix, string Label, IReadOnlyList<string>? Ips);
 
+/// <summary>網段輸入格式錯誤；訊息是寫好給管理員看的中文，可原樣顯示。</summary>
+public sealed class SubnetPrefixFormatException : ArgumentException
+{
+    public SubnetPrefixFormatException(string message) : base(message) { }
+}

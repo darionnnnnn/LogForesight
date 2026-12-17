@@ -24,6 +24,8 @@ public class PermissionChangeService
     private readonly ICurrentUser _currentUser;
     private readonly IAuditService _audit;
     private readonly IUserStore _users;
+    private readonly IReportReader _reports;
+    private readonly ISystemSettingsStore _settings;
 
     public PermissionChangeService(
         PermissionChangeStore store,
@@ -31,7 +33,9 @@ public class PermissionChangeService
         IVisibilityService visibility,
         ICurrentUser currentUser,
         IAuditService audit,
-        IUserStore users)
+        IUserStore users,
+        IReportReader reports,
+        ISystemSettingsStore settings)
     {
         _store = store;
         _hosts = hosts;
@@ -39,6 +43,36 @@ public class PermissionChangeService
         _currentUser = currentUser;
         _audit = audit;
         _users = users;
+        _reports = reports;
+        _settings = settings;
+    }
+
+    /// <summary>解析當前系統設定的使用者名稱顯示規則。**一次查詢解析一次**供整批共用，
+    /// 不是每列一次——規則是正則表達式，逐列重編譯在數千列的清單上是白花的成本。</summary>
+    private AccountDisplayRuleSet ResolveDisplayRules() =>
+        AccountDisplayFormatter.ParseRules(_settings.Get().AccountDisplayRules);
+
+    /// <summary>
+    /// 某主機某日的權限異動報告全文（逐項「請確認」的完整敘事，與清單的結構化逐筆紀錄並存）。
+    /// 找不到回 null——報告有自己的保留期，可能比異動紀錄先被清掉。
+    /// </summary>
+    public ReportViewDto? GetReport(string hostName, DateTime date)
+    {
+        var host = _hosts.FindByName(hostName)
+                   ?? throw DomainException.NotFound("找不到這台主機，或您沒有檢視權限。");
+
+        // 授權與清單、單筆／批次確認同一個口徑（IsChangeVisible）：ViewAll 看得到停用主機的異動，
+        // 點報告也要讀得到；其他人只限可見主機（查無權限一律回 404，不回 403）。
+        // 案件授與者另擋——報告全文是整台主機當日的完整敘事，不在被交辦問題的範圍內（§7）；
+        // ViewAll 持有者不是案件授與者，不必走這一關（停用主機不在可見集合內，會被誤判成案件授與）
+        var hasViewAll = _currentUser.Has(Capability.ViewAll);
+        if (!IsChangeVisible(hasViewAll, host, hasViewAll ? null : _visibility.GetVisibleHostIds()))
+            throw DomainException.NotFound("找不到這台主機，或您沒有檢視權限。");
+        if (!hasViewAll && _visibility.IsCaseGrantOnly(host.HostId)) return null;
+
+        var content = _reports.Read(new HostKey { HostId = host.HostId, HostName = host.HostName },
+            date, ReportKinds.Permission);
+        return content == null ? null : ReportViewDto.From(content);
     }
 
     /// <summary>組裝查詢條件（供查詢端點與批次核准端點共用）</summary>
@@ -121,6 +155,8 @@ public class PermissionChangeService
             };
         }
 
+        var rules = ResolveDisplayRules();
+
         var confirmations = _store.GetConfirmations(pagedRecords.Items.Select(c => c.ChangeId))
             .ToDictionary(c => c.ChangeId, StringComparer.OrdinalIgnoreCase);
 
@@ -135,7 +171,7 @@ public class PermissionChangeService
                 ? _users.FindByAccount(confirmation.ConfirmedByAccount)?.DisplayName
                 : null;
 
-            return MapToDto(change, confirmation, host, confirmedByDisplayName);
+            return MapToDto(change, confirmation, host, confirmedByDisplayName, rules);
         }).ToList();
 
         return new PagedResult<PermissionChangeDto>
@@ -183,7 +219,8 @@ public class PermissionChangeService
 
         // 授權範圍檢查：權限異動屬於主機的資料，同樣受可見範圍限制
         var host = _hosts.FindByName(change.HostName);
-        if (host == null || !_visibility.GetVisibleHostIds().Contains(host.HostId))
+        var hasViewAll = _currentUser.Has(Capability.ViewAll);
+        if (!IsChangeVisible(hasViewAll, host, hasViewAll ? null : _visibility.GetVisibleHostIds()))
             throw DomainException.NotFound("找不到這筆權限異動紀錄。");
 
         // 標記可疑必須說明原因：那是要交給別人接手調查的訊號，
@@ -226,7 +263,8 @@ public class PermissionChangeService
             ? _users.FindByAccount(savedConfirmation.ConfirmedByAccount)?.DisplayName
             : null;
 
-        return MapToDto(change, savedConfirmation, host, confirmedByDisplayName);
+        var rules = ResolveDisplayRules();
+        return MapToDto(change, savedConfirmation, host, confirmedByDisplayName, rules);
     }
 
     /// <summary>
@@ -291,8 +329,7 @@ public class PermissionChangeService
                 continue;
             }
 
-            var isVisible = hasViewAll ||
-                (hostsByName.TryGetValue(record.HostName, out var host) && visibleHostIds!.Contains(host.HostId));
+            var isVisible = IsChangeVisible(hasViewAll, hostsByName.GetValueOrDefault(record.HostName), visibleHostIds);
 
             if (!isVisible)
             {
@@ -450,11 +487,20 @@ public class PermissionChangeService
         return result;
     }
 
+    /// <summary>
+    /// 單筆與批次確認共用的可見判定，與清單（BuildFilter）同一個口徑：持有 ViewAll 者看得到全部異動，
+    /// 含停用或已不在主機表的主機（異動是已經發生的事，主機停用不代表不用檢核，docs/WEB-SPEC.md §7.1）；
+    /// 其他人只限可見主機。
+    /// </summary>
+    private static bool IsChangeVisible(bool hasViewAll, WebHost? host, IReadOnlySet<long>? visibleHostIds) =>
+        hasViewAll || (host != null && visibleHostIds != null && visibleHostIds.Contains(host.HostId));
+
     private static PermissionChangeDto MapToDto(
         PermissionChangeRecord change,
         PermissionChangeConfirmation? confirmation,
         WebHost? host,
-        string? confirmedByDisplayName)
+        string? confirmedByDisplayName,
+        AccountDisplayRuleSet rules)
     {
         var category = string.IsNullOrWhiteSpace(change.Category) ? PermissionCategory.Other : change.Category;
         return new PermissionChangeDto
@@ -470,16 +516,17 @@ public class PermissionChangeService
             CategoryLabel = PermissionCategory.GetLabel(category),
             IsPrivilegedTarget = change.IsPrivilegedTarget,
             InitiatorAccount = change.InitiatorAccount,
-            InitiatorAccountDisplay = AccountDisplayFormatter.ToShortName(change.InitiatorAccount),
+            InitiatorAccountDisplay = AccountDisplayFormatter.Format(change.InitiatorAccount, rules),
             TargetAccount = change.TargetAccount,
-            TargetAccountDisplay = AccountDisplayFormatter.ToShortName(change.TargetAccount),
+            TargetAccountDisplay = AccountDisplayFormatter.Format(change.TargetAccount, rules),
             // 舊的彙總列 EventId 存 0（沒有對應的單一事件），前端只擋 null 會顯示「0」
             EventId = change.EventId == 0 ? null : change.EventId,
             Before = change.Before,
             After = change.After,
             AlertText = change.AlertText,
             RawText = change.RawText,
-            SummaryText = GenerateSummaryText(change),
+            IsUnparsed = IsUnparsed(change),
+            SummaryText = GenerateSummaryText(change, rules),
             ObjectType = change.ObjectType,
             ProcessName = change.ProcessName,
             CoveredFrom = change.CoveredFrom,
@@ -494,12 +541,30 @@ public class PermissionChangeService
         };
     }
 
-    /// <summary>產生異動摘要說明（後端統一組裝，避免前後端規則漂移）</summary>
-    public static string GenerateSummaryText(PermissionChangeRecord change)
+    /// <summary>
+    /// 無法解析細節的列：類別其他、對象解析不出（空白或舊壞值）、無操作者與目標帳號、異動前後皆空、非彙總列。
+    /// 清單據此在說明欄提供就地「展開原文」。
+    /// </summary>
+    public static bool IsUnparsed(PermissionChangeRecord change)
     {
         var category = string.IsNullOrWhiteSpace(change.Category) ? PermissionCategory.Other : change.Category;
+        if (category != PermissionCategory.Other) return false;
+        if (change.CoveredFrom != null || change.CoveredTo != null) return false;
+        return string.IsNullOrWhiteSpace(ResolveTarget(change.Target, string.Empty, change.EventId))
+            && string.IsNullOrWhiteSpace(change.InitiatorAccount)
+            && string.IsNullOrWhiteSpace(change.TargetAccount)
+            && string.IsNullOrWhiteSpace(change.Before)
+            && string.IsNullOrWhiteSpace(change.After);
+    }
+
+    /// <summary>產生異動摘要說明（後端統一組裝，避免前後端規則漂移）。
+    /// <paramref name="rules"/> 為使用者名稱顯示規則，未指定＝不套用任何規則。</summary>
+    public static string GenerateSummaryText(PermissionChangeRecord change, AccountDisplayRuleSet? rules = null)
+    {
+        rules ??= AccountDisplayRuleSet.Empty;
+        var category = string.IsNullOrWhiteSpace(change.Category) ? PermissionCategory.Other : change.Category;
         var categoryLabel = PermissionCategory.GetLabel(category);
-        var initiator = AccountDisplayFormatter.ToShortName(change.InitiatorAccount);
+        var initiator = AccountDisplayFormatter.Format(change.InitiatorAccount, rules);
         var hasInitiator = !string.IsNullOrWhiteSpace(initiator);
 
         switch (category)
@@ -511,7 +576,7 @@ public class PermissionChangeService
                     ? (!string.IsNullOrWhiteSpace(change.Before) ? change.Before : (!string.IsNullOrWhiteSpace(change.TargetAccount) ? change.TargetAccount : change.After))
                     : (!string.IsNullOrWhiteSpace(change.After) ? change.After : (!string.IsNullOrWhiteSpace(change.TargetAccount) ? change.TargetAccount : change.Before));
 
-                var member = AccountDisplayFormatter.ToShortName(rawMember);
+                var member = AccountDisplayFormatter.Format(rawMember, rules);
                 if (string.IsNullOrWhiteSpace(member))
                     member = "（未能解析成員）";
 
@@ -585,8 +650,8 @@ public class PermissionChangeService
             case PermissionCategory.OwnerChange:
             {
                 var target = ResolveTarget(change.Target, "（未能解析路徑）", change.EventId);
-                var beforeOwner = AccountDisplayFormatter.ToShortName(change.Before);
-                var afterOwner = AccountDisplayFormatter.ToShortName(change.After);
+                var beforeOwner = AccountDisplayFormatter.Format(change.Before, rules);
+                var afterOwner = AccountDisplayFormatter.Format(change.After, rules);
 
                 if (!string.IsNullOrWhiteSpace(beforeOwner) && !string.IsNullOrWhiteSpace(afterOwner))
                 {
@@ -648,7 +713,7 @@ public class PermissionChangeService
         if (!string.IsNullOrWhiteSpace(host?.IpAddress))
             return host.IpAddress;
 
-        if (!string.IsNullOrWhiteSpace(hostName) && System.Net.IPAddress.TryParse(hostName.Trim(), out _))
+        if (!string.IsNullOrWhiteSpace(hostName) && IpSyntax.TryParse(hostName, out _))
             return hostName.Trim();
 
         return null;

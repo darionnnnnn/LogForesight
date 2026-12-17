@@ -8,19 +8,16 @@
  */
 
 import { api } from '../core/api.js';
+import { readNumberField, readNumberFields } from '../core/number-field.js';
+import { prtgCategoryLabel } from '../core/prtg-sensor-categories.js';
+import { renderAlertToolsTable } from '../core/alert-tools-table.js';
 import {
-    renderTable, renderLoading, renderSpinner, toast, confirmAction, withBusy, button, bindTabs, renderChips,
+    renderTable, renderLoading, renderSpinner, guardLoad, toast, confirmAction, withBusy, button, bindTabs, renderChips, renderPageHeader,
     renderPagination, sortRows, loadPageSize, savePageSize, searchableHostSelect
 } from '../core/ui.js';
-import { severityBadge, elevatesBadge, statusBadge, formatDate, severityName } from '../core/format.js';
-
-const CATEGORY_NAMES = {
-    Storage: '儲存裝置', Hardware: '硬體', Security: '安全', Service: '服務',
-    Backup: '備份', Config: '設定', Resource: '資源', Other: '其他'
-};
-
-// docs/archive/HISTORY.md #1（B1 三級化）：Critical 收斂進 High
-const SEVERITY_ORDER = ['High', 'Medium', 'Low'];
+import { statusNote, roleText } from '../core/elements.js';
+import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
+import { createSeqGuard } from '../core/async-guards.js';
 
 // chip 篩選狀態（§5.1 D-2）：狀態/來源/抑制/重大為單選（含「全部」＝空字串），嚴重度/類別為多選（空集合＝不限）
 const chipFilters = {
@@ -49,6 +46,7 @@ let suppressionPage = 1;
 let suppressionPageSize = loadPageSize('suppressions');
 
 const ruleModal = new bootstrap.Modal(document.getElementById('rule-modal'));
+const ruleConflictBox = document.getElementById('rule-conflict');
 const restoreModal = new bootstrap.Modal(document.getElementById('restore-modal'));
 const suppressModal = new bootstrap.Modal(document.getElementById('suppress-modal'));
 
@@ -63,20 +61,33 @@ let groupOptions = null;  // 抑制 modal 的主機群組下拉候選（範圍�
 
 const kbCollapse = new bootstrap.Collapse(document.getElementById('rule-kb'), { toggle: false });
 
-const ruleTabsEl = document.getElementById('rule-tabs');
-bindTabs(ruleTabsEl);
-// Windows規則／Linux規則兩個 tab 共用 data-tab="rules"（同一個 data-panel），
-// bindTabs 只負責切換面板顯示；平台切換靠這裡另外偵測 data-platform。
-ruleTabsEl.addEventListener('click', event => {
-    const btn = event.target.closest('[data-platform]');
-    if (!btn) return;
-    currentPlatform = btn.dataset.platform;
-    updateSearchPlaceholder();
-    rulePage = 1;
-    renderRules();
+// 頁首：規則維護說明（原 .lf-hint）；本頁的「新增規則」在規則清單工具列內，不屬頁首
+renderPageHeader(document.getElementById('page-header'), {
+    subtitle: '規則決定事件怎麼分類、算多嚴重；儲存前會自動驗證。',
+    help: {
+        title: '關於規則維護',
+        content: '儲存前會自動執行驗證（欄位合格、Id 重複、規則遮蔽），不合格不會寫入。停用規則只關掉「規則命中的分類與知識庫」，趨勢層與關聯層對同一事件的偵測不受影響。規則由上而下依「順序」欄比對，第一條命中者生效；新規則一律加在清單最後，本頁不支援調整順序。'
+    }
+});
+
+// Windows／Linux／PRTG 規則三個頁籤共用 data-tab="rules"（同一個 data-panel）：
+// bindTabs 負責切換與鍵盤操作；平台由頁籤按鈕的 data-platform 帶出，點擊與方向鍵切換都經 onChange。
+// 刻意不開 hash 同步：三個平台頁籤共用 data-tab="rules"，hash 只能寫成 #rules、表達不出平台，
+// 重新整理或 hashchange 會一律退回 Windows 頁籤（TabHashUiTests 守門）。
+bindTabs(document.getElementById('rule-tabs'), {
+    onChange: (_name, btn) => {
+        const platform = btn.dataset.platform;
+        if (!platform || platform === currentPlatform) return;
+        currentPlatform = platform;
+        updateSearchPlaceholder();
+        rulePage = 1;
+        renderRules();
+    }
 });
 
 async function load() {
+    // 套用內建規則升級後的驗證警告只在「那一次套用」有意義：規則清單重新載入（儲存、刪除…）就清掉，不整頁常駐
+    clearRuleImportWarnings();
     renderLoading(document.getElementById('rule-list'), 8);
 
     [rules, suppressions] = await Promise.all([
@@ -86,6 +97,31 @@ async function load() {
 
     renderRules();
     renderSuppressions();
+    openPendingRuleFromUrl();
+}
+
+/**
+ * 交辦單頁與問題查詢的「調整這條規則」帶 ?ruleId= 過來：第一次載入完成後切到該規則的平台頁籤、
+ * 把搜尋欄定位到它並直接開編輯（只做一次，之後儲存、刪除的重新載入不會再開）。
+ * 找不到（已被刪除）就明說，不留一個沒反應的頁面。
+ */
+let pendingRuleId = new URLSearchParams(location.search).get('ruleId');
+function openPendingRuleFromUrl() {
+    if (!pendingRuleId) return;
+    const ruleId = pendingRuleId;
+    pendingRuleId = null;
+    const rule = rules.find(r => r.id === ruleId);
+    if (!rule) {
+        toast(`找不到規則「${ruleId}」，可能已被刪除。`, 'warning');
+        return;
+    }
+    if (rule.platform !== currentPlatform) {
+        document.querySelector(`#rule-tabs [data-platform="${rule.platform}"]`)?.click();
+    }
+    document.getElementById('rule-search').value = rule.id;
+    rulePage = 1;
+    renderRules();
+    openRuleModal(rule);
 }
 
 /**
@@ -171,7 +207,8 @@ function setupToolbar() {
         items: [
             { value: '', label: '全部' },
             { value: 'windows', label: 'Windows' },
-            { value: 'linux', label: 'Linux' }
+            { value: 'linux', label: 'Linux' },
+            { value: 'prtg', label: 'PRTG' }
         ],
         attr: 'suppressionPlatform',
         activeValues: [suppressionPlatform],
@@ -196,31 +233,50 @@ function setupToolbar() {
     });
 }
 
-/** 搜尋框 placeholder 依平台調整（docs/LINUX-RULES.md §5.1）：Windows 找來源/Event ID，Linux 找 program/訊息 */
+/** 搜尋框 placeholder 依平台調整（docs/LINUX-RULES.md §5.1）：Windows 找來源/Event ID，Linux 找 program/訊息，PRTG 找代碼/說明 */
 function updateSearchPlaceholder() {
-    document.getElementById('rule-search').placeholder = currentPlatform === 'linux'
-        ? '搜尋 program、訊息關鍵字、說明'
-        : '搜尋來源、Event ID、說明';
+    if (currentPlatform === 'linux') {
+        document.getElementById('rule-search').placeholder = '搜尋 program、訊息關鍵字、說明';
+    } else if (currentPlatform === 'prtg') {
+        document.getElementById('rule-search').placeholder = '搜尋規則代碼、說明';
+    } else {
+        document.getElementById('rule-search').placeholder = '搜尋來源、Event ID、說明';
+    }
 }
 
 const RULE_COLUMNS = [
     {
         title: '順序', className: 'text-end', sortKey: 'matchOrder',
-        sortValue: r => r.matchOrder, render: r => String(r.matchOrder)
+        sortValue: r => r.matchOrder, render: r => roleText('lf-text-data', String(r.matchOrder))
     },
     { title: '規則', sortKey: 'id', sortValue: r => r.id, render: r => ruleCell(r) },
     { title: '比對', render: r => matchCell(r) },
     {
-        title: '類別', sortKey: 'category', sortValue: r => CATEGORY_NAMES[r.category] ?? r.category,
-        render: r => CATEGORY_NAMES[r.category] ?? r.category
+        title: '類別', className: 'lf-col-nowrap', sortKey: 'category', sortValue: r => categoryName(r.category),
+        render: r => roleText('lf-text-meta', categoryName(r.category))
     },
     {
         title: '嚴重度', sortKey: 'severity', sortDefaultDir: 'asc',
-        sortValue: r => SEVERITY_ORDER.indexOf(r.severity), render: r => severityCell(r)
+        sortValue: r => SEVERITY_ORDER.indexOf(r.severity), render: r => severityCell(r.severity, r.elevatesDayRisk)
     },
     {
         title: '門檻', className: 'text-end', sortKey: 'threshold', sortDefaultDir: 'desc',
-        sortValue: r => r.countThreshold, render: r => String(r.countThreshold)
+        sortValue: r => r.platform === 'prtg'
+            ? (r.prtgRuleCode === 'disk_free_trend'
+                ? (r.prtgDiskTrendThresholds?.lowWaterPercent ?? 0)
+                : (r.prtgRuleCode === 'memory_used_trend' || r.prtgRuleCode === 'cpu_load_trend' || r.prtgRuleCode === 'ping_latency_trend'
+                    ? (r.prtgTrendThresholds?.targetValue ?? 0)
+                    : (r.prtgRuleCode?.startsWith('resource_') ? 90 : r.prtgThreshold)))
+            : r.countThreshold,
+        render: r => r.platform === 'prtg'
+            ? (r.prtgRuleCode === 'disk_free_trend'
+                ? `低水位 ${r.prtgDiskTrendThresholds?.lowWaterPercent ?? '—'}%`
+                : (r.prtgRuleCode === 'memory_used_trend' || r.prtgRuleCode === 'cpu_load_trend'
+                    ? `目標 ${r.prtgTrendThresholds?.targetValue ?? '—'}%`
+                    : (r.prtgRuleCode === 'ping_latency_trend'
+                        ? `目標 ${r.prtgTrendThresholds?.targetValue ?? '—'}ms`
+                        : (r.prtgRuleCode === 'silent' ? '-' : r.prtgRuleCode?.startsWith('resource_') ? '可信完成小時規則' : `${r.prtgThreshold} ${r.prtgRuleCode === 'flapping' ? '次' : '分'}${prtgSensorCategorySuffix(r)}`))))
+            : String(r.countThreshold)
     },
     { title: '狀態', render: r => statusCell(r) },
     { title: '', className: 'text-end', render: r => actionsCell(r) }
@@ -238,8 +294,10 @@ function renderRules() {
                 ? r.programPattern.toLowerCase().includes(keyword) ||
                   r.eventNamePattern.toLowerCase().includes(keyword) ||
                   r.messagePatterns.some(p => p.toLowerCase().includes(keyword))
-                : r.sourcePattern.toLowerCase().includes(keyword) ||
-                  r.eventIds.some(id => String(id).includes(keyword))));
+                : r.platform === 'prtg'
+                    ? (r.prtgRuleCode && r.prtgRuleCode.toLowerCase().includes(keyword))
+                    : r.sourcePattern.toLowerCase().includes(keyword) ||
+                      r.eventIds.some(id => String(id).includes(keyword))));
     }
 
     if (chipFilters.status === 'enabled') filtered = filtered.filter(r => r.enabled);
@@ -293,49 +351,139 @@ function renderRules() {
     });
 }
 
-/** 嚴重度徽章＋「重大」旗標（docs/archive/HISTORY.md #1） */
-function severityCell(rule) {
-    const wrap = document.createElement('span');
-    wrap.className = 'd-inline-flex align-items-center gap-1';
-    wrap.appendChild(severityBadge(rule.severity));
-    if (rule.elevatesDayRisk) wrap.appendChild(elevatesBadge());
-    return wrap;
-}
-
 function ruleCell(rule) {
     const wrap = document.createElement('div');
 
     const id = document.createElement('div');
-    id.className = 'font-monospace small';
+    id.className = 'lf-text-data';
     id.textContent = rule.id;
     wrap.appendChild(id);
 
     const desc = document.createElement('div');
+    desc.className = 'lf-text-title';
     desc.textContent = rule.description;
     wrap.appendChild(desc);
 
     return wrap;
 }
 
+function prtgSensorCategorySuffix(rule) {
+    const category = rule.prtgSensorCategory;
+    if (!category) return '';
+    return `（${prtgCategoryLabel(category)}）`;
+}
+
+// 三條趨勢規則新建時的暫定門檻（與 Core PrtgTrendThresholds.*Provisional 相同）
+const VALUE_TREND_DEFAULTS = {
+    memory_used_trend: { windowDays: 35, minimumValidDays: 28, minimumSlopePerDay: 0.3, minimumWorseningDayRatio: 0.70, targetValue: 90, horizonDays: 7, recentDays: 7, baselineMultiplier: 1 },
+    cpu_load_trend: { windowDays: 35, minimumValidDays: 28, minimumSlopePerDay: 0.3, minimumWorseningDayRatio: 0.70, targetValue: 70, horizonDays: 7, recentDays: 7, baselineMultiplier: 1 },
+    ping_latency_trend: { windowDays: 35, minimumValidDays: 28, minimumSlopePerDay: 0, minimumWorseningDayRatio: 0.60, targetValue: 50, horizonDays: 7, recentDays: 7, baselineMultiplier: 1.5 }
+};
+
+function fillValueTrendFields(t) {
+    document.getElementById('rule-prtg-vtrend-window').value = t.windowDays;
+    document.getElementById('rule-prtg-vtrend-min-days').value = t.minimumValidDays;
+    document.getElementById('rule-prtg-vtrend-slope').value = t.minimumSlopePerDay;
+    document.getElementById('rule-prtg-vtrend-ratio').value = Math.round(t.minimumWorseningDayRatio * 100);
+    document.getElementById('rule-prtg-vtrend-target').value = t.targetValue;
+    document.getElementById('rule-prtg-vtrend-horizon').value = t.horizonDays;
+    document.getElementById('rule-prtg-vtrend-recent').value = t.recentDays;
+    document.getElementById('rule-prtg-vtrend-multiplier').value = t.baselineMultiplier;
+}
+
+function isTrendRuleCode(code) {
+    return code === 'memory_used_trend' || code === 'cpu_load_trend' || code === 'ping_latency_trend';
+}
+function isAnyTrendRuleCode(code) {
+    return code === 'disk_free_trend' || isTrendRuleCode(code);
+}
+
+// silent 規則不可指定分類：代碼選 silent 時鎖住下拉並清成「全部分類」。
+function applyPrtgSensorCategoryLock() {
+    const select = document.getElementById('rule-prtg-sensor-category');
+    const code = document.getElementById('rule-prtg-code').value;
+    const isSilent = code === 'silent';
+    const isDiskTrend = code === 'disk_free_trend';
+    const isTrend = isTrendRuleCode(code);
+    const isAnyTrend = isDiskTrend || isTrend;
+
+    if (isSilent) select.value = '';
+    if (isDiskTrend) select.value = 'disk';
+    if (code === 'memory_used_trend') select.value = 'memory';
+    if (code === 'cpu_load_trend') select.value = 'cpu';
+    if (code === 'ping_latency_trend') select.value = 'availability';
+
+    select.disabled = isSilent || isDiskTrend;
+    if (isTrend) select.disabled = true;
+
+    document.getElementById('rule-prtg-disk-trend-fields').classList.toggle('d-none', !isDiskTrend);
+    document.getElementById('rule-prtg-value-trend-fields').classList.toggle('d-none', !isTrend);
+    document.getElementById('rule-prtg-trend-preview-container').classList.toggle('d-none', !isAnyTrend);
+    document.getElementById('rule-match-prtg-threshold').classList.toggle('d-none', isAnyTrend);
+
+    const targetUnit = document.getElementById('rule-prtg-vtrend-target-unit');
+    if (targetUnit) {
+        targetUnit.textContent = code === 'ping_latency_trend' ? 'ms' : '%';
+    }
+
+    const descEl = document.getElementById('rule-disk-preview-description');
+    if (descEl) {
+        if (code === 'disk_free_trend') {
+            descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。';
+        } else {
+            descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。有效日數不足或語意未確認時不評估。啟用時後端會再次檢查就緒證據。';
+        }
+    }
+}
+
 function matchCell(rule) {
     const wrap = document.createElement('div');
+
+    if (rule.platform === 'prtg') {
+        const code = document.createElement('div');
+        code.className = 'lf-text-data';
+        code.textContent = rule.prtgRuleCode ?? '';
+        wrap.appendChild(code);
+
+        const threshold = document.createElement('div');
+        threshold.className = 'lf-text-meta';
+        if (rule.prtgRuleCode === 'disk_free_trend') {
+            const t = rule.prtgDiskTrendThresholds;
+            threshold.textContent = t ? `低水位 ${t.lowWaterPercent}% · ${t.minimumDeclinePercentagePointsPerDay} 百分點／日 · ${t.maximumDaysToDepletion} 日內耗盡 · ${t.maximumDaysToLowWater ?? 7} 日內降到低水位` : '磁碟趨勢門檻未設定';
+        } else if (isTrendRuleCode(rule.prtgRuleCode)) {
+            const t = rule.prtgTrendThresholds;
+            const unit = rule.prtgRuleCode === 'ping_latency_trend' ? 'ms' : '%';
+            threshold.textContent = t ? `目標 ${t.targetValue}${unit} · 近 ${t.windowDays} 日 (最少 ${t.minimumValidDays} 日)` : '趨勢門檻未設定';
+        } else if (rule.prtgRuleCode?.startsWith('resource_')) {
+            threshold.textContent = '可信完成小時規則';
+        } else if (rule.prtgRuleCode === 'silent') {
+            threshold.textContent = '不使用門檻';
+        } else if (rule.prtgRuleCode === 'flapping') {
+            threshold.textContent = `門檻：${rule.prtgThreshold} 次`;
+        } else {
+            threshold.textContent = `門檻：${rule.prtgThreshold} 分鐘`;
+        }
+        threshold.textContent += prtgSensorCategorySuffix(rule);
+        wrap.appendChild(threshold);
+        return wrap;
+    }
 
     if (rule.platform === 'linux') {
         if (rule.programPattern) {
             const program = document.createElement('div');
-            program.className = 'font-monospace small';
+            program.className = 'lf-text-data';
             program.textContent = rule.programPattern;
             wrap.appendChild(program);
         }
         if (rule.eventNamePattern) {
             const eventName = document.createElement('div');
-            eventName.className = 'small text-muted';
+            eventName.className = 'lf-text-meta';
             eventName.textContent = `事件名：${rule.eventNamePattern}`;
             wrap.appendChild(eventName);
         }
         if (rule.messagePatterns.length > 0) {
             const messages = document.createElement('div');
-            messages.className = 'small text-muted';
+            messages.className = 'lf-text-meta';
             messages.textContent = rule.messagePatterns.join(' / ');
             wrap.appendChild(messages);
         }
@@ -343,12 +491,12 @@ function matchCell(rule) {
     }
 
     const source = document.createElement('div');
-    source.className = 'font-monospace small';
+    source.className = 'lf-text-data';
     source.textContent = rule.sourcePattern;
     wrap.appendChild(source);
 
     const ids = document.createElement('div');
-    ids.className = 'small text-muted';
+    ids.className = 'lf-text-meta';
     ids.textContent = rule.matchAllEventIds ? '全部事件' : rule.eventIds.join(', ');
     wrap.appendChild(ids);
 
@@ -360,6 +508,7 @@ function statusCell(rule) {
     wrap.className = 'd-flex flex-column gap-1 align-items-start';
 
     wrap.appendChild(statusBadge(rule.enabled ? '啟用' : '停用', rule.enabled ? 'success' : 'neutral'));
+    if (rule.retiredNote) wrap.appendChild(statusBadge('已移除', 'warning', { title: rule.retiredNote }));
 
     if (rule.origin === 'custom') {
         wrap.appendChild(statusBadge('自訂', 'info'));
@@ -424,7 +573,7 @@ function actionsCell(rule) {
         title: rule.enabled ? '停用（不影響趨勢層／關聯層對同一事件的偵測）' : '啟用',
         onClick: () => toggleEnabled(rule)
     }));
-    wrap.appendChild(button('', { variant: 'outline-dark', icon: 'bell-slash', title: '抑制', onClick: () => openSuppressModal(rule) }));
+    wrap.appendChild(button('', { variant: 'outline-secondary', icon: 'bell-slash', title: '抑制', onClick: () => openSuppressModal(rule) }));
 
     // 回饋十三輪 A10：builtin 規則本身可編輯可回復（見頁首提示），但「改內容」與「照著寫一條
     // 新規則」是兩種不同意圖——後者過去只能手動把每個欄位抄一遍。以此為範本開新規則modal，
@@ -437,7 +586,7 @@ function actionsCell(rule) {
     }
 
     if (rule.canRestore) {
-        wrap.appendChild(button('', { variant: 'outline-warning', icon: 'arrow-counterclockwise', title: '回復預設', onClick: () => openRestoreModal(rule) }));
+        wrap.appendChild(button('', { variant: 'outline-secondary', icon: 'arrow-counterclockwise', title: '回復預設', onClick: () => openRestoreModal(rule) }));
     }
 
     // builtin 沒有刪除鈕——不需要它時請停用（可隨時恢復）
@@ -456,8 +605,11 @@ function actionsCell(rule) {
  *   Id 清空待填（不可沿用來源 Id，會撞重複）、editingRule 不設，儲存時走 POST 新增而非改寫來源規則。
  */
 function openRuleModal(rule, { asTemplate = false } = {}) {
+    clearDiskPreview();
+    clearRuleConflict();
     editingRule = asTemplate ? null : rule;
     document.getElementById('rule-validation').replaceChildren();
+    document.getElementById('rule-trial')?.replaceChildren();
 
     // 範本模式才顯示「同時停用原規則」（回饋十五輪 R4），預設勾選——見官方建議路徑
     // （停用 builtin＋以它為範本複製）的說明，這裡把正確順序內建進同一次儲存操作
@@ -475,11 +627,12 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
 
     const isNew = !editingRule;
 
+    const platformLabel = platform === 'linux' ? ' Linux' : (platform === 'prtg' ? ' PRTG' : ' Windows');
     document.getElementById('rule-modal-title').textContent = asTemplate
         ? `以「${rule.id}」為範本建立自訂規則`
         : rule
             ? `編輯規則 ${rule.id}`
-            : `新增${platform === 'linux' ? ' Linux' : ' Windows'}規則`;
+            : `新增${platformLabel}規則`;
     document.getElementById('rule-id').value = asTemplate ? suggestCustomId(rule.id) : (rule?.id ?? 'custom-');
     document.getElementById('rule-id').disabled = !isNew;   // Id 是穩定識別鍵，建立後不可改
     document.getElementById('rule-id-hint').textContent = isNew
@@ -492,6 +645,10 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
     document.getElementById('rule-program').value = rule?.programPattern ?? '';
     document.getElementById('rule-event-name').value = rule?.eventNamePattern ?? '';
     document.getElementById('rule-message-patterns').value = rule?.messagePatterns.join('\n') ?? '';
+    document.getElementById('rule-prtg-code').value = rule?.prtgRuleCode ?? 'down';
+    document.getElementById('rule-prtg-threshold').value = rule?.prtgThreshold ?? (platform === 'prtg' ? 60 : 0);
+    document.getElementById('rule-prtg-sensor-category').value = rule?.prtgSensorCategory ?? '';
+    applyPrtgSensorCategoryLock();
     document.getElementById('rule-category').value = rule?.category ?? 'Other';
     document.getElementById('rule-severity').value = rule?.severity ?? 'Medium';
     document.getElementById('rule-elevates-day-risk').checked = rule?.elevatesDayRisk ?? false;
@@ -502,6 +659,29 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
     document.getElementById('rule-causes').value = rule?.likelyCauses.join('\n') ?? '';
     document.getElementById('rule-steps').value = rule?.nextSteps.join('\n') ?? '';
     document.getElementById('rule-enabled').checked = rule?.enabled ?? true;
+    const trend = rule?.prtgDiskTrendThresholds ?? {
+        lowWaterPercent: 20,
+        minimumDeclinePercentagePointsPerDay: 0.5,
+        maximumDaysToDepletion: 30,
+        maximumDaysToLowWater: 7,
+        minimumValidDays: 28,
+        recentWindowDays: 35,
+        minimumDecliningDayRatio: 0.70
+    };
+    document.getElementById('rule-prtg-trend-low-water').value = trend.lowWaterPercent;
+    document.getElementById('rule-prtg-trend-decline').value = trend.minimumDeclinePercentagePointsPerDay;
+    document.getElementById('rule-prtg-trend-depletion').value = trend.maximumDaysToDepletion;
+    document.getElementById('rule-prtg-trend-low-water-days').value = trend.maximumDaysToLowWater ?? 7;
+    document.getElementById('rule-prtg-trend-min-days').value = trend.minimumValidDays;
+    document.getElementById('rule-prtg-trend-window').value = trend.recentWindowDays;
+    document.getElementById('rule-prtg-trend-ratio').value = trend.minimumDecliningDayRatio * 100;
+
+    fillValueTrendFields(rule?.prtgTrendThresholds
+        ?? VALUE_TREND_DEFAULTS[rule?.prtgRuleCode] ?? VALUE_TREND_DEFAULTS.memory_used_trend);
+
+    if (asTemplate && rule?.prtgRuleCode === 'disk_free_trend') document.getElementById('rule-enabled').checked = false;
+    if (asTemplate && isTrendRuleCode(rule?.prtgRuleCode)) document.getElementById('rule-enabled').checked = false;
+    applyPrtgSensorCategoryLock();
 
     // 處置知識庫預設收合（漸進揭露）；已填內容的規則自動展開，摘要行顯示填了幾欄
     const kbFilled = [rule?.plainExplanation, rule?.impact, rule?.likelyCauses?.length, rule?.nextSteps?.length]
@@ -539,6 +719,10 @@ function collectRule() {
 
     return {
         id: document.getElementById('rule-id').value.trim(),
+        // 開啟編輯時讀到的版本；新增（含以此為範本）沒有舊版本
+        version: editingRule?.version ?? null,
+        // 新增（含以此為範本）：編號撞到既有規則時伺服器回「編號已存在」，不是版本衝突
+        isNew: !editingRule,
         enabled: document.getElementById('rule-enabled').checked,
         platform,
         sourcePattern: document.getElementById('rule-source').value.trim(),
@@ -547,6 +731,28 @@ function collectRule() {
         programPattern: document.getElementById('rule-program').value.trim(),
         eventNamePattern: document.getElementById('rule-event-name').value.trim(),
         messagePatterns: splitLines(document.getElementById('rule-message-patterns').value),
+        prtgRuleCode: platform === 'prtg' ? document.getElementById('rule-prtg-code').value : null,
+        prtgThreshold: platform === 'prtg' && document.getElementById('rule-prtg-code').value !== 'disk_free_trend' && !isTrendRuleCode(document.getElementById('rule-prtg-code').value) ? (Number(document.getElementById('rule-prtg-threshold').value) || 0) : 0,
+        prtgSensorCategory: platform === 'prtg' ? (document.getElementById('rule-prtg-sensor-category').value || null) : null,
+        prtgDiskTrendThresholds: platform === 'prtg' && document.getElementById('rule-prtg-code').value === 'disk_free_trend' ? {
+            lowWaterPercent: readNumberField('rule-prtg-trend-low-water'),
+            minimumDeclinePercentagePointsPerDay: readNumberField('rule-prtg-trend-decline'),
+            maximumDaysToDepletion: readNumberField('rule-prtg-trend-depletion'),
+            maximumDaysToLowWater: readNumberField('rule-prtg-trend-low-water-days'),
+            minimumValidDays: readNumberField('rule-prtg-trend-min-days'),
+            recentWindowDays: readNumberField('rule-prtg-trend-window'),
+            minimumDecliningDayRatio: percentToRatio('rule-prtg-trend-ratio')
+        } : null,
+        prtgTrendThresholds: platform === 'prtg' && isTrendRuleCode(document.getElementById('rule-prtg-code').value) ? {
+            windowDays: readNumberField('rule-prtg-vtrend-window'),
+            minimumValidDays: readNumberField('rule-prtg-vtrend-min-days'),
+            minimumSlopePerDay: readNumberField('rule-prtg-vtrend-slope'),
+            minimumWorseningDayRatio: percentToRatio('rule-prtg-vtrend-ratio'),
+            targetValue: readNumberField('rule-prtg-vtrend-target'),
+            horizonDays: readNumberField('rule-prtg-vtrend-horizon'),
+            recentDays: readNumberField('rule-prtg-vtrend-recent'),
+            baselineMultiplier: readNumberField('rule-prtg-vtrend-multiplier')
+        } : null,
         category: document.getElementById('rule-category').value,
         severity: document.getElementById('rule-severity').value,
         elevatesDayRisk: document.getElementById('rule-elevates-day-risk').checked,
@@ -559,44 +765,374 @@ function collectRule() {
     };
 }
 
+/** 百分比欄位（畫面以 % 輸入）轉成後端的 0～1 比例；沒填回 null，不當成 0 */
+function percentToRatio(id) {
+    const percent = readNumberField(id);
+    return percent === null ? null : percent / 100;
+}
+
 function splitLines(text) {
     return text.split('\n').map(s => s.trim()).filter(Boolean);
 }
 
-document.getElementById('rule-validate').addEventListener('click', async () => {
-    const result = await api.post('/api/rules/validate', collectRule());
-    showValidation(result);
-
-    if (result.isValid && result.warnings.length === 0) toast('這條規則通過驗證', 'success');
+document.getElementById('rule-prtg-code').addEventListener('change', () => {
+    const code = document.getElementById('rule-prtg-code').value;
+    applyPrtgSensorCategoryLock();
+    if (!editingRule && document.getElementById('rule-prtg-code').value === 'disk_free_trend') {
+        document.getElementById('rule-enabled').checked = false;
+    }
+    if (!editingRule && isTrendRuleCode(code)) {
+        document.getElementById('rule-enabled').checked = false;
+        fillValueTrendFields(VALUE_TREND_DEFAULTS[code]);
+    }
 });
+
+// Draft preview is read-only: it posts the current form values (including Enabled=false)
+// and never writes the returned values back into the rule editor.
+const diskPreviewSummary = document.getElementById('rule-disk-preview-summary');
+const diskPreviewResults = document.getElementById('rule-disk-preview-results');
+const diskPreviewPage = document.getElementById('rule-disk-preview-page');
+const diskPreviewPrevious = document.getElementById('rule-disk-preview-previous');
+const diskPreviewNext = document.getElementById('rule-disk-preview-next');
+let diskPreviewOffset = 0;
+let diskPreviewHasResult = false;
+const diskPreviewGuard = createSeqGuard();
+let diskPreviewFingerprint = '';
+let latestDiskPreview = null;
+
+function clearDiskPreview(message = '') {
+    diskPreviewGuard.next();
+    diskPreviewHasResult = false;
+    diskPreviewFingerprint = '';
+    latestDiskPreview = null;
+    diskPreviewSummary.textContent = message;
+    diskPreviewResults.replaceChildren();
+    diskPreviewPage.textContent = '尚未試算';
+    diskPreviewPrevious.disabled = true;
+    diskPreviewNext.disabled = true;
+}
+
+document.getElementById('rule-prtg-trend-clear').addEventListener('click', () => {
+    diskPreviewOffset = 0;
+    clearDiskPreview('預覽結果已清除。');
+});
+
+document.getElementById('rule-form').addEventListener('input', event => {
+    if (event.target.id === 'rule-disk-preview-days' || event.target.id === 'rule-disk-preview-limit') {
+        diskPreviewOffset = 0;
+        if (diskPreviewHasResult || diskPreviewSummary.textContent) clearDiskPreview('範圍已變更，請重新試算。');
+        return;
+    }
+    if (event.target.id.startsWith('rule-disk-preview-') || event.target.id === 'rule-prtg-trend-clear') return;
+    const prtgCode = document.getElementById('rule-prtg-code').value;
+    if ((prtgCode !== 'disk_free_trend' && !isTrendRuleCode(prtgCode)) || !diskPreviewSummary.textContent) return;
+    clearDiskPreview('草稿已變更，請重新試算。');
+});
+
+async function runDiskPreview(event) {
+    const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
+    if (thresholdError) { toast(thresholdError, 'warning'); return; }
+    const daysInput = document.getElementById('rule-disk-preview-days');
+    const limitInput = document.getElementById('rule-disk-preview-limit');
+    const days = readNumberField(daysInput, { required: true, integer: true });
+    const limit = readNumberField(limitInput, { required: true, integer: true });
+    if (days === null || limit === null) return;   // 空欄位已在欄位上標錯，不當成 0 往下算
+    const offset = diskPreviewOffset;
+    if (!Number.isInteger(days) || days < 1 || days > 730 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        toast('日期範圍需為 1–730 個已完成日，每頁配對數需為 1–100。', 'warning'); return;
+    }
+    const through = new Date();
+    through.setDate(through.getDate() - 1);
+    through.setHours(12, 0, 0, 0);
+    const from = new Date(through);
+    from.setDate(from.getDate() - (days - 1));
+    const requestBody = { fromDate: dateText(from), throughDate: dateText(through), offset, limit, rule: collectRule() };
+    const fingerprint = JSON.stringify(requestBody);
+    const requestId = diskPreviewGuard.next();
+    const restore = withBusy(document.getElementById('rule-disk-preview-run'), '試算中');
+    diskPreviewHasResult = false;
+    diskPreviewSummary.textContent = '正在計算未儲存草稿…';
+    diskPreviewResults.replaceChildren();
+    diskPreviewPrevious.disabled = true;
+    diskPreviewNext.disabled = true;
+    try {
+        const result = await api.post('/api/rules/disk-trend-preview', requestBody);
+        if (!diskPreviewGuard.isCurrent(requestId)) return;
+        const latest = result.latestPreviewAt ? formatDateTime(result.latestPreviewAt) : '—';
+        const candidateCount = Number(result.candidateCount ?? 0);
+        const assessedCount = Number(result.assessedCount ?? (result.rows ?? []).length);
+        const totalCount = Number(result.dateSensorAssessmentRowCount ?? candidateCount);
+        const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+        const currentPage = totalCount === 0 ? 0 : Math.floor(Number(result.offset ?? offset) / limit) + 1;
+        diskPreviewPage.textContent = totalCount === 0 ? '共 0 頁' : `第 ${currentPage}／${totalPages} 頁 · 共 ${totalCount} 組`;
+        diskPreviewPrevious.disabled = currentPage <= 1;
+        diskPreviewNext.disabled = !result.hasMore;
+        diskPreviewHasResult = true;
+        diskPreviewFingerprint = fingerprint;
+        latestDiskPreview = result;
+        const suppressionSummary = result.suppressionEstimateAvailable === false
+            ? '符合抑制：無法計算（主機對應不可用）'
+            : `符合抑制：${result.suppressedCount ?? 0}（${result.suppressionEstimateNote || '依本頁命中列、主機與完整簽章套用目前抑制；不含靜音／派工閘門。'}）`;
+        diskPreviewSummary.textContent = `整段日期範圍（${result.fromDate} 至 ${result.throughDate}）候選配對 ${candidateCount} 組（完成日 × sensor；不是唯一 sensor 數）。本頁 ${assessedCount} 組：已驗證 ${result.verifiedCandidateCount ?? 0}、資料就緒 ${result.dataReadyCount ?? 0}、語意就緒 ${result.semanticReadyCount ?? 0}、適用 ${result.applicableCount ?? 0}、可評估 ${result.eligibleCount ?? 0}、草稿條件命中 ${result.hitCount ?? 0}、唯一命中主機 ${result.uniqueHitHostCount ?? 0}、未受目前抑制的命中配對列 ${result.unsuppressedHitRowCount ?? 0}（僅本頁命中配對列數，受分頁影響；不能推算實際交辦量）、${suppressionSummary}。最近試算：${latest}。正式站真實 28 日證據仍待確認；預覽不代表已驗證或可啟用，也不代表實際交辦量。`;
+        const counts = document.createElement('p');
+        counts.className = 'lf-text-meta mb-2';
+        const reasons = Object.entries(result.exclusionCounts ?? {}).map(([reason, count]) => `${exclusionReasonLabel(reason)}：${count}`).join('；') || '無排除項目';
+        counts.textContent = `本頁排除原因（${assessedCount} 組中的配對數）：${reasons}`;
+        diskPreviewResults.appendChild(counts);
+        const list = document.createElement('ul');
+        list.className = 'list-group';
+        for (const row of result.rows ?? []) {
+            const item = document.createElement('li');
+            item.className = 'list-group-item lf-text-meta';
+            const flags = `驗證${row.verifiedCandidate ? '通過' : '未通過'}／資料${row.dataReady ? '就緒' : '不足'}／語意${row.semanticReady ? '就緒' : '未確認'}／適用${row.applicable ? '是' : '否'}／可評估${row.eligible ? '是' : '否'}`;
+            const readiness = row.exclusionReason
+                ? `排除：${exclusionReasonLabel(row.exclusionReason)}`
+                : row.applicable ? '具備適用條件' : '尚未符合適用條件';
+            const outcome = row.wouldHit ? `草稿條件命中${row.suppressedByCurrentSettings ? '／符合當前抑制估計' : ''}` : row.eligible ? '已評估，未達命中條件' : row.dataReady ? '資料有就緒但本列不可評估' : '沒有足夠資料，無法判斷是否命中';
+            const valueMetric = row.currentAvailablePercent != null
+                ? `目前可用 ${row.currentAvailablePercent}%`
+                : (row.currentValue != null ? `目前值 ${row.currentValue}${row.valueUnit ? `${row.valueUnit}` : ''}` : null);
+            const metrics = [valueMetric, `有效日 ${row.validDayCount}`, `可用時數 ${row.usableHours}`, row.estimatedDaysToDepletion == null ? null : `預估耗盡 ${row.estimatedDaysToDepletion} 日`, row.estimatedDaysToLowWater == null ? null : `預估到低水位 ${row.estimatedDaysToLowWater} 日`].filter(Boolean).join('；');
+            item.textContent = `${row.completedDate} × Sensor ${row.sensorObjid}／Device ${row.deviceObjid}／Host ${row.hostId} · ${flags} · ${readiness} · ${outcome}${row.reason ? `（${row.reason}）` : ''}${metrics ? ` · ${metrics}` : ''}`;
+            list.appendChild(item);
+        }
+        diskPreviewResults.appendChild(list);
+    } catch (error) {
+        if (!diskPreviewGuard.isCurrent(requestId)) return;
+        diskPreviewSummary.textContent = error?.message || '目前無法完成預覽，請稍後再試。';
+        diskPreviewPage.textContent = '尚未試算';
+    } finally {
+        restore();
+    }
+}
+
+document.getElementById('rule-disk-preview-run').addEventListener('click', runDiskPreview);
+diskPreviewPrevious.addEventListener('click', event => {
+    // 空欄位不當成 0（readNumberField 回 null）：偏移量不動，交給 runDiskPreview 在欄位上標錯
+    const limit = readNumberField('rule-disk-preview-limit', { integer: true });
+    if (limit === null) { runDiskPreview(event); return; }
+    if (diskPreviewOffset < limit) return;
+    diskPreviewOffset -= limit;
+    runDiskPreview(event);
+});
+diskPreviewNext.addEventListener('click', event => {
+    const limit = readNumberField('rule-disk-preview-limit', { integer: true });
+    if (limit !== null) diskPreviewOffset += limit;
+    runDiskPreview(event);
+});
+
+function exclusionReasonLabel(reason) {
+    const labels = {
+        NoData: '沒有可用資料',
+        InsufficientData: '有效資料不足',
+        DataNotReady: '資料尚未就緒',
+        SemanticNotReady: '感測器語意尚未確認',
+        EvidenceInvalid: '語意證據已失效',
+        NotApplicable: '不適用於此規則',
+        NoTrend: '未形成可用下降趨勢',
+        NoHit: '資料可評估，但未達命中門檻'
+    };
+    return labels[reason] ?? reason;
+}
+
+document.getElementById('rule-prtg-code').addEventListener('change', event => {
+    document.getElementById('rule-disk-enable-guard').classList.toggle('d-none', !isAnyTrendRuleCode(event.target.value));
+});
+
+document.getElementById('rule-modal').addEventListener('shown.bs.modal', () => {
+    document.getElementById('rule-disk-enable-guard').classList.toggle('d-none', !isAnyTrendRuleCode(document.getElementById('rule-prtg-code').value));
+});
+
+/** 趨勢門檻欄位全是必填：沒填的欄位標出錯誤（不當成 0），回傳提示文字；全有值回 null */
+function missingThresholdMessage(ids) {
+    const { ok } = readNumberFields(Object.fromEntries(ids.map(id => [id, { source: id, message: '請輸入數值' }])));
+    return ok ? null : '趨勢門檻有欄位沒填，請補齊後再繼續。';
+}
+
+function diskTrendThresholdError() {
+    if (document.getElementById('rule-prtg-code').value !== 'disk_free_trend') return null;
+    const missing = missingThresholdMessage([
+        'rule-prtg-trend-low-water', 'rule-prtg-trend-decline', 'rule-prtg-trend-depletion', 'rule-prtg-trend-low-water-days',
+        'rule-prtg-trend-min-days', 'rule-prtg-trend-window', 'rule-prtg-trend-ratio'
+    ]);
+    if (missing) return missing;
+    const values = [
+        ['rule-prtg-trend-low-water', 0, 100, '低水位必須介於 0–100%。'],
+        ['rule-prtg-trend-decline', Number.MIN_VALUE, 100, '最低下降速度必須大於 0 且不超過 100 百分點／日。'],
+        ['rule-prtg-trend-depletion', Number.MIN_VALUE, 3650, '最大預估耗盡時間必須大於 0 且不超過 3650 日。'],
+        ['rule-prtg-trend-min-days', 2, 365, '最低有效資料天數必須介於 2–365 日。'],
+        ['rule-prtg-trend-window', 2, 730, '近期分析視窗必須介於 2–730 日。'],
+        ['rule-prtg-trend-ratio', Number.MIN_VALUE, 100, '最低下降日比例必須大於 0 且不超過 100%。']
+    ];
+    for (const [id, min, max, message] of values) {
+        const input = document.getElementById(id);
+        const value = Number(input.value);
+        if (!input.value || !Number.isFinite(value) || value < min || value > max) return message;
+    }
+    if (Number(document.getElementById('rule-prtg-trend-window').value) < Number(document.getElementById('rule-prtg-trend-min-days').value)) {
+        return '近期分析視窗不得小於最低有效資料天數。';
+    }
+    return null;
+}
+
+function valueTrendThresholdError() {
+    if (!isTrendRuleCode(document.getElementById('rule-prtg-code').value)) return null;
+    const missing = missingThresholdMessage([
+        'rule-prtg-vtrend-window', 'rule-prtg-vtrend-min-days', 'rule-prtg-vtrend-slope', 'rule-prtg-vtrend-ratio',
+        'rule-prtg-vtrend-target', 'rule-prtg-vtrend-horizon', 'rule-prtg-vtrend-recent', 'rule-prtg-vtrend-multiplier'
+    ]);
+    if (missing) return missing;
+    const windowDays = Number(document.getElementById('rule-prtg-vtrend-window').value);
+    const minDays = Number(document.getElementById('rule-prtg-vtrend-min-days').value);
+    const slope = Number(document.getElementById('rule-prtg-vtrend-slope').value);
+    const ratio = Number(document.getElementById('rule-prtg-vtrend-ratio').value);
+    const target = Number(document.getElementById('rule-prtg-vtrend-target').value);
+    const horizon = Number(document.getElementById('rule-prtg-vtrend-horizon').value);
+    const recent = Number(document.getElementById('rule-prtg-vtrend-recent').value);
+    const multiplier = Number(document.getElementById('rule-prtg-vtrend-multiplier').value);
+
+    if (!Number.isFinite(minDays) || minDays < 2) return '最少有效日必須介於 2–400 日。';
+    if (!Number.isFinite(windowDays) || windowDays < minDays || windowDays > 400) return '觀察窗必須介於最少有效日與 400 日之間。';
+    if (!Number.isFinite(slope) || slope < 0) return '每日最小斜率必須大於或等於 0。';
+    if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 100) return '惡化日比例必須大於 0% 且不超過 100%。';
+    if (!Number.isFinite(target) || target < 0) return '門檻目標值必須大於或等於 0。';
+    if (!Number.isFinite(horizon) || horizon < 1 || horizon > 365) return '預測期必須介於 1–365 日。';
+    if (!Number.isFinite(recent) || recent < 1 || recent > minDays) return '近期天數必須介於 1 與最少有效日之間。';
+    if (!Number.isFinite(multiplier) || multiplier < 1) return '基準倍數必須大於或等於 1。';
+
+    return null;
+}
+
+document.getElementById('rule-validate').addEventListener('click', async () => {
+    const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
+    if (thresholdError) { toast(thresholdError, 'warning'); return; }
+    // 驗證要打後端，慢的時候可以連點送出多次請求（同檔其他長時間動作都有 withBusy，這裡原本漏了）
+    const restore = withBusy(document.getElementById('rule-validate'), '驗證中');
+    try {
+        const result = await api.post('/api/rules/validate', collectRule());
+        showValidation(result);
+
+        if (result.isValid && result.warnings.length === 0) toast('這條規則通過驗證', 'success');
+    } catch {
+        // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
+    }
+});
+
+// ── 規則試算（F19-2）──────────────────────────────────────────────────────────
+
+/**
+ * 試算結果的逐行文字（後端算好的數字，這裡只組句）。不支援試算時只回原因一行；
+ * 數字一律「現在 → 試算」；下限估計與訊息條件未重算各附一句說明。
+ * @returns {string[]}
+ */
+function ruleTrialLines(result) {
+    if (!result.supported) return [result.unsupportedReason || '這條規則無法試算。'];
+    const lines = [
+        `近 ${result.windowDays} 天命中主機日：${result.hitHostDaysBefore} → ${result.hitHostDaysAfter}`,
+        `會被派工的（主機, 問題）：${result.dispatchPairsBefore} → ${result.dispatchPairsAfter}`,
+        '含靜音中的問題（試算不排除靜音）。'
+    ];
+    if (result.elevatedHostDaysBefore !== result.elevatedHostDaysAfter) {
+        lines.push(`會判成高風險日的主機日（重大旗標）：${result.elevatedHostDaysBefore} → ${result.elevatedHostDaysAfter}`);
+    }
+    if (result.isNewRule) lines.push('這是新規則，「→」前的數字是 0（目前沒有這條規則）。');
+    if (result.isLowerBound) {
+        lines.push('這是下限估計：門檻調低、嚴重度或重大旗標調高、或規則範圍變大時，低於舊門檻而沒被記錄的事件看不到，實際只會比這個數字多。');
+    }
+    if (result.messageConditionNotRecomputed) {
+        lines.push('訊息內容條件是分析當下才比對，試算沿用已記錄的命中結果，改了訊息條件的影響要實際重跑才看得到。');
+    }
+    return lines;
+}
+
+function showRuleTrial(result) {
+    const container = document.getElementById('rule-trial');
+    container.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'mb-3';
+    box.appendChild(statusNote(result.supported ? 'info' : 'warning', result.supported ? '試算結果（未儲存，資料庫沒有變動）' : '無法試算'));
+    const list = document.createElement('ul');
+    list.className = 'lf-text-meta mb-0 mt-1 ps-4';
+    for (const line of ruleTrialLines(result)) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        list.appendChild(li);
+    }
+    box.appendChild(list);
+    container.appendChild(box);
+}
+
+const ruleTrialGuard = createSeqGuard();
+document.getElementById('rule-trial-run')?.addEventListener('click', async () => {
+    const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
+    if (thresholdError) { toast(thresholdError, 'warning'); return; }
+    const seq = ruleTrialGuard.next();
+    const restore = withBusy(document.getElementById('rule-trial-run'), '試算中');
+    try {
+        const result = await api.post('/api/rules/trial', collectRule());
+        if (!ruleTrialGuard.isCurrent(seq)) return;   // 慢的舊回應不得蓋掉較新的試算
+        showRuleTrial(result);
+    } catch {
+        // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
+    }
+});
+
+/** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗，只提供重新載入 */
+const RULE_CONFLICT_TEXT = '這筆資料剛被其他人修改，請重新載入後再改。';
+function clearRuleConflict() {
+    ruleConflictBox.replaceChildren();
+    ruleConflictBox.classList.add('d-none');
+}
+
+function showRuleConflict() {
+    ruleConflictBox.replaceChildren(
+        statusNote('warning', RULE_CONFLICT_TEXT),
+        button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterRuleConflict }));
+    ruleConflictBox.classList.remove('d-none');
+}
+
+/** 使用者按「重新載入」才換成伺服器的最新內容（這時才會丟掉自己填的內容） */
+async function reloadAfterRuleConflict() {
+    const ruleId = editingRule?.id;
+    clearRuleConflict();
+    await load();
+    const fresh = rules.find(r => r.id === ruleId);
+    if (fresh) {
+        openRuleModal(fresh);
+    } else {
+        toast('這條規則已被刪除', 'warning');
+        ruleModal.hide();
+    }
+}
 
 function showValidation(result) {
     const container = document.getElementById('rule-validation');
     container.replaceChildren();
 
     if (result.errors.length > 0) {
-        container.appendChild(alertBox('danger', '規則不合格，無法儲存', result.errors));
+        container.appendChild(validationNote('error', '規則不合格，無法儲存', result.errors));
     }
     if (result.warnings.length > 0) {
-        container.appendChild(alertBox('warning', '請注意', result.warnings));
+        container.appendChild(validationNote('info', '請注意', result.warnings));
     }
     if (result.isValid && result.warnings.length === 0) {
-        container.appendChild(alertBox('success', '通過驗證', []));
+        container.appendChild(validationNote('success', '通過驗證', []));
     }
 }
 
-function alertBox(variant, title, items) {
+/** 驗證結果：標題走 statusNote（語意色與 role 由共用元件決定），逐項說明列在下方 */
+function validationNote(type, title, items) {
     const box = document.createElement('div');
-    box.className = `alert alert-${variant}`;
-
-    const titleEl = document.createElement('div');
-    titleEl.className = 'fw-semibold';
-    titleEl.textContent = title;
-    box.appendChild(titleEl);
+    box.className = 'mb-3';
+    box.appendChild(statusNote(type, title));
 
     if (items.length > 0) {
         const list = document.createElement('ul');
-        list.className = 'mb-0 ps-3 small';
+        list.className = 'lf-text-meta mb-0 mt-1 ps-4';
         for (const item of items) {
             const li = document.createElement('li');
             li.textContent = item;
@@ -610,9 +1146,55 @@ function alertBox(variant, title, items) {
 
 document.getElementById('rule-form').addEventListener('submit', async event => {
     event.preventDefault();
+    const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
+    if (thresholdError) { toast(thresholdError, 'warning'); return; }
 
     const saveButton = document.getElementById('rule-save');
     const restore = withBusy(saveButton, '儲存中');
+    const draft = collectRule();
+    if (draft.platform === 'prtg' && draft.prtgRuleCode === 'disk_free_trend' && draft.enabled) {
+        const days = readNumberField('rule-disk-preview-days', { required: true, integer: true });
+        const limit = readNumberField('rule-disk-preview-limit', { required: true, integer: true });
+        if (days === null || limit === null) { restore(); return; }
+        const through = new Date();
+        through.setDate(through.getDate() - 1);
+        through.setHours(12, 0, 0, 0);
+        const from = new Date(through);
+        from.setDate(from.getDate() - (days - 1));
+        const currentFingerprint = JSON.stringify({ fromDate: dateText(from), throughDate: dateText(through), offset: diskPreviewOffset, limit, rule: draft });
+        if (!diskPreviewHasResult || currentFingerprint !== diskPreviewFingerprint) {
+            restore();
+            toast('啟用磁碟趨勢規則前，請先對目前草稿與頁面執行試算。', 'warning');
+            return;
+        }
+        const previewResult = await confirmAction({
+            title: '確認啟用磁碟趨勢規則',
+            message: `最近一次有效草稿試算：${latestDiskPreview.fromDate} 至 ${latestDiskPreview.throughDate}，頁面 ${Math.floor(diskPreviewOffset / limit) + 1}，完成時間 ${formatDateTime(latestDiskPreview.latestPreviewAt)}。目前樣本頁唯一命中主機 ${latestDiskPreview.uniqueHitHostCount ?? 0} 台；未受目前抑制的命中配對列 ${latestDiskPreview.unsuppressedHitRowCount ?? 0} 列。這只表示本頁未受抑制的命中配對列數，受分頁影響且一列可能涉及多位負責人，不能推算實際交辦量；資料只涵蓋目前樣本頁，不代表全站。實際派工仍受既有閘門控制。確定儲存並啟用嗎？`,
+            confirmText: '確認啟用', confirmVariant: 'primary'
+        });
+        if (!previewResult) { restore(); return; }
+    } else if (draft.platform === 'prtg' && isTrendRuleCode(draft.prtgRuleCode) && draft.enabled) {
+        const days = readNumberField('rule-disk-preview-days', { required: true, integer: true });
+        const limit = readNumberField('rule-disk-preview-limit', { required: true, integer: true });
+        if (days === null || limit === null) { restore(); return; }
+        const through = new Date();
+        through.setDate(through.getDate() - 1);
+        through.setHours(12, 0, 0, 0);
+        const from = new Date(through);
+        from.setDate(from.getDate() - (days - 1));
+        const currentFingerprint = JSON.stringify({ fromDate: dateText(from), throughDate: dateText(through), offset: diskPreviewOffset, limit, rule: draft });
+        if (!diskPreviewHasResult || currentFingerprint !== diskPreviewFingerprint) {
+            restore();
+            toast('啟用趨勢規則前，請先對目前草稿與頁面執行試算。', 'warning');
+            return;
+        }
+        const previewResult = await confirmAction({
+            title: '確認啟用趨勢規則',
+            message: `最近一次有效草稿試算：${latestDiskPreview.fromDate} 至 ${latestDiskPreview.throughDate}，頁面 ${Math.floor(diskPreviewOffset / limit) + 1}，完成時間 ${formatDateTime(latestDiskPreview.latestPreviewAt)}。目前樣本頁唯一命中主機 ${latestDiskPreview.uniqueHitHostCount ?? 0} 台；未受目前抑制的命中配對列 ${latestDiskPreview.unsuppressedHitRowCount ?? 0} 列。這只表示本頁未受抑制的命中配對列數，受分頁影響且一列可能涉及多位負責人，不能推算實際交辦量；資料只涵蓋目前樣本頁，不代表全站。實際派工仍受既有閘門控制。確定儲存並啟用嗎？`,
+            confirmText: '確認啟用', confirmVariant: 'primary'
+        });
+        if (!previewResult) { restore(); return; }
+    }
 
     // 範本模式的「同時停用原規則」是儲存流程的一部分，先讀出來——儲存成功後 modal 就關了，
     // 這幾個欄位／module 變數也可能被下一次 openRuleModal 覆寫
@@ -621,7 +1203,8 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
     const sourceRuleId = templateSourceRuleId;
 
     try {
-        await api.post('/api/rules', collectRule());
+        // silent：409 由常駐訊息處理（保留輸入），其他錯誤在下面補 toast
+        await api.post('/api/rules', draft, { silent: true });
 
         // 先建後停（回饋十五輪 R4）：順序刻意如此——若反過來先停用原規則、新規則卻建立失敗，
         // 會留下「原規則已停用、沒有替代規則生效」的空窗，比遮蔽警告更糟。
@@ -641,14 +1224,25 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
 
         ruleModal.hide();
         await load();
-    } catch {
-        // 後端的驗證錯誤已由 api.js 以 toast 顯示
+    } catch (error) {
+        if (error?.status === 409) showRuleConflict();
+        else if (error?.name === 'ApiError') toast(error.message, 'danger');
     } finally {
         restore();
     }
 });
 
 async function toggleEnabled(rule) {
+    if (!rule.enabled && rule.platform === 'prtg' && rule.prtgRuleCode === 'disk_free_trend') {
+        openRuleModal(rule);
+        toast('已開啟編輯預覽；請確認目前門檻與日期頁面、完成草稿試算後再儲存啟用。', 'info');
+        return;
+    }
+    if (!rule.enabled && rule.platform === 'prtg' && isTrendRuleCode(rule.prtgRuleCode)) {
+        openRuleModal(rule);
+        toast('已開啟編輯預覽；請確認目前門檻與日期頁面、完成草稿試算後再儲存啟用。', 'info');
+        return;
+    }
     await api.put(`/api/rules/${encodeURIComponent(rule.id)}/enabled`, { enabled: !rule.enabled });
     toast(`已${rule.enabled ? '停用' : '啟用'}規則 ${rule.id}`, 'success');
     await load();
@@ -683,42 +1277,27 @@ async function openRestoreModal(rule) {
     body.replaceChildren();
 
     if (preview.differences.length === 0) {
-        body.appendChild(alertBox('info', '目前內容與程式內建預設相同，回復不會有任何變化。', []));
+        body.appendChild(validationNote('info', '目前內容與程式內建預設相同，回復不會有任何變化。', []));
         return;
     }
 
     const note = document.createElement('div');
-    note.className = 'alert alert-light border small';
+    note.className = 'lf-text-meta mb-2';
     note.textContent = '回復只還原規則內容，會保留您目前的啟用/停用設定。';
     body.appendChild(note);
 
     const wrap = document.createElement('div');
-    wrap.className = 'lf-table-wrap';
-
-    const table = document.createElement('table');
-    table.className = 'table table-sm mb-0';
-    table.innerHTML = '<thead><tr><th>欄位</th><th>目前內容</th><th>內建預設</th></tr></thead>';
-
-    const tbody = document.createElement('tbody');
-    for (const diff of preview.differences) {
-        const tr = document.createElement('tr');
-
-        const field = document.createElement('th');
-        field.textContent = diff.field;
-
-        const current = document.createElement('td');
-        current.className = 'small';
-        current.textContent = diff.current || '（空）';
-
-        const seed = document.createElement('td');
-        seed.className = 'small text-success';
-        seed.textContent = diff.seed || '（空）';
-
-        tr.append(field, current, seed);
-        tbody.appendChild(tr);
-    }
-    table.appendChild(tbody);
-    wrap.appendChild(table);
+    renderTable(wrap, {
+        columns: [
+            { title: '欄位', render: diff => diff.field },
+            { title: '目前內容', render: diff => diff.current || '（空）' },
+            {
+                title: '內建預設',
+                render: diff => diff.seed || '（空）'
+            }
+        ],
+        rows: preview.differences
+    });
     body.appendChild(wrap);
 }
 
@@ -821,13 +1400,15 @@ async function confirmSuppressionScope(scope, hostGroupId) {
     }
 
     const approxNote = preview.approximateForLinux
-        ? '（Linux 規則以同來源程式合計，實際命中此規則的次數可能略低）' : '';
+        ? '（Linux 規則以同來源程式合計，實際命中此規則的次數可能略低）'
+        : preview.approximateForPrtg
+            ? '（PRTG 僅按同規則代碼彙總歷史列，未區分分類、sensor 或資料品質；屬粗略歷史估算，不能視為精確影響）' : '';
     return confirmAction({
         title: '確認抑制範圍',
         message: `此抑制將影響 ${preview.affectedHostCount} 台主機；過去 ${preview.windowDays} 天，` +
                  `這條規則在這些主機上共命中 ${preview.recentHitCount} 次${approxNote}。確定要繼續嗎？`,
         confirmText: '確定抑制',
-        confirmVariant: 'warning'
+        confirmVariant: 'primary'
     });
 }
 
@@ -887,19 +1468,22 @@ const SUPPRESSION_COLUMNS = [
         // 顯示「—」而不是預設猜成 Windows，誠實反映「這欄對這筆資料不適用」
         render: s => s.platform === 'linux' ? 'Linux' : s.platform === 'windows' ? 'Windows' : '—'
     },
-    { title: '範圍', sortKey: 'scope', sortValue: s => s.scope, render: s => suppressionTargetText(s) },
-    { title: '原因', render: s => s.reason },
+    { title: '範圍', sortKey: 'scope', sortValue: s => s.scope, render: s => roleText('lf-text-meta', suppressionTargetText(s)) },
+    { title: '原因', render: s => roleText('lf-text-meta', s.reason ?? '') },
     { title: '到期', sortKey: 'expiresAt', sortValue: s => s.expiresAt ? new Date(s.expiresAt).getTime() : Infinity, render: s => expiryCell(s) },
     { title: '', className: 'text-end', render: s => removeSuppressionButton(s) }
 ];
 
 function targetCell(s) {
     const wrap = document.createElement('div');
-    const badge = document.createElement('span');
-    badge.className = 'badge text-bg-secondary me-1';
-    badge.textContent = TARGET_TYPE_NAMES[s.targetType] ?? '規則';
+    const badge = statusBadge(TARGET_TYPE_NAMES[s.targetType] ?? '規則', 'neutral');
+    badge.classList.add('me-1');
     wrap.appendChild(badge);
-    wrap.appendChild(document.createTextNode(suppressionTargetLabel(s)));
+    wrap.appendChild(roleText('lf-text-title', suppressionTargetLabel(s)));
+    if (s.retired) {
+        wrap.appendChild(document.createTextNode(' '));
+        wrap.appendChild(statusBadge('已退役', 'secondary', { title: '此關聯模式已移除，這筆抑制不再有作用，可刪除' }));
+    }
     return wrap;
 }
 
@@ -955,7 +1539,7 @@ function expiryCell(suppression) {
     span.textContent = formatDate(suppression.expiresAt);
     if (suppression.isExpired) {
         // 到期後不自動清理、只是恢復告警——這裡標示出來讓人知道可以清掉了
-        span.className = 'text-muted';
+        span.className = 'lf-text-meta';
         span.textContent += '（已到期，告警已恢復）';
     }
     return span;
@@ -968,7 +1552,7 @@ function removeSuppressionButton(suppression) {
             title: '解除抑制',
             message: `解除後，${targetTypeName}「${suppressionTargetLabel(suppression)}」於${suppressionTargetText(suppression)}的告警將恢復。`,
             confirmText: '解除',
-            confirmVariant: 'warning'
+            confirmVariant: 'primary'
         });
         if (!confirmed) return;
 
@@ -999,7 +1583,7 @@ if (searchParam) document.getElementById('rule-search').value = searchParam;
 
 updateSearchPlaceholder();
 setupToolbar();
-load();
+guardLoad(document.getElementById('rule-list'), load);
 
 // ── 內建規則升級（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.9，承接 --import-rules）──────
 
@@ -1007,12 +1591,22 @@ const ruleImportModal = new bootstrap.Modal(document.getElementById('rule-import
 
 async function checkRuleImportStatus() {
     const status = await api.get('/api/rules/import-status', { silent: true }).catch(() => null);
-    if (!status) return;
 
     const banner = document.getElementById('rule-import-banner');
+    const previewButton = document.getElementById('rule-import-preview-btn');
+    if (!status) {
+        // 取不到更新狀態不影響規則維護本身，但不能完全無聲：降級說明讓管理者知道這條資訊缺席
+        document.getElementById('rule-import-banner-text').textContent =
+            '無法取得內建規則更新狀態，其餘功能仍可使用。';
+        previewButton.classList.add('d-none');
+        banner.classList.remove('d-none');
+        return;
+    }
+
+    previewButton.classList.remove('d-none');
     if (status.hasUpdate) {
         document.getElementById('rule-import-banner-text').textContent =
-            `內建規則有更新（v${status.currentSeedVersion} → v${status.latestSeedVersion}）`;
+            `內建規則有更新（v${status.currentSeedVersion} → v${status.latestSeedVersion}）。套用後，新增或更新的規則才會生效；可先按「預覽差異」看會改哪些。`;
         banner.classList.remove('d-none');
     } else {
         banner.classList.add('d-none');
@@ -1033,7 +1627,7 @@ async function loadRuleImportPreview() {
     const itemsEl = document.getElementById('rule-import-items');
     const applyButton = document.getElementById('rule-import-apply-btn');
 
-    renderSpinner(summaryEl, '載入中…');
+    renderSpinner(summaryEl);
     itemsEl.replaceChildren();
     applyButton.disabled = true;
 
@@ -1070,7 +1664,30 @@ function importActionBadge(action, text) {
     return span;
 }
 
-document.getElementById('rule-import-apply-btn').addEventListener('click', async () => {
+function clearRuleImportWarnings() {
+    document.getElementById('rule-import-warnings')?.replaceChildren();
+}
+
+/** 套用後的驗證警告：清單逐條列出（textContent），沒有警告就清空這個區塊 */
+function renderRuleImportWarnings(warnings) {
+    const box = document.getElementById('rule-import-warnings');
+    if (!box) return;
+    if (!warnings || warnings.length === 0) {
+        box.replaceChildren();
+        return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'mb-3 ps-3';
+    for (const warning of warnings) {
+        const item = document.createElement('li');
+        item.textContent = warning;
+        list.appendChild(item);
+    }
+    const note = statusNote('warning', `套用完成，另有 ${warnings.length} 項驗證警告（遮蔽偵測或不合格被跳過的規則）；不影響已套用的規則，請檢視後視需要調整。`);
+    box.replaceChildren(note, list);
+}
+
+async function applyRuleImport() {
     const overwrite = document.getElementById('rule-import-overwrite').checked;
     const applyButton = document.getElementById('rule-import-apply-btn');
     const restore = withBusy(applyButton, '套用中');
@@ -1078,22 +1695,26 @@ document.getElementById('rule-import-apply-btn').addEventListener('click', async
         const result = await api.post('/api/rules/import-apply', { overwriteBuiltin: overwrite });
         toast(
             `已套用：新增 ${result.added}、更新 ${result.updated}` +
-            (result.warnings.length > 0 ? `（另有 ${result.warnings.length} 項驗證警告，詳見主控台）` : ''),
+            (result.warnings.length > 0 ? `（另有 ${result.warnings.length} 項驗證警告，見頁面上方）` : ''),
             'success'
         );
         toast('規則變更只影響之後的分析；如需回溯套用到過去的日子，請至「排程作業」頁使用「立即執行」的重新分析模式。', 'info');
 
-        // 警告是非阻斷性資訊（遮蔽偵測／規則不合格被跳過），不塞進 toast 洗版，
-        // 有需要深入排查的人打開瀏覽器主控台看——與原本 console 版逐行印出 ⚠ 同一份內容
-        for (const warning of result.warnings) console.warn(warning);
         ruleImportModal.hide();
         await checkRuleImportStatus();
         await load();
+        // 警告是非阻斷性資訊（遮蔽偵測／規則不合格被跳過），不塞進 toast 洗版：
+        // 留在頁面上方的說明區（純文字），管理者不必打開瀏覽器主控台就能看；
+        // 要在套用後那次重新載入之後才畫（load 會清掉舊警告），下一次重新載入再清掉
+        renderRuleImportWarnings(result.warnings);
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
         restore();
     }
-});
+}
+
+document.getElementById('rule-import-apply-btn').addEventListener('click', applyRuleImport);
 
 checkRuleImportStatus();
+renderAlertToolsTable(document.getElementById('suppression-alert-tools'));

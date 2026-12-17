@@ -34,7 +34,7 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
         Enumerable.Range(0, count).Select(i => new EventLogEntryData
         {
             TimeGenerated = DateTime.Today.AddHours(-(i % 20)),
-            EntryType = EventLogEntryType.Error,
+            EntryType = LogEntryType.Error,
             LogName = "System",
             Source = "disk",
             EventId = 153,
@@ -42,28 +42,43 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
         }).ToList();
 
     [Fact]
-    public void 新模式下_已有紀錄但AI未成功分析的主機日會被判定為待跑()
+    public void 目標日取自傳入的今天_跨午夜時不跟著系統時鐘變()
     {
         var store = new EfAnalysisRecordStore(_fx.NewContext, "test-host");
-        var targetDate = DateTime.Today.AddDays(-1);
+        var today = new DateTime(2026, 3, 10);
+        Assert.Equal(
+            new[] { new DateTime(2026, 3, 8), new DateTime(2026, 3, 9) },
+            MissingDateFinder.Find(store, today, lookbackDays: 2));
+    }
 
-        // 寫入一筆已有紀錄但 AI 未成功（AiAnalyzed=false, AiPending=true）的主機日
-        var record = new DailyAnalysisRecord
+    [Fact]
+    public void 新模式下_AI待補的主機日不再由取數補跑_AI已定案失敗的仍會()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "test-host");
+        var pendingDate = DateTime.Today.AddDays(-1);
+        var failedDate = DateTime.Today.AddDays(-2);
+
+        // AiPending=true：待補由獨立 AI 排程消化（QueryPendingAi 看得到），取數側不重抓
+        // ——體檢輪語意變更：取數重抓待補會與 AI 排程互相打架、重打 Sentinel 白做工
+        store.Append(new DailyAnalysisRecord
         {
-            Date = targetDate,
-            HostId = 1,
-            Host = "test-host",
-            RiskLevel = "高",
-            AiAnalyzed = false,
-            AiPending = true,
+            Date = pendingDate, HostId = 1, Host = "test-host", RiskLevel = "高",
+            AiAnalyzed = false, AiPending = true,
+            Headline = "統計已完成，AI 分析排隊中"
+        });
+        // AiPending=false 且 AiAnalyzed=false 且非低風險：AI 已定案失敗的存量，取數仍撿
+        store.Append(new DailyAnalysisRecord
+        {
+            Date = failedDate, HostId = 1, Host = "test-host", RiskLevel = "高",
+            AiAnalyzed = false, AiPending = false,
             Headline = "今日分析摘要暫缺（AI 服務未回應）"
-        };
-        store.Append(record);
+        });
 
-        // 驗證新模式（requireAi: true）下判定為待跑
-        var missing = MissingDateFinder.Find(store, lookbackDays: 3, requireAi: true);
+        var missing = MissingDateFinder.Find(store, DateTime.Today, lookbackDays: 3, requireAi: true);
 
-        Assert.Contains(targetDate, missing);
+        Assert.DoesNotContain(pendingDate, missing);   // 待補歸 AI 排程
+        Assert.Contains(failedDate, missing);           // 終局失敗歸取數重跑
+        Assert.Equal(1, store.CountPendingAi());        // AI 排程看得到那筆待補
     }
 
     [Fact]
@@ -86,9 +101,30 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
         store.Append(record);
 
         // 驗證新模式（requireAi: true）下 targetDate 被略過（不在待跑清單中）
-        var missing = MissingDateFinder.Find(store, lookbackDays: 1, requireAi: true);
+        var missing = MissingDateFinder.Find(store, DateTime.Today, lookbackDays: 1, requireAi: true);
 
         Assert.DoesNotContain(targetDate, missing);
+    }
+
+    [Theory]
+    [InlineData(NetiqAttemptStatus.Failed, true)]
+    [InlineData(NetiqAttemptStatus.Running, true)]
+    [InlineData(NetiqAttemptStatus.Partial, true)]
+    [InlineData(NetiqAttemptStatus.RetainedIncomplete, true)]
+    [InlineData(NetiqAttemptStatus.Success, false)]
+    public void 預設模式_NetIQ父紀錄的狀態決定要不要重查(string status, bool expected)
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "test-host");
+        var date = DateTime.Today.AddDays(-1);
+        store.Append(new DailyAnalysisRecord
+        {
+            HostId = 1, Host = "test-host", Date = date, RiskLevel = RiskLevels.Low,
+            LogSource = AnalysisLogSource.Netiq, LatestNetiqAttemptStatus = status
+        });
+
+        var missing = MissingDateFinder.Find(store, DateTime.Today, lookbackDays: 1);
+
+        Assert.Equal(expected, missing.Contains(date));
     }
 
     [Fact]
@@ -112,7 +148,7 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
         store.Append(record);
 
         // 預設模式（requireAi: false）
-        var missing = MissingDateFinder.Find(store, lookbackDays: 2, requireAi: false);
+        var missing = MissingDateFinder.Find(store, DateTime.Today, lookbackDays: 2, requireAi: false);
 
         // 昨天已有紀錄 -> 不在待跑清單中
         Assert.DoesNotContain(yesterday, missing);
@@ -143,7 +179,8 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
             reportService: reportService, host: "test-host", hostId: 1);
 
         var events = MakeHighRiskDiskEvents(20);
-        var record = await service.AnalyzeDayAsync(yesterday, events, useAi: true);
+        // 統計段先寫入（不呼叫 AI），AI 由排程以 RetryAiAsync 補上
+        var record = await service.AnalyzeDayStatisticalAsync(yesterday, events, useAi: true);
 
         // 1. 斷言統計內容、規則命中與風險等級完全不受影響
         Assert.Equal("高", record.RiskLevel);
@@ -151,14 +188,23 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
         Assert.Contains(record.TopIssues, i => i.RuleId == "builtin-storage-disk-io");
         Assert.Equal(20, record.ErrorCount);
 
-        // 2. 斷言 AI 狀態標記為待補
+        // 2. 斷言 AI 狀態標記為待補（統計段尚未呼叫 AI）
         Assert.False(record.AiAnalyzed);
         Assert.True(record.AiPending);
-        Assert.Contains("今日分析摘要暫缺", record.Headline);
+        Assert.Equal(0, ai.Calls);
 
-        // 3. 驗證後續執行在新模式下能辨識該主機日為待跑
-        var missingDates = MissingDateFinder.Find(store, lookbackDays: 3, requireAi: true);
-        Assert.Contains(yesterday, missingDates);
+        // 2b. AI 服務斷線時補跑：失敗結果不是成功（排程維持待補），標題誠實註明 AI 待補
+        var failed = await service.RetryAiAsync(record, historyDays: 14);
+        Assert.False(failed.AiAnalyzed);
+        Assert.False(failed.Skipped);
+        Assert.Equal("高", failed.RiskLevel);
+        Assert.EndsWith("（AI 服務未回應，AI 待補）", failed.Headline);
+
+        // 3. 待補的辨識者是 AI 分析排程（QueryPendingAi），不是取數的 MissingDateFinder
+        //    ——取數重抓待補會與 AI 排程打架（體檢輪語意變更）
+        var missingDates = MissingDateFinder.Find(store, DateTime.Today, lookbackDays: 3, requireAi: true);
+        Assert.DoesNotContain(yesterday, missingDates);
+        Assert.Equal(1, store.CountPendingAi());
 
         // 4. 模擬 AI 服務恢復上線，以 RetryAiAsync 補跑
         ai.Behavior = null;
@@ -201,7 +247,8 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
             AiPending = false
         });
 
-        // Host 2: 已有紀錄但 AI 失敗
+        // Host 2: 已有紀錄且 AI 已定案失敗（AiPending=false）——取數側仍要補跑的形狀；
+        // AiPending=true 的待補歸 AI 排程，不再計入取數預覽（體檢輪語意變更）
         store.Append(new DailyAnalysisRecord
         {
             Date = yesterday,
@@ -209,7 +256,7 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
             Host = "host-failed-ai",
             RiskLevel = "高",
             AiAnalyzed = false,
-            AiPending = true
+            AiPending = false
         });
 
         // Host 3: 無任何紀錄
@@ -228,7 +275,8 @@ public sealed class MissingDateFinderRequireAiTests : IDisposable
             null!,
             new SchedulerRunState(),
             hosts, sentinels, new RecordingAuditService(), new FakeCurrentUser(), new FakeUserStore(),
-            records: store, settingsStore: new FakeSystemSettingsStore());
+            records: store, settingsStore: new FakeSystemSettingsStore(), userDisplayNames: new UserDisplayNameService(new FakeSystemSettingsStore()),
+            aiScheduler: null!, aiRunState: new AiAnalysisRunState());
 
         // 預設模式（onlyMissingOrFailed = false）：預覽全部 4 台（3 台 NetIQ + 1 台本機）
         var defaultPreview = controller.RunPreview("all", segment: null, hostId: null, onlyMissingOrFailed: false, backfillDays: 1);

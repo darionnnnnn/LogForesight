@@ -2,6 +2,11 @@ using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Repositories;
+using LogForesight.Core.Analysis;
+using LogForesight.Core.Persistence;
+using LogForesight.Core.Persistence.Sql;
+using LogForesight.Core.Service;
+using LogForesight.Core.Models;
 
 namespace LogForesight.Web.Services;
 
@@ -23,6 +28,8 @@ public class RecordDetailQueryService
     private readonly IKnownIssueRuleStore _rules;
     private readonly ICurrentUser _currentUser;
     private readonly ISystemSettingsStore _settings;
+    private readonly IIssueExclusionSource _exclusions;
+    private readonly IIssueOwnerStore _issueOwners;
 
     public RecordDetailQueryService(
         IRecordRepository repository,
@@ -36,7 +43,9 @@ public class RecordDetailQueryService
         INoiseMarkStore noiseMarks,
         IKnownIssueRuleStore rules,
         ICurrentUser currentUser,
-        ISystemSettingsStore settings)
+        ISystemSettingsStore settings,
+        IIssueExclusionSource exclusions,
+        IIssueOwnerStore issueOwners)
     {
         _repository = repository;
         _reports = reports;
@@ -50,6 +59,8 @@ public class RecordDetailQueryService
         _rules = rules;
         _currentUser = currentUser;
         _settings = settings;
+        _exclusions = exclusions;
+        _issueOwners = issueOwners;
     }
 
     public RecordDetailDto GetDetail(long hostId, DateTime date)
@@ -62,34 +73,53 @@ public class RecordDetailQueryService
         // 規則命中問題的處置參考來自當前 rules.json（反映 Web 上的規則編輯），
         // 一次載入建索引，逐列查是記憶體查表。單日詳情低頻，一次檔案讀取可忽略
         var guidance = LoadGuidanceLookup();
+        var releaseRules = DismissalRelease.LookupFrom(KnownIssueCatalog.ResolveRules(_rules));
 
         // 問題層級處理狀態（方案 B）：以現行主機名稱為鍵取當日已標記的問題。
         // 存整筆 IssueHandling（不只是 Status 字串）——批次套用改版後還需要 DueDate
         var hostName = host?.HostName ?? record.Host;
         var issueHandlingByKey = _issueHandlings
             .GetForDay(hostName, date)
-            .GroupBy(h => h.IssueKey, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            .GroupBy(h => h.IssueKey, IssueSignatureKeyComparer.Instance)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(h => h.UpdatedAt)
+                    .ThenBy(h => h.IssueKey, StringComparer.Ordinal)
+                    .First(),
+                IssueSignatureKeyComparer.Instance);
 
         // 已知雜訊記憶（跨日、以主機＋簽章為鍵，見 §5.1 D-1 #3）：未標記的問題若命中記憶，
         // 前端自動顯示「已知雜訊（自動）」，不必使用者每天重標
         var noiseMarks = _noiseMarks.GetForHost(hostName)
-            .ToDictionary(m => m.IssueKey, StringComparer.Ordinal);
+            .GroupBy(m => m.IssueKey, IssueSignatureKeyComparer.Instance)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(m => m.MarkedAt)
+                    .ThenBy(m => m.IssueKey, StringComparer.Ordinal)
+                    .First(),
+                IssueSignatureKeyComparer.Instance);
 
         // 問題案件（docs/archive/FEEDBACK-4-PLAN.md §2）：進行中案件涵蓋的問題顯示「○○○ 處理中
         // （1/10 起）」，解釋為什麼某些問題的狀態會被案件同步「自己動」
         var openCases = _cases.GetOpenForHost(hostName)
+            .GroupBy(c => c.IssueKey, IssueSignatureKeyComparer.Instance)
             .ToDictionary(
-                c => c.IssueKey,
-                c =>
+                g => g.Key,
+                g =>
                 {
+                    // 舊資料可能有同一完整鍵但 Source 大小寫不同的兩列；先用最新更新時間
+                    // 決定保留哪一列，避免 comparer ToDictionary 直接撞鍵而回 500。
+                    var c = g.OrderByDescending(c => c.UpdatedAt)
+                        .ThenBy(c => c.IssueKey, StringComparer.Ordinal)
+                        .ThenBy(c => c.CaseId, StringComparer.Ordinal)
+                        .First();
                     // 帳號與顯示名稱一起帶出（docs/archive/FEEDBACK-10-PLAN.md §6）：徽章要組成
                     // 「顯示名稱(帳號)」，同一次 Get 拿齊，不為了帳號再查一次
                     var handler = c.HandlerId.HasValue ? _users.Get(c.HandlerId.Value) : null;
                     return (HandlerId: c.HandlerId, HandlerName: handler?.DisplayName, HandlerAccount: handler?.Account,
-                            c.Status, FirstLinkedDate: c.FirstLinkedDate.ToString("yyyy-MM-dd"));
+                            c.Status, FirstLinkedDate: c.FirstLinkedDate.ToString("yyyy-MM-dd"), c.WorkOrderId);
                 },
-                StringComparer.Ordinal);
+                IssueSignatureKeyComparer.Instance);
 
         // 先前處理過（docs/archive/FEEDBACK-5-PLAN.md §4）：本主機更早日期有結案類逐日標記，
         // 或有已結案案件，任一命中即視為「這個問題之前處理過」——只算旗標，內容留給
@@ -98,7 +128,7 @@ public class RecordDetailQueryService
             .GetMany(new[] { hostName }, DateTime.MinValue, date.Date.AddDays(-1))
             .Where(h => IssueHandlingStatuses.IsClosed(h.Status))
             .Select(h => h.IssueKey)
-            .ToHashSet(StringComparer.Ordinal);
+            .ToHashSet(IssueSignatureKeyComparer.Instance);
         priorClosedIssueKeys.UnionWith(
             _cases.GetMany(new[] { hostName })
                 .Where(c => c.ClosedAt != null)
@@ -106,6 +136,8 @@ public class RecordDetailQueryService
 
         var settings = _settings.Get();
         var unhandledSeverities = settings.ParseUnhandledSeverities();
+        // 使用者名稱顯示規則：整份詳情解析一次共用，不逐列重編譯正則（回饋三十四輪 B3）
+        var accountRules = AccountDisplayFormatter.ParseRules(settings.AccountDisplayRules);
 
         // 嚴重度可見性已由 RecordRepository.GetOne 強制套用（S1）：record.TopIssues 已是
         // SiteHidden 模式下的可見子集，這裡不必也不該重覆判斷 SeverityDisplayMode
@@ -117,6 +149,7 @@ public class RecordDetailQueryService
         // 這一天發生什麼事」的內容，交辦一個問題不等於交出整天的狀況。
         var grantedKeys = _visibility.GetIssueKeyRestriction(hostId);
         var caseGrantOnly = grantedKeys != null;
+        var reportHost = new HostKey { HostId = record.HostId, HostName = record.Host };
         if (grantedKeys != null)
         {
             visibleTopIssues = visibleTopIssues
@@ -124,7 +157,13 @@ public class RecordDetailQueryService
                 .ToList();
         }
 
-        return new RecordDetailDto
+        // 靜音資訊：判定取 exclusion（與讀取側排除同一份），區間細節取問題負責與靜音；整份詳情各讀一次
+        var exclusion = _exclusions.Current();
+        var profilesByKey = _issueOwners.GetAll()
+            .GroupBy(p => IssueProfile.KeyOf(p.SourceName, p.EventId))
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var detail = new RecordDetailDto
         {
             HostId = hostId,
             HostName = host?.HostName ?? record.Host,
@@ -135,29 +174,36 @@ public class RecordDetailQueryService
             Date = record.Date.ToString("yyyy-MM-dd"),
             RiskLevel = record.RiskLevel,
             RiskBasisText = FormatRiskBasis(record.RiskBasis),
+            RiskReview = record.RiskReview,
+            LogSource = record.LogSource.ToString(),
+            LatestNetiqAttemptStatus = record.LatestNetiqAttemptStatus,
+            LatestNetiqAttemptAtUtc = record.LatestNetiqAttemptAtUtc,
+            PrtgSupplementEligible = record.CanSupplementWithPrtg(),
             HiddenIssueCount = record.HiddenIssueCount,
-            // 以下整日敘事在案件授與模式下一律清空（§7）——見上方裁剪處的說明
-            Headline = caseGrantOnly ? "" : record.Headline,
-            Summary = caseGrantOnly ? "" : record.Summary,
-            TrendAssessment = caseGrantOnly ? "" : record.TrendAssessment,
-            Action = caseGrantOnly ? "" : record.Action,
-            AiAnalyzed = !caseGrantOnly && record.AiAnalyzed,
-            AiPending = !caseGrantOnly && record.AiPending,
+            // 沒有 AI 摘要：標題改為當日最重的（授與範圍內的）問題，「狀況」不重複同一句（NoAiSummary 唯一出口）
+            Headline = NoAiSummary.ResolveHeadline(record.Headline, visibleTopIssues, record.HasCoverageGap),
+            Brief = record.Brief,
+            Summary = NoAiSummary.ResolveSummary(record.Summary),
+            TrendAssessment = record.TrendAssessment,
+            Action = record.Action,
+            AiAnalyzed = record.AiAnalyzed,
+            AiPending = record.AiPending,
+            AiDegradedAttempts = record.AiDegradedAttempts,
             DetailPruned = record.DetailPruned,
             ErrorCount = record.ErrorCount,
             WarningCount = record.WarningCount,
             AuditEventCount = record.AuditEventCount,
-            TopIssues = visibleTopIssues.Select(i => ToIssueDto(i, guidance, issueHandlingByKey, noiseMarks, unhandledSeverities, openCases, priorClosedIssueKeys)).ToList(),
+            TopIssues = visibleTopIssues.Select(i => WithMute(ToIssueDto(i, guidance, issueHandlingByKey, noiseMarks, unhandledSeverities, accountRules, releaseRules, openCases, priorClosedIssueKeys), record.Date, exclusion, profilesByKey)).ToList(),
             Categories = CategoryAggregator.Aggregate(visibleTopIssues).Select(ToCategoryDto).ToList(),
-            TrendAlerts = caseGrantOnly ? new List<string>() : record.TrendAlerts,
-            CorrelationAlerts = caseGrantOnly ? new List<string>() : record.CorrelationAlerts,
-            TrendAlertRefs = caseGrantOnly ? new List<TrendAlertRefDto>() : record.TrendAlertRefs
+            TrendAlerts = record.TrendAlerts,
+            CorrelationAlerts = record.CorrelationAlerts,
+            TrendAlertRefs = record.TrendAlertRefs
                 .Select(r => new TrendAlertRefDto { Text = r.Text, IssueKey = r.IssueKey, Kind = r.Kind }).ToList(),
-            CorrelationAlertRefs = caseGrantOnly ? new List<CorrelationAlertRefDto>() : record.CorrelationAlertRefs
+            CorrelationAlertRefs = record.CorrelationAlertRefs
                 .Select(r => new CorrelationAlertRefDto { Text = r.Text, PatternId = r.PatternId }).ToList(),
-            SuppressedTrendAlerts = caseGrantOnly ? new List<string>() : record.SuppressedTrendAlerts,
-            SuppressedCorrelationAlerts = caseGrantOnly ? new List<string>() : record.SuppressedCorrelationAlerts,
-            DeepDives = caseGrantOnly ? new List<DeepDiveDto>() : record.DeepDives.Select(d => new DeepDiveDto
+            SuppressedTrendAlerts = record.SuppressedTrendAlerts,
+            SuppressedCorrelationAlerts = record.SuppressedCorrelationAlerts,
+            DeepDives = record.DeepDives.Select(d => new DeepDiveDto
             {
                 Category = d.Category.ToString(),
                 Findings = d.Findings.Select(f => new DeepDiveFindingDto
@@ -170,22 +216,43 @@ public class RecordDetailQueryService
             }).ToList(),
             DataIncomplete = record.DataIncomplete,
             SecurityLogAvailable = record.SecurityLogAvailable,
-            UncoveredChecks = record.UncoveredChecks,
-            HasReport = !caseGrantOnly && !string.IsNullOrWhiteSpace(record.ReportFile),
+            UncoveredChecks = record.UncoveredChecksWithReportNotes().ToList(),
+            // 報告有自己的保留期，可能比紀錄先被清掉——實查有無，不看紀錄上那個永遠留著的旗標，
+            // 否則畫面會給出一個點下去必定落空的入口
+            HasReport = _reports.Exists(reportHost, date, ReportKinds.DailyRisk),
+            RiskReportPending = record.RiskReportPending,
             CaseGrantOnly = caseGrantOnly,
             WeeklyCheckup = record.WeeklyCheckup == null ? null : new WeeklyCheckupDto
             {
                 CheckupDate = record.WeeklyCheckup.CheckupDate.ToString("yyyy-MM-dd"),
                 HasFindings = record.WeeklyCheckup.HasFindings,
-                Conclusion = record.WeeklyCheckup.Conclusion
+                Conclusion = record.WeeklyCheckup.Conclusion,
+                // 體檢報告掛在體檢基準日，不是這筆紀錄的日期
+                HasReport =
+                            _reports.Exists(reportHost, record.WeeklyCheckup.CheckupDate, ReportKinds.WeeklyCheckup)
             },
             CanHandle = _currentUser.Has(Capability.Handle),
             UnhandledSeverities = settings.UnhandledSeverities,
             SeverityDisplayMode = settings.SeverityDisplayMode
         };
+        // 案件授與者只拿白名單欄位（§7）：逐欄清空會漏（判定依據、隱藏問題數、事件數都曾漏掉），
+        // 白名單投影讓新增的欄位預設不外流
+        return caseGrantOnly ? CaseGrantDetailView.Project(detail) : detail;
     }
 
-    public string? GetReport(long hostId, DateTime date)
+    /// <summary>
+    /// 當日報告全文（純文字），供「詢問 AI」把報告一併餵給模型。
+    /// </summary>
+    public string? GetReport(long hostId, DateTime date) =>
+        GetReportView(hostId, date, ReportKinds.DailyRisk)?.Content;
+
+    /// <summary>
+    /// 報告全文與其顯示欄位。<paramref name="kind"/> 見 <see cref="ReportKinds"/>。
+    ///
+    /// 讀取以「主機×日期×種類」自然鍵反查（見 <see cref="IReportReader"/>），
+    /// 紀錄上的 <c>ReportFile</c> 只當「這天有沒有風險報告」的旗標用。
+    /// </summary>
+    public ReportViewDto? GetReportView(long hostId, DateTime date, string kind)
     {
         var record = _repository.GetOne(hostId, date)
                      ?? throw DomainException.NotFound("找不到這筆分析紀錄，或您沒有檢視權限。");
@@ -197,7 +264,20 @@ public class RecordDetailQueryService
         // 只是不含報告內容
         if (_visibility.IsCaseGrantOnly(hostId)) return null;
 
-        return string.IsNullOrWhiteSpace(record.ReportFile) ? null : _reports.Read(record.ReportFile);
+        // 體檢報告掛在體檢基準日，不是這筆紀錄的日期——兩者可以不同天
+        var reportDate = kind == ReportKinds.WeeklyCheckup ? record.WeeklyCheckup?.CheckupDate.Date : date.Date;
+        if (reportDate == null) return null;
+
+        var content = _reports.Read(new HostKey { HostId = record.HostId, HostName = record.Host }, reportDate.Value, kind);
+        if (content == null) return null;
+        var evidenceStatus = kind != ReportKinds.DailyRisk
+            ? "not_applicable"
+            : record.PrtgReportEvidenceFingerprint is { Length: 64 } savedFingerprint && savedFingerprint.All(Uri.IsHexDigit)
+                ? string.Equals(savedFingerprint, HostDayWorkflowFingerprint.PrtgInputFingerprint(record), StringComparison.Ordinal)
+                    ? "current"
+                    : "stale"
+                : "unknown";
+        return ReportViewDto.From(content, evidenceStatus);
     }
 
     /// <summary>
@@ -220,7 +300,7 @@ public class RecordDetailQueryService
 
         var entries = _issueHandlings
             .GetMany(new[] { hostName }, DateTime.MinValue, date.Date.AddDays(-1))
-            .Where(h => string.Equals(h.IssueKey, issueKey, StringComparison.Ordinal) && IssueHandlingStatuses.IsClosed(h.Status))
+            .Where(h => IssueSignatureKeyComparer.Instance.Equals(h.IssueKey, issueKey) && IssueHandlingStatuses.IsClosed(h.Status))
             .OrderByDescending(h => h.Date)
             .Select(h => new IssueHistoryEntryDto
             {
@@ -235,7 +315,7 @@ public class RecordDetailQueryService
             .ToList();
 
         var cases = _cases.GetMany(new[] { hostName })
-            .Where(c => string.Equals(c.IssueKey, issueKey, StringComparison.Ordinal) && c.ClosedAt != null)
+            .Where(c => IssueSignatureKeyComparer.Instance.Equals(c.IssueKey, issueKey) && c.ClosedAt != null)
             .OrderByDescending(c => c.ClosedAt)
             .Select(c => new IssueHistoryCaseDto
             {
@@ -255,6 +335,8 @@ public class RecordDetailQueryService
     public HostDetailDto GetHostDetail(long hostId, int days)
     {
         _visibility.EnsureVisible(hostId);
+        var caseGrantOnly = _visibility.IsCaseGrantOnly(hostId);
+        var hostSettings = _settings.Get();
 
         var host = _hosts.Get(hostId) ?? throw DomainException.NotFound("找不到這台主機。");
 
@@ -290,8 +372,9 @@ public class RecordDetailQueryService
                 Date = date.ToString("yyyy-MM-dd"),
                 HasRecord = record != null,
                 RiskLevel = record?.RiskLevel,
-                Headline = record?.Headline ?? "",
-                HasCoverageGap = record != null && record.HasCoverageGap
+                Headline = record == null ? "" : RecordStatsBuilder.HeadlineOf(record),
+                HasCoverageGap = record != null && record.HasCoverageGap,
+                RiskReportPending = caseGrantOnly ? null : record?.RiskReportPending
             });
         }
 
@@ -307,6 +390,7 @@ public class RecordDetailQueryService
         return new HostDetailDto
         {
             HostId = host.HostId,
+            CaseGrantOnly = caseGrantOnly,
             HostName = host.HostName,
             DisplayName = host.DisplayName,
             RoleDesc = host.RoleDesc,
@@ -326,8 +410,8 @@ public class RecordDetailQueryService
                 HasFindings = latestCheckup.HasFindings,
                 Conclusion = latestCheckup.Conclusion
             },
-            TopSignatures = BuildIssueSummary(records.Values),
-            MaxBackfillDays = NetiqOptions.GetEffectiveBackfillDaysLimit(_settings.Get().RetentionDays)
+            TopSignatures = BuildIssueSummary(records.Values, KnownIssueCatalog.ResolveRules(_rules)),
+            MaxBackfillDays = NetiqOptions.GetEffectiveBackfillDaysLimit(hostSettings.RetentionDays)
         };
     }
 
@@ -355,7 +439,7 @@ public class RecordDetailQueryService
             // 合併當天可能有存活主機與墓碑各一筆，取存活主機那筆（同 GetHostDetail 的既有處理）
             .GroupBy(r => r.Date.Date)
             .Select(g => g.FirstOrDefault(r => r.HostId == hostId) ?? g.First())
-            .Where(r => r.TopIssues.Any(i => i.Source == source && i.EventId == eventId))
+            .Where(r => r.TopIssues.Any(i => SourceKeyComparer.Instance.Equals(i.Source, source) && i.EventId == eventId))
             .OrderBy(r => r.Date)
             .ToList();
 
@@ -365,21 +449,28 @@ public class RecordDetailQueryService
         // 一個 (Source,EventId) 可能對到多個完整 IssueKey（LogName/EntryType 不同）——
         // 逐日取當天實際命中的那個簽章，狀態也各自對應那個簽章的標記，不強行假設全期間同一把鍵
         var issueKeys = records
-            .SelectMany(r => r.TopIssues.Where(i => i.Source == source && i.EventId == eventId))
+            .SelectMany(r => r.TopIssues.Where(i => SourceKeyComparer.Instance.Equals(i.Source, source) && i.EventId == eventId))
             .Select(IssueSignatureKey.For)
-            .Distinct(StringComparer.Ordinal)
-            .ToHashSet();
+            .Distinct(IssueSignatureKeyComparer.Instance)
+            .ToHashSet(IssueSignatureKeyComparer.Instance);
 
         var issueHandlings = _issueHandlings.GetMany(new[] { hostName }, records.Min(r => r.Date), records.Max(r => r.Date));
-        var noiseMarks = _noiseMarks.GetForHost(hostName).ToDictionary(m => m.IssueKey, StringComparer.Ordinal);
+        var noiseMarks = _noiseMarks.GetForHost(hostName)
+            .GroupBy(m => m.IssueKey, IssueSignatureKeyComparer.Instance)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(m => m.MarkedAt)
+                    .ThenBy(m => m.IssueKey, StringComparer.Ordinal)
+                    .First(),
+                IssueSignatureKeyComparer.Instance);
         var unhandledSeverities = _settings.Get().ParseUnhandledSeverities();
 
         var occurrences = new List<HostIssueOccurrenceDayDto>();
         foreach (var record in records)
         {
-            var issue = record.TopIssues.First(i => i.Source == source && i.EventId == eventId);
+            var issue = record.TopIssues.First(i => SourceKeyComparer.Instance.Equals(i.Source, source) && i.EventId == eventId);
             var key = IssueSignatureKey.For(issue);
-            var handling = issueHandlings.FirstOrDefault(h => h.Date.Date == record.Date.Date && string.Equals(h.IssueKey, key, StringComparison.Ordinal));
+            var handling = issueHandlings.FirstOrDefault(h => h.Date.Date == record.Date.Date && IssueSignatureKeyComparer.Instance.Equals(h.IssueKey, key));
             var (status, isDefaultUnhandled, noiseMark) = ResolveIssueStatus(issue, handling, noiseMarks, unhandledSeverities);
 
             occurrences.Add(new HostIssueOccurrenceDayDto
@@ -462,7 +553,7 @@ public class RecordDetailQueryService
     /// 這裡關心「出現幾天」而不是「幾台主機」，維度不同故各自 Select。
     /// 排序：最高嚴重度（重→輕）→ 總次數 desc。
     /// </summary>
-    private static List<HostIssueSummaryDto> BuildIssueSummary(IEnumerable<DailyAnalysisRecord> records) =>
+    private static List<HostIssueSummaryDto> BuildIssueSummary(IEnumerable<DailyAnalysisRecord> records, IReadOnlyList<KnownIssueRule> rules) =>
         RecordQueryHelpers.GroupIssuesBySignature(records)
             .Select(g =>
             {
@@ -473,6 +564,7 @@ public class RecordDetailQueryService
                 {
                     Source = g.Key.Source,
                     EventId = g.Key.EventId,
+                    IssueLabel = IssueNames.ForRules(rules, g.Key.Source, g.Key.EventId),
                     Category = latest.Issue.Category.ToString(),
                     TotalCount = g.Sum(x => x.Issue.Count),
                     DaysSeen = g.Select(x => x.Record.Date.Date).Distinct().Count(),
@@ -546,20 +638,46 @@ public class RecordDetailQueryService
         return (status, isDefaultUnhandled, noiseMark);
     }
 
+    /// <summary>
+    /// 詳情頁問題列的靜音資訊。<see cref="IssueDto.IsMuted"/> 一律以 <see cref="IssueExclusion.IsMuted"/> 判定；
+    /// 顯示的區間依序取：紀錄日所在區間 → 今天（<see cref="IssueExclusion.Today"/>）所在區間 → 無。
+    /// 「取哪個區間」的規則只在這裡。
+    /// </summary>
+    private static IssueDto WithMute(
+        IssueDto dto, DateTime recordDate, IssueExclusion exclusion,
+        Dictionary<(string SourceUpper, int EventId), IssueProfile> profilesByKey)
+    {
+        dto.IsMuted = exclusion.IsMuted(dto.Source, dto.EventId, recordDate);
+        if (!profilesByKey.TryGetValue(IssueProfile.KeyOf(dto.Source, dto.EventId), out var profile)) return dto;
+
+        var span = profile.Mutes.FirstOrDefault(m => MuteInterval.Covers(m.From, m.To, recordDate))
+                   ?? IssueProfile.CurrentMute(profile, exclusion.Today);
+        if (span == null) return dto;
+
+        dto.MuteFrom = span.From.ToString("yyyy-MM-dd");
+        dto.MuteTo = span.To.ToString("yyyy-MM-dd");
+        dto.MuteReason = span.Reason;
+        dto.MutedByAccount = span.ByAccount;
+        return dto;
+    }
+
     private static IssueDto ToIssueDto(
         LogIssueSignature issue,
         Dictionary<string, KnownIssueRule>? guidance,
         Dictionary<string, IssueHandling>? issueHandlingByKey,
         Dictionary<string, NoiseMark>? noiseMarks,
         IReadOnlySet<IssueSeverity> unhandledSeverities,
-        Dictionary<string, (long? HandlerId, string? HandlerName, string? HandlerAccount, string Status, string FirstLinkedDate)>? openCases = null,
+        AccountDisplayRuleSet accountRules,
+        IssueRuleLookup releaseRules,
+        Dictionary<string, (long? HandlerId, string? HandlerName, string? HandlerAccount, string Status, string FirstLinkedDate, long? WorkOrderId)>? openCases = null,
         HashSet<string>? priorClosedIssueKeys = null)
     {
         var key = IssueSignatureKey.For(issue);
+        var sourceObservations = SourceEvidence.BoundObservations(issue.SourceObservations, out var sourceObservationsTruncated);
         var handling = issueHandlingByKey != null && issueHandlingByKey.TryGetValue(key, out var h) ? h : null;
         var (status, isDefaultUnhandled, noiseMark) = ResolveIssueStatus(issue, handling, noiseMarks, unhandledSeverities);
 
-        (long? HandlerId, string? HandlerName, string? HandlerAccount, string Status, string FirstLinkedDate)? openCase =
+        (long? HandlerId, string? HandlerName, string? HandlerAccount, string Status, string FirstLinkedDate, long? WorkOrderId)? openCase =
             openCases != null && openCases.TryGetValue(key, out var c) ? c : null;
 
         return new IssueDto
@@ -572,14 +690,30 @@ public class RecordDetailQueryService
             Category = issue.Category.ToString(),
             Severity = issue.Severity.ToString(),
             ElevatesDayRisk = issue.ElevatesDayRisk,
+            DismissalReleases = DismissalRelease.AppliesTo(releaseRules, key),
             KnownIssue = issue.KnownIssue,
             FirstSeen = issue.FirstSeen,
             LastSeen = issue.LastSeen,
+            SourceObservations = sourceObservations.Select(e => new IssueSourceObservationDto
+            {
+                SourceKind = e.SourceKind.ToString(),
+                ResourceScope = e.ResourceScope.ToString(),
+                ExactHostKey = e.ExactHostKey,
+                ExactResourceKey = e.ExactResourceKey,
+                EventTimeUtc = e.EventTimeUtc,
+                WindowStartUtc = e.WindowStartUtc,
+                WindowEndUtc = e.WindowEndUtc,
+                WindowResolution = e.WindowResolution,
+                NativeReference = e.HasExactReference ? e.SourceReference : null
+            }).ToList(),
+            SourceObservationsTruncated = issue.SourceObservationsTruncated || sourceObservationsTruncated,
             DistinctMessageCount = issue.DistinctMessageCount,
             KeyDetails = issue.KeyDetails,
             LoginFailureDetails = issue.LoginFailureDetails?.Select(d => new LoginFailureDetailDto
             {
-                Account = d.Account,
+                // 登入失敗明細的帳號是查詢時才組出的顯示欄位，套用使用者名稱顯示規則
+                // （回饋三十四輪 B3）。分析當下就寫進紀錄內文的帳號文字不在此列——那是入庫值。
+                Account = AccountDisplayFormatter.Format(d.Account, accountRules),
                 IsComputerAccount = d.IsComputerAccount,
                 Source = d.Source,
                 LogonTypeText = d.LogonType.HasValue ? LoginFailureTextFormatter.FormatLogonType(d.LogonType.Value) : string.Empty,
@@ -591,6 +725,7 @@ public class RecordDetailQueryService
             ResidualCredentialRetry = issue.ResidualCredentialRetry,
             ResidualCredentialBasis = issue.ResidualCredentialBasis,
             SampleMessages = issue.SampleMessages,
+            PrtgTrendEvidence = issue.PrtgTrendEvidence,
             Suppressed = issue.Suppressed,
             Trend = issue.Trend.ToString(),
             TrendText = BuildTrendText(issue),
@@ -608,6 +743,7 @@ public class RecordDetailQueryService
             CaseHandlerAccount = openCase?.HandlerAccount,
             CaseStatus = openCase?.Status,
             CaseFirstLinkedDate = openCase?.FirstLinkedDate,
+            WorkOrderId = openCase?.WorkOrderId,
             HasPriorHandling = priorClosedIssueKeys?.Contains(key) ?? false
         };
     }
@@ -636,20 +772,7 @@ public class RecordDetailQueryService
     private static IssueGuidanceDto? BuildGuidance(LogIssueSignature issue, Dictionary<string, KnownIssueRule>? guidance)
     {
         if (guidance == null || string.IsNullOrEmpty(issue.RuleId)) return null;
-        if (!guidance.TryGetValue(issue.RuleId, out var rule)) return null;
-
-        var hasContent = !string.IsNullOrWhiteSpace(rule.PlainExplanation) ||
-                         !string.IsNullOrWhiteSpace(rule.Impact) ||
-                         rule.LikelyCauses.Length > 0 || rule.NextSteps.Length > 0;
-        if (!hasContent) return null;
-
-        return new IssueGuidanceDto
-        {
-            Explanation = rule.PlainExplanation,
-            Impact = rule.Impact,
-            LikelyCauses = rule.LikelyCauses.ToList(),
-            NextSteps = rule.NextSteps.ToList()
-        };
+        return guidance.TryGetValue(issue.RuleId, out var rule) ? IssueGuidanceDto.From(rule) : null;
     }
 
     /// <summary>

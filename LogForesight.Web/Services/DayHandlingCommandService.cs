@@ -1,3 +1,4 @@
+using LogForesight.Core.Models;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
@@ -24,7 +25,7 @@ public class DayHandlingCommandService
 {
     private readonly IRecordHandlingStore _store;
     private readonly IIssueHandlingStore _issueStore;
-    private readonly IssueCaseCoordinator _caseCoordinator;
+    private readonly WorkOrderCoordinator _workOrders;
     private readonly IRecordRepository _repository;
     private readonly IHostStore _hosts;
     private readonly IUserStore _users;
@@ -34,6 +35,7 @@ public class DayHandlingCommandService
     private readonly ISystemSettingsStore _settings;
     private readonly HandlingProgressCalculator _progress;
     private readonly UserCapabilityResolver _capabilities;
+    private readonly IUserDisplayNameService _displayNameService;
 
     /// <summary>問題上報通知（回饋十八輪批次G）：日層級狀態轉為「無法處理」時同樣通知 admin。
     /// **可為 null**（同 IssueHandlingCommandService 的說明）：測試組裝不注入，通知靜默跳過。</summary>
@@ -43,10 +45,21 @@ public class DayHandlingCommandService
     /// 可為 null——測試組裝不注入時，這條優先序靜默跳過、落回既有主機負責人規則。</summary>
     private readonly IIssueOwnerStore? _issueOwners;
 
+    /// <summary>派工閘門的判定來源（日層級指派與夜間／立即派工共用同一組判定）：已知雜訊記憶、案件（不再打擾）、
+    /// 靜音排除。**可為 null**：測試組裝不注入時，對應閘門靜默跳過。</summary>
+    private readonly INoiseMarkStore? _noiseMarks;
+    private readonly IIssueCaseStore? _cases;
+    private readonly IIssueExclusionSource? _exclusions;
+
+    private readonly TimeProvider _clock;
+
+    /// <summary>目前規則（「不再打擾」30 天解除要看問題目前規則的嚴重度；必填，不退回靜態表）</summary>
+    private readonly IKnownIssueRuleStore _rules;
+
     public DayHandlingCommandService(
         IRecordHandlingStore store,
         IIssueHandlingStore issueStore,
-        IssueCaseCoordinator caseCoordinator,
+        WorkOrderCoordinator workOrders,
         IRecordRepository repository,
         IHostStore hosts,
         IUserStore users,
@@ -56,14 +69,25 @@ public class DayHandlingCommandService
         ISystemSettingsStore settings,
         HandlingProgressCalculator progress,
         UserCapabilityResolver capabilities,
+        IUserDisplayNameService displayNameService,
+        IKnownIssueRuleStore rules,
         MailNotificationService? mail = null,
-        IIssueOwnerStore? issueOwners = null)
+        IIssueOwnerStore? issueOwners = null,
+        INoiseMarkStore? noiseMarks = null,
+        IIssueCaseStore? cases = null,
+        IIssueExclusionSource? exclusions = null,
+        TimeProvider? clock = null)
     {
+        _rules = rules;
+        _clock = clock ?? TimeProvider.System;
+        _noiseMarks = noiseMarks;
+        _cases = cases;
+        _exclusions = exclusions;
         _mail = mail;
         _issueOwners = issueOwners;
         _store = store;
         _issueStore = issueStore;
-        _caseCoordinator = caseCoordinator;
+        _workOrders = workOrders;
         _repository = repository;
         _hosts = hosts;
         _users = users;
@@ -73,11 +97,24 @@ public class DayHandlingCommandService
         _settings = settings;
         _progress = progress;
         _capabilities = capabilities;
+        _displayNameService = displayNameService;
     }
 
     public HandlingDto Get(long hostId, DateTime date)
     {
         var host = RequireVisibleHost(hostId);
+        // 案件授與者只回識別與能力旗標：處理面板對每位使用者都先讀這裡再依 canHandle 決定要不要給批次表單，
+        // 所以不能整個拒絕（面板會壞）；但整天的狀態、處理人、期限、備註、負責人是整天的結論，不給
+        // （與寫入路徑的 RequireNotCaseGrantOnly 同一個邊界，見 docs/WEB-SPEC.md §7.1 案件授與）
+        // 日層級欄位（status 等）刻意留空：消費端（handling-panel.js）在案件授與路徑只讀 canHandle
+        if (_visibility.IsCaseGrantOnly(hostId))
+            return new HandlingDto
+            {
+                HostId = host.HostId,
+                HostName = host.HostName,
+                Date = date.ToString("yyyy-MM-dd"),
+                CanHandle = _currentUser.Has(Capability.Handle)
+            };
         var handling = _store.Get(host.HostName, date);
         // 補撈 record 算推導狀態（docs/archive/HISTORY.md #6）：處理面板要顯示的是
         // 「由問題標記推導出的日狀態」，不是存的日層級快照——兩者在批次套用後會不同步
@@ -101,12 +138,12 @@ public class DayHandlingCommandService
         if (!HandlingStatuses.IsValid(request.Status))
             throw DomainException.Validation($"未知的處理狀態「{request.Status}」。");
 
-        if (request.DueDate.HasValue && request.DueDate.Value.Date < DateTime.Today)
+        if (request.DueDate.HasValue && request.DueDate.Value.Date < _clock.LocalToday())
             throw DomainException.Validation("預計完成日不可早於今天。");
 
-        // 無法處理必填原因（回饋十八輪批次G，與問題層級 ValidateIssueStatus 同一條規則）
-        if (request.Status == HandlingStatuses.Escalated && string.IsNullOrWhiteSpace(request.Note))
-            throw DomainException.Validation("標記為無法處理時必須填寫原因——管理者要據此決定結案或重新指派。");
+        // 必填說明（無法處理／不處理）與問題層級同一份規則：日層級值域是問題層級的子集，
+        // 上面已擋掉日層級不存在的狀態，這裡只借用共用驗證的其餘條件
+        IssueStatusValidation.Validate(request.Status, request.DueDate, clearing: false, request.Note, _clock);
 
         var existing = _store.Get(host.HostName, date) ?? NewHandling(host.HostName, date, record);
         var previousStatus = existing.Status;
@@ -115,7 +152,7 @@ public class DayHandlingCommandService
         existing.Status = request.Status;
         existing.Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
         existing.DueDate = request.DueDate;
-        existing.UpdatedAt = DateTime.Now;
+        existing.UpdatedAt = _clock.LocalNow();
 
         _store.Save(existing);
 
@@ -153,26 +190,23 @@ public class DayHandlingCommandService
     /// </summary>
     public HandlingDto Assign(long hostId, DateTime date, long? handlerId, bool reassign = false)
     {
-        var host = RequireVisibleHost(hostId);
-        RequireNotCaseGrantOnly(hostId);
-        var record = _repository.GetOne(hostId, date)
-                     ?? throw DomainException.NotFound("找不到這筆分析紀錄，或您沒有檢視權限。");
-
-        WebUser? handler = null;
-        if (handlerId.HasValue)
-        {
-            handler = _users.Get(handlerId.Value)
-                      ?? throw DomainException.NotFound("找不到指定的處理人。");
-
-            if (!handler.Active)
-                throw DomainException.Validation($"{handler.DisplayName} 的帳號已停用，無法指派。");
-        }
+        var (host, record, handler) = LoadAssignTarget(hostId, date, handlerId);
 
         var existing = _store.Get(host.HostName, date) ?? NewHandling(host.HostName, date, record);
         var previousHandler = existing.HandlerId.HasValue ? _users.Get(existing.HandlerId.Value) : null;
 
+        // 取消指派（handlerId=null）：先收回這一天問題的日層級交辦單，再清日處理人——收單失敗時日處理人仍在、可以重試。
+        // 畫面上的日處理人是由進行中案件推導的（案件跨日），所以不能用這一天的日列有沒有處理人來判斷是不是空操作：
+        // 隔天剛進來、尚未同步的紀錄日列為空，但畫面顯示案件處理人，使用者按清空就是要收回這張單。
+        // 只有這台主機的單整張取消，多台主機的單只把這台移出（判定與寫入都在協調器）
+        var retractions = handlerId.HasValue
+            ? new List<DayOrderRetraction>()
+            : _workOrders.RetractDayAssignments(
+                host.HostName, record.TopIssues.Select(i => IssueSignatureKey.For(i)).ToList(),
+                DayAssignCancelledReason, _currentUser.ToWorkOrderActor(_clock)).ToList();
+
         existing.HandlerId = handlerId;
-        existing.UpdatedAt = DateTime.Now;
+        existing.UpdatedAt = _clock.LocalNow();
 
         // 指派給人卻還是「未處理」語意上矛盾，自動推進到處理中；
         // 已結案的狀態不動（改派結案問題可能是為了補資料）
@@ -188,9 +222,9 @@ public class DayHandlingCommandService
         // 建案（docs/archive/FEEDBACK-4-PLAN.md §2/Q1）：指派給人時，對當日「未處理計算」等級內、
         // 未結案、無進行中案件的每個問題建案並回溯關聯歷史——落實 2.1「同主機同問題只由
         // 一個人處理」。取消指派（handlerId=null）不建案，那不是「開始有人處理」的動作。
-        var (casesCreated, skippedHandlerNames, reassignedCount) = handlerId.HasValue
+        var (casesCreated, skippedHandlerNames, reassignedCount, createdOrders, skippedByReason) = handlerId.HasValue
             ? BuildCasesForDay(host, date, record, handlerId.Value, reassign)
-            : (0, new List<string>(), 0);
+            : (0, new List<string>(), 0, new List<(long WorkOrderId, string IssueLabel)>(), new Dictionary<string, int>());
 
         _audit.Record(
             action: AuditActions.HandlingAssign,
@@ -198,54 +232,151 @@ public class DayHandlingCommandService
             // 事後查稽核的人必須看得出這一點
             summary: $"將 {host.HostName} {date:yyyy-MM-dd} 的處理人由「{beforeName}」改為「{afterName}」" +
                      $"（主機負責人不變：{OwnerNames(host)}）" +
-                     (casesCreated > 0 ? $"；建立 {casesCreated} 個問題案件並回溯關聯歷史" : "") +
-                     (reassignedCount > 0 ? $"；改派 {reassignedCount} 個他人進行中的問題案件" : ""),
+                     (casesCreated > 0 ? $"；建立 {casesCreated} 個問題交辦並回溯關聯歷史" : "") +
+                     (reassignedCount > 0 ? $"；改派 {reassignedCount} 個他人進行中的問題交辦" : "") +
+                     (retractions.Count > 0 ? $"；收回 {retractions.Count} 張日層級交辦單（{retractions.Count(r => r.WholeOrderCancelled)} 張整張取消）" : ""),
             targetKind: "handling",
             targetId: $"{host.HostName}/{date:yyyy-MM-dd}",
             detail: new
             {
                 Before = beforeName, After = afterName, Owners = OwnerNames(host),
-                CasesCreated = casesCreated, CasesSkipped = skippedHandlerNames, CasesReassigned = reassignedCount
+                CasesCreated = casesCreated, CasesSkipped = skippedHandlerNames, CasesReassigned = reassignedCount,
+                OrdersRetracted = retractions.Select(r => new { r.WorkOrderId, r.WholeOrderCancelled, r.CancelledCases }).ToList()
             });
 
         var dto = ToDto(host, date, existing);
         dto.CasesCreated = casesCreated;
         dto.CasesSkippedHandlerNames = skippedHandlerNames;
         dto.CasesReassigned = reassignedCount;
+        dto.SkippedByReason = skippedByReason;
         dto.OpenCaseCount = _progress.OpenCaseCount(host, record);
 
         // 被指派者看不到這台主機時告知執行指派的人（docs/archive/FEEDBACK-10-PLAN.md §7）：
         // 指派仍然成立——對方會以案件處理人的身分取得「這台主機的這些問題」的檢視權，
         // 但看不到這台主機的其他任何東西，交辦時講清楚比事後被問「我點進去是空的」好
-        if (handler != null && !_visibility.GetVisibleHostIdsFor(handler.UserId).Contains(host.HostId))
-            dto.AssigneeHasNoHostAccess = true;
-
         // 被指派者動得了嗎（回饋十三輪，體檢 H1 殘餘）：IssueHandlingCommandService 的批次指派
         // 已有這道提示，日層級指派原本沒有——同一套「不擋、只提示」決策，同一個
-        // UserCapabilityResolver 事實來源，另寫一份判斷就會變成第二份複本
-        if (handler != null && !_capabilities.Resolve(handler).Contains(Capability.Handle))
-            dto.AssigneeCannotHandle = true;
+        // UserCapabilityResolver 事實來源，另寫一份判斷就會變成第二份複本。
+        // 三項警示的判定只有 AssigneeWarnings 一份，預覽端點共用
+        if (handler != null)
+        {
+            var warnings = AssigneeWarnings(handler, host);
+            dto.AssigneeHasNoHostAccess = warnings.CannotSeeHost;
+            dto.AssigneeCannotHandle = warnings.CannotHandle;
+            dto.HandlerHasNoEmail = warnings.NoEmail;
+        }
+
+        // 一次入列（outbox 是整份 blob，逐筆入列會每筆重寫一次）：建單通知新處理人；
+        // 整張取消的日層級單通知原處理人（比照 WorkOrderCommandService.Cancel），只移出成員的單不通知
+        if (_mail != null)
+        {
+            var notices = new List<WorkOrderNoticeRequest>();
+            if (handler != null)
+                notices.AddRange(createdOrders.Select(o => new WorkOrderNoticeRequest(WorkOrderOutboxKinds.Created, o.WorkOrderId, handler.UserId)));
+            notices.AddRange(retractions.Where(r => r.WholeOrderCancelled)
+                .Select(r => new WorkOrderNoticeRequest(WorkOrderOutboxKinds.Cancelled, r.WorkOrderId, r.HandlerId, Reason: DayAssignCancelledReason)));
+            _mail.EnqueueWorkOrderNotices(notices, _currentUser.UserId, _currentUser.Account);
+        }
 
         return dto;
     }
 
+    private const string DayAssignCancelledReason = "日層級指派已取消";
+
+    /// <summary>指派與預覽共用的前置：可見主機、非案件授與、當日紀錄、處理人存在且啟用（handlerId 為 null 時不查處理人）</summary>
+    private (WebHost Host, DailyAnalysisRecord Record, WebUser? Handler) LoadAssignTarget(long hostId, DateTime date, long? handlerId)
+    {
+        var host = RequireVisibleHost(hostId);
+        RequireNotCaseGrantOnly(hostId);
+        var record = _repository.GetOne(hostId, date)
+                     ?? throw DomainException.NotFound("找不到這筆分析紀錄，或您沒有檢視權限。");
+
+        WebUser? handler = null;
+        if (handlerId.HasValue)
+        {
+            handler = _users.Get(handlerId.Value)
+                      ?? throw DomainException.NotFound("找不到指定的處理人。");
+            if (!handler.Active)
+                throw DomainException.Validation($"{handler.DisplayName} 的帳號已停用，無法指派。");
+        }
+        return (host, record, handler);
+    }
+
+    /// <summary>被指派者的三項「不擋、只提示」警示（指派與預覽共用唯一一份判定）</summary>
+    private (bool CannotSeeHost, bool CannotHandle, bool NoEmail) AssigneeWarnings(WebUser handler, WebHost host) =>
+        (!_visibility.GetVisibleHostIdsFor(handler.UserId).Contains(host.HostId),
+         !_capabilities.Resolve(handler).Contains(Capability.Handle),
+         string.IsNullOrWhiteSpace(handler.Email));
+
     /// <summary>
-    /// 建案迴圈（Q1）：只對「未處理計算」等級內、未結案的問題建案——低風險預設不處理的問題
-    /// 不該自動變成有人要處理的案件，已結案的問題也不建案。已有進行中案件的問題保留原處理人
-    /// （Q2），回傳略過清單（去重的處理人姓名）供呼叫端提示「已由 ○○○ 的案件涵蓋」。
+    /// 指派預覽（只讀）：與 <see cref="Assign"/> 相同的權限與存在檢查，**不寫任何資料**。
+    /// 建案與衝突的判定共用 <see cref="PlanCasesForDay"/>，預覽數字與接著送出的結果一致。
     /// </summary>
-    private (int Created, List<string> SkippedHandlerNames, int Reassigned) BuildCasesForDay(
-        WebHost host, DateTime date, DailyAnalysisRecord record, long handlerId, bool reassign)
+    public HandlingAssignPreviewDto PreviewAssign(long hostId, DateTime date, long handlerId)
+    {
+        var (host, record, handlerOrNull) = LoadAssignTarget(hostId, date, handlerId);
+        var handler = handlerOrNull!;
+
+        var plan = PlanCasesForDay(host, date, record, handlerId);
+        var warnings = AssigneeWarnings(handler, host);
+        return new HandlingAssignPreviewDto
+        {
+            CasesToCreate = plan.CasesToCreate,
+            HeldByOthers = plan.HeldByOthers,
+            HeldByHandlerNames = HandlerNames(plan.HeldHandlerIds),
+            SkippedByReason = plan.SkippedByReason,
+            AssigneeCannotHandle = warnings.CannotHandle,
+            AssigneeCannotSeeHost = warnings.CannotSeeHost,
+            HandlerHasNoEmail = warnings.NoEmail
+        };
+    }
+
+    /// <summary>一個將建案（或改連／被占用）的問題：問題簽章與交辦成員</summary>
+    private sealed record DayCaseCandidate(LogIssueSignature Issue, string Key);
+
+    private sealed record DayCasePlan(
+        List<DayCaseCandidate> Candidates, int CasesToCreate, int HeldByOthers, HashSet<long> HeldHandlerIds,
+        Dictionary<string, int> SkippedByReason);
+
+    /// <summary>成員身分：同一份組法供預覽與寫入共用</summary>
+    private static WorkOrderMember MemberOf(WebHost host, DateTime date, DayCaseCandidate c) => new()
+    {
+        HostName = host.HostName, IssueKey = c.Key, IssueLabel = c.Issue.SourceEventLabel, TriggerDate = date
+    };
+
+    /// <summary>
+    /// 建案判定（只讀，唯一一份）：只對「未處理計算」等級內、未結案的問題建案——低風險預設不處理的問題
+    /// 不該自動變成有人要處理的案件，已結案的問題也不建案。其餘由協調器的成員分類（ClassifyMembers）
+    /// 判定：無進行中案件＝將建案；他人進行中案件＝被占用（不要求改派時保留原處理人）。
+    /// 再套用與夜間／立即派工相同的閘門（已抑制→已知雜訊→不再打擾→靜音中）：被擋的問題不建交辦，
+    /// 依原因計入 <c>SkippedByReason</c>，讓預覽與結果講得出「為什麼沒建」。判定不在此重寫：
+    /// 抑制讀簽章旗標、雜訊走 <see cref="INoiseMarkStore"/> 的查找、不再打擾走 DispatchContext.DismissedKeys、
+    /// 靜音走 <see cref="IssueExclusion.IsMuted"/>（皆為派工閘門使用的同一支）。
+    /// </summary>
+    private DayCasePlan PlanCasesForDay(WebHost host, DateTime date, DailyAnalysisRecord record, long handlerId)
     {
         var unhandledSeverities = _settings.Get().ParseUnhandledSeverities();
         var dayIssueHandlings = _issueStore.GetForDay(host.HostName, date)
-            .ToDictionary(h => h.IssueKey, StringComparer.Ordinal);
-        var occurredAt = DateTime.Now;
-        var actorId = _currentUser.UserId > 0 ? (long?)_currentUser.UserId : null;
+            .GroupBy(h => h.IssueKey, IssueSignatureKeyComparer.Instance)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(h => h.UpdatedAt)
+                    .ThenBy(h => h.IssueKey, StringComparer.Ordinal)
+                    .First(),
+                IssueSignatureKeyComparer.Instance);
 
-        var created = 0;
-        var reassigned = 0;
-        var skippedHandlerIds = new HashSet<long>();
+        var candidates = new List<DayCaseCandidate>();
+        var toCreate = 0;
+        var held = 0;
+        var heldHandlerIds = new HashSet<long>();
+        var skippedByReason = new Dictionary<string, int>(StringComparer.Ordinal);
+        var dismissedKeys = _cases != null
+            ? DispatchContext.DismissedKeys(_cases.GetMany(new[] { host.HostName }), _clock.LocalToday(),
+                DismissalRelease.LookupFrom(KnownIssueCatalog.ResolveRules(_rules)))
+            : null;
+        var exclusion = _exclusions?.Current();
+
+        void Skip(string reason) => skippedByReason[reason] = skippedByReason.GetValueOrDefault(reason) + 1;
 
         foreach (var issue in record.TopIssues)
         {
@@ -256,40 +387,88 @@ public class DayHandlingCommandService
                 IssueHandlingStatuses.IsClosed(existingHandling.Status))
                 continue;
 
-            var result = _caseCoordinator.BuildCase(
-                host.HostName, key, HandlingTextHelpers.IssueLabel(issue), date,
-                handlerId, note: null, dueDate: null,
-                actorId, _currentUser.Account, occurredAt);
+            if (issue.Suppressed) { Skip("suppressed"); continue; }
+            if (_noiseMarks?.Get(host.HostName, key) != null) { Skip("noise"); continue; }
+            if (dismissedKeys != null && dismissedKeys.Contains(key)) { Skip("dismissed"); continue; }
+            if (exclusion != null && exclusion.IsMuted(issue.Source, issue.EventId, date)) { Skip("muted"); continue; }
 
-            if (result.Created)
+            var candidate = new DayCaseCandidate(issue, key);
+            candidates.Add(candidate);
+
+            var preview = _workOrders.PreviewMembers(new List<WorkOrderMember> { MemberOf(host, date, candidate) },
+                issue.Source, issue.EventId, handlerId);
+            toCreate += preview.NewCases;
+            held += preview.Conflicts.Count;
+            foreach (var conflict in preview.Conflicts)
             {
-                created++;
-            }
-            else if (result.ExistingHandlerId is { } existingHandlerId && existingHandlerId != handlerId)
-            {
-                // 已由他人的進行中案件涵蓋：預設保留原處理人並回報（既有語意，不搶走）；
-                // 使用者在前端確認過「要改派」才換人（§9），改派留下 case_reassign 歷程
-                if (reassign)
-                {
-                    _caseCoordinator.ReassignCase(host.HostName, key, handlerId, actorId, _currentUser.Account, occurredAt);
-                    reassigned++;
-                }
-                else
-                {
-                    skippedHandlerIds.Add(existingHandlerId);
-                }
+                // 既有語意：進行中案件沒有處理人時不列入略過名單
+                if (conflict.HandlerId.HasValue) heldHandlerIds.Add(conflict.HandlerId.Value);
             }
         }
 
-        var skippedNames = skippedHandlerIds
+        return new DayCasePlan(candidates, toCreate, held, heldHandlerIds, skippedByReason);
+    }
+
+    private List<string> HandlerNames(IEnumerable<long> userIds) =>
+        userIds
             .Select(id =>
             {
                 var user = _users.Get(id);
-                return user == null ? "（已刪除）" : NameFormat.WithAccount(user.DisplayName, user.Account);
+                return NameFormat.UserLabel(_displayNameService, user);
             })
+            .Distinct()
             .ToList();
 
-        return (created, skippedNames, reassigned);
+    /// <summary>
+    /// 建案迴圈（Q1）：對 <see cref="PlanCasesForDay"/> 判定出的問題逐一經協調器建案。
+    /// 已有進行中案件的問題保留原處理人（Q2），回傳略過清單（去重的處理人姓名）供呼叫端提示
+    /// 「已由 ○○○ 的案件涵蓋」。
+    /// </summary>
+    private (int Created, List<string> SkippedHandlerNames, int Reassigned, List<(long WorkOrderId, string IssueLabel)> CreatedOrders, Dictionary<string, int> SkippedByReason) BuildCasesForDay(
+        WebHost host, DateTime date, DailyAnalysisRecord record, long handlerId, bool reassign)
+    {
+        var actor = _currentUser.ToWorkOrderActor(_clock);
+        var created = 0;
+        var reassigned = 0;
+        var skippedHandlerIds = new HashSet<long>();
+        var createdOrders = new List<(long WorkOrderId, string IssueLabel)>();
+
+        var plan = PlanCasesForDay(host, date, record, handlerId);
+        foreach (var candidate in plan.Candidates)
+        {
+            var issue = candidate.Issue;
+
+            // 寫入走交辦單協調器（每個問題一張 day_assign 單；同處理人同問題已有進行中單時自動併入）：
+            //   - 無進行中案件→建案並回溯歷史（NewCases）
+            //   - 處理人就是自己的進行中案件→不算略過，只改連本單（LinkedExisting）
+            //   - 他人進行中案件→預設保留原處理人並回報（SkippedConflicts，不搶走）；
+            //     使用者在前端確認過「要改派」才換人（§9），改派留下 case_reassign 歷程
+            var outcome = _workOrders.Create(new WorkOrderCreateRequest
+            {
+                Source = issue.Source, EventId = issue.EventId, IssueLabel = issue.SourceEventLabel,
+                HandlerId = handlerId, Origin = WorkOrderOrigins.DayAssign,
+                ScopeKind = WorkOrderScopes.Hosts, ScopeGroupIds = new List<long>(), AutoAttach = false,
+                Note = null, DueDate = null,
+                ReassignConflicts = reassign,
+                Members = new List<WorkOrderMember> { MemberOf(host, date, candidate) },
+                Actor = actor
+            });
+
+            created += outcome.NewCases;
+            reassigned += outcome.Reassigned;
+            if (outcome.CreatedOrder && outcome.WorkOrderId > 0)
+            {
+                createdOrders.Add((outcome.WorkOrderId, issue.SourceEventLabel));
+            }
+
+            foreach (var conflict in outcome.SkippedConflicts)
+            {
+                // 既有語意：進行中案件沒有處理人時不列入略過名單
+                if (conflict.HandlerId.HasValue) skippedHandlerIds.Add(conflict.HandlerId.Value);
+            }
+        }
+
+        return (created, HandlerNames(skippedHandlerIds), reassigned, createdOrders, plan.SkippedByReason);
     }
 
     /// <summary>
@@ -304,7 +483,7 @@ public class DayHandlingCommandService
             HostName = hostName,
             Date = date.Date,
             Status = HandlingStatuses.Open,
-            UpdatedAt = DateTime.Now
+            UpdatedAt = _clock.LocalNow()
         };
 
         var host = _hosts.FindByName(hostName);
@@ -381,7 +560,7 @@ public class DayHandlingCommandService
             ActorId = _currentUser.UserId > 0 ? _currentUser.UserId : null,
             ActorAccount = _currentUser.Account,
             Action = action,
-            CreatedAt = DateTime.Now
+            CreatedAt = _clock.LocalNow()
         });
     }
 
@@ -434,11 +613,11 @@ public class DayHandlingCommandService
             TotalIssues = progress?.Total ?? 0,
             ClosedIssues = progress?.Closed ?? 0,
             HandlerId = handlerId,
-            HandlerName = handler?.DisplayName,
+            HandlerName = handler == null ? null : _displayNameService.Of(handler.DisplayName),
             HandlerAccount = handler?.Account,
             DueDate = handling?.DueDate?.ToString("yyyy-MM-dd"),
             IsOverdue = handling?.DueDate.HasValue == true &&
-                        handling.DueDate.Value.Date < DateTime.Today &&
+                        handling.DueDate.Value.Date < _clock.LocalToday() &&
                         HandlingStatuses.Unresolved.Contains(handling.Status),
             Note = handling?.Note,
             UpdatedAt = handling?.UpdatedAt,
@@ -448,9 +627,14 @@ public class DayHandlingCommandService
             // （docs/archive/FEEDBACK-10-PLAN.md §6 體檢確認）：這份清單同時是指派下拉的
             // 「置頂＋標（負責人）」比對鍵，而比對是拿 user.displayName 逐字比對
             // （ui.js searchableUserSelect），加上帳號會讓比對永遠不成立、置頂靜默失效。
-            // 帶帳號的版本在主機清單另有一份（HostDtoMapper.OwnerNames）。
+            // 兩端（/api/admin/users 與 OwnerNames）必須同時經 IUserDisplayNameService 套用規則，
+            // 比對鍵才能保持一致。帶帳號的版本在主機清單另有一份（HostDtoMapper.OwnerNames）。
             OwnerNames = host.OwnerUserIds
-                .Select(id => _users.Get(id)?.DisplayName ?? "（已刪除）")
+                .Select(id =>
+                {
+                    var user = _users.Get(id);
+                    return NameFormat.UserNameOnly(_displayNameService, user);
+                })
                 .ToList(),
 
             CanAssign = _currentUser.Has(Capability.Assign),
@@ -461,7 +645,11 @@ public class DayHandlingCommandService
     private string OwnerNames(WebHost host)
     {
         var names = host.OwnerUserIds
-            .Select(id => _users.Get(id)?.DisplayName ?? "（已刪除）")
+            .Select(id =>
+            {
+                var user = _users.Get(id);
+                return NameFormat.UserNameOnly(_displayNameService, user);
+            })
             .ToList();
 
         return names.Count == 0 ? "未指定" : string.Join("、", names);

@@ -4,7 +4,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 抑制目標四型（回饋十五輪 A）跑過完整分析管線（<see cref="LogAnalysisService.AnalyzeDayAsync"/>）
+/// 抑制目標四型（回饋十五輪 A）跑過完整分析管線（<see cref="LogAnalysisService.AnalyzeDayStatisticalAsync"/>）
 /// 的端到端驗證——單元測試（SuppressionTests／TrendAnalyzerTests／CorrelationAnalyzerTests）已經
 /// 各自釘住純函數層的行為，這裡補的是「四型抑制真的能從設定一路生效到最終風險判定」這件事，
 /// 尤其是 A1 的核心情境：未命中規則（RuleId==null）的 Other 類簽章過去完全沒有抑制掛載點。
@@ -22,7 +22,7 @@ public class SuppressionIntegrationTests : IDisposable
         Enumerable.Range(0, count).Select(i => new EventLogEntryData
         {
             TimeGenerated = day.AddHours(1).AddMinutes(i),
-            EntryType = EventLogEntryType.Error,
+            EntryType = LogEntryType.Error,
             LogName = "Application",
             Source = "TotallyUnknownVendorApp",
             EventId = 99999,
@@ -45,17 +45,17 @@ public class SuppressionIntegrationTests : IDisposable
         var history = new EfAnalysisRecordStore(_fx.NewContext, "test");
         var suppressionStore = new FakeSuppressionStore();
         var service = MakeService(history, suppressionStore);
-        var signatureKey = IssueSignatureKey.For("Application", "TotallyUnknownVendorApp", 99999, EventLogEntryType.Error);
+        var signatureKey = IssueSignatureKey.For("Application", "TotallyUnknownVendorApp", 99999, LogEntryType.Error);
 
         // 前 7 天（T-13..T-7）每天 x1、近期 6 天（T-6..T-1）每天 x2、今日 x5：
         // priorTotal=7、recentTotal=12+5=17，17>=10 且 17>=7*1.5=10.5，本該觸發慢速惡化
         for (int d = 13; d >= 7; d--)
         {
-            await service.AnalyzeDayAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(1, DateTime.Today.AddDays(-d)), useAi: false);
+            await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(1, DateTime.Today.AddDays(-d)), useAi: false);
         }
         for (int d = 6; d >= 1; d--)
         {
-            await service.AnalyzeDayAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(2, DateTime.Today.AddDays(-d)), useAi: false);
+            await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(2, DateTime.Today.AddDays(-d)), useAi: false);
         }
 
         suppressionStore.SaveAll(new List<RuleSuppression>
@@ -67,7 +67,7 @@ public class SuppressionIntegrationTests : IDisposable
             }
         });
 
-        var record = await service.AnalyzeDayAsync(DateTime.Today, MakeUnknownEvents(5, DateTime.Today), useAi: false);
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today, MakeUnknownEvents(5, DateTime.Today), useAi: false);
 
         var issue = Assert.Single(record.TopIssues);
         Assert.Null(issue.RuleId); // 確認真的是 Other 類、未命中規則——A1 指出的缺口情境
@@ -94,20 +94,20 @@ public class SuppressionIntegrationTests : IDisposable
             .Select(i => new EventLogEntryData
             {
                 TimeGenerated = day.AddHours(1).AddMinutes(i), LogName = LogAggregator.LinuxLogName,
-                Source = "sshd", EventId = 0, EntryType = EventLogEntryType.Error,
+                Source = "sshd", EventId = 0, EntryType = LogEntryType.Error,
                 Message = $"Failed password for invalid user root from 10.0.0.{i} port 22 ssh2"
             })
             .Concat(Enumerable.Range(0, 3).Select(i => new EventLogEntryData
             {
                 TimeGenerated = day.AddHours(2).AddMinutes(i), LogName = LogAggregator.LinuxLogName,
-                Source = "sshd", EventId = 0, EntryType = EventLogEntryType.Error,
+                Source = "sshd", EventId = 0, EntryType = LogEntryType.Error,
                 Message = $"Accepted password for admin from 10.0.0.{i} port 22 ssh2"
             }))
             .ToList();
 
         // 先跑一次拿到 bruteforce 簽章的完整（五段）issueKey——與前端 issue.issueKey 同一套算法
         var probeDate = DateTime.Today.AddDays(-1);
-        var probeRecord = await service.AnalyzeDayAsync(probeDate, MakeSshLogs(probeDate), useAi: false);
+        var probeRecord = await service.AnalyzeDayStatisticalAsync(probeDate, MakeSshLogs(probeDate), useAi: false);
         var bruteforceIssueKey = IssueSignatureKey.For(probeRecord.TopIssues.Single(i => i.EventKey == "builtin-linux-ssh-bruteforce"));
 
         suppressionStore.SaveAll(new List<RuleSuppression>
@@ -115,7 +115,7 @@ public class SuppressionIntegrationTests : IDisposable
             new() { TargetType = SuppressionTargetTypes.Signature, SignatureKey = bruteforceIssueKey, Scope = SuppressionScopes.Site, Reason = "測試：只抑制暴力破解" }
         });
 
-        var record = await service.AnalyzeDayAsync(DateTime.Today, MakeSshLogs(DateTime.Today), useAi: false);
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today, MakeSshLogs(DateTime.Today), useAi: false);
 
         var bruteforce = record.TopIssues.Single(i => i.EventKey == "builtin-linux-ssh-bruteforce");
         var accepted = record.TopIssues.Single(i => i.EventKey == "builtin-linux-ssh-accept");
@@ -133,14 +133,14 @@ public class SuppressionIntegrationTests : IDisposable
 
         for (int d = 13; d >= 7; d--)
         {
-            await service.AnalyzeDayAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(1, DateTime.Today.AddDays(-d)), useAi: false);
+            await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(1, DateTime.Today.AddDays(-d)), useAi: false);
         }
         for (int d = 6; d >= 1; d--)
         {
-            await service.AnalyzeDayAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(2, DateTime.Today.AddDays(-d)), useAi: false);
+            await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-d), MakeUnknownEvents(2, DateTime.Today.AddDays(-d)), useAi: false);
         }
 
-        var record = await service.AnalyzeDayAsync(DateTime.Today, MakeUnknownEvents(5, DateTime.Today), useAi: false);
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today, MakeUnknownEvents(5, DateTime.Today), useAi: false);
 
         Assert.Contains(record.TrendAlerts, a => a.Contains("慢速惡化"));
         Assert.Equal("中", record.RiskLevel); // trendAlerts.Count>0 直接判中風險
@@ -159,7 +159,7 @@ public class SuppressionIntegrationTests : IDisposable
         // 5 天基準歷史（無事件，ErrorCount=0）：落入「多數日無錯誤」分支，今日達固定門檻（≥10）即觸發
         for (int d = 5; d >= 1; d--)
         {
-            await service.AnalyzeDayAsync(DateTime.Today.AddDays(-d), new List<EventLogEntryData>(), useAi: false);
+            await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-d), new List<EventLogEntryData>(), useAi: false);
         }
 
         suppressionStore.SaveAll(new List<RuleSuppression>
@@ -170,14 +170,14 @@ public class SuppressionIntegrationTests : IDisposable
         var errorEvents = Enumerable.Range(0, 20).Select(i => new EventLogEntryData
         {
             TimeGenerated = DateTime.Today.AddMinutes(i),
-            EntryType = EventLogEntryType.Error,
+            EntryType = LogEntryType.Error,
             LogName = "System",
             Source = "SomeNoisyApp",
             EventId = 1,
             Message = $"錯誤 #{i}"
         }).ToList();
 
-        var record = await service.AnalyzeDayAsync(DateTime.Today, errorEvents, useAi: false);
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today, errorEvents, useAi: false);
 
         Assert.DoesNotContain(record.TrendAlerts, a => a.Contains("整體錯誤量突增"));
         Assert.Contains(record.SuppressedTrendAlerts, a => a.Contains("整體錯誤量突增"));
@@ -208,7 +208,7 @@ public class SuppressionIntegrationTests : IDisposable
         events.AddRange(Enumerable.Range(0, 15).Select(i => new EventLogEntryData
         {
             TimeGenerated = DateTime.Today.AddMinutes(i),
-            EntryType = EventLogEntryType.FailureAudit,
+            EntryType = LogEntryType.FailureAudit,
             LogName = "Security",
             Source = "Security-Auditing",
             EventId = 4625,
@@ -217,14 +217,14 @@ public class SuppressionIntegrationTests : IDisposable
         events.Add(new EventLogEntryData
         {
             TimeGenerated = DateTime.Today.AddMinutes(20),
-            EntryType = EventLogEntryType.SuccessAudit,
+            EntryType = LogEntryType.SuccessAudit,
             LogName = "Security",
             Source = "Security-Auditing",
             EventId = 4720,
             Message = "已建立使用者帳戶"
         });
 
-        var record = await service.AnalyzeDayAsync(DateTime.Today, events, useAi: false);
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today, events, useAi: false);
 
         Assert.DoesNotContain(record.CorrelationAlerts, a => a.Contains("入侵鏈"));
         Assert.Contains(record.SuppressedCorrelationAlerts, a => a.Contains("入侵鏈"));
@@ -242,7 +242,7 @@ public class SuppressionIntegrationTests : IDisposable
         events.AddRange(Enumerable.Range(0, 15).Select(i => new EventLogEntryData
         {
             TimeGenerated = DateTime.Today.AddMinutes(i),
-            EntryType = EventLogEntryType.FailureAudit,
+            EntryType = LogEntryType.FailureAudit,
             LogName = "Security",
             Source = "Security-Auditing",
             EventId = 4625,
@@ -251,14 +251,14 @@ public class SuppressionIntegrationTests : IDisposable
         events.Add(new EventLogEntryData
         {
             TimeGenerated = DateTime.Today.AddMinutes(20),
-            EntryType = EventLogEntryType.SuccessAudit,
+            EntryType = LogEntryType.SuccessAudit,
             LogName = "Security",
             Source = "Security-Auditing",
             EventId = 4720,
             Message = "已建立使用者帳戶"
         });
 
-        var record = await service.AnalyzeDayAsync(DateTime.Today, events, useAi: false);
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today, events, useAi: false);
 
         Assert.Contains(record.CorrelationAlerts, a => a.Contains("入侵鏈"));
         Assert.Equal("高", record.RiskLevel);

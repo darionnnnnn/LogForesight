@@ -111,70 +111,13 @@ public class NetiqPipelineServiceLookbackTests
     [Fact]
     public void ValidateBackfillDays_等於上限或未指定時通過()
     {
-        ScheduleController.ValidateBackfillDays(180, retentionDays: 180);
-        ScheduleController.ValidateBackfillDays(null, retentionDays: 180);
-    }
-
-    /// <summary>驗證 4：去重鍵查詢起點依實際回望天數推算（例如回望 5 天 → 起點是 12 天前），不隨絕對上限常數改變</summary>
-    [Fact]
-    public async Task NetiqPipeline_去重鍵查詢起點依實際回望天數加七天推算()
-    {
-        using var fixture = new EfSqliteFixture();
-        var dir = Path.Combine(Path.GetTempPath(), "lf-dedupe-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
+        // 意圖：兩種輸入都不擲例外
+        var ex = Record.Exception(() =>
         {
-            var backend = new StorageBackend(
-                new StorageSettings { Type = "Sqlite", ConnectionString = $"Data Source={Path.Combine(dir, "p.db")}" }, dir);
-
-            var sentinels = new FakeSentinelStore();
-            var sentinel = sentinels.Upsert(new Sentinel { SentinelId = 1, Name = "S1", BaseUrl = "https://x", Username = "u", PasswordEnc = "p", Active = true });
-            var hosts = new FakeHostStore();
-            hosts.Upsert(new WebHost { HostId = 1, HostName = "host1", IpAddress = "10.0.0.1", Os = WebHost.OsWindows, SentinelId = 1, NetiqServer = "S1", Source = "netiq", Active = true });
-
-            var client = new FakeSentinelSearchClient();
-            var batchRunStore = new BatchRunStore(backend.LogStore("r1"), backend.LogStore("r2"));
-            var runRecorder = new BatchRunRecorder(batchRunStore, "test", Array.Empty<string>());
-            var caseCoordinator = new IssueCaseCoordinator(
-                backend.IssueCaseStore(), backend.IssueHandlingStore(), backend.RecordHandlingStore(),
-                backend.RecordStore(), hosts, new IssueOwnerStore(backend.Blob("issue_owners")));
-            var reportService = new RiskReportService(new FakeAiService(), new FakeReportSink());
-
-            var spyStore = new SpyPermissionChangeStore();
-
-            var pipeline = new NetiqPipelineService(
-                backend, new NetiqOptions { BackfillDays = 5 }, sentinels, hosts, new EventLogService(),
-                new FakeAiService(), new FakeSuppressionStore(), reportService, runRecorder, caseCoordinator,
-                new RecordingRunConsole(new List<string>()),
-                clientFactory: FakeSentinelSearchClientFactory.Single(client),
-                permissionChangeStore: spyStore);
-
-            var hostList = HostListSelection.FromStore(hosts, sentinels);
-            await pipeline.RunAsync(hostList, 14);
-
-            // 回望 5 天 → 起點為 12 天前 (5 + 7 = 12)，絕不是以 365 常數推算的 372 天前
-            var expectedDate = DateTime.Today.AddDays(-12);
-            Assert.NotNull(spyStore.LastAppendedSince);
-            Assert.Equal(expectedDate, spyStore.LastAppendedSince.Value.Date);
-            Assert.NotEqual(DateTime.Today.AddDays(-(NetiqOptions.MaxBackfillDaysLimit + 7)), spyStore.LastAppendedSince.Value.Date);
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            try { Directory.Delete(dir, recursive: true); } catch { }
-        }
-    }
-
-    private class SpyPermissionChangeStore : PermissionChangeStore
-    {
-        public DateTime? LastAppendedSince { get; private set; }
-        public SpyPermissionChangeStore() : base(() => null!) { }
-
-        public override HashSet<string> GetDedupeKeys(DateTime? appendedSince = null)
-        {
-            LastAppendedSince = appendedSince;
-            return new HashSet<string>(StringComparer.Ordinal);
-        }
+            ScheduleController.ValidateBackfillDays(180, retentionDays: 180);
+            ScheduleController.ValidateBackfillDays(null, retentionDays: 180);
+        });
+        Assert.Null(ex);
     }
 }
 

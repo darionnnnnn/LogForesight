@@ -54,11 +54,12 @@ public class CsvParseException : Exception
 }
 
 /// <summary>
-/// CSV 解析（docs/WEB-SPEC.md §9.9）。
-///
-/// 自己寫而不引套件：規格很小（逗號分隔、雙引號包覆、標題列），
-/// 但需求很具體——UTF-8 BOM 容錯、行號要能對回原始檔案、欄位名不分大小寫。
-/// 引入套件再包一層轉接的成本並不比這幾十行低。
+/// CSV 解析（docs/WEB-SPEC.md §9.9）：自行逐行讀取並計數，切欄語意與原先採用的
+/// <c>TextFieldParser</c>（分隔符號 ","、欄位可用雙引號包覆、不修剪空白）逐欄相同——
+/// 雙引號包覆、"" 跳脫、跨行的引號欄位（Excel 儲存格內換行）、空行略過。
+/// 自寫的原因：<c>TextFieldParser</c> 略過空行時 <c>LineNumber</c> 不計入，空行之後的錯誤行號會偏小。
+/// 這裡的「第 N 行」＝該筆資料起始的實體行號（從 1 起算，空行計入，跨行欄位占幾行就算幾行）。
+/// 另負責本專案的需求：UTF-8 BOM 容錯、欄位名不分大小寫、列數上限在讀取當下就擋。
 /// </summary>
 public static class CsvParser
 {
@@ -67,14 +68,13 @@ public static class CsvParser
         // detectEncodingFromByteOrderMarks：Excel 另存的 CSV 幾乎都帶 BOM，
         // 不處理的話第一個欄位名會多出一個看不見的字元，變成「找不到 account 欄位」
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var lines = new LineReader(reader);
 
-        var lines = new List<string>();
-        while (reader.ReadLine() is { } line) lines.Add(line);
-
-        if (lines.Count == 0)
+        var headerFields = ReadRecord(lines, out _);
+        if (headerFields == null)
             throw new CsvParseException("檔案是空的。");
 
-        var headers = SplitLine(lines[0]).Select(h => h.Trim()).ToList();
+        var headers = headerFields.Select(h => h.Trim()).ToList();
         if (headers.Count == 0 || headers.All(string.IsNullOrWhiteSpace))
             throw new CsvParseException("找不到標題列（第一行必須是欄位名稱）。");
 
@@ -86,76 +86,136 @@ public static class CsvParser
             throw new CsvParseException($"標題列有重複的欄位名稱：{string.Join("、", duplicated)}。");
 
         var table = new CsvTable { Headers = headers };
-
-        for (var i = 1; i < lines.Count; i++)
+        while (ReadRecord(lines, out var lineNumber) is { } fields)
         {
-            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+            if (fields.All(string.IsNullOrWhiteSpace)) continue;
 
+            // 讀到第 maxRows + 1 列就停：不先把整份檔案讀進記憶體再檢查
             if (table.Rows.Count >= maxRows)
                 throw new CsvParseException($"資料列數超過上限 {maxRows} 列，請分批匯入。");
 
-            var fields = SplitLine(lines[i]);
-            var row = new CsvRow { LineNumber = i + 1 };
-
+            var row = new CsvRow { LineNumber = lineNumber };
             for (var c = 0; c < headers.Count; c++)
-                row.Values[headers[c]] = c < fields.Count ? fields[c] : string.Empty;
-
+                row.Values[headers[c]] = c < fields.Length ? fields[c] : string.Empty;
             table.Rows.Add(row);
         }
 
         return table;
     }
 
-    /// <summary>
-    /// 單行切欄。支援雙引號包覆（欄位值可含逗號）與 "" 跳脫的雙引號本身。
-    /// 不支援跨行的引號欄位——Event Log 訊息不會進 CSV，實務上用不到，
-    /// 支援它要改成字元流解析，複雜度不成比例。
-    /// </summary>
-    private static List<string> SplitLine(string line)
+    /// <summary>逐實體行讀取（CRLF、CR、LF 皆為行尾），並記錄已讀到第幾行。</summary>
+    private sealed class LineReader
     {
-        var fields = new List<string>();
-        var current = new StringBuilder();
-        var inQuotes = false;
+        private readonly TextReader _reader;
 
-        for (var i = 0; i < line.Length; i++)
+        public LineReader(TextReader reader) => _reader = reader;
+
+        /// <summary>最後一次讀出的那一行的實體行號（從 1 起）。</summary>
+        public int Current { get; private set; }
+
+        /// <summary>下一行的原始行尾（供跨行引號欄位還原換行用）；沒有下一行回傳 null。</summary>
+        public string? Next(out string terminator)
         {
-            var c = line[i];
+            terminator = string.Empty;
+            if (_reader.Peek() < 0) return null;
 
-            if (inQuotes)
+            var sb = new StringBuilder();
+            int ch;
+            while ((ch = _reader.Read()) >= 0)
             {
-                if (c == '"')
+                if (ch == '\n') { terminator = "\n"; break; }
+                if (ch == '\r')
                 {
-                    if (i + 1 < line.Length && line[i + 1] == '"')
-                    {
-                        current.Append('"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
-                    }
+                    if (_reader.Peek() == '\n') { _reader.Read(); terminator = "\r\n"; }
+                    else terminator = "\r";
+                    break;
                 }
-                else
+                sb.Append((char)ch);
+            }
+
+            Current++;
+            return sb.ToString();
+        }
+    }
+
+    private static bool IsBlank(string line) => line.Length == 0 || line.All(char.IsWhiteSpace);
+
+    /// <summary>讀下一筆紀錄；回傳 null 表示檔案結束。<paramref name="lineNumber"/> 是這筆紀錄起始的實體行號（從 1 起）。</summary>
+    private static string[]? ReadRecord(LineReader lines, out int lineNumber)
+    {
+        lineNumber = lines.Current;
+        string? line;
+        string terminator;
+        // 空行（含只有空白的行）略過，但行號照算
+        do
+        {
+            line = lines.Next(out terminator);
+            if (line == null) return null;
+        } while (IsBlank(line));
+
+        lineNumber = lines.Current;
+        var fields = new List<string>();
+        var pos = 0;
+        while (true)
+        {
+            var start = pos;
+            while (start < line.Length && char.IsWhiteSpace(line[start])) start++;
+
+            if (start < line.Length && line[start] == '"')
+            {
+                var sb = new StringBuilder();
+                var p = start + 1;
+                while (true)
                 {
-                    current.Append(c);
+                    var q = line.IndexOf('"', p);
+                    if (q < 0)
+                    {
+                        // 引號跨行：接上原始行尾與下一行
+                        sb.Append(line, p, line.Length - p).Append(terminator);
+                        // 接續行同樣略過空行（TextFieldParser 的行為，引號內的空行不會進欄位值），行號照算
+                        do { line = lines.Next(out terminator); } while (line != null && IsBlank(line));
+                        if (line == null)
+                            throw new CsvParseException($"第 {lineNumber} 行的引號沒有成對結束，請檢查該行的雙引號。");
+                        p = 0;
+                        continue;
+                    }
+
+                    sb.Append(line, p, q - p);
+                    if (q + 1 < line.Length && line[q + 1] == '"')
+                    {
+                        sb.Append('"');
+                        p = q + 2;
+                        continue;
+                    }
+
+                    p = q + 1;
+                    break;
                 }
-            }
-            else if (c == '"')
-            {
-                inQuotes = true;
-            }
-            else if (c == ',')
-            {
-                fields.Add(current.ToString());
-                current.Clear();
+
+                fields.Add(sb.ToString());
+                var afterQuote = p;
+                while (p < line.Length && char.IsWhiteSpace(line[p])) p++;
+                // 右引號之後還有空白、且是檔尾沒有行尾符號的最後一行：TextFieldParser 會多切出一個空欄位
+                if (p >= line.Length)
+                {
+                    if (p > afterQuote && terminator.Length == 0) fields.Add(string.Empty);
+                    break;
+                }
+                if (line[p] != ',')
+                    throw new CsvParseException($"第 {lines.Current} 行的引號沒有成對結束，請檢查該行的雙引號。");
+                pos = p + 1;
+                if (pos >= line.Length) { fields.Add(string.Empty); break; }
             }
             else
             {
-                current.Append(c);
+                var comma = line.IndexOf(',', pos);
+                if (comma < 0) { fields.Add(line.Substring(pos)); break; }
+                fields.Add(line.Substring(pos, comma - pos));
+                pos = comma + 1;
+                if (pos >= line.Length) { fields.Add(string.Empty); break; }
             }
         }
 
-        fields.Add(current.ToString());
-        return fields;
+        return fields.ToArray();
     }
 }

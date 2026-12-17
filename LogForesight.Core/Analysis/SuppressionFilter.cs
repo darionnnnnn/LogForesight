@@ -1,3 +1,5 @@
+using LogForesight.Core.Models;
+
 namespace LogForesight.Core.Analysis;
 
 /// <summary>
@@ -10,12 +12,61 @@ namespace LogForesight.Core.Analysis;
 /// 這個純函數類別不該依賴 store 去查——維持「呼叫端解析、這裡只做比對」的分工，
 /// <paramref name="hostGroupIds"/> 由呼叫端傳入這台主機目前所屬的群組 Id 集合。
 /// </summary>
-internal static class SuppressionFilter
+public static class SuppressionFilter
 {
-    /// <summary>本機、現在生效中的完整抑制項目（含 Reason，供報告/體檢顯示用）</summary>
+    /// <summary>本機、現在生效中的完整抑制項目（含 Reason，供報告/體檢顯示用）。
+    /// 一律排除 IssueMute：靜音以紀錄日判定，不是「現在生效中的抑制」。</summary>
     public static List<RuleSuppression> ActiveForHost(
         List<RuleSuppression> all, string host, IReadOnlyCollection<long> hostGroupIds, DateTime now) =>
-        all.Where(s => IsForHost(s, host, hostGroupIds) && !IsExpired(s, now)).ToList();
+        all.Where(s => !IsMute(s) && IsForHost(s, host, hostGroupIds) && !IsExpired(s, now)).ToList();
+
+    /// <summary>完整清單中的問題靜音項目（TargetType=IssueMute）</summary>
+    public static List<RuleSuppression> MutesOf(IEnumerable<RuleSuppression> all) =>
+        all.Where(IsMute).ToList();
+
+    /// <summary>靜音項目中，紀錄日 <paramref name="recordDate"/> 落在區間內的項目</summary>
+    public static List<RuleSuppression> MutesOn(IEnumerable<RuleSuppression> mutes, DateTime recordDate) =>
+        mutes.Where(m => IsMute(m) && MuteCoversDate(m, recordDate)).ToList();
+
+    /// <summary>靜音項目是否對 (source, eventId, recordDate) 生效：Source 不分大小寫、EventId 相等、紀錄日在區間內</summary>
+    public static bool MuteMatches(RuleSuppression mute, string source, int eventId, DateTime recordDate) =>
+        IsMute(mute) && mute.EventId == eventId &&
+        SourceKeyComparer.Instance.Equals(mute.SourceName, source) &&
+        MuteCoversDate(mute, recordDate);
+
+    /// <summary>
+    /// 對問題簽章套用抑制，命中者標記 Suppressed = true，回傳標記筆數。
+    /// 規則型與簽章型比對 <paramref name="activeSuppressions"/>；靜音比對 <paramref name="mutes"/>，
+    /// 以紀錄日 <paramref name="recordDate"/> 判定（不以執行時間）。
+    /// </summary>
+    public static int MarkSuppressed(
+        IEnumerable<LogIssueSignature> issues, List<RuleSuppression> activeSuppressions,
+        List<RuleSuppression> mutes, DateTime recordDate)
+    {
+        var dayMutes = MutesOn(mutes, recordDate);
+        if (activeSuppressions.Count == 0 && dayMutes.Count == 0) return 0;
+
+        var suppressedRuleIds = ToRuleIdSet(activeSuppressions);
+        var suppressedSignatureKeys = ToSignatureKeySet(activeSuppressions);
+        var count = 0;
+
+        foreach (var issue in issues)
+        {
+            bool ruleSuppressed = issue.RuleId != null && suppressedRuleIds.Contains(issue.RuleId);
+            // 物件版重載（含 EventKey 第五段）：與 IssueDto.IssueKey／前端建立簽章抑制時
+            // 送出的鍵一致，四參數版在 Linux「同 program 命中不同規則」時會漏掉區分段，
+            // 導致抑制鍵對不上、簽章抑制對這類問題永遠不生效
+            bool signatureSuppressed = suppressedSignatureKeys.Contains(IssueSignatureKey.For(issue));
+            bool muted = dayMutes.Any(m => MuteMatches(m, issue.Source, issue.EventId, recordDate));
+            if (ruleSuppressed || signatureSuppressed || muted)
+            {
+                issue.Suppressed = true;
+                count++;
+            }
+        }
+
+        return count;
+    }
 
     /// <summary>把抑制項目投影成規則 Id 集合供快速比對。RuleId 的比對一律不分大小寫，
     /// 這個規則只在這裡定義一次，呼叫端不需要自己記得挑對 StringComparer。
@@ -31,7 +82,39 @@ internal static class SuppressionFilter
     /// 過去只有命中規則的簽章才有抑制掛載點。比對不分大小寫，理由同 <see cref="ToRuleIdSet"/>。</summary>
     public static HashSet<string> ToSignatureKeySet(List<RuleSuppression> suppressions) =>
         suppressions.Where(s => s.TargetType == SuppressionTargetTypes.Signature && !string.IsNullOrEmpty(s.SignatureKey))
-            .Select(s => s.SignatureKey!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(s => s.SignatureKey!).ToHashSet(SuppressedSignatureComparer.Instance);
+
+    // 抑制規則既有契約是整個簽章不分大小寫；一般處理鍵則只正規化 Source。
+    // 在這裡保留抑制的 LogName/EventKey 語意，Source 使用全站唯一的來源鍵規則。
+    private sealed class SuppressedSignatureComparer : IEqualityComparer<string>
+    {
+        public static readonly SuppressedSignatureComparer Instance = new();
+
+        public bool Equals(string? x, string? y)
+        {
+            if (ReferenceEquals(x, y)) return true;
+            if (x == null || y == null) return false;
+            var left = IssueSignatureKey.TryParseFull(x);
+            var right = IssueSignatureKey.TryParseFull(y);
+            if (left == null || right == null) return StringComparer.OrdinalIgnoreCase.Equals(x, y);
+            return StringComparer.OrdinalIgnoreCase.Equals(left.Value.LogName, right.Value.LogName)
+                && SourceKeyComparer.Instance.Equals(left.Value.Source, right.Value.Source)
+                && left.Value.EventId == right.Value.EventId
+                && left.Value.EntryType == right.Value.EntryType
+                && StringComparer.OrdinalIgnoreCase.Equals(left.Value.EventKey, right.Value.EventKey);
+        }
+
+        public int GetHashCode(string value)
+        {
+            var parsed = IssueSignatureKey.TryParseFull(value);
+            if (parsed == null) return StringComparer.OrdinalIgnoreCase.GetHashCode(value);
+            return HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(parsed.Value.LogName),
+                SourceKeyComparer.Instance.GetHashCode(parsed.Value.Source),
+                parsed.Value.EventId, parsed.Value.EntryType,
+                StringComparer.OrdinalIgnoreCase.GetHashCode(parsed.Value.EventKey));
+        }
+    }
 
     /// <summary>把抑制項目投影成關聯模式 Id 集合（TargetType=Correlation，回饋十五輪 A-1）：
     /// 供 LogAnalysisService 把命中的關聯訊號從「要吵」的清單移到「已抑制」的清單。</summary>
@@ -47,7 +130,7 @@ internal static class SuppressionFilter
 
     public static List<RuleSuppression> ExpiredForHost(
         List<RuleSuppression> all, string host, IReadOnlyCollection<long> hostGroupIds, DateTime now) =>
-        all.Where(s => IsForHost(s, host, hostGroupIds) && IsExpired(s, now)).ToList();
+        all.Where(s => !IsMute(s) && IsForHost(s, host, hostGroupIds) && IsExpired(s, now)).ToList();
 
     /// <summary>
     /// 抑制項目的目標識別（TargetType＋對應欄位），供比對「兩筆抑制設定是否指向同一個目標」。
@@ -87,6 +170,12 @@ internal static class SuppressionFilter
         // Host（含舊資料：Scope 欄位改版前不存在，反序列化預設值即 Host，語意與改版前逐位相同）
         _ => s.Host.Equals(host, StringComparison.OrdinalIgnoreCase)
     };
+
+    private static bool IsMute(RuleSuppression s) => s.TargetType == SuppressionTargetTypes.IssueMute;
+
+    /// <summary>區間缺值（資料不完整）視為不生效；日期判定走 <see cref="MuteInterval.Covers"/> 唯一一份規則</summary>
+    private static bool MuteCoversDate(RuleSuppression s, DateTime recordDate) =>
+        s.MuteFrom.HasValue && s.MuteTo.HasValue && MuteInterval.Covers(s.MuteFrom.Value, s.MuteTo.Value, recordDate);
 
     private static bool IsExpired(RuleSuppression s, DateTime now) =>
         s.ExpiresAt != null && s.ExpiresAt.Value <= now;

@@ -1,3 +1,5 @@
+using LogForesight.Core.Service;
+
 namespace LogForesight.Core.Analysis;
 
 /// <summary>
@@ -22,8 +24,18 @@ public static class KnownIssueSeed
     /// 記錄檔清除 104、電腦帳號異動 4741/4743、網域群組異動 4727/4730/4754/4758、網域信任/Kerberos原則 4713/4865-4867、
     /// DSRM 密碼嘗試 4794、NTFS 延遲寫入 137、BSOD 1001、MSSQL I/O 錯誤 823-825、ESENT 損毀 467/474、
     /// App Hang 1002）與 7 條 Linux 規則（磁碟耗盡、唯讀重掛、mdadm 降級、網卡中斷、crontab 編輯、
-    /// fail2ban 封鎖、rsyslog 掉訊息），總計 92 條（Windows 64、Linux 28）。</summary>
-    public const int Version = 5;
+    /// fail2ban 封鎖、rsyslog 掉訊息），總計 92 條（Windows 64、Linux 28）。
+    /// v7（依 sensor 分類覆寫）：新增四條帶 PrtgSensorCategory 的 PRTG 分類規則（down-availability、down-hardware、
+    /// warning-disk、warning-hardware）；不限分類的 builtin-prtg-down 取消「重大」旗標（改由 availability 分類規則承擔）；
+    /// 既有 PRTG 規則 Description 移除門檻數字（門檻可調，寫死在文字裡會與實際值不符）。</summary>
+    /// v8 新增預設停用的磁碟可用空間趨勢規則，使用獨立 PrtgDiskTrendThresholds 暫定門檻。
+    /// v9 新增 CPU、記憶體與磁碟資源壓力規則；磁碟兩小時低水位使用獨立規則，不受磁碟趨勢 28 日啟用守門。
+    /// v11 新增預設停用的記憶體／CPU／Ping 趨勢規則
+    /// v12 新增來源樣式 Eventlog 的 1102 稽核清除規則（1102 真實發出者是 Microsoft-Windows-Eventlog）
+    /// v13 sudo 認證失敗片語補複數形；fail2ban 封鎖片語改為詞首邊界的 " Ban "（不命中 Unban）
+    /// v14 sshd 成功登入片語放寬為整詞 Accepted（任何認證方式：keyboard-interactive/pam、gssapi-with-mic 等）
+    /// v15 sshd 成功登入片語改為 OpenSSH 認證方法清單（Accepted password／publickey／…），不再命中 VERBOSE 的 "Accepted key … found at"
+    public const int Version = 15;
 
     public static List<KnownIssueRule> CreateRules() => new()
     {
@@ -297,6 +309,20 @@ public static class KnownIssueSeed
                     "若為攻擊，追查來源並考慮加強防護；若為誤鎖，依正常流程解鎖" } },
         new() { Id = "builtin-security-audit-log-cleared-1102", Origin = "builtin", Enabled = true, Scope = "all", MatchAllEventIds = false, MatchFilter = null,
                 SourcePattern = "Security-Auditing", EventIds = new[] { 1102 },
+                Category = IssueCategory.Security, Severity = IssueSeverity.High, ElevatesDayRisk = true,
+                Description = "安全稽核日誌被清除——入侵者滅跡的典型行為，應立即調查",
+                PlainExplanation = "伺服器的安全稽核日誌被清除了——這是攻擊者入侵後常見的滅跡行為。",
+                Impact = "日誌被清除代表清除時間點之前的活動紀錄已經遺失，會嚴重影響後續的入侵調查與鑑識工作。",
+                LikelyCauses = new[] { "入侵者取得管理權限後清除紀錄以掩蓋行蹤",
+                    "管理員的正常維運操作（如日誌歸檔前清空）——需確認是否為預期行為", "自動化的日誌管理工具設定" },
+                NextSteps = new[] { "立即確認是否為已知的管理操作（誰在什麼時候執行的）",
+                    "若無法確認來源，視為入侵事件立即啟動調查程序",
+                    "檢查該時間點前後是否有其他異常活動（其他主機的登入、權限異動等）",
+                    "確認是否有其他日誌來源（如集中式 SIEM）保留了被清除前的紀錄" } },
+        // 1102 的真實發出者是 Microsoft-Windows-Eventlog；上一條保留 Security-Auditing 樣式，避免收集器標成該來源的站台退步。
+        // 兩條同義規則並存，拿到正式環境樣本後刪掉用不到的那一條（共同子字串 Microsoft-Windows- 會吃到別的提供者的 1102）。
+        new() { Id = "builtin-security-audit-log-cleared-1102-eventlog", Origin = "builtin", Enabled = true, Scope = "all", MatchAllEventIds = false, MatchFilter = null,
+                SourcePattern = "Eventlog", EventIds = new[] { 1102 },
                 Category = IssueCategory.Security, Severity = IssueSeverity.High, ElevatesDayRisk = true,
                 Description = "安全稽核日誌被清除——入侵者滅跡的典型行為，應立即調查",
                 PlainExplanation = "伺服器的安全稽核日誌被清除了——這是攻擊者入侵後常見的滅跡行為。",
@@ -790,16 +816,17 @@ public static class KnownIssueSeed
                     "檢查是否已啟用 fail2ban 或等效的自動封鎖機制", "考慮改用金鑰驗證並停用密碼登入",
                     "確認相同帳號/IP 是否有後續成功登入（見【破解得手】關聯）" } },
         new() { Id = "builtin-linux-ssh-accept", Origin = "builtin", Enabled = true, Scope = "all", Platform = "linux",
-                ProgramPattern = "sshd", MessagePatterns = new[] { "Accepted password", "Accepted publickey" },
+                ProgramPattern = "sshd", MessagePatterns = new[] { "Accepted password", "Accepted publickey", "Accepted keyboard-interactive",
+                    "Accepted hostbased", "Accepted gssapi-with-mic", "Accepted gssapi-keyex", "Accepted none" },
                 Category = IssueCategory.Security, Severity = IssueSeverity.Low,
                 Description = "SSH 登入成功——正常遠端維運即會產生，收集供關聯與趨勢分析，本身非告警",
-                PlainExplanation = "有人成功以密碼或金鑰登入這台主機的 SSH 服務。日常遠端維運會正常產生此紀錄。",
+                PlainExplanation = "有人成功登入這台主機的 SSH 服務（密碼、金鑰、PAM 互動式驗證等任何認證方式）。日常遠端維運會正常產生此紀錄。",
                 Impact = "單筆事件屬正常運作；只有在與同帳號/IP 的大量登入失敗交集時，才代表暴力破解可能已得手。",
                 LikelyCauses = new[] { "管理員或使用者的正常 SSH 連線", "自動化工具或跳板機的遠端連線" },
                 NextSteps = new[] { "正常情況無需處理", "僅在與大量登入失敗的帳號/IP 相符時才需視為破解得手調查" } },
         // fail2ban 是 Low、收集用（比照既有的 builtin-linux-ssh-accept）：確認攻擊被擋下，與 ssh 暴力破解規則互為佐證；對外主機日常有量，Low 才不會吵。
         new() { Id = "builtin-linux-security-fail2ban-ban", Origin = "builtin", Enabled = true, Scope = "all", Platform = "linux",
-                ProgramPattern = "fail2ban", MessagePatterns = new[] { "Ban " },
+                ProgramPattern = "fail2ban", MessagePatterns = new[] { " Ban " },
                 Category = IssueCategory.Security, Severity = IssueSeverity.Low,
                 Description = "fail2ban 封鎖惡意來源 IP——收集用低嚴重度，供攻擊防護佐證，非告警",
                 PlainExplanation = "fail2ban 偵測到多次認證失敗並自動將可疑來源 IP 加入防火牆封鎖清單。設為 Low 作為收集用途（比照 builtin-linux-ssh-accept）：確認攻擊已被防護機制阻擋，並與 SSH 暴力破解規則互為佐證；對外主機日常有量，Low 才不會產生干擾告警。",
@@ -812,7 +839,7 @@ public static class KnownIssueSeed
         // sudo 必須排在 su 前面：ProgramPattern 是子字串比對，"sudo" 天然包含 "su"，
         // su 規則排在前面會讓 sudo 的事件被 su 規則先攔截（selftest 曾抓到這個問題）。
         new() { Id = "builtin-linux-sudo-auth-failure", Origin = "builtin", Enabled = true, Scope = "all", Platform = "linux",
-                ProgramPattern = "sudo", MessagePatterns = new[] { "authentication failure", "incorrect password attempt" },
+                ProgramPattern = "sudo", MessagePatterns = new[] { "authentication failure", "authentication failures", "incorrect password attempt", "incorrect password attempts" },
                 Category = IssueCategory.Security, Severity = IssueSeverity.Medium, CountThreshold = 5,
                 Description = "sudo 提權密碼驗證失敗；短時間內反覆出現可能是提權嘗試",
                 PlainExplanation = "有人在這台主機上以 sudo 執行需要管理員權限的指令，但密碼驗證失敗。",
@@ -1075,5 +1102,108 @@ public static class KnownIssueSeed
                     "系統資源不足導致腳本執行逾時" },
                 NextSteps = new[] { "檢查 /var/log/cron 或對應日誌找出是哪個排程任務失敗",
                     "手動執行該腳本確認錯誤原因", "確認該排程任務的重要性，評估是否需要立即補跑" } },
+
+        // ── PRTG 監控狀態變更規則（Platform=prtg）────────────────────────
+        new() { Id = "builtin-prtg-down", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleDown, PrtgThreshold = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleDown).DefaultThreshold,
+                Category = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleDown).Category, Severity = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleDown).Severity, ElevatesDayRisk = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleDown).ElevatesDayRisk,
+                Description = "PRTG 監控 sensor 持續 Down 達門檻，服務或主機可能失聯",
+                PlainExplanation = "PRTG 監控系統偵測到該 sensor 持續處於 Down 狀態且時間超過設定門檻，代表受監控的服務或主機可能已經停止運作或網路中斷。",
+                Impact = "受監控的關鍵服務無法提供正常功能，影響業務運作，若為核心系統可能導致服務中斷。",
+                LikelyCauses = new[] { "受監控的應用程式或服務程序已終止或崩潰", "主機網路斷線或防火牆封鎖監控探針連線", "伺服器作業系統當機或未預期關機" },
+                NextSteps = new[] { "登入目標主機確認相關服務程序是否正常執行", "檢查網路連線與防火牆狀態確認監控探針是否可連達", "檢視目標主機系統日誌與事件記錄以釐清中斷原因" } },
+        new() { Id = "builtin-prtg-flapping", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleFlapping, PrtgThreshold = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleFlapping).DefaultThreshold,
+                Category = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleFlapping).Category, Severity = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleFlapping).Severity, ElevatesDayRisk = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleFlapping).ElevatesDayRisk,
+                Description = "PRTG 監控 sensor 狀態頻繁震盪，網路不穩或服務反覆重啟",
+                PlainExplanation = "PRTG 監控系統偵測到該 sensor 當日在 Down 與 Up 狀態間反覆切換達門檻次數，代表系統處於極不穩定的邊緣狀態。",
+                Impact = "服務品質低落、連線間歇性中斷，可能演變成完全無法連線，並引發告警疲勞。",
+                LikelyCauses = new[] { "網路線路品質不良、封包遺失率高或有間歇性路由震盪", "服務程序因記憶體洩漏或逾時反覆崩潰並被守護程序重啟", "伺服器負載過高導致監控探針回應逾時" },
+                NextSteps = new[] { "檢查網路交換器與路由設備的介面錯誤與封包遺失率", "檢視服務日誌確認是否有頻繁重啟或崩潰紀錄", "評估監控探針的逾時與重試設定是否過於敏感" } },
+        new() { Id = "builtin-prtg-warning", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleWarning, PrtgThreshold = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleWarning).DefaultThreshold,
+                Category = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleWarning).Category, Severity = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleWarning).Severity, ElevatesDayRisk = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleWarning).ElevatesDayRisk,
+                Description = "PRTG 監控 sensor 長時間 Warning，資源可能即將耗盡",
+                PlainExplanation = "PRTG 監控系統偵測到該 sensor 累計處於 Warning 狀態時間超過門檻，代表系統資源或效能指標長期處於危險邊緣。",
+                Impact = "系統效能下降、回應變慢，若資源持續耗盡將轉為 Down 狀態導致服務中斷。",
+                LikelyCauses = new[] { "磁碟空間、CPU 使用率或記憶體使用量接近警戒上限", "應用程式回應時間變長或處理佇列堆積", "監控 threshold 設定過緊或基準值需校正" },
+                NextSteps = new[] { "確認 Warning sensor 所監控的具體指標（如磁碟、CPU、記憶體）", "清理過期檔案或擴充相關系統資源", "檢查應用程式效能瓶頸並評估是否需調整警戒門檻" } },
+        new() { Id = "builtin-prtg-silent", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleSilent, PrtgThreshold = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleSilent).DefaultThreshold,
+                Category = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleSilent).Category, Severity = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleSilent).Severity, ElevatesDayRisk = PrtgRuleCatalog.GetRule(PrtgRuleEvaluator.RuleSilent).ElevatesDayRisk,
+                Description = "PRTG 監控 device 底下全部 sensor 皆無狀態（Unknown），監控本身可能失效",
+                PlainExplanation = "PRTG 監控系統中該裝置底下的所有 sensor 皆呈現 Unknown 或無狀態，代表監控探針無法收集到任何數據，形成監控盲區。",
+                Impact = "維運團隊無法得知該主機與服務的實際運作狀態，發生故障時將無法及時發出告警。",
+                LikelyCauses = new[] { "PRTG 探針（Probe）與目標裝置間的連線中斷或憑證過期", "SNMP / WMI / SSH 存取授權失效或通訊協定設定錯誤", "目標主機關機或 IP 變更導致探針無法探測" },
+                NextSteps = new[] { "檢查 PRTG Probe 伺服器狀態與探針連線日誌", "確認目標裝置的 SNMP/WMI 連線帳密與存取權限是否有效", "確認目標裝置是否在線且 IP 位址正確" } },
+        // ── PRTG 分類規則（PrtgSensorCategory 非 null，同代碼分類相符時優先於上面不限分類的規則）──
+        new() { Id = "builtin-prtg-down-availability", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleDown, PrtgThreshold = 30, PrtgSensorCategory = PrtgSensorCategories.Availability,
+                Category = IssueCategory.Service, Severity = IssueSeverity.High, ElevatesDayRisk = true,
+                Description = "PRTG 連通性 sensor 持續 Down，主機可能已失聯",
+                PlainExplanation = "PRTG 對這台主機的連通性檢查（如 Ping）持續失敗，代表主機可能已關機、當機或網路中斷，受它影響的所有服務都可能無法使用。",
+                Impact = "主機上的所有服務同時中斷；若主機仍在運作但網路不通，事件日誌可能照常寫入卻無人能連線。",
+                LikelyCauses = new[] { "主機當機、藍屏或非預期關機", "網路線路、交換器埠或防火牆規則異動", "主機 IP 變更而 PRTG 未更新" },
+                NextSteps = new[] { "從主控台或遠端管理介面（iLO／iDRAC）確認主機是否開機", "同網段其他主機是否也失聯，排除網路設備問題", "確認主機 IP 與 PRTG 設定一致" } },
+        new() { Id = "builtin-prtg-down-hardware", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleDown, PrtgThreshold = 60, PrtgSensorCategory = PrtgSensorCategories.Hardware,
+                Category = IssueCategory.Hardware, Severity = IssueSeverity.High, ElevatesDayRisk = false,
+                Description = "PRTG 硬體健康 sensor 持續 Down",
+                PlainExplanation = "PRTG 回報這台主機的硬體健康指標（如溫度、風扇、電源、RAID）已進入故障狀態，這通常是硬體即將或已經損壞的直接證據。",
+                Impact = "硬體故障可能在沒有預警的情況下導致主機停機或資料毀損。",
+                LikelyCauses = new[] { "風扇或電源供應器故障", "RAID 成員磁碟損壞或陣列降級", "機房溫度過高或散熱不良" },
+                NextSteps = new[] { "登入硬體管理介面確認故障元件", "RAID 降級時先確認備份再更換磁碟", "聯繫原廠保固或安排備品" } },
+        new() { Id = "builtin-prtg-warning-disk", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleWarning, PrtgThreshold = 240, PrtgSensorCategory = PrtgSensorCategories.Disk,
+                Category = IssueCategory.Storage, Severity = IssueSeverity.High, ElevatesDayRisk = false,
+                Description = "PRTG 磁碟可用空間 sensor 長時間 Warning",
+                PlainExplanation = "PRTG 回報這台主機的磁碟可用空間長時間低於警戒值，空間用盡時服務寫入會失敗、資料庫與日誌可能停擺。",
+                Impact = "磁碟寫滿會讓應用程式、資料庫、更新與事件日誌寫入失敗，往往以看似無關的服務異常出現。",
+                LikelyCauses = new[] { "日誌或暫存檔持續累積未清理", "備份或傾印檔留在本機", "資料正常成長但容量規劃未跟上" },
+                NextSteps = new[] { "找出近期成長最快的目錄並清理暫存與舊日誌", "確認備份檔是否應移出本機", "評估擴充磁碟或搬移資料" } },
+        new() { Id = "builtin-prtg-warning-hardware", Origin = "builtin", Enabled = true, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleWarning, PrtgThreshold = 120, PrtgSensorCategory = PrtgSensorCategories.Hardware,
+                Category = IssueCategory.Hardware, Severity = IssueSeverity.High, ElevatesDayRisk = false,
+                Description = "PRTG 硬體健康 sensor 長時間 Warning",
+                PlainExplanation = "PRTG 回報這台主機的硬體健康指標（如溫度、風扇轉速、電源備援）長時間處於警告範圍，是硬體故障的前兆。",
+                Impact = "硬體在警告狀態下持續運作可能加速劣化，最終導致非預期停機。",
+                LikelyCauses = new[] { "散熱不良或機房溫度偏高", "風扇轉速下降或單一電源失效", "RAID 背景重建或預測性故障警告" },
+                NextSteps = new[] { "登入硬體管理介面確認是哪個元件告警", "檢查機房溫度與機櫃氣流", "安排維護窗口更換預警元件" } },
+        new() { Id = "builtin-prtg-disk-free-trend", Origin = "builtin", Enabled = false, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleDiskFreeTrend, PrtgThreshold = 0,
+                PrtgDiskTrendThresholds = PrtgDiskTrendThresholds.Provisional, PrtgSensorCategory = PrtgSensorCategories.Disk,
+                Category = IssueCategory.Storage, Severity = IssueSeverity.High, ElevatesDayRisk = false,
+                Description = "磁碟可用空間持續下降，可能在處理期間內耗盡",
+                PlainExplanation = "近期可用空間持續下降，依目前趨勢估計可能在處理期間內耗盡；門檻仍待實機資料校準。",
+                Impact = "磁碟空間耗盡會使服務、資料庫與日誌寫入失敗。",
+                LikelyCauses = new[] { "日誌或資料持續成長", "備份或暫存檔累積", "磁碟容量不足" },
+                NextSteps = new[] { "確認磁碟可用百分比與趨勢資料", "找出近期成長目錄並清理可移除資料", "評估擴充容量或調整資料保留策略" } },
+        new() { Id = "builtin-prtg-memory-used-trend", Origin = "builtin", Enabled = false, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleMemoryUsedTrend, PrtgThreshold = 0,
+                PrtgTrendThresholds = PrtgTrendThresholds.MemoryProvisional, PrtgSensorCategory = PrtgSensorCategories.Memory,
+                Category = IssueCategory.Resource, Severity = IssueSeverity.High, ElevatesDayRisk = false,
+                Description = "記憶體使用率持續攀升，可能即將不足",
+                PlainExplanation = "記憶體使用率近期持續攀升，依目前趨勢估計可能即將不足；趨勢規則只抓慢性惡化；一夜之間的突發由 PRTG 自身告警經狀態規則（warning／down）處理。門檻暫定待校準。",
+                Impact = "記憶體不足可能導致應用程式運作變慢、觸發 OOM 或系統當機。",
+                LikelyCauses = new[] { "應用程式或服務存在記憶體流失（Memory Leak）", "工作負載或連線數隨時間持續成長", "快取或暫存資料持續累積未適時釋放" },
+                NextSteps = new[] { "確認記憶體使用趨勢與佔用最多記憶體的程序", "檢查近期應用程式更新或負載變化", "評估重啟服務、調整快取設定或擴充實體記憶體" } },
+        new() { Id = "builtin-prtg-cpu-load-trend", Origin = "builtin", Enabled = false, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RuleCpuLoadTrend, PrtgThreshold = 0,
+                PrtgTrendThresholds = PrtgTrendThresholds.CpuProvisional, PrtgSensorCategory = PrtgSensorCategories.Cpu,
+                Category = IssueCategory.Resource, Severity = IssueSeverity.Medium, ElevatesDayRisk = false,
+                Description = "CPU 使用率長期上升且已偏高",
+                PlainExplanation = "CPU 使用率長期上升且近期平均已偏高；趨勢規則只抓慢性惡化；一夜之間的突發由 PRTG 自身告警經狀態規則（warning／down）處理。門檻暫定待校準。",
+                Impact = "CPU 長期處於高負載會導致系統回應遲緩、處理佇列堆積甚至服務超時。",
+                LikelyCauses = new[] { "背景作業或排程負載逐步累積增加", "特定常駐程序運算負擔隨資料量提升", "運算資源已接近硬體承載上限" },
+                NextSteps = new[] { "檢查長期高 CPU 使用率的程序與執行緒清單", "確認批次排程或背景工作執行時段與頻率", "優化程式效能或評估擴充 CPU 運算資源" } },
+        new() { Id = "builtin-prtg-ping-latency-trend", Origin = "builtin", Enabled = false, Scope = "all", Platform = "prtg",
+                PrtgRuleCode = PrtgRuleEvaluator.RulePingLatencyTrend, PrtgThreshold = 0,
+                PrtgTrendThresholds = PrtgTrendThresholds.PingProvisional, PrtgSensorCategory = PrtgSensorCategories.Availability,
+                Category = IssueCategory.Service, Severity = IssueSeverity.Medium, ElevatesDayRisk = false,
+                Description = "Ping 回應時間持續惡化",
+                PlainExplanation = "Ping 回應延遲呈現持續惡化趨勢；趨勢規則只抓慢性惡化；一夜之間的突發由 PRTG 自身告警經狀態規則（warning／down）處理。門檻暫定待校準。",
+                Impact = "網路回應延遲持續增加會造成連線品質低落、傳輸變慢或應用程式連線逾時。",
+                LikelyCauses = new[] { "網路頻寬漸進式飽和或線路擁塞", "路由器、交換器等中繼網路設備負載上升", "連線路由異動或傳輸品質慢性劣化" },
+                NextSteps = new[] { "確認網路流量與頻寬使用率趨勢", "檢查網路設備狀態、介面封包遺失與路由節點", "評估流量分流、QoS 頻寬管理或升級線路頻寬" } },
     };
 }

@@ -2,8 +2,10 @@ using LogForesight.Web.Auth;
 using LogForesight.Web.Configuration;
 using LogForesight.Web.Filters;
 using LogForesight.Web.Models;
+using LogForesight.Web.Services;
 using LogForesight.Web.Services.Import;
 using Microsoft.AspNetCore.Mvc;
+using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Controllers.Api;
 
@@ -17,13 +19,15 @@ public class ImportsController : ControllerBase
     private readonly IImportLogStore _logs;
     private readonly ISystemSettingsStore _systemSettings;
     private readonly IUserStore _users;
+    private readonly IUserDisplayNameService _userDisplayNames;
 
-    public ImportsController(ImportService imports, IImportLogStore logs, ISystemSettingsStore systemSettings, IUserStore users)
+    public ImportsController(ImportService imports, IImportLogStore logs, ISystemSettingsStore systemSettings, IUserStore users, IUserDisplayNameService userDisplayNames)
     {
         _imports = imports;
         _logs = logs;
         _systemSettings = systemSettings;
         _users = users;
+        _userDisplayNames = userDisplayNames;
     }
 
     /// <summary>
@@ -40,6 +44,7 @@ public class ImportsController : ControllerBase
     }
 
     /// <summary>上傳並預覽（不寫入任何資料）</summary>
+    [SkipDataVersionBump]
     [HttpPost("{kind}/preview")]
     public ApiResponse<ImportPlan> Preview(ImportKind kind, IFormFile? file)
     {
@@ -70,7 +75,7 @@ public class ImportsController : ControllerBase
         {
             ImportId = e.ImportId,
             Account = e.Account,
-            DisplayName = string.IsNullOrEmpty(e.Account) ? null : _users.FindByAccount(e.Account)?.DisplayName,
+            DisplayName = string.IsNullOrEmpty(e.Account) ? null : (_users.FindByAccount(e.Account) is { } user ? _userDisplayNames.Of(user.DisplayName) : null),
             Kind = e.Kind,
             FileName = e.FileName,
             AddedCount = e.AddedCount,
@@ -82,25 +87,4 @@ public class ImportsController : ControllerBase
         }).ToList();
         return ApiResponse<List<ImportLogDto>>.Ok(entries);
     }
-}
-
-/// <summary>匯入紀錄的顯示投影（§9）：ImportLogEntry ＋ 即時解析的操作者顯示名稱</summary>
-public class ImportLogDto
-{
-    public long ImportId { get; set; }
-    public string Account { get; set; } = string.Empty;
-    public string? DisplayName { get; set; }
-    public string Kind { get; set; } = string.Empty;
-    public string FileName { get; set; } = string.Empty;
-    public int AddedCount { get; set; }
-    public int UpdatedCount { get; set; }
-    public int RemovedCount { get; set; }
-    public int RevivedCount { get; set; }
-    public List<string> CreatedGroups { get; set; } = new();
-    public DateTime CreatedAt { get; set; }
-}
-
-public class ApplyImportRequest
-{
-    public string Token { get; set; } = string.Empty;
 }

@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace LogForesight.Web.Models.Dto;
 
-/// <summary>問題檔案（回饋十八輪批次F 建立「問題負責人」管理頁、回饋十九輪批次F 擴充機房結論）</summary>
+/// <summary>問題負責與靜音（回饋十八輪批次F 建立「問題負責人」管理頁、回饋十九輪批次F 擴充機房結論）</summary>
 public class IssueOwnerDto
 {
     public string SourceName { get; set; } = string.Empty;
@@ -41,6 +41,53 @@ public class IssueOwnerDto
 
     /// <summary>之後新出現的主機日是否自動套用這個結論</summary>
     public bool AutoApply { get; set; }
+
+    // ── 問題靜音 ───────────────────────────────────────────────────────────
+
+    /// <summary>今天所在的靜音區間；沒有進行中的靜音為 null</summary>
+    public IssueMuteDto? CurrentMute { get; set; }
+
+    /// <summary>靜音歷程（最近 10 筆，新到舊）</summary>
+    public List<IssueMuteDto> MuteHistory { get; set; } = new();
+
+    /// <summary>本次靜音附帶的代為結案結果；一般查詢與只暫停交辦單時為 null。</summary>
+    public IssueMuteCloseOutcomeDto? MuteCloseOutcome { get; set; }
+}
+
+public class IssueMuteCloseOutcomeDto
+{
+    public List<long> Succeeded { get; set; } = new();
+    public long? FailedWorkOrderId { get; set; }
+    public string? FailureMessage { get; set; }
+    public List<long> NotProcessed { get; set; } = new();
+}
+
+/// <summary>問題靜音區間（From／To 為日期，含首尾）</summary>
+public sealed record IssueMuteActionDto(DateTime At, string ByAccount, string Action, string Summary);
+
+public class IssueMuteDto
+{
+    public DateTime At { get; set; }
+    public DateTime From { get; set; }
+    public DateTime To { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public string ByAccount { get; set; } = string.Empty;
+}
+
+/// <summary>靜音問題：<see cref="Days"/> 與 <see cref="Until"/> 恰給一個（見 IssueOwnerAdminService.SetMute）</summary>
+public class SetIssueMuteRequest
+{
+    /// <summary>靜音天數（1～365，含今天）</summary>
+    public int? Days { get; set; }
+
+    /// <summary>靜音至（含當天）；不可早於今天、不可超過今天＋365</summary>
+    public DateTime? Until { get; set; }
+
+    /// <summary>原因必填（≤500）</summary>
+    public string Reason { get; set; } = string.Empty;
+
+    /// <summary>進行中交辦單的處置："pause"（不動）｜"close"（以不處理代為結案，需指派＋處理權限）</summary>
+    public string ExistingOrders { get; set; } = "pause";
 }
 
 public class SaveIssueOwnerRequest
@@ -53,7 +100,7 @@ public class SaveIssueOwnerRequest
 
 /// <summary>
 /// 設定機房結論（回饋十九輪批次F）：統一標記勾選「之後自動套用」（見 <see cref="LogForesight.Web.Services.IssueHandlingCommandService.BulkCloseIssue"/>）
-/// 與問題檔案頁各自的入口都收斂到 <see cref="LogForesight.Web.Services.IssueOwnerAdminService.SetConclusion"/>——
+/// 與問題負責與靜音頁各自的入口都收斂到 <see cref="LogForesight.Web.Services.IssueOwnerAdminService.SetConclusion"/>——
 /// 只有一份「保留既有負責人／備註，只改結論欄」的合併邏輯。
 /// </summary>
 public class SetIssueConclusionRequest
@@ -84,4 +131,11 @@ public class RecentIssueOptionDto
 
     /// <summary>這個問題是否已經有負責人規則——picker 用來標示「已指派」，避免使用者誤以為要新增</summary>
     public bool HasOwner { get; set; }
+}
+
+/// <summary>靜音中問題的輕量計數（<c>GET api/admin/issue-owners/muted-count</c>）</summary>
+public class MutedCountDto
+{
+    /// <summary>目前靜音中的問題數（今天落在靜音區間內的問題設定筆數）；沒有任何靜音為 0</summary>
+    public int Count { get; set; }
 }

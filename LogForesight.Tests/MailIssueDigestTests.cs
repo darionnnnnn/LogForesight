@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using LogForesight.Core.Models;
+using LogForesight.Core.Service;
 using LogForesight.Web.Services;
 using LogForesight.Web.Services.Mail;
 using Xunit;
@@ -31,7 +33,7 @@ public class MailIssueDigestTests : IDisposable
     {
         var aggregates = new EfIssueAggregateQuery(_fx.NewContext, _hosts);
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settings);
-        return new MailIssueDigest(aggregates, statusResolver, _settings);
+        return new MailIssueDigest(aggregates, statusResolver, _settings, new FixedIssueExclusionSource(IssueExclusion.None));
     }
 
     private static LogIssueSignature Issue(
@@ -39,7 +41,7 @@ public class MailIssueDigestTests : IDisposable
         IssueCategory category = IssueCategory.Storage) => new()
         {
             LogName = "System", Source = source, EventId = eventId,
-            EntryType = EventLogEntryType.Warning, Category = category, Severity = severity, Count = 1
+            EntryType = LogEntryType.Warning, Category = category, Severity = severity, Count = 1
         };
 
     private void Add(long hostId, string host, DateTime date, params LogIssueSignature[] issues) =>
@@ -137,7 +139,7 @@ public class MailIssueDigestTests : IDisposable
         _issueHandlings.Save(new IssueHandling
         {
             HostName = "A", Date = today,
-            IssueKey = IssueSignatureKey.For("System", "disk", 153, EventLogEntryType.Warning),
+            IssueKey = IssueSignatureKey.For("System", "disk", 153, LogEntryType.Warning),
             Status = IssueHandlingStatuses.InProgress, DueDate = today.AddDays(-1)   // 預計完成日已過
         });
 
@@ -194,5 +196,126 @@ public class MailIssueDigestTests : IDisposable
 
         var row = Assert.Single(rows);
         Assert.Equal("highday", row.Source);
+    }
+
+    [Fact]
+    public void LiveContributionScope_RemovesOnlyStaleHostFromMixedIssueAggregate()
+    {
+        var previous = new DateTime(2026, 8, 7);
+        var current = previous.AddDays(1);
+        var prtgHost = _hosts.Upsert(new WebHost { HostName = "current-prtg" });
+        var staleHost = _hosts.Upsert(new WebHost { HostName = "stale-prtg" });
+        var netiqHost = _hosts.Upsert(new WebHost { HostName = "netiq" });
+        LogIssueSignature PrtgIssue(string sensorId) => new()
+        {
+            LogName = "PRTG", Source = "PRTG:disk_free_trend", EventId = 0,
+            EntryType = LogEntryType.Warning, Category = IssueCategory.Storage,
+            Severity = IssueSeverity.High, Count = 1, EventKey = $"prtg:disk_free_trend:{sensorId}"
+        };
+        Add(prtgHost.HostId, prtgHost.HostName, previous, PrtgIssue("11"));
+        Add(staleHost.HostId, staleHost.HostName, previous, PrtgIssue("12"));
+        Add(prtgHost.HostId, prtgHost.HostName, current, PrtgIssue("11"));
+        Add(staleHost.HostId, staleHost.HostName, current, PrtgIssue("12"));
+        Add(netiqHost.HostId, netiqHost.HostName, previous, Issue("APP", 42, IssueSeverity.High));
+        Add(netiqHost.HostId, netiqHost.HostName, current, Issue("APP", 42, IssueSeverity.High));
+        _issueHandlings.Save(new IssueHandling
+        {
+            HostName = staleHost.HostName, Date = current,
+            IssueKey = IssueSignatureKey.For("PRTG", "PRTG:disk_free_trend", 0,
+                LogEntryType.Warning, "prtg:disk_free_trend:12"),
+            Status = IssueHandlingStatuses.InProgress, DueDate = current.AddDays(-1)
+        });
+        var scope = new MailIssueContributionScope(
+        [
+            new("PRTG:disk_free_trend", 0, prtgHost.HostId, current, (int)IssueSeverity.High),
+            new("APP", 42, netiqHost.HostId, current, (int)IssueSeverity.High)
+        ],
+        [
+            new("PRTG:disk_free_trend", 0, prtgHost.HostId, previous, (int)IssueSeverity.High),
+            new("APP", 42, netiqHost.HostId, previous, (int)IssueSeverity.High)
+        ]);
+
+        var rows = Digest().Build(current, current, null, scope);
+
+        var disk = Assert.Single(rows, row => row.Source == "PRTG:disk_free_trend");
+        Assert.Equal(1, disk.HostCount);
+        Assert.Equal(1, disk.PreviousHostCount);
+        Assert.Equal(MailIssueBucket.OtherHighRisk, disk.Bucket);
+        var app = Assert.Single(rows, row => row.Source == "APP");
+        Assert.Equal(1, app.HostCount);
+        Assert.Equal(1, app.PreviousHostCount);
+    }
+
+    [Fact]
+    public void PRTG問題第1天標誤報_第5天出現不進摘要列_第40天出現進摘要()
+    {
+        var day1 = new DateTime(2026, 8, 1);
+        var day5 = new DateTime(2026, 8, 5);
+        var day40 = new DateTime(2026, 9, 10);
+        var host = _hosts.Upsert(new WebHost { HostName = "h1" });
+
+        LogIssueSignature PrtgIssue() => new()
+        {
+            LogName = "PRTG",
+            Source = "PRTG:disk_free_trend",
+            EventId = 0,
+            EntryType = LogEntryType.Warning,
+            Category = IssueCategory.Storage,
+            Severity = IssueSeverity.High,
+            Count = 1,
+            EventKey = "prtg:disk_free_trend:sensor-1"
+        };
+
+        var issueKey = IssueSignatureKey.For("PRTG", "PRTG:disk_free_trend", 0, LogEntryType.Warning, "prtg:disk_free_trend:sensor-1");
+
+        // Day 1: 標記誤報
+        Add(host.HostId, host.HostName, day1, RiskLevels.High, PrtgIssue());
+        _issueHandlings.Save(new IssueHandling
+        {
+            HostName = host.HostName,
+            IssueKey = issueKey,
+            Date = day1,
+            Status = IssueHandlingStatuses.FalsePositive,
+            UpdatedAt = day1
+        });
+
+        // Day 5: 無標記再出現（在 30 日誤報窗內）
+        Add(host.HostId, host.HostName, day5, RiskLevels.High, PrtgIssue());
+        var rowsDay5 = Digest().Build(day5, day5, null);
+        Assert.DoesNotContain(rowsDay5, r => r.Source == "PRTG:disk_free_trend");
+
+        // Day 40: 無標記再出現（超過 30 日誤報窗）
+        Add(host.HostId, host.HostName, day40, RiskLevels.High, PrtgIssue());
+        var rowsDay40 = Digest().Build(day40, day40, null);
+        var prtgRow = Assert.Single(rowsDay40, r => r.Source == "PRTG:disk_free_trend");
+        Assert.Equal(1, prtgRow.HostCount);
+    }
+
+    [Fact]
+    public void 非PRTG問題標誤報後隔天出現_照常進摘要()
+    {
+        var day1 = new DateTime(2026, 8, 1);
+        var day2 = new DateTime(2026, 8, 2);
+        var host = _hosts.Upsert(new WebHost { HostName = "h1" });
+
+        var issue = Issue("disk", 153, severity: IssueSeverity.High);
+        var issueKey = IssueSignatureKey.For(issue);
+
+        // Day 1: 標記誤報
+        Add(host.HostId, host.HostName, day1, RiskLevels.High, issue);
+        _issueHandlings.Save(new IssueHandling
+        {
+            HostName = host.HostName,
+            IssueKey = issueKey,
+            Date = day1,
+            Status = IssueHandlingStatuses.FalsePositive,
+            UpdatedAt = day1
+        });
+
+        // Day 2: 再出現無標記
+        Add(host.HostId, host.HostName, day2, RiskLevels.High, issue);
+        var rows = Digest().Build(day2, day2, null);
+        var row = Assert.Single(rows, r => r.Source == "disk" && r.EventId == 153);
+        Assert.Equal(1, row.HostCount);
     }
 }

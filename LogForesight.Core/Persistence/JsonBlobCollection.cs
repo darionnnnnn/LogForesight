@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using LogForesight.Core.Persistence.Sql;
 
 namespace LogForesight.Core.Persistence;
 
@@ -40,6 +41,30 @@ public abstract class JsonBlobCollection<T> where T : class
     /// 供上層判定「用這份資料建出來的索引要不要重建」——與 <see cref="Read"/> 同一個探測點。</summary>
     protected long CurrentVersion => _blob.ReadVersion();
 
+    /// <summary>讀取有界 JSON 陣列及同一資料列的版本戳。缺少 blob 回空集合；已存在但無效的內容拒絕使用。</summary>
+    protected (List<T> Value, long Version, int SourceCharacters) ReadBoundedValueWithVersion(int maxCharacters)
+    {
+        if (maxCharacters is < 1 or > int.MaxValue - 1) throw new ArgumentOutOfRangeException(nameof(maxCharacters));
+        var read = _blob.ReadBoundedWithVersion(maxCharacters);
+        if (read.Prefix is null && read.Version == 0) return (new List<T>(), 0, 0);
+        if (read.ReportedLength > maxCharacters || read.Prefix is null || read.Prefix.Length > maxCharacters)
+            throw new InvalidDataException($"JSON blob 超過 {maxCharacters} 字元上限；拒絕使用不完整內容。");
+        if (string.IsNullOrWhiteSpace(read.Prefix))
+            throw new System.Text.Json.JsonException("已存在的 JSON blob 為空；拒絕將不完整資料視為空集合。");
+
+        var value = JsonSerializer.Deserialize<List<T>>(read.Prefix, LfJsonOptions.Pretty);
+        if (value is null)
+            throw new System.Text.Json.JsonException("JSON blob 根節點為 null；拒絕將不完整資料視為空集合。");
+        return (value, read.Version, read.Prefix.Length);
+    }
+
+    /// <summary>Returns a bounded raw prefix so capacity-sensitive callers can preflight and reserve before deserialization.</summary>
+    protected (string? Prefix, long Version, int ReportedLength) ReadBoundedRawWithVersion(int maxCharacters)
+    {
+        var read = _blob.ReadBoundedWithVersion(maxCharacters);
+        return (read.Prefix, read.Version, read.ReportedLength);
+    }
+
     /// <summary>
     /// 讀取整份清單。內容不存在時回空清單（首次執行的正常情況，不是錯誤）。
     /// <para>為什麼要快取：主機清單（3000 台約 4 MB）在單一請求內會被讀取十幾次，若無快取反序列化成本極高。</para>
@@ -49,14 +74,21 @@ public abstract class JsonBlobCollection<T> where T : class
     /// 若連命中也要搶同一把鎖，單一請求十幾次的 <c>GetAll()</c> 加上多人併發就全部排隊在這裡——
     /// 反序列化是省掉了，卻換來一個新的咽喉點，等於抵消掉加快取的目的。</para>
     /// </summary>
-    protected List<T> Read()
+    protected List<T> Read() => new(ReadSnapshot());
+
+    /// <summary>
+    /// 與 <see cref="Read"/> 同一條讀取路徑，但**不複製清單**——供「只是要查一筆」的呼叫端使用
+    /// （回饋三十四輪 A5）：3682 台規模下，逐主機迴圈裡每次查一台都複製整份清單，
+    /// 光是配置就是可觀的 GC 壓力。回傳的是共用快照，呼叫端只能讀。
+    /// </summary>
+    protected IReadOnlyList<T> ReadSnapshot()
     {
         if (!_cached) return Deserialize(_blob.Read());
 
         // 鎖外：版本探測是單列主鍵查詢，快照是不可變物件，兩者都不需要互斥
         var version = _blob.ReadVersion();
         var snapshot = _snapshot;
-        if (snapshot != null && snapshot.Version == version) return new List<T>(snapshot.Items);
+        if (snapshot != null && snapshot.Version == version) return snapshot.Items;
 
         lock (_cacheLock)
         {
@@ -70,7 +102,7 @@ public abstract class JsonBlobCollection<T> where T : class
                 current = new CacheSnapshot(Deserialize(content), loadedVersion);
                 _snapshot = current;
             }
-            return new List<T>(current.Items);
+            return current.Items;
         }
     }
 
@@ -86,6 +118,17 @@ public abstract class JsonBlobCollection<T> where T : class
             var result = mutation(items);
             return (JsonSerializer.Serialize(items, LfJsonOptions.Pretty), result);
         });
+
+    /// <summary>在寫入清單的同一交易內更新相依逐資源世代。</summary>
+    protected TResult MutateWithContext<TResult>(Func<LfDbContext, List<T>, List<T>, TResult> mutation,
+        System.Data.IsolationLevel? isolationLevel = null, Action<LfDbContext>? beforeRead = null) =>
+        _blob.MutateWithContext((ctx, raw) =>
+        {
+            var before = Deserialize(raw);
+            var items = Deserialize(raw);
+            var result = mutation(ctx, before, items);
+            return (JsonSerializer.Serialize(items, LfJsonOptions.Pretty), result);
+        }, isolationLevel: isolationLevel, beforeRead: beforeRead);
 
     protected void Mutate(Action<List<T>> mutation) =>
         Mutate<object?>(items => { mutation(items); return null; });

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using LogForesight.Core.Analysis;
 using LogForesight.Core.Configuration;
 using LogForesight.Web.Configuration;
 using NLog;
@@ -33,11 +34,24 @@ public interface IWebAiService
     Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt) where T : class;
 
     /// <summary>
+    /// 同上，但快取未命中、真的要呼叫 AI 之前先問 <paramref name="beforeCall"/>：回 false 就不呼叫、回 null
+    /// （每人節流在此扣額，快取命中不扣）。預設實作忽略 beforeCall，替身不必跟著改。
+    /// </summary>
+    Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt, Func<bool> beforeCall) where T : class =>
+        GenerateAsync<T>(cacheKey, systemPrompt, userPrompt);
+
+    /// <summary>
     /// 詳情頁對話（R7 精簡版）一輪回覆：純文字、不走快取（每輪內容都不同，快取沒有意義）。
     /// 任何失敗回 null，呼叫端顯示「AI 目前忙碌或無法回應」。
     /// </summary>
     Task<string?> ChatOnceAsync(string systemPrompt, string userPrompt);
 }
+
+/// <summary>
+/// 標記「空結果是合法答案」的 AI 回應型別（例如今日焦點：期間內沒有值得列的事）。
+/// 型別必須有無參數建構子，空結果即預設值；只影響 <see cref="IWebAiService.GenerateAsync{T}(string, string, string)"/>。
+/// </summary>
+public interface IAiEmptyResultAllowed { }
 
 public class WebAiService : IWebAiService
 {
@@ -75,7 +89,7 @@ public class WebAiService : IWebAiService
     {
         var provider = AiProviders.Normalize(db.AiProvider);
         var model = string.IsNullOrWhiteSpace(db.AiModel) ? AiProviders.DefaultModel(provider) : db.AiModel.Trim();
-        var apiVersion = string.IsNullOrWhiteSpace(db.AiAzureApiVersion) ? "2024-10-21" : db.AiAzureApiVersion.Trim();
+        var apiVersion = string.IsNullOrWhiteSpace(db.AiAzureApiVersion) ? AiProviders.DefaultAzureApiVersion : db.AiAzureApiVersion.Trim();
         return (provider, EffectiveBaseUrl(db), db.AiApiKeyEnc ?? "", model, db.AiAzureDeployment?.Trim() ?? "", apiVersion, AdvancedFingerprint(db));
     }
 
@@ -96,11 +110,17 @@ public class WebAiService : IWebAiService
     /// 每次 AI 歸納、每輪問答都真的打了模型，只算批次會讓統計與帳單對不起來。</summary>
     private readonly AiUsageStore _usageMeter;
 
+    /// <summary>全站 AI 閘道；互動與對話兩個 AIService 實例共用（必填，不得退回不節流）。</summary>
+    private readonly IAiRequestGate _aiGate;
+
     private readonly SettingsBoundClient<(string Provider, string BaseUrl, string KeyEnc, string Model, string AzureDeployment, string AzureApiVersion, string Advanced), AIService> _interactiveClient;
     private readonly SettingsBoundClient<(string Provider, string BaseUrl, string KeyEnc, string Model, string AzureDeployment, string AzureApiVersion, string Advanced), AIService> _chatClient;
 
-    public WebAiService(AiCacheStore cache, ISystemSettingsStore systemSettings, AiUsageStore usageMeter)
+    /// <param name="aiGate">全站 AI 閘道；互動與對話兩個實例都走互動車道（優先於背景判讀）</param>
+    public WebAiService(AiCacheStore cache, ISystemSettingsStore systemSettings, AiUsageStore usageMeter,
+        IAiRequestGate aiGate)
     {
+        _aiGate = aiGate ?? throw new ArgumentNullException(nameof(aiGate));
         _cache = cache;
         _systemSettings = systemSettings;
         _usageMeter = usageMeter;
@@ -115,7 +135,8 @@ public class WebAiService : IWebAiService
             {
                 Provider = provider,
                 BaseUrl = baseUrl,
-                ApiKey = CryptoHelper.IsEncrypted(keyEnc) ? CryptoHelper.Decrypt(keyEnc) : "",
+                // 只接受密文（明文維持視為未設定）；解不開（金鑰不符）也當成未設定
+                ApiKey = CryptoHelper.IsEncrypted(keyEnc) && CryptoHelper.TryDecrypt(keyEnc, out var apiKey) ? apiKey : "",
                 Model = model,
                 AzureDeployment = azureDeployment,
                 AzureApiVersion = azureApiVersion,
@@ -131,7 +152,7 @@ public class WebAiService : IWebAiService
                 FrequencyPenalty = advanced.FrequencyPenalty,
                 PresencePenalty = advanced.PresencePenalty,
                 ExtraRequestFields = advanced.ExtraRequestFields
-            }, usageMeter: _usageMeter);
+            }, usageMeter: _usageMeter, gate: _aiGate, lane: AiLane.Interactive);
         });
 
         _chatClient = new SettingsBoundClient<(string Provider, string BaseUrl, string KeyEnc, string Model, string AzureDeployment, string AzureApiVersion, string Advanced), AIService>(snapshot =>
@@ -144,7 +165,8 @@ public class WebAiService : IWebAiService
             {
                 Provider = provider,
                 BaseUrl = baseUrl,
-                ApiKey = CryptoHelper.IsEncrypted(keyEnc) ? CryptoHelper.Decrypt(keyEnc) : "",
+                // 只接受密文（明文維持視為未設定）；解不開（金鑰不符）也當成未設定
+                ApiKey = CryptoHelper.IsEncrypted(keyEnc) && CryptoHelper.TryDecrypt(keyEnc, out var apiKey) ? apiKey : "",
                 Model = model,
                 AzureDeployment = azureDeployment,
                 AzureApiVersion = azureApiVersion,
@@ -160,7 +182,7 @@ public class WebAiService : IWebAiService
                 FrequencyPenalty = advanced.FrequencyPenalty,
                 PresencePenalty = advanced.PresencePenalty,
                 ExtraRequestFields = advanced.ExtraRequestFields
-            }, usageMeter: _usageMeter);
+            }, usageMeter: _usageMeter, gate: _aiGate, lane: AiLane.Interactive);
         });
     }
 
@@ -211,7 +233,10 @@ public class WebAiService : IWebAiService
         }
     }
 
-    public async Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt) where T : class
+    public Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt) where T : class =>
+        GenerateAsync<T>(cacheKey, systemPrompt, userPrompt, () => true);
+
+    public async Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt, Func<bool> beforeCall) where T : class
     {
         var cached = _cache.Get(cacheKey);
         if (cached != null)
@@ -224,9 +249,23 @@ public class WebAiService : IWebAiService
         {
             var ai = GetClient();
             if (ai == null) return null;
+            if (!beforeCall()) return null;   // 真的要呼叫 AI 了才扣每人額度
 
             var result = await ai.ChatJsonAsync<T>(userPrompt, systemPrompt);
-            if (!result.Success || result.Value == null) return null;
+            if (!result.Success || result.Value == null)
+            {
+                // 「沒有東西可列」也是一種答案的結果型別（IAiEmptyResultAllowed）：模型回空形狀（[]、{}）時
+                // AIService 依設計判為失敗（多數呼叫端的空回覆代表模型沒給出內容），這裡改視為空結果並快取，
+                // 同一組輸入不再每次開頁都重打 AI、重寫警告。其他型別維持失敗
+                if (typeof(IAiEmptyResultAllowed).IsAssignableFrom(typeof(T)) &&
+                    AiJsonDiagnostics.DetectEmptyShape(result.RawContent) != null)
+                {
+                    var empty = (T)Activator.CreateInstance(typeof(T), nonPublic: true)!;
+                    _cache.Put(cacheKey, JsonSerializer.Serialize(empty));
+                    return empty;
+                }
+                return null;
+            }
 
             _cache.Put(cacheKey, result.RawContent);
             return result.Value;

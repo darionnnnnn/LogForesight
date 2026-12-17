@@ -9,20 +9,41 @@
 import { icon } from './ui.js';
 
 /**
- * 風險類別的中文名（後端回傳英文列舉字串）。集中在這裡，取代先前散在 4 個頁面模組的
- * 各自副本——同一個對照表複製多份，遲早有頁面漏改（新增類別時尤其）。
+ * 風險類別的中文名由版面從 Core 的 IssueCategoryNames 提供；JS 不再維護翻譯副本。
  */
-export const CATEGORY_NAMES = {
-    Storage: '儲存裝置', Hardware: '硬體', Security: '安全', Service: '服務',
-    Backup: '備份', Config: '設定', Resource: '資源', Other: '其他'
-};
+export const CATEGORY_NAMES = window.LF_LABELS?.categories ?? {};
 
-/** 類別固定顯示順序（依 CATEGORY_NAMES 定義順序） */
+/** 類別固定顯示順序（由伺服器字典順序決定） */
 export const CATEGORY_ORDER = Object.keys(CATEGORY_NAMES);
 
 /** 類別英文列舉 → 中文名，查無回原字串 */
 export function categoryName(category) {
     return CATEGORY_NAMES[category] ?? category;
+}
+
+/** 風險日紀錄的日誌來源 → 中文（後端列舉 Netiq／Local／Prtg） */
+export function logSourceName(value) {
+    switch (value) {
+        case 'Netiq': return 'NetIQ';
+        case 'Local': return '本機';
+        case 'Prtg': return 'PRTG';
+        default: return '未知';
+    }
+}
+
+/** NetIQ 取數嘗試狀態 → 中文；對照表與後端 NetiqAttemptStatus 常數同步（有守門測試） */
+const NETIQ_ATTEMPT_STATUS_NAMES = {
+    'running': '執行中',
+    'success': '成功',
+    'partial': '部分完成',
+    'retained-incomplete': '保留不完整結果',
+    'failed': '失敗',
+    'stopped': '已停止',
+    'empty-once': '查無資料待複查'
+};
+
+export function netiqAttemptStatusName(value) {
+    return NETIQ_ATTEMPT_STATUS_NAMES[value] ?? '未知';
 }
 
 /**
@@ -43,7 +64,7 @@ const RISK_CLASS = {
 };
 
 /**
- * 嚴重度 → 淡色徽章 variant（對應 site.css 的 lf-badge--*）。
+ * 嚴重度 → 淡色徽章 variant（對應樣式表的 lf-badge--*）。
  * docs/archive/HISTORY.md #1（B1 三級化）：Critical 已收斂進 High，不再是獨立層級——
  * 原本「特別嚴重」的意義改由 elevatesBadge() 的「重大」徽章承接，不再靠嚴重度本身多分一級。
  */
@@ -58,7 +79,7 @@ const SEVERITY_VARIANT = {
  * 一律維持英文；只有畫面文字改中文。不帶「風險」後綴，避免和日風險等級的
  * 「高風險/中風險/低風險」（riskBadge）字面撞在一起——兩者色系也不同。
  */
-export const SEVERITY_NAMES = { High: '高', Medium: '中', Low: '低' };
+export const SEVERITY_NAMES = window.LF_LABELS?.severities ?? {};
 
 /** 嚴重度英文列舉 → 中文名，查無回原字串 */
 export function severityName(severity) {
@@ -69,7 +90,7 @@ export function severityName(severity) {
  * 嚴重度合法值，由重到輕（docs/archive/HISTORY.md S11）。取代 record-detail.js／
  * settings.js 各自維護的同值陣列——兩份copy遲早有一份漏改（新增嚴重度時尤其）。
  */
-export const SEVERITY_ORDER = ['High', 'Medium', 'Low'];
+export const SEVERITY_ORDER = Object.keys(SEVERITY_NAMES);
 
 /**
  * 「重大」徽章（docs/archive/HISTORY.md #1，B1 三級化）：命中規則帶
@@ -78,9 +99,85 @@ export const SEVERITY_ORDER = ['High', 'Medium', 'Low'];
  * （§8.2 顏色＋文字單一定義原則）。
  */
 export function elevatesBadge() {
-    return statusBadge('重大', 'danger', {
-        title: '命中重大規則——此類問題出現當日即列為高風險日'
+    const badge = statusBadge('重大', 'danger', {
+        title: '命中即列為高風險日（重大）'
     });
+    // 旗標外觀（保留淡底）：一般標記是圓點加文字，「重大」要被看見（DESIGN-SYSTEM §8.8）
+    badge.classList.add('lf-badge--flag');
+    return badge;
+}
+
+/**
+ * 嚴重度欄：嚴重度徽章＋「重大」旗標（elevatesDayRisk 為真時）。問題排行、風險日詳情、
+ * 規則維護頁共用同一個儲存格，「重大」徽章與 tooltip 只有 elevatesBadge() 一個出口。
+ */
+export function severityCell(severity, elevatesDayRisk) {
+    const wrap = document.createElement('span');
+    wrap.className = 'd-inline-flex align-items-center gap-1';
+    wrap.appendChild(severityBadge(severity));
+    if (elevatesDayRisk) wrap.appendChild(elevatesBadge());
+    return wrap;
+}
+
+/**
+ * 交辦單清單的嚴重度欄（我的交辦與交辦總覽共用）：有嚴重度用 severityCell（含「重大」旗標），
+ * 推導不到（null 或舊回應缺欄位）顯示「—」；沒有嚴重度時不單獨標重大。
+ */
+export function workOrderSeverityCell(row) {
+    if (!row?.severity) {
+        const span = document.createElement('span');
+        span.className = 'lf-text-data';
+        span.textContent = '—';
+        return span;
+    }
+    return severityCell(row.severity, Boolean(row.critical));
+}
+
+/**
+ * 交辦單清單列的標記（0 或缺漏不顯示，全 0 回 null）：新 N（今天新增的主機）、退回 N（被退回的成員）、
+ * 觀察到期 N（主機）；recurrence 為真時加「復發 N」。我的交辦的復發標記已在主機欄，所以預設不含；
+ * 交辦總覽沒有主機欄標記，傳 `{ recurrence: true }`。
+ */
+export function workOrderFlagBadges(row, { recurrence = false } = {}) {
+    const items = [];
+    if (row?.newTodayHosts > 0) items.push([`新 ${row.newTodayHosts}`, 'info', `今天新增 ${row.newTodayHosts} 台`]);
+    if (recurrence && row?.recurrenceHosts > 0) items.push([`復發 ${row.recurrenceHosts}`, 'warning', `${row.recurrenceHosts} 台是結案後又再發生的問題`]);
+    if (row?.returnedMembers > 0) items.push([`退回 ${row.returnedMembers}`, 'warning', `${row.returnedMembers} 個成員被退回、處理人尚未回覆`]);
+    if (row?.observationExpiredHosts > 0) items.push([`觀察到期 ${row.observationExpiredHosts}`, 'warning', `${row.observationExpiredHosts} 台觀察期已過，等待結案或再處理`]);
+    if (items.length === 0) return null;
+    const wrap = document.createElement('div');
+    wrap.className = 'd-flex flex-wrap align-items-center gap-1 mt-1';
+    for (const [text, variant, title] of items) wrap.appendChild(statusBadge(text, variant, { title }));
+    return wrap;
+}
+
+/**
+ * 出現密度：出現天數 ÷ 期間天數（數字＋密度條）。layout 'row' 為橫排（儀表板、靠右），
+ * 'column' 為數字在上、密度條換行在下（問題排行表，欄寬不變）。
+ */
+export function issueDensityCell(row, { layout = 'row' } = {}) {
+    const column = layout === 'column';
+    const wrap = document.createElement(column ? 'div' : 'span');
+    wrap.className = column
+        ? 'd-inline-flex flex-column align-items-center'
+        : 'd-inline-flex align-items-center gap-1 justify-content-end';
+
+    const text = document.createElement('span');
+    text.className = 'lf-mono small';
+    text.textContent = `${row.activeDays}/${row.periodDays}`;
+    wrap.appendChild(text);
+
+    const ratio = row.periodDays > 0 ? row.activeDays / row.periodDays : 0;
+    const bar = document.createElement('span');
+    bar.className = column ? 'lf-density mt-1' : 'lf-density';
+    bar.title = `期間 ${row.periodDays} 天內出現 ${row.activeDays} 天（${Math.round(ratio * 100)}%）`;
+    const fill = document.createElement('span');
+    fill.className = 'lf-density__fill lf-progress-fill';
+    fill.style.setProperty('--lf-progress', `${Math.max(4, Math.round(ratio * 100))}%`);
+    bar.appendChild(fill);
+    wrap.appendChild(bar);
+
+    return wrap;
 }
 
 /**
@@ -89,7 +186,9 @@ export function elevatesBadge() {
  * 因此曾經是兩種顏色。改走這裡，SEVERITY_VARIANT 單一標準不會再走樣。
  */
 export function severityCountBadge(severity, count) {
-    return statusBadge(`${severityName(severity)} ${count}`, SEVERITY_VARIANT[severity] ?? 'neutral');
+    const badge = statusBadge(`${severityName(severity)} ${count}`, SEVERITY_VARIANT[severity] ?? 'neutral');
+    badge.classList.add('lf-badge--level');
+    return badge;
 }
 
 /**
@@ -106,18 +205,76 @@ const HANDLING_STATUS = {
 };
 
 /**
+ * 同一主機日連續幾次 AI 回覆格式異常後放棄補跑。與後端 AiDegradation.MaxAttempts 同值，
+ * 由 AiStateUiTests 比對兩邊，改一邊忘了另一邊會紅。
+ */
+export const AI_DEGRADED_MAX_ATTEMPTS = 3;
+
+/**
  * 泛用淡色徽章工廠（§8.2「顏色＋文字」）——各頁面自訂狀態徽章（啟用/停用/IP衝突…）
- * 統一走這裡，取代散落各頁的 `badge text-bg-*`。variant 對應 site.css 的 lf-badge--*：
+ * 統一走這裡，不手寫 Bootstrap 的實心徽章類別（DESIGN-SYSTEM §8.8，守門測試禁止）。variant 對應樣式表的 lf-badge--*：
  * success | danger | warning | info | primary | neutral | dark。
  * icon（選填）為 sprite symbol id，會以 SVG 前置於文字（取代原本用 emoji 當圖示的做法）。
  */
+
 /**
- * AI 主機日是「排隊中」還是「失敗待補」（回饋二十輪 N）：兩者的 aiPending 都是 true，
- * 後端以 headline 帶「AI 待補」區分。前端據此決定徽章——「分析中」暗示稍後重整就有，
- * 「待補」才會告訴使用者要靠排程補跑。與 LogAnalysisService 失敗分支的 headline 文字對齊。
+ * AI 摘要的狀態（清單與詳情共用的單一判定，只看欄位、不比對標題文字）：
+ * - 'degraded'：AI 回覆格式異常、目前顯示規則層結論，aiPending 仍為 true 會再補跑（aiDegradedAttempts > 0）
+ * - 'abandoned'：連續格式異常達上限，不再補跑（不待補且次數達上限）
+ * - 'pending'：統計已完成、AI 還在排隊或執行中（沒降級過）
+ * - 'done'：其餘（含降級後已補成功的主機日——次數保留但不待補、未達上限）
  */
-export function isAiRetryPending(headline) {
-    return typeof headline === 'string' && headline.includes('AI 待補');
+export function aiStateOf(record) {
+    const attempts = Number(record?.aiDegradedAttempts) || 0;
+    // 詳情已被保留期清除的列不會再補跑（AI 輸入無法重建），不論旗標怎麼留都不能再說「會再試」
+    if (record?.aiPending && !record?.detailPruned) return attempts > 0 ? 'degraded' : 'pending';
+    return attempts >= AI_DEGRADED_MAX_ATTEMPTS ? 'abandoned' : 'done';
+}
+
+/**
+ * 降級／放棄的徽章元素；其他狀態回 null（排隊中與完成沿用各頁既有的徽章）。
+ * 顏色用既有語意色：待補＝warning、已放棄＝danger；文字一律 textContent。
+ */
+export function aiDegradedBadge(record, extraClass = '') {
+    const state = aiStateOf(record);
+    if (state !== 'degraded' && state !== 'abandoned') return null;
+
+    const badge = document.createElement('span');
+    const extra = extraClass ? ` ${extraClass}` : '';
+    if (state === 'degraded') {
+        badge.className = `lf-badge lf-badge--warning${extra}`;
+        badge.textContent = `AI 摘要待補（第 ${Number(record.aiDegradedAttempts)} 次格式異常）`;
+        badge.title = `AI 回覆的格式不合格，目前顯示的是規則判定的結論；系統會在下一次 AI 排程自動再試，連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次不合格就會放棄。`;
+    } else {
+        badge.className = `lf-badge lf-badge--danger${extra}`;
+        badge.textContent = 'AI 摘要已放棄';
+        badge.title = `AI 連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次回覆格式不合格，已不再自動補跑；規則判定的結論與處置建議照常可用。想再試一次，可到排程作業頁選「重新分析」類的執行模式。`;
+    }
+    return badge;
+}
+
+/** 主機彙總表「最新狀況」一格：最新一天降級或放棄時，文字前加同一顆徽章；其他狀態只回文字 */
+export function latestStatusCell(host, text) {
+    const badge = aiDegradedBadge({ aiPending: host.latestAiPending, aiDegradedAttempts: host.latestAiDegradedAttempts }, 'me-1');
+    if (!badge) return text;
+    const wrap = document.createElement('span');
+    wrap.appendChild(badge);
+    wrap.appendChild(document.createTextNode(text));
+    return wrap;
+}
+
+const WORK_ORDER_CLOSED_REASON_TEXT = {
+    all_closed: '成員全部結案',
+    moved: '已併入或改派到另一張單',
+    cancelled: '已取消交辦',
+    admin_closed: '管理者代為結案',
+    empty_dispatch: '派工時該問題已由其他交辦處理，未納入成員'
+};
+
+/** 交辦單結案原因代碼 → 中文（總覽與詳情頁的「已結案」徽章提示共用）；不認得的代碼原樣顯示 */
+export function workOrderClosedReasonText(code) {
+    if (!code) return '';
+    return WORK_ORDER_CLOSED_REASON_TEXT[code] ?? code;
 }
 
 export function statusBadge(text, variant = 'neutral', { title, icon: iconName } = {}) {
@@ -138,7 +295,7 @@ export function statusBadge(text, variant = 'neutral', { title, icon: iconName }
  */
 export function riskBadge(riskLevel, { title } = {}) {
     const span = document.createElement('span');
-    span.className = `lf-badge ${RISK_CLASS[riskLevel] ?? 'lf-badge--low'}`;
+    span.className = `lf-badge lf-badge--level ${RISK_CLASS[riskLevel] ?? 'lf-badge--low'}`;
     span.textContent = `${riskLevel}風險`;
     if (title) span.title = title;
     return span;
@@ -146,9 +303,11 @@ export function riskBadge(riskLevel, { title } = {}) {
 
 /** 嚴重度徽章元素（title 附英文原值，方便與規則設定頁等處的英文值對照） */
 export function severityBadge(severity) {
-    return statusBadge(severityName(severity), SEVERITY_VARIANT[severity] ?? 'neutral', {
+    const badge = statusBadge(severityName(severity), SEVERITY_VARIANT[severity] ?? 'neutral', {
         title: `嚴重度：${severity}`
     });
+    badge.classList.add('lf-badge--level');
+    return badge;
 }
 
 /** 處理狀態徽章元素 */
@@ -174,6 +333,16 @@ export function formatDateTime(value) {
            `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** HH:mm:ss（24 小時制，本地時間）；無法解析回空字串。供「計算完成時間」之類只需要時分秒的顯示 */
+export function formatTime(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /**
  * 本地日期字串 yyyy-MM-dd（docs/archive/HISTORY.md S12）。
  * **不可用 `date.toISOString().slice(0, 10)`**——那取的是 UTC 日期，在台灣（UTC+8）
@@ -187,6 +356,13 @@ export function toLocalDateString(date) {
 /** 今天的本地日期字串，等同 toLocalDateString(new Date())。到期日／逾期判斷等「真實時鐘」情境用這個。 */
 export function todayLocal() {
     return toLocalDateString(new Date());
+}
+
+/** 今天起第 N 天的本地日期字串（快捷「3／7／14 日」與觀察天數換算共用，不各頁自己加天數） */
+export function dateAfterDays(days) {
+    const target = new Date();
+    target.setDate(target.getDate() + days);
+    return toLocalDateString(target);
 }
 
 /**
@@ -208,6 +384,47 @@ export function formatNumber(value) {
 }
 
 /**
+ * 交辦單的台數口徑（交辦單頁單頭、我的交辦清單列、交辦總覽清單列共用這一支）：
+ * 「台」是不重複主機數，「件」是成員（主機×問題）數——同一台主機結案後再發生會是新的一件，所以件數會大於台數。
+ * 歷來台數等於進行中台數時寫「歷來同」，不重複報同一個數字。
+ * @param {{activeHosts?: number, totalHosts?: number, counts?: {total?: number}}} row 單頭或清單列
+ */
+export function hostCountText(row) {
+    const active = row?.activeHosts ?? 0;
+    const total = row?.totalHosts ?? active;
+    const members = row?.counts?.total ?? 0;
+    const history = total === active ? '歷來同' : `歷來 ${total} 台`;
+    return `進行中 ${active} 台；${history}、${members} 件`;
+}
+
+/** 已執行時長「分:秒」（例如 12:05；超過一小時分鐘數照累加）。負值視為 0 */
+export function formatElapsed(ms) {
+    const totalSeconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = String(totalSeconds % 60).padStart(2, '0');
+    return `${minutes}:${seconds}`;
+}
+
+const PRTG_FRESHNESS_LABEL = {
+    devices: '裝置',
+    sensors: '感測器',
+    state_changes: '狀態變更',
+    snapshot: '即時快照',
+    values: '歷史數值'
+};
+
+/** PRTG 擷取紀錄的類別中文名（鏡像頁「擷取紀錄」與系統健康頁共用）；未知類別原樣顯示 */
+export function prtgFreshnessLabel(category) {
+    return PRTG_FRESHNESS_LABEL[category] ?? category;
+}
+
+/** 執行中狀態的「（已執行 分:秒）」附註；沒有開始時間時回空字串（回填與探測狀態共用） */
+export function elapsedSinceText(startedAt) {
+    if (!startedAt) return '';
+    return `（已執行 ${formatElapsed(Date.now() - new Date(startedAt).getTime())}）`;
+}
+
+/**
  * 機房級基準線的純文字描述（回饋十九輪批次G1）：儀表板重點問題卡／報表問題排行／
  * 依問題視角三處共用同一份措辭與四捨五入規則，「vs 基準」欄位的數字才不會各自寫法不同。
  * 基準期（過去 30 天）出現不足 3 天視為新問題，沒有「平常長什麼樣」可比。
@@ -223,7 +440,7 @@ export function issueBaselineCell(group) {
     const noBaseline = group.baselineOccurrenceDays < 3 || group.baselineMedianHostCount == null;
 
     if (noBaseline) {
-        wrap.className = 'small text-muted';
+        wrap.className = 'lf-text-meta';
         wrap.textContent = '新問題，無基準';
         wrap.title = '過去 30 天出現不足 3 天，視為新問題，尚無基準可比';
         return wrap;
@@ -291,4 +508,52 @@ export function issueBaselineText(issue) {
     }
 
     return `基準 ${median} 台/日 → ${issue.baselineLatestHostCount} 台` + multiplierText;
+}
+
+/** 問題欄：粗體問題標籤＋灰字白話說明（處理人頁與交辦單頁的表格共用） */
+export function renderIssueCell(issueLabelText, plainExplanationText) {
+    const wrap = document.createElement('div');
+    const main = document.createElement('div');
+    main.className = 'fw-bold';
+    main.textContent = issueLabelText || '';
+    wrap.appendChild(main);
+
+    if (plainExplanationText) {
+        const sub = document.createElement('div');
+        sub.className = 'lf-text-meta';
+        sub.textContent = plainExplanationText;
+        wrap.appendChild(sub);
+    }
+    return wrap;
+}
+
+/** 日層級／案件項目的狀態文字：逾期時紅字（優先用推導後的狀態文字） */
+export function statusText(item) {
+    const span = document.createElement('span');
+    span.textContent = item.derivedStatusText ?? item.statusText;
+    if (item.isOverdue) span.className = 'lf-text-alert';
+    return span;
+}
+
+/** 預計完成日欄：逾期時紅字並加「逾期」前綴；沒有日期回空字串 */
+export function dueCell(item) {
+    if (!item.dueDate) return '';
+    const span = document.createElement('span');
+    span.className = item.isOverdue ? 'lf-text-alert' : '';
+    span.textContent = item.isOverdue ? `逾期 ${item.dueDate}` : item.dueDate;
+    return span;
+}
+
+/** 交辦單來源代碼 → 中文 */
+export const ORIGIN_LABELS = {
+    manual: '人工交辦',
+    owner_rule: '負責人規則',
+    auto_dispatch: '自動派工',
+    backfill: '系統整併',
+    day_assign: '詳情頁指派'
+};
+
+/** 交辦單來源徽章；不認得的代碼原樣顯示，空值顯示「未知」 */
+export function originBadge(origin) {
+    return statusBadge(ORIGIN_LABELS[origin] || origin || '未知', 'neutral');
 }

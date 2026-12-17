@@ -24,6 +24,7 @@ public class IssueCase
 
     /// <summary>問題簽章的穩定鍵（見 <see cref="IssueSignatureKey.For"/>）</summary>
     public string IssueKey { get; set; } = string.Empty;
+    public PrtgCaseEvidence? PrtgEvidence { get; set; }
 
     /// <summary>「Source EventId」反正規化存下來（同 RecordHandlingLog.IssueLabel 理由：
     /// 案件是追責紀錄，不能因為規則改名或問題不再出現就查不回當時處理的是哪個問題）</summary>
@@ -58,4 +59,49 @@ public class IssueCase
     public DateTime? ClosedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }
+
+    /// <summary>所屬交辦單（<see cref="WorkOrder"/>）；null＝尚未連結到任何交辦單</summary>
+    public long? WorkOrderId { get; set; }
+
+    /// <summary>由 <see cref="IssueKey"/> 解析出的問題來源原字，store 寫入時自動算出、讀回資料庫值；
+    /// 呼叫端不需要也不應該自己填。解析失敗為 null</summary>
+    public string? SourceName { get; set; }
+
+    /// <summary>由 <see cref="IssueKey"/> 解析出的事件 ID，規則同 <see cref="SourceName"/></summary>
+    public int? EventId { get; set; }
+
+    /// <summary>逐日 <see cref="IssueHandling"/> 列尚待背景同步（後續階段使用）</summary>
+    public bool DaySyncPending { get; set; }
+
+    /// <summary>待背景同步的逐日寫入意圖；<see cref="DaySyncPending"/> 為 false 時為 null</summary>
+    public CaseDayIntent? DaySyncIntent { get; set; }
+
+    /// <summary>因取消交辦而關閉的案件</summary>
+    public bool Cancelled { get; set; }
+
+    /// <summary>
+    /// 這次結案是否擋住之後的派工（「不再打擾」閘門）。只有靜音代為結案（false）、管理者代為結案（依勾選）
+    /// 與恢復動作（false）會寫；處理人回覆與升級前的舊資料維持 null，null 視為擋（<c>!= false</c> 才擋）。
+    /// </summary>
+    public bool? BlocksRedispatch { get; set; }
+
+    /// <summary>
+    /// 狀態轉進 escalated（處理人回報「無法處理」）的時間；轉出 escalated 清為 null，已是 escalated 再回覆一次不重設。
+    /// 夜間掛接不動它（掛接會更新 <see cref="UpdatedAt"/>，不能拿來算「上報多久了」）。升級前的舊資料為 null，
+    /// 管理者提醒退回用 <see cref="UpdatedAt"/> 起算。唯一寫入點是 <see cref="ApplyStatus"/>。
+    /// </summary>
+    public DateTime? EscalatedAt { get; set; }
+
+    /// <summary>
+    /// 套用新狀態並維護 <see cref="EscalatedAt"/>（所有狀態轉換都走這裡）：轉進 escalated 設為 <paramref name="at"/>；
+    /// 本來就是 escalated 不重設；轉出 escalated 清為 null。
+    /// </summary>
+    public void ApplyStatus(string status, DateTime at)
+    {
+        var wasEscalated = Status == IssueHandlingStatuses.Escalated;
+        var isEscalated = status == IssueHandlingStatuses.Escalated;
+        if (isEscalated && !wasEscalated) EscalatedAt = at;
+        else if (!isEscalated) EscalatedAt = null;
+        Status = status;
+    }
 }

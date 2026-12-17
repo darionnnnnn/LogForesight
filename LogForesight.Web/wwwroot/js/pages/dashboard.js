@@ -2,19 +2,38 @@
  * 總覽儀表板（docs/WEB-SPEC.md §9.1）。
  *
  * 排版遵循 §8.2 視覺層級：有「重大」問題時該類別卡加紅邊；
- * 全數無風險時首屏顯示大字「無風險訊號」——沒事也要一眼確認是真的沒事。
+ * 全數無風險時首屏顯示大字「已分析資料未顯示風險訊號」——沒事也要一眼確認是真的沒事。
  * 所有數字皆可下鑽（§8.4）。
  */
 
-import { api, getCurrentUser, getDisplaySettings, hasCapability } from '../core/api.js';
-import { appUrl } from '../core/paths.js';
-import { renderTable, renderLoading, renderEmpty, icon, statCard, guardLoad } from '../core/ui.js';
-import { formatNumber, CATEGORY_NAMES, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineCell } from '../core/format.js';
+import { api, getAiAvailable, getCurrentUser, getDisplaySettings, hasCapability } from '../core/api.js';
+import { appUrl, recordsUrl } from '../core/paths.js';
+import { renderTable, renderLoading, renderEmpty, icon, kpiStrip, guardLoad, helpIcon } from '../core/ui.js';
+import { roleText } from '../core/elements.js';
+import { revealFirstRow } from '../core/reveal.js';
+import { categoryName, statusBadge, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineCell, severityCell, issueDensityCell } from '../core/format.js';
 import { categoryColors } from '../core/charts.js';
 import { renderAiInline } from '../core/markdown-lite.js';
 import { bindRangeChips, setActiveChip } from '../core/date-range.js';
+import { createSeqGuard } from '../core/async-guards.js';
+import { safeStorage } from '../core/storage.js';
 
-let currentDays = Number(localStorage.getItem('lf.dashboard.days')) || 7;
+let currentDays = Number(safeStorage.get('lf.dashboard.days')) || 7;
+const loadGuard = createSeqGuard();      // 連點期間切換時，慢的舊回應不得蓋掉新結果
+const aiFocusGuard = createSeqGuard();
+
+// 兩個區域各一顆揭露鈕；重新渲染前要釋放舊格線上的 observer
+const reveals = {};
+
+function mountReveal(name, options) {
+    reveals[name]?.dispose();
+    reveals[name] = options ? revealFirstRow({ key: `dashboard-${name}`, ...options }) : null;
+}
+
+// 清單受檢視權、期間與顯示設定限制：空清單一律同一句，不各寫一種說法
+const EMPTY_SCOPE_HINT = '僅代表目前可見的分析結果；未回報、未分析或隱藏的項目不代表沒有問題。';
+
+const DAY_RISK_HELP = '日風險等級由批次分析（規則／趨勢／關聯訊號）算定，不受「層級與顯示」設定影響；顯示範圍受「日風險等級顯示」設定影響。';
 
 async function load() {
     // serverAdmin 沒有業務資料檢視能力（§6.2 最小授權），儀表板會是一片空白——
@@ -25,114 +44,80 @@ async function load() {
         return;
     }
 
+    const seq = loadGuard.next();
+    // 風險類型的揭露鈕在卡片標頭（不在會被換成骨架列的格線容器裡）：載入中先收掉，失敗時才不會留著一顆沒有對象的按鈕
+    mountReveal('categories', null);
     renderLoading(document.getElementById('dashboard-categories'), 3);
     renderLoading(document.getElementById('dashboard-issues'), 3);
     renderLoading(document.getElementById('dashboard-hosts'), 4);
     renderLoading(document.getElementById('dashboard-group-risk'), 3);
 
-    const [data, user, displaySettings] = await Promise.all([
-        api.get(`/api/dashboard/summary?days=${currentDays}`),
-        getCurrentUser(),
-        getDisplaySettings()
-    ]);
+    let data, user, displaySettings, myBadge;
+    try {
+        [data, user, displaySettings, myBadge] = await Promise.all([
+            api.get(`/api/dashboard/summary?days=${currentDays}`),
+            getCurrentUser(),
+            getDisplaySettings(),
+            // 我的交辦單數字走既有聚合端點，不動儀表板後端 DTO；失敗就不顯示那張卡（靜默）
+            api.get('/api/handlers/me/badge', { silent: true }).catch(() => null)
+        ]);
+    } catch (err) {
+        // 過期請求的失敗不處理：失敗態只該屬於最新一次載入，否則會把新結果換成「載入失敗」
+        if (!loadGuard.isCurrent(seq)) return;
+        throw err;
+    }
+
+    // 回應回來時已有更新的載入（又切了期間）就整份丟掉，不得寫入任何頁面狀態
+    if (!loadGuard.isCurrent(seq)) return;
 
     document.getElementById('dashboard-range').textContent = `${data.from} ～ ${data.to}`;
 
-    renderBanner(data);
-    renderKpi(data, user, displaySettings);
+    renderAdminTodo(data);
+    renderBanner(data, user);
+    renderKpi(data, user, displaySettings, myBadge);
     renderCategories(data);
     renderTopIssues(data);
     renderHosts(data);
-    renderGroupRisk(data);
+    renderGroupRisk(data, user);
 
     loadAiFocus();   // AI 今日焦點：非同步、失敗靜默，不擋主畫面
-    startRunActivityWatch();  // 執行中告示（S-3）：同上，失敗靜默
-}
-
-/**
- * 執行中告示（docs/archive/SCALE-FIX-PLAN-2026-08-06.md S-3）。
- *
- * 分析與網站跑在同一個行程（本輪定案不拆獨立 worker），6000 台環境下一跑就是數小時，
- * 期間整站回應變慢是**設計上接受的代價**。代價本身沒問題，「使用者不知道為什麼」才有問題——
- * 沒有這行告示，慢就等於故障，變成客服電話。
- *
- * 只在真的有在跑時才顯示；跑完自動消失並停止輪詢，不留殘影也不長期打 API。
- */
-let runActivityTimer = null;
-
-function startRunActivityWatch() {
-    if (runActivityTimer) return;   // 切換期間會重新 load()，不要疊出第二個計時器
-    refreshRunActivity();
-    // 30 秒：這行字只需要「大致上是對的」，分析動輒數小時，更密集只是白發請求
-    runActivityTimer = setInterval(refreshRunActivity, 30000);
-}
-
-async function refreshRunActivity() {
-    const container = document.getElementById('dashboard-run-activity');
-    if (!container) return;
-
-    let activity;
-    try {
-        activity = await api.get('/api/run-activity', { silent: true });
-    } catch {
-        // 刻意不清掉計時器：API 偶發失敗不代表分析結束，停掉會讓告示再也不出現。
-        // 純加值資訊，失敗就當作沒在跑——不要為了一行告示在畫面上留錯誤訊息
-        container.replaceChildren();
-        return;
-    }
-
-    if (!activity?.isRunning) {
-        container.replaceChildren();
-        clearInterval(runActivityTimer);
-        runActivityTimer = null;
-        return;
-    }
-
-    const bar = document.createElement('div');
-    bar.className = 'alert alert-info d-flex align-items-center gap-2 py-2 mb-3';
-    bar.setAttribute('role', 'status');       // 進行中狀態用 status（polite），不是 alert——
-    bar.setAttribute('aria-live', 'polite');  // 這不是需要打斷讀屏的緊急訊息
-
-    const spinner = document.createElement('span');
-    spinner.className = 'spinner-border spinner-border-sm flex-shrink-0';
-    spinner.setAttribute('aria-hidden', 'true');
-    bar.appendChild(spinner);
-
-    // 有分母才講「第 N/M」——Total=0 代表還在掃描/清理階段，這時報進度是假的
-    const progressText = activity.total > 0
-        ? `分析進行中（第 ${formatNumber(activity.done)}／${formatNumber(activity.total)} ${activity.unitText || ''}）`
-        : '分析進行中';
-
-    const text = document.createElement('span');
-    text.textContent = `${progressText}，畫面回應可能較慢。資料仍是完整的，分析完成後會自動恢復。`;
-    bar.appendChild(text);
-
-    container.replaceChildren(bar);
 }
 
 /**
  * AI 今日焦點（docs/archive/HISTORY.md §6 W1-1）：純加值。
  * AI 不可用或回空時整卡不顯示——不留「載入失敗」的殘影。
  */
+function renderAiFocusResting(container, err) {
+    const seconds = err.retryAfterSeconds;
+    const card = document.createElement('div');
+    card.className = 'lf-card mb-3';
+    const body = document.createElement('div');
+    body.className = 'lf-card__body lf-text-meta';
+    body.textContent = seconds
+        ? `AI 暫時休息，約 ${seconds} 秒後再試。`
+        : 'AI 暫時休息，請稍後再試。';
+    card.appendChild(body);
+    container.replaceChildren(card);
+}
+
 async function loadAiFocus() {
     const container = document.getElementById('dashboard-ai-focus');
     container.replaceChildren();
+    const seq = aiFocusGuard.next();
 
     // AI 未設定時直接不打 today-focus（避免每次進儀表板都白發一次請求，docs/archive/FEEDBACK-7-PLAN.md）
-    let status;
-    try {
-        status = await api.get('/api/ai/status', { silent: true });
-    } catch {
-        return;
-    }
-    if (!status?.available) return;
+    if (!await getAiAvailable()) return;
+    if (!aiFocusGuard.isCurrent(seq)) return;
 
     let focus;
     try {
         focus = await api.get(`/api/ai/today-focus?days=${currentDays}`, { silent: true });
-    } catch {
+    } catch (err) {
+        // 被每人節流擋下不是「AI 不可用」：卡片留著並說明稍後會好，不要讓它無聲消失
+        if (aiFocusGuard.isCurrent(seq) && err?.status === 429) renderAiFocusResting(container, err);
         return;
     }
+    if (!aiFocusGuard.isCurrent(seq)) return;
     if (!focus || !focus.items || focus.items.length === 0) return;
 
     const card = document.createElement('div');
@@ -182,7 +167,7 @@ function renderServerAdminGuide() {
     for (const id of ['dashboard-kpi', 'dashboard-ai-focus']) {
         document.getElementById(id)?.replaceChildren();
     }
-    for (const id of ['dashboard-categories', 'dashboard-hosts']) {
+    for (const id of ['dashboard-categories', 'dashboard-issues', 'dashboard-hosts']) {
         document.getElementById(id)?.closest('.row')?.classList.add('d-none');
     }
     for (const el of document.querySelectorAll('[data-range]')) el.closest('.btn-group')?.classList.add('d-none');
@@ -199,7 +184,7 @@ function renderServerAdminGuide() {
     body.appendChild(title);
 
     const intro = document.createElement('p');
-    intro.className = 'text-muted mb-3';
+    intro.className = 'lf-text-meta mb-3';
     intro.textContent = '此帳號的用途是「指派 admin 成員」與「AD／資料庫停擺時的救援入口」，'
         + '依最小授權原則刻意只有維護與稽核能力，不檢視業務資料——所以儀表板、問題查詢、報表對它是空白，這是正常的。';
     body.appendChild(intro);
@@ -209,7 +194,7 @@ function renderServerAdminGuide() {
     for (const [strongText, rest] of [
         ['要檢視業務資料（儀表板／問題查詢／報表）：', '請以具 admin 權限的帳號登入。測試模式下可用帳號 demo-admin（顯示名稱「測試管理員」）直接登入，免密碼。'],
         ['要指派正式管理者：', '到左側「系統管理 › 使用者」新增或編輯帳號，將對象加入 admin 群組後，即可用該帳號登入操作全站。'],
-        ['正式環境：', '請將 Auth:Provider 改為 Ldap 並依 docs/WEB-SPEC.md §5／§6.2 設定，本測試管理員不會在正式模式下建立。']
+        ['正式環境：', '請把設定檔 appsettings.json 的 Auth:Provider 設為 Ad，再到左側「系統管理 › 設定」的「AD 驗證」頁籤填入 AD 連線資料；本測試管理員不會在正式模式下建立。']
     ]) {
         const li = document.createElement('li');
         li.className = 'mb-2';
@@ -224,10 +209,91 @@ function renderServerAdminGuide() {
     container.replaceChildren(card);
 }
 
-/** 全綠時明確說「沒事」——空白畫面無法讓人分辨「沒問題」與「沒載入」 */
-function renderBanner(data) {
+/**
+ * 「需要你處理」的項目（只列數字不是 0 的類別），順序：昨晚取數結果、今天新上報、上報逾期、可派未派、派不出去、
+ * 沒有收件人、處理人已停用或暫停、反覆復發、未分組主機。資料與交辦總覽提醒區同一個彙整（AdminReminderDto）。
+ * 每項帶連到處理點的路徑（href 由呼叫端以 appUrl 組）。
+ */
+function adminTodoItems(todo, pendingDispatch) {
+    const items = [];
+    const n = value => value ?? 0;
+    const add = (count, text, href) => { if (count > 0) items.push({ text, href }); };
+    add(n(todo.fetchFailedCount), '最近一趟取數失敗', '/runs');
+    add(n(todo.newEscalatedCount), `今天新上報 ${formatNumber(n(todo.newEscalatedCount))} 筆`, '/work-orders?status=escalated');
+    add(n(todo.escalatedCount), `上報逾期 ${formatNumber(n(todo.escalatedCount))} 筆`, '/work-orders?status=escalated');
+    add(n(todo.dispatchableCount), `可派未派 ${formatNumber(n(todo.dispatchableCount))} 個問題`, '/work-orders?section=dispatchable#gaps');
+    // 待派問題太多、算不出可派數字時，仍要讓管理員知道去縮小期間
+    if (pendingDispatch?.tooLarge) items.push({ text: '待派問題太多，請縮小期間', href: '/work-orders#gaps' });
+    add(n(todo.unassignableCount), `派不出去 ${formatNumber(n(todo.unassignableCount))} 個問題`, '/work-orders?section=unassignable#gaps');
+    add(n(todo.noRecipientCount), `上報沒有收件人 ${formatNumber(n(todo.noRecipientCount))} 筆`, '/work-orders?status=escalated');
+    add(n(todo.inactiveHandlerCount), `處理人已停用或暫停、仍有單 ${formatNumber(n(todo.inactiveHandlerCount))} 人`, '/work-orders?status=active&handlerInactive=1');
+    add(n(todo.recurrenceCount), `反覆復發 ${formatNumber(n(todo.recurrenceCount))} 筆`, '/work-orders?status=active');
+    add(n(todo.ungroupedHostCount), `未分組主機 ${formatNumber(n(todo.ungroupedHostCount))} 台`, '/admin/hosts?status=ungrouped');
+    return items;
+}
+
+/** 儀表板頂端「需要你處理」一列：具 Assign 才有（後端對 Manager、Dev 不回 adminTodo）；全部為 0 收成一行文字 */
+function renderAdminTodo(data) {
+    const container = document.getElementById('dashboard-todo');
+    if (!container) return;
+    container.replaceChildren();
+    const todo = data.adminTodo;
+    if (!todo || !todo.todoIncluded) return;
+
+    const items = adminTodoItems(todo, data.pendingDispatch);
+    const row = document.createElement('div');
+    row.className = 'lf-hint mb-3 d-flex flex-wrap align-items-center gap-3';
+    row.setAttribute('role', 'status');
+    if (items.length === 0) {
+        row.appendChild(roleText('lf-text-meta', '目前沒有需要你處理的項目'));
+        container.appendChild(row);
+        return;
+    }
+    row.appendChild(roleText('lf-text-label', '需要你處理'));
+    const list = document.createElement('ul');
+    list.className = 'list-unstyled d-flex flex-wrap align-items-center gap-3 mb-0';
+    for (const item of items) {
+        const li = document.createElement('li');
+        li.className = 'lf-list-row';
+        const link = document.createElement('a');
+        link.href = appUrl(item.href);
+        link.textContent = item.text;
+        li.appendChild(link);
+        list.appendChild(li);
+    }
+    row.appendChild(list);
+    container.appendChild(row);
+}
+
+/** 說明可見資料與分析範圍，避免把空資料當成健康結論。 */
+function renderBanner(data, user) {
     const container = document.getElementById('dashboard-banner');
 
+    // 可見主機為 0 的一般使用者：不是「沒事」而是「沒有權限」，說清楚原因與找誰
+    // （具 Maintain 者自己就能設定授權，不需要這句）
+    if (data.totalHosts === 0 && !hasCapability(user, 'Maintain')) {
+        const hint = document.createElement('div');
+        hint.className = 'lf-hint mb-3';
+        hint.setAttribute('role', 'status');
+        hint.append(icon('info-circle'), document.createTextNode(
+            '你目前沒有任何主機的檢視權限，所以這裡沒有資料。請聯絡系統管理員為你設定部門群組授權。'));
+        container.replaceChildren(hint);
+        return;
+    }
+
+    // 只有 PRTG 訊號的主機日（當日沒有日誌分析）不算分析主機日，但有風險時仍要往下顯示
+    if (data.totalHosts === 0 || (data.analyzedHostDays === 0 && !(data.prtgOnlyHostDays > 0))) {
+        const hint = document.createElement('div');
+        hint.className = 'lf-hint mb-3'; hint.setAttribute('role', 'status');
+        hint.textContent = data.totalHosts === 0 ? '尚無可見主機，請先設定 NetIQ 主機與授權。'
+            : '本期沒有可顯示的分析紀錄；尚無法判斷風險，請檢查取數與顯示範圍。';
+        container.replaceChildren(hint); return;
+    }
+    if (data.pendingRiskReviewDays > 0) {
+        const hint = document.createElement('div'); hint.className = 'lf-hint mb-3'; hint.setAttribute('role', 'status');
+        hint.textContent = `本期 ${data.pendingRiskReviewDays} 個主機日的風險待重評；保留原等級以免遺漏，不能視為已確認故障或正常。請由維護人員查閱 PRTG 歷史風險重評清單。`;
+        container.replaceChildren(hint); return;
+    }
     if (data.highRiskDays > 0 || data.mediumRiskDays > 0) {
         container.replaceChildren();
         return;
@@ -237,13 +303,13 @@ function renderBanner(data) {
     banner.className = 'lf-card lf-card--ok mb-3';
     banner.innerHTML = `
         <div class="lf-card__body text-center py-4">
-            <div class="fs-4 fw-semibold text-success mb-1">本期無風險訊號</div>
-            <div class="text-muted">規則、趨勢與關聯層皆未偵測到異常。</div>
+            <div class="fs-4 fw-semibold mb-1">已分析資料未顯示風險訊號</div>
+            <div class="lf-text-meta">僅代表目前可見的分析結果；未回報、涵蓋缺口與隱藏項目仍須檢查。</div>
         </div>`;
     container.replaceChildren(banner);
 }
 
-function renderKpi(data, user, displaySettings) {
+function renderKpi(data, user, displaySettings, myBadge) {
     // docs/archive/FEEDBACK-3-PLAN.md #8：日風險等級顯示設定。後端已在 RecordRepository 這一咽喉
     // 過濾掉被隱藏等級的紀錄，data.mediumRiskDays 本來就會是 0——但「0」與「被藏起來」是
     // 兩件事，這裡整卡不顯示，不讓「0」被誤讀成「這期間真的沒有中風險日」
@@ -251,38 +317,42 @@ function renderKpi(data, user, displaySettings) {
 
     const cards = [
         {
+            group: 'risk',
             label: '高風險日',
             value: data.highRiskDays,
             variant: data.highRiskDays > 0 ? 'danger' : 'secondary',
             // 日風險等級由批次分析算定，不受「設定 > 層級與顯示」的問題嚴重度設定影響（docs/archive/HISTORY.md #5）；
             // 顯示範圍另受「日風險等級顯示」設定影響（docs/archive/FEEDBACK-3-PLAN.md #8）
-            hint: '日風險等級由批次分析（規則／趨勢／關聯訊號）算定，不受「層級與顯示」設定影響；顯示範圍受「日風險等級顯示」設定影響。',
-            url: `/records?riskLevels=${encodeURIComponent('高')}&from=${data.from}&to=${data.to}`
+            title: DAY_RISK_HELP,
+            url: recordsUrl({ riskLevels: '高', from: data.from, to: data.to })
         }
     ];
 
     if (visibleDayRisk.has('中')) {
         cards.push({
+            group: 'risk',
             label: '中風險日',
             value: data.mediumRiskDays,
             variant: data.mediumRiskDays > 0 ? 'warning' : 'secondary',
-            hint: '日風險等級由批次分析（規則／趨勢／關聯訊號）算定，不受「層級與顯示」設定影響；顯示範圍受「日風險等級顯示」設定影響。',
-            url: `/records?riskLevels=${encodeURIComponent('中')}&from=${data.from}&to=${data.to}`
+            title: DAY_RISK_HELP,
+            url: recordsUrl({ riskLevels: '中', from: data.from, to: data.to })
         });
     }
 
     cards.push(
         {
+            group: 'risk',
             label: '監控主機數',
             value: data.totalHosts,
             variant: 'secondary',
             url: null
         },
         {
+            group: 'risk',
             label: '涵蓋率缺口天數',
             value: data.coverageGapDays,
             variant: data.coverageGapDays > 0 ? 'warning' : 'secondary',
-            hint: '資料不完整或 Security log 未讀取的日子',
+            title: '資料不完整或 Security log 未讀取的日子',
             url: null
         }
     );
@@ -291,32 +361,59 @@ function renderKpi(data, user, displaySettings) {
     // 大數字改問題口徑（回饋十九輪批次D2，外部審查§一-2）：「未處理 1,340」（風險日數）
     // 在兩千台環境對使用者等於沒有資訊，改成「未處理問題 X 個」——有幾個不同的問題要處理，
     // 副標才是影響台數與風險日數（data.todo 的既有日數，退居輔助角色）
-    const todoExtra = document.createElement('div');
-    todoExtra.className = 'small text-muted';
-    todoExtra.textContent = `影響 ${formatNumber(data.issueTodo.affectedHostCount)} 台．未處理風險日 ${formatNumber(data.todo.openCount + data.todo.inProgressCount)}`;
+    const todoSub = todoCardSub(data.issueTodo, data.todo);
     cards.push({
+        group: 'todo',
         label: data.issueTodo.overdueIssueCount > 0 ? `未處理問題（逾期 ${data.issueTodo.overdueIssueCount}）` : '未處理問題',
         value: data.issueTodo.openIssueCount,
         variant: data.issueTodo.overdueIssueCount > 0 ? 'danger' : (data.issueTodo.openIssueCount > 0 ? 'warning' : 'secondary'),
         // 三級全帶＝不按問題嚴重度篩：這張卡數的是「未處理問題」不分嚴重度，
         // 依問題視角的 chip 是嚴重度語意，只帶高中會把低嚴重度的未處理問題濾掉
-        url: `/records?view=issue&statuses=open&riskLevels=${encodeURIComponent('高,中,低')}&from=${data.from}&to=${data.to}`,
-        extra: todoExtra
+        url: recordsUrl({ view: 'issue', statuses: 'open', riskLevels: '高,中,低', from: data.from, to: data.to }),
+        sub: todoSub
     });
+
+    // 待派工問題（具 Assign 者，後端才填 pendingDispatch）：管理者早上要知道「有多少問題沒人接」。
+    // 資料同交辦總覽待派頁籤的試跑（近 7 天）；點卡直接進該頁籤（#gaps）。null 時不建卡。
+    if (data.pendingDispatch) {
+        const pd = data.pendingDispatch;
+        cards.push({
+            group: 'todo',
+            label: '待派工問題',
+            value: pd.tooLarge ? '超過上限' : (pd.issueCount ?? 0),   // 字串值不可進 formatNumber（渲染處只格式化數值）
+            variant: pd.tooLarge || (pd.issueCount ?? 0) > 0 ? 'warning' : 'secondary',
+            hint: pendingDispatchHint(pd),
+            // kpiStrip 內才套 appUrl（只加站台前綴、保留 hash）；work-orders 的頁籤列以 hash 選頁籤
+            url: '/work-orders#gaps'
+        });
+    }
+
+    // 我的交辦單：排在待派工之後。管理者同時有兩張卡時第一排先看「有多少問題沒人接」；
+    // 處理人沒有待派工卡，這張自然緊接「未處理問題」。
+    // 沒有 Handle 能力的角色動不了手，這張卡對他們只是噪音，不顯示。
+    if (myBadge && hasCapability(user, 'Handle')) {
+        cards.push({
+            group: 'todo',
+            label: '我的交辦單',
+            value: myBadge.activeWorkOrders ?? 0,
+            // 0 張時仍顯示（處理人看到「0 張」是有意義的），只是不用強調色
+            variant: (myBadge.overdueMembers ?? 0) > 0 ? 'danger'
+                : ((myBadge.activeWorkOrders ?? 0) > 0 ? 'primary' : 'secondary'),
+            hint: `${formatNumber(myBadge.activeMembers ?? 0)} 台；`
+                + `逾期 ${formatNumber(myBadge.overdueMembers ?? 0)} 台、`
+                + `未回覆 ${formatNumber(myBadge.unrepliedWorkOrders ?? 0)} 張`,
+            url: `/handlers/${user.userId}`
+        });
+    }
 
     // 未回報主機計數卡（§5.4 D-4）：兩千台規模下逐台列出可能是數百筆，
     // 改成計數卡＋下鑽到主機頁的「未回報」篩選（該頁有分頁與搜尋）。
     // 0 台時照常顯示，不換成空狀態插圖（KPI 卡列慣例）。
-    cards.push({
-        label: '未回報主機',
-        value: data.silentHostsCount,
-        variant: data.silentHostsCount > 0 ? 'danger' : 'secondary',
-        hint: '沒回報 ≠ 沒問題',
-        url: '/admin/hosts?status=silent'
-    });
+    cards.push(silentHostsCard(data, user));
 
     if (data.pendingPermissionChanges > 0 && hasCapability(user, 'ConfirmPermission')) {
         cards.push({
+            group: 'security',
             label: '權限異動待確認',
             value: data.pendingPermissionChanges,
             variant: 'warning',
@@ -326,38 +423,122 @@ function renderKpi(data, user, displaySettings) {
 
     if (data.recentLoginFailures !== null && data.recentLoginFailures !== undefined) {
         cards.push({
+            group: 'security',
             label: '24 小時登入失敗',
             value: data.recentLoginFailures,
             variant: data.recentLoginFailures > 0 ? 'warning' : 'secondary',
-            url: '/audit?result=Denied'
+            hint: '明細含昨天全日',
+            url: loginFailuresUrl()
         });
     }
 
-    const container = document.getElementById('dashboard-kpi');
-    container.replaceChildren();
-
-    for (const card of cards) {
-        const col = document.createElement('div');
-        col.className = 'col-6 col-lg';
-        col.appendChild(statCard({
-            value: formatNumber(card.value),
+    // 三組：風險概況／待處理／權限與安全。副標只放含資料或口徑的句子，說明文字原則見 WEB-SPEC §8.6a
+    const groups = [
+        { key: 'risk', title: '風險概況', help: helpIcon(DAY_RISK_HELP) },
+        { key: 'todo', title: '待處理' },
+        { key: 'security', title: '權限與安全' }
+    ].map(g => ({
+        title: g.title,
+        help: g.help,
+        cards: cards.filter(card => card.group === g.key).map(card => ({
+            value: typeof card.value === 'string' ? card.value : formatNumber(card.value),
             label: card.label,
             variant: card.variant,
             url: card.url,
-            hint: card.hint,
-            extra: card.extra
-        }));
-        container.appendChild(col);
+            sub: card.sub ?? card.hint,
+            title: card.title ?? card.hint,
+            detail: card.detail
+        }))
+    }));
+
+    const container = document.getElementById('dashboard-kpi');
+    const strip = kpiStrip(groups, { singleRow: true });
+    container.replaceChildren(strip);
+    mountKpiReveal(strip, container, new Set(cards.filter(c => c.variant === 'danger').map(c => c.label)));
+}
+
+/**
+ * 24 小時登入失敗卡的下鑽網址：稽核頁只能依日期篩選，所以帶「昨天～今天」（本地日期）涵蓋卡片的 24 小時窗。
+ * 登入失敗的結果有 Failed（密碼錯、AD 失敗、查無帳號）與 Denied（帳號停用）兩種，因此只指定動作、不帶結果。
+ * now 預設為現在，測試傳入固定時鐘。
+ */
+function loginFailuresUrl(now = new Date()) {
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    return `/audit?actions=login_failed&from=${toLocalDateString(yesterday)}&to=${toLocalDateString(now)}`;
+}
+
+/**
+ * 未回報主機卡。目的地（主機頁的「未回報」篩選）需要 Maintain：有 Maintain 才是連結；
+ * 其他角色不可點，改在卡片內可見地列出可見範圍內未回報的主機名（API 最多帶 5 台，超過寫「等 N 台」），提示文字（title）保留同一份。
+ */
+function silentHostsCard(data, user) {
+    const card = {
+        group: 'todo',
+        label: '未回報主機',
+        value: data.silentHostsCount,
+        variant: data.silentHostsCount > 0 ? 'danger' : 'secondary',
+        hint: data.silentHostsPrtgDownCount > 0
+            ? `其中 ${formatNumber(data.silentHostsPrtgDownCount)} 台有 PRTG 監測項目異常`
+            : undefined,
+        title: '沒回報 ≠ 沒問題'
+    };
+
+    if (hasCapability(user, 'Maintain')) {
+        card.url = '/admin/hosts?status=silent';
+        return card;
     }
+
+    const names = data.silentHostNames ?? [];
+    if (data.silentHostsCount > 0 && names.length > 0) {
+        const more = data.silentHostsCount > names.length ? ` 等 ${formatNumber(data.silentHostsCount)} 台` : '';
+        card.detail = `未回報：${names.join('、')}${more}`;
+        card.title = `${card.title}\n${card.detail}`;
+    }
+    return card;
+}
+
+/**
+ * 待派工問題卡的副標：卡片的數字＝「可以派」＋「派不出去」兩段相加；「不會派」（嚴重度未達、不再打擾）不計。
+ * 兩段分開寫出來，管理員一眼分得出「按立即派工會派出去幾個」與「卡在授權或派工池的幾個」。
+ */
+function pendingDispatchHint(pd) {
+    if (pd.tooLarge) return '超過上限，請到待派頁縮小期間';
+    const dispatchable = pd.dispatchableIssueCount ?? 0;
+    const unassignable = pd.unassignableIssueCount ?? 0;
+    if (dispatchable === 0 && unassignable === 0) return '近 7 天沒人接的問題';
+    return `可以派 ${formatNumber(dispatchable)} 個、派不出去 ${formatNumber(unassignable)} 個`;
+}
+
+/**
+ * 「未處理問題」卡副標：影響台數與下鑽（問題查詢 distinctHostCount）同口徑——
+ * 這些未處理問題所影響的全部主機（含其中已有人處理的）；風險日拆成「未處理 N、處理中 M」兩個數字，
+ * 不再相加成一個看不出差別的總數。
+ */
+function todoCardSub(issueTodo, todo) {
+    return `影響 ${formatNumber(issueTodo.affectedHostCount)} 台．風險日未處理 ${formatNumber(todo.openCount)}、處理中 ${formatNumber(todo.inProgressCount)}`;
+}
+
+/** 告警卡＝建卡時 variant 為 danger 的卡（以標籤對應，不看樣式類別，換角色類別不會讓「藏起來的告警數」靜默變 0） */
+function mountKpiReveal(strip, container, alertLabels) {
+    mountReveal('kpi', {
+        grids: [...strip.querySelectorAll('.lf-kpi-grid')],
+        host: container,
+        noun: '項指標',
+        isAlert: card => alertLabels.has(card.querySelector('.lf-stat__label')?.textContent),
+        // 收合時三組等寬（只看展開狀態，不看量測結果，沒有量測→寬度→量測的回授）
+        onCollapsedChange: expanded => strip.classList.toggle('lf-kpi-strip--collapsed', !expanded)
+    });
 }
 
 function renderCategories(data) {
     const container = document.getElementById('dashboard-categories');
 
     if (data.categories.length === 0) {
+        mountReveal('categories', null);
         renderEmpty(container, {
-            title: '本期沒有問題訊號',
-            hint: '規則層、趨勢層與關聯層皆未命中。'
+            title: '本期可見資料未列出問題訊號',
+            hint: EMPTY_SCOPE_HINT
         });
         return;
     }
@@ -375,7 +556,7 @@ function renderCategories(data) {
         // 落在依問題視角——與 renderTopIssues 的下鑽連結（見下方，同一個 view=issue 慣例）
         // 保持一致，否則帶著 categories 參數進頁會被 §10 的「帶參數預設回明細」規則接住，
         // 使用者點一個問題類別的卡片，看到的卻是逐筆明細而非依問題分組。
-        link.href = appUrl(`/records?view=issue&categories=${category.category}&riskLevels=${encodeURIComponent('高,中,低')}&from=${data.from}&to=${data.to}`);
+        link.href = appUrl(recordsUrl({ view: 'issue', categories: category.category, riskLevels: '高,中,低', from: data.from, to: data.to }));
 
         // 嚴重度驅動顯著性：命中「重大」旗標加紅邊、High 加黃邊（§8.2 原則 1；
         // docs/archive/HISTORY.md #1 B1 三級化後 criticalCount 恆為 0，改看 elevatesCount）
@@ -387,7 +568,7 @@ function renderCategories(data) {
         card.innerHTML = `
             <div class="lf-card__body">
                 <div class="d-flex align-items-center gap-2 mb-2">
-                    <span class="d-inline-block rounded-circle" style="width:10px;height:10px"></span>
+                    <span class="d-inline-block rounded-circle lf-swatch lf-swatch--sm"></span>
                     <span class="fw-semibold"></span>
                 </div>
                 <div class="d-flex align-items-baseline gap-1 mb-1">
@@ -395,12 +576,12 @@ function renderCategories(data) {
                     <span class="lf-stat__label">個問題</span>
                 </div>
                 <div class="lf-stat__label mb-1 category-hosts"></div>
-                <div class="small text-muted mb-2 category-cumulative"></div>
+                <div class="lf-text-meta mb-2 category-cumulative"></div>
                 <div class="small category-severity"></div>
             </div>`;
 
-        card.querySelector('span.rounded-circle').style.background = colors[category.category] ?? 'var(--lf-cat-other)';
-        card.querySelector('span.fw-semibold').textContent = CATEGORY_NAMES[category.category] ?? category.category;
+        card.querySelector('span.rounded-circle').style.setProperty('--lf-swatch', colors[category.category] ?? 'var(--lf-cat-other)');
+        card.querySelector('span.fw-semibold').textContent = categoryName(category.category);
         // 大數字＝去重問題類型數（同一個問題不論出現在幾台主機、幾天，都只算一項）；
         // 第二行＝相異存活主機數；
         // 第三行＝期間累計出現次數（主機×日）
@@ -418,6 +599,13 @@ function renderCategories(data) {
     }
 
     container.replaceChildren(grid);
+    // 揭露鈕放在「風險類型」卡片標頭右側：放在格線下方時它會獨自占一列、孤立在右下角
+    mountReveal('categories', {
+        grids: [grid],
+        host: container.closest('.lf-card').querySelector(':scope > .lf-card__header'),
+        noun: '類',
+        isAlert: link => link.querySelector('.lf-card--critical') !== null
+    });
 }
 
 /**
@@ -455,28 +643,30 @@ function renderTopIssues(data) {
     // 背景整理中的提示放在**表格容器之外**——renderTable 會 replaceChildren，
     // 塞在同一個容器裡會被下一次渲染吃掉
     renderStatsPendingNote('dashboard-issues-pending', data);
-    renderConcludedNote('dashboard-issues-concluded', data.concludedTopIssueCount);
+    renderConcludedNote('dashboard-issues-concluded', data.concludedTopIssueCount, data.mutedIssueCount);
 
     renderTable(document.getElementById('dashboard-issues'), {
+        // 欄寬規則（DESIGN-SYSTEM §8.4a）：「問題」是吸收欄，其餘短值欄依內容收緊——
+        // 均攤時 2K 下欄與欄之間空 150～250px
         columns: [
-            { title: '問題', render: i => issueNameCell(i) },
-            { title: '分數', className: 'text-end', render: i => issuePriorityScoreCell(i) },
-            { title: '嚴重度', render: i => issueSeverityCell(i) },
-            { title: '主機數', className: 'text-end', render: i => issueHostCell(i) },
-            { title: '未處理', className: 'text-end', render: i => issueOpenCell(i) },
+            { title: '問題', className: 'lf-minw-lg', render: i => issueNameCell(i) },
+            { title: '分數', className: 'text-end lf-col-nowrap', render: i => issuePriorityScoreCell(i) },
+            { title: '嚴重度', className: 'lf-col-nowrap', render: i => severityCell(i.maxSeverity, i.elevatesDayRisk) },
+            { title: '主機數', className: 'text-end lf-col-nowrap', render: i => issueHostCell(i) },
+            { title: '未處理', className: 'text-end lf-col-nowrap', render: i => issueOpenCell(i) },
             // 機房級基準線（回饋十九輪批次G1）：與問題查詢「依問題」共用 format.js 的同一個 cell
-            { title: 'vs 基準', className: 'text-nowrap', render: i => issueBaselineCell(i) },
-            { title: '本期首見', className: 'text-nowrap', render: i => issueSpanCell(i) },
-            { title: '首見（機房）', className: 'text-nowrap', render: i => issueFleetFirstSeenCell(i) },
-            { title: '出現密度', className: 'text-end text-nowrap', render: i => issueDensityCell(i) },
-            { title: '變化', className: 'text-end text-nowrap', render: i => issueChangeCell(i) },
-            { title: '總次數', className: 'text-end', render: i => formatNumber(i.totalCount) }
+            { title: 'vs 基準', className: 'lf-col-nowrap', render: i => issueBaselineCell(i) },
+            { title: '本期首見', className: 'lf-col-nowrap', render: i => issueSpanCell(i) },
+            { title: '首見（機房）', className: 'lf-col-nowrap', render: i => issueFleetFirstSeenCell(i) },
+            { title: '出現密度', className: 'text-end lf-col-nowrap', render: i => issueDensityCell(i, { layout: 'row' }) },
+            { title: '變化', className: 'text-end lf-col-nowrap', render: i => issueChangeCell(i) },
+            { title: '總次數', className: 'text-end lf-col-nowrap', render: i => formatNumber(i.totalCount) }
         ],
         rows: data.topIssues,
         // 帶 view=issue 明確指定視角（帶參數時預設會回到明細視角），期間沿用本頁的區間
-        rowHref: i => `/records?view=issue&source=${encodeURIComponent(i.source)}&eventId=${i.eventId}` +
-                      `&riskLevels=${encodeURIComponent('高,中,低')}&from=${data.from}&to=${data.to}`,
-        empty: { title: '本期沒有重點問題', hint: '期間內沒有偵測到任何問題事件。' }
+        rowHref: i => recordsUrl({ view: 'issue', source: i.source, eventId: i.eventId,
+                                  riskLevels: '高,中,低', from: data.from, to: data.to }),
+        empty: { title: '本期可見資料未列出重點問題', hint: EMPTY_SCOPE_HINT }
     });
 }
 
@@ -485,11 +675,13 @@ function renderTopIssues(data) {
  * 但悄悄少幾筆會讓人以為問題變少了——卡底把數字誠實說出來。
  * 同 renderStatsPendingNote，容器在表格外，不會被 renderTable 的 replaceChildren 清掉。
  */
-function renderConcludedNote(containerId, concludedCount) {
+function renderConcludedNote(containerId, concludedCount, mutedCount) {
     const el = document.getElementById(containerId);
     if (!el) return;
 
-    if (!concludedCount) {
+    const c = concludedCount > 0 ? concludedCount : 0;
+    const m = mutedCount > 0 ? mutedCount : 0;
+    if (!c && !m) {
         el.classList.add('d-none');
         el.textContent = '';
         return;
@@ -498,8 +690,11 @@ function renderConcludedNote(containerId, concludedCount) {
     // 用 classList 增減而不是整個蓋掉 className——容器在 cshtml 帶著 px-3 pb-2 的排版 class，
     // 蓋掉會讓這行文字貼齊卡片左緣（批次I 體檢修正）
     el.classList.remove('d-none');
-    el.classList.add('small', 'text-muted');
-    el.textContent = `另有 ${concludedCount} 個問題已有結論（未列入）`;
+    el.classList.add('lf-text-meta');
+    // 靜音中的問題同樣不列入（docs/archive/FEEDBACK-47-PLAN.md 15.3 (2)）；儀表板給所有角色看，不加連結
+    if (c && m) el.textContent = `另有 ${c} 個問題已有結論、${m} 個靜音中（未列入）`;
+    else if (c) el.textContent = `另有 ${c} 個問題已有結論（未列入）`;
+    else el.textContent = `另有 ${m} 個問題靜音中（未列入）`;
 }
 
 /**
@@ -528,9 +723,9 @@ function issueNameCell(issue) {
     const wrap = document.createElement('div');
 
     const title = document.createElement('div');
-    title.className = 'fw-semibold d-flex align-items-center gap-1';
+    title.className = 'lf-text-title d-flex align-items-center gap-1';
     const name = document.createElement('span');
-    name.textContent = `${issue.source} (${issue.eventId})`;
+    name.textContent = issue.issueLabel;
     title.appendChild(name);
 
     if (issue.isNew) {
@@ -540,29 +735,17 @@ function issueNameCell(issue) {
         badge.title = '前一個等長期間完全沒有出現過';
         title.appendChild(badge);
     }
+
+    if (issue.markedFalsePositive) {
+        title.appendChild(statusBadge('已標誤報', 'neutral'));
+    }
     wrap.appendChild(title);
 
     const category = document.createElement('div');
-    category.className = 'small text-muted';
-    category.textContent = CATEGORY_NAMES[issue.category] ?? issue.category;
+    category.className = 'lf-text-meta';
+    category.textContent = categoryName(issue.category);
     wrap.appendChild(category);
 
-    return wrap;
-}
-
-/** 嚴重度＋「重大」旗標（§10.2 維度 1：這個旗標過去只在詳情頁看得到） */
-function issueSeverityCell(issue) {
-    const wrap = document.createElement('span');
-    wrap.className = 'd-inline-flex align-items-center gap-1';
-    wrap.appendChild(severityBadge(issue.maxSeverity));
-
-    if (issue.elevatesDayRisk) {
-        const flag = document.createElement('span');
-        flag.className = 'lf-badge lf-badge--danger';
-        flag.textContent = '重大';
-        flag.title = '此問題曾命中「命中即列為高風險日」的規則旗標';
-        wrap.appendChild(flag);
-    }
     return wrap;
 }
 
@@ -580,7 +763,7 @@ function issueHostCell(issue) {
 
     if (issue.hostRatio > 0) {
         const ratio = document.createElement('div');
-        ratio.className = 'small text-muted';
+        ratio.className = 'lf-text-meta';
         ratio.textContent = `${Math.round(issue.hostRatio * 100)}%`;
         ratio.title = '影響率＝主機數 ÷ 可見主機總數';
         wrap.appendChild(ratio);
@@ -597,7 +780,8 @@ function issueOpenCell(issue) {
     const wrap = document.createElement('div');
     const count = document.createElement('div');
     count.textContent = formatNumber(issue.openHostCount);
-    count.className = issue.openHostCount > 0 ? 'text-danger fw-semibold' : 'text-muted';
+    // 未處理台數是一般資訊，不上紅色（紅色只給逾期、失敗這類風險狀態，DESIGN-SYSTEM §8.1）；0 台退為次要文字
+    count.className = issue.openHostCount > 0 ? '' : 'lf-text-meta';
     wrap.appendChild(count);
     return wrap;
 }
@@ -609,7 +793,7 @@ function issueOpenCell(issue) {
  */
 function issuePriorityScoreCell(issue) {
     const span = document.createElement('span');
-    span.className = 'lf-mono fw-semibold';
+    span.className = 'lf-text-data';
     span.textContent = issue.priorityScore.toFixed(0);
     span.title = '為什麼是這個分數：' +
         `嚴重度×${issue.priorityScoreSeverityWeight.toFixed(2)}　` +
@@ -630,17 +814,16 @@ function issueSpanCell(issue) {
     const wrap = document.createElement('div');
 
     const span = document.createElement('div');
-    span.className = 'lf-mono small';
+    span.className = 'lf-text-data';
     span.textContent = issue.firstSeen;
     wrap.appendChild(span);
 
     const hint = document.createElement('div');
-    hint.className = 'small';
     if (issue.daysSinceLastSeen === 0) {
-        hint.className += ' text-danger fw-semibold';
+        // 持續中是事實陳述，不是風險狀態：一般文字色（每列都紅就分不出輕重）
         hint.textContent = '昨日仍在發生';
     } else {
-        hint.className += ' text-muted';
+        hint.className = 'lf-text-meta';
         hint.textContent = `${issue.daysSinceLastSeen} 天前`;
     }
     wrap.appendChild(hint);
@@ -651,32 +834,9 @@ function issueSpanCell(issue) {
 /** 機房首見（回饋十九輪批次G4）：不受查詢期間截斷的真正第一次出現日期 */
 function issueFleetFirstSeenCell(issue) {
     const span = document.createElement('span');
-    span.className = 'lf-mono small';
+    span.className = 'lf-text-data';
     span.textContent = issue.fleetFirstSeen || issue.firstSeen;
     return span;
-}
-
-/** 出現密度：天天都有（背景值）還是零星爆發（§10.3）。文字為主、密度條為輔 */
-function issueDensityCell(issue) {
-    const wrap = document.createElement('span');
-    wrap.className = 'd-inline-flex align-items-center gap-1 justify-content-end';
-
-    const text = document.createElement('span');
-    text.className = 'lf-mono small';
-    text.textContent = `${issue.activeDays}/${issue.periodDays}`;
-    wrap.appendChild(text);
-
-    const ratio = issue.periodDays > 0 ? issue.activeDays / issue.periodDays : 0;
-    const bar = document.createElement('span');
-    bar.className = 'lf-density';
-    bar.title = `期間 ${issue.periodDays} 天內出現 ${issue.activeDays} 天（${Math.round(ratio * 100)}%）`;
-    const fill = document.createElement('span');
-    fill.className = 'lf-density__fill';
-    fill.style.width = `${Math.max(4, Math.round(ratio * 100))}%`;
-    bar.appendChild(fill);
-    wrap.appendChild(bar);
-
-    return wrap;
 }
 
 /**
@@ -688,14 +848,14 @@ function issueChangeCell(issue) {
     const span = document.createElement('span');
     span.className = 'small';
 
+    // 變化（本期新增、上升）不上紅色：靠文字與箭頭辨識，紅色留給逾期、失敗
     if (issue.isNew) {
-        span.className += ' text-danger fw-semibold';
         span.textContent = '本期新增';
         return span;
     }
 
     if (issue.previousHostCount === 0) {
-        span.className += ' text-muted';
+        span.className += ' lf-text-meta';
         span.textContent = '—';
         return span;
     }
@@ -703,14 +863,13 @@ function issueChangeCell(issue) {
     const delta = (issue.hostCount - issue.previousHostCount) / issue.previousHostCount;
     const percent = Math.round(delta * 100);
     if (percent === 0) {
-        span.className += ' text-muted';
+        span.className += ' lf-text-meta';
         span.textContent = '持平';
     } else if (percent > 0) {
-        span.className += ' text-danger';
         span.textContent = `↑${percent}%`;
         span.title = `前期 ${issue.previousHostCount} 台 → 本期 ${issue.hostCount} 台`;
     } else {
-        span.className += ' text-success';
+        span.className += ' lf-text-meta';
         span.textContent = `↓${Math.abs(percent)}%`;
         span.title = `前期 ${issue.previousHostCount} 台 → 本期 ${issue.hostCount} 台`;
     }
@@ -720,14 +879,15 @@ function issueChangeCell(issue) {
 function renderHosts(data) {
     renderTable(document.getElementById('dashboard-hosts'), {
         columns: [
-            { title: '主機', render: h => hostLink(h) },
+            { title: '主機', truncate: true, render: h => hostLink(h) },
             { title: '高風險', className: 'text-end', render: h => String(h.highRiskDays) },
             { title: '中風險', className: 'text-end', render: h => String(h.mediumRiskDays) },
             { title: '關聯訊號', className: 'text-end', render: h => correlationCell(h) },
-            { title: '最新狀況', render: h => h.latestHeadline }
+            // 單行省略、完整文字在 title：並排的半寬面板裡不必左右捲動（DESIGN-SYSTEM §8.4）
+            { title: '最新狀況', truncate: true, render: h => latestStatusCell(h, h.latestHeadline) }
         ],
         rows: data.hostRanking,
-        empty: { title: '本期沒有風險主機', hint: '所有主機的分析結果皆為低風險。' }
+        empty: { title: '本期沒有風險主機', hint: EMPTY_SCOPE_HINT }
     });
 }
 
@@ -736,7 +896,7 @@ function correlationCell(host) {
 
     // 關聯訊號＝程式確定性比對出的攻擊鏈/故障鏈，比單一事件更值得警戒，用紅色鏈結圖示延續 console 的視覺語言
     const span = document.createElement('span');
-    span.className = 'text-danger fw-semibold d-inline-flex align-items-center gap-1 justify-content-end';
+    span.className = 'lf-text-alert d-inline-flex align-items-center gap-1 justify-content-end';
     span.appendChild(icon('link-45deg'));
     const count = document.createElement('span');
     count.textContent = String(host.correlationDays);
@@ -753,35 +913,75 @@ function hostLink(host) {
 }
 
 /** 依群組風險概況（§5.4 D-4）：點列導向問題查詢並帶群組篩選，兩千台規模的主要動線是「先群組後下鑽」 */
-function renderGroupRisk(data) {
+function renderGroupRisk(data, user) {
+    const canMaintain = hasCapability(user, 'Maintain');
     renderTable(document.getElementById('dashboard-group-risk'), {
         columns: [
-            { title: '群組', render: g => g.groupName },
-            { title: '主機數', className: 'text-end', render: g => formatNumber(g.hostCount) },
-            { title: '高風險日', className: 'text-end', render: g => formatNumber(g.highRiskDays) },
-            { title: '中風險日', className: 'text-end', render: g => formatNumber(g.mediumRiskDays) },
-            { title: '未處理', className: 'text-end', render: g => formatNumber(g.unhandledCount) }
+            // 群組是吸收欄，數字欄依內容收緊（DESIGN-SYSTEM §8.4a）
+            { title: '群組', className: 'lf-minw-sm', render: g => roleText('lf-text-title', g.groupName) },
+            { title: '主機數', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.hostCount) },
+            { title: '高風險日', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.highRiskDays) },
+            { title: '中風險日', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.mediumRiskDays) },
+            { title: '未處理', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.unhandledCount) }
         ],
         rows: data.groupRisk,
-        rowHref: g => `/records?groupIds=${g.groupId}&riskLevels=${encodeURIComponent('高,中')}&from=${data.from}&to=${data.to}`,
-        empty: { title: '尚未設定任何主機群組', hint: '可於「群組與授權」頁建立主機群組並指派主機。' }
+        rowHref: g => recordsUrl({ groupIds: g.groupId, riskLevels: '高,中', from: data.from, to: data.to }),
+        empty: canMaintain
+            ? { title: '目前沒有可見的主機群組', hint: '可於「群組與授權」頁檢查群組、主機指派與檢視權。' }
+            : { title: '目前沒有可見的主機群組', hint: '請聯絡系統管理員確認群組與檢視權；這不代表全站沒有主機群組。' }
     });
+}
+
+/**
+ * 資料時間：進頁查一次 /api/health/freshness（不隨期間切換重打），失敗靜默留空。
+ * 過期且未確認時改警示色，並附上可聯絡的系統管理員（後端只在檢視者不能自己處理時才給名單）。
+ */
+async function loadFreshness() {
+    const el = document.getElementById('dashboard-freshness');
+    if (!el) return;
+    let f;
+    try {
+        f = await api.get('/api/health/freshness', { silent: true });
+    } catch {
+        return;
+    }
+    if (!f.scheduleEnabled && !f.lastSuccessAt) {
+        el.textContent = '';
+        return;
+    }
+
+    const warn = !!f.stale && !f.acked;
+    const contacts = f.adminContacts ?? [];
+    let text = `資料最近更新：${f.lastSuccessAt ? formatDateTime(f.lastSuccessAt) : '近 14 天無紀錄'}`;
+    if (warn && contacts.length > 0) text += `，請聯絡系統管理員：${contacts.join('、')}`;
+    el.textContent = text;
+    el.classList.toggle('lf-text-meta', !warn);
+    el.classList.toggle('lf-text-alert', warn);
+}
+
+loadFreshness();
+
+/** 載入失敗時要換成失敗態的容器；第一個顯示訊息，其餘清空 */
+function dashboardLoadContainers() {
+    return [
+        document.getElementById('dashboard-categories'),
+        document.getElementById('dashboard-issues'),
+        document.getElementById('dashboard-hosts'),
+        document.getElementById('dashboard-group-risk'),
+        document.getElementById('dashboard-kpi')
+    ];
 }
 
 const rangeChips = bindRangeChips({
     markActive: true,
     onApply: ({ days }) => {
         currentDays = days;
-        localStorage.setItem('lf.dashboard.days', String(currentDays));
-        load();
+        safeStorage.set('lf.dashboard.days', String(currentDays));
+        guardLoad(dashboardLoadContainers(), load);
     }
 });
 
 // 還原上次選的期間（§8.6-1 篩選記憶）
 setActiveChip(rangeChips, currentDays);
 
-guardLoad([
-    document.getElementById('dashboard-categories'),
-    document.getElementById('dashboard-hosts'),
-    document.getElementById('dashboard-group-risk')
-], load);
+guardLoad(dashboardLoadContainers(), load);

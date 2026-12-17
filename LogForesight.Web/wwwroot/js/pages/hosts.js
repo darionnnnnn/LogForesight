@@ -5,12 +5,16 @@
  * 待歸屬、IP 衝突、未分組各自代表一種靜默的失效，藏起來就會變成沒人記得的盲區。
  */
 
-import { api } from '../core/api.js';
+import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import {
-    renderTable, renderLoading, toast, withBusy, confirmAction, renderChips, renderPagination,
-    checkboxList, button, loadPageSize, savePageSize, guardLoad
+    renderTable, renderLoading, toast, withBusy, confirmAction, renderChips, renderPager,
+    checkboxList, button, loadPageSize, guardLoad, createPageSelection
 } from '../core/ui.js';
+import { statusNote, roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
+import { appUrl } from '../core/paths.js';
+import { createSeqGuard } from '../core/async-guards.js';
+import { compareText } from '../core/collation.js';
 
 const listContainer = document.getElementById('host-list');
 const queueContainer = document.getElementById('netiq-queues');
@@ -22,6 +26,7 @@ const sentinelFilter = document.getElementById('sentinel-filter');
 let statusMode = new URLSearchParams(location.search).get('status') ?? '';
 const groupFilter = new Set();
 let osFilter = '';   // 空白＝全部；'windows' | 'linux'（docs/LINUX-RULES.md §3）
+let prtgMapFilter = ''; // 空白＝全部；'mapped' | 'conflict' | 'unmatched'
 
 // 未回報定義（§5.4 D-4）：只用來顯示 chip 標籤文字，實際篩選在伺服器端（HostAdminService 同一套規則）
 const SILENT_CUTOFF_DAYS = 2;
@@ -35,6 +40,8 @@ const bulkModal = new bootstrap.Modal(document.getElementById('bulk-modal'));
 let currentPageHosts = [];
 let hostGroups = [];
 let users = [];
+// 目前使用者是否具 ViewAll：PRTG 維護頁的未對應清單端點要 ViewAll，沒有權限就不把徽章做成連結
+let canViewAll = false;
 let overview = { sentinelNames: [], ipConflicts: [] };
 let editingHost = null;
 let currentPage = 1;
@@ -57,19 +64,31 @@ let unpolledIds = new Set();   // 其中今晚不會被輪巡的那些
  * 主機名＋現有群組徽章，而那些主機未必在目前這一頁，只能靠勾選當下存下來的物件。
  * 只在「清除選取」與套用成功後清空，翻頁／篩選不清空。
  */
-const selectedHosts = new Map();
+const selection = createPageSelection({
+    keyOf: host => host.hostId,
+    // 已併入其他主機的列不給勾選——群組對墓碑紀錄無意義；停用主機可勾（改群組合理）
+    isSelectable: host => !host.mergedInto,
+    getPageItems: () => currentPageHosts,
+    labels: { row: '批次改群組', all: '全選本頁' },
+    bar: { barId: 'host-selection-bar', countId: 'host-selection-count', unit: '台' },
+    onSelectAll: () => render()
+});
+const selectedHosts = selection.selected;
 const batchGroupsModal = new bootstrap.Modal(document.getElementById('batch-groups-modal'));
 const batchTierModal = new bootstrap.Modal(document.getElementById('batch-tier-modal'));
-let headerCheckboxEl = null;   // 表頭全選 checkbox 的 DOM 參照，供逐列勾選後同步狀態
+const batchOwnersModal = new bootstrap.Modal(document.getElementById('batch-owners-modal'));
 
 async function load() {
     renderLoading(listContainer, 5);
 
-    [hostGroups, users, overview] = await Promise.all([
+    let currentUser;
+    [hostGroups, users, overview, currentUser] = await Promise.all([
         api.get('/api/admin/host-groups'),
         api.get('/api/admin/users'),
-        api.get('/api/admin/netiq/overview')
+        api.get('/api/admin/netiq/overview'),
+        getCurrentUser()
     ]);
+    canViewAll = hasCapability(currentUser, 'ViewAll');
 
     conflictIds = new Set(overview.ipConflicts.flatMap(group => group.hosts.map(h => h.hostId)));
     unpolledIds = new Set(
@@ -78,6 +97,7 @@ async function load() {
     fillSentinelOptions();
     setupGroupChips();
     setupOsChips();
+    setupPrtgMapChips();
     renderQueues();
     await search();
 }
@@ -107,12 +127,10 @@ function fillSentinelOptions() {
     // 之後在 NetIQ 頁補上 Sentinel 再回來，提示不會消失，會一直說「尚未新增任何 Sentinel」
     const hint = document.getElementById('host-netiq-hint');
     const noSentinel = overview.sentinelNames.length === 0;
-    hint.textContent = noSentinel
-        ? '尚未於「NetIQ 維護」頁新增任何 Sentinel，目前只能登錄為待歸屬。'
-        : '';
-    // text-warning 在白底上對比不足（約 1.6:1），改用 danger 的深紅——這是「填了也沒用」的
-    // 提示，需要被看見；語意色的取值見 docs/DESIGN-SYSTEM.md
-    hint.classList.toggle('text-danger', noSentinel);
+    // 「填了也沒用」的提示需要被看見：走 statusNote（語意色與圖示由共用元件提供）
+    hint.replaceChildren(...(noSentinel
+        ? [statusNote('info', '尚未於「NetIQ 維護」頁新增任何 Sentinel，目前只能登錄為待歸屬。')]
+        : []));
 }
 
 /**
@@ -137,7 +155,7 @@ function renderQueues() {
             key: 'ungrouped',
             count: overview.ungroupedCount,
             title: '未分組',
-            hint: '依授權模型只有 admin 看得到，請補上主機群組'
+            hint: '一般使用者看不到未分組的主機（Admin、Manager、Dev 仍看得到），請補上主機群組'
         }
     ];
 
@@ -145,7 +163,7 @@ function renderQueues() {
 
     for (const card of cards) {
         const col = document.createElement('div');
-        col.className = 'col-md-4';
+        col.className = 'col-12 col-md-4';
 
         const button = document.createElement('button');
         button.type = 'button';
@@ -153,15 +171,15 @@ function renderQueues() {
         button.disabled = card.count === 0;
 
         const value = document.createElement('div');
-        value.className = card.count > 0 ? 'fs-4 fw-semibold text-warning-emphasis' : 'fs-4 fw-semibold text-muted';
+        value.className = card.count > 0 ? 'fs-4 lf-text-title' : 'fs-4 lf-text-meta';
         value.textContent = card.count;
 
         const title = document.createElement('div');
-        title.className = 'fw-semibold';
+        title.className = 'lf-text-title';
         title.textContent = card.title;
 
         const hint = document.createElement('div');
-        hint.className = 'small text-muted';
+        hint.className = 'lf-text-meta';
         hint.textContent = card.count > 0 ? card.hint : '目前沒有待處理項目';
 
         button.append(value, title, hint);
@@ -169,7 +187,7 @@ function renderQueues() {
             statusMode = card.key;
             setupStatusChips();
             currentPage = 1;
-            search();
+            reload();
         });
 
         col.appendChild(button);
@@ -197,7 +215,7 @@ function setupStatusChips() {
         attr: 'status',
         activeValues: [statusMode],
         multi: false,
-        onToggle: value => { statusMode = value; currentPage = 1; search(); }
+        onToggle: value => { statusMode = value; currentPage = 1; reload(); }
     });
 }
 
@@ -211,7 +229,22 @@ function setupOsChips() {
         attr: 'os',
         activeValues: [osFilter],
         multi: false,
-        onToggle: value => { osFilter = value; currentPage = 1; search(); }
+        onToggle: value => { osFilter = value; currentPage = 1; reload(); }
+    });
+}
+
+function setupPrtgMapChips() {
+    renderChips(document.getElementById('host-prtg-chips'), {
+        items: [
+            { value: '', label: '全部' },
+            { value: 'mapped', label: '有對應' },
+            { value: 'conflict', label: '衝突' },
+            { value: 'unmatched', label: '未對應' }
+        ],
+        attr: 'prtg',
+        activeValues: [prtgMapFilter],
+        multi: false,
+        onToggle: value => { prtgMapFilter = value; currentPage = 1; reload(); }
     });
 }
 
@@ -224,7 +257,7 @@ function setupGroupChips() {
         onToggle: (value, active) => {
             if (active) groupFilter.add(value); else groupFilter.delete(value);
             currentPage = 1;
-            search();
+            reload();
         }
     });
 }
@@ -233,18 +266,32 @@ function setupGroupChips() {
  * 目前的篩選條件（不含分頁）。清單查詢與「全選符合篩選」共用同一份組裝——
  * 兩邊各組一次的話，畫面說「符合 N 台」與實際全選到的可能是不同的一批（體檢 X3）。
  */
+function activeFilterEntries() {
+    const entries = [];
+    const keyword = searchInput.value.trim();
+    if (keyword) entries.push(['query', keyword]);
+    if (statusMode) entries.push(['status', statusMode]);
+    if (sentinelFilter.value) entries.push(['sentinel', sentinelFilter.value]);
+    if (groupFilter.size > 0) entries.push(['groupIds', [...groupFilter].join(',')]);
+    if (osFilter) entries.push(['os', osFilter]);
+    if (prtgMapFilter) entries.push(['prtgMap', prtgMapFilter]);
+    return entries;
+}
+
+/** 是否有任何篩選條件生效；與 currentFilterParams 共用同一份條件清單，新增篩選時兩處不會漏一邊 */
+function hasActiveFilter() {
+    return activeFilterEntries().length > 0;
+}
+
 function currentFilterParams() {
     const params = new URLSearchParams();
-    const keyword = searchInput.value.trim();
-    if (keyword) params.set('query', keyword);
-    if (statusMode) params.set('status', statusMode);
-    if (sentinelFilter.value) params.set('sentinel', sentinelFilter.value);
-    if (groupFilter.size > 0) params.set('groupIds', [...groupFilter].join(','));
-    if (osFilter) params.set('os', osFilter);
+    for (const [key, value] of activeFilterEntries()) params.set(key, value);
     params.set('sort', sort.key);
     params.set('dir', sort.dir);
     return params;
 }
+
+const searchGuard = createSeqGuard();
 
 /** 伺服器端分頁＋搜尋＋篩選（§5.4 D-4）：任何篩選條件改變都重新呼叫伺服器，不在瀏覽器內二次篩選 */
 async function search() {
@@ -253,9 +300,25 @@ async function search() {
     params.set('pageSize', String(pageSize));
 
     renderLoading(listContainer, 5);
-    lastResult = await api.get(`/api/admin/hosts?${params.toString()}`);
+    const seq = searchGuard.next();
+    let result;
+    try {
+        result = await api.get(`/api/admin/hosts?${params.toString()}`);
+    } catch (err) {
+        // 過期請求的失敗不處理：使用者此刻在等的是新請求
+        if (!searchGuard.isCurrent(seq)) return;
+        throw err;
+    }
+    // 回應回來時已有更新的查詢（連打關鍵字、連點篩選）就整份丟掉，不得寫入頁面狀態
+    if (!searchGuard.isCurrent(seq)) return;
+    lastResult = result;
     currentPageHosts = lastResult.items;
     render();
+}
+
+/** 篩選、換頁、排序後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架 */
+function reload() {
+    return guardLoad(listContainer, search);
 }
 
 /**
@@ -285,6 +348,8 @@ async function selectAllMatching(button) {
             toast(`已選取符合目前篩選的 ${result.hostIds.length} 台主機。`, 'success');
         }
         render();
+    } catch {
+        // 錯誤已由 api.js 顯示
     } finally {
         restore();
     }
@@ -293,18 +358,18 @@ async function selectAllMatching(button) {
 function render() {
     document.getElementById('host-count').textContent = `共 ${lastResult.total} 台`;
 
-    const hasFilter = !!(searchInput.value.trim() || statusMode || sentinelFilter.value || groupFilter.size > 0 || osFilter);
+    const hasFilter = hasActiveFilter();
 
     renderTable(listContainer, {
         columns: [
-            { title: '', className: 'lf-checkbox-cell', renderHeader: selectAllHeaderCheckbox, render: rowCheckboxCell },
+            { title: '', className: 'lf-checkbox-cell', renderHeader: selection.selectAllHeaderCheckbox, render: selection.rowCheckboxCell },
             { title: '主機', sortKey: 'name', render: hostNameCell },
             { title: '來源', sortKey: 'source', render: sourceCell },
-            { title: 'IP', sortKey: 'ip', render: h => h.ipAddress ?? '' },
-            { title: 'OS', sortKey: 'os', render: h => h.os === 'linux' ? 'Linux' : 'Windows' },
+            { title: 'IP', sortKey: 'ip', render: h => roleText('lf-text-data text-nowrap', h.ipAddress ?? '') },
+            { title: 'OS', sortKey: 'os', render: h => roleText('lf-text-meta', h.os === 'linux' ? 'Linux' : 'Windows') },
             { title: '分級', render: tierCell },
-            { title: '角色描述', sortKey: 'roleDesc', render: h => h.roleDesc },
-            { title: '主機群組', render: h => badges(h.groupNames, '未分組（只有 admin 看得到）') },
+            { title: '角色描述', sortKey: 'roleDesc', render: h => roleText('lf-text-meta', h.roleDesc ?? '') },
+            { title: '主機群組', render: h => badges(h.groupNames, '未分組（一般使用者看不到）') },
             { title: '負責人', render: h => badges(h.ownerNames, '未指定') },
             { title: '最近回報', sortKey: 'lastReport', sortDefaultDir: 'desc', render: lastReportCell },
             { title: '', className: 'text-end', render: actionsCell }
@@ -314,106 +379,33 @@ function render() {
         onSort: (key, dir) => {
             sort = { key, dir };
             currentPage = 1;
-            search();
+            reload();
         },
         empty: !hasFilter && lastResult.total === 0
             ? { title: '尚無主機', hint: '批次分析執行時會自動登記本機；NetIQ 主機請用「新增主機」或「批次貼上」建立。' }
             : { title: '沒有符合條件的主機', hint: '請調整搜尋或篩選條件後再試。' }
     });
 
-    renderPagination(document.getElementById('host-pager'), {
-        page: lastResult.page,
-        totalPages: Math.ceil(lastResult.total / lastResult.pageSize),
-        onPage: page => {
-            currentPage = page;
-            search();
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        },
-        pageSize,
-        onPageSize: size => {
-            pageSize = size;
-            savePageSize('hosts', size);
-            currentPage = 1;
-            search();
-        }
+    renderPager('host-pager', lastResult, {
+        pageSizeKey: 'hosts',
+        onPage: (page, size) => { currentPage = page; pageSize = size; reload(); }
     });
 
-    renderSelectionBar();
-}
-
-/** 已併入其他主機的列不給勾選——群組對墓碑紀錄無意義；停用主機可勾（改群組合理） */
-function isSelectable(host) {
-    return !host.mergedInto;
-}
-
-function rowCheckboxCell(host) {
-    if (!isSelectable(host)) return document.createTextNode('');
-
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.className = 'form-check-input';
-    check.checked = selectedHosts.has(host.hostId);
-    check.title = '批次改群組';
-
-    check.addEventListener('click', event => event.stopPropagation());
-    check.addEventListener('change', () => {
-        if (check.checked) selectedHosts.set(host.hostId, host);
-        else selectedHosts.delete(host.hostId);
-        renderSelectionBar();
-        syncSelectAllHeaderCheckbox();
-    });
-
-    return check;
-}
-
-/** 表頭全選：只作用在目前這一頁可勾選的列（伺服器端分頁下沒有「全部主機」的概念） */
-function selectAllHeaderCheckbox() {
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.className = 'form-check-input';
-    check.title = '全選本頁';
-
-    check.addEventListener('click', event => event.stopPropagation());
-    check.addEventListener('change', () => {
-        const selectable = currentPageHosts.filter(isSelectable);
-        if (check.checked) {
-            for (const host of selectable) selectedHosts.set(host.hostId, host);
-        } else {
-            for (const host of selectable) selectedHosts.delete(host.hostId);
-        }
-        render();
-    });
-
-    headerCheckboxEl = check;
-    syncSelectAllHeaderCheckbox();
-    return check;
-}
-
-/** 本頁可勾選列是否已全部勾選——翻頁、篩選、逐列勾選後都要重新同步表頭狀態 */
-function syncSelectAllHeaderCheckbox() {
-    if (!headerCheckboxEl) return;
-    const selectable = currentPageHosts.filter(isSelectable);
-    headerCheckboxEl.checked = selectable.length > 0 && selectable.every(h => selectedHosts.has(h.hostId));
-    headerCheckboxEl.indeterminate = !headerCheckboxEl.checked && selectable.some(h => selectedHosts.has(h.hostId));
-}
-
-function renderSelectionBar() {
-    const bar = document.getElementById('host-selection-bar');
-    bar.classList.toggle('d-none', selectedHosts.size === 0);
-    document.getElementById('host-selection-count').textContent = `已選 ${selectedHosts.size} 台`;
+    selection.renderBar();
 }
 
 function hostNameCell(host) {
     const wrap = document.createElement('div');
 
     const name = document.createElement('div');
+    name.className = 'lf-text-title';
     name.textContent = host.hostName;
     wrap.appendChild(name);
 
     // Sentinel 回報的主機名：NetIQ 主機以 IP 登錄，沒有這行就認不出是哪台機器
     if (host.displayName) {
         const display = document.createElement('div');
-        display.className = 'small text-muted';
+        display.className = 'lf-text-meta';
         display.textContent = host.displayName;
         wrap.appendChild(display);
     }
@@ -451,7 +443,36 @@ function statusBadges(host) {
         }
     }
 
+    // PRTG 提示：後端只對未回報主機給值；措辭只陳述 PRTG 看到的事實，不替使用者下診斷
+    const prtg = prtgHintBadge(host);
+    if (prtg) badges.push(prtg);
+
     return badges;
+}
+
+function prtgHintBadge(host) {
+    let text;
+    let variant;
+    switch (host.prtgHint) {
+        case 'down': text = 'PRTG 鏡像：監測項目異常，請查感測器'; variant = 'danger'; break;
+        case 'up': text = 'PRTG 鏡像：有監測項目正常，未回報原因待查'; variant = 'warning'; break;
+        case 'unknown': text = 'PRTG：無資料'; variant = 'secondary'; break;
+        case 'no-map': text = '無 PRTG 對應'; variant = 'secondary'; break;
+        default: return null;
+    }
+    if (host.prtgHintStale) text += '（鏡像過期）';
+    if (host.prtgHint === 'no-map' && canViewAll) return prtgUnmatchedLink(host, text, variant);
+    return badge(text, variant);
+}
+
+/** 「無 PRTG 對應」徽章的連結版：落到 PRTG 維護頁「鏡像狀態」的未對應清單，並把該台釘在最上面 */
+function prtgUnmatchedLink(host, text, variant) {
+    const link = document.createElement('a');
+    link.className = `lf-badge lf-badge--${variant} me-1 lf-touch-36`;
+    link.href = appUrl(`/admin/prtg?focus=unmatched&hostId=${encodeURIComponent(host.hostId)}#mirror`);
+    link.title = '前往 PRTG 維護頁的未對應主機清單';
+    link.textContent = text;
+    return link;
 }
 
 /** 分級徽章（回饋十九輪批次G）：核心用醒目色引起注意，一般不特別強調，測試用中性色 */
@@ -469,11 +490,11 @@ function badge(text, variant) {
 
 function sourceCell(host) {
     const wrap = document.createElement('span');
+    wrap.className = 'lf-text-meta text-nowrap';
     wrap.textContent = host.source === 'netiq' ? 'NetIQ' : '本機直讀';
 
     if (host.netiqServer) {
         const server = document.createElement('div');
-        server.className = 'small text-muted';
         server.textContent = host.netiqServer;
         wrap.appendChild(server);
     }
@@ -481,28 +502,25 @@ function sourceCell(host) {
 }
 
 /**
- * 最近回報時間：超過 2 天沒回報就標紅。
+ * 最近回報時間：未回報由伺服器與清單篩選共用的判定標紅。
  * 這正是「沒告警 ≠ 沒問題」的一種——批次沒跑就不會有任何風險紀錄，
  * 畫面上必須看得出是「真的沒事」還是「根本沒在看」。
  *
- * 新主機寬限期（與後端 HostAdminService.NewHostGracePeriod 一致，24 小時）：
- * 剛匯入的主機在第一次批次跑完前 lastReportAt 必為空，寬限期內不標紅，
- * 否則整批匯入會讓畫面一次冒出一片刺眼的紅字，而那些主機根本還沒到該被檢查的時間。
+ * 新主機寬限期亦由同一後端判定，避免頁面與篩選對同一台主機說法不同。
  */
 function lastReportCell(host) {
     const span = document.createElement('span');
 
     if (!host.lastReportAt) {
-        const hoursOld = (Date.now() - new Date(host.createdAt).getTime()) / 3600000;
-        span.className = hoursOld > 24 ? 'text-danger' : 'text-muted';
+        span.className = host.isSilent ? 'lf-text-alert' : 'lf-text-meta';
         span.textContent = '尚未回報';
         return span;
     }
 
     const days = (Date.now() - new Date(host.lastReportAt).getTime()) / 86400000;
     span.textContent = formatDateTime(host.lastReportAt);
-    if (days > 2) {
-        span.className = 'text-danger fw-semibold';
+    span.className = host.isSilent ? 'lf-text-alert text-nowrap' : 'lf-text-data text-nowrap';
+    if (host.isSilent) {
         span.title = `已 ${Math.floor(days)} 天沒有回報`;
     }
     return span;
@@ -511,7 +529,7 @@ function lastReportCell(host) {
 function badges(names, emptyText) {
     if (!names || names.length === 0) {
         const span = document.createElement('span');
-        span.className = 'text-muted';
+        span.className = 'lf-text-meta';
         span.textContent = emptyText;
         return span;
     }
@@ -538,7 +556,7 @@ function actionsCell(host) {
     wrap.appendChild(button('編輯', { variant: 'outline-primary', onClick: () => openModal(host) }));
     wrap.appendChild(host.active
         ? button('停用', { variant: 'outline-secondary', onClick: () => setActive(host, false) })
-        : button('啟用', { variant: 'outline-success', onClick: () => setActive(host, true) }));
+        : button('啟用', { variant: 'outline-secondary', onClick: () => setActive(host, true) }));
 
     return wrap;
 }
@@ -554,9 +572,10 @@ async function setActive(host, active) {
     }
 
     try {
-        await api.put(`/api/admin/hosts/${host.hostId}/active`, { active });
+        const saved = await api.put(`/api/admin/hosts/${host.hostId}/active`, { active });
         toast(active ? '已啟用主機' : '已停用主機', 'success');
-        await load();
+        if (saved?.remapWarning) toast(saved.remapWarning, 'warning');
+        await guardLoad(listContainer, load);
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -568,14 +587,14 @@ async function unmerge(host) {
         message: `${host.hostName} 將恢復為獨立主機並重新啟用。` +
             '合併時帶入對方的群組／負責人等設定不會自動收回，請解除後一併確認。',
         confirmText: '解除',
-        confirmVariant: 'warning'
+        confirmVariant: 'primary'
     });
     if (!confirmed) return;
 
     try {
         await api.post(`/api/admin/hosts/${host.hostId}/unmerge`, {});
         toast('已解除合併', 'success');
-        await load();
+        await guardLoad(listContainer, load);
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -641,8 +660,11 @@ form.addEventListener('submit', async event => {
         await api.put(`/api/admin/hosts/${saved.hostId}/owners`, { ids: ownerIds });
 
         toast(editingHost ? '已更新主機' : '已新增主機', 'success');
+        // 改了 IP／啟用狀態會重算今天的 PRTG 對應；重算失敗不影響儲存，但要說出來，
+        // 否則使用者看到 PRTG 區塊還是舊的，會以為存檔沒生效（docs/PRTG-SPEC.md §4）
+        if (saved.remapWarning) toast(saved.remapWarning, 'warning');
         modal.hide();
-        await load();
+        await guardLoad(listContainer, load);
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
@@ -672,7 +694,7 @@ bulkForm.addEventListener('submit', async event => {
 
         renderBulkResult(result);
         toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
-        await load();
+        await guardLoad(listContainer, load);
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
@@ -688,23 +710,21 @@ function renderBulkResult(result) {
     const container = document.getElementById('bulk-result');
     container.replaceChildren();
 
-    const summary = document.createElement('div');
-    summary.className = result.skipped.length > 0 ? 'alert alert-warning' : 'alert alert-success';
-    summary.textContent =
-        `新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台、略過 ${result.skipped.length} 行。`;
+    const summary = statusNote(result.skipped.length > 0 ? 'info' : 'success',
+        `新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台、略過 ${result.skipped.length} 行。`);
     container.appendChild(summary);
 
     if (result.skipped.length === 0) return;
 
     const list = document.createElement('ul');
-    list.className = 'list-group small';
+    list.className = 'list-group';
 
     for (const line of result.skipped) {
         const item = document.createElement('li');
         item.className = 'list-group-item';
 
         const location = document.createElement('span');
-        location.className = 'fw-semibold me-2';
+        location.className = 'lf-text-title me-2';
         location.textContent = `第 ${line.lineNumber} 行`;
 
         const raw = document.createElement('code');
@@ -712,7 +732,7 @@ function renderBulkResult(result) {
         raw.textContent = line.rawLine;
 
         const reason = document.createElement('span');
-        reason.className = 'text-muted';
+        reason.className = 'lf-text-meta';
         reason.textContent = line.reason;
 
         item.append(location, raw, reason);
@@ -735,14 +755,14 @@ function selectedIds(containerId) {
  * 不是即時最新值，但這裡的視窗極短（勾完就套用），可接受。
  */
 function openBatchGroupsModal() {
-    const hosts = [...selectedHosts.values()].sort((a, b) => a.hostName.localeCompare(b.hostName, 'zh-TW'));
+    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
 
     document.getElementById('batch-groups-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
     const list = document.getElementById('batch-groups-hosts');
     list.replaceChildren();
     for (const host of hosts) {
         const row = document.createElement('div');
-        row.className = 'small mb-1';
+        row.className = 'mb-1';
         const name = document.createElement('span');
         name.className = 'me-2';
         name.textContent = host.hostName;
@@ -766,14 +786,14 @@ function openBatchGroupsModal() {
  * 與現有分級徽章，套用前先看得到「會動到誰」。
  */
 function openBatchTierModal() {
-    const hosts = [...selectedHosts.values()].sort((a, b) => a.hostName.localeCompare(b.hostName, 'zh-TW'));
+    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
 
     document.getElementById('batch-tier-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
     const list = document.getElementById('batch-tier-hosts');
     list.replaceChildren();
     for (const host of hosts) {
         const row = document.createElement('div');
-        row.className = 'small mb-1';
+        row.className = 'mb-1';
         const name = document.createElement('span');
         name.className = 'me-2';
         name.textContent = host.hostName;
@@ -785,6 +805,36 @@ function openBatchTierModal() {
     batchTierModal.show();
 }
 
+/**
+ * 批次指派負責人 modal（回饋第 50 輪批次F-2，形狀同 openBatchGroupsModal）：
+ * 頂部列出已勾選主機與現有負責人，使用者多選沿用編輯主機的 checkboxList（可篩選、只列啟用中）。
+ */
+function openBatchOwnersModal() {
+    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
+
+    document.getElementById('batch-owners-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
+    const list = document.getElementById('batch-owners-hosts');
+    list.replaceChildren();
+    for (const host of hosts) {
+        const row = document.createElement('div');
+        row.className = 'mb-1';
+        const name = document.createElement('span');
+        name.className = 'me-2';
+        name.textContent = host.hostName;
+        row.append(name, badges(host.ownerNames, '未指定'));
+        list.appendChild(row);
+    }
+
+    document.getElementById('batch-owners-mode-add').checked = true;
+    checkboxList(document.getElementById('batch-owners-checks'), users.filter(u => u.active).map(u => ({
+        id: u.userId,
+        label: formatUserName(u.displayName, u.account),
+        checked: false
+    })), '尚無使用者，請先建立或匯入使用者。', { filterable: true });
+
+    batchOwnersModal.show();
+}
+
 /** 「取代」模式下若沒勾任何群組，套用後這些主機會全部變成未分組——先警告 */
 function updateReplaceWarning() {
     const mode = document.querySelector('input[name="batch-groups-mode"]:checked').value;
@@ -792,10 +842,11 @@ function updateReplaceWarning() {
 
     if (mode !== 'replace' || selectedIds('batch-groups-checks').length > 0) {
         warning.classList.add('d-none');
+        warning.replaceChildren();
         return;
     }
 
-    warning.textContent = `${selectedHosts.size} 台將變成未分組，只有 admin 看得到。`;
+    warning.replaceChildren(statusNote('error', `${selectedHosts.size} 台將變成未分組，一般使用者會看不到。`));
     warning.classList.remove('d-none');
 }
 
@@ -805,12 +856,27 @@ document.getElementById('batch-groups-checks').addEventListener('change', update
 
 document.getElementById('btn-batch-groups').addEventListener('click', openBatchGroupsModal);
 document.getElementById('btn-batch-tier').addEventListener('click', openBatchTierModal);
+document.getElementById('btn-batch-owners').addEventListener('click', openBatchOwnersModal);
+document.getElementById('link-owner-csv').href = appUrl('/admin/imports');
 document.getElementById('btn-select-all-matching')
     .addEventListener('click', event => selectAllMatching(event.currentTarget));
 document.getElementById('btn-clear-selection').addEventListener('click', () => {
-    selectedHosts.clear();
+    selection.clear();
     render();
 });
+
+/**
+ * 批次設定群組後的提示（第 81 輪批次 U，F17-3）：設定的目標群組裡，沒有任何派工池群組看得到的那幾個。
+ * 這些群組的主機不會被自動派工，所以要當場講，並附連到授權矩陣的「去授權」。沒有這種群組回 null。
+ */
+export function noPoolGroupsNotice(noPoolGroups) {
+    const names = (noPoolGroups ?? []).map(g => g.groupName);
+    if (names.length === 0) return null;
+    return {
+        message: `主機群組「${names.join('、')}」沒有任何派工池群組看得到，裡面的主機不會被自動派工。`,
+        link: { href: appUrl('/admin/groups#access'), text: '去授權' }
+    };
+}
 
 document.getElementById('batch-groups-form').addEventListener('submit', async event => {
     event.preventDefault();
@@ -832,9 +898,13 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
             ? `已更新 ${result.updatedCount} 台，略過 ${result.skipped.length} 台（已併入其他主機）`
             : `已更新 ${result.updatedCount} 台`, 'success');
 
-        selectedHosts.clear();
+        // F17-3：目標群組沒有任何派工池群組看得到時，當場提醒並附「去授權」
+        const notice = noPoolGroupsNotice(result.noPoolGroups);
+        if (notice) toast(notice.message, 'warning', 12000, { link: notice.link });
+
+        selection.clear();
         batchGroupsModal.hide();
-        await load();
+        await guardLoad(listContainer, load);
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
@@ -860,9 +930,47 @@ document.getElementById('batch-tier-form').addEventListener('submit', async even
             ? `已更新 ${result.updatedCount} 台，略過 ${result.skipped.length} 台（已併入其他主機）`
             : `已更新 ${result.updatedCount} 台`, 'success');
 
-        selectedHosts.clear();
+        selection.clear();
         batchTierModal.hide();
-        await load();
+        await guardLoad(listContainer, load);
+    } catch {
+        // 錯誤已由 api.js 顯示
+    } finally {
+        restore();
+    }
+});
+
+document.getElementById('batch-owners-form').addEventListener('submit', async event => {
+    event.preventDefault();
+
+    const ownerUserIds = selectedIds('batch-owners-checks');
+    const mode = document.querySelector('input[name="batch-owners-mode"]:checked').value;
+    if (ownerUserIds.length === 0 && mode !== 'replace') {
+        toast('請至少勾選一位使用者', 'warning');
+        return;
+    }
+    if (ownerUserIds.length === 0 && !await confirmAction({ message: `${selectedHosts.size} 台將變成沒有負責人，確定取代？` })) return;
+
+    const saveButton = document.getElementById('batch-owners-save');
+    const restore = withBusy(saveButton, '套用中');
+
+    try {
+        const result = await api.put('/api/admin/hosts/owners/batch', {
+            hostIds: [...selectedHosts.keys()],
+            ownerUserIds,
+            mode
+        });
+
+        // 就地更新：以回傳的主機列替換本頁與勾選中的同一台，保留勾選、頁碼與捲動位置
+        const updated = new Map(result.hosts.map(h => [h.hostId, h]));
+        currentPageHosts = currentPageHosts.map(h => updated.get(h.hostId) ?? h);
+        for (const id of selectedHosts.keys()) {
+            if (updated.has(id)) selectedHosts.set(id, updated.get(id));
+        }
+        render();
+
+        toast(`已更新 ${result.updatedCount} 台的負責人`, 'success');
+        batchOwnersModal.hide();
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
@@ -883,9 +991,9 @@ document.getElementById('btn-bulk-hosts').addEventListener('click', () => {
 // 停止輸入 300ms 後才查詢
 searchInput.addEventListener('input', () => {
     clearTimeout(searchDebounce);
-    searchDebounce = setTimeout(() => { currentPage = 1; search(); }, 300);
+    searchDebounce = setTimeout(() => { currentPage = 1; reload(); }, 300);
 });
-sentinelFilter.addEventListener('change', () => { currentPage = 1; search(); });
+sentinelFilter.addEventListener('change', () => { currentPage = 1; reload(); });
 setupStatusChips();
 
 guardLoad(listContainer, load);

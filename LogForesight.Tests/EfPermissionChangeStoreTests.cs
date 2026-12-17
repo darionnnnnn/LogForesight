@@ -279,7 +279,7 @@ public sealed class EfPermissionChangeStoreTests : IDisposable
     }
 
     [Fact]
-    public void GetDedupeKeys_回傳鍵與寫入紀錄的DedupeKey完全一致()
+    public void GetDedupeKeysForHost_回傳鍵與寫入紀錄的DedupeKey完全一致()
     {
         var time1 = new DateTime(2026, 8, 19, 10, 0, 0);
         var time2 = new DateTime(2026, 8, 19, 11, 0, 0);
@@ -303,17 +303,17 @@ public sealed class EfPermissionChangeStoreTests : IDisposable
 
         _store.AppendChanges(new[] { r1, r2 });
 
-        var dedupeKeys = _store.GetDedupeKeys();
-        Assert.Equal(2, dedupeKeys.Count);
-        Assert.Contains(r1.DedupeKey(), dedupeKeys);
-        Assert.Contains(r2.DedupeKey(), dedupeKeys);
+        // 逐主機查詢：各主機只拿得到自己的鍵（生產路徑就是逐主機日現查）
+        var dc01Keys = _store.GetDedupeKeysForHost("SRV-DC01", time1.AddHours(-1), time2.AddHours(1));
+        Assert.Single(dc01Keys);
+        Assert.Contains(r1.DedupeKey(), dc01Keys);
 
-        // 依 appendedSince 篩選
-        var futureKeys = _store.GetDedupeKeys(DateTime.Now.AddHours(1));
-        Assert.Empty(futureKeys);
+        var dc02Keys = _store.GetDedupeKeysForHost("SRV-DC02", time1.AddHours(-1), time2.AddHours(1));
+        Assert.Single(dc02Keys);
+        Assert.Contains(r2.DedupeKey(), dc02Keys);
 
-        var pastKeys = _store.GetDedupeKeys(DateTime.Now.AddHours(-1));
-        Assert.Equal(2, pastKeys.Count);
+        // 區間外查不到
+        Assert.Empty(_store.GetDedupeKeysForHost("SRV-DC01", time2, time2.AddHours(1)));
     }
 
     [Fact]
@@ -347,7 +347,7 @@ public sealed class EfPermissionChangeStoreTests : IDisposable
         var users = new FakeUserStore();
         var currentUser = FakeCurrentUser.WithCapabilities(LogForesight.Web.Auth.Capability.ViewAll);
         var visibility = new VisibilityService(currentUser, users, new FakeUserGroupStore(), new FakeGroupAccessStore(), hosts, new FakeIssueCaseStore(), new FakeSystemSettingsStore());
-        var service = new PermissionChangeService(_store, hosts, visibility, currentUser, new RecordingAuditService(), users);
+        var service = new PermissionChangeService(_store, hosts, visibility, currentUser, new RecordingAuditService(), users, new NullReportReader(), new FakeSystemSettingsStore());
 
         _store.AppendChanges(new[]
         {
@@ -427,5 +427,26 @@ public sealed class EfPermissionChangeStoreTests : IDisposable
 
         Assert.NotNull(fetched);
         Assert.Null(fetched!.RawText);
+    }
+
+    [Fact]
+    public void Prune超過單次上限分批清除_第一次清maxRows筆_第二次清餘下5筆()
+    {
+        const int maxRows = 20;
+        _store.AppendChanges(Enumerable.Range(0, maxRows + 5).Select(i => new PermissionChangeRecord
+        {
+            ChangeId = "batch-" + i,
+            HostName = "SRV-DC01",
+            DetectedAt = DateTime.Now,
+            Target = "T" + i
+        }).ToList());
+        using (var ctx = _fixture.NewContext())
+        {
+            ctx.PermissionChanges.ExecuteUpdate(u => u.SetProperty(r => r.CreatedAt, DateTime.Today.AddDays(-60)));
+        }
+
+        Assert.Equal(maxRows, _store.Prune(30, maxRows, 7));
+        Assert.Equal(5, _store.Prune(30, maxRows, 7));
+        Assert.Equal(0, _store.Prune(30, maxRows, 7));
     }
 }

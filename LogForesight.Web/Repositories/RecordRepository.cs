@@ -1,3 +1,4 @@
+using LogForesight.Core.Models;
 using LogForesight.Web.Services;
 
 namespace LogForesight.Web.Repositories;
@@ -37,6 +38,14 @@ public interface IRecordRepository
     /// 篩選路徑），不是「不過濾」的入口。
     /// </summary>
     List<DailyAnalysisRecord> QueryLightweight(RecordQueryFilter filter);
+
+    /// <summary>
+    /// <see cref="QueryLightweight"/> 以相同篩選（同一套可見範圍與日風險等級顯示設定）會回傳的筆數下界；
+    /// 只做一次計數、不載入紀錄內容，供候選上限檢查在整批載入前先擋下。
+    /// 保證 <c>下界 ≤ QueryLightweight(filter).Count</c>；null＝無法預先判斷（呼叫端退回載入後再檢查）。
+    /// 不修改傳入的 <paramref name="filter"/>。預設實作回傳 null。
+    /// </summary>
+    int? CountLightweightAtLeast(RecordQueryFilter filter) => null;
 
     /// <summary>
     /// 分頁查詢（已套用目前登入者的可見範圍）——docs/archive/HISTORY.md P1-2。
@@ -87,6 +96,19 @@ public class RecordRepository : IRecordRepository
         return ApplySeverityVisibility(_records.QueryLightweight(filter));
     }
 
+    public int? CountLightweightAtLeast(RecordQueryFilter filter)
+    {
+        // 與 QueryLightweight 同一個咽喉（可見範圍＋日風險等級顯示設定），作用在副本上，不動呼叫端的 filter
+        var probe = new RecordQueryFilter
+        {
+            Hosts = filter.Hosts, From = filter.From, To = filter.To, RiskLevels = filter.RiskLevels,
+            Categories = filter.Categories, MinSeverity = filter.MinSeverity, EventId = filter.EventId, Source = filter.Source
+        };
+        ApplyVisibility(probe);
+        if (!TryApplyDayRiskVisibility(probe)) return 0;
+        return _records.CountLightweightAtLeast(probe);
+    }
+
     public PagedResult<DailyAnalysisRecord> QueryPage(RecordQueryFilter filter, int page, int pageSize, string? sortKey = null, bool ascending = false)
     {
         ApplyVisibility(filter);
@@ -126,10 +148,26 @@ public class RecordRepository : IRecordRepository
     {
         if (visible == null) return null;
         return visible
-            .Select(s => Enum.TryParse<IssueSeverity>(s, ignoreCase: true, out var severity) ? severity : (IssueSeverity?)null)
+            .Select(s => InputParsing.TryParseDefinedEnum<IssueSeverity>(s, out var severity) ? severity : (IssueSeverity?)null)
             .Where(s => s.HasValue)
             .Select(s => s!.Value)
             .ToHashSet();
+    }
+
+    /// <summary>
+    /// 繞過 <see cref="IRecordRepository"/> 的呼叫端一次取得兩份可見範圍：日風險等級（母體）與可見嚴重度。
+    /// 輸入是設定層的字串集合（null＝不限制）；純函式，不讀設定。
+    /// <c>NothingVisible</c>＝日風險等級顯示範圍為空集合，**不走 aggregate 介面的路徑
+    /// （<c>db.DailyRecords</c> 直查、<c>IRecordRepository.Query</c>）必須短路**，
+    /// 不可把空集合下推（底層 RiskLevels 的空集合語意是「不限制」）；aggregate 介面對空集合
+    /// 的語意是「零結果」，可不短路。
+    /// </summary>
+    public static (IReadOnlySet<string>? RiskLevels, IReadOnlySet<IssueSeverity>? Severities, bool NothingVisible)
+        ResolveVisibility(IReadOnlySet<string>? visibleDayRiskLevels, IReadOnlySet<string>? visibleSeverities)
+    {
+        var riskLevels = ResolveDayRiskLevels(visibleDayRiskLevels, null);
+        var severities = ParseVisibleSeverities(visibleSeverities);
+        return (riskLevels, severities, riskLevels is { Count: 0 });
     }
 
     /// <summary>

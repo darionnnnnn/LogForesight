@@ -81,7 +81,7 @@ public class StubNetiqDirectoryClient : INetiqDirectoryClient
         {
             normalized = SentinelQueryBuilder.NormalizeSubnetPrefix(subnetPrefix);
         }
-        catch (ArgumentException ex)
+        catch (SubnetPrefixFormatException ex)
         {
             throw new NetiqDiscoveryException(ex.Message);
         }
@@ -161,6 +161,8 @@ public class StubNetiqDirectoryClient : INetiqDirectoryClient
 /// </summary>
 public class SentinelRestDirectoryClient : INetiqDirectoryClient
 {
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
+
     /// <summary>單次掃描可展開的最大分段數。/16 在 /24 粒度是 256 段（在預算內掃得完）；
     /// /16 配 /26 會展開 1024 段、**刻意被此上限擋下**——細粒度的用途是「已知某個 /24
     /// 特別吵時針對它掃」，不是拿來掃整個 /16。更寬的輸入已由
@@ -233,13 +235,14 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
     internal const int BackgroundTotalBudgetSeconds = 900;
 
     /// <summary>
-    /// **整趟掃描**的總預算秒數。<see cref="InteractiveTimeoutSeconds"/> 只約束單次 REST 呼叫與
+    /// **整趟掃描**的預設總預算秒數（呼叫端沒有指定時使用；背景掃描一律傳 <see cref="BackgroundTotalBudgetSeconds"/>）。
+    /// <see cref="InteractiveTimeoutSeconds"/> 只約束單次 REST 呼叫與
     /// job 輪詢階段（<c>SentinelClient.PollUntilTerminalAsync</c>），**分頁迴圈不受它約束**：
     /// <see cref="CoverageTargetResults"/>÷1000 筆/頁＝最多 50 次連續翻頁請求，實測 Sentinel
-    /// 單次查詢往返約 1.7 秒（第一輪 probe），最壞情況可以讓管理員在精靈畫面前乾等一分半以上，
-    /// 沒有任何上限——「逾時要短」的承諾等於沒有兌現。這裡用一個涵蓋整個 <see cref="ListHostsAsync"/>
-    /// 的 deadline 補上，逾時就明確報錯並建議縮小網段，**不回傳半套結果**（半套清單會讓人以為
-    /// 那就是該網段的全部主機，違反本專案「沒查 ≠ 沒事」的誠實申報原則）。
+    /// 單次查詢往返約 1.7 秒（第一輪 probe），最壞情況翻頁時間沒有任何上限。
+    /// 這裡用一個涵蓋整個 <see cref="ListHostsAsync"/> 的 deadline 補上：單一分段逾時就明確報錯並建議縮小網段，
+    /// **不回傳半套結果**（半套清單會讓人以為那就是該網段的全部主機，違反本專案「沒查 ≠ 沒事」的誠實申報原則）；
+    /// 多分段時回傳已完成分段的結果，並在警告列出未掃描的網段（分段的部分結果有明確邊界）。
     /// </summary>
     internal const int InteractiveTotalBudgetSeconds = 90;
 
@@ -247,6 +250,10 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
     private readonly NetiqOptions? _optionsOverride;
     private readonly HttpMessageHandler? _handler;
     private readonly int _totalBudgetSeconds = InteractiveTotalBudgetSeconds;
+
+    /// <summary>總預算計時器的時間來源。正式環境一律系統時鐘；測試以手動時鐘在指定時點觸發逾期，
+    /// 不靠真實等待——全套負載下執行緒池飢餓會讓計時器回呼晚到，真實等待的測試因此偶發失敗。</summary>
+    private readonly TimeProvider _timeProvider = TimeProvider.System;
 
     public SentinelRestDirectoryClient(NetiqOptionsStore netiqOptionsStore)
     {
@@ -265,6 +272,13 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
         _optionsOverride = options;
         _handler = handler;
         if (totalBudgetSeconds is > 0) _totalBudgetSeconds = totalBudgetSeconds.Value;
+    }
+
+    /// <summary>測試用建構子：另帶總預算計時器的時間來源（見 <see cref="_timeProvider"/>）。</summary>
+    public SentinelRestDirectoryClient(NetiqOptions options, HttpMessageHandler handler, int totalBudgetSeconds, TimeProvider timeProvider)
+        : this(options, handler, totalBudgetSeconds)
+    {
+        _timeProvider = timeProvider;
     }
 
     public async Task<NetiqDiscoveryResult> ListHostsAsync(
@@ -290,7 +304,7 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
                     $"網段範圍過大（展開後共 {segments.Count} 個分段，超過單次掃描上限 {MaxSegments} 個），請縮小輸入範圍或改用較粗的掃描粒度。");
             }
         }
-        catch (ArgumentException ex)
+        catch (SubnetPrefixFormatException ex)
         {
             throw new NetiqDiscoveryException(ex.Message);
         }
@@ -305,7 +319,8 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
             MaxResultsPerJob = CoverageTargetResults,
             TimeoutSeconds = InteractiveTimeoutSeconds,
             RetryCount = baseOptions.RetryCount,
-            AllowInvalidCertificates = baseOptions.AllowInvalidCertificates
+            AllowInvalidCertificates = baseOptions.AllowInvalidCertificates,
+            TrustedCertificateSha256 = baseOptions.TrustedCertificateSha256
         };
 
         var budgetSeconds = totalBudgetSecondsOverride is > 0
@@ -313,9 +328,9 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
             : _totalBudgetSeconds;
 
         // 整趟掃描的總預算（見 InteractiveTotalBudgetSeconds）——分頁迴圈本身不受單次逾時約束，
-        // 沒有這道 deadline 就沒有任何東西能保證互動操作會在可接受的時間內結束
-        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budgetCts.CancelAfter(TimeSpan.FromSeconds(budgetSeconds));
+        // 沒有這道 deadline 就沒有任何東西能保證掃描會在可接受的時間內結束
+        using var budgetTimer = new CancellationTokenSource(TimeSpan.FromSeconds(budgetSeconds), _timeProvider);
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(ct, budgetTimer.Token);
         var scanCt = budgetCts.Token;
 
         var effectiveConcurrency = Math.Clamp(concurrency, 1, MaxScanConcurrency);
@@ -535,7 +550,8 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
         }
         catch (SentinelClientException ex)
         {
-            throw new NetiqDiscoveryException($"掃描 Sentinel「{server.Name}」失敗：{ex.Message}", ex);
+            Log.Warn(ex, "掃描 Sentinel「{0}」失敗", server.Name);
+            throw new NetiqDiscoveryException($"掃描 Sentinel「{server.Name}」失敗，請檢查位址、帳密與連線；原文見記錄檔。", ex);
         }
         finally
         {
@@ -568,9 +584,10 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
         }
         catch (SentinelClientException ex)
         {
+            Log.Warn(ex, "讀取 ESM 事件來源目錄失敗，改用事件掃描");
             warnings.Add(
                 "已開啟「以 ESM 事件來源目錄探索」，但這個帳號讀不到目錄" +
-                $"（{ex.Message}），本次已改用事件掃描。" +
+                "（原文見記錄檔），本次已改用事件掃描。" +
                 "請確認該帳號具備 ESM 唯讀權限，或關閉此開關。");
             return null;
         }
@@ -698,6 +715,16 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
 
             newHosts += scan.Absorb(result.Events);
 
+            // 結果頁讀不到（Found>0 卻一筆都沒取回）：Truncated 也會是 true，但再掃一輪只會得到
+            // 同樣的空結果——不燒輪數、不說成「主機數超出單次掃描能力」
+            if (result.Unreadable)
+            {
+                warnings.Add(
+                    $"{stageName}：Sentinel 回報有 {result.Found} 筆資料卻讀不到結果頁（avail 為 0 或首頁為空），" +
+                    "本段清單可能不完整。請稍後重掃；持續發生請檢查 Sentinel 的結果頁服務。");
+                return new RoundsOutcome(newHosts, Complete: false);
+            }
+
             if (!result.Truncated)
             {
                 // 沒觸頂＝這一輪把殘差掃乾淨了，涵蓋保證成立
@@ -743,8 +770,9 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
         return baseNote + "（兩個窗口內都完全沒有事件回報的主機，事件掃描原理上看不到。）";
     }
 
-    /// <summary>合法且去重的已登錄 IP；超過子句上限就整組放棄排除——
-    /// 退回一般掃描只是比較慢，送出超長 filter 則是整趟失敗。</summary>
+    /// <summary>合法且去重的已登錄 IP。不在全域總數上設上限：排除清單送出前已依段過濾
+    /// （單段 ≤254，且 <see cref="ScanState.SegmentExclusionOrNull"/> 有段內閘門），
+    /// 總數大（2000 台規模）時整組放棄只會讓重掃失去「已登錄主機不重掃」的效果。</summary>
     private static IReadOnlyList<string> NormalizeKnownIps(IReadOnlyCollection<string>? knownIps)
     {
         if (knownIps is null || knownIps.Count == 0) return Array.Empty<string>();
@@ -755,9 +783,7 @@ public class SentinelRestDirectoryClient : INetiqDirectoryClient
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // 分段掃描後排除清單改依 /24 網段過濾（單段最多 254 台），此處 > ExclusionClauseLimit
-        // 的整組放棄分支實務上已幾乎不會觸發，保留作為全域輸入驗證的防禦性第二道閘門。
-        return normalized.Count > ExclusionClauseLimit ? Array.Empty<string>() : normalized;
+        return normalized;
     }
 
     /// <summary>單一分段掃描的產出（以分段索引固定收集，確保合併決定性）</summary>

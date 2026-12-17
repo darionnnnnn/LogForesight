@@ -1,0 +1,143 @@
+﻿@{
+    ViewData["Title"] = "交辦總覽";
+}
+
+<section class="lf-card">
+    <div class="lf-card__header">
+        <h2 class="lf-card__title">交辦總覽</h2>
+        <div class="d-flex align-items-center gap-2">
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                    data-bs-content="一張單＝一個問題 × 一批主機 × 一位處理人。『進行中』看各單進度；『負載看板』看各處理人手上的量；『待派』列出尚無人處理的問題與建議處理人，可一鍵依自動派工規則建單。">
+                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+            </button>
+        </div>
+    </div>
+    <div class="lf-card__body">
+        <div id="wo-reminders" class="mb-3"></div>
+        <ul class="nav nav-tabs mb-3" id="wo-tabs">
+            <li class="nav-item"><button class="nav-link active" data-tab="active" type="button">進行中</button></li>
+            <li class="nav-item"><button class="nav-link" data-tab="load" type="button">負載看板</button></li>
+            <li class="nav-item"><button class="nav-link" data-tab="gaps" type="button">待派</button></li>
+            <li class="nav-item d-none" id="wo-muted-tab-item"><button class="nav-link" data-tab="muted" type="button">靜音中</button></li>
+        </ul>
+
+        <div data-panel="active">
+            <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+                <div class="d-flex align-items-center gap-2">
+                    <label for="wo-status" class="form-label mb-0 lf-text-label text-nowrap">狀態</label>
+                    <select id="wo-status" class="form-select form-select-sm w-auto">
+                        <option value="active" selected>進行中</option>
+                        <option value="escalated">上報中</option>
+                        <option value="overdue">有逾期</option>
+                        <option value="unreplied">未回覆</option>
+                        <option value="closed">已結案</option>
+                        <option value="all">全部</option>
+                    </select>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <label for="wo-sort" class="form-label mb-0 lf-text-label text-nowrap">排序</label>
+                    <select id="wo-sort" class="form-select form-select-sm w-auto">
+                        <option value="created_desc" selected>最新建立</option>
+                        <option value="priority">處理優先序</option>
+                        <option value="dueSoon">期限最近</option>
+                        <option value="severity">嚴重度</option>
+                        <option value="members_desc">成員最多</option>
+                        <option value="unreplied_oldest">最久未回覆</option>
+                    </select>
+                </div>
+                <div class="d-flex align-items-center gap-2 mw-100">
+                    <label for="wo-group" class="form-label mb-0 lf-text-label text-nowrap">群組</label>
+                    <select id="wo-group" class="form-select form-select-sm w-auto lf-shrink"><option value="">全部</option></select>
+                </div>
+                <div class="d-flex align-items-center gap-2 mw-100">
+                    <label for="wo-handler" class="form-label mb-0 lf-text-label text-nowrap">處理人</label>
+                    <select id="wo-handler" class="form-select form-select-sm w-auto lf-shrink"><option value="">全部</option></select>
+                </div>
+                @* 次要條件：work-orders.js 以 filterDisclosure 收合，按鈕標籤帶已勾選數 *@
+                <div class="d-flex flex-wrap align-items-center gap-3" id="wo-more">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="wo-resumed">
+                        <label class="form-check-label lf-text-meta" for="wo-resumed">只看自靜音恢復</label>
+                    </div>
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="wo-handler-inactive">
+                        <label class="form-check-label lf-text-meta" for="wo-handler-inactive">只看處理人已停用或失去處理能力</label>
+                    </div>
+                </div>
+            </div>
+            @* 批次改派（work-orders-bulk.js）：勾選列＋就地面板，不開 modal *@
+            <div id="wo-bulk-bar" class="d-none mb-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span id="wo-bulk-count" class="lf-text-meta text-nowrap"></span>
+                    <span id="wo-bulk-actions" class="d-flex flex-wrap align-items-center gap-2"></span>
+                </div>
+            </div>
+            <p id="wo-bulk-hint" class="lf-text-meta mb-2" role="status"></p>
+            <div id="wo-bulk-panel" class="d-none mb-3 p-3 border rounded"></div>
+            <div id="wo-list"></div>
+            <nav id="wo-pager" class="mt-3"></nav>
+        </div>
+
+        <div data-panel="load" class="d-none">
+            <p class="lf-text-meta mb-2" id="wo-load-caliber-note">這裡的進行中單與台數包含「問題靜音中而暫停」的單；處理人自己的「我的交辦」不含暫停的單，所以兩邊數字可能差這一部分。</p>
+            <div id="wo-load"></div>
+        </div>
+
+        <div data-panel="gaps" class="d-none">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-1">
+                        <label for="wo-gaps-from" class="form-label mb-0 lf-text-label text-nowrap">起</label>
+                        <input type="date" class="form-control form-control-sm" id="wo-gaps-from">
+                    </div>
+                    <span class="lf-text-meta">~</span>
+                    <div class="d-flex align-items-center gap-1">
+                        <label for="wo-gaps-to" class="form-label mb-0 lf-text-label text-nowrap">訖</label>
+                        <input type="date" class="form-control form-control-sm" id="wo-gaps-to">
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="wo-gaps-query">查詢</button>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-sm btn-primary d-none" id="wo-auto-dispatch">立即派工</button>
+                </div>
+            </div>
+            <div id="wo-gaps-note" class="lf-text-meta mb-3"></div>
+            @* 三段（work-orders.js 組出）：可以派、派不出去、不會派；各段各自分頁，後兩段點開才載入 *@
+            <div id="wo-gaps"></div>
+
+            <section class="lf-card mt-4" id="wo-dismissed-card" aria-labelledby="wo-dismissed-title">
+                <div class="lf-card__header">
+                    <h3 class="lf-text-label mb-0" id="wo-dismissed-title">不再自動派工</h3>
+                    <span class="d-flex flex-wrap align-items-center gap-2">
+                        <span id="wo-dismissed-toggle-slot"></span>
+                        <span class="lf-text-meta" id="wo-dismissed-count"></span>
+                    </span>
+                </div>
+                @* 預設收合，展開才載入清單；收合時只顯示標頭的計數 *@
+                <div class="lf-card__body" id="wo-dismissed-body">
+                    <p class="lf-text-meta mb-3">處理人或管理者判定不處理、誤報、已知雜訊的問題，之後不再自動派工。恢復後下一次夜間派工會重新判斷。</p>
+                    <div id="wo-dismissed"></div>
+                    <nav id="wo-dismissed-pager" class="mt-3"></nav>
+                </div>
+            </section>
+        </div>
+
+        <section data-panel="muted" class="d-none">
+            <div class="lf-card">
+                <div class="lf-card__header">
+                    <div>
+                        <h3 class="lf-card__title">靜音中的問題</h3>
+                        <div class="lf-text-meta">靜音期間新資料不進待辦、不告警；到期自動恢復</div>
+                    </div>
+                </div>
+                <div class="lf-card__body">
+                    <div id="wo-muted-list"></div>
+                </div>
+            </div>
+        </section>
+    </div>
+</section>
+
+@section Scripts {
+    <script type="module" src="~/js/pages/work-orders.js" asp-append-version="true"></script>
+}

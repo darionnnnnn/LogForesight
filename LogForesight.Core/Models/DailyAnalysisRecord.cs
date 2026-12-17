@@ -1,10 +1,38 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace LogForesight.Core.Models;
 
 public class DailyAnalysisRecord
 {
+    /// <summary>Immutable SQL parent-row identity; query metadata only, never stored in ContentJson.</summary>
+    [JsonIgnore]
+    public long RecordId { get; set; }
+
+    [JsonIgnore]
+    public LogForesight.Core.Persistence.PreparedRiskReport? PendingRiskReportDraft { get; set; }
+    /// <summary>Durable retry marker for a risk report whose source parent is already saved.</summary>
+    public bool RiskReportPending { get; set; }
+    public string? PrtgBaselineRiskLevel { get; set; }
+    public string? PrtgBaselineRiskBasis { get; set; }
     public DateTime Date { get; set; }
+
+    /// <summary>寫入當下的日誌來源。舊紀錄為 Unknown，不依目前主機設定猜測歷史來源。</summary>
+    public AnalysisLogSource LogSource { get; set; }
+    public string? LatestNetiqAttemptStatus { get; set; }
+    public DateTime? LatestNetiqAttemptAtUtc { get; set; }
+
+    /// <summary>NetIQ 分析產生、或只因 PRTG 而建立、且保有詳情的主機日可接受 PRTG 補充。</summary>
+    public bool CanSupplementWithPrtg() => PrtgApplicability() == Models.PrtgApplicability.Applicable;
+
+    /// <summary>
+    /// 這個主機日需不需要 PRTG 腿——併入 PRTG finding 與工作流 PRTG 腿的唯一判定（PRTG-SPEC §3c）。
+    /// 本機來源、來源不明（欄位出現前寫入）與詳情已清除的主機日永遠不會併入 PRTG；NetIQ 部分取得或失敗的主機日要等重查。
+    /// </summary>
+    public PrtgApplicability PrtgApplicability() =>
+        DetailPruned || LogSource is AnalysisLogSource.Local or AnalysisLogSource.Unknown ? Models.PrtgApplicability.NotApplicable
+        : LogSource == AnalysisLogSource.Prtg || LatestNetiqAttemptStatus == null ||
+          LatestNetiqAttemptStatus == LogForesight.Core.Service.NetiqAttemptStatus.Success ? Models.PrtgApplicability.Applicable
+        : Models.PrtgApplicability.AwaitingParent;
 
     /// <summary>
     /// 產生本筆紀錄的主機 PK（↔ lf_daily_records.host_id）。**這是紀錄與主機的關聯鍵**——
@@ -60,6 +88,9 @@ public class DailyAnalysisRecord
 
     public string RiskLevel { get; set; } = string.Empty;
 
+    /// <summary>歷史風險修訂；原始敘事不作現行 AI 或通知輸入。</summary>
+    public HistoricalRiskReview? RiskReview { get; set; }
+
     /// <summary>
     /// 日風險等級的判定依據代碼（docs/archive/HISTORY.md #11）：null＝本欄位問世前寫入的
     /// 舊紀錄（同 <see cref="HostId"/>=0 的降級慣例，前端顯示通用說明）。
@@ -77,6 +108,10 @@ public class DailyAnalysisRecord
 
     /// <summary>一句話標題，讓不懂 Event Log 的人一眼看懂今天的狀況</summary>
     public string Headline { get; set; } = string.Empty;
+
+    /// <summary>重點速報（brief；2～3 句、可直接照念；AI 選填產出，經 LogAnalysisService.NormalizeBrief 後處理）。
+    /// 存在 content_json，不是抽出欄；空字串＝沒有（舊紀錄、降級、被丟棄）</summary>
+    public string Brief { get; set; } = string.Empty;
 
     /// <summary>今天發生什麼的白話敘述（沿用既有欄位名，序列化格式不變）</summary>
     public string Summary { get; set; } = string.Empty;
@@ -99,14 +134,35 @@ public class DailyAnalysisRecord
     /// </summary>
     public bool AiPending { get; set; }
 
+    /// <summary>
+    /// AI 回覆連續格式異常（降級）的嘗試次數。單一事實來源是資料列欄位 <c>ai_degraded_attempts</c>，
+    /// 不進 ContentJson（<see cref="JsonIgnoreAttribute"/>），由儲存層讀列時單點帶入；
+    /// 任何「重標待補」（強制重新分析、PRTG 證據變動、統計段重寫）都歸零，成功的 AI 結果不動它。
+    /// 達 <see cref="LogForesight.Core.Service.AiDegradation.MaxAttempts"/> 即放棄（<see cref="AiPending"/> 轉 false、次數保持）。
+    /// </summary>
+    [JsonIgnore]
+    public int AiDegradedAttempts { get; set; }
+
     /// <summary>前置掃描檢視的低嚴重度項目數（0 = 當日事件種類未超過主 prompt 上限，未觸發掃描）</summary>
     public int ScreenedTailCount { get; set; }
 
     /// <summary>前置掃描判定值得注意的項目（事件 + AI 掃描意見），已回流主分析一併判讀</summary>
     public List<string> ScreeningNotes { get; set; } = new();
 
-    /// <summary>風險「中」以上時輸出的報告檔參照（今日為 export/{日期}_*.txt 路徑，未來 DB 後端可能是資料表 id），無風險為 null</summary>
+    /// <summary>
+    /// 風險「中」以上時產生的報告參照（`lf_reports.report_id`），無風險為 null。
+    ///
+    /// **查詢端不靠它讀報告**：報告全文一律以「主機×日期×種類」自然鍵反查
+    /// （見 <c>IReportReader</c>），三種報告同一條路徑；報告有自己的保留期、可能比紀錄先被清掉，
+    /// 這個欄位卻永遠留著，拿它當「有沒有報告」的判斷會給出點下去必定落空的入口。
+    ///
+    /// 它現在的用途有二：批次輸出「這天有沒有產生報告」的訊息，以及
+    /// <c>ReportFileMigrator</c> 讀升級前存下的檔案路徑（那是唯一能把舊報告歸回正確主機日的線索）。
+    /// </summary>
     public string? ReportFile { get; set; }
+
+    /// <summary>PRTG input fingerprint captured when the saved daily risk report was generated; null means unverified/legacy.</summary>
+    public string? PrtgReportEvidenceFingerprint { get; set; }
 
     /// <summary>
     /// true = 本日事件來源不完整（例如回補時 Event Log 已被系統覆蓋、只能取得部分時段），
@@ -122,6 +178,21 @@ public class DailyAnalysisRecord
 
     /// <summary>因權限或來源限制而未能執行的偵測項目說明（如「無 Security 權限，入侵跡象規則表與相關關聯模式未檢查」）</summary>
     public List<string> UncoveredChecks { get; set; } = new();
+
+    /// <summary>
+    /// AI 段產生報告時才知道的說明（報告原始 log 的來源、佐證從缺）。統計段定案的 <see cref="UncoveredChecks"/> 不收這類內容：
+    /// 父指紋與郵件內容指紋只涵蓋統計段，AI 寫回若改到它們，工作流會把已完成的 PRTG 腿與案件腿當成「父紀錄變了」重設。
+    /// 報告輸入指紋涵蓋本欄（報告內容含這段說明）。畫面與報告一律經 <see cref="UncoveredChecksWithReportNotes"/> 讀取。
+    /// 空時為 null、不寫進 JSON，沒有說明的紀錄序列化結果與沒有本欄時相同。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ReportNotes { get; set; }
+
+    /// <summary>給畫面與報告的「本次未能檢查的項目」：<see cref="UncoveredChecks"/> 接 <see cref="ReportNotes"/>，同一句只出現一次
+    /// （較早寫入的紀錄把說明放在 <see cref="UncoveredChecks"/> 內）。</summary>
+    public IReadOnlyList<string> UncoveredChecksWithReportNotes() => ReportNotes is not { Count: > 0 }
+        ? UncoveredChecks
+        : UncoveredChecks.Concat(ReportNotes).Distinct(StringComparer.Ordinal).ToList();
 
     /// <summary>
     /// 涵蓋率缺口（docs/archive/HISTORY.md S6）：事件來源不完整，或 Security log 未能讀取。
@@ -177,12 +248,13 @@ public class DailyAnalysisRecord
 /// 風險是否被拉高」的最終結果才能決定要不要產生，所以報告產出的時機隨 AI 段一起移動，
 /// 不再是統計段的職責。
 /// </summary>
-/// <param name="UncoveredChecksAddendum">
-/// 要追加進既有 <see cref="DailyAnalysisRecord.UncoveredChecks"/> 的項目（回饋十三輪 C，
-/// 孤兒補跑產報告）；null／空＝不追加。統計段寫入的 UncoveredChecks 已經定案，
-/// <c>AttachAiResult</c>（見 EfAnalysisRecordStore）只用這個欄位把 AI 段才知道的新缺口
-/// （例如風險事件暫存已逾期，補跑報告從缺）併進去，不是整批覆寫——避免覆寫掉統計段
-/// 已經寫好的既有申報項目。</param>
+/// <param name="AiDegraded">
+/// true＝AI 重試耗盡仍是格式異常（有回覆原文）。此時 <see cref="Headline"/> 是規則層結論（不含次數後綴），
+/// 寫入端在同一個交易內把次數 +1、依次數決定是否仍待補並補上標題後綴；<see cref="AiAnalyzed"/> 仍為 true。
+/// 這個旗標會隨 SQL 重試快照一起序列化，預設 false。</param>
+/// <param name="ReportNotes">
+/// AI 段才知道的報告說明（報告原始 log 的來源、佐證從缺），寫進 <see cref="DailyAnalysisRecord.ReportNotes"/>；
+/// null／空＝不追加。不寫進統計段定案的 <see cref="DailyAnalysisRecord.UncoveredChecks"/>，理由見該欄說明。</param>
 public sealed record AiOutcome(
     string Headline,
     string Summary,
@@ -195,7 +267,13 @@ public sealed record AiOutcome(
     List<string> ScreeningNotes,
     string? ReportFile,
     List<CategoryDeepDive> DeepDives,
-    List<string>? UncoveredChecksAddendum = null);
+    List<string>? ReportNotes = null,
+    string? InputPrtgFingerprint = null,
+    string? ReportPrtgEvidenceFingerprint = null,
+    LogForesight.Core.Persistence.PreparedRiskReport? ReportDraft = null,
+    bool Skipped = false,
+    bool AiDegraded = false,
+    string Brief = "");
 
 /// <summary>單一類別（儲存裝置/硬體/安全…）的深入分析結果</summary>
 public class CategoryDeepDive
@@ -244,4 +322,25 @@ public class WeeklyCheckupResult
     /// </summary>
     [JsonIgnore]
     public bool Completed { get; set; } = true;
+}
+
+/// <summary>主機日的實際分析來源；零事件的成功查詢仍保留來源。</summary>
+/// <summary>主機日與 PRTG 腿的關係，見 <see cref="DailyAnalysisRecord.PrtgApplicability"/>。</summary>
+public enum PrtgApplicability
+{
+    /// <summary>可併入 PRTG finding，PRTG 腿由該日評估結果決定</summary>
+    Applicable,
+    /// <summary>NetIQ 部分取得或失敗：資料不完整，等重查後再決定</summary>
+    AwaitingParent,
+    /// <summary>永遠不會併入 PRTG：PRTG 腿不適用</summary>
+    NotApplicable
+}
+
+public enum AnalysisLogSource
+{
+    Unknown = 0,
+    Local = 1,
+    Netiq = 2,
+    /// <summary>當日沒有日誌分析、只因 PRTG finding 而建立的主機日（事件統計全零）。NetIQ 或本機分析晚到時原地更新為該來源。</summary>
+    Prtg = 3
 }

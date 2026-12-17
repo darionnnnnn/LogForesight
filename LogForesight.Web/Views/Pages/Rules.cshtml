@@ -1,26 +1,21 @@
-﻿@{
+@{
     ViewData["Title"] = "規則維護";
 }
 
-<div class="lf-hint mb-3">
-    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#info-circle"></use></svg>
-    <span>規則儲存前會自動驗證，不合格不會寫入。</span>
-    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-            data-bs-title="關於規則維護"
-            data-bs-content="儲存前會自動執行驗證（欄位合格、Id 重複、規則遮蔽），不合格不會寫入。停用規則只關掉「規則命中的分類與知識庫」，趨勢層與關聯層對同一事件的偵測不受影響。規則由上而下依「順序」欄比對，第一條命中者生效；新規則一律加在清單最後，本頁不支援調整順序。">
-        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-    </button>
-</div>
+<div id="page-header"></div>
 
 @* 內建規則升級橫幅（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.9，承接 --import-rules）：只在庫內版本落後時出現 *@
 <div class="alert alert-info d-flex justify-content-between align-items-center d-none" id="rule-import-banner">
     <span id="rule-import-banner-text"></span>
-    <button type="button" class="btn btn-sm btn-outline-primary" id="rule-import-preview-btn">預覽差異</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" id="rule-import-preview-btn">預覽差異</button>
 </div>
+@* 套用內建規則升級後的驗證警告（非阻斷，由 rules.js 填入） *@
+<div id="rule-import-warnings"></div>
 
 <ul class="nav nav-tabs mb-3" id="rule-tabs">
     <li class="nav-item"><button class="nav-link active" data-tab="rules" data-platform="windows" type="button">Windows規則</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="rules" data-platform="linux" type="button">Linux規則</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="rules" data-platform="prtg" type="button">PRTG規則</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="suppressions" type="button">告警抑制</button></li>
 </ul>
 
@@ -76,8 +71,8 @@
 
     <div class="lf-card">
         <div class="lf-card__header">
-            <h2 class="lf-card__title">規則 <span class="text-muted small" id="rule-count"></span></h2>
-            <span class="text-muted small d-none" id="rule-sort-hint">目前排序非比對順序，比對以「順序」欄為準</span>
+            <h2 class="lf-card__title">規則 <span class="lf-text-meta" id="rule-count"></span></h2>
+            <span class="lf-text-meta d-none" id="rule-sort-hint">目前排序非比對順序，比對以「順序」欄為準</span>
         </div>
         <div class="lf-card__body p-0" id="rule-list"></div>
         <div class="lf-card__body pt-0">
@@ -87,6 +82,7 @@
 </section>
 
 <section data-panel="suppressions" class="d-none">
+    <div id="suppression-alert-tools"></div>
     <div class="lf-toolbar">
         <div class="lf-toolbar__row">
             <div class="lf-toolbar__group">
@@ -102,7 +98,7 @@
     <div class="lf-card">
         <div class="lf-card__header">
             <h2 class="lf-card__title">告警抑制</h2>
-            <span class="text-muted small">抑制只關掉通知與風險升級，事件仍照常聚合與紀錄</span>
+            <span class="lf-text-meta">抑制只關掉通知與風險升級，事件仍照常聚合與紀錄</span>
         </div>
         <div class="lf-card__body p-0" id="suppression-list"></div>
         <div class="lf-card__body pt-0">
@@ -112,7 +108,7 @@
 </section>
 
 <!-- 規則編輯 -->
-<div class="modal fade" id="rule-modal" tabindex="-1">
+<div class="modal fade" id="rule-modal" tabindex="-1" aria-labelledby="rule-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -122,6 +118,8 @@
             <form id="rule-form" novalidate>
                 <div class="modal-body">
                     <div id="rule-validation"></div>
+                    <div id="rule-trial" aria-live="polite"></div>
+                    <div class="mb-3 d-none" id="rule-conflict" aria-live="polite"></div>
 
                     @* 以此為範本建立自訂規則時顯示（回饋十五輪 R4）：官方建議路徑「停用原規則＋以它為
                        範本複製」在 UI 上被拆成兩個獨立操作，順序錯了（先複製沒先停用）就會撞見遮蔽
@@ -135,18 +133,18 @@
                         </div>
                         <div class="form-text mb-0">
                             停用後原規則保留可隨時恢復；不停用的話新規則會被原規則遮蔽而不會生效。
-                            若剛剛點擊「驗證」看到遮蔽警告，儲存後會自動解決，不需要手動處理。
+                            若剛剛點選「驗證」看到遮蔽警告，儲存後會自動解決，不需要手動處理。
                         </div>
                     </div>
 
                     <div class="row g-3">
                         <div class="col-md-6">
-                            <label for="rule-id" class="form-label">規則 Id <span class="text-danger">*</span></label>
+                            <label for="rule-id" class="form-label">規則 Id <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <input type="text" class="form-control" id="rule-id" required />
                             <div class="form-text" id="rule-id-hint">新規則必須以 custom- 開頭。</div>
                         </div>
                         <div class="col-md-6" id="rule-match-windows-source" data-platform-block="windows">
-                            <label for="rule-source" class="form-label">來源比對 <span class="text-danger">*</span></label>
+                            <label for="rule-source" class="form-label">來源比對 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                                     data-bs-content="Event Log 的來源名稱，例如 disk、Ntfs。">
                                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
@@ -184,6 +182,88 @@
                             <div class="form-text">留空＝不看訊息內容，Program 命中就算（如帳號異動類事件）。</div>
                         </div>
 
+                        <div class="col-md-6" id="rule-match-prtg-code" data-platform-block="prtg">
+                            <label for="rule-prtg-code" class="form-label">規則代碼 <span class="lf-required-mark" aria-hidden="true">*</span></label>
+                            <select class="form-select" id="rule-prtg-code">
+                                <option value="down">持續 Down (down)</option>
+                                <option value="flapping">頻繁震盪 (flapping)</option>
+                                <option value="warning">持續 Warning (warning)</option>
+                                <option value="silent">沉默裝置 (silent)</option>
+                                <option value="disk_free_trend">磁碟可用空間趨勢 (disk_free_trend)</option>
+                                <option value="memory_used_trend">記憶體使用趨勢 (memory_used_trend)</option>
+                                <option value="cpu_load_trend">CPU 負載趨勢 (cpu_load_trend)</option>
+                                <option value="ping_latency_trend">Ping 延遲趨勢 (ping_latency_trend)</option>
+                            </select>
+                        </div>
+                        <div class="col-12 d-none" id="rule-prtg-disk-trend-fields" data-platform-block="prtg">
+                            <div class="lf-text-title mb-2" id="rule-prtg-disk-trend-info">磁碟趨勢門檻<button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="此規則預設停用，只評估語意已確認且資料品質足夠的磁碟 sensor。資料不足會明確標示，不視為正常，也不產生告警。門檻目前均為暫定值，尚待實機資料校準。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
+                            <div class="row g-3">
+                                <div class="col-md-4"><label for="rule-prtg-trend-low-water" class="form-label">低水位（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="0–100%；預估降到此低水位或低水位後耗盡時使用。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-low-water" min="0" max="100" step="0.1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-trend-decline" class="form-label">最低下降速度（百分點／日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0，最多 100 百分點／日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-decline" min="0.01" max="100" step="0.01" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-trend-depletion" class="form-label">最大預估耗盡時間（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0，最多 3650 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-depletion" min="0.1" max="3650" step="0.1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-trend-low-water-days" class="form-label">提前到達低水位時間（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="預設 7 日；至少 28 個有效日及可信下降趨勢才能預警。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-low-water-days" min="0.1" max="3650" step="0.1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-trend-min-days" class="form-label">最低有效資料天數（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="2–365 日；資料不足時不會判為正常。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-min-days" min="2" max="365" step="1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-trend-window" class="form-label">近期分析視窗（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="不得小於最低有效資料天數，最多 730 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-window" min="2" max="730" step="1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-trend-ratio" class="form-label">最低下降日比例（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0 且不超過 100%；暫定 70%。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-ratio" min="0.01" max="100" step="0.1" /></div>
+                            </div>
+                        </div>
+                        <div class="col-12 d-none" id="rule-prtg-value-trend-fields" data-platform-block="prtg">
+                            <div class="lf-text-title mb-2" id="rule-prtg-value-trend-info">趨勢門檻<button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="此規則預設停用；只評估對應有效、單位可判且資料足夠的 sensor。趨勢規則只抓慢性惡化，一夜之間的突發由 PRTG 告警經狀態規則處理。門檻暫定，尚待實機校準。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
+                            <div class="row g-3">
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-window" class="form-label">觀察窗（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="最少有效日至 400 日；預設 35 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-window" min="2" max="400" step="1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-min-days" class="form-label">最少有效日（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於等於 2 日；預設 28 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-min-days" min="2" max="400" step="1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-slope" class="form-label">最小穩健斜率（每日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 0；百分點／日（記憶體、CPU）或 ms／日（Ping 設 0）。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-slope" min="0" step="0.01" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-ratio" class="form-label">惡化日比例（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0 且不超過 100%；以 % 輸入。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-ratio" min="0.01" max="100" step="0.1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-target" class="form-label">目標值（<span id="rule-prtg-vtrend-target-unit">%</span>）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 0；單位依代碼為 % 或 ms。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-target" min="0" step="0.1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-horizon" class="form-label">預測期（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="1–365 日；記憶體規則預測達到目標天數。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-horizon" min="1" max="365" step="1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-recent" class="form-label">近期天數（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="1 至最少有效日；CPU 平均與 Ping 中位數使用。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-recent" min="1" max="400" step="1" /></div>
+                                <div class="col-md-4"><label for="rule-prtg-vtrend-multiplier" class="form-label">基準倍數</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 1；Ping 近期中位數需達基準期之倍數。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-multiplier" min="1" step="0.1" /></div>
+                            </div>
+                        </div>
+                        <div class="col-12 d-none" id="rule-prtg-trend-preview-container" data-platform-block="prtg">
+                            <section class="border rounded p-3 mt-3" aria-labelledby="rule-disk-preview-title">
+                                <h3 class="h6" id="rule-disk-preview-title">未儲存門檻預覽</h3>
+                                <p class="lf-text-meta mb-2" id="rule-disk-preview-description">預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。</p>
+                                <div class="row g-2 align-items-end">
+                                    <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-days">日期範圍（日）</label><input class="form-control" type="number" id="rule-disk-preview-days" min="1" max="730" value="6" /></div>
+                                    <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-limit">每頁配對數</label><input class="form-control" type="number" id="rule-disk-preview-limit" min="1" max="100" value="25" /></div>
+                                    <div class="col-12 col-sm-6 d-flex gap-2">
+                                        <button type="button" class="btn btn-outline-secondary flex-fill" id="rule-disk-preview-previous" disabled>上一頁</button>
+                                        <span class="lf-text-meta text-center align-self-center flex-fill" id="rule-disk-preview-page" aria-live="polite">尚未試算</span>
+                                        <button type="button" class="btn btn-outline-secondary flex-fill" id="rule-disk-preview-next" disabled>下一頁</button>
+                                    </div>
+                                    <div class="col-12 col-sm-3"><button type="button" class="btn btn-primary w-100" id="rule-disk-preview-run">試算草稿</button></div>
+                                </div>
+                                <div class="lf-text-meta mt-2" id="rule-disk-preview-summary" role="status" aria-live="polite"></div>
+                                <div class="mt-2" id="rule-disk-preview-results"></div>
+                                <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="rule-prtg-trend-clear">清除預覽結果</button>
+                            </section>
+                        </div>
+                        <div class="col-md-6" id="rule-match-prtg-threshold" data-platform-block="prtg">
+                            <label for="rule-prtg-threshold" class="form-label">門檻值</label>
+                            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                    data-bs-content="門檻語意依規則代碼而定：down / warning 為分鐘數（>=1），flapping 為往返次數（>=2）；四條數值趨勢規則使用各自的趨勢門檻，不填此值；silent 不使用（填 0）。未達門檻不成立。">
+                                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                            </button>
+                            <input type="number" class="form-control" id="rule-prtg-threshold" min="0" value="0" />
+                        </div>
+                        <div class="col-md-6" id="rule-match-prtg-sensor-category" data-platform-block="prtg">
+                            <label for="rule-prtg-sensor-category" class="form-label">sensor 分類</label>
+                            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                    data-bs-content="指定後只套用在該分類的 sensor，且優先於『全部分類』的同代碼規則。沉默裝置（silent）規則不可指定。分類來自 PRTG 維護頁的 type 對照。">
+                                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                            </button>
+                            <select class="form-select" id="rule-prtg-sensor-category">
+                                <option value="">全部分類</option>
+                                <option value="traffic">流量</option>
+                                <option value="disk">磁碟空間</option>
+                                <option value="cpu">CPU</option>
+                                <option value="memory">記憶體</option>
+                                <option value="availability">連通性</option>
+                                <option value="hardware">硬體健康</option>
+                            </select>
+                        </div>
+
                         <div class="col-md-3">
                             <label for="rule-category" class="form-label">類別</label>
                             <select class="form-select" id="rule-category">
@@ -207,7 +287,7 @@
                         </div>
 
                         <div class="col-md-9">
-                            <label for="rule-description" class="form-label">說明 <span class="text-danger">*</span></label>
+                            <label for="rule-description" class="form-label">說明 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <input type="text" class="form-control" id="rule-description" required />
                         </div>
                         <div class="col-md-3">
@@ -237,7 +317,7 @@
                                     data-bs-toggle="collapse" data-bs-target="#rule-kb" aria-expanded="false" aria-controls="rule-kb">
                                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#chevron-down"></use></svg>
                                 處置知識庫
-                                <span class="text-muted small" id="rule-kb-summary"></span>
+                                <span class="lf-text-meta" id="rule-kb-summary"></span>
                             </button>
                             <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                                     data-bs-content="規則命中時直接渲染這裡的內容，不呼叫 AI——更快、更一致、零幻覺。（選填）">
@@ -274,13 +354,15 @@
                                     停用只關掉這條規則命中的分類與知識庫顯示，趨勢層／關聯層對同一事件的偵測不受影響——
                                     不是把這個事件從分析中整個拿掉。
                                 </div>
+                                <div class="form-text d-none" id="rule-disk-enable-guard">啟用前請查看草稿預覽的候選數與時間。後端儲存時會再次守衛；正式站 28 日證據仍待確認，短期預覽不能替代該證據。</div>
                             </div>
                         </div>
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="button" class="btn btn-outline-primary" id="rule-validate">先驗證</button>
+                    <button type="button" class="btn btn-outline-secondary" id="rule-trial-run" title="把這份草稿套在近 30 天既有的問題紀錄上，看命中與派工數量會怎麼變；不會儲存">試算影響</button>
+                    <button type="button" class="btn btn-outline-secondary" id="rule-validate">先驗證</button>
                     <button type="submit" class="btn btn-primary" id="rule-save">儲存</button>
                 </div>
             </form>
@@ -289,28 +371,28 @@
 </div>
 
 <!-- 回復預設的前後對照 -->
-<div class="modal fade" id="restore-modal" tabindex="-1">
+<div class="modal fade" id="restore-modal" tabindex="-1" aria-labelledby="restore-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">回復為程式內建預設</h5>
+                <h5 class="modal-title" id="restore-modal-title">回復為程式內建預設</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
             </div>
             <div class="modal-body" id="restore-body"></div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-warning" id="restore-confirm">回復預設</button>
+                <button type="button" class="btn btn-danger" id="restore-confirm">回復預設</button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- 新增抑制 -->
-<div class="modal fade" id="suppress-modal" tabindex="-1">
+<div class="modal fade" id="suppress-modal" tabindex="-1" aria-labelledby="suppress-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">抑制此規則的告警</h5>
+                <h5 class="modal-title" id="suppress-modal-title">抑制此規則的告警</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
             </div>
             <form id="suppress-form">
@@ -326,7 +408,7 @@
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-4">
-                            <label for="suppress-scope" class="form-label">範圍 <span class="text-danger">*</span></label>
+                            <label for="suppress-scope" class="form-label">範圍 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <select class="form-select" id="suppress-scope">
                                 <option value="Host">單一主機</option>
                                 <option value="Group">主機群組</option>
@@ -335,11 +417,11 @@
                         </div>
                         <div class="col-md-8">
                             <div id="suppress-host-wrap">
-                                <label class="form-label">主機 <span class="text-danger">*</span></label>
-                                <div id="suppress-host-select"></div>
+                                <span class="form-label d-inline-block" id="suppress-host-label">主機 <span class="lf-required-mark" aria-hidden="true">*</span></span>
+                                <div id="suppress-host-select" role="group" aria-labelledby="suppress-host-label"></div>
                             </div>
                             <div id="suppress-group-wrap" class="d-none">
-                                <label for="suppress-group" class="form-label">主機群組 <span class="text-danger">*</span></label>
+                                <label for="suppress-group" class="form-label">主機群組 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                                 <select class="form-select" id="suppress-group">
                                     <option value="">請選擇主機群組…</option>
                                 </select>
@@ -357,7 +439,7 @@
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label for="suppress-reason" class="form-label">原因 <span class="text-danger">*</span></label>
+                        <label for="suppress-reason" class="form-label">原因 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                         <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                                 data-bs-content="日後回頭確認「當初為什麼關掉」的唯一依據。">
                             <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
@@ -374,11 +456,11 @@
     </div>
 </div>
 
-<div class="modal fade" id="rule-import-modal" tabindex="-1">
+<div class="modal fade" id="rule-import-modal" tabindex="-1" aria-labelledby="rule-import-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">內建規則升級預覽</h5>
+                <h5 class="modal-title" id="rule-import-modal-title">內建規則升級預覽</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
             </div>
             <div class="modal-body">

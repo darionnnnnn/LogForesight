@@ -1,0 +1,3497 @@
+﻿using System.Text;
+using System.Text.Json;
+using System.Data;
+using System.Data.Common;
+using LogForesight.Core.Persistence;
+using static LogForesight.Core.Persistence.Sql.PrtgValueRowUsability;
+using LogForesight.Core.Models;
+using LogForesight.Core.Service;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using NLog;
+
+namespace LogForesight.Core.Persistence.Sql;
+
+public sealed record PrtgCalibrationCaptureLimits(
+    int MaximumMirrorSensors = 100_000,
+    int MaximumHostMaps = 250_000,
+    int MaximumDailyRows = 840_000,
+    int MaximumPageRows = 10_000,
+    int MaximumPageBytes = 16 * 1024 * 1024,
+    int MaximumHourlyTypeRows = 100_000,
+    int MaximumSensorTextBytes = 24 * 1024 * 1024,
+    int MaximumHostMapTextBytes = 32 * 1024 * 1024,
+    int MaximumSensorCaptureBytes = 64 * 1024 * 1024,
+    int MaximumHostMapCaptureBytes = 64 * 1024 * 1024,
+    int MaximumDailyCaptureBytes = 128 * 1024 * 1024);
+
+public sealed record PrtgCalibrationDataCapture(
+    IReadOnlyList<PrtgSensorRow> Sensors,
+    DateTime? HostMapDate,
+    IReadOnlyList<PrtgHostMapRow> HostMaps,
+    IReadOnlyList<PrtgCalibrationDailyAggregation> DailyAggregations,
+    IReadOnlyList<PrtgSensorValueCoverage> ValueCoverage,
+    IReadOnlyList<PrtgTypeHourlyProfile> HourlyProfiles,
+    IReadOnlyList<PrtgDailyValueMagnitude> DailyMagnitudes,
+    PrtgMirrorSummary MirrorSummary,
+    PrtgSampledCoverage SampledCoverage);
+
+/// <summary>Compact calibration-only projection; the general mirror API keeps its class DTO semantics.</summary>
+public readonly record struct PrtgCalibrationDailyAggregation(
+    long SensorObjid, DateTime Date, double? AvgValue, double? MinValue, double? MaxValue,
+    int OkCount, int UnknownCount, int NodataCount, int OtherCount, int TotalCount,
+    int SampledCount, int UsableCount, double? MinObserved, double? MaxObserved);
+
+/// <summary>
+/// PRTG 鏡像資料存取層（lf_prtg_* 五張表）：提供裝置與感測器結構鏡像 upsert、狀態變更寫入、
+/// 每小時數值 upsert、按日主機映射寫入，以及依保留天數清理過期資料。
+/// </summary>
+public sealed class EfPrtgStore
+{
+    private static readonly SemaphoreSlim CalibrationCaptureAdmission = new(1, 1);
+    public static PrtgCalibrationCaptureLimits DefaultCalibrationCaptureLimits { get; } = new();
+    private const int CandidateSnapshotSensorTypeMaxChars = 256;
+    private const int CandidateSnapshotUnitMaxChars = 128;
+    private const int CandidateSnapshotNameMaxChars = 255;
+    private const int CandidateSnapshotCategoryMaxChars = 64;
+    private const int CandidateSnapshotSensorTypeFieldMaxChars = 128;
+    private const int CandidateSnapshotUnitFieldMaxChars = 64;
+    private const int CandidateSnapshotTextMaxBytes = 24 * 1024 * 1024;
+    private static readonly Logger Log = LogManager.GetCurrentClassLogger();
+
+    private readonly Func<LfDbContext> _contextFactory;
+
+    /// <summary>
+    /// 慢操作監控（可選相依，與 <see cref="EfAnalysisRecordStore"/> 等 store 同一套）。
+    /// PRTG 鏡像是最容易變慢的一區（數值表隨感測器數×小時數成長），
+    /// 過去一個埋點都沒有，慢的時候健康頁上看不到任何線索（回饋四十五輪 B6）。
+    /// </summary>
+    private readonly SqlPerformanceMonitor? _performance;
+
+    /// <summary>單次 SaveChanges 的批次上限</summary>
+    private const int UpsertBatchSize = 500;
+    public const string RecentStateChangeQueuePrefix = "prtg_recent_stateq_";
+    public const int RecentStateChangeQueueCapacity = 15000;
+    public const int RecentStateChangeQueueItemMaxBytes = 8 * 1024;
+    public const string RecentStateChangeQueueStopSummaryKey = "prtg_recent_state_queue_stop_summary";
+
+    public EfPrtgStore(Func<LfDbContext> contextFactory, SqlPerformanceMonitor? performance = null)
+    {
+        _contextFactory = contextFactory;
+        _performance = performance;
+    }
+
+    /// <summary>
+    /// 切批寫入的私有輔助方法（每 <see cref="UpsertBatchSize"/> 筆存一次檔，每批一個獨立 DbContext）。
+    /// 任一批失敗時例外照樣往外傳，不吞、不跳過剩餘批次。
+    /// </summary>
+    private int BatchWrite<T>(IReadOnlyList<T> items, Func<LfDbContext, List<T>, int> writeBatch)
+    {
+        if (items == null || items.Count == 0) return 0;
+
+        var list = items as List<T> ?? items.ToList();
+        var total = 0;
+
+        for (var offset = 0; offset < list.Count; offset += UpsertBatchSize)
+        {
+            var count = Math.Min(UpsertBatchSize, list.Count - offset);
+            var batch = list.GetRange(offset, count);
+            using var ctx = _contextFactory();
+            total += writeBatch(ctx, batch);
+        }
+
+        return total;
+    }
+
+    /// <summary>Writes scope-defining catalogue pages while holding the same database transaction as the purge-slot check.</summary>
+    private int BatchWriteScope<T>(IReadOnlyList<T> items, Func<LfDbContext, List<T>, int> writeBatch)
+    {
+        if (items == null || items.Count == 0) return 0;
+        var list = items as List<T> ?? items.ToList();
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            var total = 0;
+            for (var offset = 0; offset < list.Count; offset += UpsertBatchSize)
+            {
+                using var ctx = _contextFactory();
+                using var tx = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+                PrtgScopePurgeStore.EnsureScopeMutationSlotFree(ctx);
+                total += writeBatch(ctx, list.GetRange(offset, Math.Min(UpsertBatchSize, list.Count - offset)));
+                tx.Commit();
+            }
+            return total;
+        });
+    }
+
+    /// <summary>
+    /// 快照整點列必須整批提交。若前 500 列已寫而後一批失敗，呼叫端會保留整份清單重試；
+    /// 分批獨立提交會把前一批的 sampled coverage 再合併一次。
+    /// </summary>
+    private int BatchWriteAtomic<T>(IReadOnlyList<T> items, Func<LfDbContext, List<T>, int> writeBatch,
+        string? sampledBatchId = null, Action<LfDbContext>? beforeCommit = null, Action<LfDbContext>? beforeWrite = null)
+    {
+        if (items == null || items.Count == 0) return 0;
+
+        var list = items as List<T> ?? items.ToList();
+        using var probe = _contextFactory();
+        var strategy = probe.Database.CreateExecutionStrategy();
+        return strategy.Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var transaction = ctx.Database.BeginTransaction(beforeWrite == null ? IsolationLevel.Unspecified : IsolationLevel.Serializable);
+            beforeWrite?.Invoke(ctx);
+            if (sampledBatchId != null)
+            {
+                if (ctx.PrtgSampledBatches.Any(b => b.BatchId == sampledBatchId)) return 0;
+                ctx.PrtgSampledBatches.Add(new PrtgSampledBatchRow
+                {
+                    BatchId = sampledBatchId,
+                    CreatedAt = DateTime.Now
+                });
+            }
+            var total = 0;
+            for (var offset = 0; offset < list.Count; offset += UpsertBatchSize)
+            {
+                var count = Math.Min(UpsertBatchSize, list.Count - offset);
+                total += writeBatch(ctx, list.GetRange(offset, count));
+                // 每批已 SaveChanges，清掉追蹤列以免後續批次反覆掃描前批的 entity。
+                ctx.ChangeTracker.Clear();
+            }
+            beforeCommit?.Invoke(ctx);
+            transaction.Commit();
+            return total;
+        });
+    }
+
+    /// <summary>
+    /// PRTG 裝置結構鏡像 upsert。自然鍵為 objid，已存在則就地更新描述性欄位，不存在則新增。
+    /// 更新時 CreatedAt 保持原值不覆蓋（首次寫入時間）。
+    /// </summary>
+    public int UpsertDevices(IReadOnlyList<PrtgDeviceRow> devices, DateTime syncedAt)
+    {
+        return BatchWriteScope(devices, (ctx, batch) =>
+        {
+            var ids = batch.Select(d => d.Objid).ToList();
+            var existing = ctx.PrtgDevices.Where(d => ids.Contains(d.Objid)).ToDictionary(d => d.Objid);
+
+            foreach (var item in batch)
+            {
+                if (existing.TryGetValue(item.Objid, out var row))
+                {
+                    row.Name = item.Name;
+                    row.GroupPath = item.GroupPath;
+                    row.Ip = item.Ip;
+                    row.Tags = item.Tags;
+                    row.Status = item.Status;
+                    row.DependencyObjid = item.DependencyObjid;
+                    row.Paused = item.Paused;
+                    row.SyncedAt = syncedAt;
+                    // CreatedAt 保持原值不覆蓋（首次寫入時間）
+                }
+                else
+                {
+                    var newRow = new PrtgDeviceRow
+                    {
+                        Objid = item.Objid,
+                        Name = item.Name,
+                        GroupPath = item.GroupPath,
+                        Ip = item.Ip,
+                        Tags = item.Tags,
+                        Status = item.Status,
+                        DependencyObjid = item.DependencyObjid,
+                        Paused = item.Paused,
+                        SyncedAt = syncedAt,
+                        CreatedAt = item.CreatedAt != default ? item.CreatedAt : syncedAt
+                    };
+                    ctx.PrtgDevices.Add(newRow);
+                    existing[item.Objid] = newRow;
+                }
+            }
+
+            IncrementPrtgCatalogueDataRevision(ctx);
+            ctx.SaveChanges();
+            return batch.Count;
+        });
+    }
+
+    /// <summary>
+    /// PRTG 感測器結構鏡像 upsert。自然鍵為 objid，已存在則就地更新描述性欄位，不存在則新增。
+    /// 更新時 CreatedAt 保持原值不覆蓋。
+    /// </summary>
+    public int UpsertSensors(IReadOnlyList<PrtgSensorRow> sensors, DateTime syncedAt, bool requireAtomic = false)
+        => UpsertSensorsCore(sensors, syncedAt, requireAtomic, null);
+
+    public int UpsertSensorsAndEnqueueRecentStateChanges(IReadOnlyList<PrtgSensorRow> sensors, DateTime syncedAt,
+        PrtgRecentStateChangeQueueItem queueItem)
+        => UpsertSensorsCore(sensors, syncedAt, requireAtomic: true, queueItem);
+
+    private int UpsertSensorsCore(IReadOnlyList<PrtgSensorRow> sensors, DateTime syncedAt, bool requireAtomic,
+        PrtgRecentStateChangeQueueItem? queueItem)
+    {
+        int WriteBatch(LfDbContext ctx, List<PrtgSensorRow> batch)
+        {
+            var ids = batch.Select(s => s.Objid).ToList();
+            var existing = ctx.PrtgSensors.Where(s => ids.Contains(s.Objid)).ToDictionary(s => s.Objid);
+
+            foreach (var item in batch)
+            {
+                if (existing.TryGetValue(item.Objid, out var row))
+                {
+                    row.DeviceObjid = item.DeviceObjid;
+                    row.Name = item.Name;
+                    // 故障或無資料時 lastvalue 為空、單位解不出來：保留鏡像既有單位，不把它洗成 null；
+                    // sensor 型別變了就不沿用舊單位（那是另一種量）
+                    row.Unit = item.Unit ?? (string.Equals(item.SensorType, row.SensorType, StringComparison.Ordinal) ? row.Unit : null);
+                    row.SensorType = item.SensorType;
+                    row.Tags = item.Tags;
+                    row.Status = item.Status;
+                    row.ThresholdsJson = item.ThresholdsJson;
+                    row.DependencyObjid = item.DependencyObjid;
+                    row.Paused = item.Paused;
+                    row.SyncedAt = syncedAt;
+                    // Category 與 CategorySource 絕對不可覆蓋：這兩欄是 sensor 語意分類結果，未來會有人工指定的值，每日結構同步不得把人工結果洗掉。
+                    // CreatedAt 保持原值不覆蓋（首次寫入時間）。
+                }
+                else
+                {
+                    var newRow = new PrtgSensorRow
+                    {
+                        Objid = item.Objid,
+                        DeviceObjid = item.DeviceObjid,
+                        Name = item.Name,
+                        SensorType = item.SensorType,
+                        Tags = item.Tags,
+                        Unit = item.Unit,
+                        Status = item.Status,
+                        ThresholdsJson = item.ThresholdsJson,
+                        DependencyObjid = item.DependencyObjid,
+                        Paused = item.Paused,
+                        Category = item.Category,
+                        CategorySource = item.CategorySource,
+                        SyncedAt = syncedAt,
+                        CreatedAt = item.CreatedAt != default ? item.CreatedAt : syncedAt
+                    };
+                    ctx.PrtgSensors.Add(newRow);
+                    existing[item.Objid] = newRow;
+                }
+            }
+
+            IncrementPrtgCatalogueDataRevision(ctx);
+            ctx.SaveChanges();
+            return batch.Count;
+        }
+
+        if (queueItem != null)
+            return BatchWriteAtomic(sensors, (ctx, batch) => WriteBatch(ctx, batch),
+                beforeCommit: ctx => EnqueueRecentStateChangeInTransaction(ctx, queueItem),
+                beforeWrite: PrtgScopePurgeStore.EnsureScopeMutationSlotFree);
+        return requireAtomic
+            ? BatchWriteAtomic(sensors, WriteBatch, beforeWrite: PrtgScopePurgeStore.EnsureScopeMutationSlotFree)
+            : BatchWriteScope(sensors, WriteBatch);
+    }
+
+    public IReadOnlyList<PrtgRecentStateChangeQueueItem> ReadRecentStateChangeQueue()
+    {
+        // 自開交易一律包在執行策略裡：SQL Server 啟用重試策略時，未包的交易會直接擲例外。
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var tx = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+            var result = ReadRecentStateChangeQueueRows(ctx).Select(x => x.Item).ToArray();
+            tx.Commit();
+            return (IReadOnlyList<PrtgRecentStateChangeQueueItem>)result;
+        });
+    }
+
+    public PrtgRecentStateChangeQueueStopSummary? ReadRecentStateChangeQueueStopSummary()
+    {
+        using var ctx = _contextFactory();
+        var content = ReadBoundedBlob(ctx, RecentStateChangeQueueStopSummaryKey,
+            RecentStateChangeQueueItemMaxBytes, RecentStateChangeQueueItemMaxBytes,
+            "recent-state-queue-stop-summary-cap-exceeded")?.Content;
+        return content == null ? null : JsonSerializer.Deserialize<PrtgRecentStateChangeQueueStopSummary>(content);
+    }
+
+    public IReadOnlyList<PrtgRecentStateChangeLease> ClaimRecentStateChanges(string owner, DateTime nowUtc,
+        TimeSpan leaseDuration, int take)
+    {
+        if (string.IsNullOrWhiteSpace(owner)) throw new ArgumentException("佇列租用者不可空白。", nameof(owner));
+        if (take is < 1 or > 50) throw new ArgumentOutOfRangeException(nameof(take));
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var tx = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+            var due = ReadRecentStateChangeQueueRows(ctx)
+                .Where(x => x.Item.CompletedAtUtc == null && x.Item.NextAttemptAtUtc <= nowUtc &&
+                    (!x.Item.LeaseExpiresAtUtc.HasValue || x.Item.LeaseExpiresAtUtc.Value <= nowUtc))
+                .OrderBy(x => x.Item.NextAttemptAtUtc)
+                .ThenBy(x => x.Item.FirstEnqueuedAtUtc)
+                .ThenBy(x => x.Row.BlobKey, StringComparer.Ordinal)
+                .Take(take)
+                .ToList();
+            var leases = new List<PrtgRecentStateChangeLease>(due.Count);
+            foreach (var candidate in due)
+            {
+                var leasedItem = candidate.Item with { LeaseOwner = owner, LeaseExpiresAtUtc = nowUtc + leaseDuration };
+                var content = SerializeQueueItem(leasedItem);
+                if (!FitsQueueContent(content)) continue;
+                var changed = ctx.Blobs.Where(b => b.BlobKey == candidate.Row.BlobKey && b.Version == candidate.Row.Version)
+                    .ExecuteUpdate(setters => setters.SetProperty(b => b.Content, content)
+                        .SetProperty(b => b.UpdatedAt, nowUtc).SetProperty(b => b.Version, b => b.Version + 1));
+                if (changed == 1) leases.Add(new PrtgRecentStateChangeLease(leasedItem, owner, candidate.Row.Version + 1));
+            }
+            tx.Commit();
+            return (IReadOnlyList<PrtgRecentStateChangeLease>)leases;
+        });
+    }
+
+    public bool AcknowledgeRecentStateChange(PrtgRecentStateChangeLease lease)
+    {
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var tx = ctx.Database.BeginTransaction();
+            var key = RecentStateChangeQueueKey(lease.Item.DeviceObjid);
+            var bounded = ReadBoundedBlob(ctx, key, RecentStateChangeQueueItemMaxBytes,
+                RecentStateChangeQueueItemMaxBytes, "recent-state-queue-item-cap-exceeded");
+            if (bounded is null || bounded.Value.Version != lease.Version) { tx.Commit(); return false; }
+            var current = DeserializeQueueItem(bounded.Value.Content!);
+            if (current.LeaseOwner != lease.Owner || current.CompletedAtUtc != null) { tx.Commit(); return false; }
+            var content = SerializeQueueItem(current with { LeaseOwner = null, LeaseExpiresAtUtc = null, CompletedAtUtc = DateTime.UtcNow });
+            var updated = ctx.Blobs.Where(b => b.BlobKey == RecentStateChangeQueueKey(lease.Item.DeviceObjid) &&
+                    b.Version == lease.Version)
+                .ExecuteUpdate(setters => setters.SetProperty(b => b.Content, content)
+                    .SetProperty(b => b.UpdatedAt, DateTime.UtcNow).SetProperty(b => b.Version, b => b.Version + 1));
+            tx.Commit();
+            return updated == 1;
+        });
+    }
+
+    public int ReconcileRecentStateChanges(IReadOnlySet<long> businessDeviceObjids, string sourceIdentityHash,
+        string businessScopeVersion, DateTime fromLocalDate, DateTime toLocalDate, DateTime nowUtc)
+    {
+        var mirroredBusinessDevices = businessDeviceObjids.Count == 0 || businessDeviceObjids.Count > RecentStateChangeQueueCapacity
+            ? Array.Empty<long>()
+            : PrtgSqlServerIdScope.Execute(_contextFactory, businessDeviceObjids, null,
+                (ctx, hosts, _, hostScope, _) =>
+                {
+                    var hostIds = hostScope ?? hosts.AsQueryable();
+                    return ctx.PrtgSensors.AsNoTracking().Where(s => hostIds.Contains(s.DeviceObjid))
+                        .Select(s => s.DeviceObjid).Distinct().ToArray();
+                });
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var tx = ctx.Database.BeginTransaction();
+            var rows = ReadRecentStateChangeQueueRows(ctx);
+            var deletedKeys = new HashSet<string>(StringComparer.Ordinal);
+            var changedRows = 0;
+            var stopped = rows.Where(x => !businessDeviceObjids.Contains(x.Item.DeviceObjid)).ToList();
+            var stoppedPendingDeviceIds = new List<long>();
+            foreach (var stale in stopped)
+            {
+                if (ctx.Blobs.Where(b => b.BlobKey == stale.Row.BlobKey && b.Version == stale.Row.Version).ExecuteDelete() == 1)
+                {
+                    deletedKeys.Add(stale.Row.BlobKey);
+                    if (!stale.Item.CompletedAtUtc.HasValue) stoppedPendingDeviceIds.Add(stale.Item.DeviceObjid);
+                }
+            }
+            var remaining = rows.Where(x => !deletedKeys.Contains(x.Row.BlobKey)).ToList();
+            if (businessDeviceObjids.Count > RecentStateChangeQueueCapacity)
+            {
+                UpsertRecentStateChangeQueueStopSummary(ctx, new(nowUtc,
+                    stoppedPendingDeviceIds.Count == 0 ? "business-scope-capacity-exceeded" : "business-scope-removed-and-capacity-exceeded",
+                    businessScopeVersion, stoppedPendingDeviceIds.Count,
+                    stoppedPendingDeviceIds.Order().Take(50).ToArray(),
+                    businessDeviceObjids.Count,
+                    businessDeviceObjids.Order().Take(50).ToArray()));
+                ctx.SaveChanges();
+                tx.Commit();
+                throw new InvalidOperationException($"PRTG 近期狀態業務範圍有 {businessDeviceObjids.Count} 台裝置；持久化佇列最多支援 {RecentStateChangeQueueCapacity} 台。系統未靜默省略任何裝置。");
+            }
+            foreach (var candidate in remaining
+                .Where(x => businessDeviceObjids.Contains(x.Item.DeviceObjid))
+                .Where(x => x.Item.SourceIdentityHash != sourceIdentityHash || x.Item.BusinessScopeVersion != businessScopeVersion ||
+                    (x.Item.CompletedAtUtc.HasValue &&
+                     (x.Item.FromLocalDate.Date != fromLocalDate.Date || x.Item.ToLocalDate.Date != toLocalDate.Date)))
+                .ToList())
+            {
+                var reset = candidate.Item with
+                {
+                    FromLocalDate = fromLocalDate.Date,
+                    ToLocalDate = toLocalDate.Date,
+                    SourceIdentityHash = sourceIdentityHash,
+                    BusinessScopeVersion = businessScopeVersion,
+                    FirstEnqueuedAtUtc = nowUtc,
+                    NextAttemptAtUtc = nowUtc,
+                    Attempts = 0,
+                    LeaseOwner = null,
+                    LeaseExpiresAtUtc = null,
+                    CompletedAtUtc = null
+                };
+                var content = SerializeQueueItem(reset);
+                if (!FitsQueueContent(content)) throw new InvalidOperationException("PRTG 近期狀態佇列項目超過 8 KiB。");
+                changedRows += ctx.Blobs.Where(b => b.BlobKey == candidate.Row.BlobKey && b.Version == candidate.Row.Version)
+                    .ExecuteUpdate(setters => setters.SetProperty(b => b.Content, content)
+                        .SetProperty(b => b.UpdatedAt, nowUtc).SetProperty(b => b.Version, b => b.Version + 1));
+            }
+
+            var knownDevices = remaining.Select(x => x.Item.DeviceObjid).ToHashSet();
+            var queueCount = rows.Count - deletedKeys.Count;
+            var missingMirroredDevices = mirroredBusinessDevices.Where(id => !knownDevices.Contains(id)).OrderBy(id => id).ToArray();
+            if (queueCount + missingMirroredDevices.Length > RecentStateChangeQueueCapacity)
+            {
+                UpsertRecentStateChangeQueueStopSummary(ctx, new(nowUtc,
+                    stoppedPendingDeviceIds.Count == 0 ? "business-scope-capacity-exceeded" : "business-scope-removed-and-capacity-exceeded",
+                    businessScopeVersion, stoppedPendingDeviceIds.Count,
+                    stoppedPendingDeviceIds.Order().Take(50).ToArray(),
+                    missingMirroredDevices.Length, missingMirroredDevices.Take(50).ToArray()));
+                ctx.SaveChanges();
+                tx.Commit();
+                throw new InvalidOperationException($"PRTG 近期狀態佇列容量 {RecentStateChangeQueueCapacity} 將因 {missingMirroredDevices.Length} 台已鏡像的業務裝置而超限。系統未靜默省略任何裝置。");
+            }
+            foreach (var deviceObjid in missingMirroredDevices)
+            {
+                var item = new PrtgRecentStateChangeQueueItem(deviceObjid, fromLocalDate.Date, toLocalDate.Date,
+                    sourceIdentityHash, businessScopeVersion, nowUtc, nowUtc, 0, null, null, null);
+                var content = SerializeQueueItem(item);
+                if (!FitsQueueContent(content)) throw new InvalidOperationException("PRTG 近期狀態佇列項目超過 8 KiB。");
+                ctx.Blobs.Add(new BlobRow { BlobKey = RecentStateChangeQueueKey(deviceObjid), Content = content, UpdatedAt = nowUtc, Version = 1 });
+                queueCount++;
+                changedRows++;
+            }
+            if (stoppedPendingDeviceIds.Count > 0)
+            {
+                UpsertRecentStateChangeQueueStopSummary(ctx, new(nowUtc, "business-scope-removed", businessScopeVersion,
+                    stoppedPendingDeviceIds.Count, stoppedPendingDeviceIds.Order().Take(50).ToArray(),
+                    0, Array.Empty<long>()));
+                changedRows++;
+            }
+            if (changedRows > 0) ctx.SaveChanges();
+            tx.Commit();
+            return changedRows + deletedKeys.Count;
+        });
+    }
+
+    private static void UpsertRecentStateChangeQueueStopSummary(LfDbContext ctx, PrtgRecentStateChangeQueueStopSummary summary)
+    {
+        var content = JsonSerializer.Serialize(summary);
+        if (Encoding.UTF8.GetByteCount(content) > RecentStateChangeQueueItemMaxBytes)
+            throw new InvalidOperationException("PRTG 近期狀態佇列停止摘要超過 8 KiB。");
+        var bounded = ReadBoundedBlob(ctx, RecentStateChangeQueueStopSummaryKey, RecentStateChangeQueueItemMaxBytes,
+            RecentStateChangeQueueItemMaxBytes, "recent-state-queue-stop-summary-cap-exceeded");
+        var prior = AttachBoundedBlobSnapshot(ctx, RecentStateChangeQueueStopSummaryKey, bounded,
+            "recent-state-queue-stop-summary-changed");
+        if (prior == null)
+            ctx.Blobs.Add(new BlobRow { BlobKey = RecentStateChangeQueueStopSummaryKey, Content = content, UpdatedAt = summary.AtUtc, Version = 1 });
+        else
+        {
+            prior.Content = content;
+            prior.UpdatedAt = summary.AtUtc;
+            prior.Version++;
+        }
+    }
+
+    public bool RetryRecentStateChange(PrtgRecentStateChangeLease lease, DateTime nowUtc, TimeSpan? delay = null)
+    {
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var tx = ctx.Database.BeginTransaction();
+            var key = RecentStateChangeQueueKey(lease.Item.DeviceObjid);
+            var row = ReadBoundedBlob(ctx, key, RecentStateChangeQueueItemMaxBytes,
+                RecentStateChangeQueueItemMaxBytes, "recent-state-queue-item-cap-exceeded");
+            if (row is null || row.Value.Version != lease.Version) { tx.Commit(); return false; }
+            var current = DeserializeQueueItem(row.Value.Content!);
+            if (current.LeaseOwner != lease.Owner) { tx.Commit(); return false; }
+            var seconds = delay?.TotalSeconds ?? Math.Min(600, 15 * Math.Pow(2, Math.Min(current.Attempts, 5)));
+            var retry = current with
+            {
+                Attempts = checked(current.Attempts + 1),
+                NextAttemptAtUtc = nowUtc + TimeSpan.FromSeconds(seconds),
+                LeaseOwner = null,
+                LeaseExpiresAtUtc = null
+            };
+            var content = SerializeQueueItem(retry);
+            if (!FitsQueueContent(content)) { tx.Commit(); return false; }
+            var changed = ctx.Blobs.Where(b => b.BlobKey == RecentStateChangeQueueKey(lease.Item.DeviceObjid) &&
+                    b.Version == lease.Version)
+                .ExecuteUpdate(setters => setters.SetProperty(b => b.Content, content)
+                    .SetProperty(b => b.UpdatedAt, nowUtc).SetProperty(b => b.Version, b => b.Version + 1));
+            tx.Commit();
+            return changed == 1;
+        });
+    }
+
+    public bool ReleaseRecentStateChangeLease(PrtgRecentStateChangeLease lease, DateTime nowUtc)
+    {
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var tx = ctx.Database.BeginTransaction();
+            var key = RecentStateChangeQueueKey(lease.Item.DeviceObjid);
+            var row = ReadBoundedBlob(ctx, key, RecentStateChangeQueueItemMaxBytes,
+                RecentStateChangeQueueItemMaxBytes, "recent-state-queue-item-cap-exceeded");
+            if (row is null || row.Value.Version != lease.Version) { tx.Commit(); return false; }
+            var current = DeserializeQueueItem(row.Value.Content!);
+            if (current.LeaseOwner != lease.Owner || current.CompletedAtUtc != null) { tx.Commit(); return false; }
+            var content = SerializeQueueItem(current with { LeaseOwner = null, LeaseExpiresAtUtc = null });
+            var updated = ctx.Blobs.Where(b => b.BlobKey == RecentStateChangeQueueKey(lease.Item.DeviceObjid) &&
+                    b.Version == lease.Version)
+                .ExecuteUpdate(setters => setters.SetProperty(b => b.Content, content)
+                    .SetProperty(b => b.UpdatedAt, nowUtc).SetProperty(b => b.Version, b => b.Version + 1));
+            tx.Commit();
+            return updated == 1;
+        });
+    }
+
+    private static void EnqueueRecentStateChangeInTransaction(LfDbContext ctx, PrtgRecentStateChangeQueueItem item)
+    {
+        var key = RecentStateChangeQueueKey(item.DeviceObjid);
+        var bounded = ReadBoundedBlob(ctx, key, RecentStateChangeQueueItemMaxBytes,
+            RecentStateChangeQueueItemMaxBytes, "recent-state-queue-item-cap-exceeded");
+        var existing = AttachBoundedBlobSnapshot(ctx, key, bounded, "recent-state-queue-item-changed");
+        if (existing == null)
+        {
+            var count = ctx.Blobs.Count(b => b.BlobKey.StartsWith(RecentStateChangeQueuePrefix));
+            if (count >= RecentStateChangeQueueCapacity)
+                throw new InvalidOperationException($"PRTG 近期狀態佇列已滿（{RecentStateChangeQueueCapacity} 筆）；感測器鏡像交易已回滾。");
+            var content = SerializeQueueItem(item);
+            if (!FitsQueueContent(content)) throw new InvalidOperationException("PRTG 近期狀態佇列項目超過 8 KiB。");
+            ctx.Blobs.Add(new BlobRow { BlobKey = key, Content = content, UpdatedAt = DateTime.UtcNow, Version = 1 });
+            ctx.SaveChanges();
+            return;
+        }
+
+        var prior = DeserializeQueueItem(existing.Content);
+        if (prior.SourceIdentityHash == item.SourceIdentityHash && prior.BusinessScopeVersion == item.BusinessScopeVersion &&
+            prior.FromLocalDate == item.FromLocalDate && prior.ToLocalDate == item.ToLocalDate)
+            return;
+        var updated = item with { FirstEnqueuedAtUtc = prior.FirstEnqueuedAtUtc, Attempts = 0,
+            NextAttemptAtUtc = DateTime.UtcNow, LeaseOwner = null, LeaseExpiresAtUtc = null, CompletedAtUtc = null };
+        var updatedContent = SerializeQueueItem(updated);
+        if (!FitsQueueContent(updatedContent)) throw new InvalidOperationException("PRTG 近期狀態佇列項目超過 8 KiB。");
+        existing.Content = updatedContent;
+        existing.UpdatedAt = DateTime.UtcNow;
+        existing.Version++;
+        ctx.SaveChanges();
+    }
+
+    private static List<(BlobRow Row, PrtgRecentStateChangeQueueItem Item)> ReadRecentStateChangeQueueRows(LfDbContext ctx)
+    {
+        var keys = ctx.Blobs.AsNoTracking().Where(b => b.BlobKey.StartsWith(RecentStateChangeQueuePrefix))
+            .OrderBy(b => b.BlobKey).Take(RecentStateChangeQueueCapacity + 1)
+            .Select(b => b.BlobKey).ToList();
+        if (keys.Count > RecentStateChangeQueueCapacity)
+            throw new InvalidOperationException($"PRTG 近期狀態佇列超過 {RecentStateChangeQueueCapacity} 筆容量上限。");
+        var bounded = ReadBoundedBlobs(ctx, keys, RecentStateChangeQueueItemMaxBytes,
+            RecentStateChangeQueueItemMaxBytes, "recent-state-queue-item-cap-exceeded");
+        var result = new List<(BlobRow, PrtgRecentStateChangeQueueItem)>(keys.Count);
+        foreach (var key in keys)
+        {
+            if (!bounded.TryGetValue(key, out var item)) continue;
+            var row = new BlobRow { BlobKey = key, Content = item.Content!, Version = item.Version, UpdatedAt = item.UpdatedAt };
+            result.Add((row, DeserializeQueueItem(item.Content!)));
+        }
+        return result;
+    }
+
+    private static string RecentStateChangeQueueKey(long deviceObjid) =>
+        RecentStateChangeQueuePrefix + deviceObjid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static string SerializeQueueItem(PrtgRecentStateChangeQueueItem item) => JsonSerializer.Serialize(item);
+    private static PrtgRecentStateChangeQueueItem DeserializeQueueItem(string content) =>
+        JsonSerializer.Deserialize<PrtgRecentStateChangeQueueItem>(content) ??
+        throw new InvalidOperationException("PRTG 近期狀態佇列資料列無效。");
+    private static bool FitsQueueContent(string content) => Encoding.UTF8.GetByteCount(content) <= RecentStateChangeQueueItemMaxBytes;
+
+    internal static Dictionary<string,(string? Content,long Version,int Length,DateTime UpdatedAt)> ReadBoundedBlobs(
+        LfDbContext ctx, IEnumerable<string> keys, int maximumCharacters, int? maximumUtf8Bytes, string reason)
+    {
+        var rows = BoundedJsonBlobBatchReader.Read(ctx, keys, maximumCharacters);
+        foreach (var row in rows.Values)
+        {
+            if (row.Content is null || row.Length > maximumCharacters ||
+                maximumUtf8Bytes.HasValue && Encoding.UTF8.GetByteCount(row.Content) > maximumUtf8Bytes.Value)
+                throw new InvalidDataException(reason);
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// Attach the already bounded content snapshot instead of issuing a second tracked query that
+    /// could materialize a concurrently enlarged blob. Version and UpdatedAt remain EF concurrency
+    /// tokens; callers also compare the complete snapshot content before making any mutation.
+    /// </summary>
+    internal static BlobRow? AttachBoundedBlobSnapshot(LfDbContext ctx, string key,
+        (string? Content,long Version,int Length,DateTime UpdatedAt)? bounded, string changedReason)
+    {
+        var tracked = ctx.Blobs.Local.SingleOrDefault(row => StringComparer.Ordinal.Equals(row.BlobKey, key));
+        if (tracked is not null)
+        {
+            var state = ctx.Entry(tracked).State;
+            if (bounded is null)
+            {
+                if (state == EntityState.Added) return tracked;
+                throw new InvalidOperationException(changedReason);
+            }
+            if (state == EntityState.Deleted || tracked.Version != bounded.Value.Version ||
+                tracked.UpdatedAt != bounded.Value.UpdatedAt ||
+                !StringComparer.Ordinal.Equals(tracked.Content, bounded.Value.Content))
+                throw new InvalidOperationException(changedReason);
+            return tracked;
+        }
+
+        if (bounded is null) return null;
+        if (bounded.Value.Content is null) throw new InvalidDataException(changedReason);
+        var snapshot = new BlobRow
+        {
+            BlobKey = key,
+            Content = bounded.Value.Content,
+            Version = bounded.Value.Version,
+            UpdatedAt = bounded.Value.UpdatedAt
+        };
+        ctx.Blobs.Attach(snapshot);
+        return snapshot;
+    }
+
+    private static (string? Content,long Version,int Length,DateTime UpdatedAt)? ReadBoundedBlob(
+        LfDbContext ctx, string key, int maximumCharacters, int? maximumUtf8Bytes, string reason)
+    {
+        var rows = ReadBoundedBlobs(ctx, [key], maximumCharacters, maximumUtf8Bytes, reason);
+        return rows.TryGetValue(key, out var row) ? row : null;
+    }
+
+    /// <summary>
+    /// 依補充對照表＋內建對照表（<see cref="PrtgSensorTypeCategoryMap.Resolve"/>）重算自動分類。
+    /// 候選列＝category 為 null 或 category_source 為 auto；目標分類與現值相同不寫，
+    /// 不同則寫入並標 auto；auto 列的 type 已不在任何對照表時把分類與來源清回 null。
+    /// 人工指定的分類（來源非 auto 且 category 非 null）永不動。回傳實際改動列數。
+    /// </summary>
+    public int ApplyAutoCategories(IReadOnlyDictionary<string, string> overrides)
+    {
+        List<(long Objid, string? Category)> toUpdate;
+        using (var ctx = _contextFactory())
+        {
+            var candidates = ctx.PrtgSensors
+                .AsNoTracking()
+                .Where(s => s.Category == null || s.CategorySource == PrtgCategorySources.Auto)
+                .Select(s => new { s.Objid, s.SensorType, s.Category, s.CategorySource })
+                .ToList();
+
+            toUpdate = new List<(long Objid, string? Category)>();
+            foreach (var item in candidates)
+            {
+                var target = PrtgSensorTypeCategoryMap.Resolve(item.SensorType, overrides);
+                if (NeedsCategoryChange(item.Category, item.CategorySource, target))
+                    toUpdate.Add((item.Objid, target));
+            }
+        }
+
+        if (toUpdate.Count == 0) return 0;
+
+        return BatchWrite(toUpdate, (ctx, batch) =>
+        {
+            var map = batch.ToDictionary(x => x.Objid, x => x.Category);
+            var ids = batch.Select(x => x.Objid).ToList();
+            // 寫入前重取並再判一次：讀取後到寫入前若被人工改成非 auto，不可覆蓋
+            var rows = ctx.PrtgSensors
+                .Where(s => ids.Contains(s.Objid) &&
+                            (s.Category == null || s.CategorySource == PrtgCategorySources.Auto))
+                .ToList();
+
+            var changed = 0;
+            foreach (var row in rows)
+            {
+                var target = map[row.Objid];
+                if (!NeedsCategoryChange(row.Category, row.CategorySource, target)) continue;
+
+                row.Category = target;
+                row.CategorySource = target == null ? null : PrtgCategorySources.Auto;
+                changed++;
+            }
+
+            if (changed > 0)
+            {
+                IncrementPrtgCatalogueDataRevision(ctx);
+            }
+            ctx.SaveChanges();
+            return changed;
+        });
+    }
+
+    /// <summary>候選列（category null 或來源 auto）是否需要改寫成目標分類。</summary>
+    private static bool NeedsCategoryChange(string? current, string? source, string? target)
+    {
+        if (target == null)
+            return current != null; // 候選列中 category 非 null 者必為 auto 列（type 被移出對照表）
+        return !string.Equals(current, target, StringComparison.Ordinal) ||
+               source != PrtgCategorySources.Auto;
+    }
+
+    /// <summary>
+    /// PRTG 狀態變更寫入。以 (sensor_objid, changed_at) 為去重依據，已存在者跳過不新增，回傳實際新增列數。
+    /// 查詢既有列時分批查（每批取 sensor_objid 集合與時間範圍比對），避免全表載入記憶體。
+    /// </summary>
+    public int AppendStateChanges(IReadOnlyList<PrtgStateChangeRow> changes)
+    {
+        var now = DateTime.Now;
+        return BatchWrite(changes, (ctx, batch) =>
+        {
+            var sensorIds = batch.Select(c => c.SensorObjid).Distinct().ToList();
+            var minTime = batch.Min(c => c.ChangedAt);
+            var maxTime = batch.Max(c => c.ChangedAt);
+
+            var existingKeys = ctx.PrtgStateChanges
+                .Where(c => sensorIds.Contains(c.SensorObjid) && c.ChangedAt >= minTime && c.ChangedAt <= maxTime)
+                .Select(c => new { c.SensorObjid, c.ChangedAt })
+                .ToList()
+                .Select(c => (c.SensorObjid, c.ChangedAt))
+                .ToHashSet();
+
+            var addedCount = 0;
+            foreach (var item in batch)
+            {
+                var key = (item.SensorObjid, item.ChangedAt);
+                if (existingKeys.Contains(key)) continue;
+
+                existingKeys.Add(key);
+                ctx.PrtgStateChanges.Add(new PrtgStateChangeRow
+                {
+                    SensorObjid = item.SensorObjid,
+                    ChangedAt = item.ChangedAt,
+                    Status = item.Status,
+                    PrevStatus = item.PrevStatus,
+                    Message = item.Message,
+                    Quality = item.Quality,
+                    CreatedAt = item.CreatedAt != default ? item.CreatedAt : now
+                });
+                addedCount++;
+            }
+
+            ctx.SaveChanges();
+            return addedCount;
+        });
+    }
+
+    /// <summary>
+    /// PRTG 每小時聚合數值 upsert。自然鍵為 (sensor_objid, period_start)。已存在則更新量測欄位與 CreatedAt（供保留期清理），不存在則新增。
+    /// 例外：既有列是 ok 而寫入的是空值（nodata／unknown）時不動該列。回傳實際寫入（新增或覆蓋）的列數。
+    /// </summary>
+    public int UpsertValues(IReadOnlyList<PrtgValueRow> values)
+    {
+        var now = DateTime.Now;
+        return BatchWrite(values, (ctx, batch) =>
+        {
+            var written = 0;
+            var sensorIds = batch.Select(v => v.SensorObjid).Distinct().ToList();
+            var minTime = batch.Min(v => v.PeriodStart);
+            var maxTime = batch.Max(v => v.PeriodStart);
+
+            var existing = ctx.PrtgValues
+                .Where(v => sensorIds.Contains(v.SensorObjid) && v.PeriodStart >= minTime && v.PeriodStart <= maxTime)
+                .ToList()
+                .GroupBy(v => (v.SensorObjid, v.PeriodStart))
+                .ToDictionary(g => g.Key, g => g.First());
+
+            foreach (var item in batch)
+            {
+                var key = (item.SensorObjid, item.PeriodStart);
+                var writeTime = item.CreatedAt != default ? item.CreatedAt : now;
+
+                if (existing.TryGetValue(key, out var row))
+                {
+                    // 空值不蓋掉既有的 ok：兩者都出自 PRTG 自己的小時紀錄，先回過值、之後回空，只可能是 PRTG 端的歷史已清除。
+                    // 被擋下的列不更新 CreatedAt（沒寫入就不延長保留期），也不計入回傳。空值仍覆蓋 sampled（PRTG-SPEC §2）。
+                    if (KeepsExisting(row.Quality, item.Quality)) continue;
+                    row.AvgValue = item.AvgValue;
+                    row.MinValue = item.MinValue;
+                    row.MaxValue = item.MaxValue;
+                    row.Coverage = item.Coverage;
+                    row.Quality = item.Quality;
+                    row.CreatedAt = writeTime; // 每次覆蓋都更新，保留期依它清理
+                }
+                else
+                {
+                    var newRow = new PrtgValueRow
+                    {
+                        SensorObjid = item.SensorObjid,
+                        PeriodStart = item.PeriodStart,
+                        AvgValue = item.AvgValue,
+                        MinValue = item.MinValue,
+                        MaxValue = item.MaxValue,
+                        Coverage = item.Coverage,
+                        Quality = item.Quality,
+                        CreatedAt = writeTime
+                    };
+                    ctx.PrtgValues.Add(newRow);
+                    existing[key] = newRow;
+                }
+                written++;
+            }
+
+            ctx.SaveChanges();
+            return written;
+        });
+    }
+
+    /// <summary>既有列是 ok、寫入的是空值（nodata／unknown）時保留既有列。</summary>
+    private static bool KeepsExisting(string existingQuality, string incomingQuality) =>
+        existingQuality == PrtgDataQuality.Ok
+        && incomingQuality is PrtgDataQuality.NoData or PrtgDataQuality.Unknown;
+
+    /// <summary>
+    /// 合併快照計算出的每小時取樣數值（Quality == sampled）。
+    /// 自然鍵為 (SensorObjid, PeriodStart)：
+    /// 1. 無既有列 → 新增（原樣寫入，計入回傳數）。
+    /// 2. 既有列 Quality == sampled → 依樣本數（Coverage 作為代理權重）加權平均合併，計入回傳數。
+    /// 3. 既有列 Quality != sampled（如 ok 等精確值）→ 不動（精確值優先），該列不計入回傳數。
+    /// 回傳實際寫入或合併的列數。
+    /// </summary>
+    public int MergeSampledValues(IReadOnlyList<PrtgValueRow> values, string? sampledBatchId = null)
+    {
+        if (sampledBatchId != null)
+        {
+            if (!Guid.TryParse(sampledBatchId, out var id))
+                throw new ArgumentException("快照批次識別必須是 GUID。", nameof(sampledBatchId));
+            sampledBatchId = id.ToString("N");
+        }
+        var now = DateTime.Now;
+        return BatchWriteAtomic(values, (ctx, batch) =>
+        {
+            var sensorIds = batch.Select(v => v.SensorObjid).Distinct().ToList();
+            var minTime = batch.Min(v => v.PeriodStart);
+            var maxTime = batch.Max(v => v.PeriodStart);
+
+            var existing = ctx.PrtgValues
+                .Where(v => sensorIds.Contains(v.SensorObjid) && v.PeriodStart >= minTime && v.PeriodStart <= maxTime)
+                .ToList()
+                .GroupBy(v => (v.SensorObjid, v.PeriodStart))
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var writtenOrMergedCount = 0;
+
+            foreach (var item in batch)
+            {
+                var key = (item.SensorObjid, item.PeriodStart);
+                var writeTime = item.CreatedAt != default ? item.CreatedAt : now;
+
+                if (!existing.TryGetValue(key, out var row))
+                {
+                    var newRow = new PrtgValueRow
+                    {
+                        SensorObjid = item.SensorObjid,
+                        PeriodStart = item.PeriodStart,
+                        AvgValue = item.AvgValue,
+                        MinValue = item.MinValue,
+                        MaxValue = item.MaxValue,
+                        Coverage = item.Coverage,
+                        Quality = !string.IsNullOrEmpty(item.Quality) ? item.Quality : PrtgDataQuality.Sampled,
+                        CreatedAt = writeTime
+                    };
+                    ctx.PrtgValues.Add(newRow);
+                    existing[key] = newRow;
+                    writtenOrMergedCount++;
+                }
+                else if (string.Equals(row.Quality, PrtgDataQuality.Sampled, StringComparison.OrdinalIgnoreCase))
+                {
+                    var oldAvg = row.AvgValue;
+                    var newAvg = item.AvgValue;
+                    var oldCov = row.Coverage;
+                    var newCov = item.Coverage;
+
+                    // Coverage 相加後夾在 100 以內；任一為 null 時退化成有值的那個
+                    double? mergedCov;
+                    if (oldCov.HasValue && newCov.HasValue)
+                    {
+                        mergedCov = Math.Min(100.0, oldCov.Value + newCov.Value);
+                    }
+                    else
+                    {
+                        mergedCov = oldCov ?? newCov;
+                    }
+
+                    // 加權平均用 (oldAvg * oldCov + newAvg * newCov) / (oldCov + newCov)，任一為 null 時退化成有值的那個
+                    double? mergedAvg;
+                    if (oldAvg == null)
+                    {
+                        mergedAvg = newAvg;
+                    }
+                    else if (newAvg == null)
+                    {
+                        mergedAvg = oldAvg;
+                    }
+                    else if (oldCov.HasValue && newCov.HasValue && (oldCov.Value + newCov.Value > 0))
+                    {
+                        mergedAvg = (oldAvg.Value * oldCov.Value + newAvg.Value * newCov.Value) / (oldCov.Value + newCov.Value);
+                    }
+                    else if (oldCov.HasValue && !newCov.HasValue)
+                    {
+                        mergedAvg = oldAvg;
+                    }
+                    else if (!oldCov.HasValue && newCov.HasValue)
+                    {
+                        mergedAvg = newAvg;
+                    }
+                    else
+                    {
+                        mergedAvg = (oldAvg.Value + newAvg.Value) / 2.0;
+                    }
+
+                    // MinValue 取兩者最小、MaxValue 取兩者最大（null 視為缺席）
+                    double? mergedMin = (row.MinValue.HasValue && item.MinValue.HasValue)
+                        ? Math.Min(row.MinValue.Value, item.MinValue.Value)
+                        : row.MinValue ?? item.MinValue;
+
+                    double? mergedMax = (row.MaxValue.HasValue && item.MaxValue.HasValue)
+                        ? Math.Max(row.MaxValue.Value, item.MaxValue.Value)
+                        : row.MaxValue ?? item.MaxValue;
+
+                    row.AvgValue = mergedAvg;
+                    row.MinValue = mergedMin;
+                    row.MaxValue = mergedMax;
+                    row.Coverage = mergedCov;
+                    row.CreatedAt = writeTime;
+
+                    writtenOrMergedCount++;
+                }
+                // 若既有列 Quality != Sampled（即 ok 等精確值）：不動，該列不計入回傳數
+            }
+
+            ctx.SaveChanges();
+            return writtenOrMergedCount;
+        }, sampledBatchId);
+    }
+
+    /// <summary>
+    /// 刪除指定日期以外的全部主機對應列（對應規則升級用，見 <see cref="PrtgHostMapper.RuleVersion"/>）。
+    /// 呼叫端必須先成功寫入 <paramref name="keepDate"/> 的新對應；那一天**沒有任何 ok 列**時一律不刪——
+    /// 主機主檔暫時讀不到或 IP 全不命中時，新對應會是一整天的 unmatched，拿它取代舊對應等於把歷史歸戶清光（不可信範圍不清除）。
+    /// 與 <see cref="Prune(int)"/> 同一套保護：一次一個日期、Serializable 交易、範圍異動槽檢查、刪後遞增對應資料版本。
+    /// </summary>
+    /// <returns>刪除列數；保留日沒有 ok 列時回 -1。</returns>
+    public int DeleteHostMapsExceptDate(DateTime keepDate)
+    {
+        var keep = keepDate.Date;
+        List<DateTime> oldDates;
+        using (var probe = _contextFactory())
+        {
+            if (!probe.PrtgHostMaps.Any(m => m.MapDate == keep && m.MapStatus == PrtgMapStatus.Ok)) return -1;
+            oldDates = probe.PrtgHostMaps.Where(m => m.MapDate != keep).Select(m => m.MapDate).Distinct().OrderBy(d => d).ToList();
+        }
+
+        var total = 0;
+        foreach (var date in oldDates)
+        {
+            using var ctx = _contextFactory();
+            var strategy = ctx.Database.CreateExecutionStrategy();
+            total += strategy.Execute(() =>
+            {
+                ctx.ChangeTracker.Clear();
+                using var tx = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+                PrtgScopePurgeStore.EnsureScopeMutationSlotFree(ctx);
+                var deleted = ctx.PrtgHostMaps.Where(m => m.MapDate == date).ExecuteDelete();
+                if (deleted > 0) IncrementHostMapDataRevision(ctx);
+                tx.Commit();
+                return deleted;
+            });
+        }
+        return total;
+    }
+
+    /// <summary>
+    /// PRTG 主機對應按日寫入。該日期的對應整份就地取代——先刪除該 map_date 的所有列，再寫入新的一批。
+    /// 傳入空清單時仍然清空該日，回傳 0。
+    /// </summary>
+    public int ReplaceHostMapForDate(DateTime mapDate, IReadOnlyList<PrtgHostMapRow> rows)
+    {
+        var targetDate = mapDate.Date;
+        // Freeze values before a retry can observe caller mutations or a lost commit acknowledgement.
+        var list = rows?.Select(row => new PrtgHostMapRow
+        {
+            MapDate = row.MapDate, DeviceObjid = row.DeviceObjid, Ip = row.Ip,
+            HostId = row.HostId, HostName = row.HostName, MapStatus = row.MapStatus,
+            Note = row.Note, CreatedAt = row.CreatedAt
+        }).ToList() ?? new List<PrtgHostMapRow>();
+        var now = DateTime.Now;
+
+        // 刪除與全部寫入放在同一個交易：刪完、寫入前行程被回收或寫入中途失敗時整批回滾，
+        // 不會留下「該日對應整批消失」的空日。SQL Server 開了連線重試，自開交易必須包在執行策略內。
+        using var ctx = _contextFactory();
+        var strategy = ctx.Database.CreateExecutionStrategy();
+        return strategy.Execute(() =>
+        {
+            ctx.ChangeTracker.Clear();
+            using var tx = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+            PrtgScopePurgeStore.EnsureScopeMutationSlotFree(ctx);
+            var priorLatestDate = ctx.PrtgHostMaps.Select(m => (DateTime?)m.MapDate).Max();
+            var oldRows = ctx.PrtgHostMaps.AsNoTracking().Where(m => m.MapDate == targetDate)
+                .ToDictionary(m => m.DeviceObjid);
+            var replacement = list.GroupBy(m => m.DeviceObjid).ToDictionary(g => g.Key, g => g.Last());
+            var changedDevices = targetDate >= (priorLatestDate ?? targetDate)
+                ? oldRows.Keys.Union(replacement.Keys).Where(id =>
+                {
+                    oldRows.TryGetValue(id, out var before);
+                    replacement.TryGetValue(id, out var after);
+                    return before?.HostId != after?.HostId || before?.MapStatus != after?.MapStatus;
+                }).ToHashSet()
+                : new HashSet<long>();
+            ctx.PrtgHostMaps.Where(m => m.MapDate == targetDate).ExecuteDelete();
+
+            var written = 0;
+            for (var offset = 0; offset < list.Count; offset += UpsertBatchSize)
+            {
+                var count = Math.Min(UpsertBatchSize, list.Count - offset);
+                foreach (var item in list.GetRange(offset, count))
+                {
+                    ctx.PrtgHostMaps.Add(new PrtgHostMapRow
+                    {
+                        MapDate = targetDate,
+                        DeviceObjid = item.DeviceObjid,
+                        Ip = item.Ip,
+                        HostId = item.HostId,
+                        HostName = item.HostName,
+                        MapStatus = item.MapStatus,
+                        Note = item.Note,
+                        CreatedAt = item.CreatedAt != default ? item.CreatedAt : now
+                    });
+                }
+
+                ctx.SaveChanges();
+                ctx.ChangeTracker.Clear();
+                written += count;
+            }
+
+            IncrementHostMapDataRevision(ctx);
+            ctx.SaveChanges();
+            tx.Commit();
+            return written;
+        });
+    }
+
+    /// <summary>
+    /// 保留期清理：對象含 lf_prtg_values、lf_prtg_state_changes、lf_prtg_host_map，另清 lf_prtg_value_fill_attempts（依資料日 day）；
+    /// 皆依 created_at &lt; 今天減 retentionDays 刪除。
+    /// lf_prtg_devices 與 lf_prtg_sensors 不依保留期清（結構鏡像是現況；過期列由結構同步自己清，見 DeleteDevicesNotSyncedSince／DeleteSensorsNotSyncedSince）。
+    /// </summary>
+    public int Prune(int retentionDays) => Prune(retentionDays, BatchedPrune.MaxRowsPerRun, BatchedPrune.BatchSize);
+
+    /// <summary>上限與批次可調的多載，供測試以小數字驗證分批與上限行為</summary>
+    internal int Prune(int retentionDays, int maxRows, int batchSize)
+    {
+        var cutoff = DateTime.Today.AddDays(-retentionDays);
+        var total = 0;
+
+        // lf_prtg_devices 與 lf_prtg_sensors 不依保留期清（過期列由結構同步自己清）。
+        if (total < maxRows)
+        {
+            total += BatchedPrune.Run<long>(
+                _contextFactory,
+                (ctx, take) => ctx.PrtgValues
+                    .Where(v => v.CreatedAt < cutoff)
+                    .OrderBy(v => v.Id)
+                    .Select(v => v.Id)
+                    .Take(take)
+                    .ToList(),
+                (ctx, ids) => ctx.PrtgValues.Where(v => ids.Contains(v.Id)).ExecuteDelete(),
+                ctx => ctx.PrtgValues.Count(v => v.CreatedAt < cutoff),
+                "PRTG 數值", maxRows - total, batchSize);
+        }
+
+        if (total < maxRows)
+        {
+            total += BatchedPrune.Run<long>(
+                _contextFactory,
+                (ctx, take) => ctx.PrtgStateChanges
+                    .Where(c => c.CreatedAt < cutoff)
+                    .OrderBy(c => c.Id)
+                    .Select(c => c.Id)
+                    .Take(take)
+                    .ToList(),
+                (ctx, ids) => ctx.PrtgStateChanges.Where(c => ids.Contains(c.Id)).ExecuteDelete(),
+                ctx => ctx.PrtgStateChanges.Count(c => c.CreatedAt < cutoff),
+                "PRTG 狀態變更", maxRows - total, batchSize);
+        }
+
+        if (total < maxRows)
+        {
+            total += BatchedPrune.Run<(DateTime MapDate, long DeviceObjid)>(
+                _contextFactory,
+                (ctx, take) => ctx.PrtgHostMaps
+                    .Where(m => m.CreatedAt < cutoff)
+                    .OrderBy(m => m.MapDate)
+                    .ThenBy(m => m.DeviceObjid)
+                    .Select(m => new { m.MapDate, m.DeviceObjid })
+                    .Take(take)
+                    .ToList()
+                    .Select(m => (m.MapDate, m.DeviceObjid))
+                    .ToList(),
+                (ctx, keys) =>
+                {
+                    var strategy = ctx.Database.CreateExecutionStrategy();
+                    return strategy.Execute(() =>
+                    {
+                        ctx.ChangeTracker.Clear();
+                        using var tx = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+                        PrtgScopePurgeStore.EnsureScopeMutationSlotFree(ctx);
+                        var deleted = 0;
+                        foreach (var g in keys.GroupBy(k => k.MapDate))
+                        {
+                            var deviceIds = g.Select(k => k.DeviceObjid).ToList();
+                            deleted += ctx.PrtgHostMaps
+                                .Where(m => m.MapDate == g.Key && deviceIds.Contains(m.DeviceObjid))
+                                .ExecuteDelete();
+                        }
+                        if (deleted > 0) IncrementHostMapDataRevision(ctx);
+                        tx.Commit();
+                        return deleted;
+                    });
+                },
+                ctx => ctx.PrtgHostMaps.Count(m => m.CreatedAt < cutoff),
+                "PRTG 主機對應", maxRows - total, batchSize);
+        }
+
+        if (total < maxRows)
+        {
+            // 本地復原佇列最多重播 30 日；即使使用者縮短原始資料保留期，批次鍵也必須留得更久。
+            var batchCutoff = cutoff < DateTime.Today.AddDays(-32) ? cutoff : DateTime.Today.AddDays(-32);
+            total += BatchedPrune.Run<string>(
+                _contextFactory,
+                (ctx, take) => ctx.PrtgSampledBatches
+                    .Where(b => b.CreatedAt < batchCutoff)
+                    .OrderBy(b => b.CreatedAt)
+                    .Select(b => b.BatchId)
+                    .Take(take)
+                    .ToList(),
+                (ctx, ids) => ctx.PrtgSampledBatches.Where(b => ids.Contains(b.BatchId)).ExecuteDelete(),
+                ctx => ctx.PrtgSampledBatches.Count(b => b.CreatedAt < batchCutoff),
+                "PRTG sampled 批次識別", maxRows - total, batchSize);
+        }
+
+        if (total < maxRows)
+        {
+            // 補抓紀錄依資料日（day）過期，與數值同一個保留期截止日。
+            total += PurgeFillAttemptsBefore(cutoff, maxRows - total, batchSize);
+        }
+
+        return total;
+    }
+
+    /// <summary>已結算可用小時查詢每批的 sensor 數上限（條件走 sensor_objid＋period_start 鍵）。</summary>
+    internal const int SettledUsableHoursSensorBatch = 500;
+
+    /// <summary>
+    /// 各 sensor 日的已結算可用小時數：只計 <c>PeriodStart &lt; settledBefore</c> 的列，
+    /// 可用判定唯一依 <see cref="PrtgValueRowUsability.Usable"/>，GROUP BY 在資料庫端完成。
+    /// 沒有任何可用列的 sensor 日不出現在結果裡，呼叫端視為 0。
+    /// 範圍是 [<paramref name="fromInclusive"/>, <paramref name="toExclusive"/>)；sensor 集合分批查詢。
+    /// </summary>
+    public Dictionary<(long SensorObjid, DateTime Day), int> GetSettledUsableHours(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive, DateTime settledBefore)
+        => GetSettledUsableHours(sensorIds, fromInclusive, toExclusive, settledBefore, SettledUsableHoursSensorBatch);
+
+    internal Dictionary<(long SensorObjid, DateTime Day), int> GetSettledUsableHours(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive, DateTime settledBefore,
+        int sensorBatchSize)
+    {
+        using var __perf = _performance.Measure("prtg:GetSettledUsableHours");
+        var result = new Dictionary<(long, DateTime), int>();
+        if (sensorIds.Count == 0 || fromInclusive >= toExclusive) return result;
+        if (sensorBatchSize < 1) throw new ArgumentOutOfRangeException(nameof(sensorBatchSize));
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorIds.Distinct().Chunk(sensorBatchSize))
+        {
+            foreach (var row in BuildSettledUsableHoursQuery(ctx.PrtgValues.AsNoTracking(), batch,
+                         fromInclusive, toExclusive, settledBefore).ToList())
+                result[(row.SensorObjid, row.Date.Date)] = row.Hours;
+        }
+        return result;
+    }
+
+    /// <summary>已結算可用小時的 SQL 查詢（獨立出來供 SQL Server 翻譯測試）。</summary>
+    internal static IQueryable<SettledUsableHoursRow> BuildSettledUsableHoursQuery(
+        IQueryable<PrtgValueRow> values, long[] sensorIds, DateTime fromInclusive, DateTime toExclusive,
+        DateTime settledBefore)
+    {
+        return values
+            .Where(v => sensorIds.Contains(v.SensorObjid) && v.PeriodStart >= fromInclusive
+                && v.PeriodStart < toExclusive && v.PeriodStart < settledBefore && IsUsable(v))
+            .GroupBy(v => new { v.SensorObjid, Date = v.PeriodStart.Date })
+            .Select(g => new SettledUsableHoursRow { SensorObjid = g.Key.SensorObjid, Date = g.Key.Date, Hours = g.Count() })
+            .ExpandPrtgUsability();
+    }
+
+    internal sealed class SettledUsableHoursRow
+    {
+        public long SensorObjid { get; set; }
+        public DateTime Date { get; set; }
+        public int Hours { get; set; }
+    }
+
+    /// <summary>讀取指定 sensor 集合、日期範圍 [from, to) 內的補抓紀錄。</summary>
+    public Dictionary<(long SensorObjid, DateTime Day), PrtgValueFillAttempt> GetFillAttempts(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetFillAttempts");
+        var result = new Dictionary<(long, DateTime), PrtgValueFillAttempt>();
+        if (sensorIds.Count == 0 || fromInclusive >= toExclusive) return result;
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorIds.Distinct().Chunk(SettledUsableHoursSensorBatch))
+        {
+            var rows = ctx.PrtgValueFillAttempts.AsNoTracking()
+                .Where(a => batch.Contains(a.SensorObjid) && a.Day >= fromInclusive && a.Day < toExclusive)
+                .ToList();
+            foreach (var a in rows)
+                result[(a.SensorObjid, a.Day)] = new PrtgValueFillAttempt(
+                    a.SensorObjid, a.Day, a.AskedAt, a.Result, a.DaySettled, a.UsableBefore, a.UsableAfter);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 詢問時刻落在 <paramref name="sinceInclusive"/>（含）之後的補抓紀錄，依結果計數：
+    /// Filled＝補回、StillShort＝確認無資料（Rejected 不計）。只回計數、不把整表讀回記憶體。
+    /// 每個 sensor 日只有最後一次詢問的紀錄，所以同一日重複詢問只算最後那一次。
+    /// </summary>
+    public (int Filled, int StillShort) CountFillAttemptsSince(DateTime sinceInclusive)
+    {
+        using var __perf = _performance.Measure("prtg:CountFillAttemptsSince");
+        using var ctx = _contextFactory();
+        var groups = ctx.PrtgValueFillAttempts.AsNoTracking()
+            .Where(a => a.AskedAt >= sinceInclusive
+                        && (a.Result == PrtgFillAttemptResults.Filled || a.Result == PrtgFillAttemptResults.StillShort))
+            .GroupBy(a => a.Result)
+            .Select(g => new { Result = g.Key, Count = g.Count() })
+            .ToList();
+        return (
+            groups.FirstOrDefault(g => g.Result == PrtgFillAttemptResults.Filled)?.Count ?? 0,
+            groups.FirstOrDefault(g => g.Result == PrtgFillAttemptResults.StillShort)?.Count ?? 0);
+    }
+
+    /// <summary>寫入或覆蓋單筆補抓紀錄（同 sensor＋日就更新，第二次詢問覆蓋第一次）。</summary>
+    public void SaveFillAttempt(PrtgValueFillAttempt attempt)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        if (!PrtgFillAttemptResults.IsValid(attempt.Result))
+            throw new ArgumentException("補抓紀錄的結果值不合法。", nameof(attempt));
+        using var __perf = _performance.Measure("prtg:SaveFillAttempt");
+        var day = attempt.Day.Date;
+        using var ctx = _contextFactory();
+        var strategy = ctx.Database.CreateExecutionStrategy();
+        strategy.Execute(() =>
+        {
+            ctx.ChangeTracker.Clear();
+            var row = ctx.PrtgValueFillAttempts.FirstOrDefault(a => a.SensorObjid == attempt.SensorObjid && a.Day == day);
+            if (row == null)
+            {
+                row = new PrtgValueFillAttemptRow { SensorObjid = attempt.SensorObjid, Day = day };
+                ctx.PrtgValueFillAttempts.Add(row);
+            }
+            row.AskedAt = attempt.AskedAt;
+            row.Result = attempt.Result;
+            row.DaySettled = attempt.DaySettled;
+            row.UsableBefore = attempt.UsableBefore;
+            row.UsableAfter = attempt.UsableAfter;
+            ctx.SaveChanges();
+        });
+    }
+
+    /// <summary>刪除 <paramref name="day"/> 之前（不含當日）的補抓紀錄，分批；回傳刪除筆數。</summary>
+    public int PurgeFillAttemptsBefore(DateTime day) =>
+        PurgeFillAttemptsBefore(day, BatchedPrune.MaxRowsPerRun, BatchedPrune.BatchSize);
+
+    internal int PurgeFillAttemptsBefore(DateTime day, int maxRows, int batchSize)
+    {
+        var cutoff = day.Date;
+        return BatchedPrune.Run<(long SensorObjid, DateTime Day)>(
+            _contextFactory,
+            (ctx, take) => ctx.PrtgValueFillAttempts
+                .Where(a => a.Day < cutoff)
+                .OrderBy(a => a.Day).ThenBy(a => a.SensorObjid)
+                .Select(a => new { a.SensorObjid, a.Day })
+                .Take(take)
+                .ToList()
+                .Select(a => (a.SensorObjid, a.Day))
+                .ToList(),
+            (ctx, keys) =>
+            {
+                var deleted = 0;
+                foreach (var g in keys.GroupBy(k => k.Day))
+                {
+                    var ids = g.Select(k => k.SensorObjid).ToList();
+                    deleted += ctx.PrtgValueFillAttempts
+                        .Where(a => a.Day == g.Key && ids.Contains(a.SensorObjid))
+                        .ExecuteDelete();
+                }
+                return deleted;
+            },
+            ctx => ctx.PrtgValueFillAttempts.Count(a => a.Day < cutoff),
+            "PRTG 數值補抓紀錄", maxRows, batchSize);
+    }
+
+    /// <summary>本趟全站裝置同步沒刷新到的裝置（<c>SyncedAt &lt; syncStartedAt</c>），只讀；供清除前判定警告，不改變清除條件。</summary>
+    public List<(long Objid, string Name)> GetDevicesNotSyncedSince(DateTime syncStartedAt)
+    {
+        using var ctx = _contextFactory();
+        return ctx.PrtgDevices.AsNoTracking()
+            .Where(d => d.SyncedAt < syncStartedAt)
+            .OrderBy(d => d.Objid)
+            .Select(d => new { d.Objid, d.Name })
+            .ToList()
+            .Select(d => (d.Objid, d.Name))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 清除本趟全站裝置同步沒刷新到的鏡像列（<c>SyncedAt &lt; syncStartedAt</c>），即 PRTG 端已不存在的裝置。
+    /// 只動 <c>lf_prtg_devices</c>；人工對應、主機對應、感測器、狀態變更與數值表一律不碰。
+    /// 呼叫端必須保證本趟裝置階段是完整收斂的全站同步，否則「沒刷新到」不等於「已被刪除」。
+    /// </summary>
+    public PrtgStaleDeleteResult DeleteDevicesNotSyncedSince(DateTime syncStartedAt)
+    {
+        using var __perf = _performance.Measure("prtg:DeleteStaleDevices");
+        using var ctx = _contextFactory();
+        var total = ctx.PrtgDevices.Count();
+        var stale = ctx.PrtgDevices.Count(d => d.SyncedAt < syncStartedAt);
+        if (stale == 0)
+        {
+            return new PrtgStaleDeleteResult(total, 0, 0, false);
+        }
+
+        // 安全保險（常數門檻，刻意不做成設定）：過期列超過鏡像一半就一列都不刪。
+        // PRTG API 帳號權限被縮小、或查詢被代理截斷時，回傳會合法地少一大塊且分頁照樣收斂，
+        // 那不代表裝置被刪了；此時照刪會把大半鏡像連同下游對應一起清掉。
+        if (stale * 2 > total)
+        {
+            return new PrtgStaleDeleteResult(total, stale, 0, true);
+        }
+
+        using var probe = _contextFactory();
+        var deleted = probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var write = _contextFactory();
+            using var transaction = write.Database.BeginTransaction(IsolationLevel.Serializable);
+            PrtgScopePurgeStore.EnsureScopeMutationSlotFree(write);
+            var count = write.PrtgDevices.Where(d => d.SyncedAt < syncStartedAt).ExecuteDelete();
+            if (count > 0)
+            {
+                IncrementPrtgCatalogueDataRevision(write);
+                write.SaveChanges();
+            }
+            transaction.Commit();
+            return count;
+        });
+        return new PrtgStaleDeleteResult(total, stale, deleted, false);
+    }
+
+    /// <summary>
+    /// 清除本趟感測器同步沒刷新到的鏡像列（<c>SyncedAt &lt; syncStartedAt</c>），即取數範圍外或 PRTG 端已不存在的感測器，回傳刪除數。
+    /// 只動 <c>lf_prtg_sensors</c>；狀態變更、數值與快照表一律不碰（交給保留期）。
+    /// 本方法不複製範圍縮小／無基準門檻；呼叫端必須先以 <see cref="PrtgScopePurge.CheckScope"/>
+    /// 與 <see cref="PrtgScopePurge.CheckShrink"/> 通過同一套清除保護，再呼叫本方法。
+    /// 呼叫端也必須保證本趟感測器階段完整刷新了範圍內每一台裝置，否則「沒刷新到」不等於「不該留」。
+    /// <para>
+    /// <paramref name="graceDeviceObjids"/>＝本趟「查詢成功但回 0 顆」的裝置。PRTG 偶發回空陣列時，一次就把整台的感測器刪光
+    /// 會讓當晚對那台主機的規則評估無聲失效；所以這些裝置底下 <c>SyncedAt &gt;= graceSince</c> 的列本趟先留著（回傳 GraceKept 供出聲）。
+    /// 下一趟仍回 0 顆時，那些列的 SyncedAt 已早於 graceSince，照常刪除——PRTG 上真的移除了全部感測器的裝置最多多留一趟。
+    /// </para>
+    /// </summary>
+    /// <param name="preserveDeviceObjids">
+    /// 一律保留的裝置（<see cref="PrtgScopeResult.PreserveDeviceObjids"/>：守門未啟用時的守門與 corehealth 裝置）。
+    /// 它們不在監看範圍、本趟不會被刷新，但守門自動偵測要靠它們的感測器鏡像。
+    /// </param>
+    public (int Deleted, int GraceKept) DeleteSensorsNotSyncedSince(
+        DateTime syncStartedAt, IReadOnlyCollection<long> graceDeviceObjids, DateTime graceSince,
+        IReadOnlyCollection<long> preserveDeviceObjids)
+    {
+        using var __perf = _performance.Measure("prtg:DeleteStaleSensors");
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var transaction = ctx.Database.BeginTransaction(IsolationLevel.Serializable);
+            PrtgScopePurgeStore.EnsureScopeMutationSlotFree(ctx);
+            var stale = ctx.PrtgSensors.Where(s => s.SyncedAt < syncStartedAt);
+            // 守門裝置數量級很小（幾台），IN 清單不會撞參數上限。
+            if (preserveDeviceObjids.Count > 0)
+            {
+                var preserve = preserveDeviceObjids.ToList();
+                stale = stale.Where(s => !preserve.Contains(s.DeviceObjid));
+            }
+            // 寬限清單不截斷：一晚超過一批（500 台）同時回空時，截斷會讓超出的裝置整台感測器照刪——
+            // 正是寬限要防的情況。清單以單一 JSON 參數傳入（EF 8 基本型別集合），不受參數個數上限影響
+            var grace = graceDeviceObjids.Distinct().ToArray();
+            var kept = grace.Length == 0 ? 0 : stale.Count(s => grace.Contains(s.DeviceObjid) && s.SyncedAt >= graceSince);
+            var toDelete = grace.Length == 0 ? stale : stale.Where(s => !(grace.Contains(s.DeviceObjid) && s.SyncedAt >= graceSince));
+            var deleted = 0;
+            while (true)
+            {
+                var batch = toDelete.OrderBy(s => s.Objid).Select(s => s.Objid).Take(500).ToArray();
+                if (batch.Length == 0) break;
+                deleted += ctx.PrtgSensors.Where(s => batch.Contains(s.Objid)).ExecuteDelete();
+            }
+            if (deleted > 0)
+            {
+                IncrementPrtgCatalogueDataRevision(ctx);
+                ctx.SaveChanges();
+            }
+            transaction.Commit();
+            return (deleted, kept);
+        });
+    }
+
+    /// <summary>範圍外清除的基準（blob <see cref="PrtgScopeBaselineStore.BlobKey"/>），與鏡像共用同一個連線工廠</summary>
+    public PrtgScopeBaselineStore ScopeBaseline() =>
+        new(new EfJsonBlobStore(_contextFactory, PrtgScopeBaselineStore.BlobKey, _performance));
+
+    /// <summary>Durable preview ownership and bounded progress for scope purge operations.</summary>
+    public PrtgScopePurgeStore ScopePurgeJobs() => new(_contextFactory);
+
+    /// <summary>
+    /// Projects only the frozen candidate sensor set of a durable purge preview. Callers must
+    /// create the capped preview first; this prevents preview details from scanning/materializing
+    /// a live, unbounded history set or drifting beyond its captured row watermarks.
+    /// </summary>
+    public PrtgOutOfScopePreview PreviewOutOfScopeCandidateDetails(IReadOnlyCollection<long> candidateSensorObjids,
+        int topDevices, IReadOnlySet<long>? visibleDeviceObjids = null)
+    {
+        const int maximumCapturedSensors = 100_000;
+        const int queryBatchSize = 500;
+        if (candidateSensorObjids.Count > maximumCapturedSensors)
+            throw new PrtgScopePurgeRuleException($"候選感測器超過預覽上限 {maximumCapturedSensors}，未提供清除詳情。");
+        if (topDevices < 0) throw new ArgumentOutOfRangeException(nameof(topDevices));
+
+        using var __perf = _performance.Measure("prtg:PreviewOutOfScopeFrozenCandidates");
+        using var ctx = _contextFactory();
+        var sensors = candidateSensorObjids.Distinct().ToArray();
+        var sensorDevice = new Dictionary<long, long>();
+        foreach (var batch in sensors.Chunk(queryBatchSize))
+        {
+            var rows = ctx.PrtgSensors.AsNoTracking().Where(s => batch.Contains(s.Objid))
+                .Select(s => new { s.Objid, s.DeviceObjid }).ToList();
+            foreach (var row in rows) sensorDevice.TryAdd(row.Objid, row.DeviceObjid);
+        }
+
+        var devices = sensors.Where(sensorDevice.ContainsKey).Select(id => sensorDevice[id])
+            .Distinct().OrderBy(id => id).ToList();
+        var visibleDevices = visibleDeviceObjids == null
+            ? devices
+            : devices.Where(visibleDeviceObjids.Contains).ToList();
+        var top = visibleDevices.Take(topDevices).ToList();
+        var names = GetDeviceNamesByObjids(top);
+        return new PrtgOutOfScopePreview(
+            Values: 0,
+            StateChanges: 0,
+            AffectedDevices: devices.Count,
+            TopDeviceNames: top.Select(id => names.TryGetValue(id, out var name) ? $"{name}（{id}）" : id.ToString()).ToList(),
+            UnknownSensors: sensors.Length - sensorDevice.Count)
+        {
+            VisibleAffectedDevices = visibleDevices.Count
+        };
+    }
+
+    /// <summary>
+    /// 取得所有 PRTG 裝置鏡像清單（唯讀查詢）。
+    /// </summary>
+    public List<PrtgDeviceRow> GetAllDevices()
+    {
+        using var __perf = _performance.Measure("prtg:GetAllDevices");
+        using var ctx = _contextFactory();
+        return ctx.PrtgDevices.AsNoTracking().ToList();
+    }
+
+    /// <summary>
+    /// 只取裝置編號與名稱（每日路徑的 deviceNames 用；不讀標籤與群組路徑）。同編號多列時取第一筆，
+    /// 與「<see cref="GetAllDevices"/> 後依 Objid 分組取第一筆」同義。
+    /// </summary>
+    public Dictionary<long, string> GetDeviceIdNames()
+    {
+        using var __perf = _performance.Measure("prtg:GetDeviceIdNames");
+        using var ctx = _contextFactory();
+        var rows = ctx.PrtgDevices.AsNoTracking().Select(d => new { d.Objid, d.Name }).ToList();
+        var result = new Dictionary<long, string>(rows.Count);
+        foreach (var row in rows) result.TryAdd(row.Objid, row.Name);
+        return result;
+    }
+
+    /// <summary>
+    /// 依 objid 集合取得 PRTG 裝置名稱（唯讀查詢，單次查詢；對不到的 objid 不在結果內）。
+    /// </summary>
+    public Dictionary<long, string> GetDeviceNamesByObjids(IReadOnlyCollection<long> objids)
+    {
+        using var __perf = _performance.Measure("prtg:GetDeviceNamesByObjids");
+        if (objids.Count == 0) return new Dictionary<long, string>();
+        using var ctx = _contextFactory();
+        return ctx.PrtgDevices
+            .AsNoTracking()
+            .Where(d => objids.Contains(d.Objid))
+            .Select(d => new { d.Objid, d.Name })
+            .ToDictionary(d => d.Objid, d => d.Name);
+    }
+
+    /// <summary>
+    /// 取得所有 PRTG 感測器鏡像清單（唯讀查詢）。
+    /// </summary>
+    public List<PrtgSensorRow> GetAllSensors()
+    {
+        using var __perf = _performance.Measure("prtg:GetAllSensors");
+        using var ctx = _contextFactory();
+        return ctx.PrtgSensors.AsNoTracking().ToList();
+    }
+
+    /// <summary>
+    /// Captures all calibration inputs that scale with the PRTG mirror in one bounded, consistent read.
+    /// The general mirror query APIs intentionally retain their existing unbounded semantics.
+    /// </summary>
+    public PrtgCalibrationDataCapture CaptureCalibrationData(DateTime fromInclusive, DateTime toExclusive,
+        IReadOnlyCollection<string>? sensorTypeWhitelist, DateTime mapAnchor,
+        PrtgCalibrationCaptureLimits? limits = null, CancellationToken cancellationToken = default,
+        PrtgCalibrationCaptureBudget? operationBudget = null)
+    {
+        limits ??= DefaultCalibrationCaptureLimits;
+        var defaults = DefaultCalibrationCaptureLimits;
+        if (limits.MaximumMirrorSensors is <= 0 || limits.MaximumMirrorSensors > defaults.MaximumMirrorSensors ||
+            limits.MaximumHostMaps is <= 0 || limits.MaximumHostMaps > defaults.MaximumHostMaps ||
+            limits.MaximumDailyRows is <= 0 || limits.MaximumDailyRows > defaults.MaximumDailyRows ||
+            limits.MaximumPageRows is <= 0 || limits.MaximumPageRows > defaults.MaximumPageRows ||
+            limits.MaximumPageBytes is <= 0 || limits.MaximumPageBytes > defaults.MaximumPageBytes ||
+            limits.MaximumHourlyTypeRows is <= 0 || limits.MaximumHourlyTypeRows > defaults.MaximumHourlyTypeRows ||
+            limits.MaximumSensorTextBytes is <= 0 || limits.MaximumSensorTextBytes > defaults.MaximumSensorTextBytes ||
+            limits.MaximumHostMapTextBytes is <= 0 || limits.MaximumHostMapTextBytes > defaults.MaximumHostMapTextBytes ||
+            limits.MaximumSensorCaptureBytes is <= 0 || limits.MaximumSensorCaptureBytes > defaults.MaximumSensorCaptureBytes ||
+            limits.MaximumHostMapCaptureBytes is <= 0 || limits.MaximumHostMapCaptureBytes > defaults.MaximumHostMapCaptureBytes ||
+            limits.MaximumDailyCaptureBytes is <= 0 || limits.MaximumDailyCaptureBytes > defaults.MaximumDailyCaptureBytes)
+            throw new ArgumentOutOfRangeException(nameof(limits));
+        if (fromInclusive >= toExclusive || toExclusive - fromInclusive > TimeSpan.FromDays(CalibrationConstants.ValueBaselineWindowDays))
+            throw new ArgumentOutOfRangeException(nameof(fromInclusive), "校準資料擷取最多涵蓋56日。");
+        if (!CalibrationCaptureAdmission.Wait(0))
+            throw new CalibrationCapacityException("另一個校準資料擷取正在執行，請稍後重試。", retryable: true);
+
+        var ownsOperationBudget = operationBudget is null;
+        operationBudget ??= new PrtgCalibrationCaptureBudget();
+        try
+        {
+            using var strategyContext = _contextFactory();
+            var strategy = strategyContext.Database.CreateExecutionStrategy();
+            return strategy.Execute(() =>
+            {
+                using var attempt = operationBudget.BeginAttempt();
+                var capture = CaptureCalibrationDataCore(fromInclusive, toExclusive,
+                    sensorTypeWhitelist, mapAnchor, limits, cancellationToken, operationBudget);
+                attempt.Commit();
+                return capture;
+            });
+        }
+        finally
+        {
+            CalibrationCaptureAdmission.Release();
+            if (ownsOperationBudget) operationBudget.Dispose();
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100", Justification = "temp_store 的值是同一連線先前以 PRAGMA 讀回的整數")]
+    private PrtgCalibrationDataCapture CaptureCalibrationDataCore(DateTime fromInclusive, DateTime toExclusive,
+        IReadOnlyCollection<string>? sensorTypeWhitelist, DateTime mapAnchor, PrtgCalibrationCaptureLimits limits,
+        CancellationToken cancellationToken, PrtgCalibrationCaptureBudget operationBudget)
+    {
+        using var ctx = _contextFactory();
+        ctx.Database.SetCommandTimeout(TimeSpan.FromMinutes(2));
+        var connection = ctx.Database.GetDbConnection();
+        if (ctx.Database.IsSqlite())
+        {
+            if (connection is not SqliteConnection sqlite)
+                throw CalibrationCapacity("無法確認 SQLite 校準資料庫的 snapshot journal mode。");
+            var builder = new SqliteConnectionStringBuilder(sqlite.ConnectionString);
+            var isPrivateMemoryDatabase = builder.DataSource == ":memory:" && builder.Cache != SqliteCacheMode.Shared;
+            ctx.Database.OpenConnection();
+            using var journalPragma = connection.CreateCommand();
+            journalPragma.CommandText = "PRAGMA journal_mode";
+            var journalMode = Convert.ToString(journalPragma.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            if (!isPrivateMemoryDatabase && !string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
+                throw CalibrationCapacity("正式 SQLite 校準擷取需要 WAL journal mode，請啟用 Storage:SqliteWal。");
+            int previousTempStore;
+            using (var tempStore = connection.CreateCommand())
+            {
+                tempStore.CommandText = "PRAGMA temp_store";
+                previousTempStore = Convert.ToInt32(tempStore.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+                tempStore.CommandText = "PRAGMA temp_store=FILE";
+                tempStore.ExecuteNonQuery();
+            }
+            using (var queryOnly = connection.CreateCommand())
+            {
+                queryOnly.CommandText = "PRAGMA query_only=ON";
+                queryOnly.ExecuteNonQuery();
+            }
+            try
+            {
+                return CaptureSqliteCalibrationSnapshot(sqlite, ctx, fromInclusive, toExclusive,
+                    sensorTypeWhitelist, mapAnchor, limits, cancellationToken, operationBudget);
+            }
+            finally
+            {
+                using var queryOnly = connection.CreateCommand();
+                queryOnly.CommandText = "PRAGMA query_only=OFF";
+                queryOnly.ExecuteNonQuery();
+                queryOnly.CommandText = $"PRAGMA temp_store={previousTempStore}";
+                queryOnly.ExecuteNonQuery();
+            }
+        }
+        if (!ctx.Database.IsSqlServer())
+        {
+            throw CalibrationCapacity("目前資料庫 provider 未提供校準 snapshot 一致性保證。");
+        }
+        var snapshotEnabled = ctx.Database.SqlQueryRaw<int>("SELECT CONVERT(int, snapshot_isolation_state) AS [Value] FROM sys.databases WHERE database_id = DB_ID()")
+            .AsEnumerable().FirstOrDefault();
+        if (snapshotEnabled != 1)
+            throw CalibrationCapacity("SQL Server 必須先啟用 ALLOW_SNAPSHOT_ISOLATION，校準 snapshot 擷取已拒絕。");
+        var tx = ctx.Database.BeginTransaction(IsolationLevel.Snapshot);
+        using (tx)
+        {
+            return CaptureCalibrationDataInTransaction(ctx, fromInclusive, toExclusive, sensorTypeWhitelist,
+                mapAnchor, limits, tx, cancellationToken, operationBudget);
+        }
+    }
+
+    private PrtgCalibrationDataCapture CaptureSqliteCalibrationSnapshot(SqliteConnection sqlite, LfDbContext ctx,
+        DateTime fromInclusive, DateTime toExclusive, IReadOnlyCollection<string>? sensorTypeWhitelist,
+        DateTime mapAnchor, PrtgCalibrationCaptureLimits limits, CancellationToken cancellationToken,
+        PrtgCalibrationCaptureBudget operationBudget)
+    {
+        var sqliteTransaction = sqlite.BeginTransaction(deferred: true);
+        using (sqliteTransaction)
+        using (var tx = ctx.Database.UseTransaction(sqliteTransaction))
+        {
+            return CaptureCalibrationDataInTransaction(ctx, fromInclusive, toExclusive, sensorTypeWhitelist,
+                mapAnchor, limits, tx ?? throw CalibrationCapacity("無法建立 SQLite deferred snapshot transaction。"), cancellationToken,
+                operationBudget);
+        }
+    }
+
+    private PrtgCalibrationDataCapture CaptureCalibrationDataInTransaction(LfDbContext ctx, DateTime fromInclusive,
+        DateTime toExclusive, IReadOnlyCollection<string>? sensorTypeWhitelist, DateTime mapAnchor,
+        PrtgCalibrationCaptureLimits limits, Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx,
+        CancellationToken cancellationToken, PrtgCalibrationCaptureBudget operationBudget)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var sensorCount = ctx.PrtgSensors.AsNoTracking().Count();
+        if (sensorCount > limits.MaximumMirrorSensors)
+            throw CalibrationCapacity($"PRTG sensor mirror 有 {sensorCount} 列，超過校準擷取上限 {limits.MaximumMirrorSensors}。");
+        operationBudget.Charge(sensorCount * 128L, "PRTG sensor metadata rows");
+
+        var sensors = new List<PrtgSensorRow>(Math.Min(sensorCount, limits.MaximumMirrorSensors));
+        long? afterSensorId = null;
+        long sensorTextBytes = 0;
+        long sensorCaptureBytes = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var pageBudget = operationBudget.ReserveTransient(limits.MaximumPageBytes, "PRTG sensor SQL page");
+            var sensorQuery = ctx.PrtgSensors.AsNoTracking();
+            if (afterSensorId.HasValue) sensorQuery = sensorQuery.Where(s => s.Objid > afterSensorId.Value);
+            var page = sensorQuery.OrderBy(s => s.Objid).Select(s => new
+            {
+                s.Objid, s.DeviceObjid,
+                SensorTypeLength = s.SensorType == null ? 0 : (s.SensorType + "x").Length - 1,
+                SensorType = s.SensorType == null ? "" : s.SensorType.Substring(0, s.SensorType.Length > 129 ? 129 : s.SensorType.Length),
+                UnitLength = s.Unit == null ? 0 : (s.Unit + "x").Length - 1,
+                Unit = s.Unit == null ? null : s.Unit.Substring(0, s.Unit.Length > 65 ? 65 : s.Unit.Length),
+                CategoryLength = s.Category == null ? 0 : (s.Category + "x").Length - 1,
+                Category = s.Category == null ? null : s.Category.Substring(0, s.Category.Length > 65 ? 65 : s.Category.Length),
+                s.Paused
+            }).Take(limits.MaximumPageRows + 1).ToList();
+            var hasMore = page.Count > limits.MaximumPageRows;
+            if (hasMore) page.RemoveAt(page.Count - 1);
+            if (page.Count == 0) break;
+            if (page.Any(s => s.SensorTypeLength > 128 || s.UnitLength > 64 || s.CategoryLength > 64))
+                throw CalibrationCapacity("PRTG sensor 類型、單位或分類文字超過校準欄位上限。");
+            var pageBytes = page.Sum(s => 128L + Math.Max(Encoding.UTF8.GetByteCount(s.SensorType), 2L * s.SensorType.Length) +
+                (s.Unit == null ? 0 : Math.Max(Encoding.UTF8.GetByteCount(s.Unit), 2L * s.Unit.Length)) +
+                (s.Category == null ? 0 : Math.Max(Encoding.UTF8.GetByteCount(s.Category), 2L * s.Category.Length)));
+            var pageCaptureBytes = page.Sum(s => 128L + 2L * (s.SensorType.Length + (s.Unit?.Length ?? 0) + (s.Category?.Length ?? 0)));
+            var pageTextBytes = page.Sum(s => (long)Encoding.UTF8.GetByteCount(s.SensorType) +
+                (s.Unit == null ? 0 : Encoding.UTF8.GetByteCount(s.Unit)) +
+                (s.Category == null ? 0 : Encoding.UTF8.GetByteCount(s.Category)));
+            if (pageBytes > limits.MaximumPageBytes || sensorTextBytes + pageTextBytes > limits.MaximumSensorTextBytes ||
+                sensorCaptureBytes + pageCaptureBytes > limits.MaximumSensorCaptureBytes)
+                throw CalibrationCapacity("PRTG sensor 欄位文字超過單頁或全擷取容量上限。");
+            operationBudget.Charge(pageCaptureBytes, "PRTG sensor strings");
+            sensorTextBytes += pageTextBytes;
+            sensorCaptureBytes += pageCaptureBytes;
+            sensors.AddRange(page.Select(s => new PrtgSensorRow
+            {
+                Objid = s.Objid, DeviceObjid = s.DeviceObjid, SensorType = s.SensorType,
+                Unit = s.Unit, Category = s.Category, Paused = s.Paused
+            }));
+            afterSensorId = page[^1].Objid;
+            if (!hasMore) break;
+        }
+        if (sensors.Count != sensorCount)
+            throw CalibrationCapacity("PRTG sensor mirror 在擷取期間變更，請重試。");
+
+        // 與規則歸戶同一個選法（只採含 ok 列的整份對應）；最新一份全是 unmatched 時採較早那份有效對應
+        var mapDate = FindHostMapDateForDay(ctx, mapAnchor, PrtgHostMapLookup.LatestLookbackDays);
+        var maps = new List<PrtgHostMapRow>();
+        if (mapDate.HasValue)
+        {
+            var mapCount = ctx.PrtgHostMaps.AsNoTracking().Count(m => m.MapDate == mapDate.Value);
+            if (mapCount > limits.MaximumHostMaps)
+                throw CalibrationCapacity($"最新主機對應有 {mapCount} 列，超過校準擷取上限 {limits.MaximumHostMaps}。");
+            operationBudget.Charge(Math.Min(limits.MaximumHostMapCaptureBytes, mapCount * 384L), "PRTG host-map rows and strings");
+
+            long? afterDevice = null;
+            long hostMapTextBytes = 0;
+            long hostMapCaptureBytes = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var pageBudget = operationBudget.ReserveTransient(limits.MaximumPageBytes, "PRTG host-map SQL page");
+                var mapQuery = ctx.PrtgHostMaps.AsNoTracking().Where(m => m.MapDate == mapDate.Value);
+                if (afterDevice.HasValue) mapQuery = mapQuery.Where(m => m.DeviceObjid > afterDevice.Value);
+                var page = mapQuery.OrderBy(m => m.DeviceObjid)
+                    .Select(m => new
+                    {
+                        m.MapDate, m.DeviceObjid, m.HostId,
+                        MapStatusLength = m.MapStatus == null ? 0 : (m.MapStatus + "x").Length - 1,
+                        MapStatus = m.MapStatus == null ? "" : m.MapStatus.Substring(0,
+                            (m.MapStatus + "x").Length - 1 > 17 ? 17 : (m.MapStatus + "x").Length - 1),
+                        HostNameLength = m.HostName == null ? 0 : (m.HostName + "x").Length - 1,
+                        HostName = m.HostName == null ? null : m.HostName.Substring(0, m.HostName.Length > 256 ? 256 : m.HostName.Length)
+                    })
+                    .Take(limits.MaximumPageRows + 1).ToList();
+                if (page.Count == 0) break;
+                var hasMore = page.Count > limits.MaximumPageRows;
+                if (hasMore) page.RemoveAt(page.Count - 1);
+                var pageTextBytes = page.Sum(m => (long)Encoding.UTF8.GetByteCount(m.MapStatus) +
+                    (m.HostName == null ? 0 : Encoding.UTF8.GetByteCount(m.HostName)));
+                var pageBytes = page.Sum(m => 128L + Math.Max(Encoding.UTF8.GetByteCount(m.MapStatus), 2L * m.MapStatus.Length) +
+                    (m.HostName == null ? 0 : Math.Max(Encoding.UTF8.GetByteCount(m.HostName), 2L * m.HostName.Length)));
+                var pageCaptureBytes = page.Sum(m => 128L + 2L * (m.MapStatus.Length + (m.HostName?.Length ?? 0)));
+                if (page.Any(m => m.MapStatusLength > 16))
+                    throw CalibrationCapacity("主機對應 MapStatus 超過欄位上限。");
+                if (page.Any(m => m.HostNameLength > 255) || pageBytes > limits.MaximumPageBytes ||
+                    hostMapTextBytes + pageTextBytes > limits.MaximumHostMapTextBytes ||
+                    hostMapCaptureBytes + pageCaptureBytes > limits.MaximumHostMapCaptureBytes)
+                    throw CalibrationCapacity("主機對應頁超過欄位或頁面上限。");
+                hostMapTextBytes += pageTextBytes;
+                hostMapCaptureBytes += pageCaptureBytes;
+                maps.AddRange(page.Select(m => new PrtgHostMapRow
+                {
+                    MapDate = m.MapDate, DeviceObjid = m.DeviceObjid, HostId = m.HostId,
+                    MapStatus = m.MapStatus, HostName = m.HostName
+                }));
+                afterDevice = page[^1].DeviceObjid;
+                if (!hasMore) break;
+            }
+            if (maps.Count != mapCount) throw CalibrationCapacity("主機對應在擷取期間變更，請重試。");
+        }
+
+        var whitelist = (sensorTypeWhitelist ?? Array.Empty<string>()).Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var selectedSensorIdSet = sensors.Where(sensor => IsSensorTypeSelected(sensor.SensorType, whitelist))
+            .Select(sensor => sensor.Objid).ToHashSet();
+        using var selectedSensorScope = whitelist.Length == 0 ? null : CalibrationSensorIdScope.Create(ctx, selectedSensorIdSet);
+        var selectedSensorIds = selectedSensorScope?.Query;
+        var dailyCount = ReadCalibrationDailyAggregationCount(ctx, fromInclusive, toExclusive, selectedSensorIds);
+        if (dailyCount > limits.MaximumDailyRows) throw CalibrationCapacity("每日聚合列數超過全擷取上限。");
+        var daily = ReadCalibrationDailyAggregations(ctx, fromInclusive, toExclusive, selectedSensorIds,
+            dailyCount, limits, cancellationToken, operationBudget);
+        var coverage = ReadCalibrationValueCoverage(ctx, fromInclusive, toExclusive, selectedSensorIds, selectedSensorIdSet, sensors, limits, operationBudget);
+        var hourlyProfiles = ReadCalibrationHourlyProfiles(ctx, fromInclusive, toExclusive, selectedSensorIds, limits, operationBudget);
+        var magnitudeFrom = toExclusive.Date.AddDays(-CalibrationConstants.TriggeredMagnitudeWindowDays);
+        var magnitudes = ReadCalibrationDailyMagnitudes(ctx, magnitudeFrom, toExclusive, operationBudget);
+
+        var mirror = new PrtgMirrorSummary(
+            ctx.PrtgDevices.Count(), sensorCount,
+            ctx.PrtgDevices.Max(d => (DateTime?)d.SyncedAt),
+            ctx.PrtgSensors.Max(s => (DateTime?)s.SyncedAt),
+            ctx.PrtgValues.Max(v => (DateTime?)v.PeriodStart),
+            ctx.PrtgStateChanges.Where(c => c.Quality != PrtgDataQuality.Observed).Max(c => (DateTime?)c.ChangedAt));
+        var sampled = ctx.PrtgValues.AsNoTracking().Where(v => v.Quality == PrtgDataQuality.Sampled &&
+                v.PeriodStart >= DateTime.Now.AddHours(-24))
+            .GroupBy(_ => 1).Select(g => new
+            {
+                SensorCount = g.Select(v => v.SensorObjid).Distinct().Count(),
+                AverageCoverage = g.Average(v => v.Coverage)
+            }).FirstOrDefault();
+        var sampledCoverage = sampled == null
+            ? new PrtgSampledCoverage(0, null)
+            : new PrtgSampledCoverage(sampled.SensorCount, sampled.AverageCoverage);
+
+        selectedSensorScope?.Dispose();
+        tx.Commit();
+        return new PrtgCalibrationDataCapture(sensors, mapDate, maps, daily, coverage, hourlyProfiles,
+            magnitudes, mirror, sampledCoverage);
+    }
+
+    private static InvalidOperationException CalibrationCapacity(string message) =>
+        new CalibrationCapacityException($"校準資料擷取超過安全容量：{message}");
+
+    private static bool IsSensorTypeSelected(string sensorType, IReadOnlyCollection<string> whitelist) =>
+        whitelist.Count == 0 || whitelist.Contains(sensorType, StringComparer.OrdinalIgnoreCase);
+
+    internal sealed class CalibrationSensorIdScope : IDisposable
+    {
+        private readonly LfDbContext _context;
+        private readonly DbConnection _connection;
+        private readonly string _tableName;
+        private readonly bool _sqlite;
+        private readonly IQueryable<long> _query;
+        private bool _ownsConnection;
+        private bool _disposed;
+
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100", Justification = "表名是類別內產生的 temp 表常數，id 走 @idsJson 參數")]
+        private CalibrationSensorIdScope(LfDbContext context, IReadOnlyCollection<long> ids, string scopeName)
+        {
+            _context = context;
+            _connection = context.Database.GetDbConnection();
+            _sqlite = context.Database.IsSqlite();
+            if (_sqlite)
+            {
+                using var parameterCommand = _connection.CreateCommand();
+                var idsJson = parameterCommand.CreateParameter();
+                idsJson.ParameterName = "@idsJson";
+                idsJson.DbType = DbType.String;
+                idsJson.Value = JsonSerializer.Serialize(ids);
+                idsJson.Size = -1;
+                _query = context.Database.SqlQueryRaw<long>(
+                    "SELECT CAST(value AS INTEGER) AS Value FROM json_each(@idsJson)", idsJson);
+                _tableName = string.Empty;
+                return;
+            }
+            _tableName = scopeName switch
+            {
+                "SelectedSensor" => "#CalibrationSelectedSensorIds",
+                "ResidualHosts" => "#CalibrationResidualHostsIds",
+                _ => throw new ArgumentException("Temporary ID scope name is invalid.", nameof(scopeName))
+            };
+            _ownsConnection = _connection.State != ConnectionState.Open;
+            if (_ownsConnection) context.Database.OpenConnection();
+            using var command = _connection.CreateCommand();
+            command.CommandTimeout = context.Database.GetCommandTimeout() ?? command.CommandTimeout;
+            command.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
+            try
+            {
+                command.CommandText = string.Concat("CREATE TABLE ", _tableName, " (Id bigint NOT NULL PRIMARY KEY);");
+                command.ExecuteNonQuery();
+                command.CommandText = string.Concat("INSERT INTO ", _tableName,
+                    " (Id) SELECT [Id] FROM OPENJSON(@idsJson) WITH ([Id] bigint '$');");
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = "@idsJson";
+                parameter.DbType = DbType.String;
+                parameter.Value = JsonSerializer.Serialize(ids);
+                parameter.Size = -1;
+                command.Parameters.Add(parameter);
+                command.ExecuteNonQuery();
+                _query = context.Database.SqlQueryRaw<long>(string.Concat("SELECT Id AS Value FROM ", _tableName));
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal IQueryable<long> Query => _query;
+
+        internal static CalibrationSensorIdScope Create(LfDbContext context, IReadOnlyCollection<long> ids,
+            string scopeName = "SelectedSensor") => new(context, ids, scopeName);
+
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100", Justification = "表名是類別內產生的 temp 表常數")]
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_sqlite) return;
+            try
+            {
+                if (_connection.State == ConnectionState.Open)
+                {
+                    using var command = _connection.CreateCommand();
+                    command.CommandTimeout = _context.Database.GetCommandTimeout() ?? command.CommandTimeout;
+                    command.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
+                    command.CommandText = string.Concat("DROP TABLE IF EXISTS ", _tableName, ";");
+                    command.ExecuteNonQuery();
+                }
+            }
+            finally
+            {
+                if (_ownsConnection) _context.Database.CloseConnection();
+            }
+        }
+    }
+
+    private static long ReadCalibrationDailyAggregationCount(LfDbContext ctx, DateTime fromInclusive,
+        DateTime toExclusive, IQueryable<long>? selectedSensorIds)
+    {
+        var query = ctx.PrtgValues.AsNoTracking()
+            .Where(value => value.PeriodStart >= fromInclusive && value.PeriodStart < toExclusive)
+            .Select(value => new { value.SensorObjid, Date = value.PeriodStart.Date });
+        if (selectedSensorIds is not null) query = query.Where(row => selectedSensorIds.Contains(row.SensorObjid));
+        return query.Distinct().LongCount();
+    }
+
+    private static List<PrtgCalibrationDailyAggregation> ReadCalibrationDailyAggregations(LfDbContext ctx,
+        DateTime fromInclusive, DateTime toExclusive, IQueryable<long>? selectedSensorIds,
+        long expectedRowCount, PrtgCalibrationCaptureLimits limits, CancellationToken cancellationToken,
+        PrtgCalibrationCaptureBudget operationBudget)
+    {
+        if (expectedRowCount is < 0 or > int.MaxValue)
+            throw CalibrationCapacity("每日聚合列數無法配置為有界校準緩衝區。");
+        var rowBytes = System.Runtime.CompilerServices.Unsafe.SizeOf<PrtgCalibrationDailyAggregation>();
+        var captureBytes = checked(expectedRowCount * rowBytes + 128L);
+        if (captureBytes > limits.MaximumDailyCaptureBytes)
+            throw CalibrationCapacity($"每日聚合實際緩衝區需要 {captureBytes / (1024 * 1024)} MiB，超過全擷取記憶體預算。");
+        operationBudget.Charge(captureBytes, "preallocated compact PRTG daily aggregation array");
+
+        var selectedValues = from value in ctx.PrtgValues.AsNoTracking()
+                             join sensor in ctx.PrtgSensors.AsNoTracking() on value.SensorObjid equals sensor.Objid
+                             where value.PeriodStart >= fromInclusive && value.PeriodStart < toExclusive
+                             select new
+                             {
+                                 value.SensorObjid,
+                                 Date = value.PeriodStart.Date,
+                                 value.AvgValue,
+                                 value.MinValue,
+                                 value.MaxValue,
+                                 value.Quality,
+                                 Usable = IsUsable(value),
+                                 SampledUsable = IsSampledUsable(value)
+                             };
+        if (selectedSensorIds is not null)
+            selectedValues = selectedValues.Where(row => selectedSensorIds.Contains(row.SensorObjid));
+
+        // Exact preallocation prevents List growth buffers from temporarily exceeding the budget.
+        var output = new List<PrtgCalibrationDailyAggregation>((int)expectedRowCount);
+        long? afterSensor = null;
+        DateTime? afterDate = null;
+        while (true)
+        {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var pageBudget = operationBudget.ReserveTransient(limits.MaximumPageBytes, "PRTG daily aggregation SQL page");
+        // Apply the cursor to indexed raw rows before GROUP BY, so later pages never reaggregate prior days.
+        var pageInputs = selectedValues;
+        if (afterSensor.HasValue)
+            pageInputs = pageInputs.Where(row => row.SensorObjid > afterSensor.Value ||
+                (row.SensorObjid == afterSensor.Value && row.Date > afterDate!.Value));
+        var grouped = pageInputs.GroupBy(row => new { row.SensorObjid, row.Date }).Select(group => new
+        {
+            group.Key.SensorObjid,
+            group.Key.Date,
+            AvgValue = group.Average(row => row.Usable && row.AvgValue != null
+                ? row.AvgValue : null),
+            MinValue = group.Min(row => row.Usable && row.AvgValue != null
+                ? row.AvgValue : null),
+            MaxValue = group.Max(row => row.Usable && row.AvgValue != null
+                ? row.AvgValue : null),
+            OkCount = group.Sum(row => row.Quality == PrtgDataQuality.Ok ? 1 : 0),
+            UnknownCount = group.Sum(row => row.Quality == PrtgDataQuality.Unknown ? 1 : 0),
+            NodataCount = group.Sum(row => row.Quality == PrtgDataQuality.NoData ? 1 : 0),
+            OtherCount = group.Sum(row => (!row.Usable &&
+                row.Quality != PrtgDataQuality.Unknown && row.Quality != PrtgDataQuality.NoData) ? 1 : 0),
+            TotalCount = group.Count(),
+            SampledCount = group.Sum(row => row.SampledUsable ? 1 : 0),
+            UsableCount = group.Sum(row => row.Usable ? 1 : 0),
+            MinObserved = group.Min(row => row.Usable ? row.MinValue : null),
+            MaxObserved = group.Max(row => row.Usable ? row.MaxValue : null)
+        });
+            var page = grouped.ExpandPrtgUsability().OrderBy(row => row.SensorObjid).ThenBy(row => row.Date)
+                .Take(limits.MaximumPageRows + 1)
+                .Select(row => new PrtgCalibrationDailyAggregation(row.SensorObjid, row.Date,
+                    row.AvgValue, row.MinValue, row.MaxValue, row.OkCount, row.UnknownCount, row.NodataCount,
+                    row.OtherCount, row.TotalCount, row.SampledCount, row.UsableCount, row.MinObserved, row.MaxObserved))
+                .ToList();
+            var hasMore = page.Count > limits.MaximumPageRows;
+            if (hasMore) page.RemoveAt(page.Count - 1);
+            if (page.Count == 0) break;
+            if ((long)page.Count * 1024 > limits.MaximumPageBytes)
+                throw CalibrationCapacity("每日聚合頁超過 16 MiB 頁面上限。");
+            if ((long)output.Count + page.Count > limits.MaximumDailyRows)
+                throw CalibrationCapacity($"每日聚合超過 {limits.MaximumDailyRows} 列上限。");
+            if ((long)output.Count + page.Count > expectedRowCount)
+                throw CalibrationCapacity("每日聚合列數在 snapshot 內超出預計緩衝區容量，完整擷取已拒絕。");
+            output.AddRange(page);
+            var last = page[^1];
+            afterSensor = last.SensorObjid;
+            afterDate = last.Date;
+            if (!hasMore) break;
+        }
+        if (output.Count != expectedRowCount)
+            throw CalibrationCapacity("每日聚合列數在 snapshot 內與預先計數不一致，完整擷取已拒絕。");
+        return output;
+    }
+
+    private static List<PrtgSensorValueCoverage> ReadCalibrationValueCoverage(LfDbContext ctx,
+        DateTime fromInclusive, DateTime toExclusive, IQueryable<long>? selectedSensorIds,
+        IReadOnlySet<long> selectedSensorIdSet, IReadOnlyCollection<PrtgSensorRow> sensors,
+        PrtgCalibrationCaptureLimits limits, PrtgCalibrationCaptureBudget operationBudget)
+    {
+        var selected = sensors.Where(sensor => !sensor.Paused && selectedSensorIdSet.Contains(sensor.Objid))
+            .Select(sensor => sensor.Objid).ToHashSet();
+        if (selected.Count == 0) return [];
+        operationBudget.Charge(selected.Count * 160L, "PRTG value coverage rows");
+        using var queryBudget = operationBudget.ReserveTransient(limits.MaximumPageBytes, "PRTG value coverage SQL result");
+        var query = from value in ctx.PrtgValues.AsNoTracking()
+                    join sensor in ctx.PrtgSensors.AsNoTracking() on value.SensorObjid equals sensor.Objid
+                    where value.PeriodStart >= fromInclusive && value.PeriodStart < toExclusive && !sensor.Paused
+                    select new
+                    {
+                        value.SensorObjid,
+                        sensor.SensorType,
+                        UsablePeriod = IsUsable(value)
+                            ? (DateTime?)value.PeriodStart : null,
+                        UsableDate = IsUsable(value)
+                            ? (DateTime?)value.PeriodStart.Date : null,
+                        OkCount = value.Quality == PrtgDataQuality.Ok ? 1 : 0,
+                        SampledCount = IsSampledUsable(value) ? 1 : 0,
+                        UsableCount = IsUsable(value) ? 1 : 0,
+                        UnknownCount = value.Quality == PrtgDataQuality.Unknown ? 1 : 0,
+                        NodataCount = value.Quality == PrtgDataQuality.NoData ? 1 : 0,
+                        OtherCount = !IsUsable(value) &&
+                            value.Quality != PrtgDataQuality.Unknown && value.Quality != PrtgDataQuality.NoData ? 1 : 0,
+                        TotalCount = 1
+                    };
+        if (selectedSensorIds is not null) query = query.Where(row => selectedSensorIds.Contains(row.SensorObjid));
+        var grouped = query.ExpandPrtgUsability().GroupBy(row => row.SensorObjid).Select(group => new
+        {
+            SensorObjid = group.Key,
+            OkCount = group.Sum(row => row.OkCount),
+            UsableDays = group.Select(row => row.UsableDate).Distinct().Count(),
+            EarliestUsablePeriod = group.Min(row => row.UsablePeriod),
+            LatestUsablePeriod = group.Max(row => row.UsablePeriod),
+            UnknownCount = group.Sum(row => row.UnknownCount),
+            NodataCount = group.Sum(row => row.NodataCount),
+            OtherCount = group.Sum(row => row.OtherCount),
+            TotalCount = group.Sum(row => row.TotalCount),
+            SampledCount = group.Sum(row => row.SampledCount),
+            UsableCount = group.Sum(row => row.UsableCount)
+        }).OrderBy(row => row.SensorObjid).Take(limits.MaximumMirrorSensors + 1).ToList();
+        if (grouped.Count > limits.MaximumMirrorSensors)
+            throw CalibrationCapacity("值型涵蓋摘要超過感測器上限。");
+        return grouped.Where(row => selected.Contains(row.SensorObjid)).Select(row => new PrtgSensorValueCoverage(
+            row.SensorObjid, row.OkCount, row.UsableDays, row.EarliestUsablePeriod, row.LatestUsablePeriod,
+            row.UnknownCount, row.NodataCount, row.OtherCount, row.TotalCount, row.SampledCount, row.UsableCount)).ToList();
+    }
+
+    private static List<PrtgTypeHourlyProfile> ReadCalibrationHourlyProfiles(LfDbContext ctx,
+        DateTime fromInclusive, DateTime toExclusive, IQueryable<long>? selectedSensorIds,
+        PrtgCalibrationCaptureLimits limits, PrtgCalibrationCaptureBudget operationBudget)
+    {
+        var values = ctx.PrtgValues.AsNoTracking().Where(value => value.PeriodStart >= fromInclusive && value.PeriodStart < toExclusive &&
+            IsUsable(value) && value.AvgValue != null);
+        var sensors = ctx.PrtgSensors.AsNoTracking();
+        if (selectedSensorIds is not null) sensors = sensors.Where(sensor => selectedSensorIds.Contains(sensor.Objid));
+        using var queryBudget = operationBudget.ReserveTransient(limits.MaximumHourlyTypeRows * 256L,
+            "PRTG hourly profile SQL result");
+        var grouped = (from value in values.ExpandPrtgUsability()
+                       join sensor in sensors on value.SensorObjid equals sensor.Objid
+                       group value by new { sensor.SensorType, value.PeriodStart.Hour } into hourlyGroup
+                       select new
+                       {
+                           SensorTypeLength = hourlyGroup.Key.SensorType == null ? 0 : (hourlyGroup.Key.SensorType + "x").Length - 1,
+                           SensorType = hourlyGroup.Key.SensorType == null ? "" : hourlyGroup.Key.SensorType.Substring(0,
+                               hourlyGroup.Key.SensorType.Length > 129 ? 129 : hourlyGroup.Key.SensorType.Length),
+                           hourlyGroup.Key.Hour, AvgValue = hourlyGroup.Average(row => row.AvgValue), UsableCount = hourlyGroup.Count()
+                       })
+            .OrderBy(row => row.SensorType).ThenBy(row => row.Hour)
+            .Take(limits.MaximumHourlyTypeRows + 1).ToList();
+        if (grouped.Count > limits.MaximumHourlyTypeRows)
+            throw CalibrationCapacity("型別小時曲線超過校準擷取上限。");
+        if (grouped.Any(row => row.SensorTypeLength > 128))
+            throw CalibrationCapacity("型別小時曲線含超過欄位上限的 SensorType。");
+        operationBudget.Charge(grouped.Count * 256L, "PRTG hourly profile rows");
+        return grouped.Select(row => new PrtgTypeHourlyProfile(row.SensorType, row.Hour, row.AvgValue, row.UsableCount)).ToList();
+    }
+
+    private static List<PrtgDailyValueMagnitude> ReadCalibrationDailyMagnitudes(LfDbContext ctx,
+        DateTime fromInclusive, DateTime toExclusive, PrtgCalibrationCaptureBudget operationBudget)
+    {
+        using var queryBudget = operationBudget.ReserveTransient(64 * 1024L, "PRTG magnitude SQL result");
+        var result = ctx.PrtgValues.AsNoTracking()
+            .Where(value => value.PeriodStart >= fromInclusive && value.PeriodStart < toExclusive)
+            .Select(value => new
+            {
+                Date = value.PeriodStart.Date,
+                value.SensorObjid,
+                OkCount = value.Quality == PrtgDataQuality.Ok ? 1 : 0,
+                SampledCount = IsSampledUsable(value) ? 1 : 0,
+                UsableCount = IsUsable(value) ? 1 : 0,
+                UnknownCount = value.Quality == PrtgDataQuality.Unknown ? 1 : 0,
+                NodataCount = value.Quality == PrtgDataQuality.NoData ? 1 : 0,
+                OtherCount = !IsUsable(value) &&
+                    value.Quality != PrtgDataQuality.Unknown && value.Quality != PrtgDataQuality.NoData ? 1 : 0
+            }).ExpandPrtgUsability()
+            .GroupBy(row => row.Date)
+            .OrderBy(group => group.Key)
+            .Take(57)
+            .Select(group => new PrtgDailyValueMagnitude(group.Key,
+                group.Select(row => row.SensorObjid).Distinct().Count(), group.Count(), group.Sum(row => row.OkCount),
+                group.Sum(row => row.UnknownCount), group.Sum(row => row.NodataCount), group.Sum(row => row.OtherCount),
+                group.Sum(row => row.SampledCount), group.Sum(row => row.UsableCount)))
+            .ToList();
+        if (result.Count > 56) throw CalibrationCapacity("每日量級超過 56 日校準範圍。");
+        operationBudget.Charge(result.Count * 256L, "PRTG daily magnitude rows");
+        return result;
+    }
+
+
+    /// <summary>小範圍資料流驗證只讀候選裝置的鏡像，避免載入全站感測器。</summary>
+    public List<PrtgSensorRow> GetSensorsForDevices(IReadOnlyCollection<long> deviceObjids)
+    {
+        if (deviceObjids.Count == 0) return new List<PrtgSensorRow>();
+        var ids = deviceObjids.Take(20).ToArray();
+        using var ctx = _contextFactory();
+        return ctx.PrtgSensors.AsNoTracking()
+            .Where(s => ids.Contains(s.DeviceObjid))
+            .OrderBy(s => s.DeviceObjid).ThenBy(s => s.Objid)
+            .ToList();
+    }
+
+    /// <summary>只讀取指定 sensor 頁面的 28 日 hourly 列。</summary>
+    public List<PrtgValueRow> GetReadinessValues(IReadOnlyCollection<long> sensorObjids, DateTime from, DateTime to)
+    {
+        if (sensorObjids.Count == 0) return new();
+        using var ctx = _contextFactory();
+        return ctx.PrtgValues.AsNoTracking().Where(v => sensorObjids.Contains(v.SensorObjid)
+            && v.PeriodStart >= from && v.PeriodStart < to).OrderBy(v => v.SensorObjid).ThenBy(v => v.PeriodStart).ToList();
+    }
+
+    /// <summary>讀取指定 sensor 頁面所在 device 的歷史每日 mapping，沒有日期列時維持缺席。</summary>
+    public List<PrtgHostMapRow> GetReadinessMaps(IReadOnlyCollection<long> deviceObjids, DateTime from, DateTime to)
+    {
+        if (deviceObjids.Count == 0) return new();
+        using var ctx = _contextFactory();
+        return ctx.PrtgHostMaps.AsNoTracking().Where(m => deviceObjids.Contains(m.DeviceObjid)
+            && m.MapDate >= from && m.MapDate < to).ToList();
+    }
+
+    /// <summary>單次 IN 查詢的 device objid 上限（SQL Server 參數上限 2100，留足餘裕）</summary>
+    private const int DeviceQueryBatchSize = 500;
+
+    /// <summary>
+    /// 取得指定 device 底下**未暫停** sensor 的現況狀態與分類（唯讀查詢，未回報主機的 PRTG 提示用）。
+    /// device 清單每 <see cref="DeviceQueryBatchSize"/> 個分一批查，避免撞 SQL Server 參數上限。
+    /// </summary>
+    public List<(long DeviceObjid, string? Status, string? Category)> GetSensorStatesForDevices(
+        IReadOnlyCollection<long> deviceObjids)
+    {
+        using var __perf = _performance.Measure("prtg:GetSensorStatesForDevices");
+        var result = new List<(long DeviceObjid, string? Status, string? Category)>();
+        var ids = deviceObjids.Distinct().ToList();
+
+        for (var offset = 0; offset < ids.Count; offset += DeviceQueryBatchSize)
+        {
+            var batch = ids.GetRange(offset, Math.Min(DeviceQueryBatchSize, ids.Count - offset));
+            using var ctx = _contextFactory();
+            var rows = ctx.PrtgSensors
+                .AsNoTracking()
+                .Where(s => batch.Contains(s.DeviceObjid) && !s.Paused)
+                .Select(s => new { s.DeviceObjid, s.Status, s.Category })
+                .ToList();
+            result.AddRange(rows.Select(r => (r.DeviceObjid, r.Status, r.Category)));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 結構鏡像最近一次完整同步的時間（lf_prtg_devices.synced_at 最大值）；表為空時回 null。
+    /// 取裝置表而不是感測器表：裝置只有結構同步會寫，感測器還會被快照服務的範圍補抓零星寫入當下時間——
+    /// 拿感測器的最大值，同步連壞幾天時只要補抓過一台就會被當成「剛同步過」。
+    /// </summary>
+    public DateTime? GetLatestStructureSyncedAt()
+    {
+        using var __perf = _performance.Measure("prtg:GetLatestStructureSyncedAt");
+        using var ctx = _contextFactory();
+        return ctx.PrtgDevices.Max(d => (DateTime?)d.SyncedAt);
+    }
+
+    /// <summary>取得指定期間的 hourly 數值（依 sensor 與時間排序，匯出用）。</summary>
+    public List<PrtgValueRow> GetValues(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetValues");
+        using var ctx = _contextFactory();
+        return ctx.PrtgValues
+            .AsNoTracking()
+            .Where(v => v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive)
+            .OrderBy(v => v.SensorObjid)
+            .ThenBy(v => v.PeriodStart)
+            .ToList();
+    }
+
+    /// <summary>讀回單一感測器一天的數值，避免驗證時掃描其他主機。</summary>
+    public List<PrtgValueRow> GetValuesForSensor(long sensorObjid, DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var ctx = _contextFactory();
+        return ctx.PrtgValues.AsNoTracking()
+            .Where(v => v.SensorObjid == sensorObjid && v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive)
+            .OrderBy(v => v.PeriodStart)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得 sensor 的 objid 與暫停狀態（唯讀，只取這兩欄）。
+    /// 供歷史回填使用：回填不重跑結構同步，sensor 清單改從鏡像讀。
+    /// </summary>
+    public List<(long Objid, bool Paused)> GetSensorTargets()
+    {
+        using var __perf = _performance.Measure("prtg:GetSensorTargets");
+        using var ctx = _contextFactory();
+        return ctx.PrtgSensors.AsNoTracking()
+            .Select(s => new { s.Objid, s.Paused })
+            .ToList()
+            .Select(s => (s.Objid, s.Paused))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得所屬裝置在 <paramref name="scopeDeviceObjids"/>（必填）內的 sensor 的 objid 與暫停狀態。
+    /// 不同步結構的取數路徑（回填）用：鏡像可能留有範圍外的 sensor，取數目標必須與當前取數範圍取交集（docs/PRTG-SPEC.md §3c）。
+    /// </summary>
+    public List<(long Objid, bool Paused)> GetSensorTargets(IReadOnlyCollection<long> scopeDeviceObjids)
+    {
+        ArgumentNullException.ThrowIfNull(scopeDeviceObjids);
+        using var __perf = _performance.Measure("prtg:GetSensorTargetsInScope");
+        // 範圍以單一集合參數交給資料庫過濾（LfDbContext 設定集合參數模式），不把整份鏡像讀進記憶體
+        var scope = scopeDeviceObjids.Distinct().ToArray();
+        if (scope.Length == 0) return new List<(long, bool)>();
+        using var ctx = _contextFactory();
+        return ctx.PrtgSensors.AsNoTracking()
+            .Where(s => scope.Contains(s.DeviceObjid))
+            .Select(s => new { s.Objid, s.Paused })
+            .AsEnumerable()
+            .Select(s => (s.Objid, s.Paused))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得指定期間的狀態變更（依 sensor 與時間排序）。判定「跨午夜持續 Down」時，
+    /// 呼叫端可把起點往前一天以取得前導狀態。
+    /// </summary>
+    public List<PrtgStateChangeRow> GetStateChanges(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetStateChanges");
+        using var ctx = _contextFactory();
+        return ctx.PrtgStateChanges
+            .AsNoTracking()
+            .Where(r => r.ChangedAt >= fromInclusive && r.ChangedAt < toExclusive)
+            .OrderBy(r => r.SensorObjid)
+            .ThenBy(r => r.ChangedAt)
+            .ToList();
+    }
+
+
+    /// <summary>
+    /// 規則評估專用的狀態變更讀取：範圍 [<paramref name="fromInclusive"/>, <paramref name="toExclusive"/>)，
+    /// 依 sensor、時間排序；<paramref name="sensorIds"/> 非 null 時把篩選下推到查詢條件（null＝不限）。
+    /// 只含規則評估所需欄位（<c>SensorObjid</c>、<c>ChangedAt</c>、<c>Status</c>、<c>Quality</c>——品質用來標示「起點是站台觀測」），
+    /// <b>不可作為其他用途的輸入</b>——訊息、前一狀態等欄位都是預設值。
+    /// </summary>
+    public List<PrtgStateChangeRow> GetStateChangesForRuleEvaluation(
+        DateTime fromInclusive, DateTime toExclusive, IReadOnlyCollection<long>? sensorIds)
+    {
+        using var __perf = _performance.Measure("prtg:GetStateChangesForRuleEvaluation");
+        if (sensorIds is { Count: 0 }) return [];
+        using var ctx = _contextFactory();
+        var query = ctx.PrtgStateChanges
+            .AsNoTracking()
+            .Where(r => r.ChangedAt >= fromInclusive && r.ChangedAt < toExclusive);
+        if (sensorIds != null)
+        {
+            var ids = sensorIds.Distinct().ToList();
+            query = query.Where(r => ids.Contains(r.SensorObjid));
+        }
+        return query
+            .OrderBy(r => r.SensorObjid)
+            .ThenBy(r => r.ChangedAt)
+            .ThenBy(r => r.Id)
+            .Select(r => new { r.SensorObjid, r.ChangedAt, r.Status, r.Quality })
+            .ToList()
+            .Select(r => new PrtgStateChangeRow { SensorObjid = r.SensorObjid, ChangedAt = r.ChangedAt, Status = r.Status, Quality = r.Quality })
+            .ToList();
+    }
+
+    /// <summary>
+    /// 每顆 sensor 在 [<paramref name="fromInclusive"/>, <paramref name="toExclusive"/>) 內的最後一筆狀態列（時間、狀態、品質）。
+    /// 現況對帳與日初延續用；sensor 清單分批下推，查詢次數只隨清單大小以 500 顆一批成長。
+    /// </summary>
+    public Dictionary<long, PrtgLastState> GetLastStateChanges(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetLastStateChanges");
+        var result = new Dictionary<long, PrtgLastState>();
+        if (sensorIds.Count == 0 || fromInclusive >= toExclusive) return result;
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorIds.Distinct().Chunk(500))
+        {
+            var ids = batch.ToList();
+            var rows = LastStateChangesQuery(ctx, ids, fromInclusive, toExclusive).ToList();
+            foreach (var r in rows) result[r.SensorObjid] = r;
+        }
+        return result;
+    }
+
+    /// <summary>每顆 sensor 取最後一筆（同時間取 Id 較大者）；獨立成方法供 SQL Server 翻譯測試使用。</summary>
+    internal static IQueryable<PrtgLastState> LastStateChangesQuery(
+        LfDbContext ctx, List<long> ids, DateTime fromInclusive, DateTime toExclusive) =>
+        ctx.PrtgStateChanges
+            .AsNoTracking()
+            .Where(r => ids.Contains(r.SensorObjid) && r.ChangedAt >= fromInclusive && r.ChangedAt < toExclusive)
+            .GroupBy(r => r.SensorObjid)
+            .Select(g => g
+                .OrderByDescending(r => r.ChangedAt)
+                .ThenByDescending(r => r.Id)
+                .Select(r => new PrtgLastState(r.SensorObjid, r.ChangedAt, r.Status, r.Quality))
+                .First());
+
+    /// <summary>現況對帳用：指定裝置的 sensor 鏡像（含暫停者）與鏡像同步時間。</summary>
+    public List<PrtgMirrorSensorState> GetMirrorSensorStates(IReadOnlyCollection<long> deviceObjids)
+    {
+        using var __perf = _performance.Measure("prtg:GetMirrorSensorStates");
+        var result = new List<PrtgMirrorSensorState>();
+        if (deviceObjids.Count == 0) return result;
+        using var ctx = _contextFactory();
+        foreach (var batch in deviceObjids.Distinct().Chunk(500))
+        {
+            var ids = batch.ToList();
+            result.AddRange(ctx.PrtgSensors.AsNoTracking()
+                .Where(s => ids.Contains(s.DeviceObjid))
+                .Select(s => new PrtgMirrorSensorState(s.Objid, s.DeviceObjid, s.Status, s.Paused, s.SyncedAt))
+                .ToList());
+        }
+        return result;
+    }
+
+    /// <summary>取得未暫停 sensor 的現況狀態（規則評估用）：objid、device、status、type、name、category。</summary>
+    public List<(long Objid, long DeviceObjid, string? Status, string SensorType, string SensorName, string? Category)> GetSensorStatuses()
+    {
+        using var __perf = _performance.Measure("prtg:GetSensorStatuses");
+        using var ctx = _contextFactory();
+        return ctx.PrtgSensors
+            .AsNoTracking()
+            .Where(s => !s.Paused)
+            .Select(s => new { s.Objid, s.DeviceObjid, s.Status, s.SensorType, s.Name, s.Category })
+            .ToList()
+            .Select(s => (s.Objid, s.DeviceObjid, s.Status, s.SensorType, s.Name, s.Category))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 未暫停 sensor 的 Objid→SensorType 投影（同 objid 多列取第一筆）。
+    /// <paramref name="objids"/> 非 null 時只查該集合（空集合直接回空字典、不查詢）。
+    /// </summary>
+    public Dictionary<long, string> GetSensorTypes(IReadOnlyCollection<long>? objids = null)
+    {
+        if (objids is { Count: 0 }) return new Dictionary<long, string>();
+        using var __perf = _performance.Measure("prtg:GetSensorTypes");
+        using var ctx = _contextFactory();
+        var query = ctx.PrtgSensors.AsNoTracking().Where(s => !s.Paused);
+        if (objids != null)
+        {
+            var ids = objids.Distinct().ToList();
+            query = query.Where(s => ids.Contains(s.Objid));
+        }
+        return query
+            .Select(s => new { s.Objid, s.SensorType })
+            .ToList()
+            .GroupBy(s => s.Objid)
+            .ToDictionary(g => g.Key, g => g.First().SensorType);
+    }
+
+    /// <summary>依所選主機及同一個最新全域對應日期，在 SQL 端計數並回傳一頁感測器。</summary>
+    public PrtgMonitoringSensorPage GetMonitoringSensorPage(
+        DateTime mapDate, IReadOnlyCollection<long> hostIds, string? search, int offset, int take, int? knownTotal = null)
+    {
+        if (hostIds.Count > ScaleLimits.MaxHosts || offset < 0 || take is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(take), "範圍清單或頁面大小超出上限。");
+        if (hostIds.Count == 0) return new PrtgMonitoringSensorPage(0, []);
+        var hosts = hostIds.Distinct().ToArray();
+        var needle = search?.Trim();
+        using var ctx = _contextFactory();
+        var query = from sensor in ctx.PrtgSensors.AsNoTracking()
+                    join device in ctx.PrtgDevices.AsNoTracking() on sensor.DeviceObjid equals device.Objid
+                    join map in ctx.PrtgHostMaps.AsNoTracking() on device.Objid equals map.DeviceObjid
+                    where !sensor.Paused && !device.Paused && map.MapDate == mapDate && map.MapStatus == PrtgMapStatus.Ok && map.HostId.HasValue
+                        && hosts.Contains(map.HostId.Value)
+                    select new { Sensor = sensor, Device = device, Map = map };
+        if (!string.IsNullOrEmpty(needle))
+        {
+            if (long.TryParse(needle, out var sensorId))
+                query = query.Where(x => x.Sensor.Name.Contains(needle) || x.Sensor.Objid == sensorId ||
+                    x.Device.Name.Contains(needle) || (x.Map.HostName ?? "").Contains(needle));
+            else
+                query = query.Where(x => x.Sensor.Name.Contains(needle) || x.Device.Name.Contains(needle) ||
+                    (x.Map.HostName ?? "").Contains(needle));
+        }
+        var total = knownTotal ?? query.Select(x => x.Sensor.Objid).Distinct().Count();
+        var rows = query.OrderBy(x => x.Sensor.Objid).Skip(offset).Take(take)
+            .Select(x => new PrtgMonitoringSensorRow(x.Sensor.Objid, x.Map.HostId!.Value,
+                x.Sensor.Name, x.Sensor.SensorType, x.Sensor.Category, x.Sensor.DeviceObjid))
+            .ToList();
+        return new PrtgMonitoringSensorPage(total, rows);
+    }
+
+    /// <summary>以最新全域映射日驗證指定的 sensor 全部屬於所選 host 集合。</summary>
+    public int CountValidMonitoringSensors(DateTime mapDate, IReadOnlyCollection<long> hostIds,
+        IReadOnlyCollection<long> sensorIds)
+    {
+        if (hostIds.Count > ScaleLimits.MaxHosts || sensorIds.Count > ScaleLimits.MaxPolicySensors)
+            throw new ArgumentOutOfRangeException(nameof(sensorIds), "範圍清單超出上限。");
+        if (hostIds.Count == 0 || sensorIds.Count == 0) return 0;
+        return PrtgSqlServerIdScope.Execute(_contextFactory, hostIds, sensorIds,
+            (ctx, hosts, sensors, hostIdScopeQuery, sensorIdScopeQuery) =>
+                BuildValidMonitoringSensorsQuery(ctx, mapDate, hosts, sensors!, hostIdScopeQuery, sensorIdScopeQuery).Count());
+    }
+
+    /// <summary>已映射至所選 host 且未暫停的 sensor 查詢；大範圍時改用連線內暫存 ID 表，不展開成參數。</summary>
+    internal static IQueryable<long> BuildValidMonitoringSensorsQuery(LfDbContext ctx, DateTime mapDate,
+        IReadOnlyCollection<long> hosts, IReadOnlyCollection<long> sensors,
+        IQueryable<long>? hostIdScopeQuery, IQueryable<long>? sensorIdScopeQuery)
+    {
+        var query = from sensor in ctx.PrtgSensors.AsNoTracking()
+                    join device in ctx.PrtgDevices.AsNoTracking() on sensor.DeviceObjid equals device.Objid
+                    join map in ctx.PrtgHostMaps.AsNoTracking() on device.Objid equals map.DeviceObjid
+                    where !sensor.Paused && !device.Paused && map.MapDate == mapDate && map.MapStatus == PrtgMapStatus.Ok && map.HostId.HasValue
+                    select new { sensor.Objid, map.HostId };
+        query = hostIdScopeQuery is null
+            ? query.Where(x => hosts.Contains(x.HostId!.Value))
+            : query.Where(x => hostIdScopeQuery.Contains(x.HostId!.Value));
+        query = sensorIdScopeQuery is null
+            ? query.Where(x => sensors.Contains(x.Objid))
+            : query.Where(x => sensorIdScopeQuery.Contains(x.Objid));
+        return query.Select(x => x.Objid).Distinct();
+    }
+
+    /// <summary>依最新全域映射日，在 SQL 端先計數、再分頁讀取評估預覽候選。</summary>
+    public PrtgMonitoringEvaluationPage GetMonitoringEvaluationPage(
+        DateTime? mapDate, IReadOnlyCollection<long> visibleHostIds, bool fullScope, int offset, int take)
+    {
+        if (offset < 0 || offset > ScaleLimits.MaxPreviewOffset || take is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(take), "預覽頁面超出上限。");
+        if (visibleHostIds.Count == 0 && !fullScope) return new PrtgMonitoringEvaluationPage(0, []);
+        using var ctx = _contextFactory();
+        // 只列歸戶到主機清單內主機的感測器（docs/PRTG-SPEC.md §1）：沒有對應、或對到清單外的 device 不呈現；
+        // 全站可見者看全部清單主機，其餘只看可見主機。已暫停的資源不參與評估。
+        var sensors = ctx.PrtgSensors.AsNoTracking().Where(sensor => !sensor.Paused &&
+            !ctx.PrtgDevices.Any(device => device.Objid == sensor.DeviceObjid && device.Paused));
+        if (!mapDate.HasValue) return new PrtgMonitoringEvaluationPage(0, []);
+        var candidates = from sensor in sensors
+                         join map in ctx.PrtgHostMaps.AsNoTracking().Where(m => m.MapDate == mapDate.Value)
+                             on sensor.DeviceObjid equals map.DeviceObjid into matches
+                         from map in matches.DefaultIfEmpty()
+                         where map != null && map.HostId.HasValue &&
+                             (fullScope || visibleHostIds.Contains(map.HostId.Value))
+                         select new
+                         {
+                             SensorId = sensor.Objid,
+                             sensor.DeviceObjid,
+                             sensor.Name,
+                             sensor.SensorType,
+                             sensor.Category,
+                             HostId = map == null ? (long?)null : map.HostId,
+                             HostName = map == null ? null : map.HostName,
+                             MapStatus = map == null ? null : map.MapStatus
+                         };
+        var total = candidates.Select(row => row.SensorId).Distinct().Count();
+        // SQL 先投影純量並限制頁面，再於記憶體建 DTO，避免左連接的可空實體無法翻譯。
+        var page = candidates.OrderBy(row => row.SensorId).Skip(offset).Take(take)
+            .Select(row => new
+            {
+                row.SensorId,
+                row.DeviceObjid,
+                row.Name,
+                row.SensorType,
+                row.Category,
+                row.HostId,
+                row.HostName,
+                row.MapStatus
+            })
+            .ToList();
+        var rows = page.Select(row => new PrtgMonitoringEvaluationRow(row.SensorId, row.DeviceObjid,
+            row.Name, row.SensorType, row.Category, row.HostId, row.HostName, row.MapStatus)).ToList();
+        return new PrtgMonitoringEvaluationPage(total, rows);
+    }
+
+    /// <summary>在最新全域映射日內，以 SQL 計數並分頁列出唯一 NetIQ host id。</summary>
+    public PrtgMonitoringHostPage GetMonitoringHostPage(
+        IReadOnlyCollection<long> eligibleHostIds, string? search, int offset, int take, int? knownTotal = null)
+    {
+        if (eligibleHostIds.Count > ScaleLimits.MaxHosts || offset < 0 || take is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(take), "範圍清單或頁面大小超出上限。");
+        if (eligibleHostIds.Count == 0) return new PrtgMonitoringHostPage(null, 0, []);
+        var ids = eligibleHostIds.Distinct().ToArray();
+        using var ctx = _contextFactory();
+        var mapDate = FindLatestHostMapDate(ctx, PrtgHostMapLookup.LatestLookbackDays, null);
+        if (!mapDate.HasValue) return new PrtgMonitoringHostPage(null, 0, []);
+        var query = ctx.PrtgHostMaps.AsNoTracking()
+            .Where(m => m.MapDate == mapDate.Value && m.MapStatus == PrtgMapStatus.Ok &&
+                m.HostId.HasValue && ids.Contains(m.HostId.Value));
+        var needle = search?.Trim();
+        if (!string.IsNullOrEmpty(needle))
+        {
+            if (long.TryParse(needle, out var hostId)) query = query.Where(m => (m.HostName ?? "").Contains(needle) || m.HostId == hostId);
+            else query = query.Where(m => (m.HostName ?? "").Contains(needle));
+        }
+        var total = knownTotal ?? query.Select(m => m.HostId!.Value).Distinct().Count();
+        var rows = query.GroupBy(m => m.HostId!.Value)
+            .Select(g => new { HostId = g.Key, HostName = g.Min(m => m.HostName) })
+            .OrderBy(x => x.HostId).Skip(offset).Take(take)
+            .Select(x => new PrtgMonitoringHostRow(x.HostId, x.HostName ?? ""))
+            .ToList();
+        return new PrtgMonitoringHostPage(mapDate, total, rows);
+    }
+
+    /// <summary>
+    /// 取得指定日期的 PRTG 主機對應清單（唯讀查詢）。
+    /// </summary>
+    public List<PrtgHostMapRow> GetHostMapForDate(DateTime mapDate)
+    {
+        using var __perf = _performance.Measure("prtg:GetHostMapForDate");
+        using var ctx = _contextFactory();
+        var targetDate = mapDate.Date;
+        return ctx.PrtgHostMaps
+            .AsNoTracking()
+            .Where(m => m.MapDate == targetDate)
+            .ToList();
+    }
+
+    /// <summary>取得指定 device 上的全部 sensor（主機明細顯示用）。</summary>
+    public List<PrtgSensorRow> GetSensorsByDevice(long deviceObjid)
+    {
+        using var __perf = _performance.Measure("prtg:GetSensorsByDevice");
+        using var ctx = _contextFactory();
+        return ctx.PrtgSensors
+            .AsNoTracking()
+            .Where(s => s.DeviceObjid == deviceObjid)
+            .OrderBy(s => s.Name)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得回看窗內最近一個有對應資料的日期，以及該日的全部對應列（唯讀查詢）。
+    /// 最多兩次資料庫往返（聚合 Max 日期 + 取該日列），窗內無資料時回傳 (null, 空清單)。
+    /// </summary>
+    /// <param name="maxLookbackDays">回看幾天（含基準日當天）</param>
+    /// <param name="anchor">回看的基準日（含），null＝今天。歷史回填逐日往回補時，
+    /// 基準日是「正在回填的那一天」而不是今天——拿今天當基準會取到回填當下的對應，
+    /// 與該日的實際對應不符。</param>
+    public (DateTime? MapDate, List<PrtgHostMapRow> Rows) GetLatestHostMapWithDate(
+        int maxLookbackDays = PrtgHostMapLookup.LatestLookbackDays, DateTime? anchor = null)
+    {
+        using var __perf = _performance.Measure("prtg:GetLatestHostMapWithDate");
+        using var ctx = _contextFactory();
+        var latestDate = FindLatestHostMapDate(ctx, maxLookbackDays, anchor);
+        if (latestDate == null)
+        {
+            return (null, new List<PrtgHostMapRow>());
+        }
+
+        var rows = ctx.PrtgHostMaps
+            .AsNoTracking()
+            .Where(m => m.MapDate == latestDate.Value)
+            .ToList();
+
+        return (latestDate.Value, rows);
+    }
+
+    /// <summary>PRTG 首次成功主機對應（至少一列 ok）的日期；從未成功回 null。停跑日補評估的下限。</summary>
+    public DateTime? GetEarliestOkHostMapDate()
+    {
+        using var __perf = _performance.Measure("prtg:GetEarliestOkHostMapDate");
+        using var ctx = _contextFactory();
+        return ctx.PrtgHostMaps.AsNoTracking()
+            .Where(m => m.MapStatus == PrtgMapStatus.Ok)
+            .Min(m => (DateTime?)m.MapDate);
+    }
+
+    /// <summary>
+    /// 某日用哪一份主機對應（docs/PRTG-SPEC.md §4）：只採用「至少有一列 ok」的對應。
+    /// 先取 (day - lookbackDays, day]（含 day）內最晚的一份；沒有時往後沿用 day 之後、今天（含）以前最早的一份；
+    /// 都沒有回 (null, 空清單)。回傳該日全部列（含非 ok 列），呼叫端自行過濾 ok。
+    /// 全 unmatched／conflict 的那一份（那次對應沒有成功）不被選中，免得該日歸不了戶。
+    /// </summary>
+    public (DateTime? MapDate, List<PrtgHostMapRow> Rows) GetHostMapForDay(DateTime day, int lookbackDays)
+    {
+        using var __perf = _performance.Measure("prtg:GetHostMapForDay");
+        using var ctx = _contextFactory();
+        var mapDate = FindHostMapDateForDay(ctx, day, lookbackDays);
+        if (mapDate == null) return (null, new List<PrtgHostMapRow>());
+        var rows = ctx.PrtgHostMaps.AsNoTracking().Where(m => m.MapDate == mapDate.Value).ToList();
+        return (mapDate.Value, rows);
+    }
+
+    internal static DateTime? FindHostMapDateForDay(LfDbContext ctx, DateTime day, int lookbackDays)
+    {
+        if (lookbackDays <= 0) return null;
+        var dayDate = day.Date;
+        var onOrBefore = FindOkHostMapDateOnOrBefore(ctx, dayDate, lookbackDays);
+        if (onOrBefore != null) return onOrBefore;
+        return BuildOkMapDatesQuery(ctx.PrtgHostMaps, dayDate.AddDays(1), DateTime.Today).Min(d => (DateTime?)d);
+    }
+
+    /// <summary>
+    /// (day - lookbackDays, day]（含 day）內「含 ok 列」的最晚對應日期；不往後沿用。
+    /// <see cref="FindHostMapDateForDay"/> 的第一段，也是校準「那天已有對應」判斷的唯一取法（兩邊才會選到同一份）。
+    /// </summary>
+    internal static DateTime? FindOkHostMapDateOnOrBefore(LfDbContext ctx, DateTime day, int lookbackDays)
+    {
+        if (lookbackDays <= 0) return null;
+        var dayDate = day.Date;
+        return BuildOkMapDatesQuery(ctx.PrtgHostMaps, dayDate.AddDays(-(lookbackDays - 1)), dayDate).Max(d => (DateTime?)d);
+    }
+
+    /// <summary>[from, to]（含）內「含 ok 列」的對應日期（可重複）；供 <see cref="GetHostMapForDay"/> 取 Max／Min。</summary>
+    internal static IQueryable<DateTime> BuildOkMapDatesQuery(IQueryable<PrtgHostMapRow> maps, DateTime from, DateTime to) =>
+        maps.Where(m => m.MapStatus == PrtgMapStatus.Ok && m.MapDate >= from && m.MapDate <= to).Select(m => m.MapDate);
+
+    /// <summary>
+    /// [from, toExclusive) 內「至少一列 ok」的對應日期集合（與 <see cref="GetHostMapForDay"/> 同一份篩選）；
+    /// 供逐 device 選對應的呼叫端排除「那次對應沒成功」的整份對應。
+    /// </summary>
+    public HashSet<DateTime> GetOkHostMapDates(DateTime from, DateTime toExclusive)
+    {
+        using var ctx = _contextFactory();
+        var last = toExclusive.AddDays(-1);
+        return BuildOkMapDatesQuery(ctx.PrtgHostMaps.AsNoTracking(), from, last).Distinct().ToHashSet();
+    }
+
+    /// <summary>只讀取最新全域映射日期，不載入該日期的映射列。</summary>
+    public DateTime? GetLatestHostMapDate(int maxLookbackDays = PrtgHostMapLookup.LatestLookbackDays)
+    {
+        using var ctx = _contextFactory();
+        return FindLatestHostMapDate(ctx, maxLookbackDays, null);
+    }
+
+    /// <summary>
+    /// 取得最近 30 天內最近一個有對應資料日期的 PRTG 主機對應清單（唯讀查詢）。
+    /// </summary>
+    public List<PrtgHostMapRow> GetLatestHostMap(int maxLookbackDays = PrtgHostMapLookup.LatestLookbackDays) =>
+        GetLatestHostMapWithDate(maxLookbackDays).Rows;
+
+    /// <summary>
+    /// 取得回看窗內最近一個有對應資料的日期，以及該日**指定主機**的對應列（唯讀查詢）。
+    /// 語意與 <see cref="GetLatestHostMapWithDate"/> 完全相同（同一個「最近一次對應」的日期），
+    /// 差別只在第二趟查詢多了 host_id 條件——主機詳情的 PRTG 頁籤只需要一台主機的那幾列，
+    /// 沒有理由把整日的對應表（數千列起跳）全部讀回記憶體再過濾（回饋四十五輪 B5）。
+    ///
+    /// **該日存在但這台主機沒有對應列時，MapDate 照樣回傳那個日期**（與整表版本的行為一致：
+    /// 畫面上顯示的是「對應資料的日期」，不是「這台主機有對應的日期」）；
+    /// 窗內完全沒有資料時才回傳 (null, 空清單)。
+    /// </summary>
+    public (DateTime? MapDate, List<PrtgHostMapRow> Rows) GetLatestHostMapForHost(
+        long hostId, int maxLookbackDays = PrtgHostMapLookup.LatestLookbackDays, DateTime? anchor = null)
+    {
+        using var __perf = _performance.Measure("prtg:GetLatestHostMapForHost");
+        using var ctx = _contextFactory();
+        var latestDate = FindLatestHostMapDate(ctx, maxLookbackDays, anchor);
+        if (latestDate == null)
+        {
+            return (null, new List<PrtgHostMapRow>());
+        }
+
+        var rows = ctx.PrtgHostMaps
+            .AsNoTracking()
+            .Where(m => m.MapDate == latestDate.Value && m.HostId == hostId)
+            .ToList();
+
+        return (latestDate.Value, rows);
+    }
+
+    /// <summary>
+    /// 多台版的 <see cref="GetLatestHostMapForHost"/>：同一個「最近一次對應」的日期，
+    /// 第二趟只取 <paramref name="hostIds"/> 內主機的列（host_id IN (...)）。
+    /// 主機清單每頁只需要本頁未回報主機的對應，不必讀回整日對應表。
+    /// hostIds 為空時直接回空清單，不查資料庫。
+    /// </summary>
+    public List<PrtgHostMapRow> GetLatestHostMapForHosts(
+        IReadOnlyCollection<long> hostIds, int maxLookbackDays = PrtgHostMapLookup.LatestLookbackDays)
+    {
+        using var __perf = _performance.Measure("prtg:GetLatestHostMapForHosts");
+        if (hostIds.Count == 0)
+        {
+            return new List<PrtgHostMapRow>();
+        }
+
+        using var ctx = _contextFactory();
+        var latestDate = FindLatestHostMapDate(ctx, maxLookbackDays, anchor: null);
+        if (latestDate == null)
+        {
+            return new List<PrtgHostMapRow>();
+        }
+
+        var ids = hostIds.Distinct().ToList();
+        return ctx.PrtgHostMaps
+            .AsNoTracking()
+            .Where(m => m.MapDate == latestDate.Value && m.HostId.HasValue && ids.Contains(m.HostId.Value))
+            .ToList();
+    }
+
+    /// <summary>單台／多台版共用：回看窗內最近一個有對應資料的日期，無資料或窗長不合法回 null。選法與 <see cref="PrtgHostMapLookup.Select"/> 相同（SQL 端表達），兩處須一起改。</summary>
+    private static DateTime? FindLatestHostMapDate(LfDbContext ctx, int maxLookbackDays, DateTime? anchor)
+    {
+        if (maxLookbackDays <= 0)
+        {
+            return null;
+        }
+
+        var anchorDate = (anchor ?? DateTime.Today).Date;
+        var cutoff = anchorDate.AddDays(-(maxLookbackDays - 1));
+        var onOrBefore = ctx.PrtgHostMaps
+            .Where(m => m.MapDate >= cutoff && m.MapDate <= anchorDate)
+            .Max(m => (DateTime?)m.MapDate);
+        if (onOrBefore != null || anchor == null)
+        {
+            return onOrBefore;
+        }
+
+        // 往回找不到時沿用該日之後最早的一份（docs/PRTG-SPEC.md §4「對應往後沿用」）：正式環境 IP 很少異動，
+        // 不沿用的話第一次同步之前的日子永遠無法歸戶與回填。呼叫端以回傳的 MapDate 晚於 anchor 判斷是沿用。
+        var today = DateTime.Today;
+        return ctx.PrtgHostMaps
+            .Where(m => m.MapDate > anchorDate && m.MapDate <= today)
+            .Min(m => (DateTime?)m.MapDate);
+    }
+
+    public const string ScopeRevisionBlobKey = "prtg_scope_revision";
+    public const string HostMapDataRevisionBlobKey = "prtg_host_map_data_revision";
+    public const string CatalogueDataRevisionBlobKey = "prtg_catalogue_data_revision";
+
+    /// <summary>讀取與裝置、感測器、分類正式寫入同交易遞增的版本。</summary>
+    public long ReadCatalogueDataRevision()
+    {
+        using var ctx = _contextFactory();
+        return ctx.Blobs.AsNoTracking().Where(b => b.BlobKey == CatalogueDataRevisionBlobKey)
+            .Select(b => b.Version).FirstOrDefault();
+    }
+
+    private static void IncrementPrtgCatalogueDataRevision(LfDbContext ctx)
+    {
+        var version = ctx.Blobs.Where(b => b.BlobKey == CatalogueDataRevisionBlobKey)
+            .Select(b => (long?)b.Version).FirstOrDefault();
+        if (!version.HasValue)
+            ctx.Blobs.Add(new BlobRow { BlobKey = CatalogueDataRevisionBlobKey, Content = "{}", Version = 1, UpdatedAt = DateTime.Now });
+        else if (ctx.Blobs.Where(b => b.BlobKey == CatalogueDataRevisionBlobKey && b.Version == version.Value)
+            .ExecuteUpdate(setters => setters.SetProperty(b => b.Version, b => b.Version + 1)
+                .SetProperty(b => b.UpdatedAt, DateTime.Now)) != 1)
+            throw new DbUpdateConcurrencyException("PRTG catalogue revision changed concurrently.");
+    }
+
+    /// <summary>讀取與正式日映射寫入同交易遞增的版本。</summary>
+    public long ReadHostMapDataRevision()
+    {
+        using var ctx = _contextFactory();
+        return ctx.Blobs.AsNoTracking().Where(b => b.BlobKey == HostMapDataRevisionBlobKey)
+            .Select(b => b.Version).FirstOrDefault();
+    }
+
+    private static void IncrementHostMapDataRevision(LfDbContext ctx)
+    {
+        var version = ctx.Blobs.Where(b => b.BlobKey == HostMapDataRevisionBlobKey)
+            .Select(b => (long?)b.Version).FirstOrDefault();
+        if (!version.HasValue)
+        {
+            ctx.Blobs.Add(new BlobRow
+            {
+                BlobKey = HostMapDataRevisionBlobKey,
+                Content = "{}",
+                Version = 1,
+                UpdatedAt = DateTime.Now
+            });
+            ctx.SaveChanges();
+            return;
+        }
+        if (ctx.Blobs.Where(b => b.BlobKey == HostMapDataRevisionBlobKey && b.Version == version.Value)
+            .ExecuteUpdate(setters => setters.SetProperty(b => b.Version, b => b.Version + 1)
+                .SetProperty(b => b.UpdatedAt, DateTime.Now)) != 1)
+            throw new DbUpdateConcurrencyException("PRTG host-map revision changed concurrently.");
+    }
+
+    // 範圍修改及其版本在同一交易提交；其他程序不會看見新對應卻仍讀到舊版本。
+    private T WriteScopeChange<T>(Func<LfDbContext, T> change, long? expectedRevision = null)
+    {
+        using var probe = _contextFactory();
+        return probe.Database.CreateExecutionStrategy().Execute(() =>
+        {
+            using var ctx = _contextFactory();
+            using var transaction = ctx.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+            PrtgScopePurgeStore.EnsureScopeMutationSlotFree(ctx);
+            var stampVersion = ctx.Blobs.Where(b => b.BlobKey == ScopeRevisionBlobKey)
+                .Select(b => (long?)b.Version).FirstOrDefault();
+            if (expectedRevision.HasValue && stampVersion.GetValueOrDefault() != expectedRevision.Value)
+                throw new PrtgScopeConflictException();
+            var result = change(ctx);
+            if (!stampVersion.HasValue)
+                ctx.Blobs.Add(new BlobRow { BlobKey = ScopeRevisionBlobKey, Content = "{}", Version = 1, UpdatedAt = DateTime.Now });
+            else if (ctx.Blobs.Where(b => b.BlobKey == ScopeRevisionBlobKey && b.Version == stampVersion.Value)
+                .ExecuteUpdate(setters => setters.SetProperty(b => b.Version, b => b.Version + 1)
+                    .SetProperty(b => b.UpdatedAt, DateTime.Now)) != 1)
+                throw new PrtgScopeConflictException();
+            ctx.SaveChanges();
+            transaction.Commit();
+            return result;
+        });
+    }
+
+    /// <summary>讀取全部人工對應（device_objid → 列）</summary>
+    public List<PrtgManualMapRow> GetManualMaps()
+    {
+        using var __perf = _performance.Measure("prtg:GetManualMaps");
+        using var ctx = _contextFactory();
+        return ctx.PrtgManualMaps.AsNoTracking().ToList();
+    }
+
+    /// <summary>新增或更新一筆人工對應。CreatedAt 首次建立時寫入，後續更新不覆蓋。</summary>
+    public void UpsertManualMap(PrtgManualMapRow row, long? expectedRevision = null)
+    {
+        if (row == null) return;
+        WriteScopeChange(ctx =>
+        {
+            var existing = ctx.PrtgManualMaps.FirstOrDefault(m => m.DeviceObjid == row.DeviceObjid);
+            if (existing != null)
+            {
+                existing.HostId = row.HostId;
+                existing.CreatedBy = row.CreatedBy;
+                existing.Note = row.Note;
+                // CreatedAt 保持原值
+            }
+            else
+            {
+                var newRow = new PrtgManualMapRow
+                {
+                    DeviceObjid = row.DeviceObjid,
+                    HostId = row.HostId,
+                    CreatedBy = row.CreatedBy,
+                    Note = row.Note,
+                    CreatedAt = row.CreatedAt != default ? row.CreatedAt : DateTime.Now
+                };
+                ctx.PrtgManualMaps.Add(newRow);
+            }
+            return 0;
+        }, expectedRevision);
+    }
+
+    /// <summary>刪除一筆人工對應，回傳刪除筆數。</summary>
+    public int DeleteManualMap(long deviceObjid, long? expectedRevision = null) =>
+        WriteScopeChange(ctx =>
+        {
+            return ctx.PrtgManualMaps.Where(m => m.DeviceObjid == deviceObjid).ExecuteDelete();
+        }, expectedRevision);
+
+    /// <summary>讀取全部 IP 排除清單</summary>
+    public List<PrtgIpExcludeRow> GetIpExcludes()
+    {
+        using var __perf = _performance.Measure("prtg:GetIpExcludes");
+        using var ctx = _contextFactory();
+        return ctx.PrtgIpExcludes.AsNoTracking().ToList();
+    }
+
+    /// <summary>新增或更新一筆 IP 排除。CreatedAt 首次建立時寫入，後續更新不覆蓋。</summary>
+    public void UpsertIpExclude(PrtgIpExcludeRow row, long? expectedRevision = null)
+    {
+        if (row == null) return;
+        var normIp = PrtgHostMapper.NormalizeIp(row.Ip);
+        if (normIp == null) return;
+        var note = row.Note;
+        var createdBy = row.CreatedBy;
+
+        WriteScopeChange(ctx =>
+        {
+            var existing = ctx.PrtgIpExcludes.FirstOrDefault(e => e.Ip == normIp);
+            if (existing != null)
+            {
+                existing.CreatedBy = createdBy;
+                existing.Note = note;
+                // CreatedAt 保持原值
+            }
+            else
+            {
+                var newRow = new PrtgIpExcludeRow
+                {
+                    Ip = normIp,
+                    CreatedBy = createdBy,
+                    Note = note,
+                    CreatedAt = row.CreatedAt != default ? row.CreatedAt : DateTime.Now
+                };
+                ctx.PrtgIpExcludes.Add(newRow);
+            }
+            return 0;
+        }, expectedRevision);
+    }
+
+    /// <summary>
+    /// 刪除一筆 IP 排除，回傳刪除筆數。
+    /// 同時以原始 trim 值與正規化值各嘗試一次，以相容舊的非 IP 排除列。
+    /// </summary>
+    public int DeleteIpExclude(string ip, long? expectedRevision = null)
+    {
+        var trimmed = ip?.Trim();
+        var normalized = PrtgHostMapper.NormalizeIp(ip);
+        if (string.IsNullOrEmpty(trimmed) && normalized == null) return 0;
+        return WriteScopeChange(ctx => ctx.PrtgIpExcludes
+            .Where(e => e.Ip == trimmed || (normalized != null && e.Ip == normalized)).ExecuteDelete(), expectedRevision);
+    }
+
+    /// <summary>
+    /// 取得 PRTG 鏡像五表的概要統計（計數與最近時間點）。
+    /// 透過 SQL 聚合查詢，不將整張表載入記憶體。
+    /// </summary>
+    public PrtgMirrorSummary GetMirrorSummary()
+    {
+        using var __perf = _performance.Measure("prtg:GetMirrorSummary");
+        using var ctx = _contextFactory();
+
+        var deviceCount = ctx.PrtgDevices.Count();
+        var sensorCount = ctx.PrtgSensors.Count();
+
+        var lastDeviceSync = ctx.PrtgDevices.Max(d => (DateTime?)d.SyncedAt);
+        var lastSensorSync = ctx.PrtgSensors.Max(s => (DateTime?)s.SyncedAt);
+        var lastValueAt = ctx.PrtgValues.Max(v => (DateTime?)v.PeriodStart);
+        var lastStateChangeAt = ctx.PrtgStateChanges.Where(c => c.Quality != PrtgDataQuality.Observed).Max(c => (DateTime?)c.ChangedAt);
+
+        return new PrtgMirrorSummary(
+            deviceCount,
+            sensorCount,
+            lastDeviceSync,
+            lastSensorSync,
+            lastValueAt,
+            lastStateChangeAt);
+    }
+
+    /// <summary>
+    /// 白名單覆蓋量級：命中白名單的未暫停 sensor 數，以及其中位於
+    /// 當日已成功對應（ok）device 上的數量。白名單為空時兩個數字都回 0。
+    /// </summary>
+    public PrtgWhitelistCoverage GetWhitelistCoverage(IReadOnlyCollection<string>? whitelist, DateTime? mapDate)
+    {
+        using var __perf = _performance.Measure("prtg:GetWhitelistCoverage");
+        if (whitelist == null || whitelist.Count == 0)
+        {
+            return new PrtgWhitelistCoverage(0, 0);
+        }
+
+        var whitelistSet = new HashSet<string>(whitelist, StringComparer.OrdinalIgnoreCase);
+
+        using var ctx = _contextFactory();
+
+        var activeSensors = ctx.PrtgSensors
+            .AsNoTracking()
+            .Where(s => !s.Paused)
+            .Select(s => new { s.Objid, s.DeviceObjid, s.SensorType })
+            .ToList();
+
+        var matchedSensors = activeSensors
+            .Where(s => whitelistSet.Contains(s.SensorType))
+            .ToList();
+
+        var whitelistSensorCount = matchedSensors.Count;
+        if (whitelistSensorCount == 0 || !mapDate.HasValue)
+        {
+            return new PrtgWhitelistCoverage(whitelistSensorCount, 0);
+        }
+
+        var targetDate = mapDate.Value.Date;
+        var okDeviceIds = ctx.PrtgHostMaps
+            .AsNoTracking()
+            .Where(m => m.MapDate == targetDate && m.MapStatus == PrtgMapStatus.Ok)
+            .Select(m => m.DeviceObjid)
+            .ToHashSet();
+
+        var onMappedDeviceCount = matchedSensors.Count(s => okDeviceIds.Contains(s.DeviceObjid));
+
+        return new PrtgWhitelistCoverage(whitelistSensorCount, onMappedDeviceCount);
+    }
+
+    /// <summary>
+    /// 該日已有整天（24 個小時）精確值的 sensor：同一天第二個窗口的觸發式取數不再重查（historicdata 單次 5～72 秒）。
+    /// 快照自算的 sampled 不算——算的話保守策略累積的快照會讓精確值永遠取不到。
+    /// 不足 24 列（PRTG 當時還沒出齊）整日重取，只回 nodata 的 sensor 也每個窗口重取。
+    /// </summary>
+    public HashSet<long> GetSensorsWithFullDayValues(DateTime day, IReadOnlyCollection<long> sensorObjids)
+    {
+        using var __perf = _performance.Measure("prtg:GetSensorsWithFullDayValues");
+        var result = new HashSet<long>();
+        if (sensorObjids == null || sensorObjids.Count == 0) return result;
+
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorObjids.Distinct().Chunk(500))
+        {
+            result.UnionWith(BuildFullDaySensorsQuery(ctx.PrtgValues.AsNoTracking(), day, batch).ToList());
+        }
+
+        return result;
+    }
+
+    internal static IQueryable<long> BuildFullDaySensorsQuery(IQueryable<PrtgValueRow> values, DateTime day, IReadOnlyCollection<long> sensorObjids)
+    {
+        var from = day.Date;
+        var to = from.AddDays(1);
+        return values
+            .Where(v => sensorObjids.Contains(v.SensorObjid) && v.PeriodStart >= from && v.PeriodStart < to && v.Quality == PrtgDataQuality.Ok)
+            .GroupBy(v => v.SensorObjid)
+            .Where(g => g.Count() >= 24)
+            .Select(g => g.Key);
+    }
+
+    /// <summary>
+    /// 選出要擷取數值的 sensor：位於指定 device 上、未暫停、且 type 命中白名單者。
+    /// 白名單為 null 或空代表不限制 type（沿用設定語意）。device 集合為空時回空清單。
+    /// </summary>
+    public List<long> GetValueFetchTargets(IReadOnlyCollection<string>? whitelist, IReadOnlyCollection<long> deviceObjids)
+    {
+        using var __perf = _performance.Measure("prtg:GetValueFetchTargets");
+        if (deviceObjids == null || deviceObjids.Count == 0)
+        {
+            return new List<long>();
+        }
+
+        using var ctx = _contextFactory();
+
+        var query = ctx.PrtgSensors
+            .AsNoTracking()
+            .Where(s => !s.Paused && deviceObjids.Contains(s.DeviceObjid))
+            .Select(s => new { s.Objid, s.SensorType })
+            .ToList();
+
+        if (whitelist == null || whitelist.Count == 0)
+        {
+            return query.Select(s => s.Objid).ToList();
+        }
+
+        var whitelistSet = new HashSet<string>(whitelist, StringComparer.OrdinalIgnoreCase);
+
+        return query
+            .Where(s => whitelistSet.Contains(s.SensorType))
+            .Select(s => s.Objid)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得指定期間內每個 sensor 的數值涵蓋摘要（依 sensor_objid 排序）。
+    /// 全程在 SQL 端以 GroupBy 聚合，統計有效小時數（ok）、可用天數（usable 相異日）、
+    /// 最早／最晚可用起點，以及各品質與可用筆數。
+    /// </summary>
+    /// <param name="fromInclusive">起始時間（含）</param>
+    /// <param name="toExclusive">結束時間（不含）</param>
+    public List<PrtgSensorValueCoverage> GetValueCoverageSummary(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetValueCoverageSummary");
+        using var ctx = _contextFactory();
+        return ctx.PrtgValues
+            .AsNoTracking()
+            .Where(v => v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive)
+            .Select(v => new
+            {
+                v.SensorObjid,
+                UsablePeriod = IsUsable(v)
+                    ? (DateTime?)v.PeriodStart : null,
+                UsableDate = IsUsable(v)
+                    ? (DateTime?)v.PeriodStart.Date : null,
+                OkCount = v.Quality == PrtgDataQuality.Ok ? 1 : 0,
+                SampledCount = (IsSampledUsable(v)) ? 1 : 0,
+                UsableCount = IsUsable(v) ? 1 : 0,
+                UnknownCount = v.Quality == PrtgDataQuality.Unknown ? 1 : 0,
+                NodataCount = v.Quality == PrtgDataQuality.NoData ? 1 : 0,
+                OtherCount = (!IsUsable(v)
+                    && v.Quality != PrtgDataQuality.Unknown
+                    && v.Quality != PrtgDataQuality.NoData) ? 1 : 0,
+            }).ExpandPrtgUsability()
+            .GroupBy(x => x.SensorObjid)
+            .Select(g => new
+            {
+                SensorObjid = g.Key,
+                OkCount = g.Sum(x => x.OkCount),
+                UsableDays = g.Select(x => x.UsableDate).Distinct().Count(),
+                EarliestUsablePeriod = g.Min(x => x.UsablePeriod),
+                LatestUsablePeriod = g.Max(x => x.UsablePeriod),
+                UnknownCount = g.Sum(x => x.UnknownCount),
+                NodataCount = g.Sum(x => x.NodataCount),
+                OtherCount = g.Sum(x => x.OtherCount),
+                TotalCount = g.Count(),
+                SampledCount = g.Sum(x => x.SampledCount),
+                UsableCount = g.Sum(x => x.UsableCount)
+            })
+            .OrderBy(r => r.SensorObjid)
+            .AsEnumerable()
+            .Select(r => new PrtgSensorValueCoverage(
+                r.SensorObjid,
+                r.OkCount,
+                r.UsableDays,
+                r.EarliestUsablePeriod,
+                r.LatestUsablePeriod,
+                r.UnknownCount,
+                r.NodataCount,
+                r.OtherCount,
+                r.TotalCount,
+                r.SampledCount,
+                r.UsableCount))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得指定期間內每個 (sensor_objid, 日期) 的每日數值聚合（匯出用，依 sensor_objid 與日期排序）。
+    /// 數值統計（平均、最小、最大）僅納入可用列且 AvgValue != null 的列，null 絕對不當成 0 計算；
+    /// 觀測極值（MinObserved、MaxObserved）取可用列的 MinValue 與 MaxValue 極值；
+    /// 當日完全無可用列時仍回傳該 (sensor, 日) 一列（數值統計為 null，可用列數為 0）。
+    /// </summary>
+    /// <param name="fromInclusive">起始時間（含）</param>
+    /// <param name="toExclusive">結束時間（不含）</param>
+    public List<PrtgDailyValueAggregation> GetDailyValueAggregations(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetDailyValueAggregations");
+        using var ctx = _contextFactory();
+        return ctx.PrtgValues
+            .AsNoTracking()
+            .Where(v => v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive)
+            .Select(v => new
+            {
+                v.SensorObjid,
+                Date = v.PeriodStart.Date,
+                UsableAvgValue = IsUsable(v) && v.AvgValue != null ? v.AvgValue : null,
+                UsableMinValue = IsUsable(v) ? v.MinValue : null,
+                UsableMaxValue = IsUsable(v) ? v.MaxValue : null,
+                OkCount = v.Quality == PrtgDataQuality.Ok ? 1 : 0,
+                SampledCount = (IsSampledUsable(v)) ? 1 : 0,
+                UsableCount = IsUsable(v) ? 1 : 0,
+                UnknownCount = v.Quality == PrtgDataQuality.Unknown ? 1 : 0,
+                NodataCount = v.Quality == PrtgDataQuality.NoData ? 1 : 0,
+                OtherCount = (!IsUsable(v)
+                    && v.Quality != PrtgDataQuality.Unknown
+                    && v.Quality != PrtgDataQuality.NoData) ? 1 : 0,
+            }).ExpandPrtgUsability()
+            .GroupBy(x => new { x.SensorObjid, x.Date })
+            .Select(g => new
+            {
+                g.Key.SensorObjid,
+                g.Key.Date,
+                AvgValue = g.Average(x => x.UsableAvgValue),
+                MinValue = g.Min(x => x.UsableAvgValue),
+                MaxValue = g.Max(x => x.UsableAvgValue),
+                OkCount = g.Sum(x => x.OkCount),
+                UnknownCount = g.Sum(x => x.UnknownCount),
+                NodataCount = g.Sum(x => x.NodataCount),
+                OtherCount = g.Sum(x => x.OtherCount),
+                TotalCount = g.Count(),
+                SampledCount = g.Sum(x => x.SampledCount),
+                UsableCount = g.Sum(x => x.UsableCount),
+                MinObserved = g.Min(x => x.UsableMinValue),
+                MaxObserved = g.Max(x => x.UsableMaxValue)
+            })
+            .OrderBy(r => r.SensorObjid)
+            .ThenBy(r => r.Date)
+            .AsEnumerable()
+            .Select(r => new PrtgDailyValueAggregation(
+                r.SensorObjid,
+                r.Date,
+                r.AvgValue,
+                r.MinValue,
+                r.MaxValue,
+                r.OkCount,
+                r.UnknownCount,
+                r.NodataCount,
+                r.OtherCount,
+                r.TotalCount,
+                r.SampledCount,
+                r.UsableCount,
+                r.MinObserved,
+                r.MaxObserved))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 取得指定期間內每日數值量級統計（依日期排序）。
+    /// 全程在 SQL 端以 GroupBy 聚合，統計每日相異 sensor 數、總列數與各品質列數。
+    /// </summary>
+    /// <param name="fromInclusive">起始時間（含）</param>
+    /// <param name="toExclusive">結束時間（不含）</param>
+    public List<PrtgDailyValueMagnitude> GetDailyValueMagnitudes(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetDailyValueMagnitudes");
+        using var ctx = _contextFactory();
+        return ctx.PrtgValues
+            .AsNoTracking()
+            .Where(v => v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive)
+            .Select(v => new
+            {
+                Date = v.PeriodStart.Date,
+                v.SensorObjid,
+                OkCount = v.Quality == PrtgDataQuality.Ok ? 1 : 0,
+                SampledCount = (IsSampledUsable(v)) ? 1 : 0,
+                UsableCount = IsUsable(v) ? 1 : 0,
+                UnknownCount = v.Quality == PrtgDataQuality.Unknown ? 1 : 0,
+                NodataCount = v.Quality == PrtgDataQuality.NoData ? 1 : 0,
+                OtherCount = (!IsUsable(v)
+                    && v.Quality != PrtgDataQuality.Unknown
+                    && v.Quality != PrtgDataQuality.NoData) ? 1 : 0,
+            }).ExpandPrtgUsability()
+            .GroupBy(x => x.Date)
+            .Select(g => new
+            {
+                Date = g.Key,
+                SensorCount = g.Select(x => x.SensorObjid).Distinct().Count(),
+                TotalCount = g.Count(),
+                OkCount = g.Sum(x => x.OkCount),
+                UnknownCount = g.Sum(x => x.UnknownCount),
+                NodataCount = g.Sum(x => x.NodataCount),
+                OtherCount = g.Sum(x => x.OtherCount),
+                SampledCount = g.Sum(x => x.SampledCount),
+                UsableCount = g.Sum(x => x.UsableCount)
+            })
+            .OrderBy(r => r.Date)
+            .AsEnumerable()
+            .Select(r => new PrtgDailyValueMagnitude(
+                r.Date,
+                r.SensorCount,
+                r.TotalCount,
+                r.OkCount,
+                r.UnknownCount,
+                r.NodataCount,
+                r.OtherCount,
+                r.SampledCount,
+                r.UsableCount))
+            .ToList();
+    }
+
+
+    /// <summary>
+    /// 取得指定期間內狀態變更的涵蓋摘要。
+    /// 全程在 SQL 端聚合，統計相異日期數、相異 sensor 數、總筆數與最早／最晚變更時間。
+    /// 無資料時回傳計數皆為 0、時間為 null 的摘要物件。
+    /// 只計 sensor 仍在感測器鏡像中的列：鏡像已縮到取數範圍內，範圍外的舊狀態變更要到保留期才消失，
+    /// 不排除的話新舊口徑會混在同一個數字裡。
+    /// </summary>
+    /// <param name="fromInclusive">起始時間（含）</param>
+    /// <param name="toExclusive">結束時間（不含）</param>
+    public PrtgStateChangeCoverageSummary GetStateChangeCoverageSummary(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetStateChangeCoverageSummary");
+        using var ctx = _contextFactory();
+        var summary = ctx.PrtgStateChanges
+            .AsNoTracking()
+            .Where(r => r.ChangedAt >= fromInclusive && r.ChangedAt < toExclusive
+                && r.Quality != PrtgDataQuality.Observed
+                && ctx.PrtgSensors.Any(s => s.Objid == r.SensorObjid))
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                DistinctDates = g.Select(r => r.ChangedAt.Date).Distinct().Count(),
+                DistinctSensors = g.Select(r => r.SensorObjid).Distinct().Count(),
+                TotalCount = g.Count(),
+                EarliestChangedAt = g.Min(r => (DateTime?)r.ChangedAt),
+                LatestChangedAt = g.Max(r => (DateTime?)r.ChangedAt)
+            })
+            .FirstOrDefault();
+
+        return summary != null
+            ? new PrtgStateChangeCoverageSummary(
+                summary.DistinctDates,
+                summary.DistinctSensors,
+                summary.TotalCount,
+                summary.EarliestChangedAt,
+                summary.LatestChangedAt)
+            : new PrtgStateChangeCoverageSummary(0, 0, 0, null, null);
+    }
+
+    /// <summary>
+    /// 依感測器類型與小時分組，計算可用列的小時數值曲線（SQL 聚合）。
+    /// </summary>
+    public List<PrtgTypeHourlyProfile> GetUsableHourlyProfileByType(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetUsableHourlyProfileByType");
+        using var ctx = _contextFactory();
+        return BuildUsableHourlyProfileQuery(
+            ctx.PrtgValues.AsNoTracking(),
+            ctx.PrtgSensors.AsNoTracking(),
+            fromInclusive,
+            toExclusive)
+            .ToList();
+    }
+
+    internal static IQueryable<PrtgTypeHourlyProfile> BuildUsableHourlyProfileQuery(
+        IQueryable<PrtgValueRow> values,
+        IQueryable<PrtgSensorRow> sensors,
+        DateTime fromInclusive,
+        DateTime toExclusive)
+    {
+        var query = from v in values
+               where v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive
+                     && IsUsable(v)
+                     && v.AvgValue != null
+               join s in sensors on v.SensorObjid equals s.Objid
+               group v by new { s.SensorType, v.PeriodStart.Hour } into g
+               select new PrtgTypeHourlyProfile(
+                   g.Key.SensorType,
+                   g.Key.Hour,
+                   g.Average(x => x.AvgValue),
+                   g.Count());
+        return query.ExpandPrtgUsability();
+    }
+
+    /// <summary>
+    /// 取得指定時間之後的快照取樣涵蓋（包含 coverage 不足 75 的取樣列）。
+    /// </summary>
+    public PrtgSampledCoverage GetSampledCoverageSince(DateTime fromInclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetSampledCoverageSince");
+        using var ctx = _contextFactory();
+        var result = ctx.PrtgValues
+            .AsNoTracking()
+            .Where(v => v.Quality == PrtgDataQuality.Sampled && v.PeriodStart >= fromInclusive)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                SensorCount = g.Select(v => v.SensorObjid).Distinct().Count(),
+                AverageCoverage = g.Average(v => v.Coverage)
+            })
+            .FirstOrDefault();
+
+        return result != null
+            ? new PrtgSampledCoverage(result.SensorCount, result.AverageCoverage)
+            : new PrtgSampledCoverage(0, null);
+    }
+
+    /// <summary>在有限 PeriodStart 範圍內按小時彙總快照列品質。</summary>
+    public List<PrtgSnapshotValueCoverage> GetSnapshotValueCoverage(DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetSnapshotValueCoverage");
+        using var ctx = _contextFactory();
+        return BuildSnapshotValueCoverageQuery(ctx.PrtgValues.AsNoTracking(), fromInclusive, toExclusive)
+            .AsEnumerable()
+            .Select(x => new PrtgSnapshotValueCoverage(x.Hour, x.SampledUsable, x.SampledLowCoverage, x.Ok, x.Usable))
+            .ToList();
+    }
+
+    internal static IQueryable<PrtgSnapshotValueCoverageProjection> BuildSnapshotValueCoverageQuery(
+        IQueryable<PrtgValueRow> values, DateTime fromInclusive, DateTime toExclusive) =>
+        values.Where(v => v.PeriodStart >= fromInclusive && v.PeriodStart < toExclusive)
+            .GroupBy(v => v.PeriodStart)
+            .Select(g => new PrtgSnapshotValueCoverageProjection(
+                g.Key,
+                g.Sum(v => IsSampledUsable(v) ? 1 : 0),
+                g.Sum(v => IsSampledLowCoverage(v) ? 1 : 0),
+                g.Sum(v => v.Quality == PrtgDataQuality.Ok ? 1 : 0),
+                g.Sum(v => IsUsable(v) ? 1 : 0)))
+            .ExpandPrtgUsability();
+}
+
+/// <summary>
+/// PRTG 鏡像表統計摘要
+/// </summary>
+public sealed record PrtgMirrorSummary(
+    int DeviceCount,
+    int SensorCount,
+    DateTime? LastDeviceSync,
+    DateTime? LastSensorSync,
+    DateTime? LastValueAt,
+    DateTime? LastStateChangeAt);
+
+/// <summary>
+/// PRTG 白名單覆蓋量級統計
+/// </summary>
+public sealed record PrtgWhitelistCoverage(int WhitelistSensorCount, int OnMappedDeviceCount);
+
+/// <summary>
+/// PRTG sensor 數值涵蓋摘要
+/// </summary>
+public sealed record PrtgSensorValueCoverage(
+    long SensorObjid,
+    int OkCount,
+    int UsableDays,
+    DateTime? EarliestUsablePeriod,
+    DateTime? LatestUsablePeriod,
+    int UnknownCount,
+    int NodataCount,
+    int OtherCount,
+    int TotalCount,
+    int SampledCount,
+    int UsableCount);
+
+/// <summary>
+/// PRTG sensor 每日數值聚合統計（匯出用）
+/// </summary>
+public sealed record PrtgDailyValueAggregation(
+    long SensorObjid,
+    DateTime Date,
+    double? AvgValue,
+    double? MinValue,
+    double? MaxValue,
+    int OkCount,
+    int UnknownCount,
+    int NodataCount,
+    int OtherCount,
+    int TotalCount,
+    int SampledCount,
+    int UsableCount,
+    double? MinObserved,
+    double? MaxObserved);
+
+/// <summary>
+/// PRTG 每日數值量級統計
+/// </summary>
+public sealed record PrtgDailyValueMagnitude(
+    DateTime Date,
+    int SensorCount,
+    int TotalCount,
+    int OkCount,
+    int UnknownCount,
+    int NodataCount,
+    int OtherCount,
+    int SampledCount,
+    int UsableCount);
+
+/// <summary>
+/// PRTG 狀態變更涵蓋摘要
+/// </summary>
+public sealed record PrtgStateChangeCoverageSummary(
+    int DistinctDates,
+    int DistinctSensors,
+    int TotalCount,
+    DateTime? EarliestChangedAt,
+    DateTime? LatestChangedAt);
+
+/// <summary>
+/// PRTG 每種 type 的每小時數值曲線分組
+/// </summary>
+public sealed record PrtgTypeHourlyProfile(string SensorType, int Hour, double? AvgValue, int UsableCount);
+
+/// <summary>
+/// PRTG 快照取樣涵蓋指標
+/// </summary>
+public sealed record PrtgSampledCoverage(int SensorCount, double? AverageCoverage);
+public sealed record PrtgSnapshotValueCoverage(DateTime Hour, int SampledUsable, int SampledLowCoverage, int Ok, int Usable);
+internal sealed record PrtgSnapshotValueCoverageProjection(DateTime Hour, int SampledUsable, int SampledLowCoverage, int Ok, int Usable);
+
+/// <summary>
+/// 過期裝置清除結果。Total＝清除前鏡像裝置總數；Stale＝本趟沒刷新到的列數；
+/// SkippedBySafety＝過期列超過一半而觸發安全保險、一列都沒刪。
+/// </summary>
+public sealed record PrtgStaleDeleteResult(int Total, int Stale, int Deleted, bool SkippedBySafety);
+public sealed record PrtgMonitoringSensorPage(int Total, List<PrtgMonitoringSensorRow> Rows);
+public sealed record PrtgMonitoringSensorRow(long SensorId, long HostId, string Name, string SensorType, string? Category,
+    long DeviceObjid = 0);
+public sealed record PrtgMonitoringHostPage(DateTime? MapDate, int Total, List<PrtgMonitoringHostRow> Rows);
+public sealed record PrtgMonitoringHostRow(long HostId, string HostName);
+public sealed record PrtgMonitoringEvaluationPage(int Total, List<PrtgMonitoringEvaluationRow> Rows);
+public sealed record PrtgMonitoringEvaluationRow(long SensorId, long DeviceObjid, string Name, string SensorType,
+    string? Category, long? HostId, string? HostName, string? MapStatus);
+/// <summary>
+/// 範圍外清除預覽：將刪除的數值列數、狀態變更列數、受影響裝置數（感測器鏡像對得到的）與前幾台裝置名稱；
+/// <paramref name="UnknownSensors"/>＝感測器鏡像已沒有、對不到裝置的 sensor 數（它們的列同樣會被刪）。
+/// </summary>
+public sealed record PrtgOutOfScopePreview(
+    int Values, int StateChanges, int AffectedDevices, IReadOnlyList<string> TopDeviceNames, int UnknownSensors)
+{
+    public int VisibleAffectedDevices { get; init; } = AffectedDevices;
+}
+
+
+public sealed class PrtgScopeConflictException : Exception
+{
+    public PrtgScopeConflictException() : base("PRTG 對應／排除範圍已被修改，請重新載入並核對後儲存。") { }
+}

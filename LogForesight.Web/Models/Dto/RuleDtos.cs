@@ -1,12 +1,23 @@
 using System.ComponentModel.DataAnnotations;
+using LogForesight.Core.Service;
 
 namespace LogForesight.Web.Models.Dto;
 
 public class RuleDto
 {
     public string Id { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 這條規則目前的版本（內容雜湊）。開啟編輯時帶著它，儲存時放進 <see cref="SaveRuleRequest.Version"/>；
+    /// 伺服器當下的版本不同就整筆拒絕（409）。只有這條規則自己的內容變動才會改版本。
+    /// </summary>
+    public string Version { get; set; } = string.Empty;
+
     public string Origin { get; set; } = string.Empty;
     public bool Enabled { get; set; }
+
+    /// <summary>規則代碼已移除時的說明（只能保持停用）；一般規則為 null。</summary>
+    public string? RetiredNote { get; set; }
 
     /// <summary>'windows'（預設）| 'linux'——決定下面用哪組比對欄位（docs/LINUX-RULES.md）</summary>
     public string Platform { get; set; } = "windows";
@@ -26,6 +37,14 @@ public class RuleDto
     public string ProgramPattern { get; set; } = string.Empty;
     public string EventNamePattern { get; set; } = string.Empty;
     public List<string> MessagePatterns { get; set; } = new();
+
+    // ── PRTG 專用比對欄位 ─────────────────────────────────────────────
+    public string? PrtgRuleCode { get; set; }
+    public int PrtgThreshold { get; set; }
+    /// <summary>PRTG 規則適用的 sensor 分類；null＝不限分類</summary>
+    public string? PrtgSensorCategory { get; set; }
+    public PrtgDiskTrendThresholds? PrtgDiskTrendThresholds { get; set; }
+    public PrtgTrendThresholds? PrtgTrendThresholds { get; set; }
 
     public string Category { get; set; } = string.Empty;
     public string Severity { get; set; } = string.Empty;
@@ -75,9 +94,22 @@ public class SaveRuleRequest
     [StringLength(100)]
     public string Id { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 開啟編輯時讀到的 <see cref="RuleDto.Version"/>。編輯既有規則必填（空白或與伺服器當下不同＝409，資料不變）；
+    /// 新增規則（Id 尚不存在）不需要。
+    /// </summary>
+    [StringLength(64)]
+    public string? Version { get; set; }
+
+    /// <summary>
+    /// true＝這次是「新增規則」（畫面的新增與以此為範本）。伺服器看到此旗標且該編號已存在時回「規則編號已存在」的驗證錯誤，
+    /// 而不是版本衝突（409）；未帶（false）＝編輯，沒帶版本就是衝突。
+    /// </summary>
+    public bool IsNew { get; set; }
+
     public bool Enabled { get; set; } = true;
 
-    /// <summary>'windows'（預設）| 'linux'。是否合法、與其他欄位是否互相對應
+    /// <summary>'windows'（預設）| 'linux' | 'prtg'。是否合法、與其他欄位是否互相對應
     /// 由 RuleValidator 在儲存前把關（§1.3），這裡不重複驗證。</summary>
     public string Platform { get; set; } = "windows";
 
@@ -94,6 +126,13 @@ public class SaveRuleRequest
     public string EventNamePattern { get; set; } = string.Empty;
 
     public List<string> MessagePatterns { get; set; } = new();
+
+    public string? PrtgRuleCode { get; set; }
+    public int PrtgThreshold { get; set; }
+    /// <summary>PRTG 規則適用的 sensor 分類；null＝不限分類</summary>
+    public string? PrtgSensorCategory { get; set; }
+    public PrtgDiskTrendThresholds? PrtgDiskTrendThresholds { get; set; }
+    public PrtgTrendThresholds? PrtgTrendThresholds { get; set; }
 
     [Required]
     public string Category { get; set; } = string.Empty;
@@ -120,6 +159,72 @@ public class SaveRuleRequest
 public class SetRuleEnabledRequest
 {
     public bool Enabled { get; set; }
+}
+
+public sealed class DiskTrendRulePreviewRequest
+{
+    public DateOnly FromDate { get; set; }
+    public DateOnly ThroughDate { get; set; }
+    public int Offset { get; set; }
+    public int Limit { get; set; } = 100;
+    [Required] public SaveRuleRequest Rule { get; set; } = new();
+}
+
+public sealed class DiskTrendRulePreviewDto
+{
+    public DateOnly FromDate { get; set; }
+    public DateOnly ThroughDate { get; set; }
+    public int Offset { get; set; }
+    public int Limit { get; set; }
+    /// <summary>展平日期×sensor 後的總評估列數，不是唯一 sensor 數。</summary>
+    public int DateSensorAssessmentRowCount { get; set; }
+    /// <summary>以下計數只涵蓋本頁 Rows，避免把逐日分頁誤讀成全區間去重數。</summary>
+    public int AssessedCount { get; set; }
+    public int UniqueSensorCount { get; set; }
+    public int VerifiedCandidateCount { get; set; }
+    public int DataReadyCount { get; set; }
+    public int SemanticReadyCount { get; set; }
+    public int ApplicableCount { get; set; }
+    public int EligibleCount { get; set; }
+    public int HitCount { get; set; }
+    /// <summary>本頁命中列去重後的主機數；只代表目前樣本頁。</summary>
+    public int UniqueHitHostCount { get; set; }
+    /// <summary>本頁未被現行抑制的命中配對列數；受分頁影響且一列可能涉及多位負責人，不能推算實際交辦量。</summary>
+    public int UnsuppressedHitRowCount { get; set; }
+    /// <summary>本頁草稿命中中，符合目前規則／簽章抑制的列數；非歷史交辦量。</summary>
+    public int? SuppressedCount { get; set; }
+    public bool SuppressionEstimateAvailable { get; set; } = true;
+    public string SuppressionEstimateNote { get; set; } = "當前設定估計：依本頁每列命中、主機與完整簽章套用目前抑制；不含靜音／派工閘門。";
+    public bool HasMore { get; set; }
+    public DateTime? LatestPreviewAt { get; set; }
+    public Dictionary<string, int> ExclusionCounts { get; set; } = new();
+    public List<DiskTrendPreviewSensorDto> Rows { get; set; } = new();
+    public List<DiskTrendPreviewSensorDto> SampleHits { get; set; } = new();
+}
+
+public sealed class DiskTrendPreviewSensorDto
+{
+    public long SensorObjid { get; set; }
+    public long DeviceObjid { get; set; }
+    public long HostId { get; set; }
+    public DateOnly CompletedDate { get; set; }
+    public bool VerifiedCandidate { get; set; }
+    public bool DataReady { get; set; }
+    public bool SemanticReady { get; set; }
+    public bool Applicable { get; set; }
+    public bool Eligible { get; set; }
+    public bool WouldHit { get; set; }
+    public bool SuppressedByCurrentSettings { get; set; }
+    public string? ExclusionReason { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public double? CurrentAvailablePercent { get; set; }
+    public double? CurrentValue { get; set; }
+    public string? ValueUnit { get; set; }
+    public int ValidDayCount { get; set; }
+    public int UsableHours { get; set; }
+    public double? EstimatedDaysToDepletion { get; set; }
+    public double? EstimatedDaysToLowWater { get; set; }
+    public IReadOnlyList<string> Reasons { get; set; } = [];
 }
 
 /// <summary>儲存前驗證的結果——不合格時逐條回報，不寫入任何資料</summary>
@@ -150,6 +255,9 @@ public class RuleSuppressionDto
 
     /// <summary>非 Rule 目標的人話標籤，畫面直接顯示；TargetType=Rule 時為 null（用 RuleId 查）</summary>
     public string? TargetLabel { get; set; }
+
+    /// <summary>TargetType=Correlation 且該關聯模式已不存在（已移除）時為 true；這筆抑制不再有作用，可刪除</summary>
+    public bool Retired { get; set; }
 
     /// <summary>Host（預設）｜Group｜Site（回饋十三輪 F，見 SuppressionScopes）</summary>
     public string Scope { get; set; } = "Host";
@@ -237,6 +345,9 @@ public class SuppressionPreviewDto
     /// 合計而非精準對應這條規則（lf_top_issues 沒有存 Linux 的 EventKey，無法區分「同 program
     /// 命中不同規則」的情況），畫面應標註可能略高於實際數字</summary>
     public bool ApproximateForLinux { get; set; }
+
+    /// <summary>PRTG 歷史只按規則代碼聚合，缺少分類、sensor 與品質維度；數字是同代碼粗略估算。</summary>
+    public bool ApproximateForPrtg { get; set; }
 }
 
 /// <summary>規則的回復預設預覽：目前內容 vs 原廠種子</summary>
@@ -295,4 +406,51 @@ public class RuleImportApplyResultDto
 
     /// <summary>套用後重新驗證的警告（遮蔽偵測＋不合格被跳過的規則），非阻斷性</summary>
     public List<string> Warnings { get; set; } = new();
+}
+
+
+/// <summary>
+/// 規則試算結果（F19-2）：把編輯中的草稿規則套在近 <see cref="WindowDays"/> 天既有的問題子列上，與目前生效的規則對照。
+/// 只讀問題子列（不重讀原始事件），不寫入任何資料。
+/// </summary>
+public sealed class RuleTrialDto
+{
+    /// <summary>false＝這條規則無法試算（PRTG 規則的門檻是分鐘／次數，不是問題子列的發生次數），原因在 <see cref="UnsupportedReason"/></summary>
+    public bool Supported { get; set; } = true;
+    public string? UnsupportedReason { get; set; }
+
+    /// <summary>試算涵蓋的天數（含今天往前）</summary>
+    public int WindowDays { get; set; }
+
+    /// <summary>草稿是新規則（目前沒有這條）：「現在」一欄恆為 0</summary>
+    public bool IsNewRule { get; set; }
+
+    /// <summary>
+    /// 命中主機日：近 <see cref="WindowDays"/> 天內，至少一列問題子列被這條規則比對到、且當日發生次數達到規則門檻的（主機, 日）數。
+    /// 現在＝目前儲存的規則，試算＝草稿。Windows 以規則表的先後順序取第一條命中（與正式分析同一個 <c>FindRule</c>），
+    /// Linux 以問題子列記下的命中規則 Id 為準（訊息內容條件不重算）。
+    /// </summary>
+    public int HitHostDaysBefore { get; set; }
+    public int HitHostDaysAfter { get; set; }
+
+    /// <summary>命中且帶「重大」旗標（會把當天判成高風險日）的主機日數；判定與正式分析同一份（<c>KnownIssueCatalog.OutcomeFor</c>）</summary>
+    public int ElevatedHostDaysBefore { get; set; }
+    public int ElevatedHostDaysAfter { get; set; }
+
+    /// <summary>
+    /// 會被派工的（主機, 問題）數：命中這條規則、套上規則嚴重度（未達門檻降一級）後落在系統設定「未處理嚴重度」集合內的
+    /// 相異（主機, 問題）。只算派工閘門的嚴重度那一關；靜音、不再打擾、負責人、可派候選人另有判定，這裡不重算，
+    /// 所以是「規則面最多會有幾組」。
+    /// </summary>
+    public int DispatchPairsBefore { get; set; }
+    public int DispatchPairsAfter { get; set; }
+
+    /// <summary>
+    /// true＝試算結果是「下限」：草稿比現行規則更寬（門檻調低、嚴重度或重大旗標調高、停用改啟用、比對範圍變大）時，
+    /// 低於舊門檻或舊嚴重度而沒被記進問題子列的事件看不到，真實命中只會多、不會少。
+    /// </summary>
+    public bool IsLowerBound { get; set; }
+
+    /// <summary>Linux 規則的訊息內容條件是分析當下才比對，試算沿用問題子列記下的命中結果；改了訊息條件時這裡為 true，數字僅供參考</summary>
+    public bool MessageConditionNotRecomputed { get; set; }
 }

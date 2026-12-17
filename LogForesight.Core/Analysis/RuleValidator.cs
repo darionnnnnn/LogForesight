@@ -1,3 +1,5 @@
+using LogForesight.Core.Service;
+
 namespace LogForesight.Core.Analysis;
 
 /// <summary>驗證後的結果：合格規則、逐條不合格原因、遮蔽警告（見 docs/RULES-SPEC.md）</summary>
@@ -38,6 +40,7 @@ public static class RuleValidator
         }
 
         outcome.ShadowWarnings.AddRange(DetectShadowing(outcome.ValidRules));
+        outcome.ShadowWarnings.AddRange(DetectLinuxPushdownGaps(outcome.ValidRules));
         return outcome;
     }
 
@@ -67,15 +70,33 @@ public static class RuleValidator
         {
             return "MatchFilter 此版本尚未支援，必須為 null";
         }
-        if (rule.Platform != "windows" && rule.Platform != "linux")
+        if (rule.Platform != "windows" && rule.Platform != "linux" && rule.Platform != "prtg")
         {
-            return $"Platform 必須是 windows 或 linux，實際為「{rule.Platform}」";
+            return $"Platform 必須是 windows、linux 或 prtg，實際為「{rule.Platform}」";
         }
 
-        var platformReason = rule.Platform == "windows" ? CheckWindowsFields(rule) : CheckLinuxFields(rule);
+        var platformReason = rule.Platform switch
+        {
+            "windows" => CheckWindowsFields(rule),
+            "linux" => CheckLinuxFields(rule),
+            "prtg" => CheckPrtgFields(rule),
+            _ => null
+        };
         if (platformReason != null)
         {
             return platformReason;
+        }
+        if (rule.Platform != "prtg" && rule.PrtgSensorCategory != null)
+        {
+            return "PrtgSensorCategory 僅 prtg 規則可填，其他平台必須為空";
+        }
+        if (rule.Platform != "prtg" && rule.PrtgDiskTrendThresholds != null)
+        {
+            return "PrtgDiskTrendThresholds 僅 prtg 規則可填，其他平台必須為空";
+        }
+        if (rule.Platform != "prtg" && rule.PrtgTrendThresholds != null)
+        {
+            return "PrtgTrendThresholds 僅 prtg 規則可填，其他平台必須為空";
         }
 
         if (rule.CountThreshold < 1)
@@ -182,7 +203,7 @@ public static class RuleValidator
         // LinuxRuleProgramClauses 的 `sp:{pattern}*`，不像 MessagePatterns 有引號＋跳脫保護）——
         // 空白或 Lucene 特殊字元（(、:、* 等）會讓整份 Q1 filter 語法壞掉，夜間取數整批查詢
         // 失敗。字元集對齊 SentinelEventMapper.LinuxMessagePrefixRegex 的 program 字元類別
-        // （syslog identifier 的實務形狀），17 條種子全數天然合格。
+        // （syslog identifier 的實務形狀），28 條種子全數天然合格。
         if (rule.ProgramPattern.Length > 0 && !rule.ProgramPattern.All(IsLuceneSafeTermChar))
         {
             return "ProgramPattern 僅接受英數字與 _ . -（會直接進 Sentinel 查詢子句，" +
@@ -207,6 +228,104 @@ public static class RuleValidator
         return null;
     }
 
+    /// <summary>PRTG 規則欄位：Windows／Linux 專用欄位必空，PrtgRuleCode 必須為合法代碼，
+    /// PrtgThreshold 依代碼而定（down/warning >= 1 分鐘，flapping >= 2 次，silent == 0）。</summary>
+    private static string? CheckPrtgFields(KnownIssueRule rule)
+    {
+        if (!string.IsNullOrEmpty(rule.SourcePattern) || rule.EventIds.Length > 0 || rule.MatchAllEventIds ||
+            !string.IsNullOrEmpty(rule.ProgramPattern) || !string.IsNullOrEmpty(rule.EventNamePattern) || rule.MessagePatterns.Length > 0)
+        {
+            return "prtg 規則不可填 SourcePattern/EventIds/MatchAllEventIds/ProgramPattern/EventNamePattern/MessagePatterns（Windows/Linux 專用欄位）";
+        }
+
+        // 已移除的代碼：停用的舊規則照常載入（規則頁顯示原因），啟用就拒絕——沒有任何評估器會處理它。
+        if (PrtgRuleCatalog.IsRetired(rule.PrtgRuleCode))
+            return rule.Enabled ? $"PRTG 規則代碼「{rule.PrtgRuleCode}」已移除，只能保持停用" : null;
+
+        if (rule.PrtgRuleCode != PrtgRuleEvaluator.RuleDown &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RuleFlapping &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RuleWarning &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RuleSilent &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RuleDiskFreeTrend &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RuleMemoryUsedTrend &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RuleCpuLoadTrend &&
+            rule.PrtgRuleCode != PrtgRuleEvaluator.RulePingLatencyTrend)
+        {
+            return $"PrtgRuleCode 必須是 {PrtgRuleEvaluator.RuleDown}、{PrtgRuleEvaluator.RuleFlapping}、{PrtgRuleEvaluator.RuleWarning}、{PrtgRuleEvaluator.RuleSilent}、{PrtgRuleEvaluator.RuleDiskFreeTrend}、{PrtgRuleEvaluator.RuleMemoryUsedTrend}、{PrtgRuleEvaluator.RuleCpuLoadTrend} 或 {PrtgRuleEvaluator.RulePingLatencyTrend}，實際為「{rule.PrtgRuleCode}」";
+        }
+
+        if (PrtgRuleCatalog.FormalConsumerFor(rule.PrtgRuleCode) is null)
+        {
+            return $"PRTG 規則代碼「{rule.PrtgRuleCode}」沒有正式 consumer";
+        }
+
+        if (rule.PrtgRuleCode == PrtgRuleEvaluator.RuleDiskFreeTrend)
+        {
+            if (rule.PrtgThreshold != 0) return "disk_free_trend 不使用 PrtgThreshold，必須為 0";
+            if (rule.PrtgSensorCategory != PrtgSensorCategories.Disk) return "disk_free_trend 的 PrtgSensorCategory 必須是 disk";
+            if (!ValidDiskTrendThresholds(rule.PrtgDiskTrendThresholds)) return "disk_free_trend 必須提供有效的 PrtgDiskTrendThresholds（有限且在允許範圍內）";
+        }
+        else if (rule.PrtgDiskTrendThresholds != null)
+        {
+            return "PrtgDiskTrendThresholds 僅 disk_free_trend 可填";
+        }
+
+        if (rule.PrtgRuleCode is PrtgRuleEvaluator.RuleMemoryUsedTrend
+            or PrtgRuleEvaluator.RuleCpuLoadTrend
+            or PrtgRuleEvaluator.RulePingLatencyTrend)
+        {
+            var expectedCategory = PrtgRuleCatalog.TrendSensorCategory(rule.PrtgRuleCode);
+            if (rule.PrtgThreshold != 0) return $"{rule.PrtgRuleCode} 不使用 PrtgThreshold，必須為 0";
+            if (rule.PrtgSensorCategory != expectedCategory) return $"{rule.PrtgRuleCode} 的 PrtgSensorCategory 必須是 {expectedCategory}";
+            if (rule.PrtgTrendThresholds is null || !rule.PrtgTrendThresholds.IsValid()) return $"{rule.PrtgRuleCode} 必須提供有效的 PrtgTrendThresholds（有限且在允許範圍內）";
+            if (rule.PrtgDiskTrendThresholds != null) return "PrtgDiskTrendThresholds 僅 disk_free_trend 可填";
+        }
+        else if (rule.PrtgTrendThresholds != null)
+        {
+            return "PrtgTrendThresholds 僅三條趨勢規則可填";
+        }
+
+        if (rule.PrtgRuleCode == PrtgRuleEvaluator.RuleDown && rule.PrtgThreshold < 1)
+        {
+            return $"PrtgThreshold 必須 >= 1（{PrtgRuleEvaluator.RuleDown} 規則門檻為分鐘數）";
+        }
+        if (rule.PrtgRuleCode == PrtgRuleEvaluator.RuleWarning && rule.PrtgThreshold < 1)
+        {
+            return $"PrtgThreshold 必須 >= 1（{PrtgRuleEvaluator.RuleWarning} 規則門檻為分鐘數）";
+        }
+        if (rule.PrtgRuleCode == PrtgRuleEvaluator.RuleFlapping && rule.PrtgThreshold < 2)
+        {
+            return $"PrtgThreshold 必須 >= 2（{PrtgRuleEvaluator.RuleFlapping} 規則門檻為往返次數，至少需 2 次）";
+        }
+        if (rule.PrtgRuleCode == PrtgRuleEvaluator.RuleSilent && rule.PrtgThreshold != 0)
+        {
+            return $"PrtgThreshold 必須為 0（{PrtgRuleEvaluator.RuleSilent} 規則不使用門檻）";
+        }
+
+        if (rule.PrtgSensorCategory != null)
+        {
+            if (rule.PrtgRuleCode == PrtgRuleEvaluator.RuleSilent)
+            {
+                return $"PrtgSensorCategory 必須為空（{PrtgRuleEvaluator.RuleSilent} 規則以 device 為單位，不分 sensor 分類）";
+            }
+            if (!PrtgSensorCategories.IsValid(rule.PrtgSensorCategory))
+            {
+                return $"PrtgSensorCategory 必須為空或 {string.Join("、", PrtgSensorCategories.All)} 之一，實際為「{rule.PrtgSensorCategory}」";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ValidDiskTrendThresholds(PrtgDiskTrendThresholds? t) => t != null
+        && double.IsFinite(t.LowWaterPercent) && t.LowWaterPercent is >= 0 and <= 100
+        && double.IsFinite(t.MinimumDeclinePercentagePointsPerDay) && t.MinimumDeclinePercentagePointsPerDay is > 0 and <= 100
+        && double.IsFinite(t.MaximumDaysToDepletion) && t.MaximumDaysToDepletion is > 0 and <= 3650
+        && double.IsFinite(t.MaximumDaysToLowWater) && t.MaximumDaysToLowWater is > 0 and <= 3650
+        && t.MinimumValidDays is >= 2 and <= 365
+        && t.RecentWindowDays >= t.MinimumValidDays && t.RecentWindowDays <= 730
+        && double.IsFinite(t.MinimumDecliningDayRatio) && t.MinimumDecliningDayRatio is > 0 and <= 1;
+
     /// <summary>Lucene 裸 term 安全字元（見 <see cref="CheckLinuxFields"/> 的 ProgramPattern 檢查）：
     /// 英數字與 <c>_</c>／<c>.</c>／<c>-</c>，與 SentinelEventMapper 的 msg 前綴 program
     /// 字元類別一致。</summary>
@@ -225,6 +344,7 @@ public static class RuleValidator
         var warnings = new List<string>();
         warnings.AddRange(DetectWindowsShadowing(validRules.Where(r => r.Platform == "windows").ToList()));
         warnings.AddRange(DetectLinuxShadowing(validRules.Where(r => r.Platform == "linux").ToList()));
+        // PRTG 平台規則按 RuleCode 獨立判定，非 pattern 比對命中，無相互遮蔽概念，故不做遮蔽偵測。
         return warnings;
     }
 
@@ -328,5 +448,96 @@ public static class RuleValidator
         }
 
         return warnings;
+    }
+
+    /// <summary>
+    /// 下推落差警告所用的詞表：常見 syslog 動詞與形容詞的完整詞形。判斷「片語頭尾是不是某個更長詞被切斷」
+    /// 需要一份已知詞表（光看片語本身分不出 <c>Fail</c> 是片段、<c>Failed</c> 是完整詞）；
+    /// 詞表只用來警告、不影響規則是否可存，所以刻意保守——詞表外的片段不警告。
+    /// 不從種子片語推導：種子裡的 <c>Fail event</c>（mdadm）會讓 <c>Fail</c> 變成「已知完整詞」而漏警告。
+    /// </summary>
+    private static readonly System.Collections.Frozen.FrozenSet<string> PushdownVocabulary = System.Collections.Frozen.FrozenSet.ToFrozenSet(new[]
+    {
+        "failed", "invalid", "accepted", "incorrect", "denied", "refused", "rejected", "expired",
+        "exceeded", "terminated", "disconnected", "banned", "unban", "unbanned", "password", "passwords"
+    }, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>內建種子的 Linux 片語（已在正式環境下推驗證過）；使用者規則寫了一模一樣的片語不警告
+    /// （例如種子的 <c>predicted to fail</c> 以 fail 結尾，與單獨的 <c>Fail</c> 在字面上分不開）。</summary>
+    private static readonly Lazy<HashSet<string>> VettedSeedPhrases = new(() =>
+        KnownIssueSeed.CreateRules()
+            .Where(r => r.Platform == "linux")
+            .SelectMany(r => r.MessagePatterns)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Linux 規則片語的下推落差警告：本地比對是子字串（<c>Fail</c> 命中 <c>Failed password</c>），
+    /// 下推到 Sentinel 是整詞片語（<c>msg:("Fail")</c> 只取得到獨立的 Fail 這個詞），
+    /// 片語頭或尾若是某個更長詞的片段，本地會命中、Sentinel 卻取不到——事件根本進不了分析。
+    /// 只是警告、規則照樣可存：片語以空白開頭或結尾（詞界）時該端視為完整，已是完整詞或查無更長詞也不警告。
+    /// 只看啟用中的規則（停用規則不會下推）。
+    /// </summary>
+    internal static List<string> DetectLinuxPushdownGaps(List<KnownIssueRule> validRules)
+    {
+        var warnings = new List<string>();
+        var vocabulary = PushdownVocabulary;
+
+        foreach (var rule in validRules)
+        {
+            if (!rule.Enabled || rule.Platform != "linux")
+            {
+                continue;
+            }
+
+            foreach (var pattern in rule.MessagePatterns)
+            {
+                if (string.IsNullOrEmpty(pattern) || VettedSeedPhrases.Value.Contains(pattern))
+                {
+                    continue;
+                }
+
+                var fragmentSide = FragmentSide(pattern, vocabulary);
+                if (fragmentSide == null)
+                {
+                    continue;
+                }
+
+                warnings.Add($"規則 {rule.Id} 的片語「{pattern}」{fragmentSide}不是完整的詞：" +
+                             $"本地以子字串比對會命中，下推到 Sentinel 是整詞片語、取不到這類事件。" +
+                             $"解法：改成完整的詞（如 Failed），或在片語兩端補空白表示詞界。規則仍可儲存。");
+            }
+        }
+
+        return warnings;
+    }
+
+    /// <summary>片語哪一端是更長詞的片段；兩端都完整回傳 null。</summary>
+    private static string? FragmentSide(string pattern, IReadOnlySet<string> vocabulary)
+    {
+        if (char.IsLetterOrDigit(pattern[^1]))
+        {
+            int start = pattern.Length;
+            while (start > 0 && char.IsLetterOrDigit(pattern[start - 1])) start--;
+            var token = pattern[start..];
+            if (!vocabulary.Contains(token) &&
+                vocabulary.Any(w => w.Length > token.Length && w.StartsWith(token, StringComparison.OrdinalIgnoreCase)))
+            {
+                return "結尾";
+            }
+        }
+
+        if (char.IsLetterOrDigit(pattern[0]))
+        {
+            int end = 0;
+            while (end < pattern.Length && char.IsLetterOrDigit(pattern[end])) end++;
+            var token = pattern[..end];
+            if (!vocabulary.Contains(token) &&
+                vocabulary.Any(w => w.Length > token.Length && w.EndsWith(token, StringComparison.OrdinalIgnoreCase)))
+            {
+                return "開頭";
+            }
+        }
+
+        return null;
     }
 }

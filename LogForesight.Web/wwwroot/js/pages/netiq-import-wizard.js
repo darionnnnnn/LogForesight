@@ -8,8 +8,12 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad } from '../core/ui.js';
+import { pollWhile } from '../core/async-guards.js';
+import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad, button } from '../core/ui.js';
+import { statusNote } from '../core/elements.js';
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
+import { appUrl } from '../core/paths.js';
 
 let scanPicker = null;
 let discoverableSentinels = [];
@@ -22,7 +26,8 @@ let discoverableSentinels = [];
 export function refreshScanPicker(sentinels) {
     if (!scanPicker) return;
 
-    discoverableSentinels = sentinels.filter(s => s.active && s.canDiscover);
+    // 密碼解不開的（credentialState === 'undecryptable'）選了必定失敗，不列入；canDiscover 只看欄位非空
+    discoverableSentinels = sentinels.filter(s => s.active && s.canDiscover && s.credentialState !== 'undecryptable');
     renderScanPicker(sentinels);
 }
 
@@ -48,7 +53,11 @@ function renderScanPicker(allSentinels) {
     }
 
     if (discoverableSentinels.length === 0) {
-        scanPicker.appendChild(pickerHint('目前沒有帳密齊備且啟用中的 Sentinel，請至「設定」分頁補上探索帳密。'));
+        // 沒有可選項時依原因分兩句：有密碼解不開的先請重新輸入密碼，其餘是帳密還沒補齊
+        const hasUndecryptable = allSentinels.some(s => s.active && s.canDiscover && s.credentialState === 'undecryptable');
+        scanPicker.appendChild(pickerHint(hasUndecryptable
+            ? '有 Sentinel 的密碼無法解密，請至「設定」分頁重新輸入密碼。'
+            : '目前沒有帳密齊備且啟用中的 Sentinel，請至「設定」分頁補上探索帳密。'));
         return;
     }
 
@@ -56,8 +65,7 @@ function renderScanPicker(allSentinels) {
     row.className = 'd-flex align-items-center gap-2';
 
     const select = document.createElement('select');
-    select.className = 'form-select';
-    select.style.maxWidth = '240px';
+    select.className = 'form-select lf-maxw-md';
     select.id = 'scan-sentinel-select';
     for (const sentinel of discoverableSentinels) {
         select.appendChild(new Option(sentinel.name, sentinel.name));
@@ -68,43 +76,42 @@ function renderScanPicker(allSentinels) {
     // 前端先擋空值，格式細節（CIDR 位元數等）交給後端 SentinelQueryBuilder 統一驗證
     const subnetInput = document.createElement('input');
     subnetInput.type = 'text';
-    subnetInput.className = 'form-control';
-    subnetInput.style.maxWidth = '220px';
+    subnetInput.className = 'form-control lf-maxw-md';
     subnetInput.id = 'scan-subnet-input';
     subnetInput.placeholder = '網段，例：192.168.0';
     row.appendChild(subnetInput);
 
     const granularitySelect = document.createElement('select');
-    granularitySelect.className = 'form-select';
+    granularitySelect.className = 'form-select w-auto';
     // 寬度依選項內容自動撐開：Bootstrap 的 form-select 預設 width:100%，在這一列會被壓到
     // 固定上限而截斷最長的選項文字（「每段 254 台（預設）」）。改用 auto 交給瀏覽器算，
     // 換字型或使用者放大字級都不會再截斷，不必回頭調魔術數字。
-    granularitySelect.style.width = 'auto';
     granularitySelect.id = 'scan-granularity-select';
     granularitySelect.appendChild(new Option('每段 254 台（預設）', '24', true, true));
     granularitySelect.appendChild(new Option('每段 62 台（最細）', '26'));
     row.appendChild(granularitySelect);
 
     const concurrencySelect = document.createElement('select');
-    concurrencySelect.className = 'form-select';
-    concurrencySelect.style.width = 'auto';
+    concurrencySelect.className = 'form-select w-auto';
     concurrencySelect.id = 'scan-concurrency-select';
     concurrencySelect.appendChild(new Option('單一查詢（預設）', '1', true, true));
     concurrencySelect.appendChild(new Option('同時 2 個查詢', '2'));
     concurrencySelect.appendChild(new Option('同時 3 個查詢', '3'));
     row.appendChild(concurrencySelect);
 
-    const scanButton = document.createElement('button');
-    scanButton.type = 'button';
-    scanButton.className = 'btn btn-primary';
-    scanButton.textContent = '掃描匯入';
+    const scanStatus = document.createElement('div');
+    scanStatus.id = 'scan-picker-status';
+    scanStatus.className = 'mt-2';
+
+    const scanButton = button('掃描匯入', { variant: 'primary', size: null, opens: 'dialog' });
     scanButton.addEventListener('click', () => {
+        scanStatus.replaceChildren();
         const sentinel = discoverableSentinels.find(s => s.name === select.value);
         const subnetPrefix = subnetInput.value.trim();
         const granularity = granularitySelect.value;
         const concurrency = parseInt(concurrencySelect.value, 10) || 1;
         if (!subnetPrefix) {
-            toast('請輸入要掃描的網段', 'warning');
+            scanStatus.replaceChildren(statusNote('warning', '請輸入要掃描的網段'));
             return;
         }
         if (sentinel) openWizard(sentinel, subnetPrefix, granularity, concurrency);
@@ -112,12 +119,13 @@ function renderScanPicker(allSentinels) {
     row.appendChild(scanButton);
 
     scanPicker.appendChild(row);
+    scanPicker.appendChild(scanStatus);
     scanPicker.appendChild(pickerHint('網段事件量大時選較細的粒度可避免安靜主機被吵雜主機擠掉，代價是掃描時間變長。併發會同時對這台 Sentinel 開多條查詢（各自獨立登入、節流間隔各自計算）；只掃單一網段時併發沒有作用。'));
 }
 
 function pickerHint(text) {
     const p = document.createElement('p');
-    p.className = 'text-muted small mb-0';
+    p.className = 'lf-text-meta mb-0';
     p.textContent = text;
     return p;
 }
@@ -154,12 +162,13 @@ let wizardTitle = null;
 let wizardHint = null;
 let wizardBackButton = null;
 let wizardPrimaryButton = null;
+let wizardDonePane = null;
 
-let wizardPane = 'subnets';       // 'subnets' | 'groups'
+let wizardPane = 'subnets';       // 'subnets' | 'groups' | 'done'
 let wizardScan = null;            // 最近一次掃描結果（NetiqScanResultDto）
 let wizardServer = null;          // 目前掃描的 Sentinel 名稱
 
-let pollTimer = null;
+let pollHandle = null;   // pollWhile 的控制代碼
 let currentJobId = null;
 
 /**
@@ -169,9 +178,9 @@ let currentJobId = null;
  *   會去啟動新掃描並吃到後端「已有掃描進行中」，使用者被鎖到工作自然結束為止。
  */
 function stopPolling(forget = true) {
-    if (pollTimer) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
+    if (pollHandle) {
+        pollHandle.stop();
+        pollHandle = null;
     }
     if (forget) {
         currentJobId = null;
@@ -190,6 +199,13 @@ function bindWizardControls() {
     wizardBackButton = document.getElementById('wizard-back');
     wizardPrimaryButton = document.getElementById('wizard-primary');
 
+    // 匯入完成畫面：精靈最後一步的結果區（匯入台數、分組結果與下一步）
+    wizardDonePane = document.createElement('div');
+    wizardDonePane.id = 'wizard-pane-done';
+    wizardDonePane.className = 'd-none';
+    wizardDonePane.setAttribute('aria-live', 'polite');
+    document.getElementById('wizard-pane-groups').after(wizardDonePane);
+
     wizardBackButton.addEventListener('click', () => {
         if (wizardPane !== 'groups') return;
         wizardPane = 'subnets';
@@ -199,6 +215,8 @@ function bindWizardControls() {
     wizardPrimaryButton.addEventListener('click', () => {
         if (wizardPane === 'subnets') {
             wizardAdvanceToGroups();
+        } else if (wizardPane === 'done') {
+            wizardModal.hide();
         } else {
             wizardSubmitImport();
         }
@@ -239,10 +257,7 @@ function renderScanProgress(jobId, stage, hostsFound) {
     const stageText = stage || '掃描中';
     renderSpinner(statusWrap, `${stageText}（已發現 ${hostsFound} 台）…`);
 
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-sm btn-outline-danger';
-    cancelBtn.textContent = '取消掃描';
+    const cancelBtn = button('取消掃描', { variant: 'outline-danger' });
     cancelBtn.addEventListener('click', async () => {
         cancelBtn.disabled = true;
         cancelBtn.textContent = '取消中…';
@@ -262,16 +277,21 @@ function startPolling(jobId, { resume = false } = {}) {
     currentJobId = jobId;
     renderScanProgress(jobId, resume ? '接續先前的掃描…' : '主掃描中', 0);
 
+    // 連續失敗計數：單次暫時性錯誤（網路、5xx、逾時）不放棄，後端掃描仍在跑，丟掉 jobId 會讓使用者被鎖到工作結束
+    let consecutiveFailures = 0;
+    // pollWhile 的約定：回傳 false 即停止輪詢；例外一律在這裡處理（連續失敗計數），不外擲
     const poll = async () => {
-        if (currentJobId !== jobId) return;
+        if (currentJobId !== jobId) return false;
         try {
-            const job = await api.get(`/api/admin/netiq/scan/${jobId}`);
-            if (currentJobId !== jobId) return;
+            const job = await api.get(`/api/admin/netiq/scan/${jobId}`, { silent: true, background: true });
+            if (currentJobId !== jobId) return false;
+            consecutiveFailures = 0;
 
             if (job.status === 'running') {
                 renderScanProgress(jobId, job.stage, job.hostsFound);
-                pollTimer = setTimeout(poll, 2000);
-            } else if (job.status === 'completed') {
+                return true;
+            }
+            if (job.status === 'completed') {
                 stopPolling();
                 wizardScan = job.result;
                 // 續看情境：結果屬於啟動掃描當下的 Sentinel，精靈標題不能跟著重開時的新選擇走
@@ -289,14 +309,31 @@ function startPolling(jobId, { resume = false } = {}) {
                 stopPolling();
                 wizardModal.hide();
             }
-        } catch {
-            // 輪詢遇到「工作不存在或已逾期」的錯誤（例如站台重啟）由 api.js 顯示訊息，停止輪詢
-            stopPolling();
-            wizardModal.hide();
+            return false;   // 其餘（含未知）狀態不續排
+        } catch (error) {
+            if (currentJobId !== jobId) return false;
+            // 後端對「掃描工作不存在或已逾期」回 HTTP 400＋validation_failed（亦相容 404／not_found）；
+            // 只有這種明確回應才放棄工作，其餘錯誤累計連續失敗次數
+            const jobGone = (error?.status === 400 && error?.code === 'validation_failed')
+                || error?.status === 404 || error?.code === 'not_found';
+            if (jobGone) {
+                if (error.message) toast(error.message, 'danger');
+                stopPolling();
+                wizardModal.hide();
+                return false;
+            }
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= 3) {
+                toast('暫時無法取得掃描進度，請稍後重新開啟精靈', 'danger');
+                stopPolling(false);
+                wizardModal.hide();
+                return false;
+            }
+            return true;
         }
     };
 
-    pollTimer = setTimeout(poll, 2000);
+    pollHandle = pollWhile(poll, 2000);
 }
 
 async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrency = 1) {
@@ -359,23 +396,14 @@ function renderCoverageNote() {
     const warningsEl = document.getElementById('wizard-warnings');
     warningsEl.replaceChildren();
     if (wizardScan.warnings && wizardScan.warnings.length > 0) {
-        const box = document.createElement('div');
-        box.className = 'alert alert-warning small mb-0';
-        const list = document.createElement('ul');
-        list.className = 'mb-0 ps-3';
-        for (const warning of wizardScan.warnings) {
-            const item = document.createElement('li');
-            item.textContent = warning;
-            list.appendChild(item);
-        }
-        box.appendChild(list);
-        warningsEl.appendChild(box);
+        // 每則掃描警告一條 statusNote（warning 型）
+        for (const warning of wizardScan.warnings) warningsEl.appendChild(statusNote('warning', warning));
     }
 }
 
 function wizardNote(text) {
     const p = document.createElement('p');
-    p.className = 'text-muted small';
+    p.className = 'lf-text-meta';
     p.textContent = text;
     return p;
 }
@@ -383,6 +411,7 @@ function wizardNote(text) {
 function renderWizardPane() {
     document.getElementById('wizard-pane-subnets').classList.toggle('d-none', wizardPane !== 'subnets');
     document.getElementById('wizard-pane-groups').classList.toggle('d-none', wizardPane !== 'groups');
+    wizardDonePane.classList.toggle('d-none', wizardPane !== 'done');
 
     wizardBackButton.classList.toggle('d-none', wizardPane !== 'groups');
     wizardHint.textContent = '';
@@ -391,15 +420,37 @@ function renderWizardPane() {
         wizardTitle.textContent = `從「${wizardServer}」掃描匯入`;
         wizardPrimaryButton.textContent = '下一步';
         updateSubnetSelectionHint();
-    } else {
+    } else if (wizardPane === 'groups') {
         wizardTitle.textContent = '指派網段所屬主機群組';
         wizardPrimaryButton.textContent = '完成匯入';
+    } else {
+        wizardTitle.textContent = '匯入完成';
+        wizardPrimaryButton.textContent = '關閉';
     }
+}
+
+function renderImportDone(result) {
+    const summary = document.createElement('p');
+    summary.className = 'mb-2';
+    summary.textContent = `已匯入 ${result.importedCount} 台，分入 ${result.groupCount} 個群組（未分組 ${result.ungroupedCount} 台）`;
+
+    const detail = wizardNote(`新增 ${result.added}、更新 ${result.updated}` +
+        (result.revived > 0 ? `、復活 ${result.revived}` : '') + '。既有主機的群組維持原樣。');
+
+    const next = document.createElement('p');
+    next.className = 'mb-0';
+    next.append('下一步：');
+    const link = document.createElement('a');
+    link.href = appUrl('/admin/groups');
+    link.textContent = '設定群組授權';
+    next.append(link, '——讓部門使用者看得到這些主機。');
+
+    wizardDonePane.replaceChildren(summary, detail, next);
 }
 
 function wizardAdvanceToGroups() {
     if (selectedWizardIps().length === 0) {
-        toast('請至少勾選一台主機', 'warning');
+        wizardHint.replaceChildren(statusNote('warning', '請至少勾選一台主機'));
         return;
     }
     wizardPane = 'groups';
@@ -410,6 +461,7 @@ function wizardAdvanceToGroups() {
 async function wizardSubmitImport() {
     const selectedIps = selectedWizardIps();
     const groupAssignments = collectGroupAssignments();
+    if (!groupAssignments) return;
 
     const restore = withBusy(wizardPrimaryButton, '匯入中');
     try {
@@ -420,9 +472,10 @@ async function wizardSubmitImport() {
             os: document.getElementById('wizard-os').value,
             tier: document.getElementById('wizard-tier').value
         });
-        toast(`已匯入：新增 ${result.added}、更新 ${result.updated}` +
-              (result.revived > 0 ? `、復活 ${result.revived}` : ''), 'success', 6000);
-        wizardModal.hide();
+        toast(`已匯入 ${result.importedCount} 台`, 'success');
+        renderImportDone(result);
+        wizardPane = 'done';
+        renderWizardPane();
         // 匯入會改變主機數，Sentinel 清單（含主機數欄）要跟著更新——由 netiq.js 重載，
         // 它會在完成後回頭呼叫 refreshScanPicker
         await onSentinelsChanged?.();
@@ -445,7 +498,7 @@ function renderSubnetSelection() {
     container.replaceChildren();
 
     const total = document.createElement('div');
-    total.className = 'small text-muted mb-2';
+    total.className = 'lf-text-meta mb-2';
     total.textContent = `共掃描到 ${wizardScan.totalCount} 台，分佈於 ${wizardScan.subnets.length} 個網段`;
     container.appendChild(total);
 
@@ -455,8 +508,7 @@ function renderSubnetSelection() {
         details.open = subnet.hosts.length <= WIZARD_SUBNET_COLLAPSE_THRESHOLD;
 
         const summary = document.createElement('summary');
-        summary.className = 'px-2 py-1 small';
-        summary.style.cursor = 'pointer';
+        summary.className = 'px-2 py-1 lf-text-meta lf-pointer';
 
         const segBox = document.createElement('input');
         segBox.type = 'checkbox';
@@ -477,10 +529,7 @@ function renderSubnetSelection() {
 
         const body = document.createElement('div');
         // 多欄 grid 取代原本一台一列的直排——網段常有數十台，直排要捲很久
-        body.className = 'px-2 pb-2';
-        body.style.display = 'grid';
-        body.style.gridTemplateColumns = 'repeat(auto-fill, minmax(240px, 1fr))';
-        body.style.columnGap = '0.75rem';
+        body.className = 'px-2 pb-2 lf-wizard-host-grid';
         for (const host of subnet.hosts) {
             body.appendChild(wizardHostRow(host));
         }
@@ -492,7 +541,7 @@ function renderSubnetSelection() {
 
 function wizardHostRow(host) {
     const row = document.createElement('div');
-    row.className = 'd-flex align-items-center gap-1 py-1 small text-truncate';
+    row.className = 'd-flex align-items-center gap-1 py-1 text-truncate';
     // title 掛在整列而非只掛名稱 span：名稱常被截斷但可視寬度只佔一小塊，
     // 掛在單一 span 上要滑鼠精準停在文字正上方才會出現，掛整列讓滑到 checkbox 旁邊
     // 空白處也看得到完整「IP＋主機名稱」（子元素如「可復活」徽章自己的 title 仍優先顯示，不受影響）。
@@ -558,7 +607,7 @@ async function renderGroupAssignment() {
         row.dataset.cidr = subnet.cidr;
 
         const labelCol = document.createElement('div');
-        labelCol.className = 'col-4 small';
+        labelCol.className = 'col-4 lf-text-label';
         labelCol.textContent = `${subnet.cidr}（${selectedInSubnet} 台）`;
         row.appendChild(labelCol);
 
@@ -585,7 +634,9 @@ async function renderGroupAssignment() {
 
         select.addEventListener('change', () => {
             newNameInput.classList.toggle('d-none', select.value !== 'new');
+            clearAssignmentError(row);
         });
+        newNameInput.addEventListener('input', () => clearAssignmentError(row));
 
         container.appendChild(row);
     }
@@ -595,23 +646,51 @@ async function renderGroupAssignment() {
     }
 }
 
+function clearAssignmentError(row) {
+    for (const el of row.querySelectorAll('select, input')) clearFieldError(el);
+}
+
+function markAssignmentError(row, field, message) {
+    setFieldError(field, message).classList.add('d-block');
+}
+
+/**
+ * 收集各網段的群組指派；任一列不合（新群組沒填名稱、既有群組沒選到）就標出欄位、
+ * 捲到並 focus 第一個錯誤列，回傳 null 不送出——不再把它默默改成未分組。
+ */
 function collectGroupAssignments() {
     const assignments = [];
+    let firstInvalid = null;
     for (const row of document.querySelectorAll('#wizard-group-assign > .row[data-cidr]')) {
-        const mode = row.querySelector('.lf-wizard-group-mode').value;
+        clearAssignmentError(row);
+        const select = row.querySelector('.lf-wizard-group-mode');
+        const mode = select.value;
         const assignment = { cidr: row.dataset.cidr, mode: 'skip' };
 
         if (mode.startsWith('existing:')) {
-            assignment.mode = 'existing';
-            assignment.hostGroupId = Number(mode.split(':')[1]);
-        } else if (mode === 'new') {
-            const name = row.querySelector('.lf-wizard-group-new').value.trim();
-            if (name) {
-                assignment.mode = 'new';
-                assignment.newGroupName = name;
+            const groupId = Number(mode.split(':')[1]);
+            if (!(groupId > 0)) {
+                markAssignmentError(row, select, '請選擇群組');
+                firstInvalid ??= select;
             }
+            assignment.mode = 'existing';
+            assignment.hostGroupId = groupId;
+        } else if (mode === 'new') {
+            const input = row.querySelector('.lf-wizard-group-new');
+            const name = input.value.trim();
+            if (!name) {
+                markAssignmentError(row, input, '請輸入新群組名稱');
+                firstInvalid ??= input;
+            }
+            assignment.mode = 'new';
+            assignment.newGroupName = name;
         }
         assignments.push(assignment);
+    }
+    if (firstInvalid) {
+        firstInvalid.scrollIntoView({ block: 'center' });
+        firstInvalid.focus();
+        return null;
     }
     return assignments;
 }

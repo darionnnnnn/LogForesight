@@ -1,3 +1,8 @@
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
+using LogForesight.Core.Persistence.Sql;
+using LogForesight.Core.Service;
+using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Repositories;
 
@@ -15,10 +20,17 @@ public class ReportService
     private readonly IIssueAggregateQuery _aggregates;
     private readonly ISystemSettingsService _systemSettings;
 
+    private readonly SummaryCache _summaryCache;
+    private readonly IIssueExclusionSource _exclusions;
+    private readonly SqlPerformanceMonitor _performance;
+    private readonly ScheduleOptionsStore? _scheduleOptions;
+
     public ReportService(
         IRecordRepository repository, IHostStore hosts, IVisibilityService visibility,
         HandlingHistoryQueryService handling, IssueRankingBuilder issueRanking, ISystemSettingsStore settings,
-        IIssueAggregateQuery aggregates, ISystemSettingsService systemSettings)
+        IIssueAggregateQuery aggregates, ISystemSettingsService systemSettings,
+        SummaryCache summaryCache, IIssueExclusionSource exclusions, SqlPerformanceMonitor performance,
+        ScheduleOptionsStore? scheduleOptions = null)
     {
         _repository = repository;
         _hosts = hosts;
@@ -28,11 +40,75 @@ public class ReportService
         _settings = settings;
         _aggregates = aggregates;
         _systemSettings = systemSettings;
+        _summaryCache = summaryCache;
+        _exclusions = exclusions;
+        _performance = performance;
+        // 資料完整度「應有資料的最後一天」依排程窗口判定；沒給（測試）時退回「昨天」
+        _scheduleOptions = scheduleOptions;
     }
 
     public ReportSummaryDto GetSummary(DateTime from, DateTime to, string? handlingScope = null, string? compare = null)
     {
         if (to < from) (from, to) = (to, from);
+
+        // 整包回應快取（批次F）：鍵含可見主機集合，不同授權範圍各自一份。
+        // 可見主機在這裡取一次就傳給 BuildSummary——為了組鍵而多走訪一次整份主機表
+        // 會撞破 GetAllCallCount 的效能契約（ReportServiceTests 有測試釘住）。
+        var visibleHosts = _visibility.GetVisibleHosts();
+        // 靜音排除條件本次請求只取一次：快取鍵與 BuildSummary 內全部查詢共用同一份
+        var exclusion = _exclusions.Current();
+        return _summaryCache.GetOrAdd(
+            SummaryCache.KeyOf("report", $"{from:yyyyMMdd}|{to:yyyyMMdd}|{handlingScope}|{compare}|{exclusion.CacheToken}",
+                visibleHosts.Select(h => h.HostId).ToList()),
+            () => BuildSummary(from, to, handlingScope, compare, visibleHosts, exclusion, out _, out _));
+    }
+
+    /// <summary>
+    /// 報表 CSV 匯出（F20-4）：各表的完整資料，不是畫面上的 Top 10。
+    /// 走與 <see cref="GetSummary"/> 同一段 <c>BuildSummary</c>（同一組查詢、同一份可見範圍與靜音排除、同一個排序），
+    /// 只是多取出沒被截成 Top 10 的完整排行；不經快取（匯出少見，且要拿到完整清單）。
+    /// 列數超過 <see cref="ReportCsv.MaxRows"/> 擲驗證錯誤，要求縮小期間。
+    /// </summary>
+    public ReportCsvTable GetCsvTable(string table, DateTime from, DateTime to, string? handlingScope = null, string? compare = null)
+    {
+        if (to < from) (from, to) = (to, from);
+        var visibleHosts = _visibility.GetVisibleHosts();
+        var exclusion = _exclusions.Current();
+        var summary = BuildSummary(from, to, handlingScope, compare, visibleHosts, exclusion, out var fullHosts, out var fullIssues);
+
+        ReportCsvTable result;
+        switch (table)
+        {
+            case ReportCsv.TableTrend:
+                result = new ReportCsvTable(
+                    new[] { "日期", "高風險", "中風險", "錯誤數" },
+                    summary.Trend.Select(p => (IReadOnlyList<object?>)new object?[] { p.Date, p.HighRisk, p.MediumRisk, p.ErrorCount }).ToList());
+                break;
+            case ReportCsv.TableHosts:
+                result = new ReportCsvTable(
+                    new[] { "主機", "顯示名稱", "高風險日", "中風險日", "關聯訊號日", "最新風險等級", "最新狀況" },
+                    fullHosts.Select(h => (IReadOnlyList<object?>)new object?[]
+                        { h.HostName, h.DisplayName, h.HighRiskDays, h.MediumRiskDays, h.CorrelationDays, h.LatestRiskLevel, h.LatestHeadline }).ToList());
+                break;
+            case ReportCsv.TableIssues:
+                result = new ReportCsvTable(
+                    new[] { "問題", "來源", "事件編號", "分數", "分類", "最高嚴重度", "主機數", "風險日數", "事件次數", "首見", "最近出現" },
+                    fullIssues.Select(i => (IReadOnlyList<object?>)new object?[]
+                        { i.IssueLabel, i.Source, i.EventId, Math.Round(i.PriorityScore, 0), i.Category, i.MaxSeverity,
+                          i.HostCount, i.DayCount, i.TotalCount, string.IsNullOrEmpty(i.FleetFirstSeen) ? i.FirstSeen : i.FleetFirstSeen, i.LastSeen }).ToList());
+                break;
+            default:
+                throw DomainException.Validation($"沒有這張報表表格：{table}。可用：{ReportCsv.TableTrend}、{ReportCsv.TableHosts}、{ReportCsv.TableIssues}。");
+        }
+
+        ReportCsv.RequireWithinLimit(result.Rows.Count);
+        return result;
+    }
+
+    private ReportSummaryDto BuildSummary(
+        DateTime from, DateTime to, string? handlingScope, string? compare, List<WebHost> visibleHosts,
+        IssueExclusion exclusion, out List<DashboardHostDto> fullHostRanking, out IReadOnlyList<IssueRankingDto> fullIssueRanking)
+    {
 
         var (previousFrom, previousTo, actualComparisonMode) = CalculateComparisonPeriod(from, to, compare);
         var retentionDays = _settings.Get().RetentionDays;
@@ -45,18 +121,19 @@ public class ReportService
         var scope = HandlingHistoryQueryService.HandlingScopes.Normalize(handlingScope);
 
         List<DailyAnalysisRecord>? recordsForTodo = null;
-        var visibleHosts = _visibility.GetVisibleHosts();
         var hostIds = visibleHosts.Select(h => h.HostId).ToList();
 
         ReportKpiDto kpi;
         List<ReportTrendPointDto> trend;
+        List<ReportTrendPointDto> previousTrend;
+        // 前期逐日長度與本期相同（去年同期跨閏日時兩期天數可能差一天，以本期為準）
+        var trendLength = (to.Date - from.Date).Days + 1;
+        var previousTrendTo = previousFrom.Date.AddDays(trendLength - 1);
         List<DashboardHostDto> ranked;
         HandlingTodoDto? handlingDto = null;
 
-        var visibleDayRiskLevels = _systemSettings.GetVisibleDayRiskLevels();
-        var riskLevels = RecordRepository.ResolveDayRiskLevels(visibleDayRiskLevels, null);
-        var visibleSeverities = RecordRepository.ParseVisibleSeverities(_systemSettings.GetVisibleSeverities());
-        var nothingVisible = riskLevels != null && riskLevels.Count == 0;
+        var (riskLevels, visibleSeverities, nothingVisible) = RecordRepository.ResolveVisibility(
+            _systemSettings.GetVisibleDayRiskLevels(), _systemSettings.GetVisibleSeverities());
 
         if (scope == HandlingHistoryQueryService.HandlingScopes.All)
         {
@@ -64,6 +141,7 @@ public class ReportService
             {
                 kpi = new ReportKpiDto();
                 trend = BuildTrendFromAggregate(new List<TrendAggregate>(), from, to);
+                previousTrend = BuildTrendFromAggregate(new List<TrendAggregate>(), previousFrom, previousTrendTo);
                 ranked = new List<DashboardHostDto>();
                 handlingDto = new HandlingTodoDto();
             }
@@ -72,7 +150,7 @@ public class ReportService
                 // 本期＋前期一次取回（回饋二十七輪作業 F3）：EF 端是合併查詢，
                 // 少一半的 KPI 往返；測試替身走介面預設實作（呼叫兩次單期），語意相同
                 var (kpiAgg, kpiAggPrev) = _aggregates.AggregateReportKpiPair(
-                    from, to, previousFrom, previousTo, hostIds, riskLevels, visibleSeverities);
+                    exclusion, from, to, previousFrom, previousTo, hostIds, riskLevels, visibleSeverities);
 
                 kpi = new ReportKpiDto
                 {
@@ -85,16 +163,22 @@ public class ReportService
                     CoverageGapDays = kpiAgg.CoverageGapDays
                 };
 
-                var trendAgg = _aggregates.AggregateReportTrend(from, to, hostIds, riskLevels, visibleSeverities);
+                var trendAgg = _aggregates.AggregateReportTrend(exclusion, from, to, hostIds, riskLevels, visibleSeverities);
                 trend = BuildTrendFromAggregate(trendAgg, from, to);
+                // 前期沿用同一個聚合查詢；整段超出保留期時不查（下方統一清成空陣列）
+                previousTrend = outOfRetention
+                    ? new List<ReportTrendPointDto>()
+                    : BuildTrendFromAggregate(
+                        _aggregates.AggregateReportTrend(exclusion, previousFrom, previousTrendTo, hostIds, riskLevels, visibleSeverities),
+                        previousFrom, previousTrendTo);
 
                 // 排序規則與 BuildHostRanking 一致：高風險日 → 關聯日 → 中風險日。
-                var hostRiskAgg = _aggregates.AggregateByHost(from, to, hostIds, riskLevels: riskLevels, visibleSeverities: visibleSeverities);
+                var hostRiskAgg = _aggregates.AggregateByHost(exclusion, from, to, hostIds, riskLevels: riskLevels, visibleSeverities: visibleSeverities);
                 // 用手上這份 visibleHosts 建索引，不再多打一次整份主機表（回饋二十七輪作業 F）：
                 // 聚合本身就是以 hostIds（＝可見主機）為範圍查的，索引不可能需要範圍外的主機
                 var hostsById = visibleHosts.ToDictionary(h => h.HostId);
                 ranked = RecordStatsBuilder.BuildHostRanking(hostRiskAgg, hostsById);
-                handlingDto = _handling.GetTodoByRange(from, to, riskLevels);
+                handlingDto = _handling.GetTodoByRange(exclusion, from, to, riskLevels);
             }
             // 待辦走 GetTodoByRange（見下方 Handling 欄位），這條分支從頭到尾不載入任何紀錄
         }
@@ -104,27 +188,47 @@ public class ReportService
             // 非 actionable（低風險）紀錄，先在 SQL 端濾掉就不必把整段期間載進記憶體——
             // 90 天區間下低風險列占絕大多數。與可見等級的交集由 QueryLightweight 既有機制處理。
             var actionableLevels = new[] { RiskLevels.High, RiskLevels.Medium };
-            var records = _handling.FilterByScope(
-                _repository.QueryLightweight(new RecordQueryFilter { From = from, To = to, RiskLevels = actionableLevels }), scope);
+            // 非全部範圍是報表最慢的一段（載紀錄＋三張處理表＋逐日推導），埋點讓系統健康頁的慢查詢清單看得到它
+            using var scopeFilterTiming = _performance.Measure("report:scope-filter");
+            // 兩期相鄰（預設的「前一段等長期間」）時合併成一次查詢再依日期切開，處理表也只載入一次、兩期共用；
+            // 兩期之間有空隔（「去年同期」）時合併會把中間整年一起撈回，反而更慢，維持兩期各查各的。
+            List<DailyAnalysisRecord> records, previousRecords;
+            if (previousTo.Date >= from.Date.AddDays(-1))
+            {
+                var minFrom = previousFrom < from ? previousFrom : from;
+                var all = _repository.QueryLightweight(new RecordQueryFilter { From = minFrom, To = to, RiskLevels = actionableLevels });
+                var current = all.Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date).ToList();
+                var previous = all.Where(r => r.Date.Date >= previousFrom.Date && r.Date.Date <= previousTo.Date).ToList();
+                var ctx = _handling.LoadScopeContext(all);   // all 已只含高／中風險
+                records = _handling.FilterByScope(exclusion, current, scope, ctx);
+                previousRecords = _handling.FilterByScope(exclusion, previous, scope, ctx);
+            }
+            else
+            {
+                records = _handling.FilterByScope(
+                    exclusion, _repository.QueryLightweight(new RecordQueryFilter { From = from, To = to, RiskLevels = actionableLevels }), scope);
+                previousRecords = _handling.FilterByScope(
+                    exclusion, _repository.QueryLightweight(new RecordQueryFilter { From = previousFrom, To = previousTo, RiskLevels = actionableLevels }), scope);
+            }
             recordsForTodo = records;
-
-            var previousRecords = _handling.FilterByScope(
-                _repository.QueryLightweight(new RecordQueryFilter { From = previousFrom, To = previousTo, RiskLevels = actionableLevels }), scope);
 
             // 同上：QueryLightweight 已套可見範圍（RecordRepository.ApplyVisibility），
             // 撈回來的紀錄其主機必然在 visibleHosts 裡，不必再載一次整份主機表
             var hostsByName = visibleHosts.ToDictionary(h => h.HostName, StringComparer.OrdinalIgnoreCase);
             ranked = RecordStatsBuilder.BuildHostRanking(records, hostsByName);
-            kpi = BuildKpi(records, previousRecords);
+            kpi = BuildKpi(exclusion, records, previousRecords);
             trend = BuildTrend(records, from, to);
+            previousTrend = BuildTrend(previousRecords, previousFrom, previousTrendTo);
         }
 
         var allIssueRanked = _issueRanking.Build(
-            from, to, hostIds, visibleHosts.Count, visibleHosts);
+            exclusion, from, to, hostIds, visibleHosts.Count, visibleHosts);
         // §10.6：全部主機都已有結論的問題不佔用排行版面（與儀表板重點問題卡同一套規則）
         var (issueRanked, concludedIssueCount) = IssueRankingBuilder.ExcludeConcluded(allIssueRanked);
 
         var statsPending = _issueRanking.StatsPending();
+        fullHostRanking = ranked;
+        fullIssueRanking = issueRanked;
 
         var dto = new ReportSummaryDto
         {
@@ -137,13 +241,7 @@ public class ReportService
             RetentionDays = retentionDays,
             Kpi = kpi,
             Trend = trend,
-            // 風險類型分布走 SQL 端聚合（回饋十九輪批次D、二十輪批次B），與儀表板同一個查詢方法。
-            // 刻意**不套用 handlingScope**——與下方問題排行同一個理由（見該處註解與前端
-            // category-subtitle 的說明文字）：這裡是跨主機跨日的獨立投影，母體與「顯示範圍」
-            // 篩的日層級處理狀態不是同一件事
-            Categories = RecordStatsBuilder.BuildCategoryCards(nothingVisible
-                ? new List<CategoryAggregate>()
-                : _aggregates.AggregateByCategory(from, to, hostIds, visibleSeverities, riskLevels)),
+            PreviousTrend = outOfRetention ? new List<ReportPreviousTrendPointDto>() : ToPreviousTrend(previousTrend, retentionThreshold),
             HostRanking = ranked.Take(HostRankingLimit).ToList(),
             RankedHostCount = ranked.Count,
             Others = BuildOthers(ranked),
@@ -153,18 +251,71 @@ public class ReportService
             RankedIssueCount = issueRanked.Count,
             IssueOthers = BuildIssueOthers(issueRanked),
             ConcludedIssueCount = concludedIssueCount,
+            // 「N 個靜音中的問題未列出」：與問題排行同一段期間與可見主機
+            MutedIssueCount = _aggregates.CountCurrentlyMutedIssues(exclusion, from, to, hostIds, null, null),
             // #6 管理者指標：與儀表板同一來源（IVisibilityService／HandlingHistoryQueryService.GetTodo），
             // 兩頁的「主機總數」「處理進度」數字才不會各算各的
+            // 可見主機（VisibilityService 只回啟用中的主機，被合併的來源一律已停用，不會重複計）
             TotalHosts = visibleHosts.Count,
             // 背景整理中時問題排行的數字會偏低但看起來正常——必須說出來（G2）
             IssueStatsPending = statsPending.Pending,
             IssueStatsPendingHint = statsPending.Hint,
             Handling = scope == HandlingHistoryQueryService.HandlingScopes.All
                 ? handlingDto ?? new HandlingTodoDto()
-                : _handling.GetTodo(recordsForTodo!)
+                : _handling.GetTodo(exclusion, recordsForTodo!),
+            Coverage = BuildCoverage(exclusion, from, to, visibleHosts)
         };
 
         return dto;
+    }
+
+    /// <summary>
+    /// 資料完整度：不論顯示範圍、風險等級篩選都算同一份（完整度與處理狀態無關）。
+    /// 缺漏主機日與缺口紀錄由同一個聚合、同一個母體（啟用、未合併主機的日誌分析紀錄）一次算出。
+    /// </summary>
+    private ReportCoverageDto BuildCoverage(
+        IssueExclusion exclusion, DateTime from, DateTime to, List<WebHost> visibleHosts)
+    {
+        var activeIds = visibleHosts.Where(h => h.Active && h.MergedInto == null).Select(h => h.HostId).ToList();
+        // 不看 nothingVisible：管理者把風險等級全部隱藏時，資料有沒有收齊仍是同一個答案
+        if (activeIds.Count == 0) return new ReportCoverageDto { NoData = true };
+
+        // 應有資料的最後一天＝ min(期間終點, 最近一個已結束窗口的目標日)：窗口跑完之前昨天本來就不該有資料，
+        // 缺漏只算到這一天、落後也以它判斷（窗口跑到一半時，還沒輪到的主機不算缺漏）
+        var schedule = _scheduleOptions?.Get();
+        var expectedDay = ScheduleCalculator.ExpectedLastDataDay(DateTime.Now, schedule?.Enabled == true, schedule?.Windows ?? new List<ScheduleWindow>());
+        var expectedLast = to.Date < expectedDay ? to.Date : expectedDay;
+        if (expectedLast < from.Date) return new ReportCoverageDto { NoData = true };   // 期間內還沒有任何一天應該有資料
+
+        var agg = _aggregates.AggregateReportCoverage(exclusion, from, expectedLast, activeIds);
+
+        return new ReportCoverageDto
+        {
+            MissingHostDays = agg.MissingHostDays + agg.GapRecords,
+            DataThrough = agg.DataThrough?.ToString("yyyy-MM-dd"),
+            Lagging = agg.DataThrough != null && agg.DataThrough.Value.Date < expectedLast,
+            NoData = agg.NoData
+        };
+    }
+
+    /// <summary>前期逐日點轉成帶 DayIndex 的形狀（第 0 天＝前期起日，與本期 Trend 同索引對齊）</summary>
+    /// <remarks>
+    /// 早於保留線的日子沒有資料，輸出 null 而不是 0（0 會讓前期線在保留線前畫成「沒有高風險」）；
+    /// 保留線當天算有資料。Date 為 yyyy-MM-dd，字串比較即日期比較。
+    /// </remarks>
+    private static List<ReportPreviousTrendPointDto> ToPreviousTrend(List<ReportTrendPointDto> points, DateTime retentionThreshold)
+    {
+        var thresholdKey = retentionThreshold.ToString("yyyy-MM-dd");
+        return points.Select((p, i) =>
+        {
+            var outside = string.CompareOrdinal(p.Date, thresholdKey) < 0;
+            return new ReportPreviousTrendPointDto
+            {
+                DayIndex = i, Date = p.Date,
+                HighRisk = outside ? null : p.HighRisk,
+                MediumRisk = outside ? null : p.MediumRisk
+            };
+        }).ToList();
     }
 
     private (DateTime previousFrom, DateTime previousTo, string comparisonMode) CalculateComparisonPeriod(DateTime from, DateTime to, string? compare)
@@ -216,7 +367,7 @@ public class ReportService
     }
 
     /// <summary>問題排行的「其他 N 個問題」彙總（§8-2）：尾端問題不隱形，同主機排行的作法</summary>
-    private static IssueRankingOthersDto? BuildIssueOthers(List<IssueRankingDto> ranked)
+    private static IssueRankingOthersDto? BuildIssueOthers(IReadOnlyList<IssueRankingDto> ranked)
     {
         var others = ranked.Skip(HostRankingLimit).ToList();
         if (others.Count == 0) return null;
@@ -229,13 +380,20 @@ public class ReportService
         };
     }
 
+    private static int CountUnmutedIssues(IssueExclusion exclusion, List<DailyAnalysisRecord> records) =>
+        records.Sum(r => r.TopIssues.Count(i => !exclusion.IsMuted(i.Source, i.EventId, r.Date)));
+
+    /// <summary>
+    /// 問題總數與 scope=all 的 SQL 聚合（<c>IssueExclusionSql</c>）同口徑：靜音中的問題不計入，
+    /// 讓同一份資料切換顯示範圍時「問題總數」不變。日數與主機數不受靜音影響，維持原本計算。
+    /// </summary>
     private static ReportKpiDto BuildKpi(
-        List<DailyAnalysisRecord> records, List<DailyAnalysisRecord> previous)
+        IssueExclusion exclusion, List<DailyAnalysisRecord> records, List<DailyAnalysisRecord> previous)
     {
         return new ReportKpiDto
         {
-            TotalIssues = records.Sum(r => r.TopIssues.Count),
-            TotalIssuesPrevious = previous.Sum(r => r.TopIssues.Count),
+            TotalIssues = CountUnmutedIssues(exclusion, records),
+            TotalIssuesPrevious = CountUnmutedIssues(exclusion, previous),
             HighRiskDays = records.Count(r => r.RiskLevel == RiskLevels.High),
             HighRiskDaysPrevious = previous.Count(r => r.RiskLevel == RiskLevels.High),
             AffectedHosts = records

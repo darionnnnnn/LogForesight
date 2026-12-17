@@ -150,26 +150,42 @@ public class RecordStorageShaperTests
     {
         var original = new DailyAnalysisRecord
         {
+            RecordId = 4201, // immutable SQL query metadata; deliberately not part of the storage payload
             Date = new DateTime(2026, 7, 20),
             HostId = 42,
             Host = "SRV-REFLECT",
+            LogSource = AnalysisLogSource.Netiq,
+            LatestNetiqAttemptStatus = "success",
+            PrtgBaselineRiskLevel = "低",
+            PrtgBaselineRiskBasis = "netiq-rule",
+            LatestNetiqAttemptAtUtc = new DateTime(2026, 7, 20, 0, 0, 0, DateTimeKind.Utc),
+            RiskReview = new HistoricalRiskReview { Version = 1, Reason = "review" },
             ErrorCount = 3,
             WarningCount = 2,
             AuditEventCount = 1,
             TrendAlerts = new List<string> { "trend-alert" },
             CorrelationAlerts = new List<string> { "corr-alert" },
+            TrendAlertRefs = new List<TrendAlertRef> { new() { Text = "trend-alert", IssueKey = "System|disk|153|Error" } },
+            CorrelationAlertRefs = new List<CorrelationAlertRef> { new() { Text = "corr-alert", PatternId = "pattern-1" } },
+            SuppressedTrendAlerts = new List<string> { "suppressed-trend" },
+            SuppressedCorrelationAlerts = new List<string> { "suppressed-corr" },
             RiskLevel = "低",
             RiskBasis = "rule:disk EventId 153",
             HiddenIssueCount = 2,
             Headline = "headline",
+            Brief = "brief",
             Summary = "summary",
             TrendAssessment = "assessment",
             Action = "action",
             AiAnalyzed = false,
             AiPending = true,
+            AiDegradedAttempts = 2,
             ScreenedTailCount = 7,
             ScreeningNotes = new List<string> { "note" },
+            ReportNotes = new List<string> { "report-note" },
             ReportFile = "report/path.txt",
+            PrtgReportEvidenceFingerprint = "report-evidence-fingerprint",
+            RiskReportPending = true,
             DataIncomplete = true,
             SecurityLogAvailable = false,
             UncoveredChecks = new List<string> { "uncovered" },
@@ -186,19 +202,28 @@ public class RecordStorageShaperTests
         var defaults = new DailyAnalysisRecord();
         foreach (var prop in typeof(DailyAnalysisRecord).GetProperties())
         {
+            // Transient immutable draft is JsonIgnore and intentionally never persisted by the shaper.
+            if (prop.Name == nameof(DailyAnalysisRecord.PendingRiskReportDraft)) continue;
             var fixtureValue = prop.GetValue(original);
             var defaultValue = prop.GetValue(defaults);
             Assert.False(Equals(fixtureValue, defaultValue),
                 $"fixture 的 {prop.Name} 仍是預設值——請在本測試的 original 物件裡設定非預設值，欄位保留比對才有效力");
+            // 清單欄位的預設值是「新的空清單」：兩個空清單不是同一個物件，上面的 Equals 會把它當成非預設，
+            // 之後的保留比對又是空對空——沒放內容的清單欄位漏複製也比不出來（已抑制的告警兩欄因此漏網）
+            if (fixtureValue is System.Collections.ICollection collection)
+                Assert.True(collection.Count > 0, $"fixture 的 {prop.Name} 是空集合——請放至少一筆，漏複製才比得出來");
         }
 
         var shaped = RecordStorageShaper.ForStorage(original);
 
         foreach (var prop in typeof(DailyAnalysisRecord).GetProperties())
         {
-            if (prop.Name == nameof(DailyAnalysisRecord.TopIssues) || prop.Name == nameof(DailyAnalysisRecord.DetailPruned))
+            // Transient immutable draft is JsonIgnore and intentionally never persisted by the shaper.
+            if (prop.Name == nameof(DailyAnalysisRecord.PendingRiskReportDraft)) continue;
+            if (prop.Name == nameof(DailyAnalysisRecord.TopIssues) || prop.Name == nameof(DailyAnalysisRecord.DetailPruned) ||
+                prop.Name == nameof(DailyAnalysisRecord.RecordId))
             {
-                continue; // TopIssues 是刻意改寫，DetailPruned 是 DB 專用旗標
+                continue; // TopIssues is intentionally shaped; RecordId is query-only; DetailPruned is DB-only.
             }
 
             var expected = prop.GetValue(original);
@@ -209,6 +234,7 @@ public class RecordStorageShaperTests
         // TopIssues 本身：筆數保留、samples 被精簡
         Assert.Equal(original.TopIssues.Count, shaped.TopIssues.Count);
         Assert.Empty(shaped.TopIssues[0].SampleMessages);
+        Assert.Equal(0, shaped.RecordId); // assigning a new shape must not carry the old SQL row identity
     }
 
     [Fact]

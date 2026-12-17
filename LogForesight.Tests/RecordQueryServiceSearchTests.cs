@@ -28,6 +28,7 @@ public class RecordQueryServiceSearchTests : IDisposable
     private readonly FakeSystemSettingsStore _settingsStore = new();
     private readonly FakeSystemSettingsService _severityVisibility = new();
     private readonly FakeIssueOwnerStore _issueOwners = new();
+    private readonly FakeWorkOrderStore _workOrders;
     private readonly RecordQueryServiceFacade _service;
     private readonly HandlingServiceFacade _handlingService;
 
@@ -38,6 +39,7 @@ public class RecordQueryServiceSearchTests : IDisposable
     public RecordQueryServiceSearchTests()
     {
         _recordStore = new EfAnalysisRecordStore(_fixture.NewContext, "test");
+        _workOrders = new FakeWorkOrderStore(_caseStore);
         var visibility = new AlwaysVisibleService(_hosts);
         var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
@@ -116,6 +118,27 @@ public class RecordQueryServiceSearchTests : IDisposable
             result.Items.Select(i => DateTime.Parse(i.Date)));
     }
 
+    /// <summary>只有 PRTG 訊號的主機日在清單標 PrtgOnly（畫面「PRTG」徽章）；日誌分析主機日不標</summary>
+    [Fact]
+    public void Search_PRTG獨立主機日標PrtgOnly_日誌分析主機日不標()
+    {
+        var log = AddHost("HOST-LOG");
+        var prtg = AddHost("HOST-PRTG");
+        AddRecord(log, Yesterday, "中");
+        Assert.True(_recordStore.AppendPrtgOnlyIfAbsent(prtg.HostId, prtg.HostName, Yesterday,
+            [new LogIssueSignature
+            {
+                LogName = "PRTG", Source = "PRTG:down", EventId = 0,
+                EntryType = LogForesight.Core.Models.LogEntryType.Warning, EventKey = "prtg:down:2001",
+                Severity = IssueSeverity.High, Count = 1
+            }], aiConfigured: false));
+
+        var result = _service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 });
+
+        Assert.True(Assert.Single(result.Items, i => i.HostName == "HOST-PRTG").PrtgOnly);
+        Assert.False(Assert.Single(result.Items, i => i.HostName == "HOST-LOG").PrtgOnly);
+    }
+
     [Fact]
     public void Search_無篩選條件_分頁正確()
     {
@@ -167,7 +190,7 @@ public class RecordQueryServiceSearchTests : IDisposable
         var issue = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 153,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         AddRecord(host, Yesterday, "高", issues: new[] { issue });
 
@@ -333,8 +356,10 @@ public class RecordQueryServiceSearchTests : IDisposable
     {
         var a = AddHost("HOST-A");
         var b = AddHost("HOST-B");
-        AddRecord(a, Yesterday.AddDays(-1), "高");
-        AddRecord(b, Yesterday, "低");
+        // 較舊的一天風險較低、較新的一天風險較高：預設緊急程度排序會把 HOST-B 排前面，日期升冪則是 HOST-A 在前。
+        // 狀態篩選未指定風險等級時只查高／中風險日（第 55 輪 D-1），所以兩天都用高／中。
+        AddRecord(a, Yesterday.AddDays(-1), "中");
+        AddRecord(b, Yesterday, "高");
         // Statuses 非空清單強制走慢速路徑（見類別註解）；未建立處理紀錄的日一律預設 open 外部狀態
         var result = _service.Search(new RecordSearchRequest
         {
@@ -389,7 +414,7 @@ public class RecordQueryServiceSearchTests : IDisposable
         var issue = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 153,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         AddRecord(host, Yesterday, "高", issues: new[] { issue });
 
@@ -417,7 +442,7 @@ public class RecordQueryServiceSearchTests : IDisposable
         var issue = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 153,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         AddRecord(host, Yesterday, "高", issues: new[] { issue });
 
@@ -429,13 +454,206 @@ public class RecordQueryServiceSearchTests : IDisposable
         Assert.Null(dto.CaseFirstLinkedDate);
     }
 
+    /// <summary>
+    /// 案件所屬交辦單（回饋第 47 輪 D-2c）：有單就帶單號給前端組單號連結；
+    /// 沒有案件時為 null（舊案件未整併也是 null，同一條路徑）。
+    /// </summary>
+    [Fact]
+    public void GetDetail_問題案件有交辦單時帶回單號_無案件時為null()
+    {
+        var host = AddHost("HOST-A");
+        var other = AddHost("HOST-B");
+        var issue = new LogIssueSignature
+        {
+            LogName = "System", Source = "disk", EventId = 153,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
+        };
+        AddRecord(host, Yesterday, "高", issues: new[] { issue });
+        AddRecord(other, Yesterday, "高", issues: new[] { issue });
+
+        _caseStore.Save(new IssueCase
+        {
+            CaseId = "case-wo", HostName = host.HostName, IssueKey = IssueSignatureKey.For(issue),
+            IssueLabel = "disk 153", Status = IssueHandlingStatuses.InProgress, WorkOrderId = 77,
+            FirstLinkedDate = Yesterday, LastLinkedDate = Yesterday,
+            CreatedAt = DateTime.Now, CreatedByAccount = "a", UpdatedAt = DateTime.Now
+        });
+
+        Assert.Equal(77, _service.GetDetail(host.HostId, Yesterday).TopIssues.Single().WorkOrderId);
+        Assert.Null(_service.GetDetail(other.HostId, Yesterday).TopIssues.Single().WorkOrderId);
+    }
+
     // ── 依問題視角（docs/archive/FEEDBACK-4-PLAN.md §4）─────────────────────────────────
 
     private static LogIssueSignature DiskIssue(IssueSeverity severity = IssueSeverity.High) => new()
     {
         LogName = "System", Source = "disk", EventId = 153,
-        EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = severity
+        EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = severity
     };
+
+    // ── 依問題視角展開列：一台主機一列（第 77 輪批次 B）───────────────────────
+
+    private static RecordSearchRequest IssueHosts(int page = 1, int pageSize = 50) =>
+        new() { Source = "disk", EventId = 153, Page = page, PageSize = pageSize };
+
+    [Fact]
+    public void IssueHosts_同主機多日合併成一列_天數與日期正確()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        var issue = DiskIssue();
+        AddRecord(a, Yesterday.AddDays(-2), "高", issues: new[] { issue });
+        AddRecord(a, Yesterday, "高", issues: new[] { issue });
+        AddRecord(b, Yesterday.AddDays(-1), "中", issues: new[] { DiskIssue(IssueSeverity.Medium) });
+
+        var result = _service.SearchIssueHosts(IssueHosts());
+
+        Assert.Equal(2, result.Total);
+        var first = result.Items[0];
+        Assert.Equal("HOST-A", first.HostName);
+        Assert.Equal(2, first.DayCount);
+        Assert.Equal(new[] { Yesterday.ToString("yyyy-MM-dd"), Yesterday.AddDays(-2).ToString("yyyy-MM-dd") }, first.Dates);
+        Assert.Equal("High", first.MaxSeverity);
+        var second = result.Items[1];
+        Assert.Equal(1, second.DayCount);
+        Assert.Equal("Medium", second.MaxSeverity);
+    }
+
+    /// <summary>與依問題那一列對帳：列數＝主機數、各列天數加總＝主機日數（同一組篩選下）</summary>
+    [Fact]
+    public void IssueHosts_與依問題列對帳_主機數與主機日數一致()
+    {
+        var issue = DiskIssue();
+        for (var h = 0; h < 5; h++)
+        {
+            var host = AddHost($"HOST-{h}");
+            for (var d = 0; d <= h; d++) AddRecord(host, Yesterday.AddDays(-d), d % 2 == 0 ? "高" : "中", issues: new[] { issue });
+        }
+        AddRecord(AddHost("OTHER"), Yesterday, "高", issues: new[] { Issue("cpu", 9, IssueSeverity.High, IssueCategory.Hardware) });
+
+        var group = _service.SearchByIssue(new RecordSearchRequest()).Items.Single(g => g.EventId == 153);
+        var rows = _service.SearchIssueHosts(IssueHosts(pageSize: 2));
+        var all = Enumerable.Range(1, 3).SelectMany(p => _service.SearchIssueHosts(IssueHosts(p, 2)).Items).ToList();
+
+        Assert.Equal(group.HostCount, rows.Total);
+        Assert.Equal(group.HostCount, all.Count);
+        Assert.Equal(group.DayCount, all.Sum(r => r.DayCount));
+        // 分頁接續：無重複無遺漏；排序天數多者在前
+        Assert.Equal(all.Count, all.Select(r => r.HostId).Distinct().Count());
+        Assert.Equal(all.Select(r => r.DayCount).OrderByDescending(x => x), all.Select(r => r.DayCount));
+    }
+
+    [Fact]
+    public void IssueHosts_同天數依最近出現日再依主機名排序()
+    {
+        var issue = DiskIssue();
+        AddRecord(AddHost("HOST-B"), Yesterday, "高", issues: new[] { issue });
+        AddRecord(AddHost("HOST-A"), Yesterday, "高", issues: new[] { issue });
+        AddRecord(AddHost("HOST-C"), Yesterday.AddDays(-3), "高", issues: new[] { issue });
+
+        var names = _service.SearchIssueHosts(IssueHosts()).Items.Select(r => r.HostName).ToList();
+
+        Assert.Equal(new[] { "HOST-A", "HOST-B", "HOST-C" }, names);
+    }
+
+    [Fact]
+    public void IssueHosts_日期標籤上限_十四與十五天兩側()
+    {
+        var issue = DiskIssue();
+        var fourteen = AddHost("HOST-14");
+        var fifteen = AddHost("HOST-15");
+        for (var d = 0; d < 14; d++) AddRecord(fourteen, Yesterday.AddDays(-d), "高", issues: new[] { issue });
+        for (var d = 0; d < 15; d++) AddRecord(fifteen, Yesterday.AddDays(-d), "高", issues: new[] { issue });
+
+        var rows = _service.SearchIssueHosts(new RecordSearchRequest
+        {
+            Source = "disk", EventId = 153, From = Yesterday.AddDays(-20), To = Yesterday
+        }).Items.ToDictionary(r => r.HostName);
+
+        Assert.Equal(14, rows["HOST-14"].Dates.Count);
+        Assert.Equal(0, rows["HOST-14"].MoreDays);
+        Assert.Equal(14, rows["HOST-15"].Dates.Count);
+        Assert.Equal(1, rows["HOST-15"].MoreDays);
+        Assert.Equal(15, rows["HOST-15"].DayCount);
+        Assert.True(rows["HOST-15"].OngoingAtPeriodEnd);
+    }
+
+    [Fact]
+    public void IssueHosts_處理概況三態與處理人同依問題列()
+    {
+        var processingHost = AddHost("HOST-P");
+        var resolvedHost = AddHost("HOST-R");
+        var unhandledHost = AddHost("HOST-U");
+        var handler = _users.Upsert(new WebUser { Account = "DOMAIN\\h", DisplayName = "小陳" });
+        var issue = DiskIssue();
+        AddRecord(processingHost, Yesterday, "高", issues: new[] { issue });
+        _caseStore.Save(new IssueCase
+        {
+            CaseId = "case-1", HostName = processingHost.HostName, IssueKey = IssueSignatureKey.For(issue),
+            IssueLabel = "disk 153", Status = IssueHandlingStatuses.InProgress, HandlerId = handler.UserId,
+            FirstLinkedDate = Yesterday, LastLinkedDate = Yesterday,
+            CreatedAt = DateTime.Now, CreatedByAccount = "a", UpdatedAt = DateTime.Now
+        });
+        AddRecord(resolvedHost, Yesterday, "高", issues: new[] { issue });
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = resolvedHost.HostName, Date = Yesterday, IssueKey = IssueSignatureKey.For(issue),
+            Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+        AddRecord(unhandledHost, Yesterday, "高", issues: new[] { issue });
+
+        var rows = _service.SearchIssueHosts(IssueHosts()).Items.ToDictionary(r => r.HostName);
+
+        Assert.Equal(HandlingStatuses.InProgress, rows["HOST-P"].Status);
+        Assert.Contains("小陳", rows["HOST-P"].HandlerName);
+        Assert.Equal(HandlingStatuses.Resolved, rows["HOST-R"].Status);
+        Assert.Equal(HandlingStatuses.Open, rows["HOST-U"].Status);
+        Assert.Null(rows["HOST-U"].HandlerName);
+    }
+
+    /// <summary>合併主機：墓碑與存活主機同一天各有一筆時只算一天、只出現一列（掛在存活主機名下）</summary>
+    [Fact]
+    public void IssueHosts_合併主機同一天只算一天()
+    {
+        var alive = AddHost("HOST-NEW");
+        var tomb = AddHost("HOST-OLD");
+        var issue = DiskIssue();
+        AddRecord(alive, Yesterday, "高", issues: new[] { issue });
+        AddRecord(tomb, Yesterday, "高", issues: new[] { issue });
+        AddRecord(tomb, Yesterday.AddDays(-1), "高", issues: new[] { issue });
+        tomb.MergedInto = alive.HostId;
+        tomb.Active = false;
+        _hosts.Upsert(tomb);
+
+        var row = Assert.Single(_service.SearchIssueHosts(IssueHosts()).Items);
+
+        Assert.Equal(alive.HostId, row.HostId);
+        Assert.Equal(2, row.DayCount);
+    }
+
+    [Fact]
+    public void IssueHosts_主機篩選只列範圍內主機()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        var issue = DiskIssue();
+        AddRecord(a, Yesterday, "高", issues: new[] { issue });
+        AddRecord(b, Yesterday, "高", issues: new[] { issue });
+
+        var result = _service.SearchIssueHosts(new RecordSearchRequest { Source = "disk", EventId = 153, HostIds = new List<long> { a.HostId } });
+
+        Assert.Equal(1, result.Total);
+        Assert.Equal("HOST-A", Assert.Single(result.Items).HostName);
+    }
+
+    [Fact]
+    public void IssueHosts_沒指定問題時拒絕_沒有出現時回空()
+    {
+        Assert.Throws<LogForesight.Web.Models.DomainException>(() => _service.SearchIssueHosts(new RecordSearchRequest()));
+        var empty = _service.SearchIssueHosts(IssueHosts());
+        Assert.Equal(0, empty.Total);
+        Assert.Empty(empty.Items);
+    }
 
     [Fact]
     public void SearchByIssue_依主機數與嚴重度分組彙總()
@@ -610,12 +828,12 @@ public class RecordQueryServiceSearchTests : IDisposable
         var assignedIssue = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 153,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         var unassignedIssue = new LogIssueSignature
         {
             LogName = "System", Source = "Ntfs", EventId = 55,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
 
         AddRecord(assignedHost, Yesterday, "高", issues: new[] { assignedIssue });
@@ -646,12 +864,12 @@ public class RecordQueryServiceSearchTests : IDisposable
         var openIssue = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 153,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         var resolvedIssue = new LogIssueSignature
         {
             LogName = "System", Source = "Ntfs", EventId = 55,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         AddRecord(openHost, Yesterday, "高", issues: new[] { openIssue });   // 從未標記＝未處理
         AddRecord(resolvedHost, Yesterday, "高", issues: new[] { resolvedIssue });
@@ -665,6 +883,230 @@ public class RecordQueryServiceSearchTests : IDisposable
         var group = Assert.Single(openOnly.Items);
         Assert.Equal("disk", group.Source);
         Assert.Equal("open", group.GroupStatus);
+    }
+
+    [Fact]
+    public void SearchByIssue_已交辦主機數_只計進行中交辦單成員主機數()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        var c = AddHost("HOST-C");
+        var d = AddHost("HOST-D");
+
+        var disk = DiskIssue();
+        AddRecord(a, Yesterday, "高", issues: new[] { disk });
+        AddRecord(b, Yesterday, "高", issues: new[] { disk });
+        AddRecord(c, Yesterday, "高", issues: new[] { disk });
+
+        var net = new LogIssueSignature
+        {
+            LogName = "System", Source = "Network", EventId = 99,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.Medium
+        };
+        AddRecord(d, Yesterday, "中", issues: new[] { net });
+
+        var order = new WorkOrder
+        {
+            SourceName = "disk",
+            EventId = 153,
+            IssueLabel = "disk 153",
+            HandlerId = 1,
+            Origin = WorkOrderOrigins.Manual,
+            ScopeKind = WorkOrderScopes.Hosts,
+            CreatedAt = DateTime.Now
+        };
+        var orderId = _workOrders.Insert(order);
+
+        _caseStore.Save(new IssueCase
+        {
+            CaseId = "case-a",
+            HostName = a.HostName,
+            IssueKey = IssueSignatureKey.For(disk),
+            IssueLabel = "disk 153",
+            Status = IssueHandlingStatuses.InProgress,
+            HandlerId = 1,
+            WorkOrderId = orderId,
+            CreatedAt = Yesterday,
+            UpdatedAt = Yesterday
+        });
+        _caseStore.Save(new IssueCase
+        {
+            CaseId = "case-b",
+            HostName = b.HostName,
+            IssueKey = IssueSignatureKey.For(disk),
+            IssueLabel = "disk 153",
+            Status = IssueHandlingStatuses.InProgress,
+            HandlerId = 1,
+            WorkOrderId = orderId,
+            CreatedAt = Yesterday,
+            UpdatedAt = Yesterday
+        });
+
+        var result = _service.SearchByIssue(new RecordSearchRequest());
+
+        var diskGroup = Assert.Single(result.Items, i => i.Source == "disk" && i.EventId == 153);
+        Assert.Equal(3, diskGroup.HostCount);
+        Assert.Equal(2, diskGroup.AssignedHostCount);
+
+        var netGroup = Assert.Single(result.Items, i => i.Source == "Network" && i.EventId == 99);
+        Assert.Equal(1, netGroup.HostCount);
+        Assert.Equal(0, netGroup.AssignedHostCount);
+    }
+
+    /// <summary>以指定可見範圍組裝的服務（其餘與建構子同一套 store）</summary>
+    private RecordQueryServiceFacade ServiceWithVisibility(IVisibilityService visibility) =>
+        new(
+            repository: new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility),
+            reports: new NullReportReader(),
+            hosts: _hosts,
+            users: _users,
+            hostGroups: new FakeHostGroupStore(),
+            visibility: visibility,
+            handlings: _handlingStore,
+            issueHandlings: _issueHandlingStore,
+            cases: _caseStore,
+            noiseMarks: new FakeNoiseMarkStore(),
+            rules: new FakeRuleStore(),
+            currentUser: FakeCurrentUser.WithCapabilities(),
+            settings: _settingsStore,
+            aggregates: new EfIssueAggregateQuery(_fixture.NewContext, _hosts),
+            statusResolver: new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore),
+            issueOwners: _issueOwners,
+            settingsService: _severityVisibility);
+
+    /// <summary>進行中且已屬於交辦單的案件</summary>
+    private void AssignedCase(WebHost host, LogIssueSignature issue, long workOrderId) =>
+        _caseStore.Save(new IssueCase
+        {
+            CaseId = $"case-{host.HostName}",
+            HostName = host.HostName,
+            IssueKey = IssueSignatureKey.For(issue),
+            IssueLabel = "disk 153",
+            Status = IssueHandlingStatuses.InProgress,
+            HandlerId = 1,
+            WorkOrderId = workOrderId,
+            CreatedAt = Yesterday,
+            UpdatedAt = Yesterday
+        });
+
+    private long DiskOrder() => _workOrders.Insert(new WorkOrder
+    {
+        SourceName = "disk", EventId = 153, IssueLabel = "disk 153", HandlerId = 1,
+        Origin = WorkOrderOrigins.Manual, ScopeKind = WorkOrderScopes.Hosts, CreatedAt = DateTime.Now
+    });
+
+    [Fact]
+    public void 指定的群組底下沒有主機_四個視角都回零筆_不指定回全部_聯集不退()
+    {
+        // 「指定了卻一台都對不到」與「沒指定」是兩回事：前者要零筆，不能當成不限而列出全部可見主機
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        a.GroupIds = new List<long> { 10 };
+        _hosts.Upsert(a);
+        AddRecord(a, Yesterday, "高", issues: new[] { DiskIssue() });
+        AddRecord(b, Yesterday, "高", issues: new[] { DiskIssue() });
+
+        var emptyGroup = new RecordSearchRequest { GroupIds = new List<long> { 99 } };
+        Assert.Equal(0, _service.Search(emptyGroup).Total);
+        Assert.Equal(0, _service.SearchByHost(emptyGroup).Total);
+        Assert.Equal(0, _service.SearchByDate(emptyGroup).Total);
+        Assert.Equal(0, _service.SearchByIssue(emptyGroup).Total);
+
+        // 邊界另一側：不指定任何主機或群組＝全部
+        Assert.Equal(2, _service.Search(new RecordSearchRequest()).Total);
+        Assert.Equal(2, _service.SearchByHost(new RecordSearchRequest()).Total);
+
+        // 群組＋額外勾一台不在群組內的主機＝聯集
+        var union = new RecordSearchRequest { GroupIds = new List<long> { 10 }, HostIds = new List<long> { b.HostId } };
+        Assert.Equal(2, _service.Search(union).Total);
+        Assert.Equal(1, _service.Search(new RecordSearchRequest { GroupIds = new List<long> { 10 } }).Total);
+    }
+
+    /// <summary>
+    /// 受限可見範圍下的「依主機」視角：只列授權的主機，且高風險日數只算它自己的紀錄。
+    /// 用 <see cref="ScopedVisibility"/>（不是 <see cref="AlwaysVisibleService"/>）；另一台主機的紀錄刻意較多，漏套範圍時數字會偏大。
+    /// </summary>
+    [Fact]
+    public void SearchByHost_受限可見範圍_只列授權的主機()
+    {
+        var allowed = AddHost("HOST-ALLOWED");
+        var hidden = AddHost("HOST-HIDDEN");
+        AddRecord(allowed, Yesterday, "高");
+        AddRecord(hidden, Yesterday, "高");
+        AddRecord(hidden, Yesterday.AddDays(-1), "高");
+
+        // 對照組：不限範圍時兩台都列（證明資料與判準比得到東西）
+        Assert.Equal(2, _service.SearchByHost(new RecordSearchRequest()).Total);
+
+        var result = ServiceWithVisibility(new ScopedVisibility(allowed.HostId)).SearchByHost(new RecordSearchRequest());
+
+        Assert.Equal(1, result.Total);
+        var item = Assert.Single(result.Items);
+        Assert.Equal("HOST-ALLOWED", item.HostName);
+        Assert.Equal(1, item.HighRiskDays);
+    }
+
+    /// <summary>受限可見範圍下的「依日期」視角：每天的主機數只算授權的主機，只有未授權主機有紀錄的日子不出現</summary>
+    [Fact]
+    public void SearchByDate_受限可見範圍_主機數只算授權的主機()
+    {
+        var allowed = AddHost("HOST-ALLOWED");
+        var hidden = AddHost("HOST-HIDDEN");
+        AddRecord(allowed, Yesterday, "高");
+        AddRecord(hidden, Yesterday, "高");
+        AddRecord(hidden, Yesterday.AddDays(-1), "高");   // 只有未授權主機有紀錄的日子
+
+        // 對照組：不限範圍時兩天都在、昨天有 2 台
+        var all = _service.SearchByDate(new RecordSearchRequest());
+        Assert.Equal(2, all.Total);
+        Assert.Equal(2, all.Items.Single(i => DateTime.Parse(i.Date) == Yesterday).HostCount);
+
+        var result = ServiceWithVisibility(new ScopedVisibility(allowed.HostId)).SearchByDate(new RecordSearchRequest());
+
+        Assert.Equal(1, result.Total);
+        var item = Assert.Single(result.Items);
+        Assert.Equal(Yesterday, DateTime.Parse(item.Date));
+        Assert.Equal(1, item.HostCount);
+    }
+
+    [Fact]
+    public void 已交辦_只數檢視者範圍內的主機()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        var c = AddHost("HOST-C");
+        var disk = DiskIssue();
+        var orderId = DiskOrder();
+        foreach (var host in new[] { a, b, c })
+        {
+            AddRecord(host, Yesterday, "高", issues: new[] { disk });
+            AssignedCase(host, disk, orderId);
+        }
+
+        var result = ServiceWithVisibility(new ScopedVisibility(a.HostId)).SearchByIssue(new RecordSearchRequest());
+
+        var group = Assert.Single(result.Items);
+        Assert.Equal(1, group.HostCount);
+        Assert.Equal(1, group.AssignedHostCount);
+    }
+
+    [Fact]
+    public void 已交辦_期間外的主機不計()
+    {
+        var inside = AddHost("HOST-IN");
+        var outside = AddHost("HOST-OUT");
+        var disk = DiskIssue();
+        var orderId = DiskOrder();
+        AddRecord(inside, Yesterday, "高", issues: new[] { disk });
+        AddRecord(outside, Yesterday.AddDays(-10), "高", issues: new[] { disk });
+        AssignedCase(inside, disk, orderId);
+        AssignedCase(outside, disk, orderId);
+
+        var result = _service.SearchByIssue(new RecordSearchRequest { From = Yesterday, To = Yesterday });
+
+        var group = Assert.Single(result.Items);
+        Assert.Equal(1, group.HostCount);
+        Assert.Equal(1, group.AssignedHostCount);
     }
 
     [Fact]
@@ -730,6 +1172,82 @@ public class RecordQueryServiceSearchTests : IDisposable
     /// 高風險日裡本來就可能同時有低嚴重度的問題（規則命中不代表整批問題都同一嚴重度），
     /// 勾「高＋中」時不該出現低嚴重度的問題組。
     /// </summary>
+    // ── 靜音數套用與主清單相同的後段篩選（回饋第 47 輪 G-2a）──────────────────
+
+    /// <summary>
+    /// 依問題視角改接假聚合查詢：主清單有一個未靜音問題 net/99（Security、高）；
+    /// 目前靜音中兩個問題 disk/153（Storage、高）與 cron/7（Service、低）。
+    /// </summary>
+    private RecordQueryServiceFacade ServiceWithMutedIssues()
+    {
+        var aggregates = new FakeIssueAggregateQuery
+        {
+            Result = new List<IssueAggregate>
+            {
+                new()
+                {
+                    Source = "net", EventId = 99, Category = IssueCategory.Security.ToString(),
+                    MaxSeverityRank = (int)IssueSeverity.High, HostCount = 1, DayCount = 1, ActiveDays = 1,
+                    FirstSeen = Yesterday, LastSeen = Yesterday, TotalCount = 1
+                }
+            },
+            MutedIssuesResult = new List<MutedIssueSummary>
+            {
+                new("Disk", 153, IssueCategory.Storage.ToString(), (int)IssueSeverity.High),
+                new("cron", 7, IssueCategory.Service.ToString(), (int)IssueSeverity.Low)
+            }
+        };
+        var visibility = new AlwaysVisibleService(_hosts);
+        return new RecordQueryServiceFacade(
+            repository: new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility),
+            reports: new NullReportReader(),
+            hosts: _hosts,
+            users: _users,
+            hostGroups: new FakeHostGroupStore(),
+            visibility: visibility,
+            handlings: _handlingStore,
+            issueHandlings: _issueHandlingStore,
+            cases: _caseStore,
+            noiseMarks: new FakeNoiseMarkStore(),
+            rules: new FakeRuleStore(),
+            currentUser: FakeCurrentUser.WithCapabilities(),
+            settings: _settingsStore,
+            aggregates: aggregates,
+            statusResolver: new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore),
+            issueOwners: _issueOwners,
+            settingsService: _severityVisibility);
+    }
+
+    [Fact]
+    public void 依問題_篩來源與事件時靜音數只算符合的問題()
+    {
+        AddHost("HOST-A");
+        var service = ServiceWithMutedIssues();
+
+        Assert.Equal(2, service.SearchByIssue(new RecordSearchRequest()).MutedIssueCount);
+        // 來源大小寫不分（與主清單同一個比對）
+        Assert.Equal(1, service.SearchByIssue(new RecordSearchRequest { Source = "disk", EventId = 153 }).MutedIssueCount);
+        Assert.Equal(1, service.SearchByIssue(new RecordSearchRequest { EventId = 7 }).MutedIssueCount);
+
+        var unmuted = service.SearchByIssue(new RecordSearchRequest { Source = "net", EventId = 99 });
+        Assert.Equal(0, unmuted.MutedIssueCount);
+        Assert.Single(unmuted.Items);
+    }
+
+    [Fact]
+    public void 依問題_篩類別與嚴重度時靜音數同樣套用()
+    {
+        AddHost("HOST-A");
+        var service = ServiceWithMutedIssues();
+
+        Assert.Equal(1, service.SearchByIssue(new RecordSearchRequest { Categories = new List<string> { "storage" } }).MutedIssueCount);
+        var low = service.SearchByIssue(new RecordSearchRequest { RiskLevels = new List<string> { RiskLevels.Low } });
+        Assert.Equal(1, low.MutedIssueCount);
+        Assert.Empty(low.Items);
+        // 嚴重度門檻：只有 disk/153（高）達到
+        Assert.Equal(1, service.SearchByIssue(new RecordSearchRequest { Severity = "High" }).MutedIssueCount);
+    }
+
     [Fact]
     public void SearchByIssue_高風險日內的低嚴重度問題_預設高中篩選下不出現_勾低後出現()
     {
@@ -737,7 +1255,7 @@ public class RecordQueryServiceSearchTests : IDisposable
         var lowIssue = new LogIssueSignature
         {
             LogName = "System", Source = "noisy", EventId = 111,
-            EntryType = System.Diagnostics.EventLogEntryType.Information, Severity = IssueSeverity.Low
+            EntryType = LogForesight.Core.Models.LogEntryType.Information, Severity = IssueSeverity.Low
         };
         AddRecord(host, Yesterday, "高", issues: new[] { lowIssue });
 
@@ -783,7 +1301,7 @@ public class RecordQueryServiceSearchTests : IDisposable
         var issueB = new LogIssueSignature
         {
             LogName = "Application", Source = "other", EventId = 999,
-            EntryType = System.Diagnostics.EventLogEntryType.Warning, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Warning, Severity = IssueSeverity.High
         };
         AddRecord(AddHost("HOST-B1"), Yesterday, "高", issues: new[] { issueB });
 
@@ -793,131 +1311,6 @@ public class RecordQueryServiceSearchTests : IDisposable
         Assert.Equal("disk", result.Items[1].Source);    // 2 台
     }
 
-    // ── 跨主機批次指派（docs/archive/FEEDBACK-4-PLAN.md §4）─────────────────────────────
-
-    [Fact]
-    public void BulkAssignIssueCase_對每台主機建案_已有案件的保留原處理人並列入略過()
-    {
-        var host1 = AddHost("HOST-A");
-        var host2 = AddHost("HOST-B");
-        var owner = _users.Upsert(new WebUser { Account = "DOMAIN\\owner", DisplayName = "原處理人" });
-        var newHandler = _users.Upsert(new WebUser { Account = "DOMAIN\\new", DisplayName = "新處理人" });
-        var issue = DiskIssue();
-        AddRecord(host1, Yesterday, "高", issues: new[] { issue });
-        AddRecord(host2, Yesterday, "高", issues: new[] { issue });
-
-        // host1 先有案件
-        _handlingService.Assign(host1.HostId, Yesterday, owner.UserId);
-
-        var result = _handlingService.BulkAssignIssueCase(new BulkAssignIssueCaseRequest
-        {
-            Source = "disk", EventId = 153,
-            HostIds = new List<long> { host1.HostId, host2.HostId },
-            HandlerId = newHandler.UserId
-        });
-
-        Assert.Equal(1, result.Created);   // 只有 host2 真的建案
-        var skipped = Assert.Single(result.Skipped);
-        Assert.Equal("HOST-A", skipped.HostName);
-        // 全站統一的「顯示名稱(帳號)」（docs/archive/FEEDBACK-10-PLAN.md §6）
-        Assert.Equal("原處理人(DOMAIN\\owner)", skipped.ExistingHandlerName);
-    }
-
-    // ── 回饋第十輪 §9（改派）／§12（分攤）────────────────────────────────────
-
-    /// <summary>§12：Assignments 讓每台主機各有處理人——群組分攤靠這個欄位落盤</summary>
-    [Fact]
-    public void BulkAssignIssueCase_逐台指派不同處理人()
-    {
-        var host1 = AddHost("HOST-A");
-        var host2 = AddHost("HOST-B");
-        var first = _users.Upsert(new WebUser { Account = "DOMAIN\\a", DisplayName = "甲" });
-        var second = _users.Upsert(new WebUser { Account = "DOMAIN\\b", DisplayName = "乙" });
-        var issue = DiskIssue();
-        AddRecord(host1, Yesterday, "高", issues: new[] { issue });
-        AddRecord(host2, Yesterday, "高", issues: new[] { issue });
-
-        var result = _handlingService.BulkAssignIssueCase(new BulkAssignIssueCaseRequest
-        {
-            Source = "disk", EventId = 153,
-            HostIds = new List<long> { host1.HostId, host2.HostId },
-            Assignments = new List<IssueCaseAssignmentDto>
-            {
-                new() { HostId = host1.HostId, HandlerId = first.UserId },
-                new() { HostId = host2.HostId, HandlerId = second.UserId }
-            }
-        });
-
-        Assert.Equal(2, result.Created);
-        Assert.Equal(first.UserId, _caseStore.GetOpen("HOST-A", IssueSignatureKey.For(issue))!.HandlerId);
-        Assert.Equal(second.UserId, _caseStore.GetOpen("HOST-B", IssueSignatureKey.For(issue))!.HandlerId);
-    }
-
-    /// <summary>
-    /// §9：勾了「改派」的主機才換人，其餘維持既有的「保留原處理人並列入略過」語意——
-    /// 沒有這個分野，一次批次指派就會把別人手上的工作全部靜默搶走。
-    /// </summary>
-    [Fact]
-    public void BulkAssignIssueCase_只改派勾選的主機()
-    {
-        var host1 = AddHost("HOST-A");
-        var host2 = AddHost("HOST-B");
-        var owner = _users.Upsert(new WebUser { Account = "DOMAIN\\owner", DisplayName = "原處理人" });
-        var newHandler = _users.Upsert(new WebUser { Account = "DOMAIN\\new", DisplayName = "新處理人" });
-        var issue = DiskIssue();
-        AddRecord(host1, Yesterday, "高", issues: new[] { issue });
-        AddRecord(host2, Yesterday, "高", issues: new[] { issue });
-
-        // 兩台都先有 owner 的案件
-        _handlingService.Assign(host1.HostId, Yesterday, owner.UserId);
-        _handlingService.Assign(host2.HostId, Yesterday, owner.UserId);
-
-        var result = _handlingService.BulkAssignIssueCase(new BulkAssignIssueCaseRequest
-        {
-            Source = "disk", EventId = 153,
-            HostIds = new List<long> { host1.HostId, host2.HostId },
-            HandlerId = newHandler.UserId,
-            ReassignHostIds = new List<long> { host1.HostId }
-        });
-
-        Assert.Equal(0, result.Created);
-        var reassigned = Assert.Single(result.Reassigned);
-        Assert.Equal("HOST-A", reassigned.HostName);
-        Assert.Equal("HOST-B", Assert.Single(result.Skipped).HostName);
-
-        Assert.Equal(newHandler.UserId, _caseStore.GetOpen("HOST-A", IssueSignatureKey.For(issue))!.HandlerId);
-        Assert.Equal(owner.UserId, _caseStore.GetOpen("HOST-B", IssueSignatureKey.For(issue))!.HandlerId);
-    }
-
-    /// <summary>§12：群組候選人只列啟用中的成員——分攤給停用帳號等於那幾台沒人處理</summary>
-    [Fact]
-    public void GetHandlerCandidates_排除停用成員()
-    {
-        var active = _users.Upsert(new WebUser { Account = "DOMAIN\\a", DisplayName = "甲", GroupIds = new List<long> { 7 } });
-        _users.Upsert(new WebUser { Account = "DOMAIN\\b", DisplayName = "乙", GroupIds = new List<long> { 7 }, Active = false });
-
-        var candidates = _handlingService.GetHandlerCandidates(7);
-
-        Assert.Equal(active.UserId, Assert.Single(candidates).UserId);
-    }
-
-    [Fact]
-    public void PreviewIssueCaseAssign_列出受影響主機與既有處理人()
-    {
-        var host = AddHost("HOST-A");
-        var owner = _users.Upsert(new WebUser { Account = "DOMAIN\\owner", DisplayName = "原處理人" });
-        var issue = DiskIssue();
-        AddRecord(host, Yesterday, "高", issues: new[] { issue });
-        _handlingService.Assign(host.HostId, Yesterday, owner.UserId);
-
-        var preview = _handlingService.PreviewIssueCaseAssign("disk", 153, null, null);
-
-        var item = Assert.Single(preview.Hosts);
-        Assert.Equal("HOST-A", item.HostName);
-        Assert.Equal("原處理人", item.ExistingHandlerName);
-        Assert.Equal(1, preview.TotalHostCount);
-        Assert.False(preview.Truncated);
-    }
 
     // ── ClusterSignatures（回饋十九輪批次E6：改走 Aggregate 子集）──────────────────
 
@@ -938,6 +1331,56 @@ public class RecordQueryServiceSearchTests : IDisposable
         Assert.Equal("disk", cluster.Source);
         Assert.Equal(153, cluster.EventId);
         Assert.Equal(2, cluster.HostCount);
+    }
+
+    [Fact]
+    public void ClusterSignatures_總次數超過整數上限時夾在上限而不是回繞成負數()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        var huge = new LogIssueSignature
+        {
+            LogName = "System", Source = "disk", EventId = 153, Severity = IssueSeverity.High,
+            Category = IssueCategory.Resource, Count = int.MaxValue
+        };
+        AddRecord(a, Yesterday, "高", issues: new[] { huge });
+        AddRecord(b, Yesterday, "高", issues: new[] { huge });
+
+        var cluster = Assert.Single(_service.ClusterSignatures(new RecordSearchRequest()));
+
+        Assert.Equal(int.MaxValue, cluster.TotalCount);
+    }
+
+    [Fact]
+    public void ClusterSignatures_總次數在整數範圍內時原值回傳()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        AddRecord(a, Yesterday, "高", issues: new[] { Issue("disk", 153, IssueSeverity.High, IssueCategory.Resource) });
+        AddRecord(b, Yesterday, "高", issues: new[] { Issue("disk", 153, IssueSeverity.High, IssueCategory.Resource) });
+
+        var cluster = Assert.Single(_service.ClusterSignatures(new RecordSearchRequest()));
+
+        Assert.Equal(2, cluster.TotalCount);
+    }
+
+    [Fact]
+    public void ClusterSignatures_與主清單共用後段篩選_來源與事件都套用()
+    {
+        var a = AddHost("HOST-A");
+        var b = AddHost("HOST-B");
+        foreach (var host in new[] { a, b })
+            AddRecord(host, Yesterday, "高", issues: new[]
+            {
+                Issue("disk", 153, IssueSeverity.High, IssueCategory.Resource),
+                Issue("app", 999, IssueSeverity.High, IssueCategory.Resource)
+            });
+
+        var onlyDisk = _service.ClusterSignatures(new RecordSearchRequest { Source = "disk" });
+        var onlyEvent = _service.ClusterSignatures(new RecordSearchRequest { EventId = 999 });
+
+        Assert.Equal("disk", Assert.Single(onlyDisk).Source);
+        Assert.Equal(999, Assert.Single(onlyEvent).EventId);
     }
 
     [Fact]
@@ -1007,6 +1450,26 @@ public class RecordQueryServiceSearchTests : IDisposable
         // 跨問題去重後的主機總數為 2 台（HOST-A、HOST-B），不重複計算 HOST-A
         // ——各列 HostCount 加總是 3，去重後才是可以跟風險類型卡對照的數字
         Assert.Equal(2, result.DistinctHostCount);
+    }
+
+    /// <summary>
+    /// 依問題端點的宣告回傳型別要是 <see cref="IssueSearchResultDto"/>：JSON 依宣告型別序列化，
+    /// 寫成父型別 <c>PagedResult</c> 會把去重主機數與靜音未列出數静默吊掉，
+    /// 而服務層測試（上一條）看不到——只有實際打 API 才發現。
+    /// </summary>
+    [Fact]
+    public void 依問題端點_序列化後仍帶去重主機數與靜音未列出數()
+    {
+        var method = typeof(LogForesight.Web.Controllers.Api.RecordsController)
+            .GetMethod(nameof(LogForesight.Web.Controllers.Api.RecordsController.ByIssue))!;
+        var payloadType = method.ReturnType.GetGenericArguments()[0];
+        Assert.Equal(typeof(IssueSearchResultDto), payloadType);
+
+        var dto = new IssueSearchResultDto { DistinctHostCount = 7, MutedIssueCount = 3 };
+        var json = System.Text.Json.JsonSerializer.Serialize(
+            LogForesight.Web.Models.ApiResponse<object>.Ok(dto));
+        Assert.Contains("distinctHostCount", json, System.StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("mutedIssueCount", json, System.StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -1111,6 +1574,44 @@ public class RecordQueryServiceSearchTests : IDisposable
     }
 
     /// <summary>
+    /// A14：處理概況把「預設不處理」分開算。預設不處理＝這台主機這個問題沒有任何標記（沒有案件、沒有逐日標記），
+    /// 只因嚴重度不在「需處理」名單而被視為已處理；已處理＝有人標了結案類。兩者不合計。
+    /// 邊界：同嚴重度（高）沒標記是未處理，不是預設不處理；低嚴重度被標了已處理仍是已處理。
+    /// </summary>
+    [Fact]
+    public void SearchByIssue_處理概況把預設不處理與已處理分開算()
+    {
+        var marked = AddHost("HOST-MARKED");
+        var defaultLow = AddHost("HOST-DEFAULT");
+        var openHigh = AddHost("HOST-OPEN");
+        var markedLow = AddHost("HOST-MARKED-LOW");
+        var high = DiskIssue();
+        var low = DiskIssue(IssueSeverity.Low);
+
+        AddRecord(marked, Yesterday, "高", issues: new[] { high });
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = marked.HostName, Date = Yesterday, IssueKey = IssueSignatureKey.For(high),
+            Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+        AddRecord(defaultLow, Yesterday, "高", issues: new[] { low });
+        AddRecord(openHigh, Yesterday, "高", issues: new[] { high });
+        AddRecord(markedLow, Yesterday, "高", issues: new[] { low });
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = markedLow.HostName, Date = Yesterday, IssueKey = IssueSignatureKey.For(low),
+            Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+
+        var group = Assert.Single(_service.SearchByIssue(new RecordSearchRequest()).Items);
+
+        Assert.Equal(1, group.UnhandledCount);
+        Assert.Equal(2, group.ResolvedCount);          // 有標記的已處理（含低嚴重度被標已處理的那台）
+        Assert.Equal(1, group.DefaultIgnoredCount);    // 沒有任何標記、只因嚴重度不在需處理名單
+        Assert.Equal("1 台未處理／2 台已處理／1 台預設不處理", group.HandlingSummary);
+    }
+
+    /// <summary>
     /// 依問題視角的母體＝全站「日風險等級顯示」設定允許的主機日（WEB-SPEC §10）：
     /// 隱藏低風險日時，只出現在低風險日的問題查不到；高風險日上的問題不受影響。
     /// </summary>
@@ -1121,12 +1622,12 @@ public class RecordQueryServiceSearchTests : IDisposable
         var onHighDay = new LogIssueSignature
         {
             LogName = "System", Source = "on-high", EventId = 101,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         var onLowDay = new LogIssueSignature
         {
             LogName = "System", Source = "on-low", EventId = 102,
-            EntryType = System.Diagnostics.EventLogEntryType.Error, Severity = IssueSeverity.High
+            EntryType = LogForesight.Core.Models.LogEntryType.Error, Severity = IssueSeverity.High
         };
         AddRecord(host, Yesterday, "高", issues: new[] { onHighDay });
         AddRecord(host, Yesterday.AddDays(-1), "低", issues: new[] { onLowDay });
@@ -1150,7 +1651,7 @@ public class RecordQueryServiceSearchTests : IDisposable
         var lowSeverity = new LogIssueSignature
         {
             LogName = "System", Source = "noisy", EventId = 111,
-            EntryType = System.Diagnostics.EventLogEntryType.Information, Severity = IssueSeverity.Low
+            EntryType = LogForesight.Core.Models.LogEntryType.Information, Severity = IssueSeverity.Low
         };
         AddRecord(host, Yesterday, "高", issues: new[] { lowSeverity });
 
@@ -1169,5 +1670,6 @@ public class RecordQueryServiceSearchTests : IDisposable
 /// <summary>永遠回 null——Search 不會實際讀報告全文，這裡只是滿足建構式依賴</summary>
 internal class NullReportReader : IReportReader
 {
-    public string? Read(string reportRef) => null;
+    public ReportContent? Read(HostKey host, DateTime date, string kind) => null;
+    public bool Exists(HostKey host, DateTime date, string kind) => false;
 }

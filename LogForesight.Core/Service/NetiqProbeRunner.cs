@@ -11,12 +11,12 @@ namespace LogForesight.Core.Service;
 ///
 /// 這是欄位對應／IP 篩選批次大小／時區等未決事項（docs/BACKLOG.md）唯一的定案依據——
 /// 公開文件沒有提供 event-search 結果頁的確切 JSON 結構範例，<see cref="SentinelClient"/> 的
-/// <c>ParseEventsPage</c> 目前只能 best-effort 通用解析（docs/NETIQ-API-REFERENCE.md §3.3、§4 未決欄位），
+/// <c>ParseEventsPage</c> 目前只能 best-effort 通用解析（docs/NETIQ-API-REFERENCE.md §3、§4），
 /// 必須用真實環境的原始輸出核對後才能繼續實作 SentinelFieldMap／SentinelStatsSource
 /// （docs/archive/HISTORY.md 步驟 3 起）。
 ///
 /// 全程透過 <see cref="SentinelClient"/> 既有的單一佇列＋節流執行，對 server 負擔可忽略
-/// （docs/NETIQ-API-REFERENCE.md §5）。
+/// （docs/NETIQ-API-REFERENCE.md §6）。
 ///
 /// **第二輪（2026-07-29）**：第一輪真實輸出（Sentinel「162」）量級遠超原估計
 /// （近 24h found≈2470 萬筆），推翻了「探索走近 24h 全事件投影＋本地 distinct」的原設計，
@@ -40,13 +40,24 @@ public static class NetiqProbeRunner
     /// （program／sev↔syslog priority／OS 判別候選值）。省略時對應步驟標示略過。</param>
     /// <param name="console">輸出目的地——Web 用累積到記憶體緩衝供輪詢讀取的 adapter
     /// （console CLI 版本已隨 Phase 5 退場，docs/archive/WEB-SCHEDULER-PLAN.md §1.5）。</param>
-    public static async Task<bool> RunAsync(
+    public static Task<bool> RunAsync(
         IReadOnlyList<Sentinel> sentinels, NetiqOptions settings,
-        string? sampleIp, string? sampleLinuxIp, IRunConsole console, CancellationToken ct = default)
+        string? sampleIp, string? sampleLinuxIp, IRunConsole console, CancellationToken ct = default) =>
+        RunAsync(sentinels, settings, sampleIp, sampleLinuxIp, console, clientFactory: null, ct);
+
+    /// <summary>
+    /// 測試注入點：<paramref name="clientFactory"/> 讓測試以假的 Sentinel 回應（<c>HttpMessageHandler</c>）取代真實連線；
+    /// 為 null 時沿用 <c>new SentinelClient(server, settings)</c>，正式行為不變。
+    /// </summary>
+    internal static async Task<bool> RunAsync(
+        IReadOnlyList<Sentinel> sentinels, NetiqOptions settings,
+        string? sampleIp, string? sampleLinuxIp, IRunConsole console,
+        Func<SentinelServer, NetiqOptions, SentinelClient>? clientFactory, CancellationToken ct = default)
     {
+        clientFactory ??= static (server, options) => new SentinelClient(server, options);
         if (sentinels.Count == 0)
         {
-            console.WriteLine("目前沒有已設定且啟用的 Sentinel（請先在 Web「資料匯入」頁新增），無法執行 probe。");
+            console.WriteLine("目前沒有已設定且啟用的 Sentinel（請先在 Web「NetIQ 維護」頁新增），無法執行 probe。");
             return false;
         }
 
@@ -63,16 +74,24 @@ public static class NetiqProbeRunner
         {
             ct.ThrowIfCancellationRequested();
 
-            if (string.IsNullOrWhiteSpace(sentinel.Username) || string.IsNullOrWhiteSpace(sentinel.PasswordEnc))
+            // 與管線同一個判定出口：解不開不能當成「有設定」去登入
+            var credentialState = SentinelConnectionFactory.CredentialStateOf(sentinel);
+            if (credentialState == CredentialState.Undecryptable)
             {
-                console.WriteLine($"── {sentinel.Name}：帳密未設定（CanDiscover=false），略過 ──\n");
+                console.WriteLine($"── {sentinel.Name}：密碼無法解密（金鑰檔與資料庫不相符），略過；請到 NetIQ 維護頁重新輸入密碼 ──\n");
+                allOk = false;
+                continue;
+            }
+            if (credentialState != CredentialState.Ok)
+            {
+                console.WriteLine($"── {sentinel.Name}：帳密未設定，略過 ──\n");
                 continue;
             }
 
             var server = SentinelConnectionFactory.ToConnectable(sentinel);
             try
             {
-                allOk &= await ProbeOneAsync(server, settings, sampleIp, sampleLinuxIp, console, ct);
+                allOk &= await ProbeOneAsync(server, settings, sampleIp, sampleLinuxIp, console, clientFactory, ct);
             }
             catch (Exception ex)
             {
@@ -89,22 +108,22 @@ public static class NetiqProbeRunner
 
     private static async Task<bool> ProbeOneAsync(
         SentinelServer server, NetiqOptions settings, string? sampleIp, string? sampleLinuxIp,
-        IRunConsole console, CancellationToken ct)
+        IRunConsole console, Func<SentinelServer, NetiqOptions, SentinelClient> clientFactory, CancellationToken ct)
     {
         console.WriteLine($"── Sentinel「{server.Name}」（{server.BaseUrl}） ──");
-        console.WriteLine($"   [人工核對] apidoc（有無聚合端點可取代 §1.3 的本地聚合退回方案）：" +
+        console.WriteLine($"   [人工核對] apidoc（有無聚合端點可取代 NETIQ-API-REFERENCE §3「沒有 GROUP BY」的本地聚合退回方案）：" +
                           $"{server.BaseUrl.TrimEnd('/')}/SentinelRESTServices/apidoc/en/index.html");
 
         var ok = true;
         var now = DateTimeOffset.UtcNow;
 
-        await using (var client = new SentinelClient(server, settings))
+        await using (var client = clientFactory(server, settings))
         {
             ok &= await Step(console, 1, "認證＋小範圍查詢（近 1 小時、3 筆、全欄位——用於核對欄位對應）", async () =>
             {
                 var sw = Stopwatch.StartNew();
                 var result = await client.SearchAsync(new SentinelSearchRequest(
-                    MatchAllFilter, now.AddHours(-1), now, MaxResults: 3), ct);
+                    MatchAllFilter, now.AddHours(-1), now, MaxResults: 3, RawFields: true), ct);
                 sw.Stop();
                 console.WriteLine($"     耗時 {sw.ElapsedMilliseconds}ms，found={result.Found}，取回={result.Events.Count} 筆");
 
@@ -122,8 +141,8 @@ public static class NetiqProbeRunner
 
             ok &= await Step(console, 2, "dt 邊界（近 2 小時拆兩段，found 數請自行到 Sentinel Web UI 比對）", async () =>
             {
-                var early = await client.SearchAsync(new SentinelSearchRequest(MatchAllFilter, now.AddHours(-2), now.AddHours(-1), MaxResults: 1), ct);
-                var late = await client.SearchAsync(new SentinelSearchRequest(MatchAllFilter, now.AddHours(-1), now, MaxResults: 1), ct);
+                var early = await client.SearchAsync(new SentinelSearchRequest(MatchAllFilter, now.AddHours(-2), now.AddHours(-1), MaxResults: 1, RawFields: true), ct);
+                var late = await client.SearchAsync(new SentinelSearchRequest(MatchAllFilter, now.AddHours(-1), now, MaxResults: 1, RawFields: true), ct);
                 console.WriteLine($"     前半段 {Window(now.AddHours(-2), now.AddHours(-1))} found={early.Found}");
                 console.WriteLine($"     後半段 {Window(now.AddHours(-1), now)} found={late.Found}");
                 console.WriteLine("     ⚠ 請自行到 Sentinel Web UI 搜尋上列兩段區間，核對數字是否一致、" +
@@ -136,7 +155,7 @@ public static class NetiqProbeRunner
                 {
                     var sw = Stopwatch.StartNew();
                     var result = await client.SearchAsync(new SentinelSearchRequest(
-                        MatchAllFilter, now.AddHours(-24), now, PageSize: pageSize, MaxResults: pageSize), ct);
+                        MatchAllFilter, now.AddHours(-24), now, PageSize: pageSize, MaxResults: pageSize, RawFields: true), ct);
                     sw.Stop();
                     console.WriteLine($"     pgsize={pageSize}：耗時 {sw.ElapsedMilliseconds}ms，found={result.Found}，取回={result.Events.Count} 筆");
                 }
@@ -150,7 +169,7 @@ public static class NetiqProbeRunner
                     try
                     {
                         var sw = Stopwatch.StartNew();
-                        await client.SearchAsync(new SentinelSearchRequest(filter, now.AddMinutes(-5), now, MaxResults: 1), ct);
+                        await client.SearchAsync(new SentinelSearchRequest(filter, now.AddMinutes(-5), now, MaxResults: 1, RawFields: true), ct);
                         sw.Stop();
                         console.WriteLine($"     {count} 個 IP 子句：接受，耗時 {sw.ElapsedMilliseconds}ms");
                     }
@@ -169,7 +188,7 @@ public static class NetiqProbeRunner
             {
                 try
                 {
-                    await client.SearchAsync(new SentinelSearchRequest("((( unclosed", now.AddMinutes(-5), now, MaxResults: 1), ct);
+                    await client.SearchAsync(new SentinelSearchRequest("((( unclosed", now.AddMinutes(-5), now, MaxResults: 1, RawFields: true), ct);
                     console.WriteLine("     ⚠ 非法 filter 卻沒有失敗——Sentinel 可能容忍此語法，或錯誤發生在非預期階段，請留意。");
                 }
                 catch (SentinelClientException ex)
@@ -204,7 +223,7 @@ public static class NetiqProbeRunner
             ok &= await Step(console, 7, "登入事件取樣（rv40:4624/4625，近 24h、3 筆、全欄位）——核對跨主機時 dhn/sn/repip 分工＋sun 帳號欄位語意", async () =>
             {
                 var result = await client.SearchAsync(new SentinelSearchRequest(
-                    "rv40:(4624 OR 4625)", now.AddHours(-24), now, MaxResults: 3), ct);
+                    "rv40:(4624 OR 4625)", now.AddHours(-24), now, MaxResults: 3, RawFields: true), ct);
                 console.WriteLine($"     found={result.Found}，取回={result.Events.Count} 筆");
 
                 var i = 0;
@@ -216,6 +235,13 @@ public static class NetiqProbeRunner
                 {
                     console.WriteLine("     ⚠ 近 24h 查無登入事件，可自行放大時間範圍重跑本指令核對。");
                 }
+            });
+
+            // 7b：正式取數的投影不含 dun／tuid；這一步只回報「能不能投影、內容是什麼形狀」，
+            // 不動 SentinelFieldMap.Q1ProjectionFields。失敗只讓這一步標 ✗，不影響其餘步驟。
+            ok &= await Step(console, "7b", "dun／tuid 投影（rv40:4625，近 24h、1 筆，正式投影加 dun,tuid）——只回報欄位可否投影與內容形狀，不輸出值", async () =>
+            {
+                await ProbeDunTuidProjectionAsync(client, now, console, ct);
             });
 
             if (string.IsNullOrWhiteSpace(sampleLinuxIp))
@@ -238,7 +264,7 @@ public static class NetiqProbeRunner
                 ok &= await Step(console, 8, $"Linux 主機樣本（repip:{sampleLinuxIp}，近 24h、10 筆、全欄位）——program 欄位／sev↔syslog priority／OS 判別候選值＋欄位名聯集", async () =>
                 {
                     var result = await client.SearchAsync(new SentinelSearchRequest(
-                        $"repip:{sampleLinuxIp}", now.AddHours(-24), now, MaxResults: 10), ct);
+                        $"repip:{sampleLinuxIp}", now.AddHours(-24), now, MaxResults: 10, RawFields: true), ct);
                     linuxSample = result;
                     console.WriteLine($"     found={result.Found}，取回={result.Events.Count} 筆");
 
@@ -283,7 +309,7 @@ public static class NetiqProbeRunner
                 {
                     foreach (var probe in new[] { "sp:kernel", "sp:networkmanager", "sp:NetworkManager", "sp:user*" })
                     {
-                        var result = await client.SearchAsync(new SentinelSearchRequest(probe, now.AddHours(-24), now, MaxResults: 1), ct);
+                        var result = await client.SearchAsync(new SentinelSearchRequest(probe, now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                         console.WriteLine($"     {probe}：found={result.Found}");
                     }
                 });
@@ -292,13 +318,13 @@ public static class NetiqProbeRunner
                 {
                     for (var sev = 0; sev <= 5; sev++)
                     {
-                        var result = await client.SearchAsync(new SentinelSearchRequest($"sev:{sev}", now.AddHours(-24), now, MaxResults: 1), ct);
+                        var result = await client.SearchAsync(new SentinelSearchRequest($"sev:{sev}", now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                         console.WriteLine($"     sev:{sev} found={result.Found}");
                     }
 
                     foreach (var filter in new[] { "sev:2", "sev:[3 TO 5]" })
                     {
-                        var result = await client.SearchAsync(new SentinelSearchRequest(filter, now.AddHours(-24), now, MaxResults: 3), ct);
+                        var result = await client.SearchAsync(new SentinelSearchRequest(filter, now.AddHours(-24), now, MaxResults: 3, RawFields: true), ct);
                         console.WriteLine($"     {filter} 樣本（found={result.Found}）：");
                         var i = 0;
                         foreach (var evt in result.Events)
@@ -319,7 +345,7 @@ public static class NetiqProbeRunner
 
                     foreach (var program in programs)
                     {
-                        var result = await client.SearchAsync(new SentinelSearchRequest($"sp:{program}", now.AddHours(-24), now, MaxResults: 1), ct);
+                        var result = await client.SearchAsync(new SentinelSearchRequest($"sp:{program}", now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                         console.WriteLine($"     sp:{program} found={result.Found}");
                     }
                 });
@@ -327,12 +353,12 @@ public static class NetiqProbeRunner
                 ok &= await Step(console, "8f", "sshd 樣本（近 7 天、10 筆，msg 全文；sp:sshd 查無則退路 msg:sshd）", async () =>
                 {
                     var usedFallback = false;
-                    var result = await client.SearchAsync(new SentinelSearchRequest("sp:sshd", now.AddDays(-7), now, MaxResults: 10), ct);
+                    var result = await client.SearchAsync(new SentinelSearchRequest("sp:sshd", now.AddDays(-7), now, MaxResults: 10, RawFields: true), ct);
                     if (result.Found == 0)
                     {
                         usedFallback = true;
                         console.WriteLine("     sp:sshd found=0，改用退路 msg:sshd");
-                        result = await client.SearchAsync(new SentinelSearchRequest("msg:sshd", now.AddDays(-7), now, MaxResults: 10), ct);
+                        result = await client.SearchAsync(new SentinelSearchRequest("msg:sshd", now.AddDays(-7), now, MaxResults: 10, RawFields: true), ct);
                     }
                     console.WriteLine($"     {(usedFallback ? "msg:sshd" : "sp:sshd")} found={result.Found}，取回={result.Events.Count} 筆");
 
@@ -348,20 +374,20 @@ public static class NetiqProbeRunner
                 {
                     foreach (var probe in new[] { "msg:\"Failed password\"", "msg:\"authentication failure\"", "msg:\"I/O error\"", "msg:\"oom-kill\"", "msg:oom" })
                     {
-                        var result = await client.SearchAsync(new SentinelSearchRequest(probe, now.AddHours(-24), now, MaxResults: 1), ct);
+                        var result = await client.SearchAsync(new SentinelSearchRequest(probe, now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                         console.WriteLine($"     {probe}：found={result.Found}");
                     }
 
                     var groupResult = await client.SearchAsync(new SentinelSearchRequest(
-                        "sp:sshd AND msg:(\"Failed password\" OR \"Invalid user\")", now.AddDays(-7), now, MaxResults: 1), ct);
+                        "sp:sshd AND msg:(\"Failed password\" OR \"Invalid user\")", now.AddDays(-7), now, MaxResults: 1, RawFields: true), ct);
                     console.WriteLine($"     sp:sshd AND msg:(\"Failed password\" OR \"Invalid user\")：found={groupResult.Found}");
 
                     var systemdResult = await client.SearchAsync(new SentinelSearchRequest(
-                        "sp:systemd AND msg:\"entered failed state\"", now.AddHours(-24), now, MaxResults: 1), ct);
+                        "sp:systemd AND msg:\"entered failed state\"", now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                     console.WriteLine($"     sp:systemd AND msg:\"entered failed state\"：found={systemdResult.Found}");
 
                     var bruteforceResult = await client.SearchAsync(new SentinelSearchRequest(
-                        "sp:sshd AND msg:\"Failed password\"", now.AddDays(-7), now, MaxResults: 5), ct);
+                        "sp:sshd AND msg:\"Failed password\"", now.AddDays(-7), now, MaxResults: 5, RawFields: true), ct);
                     console.WriteLine($"     sp:sshd AND msg:\"Failed password\"（近 7 天）found={bruteforceResult.Found}，取回={bruteforceResult.Events.Count} 筆");
                     var j = 0;
                     foreach (var evt in bruteforceResult.Events)
@@ -391,7 +417,7 @@ public static class NetiqProbeRunner
                     foreach (var channel in new[] { "System", "Application" })
                     {
                         var result = await client.SearchAsync(new SentinelSearchRequest(
-                            $"(repip:{sampleIp}) AND (rv150:{channel})", now.AddHours(-24), now, MaxResults: 2), ct);
+                            $"(repip:{sampleIp}) AND (rv150:{channel})", now.AddHours(-24), now, MaxResults: 2, RawFields: true), ct);
                         console.WriteLine($"     {channel} found={result.Found}，取樣={result.Events.Count} 筆");
 
                         foreach (var evt in result.Events)
@@ -410,7 +436,7 @@ public static class NetiqProbeRunner
             ok &= await Step(console, 10, "generic 錯誤等級量級（決定 sev>=err 收集是否可行的量級依據）", async () =>
             {
                 var errAll = await client.SearchAsync(new SentinelSearchRequest(
-                    "sev:[3 TO 5]", now.AddHours(-24), now, MaxResults: 1), ct);
+                    "sev:[3 TO 5]", now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                 console.WriteLine($"     全站 sev:[3 TO 5] 近 24h found={errAll.Found}");
 
                 var sampleIps = new[] { sampleIp, sampleLinuxIp }.Where(ip => !string.IsNullOrWhiteSpace(ip)).ToList();
@@ -419,7 +445,7 @@ public static class NetiqProbeRunner
                     var ipFilter = $"({string.Join(" OR ", sampleIps.Select(ip => $"repip:{ip}"))})";
                     var sw = Stopwatch.StartNew();
                     var scoped = await client.SearchAsync(new SentinelSearchRequest(
-                        $"({ipFilter}) AND (sev:[3 TO 5])", now.AddHours(-24), now, MaxResults: 1), ct);
+                        $"({ipFilter}) AND (sev:[3 TO 5])", now.AddHours(-24), now, MaxResults: 1, RawFields: true), ct);
                     sw.Stop();
                     console.WriteLine($"     {sampleIps.Count} 台樣本 IP＋sev:[3 TO 5]：耗時 {sw.ElapsedMilliseconds}ms，found={scoped.Found}" +
                                       "（只是示範用小批次，真實 50 台批次的耗時需等主機清單就緒後另測）");
@@ -438,9 +464,9 @@ public static class NetiqProbeRunner
                 ok &= await Step(console, 11, $"dt 邊界精確核對（repip:{sampleIp}，近 1 小時拆兩個 30 分鐘，found 數應可人工比對）", async () =>
                 {
                     var early = await client.SearchAsync(new SentinelSearchRequest(
-                        $"repip:{sampleIp}", now.AddMinutes(-60), now.AddMinutes(-30), MaxResults: 1), ct);
+                        $"repip:{sampleIp}", now.AddMinutes(-60), now.AddMinutes(-30), MaxResults: 1, RawFields: true), ct);
                     var late = await client.SearchAsync(new SentinelSearchRequest(
-                        $"repip:{sampleIp}", now.AddMinutes(-30), now, MaxResults: 1), ct);
+                        $"repip:{sampleIp}", now.AddMinutes(-30), now, MaxResults: 1, RawFields: true), ct);
                     console.WriteLine($"     前半段 {Window(now.AddMinutes(-60), now.AddMinutes(-30))} found={early.Found}");
                     console.WriteLine($"     後半段 {Window(now.AddMinutes(-30), now)} found={late.Found}");
                     console.WriteLine("     ⚠ 請自行到 Sentinel Web UI 用同一台主機與上列兩段絕對時間核對這兩個數字，確認含/不含語意與時區基準。");
@@ -455,9 +481,9 @@ public static class NetiqProbeRunner
             ok &= await Step(console, 12, "obssvcname 欄位查詢行為（完整片語 vs 部分詞，決定規則來源能否下推 Lucene）", async () =>
             {
                 var exact = await client.SearchAsync(new SentinelSearchRequest(
-                    "obssvcname:\"Microsoft-Windows-Security-Auditing\"", now.AddMinutes(-5), now, MaxResults: 1), ct);
+                    "obssvcname:\"Microsoft-Windows-Security-Auditing\"", now.AddMinutes(-5), now, MaxResults: 1, RawFields: true), ct);
                 var partial = await client.SearchAsync(new SentinelSearchRequest(
-                    "obssvcname:Security-Auditing", now.AddMinutes(-5), now, MaxResults: 1), ct);
+                    "obssvcname:Security-Auditing", now.AddMinutes(-5), now, MaxResults: 1, RawFields: true), ct);
                 console.WriteLine($"     完整片語比對 found={exact.Found}｜部分詞 found={partial.Found}" +
                                   "（兩者相同＝analyzer 對此欄位做全文斷詞，可用子字串比對；不同則須用完整片語）");
             });
@@ -474,10 +500,10 @@ public static class NetiqProbeRunner
                 Username = server.Username,
                 Password = server.Password + "-wrong"
             };
-            await using var badClient = new SentinelClient(badServer, settings);
+            await using var badClient = clientFactory(badServer, settings);
             try
             {
-                await badClient.SearchAsync(new SentinelSearchRequest(MatchAllFilter, now.AddMinutes(-5), now, MaxResults: 1), ct);
+                await badClient.SearchAsync(new SentinelSearchRequest(MatchAllFilter, now.AddMinutes(-5), now, MaxResults: 1, RawFields: true), ct);
                 console.WriteLine("     ⚠ 預期認證失敗，但查詢卻成功了——請確認 Sentinel 是否真的有驗證密碼。");
             }
             catch (SentinelClientException ex)
@@ -488,6 +514,75 @@ public static class NetiqProbeRunner
 
         console.WriteLine();
         return ok;
+    }
+
+    /// <summary>dun／tuid 投影探測的結論（供測試與輸出共用）。</summary>
+    internal enum DunTuidVerdict { HasValue, NoValue, Rejected, NoEvent }
+
+    /// <summary>
+    /// 以「正式投影＋dun、tuid」查一筆 4625，只印欄位形狀：有值（長度與字元類型）、無值（缺席或空白）、
+    /// 欄位被拒（HTTP 4xx 或 job 以非成功狀態結束）。**不輸出任何欄位值**——帳號、SID 等實際內容不進診斷輸出。
+    /// 解析用 RawFields：預設的欄位過濾只留正式投影清單內的欄位，dun／tuid 會被濾掉而永遠看起來是「無值」。
+    /// 其他錯誤（連線、認證）照常往外擲，由 Step 標為失敗。
+    /// </summary>
+    internal static async Task<DunTuidVerdict> ProbeDunTuidProjectionAsync(
+        SentinelClient client, DateTimeOffset now, IRunConsole console, CancellationToken ct)
+    {
+        var fields = SentinelFieldMap.Q1ProjectionFields.Concat(new[] { "dun", "tuid" }).ToList();
+        SentinelSearchResult result;
+        try
+        {
+            result = await client.SearchAsync(new SentinelSearchRequest(
+                "rv40:4625", now.AddHours(-24), now, Fields: fields, MaxResults: 1, RawFields: true), ct);
+        }
+        catch (SentinelClientException ex) when (ex.HttpStatus is 400 or 422)
+        {
+            // 只有「請求內容不被接受」類的狀態碼才是欄位被拒；401／403／429／5xx 是認證、權限、節流或伺服器問題，照錯誤處理
+            console.WriteLine($"     結論：欄位被拒（HTTP {ex.HttpStatus}）——伺服器不接受含 dun／tuid 的投影。");
+            return DunTuidVerdict.Rejected;
+        }
+        catch (SentinelClientException ex) when (ex.SafeCode == SentinelClientException.JobNotSuccessfulCode)
+        {
+            console.WriteLine("     結論：欄位被拒（查詢工作以非成功狀態結束）——伺服器不接受含 dun／tuid 的投影，或權限不足。");
+            return DunTuidVerdict.Rejected;
+        }
+
+        var evt = result.Events.FirstOrDefault();
+        if (evt is null)
+        {
+            console.WriteLine($"     found={result.Found}，近 24h 沒有取回 4625 事件，無法判定 dun／tuid 是否有值（可放大時間範圍重跑）。");
+            return DunTuidVerdict.NoEvent;
+        }
+
+        var anyValue = false;
+        foreach (var name in new[] { "dun", "tuid" })
+        {
+            if (evt.Fields.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value) && value.Trim() != "-")
+            {
+                anyValue = true;
+                console.WriteLine($"     {name}：有值（長度 {value.Length}，形狀 {ValueShape(value)}）");
+            }
+            else
+            {
+                console.WriteLine($"     {name}：無值（回應沒有這個欄位或內容為空）");
+            }
+        }
+
+        console.WriteLine(anyValue
+            ? "     結論：dun／tuid 可投影，至少一個欄位有值。"
+            : "     結論：dun／tuid 可投影，但這筆事件兩個欄位都沒有值。");
+        return anyValue ? DunTuidVerdict.HasValue : DunTuidVerdict.NoValue;
+    }
+
+    /// <summary>只描述字元組成，不回傳內容本身。</summary>
+    private static string ValueShape(string value)
+    {
+        var v = value.Trim();
+        if (Guid.TryParse(v, out _)) return "guid";
+        if (v.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) && v.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) return "sid";
+        if (v.All(char.IsAsciiDigit)) return "digits";
+        if (v.All(char.IsAsciiHexDigit)) return "hex";
+        return "text";
     }
 
     private static Task<bool> Step(IRunConsole console, int index, string title, Func<Task> action) =>

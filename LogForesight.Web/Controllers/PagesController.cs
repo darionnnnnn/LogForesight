@@ -41,12 +41,27 @@ public class PagesController : Controller
         return View();
     }
 
-    /// <summary>處理人員工作頁（docs/archive/FEEDBACK-4-PLAN.md §6）：全登入角色可查看任何人，
-    /// 資料以檢視者的可見範圍過濾，不需要額外能力標註</summary>
+    /// <summary>處理人員工作頁（docs/archive/FEEDBACK-4-PLAN.md §6）：頁殼不限能力；資料端點只放行本人或具 Assign／ViewAll
+    /// （WEB-SPEC §9.4a），其他人開到的是「只能檢視自己的交辦」空狀態</summary>
     [HttpGet("/handlers/{userId:long}")]
-    public IActionResult HandlerDetail(long userId)
+    public IActionResult HandlerDetail(long userId, [FromServices] ICurrentUser currentUser)
     {
         ViewData["UserId"] = userId;
+        // 分頁標題與頁頭由伺服器端給：自己的頁叫「我的交辦」（與側欄一致），看別人的頁才是處理人員工作頁
+        ViewData["Title"] = currentUser.IsAuthenticated && currentUser.UserId == userId ? "我的交辦" : "處理人員工作頁";
+        return View();
+    }
+
+    /// <summary>交辦總覽（回饋第 47 輪）：進行中交辦單、處理人負載、待派；資料由前端呼叫 api/work-orders 取得</summary>
+    [HttpGet("/work-orders")]
+    [Permission(Capability.Assign, Capability.ViewAll)]
+    public IActionResult WorkOrders() => View();
+
+    /// <summary>交辦單詳情（回饋第 47 輪）：授權由 api/work-orders/{id} 逐單判定（處理人本人、Assign 或 ViewAll），頁面殼只要求登入</summary>
+    [HttpGet("/work-orders/{id:long}")]
+    public IActionResult WorkOrderDetail(long id)
+    {
+        ViewData["WorkOrderId"] = id;
         return View();
     }
 
@@ -98,7 +113,7 @@ public class PagesController : Controller
     [Permission(Capability.Maintain)]
     public IActionResult Groups() => View();
 
-    /// <summary>問題檔案（回饋十八輪批次F 建立「問題負責人」、回饋十九輪批次F 擴充機房結論）：
+    /// <summary>問題負責與靜音（回饋十八輪批次F 建立「問題負責人」、回饋十九輪批次F 擴充機房結論）：
     /// 以 (Source,EventId) 為鍵指派跨主機的問題負責人，與主機負責人是相同概念、相同待遇——
     /// 優先於主機負責人（自動帶入處理人／郵件路由），並隱含具備第四條授權路徑（見
     /// VisibilityService／UserCapabilityResolver）。機房結論（§2 決策一）記錄機房對這個問題的
@@ -115,14 +130,20 @@ public class PagesController : Controller
     [Permission(Capability.Maintain)]
     public IActionResult Netiq() => View();
 
+    [HttpGet("/admin/prtg")]
+    [Permission(Capability.Maintain)]
+    public IActionResult Prtg() => View();
+
+    [HttpGet("/admin/calibration")]
+    [Permission(Capability.Maintain)]
+    public IActionResult Calibration() => RedirectPermanent(Url.Content("~/admin/prtg") + "#probe");
+
     [HttpGet("/admin/settings")]
     [Permission(Capability.Maintain)]
     public IActionResult Settings() => View();
 
-    /// <summary>操作說明書（docs/archive/FEEDBACK-15-PLAN.md 批次E）：僅 Maintain 顯示，
-    /// 側欄選單顯示與此頁面級標註雙閘，比照既有 admin 頁慣例</summary>
+    /// <summary>操作說明書：全登入使用者皆可存取，章節內容由 API 依 Maintain 能力過濾。</summary>
     [HttpGet("/help/manual")]
-    [Permission(Capability.Maintain)]
     public IActionResult HelpManual() => View();
 
     /// <summary>首次啟動精靈（回饋十八輪批次H）：不進側欄——入口在教學文件清單第一項，

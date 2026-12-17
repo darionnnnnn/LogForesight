@@ -10,6 +10,16 @@ public sealed partial class SentinelClient
 {
     public async Task<SentinelSearchResult> SearchAsync(SentinelSearchRequest request, CancellationToken ct = default)
     {
+        if (request.MaxPages is <= 0) throw new ArgumentOutOfRangeException(nameof(request.MaxPages));
+        if (request.ShapeOnly && (request.Filter != "sev:[0 TO 5]" || request.Type != "USER" ||
+            !request.RawFields || request.Fields is { Count: > 0 } ||
+            request.PageSize is not (> 0 and <= 3) || request.MaxResults is not (> 0 and <= 3) ||
+            request.MaxPages != 1 || request.MaxShapeFieldKeys is not (> 0 and <= 128) || _readLimits is null ||
+            _readLimits.MaxHttpRequests > 12 || _readLimits.MaxResponseBytes > 512 * 1024 ||
+            request.Start.Offset != TimeSpan.Zero || request.End.Offset != TimeSpan.Zero ||
+            request.End > DateTimeOffset.UtcNow || request.Start >= request.End || request.Start < request.End.AddHours(-1)))
+            throw new ArgumentException("Shape-only queries require the fixed bounded probe request and response limits.", nameof(request));
+
         await _queue.WaitAsync(ct);
         string? jobHref = null;
         try
@@ -20,11 +30,17 @@ public sealed partial class SentinelClient
             var status = await PollUntilTerminalAsync(jobHref, ct);
             if (status.State is SentinelJobState.Unavailable or SentinelJobState.Canceled or SentinelJobState.AccessDenied)
             {
-                throw new SentinelClientException($"Sentinel「{_server.Name}」查詢工作結束於非成功狀態：{status.State}");
+                throw new SentinelClientException($"Sentinel「{_server.Name}」查詢工作結束於非成功狀態：{status.State}",
+                    safeCode: SentinelClientException.JobNotSuccessfulCode);
             }
 
-            var events = await FetchAllPagesAsync(status, request, ct);
-            return new SentinelSearchResult { Events = events, Found = status.Found, State = status.State };
+            var (events, retrieved) = await FetchAllPagesAsync(status, request, ct);
+            return new SentinelSearchResult
+            {
+                Events = events, Retrieved = retrieved, Found = status.Found, State = status.State,
+                Unreadable = status.Found > 0 && retrieved == 0
+                             && Math.Min(status.Found, request.MaxResults ?? _settings.MaxResultsPerJob) > 0
+            };
         }
         finally
         {
@@ -32,8 +48,15 @@ public sealed partial class SentinelClient
             {
                 // 清理不受呼叫端取消影響——即使呼叫端放棄等待，殘留的 job 仍佔用 server 資源，
                 // 用一個獨立、有限時的 token 確保「用完即刪」的承諾在取消路徑下仍然成立。
-                using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await TryDeleteJobAsync(jobHref, cleanupCts.Token);
+                if (_readLimits is null)
+                {
+                    using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    await TryDeleteJobAsync(jobHref, cleanupCts.Token);
+                }
+                else
+                {
+                    await TryDeleteJobAsync(jobHref, ct);
+                }
             }
             _queue.Release();
         }
@@ -100,31 +123,41 @@ public sealed partial class SentinelClient
         var resp = await SendAuthenticatedAsync(() => new HttpRequestMessage(HttpMethod.Post, EventSearchCollectionUrl)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
-        }, ct);
+        }, ct, idempotent: false);
 
         using (resp)
         {
             if (!resp.IsSuccessStatusCode)
             {
-                var errBody = await SafeReadBodyAsync(resp);
+                var errBody = await SafeReadBodyAsync(resp, ct);
                 throw new SentinelClientException(
-                    $"Sentinel「{_server.Name}」建立查詢工作失敗：HTTP {(int)resp.StatusCode}｜{Truncate(errBody)}");
+                    $"Sentinel「{_server.Name}」建立查詢工作失敗：HTTP {(int)resp.StatusCode}｜{Truncate(errBody)}", httpStatus: (int)resp.StatusCode);
             }
 
             if (resp.Headers.Location != null)
-                return resp.Headers.Location.ToString();
+                return ResolveHref(resp.Headers.Location.OriginalString);
 
-            var raw = await resp.Content.ReadAsStringAsync(ct);
+            var raw = await ReadResponseBodyAsync(resp, ct);
             var href = TryExtractHrefFromBody(raw);
             if (href == null)
             {
                 throw new SentinelClientException(
-                    $"Sentinel「{_server.Name}」建立查詢工作成功，但回應中找不到工作位址" +
-                    $"（Location 標頭與回應本文皆無 @href）。原始回應：{Truncate(raw)}");
+                    _readLimits is null
+                        ? $"Sentinel「{_server.Name}」建立查詢工作成功，但回應中找不到工作位址（Location 標頭與回應本文皆無 @href）。原始回應：{Truncate(raw)}"
+                        : "Sentinel probe received a malformed job response.",
+                    safeCode: "malformed-response");
             }
-            return href;
+            return ResolveHref(href);
         }
     }
+
+    /// <summary>
+    /// 回應給的位址（工作位址、結果頁）以站台位址解析成絕對網址。相對位址字串不能直接交給
+    /// <see cref="HttpRequestMessage"/>：Unix 上 <c>/path</c> 會被當成 <c>file:///path</c>。
+    /// 指向別台主機的絕對網址照樣回傳，由 <c>SendHttpAsync</c> 的同源檢查拒絕
+    /// </summary>
+    private string ResolveHref(string href) =>
+        Uri.TryCreate(_baseUri, href, out var resolved) ? resolved.ToString() : href;
 
     private static string? TryExtractHrefFromBody(string json)
     {
@@ -183,13 +216,14 @@ public sealed partial class SentinelClient
         {
             if (!resp.IsSuccessStatusCode)
             {
-                var body = await SafeReadBodyAsync(resp);
+                var body = await SafeReadBodyAsync(resp, ct);
                 throw new SentinelClientException(
-                    $"Sentinel「{_server.Name}」查詢工作狀態失敗：HTTP {(int)resp.StatusCode}｜{Truncate(body)}");
+                    $"Sentinel「{_server.Name}」查詢工作狀態失敗：HTTP {(int)resp.StatusCode}｜{Truncate(body)}", httpStatus: (int)resp.StatusCode);
             }
 
-            var json = await resp.Content.ReadAsStringAsync(ct);
-            return ParseJobStatus(json);
+            var json = await ReadResponseBodyAsync(resp, ct);
+            var status = ParseJobStatus(json);
+            return status.ResultsHref is null ? status : status with { ResultsHref = ResolveHref(status.ResultsHref) };
         }
     }
 
@@ -230,7 +264,7 @@ public sealed partial class SentinelClient
         }
         catch (JsonException ex)
         {
-            throw new SentinelClientException("Sentinel 查詢工作狀態回應不是合法 JSON", ex);
+            throw new SentinelClientException("Sentinel 查詢工作狀態回應不是合法 JSON", ex, "malformed-response");
         }
     }
 
@@ -257,7 +291,10 @@ public sealed partial class SentinelClient
         {
             // 用完即刪是負擔控制措施，失敗不該讓已經拿到的查詢結果報廢——記 WARN 讓人知道
             // server 端可能殘留一個 job，不中斷主流程。
-            Log.Warn(ex, "[{Server}] 清理查詢工作失敗（可能造成 server 端殘留 job，非致命）：{Href}", _server.Name, jobHref);
+            if (_readLimits is null)
+                Log.Warn(ex, "[{Server}] 清理查詢工作失敗（可能造成 server 端殘留 job，非致命）：{Href}", _server.Name, jobHref);
+            else
+                Log.Warn("Bounded metadata probe job cleanup failed; details withheld");
         }
     }
 
@@ -281,11 +318,11 @@ public sealed partial class SentinelClient
             var resp = await SendAuthenticatedAsync(() => new HttpRequestMessage(HttpMethod.Get, url), ct);
             using (resp)
             {
-                var body = await resp.Content.ReadAsStringAsync(ct);
+                var body = await ReadResponseBodyAsync(resp, ct);
                 if (!resp.IsSuccessStatusCode)
                 {
                     throw new SentinelClientException(
-                        $"Sentinel「{_server.Name}」讀取「{path}」失敗：HTTP {(int)resp.StatusCode}｜{Truncate(body)}");
+                        $"Sentinel「{_server.Name}」讀取「{path}」失敗：HTTP {(int)resp.StatusCode}｜{Truncate(body)}", httpStatus: (int)resp.StatusCode);
                 }
                 return body;
             }

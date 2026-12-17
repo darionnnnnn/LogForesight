@@ -11,36 +11,32 @@ internal static class LdapCredentialVerifier
 {
     private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
 
+    /// <summary>非 Windows 平台 AD 驗證／連線測試的固定說明。</summary>
+    internal const string UnsupportedPlatformMessage = "此平台不支援 AD 連線測試";
+
     public static CredentialCheckResult Verify(LdapService ldap, string account, string? password)
     {
+        // 非 Windows 無 AD 驗證能力（LdapService 為 Windows 專屬）；正常情況呼叫端已在選擇驗證方式時避開，這裡是最後防線。
+        if (!OperatingSystem.IsWindows())
+            return CredentialCheckResult.Fail(UnsupportedPlatformMessage);
+
         // AD 不接受空密碼驗證：某些 AD 設定下空密碼的 bind 會「成功」（匿名 bind），
         // 那會變成任何人輸入帳號就能登入，必須自己先擋掉。
         if (string.IsNullOrEmpty(password))
             return CredentialCheckResult.Fail("密碼為空");
 
         // 去掉可能的網域前綴（DOMAIN\user）：LdapService 要的是 sAMAccountName
-        var samAccountName = account.Contains('\\') ? account[(account.IndexOf('\\') + 1)..] : account;
+        var samAccountName = AccountNames.Canonical(account);
 
         try
         {
-            var status = ldap.Authenticate(samAccountName, password);
+            // 驗證與取得使用者屬性在同一次 bind 內完成（見 #8）；屬性查詢失敗不影響登入本身，補資料是加值不是門檻
+            var status = ldap.AuthenticateWithUser(samAccountName, password, out var userInfo);
             if (status != LdapAuthStatus.Success)
             {
                 // 細分只進診斷 log（前端一律「帳號或密碼錯誤」，不洩漏帳號狀態——定案 2026-07-27）
                 Log.Info("AD 驗證未通過（帳號 {0}）：{1}", account, status);
                 return CredentialCheckResult.Fail($"AD 驗證未通過（{status}）");
-            }
-
-            // 驗證通過後順手取得使用者屬性（同一次帳密、同一個連線內查詢，見 #8）——
-            // 查詢失敗不影響登入本身，補資料是加值不是門檻
-            LdapUserInfo? userInfo = null;
-            try
-            {
-                userInfo = ldap.GetUser(samAccountName, password);
-            }
-            catch (Exception ex)
-            {
-                Log.Debug(ex, "AD 驗證成功但查詢使用者屬性失敗（帳號 {0}），略過自動補資料：{1}", account, ex.Message);
             }
 
             return new CredentialCheckResult(true, UserInfo: userInfo);

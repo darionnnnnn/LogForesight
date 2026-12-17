@@ -56,11 +56,14 @@ public static class RecordStatsBuilder
             {
                 HostId = hostsByName.TryGetValue(group.Key, out var host) ? host.HostId : 0,
                 HostName = group.Key,
+                DisplayName = hostsByName.TryGetValue(group.Key, out var named) ? NormalizeDisplayName(named.DisplayName) : null,
                 HighRiskDays = group.Count(r => r.RiskLevel == RiskLevels.High),
                 MediumRiskDays = group.Count(r => r.RiskLevel == RiskLevels.Medium),
                 CorrelationDays = group.Count(r => r.CorrelationAlerts.Count > 0),
                 LatestRiskLevel = group.OrderByDescending(r => r.Date).First().RiskLevel,
-                LatestHeadline = group.OrderByDescending(r => r.Date).First().Headline
+                LatestHeadline = HeadlineOf(group.OrderByDescending(r => r.Date).First()),
+                LatestAiPending = group.OrderByDescending(r => r.Date).First().AiPending,
+                LatestAiDegradedAttempts = group.OrderByDescending(r => r.Date).First().AiDegradedAttempts
             })
             .Where(h => h.HighRiskDays > 0 || h.MediumRiskDays > 0)
             .OrderByDescending(h => h.HighRiskDays)
@@ -68,6 +71,13 @@ public static class RecordStatsBuilder
             .ThenByDescending(h => h.MediumRiskDays)
             .ToList();
     }
+
+    /// <summary>沒有 AI 摘要時改顯示當日最重的問題（全站同一個出口：<see cref="LogForesight.Core.Service.NoAiSummary"/>）</summary>
+    internal static string HeadlineOf(LogForesight.Core.Models.DailyAnalysisRecord r) =>
+        LogForesight.Core.Service.NoAiSummary.ResolveHeadline(r.Headline, r.TopIssues, r.HasCoverageGap);
+
+    /// <summary>顯示名空白視為沒有（null），畫面不必再判斷空字串</summary>
+    private static string? NormalizeDisplayName(string? name) => string.IsNullOrWhiteSpace(name) ? null : name;
 
     public static List<DashboardHostDto> BuildHostRanking(
         IReadOnlyList<HostRiskAggregate> hosts, IReadOnlyDictionary<long, WebHost> hostsById)
@@ -78,11 +88,14 @@ public static class RecordStatsBuilder
             {
                 HostId = h.HostId,
                 HostName = hostsById.TryGetValue(h.HostId, out var wh) ? wh.HostName : h.HostId.ToString(),
+                DisplayName = hostsById.TryGetValue(h.HostId, out var dn) ? NormalizeDisplayName(dn.DisplayName) : null,
                 HighRiskDays = h.HighRiskDays,
                 MediumRiskDays = h.MediumRiskDays,
                 CorrelationDays = h.CorrelationDays,
                 LatestRiskLevel = h.LatestRiskLevel,
-                LatestHeadline = h.LatestHeadline
+                LatestHeadline = h.LatestHeadline,
+                LatestAiPending = h.LatestAiPending,
+                LatestAiDegradedAttempts = h.LatestAiDegradedAttempts
             })
             .OrderByDescending(h => h.HighRiskDays)
             .ThenByDescending(h => h.CorrelationDays)

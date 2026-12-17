@@ -11,7 +11,7 @@ namespace LogForesight.Core.Persistence.Sql;
 /// **兩個改動，各修一個體檢項目**：
 ///   - 快照從整份 blob 改真表（根因 B）。
 ///   - 歷程的**讀取**下推到 SQL（體檢 S5／規劃 N4）：舊實作的 <c>GetLogs</c> 是
-///     <c>ReadAllLogs()</c> 讀回全部行再過濾，而且建構式為了取歷程序號也整份讀一次——
+///     讀回全部歷程行再過濾，而且建構式為了取歷程序號也整份讀一次——
 ///     這個 store 是 Singleton，等於**站台啟動時同步讀千萬列**，第一個觸發它的請求
 ///     長時間無回應。改為 GetLogs 以日期範圍先在 SQL 端窄化；序號的取得方式見
 ///     <see cref="AppendLog"/>（每次寫入只讀尾端幾行，不留任何記憶體快取）。
@@ -22,12 +22,14 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
 
     private readonly Func<LfDbContext> _contextFactory;
     private readonly EfJsonLogStore _logStore;
+    private readonly TimeProvider _clock;
     private readonly object _logLock = new();
 
-    public EfRecordHandlingStore(Func<LfDbContext> contextFactory, EfJsonLogStore logStore)
+    public EfRecordHandlingStore(Func<LfDbContext> contextFactory, EfJsonLogStore logStore, TimeProvider? clock = null)
     {
         _contextFactory = contextFactory;
         _logStore = logStore;
+        _clock = clock ?? TimeProvider.System;
     }
 
     // ── 快照 ────────────────────────────────────────────────────────────────
@@ -120,17 +122,45 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
     {
         lock (_logLock)
         {
-            // 每次寫入都呼叫 ReadLastLogId() 取得起點。
+            // 每次寫入都重新探測尾端取得起點。
             // 理由：目前系統內可能存在多個獨立實例（例如 Web 端註冊的 Singleton，以及
             // AnalysisOrchestrator 內自建的 StorageBackend 實例）。如果使用記憶體快取序號，
             // 夜間分析寫入多筆歷程後，Web 端的快取會落後，導致隔天 Web 端寫入時發生 LogId 重號。
-            // ReadLastLogId() 只會讀取尾端幾行資料，成本與讀一行幾乎相同，不值得為了快取承擔重號風險。
-            var next = ReadLastLogId() + 1;
-            log.LogId = next;
-            if (log.CreatedAt == default) log.CreatedAt = DateTime.Now;
-
-            _logStore.AppendLine(JsonSerializer.Serialize(log, LfJsonOptions.Compact));
+            // 探測只讀尾端一小段（同一次索引反向 seek），不值得為了快取承擔重號風險。
+            var next = NextLogIdStart();
+            _logStore.AppendLine(PrepareAndSerialize(log, next));
         }
+    }
+
+    public void AppendLogs(IReadOnlyList<RecordHandlingLog> logs)
+    {
+        // 問題鍵超過上限的那一筆：案件與逐日列兩張表都不會寫入它（超長一律不寫，見 IssueKeyLimit），
+        // 處理紀錄也不寫，否則留下對不到任何案件／逐日列的孤立紀錄。上游交辦與夜間派工已先排除，這裡是所有寫入路徑共用的出口
+        var overlong = logs.Where(log => log.IssueKey != null && IssueKeyLimit.Exceeds(log.IssueKey, out _)).ToList();
+        if (overlong.Count > 0)
+        {
+            Log.Warn("處理紀錄有 {Count} 筆問題鍵超過 {Max} 字，不寫入（案件與逐日列同樣不會寫入）", overlong.Count, IssueKeyLimit.Max);
+            logs = logs.Except(overlong).ToList();
+        }
+        if (logs.Count == 0) return;
+
+        lock (_logLock)
+        {
+            var next = NextLogIdStart();
+            var lines = new List<string>(logs.Count);
+            foreach (var log in logs)
+            {
+                lines.Add(PrepareAndSerialize(log, next++));
+            }
+            _logStore.AppendLines(lines);
+        }
+    }
+
+    private string PrepareAndSerialize(RecordHandlingLog log, long logId)
+    {
+        log.LogId = logId;
+        if (log.CreatedAt == default) log.CreatedAt = _clock.LocalNow();
+        return JsonSerializer.Serialize(log, LfJsonOptions.Compact);
     }
 
     /// <summary>
@@ -143,9 +173,9 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
     /// </summary>
     public List<RecordHandlingLog> GetLogs(string hostName, DateTime date)
     {
-        var lines = _logStore.ReadLines(from: date.Date, to: null);
+        var lines = _logStore.EnumerateLines(from: date.Date, to: null);
 
-        return JsonLogParser.Parse<RecordHandlingLog>(lines, LfJsonOptions.Compact)
+        return JsonLogParser.ParseStream<RecordHandlingLog>(lines, LfJsonOptions.Compact)
             .Where(l => string.Equals(l.HostName, hostName, StringComparison.OrdinalIgnoreCase) &&
                         l.Date.Date == date.Date)
             .OrderBy(l => l.CreatedAt)
@@ -153,33 +183,28 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
             .ToList();
     }
 
-    /// <summary>
-    /// 續號探測的回看行數。損毀通常是連續的一小段，20 行足以跨過去；
-    /// 而這仍是索引 (log_key, seq) 的同一次反向 seek，成本與讀一行幾乎相同。
-    /// </summary>
-    private const int LogIdProbeLines = 20;
+    public List<RecordHandlingLog> GetReassignments(long previousHandlerId, DateTime from) =>
+        JsonLogParser.ParseStream<RecordHandlingLog>(_logStore.EnumerateLines(from, null), LfJsonOptions.Compact)
+            .Where(l => l.Action == HandlingActions.CaseReassign && l.PreviousHandlerId == previousHandlerId &&
+                        l.CaseId != null && l.CreatedAt >= from)
+            .OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.LogId).ToList();
 
     /// <summary>
-    /// 續號起點＝**最後一筆解析得出來的** LogId。
-    ///
-    /// 由新到舊逐行嘗試，第一個成功的就是起點——只看最後一行的話，
-    /// 那一行剛好損毀就會從 1 重新續號，與既有歷程重號、同一天的排序因此錯亂。
-    /// 全部失敗才回 0 並記 Warn：那代表歷程尾端整段損毀，值得被看見而不是安靜地重號。
+    /// 續號探測的回看行數。要涵蓋**一整個插入批次**：批次寫入（<see cref="AppendLogs"/>）在 SQL Server 上
+    /// 以 MERGE 一次插入多列，自增的 seq 不保證照清單順序配發，LogId 最大的那列不一定是 seq 最大的那列
+    /// （EF 對 SQL Server 預設每批 42 列）。損毀通常是連續的一小段也在這個範圍內。
+    /// 這仍是索引 (log_key, seq) 的同一次反向 seek。
     /// </summary>
-    private long ReadLastLogId()
+    private const int LogIdProbeLines = 100;
+
+    /// <summary>下一個 LogId＝回看窗內可解析的最大 LogId＋1。非空尾端全部損毀時沒有耐久 counter 可安全續號，拒絕猜測。</summary>
+    private long NextLogIdStart()
     {
-        var lines = _logStore.ReadLastLines(LogIdProbeLines);
-        if (lines.Count == 0) return 0;
-
-        foreach (var line in lines)
-        {
-            var parsed = JsonLogParser.Parse<RecordHandlingLog>(new[] { line }, LfJsonOptions.Compact);
-            if (parsed.Count > 0) return parsed[0].LogId;
-        }
-
-        Log.Warn("[SQL] 處理歷程最後 {Count} 行都無法解析，續號自 0 起算——" +
-                 "若歷程尾端確實損毀，新舊 LogId 可能重號，請檢查 lf_log_lines 的 handling_log 內容", lines.Count);
-        return 0;
+        var max = _logStore.ProbeMaxId<RecordHandlingLog>(l => l.LogId, LogIdProbeLines, "處理歷程",
+            LfJsonOptions.Compact, out var unreadableTail);
+        if (unreadableTail)
+            throw new InvalidDataException("處理歷程尾端全部無法解析，沒有耐久計數器可安全續號；拒絕新增歷程。");
+        return checked(max + 1);
     }
 
     // ── 保留天數（docs/archive/SCALE-FIX-PLAN-2026-08-06.md S-4／G4）────────────────────
@@ -197,7 +222,7 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
     /// <summary>上限與批次可調的多載，供測試以小數字驗證分批與上限行為</summary>
     internal int Prune(int retentionDays, int maxRows, int batchSize)
     {
-        var cutoff = DateTime.Today.AddDays(-retentionDays);
+        var cutoff = _clock.LocalToday().AddDays(-retentionDays);
 
         return BatchedPrune.Run<long>(_contextFactory,
             (ctx, take) => ctx.RecordHandlings
@@ -215,13 +240,13 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
     /// 清除超過保留天數的處理歷程（G4）。歷程過去**從來不會被清理**——6000 台環境下
     /// 它是千萬列級且無上限成長，而 <see cref="GetLogs"/> 的 SQL 端窄化效果會隨表成長遞減。
     ///
-    /// 從最舊的一端刪不影響續號：<see cref="ReadLastLogId"/> 讀的是**最後**幾行。
+    /// 從最舊的一端刪不影響續號：續號探測讀的是**最後**幾行。
     /// </summary>
     public int PruneLogs(int retentionDays)
     {
         lock (_logLock)
         {
-            return _logStore.Prune(DateTime.Today.AddDays(-retentionDays));
+            return _logStore.Prune(_clock.LocalToday().AddDays(-retentionDays));
         }
     }
 

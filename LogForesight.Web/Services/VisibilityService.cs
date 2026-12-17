@@ -1,5 +1,7 @@
+using System.Collections.Frozen;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
+using LogForesight.Core.Persistence;
 
 namespace LogForesight.Web.Services;
 
@@ -11,8 +13,8 @@ namespace LogForesight.Web.Services;
 /// 所有查詢型 Service **必須**先呼叫 <see cref="GetVisibleHostIds"/> 取得範圍再查資料。
 ///
 /// 授權鏈：使用者 → 使用者群組 → lf_group_access → 主機群組 → 主機。
-/// 範圍**不進 JWT**：調部門後不該還看得到前部門的主機，所以每次請求即時解析
-/// （能力可以接受 token 效期內的延遲，範圍不行）。
+/// 範圍**不進登入 cookie**：調部門後不該還看得到前部門的主機，所以每次請求即時解析
+/// （能力可以接受權限版本更新前的延遲，範圍不行）。
 ///
 /// **負責人路徑**（docs/archive/FEEDBACK-11-PLAN.md §2b）與群組授權鏈**取聯集**：主機的
 /// <see cref="WebHost.OwnerUserIds"/> 含此人時直接可見那台主機。理由是負責人匯入
@@ -38,6 +40,9 @@ public interface IVisibilityService
     /// </summary>
     IReadOnlySet<long> GetVisibleHostIds();
 
+    /// <summary>Resolve general visibility against a caller-captured host snapshot.</summary>
+    IReadOnlySet<long> GetVisibleHostIds(PrtgHostSnapshot snapshot) => GetVisibleHostIds();
+
     /// <summary>
     /// 指定使用者**因負責人身分**而可見的主機 ID（docs/archive/FEEDBACK-11-PLAN.md §2b／§3）。
     /// 與 <see cref="GetGroupVisibleHostIdsFor"/> 一起回答使用者詳細頁的
@@ -59,13 +64,13 @@ public interface IVisibilityService
 
     /// <summary>
     /// 案件授與（docs/archive/FEEDBACK-10-PLAN.md §7）：目前登入者身為案件處理人而取得的
-    /// **範圍限定**檢視權——主機名稱 → 該主機上他經手過的問題簽章集合。
+    /// **範圍限定**檢視權——名下有經手過問題的主機名稱清單。
     ///
     /// 這是「被交辦了就看得到那件事」的最小授權：admin 把某台沒授權給你的主機上的某個問題
     /// 指派給你，你看得到的就只有那一個問題，不是那台主機的全部資料。
     /// 授與以「現在或曾經是處理人」為準——結案後仍看得到自己處理過的東西。
     /// </summary>
-    IReadOnlyDictionary<string, IReadOnlySet<string>> GetCaseGrants();
+    IReadOnlyList<string> GetCaseGrantHostNames();
 
     /// <summary>
     /// 這台主機是不是**只**經由案件授與才看得到（docs/archive/FEEDBACK-10-PLAN.md §7）。
@@ -107,10 +112,18 @@ public class VisibilityService : IVisibilityService
     private readonly IIssueAggregateQuery? _issueAggregates;
     private readonly ISystemSettingsStore _settings;
 
+    /// <summary>問題負責人那條路徑的跨請求快取（回饋四十五輪 B4）：可為 null——沒注入時
+    /// 直接算、不快取，行為與未引入快取前完全相同（既有測試大量直接 new 本類別，
+    /// 不能讓組裝差異把它們帶到另一條路徑上）。</summary>
+    private readonly IssueOwnedHostIdsCache? _issueOwnedCache;
+
     // 每請求快取：一次請求內可能被多個 Service 呼叫（查詢＋計數＋明細），
     // Scoped 生命週期下重複解析同一份資料是白費工
     private IReadOnlySet<long>? _cached;
-    private IReadOnlyDictionary<string, IReadOnlySet<string>>? _cachedGrants;
+    private PrtgHostSnapshot? _hostSnapshot;
+    private IReadOnlyList<string>? _cachedGrantHostNames;
+    private readonly Dictionary<long, bool> _cachedIsCaseGrantOnly = new();
+    private readonly Dictionary<long, IReadOnlySet<string>> _cachedIssueKeyRestrictions = new();
 
     public VisibilityService(
         ICurrentUser currentUser,
@@ -121,7 +134,8 @@ public class VisibilityService : IVisibilityService
         IIssueCaseStore cases,
         ISystemSettingsStore settings,
         IIssueOwnerStore? issueOwners = null,
-        IIssueAggregateQuery? issueAggregates = null)
+        IIssueAggregateQuery? issueAggregates = null,
+        IssueOwnedHostIdsCache? issueOwnedCache = null)
     {
         _currentUser = currentUser;
         _users = users;
@@ -132,69 +146,94 @@ public class VisibilityService : IVisibilityService
         _settings = settings;
         _issueOwners = issueOwners;
         _issueAggregates = issueAggregates;
+        _issueOwnedCache = issueOwnedCache;
+    }
+
+    /// <summary>
+    /// 問題負責人可見的主機（第四條授權路徑）：有注入跨請求快取就走快取，沒有就直接算。
+    /// 只有這一條走快取——其餘三條是記憶體集合運算，成本低、沒必要為它們擴大授權快取的面積。
+    /// 回傳的集合已是副本（快取層回副本、resolver 本來就每次新建），呼叫端可安全 UnionWith。
+    /// </summary>
+    private IReadOnlySet<long> ResolveIssueOwnedHostIds(long userId, int retentionDays, bool allowCrossRequestCache)
+    {
+        IReadOnlySet<long> Compute() => HostVisibilityResolver.GetIssueOwnedHostIds(
+            _hostSnapshot!, _issueOwners!, _users, _issueAggregates!, userId, retentionDays);
+
+        return !allowCrossRequestCache || _issueOwnedCache == null
+            ? Compute()
+            : _issueOwnedCache.GetOrAdd(userId, retentionDays, Compute);
     }
 
     public IReadOnlySet<long> GetVisibleHostIds()
     {
         if (_cached != null) return _cached;
 
+        return ComputeVisibleHostIds(_hostSnapshot ??= _hosts.CapturePrtgSnapshot(), allowCrossRequestCache: true);
+    }
+
+    /// <summary>
+    /// Resolve against a snapshot captured by the caller. This deliberately recomputes rather than
+    /// reusing a previously cached set, so IDs, names, and case-only checks can share one source version.
+    /// </summary>
+    public IReadOnlySet<long> GetVisibleHostIds(PrtgHostSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!ReferenceEquals(_hostSnapshot, snapshot))
+        {
+            _cachedIsCaseGrantOnly.Clear();
+            _cachedIssueKeyRestrictions.Clear();
+        }
+        _hostSnapshot = snapshot;
+        _cached = null;
+        return ComputeVisibleHostIds(snapshot, allowCrossRequestCache: false);
+    }
+
+    private IReadOnlySet<long> ComputeVisibleHostIds(PrtgHostSnapshot snapshot, bool allowCrossRequestCache)
+    {
+
         // 停用主機（管理員手動停用，或 Sentinel 移除觸發的系統停用）從可見範圍整批排除——
         // 資料只留在資料庫，歷史/儀表板/報表都不再計入，重新啟用即全部復原。
         // 墓碑列（合併來源，同樣 Active=false）不受影響：它們的歷史經由存活主機的別名展開
         // 可見（RecordRepository.VisibleHostKeys），不需要自己也在這個集合裡。
-        var allHosts = _hosts.GetAll().Where(h => h.Active).ToList();
+        var allHosts = snapshot.Hosts.Where(h => h.Active).ToList();
 
         // ViewAll（dev / manager / admin）：全部啟用中的主機
         if (_currentUser.Has(Capability.ViewAll))
         {
-            _cached = allHosts.Select(h => h.HostId).ToHashSet();
+            _cached = allHosts.Select(h => h.HostId).ToFrozenSet();
             return _cached;
         }
 
         // serverAdmin 沒有 ViewAll，也沒有任何主機——它是維護帳號，不看業務資料
         if (_currentUser.IsServerAdmin || !_currentUser.IsAuthenticated)
         {
-            _cached = new HashSet<long>();
+            _cached = FrozenSet<long>.Empty;
             return _cached;
         }
 
         var user = _users.Get(_currentUser.UserId);
         if (user == null || !user.Active)
         {
-            _cached = new HashSet<long>();
+            _cached = FrozenSet<long>.Empty;
             return _cached;
         }
 
-        // 停用的使用者群組不帶來授權（與能力解析的規則一致）
-        var activeUserGroupIds = _userGroups.GetAll()
-            .Where(g => g.Active && user.GroupIds.Contains(g.GroupId))
-            .Select(g => g.GroupId)
-            .ToHashSet();
-
-        var hostGroupIds = _access.GetAll()
-            .Where(a => activeUserGroupIds.Contains(a.UserGroupId))
-            .Select(a => a.HostGroupId)
-            .ToHashSet();
-
-        // 群組授權 ∪ 主機負責人（§2b）：負責人是主機歸屬的第一手資料，不該還要另外去授權矩陣補一刀
-        var visible = allHosts
-            .Where(h => h.GroupIds.Any(hostGroupIds.Contains) || h.OwnerUserIds.Contains(user.UserId))
-            .Select(h => h.HostId)
-            .ToHashSet();
-
-        // ∪ 問題負責人（回饋十八輪批次F，第四條授權路徑）：與主機負責人同級的整台可見，
-        // 理由同上——問題歸屬也是第一手資料。兩個可選依賴同時可用才查（其一為 null 代表測試組裝
-        // 沒注入，靜默跳過這條路徑，同本類別既有的 Singleton 依賴慣例）。
-        // 保留天數改由必填的 _settings 提供：它決定問題負責人可見的回溯範圍，
-        // 之前是可選依賴、缺席時退回出廠預設，等於測試與正式環境算出不同的可見範圍。
+        // 群組授權 ∪ 主機負責人 ∪ 問題負責人的規則只在 HostVisibilityResolver 有一份。
+        // ViewAll 已在上方依 claim 處理（這裡一律 false，不讓角色重算蓋過 claim）；問題負責人集合
+        // 由本類別提供以沿用跨請求快取——兩個可選依賴同時可用才查（其一為 null 代表測試組裝
+        // 沒注入，靜默跳過這條路徑）。保留天數由必填的 _settings 提供，缺席時不退回出廠預設。
+        Func<IReadOnlySet<long>>? issueOwnedHostIds = null;
         if (_issueOwners != null && _issueAggregates != null)
         {
             var retentionDays = _settings.Get().RetentionDays;
-            visible.UnionWith(HostVisibilityResolver.GetIssueOwnedHostIds(
-                _hosts, _issueOwners, _users, _issueAggregates, user.UserId, retentionDays));
+            issueOwnedHostIds = () => ResolveIssueOwnedHostIds(user.UserId, retentionDays, allowCrossRequestCache);
         }
 
-        _cached = visible;
+        // 收尾交集由 Resolver 內完成（即使跨請求快取命中也限制在這份快照的存活主機內）
+        var visible = HostVisibilityResolver.GetVisibleHostIds(
+            snapshot, _users, _userGroups, _access, user.UserId, viewAll: false, issueOwnedHostIds);
+        // 凍結成不可變集合：快取鍵片段（VisibleHostKeyPart）只對 FrozenSet 以物件參考記憶
+        _cached = visible as FrozenSet<long> ?? visible.ToFrozenSet();
         return _cached;
     }
 
@@ -204,61 +243,88 @@ public class VisibilityService : IVisibilityService
     // 單點化避免兩邊各自維護一份而漂移。
 
     public IReadOnlySet<long> GetOwnedHostIdsFor(long userId) =>
-        HostVisibilityResolver.GetOwnedHostIds(_hosts, _users, userId);
+        HostVisibilityResolver.GetOwnedHostIds(_hostSnapshot ??= _hosts.CapturePrtgSnapshot(), _users, userId);
 
     public IReadOnlySet<long> GetVisibleHostIdsFor(long userId) =>
-        HostVisibilityResolver.GetVisibleHostIds(_hosts, _users, _userGroups, _access, userId,
+        HostVisibilityResolver.GetVisibleHostIds(_hostSnapshot ??= _hosts.CapturePrtgSnapshot(), _users, _userGroups, _access, userId,
             _issueOwners, _issueAggregates, _settings.Get().RetentionDays);
 
     public IReadOnlySet<long> GetGroupVisibleHostIdsFor(long userId) =>
-        HostVisibilityResolver.GetGroupVisibleHostIds(_hosts, _users, _userGroups, _access, userId);
+        HostVisibilityResolver.GetGroupVisibleHostIds(_hostSnapshot ??= _hosts.CapturePrtgSnapshot(), _users, _userGroups, _access, userId);
 
     public List<WebHost> GetVisibleHosts()
     {
         var visible = GetVisibleHostIds();
-        return _hosts.GetAll()
+        return _hostSnapshot!.Hosts
             .Where(h => visible.Contains(h.HostId))
             .OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
+            .Select(h => h.ToWebHost())
             .ToList();
     }
 
-    public IReadOnlyDictionary<string, IReadOnlySet<string>> GetCaseGrants()
+    public IReadOnlyList<string> GetCaseGrantHostNames()
     {
-        if (_cachedGrants != null) return _cachedGrants;
+        if (_cachedGrantHostNames != null) return _cachedGrantHostNames;
 
         // ServerAdmin（UserId=0）與未登入者沒有案件，不必查
         if (_currentUser.UserId <= 0)
         {
-            _cachedGrants = new Dictionary<string, IReadOnlySet<string>>();
-            return _cachedGrants;
+            _cachedGrantHostNames = Array.Empty<string>();
+            return _cachedGrantHostNames;
         }
 
-        _cachedGrants = _cases.GetByHandler(_currentUser.UserId)
-            .GroupBy(c => c.HostName, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                g => g.Key,
-                g => (IReadOnlySet<string>)g.Select(c => c.IssueKey).ToHashSet(StringComparer.Ordinal),
-                StringComparer.OrdinalIgnoreCase);
-
-        return _cachedGrants;
+        _cachedGrantHostNames = _cases.HostNamesWithCases(_currentUser.UserId);
+        return _cachedGrantHostNames;
     }
 
     public bool IsCaseGrantOnly(long hostId)
     {
         if (GetVisibleHostIds().Contains(hostId)) return false;
 
-        var host = _hosts.Get(hostId);
-        return host != null && GetCaseGrants().ContainsKey(host.HostName);
+        if (_cachedIsCaseGrantOnly.TryGetValue(hostId, out var cached))
+        {
+            return cached;
+        }
+
+        if (_currentUser.UserId <= 0)
+        {
+            _cachedIsCaseGrantOnly[hostId] = false;
+            return false;
+        }
+
+        var host = (_hostSnapshot ??= _hosts.CapturePrtgSnapshot()).Find(hostId);
+        if (host == null)
+        {
+            _cachedIsCaseGrantOnly[hostId] = false;
+            return false;
+        }
+
+        var result = _cases.HasCaseOnHost(_currentUser.UserId, host.HostName);
+        _cachedIsCaseGrantOnly[hostId] = result;
+        return result;
     }
 
     public IReadOnlySet<string>? GetIssueKeyRestriction(long hostId)
     {
         if (!IsCaseGrantOnly(hostId)) return null;
 
-        var host = _hosts.Get(hostId);
-        return host != null && GetCaseGrants().TryGetValue(host.HostName, out var keys)
-            ? keys
-            : new HashSet<string>(StringComparer.Ordinal);   // 主機查無＝什麼都不給碰
+        if (_cachedIssueKeyRestrictions.TryGetValue(hostId, out var cached))
+        {
+            return cached;
+        }
+
+        var host = (_hostSnapshot ??= _hosts.CapturePrtgSnapshot()).Find(hostId);
+        if (host == null)
+        {
+            var empty = new HashSet<string>(IssueSignatureKeyComparer.Instance);
+            _cachedIssueKeyRestrictions[hostId] = empty;
+            return empty;
+        }
+
+        var keys = (IReadOnlySet<string>)new HashSet<string>(
+            _cases.IssueKeysOnHost(_currentUser.UserId, host.HostName), IssueSignatureKeyComparer.Instance);
+        _cachedIssueKeyRestrictions[hostId] = keys;
+        return keys;
     }
 
     public void EnsureVisible(long hostId)

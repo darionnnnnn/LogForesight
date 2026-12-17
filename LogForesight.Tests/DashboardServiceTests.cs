@@ -1,9 +1,12 @@
 using LogForesight.Core.Analysis;
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence.Sql;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Repositories;
 using LogForesight.Web.Services;
+using LogForesight.Web.Services.Mail;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -39,26 +42,35 @@ public class DashboardServiceTests : IDisposable
         _recordStore = new EfAnalysisRecordStore(_fixture.NewContext, "test");
         _handlingStore = new EfRecordHandlingStore(_fixture.NewContext, new EfJsonLogStore(_fixture.NewContext, "handling"));
         _issueHandlingStore = new EfIssueHandlingStore(_fixture.NewContext);
-        var visibility = new AlwaysVisibleService(_hosts);
+        (_service, _reports) = BuildServices(new AlwaysVisibleService(_hosts));
+    }
+
+    /// <summary>以指定的可見範圍組裝儀表板與報表服務（其餘串接同一組 store 與聚合查詢）</summary>
+    private (DashboardService Dashboard, ReportService Reports) BuildServices(IVisibilityService visibility)
+    {
         var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
 
-        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates);
-        var issueRanking = new IssueRankingBuilder(aggregates, _hosts);
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
         var audit = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
         var currentUser = FakeCurrentUser.WithCapabilities();
         var permStore = new PermissionChangeStore(_fixture.NewContext);
-        var permissionChanges = new PermissionChangeService(permStore, _hosts, visibility, currentUser, new RecordingAuditService(), _users);
+        var permissionChanges = new PermissionChangeService(permStore, _hosts, visibility, currentUser, new RecordingAuditService(), _users, new NullReportReader(), new FakeSystemSettingsStore());
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
-        var issueTodo = new IssueTodoQuery(aggregates, statusResolver);
+        var issueTodo = new IssueTodoQuery(aggregates, statusResolver, new FixedIssueExclusionSource(IssueExclusion.None));
 
-        _service = new DashboardService(
+        var dashboard = new DashboardService(
             visibility, audit, currentUser, handling, permissionChanges,
-            _hostGroups, issueRanking, _settingsStore, aggregates, issueTodo, _severityVisibility);
+            _hostGroups, issueRanking, _settingsStore, aggregates, issueTodo, _severityVisibility, new SummaryCache(new DataVersionStamp()),
+            new EfPrtgStore(_fixture.NewContext), new FixedIssueExclusionSource(IssueExclusion.None),
+            PendingCountsTestFactory.FromGaps((_, _, _) => new GapsDto(), new SummaryCache(new DataVersionStamp()), visibility, new FixedIssueExclusionSource(IssueExclusion.None)));
         // 兩頁一致的對照組：報表走同一組 store 與聚合
-        _reports = new ReportService(repository, _hosts, visibility, handling, issueRanking, _settingsStore, aggregates, _severityVisibility);
+        var reports = new ReportService(repository, _hosts, visibility, handling, issueRanking, _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
+        return (dashboard, reports);
     }
 
     public void Dispose() => _fixture.Dispose();
@@ -89,6 +101,40 @@ public class DashboardServiceTests : IDisposable
         tomb.MergedInto = mergedInto.HostId;
         tomb.GroupIds = new List<long>(mergedInto.GroupIds);
         return tomb;
+    }
+
+    /// <summary>
+    /// 受限可見範圍（兩台主機各有高風險紀錄、只授權其中一台）：KPI、排行與群組風險（儀表板）、KPI、趨勢與排行（報表）只算授權那台。用 <see cref="HostScopedVisibility"/>（連 <c>GetVisibleHosts()</c> 都只回授權的主機；既有的 <c>ScopedVisibility</c> 這個清單回空）
+    /// 而不是 <see cref="AlwaysVisibleService"/>——後者對誰都回全部主機，這類測試用它永遠看不到洩漏。另一台主機的紀錄刻意比授權那台多，
+    /// 漏套範圍時數字會明顯偏大。
+    /// </summary>
+    [Fact]
+    public void GetSummary_受限可見範圍_KPI排行趨勢只算授權的主機()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        var allowed = AddHost("ALLOWED", 1);
+        var hidden = AddHost("HIDDEN", 1);
+        AddRecord(allowed, 0, RiskLevels.High);
+        AddRecord(allowed, 1, RiskLevels.High);
+        AddRecord(hidden, 0, RiskLevels.High);
+        AddRecord(hidden, 1, RiskLevels.High);
+        AddRecord(hidden, 2, RiskLevels.High);
+
+        var (dashboard, reports) = BuildServices(new HostScopedVisibility(_hosts, allowed.HostId));
+
+        // 對照組：不限範圍時兩台都算（證明資料與判準比得到東西）
+        Assert.Equal(5, _service.GetSummary(7).HighRiskDays);
+
+        var summary = dashboard.GetSummary(7);
+        Assert.Equal(2, summary.HighRiskDays);
+        Assert.Equal("ALLOWED", Assert.Single(summary.HostRanking).HostName);
+        Assert.Equal(2, Assert.Single(summary.GroupRisk).HighRiskDays);
+
+        var report = reports.GetSummary(Anchor.AddDays(-6), Anchor);
+        Assert.Equal(2, report.Kpi.HighRiskDays);
+        Assert.Equal(1, report.Kpi.AffectedHosts);
+        Assert.Equal("ALLOWED", Assert.Single(report.HostRanking).HostName);
+        Assert.Equal(2, report.Trend.Sum(t => t.HighRisk));
     }
 
     [Fact]
@@ -281,13 +327,13 @@ public class DashboardServiceTests : IDisposable
         var highIssue = new LogIssueSignature
         {
             LogName = "Security", Source = "Auth", EventId = 4625,
-            EntryType = System.Diagnostics.EventLogEntryType.Error,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error,
             Category = IssueCategory.Security, Severity = IssueSeverity.High
         };
         var lowIssue = new LogIssueSignature
         {
             LogName = "Security", Source = "Audit", EventId = 4624,
-            EntryType = System.Diagnostics.EventLogEntryType.Information,
+            EntryType = LogForesight.Core.Models.LogEntryType.Information,
             Category = IssueCategory.Security, Severity = IssueSeverity.Low
         };
 
@@ -307,7 +353,8 @@ public class DashboardServiceTests : IDisposable
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
         var listService = new RecordListQueryService(
             repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
-            _severityVisibility, visibility, aggregates, statusResolver);
+            _severityVisibility, visibility, aggregates, statusResolver, new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
 
         var issueResult = listService.SearchByIssue(new RecordSearchRequest
         {
@@ -331,13 +378,13 @@ public class DashboardServiceTests : IDisposable
         var highIssue = new LogIssueSignature
         {
             LogName = "Security", Source = "Auth", EventId = 4625,
-            EntryType = System.Diagnostics.EventLogEntryType.Error,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error,
             Category = IssueCategory.Security, Severity = IssueSeverity.High
         };
         var lowIssue = new LogIssueSignature
         {
             LogName = "Security", Source = "Audit", EventId = 4624,
-            EntryType = System.Diagnostics.EventLogEntryType.Information,
+            EntryType = LogForesight.Core.Models.LogEntryType.Information,
             Category = IssueCategory.Security, Severity = IssueSeverity.Low
         };
 
@@ -357,7 +404,8 @@ public class DashboardServiceTests : IDisposable
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
         var listService = new RecordListQueryService(
             repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
-            _severityVisibility, visibility, aggregates, statusResolver);
+            _severityVisibility, visibility, aggregates, statusResolver, new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
 
         var issueResult = listService.SearchByIssue(new RecordSearchRequest
         {
@@ -371,6 +419,61 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(summary.IssueTodo.OpenIssueCount, issueResult.Total);
     }
 
+    /// <summary>
+    /// K1：卡片「影響 N 台」＝下鑽（問題查詢 distinctHostCount）。同一個未處理問題上，一台未處理、一台已標處理，
+    /// 兩台都算（下鑽列出的就是這兩台）；問題沒有任何未處理時兩邊都是 0。
+    /// </summary>
+    [Fact]
+    public void 未處理問題卡影響台數與依問題視角下鑽的去重主機數一致()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        var a = AddHost("HOST-A", 1);
+        var b = AddHost("HOST-B", 1);
+        var c = AddHost("HOST-C", 1);
+        var open = new LogIssueSignature
+        {
+            LogName = "System", Source = "disk", EventId = 7, EntryType = LogForesight.Core.Models.LogEntryType.Error,
+            Category = IssueCategory.Storage, Severity = IssueSeverity.High
+        };
+        var allDone = new LogIssueSignature
+        {
+            LogName = "System", Source = "ntfs", EventId = 55, EntryType = LogForesight.Core.Models.LogEntryType.Error,
+            Category = IssueCategory.Storage, Severity = IssueSeverity.High
+        };
+        _recordStore.Append(new DailyAnalysisRecord { HostId = a.HostId, Host = a.HostName, Date = Anchor, RiskLevel = RiskLevels.High, TopIssues = new() { open } });
+        _recordStore.Append(new DailyAnalysisRecord { HostId = b.HostId, Host = b.HostName, Date = Anchor, RiskLevel = RiskLevels.High, TopIssues = new() { open } });
+        _recordStore.Append(new DailyAnalysisRecord { HostId = c.HostId, Host = c.HostName, Date = Anchor, RiskLevel = RiskLevels.High, TopIssues = new() { allDone } });
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = b.HostName, Date = Anchor, IssueKey = IssueSignatureKey.For(open),
+            Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = c.HostName, Date = Anchor, IssueKey = IssueSignatureKey.For(allDone),
+            Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+
+        var summary = _service.GetSummary(7);
+
+        var visibility = new AlwaysVisibleService(_hosts);
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
+        var listService = new RecordListQueryService(
+            repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
+            _severityVisibility, visibility, aggregates, statusResolver, new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
+        var drill = listService.SearchByIssue(new RecordSearchRequest
+        {
+            From = DateTime.Parse(summary.From), To = DateTime.Parse(summary.To), Statuses = new() { "open" }
+        });
+
+        Assert.Equal(1, summary.IssueTodo.OpenIssueCount);
+        Assert.Equal(2, summary.IssueTodo.AffectedHostCount);   // HOST-A（未處理）＋HOST-B（已處理）；ntfs 的 HOST-C 不算
+        Assert.Equal(drill.DistinctHostCount, summary.IssueTodo.AffectedHostCount);
+    }
+
     [Fact]
     public void 未處理問題KPI與依問題視角下鑽筆數一致_來源名稱大小寫不同視為同一問題()
     {
@@ -381,13 +484,13 @@ public class DashboardServiceTests : IDisposable
         var issue1 = new LogIssueSignature
         {
             LogName = "System", Source = "Disk", EventId = 7,
-            EntryType = System.Diagnostics.EventLogEntryType.Error,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error,
             Category = IssueCategory.Storage, Severity = IssueSeverity.High
         };
         var issue2 = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 7,
-            EntryType = System.Diagnostics.EventLogEntryType.Error,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error,
             Category = IssueCategory.Storage, Severity = IssueSeverity.High
         };
 
@@ -402,7 +505,8 @@ public class DashboardServiceTests : IDisposable
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
         var listService = new RecordListQueryService(
             repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
-            _severityVisibility, visibility, aggregates, statusResolver);
+            _severityVisibility, visibility, aggregates, statusResolver, new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
 
         var issueResult = listService.SearchByIssue(new RecordSearchRequest
         {
@@ -429,13 +533,13 @@ public class DashboardServiceTests : IDisposable
         var openIssue = new LogIssueSignature
         {
             LogName = "System", Source = "Disk", EventId = 7,
-            EntryType = System.Diagnostics.EventLogEntryType.Error,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error,
             Category = IssueCategory.Storage, Severity = IssueSeverity.High
         };
         var inProgressIssue = new LogIssueSignature
         {
             LogName = "System", Source = "DCOM", EventId = 10016,
-            EntryType = System.Diagnostics.EventLogEntryType.Warning,
+            EntryType = LogForesight.Core.Models.LogEntryType.Warning,
             Category = IssueCategory.Service, Severity = IssueSeverity.High
         };
 
@@ -459,5 +563,488 @@ public class DashboardServiceTests : IDisposable
         var group = Assert.Single(summary.GroupRisk);
         Assert.Equal(1, group.UnhandledCount);
         Assert.Equal(summary.IssueTodo.OpenIssueCount, group.UnhandledCount);
+    }
+
+    [Fact]
+    public void GetSummary_未回報主機中PRTG為down的台數()
+    {
+        HostAdminServiceTests.SeedSilentPrtgScenario(_hosts, new EfPrtgStore(_fixture.NewContext), DateTime.Now);
+        _settingsStore.Update(s => s.PrtgEnabled = true);
+
+        var summary = _service.GetSummary(7);
+
+        Assert.Equal(1, summary.SilentHostsPrtgDownCount);
+        // 三台最後回報在 5 天前、一台 1 小時前：未回報判定收斂成一份後計數不變
+        Assert.Equal(3, summary.SilentHostsCount);
+    }
+
+    [Fact]
+    public void GetSummary_PRTG未啟用_down台數為0()
+    {
+        HostAdminServiceTests.SeedSilentPrtgScenario(_hosts, new EfPrtgStore(_fixture.NewContext), DateTime.Now);
+        _settingsStore.Update(s => s.PrtgEnabled = false);
+
+        var summary = _service.GetSummary(7);
+
+        Assert.Equal(0, summary.SilentHostsPrtgDownCount);
+        Assert.Equal(3, summary.SilentHostsCount);
+    }
+
+    private WebHost AddSilentHost(string name) =>
+        _hosts.Upsert(new WebHost { HostName = name, Active = true, CreatedAt = DateTime.Now.AddDays(-30), LastReportAt = DateTime.Now.AddDays(-5) });
+
+    [Fact]
+    public void GetSummary_未回報主機名只含可見範圍且依名稱排序()
+    {
+        var mine2 = AddSilentHost("B-MINE");
+        var mine1 = AddSilentHost("A-MINE");
+        AddSilentHost("Z-OTHER-DEPT");   // 不在授權範圍：名稱不得出現
+        _hosts.Upsert(new WebHost { HostName = "OK-HOST", Active = true, CreatedAt = DateTime.Now.AddDays(-30), LastReportAt = DateTime.Now.AddHours(-1) });
+
+        var (dashboard, _) = BuildServices(new HostScopedVisibility(_hosts, mine1.HostId, mine2.HostId));
+        var summary = dashboard.GetSummary(7);
+
+        Assert.Equal(2, summary.SilentHostsCount);
+        Assert.Equal(new[] { "A-MINE", "B-MINE" }, summary.SilentHostNames);
+        Assert.DoesNotContain("Z-OTHER-DEPT", summary.SilentHostNames);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(3, 3)]
+    [InlineData(5, 5)]
+    [InlineData(6, 5)]
+    [InlineData(7, 5)]
+    public void GetSummary_未回報主機名單最多五台_計數仍是全部(int silentCount, int expectedNames)
+    {
+        for (var i = 0; i < silentCount; i++) AddSilentHost($"SILENT-{i:00}");
+
+        var summary = _service.GetSummary(7);
+
+        Assert.Equal(silentCount, summary.SilentHostsCount);
+        Assert.Equal(expectedNames, summary.SilentHostNames.Count);
+        if (silentCount > 0) Assert.Equal("SILENT-00", summary.SilentHostNames[0]);
+    }
+
+    // ── 「N 個靜音中的問題未列出」（批次 B-2b）──────────────────────────────
+
+    /// <summary>以指定靜音排除條件組一套與建構子相同的服務（儀表板、報表、依問題視角）</summary>
+    private (DashboardService Dashboard, ReportService Reports, RecordListQueryService List) ServicesWith(IssueExclusion exclusion)
+    {
+        var source = new FixedIssueExclusionSource(exclusion);
+        var visibility = new AlwaysVisibleService(_hosts);
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, source);
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var handling = new HandlingHistoryQueryService(
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), source);
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, source);
+        var audit = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
+        var currentUser = FakeCurrentUser.WithCapabilities();
+        var permissionChanges = new PermissionChangeService(new PermissionChangeStore(_fixture.NewContext), _hosts, visibility, currentUser,
+            new RecordingAuditService(), _users, new NullReportReader(), new FakeSystemSettingsStore());
+        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
+        var issueTodo = new IssueTodoQuery(aggregates, statusResolver, source);
+
+        var dashboard = new DashboardService(
+            visibility, audit, currentUser, handling, permissionChanges,
+            _hostGroups, issueRanking, _settingsStore, aggregates, issueTodo, _severityVisibility, new SummaryCache(new DataVersionStamp()),
+            new EfPrtgStore(_fixture.NewContext), source,
+            PendingCountsTestFactory.FromGaps((_, _, _) => new GapsDto(), new SummaryCache(new DataVersionStamp()), visibility, source));
+        var reports = new ReportService(repository, _hosts, visibility, handling, issueRanking, _settingsStore, aggregates,
+            _severityVisibility, new SummaryCache(new DataVersionStamp()), source, new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
+        var list = new RecordListQueryService(
+            repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
+            _severityVisibility, visibility, aggregates, statusResolver, new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), source);
+        return (dashboard, reports, list);
+    }
+
+    /// <summary>一台主機、昨天一筆高風險紀錄：Auth/4625（未靜音）＋ Cron/7（目前靜音中，無已到期區間）</summary>
+    private IssueExclusion SeedCurrentlyMutedOnly()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        var a = AddHost("HOST-A", 1);
+        var b = AddHost("HOST-B", 1);
+        LogIssueSignature Sig(string source, int eventId) => new()
+        {
+            LogName = "System", Source = source, EventId = eventId, EntryType = LogForesight.Core.Models.LogEntryType.Error,
+            Category = IssueCategory.Service, Severity = IssueSeverity.High, Count = 2
+        };
+        _recordStore.Append(new DailyAnalysisRecord { HostId = a.HostId, Host = a.HostName, Date = Anchor, RiskLevel = RiskLevels.High, TopIssues = new() { Sig("Auth", 4625), Sig("Cron", 7) } });
+        _recordStore.Append(new DailyAnalysisRecord { HostId = b.HostId, Host = b.HostName, Date = Anchor.AddDays(-1), RiskLevel = RiskLevels.High, TopIssues = new() { Sig("CRON", 7) } });
+
+        return IssueExclusion.From(new[]
+        {
+            new IssueProfile { SourceName = "cron", EventId = 7, Mutes = { new MuteInterval { From = Anchor.AddDays(-3), To = DateTime.Today.AddDays(5) } } }
+        }, DateTime.Today);
+    }
+
+    [Fact]
+    public void 依問題視角_MutedIssueCount與列出筆數互補()
+    {
+        var exclusion = SeedCurrentlyMutedOnly();
+        RecordSearchRequest Req() => new() { From = Anchor.AddDays(-6), To = Anchor };
+
+        var none = ServicesWith(IssueExclusion.None).List.SearchByIssue(Req());
+        var muted = ServicesWith(exclusion).List.SearchByIssue(Req());
+
+        Assert.Equal(2, none.Total);
+        Assert.Equal(0, none.MutedIssueCount);
+        Assert.Equal(1, muted.MutedIssueCount);
+        Assert.Equal(none.Total, muted.Total + muted.MutedIssueCount);
+        Assert.DoesNotContain(muted.Items, i => i.EventId == 7);
+    }
+
+    [Fact]
+    public void 儀表板_MutedIssueCount()
+    {
+        var exclusion = SeedCurrentlyMutedOnly();
+
+        var muted = ServicesWith(exclusion).Dashboard.GetSummary(7);
+        var none = ServicesWith(IssueExclusion.None).Dashboard.GetSummary(7);
+
+        Assert.Equal(1, muted.MutedIssueCount);
+        Assert.DoesNotContain(muted.TopIssues, i => i.EventId == 7);
+        Assert.Equal(0, none.MutedIssueCount);
+    }
+
+    [Fact]
+    public void 報表_MutedIssueCount()
+    {
+        var exclusion = SeedCurrentlyMutedOnly();
+
+        var muted = ServicesWith(exclusion).Reports.GetSummary(Anchor.AddDays(-6), Anchor);
+        var none = ServicesWith(IssueExclusion.None).Reports.GetSummary(Anchor.AddDays(-6), Anchor);
+        // 期間外（只含昨天以前 10～20 天）沒有列：不算
+        var outside = ServicesWith(exclusion).Reports.GetSummary(Anchor.AddDays(-20), Anchor.AddDays(-10));
+
+        Assert.Equal(1, muted.MutedIssueCount);
+        Assert.Equal(0, none.MutedIssueCount);
+        Assert.Equal(0, outside.MutedIssueCount);
+    }
+
+    // ── 待派工問題卡（§9.1）──────────────────────────────────────────────────
+
+    // ── 儀表板摘要分段耗時（第 82 輪 E0）────────────────────────────────────
+
+    [Fact]
+    public void 分段耗時_未命中計一次_命中快取不計_段落加總不超過整體_最大那次附實際主機數與天數()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        AddRecord(AddHost("T-A", 1), 0, RiskLevels.High);
+        AddRecord(AddHost("T-B", 1), 0, RiskLevels.Medium);
+        var timings = new DashboardBodyTimings();
+        var cache = new SummaryCache(new DataVersionStamp());
+        var service = ServiceFor(FakeCurrentUser.WithCapabilities(), cache, (_, _, _) => new GapsDto(), timings: timings);
+
+        // 還沒有任何未命中：快照存在、次數 0、耗時欄是 null（不是 0 毫秒）
+        var before = timings.Snapshot();
+        Assert.Equal(0, before.Misses);
+        Assert.Equal(DashboardBodyTimings.StageNames.Count, before.Stages.Count);
+        Assert.All(before.Stages.Append(before.Overall), s => { Assert.Equal(0, s.Count); Assert.Null(s.AvgMs); Assert.Null(s.MaxMs); Assert.Null(s.LastMs); });
+
+        service.GetSummary(7);
+        var first = timings.Snapshot();
+        Assert.Equal(1, first.Misses);
+        Assert.Equal(1, first.Overall.Count);
+        Assert.All(first.Stages, s => Assert.Equal(1, s.Count));
+
+        // 立刻再開一次：命中快取，不進 BuildBody，各段與整體次數都不變
+        service.GetSummary(7);
+        var second = timings.Snapshot();
+        Assert.Equal(1, second.Misses);
+        Assert.Equal(1, second.Overall.Count);
+        Assert.All(second.Stages, s => Assert.Equal(1, s.Count));
+
+        // 各段耗時加總 <= 整體（段落是整體的子區間）
+        Assert.True(second.Stages.Sum(s => s.LastMs!.Value) <= second.Overall.LastMs!.Value + 0.0001);
+
+        // 最大那次附的是該次呼叫的實際可見主機數與天數
+        Assert.Equal(2, second.Overall.MaxVisibleHosts);
+        Assert.Equal(7, second.Overall.MaxDays);
+    }
+
+    [Fact]
+    public void 分段耗時_沒有注入統計物件時摘要照常產出()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        AddRecord(AddHost("T-C", 1), 0, RiskLevels.High);
+        var summary = ServiceFor(FakeCurrentUser.WithCapabilities(), new SummaryCache(new DataVersionStamp()), (_, _, _) => new GapsDto()).GetSummary(7);
+        Assert.Equal(1, summary.HighRiskDays);
+    }
+
+    /// <summary>以指定使用者與共用的快取組一個儀表板服務（其餘相依同建構子）；回報每次 gaps 呼叫的參數</summary>
+    private DashboardService ServiceFor(FakeCurrentUser user, SummaryCache cache, PendingDispatchGapsProvider gaps,
+        Func<AdminTodoService>? adminTodo = null, AuditLogStore? auditStore = null, DashboardBodyTimings? timings = null)
+    {
+        var visibility = new AlwaysVisibleService(_hosts);
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var handling = new HandlingHistoryQueryService(
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
+        var permissionChanges = new PermissionChangeService(new PermissionChangeStore(_fixture.NewContext), _hosts, visibility, user,
+            new RecordingAuditService(), _users, new NullReportReader(), new FakeSystemSettingsStore());
+        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
+        var issueTodo = new IssueTodoQuery(aggregates, statusResolver, new FixedIssueExclusionSource(IssueExclusion.None));
+        return new DashboardService(
+            visibility, auditStore ?? new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit")), user, handling, permissionChanges,
+            _hostGroups, issueRanking, _settingsStore, aggregates, issueTodo, _severityVisibility, cache,
+            new EfPrtgStore(_fixture.NewContext), new FixedIssueExclusionSource(IssueExclusion.None),
+            PendingCountsTestFactory.FromGaps(gaps, cache, visibility, new FixedIssueExclusionSource(IssueExclusion.None)),
+            adminTodo: adminTodo?.Invoke(), timings: timings);
+    }
+
+    /// <summary>
+    /// 三段統計：可以派 116、派不出去 4、不會派 30（Total＝全部問題 150 不被卡片使用）。第 1 頁 50 列；
+    /// 卡片數字由 GetGaps 的全量段統計提供，不在第 1 頁的列上。
+    /// </summary>
+    private static PendingDispatchGapsProvider PagedGaps(List<(DateTime? From, DateTime? To, int Page)> calls, bool tooLarge = false) =>
+        (from, to, page) =>
+        {
+            calls.Add((from, to, page));
+            var dto = new GapsDto { Page = page, From = from!.Value, To = to!.Value, TooLarge = tooLarge };
+            if (tooLarge) return dto;
+            dto.Total = 150;
+            dto.UnassignableTotal = 4;
+            dto.Dispatchable = new GapSectionDto { Issues = 116, Hosts = 300 };
+            dto.UnassignableSection = new GapSectionDto { Issues = 4, Hosts = 5 };
+            dto.NotDispatched = new GapSectionDto { Issues = 30, Hosts = 400 };
+            var count = page < 3 ? 50 : 20;
+            for (var i = 0; i < count; i++)
+            {
+                var row = new GapRowDto { Source = "s", EventId = (page - 1) * 50 + i };
+                if (page == 2 && i < 3) row.Unassignable.Add(new GapUnassignableDto { Reason = "no_pool", Hosts = 1 });
+                if (page == 3 && i == 0) row.Unassignable.Add(new GapUnassignableDto { Reason = "all_paused", Hosts = 2 });
+                dto.Rows.Add(row);
+            }
+            return dto;
+        };
+
+    [Fact]
+    public void GetSummary_具Assign_待派工問題以昨天往前7天試跑一次並取全量計數()
+    {
+        var calls = new List<(DateTime? From, DateTime? To, int Page)>();
+        var service = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Assign), new SummaryCache(new DataVersionStamp()), PagedGaps(calls));
+
+        var pending = service.GetSummary(7).PendingDispatch;
+
+        Assert.NotNull(pending);
+        // 卡片只計前兩段：可以派 116＋派不出去 4＝120；「不會派」的 30 個與全部問題數 150 都不計入
+        Assert.Equal(120, pending!.IssueCount);
+        Assert.Equal(116, pending.DispatchableIssueCount);
+        Assert.Equal(4, pending.UnassignableIssueCount);
+        Assert.False(pending.TooLarge);
+        Assert.Equal(Anchor.AddDays(-6).ToString("yyyy-MM-dd"), pending.From);
+        Assert.Equal(Anchor.ToString("yyyy-MM-dd"), pending.To);
+        Assert.Equal(new[] { 1 }, calls.Select(c => c.Page));   // 試跑只跑一次，不逐頁重跑
+        Assert.All(calls, c => Assert.Equal((Anchor.AddDays(-6), Anchor), (c.From, c.To)));
+    }
+
+    [Fact]
+    public void GetSummary_不具Assign_待派工問題為null且不試跑()
+    {
+        var calls = new List<(DateTime? From, DateTime? To, int Page)>();
+        var service = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Handle), new SummaryCache(new DataVersionStamp()), PagedGaps(calls));
+
+        Assert.Null(service.GetSummary(7).PendingDispatch);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void GetSummary_待派試跑超過上限_TooLarge照傳且不再翻頁()
+    {
+        var calls = new List<(DateTime? From, DateTime? To, int Page)>();
+        var service = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Assign), new SummaryCache(new DataVersionStamp()), PagedGaps(calls, tooLarge: true));
+
+        var pending = service.GetSummary(7).PendingDispatch;
+
+        Assert.NotNull(pending);
+        Assert.True(pending!.TooLarge);
+        Assert.Equal(0, pending.IssueCount);
+        Assert.Single(calls);
+    }
+
+    /// <summary>
+    /// 快取鍵含 Assign 維度：同一份快取、同一組可見主機，具 Assign 者先取一次，
+    /// 無 Assign 者再取必須是 null（不得吃到前者的整包）；反向亦然。
+    /// </summary>
+    [Fact]
+    public void GetSummary_同可見主機下Assign與非Assign不共用快取()
+    {
+        var cache = new SummaryCache(new DataVersionStamp());
+        var calls = new List<(DateTime? From, DateTime? To, int Page)>();
+        var assigner = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Assign), cache, PagedGaps(calls));
+        var plain = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Handle), cache, PagedGaps(calls));
+
+        Assert.NotNull(assigner.GetSummary(7).PendingDispatch);
+        Assert.Null(plain.GetSummary(7).PendingDispatch);
+
+        // 反向：先無 Assign 再 Assign（另一份快取，避免前一段的結果遮住問題）
+        var cache2 = new SummaryCache(new DataVersionStamp());
+        var plain2 = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Handle), cache2, PagedGaps(calls));
+        var assigner2 = ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Assign), cache2, PagedGaps(calls));
+        Assert.Null(plain2.GetSummary(7).PendingDispatch);
+        Assert.NotNull(assigner2.GetSummary(7).PendingDispatch);
+    }
+
+    /// <summary>以與儀表板相同的快取與待派計數組一個「需要你處理」服務（呼叫者能力由 user 決定）</summary>
+    private AdminTodoService AdminTodoFor(FakeCurrentUser user, SummaryCache cache, PendingDispatchGapsProvider gaps)
+    {
+        var mail = new MailNotificationService(
+            _settingsStore, new FakeSmtpMailSender(), _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
+            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
+            new ScheduleFreshnessService(
+                new BatchRunStore(_fixture.LogStore("batch_runs"), _fixture.LogStore("batch_run_logs")),
+                new ScheduleOptionsStore(_fixture.Blob("schedule_options"))),
+            new WorkOrderOutboxStore(_fixture.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(_caseStore), _caseStore,
+            new FakeRuleStore(), new FakeIssueOwnerStore());
+        var reminders = new AdminReminderService(
+            _settingsStore, new FakeWorkOrderStore(_caseStore), _caseStore, _hosts, _users, new FakeUserGroupStore(),
+            new MailNotifyStateStore(_fixture.Blob("mail_notify_state")), mail, new FakeRuleStore(), cache: cache);
+        var counts = PendingCountsTestFactory.FromGaps(gaps, cache, new AlwaysVisibleService(_hosts), new FixedIssueExclusionSource(IssueExclusion.None));
+        return new AdminTodoService(reminders, user, counts);
+    }
+
+    private AuditLogStore AuditWithLoginFailures(int count)
+    {
+        var store = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
+        for (var i = 0; i < count; i++)
+            store.Append(new AuditEntry { Account = "x", Action = AuditActions.LoginFailed, OccurredAt = DateTime.Now.AddMinutes(-5) });
+        return store;
+    }
+
+    /// <summary>
+    /// 主體與個人能力分開快取：可見範圍相同、能力不同的管理員、主管、處理人共用同一份主體（待派試跑也只算一次），
+    /// 但能力欄位各自正確——無 Assign 者 PendingDispatch／AdminTodo 為 null，無 ViewAudit 者看不到登入失敗數。
+    /// 兩種先後順序各跑一次（先算的人不能把自己的能力欄位留在共用主體裡）。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetSummary_可見範圍相同能力不同_共用主體且能力欄位各自正確(bool adminFirst)
+    {
+        var cache = new SummaryCache(new DataVersionStamp());
+        var calls = new List<(DateTime? From, DateTime? To, int Page)>();
+        var gaps = PagedGaps(calls);
+        var audit = AuditWithLoginFailures(3);
+        var adminUser = FakeCurrentUser.WithCapabilities(Capability.ViewAll, Capability.Assign, Capability.ViewAudit, Capability.Handle);
+        var managerUser = FakeCurrentUser.WithCapabilities(Capability.ViewAll, Capability.Assign, Capability.Handle);
+        var handlerUser = FakeCurrentUser.WithCapabilities(Capability.Handle);
+        var admin = ServiceFor(adminUser, cache, gaps, () => AdminTodoFor(adminUser, cache, gaps), audit);
+        var manager = ServiceFor(managerUser, cache, gaps, () => AdminTodoFor(managerUser, cache, gaps), audit);
+        var handler = ServiceFor(handlerUser, cache, gaps, () => AdminTodoFor(handlerUser, cache, gaps), audit);
+
+        DashboardDto a, m;
+        if (adminFirst) { a = admin.GetSummary(7); m = manager.GetSummary(7); }
+        else { m = manager.GetSummary(7); a = admin.GetSummary(7); }
+        var h = handler.GetSummary(7);
+
+        Assert.Equal(3, a.RecentLoginFailures);
+        Assert.Null(m.RecentLoginFailures);
+        Assert.Null(h.RecentLoginFailures);
+
+        Assert.NotNull(a.PendingDispatch);
+        Assert.NotNull(m.PendingDispatch);
+        Assert.Null(h.PendingDispatch);
+        Assert.Equal(120, m.PendingDispatch!.IssueCount);
+        Assert.NotNull(a.AdminTodo);
+        Assert.NotNull(m.AdminTodo);
+        Assert.True(m.AdminTodo!.TodoIncluded);
+        Assert.Null(h.AdminTodo);
+
+        // 共用主體：三人拿到的是同一份主體內容（清單參考相同），待派試跑只跑一次
+        Assert.Same(a.Categories, m.Categories);
+        Assert.Same(a.TopIssues, h.TopIssues);
+        Assert.Equal(new[] { 1 }, calls.Select(c => c.Page));
+        // 疊加用的是複本：能力欄位沒有被寫回共用主體（處理人看不到前人疊上去的值）
+        Assert.NotSame(a, m);
+    }
+
+    /// <summary>
+    /// 24 小時登入失敗卡下鑽（dashboard.js 帶 actions=login_failed、from＝昨天、to＝今天、不帶 result）：
+    /// 登入失敗有 Failed（密碼錯、AD 失敗、查無帳號）與 Denied（帳號停用）兩種結果，
+    /// 以同一組參數查稽核紀錄要包含卡片計入的每一筆、不含其他動作的被拒紀錄；
+    /// 清單另含昨天但超過 24 小時的那一筆，所以筆數大於等於卡片數字。
+    /// </summary>
+    [Fact]
+    public void 登入失敗卡下鑽參數查得到卡片計入的每一筆()
+    {
+        var audit = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
+        var now = DateTime.Now;
+        for (var i = 0; i < 3; i++)
+            audit.Append(new AuditEntry { Account = $"f{i}", Action = AuditActions.LoginFailed, Result = AuditResult.Failed, OccurredAt = now.AddMinutes(-5 - i) });
+        audit.Append(new AuditEntry { Account = "disabled", Action = AuditActions.LoginFailed, Result = AuditResult.Denied, OccurredAt = now.AddMinutes(-9) });
+        // 超過 24 小時、但仍在「昨天」：取昨天 00:00:01，只有本機剛過午夜 1 秒內才會落到卡片窗內
+        audit.Append(new AuditEntry { Account = "old", Action = AuditActions.LoginFailed, Result = AuditResult.Failed, OccurredAt = DateTime.Today.AddDays(-1).AddSeconds(1) });
+        audit.Append(new AuditEntry { Account = "other", Action = AuditActions.AccessDenied, Result = AuditResult.Denied, OccurredAt = now.AddMinutes(-7) });
+
+        var user = FakeCurrentUser.WithCapabilities(Capability.ViewAudit);
+        var card = ServiceFor(user, new SummaryCache(new DataVersionStamp()), PagedGaps(new List<(DateTime? From, DateTime? To, int Page)>()), auditStore: audit)
+            .GetSummary(7).RecentLoginFailures;
+        Assert.Equal(4, card);
+
+        var controller = new LogForesight.Web.Controllers.Api.AuditController(
+            new AuditQueryService(audit, _users, new UserDisplayNameService(_settingsStore)));
+        var page = controller.Query(
+            from: DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), to: DateTime.Today.ToString("yyyy-MM-dd"),
+            userId: null, actions: AuditActions.LoginFailed, targetKind: null, result: null, pageSize: 100).Data!;
+
+        Assert.Equal(5, page.Items.Count);
+        Assert.All(page.Items, e => Assert.Equal(AuditActions.LoginFailed, e.Action));
+        Assert.Contains(page.Items, e => e.Account == "disabled");
+        Assert.DoesNotContain(page.Items, e => e.Account == "other");
+    }
+
+    /// <summary>
+    /// 主體共用、但待確認權限異動數依 ViewAll 分支：同一組可見主機下，有 ViewAll 與沒有的兩人
+    /// 共用一份主體（命中一次）、各自一筆權限異動計數（不互相命中）。
+    /// </summary>
+    [Fact]
+    public void GetSummary_同可見主機下ViewAll與非ViewAll_共用主體但權限異動計數各自一筆()
+    {
+        var cache = new SummaryCache(new DataVersionStamp());
+        var calls = new List<(DateTime? From, DateTime? To, int Page)>();
+        ServiceFor(FakeCurrentUser.WithCapabilities(Capability.ViewAll), cache, PagedGaps(calls)).GetSummary(7);
+        ServiceFor(FakeCurrentUser.WithCapabilities(Capability.Handle), cache, PagedGaps(calls)).GetSummary(7);
+
+        var stats = cache.GetStatistics();
+        Assert.Equal(3, stats.Entries);   // 主體 1＋權限異動計數 2
+        Assert.Equal(1, stats.Hits);      // 只有主體被第二人命中
+    }
+}
+
+/// <summary>
+/// 只授權指定主機的可見範圍替身：<see cref="IVisibilityService.GetVisibleHostIds"/> 與
+/// <see cref="IVisibilityService.GetVisibleHosts"/> 都只回授權的那幾台（儀表板、報表兩者都用到）。
+/// 與 <see cref="AlwaysVisibleService"/> 相反——它存在就是為了讓「漏套可見範圍」的退化讓數字變大而轉紅。
+/// </summary>
+internal sealed class HostScopedVisibility : IVisibilityService
+{
+    private readonly FakeHostStore _hosts;
+    private readonly HashSet<long> _visible;
+
+    public HostScopedVisibility(FakeHostStore hosts, params long[] visibleHostIds)
+    {
+        _hosts = hosts;
+        _visible = visibleHostIds.ToHashSet();
+    }
+
+    public IReadOnlySet<long> GetVisibleHostIds() => _visible;
+    public IReadOnlySet<long> GetVisibleHostIdsFor(long userId) => _visible;
+    public IReadOnlySet<long> GetOwnedHostIdsFor(long userId) => _visible;
+    public IReadOnlySet<long> GetGroupVisibleHostIdsFor(long userId) => _visible;
+    public IReadOnlyList<string> GetCaseGrantHostNames() => Array.Empty<string>();
+    public bool IsCaseGrantOnly(long hostId) => false;
+    public IReadOnlySet<string>? GetIssueKeyRestriction(long hostId) => null;
+    public List<WebHost> GetVisibleHosts() => _hosts.GetAll().Where(h => _visible.Contains(h.HostId)).ToList();
+
+    public void EnsureVisible(long hostId)
+    {
+        if (!_visible.Contains(hostId)) throw DomainException.NotFound("找不到這台主機。");
     }
 }

@@ -23,10 +23,13 @@ public class RiskyEvent
     public string LogName { get; set; } = string.Empty;
     public string Source { get; set; } = string.Empty;
     public int EventId { get; set; }
-    public EventLogEntryType EntryType { get; set; }
+    public LogEntryType EntryType { get; set; }
 
     /// <summary>事件原始時間戳</summary>
     public DateTime EventTime { get; set; }
+
+    /// <summary>Typed provenance captured before the retained message is truncated.</summary>
+    public SourceEvidence? SourceEvidence { get; set; }
 
     /// <summary>原文，截 2000 字（見 RiskyEventSelector.MaxMessageChars）</summary>
     public string Message { get; set; } = string.Empty;

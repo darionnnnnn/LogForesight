@@ -1,5 +1,6 @@
 ﻿@{
     ViewData["Title"] = "設定";
+    ViewData["ContentWidth"] = "bounded";
 }
 
 <ul class="nav nav-tabs mb-3" id="settings-tabs">
@@ -8,7 +9,12 @@
     <li class="nav-item"><button class="nav-link" data-tab="ad" type="button">AD 驗證</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="analysis" type="button">分析參數</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="retention" type="button">資料保留</button></li>
+    @* 系統健康：沒有可儲存欄位，純維運資訊（排程新鮮度、慢查詢、背景工作），不參與設定表單 *@
+    <li class="nav-item"><button class="nav-link" data-tab="health" type="button">系統健康</button></li>
+    @* 資源守門：同時節制 NetIQ 取數與 PRTG 擷取兩路，因此放在全站設定而非 PRTG 維護頁 *@
+    <li class="nav-item"><button class="nav-link" data-tab="guard" type="button">資源守門</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="mail" type="button">郵件通知</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="dispatch" type="button">派工</button></li>
     @* 外觀（docs/archive/FEEDBACK-10-PLAN.md §1）：放最後一個頁籤——找 logo／名稱的人會直覺點「外觀」，
        塞進「層級與顯示」反而找不到；擺最後則不動預設落地頁籤（層級與顯示仍是主要入口） *@
     <li class="nav-item"><button class="nav-link" data-tab="brand" type="button">外觀</button></li>
@@ -17,42 +23,38 @@
 <form id="settings-form" novalidate>
     <div class="lf-card mb-3" data-panel="levels">
         <div class="lf-card__header">
-            <h2 class="lf-card__title">層級與顯示</h2>
+            <h2 class="lf-card__title">層級與顯示
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="以下設定僅套用於問題嚴重度（高／中／低，掛在單一問題上；特別嚴重的問題另以「重大」徽章標註，見規則維護頁）：「未處理」計算（未勾選的等級若從未被人明確標記過，會顯示「不處理（預設）」，不計入未處理數量；使用者仍可隨時手動「調回未處理」）與下方「未勾選層級的顯示方式」。日風險等級（高／中／低風險日，儀表板與報表的「高風險日」等統計）由批次分析綜合規則、趨勢、關聯訊號算定，是事後不可改寫的證據層；這裡的勾選不會改變任何一天的判定結果，只影響下方「日風險等級顯示」控制的顯示範圍。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h2>
         </div>
         <div class="lf-card__body">
-            <p class="text-muted small mb-2">
-                以下設定僅套用於<strong>問題嚴重度</strong>（高／中／低，掛在單一問題上；
-                特別嚴重的問題另以「重大」徽章標註，見規則維護頁）：
-                「未處理」計算（未勾選的等級若從未被人明確標記過，會顯示「不處理（預設）」，
-                不計入未處理數量；使用者仍可隨時手動「調回未處理」）與下方
-                「未勾選層級的顯示方式」。
-            </p>
-            <p class="text-muted small mb-2">
-                <strong>日風險等級</strong>（高／中／低風險日，儀表板與報表的「高風險日」等統計）
-                由批次分析綜合規則、趨勢、關聯訊號算定，是事後不可改寫的證據層——
-                這裡的勾選不會改變任何一天的判定結果，只影響下方「日風險等級顯示」設定
-                控制的<strong>顯示範圍</strong>。
-            </p>
             <div class="d-flex flex-wrap gap-2 mb-3" id="severity-checks"></div>
 
-            <label class="form-label small fw-semibold">未勾選層級的顯示方式</label>
-            <div class="d-flex flex-wrap gap-2 mb-1" id="severity-display-mode"></div>
+            <span class="form-label d-inline-block" id="severity-display-mode-label">未勾選層級的顯示方式</span>
+            <div class="d-flex flex-wrap gap-2 mb-1" id="severity-display-mode" role="group" aria-labelledby="severity-display-mode-label"></div>
             <div class="form-text mb-3" id="severity-display-mode-hint"></div>
 
             <hr />
 
-            <label class="form-label small fw-semibold">日風險等級顯示</label>
-            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                    data-bs-content="「高風險日」為必要顯示項目，無法取消勾選。">
-                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-            </button>
-            <p class="text-muted small mb-2">
+            <span class="form-label d-inline-block" id="day-risk-level-label">日風險等級顯示</span>
+            <p class="lf-text-meta mb-2">
                 未勾選等級的風險日整批從儀表板 KPI、報表趨勢、問題查詢的統計與清單中消失
                 （上方說明的判定結果本身不受影響）。風險日詳情的直接連結與主機詳情頁的時間軸
-                不受此設定影響，兩處仍顯示完整證據——避免時間軸把「這天有分析但被藏起來」
-                誤顯示成「這天沒有分析紀錄」。
+                不受此設定影響，兩處仍顯示完整證據。
             </p>
-            <div class="d-flex flex-wrap gap-2 mb-1" id="day-risk-level-checks"></div>
+            <div class="d-flex flex-wrap gap-2 mb-1" id="day-risk-level-checks" role="group" aria-labelledby="day-risk-level-label"></div>
+
+            <hr />
+
+            <label for="default-note-phrases" class="form-label">預設常用語</label>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                    data-bs-content="處理說明輸入框「常用語」選單的全站預設清單，最多 20 條、每條最多 200 字。使用者自己儲存過常用語後改用自己的清單。">
+                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+            </button>
+            <textarea class="form-control" id="default-note-phrases" rows="5" placeholder="一行一條，例如：&#10;已確認為例行維護，屬正常現象&#10;已通知廠商到場檢修"></textarea>
         </div>
     </div>
 
@@ -74,7 +76,7 @@
             <div class="mb-3" id="ai-base-url-wrap">
                 <label for="ai-base-url" class="form-label" id="ai-base-url-label">API 位址</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" id="ai-base-url-help"
-                        data-bs-content="OpenAI 相容端點（如 llama.cpp／KoboldCpp）。留空會停用 AI 分析與加值功能。">
+                        data-bs-content="OpenAI 相容端點，如 llama.cpp、KoboldCpp。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
                 <input type="text" class="form-control" id="ai-base-url" placeholder="http://localhost:8080" />
@@ -84,24 +86,21 @@
             <div class="mb-3" id="ai-model-wrap">
                 <label for="ai-model" class="form-label" id="ai-model-label">模型名稱</label>
                 <input type="text" class="form-control" id="ai-model" placeholder="local-model" />
-                <div class="form-text" id="ai-model-hint">選填，預設 local-model。</div>
             </div>
 
             <div class="mb-3 d-none" id="ai-azure-deployment-wrap">
                 <label for="ai-azure-deployment" class="form-label">部署名稱（Deployment Name）</label>
                 <input type="text" class="form-control" id="ai-azure-deployment" placeholder="例如 gpt-4o" />
-                <div class="form-text">Azure OpenAI 建立的模型部署名稱。</div>
             </div>
 
             <div class="mb-3 d-none" id="ai-azure-api-version-wrap">
                 <label for="ai-azure-api-version" class="form-label">API 版本</label>
-                <input type="text" class="form-control" id="ai-azure-api-version" placeholder="2024-10-21" />
-                <div class="form-text">Azure OpenAI API 版本，預設 2024-10-21。</div>
+                <input type="text" class="form-control" id="ai-azure-api-version" placeholder="@LogForesight.Core.Configuration.AiProviders.DefaultAzureApiVersion" data-default="@LogForesight.Core.Configuration.AiProviders.DefaultAzureApiVersion" />
             </div>
 
             <div class="mb-2" id="ai-api-key-wrap">
                 <label for="ai-api-key" class="form-label" id="ai-api-key-label">API 金鑰</label>
-                <input type="password" class="form-control" id="ai-api-key" autocomplete="new-password" placeholder="留空＝沿用既有金鑰" />
+                <input type="password" class="form-control" id="ai-api-key" autocomplete="new-password" placeholder="選填" />
                 <div class="form-text" id="ai-api-key-hint"></div>
             </div>
             <div class="form-check" id="ai-api-key-clear-wrap">
@@ -109,27 +108,33 @@
                 <label class="form-check-label" for="ai-api-key-clear">清除目前的 API 金鑰</label>
             </div>
 
+            @* 測試連線：與初始設定精靈同一個探測（POST api/admin/setup/ai-probe），測的是已儲存的設定 *@
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="ai-test-btn">測試連線</button>
+                <span class="lf-text-meta">測試的是已儲存的 AI 設定；剛改的欄位請先按「儲存」。</span>
+            </div>
+            <div id="ai-test-result" class="mt-2" role="status"></div>
+
             @* AI 進階參數（§12：自 appsettings 的 Ai 區段遷入）：折疊區，平常不必動 *@
             <hr />
-            <details id="ai-advanced">
-                <summary class="fw-semibold">進階參數（逾時／重試／token 上限／取樣）</summary>
+            <details class="mt-3" id="ai-advanced" data-advanced>
+                <summary class="fw-semibold">進階設定（逾時／重試／token 上限／取樣）</summary>
                 @* 還原預設值（docs/archive/FEEDBACK-10-PLAN.md §3）：只把欄位填回出廠值，仍需按「儲存」才生效
                    （整頁單一 form 語意，不做偷偷落盤）。放 summary 外側，避免點按鈕誤觸折疊 *@
-                <div class="mt-2">
+                <div class="mt-2 mb-3 d-flex align-items-center gap-2">
                     <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-ai-advanced-reset">
                         <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#arrow-counterclockwise"></use></svg>
                         還原預設值
                     </button>
+                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                            data-bs-content="預設值即出廠值，平常不需調整。改動只影響排程／立即執行的批次分析與 Web 互動情境共用的取樣參數；逾時與重試在互動情境另有更短的固定值（避免使用者盯著轉圈）。">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                    </button>
                 </div>
-                <p class="text-muted small mt-2 mb-3">
-                    預設值即原本 appsettings 的出廠值，平常不需調整。改動只影響**排程／立即執行**的批次分析
-                    與 Web 互動情境共用的取樣參數；逾時與重試在互動情境另有更短的固定值（避免使用者盯著轉圈）。
-                </p>
                 <div class="row g-3">
                     <div class="col-md-4">
                         <label for="ai-timeout-seconds" class="form-label">單次呼叫逾時（秒）</label>
                         <input type="number" class="form-control" id="ai-timeout-seconds" min="1" max="3600" />
-                        <div class="form-text">本機 27B 級模型單次回應可能需數分鐘</div>
                     </div>
                     <div class="col-md-4">
                         <label for="ai-retry-count" class="form-label">網路層重試次數</label>
@@ -137,8 +142,11 @@
                     </div>
                     <div class="col-md-4">
                         <label for="ai-retry-delay-seconds" class="form-label">首次重試等待（秒）</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                                data-bs-content="之後每次重試的等待時間指數遞增（10 → 20 → 40）。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
                         <input type="number" class="form-control" id="ai-retry-delay-seconds" min="0" max="300" />
-                        <div class="form-text">之後指數遞增（10 → 20 → 40）</div>
                     </div>
                     <div class="col-md-4">
                         <label for="ai-json-retry-count" class="form-label">JSON 檢查未過重問次數</label>
@@ -146,8 +154,12 @@
                     </div>
                     <div class="col-md-4">
                         <label for="ai-max-tokens" class="form-label">一般呼叫 token 上限</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                                data-bs-content="上限抓得越緊，退化輸出越快觸頂而被截斷。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
                         <input type="number" class="form-control" id="ai-max-tokens" min="0" max="131072" />
-                        <div class="form-text">0＝不設上限；抓緊可讓退化輸出更快觸頂</div>
+                        <div class="form-text">0＝不設上限</div>
                     </div>
                     <div class="col-md-4">
                         <label for="ai-deep-dive-max-tokens" class="form-label">深入分析 token 上限</label>
@@ -155,8 +167,11 @@
                     </div>
                     <div class="col-md-4">
                         <label for="ai-frequency-penalty" class="form-label">頻率懲罰</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                                data-bs-content="用來抑制反覆重複的退化輸出。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
                         <input type="number" class="form-control" id="ai-frequency-penalty" min="0" max="2" step="0.1" />
-                        <div class="form-text">抑制反覆重複的退化輸出</div>
                     </div>
                     <div class="col-md-4">
                         <label for="ai-presence-penalty" class="form-label">存在懲罰</label>
@@ -182,46 +197,51 @@
             @* 三個數字摘要 *@
             <div class="row g-3 mb-2" id="ai-usage-summary">
                 <div class="col-sm-4">
-                    <div class="text-muted small">今日消耗</div>
-                    <div class="fw-semibold" id="ai-usage-today-tokens">—</div>
+                    <div class="lf-text-meta">今日消耗</div>
+                    <div class="lf-text-title" id="ai-usage-today-tokens">—</div>
                 </div>
                 <div class="col-sm-4">
-                    <div class="text-muted small">
+                    <div class="lf-text-meta">
                         累計消耗
                         <span class="fw-normal" id="ai-usage-since"></span>
                     </div>
-                    <div class="fw-semibold" id="ai-usage-total-tokens">—</div>
+                    <div class="lf-text-title" id="ai-usage-total-tokens">—</div>
                 </div>
                 <div class="col-sm-4">
-                    <div class="text-muted small">累計呼叫次數</div>
-                    <div class="fw-semibold" id="ai-usage-total-calls">—</div>
+                    <div class="lf-text-meta">累計呼叫次數</div>
+                    <div class="lf-text-title" id="ai-usage-total-calls">—</div>
                 </div>
             </div>
 
             @* 未回報 token 提示（有時才顯示） *@
-            <div class="text-muted small d-none mb-2" id="ai-usage-no-token-hint"></div>
+            <div class="lf-text-meta d-none mb-2" id="ai-usage-no-token-hint"></div>
 
-            @* 單價輸入框（隨整頁 form 儲存，不另做按鈕） *@
-            <div class="row g-3 mb-2">
-                <div class="col-sm-4">
-                    <label for="ai-input-price" class="form-label small">input 每百萬 token 金額</label>
-                    <input type="number" class="form-control form-control-sm" id="ai-input-price"
-                           min="0" step="0.01" placeholder="0" />
-                    <div class="form-text">0＝不估費；幣別由使用者自行認定，僅供試算，不影響實際呼叫。</div>
+            <div class="mb-2">
+                <div class="lf-text-meta">累計估算金額
+                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                            data-bs-content="依下方「進階設定（估費單價）」換算。單價 0＝不估費；幣別由使用者自行認定，僅供試算，不影響實際呼叫。">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                    </button>
                 </div>
-                <div class="col-sm-4">
-                    <label for="ai-output-price" class="form-label small">output 每百萬 token 金額</label>
-                    <input type="number" class="form-control form-control-sm" id="ai-output-price"
-                           min="0" step="0.01" placeholder="0" />
-                    <div class="form-text">0＝不估費；幣別由使用者自行認定，僅供試算，不影響實際呼叫。</div>
-                </div>
-                <div class="col-sm-4 d-flex align-items-end">
-                    <div>
-                        <div class="text-muted small">累計估算金額</div>
-                        <div class="fw-semibold" id="ai-usage-cost">—</div>
+                <div class="lf-text-title" id="ai-usage-cost">—</div>
+            </div>
+
+            @* 單價輸入框（隨整頁 form 儲存，不另做按鈕）：純調校參數，收進進階設定 *@
+            <details class="mt-3 mb-3" id="ai-price-advanced" data-advanced>
+                <summary class="fw-semibold">進階設定（估費單價）</summary>
+                <div class="row g-3 mt-1">
+                    <div class="col-sm-6">
+                        <label for="ai-input-price" class="form-label">input 每百萬 token 金額</label>
+                        <input type="number" class="form-control form-control-sm" id="ai-input-price"
+                               min="0" step="0.01" placeholder="0" />
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="ai-output-price" class="form-label">output 每百萬 token 金額</label>
+                        <input type="number" class="form-control form-control-sm" id="ai-output-price"
+                               min="0" step="0.01" placeholder="0" />
                     </div>
                 </div>
-            </div>
+            </details>
 
             @* 清空重新計算按鈕 *@
             <div class="mb-2">
@@ -229,7 +249,7 @@
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#trash"></use></svg>
                     清空重新計算
                 </button>
-                <span class="text-muted small ms-2" id="ai-usage-updated"></span>
+                <span class="lf-text-meta ms-2" id="ai-usage-updated"></span>
             </div>
 
             @* 30 天明細（折疊，與「進階參數」同樣的 details 慣例） *@
@@ -243,13 +263,14 @@
     @* 分析參數（§12：自 appsettings 的 Permissions／Analysis／Import 區段遷入）*@
     <div class="lf-card mb-3 d-none" data-panel="analysis">
         <div class="lf-card__header">
-            <h2 class="lf-card__title">分析參數</h2>
+            <h2 class="lf-card__title">分析參數
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="伺服器角色描述、體檢間隔、監控資料夾、掃描頻道與權限異動欄位對應，儲存後在下一次排程或立即執行時生效；匯入上限不在此列。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h2>
         </div>
         <div class="lf-card__body">
-            <p class="text-muted small mb-3">
-                以下分析與掃描參數儲存後，在<strong>下一次排程或立即執行時生效</strong>。
-            </p>
-
             <div class="mb-3">
                 <label for="server-description" class="form-label">伺服器角色描述</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
@@ -265,74 +286,75 @@
                         data-bs-content="距上次體檢達此天數即到期執行（due-date 輪巡，不綁固定星期幾）。漏跑時下次執行自動補上，體檢不會因此消失。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
-                <input type="number" class="form-control" id="checkup-interval-days" min="1" max="365" style="max-width: 12rem;" />
+                <input type="number" class="form-control lf-maxw-sm" id="checkup-interval-days" min="1" max="365" />
             </div>
 
             <div class="mb-3">
                 <label for="watched-folders" class="form-label">額外監控權限異動的資料夾</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                        data-bs-content="一行一個路徑，支援環境變數（如 %ProgramFiles%\YourApp）。本站台執行檔自身目錄一律自動監控，不必列在此。建議加入網站根目錄、應用程式安裝目錄等重要位置。">
+                        data-bs-content="一行一個路徑，支援環境變數（如 %ProgramFiles%\YourApp）。本站台執行檔自身目錄一律自動監控，不必列在此；留空就只監控該目錄。建議加入網站根目錄、應用程式安裝目錄等重要位置。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
                 <textarea class="form-control lf-mono" id="watched-folders" rows="3"
                           placeholder="C:\inetpub\wwwroot&#10;%ProgramFiles%\YourApp"></textarea>
-                <div class="form-text">一行一個路徑；留空＝只監控本站台執行檔目錄。</div>
             </div>
 
             <div class="mb-3">
                 <label for="analysis-channels" class="form-label">要掃描的 Event Log 頻道</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                        data-bs-content="一行一個頻道全名。留空＝使用預設六頻道（System／Application／Security 三個傳統日誌，加上 Defender 與兩個 RDP TerminalServices Operational 頻道）。主機上不存在的頻道會誠實申報「不適用」，不會當成錯誤。">
+                        data-bs-content="一行一個頻道全名。預設六頻道為 System／Application／Security 三個傳統日誌，加上 Defender 與兩個 RDP TerminalServices Operational 頻道。主機上不存在的頻道會誠實申報「不適用」，不會當成錯誤。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
                 <textarea class="form-control lf-mono" id="analysis-channels" rows="3"
                           placeholder="留空＝預設六頻道"></textarea>
-                <div class="form-text">一行一個頻道全名；留空＝預設六頻道。</div>
             </div>
 
-            <hr />
-            <h3 class="h6">權限異動自訂欄位對應</h3>
-            <p class="text-muted small mb-3">
-                事件訊息使用非標準欄位名時才需要設定，留空代表只使用內建的標準欄位名。
-            </p>
-            <div class="row g-3 mb-3">
-                <div class="col-md-6">
-                    <label for="perm-operator-fields" class="form-label">操作者帳號自訂欄位</label>
-                    <textarea class="form-control lf-mono" id="perm-operator-fields" rows="2" placeholder="一行一個欄位名"></textarea>
-                    <div class="form-text">對應主體區段帳戶名稱；留空＝只用內建官方欄位名。</div>
+            <details class="mt-3" id="analysis-advanced" data-advanced>
+                <summary class="fw-semibold">進階設定（權限異動欄位對應／匯入上限）</summary>
+                <hr />
+                <h3 class="h6">權限異動自訂欄位對應
+                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                            data-bs-content="事件訊息使用非標準欄位名時才需要設定；各欄留空代表只使用內建的標準欄位名。操作者帳號對應事件主體區段的帳戶名稱，成員帳號對應成員區段的帳戶名稱，群組名稱與物件名稱各對應其名稱欄位。">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                    </button>
+                </h3>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <label for="perm-operator-fields" class="form-label">操作者帳號自訂欄位</label>
+                        <textarea class="form-control lf-mono" id="perm-operator-fields" rows="2" placeholder="一行一個欄位名"></textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="perm-member-fields" class="form-label">成員帳號自訂欄位</label>
+                        <textarea class="form-control lf-mono" id="perm-member-fields" rows="2" placeholder="一行一個欄位名"></textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="perm-group-fields" class="form-label">群組名稱自訂欄位</label>
+                        <textarea class="form-control lf-mono" id="perm-group-fields" rows="2" placeholder="一行一個欄位名"></textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="perm-object-fields" class="form-label">物件名稱自訂欄位</label>
+                        <textarea class="form-control lf-mono" id="perm-object-fields" rows="2" placeholder="一行一個欄位名"></textarea>
+                    </div>
                 </div>
-                <div class="col-md-6">
-                    <label for="perm-member-fields" class="form-label">成員帳號自訂欄位</label>
-                    <textarea class="form-control lf-mono" id="perm-member-fields" rows="2" placeholder="一行一個欄位名"></textarea>
-                    <div class="form-text">對應成員區段帳戶名稱；留空＝只用內建官方欄位名。</div>
-                </div>
-                <div class="col-md-6">
-                    <label for="perm-group-fields" class="form-label">群組名稱自訂欄位</label>
-                    <textarea class="form-control lf-mono" id="perm-group-fields" rows="2" placeholder="一行一個欄位名"></textarea>
-                    <div class="form-text">對應群組名稱；留空＝只用內建官方欄位名。</div>
-                </div>
-                <div class="col-md-6">
-                    <label for="perm-object-fields" class="form-label">物件名稱自訂欄位</label>
-                    <textarea class="form-control lf-mono" id="perm-object-fields" rows="2" placeholder="一行一個欄位名"></textarea>
-                    <div class="form-text">對應物件名稱；留空＝只用內建官方欄位名。</div>
-                </div>
-            </div>
 
-            <hr />
-            <h3 class="h6">匯入上限</h3>
-            <p class="text-muted small mb-3">
-                CSV 匯入大小與列數限制，每次上傳時即時讀取、<strong>立刻生效</strong>。
-            </p>
-            <div class="row g-3">
-                <div class="col-md-6">
-                    <label for="import-max-file-size-kb" class="form-label">CSV 匯入檔案大小上限（KB）</label>
-                    <input type="number" class="form-control" id="import-max-file-size-kb" min="1" max="102400" />
+                <hr />
+                <h3 class="h6">匯入上限
+                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                            data-bs-content="CSV 匯入大小與列數限制，每次上傳時即時讀取、立刻生效。">
+                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                    </button>
+                </h3>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="import-max-file-size-kb" class="form-label">CSV 匯入檔案大小上限（KB）</label>
+                        <input type="number" class="form-control" id="import-max-file-size-kb" min="1" max="102400" />
+                    </div>
+                    <div class="col-md-6">
+                        <label for="import-max-rows" class="form-label">CSV 匯入資料列上限</label>
+                        <input type="number" class="form-control" id="import-max-rows" min="1" max="1000000" />
+                    </div>
                 </div>
-                <div class="col-md-6">
-                    <label for="import-max-rows" class="form-label">CSV 匯入資料列上限</label>
-                    <input type="number" class="form-control" id="import-max-rows" min="1" max="1000000" />
-                </div>
-            </div>
+            </details>
         </div>
     </div>
 
@@ -349,17 +371,15 @@
                 <input class="form-check-input" type="checkbox" id="ad-auth-enabled" />
                 <label class="form-check-label" for="ad-auth-enabled">啟用 AD 驗證</label>
                 <div class="form-text">
-                    開啟後，不論目前是測試模式還是正式模式，登入一律改用下方設定的 AD 伺服器驗證帳密，
-                    設定儲存後立即生效、不必重啟站台。
-                    <strong>本機救援帳號（serverAdmin）不受此設定影響</strong>——AD 設定若填錯把一般使用者
-                    擋在門外，仍可用救援帳號登入處理，不會被鎖死。
+                    開啟後登入一律改用下方 AD 伺服器驗證，儲存後立即生效。
+                    <strong>本機救援帳號（serverAdmin）不受影響</strong>——AD 設定填錯時仍可用它登入。
                 </div>
             </div>
 
             <div class="mb-3">
                 <label for="ad-servers" class="form-label">AD 伺服器</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                        data-bs-content="一行一台，依序嘗試第一個可連線者。可填 IP 或主機名稱／FQDN。">
+                        data-bs-content="依序嘗試，用第一個可連線者。可填 IP 或主機名稱／FQDN。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
                 <textarea class="form-control" id="ad-servers" rows="3" placeholder="一行一台，例如：&#10;dc1.corp.local&#10;dc2.corp.local"></textarea>
@@ -371,16 +391,12 @@
             <div class="collapse mb-3" id="ad-advanced">
                 <div class="mb-3">
                     <label for="ad-search-base" class="form-label">查詢基準 DN（選填）</label>
-                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="留空使用目錄預設根目錄。">
-                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-                    </button>
                     <input type="text" class="form-control" id="ad-search-base" placeholder="DC=corp,DC=local" />
                 </div>
                 <div class="mb-3">
                     <label for="ad-search-filter" class="form-label">查詢過濾器</label>
                     <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="{0} 會被代入登入帳號。AD 預設 (sAMAccountName={0})。">
+                            data-bs-content="{0} 會被代入登入帳號。">
                         <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                     </button>
                     <input type="text" class="form-control" id="ad-search-filter" placeholder="(sAMAccountName={0})" />
@@ -389,21 +405,40 @@
 
             <hr />
 
-            <h3 class="h6">測試連線</h3>
-            <p class="text-muted small">
-                用你自己的 AD 帳密，測試以上設定是否能連上並驗證成功（尚未儲存也可以測）。密碼只用於這次測試，不會被儲存。
+            <h3 class="h6">使用者名稱顯示規則</h3>
+            <p class="lf-text-meta mb-2">
+                一行一條規則，格式為 <code>樣式 =&gt; 取代文字</code>；取代文字留空代表刪除符合的片段，
+                <code>#</code> 開頭的行是註解。多條規則由上往下依序套用。
             </p>
+            <div class="mb-3">
+                <label for="account-display-rules" class="form-label">規則（選填）</label>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                        data-bs-content="套用於全站的使用者顯示名稱（側欄登入者、處理人下拉、使用者管理等）與事件裡的帳號字串；顯示名稱後面的 (帳號) 尾綴不受規則影響。只影響畫面顯示，資料庫存的仍是原始值，規則調整後既有紀錄立即套用、改錯也救得回來。但分析當下就寫進分析紀錄與報告內文的帳號文字不受影響——那是入庫值，要套新規則得重新分析。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <textarea class="form-control lf-mono" id="account-display-rules" rows="4"
+                          placeholder="例如：&#10;^台積電- =&gt;&#10;^VENDOR_(.+)$ =&gt; $1（外包）"></textarea>
+            </div>
+
+            <hr />
+
+            <h3 class="h6">測試連線
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="用你自己的 AD 帳密，測試以上設定是否能連上並驗證成功（尚未儲存也可以測）。密碼只用於這次測試，不會被儲存。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h3>
             <div class="row g-2 align-items-end mb-2">
                 <div class="col-sm-5">
-                    <label for="ad-test-account" class="form-label small mb-1">測試帳號</label>
+                    <label for="ad-test-account" class="form-label mb-1">測試帳號</label>
                     <input type="text" class="form-control form-control-sm" id="ad-test-account" />
                 </div>
                 <div class="col-sm-5">
-                    <label for="ad-test-password" class="form-label small mb-1">測試密碼</label>
+                    <label for="ad-test-password" class="form-label mb-1">測試密碼</label>
                     <input type="password" class="form-control form-control-sm" id="ad-test-password" autocomplete="off" />
                 </div>
                 <div class="col-sm-2">
-                    <button type="button" class="btn btn-sm btn-outline-primary w-100" id="ad-test-btn">測試連線</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary w-100" id="ad-test-btn">測試連線</button>
                 </div>
             </div>
             <div id="ad-test-result"></div>
@@ -415,7 +450,7 @@
             <h2 class="lf-card__title">資料保留</h2>
         </div>
         <div class="lf-card__body">
-            <div class="alert mb-3" style="background-color: var(--lf-warning-soft); color: var(--lf-warning-text); border-color: var(--lf-warning);">
+            <div class="alert alert-warning mb-3">
                 超過保留天數的資料會在每次批次啟動時<strong>永久刪除，無法復原</strong>（不含最下方的「首次執行回補天數」，它不刪任何資料）。
             </div>
 
@@ -426,42 +461,62 @@
 
             <div class="mb-3">
                 <label for="retention-days" class="form-label">歷史資料保留天數</label>
-                <div class="text-muted small mb-2">
-                    刪除超過天數的分析紀錄、問題處理狀態、每日處理紀錄、案件與匯出的報告檔。不可小於首次執行回補天數。
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="刪除超過天數的分析紀錄、問題處理狀態、每日處理紀錄與案件。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <div class="lf-text-meta mb-2">
+                    不可小於首次執行回補天數。
                 </div>
-                <input type="number" class="form-control" id="retention-days" min="90" max="3650" required style="max-width: 12rem;" />
+                <input type="number" class="form-control lf-maxw-sm" id="retention-days" min="90" max="3650" required />
             </div>
 
             <div class="mb-3">
                 <label for="raw-event-retention-days" class="form-label">原始事件內容保留天數</label>
-                <div class="text-muted small mb-2">
-                    刪除原始事件文字：每日紀錄的樣本訊息，以及規則命中／趨勢異常的事件暫存（「詢問 AI」會優先取用這份暫存）。刪除後該日的統計、風險等級與問題清單仍在，只是看不到原始訊息。不可大於歷史資料保留天數。
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="刪除原始事件文字：每日紀錄的樣本訊息，以及規則命中／趨勢異常的事件暫存（「詢問 AI」會優先取用這份暫存）。刪除後該日的統計、風險等級與問題清單仍在，只是看不到原始訊息。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <div class="lf-text-meta mb-2">
+                    不可大於歷史資料保留天數。
                 </div>
-                <input type="number" class="form-control" id="raw-event-retention-days" min="90" max="3650" required style="max-width: 12rem;" />
+                <input type="number" class="form-control lf-maxw-sm" id="raw-event-retention-days" min="90" max="3650" required />
             </div>
 
             <div class="mb-3">
                 <label for="run-log-retention-days" class="form-label">執行歷程保留天數</label>
-                <div class="text-muted small mb-2">
-                    刪除批次執行紀錄／診斷與匯入紀錄；只影響維運追蹤，不影響業務分析結果。
-                </div>
-                <input type="number" class="form-control" id="run-log-retention-days" min="90" max="3650" required style="max-width: 12rem;" />
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="刪除批次執行紀錄／診斷與匯入紀錄；只影響維運追蹤，不影響業務分析結果。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <input type="number" class="form-control lf-maxw-sm" id="run-log-retention-days" min="90" max="3650" required />
             </div>
 
             <div class="mb-3">
                 <label for="audit-retention-days" class="form-label">稽核與追責紀錄保留天數</label>
-                <div class="text-muted small mb-2">
-                    這一項同時控制三種資料：操作稽核紀錄、權限異動紀錄、處理歷程。合規與追責用途，保留期通常最長。
-                </div>
-                <input type="number" class="form-control" id="audit-retention-days" min="90" max="3650" required style="max-width: 12rem;" />
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="這一項同時控制三種資料：操作稽核紀錄、權限異動紀錄、處理歷程。合規與追責用途，保留期通常最長。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <input type="number" class="form-control lf-maxw-sm" id="audit-retention-days" min="90" max="3650" required />
             </div>
 
             <div class="mb-3">
-                <label for="report-retention-days" class="form-label">報告檔保留天數</label>
-                <div class="text-muted small mb-2">
-                    這一項只管 export\ 底下的報告檔（風險報告、週檢報告、權限異動報告），與歷史資料保留天數各自獨立，可以設得比它長；超過歷史資料保留天數之後，雖然資料庫紀錄已被清除且網站上不再有入口可點開，但檔案仍會依主機與年月分資料夾留在磁碟上。
+                <label for="report-retention-days" class="form-label">報告保留天數</label>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="這一項管三種報告的全文：風險報告、體檢報告、權限異動報告。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <div class="lf-text-meta mb-2">
+                    <strong>報告全文存在資料庫裡，會佔用資料庫空間</strong>——單份約 20～30 KB，主機數量多、風險日多的環境累積得很快，設定前請一併衡量資料庫的容量規劃。
                 </div>
-                <input type="number" class="form-control" id="report-retention-days" min="90" max="3650" required style="max-width: 12rem;" />
+                <div class="lf-text-meta mb-2">
+                    不可大於歷史資料保留天數：超過之後對應的分析紀錄已被清除，那些報告在網站上不再有任何入口可以點開，留著只會佔空間。
+                </div>
+                <div class="alert alert-secondary py-2 px-3 small mb-2 lf-maxw-lg" id="report-usage" role="status">
+                    目前已存報告：<span id="report-usage-count">—</span> 份，佔用約 <span id="report-usage-size">—</span> MB。
+                </div>
+                <input type="number" class="form-control lf-maxw-sm" id="report-retention-days" min="90" max="3650" required />
             </div>
 
             <hr />
@@ -469,16 +524,196 @@
             <h3 class="h6">首次執行回補</h3>
             <div class="mb-3">
                 <label for="initial-history-days" class="form-label">首次執行回補天數</label>
-                <div class="text-muted small mb-2">
-                    歷史資料庫全空時（首次執行），一次回補多少天的歷史，讓趨勢分析一開始就有基準資料。此設定僅決定首次執行的回溯天數，不會刪除任何資料。
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="歷史資料庫全空時（首次執行），一次回補多少天的歷史，讓趨勢分析一開始就有基準資料。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <input type="number" class="form-control lf-maxw-sm" id="initial-history-days" min="90" max="3650" required />
+            </div>
+            <p class="lf-text-meta mb-0">
+                PRTG 資料保留天數在 <a href="@Url.Content("~/admin/prtg")#params">PRTG 維護</a> 頁設定。
+            </p>
+        </div>
+    </div>
+
+    @* 系統健康：切到本頁籤（或 #health 深連結進站）才載入 /api/health/detail。
+       整頁在 settings-form 內，按鈕一律 type="button"，避免觸發表單送出 *@
+    <div class="d-none" data-panel="health">
+        @* 整體狀態與原因清單（頂端）：資料來自 detail.statusReasons，判定唯一在後端 HealthAttention。
+           每張卡片以 data-health-alert 宣告它的警示對應哪些原因種類（none＝不會出現警示樣式），
+           HealthAttentionGuardTests 比對這份宣告與 HealthAttentionKeys，新增會亮警示的卡片必須併進清單 *@
+        <div class="mb-3" id="health-overall" role="status"></div>
+        <p class="lf-text-meta mb-3" id="health-build" role="status"></p>
+        @* 派工就緒（第 81 輪批次 U）：八種「派工靜默失效」的狀況逐項列出；不通過的項目併入整體狀態原因（HealthAttention） *@
+        <div class="lf-card mb-3" data-health-alert="dispatchReadiness" id="health-dispatch-readiness-card">
+            <div class="lf-card__header"><h2 class="lf-card__title">派工就緒</h2></div>
+            <div class="lf-card__body">
+                <div id="health-dispatch-readiness" role="status" aria-live="polite"></div>
+            </div>
+        </div>
+        <div class="lf-card mb-3" data-health-alert="prtgSnapshot">
+            <div class="lf-card__header"><h2 class="lf-card__title">PRTG 快照</h2></div>
+            <div class="lf-card__body">
+                <div id="health-prtg-snapshot" role="status" aria-live="polite"></div>
+                <p class="mb-0 mt-2"><a href="@Url.Content("~/admin/prtg#mirror")">前往 PRTG 維護頁檢查鏡像</a></p>
+            </div>
+        </div>
+        @* 站台連續性：行程啟動時刻、近 30 天停機與環境變更；近 24 小時停機合計達門檻併入整體狀態原因 *@
+        <div class="lf-card mb-3" data-health-alert="siteDowntime">
+            <div class="lf-card__header"><h2 class="lf-card__title">站台連續性</h2></div>
+            <div class="lf-card__body">
+                <div id="health-site-continuity" role="status"></div>
+                <div id="health-site-continuity-events" class="mt-3"></div>
+            </div>
+        </div>
+        <div class="lf-card mb-3" data-health-alert="freshness">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">排程資料新鮮度</h2>
+            </div>
+            <div class="lf-card__body">
+                <div id="health-freshness" role="status"></div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-3 d-none" id="health-ack-row">
+                    <label for="health-ack-until" class="form-label mb-0">靜音到</label>
+                    <input type="date" class="form-control lf-maxw-sm" id="health-ack-until" />
+                    <button type="button" class="btn btn-outline-secondary" id="health-ack-btn">確認並靜音</button>
                 </div>
-                <input type="number" class="form-control" id="initial-history-days" min="90" max="3650" required style="max-width: 12rem;" />
+                <div id="health-ack-note" class="mt-2"></div>
+                <p class="mb-0 mt-3"><a id="health-runs-link" href="@Url.Content("~/runs")">前往排程作業</a></p>
+            </div>
+        </div>
+
+        <div class="lf-card mb-3" data-health-alert="memory">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">記憶體</h2>
+            </div>
+            <div class="lf-card__body">
+                <div id="health-memory" role="status"></div>
+                <div id="health-memory-caches" class="mt-3"></div>
+            </div>
+        </div>
+
+        <div class="lf-card mb-3" data-health-alert="slowQueries">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">慢查詢</h2>
+            </div>
+            <div class="lf-card__body">
+                <div id="slow-query-status" role="status"></div>
+            </div>
+        </div>
+
+        <div class="lf-card mb-3" data-health-alert="firstSeen,crypto,migration,prtgFreshness,hostDayRecovery,lastRun,mailSuspended,retention,prtgSensorsEmpty,prtgDevicesPurged,certificateTrust,outboxDropped,aiUnreachable">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">背景工作</h2>
+            </div>
+            <div class="lf-card__body">
+                <div id="health-background"></div>
+            </div>
+        </div>
+
+        @* 登入暫停：登入節流擋下的帳號與 IP（站台重啟即清空），可手動解除 *@
+        <div class="lf-card mb-3" data-health-alert="none">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">登入暫停</h2>
+            </div>
+            <div class="lf-card__body">
+                <div id="health-login-throttle"></div>
+            </div>
+        </div>
+
+        <div class="lf-card mb-3" data-health-alert="none">
+            <div class="lf-card__header">
+                <h2 class="lf-card__title">初始設定</h2>
+            </div>
+            <div class="lf-card__body">
+                <div id="health-setup-guide"></div>
             </div>
         </div>
     </div>
 
     @* 郵件通知（docs/archive/FEEDBACK-15-PLAN.md 批次D）：SMTP 連線＋收件人＋三路觸發開關。
        版面比照「AD 驗證」區塊（連線設定＋折疊進階＋測試按鈕） *@
+    <div class="lf-card mb-3 d-none" data-panel="guard" id="guard">
+        <div class="lf-card__header">
+            <h2 class="lf-card__title">資源守門
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="執行期間監看主機資源，緊張時暫停取數，等資源回落再繼續。NetIQ 取數與 PRTG 擷取兩路都受它節制。進階設定的出廠值適用大多數環境；誤判或放行太慢時再調整。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h2>
+        </div>
+        <div class="lf-card__body">
+            <p class="lf-text-meta mb-3" id="guard-prtg-hint">
+                資源數值取自 PRTG：需先在
+                <a href="@Url.Content("~/admin/prtg")">PRTG 維護</a> 頁啟用模組並設定連線。
+            </p>
+
+            <div class="mb-3">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="prtg-guard-enabled" />
+                    <label class="form-check-label" for="prtg-guard-enabled">啟用資源守門</label>
+                </div>
+            </div>
+
+            <details class="mt-3 mb-3" id="guard-advanced" data-advanced>
+                <summary class="fw-semibold">進階設定（CPU／記憶體門檻、檢查與暫停時間）</summary>
+                <div class="row g-3 mt-1 mb-3">
+                    <div class="col-md-6">
+                        <label for="prtg-guard-cpu-percent" class="form-label">CPU 門檻（%）</label>
+                        <input type="number" class="form-control" id="prtg-guard-cpu-percent" min="1" max="100" />
+                    </div>
+                    <div class="col-md-6">
+                        <label for="prtg-guard-memory-free-percent" class="form-label">可用記憶體門檻（%）</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                                data-bs-content="可用記憶體低於此值算緊張（方向與 CPU 相反）。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <input type="number" class="form-control" id="prtg-guard-memory-free-percent" min="0" max="99" />
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-md-3">
+                        <label for="prtg-guard-check-seconds" class="form-label">檢查間隔（秒）</label>
+                        <input type="number" class="form-control" id="prtg-guard-check-seconds" min="15" max="600" />
+                    </div>
+                    <div class="col-md-3">
+                        <label for="prtg-guard-pause-minutes" class="form-label">暫停檢查時間（分鐘）</label>
+                        <input type="number" class="form-control" id="prtg-guard-pause-minutes" min="1" max="60" />
+                    </div>
+                    <div class="col-md-3">
+                        <label for="prtg-guard-strikes" class="form-label">連續超標次數</label>
+                        <input type="number" class="form-control" id="prtg-guard-strikes" min="1" max="10" />
+                    </div>
+                    <div class="col-md-3">
+                        <label for="prtg-guard-max-pause-minutes" class="form-label">累計暫停上限（分鐘）</label>
+                        <input type="number" class="form-control" id="prtg-guard-max-pause-minutes" min="10" max="600" />
+                        <div class="form-text">超過後放行並警告，避免門檻設錯造成整晚空轉。</div>
+                    </div>
+                </div>
+
+            </details>
+
+            <div class="mb-3">
+                <label for="prtg-guard-sensor-objids" class="form-label">受監看感測器覆寫清單（objid）</label>
+                <div id="prtg-guard-autodetect-note" class="lf-text-meta mb-1"></div>
+                <textarea class="form-control lf-mono" id="prtg-guard-sensor-objids" rows="4"
+                          placeholder="1001&#10;1002"></textarea>
+                <div class="form-text">
+                    一行一個 objid；留空＝自動偵測。
+                    鏡像尚未同步過時自動偵測會落空，這時用「自動偵測並填入」直接查 PRTG 取得 objid。
+                </div>
+            </div>
+
+            <div class="d-flex align-items-center flex-wrap gap-3 mt-3 mb-3">
+                <button type="button" class="btn btn-outline-secondary" id="prtg-guard-preview-btn">預覽受監看 sensor</button>
+                <button type="button" class="btn btn-outline-secondary" id="prtg-guard-autofill-btn">自動偵測並填入</button>
+                <span class="lf-text-meta">預覽列的是 PRTG 與 Sentinel 伺服器本身的監看目標，可能不在主機清單內。</span>
+            </div>
+
+            <div id="prtg-guard-preview-result"></div>
+        </div>
+    </div>
+
     <div class="lf-card mb-3 d-none" data-panel="mail">
         <div class="lf-card__header">
             <h2 class="lf-card__title">郵件通知</h2>
@@ -488,7 +723,7 @@
                 <input class="form-check-input" type="checkbox" id="mail-enabled" />
                 <label class="form-check-label" for="mail-enabled">啟用郵件通知</label>
                 <div class="form-text">
-                    關閉時，下方三路觸發（執行摘要／每日／每週／高風險即時）全部不寄送；「測試寄信」不受此開關影響。
+                    關閉時，所有郵件通知（執行摘要、高風險即時、每日／每週摘要、交辦單通知、問題上報）都不寄送；「測試寄信」不受此開關影響。
                 </div>
             </div>
 
@@ -513,7 +748,7 @@
                 </div>
                 <div class="col-md-6">
                     <label for="smtp-password" class="form-label">SMTP 密碼</label>
-                    <input type="password" class="form-control" id="smtp-password" autocomplete="new-password" placeholder="留空＝沿用既有密碼" />
+                    <input type="password" class="form-control" id="smtp-password" autocomplete="new-password" placeholder="選填" />
                     <div class="form-text" id="smtp-password-hint"></div>
                 </div>
                 <div class="col-12">
@@ -534,7 +769,7 @@
             <div class="mb-3">
                 <label for="mail-recipients" class="form-label">收件人</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                        data-bs-content="一行一位，全域收件人，三路通知共用。「同時通知負責人」勾選時，每個主機日的通知對象優先給該日問題的問題負責人（於「問題負責人」頁設定）；沒有問題負責人命中時才改通知主機負責人，兩者擇一、不疊加。">
+                        data-bs-content="全域收件人，執行摘要、高風險即時與每日／每週摘要共用。「同時通知負責人」勾選時，每個主機日的通知對象優先給該日問題的問題負責人（於「問題負責人」頁設定）；沒有問題負責人命中時才改通知主機負責人，兩者擇一、不疊加。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
                 <textarea class="form-control" id="mail-recipients" rows="3" placeholder="一行一位，例如：&#10;ops@corp.local"></textarea>
@@ -560,7 +795,7 @@
                         data-bs-content="執行摘要與每日／每週彙總只納入達此風險等級以上的主機日；高風險即時通知固定只看「高」，不受此設定影響。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
-                <select class="form-select" id="mail-min-risk-level" style="max-width: 12rem;">
+                <select class="form-select lf-maxw-sm" id="mail-min-risk-level">
                     <option value="高">高</option>
                     <option value="中">中以上</option>
                     <option value="低">低以上</option>
@@ -585,8 +820,8 @@
                     </div>
                 </div>
                 <div class="col-auto">
-                    <label for="mail-daily-time" class="form-label small mb-1">時刻</label>
-                    <input type="time" class="form-control form-control-sm" id="mail-daily-time" />
+                    <label for="mail-daily-time" class="form-label mb-1">時刻</label>
+                    <input type="time" class="form-control form-control-sm lf-time-input" id="mail-daily-time" />
                 </div>
             </div>
             <div class="row g-3 align-items-end mb-3">
@@ -597,7 +832,7 @@
                     </div>
                 </div>
                 <div class="col-auto">
-                    <label for="mail-weekly-day" class="form-label small mb-1">星期</label>
+                    <label for="mail-weekly-day" class="form-label mb-1">星期</label>
                     <select class="form-select form-select-sm" id="mail-weekly-day">
                         <option value="Monday">星期一</option>
                         <option value="Tuesday">星期二</option>
@@ -609,14 +844,32 @@
                     </select>
                 </div>
                 <div class="col-auto">
-                    <label for="mail-weekly-time" class="form-label small mb-1">時刻</label>
-                    <input type="time" class="form-control form-control-sm" id="mail-weekly-time" />
+                    <label for="mail-weekly-time" class="form-label mb-1">時刻</label>
+                    <input type="time" class="form-control form-control-sm lf-time-input" id="mail-weekly-time" />
                 </div>
             </div>
-            <div class="form-check mb-3">
+            <div class="form-check mb-2">
                 <input class="form-check-input" type="checkbox" id="mail-digest-skip-empty" />
                 <label class="form-check-label" for="mail-digest-skip-empty">期間內無達門檻風險日時不寄摘要信</label>
                 <div class="form-text">預設仍照寄——「期間內無事」的信同時是系統存活訊號，關閉後只在有達門檻風險日時才收到每日／每週摘要。</div>
+            </div>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="mail-notify-work-orders" />
+                <label class="form-check-label" for="mail-notify-work-orders">交辦單通知（建立／改派／取消與夜間摘要）</label>
+            </div>
+            <div class="mb-3">
+                <label for="mail-work-order-digest-times" class="form-label">交辦摘要時刻</label>
+                <input type="text" class="form-control lf-input-narrow" id="mail-work-order-digest-times" placeholder="08:00, 12:00" />
+                <div class="form-text">以逗號分隔，最多四組。</div>
+            </div>
+            <div class="mb-3">
+                <label for="escalation-reminder-days" class="form-label">管理者提醒間隔（天）</label>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="處理人回覆「無法處理」後超過這麼多天沒人處理，夜間派工結束後會把這些成員、當晚派不出去的問題、上報信沒有收件人的單，彙整進管理者的交辦摘要信。同一個成員每隔這麼多天最多提醒一次。填 0 表示不寄提醒信；交辦總覽的提醒區照常顯示。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <input type="number" class="form-control lf-maxw-sm" id="escalation-reminder-days" min="0" max="30" required />
+                <div class="form-text">預設 3 天，0＝不寄提醒信。需開啟交辦單通知才會寄出。</div>
             </div>
 
             <hr />
@@ -633,17 +886,60 @@
                 <label for="mail-body-intro" class="form-label">信件開頭（選填）</label>
                 <textarea class="form-control" id="mail-body-intro" rows="2" placeholder="純文字，會加在信件內容最前面"></textarea>
             </div>
+            <div class="mb-3">
+                <label for="site-base-url" class="form-label">站台網址（選填）</label>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="填了之後，信件會附上可直接點開的連結（我的交辦、交辦單、交辦總覽、問題查詢）。站台掛在 IIS 子應用程式時要含子路徑。不填則信件不附連結。連結只依這裡的設定組出，不取自瀏覽器的網址。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+                <input type="text" class="form-control lf-mono" id="site-base-url" maxlength="500" autocomplete="off" placeholder="https://lf.example.com 或 https://srv.example.com/lf" />
+                <div class="form-text">須為 http:// 或 https:// 開頭的完整網址，不可含空白；結尾斜線會自動去掉。</div>
+            </div>
 
             <hr />
 
-            <h3 class="h6">測試寄信</h3>
-            <p class="text-muted small">
-                用上方表單目前填的值試寄一封信（尚未儲存也可以測）；密碼欄留空時 fallback 已儲存的密碼。
-            </p>
+            <h3 class="h6">測試寄信
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="用上方表單目前填的值試寄一封信（尚未儲存也可以測）；密碼欄留空時沿用已儲存的密碼。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h3>
             <div class="d-flex align-items-center gap-2 mb-2">
-                <button type="button" class="btn btn-sm btn-outline-primary" id="mail-test-btn">測試寄信</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="mail-test-btn">測試寄信</button>
             </div>
             <div id="mail-test-result"></div>
+
+        </div>
+    </div>
+
+    @* 派工（第 81 輪批次 U）：夜間自動派工的開關與說明獨立成一個頁籤，健康頁的「派工就緒」卡與待派頁都連到這裡。
+       設定鍵（AutoDispatchEnabled）與儲存流程不變，仍在同一個設定表單內一起儲存 *@
+    <div class="lf-card mb-3 d-none" data-panel="dispatch" id="dispatch">
+        <div class="lf-card__header">
+            <h2 class="lf-card__title">派工
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="夜間分析後是否自動把問題派給派工池的處理人。是否真的派得出去，要看派工池、主機群組授權、排程與 AI 窗口等條件，系統健康頁的「派工就緒」卡會逐項檢查。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h2>
+        </div>
+        <div class="lf-card__body">
+            <h3 class="h6">自動派工
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="候選人：派工池群組的成員，排除已暫停接單、看不到該主機的人。負載：以目前進行中交辦單的進行中成員數計算，挑最輕的人。不派工的情況：問題靜音中、命中抑制或已知雜訊、嚴重度未達門檻、該主機已標示不再打擾。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h3>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="auto-dispatch-enabled" />
+                <label class="form-check-label" for="auto-dispatch-enabled">夜間分析後自動派工</label>
+            </div>
+            <div class="lf-status-note lf-status-note--warning mb-2 d-none" id="auto-dispatch-no-pool-warning" role="status">
+                <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#exclamation-triangle"></use></svg>
+                <span>目前沒有任何使用者群組被設為派工池，自動派工不會派出任何單。請到「群組與授權」設定。</span>
+            </div>
+            <div id="auto-dispatch-alert-tools"></div>
+            <p class="mb-0 mt-3"><a href="@Url.Content("~/admin/settings")#health">前往系統健康檢查「派工就緒」</a></p>
         </div>
     </div>
 
@@ -651,13 +947,14 @@
        伺服器端渲染，存檔後重新整理即生效 *@
     <div class="lf-card mb-3 d-none" data-panel="brand">
         <div class="lf-card__header">
-            <h2 class="lf-card__title">外觀</h2>
+            <h2 class="lf-card__title">外觀
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus"
+                        data-bs-content="套用於左側選單頂端與登入頁。改動存檔後重新整理頁面即可看到。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
+            </h2>
         </div>
         <div class="lf-card__body">
-            <p class="text-muted small mb-3">
-                套用於左側選單頂端與登入頁。改動存檔後<strong>重新整理頁面</strong>即可看到。
-            </p>
-
             <div class="row g-3">
                 <div class="col-md-6">
                     <label for="brand-name" class="form-label">主標題</label>
@@ -667,7 +964,7 @@
                 <div class="col-md-6">
                     <label for="brand-subtitle" class="form-label">副標題</label>
                     <input type="text" class="form-control" id="brand-subtitle" maxlength="40" placeholder="事件日誌預警" />
-                    <div class="form-text">留空＝不顯示副標題，只留主標題。副標題比主標題短時自動撐開字距左右對齊，較長時靠左對齊。</div>
+                    <div class="form-text">留空＝不顯示副標題，只留主標題。</div>
                 </div>
 
                 <div class="col-12">
@@ -680,7 +977,6 @@
                         <span class="lf-brand-preview" id="brand-icon-preview"></span>
                         <div class="flex-grow-1">
                             <input type="file" class="form-control" id="brand-icon-file" accept="image/png,image/jpeg" />
-                            <div class="form-text" id="brand-icon-hint"></div>
                         </div>
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="brand-icon-clear">
                             移除圖示
@@ -700,7 +996,8 @@
 
     <div class="d-flex align-items-center gap-3 lf-settings-footer">
         <button type="submit" class="btn btn-primary" id="settings-save">儲存</button>
-        <span class="text-muted small" id="settings-updated"></span>
+        <span class="lf-text-meta" id="settings-updated"></span>
+        <div id="settings-save-status"></div>
     </div>
 </form>
 

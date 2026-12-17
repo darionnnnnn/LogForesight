@@ -28,7 +28,7 @@ public class IssueRankingBuilderTests : IDisposable
 
     public void Dispose() { _fx.Dispose(); GC.SuppressFinalize(this); }
 
-    private IssueRankingBuilder Builder() => new(new EfIssueAggregateQuery(_fx.NewContext, _hosts), _hosts);
+    private IssueRankingBuilder Builder() => new(new EfIssueAggregateQuery(_fx.NewContext, _hosts), _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
 
     /// <summary>帶處理概況彙總的完整組裝——驗證 OpenHostCount／ResolvedHostCount 這條路徑要串真的
     /// IssueHandlingRollupQuery，不是像 <see cref="Builder"/> 那樣單測 Aggregate→DTO 映射。</summary>
@@ -37,14 +37,14 @@ public class IssueRankingBuilderTests : IDisposable
         var aggregates = new EfIssueAggregateQuery(_fx.NewContext, _hosts);
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settings);
         var rollup = new IssueHandlingRollupQuery(aggregates, statusResolver);
-        return new IssueRankingBuilder(aggregates, _hosts, rollup);
+        return new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None), rollup);
     }
 
     private static LogIssueSignature Issue(
         string source, int eventId, int count = 1,
         IssueSeverity severity = IssueSeverity.Low, bool elevates = false,
         IssueCategory category = IssueCategory.Storage,
-        string logName = "System", EventLogEntryType entryType = EventLogEntryType.Warning) => new()
+        string logName = "System", LogEntryType entryType = LogEntryType.Warning) => new()
         {
             LogName = logName, Source = source, EventId = eventId, EntryType = entryType,
             Category = category, Severity = severity, ElevatesDayRisk = elevates, Count = count
@@ -207,7 +207,7 @@ public class IssueRankingBuilderTests : IDisposable
         _issueHandlings.Save(new IssueHandling
         {
             HostName = "A", Date = today,
-            IssueKey = IssueSignatureKey.For("System", "disk", 153, EventLogEntryType.Warning),
+            IssueKey = IssueSignatureKey.For("System", "disk", 153, LogEntryType.Warning),
             Status = IssueHandlingStatuses.Observing, DueDate = today.AddDays(-1)   // 觀察期已過
         });
 
@@ -242,16 +242,16 @@ public class IssueRankingBuilderTests : IDisposable
         var hostB = _hosts.Upsert(new WebHost { HostName = "B" });
 
         Add(hostA.HostId, "A", d0,
-            Issue("disk", 153, severity: IssueSeverity.High, logName: "System", entryType: EventLogEntryType.Warning));
+            Issue("disk", 153, severity: IssueSeverity.High, logName: "System", entryType: LogEntryType.Warning));
         Add(hostB.HostId, "B", d0,
-            Issue("disk", 153, severity: IssueSeverity.High, logName: "Application", entryType: EventLogEntryType.Error));
+            Issue("disk", 153, severity: IssueSeverity.High, logName: "Application", entryType: LogEntryType.Error));
 
         // B 已標記為已處理；A 沒有任何標記，嚴重度 High 落在預設「需處理」名單內 → 未處理
         _issueHandlings.Save(new IssueHandling
         {
             HostName = "B",
             Date = d0,
-            IssueKey = IssueSignatureKey.For("Application", "disk", 153, EventLogEntryType.Error),
+            IssueKey = IssueSignatureKey.For("Application", "disk", 153, LogEntryType.Error),
             Status = IssueHandlingStatuses.Resolved
         });
 
@@ -277,7 +277,7 @@ public class IssueRankingBuilderTests : IDisposable
         _issueHandlings.Save(new IssueHandling
         {
             HostName = "A", Date = d0,
-            IssueKey = IssueSignatureKey.For("System", "disk", 153, EventLogEntryType.Warning),
+            IssueKey = IssueSignatureKey.For("System", "disk", 153, LogEntryType.Warning),
             Status = IssueHandlingStatuses.Resolved
         });
 
@@ -429,5 +429,159 @@ public class IssueRankingBuilderTests : IDisposable
 
         var unknown = rows.Single(r => r.Source == "CustomApp" && r.EventId == 9999);
         Assert.Null(unknown.PlainExplanation);
+    }
+
+    [Fact]
+    public void MarkedFalsePositive_PRTG問題最近一次出現被30日誤報窗涵蓋時為true()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "lf-ranking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            var dbPath = Path.Combine(dataRoot, "test.db");
+            var backend = new StorageBackend(new StorageSettings
+            {
+                Type = "Sqlite",
+                ConnectionString = $"Data Source={dbPath}"
+            }, dataRoot);
+
+            using (var initCtx = backend.CreateContext())
+            {
+                initCtx.Database.EnsureCreated();
+            }
+
+            var hosts = new FakeHostStore();
+            var host = hosts.Upsert(new WebHost { HostName = "host1" });
+
+            var records = new EfAnalysisRecordStore(backend.CreateContext, "test");
+            var aggregates = new EfIssueAggregateQuery(backend.CreateContext, hosts);
+
+            var day1 = new DateTime(2026, 8, 1);
+            var day5 = new DateTime(2026, 8, 5);
+
+            var prtgIssue = new LogIssueSignature
+            {
+                LogName = "PRTG",
+                Source = "PRTG:disk_free_trend",
+                EventId = 0,
+                EntryType = LogEntryType.Warning,
+                Category = IssueCategory.Storage,
+                Severity = IssueSeverity.High,
+                Count = 1,
+                EventKey = "prtg:disk_free_trend:sensor-1"
+            };
+
+            records.Append(new DailyAnalysisRecord
+            {
+                HostId = host.HostId,
+                Host = host.HostName,
+                Date = day5,
+                RiskLevel = RiskLevels.High,
+                TopIssues = new List<LogIssueSignature> { prtgIssue }
+            });
+
+            var issueKey = IssueSignatureKey.For("PRTG", "PRTG:disk_free_trend", 0, LogEntryType.Warning, "prtg:disk_free_trend:sensor-1");
+            backend.IssueHandlingStore().Save(new IssueHandling
+            {
+                HostName = host.HostName,
+                IssueKey = issueKey,
+                Date = day1,
+                Status = IssueHandlingStatuses.FalsePositive,
+                UpdatedAt = day1
+            });
+
+            var builder = new IssueRankingBuilder(aggregates, hosts, new FixedIssueExclusionSource(IssueExclusion.None), backend: backend);
+            var rows = builder.Build(day5, day5, null, totalHosts: 1);
+
+            var row = Assert.Single(rows);
+            Assert.Equal("PRTG:disk_free_trend", row.Source);
+            Assert.True(row.MarkedFalsePositive);
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MarkedFalsePositive_只有部分主機標誤報時為false()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "lf-ranking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            var dbPath = Path.Combine(dataRoot, "test.db");
+            var backend = new StorageBackend(new StorageSettings
+            {
+                Type = "Sqlite",
+                ConnectionString = $"Data Source={dbPath}"
+            }, dataRoot);
+
+            using (var initCtx = backend.CreateContext())
+            {
+                initCtx.Database.EnsureCreated();
+            }
+
+            var hosts = new FakeHostStore();
+            var host = hosts.Upsert(new WebHost { HostName = "host1" });
+            var host2 = hosts.Upsert(new WebHost { HostName = "host2" });
+
+            var records = new EfAnalysisRecordStore(backend.CreateContext, "test");
+            var aggregates = new EfIssueAggregateQuery(backend.CreateContext, hosts);
+
+            var day1 = new DateTime(2026, 8, 1);
+            var day5 = new DateTime(2026, 8, 5);
+
+            var prtgIssue = new LogIssueSignature
+            {
+                LogName = "PRTG",
+                Source = "PRTG:disk_free_trend",
+                EventId = 0,
+                EntryType = LogEntryType.Warning,
+                Category = IssueCategory.Storage,
+                Severity = IssueSeverity.High,
+                Count = 1,
+                EventKey = "prtg:disk_free_trend:sensor-1"
+            };
+
+            records.Append(new DailyAnalysisRecord
+            {
+                HostId = host.HostId,
+                Host = host.HostName,
+                Date = day5,
+                RiskLevel = RiskLevels.High,
+                TopIssues = new List<LogIssueSignature> { prtgIssue }
+            });
+            records.Append(new DailyAnalysisRecord
+            {
+                HostId = host2.HostId,
+                Host = host2.HostName,
+                Date = day5,
+                RiskLevel = RiskLevels.High,
+                TopIssues = new List<LogIssueSignature> { prtgIssue }
+            });
+
+            var issueKey = IssueSignatureKey.For("PRTG", "PRTG:disk_free_trend", 0, LogEntryType.Warning, "prtg:disk_free_trend:sensor-1");
+            backend.IssueHandlingStore().Save(new IssueHandling
+            {
+                HostName = host.HostName,
+                IssueKey = issueKey,
+                Date = day1,
+                Status = IssueHandlingStatuses.FalsePositive,
+                UpdatedAt = day1
+            });
+
+            var builder = new IssueRankingBuilder(aggregates, hosts, new FixedIssueExclusionSource(IssueExclusion.None), backend: backend);
+            var rows = builder.Build(day5, day5, null, totalHosts: 2);
+
+            var row = Assert.Single(rows);
+            Assert.Equal("PRTG:disk_free_trend", row.Source);
+            Assert.Equal(2, row.HostCount);
+            Assert.False(row.MarkedFalsePositive);
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
     }
 }

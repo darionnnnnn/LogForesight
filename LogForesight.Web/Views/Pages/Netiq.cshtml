@@ -9,22 +9,17 @@
 </ul>
 
 <div data-panel="config">
-    <div class="lf-toolbar">
-        <div class="lf-toolbar__row">
-            <div class="lf-toolbar__spacer"></div>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-new-sentinel">新增 Sentinel</button>
-        </div>
-    </div>
 
     <div class="lf-card mb-3">
         <div class="lf-card__header">
             <h2 class="lf-card__title">
-                Sentinel <span class="text-muted small" id="sentinel-count"></span>
+                Sentinel <span class="lf-text-meta" id="sentinel-count"></span>
             </h2>
-            <span tabindex="0" data-bs-toggle="popover"
+            <button type="button" class="btn btn-sm btn-primary ms-auto" id="btn-new-sentinel">新增 Sentinel</button>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                   data-bs-content="各台 NetIQ Sentinel 的連線設定。停用＝暫停輪巡（主機不動）；刪除＝轄下使用中的主機會停用並標記孤兒（可於主機頁重新綁定）。掃描匯入請切到本頁的「匯入」分頁。">
                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-            </span>
+            </button>
         </div>
         <div class="lf-card__body p-0" id="sentinel-list"></div>
     </div>
@@ -35,7 +30,7 @@
             <h2 class="lf-card__title">連線與節流參數</h2>
         </div>
         <div class="lf-card__body">
-            <p class="text-muted small mb-3">套用於全部 Sentinel 的查詢行為，不是個別 Sentinel 的連線設定。</p>
+            <p class="lf-text-meta mb-3">套用於全部 Sentinel 的查詢行為，不是個別 Sentinel 的連線設定。</p>
             <div class="row g-3">
                 <div class="col-sm-6 col-lg-4">
                     <label for="opt-query-delay" class="form-label">節流間隔（毫秒）</label>
@@ -92,7 +87,13 @@
             </div>
             <div class="form-check mt-3">
                 <input class="form-check-input" type="checkbox" id="opt-allow-invalid-certs" />
-                <label class="form-check-label" for="opt-allow-invalid-certs">略過憑證驗證（Sentinel 使用自簽憑證時的逃生門）</label>
+                <label class="form-check-label" for="opt-allow-invalid-certs">略過憑證驗證（沒填信任指紋時才生效）</label>
+            </div>
+            <div class="mt-3">
+                <label for="opt-trusted-cert" class="form-label">信任的憑證指紋（SHA-256）</label>
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="憑證更新後指紋會改變，要把新的指紋貼回這裡；把簽發的 CA 憑證裝進這台主機的作業系統，就不必填也不必維護。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                <textarea class="form-control lf-text-data" id="opt-trusted-cert" rows="2" autocomplete="off" spellcheck="false" maxlength="1200" aria-describedby="opt-trusted-cert-help"></textarea>
+                <div class="form-text" id="opt-trusted-cert-help">套用於全部 Sentinel。每台各自自簽憑證時，一行填一個指紋（也可用逗號或分號分隔），任何一個相符就信任。在 Sentinel 清單按「測試連線」會顯示伺服器出示的指紋，核對後貼上；單一指紋內可含冒號或空白。</div>
             </div>
             @* 離線示範資料（§13）：僅非 Production 顯示；預設關閉＝真實連線 *@
             <div class="form-check mt-2 d-none" id="opt-offline-demo-wrap">
@@ -118,8 +119,8 @@
     </div>
 
     <div class="d-flex align-items-center gap-3 mt-3">
-        <button type="submit" class="btn btn-primary" id="netiq-options-save">儲存</button>
-        <span class="text-muted small" id="netiq-options-updated"></span>
+        <button type="submit" class="btn btn-outline-secondary" id="netiq-options-save">儲存</button>
+        <span class="lf-text-meta" id="netiq-options-updated"></span>
     </div>
     </form>
 </div>
@@ -130,10 +131,10 @@
     <div class="lf-card mb-3">
         <div class="lf-card__header">
             <h2 class="lf-card__title">掃描匯入</h2>
-            <span tabindex="0" data-bs-toggle="popover"
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                   data-bs-content="掃描是「查一個網段」，不是盲掃全站——請輸入網段前綴（如 192.168.0）或 CIDR（如 192.168.0.0/24）。結果只涵蓋掃描窗口內有事件回報的主機，涵蓋範圍會顯示在掃描結果上方，安靜的主機請至主機頁手動登錄。">
                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-            </span>
+            </button>
         </div>
         <div class="lf-card__body" id="netiq-scan-picker"></div>
     </div>
@@ -150,15 +151,15 @@
 <div class="lf-card mb-3 d-none" data-panel="probe">
     <div class="lf-card__header">
         <h2 class="lf-card__title">NetIQ API 診斷</h2>
-        <span tabindex="0" data-bs-toggle="popover"
+        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
               data-bs-content="對選定的 Sentinel 執行一組小規模驗證查詢（逐台十幾筆查詢，近 1～24 小時級距），用於核對欄位對應／時區／批次大小；不影響夜間排程分析（各自獨立執行、互不阻塞）。輸出可直接複製貼回對話討論。">
             <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-        </span>
+        </button>
     </div>
     <div class="lf-card__body">
         <div class="row g-3 mb-3">
             <div class="col-md-4">
-                <label for="probe-sentinel" class="form-label">Sentinel <span class="text-danger">*</span></label>
+                <label for="probe-sentinel" class="form-label">Sentinel <span class="lf-required-mark" aria-hidden="true">*</span></label>
                 <select class="form-select" id="probe-sentinel"></select>
             </div>
             <div class="col-md-4">
@@ -176,18 +177,30 @@
         </div>
         <div class="d-flex align-items-center gap-3 mb-3">
             <button type="button" class="btn btn-primary" id="probe-start">執行診斷</button>
-            <div class="text-muted small" id="probe-state"></div>
+            <div class="lf-text-meta" id="probe-state"></div>
         </div>
-        <label for="probe-output" class="form-label small fw-semibold d-flex align-items-center gap-2">
+        <label for="probe-output" class="form-label d-flex align-items-center gap-2">
             診斷輸出
             <button type="button" class="btn btn-sm btn-outline-secondary" id="probe-copy" disabled>複製</button>
         </label>
         <textarea class="form-control font-monospace small" id="probe-output" rows="20" readonly placeholder="尚未執行過診斷。"></textarea>
+
+        <hr />
+        <h3 class="h6">安全欄位形狀探測 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="單一選定 Sentinel、近 1 小時、最多 3 筆事件；30 秒期限、單一查詢、最多 12 次 HTTP 請求、每個回應本文最多 512 KiB、報告最多 32 KiB。只顯示格式安全的欄名與 JSON 形狀，不輸出欄位值、IP、帳號、訊息或連線位址。候選形狀不是語意證明，也不會授權強匹配。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></h3>
+        <div class="d-flex align-items-center gap-3 mb-3">
+            <button type="button" class="btn btn-outline-secondary" id="probe-metadata-start">執行安全欄位探測</button>
+            <div class="lf-text-meta" id="probe-metadata-state"></div>
+        </div>
+        <label for="probe-metadata-output" class="form-label d-flex align-items-center gap-2">
+            安全欄位形狀報告
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="probe-metadata-copy" disabled>複製</button>
+        </label>
+        <textarea class="form-control font-monospace small" id="probe-metadata-output" rows="12" readonly placeholder="尚未執行過安全欄位探測。"></textarea>
     </div>
 </div>
 
 <!-- Sentinel 編輯 -->
-<div class="modal fade" id="sentinel-modal" tabindex="-1">
+<div class="modal fade" id="sentinel-modal" tabindex="-1" aria-labelledby="sentinel-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
@@ -198,7 +211,7 @@
                 <div class="modal-body">
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label for="sentinel-name" class="form-label">名稱 <span class="text-danger">*</span></label>
+                            <label for="sentinel-name" class="form-label">名稱 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
                                     data-bs-content="主機頁「所屬 Sentinel」下拉會顯示這個名稱。">
                                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
@@ -251,7 +264,7 @@
                             取不到或格式不符時會自動改用事件掃描，並在掃描結果顯示警告。
                         </div>
                     </div>
-                    <div id="sentinel-test-result" class="small mb-0"></div>
+                    <div id="sentinel-test-result" class="mb-0"></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary me-auto" id="sentinel-test-connection">測試連線</button>
@@ -264,7 +277,7 @@
 </div>
 
 <!-- 掃描匯入精靈（§1：自「資料匯入」頁搬來，內容與行為不變） -->
-<div class="modal fade" id="netiq-wizard-modal" tabindex="-1" data-bs-backdrop="static">
+<div class="modal fade" id="netiq-wizard-modal" tabindex="-1" data-bs-backdrop="static" aria-labelledby="wizard-title">
     <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -273,7 +286,7 @@
             </div>
             <div class="modal-body">
                 <div id="wizard-pane-subnets">
-                    <div id="wizard-coverage-note" class="small text-muted mb-2"></div>
+                    <div id="wizard-coverage-note" class="lf-text-meta mb-2"></div>
                     <div id="wizard-warnings" class="mb-2"></div>
                     <div class="d-flex justify-content-end gap-2 mb-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="wizard-select-new">全選新主機</button>
@@ -284,17 +297,17 @@
 
                 <div id="wizard-pane-groups" class="d-none">
                     <div class="row g-2 align-items-center mb-3">
-                        <div class="col-4 small">作業系統</div>
+                        <div class="col-4 lf-text-label">作業系統</div>
                         <div class="col-4">
                             <select class="form-select form-select-sm" id="wizard-os">
                                 <option value="windows">Windows</option>
                                 <option value="linux">Linux</option>
                             </select>
                         </div>
-                        <div class="col-4 small text-muted">混合平台請分兩次掃描匯入</div>
+                        <div class="col-4 lf-text-meta">混合平台請分兩次掃描匯入</div>
                     </div>
                     <div class="row g-2 align-items-center mb-3">
-                        <div class="col-4 small">分級</div>
+                        <div class="col-4 lf-text-label">分級</div>
                         <div class="col-4">
                             <select class="form-select form-select-sm" id="wizard-tier">
                                 <option value="core">核心</option>
@@ -302,13 +315,12 @@
                                 <option value="test">測試</option>
                             </select>
                         </div>
-                        <div class="col-4 small text-muted">同樣只影響本次新增的主機</div>
                     </div>
-                    <p class="small text-muted">
-                        作業系統決定這批主機套用哪個平台的規則面（規則維護頁的 Windows規則／Linux規則），
-                        同樣只影響本次<strong>新增</strong>的主機——既有主機的作業系統不會被改動。
+                    <p class="lf-text-meta">
+                        作業系統與分級只影響本次<strong>新增</strong>的主機——既有主機不會被改動。
+                        作業系統決定這批主機套用哪個平台的規則面（規則維護頁的 Windows規則／Linux規則）。
                     </p>
-                    <p class="small text-muted">
+                    <p class="lf-text-meta">
                         各網段可選既有主機群組、建立新群組，或跳過（跳過＝未分組，只有 admin 看得到）。
                         只影響本次<strong>新增</strong>的主機，既有主機的群組不會被改動。
                     </p>
@@ -316,7 +328,7 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <div class="me-auto small text-muted" id="wizard-hint"></div>
+                <div class="me-auto lf-text-meta" id="wizard-hint"></div>
                 <button type="button" class="btn btn-outline-secondary d-none" id="wizard-back">上一步</button>
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
                 <button type="button" class="btn btn-primary" id="wizard-primary">下一步</button>

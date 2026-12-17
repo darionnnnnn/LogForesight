@@ -35,10 +35,10 @@ public class EfWebdataStoreTests
     public void 使用者_EF往返_跨store實例持久()
     {
         using var fx = new EfSqliteFixture();
-        new UserStore(fx.Blob("users")).Upsert(new WebUser { Account = "DOMAIN\\a", DisplayName = "甲" });
+        new UserStore(fx.Blob("users"), fx.Blob("users_last_login")).Upsert(new WebUser { Account = "DOMAIN\\a", DisplayName = "甲" });
 
         // 另一個 store 實例讀同一個 DB key——資料在 DB 裡持久
-        var reread = new UserStore(fx.Blob("users")).FindByAccount("domain\\a");
+        var reread = new UserStore(fx.Blob("users"), fx.Blob("users_last_login")).FindByAccount("domain\\a");
         Assert.NotNull(reread);
         Assert.Equal("甲", reread!.DisplayName);
     }
@@ -271,7 +271,9 @@ public class EfWebdataStoreTests
         {
             callCount++;
             if (callCount == 1)
-                throw new DbUpdateException("模擬暫時性衝突（IsTransient 應判定為可重試）");
+                // 只有暫時性錯誤才重試（截斷／唯一鍵／FK 重試也不會好）：以 SQLITE_BUSY（錯誤碼 5）的內層例外模擬
+                throw new DbUpdateException("模擬暫時性衝突（IsTransient 應判定為可重試）",
+                    new Microsoft.Data.Sqlite.SqliteException("database is locked", 5));
             return ((content ?? "") + "v1", callCount);
         });
 

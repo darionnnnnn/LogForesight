@@ -1,23 +1,32 @@
 using LogForesight.Web.Models;
+using LogForesight.Web.Auth;
 using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Services;
 
 /// <summary>
-/// Sentinel 連線設定維護（docs/archive/HISTORY.md 定案 1）。
-/// 「新增即掃描」精靈與資料匯入頁整併留待 Phase 4；這裡先把 CRUD 本身建好。
+/// Sentinel 連線設定維護：清單、新增／編輯、啟停、刪除與測試連線。
+/// 掃描匯入精靈在「NetIQ 維護」頁的「匯入」分頁（<see cref="NetiqDiscoveryService"/>），不在這個服務。
 /// </summary>
 public class SentinelAdminService
 {
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
+
     private readonly ISentinelStore _sentinels;
     private readonly IHostStore _hosts;
     private readonly IAuditService _audit;
+    private readonly PermissionVersionStamp _permissionVersion;
+    private readonly ISystemSettingsStore? _settings;
 
-    public SentinelAdminService(ISentinelStore sentinels, IHostStore hosts, IAuditService audit)
+    public SentinelAdminService(
+        ISentinelStore sentinels, IHostStore hosts, IAuditService audit,
+        PermissionVersionStamp permissionVersion, ISystemSettingsStore settings)
     {
+        _settings = settings;
         _sentinels = sentinels;
         _hosts = hosts;
         _audit = audit;
+        _permissionVersion = permissionVersion;
     }
 
     public List<SentinelDto> GetSentinels()
@@ -38,6 +47,7 @@ public class SentinelAdminService
         var name = request.Name.Trim();
         if (name.Length == 0)
             throw DomainException.Validation("請輸入 Sentinel 名稱。");
+        SystemSettingsService.RejectSecretQuery(request.BaseUrl);
 
         var duplicate = _sentinels.FindByName(name);
         var isNew = request.SentinelId == 0;
@@ -75,6 +85,9 @@ public class SentinelAdminService
             UseEsmDirectory = request.UseEsmDirectory ?? existing?.UseEsmDirectory ?? false
         });
 
+        // 密碼可能剛被重新輸入：全部解得開就清掉「部分憑證無法解密」旗標（儲存已成功，失敗只記 Warn）
+        CryptoRecovery.Reevaluate(_settings, _sentinels);
+
         // 改名時同步所有掛在這台 Sentinel 下的主機顯示快照——不然要等下次批次/人工編輯才會更新，
         // 畫面會有一段時間顯示改名前的名稱
         if (previousName != null && !string.Equals(previousName, name, StringComparison.Ordinal))
@@ -88,7 +101,7 @@ public class SentinelAdminService
             targetKind: "sentinel",
             targetId: saved.SentinelId.ToString(),
             // 密碼欄位絕不進稽核——即使是「有沒有改」這個布林都不留，避免旁敲側擊
-            detail: new { saved.Name, saved.BaseUrl, saved.Username });
+            detail: new { saved.Name, BaseUrl = UrlSecrets.Mask(saved.BaseUrl), saved.Username });
 
         return ToDto(saved, HostCount(saved.SentinelId));
     }
@@ -99,6 +112,9 @@ public class SentinelAdminService
 
         _sentinels.Delete(sentinelId);
 
+        // 刪掉解不開的密文也算恢復
+        CryptoRecovery.Reevaluate(_settings, _sentinels);
+
         // 直接處理，不沿用 NetiqOrphanSweeper：那支是給批次啟動時的全庫掃描用，
         // 帶有「現存 Sentinel 名單整個是空的就安全跳過」的欄杆（防設定尚未匯入時誤判）；
         // 這裡是 admin 明確點了刪除這一台，就算它是最後一台，轄下主機也該照樣孤兒化，
@@ -106,17 +122,23 @@ public class SentinelAdminService
         //
         // 一次 MutateBatch 完成整批（回饋十七輪批次D）：原本逐台 Upsert 各自整份 blob
         // 讀改寫，轄下主機一多就是明顯的 N+1。
+        var permissionChanged = false;
         var affected = _hosts.MutateBatch(hosts =>
         {
             var count = 0;
             foreach (var host in hosts.Where(h => h.SentinelId == sentinelId && h.Active && h.MergedInto == null))
             {
+                if (host.OwnerUserIds.Count > 0)
+                    permissionChanged = true;
                 host.Active = false;
                 host.OrphanedFromSentinel = host.NetiqServer;
                 count++;
             }
             return count;
         });
+
+        if (permissionChanged)
+            _permissionVersion.Bump();
 
         _audit.Record(
             action: AuditActions.SentinelDelete,
@@ -126,24 +148,31 @@ public class SentinelAdminService
             detail: new { sentinel.Name, AffectedHostCount = affected });
     }
 
+    /// <summary>Sentinel 複本（F4 契約 2）：<c>ISentinelStore.Get</c> 回傳的是共用快照，寫回前先複製。</summary>
+    private static Sentinel CopySentinel(Sentinel s) => new()
+    {
+        SentinelId = s.SentinelId,
+        Name = s.Name,
+        BaseUrl = s.BaseUrl,
+        Username = s.Username,
+        PasswordEnc = s.PasswordEnc,
+        Active = s.Active,
+        CreatedAt = s.CreatedAt,
+        UpdatedAt = s.UpdatedAt,
+        Os = s.Os,
+        UseEsmDirectory = s.UseEsmDirectory
+    };
+
     public SentinelDto SetActive(long sentinelId, bool active)
     {
         var sentinel = _sentinels.Get(sentinelId) ?? throw DomainException.NotFound("找不到這台 Sentinel。");
 
-        // 逐欄重建（只有 Active 是要改的）：**新增模型欄位時這裡必須跟著加**，
-        // 漏抄的症狀是「停用再啟用，該欄位被靜默重置」——UseEsmDirectory 曾在這裡漏過，
-        // SentinelAdminServiceTests 的 SetActive 保留欄位測試守住這件事
-        var saved = _sentinels.Upsert(new Sentinel
-        {
-            SentinelId = sentinel.SentinelId,
-            Name = sentinel.Name,
-            BaseUrl = sentinel.BaseUrl,
-            Username = sentinel.Username,
-            PasswordEnc = sentinel.PasswordEnc,
-            Active = active,
-            Os = sentinel.Os,
-            UseEsmDirectory = sentinel.UseEsmDirectory
-        });
+        // 以既有 Sentinel 的複本改 Active 後 Upsert（只有 Active 是要改的）。
+        // 欄位清單在 CopySentinel 列全：新增模型欄位時要同步加一行，否則「停用再啟用」會靜默重置它
+        // ——UseEsmDirectory 曾在這裡漏過，SentinelAdminServiceTests 的 SetActive 保留欄位測試守住這件事
+        var copy = CopySentinel(sentinel);
+        copy.Active = active;
+        var saved = _sentinels.Upsert(copy);
 
         _audit.Record(
             action: AuditActions.SentinelSetActive,
@@ -159,7 +188,7 @@ public class SentinelAdminService
 
     /// <summary>
     /// 測試連線（項目 6）：只驗證認證能否成功，不建立查詢工作、不寫入任何東西。
-    /// 帳密僅過境不落地，與 <see cref="LogForesight.Web.Services.NetiqDiscoveryService.CreateAndScanAsync"/>
+    /// 帳密僅過境不落地，與 <see cref="LogForesight.Web.Services.NetiqDiscoveryService"/> 的掃描
     /// 同一先例——連線失敗（含 401 帳密錯誤／逾時／憑證問題）**不是**例外，是這個功能本來就該回報的結果，
     /// 回傳 <see cref="TestSentinelConnectionResultDto.Success"/>=false 讓畫面就地顯示，不當成系統錯誤 toast；
     /// 只有輸入本身不合法（漏填欄位、既有 Sentinel 找不到、既有 Sentinel 尚無密碼可測）才擲例外。
@@ -184,9 +213,10 @@ public class SentinelAdminService
             var existing = _sentinels.Get(request.SentinelId) ?? throw DomainException.NotFound("找不到這台 Sentinel。");
             if (string.IsNullOrEmpty(existing.PasswordEnc))
                 throw DomainException.Validation("這台 Sentinel 尚未設定密碼，請先輸入密碼再測試連線。");
-            password = CryptoHelper.IsEncrypted(existing.PasswordEnc)
-                ? CryptoHelper.Decrypt(existing.PasswordEnc)
-                : existing.PasswordEnc;
+            // 解不開（金鑰不符）等同未設定密碼：回驗證訊息，不讓測試連線 500
+            if (!CryptoHelper.TryDecrypt(existing.PasswordEnc, out var savedPassword))
+                throw DomainException.Validation("這台 Sentinel 已儲存的密碼無法解密（金鑰不符），請重新輸入密碼再測試連線。");
+            password = savedPassword;
         }
         else
         {
@@ -197,20 +227,35 @@ public class SentinelAdminService
 
         // 建構子也在 try 內：位址格式不正確是 SentinelClient 建構期就擋下的（不是連線期），
         // 而那同樣是「測試連線」該回報的結果之一，不該變成 500
+        SentinelClient? client = null;
         try
         {
-            await using var client = new SentinelClient(server, queryOptions);
+            client = new SentinelClient(server, queryOptions);
             var elapsed = await client.TestConnectionAsync(ct);
             return new TestSentinelConnectionResultDto
             {
                 Success = true,
                 Message = "連線成功。",
-                ElapsedMs = (long)elapsed.TotalMilliseconds
+                ElapsedMs = (long)elapsed.TotalMilliseconds,
+                PresentedCertificateSha256 = client.PresentedCertificateSha256
             };
         }
         catch (SentinelClientException ex)
         {
-            return new TestSentinelConnectionResultDto { Success = false, Message = ex.Message };
+            Log.Warn(ex, "測試 Sentinel 連線失敗（{0}）", server.Name);
+            // 位址格式錯誤與憑證被拒的訊息只含使用者自己填的值、本系統的說明與伺服器出示的指紋，照原文給；
+            // 其餘可能夾帶回應本文，給固定說明
+            var message = ex.SafeCode is SentinelClientException.InvalidBaseUrlCode or SentinelClientException.CertificateRejectedCode
+                ? ex.Message
+                : "測試連線失敗：請檢查位址、連接埠、帳密與憑證；詳細原因見記錄檔。";
+            return new TestSentinelConnectionResultDto
+            {
+                Success = false, Message = message, PresentedCertificateSha256 = client?.PresentedCertificateSha256
+            };
+        }
+        finally
+        {
+            if (client != null) await client.DisposeAsync();
         }
     }
 
@@ -239,6 +284,7 @@ public class SentinelAdminService
         Username = sentinel.Username,
         HasPassword = !string.IsNullOrEmpty(sentinel.PasswordEnc),
         CanDiscover = sentinel.CanDiscover,
+        CredentialState = SentinelConnectionFactory.CredentialStateOf(sentinel).ToWire(),
         Active = sentinel.Active,
         Os = sentinel.Os,
         CreatedAt = sentinel.CreatedAt,

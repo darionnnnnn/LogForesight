@@ -33,23 +33,157 @@ public class ReportServiceTests : IDisposable
         var visibility = new AlwaysVisibleService(_hosts);
         _repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
 
-        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
 
         // 排行／風險類型分布自 P4 起走 SQL 端投影（lf_top_issues），與儀表板查詢共用同一份
         // EF fixture。實作，讓「排行只含可見主機」這類測試測得到下推路徑
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
 
         _handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, aggregates);
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
 
-        var issueRanking = new IssueRankingBuilder(aggregates, _hosts);
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
 
-        _service = new ReportService(_repository, _hosts, visibility, _handling, issueRanking, _settingsStore, aggregates, _severityVisibility);
+        _service = new ReportService(_repository, _hosts, visibility, _handling, issueRanking, _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
     }
 
     public void Dispose() => _fixture.Dispose();
 
+    /// <summary>以指定的可見範圍組裝報表服務（其餘與建構子同一組 store 與聚合查詢）</summary>
+    private ReportService ServiceWithVisibility(IVisibilityService visibility)
+    {
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var handling = new HandlingHistoryQueryService(
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
+        return new ReportService(repository, _hosts, visibility, handling, issueRanking, _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
+    }
+
     private WebHost AddHost(string name) => TestData.AddHost(_hosts, name);
+
+    /// <summary>
+    /// 受限可見範圍（兩台主機各有高風險紀錄、只授權其中一台）：KPI、趨勢、主機排行與問題排行只算授權那台。
+    /// 用 <see cref="HostScopedVisibility"/> 而不是 <see cref="AlwaysVisibleService"/>（後者對誰都回全部主機，
+    /// 這類測試用它永遠看不到洩漏）。另一台主機的紀錄刻意比授權那台多，漏套範圍時數字會明顯偏大。
+    /// </summary>
+    [Fact]
+    public void GetSummary_受限可見範圍_KPI趨勢排行只算授權的主機()
+    {
+        var allowed = AddHost("ALLOWED");
+        var hidden = AddHost("HIDDEN");
+        var allowedIssue = new LogIssueSignature { LogName = "System", Source = "allowed-src", EventId = 11, Severity = IssueSeverity.High, Count = 1 };
+        var hiddenIssue = new LogIssueSignature { LogName = "System", Source = "hidden-src", EventId = 22, Severity = IssueSeverity.High, Count = 1 };
+        AddRecord(allowed, DateTime.Today, "高", allowedIssue);
+        AddRecord(allowed, DateTime.Today.AddDays(-1), "高", allowedIssue);
+        AddRecord(hidden, DateTime.Today, "高", hiddenIssue);
+        AddRecord(hidden, DateTime.Today.AddDays(-1), "高", hiddenIssue);
+        AddRecord(hidden, DateTime.Today.AddDays(-2), "高", hiddenIssue);
+
+        // 對照組：不限範圍時兩台都算（證明資料與判準比得到東西）
+        var all = _service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today);
+        Assert.Equal(5, all.Kpi.HighRiskDays);
+        Assert.Equal(2, all.Kpi.AffectedHosts);
+
+        var scoped = ServiceWithVisibility(new HostScopedVisibility(_hosts, allowed.HostId))
+            .GetSummary(DateTime.Today.AddDays(-6), DateTime.Today);
+
+        Assert.Equal(2, scoped.Kpi.HighRiskDays);
+        Assert.Equal(1, scoped.Kpi.AffectedHosts);
+        Assert.Equal("ALLOWED", Assert.Single(scoped.HostRanking).HostName);
+        Assert.Equal(2, scoped.Trend.Sum(t => t.HighRisk));
+        Assert.DoesNotContain(scoped.IssueRanking, i => i.Source == "hidden-src");
+        Assert.Contains(scoped.IssueRanking, i => i.Source == "allowed-src");
+    }
+
+    // ── CSV 匯出（F20-4） ────────────────────────────────────────────────────
+
+    [Fact]
+    public void CSV_主機排行是整份清單_不是Top10_且與總覽同一份排序()
+    {
+        for (var i = 1; i <= 13; i++)
+            AddRecord(AddHost($"H{i:D2}"), DateTime.Today, "高");
+        var from = DateTime.Today.AddDays(-6);
+        var summary = _service.GetSummary(from, DateTime.Today);
+        Assert.Equal(10, summary.HostRanking.Count);
+        Assert.Equal(13, summary.RankedHostCount);
+
+        var table = _service.GetCsvTable(ReportCsv.TableHosts, from, DateTime.Today);
+        Assert.Equal(13, table.Rows.Count);
+        // 前 10 列與總覽 Top 10 同序同內容（同一段查詢，不是第二份）
+        Assert.Equal(summary.HostRanking.Select(h => h.HostName), table.Rows.Take(10).Select(r => (string)r[0]!));
+    }
+
+    [Fact]
+    public void CSV_受限使用者只拿到可見範圍()
+    {
+        var allowed = AddHost("ALLOWED");
+        var hidden = AddHost("HIDDEN");
+        var allowedIssue = new LogIssueSignature { LogName = "System", Source = "allowed-src", EventId = 11, Severity = IssueSeverity.High, Count = 1 };
+        var hiddenIssue = new LogIssueSignature { LogName = "System", Source = "hidden-src", EventId = 22, Severity = IssueSeverity.High, Count = 1 };
+        AddRecord(allowed, DateTime.Today, "高", allowedIssue);
+        AddRecord(hidden, DateTime.Today, "高", hiddenIssue);
+        AddRecord(hidden, DateTime.Today.AddDays(-1), "高", hiddenIssue);
+
+        var scoped = ServiceWithVisibility(new HostScopedVisibility(_hosts, allowed.HostId));
+        var from = DateTime.Today.AddDays(-6);
+        var hosts = scoped.GetCsvTable(ReportCsv.TableHosts, from, DateTime.Today);
+        Assert.Equal("ALLOWED", Assert.Single(hosts.Rows)[0]);
+        var issues = scoped.GetCsvTable(ReportCsv.TableIssues, from, DateTime.Today);
+        Assert.DoesNotContain(issues.Rows, r => (string)r[1]! == "hidden-src");
+        Assert.Contains(issues.Rows, r => (string)r[1]! == "allowed-src");
+        var trend = scoped.GetCsvTable(ReportCsv.TableTrend, from, DateTime.Today);
+        Assert.Equal(1, trend.Rows.Sum(r => (int)r[1]!));   // 只算授權那台的 1 個高風險日
+
+        // 對照組：不限範圍時兩台都在（證明資料與判準比得到東西）
+        Assert.Equal(2, _service.GetCsvTable(ReportCsv.TableHosts, from, DateTime.Today).Rows.Count);
+    }
+
+    [Fact]
+    public void CSV_未知的表名擲驗證錯誤()
+    {
+        Assert.Throws<LogForesight.Web.Models.DomainException>(() =>
+            _service.GetCsvTable("nope", DateTime.Today.AddDays(-1), DateTime.Today));
+    }
+
+    [Fact]
+    public void CSV_列數上限_50000放行_50001拒絕()
+    {
+        ReportCsv.RequireWithinLimit(ReportCsv.MaxRows);   // 恰好上限放行
+        var ex = Assert.Throws<LogForesight.Web.Models.DomainException>(() => ReportCsv.RequireWithinLimit(ReportCsv.MaxRows + 1));
+        Assert.Contains("50000", ex.Message);
+        Assert.Contains("縮小期間", ex.Message);
+    }
+
+    [Fact]
+    public async Task CSV_寫出_BOM_換行_引號_公式注入()
+    {
+        var table = new ReportCsvTable(new[] { "名稱", "數量" }, new List<IReadOnlyList<object?>>
+        {
+            new object?[] { "=HYPERLINK(\"http://x\")", 1 },
+            new object?[] { "+cmd", -5 },
+            new object?[] { "-1+1", 0 },
+            new object?[] { "@SUM(A1)", 2 },
+            new object?[] { "a,b\"c\nd", null },
+            new object?[] { "正常 <b>文字</b>", 3.5 }
+        });
+        using var ms = new MemoryStream();
+        await ReportCsv.WriteAsync(ms, table);
+        var bytes = ms.ToArray();
+        Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes.Take(3).ToArray());   // UTF-8 BOM
+        var text = System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        var lines = text.Split("\r\n");
+        Assert.Equal("名稱,數量", lines[0]);
+        Assert.StartsWith("\"'=HYPERLINK(", lines[1]);   // 前置單引號、且含逗號/引號時再加引號
+        Assert.Equal("'+cmd,-5", lines[2]);              // 文字前置單引號；數字負值不動
+        Assert.Equal("'-1+1,0", lines[3]);
+        Assert.Equal("'@SUM(A1),2", lines[4]);
+        Assert.Equal("\"a,b\"\"c\nd\",", lines[5]);     // 含逗號、引號、換行：整格加引號、內部引號重複一次（null 為空儲存格）
+        Assert.Contains("正常 <b>文字</b>,3.5", text);   // 外部字串原樣輸出為文字
+    }
 
     private void AddRecord(WebHost host, DateTime date, string risk, params LogIssueSignature[] issues) =>
         _recordStore.Append(new DailyAnalysisRecord
@@ -125,7 +259,7 @@ public class ReportServiceTests : IDisposable
         var issue = new LogIssueSignature
         {
             LogName = "System", Source = "disk", EventId = 153, Severity = IssueSeverity.High, Count = 1,
-            EntryType = System.Diagnostics.EventLogEntryType.Error
+            EntryType = LogForesight.Core.Models.LogEntryType.Error
         };
         AddRecord(openHost, DateTime.Today, "高", issue);        // 未處理
         AddRecord(resolvedHost, DateTime.Today, "高", issue);    // 已結案
@@ -141,6 +275,54 @@ public class ReportServiceTests : IDisposable
         var unresolved = _service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today, "unresolved");
         Assert.Equal("unresolved", unresolved.HandlingScope);
         Assert.Equal(1, unresolved.Kpi.HighRiskDays);   // 只剩未處理那台
+    }
+
+    /// <summary>
+    /// 靜音問題不因顯示範圍而改變「問題總數」：scope=all 走 SQL 聚合（IssueExclusionSql），
+    /// scope=unresolved 走記憶體 BuildKpi，兩條路徑必須同口徑、都不含靜音中的問題。
+    /// </summary>
+    [Fact]
+    public void GetSummary_問題總數兩路徑都排除靜音問題()
+    {
+        var host = AddHost("HOST-MUTE");
+        var muted = new LogIssueSignature
+        {
+            LogName = "System", Source = "disk", EventId = 153, Severity = IssueSeverity.High, Count = 1,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error
+        };
+        var normal = new LogIssueSignature
+        {
+            LogName = "System", Source = "netlogon", EventId = 5719, Severity = IssueSeverity.High, Count = 1,
+            EntryType = LogForesight.Core.Models.LogEntryType.Error
+        };
+        AddRecord(host, DateTime.Today, "高", muted, normal);
+
+        var exclusion = IssueExclusion.From(new[]
+        {
+            new IssueProfile
+            {
+                SourceName = "disk", EventId = 153,
+                Mutes = new List<MuteInterval> { new() { From = DateTime.Today.AddDays(-3), To = DateTime.Today.AddDays(3), Reason = "測試" } }
+            }
+        }, DateTime.Today);
+        var service = CreateServiceWithExclusion(exclusion);
+
+        var all = service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today, "all");
+        var unresolved = service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today, "unresolved");
+
+        Assert.Equal(1, all.Kpi.TotalIssues);
+        Assert.Equal(all.Kpi.TotalIssues, unresolved.Kpi.TotalIssues);
+    }
+
+    /// <summary>與建構子同一組相依，只把靜音排除條件換成指定的那一份（供需要靜音的測試使用）。</summary>
+    private ReportService CreateServiceWithExclusion(IssueExclusion exclusion)
+    {
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(exclusion));
+        return new ReportService(
+            _repository, _hosts, new AlwaysVisibleService(_hosts), _handling, issueRanking, _settingsStore, aggregates,
+            _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(exclusion),
+            new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
     }
 
     [Fact]
@@ -178,37 +360,6 @@ public class ReportServiceTests : IDisposable
         // 中風險日已被顯示設定藏起來，趨勢圖對應日期的中風險計數應為 0
         var hiddenDayPoint = result.Trend.Single(p => p.Date == DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"));
         Assert.Equal(0, hiddenDayPoint.MediumRisk);
-    }
-
-    /// <summary>
-    /// 回饋十三輪新增項3：「風險類型」卡片沒有像風險日詳情頁那樣的手動展開入口，不論
-    /// SeverityDisplayMode 為 DefaultHidden 或 SiteHidden，一律只計入 UnhandledSeverities
-    /// （預設 High+Medium，不含 Low）——「其他」類別本來就是低嚴重度雜訊大宗，
-    /// 修正前最容易讓人以為「明明沒勾 Low，其他類別怎麼還在顯示」。
-    /// </summary>
-    [Fact]
-    public void GetSummary_風險類型卡預設排除Low嚴重度問題_只剩Low的類別整卡消失()
-    {
-        var host = AddHost("HOST-A");
-        AddRecord(host, DateTime.Today, "高",
-            new LogIssueSignature
-            {
-                LogName = "System", Source = "sec", EventId = 4625,
-                Severity = IssueSeverity.High, Category = IssueCategory.Security, Count = 1
-            },
-            new LogIssueSignature
-            {
-                LogName = "System", Source = "noisy", EventId = 9999,
-                Severity = IssueSeverity.Low, Category = IssueCategory.Other, Count = 1
-            });
-
-        _severityVisibility.VisibleSeverities = new HashSet<string> { "High", "Medium" };
-        var result = _service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today);
-
-        // 「其他」類別只有一個 Low 嚴重度問題，預設未勾選 Low 時整卡不應出現
-        Assert.DoesNotContain(result.Categories, c => c.Category == "Other");
-        var security = Assert.Single(result.Categories);
-        Assert.Equal("Security", security.Category);
     }
 
     [Fact]
@@ -642,7 +793,7 @@ public class ReportServiceTests : IDisposable
     [Fact]
     public void ReportsController_Summary_367天丟出驗證錯誤()
     {
-        var controller = new LogForesight.Web.Controllers.Api.ReportsController(_service);
+        var controller = new LogForesight.Web.Controllers.Api.ReportsController(_service, null!, null!);
         var from = DateTime.Today.AddDays(-366).ToString("yyyy-MM-dd");
         var to = DateTime.Today.ToString("yyyy-MM-dd");
 
@@ -653,7 +804,7 @@ public class ReportServiceTests : IDisposable
     [Fact]
     public void ReportsController_Summary_366天可以通過()
     {
-        var controller = new LogForesight.Web.Controllers.Api.ReportsController(_service);
+        var controller = new LogForesight.Web.Controllers.Api.ReportsController(_service, null!, null!);
         var from = DateTime.Today.AddDays(-365).ToString("yyyy-MM-dd");
         var to = DateTime.Today.ToString("yyyy-MM-dd");
 
@@ -882,5 +1033,156 @@ public class ReportServiceTests : IDisposable
         Assert.Equal(
             before.HostRanking.Select(h => h.HostName),
             after.HostRanking.Select(h => h.HostName));
+    }
+
+    // ── D12：非「全部」範圍的本期＋前期合併查詢 ─────────────────────────────
+
+    /// <summary>以 DispatchProxy 記錄介面方法被呼叫的次數（只用於本區的計數替身，不改共用夾具）。</summary>
+    public class CountingProxy<T> : System.Reflection.DispatchProxy where T : class
+    {
+        public T Target { get; set; } = null!;
+        public Dictionary<string, int> Calls { get; } = new();
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            Calls[targetMethod!.Name] = Calls.GetValueOrDefault(targetMethod.Name) + 1;
+            try { return targetMethod.Invoke(Target, args); }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
+
+        public static (T Proxy, CountingProxy<T> Counter) Wrap(T target)
+        {
+            var proxy = Create<T, CountingProxy<T>>();
+            var counter = (CountingProxy<T>)(object)proxy;
+            counter.Target = target;
+            return (proxy, counter);
+        }
+    }
+
+    /// <summary>
+    /// 夾具：本期 D-9～D、前期 D-19～D-10，兩期交界日（D-10、D-9）與兩端點都放高／中風險日，
+    /// 另有一筆已結案的本期日、一筆低風險日（scope≠all 時都不計）。
+    /// </summary>
+    private void SeedScopeFixture()
+    {
+        var d = DateTime.Today;
+        var a = AddHost("HOST-S-A");
+        var b = AddHost("HOST-S-B");
+        var c = AddHost("HOST-S-C");
+        var resolvedIssue = Issue("disk", 9, IssueSeverity.High, 1);
+
+        AddRecord(a, d, "高", Issue("disk", 1, IssueSeverity.High, 1));                 // 本期終點
+        AddRecord(a, d.AddDays(-9), "中", Issue("disk", 2, IssueSeverity.Medium, 1), Issue("net", 3, IssueSeverity.Medium, 1)); // 本期起點
+        AddRecord(b, d.AddDays(-10), "高", Issue("disk", 4, IssueSeverity.High, 1));    // 前期終點（交界）
+        AddRecord(b, d.AddDays(-19), "高", Issue("disk", 5, IssueSeverity.High, 1));    // 前期起點
+        AddRecord(b, d.AddDays(-20), "高", Issue("disk", 6, IssueSeverity.High, 1));    // 前期之外
+        AddRecord(c, d.AddDays(-5), "高", resolvedIssue);                               // 本期、已結案
+        AddRecord(c, d.AddDays(-12), "中", Issue("net", 7, IssueSeverity.Medium, 1));   // 前期
+        AddRecord(c, d.AddDays(-3), "低", Issue("net", 8, IssueSeverity.Low, 1));       // 低風險
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = c.HostName, Date = d.AddDays(-5), IssueKey = IssueSignatureKey.For(resolvedIssue),
+            Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+    }
+
+    [Fact]
+    public void GetSummary_scope為unresolved_KPI本期與前期數字固定()
+    {
+        SeedScopeFixture();
+        var d = DateTime.Today;
+
+        var result = _service.GetSummary(d.AddDays(-9), d, "unresolved");
+
+        Assert.Equal(1, result.Kpi.HighRiskDays);
+        Assert.Equal(2, result.Kpi.HighRiskDaysPrevious);
+        Assert.Equal(3, result.Kpi.TotalIssues);
+        Assert.Equal(3, result.Kpi.TotalIssuesPrevious);
+        Assert.Equal(1, result.Kpi.AffectedHosts);
+        Assert.Equal(2, result.Kpi.AffectedHostsPrevious);
+    }
+
+    [Fact]
+    public void GetSummary_非全部範圍_期間內沒有高中風險日_回空結果不擲例外()
+    {
+        // 兩期相鄰走合併查詢；資料庫沒有任何紀錄時合併結果為空，範圍過濾不得對空集合取最早／最晚日
+        var d = DateTime.Today;
+        foreach (var scope in new[] { "open", "unresolved", "unassigned" })
+        {
+            var result = _service.GetSummary(d.AddDays(-6), d, scope);
+            Assert.Equal(0, result.Kpi.TotalIssues);
+            Assert.Equal(0, result.Kpi.AffectedHosts);
+        }
+    }
+
+    [Fact]
+    public void GetSummary_非全部範圍記錄report_scope_filter耗時_全部範圍不記()
+    {
+        SeedScopeFixture();
+        var d = DateTime.Today;
+        var visibility = new AlwaysVisibleService(_hosts);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var handling = new HandlingHistoryQueryService(
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
+        // 門檻 0：每次量測都進慢操作清單，才看得到操作名稱
+        var monitor = new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor(thresholdMs: 0);
+        var service = new ReportService(_repository, _hosts, visibility, handling,
+            new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None)),
+            _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), monitor);
+
+        service.GetSummary(d.AddDays(-9), d, "all");
+        Assert.DoesNotContain(monitor.Snapshot().TopSlowOperations, o => o.Operation == "report:scope-filter");
+
+        service.GetSummary(d.AddDays(-9), d, "open");
+        Assert.Contains(monitor.Snapshot().TopSlowOperations, o => o.Operation == "report:scope-filter");
+    }
+
+    [Fact]
+    public void GetSummary_scope為open_只查一次紀錄且處理表各只載入一次()
+    {
+        SeedScopeFixture();
+        var d = DateTime.Today;
+
+        var (repo, repoCount) = CountingProxy<IRecordRepository>.Wrap(_repository);
+        var (handlingStore, handlingCount) = CountingProxy<IRecordHandlingStore>.Wrap(_handlingStore);
+        var (issueStore, issueCount) = CountingProxy<IIssueHandlingStore>.Wrap(_issueHandlingStore);
+        var (caseStore, caseCount) = CountingProxy<IIssueCaseStore>.Wrap(_caseStore);
+
+        var visibility = new AlwaysVisibleService(_hosts);
+        var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var handling = new HandlingHistoryQueryService(
+            handlingStore, issueStore, caseStore, _hosts, _users, visibility, _settingsStore, repo, progress, aggregates,
+            new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
+        var service = new ReportService(repo, _hosts, visibility, handling,
+            new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None)),
+            _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
+
+        // 去年同期：兩期中間隔了將近一年，合併查詢會把整年撈回，必須維持兩期各查一次
+        new ReportService(repo, _hosts, visibility, handling,
+                new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None)),
+                _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor())
+            .GetSummary(d.AddDays(-9), d, "open", "yoy");
+        Assert.Equal(2, repoCount.Calls.GetValueOrDefault("QueryLightweight"));
+        repoCount.Calls.Clear();
+        handlingCount.Calls.Clear();
+        issueCount.Calls.Clear();
+        caseCount.Calls.Clear();
+
+        service.GetSummary(d.AddDays(-9), d, "open");
+
+        Assert.Equal(1, repoCount.Calls.GetValueOrDefault("QueryLightweight"));
+        // 日層級與問題層級處理表：範圍過濾（兩期共用）載入 1 次，加上 Handling 待辦統計（GetTodo）自己載入 1 次；
+        // 改動前是兩期各載 1 次再加待辦 1 次共 3 次。案件表只有範圍過濾會載，維持 1 次，且只讀進行中案件（不讀回已結案）。
+        Assert.Equal(2, handlingCount.Calls.GetValueOrDefault("GetMany"));
+        Assert.Equal(2, issueCount.Calls.GetValueOrDefault("GetMany"));
+        Assert.Equal(1, caseCount.Calls.GetValueOrDefault("GetOpenMany"));
+        Assert.Equal(0, caseCount.Calls.GetValueOrDefault("GetMany"));
     }
 }

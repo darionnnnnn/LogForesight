@@ -49,6 +49,8 @@ internal static class CorrelationAnalyzer
     internal static readonly int[] AccountChangeIds = { 4720, 4722, 4724, 4728, 4732, 4756 };
     internal static readonly int[] PersistenceSecurityIds = { 4697, 4698 };
     internal static readonly int[] AuditTamperIds = { 1102, 4719, 4907 };
+    internal static readonly int[] AuditTamperAnchorIds = { 1102, 4719 };
+    internal const int AuditLogClearedId = 1102;
     internal static readonly int[] PermissionChangeIds = { 4670, 4703, 4704, 4705, 4717, 4718 };
     internal static readonly int[] DiskErrorIds = { 7, 11, 51, 52, 153 };
     internal static readonly int[] NtfsErrorIds = { 55, 98, 130, 140, 141 };
@@ -67,6 +69,51 @@ internal static class CorrelationAnalyzer
         issue.Source.Contains("Security-Auditing", StringComparison.OrdinalIgnoreCase) &&
         issue.LogName.Equals("Security", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 與 <see cref="Detect"/> 內 Find 同語意的單一比對：Source 包含 <paramref name="sourcePattern"/>（不分大小寫）
+    /// 且 EventId 在 <paramref name="ids"/> 內（ids 為空時不限）的第一筆。
+    /// </summary>
+    private static LogIssueSignature? FindIn(IEnumerable<LogIssueSignature> issues, string sourcePattern, params int[] ids) =>
+        issues.FirstOrDefault(i =>
+            i.Source.Contains(sourcePattern, StringComparison.OrdinalIgnoreCase) &&
+            (ids.Length == 0 || ids.Contains(i.EventId)));
+
+    /// <summary>
+    /// 儲存層訊號（磁碟 I/O、NTFS、控制器 129），依磁碟 → NTFS → 控制器順序各取第一筆。
+    /// 儲存訊號的唯一判定：同日關聯（儲存連鎖／儲存→當機）與 PRTG 跨來源佐證共用。
+    /// </summary>
+    internal static List<LogIssueSignature> StorageSignals(IReadOnlyList<LogIssueSignature> issues)
+    {
+        return new[]
+        {
+            FindIn(issues, "disk", DiskErrorIds),
+            FindIn(issues, "Ntfs", NtfsErrorIds),
+            FindIn(issues, "stor", 129)
+        }.Where(s => s != null).Cast<LogIssueSignature>().ToList();
+    }
+
+    /// <summary>全部符合既有儲存訊號明確來源與事件 ID 的簽章；供需要逐筆原生證據的精確配對使用。</summary>
+    internal static List<LogIssueSignature> StorageSignalCandidates(IReadOnlyList<LogIssueSignature> issues) =>
+        issues.Where(i =>
+            (i.Source.Contains("disk", StringComparison.OrdinalIgnoreCase) && DiskErrorIds.Contains(i.EventId)) ||
+            (i.Source.Contains("Ntfs", StringComparison.OrdinalIgnoreCase) && NtfsErrorIds.Contains(i.EventId)) ||
+            (i.Source.Contains("stor", StringComparison.OrdinalIgnoreCase) && i.EventId == 129)).ToList();
+
+    /// <summary>
+    /// 非預期關機（Kernel-Power 41，沒有時退回 EventLog 6008）。
+    /// 非預期關機的唯一判定：同日關聯與 PRTG 跨來源佐證共用。
+    /// </summary>
+    internal static LogIssueSignature? UnexpectedShutdown(IReadOnlyList<LogIssueSignature> issues)
+    {
+        return FindIn(issues, "Kernel-Power", 41) ?? FindIn(issues, "EventLog", 6008);
+    }
+
+    /// <summary>全部符合既有非預期關機定義的簽章；不同事件可各自提供可核對的原生時間與引用。</summary>
+    internal static List<LogIssueSignature> UnexpectedShutdownCandidates(IReadOnlyList<LogIssueSignature> issues) =>
+        issues.Where(i =>
+            (i.Source.Contains("Kernel-Power", StringComparison.OrdinalIgnoreCase) && i.EventId == 41) ||
+            (i.Source.Contains("EventLog", StringComparison.OrdinalIgnoreCase) && i.EventId == 6008)).ToList();
+
     public static List<CorrelationFinding> Detect(List<LogIssueSignature> issues,
         List<DailyAnalysisRecord> history, DateTime targetDate, SuccessfulLogonMatch? successfulLogonMatch = null)
     {
@@ -74,6 +121,7 @@ internal static class CorrelationAnalyzer
 
         LogIssueSignature? Find(string sourcePattern, params int[] ids) =>
             issues.FirstOrDefault(i =>
+                !i.BelowThreshold &&
                 i.Source.Contains(sourcePattern, StringComparison.OrdinalIgnoreCase) &&
                 (ids.Length == 0 || ids.Contains(i.EventId)));
 
@@ -139,8 +187,17 @@ internal static class CorrelationAnalyzer
             });
         }
 
-        var auditTamper = Find("Security-Auditing", AuditTamperIds);
-        if (auditTamper != null && issues.Any(i => i.Category == IssueCategory.Security && i != auditTamper))
+        // 錨點只認 1102／4719；4907 在 patch 日必然出現，不當錨點也不算「其他安全事件」。
+        // 「其他安全事件」須 Severity > Low 且達門檻——RDP 收集規則（Low）本身非告警。
+        // 1102 的真實發出者是 Microsoft-Windows-Eventlog，與種子規則兩種來源樣式對齊（KnownIssueSeed v12）。
+        var auditTamper = Find("Security-Auditing", AuditTamperAnchorIds) ?? Find("Eventlog", AuditLogClearedId);
+        if (auditTamper != null && issues.Any(i =>
+                i != auditTamper &&
+                i.Category == IssueCategory.Security &&
+                i.Severity > IssueSeverity.Low &&
+                !i.BelowThreshold &&
+                !AuditTamperIds.Contains(i.EventId) &&
+                i.EventId != 4907))
         {
             findings.Add(new CorrelationFinding
             {
@@ -194,12 +251,7 @@ internal static class CorrelationAnalyzer
 
         // ── 儲存/硬體：故障連鎖（同日）─────────────────────────────────
 
-        var storageSignals = new[]
-        {
-            Find("disk", DiskErrorIds),
-            Find("Ntfs", NtfsErrorIds),
-            Find("stor", 129)
-        }.Where(s => s != null).Cast<LogIssueSignature>().ToList();
+        var storageSignals = StorageSignals(issues);
 
         if (storageSignals.Count >= 2)
         {
@@ -212,7 +264,7 @@ internal static class CorrelationAnalyzer
             });
         }
 
-        var unexpectedShutdown = Find("Kernel-Power", 41) ?? Find("EventLog", 6008);
+        var unexpectedShutdown = UnexpectedShutdown(issues);
         if (storageSignals.Count > 0 && unexpectedShutdown != null)
         {
             findings.Add(new CorrelationFinding
@@ -261,7 +313,7 @@ internal static class CorrelationAnalyzer
             });
         }
 
-        if (Has("Time-Service") && bruteForce != null)
+        if (Has("Time-Service", 29, 36, 47, 50) && bruteForce != null)
         {
             findings.Add(new CorrelationFinding
             {
@@ -319,12 +371,11 @@ internal static class CorrelationAnalyzer
             if (rdpSuccess.Count > 0)
             {
                 var yesterdayBruteIps = previousDay.TopIssues
-                    .Where(i => IsBruteForceAnchor(i) && i.KeyDetails != null)
-                    .SelectMany(i => ExtractIps(i.KeyDetails!))
+                    .Where(IsBruteForceAnchor)
+                    .SelectMany(SourceIps)
                     .ToHashSet();
                 var todayRdpIps = rdpSuccess
-                    .Where(i => i.KeyDetails != null)
-                    .SelectMany(i => ExtractIps(i.KeyDetails!))
+                    .SelectMany(SourceIps)
                     .ToHashSet();
                 var overlapIps = yesterdayBruteIps.Intersect(todayRdpIps).ToList();
 
@@ -344,12 +395,22 @@ internal static class CorrelationAnalyzer
         return findings;
     }
 
-    private static readonly System.Text.RegularExpressions.Regex Ipv4Regex =
-        new(@"\b\d{1,3}(\.\d{1,3}){3}\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+    /// <summary>
+    /// 簽章的來源 IP 集合：優先讀未截斷的結構化欄位 <c>KeyIps</c>；
+    /// 為 null（舊 ContentJson）時才退回剖析 <c>KeyDetails</c> 顯示字串。
+    ///
+    /// 顯示字串只列前 5 個 IP，第 6 個以後在那裡永遠看不到——單靠它比對，
+    /// 來源 IP 較多的暴力破解會靜默漏掉交集，【暴力破解→RDP 得手】因此不觸發。
+    /// fallback 隨舊資料依 RawEventRetentionDays 自然淘汰後即可移除。
+    /// </summary>
+    private static IEnumerable<string> SourceIps(LogIssueSignature issue) =>
+        issue.KeyIps ?? (issue.KeyDetails != null
+            ? ExtractIps(issue.KeyDetails)
+            : Enumerable.Empty<string>());
 
-    /// <summary>從簽章的 KeyDetails 字串（如「來源IP(2個): 1.2.3.4, 5.6.7.8」）解析出 IPv4 位址，供跨日 IP 交集比對。</summary>
+    /// <summary>從簽章的 KeyDetails 字串（如「來源IP(2個): 1.2.3.4, 5.6.7.8」）解析出位址（IPv4／IPv6，走 IpExtractor；舊資料 fallback）。</summary>
     private static IEnumerable<string> ExtractIps(string keyDetails) =>
-        Ipv4Regex.Matches(keyDetails).Select(m => m.Value);
+        IpExtractor.ExtractAll(keyDetails);
 
     /// <summary>依 FirstSeen (HH:mm) 判斷 later 是否在 earlier 之後開始發生，無法解析時回傳 false（不做臆測）</summary>
     private static bool HappenedAfter(LogIssueSignature later, LogIssueSignature earlier) =>

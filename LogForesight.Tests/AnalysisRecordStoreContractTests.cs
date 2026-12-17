@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using Xunit;
+using System.Text.Json;
 
 namespace LogForesight.Tests;
 
@@ -21,12 +23,59 @@ public class AnalysisRecordStoreContractTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private static readonly KnownIssueRule SeedDownRule = KnownIssueSeed.CreateRules().Single(r => r.Id == "builtin-prtg-down-availability");
+    private static readonly KnownIssueRule SeedWarnRule = KnownIssueSeed.CreateRules().Single(r => r.Id == "builtin-prtg-warning");
+    private static readonly KnownIssueRule SeedHardwareWarnRule = KnownIssueSeed.CreateRules().Single(r => r.Id == "builtin-prtg-warning-hardware");
+    private static readonly IReadOnlySet<string> NoPatternIds = new HashSet<string>();
+
     private static DailyAnalysisRecord Record(DateTime date, string risk = "低") => new()
     {
         Date = date,
         RiskLevel = risk,
         Headline = $"{date:MM-dd}"
     };
+
+    private static string ExpectedAttachedAiReportInput(DailyAnalysisRecord parent, AiOutcome outcome,
+        bool includeAddendum = true)
+    {
+        var final = System.Text.Json.JsonSerializer.Deserialize<DailyAnalysisRecord>(
+            System.Text.Json.JsonSerializer.Serialize(parent))!;
+        final.Headline = outcome.Headline;
+        final.Brief = outcome.Brief;
+        final.Summary = outcome.Summary;
+        final.TrendAssessment = outcome.TrendAssessment;
+        final.Action = outcome.Action;
+        final.RiskLevel = outcome.RiskLevel;
+        final.RiskBasis = outcome.RiskBasis;
+        final.AiAnalyzed = outcome.AiAnalyzed;
+        final.AiPending = false;
+        final.ScreenedTailCount = outcome.ScreenedTailCount;
+        final.ScreeningNotes = outcome.ScreeningNotes;
+        if (includeAddendum && outcome.ReportNotes is { Count: > 0 })
+            foreach (var note in outcome.ReportNotes)
+                if (!final.UncoveredChecksWithReportNotes().Contains(note, StringComparer.Ordinal))
+                    (final.ReportNotes ??= new List<string>()).Add(note);
+        return HostDayWorkflowFingerprint.ForReportInput(final);
+    }
+
+    [Fact]
+    public void ReportInputFingerprintTracksRenderedNarrativeWithoutChangingParentDecisionFingerprint()
+    {
+        var parent = Record(DateTime.Today, RiskLevels.High);
+        parent.Summary = "original summary";
+        var decisionFingerprint = HostDayWorkflowFingerprint.ForRecord(parent);
+        var reportFingerprint = HostDayWorkflowFingerprint.ForReportInput(parent);
+
+        parent.RiskReportPending = true;
+        Assert.Equal(decisionFingerprint, HostDayWorkflowFingerprint.ForRecord(parent));
+        Assert.Equal(reportFingerprint, HostDayWorkflowFingerprint.ForReportInput(parent));
+        parent.RiskReportPending = false;
+
+        parent.Summary = "changed summary";
+
+        Assert.Equal(decisionFingerprint, HostDayWorkflowFingerprint.ForRecord(parent));
+        Assert.NotEqual(reportFingerprint, HostDayWorkflowFingerprint.ForReportInput(parent));
+    }
 
     // ── ReadRecent：錨定日期窗 ────────────────────────────────────────────────
 
@@ -39,6 +88,41 @@ public class AnalysisRecordStoreContractTests : IDisposable
         store.Append(Record(anchor.AddDays(-2)));
 
         Assert.Equal(2, store.ReadRecent(anchor, 3).Count);
+    }
+
+    [Fact]
+    public void WorkflowRecoveryPage_usesBoundedSqlPrefixAndAdvancesPastOversizedRow()
+    {
+        var query = (EfAnalysisRecordStore)CreateStore();
+        var day = new DateTime(2026, 10, 5);
+        var oversized = new DailyAnalysisRecord
+        {
+            HostId = 42, Host = "large-row", Date = day, RiskLevel = RiskLevels.Low,
+            Headline = new string('x', WorkflowRecoveryPage.MaximumPayloadBytes + 256)
+        };
+        query.Append(oversized);
+        var normal = new DailyAnalysisRecord
+        { HostId = 43, Host = "small-row", Date = day, RiskLevel = RiskLevels.Low, Headline = "bounded" };
+        query.Append(normal);
+
+        var page = query.QueryWorkflowRecoveryPage(day, day, 0, WorkflowRecoveryPage.MaximumRows);
+
+        Assert.Equal(2, page.RawCount);
+        Assert.Equal(normal.RecordId, page.NextRecordId);
+        Assert.Single(page.Records);
+        Assert.Equal(normal.RecordId, page.Records[0].RecordId);
+        Assert.True(page.CapturedWriteRevisions!.ContainsKey(normal.RecordId));
+        var waiting = Assert.Single(page.WaitingHostDays);
+        Assert.Equal(oversized.RecordId, waiting.RecordId);
+        Assert.Equal("recovery-payload-over-limit", waiting.ReasonCode);
+        using (var context = _fx.NewContext())
+            Assert.Equal(context.DailyRecords.Single(row => row.RecordId == oversized.RecordId).WriteRevision,
+                waiting.CapturedWriteRevision);
+        Assert.Equal(DateTimeKind.Utc, waiting.CapturedAtUtc.Kind);
+        Assert.InRange(page.PayloadBytesRead, 0, (long)WorkflowRecoveryPage.MaximumRows *
+            WorkflowRecoveryPage.MaximumPayloadPrefixCharacters * 4);
+        Assert.Throws<ArgumentOutOfRangeException>(() => query.QueryWorkflowRecoveryPage(day, day, 0,
+            WorkflowRecoveryPage.MaximumRows + 1));
     }
 
     /// <summary>
@@ -184,6 +268,7 @@ public class AnalysisRecordStoreContractTests : IDisposable
             RiskLevel = "高",
             Headline = "測試標題",
             ErrorCount = 5,
+            AiPending = true,   // 降級待補的列：詳情清掉後不能再掛著「會自動再試」
             TopIssues = new List<LogIssueSignature>
             {
                 new() { LogName = "System", Source = "disk", EventId = 153, Count = 7, Severity = IssueSeverity.Critical }
@@ -198,6 +283,7 @@ public class AnalysisRecordStoreContractTests : IDisposable
         using var ctx = _fx.NewContext();
         var row = ctx.DailyRecords.Single();
         Assert.True(row.DetailPruned);
+        Assert.False(row.AiPending);
         Assert.Equal(string.Empty, row.ContentJson);
         Assert.Equal("高", row.RiskLevel);
         Assert.Equal("測試標題", row.Headline);
@@ -288,6 +374,33 @@ public class AnalysisRecordStoreContractTests : IDisposable
         Assert.False(record.DetailPruned);
         Assert.Equal("High", record.RiskLevel);
         Assert.Equal("未過期", record.Headline);
+    }
+
+    /// <summary>
+    /// 輕量查詢在 store 端就把舊資料 Critical 正規化為 High；讀取端的正規化因此看不到 Critical，
+    /// 「重大」標記（ElevatesDayRisk）必須在同一處補上，否則舊資料的重大日會漏標。
+    /// </summary>
+    [Fact]
+    public void QueryLightweight_舊資料Critical正規化為High且補上重大標記()
+    {
+        var store = (EfAnalysisRecordStore)CreateStore();
+        store.Append(new DailyAnalysisRecord
+        {
+            Date = DateTime.Today, HostId = 99, Host = "test-host", RiskLevel = "高",
+            TopIssues = new List<LogIssueSignature>
+            {
+                new()
+                {
+                    LogName = "System", Source = "disk", EventId = 153, Count = 7,
+                    Severity = IssueSeverity.Critical, Category = IssueCategory.Storage, ElevatesDayRisk = false
+                }
+            }
+        });
+
+        var issue = Assert.Single(Assert.Single(store.QueryLightweight(new RecordQueryFilter())).TopIssues);
+
+        Assert.Equal(IssueSeverity.High, issue.Severity);
+        Assert.True(issue.ElevatesDayRisk);
     }
 
     [Fact]
@@ -410,6 +523,53 @@ public class AnalysisRecordStoreContractTests : IDisposable
     }
 
     /// <summary>
+    /// LastWeeklyCheckupDate 必須由資料庫端聚合（MAX），不把所有日期撈回 C#。
+    /// 純量聚合無法 ToQueryString，且 SQL Server 無法連線，這裡以 SQLite 命令攔截器取得實際送出的 SQL。
+    /// </summary>
+    [Fact]
+    public void LastWeeklyCheckupDate_由資料庫端MAX聚合_零筆回null()
+    {
+        var interceptor = new CommandCaptureInterceptor();
+        var store = new EfAnalysisRecordStore(() =>
+            new LfDbContext(new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<LfDbContext>()
+                .UseSqlite(_fx.NewContext().Database.GetDbConnection())
+                .AddInterceptors(interceptor).Options), "sqlite-in-memory");
+
+        Assert.Null(store.LastWeeklyCheckupDate());
+        Assert.Contains(interceptor.Commands, c => c.Contains("MAX(", StringComparison.OrdinalIgnoreCase));
+
+        var date = DateTime.Today;
+        store.Append(Record(date));
+        store.AttachWeeklyCheckup(date, new WeeklyCheckupResult { CheckupDate = date, Conclusion = "x" });
+        interceptor.Commands.Clear();
+        Assert.Equal(date.Date, store.LastWeeklyCheckupDate());
+        Assert.Contains(interceptor.Commands, c => c.Contains("MAX(", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class CommandCaptureInterceptor : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = new();
+
+        public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<object> ScalarExecuting(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<object> result)
+        {
+            Commands.Add(command.CommandText);
+            return result;
+        }
+
+        public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> ReaderExecuting(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result)
+        {
+            Commands.Add(command.CommandText);
+            return result;
+        }
+    }
+
+    /// <summary>
     /// 找不到對應日期時「安靜略過」是**契約**不是實作巧合：呼叫端在分析寫入之後才附掛，
     /// 理論上必定找得到；真的找不到時中斷整個批次比留下一筆 WARN 更糟。
     /// </summary>
@@ -499,11 +659,11 @@ public class AnalysisRecordStoreContractTests : IDisposable
     }
 
     /// <summary>
-    /// 回饋十三輪 C（孤兒補跑產報告）：UncoveredChecksAddendum 是追加，不是覆寫——統計段寫入的
-    /// 既有申報項目（如「趨勢基準建立中」）補跑後仍要看得到，AI 段只把自己才知道的新缺口併進去。
+    /// AI 段的報告說明寫進 ReportNotes，統計段定案的 UncoveredChecks（父指紋涵蓋它）維持原樣；
+    /// 畫面與報告經合併出口看到兩者。
     /// </summary>
     [Fact]
-    public void AttachAiResult_UncoveredChecksAddendum追加而非覆寫既有申報項目()
+    public void AttachAiResult_報告說明寫進ReportNotes且不動統計段申報項目()
     {
         var store = CreateStore();
         var date = DateTime.Today;
@@ -519,15 +679,17 @@ public class AnalysisRecordStoreContractTests : IDisposable
             RiskLevel: "中", RiskBasis: null, AiAnalyzed: true,
             ScreenedTailCount: 0, ScreeningNotes: new List<string>(), ReportFile: null,
             DeepDives: new List<CategoryDeepDive>(),
-            UncoveredChecksAddendum: new List<string> { "風險事件暫存已逾期，補跑報告從缺" }));
+            ReportNotes: new List<string> { "風險事件暫存已逾期，補跑報告從缺" }));
 
         var read = Assert.Single(store.ReadRecent(date, 1));
-        Assert.Equal(new[] { "趨勢基準建立中（歷史 0/13 天）", "風險事件暫存已逾期，補跑報告從缺" }, read.UncoveredChecks);
+        Assert.Equal(new[] { "趨勢基準建立中（歷史 0/13 天）" }, read.UncoveredChecks);
+        Assert.Equal(new[] { "風險事件暫存已逾期，補跑報告從缺" }, read.ReportNotes);
+        Assert.Equal(new[] { "趨勢基準建立中（歷史 0/13 天）", "風險事件暫存已逾期，補跑報告從缺" }, read.UncoveredChecksWithReportNotes());
     }
 
-    /// <summary>UncoveredChecksAddendum 為 null（絕大多數呼叫端，主分析路徑）時完全不影響既有內容</summary>
+    /// <summary>ReportNotes 為 null（絕大多數呼叫端，主分析路徑）時完全不影響既有內容</summary>
     [Fact]
-    public void AttachAiResult_UncoveredChecksAddendum為null時不影響既有內容()
+    public void AttachAiResult_ReportNotes為null時不影響既有內容()
     {
         var store = CreateStore();
         var date = DateTime.Today;
@@ -541,6 +703,7 @@ public class AnalysisRecordStoreContractTests : IDisposable
 
         var read = Assert.Single(store.ReadRecent(date, 1));
         Assert.Equal(new[] { "既有項目" }, read.UncoveredChecks);
+        Assert.Null(read.ReportNotes);
     }
 
     /// <summary>契約同 AttachWeeklyCheckup：找不到對應日期安靜略過，不擲例外、不新增紀錄。</summary>
@@ -666,4 +829,634 @@ public class AnalysisRecordStoreContractTests : IDisposable
         Assert.Equal("磁碟壞軌", finding.Problem);
         Assert.Equal("更換硬碟", finding.NextSteps.Single());
     }
+
+    // ── AttachPrtgFindings：PRTG finding 附掛 ─────────────────────────────────
+
+    [Fact]
+    public void AttachPrtgFindings_對已有紀錄的主機成功追加且子列寫入真表()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today;
+        var hostId = 101L;
+
+        store.Append(new DailyAnalysisRecord
+        {
+            LogSource = AnalysisLogSource.Netiq,
+            HostId = hostId,
+            Host = "SRV-TEST",
+            Date = date,
+            RiskLevel = "低",
+            TopIssues = new List<LogIssueSignature>()
+        });
+
+        var finding = new PrtgFinding(1001, 2001, "down", "Sensor down", 60, SeedDownRule);
+        var sig = PrtgFindingMapper.ToSignature(finding, date);
+
+        var result = store.AttachPrtgFindings(hostId, date, new[] { sig }, NoPatternIds, out _);
+        Assert.True(result);
+
+        // 斷言 ContentJson 內部的 TopIssues 有追加
+        var read = Assert.Single(store.ReadRecent(date, 1));
+        var appendedIssue = Assert.Single(read.TopIssues);
+        Assert.Equal("prtg:down:2001", appendedIssue.EventKey);
+        Assert.Equal("PRTG", appendedIssue.LogName);
+        Assert.Equal(IssueCategory.Service, appendedIssue.Category);
+        Assert.Equal(IssueSeverity.High, appendedIssue.Severity);
+        Assert.True(appendedIssue.ElevatesDayRisk);
+
+        // 斷言 lf_top_issues 子列真的有寫入真表
+        using var ctx = _fx.NewContext();
+        var topIssueRow = Assert.Single(ctx.TopIssues.Where(t => t.HostId == hostId));
+        Assert.Equal("PRTG:down", topIssueRow.SourceName);
+        Assert.Equal("PRTG", topIssueRow.LogName);
+        Assert.Equal(0, topIssueRow.EventId);
+        Assert.Equal("Service", topIssueRow.Category);
+        Assert.Equal((int)IssueSeverity.High, topIssueRow.SeverityRank);
+        Assert.True(topIssueRow.ElevatesDayRisk);
+        Assert.Equal("prtg:down:2001", topIssueRow.EventKey);
+        Assert.Equal(SeedDownRule.Description, topIssueRow.KnownIssue);
+        Assert.Equal(date.Date, topIssueRow.RecordDate);
+    }
+
+    [Fact]
+    public void AttachPrtgFindings_對當天無紀錄的主機回false且不建立紀錄()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today;
+        var finding = new PrtgFinding(1001, 2001, "down", "Sensor down", 60, SeedDownRule);
+        var sig = PrtgFindingMapper.ToSignature(finding, date);
+
+        var result = store.AttachPrtgFindings(999, date, new[] { sig }, NoPatternIds, out _);
+        Assert.False(result);
+
+        using var ctx = _fx.NewContext();
+        Assert.Empty(ctx.DailyRecords);
+        Assert.Empty(ctx.TopIssues);
+    }
+
+    [Fact]
+    public void AttachDailyRiskReport_報告內容與父列參照同交易且過期草稿不覆寫現行內容()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-1);
+        var parent = new DailyAnalysisRecord
+        {
+            HostId = 101,
+            Host = "SRV-TEST",
+            Date = date,
+            RiskLevel = "高",
+            TopIssues = []
+        };
+        store.Append(parent);
+        var expected = HostDayWorkflowFingerprint.PrtgInputFingerprint(parent);
+
+        var draftA = new PreparedRiskReport(date,
+            new HostKey { HostId = 101, HostName = "SRV-TEST" },
+            $"{date:yyyy-MM-dd}_高風險_儲存裝置.txt", "report-content-A",
+            new ReportMeta(RiskLevels.High, "儲存裝置"), expected,
+            HostDayWorkflowFingerprint.ForReportInput(parent));
+        var decision = HostDayWorkflowFingerprint.ForRecord(parent);
+        var reportRefA = store.AttachDailyRiskReport(date, draftA, parent.RecordId, decision, expected);
+        Assert.NotNull(reportRefA);
+        var saved = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal(reportRefA, saved.ReportFile);
+        Assert.Equal(expected, saved.PrtgReportEvidenceFingerprint);
+        var reports = new EfReportStore(_fx.NewContext);
+        Assert.Equal("report-content-A", reports.Read(draftA.Host, date, ReportKinds.DailyRisk)?.Content);
+
+        var staleDraftB = draftA with
+        {
+            Content = "stale-report-content-B",
+            PrtgEvidenceFingerprint = new string('0', 64)
+        };
+        Assert.Null(store.AttachDailyRiskReport(date, staleDraftB, parent.RecordId, decision,
+            staleDraftB.PrtgEvidenceFingerprint));
+        var unchanged = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal(reportRefA, unchanged.ReportFile);
+        Assert.Equal(expected, unchanged.PrtgReportEvidenceFingerprint);
+        Assert.Equal("report-content-A", reports.Read(draftA.Host, date, ReportKinds.DailyRisk)?.Content);
+    }
+
+    [Fact]
+    public void AttachDailyRiskReport_舊日報告以新產生時間保留而非立即清除()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-181);
+        var parent = new DailyAnalysisRecord
+        {
+            HostId = 102, Host = "OLD-REPORT-HOST", Date = date, RiskLevel = RiskLevels.High,
+            TopIssues = []
+        };
+        store.Append(parent);
+        var prtg = HostDayWorkflowFingerprint.PrtgInputFingerprint(parent);
+        var draft = new PreparedRiskReport(date, new HostKey { HostId = parent.HostId, HostName = parent.Host },
+            $"{date:yyyy-MM-dd}_高風險_服務.txt", "freshly generated historical report",
+            new ReportMeta(RiskLevels.High, "服務"), prtg,
+            HostDayWorkflowFingerprint.ForReportInput(parent));
+
+        Assert.NotNull(store.AttachDailyRiskReport(date, draft, parent.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(parent), prtg));
+        var reports = new EfReportStore(_fx.NewContext);
+        Assert.Equal(0, reports.Prune(180));
+        Assert.Equal("freshly generated historical report",
+            reports.Read(draft.Host, date, ReportKinds.DailyRisk)?.Content);
+    }
+
+    [Fact]
+    public void AttachDailyRiskReport_相同PRTG但替換的父列不能承接舊報告草稿()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-3);
+        var host = new HostKey { HostId = 103, HostName = "REPLACED-REPORT-HOST" };
+        var original = new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.High,
+            ErrorCount = 3, TopIssues = []
+        };
+        var reportInputFingerprint = HostDayWorkflowFingerprint.ForReportInput(original);
+        store.Append(original);
+        var prtg = HostDayWorkflowFingerprint.PrtgInputFingerprint(original);
+        var oldDecision = HostDayWorkflowFingerprint.ForRecord(original);
+        var draft = new PreparedRiskReport(date, host, $"{date:yyyy-MM-dd}_高風險_服務.txt",
+            "old parent report", new ReportMeta(RiskLevels.High, "服務"), prtg,
+            reportInputFingerprint);
+        var originalRef = store.AttachDailyRiskReport(date, draft, original.RecordId, oldDecision, prtg);
+        Assert.NotNull(originalRef);
+
+        using (var context = _fx.NewContext())
+        {
+            var row = context.DailyRecords.Single(item => item.RecordId == original.RecordId);
+            var changed = System.Text.Json.JsonSerializer.Deserialize<DailyAnalysisRecord>(row.ContentJson)!;
+            changed.RiskLevel = RiskLevels.Medium;
+            changed.ErrorCount = 9;
+            row.ContentJson = System.Text.Json.JsonSerializer.Serialize(changed);
+            row.RiskLevel = RiskLevels.Medium;
+            row.ErrorCount = 9;
+            context.SaveChanges();
+        }
+        Assert.Equal(prtg, HostDayWorkflowFingerprint.PrtgInputFingerprint(
+            Assert.Single(store.ReadRecent(date, 1))));
+        Assert.Null(store.AttachDailyRiskReport(date, draft, original.RecordId, oldDecision, prtg));
+        Assert.Equal(originalRef, Assert.Single(store.ReadRecent(date, 1)).ReportFile);
+
+        store.DeleteDays([date]);
+        var replacement = new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.Medium,
+            ErrorCount = 9, TopIssues = []
+        };
+        store.Append(replacement);
+        Assert.Equal(prtg, HostDayWorkflowFingerprint.PrtgInputFingerprint(replacement));
+        Assert.NotEqual(oldDecision, HostDayWorkflowFingerprint.ForRecord(replacement));
+
+        Assert.Null(store.AttachDailyRiskReport(date, draft, original.RecordId, oldDecision, prtg));
+        var current = Assert.Single(store.ReadRecent(date, 1));
+        Assert.NotEqual(original.RecordId, current.RecordId);
+        Assert.Null(current.ReportFile);
+        Assert.Equal("old parent report", new EfReportStore(_fx.NewContext)
+            .Read(host, date, ReportKinds.DailyRisk)?.Content);
+    }
+
+    [Fact]
+    public void AttachDailyRiskReport_父列更新失敗會回滾報告Upsert()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-4);
+        var host = new HostKey { HostId = 104, HostName = "REPORT-ROLLBACK-HOST" };
+        var parent = new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.High,
+            TopIssues = []
+        };
+        store.Append(parent);
+        var prtg = HostDayWorkflowFingerprint.PrtgInputFingerprint(parent);
+        var inputFingerprint = HostDayWorkflowFingerprint.ForReportInput(parent);
+        var decision = HostDayWorkflowFingerprint.ForRecord(parent);
+        var first = new PreparedRiskReport(date, host, $"{date:yyyy-MM-dd}_高風險_服務.txt",
+            "original report", new ReportMeta(RiskLevels.High, "服務"), prtg, inputFingerprint);
+        var originalRef = store.AttachDailyRiskReport(date, first, parent.RecordId, decision, prtg);
+        Assert.NotNull(originalRef);
+        // A prior report may describe older evidence. Change its marker so the guarded attach
+        // must actually UPDATE the parent; an identical pointer/marker is a valid EF no-op.
+        var priorMarker = new string('f', 64);
+        using (var context = _fx.NewContext())
+        {
+            var row = context.DailyRecords.Single(item => item.RecordId == parent.RecordId);
+            var prior = JsonSerializer.Deserialize<DailyAnalysisRecord>(row.ContentJson)!;
+            prior.PrtgReportEvidenceFingerprint = priorMarker;
+            row.ContentJson = JsonSerializer.Serialize(prior);
+            context.SaveChanges();
+        }
+        var replacement = first with { Content = "must roll back" };
+        using (var context = _fx.NewContext())
+            Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRaw(context.Database,
+                "CREATE TRIGGER fail_daily_report_parent_update BEFORE UPDATE ON lf_daily_records BEGIN SELECT RAISE(ABORT, 'fixture parent update failure'); END;");
+
+        Assert.Throws<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+            store.AttachDailyRiskReport(date, replacement, parent.RecordId, decision, prtg));
+
+        var current = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal(originalRef, current.ReportFile);
+        Assert.Equal(priorMarker, current.PrtgReportEvidenceFingerprint);
+        Assert.Equal("original report", new EfReportStore(_fx.NewContext)
+            .Read(host, date, ReportKinds.DailyRisk)?.Content);
+    }
+
+    [Fact]
+    public void TryAttachAiResult_報告內容與AI父列同交易且不匹配草稿不覆寫現行報告()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-2);
+        var host = new HostKey { HostId = 101, HostName = "SRV-TEST" };
+        store.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId,
+            Host = host.HostName,
+            Date = date,
+            RiskLevel = RiskLevels.High,
+            AiPending = true,
+            TopIssues = []
+        });
+
+        var parent = Assert.Single(store.ReadRecent(date, 1));
+        var fingerprint = HostDayWorkflowFingerprint.PrtgInputFingerprint(parent);
+        const string cacheNote = "本報告原始 log 來自有界風險事件暫存。";
+        var currentOutcome = new AiOutcome("標題 A", "摘要 A", "趨勢", "處置", RiskLevels.High, null,
+            true, 0, [], null, [], InputPrtgFingerprint: fingerprint,
+            ReportNotes: [cacheNote], ReportPrtgEvidenceFingerprint: fingerprint);
+        var draftA = new PreparedRiskReport(date, host, $"{date:yyyy-MM-dd}_高風險_儲存裝置.txt",
+            "ai-report-content-A", new ReportMeta(RiskLevels.High, "儲存裝置"), fingerprint,
+            ExpectedAttachedAiReportInput(parent, currentOutcome));
+        currentOutcome = currentOutcome with { ReportDraft = draftA };
+
+        Assert.True(store.TryAttachAiResult(date, currentOutcome, parent.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(parent), fingerprint));
+
+        var attached = Assert.Single(store.ReadRecent(date, 1));
+        Assert.NotNull(attached.ReportFile);
+        Assert.Equal(fingerprint, attached.PrtgReportEvidenceFingerprint);
+        Assert.Contains(cacheNote, attached.ReportNotes!);
+        Assert.DoesNotContain(cacheNote, attached.UncoveredChecks);
+        var reports = new EfReportStore(_fx.NewContext);
+        Assert.Equal("ai-report-content-A", reports.Read(host, date, ReportKinds.DailyRisk)?.Content);
+
+        var changedNarrative = currentOutcome with { Summary = "摘要 B" };
+        changedNarrative = changedNarrative with
+        {
+            ReportDraft = draftA with { Content = "stale narrative report" }
+        };
+        Assert.False(store.TryAttachAiResult(date, changedNarrative, attached.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(attached), fingerprint));
+        Assert.Equal("ai-report-content-A", reports.Read(host, date, ReportKinds.DailyRisk)?.Content);
+
+        const string lateProvenanceNote = "本次補跑原始 log 來自有限容量快取。";
+        var incompatibleOutcome = currentOutcome with { ReportNotes = [lateProvenanceNote] };
+        var incompatibleDraft = draftA with
+        {
+            Content = "report omits final provenance",
+            DecisionInputFingerprint = ExpectedAttachedAiReportInput(attached, incompatibleOutcome,
+                includeAddendum: false)
+        };
+        incompatibleOutcome = incompatibleOutcome with { ReportDraft = incompatibleDraft };
+        Assert.False(store.TryAttachAiResult(date, incompatibleOutcome, attached.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(attached), fingerprint));
+        Assert.Equal("ai-report-content-A", reports.Read(host, date, ReportKinds.DailyRisk)?.Content);
+
+        var staleDraftB = draftA with
+        {
+            Content = "ai-report-content-B-stale",
+            PrtgEvidenceFingerprint = new string('0', 64)
+        };
+        var staleOutcome = currentOutcome with
+        {
+            Summary = "stale AI summary B",
+            InputPrtgFingerprint = fingerprint,
+            ReportPrtgEvidenceFingerprint = staleDraftB.PrtgEvidenceFingerprint,
+            ReportDraft = staleDraftB
+        };
+        Assert.False(store.TryAttachAiResult(date, staleOutcome, attached.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(attached), fingerprint));
+
+        var unchanged = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal(attached.ReportFile, unchanged.ReportFile);
+        Assert.Equal(fingerprint, unchanged.PrtgReportEvidenceFingerprint);
+        Assert.Equal("ai-report-content-A", reports.Read(host, date, ReportKinds.DailyRisk)?.Content);
+    }
+
+    [Fact]
+    public void TryAttachAiResult_含Brief與報告草稿_指紋一致且Brief落庫()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-2);
+        var host = new HostKey { HostId = 102, HostName = "SRV-BRIEF" };
+        store.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.High, AiPending = true, TopIssues = []
+        });
+        var parent = Assert.Single(store.ReadRecent(date, 1));
+        var fingerprint = HostDayWorkflowFingerprint.PrtgInputFingerprint(parent);
+        var outcome = new AiOutcome("標題", "摘要", "趨勢", "處置", RiskLevels.High, null,
+            true, 0, [], null, [], InputPrtgFingerprint: fingerprint,
+            ReportPrtgEvidenceFingerprint: fingerprint, Brief: "給主管的兩句說明。");
+        var draft = new PreparedRiskReport(date, host, $"{date:yyyy-MM-dd}_高風險_儲存裝置.txt",
+            "brief-report-content", new ReportMeta(RiskLevels.High, "儲存裝置"), fingerprint,
+            ExpectedAttachedAiReportInput(parent, outcome));
+        outcome = outcome with { ReportDraft = draft };
+
+        Assert.True(store.TryAttachAiResult(date, outcome, parent.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(parent), fingerprint));
+
+        var attached = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal("給主管的兩句說明。", attached.Brief);
+    }
+
+    [Fact]
+    public void TryAttachAiResult_父列更新失敗會回滾AI報告Upsert()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today.AddDays(-5);
+        var host = new HostKey { HostId = 105, HostName = "AI-REPORT-ROLLBACK-HOST" };
+        var parentRow = new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.High,
+            AiPending = true, AiAnalyzed = false, TopIssues = []
+        };
+        store.Append(parentRow);
+        var parent = Assert.Single(store.ReadRecent(date, 1));
+        var prtg = HostDayWorkflowFingerprint.PrtgInputFingerprint(parent);
+        var decisionInput = HostDayWorkflowFingerprint.ForReportInput(parent);
+        var existingDraft = new PreparedRiskReport(date, host, $"{date:yyyy-MM-dd}_高風險_服務.txt",
+            "existing AI report", new ReportMeta(RiskLevels.High, "服務"), prtg, decisionInput);
+        var existingRef = store.AttachDailyRiskReport(date, existingDraft, parent.RecordId,
+            HostDayWorkflowFingerprint.ForRecord(parent), prtg);
+        Assert.NotNull(existingRef);
+        var current = Assert.Single(store.ReadRecent(date, 1));
+        var outcome = new AiOutcome("new headline", "new summary", "trend", "action", RiskLevels.High,
+            null, true, 0, [], null, [], InputPrtgFingerprint: prtg,
+            ReportPrtgEvidenceFingerprint: prtg);
+        var replacementDraft = existingDraft with
+        {
+            Content = "replacement AI report",
+            DecisionInputFingerprint = ExpectedAttachedAiReportInput(current, outcome)
+        };
+        outcome = outcome with { ReportDraft = replacementDraft };
+        using (var context = _fx.NewContext())
+            Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRaw(context.Database,
+                "CREATE TRIGGER fail_ai_report_parent_update BEFORE UPDATE ON lf_daily_records BEGIN SELECT RAISE(ABORT, 'fixture AI parent update failure'); END;");
+
+        Assert.Throws<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+            store.TryAttachAiResult(date, outcome, current.RecordId,
+                HostDayWorkflowFingerprint.ForRecord(current), prtg));
+
+        var unchanged = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal(existingRef, unchanged.ReportFile);
+        Assert.True(unchanged.AiPending);
+        Assert.False(unchanged.AiAnalyzed);
+        Assert.Equal("existing AI report", new EfReportStore(_fx.NewContext)
+            .Read(host, date, ReportKinds.DailyRisk)?.Content);
+    }
+
+    [Fact]
+    public void NotificationWorkflowUsesBoundedScalarRowsEvenWithOversizedInvalidContent()
+    {
+        var store = CreateStore();
+        var query = (IAnalysisRecordQuery)store;
+        var day = DateTime.Today.AddDays(-1);
+        store.Append(new DailyAnalysisRecord { HostId = 101, Host = "scalar-low", Date = day, RiskLevel = RiskLevels.Low });
+        store.Append(new DailyAnalysisRecord { HostId = 102, Host = "scalar-high", Date = day, RiskLevel = RiskLevels.High });
+        using (var db = _fx.NewContext())
+        {
+            foreach (var row in db.DailyRecords) row.ContentJson = new string('x', 1_000_000);
+            db.SaveChanges();
+        }
+        var first = query.QueryNotificationWorkflowPage(day, day, 0, 1);
+        Assert.Single(first);
+        var second = query.QueryNotificationWorkflowPage(day, day, first[0].RecordId, 1);
+        Assert.Single(second);
+        Assert.NotEqual(first[0].RecordId, second[0].RecordId);
+        Assert.Equal(new[] { RiskLevels.Low, RiskLevels.High }, first.Concat(second).Select(row => row.RiskLevel));
+        Assert.Empty(query.QueryNotificationWorkflowPage(day, day, second[0].RecordId, 500));
+        Assert.Throws<ArgumentOutOfRangeException>(() => query.QueryNotificationWorkflowPage(day, day, 0, 501));
+    }
+
+    [Fact]
+    public void ExactNotificationParentLookupPreservesSerializedHostAndDateKindAndReportsBoundedOversize()
+    {
+        var query = (EfAnalysisRecordStore)CreateStore();
+        var localDate = DateTime.SpecifyKind(new DateTime(2026, 10, 5), DateTimeKind.Local);
+        var parent = new DailyAnalysisRecord
+        {
+            HostId = 4401, Host = "serialized-parent-host", Date = localDate, RiskLevel = RiskLevels.High,
+            Headline = "bounded exact parent"
+        };
+        query.Append(parent);
+
+        var lookup = query.LookupByRecordId(parent.RecordId);
+
+        Assert.True(lookup.Exists);
+        Assert.False(lookup.IdentityMismatch);
+        Assert.Equal(parent.RecordId, lookup.Record!.RecordId);
+        Assert.Equal(4401, lookup.Record.HostId);
+        Assert.Equal("serialized-parent-host", lookup.Record.Host);
+        Assert.Equal(DateTimeKind.Local, lookup.Record.Date.Kind);
+        Assert.Equal(localDate.Date, lookup.Record.Date.Date);
+
+        var oversized = new DailyAnalysisRecord
+        {
+            HostId = 4402, Host = "oversized-parent", Date = localDate, RiskLevel = RiskLevels.High,
+            Headline = new string('x', WorkflowRecoveryPage.MaximumPayloadBytes + 512)
+        };
+        query.Append(oversized);
+        var overLimit = query.LookupByRecordId(oversized.RecordId);
+        Assert.True(overLimit.Exists);
+        Assert.True(overLimit.PayloadTooLarge);
+        Assert.Null(overLimit.Record);
+    }
+
+    [Fact]
+    public void ExactNotificationParentLookupRejectsSqlIdentityMismatchWithoutRewritingJsonIdentity()
+    {
+        var query = (EfAnalysisRecordStore)CreateStore();
+        var date = new DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Local);
+        var parent = new DailyAnalysisRecord { HostId = 4403, Host = "serialized-host", Date = date, RiskLevel = RiskLevels.High };
+        query.Append(parent);
+        using (var db = _fx.NewContext())
+        {
+            var row = db.DailyRecords.Single(candidate => candidate.RecordId == parent.RecordId);
+            var stored = System.Text.Json.JsonSerializer.Deserialize<DailyAnalysisRecord>(row.ContentJson)!;
+            stored.HostId++;
+            stored.Date = stored.Date.AddDays(1);
+            row.ContentJson = System.Text.Json.JsonSerializer.Serialize(stored);
+            db.SaveChanges();
+        }
+
+        var lookup = query.LookupByRecordId(parent.RecordId);
+
+        Assert.True(lookup.Exists);
+        Assert.True(lookup.IdentityMismatch);
+        Assert.Null(lookup.Record);
+    }
+
+    [Fact]
+    public void AttachPrtgFindings_同一天重複追加依EventKey去重不重複寫入()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today;
+        var hostId = 101L;
+
+        store.Append(new DailyAnalysisRecord
+        {
+            LogSource = AnalysisLogSource.Netiq,
+            HostId = hostId,
+            Host = "SRV-TEST",
+            Date = date,
+            RiskLevel = "低",
+            TopIssues = new List<LogIssueSignature>()
+        });
+
+        var finding1 = new PrtgFinding(1001, 2001, "down", "Sensor down", 60, SeedDownRule);
+        var finding2 = new PrtgFinding(1001, 2002, "warning", "Sensor warning", 250, SeedWarnRule);
+        var sig1 = PrtgFindingMapper.ToSignature(finding1, date);
+        var sig2 = PrtgFindingMapper.ToSignature(finding2, date);
+
+        var firstResult = store.AttachPrtgFindings(hostId, date, new[] { sig1, sig2 }, NoPatternIds, out _);
+        Assert.True(firstResult);
+
+        using (var ctx = _fx.NewContext())
+        {
+            Assert.Equal(2, ctx.TopIssues.Count(t => t.HostId == hostId));
+        }
+
+        // 第二次追加相同的 findings：回傳 false 且子列數維持 2
+        var secondResult = store.AttachPrtgFindings(hostId, date, new[] { sig1, sig2 }, NoPatternIds, out _);
+        Assert.False(secondResult);
+
+        using (var ctx = _fx.NewContext())
+        {
+            Assert.Equal(2, ctx.TopIssues.Count(t => t.HostId == hostId));
+        }
+
+        var read = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Equal(2, read.TopIssues.Count);
+    }
+
+    [Fact]
+    public void AttachPrtgFindings_DetailPruned為true時回false且ContentJson未被改動()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today;
+        var hostId = 101L;
+
+        store.Append(new DailyAnalysisRecord
+        {
+            LogSource = AnalysisLogSource.Netiq,
+            HostId = hostId,
+            Host = "SRV-TEST",
+            Date = date,
+            RiskLevel = "低",
+            TopIssues = new List<LogIssueSignature>()
+        });
+
+        // 手動將 DetailPruned 設為 true 並記錄當前的 ContentJson
+        string originalContentJson;
+        using (var ctx = _fx.NewContext())
+        {
+            var row = ctx.DailyRecords.Single(r => r.HostId == hostId && r.RecordDate == date.Date);
+            row.DetailPruned = true;
+            originalContentJson = row.ContentJson;
+            ctx.SaveChanges();
+        }
+
+        var finding = new PrtgFinding(1001, 2001, "down", "Sensor down", 60, SeedDownRule);
+        var sig = PrtgFindingMapper.ToSignature(finding, date);
+
+        var result = store.AttachPrtgFindings(hostId, date, new[] { sig }, NoPatternIds, out _);
+        Assert.False(result);
+
+        using (var ctx = _fx.NewContext())
+        {
+            var row = ctx.DailyRecords.Single(r => r.HostId == hostId && r.RecordDate == date.Date);
+            Assert.True(row.DetailPruned);
+            Assert.Equal(originalContentJson, row.ContentJson);
+        }
+    }
+
+    private LogIssueSignature SeedDiskErrorDayWithHardwareWarning(IAnalysisRecordStore store, long hostId, DateTime date)
+    {
+        store.Append(new DailyAnalysisRecord
+        {
+            LogSource = AnalysisLogSource.Netiq,
+            HostId = hostId, Host = "SRV-TEST", Date = date, RiskLevel = "低",
+            TopIssues = new List<LogIssueSignature> { new() { LogName = "System", Source = "disk", EventId = 153, Count = 4 } }
+        });
+        var finding = new PrtgFinding(1001, 2001, "warning", "[SRV-TEST] RAID Warning", 180, SeedHardwareWarnRule)
+        {
+            SensorCategory = PrtgSensorCategories.Hardware
+        };
+        return PrtgFindingMapper.ToSignature(finding, date);
+    }
+
+    [Fact]
+    public void AttachPrtgFindings_跨來源佐證寫入關聯欄位_資料列HasCorrelation與高風險()
+    {
+        var store = CreateStore();
+        var date = DateTime.Today;
+        var sig = SeedDiskErrorDayWithHardwareWarning(store, 101, date);
+
+        var result = store.AttachPrtgFindings(101, date, new[] { sig }, NoPatternIds, out var corroborated);
+
+        Assert.True(result);
+        Assert.Equal(1, corroborated);
+        var read = Assert.Single(store.ReadRecent(date, 1));
+        var text = Assert.Single(read.CorrelationAlerts);
+        Assert.StartsWith("【儲存異常同日訊號】", text);
+        Assert.Contains("disk#153", text);
+        Assert.Equal(CorrelationPatternIds.PrtgStorageCorroborated, Assert.Single(read.CorrelationAlertRefs).PatternId);
+        Assert.Equal("中", read.RiskLevel); // 硬體 warning 本身為 High；同日配對不再額外拉高
+        Assert.NotEqual(CorrelationPatternIds.PrtgStorageCorroborated, read.RiskBasis);
+        Assert.Equal(PrtgSensorCategories.Hardware, read.TopIssues.Single(i => i.EventKey == "prtg:warning:2001").PrtgSensorCategory);
+
+        using var ctx = _fx.NewContext();
+        var row = ctx.DailyRecords.Single(r => r.HostId == 101 && r.RecordDate == date.Date);
+        Assert.True(row.HasCorrelation);
+        Assert.Equal("中", row.RiskLevel);
+    }
+
+    [Fact]
+    public void AttachPrtgFindings_佐證模式被抑制時只進已抑制清單且HasCorrelation為false()
+    {
+        var store = CreateStore();
+        var date = DateTime.Today;
+        var sig = SeedDiskErrorDayWithHardwareWarning(store, 101, date);
+        var suppressed = new HashSet<string> { CorrelationPatternIds.PrtgStorageCorroborated };
+
+        var result = store.AttachPrtgFindings(101, date, new[] { sig }, suppressed, out var corroborated);
+
+        Assert.True(result);
+        Assert.Equal(0, corroborated);
+        var read = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Empty(read.CorrelationAlerts);
+        Assert.StartsWith("【儲存異常同日訊號】", Assert.Single(read.SuppressedCorrelationAlerts));
+        Assert.NotEqual("高", read.RiskLevel);
+
+        using var ctx = _fx.NewContext();
+        Assert.False(ctx.DailyRecords.Single(r => r.HostId == 101 && r.RecordDate == date.Date).HasCorrelation);
+    }
+    [Fact]
+    public void AttachPrtgFindings_一般寫入失敗不能偽裝成日紀錄不存在()
+    {
+        var store = new EfAnalysisRecordStore(_fx.NewContext, "sqlite-in-memory");
+        var date = DateTime.Today;
+        store.Append(new DailyAnalysisRecord { LogSource = AnalysisLogSource.Netiq, HostId = 101, Host = "SRV", Date = date, RiskLevel = "低" });
+        using (var ctx = _fx.NewContext())
+            Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRaw(ctx.Database,
+                "CREATE TRIGGER fail_prtg_insert BEFORE INSERT ON lf_top_issues BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;");
+        var sig = PrtgFindingMapper.ToSignature(new PrtgFinding(1001, 2001, "down", "Down", 60, SeedDownRule), date);
+        Assert.Throws<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+            store.AttachPrtgFindings(101, date, new[] { sig }, NoPatternIds, out _));
+        var record = Assert.Single(store.ReadRecent(date, 1));
+        Assert.Empty(record.TopIssues);
+        Assert.Equal("低", record.RiskLevel);
+    }
+
 }

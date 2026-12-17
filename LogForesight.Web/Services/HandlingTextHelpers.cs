@@ -36,18 +36,18 @@ internal static class HandlingTextHelpers
     {
         HandlingActions.Assign => "指派處理人",
         HandlingActions.AutoAssign => "自動帶入處理人",
-        HandlingActions.OwnerAutoAssign => "依問題檔案自動派送",
+        HandlingActions.OwnerAutoAssign => "依問題負責人自動派送",
+        HandlingActions.AutoDispatch => "系統自動派工",
+        HandlingActions.WorkOrderAttach => "交辦單續掛",
         HandlingActions.FleetApply => "套用機房結論",
         HandlingActions.StatusChange => "變更狀態",
         HandlingActions.NoteUpdate => "更新說明",
         HandlingActions.IssueStatus => "標記問題",
         HandlingActions.IssueStatusCleared => "清除問題標記",
-        HandlingActions.CaseAssign => "建立案件",
-        HandlingActions.CaseSync => "案件同步",
-        HandlingActions.CaseAttach => "排程掛接案件",
+        HandlingActions.CaseAssign => "建立交辦",
+        HandlingActions.CaseSync => "交辦逐日同步",
+        HandlingActions.CaseAttach => "排程掛接交辦",
+        HandlingActions.CaseReassign => "改派交辦處理人",
         _ => action
     };
-
-    /// <summary>問題歷程列的顯示文字（「Source EventId」），反正規化存進 RecordHandlingLog.IssueLabel</summary>
-    public static string IssueLabel(LogIssueSignature issue) => $"{issue.Source} {issue.EventId}";
 }

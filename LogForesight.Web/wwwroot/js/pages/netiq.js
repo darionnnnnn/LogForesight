@@ -6,12 +6,17 @@
  * 會變成千行檔案，而精靈本身是完整獨立的一段流程（掃描→勾選→分組→匯入）。
  */
 
-import { api } from '../core/api.js';
-import { renderTable, renderLoading, renderSpinner, toast, confirmAction, withBusy, bindTabs, guardLoad, applyBackfillDaysLimit } from '../core/ui.js';
+import { api, getAiAvailable } from '../core/api.js';
+import { renderTable, renderLoading, renderSpinner, toast, confirmAction, withBusy, bindTabs, guardLoad, applyBackfillDaysLimit, renderUpdatedAt, button } from '../core/ui.js';
+import { roleText, statusNote } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { initNetiqImportTab, refreshScanPicker } from './netiq-import-wizard.js';
+import { pollWhile } from '../core/async-guards.js';
+import { copyText } from '../core/clipboard.js';
+import { readNumberFields } from '../core/number-field.js';
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
 
-bindTabs(document.getElementById('netiq-tabs'));
+bindTabs(document.getElementById('netiq-tabs'), { hash: true });
 initNetiqImportTab({ reloadSentinels: () => loadSentinels() });
 
 // ── Sentinel 清單與編輯 ──────────────────────────────────────────────────────
@@ -39,26 +44,31 @@ function renderSentinels() {
 
     renderTable(sentinelListContainer, {
         columns: [
-            { title: '名稱', render: s => s.name },
-            { title: '連線位址', render: s => s.baseUrl || '' },
-            { title: '作業系統', render: s => s.os === 'linux' ? 'Linux' : 'Windows' },
+            { title: '名稱', render: s => roleText('lf-text-title text-nowrap', s.name) },
+            { title: '連線位址', render: s => roleText('lf-text-data', s.baseUrl || '') },
+            { title: '作業系統', render: s => roleText('lf-text-meta', s.os === 'linux' ? 'Linux' : 'Windows') },
             { title: '探索帳密', render: s => renderDiscoverBadge(s) },
-            { title: '主機數', render: s => String(s.hostCount) },
+            { title: '主機數', className: 'text-end', render: s => String(s.hostCount) },
             { title: '狀態', render: s => renderSentinelActiveBadge(s.active) },
             { title: '', className: 'text-end', render: s => renderSentinelActions(s) }
         ],
         rows: sentinels,
-        empty: { title: '尚無 Sentinel', hint: '用右上角的「新增 Sentinel」建立第一台，之後可在本頁的「匯入」分頁對它掃描匯入主機。' }
+        empty: { title: '尚無 Sentinel', hint: '按「新增 Sentinel」建立第一台，之後可在本頁的「匯入」分頁對它掃描匯入主機。' }
     });
 }
 
 function renderDiscoverBadge(sentinel) {
     const span = document.createElement('span');
-    if (sentinel.canDiscover) {
+    if (sentinel.credentialState === 'undecryptable') {
+        // 密文存在但用目前金鑰解不開：canDiscover 仍是 true（只看欄位非空），要先判這個
+        span.className = 'lf-badge lf-badge--danger';
+        span.textContent = '密碼無法解密';
+        span.title = '金鑰檔與資料庫不相符，請編輯後重新輸入密碼';
+    } else if (sentinel.canDiscover) {
         span.className = 'lf-badge lf-badge--success';
         span.textContent = '已設定';
     } else {
-        span.className = 'text-muted small';
+        span.className = 'lf-text-meta';
         span.textContent = sentinel.hasPassword ? '缺帳號' : '未設定';
     }
     return span;
@@ -75,26 +85,9 @@ function renderSentinelActions(sentinel) {
     const wrap = document.createElement('div');
     wrap.className = 'd-flex gap-1 justify-content-end';
 
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'btn btn-sm btn-outline-primary';
-    edit.textContent = '編輯';
-    edit.addEventListener('click', () => openSentinelModal(sentinel));
-    wrap.appendChild(edit);
-
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'btn btn-sm btn-outline-secondary';
-    toggle.textContent = sentinel.active ? '停用' : '啟用';
-    toggle.addEventListener('click', () => onToggleSentinelActive(sentinel));
-    wrap.appendChild(toggle);
-
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'btn btn-sm btn-outline-danger';
-    remove.textContent = '刪除';
-    remove.addEventListener('click', () => onDeleteSentinel(sentinel));
-    wrap.appendChild(remove);
+    wrap.appendChild(button('編輯', { variant: 'outline-primary', opens: 'dialog', onClick: () => openSentinelModal(sentinel) }));
+    wrap.appendChild(button(sentinel.active ? '停用' : '啟用', { variant: 'outline-secondary', onClick: () => onToggleSentinelActive(sentinel) }));
+    wrap.appendChild(button('刪除', { variant: 'outline-danger', onClick: () => onDeleteSentinel(sentinel) }));
 
     return wrap;
 }
@@ -138,15 +131,36 @@ function openSentinelModal(sentinel) {
     document.getElementById('sentinel-os').value = sentinel?.os ?? 'windows';
     document.getElementById('sentinel-use-esm').checked = sentinel?.useEsmDirectory ?? false;
     document.getElementById('sentinel-password').value = '';
-    document.getElementById('sentinel-password-hint').textContent = sentinel?.hasPassword
-        ? '已設定，留空＝不變更。'
-        : '留空＝此 Sentinel 無法主動掃描。';
+    document.getElementById('sentinel-password-hint').textContent = sentinel?.credentialState === 'undecryptable'
+        ? '已儲存的密碼無法解密（金鑰檔與資料庫不相符），請重新輸入。'
+        : sentinel?.hasPassword
+            ? '已設定，留空＝不變更。'
+            : '留空＝此 Sentinel 無法主動掃描。';
     document.getElementById('sentinel-test-result').replaceChildren();   // 換一台編輯時不留上一台的測試結果
+    for (const id of ['sentinel-name', 'sentinel-base-url', 'sentinel-username', 'sentinel-password']) {
+        clearFieldError(document.getElementById(id));       // 也不留上一次缺欄位的紅框
+    }
 
     sentinelModal.show();
 }
 
 document.getElementById('btn-new-sentinel').addEventListener('click', () => openSentinelModal(null));
+
+/**
+ * Sentinel modal 的缺欄位提示：訊息寫在 modal 底部的結果區，小螢幕不一定看得到，
+ * 所以同時把該欄標紅並移入焦點；使用者一開始輸入就解除標紅。
+ */
+function flagMissingField(inputId, message) {
+    document.getElementById('sentinel-test-result').replaceChildren(statusNote('warning', message));
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    setFieldError(input, message);
+    input.addEventListener('input', () => {
+        clearFieldError(input);
+        document.getElementById('sentinel-test-result').replaceChildren();
+    }, { once: true });
+    input.focus();
+}
 
 document.getElementById('sentinel-test-connection').addEventListener('click', async () => {
     const baseUrl = document.getElementById('sentinel-base-url').value.trim();
@@ -154,9 +168,11 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
     const password = document.getElementById('sentinel-password').value;
     const resultEl = document.getElementById('sentinel-test-result');
 
-    if (!baseUrl) { toast('請先輸入連線位址', 'warning'); return; }
-    if (!username) { toast('請先輸入探索帳號', 'warning'); return; }
-    if (!password && !editingSentinel?.hasPassword) { toast('請先輸入探索密碼', 'warning'); return; }
+    // 輸入缺漏：就地 statusNote＋該欄標紅並取得焦點，不發出請求
+    const missing = !baseUrl ? ['sentinel-base-url', '請先輸入連線位址']
+        : !username ? ['sentinel-username', '請先輸入探索帳號']
+        : (!password && !editingSentinel?.hasPassword) ? ['sentinel-password', '請先輸入探索密碼'] : null;
+    if (missing) { flagMissingField(...missing); return; }
 
     const testButton = document.getElementById('sentinel-test-connection');
     const restore = withBusy(testButton, '測試中');
@@ -171,10 +187,9 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
             password: password || null
         });
 
-        resultEl.textContent = result.success
-            ? `✓ ${result.message}（耗時 ${result.elapsedMs}ms）`
-            : `✗ ${result.message}`;
-        resultEl.className = `small mb-0 ${result.success ? 'text-success' : 'text-danger'}`;
+        resultEl.replaceChildren(...[result.success
+            ? statusNote('success', `${result.message}（耗時 ${result.elapsedMs}ms）`)
+            : statusNote('error', result.message), presentedFingerprint(result.presentedCertificateSha256)].filter(Boolean));
     } catch {
         // 輸入不合法（如既有 Sentinel 找不到）由 api.js 以 toast 顯示；此處不用另外處理
     } finally {
@@ -187,7 +202,7 @@ sentinelForm.addEventListener('submit', async event => {
 
     const name = document.getElementById('sentinel-name').value.trim();
     if (!name) {
-        toast('請輸入 Sentinel 名稱', 'warning');
+        flagMissingField('sentinel-name', '請輸入 Sentinel 名稱');
         return;
     }
 
@@ -220,9 +235,9 @@ sentinelForm.addEventListener('submit', async event => {
 // ── 連線與節流參數 ───────────────────────────────────────────────────────────
 
 async function loadOptions() {
-    const [options, aiStatus] = await Promise.all([
+    const [options, aiReady] = await Promise.all([
         api.get('/api/admin/netiq/options'),
-        api.get('/api/ai/status', { silent: true }).catch(() => null)
+        getAiAvailable()
     ]);
     document.getElementById('opt-query-delay').value = options.queryDelayMs;
     document.getElementById('opt-page-size').value = options.pageSize;
@@ -230,13 +245,14 @@ async function loadOptions() {
     document.getElementById('opt-timeout').value = options.timeoutSeconds;
     document.getElementById('opt-retry-count').value = options.retryCount;
     document.getElementById('opt-allow-invalid-certs').checked = options.allowInvalidCertificates;
+    document.getElementById('opt-trusted-cert').value = (options.trustedCertificateSha256 ?? '').split(',').join('\n');
     document.getElementById('opt-backfill-days').value = options.backfillDays;
     document.getElementById('opt-max-parallel-servers').value = options.maxParallelServers;
     document.getElementById('opt-max-parallel-queries').value = options.maxParallelQueriesPerServer;
     document.getElementById('opt-chat-live-fetch').checked = options.chatLiveFetchEnabled;
     // 這個選項只服務「詢問 AI」對話的 fallback 路徑，AI 未設定時整條路徑無意義，隱藏但保留值
     // （docs/archive/FEEDBACK-7-PLAN.md）
-    document.getElementById('opt-chat-live-fetch-wrap').classList.toggle('d-none', !aiStatus?.available);
+    document.getElementById('opt-chat-live-fetch-wrap').classList.toggle('d-none', !aiReady);
 
     // 離線示範資料開關（§13）：僅非 Production 顯示（canUseOfflineDemo）；開啟時亮警示徽章
     document.getElementById('opt-offline-demo').checked = options.useOfflineDemoData;
@@ -250,35 +266,52 @@ async function loadOptions() {
         `每台主機每次執行往回檢查幾天內有沒有缺漏或需要補跑的日子（上限 ${options.maxBackfillDays} 天），已完成的日子不會重跑。正式環境建議 1（只查前一天）——2000 台規模下對 Sentinel 做大量歷史日查詢會拖垮執行時間。需要補較久以前的歷史時可暫時調大此值、跑一次、再調回來。`
     );
 
-    renderOptionsUpdated(options);
+    renderUpdatedAt(document.getElementById('netiq-options-updated'), options);
 }
 
-function renderOptionsUpdated(options) {
-    const el = document.getElementById('netiq-options-updated');
-    if (!options.updatedAt) {
-        el.textContent = '尚未有人更新過（目前為系統預設值）。';
-        return;
-    }
-    el.textContent = `最後更新：${formatDateTime(options.updatedAt)}` +
-        (options.updatedByAccount ? `　更新者：${formatUserName(options.updatedByDisplayName, options.updatedByAccount)}` : '');
+/** 測試連線回報的伺服器憑證指紋（http 連線或 TLS 前就失敗時沒有）：長字串，放在可任意斷行的容器 */
+function presentedFingerprint(sha256) {
+    if (!sha256) return null;
+    const line = document.createElement('div');
+    line.className = 'lf-text-meta lf-break-anywhere mt-1';
+    line.append('伺服器出示的憑證指紋：');
+    const value = document.createElement('span');
+    value.className = 'lf-text-data';
+    value.textContent = sha256;
+    line.append(value);
+    return line;
 }
 
 document.getElementById('netiq-options-form').addEventListener('submit', async event => {
     event.preventDefault();
 
+    // 數字欄位全是必填：清空的欄位不能被當成 0 送出（readNumberFields 會在欄位上標錯並阻止送出）
+    const numbers = readNumberFields({
+        queryDelayMs: { source: 'opt-query-delay', integer: true },
+        pageSize: { source: 'opt-page-size', integer: true },
+        maxResultsPerJob: { source: 'opt-max-results', integer: true },
+        timeoutSeconds: { source: 'opt-timeout', integer: true },
+        retryCount: { source: 'opt-retry-count', integer: true },
+        backfillDays: { source: 'opt-backfill-days', integer: true },
+        maxParallelServers: { source: 'opt-max-parallel-servers', integer: true },
+        maxParallelQueriesPerServer: { source: 'opt-max-parallel-queries', integer: true }
+    });
+    if (!numbers.ok) return;
+
     const saveButton = document.getElementById('netiq-options-save');
     const restore = withBusy(saveButton, '儲存中');
     try {
         const options = await api.put('/api/admin/netiq/options', {
-            queryDelayMs: Number(document.getElementById('opt-query-delay').value),
-            pageSize: Number(document.getElementById('opt-page-size').value),
-            maxResultsPerJob: Number(document.getElementById('opt-max-results').value),
-            timeoutSeconds: Number(document.getElementById('opt-timeout').value),
-            retryCount: Number(document.getElementById('opt-retry-count').value),
+            queryDelayMs: numbers.values.queryDelayMs,
+            pageSize: numbers.values.pageSize,
+            maxResultsPerJob: numbers.values.maxResultsPerJob,
+            timeoutSeconds: numbers.values.timeoutSeconds,
+            retryCount: numbers.values.retryCount,
             allowInvalidCertificates: document.getElementById('opt-allow-invalid-certs').checked,
-            backfillDays: Number(document.getElementById('opt-backfill-days').value),
-            maxParallelServers: Number(document.getElementById('opt-max-parallel-servers').value),
-            maxParallelQueriesPerServer: Number(document.getElementById('opt-max-parallel-queries').value),
+            trustedCertificateSha256: document.getElementById('opt-trusted-cert').value.trim(),
+            backfillDays: numbers.values.backfillDays,
+            maxParallelServers: numbers.values.maxParallelServers,
+            maxParallelQueriesPerServer: numbers.values.maxParallelQueriesPerServer,
             chatLiveFetchEnabled: document.getElementById('opt-chat-live-fetch').checked,
             useOfflineDemoData: document.getElementById('opt-offline-demo').checked
         });
@@ -286,7 +319,11 @@ document.getElementById('netiq-options-form').addEventListener('submit', async e
         // 重新套用（含離線示範徽章）——儲存後徽章要即時反映
         document.getElementById('opt-offline-demo').checked = options.useOfflineDemoData;
         document.getElementById('opt-offline-demo-badge').classList.toggle('d-none', !options.useOfflineDemoData);
-        renderOptionsUpdated(options);
+        // 指紋存成正規化寫法（大寫、無分隔），欄位換成實際存入的值
+        document.getElementById('opt-trusted-cert').value = (options.trustedCertificateSha256 ?? '').split(',').join('\n');
+        renderUpdatedAt(document.getElementById('netiq-options-updated'), options);
+    } catch {
+        // 錯誤已由 api.js 顯示
     } finally {
         restore();
     }
@@ -299,6 +336,10 @@ const probeStartButton = document.getElementById('probe-start');
 const probeStateEl = document.getElementById('probe-state');
 const probeOutputEl = document.getElementById('probe-output');
 const probeCopyButton = document.getElementById('probe-copy');
+const metadataProbeStartButton = document.getElementById('probe-metadata-start');
+const metadataProbeStateEl = document.getElementById('probe-metadata-state');
+const metadataProbeOutputEl = document.getElementById('probe-metadata-output');
+const metadataProbeCopyButton = document.getElementById('probe-metadata-copy');
 
 let probePollTimer = null;
 
@@ -319,7 +360,9 @@ function renderProbeSentinelOptions() {
     for (const sentinel of sentinels) {
         const option = document.createElement('option');
         option.value = String(sentinel.sentinelId);
-        option.textContent = sentinel.canDiscover ? sentinel.name : `${sentinel.name}（帳密未設定）`;
+        option.textContent = sentinel.credentialState === 'undecryptable'
+            ? `${sentinel.name}（密碼無法解密）`
+            : sentinel.canDiscover ? sentinel.name : `${sentinel.name}（帳密未設定）`;
         probeSentinelSelect.appendChild(option);
     }
     if (previousValue && sentinels.some(s => String(s.sentinelId) === previousValue)) {
@@ -337,6 +380,24 @@ function setProbeSpinnerText(text) {
 }
 
 function renderProbeStatus(status) {
+    probeSentinelSelect.disabled = status.isRunning || sentinels.length === 0;
+    probeStartButton.disabled = status.isRunning;
+    metadataProbeStartButton.disabled = status.isRunning;
+    if (status.mode === 'metadata-shape') {
+        metadataProbeOutputEl.value = status.output || '';
+        metadataProbeCopyButton.disabled = !status.output;
+        if (status.isRunning) {
+            metadataProbeStateEl.textContent = `Sentinel #${status.sentinelId}：執行中（安全欄位形狀探測）…`;
+        } else if (status.completedAt) {
+            metadataProbeStateEl.replaceChildren(statusNote(status.success ? 'success' : 'error',
+                `Sentinel #${status.sentinelId}：上次執行 ${formatDateTime(status.completedAt)}　` +
+                (status.success ? '完成' : '未完成；請查看安全原因')));
+        } else {
+            metadataProbeStateEl.textContent = '';
+        }
+        return;
+    }
+
     probeOutputEl.value = status.output || '';
     if (status.output) {
         probeOutputEl.scrollTop = probeOutputEl.scrollHeight;
@@ -354,8 +415,9 @@ function renderProbeStatus(status) {
         probeStateEl.textContent = '';
         return;
     }
-    probeStateEl.textContent = `上次執行：${formatDateTime(status.completedAt)}　` +
-        (status.success ? '✓ 完成（詳見下方輸出，個別步驟仍可能失敗，請自行檢視）' : '✗ 執行中發生錯誤，詳見下方輸出');
+    probeStateEl.replaceChildren(statusNote(status.success ? 'success' : 'error',
+        `上次執行：${formatDateTime(status.completedAt)}　` +
+        (status.success ? '完成（詳見下方輸出，個別步驟仍可能失敗，請自行檢視）' : '執行中發生錯誤，詳見下方輸出')));
 }
 
 async function refreshProbeStatus() {
@@ -368,13 +430,13 @@ async function refreshProbeStatus() {
     renderProbeStatus(status);
 
     if (status.isRunning && !probePollTimer) {
-        probePollTimer = setInterval(async () => {
-            const latest = await api.get('/api/admin/netiq/probe/status', { silent: true }).catch(() => null);
+        probePollTimer = pollWhile(async () => {
+            const latest = await api.get('/api/admin/netiq/probe/status', { silent: true, background: true }).catch(() => null);
             if (!latest) return;
             renderProbeStatus(latest);
             if (!latest.isRunning) {
-                clearInterval(probePollTimer);
                 probePollTimer = null;
+                return false;
             }
         }, 2000);
     }
@@ -383,7 +445,7 @@ async function refreshProbeStatus() {
 probeStartButton.addEventListener('click', async () => {
     const sentinelId = Number(probeSentinelSelect.value);
     if (!sentinelId) {
-        toast('請先選擇要診斷的 Sentinel', 'warning');
+        probeStateEl.replaceChildren(statusNote('warning', '請先選擇要診斷的 Sentinel'));
         return;
     }
 
@@ -404,13 +466,33 @@ probeStartButton.addEventListener('click', async () => {
     }
 });
 
-probeCopyButton.addEventListener('click', async () => {
-    try {
-        await navigator.clipboard.writeText(probeOutputEl.value);
-        toast('已複製診斷輸出', 'success');
-    } catch {
-        toast('複製失敗，瀏覽器可能不允許存取剪貼簿', 'danger');
+metadataProbeStartButton.addEventListener('click', async () => {
+    const sentinelId = Number(probeSentinelSelect.value);
+    if (!sentinelId) {
+        metadataProbeStateEl.replaceChildren(statusNote('warning', '請先選擇要探測的 Sentinel'));
+        return;
     }
+
+    metadataProbeStartButton.disabled = true;
+    try {
+        await api.post('/api/admin/netiq/probe/metadata/start', { sentinelId });
+        toast('已開始安全欄位探測；報告不含回應值', 'success');
+        await refreshProbeStatus();
+    } catch {
+        metadataProbeStartButton.disabled = false;
+    }
+});
+
+probeCopyButton.addEventListener('click', async () => {
+    const copied = await copyText(probeOutputEl.value);
+    if (copied.ok) toast('已複製診斷輸出', 'success');
+    else probeStateEl.replaceChildren(statusNote('error', `複製失敗：${copied.reason}`));
+});
+
+metadataProbeCopyButton.addEventListener('click', async () => {
+    const copied = await copyText(metadataProbeOutputEl.value);
+    if (copied.ok) toast('已複製安全欄位形狀報告', 'success');
+    else metadataProbeStateEl.replaceChildren(statusNote('error', `複製失敗：${copied.reason}`));
 });
 
 guardLoad(sentinelListContainer, loadSentinels);

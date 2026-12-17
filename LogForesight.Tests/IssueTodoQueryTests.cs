@@ -28,12 +28,12 @@ public class IssueTodoQueryTests : IDisposable
     {
         var aggregates = new EfIssueAggregateQuery(_fx.NewContext, _hosts);
         var resolver = new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settings);
-        return new IssueTodoQuery(aggregates, resolver);
+        return new IssueTodoQuery(aggregates, resolver, new FixedIssueExclusionSource(IssueExclusion.None));
     }
 
     private static LogIssueSignature Issue(
         string source, int eventId, IssueSeverity severity = IssueSeverity.High,
-        string logName = "System", EventLogEntryType entryType = EventLogEntryType.Warning) => new()
+        string logName = "System", LogEntryType entryType = LogEntryType.Warning) => new()
         {
             LogName = logName, Source = source, EventId = eventId, EntryType = entryType,
             Category = IssueCategory.Storage, Severity = severity, Count = 1

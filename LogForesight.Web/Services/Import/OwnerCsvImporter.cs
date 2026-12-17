@@ -1,3 +1,5 @@
+using LogForesight.Web.Auth;
+
 namespace LogForesight.Web.Services.Import;
 
 /// <summary>
@@ -15,11 +17,13 @@ public class OwnerCsvImporter : ICsvImporter
 {
     private readonly IHostStore _hosts;
     private readonly IUserStore _users;
+    private readonly PermissionVersionStamp _permissionVersion;
 
-    public OwnerCsvImporter(IHostStore hosts, IUserStore users)
+    public OwnerCsvImporter(IHostStore hosts, IUserStore users, PermissionVersionStamp permissionVersion)
     {
         _hosts = hosts;
         _users = users;
+        _permissionVersion = permissionVersion;
     }
 
     public ImportKind Kind => ImportKind.Owners;
@@ -78,6 +82,8 @@ public class OwnerCsvImporter : ICsvImporter
                 .OrderBy(a => a, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+            // 管理者匯入預覽：刻意保留帶 id 的已刪除顯示（OrDeleted），管理者要靠 id 查出是哪個帳號被刪；
+            // 處理人等一般使用者畫面一律用 NameFormat.UserLabel／UserNameOnly（SingleExitConvergenceTests 守門）
             var beforeNames = host.OwnerUserIds
                 .Select(id => NameFormat.OrDeleted(_users.Get(id)?.Account, id))
                 .OrderBy(a => a, StringComparer.OrdinalIgnoreCase)
@@ -115,7 +121,7 @@ public class OwnerCsvImporter : ICsvImporter
             // 把它留著會讓管理員以為還要去授權矩陣補一刀。
             plan.Warnings.Add(
                 "套用後，負責人會自動取得所負責主機的檢視權，並具備處理狀態維護權限；" +
-                "已在線上的使用者需重新登入才會取得處理權限（檢視範圍即時生效）。");
+                "已在線上的使用者會在下一次請求取得處理權限（檢視範圍即時生效）。");
         }
 
         return plan;
@@ -169,6 +175,9 @@ public class OwnerCsvImporter : ICsvImporter
             _hosts.SetOwners(host.HostId, ownerIds);
             result.Updated++;
         }
+
+        // 負責人整批換過：一次推進權限版本就夠（隱含 User 角色能力隨負責人身分變動）
+        if (result.Updated > 0) _permissionVersion.Bump();
 
         return result;
     }

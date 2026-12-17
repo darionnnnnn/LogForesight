@@ -1,3 +1,5 @@
+using LogForesight.Core.Persistence;
+using LogForesight.Core.Service;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 
@@ -16,21 +18,31 @@ public class RunMonitorService
     private readonly IAnalysisRecordQuery _records;
     private readonly IUserStore _users;
     private readonly ScheduleOptionsStore _scheduleOptions;
+    private readonly IUserDisplayNameService _displayNameService;
+    private readonly HostDayWorkflowService? _workflow;
+    private readonly StorageBackend? _backend;
+    private readonly Func<BatchRun, bool> _isHeld;
 
     /// <summary>執行超過這個時數仍未回報結束，視為異常中斷（而不是還在跑）</summary>
-    private static readonly TimeSpan StuckThreshold = TimeSpan.FromHours(6);
+    internal static readonly TimeSpan StuckThreshold = TimeSpan.FromHours(6);
 
     /// <summary>失敗主機清單的顯示上限——超過的部分只算數量，避免單一異常日把整頁撐爆</summary>
     private const int MaxFailedHostNames = 10;
 
     public RunMonitorService(BatchRunStore runs, IHostStore hosts, IAnalysisRecordQuery records, IUserStore users,
-        ScheduleOptionsStore scheduleOptions)
+        ScheduleOptionsStore scheduleOptions, IUserDisplayNameService displayNameService,
+        HostDayWorkflowService? workflow = null, StorageBackend? backend = null,
+        SchedulerRunState? schedulerState = null, AiAnalysisRunState? aiState = null)
     {
+        _isHeld = run => (schedulerState?.HoldsRun(run) ?? false) || (aiState?.HoldsRun(run) ?? false);
         _runs = runs;
         _hosts = hosts;
         _records = records;
         _users = users;
         _scheduleOptions = scheduleOptions;
+        _displayNameService = displayNameService;
+        _workflow = workflow;
+        _backend = backend;
     }
 
     /// <summary>主機清單以「有回報過的主機」與「已登記的主機」聯集為準：
@@ -40,8 +52,14 @@ public class RunMonitorService
     /// 判斷要走哪一套狀態邏輯。</summary>
     private List<HostRef> AllHosts(List<BatchRun> runs)
     {
-        var activeHosts = _hosts.GetAll().Where(h => h.Active).ToList();
+        var allHosts = _hosts.GetAll().ToList();
+        var activeHosts = allHosts.Where(h => h.Active).ToList();
         var byName = activeHosts
+            .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        // 停用的主機：每趟 BatchRun 都以站台機器名登記，只靠聯集會讓它一直回到總表、還被算成失敗。
+        // 留下參照，只在它當天真的跑過本機分析時才算入（見 CountsOnDate）。
+        var disabledByName = allHosts.Where(h => !h.Active)
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
@@ -50,74 +68,287 @@ public class RunMonitorService
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .Select(name => byName.TryGetValue(name, out var host)
                 ? new HostRef(name, host.HostId, host.Source)
-                : new HostRef(name, 0, "local"))
+                : disabledByName.TryGetValue(name, out var disabled)
+                    ? new HostRef(name, disabled.HostId, disabled.Source, Disabled: true)
+                    : new HostRef(name, 0, "local"))
             .ToList();
     }
 
-    public List<RunDaySummaryDto> GetDaySummaries(int days)
+    /// <summary>
+    /// 執行總表分頁取得（批次G）：以「最新的一頁為第 1 頁」切割，
+    /// 只計算當頁涵蓋日期的狀態，不先算全部再切片。
+    /// 每頁內部維持舊→新排序（前端 reverse 顯示）。
+    /// 每列是一個資料日 R（<see cref="RunDaySummaryDto.Date"/>）。下面的迴圈以排程處理日 D＝R+1 計算——
+    /// NetIQ／本機狀態本來就核對 D-1、執行時間就是 D 當天開跑的趟——輸出時把列標成 R，
+    /// PRTG 也取 R 的逐日統計，整列同一天（第 73 輪 F）。日期換算只在這個方法與 <see cref="GetDayDetailPage"/>。
+    /// </summary>
+    /// <param name="days">總天數（已 Clamp）</param>
+    /// <param name="page">頁碼（1 起算）</param>
+    /// <param name="pageSize">每頁天數（已 Clamp）</param>
+    public List<RunDaySummaryDto> GetDaySummaries(int days, int page, int pageSize)
     {
-        var runs = _runs.GetRecentRuns(days, hostNames: null);
-        var from = DateTime.Today.AddDays(-days + 1);
-        var hosts = AllHosts(runs);
-        var localEnabled = _scheduleOptions.Get().LocalAnalysisEnabled;
+        // 分頁邊界計算（新→舊切割）：第 1 頁 = 最近的日期，最後一頁 = 最舊的日期。
+        // 日期範圍：[錨點日-days+1, 錨點日]，共 days 天。錨點日＝DateTime.Today.AddDays(-1)（昨天），
+        // 今天不佔 days：今天已有取數趟時，第 1 頁多附一列（IsToday），否則使用者看不到今天手動或排程跑了多久；
+        // 還沒有任何趟就不出現（整列都是未執行，沒有資訊）。
+        // 第 page 頁涵蓋：跳過前 (page-1)*pageSize 個「最新」天後，取 pageSize 天。
+        // 以索引換算：索引 0 = 錨點日（昨天），索引 days-1 = 錨點日-days+1（舊到新）。
+        var anchor = DateTime.Today.AddDays(-1);
+        var skipFromEnd = (page - 1) * pageSize;           // 從錨點日往前跳過幾天
+        var pageCount = Math.Min(pageSize, days - skipFromEnd);  // 本頁實際天數
+        if (pageCount <= 0) return new List<RunDaySummaryDto>();
 
-        // 「執行日 D」對應「D-1 的分析紀錄是否存在」（NetIQ 與本機回補共用同一套對應，見 StatusOf），
-        // 窗口因此整體往前多帶一天。涵蓋全部主機（不只 NetIQ）——本機主機的回補 fallback 也要用
-        var recordDates = _records.ListHostDates(from.AddDays(-1), DateTime.Today.AddDays(-1));
+        // 本頁日期區間（舊→新，對應 for 迴圈方向）
+        var pageEnd = anchor.AddDays(-skipFromEnd);                          // 本頁最新日（含）
+        var pageFrom = pageEnd.AddDays(-pageCount + 1);                      // 本頁最舊日（含）
+
+        // 只取回本頁涵蓋的 BatchRun（錨點往前位移一天，需多取一天涵蓋本頁最舊日 [pageFrom, pageEnd]）
+        var windowDays = skipFromEnd + pageCount + 1;
+        // AI 排程的執行（JobType=ai）不進主機×日視角：它不是「哪台主機哪天跑了沒」的語意，
+        // 混入會讓 AllHosts 把執行主機當成一台幽靈主機列進總表（體檢輪）
+        var allRuns = _runs.GetRecentRuns(windowDays, hostNames: null);
+        var runs = allRuns.Where(r => r.JobType != BatchRun.JobTypeAi).ToList();
+
+        // 分析紀錄窗口：本頁日期 D 對應 D-1 的分析紀錄，多帶一天
+        var today = DateTime.Today;
+        var includeToday = page == 1 && runs.Any(r => r.StartedAt.Date == today);
+        var lastDate = includeToday ? today : pageEnd;
+        var recordFrom = pageFrom.AddDays(-1);
+        var recordTo = lastDate.AddDays(-1);
+        var recordDates = _records.ListHostDates(recordFrom, recordTo, logAnalysisOnly: true);
+        var attempts = ReadAttempts(recordFrom, recordTo, out var attemptsAvailable);
+        var runsById = runs.ToDictionary(run => run.RunId);
+        var runsIndex = new RunsByHostDay(runs);   // 天數 × 主機數的查找一次建好
+
+        var hosts = AllHosts(runs);
+        var scheduleOptions = _scheduleOptions.Get();
+        var localEnabled = scheduleOptions.LocalAnalysisEnabled;
 
         var summaries = new List<RunDaySummaryDto>();
-        for (var date = from; date <= DateTime.Today; date = date.AddDays(1))
+        for (var date = pageFrom; date <= lastDate; date = date.AddDays(1))
         {
             var dateStr = date.ToString("yyyy-MM-dd");
-            var summary = new RunDaySummaryDto { Date = dateStr, TotalHosts = hosts.Count };
+            var isToday = date == today;
+            var dataDate = date.AddDays(-1);
+            var summary = new RunDaySummaryDto
+            {
+                Date = dataDate.ToString("yyyy-MM-dd"),
+                RunDate = dateStr,
+                IsToday = isToday,
+                InProgress = isToday && runs.Any(r => r.StartedAt.Date == today && !r.FinishedAt.HasValue && _isHeld(r)),
+                // 與主機格同一個鍵（當天開跑）；AI 趟只進這裡，不進主機×日
+                Timing = RunDayTimingBuilder.Build(allRuns.Where(r => r.StartedAt.Date == date.Date).ToList())
+            };
             var failedHosts = new List<string>();
+            var rerunHosts = new List<string>();
+
+            // PRTG 欄取這一列的資料日 R（＝D-1）：一趟取數處理的是前一天的資料，多日回望則記在 PrtgDays 的各個資料日。
+            // 規則（在取數類執行中，依 StartedAt 由新到舊找第一個符合者）：
+            // 1. PrtgDays 非 null 且含 Date.Date == R 的一筆 → 用那筆的 Outcome；
+            // 2. 否則，PrtgDays 為 null（舊紀錄）且 StartedAt.Date == R.AddDays(1)（＝D）→ 用該執行的 PrtgOutcome（處理前一天）；
+            // 3. 都沒有 → null。
+            // 注意：PrtgDays 非 null 但不含 R 的執行不得落到第 2 條。
+            string? prtgOutcome = null;
+            int? prtgFindings = null;
+            int? prtgTargetSensors = null;
+            string? prtgNote = null;
+            foreach (var run in runs.Where(r => r.JobType != BatchRun.JobTypeAi).OrderByDescending(r => r.StartedAt))
+            {
+                if (run.PrtgDays != null)
+                {
+                    var dayStat = run.PrtgDays.FirstOrDefault(d => d.Date.Date == dataDate.Date);
+                    if (dayStat != null)
+                    {
+                        prtgOutcome = dayStat.Outcome;
+                        prtgFindings = dayStat.Findings;
+                        prtgTargetSensors = dayStat.TargetSensors;
+                        prtgNote = dayStat.Note;
+                        break;
+                    }
+                }
+                else if (run.StartedAt.Date == date.Date)
+                {
+                    prtgOutcome = run.PrtgOutcome;
+                    // 早退（未啟用／憑證不可用）沒有逐日統計，原因在趟次層
+                    prtgNote = run.PrtgOutcomeNote;
+                    break;
+                }
+            }
+            summary.PrtgOutcome = prtgOutcome;
+            summary.PrtgFindings = prtgFindings;
+            summary.PrtgTargetSensors = prtgTargetSensors;
+            summary.PrtgNote = prtgNote;
 
             foreach (var host in hosts)
             {
-                var dayRuns = RunsForHostOnDate(runs, host.HostName, dateStr);
-                var status = StatusOf(host, dayRuns, date, recordDates, localEnabled);
+                var dayRuns = RunsForHostOnDate(runsIndex, host.HostName, dateStr);
+                if (!CountsOnDate(host, dayRuns)) continue;
+                summary.TotalHosts++;
+                var status = StatusOf(host, dayRuns, date, recordDates, localEnabled, attempts, attemptsAvailable, runsById);
 
                 switch (status)
                 {
-                    case "success": summary.SuccessCount++; break;
+                    case BatchRunStatus.Success: summary.SuccessCount++; break;
                     case "backfilled": summary.BackfilledCount++; break;
-                    case "warning": summary.WarningCount++; break;
-                    case "failed": summary.FailedCount++; failedHosts.Add(host.HostName); break;
-                    case "stuck": summary.StuckCount++; failedHosts.Add(host.HostName); break;
-                    case "running": summary.RunningCount++; break;
+                    case BatchRunStatus.Warning: summary.WarningCount++; break;
+                    case BatchRunStatus.Failed: summary.FailedCount++; failedHosts.Add(host.HostName); rerunHosts.Add(host.HostName); break;
+                    case BatchRunStatus.Stuck: summary.StuckCount++; failedHosts.Add(host.HostName); rerunHosts.Add(host.HostName); break;
+                    case BatchRunStatus.Running: summary.RunningCount++; break;
                     // 已停止不列失敗主機清單——那是使用者的明確操作，缺漏日下次執行自動回補
-                    case "stopped": summary.StoppedCount++; break;
+                    case BatchRunStatus.Stopped: summary.StoppedCount++; break;
                     case "local_disabled": summary.LocalDisabledCount++; break;
-                    default: summary.NotRunCount++; break;
+                    // 空資料等複查：不是漏跑，不進「未執行」
+                    case "recheck": summary.RecheckCount++; break;
+                    default:
+                        summary.NotRunCount++;
+                        // 今天那一列的未執行是「尚未處理」，不是漏跑，不列入補跑
+                        if (!isToday) rerunHosts.Add(host.HostName);
+                        break;
                 }
             }
 
+            if (isToday) summary.PendingSummary = BuildPendingSummary(runs, today);
+            // 複查說明只寫在「還在進行的那一天」：過去的列留著待複查，代表當天沒排進窗口，寫時刻沒有意義（與逐主機明細同一判定）
+            if (date.Date == ScheduleCalculator.LiveRunDay(DateTime.Now, scheduleOptions.Windows) && summary.RecheckCount > 0)
+                summary.RecheckNote = RecheckTiming(scheduleOptions.Enabled,
+                    scheduleOptions.Enabled ? ScheduleCalculator.NextEmptyRecheckAt(DateTime.Now, scheduleOptions.Windows, runs) : null);
+            var catchUp = CatchUpRuns(runs, runsById, attempts, hosts, dataDate.Date);
+            summary.CatchUpStartedAt = catchUp.Take(MaxCatchUpRuns).ToList();
+            summary.CatchUpMore = Math.Max(0, catchUp.Count - MaxCatchUpRuns);
             summary.FailedHostNames = failedHosts.Take(MaxFailedHostNames).ToList();
             summary.OtherFailedCount = Math.Max(0, failedHosts.Count - MaxFailedHostNames);
+            summary.RerunHostCount = rerunHosts.Count;
+            summary.RerunHostNames = rerunHosts.Count <= MaxRerunHostNames ? rerunHosts : new List<string>();
+            summary.Conclusion = RunDayConclusion.Build(summary);
             summaries.Add(summary);
         }
 
         return summaries;
     }
 
-    public List<RunDayHostStatusDto> GetDayDetail(DateTime date)
+    /// <summary>「補跑這些主機」最多帶入幾台主機名；超過時改以全部主機＋只補跑失敗或未執行（<see cref="RunDaySummaryDto.RerunHostNames"/>）</summary>
+    public const int MaxRerunHostNames = 200;
+
+    /// <summary>總表「另於…補跑」最多列幾趟（其餘寫「等 N 趟」）</summary>
+    private const int MaxCatchUpRuns = 2;
+
+    /// <summary>
+    /// 資料日 <paramref name="dataDate"/> 由「排程處理日（隔天）以外」開跑的趟：NetIQ 主機日回執指向的趟、
+    /// PRTG 逐日統計含這一天的趟。只用既有的兩種連結；本機分析沒有「哪一趟處理了哪天」的紀錄，不列。
+    /// 回執指向的趟不在本次讀取的執行紀錄內（已過保留期或窗口外）時略過。回傳開始時刻、新到舊、已去重。
+    /// 趟屬於哪一天以所屬排程窗口的開始日為準（<see cref="BatchRun.WindowInstanceStart"/>，沒有才用開跑日）：
+    /// 跨午夜窗口過了午夜的續跑與空資料複查仍是處理日那個窗口的工作，不算補跑。
+    /// </summary>
+    private static List<DateTime> CatchUpRuns(List<BatchRun> runs, IReadOnlyDictionary<long, BatchRun> runsById,
+        IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, List<HostRef> hosts, DateTime dataDate)
     {
+        var scheduledDay = dataDate.AddDays(1);
+        var found = new Dictionary<long, DateTime>();
+        foreach (var host in hosts.Where(h => h.Source == "netiq" && h.HostId > 0))
+        {
+            if (attempts.TryGetValue((host.HostId, dataDate), out var receipt) &&
+                runsById.TryGetValue(receipt.RunId, out var run) && WindowDay(run) != scheduledDay)
+                found[run.RunId] = run.StartedAt;
+        }
+        foreach (var run in runs)
+        {
+            if (WindowDay(run) != scheduledDay && run.PrtgDays?.Any(d => d.Date.Date == dataDate) == true)
+                found[run.RunId] = run.StartedAt;
+        }
+        return found.Values.OrderByDescending(t => t).ToList();
+    }
+
+    private static DateTime WindowDay(BatchRun run) => (run.WindowInstanceStart ?? run.StartedAt).Date;
+
+    /// <summary>今天列的「最後一趟結束時尚有」：取今天開跑、已結束或已判定異常中斷的最後一趟；
+    /// 沒有符合的趟、或最後一趟沒有待補事項時回 null。</summary>
+    private static string? BuildPendingSummary(List<BatchRun> runs, DateTime today)
+    {
+        // 今天有新一趟還在跑（未結束也未判定異常中斷）：上一趟的「尚有」已過時，先不顯示
+        if (runs.Any(r => r.JobType != BatchRun.JobTypeAi && r.StartedAt.Date == today && !r.FinishedAt.HasValue && !r.Interrupted)) return null;
+        var last = runs
+            .Where(r => r.JobType != BatchRun.JobTypeAi && r.StartedAt.Date == today && (r.FinishedAt.HasValue || r.Interrupted))
+            .OrderByDescending(r => r.StartedAt)
+            .FirstOrDefault();
+        if (last == null) return null;
+        if (last.Interrupted) return "最後一趟異常中斷";
+        var resume = RunResume.Of(last);
+        return resume.HasWork ? "最後一趟結束時尚有：" + resume.Describe() : null;
+    }
+
+    /// <summary>
+    /// 單日逐主機狀態的一頁（執行總表展開某日）：排序與分頁在伺服器端，工作流狀態只讀當頁主機——
+    /// 3000 台時整份回傳約數 MB、逐台讀工作流是 3000 次往返。排序鍵與語意同前端原本的表頭排序
+    /// （null／沒跑過的排最前、降冪為整體反轉）；以「整體工作流」排序時才需要讀全部主機的工作流。
+    /// <paramref name="status"/> 只列該狀態的主機（總數跟著篩選）；不帶時列全部。
+    /// 內部以排程處理日（隔天）計算、輸出標資料日，與總表同一套換算。
+    /// </summary>
+    public PagedResult<RunDayHostStatusDto> GetDayDetailPage(DateTime dataDate, int? page, int? pageSize, string? sort, string? dir,
+        string? status = null)
+    {
+        var sortKey = sort is "status" or "workflowComplete" or "daysAnalyzed" or "errorCount" ? sort : "hostName";
+        var rows = BuildDayRows(dataDate, withWorkflow: sortKey == "workflowComplete");
+        if (!string.IsNullOrEmpty(status)) rows = rows.Where(r => r.Dto.Status == status).ToList();
+        IEnumerable<RunDayHostStatusDto> ordered = sortKey switch
+        {
+            "status" => rows.Select(r => r.Dto).OrderBy(d => d.Status, StringComparer.Ordinal),
+            "workflowComplete" => rows.Select(r => r.Dto).OrderBy(d => d.WorkflowComplete is { } c ? (c ? 1 : 0) : -1),
+            "daysAnalyzed" => rows.Select(r => r.Dto).OrderBy(d => d.RunId != null ? d.DaysAnalyzed : -1),
+            "errorCount" => rows.Select(r => r.Dto).OrderBy(d => d.RunId != null ? d.ErrorCount : -1),
+            _ => rows.Select(r => r.Dto).OrderBy(d => d.HostName, StringComparer.Ordinal)
+        };
+        var list = ordered.ToList();
+        if (string.Equals(dir, "desc", StringComparison.OrdinalIgnoreCase)) list.Reverse();
+
+        var (p, size) = Paging.Normalize(page ?? 1, pageSize ?? 20);
+        var items = list.Skip((p - 1) * size).Take(size).ToList();
+        if (sortKey != "workflowComplete")
+        {
+            var hostIds = rows.ToDictionary(r => r.Dto, r => r.Host.HostId, ReferenceEqualityComparer.Instance);
+            var recordDate = dataDate.Date;
+            foreach (var dto in items)
+                if (hostIds[dto] is var hostId && hostId > 0) ApplyWorkflow(dto, _workflow?.Get(hostId, recordDate));
+        }
+        return new PagedResult<RunDayHostStatusDto> { Items = items, Page = p, PageSize = size, Total = list.Count };
+    }
+
+    private List<(HostRef Host, RunDayHostStatusDto Dto)> BuildDayRows(DateTime dataDate, bool withWorkflow)
+    {
+        var date = dataDate.Date.AddDays(1);
         // GetRecentRuns 的窗口是 [Today-days+1, Today]；用「到這天為止經過的天數」當窗口大小，
         // 剛好含括目標日期，再於 RunsForHostOnDate 篩到那一天。日期在未來時窗口最小取 1。
         var windowDays = Math.Max(1, (DateTime.Today - date.Date).Days + 1);
-        var runs = _runs.GetRecentRuns(windowDays, hostNames: null);
+        var runs = _runs.GetRecentRuns(windowDays, hostNames: null)
+            .Where(r => r.JobType != BatchRun.JobTypeAi).ToList();   // 同 GetDaySummaries：AI 執行不進主機×日視角
         var dateStr = date.ToString("yyyy-MM-dd");
         var hosts = AllHosts(runs);
         var localEnabled = _scheduleOptions.Get().LocalAnalysisEnabled;
-        var recordDates = _records.ListHostDates(date.AddDays(-1), date.AddDays(-1));
+        var recordDate = date.AddDays(-1);
+        var recordDates = _records.ListHostDates(recordDate, recordDate, logAnalysisOnly: true);
+        var attempts = ReadAttempts(recordDate, recordDate, out var attemptsAvailable);
+        var runsById = runs.ToDictionary(run => run.RunId);
+        var runsIndex = new RunsByHostDay(runs);
+        var histories = ReadHistories(recordDate);
+        var scheduleOptions = _scheduleOptions.Get();
+        // 複查時刻只對「還在進行的那一天」的格子有意義（過去的格子留著待複查，代表當天沒排進窗口）；
+        // 那一天由 LiveRunDay 判定（跨午夜窗口過了午夜仍是開跑日那一列）
+        var recheckNote = EmptyRecheckNote(scheduleOptions.Enabled,
+            date.Date == ScheduleCalculator.LiveRunDay(DateTime.Now, scheduleOptions.Windows) ? ScheduleCalculator.NextEmptyRecheckAt(DateTime.Now, scheduleOptions.Windows, runs) : null);
 
-        return hosts.Select(host =>
+        var shown = hosts.Where(host => CountsOnDate(host, RunsForHostOnDate(runsIndex, host.HostName, dateStr))).ToList();
+        // 以整體工作流排序時要每台主機的工作流：分段批次讀取（3000 台約 6 次往返），不是逐台各一次；
+        // 其他排序不需要全部主機的工作流，維持只讀當頁（見 GetDayDetailPage）
+        var workflows = withWorkflow && _workflow != null
+            ? _workflow.GetMany(shown.Where(host => host.HostId > 0).Select(host => (host.HostId, recordDate)))
+            : null;
+
+        return shown.Select(host =>
         {
-            var dayRuns = RunsForHostOnDate(runs, host.HostName, dateStr);
+            var dayRuns = RunsForHostOnDate(runsIndex, host.HostName, dateStr);
             var cell = host.Source == "netiq"
-                ? NetiqCell(host, date, recordDates)
+                ? NetiqCell(host, date, recordDates, attempts, attemptsAvailable, runsById)
                 : LocalCell(host, dateStr, dayRuns, date, recordDates, localEnabled);
-            return new RunDayHostStatusDto
+            var dto = new RunDayHostStatusDto
             {
                 HostName = host.HostName,
                 Status = cell.Status,
@@ -128,24 +359,121 @@ public class RunMonitorService
                 WarnCount = cell.WarnCount,
                 ErrorCount = cell.ErrorCount,
                 AiFailures = cell.AiFailures,
-                RunCount = cell.RunCount
+                RunCount = cell.RunCount,
+                Legacy = cell.Legacy,
+                StatusNote = NetiqStatusNote(host, recordDate, histories, recheckNote)
             };
+            if (workflows != null && host.HostId > 0)
+                ApplyWorkflow(dto, workflows.TryGetValue((host.HostId, recordDate.Date), out var workflow) ? workflow : null);
+            return (host, dto);
         }).ToList();
+    }
+
+    /// <summary>主機日工作流的各腿狀態填進列（沒有工作流紀錄時維持 null）</summary>
+    private static void ApplyWorkflow(RunDayHostStatusDto dto, HostDayWorkflowState? workflow)
+    {
+        if (workflow == null) return;
+        dto.DecisionVersion = workflow.DecisionVersion;
+        dto.ParentWorkflowState = workflow.Parent.ToString().ToLowerInvariant();
+        // 停用有兩種：全站未啟用 PRTG（顯示「停用」）與這個主機日永遠不會併入 PRTG（本機來源等，顯示「不適用」）
+        dto.PrtgWorkflowState = workflow.Prtg == WorkflowLegState.Disabled &&
+            workflow.PrtgFailure == HostDayWorkflowState.PrtgNotApplicableReason
+            ? "not-required" : workflow.Prtg.ToString().ToLowerInvariant();
+        dto.PrtgReadinessState = workflow.PrtgReadinessState;
+        dto.WorkflowRecoveryState = workflow.IsRecoveryWaiting ? "waiting" : null;
+        dto.WorkflowRecoveryReason = workflow.RecoveryWaitingReason;
+        dto.AiWorkflowState = workflow.Ai.ToString().ToLowerInvariant();
+        dto.CaseWorkflowState = workflow.CaseState.ToString().ToLowerInvariant();
+        dto.MailWorkflowState = !workflow.MailPlanClosed ? "pending" :
+            workflow.MailIntents.Length == 0 ? "none" :
+            workflow.MailIsComplete ? "smtp-accepted" :
+            workflow.MailFailedParts.Length > 0 || workflow.MailDeliveredParts.Length > 0 ? "partial" : "pending";
+        dto.WorkflowComplete = workflow.IsComplete;
+        dto.WorkflowOutcome = workflow.WorkflowOutcome;
     }
 
     /// <summary>NetIQ 主機沒有個別 <see cref="BatchRun"/>（管線只登記彙總的一筆，見類別註解），
     /// 「該日是否有分析紀錄」是唯一可用的執行代理指標：分析紀錄的日期是「執行日前一天」
     /// （管線在晚上跑，回補的是昨天的缺漏日，見 <c>NetiqPipelineService</c>）。
-    /// 只能判斷 success／none 兩態——沒有個別失敗/警告訊號可用：分析失敗時管線刻意不寫入紀錄，
-    /// 下次自動重試（與「沒跑」在資料面完全等價，這是誠實的合併，不是遺漏）。</summary>
-    private static string StatusOf(HostRef host, List<BatchRun> dayRuns, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled) =>
-        host.Source == "netiq" ? NetiqStatus(host, date, recordDates) : LocalStatus(host, dayRuns, date, recordDates, localEnabled);
+    /// 最新取數狀態以持久化主機日收據為準；成功仍須有分析紀錄，失敗不製造父紀錄。
+    /// 舊版沒有收據的日期沿用紀錄存在與否，損壞收據則顯示警告，不冒稱健康。</summary>
+    private IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> ReadAttempts(
+        DateTime from, DateTime to, out bool available)
+    {
+        available = true;
+        if (_backend == null) return new Dictionary<(long, DateTime), NetiqSourceAttempt.Receipt>();
+        try { return NetiqSourceAttempt.ReadLatest(_backend, from, to); }
+        catch (InvalidDataException) { available = false; return new Dictionary<(long, DateTime), NetiqSourceAttempt.Receipt>(); }
+    }
 
-    private static string NetiqStatus(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates) =>
-        recordDates.Contains((host.HostId, date.AddDays(-1).Date)) ? "success" : "none";
+    private IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.AttemptHistory> ReadHistories(DateTime date)
+    {
+        if (_backend == null) return new Dictionary<(long, DateTime), NetiqSourceAttempt.AttemptHistory>();
+        try { return NetiqSourceAttempt.ReadHistory(_backend, date, date, DateTime.Today); }
+        catch (InvalidDataException) { return new Dictionary<(long, DateTime), NetiqSourceAttempt.AttemptHistory>(); }
+    }
 
-    private static RunDayHostStatusDto NetiqCell(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates) =>
-        new() { Status = NetiqStatus(host, date, recordDates) };
+    /// <summary>格子上要讓人看得懂的那句話：空資料等複查、自動重查已放棄（否則是一個永遠的黃燈，看不出該手動補跑）。</summary>
+    private static string? NetiqStatusNote(HostRef host, DateTime date,
+        IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.AttemptHistory> histories, string recheckNote)
+    {
+        if (host.Source != "netiq" || !histories.TryGetValue((host.HostId, date.Date), out var history)) return null;
+        // 空資料待複查不受自動重查上限限制（NetiqAttemptStatus.AutoRetryExhausted），一律寫複查說明
+        if (history.LatestStatus == NetiqAttemptStatus.EmptyOnce) return recheckNote;
+        if (!NetiqAttemptStatus.LedgerNeedsRetry(history.LatestStatus) || !NetiqAttemptStatus.AutoRetryExhausted(history)) return null;
+        // 失敗類的上限按日計，明天還會再試；只有截斷類是真的不再自動查
+        return NetiqAttemptStatus.IsTruncated(history.LatestStatus) ? "已放棄自動重查，請手動補跑" : "今天的自動重查已用完，明天會再試";
+    }
+
+    /// <summary>空資料待複查何時再查：排程未啟用、同窗口內排得進（寫時刻）、排不進（等下一窗口）三種；時刻只由 NextEmptyRecheckAt 算。
+    /// 總表「空資料待複查」欄直接用它（欄名已說明是空資料），逐主機明細用 <see cref="EmptyRecheckNote"/>。</summary>
+    internal static string RecheckTiming(bool scheduleEnabled, DateTime? recheckAt) =>
+        !scheduleEnabled ? "排程未啟用，不會自動複查"
+        : recheckAt is { } at ? $"約 {at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)} 複查"
+        : "下一窗口複查";
+
+    /// <summary>逐主機明細的狀態說明：「空資料，」＋<see cref="RecheckTiming"/>。</summary>
+    internal static string EmptyRecheckNote(bool scheduleEnabled, DateTime? recheckAt) =>
+        "空資料，" + RecheckTiming(scheduleEnabled, recheckAt);
+
+    private string StatusOf(HostRef host, List<BatchRun> dayRuns, DateTime date,
+        HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled,
+        IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable,
+        IReadOnlyDictionary<long, BatchRun> runsById) =>
+        host.Source == "netiq" ? NetiqStatus(host, date, recordDates, attempts, attemptsAvailable, runsById) : LocalStatus(host, dayRuns, date, recordDates, localEnabled);
+
+    private string NetiqStatus(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates,
+        IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable,
+        IReadOnlyDictionary<long, BatchRun> runsById)
+    {
+        var key = (host.HostId, date.AddDays(-1).Date);
+        if (!attemptsAvailable) return BatchRunStatus.Warning;
+        if (attempts.TryGetValue(key, out var latest))
+        {
+            return latest.Status switch
+            {
+                NetiqAttemptStatus.Failed => BatchRunStatus.Failed,
+                NetiqAttemptStatus.Stopped => BatchRunStatus.Stopped,
+                NetiqAttemptStatus.Running when runsById.TryGetValue(latest.RunId, out var run) && run.FinishedAt.HasValue =>
+                    run.Stopped ? BatchRunStatus.Stopped : run.ExitCode != 0 || run.ErrorCount > 0 ? BatchRunStatus.Failed : BatchRunStatus.Warning,
+                NetiqAttemptStatus.Running when runsById.TryGetValue(latest.RunId, out var heldRun) && _isHeld(heldRun) => BatchRunStatus.Running,
+                NetiqAttemptStatus.Running when DateTime.UtcNow - latest.AttemptAtUtc > StuckThreshold => BatchRunStatus.Stuck,
+                NetiqAttemptStatus.Running => BatchRunStatus.Running,
+                NetiqAttemptStatus.Partial or NetiqAttemptStatus.RetainedIncomplete => BatchRunStatus.Warning,
+                // 沒有分析紀錄、等下一趟複查：還沒定案，不算失敗也不算警告（說明在 StatusNote）
+                NetiqAttemptStatus.EmptyOnce => "recheck",
+                NetiqAttemptStatus.Success when recordDates.Contains(key) => BatchRunStatus.Success,
+                NetiqAttemptStatus.Success => BatchRunStatus.Warning,
+                _ => BatchRunStatus.Warning
+            };
+        }
+        return recordDates.Contains(key) ? BatchRunStatus.Success : "none";
+    }
+
+    private RunDayHostStatusDto NetiqCell(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates,
+        IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable,
+        IReadOnlyDictionary<long, BatchRun> runsById) =>
+        new() { Status = NetiqStatus(host, date, recordDates, attempts, attemptsAvailable, runsById) };
 
     /// <summary>
     /// 本機主機的執行日狀態（§3）：有 BatchRun 時照原本的 exit code／錯誤計數判定；
@@ -154,9 +482,10 @@ public class RunMonitorService
     /// 於是被回補的其他日期原本會誤顯示「未執行」。存在則標「backfilled」（已回補），不冒充
     /// success——「當天真的有跑」與「後來補的資料」要分得出來，符合本頁誠實原則。
     /// </summary>
-    private static string LocalStatus(HostRef host, List<BatchRun> dayRuns, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled)
+    private string LocalStatus(HostRef host, List<BatchRun> dayRuns, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled)
     {
-        if (dayRuns.Count > 0) return StatusOf(dayRuns);
+        var localRuns = LocalRuns(dayRuns);
+        if (localRuns.Count > 0) return StatusOf(localRuns);
         if (HasBackfilledRecord(host, date, recordDates)) return "backfilled";
         // 本機分析已停用（回饋十八輪批次D）：停用後本機主機格顯示停用狀態、不冒充「未執行」——
         // 「設定行為」與「漏跑」是完全不同的事，混在同一格會讓人每天誤判排程壞了。
@@ -165,12 +494,13 @@ public class RunMonitorService
         return localEnabled ? "none" : "local_disabled";
     }
 
-    private static RunDayHostStatusDto LocalCell(
+    private RunDayHostStatusDto LocalCell(
         HostRef host, string dateStr, List<BatchRun> dayRuns, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled)
     {
         // 有 BatchRun：完整 cell（含 runId／計數，供「檢視執行」）。沒有：回補 fallback 只有狀態，
         // 沒有可連到的單次執行紀錄（回補的執行紀錄掛在觸發當天那台，不是這個日期格）
-        if (dayRuns.Count > 0) return BuildCell(dateStr, dayRuns);
+        var localRuns = LocalRuns(dayRuns);
+        if (localRuns.Count > 0) return BuildCell(dateStr, localRuns);
         return new RunDayHostStatusDto
         {
             Status = LocalStatus(host, dayRuns, date, recordDates, localEnabled)
@@ -183,33 +513,88 @@ public class RunMonitorService
     private static bool HasBackfilledRecord(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates) =>
         host.HostId > 0 && recordDates.Contains((host.HostId, date.AddDays(-1).Date));
 
-    private sealed record HostRef(string HostName, long HostId, string Source);
+    private sealed record HostRef(string HostName, long HostId, string Source, bool Disabled = false);
 
-    private static List<BatchRun> RunsForHostOnDate(List<BatchRun> runs, string hostName, string dateStr) =>
-        runs.Where(r => string.Equals(r.HostName, hostName, StringComparison.OrdinalIgnoreCase) &&
-                        r.StartedAt.ToString("yyyy-MM-dd") == dateStr)
-            .OrderByDescending(r => r.StartedAt)
-            .ToList();
+    /// <summary>停用的主機只在當天真的跑過本機分析時才算入總表；其他主機每天都算（「從來沒跑過」正是要被看到的）。</summary>
+    private static bool CountsOnDate(HostRef host, List<BatchRun> dayRuns) =>
+        !host.Disabled || dayRuns.Any(r => !HasPhases(r) || LocalPhase(r) != null);
 
-    private static string StatusOf(List<BatchRun> dayRuns) => BuildCell("", dayRuns).Status;
+    private static bool HasPhases(BatchRun run) => run.Phases is { Count: > 0 };
 
-    /// <summary>單筆 BatchRun 的狀態判定（回饋十七輪批次F-3 抽出，原本內嵌在 BuildCell 裡）：
-    /// 執行紀錄分頁（GetRunList）需要對每一筆 BatchRun 各自判定，不像 BuildCell 只取「當天最新一筆」
-    /// 代表整天。抽出單點化，避免兩處各自維護一份判定邏輯而漂移。</summary>
-    private static string ComputeStatus(BatchRun run)
+    private static RunPhaseRecord? LocalPhase(BatchRun run) =>
+        run.Phases?.LastOrDefault(p => p.Key == RunTimingPhases.Local);
+
+    /// <summary>
+    /// 算入本機格的趟：有本機階段的、升級前沒有階段資料的、還沒結束或中斷的（階段可能還沒開始）。
+    /// 只跑 NetIQ、本機被略過的趟與這台主機的本機狀態無關，不得拿它的結果蓋掉本機格。
+    /// </summary>
+    private static List<BatchRun> LocalRuns(List<BatchRun> dayRuns) =>
+        dayRuns.Where(r => !HasPhases(r) || LocalPhase(r) != null || !r.FinishedAt.HasValue || r.Interrupted).ToList();
+
+    /// <summary>
+    /// 本機格的狀態看本機階段，不看整趟：整趟狀態含 NetIQ 與 PRTG 的錯誤（憑證解不開、Sentinel 401），
+    /// 拿它當本機狀態會把沒出問題的本機算成失敗。執行中與異常中斷仍以整趟為準；升級前沒有階段資料也是。
+    /// </summary>
+    private string LocalRunStatus(BatchRun run)
     {
-        // Stopped 優先於 exit code／錯誤計數判定（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.4）：
-        // 優雅停止是「已停止」不是「失敗」；停止前累積的警告/錯誤仍顯示在各自的計數欄，不會被藏起來
-        if (run.FinishedAt == null)
-            return DateTime.Now - run.StartedAt > StuckThreshold ? "stuck" : "running";
-        if (run.Stopped) return "stopped";
-        if (run.ExitCode != 0) return "failed";
-        if (run.ErrorCount > 0) return "failed";
-        if (run.WarnCount > 0 || run.AiFailures > 0) return "warning";
-        return "success";
+        var whole = BatchRunStatus.Compute(run, DateTime.Now, StuckThreshold, _isHeld(run));
+        if (whole is BatchRunStatus.Running or BatchRunStatus.Stuck) return whole;
+        return LocalPhase(run)?.Outcome switch
+        {
+            RunPhaseOutcomes.Success or RunPhaseOutcomes.Skipped =>
+                run.LocalDaysFailed > 0 ? BatchRunStatus.Warning : BatchRunStatus.Success,
+            RunPhaseOutcomes.Partial => BatchRunStatus.Warning,
+            RunPhaseOutcomes.Failed => BatchRunStatus.Failed,
+            RunPhaseOutcomes.Stopped => BatchRunStatus.Stopped,
+            _ => whole
+        };
     }
 
-    private static RunDayHostStatusDto BuildCell(string date, List<BatchRun> dayRuns)
+    /// <summary>
+    /// 以（主機名不分大小寫, 處理日字串）為鍵的執行紀錄查找表，清單內依開始時間由新到舊（穩定排序，同時間維持來源順序）。
+    /// 日期鍵與舊做法相同：<c>StartedAt.ToString("yyyy-MM-dd")</c>（處理日，不是資料日）。
+    /// </summary>
+    private sealed class RunsByHostDay
+    {
+        private sealed class KeyComparer : IEqualityComparer<(string Host, string Day)>
+        {
+            public bool Equals((string Host, string Day) a, (string Host, string Day) b) =>
+                string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Day == b.Day;
+            public int GetHashCode((string Host, string Day) k) =>
+                HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(k.Host ?? ""), k.Day);
+        }
+
+        private readonly Dictionary<(string Host, string Day), List<BatchRun>> _map = new(new KeyComparer());
+
+        public RunsByHostDay(List<BatchRun> runs)
+        {
+            foreach (var run in runs)
+            {
+                var key = (run.HostName, run.StartedAt.ToString("yyyy-MM-dd"));
+                if (!_map.TryGetValue(key, out var list)) _map[key] = list = new List<BatchRun>();
+                list.Add(run);
+            }
+            foreach (var key in _map.Keys.ToList())
+                _map[key] = _map[key].OrderByDescending(r => r.StartedAt).ToList();
+        }
+
+        public List<BatchRun> Get(string hostName, string dateStr) =>
+            _map.TryGetValue((hostName, dateStr), out var list) ? list : new List<BatchRun>();
+    }
+
+    private static List<BatchRun> RunsForHostOnDate(RunsByHostDay index, string hostName, string dateStr) =>
+        index.Get(hostName, dateStr);
+
+    private string StatusOf(List<BatchRun> dayRuns) => BuildCell("", dayRuns).Status;
+
+    /// <summary>
+    /// 單筆執行的狀態（與列表、詳情同一份判定）。診斷匯出逐趟分類時使用，
+    /// 「本行程是否仍持有這筆」的判斷在這個服務內，匯出不重寫一份。
+    /// </summary>
+    public string StatusOfRun(BatchRun run, DateTime now) =>
+        BatchRunStatus.Compute(run, now, StuckThreshold, _isHeld(run));
+
+    private RunDayHostStatusDto BuildCell(string date, List<BatchRun> dayRuns)
     {
         if (dayRuns.Count == 0)
         {
@@ -222,7 +607,8 @@ public class RunMonitorService
 
         return new RunDayHostStatusDto
         {
-            Status = ComputeStatus(latest),
+            Status = LocalRunStatus(latest),
+            Legacy = !HasPhases(latest),
             RunId = latest.RunId,
             StartedAt = latest.StartedAt,
             FinishedAt = latest.FinishedAt,
@@ -237,7 +623,8 @@ public class RunMonitorService
     public RunDetailDto GetDetail(long runId)
     {
         var run = _runs.GetRun(runId) ?? throw DomainException.NotFound("找不到這次執行紀錄。");
-        var logs = _runs.GetLogs(runId);
+        // AI JSON 失敗診斷行只給匯出用（內容是整段回覆片段），不在執行詳情顯示
+        var logs = _runs.GetLogs(runId).Where(l => !IsDiagnosticsOnly(l)).ToList();
 
         return new RunDetailDto
         {
@@ -245,6 +632,11 @@ public class RunMonitorService
             HostName = run.HostName,
             StartedAt = run.StartedAt,
             FinishedAt = run.FinishedAt,
+            Status = BatchRunStatus.Compute(run, DateTime.Now, StuckThreshold, _isHeld(run)),
+            Interrupted = run.Interrupted,
+            Phases = RunPhaseDto.From(run.Phases),
+            MemoryStart = RunMemoryMarkDto.From(run.MemoryStart),
+            MemoryEnd = RunMemoryMarkDto.From(run.MemoryEnd),
             ExitCode = run.ExitCode,
             Stopped = run.Stopped,
             AppVersion = run.AppVersion,
@@ -254,10 +646,32 @@ public class RunMonitorService
             AiFailures = run.AiFailures,
             WarnCount = run.WarnCount,
             ErrorCount = run.ErrorCount,
-            DurationSeconds = run.FinishedAt.HasValue
-                ? (int)(run.FinishedAt.Value - run.StartedAt).TotalSeconds
-                : null,
-            TriggerText = TriggerText(run.Trigger),
+            DurationSeconds = RunDurationSeconds(run),
+            TriggerText = RunTriggerText.Of(run.Trigger ?? "console", _displayNameService, _users),
+            LocalDaysAnalyzed = run.LocalDaysAnalyzed,
+            LocalDaysFailed = run.LocalDaysFailed,
+            NetiqDaysAnalyzed = run.NetiqDaysAnalyzed,
+            NetiqDaysFailed = run.NetiqDaysFailed,
+            NetiqHostsSkipped = run.NetiqHostsSkipped,
+            Scope = run.Scope,
+            PrtgOutcome = run.PrtgOutcome,
+            PrtgOutcomeNote = run.PrtgOutcomeNote,
+            PrtgSensorsFetched = run.PrtgSensorsFetched,
+            PrtgStrategy = run.PrtgStrategy,
+            PrtgSensorsFailed = run.PrtgSensorsFailed,
+            PrtgTriggeredHosts = run.PrtgTriggeredHosts,
+            PrtgDays = run.PrtgDays?.Select(d => new PrtgDayStatDto
+            {
+                Date = d.Date,
+                Outcome = d.Outcome,
+                Findings = d.Findings,
+                AttributedHosts = d.AttributedHosts,
+                MapAvailable = d.MapAvailable,
+                TriggerHosts = d.TriggerHosts,
+                TargetSensors = d.TargetSensors,
+                FailedSensors = d.FailedSensors,
+                Note = d.Note
+            }).ToList(),
             Logs = logs.Select(l => new RunLogDto
             {
                 LoggedAt = l.LoggedAt,
@@ -270,63 +684,84 @@ public class RunMonitorService
     }
 
     /// <summary>
-    /// 「誰跑的」（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.4）：null／"console" 是舊紀錄或批次 exe
-    /// 直接執行（升級前唯一的觸發來源，統一顯示「工作排程器」，語意等價且不驚動既有部署）；
-    /// "schedule" 是 Web 排程觸發；"manual:{帳號}" 是 Web 手動觸發。
-    /// </summary>
-    private string TriggerText(string? trigger) => trigger switch
-    {
-        null or "" or "console" => "工作排程器",
-        "schedule" => "排程",
-        _ when trigger.StartsWith("manual:", StringComparison.Ordinal) =>
-            $"手動（{NameFormat.FormatAccount(_users, trigger["manual:".Length..])}）",
-        _ => trigger
-    };
-
-    /// <summary>
     /// 執行紀錄（回饋十七輪批次F-3）：每一筆 BatchRun 原始資料的扁平清單，依開始時間新到舊。
     /// 與「執行總表」（按日期彙總每台主機的最新一筆）不同——這裡逐筆列出，含同一天內的多次
     /// 手動重跑，回答的是「每一次執行本身的細節」而非「這一天整體狀況」。
     /// </summary>
+    /// <summary>異常中斷的結束時刻是站台重啟時刻，算出來含整段停機，所以不給耗時</summary>
+    private static int? RunDurationSeconds(BatchRun run) =>
+        run.FinishedAt.HasValue && !run.Interrupted
+            ? (int)(run.FinishedAt.Value - run.StartedAt).TotalSeconds
+            : null;
+
     public List<RunListItemDto> GetRunList(int days) =>
         _runs.GetRecentRuns(days, hostNames: null)
             .Select(run => new RunListItemDto
             {
+                ResumeSummary = run.JobType != BatchRun.JobTypeAi && run.FinishedAt.HasValue && RunResume.Of(run) is { HasWork: true } left
+                    ? left.Describe() : null,
                 RunId = run.RunId,
                 HostName = run.HostName,
                 StartedAt = run.StartedAt,
                 FinishedAt = run.FinishedAt,
-                DurationSeconds = run.FinishedAt.HasValue
-                    ? (int)(run.FinishedAt.Value - run.StartedAt).TotalSeconds
-                    : null,
-                Status = ComputeStatus(run),
-                TriggerText = TriggerText(run.Trigger),
+                DurationSeconds = RunDurationSeconds(run),
+                Interrupted = run.Interrupted,
+                Phases = RunPhaseDto.From(run.Phases),
+                Status = BatchRunStatus.Compute(run, DateTime.Now, StuckThreshold, _isHeld(run)),
+                JobTypeText = run.JobType == BatchRun.JobTypeAi ? "AI 分析" : "取數分析",
+                TriggerText = RunTriggerText.Of(run.Trigger ?? "console", _displayNameService, _users),
                 Args = run.Args,
                 DaysAnalyzed = run.DaysAnalyzed,
                 AiCalls = run.AiCalls,
                 AiFailures = run.AiFailures,
                 WarnCount = run.WarnCount,
-                ErrorCount = run.ErrorCount
+                ErrorCount = run.ErrorCount,
+                LocalDaysAnalyzed = run.LocalDaysAnalyzed,
+                LocalDaysFailed = run.LocalDaysFailed,
+                NetiqDaysAnalyzed = run.NetiqDaysAnalyzed,
+                NetiqDaysFailed = run.NetiqDaysFailed,
+                NetiqHostsSkipped = run.NetiqHostsSkipped,
+                Scope = run.Scope,
+                PrtgOutcome = run.PrtgOutcome,
+                PrtgOutcomeNote = run.PrtgOutcomeNote,
+                PrtgSensorsFetched = run.PrtgSensorsFetched,
+                PrtgStrategy = run.PrtgStrategy,
+                PrtgSensorsFailed = run.PrtgSensorsFailed,
+                PrtgTriggeredHosts = run.PrtgTriggeredHosts
             })
             .ToList();
 
     /// <summary>
     /// 異常彙總：把近 N 天的 Error/Fatal 依訊息聚合。
-    /// 回答的是「這是個案還是通案」——同一個錯誤在 20 台機器上出現，
-    /// 跟只在一台上出現，處理方式完全不同。
+    /// 判斷個案或通案看影響趟數（去重 RunId）。「執行站台」是跑這趟的主機，不是被分析的主機，
+    /// 通常只有一個值，不能拿來判斷影響幾台。
     /// </summary>
-    public List<RunErrorGroupDto> GetErrorSummary(int days)
+    public RunErrorSummaryDto GetErrorSummary(int days, string minLevel = MinLevelError)
     {
-        var errors = _runs.GetRecentErrors(days);
-        var runsById = _runs.GetRecentRuns(days, null).ToDictionary(r => r.RunId);
+        var includeWarn = ParseMinLevel(minLevel);
+        // 診斷行（AiJsonDiagnostics）只給匯出用：不是這趟的新問題，也不該在彙總裡成組
+        var logs = _runs.GetRecentLogs(days, includeWarn).Where(l => !IsDiagnosticsOnly(l)).ToList();
+        var recentRuns = _runs.GetRecentRuns(days, null);
+        var runsById = recentRuns.ToDictionary(r => r.RunId);
 
-        return errors
-            .GroupBy(e => NormalizeMessage(e.Message))
+        // 長跑的趟次開始時間可能早於期間起點（錯誤依 LoggedAt 篩、趟次依 StartedAt 篩），
+        // 缺的 RunId 一次補查，只有已被保留期清除的才顯示「（未知）」
+        var missingIds = logs.Select(l => l.RunId).Where(id => !runsById.ContainsKey(id)).ToHashSet();
+        if (missingIds.Count > 0)
+            foreach (var (id, run) in _runs.GetRunsByIds(missingIds))
+                runsById[id] = run;
+
+        var groups = logs
+            // Warn 組中來自慢 SQL 監控的另成一組：它不計入該趟警告數，畫面要能區分
+            .GroupBy(e => (Key: RunMessageNormalizer.Normalize(e.Message), Exempt: IsExemptWarn(e)))
             .Select(group => new RunErrorGroupDto
             {
                 Message = group.First().Message,
-                Level = group.Any(e => e.Level == "Fatal") ? "Fatal" : "Error",
+                // 組內最高等級：Fatal > Error > Warn
+                Level = group.Any(e => e.Level == "Fatal") ? "Fatal" : group.Any(e => e.Level == "Error") ? "Error" : "Warn",
                 Count = group.Count(),
+                AffectedRuns = group.Select(e => e.RunId).Distinct().Count(),
+                ExcludedFromWarnCount = group.Key.Exempt,
                 AffectedHosts = group
                     .Select(e => runsById.TryGetValue(e.RunId, out var run) ? run.HostName : "（未知）")
                     .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -338,20 +773,33 @@ public class RunMonitorService
             })
             .OrderByDescending(g => g.Count)
             .ToList();
+
+        // 失敗或異常中斷、卻沒有任何 Error 行的趟次：不會出現在上面的分組裡，
+        // 單看分組會以為這段期間一切正常。running／stopped／warning 不算。
+        var now = DateTime.Now;
+        var failedWithoutError = recentRuns.Count(r =>
+            r.ErrorCount == 0
+            && BatchRunStatus.Compute(r, now, StuckThreshold, _isHeld(r)) is BatchRunStatus.Failed or BatchRunStatus.Stuck);
+
+        return new RunErrorSummaryDto { Groups = groups, FailedWithoutErrorRuns = failedWithoutError };
     }
 
-    /// <summary>
-    /// 聚合前正規化：訊息裡的日期、數字、GUID 會讓「同一個錯誤」看起來各不相同。
-    /// 不正規化的話異常彙總會退化成一筆一組，完全失去「這是通案嗎」的判斷價值。
-    /// </summary>
-    private static string NormalizeMessage(string message)
+    public const string MinLevelError = "error";
+    public const string MinLevelWarn = "warn";
+
+    /// <summary>minLevel 只接受 error（預設）與 warn；其他值一律是驗證錯誤，不靜默退回預設</summary>
+    private static bool ParseMinLevel(string? minLevel)
     {
-        var normalized = System.Text.RegularExpressions.Regex.Replace(
-            message, @"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?", "{date}");
-        normalized = System.Text.RegularExpressions.Regex.Replace(
-            normalized, @"\b[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}\b", "{guid}");
-        normalized = System.Text.RegularExpressions.Regex.Replace(normalized, @"\d+", "{n}");
-
-        return normalized;
+        if (string.Equals(minLevel, MinLevelError, StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.Equals(minLevel, MinLevelWarn, StringComparison.OrdinalIgnoreCase)) return true;
+        throw DomainException.Validation("minLevel 只接受 error 或 warn。");
     }
+
+    /// <summary>AI JSON 失敗診斷行：以 logger 名稱判定（<see cref="AiJsonDiagnostics.LoggerName"/>），不比對訊息內容</summary>
+    private static bool IsDiagnosticsOnly(BatchRunLog log) =>
+        string.Equals(log.Logger, AiJsonDiagnostics.LoggerName, StringComparison.Ordinal);
+
+    /// <summary>以 logger 名稱判定（共用 <see cref="BatchRunRecorder.IsWarnCountExemptLogger"/>，與警告數同一個判定點），不比對訊息內容</summary>
+    private static bool IsExemptWarn(BatchRunLog log) =>
+        log.Level == "Warn" && BatchRunRecorder.IsWarnCountExemptLogger(log.Logger);
 }

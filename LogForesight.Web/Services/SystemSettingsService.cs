@@ -1,5 +1,8 @@
+﻿using System.Globalization;
 using LogForesight.Core.Configuration;
 using System.Runtime.Versioning;
+using LogForesight.Core.Models;
+using LogForesight.Core.Service;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Auth.Ldap;
 using LogForesight.Web.Models;
@@ -17,6 +20,11 @@ public interface ISystemSettingsService
     SystemSettingsDto Get();
 
     SystemSettingsDto Update(UpdateSystemSettingsRequest request);
+
+    /// <summary>
+    /// 更新 PRTG 專屬設定（PRTG 維護頁用，docs/archive/FEEDBACK-37-PLAN.md 批次F1）。只更新 PRTG 相關欄位，不動其他設定。
+    /// </summary>
+    SystemSettingsDto UpdatePrtg(UpdatePrtgSettingsRequest request);
 
     /// <summary>
     /// 模式為 SiteHidden 時回傳應顯示的嚴重度集合（RecordRepository 據此過濾問題聚合，
@@ -45,10 +53,18 @@ public interface ISystemSettingsService
     /// 與 <see cref="Update"/> 的 ClearSmtpPassword／SmtpPassword 寫入慣例對稱）。
     /// </summary>
     Task<TestMailResultDto> TestMail(TestMailRequest request);
+
+    /// <summary>
+    /// PRTG 測試連線（PRTG 第 1 輪批次B）：用表單目前填的值試連線。token 留空＝沿用已儲存的 token。
+    /// 成功回傳耗時，失敗回傳錯誤訊息，不擲例外。
+    /// </summary>
+    Task<TestPrtgConnectionResultDto> TestPrtgAsync(TestPrtgConnectionRequest request, CancellationToken ct);
 }
 
 public class SystemSettingsService : ISystemSettingsService
 {
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
+
     /// <summary>合法嚴重度名稱，順序即畫面勾選順序（由重到輕）。docs/archive/HISTORY.md #1
     /// （B1 三級化）：Critical 不再是可選層級，舊設定殘留的 "Critical" 由 NormalizeLegacySeverities
     /// 讀取時正規化為 "High"。</summary>
@@ -81,15 +97,23 @@ public class SystemSettingsService : ISystemSettingsService
     private readonly IAuditService _audit;
     private readonly IUserStore _users;
     private readonly MailNotificationService _mail;
+    private readonly IReportUsageQuery _reportUsage;
+    private readonly ISentinelStore? _sentinels;
+
+    internal PrtgRequestBudget PrtgBudget { get; set; } = PrtgRequestBudget.Shared;
+    internal Func<HttpMessageHandler>? PrtgHandlerFactory { get; set; }
 
     public SystemSettingsService(ISystemSettingsStore store, ICurrentUser currentUser, IAuditService audit,
-        IUserStore users, MailNotificationService mail)
+        IUserStore users, MailNotificationService mail, IReportUsageQuery reportUsage,
+        ISentinelStore sentinels)
     {
+        _sentinels = sentinels;
         _store = store;
         _currentUser = currentUser;
         _audit = audit;
         _users = users;
         _mail = mail;
+        _reportUsage = reportUsage;
     }
 
     public SystemSettingsDto Get() => ToDto(_store.Get());
@@ -128,6 +152,11 @@ public class SystemSettingsService : ISystemSettingsService
 
     public SystemSettingsDto Update(UpdateSystemSettingsRequest request)
     {
+        var before = _store.Get();
+        var expectedRevision = RequireExpectedRevision(request.ExpectedRevision);
+        EnsureSettingsRevision(before, expectedRevision);
+        var prtgPin = NormalizeCertificatePin(request.PrtgTrustedCertificateSha256);
+
         var severities = NormalizeSeverities(request.UnhandledSeverities);
         if (severities.Count == 0)
             throw DomainException.Validation("請至少勾選一個未處理等級。");
@@ -139,11 +168,69 @@ public class SystemSettingsService : ISystemSettingsService
         if (!dayRiskLevels.Contains(RiskLevels.High))
             throw DomainException.Validation("「高風險日」為必要顯示項目，無法取消勾選。");
 
+        // 全站預設常用語（回饋第 50 輪 C-4）：與個人清單同一套上限，超出直接擋
+        var defaultNotePhrases = NotePhraseRules.Normalize(request.DefaultNotePhrases);
+        var phraseError = NotePhraseRules.Validate(defaultNotePhrases);
+        if (phraseError != null)
+            throw DomainException.Validation("預設常用語：" + phraseError);
+
         if (request.RetentionDays < request.InitialHistoryDays)
             throw DomainException.Validation("歷史資料保留天數不可小於首次回補天數。");
 
         if (request.RawEventRetentionDays > request.RetentionDays)
             throw DomainException.Validation("原始事件內容保留天數不可大於歷史資料保留天數。");
+
+        // 報告全文存在資料庫：超過歷史資料保留天數之後對應的分析紀錄已被清除，
+        // 那些報告在站上不再有任何入口可以點開，留著只是佔資料庫空間
+        if (request.ReportRetentionDays > request.RetentionDays)
+            throw DomainException.Validation("報告保留天數不可大於歷史資料保留天數。");
+
+        var effectiveRetentionDays = request.RetentionDays;
+        var effectivePrtgRetentionDays = request.PrtgRetentionDays ?? before.PrtgRetentionDays;
+        var effectivePrtgEnabled = request.PrtgEnabled ?? before.PrtgEnabled;
+        var effectivePrtgUrl = request.PrtgUrl ?? before.PrtgUrl;
+        var effectivePrtgAuthMode = request.PrtgAuthMode ?? before.PrtgAuthMode;
+        var effectivePrtgUsername = request.PrtgUsername ?? before.PrtgUsername;
+        var effectivePrtgResourceGuardEnabled = request.PrtgResourceGuardEnabled ?? before.PrtgResourceGuardEnabled;
+        var effectivePrtgResourceGuardSensorObjids = request.PrtgResourceGuardSensorObjids != null
+            ? NormalizeLines(request.PrtgResourceGuardSensorObjids)
+            : before.PrtgResourceGuardSensorObjids;
+        var effectivePrtgResourceGuardCpuPercent = request.PrtgResourceGuardCpuPercent ?? before.PrtgResourceGuardCpuPercent;
+        var effectivePrtgResourceGuardMemoryFreePercent = request.PrtgResourceGuardMemoryFreePercent ?? before.PrtgResourceGuardMemoryFreePercent;
+        var effectivePrtgResourceGuardCheckSeconds = request.PrtgResourceGuardCheckSeconds ?? before.PrtgResourceGuardCheckSeconds;
+        var effectivePrtgResourceGuardPauseMinutes = request.PrtgResourceGuardPauseMinutes ?? before.PrtgResourceGuardPauseMinutes;
+        var effectivePrtgResourceGuardStrikes = request.PrtgResourceGuardStrikes ?? before.PrtgResourceGuardStrikes;
+        var effectivePrtgResourceGuardMaxPauseMinutes = request.PrtgResourceGuardMaxPauseMinutes ?? before.PrtgResourceGuardMaxPauseMinutes;
+
+        ValidatePrtgSettings(
+            effectiveRetentionDays: effectiveRetentionDays,
+            effectivePrtgRetentionDays: effectivePrtgRetentionDays,
+            effectivePrtgEnabled: effectivePrtgEnabled,
+            effectivePrtgUrl: effectivePrtgUrl,
+            effectivePrtgAuthMode: effectivePrtgAuthMode,
+            effectivePrtgUsername: effectivePrtgUsername,
+            apiToken: request.PrtgApiToken,
+            existingApiTokenEnc: before.PrtgApiTokenEnc,
+            clearApiToken: request.ClearPrtgApiToken,
+            password: request.PrtgPassword,
+            existingPasswordEnc: before.PrtgPasswordEnc,
+            clearPassword: request.ClearPrtgPassword,
+            passhash: request.PrtgPasshash,
+            existingPasshashEnc: before.PrtgPasshashEnc,
+            clearPasshash: request.ClearPrtgPasshash,
+            effectivePrtgResourceGuardSensorObjids: effectivePrtgResourceGuardSensorObjids,
+            effectivePrtgResourceGuardCpuPercent: effectivePrtgResourceGuardCpuPercent,
+            effectivePrtgResourceGuardMemoryFreePercent: effectivePrtgResourceGuardMemoryFreePercent,
+            effectivePrtgResourceGuardCheckSeconds: effectivePrtgResourceGuardCheckSeconds,
+            effectivePrtgResourceGuardPauseMinutes: effectivePrtgResourceGuardPauseMinutes,
+            effectivePrtgResourceGuardStrikes: effectivePrtgResourceGuardStrikes,
+            effectivePrtgResourceGuardMaxPauseMinutes: effectivePrtgResourceGuardMaxPauseMinutes,
+            effectivePrtgValueFetchScope: request.PrtgValueFetchScope ?? before.PrtgValueFetchScope,
+            effectivePrtgSensorTypeWhitelist: request.PrtgSensorTypeWhitelist ?? before.PrtgSensorTypeWhitelist,
+            effectivePrtgFetchStrategy: request.PrtgFetchStrategy ?? before.PrtgFetchStrategy);
+
+        if (request.PrtgSensorTypeCategoryOverrides != null)
+            ValidatePrtgSensorTypeCategoryOverrides(request.PrtgSensorTypeCategoryOverrides);
 
         var adServers = NormalizeAdServers(request.AdServers);
         if (request.AdAuthEnabled && adServers.Count == 0)
@@ -161,7 +248,8 @@ public class SystemSettingsService : ISystemSettingsService
             }
             catch (System.Text.Json.JsonException ex)
             {
-                throw DomainException.Validation($"「AI 額外請求欄位」不是合法的 JSON：{ex.Message}");
+                Log.Info(ex, "AI 額外請求欄位 JSON 解析失敗");
+                throw DomainException.Validation("「AI 額外請求欄位」不是合法的 JSON，請檢查括號、引號與逗號（例如 {\"rep_pen\": 1.3}）。");
             }
         }
 
@@ -188,9 +276,9 @@ public class SystemSettingsService : ISystemSettingsService
 
         // 郵件通知（回饋十五輪批次D）：任一路觸發啟用時，收件人與寄件人是硬性前提——
         // 沒有收件人的通知設定等於沒設定，儲存當下就該擋，而不是等到排程觸發時才在 log 裡默默失敗
-        var mailRecipients = NormalizeLines(request.MailRecipients);
-        var anyMailTriggerEnabled = request.MailOnRunCompleted || request.MailDailyEnabled ||
-                                     request.MailWeeklyEnabled || request.MailUrgentEnabled;
+        var mailRecipients = SystemSettingsMailHelper.NormalizeRecipients(request.MailRecipients);
+        var anyMailTriggerEnabled = SystemSettingsMailHelper.HasAnyTriggerEnabled(
+            request.MailOnRunCompleted, request.MailDailyEnabled, request.MailWeeklyEnabled, request.MailUrgentEnabled);
         if (request.MailEnabled && anyMailTriggerEnabled)
         {
             if (string.IsNullOrWhiteSpace(request.SmtpServer))
@@ -204,35 +292,57 @@ public class SystemSettingsService : ISystemSettingsService
         // 建 MailAddress 才炸、又被 SendSafeAsync 靜默吞掉只記 log——使用者會以為通知設好了
         // 卻永遠收不到信，這正是「儲存當下就該擋」最有價值的一類錯誤
         if (!string.IsNullOrWhiteSpace(request.MailFrom) &&
-            !System.Net.Mail.MailAddress.TryCreate(request.MailFrom.Trim(), out _))
+            !SystemSettingsMailHelper.IsValidEmail(request.MailFrom))
             throw DomainException.Validation($"寄件人「{request.MailFrom.Trim()}」不是合法的電子郵件位址。");
         foreach (var recipient in mailRecipients)
         {
-            if (!System.Net.Mail.MailAddress.TryCreate(recipient, out _))
+            if (!SystemSettingsMailHelper.IsValidEmail(recipient))
                 throw DomainException.Validation($"收件人「{recipient}」不是合法的電子郵件位址。");
         }
+        if (request.MailSubjectTemplate is { } subjectTemplate && subjectTemplate.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+            throw DomainException.Validation("郵件主旨樣板不可包含換行。");
         if (!RiskLevels.All.Contains(request.MailMinRiskLevel))
             throw DomainException.Validation("郵件摘要門檻不合法。");
-        if (request.MailDailyEnabled && !TimeSpan.TryParse(request.MailDailyTime, out _))
-            throw DomainException.Validation("每日摘要時刻格式不合法，請用 HH:mm。");
+        if (request.MailDailyEnabled && !InputParsing.TryParseClockTime(request.MailDailyTime, out _))
+            throw DomainException.Validation("每日摘要時刻格式不合法，請用 HH:mm（例如 09:30）。");
         if (request.MailWeeklyEnabled)
         {
-            if (!TimeSpan.TryParse(request.MailWeeklyTime, out _))
+            if (!InputParsing.TryParseClockTime(request.MailWeeklyTime, out _))
                 throw DomainException.Validation("每週摘要時刻格式不合法，請用 HH:mm。");
-            if (!Enum.TryParse<DayOfWeek>(request.MailWeeklyDayOfWeek, ignoreCase: true, out _))
+            if (!InputParsing.TryParseDefinedEnum<DayOfWeek>(request.MailWeeklyDayOfWeek, out _))
                 throw DomainException.Validation("每週摘要星期不合法。");
         }
+        if (request.MailNotifyWorkOrders)
+        {
+            var times = request.MailWorkOrderDigestTimes;
+            if (times == null || times.Count < 1 || times.Count > 4)
+                throw DomainException.Validation("交辦摘要時刻至少一組、最多四組");
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in times)
+            {
+                if (string.IsNullOrWhiteSpace(x) || !InputParsing.TryParseClockTime(x, out _))
+                    throw DomainException.Validation($"交辦摘要時刻『{x}』格式不合法，請用 HH:mm");
+                if (!seen.Add(InputParsing.NormalizeClockTime(x)!))
+                    throw DomainException.Validation("交辦摘要時刻不可重複");
+            }
+        }
+
+        if (!MailLinks.TryNormalize(request.SiteBaseUrl, out _, out var siteBaseUrlError))
+            throw DomainException.Validation(siteBaseUrlError!);
+
+        if (request.EscalationReminderDays < 0 || request.EscalationReminderDays > SystemSettings.MaxEscalationReminderDays)
+            throw DomainException.Validation($"管理者提醒間隔天數必須介於 0~{SystemSettings.MaxEscalationReminderDays} 天，0 表示不提醒。");
 
         var aiProvider = AiProviders.Normalize(request.AiProvider);
         var matchedProvider = ValidAiProviders.FirstOrDefault(p => string.Equals(p, aiProvider, StringComparison.OrdinalIgnoreCase));
         if (matchedProvider == null)
             throw DomainException.Validation("AI 服務提供者不合法。");
         aiProvider = matchedProvider;
+        RejectSecretQuery(request.AiBaseUrl);
+        RejectSecretQuery(request.SmtpServer);
 
-        var before = _store.Get();
-
-        var hasApiKey = !string.IsNullOrWhiteSpace(request.AiApiKey) ||
-                        (!string.IsNullOrEmpty(before.AiApiKeyEnc) && !request.ClearAiApiKey);
+        var hasApiKey = HasEffectiveSecret(request.AiApiKey, before.AiApiKeyEnc, request.ClearAiApiKey);
 
         if (aiProvider == AiProviders.OpenAi)
         {
@@ -264,12 +374,14 @@ public class SystemSettingsService : ISystemSettingsService
 
         var saved = _store.Update(s =>
         {
+            EnsureSettingsRevision(s, expectedRevision);
             s.BrandName = brandName;
             s.BrandSubtitle = brandSubtitle;
             s.BrandIconDataUri = brandIcon;
             s.UnhandledSeverities = severities;
             s.SeverityDisplayMode = request.SeverityDisplayMode;
             s.VisibleDayRiskLevels = dayRiskLevels;
+            s.DefaultNotePhrases = defaultNotePhrases;
             s.AiProvider = aiProvider;
             s.AiBaseUrl = request.AiBaseUrl.Trim();
             if (request.ClearAiApiKey)
@@ -281,7 +393,7 @@ public class SystemSettingsService : ISystemSettingsService
                 : request.AiModel.Trim();
             s.AiAzureDeployment = request.AiAzureDeployment?.Trim() ?? "";
             s.AiAzureApiVersion = string.IsNullOrWhiteSpace(request.AiAzureApiVersion)
-                ? "2024-10-21"
+                ? AiProviders.DefaultAzureApiVersion
                 : request.AiAzureApiVersion.Trim();
             s.InitialHistoryDays = request.InitialHistoryDays;
             s.RetentionDays = request.RetentionDays;
@@ -295,6 +407,7 @@ public class SystemSettingsService : ISystemSettingsService
             s.AdSearchFilter = string.IsNullOrWhiteSpace(request.AdSearchFilter)
                 ? "(sAMAccountName={0})"
                 : request.AdSearchFilter.Trim();
+            s.AccountDisplayRules = request.AccountDisplayRules ?? "";
 
             // §12：自 appsettings 遷入的參數
             s.AiTimeoutSeconds = request.AiTimeoutSeconds;
@@ -336,19 +449,58 @@ public class SystemSettingsService : ISystemSettingsService
             s.MailMinRiskLevel = request.MailMinRiskLevel;
             s.MailOnRunCompleted = request.MailOnRunCompleted;
             s.MailDailyEnabled = request.MailDailyEnabled;
-            s.MailDailyTime = request.MailDailyTime;
+            s.MailDailyTime = InputParsing.NormalizeClockTime(request.MailDailyTime) ?? "";
             s.MailWeeklyEnabled = request.MailWeeklyEnabled;
             s.MailWeeklyDayOfWeek = request.MailWeeklyDayOfWeek;
-            s.MailWeeklyTime = request.MailWeeklyTime;
+            s.MailWeeklyTime = InputParsing.NormalizeClockTime(request.MailWeeklyTime) ?? "";
             s.MailUrgentEnabled = request.MailUrgentEnabled;
             s.MailSubjectTemplate = string.IsNullOrWhiteSpace(request.MailSubjectTemplate)
                 ? new SystemSettings().MailSubjectTemplate
                 : request.MailSubjectTemplate.Trim();
             s.MailBodyIntro = request.MailBodyIntro?.Trim() ?? "";
+            MailLinks.TryNormalize(request.SiteBaseUrl, out var siteBaseUrl, out _);
+            s.SiteBaseUrl = siteBaseUrl;
             s.MailDigestSkipEmpty = request.MailDigestSkipEmpty;
+            s.MailNotifyWorkOrders = request.MailNotifyWorkOrders;
+            s.MailWorkOrderDigestTimes = (request.MailWorkOrderDigestTimes ?? new List<string>()).Select(x => InputParsing.NormalizeClockTime(x) ?? "").ToList();
+            s.EscalationReminderDays = request.EscalationReminderDays;
+            s.AutoDispatchEnabled = request.AutoDispatchEnabled;
+
+            // PRTG 監控系統設定（PRTG 第 1 輪批次B）
+            if (request.PrtgEnabled.HasValue) s.PrtgEnabled = request.PrtgEnabled.Value;
+            if (request.PrtgUrl != null) s.PrtgUrl = request.PrtgUrl.Trim();
+            if (request.PrtgAuthMode != null) s.PrtgAuthMode = request.PrtgAuthMode;
+            // 憑證寫入的隔離規則見 WritePrtgCredentials 的註解
+            WritePrtgCredentials(s, effectivePrtgAuthMode, effectivePrtgUsername,
+                usernameSent: request.PrtgUsername != null,
+                apiToken: request.PrtgApiToken, clearApiToken: request.ClearPrtgApiToken,
+                password: request.PrtgPassword, clearPassword: request.ClearPrtgPassword,
+                passhash: request.PrtgPasshash, clearPasshash: request.ClearPrtgPasshash);
+            if (request.PrtgIgnoreSslErrors.HasValue) s.PrtgIgnoreSslErrors = request.PrtgIgnoreSslErrors.Value;
+            if (prtgPin != null) s.PrtgTrustedCertificateSha256 = prtgPin;
+            if (request.PrtgTimeoutSeconds.HasValue) s.PrtgTimeoutSeconds = request.PrtgTimeoutSeconds.Value;
+            if (request.PrtgFetchConcurrency.HasValue) s.PrtgFetchConcurrency = request.PrtgFetchConcurrency.Value;
+            if (request.PrtgBackfillDays.HasValue) s.PrtgBackfillDays = request.PrtgBackfillDays.Value;
+            if (request.PrtgRetentionDays.HasValue) s.PrtgRetentionDays = request.PrtgRetentionDays.Value;
+            if (request.PrtgSensorTypeWhitelist != null) s.PrtgSensorTypeWhitelist = NormalizeLines(request.PrtgSensorTypeWhitelist);
+            if (request.PrtgSensorTypeCategoryOverrides != null) s.PrtgSensorTypeCategoryOverrides = NormalizeLines(request.PrtgSensorTypeCategoryOverrides);
+            if (request.PrtgValueFetchScope != null) s.PrtgValueFetchScope = request.PrtgValueFetchScope;
+            if (request.PrtgFetchStrategy != null) s.PrtgFetchStrategy = request.PrtgFetchStrategy;
+            if (request.PrtgValueFetchExtraHosts != null) s.PrtgValueFetchExtraHosts = NormalizeLines(request.PrtgValueFetchExtraHosts);
+            if (request.PrtgResourceGuardEnabled.HasValue) s.PrtgResourceGuardEnabled = request.PrtgResourceGuardEnabled.Value;
+            if (request.PrtgResourceGuardSensorObjids != null) s.PrtgResourceGuardSensorObjids = NormalizeLines(request.PrtgResourceGuardSensorObjids);
+            if (request.PrtgResourceGuardCpuPercent.HasValue) s.PrtgResourceGuardCpuPercent = request.PrtgResourceGuardCpuPercent.Value;
+            if (request.PrtgResourceGuardMemoryFreePercent.HasValue) s.PrtgResourceGuardMemoryFreePercent = request.PrtgResourceGuardMemoryFreePercent.Value;
+            if (request.PrtgResourceGuardCheckSeconds.HasValue) s.PrtgResourceGuardCheckSeconds = request.PrtgResourceGuardCheckSeconds.Value;
+            if (request.PrtgResourceGuardPauseMinutes.HasValue) s.PrtgResourceGuardPauseMinutes = request.PrtgResourceGuardPauseMinutes.Value;
+            if (request.PrtgResourceGuardStrikes.HasValue) s.PrtgResourceGuardStrikes = request.PrtgResourceGuardStrikes.Value;
+            if (request.PrtgResourceGuardMaxPauseMinutes.HasValue) s.PrtgResourceGuardMaxPauseMinutes = request.PrtgResourceGuardMaxPauseMinutes.Value;
 
             s.UpdatedByAccount = _currentUser.Account;
         });
+
+        // 密文欄位可能剛被重新輸入：全部解得開就清掉「部分憑證無法解密」旗標（儲存已成功，失敗只記 Warn）
+        CryptoRecovery.Reevaluate(_store, _sentinels);
 
         // 收件人清單可能剛被改正（回饋十七輪批次B-1）：舊的連續失敗計數不該繼續卡著，
         // 讓改正後的地址從零開始重新累計，而不是沿用改動前的失敗歷史繼續排除它。
@@ -376,36 +528,194 @@ public class SystemSettingsService : ISystemSettingsService
             // AD 設定不含任何機密（bind 用登入者自己的帳密），伺服器清單可以整份留稽核
             detail: new
             {
+                Before = SettingsAuditProjection.From(before),
+                After = SettingsAuditProjection.From(saved),
+                AiApiKeyChanged = request.ClearAiApiKey || !string.IsNullOrEmpty(request.AiApiKey),
+                SmtpPasswordChanged = request.ClearSmtpPassword || !string.IsNullOrEmpty(request.SmtpPassword),
+                PrtgApiTokenChanged = request.ClearPrtgApiToken || !string.IsNullOrEmpty(request.PrtgApiToken),
+                PrtgPasswordChanged = request.ClearPrtgPassword || !string.IsNullOrEmpty(request.PrtgPassword),
+                PrtgPasshashChanged = request.ClearPrtgPasshash || !string.IsNullOrEmpty(request.PrtgPasshash)
+            });
+
+        return ToDto(saved);
+    }
+
+    private static string RequireExpectedRevision(string? expectedRevision) =>
+        string.IsNullOrWhiteSpace(expectedRevision)
+            ? throw DomainException.Validation("缺少設定版本（ExpectedRevision），請重新載入設定後再儲存。")
+            : expectedRevision;
+
+    private static void EnsureSettingsRevision(SystemSettings current, string expected)
+    {
+        if (!string.Equals(current.Revision, expected, StringComparison.Ordinal))
+            throw DomainException.Conflict("設定已由其他作業更新，本次未儲存。您的輸入仍保留，請重新載入最新設定後再修改。");
+    }
+
+    public SystemSettingsDto UpdatePrtg(UpdatePrtgSettingsRequest request)
+    {
+        var before = _store.Get();
+        var expectedRevision = RequireExpectedRevision(request.ExpectedRevision);
+        EnsureSettingsRevision(before, expectedRevision);
+        var prtgPin = NormalizeCertificatePin(request.PrtgTrustedCertificateSha256);
+
+        var effectiveRetentionDays = before.RetentionDays;
+        var effectivePrtgRetentionDays = request.PrtgRetentionDays ?? before.PrtgRetentionDays;
+        // 啟用與取數範圍在維護頁是同一個下拉，因此走同一個專屬端點一起存
+        var effectivePrtgEnabled = request.PrtgEnabled ?? before.PrtgEnabled;
+        var effectivePrtgUrl = request.PrtgUrl ?? before.PrtgUrl;
+        var effectivePrtgAuthMode = request.PrtgAuthMode ?? before.PrtgAuthMode;
+        var effectivePrtgUsername = request.PrtgUsername ?? before.PrtgUsername;
+        var effectivePrtgResourceGuardEnabled = request.PrtgResourceGuardEnabled ?? before.PrtgResourceGuardEnabled;
+        var effectivePrtgResourceGuardSensorObjids = request.PrtgResourceGuardSensorObjids != null
+            ? NormalizeLines(request.PrtgResourceGuardSensorObjids)
+            : before.PrtgResourceGuardSensorObjids;
+        var effectivePrtgResourceGuardCpuPercent = request.PrtgResourceGuardCpuPercent ?? before.PrtgResourceGuardCpuPercent;
+        var effectivePrtgResourceGuardMemoryFreePercent = request.PrtgResourceGuardMemoryFreePercent ?? before.PrtgResourceGuardMemoryFreePercent;
+        var effectivePrtgResourceGuardCheckSeconds = request.PrtgResourceGuardCheckSeconds ?? before.PrtgResourceGuardCheckSeconds;
+        var effectivePrtgResourceGuardPauseMinutes = request.PrtgResourceGuardPauseMinutes ?? before.PrtgResourceGuardPauseMinutes;
+        var effectivePrtgResourceGuardStrikes = request.PrtgResourceGuardStrikes ?? before.PrtgResourceGuardStrikes;
+        var effectivePrtgResourceGuardMaxPauseMinutes = request.PrtgResourceGuardMaxPauseMinutes ?? before.PrtgResourceGuardMaxPauseMinutes;
+
+        ValidatePrtgSettings(
+            effectiveRetentionDays: effectiveRetentionDays,
+            effectivePrtgRetentionDays: effectivePrtgRetentionDays,
+            effectivePrtgEnabled: effectivePrtgEnabled,
+            effectivePrtgUrl: effectivePrtgUrl,
+            effectivePrtgAuthMode: effectivePrtgAuthMode,
+            effectivePrtgUsername: effectivePrtgUsername,
+            apiToken: request.PrtgApiToken,
+            existingApiTokenEnc: before.PrtgApiTokenEnc,
+            clearApiToken: request.ClearPrtgApiToken,
+            password: request.PrtgPassword,
+            existingPasswordEnc: before.PrtgPasswordEnc,
+            clearPassword: request.ClearPrtgPassword,
+            passhash: request.PrtgPasshash,
+            existingPasshashEnc: before.PrtgPasshashEnc,
+            clearPasshash: request.ClearPrtgPasshash,
+            effectivePrtgResourceGuardSensorObjids: effectivePrtgResourceGuardSensorObjids,
+            effectivePrtgResourceGuardCpuPercent: effectivePrtgResourceGuardCpuPercent,
+            effectivePrtgResourceGuardMemoryFreePercent: effectivePrtgResourceGuardMemoryFreePercent,
+            effectivePrtgResourceGuardCheckSeconds: effectivePrtgResourceGuardCheckSeconds,
+            effectivePrtgResourceGuardPauseMinutes: effectivePrtgResourceGuardPauseMinutes,
+            effectivePrtgResourceGuardStrikes: effectivePrtgResourceGuardStrikes,
+            effectivePrtgResourceGuardMaxPauseMinutes: effectivePrtgResourceGuardMaxPauseMinutes,
+            effectivePrtgValueFetchScope: request.PrtgValueFetchScope ?? before.PrtgValueFetchScope,
+            effectivePrtgSensorTypeWhitelist: request.PrtgSensorTypeWhitelist ?? before.PrtgSensorTypeWhitelist,
+            effectivePrtgFetchStrategy: request.PrtgFetchStrategy ?? before.PrtgFetchStrategy);
+
+        if (request.PrtgSensorTypeCategoryOverrides != null)
+            ValidatePrtgSensorTypeCategoryOverrides(request.PrtgSensorTypeCategoryOverrides);
+
+        var saved = _store.Update(s =>
+        {
+            EnsureSettingsRevision(s, expectedRevision);
+            if (request.PrtgUrl != null) s.PrtgUrl = request.PrtgUrl.Trim();
+            if (request.PrtgAuthMode != null) s.PrtgAuthMode = request.PrtgAuthMode;
+            WritePrtgCredentials(s, effectivePrtgAuthMode, effectivePrtgUsername,
+                usernameSent: request.PrtgUsername != null,
+                apiToken: request.PrtgApiToken, clearApiToken: request.ClearPrtgApiToken,
+                password: request.PrtgPassword, clearPassword: request.ClearPrtgPassword,
+                passhash: request.PrtgPasshash, clearPasshash: request.ClearPrtgPasshash);
+            if (request.PrtgEnabled.HasValue) s.PrtgEnabled = request.PrtgEnabled.Value;
+            if (request.PrtgIgnoreSslErrors.HasValue) s.PrtgIgnoreSslErrors = request.PrtgIgnoreSslErrors.Value;
+            if (prtgPin != null) s.PrtgTrustedCertificateSha256 = prtgPin;
+            if (request.PrtgTimeoutSeconds.HasValue) s.PrtgTimeoutSeconds = request.PrtgTimeoutSeconds.Value;
+            if (request.PrtgFetchConcurrency.HasValue) s.PrtgFetchConcurrency = request.PrtgFetchConcurrency.Value;
+            if (request.PrtgBackfillDays.HasValue) s.PrtgBackfillDays = request.PrtgBackfillDays.Value;
+            if (request.PrtgRetentionDays.HasValue) s.PrtgRetentionDays = request.PrtgRetentionDays.Value;
+            if (request.PrtgSensorTypeWhitelist != null)
+                s.PrtgSensorTypeWhitelist = NormalizeLines(request.PrtgSensorTypeWhitelist);
+            if (request.PrtgSensorTypeCategoryOverrides != null)
+                s.PrtgSensorTypeCategoryOverrides = NormalizeLines(request.PrtgSensorTypeCategoryOverrides);
+            if (request.PrtgValueFetchScope != null)
+                s.PrtgValueFetchScope = request.PrtgValueFetchScope;
+            if (request.PrtgFetchStrategy != null)
+                s.PrtgFetchStrategy = request.PrtgFetchStrategy;
+            if (request.PrtgValueFetchExtraHosts != null)
+                s.PrtgValueFetchExtraHosts = NormalizeLines(request.PrtgValueFetchExtraHosts);
+            if (request.PrtgResourceGuardEnabled.HasValue) s.PrtgResourceGuardEnabled = request.PrtgResourceGuardEnabled.Value;
+            if (request.PrtgResourceGuardSensorObjids != null) s.PrtgResourceGuardSensorObjids = NormalizeLines(request.PrtgResourceGuardSensorObjids);
+            if (request.PrtgResourceGuardCpuPercent.HasValue) s.PrtgResourceGuardCpuPercent = request.PrtgResourceGuardCpuPercent.Value;
+            if (request.PrtgResourceGuardMemoryFreePercent.HasValue) s.PrtgResourceGuardMemoryFreePercent = request.PrtgResourceGuardMemoryFreePercent.Value;
+            if (request.PrtgResourceGuardCheckSeconds.HasValue) s.PrtgResourceGuardCheckSeconds = request.PrtgResourceGuardCheckSeconds.Value;
+            if (request.PrtgResourceGuardPauseMinutes.HasValue) s.PrtgResourceGuardPauseMinutes = request.PrtgResourceGuardPauseMinutes.Value;
+            if (request.PrtgResourceGuardStrikes.HasValue) s.PrtgResourceGuardStrikes = request.PrtgResourceGuardStrikes.Value;
+            if (request.PrtgResourceGuardMaxPauseMinutes.HasValue) s.PrtgResourceGuardMaxPauseMinutes = request.PrtgResourceGuardMaxPauseMinutes.Value;
+
+            s.UpdatedByAccount = _currentUser.Account;
+        });
+
+        // PRTG 憑證可能剛被重新輸入（見 Update 內同一呼叫）
+        CryptoRecovery.Reevaluate(_store, _sentinels);
+
+        _audit.Record(
+            action: AuditActions.PrtgSettingsUpdate,
+            summary: "更新 PRTG 設定",
+            targetKind: "system_settings",
+            targetId: "prtg_settings",
+            detail: new
+            {
                 Before = new
                 {
-                    before.UnhandledSeverities, before.SeverityDisplayMode, before.VisibleDayRiskLevels,
-                    before.AiProvider, before.AiBaseUrl, before.AiModel, before.AiAzureDeployment, before.AiAzureApiVersion,
-                    before.InitialHistoryDays, before.RetentionDays, before.RunLogRetentionDays, before.AuditRetentionDays,
-                    before.RawEventRetentionDays, before.ReportRetentionDays,
-                    before.WatchedFolders, before.ServerDescription, before.CheckupIntervalDays, before.AnalysisChannels,
-                    before.PermissionOperatorFields, before.PermissionMemberFields, before.PermissionGroupFields, before.PermissionObjectFields,
-                    before.AdAuthEnabled, before.AdServers, before.AdSearchBase, before.AdSearchFilter,
-                    before.MailEnabled, before.SmtpServer, before.SmtpPort, before.SmtpUseTls, before.SmtpAccount,
-                    before.MailFrom, before.MailRecipients, before.MailNotifyHostOwners, before.MailMinRiskLevel,
-                    before.MailOnRunCompleted, before.MailDailyEnabled, before.MailDailyTime,
-                    before.MailWeeklyEnabled, before.MailWeeklyDayOfWeek, before.MailWeeklyTime, before.MailUrgentEnabled
+                    PrtgUrl = UrlSecrets.Mask(before.PrtgUrl),
+                    before.PrtgAuthMode,
+                    before.PrtgUsername,
+                    before.PrtgIgnoreSslErrors,
+                    before.PrtgTrustedCertificateSha256,
+                    before.PrtgTimeoutSeconds,
+                    before.PrtgFetchConcurrency,
+                    before.PrtgBackfillDays,
+                    before.PrtgRetentionDays,
+                    before.PrtgResourceGuardEnabled,
+                    PrtgResourceGuardSensorObjids = string.Join(", ", before.PrtgResourceGuardSensorObjids),
+                    before.PrtgResourceGuardCpuPercent,
+                    before.PrtgResourceGuardMemoryFreePercent,
+                    before.PrtgResourceGuardCheckSeconds,
+                    before.PrtgResourceGuardPauseMinutes,
+                    before.PrtgResourceGuardStrikes,
+                    before.PrtgResourceGuardMaxPauseMinutes,
+                    PrtgSensorTypeWhitelist = string.Join(", ", before.PrtgSensorTypeWhitelist),
+                    PrtgSensorTypeCategoryOverrides = string.Join(", ", before.PrtgSensorTypeCategoryOverrides),
+                    before.PrtgValueFetchScope,
+                    before.PrtgFetchStrategy,
+                    before.PrtgEnabled,
+                    PrtgValueFetchExtraHosts = string.Join(", ", before.PrtgValueFetchExtraHosts),
+                    PrtgHasApiToken = !string.IsNullOrEmpty(before.PrtgApiTokenEnc),
+                    PrtgHasPassword = !string.IsNullOrEmpty(before.PrtgPasswordEnc),
+                    PrtgHasPasshash = !string.IsNullOrEmpty(before.PrtgPasshashEnc)
                 },
                 After = new
                 {
-                    saved.UnhandledSeverities, saved.SeverityDisplayMode, saved.VisibleDayRiskLevels,
-                    saved.AiProvider, saved.AiBaseUrl, saved.AiModel, saved.AiAzureDeployment, saved.AiAzureApiVersion,
-                    saved.InitialHistoryDays, saved.RetentionDays, saved.RunLogRetentionDays, saved.AuditRetentionDays,
-                    saved.RawEventRetentionDays, saved.ReportRetentionDays,
-                    saved.WatchedFolders, saved.ServerDescription, saved.CheckupIntervalDays, saved.AnalysisChannels,
-                    saved.PermissionOperatorFields, saved.PermissionMemberFields, saved.PermissionGroupFields, saved.PermissionObjectFields,
-                    saved.AdAuthEnabled, saved.AdServers, saved.AdSearchBase, saved.AdSearchFilter,
-                    saved.MailEnabled, saved.SmtpServer, saved.SmtpPort, saved.SmtpUseTls, saved.SmtpAccount,
-                    saved.MailFrom, saved.MailRecipients, saved.MailNotifyHostOwners, saved.MailMinRiskLevel,
-                    saved.MailOnRunCompleted, saved.MailDailyEnabled, saved.MailDailyTime,
-                    saved.MailWeeklyEnabled, saved.MailWeeklyDayOfWeek, saved.MailWeeklyTime, saved.MailUrgentEnabled
+                    PrtgUrl = UrlSecrets.Mask(saved.PrtgUrl),
+                    saved.PrtgAuthMode,
+                    saved.PrtgUsername,
+                    saved.PrtgIgnoreSslErrors,
+                    saved.PrtgTrustedCertificateSha256,
+                    saved.PrtgTimeoutSeconds,
+                    saved.PrtgFetchConcurrency,
+                    saved.PrtgBackfillDays,
+                    saved.PrtgRetentionDays,
+                    saved.PrtgResourceGuardEnabled,
+                    PrtgResourceGuardSensorObjids = string.Join(", ", saved.PrtgResourceGuardSensorObjids),
+                    saved.PrtgResourceGuardCpuPercent,
+                    saved.PrtgResourceGuardMemoryFreePercent,
+                    saved.PrtgResourceGuardCheckSeconds,
+                    saved.PrtgResourceGuardPauseMinutes,
+                    saved.PrtgResourceGuardStrikes,
+                    saved.PrtgResourceGuardMaxPauseMinutes,
+                    PrtgSensorTypeWhitelist = string.Join(", ", saved.PrtgSensorTypeWhitelist),
+                    PrtgSensorTypeCategoryOverrides = string.Join(", ", saved.PrtgSensorTypeCategoryOverrides),
+                    saved.PrtgValueFetchScope,
+                    saved.PrtgFetchStrategy,
+                    saved.PrtgEnabled,
+                    PrtgValueFetchExtraHosts = string.Join(", ", saved.PrtgValueFetchExtraHosts),
+                    PrtgHasApiToken = !string.IsNullOrEmpty(saved.PrtgApiTokenEnc),
+                    PrtgHasPassword = !string.IsNullOrEmpty(saved.PrtgPasswordEnc),
+                    PrtgHasPasshash = !string.IsNullOrEmpty(saved.PrtgPasshashEnc)
                 },
-                AiApiKeyChanged = request.ClearAiApiKey || !string.IsNullOrEmpty(request.AiApiKey),
-                SmtpPasswordChanged = request.ClearSmtpPassword || !string.IsNullOrEmpty(request.SmtpPassword)
+                PrtgApiTokenChanged = request.ClearPrtgApiToken || !string.IsNullOrEmpty(request.PrtgApiToken),
+                PrtgPasswordChanged = request.ClearPrtgPassword || !string.IsNullOrEmpty(request.PrtgPassword),
+                PrtgPasshashChanged = request.ClearPrtgPasshash || !string.IsNullOrEmpty(request.PrtgPasshash)
             });
 
         return ToDto(saved);
@@ -474,8 +784,16 @@ public class SystemSettingsService : ISystemSettingsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    [SupportedOSPlatform("windows")]
     public TestAdConnectionResultDto TestAdConnection(TestAdConnectionRequest request)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new DomainException(ApiErrorCodes.PlatformUnsupported, LdapCredentialVerifier.UnsupportedPlatformMessage);
+
+        return TestAdConnectionWindows(request);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private TestAdConnectionResultDto TestAdConnectionWindows(TestAdConnectionRequest request)
     {
         var servers = NormalizeAdServers(request.Servers);
         if (servers.Count == 0)
@@ -507,7 +825,8 @@ public class SystemSettingsService : ISystemSettingsService
         }
         catch (Exception ex)
         {
-            return new TestAdConnectionResultDto { Success = false, Message = $"測試連線失敗：{ex.Message}" };
+            Log.Warn(ex, "測試 AD 連線失敗");
+            return new TestAdConnectionResultDto { Success = false, Message = "測試連線失敗：請檢查網域控制站位址、連接埠與搜尋設定；詳細原因見記錄檔。" };
         }
     }
 
@@ -545,14 +864,165 @@ public class SystemSettingsService : ISystemSettingsService
         }
         catch (Exception ex)
         {
-            return new TestMailResultDto { Success = false, Message = $"測試寄信失敗：{ex.Message}" };
+            Log.Warn(ex, "測試寄信失敗");
+            return new TestMailResultDto { Success = false, Message = "測試寄信失敗：請檢查郵件伺服器位址、連接埠、加密與寄件帳號；詳細原因見記錄檔。" };
         }
     }
+
+    public async Task<TestPrtgConnectionResultDto> TestPrtgAsync(TestPrtgConnectionRequest request, CancellationToken ct)
+    {
+        var url = (request.Url ?? "").Trim();
+        if (url.Length == 0)
+            throw DomainException.Validation("請輸入 PRTG 連線位址。");
+
+        // 非法的認證方式要擋下而不是靜默落回 token：`"Password"`（大寫）之類的值
+        // 會走進 token 分支，錯誤訊息變成「尚未設定 API token」，完全誤導。
+        if (!string.IsNullOrEmpty(request.AuthMode))
+            ValidatePrtgAuthMode(request.AuthMode);
+
+        var isPasswordMode = string.Equals(request.AuthMode, PrtgAuthModes.Password, StringComparison.Ordinal);
+        var isPasshashMode = string.Equals(request.AuthMode, PrtgAuthModes.Passhash, StringComparison.Ordinal);
+        string token = string.Empty;
+        string username = string.Empty;
+        string password = string.Empty;
+        string passhash = string.Empty;
+
+        if (isPasshashMode)
+        {
+            username = (request.Username ?? "").Trim();
+            if (username.Length == 0)
+                throw DomainException.Validation("請輸入 PRTG 帳號。");
+
+            var effectivePasshash = string.IsNullOrWhiteSpace(request.Passhash)
+                ? DecryptSavedPrtgPasshash()
+                : request.Passhash;
+
+            if (string.IsNullOrWhiteSpace(effectivePasshash))
+                throw DomainException.Validation("尚未設定 PRTG passhash，無法測試。");
+
+            passhash = effectivePasshash;
+        }
+        else if (isPasswordMode)
+        {
+            username = (request.Username ?? "").Trim();
+            if (username.Length == 0)
+                throw DomainException.Validation("請輸入 PRTG 帳號。");
+
+            // 純空白＝沒填、沿用已存（與 HasEffectiveSecret 同一判定）：
+            // 否則不小心留一個空白會拿 " " 去打 getpasshash，白吃一次登入失敗計數
+            var effectivePassword = string.IsNullOrWhiteSpace(request.Password)
+                ? DecryptSavedPrtgPassword()
+                : request.Password;
+
+            if (string.IsNullOrWhiteSpace(effectivePassword))
+                throw DomainException.Validation("尚未設定 PRTG 密碼，無法測試。");
+
+            password = effectivePassword;
+        }
+        else
+        {
+            var effectiveToken = string.IsNullOrWhiteSpace(request.ApiToken)
+                ? DecryptSavedPrtgApiToken()
+                : request.ApiToken;
+
+            if (string.IsNullOrWhiteSpace(effectiveToken))
+                throw DomainException.Validation("尚未設定 PRTG API token，無法測試。");
+
+            token = effectiveToken;
+        }
+
+        // 稽核只記「執行過測試」與對象 URL，token、密碼、passhash 不落盤、不進稽核 detail
+        _audit.Record(
+            action: AuditActions.PrtgConnectionTest,
+            summary: "執行 PRTG 測試連線",
+            targetKind: "system_settings",
+            targetId: "prtg_test",
+            detail: new { Url = UrlSecrets.Mask(url), AuthMode = request.AuthMode ?? PrtgAuthModes.Token, request.IgnoreSslErrors, request.TimeoutSeconds });
+
+        if (!ServerCertificateTrust.TryNormalize(request.TrustedCertificateSha256, out var testPin))
+            throw DomainException.Validation(NetiqOptionsService.CertificatePinFormatMessage);
+
+        PrtgClient? client = null;
+        try
+        {
+            // 此處不走 PrtgClientFactory，因為測試連線使用的是表單當下的值（尚未存檔的設定），而非已儲存的 SystemSettings
+            client = new PrtgClient(
+                baseUrl: url,
+                tokenOrEmpty: token,
+                timeoutSeconds: request.TimeoutSeconds,
+                ignoreSslErrors: request.IgnoreSslErrors,
+                handler: PrtgHandlerFactory?.Invoke(),
+                authMode: request.AuthMode ?? PrtgAuthModes.Token,
+                usernameOrEmpty: username,
+                passwordOrEmpty: password,
+                passhashOrEmpty: passhash,
+                budget: PrtgBudget,
+                trustedCertificateSha256: testPin);
+
+            var elapsed = await client.TestConnectionAsync(ct);
+            return new TestPrtgConnectionResultDto
+            {
+                Success = true,
+                Message = "連線成功。",
+                ElapsedMs = (long)elapsed.TotalMilliseconds,
+                PresentedCertificateSha256 = client.PresentedCertificateSha256
+            };
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "測試 PRTG 連線失敗");
+            // 憑證被拒的說明是本系統的文字（只含伺服器出示的指紋），照給；其餘原文可能夾帶回應內容，給固定說明
+            return new TestPrtgConnectionResultDto
+            {
+                Success = false,
+                Message = client?.CertificateRejection is { } rejection
+                    ? $"測試連線失敗：{rejection}"
+                    : "測試連線失敗：請檢查 PRTG 位址、連接埠與認證設定；詳細原因見記錄檔。",
+                PresentedCertificateSha256 = client?.PresentedCertificateSha256
+            };
+        }
+        finally
+        {
+            client?.Dispose();
+        }
+    }
+
+    private string? DecryptSavedPrtgApiToken()
+    {
+        var enc = _store.Get().PrtgApiTokenEnc;
+        if (string.IsNullOrEmpty(enc)) return null;
+        // TryDecrypt：匯入或手動編輯 blob 的路徑上這欄可能是明文（原樣回傳）；解不開當成未設定
+        return CryptoHelper.TryDecrypt(enc, out var plain) ? plain : null;
+    }
+
+    private string? DecryptSavedPrtgPassword()
+    {
+        var enc = _store.Get().PrtgPasswordEnc;
+        if (string.IsNullOrEmpty(enc)) return null;
+        // TryDecrypt：匯入或手動編輯 blob 的路徑上這欄可能是明文（原樣回傳）；解不開當成未設定
+        return CryptoHelper.TryDecrypt(enc, out var plain) ? plain : null;
+    }
+
+    private string? DecryptSavedPrtgPasshash()
+    {
+        var enc = _store.Get().PrtgPasshashEnc;
+        if (string.IsNullOrEmpty(enc)) return null;
+        // TryDecrypt：匯入或手動編輯 blob 的路徑上這欄可能是明文（原樣回傳）；解不開當成未設定
+        return CryptoHelper.TryDecrypt(enc, out var plain) ? plain : null;
+    }
+
+    /// <summary>
+    /// 憑證「新存或既有皆算有」的判定：新值非空，或既有密文非空且本次未要求清除。
+    /// </summary>
+    private static bool HasEffectiveSecret(string? newSecret, string existingEnc, bool isClearing) =>
+        !string.IsNullOrWhiteSpace(newSecret) || (!string.IsNullOrEmpty(existingEnc) && !isClearing);
 
     private string? DecryptSavedSmtpPassword()
     {
         var enc = _store.Get().SmtpPasswordEnc;
-        return string.IsNullOrEmpty(enc) ? null : CryptoHelper.Decrypt(enc);
+        if (string.IsNullOrEmpty(enc)) return null;
+        // 同 DecryptSavedPrtgApiToken：明文原樣回傳；解不開當成未設定
+        return CryptoHelper.TryDecrypt(enc, out var plain) ? plain : null;
     }
 
     /// <summary>
@@ -583,6 +1053,240 @@ public class SystemSettingsService : ISystemSettingsService
             .ToList();
 
     /// <summary>
+    /// 位址欄位不得夾帶密碼／金鑰參數：位址會進稽核、例外訊息與回應，夾在網址上的憑證會沿著這些路徑外流。
+    /// 判定規則只有 <see cref="UrlSecrets.ContainsSecret"/> 一份，這裡只負責擲出統一訊息。
+    /// </summary>
+    /// <summary>信任指紋：null＝本次未提供（回 null，沿用）；空白＝清除（回空字串）；格式不對擲驗證錯誤</summary>
+    private static string? NormalizeCertificatePin(string? input)
+    {
+        if (input == null) return null;
+        if (!ServerCertificateTrust.TryNormalize(input, out var pin))
+            throw DomainException.Validation(NetiqOptionsService.CertificatePinFormatMessage);
+        return pin ?? "";
+    }
+
+    internal static void RejectSecretQuery(string? url)
+    {
+        if (UrlSecrets.ContainsSecret(url))
+            throw DomainException.Validation("網址不可包含帳密、密碼或金鑰參數，請改填專用的帳號／密碼／金鑰欄位。");
+    }
+
+    private static bool IsValidHttpUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    private static void ValidatePrtgAuthMode(string? authMode)
+    {
+        if (!PrtgAuthModes.IsValid(authMode))
+            throw DomainException.Validation("PRTG 認證方式不合法。");
+    }
+
+    /// <summary>
+    /// PRTG 憑證寫入（Update 與 UpdatePrtg 共用同一份，docs/archive/FEEDBACK-37-PLAN.md 批次F1）。
+    ///
+    /// 只處理「當前認證方式」那一組憑證：另一組的欄位在畫面上是隱藏的，
+    /// 送上來的是切換前殘留的輸入與勾選。不隔開的話，token 模式勾了「清除 token」
+    /// 後改用帳號密碼儲存，會把 token 靜默清空（使用者已經看不到那個勾選了）。
+    /// 空白字元一律當成「沒填」——與 <see cref="ValidatePrtgSettings"/> 的 HasEffectiveSecret
+    /// 同一判定，否則不小心輸入空白會把好的憑證覆蓋成加密後的空白，前置檢查還會誤判成「有設定」。
+    ///
+    /// username 也只在帳密與 passhash 模式寫入：token 模式下它在畫面上是隱藏的，
+    /// 非設定頁的呼叫端（腳本、匯入）沒帶它時不該把已存帳號靜默清空。
+    /// </summary>
+    private static void WritePrtgCredentials(
+        SystemSettings s,
+        string? effectiveAuthMode,
+        string effectiveUsername,
+        bool usernameSent,
+        string? apiToken,
+        bool clearApiToken,
+        string? password,
+        bool clearPassword,
+        string? passhash,
+        bool clearPasshash)
+    {
+        if (effectiveAuthMode == PrtgAuthModes.Passhash)
+        {
+            if (usernameSent) s.PrtgUsername = effectiveUsername.Trim();
+            if (clearPasshash)
+                s.PrtgPasshashEnc = "";
+            else if (!string.IsNullOrWhiteSpace(passhash))
+                s.PrtgPasshashEnc = CryptoHelper.Encrypt(passhash);
+        }
+        else if (effectiveAuthMode == PrtgAuthModes.Password)
+        {
+            if (usernameSent) s.PrtgUsername = effectiveUsername.Trim();
+            if (clearPassword)
+                s.PrtgPasswordEnc = "";
+            else if (!string.IsNullOrWhiteSpace(password))
+                s.PrtgPasswordEnc = CryptoHelper.Encrypt(password);
+        }
+        else
+        {
+            if (clearApiToken)
+                s.PrtgApiTokenEnc = "";
+            else if (!string.IsNullOrWhiteSpace(apiToken))
+                s.PrtgApiTokenEnc = CryptoHelper.Encrypt(apiToken);
+        }
+    }
+
+    /// <summary>
+    /// 取數範圍的驗證（docs/PRTG-SPEC.md §3a）。
+    /// 激進策略執行時，**`all-mapped` 搭配空白名單＝對全部 sensor 取數**——實機四萬多個 sensor，
+    /// 一晚跑不完且會壓垮 PRTG core，因此在存檔時就擋下。保守或停用時此欄位只保留設定，
+    /// 不執行逐顆取數；轉回激進且啟用時重新驗證。
+    /// 跨欄位檢查一律用 effective 值（請求值 ?? 已儲存值），只改其中一欄時上限才不會形同失效。
+    /// </summary>
+    private static void ValidatePrtgValueFetchScope(string? scope, List<string>? whitelist, bool nightlyExactValuesActive)
+    {
+        if (scope == null) return;
+
+        if (!PrtgValueFetchScope.IsValid(scope))
+            throw DomainException.Validation("取數範圍必須是 triggered、all-mapped 或 triggered-plus-list 其中之一。");
+
+        if (nightlyExactValuesActive && scope == PrtgValueFetchScope.AllMapped && (whitelist == null || whitelist.Count == 0))
+            throw DomainException.Validation(
+                "取數範圍設為「全部已對應主機」時，sensor type 白名單不可留空——留空等於對全部 sensor 取數，大型環境會壓垮 PRTG core。");
+    }
+
+    /// <summary>
+    /// sensor type 語意分類補充對照表：解析與合法性判定一律走 <see cref="PrtgSensorTypeCategoryMap.ParseOverrides"/>，
+    /// 有任何錯誤就擋下存檔（訊息串接前 5 條錯誤）。
+    /// </summary>
+    private static void ValidatePrtgSensorTypeCategoryOverrides(List<string> lines)
+    {
+        var (_, errors) = PrtgSensorTypeCategoryMap.ParseOverrides(lines);
+        if (errors.Count > 0)
+            throw DomainException.Validation(
+                "sensor 分類補充對照表有誤：" + string.Join("；", errors.Take(5)));
+    }
+
+    /// <summary>
+    /// PRTG 取數策略的驗證（docs/PRTG-SPEC.md §3b）。
+    /// </summary>
+    private static void ValidatePrtgFetchStrategy(string? strategy)
+    {
+        if (strategy == null) return;
+
+        if (!PrtgFetchStrategy.IsValid(strategy))
+            throw DomainException.Validation("PRTG 取數策略只能是「保守」或「激進」。");
+    }
+
+    /// <summary>
+    /// PRTG 共同驗證（Update 與 UpdatePrtg 共用同一份，docs/archive/FEEDBACK-37-PLAN.md 批次F1）。
+    /// 涵蓋保留天數上限、認證方式合法性、啟用狀態下的 URL 與對應憑證存在性檢查。
+    /// </summary>
+    private static void ValidatePrtgSettings(
+        int effectiveRetentionDays,
+        int effectivePrtgRetentionDays,
+        bool effectivePrtgEnabled,
+        string? effectivePrtgUrl,
+        string? effectivePrtgAuthMode,
+        string? effectivePrtgUsername,
+        string? apiToken,
+        string existingApiTokenEnc,
+        bool clearApiToken,
+        string? password,
+        string existingPasswordEnc,
+        bool clearPassword,
+        string? passhash,
+        string existingPasshashEnc,
+        bool clearPasshash,
+        List<string>? effectivePrtgResourceGuardSensorObjids,
+        int effectivePrtgResourceGuardCpuPercent,
+        int effectivePrtgResourceGuardMemoryFreePercent,
+        int effectivePrtgResourceGuardCheckSeconds,
+        int effectivePrtgResourceGuardPauseMinutes,
+        int effectivePrtgResourceGuardStrikes,
+        int effectivePrtgResourceGuardMaxPauseMinutes,
+        string? effectivePrtgValueFetchScope = null,
+        List<string>? effectivePrtgSensorTypeWhitelist = null,
+        string? effectivePrtgFetchStrategy = null)
+    {
+        RejectSecretQuery(effectivePrtgUrl);
+        ValidatePrtgFetchStrategy(effectivePrtgFetchStrategy);
+        ValidatePrtgValueFetchScope(effectivePrtgValueFetchScope, effectivePrtgSensorTypeWhitelist,
+            effectivePrtgEnabled && effectivePrtgFetchStrategy == PrtgFetchStrategy.Aggressive);
+
+        if (effectivePrtgRetentionDays > effectiveRetentionDays)
+            throw DomainException.Validation("PRTG 資料保留天數不可大於歷史資料保留天數。");
+
+        ValidatePrtgAuthMode(effectivePrtgAuthMode);
+
+        // 覆寫清單打錯字若拖到夜間執行才在 console 看到「略過非數字」，全部打錯時等於守門靜默失效——
+
+        // 在存檔時就擋下。
+
+        if (effectivePrtgResourceGuardSensorObjids != null)
+
+        {
+
+            foreach (var line in effectivePrtgResourceGuardSensorObjids)
+
+            {
+
+                if (!long.TryParse(line.Trim(), out var objid) || objid <= 0)
+
+                    throw DomainException.Validation($"資源守門的 sensor objid 清單含非法項目「{line}」，一行一個正整數。");
+
+            }
+
+        }
+
+
+        if (effectivePrtgResourceGuardCpuPercent is < 1 or > 100)
+            throw DomainException.Validation("資源守門 CPU 門檻必須介於 1~100。");
+
+        if (effectivePrtgResourceGuardMemoryFreePercent is < 0 or > 99)
+            throw DomainException.Validation("資源守門可用記憶體門檻必須介於 0~99。");
+
+        if (effectivePrtgResourceGuardCheckSeconds is < 15 or > 600)
+            throw DomainException.Validation("資源守門檢查間隔必須介於 15~600 秒。");
+
+        if (effectivePrtgResourceGuardPauseMinutes is < 1 or > 60)
+            throw DomainException.Validation("資源守門暫停檢查時間必須介於 1~60 分鐘。");
+
+        if (effectivePrtgResourceGuardStrikes is < 1 or > 10)
+            throw DomainException.Validation("資源守門連續超標次數必須介於 1~10 次。");
+
+        if (effectivePrtgResourceGuardMaxPauseMinutes is < 10 or > 600)
+            throw DomainException.Validation("資源守門單趟累計暫停上限必須介於 10~600 分鐘。");
+
+        if (effectivePrtgEnabled)
+        {
+            if (string.IsNullOrWhiteSpace(effectivePrtgUrl))
+                throw DomainException.Validation("啟用 PRTG 擷取前，請先在「連線」頁籤設定 PRTG 位址。");
+
+            if (!IsValidHttpUrl(effectivePrtgUrl))
+                throw DomainException.Validation("PRTG 位址格式不合法，必須以 http:// 或 https:// 開頭。");
+
+            if (effectivePrtgAuthMode == PrtgAuthModes.Token)
+            {
+                // 新存或既有皆算有：密碼／token 欄留空代表沿用既有，只看 request 會把「沿用」誤判成「沒設定」
+                if (!HasEffectiveSecret(apiToken, existingApiTokenEnc, clearApiToken))
+                    throw DomainException.Validation("啟用 PRTG 並使用 API token 時，必須設定 API token。");
+            }
+            else if (effectivePrtgAuthMode == PrtgAuthModes.Password)
+            {
+                if (string.IsNullOrWhiteSpace(effectivePrtgUsername))
+                    throw DomainException.Validation("啟用 PRTG 並使用帳號密碼時，必須設定帳號。");
+
+                // 新存或既有皆算有：密碼欄留空代表沿用既有，只看 request 會把「沿用」誤判成「沒設定」
+                if (!HasEffectiveSecret(password, existingPasswordEnc, clearPassword))
+                    throw DomainException.Validation("啟用 PRTG 並使用帳號密碼時，必須設定密碼。");
+            }
+            else if (effectivePrtgAuthMode == PrtgAuthModes.Passhash)
+            {
+                if (string.IsNullOrWhiteSpace(effectivePrtgUsername))
+                    throw DomainException.Validation("啟用 PRTG 並使用帳號＋passhash 時，必須設定帳號。");
+
+                if (!HasEffectiveSecret(passhash, existingPasshashEnc, clearPasshash))
+                    throw DomainException.Validation("啟用 PRTG 並使用帳號＋passhash 時，必須設定 passhash。");
+            }
+        }
+    }
+
+    /// <summary>
     /// AI 進階參數的出廠值（docs/archive/FEEDBACK-10-PLAN.md §3）：直接讀 <see cref="SystemSettings"/> 的
     /// 屬性初始器，不在這裡抄第二份數字——改 Core 的預設值，設定頁的「還原預設值」自動跟上。
     /// static readonly 而非每次 new：這是不變的常數集合。
@@ -606,7 +1310,27 @@ public class SystemSettingsService : ISystemSettingsService
         };
     }
 
-    private SystemSettingsDto ToDto(SystemSettings s) => new()
+    private SystemSettingsDto ToDto(SystemSettings s) => ToDto(s, ReadReportUsage());
+
+    /// <summary>
+    /// 報告全文的實際佔用。查詢失敗不得讓整個設定頁掛掉——這只是一則參考資訊，
+    /// 拿不到就顯示 0，其餘設定照常運作。
+    /// </summary>
+    private (int Count, double SizeMb) ReadReportUsage()
+    {
+        try
+        {
+            var (count, totalChars) = _reportUsage.Usage();
+            // 以 UTF-8 概估：報告以中文敘事為主但夾雜大量 ASCII 的原始 log，取 2 bytes/字元
+            return (count, Math.Round(totalChars * 2 / (1024.0 * 1024.0), 2));
+        }
+        catch (Exception)
+        {
+            return (0, 0);
+        }
+    }
+
+    private SystemSettingsDto ToDto(SystemSettings s, (int Count, double SizeMb) reportUsage) => new()
     {
         BrandName = s.BrandName,
         BrandSubtitle = s.BrandSubtitle,
@@ -614,22 +1338,28 @@ public class SystemSettingsService : ISystemSettingsService
         UnhandledSeverities = NormalizeLegacySeverities(s.UnhandledSeverities),
         SeverityDisplayMode = NormalizeDisplayMode(s.SeverityDisplayMode),
         VisibleDayRiskLevels = NormalizeDayRiskLevels(s.VisibleDayRiskLevels),
+        DefaultNotePhrases = s.DefaultNotePhrases,
         AiProvider = AiProviders.Normalize(s.AiProvider),
         AiBaseUrl = s.AiBaseUrl,
         AiHasApiKey = !string.IsNullOrEmpty(s.AiApiKeyEnc),
         AiModel = string.IsNullOrWhiteSpace(s.AiModel) ? AiProviders.DefaultModel(s.AiProvider) : s.AiModel,
         AiAzureDeployment = s.AiAzureDeployment,
-        AiAzureApiVersion = string.IsNullOrWhiteSpace(s.AiAzureApiVersion) ? "2024-10-21" : s.AiAzureApiVersion,
+        AiAzureApiVersion = string.IsNullOrWhiteSpace(s.AiAzureApiVersion) ? AiProviders.DefaultAzureApiVersion : s.AiAzureApiVersion,
         InitialHistoryDays = s.InitialHistoryDays,
         RetentionDays = s.RetentionDays,
         RunLogRetentionDays = s.RunLogRetentionDays,
         AuditRetentionDays = s.AuditRetentionDays,
         RawEventRetentionDays = s.RawEventRetentionDays,
         ReportRetentionDays = s.ReportRetentionDays,
+        // 空間告知用實測值而非估算公式：份數與內容長度是查得到的事實，
+        // 一條使用者無法驗證的估算公式只會讓人不知道該不該相信
+        ReportCount = reportUsage.Count,
+        ReportSizeMb = reportUsage.SizeMb,
         AdAuthEnabled = s.AdAuthEnabled,
         AdServers = s.AdServers,
         AdSearchBase = s.AdSearchBase,
         AdSearchFilter = s.AdSearchFilter,
+        AccountDisplayRules = s.AccountDisplayRules,
         // §12：自 appsettings 遷入的參數
         AiTimeoutSeconds = s.AiTimeoutSeconds,
         AiRetryCount = s.AiRetryCount,
@@ -673,8 +1403,45 @@ public class SystemSettingsService : ISystemSettingsService
         MailUrgentEnabled = s.MailUrgentEnabled,
         MailSubjectTemplate = s.MailSubjectTemplate,
         MailBodyIntro = s.MailBodyIntro,
+        SiteBaseUrl = s.SiteBaseUrl,
         MailDigestSkipEmpty = s.MailDigestSkipEmpty,
+        MailNotifyWorkOrders = s.MailNotifyWorkOrders,
+        MailWorkOrderDigestTimes = s.MailWorkOrderDigestTimes is { Count: > 0 }
+            ? s.MailWorkOrderDigestTimes.ToList()
+            : new List<string> { "08:00", "12:00" },
+        EscalationReminderDays = s.EscalationReminderDays,
+        AutoDispatchEnabled = s.AutoDispatchEnabled,
         SuspendedMailRecipients = _mail.GetSuspendedRecipients(),
+        // PRTG 監控系統設定
+        PrtgEnabled = s.PrtgEnabled,
+        PrtgCredentialState = PrtgClientFactory.CredentialState(s).ToWire(),
+        PrtgUrl = s.PrtgUrl,
+        PrtgHasApiToken = !string.IsNullOrEmpty(s.PrtgApiTokenEnc),
+        PrtgAuthMode = s.PrtgAuthMode,
+        PrtgUsername = s.PrtgUsername,
+        PrtgHasPassword = !string.IsNullOrEmpty(s.PrtgPasswordEnc),
+        PrtgHasPasshash = !string.IsNullOrEmpty(s.PrtgPasshashEnc),
+        PrtgIgnoreSslErrors = s.PrtgIgnoreSslErrors,
+        PrtgTrustedCertificateSha256 = s.PrtgTrustedCertificateSha256,
+        PrtgTimeoutSeconds = s.PrtgTimeoutSeconds,
+        PrtgFetchConcurrency = s.PrtgFetchConcurrency,
+        PrtgBackfillDays = s.PrtgBackfillDays,
+        PrtgRetentionDays = s.PrtgRetentionDays,
+        PrtgSensorTypeWhitelist = s.PrtgSensorTypeWhitelist,
+        PrtgSensorTypeCategoryOverrides = s.PrtgSensorTypeCategoryOverrides,
+        PrtgValueFetchScope = s.PrtgValueFetchScope,
+        PrtgFetchStrategy = s.PrtgFetchStrategy,
+        ValueFetchScopeApplies = s.PrtgFetchStrategy == LogForesight.Core.Service.PrtgFetchStrategy.Aggressive,
+        PrtgValueFetchExtraHosts = s.PrtgValueFetchExtraHosts,
+        PrtgResourceGuardEnabled = s.PrtgResourceGuardEnabled,
+        PrtgResourceGuardSensorObjids = s.PrtgResourceGuardSensorObjids,
+        PrtgResourceGuardCpuPercent = s.PrtgResourceGuardCpuPercent,
+        PrtgResourceGuardMemoryFreePercent = s.PrtgResourceGuardMemoryFreePercent,
+        PrtgResourceGuardCheckSeconds = s.PrtgResourceGuardCheckSeconds,
+        PrtgResourceGuardPauseMinutes = s.PrtgResourceGuardPauseMinutes,
+        PrtgResourceGuardStrikes = s.PrtgResourceGuardStrikes,
+        PrtgResourceGuardMaxPauseMinutes = s.PrtgResourceGuardMaxPauseMinutes,
+        Revision = s.Revision,
         UpdatedAt = s.UpdatedAt,
         UpdatedByAccount = s.UpdatedByAccount,
         UpdatedByDisplayName = string.IsNullOrEmpty(s.UpdatedByAccount)

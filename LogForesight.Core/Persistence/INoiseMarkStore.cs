@@ -13,6 +13,9 @@ public interface INoiseMarkStore
 
     NoiseMark? Get(string hostName, string issueKey);
 
+    /// <summary>全部記憶（blob 一次讀）；派工脈絡一趟執行建一次索引用</summary>
+    List<NoiseMark> GetAll();
+
     void Save(NoiseMark mark);
 
     /// <summary>「調回未處理」且使用者選擇刪除記憶時呼叫；之後同簽章不再自動判讀成雜訊</summary>
@@ -21,13 +24,17 @@ public interface INoiseMarkStore
 
 public class NoiseMarkStore : JsonBlobCollection<NoiseMark>, INoiseMarkStore
 {
-    public NoiseMarkStore(EfJsonBlobStore blob) : base(blob) { }
+    // 版本快取：風險日詳情每次開啟都讀它，主機越多整份越大；寫入（Mutate）另外反序列化，不會改到快取裡的物件。
+    // 讀取端（詳情、派工脈絡、交辦建立）都只讀不改。
+    public NoiseMarkStore(EfJsonBlobStore blob) : base(blob, cached: true) { }
 
     public List<NoiseMark> GetForHost(string hostName) =>
-        Read().Where(m => string.Equals(m.HostName, hostName, StringComparison.OrdinalIgnoreCase)).ToList();
+        ReadSnapshot().Where(m => string.Equals(m.HostName, hostName, StringComparison.OrdinalIgnoreCase)).ToList();
 
     public NoiseMark? Get(string hostName, string issueKey) =>
-        Read().FirstOrDefault(m => Same(m, hostName, issueKey));
+        ReadSnapshot().FirstOrDefault(m => Same(m, hostName, issueKey));
+
+    public List<NoiseMark> GetAll() => Read();
 
     public void Save(NoiseMark mark)
     {
@@ -51,5 +58,5 @@ public class NoiseMarkStore : JsonBlobCollection<NoiseMark>, INoiseMarkStore
 
     private static bool Same(NoiseMark mark, string hostName, string issueKey) =>
         string.Equals(mark.HostName, hostName, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(mark.IssueKey, issueKey, StringComparison.Ordinal);
+        IssueSignatureKeyComparer.Instance.Equals(mark.IssueKey, issueKey);
 }

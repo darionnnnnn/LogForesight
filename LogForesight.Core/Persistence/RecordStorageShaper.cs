@@ -20,9 +20,23 @@ internal static class RecordStorageShaper
             return record;
         }
 
+        return Compact(record);
+    }
+
+    /// <summary>
+    /// 精簡投影本身（不看風險等級）：<see cref="ForStorage"/> 對低風險日套用它；工作流父指紋對**每一筆**都以它計算——
+    /// 同一筆紀錄的風險等級會在寫入後跨界（PRTG finding 把低風險日上調、事後複核下調），指紋若跟著「當下是不是低」
+    /// 決定要不要精簡，記憶體裡的完整內容與資料庫裡寫入當下的形狀就會算出不同指紋。冪等：對精簡過的紀錄再套一次內容不變。
+    /// </summary>
+    public static DailyAnalysisRecord Compact(DailyAnalysisRecord record)
+    {
         return new DailyAnalysisRecord
         {
             Date = record.Date,
+            LogSource = record.LogSource,
+            LatestNetiqAttemptStatus = record.LatestNetiqAttemptStatus,
+            LatestNetiqAttemptAtUtc = record.LatestNetiqAttemptAtUtc,
+            // The immutable decision manifest is parent-level metadata needed to validate later PRTG supplements.
             HostId = record.HostId,
             Host = record.Host,
             ErrorCount = record.ErrorCount,
@@ -30,9 +44,21 @@ internal static class RecordStorageShaper
             AuditEventCount = record.AuditEventCount,
             TrendAlerts = record.TrendAlerts,
             CorrelationAlerts = record.CorrelationAlerts,
+            // 告警的結構化對應與「已抑制的告警」：體積只有文字與鍵，而且**正是低風險日最需要它們的時候**——
+            // 告警被抑制後那一天通常就降成低風險，漏抄的話詳情頁「已抑制的告警」在這些日子是空的
+            // （抑制關的是「要不要吵」不是「要不要記」），告警也點不到對應的問題、模式說明與「抑制此模式」出口消失；
+            // PRTG 佐證判定與歷史風險複核同樣讀這幾欄。
+            TrendAlertRefs = record.TrendAlertRefs,
+            CorrelationAlertRefs = record.CorrelationAlertRefs,
+            SuppressedTrendAlerts = record.SuppressedTrendAlerts,
+            SuppressedCorrelationAlerts = record.SuppressedCorrelationAlerts,
             RiskLevel = record.RiskLevel,
+            PrtgBaselineRiskLevel = record.PrtgBaselineRiskLevel,
+            PrtgBaselineRiskBasis = record.PrtgBaselineRiskBasis,
+            RiskReview = record.RiskReview,
             RiskBasis = record.RiskBasis,
             Headline = record.Headline,
+            Brief = record.Brief,
             Summary = record.Summary,
             TrendAssessment = record.TrendAssessment,
             Action = record.Action,
@@ -45,11 +71,15 @@ internal static class RecordStorageShaper
             ScreenedTailCount = record.ScreenedTailCount,
             ScreeningNotes = record.ScreeningNotes,
             ReportFile = record.ReportFile,
+            PrtgReportEvidenceFingerprint = record.PrtgReportEvidenceFingerprint,
+            RiskReportPending = record.RiskReportPending,
             DataIncomplete = record.DataIncomplete,
             SecurityLogAvailable = record.SecurityLogAvailable,
             UncoveredChecks = record.UncoveredChecks,
+            ReportNotes = record.ReportNotes,  // AI 段的報告說明；漏抄會讓精簡後的低風險日報告少掉來源說明
             ChannelsRead = record.ChannelsRead,  // 趨勢基準的頻道覆蓋判斷（ChannelCoverage.WasRead）依賴它，
                                                  // 漏掉會讓低風險日被當成舊紀錄、新頻道的暖身永遠結束不了
+            AiDegradedAttempts = record.AiDegradedAttempts,  // 不進 ContentJson，但精簡後的物件要與原物件一致
             HiddenIssueCount = record.HiddenIssueCount,  // 批次寫入時恆為 0（只有 Web 的 RecordRepository
                                                           // 讀取當下會設定），複製只是維持欄位完整性
             WeeklyCheckup = record.WeeklyCheckup,
@@ -64,12 +94,25 @@ internal static class RecordStorageShaper
                 // 精簡後遺失 EventKey，「同 program 不同規則」併回同一組——同 KnownIssue/RuleId
                 // 那一類「新增欄位漏抄進精簡投影」的既有教訓
                 EventKey = i.EventKey,
+                PrtgPresenceSourceAsOf = i.PrtgPresenceSourceAsOf,
+                PrtgPresenceDeviceStatusAsOf = i.PrtgPresenceDeviceStatusAsOf,
+                PrtgPresenceSourceAuthorityFingerprint = i.PrtgPresenceSourceAuthorityFingerprint,
+                PrtgPresenceMappingFingerprint = i.PrtgPresenceMappingFingerprint,
+                PrtgPresenceInventoryFingerprint = i.PrtgPresenceInventoryFingerprint,
+                SourceObservations = SourceEvidence.BoundObservations(i.SourceObservations, out var sourceEvidenceTruncated),
+                SourceObservationsTruncated = i.SourceObservationsTruncated || sourceEvidenceTruncated,
                 Count = i.Count,
                 FirstSeen = i.FirstSeen,
                 LastSeen = i.LastSeen,
                 SampleMessages = new List<string>(),       // 精簡：體積大戶，無風險日的基準用不到
                 DistinctMessageCount = i.DistinctMessageCount,
                 KeyDetails = null,                          // 精簡：同上
+                // 結構化帳號欄位（docs/archive/FEEDBACK-37-PLAN.md 批次E）：比照 KeyDetails 設為 null／false 不保留。
+                // 4740 交叉比對只用「當日記憶體中的簽章」，不讀歷史紀錄的這個欄位（歷史紀錄只被用來查跨日重現，
+                // 那條路徑用的是登入失敗明細 LoginFailureDetails，不是 KeyAccounts），
+                // 所以精簡掉不影響判定，而 200 個帳號是體積大戶。
+                KeyAccounts = null,
+                KeyIps = null,
                 // 登入失敗明細（A1）：跨日比對依賴此欄位，已分組封頂 50 組體積受控，完整保留不精簡
                 LoginFailureDetails = i.LoginFailureDetails,
                 LoginFailureTotalCount = i.LoginFailureTotalCount,

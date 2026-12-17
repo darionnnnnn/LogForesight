@@ -1,5 +1,6 @@
 using LogForesight.Core.Analysis;
 using LogForesight.Core.Persistence;
+using LogForesight.Core.Time;
 using LogForesight.Web.Repositories;
 
 namespace LogForesight.Web.Services.Mail;
@@ -23,15 +24,21 @@ public class MailIssueDigest
     private readonly IIssueAggregateQuery _aggregates;
     private readonly OccurrenceStatusResolver _statusResolver;
     private readonly ISystemSettingsStore _settingsStore;
+    private readonly IIssueExclusionSource _exclusions;
+    private readonly TimeProvider _clock;
 
     public MailIssueDigest(
         IIssueAggregateQuery aggregates,
         OccurrenceStatusResolver statusResolver,
-        ISystemSettingsStore settingsStore)
+        ISystemSettingsStore settingsStore,
+        IIssueExclusionSource exclusions,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _aggregates = aggregates;
         _statusResolver = statusResolver;
         _settingsStore = settingsStore;
+        _exclusions = exclusions;
     }
 
     /// <summary>
@@ -45,34 +52,81 @@ public class MailIssueDigest
     /// 「該優先看」的理由，不需要再疊加嚴重度門檻，否則低嚴重度的新問題會被悄悄濾掉，
     /// 而「這是全新的東西」正是使用者最需要知道的事。
     /// </summary>
-    public List<MailIssueRow> Build(DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds)
+    public List<MailIssueRow> Build(DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds,
+        MailIssueContributionScope? contributionScope = null)
+        => BuildDetailed(from, to, visibleHostIds, contributionScope).Rows.ToList();
+
+    internal MailIssueDigestProjection BuildDetailed(DateTime from, DateTime to,
+        IReadOnlyCollection<long>? visibleHostIds, MailIssueContributionScope? contributionScope = null)
     {
-        if (visibleHostIds != null && visibleHostIds.Count == 0) return new List<MailIssueRow>();
+        if (visibleHostIds != null && visibleHostIds.Count == 0)
+            return new MailIssueDigestProjection([], []);
 
         var settings = _settingsStore.Get();
-        var visibleSeverities = RecordRepository.ParseVisibleSeverities(
+        // 不短路：aggregate 介面對空集合的語意是「零結果」，空的 riskLevels 原樣傳入
+        var (riskLevels, visibleSeverities, _) = RecordRepository.ResolveVisibility(
+            SystemSettingsService.ResolveVisibleDayRiskLevels(settings),
             SystemSettingsService.ResolveVisibleSeverities(settings));
-        var riskLevels = RecordRepository.ResolveDayRiskLevels(
-            SystemSettingsService.ResolveVisibleDayRiskLevels(settings), null);
 
         var periodDays = Math.Max(1, (to.Date - from.Date).Days + 1);
+
+        // 靜音排除條件本次只取一次，本期／前期／逾期三個查詢共用同一份
+        var exclusion = _exclusions.Current();
+        var includedCurrent = contributionScope == null ? Array.Empty<MailIssueHostDayContribution>() :
+            FilterIncludedContributions(contributionScope.Current, exclusion, visibleSeverities, visibleHostIds).ToArray();
+        var currentContributionMap = contributionScope == null ? null : BuildContributionMap(
+            includedCurrent, exclusion, visibleSeverities, visibleHostIds);
+        var previousContributionMap = contributionScope == null ? null : BuildContributionMap(
+            contributionScope.Previous, exclusion, visibleSeverities, visibleHostIds);
 
         // 前期對比用**等長**的前一個期間——與 IssueRankingBuilder.Build 同一套規則
         var previousTo = from.Date.AddDays(-1);
         var previousFrom = previousTo.AddDays(-periodDays + 1);
         // 鍵正規化成大寫（回饋二十輪 I）：Aggregate 輸出的 Source 是該期間內任一個原始寫法，
         // 本期與前期可能取到不同大小寫，用原始字串當鍵會讓前期對比靜默落空
-        var previous = _aggregates.Aggregate(
-            previousFrom, previousTo, visibleHostIds,
+        var previous = _aggregates.AggregateHostTotals(
+            exclusion, previousFrom, previousTo, visibleHostIds,
             visibleSeverities: visibleSeverities, riskLevels: riskLevels)
             .ToDictionary(a => IssueProfile.KeyOf(a.Source, a.EventId));
 
         var current = _aggregates.Aggregate(
-            from, to, visibleHostIds,
+            exclusion, from, to, visibleHostIds,
             visibleSeverities: visibleSeverities, riskLevels: riskLevels);
-        if (current.Count == 0) return new List<MailIssueRow>();
+        if (current.Count == 0) return new MailIssueDigestProjection([], []);
 
-        var overdueKeys = ResolveOverdueKeys(from, to, visibleHostIds, visibleSeverities, riskLevels);
+        var overdueKeys = ResolveOverdueKeys(exclusion, from, to, visibleHostIds, visibleSeverities, riskLevels,
+            contributionScope);
+
+        var prtgIssues = current
+            .Where(a => Core.Service.PrtgFindingMapper.TryGetRuleCode(a.Source, out _))
+            .Select(a => (a.Source, a.EventId))
+            .Distinct()
+            .ToList();
+
+        var inheritedFpHostsByIssue = new Dictionary<(string SourceUpper, int EventId), HashSet<long>>();
+        if (prtgIssues.Count > 0)
+        {
+            var prtgOccurrences = _aggregates.LatestOccurrences(
+                exclusion, prtgIssues, from, to, visibleHostIds,
+                visibleSeverities: visibleSeverities, riskLevels: riskLevels);
+            if (prtgOccurrences.Count > 0)
+            {
+                var resolvedPrtg = _statusResolver.Resolve(prtgOccurrences, from, to);
+                foreach (var r in resolvedPrtg)
+                {
+                    if (!r.InheritedFalsePositive) continue;
+                    var sig = IssueSignatureKey.TryParseSignature(r.Occurrence.IssueKey);
+                    if (sig == null) continue;
+                    var key = IssueProfile.KeyOf(sig.Value.Source, sig.Value.EventId);
+                    if (!inheritedFpHostsByIssue.TryGetValue(key, out var hostSet))
+                    {
+                        hostSet = new HashSet<long>();
+                        inheritedFpHostsByIssue[key] = hostSet;
+                    }
+                    hostSet.Add(r.Occurrence.HostId);
+                }
+            }
+        }
 
         var rows = new List<MailIssueRow>();
         foreach (var a in current)
@@ -82,30 +136,73 @@ public class MailIssueDigest
             // cron／CRON 併存時兩邊必然可能對不上，逾期問題會靜默掉出「逾期」區
             var key = IssueProfile.KeyOf(a.Source, a.EventId);
             previous.TryGetValue(key, out var prev);
-            var previousHostCount = prev?.HostCount ?? 0;
+            MailIssueContributionSummary? currentContribution = null;
+            if (contributionScope != null &&
+                (!currentContributionMap!.TryGetValue(key, out currentContribution) || currentContribution.HostIds.Count == 0)) continue;
+
+            inheritedFpHostsByIssue.TryGetValue(key, out var excludedFpHosts);
+            var hostCount = currentContribution != null
+                ? (excludedFpHosts != null ? currentContribution.HostIds.Except(excludedFpHosts).Count() : currentContribution.HostIds.Count)
+                : (excludedFpHosts != null ? Math.Max(0, a.HostCount - excludedFpHosts.Count) : a.HostCount);
+            if (hostCount <= 0) continue;
+
+            var previousHostCount = currentContribution == null
+                ? prev?.HostCount ?? 0
+                : previousContributionMap!.TryGetValue(key, out var previousContribution)
+                    ? previousContribution.HostIds.Count : 0;
+            var severityRank = currentContribution?.MaxSeverityRank ?? a.MaxSeverityRank;
 
             string bucket;
             if (overdueKeys.Contains(key)) bucket = MailIssueBucket.Overdue;
-            else if (prev == null) bucket = MailIssueBucket.New;
-            else if (a.HostCount > previousHostCount) bucket = MailIssueBucket.Spreading;
-            else if ((IssueSeverity)a.MaxSeverityRank >= IssueSeverity.High) bucket = MailIssueBucket.OtherHighRisk;
+            else if (previousHostCount == 0) bucket = MailIssueBucket.New;
+            else if (hostCount > previousHostCount) bucket = MailIssueBucket.Spreading;
+            else if (LegacySeverityRank.ToSeverity(severityRank) >= IssueSeverity.High) bucket = MailIssueBucket.OtherHighRisk;
             else continue;   // 不屬於任何一區的問題不進郵件——這是「優先」摘要，不是全量清單
 
-            rows.Add(new MailIssueRow(a.Source, a.EventId, a.Category, a.HostCount, previousHostCount, bucket));
+            rows.Add(new MailIssueRow(a.Source, a.EventId, a.Category, hostCount, previousHostCount, bucket, severityRank));
         }
 
-        return rows;
+        var rowKeys = rows.Select(row => IssueProfile.KeyOf(row.Source, row.EventId)).ToHashSet();
+        return new MailIssueDigestProjection(rows, includedCurrent.Where(item =>
+        {
+            var key = IssueProfile.KeyOf(item.Source, item.EventId);
+            if (!rowKeys.Contains(key)) return false;
+            if (inheritedFpHostsByIssue.TryGetValue(key, out var excludedHosts) && excludedHosts.Contains(item.HostId))
+                return false;
+            return true;
+        }).ToArray());
+    }
+
+    private static IEnumerable<MailIssueHostDayContribution> FilterIncludedContributions(
+        IReadOnlyCollection<MailIssueHostDayContribution> contributions, IssueExclusion exclusion,
+        IReadOnlySet<IssueSeverity>? visibleSeverities, IReadOnlyCollection<long>? visibleHostIds)
+    {
+        var visibleHosts = visibleHostIds?.ToHashSet();
+        return contributions.Where(item => item.HostId > 0 &&
+            (visibleHosts == null || visibleHosts.Contains(item.HostId)) &&
+            (visibleSeverities == null || visibleSeverities.Contains(LegacySeverityRank.ToSeverity(item.SeverityRank))) &&
+            !exclusion.IsMuted(item.Source, item.EventId, item.Date));
+    }
+
+    private static Dictionary<(string SourceUpper, int EventId), MailIssueContributionSummary> BuildContributionMap(
+        IReadOnlyCollection<MailIssueHostDayContribution> contributions, IssueExclusion exclusion,
+        IReadOnlySet<IssueSeverity>? visibleSeverities, IReadOnlyCollection<long>? visibleHostIds)
+    {
+        return FilterIncludedContributions(contributions, exclusion, visibleSeverities, visibleHostIds)
+            .GroupBy(item => IssueProfile.KeyOf(item.Source, item.EventId))
+            .ToDictionary(group => group.Key, group => new MailIssueContributionSummary(
+                group.Select(item => item.HostId).ToHashSet(), group.Max(item => item.SeverityRank)));
     }
 
     /// <summary>逾期問題的 (Source,EventId) 集合——母體與判定規則與 <see cref="IssueTodoQuery"/>
     /// 共用同一個口徑（<see cref="IssueTodoQuery.IsOverdueInProgress"/>），不是另訂一套規則。</summary>
     private HashSet<(string SourceUpper, int EventId)> ResolveOverdueKeys(
-        DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds,
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? visibleHostIds,
         IReadOnlySet<IssueSeverity>? visibleSeverities,
-        IReadOnlySet<string>? riskLevels)
+        IReadOnlySet<string>? riskLevels, MailIssueContributionScope? contributionScope)
     {
         var actionable = _aggregates.ActionableOccurrences(
-            from, to, visibleHostIds,
+            exclusion, from, to, visibleHostIds,
             visibleSeverities: visibleSeverities, riskLevels: riskLevels);
         if (actionable.Count == 0) return new HashSet<(string, int)>();
 
@@ -114,13 +211,44 @@ public class MailIssueDigest
         // 鍵一律正規化（回饋二十輪 I 終檢補上）：呼叫端用 Aggregate 的 Source 查這個集合，
         // 那是任一原始寫法，不正規化就會漏
         var overdue = new HashSet<(string, int)>();
+        var today = _clock.LocalToday();
         foreach (var r in resolved)
         {
-            if (!IssueTodoQuery.IsOverdueInProgress(r)) continue;
+            if (!IssueTodoQuery.IsOverdueInProgress(r, today)) continue;
             var signature = IssueSignatureKey.TryParseSignature(r.Occurrence.IssueKey);
-            if (signature != null) overdue.Add(IssueProfile.KeyOf(signature.Value.Source, signature.Value.EventId));
+            if (signature == null) continue;
+            var key = IssueProfile.KeyOf(signature.Value.Source, signature.Value.EventId);
+            if (contributionScope != null && !contributionScope.Current.Any(item =>
+                    item.HostId == r.Occurrence.HostId && item.Date.Date == r.Occurrence.LastSeen.Date &&
+                    IssueProfile.KeyOf(item.Source, item.EventId) == key)) continue;
+            overdue.Add(key);
         }
         return overdue;
+    }
+}
+
+internal sealed record MailIssueDigestProjection(IReadOnlyList<MailIssueRow> Rows,
+    IReadOnlyCollection<MailIssueHostDayContribution> CountedCurrentContributions);
+
+/// <summary>Validated host contributions used to prevent an invalid lane from contaminating an
+/// aggregate row that also contains an independent current event.</summary>
+public sealed record MailIssueHostDayContribution(string Source, int EventId, long HostId, DateTime Date, int SeverityRank,
+    long RecordId = 0, string ParentAndDecision = "", string IssueEvidenceJson = "", string EventKey = "");
+
+public sealed record MailIssueContributionSummary(IReadOnlySet<long> HostIds, int MaxSeverityRank);
+
+public sealed record MailIssueContributionScope(
+    IReadOnlyCollection<MailIssueHostDayContribution> Current,
+    IReadOnlyCollection<MailIssueHostDayContribution> Previous)
+{
+    public string CacheKey()
+    {
+        static string Render(IReadOnlyCollection<MailIssueHostDayContribution> values) =>
+            string.Join(";", values.OrderBy(item => IssueProfile.KeyOf(item.Source, item.EventId).SourceUpper, StringComparer.Ordinal)
+                .ThenBy(item => item.EventId).ThenBy(item => item.HostId).ThenBy(item => item.Date)
+                .Select(item => $"{IssueProfile.KeyOf(item.Source, item.EventId).SourceUpper}|{item.EventId}|" +
+                    $"{item.HostId}|{item.Date:yyyy-MM-dd}|{item.SeverityRank}|{item.RecordId}|{item.ParentAndDecision}|{item.EventKey}|{item.IssueEvidenceJson}"));
+        return Render(Current) + "#" + Render(Previous);
     }
 }
 
@@ -143,7 +271,8 @@ public static class MailIssueBucket
 }
 
 /// <summary>一行問題優先摘要（回饋十九輪批次H1）</summary>
-public sealed record MailIssueRow(string Source, int EventId, string Category, int HostCount, int PreviousHostCount, string Bucket)
+public sealed record MailIssueRow(string Source, int EventId, string Category, int HostCount, int PreviousHostCount,
+    string Bucket, int MaxSeverityRank = 0)
 {
     /// <summary>信件本文的一行文字：<c>{Source}/{EventId}（{Category}）｜影響 N 台（前期 M）｜{區塊標記}</c>。
     /// 類別中文名走 Core 的唯一字典 <see cref="IssueCategoryNames"/>（批次I 體檢收斂——

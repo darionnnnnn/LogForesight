@@ -40,40 +40,97 @@ public class OccurrenceStatusResolver
             .ToList();
         if (hostNames.Count == 0) return new List<ResolvedOccurrence>();
 
-        var handlingsByHost = _issueHandlings.GetMany(hostNames, from, to)
+        var queryFrom = PrtgFalsePositiveWindow.HandlingLookbackFrom(from);
+        var handlingsByHost = _issueHandlings.GetMany(hostNames, queryFrom, to)
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-        var openCasesByHost = _cases.GetMany(hostNames)
-            .Where(c => c.ClosedAt == null)
+        var openCasesByHost = _cases.GetOpenMany(hostNames)
             .GroupBy(c => c.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
         var unhandledSeverities = _settings.Get().ParseUnhandledSeverities();
         var today = DateTime.Today;   // 觀察到期／逾期比對真實時鐘，不是分析錨點（見批次C 的既有教訓）
 
+        // 每主機的查找表（案件：問題鍵；處理列：問題鍵＋日期）。同鍵多筆只收清單順序中的第一筆，
+        // 與原本 FirstOrDefault 取到的相同；問題鍵比對仍由 IssueSignatureKeyComparer 決定。
+        var casesIndex = new Dictionary<string, Dictionary<string, IssueCase>>(StringComparer.OrdinalIgnoreCase);
+        var rowsIndex = new Dictionary<string, Dictionary<(DateTime Day, string Key), IssueHandling>>(StringComparer.OrdinalIgnoreCase);
+        var keyComparer = IssueSignatureKeyComparer.Instance;
+
         var result = new List<ResolvedOccurrence>();
         foreach (var occurrence in occurrences)
         {
             if (!hostsById.TryGetValue(occurrence.HostId, out var host)) continue;
 
-            var openCase = openCasesByHost.TryGetValue(host.HostName, out var cases)
-                ? cases.FirstOrDefault(c => string.Equals(c.IssueKey, occurrence.IssueKey, StringComparison.Ordinal))
+            IssueCase? openCase = null;
+            if (openCasesByHost.TryGetValue(host.HostName, out var cases))
+            {
+                if (occurrence.IssueKey == null)
+                    openCase = cases.FirstOrDefault(c => keyComparer.Equals(c.IssueKey, occurrence.IssueKey));
+                else
+                {
+                    if (!casesIndex.TryGetValue(host.HostName, out var byKey))
+                    {
+                        byKey = new Dictionary<string, IssueCase>(keyComparer);
+                        foreach (var c in cases)
+                            if (c.IssueKey != null) byKey.TryAdd(c.IssueKey, c);
+                        casesIndex[host.HostName] = byKey;
+                    }
+                    byKey.TryGetValue(occurrence.IssueKey, out openCase);
+                }
+            }
+            var rows = openCase == null && handlingsByHost.TryGetValue(host.HostName, out var hostRows)
+                ? hostRows
                 : null;
-            var handling = openCase == null && handlingsByHost.TryGetValue(host.HostName, out var rows)
-                ? rows.FirstOrDefault(h =>
-                    h.Date.Date == occurrence.LastSeen.Date && string.Equals(h.IssueKey, occurrence.IssueKey, StringComparison.Ordinal))
-                : null;
+            IssueHandling? handling = null;
+            if (rows != null)
+            {
+                if (occurrence.IssueKey == null)
+                    handling = rows.FirstOrDefault(h =>
+                        h.Date.Date == occurrence.LastSeen.Date && keyComparer.Equals(h.IssueKey, occurrence.IssueKey));
+                else
+                {
+                    if (!rowsIndex.TryGetValue(host.HostName, out var byDayKey))
+                    {
+                        byDayKey = new Dictionary<(DateTime Day, string Key), IssueHandling>(new DayKeyComparer());
+                        foreach (var h in rows)
+                            if (h.IssueKey != null) byDayKey.TryAdd((h.Date.Date, h.IssueKey), h);
+                        rowsIndex[host.HostName] = byDayKey;
+                    }
+                    byDayKey.TryGetValue((occurrence.LastSeen.Date, occurrence.IssueKey), out handling);
+                }
+            }
+
+            var inheritedFalsePositive = false;
+            if (handling == null && rows != null)
+            {
+                var covering = PrtgFalsePositiveWindow.Covering(occurrence.IssueKey, occurrence.LastSeen, rows);
+                if (covering != null)
+                {
+                    handling = covering;
+                    inheritedFalsePositive = true;
+                }
+            }
 
             var status = IssueGroupStatusResolver.Resolve(
-                openCase, handling, (IssueSeverity)occurrence.SeverityRank, unhandledSeverities, today);
+                openCase, handling, LegacySeverityRank.ToSeverity(occurrence.SeverityRank), unhandledSeverities, today);
 
-            result.Add(new ResolvedOccurrence(occurrence, host, status, openCase, handling));
+            result.Add(new ResolvedOccurrence(occurrence, host, status, openCase, handling, inheritedFalsePositive));
         }
 
         return result;
+    }
+
+    private sealed class DayKeyComparer : IEqualityComparer<(DateTime Day, string Key)>
+    {
+        public bool Equals((DateTime Day, string Key) a, (DateTime Day, string Key) b) =>
+            a.Day == b.Day && IssueSignatureKeyComparer.Instance.Equals(a.Key, b.Key);
+        public int GetHashCode((DateTime Day, string Key) k) =>
+            HashCode.Combine(k.Day, IssueSignatureKeyComparer.Instance.GetHashCode(k.Key));
     }
 }
 
 /// <summary>單一 (存活主機, 完整簽章) 出現快照的處理概況判定結果</summary>
 public sealed record ResolvedOccurrence(
-    HostIssueOccurrence Occurrence, WebHost Host, HostIssueStatus Status, IssueCase? OpenCase, IssueHandling? Handling);
+    HostIssueOccurrence Occurrence, WebHost Host, HostIssueStatus Status, IssueCase? OpenCase, IssueHandling? Handling,
+    bool InheritedFalsePositive);

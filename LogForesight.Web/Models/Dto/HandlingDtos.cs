@@ -56,6 +56,9 @@ public class HandlingDto
     /// </summary>
     public List<string> CasesSkippedHandlerNames { get; set; } = new();
 
+    /// <summary>本次指派因派工閘門（已抑制／已知雜訊／不再打擾／靜音中）而未建交辦的問題數，依原因分列</summary>
+    public Dictionary<string, int> SkippedByReason { get; set; } = new();
+
     /// <summary>本次指派改派掉的他人案件數（docs/archive/FEEDBACK-10-PLAN.md §9，只有帶 reassign 才會 &gt; 0）</summary>
     public int CasesReassigned { get; set; }
 
@@ -73,6 +76,9 @@ public class HandlingDto
     /// 只是執行指派的人該知道對方按下「回覆處理狀態」會被後端擋下來。
     /// </summary>
     public bool AssigneeCannotHandle { get; set; }
+
+    /// <summary>處理人沒有設定 email（不會收到交辦通知）；只在日層級指派（Assign）路徑填，其餘維持 false。</summary>
+    public bool HandlerHasNoEmail { get; set; }
 }
 
 public class UpdateHandlingRequest
@@ -98,6 +104,43 @@ public class AssignHandlerRequest
     /// 是原本這個機制刻意避免的事。
     /// </summary>
     public bool Reassign { get; set; }
+}
+
+/// <summary>日層級指派預覽的請求（只讀，不寫入）</summary>
+public class AssignPreviewRequest
+{
+    public long HandlerId { get; set; }
+}
+
+/// <summary>
+/// 日層級指派預覽（docs/WEB-SPEC.md §9.3）：確認前先讓使用者看到「會建幾件、哪些已有人處理」。
+/// 數字與接著呼叫 <c>PUT .../assign</c> 的結果同源（共用 <c>PlanCasesForDay</c>）。
+/// </summary>
+public class HandlingAssignPreviewDto
+{
+    /// <summary>將新建案件的問題數</summary>
+    public int CasesToCreate { get; set; }
+
+    /// <summary>已由他人進行中案件處理的問題數（確認時帶 reassign 才會改派）</summary>
+    public int HeldByOthers { get; set; }
+
+    /// <summary>占用中的他人處理人名稱（顯示名稱(帳號)，去重）</summary>
+    public List<string> HeldByHandlerNames { get; set; } = new();
+
+    /// <summary>
+    /// 因派工閘門而不建交辦的問題數，依原因分列：suppressed（已抑制）、noise（已知雜訊）、
+    /// dismissed（不再打擾）、muted（靜音中）。與夜間／立即派工共用同一組判定。
+    /// </summary>
+    public Dictionary<string, int> SkippedByReason { get; set; } = new();
+
+    /// <summary>被指派者沒有 Handle 能力</summary>
+    public bool AssigneeCannotHandle { get; set; }
+
+    /// <summary>被指派者看不到這台主機</summary>
+    public bool AssigneeCannotSeeHost { get; set; }
+
+    /// <summary>被指派者沒有設定 email（收不到通知）</summary>
+    public bool HandlerHasNoEmail { get; set; }
 }
 
 /// <summary>設定單一問題的處理狀態（低風險預設不處理／已知雜訊自動判讀的快速動作用）</summary>
@@ -238,120 +281,17 @@ public class IssueTodoDto
     /// <summary>處理中但預計完成日已過的問題數，與批次H 郵件的逾期區塊同一個口徑</summary>
     public int OverdueIssueCount { get; set; }
 
-    /// <summary>受未處理問題影響的相異主機數——KPI 卡副標「影響 N 台」</summary>
+    /// <summary>
+    /// 這些未處理問題所影響的相異主機數——KPI 卡副標「影響 N 台」。與問題查詢下鑽（<c>distinctHostCount</c>）同口徑：
+    /// 只要某個問題有任何一台主機未處理，那個問題在母體內出現過的每一台主機都算（含其中已處理、處理中的）；沒有未處理問題時為 0。
+    /// </summary>
     public int AffectedHostCount { get; set; }
 }
 
-// ── 問題案件跨主機批次指派（docs/archive/FEEDBACK-4-PLAN.md §4）────────────────────────
-
-/// <summary>批次指派 modal 開啟時的受影響主機預覽——已有進行中案件的主機標出既有處理人，
-/// 讓使用者在送出前就知道哪些主機會被跳過（2.1，不搶走）</summary>
-public class IssueCasePreviewHostDto
-{
-    public long HostId { get; set; }
-    public string HostName { get; set; } = string.Empty;
-
-    /// <summary>null＝目前沒有進行中案件，可以指派</summary>
-    public string? ExistingHandlerName { get; set; }
-
-    /// <summary>既有處理人的帳號與 Id（docs/archive/FEEDBACK-10-PLAN.md §6／§9）：
-    /// 顯示要「顯示名稱(帳號)」，勾「改派」時前端也要判斷是不是換了人</summary>
-    public string? ExistingHandlerAccount { get; set; }
-    public long? ExistingHandlerId { get; set; }
-}
-
-/// <summary>
-/// 批次指派 modal 的受影響主機預覽（體檢 M10）。與統一標記同一個理由改成有上限的結構：
-/// DCOM 10016 這種問題在 6000 台環境幾乎每台都有，直接回全部會把 modal 塞爆。
-/// </summary>
-public class IssueCaseAssignPreviewDto
-{
-    /// <summary>本次顯示的主機（可能被截斷）</summary>
-    public List<IssueCasePreviewHostDto> Hosts { get; set; } = new();
-
-    /// <summary>受影響主機總數（截斷前）</summary>
-    public int TotalHostCount { get; set; }
-
-    /// <summary>true＝ <see cref="Hosts"/> 少於 <see cref="TotalHostCount"/>，畫面必須說明</summary>
-    public bool Truncated { get; set; }
-}
-
-/// <summary>
-/// 單台主機的指派對象（docs/archive/FEEDBACK-10-PLAN.md §12）：群組分攤時每台主機各有處理人，
-/// 單人指派時全部都是同一個人。API 因此只有一種形狀，不必為「指派一個人」與
-/// 「指派一群人」各開一支端點。
-/// </summary>
-public class IssueCaseAssignmentDto
-{
-    public long HostId { get; set; }
-    public long HandlerId { get; set; }
-}
-
-public class BulkAssignIssueCaseRequest
-{
-    [Required]
-    public string Source { get; set; } = string.Empty;
-
-    public int EventId { get; set; }
-
-    /// <summary>使用者在預覽清單中勾選要指派的主機（可排除部分主機）</summary>
-    [Required]
-    [MinLength(1, ErrorMessage = "請至少選擇一台主機")]
-    public List<long> HostIds { get; set; } = new();
-
-    /// <summary>單人指派的處理人。<see cref="Assignments"/> 有值時忽略此欄位</summary>
-    public long HandlerId { get; set; }
-
-    /// <summary>
-    /// 逐台指派明細（§12 群組分攤）。空＝全部指派給 <see cref="HandlerId"/>。
-    /// 只有列在 <see cref="HostIds"/> 裡的主機會被套用——預覽表可以逐列改人，
-    /// 但不能靠這個欄位偷偷加進沒勾選的主機。
-    /// </summary>
-    public List<IssueCaseAssignmentDto> Assignments { get; set; } = new();
-
-    /// <summary>
-    /// 明確要改派（換掉既有處理人）的主機（docs/archive/FEEDBACK-10-PLAN.md §9）。
-    /// 不在此清單、卻已有他人進行中案件的主機維持既有語意——**保留原處理人、列入略過清單**，
-    /// 不會被靜默搶走。預設空＝完全維持改版前的行為。
-    /// </summary>
-    public List<long> ReassignHostIds { get; set; } = new();
-
-    [StringLength(1000, ErrorMessage = "說明長度不可超過 1000 字元")]
-    public string? Note { get; set; }
-
-    public DateTime? DueDate { get; set; }
-
-    /// <summary>受影響主機認定的日期範圍（Q6：範圍認定與回溯深度是兩件事——
-    /// 建案後的回溯關聯仍走全部留存歷史，這裡只決定「查哪些主機」）</summary>
-    public DateTime? From { get; set; }
-    public DateTime? To { get; set; }
-}
-
-/// <summary>
-/// 跨主機一次回覆同一個問題的處理狀態（docs/archive/FEEDBACK-10-PLAN.md §11）。
-/// 對象是**目前使用者名下**、這個問題的全部進行中案件——同一個硬體問題被指派到十台主機時，
-/// 處理人不必進十次詳情頁標十次一樣的狀態。
-/// </summary>
-public class BulkIssueStatusRequest
-{
-    [Required]
-    public string Source { get; set; } = string.Empty;
-
-    public int EventId { get; set; }
-
-    /// <summary>值域同問題層級狀態（含 observing）；空字串＝清除標記（調回未處理）</summary>
-    public string Status { get; set; } = string.Empty;
-
-    [StringLength(1000, ErrorMessage = "處理說明長度不可超過 1000 字元")]
-    public string? Note { get; set; }
-
-    /// <summary>處理中的預計完成日／觀察中的觀察至日期，其餘狀態忽略</summary>
-    public DateTime? DueDate { get; set; }
-}
 
 /// <summary>
 /// 統一標記（docs/archive/FEEDBACK-11-PLAN.md §6）：admin 直接把一個問題在**尚未有人接手**的主機上
-/// 標成結論。與 <see cref="BulkIssueStatusRequest"/>（處理人回覆自己名下的案件）刻意分開：
+/// 標成結論。與處理人回覆自己名下案件的交辦單回覆（<c>/api/work-orders/{id}/reply</c>）刻意分開：
 /// 對象不同（無案件的主機 vs 自己的案件）、值域不同（只收結案四態）、原因必填。
 /// </summary>
 public class BulkCloseIssueRequest
@@ -377,7 +317,7 @@ public class BulkCloseIssueRequest
 
     /// <summary>
     /// 之後新出現的主機日是否自動套用這個結論（回饋十九輪批次F，§2 決策一）：勾選時同時把
-    /// (Source,EventId) 的問題檔案設成機房結論，見 IssueOwnerAdminService.SetConclusion——
+    /// (Source,EventId) 的問題負責與靜音設成機房結論，見 IssueOwnerAdminService.SetConclusion——
     /// 這一次的統一標記只處理**既有**日子，AutoApply 才是「以後也這樣」的開關。
     /// </summary>
     public bool AutoApply { get; set; }
@@ -452,67 +392,6 @@ public class BulkCloseIssueResultDto
     public string? To { get; set; }
 }
 
-public class BulkIssueStatusResultDto
-{
-    /// <summary>實際套用的案件數（＝主機數，同主機同問題只有一個進行中案件）</summary>
-    public int UpdatedCaseCount { get; set; }
-
-    /// <summary>連同案件涵蓋的其他日子一起更新的天數合計（含觸發日）</summary>
-    public int UpdatedDayCount { get; set; }
-
-    /// <summary>套用到的主機名稱（前端回報用）</summary>
-    public List<string> HostNames { get; set; } = new();
-}
-
-public class BulkAssignSkippedDto
-{
-    public string HostName { get; set; } = string.Empty;
-    public string ExistingHandlerName { get; set; } = string.Empty;
-}
-
-/// <summary>
-/// 群組指派的候選處理人（docs/archive/FEEDBACK-10-PLAN.md §12）：群組內啟用中的成員，
-/// 帶上目前手上的進行中案件數——「依現有負載分攤」需要這個數字，
-/// 畫面上也直接顯示，讓 admin 看得出為什麼某個人被分到比較少台。
-/// </summary>
-public class HandlerCandidateDto
-{
-    public long UserId { get; set; }
-    public string DisplayName { get; set; } = string.Empty;
-    public string Account { get; set; } = string.Empty;
-
-    /// <summary>目前名下的進行中案件數（跨主機、跨問題）</summary>
-    public int OpenCaseCount { get; set; }
-}
-
-/// <summary>改派結果的一列（§9）：誰換成誰，供前端組回報訊息</summary>
-public class BulkAssignReassignedDto
-{
-    public string HostName { get; set; } = string.Empty;
-    public string PreviousHandlerName { get; set; } = string.Empty;
-}
-
-public class BulkAssignIssueCaseResultDto
-{
-    public int Created { get; set; }
-    public List<BulkAssignSkippedDto> Skipped { get; set; } = new();
-
-    /// <summary>實際改派掉的主機（§9）</summary>
-    public List<BulkAssignReassignedDto> Reassigned { get; set; } = new();
-
-    /// <summary>
-    /// 被指派者看不到的主機（docs/archive/FEEDBACK-10-PLAN.md §7）：指派本身仍然成立
-    /// （對方會以案件處理人的身分取得該問題的範圍限定檢視權），但**執行指派的人要知道**
-    /// 對方不是這台主機的一般授權對象，看到的只有被指派的那個問題。
-    /// </summary>
-    public List<AssigneeNoAccessDto> AssigneeNoAccess { get; set; } = new();
-
-    /// <summary>
-    /// 被指派者**沒有處理能力**（體檢 H1）：指派前的檢查過去只做了「他看得到這台主機嗎」，
-    /// 沒做「他動得了嗎」。交辦出去的工作進了對方清單、對方做不了任何事，指派的人也不知情。
-    /// </summary>
-    public List<AssigneeCannotHandleDto> AssigneeCannotHandle { get; set; } = new();
-}
 
 /// <summary>「這位處理人看不到這台主機」的提示素材（§7）</summary>
 public class AssigneeNoAccessDto
@@ -586,6 +465,13 @@ public class PermissionChangeDto
     /// 此時展開明細只能退而顯示 500 字截斷版的 AlertText</summary>
     public string? RawText { get; set; }
 
+    /// <summary>
+    /// 「無法解析」的列：類別為其他、沒有可用的對象（空白或舊壞值）、沒有操作者與目標帳號、異動前後皆空，
+    /// 且不是彙總列。清單上只有這種列在說明欄提供「展開原文」（可解析的列沒有，改看列展開明細）。
+    /// 判定只在 <c>PermissionChangeService.IsUnparsed</c>。
+    /// </summary>
+    public bool IsUnparsed { get; set; }
+
     public string SummaryText { get; set; } = string.Empty;
     public string Source { get; set; } = PermissionChangeSources.Local;
 
@@ -654,7 +540,14 @@ public class PermissionChangeIdListDto
     public bool Truncated { get; set; }
 }
 
-// ── 操作紀錄（§9.11）───────────────────────────────────────────────────────
+// ── 稽核紀錄（§9.11）───────────────────────────────────────────────────────
+
+/// <summary>稽核分頁結果（§9.11）：共用 <see cref="PagedResult{T}"/> 之外多帶是否套用了預設起日</summary>
+public class AuditPageDto : PagedResult<AuditEntryDto>
+{
+    /// <summary>true＝有篩選條件但沒指定起日，只查了近 90 天</summary>
+    public bool DefaultRangeApplied { get; set; }
+}
 
 public class AuditEntryDto
 {
@@ -693,6 +586,10 @@ public class HandlerWorkloadDto
     public int OpenCaseCount { get; set; }
     public int UnresolvedDayCount { get; set; }
     public int OverdueCount { get; set; }
+
+    /// <summary>分頁前、篩選後的案件／風險日筆數（Cases／Days 只放當頁）</summary>
+    public int CasesTotal { get; set; }
+    public int DaysTotal { get; set; }
 
     /// <summary>名下進行中案件（資料以檢視者的可見範圍過濾）</summary>
     public List<HandlerCaseItemDto> Cases { get; set; } = new();
@@ -734,6 +631,10 @@ public class HandlerDayItemDto
     /// in_progress，必須看推導值才知道「現在真正的狀態」</summary>
     public string DerivedStatus { get; set; } = string.Empty;
     public string DerivedStatusText { get; set; } = string.Empty;
+
+    /// <summary>推導後是否仍未結案——由 <c>HandlingStatuses.Unresolved</c> 判定（與
+    /// <c>UnresolvedDayCount</c> 同一出處），前端不必自己維護一份狀態集合</summary>
+    public bool IsUnresolved { get; set; }
     public string? DueDate { get; set; }
     public bool IsOverdue { get; set; }
 }
@@ -743,4 +644,11 @@ public class PermissionCategoryOptionDto
 {
     public string Key { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
+}
+
+public class LastIssueNoteDto
+{
+    public string Note { get; set; } = "";
+    public string HostName { get; set; } = "";
+    public string Date { get; set; } = "";
 }

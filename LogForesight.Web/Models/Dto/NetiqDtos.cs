@@ -3,11 +3,6 @@ using System.ComponentModel.DataAnnotations;
 namespace LogForesight.Web.Models.Dto;
 
 /// <summary>
-/// 主機頁的 NetIQ 清單概況：可選的 Sentinel 名單，以及需要人處理的佇列數。
-/// 佇列數不是統計儀表，是**待辦**——每一項都代表某些主機今晚不會被檢查、
-/// 或檢查了卻沒有人看得到。
-/// </summary>
-/// <summary>
 /// NetIQ 連線與節流參數的顯示 DTO（§9）：對應 <see cref="LogForesight.Core.Models.NetiqOptions"/>
 /// 的可調欄位，另補上更新者顯示名稱（即時解析，前端以 formatUserName 組「顯示名稱(帳號)」）。
 /// 寫入走 <see cref="UpdateNetiqOptionsRequest"/>，與此 DTO 分開。
@@ -20,6 +15,8 @@ public class NetiqOptionsDto
     public int TimeoutSeconds { get; set; }
     public int RetryCount { get; set; }
     public bool AllowInvalidCertificates { get; set; }
+    /// <summary>信任的 Sentinel 憑證指紋（SHA-256）；空字串＝沒設</summary>
+    public string TrustedCertificateSha256 { get; set; } = "";
     public int BackfillDays { get; set; }
     public int MaxParallelServers { get; set; }
     public int MaxParallelQueriesPerServer { get; set; }
@@ -39,6 +36,11 @@ public class NetiqOptionsDto
     public int MaxBackfillDays { get; set; }
 }
 
+/// <summary>
+/// 主機頁的 NetIQ 清單概況：可選的 Sentinel 名單，以及需要人處理的佇列數。
+/// 佇列數不是統計儀表，是**待辦**——每一項都代表某些主機今晚不會被檢查、
+/// 或檢查了卻沒有人看得到。
+/// </summary>
 public class NetiqOverviewDto
 {
     public List<string> SentinelNames { get; set; } = new();
@@ -271,11 +273,20 @@ public class NetiqImportResultDto
     public int Added { get; set; }
     public int Updated { get; set; }
     public int Revived { get; set; }
+
+    /// <summary>本次勾選且已落盤的主機台數</summary>
+    public int ImportedCount { get; set; }
+
+    /// <summary>這些主機（依實際落盤狀態）分布在幾個不同群組</summary>
+    public int GroupCount { get; set; }
+
+    /// <summary>這些主機中未分組的台數</summary>
+    public int UngroupedCount { get; set; }
 }
 
 // ── 連線與節流參數（「系統管理 > NetIQ 維護」頁）───────────────────────────
-// 讀取直接回傳 Core 的 NetiqOptions（欄位與原本的 NetiqOptionsDto 逐一相同、
-// 無需遮蔽敏感欄位，這層 DTO 只是零加值的複本，已移除）。
+// 讀取回傳上方的 NetiqOptionsDto（NetiqOptions 的可調欄位，另補更新者顯示名稱、
+// CanUseOfflineDemo 與回望天數有效上限）；寫入走下面的 UpdateNetiqOptionsRequest。
 
 public class UpdateNetiqOptionsRequest
 {
@@ -295,6 +306,10 @@ public class UpdateNetiqOptionsRequest
     public int RetryCount { get; set; }
 
     public bool AllowInvalidCertificates { get; set; }
+
+    /// <summary>null＝沿用既有值；空字串＝清除。可填多個指紋（逗號、分號或換行分隔）；格式見 <c>ServerCertificateTrust.TryNormalize</c></summary>
+    [StringLength(1200)]
+    public string? TrustedCertificateSha256 { get; set; }
 
     /// <summary>正式環境的預期值是 1（只查前一天）；上限見
     /// <see cref="NetiqOptions.MaxBackfillDaysLimit"/>——回望窗口與趨勢基線窗口是兩件事</summary>

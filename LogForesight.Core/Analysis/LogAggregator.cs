@@ -1,6 +1,8 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using LogForesight.Core.Models;
+using LogForesight.Core.Service;
 
 namespace LogForesight.Core.Analysis;
 
@@ -16,12 +18,27 @@ public class LoginFailureDetail
 
 public class LogIssueSignature
 {
-    public string LogName { get; set; } = string.Empty;
-    public string Source { get; set; } = string.Empty;
+    private string _logName = string.Empty;
+    private string _source = string.Empty;
+
+    /// <summary>
+    /// 外部字串在入口截斷到欄位上限（<see cref="WorkOrderIssueKey.SourceMaxLength"/>＝255，與 source_name／log_name 欄位同長）：
+    /// 問題鍵、來源鍵都由截斷後的值衍生，記憶體中的鍵才會與存檔後讀回的鍵一致。所有建構路徑（彙整、PRTG 對應、
+    /// 讀回資料列、JSON 反序列化）都經過這個 setter。
+    /// </summary>
+    public string LogName { get => _logName; set => _logName = ClampEntry(value); }
+
+    /// <summary>事件來源；入口截斷規則同 <see cref="LogName"/>。</summary>
+    public string Source { get => _source; set => _source = ClampEntry(value); }
+
+    private static string ClampEntry(string? value) =>
+        value is null ? string.Empty
+            : value.Length <= WorkOrderIssueKey.SourceMaxLength ? value : value[..WorkOrderIssueKey.SourceMaxLength];
+
     public int EventId { get; set; }
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
-    public EventLogEntryType EntryType { get; set; }
+    public LogEntryType EntryType { get; set; }
 
     /// <summary>
     /// Linux 簽章聚合鍵的第五段（docs/archive/FEEDBACK-12-PLAN.md §4.2，實作 docs/LINUX-RULES.md §131-146
@@ -32,6 +49,15 @@ public class LogIssueSignature
     /// 未命中規則的 Linux 事件維持空字串，跟四元組聚合成 Other 類，語意與 Windows Other 一致。
     /// </summary>
     public string EventKey { get; set; } = string.Empty;
+    public DateTimeOffset? PrtgPresenceSourceAsOf { get; set; }
+    public DateTimeOffset? PrtgPresenceDeviceStatusAsOf { get; set; }
+    public string? PrtgPresenceSourceAuthorityFingerprint { get; set; }
+    public string? PrtgPresenceMappingFingerprint { get; set; }
+    public string? PrtgPresenceInventoryFingerprint { get; set; }
+
+    /// <summary>Bounded exact source observations used by cross-source matching; never inferred from sample text.</summary>
+    public List<SourceEvidence> SourceObservations { get; set; } = new();
+    public bool SourceObservationsTruncated { get; set; }
 
     /// <summary>
     /// 顯示用的「來源＋事件識別」文字（docs/archive/FEEDBACK-12-PLAN.md §4.3）：Windows 顯示既有的
@@ -42,8 +68,12 @@ public class LogIssueSignature
     /// 避免另存一份可能漂移的值（同 <see cref="DailyAnalysisRecord.HasCoverageGap"/> 的既有慣例）。
     /// </summary>
     [JsonIgnore]
-    public string SourceEventLabel => EventId == 0 && EventKey.Length > 0
-        ? $"{Source}（{EventKey}）"
+    public string SourceEventLabel =>
+        LogName.Equals("PRTG", StringComparison.OrdinalIgnoreCase) &&
+        EventKey.Split(':') is { Length: >= 5 } parts
+        ? $"PRTG {IssueNames.PrtgKindText(parts[1])}（感測器 #{parts[2]}）"
+        : EventId == 0 && EventKey.Length > 0 ? $"{Source}（{EventKey}）"
+        : EventId > 0 ? IssueNames.For(Source, EventId)   // Windows 格式只在 IssueLabel 一處
         : $"{Source} EventId {EventId}";
 
     public int Count { get; set; }
@@ -60,6 +90,22 @@ public class LogIssueSignature
 
     /// <summary>Security 事件從全部訊息彙總出的相關帳號與來源 IP（入侵分析關鍵資訊），非安全事件為 null</summary>
     public string? KeyDetails { get; set; }
+
+    /// <summary>
+    /// Security 與 RDP 事件從全部訊息抽出的完整帳號集合（不分大小寫去重且保持出現順序，封頂 200 個）。
+    /// 非 Security／RDP 頻道為 null。
+    /// 這是資料契約（供判定端如 ResidualCredentialDetector 比對使用），KeyDetails 是顯示字串，兩者不可互相取代。
+    /// </summary>
+    public List<string>? KeyAccounts { get; set; }
+
+    /// <summary>
+    /// Security 與 RDP 事件從全部訊息抽出的完整來源 IP 集合（去重且保持出現順序，封頂 200 個）。
+    /// 非 Security／RDP 頻道為 null。
+    /// 這是資料契約（供跨日關聯比對來源 IP 使用），KeyDetails 是顯示字串，兩者不可互相取代
+    /// ——顯示字串只列前 5 個，第 6 個以後的 IP 在那裡永遠看不到。
+    /// </summary>
+    public List<string>? KeyIps { get; set; }
+
 
     /// <summary>登入失敗事件（4625／4771／Linux ssh 認證失敗）的結構化明細，
     /// 依 (帳號, 來源, 登入類型, 失敗原因) 分組計數。非登入失敗簽章為 null。
@@ -101,6 +147,10 @@ public class LogIssueSignature
     /// </summary>
     public bool ElevatesDayRisk { get; set; }
 
+    /// <summary>規則命中但次數未達門檻（僅記憶體，不持久化）；關聯層不採計此類簽章。</summary>
+    [JsonIgnore]
+    public bool BelowThreshold { get; set; }
+
     /// <summary>命中規則表時的已知問題說明，未命中為 null</summary>
     public string? KnownIssue { get; set; }
 
@@ -111,6 +161,20 @@ public class LogIssueSignature
     /// <summary>true = 此簽章命中的規則已被本機的 suppressions 設定抑制——只影響「要不要吵」
     /// （通知、風險升級），偵測與紀錄照常，見 docs/RULES-SPEC.md 的語意邊界</summary>
     public bool Suppressed { get; set; }
+
+    /// <summary>
+    /// PRTG 簽章的 sensor 語意分類（見 <c>PrtgSensorCategories</c>），由 <c>PrtgFindingMapper.ToSignature</c> 帶入，
+    /// 供跨來源佐證（<see cref="PrtgCorroboration"/>）判定 sensor 類型。非 PRTG 簽章、device 層 finding（silent）、
+    /// 分類未知的 sensor，以及加入這個欄位之前寫入的舊紀錄一律為 null。
+    /// </summary>
+    public string? PrtgSensorCategory { get; set; }
+
+    /// <summary>
+    /// 數值趨勢 finding 的結構化證據，由 <c>PrtgFindingMapper.ToSignature</c> 帶入。
+    /// 只有數值趨勢 finding 有值，舊紀錄為 null。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PrtgTrendEvidence? PrtgTrendEvidence { get; set; }
 
     // 以下由 TrendAnalyzer.Apply 填入（與歷史紀錄比對後的頻率趨勢）
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -128,8 +192,6 @@ public class LogIssueSignature
 
 internal static class LogAggregator
 {
-    private static readonly Regex Ipv4Regex = new(@"\b\d{1,3}(\.\d{1,3}){3}\b", RegexOptions.Compiled);
-
     /// <summary>
     /// Security 與 RDP 事件訊息中帳號欄位的標籤（中英文系統皆支援）。
     /// "Account Name:" 為 Security 4625/4624；"User:" 為 TerminalServices 工作階段事件（21/25/1149）。
@@ -143,8 +205,8 @@ internal static class LogAggregator
     /// <summary>
     /// 依 (LogName, Source, EventId, EntryType, EventKey) 五元組分組統計並用規則表分類。
     /// 聚合是小模型策略的核心：把上千筆原始 log 壓成數十行統計，AI 只看摘要不看原文。
-    /// 上限 50：超出主 prompt 呈現上限的部分會走前置掃描（分批給 AI 篩選），
-    /// 不會直接消失，所以這裡不需要砍太兇；50 之後的極端尾巴才截斷。
+    /// 上限 50：偵測、規則與處置建議都吃這份完整聚合結果，主 prompt 只呈現其中較重要的前幾項
+    /// （AI 只負責白話翻譯，不是偵測的必要環節），所以這裡不需要砍太兇；50 之後的極端尾巴才截斷。
     ///
     /// EventKey（第五段，docs/archive/FEEDBACK-12-PLAN.md §4.2）：Windows 事件恆空字串，
     /// 既有四元組鍵字串完全不變。Linux 事件在分組**之前**逐事件呼叫
@@ -163,7 +225,11 @@ internal static class LogAggregator
                     .ToList();
 
                 var loginFailures = ExtractLoginFailureDetailsForGroup(g.Key, g.Select(e => e.Message));
+                var securityDetails = ShouldExtractKeyDetails(g.Key.LogName)
+                    ? ExtractSecurityDetails(g.Select(e => e.Message))
+                    : default;
 
+                var sourceObservations = SourceEvidence.BoundObservations(g.Select(e => e.SourceEvidence), out var evidenceTruncated);
                 return new LogIssueSignature
                 {
                     LogName = g.Key.LogName,
@@ -175,10 +241,12 @@ internal static class LogAggregator
                     FirstSeen = g.Min(e => e.TimeGenerated).ToString("HH:mm"),
                     LastSeen = g.Max(e => e.TimeGenerated).ToString("HH:mm"),
                     SampleMessages = distinctMessages.Take(3).ToList(),
+                    SourceObservations = sourceObservations,
+                    SourceObservationsTruncated = evidenceTruncated,
                     DistinctMessageCount = distinctMessages.Count,
-                    KeyDetails = ShouldExtractKeyDetails(g.Key.LogName)
-                        ? ExtractSecurityDetails(g.Select(e => e.Message))
-                        : null,
+                    KeyDetails = securityDetails.KeyDetails,
+                    KeyAccounts = securityDetails.KeyAccounts,
+                    KeyIps = securityDetails.KeyIps,
                     LoginFailureDetails = loginFailures.Details,
                     LoginFailureTotalCount = loginFailures.TotalCount,
                     LoginFailureDetailsTruncated = loginFailures.Truncated
@@ -212,7 +280,7 @@ internal static class LogAggregator
     /// 反查對應的簽章時要用同一套鍵計算，否則 ssh-bruteforce／ssh-accept 這類「同 program
     /// 不同規則」的原始事件會在風險 log 暫存裡混在一起（兩個簽章各自撈到同一批原始事件）。
     /// </summary>
-    internal static (string LogName, string Source, int EventId, EventLogEntryType EntryType, string EventKey) GroupKeyFor(EventLogEntryData l)
+    internal static (string LogName, string Source, int EventId, LogEntryType EntryType, string EventKey) GroupKeyFor(EventLogEntryData l)
     {
         if (!l.LogName.Equals(LinuxLogName, StringComparison.OrdinalIgnoreCase))
         {
@@ -236,42 +304,32 @@ internal static class LogAggregator
 
         foreach (var message in rawMessages)
         {
-            foreach (Match m in Ipv4Regex.Matches(message))
+            foreach (var ip in IpExtractor.ExtractAll(message))
             {
-                if (m.Value != "127.0.0.1" && m.Value != "0.0.0.0")
+                if (ip is not ("127.0.0.1" or "0.0.0.0" or "::1" or "::"))
                 {
-                    ips.Add(m.Value);
+                    ips.Add(ip);
                 }
             }
 
-            foreach (var line in message.Split('\n'))
+            foreach (var (_, value) in EnumerateLabelValues(message, AccountLabels, null, keepOverlong: true))
             {
-                foreach (var label in AccountLabels)
+                if (value.Length == 0 || value == "-" || value.EndsWith('$'))
                 {
-                    int idx = line.IndexOf(label, StringComparison.OrdinalIgnoreCase);
-                    if (idx < 0)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    var value = line[(idx + label.Length)..].Trim();
-                    if (value.Length == 0 || value == "-" || value.EndsWith("$"))
-                    {
-                        continue;
-                    }
+                accounts.Add(value);
 
-                    accounts.Add(value);
-
-                    // RDP 的 "User:" 是 DOMAIN\user 格式，4625 的 "Account Name:" 常是純帳號——
-                    // 同時收錄 \ 後的純帳號，兩種來源的帳號才對得上（否則交集永遠落空）
-                    int slash = value.LastIndexOf('\\');
-                    if (slash >= 0 && slash + 1 < value.Length)
+                // RDP 的 "User:" 是 DOMAIN\user 格式，4625 的 "Account Name:" 常是純帳號——
+                // 同時收錄 \ 後的純帳號，兩種來源的帳號才對得上（否則交集永遠落空）
+                int slash = value.LastIndexOf('\\');
+                if (slash >= 0 && slash + 1 < value.Length)
+                {
+                    var bare = value[(slash + 1)..];
+                    if (bare.Length > 0 && !bare.EndsWith('$'))
                     {
-                        var bare = value[(slash + 1)..];
-                        if (bare.Length > 0 && !bare.EndsWith("$"))
-                        {
-                            accounts.Add(bare);
-                        }
+                        accounts.Add(bare);
                     }
                 }
             }
@@ -294,7 +352,10 @@ internal static class LogAggregator
         logName.Equals(ChannelCatalog.RdpLsmChannel, StringComparison.OrdinalIgnoreCase) ||
         logName.Equals(ChannelCatalog.RdpRcmChannel, StringComparison.OrdinalIgnoreCase);
 
-    private static string? ExtractSecurityDetails(IEnumerable<string> rawMessages)
+    /// <summary>結構化帳號集合封頂上限（200 個）</summary>
+    internal const int KeyAccountsCap = 200;
+
+    private static (string? KeyDetails, List<string>? KeyAccounts, List<string>? KeyIps) ExtractSecurityDetails(IEnumerable<string> rawMessages)
     {
         var (accounts, ips) = ExtractAccountsAndIps(rawMessages);
 
@@ -308,7 +369,13 @@ internal static class LogAggregator
             parts.Add($"來源IP({ips.Count}個): {string.Join(", ", ips.Take(5))}{(ips.Count > 5 ? "…" : "")}");
         }
 
-        return parts.Count > 0 ? string.Join("；", parts) : null;
+        var keyDetails = parts.Count > 0 ? string.Join("；", parts) : null;
+        // 封頂 200 只是防極端訊息把 ContentJson 撐爆；不帶截斷旗標——沒有任何判定會因
+        // 「第 201 個帳號被切掉」而改變行為（不像登入失敗明細，封頂 50 會直接影響集中度分母）
+        var keyAccounts = accounts.Take(KeyAccountsCap).ToList();
+        var keyIps = ips.Take(KeyAccountsCap).ToList();
+
+        return (keyDetails, keyAccounts, keyIps);
     }
 
     private static string CleanMessage(string s) =>
@@ -331,7 +398,7 @@ internal static class LogAggregator
     /// </summary>
     public static LoginFailureDetail ExtractLoginFailureDetail(int eventId, string rawMessage)
     {
-        var account = ExtractLastValue(rawMessage, AccountLabels) ?? string.Empty;
+        var account = ExtractLastValue(rawMessage, AccountLabels, keepOverlong: true) ?? string.Empty;
         var isComputer = account.EndsWith('$');
 
         if (eventId == 4771)
@@ -391,7 +458,7 @@ internal static class LogAggregator
     }
 
     private static (List<LoginFailureDetail>? Details, int TotalCount, bool Truncated) ExtractLoginFailureDetailsForGroup(
-        (string LogName, string Source, int EventId, EventLogEntryType EntryType, string EventKey) key,
+        (string LogName, string Source, int EventId, LogEntryType EntryType, string EventKey) key,
         IEnumerable<string> rawMessages)
     {
         if (key.LogName.Equals(LinuxLogName, StringComparison.OrdinalIgnoreCase))
@@ -541,10 +608,10 @@ internal static class LogAggregator
         }
 
         var trimmed = raw.Trim();
-        var match = Ipv4Regex.Match(trimmed);
-        if (match.Success)
+        var found = IpExtractor.First(trimmed);
+        if (found != null)
         {
-            return match.Value;
+            return found;
         }
 
         if (trimmed.StartsWith("::ffff:", StringComparison.OrdinalIgnoreCase))
@@ -556,36 +623,130 @@ internal static class LogAggregator
         return trimmed == "-" ? string.Empty : trimmed;
     }
 
-    private static string? ExtractLastValue(string message, string[] labels, string[]? excludeSubstrings = null)
+    /// <summary>標籤值長度上限。一般標籤超過視為空值——護欄，防止標籤後面沒有邊界時整段訊息被當成值；
+    /// 帳號標籤（<c>keepOverlong</c>）超過則截到此長度後保留。</summary>
+    private const int MaxLabelValueLength = 128;
+
+    /// <summary>
+    /// 取標籤在整則訊息中「最後一個非空值」；值為 "-" 回傳空字串（沿用既有語意）。
+    /// excludeSubstrings：標籤本身落在這些字串之內時略過該出現處（例如「Status:」不吃「Sub Status:」）。
+    /// </summary>
+    private static string? ExtractLastValue(string message, string[] labels, string[]? excludeSubstrings = null, bool keepOverlong = false)
     {
         string? last = null;
-        foreach (var line in message.Split('\n'))
+        foreach (var (_, value) in EnumerateLabelValues(message, labels, excludeSubstrings, keepOverlong))
         {
-            if (excludeSubstrings != null && excludeSubstrings.Any(ex => line.Contains(ex, StringComparison.OrdinalIgnoreCase)))
+            if (value == "-")
             {
-                continue;
+                last = string.Empty;
             }
-
-            foreach (var label in labels)
+            else if (value.Length > 0)
             {
-                int idx = line.IndexOf(label, StringComparison.OrdinalIgnoreCase);
+                last = value;
+            }
+        }
+        return last;
+    }
+
+    /// <summary>
+    /// 依訊息位置順序列舉每個標籤的每個出現處與其值。
+    /// Sentinel／NetIQ 送來的 Windows 事件訊息主體是單行：欄位間以 2～4 個空白分隔，標籤後有 0～3 個空白，
+    /// 冒號有半形與全形；只有 4625／4771 尾端追加的 Workstation／Source Network Address 才有換行。
+    /// 因此值從標籤後第一個非空白字元（不跨越 \r\n）起算，讀到第一個邊界為止：
+    /// \n、\r、\t、連續兩個以上空白、訊息結尾；值內的單一空白保留（"CONTOSO\alice"、英文失敗原因句）。
+    /// 值以冒號結尾（原欄位為空、讀到了下一個標籤）視為空值（回傳 ""）；超過 <see cref="MaxLabelValueLength"/> 字時，
+    /// 帳號標籤截斷後保留、其他標籤視為空值。
+    /// 值為 "-" 原樣回傳，由呼叫端決定語意。
+    /// </summary>
+    private static List<(int Index, string Value)> EnumerateLabelValues(string message, string[] labels, string[]? excludeSubstrings, bool keepOverlong = false)
+    {
+        var results = new List<(int Index, string Value)>();
+        foreach (var label in labels)
+        {
+            int from = 0;
+            while (from < message.Length)
+            {
+                int idx = message.IndexOf(label, from, StringComparison.OrdinalIgnoreCase);
                 if (idx < 0)
+                {
+                    break;
+                }
+                from = idx + label.Length;
+
+                if (excludeSubstrings != null && IsInsideExcluded(message, idx, excludeSubstrings))
                 {
                     continue;
                 }
 
-                var value = line[(idx + label.Length)..].Trim();
-                if (value == "-")
-                {
-                    last = string.Empty;
-                }
-                else if (value.Length > 0)
-                {
-                    last = value;
-                }
-                break;
+                results.Add((idx, ReadLabelValue(message, from, keepOverlong)));
             }
         }
-        return last;
+
+        results.Sort((x, y) => x.Index.CompareTo(y.Index));
+        return results;
+    }
+
+    /// <summary>標籤起點是否落在某個排除字串之內（例如「Status:」的 S 是「Sub Status」的一部分）。</summary>
+    private static bool IsInsideExcluded(string message, int labelIdx, string[] excludeSubstrings)
+    {
+        foreach (var ex in excludeSubstrings)
+        {
+            for (int q = Math.Max(0, labelIdx - ex.Length + 1); q <= labelIdx; q++)
+            {
+                if (message.AsSpan(q).StartsWith(ex, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static string ReadLabelValue(string message, int start, bool keepOverlong)
+    {
+        int i = start;
+        while (i < message.Length && (message[i] == ' ' || message[i] == '\t'))
+        {
+            i++;
+        }
+
+        int end = i;
+        while (end < message.Length)
+        {
+            char c = message[end];
+            if (c == '\n' || c == '\r' || c == '\t')
+            {
+                break;
+            }
+            if (c == ' ' && end + 1 < message.Length && message[end + 1] == ' ')
+            {
+                break;
+            }
+            end++;
+        }
+
+        var value = message[i..end].TrimEnd();
+        if (value.Length == 0 || value.EndsWith(':') || value.EndsWith('：'))
+        {
+            return string.Empty;
+        }
+        if (value.Length > MaxLabelValueLength)
+        {
+            if (!keepOverlong)
+            {
+                return string.Empty;
+            }
+            // 超長值含「標籤樣貌」（半形冒號後接空白、或全形冒號）＝欄位邊界沒切乾淨，後面的其他欄位被一起讀進來
+            // （訊息以單一空白分隔時會發生）。Windows 帳號名稱不允許冒號，這樣的值不可能是單一帳號，
+            // 截斷保留只會留下一段假帳號進集合與噴灑計數，一律當缺邊界回空值。
+            if (value.Contains(": ", StringComparison.Ordinal) || value.Contains('：'))
+            {
+                return string.Empty;
+            }
+            // 帳號類標籤：超長值截到上限後保留（帳號不能因為長就從集合與噴灑計數消失）。
+            // 切點落在代理對中間時往內退一個字元（TextTruncation.SafeCut），避免留下不合法的 UTF-16。
+            value = TextTruncation.SafeCut(value, MaxLabelValueLength).TrimEnd();
+        }
+        return value;
     }
 }

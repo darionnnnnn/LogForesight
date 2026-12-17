@@ -72,6 +72,12 @@ public class SystemSettings
     /// </summary>
     public List<string> VisibleDayRiskLevels { get; set; } = new() { "高", "中" };
 
+    /// <summary>
+    /// 全站預設常用語（回饋第 50 輪 C-4）：處理說明輸入框「常用語」選單在使用者沒有自己的清單時列出這份。
+    /// 消費端＝<c>GET api/me/note-phrases</c>；個人清單存在 user_prefs blob，不寫進本物件。
+    /// </summary>
+    public List<string> DefaultNotePhrases { get; set; } = new();
+
     /// <summary>AI 提供者（Local／OpenAi／AzureOpenAi）。預設為 Local（本機 OpenAI 相容端點）</summary>
     public string AiProvider { get; set; } = Configuration.AiProviders.Local;
 
@@ -84,8 +90,8 @@ public class SystemSettings
     /// <summary>Azure OpenAI 部署名稱（deployment）</summary>
     public string AiAzureDeployment { get; set; } = "";
 
-    /// <summary>Azure OpenAI API 版本，預設 2024-10-21</summary>
-    public string AiAzureApiVersion { get; set; } = "2024-10-21";
+    /// <summary>Azure OpenAI API 版本，預設值見 <see cref="Configuration.AiProviders.DefaultAzureApiVersion"/></summary>
+    public string AiAzureApiVersion { get; set; } = Configuration.AiProviders.DefaultAzureApiVersion;
 
     // ── AI 進階參數（§12，回饋第九輪：自 appsettings 的 Ai 區段遷入）──────────────────
     // 各欄位預設值＝原 appsettings.json 的出廠值，舊部署升級後行為不變（零遷移）。
@@ -103,7 +109,7 @@ public class SystemSettings
     /// <summary>AI 回覆未通過 JSON 格式/內容檢查時的額外重問次數（不計入網路層重試）</summary>
     public int AiJsonRetryCount { get; set; } = 2;
 
-    /// <summary>一般呼叫（每日總覽、前置掃描）的 token 上限，0＝不設上限</summary>
+    /// <summary>一般呼叫（每日總覽等短回應）的 token 上限，0＝不設上限</summary>
     public int AiMaxTokens { get; set; } = 2048;
 
     /// <summary>深入分析呼叫的 token 上限（天生比終端摘要長，故與 <see cref="AiMaxTokens"/> 分開）</summary>
@@ -238,14 +244,18 @@ public class SystemSettings
     public const int DefaultRawEventRetentionDays = 120;
 
     /// <summary>
-    /// 報告檔保留天數（<c>export\</c> 底下的風險報告／週檢報告／權限異動報告）：超過此天數的報告檔予以清理。
-    /// 這一項只管 <c>export\</c> 底下的報告檔（風險報告／週檢報告／權限異動報告），
-    /// 與資料庫分析紀錄的 <see cref="RetentionDays"/> 各自獨立、不互相約束。
+    /// 報告全文保留天數（<c>lf_reports</c> 的風險報告／體檢報告／權限異動報告）：
+    /// 超過此天數的報告全文予以清理。
+    ///
+    /// **必須小於或等於 <see cref="RetentionDays"/>**：報告全文存在資料庫裡，
+    /// 而超過歷史資料保留天數之後對應的分析紀錄已被清除，那些報告在站上不再有任何入口可以點開，
+    /// 留著只是佔資料庫空間的死資料。
     /// </summary>
     public int ReportRetentionDays { get; set; } = DefaultReportRetentionDays;
 
-    /// <summary>ReportRetentionDays 的出廠預設</summary>
-    public const int DefaultReportRetentionDays = 1095;
+    /// <summary>ReportRetentionDays 的出廠預設——與 <see cref="DefaultRetentionDays"/> 同值，
+    /// 因為它的上限就是 RetentionDays</summary>
+    public const int DefaultReportRetentionDays = DefaultRetentionDays;
 
     /// <summary>
     /// 是否啟用 DB 設定的 AD 驗證（docs/archive/HISTORY.md #9）。開啟後不論 appsettings 的
@@ -263,6 +273,12 @@ public class SystemSettings
 
     /// <summary>查詢使用者的過濾器樣板，{0} 代入登入帳號</summary>
     public string AdSearchFilter { get; set; } = "(sAMAccountName={0})";
+
+    /// <summary>
+    /// 使用者名稱顯示規則（多行文字，樣式 => 取代文字，預設空字串）。
+    /// 每行一條規則，# 開頭為註解，空白行略過。樣式為 .NET 正則表達式，依序套用。
+    /// </summary>
+    public string AccountDisplayRules { get; set; } = "";
 
     // ── 郵件通知（回饋十五輪批次D）───────────────────────────────────────────
     // 全案原本零 SMTP 基礎設施（十四輪暫緩批次D）。三路觸發共用同一份收件人/門檻設定：
@@ -323,9 +339,43 @@ public class SystemSettings
     /// 「排程本身掛了」；使用者可主動關閉以減少噪音。</summary>
     public bool MailDigestSkipEmpty { get; set; }
 
+    /// <summary>交辦單郵件：建立／改派／取消時通知處理人，並於夜間派工後寄每位處理人的摘要。需同時開啟 MailEnabled。</summary>
+    public bool MailNotifyWorkOrders { get; set; }
+
+    /// <summary>交辦摘要寄送時刻，HH:mm，1～4 組。</summary>
+    public List<string> MailWorkOrderDigestTimes { get; set; } = new() { "08:00", "12:00" };
+
+    /// <summary>
+    /// 站台網址（含子應用程式路徑，例 https://lf.example.com/lf）：信件連結的前綴；空白＝信件不附連結。
+    /// 只取自這個設定，不取自請求標頭。消費端：<c>MailLinks</c>（信件服務）。
+    /// </summary>
+    public string SiteBaseUrl { get; set; } = "";
+
+    /// <summary>
+    /// 管理者提醒的間隔天數：上報（無法處理）超過這麼多天沒人處理的成員，在夜間派工結束後進管理者的交辦摘要；
+    /// 同一個成員每這麼多天至多提醒一次。0＝不提醒（管理者提醒信一律不寄，交辦總覽的提醒區照常顯示）。
+    /// 消費端：<c>AdminReminderService</c>。
+    /// </summary>
+    public int EscalationReminderDays { get; set; } = DefaultEscalationReminderDays;
+
+    /// <summary>EscalationReminderDays 的出廠預設</summary>
+    public const int DefaultEscalationReminderDays = 3;
+
+    /// <summary>EscalationReminderDays 的上限（天）</summary>
+    public const int MaxEscalationReminderDays = 30;
+
+    /// <summary>持久設定版本；舊資料為 legacy，成功儲存後換新識別。</summary>
+    public string Revision { get; set; } = "legacy";
+
     public DateTime? UpdatedAt { get; set; }
 
     public string? UpdatedByAccount { get; set; }
+
+    /// <summary>
+    /// 夜間自動派工總開關：關閉時派工決策到「自動派工」步驟即略過（續掛既有單與負責人規則不受影響）。
+    /// 預設關閉。消費端：<c>WorkOrderDispatcher</c>。
+    /// </summary>
+    public bool AutoDispatchEnabled { get; set; }
 
     /// <summary>
     /// <see cref="UnhandledSeverities"/> 解析成 <see cref="IssueSeverity"/> 集合，供
@@ -338,8 +388,130 @@ public class SystemSettings
     public HashSet<IssueSeverity> ParseUnhandledSeverities() =>
         UnhandledSeverities
             .Select(s => s == "Critical" ? "High" : s)
-            .Select(s => Enum.TryParse<IssueSeverity>(s, ignoreCase: true, out var severity) ? severity : (IssueSeverity?)null)
+            .Select(s => InputParsing.TryParseDefinedEnum<IssueSeverity>(s, out var severity) ? severity : (IssueSeverity?)null)
             .Where(s => s.HasValue)
             .Select(s => s!.Value)
             .ToHashSet();
+
+    // ── PRTG 監控系統設定（PRTG 第 1 輪批次B）─────────────────────────────────────────
+
+    /// <summary>PRTG 模組總開關。預設關閉：未設定時整條 PRTG 路徑短路，不影響既有任何行為</summary>
+    public bool PrtgEnabled { get; set; }
+
+    /// <summary>PRTG core server 位址（含 scheme，例 https://prtg.example.local）。留空等同未設定</summary>
+    public string PrtgUrl { get; set; } = "";
+
+    /// <summary>PRTG API token 密文（<see cref="CryptoHelper.Encrypt"/> 產生）。write-only，語意與 <see cref="AiApiKeyEnc"/> 完全對稱</summary>
+    public string PrtgApiTokenEnc { get; set; } = "";
+
+    /// <summary>PRTG 認證方式。預設 token：既有部署零行為變化。舊版 PRTG 沒有 API token 功能時改用帳號密碼</summary>
+    public string PrtgAuthMode { get; set; } = PrtgAuthModes.Token;
+
+    /// <summary>PRTG 帳號（password 與 passhash 模式共用）。明文，語意同 Sentinel.Username</summary>
+    public string PrtgUsername { get; set; } = "";
+
+    /// <summary>PRTG 密碼密文（<see cref="CryptoHelper.Encrypt"/> 產生）。write-only，語意與 <see cref="PrtgApiTokenEnc"/> 完全對稱</summary>
+    public string PrtgPasswordEnc { get; set; } = "";
+
+    /// <summary>PRTG passhash 密文（<see cref="CryptoHelper.Encrypt"/> 產生）。write-only，語意與 <see cref="PrtgPasswordEnc"/> 完全對稱；passhash 模式使用</summary>
+    public string PrtgPasshashEnc { get; set; } = "";
+
+    /// <summary>忽略 PRTG 憑證錯誤。內網自簽憑證用的顯式逃生門，啟用時會記 WARN</summary>
+    public bool PrtgIgnoreSslErrors { get; set; }
+
+    /// <summary>
+    /// 信任的 PRTG 憑證指紋（SHA-256，正規化為大寫十六進位）。有填時只接受指紋相符的憑證，
+    /// <see cref="PrtgIgnoreSslErrors"/> 不再生效；空字串＝沒設
+    /// </summary>
+    public string PrtgTrustedCertificateSha256 { get; set; } = "";
+
+    /// <summary>PrtgTimeoutSeconds 的出廠預設</summary>
+    public const int DefaultPrtgTimeoutSeconds = 60;
+
+    /// <summary>單次 PRTG API 請求逾時秒數</summary>
+    public int PrtgTimeoutSeconds { get; set; } = DefaultPrtgTimeoutSeconds;
+
+    /// <summary>PrtgFetchConcurrency 的出廠預設</summary>
+    public const int DefaultPrtgFetchConcurrency = 2;
+
+    /// <summary>對 PRTG 的併發請求數上限。PRTG core 在大量 sensor 下對併發敏感，刻意壓低</summary>
+    public int PrtgFetchConcurrency { get; set; } = DefaultPrtgFetchConcurrency;
+
+    /// <summary>PrtgBackfillDays 的出廠預設</summary>
+    public const int DefaultPrtgBackfillDays = 30;
+
+    /// <summary>歷史回填天數</summary>
+    public int PrtgBackfillDays { get; set; } = DefaultPrtgBackfillDays;
+
+    /// <summary>PrtgRetentionDays 的出廠預設</summary>
+    public const int DefaultPrtgRetentionDays = 180;
+
+    /// <summary>PRTG 鏡像資料保留天數</summary>
+    public int PrtgRetentionDays { get; set; } = DefaultPrtgRetentionDays;
+
+    /// <summary>要擷取數值的 sensor type 白名單（一行一個 type，不分大小寫）。
+    /// 空白代表不限制。</summary>
+    public List<string> PrtgSensorTypeWhitelist { get; set; } = new(DefaultPrtgSensorTypeWhitelist);
+
+    /// <summary>sensor type 語意分類補充對照表（一行一筆「type=分類」，不分大小寫）。
+    /// 優先於內建對照表；結構同步後依此重算自動分類，人工指定的分類不受影響。預設空清單。</summary>
+    public List<string> PrtgSensorTypeCategoryOverrides { get; set; } = new();
+
+    /// <summary>出廠預設：四類數值規則用得到的 type（CPU／記憶體／磁碟／Ping）與網卡、多碟可用空間等分析型 type；Traffic 取值不可靠且不在數值規則內，不列入。</summary>
+    public static readonly string[] DefaultPrtgSensorTypeWhitelist =
+    {
+        "Ping",
+        "SNMP Disk Free",
+        "SNMP CPU Load",
+        "SNMP Memory",
+        "SNMP Linux Meminfo",
+        "Windows Network Card",
+        "WMI Free Disk Space (Multi Disk)"
+    };
+
+    /// <summary>
+    /// PRTG 取數策略（<see cref="Service.PrtgFetchStrategy.Conservative"/> 或 <see cref="Service.PrtgFetchStrategy.Aggressive"/>）。
+    /// 保守（預設）：快照間隔 15 分鐘，夜間不逐顆查詢歷史值（數值由快照供應）；
+    /// 激進：快照間隔 5 分鐘，夜間照舊逐顆查詢觸發主機歷史值。
+    /// </summary>
+    public string PrtgFetchStrategy { get; set; } = Service.PrtgFetchStrategy.Conservative;
+
+    /// <summary>
+    /// 數值取數的主機範圍（見 <c>PrtgValueFetchScope</c> 三個字面值）。
+    /// 預設 <c>triggered</c>＝只抓當日出問題的主機，與加入這個設定之前的行為相同。
+    /// </summary>
+    public string PrtgValueFetchScope { get; set; } = Service.PrtgValueFetchScope.Triggered;
+
+    /// <summary>
+    /// 取數範圍為 <c>triggered-plus-list</c> 時額外納入的主機名稱（一行一個，不分大小寫）。
+    /// 其他模式不使用。
+    /// </summary>
+    public List<string> PrtgValueFetchExtraHosts { get; set; } = new();
+
+    /// <summary>資源守門總開關。預設關閉：未啟用時不監看主機資源，批次正常執行</summary>
+    public bool PrtgResourceGuardEnabled { get; set; }
+
+    /// <summary>指定監看的 PRTG 感測器 objid 清單（一行一個 objid）。空清單＝自動偵測</summary>
+    public List<string> PrtgResourceGuardSensorObjids { get; set; } = new();
+
+    /// <summary>CPU 使用率門檻（百分比，1~100）。CPU 使用率 ≥ 此值算緊張</summary>
+    public int PrtgResourceGuardCpuPercent { get; set; } = 85;
+
+    /// <summary>可用記憶體門檻（百分比，0~99）。可用記憶體百分比 ≤ 此值算緊張</summary>
+    public int PrtgResourceGuardMemoryFreePercent { get; set; } = 10;
+
+    /// <summary>資源檢查間隔秒數（15~600）</summary>
+    public int PrtgResourceGuardCheckSeconds { get; set; } = 60;
+
+    /// <summary>判定緊張後等待多久再檢查（1~60 分鐘）</summary>
+    public int PrtgResourceGuardPauseMinutes { get; set; } = 5;
+
+    /// <summary>連續幾次超標才算緊張（1~10 次）</summary>
+    public int PrtgResourceGuardStrikes { get; set; } = 2;
+
+    /// <summary>
+    /// 單趟累計暫停上限（10~600 分鐘）。
+    /// 存在理由：門檻設錯時整晚只會暫停、什麼都沒分析、而且每晚重演；超過累計上限後放行並警告，這趟不再暫停。
+    /// </summary>
+    public int PrtgResourceGuardMaxPauseMinutes { get; set; } = 120;
 }

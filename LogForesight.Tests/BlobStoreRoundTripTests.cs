@@ -130,7 +130,7 @@ public class BlobStoreRoundTripTests : IDisposable
 
     // ── UserStore ───────────────────────────────────────────────────────────
 
-    private UserStore Users() => new(_fixture.Blob("users"));
+    private UserStore Users() => new(_fixture.Blob("users"), _fixture.Blob("user_last_login"));
 
     private static WebUser FullyPopulatedUser(string account = "DOMAIN\\alice") => new()
     {
@@ -172,7 +172,65 @@ public class BlobStoreRoundTripTests : IDisposable
 
         var reread = Users().Get(original.UserId)!;
         AssertUserFieldsMatch(FullyPopulatedUser(), reread);
-        Assert.Equal(new DateTime(2026, 8, 5, 9, 0, 0), reread.LastLoginAt);
+        // 最後登入時間存在使用者清單之外（user_last_login），Upsert 不得影響它
+        Assert.Equal(new DateTime(2026, 8, 5, 9, 0, 0), Users().GetLastLogins()[original.UserId]);
+    }
+
+    [Fact]
+    public void 使用者_編輯不影響暫停接單旗標()
+    {
+        var original = Users().Upsert(new WebUser
+        {
+            Account = "DOMAIN\\bob",
+            DisplayName = "原名",
+            Active = true
+        });
+
+        // 驗證 SetDispatchPaused 寫入與讀回
+        Users().SetDispatchPaused(original.UserId, true);
+        var afterPause = Users().Get(original.UserId)!;
+        Assert.True(afterPause.DispatchPaused);
+
+        // 以 Upsert 改顯示名稱，重讀後旗標仍為 true
+        Users().Upsert(new WebUser
+        {
+            Account = "DOMAIN\\bob",
+            DisplayName = "新名",
+            Active = true
+        });
+
+        var reread = Users().Get(original.UserId)!;
+        Assert.Equal("新名", reread.DisplayName);
+        Assert.True(reread.DispatchPaused);
+
+        // 再驗證改回 false
+        Users().SetDispatchPaused(original.UserId, false);
+        Assert.False(Users().Get(original.UserId)!.DispatchPaused);
+    }
+
+    /// <summary>工作階段版號：Upsert 不覆寫；登出遞增；啟用轉停用遞增（停用後再啟用，舊 cookie 不復活）</summary>
+    [Fact]
+    public void 使用者_工作階段版號_編輯不覆寫_登出與停用遞增()
+    {
+        var original = Users().Upsert(new WebUser { Account = "DOMAIN\\carol", DisplayName = "原名", Active = true });
+        Assert.Equal(0, original.SessionVersion);
+
+        Assert.Equal(1, Users().BumpSessionVersion(original.UserId));
+        Assert.Equal(2, Users().BumpSessionVersion(original.UserId));
+
+        // 編輯（不帶版號的物件）不得把版號洗回 0
+        Users().Upsert(new WebUser { Account = "DOMAIN\\carol", DisplayName = "新名", Active = true });
+        Assert.Equal(2, Users().Get(original.UserId)!.SessionVersion);
+
+        // 啟用轉停用遞增；停用中再存一次、再啟用都不再遞增（只有「轉」那一刻算）
+        Users().Upsert(new WebUser { Account = "DOMAIN\\carol", DisplayName = "新名", Active = false });
+        Assert.Equal(3, Users().Get(original.UserId)!.SessionVersion);
+        Users().Upsert(new WebUser { Account = "DOMAIN\\carol", DisplayName = "新名", Active = false });
+        Users().Upsert(new WebUser { Account = "DOMAIN\\carol", DisplayName = "新名", Active = true });
+        Assert.Equal(3, Users().Get(original.UserId)!.SessionVersion);
+
+        // 找不到使用者回 0、不擲例外
+        Assert.Equal(0, Users().BumpSessionVersion(99999));
     }
 
     private static void AssertUserFieldsMatch(WebUser expected, WebUser actual)
@@ -213,6 +271,39 @@ public class BlobStoreRoundTripTests : IDisposable
         Assert.Equal(FullyPopulatedUserGroup().Role, reread.Role);
         Assert.Equal(FullyPopulatedUserGroup().Builtin, reread.Builtin);
         Assert.Equal(FullyPopulatedUserGroup().Active, reread.Active);
+    }
+
+    [Fact]
+    public void 使用者群組_編輯不影響派工池旗標()
+    {
+        var original = UserGroups().Upsert(new UserGroup
+        {
+            GroupName = "維運一組",
+            Role = UserRole.User,
+            Active = true
+        });
+
+        // 驗證 SetDispatchPool 寫入與讀回
+        UserGroups().SetDispatchPool(original.GroupId, true);
+        var afterSet = UserGroups().Get(original.GroupId)!;
+        Assert.True(afterSet.DispatchPool);
+
+        // 以 Upsert 改群組名稱，重讀後旗標仍為 true
+        UserGroups().Upsert(new UserGroup
+        {
+            GroupId = original.GroupId,
+            GroupName = "維運新組",
+            Role = UserRole.User,
+            Active = true
+        });
+
+        var reread = UserGroups().Get(original.GroupId)!;
+        Assert.Equal("維運新組", reread.GroupName);
+        Assert.True(reread.DispatchPool);
+
+        // 再驗證改回 false
+        UserGroups().SetDispatchPool(original.GroupId, false);
+        Assert.False(UserGroups().Get(original.GroupId)!.DispatchPool);
     }
 
     // ── HostGroupStore ──────────────────────────────────────────────────────
@@ -357,8 +448,8 @@ public class BlobStoreRoundTripTests : IDisposable
     [Fact]
     public void 快取_未啟用快取的Store不受影響_UserStore跨實例讀寫正常()
     {
-        var storeA = new UserStore(_fixture.Blob("cache_test_4"));
-        var storeB = new UserStore(_fixture.Blob("cache_test_4"));
+        var storeA = new UserStore(_fixture.Blob("cache_test_4"), _fixture.Blob("cache_test_4_last_login"));
+        var storeB = new UserStore(_fixture.Blob("cache_test_4"), _fixture.Blob("cache_test_4_last_login"));
 
         storeB.GetAll(); // 觸發讀取
 

@@ -1,4 +1,5 @@
 using System.DirectoryServices.AccountManagement;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using LogForesight.Core.Models;
@@ -25,6 +26,9 @@ internal class PermissionCheckResult
     public List<string> Alerts { get; } = new();
     public List<PermissionChangeDetail> Details { get; } = new();
 
+    /// <summary>非 Windows 平台未執行檢查（Alerts／Details 皆空）；呼叫端據此輸出一行說明。</summary>
+    public bool PlatformUnsupported { get; init; }
+
     public void Add(string alert, PermissionChangeDetail detail)
     {
         Alerts.Add(alert);
@@ -47,10 +51,16 @@ internal class PermissionMonitorService
 
     private readonly PermissionSnapshotStore _snapshotStore;
     private readonly List<string> _watchedFolders;
+    private readonly Func<bool> _isWindows;
 
-    public PermissionMonitorService(PermissionSettings settings, PermissionSnapshotStore snapshotStore)
+    /// <summary>非 Windows 平台權限監控不適用時的固定說明。</summary>
+    public const string UnsupportedPlatformMessage = "此平台不支援本機權限監控";
+
+    /// <param name="isWindows">平台判定；預設 <see cref="OperatingSystem.IsWindows"/>，可注入以便在 Windows 上測非 Windows 分支。</param>
+    public PermissionMonitorService(PermissionSettings settings, PermissionSnapshotStore snapshotStore, Func<bool>? isWindows = null)
     {
         _snapshotStore = snapshotStore;
+        _isWindows = isWindows ?? OperatingSystem.IsWindows;
 
         // 執行檔自身目錄一律監控（防止程式本身被竄改），加上使用者在 appsettings.json 額外指定的資料夾
         var folders = new List<string> { AppContext.BaseDirectory.TrimEnd('\\') };
@@ -64,6 +74,18 @@ internal class PermissionMonitorService
 
     /// <summary>比對權限快照，回傳異動告警與逐項明細（皆空＝無異動或首次執行建立基準）</summary>
     public PermissionCheckResult Check()
+    {
+        // 注入的委派分析器看不懂，故同時以 OperatingSystem.IsWindows() 讓 CA1416 通過。
+        if (!_isWindows() || !OperatingSystem.IsWindows())
+        {
+            return new PermissionCheckResult { PlatformUnsupported = true };
+        }
+
+        return CheckWindows();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private PermissionCheckResult CheckWindows()
     {
         Log.Info("開始權限檢查：監控 {FolderCount} 個資料夾", _watchedFolders.Count);
         var current = Capture();
@@ -80,8 +102,7 @@ internal class PermissionMonitorService
         // Administrators 成員異動：兩次都讀取成功才比對，避免單次讀取失敗被誤判成「全部成員被移除」
         if (current.AdministratorsMembers != null && previous.AdministratorsMembers != null)
         {
-            var added = current.AdministratorsMembers.Except(previous.AdministratorsMembers, StringComparer.OrdinalIgnoreCase).ToList();
-            var removed = previous.AdministratorsMembers.Except(current.AdministratorsMembers, StringComparer.OrdinalIgnoreCase).ToList();
+            var (added, removed) = CompareAdministrators(previous, current);
 
             foreach (var member in added)
             {
@@ -211,7 +232,7 @@ internal class PermissionMonitorService
             }
         }
 
-        _snapshotStore.Save(current);
+        _snapshotStore.Save(BaselineToSave(previous, current));
 
         if (result.Alerts.Count > 0)
         {
@@ -226,6 +247,7 @@ internal class PermissionMonitorService
         return result;
     }
 
+    [SupportedOSPlatform("windows")]
     private PermissionSnapshot Capture()
     {
         var folders = new Dictionary<string, FolderAclSnapshot>();
@@ -234,14 +256,19 @@ internal class PermissionMonitorService
             folders[path] = CaptureFolder(path);
         }
 
+        var members = CaptureAdministratorsMembers();
         return new PermissionSnapshot
         {
             CapturedAt = DateTime.Now,
-            AdministratorsMembers = CaptureAdministratorsMembers(),
+            AdministratorsMembers = members?.Select(m => m.Name).ToList(),
+            AdministratorsMemberSids = members?.Where(m => m.Sid != null)
+                .GroupBy(m => m.Sid!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase),
             Folders = folders
         };
     }
 
+    [SupportedOSPlatform("windows")]
     private static FolderAclSnapshot CaptureFolder(string path)
     {
         try
@@ -269,7 +296,8 @@ internal class PermissionMonitorService
     }
 
     /// <summary>回傳 null 代表讀取失敗（而非群組真的沒有成員），呼叫端須區分避免誤判</summary>
-    private static List<string>? CaptureAdministratorsMembers()
+    [SupportedOSPlatform("windows")]
+    private static List<(string Name, string? Sid)>? CaptureAdministratorsMembers()
     {
         try
         {
@@ -281,8 +309,8 @@ internal class PermissionMonitorService
             }
 
             return group.GetMembers(recursive: false)
-                .Select(m => m.SamAccountName ?? m.Name ?? m.Sid?.Value ?? "(未知帳號)")
-                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .Select(m => (Name: QualifiedName(m), Sid: m.Sid?.Value))
+                .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         catch (Exception ex)
@@ -292,4 +320,51 @@ internal class PermissionMonitorService
         }
     }
 
+
+    /// <summary>成員的顯示名稱帶上來源（網域或本機），同名帳號在告警裡分得出來</summary>
+    [SupportedOSPlatform("windows")]
+    private static string QualifiedName(Principal member)
+    {
+        var name = member.SamAccountName ?? member.Name ?? member.Sid?.Value ?? "(未知帳號)";
+        var source = member.Context?.Name;
+        return string.IsNullOrEmpty(source) ? name : $"{source}\\{name}";
+    }
+
+    /// <summary>
+    /// 新增與移除的成員（顯示名稱）。兩份快照都有 SID 時以 SID 比對；舊版快照沒有 SID 時以名稱過渡比對
+    /// （否則升級後第一次比對會把全部成員報成新增與移除）。
+    /// </summary>
+    internal static (List<string> Added, List<string> Removed) CompareAdministrators(PermissionSnapshot previous, PermissionSnapshot current)
+    {
+        if (previous.AdministratorsMemberSids is { } before && current.AdministratorsMemberSids is { } after)
+        {
+            var added = after.Where(kv => !before.ContainsKey(kv.Key)).Select(kv => kv.Value).ToList();
+            var removed = before.Where(kv => !after.ContainsKey(kv.Key)).Select(kv => kv.Value).ToList();
+            return (added, removed);
+        }
+        // 舊版快照存的是裸名（admin），新版顯示名稱帶來源（HOST\admin）：過渡比對兩邊都取最後一段
+        static string Bare(string name) => name[(name.LastIndexOf('\\') + 1)..];
+        var previousNames = (previous.AdministratorsMembers ?? new List<string>()).ToList();
+        var currentNames = (current.AdministratorsMembers ?? new List<string>()).ToList();
+        var previousBare = previousNames.Select(Bare).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var currentBare = currentNames.Select(Bare).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (currentNames.Where(n => !previousBare.Contains(Bare(n))).ToList(),
+                previousNames.Where(n => !currentBare.Contains(Bare(n))).ToList());
+    }
+
+    /// <summary>
+    /// 要存成下次基準的快照：Administrators 這一輪讀取失敗時沿用上一份成功的成員資料。
+    /// 直接存的話 null 會變成基準，下次比對被跳過、再下一次才重建基準——失敗期間新增的提權帳號就混進基準、永遠不告警。
+    /// </summary>
+    internal static PermissionSnapshot BaselineToSave(PermissionSnapshot previous, PermissionSnapshot current)
+    {
+        if (current.AdministratorsMembers != null) return current;
+        return new PermissionSnapshot
+        {
+            CapturedAt = current.CapturedAt,
+            AdministratorsMembers = previous.AdministratorsMembers,
+            AdministratorsMemberSids = previous.AdministratorsMemberSids,
+            Folders = current.Folders
+        };
+    }
 }

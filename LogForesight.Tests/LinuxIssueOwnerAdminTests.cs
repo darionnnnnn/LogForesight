@@ -18,8 +18,18 @@ public class LinuxIssueOwnerAdminTests
     private readonly FakeUserStore _users = new();
     private readonly RecordingAuditService _audit = new();
 
-    private IssueOwnerAdminService Create(string account = "DOMAIN\\admin") =>
-        new(_issueOwners, _issueAggregates, _users, _audit, FakeCurrentUser.ForAccount(account));
+    private IssueOwnerAdminService Create(string account = "DOMAIN\\admin")
+    {
+        var hosts = new FakeHostStore();
+        var cases = new FakeIssueCaseStore();
+        var issueStore = new FakeIssueHandlingStore();
+        var handlingStore = new FakeHandlingStore();
+        var caseCoordinator = new IssueCaseCoordinator(cases, issueStore, handlingStore, new FakeRecordRepository(hosts), hosts, _issueOwners);
+        var workOrderStore = new FakeWorkOrderStore(cases);
+        var workOrders = new WorkOrderCoordinator(workOrderStore, cases, issueStore, caseCoordinator, handlingStore, hosts);
+        return new(_issueOwners, _issueAggregates, _users, _audit, FakeCurrentUser.ForAccount(account), new UserDisplayNameService(new FakeSystemSettingsStore()),
+            workOrderStore, workOrders, TestPermissionStamps.Shared, new FakeRuleStore());
+    }
 
     private WebUser AddUser(string account, string displayName) =>
         _users.Upsert(new WebUser { Account = account, DisplayName = displayName, Active = true });
@@ -99,11 +109,11 @@ public class LinuxIssueOwnerAdminTests
         Assert.DoesNotContain("(0)", sshd.DisplayLabel);
 
         var cron = options.Single(o => o.SourceName == "cron");
-        Assert.Equal("cron", cron.DisplayLabel);
+        Assert.Equal("cron（排程任務（cron）執行失敗）", cron.DisplayLabel);   // 恰好一條規則命中才附規則名稱
         Assert.DoesNotContain("(0)", cron.DisplayLabel);
 
         var disk = options.Single(o => o.SourceName == "disk");
-        Assert.Equal("disk (153)", disk.DisplayLabel);
+        Assert.Equal("disk EventId 153", disk.DisplayLabel);
     }
 
     [Fact]
@@ -164,6 +174,6 @@ public class LinuxIssueOwnerAdminTests
 
         var disk = list.Single(r => r.SourceName == "disk");
         Assert.Equal(153, disk.EventId);
-        Assert.Equal("disk (153)", disk.DisplayLabel);
+        Assert.Equal("disk EventId 153", disk.DisplayLabel);
     }
 }

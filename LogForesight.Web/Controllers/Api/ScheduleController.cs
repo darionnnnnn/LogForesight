@@ -1,4 +1,5 @@
-﻿using LogForesight.Core.Models;
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
 using LogForesight.Core.Service;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Filters;
@@ -30,14 +31,21 @@ public class ScheduleController : ControllerBase
     private readonly IUserStore _users;
     private readonly IAnalysisRecordQuery _records;
     private readonly ISystemSettingsStore _settingsStore;
+    private readonly IUserDisplayNameService _userDisplayNames;
     private readonly IWebAiService? _webAi;
     private readonly NetiqOptionsStore? _netiqStore;
+    private readonly AiAnalysisHostedService _aiScheduler;
+    private readonly AiAnalysisRunState _aiRunState;
+    private readonly INetiqHostDayTimingCollector? _hostDayTiming;
+    private readonly StorageBackend? _storageBackend;
 
     public ScheduleController(
         ScheduleOptionsStore optionsStore, SchedulerHostedService scheduler, SchedulerRunState runState,
         IHostStore hosts, ISentinelStore sentinels, IAuditService audit, ICurrentUser currentUser, IUserStore users,
-        IAnalysisRecordQuery records, ISystemSettingsStore settingsStore, IWebAiService? webAi = null,
-        NetiqOptionsStore? netiqStore = null)
+        IAnalysisRecordQuery records, ISystemSettingsStore settingsStore, IUserDisplayNameService userDisplayNames,
+        AiAnalysisHostedService aiScheduler, AiAnalysisRunState aiRunState,
+        IWebAiService? webAi = null, NetiqOptionsStore? netiqStore = null, INetiqHostDayTimingCollector? hostDayTiming = null,
+        StorageBackend? storageBackend = null)
     {
         _optionsStore = optionsStore;
         _scheduler = scheduler;
@@ -49,8 +57,13 @@ public class ScheduleController : ControllerBase
         _users = users;
         _records = records;
         _settingsStore = settingsStore;
+        _userDisplayNames = userDisplayNames;
         _webAi = webAi;
         _netiqStore = netiqStore;
+        _aiScheduler = aiScheduler;
+        _aiRunState = aiRunState;
+        _hostDayTiming = hostDayTiming;
+        _storageBackend = storageBackend;
     }
 
     [HttpGet("options")]
@@ -65,12 +78,23 @@ public class ScheduleController : ControllerBase
         if (!validation.IsValid)
             throw DomainException.Validation(string.Join("；", validation.Errors));
 
+        var aiValidation = ScheduleCalculator.Validate(request.AiWindows);
+        if (!aiValidation.IsValid)
+            throw DomainException.Validation("AI 執行窗口驗證失敗：" + string.Join("；", aiValidation.Errors));
+
+        if (request.AiConcurrency < 1 || request.AiConcurrency > 8)
+            throw DomainException.Validation("AI 分析併發數必須在 1 到 8 之間。");
+
         var saved = _optionsStore.Update(o =>
         {
+            if (request.Enabled && !o.Enabled) o.EnabledAt = DateTime.Now;
             o.Enabled = request.Enabled;
             o.Windows = request.Windows;
             o.DebugDump = request.DebugDump;
             o.LocalAnalysisEnabled = request.LocalAnalysisEnabled;
+            o.AutoCatchUp = request.AutoCatchUp;
+            o.AiWindows = request.AiWindows;
+            o.AiConcurrency = Math.Clamp(request.AiConcurrency, 1, 8);
             o.UpdatedByAccount = _currentUser.Account;
         });
 
@@ -78,9 +102,20 @@ public class ScheduleController : ControllerBase
             action: AuditActions.ScheduleOptionsUpdate,
             summary: $"更新排程設定：{(saved.Enabled ? "已啟用" : "未啟用")}、{saved.Windows.Count} 個執行窗口" +
                      (saved.DebugDump ? "，AI 診斷傾印開啟中" : "") +
-                     (saved.LocalAnalysisEnabled ? "" : "，本機分析已停用"),
+                     (saved.LocalAnalysisEnabled ? "" : "，本機分析已停用") +
+                     (saved.AutoCatchUp ? "" : "，錯過窗口不自動補跑") +
+                     $"，AI 分析：{saved.AiWindows.Count} 個背景補跑窗口、併發 {saved.AiConcurrency}",
             targetKind: "schedule",
-            detail: new { saved.Enabled, saved.Windows, saved.DebugDump, saved.LocalAnalysisEnabled });
+            detail: new
+            {
+                saved.Enabled,
+                saved.Windows,
+                saved.DebugDump,
+                saved.LocalAnalysisEnabled,
+                saved.AutoCatchUp,
+                saved.AiWindows,
+                saved.AiConcurrency
+            });
 
         return ApiResponse<ScheduleOptionsDto>.Ok(ToDto(saved));
     }
@@ -89,32 +124,92 @@ public class ScheduleController : ControllerBase
     [Permission(Capability.DevMonitor, Capability.Maintain)]
     public ApiResponse<ScheduleStatusDto> GetStatus()
     {
+        var s = _runState.Snapshot();
         var options = _optionsStore.Get();
+        var systemSettings = _settingsStore.Get();
 
-        var lastOutcome = _runState.LastOutcome;
+        var lastOutcome = s.LastOutcome;
+        var prtgPendingDays = new List<string>();
+        string? prtgLastIssueDate = null;
+        string? prtgLastIssueOutcome = null;
+        string? prtgLastIssueNote = null;
+        PrtgLastScheduledDayDto? prtgLastScheduledDay = null;
+        int? prtgPendingDevices = null;
+
+        // 單元測試以 scheduler: null! 建控制器（只測狀態欄位），與本控制器其他可省略相依同一慣例；正式 DI 一定有值
+        if (!s.IsRunning && _scheduler is not null)
+        {
+            var (healthPending, healthLastIssue, healthLastScheduled, healthPendingDevices) = _scheduler.PrtgRunHealth();
+            prtgPendingDevices = healthPendingDevices;
+            if (healthLastScheduled is { } scheduled)
+            {
+                prtgLastScheduledDay = new PrtgLastScheduledDayDto
+                {
+                    Date = scheduled.Day.Date.ToString("yyyy-MM-dd"),
+                    Outcome = scheduled.Day.Outcome,
+                    Findings = scheduled.Day.Findings,
+                    AttributedHosts = scheduled.Day.AttributedHosts,
+                    RunId = scheduled.RunId
+                };
+            }
+            prtgPendingDays = healthPending.Select(d => d.ToString("yyyy-MM-dd")).ToList();
+            if (healthLastIssue != null)
+            {
+                prtgLastIssueDate = healthLastIssue.Date.ToString("yyyy-MM-dd");
+                prtgLastIssueOutcome = healthLastIssue.Outcome;
+                prtgLastIssueNote = healthLastIssue.Note;
+            }
+        }
 
         return ApiResponse<ScheduleStatusDto>.Ok(new ScheduleStatusDto
         {
-            IsRunning = _runState.IsRunning,
-            TriggerText = TriggerText(_runState.Trigger),
-            StartedAt = _runState.StartedAt,
-            LatestMessage = _runState.LatestMessage,
-            ProgressPhase = _runState.ProgressPhase,
-            ProgressDone = _runState.ProgressDone,
-            ProgressTotal = _runState.ProgressTotal,
-            SubProgressPhase = _runState.SubProgressPhase,
-            SubProgressDone = _runState.SubProgressDone,
-            SubProgressTotal = _runState.SubProgressTotal,
-            LocalProgressPhase = _runState.LocalProgressPhase,
-            LocalProgressDone = _runState.LocalProgressDone,
-            LocalProgressTotal = _runState.LocalProgressTotal,
-            CanStop = _runState.IsRunning,
+            IsRunning = s.IsRunning,
+            TriggerText = TriggerText(s.Trigger),
+            StartedAt = s.StartedAt,
+            CatchUpDeadline = s.CatchUpDeadline,
+            WindowEnd = s.WindowEnd,
+            WindowNote = s.WindowNote,
+            LatestMessage = s.LatestMessage,
+            ProgressPhase = s.ProgressPhase,
+            ProgressDone = s.ProgressDone,
+            ProgressTotal = s.ProgressTotal,
+            LocalProgressPhase = s.LocalProgressPhase,
+            LocalProgressDone = s.LocalProgressDone,
+            LocalProgressTotal = s.LocalProgressTotal,
+            PrtgProgressPhase = s.PrtgProgressPhase,
+            PrtgProgressDone = s.PrtgProgressDone,
+            PrtgProgressTotal = s.PrtgProgressTotal,
+            PrtgDayCount = s.PrtgDayCount,
+            PrtgDayIndex = s.PrtgDayIndex,
+            SkippedScheduleAt = s.SkippedScheduleAt,
+            LocalCompleted = s.LocalCompleted,
+            NetiqCompleted = s.NetiqCompleted,
+            PrtgCompleted = s.PrtgCompleted,
+            PausedReason = s.PausedReason,
+            PrtgPausedCount = s.PrtgPausedCount,
+            PrtgResumeAt = s.PrtgResumeAt,
+            PrtgHaltedPending = s.PrtgHaltedPending,
+            PrtgPendingDevices = prtgPendingDevices,
+            CanStop = s.IsRunning,
             ScheduleEnabled = options.Enabled,
             NextTriggerTime = options.Enabled ? ScheduleCalculator.NextTriggerTime(DateTime.Now, options.Windows) : null,
+            PrtgEnabled = systemSettings.PrtgEnabled,
+            PrtgCredentialState = PrtgClientFactory.CredentialState(systemSettings).ToWire(),
+            PrtgValueFetchScope = PrtgValueFetchScope.Normalize(systemSettings.PrtgValueFetchScope),
+            PrtgFetchStrategy = PrtgFetchStrategy.Normalize(systemSettings.PrtgFetchStrategy),
+            PrtgBackfillDays = Math.Clamp(systemSettings.PrtgBackfillDays, 1, 365),
+            PrtgPendingDays = prtgPendingDays,
+            PrtgLastIssueDate = prtgLastIssueDate,
+            PrtgLastIssueOutcome = prtgLastIssueOutcome,
+            PrtgLastIssueNote = prtgLastIssueNote,
+            PrtgLastScheduledDay = prtgLastScheduledDay,
+            PrtgBackfillWaiting = _scheduler?.PrtgBackfillWaiting ?? false,
             LastRunSuccess = lastOutcome?.Success,
             LastRunMessage = lastOutcome?.Message,
             LastRunTriggerText = lastOutcome != null ? TriggerText(lastOutcome.Trigger) : null,
-            LastRunEndedAt = lastOutcome?.EndedAt
+            LastRunEndedAt = lastOutcome?.EndedAt,
+            LastRunBatchRunId = lastOutcome?.BatchRunId,
+            NetiqHostDayTiming = NetiqHostDayTimingDto.FromSnapshot(_hostDayTiming?.Read())
         });
     }
 
@@ -123,9 +218,10 @@ public class ScheduleController : ControllerBase
     [Permission(Capability.Maintain)]
     public ApiResponse<RunPreviewDto> RunPreview(
         [FromQuery] string scope, [FromQuery] string? segment, [FromQuery] long? hostId,
-        [FromQuery] bool onlyMissingOrFailed = false, [FromQuery] int? backfillDays = null)
+        [FromQuery] bool onlyMissingOrFailed = false, [FromQuery] int? backfillDays = null,
+        [FromQuery] string[]? hostNames = null)
     {
-        var (_, hostIds, includesLocal) = ResolveScope(scope, segment, hostId);
+        var (_, hostIds, includesLocal) = ResolveScope(scope, segment, hostId, hostNames);
         var aiDisabled = !(_webAi?.Available ?? true);
 
         if (!onlyMissingOrFailed)
@@ -143,9 +239,33 @@ public class ScheduleController : ControllerBase
         var lookback = Math.Clamp(backfillDays ?? defaultBackfill, 1, effectiveLimit);
         var from = DateTime.Today.AddDays(-lookback);
         var to = DateTime.Today.AddDays(-1);
-        // 走輕量查詢：這裡只需要 HostId／Date／AiAnalyzed／AiPending 四個欄位，
-        // Query 會反序列化整份分析內容，三千台 × 14 天在預覽這種互動路徑上代價過高
-        var recentRecords = _records.QueryLightweight(new RecordQueryFilter { From = from, To = to });
+        // 走日層級輕量查詢：這裡只需要主機／日期／風險等級／AI 狀態／資料來源，
+        // 不讀問題子表（QueryLightweight 連每筆紀錄的問題列都載入，三千台 × 14 天在預覽這種互動路徑上代價過高）
+        // 只有 PRTG finding 的主機日仍是待日誌分析的缺日，不算進「回望窗口已有紀錄」
+        var recentRecords = _records.QueryDayStatusLightweight(new RecordQueryFilter { From = from, To = to })
+            .Where(r => r.LogSource != AnalysisLogSource.Prtg).ToList();
+
+        HashSet<long> retryAttemptHostIds = new();
+        if (_storageBackend != null && hostIds is { Count: > 0 })
+        {
+            try
+            {
+                var latestAttempts = NetiqSourceAttempt.ReadLatest(_storageBackend, from, to);
+                if (latestAttempts.Values.Any(attempt => attempt.Status == NetiqAttemptStatus.Unknown))
+                    throw new DomainException(ApiErrorCodes.NetiqAttemptLedgerInvalid,
+                        "NetIQ 最近執行狀態資料不完整，無法準確預覽補跑範圍；請先檢查執行狀態或聯絡管理員。");
+
+                retryAttemptHostIds = latestAttempts.Values
+                    .Where(attempt => NetiqAttemptStatus.LedgerNeedsRetry(attempt.Status))
+                    .Select(attempt => attempt.HostId)
+                    .ToHashSet();
+            }
+            catch (InvalidDataException)
+            {
+                throw new DomainException(ApiErrorCodes.NetiqAttemptLedgerInvalid,
+                    "NetIQ 最近執行狀態資料損毀或超出可檢查範圍，無法準確預覽補跑範圍；請檢查執行狀態或聯絡管理員。");
+            }
+        }
 
         var count = 0;
 
@@ -155,7 +275,7 @@ public class ScheduleController : ControllerBase
             foreach (var id in hostIds)
             {
                 // 「該主機在回望窗口內的紀錄筆數不足＝有缺日」語意保留
-                if (!recordsByHost.TryGetValue(id, out var hostRecords) || hostRecords.Count < lookback ||
+                if (retryAttemptHostIds.Contains(id) || !recordsByHost.TryGetValue(id, out var hostRecords) || hostRecords.Count < lookback ||
                     hostRecords.Any(r => HostDayPostProcessor.NeedsBackfill(r, useAi)))
                 {
                     count++;
@@ -206,20 +326,19 @@ public class ScheduleController : ControllerBase
             if (request.OnlyMissingOrFailed)
                 throw DomainException.Validation("「只補跑失敗或未執行」與重新分析模式不能同時指定。");
 
-            if (request.RerunDays is not { } rerunDays || rerunDays < 1)
-                throw DomainException.Validation("重新分析模式下必須指定重跑天數且必須大於等於 1 天。");
-
-            ValidateBackfillDays(request.RerunDays, _settingsStore.Get().RetentionDays);
         }
 
-        var (runScope, hostIds, _) = ResolveScope(request.Scope, request.Segment, request.HostId);
+        var (runScope, hostIds, _) = ResolveScope(request.Scope, request.Segment, request.HostId, request.HostNames);
         if (runScope == RunScope.NetiqHosts && (hostIds == null || hostIds.Count == 0))
             throw DomainException.Validation("找不到符合條件的主機，請確認網段或主機是否正確。");
 
-        var runRequest = ToRunRequest(request, runScope, hostIds, _currentUser.Account);
+        var runRequest = ToRunRequest(request, runScope, hostIds, _currentUser.Account, _settingsStore.Get());
 
+        // 回望天數是缺漏補跑與重新分析共用的單一欄位（回饋三十四輪 C）；
+        // 留空代表沿用 NetIQ 維護頁設定的回望天數
+        var daysText = request.BackfillDays is { } d ? $"{d} 天" : "沿用設定天數";
         var rerunSummary = request.RerunMode != RerunMode.None
-            ? $"，重新分析：{RerunModeText(request.RerunMode)}（{request.RerunDays} 天）"
+            ? $"，重新分析：{RerunModeText(request.RerunMode)}（{daysText}）"
             : "";
 
         _audit.Record(
@@ -228,17 +347,19 @@ public class ScheduleController : ControllerBase
                      (request.Segment != null ? $"「{request.Segment}」" : "") +
                      (hostIds != null ? $"，涵蓋 {hostIds.Count} 台主機" : "") +
                      (request.OnlyMissingOrFailed ? "，僅補跑失敗或未執行" : "") +
-                     rerunSummary + "）",
+                     rerunSummary +
+                     (runRequest.PrtgBackfillDays > 0 ? $"，接續補 PRTG 數值 {runRequest.PrtgBackfillDays} 天" : "") + "）",
             targetKind: "schedule",
             detail: new
             {
                 request.Scope,
                 request.Segment,
                 request.HostId,
+                request.HostNames,
                 request.BackfillDays,
                 request.OnlyMissingOrFailed,
                 request.RerunMode,
-                request.RerunDays
+                request.IncludePrtgValues
             });
 
         var started = await _scheduler.TriggerRunAsync(runRequest);
@@ -254,24 +375,31 @@ public class ScheduleController : ControllerBase
     /// 同型的漏抄曾讓 <see cref="RunRequest.OnlyMissingOrFailed"/> 靜默失效（API 設了、稽核也印了、
     /// 執行端收不到）。新增 <see cref="TriggerRunRequest"/> 欄位時必須同步這裡。
     /// </summary>
+    /// <param name="settings">決定「一併補 PRTG 數值」是否生效：PRTG 已啟用、取數策略為保守、回望天數 &gt; 1。</param>
     internal static RunRequest ToRunRequest(
-        TriggerRunRequest request, RunScope runScope, IReadOnlyList<long>? hostIds, string account) => new()
+        TriggerRunRequest request, RunScope runScope, IReadOnlyList<long>? hostIds, string account, SystemSettings settings) => new()
     {
         Scope = runScope,
         HostIds = hostIds,
         BackfillOverride = request.BackfillDays,
         OnlyMissingOrFailed = request.OnlyMissingOrFailed,
         RerunMode = request.RerunMode,
-        RerunDays = request.RerunDays,
-        Trigger = $"manual:{account}"
+        Trigger = $"manual:{account}",
+        // 激進策略本來就逐顆取數值，不需接續；回望 1 天（只有昨天）交給快照與觸發式取數
+        PrtgBackfillDays = request.IncludePrtgValues && settings.PrtgEnabled &&
+                           PrtgFetchStrategy.Normalize(settings.PrtgFetchStrategy) == PrtgFetchStrategy.Conservative &&
+                           request.BackfillDays is int days && days > 1
+            ? days
+            : 0
     };
 
     [HttpPost("cancel")]
     [Permission(Capability.Maintain)]
     public ApiResponse Cancel()
     {
+        // 沒有可停止的對象是狀態衝突而非輸入錯誤——與 PRTG 停止端點同一種語意，一律 409。
         if (!_runState.TryCancel())
-            throw DomainException.Validation("目前沒有正在執行的分析。");
+            throw DomainException.Conflict("目前沒有正在執行的分析。");
 
         _audit.Record(action: AuditActions.ScheduleManualCancel, summary: "手動停止進行中的執行（優雅停止，停在主機日邊界）", targetKind: "schedule");
         return ApiResponse.Ok();
@@ -284,7 +412,7 @@ public class ScheduleController : ControllerBase
     /// 「實際會被查詢」語意，網段找不到符合的主機不會被靜默吞掉；Windows／Linux 主機皆涵蓋在內，
     /// docs/archive/FEEDBACK-12-PLAN.md §4B——Linux 取數上線後這裡不再需要另外分開處理）。
     /// </summary>
-    private (RunScope Scope, List<long>? HostIds, bool IncludesLocal) ResolveScope(string scope, string? segment, long? hostId)
+    private (RunScope Scope, List<long>? HostIds, bool IncludesLocal) ResolveScope(string scope, string? segment, long? hostId, IReadOnlyList<string>? hostNames = null)
     {
         switch (scope)
         {
@@ -293,32 +421,11 @@ public class ScheduleController : ControllerBase
                 var allFlat = allTargets.ByServer.Values.SelectMany(v => v).ToList();
                 // 本機分析停用時（回饋十八輪批次D），全部主機的範圍不再涵蓋本機——預覽台數與
                 // 執行監控要如實反映，不能讓使用者以為本機也在這次執行內
-                return (RunScope.Full, allFlat.Select(t => t.HostId).ToList(), _optionsStore.Get().LocalAnalysisEnabled);
+                return (RunScope.Full, allFlat.Select(t => t.HostId).ToList(),
+                    _optionsStore.Get().LocalAnalysisEnabled && !LocalHostPolicy.IsDisabled(_hosts.GetAll(), Environment.MachineName));
 
             case "segment":
-                if (string.IsNullOrWhiteSpace(segment))
-                    throw DomainException.Validation("請輸入要執行的網段。");
-
-                // 輸入語法與 NetIQ 匯入精靈一致（前綴 192.168.0 或 CIDR 192.168.0.0/24），
-                // 共用同一份 NormalizeSubnetPrefix；比對主機清單改用 CidrMatcher（同一套邏輯的
-                // 另一個消費端——精靈用正規化後的前綴組 Sentinel 查詢字串，這裡組本地萬用字元比對）
-                string normalizedPrefix;
-                try
-                {
-                    normalizedPrefix = SentinelQueryBuilder.NormalizeSubnetPrefix(segment);
-                }
-                catch (ArgumentException ex)
-                {
-                    throw DomainException.Validation(ex.Message);
-                }
-                var range = CidrMatcher.Parse($"{normalizedPrefix}.*")!;
-
-                var netiqList = HostListSelection.FromStore(_hosts, _sentinels);
-                var matchedTargets = netiqList.ByServer.Values
-                    .SelectMany(v => v)
-                    .Where(t => CidrMatcher.Matches(range, t.IpAddress))
-                    .ToList();
-                return (RunScope.NetiqHosts, matchedTargets.Select(t => t.HostId).ToList(), false);
+                return (RunScope.NetiqHosts, ResolveSegmentHostIds(segment, _hosts, _sentinels), false);
 
             case "host":
                 if (hostId is not { } id) throw DomainException.Validation("請指定要更新的主機。");
@@ -327,6 +434,8 @@ public class ScheduleController : ControllerBase
                 {
                     if (!_optionsStore.Get().LocalAnalysisEnabled)
                         throw DomainException.Validation("本機分析已停用，請先於排程作業頁啟用「分析本機主機」。");
+                    if (!host.Active)
+                        throw DomainException.Validation("這台本機主機已在主機清單停用，不會分析本機日誌。");
                     return (RunScope.LocalOnly, null, true);
                 }
 
@@ -343,9 +452,57 @@ public class ScheduleController : ControllerBase
 
                 return (RunScope.NetiqHosts, new List<long> { id }, false);
 
+            case "hosts":
+                // 執行總表「補跑這些主機」帶入的主機名單：只取目前會被查詢的 NetIQ 主機（與 all／segment 同一份清單），
+                // 名單裡已不會被查詢或不存在的主機明說，不靜默少幾台
+                var names = (hostNames ?? Array.Empty<string>())
+                    .Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (names.Count == 0) throw DomainException.Validation("請指定要補跑的主機。");
+                if (names.Count > RunMonitorService.MaxRerunHostNames)
+                    throw DomainException.Validation($"一次最多指定 {RunMonitorService.MaxRerunHostNames} 台主機，請改用全部主機並勾選只補跑失敗或未執行。");
+                var pollable = HostListSelection.FromStore(_hosts, _sentinels).ByServer.Values.SelectMany(v => v).ToList();
+                var byName = pollable.GroupBy(t => t.HostName, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().HostId, StringComparer.OrdinalIgnoreCase);
+                var missing = names.Where(n => !byName.ContainsKey(n)).ToList();
+                if (missing.Count > 0)
+                    throw DomainException.Validation(
+                        $"有 {missing.Count} 台主機目前不會被查詢（可能已停用、待歸屬 Sentinel，或不是 NetIQ 主機）：" +
+                        string.Join("、", missing.Take(5)) + (missing.Count > 5 ? " 等" : "") + "。請重新整理執行總表後再試。");
+                return (RunScope.NetiqHosts, names.Select(n => byName[n]).Distinct().ToList(), false);
+
             default:
-                throw DomainException.Validation($"範圍「{scope}」不合法，僅接受 all/segment/host。");
+                throw DomainException.Validation($"範圍「{scope}」不合法，僅接受 all/segment/host/hosts。");
         }
+    }
+
+    /// <summary>
+    /// 網段範圍 → 會被查詢的 NetIQ 主機 HostId（立即執行與 PRTG 數值估算端點共用）。
+    /// </summary>
+    internal static List<long> ResolveSegmentHostIds(string? segment, IHostStore hosts, ISentinelStore sentinels)
+    {
+        if (string.IsNullOrWhiteSpace(segment))
+            throw DomainException.Validation("請輸入要執行的網段。");
+
+        // 輸入語法與 NetIQ 匯入精靈一致（前綴 192.168.0 或 CIDR 192.168.0.0/24），
+        // 共用同一份 NormalizeSubnetPrefix；比對主機清單改用 CidrMatcher（同一套邏輯的
+        // 另一個消費端——精靈用正規化後的前綴組 Sentinel 查詢字串，這裡組本地萬用字元比對）
+        string normalizedPrefix;
+        try
+        {
+            normalizedPrefix = SentinelQueryBuilder.NormalizeSubnetPrefix(segment);
+        }
+        catch (SubnetPrefixFormatException ex)
+        {
+            throw DomainException.Validation(ex.Message);
+        }
+        var range = CidrMatcher.Parse($"{normalizedPrefix}.*")!;
+
+        return HostListSelection.FromStore(hosts, sentinels).ByServer.Values
+            .SelectMany(v => v)
+            .Where(t => CidrMatcher.Matches(range, t.IpAddress))
+            .Select(t => t.HostId)
+            .ToList();
     }
 
     private static string ScopeText(string scope) => scope switch
@@ -353,17 +510,13 @@ public class ScheduleController : ControllerBase
         "all" => "全部主機",
         "segment" => "網段",
         "host" => "單一主機",
+        "hosts" => "指定主機",
         _ => scope
     };
 
-    private string TriggerText(string? trigger) => trigger switch
-    {
-        null => "閒置",
-        "schedule" => "排程",
-        _ when trigger.StartsWith("manual:", StringComparison.Ordinal) =>
-            $"手動（{NameFormat.FormatAccount(_users, trigger["manual:".Length..])}）",
-        _ => trigger
-    };
+    /// <summary>觸發者文字：與 /api/run-activity 共用同一份判定（回饋四十五輪批次A3）</summary>
+    private string TriggerText(string? trigger) =>
+        trigger is null ? "閒置" : RunTriggerText.Of(trigger, _userDisplayNames, _users);
 
     private static string RerunModeText(RerunMode mode) => mode switch
     {
@@ -373,17 +526,118 @@ public class ScheduleController : ControllerBase
         _ => "不重跑"
     };
 
+    /// <summary>退避中（idleReason 為 backoff）才帶重試時間，其餘為 null</summary>
+    internal static DateTime? MapNextRetryAt(string? idleReason, DateTime? backoffUntil) =>
+        idleReason == AiIdleReasons.Backoff ? backoffUntil : null;
+
+    /// <summary>AI 排程狀態查詢（是否執行中、本輪已處理／目標數、待補總數、最後訊息）</summary>
+    [HttpGet("ai-status")]
+    [Permission(Capability.DevMonitor, Capability.Maintain)]
+    public ApiResponse<AiScheduleStatusDto> GetAiStatus()
+    {
+        var options = _optionsStore.Get();
+        var snapshot = _aiRunState.Snapshot();
+        var lastOutcome = snapshot.LastOutcome;
+        var pendingTotal = _aiRunState.GetPendingAiCount(() => _records.CountPendingAi());
+        var idleReason = snapshot.IsRunning ? null
+            : _aiScheduler is not null ? _aiScheduler.CurrentIdleReason(() => pendingTotal) : snapshot.IdleReason;
+
+        return ApiResponse<AiScheduleStatusDto>.Ok(new AiScheduleStatusDto
+        {
+            IsRunning = snapshot.IsRunning,
+            TriggerText = TriggerText(snapshot.Trigger),
+            StartedAt = snapshot.StartedAt,
+            CompletedAt = snapshot.CompletedAt,
+            LatestMessage = snapshot.LatestMessage,
+            ProgressPhase = snapshot.IsRunning ? "netiq-ai" : null,
+            ProgressDone = snapshot.ProgressDone,
+            ProgressTotal = snapshot.ProgressTotal,
+            PendingTotal = pendingTotal,
+            UnitText = "件",
+            CanStop = snapshot.IsRunning,
+            // 讀取當下即時判定；單元測試以 aiScheduler: null! 建控制器時退回上一輪輪詢記下的值（同 GetStatus 的 _scheduler 慣例）
+            IdleReason = idleReason,
+            NextRetryAt = MapNextRetryAt(idleReason, _aiScheduler?.CurrentBackoffUntil()),
+            AiConcurrency = options.AiConcurrency,
+            // 「下一個背景補跑窗口」——AI 本身一律啟用，這個時間只說明積壓什麼時候會被消化。
+            // 已經在窗口內時為 null（不必說「下一次」，它現在就會跑）。
+            NextTriggerTime = ScheduleCalculator.IsWithinAnyWindow(DateTime.Now, options.AiWindows)
+                ? null
+                : ScheduleCalculator.NextTriggerTime(DateTime.Now, options.AiWindows),
+            AiWindowConfigured = ScheduleCalculator.HasAnyWindow(options.AiWindows),
+            LastRunSuccess = lastOutcome?.Success,
+            LastRunMessage = lastOutcome?.Message,
+            LastRunTriggerText = lastOutcome != null ? TriggerText(lastOutcome.Trigger) : null,
+            LastRunEndedAt = lastOutcome?.EndedAt
+        });
+    }
+
+    /// <summary>手動立即執行 AI 分析（可指定是否強制重新分析）</summary>
+    [HttpPost("ai-run")]
+    [Permission(Capability.Maintain)]
+    public async Task<ApiResponse<TriggerRunResultDto>> RunAi([FromBody] TriggerAiRunRequest? request)
+    {
+        var force = request?.ForceRerun ?? false;
+
+        // 取數執行中不放行手動 AI：那一輪會被 AI 的資料完整性閘門擋掉而空跑，
+        // 「強制重新分析」更會在資料還沒到齊時整批重標重跑。取數本身會在 PRTG finding 就緒時
+        // 以 fetch-followup 內部觸發 AI，所以守門只放在 controller，不下沉到 service。
+        if (_runState.IsRunning)
+            throw DomainException.Conflict("取數執行中，AI 分析會自動跟隨取數進度；請等它結束後再手動補跑。");
+
+        // AI 服務不可用時直接擋下（判定沿用本檔既有語意：_webAi 為 null 視為可用、不擋）。
+        if (!(_webAi?.Available ?? true))
+            throw DomainException.Validation("AI 服務尚未設定或無法使用，請先到系統設定頁完成 AI 設定後再執行分析。");
+
+        _audit.Record(
+            action: AuditActions.ScheduleManualRun,
+            summary: $"手動觸發 AI 分析執行（{(force ? "強制重新分析全部紀錄" : "補跑待補紀錄")}）",
+            targetKind: "schedule",
+            detail: new { forceRerun = force });
+
+        var started = await _aiScheduler.TriggerRunAsync(force, $"manual:{_currentUser.Account}");
+        return ApiResponse<TriggerRunResultDto>.Ok(new TriggerRunResultDto
+        {
+            Started = started,
+            Message = started ? "已開始執行。" : "目前已有其他 AI 執行進行中，請稍後再試（不會排隊）。"
+        });
+    }
+
+    /// <summary>停止進行中的 AI 分析（優雅停止，停在單筆邊界）</summary>
+    [HttpPost("ai-cancel")]
+    [Permission(Capability.Maintain)]
+    public ApiResponse CancelAi()
+    {
+        // 同上：沒有可停止的對象回 409。
+        if (!_aiRunState.TryCancel())
+            throw DomainException.Conflict("目前沒有可停止的 AI 分析執行（可能已結束或已在停止中）。");
+
+        _audit.Record(
+            action: AuditActions.ScheduleManualCancel,
+            summary: "手動停止進行中的 AI 分析（優雅停止，停在單筆邊界）",
+            targetKind: "schedule");
+
+        return ApiResponse.Ok();
+    }
+
     private ScheduleOptionsDto ToDto(ScheduleOptions options) => new()
     {
         Enabled = options.Enabled,
         Windows = options.Windows,
         DebugDump = options.DebugDump,
         LocalAnalysisEnabled = options.LocalAnalysisEnabled,
+        AutoCatchUp = options.AutoCatchUp,
+        AiWindows = options.AiWindows,
+        AiConcurrency = options.AiConcurrency,
+        NextAiTriggerTime = ScheduleCalculator.IsWithinAnyWindow(DateTime.Now, options.AiWindows)
+            ? null
+            : ScheduleCalculator.NextTriggerTime(DateTime.Now, options.AiWindows),
+        AiWindowConfigured = ScheduleCalculator.HasAnyWindow(options.AiWindows),
         UpdatedAt = options.UpdatedAt,
         UpdatedByAccount = options.UpdatedByAccount,
         UpdatedByDisplayName = string.IsNullOrEmpty(options.UpdatedByAccount)
             ? null
-            : _users.FindByAccount(options.UpdatedByAccount)?.DisplayName,
+            : (_users.FindByAccount(options.UpdatedByAccount) is { } user ? _userDisplayNames.Of(user.DisplayName) : null),
         NextTriggerTime = options.Enabled ? ScheduleCalculator.NextTriggerTime(DateTime.Now, options.Windows) : null,
         MaxBackfillDays = NetiqOptions.GetEffectiveBackfillDaysLimit(_settingsStore.Get().RetentionDays)
     };

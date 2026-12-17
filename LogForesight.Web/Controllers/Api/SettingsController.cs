@@ -1,27 +1,43 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using LogForesight.Core;
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
+using LogForesight.Core.Persistence.Sql;
+using LogForesight.Core.Service;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Filters;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Services;
 using Microsoft.AspNetCore.Mvc;
+using NLog;
 
 namespace LogForesight.Web.Controllers.Api;
 
-/// <summary>全站系統設定（「系統管理 > 設定」頁）。整個 Controller 需要 Maintain 能力</summary>
+/// <summary>全站系統設定（「系統管理 > 設定」頁）。整個 Controller 需要 Maintain 能力；PRTG 維護端點拆在各 Prtg*AdminController</summary>
 [ApiController]
 [Route("api/admin/settings")]
 [Permission(Capability.Maintain)]
 public class SettingsController : ControllerBase
 {
+    private static readonly Logger Log = LogManager.GetCurrentClassLogger();
+
     private readonly ISystemSettingsService _settings;
     private readonly AiUsageStore _aiUsage;
     private readonly IAuditService _audit;
+    private readonly StorageBackend _backend;
 
-    public SettingsController(ISystemSettingsService settings, AiUsageStore aiUsage, IAuditService audit)
+    public SettingsController(
+        ISystemSettingsService settings,
+        AiUsageStore aiUsage,
+        IAuditService audit,
+        StorageBackend backend)
     {
         _settings = settings;
         _aiUsage = aiUsage;
         _audit = audit;
+        _backend = backend;
     }
 
     [HttpGet]
@@ -29,18 +45,44 @@ public class SettingsController : ControllerBase
         ApiResponse<SystemSettingsDto>.Ok(_settings.Get());
 
     [HttpPut]
-    public ApiResponse<SystemSettingsDto> Update([FromBody] UpdateSystemSettingsRequest request) =>
-        ApiResponse<SystemSettingsDto>.Ok(_settings.Update(request));
+    public ApiResponse<SystemSettingsDto> Update([FromBody] UpdateSystemSettingsRequest request)
+    {
+        PrtgScopeMutationGuard.EnsureNoActiveScopePurge(_backend);
+        // 使用者名稱顯示規則是自由文字的正則表達式，資料註解擋不住語法錯誤——
+        // 存檔前先驗一次，訊息指出是第幾行（回饋三十四輪 B1）
+        if (!AccountDisplayFormatter.TryValidateRules(request.AccountDisplayRules, out var error))
+        {
+            throw DomainException.Validation(error);
+        }
+
+        return ApiResponse<SystemSettingsDto>.Ok(_settings.Update(request));
+    }
 
     /// <summary>AD 測試連線（docs/archive/HISTORY.md #9）：用表單目前填的值＋管理者當場輸入的帳密試 bind</summary>
+    [SkipDataVersionBump]
     [HttpPost("ad-test")]
     public ApiResponse<TestAdConnectionResultDto> TestAdConnection([FromBody] TestAdConnectionRequest request) =>
         ApiResponse<TestAdConnectionResultDto>.Ok(_settings.TestAdConnection(request));
 
     /// <summary>測試寄信（回饋十五輪批次D）：用表單目前填的值試寄一封信，密碼留空沿用已儲存的密碼</summary>
+    [SkipDataVersionBump]
     [HttpPost("mail-test")]
     public async Task<ApiResponse<TestMailResultDto>> TestMail([FromBody] TestMailRequest request) =>
         ApiResponse<TestMailResultDto>.Ok(await _settings.TestMail(request));
+
+    /// <summary>PRTG 測試連線（PRTG 第 1 輪批次B）：用表單目前填的值試連線，token 留空沿用已儲存的 token</summary>
+    [SkipDataVersionBump]
+    [HttpPost("prtg-test")]
+    public async Task<ApiResponse<TestPrtgConnectionResultDto>> TestPrtg([FromBody] TestPrtgConnectionRequest request, CancellationToken ct)
+        => ApiResponse<TestPrtgConnectionResultDto>.Ok(await _settings.TestPrtgAsync(request, ct));
+
+    /// <summary>PRTG 設定專屬更新（PRTG 維護頁，docs/archive/FEEDBACK-37-PLAN.md 批次F1）：只更新 PRTG 欄位，不動其他設定</summary>
+    [HttpPut("prtg")]
+    public ApiResponse<SystemSettingsDto> UpdatePrtg([FromBody] UpdatePrtgSettingsRequest request)
+    {
+        PrtgScopeMutationGuard.EnsureNoActiveScopePurge(_backend);
+        return ApiResponse<SystemSettingsDto>.Ok(_settings.UpdatePrtg(request));
+    }
 
     /// <summary>AI token 用量統計（回饋二十七輪作業 B）：今日／累計＋近 30 天每日明細</summary>
     [HttpGet("ai-usage")]

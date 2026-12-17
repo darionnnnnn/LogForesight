@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using LogForesight.Core.Models;
+using LogForesight.Core.Service;
 using Microsoft.EntityFrameworkCore;
 using NLog;
 
@@ -29,17 +30,37 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     private readonly Func<LfDbContext> _contextFactory;
     private readonly IHostStore _hosts;
     private readonly SqlPerformanceMonitor? _performance;
+    private readonly Func<bool> _sourceKeyReady;
 
-    public EfIssueAggregateQuery(Func<LfDbContext> contextFactory, IHostStore hosts, SqlPerformanceMonitor? performance = null)
+    public EfIssueAggregateQuery(
+        Func<LfDbContext> contextFactory, IHostStore hosts, SqlPerformanceMonitor? performance = null,
+        Func<bool>? sourceKeyReady = null)
     {
         _contextFactory = contextFactory;
         _hosts = hosts;
         _performance = performance;
+        _sourceKeyReady = sourceKeyReady ?? (() => false);
     }
+
+    private sealed record IssueAggregateGroup(
+        string SourceKey, string Source, int EventId, string? FallbackCategory,
+        int MaxSeverityRank, int Elevates, int ActiveDays, DateTime FirstSeen,
+        DateTime LastSeen, long TotalCount, int Rows);
+
+    private sealed record MutedIssueGroup(
+        string SourceKey, string Source, int EventId, string? FallbackCategory, int MaxSeverityRank);
+
+    private sealed record ActionableIssueGroup(
+        long HostId, string LogName, string SourceKey, string SourceName, int EventId,
+        int EntryType, string EventKey, DateTime LastSeen, int MaxSeverityRank);
+
+    private sealed record CategoryRiskItem(
+        string Category, long HostId, string SourceKey, string SourceName, int EventId,
+        int MaxSeverityRank, int AnyElevates, int Occurrences, long EventTotal);
 
     /// <summary>索引與它對應的資料版本綁在同一個不可變物件上——兩個獨立欄位的話，
     /// 讀取端可能看到「新索引配舊版本」的撕裂組合（同 JsonBlobCollection 的快照作法）。</summary>
-    private sealed record AliasIndexSnapshot(HostAliasIndex Index, long Version);
+    private sealed record AliasIndexSnapshot(HostAliasIndex Index, long Version, bool AnyMerged);
 
     private volatile AliasIndexSnapshot? _aliasIndexSnapshot;
     private readonly object _aliasIndexLock = new();
@@ -54,13 +75,21 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// 改成探測主機資料版本，版本沒變就沿用既有索引。刻意不設 TTL：別名索引決定紀錄歸屬
     /// 哪一台主機，過期索引會讓查詢結果落在錯誤的主機上——與清單快取同一個判準。
     /// </summary>
-    private HostAliasIndex AliasIndex()
+    private HostAliasIndex AliasIndex(LogForesight.Core.Service.PrtgCalibrationCaptureBudget? budget = null) =>
+        AliasSnapshot(budget).Index;
+
+    private AliasIndexSnapshot AliasSnapshot(LogForesight.Core.Service.PrtgCalibrationCaptureBudget? budget = null)
     {
         var version = _hosts.DataVersion;
 
         // 命中路徑不進鎖（同 JsonBlobCollection.Read 的理由：連命中都搶鎖等於換一個咽喉點）
         var snapshot = _aliasIndexSnapshot;
-        if (snapshot != null && snapshot.Version == version) return snapshot.Index;
+        if (snapshot != null && snapshot.Version == version)
+        {
+            if (budget != null && snapshot.Index.HostCount > 10_000)
+                throw new LogForesight.Core.Service.CalibrationCapacityException("主機別名索引超過校準安全上限。");
+            return snapshot;
+        }
 
         lock (_aliasIndexLock)
         {
@@ -70,16 +99,44 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                 // **配上去的是進來時讀到的 version，不是建完後再讀一次的新版本**：
                 // 兩次讀之間主機若被改過，「新版本號配舊內容」會讓過期索引一路命中到下次寫入為止；
                 // 反過來「舊版本號配新內容」只會下次比對不相等、多重建一次，是安全的失敗方向。
-                var index = new HostAliasIndex(_hosts.GetAll());
-                current = new AliasIndexSnapshot(index, version);
+                HostAliasIndex index;
+                long indexedVersion;
+                IReadOnlyList<WebHost> indexedHosts;
+                if (budget == null)
+                {
+                    indexedHosts = _hosts.GetAll().ToList();
+                    index = new HostAliasIndex(indexedHosts);
+                    indexedVersion = version;
+                }
+                else
+                {
+                    var hostSnapshot = _hosts.CapturePrtgSnapshot(budget);
+                    if (hostSnapshot.Hosts.Count > 10_000)
+                        throw new LogForesight.Core.Service.CalibrationCapacityException("主機別名索引超過校準安全上限。");
+                    budget.Charge(hostSnapshot.Hosts.Count * 1024L, "bounded PRTG rule-hit host alias index");
+                    var hosts = hostSnapshot.Hosts.Select(host => new WebHost
+                    {
+                        HostId = host.HostId,
+                        HostName = host.HostName,
+                        MergedInto = host.MergedInto
+                    }).ToList();
+                    indexedHosts = hosts;
+                    index = new HostAliasIndex(hosts);
+                    indexedVersion = hostSnapshot.Version;
+                }
+                // 範圍內有沒有被合併的主機（存活主機不是自己），LatestOccurrences 據此決定能不能在查詢端取最近一次
+                var anyMerged = indexedHosts.Any(h => (index.Surviving(h.HostId)?.HostId ?? h.HostId) != h.HostId);
+                current = new AliasIndexSnapshot(index, indexedVersion, anyMerged);
                 _aliasIndexSnapshot = current;
             }
-            return current.Index;
+            if (budget != null && current.Index.HostCount > 10_000)
+                throw new LogForesight.Core.Service.CalibrationCapacityException("主機別名索引超過校準安全上限。");
+            return current;
         }
     }
 
     public List<IssueAggregate> Aggregate(
-        DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
         IReadOnlySet<IssueSeverity>? visibleSeverities = null,
         IReadOnlySet<string>? riskLevels = null)
     {
@@ -90,8 +147,10 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
         var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
@@ -100,6 +159,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             // 讓它們以 0001-01-01 混進來會把 FirstSeen 拉到西元 1 年。
             // 回填未完成期間數字會偏低，由呼叫端誠實標示「統計中」（P4 的既定取捨）
             .Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        q = IssueExclusionSql.Apply(q, exclusion, sourceKeyReady);
 
         // SiteHidden 模式（RecordRepository.ApplySeverityVisibility 的 SQL 端等價物）：
         // 這裡繞過 RecordRepository 的單一咽喉，隱藏的嚴重度要在這裡自己擋掉，
@@ -117,41 +177,19 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         // 儀表板風險類型卡的數字才等於下鑽到依問題視角的筆數
         q = ApplyRiskLevels(ctx, q, f, t, riskLevels);
 
-        var grouped = q
-            .GroupBy(x => new { SourceUpper = x.SourceName.ToUpper(), x.EventId })
-            .Select(g => new
-            {
-                g.Key.SourceUpper,
-                Source = g.Min(x => x.SourceName) ?? g.Key.SourceUpper,
-                g.Key.EventId,
-                // 類別在同一組內**不**恆定：category 是分析當下寫入的快照，規則新增／改分類／
-                // 停用之後，同一個簽章的歷史列會留著舊分類。過去取 MIN（字串字典序）等於
-                // 讓「Other」永遠贏過 Resource／Security／Service／Storage——只要這個簽章
-                // 歷史上有任何一天沒命中規則，整組就永久黏在「其他」。改由 LatestCategories
-                // 取最近一天的分類（見下方輕量查詢）。這裡只留一個回退值，
-                // 供 LatestCategories 查不到該簽章時使用（理論上不會發生，兩邊同一組篩選條件）。
-                FallbackCategory = g.Min(x => x.Category),
-                MaxSeverityRank = g.Max(x => x.SeverityRank),
-                Elevates = g.Max(x => x.ElevatesDayRisk ? 1 : 0),
-                ActiveDays = g.Select(x => x.RecordDate).Distinct().Count(),
-                FirstSeen = g.Min(x => x.RecordDate),
-                LastSeen = g.Max(x => x.RecordDate),
-                TotalCount = g.Sum(x => (long)x.EventCount),
-                Rows = g.Count()
-            })
-            .ToList();
+        var grouped = GroupIssueAggregates(q, sourceKeyReady);
 
         // 主機數／主機日數／相異簽章各補一趟輕量查詢：主機數與主機日數需要先把 host_id
         // 解析成存活主機再去重（無法在 SQL 端表達合併鏈的 CASE 映射），相異簽章是字串集合，
         // 三者都無法併進同一句 GROUP BY，而且回傳量都遠小於原始列數
-        var hostCounts = SurvivingHostCounts(ctx, f, t, expandedHostIds, aliasIndex, visibleRanks, riskLevels);
-        var hostDays = SurvivingHostDayCounts(ctx, f, t, expandedHostIds, aliasIndex, visibleRanks, riskLevels);
-        var signatures = DistinctSignatures(ctx, f, t, expandedHostIds, visibleRanks, riskLevels);
-        var latestCategories = LatestCategories(ctx, f, t, expandedHostIds, visibleRanks, riskLevels);
+        // 主機數與主機日數共用同一批 (問題, 主機, 日) 相異列，只拉回一次
+        var (hostCounts, hostDays) = SurvivingHostStats(ctx, exclusion, f, t, expandedHostIds, aliasIndex, visibleRanks, riskLevels, null, sourceKeyReady);
+        var signatures = DistinctSignatures(ctx, exclusion, f, t, expandedHostIds, visibleRanks, riskLevels, sourceKeyReady);
+        var latestCategories = LatestCategories(ctx, exclusion, f, t, expandedHostIds, visibleRanks, riskLevels, sourceKeyReady);
 
         var result = grouped.Select(g =>
         {
-            var key = (g.SourceUpper.ToUpperInvariant(), g.EventId);
+            var key = (SourceKeyOf(g.SourceKey, g.Source, sourceKeyReady), g.EventId);
             return new IssueAggregate
             {
                 Source = g.Source,
@@ -182,6 +220,183 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return result;
     }
 
+    public List<IssueHostTotals> AggregateHostTotals(
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IReadOnlySet<IssueSeverity>? visibleSeverities = null,
+        IReadOnlySet<string>? riskLevels = null)
+    {
+        if (hostIds != null && hostIds.Count == 0) return new List<IssueHostTotals>();
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var aliasIndex = AliasIndex();
+        var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
+
+        using var ctx = _contextFactory();
+
+        // 母體與 Aggregate 逐條相同（期間、靜音、可見嚴重度、可見主機展開別名、日風險等級）
+        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        q = IssueExclusionSql.Apply(q, exclusion, sourceKeyReady);
+        if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
+        HashSet<long>? expandedHostIds = null;
+        if (hostIds != null)
+        {
+            expandedHostIds = ExpandToAliasIds(aliasIndex, hostIds);
+            q = q.Where(x => expandedHostIds.Contains(x.HostId));
+        }
+        q = ApplyRiskLevels(ctx, q, f, t, riskLevels);
+
+        // 只要主機數與總次數：一趟分組取來源名與總次數，一趟取相異 (問題, 主機) 解析存活主機去重
+        // （不讀日期、類別、簽章、最近類別，也不讀主機日）
+        var totals = sourceKeyReady
+            ? q.GroupBy(x => new { SourceKey = x.SourceKey!, x.EventId })
+                .Select(g => new HostTotalsGroup(g.Key.SourceKey, g.Min(x => x.SourceName) ?? g.Key.SourceKey, g.Key.EventId, g.Sum(x => (long)x.EventCount)))
+                .ToList()
+            : q.GroupBy(x => new { SourceKey = x.SourceName.ToUpper(), x.EventId })
+                .Select(g => new HostTotalsGroup(g.Key.SourceKey, g.Min(x => x.SourceName) ?? g.Key.SourceKey, g.Key.EventId, g.Sum(x => (long)x.EventCount)))
+                .ToList();
+
+        var hostCounts = q
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.HostId })
+            .Distinct()
+            .ToList()
+            .GroupBy(x => (SourceUpper: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
+            .ToDictionary(g => g.Key, g => g.Select(x => Surviving(aliasIndex, x.HostId)).Distinct().Count());
+
+        var result = totals.Select(g => new IssueHostTotals(
+            g.Source, g.EventId,
+            hostCounts.TryGetValue((SourceKeyOf(g.SourceKey, g.Source, sourceKeyReady), g.EventId), out var hc) ? hc : 0,
+            g.TotalCount)).ToList();
+
+        _performance?.Record("issues:AggregateHostTotals", sw.ElapsedMilliseconds);
+        return result;
+    }
+
+    private sealed record HostTotalsGroup(string SourceKey, string Source, int EventId, long TotalCount);
+
+    public int CountCurrentlyMutedIssues(
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IReadOnlySet<IssueSeverity>? visibleSeverities, IReadOnlySet<string>? riskLevels)
+    {
+        if (hostIds != null && hostIds.Count == 0) return 0;
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        if (exclusion.CurrentlyMuted.Count == 0) return 0;
+
+        var expandedHostIds = hostIds == null ? null : ExpandToAliasIds(AliasIndex(), hostIds);
+        var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
+
+        using var ctx = _contextFactory();
+        var count = BuildCurrentlyMutedIssueKeysQuery(ctx, exclusion, f, t, expandedHostIds, visibleRanks, riskLevels, sourceKeyReady).Count();
+
+        _performance?.Record("issues:CountCurrentlyMuted", sw.ElapsedMilliseconds);
+        return count;
+    }
+
+    public List<MutedIssueSummary> CurrentlyMutedIssues(
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IReadOnlySet<IssueSeverity>? visibleSeverities, IReadOnlySet<string>? riskLevels)
+    {
+        if (hostIds != null && hostIds.Count == 0) return new List<MutedIssueSummary>();
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        if (exclusion.CurrentlyMuted.Count == 0) return new List<MutedIssueSummary>();
+
+        var expandedHostIds = hostIds == null ? null : ExpandToAliasIds(AliasIndex(), hostIds);
+        var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
+
+        using var ctx = _contextFactory();
+        var rows = BuildCurrentlyMutedRowsQuery(ctx, exclusion, f, t, expandedHostIds, visibleRanks, riskLevels, sourceKeyReady);
+
+        // 來源與最高嚴重度：與 Aggregate 同一個 GROUP BY 鍵與取法（Min(SourceName)、Max(SeverityRank)）
+        var grouped = GroupMutedIssues(rows, sourceKeyReady);
+
+        // 類別：與 Aggregate 的 LatestCategories 同一個判準（最近一天、同日字典序決勝）
+        var latestCategories = rows
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.RecordDate, x.Category })
+            .Distinct()
+            .ToList()
+            .GroupBy(x => (SourceKey: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
+            .ToDictionary(g => g.Key, g => PickLatestCategory(g.Select(x => (x.RecordDate, x.Category))));
+
+        var result = grouped.Select(g =>
+        {
+            var key = (SourceKeyOf(g.SourceKey, g.Source, sourceKeyReady), g.EventId);
+            return new MutedIssueSummary(
+                g.Source,
+                g.EventId,
+                latestCategories.TryGetValue(key, out var cat) ? cat : (g.FallbackCategory ?? string.Empty),
+                LegacySeverityRank.Normalize(g.MaxSeverityRank));
+        }).ToList();
+
+        _performance?.Record("issues:CurrentlyMuted", sw.ElapsedMilliseconds);
+        return result;
+    }
+
+    public int IssueHostDayCount(
+        IssueExclusion exclusion, string source, int eventId, DateTime from, DateTime to,
+        IReadOnlyCollection<long>? hostIds, IReadOnlySet<IssueSeverity>? visibleSeverities, IReadOnlySet<string>? riskLevels)
+    {
+        if (hostIds != null && hostIds.Count == 0) return 0;
+
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var aliasIndex = AliasIndex();
+        var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
+        var expandedHostIds = hostIds == null ? null : ExpandToAliasIds(aliasIndex, hostIds);
+
+        using var ctx = _contextFactory();
+        var sourceUpper = source.ToUpperInvariant();
+        var counts = SurvivingHostDayCounts(ctx, exclusion, f, t, expandedHostIds, aliasIndex, visibleRanks, riskLevels, (sourceUpper, eventId), sourceKeyReady);
+
+        return counts.TryGetValue((sourceUpper, eventId), out var count) ? count : 0;
+    }
+
+    /// <summary>
+    /// 目前靜音中、且在篩選母體下至少有一列的相異 (大寫來源, 事件編號)。
+    /// 篩選順序與 <see cref="Aggregate"/> 相同（期間 → 嚴重度 → 主機（已展開墓碑）→ 日風險等級），
+    /// 差別只在靜音條件換成 <see cref="IssueExclusionSql.OnlyCurrentlyMuted"/>。
+    /// </summary>
+    internal static IQueryable<string> BuildCurrentlyMutedIssueKeysQuery(
+        LfDbContext ctx, IssueExclusion exclusion, DateTime f, DateTime t,
+        IReadOnlyCollection<long>? expandedHostIds, IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels,
+        bool sourceKeyReady = false)
+    {
+        var rows = BuildCurrentlyMutedRowsQuery(ctx, exclusion, f, t, expandedHostIds, visibleRanks, riskLevels, sourceKeyReady);
+        return sourceKeyReady
+            ? rows.Select(x => x.SourceKey + IssueExclusion.CompositeKeySeparator + x.EventId.ToString()).Distinct()
+            : rows.Select(x => x.SourceName.ToUpper() + IssueExclusion.CompositeKeySeparator + x.EventId.ToString()).Distinct();
+    }
+
+    /// <summary>
+    /// 「目前靜音中」問題列的唯一一份篩選（<see cref="CountCurrentlyMutedIssues"/> 與
+    /// <see cref="CurrentlyMutedIssues"/> 共用，兩邊只在尾端各自投影／分組，母體不會分岔）。
+    /// </summary>
+    private static IQueryable<TopIssueRow> BuildCurrentlyMutedRowsQuery(
+        LfDbContext ctx, IssueExclusion exclusion, DateTime f, DateTime t,
+        IReadOnlyCollection<long>? expandedHostIds, IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels,
+        bool sourceKeyReady)
+    {
+        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        q = IssueExclusionSql.OnlyCurrentlyMuted(q, exclusion, sourceKeyReady);
+        if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
+        if (expandedHostIds != null) q = q.Where(x => expandedHostIds.Contains(x.HostId));
+        return ApplyRiskLevels(ctx, q, f, t, riskLevels);
+    }
+
     /// <summary>可見範圍（存活主機 id）展開回涵蓋的墓碑列 id；索引裡找不到的 id
     /// （理論上不會發生——可見範圍本來就是從主機清單算出來的）至少保留自己，不整台消失。</summary>
     private static HashSet<long> ExpandToAliasIds(HostAliasIndex index, IReadOnlyCollection<long> hostIds)
@@ -200,17 +415,19 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// 就用原始 id 當自己的存活 id——不強求資料乾淨（同 <see cref="HostIdentityResolver"/> 慣例）。</summary>
     private static long Surviving(HostAliasIndex index, long hostId) => index.Surviving(hostId)?.HostId ?? hostId;
 
-    public HashSet<long> HostIdsFor(IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to)
+    public HashSet<long> HostIdsFor(IssueExclusion exclusion, IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to)
     {
         if (issues.Count == 0) return new HashSet<long>();
 
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var sourceKeyReady = _sourceKeyReady();
         // 大小寫不分（同 EfAnalysisRecordStore.ApplyPushableFilters 的 Source 篩選理由：
         // provider collation 不保證一致，兩邊都正規化才與比對邏輯逐位一致）
         var wanted = issues
-            .Select(i => (Source: i.Source.ToUpperInvariant(), i.EventId))
+            .Select(i => (Source: WantedKey(i.Source, sourceKeyReady), i.EventId))
             .ToHashSet();
         var eventIds = wanted.Select(w => w.EventId).ToHashSet();
 
@@ -218,14 +435,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
         // SQL 端先用 EventId 粗篩（高選擇度、可下推，Source 不分大小寫的精確比對留在記憶體），
         // 拉回的是相異三元組，數量遠小於原始列數
-        var rows = ctx.TopIssues.AsNoTracking()
+        var rows = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
             .Where(x => x.RecordDate >= f && x.RecordDate <= t && x.HostId != 0 && eventIds.Contains(x.EventId))
-            .Select(x => new { x.SourceName, x.EventId, x.HostId })
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.HostId })
             .Distinct()
             .ToList();
 
         var result = rows
-            .Where(r => wanted.Contains((r.SourceName.ToUpperInvariant(), r.EventId)))
+            .Where(r => wanted.Contains((SourceKeyOf(r.SourceKey, r.SourceName, sourceKeyReady), r.EventId)))
             .Select(r => r.HostId)
             .ToHashSet();
 
@@ -237,7 +454,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     }
 
     public Dictionary<(string SourceKey, int EventId), HashSet<long>> HostIdsByIssue(
-        IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
+        IssueExclusion exclusion, IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
         IReadOnlyCollection<long>? hostIds)
     {
         var empty = new Dictionary<(string, int), HashSet<long>>();
@@ -247,14 +464,16 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
+        var sourceKeyReady = _sourceKeyReady();
 
-        var wanted = issues.Select(i => (SourceKey: i.Source.ToUpperInvariant(), i.EventId)).ToHashSet();
+        var wanted = issues.Select(i => (SourceKey: WantedKey(i.Source, sourceKeyReady), i.EventId)).ToHashSet();
         var eventIds = wanted.Select(w => w.EventId).ToHashSet();
 
         using var ctx = _contextFactory();
 
-        var q = ctx.TopIssues.AsNoTracking()
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
             .Where(x => x.RecordDate >= f && x.RecordDate <= t && x.HostId != 0 && eventIds.Contains(x.EventId));
 
         if (hostIds != null)
@@ -264,14 +483,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         }
 
         var rows = q
-            .Select(x => new { x.SourceName, x.EventId, x.HostId })
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.HostId })
             .Distinct()
             .ToList()
-            .Where(x => wanted.Contains((x.SourceName.ToUpperInvariant(), x.EventId)))
+            .Where(x => wanted.Contains((SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId)))
             .ToList();
 
         var result = rows
-            .GroupBy(x => (SourceKey: x.SourceName.ToUpperInvariant(), x.EventId))
+            .GroupBy(x => (SourceKey: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
             .ToDictionary(g => g.Key, g => g.Select(x => Surviving(aliasIndex, x.HostId)).ToHashSet());
 
         Log.Debug("[SQL] IssueAggregate.HostIdsByIssue（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}，{IssueCount} 個問題）→ {Count} 種問題、{Ms}ms",
@@ -282,7 +501,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     }
 
     public List<HostIssueOccurrence> LatestOccurrences(
-        IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
+        IssueExclusion exclusion, IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
         IReadOnlyCollection<long>? hostIds, IReadOnlySet<IssueSeverity>? visibleSeverities = null,
         IReadOnlySet<string>? riskLevels = null)
     {
@@ -292,15 +511,189 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
-        var aliasIndex = AliasIndex();
-        var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
-
-        var wanted = issues.Select(i => (Source: i.Source.ToUpperInvariant(), i.EventId)).ToHashSet();
-        var eventIds = wanted.Select(w => w.EventId).ToHashSet();
+        var snapshot = AliasSnapshot();
+        var aliasIndex = snapshot.Index;
+        var sourceKeyReady = _sourceKeyReady();
+        var wanted = issues.Select(i => (Source: WantedKey(i.Source, sourceKeyReady), i.EventId)).ToHashSet();
 
         using var ctx = _contextFactory();
+        var q = IssueRows(ctx, exclusion, wanted, f, t, hostIds, visibleSeverities, riskLevels, aliasIndex, sourceKeyReady);
 
-        var q = ctx.TopIssues.AsNoTracking()
+        // 要的是每個出現點一筆，不是「出現點 × 出現天數」筆：來源鍵已就緒、而且範圍內沒有被合併的主機時，
+        // 在查詢端取每個出現點的最近一天；否則（要在記憶體把合併前後的識別併起來取最近一次）走原本的路徑
+        if (CanReduceOccurrencesOnServer(snapshot, hostIds, sourceKeyReady))
+        {
+            var reduced = LatestOccurrencesOnServer(q, wanted);
+            Log.Debug("[SQL] IssueAggregate.LatestOccurrences（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}，{IssueCount} 個問題，查詢端）→ {Count} 筆、{Ms}ms",
+                f, t, issues.Count, reduced.Count, sw.ElapsedMilliseconds);
+            _performance?.Record("issues:LatestOccurrences", sw.ElapsedMilliseconds);
+            return reduced;
+        }
+
+        // 目標範圍就是呼叫端已經算出的少數幾種問題，不是整份表——與 HostIdsFor 同一個規模假設
+        var rows = q
+            .Select(x => new
+            {
+                x.HostId, x.LogName, x.SourceKey, x.SourceName, x.EventId, x.EntryType, x.EventKey, x.RecordDate, x.SeverityRank, x.KnownIssue,
+                x.ElevatesDayRisk
+            })
+            .ToList()
+            .Where(x => wanted.Contains((SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId)))
+            .ToList();
+
+        var result = rows
+            // host_id 先解析成存活主機再分組：合併前後兩個 id 在同一天或不同天各自出現過，
+            // 併起來取真正最近的一次，不是各自留一筆。分組含 EventKey：IssueKey 是完整簽章鍵，
+            // 同主機同規則的兩顆 PRTG sensor（或 Linux 命中不同規則）是兩個出現點
+            .GroupBy(x => (SurvivingHostId: Surviving(aliasIndex, x.HostId), x.LogName,
+                SourceKey: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId, x.EntryType, x.EventKey))
+            .Select(g =>
+            {
+                var latest = g.OrderByDescending(x => x.RecordDate).ThenByDescending(x => x.SeverityRank).First();
+                return new HostIssueOccurrence
+                {
+                    HostId = g.Key.SurvivingHostId,
+                    IssueKey = IssueSignatureKey.For(
+                        g.Key.LogName, g.Select(x => x.SourceName).Min() ?? g.Key.SourceKey, g.Key.EventId,
+                        (LogForesight.Core.Models.LogEntryType)g.Key.EntryType,
+                        g.Key.EventKey),
+                    LastSeen = latest.RecordDate,
+                    SeverityRank = latest.SeverityRank,
+                    KnownIssue = latest.KnownIssue,
+                    ElevatesDayRisk = g.Where(x => x.RecordDate == latest.RecordDate).Any(x => x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank))
+                };
+            })
+            .ToList();
+
+        Log.Debug("[SQL] IssueAggregate.LatestOccurrences（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}，{IssueCount} 個問題）→ {Count} 筆、{Ms}ms",
+            f, t, issues.Count, result.Count, sw.ElapsedMilliseconds);
+        _performance?.Record("issues:LatestOccurrences", sw.ElapsedMilliseconds);
+
+        return result;
+    }
+
+    /// <summary>
+    /// 每個出現點的最近一次能不能在查詢端取得——**判斷只寫這一處**。兩個條件都要成立：
+    /// 來源鍵已回填（查詢端才能用來源鍵分組與比對）、本次會出現在結果裡的主機沒有任何一台被合併
+    /// （受限時是展開別名後的集合，不受限時是全部主機）。有被合併的主機時，同一台實體機器合併前後的兩個
+    /// host_id 必須先解析成存活主機再取最近一次，那一步只能在記憶體做。
+    /// </summary>
+    private static bool CanReduceOccurrencesOnServer(AliasIndexSnapshot snapshot, IReadOnlyCollection<long>? hostIds, bool sourceKeyReady) =>
+        sourceKeyReady && NoMergedHostsInScope(snapshot, hostIds);
+
+    /// <summary>
+    /// 本次查詢範圍內沒有任何一台被合併的主機（受限時是展開別名後的集合，不受限時是全部主機）——**判斷只寫這一處**，
+    /// <see cref="LatestOccurrences"/> 與依日期視角（<see cref="AggregateByDate"/>）共用：成立時 host_id 本身就是存活主機，
+    /// 「依（存活主機, 日期）去重」與「host_id 解析成存活主機」都不會改變結果，可以直接在查詢端分組。
+    /// </summary>
+    private static bool NoMergedHostsInScope(AliasIndexSnapshot snapshot, IReadOnlyCollection<long>? hostIds)
+    {
+        if (hostIds == null) return !snapshot.AnyMerged;
+        foreach (var id in ExpandToAliasIds(snapshot.Index, hostIds))
+            if ((snapshot.Index.Surviving(id)?.HostId ?? id) != id) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// <see cref="LatestOccurrences"/> 的查詢端版本（只在 <see cref="CanReduceOccurrencesOnServer"/> 成立時呼叫，此時 host_id 本身就是存活主機）。
+    /// 母體直接重用 <see cref="IssueRows"/> 回傳的查詢（靜音、期間、可見嚴重度、日風險等級、可見主機一條不少）；
+    /// 三趟都只讀「出現點數」等級的列：最近一天的列（與同日多列時挑嚴重度最高者所需）、各出現點出現過的來源名。
+    /// </summary>
+    private static List<HostIssueOccurrence> LatestOccurrencesOnServer(
+        IQueryable<TopIssueRow> q, IReadOnlySet<(string Source, int EventId)> wanted)
+    {
+        var sourceKeys = wanted.Select(w => w.Source).ToHashSet();
+        var (latestQuery, namesQuery) = BuildLatestOccurrenceQueries(q, sourceKeys);
+
+        // (來源鍵, 事件) 的精確配對對少量結果收尾：同一事件編號分屬兩個來源時只留被要求的那個
+        var latestRows = latestQuery
+            .ToList()
+            .Where(x => wanted.Contains((x.SourceKey, x.EventId)))
+            .ToList();
+        if (latestRows.Count == 0) return new List<HostIssueOccurrence>();
+
+        // IssueKey 的來源名取該出現點出現過的來源名中最小者（與舊路徑同一個字串比較）：
+        // 不在查詢端用 MIN（資料庫定序與 .NET 的字串比較不一定同序），改讀相異的 (出現點, 來源名)，筆數與出現天數無關
+        var names = namesQuery
+            .ToList()
+            .Where(x => wanted.Contains((x.SourceKey!, x.EventId)))
+            .GroupBy(x => (x.HostId, x.LogName, SourceKey: x.SourceKey!, x.EventId, x.EntryType, x.EventKey))
+            .ToDictionary(g => g.Key, g => g.Select(x => x.SourceName).Min());
+
+        return latestRows
+            .GroupBy(x => (x.HostId, x.LogName, x.SourceKey, x.EventId, x.EntryType, x.EventKey))
+            .Select(g =>
+            {
+                var latestRow = g.OrderByDescending(x => x.RecordDate).ThenByDescending(x => x.SeverityRank).First();
+                return new HostIssueOccurrence
+                {
+                    HostId = g.Key.HostId,
+                    IssueKey = IssueSignatureKey.For(
+                        g.Key.LogName, names.TryGetValue(g.Key, out var name) ? name ?? g.Key.SourceKey : g.Key.SourceKey,
+                        g.Key.EventId, (LogForesight.Core.Models.LogEntryType)g.Key.EntryType, g.Key.EventKey),
+                    LastSeen = latestRow.RecordDate,
+                    SeverityRank = latestRow.SeverityRank,
+                    KnownIssue = latestRow.KnownIssue,
+                    ElevatesDayRisk = g.Where(x => x.RecordDate == latestRow.RecordDate).Any(x => x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank))
+                };
+            })
+            .ToList();
+    }
+
+    internal sealed record LatestOccurrenceRow(
+        long HostId, string LogName, string SourceKey, int EventId, int EntryType, string EventKey,
+        DateTime RecordDate, int SeverityRank, string? KnownIssue, bool ElevatesDayRisk);
+
+    internal sealed record OccurrenceNameRow(
+        long HostId, string LogName, string? SourceKey, int EventId, int EntryType, string EventKey, string SourceName);
+
+    /// <summary>
+    /// 查詢端取每個出現點最近一次的兩道查詢（可翻譯性由測試以 SQL Server／SQLite 兩個 provider 的 <c>ToQueryString</c> 守住）：
+    /// 最近一天的列（出現點分組取 MAX(record_date) 再與原列以出現點鍵＋日期相等 join）、各出現點出現過的相異來源名。
+    /// <paramref name="q"/> 必須是 <see cref="IssueRows"/> 回傳的查詢，母體條件才與其他入口一致。
+    /// </summary>
+    internal static (IQueryable<LatestOccurrenceRow> Latest, IQueryable<OccurrenceNameRow> Names) BuildLatestOccurrenceQueries(
+        IQueryable<TopIssueRow> q, IReadOnlyCollection<string> sourceKeys)
+    {
+        q = q.Where(x => sourceKeys.Contains(x.SourceKey!));
+
+        var latest = q
+            .GroupBy(x => new { x.HostId, x.LogName, SourceKey = x.SourceKey!, x.EventId, x.EntryType, x.EventKey })
+            .Select(g => new
+            {
+                g.Key.HostId, g.Key.LogName, g.Key.SourceKey, g.Key.EventId, g.Key.EntryType, g.Key.EventKey,
+                LastSeen = g.Max(x => x.RecordDate)
+            });
+
+        var latestRows =
+            from x in q
+            join l in latest
+                on new { x.HostId, x.LogName, SourceKey = x.SourceKey!, x.EventId, x.EntryType, x.EventKey, x.RecordDate }
+                equals new { l.HostId, l.LogName, l.SourceKey, l.EventId, l.EntryType, l.EventKey, RecordDate = l.LastSeen }
+            select new LatestOccurrenceRow(
+                x.HostId, x.LogName, l.SourceKey, x.EventId, x.EntryType, x.EventKey, x.RecordDate, x.SeverityRank, x.KnownIssue, x.ElevatesDayRisk);
+
+        var names = q
+            .Select(x => new OccurrenceNameRow(x.HostId, x.LogName, x.SourceKey, x.EventId, x.EntryType, x.EventKey, x.SourceName))
+            .Distinct();
+
+        return (latestRows, names);
+    }
+
+    /// <summary>
+    /// 指定問題的 lf_top_issues 列，套與 <see cref="Aggregate"/> 相同的母體：靜音排除、期間、可見嚴重度、日風險等級、可見主機（含別名）。
+    /// <see cref="LatestOccurrences"/> 與 <see cref="IssueHostDays"/> 共用——兩者的主機數才會與依問題視角那一列一致。
+    /// 回傳的查詢只以 event_id 粗篩，來源比對要在記憶體以 <paramref name="wanted"/> 完成（來源鍵可能尚未回填）。
+    /// </summary>
+    private IQueryable<TopIssueRow> IssueRows(LfDbContext ctx, IssueExclusion exclusion,
+        IReadOnlySet<(string Source, int EventId)> wanted, DateTime f, DateTime t, IReadOnlyCollection<long>? hostIds,
+        IReadOnlySet<IssueSeverity>? visibleSeverities, IReadOnlySet<string>? riskLevels, HostAliasIndex aliasIndex, bool sourceKeyReady)
+    {
+        exclusion = exclusion.ForRange(f, t);
+        var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var eventIds = wanted.Select(w => w.EventId).ToHashSet();
+
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
             .Where(x => x.RecordDate >= f && x.RecordDate <= t && eventIds.Contains(x.EventId));
 
         if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
@@ -314,46 +707,44 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             var expanded = ExpandToAliasIds(aliasIndex, hostIds);
             q = q.Where(x => expanded.Contains(x.HostId));
         }
+        return q;
+    }
 
-        // 目標範圍就是呼叫端已經算出的少數幾種問題，不是整份表——與 HostIdsFor 同一個規模假設
-        var rows = q
-            .Select(x => new
-            {
-                x.HostId, x.LogName, x.SourceName, x.EventId, x.EntryType, x.RecordDate, x.SeverityRank, x.KnownIssue
-            })
+    public List<IssueHostDay> IssueHostDays(
+        IssueExclusion exclusion, string source, int eventId, DateTime from, DateTime to,
+        IReadOnlyCollection<long>? hostIds, IReadOnlySet<IssueSeverity>? visibleSeverities = null,
+        IReadOnlySet<string>? riskLevels = null)
+    {
+        if (hostIds != null && hostIds.Count == 0) return new List<IssueHostDay>();
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        var aliasIndex = AliasIndex();
+        var sourceKeyReady = _sourceKeyReady();
+        var wanted = new HashSet<(string Source, int EventId)> { (WantedKey(source, sourceKeyReady), eventId) };
+
+        using var ctx = _contextFactory();
+        // 只取 (主機, 日, 嚴重度) 三欄並在 SQL 端去重：讀回量以「這一個問題」的主機日為界，與主機總數、其他問題無關
+        var rows = IssueRows(ctx, exclusion, wanted, f, t, hostIds, visibleSeverities, riskLevels, aliasIndex, sourceKeyReady)
+            .Select(x => new { x.HostId, x.RecordDate, x.SourceKey, x.SourceName, x.SeverityRank })
+            .Distinct()
             .ToList()
-            .Where(x => wanted.Contains((x.SourceName.ToUpperInvariant(), x.EventId)))
-            .ToList();
+            .Where(x => wanted.Contains((SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), eventId)));
 
+        // 合併主機：別名與存活主機同一天各有一筆時只算一天
         var result = rows
-            // host_id 先解析成存活主機再分組：合併前後兩個 id 在同一天或不同天各自出現過，
-            // 併起來取真正最近的一次，不是各自留一筆
-            .GroupBy(x => (SurvivingHostId: Surviving(aliasIndex, x.HostId), x.LogName, x.SourceName, x.EventId, x.EntryType))
-            .Select(g =>
-            {
-                var latest = g.OrderByDescending(x => x.RecordDate).ThenByDescending(x => x.SeverityRank).First();
-                return new HostIssueOccurrence
-                {
-                    HostId = g.Key.SurvivingHostId,
-                    IssueKey = IssueSignatureKey.For(
-                        g.Key.LogName, g.Key.SourceName, g.Key.EventId, (System.Diagnostics.EventLogEntryType)g.Key.EntryType),
-                    LastSeen = latest.RecordDate,
-                    SeverityRank = latest.SeverityRank,
-                    KnownIssue = latest.KnownIssue
-                };
-            })
+            .GroupBy(x => (HostId: Surviving(aliasIndex, x.HostId), x.RecordDate))
+            .Select(g => new IssueHostDay(g.Key.HostId, g.Key.RecordDate, g.Max(x => x.SeverityRank)))
             .ToList();
 
-        Log.Debug("[SQL] IssueAggregate.LatestOccurrences（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}，{IssueCount} 個問題）→ {Count} 筆、{Ms}ms",
-            f, t, issues.Count, result.Count, sw.ElapsedMilliseconds);
-        _performance?.Record("issues:LatestOccurrences", sw.ElapsedMilliseconds);
-
+        _performance?.Record("issues:IssueHostDays", sw.ElapsedMilliseconds);
         return result;
     }
 
     public List<IssueDailyHostCount> DailyHostCounts(
-        IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
-        IReadOnlyCollection<long>? hostIds)
+        IssueExclusion exclusion, IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
+        IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? dayRiskLevels)
     {
         if (issues.Count == 0) return new List<IssueDailyHostCount>();
         if (hostIds != null && hostIds.Count == 0) return new List<IssueDailyHostCount>();
@@ -361,14 +752,16 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
+        var sourceKeyReady = _sourceKeyReady();
 
-        var wanted = issues.Select(i => (Source: i.Source.ToUpperInvariant(), i.EventId)).ToHashSet();
+        var wanted = issues.Select(i => (Source: WantedKey(i.Source, sourceKeyReady), i.EventId)).ToHashSet();
         var eventIds = wanted.Select(w => w.EventId).ToHashSet();
 
         using var ctx = _contextFactory();
 
-        var q = ctx.TopIssues.AsNoTracking()
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
             .Where(x => x.RecordDate >= f && x.RecordDate <= t && eventIds.Contains(x.EventId));
 
         if (hostIds != null)
@@ -376,13 +769,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             var expanded = ExpandToAliasIds(aliasIndex, hostIds);
             q = q.Where(x => expanded.Contains(x.HostId));
         }
+        q = ApplyRiskLevels(ctx, q, f, t, dayRiskLevels);
 
         // 目標範圍是呼叫端已經算出的少數幾種問題（通常是當頁排行結果），不是整份表——
         // 與 LatestOccurrences／HostIdsFor 同一個規模假設
         var rows = q
-            .Select(x => new { x.HostId, x.SourceName, x.EventId, x.RecordDate })
+            .Select(x => new { x.HostId, x.SourceKey, x.SourceName, x.EventId, x.RecordDate })
             .ToList()
-            .Where(x => wanted.Contains((x.SourceName.ToUpperInvariant(), x.EventId)))
+            .Where(x => wanted.Contains((SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId)))
             .ToList();
 
         var result = rows
@@ -391,7 +785,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             // wanted-normalization 慣例一致）——大小寫變體會被拆成同日兩列，下游
             // IssueBaselineCalculator 的「一筆＝一天」假設被破壞：出現日數虛胖、中位數偏低、
             // 偏離倍數因此偏高，且污染 PriorityScore 的 spreadW
-            .GroupBy(x => (SourceKey: x.SourceName.ToUpperInvariant(), x.EventId, x.RecordDate))
+            .GroupBy(x => (SourceKey: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId, x.RecordDate))
             .Select(g => new IssueDailyHostCount
             {
                 Source = g.Key.SourceKey,
@@ -408,12 +802,81 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return result;
     }
 
-    public Dictionary<(string SourceKey, int EventId), DateTime> FirstSeenFor(
-        IReadOnlyCollection<(string Source, int EventId)> issues)
+    /// <summary>規則試算讀的問題子列查詢（只有投影、不含記憶體端的來源比對）；獨立成靜態方法讓兩個後端的翻譯測試走同一條查詢</summary>
+    internal static IQueryable<RuleTrialProjection> RuleTrialQuery(
+        LfDbContext ctx, IssueExclusion exclusion, bool sourceKeyReady, IReadOnlyCollection<int> eventIds,
+        DateTime f, DateTime t, IReadOnlyCollection<long>? expandedHostIds)
     {
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
+            .Where(x => x.RecordDate >= f && x.RecordDate <= t && eventIds.Contains(x.EventId));
+        if (expandedHostIds != null) q = q.Where(x => expandedHostIds.Contains(x.HostId));
+        return q.Select(x => new RuleTrialProjection
+        {
+            HostId = x.HostId, SourceKey = x.SourceKey, SourceName = x.SourceName, EventId = x.EventId, EventKey = x.EventKey,
+            RecordDate = x.RecordDate, EventCount = x.EventCount, LogName = x.LogName, EntryType = x.EntryType
+        });
+    }
+
+    internal sealed class RuleTrialProjection
+    {
+        public long HostId { get; init; }
+        public string? SourceKey { get; init; }
+        public string SourceName { get; init; } = string.Empty;
+        public int EventId { get; init; }
+        public string EventKey { get; init; } = string.Empty;
+        public DateTime RecordDate { get; init; }
+        public int EventCount { get; init; }
+        public string LogName { get; init; } = string.Empty;
+        public int EntryType { get; init; }
+    }
+
+    public List<RuleTrialRow> RuleTrialRows(
+        IssueExclusion exclusion, IReadOnlyCollection<(string Source, int EventId)> issues, DateTime from, DateTime to,
+        IReadOnlyCollection<long>? hostIds)
+    {
+        if (issues.Count == 0) return new List<RuleTrialRow>();
+        if (hostIds != null && hostIds.Count == 0) return new List<RuleTrialRow>();
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var aliasIndex = AliasIndex();
+        var sourceKeyReady = _sourceKeyReady();
+
+        var wanted = issues.Select(i => (Source: WantedKey(i.Source, sourceKeyReady), i.EventId)).ToHashSet();
+        var eventIds = wanted.Select(w => w.EventId).ToHashSet();
+
+        using var ctx = _contextFactory();
+
+        var expanded = hostIds == null ? null : ExpandToAliasIds(aliasIndex, hostIds);
+
+        // 目標範圍是呼叫端已依規則縮小的少數幾種問題，不是整份表（與 DailyHostCounts 同一個規模假設）
+        var rows = RuleTrialQuery(ctx, exclusion, sourceKeyReady, eventIds, f, t, expanded)
+            .ToList()
+            .Where(x => wanted.Contains((SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId)))
+            .ToList();
+
+        // 合併主機別名與存活主機同日同簽章的次數相加（與正式分析把合併主機視為一台一致）
+        var result = rows
+            .GroupBy(x => (HostId: Surviving(aliasIndex, x.HostId), x.RecordDate,
+                Source: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId, x.EventKey, x.LogName, x.EntryType))
+            .Select(g => new RuleTrialRow(g.Key.HostId, g.Key.RecordDate, g.Key.Source, g.Key.EventId, g.Key.EventKey, g.Sum(x => x.EventCount)))
+            .ToList();
+
+        _performance?.Record("issues:RuleTrialRows", sw.ElapsedMilliseconds);
+        return result;
+    }
+
+    public Dictionary<(string SourceKey, int EventId), DateTime> FirstSeenFor(
+        IssueExclusion exclusion, IReadOnlyCollection<(string Source, int EventId)> issues)
+    {
+        // 機房首見日是跨主機、跨時間的機房級事實（lf_issue_first_seen，不讀 lf_top_issues），
+        // 靜音排除不作用在這裡；呼叫端一律明寫「不排除」
+        _ = exclusion;
         if (issues.Count == 0) return new Dictionary<(string, int), DateTime>();
 
-        var wanted = issues.Select(i => (SourceKey: i.Source.ToUpperInvariant(), i.EventId)).ToHashSet();
+        var wanted = issues.Select(i => (SourceKey: WorkOrderIssueKey.SourceKeyOf(i.Source), i.EventId)).ToHashSet();
         var eventIds = wanted.Select(w => w.EventId).ToHashSet();
 
         using var ctx = _contextFactory();
@@ -429,7 +892,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     }
 
     public List<HostIssueOccurrence> ActionableOccurrences(
-        DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
         IReadOnlySet<IssueSeverity>? visibleSeverities = null,
         IReadOnlySet<string>? riskLevels = null)
     {
@@ -438,8 +901,10 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
         var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
@@ -456,7 +921,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         }
 
         var q =
-            from ti in ctx.TopIssues.AsNoTracking()
+            from ti in IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
             join dr in recordsQuery on ti.RecordId equals dr.RecordId
             select ti;
 
@@ -470,28 +935,19 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
         // 每個 (主機,問題) 的最近出現日與期間內最高嚴重度：SQL 端 GROUP BY 做完，
         // 拉回的量受限於相異 (主機,問題) 組合數，不是可行動日的原始問題列數
-        var grouped = q
-            .GroupBy(x => new { x.HostId, x.LogName, x.SourceName, x.EventId, x.EntryType })
-            .Select(g => new
-            {
-                g.Key.HostId,
-                g.Key.LogName,
-                g.Key.SourceName,
-                g.Key.EventId,
-                g.Key.EntryType,
-                LastSeen = g.Max(x => x.RecordDate),
-                MaxSeverityRank = g.Max(x => x.SeverityRank)
-            })
-            .ToList();
+        var grouped = GroupActionableOccurrences(q, sourceKeyReady);
 
         var result = grouped
-            // host_id 解析成存活主機再合併：同 LatestOccurrences 的既有規則
-            .GroupBy(x => (SurvivingHostId: Surviving(aliasIndex, x.HostId), x.LogName, x.SourceName, x.EventId, x.EntryType))
+            // host_id 解析成存活主機再合併：同 LatestOccurrences 的既有規則（分組同樣含 EventKey）
+            .GroupBy(x => (SurvivingHostId: Surviving(aliasIndex, x.HostId), x.LogName,
+                SourceKey: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId, x.EntryType, x.EventKey))
             .Select(g => new HostIssueOccurrence
             {
                 HostId = g.Key.SurvivingHostId,
                 IssueKey = IssueSignatureKey.For(
-                    g.Key.LogName, g.Key.SourceName, g.Key.EventId, (System.Diagnostics.EventLogEntryType)g.Key.EntryType),
+                    g.Key.LogName, g.Select(x => x.SourceName).Min() ?? g.Key.SourceKey, g.Key.EventId,
+                    (LogForesight.Core.Models.LogEntryType)g.Key.EntryType,
+                    g.Key.EventKey),
                 LastSeen = g.Max(x => x.LastSeen),
                 SeverityRank = g.Max(x => x.MaxSeverityRank)
             })
@@ -510,20 +966,20 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
     private static string IssueKeyFor(string logName, string sourceName, int eventId, int entryType, string? eventKey)
     {
-        var baseKey = IssueSignatureKey.For(logName, sourceName, eventId, (System.Diagnostics.EventLogEntryType)entryType);
-        return string.IsNullOrEmpty(eventKey) ? baseKey : $"{baseKey}|{eventKey}";
+        // 組鍵單點（含 EventKey 第五段）只在 IssueSignatureKey 的五參數多載，這裡不另寫一份
+        return IssueSignatureKey.For(logName, sourceName, eventId, (LogForesight.Core.Models.LogEntryType)entryType, eventKey ?? string.Empty);
     }
 
     private sealed record DayHandlingRaw(
         long HostId, DateTime RecordDate, string? DayLevelStatus, long? DayHandlerId,
         int Total, int Closed, bool AnyInProgress, bool HasCaseHandler,
-        DateTime? DayDueDate, bool AnyOverdueIssue);
+        DateTime? DayDueDate, bool AnyOverdueIssue, int MutedCounted);
 
     private List<DayHandlingRaw> GetDayHandlingRaw(
-        LfDbContext ctx, DateTime f, DateTime t,
+        LfDbContext ctx, IssueExclusion exclusion, DateTime f, DateTime t,
         HashSet<long>? expandedHostIds, IReadOnlyCollection<long> excludedHostIds,
         List<int> unhandledRanks, DateTime todayForOverdue,
-        IReadOnlySet<string>? riskLevels = null)
+        IReadOnlySet<string>? riskLevels = null, bool sourceKeyReady = false)
     {
         var sw = Stopwatch.StartNew();
 
@@ -574,12 +1030,23 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         }
 
         // 2. 「嚴重度落在 unhandledRanks 的問題數」以 SQL 端 GROUP BY RecordId 直接算出
-        var unhandledCounts = (from ti in ctx.TopIssues.AsNoTracking()
+        //    靜音列不計入（IssueExclusionSql.Apply）；另以 OnlyMuted 算「原本會被計入的靜音列」數，
+        //    供日狀態階梯判定「全部都靜音＝已有結論」——沒有任何區間時不查
+        var unhandledCounts = (from ti in IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
                                join dr in recordsQuery on ti.RecordId equals dr.RecordId
                                where unhandledRanks.Contains(ti.SeverityRank)
                                group ti by ti.RecordId into g
                                select new { RecordId = g.Key, Count = g.Count() })
                               .ToDictionary(x => x.RecordId, x => x.Count);
+
+        var mutedCounts = exclusion.IsEmpty
+            ? new Dictionary<long, int>()
+            : (from ti in IssueExclusionSql.OnlyMuted(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
+               join dr in recordsQuery on ti.RecordId equals dr.RecordId
+               where unhandledRanks.Contains(ti.SeverityRank)
+               group ti by ti.RecordId into g
+               select new { RecordId = g.Key, Count = g.Count() })
+              .ToDictionary(x => x.RecordId, x => x.Count);
 
         // 3. 處理狀態列與案件列：只取這批主機日／主機對應的那些
         var hostNameKeys = hostDays.Select(x => x.HostNameKey).Distinct(StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -593,7 +1060,8 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                 ih.RecordDate,
                 ih.IssueKey,
                 ih.Status,
-                ih.DueDate
+                ih.DueDate,
+                ih.UpdatedAt
             })
             .ToList();
 
@@ -611,15 +1079,18 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             .GroupBy(ih => (ih.HostNameKey.ToUpperInvariant(), ih.RecordDate))
             .ToDictionary(
                 g => g.Key,
-                g => g.GroupBy(x => x.IssueKey, StringComparer.Ordinal)
-                      .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal)
+                g => g.GroupBy(x => x.IssueKey, IssueSignatureKeyComparer.Instance)
+                      .ToDictionary(x => x.Key,
+                          x => x.OrderByDescending(h => h.UpdatedAt)
+                              .ThenBy(h => h.IssueKey, StringComparer.Ordinal).First(),
+                          IssueSignatureKeyComparer.Instance)
             );
 
         var casesByHost = openCases
             .GroupBy(ic => ic.HostNameKey.ToUpperInvariant())
             .ToDictionary(
                 g => g.Key,
-                g => g.Select(x => x.IssueKey).ToHashSet(StringComparer.Ordinal)
+                g => g.Select(x => x.IssueKey).ToHashSet(IssueSignatureKeyComparer.Instance)
             );
 
         // 4. 只有在該主機日真的有處理狀態列或案件列時，才需要它的 lf_top_issues 明細來比對問題鍵。
@@ -668,6 +1139,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
             int total;
             int closed = 0;
+            int mutedCounted = 0;
             bool anyInProgress = false;
             bool anyCaseHandler = false;
             bool anyOverdueIssue = false;
@@ -675,6 +1147,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             if (dayHandlings == null && hostOpenCases == null)
             {
                 total = unhandledCounts.GetValueOrDefault(hd.RecordId, 0);
+                mutedCounted = mutedCounts.GetValueOrDefault(hd.RecordId, 0);
             }
             else
             {
@@ -687,6 +1160,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                         var ih = dayHandlings != null && dayHandlings.TryGetValue(issueKey, out var found) ? found : null;
                         bool hasHandling = ih != null;
                         bool isCounted = unhandledRanksSet.Contains(ti.SeverityRank) || hasHandling;
+
+                        // 靜音列（IssueExclusion.IsMuted，與 SQL 條件同一條規則）：不算 total／closed／
+                        // 處理中／逾期／案件處理人，只記「原本會被計入」的數量
+                        if (exclusion.IsMuted(ti.SourceName, ti.EventId, hd.RecordDate))
+                        {
+                            if (isCounted) mutedCounted++;
+                            continue;
+                        }
 
                         if (isCounted)
                         {
@@ -731,7 +1212,8 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                 anyInProgress,
                 anyCaseHandler,
                 hd.DayDueDate,
-                anyOverdueIssue
+                anyOverdueIssue,
+                mutedCounted
             ));
         }
 
@@ -743,7 +1225,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     }
 
     public List<DayHandlingProjection> DeriveDayHandling(
-        DateTime from, DateTime to,
+        IssueExclusion exclusion, DateTime from, DateTime to,
         IReadOnlyCollection<long>? hostIds,
         IReadOnlySet<IssueSeverity> unhandledSeverities,
         IReadOnlyCollection<long> excludedHostIds)
@@ -751,8 +1233,10 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
         var unhandledRanks = unhandledSeverities.Select(s => (int)s).ToList();
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
@@ -763,14 +1247,11 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             expandedHostIds = ExpandToAliasIds(aliasIndex, hostIds);
         }
 
-        var projected = GetDayHandlingRaw(ctx, f, t, expandedHostIds, excludedHostIds, unhandledRanks, DateTime.MinValue);
+        var projected = GetDayHandlingRaw(ctx, exclusion, f, t, expandedHostIds, excludedHostIds, unhandledRanks, DateTime.MinValue, sourceKeyReady: sourceKeyReady);
 
         var result = projected.Select(x =>
         {
-            string status;
-            if (x.Total > 0 && x.Closed == x.Total) status = HandlingStatuses.Resolved;
-            else if (x.Closed > 0 || x.AnyInProgress) status = HandlingStatuses.InProgress;
-            else status = string.IsNullOrEmpty(x.DayLevelStatus) ? HandlingStatuses.Open : x.DayLevelStatus;
+            var status = DayStatusRule.Resolve(x.Total, x.Closed, x.AnyInProgress, x.MutedCounted, x.DayLevelStatus);
 
             return new DayHandlingProjection(
                 Surviving(aliasIndex, x.HostId),
@@ -788,7 +1269,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     }
 
     public DayTodoAggregate AggregateDayTodo(
-        DateTime from, DateTime to,
+        IssueExclusion exclusion, DateTime from, DateTime to,
         IReadOnlyCollection<long>? hostIds,
         IReadOnlySet<IssueSeverity> unhandledSeverities,
         IReadOnlyCollection<long> excludedHostIds,
@@ -798,8 +1279,10 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
         var unhandledRanks = unhandledSeverities.Select(s => (int)s).ToList();
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
@@ -810,7 +1293,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             expandedHostIds = ExpandToAliasIds(aliasIndex, hostIds);
         }
 
-        var projected = GetDayHandlingRaw(ctx, f, t, expandedHostIds, excludedHostIds, unhandledRanks, today.Date, riskLevels);
+        var projected = GetDayHandlingRaw(ctx, exclusion, f, t, expandedHostIds, excludedHostIds, unhandledRanks, today.Date, riskLevels, sourceKeyReady);
 
         int totalCount = 0;
         int openCount = 0;
@@ -822,10 +1305,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         {
             totalCount++;
 
-            string status;
-            if (x.Total > 0 && x.Closed == x.Total) status = HandlingStatuses.Resolved;
-            else if (x.Closed > 0 || x.AnyInProgress) status = HandlingStatuses.InProgress;
-            else status = string.IsNullOrEmpty(x.DayLevelStatus) ? HandlingStatuses.Open : x.DayLevelStatus;
+            var status = DayStatusRule.Resolve(x.Total, x.Closed, x.AnyInProgress, x.MutedCounted, x.DayLevelStatus);
 
             var external = HandlingStatuses.ExternalOf(status);
             if (external == HandlingStatuses.Open) openCount++;
@@ -848,15 +1328,17 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return new DayTodoAggregate(totalCount, openCount, inProgressCount, resolvedCount, overdueCount);
     }
 
-    public ReportKpiAggregate AggregateReportKpi(DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? riskLevels, IReadOnlySet<IssueSeverity>? visibleSeverities)
+    public ReportKpiAggregate AggregateReportKpi(IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? riskLevels, IReadOnlySet<IssueSeverity>? visibleSeverities)
     {
         if (hostIds != null && hostIds.Count == 0) return new ReportKpiAggregate(0, 0, 0, 0, 0);
 
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
         var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
@@ -868,10 +1350,10 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         }
         if (riskLevels != null) qRecords = qRecords.Where(r => riskLevels.Contains(r.RiskLevel));
 
-        var stats = qRecords.Select(r => new { r.RiskLevel, r.DataIncomplete, r.SecurityLogAvailable }).ToList();
-        var highRiskDays = stats.Count(r => r.RiskLevel == RiskLevels.High);
-        var mediumRiskDays = stats.Count(r => r.RiskLevel == RiskLevels.Medium);
-        var coverageGapDays = stats.Count(r => r.DataIncomplete || r.SecurityLogAvailable == false);
+        var counts = CountRiskDays(qRecords);
+        var highRiskDays = counts.High;
+        var mediumRiskDays = counts.Medium;
+        var coverageGapDays = counts.CoverageGap;
 
         var affectedHosts = qRecords.Where(r => r.RiskLevel == RiskLevels.High || r.RiskLevel == RiskLevels.Medium)
             .Select(r => r.HostId)
@@ -881,7 +1363,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             .Distinct()
             .Count();
 
-        var qIssues = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        var qIssues = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= f && x.RecordDate <= t);
         if (hostIds != null)
         {
             var expanded = ExpandToAliasIds(aliasIndex, hostIds);
@@ -905,17 +1387,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// <summary>
     /// 本期＋前期 KPI 的合併查詢（回饋二十七輪作業 F3，覆寫介面的預設實作）。
     ///
-    /// 逐期呼叫 <see cref="AggregateReportKpi"/> 是每期 3 個查詢（stats 載入、受影響主機
-    /// DISTINCT、TotalIssues Count），兩期共 6 次往返＋兩次 context/索引 setup。這裡收斂成：
-    /// 一次載入兩期的 stats 列（含 HostId，受影響主機數直接在記憶體算，省掉 DISTINCT 查詢）
-    /// ＋每期一次 TotalIssues Count＝3 次往返。兩期以 OR 條件合併載入而不是拉整段連續區間——
-    /// 對比去年同期時兩期相隔一年，拉連續區間會多載一整年的無關列。
+    /// 兩期共用同一個 context 與別名索引（一次請求只建一份），每期的風險日計數在查詢端用 COUNT 加條件取得
+    /// （單列結果，不把主機日整批讀回），再加受影響主機的相異 host_id 與問題數兩個查詢。
     ///
     /// 契約＝與逐期呼叫逐欄位相同（riskLevels／visibleSeverities／主機合併去重語意一致），
     /// 由等值測試釘住。
     /// </summary>
     public (ReportKpiAggregate Current, ReportKpiAggregate Previous) AggregateReportKpiPair(
-        DateTime from, DateTime to, DateTime previousFrom, DateTime previousTo,
+        IssueExclusion exclusion, DateTime from, DateTime to, DateTime previousFrom, DateTime previousTo,
         IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? riskLevels, IReadOnlySet<IssueSeverity>? visibleSeverities)
     {
         if (hostIds != null && hostIds.Count == 0)
@@ -929,38 +1408,33 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var t1 = to.Date;
         var f2 = previousFrom.Date;
         var t2 = previousTo.Date;
+        var currentExclusion = exclusion.ForRange(f1, t1);
+        var previousExclusion = exclusion.ForRange(f2, t2);
         var aliasIndex = AliasIndex();
         var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
         var expanded = hostIds == null ? null : ExpandToAliasIds(aliasIndex, hostIds);
 
         using var ctx = _contextFactory();
 
-        var qBoth = ctx.DailyRecords.AsNoTracking()
-            .Where(r => (r.RecordDate >= f1 && r.RecordDate <= t1) || (r.RecordDate >= f2 && r.RecordDate <= t2));
-        if (expanded != null) qBoth = qBoth.Where(r => expanded.Contains(r.HostId));
-        if (riskLevels != null) qBoth = qBoth.Where(r => riskLevels.Contains(r.RiskLevel));
-
-        var stats = qBoth
-            .Select(r => new { r.RecordDate, r.RiskLevel, r.DataIncomplete, r.SecurityLogAvailable, r.HostId })
-            .ToList();
-
-        ReportKpiAggregate BuildPeriod(DateTime pf, DateTime pt)
+        ReportKpiAggregate BuildPeriod(DateTime pf, DateTime pt, IssueExclusion periodExclusion)
         {
-            var rows = stats.Where(s => s.RecordDate >= pf && s.RecordDate <= pt).ToList();
-            var highRiskDays = rows.Count(r => r.RiskLevel == RiskLevels.High);
-            var mediumRiskDays = rows.Count(r => r.RiskLevel == RiskLevels.Medium);
-            var coverageGapDays = rows.Count(r => r.DataIncomplete || r.SecurityLogAvailable == false);
-            var affectedHosts = rows
-                .Where(r => r.RiskLevel == RiskLevels.High || r.RiskLevel == RiskLevels.Medium)
-                .Select(r => Surviving(aliasIndex, r.HostId))
-                .Distinct()
-                .Count();
-
             var qRecords = ctx.DailyRecords.AsNoTracking().Where(r => r.RecordDate >= pf && r.RecordDate <= pt);
             if (expanded != null) qRecords = qRecords.Where(r => expanded.Contains(r.HostId));
             if (riskLevels != null) qRecords = qRecords.Where(r => riskLevels.Contains(r.RiskLevel));
 
-            var qIssues = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= pf && x.RecordDate <= pt);
+            // 風險日計數在查詢端（每期一個單列結果）；受影響主機數與單期版同一做法：
+            // 查詢端取相異 host_id 後在記憶體解析合併主機——不再把兩期的每個主機日整批讀回
+            var counts = CountRiskDays(qRecords);
+            var affectedHosts = qRecords.Where(r => r.RiskLevel == RiskLevels.High || r.RiskLevel == RiskLevels.Medium)
+                .Select(r => r.HostId)
+                .Distinct()
+                .ToList()
+                .Select(h => Surviving(aliasIndex, h))
+                .Distinct()
+                .Count();
+
+            var qIssues = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), periodExclusion, sourceKeyReady).Where(x => x.RecordDate >= pf && x.RecordDate <= pt);
             if (expanded != null) qIssues = qIssues.Where(x => expanded.Contains(x.HostId));
             if (riskLevels != null)
             {
@@ -969,11 +1443,11 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             }
             if (visibleRanks != null) qIssues = qIssues.Where(x => visibleRanks.Contains(x.SeverityRank));
 
-            return new ReportKpiAggregate(qIssues.Count(), highRiskDays, mediumRiskDays, affectedHosts, coverageGapDays);
+            return new ReportKpiAggregate(qIssues.Count(), counts.High, counts.Medium, affectedHosts, counts.CoverageGap);
         }
 
-        var current = BuildPeriod(f1, t1);
-        var previous = BuildPeriod(f2, t2);
+        var current = BuildPeriod(f1, t1, currentExclusion);
+        var previous = BuildPeriod(f2, t2, previousExclusion);
 
         Log.Debug("[SQL] IssueAggregate.AggregateReportKpiPair（{From:yyyy-MM-dd}~{To:yyyy-MM-dd} vs {PFrom:yyyy-MM-dd}~{PTo:yyyy-MM-dd}）→ {Ms}ms",
             f1, t1, f2, t2, sw.ElapsedMilliseconds);
@@ -982,8 +1456,102 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return (current, previous);
     }
 
-    public List<TrendAggregate> AggregateReportTrend(DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? riskLevels, IReadOnlySet<IssueSeverity>? visibleSeverities)
+    /// <summary>每台主機（含別名列）有史以來第一筆日誌分析紀錄的日期</summary>
+    internal sealed record CoverageFirstRow(long HostId, DateTime First);
+
+    /// <summary>每台主機（含別名列）區間內有日誌分析紀錄的天數（不重複日期）、其中標了缺口的筆數、最後日期</summary>
+    internal sealed record CoverageRangeRow(long HostId, int Rows, int Gaps, DateTime Last);
+
+    /// <summary>有史以來最早日期：SQL 端單純 GROUP BY HostId＋MIN，不引用外層、不 HAVING（兩個 provider 都翻得出來）</summary>
+    internal static IQueryable<CoverageFirstRow> BuildCoverageFirstQuery(
+        IQueryable<DailyRecordRow> rows, IReadOnlyCollection<long> hostIds, short prtgSource) =>
+        rows.Where(r => hostIds.Contains(r.HostId) && r.LogSource != prtgSource)
+            .GroupBy(r => r.HostId)
+            .Select(g => new CoverageFirstRow(g.Key, g.Min(r => r.RecordDate)));
+
+    /// <summary>
+    /// 區間內不重複天數、缺口筆數與最大日期：同樣單層 GROUP BY HostId。天數用 COUNT(DISTINCT 日期)——同主機同日多列時不會把缺漏算少。
+    /// 缺口（資料不完整或 Security log 未讀取）與既有 <c>CoverageGapDays</c> 同一條件，但母體跟缺漏一致（啟用、未合併、非 PRTG），不受風險等級篩選影響。
+    /// </summary>
+    internal static IQueryable<CoverageRangeRow> BuildCoverageRangeQuery(
+        IQueryable<DailyRecordRow> rows, IReadOnlyCollection<long> hostIds, short prtgSource, DateTime from, DateTime to) =>
+        rows.Where(r => hostIds.Contains(r.HostId) && r.LogSource != prtgSource && r.RecordDate >= from && r.RecordDate <= to)
+            .GroupBy(r => r.HostId)
+            .Select(g => new CoverageRangeRow(g.Key,
+                g.Select(r => r.RecordDate).Distinct().Count(),
+                g.Count(r => r.DataIncomplete || r.SecurityLogAvailable == false),
+                g.Max(r => r.RecordDate)));
+
+    /// <summary>
+    /// 報表資料完整度的缺漏主機日（定義見 <see cref="IIssueAggregateQuery.AggregateReportCoverage"/>）。
+    ///
+    /// 查詢數固定 2 次（有史以來最早日期、區間內筆數與最大日期，皆 SQL 端 GROUP BY HostId），
+    /// 不隨主機數成長；別名併入存活主機在記憶體做（列數＝主機數，不是主機×天數）。
+    /// 別名與存活主機同一天各有一筆時，區間筆數會重複計入（可能少算缺漏），
+    /// 所以每台的缺漏夾在 0 到應有天數之間——寧可少報也不會報出超過應有天數的缺漏。
+    /// </summary>
+    public ReportCoverageAggregate AggregateReportCoverage(
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long> activeHostIds)
     {
+        _ = exclusion;
+        if (activeHostIds.Count == 0) return ReportCoverageAggregate.Empty;
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        var aliasIndex = AliasIndex();
+        var eligible = activeHostIds.ToHashSet();
+        var expanded = ExpandToAliasIds(aliasIndex, activeHostIds);
+        var prtg = (short)AnalysisLogSource.Prtg;
+
+        using var ctx = _contextFactory();
+        var firstRows = BuildCoverageFirstQuery(ctx.DailyRecords.AsNoTracking(), expanded, prtg).ToList();
+        var rangeRows = BuildCoverageRangeQuery(ctx.DailyRecords.AsNoTracking(), expanded, prtg, f, t).ToList();
+
+        var firstByHost = new Dictionary<long, DateTime>();
+        foreach (var row in firstRows)
+        {
+            var host = Surviving(aliasIndex, row.HostId);
+            if (!eligible.Contains(host)) continue;
+            firstByHost[host] = firstByHost.TryGetValue(host, out var cur) && cur <= row.First ? cur : row.First;
+        }
+
+        var rowsByHost = new Dictionary<long, int>();
+        var gaps = 0;
+        DateTime? dataThrough = null;
+        foreach (var row in rangeRows)
+        {
+            var host = Surviving(aliasIndex, row.HostId);
+            if (!eligible.Contains(host)) continue;
+            rowsByHost[host] = rowsByHost.GetValueOrDefault(host) + row.Rows;
+            gaps += row.Gaps;
+            if (dataThrough == null || row.Last > dataThrough) dataThrough = row.Last;
+        }
+
+        var missing = 0;
+        if (dataThrough != null)
+        {
+            foreach (var (host, first) in firstByHost)
+            {
+                var start = first > f ? first : f;
+                if (start > dataThrough.Value) continue;
+                var days = (dataThrough.Value - start).Days + 1;
+                missing += Math.Clamp(days - rowsByHost.GetValueOrDefault(host), 0, days);
+            }
+        }
+
+        Log.Debug("[SQL] IssueAggregate.AggregateReportCoverage（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}）→ 缺漏 {Missing}、{Ms}ms",
+            f, t, missing, sw.ElapsedMilliseconds);
+        _performance?.Record("issues:AggregateReportCoverage", sw.ElapsedMilliseconds);
+
+        return new ReportCoverageAggregate(missing, dataThrough, dataThrough == null, gaps);
+    }
+
+    public List<TrendAggregate> AggregateReportTrend(IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? riskLevels, IReadOnlySet<IssueSeverity>? visibleSeverities)
+    {
+        // 趨勢三欄（高／中風險日數、錯誤數）全部來自 lf_daily_records 的日層級欄位，不讀問題列，
+        // 靜音排除在這裡沒有作用對象（不重算日風險等級）；參數保留是介面契約（呼叫端明寫要不要套）
+        _ = exclusion;
         if (hostIds != null && hostIds.Count == 0) return new List<TrendAggregate>();
 
         var sw = Stopwatch.StartNew();
@@ -1019,8 +1587,182 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return trend;
     }
 
+    public List<PrtgRuleHitAggregate> AggregatePrtgRuleHits(IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds)
+    {
+        if (hostIds != null && hostIds.Count == 0) return new List<PrtgRuleHitAggregate>();
+
+        var sw = Stopwatch.StartNew();
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var aliasIndex = AliasIndex();
+        var sourceKeyReady = _sourceKeyReady();
+
+        using var ctx = _contextFactory();
+
+        // SQL 端過濾來源與日期範圍（不得先撈全表）
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
+            // 不用 ToUpper：寫入端固定是 PrtgFindingMapper.PrtgLogName，而 UPPER
+            // 會讓 SQL Server 端的索引無法 seek
+            .Where(x => x.RecordDate >= f && x.RecordDate <= t && x.LogName == PrtgFindingMapper.PrtgLogName);
+
+        if (hostIds != null)
+        {
+            // 呼叫端傳的是存活主機 id，展開回別名 id 再於 SQL 端篩（同 Aggregate）
+            var expandedHostIds = ExpandToAliasIds(aliasIndex, hostIds);
+            q = q.Where(x => expandedHostIds.Contains(x.HostId));
+        }
+
+        var rows = q
+            .Select(x => new
+            {
+                x.RecordDate,
+                x.HostId,
+                x.EventKey
+            })
+            .ToList();
+
+        var result = rows
+            .GroupBy(x => new
+            {
+                RuleCode = ExtractPrtgRuleCode(x.EventKey),
+                Date = x.RecordDate
+            })
+            .Select(g => new PrtgRuleHitAggregate(
+                g.Key.RuleCode,
+                g.Key.Date,
+                g.Count(),
+                g.Select(x => Surviving(aliasIndex, x.HostId)).Distinct().Count()
+            ))
+            .ToList();
+
+        Log.Debug("[SQL] IssueAggregate.AggregatePrtgRuleHits（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}）→ {Count} 筆、{Ms}ms",
+            f, t, result.Count, sw.ElapsedMilliseconds);
+        _performance?.Record("issues:AggregatePrtgRuleHits", sw.ElapsedMilliseconds);
+
+        return result;
+    }
+
+    /// <summary>Complete calibration projection that rejects before materializing more than the admitted source rows.</summary>
+    public List<PrtgRuleHitAggregate> AggregatePrtgRuleHitsBounded(IssueExclusion exclusion, DateTime from, DateTime to,
+        IReadOnlyCollection<long>? hostIds, int maximumSourceRows,
+        LogForesight.Core.Service.PrtgCalibrationCaptureBudget budget)
+    {
+        if (maximumSourceRows is < 1 or > 200_000) throw new ArgumentOutOfRangeException(nameof(maximumSourceRows));
+        ArgumentNullException.ThrowIfNull(budget);
+        if (hostIds is { Count: 0 }) return [];
+        var f = from.Date;
+        var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var sourceKeyReady = _sourceKeyReady();
+        using var ctx = _contextFactory();
+        HostAliasIndex? aliasIndexForFilter = null;
+        var query = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady)
+            .Where(x => x.RecordDate >= f && x.RecordDate <= t && x.LogName == PrtgFindingMapper.PrtgLogName);
+        if (hostIds != null)
+        {
+            aliasIndexForFilter = AliasIndex(budget);
+            var expandedHostIds = ExpandToAliasIds(aliasIndexForFilter, hostIds);
+            query = query.Where(x => expandedHostIds.Contains(x.HostId));
+        }
+
+        var sourceRowCount = query.LongCount();
+        if (sourceRowCount > maximumSourceRows)
+            throw new LogForesight.Core.Service.CalibrationCapacityException(
+                $"校準 PRTG 歷史命中來源超過 {maximumSourceRows} 列上限，完整統計已拒絕且未抽樣。");
+        if (query.Any(x => (x.EventKey + "x").Length - 1 > 255))
+            throw new LogForesight.Core.Service.CalibrationCapacityException(
+                "校準 PRTG 歷史命中包含超過 255 字元的 EventKey；完整統計已拒絕，未截斷鍵值。");
+
+        // Upper-bound each projected string plus row, grouping key/bucket and host-set overhead
+        // before EF materializes source objects. EventKey has just been checked against 255 chars.
+        using var sourceGraphReservation = budget.ReserveTransient(sourceRowCount * 2048L,
+            "bounded PRTG rule-hit source and grouping graph");
+        var aliasIndex = aliasIndexForFilter ?? AliasIndex(budget);
+        var rows = query.Select(x => new
+            {
+                x.RecordDate,
+                x.HostId,
+                EventKeyLength = (x.EventKey + "x").Length - 1,
+                EventKey = x.EventKey.Substring(0,
+                    (x.EventKey + "x").Length - 1 > 256 ? 256 : (x.EventKey + "x").Length - 1)
+            })
+            .Take(maximumSourceRows + 1).ToList();
+        if (rows.Count > maximumSourceRows || rows.Count != sourceRowCount)
+            throw new LogForesight.Core.Service.CalibrationCapacityException(
+                "校準 PRTG 歷史命中在預檢與讀取間變更，完整統計已拒絕且未抽樣。");
+        if (rows.Any(x => x.EventKeyLength > 255 || x.EventKey.Length > 255))
+            throw new LogForesight.Core.Service.CalibrationCapacityException(
+                "校準 PRTG 歷史命中包含超過 255 字元的 EventKey；完整統計已拒絕，未截斷鍵值。");
+        return rows.GroupBy(x => new { RuleCode = ExtractPrtgRuleCode(x.EventKey), x.RecordDate })
+            .Select(group => new PrtgRuleHitAggregate(group.Key.RuleCode, group.Key.RecordDate, group.Count(),
+                group.Select(row => Surviving(aliasIndex, row.HostId)).Distinct().Count()))
+            .ToList();
+    }
+
+    /// <summary>EventKey 清單每批上限：SQL Server 單一語句參數上限 2100，留足餘裕。</summary>
+    internal const int PrtgHitDateBatchSize = 500;
+
+    /// <summary>跨日命中日期的單批查詢：SQL 端過濾來源、鍵與日期並取相異組合，不得撈整表回記憶體再篩。
+    /// 抽成 builder 讓兩個後端的翻譯各有測試守住（SQL Server 的 IN 展開與日期比較）。</summary>
+    internal static IQueryable<PrtgHitDateRow> BuildPrtgHitDatesQuery(
+        IQueryable<TopIssueRow> topIssues, IReadOnlyCollection<string> eventKeys, DateTime fromInclusive, DateTime toExclusive) =>
+        topIssues
+            .Where(x => x.LogName == PrtgFindingMapper.PrtgLogName
+                        && x.RecordDate >= fromInclusive && x.RecordDate < toExclusive
+                        && eventKeys.Contains(x.EventKey))
+            .Select(x => new PrtgHitDateRow(x.EventKey, x.RecordDate))
+            .Distinct();
+
+    public Dictionary<string, HashSet<DateTime>> GetPrtgFindingHitDates(
+        IssueExclusion exclusion, IReadOnlyCollection<string> eventKeys, DateTime fromInclusive, DateTime toExclusive)
+    {
+        var result = new Dictionary<string, HashSet<DateTime>>(StringComparer.Ordinal);
+        var keys = eventKeys.Where(k => !string.IsNullOrEmpty(k)).Distinct(StringComparer.Ordinal).ToList();
+        if (keys.Count == 0 || fromInclusive >= toExclusive) return result;
+
+        var sw = Stopwatch.StartNew();
+        var f = fromInclusive.Date;
+        var t = toExclusive.Date;
+        exclusion = exclusion.ForRange(f, t);
+        var sourceKeyReady = _sourceKeyReady();
+
+        using var ctx = _contextFactory();
+        foreach (var batch in keys.Chunk(PrtgHitDateBatchSize))
+        {
+            var rows = BuildPrtgHitDatesQuery(IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady), batch, f, t).ToList();
+
+            foreach (var row in rows)
+            {
+                if (!result.TryGetValue(row.EventKey, out var dates))
+                {
+                    dates = new HashSet<DateTime>();
+                    result[row.EventKey] = dates;
+                }
+                dates.Add(row.RecordDate.Date);
+            }
+        }
+
+        Log.Debug("[SQL] IssueAggregate.GetPrtgFindingHitDates（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}，鍵 {Keys} 個）→ {Count} 鍵、{Ms}ms",
+            f, t, keys.Count, result.Count, sw.ElapsedMilliseconds);
+        _performance?.Record("issues:GetPrtgFindingHitDates", sw.ElapsedMilliseconds);
+
+        return result;
+    }
+
+    private static string ExtractPrtgRuleCode(string? eventKey)
+    {
+        if (string.IsNullOrEmpty(eventKey)) return "其他";
+        var parts = eventKey.Split(':');
+        if (parts.Length >= 3 && string.Equals(parts[0], "prtg", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(parts[1]))
+        {
+            return parts[1];
+        }
+        return "其他";
+    }
+
     public List<CategoryAggregate> AggregateByCategory(
-        DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<IssueSeverity>? allowedSeverities,
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<IssueSeverity>? allowedSeverities,
         IReadOnlySet<string>? riskLevels = null)
     {
         if (hostIds != null && hostIds.Count == 0) return new List<CategoryAggregate>();
@@ -1028,11 +1770,13 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
-        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= f && x.RecordDate <= t);
 
         HashSet<long>? expandedHostIds = null;
         if (hostIds != null)
@@ -1051,20 +1795,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
         // 風險資訊層級（去重前）：SQL 端 GROUP BY 拿到每個 (類別,主機,問題) 組合在期間內的
         // 最高嚴重度／是否曾重大／累計次數與事件數——組數受限於相異風險資訊數，不是原始列數
-        var riskItems = q
-            .GroupBy(x => new { x.Category, x.HostId, x.SourceName, x.EventId })
-            .Select(g => new
-            {
-                g.Key.Category,
-                g.Key.HostId,
-                g.Key.SourceName,
-                g.Key.EventId,
-                MaxSeverityRank = g.Max(x => x.SeverityRank),
-                AnyElevates = g.Max(x => x.ElevatesDayRisk ? 1 : 0),
-                Occurrences = g.Count(),
-                EventTotal = g.Sum(x => (long)x.EventCount)
-            })
-            .ToList();
+        var riskItems = GroupCategoryRiskItems(q, sourceKeyReady);
 
         // 一個問題只歸一個類別：同一個 (Source, EventId) 的列可能帶不同 category（規則調整過、
         // 或部分主機日未命中規則而落 Other）。卡片這邊若照原始列的類別各算一次，同一個問題
@@ -1072,16 +1803,17 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         //
         // 收斂方式必須與 Aggregate（依問題視角）**完全相同**：取該簽章最近一天的類別。
         // 兩邊用不同的收斂規則，等於卡片與下鑽各講一套。
-        var canonicalCategory = LatestCategories(ctx, f, t, expandedHostIds, visibleRanks, riskLevels);
+        var canonicalCategory = LatestCategories(ctx, exclusion, f, t, expandedHostIds, visibleRanks, riskLevels, sourceKeyReady);
 
         var result = riskItems
             .Select(x => new
             {
                 Category = canonicalCategory.TryGetValue(
-                    ((x.SourceName ?? string.Empty).ToUpperInvariant(), x.EventId), out var cat)
+                    (SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId), out var cat)
                     ? cat
                     : x.Category,
                 x.HostId,
+                SourceKey = SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady),
                 x.SourceName,
                 x.EventId,
                 x.MaxSeverityRank,
@@ -1090,12 +1822,13 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                 x.EventTotal
             })
             // host_id 解析成存活主機再去重合併：合併前後的兩個 id 代表同一筆風險資訊，
-            // 語意與 SurvivingHostCounts／SurvivingHostDayCounts 一致
-            .GroupBy(x => new { x.Category, SurvivingHostId = Surviving(aliasIndex, x.HostId), x.SourceName, x.EventId })
+            // 語意與 SurvivingHostStats 一致
+            .GroupBy(x => new { x.Category, SurvivingHostId = Surviving(aliasIndex, x.HostId), x.SourceKey, x.SourceName, x.EventId })
             .Select(g => new
             {
                 g.Key.Category,
                 g.Key.SurvivingHostId,
+                g.Key.SourceKey,
                 g.Key.SourceName,
                 g.Key.EventId,
                 // 舊資料相容（LegacySeverityRank）：與 Aggregate 同一條規則，否則這張卡跟
@@ -1110,7 +1843,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             {
                 // 問題類型＝相異 (Source, EventId)；每個類型取跨主機跨日的最高嚴重度分桶
                 var typeMaxRank = g
-                    .GroupBy(x => (Source: (x.SourceName ?? string.Empty).ToUpperInvariant(), x.EventId))
+                    .GroupBy(x => (Source: x.SourceKey, x.EventId))
                     .Select(t => t.Max(x => x.MaxSeverityRank))
                     .ToList();
                 return new CategoryAggregate
@@ -1139,8 +1872,13 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return result;
     }
 
+    /// <summary>
+    /// 靜音排除的作用範圍：高／中／低風險主機數、關聯主機數、主機數來自 <c>lf_daily_records</c> 的日層級欄位，
+    /// **不重算**；排除只作用在問題列相關的部分——類別／EventId／Source／嚴重度篩選的 exists 子查詢
+    /// （<see cref="ApplyIssueExistsFilters"/>，靜音列撐不起「這天有符合的問題」）與風險類型清單（issuesQuery）。
+    /// </summary>
     public List<DateRiskAggregate> AggregateByDate(
-        DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
         IReadOnlySet<string>? riskLevels = null, IReadOnlySet<IssueCategory>? categories = null,
         int? eventId = null, string? source = null, IssueSeverity? minSeverity = null,
         IReadOnlySet<IssueSeverity>? visibleSeverities = null)
@@ -1150,13 +1888,16 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
-        var aliasIndex = AliasIndex();
+        exclusion = exclusion.ForRange(f, t);
+        var snapshot = AliasSnapshot();
+        var aliasIndex = snapshot.Index;
         var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
         var recordsQuery = ctx.DailyRecords.AsNoTracking().Where(r => r.RecordDate >= f && r.RecordDate <= t);
-        var issuesQuery = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        var issuesQuery = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= f && x.RecordDate <= t);
 
         HashSet<long>? expanded = null;
         if (hostIds != null)
@@ -1166,12 +1907,46 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             issuesQuery = issuesQuery.Where(x => expanded.Contains(x.HostId));
         }
         if (riskLevels != null) recordsQuery = recordsQuery.Where(r => riskLevels.Contains(r.RiskLevel));
-        recordsQuery = ApplyIssueExistsFilters(ctx, recordsQuery, categories, eventId, source, minSeverity);
+        recordsQuery = ApplyIssueExistsFilters(ctx, exclusion, recordsQuery, categories, eventId, source, minSeverity, sourceKeyReady);
 
         // SiteHidden 模式：只影響風險類型 chips（issuesQuery），不動 recordsQuery——
         // 同 RecordRepository.ApplySeverityVisibility 只砍 TopIssues、不排除整筆紀錄／不動
         // RiskLevel 的既有原則，高/中/低風險日分桶因此不受這個設定影響
         if (visibleRanks != null) issuesQuery = issuesQuery.Where(x => visibleRanks.Contains(x.SeverityRank));
+
+        // 範圍內沒有被合併的主機、而且同一識別同一天沒有兩列：每個主機日只有一列，
+        // 「依（存活主機, 日期）去重取較高風險」不會改變任何結果，每日計數與風險類型清單直接在查詢端分組，
+        // 讀回的列數是天數（與類別數），不隨主機數成長；否則走原本的路徑（要在記憶體把合併前後的識別併起來）
+        if (NoMergedHostsInScope(snapshot, hostIds) && !HasDuplicateHostDay(recordsQuery))
+        {
+            // 風險類型清單的母體要跟著日風險篩選收斂：允許的紀錄＝已套用全部篩選的日紀錄（子查詢，不物化成集合）
+            if (riskLevels != null)
+            {
+                var allowedRecordIds = recordsQuery.Select(r => r.RecordId);
+                issuesQuery = issuesQuery.Where(x => allowedRecordIds.Contains(x.RecordId));
+            }
+
+            var dayCategories = CategoriesByDate(issuesQuery);
+            var serverResult = BuildDayRiskCountsQuery(recordsQuery)
+                .ToList()
+                .OrderBy(x => x.Date)
+                .Select(x => new DateRiskAggregate
+                {
+                    Date = x.Date,
+                    HighRiskHosts = x.High,
+                    MediumRiskHosts = x.Medium,
+                    LowRiskHosts = x.Low,
+                    CorrelationHosts = x.Correlation,
+                    HostCount = x.Total,
+                    Categories = dayCategories.TryGetValue(x.Date, out var serverCats) ? serverCats : Array.Empty<string>()
+                })
+                .ToList();
+
+            Log.Debug("[SQL] IssueAggregate.AggregateByDate（{From:yyyy-MM-dd}~{To:yyyy-MM-dd}，查詢端）→ {Count} 天、{Ms}ms",
+                f, t, serverResult.Count, sw.ElapsedMilliseconds);
+            _performance?.Record("issues:AggregateByDate", sw.ElapsedMilliseconds);
+            return serverResult;
+        }
 
         // 輕量列（不含 ContentJson／Headline），量級＝期間天數 × 可見主機數，不是整份 blob
         var rows = recordsQuery
@@ -1214,8 +1989,41 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return result;
     }
 
+    /// <summary>沒有 AI 摘要的紀錄所需的問題子列（只取顯示名稱與排序用到的欄位）</summary>
+    internal sealed record NoSummaryIssueRow(
+        long RecordId, string LogName, string SourceName, int EventId, string EventKey,
+        int SeverityRank, bool ElevatesDayRisk, int EventCount, string? KnownIssue);
+
+    /// <summary>沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）的問題子列：單一批次查詢（<c>WHERE record_id IN (…)</c>）</summary>
+    internal static IQueryable<NoSummaryIssueRow> NoSummaryIssueRows(LfDbContext ctx, IReadOnlyCollection<long> recordIds) =>
+        ctx.TopIssues.AsNoTracking()
+            .Where(x => recordIds.Contains(x.RecordId))
+            .Select(x => new NoSummaryIssueRow(x.RecordId, x.LogName, x.SourceName, x.EventId, x.EventKey,
+                x.SeverityRank, x.ElevatesDayRisk, x.EventCount, x.KnownIssue));
+
+    /// <summary>沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）→ 當日最重問題的標題；一次批次查詢，沒有問題子列的紀錄也有標題（<see cref="NoAiSummary.NoIssueHeadline"/>）。</summary>
+    private static Dictionary<long, string> NoSummaryHeadlines(LfDbContext ctx, IReadOnlyCollection<long> recordIds)
+    {
+        if (recordIds.Count == 0) return new Dictionary<long, string>();
+        var rows = NoSummaryIssueRows(ctx, recordIds)
+            .ToList()
+            .GroupBy(x => x.RecordId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => new NoAiSummary.Candidate(
+                    NoAiSummary.NameOf(x.LogName, x.SourceName, x.EventId, x.EventKey), LegacySeverityRank.Normalize(x.SeverityRank),
+                    x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank), x.EventCount, x.KnownIssue, Suppressed: false)).ToList());
+        return recordIds.ToDictionary(
+            id => id,
+            id => NoAiSummary.HeadlineFor(rows.TryGetValue(id, out var list) ? list : new List<NoAiSummary.Candidate>()));
+    }
+
+    /// <summary>
+    /// 靜音排除的作用範圍同 <see cref="AggregateByDate"/>：風險日數、關聯日數、最新一天的風險等級與標題
+    /// 來自 <c>lf_daily_records</c>，不重算；排除只作用在問題篩選的 exists 子查詢與類別清單。
+    /// </summary>
     public List<HostRiskAggregate> AggregateByHost(
-        DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
         IReadOnlySet<string>? riskLevels = null, IReadOnlySet<IssueCategory>? categories = null,
         int? eventId = null, string? source = null, IssueSeverity? minSeverity = null,
         IReadOnlySet<IssueSeverity>? visibleSeverities = null)
@@ -1225,13 +2033,15 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         var sw = Stopwatch.StartNew();
         var f = from.Date;
         var t = to.Date;
+        exclusion = exclusion.ForRange(f, t);
         var aliasIndex = AliasIndex();
         var visibleRanks = visibleSeverities == null ? null : LegacySeverityRank.ExpandVisibleRanks(visibleSeverities);
+        var sourceKeyReady = _sourceKeyReady();
 
         using var ctx = _contextFactory();
 
         var recordsQuery = ctx.DailyRecords.AsNoTracking().Where(r => r.RecordDate >= f && r.RecordDate <= t);
-        var issuesQuery = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= f && x.RecordDate <= t);
+        var issuesQuery = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= f && x.RecordDate <= t);
 
         HashSet<long>? expanded = null;
         if (hostIds != null)
@@ -1241,7 +2051,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             issuesQuery = issuesQuery.Where(x => expanded.Contains(x.HostId));
         }
         if (riskLevels != null) recordsQuery = recordsQuery.Where(r => riskLevels.Contains(r.RiskLevel));
-        recordsQuery = ApplyIssueExistsFilters(ctx, recordsQuery, categories, eventId, source, minSeverity);
+        recordsQuery = ApplyIssueExistsFilters(ctx, exclusion, recordsQuery, categories, eventId, source, minSeverity, sourceKeyReady);
         if (visibleRanks != null) issuesQuery = issuesQuery.Where(x => visibleRanks.Contains(x.SeverityRank));
 
         // 1. 主聚合在 SQL 端：依 HostId 分組算天數與最新日期，拉回量受限於主機數而非紀錄數
@@ -1261,10 +2071,15 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         // 2. 每台主機最新一天的風險等級與標題：以相關子查詢取 MAX(RecordDate) 那列，同樣是主機數量級
         var latestRaw = recordsQuery
             .Where(r => r.RecordDate == recordsQuery.Where(x => x.HostId == r.HostId).Max(x => x.RecordDate))
-            .Select(r => new { r.HostId, r.RiskLevel, r.Headline })
+            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts })
             .ToList()
             .GroupBy(r => r.HostId)
             .ToDictionary(g => g.Key, g => g.First());
+
+        // 2b. 沒有 AI 摘要的最新一天（空白或舊版佔位字）：標題改為當日最重的問題（NoAiSummary 唯一出口）。
+        //     只對這幾列、以一次批次查詢取問題子列，量級＝主機數，不逐列查
+        var noSummaryRecordIds = latestRaw.Values.Where(r => NoAiSummary.IsPlaceholder(r.Headline)).Select(r => r.RecordId).Distinct().ToList();
+        var noSummaryHeadlines = NoSummaryHeadlines(ctx, noSummaryRecordIds);
 
         // 3. 類別：問題子列 join 篩選後的紀錄，SQL 端依 (HostId, Category) 分組，拉回主機 × 類別列
         if (riskLevels != null)
@@ -1319,7 +2134,10 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                     Categories = categoriesByHost.TryGetValue(g.Key, out var cats) ? cats : Array.Empty<string>(),
                     LatestDate = newest.MaxDate,
                     LatestRiskLevel = head?.RiskLevel ?? string.Empty,
-                    LatestHeadline = head?.Headline ?? string.Empty
+                    LatestHeadline = head == null ? string.Empty
+                        : noSummaryHeadlines.TryGetValue(head.RecordId, out var fallbackHeadline) ? fallbackHeadline : head.Headline,
+                    LatestAiPending = head?.AiPending ?? false,
+                    LatestAiDegradedAttempts = head?.AiDegradedAttempts ?? 0
                 };
             })
             .ToList();
@@ -1339,46 +2157,51 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// 但條件邏輯逐位相同。
     /// </summary>
     private static IQueryable<DailyRecordRow> ApplyIssueExistsFilters(
-        LfDbContext ctx, IQueryable<DailyRecordRow> q,
-        IReadOnlySet<IssueCategory>? categories, int? eventId, string? source, IssueSeverity? minSeverity)
+        LfDbContext ctx, IssueExclusion exclusion, IQueryable<DailyRecordRow> q,
+        IReadOnlySet<IssueCategory>? categories, int? eventId, string? source, IssueSeverity? minSeverity,
+        bool sourceKeyReady)
     {
+        // exists 子查詢只看非靜音列：「這一天有沒有符合篩選的問題」不該被靜音問題撐起來
+        var topIssues = IssueExclusionSql.Apply(ctx.TopIssues, exclusion, sourceKeyReady);
         if (categories is { Count: > 0 })
         {
             var names = categories.Select(c => c.ToString()).ToList();
-            q = q.Where(r => ctx.TopIssues.Any(t => t.RecordId == r.RecordId && names.Contains(t.Category)));
+            q = q.Where(r => topIssues.Any(t => t.RecordId == r.RecordId && names.Contains(t.Category)));
         }
         if (eventId.HasValue)
         {
             var id = eventId.Value;
-            q = q.Where(r => ctx.TopIssues.Any(t => t.RecordId == r.RecordId && t.EventId == id));
+            q = q.Where(r => topIssues.Any(t => t.RecordId == r.RecordId && t.EventId == id));
         }
         if (!string.IsNullOrWhiteSpace(source))
         {
             var src = source.ToUpperInvariant();
-            q = q.Where(r => ctx.TopIssues.Any(t => t.RecordId == r.RecordId && t.SourceName.ToUpper() == src));
+            q = sourceKeyReady
+                ? q.Where(r => topIssues.Any(t => t.RecordId == r.RecordId && t.SourceKey == src))
+                : q.Where(r => topIssues.Any(t => t.RecordId == r.RecordId && t.SourceName.ToUpper() == src));
         }
         if (minSeverity.HasValue)
         {
             var rank = (int)minSeverity.Value;
-            q = q.Where(r => ctx.TopIssues.Any(t => t.RecordId == r.RecordId && t.SeverityRank >= rank));
+            q = q.Where(r => topIssues.Any(t => t.RecordId == r.RecordId && t.SeverityRank >= rank));
         }
         return q;
     }
 
     /// <summary>依日期分組的風險類型清單，依「最高嚴重度、問題數」排序
-    /// （<see cref="CategoryAggregator"/> 同一套規則的 SQL 端等價物）</summary>
+    /// （<see cref="CategoryAggregator"/> 同一套規則的 SQL 端等價物）。
+    /// 在查詢端依（日期, 類別）分組取最高嚴重度與問題數，讀回的列數是（日期 × 類別數），不是問題列數；
+    /// 最高嚴重度先取原始等級的最大值再正規化，與逐列正規化後取最大值相同（正規化對等級單調）。</summary>
     private static Dictionary<DateTime, IReadOnlyList<string>> CategoriesByDate(IQueryable<TopIssueRow> issuesQuery)
     {
-        return issuesQuery
-            .Select(x => new { x.RecordDate, x.Category, x.SeverityRank })
+        return BuildCategoryDayQuery(issuesQuery)
             .ToList()
-            .GroupBy(x => new { x.RecordDate, x.Category })
             .Select(g => new
             {
-                g.Key.RecordDate,
-                g.Key.Category,
-                MaxSeverityRank = LegacySeverityRank.Normalize(g.Max(x => x.SeverityRank)),
-                IssueCount = g.Count()
+                g.RecordDate,
+                g.Category,
+                MaxSeverityRank = LegacySeverityRank.Normalize(g.MaxRank),
+                IssueCount = g.Count
             })
             .GroupBy(x => x.RecordDate)
             .ToDictionary(
@@ -1390,13 +2213,199 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                     .ToList());
     }
 
+    internal sealed record CategoryDayRow(DateTime RecordDate, string Category, int MaxRank, int Count);
+
+    /// <summary>（日期, 類別）分組：最高嚴重度原始等級與問題數（兩個 provider 都翻得出來的單層 GROUP BY）。</summary>
+    internal static IQueryable<CategoryDayRow> BuildCategoryDayQuery(IQueryable<TopIssueRow> issuesQuery) =>
+        issuesQuery
+            .GroupBy(x => new { x.RecordDate, x.Category })
+            .Select(g => new CategoryDayRow(g.Key.RecordDate, g.Key.Category, g.Max(x => x.SeverityRank), g.Count()));
+
+    internal sealed record DayRiskCountRow(DateTime Date, int High, int Medium, int Low, int Correlation, int Total);
+
+    /// <summary>每日各風險等級計數、關聯旗標與主機日數（查詢端 COUNT 加條件）。</summary>
+    internal static IQueryable<DayRiskCountRow> BuildDayRiskCountsQuery(IQueryable<DailyRecordRow> recordsQuery) =>
+        recordsQuery
+            .GroupBy(r => r.RecordDate)
+            .Select(g => new DayRiskCountRow(
+                g.Key,
+                g.Count(r => r.RiskLevel == RiskLevels.High),
+                g.Count(r => r.RiskLevel == RiskLevels.Medium),
+                g.Count(r => r.RiskLevel == RiskLevels.Low),
+                g.Count(r => r.HasCorrelation),
+                g.Count()));
+
+    /// <summary>同一識別（host_id）同一天有沒有兩列以上——有的話「依（存活主機, 日期）去重」會改變計數，不能在查詢端分組。</summary>
+    internal static bool HasDuplicateHostDay(IQueryable<DailyRecordRow> recordsQuery) =>
+        recordsQuery.GroupBy(r => new { r.HostId, r.RecordDate }).Any(g => g.Count() > 1);
+
+    /// <summary>風險日計數：高／中風險日數與資料涵蓋缺口日數（查詢端 COUNT 加條件）；沒有任何列時全為 0。</summary>
+    internal sealed record RiskDayCounts(int High, int Medium, int CoverageGap);
+
+    internal static RiskDayCounts CountRiskDays(IQueryable<DailyRecordRow> records)
+    {
+        var row = records
+            .GroupBy(_ => 1)
+            .Select(g => new RiskDayCounts(
+                g.Count(r => r.RiskLevel == RiskLevels.High),
+                g.Count(r => r.RiskLevel == RiskLevels.Medium),
+                g.Count(r => r.DataIncomplete || r.SecurityLogAvailable == false)))
+            .FirstOrDefault();
+        return row ?? new RiskDayCounts(0, 0, 0);
+    }
+
+    /// <summary>wanted 集合的比對鍵：就緒時與存檔鍵同為「截 255 再大寫」，未就緒沿用 source_name 大寫。</summary>
+    private static string WantedKey(string source, bool sourceKeyReady) =>
+        sourceKeyReady ? WorkOrderIssueKey.SourceKeyOf(source) : source.ToUpperInvariant();
+
+    private static string SourceKeyOf(string? sourceKey, string sourceName, bool sourceKeyReady) =>
+        sourceKeyReady
+            ? sourceKey ?? WorkOrderIssueKey.SourceKeyOf(sourceName)
+            : sourceName.ToUpperInvariant();
+
+    private static List<IssueAggregateGroup> GroupIssueAggregates(
+        IQueryable<TopIssueRow> q, bool sourceKeyReady)
+    {
+        if (sourceKeyReady)
+        {
+            return q
+                .GroupBy(x => new { SourceKey = x.SourceKey!, x.EventId })
+                .Select(g => new IssueAggregateGroup(
+                    g.Key.SourceKey,
+                    g.Min(x => x.SourceName) ?? g.Key.SourceKey,
+                    g.Key.EventId,
+                    g.Min(x => x.Category),
+                    g.Max(x => x.SeverityRank),
+                    g.Max(x => x.ElevatesDayRisk ? 1 : 0),
+                    g.Select(x => x.RecordDate).Distinct().Count(),
+                    g.Min(x => x.RecordDate),
+                    g.Max(x => x.RecordDate),
+                    g.Sum(x => (long)x.EventCount),
+                    g.Count()))
+                .ToList();
+        }
+
+        return q
+            .GroupBy(x => new { SourceKey = x.SourceName.ToUpper(), x.EventId })
+            .Select(g => new IssueAggregateGroup(
+                g.Key.SourceKey,
+                g.Min(x => x.SourceName) ?? g.Key.SourceKey,
+                g.Key.EventId,
+                g.Min(x => x.Category),
+                g.Max(x => x.SeverityRank),
+                g.Max(x => x.ElevatesDayRisk ? 1 : 0),
+                g.Select(x => x.RecordDate).Distinct().Count(),
+                g.Min(x => x.RecordDate),
+                g.Max(x => x.RecordDate),
+                g.Sum(x => (long)x.EventCount),
+                g.Count()))
+            .ToList();
+    }
+
+    private static List<MutedIssueGroup> GroupMutedIssues(
+        IQueryable<TopIssueRow> q, bool sourceKeyReady)
+    {
+        if (sourceKeyReady)
+        {
+            return q
+                .GroupBy(x => new { SourceKey = x.SourceKey!, x.EventId })
+                .Select(g => new MutedIssueGroup(
+                    g.Key.SourceKey,
+                    g.Min(x => x.SourceName) ?? g.Key.SourceKey,
+                    g.Key.EventId,
+                    g.Min(x => x.Category),
+                    g.Max(x => x.SeverityRank)))
+                .ToList();
+        }
+
+        return q
+            .GroupBy(x => new { SourceKey = x.SourceName.ToUpper(), x.EventId })
+            .Select(g => new MutedIssueGroup(
+                g.Key.SourceKey,
+                g.Min(x => x.SourceName) ?? g.Key.SourceKey,
+                g.Key.EventId,
+                g.Min(x => x.Category),
+                g.Max(x => x.SeverityRank)))
+            .ToList();
+    }
+
+    private static List<ActionableIssueGroup> GroupActionableOccurrences(
+        IQueryable<TopIssueRow> q, bool sourceKeyReady)
+    {
+        if (sourceKeyReady)
+        {
+            return q
+                .GroupBy(x => new { x.HostId, x.LogName, SourceKey = x.SourceKey!, x.EventId, x.EntryType, x.EventKey })
+                .Select(g => new ActionableIssueGroup(
+                    g.Key.HostId,
+                    g.Key.LogName,
+                    g.Key.SourceKey,
+                    g.Min(x => x.SourceName) ?? g.Key.SourceKey,
+                    g.Key.EventId,
+                    g.Key.EntryType,
+                    g.Key.EventKey,
+                    g.Max(x => x.RecordDate),
+                    g.Max(x => x.SeverityRank)))
+                .ToList();
+        }
+
+        return q
+            .GroupBy(x => new { x.HostId, x.LogName, x.SourceName, x.EventId, x.EntryType, x.EventKey })
+            .Select(g => new ActionableIssueGroup(
+                g.Key.HostId,
+                g.Key.LogName,
+                g.Key.SourceName.ToUpper(),
+                g.Key.SourceName,
+                g.Key.EventId,
+                g.Key.EntryType,
+                g.Key.EventKey,
+                g.Max(x => x.RecordDate),
+                g.Max(x => x.SeverityRank)))
+            .ToList();
+    }
+
+    private static List<CategoryRiskItem> GroupCategoryRiskItems(
+        IQueryable<TopIssueRow> q, bool sourceKeyReady)
+    {
+        if (sourceKeyReady)
+        {
+            return q
+                .GroupBy(x => new { x.Category, x.HostId, SourceKey = x.SourceKey!, x.EventId })
+                .Select(g => new CategoryRiskItem(
+                    g.Key.Category,
+                    g.Key.HostId,
+                    g.Key.SourceKey,
+                    g.Min(x => x.SourceName) ?? g.Key.SourceKey,
+                    g.Key.EventId,
+                    g.Max(x => x.SeverityRank),
+                    g.Max(x => x.ElevatesDayRisk ? 1 : 0),
+                    g.Count(),
+                    g.Sum(x => (long)x.EventCount)))
+                .ToList();
+        }
+
+        return q
+            .GroupBy(x => new { x.Category, x.HostId, x.SourceName, x.EventId })
+            .Select(g => new CategoryRiskItem(
+                g.Key.Category,
+                g.Key.HostId,
+                g.Key.SourceName.ToUpper(),
+                g.Key.SourceName,
+                g.Key.EventId,
+                g.Max(x => x.SeverityRank),
+                g.Max(x => x.ElevatesDayRisk ? 1 : 0),
+                g.Count(),
+                g.Sum(x => (long)x.EventCount)))
+            .ToList();
+    }
+
     /// <summary>
     /// 日風險等級母體限縮的單一出口：問題只要出現在風險等級符合的主機日就算。
     /// 主查詢（<see cref="Aggregate"/>／<see cref="AggregateByCategory"/>／
     /// <see cref="LatestOccurrences"/>）與三個輔助查詢共用同一份定義，避免「主機數對不上筆數」。
     /// null＝不限制；**空集合＝零結果**（與 hostIds 同一套授權／可見性慣例，不是「不限制」）。
     /// </summary>
-    private static IQueryable<TopIssueRow> ApplyRiskLevels(
+    internal static IQueryable<TopIssueRow> ApplyRiskLevels(
         LfDbContext ctx, IQueryable<TopIssueRow> q, DateTime from, DateTime to, IReadOnlySet<string>? riskLevels)
     {
         if (riskLevels == null) return q;
@@ -1407,45 +2416,52 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         return q.Where(x => allowedRecordIds.Contains(x.RecordId));
     }
 
-    /// <summary>存活主機數＝相異問題底下，host_id 解析成存活主機 id 後的去重數
-    /// （合併前後的兩個 id 代表同一台實體機器，只能算一台）</summary>
-    private static Dictionary<(string, int), int> SurvivingHostCounts(
-        LfDbContext ctx, DateTime from, DateTime to, IReadOnlyCollection<long>? expandedHostIds,
-        HostAliasIndex aliasIndex, IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels = null)
+    /// <summary>主機日數＝相異 (存活主機, record_date) 組合數（同一台主機多天各算一次）</summary>
+    private Dictionary<(string, int), int> SurvivingHostDayCounts(
+        LfDbContext ctx, IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? expandedHostIds,
+        HostAliasIndex aliasIndex, IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels,
+        (string SourceUpper, int EventId)? onlyIssue, bool sourceKeyReady) =>
+        SurvivingHostStats(ctx, exclusion, from, to, expandedHostIds, aliasIndex, visibleRanks, riskLevels, onlyIssue, sourceKeyReady).HostDays;
+
+    /// <summary>
+    /// 存活主機數與主機日數一次取得。
+    /// 存活主機數＝相異問題底下，host_id 解析成存活主機 id 後的去重數（合併前後的兩個 id 代表同一台實體機器，只能算一台）；
+    /// 主機日數＝相異 (存活主機, record_date) 組合數。兩者都由同一批 (來源鍵, 來源名, 事件, 主機, 日期) 相異列算出——
+    /// 後者涵蓋前者需要的欄位，所以只拉回一次。
+    /// </summary>
+    private (Dictionary<(string, int), int> HostCounts, Dictionary<(string, int), int> HostDays) SurvivingHostStats(
+        LfDbContext ctx, IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? expandedHostIds,
+        HostAliasIndex aliasIndex, IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels,
+        (string SourceUpper, int EventId)? onlyIssue, bool sourceKeyReady)
     {
-        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= from && x.RecordDate <= to);
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= from && x.RecordDate <= to);
+        if (onlyIssue != null)
+        {
+            var (src, id) = onlyIssue.Value;
+            q = sourceKeyReady
+                ? q.Where(x => x.EventId == id && x.SourceKey == src)
+                : q.Where(x => x.EventId == id && x.SourceName.ToUpper() == src);
+        }
         q = ApplyRiskLevels(ctx, q, from, to, riskLevels);
         if (expandedHostIds != null) q = q.Where(x => expandedHostIds.Contains(x.HostId));
         if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
 
-        return q
-            .Select(x => new { x.SourceName, x.EventId, x.HostId })
+        var perIssue = q
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.HostId, x.RecordDate })
             .Distinct()
             .ToList()   // host_id → 存活 id 的解析非 SQL 可翻譯，先拉回輕量投影再算
-            .GroupBy(x => (SourceUpper: x.SourceName.ToUpperInvariant(), x.EventId))
-            .ToDictionary(
-                g => g.Key,
-                g => g.Select(x => Surviving(aliasIndex, x.HostId)).Distinct().Count());
-    }
+            .GroupBy(x => (SourceUpper: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
+            .ToList();
 
-    /// <summary>主機日數＝相異 (存活主機, record_date) 組合數（同一台主機多天各算一次）</summary>
-    private static Dictionary<(string, int), int> SurvivingHostDayCounts(
-        LfDbContext ctx, DateTime from, DateTime to, IReadOnlyCollection<long>? expandedHostIds,
-        HostAliasIndex aliasIndex, IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels = null)
-    {
-        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= from && x.RecordDate <= to);
-        q = ApplyRiskLevels(ctx, q, from, to, riskLevels);
-        if (expandedHostIds != null) q = q.Where(x => expandedHostIds.Contains(x.HostId));
-        if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
-
-        return q
-            .Select(x => new { x.SourceName, x.EventId, x.HostId, x.RecordDate })
-            .Distinct()
-            .ToList()
-            .GroupBy(x => (SourceUpper: x.SourceName.ToUpperInvariant(), x.EventId))
-            .ToDictionary(
-                g => g.Key,
-                g => g.Select(x => (Surviving(aliasIndex, x.HostId), x.RecordDate)).Distinct().Count());
+        var hostCounts = new Dictionary<(string, int), int>(perIssue.Count);
+        var hostDays = new Dictionary<(string, int), int>(perIssue.Count);
+        foreach (var g in perIssue)
+        {
+            var days = g.Select(x => (Host: Surviving(aliasIndex, x.HostId), x.RecordDate)).Distinct().ToList();
+            hostDays[g.Key] = days.Count;
+            hostCounts[g.Key] = days.Select(x => x.Host).Distinct().Count();
+        }
+        return (hostCounts, hostDays);
     }
 
     /// <summary>
@@ -1458,11 +2474,11 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// 查的是去重後的 (來源, EventId, 日期, 類別) 四元組，不是原始列——筆數是簽章數×天數等級，
     /// 遠小於逐主機日的列數，與其他三趟輕量查詢同一個作法。
     /// </summary>
-    private static Dictionary<(string, int), string> LatestCategories(
-        LfDbContext ctx, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
-        IReadOnlySet<int>? visibleRanks = null, IReadOnlySet<string>? riskLevels = null)
+    private Dictionary<(string, int), string> LatestCategories(
+        LfDbContext ctx, IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels, bool sourceKeyReady)
     {
-        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= from && x.RecordDate <= to);
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= from && x.RecordDate <= to);
         q = ApplyRiskLevels(ctx, q, from, to, riskLevels);
         if (hostIds != null)
         {
@@ -1472,30 +2488,34 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
 
         return q
-            .Select(x => new { x.SourceName, x.EventId, x.RecordDate, x.Category })
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.RecordDate, x.Category })
             .Distinct()
             .ToList()
-            .GroupBy(x => (SourceUpper: (x.SourceName ?? string.Empty).ToUpperInvariant(), x.EventId))
-            .ToDictionary(
-                g => g.Key,
-                // 同一天可能有多個類別（規則在當天中途被改）：字典序當決勝條件，
-                // 只為了讓結果穩定，不是語意上的選擇
-                g => g.OrderByDescending(x => x.RecordDate)
-                      .ThenBy(x => x.Category, StringComparer.Ordinal)
-                      .Select(x => x.Category)
-                      .FirstOrDefault() ?? string.Empty);
+            .GroupBy(x => (SourceUpper: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
+            .ToDictionary(g => g.Key, g => PickLatestCategory(g.Select(x => (x.RecordDate, x.Category))));
     }
+
+    /// <summary>
+    /// 一個簽章的 (日期, 類別) 集合中取最近一天的類別（<see cref="LatestCategories"/> 與
+    /// <see cref="CurrentlyMutedIssues"/> 共用同一個判準）。
+    /// 同一天可能有多個類別（規則在當天中途被改）：字典序當決勝條件，只為了讓結果穩定，不是語意上的選擇。
+    /// </summary>
+    private static string PickLatestCategory(IEnumerable<(DateTime RecordDate, string Category)> rows) =>
+        rows.OrderByDescending(x => x.RecordDate)
+            .ThenBy(x => x.Category, StringComparer.Ordinal)
+            .Select(x => x.Category)
+            .FirstOrDefault() ?? string.Empty;
 
     /// <summary>
     /// 每個 (Source, EventId) 底下出現過的相異完整簽章。
     /// 這是 join 處理狀態的鍵（處理狀態以 <c>IssueSignatureKey</c> 為鍵，含 LogName 與 EntryType），
     /// 沒有它就答不出「這個問題是不是已經有結論」——§10.6 的前提。
     /// </summary>
-    private static Dictionary<(string, int), IReadOnlyList<string>> DistinctSignatures(
-        LfDbContext ctx, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
-        IReadOnlySet<int>? visibleRanks = null, IReadOnlySet<string>? riskLevels = null)
+    private Dictionary<(string, int), IReadOnlyList<string>> DistinctSignatures(
+        LfDbContext ctx, IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds,
+        IReadOnlySet<int>? visibleRanks, IReadOnlySet<string>? riskLevels, bool sourceKeyReady)
     {
-        var q = ctx.TopIssues.AsNoTracking().Where(x => x.RecordDate >= from && x.RecordDate <= to);
+        var q = IssueExclusionSql.Apply(ctx.TopIssues.AsNoTracking(), exclusion, sourceKeyReady).Where(x => x.RecordDate >= from && x.RecordDate <= to);
         q = ApplyRiskLevels(ctx, q, from, to, riskLevels);
         if (hostIds != null)
         {
@@ -1505,15 +2525,15 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
 
         return q
-            .Select(x => new { x.SourceName, x.EventId, x.LogName, x.EntryType })
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.LogName, x.EntryType })
             .Distinct()
             .ToList()
-            .GroupBy(x => (SourceUpper: x.SourceName.ToUpperInvariant(), x.EventId))
+            .GroupBy(x => (SourceUpper: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
             .ToDictionary(
                 g => g.Key,
                 g => (IReadOnlyList<string>)g
                     .Select(x => IssueSignatureKey.For(x.LogName, x.SourceName, x.EventId,
-                        (System.Diagnostics.EventLogEntryType)x.EntryType))
+                        (LogForesight.Core.Models.LogEntryType)x.EntryType))
                     .Distinct(StringComparer.Ordinal)
                     .ToList());
     }

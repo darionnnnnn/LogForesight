@@ -13,11 +13,19 @@
 // formatUserName 是使用者顯示的單一格式出口（§9）。format.js 也 import 本檔的 icon()，
 // 形成循環——但雙方都只在「函式體內」使用彼此、非模組初始化期求值，ESM 的 live binding
 // 在此安全（searchableUserSelect 於執行期才呼叫 formatUserName）。
-import { formatUserName } from './format.js';
+import { formatUserName, formatDateTime, todayLocal } from './format.js';
 // 同一個循環 import 安全模式（見上）：api.js 也 import 本檔的 toast，雙方都只在函式體內
 // 使用彼此（searchableHostSelect 於執行期才呼叫 api.get）。
-import { api } from './api.js';
+import { api, getDisplaySettings } from './api.js';
+import { mailNotifyText } from './mail-notify.js';
+// 同一個循環 import 安全模式：elements.js 也 import 本檔的 icon()，雙方都只在函式體內使用
+import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
+import { safeStorage } from './storage.js';
+import { createSeqGuard } from './async-guards.js';
+import { compareText } from './collation.js';
+import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
+import { setFieldError, clearFieldError } from './field-errors.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -96,15 +104,31 @@ export function applyBackfillDaysLimit(inputElOrId, helpElOrId, maxDays, content
     }
 }
 
+/** 圖示按鈕缺 title 時的 aria-label 退路對照表（圖示名稱 → 螢幕閱讀器名稱）。 */
+const ICON_FALLBACK_LABELS = {
+    'x-lg': '關閉',
+    'trash': '刪除',
+    'pencil': '編輯',
+    'arrow-clockwise': '重新整理',
+    'clipboard': '複製',
+};
+
 /**
  * 統一的按鈕工廠，取代各頁自己寫的 button()/actionButton()（都在組 `btn btn-sm btn-*`）。
  * text 走 textContent；variant/size/iconName 皆為開發者常數。
+ * variant 只用設計系統白名單（docs/DESIGN-SYSTEM.md §8.3）：primary／outline-primary／outline-secondary／
+ * outline-danger／danger。opens: 'dialog' 表示按了會開 modal 或面板（加 aria-haspopup），
+ * 與就地展開（elements.js disclosure）、換頁（連結）三種語意外觀不同。
+ * 只有圖示又沒給 title 時，以圖示名稱查 ICON_FALLBACK_LABELS 補 aria-label（查無則用圖示名稱），
+ * 並 console.warn 提醒呼叫端補 title——不擲例外，避免單一呼叫點拖垮整頁。
  */
-export function button(text, { variant = 'outline-secondary', size = 'sm', icon: iconName, onClick, type = 'button', title } = {}) {
+export function button(text, { variant = 'outline-secondary', size = 'sm', icon: iconName, onClick, type = 'button', title, opens, className, disabled } = {}) {
     const btn = document.createElement('button');
     btn.type = type;
-    btn.className = `btn btn-${size} btn-${variant}`;
+    btn.className = (size ? `btn btn-${size} btn-${variant}` : `btn btn-${variant}`) + (className ? ` ${className}` : '');
+    if (disabled) btn.disabled = true;
     if (title) btn.title = title;
+    if (opens === 'dialog') btn.setAttribute('aria-haspopup', 'dialog');
     if (iconName) btn.appendChild(icon(iconName));
     if (text) {
         const span = document.createElement('span');
@@ -112,34 +136,166 @@ export function button(text, { variant = 'outline-secondary', size = 'sm', icon:
         btn.appendChild(span);
     } else if (title) {
         btn.setAttribute('aria-label', title);
+    } else if (iconName) {
+        btn.setAttribute('aria-label', ICON_FALLBACK_LABELS[iconName] || iconName);
+        console.warn('[ui.button] 圖示按鈕缺少 title：' + iconName);
     }
     if (onClick) btn.addEventListener('click', onClick);
     return btn;
 }
 
 /**
- * 頁籤切換（§8.5）：抽出 rules/groups/permission-changes 重複的 [data-tab]/[data-panel] 邏輯。
- * tabsEl 內的 [data-tab] 按鈕與同層 [data-panel] 區塊以 data 值配對；點擊切換 active 與 d-none。
+ * 換頁的動作做成按鈕外觀時用（「下一筆未處理」「開始設定」之類）：仍是 <a href>，
+ * 中鍵／新分頁與瀏覽器的上一頁照常運作。href 由呼叫端以 appUrl() 組好再傳入（可先傳空字串、之後再設）。
+ * variant 同 button() 的白名單。
  */
-export function bindTabs(tabsEl, { onChange } = {}) {
-    if (!tabsEl) return;
-    const panels = tabsEl.parentElement
-        ? tabsEl.parentElement.querySelectorAll('[data-panel]')
-        : document.querySelectorAll('[data-panel]');
+export function linkButton(text, href, { variant = 'outline-primary', size = 'sm', icon: iconName, title } = {}) {
+    const link = document.createElement('a');
+    link.className = size ? `btn btn-${size} btn-${variant}` : `btn btn-${variant}`;
+    if (href) link.href = href;
+    if (title) link.title = title;
+    if (iconName) link.appendChild(icon(iconName));
+    const span = document.createElement('span');
+    span.textContent = text;
+    link.appendChild(span);
+    return link;
+}
 
-    tabsEl.addEventListener('click', event => {
-        const btn = event.target.closest('[data-tab]');
-        if (!btn) return;
+/**
+ * 頁首元件（WEB-SPEC §8.2）：topbar 是每頁唯一的標題（h1），頁首只放「一句話副標」與
+ * 頁面層級動作，每頁至多一個 btn-primary（DESIGN-SYSTEM §6b）。沒有動作也沒有必要副標的頁不放。
+ *
+ * - subtitle：字串（走 textContent）、Node 或 Node／字串陣列（動態主體名稱用 strong 放在開頭）；
+ *   字串一律當純文字，不會被解析成 HTML。可省略（只有動作的頁）。
+ * - actions：Node 陣列，通常是 button() 產物；保留各按鈕原本的 id 與事件綁定。
+ * - help：{ content, title }，以 helpIcon 附在副標後。
+ * container 內容會被整個取代，回傳產生的 .lf-page-header（container 不存在時回傳 null）。
+ */
+export function renderPageHeader(container, { subtitle, actions = [], help } = {}) {
+    if (!container) return null;
+
+    const header = document.createElement('div');
+    header.className = 'lf-page-header';
+
+    if (subtitle || help) {
+        const text = document.createElement('p');
+        text.className = 'lf-page-header__subtitle';
+        if (Array.isArray(subtitle)) text.append(...subtitle);
+        else if (subtitle instanceof Node) text.appendChild(subtitle);
+        else if (subtitle) text.textContent = subtitle;
+        if (help) text.appendChild(helpIcon(help.content, help.title));
+        header.appendChild(text);
+    }
+
+    if (actions.length > 0) {
+        const bar = document.createElement('div');
+        bar.className = 'lf-page-header__actions';
+        bar.append(...actions);
+        header.appendChild(bar);
+    }
+
+    container.replaceChildren(header);
+    return header;
+}
+
+/**
+ * 頁籤（§8.5）：以 Bootstrap 5.3 的 Tab 外掛提供角色、aria 與鍵盤操作，這裡補上本站的配對與 hash 同步。
+ *
+ * tabsEl 內的 [data-tab] 按鈕與同層 [data-panel] 區塊以 data 值配對（多顆按鈕可共用同一個面板，例如規則頁的三個平台）。
+ * 外掛負責：tablist／tab／tabpanel 角色、aria-selected、roving tabindex、左右（上下）方向鍵與 Home／End 切換。
+ * 這裡負責：替面板與按鈕配 id、補 aria-controls、面板顯示（d-none）、面板的 aria-labelledby 跟著目前頁籤，
+ * 以及 hash 同步——hash 為 true 時，進站依網址 hash 切換對應頁籤，切換頁籤時以 replaceState 同步 hash（不觸發捲動）；
+ * 已在本頁時 hashchange 也會跟著切。
+ * onChange(name, 按鈕) 在頁籤顯示後呼叫；hash 指向目前已顯示的頁籤時同樣呼叫一次，讓頁面據以載入該頁籤的資料。
+ * 回傳 `{ show(name) }`，供頁面以程式切頁籤（不要對頁籤按鈕模擬點擊）。
+ */
+export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
+    if (!tabsEl) return null;
+    const scope = tabsEl.parentElement || document;
+    const buttons = [...tabsEl.querySelectorAll('[data-tab]')];
+    // 只認配得到按鈕的面板：同層可能還有別組頁籤的面板（例如頁面上的對話框內另有一組頁籤）
+    const panels = [...scope.querySelectorAll('[data-panel]')]
+        .filter(panel => buttons.some(btn => btn.dataset.tab === panel.dataset.panel));
+    const tabsId = tabsEl.id || 'lf-tabs';
+
+    const panelFor = name => panels.find(panel => panel.dataset.panel === name) ?? null;
+
+    // 先替每個面板與按鈕配 id、指到對應面板：外掛建立實例時就依 data-bs-target 設定面板角色
+    buttons.forEach((btn, index) => {
+        if (!btn.id) btn.setAttribute('id', `${tabsId}-tab-${index}`);
+        const panel = panelFor(btn.dataset.tab);
+        if (!panel) return;
+        if (!panel.id) panel.setAttribute('id', `${tabsId}-panel-${btn.dataset.tab}`);
+        btn.setAttribute('data-bs-toggle', 'tab');
+        btn.setAttribute('data-bs-target', '#' + escapeSelectorValue(panel.id));
+        btn.setAttribute('aria-controls', panel.id);
+    });
+    for (const btn of buttons) {
+        if (btn.getAttribute('data-bs-target')) bootstrap.Tab.getOrCreateInstance(btn);
+    }
+
+    // 頁籤顯示後同步：面板顯示、面板的標籤指向目前頁籤、hash、頁面回呼
+    const apply = (btn, { updateHash }) => {
         const name = btn.dataset.tab;
-
-        for (const link of tabsEl.querySelectorAll('[data-tab]')) {
-            link.classList.toggle('active', link === btn);
-        }
         for (const panel of panels) {
             panel.classList.toggle('d-none', panel.dataset.panel !== name);
         }
-        if (onChange) onChange(name);
+        panelFor(name)?.setAttribute('aria-labelledby', btn.id);
+        if (updateHash && hash) {
+            try {
+                if (window.history && typeof window.history.replaceState === 'function') {
+                    history.replaceState(null, '', '#' + name);
+                }
+            } catch {
+                // history.replaceState 不可用時略過
+            }
+        }
+        if (onChange) onChange(name, btn);
+    };
+
+    // 外掛的 shown.bs.tab 會冒泡到 tabsEl；event.target 是剛顯示的那顆按鈕
+    tabsEl.addEventListener('shown.bs.tab', event => {
+        const btn = event.target;
+        if (!btn?.dataset?.tab) return;
+        apply(btn, { updateHash: true });
     });
+
+    const show = name => {
+        const btn = buttons.find(b => b.dataset.tab === name && b.getAttribute('data-bs-target'));
+        if (!btn) return false;
+        if (btn.classList.contains('active')) {
+            // 外掛對已顯示的頁籤不再觸發事件；面板與回呼仍同步一次
+            apply(btn, { updateHash: false });
+        } else {
+            bootstrap.Tab.getOrCreateInstance(btn).show();
+        }
+        return true;
+    };
+
+    if (hash) {
+        const activateFromHash = () => {
+            const current = currentHashId();
+            if (current) show(current);
+        };
+        activateFromHash();
+        // 已在本頁時點到同頁的深連結（例如全站告示列的「確認並靜音」）只改 hash 不重載，要跟著切頁籤
+        window.addEventListener('hashchange', activateFromHash);
+    }
+
+    return { show };
+}
+
+/**
+ * 以程式切到 tabsEl（id）的指定頁籤，等同使用者點了那顆頁籤：外掛切換、hash 同步與 onChange 都照常。
+ * 找不到頁籤回 false。頁面不要對頁籤按鈕呼叫 `.click()`。
+ */
+export function showTab(tabsId, name) {
+    const tabsEl = document.getElementById(tabsId);
+    if (!tabsEl) return false;
+    const btn = findByData('tab', name, tabsEl);
+    if (!btn || !btn.getAttribute('data-bs-target')) return false;
+    bootstrap.Tab.getOrCreateInstance(btn).show();
+    return true;
 }
 
 /** 每頁筆數下拉的固定選項（需求：10/20/30/50/100，預設 20）*/
@@ -152,13 +308,52 @@ export const DEFAULT_PAGE_SIZE = 20;
  * 内部統一加前綴避免與其他 localStorage 使用者衝突。
  */
 export function loadPageSize(key, fallback = DEFAULT_PAGE_SIZE) {
-    const raw = localStorage.getItem(`lf.pageSize.${key}`);
+    const raw = safeStorage.get(`lf.pageSize.${key}`);
     const n = raw ? Number(raw) : NaN;
     return PAGE_SIZE_OPTIONS.includes(n) ? n : fallback;
 }
 
 export function savePageSize(key, size) {
-    localStorage.setItem(`lf.pageSize.${key}`, String(size));
+    safeStorage.set(`lf.pageSize.${key}`, String(size));
+}
+
+/**
+ * 收合區記住展開狀態（DESIGN-SYSTEM §6b：日常用不到的內容預設收合、記住使用者的選擇）。
+ * 觸發鈕用 Bootstrap 的 data-bs-toggle="collapse"；這裡只負責初始狀態、按鈕文字與 aria-expanded，
+ * 以及寫回 localStorage（鍵前綴 lf.collapse.）。localStorage 不可用（隱私模式等）時從收合開始，不擲例外。
+ */
+export function bindRememberedCollapse(collapseEl, toggleEl, key, { expandText = '展開', collapseText = '收合', header = null } = {}) {
+    if (!collapseEl || !toggleEl) return;
+    // 觸發鈕在卡片標題列內時，點標題列空白處或標題文字等同按觸發鈕（與「證據」<details> 一樣整列可點）。
+    // 標題列上的其他按鈕、連結保有自己的行為；拖曳選字放開不開合。鍵盤與輔助技術仍操作觸發鈕本身，
+    // 標題列不加 role／tabindex，避免同一個動作有兩個焦點停駐點
+    if (header) {
+        header.classList.add('lf-card__header--clickable');
+        header.addEventListener('click', event => {
+            if (event.target.closest('a, button, input, select, textarea, label, summary, [role="button"], [data-bs-toggle]')) return;
+            // 在標題列裡拖曳選字（要複製標題）不算點擊；別處殘留的選取不影響
+            const selection = globalThis.getSelection?.();
+            if (selection && String(selection).length > 0 && header.contains(selection.anchorNode)) return;
+            toggleEl.click();
+        });
+    }
+    const storageKey = `lf.collapse.${key}`;
+    const sync = expanded => {
+        toggleEl.textContent = expanded ? collapseText : expandText;
+        toggleEl.setAttribute('aria-expanded', String(expanded));
+    };
+    // 讀不到（儲存區不可用）就維持預設收合
+    const open = safeStorage.get(storageKey) === 'open';
+    // 直接帶 show 類別：載入時不播展開動畫，Bootstrap 依類別判斷目前狀態
+    collapseEl.classList.toggle('show', open);
+    sync(open);
+    const remember = expanded => {
+        sync(expanded);
+        // 記不住只影響下次預設，不影響本次操作（safeStorage 失敗時靜默略過）
+        safeStorage.set(storageKey, expanded ? 'open' : 'closed');
+    };
+    collapseEl.addEventListener('shown.bs.collapse', () => remember(true));
+    collapseEl.addEventListener('hidden.bs.collapse', () => remember(false));
 }
 
 /**
@@ -190,12 +385,34 @@ export function renderPagination(container, { page, totalPages, onPage, pageSize
     container.replaceChildren(bar);
 }
 
+/**
+ * 列表頁分頁列的標準接法：result 為 { page, total, pageSize }。換頁與改每頁筆數都呼叫
+ * onPage(page, pageSize)——頁面狀態（currentPage、pageSize）仍由頁面持有，在 onPage 內更新並重載。
+ * 換頁後捲回頁首；改每頁筆數會存回 pageSizeKey 並回到第 1 頁。
+ */
+export function renderPager(containerId, result, { pageSizeKey, onPage }) {
+    const totalPages = Math.ceil(result.total / result.pageSize);
+    renderPagination(document.getElementById(containerId), {
+        page: result.page,
+        totalPages,
+        onPage: page => {
+            onPage(page, result.pageSize);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        },
+        pageSize: result.pageSize,
+        onPageSize: size => {
+            savePageSize(pageSizeKey, size);
+            onPage(1, size);
+        }
+    });
+}
+
 function pageSizeSelect(current, options, onChange) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-page-size';
 
     const label = document.createElement('span');
-    label.className = 'text-muted small';
+    label.className = 'lf-text-meta';
     label.textContent = '每頁顯示';
 
     const select = document.createElement('select');
@@ -262,14 +479,43 @@ function buildPageNav(page, totalPages, onPage) {
     return nav;
 }
 
-/** 右下角提示。type: success | danger | warning | info */
-export function toast(message, type = 'info', delay = 4000) {
+/**
+ * 預計完成日即時檢查（回覆 modal 與交辦 modal 共用，規則只寫這一份）：
+ * change／blur 時早於今天就以 setFieldError 標出欄位（紅框、aria-invalid、aria-describedby）並在欄位下方顯示訊息。
+ * 後端另有同一條防線，這裡只是讓使用者在按送出前就看到。
+ * @param {HTMLInputElement} input type="date" 的欄位
+ * @param {HTMLElement} feedback 錯誤訊息容器（呼叫端建立並放在欄位下方，需帶 aria-live="polite"）
+ * @param {{message: string, isActive?: () => boolean}} options message＝錯誤文字；
+ *        isActive 回 false（例如狀態不需要日期）時視同通過
+ * @returns {{validate: () => boolean, clear: () => void}} validate 會順便更新畫面；回 false 代表有錯
+ */
+export function bindPastDateCheck(input, feedback, { message, isActive = () => true }) {
+    function clear() {
+        clearFieldError(input);
+    }
+    function validate() {
+        if (!isActive() || !input.value || input.value >= todayLocal()) {
+            clear();
+            return true;
+        }
+        setFieldError(input, message, { feedback });
+        return false;
+    }
+    input.addEventListener('change', validate);
+    input.addEventListener('blur', validate);
+    return { validate, clear };
+}
+
+/**
+ * 右下角提示。type: success | danger | warning | info
+ * options.link：{ href, text } 或其陣列——訊息後面附上連結（以 DOM 建立、textContent 填字）。
+ */
+export function toast(message, type = 'info', delay = 4000, options = {}) {
     let container = document.getElementById('lf-toast-container');
     if (!container) {
         container = document.createElement('div');
         container.id = 'lf-toast-container';
         container.className = 'toast-container position-fixed bottom-0 end-0 p-3';
-        container.style.zIndex = '1090';
         document.body.appendChild(container);
     }
 
@@ -288,6 +534,15 @@ export function toast(message, type = 'info', delay = 4000) {
     const bodyEl = el.querySelector('.toast-body');
     if (message instanceof Node) bodyEl.appendChild(message);
     else bodyEl.textContent = message;
+    const links = options.link ? [].concat(options.link) : [];
+    links.forEach((item, index) => {
+        bodyEl.append(index === 0 ? '　' : '、');
+        const a = document.createElement('a');
+        a.href = item.href;
+        a.className = 'text-reset fw-semibold';
+        a.textContent = item.text;
+        bodyEl.appendChild(a);
+    });
     container.appendChild(el);
 
     const toastInstance = new bootstrap.Toast(el, { delay });
@@ -300,10 +555,13 @@ export function toast(message, type = 'info', delay = 4000) {
  * message 必須**具體描述影響**（「將刪除規則 custom-xxx 及其 3 筆抑制設定」），
  * 不是「確定嗎？」——使用者要有足夠資訊才做得了決定。
  */
-export function confirmAction({ title = '請確認', message, confirmText = '確定', confirmVariant = 'danger' }) {
+export function confirmAction({ title = '請確認', message, confirmText = '確定', cancelText = '取消', confirmVariant = 'danger' }) {
     return new Promise(resolve => {
         const el = document.createElement('div');
         el.className = 'modal fade';
+        // 標題與對話框的關聯：每次呼叫產生唯一 id，避免同時開多個確認框時撞號
+        const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
+        el.setAttribute('aria-labelledby', titleId);
         el.innerHTML = `
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
@@ -313,16 +571,21 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
                     </div>
                     <div class="modal-body"><p class="mb-0"></p></div>
                     <div class="modal-footer">
-                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                        <button type="button" class="btn btn-${confirmVariant}" data-lf-confirm></button>
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" data-lf-cancel>取消</button>
+                        <button type="button" class="btn" data-lf-confirm></button>
                     </div>
                 </div>
             </div>`;
-        el.querySelector('.modal-title').textContent = title;
+        // 變動值不進 innerHTML 樣板字串（FrontendConsistencyUiTests 守門）：class 以 classList 補
+        el.querySelector('[data-lf-confirm]').classList.add(`btn-${confirmVariant}`);
+        const titleEl = el.querySelector('.modal-title');
+        titleEl.id = titleId;
+        titleEl.textContent = title;
         const body = el.querySelector('.modal-body p');
         body.textContent = message;
-        body.style.whiteSpace = 'pre-line';   // 呼叫端用換行字元排條列，textContent 不會自己換行
+        body.classList.add('lf-pre-line');   // 呼叫端用換行字元排條列，textContent 不會自己換行
         el.querySelector('[data-lf-confirm]').textContent = confirmText;
+        el.querySelector('[data-lf-cancel]').textContent = cancelText;
 
         document.body.appendChild(el);
         const modal = new bootstrap.Modal(el);
@@ -352,6 +615,9 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
     return new Promise(resolve => {
         const el = document.createElement('div');
         el.className = 'modal fade';
+        // 標題與對話框的關聯：每次呼叫產生唯一 id，避免同時開多個確認框時撞號
+        const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
+        el.setAttribute('aria-labelledby', titleId);
         el.innerHTML = `
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
@@ -366,13 +632,17 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                        <button type="button" class="btn btn-${confirmVariant}" data-lf-confirm></button>
+                        <button type="button" class="btn" data-lf-confirm></button>
                     </div>
                 </div>
             </div>`;
-        el.querySelector('.modal-title').textContent = title;
+        el.querySelector('[data-lf-confirm]').classList.add(`btn-${confirmVariant}`);
+        const titleEl = el.querySelector('.modal-title');
+        titleEl.id = titleId;
+        titleEl.textContent = title;
         el.querySelector('.modal-body p').textContent = message;
-        el.querySelector('[data-lf-reason-label]').textContent = reasonLabel;
+        // 這個對話框的原因一律必填（未填不能確認）：標籤先講，呼叫端沒寫就補上
+        el.querySelector('[data-lf-reason-label]').textContent = reasonLabel.includes('必填') ? reasonLabel : `${reasonLabel}（必填）`;
         el.querySelector('[data-lf-confirm]').textContent = confirmText;
         const textarea = el.querySelector('[data-lf-reason]');
 
@@ -380,10 +650,12 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
         const modal = new bootstrap.Modal(el);
 
         let reason = null;
+        textarea.addEventListener('input', () => clearFieldError(textarea));
         el.querySelector('[data-lf-confirm]').addEventListener('click', () => {
             const value = textarea.value.trim();
             if (!value) {
-                textarea.classList.add('is-invalid');
+                // 錯誤訊息不帶「（必填）」字樣（呼叫端的標籤可能已含）
+                setFieldError(textarea, `請填寫${reasonLabel.replace(/（必填）$/, '')}`);
                 return;
             }
             reason = value;
@@ -400,7 +672,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
 
 /**
  * 通用資訊 modal（骨架抽自 confirmAction，避免第三份動態 modal 複本）：純檢視用途，
- * 沒有確認/取消語意，只有一個關閉鈕。body 收 DOM 節點而非 HTML 字串——內容常來自
+ * 沒有確認/取消語意，只有一個關閉鈕。回傳 `{ close(), element }`，close() 以 Bootstrap 的 hide 關閉（走一般關閉流程，onClose 與焦點歸還照常）。body 收 DOM 節點而非 HTML 字串——內容常來自
  * 事件原始訊息等攻擊者可控字串，維持 textContent 純文字組裝原則（S7）。
  * size 可傳 'modal-lg' 等 Bootstrap modal-dialog 尺寸 class；fullscreen 為 true 時改用
  * modal-fullscreen（兩者擇一，同時傳入以 fullscreen 優先）。
@@ -418,10 +690,10 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
     el.setAttribute('aria-labelledby', titleId);
     el.innerHTML = `
-        <div class="modal-dialog modal-dialog-scrollable${fullscreen ? ' modal-fullscreen' : (size ? ` ${size}` : '')}">
+        <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content" tabindex="-1">
                 <div class="modal-header">
-                    <h5 class="modal-title" id="${titleId}"></h5>
+                    <h5 class="modal-title"></h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
                 </div>
                 <div class="modal-body"></div>
@@ -430,7 +702,13 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
                 </div>
             </div>
         </div>`;
-    el.querySelector('.modal-title').textContent = title;
+    // 變動值（尺寸 class、標題 id）不進 innerHTML 樣板字串，以 classList／setAttribute 補上
+    const dialogEl = el.querySelector('.modal-dialog');
+    if (fullscreen) dialogEl.classList.add('modal-fullscreen');
+    else if (size) dialogEl.classList.add(...String(size).split(/\s+/).filter(Boolean));
+    const titleEl = el.querySelector('.modal-title');
+    titleEl.setAttribute('id', titleId);
+    titleEl.textContent = title;
     if (body) el.querySelector('.modal-body').appendChild(body);
 
     document.body.appendChild(el);
@@ -455,6 +733,8 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
         if (opener instanceof HTMLElement && document.contains(opener)) opener.focus();
     });
     modal.show();
+    // 回傳關閉方法：頁面在送出成功後呼叫 close()，不必模擬點擊 [data-bs-dismiss] 按鈕
+    return { close: () => modal.hide(), element: el };
 }
 
 /**
@@ -487,16 +767,27 @@ export function trackUnsaved(form, { excludeSelector } = {}) {
  * columns: [{ key, title, className, render(row), renderHeader(), sortKey, sortDefaultDir }]
  * renderHeader()（選填）：回傳 Node 時取代 title 文字作為表頭儲存格內容——
  * 目前唯一用途是風險日詳情重點問題表的「選取」欄全選 checkbox（docs/archive/HISTORY.md #7）。
- * rowHref(row)（選填）：回傳非空字串時整列可點導向該網址——列內既有的 <a>/<button>
- * 仍照自己的行為，不被整列連結攔截。
+ * rowHref(row)（選填）：回傳非空字串時，該列在第一個沒有互動元素的儲存格放一個真正的 <a href>，
+ * 並以延伸點擊區涵蓋整列（`lf-row-link__anchor`，見 attachRowLink）——列保有 <tr> 語意，
+ * 可用 Tab 聚焦、Enter 啟用、中鍵或 Ctrl／Cmd 點擊開新分頁；列內既有的 <a>/<button> 仍照自己的行為。
  * rowDetail(row)（選填）：回傳 Node 時，該列下方多一條可展開的細節列（跨欄），
  * 點該列（避開列內連結/按鈕）即展開/收合，首欄前置一個展開箭頭。與 rowHref 互斥使用。
  * sort/onSort（選填，表格排序）：有 sortKey 的欄位表頭變成可點按鈕；點擊時以目前
  * sort（{key, dir}）算出下一個排序狀態（同欄切換 asc/desc，換欄回到 sortDefaultDir
  * ／預設 asc）並呼叫 onSort(key, dir)——切換邏輯集中在這裡，呼叫端只需套用收到的狀態，
  * 不論是重打 API（伺服器分頁頁）還是本地重排（見 sortRows）。
+ * onRowToggle（選填）：每次展開／收合都呼叫 onRowToggle(row, expanded, cell)；onRowExpand 只在首次展開呼叫一次，
+ * 需要在收合或再展開時做事（例如清掉連動高亮）就用這個；首次展開時 onRowExpand 先於它執行，內容已填好。
+ * rowKey／expandedKeys（選填，一起給）：呼叫端持有 expandedKeys（Set），表格依它決定哪些列一開始就展開，
+ * 並在展開／收合（含 toggleAllTableDetails）時同步更新——同一頁就地重繪後，使用者展開的列維持展開。
+ * truncate（選填，欄位選項）：該欄儲存格加 text-truncate 並以完整文字設 title，
+ * 過長內容（主機名、問題標籤、sensor 名稱）以省略號收斂、不撐破列高；最大寬度由
+ *樣式表的 `.lf-table-wrap td.text-truncate` 決定（不寫 inline）。
+ * caption（選填）：螢幕閱讀器用的隱藏表格標題。
+ * footer（選填）：頁尾合計列，儲存格內容陣列（字串或 Node），數量對齊 columns。
+ * 全站表格密度統一 table-sm（列高目標 36px），自建表格一律改走這裡或 buildKeyValueTable。
  */
-export function renderTable(container, { columns, rows, empty, rowHref, rowDetail, onRowExpand, sort, onSort, stickyLastColumn }) {
+export function renderTable(container, { columns, rows, empty, rowHref, rowDetail, onRowExpand, onRowToggle, sort, onSort, stickyLastColumn, caption, footer, rowKey, expandedKeys }) {
     if (!rows || rows.length === 0) {
         renderEmpty(container, empty);
         return;
@@ -508,7 +799,14 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
     wrap.className = 'lf-table-wrap' + (stickyLastColumn ? ' lf-table-wrap--sticky-action' : '');
 
     const table = document.createElement('table');
-    table.className = 'table table-hover align-middle mb-0';
+    table.className = 'table table-sm table-hover align-middle mb-0';
+
+    if (caption) {
+        const captionEl = document.createElement('caption');
+        captionEl.className = 'visually-hidden';
+        captionEl.textContent = caption;
+        table.appendChild(captionEl);
+    }
 
     const thead = document.createElement('thead');
     const headRow = document.createElement('tr');
@@ -537,14 +835,6 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
         const tr = document.createElement('tr');
 
         const href = rowHref ? rowHref(row) : null;
-        if (href) {
-            tr.classList.add('lf-row-link');
-            // 鍵盤可達（體檢 H5）：整列可點是全站主要的下鑽動線（儀表板重點問題卡、
-            // 依問題視角展開列都**沒有列內連結**），只有 click 監聽等於這些功能對
-            // 鍵盤／輔助技術使用者不存在。範本取自風險日詳情已經做對的
-            // lf-card__header--clickable（role + tabindex + Enter/Space + :focus-visible）。
-            makeRowActivatable(tr, () => { location.href = appUrl(href); });
-        }
 
         // 兩種展開：rowDetail 進頁即建好 DOM（eager）；onRowExpand 首次展開才建（lazy，
         // docs/archive/FEEDBACK-9-PLAN.md §2）——大資料量（14 天×2000 台的執行明細）不能進頁全抓。
@@ -561,6 +851,14 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             const contentNode = content instanceof Node
                 ? content
                 : document.createTextNode(content === null || content === undefined ? '' : String(content));
+
+            // 長字串截斷：省略號收斂，完整文字放 title 供滑鼠停留查看
+            if (col.truncate) {
+                td.classList.add('text-truncate');
+                const fullText = (contentNode.textContent || '').trim();
+                // 有整列連結的列：提示改由 attachRowLink 掛在連結內的 span，td 本身不帶 title
+                if (fullText && !href) td.title = fullText;
+            }
 
             // 展開箭頭放在首欄最前面，作為「這列可展開」的視覺提示。
             // 以 flex 排版包裹箭頭與內容，確保箭頭與第一行內容同列、對齊頂端——
@@ -584,6 +882,7 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             }
             tr.appendChild(td);
         }
+        if (href) attachRowLink(tr, appUrl(href));
         tbody.appendChild(tr);
 
         if (expandable) {
@@ -596,27 +895,105 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             tbody.appendChild(detailRow);
 
             let populated = !!detail;   // eager 版本一開始就已填好；lazy 版本首次展開才填
+            const key = rowKey && expandedKeys ? rowKey(row) : null;
             tr.classList.add('lf-row-expandable');
             // 展開列同樣要鍵盤可達（體檢 H5），另外補 aria-expanded 讓螢幕閱讀器
             // 知道現在是展開還是收合——只有視覺上的箭頭對輔助技術等於沒有狀態
             tr.setAttribute('aria-expanded', 'false');
-            makeRowActivatable(tr, () => {
-                const open = detailRow.classList.toggle('d-none');
-                tr.classList.toggle('lf-row-open', !open);
-                tr.setAttribute('aria-expanded', String(!open));
+            const setExpanded = open => {
+                detailRow.classList.toggle('d-none', !open);
+                tr.classList.toggle('lf-row-open', open);
+                tr.setAttribute('aria-expanded', String(open));
                 // 首次展開才呼叫 onRowExpand 填內容（之後展開/收合重用同一份 DOM）
-                if (!open && !populated && onRowExpand) {
+                if (open && !populated && onRowExpand) {
                     populated = true;
                     onRowExpand(row, cell);
                 }
-            });
+                if (key !== null) {
+                    if (open) expandedKeys.add(key);
+                    else expandedKeys.delete(key);
+                }
+            };
+            // 使用者操作的展開／收合（點列、全部展開）：每次都通知 onRowToggle
+            tr._lfSetExpanded = open => {
+                setExpanded(open);
+                if (onRowToggle) onRowToggle(row, open, cell);
+            };
+            makeRowActivatable(tr, () => tr._lfSetExpanded(detailRow.classList.contains('d-none')));
+            // 重繪前已展開的列直接展開（不是使用者這一次的操作，不通知 onRowToggle）
+            if (key !== null && expandedKeys.has(key)) setExpanded(true);
         }
     }
     table.appendChild(tbody);
+
+    if (Array.isArray(footer) && footer.length > 0) {
+        const tfoot = document.createElement('tfoot');
+        const footRow = document.createElement('tr');
+        footRow.className = 'fw-semibold table-light';
+        for (const cell of footer) {
+            const td = document.createElement('td');
+            td.appendChild(cell instanceof Node ? cell : document.createTextNode(cell === null || cell === undefined ? '' : String(cell)));
+            footRow.appendChild(td);
+        }
+        tfoot.appendChild(footRow);
+        table.appendChild(tfoot);
+    }
     wrap.appendChild(table);
 
     container.replaceChildren(wrap);
     bindScrollAffordance(wrap);
+}
+
+/**
+ * 鍵值表：兩欄（標籤／內容）的小表，外包 .lf-table-wrap，密度與 renderTable 一致（table-sm）。
+ * rows: [{ label, value }]，value 可為字串或 Node（字串一律走 textContent）。
+ * 另有兩種跨欄列供「結構化明細」使用：{ section: '標題' } 區段標題、{ text: '原文' } 整列原文。
+ * options.mono：內容欄改用等寬字並保留換行（權限異動明細的異動前／後值）。
+ * 回傳 wrap 節點，由呼叫端自行放進容器或 modal。
+ */
+export function buildKeyValueTable(rows, { mono = false } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'lf-table-wrap';
+
+    const table = document.createElement('table');
+    table.className = 'table table-sm mb-0 lf-kv-table';
+
+    const tbody = document.createElement('tbody');
+    for (const row of rows || []) {
+        const tr = document.createElement('tr');
+        if (row.section !== undefined) {
+            tr.className = 'lf-kv-row--section';
+            const th = document.createElement('th');
+            th.colSpan = 2;
+            th.className = 'lf-kv-section-header';
+            th.textContent = row.section;
+            tr.appendChild(th);
+        } else if (row.text !== undefined) {
+            tr.className = 'lf-kv-row--asis';
+            const td = document.createElement('td');
+            td.colSpan = 2;
+            td.className = 'lf-kv-asis-cell';
+            td.textContent = row.text;
+            tr.appendChild(td);
+        } else {
+            tr.className = 'lf-kv-row--kv';
+            const key = document.createElement('td');
+            key.className = 'lf-kv-key small';
+            key.textContent = row.label ?? '';
+
+            const val = document.createElement('td');
+            val.className = (mono ? 'lf-kv-val' : 'lf-kv-val lf-kv-val--plain') + ' small';
+            const value = row.value;
+            val.appendChild(value instanceof Node
+                ? value
+                : document.createTextNode(value === null || value === undefined ? '' : String(value)));
+            tr.append(key, val);
+        }
+        tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    return wrap;
 }
 
 /**
@@ -627,14 +1004,22 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
  * 可視寬僅 709px，右側的「處理概況／處理人／動作」整段在畫面外，
  * 第一次使用的人會直接認定「這個視角沒有指派功能」。
  *
- * 作法是右緣漸層陰影＋一行文字提示，捲到底自動消失。**一處改、全站表格受惠**。
+ * 作法是右緣內陰影（樣式表）＋只給輔助技術的一句文字，捲到底自動消失。**一處改、全站表格受惠**。
  * 用 class 切換而不是直接改 style：視覺細節留在 CSS，這裡只負責狀態。
  */
 function bindScrollAffordance(wrap) {
+    // 視覺上是右緣陰影（樣式表）；輔助技術讀不到陰影，另放一句只給它們的文字，跟著可捲動狀態出現
+    const srHint = document.createElement('span');
+    srHint.className = 'visually-hidden';
+    srHint.textContent = '表格可左右捲動';
+    srHint.hidden = true;
+    wrap.appendChild(srHint);
+
     const update = () => {
         // 1px 容差：捲到底時 scrollLeft 可能因為小數寬度差一點點
         const more = wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 1;
         wrap.classList.toggle('lf-table-wrap--scrollable', more);
+        srHint.hidden = !more;
     };
 
     wrap.addEventListener('scroll', update, { passive: true });
@@ -660,13 +1045,77 @@ function bindScrollAffordance(wrap) {
     update();
 }
 
+/** 列內連結不能包住的互動元素（巢狀互動元素是無效 HTML）；僅供閱讀用的 tabindex 說明句不算 */
+const ROW_INTERACTIVE_TAGS = new Set(['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'LABEL', 'SUMMARY']);
+
+function hasInteractiveDescendant(node) {
+    for (const child of node.children || []) {
+        if (ROW_INTERACTIVE_TAGS.has(child.tagName)) return true;
+        if (hasInteractiveDescendant(child)) return true;
+    }
+    return false;
+}
+
 /**
- * 讓一整列（<tr>）成為可用鍵盤操作的觸發器（體檢 H5）。
+ * 整列導向：列內放一個真正的 `<a href>`，以延伸點擊區（stretched link）涵蓋整列。
  *
- * 為什麼是 `role="button"` 而不是把整列包成 <a>：表格列裡本來就可能有自己的連結與按鈕，
- * 巢狀互動元素是無效的 HTML，螢幕閱讀器的行為也不可預期。給列一個明確的按鈕語意，
- * 列內元素保有自己的行為（下面的 closest 判斷），是既有 lf-card__header--clickable
- * 已經驗證過的作法。
+ * 為什麼不是 `role="button"` 的 <tr>：那會讓列失去表格列語意，也不能中鍵或 Ctrl 點擊開新分頁。
+ * 為什麼不是把整列包成 <a>：<tr> 不能是 <a> 的子節點，列內本來就可能有自己的連結與按鈕。
+ * 連結包在第一個沒有互動元素的儲存格內容外（可見文字即連結名稱）；每格都有互動元素時，
+ * 在首格最前面放一個空連結並以首格文字當 aria-label。延伸區與列內互動元素的疊放見 components.css。
+ */
+function attachRowLink(tr, url) {
+    tr.classList.add('lf-row-link');
+    const cells = [...tr.children];
+    const host = cells.find(td => !hasInteractiveDescendant(td));
+    const anchor = document.createElement('a');
+    anchor.className = 'lf-row-link__anchor';
+    anchor.setAttribute('href', url);
+    if (host) {
+        anchor.append(...host.childNodes);
+        host.appendChild(anchor);
+    } else if (cells.length > 0) {
+        anchor.setAttribute('aria-label', (cells[0].textContent || '').trim() || '開啟');
+        cells[0].prepend(anchor);
+    }
+    for (const td of cells) attachTruncateTitle(td, url, td === host ? anchor : null);
+}
+
+/**
+ * 整列連結的列裡，截斷欄的完整文字掛在格內一個帶 title 的 span 上，而不是 <td>：
+ * 帶 title 的 <td> 不能抬到延伸點擊區之上（會把延伸區切成只剩一格），但 span 必須在 <a> 之內，
+ * 點截斷文字才照樣是原生導向。連結所在格直接用主連結；其他格包一個次要連結
+ * （同 href、不進 Tab 順序）。次要連結不設 aria-hidden：被搬進去的是儲存格的真實內容，藏起來螢幕閱讀器就讀不到這一格。
+ * 格內有互動元素時不包（連結不能包住按鈕），title 留在 td——這時 td 不會被抬起，提示只在延伸區沒蓋住處出現；
+ * 目前沒有表格同時有截斷欄與格內互動元素，新增時要另外處理。
+ */
+function attachTruncateTitle(td, url, hostAnchor) {
+    if (!td.classList.contains('text-truncate')) return;
+    const fullText = (td.textContent || '').trim();
+    if (!fullText) return;
+    if (!hostAnchor && hasInteractiveDescendant(td)) {
+        td.title = fullText;
+        return;
+    }
+    const span = document.createElement('span');
+    span.title = fullText;
+    if (hostAnchor) {
+        span.append(...hostAnchor.childNodes);
+        hostAnchor.appendChild(span);
+        return;
+    }
+    const link = document.createElement('a');
+    link.className = 'lf-row-link__text';
+    link.setAttribute('href', url);
+    link.setAttribute('tabindex', '-1');
+    span.append(...td.childNodes);
+    link.appendChild(span);
+    td.appendChild(link);
+}
+
+/**
+ * 讓可展開的列（<tr>）可用鍵盤操作（體檢 H5）。列內元素保有自己的行為（下面的 closest 判斷）。
+ * 導向型的整列連結不走這裡，見 attachRowLink。
  *
  * Space 要 preventDefault：不擋的話瀏覽器會把它當成捲動頁面，使用者按下去畫面往下跳一屏。
  */
@@ -738,6 +1187,11 @@ export function toggleAllTableDetails(container, expand) {
         : Array.from(rows).some(r => r.getAttribute('aria-expanded') !== 'true');
 
     for (const tr of rows) {
+        // renderTable 建的列走它自己的切換（同步 expandedKeys、lazy 內容、onRowToggle）
+        if (tr._lfSetExpanded) {
+            if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand);
+            continue;
+        }
         const detailRow = tr.nextElementSibling;
         if (!detailRow || !detailRow.classList.contains('lf-row-detail')) continue;
 
@@ -768,6 +1222,8 @@ export function sortRows(rows, columns, sort) {
         if (va == null && vb == null) return 0;
         if (va == null) return -1;
         if (vb == null) return 1;
+        // 兩邊都是字串走語系比較（中文順序、"9" 排在 "10" 前）；其餘（數字、日期物件）維持原比較
+        if (typeof va === 'string' && typeof vb === 'string') return compareText(va, vb);
         if (va < vb) return -1;
         if (va > vb) return 1;
         return 0;
@@ -793,6 +1249,8 @@ export function renderChips(container, { items, attr, activeValues, multi = true
         btn.className = 'lf-chip';
         btn.dataset[attr] = item.value;
         if (active.has(item.value)) btn.classList.add('active');
+        btn.setAttribute('aria-pressed', active.has(item.value) ? 'true' : 'false');
+        if (item.ariaLabel) btn.setAttribute('aria-label', item.ariaLabel);
         if (item.disabled) btn.disabled = true;
         if (item.title) btn.title = item.title;
 
@@ -809,13 +1267,18 @@ export function renderChips(container, { items, attr, activeValues, multi = true
 
         btn.addEventListener('click', () => {
             if (!multi) {
-                for (const other of container.querySelectorAll('.lf-chip')) other.classList.remove('active');
+                for (const other of container.querySelectorAll('.lf-chip')) {
+                    other.classList.remove('active');
+                    other.setAttribute('aria-pressed', 'false');
+                }
                 btn.classList.add('active');
+                btn.setAttribute('aria-pressed', 'true');
                 onToggle(item.value, true);
                 return;
             }
             const nowActive = !btn.classList.contains('active');
             btn.classList.toggle('active', nowActive);
+            btn.setAttribute('aria-pressed', nowActive ? 'true' : 'false');
             onToggle(item.value, nowActive);
         });
 
@@ -824,7 +1287,10 @@ export function renderChips(container, { items, attr, activeValues, multi = true
 }
 
 /** 空狀態（§8.6-5）：不留白畫面，要說明「接下來該做什麼」 */
-export function renderEmpty(container, { title = '尚無資料', hint = '', icon: iconName = 'inbox' } = {}) {
+export function renderEmpty(container, { title, hint = '', icon: iconName = 'inbox' } = {}) {
+    // 標題必填：全站規定空狀態要寫明「是什麼資料」為空（沒有篩選寫「尚無＿＿」、篩選後寫「沒有符合條件的＿＿」），
+    // 不提供泛用預設值；漏給的呼叫端在主控台出聲，畫面退回不指名的說法
+    if (!title) console.warn('renderEmpty：未提供 title，請寫明是什麼資料為空');
     const el = document.createElement('div');
     el.className = 'lf-empty';
 
@@ -837,13 +1303,36 @@ export function renderEmpty(container, { title = '尚無資料', hint = '', icon
 
     const titleEl = document.createElement('div');
     titleEl.className = 'lf-empty__title';
-    titleEl.textContent = title;
+    titleEl.textContent = title || '目前沒有可顯示的項目';
     el.appendChild(titleEl);
 
     if (hint) {
         const hintEl = document.createElement('div');
         hintEl.textContent = hint;
         el.appendChild(hintEl);
+    }
+
+    container.replaceChildren(el);
+}
+
+/** 載入失敗與真正沒有資料分開呈現；重試保持在原位置，不丟失使用者所在的視角。 */
+export function renderError(container, { message = '載入失敗，請再試一次。', onRetry } = {}) {
+    const el = document.createElement('div');
+    el.className = 'lf-error';
+    el.setAttribute('role', 'alert');
+
+    const title = document.createElement('div');
+    title.className = 'fw-semibold';
+    title.textContent = message;
+    el.appendChild(title);
+
+    if (typeof onRetry === 'function') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm btn-outline-danger mt-2';
+        button.textContent = '重試';
+        button.addEventListener('click', () => onRetry());
+        el.appendChild(button);
     }
 
     container.replaceChildren(el);
@@ -860,6 +1349,10 @@ export function renderEmpty(container, { title = '尚無資料', hint = '', icon
  *
  * 用法：把整段載入流程包起來，失敗時把骨架列換成可理解的失敗狀態。
  * containers 可給單一容器或容器陣列（一頁多塊骨架時全部一起收掉）。
+ *
+ * 失敗狀態附「重試」鈕（回饋第 45 輪 B7）：載入失敗的下一步過去只有「請重新整理頁面」，
+ * 而整頁重載會丟掉使用者已經設好的篩選條件。重試只重跑同一段載入流程，先回到骨架狀態
+ * 再跑——否則按下去畫面毫無變化，使用者無從判斷有沒有反應。
  */
 export async function guardLoad(containers, fn, { backLink } = {}) {
     try {
@@ -868,11 +1361,18 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
         // 404 與其他失敗要分開講（體檢 M1）：「請重新整理再試」對「這筆不存在」永遠不會成功，
         // 是誤導。後端一律回可直接顯示的中文（如「找不到這個使用者，可能已被刪除。」），
         // 過去被一視同仁的文案吞掉、只剩幾秒就消失的 toast。
+        // 資料量超過上限（413）同理：重新整理不會好，顯示後端的白話說明（下一步寫在說明裡）；重試保留
         const notFound = error?.status === 404;
+        const tooLarge = error?.status === 413;
         const state = notFound
             ? {
                 title: '找不到資料',
                 hint: error.message || '這筆資料可能已被刪除。',
+                icon: 'exclamation-triangle'
+            }
+            : tooLarge ? {
+                title: '無法完成',
+                hint: error.message || '資料量超過系統可處理的範圍，請聯絡系統管理員。',
                 icon: 'exclamation-triangle'
             }
             : {
@@ -888,6 +1388,9 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
             if (index === 0) {
                 renderEmpty(container, state);
                 if (notFound && backLink) container.appendChild(backLinkNode(backLink));
+                // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
+                // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
+                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink }));
             } else {
                 container.replaceChildren();
             }
@@ -897,6 +1400,23 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
         console.error('[load]', error);
         return undefined;
     }
+}
+
+/**
+ * 可重試失敗狀態底下的「重試」鈕：按下先把所有容器換回骨架列（立即的視覺回饋），
+ * 再重跑同一段載入流程——重跑一樣走 guardLoad，因此重試再失敗仍會得到可重試的狀態。
+ */
+function retryNode(containers, fn, options) {
+    const wrap = document.createElement('div');
+    wrap.className = 'mt-3';
+    wrap.appendChild(button('重試', {
+        icon: 'arrow-counterclockwise',
+        onClick: () => {
+            [containers].flat().filter(Boolean).forEach(container => renderLoading(container));
+            guardLoad(containers, fn, options);
+        }
+    }));
+    return wrap;
 }
 
 /** 404 空狀態底下的「返回清單」出口——錯誤狀態一定要給得出下一步（優先序 8 Error Recovery） */
@@ -911,6 +1431,15 @@ function backLinkNode({ href, text = '返回清單' }) {
     return wrap;
 }
 
+/**
+ * 執行期讀取 CSS 變數（設計 token）：顏色只在樣式表定義一次，圖表與 style 直塗的地方
+ * （吃不到 CSS class）一律走這裡，不再各自寫死色值。fallback 只在變數不存在時使用。
+ */
+export function cssVar(name, fallback = '') {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value || fallback;
+}
+
 /** 載入中的骨架列（§8.6-6） */
 export function renderLoading(container, rows = 4) {
     const el = document.createElement('div');
@@ -918,7 +1447,7 @@ export function renderLoading(container, rows = 4) {
     for (let i = 0; i < rows; i++) {
         const bar = document.createElement('div');
         bar.className = 'lf-skeleton mb-2';
-        bar.style.width = `${70 + Math.random() * 30}%`;
+        bar.style.setProperty('--lf-skeleton-width', `${70 + Math.random() * 30}%`);
         el.appendChild(bar);
     }
     container.replaceChildren(el);
@@ -936,7 +1465,7 @@ export function renderLoading(container, rows = 4) {
  */
 export function renderSpinner(container, text = '載入中…') {
     const el = document.createElement('div');
-    el.className = 'text-muted small d-flex align-items-center gap-2';
+    el.className = 'lf-text-meta d-flex align-items-center gap-2';
 
     const spinner = document.createElement('span');
     spinner.className = 'spinner-border spinner-border-sm';
@@ -948,6 +1477,20 @@ export function renderSpinner(container, text = '載入中…') {
 
     el.append(spinner, label);
     container.replaceChildren(el);
+}
+
+/**
+ * 更新既有 spinner 的文字（回饋第 45 輪 A4）：runs.js 的回填與 prtg-admin.js 的探測原本各
+ * 自有一份逐行相同的實作。輪詢中只換文字節點、不重建 spinner，避免每次輪詢動畫從頭重置
+ * 而閃爍；容器內還沒有 spinner 時（第一次）才走 renderSpinner 整塊重畫。
+ */
+export function setSpinnerText(container, text) {
+    if (!container.querySelector('.spinner-border')) {
+        renderSpinner(container, text);
+        return;
+    }
+    const label = container.querySelector('span:last-child');
+    if (label) label.textContent = text;
 }
 
 /**
@@ -965,7 +1508,7 @@ export function checkboxList(container, items, emptyHint, options) {
 
     if (items.length === 0) {
         const hint = document.createElement('div');
-        hint.className = 'text-muted small';
+        hint.className = 'lf-text-meta';
         hint.textContent = emptyHint;
         container.appendChild(hint);
         return;
@@ -995,7 +1538,7 @@ export function checkboxList(container, items, emptyHint, options) {
     let noMatchHint = null;
     if (filterable) {
         noMatchHint = document.createElement('div');
-        noMatchHint.className = 'text-muted small d-none';
+        noMatchHint.className = 'lf-text-meta d-none';
         noMatchHint.textContent = '沒有符合的項目';
         listRoot.appendChild(noMatchHint);
     }
@@ -1052,6 +1595,8 @@ export function checkboxList(container, items, emptyHint, options) {
  *   noneLabel   空選項文字
  *   pinnedNames 置頂並標「（負責人）」的 displayName 集合（改派最常選負責人）
  *   onChange    select 值變更時回呼（帶新的 value 字串；篩選本身不觸發）
+ * 選項物件若帶 badges（字串陣列），選項文字後以「・」接上；有帶 badges 的清單視為後端已排序，
+ * 只做「負責人置頂」的穩定排序、不再依顯示名稱重排。不帶 badges 時行為不變。
  * @returns {{ element: HTMLElement, getValue: () => string, select: HTMLSelectElement }}
  */
 export function searchableUserSelect(users, { selectedId = null, includeNone = false, noneLabel = '（未指派）', pinnedNames = [], onChange } = {}) {
@@ -1064,8 +1609,7 @@ export function searchableUserSelect(users, { selectedId = null, includeNone = f
 
     const search = document.createElement('input');
     search.type = 'text';
-    search.className = 'form-control';
-    search.style.flex = '0 1 40%';
+    search.className = 'form-control lf-flex-search';
     search.placeholder = '篩選…';
     search.autocomplete = 'off';
 
@@ -1073,17 +1617,20 @@ export function searchableUserSelect(users, { selectedId = null, includeNone = f
     select.className = 'form-select';
 
     const pinned = new Set(pinnedNames);
+    const serverOrdered = users.some(u => Array.isArray(u.badges));
     const sorted = [...users].filter(u => u.active).sort((a, b) => {
         const ap = pinned.has(a.displayName) ? 0 : 1;
         const bp = pinned.has(b.displayName) ? 0 : 1;
-        return ap - bp || a.displayName.localeCompare(b.displayName, 'zh-TW');
+        if (serverOrdered) return ap - bp;
+        return ap - bp || compareText(a.displayName, b.displayName);
     });
 
     let currentValue = selectedId != null ? String(selectedId) : '';
 
     function optionLabel(user) {
         const base = formatUserName(user.displayName, user.account);
-        return pinned.has(user.displayName) ? `${base}（負責人）` : base;
+        const text = pinned.has(user.displayName) ? `${base}（負責人）` : base;
+        return Array.isArray(user.badges) && user.badges.length > 0 ? `${text}・${user.badges.join('・')}` : text;
     }
 
     function renderOptions() {
@@ -1123,20 +1670,96 @@ export function searchableUserSelect(users, { selectedId = null, includeNone = f
 }
 
 /**
+ * 手動派工人選（`POST /api/work-orders/candidates` 的回傳）轉成 searchableUserSelect 的選項。
+ * 後端已排序，標記規則在這裡單點定義，三個派工入口共用。
+ */
+export function candidatesToUserOptions(candidates) {
+    return (candidates || []).map(c => {
+        const badges = [];
+        if (c.recentlyResolvedSameIssue) badges.push('最近處理過');
+        badges.push(c.activeLoad > 0 ? `進行中 ${c.activeLoad} 台` : '目前沒有進行中');
+        if (c.hiddenHostCount > 0) badges.push(`看不到 ${c.hiddenHostCount} 台（將以交辦授與補上）`);
+        if (c.hasEmail === false) badges.push('沒有 email');
+        if (c.paused) badges.push('暫停接單');
+        return { userId: c.userId, account: c.account, displayName: c.displayName, active: true, badges };
+    });
+}
+
+/**
+ * 主機伺服器端搜尋（唯一一份「debounce＋請求序號」）：打 `GET /api/admin/hosts`（該端點本來就是
+ * 伺服器端分頁），只取回前 `pageSize`（預設 50）筆命中結果。搜尋式下拉與 PRTG 維護頁的勾選清單共用，
+ * 慢回應不會蓋掉較新的結果（序號比對，丟棄過期回應）。
+ *
+ * @param {object} opts
+ *   platform  'windows' | 'linux' | null（null＝不限作業系統，不帶 os 參數）
+ *   status    /api/admin/hosts 的 status 篩選（例 'assignable'＝啟用且未合併），null＝不帶
+ *   delay     輸入後等待毫秒數（debounce），預設 300
+ *   pageSize  每次取回筆數，預設 50
+ *   onResult  (result: PagedResult, keyword) => void，只在仍是最新請求時呼叫
+ *   onError   (error) => void，同上
+ * @returns {{ search: (keyword: string) => void, run: (keyword: string) => Promise<object|null>,
+ *             setPlatform: (platform: string|null) => void, cancel: () => void }}
+ * run 回傳該次結果；失敗或已被更新的請求取代時回傳 null。
+ */
+export function createHostSearcher({ platform = null, status = null, delay = 300, pageSize = 50, onResult, onError } = {}) {
+    const seq = createSeqGuard();
+    let timer = null;
+    let currentPlatform = platform;
+
+    async function run(keyword) {
+        clearTimeout(timer);
+        timer = null;
+        const id = seq.next(); // 只採用「目前為止最新發出」的請求結果
+        const params = new URLSearchParams({ query: keyword, pageSize: String(pageSize) });
+        if (currentPlatform) params.set('os', currentPlatform);
+        if (status) params.set('status', status);
+        try {
+            const result = await api.get(`/api/admin/hosts?${params.toString()}`, { silent: true });
+            if (!seq.isCurrent(id)) return null; // 更新的請求已發出，這筆是過期回應，丟棄
+            onResult?.(result, keyword);
+            return result;
+        } catch (error) {
+            if (!seq.isCurrent(id)) return null;
+            onError?.(error);
+            return null;
+        }
+    }
+
+    return {
+        search(keyword) {
+            clearTimeout(timer);
+            timer = setTimeout(() => run(keyword), delay);
+        },
+        run,
+        setPlatform(newPlatform) { currentPlatform = newPlatform; },
+        cancel() {
+            clearTimeout(timer);
+            timer = null;
+            seq.next(); // 讓在途請求變成過期
+        }
+    };
+}
+
+/**
  * 伺服器端搜尋型主機選取器（回饋十五輪 R2）：取代「一次拉單頁上限 200 筆」的做法——
  * 2000 台規模下這個上限讓 90% 的主機選不到，而且失敗方式是靜默的（下拉裡就是沒有那台）。
  * 與 {@link searchableUserSelect} 的差異是查詢方式：使用者清單通常不大，可以整批載入後
- * 純前端篩選；主機清單量級不同，改成輸入時 debounce 打 /api/admin/hosts（該端點本來就是
- * 伺服器端分頁，這裡只是多帶 query／os 兩個既有參數），只取回前 50 筆命中結果。
+ * 純前端篩選；主機清單量級不同，改成輸入時 debounce 打 /api/admin/hosts（見 {@link createHostSearcher}），
+ * 只取回前 50 筆命中結果。
  *
  * @param {object} opts
- *   platform     'windows' | 'linux'，對應 /api/admin/hosts 的 os 參數
- *   selectedHost 預選主機（{ hostName, displayName } 或 null）
- *   onChange     select 值變更時回呼（帶新的 hostName 字串）
- * @returns {{ element: HTMLElement, getValue: () => string, select: HTMLSelectElement,
+ *   platform     'windows' | 'linux'，對應 /api/admin/hosts 的 os 參數；null＝不限（預設 'windows'）
+ *   selectedHost 預選主機（{ hostName, displayName, hostId } 或 null）
+ *   onChange     select 值變更時回呼（帶新的值字串）
+ *   valueField   選項值取哪個欄位：'hostName'（預設）或 'hostId'
+ *   showIp       選項文字附 IP（預設 false）
+ *   status       /api/admin/hosts 的 status 篩選（預設不帶）
+ *   delay        debounce 毫秒數（預設 300）
+ * @returns {{ element: HTMLElement, getValue: () => string, select: HTMLSelectElement, search: HTMLInputElement,
  *             reset: (platform: string, selectedHost?: object|null) => void }}
  */
-export function searchableHostSelect({ platform = 'windows', selectedHost = null, onChange } = {}) {
+export function searchableHostSelect({ platform = 'windows', selectedHost = null, onChange,
+    valueField = 'hostName', showIp = false, status = null, delay = 300 } = {}) {
     const outer = document.createElement('div');
 
     const wrap = document.createElement('div');
@@ -1144,8 +1767,7 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
 
     const search = document.createElement('input');
     search.type = 'text';
-    search.className = 'form-control';
-    search.style.flex = '0 1 40%';
+    search.className = 'form-control lf-flex-search';
     search.placeholder = '輸入主機名稱、顯示名稱或 IP 搜尋…';
     search.autocomplete = 'off';
 
@@ -1158,21 +1780,20 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
     wrap.append(search, select);
     outer.append(wrap, hint);
 
-    let currentPlatform = platform;
-    let currentValue = selectedHost?.hostName ?? '';
+    const keyOf = host => String(host[valueField] ?? '');
+    let currentValue = selectedHost ? keyOf(selectedHost) : '';
     // 目前選中的主機——即使最新一次搜尋結果沒有它也保留這個選項，否則一打字就把
     // select.value 靜默改掉（同 searchableUserSelect 保留目前選中人的理由）
     let pinned = selectedHost;
     let lastShown = [];
-    let debounceTimer = null;
-    let requestSeq = 0; // 避免慢回應蓋掉快回應：只採用「目前為止最新發出」的那個請求結果
 
     function optionLabel(host) {
-        return host.displayName ? `${host.hostName}（${host.displayName}）` : host.hostName;
+        const name = host.displayName ? `${host.hostName}（${host.displayName}）` : host.hostName;
+        return showIp && host.ipAddress ? `${name} (${host.ipAddress})` : name;
     }
 
     function renderOptions(hosts, total) {
-        lastShown = pinned && !hosts.some(h => h.hostName === pinned.hostName) ? [pinned, ...hosts] : hosts;
+        lastShown = pinned && !hosts.some(h => keyOf(h) === keyOf(pinned)) ? [pinned, ...hosts] : hosts;
 
         select.replaceChildren();
         const placeholder = document.createElement('option');
@@ -1181,7 +1802,7 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
         select.appendChild(placeholder);
         for (const host of lastShown) {
             const opt = document.createElement('option');
-            opt.value = host.hostName;
+            opt.value = keyOf(host);
             opt.textContent = optionLabel(host);
             select.appendChild(opt);
         }
@@ -1191,43 +1812,33 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
             : total > hosts.length ? `共 ${total} 台，輸入關鍵字縮小範圍` : `共 ${total} 台`;
     }
 
-    async function runSearch(keyword) {
-        const seq = ++requestSeq;
-        try {
-            const result = await api.get(
-                `/api/admin/hosts?query=${encodeURIComponent(keyword)}&os=${encodeURIComponent(currentPlatform)}&pageSize=50`,
-                { silent: true });
-            if (seq !== requestSeq) return; // 更新的請求已發出，這筆是過期回應，丟棄
-            renderOptions(result.items, result.total);
-        } catch {
-            if (seq !== requestSeq) return;
-            hint.textContent = '主機清單載入失敗，可稍後重試';
-        }
-    }
-
-    search.addEventListener('input', () => {
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => runSearch(search.value.trim()), 300);
+    const searcher = createHostSearcher({
+        platform, status, delay,
+        onResult: result => renderOptions(result.items, result.total),
+        onError: () => { hint.textContent = '主機清單載入失敗，可稍後重試'; }
     });
+
+    search.addEventListener('input', () => searcher.search(search.value.trim()));
     select.addEventListener('change', () => {
         currentValue = select.value;
-        pinned = lastShown.find(h => h.hostName === currentValue) ?? null;
+        pinned = lastShown.find(h => keyOf(h) === currentValue) ?? null;
         onChange?.(currentValue);
     });
 
-    runSearch('');
+    searcher.run('');
 
     return {
         element: outer,
         getValue: () => select.value,
         select,
+        search,
         // 平台切換時重置（Windows／Linux 規則各自的主機清單不同，見 rules.js 的抑制 modal）
         reset(newPlatform, newSelectedHost = null) {
-            currentPlatform = newPlatform;
-            currentValue = newSelectedHost?.hostName ?? '';
+            searcher.setPlatform(newPlatform);
+            currentValue = newSelectedHost ? keyOf(newSelectedHost) : '';
             pinned = newSelectedHost;
             search.value = '';
-            runSearch('');
+            searcher.run('');
         }
     };
 }
@@ -1250,47 +1861,365 @@ export function labelValue(label, value, { labelClass = 'text-muted' } = {}) {
 }
 
 /**
- * KPI 統計卡（dashboard.js/reports.js 原本各自手刻一份）：col 內的可選連結卡片，
- * 大數字＋說明文字，variant 控制數字顏色、hint 當 title 提示、extra 可附加額外內容
- * （例如 reports.js 的與前期對比徽章）。centered=false 供 reports.js 的靠左版型使用。
+ * KPI 卡列（唯一出口）：分組、等高、限寬。各頁不得再自己用「col-6 col-lg-3 ＋ 單張卡」排 KPI（FrontendConsistencyUiTests 守門）。
+ *
+ * groups：`[{ title?, cards: [{ value, label, variant?, url?, onClick?, sub?, title? }] }]`
+ * - sub：可見副標（字串或 Node）；title：完整說明（卡片 title 屬性，副標被截斷時用）。
+ * - detail：副標下方的可見補充文字（字串，不截斷、可換行；例如未回報主機名單）。沒給就不產生節點，其他卡的結構與高度不變。
+ * - 沒有卡的組不輸出；所有組都沒有卡時回傳空容器，由呼叫端決定要不要顯示。
+ * - singleRow：各組排在同一排依卡數分寬、卡片撐滿（搭配 core/reveal.js 只顯示第一排的頁面用）。
+ * - 每張卡一律有副標列（沒有副標時是空佔位，保留一行高度）——這是「同列等高」的結構前提，
+ *   不能靠 min-height 補丁。有 url 的卡整張是 <a>（href 經 appUrl）；hover 只變陰影與邊框，不位移。
+ * 外部字串一律 textContent，不當 HTML 解析。
  */
-export function statCard({ value, label, variant, url, hint, centered = true, extra }) {
-    const inner = document.createElement(url ? 'a' : 'div');
-    inner.className = 'lf-stat';
-    if (url) inner.href = appUrl(url);
+export function kpiStrip(groups, { singleRow = false } = {}) {
+    const strip = document.createElement('div');
+    strip.className = singleRow ? 'lf-kpi-strip lf-kpi-strip--row' : 'lf-kpi-strip';
 
-    const box = document.createElement('div');
-    box.className = 'lf-card h-100' + (url ? ' lf-card--clickable' : '');
-    if (hint) box.title = hint;
+    for (const group of groups ?? []) {
+        const cards = (group?.cards ?? []).filter(Boolean);
+        if (cards.length === 0) continue;
 
-    const body = document.createElement('div');
-    body.className = centered ? 'lf-card__body text-center' : 'lf-card__body';
+        const section = document.createElement('section');
+        // 各組依卡片數比例分寬：以 class 帶卡數（CSS 的 --lf-kpi-count），不寫 inline style；上限 6 以上同一級
+        section.className = `lf-kpi-group lf-kpi-group--n${Math.min(cards.length, 6)}`;
 
-    const valueEl = document.createElement('div');
-    valueEl.className = variant ? `lf-stat__value text-${variant}` : 'lf-stat__value';
-    valueEl.textContent = value;
+        if (group.title) {
+            const titleEl = document.createElement('h2');
+            titleEl.className = 'lf-kpi-group__title';
+            titleEl.textContent = group.title;
+            if (group.help) titleEl.appendChild(group.help);
+            section.appendChild(titleEl);
+        }
 
-    const labelEl = document.createElement('div');
-    labelEl.className = 'lf-stat__label';
-    labelEl.textContent = label;
+        const grid = document.createElement('div');
+        grid.className = 'lf-kpi-grid';
 
-    body.append(valueEl, labelEl);
-    if (extra) body.appendChild(extra);
+        for (const card of cards) {
+            const el = document.createElement(card.url ? 'a' : 'div');
+            el.className = card.url ? 'lf-kpi-card lf-kpi-card--link' : 'lf-kpi-card';
+            if (card.url) el.href = appUrl(card.url);
+            // onClick：就地套用（不換頁）；仍保留 url 讓中鍵／新分頁可用，一般點擊攔下改走 onClick
+            if (typeof card.onClick === 'function') {
+                el.addEventListener('click', event => {
+                    event.preventDefault();
+                    card.onClick(event);
+                });
+            }
+            const fullText = card.title || (typeof card.sub === 'string' ? card.sub : '');
+            if (fullText) el.title = fullText;
 
-    box.appendChild(body);
-    inner.appendChild(box);
-    return inner;
+            const valueEl = document.createElement('div');
+            // 數字顏色走 KPI 自己的修飾類別（danger＝風險狀態紅、warning＝琥珀、secondary＝次要灰），不借 Bootstrap 的 text-* 工具類
+            valueEl.className = card.variant ? `lf-stat__value lf-stat__value--${card.variant}` : 'lf-stat__value';
+            valueEl.textContent = card.value;
+
+            const labelEl = document.createElement('div');
+            labelEl.className = 'lf-stat__label';
+            labelEl.textContent = card.label;
+
+            const subEl = document.createElement('div');
+            subEl.className = 'lf-kpi-card__sub';
+            if (card.sub !== undefined && card.sub !== null && card.sub !== '') {
+                if (typeof card.sub === 'string') subEl.textContent = card.sub;
+                else subEl.appendChild(card.sub);
+            }
+
+            el.append(valueEl, labelEl, subEl);
+            if (typeof card.detail === 'string' && card.detail !== '') {
+                const detailEl = document.createElement('div');
+                detailEl.className = 'lf-kpi-card__detail lf-text-meta lf-break-anywhere';
+                detailEl.textContent = card.detail;
+                el.appendChild(detailEl);
+            }
+            grid.appendChild(el);
+        }
+
+        section.appendChild(grid);
+        strip.appendChild(section);
+    }
+
+    return strip;
 }
 
 /** 送出中的按鈕狀態：disable 防連點（§8.6-6） */
 export function withBusy(button, busyText) {
-    const original = button.innerHTML;
+    // 已在忙碌中再呼叫：不重複保存（否則保存到的是 spinner，還原後按鈕文字就不見了）
+    if (button.dataset.lfBusy === '1') return () => {};
+    button.dataset.lfBusy = '1';
+    // 保存原本的子節點（含文字節點）而不是 innerHTML 字串：還原時放回同一批節點，不經 HTML 解析
+    const original = Array.from(button.childNodes);
     button.disabled = true;
     if (busyText) {
-        button.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span>${busyText}`;
+        // DOM 組裝：busyText 走文字節點，不當 HTML 解析
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner-border spinner-border-sm me-2';
+        button.replaceChildren(spinner, document.createTextNode(busyText));
     }
     return () => {
         button.disabled = false;
-        button.innerHTML = original;
+        delete button.dataset.lfBusy;
+        if (busyText) button.replaceChildren(...original);
     };
+}
+
+/**
+ * 讀多行文字欄位：一行一項，去空白行。元素不存在回空陣列。
+ * 設定類頁面共用（白名單、objid 清單、指定主機清單都是這個形狀）。
+ */
+export function collectLines(id) {
+    const el = document.getElementById(id);
+    if (!el) return [];
+    return el.value.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+}
+
+/**
+ * 讀數字欄位：空白或非數字回預設值。元素不存在也回預設值。
+ * **空白要回預設值而不是 0**——`Number('')` 是 0，直接轉會把清空的 CPU 門檻存成 0。
+ */
+export function numberOr(id, fallback) {
+    const raw = document.getElementById(id)?.value ?? '';
+    if (raw.trim() === '') return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+/** 設定類頁面的「最後更新」提示列（誰在何時改過）；el 不存在時略過 */
+export function renderUpdatedAt(el, settings) {
+    if (!el) return;
+    if (!settings.updatedAt) {
+        el.textContent = '尚未有人更新過（目前為系統預設值）。';
+        return;
+    }
+    el.textContent = `最後更新：${formatDateTime(settings.updatedAt)}` +
+        (settings.updatedByAccount ? `　更新者：${formatUserName(settings.updatedByDisplayName, settings.updatedByAccount)}` : '');
+}
+
+/**
+ * 分析執行中提示：AI 對話／問答與批次分析共用同一個模型的序列請求佇列，執行中時回應會明顯變慢。
+ * 面板顯示當下查一次，不輪詢；查詢失敗就隱藏提示。hintEl 不存在時略過。
+ */
+export async function loadRunHint(hintEl) {
+    if (!hintEl) return;
+    try {
+        const activity = await api.get('/api/run-activity', { silent: true });
+        hintEl.classList.toggle('d-none', !activity?.isRunning);
+    } catch {
+        hintEl.classList.add('d-none');
+    }
+}
+
+/**
+ * 確認後解除一條問題靜音（DELETE 同一個端點），回傳是否已解除。
+ * 取消或失敗回 false（錯誤已由 api.js 顯示）；成功後的重整動作由呼叫的頁面自己接手。
+ */
+export async function confirmAndClearMute(rule) {
+    // 恢復通知要不要寄取決於交辦單通知開關：依設定說明，不承諾不一定寄出的信
+    const notifyText = mailNotifyText(await getDisplaySettings(),
+        '進行中交辦單的處理人會在下一封交辦摘要收到恢復通知',
+        '目前未啟用交辦單通知，進行中交辦單的處理人不會收到恢復通知，請自行告知');
+    const confirmed = await confirmAction({
+        title: '解除靜音',
+        message: `解除後這個問題會立刻恢復告警與待辦；解除前的日子仍維持已有結論。${notifyText}；已代為結案的單不會重開。`,
+        confirmText: '解除',
+        confirmVariant: 'danger'
+    });
+    if (!confirmed) return false;
+
+    try {
+        await api.delete(`/api/admin/issue-owners/${encodeURIComponent(rule.sourceName)}/${rule.eventId}/mute`);
+        toast('已解除靜音', 'success');
+        return true;
+    } catch {
+        // 錯誤已由 api.js 顯示
+        return false;
+    }
+}
+
+/**
+ * 清單頁「勾選列＋表頭全選＋選取列」的共用實作（伺服器端分頁、勾選跨頁保留）。
+ *
+ * - keyOf(item)：選取鍵；isSelectable(item)：該列能不能勾；getPageItems()：目前這一頁的列
+ *   （全選與表頭三態只看本頁可勾選的列）。
+ * - labels：{ row, all } 為列／表頭勾選框的 title；bar：{ barId, countId, unit } 為選取列與計數文字（「已選 N {unit}」）。
+ * - onSelectAll()：全選／取消全選後的重繪（頁面通常傳自己的 render）。
+ * - onChange()：勾選集合有變（逐列、全選、清除）時呼叫，供頁面同步按鈕狀態（選用）。
+ * 回傳的 selected 是 key → 列物件的 Map，由頁面持有並直接讀取（批次動作取 keys()／values()）；
+ * 批次動作成功或篩選改變時用 clear() 清空（同步選取列與表頭狀態）。
+ */
+export function createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange }) {
+    const selected = new Map();
+    let headerCheckboxEl = null;
+
+    function renderBar() {
+        const barEl = document.getElementById(bar.barId);
+        if (barEl) {
+            barEl.classList.toggle('d-none', selected.size === 0);
+            const countEl = document.getElementById(bar.countId);
+            if (countEl) countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
+        }
+        onChange?.();
+    }
+
+    /** 本頁可勾選列是否已全部勾選（checked）、部分勾選（indeterminate）——翻頁、篩選、逐列勾選後都要重新同步 */
+    function sync() {
+        if (!headerCheckboxEl) return;
+        const selectable = getPageItems().filter(isSelectable);
+        headerCheckboxEl.checked = selectable.length > 0 && selectable.every(item => selected.has(keyOf(item)));
+        headerCheckboxEl.indeterminate = !headerCheckboxEl.checked && selectable.some(item => selected.has(keyOf(item)));
+    }
+
+    function rowCheckboxCell(item) {
+        if (!isSelectable(item)) return document.createTextNode('');
+
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.className = 'form-check-input';
+        check.checked = selected.has(keyOf(item));
+        check.title = labels.row;
+
+        check.addEventListener('click', event => event.stopPropagation());
+        check.addEventListener('change', () => {
+            if (check.checked) selected.set(keyOf(item), item);
+            else selected.delete(keyOf(item));
+            renderBar();
+            sync();
+        });
+
+        return check;
+    }
+
+    /** 表頭全選：只作用在目前這一頁可勾選的列（伺服器端分頁下沒有「全部」的概念） */
+    function selectAllHeaderCheckbox() {
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.className = 'form-check-input';
+        check.title = labels.all;
+
+        check.addEventListener('click', event => event.stopPropagation());
+        check.addEventListener('change', () => {
+            const selectable = getPageItems().filter(isSelectable);
+            if (check.checked) {
+                for (const item of selectable) selected.set(keyOf(item), item);
+            } else {
+                for (const item of selectable) selected.delete(keyOf(item));
+            }
+            renderBar();
+            if (onSelectAll) onSelectAll();
+        });
+
+        headerCheckboxEl = check;
+        sync();
+        return check;
+    }
+
+    function clear() {
+        selected.clear();
+        renderBar();
+        sync();
+    }
+
+    return { selected, rowCheckboxCell, selectAllHeaderCheckbox, sync, renderBar, clear };
+}
+
+/** 長文字收合的字數門檻：超過才收合並出現「全文」切換鈕。 */
+const COLLAPSE_LIMIT = 300;
+
+// 純文字收合元件的列印處理：全站只掛一組 beforeprint／afterprint 監聽。
+// 每個元件各掛一組的話，清單每次重繪都會留下一組指向已卸下節點的監聽，越積越多。
+const printableCollapsibles = new Set();
+let collapsiblePrintHooked = false;
+
+// 登記前先清理：曾接上文件、後來被卸下的節點（清單重繪）才刪；從未接上的新元件不刪（呼叫端是先建立再接上）
+function prunePrintableCollapsibles() {
+    for (const item of printableCollapsibles) {
+        if (item.container.isConnected === true) item.seen = true;
+        else if (item.container.isConnected === false && item.seen) printableCollapsibles.delete(item);
+    }
+}
+
+function hookCollapsiblePrint() {
+    if (collapsiblePrintHooked || typeof window === 'undefined' || !window.addEventListener) return;
+    collapsiblePrintHooked = true;
+    const each = fn => {
+        for (const item of printableCollapsibles) {
+            if (item.container.isConnected === false) { printableCollapsibles.delete(item); continue; }
+            fn(item);
+        }
+    };
+    window.addEventListener('beforeprint', () => each(item => item.beforePrint()));
+    window.addEventListener('afterprint', () => each(item => item.afterPrint()));
+}
+
+/**
+ * 長文字收合（共用元件）：傳入「已填好內容」的容器，回傳要放進 DOM 的元素。
+ * 判準只看字數（textContent.length > limit），不量測版面，所以容器還沒接上文件、
+ * 或藏在 d-none 區塊裡也一樣判得準。
+ * - 純文字模式（容器沒有子元素）：收合時只留前 limit 字內最後一個分隔符之前的內容加「…」，
+ *   展開時寫回全文。
+ * - 區塊模式（容器有子元素，如 markdown 渲染結果）：不動內容，以 CSS 高度＋漸層遮罩收合
+ *   （.lf-collapsible--clamped）。
+ * 列印時一律看得到全文：區塊模式由 @media print 解除，純文字模式在 beforeprint 寫回全文。
+ * 切換鈕是共用的 disclosure（標籤「全文」、箭頭與 aria-expanded 表達狀態，click 已 stopPropagation，
+ * 放在可點擊展開的表格列裡不會連帶觸發列展開）。
+ */
+export function collapsibleText(container, { limit = COLLAPSE_LIMIT } = {}) {
+    const fullText = container.textContent || '';
+    const total = fullText.length;
+    if (total <= limit) return container;
+
+    if (!container.id) container.id = `lf-collapsible-${Math.random().toString(36).slice(2, 10)}`;
+
+    const blockMode = container.children && container.children.length > 0;
+    const clampedClass = 'lf-collapsible--clamped';
+
+    let shortText = '';
+    if (!blockMode) {
+        let head = fullText.slice(0, limit);
+        // 切點落在代理對（emoji 等）的前半後面時往前退一格，不留孤立的半個字
+        const lastCode = head.charCodeAt(head.length - 1);
+        if (lastCode >= 0xD800 && lastCode <= 0xDBFF) head = head.slice(0, -1);
+        let cut = -1;
+        for (const sep of [' ', '\n', '\r', '\t', '、', '；', ';', ',', '，', '。']) {
+            cut = Math.max(cut, head.lastIndexOf(sep));
+        }
+        // 最後一個分隔符太靠前（不到 limit 的一半）就不採用，直接在 limit 截斷，避免只剩開頭幾個字
+        shortText = `${cut > 0 && cut >= limit / 2 ? head.slice(0, cut) : head}…`;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'lf-collapsible';
+
+    let collapsed = true;
+    const apply = () => {
+        if (blockMode) {
+            if (collapsed) container.classList.add(clampedClass);
+            else container.classList.remove(clampedClass);
+        } else {
+            container.textContent = collapsed ? shortText : fullText;
+        }
+    };
+    apply();
+
+    const toggle = disclosure('全文', container, {
+        manageTarget: false,
+        className: 'lf-collapsible__toggle',
+        onToggle: expanded => { collapsed = !expanded; apply(); }
+    });
+    toggle.title = `全文共 ${total} 字`;
+
+    // 純文字模式的列印：收合中的文字在列印前寫回全文、列印後還原（監聽由 hookCollapsiblePrint 統一掛）
+    if (!blockMode) {
+        prunePrintableCollapsibles();
+        printableCollapsibles.add({
+            container,
+            seen: false,
+            beforePrint: () => { if (collapsed) container.textContent = fullText; },
+            afterPrint: () => { if (collapsed) container.textContent = shortText; }
+        });
+        hookCollapsiblePrint();
+    }
+
+    wrap.append(container, toggle);
+    return wrap;
 }

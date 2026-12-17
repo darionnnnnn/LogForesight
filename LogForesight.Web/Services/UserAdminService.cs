@@ -1,3 +1,5 @@
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
@@ -20,6 +22,11 @@ public class UserAdminService
     private readonly IVisibilityService _visibility;
     private readonly IAuditService _audit;
     private readonly UserCapabilityResolver _capabilities;
+    private readonly IUserDisplayNameService _userDisplayNames;
+    private readonly PermissionVersionStamp _permissionVersion;
+    private readonly IRecordHandlingStore _handlings;
+    private readonly ISystemSettingsStore _settings;
+    private readonly IWorkOrderStore? _workOrders;
 
     public UserAdminService(
         IUserStore users,
@@ -29,8 +36,15 @@ public class UserAdminService
         IIssueCaseStore cases,
         IVisibilityService visibility,
         IAuditService audit,
-        UserCapabilityResolver capabilities)
+        UserCapabilityResolver capabilities,
+        IUserDisplayNameService userDisplayNames,
+        PermissionVersionStamp permissionVersion,
+        IRecordHandlingStore handlings,
+        ISystemSettingsStore settings,
+        IWorkOrderStore? workOrders = null)
     {
+        _workOrders = workOrders;
+        _permissionVersion = permissionVersion;
         _users = users;
         _groups = groups;
         _hosts = hosts;
@@ -39,6 +53,9 @@ public class UserAdminService
         _visibility = visibility;
         _audit = audit;
         _capabilities = capabilities;
+        _userDisplayNames = userDisplayNames;
+        _handlings = handlings;
+        _settings = settings;
     }
 
     public List<UserDto> GetUsers()
@@ -54,9 +71,12 @@ public class UserAdminService
                 ownedCounts[ownerId] = ownedCounts.GetValueOrDefault(ownerId) + 1;
         }
 
+        // 最後登入時間整份取一次，不逐列查
+        var lastLogins = _users.GetLastLogins();
+
         return _users.GetAll()
             .OrderBy(u => u.Account, StringComparer.OrdinalIgnoreCase)
-            .Select(u => ToDto(u, groupsById, ownedCounts.GetValueOrDefault(u.UserId)))
+            .Select(u => ToDto(u, groupsById, lastLogins, ownedCounts.GetValueOrDefault(u.UserId)))
             .ToList();
     }
 
@@ -80,39 +100,19 @@ public class UserAdminService
         // 能力來自 UserCapabilityResolver（單一事實來源，體檢 H1 抽出）——這裡原本有
         // 第三份「群組角色聯集 ∪ 負責人隱含 User 角色」的複本，H3 就是複本漂移壞掉的。
         // **停用帳號一律顯示為無能力**：它連登入都進不來（IdentityService 擋、
-        // ActiveUserMiddleware 逐請求 401），列出「他可以標記處理狀態」是誤導；
+        // CookieSessionEvents 逐請求 401），列出「他可以標記處理狀態」是誤導；
         // 與下方可見主機為空同一個判斷，畫面上兩者要一致。停用的判斷依 resolver 的
         // 契約由呼叫端負責（登入路徑不需要它，這裡的「顯示為無能力」是本頁的呈現語意）。
-        var ownedHostIds = _visibility.GetOwnedHostIdsFor(userId);
         var capabilities = user.Active
             ? _capabilities.Resolve(user)
             : (IReadOnlySet<Capability>)new HashSet<Capability>();
 
-        // 兩條路徑分開問（§2b）：一台主機可能既是他負責的、部門群組也被授權，
-        // 「為什麼看得到」因此是兩個獨立的是非題，不是二選一
-        var groupVisibleHostIds = _visibility.GetGroupVisibleHostIdsFor(userId);
         var hostsById = _hosts.GetAll().ToDictionary(h => h.HostId);
-        var hostGroupsById = _hostGroups.GetAll().ToDictionary(g => g.GroupId);
-
-        var visibleHosts = ownedHostIds.Union(groupVisibleHostIds)
-            .Where(hostsById.ContainsKey)
-            .Select(id => hostsById[id])
-            .OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
-            .Select(h => new UserVisibleHostDto
-            {
-                HostId = h.HostId,
-                HostName = h.HostName,
-                IpAddress = h.IpAddress,
-                Os = h.Os,
-                GroupNames = NameFormat.ResolveNames(h.GroupIds, hostGroupsById, g => g.GroupName),
-                ViaOwner = ownedHostIds.Contains(h.HostId),
-                ViaGroup = groupVisibleHostIds.Contains(h.HostId)
-            })
-            .ToList();
+        var visibleHostCount = VisibleHostsOf(userId, hostsById).Count;
 
         return new UserDetailDto
         {
-            User = ToDto(user, groupsById),
+            User = ToDto(user, groupsById, _users.GetLastLogins()),
             Groups = memberGroups.Select(g => new UserGroupDto
             {
                 GroupId = g.GroupId,
@@ -123,9 +123,46 @@ public class UserAdminService
                 MemberCount = _users.GetAll().Count(u => u.GroupIds.Contains(g.GroupId))
             }).ToList(),
             Capabilities = capabilities.Select(c => c.ToString()).OrderBy(c => c).ToList(),
-            VisibleHosts = visibleHosts,
+            VisibleHostCount = visibleHostCount,
             AssignmentHistory = BuildAssignmentHistory(userId, hostsById)
         };
+    }
+
+    /// <summary>
+    /// 被查看者看得到的主機（含「為什麼看得到」），依主機名排序、伺服器端分頁——授權到大群組的人可見 3000 台，
+    /// 整份放進詳情回應約半 MB 且前端一次畫完。可見範圍規則同 <see cref="GetUserDetail"/>（停用帳號為空）。
+    /// </summary>
+    public PagedResult<UserVisibleHostDto> GetVisibleHosts(long userId, int page, int pageSize)
+    {
+        if (_users.Get(userId) is null) throw DomainException.NotFound("找不到這個使用者，可能已被刪除。");
+        var hostsById = _hosts.GetAll().ToDictionary(h => h.HostId);
+        var hosts = VisibleHostsOf(userId, hostsById);
+        var (p, size) = Paging.Normalize(page, pageSize);
+        var hostGroupsById = _hostGroups.GetAll().ToDictionary(g => g.GroupId);
+        var items = hosts.Skip((p - 1) * size).Take(size).Select(x => new UserVisibleHostDto
+        {
+            HostId = x.Host.HostId,
+            HostName = x.Host.HostName,
+            IpAddress = x.Host.IpAddress,
+            Os = x.Host.Os,
+            GroupNames = NameFormat.ResolveNames(x.Host.GroupIds, hostGroupsById, g => g.GroupName),
+            ViaOwner = x.ViaOwner,
+            ViaGroup = x.ViaGroup
+        }).ToList();
+        return new PagedResult<UserVisibleHostDto> { Items = items, Page = p, PageSize = size, Total = hosts.Count };
+    }
+
+    /// <summary>兩條路徑分開問（§2b）：一台可能既是他負責的、部門群組也被授權，「為什麼看得到」是兩個獨立的是非題</summary>
+    private List<(WebHost Host, bool ViaOwner, bool ViaGroup)> VisibleHostsOf(long userId, IReadOnlyDictionary<long, WebHost> hostsById)
+    {
+        var ownedHostIds = _visibility.GetOwnedHostIdsFor(userId);
+        var groupVisibleHostIds = _visibility.GetGroupVisibleHostIdsFor(userId);
+        return ownedHostIds.Union(groupVisibleHostIds)
+            .Where(hostsById.ContainsKey)
+            .Select(id => hostsById[id])
+            .OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
+            .Select(h => (h, ownedHostIds.Contains(h.HostId), groupVisibleHostIds.Contains(h.HostId)))
+            .ToList();
     }
 
     private List<UserAssignmentHistoryDto> BuildAssignmentHistory(long userId, IReadOnlyDictionary<long, WebHost> hostsById)
@@ -134,8 +171,10 @@ public class UserAdminService
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().HostId, StringComparer.OrdinalIgnoreCase);
 
-        return _cases.GetByHandler(userId)
-            .OrderByDescending(c => c.CreatedAt)
+        var myCases = _cases.GetByHandler(userId);
+        var myCaseIds = myCases.Select(c => c.CaseId).ToHashSet();
+
+        var result = myCases
             .Select(c => new UserAssignmentHistoryDto
             {
                 CaseId = c.CaseId,
@@ -149,9 +188,39 @@ public class UserAdminService
                 CreatedByAccount = c.CreatedByAccount,
                 ClosedAt = c.ClosedAt,
                 FirstLinkedDate = c.FirstLinkedDate.ToString("yyyy-MM-dd"),
-                LastLinkedDate = c.LastLinkedDate.ToString("yyyy-MM-dd")
+                LastLinkedDate = c.LastLinkedDate.ToString("yyyy-MM-dd"),
+                WorkOrderId = c.WorkOrderId
             })
             .ToList();
+
+        // 舊紀錄沒有原處理人時不猜測；一次讀取保留期內具有明確身分的改派事件。
+        var cutoff = DateTime.Today.AddDays(-Math.Max(1, _settings.Get().AuditRetentionDays));
+        var reassigned = _handlings.GetReassignments(userId, cutoff)
+            .Where(l => !myCaseIds.Contains(l.CaseId!))
+            .GroupBy(l => l.CaseId!)
+            .Select(g => g.First());
+        foreach (var log in reassigned)
+        {
+            var next = log.HandlerId.HasValue ? _users.Get(log.HandlerId.Value) : null;
+            var name = next == null ? "其他處理人" : _userDisplayNames.Of(next.DisplayName);
+            result.Add(new UserAssignmentHistoryDto
+            {
+                CaseId = log.CaseId!,
+                HostId = hostIdByName.TryGetValue(log.HostName, out var hostId) ? hostId : null,
+                HostName = log.HostName,
+                IssueLabel = log.IssueLabel ?? "",
+                Status = "reassigned",
+                StatusText = $"已改派給 {name}",
+                Closed = true,
+                CreatedAt = log.CreatedAt,
+                CreatedByAccount = log.ActorAccount,
+                ClosedAt = log.CreatedAt,
+                FirstLinkedDate = log.Date.ToString("yyyy-MM-dd"),
+                LastLinkedDate = log.Date.ToString("yyyy-MM-dd"),
+                NewHandler = name
+            });
+        }
+        return result.OrderByDescending(c => c.CreatedAt).ToList();
     }
 
     public UserDto SaveUser(SaveUserRequest request)
@@ -162,17 +231,36 @@ public class UserAdminService
 
         var existing = _users.FindByAccount(account);
         var isNew = existing == null;
+        // 畫面送的是「新增」、帳號卻已存在：這是撞號，不是別人同時改過它——回驗證錯誤（編輯既有帳號版本不符仍是 409）
+        if (request.IsNew && existing != null)
+            throw DomainException.Validation($"帳號「{existing.Account}」已存在，請改用其他帳號；要修改既有使用者請從清單開啟它。");
+        // 只在新增或信箱有改動時驗證：升級前存的多位址信箱不能讓管理者連停用、改名都存不了；
+        // 寄信端另由 EligibleEmail 擋掉不合格信箱，不會因此寄到錯的地方
+        var emailChanged = isNew || !string.Equals(request.Email?.Trim() ?? "", existing!.Email?.Trim() ?? "", StringComparison.Ordinal);
+        if (emailChanged && !string.IsNullOrWhiteSpace(request.Email) && !SystemSettingsMailHelper.IsSingleBareAddress(request.Email))
+            throw DomainException.Validation($"Email「{request.Email.Trim()}」不是單一的電子郵件位址（不可含逗號、分號或顯示名稱）。");
 
-        var user = _users.Upsert(new WebUser
+        var allGroups = _groups.GetAll().ToDictionary(g => g.GroupId);
+        List<long>? requestedGroups = null;
+        if (request.GroupIds != null)
+        {
+            requestedGroups = request.GroupIds.Distinct().ToList();
+            NameFormat.EnsureAllKnown(requestedGroups, allGroups, "群組");
+        }
+
+        // 基本資料與群組同一次原子寫入、同一個版本比對（見 IUserStore.SaveIfUnchanged）；
+        // 未帶群組＝不動群組，不以開啟視窗時的快照覆蓋伺服器的新值
+        var saved = _users.SaveIfUnchanged(new WebUser
         {
             Account = account,
             DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? account : request.DisplayName.Trim(),
             Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
-            Active = request.Active,
-            // 群組成員資格由 SetUserGroups 專責維護：如果這裡也能改，
-            // 「更新顯示名稱」這種操作就有機會意外清掉某人的所有權限
-            GroupIds = existing?.GroupIds ?? new List<long>()
-        });
+            Active = request.Active
+        }, request.Version, requestedGroups);
+        var user = saved.After;
+        var before = saved.Before;
+        isNew = before == null;
+        if (before != null && before.Active != user.Active) _permissionVersion.Bump();
 
         _audit.Record(
             action: isNew ? AuditActions.UserCreate : AuditActions.UserUpdate,
@@ -183,8 +271,29 @@ public class UserAdminService
             targetId: user.UserId.ToString(),
             detail: new { user.Account, user.DisplayName, user.Email, user.Active });
 
-        return ToDto(user, _groups.GetAll().ToDictionary(g => g.GroupId));
+        // 群組有實際變動才另記一筆權限異動稽核（格式與 SetUserGroups 相同），並讓權限版號前進
+        var beforeGroupIds = before?.GroupIds ?? new List<long>();
+        if (requestedGroups != null && !beforeGroupIds.OrderBy(i => i).SequenceEqual(requestedGroups.OrderBy(i => i)))
+        {
+            _permissionVersion.Bump();
+            var beforeNames = beforeGroupIds.Select(id => allGroups.TryGetValue(id, out var g) ? g.GroupName : id.ToString()).ToList();
+            var afterNames = requestedGroups.Select(id => allGroups[id].GroupName).ToList();
+            _audit.Record(
+                action: AuditActions.UserUpdate,
+                summary: $"變更使用者 {user.Account} 的群組：由「{NameFormat.Join(beforeNames)}」改為「{NameFormat.Join(afterNames)}」",
+                targetKind: "user",
+                targetId: user.UserId.ToString(),
+                detail: new { Before = beforeNames, After = afterNames });
+        }
+
+        var dto = ToDto(user, allGroups, _users.GetLastLogins());
+        // 停用帳號後單仍在他名下：回應帶進行中單數，畫面提示並連到已篩選的交辦總覽
+        dto.ActiveWorkOrders = ActiveWorkOrderCount(user.UserId);
+        return dto;
     }
+
+    /// <summary>處理人名下進行中的交辦單數（含暫停單）；沒有交辦單資料來源的組裝回 0</summary>
+    private int ActiveWorkOrderCount(long userId) => _workOrders?.GetActiveByHandler(userId).Count ?? 0;
 
     public UserDto SetUserGroups(long userId, IEnumerable<long> groupIds)
     {
@@ -200,6 +309,7 @@ public class UserAdminService
         var after = requested.Select(id => allGroups[id].GroupName).ToList();
 
         _users.SetGroups(userId, requested);
+        _permissionVersion.Bump();
 
         _audit.Record(
             action: AuditActions.UserUpdate,
@@ -208,7 +318,7 @@ public class UserAdminService
             targetId: userId.ToString(),
             detail: new { Before = before, After = after });
 
-        return ToDto(_users.Get(userId)!, allGroups);
+        return ToDto(_users.Get(userId)!, allGroups, _users.GetLastLogins());
     }
 
     /// <summary>一次新增的帳號上限，防手滑貼整份名冊——超過請分批處理</summary>
@@ -304,17 +414,39 @@ public class UserAdminService
         return (accounts, invalidCount);
     }
 
-    private static UserDto ToDto(
-        WebUser user, IReadOnlyDictionary<long, UserGroup> groupsById, int ownedHostCount = 0) => new()
+    private UserDto ToDto(
+        WebUser user, IReadOnlyDictionary<long, UserGroup> groupsById,
+        IReadOnlyDictionary<long, DateTime> lastLogins, int ownedHostCount = 0) => new()
     {
         UserId = user.UserId,
+        Version = UserVersion.Of(user),
         Account = user.Account,
-        DisplayName = user.DisplayName,
+        DisplayName = _userDisplayNames.Of(user.DisplayName),
         Email = user.Email,
         Active = user.Active,
         GroupIds = user.GroupIds,
         GroupNames = NameFormat.ResolveNames(user.GroupIds, groupsById, g => g.GroupName),
-        LastLoginAt = user.LastLoginAt,
-        OwnedHostCount = ownedHostCount
+        // 最後登入時間存在使用者清單之外；查不到才用升級前留在清單裡的舊值（只讀、不再寫）
+        LastLoginAt = lastLogins.TryGetValue(user.UserId, out var lastLogin) ? lastLogin : user.LastLoginAt,
+        OwnedHostCount = ownedHostCount,
+        DispatchPaused = user.DispatchPaused
     };
+
+    /// <returns>這位處理人名下進行中的交辦單數（暫停接單不動既有單，回應讓畫面提示管理者）</returns>
+    public int SetDispatchPaused(long userId, bool paused)
+    {
+        var user = _users.Get(userId)
+                   ?? throw DomainException.NotFound("找不到這個使用者，可能已被刪除。");
+
+        _users.SetDispatchPaused(userId, paused);
+
+        _audit.Record(
+            action: AuditActions.UserDispatchPaused,
+            summary: $"{user.Account}：{(paused ? "暫停接單" : "恢復接單")}",
+            targetKind: "user",
+            targetId: userId.ToString(),
+            detail: new { Paused = paused });
+
+        return ActiveWorkOrderCount(userId);
+    }
 }

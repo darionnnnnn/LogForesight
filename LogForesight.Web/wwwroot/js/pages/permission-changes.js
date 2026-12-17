@@ -9,11 +9,15 @@
 
 import { api } from '../core/api.js';
 import {
-    renderTable, renderLoading, renderPagination, loadPageSize, savePageSize,
-    guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips
+    renderTable, buildKeyValueTable, renderLoading, renderPager, loadPageSize,
+    guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button
 } from '../core/ui.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
+import { openReportModal } from '../core/report-view.js';
 import { bindRangeChips } from '../core/date-range.js';
+import { createSeqGuard } from '../core/async-guards.js';
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
+import { roleText } from '../core/elements.js';
 
 const STORAGE_KEY = 'lf.permissionChanges.filters';
 
@@ -36,6 +40,13 @@ const resetBtn = document.getElementById('btn-reset-filters');
 
 let currentStatus = 'pending';
 let currentPage = 1;
+/**
+ * 每頁筆數上限，與後端 Paging.Normalize 的預設上限同值（回饋第 45 輪 B7）。
+ * 網址參數的 pageSize 過去只檢查「大於 0」，`?pageSize=100000` 就會要求後端一次吐回
+ * 全部資料；後端會夾到上限，前端不夾就變成畫面顯示的筆數與實際拿到的對不上。
+ */
+const MAX_PAGE_SIZE = 200;
+
 let pageSize = loadPageSize('permissionChanges');
 let sort = { key: 'detectedAt', dir: 'desc' };
 let lastResult = null;
@@ -46,8 +57,16 @@ let searchDebounce = null;
 const selectedCategories = new Set();
 const knownCategories = new Map(); // categoryKey -> categoryLabel
 
-const selectedChanges = new Map(); // changeId -> change object
-let headerCheckboxEl = null;
+const selection = createPageSelection({
+    keyOf: change => change.changeId,
+    // 勾選框只出現在 status 為 pending 的列（已確認的不能改回）
+    isSelectable: change => change.status === 'pending',
+    getPageItems: () => lastResult?.items || [],
+    labels: { row: '選取此項目', all: '全選本頁待確認項目' },
+    bar: { barId: 'perm-selection-bar', countId: 'perm-selection-count', unit: '筆' },
+    onSelectAll: () => render()
+});
+const selectedChanges = selection.selected; // changeId -> change object
 let batchTargetStatus = 'authorized';
 
 /**
@@ -78,9 +97,9 @@ document.getElementById('perm-tabs').addEventListener('click', event => {
     // 切換頁籤要清空選取：勾選框只在「待確認」的列出現，切走之後那些選取項目
     // 使用者已經看不見，送出時後端會以「已被其他使用者處理過」回絕，
     // 那個理由與實情不符，會把排查帶往錯誤方向。
-    selectedChanges.clear();
+    selection.clear();
     currentPage = 1;
-    load();
+    reload();
 });
 
 /** 讀取 localStorage 篩選偏好 */
@@ -147,7 +166,7 @@ function initFiltersFromUrlOrStorage() {
         }
         if (params.has('pageSize')) {
             const ps = parseInt(params.get('pageSize'), 10);
-            if (ps > 0) pageSize = ps;
+            if (ps > 0) pageSize = Math.min(ps, MAX_PAGE_SIZE);
         }
     } else {
         const stored = loadStoredFilters();
@@ -192,19 +211,18 @@ function renderCategoryChips() {
             if (active) selectedCategories.add(value);
             else selectedCategories.delete(value);
             currentPage = 1;
-            load();
+            reload();
         }
     });
 }
 
 function clearSubnetError() {
-    if (subnetInput) subnetInput.classList.remove('is-invalid');
+    if (subnetInput) clearFieldError(subnetInput);
     if (subnetFeedback) subnetFeedback.textContent = '';
 }
 
 function showSubnetError(message) {
-    if (subnetInput) subnetInput.classList.add('is-invalid');
-    if (subnetFeedback) subnetFeedback.textContent = message || '網段格式錯誤';
+    if (subnetInput) setFieldError(subnetInput, message || '網段格式錯誤', { feedback: subnetFeedback ?? undefined });
 }
 
 /**
@@ -246,6 +264,8 @@ function buildQueryParams(includePaging = true) {
     return params;
 }
 
+const loadGuard = createSeqGuard();
+
 async function load() {
     clearSubnetError();
     saveStoredFilters();
@@ -256,29 +276,43 @@ async function load() {
     const params = buildQueryParams(true);
     history.replaceState(null, '', `?${params.toString()}`);
 
+    const seq = loadGuard.next();
+    let result;
     try {
-        lastResult = await api.get(`/api/permission-changes?${params.toString()}`, { silent: true });
-
-        if (lastResult && Array.isArray(lastResult.items)) {
-            for (const item of lastResult.items) {
-                if (selectedChanges.has(item.changeId)) {
-                    selectedChanges.set(item.changeId, item);
-                }
-            }
-        }
-
-        renderCategoryChips();
-        render();
+        result = await api.get(`/api/permission-changes?${params.toString()}`, { silent: true });
     } catch (err) {
+        // 過期請求的失敗不處理：使用者此刻在等的是新請求
+        if (!loadGuard.isCurrent(seq)) return;
         const isSubnetErr = subnetInput?.value.trim() && (err.code === 'validation_failed' || (err.message && err.message.includes('網段')));
         if (isSubnetErr) {
             showSubnetError(err.message);
-        } else {
-            toast(err.message || '查詢失敗', 'danger');
+            lastResult = { items: [], total: 0, page: currentPage, pageSize };
+            render();
+            return;
         }
-        lastResult = { items: [], total: 0, page: currentPage, pageSize };
-        render();
+        // 一般失敗不可回填空清單：安全檢核頁把「查詢失敗」畫成「沒有待確認的權限異動」會靜默吞資料。
+        // 交給外層 guardLoad 顯示可重試的失敗態。
+        throw err;
     }
+    // 回應回來時已有更新的查詢就整份丟掉，不得寫入頁面狀態
+    if (!loadGuard.isCurrent(seq)) return;
+    lastResult = result;
+
+    if (lastResult && Array.isArray(lastResult.items)) {
+        for (const item of lastResult.items) {
+            if (selectedChanges.has(item.changeId)) {
+                selectedChanges.set(item.changeId, item);
+            }
+        }
+    }
+
+    renderCategoryChips();
+    render();
+}
+
+/** 篩選、換頁、排序、儲存後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架 */
+function reload() {
+    return guardLoad(document.getElementById('perm-list'), load);
 }
 
 /**
@@ -308,6 +342,8 @@ async function selectAllMatching(button) {
             toast(`已選取符合目前篩選的 ${result.changeIds.length} 筆權限異動。`, 'success');
         }
         render();
+    } catch {
+        // 錯誤已由 api.js 顯示
     } finally {
         restore();
     }
@@ -328,18 +364,19 @@ function render() {
             {
                 key: 'detectedAt',
                 title: '時間',
+                className: 'text-nowrap',
                 sortKey: 'detectedAt',
                 sortDefaultDir: 'desc',
                 renderHeader: () => headerWithHelp('時間', '本機監控來源的時間語意為系統偵測比對時間，非事件實際發生時間。', '時間說明'),
-                render: row => formatDateTime(row.detectedAt)
+                render: row => timeCell(row.detectedAt)
             },
             // 選取欄刻意不排第一欄（WEB-SPEC §8.6 第 6 條）：renderTable 的展開箭頭
             // 固定插在第一欄，排第一欄會與 checkbox 擠在同一格
             {
                 title: '',
                 className: 'lf-checkbox-cell',
-                renderHeader: selectAllHeaderCheckbox,
-                render: rowCheckboxCell
+                renderHeader: selection.selectAllHeaderCheckbox,
+                render: selection.rowCheckboxCell
             },
             {
                 key: 'hostName',
@@ -361,7 +398,7 @@ function render() {
             },
             {
                 title: '異動說明',
-                className: 'lf-issue-col',
+                className: 'lf-perm-summary-col',
                 render: row => summaryCell(row)
             },
             {
@@ -369,7 +406,7 @@ function render() {
                 title: '狀態',
                 sortKey: 'status',
                 sortDefaultDir: 'asc',
-                render: row => statusBadge(row.status)
+                render: row => permStatusBadge(row.status)
             }
         ],
         rows: lastResult.items,
@@ -378,7 +415,7 @@ function render() {
         onSort: (key, dir) => {
             sort = { key, dir };
             currentPage = 1;
-            load();
+            reload();
         },
         empty: {
             title: currentStatus === 'pending' ? '沒有待確認的權限異動' : '沒有符合條件的紀錄',
@@ -388,86 +425,35 @@ function render() {
         }
     });
 
-    renderPager();
-    renderSelectionBar();
-}
-
-/** 勾選框只出現在 status 為 pending 的列（已確認的不能改回） */
-function isSelectable(change) {
-    return change.status === 'pending';
-}
-
-function rowCheckboxCell(change) {
-    if (!isSelectable(change)) return document.createTextNode('');
-
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.className = 'form-check-input';
-    check.checked = selectedChanges.has(change.changeId);
-    check.title = '選取此項目';
-
-    check.addEventListener('click', event => event.stopPropagation());
-    check.addEventListener('change', () => {
-        if (check.checked) selectedChanges.set(change.changeId, change);
-        else selectedChanges.delete(change.changeId);
-        renderSelectionBar();
-        syncSelectAllHeaderCheckbox();
+    renderPager('perm-pager', lastResult, {
+        pageSizeKey: 'permissionChanges',
+        onPage: (page, size) => { currentPage = page; pageSize = size; reload(); }
     });
-
-    return check;
+    selection.renderBar();
 }
 
-/** 表頭全選：只作用在目前這一頁可勾選的列 */
-function selectAllHeaderCheckbox() {
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.className = 'form-check-input';
-    check.title = '全選本頁待確認項目';
-
-    check.addEventListener('click', event => event.stopPropagation());
-    check.addEventListener('change', () => {
-        const selectable = (lastResult?.items || []).filter(isSelectable);
-        if (check.checked) {
-            for (const change of selectable) selectedChanges.set(change.changeId, change);
-        } else {
-            for (const change of selectable) selectedChanges.delete(change.changeId);
-        }
-        render();
-    });
-
-    headerCheckboxEl = check;
-    syncSelectAllHeaderCheckbox();
-    return check;
-}
-
-/** 本頁可勾選列是否已全部勾選，維持三態同步 */
-function syncSelectAllHeaderCheckbox() {
-    if (!headerCheckboxEl) return;
-    const selectable = (lastResult?.items || []).filter(isSelectable);
-    headerCheckboxEl.checked = selectable.length > 0 && selectable.every(c => selectedChanges.has(c.changeId));
-    headerCheckboxEl.indeterminate = !headerCheckboxEl.checked && selectable.some(c => selectedChanges.has(c.changeId));
-}
-
-function renderSelectionBar() {
-    const bar = document.getElementById('perm-selection-bar');
-    if (!bar) return;
-    bar.classList.toggle('d-none', selectedChanges.size === 0);
-    const countEl = document.getElementById('perm-selection-count');
-    if (countEl) {
-        countEl.textContent = `已選 ${selectedChanges.size} 筆`;
-    }
+/** 時間欄兩行：日期在上、時分在下，欄寬只要一個日期的寬度（單行 16 字元的等寬字會把表格撐出視窗） */
+function timeCell(value) {
+    const text = formatDateTime(value);
+    const wrap = document.createElement('div');
+    wrap.className = 'text-nowrap';
+    const date = roleText('lf-text-data', text.slice(0, 10));
+    const time = roleText('lf-text-data', text.slice(11));
+    time.classList.add('d-block');
+    wrap.append(date, time);
+    return wrap;
 }
 
 function hostCell(row) {
     const wrap = document.createElement('div');
     const hostName = document.createElement('div');
-    hostName.className = 'fw-semibold';
+    hostName.className = 'lf-text-title text-nowrap';
     hostName.textContent = row.hostName;
     wrap.appendChild(hostName);
 
     if (row.hostIp) {
         const ip = document.createElement('div');
-        ip.className = 'text-muted small';
+        ip.className = 'lf-text-data';
         ip.textContent = row.hostIp;
         wrap.appendChild(ip);
     }
@@ -477,17 +463,17 @@ function hostCell(row) {
 
 function accountCell(row) {
     const wrap = document.createElement('div');
-    wrap.className = 'small';
 
     // 顯示短名（完整 DN 留在 title 與展開明細）：AD 的帳號值動輒是
     // CN=…,OU=…,DC=… 整串，直接印會把這一欄撐開、也蓋不住重點
     const line = (labelText, display, full) => {
         const rowEl = document.createElement('div');
-        rowEl.className = 'text-truncate';
+        rowEl.className = 'text-truncate lf-perm-account-line';
         const label = document.createElement('span');
-        label.className = 'text-muted me-1';
+        label.className = 'lf-text-label me-1';
         label.textContent = labelText;
         const val = document.createElement('span');
+        val.className = 'lf-text-meta';
         val.textContent = display || full || '—';
         if (full) rowEl.title = full;
         rowEl.append(label, val);
@@ -529,10 +515,35 @@ function summaryCell(row) {
         div.title = row.summaryText;
         div.tabIndex = 0;
     }
-    return div;
+    if (!row.isUnparsed) return div;
+
+    // 無法解析的列：說明欄只有「無法解析細節」，使用者無從判斷，就地展開原始事件摘要，不必離開清單。
+    // 可解析的列沒有這個按鈕（改看列展開明細）。原文是外部事件字串，一律 textContent。
+    const wrap = document.createElement('div');
+    const raw = document.createElement('div');
+    raw.className = 'lf-text-data border rounded bg-white p-2 mt-1 lf-scroll-xl lf-pre-wrap lf-break-word d-none';
+    raw.textContent = rawEventText(row);
+    const toggle = button('展開原文', { variant: 'outline-secondary', className: 'mt-1' });
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.dataset.rawToggle = 'true';
+    toggle.addEventListener('click', () => {
+        const open = raw.classList.toggle('d-none') === false;
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.children[toggle.children.length - 1].textContent = open ? '收合原文' : '展開原文';
+    });
+    wrap.append(div, toggle, raw);
+    return wrap;
 }
 
-function statusBadge(status) {
+/** 無法解析列要顯示的原文：未截斷的 rawText 優先，舊資料退回 alertText，都沒有時明說沒有 */
+function rawEventText(row) {
+    const raw = String(row.rawText ?? '').trim();
+    if (raw !== '') return raw;
+    const alert = String(row.alertText ?? '').trim();
+    return alert !== '' ? alert : '（沒有可顯示的原始事件內容）';
+}
+
+function permStatusBadge(status) {
     const meta = {
         pending: { text: '待確認', variant: 'warning' },
         authorized: { text: '已確認授權', variant: 'success' },
@@ -666,7 +677,7 @@ function renderStructuredDetail(rawText, emptyFallback = '—', monoPlain = fals
     const text = (rawText != null) ? String(rawText).trim() : '';
     if (!text) {
         const emptyEl = document.createElement('span');
-        emptyEl.className = 'text-muted';
+        emptyEl.className = 'lf-text-meta';
         emptyEl.textContent = emptyFallback;
         return emptyEl;
     }
@@ -688,66 +699,43 @@ function renderStructuredDetail(rawText, emptyFallback = '—', monoPlain = fals
     // 少於 2 對時，整段退回純文字（僅套用保留換行與自動折行）
     if (totalKvCount < 2) {
         const plainWrap = document.createElement('div');
-        plainWrap.className = monoPlain ? 'lf-detail-plain font-monospace' : 'lf-detail-plain';
+        plainWrap.className = monoPlain ? 'lf-detail-plain lf-text-data' : 'lf-detail-plain';
         plainWrap.textContent = String(rawText);
         return plainWrap;
     }
 
-    // 解析成功：以雙欄表格逐列呈現
-    const table = document.createElement('table');
-    table.className = 'lf-kv-table table table-sm mb-0';
-
-    const tbody = document.createElement('tbody');
+    // 解析成功：以共用鍵值表逐列呈現（區段標題、原文列、成對欄位三種列）
+    const kvRows = [];
     for (const lineItems of parsedLines) {
         for (const item of lineItems) {
             // 原文區段之間的空行不渲染：每列有底線，空列會變成一條條無內容的分隔線
             if (item.type === 'asis' && !(item.text || '').trim()) continue;
-            const tr = document.createElement('tr');
             if (item.type === 'section') {
-                tr.className = 'lf-kv-row--section';
-                const th = document.createElement('th');
-                th.colSpan = 2;
-                th.className = 'lf-kv-section-header';
-                th.textContent = item.title ? `${item.title}${item.colonChar || '：'}` : '';
-                tr.appendChild(th);
+                kvRows.push({ section: item.title ? `${item.title}${item.colonChar || '：'}` : '' });
             } else if (item.type === 'asis') {
-                tr.className = 'lf-kv-row--asis';
-                const td = document.createElement('td');
-                td.colSpan = 2;
-                td.className = 'lf-kv-asis-cell';
-                td.textContent = item.text || '';
-                tr.appendChild(td);
+                kvRows.push({ text: item.text || '' });
             } else if (item.type === 'kv') {
-                tr.className = 'lf-kv-row--kv';
-                const tdKey = document.createElement('td');
-                tdKey.className = 'lf-kv-key small';
-                tdKey.textContent = item.key;
-
-                const tdVal = document.createElement('td');
-                tdVal.className = 'lf-kv-val small';
-                tdVal.textContent = item.value;
-
-                tr.append(tdKey, tdVal);
+                kvRows.push({ label: item.key, value: item.value });
             }
-            tbody.appendChild(tr);
         }
     }
 
-    table.appendChild(tbody);
-    return table;
+    return buildKeyValueTable(kvRows, { mono: true });
 }
 
 function detailView(change) {
     const wrap = document.createElement('div');
-    wrap.className = 'p-3 bg-light rounded border';
+    // lf-break-anywhere：對象、處理程序、原文常是無空白長字串，overflow-wrap 會繼承到整個明細，
+    // 否則最小內容寬度把整張表格撐出卡片
+    wrap.className = 'p-3 bg-light rounded border lf-break-anywhere';
 
     const metaGrid = document.createElement('div');
-    metaGrid.className = 'row g-2 mb-3 small';
+    metaGrid.className = 'row g-2 mb-3';
 
     const colAlert = document.createElement('div');
     colAlert.className = 'col-12';
     const alertLabel = document.createElement('div');
-    alertLabel.className = 'text-muted mb-1';
+    alertLabel.className = 'lf-text-label mb-1';
     alertLabel.textContent = '行為說明：';
     const alertVal = document.createElement('div');
     alertVal.appendChild(renderStructuredDetail(change.alertText, '—'));
@@ -756,17 +744,17 @@ function detailView(change) {
     const colTarget = document.createElement('div');
     colTarget.className = 'col-md-6';
     const targetLabel = document.createElement('span');
-    targetLabel.className = 'text-muted me-2';
+    targetLabel.className = 'lf-text-label me-2';
     targetLabel.textContent = '對象：';
     const targetVal = document.createElement('span');
-    targetVal.className = 'font-monospace';
+    targetVal.className = 'lf-text-data';
     targetVal.textContent = change.target || '—';
     colTarget.append(targetLabel, targetVal);
 
     const colSource = document.createElement('div');
     colSource.className = 'col-md-3';
     const sourceLabel = document.createElement('span');
-    sourceLabel.className = 'text-muted me-2';
+    sourceLabel.className = 'lf-text-label me-2';
     sourceLabel.textContent = '來源：';
     const sourceVal = document.createElement('span');
     sourceVal.textContent = change.source || '本機監控';
@@ -775,10 +763,10 @@ function detailView(change) {
     const colEventId = document.createElement('div');
     colEventId.className = 'col-md-3';
     const eventIdLabel = document.createElement('span');
-    eventIdLabel.className = 'text-muted me-2';
+    eventIdLabel.className = 'lf-text-label me-2';
     eventIdLabel.textContent = 'EventId：';
     const eventIdVal = document.createElement('span');
-    eventIdVal.className = 'font-monospace';
+    eventIdVal.className = 'lf-text-data';
     eventIdVal.textContent = change.eventId != null ? String(change.eventId) : '—';
     colEventId.append(eventIdLabel, eventIdVal);
 
@@ -790,7 +778,7 @@ function detailView(change) {
         const colObject = document.createElement('div');
         colObject.className = 'col-md-4';
         const objectLabel = document.createElement('span');
-        objectLabel.className = 'text-muted me-2';
+        objectLabel.className = 'lf-text-label me-2';
         objectLabel.textContent = '物件類型：';
         const objectVal = document.createElement('span');
         objectVal.textContent = change.objectType || '—';
@@ -799,10 +787,10 @@ function detailView(change) {
         const colProcess = document.createElement('div');
         colProcess.className = 'col-md-8';
         const processLabel = document.createElement('span');
-        processLabel.className = 'text-muted me-2';
+        processLabel.className = 'lf-text-label me-2';
         processLabel.textContent = '處理程序：';
         const processVal = document.createElement('span');
-        processVal.className = 'font-monospace';
+        processVal.className = 'lf-text-data';
         processVal.textContent = change.processName || '—';
         colProcess.append(processLabel, processVal);
 
@@ -815,7 +803,7 @@ function detailView(change) {
         const colCovered = document.createElement('div');
         colCovered.className = 'col-12';
         const coveredLabel = document.createElement('span');
-        coveredLabel.className = 'text-muted me-2';
+        coveredLabel.className = 'lf-text-label me-2';
         coveredLabel.textContent = '涵蓋時間：';
         const coveredVal = document.createElement('span');
         // 彙總列以主機日為單位，起訖必在同一天：日期已在時間欄，這裡只印時分
@@ -832,18 +820,12 @@ function detailView(change) {
     // 彙總列與存取狀態類的異動本來就沒有前後值可比
     const hasDiff = String(change.before ?? '').trim() !== '' || String(change.after ?? '').trim() !== '';
     if (hasDiff) {
-        const diffWrap = document.createElement('div');
-        diffWrap.className = 'lf-table-wrap mb-3';
-        diffWrap.innerHTML = `
-            <table class="table table-sm bg-white mb-0 border">
-                <tbody>
-                    <tr><th style="width:6rem" class="bg-light text-muted align-top">異動前</th><td class="small"></td></tr>
-                    <tr><th class="bg-light text-muted align-top">異動後</th><td class="small"></td></tr>
-                </tbody>
-            </table>`;
-        const cells = diffWrap.querySelectorAll('td');
-        cells[0].appendChild(renderStructuredDetail(change.before, '（無）', true));
-        cells[1].appendChild(renderStructuredDetail(change.after, '（無）', true));
+        // 異動前／後：共用鍵值表，內容欄放結構化明細節點（DOM 建立，不拼 HTML 字串）
+        const diffWrap = buildKeyValueTable([
+            { label: '異動前', value: renderStructuredDetail(change.before, '（無）', true) },
+            { label: '異動後', value: renderStructuredDetail(change.after, '（無）', true) }
+        ]);
+        diffWrap.classList.add('mb-3');
         wrap.appendChild(diffWrap);
     }
 
@@ -858,7 +840,7 @@ function detailView(change) {
         rawWrap.className = 'mb-3';
 
         const rawLabel = document.createElement('div');
-        rawLabel.className = 'small text-muted mb-1';
+        rawLabel.className = 'lf-text-label mb-1';
         const isSummaryRow = change.coveredFrom != null && change.coveredTo != null;
         // 本機監控的異動由快照比對產生，本來就沒有事件原文可存——
         // 不能把「無 rawText」一律歸因於升級前寫入，那個標註對本機來源會說謊
@@ -873,11 +855,7 @@ function detailView(change) {
         rawWrap.appendChild(rawLabel);
 
         const rawBody = document.createElement('div');
-        rawBody.className = 'lf-mono small border rounded bg-white p-2';
-        rawBody.style.maxHeight = '18rem';
-        rawBody.style.overflowY = 'auto';
-        rawBody.style.whiteSpace = 'pre-wrap';
-        rawBody.style.wordBreak = 'break-word';
+        rawBody.className = 'lf-text-data border rounded bg-white p-2 lf-scroll-xl lf-pre-wrap lf-break-word';
         rawBody.textContent = rawText !== '' ? rawText : fallbackText;
         rawWrap.appendChild(rawBody);
 
@@ -888,45 +866,36 @@ function detailView(change) {
         actionArea.className = 'd-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 border-top';
 
         const prompt = document.createElement('div');
-        prompt.className = 'small text-muted';
+        prompt.className = 'lf-text-meta';
         prompt.textContent = '此異動是否為您或授權人員的操作？若否，可能為入侵或誤設定，建議立即調查。';
 
         const actions = document.createElement('div');
         actions.className = 'd-flex gap-2';
 
-        const authorized = document.createElement('button');
-        authorized.type = 'button';
-        authorized.className = 'btn btn-sm btn-outline-success';
-        authorized.textContent = '確認為授權操作';
-        authorized.addEventListener('click', () => openConfirm(change, 'authorized'));
-
-        const suspicious = document.createElement('button');
-        suspicious.type = 'button';
-        suspicious.className = 'btn btn-sm btn-outline-danger';
-        suspicious.textContent = '標記可疑';
-        suspicious.addEventListener('click', () => openConfirm(change, 'suspicious'));
+        const authorized = button('確認為授權操作', { variant: 'outline-primary', opens: 'dialog', onClick: () => openConfirm(change, 'authorized') });
+        const suspicious = button('標記可疑', { variant: 'outline-danger', opens: 'dialog', onClick: () => openConfirm(change, 'suspicious') });
 
         actions.append(authorized, suspicious);
         actionArea.append(prompt, actions);
         wrap.appendChild(actionArea);
     } else {
         const confirmedArea = document.createElement('div');
-        confirmedArea.className = 'small text-muted pt-2 border-top row g-2';
+        confirmedArea.className = 'pt-2 border-top row g-2';
 
         const resultCol = document.createElement('div');
         resultCol.className = 'col-md-3';
         const resLabel = document.createElement('span');
-        resLabel.className = 'text-muted me-1';
+        resLabel.className = 'lf-text-label me-1';
         resLabel.textContent = '確認結果：';
         const resVal = document.createElement('span');
-        resVal.className = 'fw-medium';
+        resVal.className = 'lf-text-title';
         resVal.textContent = change.status === 'authorized' ? '已確認授權' : '標記為可疑';
         resultCol.append(resLabel, resVal);
 
         const userCol = document.createElement('div');
         userCol.className = 'col-md-3';
         const uLabel = document.createElement('span');
-        uLabel.className = 'text-muted me-1';
+        uLabel.className = 'lf-text-label me-1';
         uLabel.textContent = '確認人：';
         const uVal = document.createElement('span');
         uVal.textContent = formatUserName(change.confirmedByDisplayName, change.confirmedByAccount) || '—';
@@ -935,7 +904,7 @@ function detailView(change) {
         const timeCol = document.createElement('div');
         timeCol.className = 'col-md-3';
         const tLabel = document.createElement('span');
-        tLabel.className = 'text-muted me-1';
+        tLabel.className = 'lf-text-label me-1';
         tLabel.textContent = '確認時間：';
         const tVal = document.createElement('span');
         tVal.textContent = change.confirmedAt ? formatDateTime(change.confirmedAt) : '—';
@@ -944,7 +913,7 @@ function detailView(change) {
         const noteCol = document.createElement('div');
         noteCol.className = 'col-md-3';
         const nLabel = document.createElement('span');
-        nLabel.className = 'text-muted me-1';
+        nLabel.className = 'lf-text-label me-1';
         nLabel.textContent = '確認說明：';
         const nVal = document.createElement('span');
         nVal.textContent = change.confirmNote || '—';
@@ -954,27 +923,52 @@ function detailView(change) {
         wrap.appendChild(confirmedArea);
     }
 
+    // 報告只由本機監控的權限檢查產生：NetIQ 來源的異動沒有對應的報告全文，
+    // 給了入口只會讓人點到「已不存在」。主機名稱為空代表這列超出可見範圍（後端已遮蔽）
+    if (change.source === '本機監控' && change.hostName) {
+        wrap.appendChild(dayReportLink(change));
+    }
+
     return wrap;
 }
 
-function renderPager() {
-    const totalPages = Math.ceil(lastResult.total / lastResult.pageSize);
-    renderPagination(document.getElementById('perm-pager'), {
-        page: lastResult.page,
-        totalPages,
-        onPage: page => {
-            currentPage = page;
-            load();
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        },
-        pageSize,
-        onPageSize: size => {
-            pageSize = size;
-            savePageSize('permissionChanges', size);
-            currentPage = 1;
-            load();
+/**
+ * 當日權限異動報告全文的入口。
+ *
+ * 逐筆結構化紀錄（這張清單）與報告全文是同一件事的兩層：清單負責篩選、排序與逐筆確認，
+ * 全文保留當初產生時「逐項請確認」的完整敘事與措辭，是拿去存查或轉寄的那一份。
+ *
+ * 放在列的展開內容裡而不是頁面上另闢版位：報告的範圍是「這一列的主機 × 這一天」，
+ * 頁面層級沒有那個脈絡，另立版位就得再擺一組主機與日期選單。
+ *
+ * 內容以對話框呈現（不像分析紀錄詳情那樣就地展開）：清單頁一次可能展開很多列，
+ * 就地展開會把整份長文塞進列間，讓清單本身變得無法瀏覽。
+ */
+function dayReportLink(change) {
+    const area = document.createElement('div');
+    area.className = 'pt-2 mt-2 border-top lf-no-print';
+
+    const btn = button('查看當日權限異動報告全文', { opens: 'dialog' });
+    btn.addEventListener('click', async () => {
+        // 日期取異動的偵測日：報告是以主機日為單位產生的
+        const day = String(change.detectedAt ?? '').slice(0, 10);
+        if (day.length !== 10) {
+            toast('這筆異動沒有可對應的日期，無法取得報告。', 'warning');
+            return;
         }
+
+        const params = new URLSearchParams({ host: change.hostName, date: day });
+        const report = await api.get(`/api/permission-changes/report?${params.toString()}`);
+        if (!report) {
+            // 報告有自己的保留期，可能比異動紀錄先被清掉——那不是錯誤
+            toast('這一天的報告全文已不存在（可能已超過報告保留天數）。', 'info');
+            return;
+        }
+        openReportModal(report);
     });
+
+    area.appendChild(btn);
+    return area;
 }
 
 function updateExpandButtonState() {
@@ -1015,7 +1009,7 @@ function openConfirm(change, targetStatus) {
     const detail = document.getElementById('confirm-detail');
     detail.replaceChildren();
     const summary = document.createElement('div');
-    summary.className = 'alert alert-light border mb-0 small';
+    summary.className = 'alert alert-light border mb-0';
     // 對象剖不出時是空字串，濾掉才不會留一個沒有下文的分隔線
     summary.textContent = [change.hostName, change.changeType, change.target]
         .filter(Boolean).join('｜');
@@ -1031,7 +1025,8 @@ function openConfirm(change, targetStatus) {
         : '選填：可記錄這是誰在什麼情況下做的變更。';
 
     const submit = document.getElementById('confirm-submit');
-    submit.className = `btn btn-${targetStatus === 'authorized' ? 'success' : 'danger'}`;
+    submit.classList.toggle('btn-danger', targetStatus !== 'authorized');
+    submit.classList.toggle('btn-primary', targetStatus === 'authorized');
     submit.textContent = targetStatus === 'authorized' ? '確認為授權操作' : '標記可疑';
 
     modal.show();
@@ -1059,7 +1054,7 @@ confirmForm.addEventListener('submit', async event => {
 
         toast(pendingConfirm.targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑', 'success');
         modal.hide();
-        await load();
+        await reload();
     } catch {
         restore();
     }
@@ -1098,7 +1093,7 @@ function openBatchConfirmModal(targetStatus) {
     catContainer.replaceChildren();
     for (const [cat, count] of categoryCounts.entries()) {
         const item = document.createElement('div');
-        item.className = 'd-flex justify-content-between align-items-center small py-1 border-bottom';
+        item.className = 'd-flex justify-content-between align-items-center py-1 border-bottom';
         const name = document.createElement('span');
         name.textContent = cat;
         const badge = document.createElement('span');
@@ -1112,9 +1107,9 @@ function openBatchConfirmModal(targetStatus) {
     hostContainer.replaceChildren();
     for (const [host, count] of hostCounts.entries()) {
         const item = document.createElement('div');
-        item.className = 'd-flex justify-content-between align-items-center small py-1 border-bottom';
+        item.className = 'd-flex justify-content-between align-items-center py-1 border-bottom';
         const name = document.createElement('span');
-        name.className = 'font-monospace';
+        name.className = 'lf-text-data';
         name.textContent = host;
         const badge = document.createElement('span');
         badge.className = 'lf-badge lf-badge--secondary';
@@ -1138,7 +1133,8 @@ function openBatchConfirmModal(targetStatus) {
         : '選填：可記錄這是誰在什麼情況下做的變更。';
 
     const submitBtn = document.getElementById('batch-confirm-submit');
-    submitBtn.className = `btn btn-${isSuspicious ? 'danger' : 'success'}`;
+    submitBtn.classList.toggle('btn-danger', isSuspicious);
+    submitBtn.classList.toggle('btn-primary', !isSuspicious);
     submitBtn.textContent = isSuspicious ? '標記可疑' : '確認為授權操作';
 
     batchConfirmModal.show();
@@ -1156,14 +1152,14 @@ function showSkippedModal(result) {
 
     for (const item of result.skipped) {
         const row = document.createElement('div');
-        row.className = 'd-flex align-items-center justify-content-between py-1 border-bottom small';
+        row.className = 'd-flex align-items-center justify-content-between py-1 border-bottom';
 
         const host = document.createElement('span');
-        host.className = 'fw-medium text-truncate me-2';
+        host.className = 'lf-text-title text-truncate me-2';
         host.textContent = item.hostName || '（未指定主機）';
 
         const reason = document.createElement('span');
-        reason.className = 'text-danger';
+        reason.className = 'lf-text-meta';
         reason.textContent = item.reason;
 
         row.append(host, reason);
@@ -1205,9 +1201,9 @@ if (batchConfirmForm) {
                 toast(`已處理 ${result.updatedCount} 筆`, 'success');
             }
 
-            selectedChanges.clear();
+            selection.clear();
             batchConfirmModal.hide();
-            await load();
+            await reload();
         } catch {
             // 錯誤已由 api.js 顯示
         } finally {
@@ -1223,14 +1219,14 @@ function resetFilters() {
     if (fromInput) fromInput.value = '';
     if (toInput) toInput.value = '';
     selectedCategories.clear();
-    selectedChanges.clear();   // 篩選換了，先前選取的項目多半已不在結果內
+    selection.clear();   // 篩選換了，先前選取的項目多半已不在結果內
     clearSubnetError();
     renderCategoryChips();
     try {
         localStorage.removeItem(STORAGE_KEY);
     } catch {}
     currentPage = 1;
-    load();
+    reload();
 }
 
 function onSearchInput() {
@@ -1238,7 +1234,7 @@ function onSearchInput() {
     clearTimeout(searchDebounce);
     searchDebounce = setTimeout(() => {
         currentPage = 1;
-        load();
+        reload();
     }, 300);
 }
 
@@ -1247,7 +1243,7 @@ if (filterForm) {
         event.preventDefault();
         clearTimeout(searchDebounce);
         currentPage = 1;
-        load();
+        reload();
     });
 }
 
@@ -1262,21 +1258,21 @@ if (subnetInput) {
 if (sourceSelect) {
     sourceSelect.addEventListener('change', () => {
         currentPage = 1;
-        load();
+        reload();
     });
 }
 
 if (fromInput) {
     fromInput.addEventListener('change', () => {
         currentPage = 1;
-        load();
+        reload();
     });
 }
 
 if (toInput) {
     toInput.addEventListener('change', () => {
         currentPage = 1;
-        load();
+        reload();
     });
 }
 
@@ -1285,7 +1281,7 @@ bindRangeChips({
     toInput,
     onApply: () => {
         currentPage = 1;
-        load();
+        reload();
     }
 });
 
@@ -1301,9 +1297,18 @@ document.getElementById('btn-batch-suspicious')
     ?.addEventListener('click', () => openBatchConfirmModal('suspicious'));
 document.getElementById('btn-clear-selection')
     ?.addEventListener('click', () => {
-        selectedChanges.clear();
+        selection.clear();
         render();
     });
+
+// 頁首：一句用途副標＋「為什麼要逐筆確認」說明（原 .lf-hint）
+renderPageHeader(document.getElementById('page-header'), {
+    subtitle: '請逐筆確認是否為授權操作。',
+    help: {
+        title: '為什麼要逐筆確認',
+        content: '自動檢查負責發現有異動，逐筆確認讓了解環境的人判斷這筆是否正常——同一筆 ACL 新增，管理員自己設定的就是正常維運，非預期出現的就是入侵訊號。'
+    }
+});
 
 initFiltersFromUrlOrStorage();
 // 先取類別清單再渲染篩選晶片，避免第一次畫面上的類別篩選是空的

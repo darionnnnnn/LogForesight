@@ -86,9 +86,13 @@ public class HandlingServiceTests : IDisposable
         var admins = groups.Upsert(new UserGroup { GroupName = "admins", Role = UserRole.Admin, Active = true });
         _users.Upsert(new WebUser { Account = "admin1", Email = "admin1@test.local", Active = true, GroupIds = new List<long> { admins.GroupId } });
         _settings.Update(s => s.MailEnabled = true);
+        var freshness = new ScheduleFreshnessService(
+            new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")),
+            new ScheduleOptionsStore(_fx.Blob("schedule_options")));
         return new MailNotificationService(
             _settings, _mailSender, _hosts, _users, groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _issueOwners);
+            new FakeAnalysisRecordQuery(), _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
+            freshness, new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners);
     }
 
     private HandlingServiceFacade CreateWithMail(MailNotificationService mail, params Capability[] capabilities)
@@ -157,7 +161,7 @@ public class HandlingServiceTests : IDisposable
     }
 
     /// <summary>
-    /// 回饋十三輪，體檢 H1 殘餘：批次指派（IssueHandlingCommandService.BulkAssignIssueCase）
+    /// 回饋十三輪，體檢 H1 殘餘：交辦單與批次指派
     /// 已有「對方沒有處理能力」的提示，日層級指派原本沒有——同一套「不擋、只提示」決策，
     /// 同一個 UserCapabilityResolver 事實來源（沒有群組、也不是任何主機負責人，兩條授權路徑都不成立）。
     /// </summary>
@@ -170,6 +174,19 @@ public class HandlingServiceTests : IDisposable
 
         Assert.Equal("小實習生", result.HandlerName);   // 指派仍然成立，不擋
         Assert.True(result.AssigneeCannotHandle);
+    }
+
+    [Theory]
+    [InlineData("intern@test.local", false)]
+    [InlineData("   ", true)]
+    [InlineData(null, true)]
+    public void 日層級指派_處理人沒有email時回報HandlerHasNoEmail(string? email, bool expected)
+    {
+        var assignee = _users.Upsert(new WebUser { Account = "mailtest", DisplayName = "信箱測試", Email = email });
+
+        var result = Create(Capability.Assign).Assign(_host.HostId, Today, assignee.UserId);
+
+        Assert.Equal(expected, result.HandlerHasNoEmail);
     }
 
     /// <summary>負責人隱含 User 角色（§2b）也算數——不該被誤報</summary>
@@ -612,7 +629,8 @@ public class HandlingServiceTests : IDisposable
         service.SetIssueStatus(_host.HostId, day, new SetIssueStatusRequest
         {
             IssueKey = IssueSignatureKey.For(b),
-            Status = IssueHandlingStatuses.WontFix
+            Status = IssueHandlingStatuses.WontFix,
+            Note = "評估後不處理"
         });
 
         var todo = service.GetTodo(new[] { record });
@@ -790,8 +808,8 @@ public class HandlingServiceTests : IDisposable
         Assert.Equal(2, logs.Count);
         Assert.All(logs, l => Assert.Equal(HandlingActions.IssueStatus, l.Action));
         Assert.All(logs, l => Assert.Equal(HandlingStatuses.Resolved, l.Status));
-        Assert.Contains(logs, l => l.IssueKey == IssueSignatureKey.For(a) && l.IssueLabel == "disk 153");
-        Assert.Contains(logs, l => l.IssueKey == IssueSignatureKey.For(b) && l.IssueLabel == "app 1000");
+        Assert.Contains(logs, l => l.IssueKey == IssueSignatureKey.For(a) && l.IssueLabel == "disk EventId 153");
+        Assert.Contains(logs, l => l.IssueKey == IssueSignatureKey.For(b) && l.IssueLabel == "app EventId 1000");
         // 同一次批次共用同一個時間戳（供前端 timeline 視覺分組），操作者一致
         Assert.All(logs, l => Assert.Equal(logs[0].CreatedAt, l.CreatedAt));
         Assert.All(logs, l => Assert.False(string.IsNullOrEmpty(l.ActorAccount)));
@@ -816,7 +834,7 @@ public class HandlingServiceTests : IDisposable
         var log = Assert.Single(_handlings.GetLogs(_host.HostName, day));
         Assert.Equal(HandlingActions.IssueStatus, log.Action);
         Assert.Equal(IssueSignatureKey.For(a), log.IssueKey);
-        Assert.Equal("disk 153", log.IssueLabel);
+        Assert.Equal("disk EventId 153", log.IssueLabel);
         Assert.Equal(HandlingStatuses.InProgress, log.Status);
         Assert.Equal("查修中", log.Note);
     }
@@ -1170,6 +1188,236 @@ public class HandlingServiceTests : IDisposable
         Assert.Equal(0, result.CasesCreated);
     }
 
+    // ── 日層級指派：預覽（只讀）與取消指派收單 ──────────────────────────────
+
+    private (int Handlings, int Logs, int Cases, int Orders, int Events, int Audit, int Outbox) Snapshot(HandlingServiceFacade service, DateTime day)
+    {
+        var outbox = new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)).Get().Items.Count;
+        return (
+            _handlings.GetMany(_hosts.GetAll().Select(h => h.HostName), day.AddYears(-1), day.AddYears(1)).Count,
+            service.GetLogs(_host.HostId, day).Count,
+            _cases.GetMany(_hosts.GetAll().Select(h => h.HostName)).Count,
+            service.WorkOrders.All.Count,
+            service.WorkOrders.All.Sum(o => service.WorkOrders.ListEvents(o.WorkOrderId).Count),
+            _audit.Entries.Count,
+            outbox);
+    }
+
+    /// <summary>預覽是只讀的：處理狀態、案件、交辦單、稽核、outbox 的筆數前後都不變</summary>
+    [Fact]
+    public void 預覽指派_不寫任何資料()
+    {
+        var day = Today.AddDays(-40);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+        _settings.Update(s => s.MailNotifyWorkOrders = true);
+        var service = CreateWithMail(CreateMail(), Capability.Assign, Capability.Handle);
+
+        var before = Snapshot(service, day);
+        var preview = service.PreviewAssign(_host.HostId, day, _owner.UserId);
+        var after = Snapshot(service, day);
+
+        Assert.Equal(1, preview.CasesToCreate);
+        Assert.Equal(before, after);
+        Assert.Null(_handlings.Get(_host.HostName, day));
+    }
+
+    /// <summary>預覽的建案數等於接著 Assign 實際建出的件數；他人進行中案件算入 HeldByOthers 與名單</summary>
+    [Fact]
+    public void 預覽指派_數字與實際指派一致_他人進行中案件列入名單()
+    {
+        var day = Today.AddDays(-41);
+        var a = Issue("disk", 153);
+        var b = Issue("net", 4201);
+        var record = _repository.AddRecord(_host.HostName, day, a);
+        var service = Create(Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, day, _owner.UserId);   // a 由 OOO 處理中
+        record.TopIssues.Add(b);                             // 之後才出現的新問題
+
+        var preview = service.PreviewAssign(_host.HostId, day, _other.UserId);
+
+        Assert.Equal(1, preview.CasesToCreate);
+        Assert.Equal(1, preview.HeldByOthers);
+        Assert.Equal(new[] { "OOO(DOMAIN\\ooo)" }, preview.HeldByHandlerNames);
+
+        var actual = service.Assign(_host.HostId, day, _other.UserId);
+        Assert.Equal(preview.CasesToCreate, actual.CasesCreated);
+        Assert.Equal(preview.HeldByOthers, actual.CasesSkippedHandlerNames.Count);
+        Assert.Equal(preview.HeldByHandlerNames, actual.CasesSkippedHandlerNames);
+    }
+
+    private HandlingServiceFacade CreateGated(IssueExclusion exclusion)
+    {
+        var currentUser = FakeCurrentUser.ForUser(_other.UserId, Capability.Assign, Capability.Handle);
+        return new HandlingServiceFacade(
+            store: _handlings, issueStore: _issueHandlings, cases: _cases, caseCoordinator: _caseCoordinator,
+            noiseMarks: _noiseMarks, repository: _repository, hosts: _hosts, users: _users,
+            visibility: new AlwaysVisibleService(_hosts), currentUser: currentUser, audit: _audit,
+            settings: _settings, issueOwners: _issueOwners, exclusions: new FixedIssueExclusionSource(exclusion));
+    }
+
+    private static IssueExclusion MuteOf(string source, int eventId, DateTime from, DateTime to) =>
+        IssueExclusion.From(new[]
+        {
+            new IssueProfile { SourceName = source, EventId = eventId, Mutes = { new MuteInterval { From = from, To = to } } }
+        }, DateTime.Today);
+
+    /// <summary>日層級指派套用派工閘門：已抑制、靜音中的問題不建交辦，預覽講出原因，實際指派只建一件</summary>
+    [Fact]
+    public void 日層級指派_已抑制與靜音中的問題不建交辦_預覽與結果講出原因()
+    {
+        var day = Today.AddDays(-43);
+        var suppressed = Issue("disk", 153); suppressed.Suppressed = true;
+        var muted = Issue("net", 4201);
+        var normal = Issue("cpu", 77);
+        _repository.AddRecord(_host.HostName, day, suppressed, muted, normal);
+        var service = CreateGated(MuteOf("net", 4201, day.AddDays(-1), Today.AddDays(5)));
+
+        var preview = service.PreviewAssign(_host.HostId, day, _owner.UserId);
+
+        Assert.Equal(1, preview.CasesToCreate);
+        Assert.Equal(new Dictionary<string, int> { ["suppressed"] = 1, ["muted"] = 1 }, preview.SkippedByReason);
+
+        var actual = service.Assign(_host.HostId, day, _owner.UserId);
+        Assert.Equal(1, actual.CasesCreated);
+        Assert.Equal(preview.SkippedByReason, actual.SkippedByReason);
+    }
+
+    /// <summary>已知雜訊與不再打擾（最近一件以不處理類結案）同樣被略過並分別計數</summary>
+    [Fact]
+    public void 日層級指派_已知雜訊與不再打擾的問題不建交辦()
+    {
+        var day = Today.AddDays(-44);
+        var noise = Issue("disk", 153);
+        var dismissed = Issue("net", 4201);
+        var normal = Issue("cpu", 77);
+        _repository.AddRecord(_host.HostName, day, noise, dismissed, normal);
+        _noiseMarks.Save(new NoiseMark { HostName = _host.HostName, IssueKey = IssueSignatureKey.For(noise) });
+        _cases.Save(new IssueCase
+        {
+            CaseId = "C-DISMISSED", HostName = _host.HostName, IssueKey = IssueSignatureKey.For(dismissed),
+            Status = IssueHandlingStatuses.WontFix, ClosedAt = DateTime.Now, CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now
+        });
+        var service = CreateGated(IssueExclusion.None);
+
+        var preview = service.PreviewAssign(_host.HostId, day, _owner.UserId);
+
+        Assert.Equal(1, preview.CasesToCreate);
+        Assert.Equal(new Dictionary<string, int> { ["noise"] = 1, ["dismissed"] = 1 }, preview.SkippedByReason);
+        Assert.Equal(1, service.Assign(_host.HostId, day, _owner.UserId).CasesCreated);
+    }
+
+    /// <summary>B2-d 日層級側：與夜間派工測試同一組資料（空值／否／是），欄位為否的不計入不再打擾</summary>
+    [Fact]
+    public void 日層級指派_B2d_結案欄位為否的不處理類案件不擋_空值與是照擋()
+    {
+        var day = Today.AddDays(-44);
+        var viaNull = Issue("net", 4201);
+        var viaFalse = Issue("net", 4202);
+        var viaTrue = Issue("net", 4203);
+        _repository.AddRecord(_host.HostName, day, viaNull, viaFalse, viaTrue);
+        void Closed(string id, LogIssueSignature issue, string status, bool? blocks) => _cases.Save(new IssueCase
+        {
+            CaseId = id, HostName = _host.HostName, IssueKey = IssueSignatureKey.For(issue), Status = status,
+            ClosedAt = DateTime.Now, CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now, BlocksRedispatch = blocks
+        });
+        Closed("C-NULL", viaNull, IssueHandlingStatuses.WontFix, null);
+        Closed("C-FALSE", viaFalse, IssueHandlingStatuses.WontFix, false);
+        Closed("C-TRUE", viaTrue, IssueHandlingStatuses.KnownNoise, true);
+        var service = CreateGated(IssueExclusion.None);
+
+        var preview = service.PreviewAssign(_host.HostId, day, _owner.UserId);
+
+        Assert.Equal(1, preview.CasesToCreate);
+        Assert.Equal(new Dictionary<string, int> { ["dismissed"] = 2 }, preview.SkippedByReason);
+    }
+
+    [Fact]
+    public void 預覽指派_停用帳號與不存在的處理人被拒()
+    {
+        var day = Today.AddDays(-42);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+        var inactive = _users.Upsert(new WebUser { Account = "DOMAIN\\off", DisplayName = "OFF", Active = false });
+        var service = Create(Capability.Assign);
+
+        Assert.Throws<DomainException>(() => service.PreviewAssign(_host.HostId, day, inactive.UserId));
+        Assert.Throws<DomainException>(() => service.PreviewAssign(_host.HostId, day, 99999));
+    }
+
+    private int CancelledNotices() =>
+        new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)).Get().Items.Values.Count(i => i.Kind == WorkOrderOutboxKinds.Cancelled);
+
+    /// <summary>取消指派：該日 day_assign 單只有這台主機 → 整張取消並入列 cancelled 通知</summary>
+    [Fact]
+    public void 取消指派_單只有這台主機_整張單取消並通知()
+    {
+        var day = Today.AddDays(-43);
+        var a = Issue("disk", 153);
+        _repository.AddRecord(_host.HostName, day, a);
+        _settings.Update(s => s.MailNotifyWorkOrders = true);
+        var service = CreateWithMail(CreateMail(), Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, day, _owner.UserId);
+        var order = Assert.Single(service.WorkOrders.All);
+        Assert.Null(order.ClosedAt);
+
+        service.Assign(_host.HostId, day, null);
+
+        var closed = service.WorkOrders.Get(order.WorkOrderId)!;
+        Assert.NotNull(closed.ClosedAt);
+        Assert.Equal(WorkOrderCloseReasons.Cancelled, closed.ClosedReason);
+        Assert.Null(_cases.GetOpen(_host.HostName, IssueSignatureKey.For(a)));
+        Assert.Equal(1, CancelledNotices());
+    }
+
+    /// <summary>
+    /// 日處理人由進行中案件推導（案件跨日）：指派 dayA 建單後，隔天的紀錄才進來（日列尚無處理人），
+    /// 畫面仍顯示案件處理人；管理者在隔天按清空，收回的就是這張單——不能用日列有沒有處理人判斷是不是空操作。
+    /// </summary>
+    [Fact]
+    public void 取消指派_隔天尚未同步的紀錄_畫面顯示推導處理人_清空仍收回該單()
+    {
+        var dayA = Today.AddDays(-45);
+        var dayNext = Today.AddDays(-44);
+        var a = Issue("disk", 153);
+        _repository.AddRecord(_host.HostName, dayA, a);
+        _settings.Update(s => s.MailNotifyWorkOrders = true);
+        var service = CreateWithMail(CreateMail(), Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, dayA, _owner.UserId);
+        var order = Assert.Single(service.WorkOrders.All);
+
+        _repository.AddRecord(_host.HostName, dayNext, a);   // 隔天同問題的紀錄，日列尚無處理人
+        Assert.Equal(_owner.UserId, service.Get(_host.HostId, dayNext).HandlerId);   // 但畫面由案件推導出處理人
+
+        service.Assign(_host.HostId, dayNext, null);
+
+        Assert.NotNull(service.WorkOrders.Get(order.WorkOrderId)!.ClosedAt);
+        Assert.Equal(1, CancelledNotices());
+    }
+
+    /// <summary>取消指派：單內還有另一台主機 → 單仍進行中，只把這台移出，不通知</summary>
+    [Fact]
+    public void 取消指派_單內還有別台主機_只移出這台()
+    {
+        var day = Today.AddDays(-44);
+        var a = Issue("disk", 153);
+        var hostB = _hosts.Upsert(new WebHost { HostName = "SRV-B", OwnerUserIds = new List<long> { _owner.UserId } });
+        _repository.AddRecord(_host.HostName, day, a);
+        _repository.AddRecord(hostB.HostName, day, a);
+        _settings.Update(s => s.MailNotifyWorkOrders = true);
+        var service = CreateWithMail(CreateMail(), Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, day, _owner.UserId);
+        service.Assign(hostB.HostId, day, _owner.UserId);
+        var order = Assert.Single(service.WorkOrders.All);   // 同處理人同問題併入同一張單
+
+        service.Assign(_host.HostId, day, null);
+
+        var still = service.WorkOrders.Get(order.WorkOrderId)!;
+        Assert.Null(still.ClosedAt);
+        var active = _cases.GetByWorkOrder(order.WorkOrderId, 0, 50).Where(c => c.ClosedAt == null).ToList();
+        Assert.Equal(hostB.HostName, Assert.Single(active).HostName);
+        Assert.Null(_cases.GetOpen(_host.HostName, IssueSignatureKey.For(a)));
+        Assert.Equal(0, CancelledNotices());
+    }
+
     /// <summary>有進行中案件的問題再次標記狀態時，DTO 帶回案件同步涵蓋的天數；面板 OpenCaseCount 反映進行中案件數</summary>
     [Fact]
     public void 標記狀態_有進行中案件時DTO帶回同步天數與OpenCaseCount()
@@ -1255,15 +1503,15 @@ public class HandlingServiceTests : IDisposable
     }
 
     /// <summary>勾選「之後自動套用」（回饋十九輪批次F，§2 決策一）：統一標記除了處理既有日子，
-    /// 還要把問題檔案設成機房結論，供之後新出現的主機日自動套用</summary>
+    /// 還要把問題負責與靜音設成機房結論，供之後新出現的主機日自動套用</summary>
     [Fact]
-    public void 統一標記_勾選自動套用時設定問題檔案的機房結論()
+    public void 統一標記_勾選自動套用時設定問題負責與靜音的機房結論()
     {
         var a = Issue("disk", 153);
         var day = Today.AddDays(-3);
         _repository.AddRecord(_host.HostName, day, a);
 
-        Create(Capability.Assign, Capability.Handle).BulkCloseIssue(new BulkCloseIssueRequest
+        Create(Capability.Assign, Capability.Handle, Capability.Maintain).BulkCloseIssue(new BulkCloseIssueRequest
         {
             Source = "disk", EventId = 153, Status = IssueHandlingStatuses.KnownNoise, Note = "已知的雜訊來源",
             AutoApply = true
@@ -1276,9 +1524,30 @@ public class HandlingServiceTests : IDisposable
         Assert.True(profile.AutoApply);
     }
 
-    /// <summary>不勾選時只處理既有日子，不建立／不動問題檔案的機房結論</summary>
+    /// <summary>勾「之後自動套用」需要 Maintain：沒有時整筆 Forbidden，統一標記本身也不寫（檢查在任何寫入之前）</summary>
     [Fact]
-    public void 統一標記_不勾選自動套用時不動問題檔案()
+    public void 統一標記_勾選自動套用但無Maintain_Forbidden且零寫入()
+    {
+        var a = Issue("disk", 153);
+        var day = Today.AddDays(-3);
+        _repository.AddRecord(_host.HostName, day, a);
+
+        var ex = Assert.Throws<DomainException>(() => Create(Capability.Assign, Capability.Handle).BulkCloseIssue(new BulkCloseIssueRequest
+        {
+            Source = "disk", EventId = 153, Status = IssueHandlingStatuses.KnownNoise, Note = "已知的雜訊來源",
+            AutoApply = true
+        }));
+
+        Assert.Equal(ApiErrorCodes.Forbidden, ex.Code);
+        Assert.Null(_issueOwners.Get("disk", 153));
+        Assert.Empty(_issueHandlings.GetForDay(_host.HostName, day));
+        Assert.Empty(_handlings.GetLogs(_host.HostName, day));
+        Assert.Empty(_cases.GetMany(new[] { _host.HostName }));
+    }
+
+    /// <summary>不勾選時只處理既有日子，不建立／不動問題負責與靜音的機房結論</summary>
+    [Fact]
+    public void 統一標記_不勾選自動套用時不動問題負責與靜音()
     {
         var a = Issue("disk", 153);
         var day = Today.AddDays(-3);
@@ -1290,6 +1559,132 @@ public class HandlingServiceTests : IDisposable
         });
 
         Assert.Null(_issueOwners.Get("disk", 153));
+    }
+
+    // ── O1：主機負責人（具 Handle、不具 Assign）的統一標記 ───────────────────────────────
+
+    private HandlingServiceFacade CreateAs(WebUser actor, params Capability[] capabilities) => new(
+        store: _handlings, issueStore: _issueHandlings, cases: _cases, caseCoordinator: _caseCoordinator,
+        noiseMarks: _noiseMarks, repository: _repository, hosts: _hosts, users: _users,
+        visibility: new AlwaysVisibleService(_hosts), currentUser: FakeCurrentUser.ForUser(actor.UserId, capabilities),
+        audit: _audit, settings: _settings, issueOwners: _issueOwners);
+
+    /// <summary>SRV-A 由 _owner 負責（建構子）；SRV-B 沒有負責人。兩台都有同一個問題。</summary>
+    private WebHost AddUnownedHostWithDisk(string name, DateTime day)
+    {
+        var host = _hosts.Upsert(new WebHost { HostName = name });
+        _repository.AddRecord(host.HostName, day, Issue("disk", 153));
+        return host;
+    }
+
+    private static BulkCloseIssueRequest CloseRequest(bool autoApply = false) => new()
+    {
+        Source = "disk", EventId = 153, Status = IssueHandlingStatuses.Resolved, Note = "負責人統一標記", AutoApply = autoApply
+    };
+
+    [Fact]
+    public void O1_負責人只標到自己負責的主機_其他主機列入略過且原因是不是你負責的主機()
+    {
+        var day = Today.AddDays(-3);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+        var unowned = AddUnownedHostWithDisk("SRV-B", day);
+
+        var result = CreateAs(_owner, Capability.Handle).BulkCloseIssue(CloseRequest());
+
+        Assert.Equal(1, result.UpdatedHostCount);
+        var skipped = Assert.Single(result.Skipped);
+        Assert.Equal("SRV-B", skipped.HostName);
+        Assert.Equal("不是你負責的主機", skipped.SkipReason);
+        Assert.Single(_issueHandlings.GetForDay(_host.HostName, day));
+        Assert.Empty(_issueHandlings.GetForDay(unowned.HostName, day));
+    }
+
+    [Fact]
+    public void O1_預覽與套用同一份略過規則_負責人預覽看得到自己的台數與略過台數()
+    {
+        var day = Today.AddDays(-3);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+        AddUnownedHostWithDisk("SRV-B", day);
+
+        var preview = CreateAs(_owner, Capability.Handle).PreviewBulkClose("disk", 153, null, null);
+
+        Assert.Equal(2, preview.TotalHostCount);
+        Assert.Equal(1, preview.SkippedHostCount);
+        Assert.Equal(1, preview.TotalDayCount);
+        Assert.Equal("不是你負責的主機", preview.Hosts.Single(h => h.HostName == "SRV-B").SkipReason);
+        Assert.Null(preview.Hosts.Single(h => h.HostName == _host.HostName).SkipReason);
+    }
+
+    [Fact]
+    public void O1_負責人一台都不負責_整批擋下且不寫入()
+    {
+        var day = Today.AddDays(-3);
+        var unowned = AddUnownedHostWithDisk("SRV-B", day);
+
+        var ex = Assert.Throws<DomainException>(() => CreateAs(_other, Capability.Handle).BulkCloseIssue(CloseRequest()));
+
+        Assert.Contains("沒有您負責的主機", ex.Message);
+        Assert.Empty(_issueHandlings.GetForDay(unowned.HostName, day));
+        Assert.Empty(_issueHandlings.GetForDay(_host.HostName, day));
+    }
+
+    [Fact]
+    public void O1_負責人送出之後自動套用的機房結論被拒_仍需Assign且零寫入()
+    {
+        var day = Today.AddDays(-3);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+
+        // 即使同時具 Maintain，沒有 Assign 的負責人也不能設全站的決定
+        var ex = Assert.Throws<DomainException>(() =>
+            CreateAs(_owner, Capability.Handle, Capability.Maintain).BulkCloseIssue(CloseRequest(autoApply: true)));
+
+        Assert.Equal(ApiErrorCodes.Forbidden, ex.Code);
+        Assert.Null(_issueOwners.Get("disk", 153));
+        Assert.Empty(_issueHandlings.GetForDay(_host.HostName, day));
+    }
+
+    [Fact]
+    public void O1_Admin行為不變_不限負責主機且可帶機房結論()
+    {
+        var day = Today.AddDays(-3);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+        var unowned = AddUnownedHostWithDisk("SRV-B", day);
+
+        var result = CreateAs(_other, Capability.Assign, Capability.Handle, Capability.Maintain).BulkCloseIssue(CloseRequest(autoApply: true));
+
+        Assert.Equal(2, result.UpdatedHostCount);
+        Assert.Empty(result.Skipped);
+        Assert.Single(_issueHandlings.GetForDay(unowned.HostName, day));
+        Assert.NotNull(_issueOwners.Get("disk", 153));
+    }
+
+    /// <summary>授權維度在 controller 標註：只要 Handle（負責人可進），不再疊 Assign；不具 Handle 的（含只有 Assign 者）被擋成 403</summary>
+    [Theory]
+    [InlineData(new[] { Capability.Assign }, true)]
+    [InlineData(new[] { Capability.ViewAll, Capability.Maintain }, true)]
+    [InlineData(new[] { Capability.Handle }, false)]
+    [InlineData(new[] { Capability.Assign, Capability.Handle }, false)]
+    public void O1_統一標記端點的能力門檻只有Handle(Capability[] caps, bool denied)
+    {
+        var attributes = typeof(LogForesight.Web.Controllers.Api.IssueBulkCloseController)
+            .GetCustomAttributes(typeof(LogForesight.Web.Filters.PermissionAttribute), inherit: true)
+            .Cast<LogForesight.Web.Filters.PermissionAttribute>().ToList();
+        var required = Assert.Single(attributes).Arguments!.Cast<Capability[]>().Single();
+        Assert.Equal(new[] { Capability.Handle }, required);
+
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.Request.Path = "/api/handling/issue-cases/bulk-close";
+        var context = new Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext(
+            new Microsoft.AspNetCore.Mvc.ActionContext(http, new Microsoft.AspNetCore.Routing.RouteData(),
+                new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()),
+            new List<Microsoft.AspNetCore.Mvc.Filters.IFilterMetadata>());
+
+        new LogForesight.Web.Filters.PermissionFilter(required, FakeCurrentUser.ForUser(_other.UserId, caps), _audit).OnAuthorization(context);
+
+        if (denied)
+            Assert.Equal(403, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(context.Result).StatusCode);
+        else
+            Assert.Null(context.Result);
     }
 
     /// <summary>
@@ -1317,6 +1712,61 @@ public class HandlingServiceTests : IDisposable
         var row = Assert.Single(preview.Hosts);
         Assert.Contains("OOO", row.SkipReason);
         Assert.Equal(0, row.DayCount);
+    }
+
+    [Fact]
+    public void 統一結案預覽_案件查詢一次不逐台()
+    {
+        // 3 台主機
+        var hostB = _hosts.Upsert(new WebHost { HostName = "SRV-B" });
+        var hostC = _hosts.Upsert(new WebHost { HostName = "SRV-C" });
+
+        var a = Issue("disk", 153);
+        var day = Today.AddDays(-3);
+        _repository.AddRecord(_host.HostName, day, a);
+        _repository.AddRecord(hostB.HostName, day, a);
+        _repository.AddRecord(hostC.HostName, day, a);
+
+        // 1 台有別人的進行中案件（處理人＝OOO）
+        _cases.Save(new IssueCase
+        {
+            CaseId = "CASE-1",
+            HostName = _host.HostName,
+            IssueKey = IssueSignatureKey.For(a),
+            IssueLabel = "disk 153",
+            Status = IssueHandlingStatuses.InProgress,
+            HandlerId = _owner.UserId,
+            FirstLinkedDate = day,
+            LastLinkedDate = day
+        });
+
+        var countingCases = new CountingIssueCaseStore(_cases);
+        var coordinator = new IssueCaseCoordinator(countingCases, _issueHandlings, _handlings, _repository, _hosts, new FakeIssueOwnerStore());
+        var currentUser = FakeCurrentUser.ForUser(_other.UserId, Capability.Assign, Capability.Handle);
+        var facade = new HandlingServiceFacade(
+            store: _handlings,
+            issueStore: _issueHandlings,
+            cases: countingCases,
+            caseCoordinator: coordinator,
+            noiseMarks: _noiseMarks,
+            repository: _repository,
+            hosts: _hosts,
+            users: _users,
+            visibility: new AlwaysVisibleService(_hosts),
+            currentUser: currentUser,
+            audit: _audit,
+            settings: _settings,
+            groups: null,
+            issueOwners: _issueOwners);
+
+        var preview = facade.PreviewBulkClose("disk", 153, null, null);
+
+        Assert.Equal(0, countingCases.GetOpenCalls);
+        Assert.Equal(1, countingCases.GetOpenManyCalls);
+        Assert.Equal(3, preview.Hosts.Count);
+
+        var skipped = preview.Hosts.Single(h => string.Equals(h.HostName, _host.HostName, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(_owner.DisplayName, skipped.SkipReason);
     }
 
     /// <summary>
@@ -1462,11 +1912,75 @@ public class HandlingServiceTests : IDisposable
         Assert.Equal(1, workload.OpenCaseCount);
         var caseItem = Assert.Single(workload.Cases);
         Assert.Equal(_host.HostName, caseItem.HostName);
-        Assert.Equal("disk 153", caseItem.IssueLabel);
+        Assert.Equal("disk EventId 153", caseItem.IssueLabel);
 
         var dayItem = Assert.Single(workload.Days);
         Assert.Equal(day.ToString("yyyy-MM-dd"), dayItem.Date);
         Assert.Equal(HandlingStatuses.InProgress, dayItem.DerivedStatus);
+    }
+
+    [Fact]
+    public void 工作頁_主機名搜尋_完全相符不分大小寫_只影響清單與清單總數不影響三個計數()
+    {
+        var day = Today.AddDays(-50);
+        _repository.AddRecord(_host.HostName, day, Issue("disk", 153));
+        var service = Create(Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, day, _other.UserId);
+
+        var hit = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: false, hostNameFilter: _host.HostName.ToLowerInvariant());
+        Assert.Single(hit.Cases);
+        Assert.Single(hit.Days);
+        Assert.Equal(1, hit.CasesTotal);
+
+        var miss = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: false, hostNameFilter: "NOT-A-HOST");
+        Assert.Empty(miss.Cases);
+        Assert.Empty(miss.Days);
+        Assert.Equal(0, miss.CasesTotal);
+        Assert.Equal(1, miss.OpenCaseCount);   // 計數是全部，不隨搜尋變
+
+        var partial = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: false, hostNameFilter: _host.HostName[..1]);
+        Assert.Empty(partial.Cases);   // 完全相符，不是包含
+        Assert.Single(service.GetHandlerWorkload(_other.UserId, includeResolvedDays: false, hostNameFilter: "  ").Cases);
+    }
+
+    [Fact]
+    public void 工作頁_日項目帶IsUnresolved_與UnresolvedDayCount同一出處()
+    {
+        var openDay = Today.AddDays(-50);
+        var doneDay = Today.AddDays(-5);
+        var a = Issue("disk", 153);
+        var b = Issue("disk", 154);
+        _repository.AddRecord(_host.HostName, openDay, a);
+        _repository.AddRecord(_host.HostName, doneDay, b);
+        var service = Create(Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, openDay, _other.UserId);
+        service.Assign(_host.HostId, doneDay, _other.UserId);
+        service.SetIssueStatus(_host.HostId, doneDay, new SetIssueStatusRequest
+        {
+            IssueKey = IssueSignatureKey.For(b),
+            Status = IssueHandlingStatuses.Resolved
+        });
+
+        var workload = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: true);
+
+        var open = Assert.Single(workload.Days, d => d.Date == openDay.ToString("yyyy-MM-dd"));
+        Assert.Equal(HandlingStatuses.InProgress, open.DerivedStatus);
+        Assert.True(open.IsUnresolved);
+        var done = Assert.Single(workload.Days, d => d.Date == doneDay.ToString("yyyy-MM-dd"));
+        Assert.False(done.IsUnresolved);
+        // 逐項與 HandlingStatuses.Unresolved 一致（open／in_progress／escalated 為 true，結案態為 false）
+        foreach (var d in workload.Days)
+            Assert.Equal(HandlingStatuses.Unresolved.Contains(d.DerivedStatus), d.IsUnresolved);
+        Assert.Equal(workload.Days.Count(d => d.IsUnresolved), workload.UnresolvedDayCount);
+    }
+
+    [Fact]
+    public void 工作頁_日項目序列化含isUnresolved欄位()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(
+            new HandlerDayItemDto { DerivedStatus = HandlingStatuses.Escalated, IsUnresolved = true },
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.Contains("\"isUnresolved\":true", json);
     }
 
     /// <summary>
@@ -1493,6 +2007,88 @@ public class HandlingServiceTests : IDisposable
     public void 問題簽章鍵_格式不符回null不拋例外(string? key)
     {
         Assert.Null(IssueSignatureKey.TryParseSignature(key));
+    }
+
+    /// <summary>
+    /// 第 79 輪批次 G4：檢視者在某台主機只被授與部分問題時，看他人的工作量只列被授與的案件，
+    /// 日層級項目（整台主機當天的狀態）不列；沒有限制時全部列出。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 工作頁_案件授與的主機只列被授與的問題(bool restricted)
+    {
+        var day = Today.AddDays(-51);
+        var a = Issue("disk", 153);
+        var b = Issue("ntfs", 55);
+        _repository.AddRecord(_host.HostName, day, a, b);
+        Create(Capability.Assign, Capability.Handle).Assign(_host.HostId, day, _other.UserId);
+
+        IReadOnlySet<string>? grant = restricted ? new HashSet<string> { IssueSignatureKey.For(a) } : null;
+        var visibility = new RestrictionVisibility(new AlwaysVisibleService(_hosts), _host.HostId, grant);
+        // 檢視者是另一個人（看他人的工作量）：日層級項目是整台主機當天的狀態，案件授與的檢視者不列
+        var otherViewer = _users.Upsert(new WebUser { Account = "DOMAIN\\viewer", DisplayName = "檢視者" });
+        var currentUser = FakeCurrentUser.ForUser(otherViewer.UserId, Capability.Assign, Capability.Handle);
+        var viewer = new HandlingServiceFacade(store: _handlings, issueStore: _issueHandlings, cases: _cases,
+            caseCoordinator: _caseCoordinator, noiseMarks: _noiseMarks, repository: _repository, hosts: _hosts, users: _users,
+            visibility: visibility, currentUser: currentUser, audit: _audit, settings: _settings, groups: null, issueOwners: _issueOwners);
+
+        var workload = viewer.GetHandlerWorkload(_other.UserId, includeResolvedDays: true);
+
+        Assert.Equal(restricted ? 1 : 2, workload.Cases.Count);
+        if (restricted)
+        {
+            Assert.Equal(153, Assert.Single(workload.Cases).EventId);
+            Assert.Empty(workload.Days);
+        }
+        else
+        {
+            Assert.NotEmpty(workload.Days);
+        }
+    }
+
+    /// <summary>
+    /// G4 對照：同樣只靠案件授與看得到那台主機，但看的是「自己」的工作量時，被指派給自己的日層級項目仍要列出
+    /// （否則自己被指派了卻在「我的交辦」找不到）；案件仍只列被授與的那個問題。
+    /// 測試組裝必須把 currentUser 傳進查詢服務，viewingSelf 才算得出來。
+    /// </summary>
+    [Fact]
+    public void 工作頁_看自己時只靠案件授與的主機仍列出日層級項目_看他人時不列()
+    {
+        var day = Today.AddDays(-52);
+        var a = Issue("disk", 153);
+        var b = Issue("ntfs", 55);
+        _repository.AddRecord(_host.HostName, day, a, b);
+        Create(Capability.Assign, Capability.Handle).Assign(_host.HostId, day, _other.UserId);
+        var visibility = new RestrictionVisibility(new AlwaysVisibleService(_hosts), _host.HostId,
+            new HashSet<string> { IssueSignatureKey.For(a) });
+
+        HandlingServiceFacade ViewerIs(long viewerId) => new(store: _handlings, issueStore: _issueHandlings, cases: _cases,
+            caseCoordinator: _caseCoordinator, noiseMarks: _noiseMarks, repository: _repository, hosts: _hosts, users: _users,
+            visibility: visibility, currentUser: FakeCurrentUser.ForUser(viewerId, Capability.Assign, Capability.Handle),
+            audit: _audit, settings: _settings, groups: null, issueOwners: _issueOwners);
+
+        var self = ViewerIs(_other.UserId).GetHandlerWorkload(_other.UserId, includeResolvedDays: true);
+        var stranger = _users.Upsert(new WebUser { Account = "DOMAIN\\stranger", DisplayName = "路人" });
+        var others = ViewerIs(stranger.UserId).GetHandlerWorkload(_other.UserId, includeResolvedDays: true);
+
+        Assert.Equal(153, Assert.Single(self.Cases).EventId);
+        Assert.NotEmpty(self.Days);
+        Assert.Equal(153, Assert.Single(others.Cases).EventId);
+        Assert.Empty(others.Days);
+    }
+
+    private sealed class RestrictionVisibility(IVisibilityService inner, long hostId, IReadOnlySet<string>? grant) : IVisibilityService
+    {
+        public IReadOnlySet<long> GetVisibleHostIds() => inner.GetVisibleHostIds();
+        public IReadOnlySet<long> GetVisibleHostIdsFor(long userId) => inner.GetVisibleHostIdsFor(userId);
+        public IReadOnlySet<long> GetOwnedHostIdsFor(long userId) => inner.GetOwnedHostIdsFor(userId);
+        public IReadOnlySet<long> GetGroupVisibleHostIdsFor(long userId) => inner.GetGroupVisibleHostIdsFor(userId);
+        public List<WebHost> GetVisibleHosts() => inner.GetVisibleHosts();
+        public void EnsureVisible(long id) => inner.EnsureVisible(id);
+        public IReadOnlyList<string> GetCaseGrantHostNames() => inner.GetCaseGrantHostNames();
+        public bool IsCaseGrantOnly(long id) => grant != null && id == hostId;
+        public IReadOnlySet<string>? GetIssueKeyRestriction(long id) => id == hostId ? grant : null;
     }
 
     /// <summary>
@@ -1535,6 +2131,87 @@ public class HandlingServiceTests : IDisposable
 
         var withResolved = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: true);
         Assert.Single(withResolved.Days);
+    }
+
+    /// <summary>FEEDBACK-77 F-5：Cases／Days 伺服器端分頁，計數與 Total 的口徑</summary>
+    [Fact]
+    public void 工作頁_案件分頁_Total與計數不受分頁影響_三頁接續無重複()
+    {
+        var service = Create(Capability.Assign, Capability.Handle);
+        for (var i = 0; i < 5; i++)
+        {
+            var day = Today.AddDays(-50 - i);
+            _repository.AddRecord(_host.HostName, day, Issue("disk", 200 + i));
+            service.Assign(_host.HostId, day, _other.UserId);
+        }
+
+        var p1 = service.GetHandlerWorkload(_other.UserId, false, casesPage: 1, pageSize: 2);
+        var p2 = service.GetHandlerWorkload(_other.UserId, false, casesPage: 2, pageSize: 2);
+        var p3 = service.GetHandlerWorkload(_other.UserId, false, casesPage: 3, pageSize: 2);
+
+        Assert.All(new[] { p1, p2, p3 }, w =>
+        {
+            Assert.Equal(5, w.CasesTotal);
+            Assert.Equal(5, w.OpenCaseCount);
+            Assert.Equal(5, w.DaysTotal);
+            Assert.Equal(5, w.UnresolvedDayCount);
+        });
+        Assert.Equal(2, p1.Cases.Count);
+        Assert.Equal(2, p2.Cases.Count);
+        Assert.Single(p3.Cases);
+        var labels = p1.Cases.Concat(p2.Cases).Concat(p3.Cases).Select(c => c.IssueLabel).ToList();
+        Assert.Equal(5, labels.Distinct().Count());
+        // Days 頁碼獨立：casesPage 不影響 Days 第 1 頁
+        Assert.Equal(p1.Days.Select(d => d.Date), p3.Days.Select(d => d.Date));
+    }
+
+    [Fact]
+    public void 工作頁_unresolvedOnly只回未結案風險日_UnresolvedDayCount不受影響()
+    {
+        var openDay = Today.AddDays(-50);
+        var doneDay = Today.AddDays(-5);
+        var a = Issue("disk", 153);
+        var b = Issue("disk", 154);
+        _repository.AddRecord(_host.HostName, openDay, a);
+        _repository.AddRecord(_host.HostName, doneDay, b);
+        var service = Create(Capability.Assign, Capability.Handle);
+        service.Assign(_host.HostId, openDay, _other.UserId);
+        service.Assign(_host.HostId, doneDay, _other.UserId);
+        service.SetIssueStatus(_host.HostId, doneDay, new SetIssueStatusRequest
+        {
+            IssueKey = IssueSignatureKey.For(b),
+            Status = IssueHandlingStatuses.Resolved
+        });
+
+        var all = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: true);
+        Assert.Equal(2, all.DaysTotal);
+
+        var only = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: true, unresolvedOnly: true);
+        var day = Assert.Single(only.Days);
+        Assert.True(day.IsUnresolved);
+        Assert.Equal(openDay.ToString("yyyy-MM-dd"), day.Date);
+        Assert.Equal(1, only.DaysTotal);
+        Assert.Equal(all.UnresolvedDayCount, only.UnresolvedDayCount);
+    }
+
+    [Fact]
+    public void 工作頁_不帶分頁參數_回第一頁且不超過預設頁大小()
+    {
+        var service = Create(Capability.Assign, Capability.Handle);
+        for (var i = 0; i < 23; i++)
+        {
+            var day = Today.AddDays(-20 - i);
+            _repository.AddRecord(_host.HostName, day, Issue("disk", 300 + i));
+            service.Assign(_host.HostId, day, _other.UserId);
+        }
+
+        var workload = service.GetHandlerWorkload(_other.UserId, includeResolvedDays: false);
+
+        Assert.Equal(20, workload.Cases.Count);
+        Assert.Equal(20, workload.Days.Count);
+        Assert.Equal(23, workload.CasesTotal);
+        Assert.Equal(23, workload.DaysTotal);
+        Assert.Equal(23, workload.OpenCaseCount);
     }
 
     /// <summary>資料以檢視者的可見範圍過濾——被看者的交辦項目在檢視者看不到的主機上時不列出</summary>
@@ -1600,7 +2277,7 @@ public class HandlingServiceTests : IDisposable
             }));
 
         Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
-        Assert.Contains("案件處理中", ex.Message);
+        Assert.Contains("交辦單處理中", ex.Message);
     }
 
     /// <summary>§8：自己的案件照常可以標記（限制的是「別人的」，不是「有案件的」）</summary>
@@ -1662,56 +2339,6 @@ public class HandlingServiceTests : IDisposable
         service.Assign(_host.HostId, day, _other.UserId, reassign: true);
 
         Assert.Contains(_handlings.GetLogs(_host.HostName, day), l => l.Action == HandlingActions.CaseReassign);
-    }
-
-    /// <summary>§11：跨主機一次回覆——自己名下的全部進行中案件同步更新</summary>
-    [Fact]
-    public void 跨主機回覆_更新自己名下的全部案件()
-    {
-        var day = Today.AddDays(-44);
-        var a = Issue("disk", 153);
-        var second = _hosts.Upsert(new WebHost { HostName = "SRV-B" });
-        _repository.AddRecord(_host.HostName, day, a);
-        _repository.AddRecord(second.HostName, day, a);
-
-        var service = Create(Capability.Assign, Capability.Handle);
-        service.Assign(_host.HostId, day, _other.UserId);     // 目前使用者
-        service.Assign(second.HostId, day, _other.UserId);
-
-        var result = service.BulkSetIssueStatusByHandler(new BulkIssueStatusRequest
-        {
-            Source = "disk", EventId = 153,
-            Status = IssueHandlingStatuses.Resolved,
-            Note = "已更換硬碟"
-        });
-
-        Assert.Equal(2, result.UpdatedCaseCount);
-        Assert.Equal(new[] { "SRV-A", "SRV-B" }, result.HostNames);
-        // 結案類會讓案件本身結案（沿用 SyncStatus 既有語意）
-        Assert.Null(_cases.GetOpen(_host.HostName, IssueSignatureKey.For(a)));
-        Assert.Null(_cases.GetOpen(second.HostName, IssueSignatureKey.For(a)));
-    }
-
-    /// <summary>§11：別人名下的案件不受影響——這是「回覆自己手上的工作」，不是代人回覆</summary>
-    [Fact]
-    public void 跨主機回覆_不動別人名下的案件()
-    {
-        var day = Today.AddDays(-45);
-        var a = Issue("disk", 153);
-        _repository.AddRecord(_host.HostName, day, a);
-
-        var service = Create(Capability.Assign, Capability.Handle);
-        service.Assign(_host.HostId, day, _owner.UserId);   // 指派給別人
-
-        var ex = Assert.Throws<DomainException>(() =>
-            service.BulkSetIssueStatusByHandler(new BulkIssueStatusRequest
-            {
-                Source = "disk", EventId = 153,
-                Status = IssueHandlingStatuses.Resolved
-            }));
-
-        Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
-        Assert.Equal(_owner.UserId, _cases.GetOpen(_host.HostName, IssueSignatureKey.For(a))!.HandlerId);
     }
 
     // ── 無法處理（escalated，回饋十八輪批次G）────────────────────────────────
@@ -1865,38 +2492,157 @@ public class HandlingServiceTests : IDisposable
 
         Assert.Equal(2, _mailSender.Sent.Count);
         var second = _mailSender.Sent[1];
-        Assert.Contains("app 1000", second.Message.Body);
+        Assert.Contains("app EventId 1000", second.Message.Body);
         Assert.DoesNotContain("2 個問題", second.Message.Body);
     }
 
-    /// <summary>跨主機一次回覆轉入無法處理寄一封；同一批案件已是無法處理時再回覆不重寄。</summary>
+    /// <summary>
+    /// 一張交辦單一次回覆轉入無法處理寄一封；同一張單全部成員都已是無法處理時再回覆不重寄。
+    /// 入口改走交辦單回覆（原本借已退役的跨主機端點驗，行為本身沒變）。
+    /// </summary>
     [Fact]
-    public void BulkSetIssueStatusByHandler_轉入無法處理通知一次_已上報再回覆不重寄()
+    public void 交辦單回覆_轉入無法處理通知一次_已上報再回覆不重寄()
     {
         var day = Today.AddDays(-3);
         var a = Issue("disk", 153);
         var second = _hosts.Upsert(new WebHost { HostName = "SRV-B" });
         _repository.AddRecord(_host.HostName, day, a);
         _repository.AddRecord(second.HostName, day, a);
-        var mail = CreateMail();
-        var service = CreateWithMail(mail, Capability.Assign, Capability.Handle);
-        service.Assign(_host.HostId, day, _other.UserId);
-        service.Assign(second.HostId, day, _other.UserId);
+        var currentUser = FakeCurrentUser.ForUser(_other.UserId, Capability.Handle);
+        var (_, orders, coordinator) = CreateIssueServiceWithOrders(currentUser);
+        var reply = new WorkOrderReplyService(coordinator, orders, _cases, currentUser, _audit, CreateMail(), new FakeRuleStore());
+        var id = CreateWorkOrder(coordinator, _other.UserId, a, day, _host.HostName, second.HostName);
 
-        service.BulkSetIssueStatusByHandler(new BulkIssueStatusRequest
+        reply.Reply(id, new WorkOrderReplyRequest
         {
-            Source = "disk", EventId = 153,
-            Status = IssueHandlingStatuses.Escalated,
-            Note = "需要外部廠商"
+            Status = IssueHandlingStatuses.Escalated, Note = "需要外部廠商"
         });
         Assert.Single(_mailSender.Sent);
 
-        service.BulkSetIssueStatusByHandler(new BulkIssueStatusRequest
+        reply.Reply(id, new WorkOrderReplyRequest
         {
-            Source = "disk", EventId = 153,
-            Status = IssueHandlingStatuses.Escalated,
-            Note = "追加說明"
+            Status = IssueHandlingStatuses.Escalated, Note = "追加說明"
         });
         Assert.Single(_mailSender.Sent);
+    }
+
+    // ── 交辦單回覆時間同步（回饋第 47 輪 D-1）────────────────────────────────────────
+
+    /// <summary>直接組 <see cref="IssueHandlingCommandService"/>，拿得到交辦單 store 以便斷言（門面內的 store 取不到）</summary>
+    private (IssueHandlingCommandService Service, FakeWorkOrderStore Orders, WorkOrderCoordinator Coordinator) CreateIssueServiceWithOrders(ICurrentUser currentUser)
+    {
+        var orders = new FakeWorkOrderStore(_cases);
+        var coordinator = new WorkOrderCoordinator(orders, _cases, _issueHandlings, _caseCoordinator, _handlings, _hosts);
+        var displayNames = new UserDisplayNameService(_settings);
+        var service = new IssueHandlingCommandService(
+            _handlings, _issueHandlings, _cases, _caseCoordinator, coordinator, _noiseMarks, _repository, _hosts, _users,
+            new AlwaysVisibleService(_hosts), currentUser, _audit,
+            new HandlingProgressCalculator(_issueHandlings, _handlings, _cases, _settings, new FixedIssueExclusionSource(IssueExclusion.None)),
+            new UserCapabilityResolver(new FakeUserGroupStore(), _hosts, _issueOwners),
+            new IssueOwnerAdminService(_issueOwners, new FakeIssueAggregateQuery(), _users, _audit, currentUser, displayNames, orders, coordinator, TestPermissionStamps.Shared, new FakeRuleStore()),
+            displayNames);
+        return (service, orders, coordinator);
+    }
+
+    private static long CreateWorkOrder(WorkOrderCoordinator coordinator, long handlerId, LogIssueSignature issue, DateTime day, params string[] hosts) =>
+        coordinator.Create(new WorkOrderCreateRequest
+        {
+            Source = issue.Source, EventId = issue.EventId, IssueLabel = $"{issue.Source} {issue.EventId}", HandlerId = handlerId,
+            Members = hosts.Select(h => new WorkOrderMember
+            {
+                HostName = h, IssueKey = IssueSignatureKey.For(issue), IssueLabel = $"{issue.Source} {issue.EventId}", TriggerDate = day
+            }).ToList(),
+            Actor = new WorkOrderActor { ActorAccount = "boss", OccurredAt = DateTime.Now.AddHours(-1) }
+        }).WorkOrderId;
+
+    [Fact]
+    public void 詳情頁標記_處理人本人_所屬單LastReplyAt更新_事件數不變()
+    {
+        var day = Today.AddDays(-1);
+        var a = Issue("disk", 153);
+        _repository.AddRecord(_host.HostName, day, a);
+        var (service, orders, coordinator) = CreateIssueServiceWithOrders(FakeCurrentUser.ForUser(_other.UserId, Capability.Handle));
+        var id = CreateWorkOrder(coordinator, _other.UserId, a, day, _host.HostName);
+        var eventsBefore = orders.ListEvents(id).Count;
+
+        service.SetIssueStatus(_host.HostId, day, new SetIssueStatusRequest
+        {
+            IssueKey = IssueSignatureKey.For(a), Status = IssueHandlingStatuses.InProgress, Note = "處理中"
+        });
+
+        Assert.NotNull(orders.Get(id)!.LastReplyAt);
+        Assert.Equal(eventsBefore, orders.ListEvents(id).Count);
+    }
+
+    [Fact]
+    public void 詳情頁標記_管理者代標非處理人_LastReplyAt不變()
+    {
+        var day = Today.AddDays(-1);
+        var a = Issue("disk", 153);
+        _repository.AddRecord(_host.HostName, day, a);
+        var admin = FakeCurrentUser.ForUser(_other.UserId, Capability.Assign, Capability.Handle, Capability.ViewAll);
+        var (service, orders, coordinator) = CreateIssueServiceWithOrders(admin);
+
+        // 有處理人的案件：管理者本來就被擋（改狀態要走改派），單不動
+        var owned = CreateWorkOrder(coordinator, _owner.UserId, a, day, _host.HostName);
+        Assert.Throws<DomainException>(() => service.SetIssueStatus(_host.HostId, day, new SetIssueStatusRequest
+        {
+            IssueKey = IssueSignatureKey.For(a), Status = IssueHandlingStatuses.InProgress, Note = "代標"
+        }));
+        Assert.Null(orders.Get(owned)!.LastReplyAt);
+
+        // 案件在單上但沒有處理人（整併前舊資料）：標記會寫入，但標記的人不是處理人，不算回覆
+        var openCase = _cases.GetOpen(_host.HostName, IssueSignatureKey.For(a))!;
+        openCase.HandlerId = null;
+        _cases.Save(openCase);
+        var result = service.SetIssueStatus(_host.HostId, day, new SetIssueStatusRequest
+        {
+            IssueKey = IssueSignatureKey.For(a), Status = IssueHandlingStatuses.InProgress, Note = "代標"
+        });
+
+        Assert.Equal(IssueHandlingStatuses.InProgress, result.Status);
+        Assert.Equal(owned, _cases.GetOpen(_host.HostName, IssueSignatureKey.For(a))!.WorkOrderId);
+        Assert.Null(orders.Get(owned)!.LastReplyAt);
+    }
+
+    private sealed class CountingIssueCaseStore : IIssueCaseStore
+    {
+        private readonly FakeIssueCaseStore _inner;
+        public int GetOpenCalls { get; private set; }
+        public int GetOpenManyCalls { get; private set; }
+
+        public CountingIssueCaseStore(FakeIssueCaseStore inner) => _inner = inner;
+
+        public IssueCase? GetOpen(string hostName, string issueKey)
+        {
+            GetOpenCalls++;
+            return _inner.GetOpen(hostName, issueKey);
+        }
+
+        public List<IssueCase> GetOpenMany(IEnumerable<string> hostNames, string source, int eventId)
+        {
+            GetOpenManyCalls++;
+            return _inner.GetOpenMany(hostNames, source, eventId);
+        }
+
+        public IssueCase? Get(string caseId) => _inner.Get(caseId);
+        public List<IssueCase> GetByHandler(long userId) => _inner.GetByHandler(userId);
+        public bool HasCaseOnHost(long handlerId, string hostName) => _inner.HasCaseOnHost(handlerId, hostName);
+        public HashSet<string> IssueKeysOnHost(long handlerId, string hostName) => _inner.IssueKeysOnHost(handlerId, hostName);
+        public List<string> HostNamesWithCases(long handlerId) => _inner.HostNamesWithCases(handlerId);
+        public List<IssueCase> GetResolvedSince(DateTime since) => _inner.GetResolvedSince(since);
+        public List<IssueCase> GetOpenForHost(string hostName) => _inner.GetOpenForHost(hostName);
+        public List<IssueCase> GetMany(IEnumerable<string> hostNames) => _inner.GetMany(hostNames);
+        public List<IssueCase> GetOpenByHandler(long userId) => _inner.GetOpenByHandler(userId);
+        public List<(string HostNameKey, string IssueKey)> GetOpenKeys() => _inner.GetOpenKeys();
+        public void SaveMany(IEnumerable<IssueCase> cases) => _inner.SaveMany(cases);
+        public void Save(IssueCase issueCase) => _inner.Save(issueCase);
+        public List<IssueCase> GetOpenByIssue(string source, int eventId) => _inner.GetOpenByIssue(source, eventId);
+        public List<IssueCase> GetByWorkOrder(long workOrderId, int skip, int take) => _inner.GetByWorkOrder(workOrderId, skip, take);
+        public int CountByWorkOrder(long workOrderId) => _inner.CountByWorkOrder(workOrderId);
+        public (List<IssueCase> Items, int Total) QueryMembers(WorkOrderMemberQuery q) => _inner.QueryMembers(q);
+        public List<IssueCase> GetDaySyncPending(int take) => _inner.GetDaySyncPending(take);
+        public int CountDaySyncPending() => _inner.CountDaySyncPending();
+        public bool ClearDaySyncPendingIfUnchanged(string caseId, CaseDayIntent intent) => _inner.ClearDaySyncPendingIfUnchanged(caseId, intent);
     }
 }

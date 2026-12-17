@@ -5,6 +5,13 @@ namespace LogForesight.Web.Models.Dto;
 public class UserDto
 {
     public long UserId { get; set; }
+
+    /// <summary>
+    /// 這位使用者目前的版本（顯示名稱、Email、啟用、群組的雜湊）。開啟編輯視窗時帶著它，
+    /// 儲存時放進 <see cref="SaveUserRequest.Version"/>；伺服器當下的版本不同就整筆拒絕（409）。
+    /// </summary>
+    public string Version { get; set; } = string.Empty;
+
     public string Account { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string? Email { get; set; }
@@ -24,6 +31,15 @@ public class UserDto
     /// 「這個人沒權限，可以不用管」。
     /// </summary>
     public int OwnedHostCount { get; set; }
+
+    /// <summary>暫停接單：夜間自動派工跳過此人</summary>
+    public bool DispatchPaused { get; set; }
+
+    /// <summary>
+    /// 這位處理人名下進行中的交辦單數。只在「儲存使用者」的回應填入（停用帳號後畫面據此提示要改派或結案），
+    /// 清單與詳情不帶（恆為 0）。
+    /// </summary>
+    public int ActiveWorkOrders { get; set; }
 }
 
 /// <summary>
@@ -45,7 +61,8 @@ public class UserDetailDto
     public List<string> Capabilities { get; set; } = new();
 
     /// <summary>此人（不是檢視者）看得到的主機，含來源標示</summary>
-    public List<UserVisibleHostDto> VisibleHosts { get; set; } = new();
+    /// <summary>看得到的主機數；清單本身走分頁端點 <c>GET api/admin/users/{id}/visible-hosts</c></summary>
+    public int VisibleHostCount { get; set; }
 
     /// <summary>
     /// 被指派歷程：以問題案件（<c>IssueCase</c>）為事實來源，新到舊。
@@ -83,15 +100,16 @@ public class UserAssignmentHistoryDto
     public string HostName { get; set; } = string.Empty;
     public string IssueLabel { get; set; } = string.Empty;
 
-    /// <summary>案件目前狀態（含結案類）</summary>
+    /// <summary>案件目前狀態（含結案類；改派時為 "reassigned"）</summary>
     public string Status { get; set; } = string.Empty;
     public string StatusText { get; set; } = string.Empty;
 
-    /// <summary>true＝案件已結案；false＝仍在此人名下進行中</summary>
+    /// <summary>true＝案件已結案（或已改派走）；false＝仍在此人名下進行中</summary>
     public bool Closed { get; set; }
 
     /// <summary>建案時間與建案者帳號（誰把這件事交辦給他）</summary>
     public DateTime CreatedAt { get; set; }
+
     public string CreatedByAccount { get; set; } = string.Empty;
 
     public DateTime? ClosedAt { get; set; }
@@ -99,6 +117,12 @@ public class UserAssignmentHistoryDto
     /// <summary>案件涵蓋的風險日區間（首見～最近掛接）</summary>
     public string FirstLinkedDate { get; set; } = string.Empty;
     public string LastLinkedDate { get; set; } = string.Empty;
+
+    /// <summary>案件所屬交辦單；舊案件未整併時為 null</summary>
+    public long? WorkOrderId { get; set; }
+
+    /// <summary>選填：若案件被改派，記錄新處理人顯示名稱</summary>
+    public string? NewHandler { get; set; }
 }
 
 public class SaveUserRequest
@@ -114,11 +138,43 @@ public class SaveUserRequest
     public string? Email { get; set; }
 
     public bool Active { get; set; } = true;
+
+    /// <summary>
+    /// 開啟編輯時讀到的 <see cref="UserDto.Version"/>。帳號已存在時必填（空白或與伺服器當下不同＝409，資料不變）；
+    /// 新增帳號不需要。
+    /// </summary>
+    [StringLength(64)]
+    public string? Version { get; set; }
+
+    /// <summary>
+    /// true＝這次是「新增使用者」。伺服器看到此旗標且帳號已存在時回「帳號已存在」的驗證錯誤，而不是版本衝突（409）；
+    /// 未帶（false）＝編輯，沒帶版本或版本過期仍是 409。
+    /// </summary>
+    public bool IsNew { get; set; }
+
+    /// <summary>
+    /// 編輯視窗勾選的群組，與基本資料同一個請求、同一個版本比對。
+    /// null（不帶）＝不動群組，沿用伺服器當下的值——只改基本資料不會以開啟視窗時的群組快照覆蓋；
+    /// 空陣列＝清空群組。
+    /// </summary>
+    public List<long>? GroupIds { get; set; }
 }
 
 public class SetUserGroupsRequest
 {
     public List<long> GroupIds { get; set; } = new();
+}
+
+public class SetUserDispatchPausedRequest
+{
+    public bool Paused { get; set; }
+}
+
+/// <summary>暫停或恢復接單的回應：畫面在暫停且進行中單數不為 0 時提示管理者</summary>
+public class SetUserDispatchPausedResultDto
+{
+    /// <summary>這位處理人名下進行中的交辦單數（暫停接單不影響既有單，單仍在他名下）</summary>
+    public int ActiveWorkOrders { get; set; }
 }
 
 /// <summary>
@@ -160,6 +216,14 @@ public class UserGroupDto
     public bool Builtin { get; set; }
     public bool Active { get; set; }
     public int MemberCount { get; set; }
+
+    /// <summary>派工池：此群組的成員為夜間自動派工的候選人</summary>
+    public bool DispatchPool { get; set; }
+}
+
+public class SetGroupDispatchPoolRequest
+{
+    public bool InPool { get; set; }
 }
 
 public class SaveUserGroupRequest
@@ -182,6 +246,12 @@ public class HostGroupDto
     public string GroupName { get; set; } = string.Empty;
     public bool Active { get; set; }
     public int HostCount { get; set; }
+
+    /// <summary>
+    /// 看得到這個主機群組的啟用派工池群組數（<c>DispatchReadinessService</c> 的判定）。0＝沒有派工池群組看得到，群組內的主機不會被自動派工；
+    /// null＝不適用：群組停用、沒有啟用主機（空群組不算），或派工池沒有可接單的成員而無從比對。
+    /// </summary>
+    public int? VisiblePoolGroups { get; set; }
 }
 
 public class SaveHostGroupRequest
@@ -204,6 +274,12 @@ public class HostGroupMemberQueryRequest
 
     /// <summary>關鍵字：比對 hostname 或 IP（Pattern 與 Query 擇一）</summary>
     public string? Query { get; set; }
+
+    /// <summary>預覽的頁碼（從 1 起算）</summary>
+    public int Page { get; set; } = 1;
+
+    /// <summary>預覽每頁筆數（預設 50）</summary>
+    public int PageSize { get; set; } = 50;
 }
 
 /// <summary>預覽命中的主機——含現有群組（顯性通知已屬其他群組）與是否已在目標群組</summary>
@@ -223,12 +299,32 @@ public class HostGroupMemberPreviewDto
     public string GroupName { get; set; } = string.Empty;
     public int MatchCount { get; set; }
     public int InOtherGroupsCount { get; set; }
+
+    /// <summary>命中的主機中已在本群組的台數（前端算「全部加入」實際會加幾台）</summary>
+    public int AlreadyInTargetCount { get; set; }
+
+    public int Page { get; set; }
+    public int PageSize { get; set; }
+
+    /// <summary>只含當頁</summary>
     public List<HostGroupMemberCandidateDto> Candidates { get; set; } = new();
 }
 
 public class AddHostGroupMembersRequest
 {
     public List<long> HostIds { get; set; } = new();
+
+    /// <summary>
+    /// true＝忽略 <see cref="HostIds"/>，以 <see cref="Pattern"/>／<see cref="Query"/> 重新比對，
+    /// 加入所有尚未在群組的命中主機（預覽之後才新增的符合主機也會被加入）
+    /// </summary>
+    public bool AllMatching { get; set; }
+
+    /// <summary>AllMatching 的比對條件：網段（與預覽同語意）</summary>
+    public string? Pattern { get; set; }
+
+    /// <summary>AllMatching 的比對條件：關鍵字（與預覽同語意）</summary>
+    public string? Query { get; set; }
 
     /// <summary>同時把這些主機移出其原本所屬的其他主機群組（預設否，僅加入）</summary>
     public bool RemoveFromOthers { get; set; }
@@ -243,6 +339,16 @@ public class HostGroupMemberDto
 
     /// <summary>扣除本群組後，此主機仍隸屬的其他群組數；0 代表移除後會變成未分組</summary>
     public int OtherGroupCount { get; set; }
+}
+
+/// <summary>加入成員的結果：實際加入的台數（略過的不計）</summary>
+public class AddHostGroupMembersResultDto
+{
+    /// <summary>這次新加入本群組的台數（原本就在本群組的不算）</summary>
+    public int AddedCount { get; set; }
+
+    /// <summary>勾「移出原群組」時，原本就在本群組、這次只被移出其他群組的台數</summary>
+    public int MovedFromOthersCount { get; set; }
 }
 
 public class RemoveHostGroupMembersRequest
@@ -265,9 +371,20 @@ public class AccessMatrixRowDto
     public List<long> GrantedHostGroupIds { get; set; } = new();
 }
 
+/// <summary>授權寫入只有增減一種形式：伺服器以當下資料庫狀態套用，不收整份清單（避免舊畫面互相覆蓋）</summary>
 public class SetAccessRequest
 {
-    public List<long> HostGroupIds { get; set; } = new();
+    /// <summary>要新增授權的主機群組；null＝沒提供（與空陣列不同：兩者都沒提供視為舊格式請求，回驗證錯誤）</summary>
+    public List<long>? Grant { get; set; }
+
+    /// <summary>要收回授權的主機群組；null＝沒提供</summary>
+    public List<long>? Revoke { get; set; }
+}
+
+/// <summary>增減套用後，該使用者群組的完整授權清單（前端以它重繪整列）</summary>
+public class AccessChangeResultDto
+{
+    public List<long> GrantedHostGroupIds { get; set; } = new();
 }
 
 public class HostDto
@@ -299,10 +416,29 @@ public class HostDto
     /// <summary>建立時間——「未回報」告警的寬限期依據，剛匯入的主機不該立刻被當成無回報（定案 9）</summary>
     public DateTime CreatedAt { get; set; }
 
+    /// <summary>與主機清單篩選共用的未回報判定。</summary>
+    public bool IsSilent { get; set; }
+
     public List<long> GroupIds { get; set; } = new();
     public List<string> GroupNames { get; set; } = new();
     public List<long> OwnerUserIds { get; set; } = new();
     public List<string> OwnerNames { get; set; } = new();
+    /// <summary>
+    /// 重算今日 PRTG 對應的警告（null＝正常或不需要重算）。主機已經存好了，
+    /// 重算失敗只代表「對應要等下次夜間批次才會跟上」——把它說出來，
+    /// 否則使用者改完 IP 卻看到 PRTG 區塊還是舊的，會以為是存檔沒生效。
+    /// </summary>
+    public string? RemapWarning { get; set; }
+
+    /// <summary>
+    /// 未回報主機的 PRTG 現況提示：no-map | down | unknown | up（PrtgPresenceHint 常數）。
+    /// 非未回報主機、或 PRTG 未啟用時為 null。
+    /// </summary>
+    public string? PrtgHint { get; set; }
+
+    /// <summary>PRTG 結構鏡像從未同步或超過 2 天沒同步——提示可能已過時</summary>
+    public bool PrtgHintStale { get; set; }
+
 }
 
 public class SaveHostRequest
@@ -357,6 +493,18 @@ public class HostGroupsBatchResultDto
 {
     public int UpdatedCount { get; set; }
     public List<SkippedHostDto> Skipped { get; set; } = new();
+
+    /// <summary>
+    /// 這次設定的目標群組中，沒有任何派工池群組看得到的（僅在有主機被更新時評估）：
+    /// 這些群組的主機不會被自動派工，畫面提示並附「去授權」。群組停用、空群組、派工池沒有可接單成員時不列。
+    /// </summary>
+    public List<HostGroupNoPoolDto> NoPoolGroups { get; set; } = new();
+}
+
+public class HostGroupNoPoolDto
+{
+    public long GroupId { get; set; }
+    public string GroupName { get; set; } = string.Empty;
 }
 
 /// <summary>批次設定分級的結果（回饋十九輪批次G，形狀同 HostGroupsBatchResultDto）</summary>
@@ -364,6 +512,23 @@ public class HostTierBatchResultDto
 {
     public int UpdatedCount { get; set; }
     public List<SkippedHostDto> Skipped { get; set; } = new();
+}
+
+/// <summary>批次指派負責人（回饋第 50 輪批次F-2）</summary>
+public class SetOwnersBatchRequest
+{
+    public List<long> HostIds { get; set; } = new();
+    public List<long> OwnerUserIds { get; set; } = new();
+
+    /// <summary>"replace"（改為僅這些人）｜ "add"（加入）｜ "remove"（移除）</summary>
+    public string Mode { get; set; } = "add";
+}
+
+/// <summary>批次指派負責人的結果：附更新後的主機列，前端就地替換不整頁重載</summary>
+public class HostOwnersBatchResultDto
+{
+    public int UpdatedCount { get; set; }
+    public List<HostDto> Hosts { get; set; } = new();
 }
 
 public class SkippedHostDto
@@ -383,6 +548,12 @@ public class VisibleHostDto
 {
     public long HostId { get; set; }
     public string HostName { get; set; } = string.Empty;
+
+    /// <summary>Sentinel 回報的顯示名稱（NetIQ 主機以 IP 登錄時用來認人）；沒有為 null</summary>
+    public string? DisplayName { get; set; }
+
+    /// <summary>最近已知 IP（顯示線索）；沒有為 null</summary>
+    public string? IpAddress { get; set; }
     public string RoleDesc { get; set; } = string.Empty;
     public DateTime? LastReportAt { get; set; }
 }

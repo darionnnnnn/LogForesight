@@ -1,3 +1,8 @@
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
+using LogForesight.Core.Persistence.Sql;
+using LogForesight.Core.Service;
+using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
 
@@ -16,6 +21,9 @@ public class HostSearchRequest
 
     /// <summary>空白＝全部；'windows' | 'linux'（docs/LINUX-RULES.md）</summary>
     public string? Os { get; set; }
+
+    /// <summary>空白＝全部；'mapped' | 'conflict' | 'unmatched'</summary>
+    public string? PrtgMap { get; set; }
 
     /// <summary>name | source | ip | os | roleDesc | lastReport</summary>
     public string Sort { get; set; } = "name";
@@ -36,6 +44,9 @@ public class HostAdminService
     private readonly INetiqServerCatalog _servers;
     private readonly INetiqHostService _netiqHosts;
     private readonly IAuditService _audit;
+    private readonly IUserDisplayNameService _userDisplayNames;
+    private readonly EfPrtgStore _prtgStore;
+    private readonly ISystemSettingsStore _settings;
 
     /// <summary>未回報定義與儀表板「未回報主機」計數卡同一套規則（§5.4 D-4），兩邊數字才不會對不上</summary>
     private static readonly TimeSpan SilentCutoff = TimeSpan.FromDays(2);
@@ -48,21 +59,105 @@ public class HostAdminService
     /// </summary>
     public static readonly TimeSpan NewHostGracePeriod = TimeSpan.FromHours(24);
 
+    /// <summary>PRTG 結構鏡像超過這個時間沒同步，提示就標為可能過時</summary>
+    private static readonly TimeSpan PrtgHintStaleAfter = TimeSpan.FromDays(2);
+
+    /// <summary>
+    /// 「未回報」全站唯一判定（主機頁 silent 篩選與儀表板計數卡共用）：
+    /// 啟用中的主機，從未回報者建立超過 <see cref="NewHostGracePeriod"/>、
+    /// 回報過者最後回報超過 <see cref="SilentCutoff"/>。
+    /// </summary>
+    public static bool IsSilent(WebHost h, DateTime now) =>
+        h.Active && (h.LastReportAt == null
+            ? now - h.CreatedAt > NewHostGracePeriod
+            : now - h.LastReportAt.Value > SilentCutoff);
+
+    /// <summary>
+    /// 對 <paramref name="hosts"/> 中未回報的主機計算 PRTG 現況提示（主機頁與儀表板共用的唯一一份）。
+    /// 呼叫端負責先確認 PRTG 已啟用。回傳的 Hints 只含未回報主機：
+    /// 有 ok 對應者依其全部 device 的未暫停 sensor 合併判定，無 ok 對應者為 <see cref="PrtgPresenceHint.NoMap"/>。
+    /// sensor 狀態只查一次資料庫（不逐台查）。
+    /// </summary>
+    public static (Dictionary<long, string> Hints, bool Stale) ComputeSilentPrtgHints(
+        EfPrtgStore prtgStore, IEnumerable<WebHost> hosts, DateTime now)
+    {
+        var silentIds = hosts.Where(h => IsSilent(h, now)).Select(h => h.HostId).Distinct().ToList();
+        var hints = new Dictionary<long, string>();
+        if (silentIds.Count == 0)
+        {
+            return (hints, false);
+        }
+
+        // 只查本頁未回報主機的對應列，不讀回整日對應表
+        var devicesByHost = prtgStore.GetLatestHostMapForHosts(silentIds)
+            .Where(m => m.MapStatus == PrtgMapStatus.Ok && m.HostId.HasValue)
+            .GroupBy(m => m.HostId!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(m => m.DeviceObjid).Distinct().ToList());
+
+        var sensorsByDevice = devicesByHost.Count == 0
+            ? new Dictionary<long, List<(string? Status, string? Category)>>()
+            : prtgStore.GetSensorStatesForDevices(devicesByHost.Values.SelectMany(d => d).Distinct().ToList())
+                .GroupBy(s => s.DeviceObjid)
+                .ToDictionary(g => g.Key, g => g.Select(s => (s.Status, s.Category)).ToList());
+
+        foreach (var hostId in silentIds)
+        {
+            if (!devicesByHost.TryGetValue(hostId, out var devices))
+            {
+                hints[hostId] = PrtgPresenceHint.NoMap;
+                continue;
+            }
+
+            var sensors = devices
+                .Where(sensorsByDevice.ContainsKey)
+                .SelectMany(d => sensorsByDevice[d])
+                .ToList();
+            hints[hostId] = PrtgPresenceHint.Classify(sensors);
+        }
+
+        var syncedAt = prtgStore.GetLatestStructureSyncedAt();
+        var stale = syncedAt == null || now - syncedAt.Value > PrtgHintStaleAfter;
+        return (hints, stale);
+    }
+
+    private readonly IPrtgAddressResolver _addressResolver;
+
     public HostAdminService(
         IHostStore hosts,
         IHostGroupStore hostGroups,
         IUserStore users,
         INetiqServerCatalog servers,
         INetiqHostService netiqHosts,
-        IAuditService audit)
+        IAuditService audit,
+        IUserDisplayNameService userDisplayNames,
+        EfPrtgStore prtgStore,
+        IPrtgHostMapRefresher mapRefresher,
+        ISystemSettingsStore settings,
+        PermissionVersionStamp permissionVersion,
+        PrtgSnapshotHostedService snapshotService,
+        IPrtgAddressResolver addressResolver,
+        DispatchReadinessService? readiness = null)
     {
+        _readiness = readiness;
+        _permissionVersion = permissionVersion;
+        _addressResolver = addressResolver;
+        _settings = settings;
+        _mapRefresher = mapRefresher;
         _hosts = hosts;
         _hostGroups = hostGroups;
         _users = users;
         _servers = servers;
         _netiqHosts = netiqHosts;
         _audit = audit;
+        _userDisplayNames = userDisplayNames;
+        _prtgStore = prtgStore;
+        _snapshotService = snapshotService ?? throw new ArgumentNullException(nameof(snapshotService));
     }
+
+    private readonly IPrtgHostMapRefresher _mapRefresher;
+    private readonly PermissionVersionStamp _permissionVersion;
+    private readonly DispatchReadinessService? _readiness;
+    private readonly PrtgSnapshotHostedService _snapshotService;
 
     public PagedResult<HostDto> GetHosts(HostSearchRequest request)
     {
@@ -72,10 +167,29 @@ public class HostAdminService
         var all = SortHosts(FilterHosts(request), request).ToList();
         var (page, pageSize) = Paging.Normalize(request.Page, request.PageSize);
 
+        var pageHosts = all.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+        var items = pageHosts.Select(h => HostDtoMapper.ToDto(h, groups, users, _userDisplayNames)).ToList();
+        var now = DateTime.Now;
+        for (var i = 0; i < items.Count; i++)
+            items[i].IsSilent = IsSilent(pageHosts[i], now);
+
+        // 未回報主機的 PRTG 現況提示：只算本頁，PRTG 未啟用時整段不算（PrtgHint 維持 null）
+        if (_settings.Get().PrtgEnabled)
+        {
+            var hints = ComputeSilentPrtgHints(_prtgStore, pageHosts, now);
+            foreach (var dto in items)
+            {
+                if (hints.Hints.TryGetValue(dto.HostId, out var hint))
+                {
+                    dto.PrtgHint = hint;
+                    dto.PrtgHintStale = hints.Stale;
+                }
+            }
+        }
+
         return new PagedResult<HostDto>
         {
-            Items = all.Skip((page - 1) * pageSize).Take(pageSize)
-                .Select(h => HostDtoMapper.ToDto(h, groups, users)).ToList(),
+            Items = items,
             Page = page,
             PageSize = pageSize,
             Total = all.Count
@@ -107,11 +221,11 @@ public class HostAdminService
     }
 
     /// <summary>
-    /// 單次「全選」的上限。取捨：體檢 X3 的實際情境是「一個網段 500 台」，2000 綽綽有餘；
+    /// 單次「全選」的上限，與站台主機上限同一個數（<see cref="ScaleLimits.MaxHosts"/>）：3000 台站台要一次改全部時不必分批。
     /// 上限存在的理由是讓請求主體與單次寫入量有界，超過時明確告知要分批，
     /// 而不是讓一次操作把整個機房掃進去卻沒人知道範圍。
     /// </summary>
-    public const int MaxSelectAllHosts = 2000;
+    public const int MaxSelectAllHosts = ScaleLimits.MaxHosts;
 
     private IEnumerable<WebHost> FilterHosts(HostSearchRequest request)
     {
@@ -165,13 +279,41 @@ public class HostAdminService
                 "local" => filtered.Where(h => h.Source == "local" && h.Active),
                 "netiq" => filtered.Where(h => h.Source == "netiq" && h.Active),
                 "pending" => filtered.Where(h => h.Source == "netiq" && h.Active && h.MergedInto == null && h.SentinelId == null),
-                "silent" => filtered.Where(h => h.Active && (h.LastReportAt == null
-                    ? DateTime.Now - h.CreatedAt > NewHostGracePeriod
-                    : DateTime.Now - h.LastReportAt.Value > SilentCutoff)),
-                "ungrouped" => filtered.Where(h => h.Active && h.MergedInto == null && h.GroupIds.Count == 0),
+                "silent" => filtered.Where(h => IsSilent(h, DateTime.Now)),
+                "ungrouped" => NetiqHostList.Ungrouped(filtered),   // 未分組的唯一判定（管理者待辦、就緒檢查共用）
                 "inactive" => filtered.Where(h => !h.Active),
+                // 指派下拉與勾選清單用：啟用且未合併（合併進別台的主機不是指派目標）
+                "assignable" => filtered.Where(h => h.Active && h.MergedInto == null),
                 _ => filtered
             };
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.PrtgMap))
+        {
+            var prtgFilter = request.PrtgMap.Trim().ToLowerInvariant();
+            var mapRows = _prtgStore.GetLatestHostMap();
+            if (prtgFilter == "mapped")
+            {
+                var mappedIds = PrtgHostCoverage.MappedHostIds(mapRows);
+                filtered = filtered.Where(h => mappedIds.Contains(h.HostId));
+            }
+            else if (prtgFilter == "conflict")
+            {
+                var conflictIds = mapRows
+                    .Where(m => m.MapStatus == PrtgMapStatus.Conflict && m.HostId.HasValue)
+                    .Select(m => m.HostId!.Value)
+                    .ToHashSet();
+                filtered = filtered.Where(h => conflictIds.Contains(h.HostId));
+            }
+            else if (prtgFilter == "unmatched")
+            {
+                // 對主機清單而言，unmatched＝啟用、未合併、目前沒有任何成功（ok）的 PRTG 對應；
+                // 與 PRTG 維護頁「未對應主機」清單同一份集合（PrtgHostCoverage.Unmapped），停用與已合併主機不算
+                var unmappedIds = PrtgHostCoverage.Unmapped(_hosts.GetAll(), mapRows, Array.Empty<string>(), _addressResolver)
+                    .Select(h => h.HostId).ToHashSet();
+                filtered = filtered.Where(h => unmappedIds.Contains(h.HostId));
+            }
+            // 無效篩選值依既有慣例當作沒篩，不回空清單
         }
 
         return filtered;
@@ -225,12 +367,17 @@ public class HostAdminService
                  ?? throw DomainException.Validation($"作業系統類型「{request.Os}」不合法，僅接受 windows 或 linux。");
 
         var tier = WebHost.NormalizeTier(request.Tier)
-                   ?? throw DomainException.Validation($"主機分級「{request.Tier}」不合法，僅接受 core、standard 或 test。");
+                   ?? throw DomainException.Validation($"主機分級「{request.Tier}」不合法，僅接受「核心」、「一般」或「測試」。");
 
         var existing = _hosts.FindByName(hostName);
         var isNew = existing == null;
 
         var ipChanged = existing?.IpAddress != request.IpAddress;
+        // PRTG 對應的另一半來自主機主檔：IP 或啟用狀態一改，今天的對應就過期了
+        // （docs/PRTG-SPEC.md §4）。新增有 IP 的主機同理。
+        var activeChanged = existing != null && existing.Active != request.Active;
+        var needsRemap = ipChanged || activeChanged ||
+                         (isNew && !string.IsNullOrWhiteSpace(request.IpAddress));
 
         var saved = _hosts.Upsert(new WebHost
         {
@@ -254,6 +401,9 @@ public class HostAdminService
             // 「不該覆寫」的情況相反；做逐欄比對體檢時別把這裡一併「修」掉。
         });
 
+        if (activeChanged && existing!.OwnerUserIds.Count > 0)
+            _permissionVersion.Bump();
+
         _audit.Record(
             action: AuditActions.HostUpdate,
             summary: isNew
@@ -263,7 +413,24 @@ public class HostAdminService
             targetId: saved.HostId.ToString(),
             detail: new { saved.HostName, saved.IpAddress, saved.NetiqServer, saved.RoleDesc, saved.Os, saved.Tier, saved.Active });
 
-        return HostDtoMapper.ToDto(saved, _hostGroups.GetAll().ToDictionary(g => g.GroupId), _users.GetAll().ToDictionary(u => u.UserId));
+        // 在主機寫入**之後**才重算，且失敗不影響儲存結果——只把警告帶進回應
+        // （比照人工對應端點的 RemapWarning，見 PrtgHostMapRefresher 的說明）
+        var remapWarning = needsRemap ? _mapRefresher.TryRefreshToday() : null;
+
+        if (needsRemap && remapWarning == null)
+        {
+            var isNewWithIp = isNew && !string.IsNullOrWhiteSpace(request.IpAddress);
+            var isIpChanged = !isNew && ipChanged;
+            var becameActive = activeChanged && request.Active;
+            if (isNewWithIp || isIpChanged || becameActive)
+            {
+                _snapshotService.RequestScopeRefresh();
+            }
+        }
+
+        var dto = HostDtoMapper.ToDto(saved, _hostGroups.GetAll().ToDictionary(g => g.GroupId), _users.GetAll().ToDictionary(u => u.UserId), _userDisplayNames);
+        dto.RemapWarning = remapWarning;
+        return dto;
     }
 
     public HostDto SetHostGroups(long hostId, IEnumerable<long> groupIds)
@@ -288,7 +455,7 @@ public class HostAdminService
             targetId: hostId.ToString(),
             detail: new { Before = before, After = after });
 
-        return HostDtoMapper.ToDto(_hosts.Get(hostId)!, allGroups, _users.GetAll().ToDictionary(u => u.UserId));
+        return HostDtoMapper.ToDto(_hosts.Get(hostId)!, allGroups, _users.GetAll().ToDictionary(u => u.UserId), _userDisplayNames);
     }
 
     /// <summary>
@@ -334,10 +501,19 @@ public class HostAdminService
                 });
         }
 
+        // 設定完之後才評估（群組內剛加入的主機也要算進去）；沒有更新任何主機就沒有新的影響，不提示
+        var noPool = result.Updated.Count > 0 && _readiness != null
+            ? _readiness.GetHostGroupSights()
+                .Where(s => requestedGroupIds.Contains(s.GroupId) && s.Evaluated && s.PoolGroups == 0)
+                .Select(s => new HostGroupNoPoolDto { GroupId = s.GroupId, GroupName = s.GroupName })
+                .ToList()
+            : new List<HostGroupNoPoolDto>();
+
         return new HostGroupsBatchResultDto
         {
             UpdatedCount = result.Updated.Count,
-            Skipped = result.Skipped.Select(h => new SkippedHostDto { HostName = h.HostName, Reason = "已併入其他主機" }).ToList()
+            Skipped = result.Skipped.Select(h => new SkippedHostDto { HostName = h.HostName, Reason = "已併入其他主機" }).ToList(),
+            NoPoolGroups = noPool
         };
     }
 
@@ -350,7 +526,7 @@ public class HostAdminService
     public HostTierBatchResultDto SetTierBatch(IEnumerable<long> hostIds, string tier)
     {
         var normalizedTier = WebHost.NormalizeTier(tier)
-                              ?? throw DomainException.Validation($"主機分級「{tier}」不合法，僅接受 core、standard 或 test。");
+                              ?? throw DomainException.Validation($"主機分級「{tier}」不合法，僅接受「核心」、「一般」或「測試」。");
 
         var requestedHostIds = hostIds.Distinct().ToList();
         if (requestedHostIds.Count == 0)
@@ -395,11 +571,17 @@ public class HostAdminService
         var requested = userIds.Distinct().ToList();
 
         NameFormat.EnsureAllKnown(requested, allUsers, "使用者");
+        // 與批次指派同一標準擋停用使用者，但只擋「這次新加入」的：主機原本掛著的已停用負責人
+        // 若也擋，改其他負責人時整筆會被拒，使用者無從下手
+        var newlyInactive = requested.Except(host.OwnerUserIds).Where(id => !allUsers[id].Active)
+            .Select(id => allUsers[id].Account).ToList();
+        if (newlyInactive.Count > 0)
+            throw DomainException.Validation($"指定的使用者已停用：{NameFormat.Join(newlyInactive)}。");
 
         var before = host.OwnerUserIds.Select(id => allUsers.TryGetValue(id, out var u) ? u.Account : id.ToString()).ToList();
         var after = requested.Select(id => allUsers[id].Account).ToList();
 
-        _hosts.SetOwners(hostId, requested);
+        WriteOwners(new Dictionary<long, List<long>> { [hostId] = requested });
 
         _audit.Record(
             action: AuditActions.HostUpdate,
@@ -408,7 +590,85 @@ public class HostAdminService
             targetId: hostId.ToString(),
             detail: new { Before = before, After = after });
 
-        return HostDtoMapper.ToDto(_hosts.Get(hostId)!, _hostGroups.GetAll().ToDictionary(g => g.GroupId), allUsers);
+        return HostDtoMapper.ToDto(_hosts.Get(hostId)!, _hostGroups.GetAll().ToDictionary(g => g.GroupId), allUsers, _userDisplayNames);
+    }
+
+    /// <summary>
+    /// 批次指派負責人（回饋第 50 輪批次F-2）：驗證同 <see cref="SetGroupsBatch"/>——模式不合、
+    /// 使用者不存在或已停用 → 400；主機任一台不存在或已併入其他主機 → 整批拒絕、零寫入。
+    /// 寫入與單台設定走同一支 <see cref="WriteOwners"/>（含權限版本推進），稽核整批一筆。
+    /// </summary>
+    public HostOwnersBatchResultDto SetOwnersBatch(IEnumerable<long> hostIds, IEnumerable<long> ownerUserIds, string mode)
+    {
+        if (mode != "replace" && mode != "add" && mode != "remove")
+            throw DomainException.Validation($"批次模式「{mode}」不合法，僅接受 replace、add 或 remove。");
+
+        var requestedHostIds = hostIds.Distinct().ToList();
+        if (requestedHostIds.Count == 0)
+            throw DomainException.Validation("請至少選擇一台主機。");
+
+        var allUsers = _users.GetAll().ToDictionary(u => u.UserId);
+        var requestedUserIds = ownerUserIds.Distinct().ToList();
+        NameFormat.EnsureAllKnown(requestedUserIds, allUsers, "使用者");
+        var inactive = requestedUserIds.Where(id => !allUsers[id].Active).Select(id => allUsers[id].Account).ToList();
+        if (inactive.Count > 0)
+            throw DomainException.Validation($"指定的使用者已停用：{NameFormat.Join(inactive)}。");
+        if (mode != "replace" && requestedUserIds.Count == 0)
+            throw DomainException.Validation("請至少選擇一位使用者。");
+
+        var hosts = requestedHostIds.Select(id => (Id: id, Host: _hosts.Get(id))).ToList();
+        var missing = hosts.Where(h => h.Host == null).Select(h => h.Id).ToList();
+        if (missing.Count > 0)
+            throw DomainException.Validation($"指定的主機不存在（ID：{string.Join("、", missing)}），整批未套用。");
+        var merged = hosts.Where(h => h.Host!.MergedInto != null).Select(h => h.Host!.HostName).ToList();
+        if (merged.Count > 0)
+            throw DomainException.Validation($"已併入其他主機，不能指派負責人：{NameFormat.Join(merged)}，整批未套用。");
+
+        var ownersByHost = hosts.ToDictionary(h => h.Id, h => mode switch
+        {
+            "replace" => requestedUserIds,
+            "add" => h.Host!.OwnerUserIds.Union(requestedUserIds).ToList(),
+            _ => h.Host!.OwnerUserIds.Except(requestedUserIds).ToList()
+        });
+        WriteOwners(ownersByHost);
+
+        var userNames = requestedUserIds.Select(id => allUsers[id].Account).ToList();
+        var hostNames = hosts.Select(h => h.Host!.HostName).ToList();
+        var modeText = mode switch { "replace" => "取代", "add" => "加入", _ => "移除" };
+        _audit.Record(
+            action: AuditActions.HostUpdate,
+            summary: $"批次{modeText}負責人「{NameFormat.Join(userNames)}」：共 {hosts.Count} 台主機（{NameFormat.Join(hostNames)}）",
+            targetKind: "host",
+            targetId: "batch",
+            detail: new
+            {
+                Mode = mode,
+                OwnerUserIds = requestedUserIds,
+                OwnerAccounts = userNames,
+                HostIds = requestedHostIds,
+                HostNames = hostNames
+            });
+
+        var groups = _hostGroups.GetAll().ToDictionary(g => g.GroupId);
+        return new HostOwnersBatchResultDto
+        {
+            UpdatedCount = hosts.Count,
+            Hosts = requestedHostIds.Select(id => HostDtoMapper.ToDto(_hosts.Get(id)!, groups, allUsers, _userDisplayNames)).ToList()
+        };
+    }
+
+    /// <summary>
+    /// 設定負責人的唯一寫入點（單台與批次共用）：一次 MutateBatch 寫完，再推進權限版本——
+    /// 主機負責人隱含 User 角色能力（UserCapabilityResolver）：負責人一變，相關的人能力就變。
+    /// </summary>
+    private void WriteOwners(IReadOnlyDictionary<long, List<long>> ownersByHost)
+    {
+        _hosts.MutateBatch(list =>
+        {
+            foreach (var host in list.Where(h => ownersByHost.ContainsKey(h.HostId)))
+                host.OwnerUserIds = ownersByHost[host.HostId].Distinct().ToList();
+        });
+        _permissionVersion.Bump();
     }
 
     public void MergeHost(long sourceHostId, long targetHostId)
@@ -430,6 +690,8 @@ public class HostAdminService
                 $"{target.HostName} 本身已併入其他主機，不能作為併入目標；請改以最終的那台主機為目標。");
 
         _hosts.Merge(sourceHostId, targetHostId);
+        if (source.OwnerUserIds.Count > 0)
+            _permissionVersion.Bump();
 
         _audit.Record(
             action: AuditActions.HostMerge,
@@ -438,6 +700,9 @@ public class HostAdminService
             targetKind: "host",
             targetId: sourceHostId.ToString(),
             detail: new { Source = source.HostName, Target = target.HostName });
+
+        // 已合併（有墓碑）的主機不參與 PRTG 對應，今天那筆要跟著消失（docs/PRTG-SPEC.md §4）
+        _mapRefresher.TryRefreshToday();
     }
 
     public void UnmergeHost(long hostId)
@@ -451,6 +716,8 @@ public class HostAdminService
         var target = _hosts.Get(mergedIntoId);
 
         _hosts.Unmerge(hostId);
+        if (host.OwnerUserIds.Count > 0)
+            _permissionVersion.Bump();
 
         _audit.Record(
             action: AuditActions.HostUnmerge,
@@ -459,5 +726,8 @@ public class HostAdminService
             targetKind: "host",
             targetId: hostId.ToString(),
             detail: new { Source = host.HostName, Target = target?.HostName });
+
+        // 解除合併後這台恢復啟用，重新有資格參與對應（docs/PRTG-SPEC.md §4）
+        _mapRefresher.TryRefreshToday();
     }
 }

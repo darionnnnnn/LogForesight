@@ -1,11 +1,12 @@
 using System.Text;
 using System.Text.Json.Serialization;
+using LogForesight.Core.Persistence;
 using NLog;
 
 namespace LogForesight.Core.Service;
 
 /// <summary>
-/// 風險日報告：當日風險等級「中」以上時輸出報告檔，讓使用者聚焦問題點。
+/// 風險日報告：當日風險等級「中」以上時產生報告，讓使用者聚焦問題點。
 /// 報告依問題類別分區塊（儲存裝置、硬體、安全、服務、備份、設定、資源）。
 /// **處置參考的來源依類別分流**（2026-07-20 AI 角色轉換，見 docs/archive/HISTORY.md）：
 /// 規則已命中的類別（Category ≠ Other）直接查 <see cref="KnownIssueCatalog"/> 的靜態知識庫，
@@ -13,8 +14,7 @@ namespace LogForesight.Core.Service;
 /// 才發一次獨立的 AI 深入分析呼叫——類別內的事件彼此相關該一起看
 /// （如 disk/Ntfs/storahci 常是同一顆硬碟的故事），跨類別的整合判讀已由主分析完成，
 /// 各類別結果並列呈現、不需合併結論，所以分開呼叫沒有整合問題。
-/// 檔名標注當日發現的類別：export/2026-07-15_儲存裝置+安全.txt。
-/// 一天一個檔案；無風險的日期不產生檔案。
+/// 報告全文存進 `lf_reports`（一主機一天一份，同日重跑就地取代）；無風險的日期不產生報告。
 /// </summary>
 public class RiskReportService
 {
@@ -32,30 +32,46 @@ public class RiskReportService
     /// </summary>
     private const int MaxDeepDivePromptChars = 16 * 1024;
 
-    private const string DeepDiveSystemPrompt =
-        "你是資深 Windows Server 維運與資安分析師。請針對已確認的問題深入分析可能原因、影響與處置方式，" +
-        "只根據提供的資料判斷，不要臆測資料中不存在的事件。" + PromptGuidelines.Language +
+    private static string DeepDiveSystemPromptFor(string? hostOs) =>
+        "你是資深 " + PromptGuidelines.HostKindText(hostOs) + " 維運與資安分析師。請針對已確認的問題深入分析可能原因、影響與處置方式，" +
+        "只根據提供的資料判斷，不要臆測資料中不存在的事件。" + PromptDataFence.SystemNotice + PromptGuidelines.Language +
         "直接以 { 開始輸出，不要有任何前言、推理過程或說明文字，也不要使用 markdown code fence，" +
         "回覆的第一個字元必須是 {，只輸出符合使用者指定結構的 JSON 物件。";
 
     private readonly IAiService _aiService;
-    private readonly IReportSink _reportSink;
+    private readonly string? _hostOs;
     private readonly int _deepDiveMaxTokens;
 
-    public RiskReportService(IAiService aiService, IReportSink reportSink, int deepDiveMaxTokens = 8192)
+    /// <summary>深入分析呼叫的 token 上限（工廠組裝驗證用）</summary>
+    internal int DeepDiveMaxTokens => _deepDiveMaxTokens;
+    private readonly Func<IReadOnlyList<KnownIssueRule>>? _ruleProvider;
+
+    /// <param name="ruleProvider">由組裝端注入「目前生效規則清單」（從規則儲存讀取）。處置參考以簽章的
+    /// RuleId 反查這份清單；靜態 <see cref="KnownIssueCatalog.Rules"/> 在 Web 重啟後、第一次取數 run 之前
+    /// 只是內建種子，自訂規則與 Linux 規則會查不到。為 null 時退回靜態 FindRule 行為。</param>
+    public RiskReportService(IAiService aiService, IReportSink reportSink, int deepDiveMaxTokens = 8192,
+        Func<IReadOnlyList<KnownIssueRule>>? ruleProvider = null, string? hostOs = null)
     {
+        _hostOs = hostOs;
+        _ruleProvider = ruleProvider;
         _aiService = aiService;
-        _reportSink = reportSink;
+        // Kept in the constructor for existing composition roots; report persistence now belongs
+        // to the guarded parent writer, never to this renderer.
+        _ = reportSink;
         _deepDiveMaxTokens = deepDiveMaxTokens;
     }
 
-    /// <summary>產生風險報告檔，回傳報告參照（今日為檔案完整路徑）</summary>
-    /// <param name="host">主機識別，單機情境留空即可</param>
+    /// <summary>準備風險報告內容；資料庫寫入必須由持有主機日鎖的 guarded parent writer 完成。</summary>
+    /// <param name="host">主機識別。**必須帶入真實主機**——多台主機同一天、同風險等級、
+    /// 同類別組合的報告只差在這個鍵，不帶就會互相覆蓋</param>
     /// <param name="activeSuppressions">本機現在生效中的抑制項目（含 Reason），用來在報告的
     /// 「已抑制的告警」區塊顯示原因；null/空清單時該區塊不輸出</param>
-    public async Task<string> GenerateAsync(DailyAnalysisRecord record, List<EventLogEntryData> logs, string serverDescription = "",
-        List<RuleSuppression>? activeSuppressions = null, string host = "", CancellationToken ct = default)
+    public async Task<PreparedRiskReport> PrepareAsync(DailyAnalysisRecord record, List<EventLogEntryData> logs, string serverDescription = "",
+        List<RuleSuppression>? activeSuppressions = null, HostKey? host = null, CancellationToken ct = default,
+        string? reportContextNote = null, bool allowAiDeepDive = true)
     {
+        var decisionInputFingerprint = HostDayWorkflowFingerprint.ForReportInput(record);
+        var prtgEvidenceFingerprint = HostDayWorkflowFingerprint.PrtgInputFingerprint(record);
         var focusIssues = SelectFocusIssues(record.TopIssues);
 
         // 依類別分組，嚴重度最高的類別排最前面
@@ -84,12 +100,12 @@ public class RiskReportService
             // 規則已命中的類別直接查表渲染靜態知識庫內容，零 AI 呼叫（見 docs/archive/HISTORY.md）；
             // 只有 Other（未命中規則、AI 唯一還需要判讀的地方）才發一次深入分析呼叫
             var outcome = group.Key == IssueCategory.Other
-                ? (record.AiAnalyzed
+                ? (record.AiAnalyzed && allowAiDeepDive
                     ? await DeepDiveAsync(record, group.Key, issues, categoryLogs, serverDescription, ct)
                     : new DeepDiveOutcome(null, false, 0, categoryLogs.Count))
-                : BuildStaticOutcome(issues, categoryLogs.Count);
+                : BuildStaticOutcome(issues, categoryLogs.Count, _ruleProvider);
 
-            if (group.Key == IssueCategory.Other && record.AiAnalyzed && outcome.Result == null)
+            if (group.Key == IssueCategory.Other && record.AiAnalyzed && allowAiDeepDive && outcome.Result == null)
             {
                 Log.Warn("{Date:yyyy-MM-dd} 【{Category}】深入分析失敗或無法解析，該區塊將標注從缺", record.Date, group.Key);
             }
@@ -113,10 +129,16 @@ public class RiskReportService
             sections.Add(new CategorySection(group.Key, issues, categoryLogs, outcome.Result, outcome.Truncated, outcome.IncludedLogs));
         }
 
-        var fileName = BuildFileName(record.Date, record.RiskLevel, sections);
-        var reportPath = await _reportSink.WriteAsync(ReportKind.DailyRisk, host, fileName, BuildReport(record, sections, activeSuppressions));
-        Log.Info("風險報告已寫入：{Path}", reportPath);
-        return reportPath;
+        var categories = string.Join("+", sections.Select(s => CategoryZh(s.Category)).Distinct());
+        var fileName = BuildFileName(record.Date, record.RiskLevel, categories);
+        var hostKey = host ?? new HostKey { HostId = record.HostId, HostName = record.Host };
+        var report = new PreparedRiskReport(record.Date.Date, hostKey, fileName,
+            BuildReport(record, sections, activeSuppressions, reportContextNote, allowAiDeepDive),
+            new ReportMeta(record.RiskLevel, categories.Length > 0 ? categories : null),
+            prtgEvidenceFingerprint,
+            decisionInputFingerprint);
+        record.PendingRiskReportDraft = report;
+        return report;
     }
 
     /// <summary>類別的中文顯示名稱（區塊標題與檔名共用）——委派給 Core 的唯一字典
@@ -126,19 +148,20 @@ public class RiskReportService
 
     /// <summary>
     /// 檔名：日期＋風險等級＋當日發現的類別，如 2026-07-15_高風險_儲存裝置+安全.txt。
-    /// 風險等級緊接在日期之後，讓使用者列出 export 目錄時不用打開檔案就能一眼看出重要性；
-    /// 「高風險」的中文排序也剛好在「中風險」之前，同一天多檔並列時更醒目。
+    /// 這個字串存進 `lf_reports.file_name`，是報告的顯示名稱與下載檔名——風險等級緊接在
+    /// 日期之後，讓使用者不用打開報告就能一眼看出重要性。
     /// </summary>
-    private static string BuildFileName(DateTime date, string riskLevel, List<CategorySection> sections)
+    private static string BuildFileName(DateTime date, string riskLevel, string categories)
     {
-        var categories = sections.Select(s => CategoryZh(s.Category)).Distinct().ToList();
-        var categorySuffix = categories.Count > 0 ? "_" + string.Join("+", categories) : "";
+        var categorySuffix = categories.Length > 0 ? "_" + categories : "";
         return $"{date:yyyy-MM-dd}_{riskLevel}風險{categorySuffix}.txt";
     }
 
     /// <summary>挑出值得深入分析的重點問題：High 以上、頻率上升、或首次出現的 Medium 以上</summary>
     private static List<LogIssueSignature> SelectFocusIssues(List<LogIssueSignature> issues)
     {
+        // 已被抑制的簽章不佔類別名額、也不觸發 Other 類深入分析（與主 prompt 排除被抑制問題的口徑一致）
+        issues = issues.Where(i => !i.Suppressed).ToList();
         var focus = issues
             .Where(i => i.Severity >= IssueSeverity.High
                         || i.Trend == IssueTrend.Rising
@@ -162,9 +185,9 @@ public class RiskReportService
 
         foreach (var issue in issues)
         {
+            // 與 RiskyEventSelector 相同的分組鍵（含 Linux 規則 Id），同 program 不同規則的 log 不互撈
             selected.AddRange(logs.Where(l =>
-                    l.LogName == issue.LogName && l.Source == issue.Source &&
-                    l.EventId == issue.EventId && l.EntryType == issue.EntryType)
+                    LogAggregator.GroupKeyFor(l) == (issue.LogName, issue.Source, issue.EventId, issue.EntryType, issue.EventKey))
                 .Take(quota));
         }
 
@@ -180,24 +203,31 @@ public class RiskReportService
         List<LogIssueSignature> issues, List<EventLogEntryData> rawLogs, string serverDescription,
         CancellationToken ct = default)
     {
+        // 程式寫的標題與指引句留在界線外，只有外部文字（環境描述、全局脈絡含 AI 敘事、問題清單含事件訊息、原始 log）進界線；
+        // 同一份 fence 逐區塊包裝（隨機值相同、聲明只出現一次）。
+        var fence = new PromptDataFence();
         var head = new StringBuilder();
 
         if (serverDescription.Length > 0)
         {
-            head.AppendLine($"【伺服器環境】{serverDescription}");
+            head.AppendLine("【伺服器環境】");
+            head.Append(fence.Block(serverDescription));
         }
 
         head.AppendLine($"{record.Date:yyyy-MM-dd} 的每日分析已判定風險等級「{record.RiskLevel}」。" +
                       $"本次請聚焦【{CategoryZh(category)}】類別的問題，逐一深入分析可能原因與處置方式。");
         head.AppendLine();
-        head.AppendLine($"【全局脈絡】（跨類別的每日分析結論，供參考）{record.Summary}" +
-                      (record.TrendAssessment.Length > 0 ? $" 趨勢：{record.TrendAssessment}" : ""));
+        head.AppendLine("【全局脈絡】（跨類別的每日分析結論，供參考）");
+        head.Append(fence.Block(record.Summary +
+                      (record.TrendAssessment.Length > 0 ? $" 趨勢：{record.TrendAssessment}" : "")));
         head.AppendLine();
         head.AppendLine($"【{CategoryZh(category)}類別的重點問題】");
+        var issueData = new StringBuilder();
         foreach (var issue in issues)
         {
-            head.AppendLine(FormatIssue(issue));
+            issueData.AppendLine(FormatIssue(issue));
         }
+        head.Append(fence.Block(issueData.ToString()));
 
         var footer = new StringBuilder();
         footer.AppendLine();
@@ -225,9 +255,10 @@ public class RiskReportService
         {
             sb.AppendLine();
             sb.AppendLine("【相關原始 log】（依時間排序，可觀察事件先後順序與關聯）");
+            var logData = new StringBuilder();
 
-            // 留給截斷註記與 footer 的餘裕，避免算到剛好卡在邊界
-            int budget = MaxDeepDivePromptChars - head.Length - footer.Length - 200;
+            // 留給資料界線（前後標記約 100 字）、截斷註記與 footer 的餘裕，避免算到剛好卡在邊界
+            int budget = MaxDeepDivePromptChars - head.Length - footer.Length - 400;
             int used = 0;
             included = 0;
             foreach (var line in logLines)
@@ -237,10 +268,11 @@ public class RiskReportService
                     truncated = true;
                     break;
                 }
-                sb.AppendLine(line);
+                logData.AppendLine(line);
                 used += line.Length;
                 included++;
             }
+            sb.Append(fence.Block(logData.ToString()));
 
             if (truncated)
             {
@@ -251,7 +283,7 @@ public class RiskReportService
         }
         sb.Append(footer);
 
-        var result = await _aiService.ChatJsonAsync<DeepDiveResult>(sb.ToString(), DeepDiveSystemPrompt, maxTokens: _deepDiveMaxTokens,
+        var result = await _aiService.ChatJsonAsync<DeepDiveResult>(sb.ToString(), DeepDiveSystemPromptFor(_hostOs), maxTokens: _deepDiveMaxTokens,
             label: $"deepdive-{record.Date:yyyyMMdd}-{category}", ct: ct);
         return new DeepDiveOutcome(result.Value, truncated, included, logLines.Count);
     }
@@ -262,12 +294,20 @@ public class RiskReportService
     /// 理論上該類別的每個問題都命中過規則（Category 正是規則分類來的），查不到規則屬防禦性情況，
     /// 略過該問題而非產生空白區塊。
     /// </summary>
-    private static DeepDiveOutcome BuildStaticOutcome(List<LogIssueSignature> issues, int totalLogs)
+    private static DeepDiveOutcome BuildStaticOutcome(List<LogIssueSignature> issues, int totalLogs,
+        Func<IReadOnlyList<KnownIssueRule>>? ruleProvider)
     {
         var analyses = new List<DeepDiveItem>();
+        IReadOnlyList<KnownIssueRule>? rules = null;
         foreach (var issue in issues)
         {
-            var rule = KnownIssueCatalog.FindRule(issue.Source, issue.EventId);
+            KnownIssueRule? rule = null;
+            if (!string.IsNullOrEmpty(issue.RuleId) && ruleProvider != null)
+            {
+                rules ??= ruleProvider();
+                rule = rules.FirstOrDefault(r => r.Id == issue.RuleId);
+            }
+            rule ??= KnownIssueCatalog.FindRule(issue.Source, issue.EventId);
             if (rule == null || rule.PlainExplanation.Length == 0)
             {
                 continue;
@@ -286,17 +326,24 @@ public class RiskReportService
         return new DeepDiveOutcome(new DeepDiveResult { Analyses = analyses }, false, totalLogs, totalLogs);
     }
 
-    private static string BuildReport(DailyAnalysisRecord record, List<CategorySection> sections, List<RuleSuppression>? activeSuppressions)
+    private static string BuildReport(DailyAnalysisRecord record, List<CategorySection> sections,
+        List<RuleSuppression>? activeSuppressions, string? reportContextNote, bool allowAiDeepDive)
     {
         var sb = new StringBuilder();
         AppendHeader(sb, record, sections);
         AppendOverview(sb, record);
         foreach (var section in sections)
         {
-            AppendCategorySection(sb, section);
+            AppendCategorySection(sb, section, allowAiDeepDive);
         }
         AppendSuppressedIssues(sb, record, activeSuppressions);
         AppendScreeningTail(sb, record);
+        if (!string.IsNullOrWhiteSpace(reportContextNote))
+        {
+            sb.AppendLine();
+            sb.AppendLine("■ 本次報告資料範圍");
+            sb.AppendLine($"  {reportContextNote}");
+        }
         return sb.ToString();
     }
 
@@ -306,6 +353,7 @@ public class RiskReportService
         sb.AppendLine($"  LogForesight 風險報告  {record.Date:yyyy-MM-dd}    風險等級：{record.RiskLevel}");
         sb.AppendLine($"  問題類別：{(sections.Count > 0 ? string.Join("、", sections.Select(s => CategoryZh(s.Category))) : "（無重點類別）")}");
         sb.AppendLine($"  產生時間：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"  已保存 PRTG 證據版本比對參照：sha256:{HostDayWorkflowFingerprint.PrtgInputFingerprint(record)}（僅供本報告與主機日存檔比對，不代表目前授權或即時狀態）");
         sb.AppendLine("══════════════════════════════════════════════════════════");
     }
 
@@ -319,7 +367,15 @@ public class RiskReportService
         {
             sb.AppendLine($"  {record.Headline}");
         }
-        sb.AppendLine($"  {record.Summary}");
+        // AI 結果失效（AiAnalyzed=false）後 Brief 是舊的，不印
+        if (record.AiAnalyzed && record.Brief.Length > 0)
+        {
+            sb.AppendLine($"  重點速報：{record.Brief}");
+        }
+        if (record.Summary.Length > 0)
+        {
+            sb.AppendLine($"  {record.Summary}");
+        }
         if (record.Action.Length > 0)
         {
             sb.AppendLine($"  現在該做：{record.Action}");
@@ -327,10 +383,11 @@ public class RiskReportService
         sb.AppendLine();
 
         sb.AppendLine("■ 技術摘要");
-        if (record.UncoveredChecks.Count > 0)
+        var uncoveredChecks = record.UncoveredChecksWithReportNotes();
+        if (uncoveredChecks.Count > 0)
         {
             sb.AppendLine("  ⚠ 本次未能檢查的項目（權限或來源限制，非「已檢查且無異常」）：");
-            foreach (var check in record.UncoveredChecks)
+            foreach (var check in uncoveredChecks)
             {
                 sb.AppendLine($"    - {check}");
             }
@@ -357,7 +414,7 @@ public class RiskReportService
     }
 
     /// <summary>單一類別區塊：問題清單 → 該類別的處置參考（知識庫或 AI 深入分析） → 該類別的原始 log</summary>
-    private static void AppendCategorySection(StringBuilder sb, CategorySection section)
+    private static void AppendCategorySection(StringBuilder sb, CategorySection section, bool allowAiDeepDive)
     {
         sb.AppendLine($"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
         sb.AppendLine($"■【{CategoryZh(section.Category)}】重點問題 {section.Issues.Count} 項");
@@ -383,7 +440,9 @@ public class RiskReportService
         {
             sb.AppendLine(isStaticSection
                 ? "  （知識庫查無對應處置參考）"
-                : "  （AI 深入分析未能執行：模型未啟動、呼叫失敗或回覆無法解析）");
+                : allowAiDeepDive
+                    ? "  （AI 深入分析未能執行：模型未啟動、呼叫失敗或回覆無法解析）"
+                    : "  （本次未重新執行 AI 深入分析）");
         }
         else
         {
@@ -445,9 +504,18 @@ public class RiskReportService
             // 物件版重載（含 EventKey 第五段，理由同 LogAnalysisService 的標記邏輯）
             var issueKey = IssueSignatureKey.For(issue);
             var reason = activeSuppressions?.FirstOrDefault(s =>
-                (issue.RuleId != null && s.RuleId.Equals(issue.RuleId, StringComparison.OrdinalIgnoreCase)) ||
-                (s.TargetType == SuppressionTargetTypes.Signature &&
-                 string.Equals(s.SignatureKey, issueKey, StringComparison.OrdinalIgnoreCase)))?.Reason;
+                s.TargetType != SuppressionTargetTypes.IssueMute &&
+                ((issue.RuleId != null && s.RuleId.Equals(issue.RuleId, StringComparison.OrdinalIgnoreCase)) ||
+                 (s.TargetType == SuppressionTargetTypes.Signature &&
+                  string.Equals(s.SignatureKey, issueKey, StringComparison.OrdinalIgnoreCase))))?.Reason;
+            // 第三條：問題靜音——以 (Source 不分大小寫, EventId) 且紀錄日在區間內比對
+            if (reason == null)
+            {
+                var mute = activeSuppressions?.FirstOrDefault(s =>
+                    SuppressionFilter.MuteMatches(s, issue.Source, issue.EventId, record.Date));
+                if (mute != null)
+                    reason = $"靜音至 {mute.MuteTo!.Value:yyyy-MM-dd}：{mute.Reason}";
+            }
             sb.AppendLine($"  - [{issue.Severity}] {issue.LogName}/{issue.SourceEventLabel} x{issue.Count}" +
                           $"：{issue.KnownIssue}");
             sb.AppendLine($"    抑制原因：{reason ?? "（原因未知，可能是設定檔異動或匯入時未帶入）"}");
@@ -493,8 +561,67 @@ public class RiskReportService
             sb.AppendLine();
             sb.Append($"  {i.ResidualCredentialBasis}");
         }
+        if (PrtgFindingMapper.IsPrtg(i))
+        {
+            var detail = BoundedReportLiteral(i.SampleMessages?.FirstOrDefault(), 320);
+            if (!string.IsNullOrWhiteSpace(detail) && !ContainsCredentialAssignment(detail))
+            {
+                sb.AppendLine();
+                sb.Append($"  PRTG量值／期間說明（原始 finding；不代表跨來源確認）：{detail}");
+            }
+
+            var proof = i.SourceObservations?.FirstOrDefault(e => e.SourceKind == SourceEvidenceKind.Prtg)?.BoundedCopy();
+            sb.AppendLine();
+            sb.Append("  PRTG來源佐證：");
+            if (proof == null)
+            {
+                sb.Append("UTC 時間未確認；主機身分未確認；資源身分未確認；原生來源引用未確認");
+            }
+            else
+            {
+                sb.Append($"UTC 時間：{FormatEvidenceTime(proof)}；主機身分：{KnownOrUnknown(proof.ExactHostKey)}；");
+                var resourceIsExact = proof.ResourceScope != SourceResourceScope.Unknown &&
+                    Enum.IsDefined(proof.ResourceScope) &&
+                    !string.IsNullOrWhiteSpace(proof.ExactResourceKey);
+                sb.Append($"資源身分：{(resourceIsExact ? $"{proof.ResourceScope}（{KnownOrUnknown(proof.ExactResourceKey)}）" : "未確認")}；");
+                sb.Append($"原生來源引用：{(proof.HasExactReference ? KnownOrUnknown(proof.SourceReference, 128) : "未確認")}");
+            }
+
+        }
         return sb.ToString();
     }
+
+    private static string FormatEvidenceTime(SourceEvidence evidence)
+    {
+        if (evidence.EventTimeUtc is { Offset: var eventOffset } eventTime && eventOffset == TimeSpan.Zero)
+            return eventTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        if (evidence.HasValidWindow && evidence.WindowStartUtc is { } start && evidence.WindowEndUtc is { } end)
+            return $"[{start.ToString("O", System.Globalization.CultureInfo.InvariantCulture)},{end.ToString("O", System.Globalization.CultureInfo.InvariantCulture)})";
+        return "unknown";
+    }
+
+    private static string KnownOrUnknown(string? value, int maximumLength = 96) =>
+        string.IsNullOrWhiteSpace(value) ? "未確認" : $"已確認（{SafeEvidenceLiteral(value, maximumLength)}）";
+
+    private static string SafeEvidenceLiteral(string? value, int maximumLength) =>
+        string.IsNullOrWhiteSpace(value) ? "unknown" :
+        ContainsCredentialAssignment(value) ? "[redacted]" : BoundedReportLiteral(value, maximumLength);
+
+    private static string BoundedReportLiteral(string? value, int maximumLength)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        var safe = new string(value
+            .Where(c => !char.IsControl(c))
+            .Select(c => c switch { '<' => '‹', '>' => '›', '&' => '＆', _ => c })
+            .Take(maximumLength)
+            .ToArray());
+        return value.Length > maximumLength ? safe + "…" : safe;
+    }
+
+    private static bool ContainsCredentialAssignment(string value) =>
+        System.Text.RegularExpressions.Regex.IsMatch(value,
+            @"\b(password|passwd|secret|token|api[_-]?key)\s*[:=]",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static string TrendZh(LogIssueSignature i) => i.Trend switch
     {
@@ -513,7 +640,8 @@ public class RiskReportService
         {
             message = message[..maxMessageLength] + "...";
         }
-        return $"[{log.TimeGenerated:HH:mm:ss}] {log.LogName}/{log.Source} #{log.EventId} ({type})\n    {message}";
+        var evidence = log.SourceEvidence == null ? string.Empty : $"\n    {SourceEvidenceSummary.Describe(log.SourceEvidence)}";
+        return $"[{log.TimeGenerated:HH:mm:ss}] {log.LogName}/{log.Source} #{log.EventId} ({type}){evidence}\n    {message}";
     }
 
     /// <summary>單一類別的報告區塊素材</summary>

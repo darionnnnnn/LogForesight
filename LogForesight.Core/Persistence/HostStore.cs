@@ -1,4 +1,7 @@
 
+using System.Text.Json;
+using LogForesight.Core.Models;
+
 namespace LogForesight.Core.Persistence;
 
 /// <summary><see cref="IHostStore"/> 的實作（blob key=hosts，整份型）</summary>
@@ -11,14 +14,102 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public long DataVersion => CurrentVersion;
 
-    public WebHost? Get(long hostId) => Read().FirstOrDefault(h => h.HostId == hostId);
+    /// <summary>最近一次擷取的快照：快照不可變，版本相同就直接共用（可見範圍每個請求都要它，3000 台時整份約 4 MB）。</summary>
+    private volatile PrtgHostSnapshot? _prtgSnapshot;
 
-    public WebHost? FindByName(string hostName) =>
-        Read().FirstOrDefault(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase));
+    public PrtgHostSnapshot CapturePrtgSnapshot()
+    {
+        // 先探版本（只讀一個整數欄）：主機清單是授權可見範圍的來源，不能用 TTL，只能以版本判斷能不能共用
+        var cached = _prtgSnapshot;
+        if (cached != null && cached.Version == CurrentVersion) return cached;
+
+        var (hosts, version, _) = ReadBoundedValueWithVersion(PrtgHostSnapshot.MaximumTextCharacters);
+        if (hosts.Count > PrtgHostSnapshot.MaximumRows)
+            throw new InvalidDataException($"Host catalogue exceeds {PrtgHostSnapshot.MaximumRows} rows.");
+        // 版本取自同一次讀取，不是上面探到的值：兩次讀之間可能又被寫過，配錯版本就永遠不會更新
+        var snapshot = PrtgHostSnapshot.FromBoundedWebHosts(hosts, version);
+        _prtgSnapshot = snapshot;
+        return snapshot;
+    }
+
+    public PrtgHostSnapshot CapturePrtgSnapshot(LogForesight.Core.Service.PrtgCalibrationCaptureBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(budget);
+        using var rawBudget = budget.ReserveTransient(
+            PrtgHostSnapshot.MaximumTextCharacters * 2L + 2L, "bounded host catalogue raw JSON buffer");
+        var (prefix, version, reportedLength) = ReadBoundedRawWithVersion(PrtgHostSnapshot.MaximumTextCharacters);
+        if (prefix == null && version == 0)
+            return PrtgHostSnapshot.FromBoundedWebHosts(Array.Empty<WebHost>(), version);
+        if (prefix == null || reportedLength > PrtgHostSnapshot.MaximumTextCharacters ||
+            prefix.Length > PrtgHostSnapshot.MaximumTextCharacters)
+            throw new LogForesight.Core.Service.CalibrationCapacityException("Host catalogue exceeds the bounded calibration snapshot size.");
+
+        var graphBytes = budget.ValidateHostCatalogueJson(prefix, "Host catalogue");
+        budget.Charge(graphBytes, "retained bounded host snapshot");
+        using var parseGraphBudget = budget.ReserveTransient(graphBytes, "bounded host deserialization and snapshot conversion");
+        List<WebHost>? hosts;
+        try { hosts = JsonSerializer.Deserialize<List<WebHost>>(prefix, LfJsonOptions.Pretty); }
+        catch (JsonException ex) { throw new InvalidDataException("Host catalogue JSON is invalid.", ex); }
+        if (hosts == null) throw new InvalidDataException("Host catalogue JSON root is null.");
+        if (hosts.Count > 10_000)
+            throw new LogForesight.Core.Service.CalibrationCapacityException("Host catalogue exceeds the 10000-row calibration alias-index limit.");
+        return PrtgHostSnapshot.FromBoundedWebHosts(hosts, version);
+    }
+
+    // 單筆查找走不複製的快照（回饋三十四輪 A5）：呼叫點在逐主機迴圈裡，
+    // 3682 台規模下每查一台就複製整份清單純粹是 GC 壓力。
+    // 索引只綁在快照物件上（以參考比對）：版本變動時 ReadSnapshot 回傳新物件，索引隨之重建，不跨版本沿用。
+    // 重複的編號或名稱取清單中第一筆（TryAdd 保留先到者），與線性 FirstOrDefault 結果相同。
+    private sealed class HostLookupIndex
+    {
+        public HostLookupIndex(IReadOnlyList<WebHost> source)
+        {
+            Source = source;
+            ById = new Dictionary<long, WebHost>(source.Count);
+            ByName = new Dictionary<string, WebHost>(source.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var h in source)
+            {
+                ById.TryAdd(h.HostId, h);
+                if (h.HostName != null) ByName.TryAdd(h.HostName, h);
+            }
+        }
+
+        public IReadOnlyList<WebHost> Source { get; }
+        public Dictionary<long, WebHost> ById { get; }
+        public Dictionary<string, WebHost> ByName { get; }
+    }
+
+    private volatile HostLookupIndex? _lookupIndex;
+    private int _lookupIndexBuilds;
+
+    /// <summary>索引累計建立次數（測試用，證明同一份快照只建一次）。</summary>
+    internal int LookupIndexBuilds => Volatile.Read(ref _lookupIndexBuilds);
+
+    private HostLookupIndex IndexFor(IReadOnlyList<WebHost> snapshot)
+    {
+        var index = _lookupIndex;
+        if (index != null && ReferenceEquals(index.Source, snapshot)) return index;
+        index = new HostLookupIndex(snapshot);
+        Interlocked.Increment(ref _lookupIndexBuilds);
+        _lookupIndex = index;
+        return index;
+    }
+
+    public WebHost? Get(long hostId) =>
+        IndexFor(ReadSnapshot()).ById.GetValueOrDefault(hostId);
+
+    public WebHost? FindByName(string hostName)
+    {
+        var snapshot = ReadSnapshot();
+        // 名稱為 null 時索引無法以 null 為鍵，維持原本的線性語意
+        if (hostName == null)
+            return snapshot.FirstOrDefault(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase));
+        return IndexFor(snapshot).ByName.GetValueOrDefault(hostName);
+    }
 
     public WebHost Upsert(WebHost host)
     {
-        return Mutate(hosts =>
+        return MutateWithResourceFence(hosts =>
         {
             var existing = hosts.FirstOrDefault(h =>
                 string.Equals(h.HostName, host.HostName, StringComparison.OrdinalIgnoreCase));
@@ -53,7 +144,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public WebHost Touch(string hostName, DateTime reportedAt, string source = "local")
     {
-        return Mutate(hosts =>
+        return MutateWithResourceFence(hosts =>
         {
             var existing = hosts.FirstOrDefault(h =>
                 string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase));
@@ -80,7 +171,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public WebHost? TouchNetiq(long hostId, string? displayName, DateTime reportedAt)
     {
-        return Mutate(hosts =>
+        return MutateWithResourceFence(hosts =>
         {
             var existing = hosts.FirstOrDefault(h => h.HostId == hostId);
             if (existing == null) return null;
@@ -96,7 +187,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public void SetGroups(long hostId, IEnumerable<long> groupIds)
     {
-        Mutate(hosts =>
+        MutateWithResourceFence(hosts =>
         {
             var host = hosts.FirstOrDefault(h => h.HostId == hostId);
             if (host == null) return;
@@ -106,7 +197,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public void SetHighVolume(long hostId, bool isHighVolume)
     {
-        Mutate(hosts =>
+        MutateWithResourceFence(hosts =>
         {
             var host = hosts.FirstOrDefault(h => h.HostId == hostId);
             if (host == null) return;
@@ -118,7 +209,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
     {
         var wanted = groupIds.Distinct().ToList();
 
-        return Mutate(hosts =>
+        return MutateWithResourceFence(hosts =>
         {
             var result = new HostGroupsBatchResult();
 
@@ -143,7 +234,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public void SetOwners(long hostId, IEnumerable<long> userIds)
     {
-        Mutate(hosts =>
+        MutateWithResourceFence(hosts =>
         {
             var host = hosts.FirstOrDefault(h => h.HostId == hostId);
             if (host == null) return;
@@ -153,7 +244,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public void Merge(long sourceHostId, long targetHostId)
     {
-        Mutate(hosts =>
+        MutateWithResourceFence(hosts =>
         {
             var source = hosts.FirstOrDefault(h => h.HostId == sourceHostId);
             if (source == null) return;
@@ -168,7 +259,7 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
 
     public void Unmerge(long hostId)
     {
-        Mutate(hosts =>
+        MutateWithResourceFence(hosts =>
         {
             var host = hosts.FirstOrDefault(h => h.HostId == hostId);
             if (host == null) return;
@@ -178,9 +269,30 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
         });
     }
 
-    public TResult MutateBatch<TResult>(Func<List<WebHost>, TResult> mutation) => Mutate(mutation);
+    private static bool MappingIdentityChanged(WebHost current, WebHost incoming) =>
+        !string.Equals(current.IpAddress, incoming.IpAddress, StringComparison.OrdinalIgnoreCase) ||
+        current.Active != incoming.Active || current.MergedInto != incoming.MergedInto ||
+        !string.Equals(current.Source, incoming.Source, StringComparison.OrdinalIgnoreCase) ||
+        current.SentinelId != incoming.SentinelId;
 
-    public void MutateBatch(Action<List<WebHost>> mutation) => Mutate(mutation);
+    public TResult MutateBatch<TResult>(Func<List<WebHost>, TResult> mutation) => MutateWithResourceFence(mutation);
+
+    public void MutateBatch(Action<List<WebHost>> mutation) => MutateWithResourceFence(mutation);
+
+    private void MutateWithResourceFence(Action<List<WebHost>> mutation) =>
+        MutateWithResourceFence<int>(hosts =>
+        {
+            mutation(hosts);
+            return 0;
+        });
+
+    private TResult MutateWithResourceFence<TResult>(Func<List<WebHost>, TResult> mutation) =>
+        MutateWithContext((ctx, before, after) =>
+        {
+            var result = mutation(after);
+            return result;
+        }, System.Data.IsolationLevel.Serializable,
+            beforeRead: LogForesight.Core.Persistence.Sql.PrtgScopePurgeStore.EnsureScopeMutationSlotFree);
 
     /// <summary>
     /// 目標的空欄位以來源填補（見 <see cref="IHostStore.Merge"/> 的契約說明）。
@@ -271,6 +383,33 @@ public class GroupAccessStore : JsonBlobCollection<GroupAccess>, IGroupAccessSto
                     GrantedAt = DateTime.Now
                 });
             }
+        });
+    }
+
+    public GroupAccessChange ApplyChange(long userGroupId, IReadOnlyCollection<long> grant, IReadOnlyCollection<long> revoke)
+    {
+        return Mutate(accesses =>
+        {
+            var current = accesses.Where(a => a.UserGroupId == userGroupId).Select(a => a.HostGroupId).ToHashSet();
+            var added = new List<long>();
+            var removed = new List<long>();
+
+            foreach (var id in grant.Distinct())
+            {
+                if (!current.Add(id)) continue;
+                accesses.Add(new GroupAccess { UserGroupId = userGroupId, HostGroupId = id, GrantedAt = DateTime.Now });
+                added.Add(id);
+            }
+
+            foreach (var id in revoke.Distinct())
+            {
+                if (!current.Remove(id)) continue;
+                accesses.RemoveAll(a => a.UserGroupId == userGroupId && a.HostGroupId == id);
+                removed.Add(id);
+            }
+
+            return new GroupAccessChange(added, removed, accesses
+                .Where(a => a.UserGroupId == userGroupId).Select(a => a.HostGroupId).ToList());
         });
     }
 

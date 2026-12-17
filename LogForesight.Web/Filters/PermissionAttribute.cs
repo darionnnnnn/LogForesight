@@ -51,7 +51,7 @@ public class PermissionFilter : IAuthorizationFilter
         // 一套專門偵測入侵跡象的系統，對「有人在試探自己的權限邊界」不該視而不見。
         var capabilityLabel = string.Join("／", _capabilities);
         _audit.Record(
-            action: "access_denied",
+            action: AuditActions.AccessDenied,
             summary: $"權限不足：嘗試存取需要「{capabilityLabel}」能力的功能 {context.HttpContext.Request.Method} {context.HttpContext.Request.Path}",
             targetKind: "auth",
             targetId: capabilityLabel,
@@ -59,7 +59,7 @@ public class PermissionFilter : IAuthorizationFilter
 
         // API 回信封讓前端處理；頁面導向說明頁——瀏覽器直接開一個沒權限的網址時
         // 看到一坨 JSON 是很差的體驗，而且看不出「是沒權限還是壞掉了」
-        if (context.HttpContext.Request.Path.StartsWithSegments("/api"))
+        if (ApiStatusEnvelope.IsApiRequest(context.HttpContext.Request))
         {
             context.Result = new ObjectResult(
                 ApiResponse<object>.Fail(ApiErrorCodes.Forbidden, "您沒有使用這項功能的權限。"))
@@ -69,7 +69,7 @@ public class PermissionFilter : IAuthorizationFilter
         }
         else
         {
-            context.Result = new RedirectResult("/access-denied");
+            context.Result = new RedirectResult($"{context.HttpContext.Request.PathBase}/access-denied");
         }
     }
 }

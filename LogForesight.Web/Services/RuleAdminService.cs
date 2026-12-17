@@ -1,6 +1,11 @@
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
 using LogForesight.Web.Models.Dto;
+using LogForesight.Core.Service;
+using LogForesight.Core.Models;
+using LogForesight.Core.Persistence;
+using LogForesight.Core.Analysis;
+using System.Diagnostics;
 
 namespace LogForesight.Web.Services;
 
@@ -28,7 +33,15 @@ public class RuleAdminService
     private readonly IAuditService _audit;
     private readonly IHostGroupStore _hostGroups;
     private readonly IHostStore _hosts;
+    private readonly bool _hostStoreConfigured;
     private readonly IIssueAggregateQuery _issueAggregateQuery;
+    private readonly PrtgValueAssessment? _valueAssessment;
+    private readonly ISystemSettingsStore? _systemSettings;
+    private readonly IVisibilityService? _visibility;
+    private readonly TimeProvider _clock;
+
+    /// <summary>規則試算（F19-2）回看的天數</summary>
+    public const int TrialWindowDays = 30;
 
     /// <summary>抑制影響面預覽（回饋十四輪 C1）的比對窗口天數，與規則清單頁「近 N 日」等處的既有慣例一致</summary>
     private const int SuppressionPreviewWindowDays = 14;
@@ -41,9 +54,14 @@ public class RuleAdminService
         ICurrentUser currentUser,
         IAuditService audit,
         IHostGroupStore hostGroups,
-        IHostStore hosts,
-        IIssueAggregateQuery issueAggregateQuery)
+        IHostStore? hosts,
+        IIssueAggregateQuery issueAggregateQuery,
+        PrtgValueAssessment? valueAssessment = null,
+        ISystemSettingsStore? systemSettings = null,
+        IVisibilityService? visibility = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _rules = rules;
         _seeds = seeds;
         _suppressions = suppressions;
@@ -51,8 +69,12 @@ public class RuleAdminService
         _currentUser = currentUser;
         _audit = audit;
         _hostGroups = hostGroups;
-        _hosts = hosts;
+        _hosts = hosts!;
+        _hostStoreConfigured = hosts is not null;
         _issueAggregateQuery = issueAggregateQuery;
+        _valueAssessment = valueAssessment;
+        _systemSettings = systemSettings;
+        _visibility = visibility;
     }
 
     public List<RuleDto> GetRules()
@@ -106,11 +128,35 @@ public class RuleAdminService
 
     public RuleImportApplyResultDto ApplyImport(bool overwriteBuiltin)
     {
-        var plan = RuleImportPlanner.BuildPlan(LoadContent().Rules, KnownIssueSeed.CreateRules(), overwriteBuiltin);
+        var existingRules = LoadContent().Rules;
+        var plan = RuleImportPlanner.BuildPlan(existingRules, KnownIssueSeed.CreateRules(), overwriteBuiltin);
+        var importedRuleIds = plan.Items
+            .Where(i => i.Action is RuleImportAction.Added or RuleImportAction.UpdatedBuiltin)
+            .Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var diskRule in plan.ResultingRules.Where(IsEnabledDiskTrendRule).Where(r => importedRuleIds.Contains(r.Id)))
+        {
+            ValidateDiskTrendThresholds(diskRule.PrtgDiskTrendThresholds);
+            EnsureDiskTrendCanBeEnabled(diskRule);
+        }
+        foreach (var trendRule in plan.ResultingRules.Where(IsEnabledTrendRule).Where(r => importedRuleIds.Contains(r.Id)))
+        {
+            ValidateTrendThresholds(trendRule.PrtgTrendThresholds);
+            EnsureTrendCanBeEnabled(trendRule);
+        }
         if (plan.Added == 0 && plan.Updated == 0)
             throw DomainException.Validation("沒有需要套用的變更（可能已經是最新版本，或未修改的 builtin 規則需要勾選「連同已修改的內建規則一併覆蓋」）。");
 
-        var validation = RuleImportPlanner.Apply(_rules, plan);
+        // 以臨界區內的最新規則重算計畫再寫入，與 SaveRule 並發時不互相覆蓋
+        RuleValidationOutcome validation = null!;
+        plan = _rules.Update(fresh =>
+        {
+            var freshPlan = RuleImportPlanner.BuildPlan(fresh.Rules, KnownIssueSeed.CreateRules(), overwriteBuiltin);
+            fresh.SchemaVersion = RuleFileContent.CurrentSchemaVersion;
+            fresh.SeedVersion = KnownIssueSeed.Version;
+            fresh.Rules = freshPlan.ResultingRules;
+            validation = RuleValidator.Validate(fresh.Rules);
+            return freshPlan;
+        });
 
         _audit.Record(
             action: AuditActions.RuleSeedImport,
@@ -159,6 +205,8 @@ public class RuleAdminService
 
     public RuleValidationDto ValidateRule(SaveRuleRequest request)
     {
+        // 編號一律先去空白再比對：比對與儲存若一邊去、一邊沒去，「custom-x 」會繞過重複檢查存出兩條同編號規則
+        request.Id = request.Id?.Trim() ?? string.Empty;
         var content = LoadContent();
         var candidate = BuildRule(request, content.Rules
             .FirstOrDefault(r => string.Equals(r.Id, request.Id, StringComparison.OrdinalIgnoreCase)));
@@ -193,11 +241,16 @@ public class RuleAdminService
 
     public RuleDto SaveRule(SaveRuleRequest request)
     {
+        request.Id = request.Id?.Trim() ?? string.Empty;
         var content = LoadContent();
         var existing = content.Rules
             .FirstOrDefault(r => string.Equals(r.Id, request.Id, StringComparison.OrdinalIgnoreCase));
 
         var isNew = existing == null;
+
+        // 畫面送的是「新增」、編號卻已存在：這是撞號，不是別人同時改過它——回驗證錯誤（編輯既有規則沒帶版本仍是 409，見下）
+        if (request.IsNew && existing != null)
+            throw DomainException.Validation($"規則編號「{existing.Id}」已存在，請改用其他編號；要修改既有規則請從清單開啟它。");
 
         if (isNew && !request.Id.StartsWith("custom-", StringComparison.OrdinalIgnoreCase))
         {
@@ -207,16 +260,37 @@ public class RuleAdminService
         }
 
         var rule = BuildRule(request, existing);
+        if (IsDiskTrendRule(rule)) ValidateDiskTrendThresholds(rule.PrtgDiskTrendThresholds);
+        if (IsEnabledDiskTrendRule(rule)) EnsureDiskTrendCanBeEnabled(rule);
+        if (IsTrendRule(rule)) ValidateTrendThresholds(rule.PrtgTrendThresholds);
+        if (IsEnabledTrendRule(rule)) EnsureTrendCanBeEnabled(rule);
 
         // 儲存前驗證：把規則驗證內建進儲存路徑（§9.7）
         var validation = ValidateRule(request);
         if (!validation.IsValid)
             throw DomainException.Validation("規則不合格，未儲存：" + string.Join("；", validation.Errors));
 
-        if (isNew) content.Rules.Add(rule);
-        else content.Rules[content.Rules.IndexOf(existing!)] = rule;
-
-        _rules.Save(content);
+        // 版本比對與寫入在同一個臨界區：上面的驗證用的是開始時讀到的快照，真正寫入前要以
+        // 「此刻最新的內容」再比一次版本（讀與寫之間不得被另一個儲存插入），不同就整筆不寫、不記稽核。
+        _rules.Update<object?>(fresh =>
+        {
+            var current = fresh.Rules
+                .FirstOrDefault(r => string.Equals(r.Id, request.Id, StringComparison.OrdinalIgnoreCase));
+            if (isNew)
+            {
+                // 新增沒有舊版本；但同編號剛被別人建立就是衝突（否則會產生兩條同編號規則）
+                if (current != null) throw ConcurrentUpdateException.StaleVersion();
+                fresh.Rules.Add(rule);
+            }
+            else
+            {
+                if (current == null ||
+                    !string.Equals(request.Version, KnownIssueRuleVersion.Of(current), StringComparison.Ordinal))
+                    throw ConcurrentUpdateException.StaleVersion();
+                fresh.Rules[fresh.Rules.IndexOf(current)] = rule;
+            }
+            return null;
+        });
 
         _audit.Record(
             action: isNew ? AuditActions.RuleCreate : AuditActions.RuleUpdate,
@@ -237,11 +311,29 @@ public class RuleAdminService
         if (index < 0) throw DomainException.NotFound("找不到這條規則。");
 
         var rule = content.Rules[index];
+        if (enabled && PrtgRuleCatalog.IsRetired(rule.PrtgRuleCode))
+            throw DomainException.Validation(PrtgRuleCatalog.RetiredRuleNote);
+        if (enabled && IsDiskTrendRule(rule))
+        {
+            ValidateDiskTrendThresholds(rule.PrtgDiskTrendThresholds);
+            EnsureDiskTrendCanBeEnabled(rule);
+        }
+        if (enabled && IsTrendRule(rule))
+        {
+            ValidateTrendThresholds(rule.PrtgTrendThresholds);
+            EnsureTrendCanBeEnabled(rule);
+        }
         // stampModified: false——「已修改」徽章指的是**內容**被改過（決定程式改版時
         // 要不要跟進新種子），啟用/停用是獨立的營運狀態（--overwrite-builtin 本來就會保留它）。
         // 只停用就掛上「已修改」會讓人誤以為內容動過，該查的差異其實不存在。
-        content.Rules[index] = CloneWith(rule, enabled: enabled, stampModified: false);
-        _rules.Save(content);
+        // 寫入在臨界區內以最新內容套用，與 SaveRule 並發時不互相覆蓋（不需版本比對）
+        _rules.Update<object?>(fresh =>
+        {
+            var freshIndex = fresh.Rules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+            if (freshIndex < 0) throw DomainException.NotFound("找不到這條規則。");
+            fresh.Rules[freshIndex] = CloneWith(fresh.Rules[freshIndex], enabled: enabled, stampModified: false);
+            return null;
+        });
 
         _audit.Record(
             action: enabled ? AuditActions.RuleEnable : AuditActions.RuleDisable,
@@ -249,6 +341,299 @@ public class RuleAdminService
                      (enabled ? "" : "。停用只影響規則命中的分類與知識庫，趨勢層與關聯層對同一事件的偵測不受影響"),
             targetKind: "rule",
             targetId: ruleId);
+    }
+
+    /// <summary>草稿試算只讀已落地資料；每頁最多 100 列（日 × sensor），日期最多 730 個已完成日。</summary>
+    public DiskTrendRulePreviewDto PreviewDiskTrend(DiskTrendRulePreviewRequest request, CancellationToken cancellationToken = default)
+    {
+        if (request is null) throw DomainException.Validation("磁碟趨勢預覽要求不可為空。");
+        if (request.Rule is null) throw DomainException.Validation("磁碟趨勢預覽必須包含規則草稿。");
+        if (_visibility is null || !_hostStoreConfigured)
+            throw DomainException.Forbidden("無法確認全站 PRTG 主機可見範圍，拒絕進行磁碟趨勢預覽。");
+        var hostSnapshot = _hosts.CapturePrtgSnapshot();
+        RequireFullPrtgHostVisibility(hostSnapshot);
+        if (_valueAssessment is null) throw DomainException.Validation("磁碟趨勢評估服務尚未就緒。");
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var from = request.FromDate;
+        var through = request.ThroughDate;
+        if (from > through || through >= today || through.DayNumber - from.DayNumber >= 730)
+            throw DomainException.Validation("預覽日期必須為 1 至 730 個已完成日期，且不可包含今天。");
+        var validation = ValidateRule(request.Rule);
+        if (!validation.IsValid)
+            throw DomainException.Validation("草稿規則不合格，無法預覽：" + string.Join("；", validation.Errors));
+        var draft = BuildRule(request.Rule, LoadContent().Rules.FirstOrDefault(r => r.Id.Equals(request.Rule.Id, StringComparison.OrdinalIgnoreCase)));
+        var isDisk = IsDiskTrendRule(draft);
+        var isTrend = IsTrendRule(draft);
+        if (!isDisk && !isTrend) throw DomainException.Validation("草稿必須是 disk_free_trend 或數值趨勢規則。");
+
+        int windowDays;
+        int minValidDays;
+        string? category;
+        Func<PrtgValueAssessmentRow, DateOnly, string, DiskTrendPreviewSensorDto> evaluateRow;
+
+        if (isDisk)
+        {
+            ValidateDiskTrendThresholds(draft.PrtgDiskTrendThresholds);
+            var thresholds = draft.PrtgDiskTrendThresholds!;
+            windowDays = thresholds.RecentWindowDays;
+            minValidDays = thresholds.MinimumValidDays;
+            category = PrtgSensorCategories.Disk;
+            evaluateRow = (row, day, deviceName) =>
+            {
+                var dataReady = row.Reason == PrtgValueReason.Ready;
+                var semanticReady = row.Semantic == PrtgValueSemantic.DiskPercentFree;
+                var trend = dataReady && semanticReady
+                    ? PrtgDiskTrendEvaluator.Evaluate(row.Daily.Select(d => new PrtgDiskTrendDay(d.Day, d.Value)).ToArray(), thresholds)
+                    : null;
+                var wouldHit = PrtgValueAssessment.DiskTrendFinding(row, draft, deviceName, day, out var explanation) is not null;
+                return new DiskTrendPreviewSensorDto
+                {
+                    SensorObjid = row.Sensor.SensorObjid, DeviceObjid = row.Sensor.DeviceObjid, HostId = row.Sensor.HostId,
+                    CompletedDate = day, VerifiedCandidate = row.Reason != PrtgValueReason.MappingInvalid,
+                    DataReady = dataReady, SemanticReady = semanticReady, Applicable = dataReady && semanticReady,
+                    Eligible = trend is not null && trend.Outcome != PrtgDiskTrendOutcome.InsufficientData,
+                    WouldHit = wouldHit,
+                    ExclusionReason = !dataReady ? row.Reason.ToString() : !semanticReady ? nameof(PrtgValueReason.UnknownUnit) : null,
+                    Reason = explanation,
+                    CurrentAvailablePercent = trend?.CurrentAvailablePercent,
+                    ValidDayCount = row.ValidDays,
+                    UsableHours = row.Daily.Sum(d => d.UsableHours),
+                    EstimatedDaysToDepletion = trend?.EstimatedDaysToDepletion,
+                    EstimatedDaysToLowWater = trend?.EstimatedDaysToLowWater,
+                    Reasons = trend?.Reasons ?? []
+                };
+            };
+        }
+        else
+        {
+            ValidateTrendThresholds(draft.PrtgTrendThresholds);
+            var thresholds = draft.PrtgTrendThresholds!;
+            windowDays = thresholds.WindowDays;
+            minValidDays = thresholds.MinimumValidDays;
+            category = PrtgRuleCatalog.TrendSensorCategory(draft.PrtgRuleCode);
+            var expectedSemantic = PrtgValueAssessment.TrendSemantic(draft.PrtgRuleCode);
+            var valueUnit = draft.PrtgRuleCode == PrtgRuleEvaluator.RulePingLatencyTrend ? "ms" : "%";
+
+            evaluateRow = (row, day, deviceName) =>
+            {
+                var dataReady = row.Reason == PrtgValueReason.Ready;
+                var semanticReady = expectedSemantic.HasValue && row.Semantic == expectedSemantic.Value;
+                var result = PrtgValueAssessment.EvaluateTrend(row, draft);
+                var wouldHit = PrtgValueAssessment.TrendFinding(row, draft, deviceName, day, out var explanation) is not null;
+                return new DiskTrendPreviewSensorDto
+                {
+                    SensorObjid = row.Sensor.SensorObjid, DeviceObjid = row.Sensor.DeviceObjid, HostId = row.Sensor.HostId,
+                    CompletedDate = day, VerifiedCandidate = row.Reason != PrtgValueReason.MappingInvalid,
+                    DataReady = dataReady, SemanticReady = semanticReady, Applicable = dataReady && semanticReady,
+                    Eligible = dataReady && semanticReady,
+                    WouldHit = wouldHit,
+                    ExclusionReason = !dataReady ? row.Reason.ToString() : !semanticReady ? nameof(PrtgValueReason.UnknownUnit) : null,
+                    Reason = explanation,
+                    CurrentValue = result?.CurrentValue,
+                    ValueUnit = valueUnit,
+                    ValidDayCount = row.ValidDays,
+                    UsableHours = row.Daily.Sum(d => d.UsableHours),
+                    Reasons = []
+                };
+            };
+        }
+
+        var limit = Math.Clamp(request.Limit, 1, PrtgValueAssessment.PageSize);
+        var offset = Math.Max(0, request.Offset);
+        var result = new DiskTrendRulePreviewDto { FromDate = from, ThroughDate = through, Offset = offset, Limit = limit };
+
+        // 候選母體與每日管線相同：評估日的 ok／人工對應、啟用且未合併的主機、對應分類 sensor。
+        var evaluationHostIds = hostSnapshot.Hosts.Where(h => h.Active && h.MergedInto == null)
+            .Select(h => h.HostId).ToHashSet();
+        var mirror = _valueAssessment.SensorMirror();
+        var noPolicy = new HashSet<long>();
+        var latestCompletedDay = DateOnly.FromDateTime(DateTime.Today.AddDays(-1));
+        var page = new List<(DateOnly Day, PrtgValueSensor Sensor)>();
+        var total = 0;
+        for (var day = from; day <= through; day = day.AddDays(1))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var candidates = PrtgValueAssessment.Candidates(mirror, _valueAssessment.DeviceToHostOn(day, latestCompletedDay, evaluationHostIds),
+                evaluationHostIds, noPolicy, category);
+            foreach (var sensor in candidates)
+            {
+                if (total >= offset && page.Count < limit) page.Add((day, sensor));
+                total++;
+            }
+        }
+        result.DateSensorAssessmentRowCount = total;
+
+        var suppressions = _suppressions.LoadAll();
+        var hostsById = new Dictionary<long, WebHost?>();
+        var suppressionEstimateAvailable = true;
+        foreach (var group in page.GroupBy(item => item.Day))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var day = group.Key;
+            var groupSensors = group.Select(item => item.Sensor).ToList();
+            var deviceNames = _valueAssessment!.GetDeviceNamesByObjids(groupSensors.Select(s => s.DeviceObjid).Distinct().ToList());
+            foreach (var row in _valueAssessment.AssessPage(groupSensors, day,
+                         windowDays, minValidDays, latestCompletedDay))
+            {
+                var deviceName = PrtgValueAssessment.DeviceDisplayName(deviceNames, row.Sensor.DeviceObjid);
+                var previewRow = evaluateRow(row, day, deviceName);
+                if (previewRow.WouldHit)
+                {
+                    if (!hostsById.TryGetValue(row.Sensor.HostId, out var host))
+                        hostsById[row.Sensor.HostId] = host = hostSnapshot.Find(row.Sensor.HostId)?.ToWebHost();
+                    if (host is not null)
+                    {
+                        var active = SuppressionFilter.ActiveForHost(suppressions, host.HostName, host.GroupIds, DateTime.Now);
+                        var signature = new LogIssueSignature
+                        {
+                            LogName = PrtgFindingMapper.PrtgLogName,
+                            Source = $"PRTG:{draft.PrtgRuleCode}",
+                            EventId = 0,
+                            EntryType = LogEntryType.Warning,
+                            EventKey = $"prtg:{draft.PrtgRuleCode}:{row.Sensor.SensorObjid}",
+                            RuleId = draft.Id
+                        };
+                        previewRow.SuppressedByCurrentSettings = SuppressionFilter.MarkSuppressed(
+                            new[] { signature }, active, new List<RuleSuppression>(), day.ToDateTime(TimeOnly.MinValue)) > 0;
+                    }
+                    else
+                    {
+                        suppressionEstimateAvailable = false;
+                    }
+                }
+                result.Rows.Add(previewRow);
+            }
+        }
+        result.HasMore = (long)offset + result.Rows.Count < result.DateSensorAssessmentRowCount;
+        result.AssessedCount = result.Rows.Count;
+        result.UniqueSensorCount = result.Rows.Select(r => r.SensorObjid).Distinct().Count();
+        result.VerifiedCandidateCount = result.Rows.Count(r => r.VerifiedCandidate);
+        result.DataReadyCount = result.Rows.Count(r => r.DataReady);
+        result.SemanticReadyCount = result.Rows.Count(r => r.SemanticReady);
+        result.ApplicableCount = result.Rows.Count(r => r.Applicable);
+        result.EligibleCount = result.Rows.Count(r => r.Eligible);
+        result.HitCount = result.Rows.Count(r => r.WouldHit);
+        result.UniqueHitHostCount = result.Rows.Where(r => r.WouldHit).Select(r => r.HostId).Distinct().Count();
+        result.UnsuppressedHitRowCount = result.Rows.Count(r => r.WouldHit && !r.SuppressedByCurrentSettings);
+        result.SuppressionEstimateAvailable = suppressionEstimateAvailable;
+        result.SuppressedCount = suppressionEstimateAvailable
+            ? result.Rows.Count(r => r.WouldHit && r.SuppressedByCurrentSettings)
+            : null;
+        result.ExclusionCounts = result.Rows.Where(r => r.ExclusionReason is not null)
+            .GroupBy(r => r.ExclusionReason!).ToDictionary(g => g.Key, g => g.Count());
+        result.SampleHits = result.Rows.Where(r => r.WouldHit).Take(10).ToList();
+        result.LatestPreviewAt = DateTime.UtcNow;
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidatePrtgHostSnapshot(hostSnapshot);
+        return result;
+    }
+
+    private void RequireFullPrtgHostVisibility(PrtgHostSnapshot snapshot)
+    {
+        var visibility = _visibility;
+        if (visibility is null || !_hostStoreConfigured)
+            throw DomainException.Forbidden("無法確認全站 PRTG 主機可見範圍，拒絕進行磁碟趨勢預覽。");
+
+        var visible = visibility.GetVisibleHostIds(snapshot);
+        if (snapshot.Hosts.Count == 0)
+            throw DomainException.Forbidden("磁碟趨勢預覽依賴全站候選母體，僅可由具備全站主機可見權限的使用者查詢。");
+
+        // ViewAll 是全站業務資料能力；維運型 ServerAdmin 不具此能力，仍由上面的可見範圍檢查拒絕。
+        // ViewAll 可讀取停用／合併墓碑，因而不要求 VisibilityService 的 active-only ID 集合包含它們。
+        if (_currentUser.Has(Capability.ViewAll))
+            return;
+
+        if (visible.Count == 0 || snapshot.Hosts.Any(h =>
+                !visible.Contains(h.HostId) || visibility.IsCaseGrantOnly(h.HostId)))
+            throw DomainException.Forbidden("磁碟趨勢預覽依賴全站候選母體，僅可由具備全站主機可見權限的使用者查詢。");
+    }
+
+    private void ValidatePrtgHostSnapshot(PrtgHostSnapshot snapshot)
+    {
+        // 群組、負責人或問題負責人授權可在同一份主機 blob 期間變更；
+        // 使用相同不可變主機快照重算 ACL，避免沿用請求開始時的授權快取。
+        RequireFullPrtgHostVisibility(snapshot);
+        if (_hosts.DataVersion != snapshot.Version)
+            throw DomainException.Validation("主機資料於磁碟趨勢預覽期間改變；已拒絕回傳混合版本結果，請重新預覽。");
+    }
+
+    /// <summary>
+    /// 啟用條件（docs/PRTG-SPEC.md §9b）：昨天這個已完成日，至少一顆對應有效、單位可判為磁碟剩餘 %
+    /// 且達最少有效日的磁碟 sensor。全站 sensor 一次只評估一頁，找到就停。
+    /// </summary>
+    private void EnsureDiskTrendCanBeEnabled(KnownIssueRule? candidateRule)
+    {
+        const string message = "目前沒有任何一顆磁碟 sensor 同時具備有效主機對應、可判的剩餘 % 單位與足夠的有效日，無法啟用規則。請至 PRTG 探測頁確認。";
+        if (_valueAssessment is null || !_hostStoreConfigured) throw DomainException.Validation(message);
+        var rule = candidateRule ?? LoadContent().Rules.FirstOrDefault(IsDiskTrendRule);
+        var thresholds = rule?.PrtgDiskTrendThresholds ?? PrtgDiskTrendThresholds.Provisional;
+        var day = DateOnly.FromDateTime(DateTime.Today.AddDays(-1));
+        var evaluationHostIds = _hosts.CapturePrtgSnapshot().Hosts.Where(h => h.Active && h.MergedInto == null)
+            .Select(h => h.HostId).ToHashSet();
+        var candidates = _valueAssessment.Candidates(_valueAssessment.DeviceToHostOn(day, day, evaluationHostIds),
+            evaluationHostIds, new HashSet<long>(), PrtgSensorCategories.Disk);
+        // 有效對應日期與頁無關，迴圈外只查一次
+        var okHostMapDates = candidates.Count > 0 ? _valueAssessment.ResolveOkHostMapDates(day, thresholds.RecentWindowDays) : null;
+        foreach (var page in candidates.Chunk(PrtgValueAssessment.PageSize))
+        {
+            if (_valueAssessment.AssessPage(page, day, thresholds.RecentWindowDays, thresholds.MinimumValidDays, okHostMapDates: okHostMapDates)
+                .Any(row => row.Reason == PrtgValueReason.Ready && row.Semantic == PrtgValueSemantic.DiskPercentFree))
+                return;
+        }
+        throw DomainException.Validation(message);
+    }
+
+    private void ValidateDiskTrendThresholds(PrtgDiskTrendThresholds? thresholds)
+    {
+        if (thresholds is null) throw DomainException.Validation("磁碟趨勢規則缺少趨勢門檻。");
+        var settings = _systemSettings?.Get();
+        var effectiveRetention = settings is null ? SystemSettings.DefaultPrtgRetentionDays :
+            Math.Min(settings.PrtgRetentionDays, settings.RetentionDays);
+        if (thresholds.MinimumValidDays > thresholds.RecentWindowDays)
+            throw DomainException.Validation($"最低有效日數 {thresholds.MinimumValidDays} 超過近期趨勢窗口 {thresholds.RecentWindowDays} 日，規則無法命中。");
+        if (thresholds.RecentWindowDays > effectiveRetention)
+            throw DomainException.Validation($"近期趨勢窗口 {thresholds.RecentWindowDays} 日超過目前 PRTG 有效保留期 {effectiveRetention} 日，請調低門檻或調整保留期。");
+    }
+
+    private static bool IsEnabledDiskTrendRule(KnownIssueRule r) => r.Enabled && IsDiskTrendRule(r);
+    private static bool IsDiskTrendRule(KnownIssueRule r) => r.Platform.Equals("prtg", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(r.PrtgRuleCode, PrtgRuleEvaluator.RuleDiskFreeTrend, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsEnabledTrendRule(KnownIssueRule r) => r.Enabled && IsTrendRule(r);
+    private static bool IsTrendRule(KnownIssueRule r) => r.Platform.Equals("prtg", StringComparison.OrdinalIgnoreCase)
+        && (string.Equals(r.PrtgRuleCode, PrtgRuleEvaluator.RuleMemoryUsedTrend, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(r.PrtgRuleCode, PrtgRuleEvaluator.RuleCpuLoadTrend, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(r.PrtgRuleCode, PrtgRuleEvaluator.RulePingLatencyTrend, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>呼叫前必須已通過 <see cref="ValidateTrendThresholds"/>（門檻非 null 且合法）。</summary>
+    private void EnsureTrendCanBeEnabled(KnownIssueRule rule)
+    {
+        const string message = "目前沒有任何一顆 sensor 同時具備有效主機對應、可判的單位與足夠的有效日，無法啟用規則。需要至少一顆對應有效、單位可判且達最少有效日的 sensor。請至系統管理 > PRTG 維護 > 環境探測的數值資料就緒度確認。";
+        if (_valueAssessment is null || !_hostStoreConfigured) throw DomainException.Validation(message);
+        var thresholds = rule.PrtgTrendThresholds!;
+        var expectedSemantic = PrtgValueAssessment.TrendSemantic(rule.PrtgRuleCode);
+        if (!expectedSemantic.HasValue) throw DomainException.Validation(message);
+        var category = PrtgRuleCatalog.TrendSensorCategory(rule.PrtgRuleCode);
+        var day = DateOnly.FromDateTime(DateTime.Today.AddDays(-1));
+        var evaluationHostIds = _hosts.CapturePrtgSnapshot().Hosts.Where(h => h.Active && h.MergedInto == null)
+            .Select(h => h.HostId).ToHashSet();
+        var candidates = _valueAssessment.Candidates(_valueAssessment.DeviceToHostOn(day, day, evaluationHostIds),
+            evaluationHostIds, new HashSet<long>(), category);
+        // 有效對應日期與頁無關，迴圈外只查一次
+        var okHostMapDates = candidates.Count > 0 ? _valueAssessment.ResolveOkHostMapDates(day, thresholds.WindowDays) : null;
+        foreach (var page in candidates.Chunk(PrtgValueAssessment.PageSize))
+        {
+            if (_valueAssessment.AssessPage(page, day, thresholds.WindowDays, thresholds.MinimumValidDays, okHostMapDates: okHostMapDates)
+                .Any(row => row.Reason == PrtgValueReason.Ready && row.Semantic == expectedSemantic.Value))
+                return;
+        }
+        throw DomainException.Validation(message);
+    }
+
+    private void ValidateTrendThresholds(PrtgTrendThresholds? thresholds)
+    {
+        if (thresholds is null || !thresholds.IsValid())
+            throw DomainException.Validation("趨勢規則門檻無效：觀察窗需大於等於最少有效日（≥2）且不超過 400 日、最小穩健斜率 ≥0、惡化日比例需介於 0 至 1、目標值 ≥0、預測期需在 1–365 日、近期天數需在 1 至最少有效日之間、基準倍數 ≥1。");
     }
 
     public void DeleteRule(string ruleId)
@@ -263,8 +648,16 @@ public class RuleAdminService
                 $"「{ruleId}」是程式內建規則，不可刪除。若不需要它，請改為停用（可隨時恢復）。");
         }
 
-        content.Rules.Remove(rule);
-        _rules.Save(content);
+        _rules.Update<object?>(fresh =>
+        {
+            var current = fresh.Rules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase))
+                          ?? throw DomainException.NotFound("找不到這條規則。");
+            if (!string.Equals(current.Origin, "custom", StringComparison.OrdinalIgnoreCase))
+                throw DomainException.Validation(
+                    $"「{ruleId}」是程式內建規則，不可刪除。若不需要它，請改為停用（可隨時恢復）。");
+            fresh.Rules.Remove(current);
+            return null;
+        });
 
         // 連同該規則的抑制設定一併清除，否則會留下指向不存在規則的孤兒設定
         var allSuppressions = _suppressions.LoadAll();
@@ -303,13 +696,16 @@ public class RuleAdminService
     {
         var (current, seedRule) = LoadForRestore(ruleId);
 
-        var content = LoadContent();
-        var index = content.Rules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
-
         // 回復內容但**保留使用者的 Enabled 設定**——回復內容不等於重新啟用，
-        // 沿用 --overwrite-builtin 的既有語意（停用不會被悄悄打開）
-        content.Rules[index] = CloneWith(seedRule, enabled: current.Enabled, clearModified: true);
-        _rules.Save(content);
+        // 沿用 --overwrite-builtin 的既有語意（停用不會被悄悄打開）。
+        // 在臨界區內以最新內容套用，與 SaveRule 並發時不互相覆蓋
+        _rules.Update<object?>(fresh =>
+        {
+            var index = fresh.Rules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) throw DomainException.NotFound("找不到這條規則。");
+            fresh.Rules[index] = CloneWith(seedRule, enabled: fresh.Rules[index].Enabled, clearModified: true);
+            return null;
+        });
 
         _audit.Record(
             action: AuditActions.RuleRestoreSeed,
@@ -382,25 +778,150 @@ public class RuleAdminService
 
         var hostIds = targetHosts.Select(h => h.HostId).ToList();
         var isLinux = string.Equals(rule.Platform, "linux", StringComparison.OrdinalIgnoreCase);
-        var aggregates = _issueAggregateQuery.Aggregate(
-            DateTime.Today.AddDays(-SuppressionPreviewWindowDays), DateTime.Today, hostIds);
+        var isPrtg = string.Equals(rule.Platform, "prtg", StringComparison.OrdinalIgnoreCase);
+        var windowFrom = DateTime.Today.AddDays(-SuppressionPreviewWindowDays);
+        long hitCount;
 
-        var hitCount = isLinux
-            ? aggregates
-                .Where(a => a.Source.Contains(rule.ProgramPattern, StringComparison.OrdinalIgnoreCase))
-                .Sum(a => a.TotalCount)
-            : aggregates
-                .Where(a => a.Source.Contains(rule.SourcePattern, StringComparison.OrdinalIgnoreCase) &&
-                            (rule.MatchAllEventIds || rule.EventIds.Contains(a.EventId)))
+        if (isPrtg)
+        {
+            // PRTG 規則沒有 SourcePattern／ProgramPattern，改依 EventKey 的 prtg:{代碼}: 前綴計數
+            // （每筆 finding 一列 lf_top_issues，Count 恆為 1，筆數即命中數）；主機篩選在 SQL 端做。
+            // 靜音不排除：抑制影響面預覽要估的是規則實際會吃掉多少命中，與讀取側的靜音無關
+            hitCount = _issueAggregateQuery.AggregatePrtgRuleHits(IssueExclusion.None, windowFrom, DateTime.Today, hostIds)
+                .Where(h => string.Equals(h.RuleCode, rule.PrtgRuleCode, StringComparison.OrdinalIgnoreCase))
+                .Sum(h => (long)h.HitCount);
+        }
+        else if (isLinux)
+        {
+            // 靜音不排除：抑制影響面預覽要估的是規則實際會吃掉多少命中，與讀取側的靜音無關
+            hitCount = _issueAggregateQuery.Aggregate(IssueExclusion.None, windowFrom, DateTime.Today, hostIds)
+                .Where(a => KnownIssueCatalog.RuleMayHit(rule, a.Source, a.EventId))
                 .Sum(a => a.TotalCount);
+        }
+        else
+        {
+            // 靜音不排除：抑制影響面預覽要估的是規則實際會吃掉多少命中，與讀取側的靜音無關
+            hitCount = _issueAggregateQuery.Aggregate(IssueExclusion.None, windowFrom, DateTime.Today, hostIds)
+                .Where(a => KnownIssueCatalog.RuleMayHit(rule, a.Source, a.EventId))
+                .Sum(a => a.TotalCount);
+        }
 
         return new SuppressionPreviewDto
         {
             AffectedHostCount = hostIds.Count,
             RecentHitCount = hitCount,
             WindowDays = SuppressionPreviewWindowDays,
-            ApproximateForLinux = isLinux
+            ApproximateForLinux = isLinux,
+            ApproximateForPrtg = isPrtg
         };
+    }
+
+    /// <summary>
+    /// 規則試算（F19-2）：把草稿規則套在近 <see cref="TrialWindowDays"/> 天既有的問題子列上，回「命中主機日」與
+    /// 「會被派工的（主機, 問題）」現在→試算的對照。不寫入任何資料（連稽核都不寫——它不是修改）。
+    /// 規則判定重用正式分析的同一段：規則比對 <see cref="KnownIssueCatalog.FindRule(IReadOnlyList{KnownIssueRule}, string, int)"/>、
+    /// 次數門檻與嚴重度 <see cref="KnownIssueCatalog.OutcomeFor"/>，派工嚴重度關卡用系統設定的未處理嚴重度集合
+    /// （<see cref="SystemSettings.ParseUnhandledSeverities"/>，與 <c>DispatchContext</c> 同一份）。
+    /// </summary>
+    public RuleTrialDto TrialRule(SaveRuleRequest request)
+    {
+        request.Id = request.Id?.Trim() ?? string.Empty;
+        var content = LoadContent();
+        var existing = content.Rules.FirstOrDefault(r => string.Equals(r.Id, request.Id, StringComparison.OrdinalIgnoreCase));
+        var draft = BuildRule(request, existing);
+
+        var result = new RuleTrialDto { WindowDays = TrialWindowDays, IsNewRule = existing == null };
+        var isPrtg = string.Equals(draft.Platform, "prtg", StringComparison.OrdinalIgnoreCase)
+                     || (existing != null && string.Equals(existing.Platform, "prtg", StringComparison.OrdinalIgnoreCase));
+        if (isPrtg)
+        {
+            result.Supported = false;
+            result.UnsupportedReason = "PRTG 規則的門檻是分鐘或往返次數，不是問題子列的發生次數，無法用既有資料試算。";
+            return result;
+        }
+
+        // 現行規則表與「換上草稿」的規則表：新規則接在最後（與儲存同一個位置），既有規則原位替換——先後順序決定誰先命中
+        var before = content.Rules.ToList();
+        var after = existing == null
+            ? before.Append(draft).ToList()
+            : before.Select(r => ReferenceEquals(r, existing) ? draft : r).ToList();
+        var isLinux = string.Equals(draft.Platform, "linux", StringComparison.OrdinalIgnoreCase);
+
+        var today = _clock.LocalToday();
+        var to = today;
+        var from = today.AddDays(-(TrialWindowDays - 1));
+        List<long> hostIds = _visibility != null
+            ? _visibility.GetVisibleHostIds().ToList()
+            : _hosts.GetAll().Where(h => h.Active && h.MergedInto == null).Select(h => h.HostId).ToList();
+        // 可見主機是空集合：沒有任何母體可算，回「無法試算」並寫明原因，不回一排 0 → 0 讓人以為規則沒有影響
+        if (hostIds.Count == 0)
+        {
+            result.Supported = false;
+            result.UnsupportedReason = "目前帳號沒有可見主機，無法試算。";
+            return result;
+        }
+
+        // 候選問題：先以聚合層看得到的（來源, 事件 ID）縮小到「現行或草稿可能命中」的少數幾種，再只讀這幾種的子列
+        var candidates = _issueAggregateQuery.Aggregate(IssueExclusion.None, from, to, hostIds)
+            .Where(a => KnownIssueCatalog.RuleMayHit(existing ?? draft, a.Source, a.EventId) || KnownIssueCatalog.RuleMayHit(draft, a.Source, a.EventId))
+            .Select(a => (a.Source, a.EventId))
+            .Distinct()
+            .ToList();
+        var rows = candidates.Count == 0
+            ? new List<RuleTrialRow>()
+            : _issueAggregateQuery.RuleTrialRows(IssueExclusion.None, candidates, from, to, hostIds);
+
+        var dispatchable = (_systemSettings?.Get() ?? new SystemSettings()).ParseUnhandledSeverities();
+
+        var b = TrialTally(rows, before, existing, isLinux, dispatchable);
+        var a2 = TrialTally(rows, after, draft, isLinux, dispatchable);
+        result.HitHostDaysBefore = b.HitHostDays;
+        result.HitHostDaysAfter = a2.HitHostDays;
+        result.ElevatedHostDaysBefore = b.ElevatedHostDays;
+        result.ElevatedHostDaysAfter = a2.ElevatedHostDays;
+        result.DispatchPairsBefore = b.DispatchPairs;
+        result.DispatchPairsAfter = a2.DispatchPairs;
+
+        // 比現行更寬：看不到的是「低於舊門檻／舊嚴重度而沒被記錄」的事件，真實數字只會更多
+        result.IsLowerBound = existing == null
+            || draft.CountThreshold < existing.CountThreshold
+            || (draft.Enabled && !existing.Enabled)
+            || draft.Severity > existing.Severity
+            || (draft.ElevatesDayRisk && !existing.ElevatesDayRisk)
+            || a2.MatchedRows > b.MatchedRows;
+        result.MessageConditionNotRecomputed = isLinux && existing != null
+            && (!draft.MessagePatterns.SequenceEqual(existing.MessagePatterns)
+                || !string.Equals(draft.ProgramPattern, existing.ProgramPattern, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(draft.EventNamePattern, existing.EventNamePattern, StringComparison.OrdinalIgnoreCase));
+        return result;
+    }
+
+    private readonly record struct TrialCounts(int HitHostDays, int ElevatedHostDays, int DispatchPairs, int MatchedRows);
+
+    /// <summary>以指定規則表把子列逐列判定：比對（Windows 走正式的 FindRule，Linux 認子列記下的命中規則 Id）、門檻與嚴重度（OutcomeFor）、派工嚴重度關卡</summary>
+    private static TrialCounts TrialTally(
+        IReadOnlyList<RuleTrialRow> rows, IReadOnlyList<KnownIssueRule> rules, KnownIssueRule? rule, bool isLinux,
+        IReadOnlySet<IssueSeverity> dispatchable)
+    {
+        if (rule == null) return new TrialCounts(0, 0, 0, 0);
+        var hitDays = new HashSet<(long, DateTime)>();
+        var elevatedDays = new HashSet<(long, DateTime)>();
+        var pairs = new HashSet<(long, string, int, string)>();
+        var matched = 0;
+        foreach (var row in rows)
+        {
+            var hits = isLinux
+                ? rule.Enabled && string.Equals(row.EventKey, rule.Id, StringComparison.OrdinalIgnoreCase)
+                : KnownIssueCatalog.FindRule(rules, row.Source, row.EventId) is { } found
+                  && string.Equals(found.Id, rule.Id, StringComparison.OrdinalIgnoreCase);
+            if (!hits) continue;
+            matched++;
+            var outcome = KnownIssueCatalog.OutcomeFor(rule, row.Count);
+            if (outcome.ThresholdMet) hitDays.Add((row.HostId, row.Date));
+            if (outcome.ElevatesDayRisk) elevatedDays.Add((row.HostId, row.Date));
+            if (dispatchable.Contains(outcome.Severity)) pairs.Add((row.HostId, row.Source.ToUpperInvariant(), row.EventId, row.EventKey));
+        }
+        return new TrialCounts(hitDays.Count, elevatedDays.Count, pairs.Count, matched);
     }
 
     /// <summary>既有進入點（POST /api/rules/{ruleId}/suppressions）：RuleId 來自路由，內部委派到
@@ -421,6 +942,9 @@ public class RuleAdminService
     /// </summary>
     public void AddSuppression(AddSuppressionRequest request)
     {
+        // 天數範圍與問題靜音一致：0 或負數會建出立即過期的抑制（稽核卻寫「N 天後到期」），過大的值讓 AddDays 擲例外變 500
+        if (request.Days is { } days && (days < 1 || days > IssueOwnerAdminService.MaxMuteDays))
+            throw DomainException.Validation($"抑制天數須介於 1～{IssueOwnerAdminService.MaxMuteDays} 天，或留空表示永久。");
         if (!SuppressionTargetTypes.IsValid(request.TargetType))
             throw DomainException.Validation($"不合法的抑制目標型別「{request.TargetType}」。");
         if (string.IsNullOrWhiteSpace(request.Reason))
@@ -673,15 +1197,22 @@ public class RuleAdminService
 
     private KnownIssueRule BuildRule(SaveRuleRequest request, KnownIssueRule? existing)
     {
-        if (!Enum.TryParse<IssueCategory>(request.Category, ignoreCase: true, out var category))
+        if (!InputParsing.TryParseDefinedEnum<IssueCategory>(request.Category, out var category))
             throw DomainException.Validation($"未知的類別「{request.Category}」。");
 
-        if (!Enum.TryParse<IssueSeverity>(request.Severity, ignoreCase: true, out var severity))
+        if (!InputParsing.TryParseDefinedEnum<IssueSeverity>(request.Severity, out var severity))
             throw DomainException.Validation($"未知的嚴重度「{request.Severity}」。");
 
         // Platform 一經建立不可變更（哪個分頁新增就是哪個平台）：既有規則沿用原值，
         // 新規則採前端所在分頁送來的值，二者都不看使用者能否事後改動。
-        var platform = existing?.Platform ?? (request.Platform == "linux" ? "linux" : "windows");
+        var platform = existing?.Platform ?? (request.Platform switch
+        {
+            "linux" => "linux",
+            "prtg" => "prtg",
+            null or "" or "windows" => "windows",
+            // 白名單外的值不靜默改成 windows：那會讓 RuleValidator 永遠看不到壞值
+            _ => throw DomainException.Validation($"不支援的規則平台「{request.Platform}」，只能是 windows、linux 或 prtg。")
+        });
 
         return new KnownIssueRule
         {
@@ -701,6 +1232,13 @@ public class RuleAdminService
             MessagePatterns = platform == "linux"
                 ? request.MessagePatterns.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToArray()
                 : Array.Empty<string>(),
+            PrtgRuleCode = platform == "prtg" ? request.PrtgRuleCode?.Trim() : null,
+            PrtgThreshold = platform == "prtg" ? request.PrtgThreshold : 0,
+            PrtgDiskTrendThresholds = platform == "prtg" ? request.PrtgDiskTrendThresholds : null,
+            PrtgTrendThresholds = platform == "prtg" ? request.PrtgTrendThresholds : null,
+            // 去空白後空字串視為不限分類（null）；合法值由 RuleValidator 以 PrtgSensorCategories.IsValid 把關
+            PrtgSensorCategory = platform == "prtg" && !string.IsNullOrWhiteSpace(request.PrtgSensorCategory)
+                ? request.PrtgSensorCategory.Trim().ToLowerInvariant() : null,
             Category = category,
             Severity = severity,
             ElevatesDayRisk = request.ElevatesDayRisk,
@@ -732,6 +1270,11 @@ public class RuleAdminService
             ProgramPattern = source.ProgramPattern,
             EventNamePattern = source.EventNamePattern,
             MessagePatterns = source.MessagePatterns,
+            PrtgRuleCode = source.PrtgRuleCode,
+            PrtgThreshold = source.PrtgThreshold,
+            PrtgDiskTrendThresholds = source.PrtgDiskTrendThresholds,
+            PrtgTrendThresholds = source.PrtgTrendThresholds,
+            PrtgSensorCategory = source.PrtgSensorCategory,
             Category = source.Category,
             Severity = source.Severity,
             ElevatesDayRisk = source.ElevatesDayRisk,
@@ -761,6 +1304,11 @@ public class RuleAdminService
         Compare("Program 比對", current.ProgramPattern, seed.ProgramPattern);
         Compare("事件名比對", current.EventNamePattern, seed.EventNamePattern);
         Compare("訊息子字串", string.Join(" / ", current.MessagePatterns), string.Join(" / ", seed.MessagePatterns));
+        Compare("PRTG 規則代碼", current.PrtgRuleCode ?? "", seed.PrtgRuleCode ?? "");
+        Compare("PRTG 門檻", current.PrtgThreshold.ToString(), seed.PrtgThreshold.ToString());
+        Compare("PRTG 磁碟趨勢門檻", current.PrtgDiskTrendThresholds?.ToString() ?? "", seed.PrtgDiskTrendThresholds?.ToString() ?? "");
+        Compare("PRTG 趨勢門檻", current.PrtgTrendThresholds?.ToString() ?? "", seed.PrtgTrendThresholds?.ToString() ?? "");
+        Compare("PRTG 適用分類", current.PrtgSensorCategory ?? "", seed.PrtgSensorCategory ?? "");
         Compare("類別", current.Category.ToString(), seed.Category.ToString());
         Compare("嚴重度", current.Severity.ToString(), seed.Severity.ToString());
         Compare("命中即列為高風險日", current.ElevatesDayRisk.ToString(), seed.ElevatesDayRisk.ToString());
@@ -800,6 +1348,7 @@ public class RuleAdminService
         return new RuleDto
         {
             Id = rule.Id,
+            Version = KnownIssueRuleVersion.Of(rule),
             Origin = rule.Origin,
             Enabled = rule.Enabled,
             Platform = rule.Platform,
@@ -810,6 +1359,12 @@ public class RuleAdminService
             ProgramPattern = rule.ProgramPattern,
             EventNamePattern = rule.EventNamePattern,
             MessagePatterns = rule.MessagePatterns.ToList(),
+            PrtgRuleCode = rule.PrtgRuleCode,
+            PrtgThreshold = rule.PrtgThreshold,
+            PrtgDiskTrendThresholds = rule.PrtgDiskTrendThresholds,
+            PrtgTrendThresholds = rule.PrtgTrendThresholds,
+            PrtgSensorCategory = rule.PrtgSensorCategory,
+            RetiredNote = PrtgRuleCatalog.IsRetired(rule.PrtgRuleCode) ? PrtgRuleCatalog.RetiredRuleNote : null,
             Category = rule.Category.ToString(),
             Severity = rule.Severity.ToString(),
             ElevatesDayRisk = rule.ElevatesDayRisk,
@@ -841,6 +1396,8 @@ public class RuleAdminService
         CorrelationPatternId = suppression.CorrelationPatternId,
         VolumeKind = suppression.VolumeKind,
         TargetLabel = suppression.TargetLabel,
+        Retired = suppression.TargetType == SuppressionTargetTypes.Correlation &&
+            !CorrelationPatternIds.IsValid(suppression.CorrelationPatternId ?? string.Empty),
         Scope = suppression.Scope,
         Host = suppression.Host,
         HostGroupId = suppression.HostGroupId,

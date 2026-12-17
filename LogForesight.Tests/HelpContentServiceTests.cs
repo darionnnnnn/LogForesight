@@ -11,11 +11,12 @@ namespace LogForesight.Tests;
 public class HelpContentServiceTests
 {
     private readonly HelpContentService _service = new();
+    private static readonly HashSet<LogForesight.Web.Auth.Capability> AdminCapabilities = new() { LogForesight.Web.Auth.Capability.Maintain };
 
     [Fact]
     public void 精靈導引卡在第一項且type與href正確()
     {
-        var manual = _service.GetManual(hideSetupWizard: false);
+        var manual = _service.GetManual(AdminCapabilities, hideSetupWizard: false);
 
         var first = manual.Chapters[0];
         Assert.Equal("setup-wizard", first.Id);
@@ -27,8 +28,8 @@ public class HelpContentServiceTests
     [Fact]
     public void Hidden時精靈導引卡被濾掉_其餘章節不受影響()
     {
-        var visible = _service.GetManual(hideSetupWizard: false);
-        var hidden = _service.GetManual(hideSetupWizard: true);
+        var visible = _service.GetManual(AdminCapabilities, hideSetupWizard: false);
+        var hidden = _service.GetManual(AdminCapabilities, hideSetupWizard: true);
 
         Assert.Equal(visible.Chapters.Count - 1, hidden.Chapters.Count);
         Assert.DoesNotContain(hidden.Chapters, c => c.Id == "setup-wizard");
@@ -43,7 +44,7 @@ public class HelpContentServiceTests
     [Fact]
     public void 既有Markdown章節_Type預設markdown且內容非空()
     {
-        var markdownChapters = _service.GetManual().Chapters.Where(c => c.Id != "setup-wizard").ToList();
+        var markdownChapters = _service.GetManual(AdminCapabilities).Chapters.Where(c => c.Id != "setup-wizard").ToList();
 
         Assert.NotEmpty(markdownChapters);
         Assert.All(markdownChapters, c =>
@@ -87,7 +88,7 @@ public class HelpContentServiceTests
     [Fact]
     public void GetManual回傳的章節只帶使用者版內容()
     {
-        var manual = _service.GetManual();
+        var manual = _service.GetManual(AdminCapabilities);
 
         foreach (var dto in manual.Chapters.Where(c => c.Id != "setup-wizard"))
         {
@@ -130,5 +131,150 @@ public class HelpContentServiceTests
                 $"章節 {id} 的 manifest 有 aiFile，卻沒讀到 AI 版內容（檔名打錯或沒被編進組件）");
             Assert.NotEqual(chapter.Content, chapter.AiContent);
         }
+    }
+
+    /// <summary>
+    /// 權限異動檢核的讀者是只有確認權限的一般使用者（User 角色＝Handle＋ConfirmPermission）。
+    /// 這章不設 requires，讓他們讀得到；授權設定章仍只給維護者。
+    /// </summary>
+    [Fact]
+    public void 權限異動檢核章對只有確認權限的使用者可見_授權設定章不可見()
+    {
+        var user = new HashSet<LogForesight.Web.Auth.Capability>
+            { LogForesight.Web.Auth.Capability.Handle, LogForesight.Web.Auth.Capability.ConfirmPermission };
+        var ids = _service.GetManual(user).Chapters.Select(c => c.Id).ToList();
+
+        Assert.Contains("permission-changes", ids);
+        Assert.DoesNotContain("permissions", ids);
+        var chapter = _service.Chapters.Single(c => c.Id == "permission-changes");
+        Assert.Contains("全選符合目前篩選的權限異動", chapter.Content);
+        Assert.Contains("PermissionChangesController", chapter.ContentForAi);
+    }
+
+    [Fact]
+    public void PRTG說明區分來源佐證_期間提示與案件授與範圍()
+    {
+        var detail = _service.Chapters.Single(c => c.Id == "record-detail").Content;
+        var handling = _service.Chapters.Single(c => c.Id == "handling").Content;
+        var myWork = _service.Chapters.Single(c => c.Id == "my-work").Content;
+
+        Assert.Contains("來源觀測", detail);
+        Assert.Contains("PRTG 監控對應", detail);
+        // CPU／記憶體期間觀察、正式模式、試算啟用已整套移除（docs/PRTG-SPEC.md §9b 只剩數值三條件），說明書不得再描述
+        foreach (var removed in new[] { "期間觀察", "正式模式", "等待可信資料", "撤回／重評" })
+            Assert.DoesNotContain(removed, detail);
+        Assert.Contains("交辦授與不會附帶主機級", handling);
+        Assert.Contains("不含主機整體的 PRTG 資訊", myWork);
+    }
+
+    /// <summary>
+    /// 篩選矩陣、PRTG 部分完成與 AI 跟隨取數是說明書必須交代的行為：
+    /// 程式改了（WEB-SPEC §10、PRTG-SPEC §9b、排程觸發文字）說明書沒跟上，使用者會照舊說明操作而找不到對應畫面。
+    /// </summary>
+    [Fact]
+    public void 說明書交代篩選矩陣_PRTG部分完成與AI跟隨取數()
+    {
+        var issues = _service.Chapters.Single(c => c.Id == "issues");
+        var prtg = _service.Chapters.Single(c => c.Id == "prtg");
+        var scheduler = _service.Chapters.Single(c => c.Id == "scheduler");
+
+        Assert.Contains("不支援", issues.Content);
+        Assert.Contains("不支援的角度", issues.ContentForAi);
+        Assert.Contains("部分完成", prtg.Content);
+        Assert.Contains("部分完成", prtg.ContentForAi);
+        Assert.Contains("AI 跟隨取數", scheduler.Content);
+    }
+
+    /// <summary>
+    /// 使用者版與 AI 版是同一章的兩種寫法，章名必須一致：只改一邊會讓 AI 檢索到的章名與使用者畫面對不上。
+    /// 只比 H1（H2 兩版刻意不同結構）；AI 版 H1 結尾的「（AI 參考指引）」「（AI 檢索版）」標註先去掉再比。
+    /// </summary>
+    [Fact]
+    public void 說明書每章的使用者版與AI版H1一致()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.True(dir != null, "找不到 LogForesight.sln，無法定位專案根目錄");
+        var helpDir = Path.Combine(dir!.FullName, "LogForesight.Web", "HelpContent");
+
+        string FirstH1(string path)
+        {
+            var line = File.ReadAllLines(path).Select(l => l.TrimStart('\uFEFF'))
+                .FirstOrDefault(l => l.StartsWith("# ", StringComparison.Ordinal));
+            Assert.True(line != null, $"{Path.GetFileName(path)} 找不到 H1 標題");
+            return line!.Substring(2).Trim();
+        }
+
+        var userFiles = Directory.GetFiles(helpDir, "*.md")
+            .Where(f => !f.EndsWith(".ai.md", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .ToList();
+        Assert.NotEmpty(userFiles);   // 一章都沒掃到等於沒測到東西
+
+        var problems = new List<string>();
+        foreach (var userFile in userFiles)
+        {
+            var aiFile = Path.ChangeExtension(userFile, ".ai.md");
+            var name = Path.GetFileName(userFile);
+            if (!File.Exists(aiFile))
+            {
+                problems.Add($"{name} 缺少對應的 AI 版 {Path.GetFileName(aiFile)}");
+                continue;
+            }
+
+            var userH1 = FirstH1(userFile);
+            var aiH1 = System.Text.RegularExpressions.Regex.Replace(
+                FirstH1(aiFile), @"（AI (參考指引|檢索版)）$", "").Trim();
+            if (!string.Equals(userH1, aiH1, StringComparison.Ordinal))
+            {
+                problems.Add($"{name} H1「{userH1}」≠ {Path.GetFileName(aiFile)} H1（去標註後）「{aiH1}」");
+            }
+        }
+
+        Assert.True(problems.Count == 0, "說明書使用者版與 AI 版 H1 不同步：\n" + string.Join("\n", problems));
+    }
+    // ── 第 76-2 輪批次 F2：章節條件支援「任一能力」 ────────────────────────────
+
+    private static HashSet<LogForesight.Web.Auth.Capability> Caps(params LogForesight.Web.Auth.Capability[] caps) => new(caps);
+
+    [Fact]
+    public void F2a_兩個能力的章節_有其中一個就看得到_都沒有就看不到且連結被剪除()
+    {
+        var scheduler = _service.Chapters.Single(c => c.Id == "scheduler");
+        Assert.Equal(new[] { "DevMonitor", "Maintain" }, scheduler.Requires);
+
+        foreach (var only in new[] { LogForesight.Web.Auth.Capability.DevMonitor, LogForesight.Web.Auth.Capability.Maintain })
+        {
+            var manual = _service.GetManual(Caps(only));
+            Assert.Contains(manual.Chapters, c => c.Id == "scheduler");
+            // 公開章節的相關連結仍指到排程章
+            Assert.Contains("scheduler", manual.Chapters.Single(c => c.Id == "faq").Related);
+        }
+
+        var none = _service.GetManual(Caps(LogForesight.Web.Auth.Capability.Handle, LogForesight.Web.Auth.Capability.ViewAll));
+        Assert.DoesNotContain(none.Chapters, c => c.Id == "scheduler");
+        Assert.DoesNotContain("scheduler", none.Chapters.Single(c => c.Id == "faq").Related);
+        Assert.All(none.Chapters, c => Assert.DoesNotContain("scheduler", c.Related));
+    }
+
+    [Fact]
+    public void F2b_Dev看得到排程章_Manager與Dev看不到權限異動章_稽核章要ViewAudit()
+    {
+        var dev = LogForesight.Web.Auth.RoleCapabilityMap.For(LogForesight.Core.Models.UserRole.Dev);
+        var manager = LogForesight.Web.Auth.RoleCapabilityMap.For(LogForesight.Core.Models.UserRole.Manager);
+        Assert.Contains(_service.GetManual(dev).Chapters, c => c.Id == "scheduler");
+        Assert.DoesNotContain(_service.GetManual(manager).Chapters, c => c.Id == "scheduler");
+        Assert.DoesNotContain(_service.GetManual(dev).Chapters, c => c.Id == "permission-changes");
+        Assert.DoesNotContain(_service.GetManual(manager).Chapters, c => c.Id == "permission-changes");
+
+        Assert.Equal(new[] { "ConfirmPermission" }, _service.Chapters.Single(c => c.Id == "permission-changes").Requires);
+        Assert.Equal(new[] { "ViewAudit" }, _service.Chapters.Single(c => c.Id == "audit").Requires);
+        // 只有 Maintain（沒有 ViewAudit）看不到稽核章；救援帳號有 Maintain＋ViewAudit
+        Assert.DoesNotContain(_service.GetManual(Caps(LogForesight.Web.Auth.Capability.Maintain)).Chapters, c => c.Id == "audit");
+        Assert.Contains(_service.GetManual(LogForesight.Web.Auth.RoleCapabilityMap.ForServerAdmin()).Chapters, c => c.Id == "audit");
     }
 }

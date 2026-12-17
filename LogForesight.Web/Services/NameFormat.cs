@@ -1,3 +1,4 @@
+using LogForesight.Core.Models;
 using LogForesight.Web.Models;
 
 namespace LogForesight.Web.Services;
@@ -13,26 +14,20 @@ internal static class NameFormat
     /// <summary>清單轉顯示字串：空清單顯示「（無）」，否則以「、」串接</summary>
     public static string Join(List<string> names) => names.Count == 0 ? "（無）" : string.Join("、", names);
 
+    /// <summary>使用者（及交辦單畫面上的群組）已刪除時的唯一顯示文字。</summary>
+    public const string Deleted = "（已刪除）";
+
+    /// <summary>使用者顯示為「顯示名稱(帳號)」；查無使用者（已刪除）一律顯示 <see cref="Deleted"/>，不帶 id。</summary>
+    public static string UserLabel(IUserDisplayNameService displayNames, WebUser? user) =>
+        user == null ? Deleted : displayNames.WithAccount(user.DisplayName, user.Account);
+
+    /// <summary>只含顯示名稱（不帶帳號）的版本，供兼作比對鍵的清單使用；查無使用者顯示 <see cref="Deleted"/>。</summary>
+    public static string UserNameOnly(IUserDisplayNameService displayNames, WebUser? user) =>
+        user == null ? Deleted : displayNames.Of(user.DisplayName);
+
     /// <summary>單一 id 查無對應名稱時的顯示回退</summary>
     public static string OrDeleted(string? name, long id) => name ?? $"(已刪除:{id})";
 
-    /// <summary>
-    /// 使用者名稱的唯一顯示格式：顯示名稱(帳號)（docs/archive/FEEDBACK-8-PLAN.md #6）——半形括號，
-    /// 前端 format.js 的 formatUserName() 是同一個規則的瀏覽器端版本，後端組字串的出口
-    /// （TriggerText 之類「誰做的」敘述句）統一走這裡。查無對應使用者時退回只顯示帳號。
-    /// </summary>
-    public static string FormatAccount(IUserStore users, string account)
-    {
-        var displayName = users.FindByAccount(account)?.DisplayName;
-        return string.IsNullOrEmpty(displayName) ? account : $"{displayName}({account})";
-    }
-
-    /// <summary>
-    /// 已知顯示名稱與帳號時的「顯示名稱(帳號)」（§9）——與 <see cref="FormatAccount"/> 同規則，
-    /// 但不需再查 IUserStore（呼叫端已握有 WebUser）。顯示名稱空時退回只顯示帳號。
-    /// </summary>
-    public static string WithAccount(string? displayName, string account) =>
-        string.IsNullOrEmpty(displayName) ? account : $"{displayName}({account})";
 
     /// <summary>id 清單逐一解析為名稱清單，查無對應項目時以「(已刪除:{id})」回退</summary>
     public static List<string> ResolveNames<T>(
