@@ -28,6 +28,25 @@ public sealed class SiteContinuityTests : IDisposable
     private static SiteContinuityState Beaten(DateTime at) =>
         new() { LastHeartbeatAt = at, MachineName = "SRV", TimeZoneId = Tz };
 
+    [Fact]
+    public void 事件分鐘數以UTC間隔計算_無條件捨去()
+    {
+        // 兩端時區標記不同時，本地時間相減會差一個位移；換成 UTC 才是實際間隔
+        var utcFrom = new DateTime(2026, 12, 10, 1, 0, 0, DateTimeKind.Utc);
+        var e = new SiteContinuityEvent { From = utcFrom, Through = utcFrom.AddSeconds(90 * 60 + 59).ToLocalTime() };
+        Assert.Equal(90, SiteContinuity.Minutes(e));
+        Assert.DoesNotContain("(e.Through - e.From)", File.ReadAllText(SourcePath("LogForesight.Web", "Services", "RunExportService.cs")));
+        Assert.DoesNotContain("(e.Through - e.From)", File.ReadAllText(SourcePath("LogForesight.Web", "Models", "Dto", "HealthDtos.cs")));
+        Assert.DoesNotContain("(e.Through - e.From)", File.ReadAllText(SourcePath("LogForesight.Web", "Services", "SiteContinuityHostedService.cs")));
+    }
+
+    private static string SourcePath(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        return Path.Combine(new[] { dir!.FullName }.Concat(parts).ToArray());
+    }
+
     [Theory]
     [InlineData(15, false)]
     [InlineData(16, true)]

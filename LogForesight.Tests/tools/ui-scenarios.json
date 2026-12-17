@@ -1741,6 +1741,37 @@
     ]
   },
   {
+    "name": "PRTG維護-鏡像狀態-快照取樣不足",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "steps": [
+      {
+        "waitFor": "#prtg-mirror-gapfill .lf-badge"
+      },
+      {
+        "patchApi": {
+          "/prtg-mirror": {
+            "snapshotAlert": "low-sampling",
+            "snapshotAlertText": "近 24 小時有 11 個小時快照取樣不足（成功輪數未達期望的 75%），最常見原因：一輪快照沒能在採樣間隔內完成（PRTG 回應慢）"
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#prtg-mirror-snapshot.lf-text-alert",
+        "timeout": 20000
+      },
+      {
+        "assert": {
+          "sel": "#prtg-mirror-snapshot",
+          "text": "快照取樣不足"
+        }
+      }
+    ]
+  },
+  {
     "name": "PRTG維護-環境探測頁籤",
     "role": "ui-admin",
     "path": "/admin/prtg#probe",
@@ -2010,6 +2041,109 @@
       },
       {
         "evalAssert": "const rows = document.querySelectorAll('#health-site-continuity-events tbody tr'); if (rows.length !== 3) return `停機與環境變更應列 3 行，實際 ${rows.length}`; if (document.querySelector('#health-site-continuity-events b')) return '外部字串被當成 HTML'; return null;"
+      }
+    ]
+  },
+  {
+    "name": "設定-健康-快照取樣不足",
+    "role": "ui-admin",
+    "path": "/admin/settings#health",
+    "steps": [
+      {
+        "waitFor": "#health-freshness *",
+        "timeout": 20000
+      },
+      {
+        "patchApi": {
+          "/api/health/detail": {
+            "prtgSnapshot": {
+              "state": "low-sampling",
+              "warning": true,
+              "message": "近 24 小時有 11 個小時快照取樣不足（成功輪數未達期望的 75%），最常見原因：一輪快照沒能在採樣間隔內完成（PRTG 回應慢）。下方列出最近 6 個不足的小時。先看「站台連續性」卡有沒有停機；沒有停機時，請檢查 PRTG 的連線與回應速度。",
+              "recentHours": [
+                {
+                  "hour": "2026-12-10T04:00:00",
+                  "state": "insufficient",
+                  "targets": 1200,
+                  "availableValues": 300,
+                  "writeFailures": 0,
+                  "attempts": 48,
+                  "successes": 12,
+                  "recorded": true
+                },
+                {
+                  "hour": "2026-12-10T05:00:00",
+                  "state": "insufficient",
+                  "targets": 1200,
+                  "availableValues": 300,
+                  "writeFailures": 0,
+                  "attempts": 48,
+                  "successes": 12,
+                  "recorded": true
+                },
+                {
+                  "hour": "2026-12-10T06:00:00",
+                  "state": "insufficient",
+                  "targets": 1200,
+                  "availableValues": 300,
+                  "writeFailures": 0,
+                  "attempts": 48,
+                  "successes": 12,
+                  "recorded": true
+                },
+                {
+                  "hour": "2026-12-10T07:00:00",
+                  "state": "insufficient",
+                  "targets": 1200,
+                  "availableValues": 300,
+                  "writeFailures": 0,
+                  "attempts": 48,
+                  "successes": 12,
+                  "recorded": true
+                },
+                {
+                  "hour": "2026-12-10T08:00:00",
+                  "state": "insufficient",
+                  "targets": 1200,
+                  "availableValues": 300,
+                  "writeFailures": 0,
+                  "attempts": 48,
+                  "successes": 12,
+                  "recorded": true
+                },
+                {
+                  "hour": "2026-12-10T09:00:00",
+                  "state": "insufficient",
+                  "targets": 1200,
+                  "availableValues": 300,
+                  "writeFailures": 0,
+                  "attempts": 48,
+                  "successes": 12,
+                  "recorded": false
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#health-prtg-snapshot .lf-badge",
+        "timeout": 20000
+      },
+      {
+        "assert": {
+          "sel": "#health-prtg-snapshot",
+          "text": "快照成功 12 批／嘗試 48 批"
+        }
+      },
+      {
+        "assert": {
+          "sel": "#health-prtg-snapshot",
+          "text": "站台未執行"
+        }
       }
     ]
   },

@@ -52,7 +52,6 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
         null => "不明",
         BatchFailedReason => "部分批次查詢 PRTG 失敗",
         "snapshot-window-incomplete" => "一輪快照沒能在採樣間隔內完成（PRTG 回應慢）",
-        PrtgSnapshotSkipReasonCodes.PrtgDisabled => "PRTG 擷取未啟用",
         PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured => "PRTG 連線設定不齊",
         "snapshot-empty-scope-idle" => "快照範圍為空",
         "recent-state-queue-deferred" => "近期狀態補抓佇列延後",
@@ -71,7 +70,7 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
     /// 只在 PRTG 擷取啟用且策略為保守時適用：激進策略夜間會逐顆查歷史值，快照缺口不構成同樣的風險。
     /// 6 小時從「站台啟動時間與最近成功時間取晚者」起算（剛啟動不警示）；目標為空不警示（維持 no-targets）。
     /// 取樣不足看 <paramref name="recent"/>（近 24 個完整小時，<see cref="PrtgSnapshotDiagnosticsService.ReadRecent"/>）：
-    /// 只看輪數不看數值品質（被歷史值覆蓋的小時照算）、沒有紀錄的小時算 0 輪、不因重啟重新起算、預期暫停不算，
+    /// 只看輪數不看數值品質（被歷史值覆蓋的小時照算）、沒有紀錄的小時算 0 輪、不因重啟重新起算、預期暫停與 PRTG 擷取停用不算，
     /// 早於 <paramref name="firstRecordedHour"/>（快照第一筆診斷）的小時不看。
     /// </summary>
     public static PrtgSnapshotAlert Evaluate(bool prtgEnabled, string? fetchStrategy, PrtgSnapshotStatus status, DateTime now,
@@ -116,12 +115,14 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
 
     /// <summary>
     /// 這個小時的成功輪數是否不到期望的 75%。成功輪數＝成功批數 ÷ 每輪批數（目標數按 <see cref="PrtgSnapshotTargetResolver.BatchSize"/> 分批）。
-    /// 沒有紀錄＝0 輪；預期暫停與該小時沒有目標不算。
+    /// 沒有紀錄＝0 輪；預期暫停、PRTG 擷取停用與該小時沒有目標不算。
     /// </summary>
     internal static bool IsLowSampling(PrtgSnapshotHourDiagnostic h, int expectedRounds)
     {
         if (!h.Recorded) return true;
         if (h.IsExpectedPause) return false;
+        // 刻意停用 PRTG 擷取的時段不是故障：同一行程仍記得目標數，不排除的話重新啟用後會誤報一天
+        if (h.ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.PrtgDisabled)) return false;
         if (h.Targets == 0) return false;
         var batchesPerRound = h.Targets < 0 ? 1 : (h.Targets + PrtgSnapshotTargetResolver.BatchSize - 1) / PrtgSnapshotTargetResolver.BatchSize;
         var rounds = (double)h.Successes / batchesPerRound;

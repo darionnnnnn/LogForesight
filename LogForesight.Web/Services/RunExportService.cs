@@ -856,7 +856,6 @@ public sealed class RunExportService : IRunExportService
                 .ToList();
         }
 
-        /// <summary>數值缺口補抓狀態：與維護頁鏡像狀態共用 <see cref="PrtgValueGapFillStatusProvider"/> 的組裝；沒接上時 attached 為 false</summary>
         /// <summary>行程啟動時刻與近 7 日停機時段（只有時間與分鐘數；環境變更含主機名稱，不匯出）。</summary>
         private ExportSiteContinuityDto BuildSiteContinuity()
         {
@@ -866,7 +865,7 @@ public sealed class RunExportService : IRunExportService
             var downtimes = state.Events
                 .Where(e => e.Kind == SiteContinuityEvent.KindDowntime && e.Through >= since)
                 .OrderBy(e => e.From)
-                .Select(e => new ExportDowntimeDto { From = Ts(e.From), Through = Ts(e.Through), Minutes = (int)(e.Through - e.From).TotalMinutes })
+                .Select(e => new ExportDowntimeDto { From = Ts(e.From), Through = Ts(e.Through), Minutes = SiteContinuity.Minutes(e) })
                 .ToList();
             return new ExportSiteContinuityDto
             {
@@ -878,6 +877,7 @@ public sealed class RunExportService : IRunExportService
             };
         }
 
+        /// <summary>數值缺口補抓狀態：與維護頁鏡像狀態共用 <see cref="PrtgValueGapFillStatusProvider"/> 的組裝；沒接上時 attached 為 false</summary>
         private ExportPrtgValueGapFillDto BuildPrtgValueGapFill() =>
             _s._valueGapFill == null ? new ExportPrtgValueGapFillDto() : MapPrtgValueGapFill(_s._valueGapFill.Get());
 

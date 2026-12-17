@@ -39,7 +39,7 @@ public sealed class SiteContinuityHostedService : BackgroundService
             foreach (var e in _store.Beat(_clock.LocalNow(), _machineName(), _timeZoneId()))
             {
                 if (e.Kind == SiteContinuityEvent.KindDowntime)
-                    Log.Warn($"站台停止執行 {(int)(e.Through - e.From).TotalMinutes} 分鐘（{e.From:yyyy-MM-dd HH:mm} 至 {e.Through:yyyy-MM-dd HH:mm}）");
+                    Log.Warn($"站台停止執行 {SiteContinuity.Minutes(e)} 分鐘（{e.From:yyyy-MM-dd HH:mm} 至 {e.Through:yyyy-MM-dd HH:mm}）");
                 else
                     Log.Warn($"站台執行環境變更：{e.Detail}");
             }

@@ -213,6 +213,17 @@ public sealed class PrtgSnapshotAlertTests
     }
 
     [Fact]
+    public void C2_刻意停用PRTG的小時不算取樣不足_重新啟用後不誤報()
+    {
+        // 停用期間同一行程仍記得目標數（Targets > 0）、每輪記一次略過；連線設定不齊不是刻意停用，照算
+        var disabled = Day(6, i => Hour(i, 0, codes: new() { [PrtgSnapshotSkipReasonCodes.PrtgDisabled] = 4 }, skips: 4));
+        Assert.False(Low(disabled).Any);
+        Assert.Equal((0, (string?)null), PrtgSnapshotAlert.LowSamplingSummary(PrtgFetchStrategy.Conservative, disabled, FirstHour));
+        var notConfigured = Day(6, i => Hour(i, 0, codes: new() { [PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured] = 4 }, skips: 4));
+        Assert.True(Low(notConfigured).LowSampling);
+    }
+
+    [Fact]
     public void C2_維護頁鏡像狀態的取樣不足說明與健康頁同一句()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

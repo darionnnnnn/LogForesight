@@ -363,7 +363,7 @@ public class SiteContinuityDto
         Events = state.Events.OrderByDescending(e => e.Through).Select(e => new SiteContinuityEventDto
         {
             Kind = e.Kind, From = e.From, Through = e.Through,
-            Minutes = (int)(e.Through - e.From).TotalMinutes, Detail = e.Detail
+            Minutes = LogForesight.SiteContinuity.Minutes(e), Detail = e.Detail
         }).ToList()
     };
 }

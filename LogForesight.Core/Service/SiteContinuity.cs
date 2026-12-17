@@ -110,6 +110,9 @@ public static class SiteContinuity
 
     private static string ToIana(string id) => TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) ? iana : id;
 
+    /// <summary>一筆事件的長度（分鐘，無條件捨去）；畫面、匯出與記錄檔共用。</summary>
+    public static int Minutes(SiteContinuityEvent e) => (int)Elapsed(e.From, e.Through).TotalMinutes;
+
     /// <summary>兩個本機時刻的實際間隔：換成 UTC 再相減，日光節約時間的跳時與倒退不會被算成停機或吞掉停機。</summary>
     internal static TimeSpan Elapsed(DateTime from, DateTime through) => through.ToUniversalTime() - from.ToUniversalTime();
 
