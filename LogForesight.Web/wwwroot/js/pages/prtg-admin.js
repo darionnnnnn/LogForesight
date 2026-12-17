@@ -37,7 +37,7 @@ function requireScopeRevision() {
 const setupState = {
     settings: null, settingsLoading: true, probe: null, sync: null, rules: null, schedule: null,
     scheduleStatus: undefined, aiStatus: undefined, snapshotHours: undefined,
-    // 鏡像狀態回傳的快照警示：none｜stopped｜no-recent-success；尚未讀到前視為不適用
+    // 鏡像狀態回傳的快照警示：none｜stopped｜no-recent-success｜low-sampling；尚未讀到前視為不適用
     snapshotAlert: 'none'
 };
 
@@ -1169,22 +1169,26 @@ function renderPrtgMirror(data) {
 
     const snapEl = document.getElementById('prtg-mirror-snapshot');
     let snapText;
+    // 退避、暫停或取樣不足任一成立就以警示色顯示整列
+    let snapAlert = false;
     if (!data.snapshotLastAt) {
         snapText = '數值快照：本次啟動後尚無成功取樣';
-        snapEl?.classList.remove('lf-text-alert');
     } else {
         snapText = `數值快照：最近 ${formatDateTime(data.snapshotLastAt)}，${formatNumber(data.snapshotSensors)} 顆，間隔 ${data.snapshotIntervalMinutes} 分鐘`;
         if (data.snapshotBackingOff) {
             snapText += `（PRTG 連續失敗 ${data.snapshotConsecutiveFailures} 次，已自動拉長間隔）`;
-            snapEl?.classList.add('lf-text-alert');
-        } else {
-            snapEl?.classList.remove('lf-text-alert');
+            snapAlert = true;
         }
     }
     if (data.snapshotSkipReason) {
         snapText += `（目前暫停：${data.snapshotSkipReason}）`;
-        snapEl?.classList.add('lf-text-alert');
+        snapAlert = true;
     }
+    if (data.snapshotAlertText) {
+        snapText += `；${data.snapshotAlertText}`;
+        snapAlert = true;
+    }
+    snapEl?.classList.toggle('lf-text-alert', snapAlert);
     if (data.snapshotPendingSamples > 0)
         snapText += `；等待寫入 ${formatNumber(data.snapshotPendingSamples)} 筆（含本小時樣本）`;
     setTxt('prtg-mirror-snapshot', snapText);

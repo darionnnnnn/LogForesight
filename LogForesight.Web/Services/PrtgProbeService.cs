@@ -321,7 +321,7 @@ public class PrtgProbeService
                     }
                     else
                     {
-                        success = await PrtgProbeRunner.RunCoreAsync(client, console, runToken);
+                        success = await PrtgProbeRunner.RunCoreAsync(client, console, s.PrtgSensorTypeWhitelist ?? new List<string>(), runToken);
                     }
 
                     // 站台對照只在探測本身成功後才做（連線都不通時對照不出東西），

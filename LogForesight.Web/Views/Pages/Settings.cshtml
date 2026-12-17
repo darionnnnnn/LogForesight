@@ -558,6 +558,14 @@
                 <p class="mb-0 mt-2"><a href="@Url.Content("~/admin/prtg#mirror")">前往 PRTG 維護頁檢查鏡像</a></p>
             </div>
         </div>
+        @* 站台連續性：行程啟動時刻、近 30 天停機與環境變更；近 24 小時停機合計達門檻併入整體狀態原因 *@
+        <div class="lf-card mb-3" data-health-alert="siteDowntime">
+            <div class="lf-card__header"><h2 class="lf-card__title">站台連續性</h2></div>
+            <div class="lf-card__body">
+                <div id="health-site-continuity" role="status"></div>
+                <div id="health-site-continuity-events" class="mt-3"></div>
+            </div>
+        </div>
         <div class="lf-card mb-3" data-health-alert="freshness">
             <div class="lf-card__header">
                 <h2 class="lf-card__title">排程資料新鮮度</h2>

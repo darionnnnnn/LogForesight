@@ -701,6 +701,7 @@ async function loadHealthTab({ refresh = false } = {}) {
     renderDispatchReadiness(detail.dispatchReadiness);
     renderFreshness(detail.scheduleFreshness);
     renderPrtgSnapshotHealth(detail.prtgSnapshot);
+    renderSiteContinuity(detail.siteContinuity, detail.statusReasons);
     renderSlowQueries(detail.topSlowOperations);
     renderBackgroundJobs(detail);
     renderMemoryHealth(detail.memory, detail.memoryWarning);
@@ -820,7 +821,7 @@ function renderPrtgSnapshotHealth(snapshot) {
         host.replaceChildren();
         return;
     }
-    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '可用', covered: '歷史資料覆蓋', insufficient: '資料不足', unknown: '待確認', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣' };
+    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '可用', covered: '歷史資料覆蓋', insufficient: '資料不足', unknown: '待確認', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣', 'low-sampling': '取樣不足' };
     const badge = statusBadge(labels[snapshot.state] ?? '待確認',
         snapshot.warning ? 'warning' : snapshot.state === 'healthy' ? 'success' : 'neutral');
     badge.classList.add('me-2');
@@ -833,11 +834,54 @@ function renderPrtgSnapshotHealth(snapshot) {
         const date = document.createElement('span');
         date.textContent = `${formatDateTime(hour.hour)}：`;
         const data = document.createElement('span');
-        data.textContent = `${hour.availableValues ?? 0} / ${hour.targets < 0 ? '未知' : (hour.targets ?? 0)} 個目標有可用值${hour.writeFailures ? `，寫入失敗 ${hour.writeFailures} 次` : ''}`;
+        data.textContent = snapshot.state === 'low-sampling'
+            ? (hour.recorded === false ? '站台未執行' : `快照成功 ${hour.successes ?? 0} 批／嘗試 ${hour.attempts ?? 0} 批`)
+            : `${hour.availableValues ?? 0} / ${hour.targets < 0 ? '未知' : (hour.targets ?? 0)} 個目標有可用值${hour.writeFailures ? `，寫入失敗 ${hour.writeFailures} 次` : ''}`;
         line.append(date, data);
         children.push(line);
     }
     host.replaceChildren(...children);
+}
+
+/**
+ * 站台連續性：行程啟動時刻與近 30 天的停機／環境變更。警示文字取自後端的整體狀態原因（HealthAttention 的 siteDowntime），
+ * 這裡不重算門檻；主機名稱等外部字串一律 textContent。
+ */
+function renderSiteContinuity(site, reasons) {
+    const host = document.getElementById('health-site-continuity');
+    const eventsHost = document.getElementById('health-site-continuity-events');
+    if (!host || !eventsHost) return;
+    if (!site) {
+        host.replaceChildren();
+        eventsHost.replaceChildren();
+        return;
+    }
+    const children = [];
+    const alert = (reasons ?? []).find(r => r.key === 'siteDowntime');
+    if (alert) children.push(statusNote('warning', alert.text));
+    const started = document.createElement('p');
+    started.className = 'mb-0';
+    started.textContent = `目前行程自 ${formatDateTime(site.processStartedAt)} 起執行；近 24 小時停機合計 ${formatNumber(site.downtimeMinutes24h ?? 0)} 分鐘。`;
+    if (alert) started.classList.add('mt-2');
+    children.push(started);
+    if (site.lastHeartbeatAt) {
+        const beat = document.createElement('p');
+        beat.className = 'lf-text-meta mb-0 mt-1';
+        beat.textContent = `最後心跳 ${formatDateTime(site.lastHeartbeatAt)}（每 5 分鐘一次）`;
+        children.push(beat);
+    }
+    host.replaceChildren(...children);
+    renderTable(eventsHost, {
+        caption: '近 30 天停機與環境變更',
+        columns: [
+            { key: 'kind', title: '類型', className: 'lf-col-nowrap', render: r => (r.kind === 'downtime' ? '停機' : '環境變更') },
+            { key: 'from', title: '開始', className: 'lf-col-nowrap', render: r => formatDateTime(r.from) },
+            { key: 'through', title: '恢復', className: 'lf-col-nowrap', render: r => (r.kind === 'downtime' ? formatDateTime(r.through) : '—') },
+            { key: 'detail', title: '說明', render: r => (r.kind === 'downtime' ? `停止 ${formatNumber(r.minutes)} 分鐘` : (r.detail ?? '')) }
+        ],
+        rows: site.events ?? [],
+        empty: { title: '近 30 天沒有停機或環境變更', hint: '站台每 5 分鐘寫一次心跳，兩次心跳相隔超過 15 分鐘（行程重啟、主機睡眠）才會記一筆。' }
+    });
 }
 
 /** 初始設定引導偏好：hidden 時顯示「重新顯示初始設定引導」按鈕，未 hidden 顯示提示文字 */

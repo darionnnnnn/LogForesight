@@ -284,7 +284,8 @@ public sealed class PrtgValueFillAttemptsTests : IDisposable
     [Fact]
     public void 門檻版本_首次升級寫入存值_相同時表不動_不同時清空並更新()
     {
-        var thresholdText = PrtgValueAssessment.MinDailyUsableHours.ToString();
+        var thresholdText = $"{PrtgValueAssessment.MinDailyUsableHours}/{PrtgValueGap.SettledFillTargetHours}";
+        Assert.Equal(thresholdText, SchemaUpgrader.FillAttemptThresholdText);
         using (var ctx = _fx.NewContext()) SchemaUpgrader.Upgrade(ctx);
         Assert.Equal(thresholdText, ReadStored());
 
@@ -300,6 +301,23 @@ public sealed class PrtgValueFillAttemptsTests : IDisposable
         using (var ctx = _fx.NewContext()) SchemaUpgrader.Upgrade(ctx);
         using (var ctx = _fx.NewContext()) Assert.Empty(ctx.PrtgValueFillAttempts);
         Assert.Equal(thresholdText, ReadStored());
+    }
+
+    [Fact]
+    public void C3_升級自只記有效日門檻的存值_清空紀錄_已結算日的補齊目標改變也要重問()
+    {
+        using (var ctx = _fx.NewContext()) SchemaUpgrader.Upgrade(ctx);
+        Store().SaveFillAttempt(Attempt(1, Day1));
+        using (var ctx = _fx.NewContext())
+        {
+            // 補齊目標進存值之前的格式：只有有效日門檻
+            ctx.Blobs.Single(b => b.BlobKey == SchemaUpgrader.FillAttemptThresholdBlobKey).Content =
+                PrtgValueAssessment.MinDailyUsableHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ctx.SaveChanges();
+        }
+        using (var ctx = _fx.NewContext()) SchemaUpgrader.Upgrade(ctx);
+        using (var ctx = _fx.NewContext()) Assert.Empty(ctx.PrtgValueFillAttempts);
+        Assert.Equal(SchemaUpgrader.FillAttemptThresholdText, ReadStored());
     }
 
     private string? ReadStored()

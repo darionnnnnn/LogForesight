@@ -195,6 +195,9 @@ public class HealthDetailDto : HealthDto
     /// <summary>PRTG 快照最近完整小時摘要；PRTG 未啟用時為 null。</summary>
     public PrtgSnapshotHealthDto? PrtgSnapshot { get; set; }
 
+    /// <summary>站台連續性（行程啟動時刻、近 30 天停機與環境變更）；儲存連不上時為 null</summary>
+    public SiteContinuityDto? SiteContinuity { get; set; }
+
     /// <summary>行程記憶體快照（儲存探測失敗時也會填；記憶體讀取不碰資料庫）。</summary>
     public MemorySnapshotDto? Memory { get; set; }
 
@@ -245,7 +248,7 @@ public sealed class MemorySnapshotDto
 /// <summary>系統健康頁使用的精簡快照診斷。</summary>
 public sealed class PrtgSnapshotHealthDto
 {
-    /// <summary>disabled｜no-targets｜healthy｜covered｜insufficient｜unknown｜paused｜stopped（待寫檔停擺）｜no-recent-success（逾時沒有成功取樣）</summary>
+    /// <summary>disabled｜no-targets｜healthy｜covered｜insufficient｜unknown｜paused｜stopped（待寫檔停擺）｜no-recent-success（逾時沒有成功取樣）｜low-sampling（取樣不足，RecentHours 改列不足的小時）</summary>
     public string State { get; set; } = "unknown";
     public int ConsecutiveAnomalousHours { get; set; }
     public bool Warning { get; set; }
@@ -261,6 +264,11 @@ public sealed class PrtgSnapshotHourHealthDto
     public int Targets { get; set; }
     public int AvailableValues { get; set; }
     public int WriteFailures { get; set; }
+    /// <summary>快照嘗試與成功的批數（取樣不足時畫面列這兩個數）</summary>
+    public int Attempts { get; set; }
+    public int Successes { get; set; }
+    /// <summary>false＝這個小時沒有任何診斷紀錄（站台未執行）</summary>
+    public bool Recorded { get; set; } = true;
 }
 
 public class SourceMergePreviewDto
@@ -330,4 +338,42 @@ public class HostDayRecoveryHealthDto
     public int Waiting { get; set; }
     public int NeedsAttention { get; set; }
     public Dictionary<string, int> ByReason { get; set; } = new();
+}
+
+/// <summary>健康頁「站台連續性」卡片的資料</summary>
+public class SiteContinuityDto
+{
+    /// <summary>目前行程的啟動時刻（本地時間）</summary>
+    public DateTime ProcessStartedAt { get; set; }
+
+    /// <summary>最後一次心跳（本地時間）；從未寫過為 null</summary>
+    public DateTime? LastHeartbeatAt { get; set; }
+
+    /// <summary>近 24 小時停機合計分鐘數</summary>
+    public int DowntimeMinutes24h { get; set; }
+
+    /// <summary>近 30 天的事件，新到舊</summary>
+    public List<SiteContinuityEventDto> Events { get; set; } = new();
+
+    public static SiteContinuityDto From(SiteContinuityState state, DateTime processStartedAt, DateTime now) => new()
+    {
+        ProcessStartedAt = processStartedAt,
+        LastHeartbeatAt = state.LastHeartbeatAt,
+        DowntimeMinutes24h = LogForesight.SiteContinuity.DowntimeMinutes(state.Events, now, LogForesight.SiteContinuity.AlertWindow),
+        Events = state.Events.OrderByDescending(e => e.Through).Select(e => new SiteContinuityEventDto
+        {
+            Kind = e.Kind, From = e.From, Through = e.Through,
+            Minutes = LogForesight.SiteContinuity.Minutes(e), Detail = e.Detail
+        }).ToList()
+    };
+}
+
+public class SiteContinuityEventDto
+{
+    /// <summary>downtime｜environment</summary>
+    public string Kind { get; set; } = string.Empty;
+    public DateTime From { get; set; }
+    public DateTime Through { get; set; }
+    public int Minutes { get; set; }
+    public string? Detail { get; set; }
 }

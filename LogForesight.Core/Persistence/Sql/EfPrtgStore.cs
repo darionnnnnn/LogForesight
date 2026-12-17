@@ -241,9 +241,11 @@ public sealed class EfPrtgStore
                 {
                     row.DeviceObjid = item.DeviceObjid;
                     row.Name = item.Name;
+                    // 故障或無資料時 lastvalue 為空、單位解不出來：保留鏡像既有單位，不把它洗成 null；
+                    // sensor 型別變了就不沿用舊單位（那是另一種量）
+                    row.Unit = item.Unit ?? (string.Equals(item.SensorType, row.SensorType, StringComparison.Ordinal) ? row.Unit : null);
                     row.SensorType = item.SensorType;
                     row.Tags = item.Tags;
-                    row.Unit = item.Unit;
                     row.Status = item.Status;
                     row.ThresholdsJson = item.ThresholdsJson;
                     row.DependencyObjid = item.DependencyObjid;
@@ -1811,7 +1813,7 @@ public sealed class EfPrtgStore
             ctx.PrtgDevices.Max(d => (DateTime?)d.SyncedAt),
             ctx.PrtgSensors.Max(s => (DateTime?)s.SyncedAt),
             ctx.PrtgValues.Max(v => (DateTime?)v.PeriodStart),
-            ctx.PrtgStateChanges.Max(c => (DateTime?)c.ChangedAt));
+            ctx.PrtgStateChanges.Where(c => c.Quality != PrtgDataQuality.Observed).Max(c => (DateTime?)c.ChangedAt));
         var sampled = ctx.PrtgValues.AsNoTracking().Where(v => v.Quality == PrtgDataQuality.Sampled &&
                 v.PeriodStart >= DateTime.Now.AddHours(-24))
             .GroupBy(_ => 1).Select(g => new
@@ -2289,8 +2291,8 @@ public sealed class EfPrtgStore
     /// <summary>
     /// 規則評估專用的狀態變更讀取：範圍 [<paramref name="fromInclusive"/>, <paramref name="toExclusive"/>)，
     /// 依 sensor、時間排序；<paramref name="sensorIds"/> 非 null 時把篩選下推到查詢條件（null＝不限）。
-    /// 只含規則評估所需欄位（<c>SensorObjid</c>、<c>ChangedAt</c>、<c>Status</c>），
-    /// <b>不可作為其他用途的輸入</b>——訊息、前一狀態、品質等欄位都是預設值。
+    /// 只含規則評估所需欄位（<c>SensorObjid</c>、<c>ChangedAt</c>、<c>Status</c>、<c>Quality</c>——品質用來標示「起點是站台觀測」），
+    /// <b>不可作為其他用途的輸入</b>——訊息、前一狀態等欄位都是預設值。
     /// </summary>
     public List<PrtgStateChangeRow> GetStateChangesForRuleEvaluation(
         DateTime fromInclusive, DateTime toExclusive, IReadOnlyCollection<long>? sensorIds)
@@ -2310,10 +2312,61 @@ public sealed class EfPrtgStore
             .OrderBy(r => r.SensorObjid)
             .ThenBy(r => r.ChangedAt)
             .ThenBy(r => r.Id)
-            .Select(r => new { r.SensorObjid, r.ChangedAt, r.Status })
+            .Select(r => new { r.SensorObjid, r.ChangedAt, r.Status, r.Quality })
             .ToList()
-            .Select(r => new PrtgStateChangeRow { SensorObjid = r.SensorObjid, ChangedAt = r.ChangedAt, Status = r.Status })
+            .Select(r => new PrtgStateChangeRow { SensorObjid = r.SensorObjid, ChangedAt = r.ChangedAt, Status = r.Status, Quality = r.Quality })
             .ToList();
+    }
+
+    /// <summary>
+    /// 每顆 sensor 在 [<paramref name="fromInclusive"/>, <paramref name="toExclusive"/>) 內的最後一筆狀態列（時間、狀態、品質）。
+    /// 現況對帳與日初延續用；sensor 清單分批下推，查詢次數只隨清單大小以 500 顆一批成長。
+    /// </summary>
+    public Dictionary<long, PrtgLastState> GetLastStateChanges(
+        IReadOnlyCollection<long> sensorIds, DateTime fromInclusive, DateTime toExclusive)
+    {
+        using var __perf = _performance.Measure("prtg:GetLastStateChanges");
+        var result = new Dictionary<long, PrtgLastState>();
+        if (sensorIds.Count == 0 || fromInclusive >= toExclusive) return result;
+        using var ctx = _contextFactory();
+        foreach (var batch in sensorIds.Distinct().Chunk(500))
+        {
+            var ids = batch.ToList();
+            var rows = LastStateChangesQuery(ctx, ids, fromInclusive, toExclusive).ToList();
+            foreach (var r in rows) result[r.SensorObjid] = r;
+        }
+        return result;
+    }
+
+    /// <summary>每顆 sensor 取最後一筆（同時間取 Id 較大者）；獨立成方法供 SQL Server 翻譯測試使用。</summary>
+    internal static IQueryable<PrtgLastState> LastStateChangesQuery(
+        LfDbContext ctx, List<long> ids, DateTime fromInclusive, DateTime toExclusive) =>
+        ctx.PrtgStateChanges
+            .AsNoTracking()
+            .Where(r => ids.Contains(r.SensorObjid) && r.ChangedAt >= fromInclusive && r.ChangedAt < toExclusive)
+            .GroupBy(r => r.SensorObjid)
+            .Select(g => g
+                .OrderByDescending(r => r.ChangedAt)
+                .ThenByDescending(r => r.Id)
+                .Select(r => new PrtgLastState(r.SensorObjid, r.ChangedAt, r.Status, r.Quality))
+                .First());
+
+    /// <summary>現況對帳用：指定裝置的 sensor 鏡像（含暫停者）與鏡像同步時間。</summary>
+    public List<PrtgMirrorSensorState> GetMirrorSensorStates(IReadOnlyCollection<long> deviceObjids)
+    {
+        using var __perf = _performance.Measure("prtg:GetMirrorSensorStates");
+        var result = new List<PrtgMirrorSensorState>();
+        if (deviceObjids.Count == 0) return result;
+        using var ctx = _contextFactory();
+        foreach (var batch in deviceObjids.Distinct().Chunk(500))
+        {
+            var ids = batch.ToList();
+            result.AddRange(ctx.PrtgSensors.AsNoTracking()
+                .Where(s => ids.Contains(s.DeviceObjid))
+                .Select(s => new PrtgMirrorSensorState(s.Objid, s.DeviceObjid, s.Status, s.Paused, s.SyncedAt))
+                .ToList());
+        }
+        return result;
     }
 
     /// <summary>取得未暫停 sensor 的現況狀態（規則評估用）：objid、device、status、type、name、category。</summary>
@@ -2546,6 +2599,16 @@ public sealed class EfPrtgStore
             .ToList();
 
         return (latestDate.Value, rows);
+    }
+
+    /// <summary>PRTG 首次成功主機對應（至少一列 ok）的日期；從未成功回 null。停跑日補評估的下限。</summary>
+    public DateTime? GetEarliestOkHostMapDate()
+    {
+        using var __perf = _performance.Measure("prtg:GetEarliestOkHostMapDate");
+        using var ctx = _contextFactory();
+        return ctx.PrtgHostMaps.AsNoTracking()
+            .Where(m => m.MapStatus == PrtgMapStatus.Ok)
+            .Min(m => (DateTime?)m.MapDate);
     }
 
     /// <summary>
@@ -2890,7 +2953,7 @@ public sealed class EfPrtgStore
         var lastDeviceSync = ctx.PrtgDevices.Max(d => (DateTime?)d.SyncedAt);
         var lastSensorSync = ctx.PrtgSensors.Max(s => (DateTime?)s.SyncedAt);
         var lastValueAt = ctx.PrtgValues.Max(v => (DateTime?)v.PeriodStart);
-        var lastStateChangeAt = ctx.PrtgStateChanges.Max(c => (DateTime?)c.ChangedAt);
+        var lastStateChangeAt = ctx.PrtgStateChanges.Where(c => c.Quality != PrtgDataQuality.Observed).Max(c => (DateTime?)c.ChangedAt);
 
         return new PrtgMirrorSummary(
             deviceCount,
@@ -3212,6 +3275,7 @@ public sealed class EfPrtgStore
         var summary = ctx.PrtgStateChanges
             .AsNoTracking()
             .Where(r => r.ChangedAt >= fromInclusive && r.ChangedAt < toExclusive
+                && r.Quality != PrtgDataQuality.Observed
                 && ctx.PrtgSensors.Any(s => s.Objid == r.SensorObjid))
             .GroupBy(_ => 1)
             .Select(g => new

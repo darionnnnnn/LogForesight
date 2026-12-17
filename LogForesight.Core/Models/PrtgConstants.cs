@@ -55,6 +55,12 @@ public static class PrtgDataQuality
     /// Coverage 是「實得樣本數 ÷ 期望樣本數 × 100」。
     /// </summary>
     public const string Sampled = "sampled";
+
+    /// <summary>
+    /// 狀態變更表專用：不是 PRTG 的訊息紀錄，是站台依鏡像的當下狀態補上的觀測列（docs/PRTG-SPEC.md §9）。
+    /// 時間是鏡像同步時間，不早於真實轉變；「最後狀態變更時間」類的顯示不計它。
+    /// </summary>
+    public const string Observed = "observed";
 }
 
 /// <summary>

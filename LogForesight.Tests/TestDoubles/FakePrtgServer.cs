@@ -57,6 +57,8 @@ internal sealed class FakePrtgServer : IDisposable
     public List<Device> Devices { get; } = new();
     public List<Sensor> Sensors { get; } = new();
     public List<Message> Messages { get; } = new();
+    /// <summary>sensors 表不回 unit 欄（真實 PRTG 的行為），單位只能從 lastvalue 的格式化字串取得。</summary>
+    public bool OmitUnitColumn { get; set; }
 
     /// <summary>historicdata 的值提供者：(sensor objid, 時段起點本地時間) → 值；回 null＝該小時沒有資料列。</summary>
     public Func<long, DateTime, double?> HistoricValue { get; set; } = (_, _) => null;
@@ -319,7 +321,7 @@ internal sealed class FakePrtgServer : IDisposable
         return row;
     }
 
-    private static List<KeyValuePair<string, object?>> SensorRow(Sensor sensor, string[] columns)
+    private List<KeyValuePair<string, object?>> SensorRow(Sensor sensor, string[] columns)
     {
         var row = new List<KeyValuePair<string, object?>>();
         foreach (var column in columns)
@@ -331,7 +333,7 @@ internal sealed class FakePrtgServer : IDisposable
                 case "sensor": Add(row, "sensor", sensor.Name); break;
                 case "type": Add(row, "type", sensor.Type); break;
                 case "tags": Add(row, "tags", ""); break;
-                case "unit": Add(row, "unit", sensor.Unit); break;
+                case "unit": if (!OmitUnitColumn) Add(row, "unit", sensor.Unit); break;
                 case "status": Add(row, "status", sensor.Status); Add(row, "status_raw", sensor.StatusRaw); break;
                 case "paused": Add(row, "paused", sensor.Paused); Add(row, "paused_raw", sensor.Paused ? 1 : 0); break;
                 case "dependency": Add(row, "dependency", "None"); break;

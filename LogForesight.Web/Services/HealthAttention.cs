@@ -32,12 +32,13 @@ public static class HealthAttentionKeys
     public const string OutboxDropped = "outboxDropped";
     public const string AiUnreachable = "aiUnreachable";
     public const string DispatchReadiness = "dispatchReadiness";
+    public const string SiteDowntime = "siteDowntime";
 
     public static readonly IReadOnlyList<string> All = new[]
     {
         Storage, SlowQueries, FirstSeen, Freshness, PrtgSnapshot, Memory, Crypto,
         Migration, PrtgFreshness, HostDayRecovery, LastRun, MailSuspended, Retention, PrtgSensorsEmpty, PrtgDevicesPurged,
-        CertificateTrust, OutboxDropped, AiUnreachable, DispatchReadiness
+        CertificateTrust, OutboxDropped, AiUnreachable, DispatchReadiness, SiteDowntime
     };
 }
 
@@ -97,6 +98,9 @@ public sealed class HealthAttentionInput
 
     /// <summary>最近一次 PRTG 同步結果的警告；PRTG 未啟用時為空</summary>
     public IReadOnlyList<PrtgSyncWarning> PrtgSyncWarnings { get; init; } = Array.Empty<PrtgSyncWarning>();
+
+    /// <summary>近 24 小時站台停機合計分鐘數（<see cref="SiteContinuity.DowntimeMinutes"/>）；沒有紀錄為 0</summary>
+    public int SiteDowntimeMinutes24h { get; init; }
 }
 
 /// <summary>
@@ -202,6 +206,9 @@ public static class HealthAttention
             };
             if (key != null) Add(key, Sentence(PrtgSyncWarning.Truncate(warning.Message, PrtgSyncWarning.MaxMessageLength)));
         }
+
+        if (input.SiteDowntimeMinutes24h >= SiteContinuity.AlertMinutes)
+            Add(HealthAttentionKeys.SiteDowntime, SiteContinuity.AlertText(input.SiteDowntimeMinutes24h));
 
         return reasons;
     }

@@ -155,7 +155,7 @@ public static class PrtgRuleEvaluator
 
         var dayStart = day.Date;
         var dayEnd = dayStart.AddDays(1);
-        // 評估時刻落在這一天之內（評估日就是今天）時，持續 Down 只算到評估時刻；過去日與未指定時算到當日結束。
+        // 評估時刻落在這一天之內（評估日就是今天）時，持續 Down 與持續 Warning 只算到評估時刻；過去日與未指定時算到當日結束。
         var downEnd = asOf is { } evaluatedAt && evaluatedAt > dayStart && evaluatedAt < dayEnd ? evaluatedAt : dayEnd;
 
         var sensorTypes = lookups.Types;
@@ -212,7 +212,11 @@ public static class PrtgRuleEvaluator
                         {
                             var ack = PrtgSensorStatuses.IsAcknowledged(lastChange.Status);
                             var ackSuffix = ack ? "，已於 PRTG 確認" : "";
-                            var detail = $"[{GetDeviceName(deviceObjid)}] {SensorLabel(sensorObjid)}持續 Down 達 {durationMinutes} 分鐘（自 {enteredDownAt:yyyy-MM-dd HH:mm:ss} 起）{ackSuffix}";
+                            // 進入列是站台依現況補上的觀測列時，真實開始時間更早，不能寫成「自…起」
+                            var since = relevantChanges[downStartIndex].Quality == PrtgDataQuality.Observed
+                                ? $"（站台自 {enteredDownAt:yyyy-MM-dd HH:mm:ss} 起觀測到，實際開始時間更早）"
+                                : $"（自 {enteredDownAt:yyyy-MM-dd HH:mm:ss} 起）";
+                            var detail = $"[{GetDeviceName(deviceObjid)}] {SensorLabel(sensorObjid)}持續 Down 達 {durationMinutes} 分鐘{since}{ackSuffix}";
                             findings.Add(new PrtgFinding(
                                 deviceObjid,
                                 sensorObjid,
@@ -280,10 +284,10 @@ public static class PrtgRuleEvaluator
                     var lastPrior = priorChanges[priorChanges.Count - 1];
                     if (PrtgSensorStatuses.IsWarning(lastPrior.Status))
                     {
-                        var firstChangeTime = dayChanges.Count > 0 ? dayChanges[0].ChangedAt : dayEnd;
-                        if (firstChangeTime > dayEnd)
+                        var firstChangeTime = dayChanges.Count > 0 ? dayChanges[0].ChangedAt : downEnd;
+                        if (firstChangeTime > downEnd)
                         {
-                            firstChangeTime = dayEnd;
+                            firstChangeTime = downEnd;
                         }
                         if (firstChangeTime > dayStart)
                         {
@@ -297,10 +301,10 @@ public static class PrtgRuleEvaluator
                     if (PrtgSensorStatuses.IsWarning(dayChanges[i].Status))
                     {
                         var start = dayChanges[i].ChangedAt;
-                        var end = (i + 1 < dayChanges.Count) ? dayChanges[i + 1].ChangedAt : dayEnd;
-                        if (end > dayEnd)
+                        var end = (i + 1 < dayChanges.Count) ? dayChanges[i + 1].ChangedAt : downEnd;
+                        if (end > downEnd)
                         {
-                            end = dayEnd;
+                            end = downEnd;
                         }
                         if (end > start)
                         {

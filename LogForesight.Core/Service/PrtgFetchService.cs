@@ -50,6 +50,10 @@ public sealed record PrtgStateChangeRangeResult(
 {
     /// <summary>沒取到的裝置（失敗或停損後沒送出）</summary>
     public IReadOnlyList<long> PendingDevices { get; init; } = Array.Empty<long>();
+    /// <summary>本次分頁讀取正常結束的裝置（回 0 筆也算）；涵蓋區間與現況對帳只處理這些裝置。</summary>
+    public IReadOnlyList<long> SucceededDevices { get; init; } = Array.Empty<long>();
+    /// <summary>涵蓋區間本次被中斷重設的裝置數（停跑超過 <see cref="PrtgStateCoverage.MaxCatchUpDays"/> 天）。</summary>
+    public int CoverageResetDevices { get; init; }
 }
 
 /// <summary>同日續補結果：仍待補的裝置（只含當前範圍內者）與各階段失敗原因（階段失敗時該階段的待補裝置原樣保留）。</summary>
@@ -105,6 +109,8 @@ public sealed class PrtgFetchService
     private readonly PrtgClient _client;
     private readonly EfPrtgStore _store;
     private readonly PrtgFreshnessStore _freshness;
+    /// <summary>狀態變更涵蓋區間；null＝不追蹤（只有直接以建構子組裝的測試會是 null，正式路徑一律經 <see cref="Create"/>）。</summary>
+    private readonly PrtgStateCoverageStore? _coverage;
     private readonly IRunConsole _console;
     private readonly PrtgResourceGuard? _guard;
     private readonly IReadOnlyDictionary<string, string> _categoryOverrides;
@@ -148,9 +154,10 @@ public sealed class PrtgFetchService
     /// </param>
     public PrtgFetchService(PrtgClient client, EfPrtgStore store, PrtgFreshnessStore freshness, IRunConsole console,
         IReadOnlyDictionary<string, string> categoryOverrides, PrtgResourceGuard? guard = null,
-        bool retryTransientPaging = false)
+        bool retryTransientPaging = false, PrtgStateCoverageStore? coverage = null)
     {
         _retryTransientPaging = retryTransientPaging;
+        _coverage = coverage;
         _client = client;
         _store = store;
         _freshness = freshness;
@@ -167,7 +174,7 @@ public sealed class PrtgFetchService
         SystemSettings settings, IRunConsole console, PrtgResourceGuard? guard, bool retryTransientPaging = false) =>
         new(client, store, new PrtgFreshnessStore(backend.Blob(PrtgFreshnessStore.BlobKey)), console,
             PrtgSensorTypeCategoryMap.ParseOverrides(settings.PrtgSensorTypeCategoryOverrides).Map, guard,
-            retryTransientPaging);
+            retryTransientPaging, new PrtgStateCoverageStore(backend.Blob(PrtgStateCoverageStore.BlobKey)));
 
     /// <summary>
     /// 記錄某類 PRTG 資料成功完成一次擷取（見 <see cref="PrtgFreshnessStore"/>）。
@@ -234,6 +241,8 @@ public sealed class PrtgFetchService
         }
         var sensorTargets = new List<(long Objid, bool Paused)>();
         var devicesRefreshed = false;
+        // 本趟階段 2 的起點；沒做結構同步時為 null，鏡像不是本趟刷新的就不對帳
+        DateTime? mirrorSyncedSince = null;
         // 取數範圍：階段 2 只同步範圍內裝置的感測器、階段 3 只查範圍內裝置的狀態變更；null＝計算失敗（兩階段都略過、不清除）
         PrtgScopeResult? scope = null;
 
@@ -355,6 +364,7 @@ public sealed class PrtgFetchService
             // 階段 2：只同步取數範圍內裝置的感測器
             // 本趟寫入的列 SyncedAt 都等於這個時間（逐台與全站模式共用）；早於它的列就是本趟沒被刷新到的感測器
             var sensorsSyncStartedAt = DateTime.Now;
+            mirrorSyncedSince = sensorsSyncStartedAt;
             // 本趟感測器鏡像是否「完整刷新」——成立時「沒刷新到」才代表範圍外或 PRTG 端已刪除
             var sensorsRefreshed = false;
             IReadOnlyCollection<long> sensorPendingForPurge = Array.Empty<long>();
@@ -526,6 +536,9 @@ public sealed class PrtgFetchService
             var rangeResult = await FetchStateChangesRangeAsync(fromDate, toDate, scope?.DeviceObjids, concurrency, ct, progress);
             stateChangesCount = rangeResult.TotalWritten;
             pendingMessageDevices = rangeResult.PendingDevices;
+            // 鏡像是本趟階段 2 刷新過的才當成現況（階段 2 失敗的裝置 SyncedAt 早於起點，自然排除）
+            if (mirrorSyncedSince is { } freshSince)
+                ReconcileWithMirror(rangeResult.SucceededDevices, freshSince, "[階段 3/4]");
             if (!rangeResult.Converged)
             {
                 // 不標 HistoryAffectingFailure：已取到的裝置是完整的，下一個窗口只補這幾台，不必整段重做
@@ -669,6 +682,8 @@ public sealed class PrtgFetchService
             {
                 var range = await FetchStateChangesRangeAsync(stateChangesFrom, DateTime.Today, inScopeMessages, concurrency, ct, progress);
                 leftMessages = range.PendingDevices;
+                // 續補的裝置感測器可能是當天稍早那一趟刷新的，當天的鏡像都算現況
+                ReconcileWithMirror(range.SucceededDevices, DateTime.Today, "[續補]");
                 _console.WriteLine($"[續補] 狀態變更：{inScopeMessages.Count} 台待補，新增 {range.TotalWritten} 筆，仍待補 {leftMessages.Count} 台。");
             }
             catch (Exception ex) when (!IsUserCancellation(ex, ct))
@@ -681,6 +696,35 @@ public sealed class PrtgFetchService
             }
         }
         return new PrtgPendingRefillResult(leftSensors, leftMessages, stageFailures);
+    }
+
+    /// <summary>
+    /// 依 PRTG 現況對帳（docs/PRTG-SPEC.md §9）：狀態變更取數成功的裝置，時間軸可信的最後一筆與鏡像狀態不一致時補觀測列。
+    /// 失敗只記錄、不影響取數結果——下一趟會再對一次。
+    /// </summary>
+    private void ReconcileWithMirror(IReadOnlyList<long> devices, DateTime mirrorFreshSince, string prefix)
+    {
+        if (_coverage == null || devices.Count == 0) return;
+        try
+        {
+            var coverage = _coverage.GetAll();
+            var sensors = _store.GetMirrorSensorStates(devices);
+            if (sensors.Count == 0) return;
+            var lowerBound = devices.Select(d => coverage.TryGetValue(d, out var span) ? span.From : DateTime.MaxValue).Min();
+            if (lowerBound == DateTime.MaxValue) return;
+            var last = _store.GetLastStateChanges(sensors.Select(x => x.Objid).ToList(), lowerBound, DateTime.MaxValue);
+            var result = PrtgStateReconciler.Reconcile(sensors, last, coverage, mirrorFreshSince, DateTime.Now);
+            if (result.Rows.Count == 0) return;
+            var written = 0;
+            foreach (var group in result.Rows.GroupBy(r => r.ChangedAt.Date))
+                written += _store.AppendStateChanges(group.ToList());
+            _console.WriteLine($"{prefix} 依 PRTG 現況補上狀態 {written} 顆（Down {result.Down}、Warning {result.Warning}、解除 {result.Cleared}）。");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warn(ex, "PRTG 狀態現況對帳失敗，下一趟再對");
+            _console.WriteLine($"{prefix} ⚠ 依 PRTG 現況對帳失敗（{ex.GetType().Name}，詳見記錄檔），下一趟再對。");
+        }
     }
 
     /// <summary>只有「OCE 且 ct 已取消」才是使用者取消；HttpClient 逾時的 TaskCanceledException 也是 OCE，但 ct 沒取消。</summary>
@@ -1034,7 +1078,7 @@ public sealed class PrtgFetchService
         bool allowPagerRetry = true)
         => RunPagedStageAsync(() => FetchTablePagedAsync<PrtgSensorRow>(
             content: "sensors",
-            columns: "objid,parentid,sensor,type,tags,unit,status,paused,dependency",
+            columns: "objid,parentid,sensor,type,tags,unit,lastvalue,status,paused,dependency",
             extraQuery: extraQuery,
             mapper: el =>
             {
@@ -1049,8 +1093,20 @@ public sealed class PrtgFetchService
             allowPagerRetry: allowPagerRetry,
             stageLabel: stageLabel));
 
+    /// <summary>讀涵蓋區間；讀不到（blob 損毀、資料庫暫時失敗）視為沒有涵蓋——不接續、也不信任，取數照常。</summary>
+    private Dictionary<long, PrtgCoverageSpan> ReadCoverage()
+    {
+        if (_coverage == null) return new Dictionary<long, PrtgCoverageSpan>();
+        try { return _coverage.GetAll(); }
+        catch (Exception ex)
+        {
+            Log.Warn(ex, "讀取狀態變更涵蓋區間失敗；本趟視為沒有涵蓋紀錄");
+            return new Dictionary<long, PrtgCoverageSpan>();
+        }
+    }
+
     /// <summary>sensors 表單列轉鏡像列（唯一一份 mapper）；parentid 不在取數範圍內的列回 null（不寫入）。</summary>
-    private static PrtgSensorRow? MapSensorRow(JsonElement el, IReadOnlySet<long> scopeDevices, DateTime syncedAt)
+    internal static PrtgSensorRow? MapSensorRow(JsonElement el, IReadOnlySet<long> scopeDevices, DateTime syncedAt)
     {
         var objid = PrtgJson.GetLong(el, "objid");
         if (!objid.HasValue) return null;
@@ -1066,7 +1122,9 @@ public sealed class PrtgFetchService
             Name = PrtgJson.GetString(el, "sensor") ?? string.Empty,
             SensorType = ColumnClamp.ClampFor<PrtgSensorRow>(PrtgJson.GetString(el, "type"), nameof(PrtgSensorRow.SensorType)) ?? string.Empty,
             Tags = PrtgJson.GetString(el, "tags"),
-            Unit = PrtgJson.GetString(el, "unit"),
+            // 單位取自 lastvalue 的格式化字串（PRTG sensors 表沒有 unit 欄）；unit 欄保留為退路。只供匯出呈現，
+            // 數值評估的單位可判仍只看型別語意對照（PRTG-SPEC §9b）。超長由 PrepareForSave 依欄位長度截斷（upsert 走 SaveChanges）。
+            Unit = PrtgJson.SensorUnit(el),
             Status = PrtgJson.GetString(el, "status"),
             ThresholdsJson = null,
             DependencyObjid = ParseDependency(el),
@@ -1104,8 +1162,14 @@ public sealed class PrtgFetchService
 
         var objects = StateChangeQueryObjects(scopeDeviceObjids);
         var totalObjects = objects.Count;
-        var threshold = from.AddDays(-1);
         var now = DateTime.Now;
+        var today = now.Date;
+        // 逐裝置起點：取到今天時從上次取到的位置接續（停跑後自動補洞），見 PrtgStateCoverage.ResumeFrom
+        var coverage = ReadCoverage();
+        var deviceFrom = objects.ToDictionary(id => id,
+            id => PrtgStateCoverage.ResumeFrom(from, to, coverage.GetValueOrDefault(id), today));
+        var queryStartedAt = new Dictionary<long, DateTime>();
+        var earliestFrom = deviceFrom.Count == 0 ? from : deviceFrom.Values.Min();
         var maxConcurrency = Math.Max(concurrency, 1);
 
         // 下列累計在併發下共用同一把鎖（寫入本身也序列化，避免同一個 store 被並行 append）
@@ -1122,7 +1186,11 @@ public sealed class PrtgFetchService
         var stringFallback = 0;
         var treeSizeShortDevices = 0;
 
-        _console.WriteLine($"[階段 3/4] 開始同步 PRTG 狀態變更（{from:yyyy-MM-dd} ～ {to:yyyy-MM-dd}，逐裝置查詢 {totalObjects} 台，併發 {maxConcurrency}）...");
+        _console.WriteLine($"[階段 3/4] 開始同步 PRTG 狀態變更（{earliestFrom:yyyy-MM-dd} ～ {to:yyyy-MM-dd}，逐裝置查詢 {totalObjects} 台，併發 {maxConcurrency}）...");
+        if (earliestFrom < from)
+        {
+            _console.WriteLine($"[階段 3/4] {deviceFrom.Count(kv => kv.Value < from)} 台裝置自上次取到的位置接續（最早 {earliestFrom:yyyy-MM-dd}）。");
+        }
         progress?.Invoke(PrtgSyncMessagesPhase, 0, totalObjects);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
@@ -1130,12 +1198,15 @@ public sealed class PrtgFetchService
         {
             if (_guard != null) await _guard.WaitIfBusyAsync(ct);
 
+            var objFrom = deviceFrom[objid];
+            var threshold = objFrom.AddDays(-1);
+            lock (sync) queryStartedAt[objid] = DateTime.Now;
             // 本物件區間內取到的列數：用來判斷「區間內無訊息」
             var inRangeRows = 0;
             var paged = await RunPagedStageAsync(() => FetchTablePagedAsync<PrtgStateChangeRow>(
                 content: "messages",
                 columns: "objid,datetime,status,message",
-                extraQuery: StateChangesQuery(objid, from),
+                extraQuery: StateChangesQuery(objid, objFrom),
                 mapper: el =>
                 {
                     if (!TryParseMessageTime(el, out var changedAt, out var fromString))
@@ -1146,7 +1217,7 @@ public sealed class PrtgFetchService
                     if (fromString) Interlocked.Increment(ref stringFallback);
 
                     // 區間以日期計、含兩端：fromDate.Date <= changedAt.Date <= toDate.Date 的列寫入
-                    if (changedAt.Date < from || changedAt.Date > to)
+                    if (changedAt.Date < objFrom || changedAt.Date > to)
                     {
                         return null;
                     }
@@ -1251,6 +1322,24 @@ public sealed class PrtgFetchService
         }
 
         var converged = failed.Count == 0;
+        var notDone = failed.Concat(pendingDevices).ToHashSet();
+        var succeeded = objects.Where(id => !notDone.Contains(id)).ToList();
+        var coverageResets = 0;
+        if (_coverage != null && succeeded.Count > 0)
+        {
+            var fetched = succeeded.ToDictionary(id => id,
+                id => PrtgStateCoverage.Fetched(deviceFrom[id], to, queryStartedAt.GetValueOrDefault(id, now), today));
+            try { coverageResets = _coverage.Apply(fetched, DateTime.Now, reachesToday: to.Date >= today); }
+            catch (Exception ex)
+            {
+                // 涵蓋紀錄只是附屬簿記：寫不進去不讓已寫入的狀態列被判成取數失敗，下一趟自起點重取
+                Log.Warn(ex, "狀態變更涵蓋區間寫回失敗；本趟取數結果不受影響");
+            }
+            if (coverageResets > 0)
+            {
+                _console.WriteLine($"[階段 3/4] ⚠ {coverageResets} 台裝置的狀態紀錄中斷超過 {PrtgStateCoverage.MaxCatchUpDays} 天，已自本次重新起算（持續中的狀態由現況對帳補上）。");
+            }
+        }
         var head = converged ? "狀態變更同步完成" : "狀態變更同步未完成";
         var elapsed = stopwatch.Elapsed.TotalSeconds;
         _console.WriteLine($"[階段 3/4] {head}：查詢 {totalObjects} 台、讀取 {readRows} 筆、新增 {totalWritten} 筆（其餘已存在）、{emptyObjects} 台區間內無訊息、平均每台 {elapsed / totalObjects:F1} 秒（總耗時 {elapsed:F1} 秒）。");
@@ -1301,7 +1390,9 @@ public sealed class PrtgFetchService
             FailedObjects: failed.Count,
             EmptyObjects: emptyObjects)
         {
-            PendingDevices = pendingDevices
+            PendingDevices = pendingDevices,
+            SucceededDevices = succeeded,
+            CoverageResetDevices = coverageResets
         };
     }
 
@@ -1539,7 +1630,7 @@ public sealed class PrtgFetchService
     }
 
     /// <summary>單顆 sensor 單日的 historicdata 查詢字串（夜間取數與缺口補抓共用）。</summary>
-    private static string HistoricDayQuery(long sensorObjid, string sdate, string edate) =>
+    internal static string HistoricDayQuery(long sensorObjid, string sdate, string edate) =>
         $"api/historicdata.json?id={sensorObjid}&avg={HistoricAverageSeconds}&sdate={sdate}&edate={edate}";
 
     /// <summary>historicdata 回應解析並移除請求日以外的列之後的結果與各項計數。</summary>
@@ -1951,7 +2042,7 @@ public sealed class PrtgFetchService
     /// 取出同名屬性中的「第一個」。PRTG 的 historicdata 一列會為每個頻道重複 value／value_raw，
     /// 第一組才是主要頻道；JsonElement.TryGetProperty 在重複鍵時回的是最後一個，不能用。
     /// </summary>
-    private static bool TryGetFirstProperty(JsonElement item, string name, out JsonElement found)
+    internal static bool TryGetFirstProperty(JsonElement item, string name, out JsonElement found)
     {
         foreach (var prop in item.EnumerateObject())
         {
@@ -1968,7 +2059,7 @@ public sealed class PrtgFetchService
     /// <summary>
     /// 讀取 JSON 屬性中的數字：數字型別直接取，字串型別以 InvariantCulture 嘗試解析。
     /// </summary>
-    private static bool TryReadNumber(JsonElement prop, out double value)
+    internal static bool TryReadNumber(JsonElement prop, out double value)
     {
         value = 0;
         if (prop.ValueKind == JsonValueKind.Number) return prop.TryGetDouble(out value);

@@ -38,6 +38,9 @@ public class HealthService
     private readonly IAiProbeService? _aiProbe;
     private readonly DispatchReadinessService? _readiness;
 
+    /// <summary>目前行程的啟動時刻（本地時間）；行程內不變</summary>
+    internal static readonly DateTime ProcessStartedAt = System.Diagnostics.Process.GetCurrentProcess().StartTime;
+
     public HealthService(
         StorageBackend backend,
         SchedulerRunState runState,
@@ -226,8 +229,11 @@ public class HealthService
         _aiProbe?.RefreshInBackground();
         var aiProbe = _aiProbe?.LatestResult;
         var dispatchReadiness = _readiness?.Evaluate();
+        var siteContinuity = SiteContinuityDto.From(
+            new SiteContinuityStore(_backend.Blob(SiteContinuityStore.BlobKey)).GetState(), ProcessStartedAt, _clock.LocalNow());
         var reasons = HealthAttention.Evaluate(new HealthAttentionInput
         {
+            SiteDowntimeMinutes24h = siteContinuity.DowntimeMinutes24h,
             DispatchReadinessFailures = dispatchReadiness?.Items.Where(i => !i.Passed && !DispatchReadinessService.NotInHealthStatusIds.Contains(i.Id)).Select(i => i.Detail).ToList()
                                         ?? new List<string>(),
             InvalidMailSchedules = InvalidMailSchedules(healthSettings),
@@ -285,6 +291,7 @@ public class HealthService
                 ? PrtgFreshnessDto.FromStore(new PrtgFreshnessStore(_backend.Blob(PrtgFreshnessStore.BlobKey)))
                 : null,
             PrtgSnapshot = prtgSnapshot,
+            SiteContinuity = siteContinuity,
             SlowThresholdMs = performance.ThresholdMs,
             TotalOperations = performance.TotalOperations,
             SlowOperations = performance.SlowOperations,
@@ -448,18 +455,24 @@ public class HealthService
         if (!enabled) return new() { State = "disabled", Message = "PRTG 未啟用；快照不參與系統健康判定。" };
         if (_snapshotService == null) return new() { State = "unknown", Message = "目前無法取得快照診斷資料。" };
 
-        var alert = PrtgSnapshotAlert.Evaluate(enabled, fetchStrategy, _snapshotService.GetStatus(), now);
+        IReadOnlyList<PrtgSnapshotHourDiagnostic> recent;
+        DateTime? firstRecorded;
         try
         {
-            return BuildPrtgSnapshotHealth(enabled, _snapshotService.Diagnostics.ReadRecent(now, 24), alert);
+            recent = _snapshotService.Diagnostics.ReadRecent(now, 24);
+            firstRecorded = _snapshotService.Diagnostics.FirstRecordedHour();
         }
         catch
         {
-            // 診斷讀不到時警示仍要出：停擺不能因為診斷文件讀失敗而沉默
-            return alert.Any
-                ? BuildPrtgSnapshotHealth(enabled, Array.Empty<PrtgSnapshotHourDiagnostic>(), alert)
+            // 診斷讀不到時停止與逾時警示仍要出：停擺不能因為診斷文件讀失敗而沉默
+            var fallback = PrtgSnapshotAlert.Evaluate(enabled, fetchStrategy, _snapshotService.GetStatus(), now,
+                Array.Empty<PrtgSnapshotHourDiagnostic>(), firstRecordedHour: null);
+            return fallback.Any
+                ? BuildPrtgSnapshotHealth(enabled, Array.Empty<PrtgSnapshotHourDiagnostic>(), fallback)
                 : new() { State = "unknown", Message = "快照診斷暫時無法讀取；不影響其他健康項目。" };
         }
+        var alert = PrtgSnapshotAlert.Evaluate(enabled, fetchStrategy, _snapshotService.GetStatus(), now, recent, firstRecorded);
+        return BuildPrtgSnapshotHealth(enabled, recent, alert);
     }
 
     /// <param name="alert">保守策略下的立即／逾時警示（見 <see cref="PrtgSnapshotAlert"/>）；null＝不適用。</param>
@@ -483,6 +496,17 @@ public class HealthService
                 Message = $"快照已超過 {(int)PrtgSnapshotAlert.NoSuccessThreshold.TotalHours} 小時沒有成功取樣（自 {alert.SilentSince:yyyy-MM-dd HH:mm} 起）；請到 PRTG 維護 > 鏡像狀態查看。",
                 RecentHours = recent.TakeLast(2).Select(HourDto).ToList()
             };
+        // 取樣不足比「連續兩個完整小時」範圍更大，兩者同時成立時顯示這一則
+        if (alert?.LowSampling == true)
+            return new()
+            {
+                State = "low-sampling",
+                Warning = true,
+                Message = $"{PrtgSnapshotAlert.LowSamplingText(alert)}。下方列出最近 {LowSamplingHoursListed} 個不足的小時。" +
+                          "先看「站台連續性」卡有沒有停機；沒有停機時，請檢查 PRTG 的連線與回應速度。",
+                // 列不足的小時，不列最近兩小時：最近兩小時可能已被歷史值補齊，與「取樣不足」看起來矛盾
+                RecentHours = recent.Where(h => alert.ShortHours.Contains(h.Hour)).TakeLast(LowSamplingHoursListed).Select(HourDto).ToList()
+            };
         if (recent.Count == 0)
             return new() { State = "unknown", Message = "尚無完整小時診斷資料。" };
         try
@@ -500,13 +524,7 @@ public class HealthService
                 return output;
             }
 
-            bool expectedPause(PrtgSnapshotHourDiagnostic h) => h.Skips > 0 &&
-                (h.ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.NightlyFetchPrtgPhase)
-                    || h.ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.StructureSyncActive)
-                    || h.ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.BackfillActive)
-                    || h.ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.MaintenanceWindow)
-                    || h.ReasonCodes.ContainsKey(PrtgSnapshotSkipReasonCodes.MaintenanceConfirmed));
-            if (latest.Length == 2 && latest.All(expectedPause))
+            if (latest.Length == 2 && latest.All(h => h.IsExpectedPause))
             {
                 output.State = "paused";
                 output.Message = "快照在預期的互斥或已確認維護時段暫停，不列為失敗。";
@@ -516,7 +534,7 @@ public class HealthService
             bool startupPartial(PrtgSnapshotHourDiagnostic h) =>
                 h.Reasons.ContainsKey("startup-partial-hour");
             var hasKnownTargets = history.Take(Math.Max(0, history.Length - 2)).Any(h => h.Targets > 0);
-            var anomalies = latest.Reverse().TakeWhile(h => !startupPartial(h) && !expectedPause(h) &&
+            var anomalies = latest.Reverse().TakeWhile(h => !startupPartial(h) && !h.IsExpectedPause &&
                 ((h.Targets > 0 && (h.State == PrtgSnapshotHourState.Insufficient || h.WriteFailures > 0)) ||
                  (hasKnownTargets && h.Targets == 0 && h.State == PrtgSnapshotHourState.Unknown))).Count();
             output.ConsecutiveAnomalousHours = anomalies;
@@ -554,13 +572,19 @@ public class HealthService
         }
     }
 
+    /// <summary>取樣不足時健康卡列出的不足小時數上限（最近的幾個）</summary>
+    internal const int LowSamplingHoursListed = 6;
+
     private static PrtgSnapshotHourHealthDto HourDto(PrtgSnapshotHourDiagnostic h) => new()
     {
         Hour = h.Hour,
         State = h.State.ToString().ToLowerInvariant(),
         Targets = h.Targets,
         AvailableValues = h.AvailableValues,
-        WriteFailures = h.WriteFailures
+        WriteFailures = h.WriteFailures,
+        Attempts = h.Attempts,
+        Successes = h.Successes,
+        Recorded = h.Recorded
     };
 
     /// <summary>慢操作占比達此百分比即視為 degraded</summary>

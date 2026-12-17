@@ -666,19 +666,19 @@ public sealed class CalibrationResidualCapacityTests : IDisposable
     }
 
     [Fact]
-    public void C1_11_匯出格式版本為5且有排除時照常產生()
+    public void C1_11_匯出格式版本為6且有排除時照常產生()
     {
         var seeds = DenseSeeds(hosts: 2, days: 10);
         Insert(seeds);
         var package = CreateService(retainedLimit: 1).BuildExportPackage(Anchor);
-        Assert.Equal(5, package.FormatVersion);
-        Assert.Equal(5, CalibrationConstants.CurrentFormatVersion);
+        Assert.Equal(6, package.FormatVersion);
+        Assert.Equal(6, CalibrationConstants.CurrentFormatVersion);
         Assert.Empty(package.ResidualCandidates);
         var metrics = package.Summary.ResidualCredentialThresholds.KeyMetrics;
         Assert.Equal(Anchor.ToString("yyyy-MM-dd"), metrics["HistoryCoverageFrom"]);
         Assert.Equal(seeds.Count, Convert.ToInt32(metrics["CandidatesExcludedByCapacity"]));
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(package));
-        Assert.Equal(5, doc.RootElement.GetProperty("FormatVersion").GetInt32());
+        Assert.Equal(6, doc.RootElement.GetProperty("FormatVersion").GetInt32());
     }
 
     // ── C1-12 ─────────────────────────────────────────────────────

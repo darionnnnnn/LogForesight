@@ -34,4 +34,40 @@ public static class PrtgJson
                 System.Globalization.CultureInfo.InvariantCulture, out var s)) return s;
         return null;
     }
+
+    /// <summary>sensors 表一列的單位：先取 <c>lastvalue</c> 格式化字串的單位，解不出來才用 <c>unit</c> 欄（夜間同步與環境探測共用）。</summary>
+    public static string? SensorUnit(System.Text.Json.JsonElement sensor)
+    {
+        var unit = UnitFromLastValue(GetString(sensor, "lastvalue")) ?? GetString(sensor, "unit");
+        return string.IsNullOrWhiteSpace(unit) ? null : unit;
+    }
+
+    /// <summary>
+    /// 從 <c>lastvalue</c> 的格式化字串（如「92 %」「12 kbit/s」「&lt;1 ms」「1,234 msec」）萃取單位（全專案唯一一份；
+    /// PRTG sensors 表沒有 <c>unit</c> 欄，未知欄位被靜默忽略）。只在字串以數值（或比較符號）開頭時視為「數值＋單位」；
+    /// 空白、純文字狀態（如「OK」）、「-」與沒有單位的數字回 null。
+    /// </summary>
+    public static string? UnitFromLastValue(string? lastValue)
+    {
+        if (string.IsNullOrWhiteSpace(lastValue)) return null;
+        var s = lastValue.Trim();
+
+        var first = s[0];
+        if (!char.IsDigit(first) && first != '<' && first != '>' && first != '~' && first != '-' && first != '+')
+            return null;
+        if (s == "-") return null;
+
+        int i = 0;
+        // 千分位可能是一般空白、不換行空白（U+00A0）或窄不換行空白（U+202F）
+        while (i < s.Length && (char.IsDigit(s[i]) || s[i] is '<' or '>' or '=' or '~' or ',' or '.' or ' ' or '\u00A0' or '\u202F' or '-' or '+'))
+        {
+            i++;
+        }
+
+        var unit = s[i..].Trim();
+        // 單位以字母或符號（%、°、#、/）開頭；「12:30 h」「1.5E+03」這類數值的殘段不是單位
+        if (unit.Length == 0 || !(char.IsLetter(unit[0]) || unit[0] is '%' or '°' or '#' or '/')) return null;
+        if (unit.Length > 1 && (unit[0] is 'E' or 'e') && (unit[1] is '+' or '-' || char.IsDigit(unit[1]))) return null;
+        return unit;
+    }
 }

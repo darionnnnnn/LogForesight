@@ -14,10 +14,14 @@ public static class PrtgReevaluationPlanner
     /// 規則：只看 JobType 不是 ai 的執行；對每個資料日 D，取 StartedAt 最晚、且 PrtgDays 含 D 的那一筆的 PrtgDayStat；
     /// 其 NeedsReevaluation 為 true → D 入選。
     /// D 沒有任何執行的 PrtgDays 含它、但存在 Trigger=="schedule" 且 Interrupted 的執行其 StartedAt.Date.AddDays(-1)==D → D 入選。
+    /// D 沒有逐日統計、隔天也沒有任何排程取數趟（站台那一晚沒在跑），且不早於 <paramref name="firstMappedDate"/> → D 入選。
     /// </summary>
-    public static IReadOnlyList<DateTime> Select(IReadOnlyList<BatchRun> recentRuns, DateTime today, int retentionDays)
+    /// <param name="firstMappedDate">PRTG 首次成功主機對應的日期；null＝從未成功對應，停跑日不補（全新站台不回頭評估啟用前的日子）。</param>
+    public static IReadOnlyList<DateTime> Select(IReadOnlyList<BatchRun> recentRuns, DateTime today, int retentionDays,
+        DateTime? firstMappedDate)
     {
-        if (recentRuns == null || recentRuns.Count == 0)
+        recentRuns ??= Array.Empty<BatchRun>();
+        if (recentRuns.Count == 0 && firstMappedDate == null)
         {
             return Array.Empty<DateTime>();
         }
@@ -53,7 +57,11 @@ public static class PrtgReevaluationPlanner
                     (r.Interrupted || SkippedForCredentials(r)) &&
                     r.StartedAt.Date.AddDays(-1) == date);
 
-                if (hasInterruptedSchedule)
+                // 站台那一晚沒在跑（停機、行程不在）：沒有任何排程趟，夾在首次成功對應之後的日子補評估
+                var hadScheduledRun = nonAiRuns.Any(r => r.IsScheduledFetch() && r.StartedAt.Date.AddDays(-1) == date);
+
+                if (hasInterruptedSchedule ||
+                    (!hadScheduledRun && firstMappedDate is { } mapped && date >= mapped.Date))
                 {
                     selected.Add(date);
                 }

@@ -11,12 +11,22 @@ namespace LogForesight.Core.Service;
 /// </summary>
 public static class PrtgProbeRunner
 {
+    private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
+
+    /// <summary>步驟內吞下的失敗：原文進記錄檔，主控台只給 <see cref="PrtgFailureText.ForStatus"/> 的說明（它說「詳細原因見記錄檔」）。</summary>
+    private static string Failed(Exception ex)
+    {
+        Log.Warn(ex, "環境探測步驟失敗");
+        return PrtgFailureText.ForStatus(ex);
+    }
+
     /// <summary>整輪探測的時間上限：超過就停止後續請求，不讓探測無限期佔住 PRTG 配額。</summary>
     public static readonly TimeSpan OverallTimeout = TimeSpan.FromMinutes(10);
 
     /// <summary>探測單次請求的逾時上限（設定值更短時用設定值）。</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>以出廠預設白名單探測（測試與沒有站台設定的入口）；正式探測走 <see cref="RunCoreAsync"/> 並傳站台白名單。</summary>
     public static Task<bool> RunAsync(PrtgClient client, IRunConsole console, CancellationToken ct = default) =>
         RunWithOverallDeadlineAsync(client, console, OverallTimeout, ct);
 
@@ -28,7 +38,7 @@ public static class PrtgProbeRunner
         overall.CancelAfter(overallBudget);
         try
         {
-            return await RunCoreAsync(client, console, overall.Token).ConfigureAwait(false);
+            return await RunCoreAsync(client, console, SystemSettings.DefaultPrtgSensorTypeWhitelist, overall.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (overall.IsCancellationRequested && !ct.IsCancellationRequested)
         {
@@ -37,7 +47,9 @@ public static class PrtgProbeRunner
         }
     }
 
-    internal static async Task<bool> RunCoreAsync(PrtgClient client, IRunConsole console, CancellationToken ct = default)
+    /// <param name="whitelistTypes">站台的 sensor type 白名單（步驟 8 逐型別比對兩來源頻道）；空清單時用出廠預設</param>
+    internal static async Task<bool> RunCoreAsync(PrtgClient client, IRunConsole console, IReadOnlyCollection<string> whitelistTypes,
+        CancellationToken ct = default)
     {
         console.WriteLine("══════════ PRTG 環境探測（Probe） ══════════");
         console.WriteLine("唯讀呼叫 PRTG API，產出環境結構統計供後續分析層設計參考。");
@@ -51,7 +63,7 @@ public static class PrtgProbeRunner
         {
             var json = await client.GetJsonAsync("/api/status.json?id=0", ct);
             if (!IsJsonText(json))
-                throw new InvalidOperationException("PRTG 回應不是預期格式（不是 JSON），請確認連線位址與認證資訊。");
+                throw new PrtgClientException("PRTG 回應不是預期格式（不是 JSON），請確認連線位址與認證資訊。");   // 固定說明，可直接顯示（PrtgFailureText.ForStatus）
             var version = ExtractVersion(json);
             if (!string.IsNullOrWhiteSpace(version))
             {
@@ -101,16 +113,12 @@ public static class PrtgProbeRunner
         {
             // 註：PRTG sensors 表沒有 unit 欄位（未知欄位會被靜默忽略），單位資訊實際在
             // lastvalue 的格式化字串（如「92 %」「12 kbit/s」）；unit 欄保留作 fallback。
-            var senTableJson = await client.GetJsonAsync("/api/table.json?content=sensors&columns=objid,device,sensor,type,tags,unit,lastvalue,parentid,status&count=50000", ct);
+            var senTableJson = await client.GetJsonAsync("/api/table.json?content=sensors&columns=objid,device,sensor,type,tags,unit,lastvalue,parentid,status,lastvalue_raw&count=50000", ct);
             var parsedSensors = ParseTable(senTableJson, "sensors", el =>
             {
                 var type = PrtgJson.GetString(el, "type");
                 if (string.IsNullOrWhiteSpace(type)) return null;
-                var unit = PrtgJson.GetString(el, "unit");
-                if (string.IsNullOrWhiteSpace(unit))
-                {
-                    unit = ExtractUnitFromLastValue(PrtgJson.GetString(el, "lastvalue"));
-                }
+                var unit = PrtgJson.SensorUnit(el);
                 int? parentId = null;
                 if (int.TryParse(PrtgJson.GetString(el, "parentid"), out var pid))
                 {
@@ -121,7 +129,8 @@ public static class PrtgProbeRunner
                 {
                     objid = oid;
                 }
-                return new SensorTypeSample(type, unit, parentId, objid, PrtgJson.GetString(el, "status"));
+                return new SensorTypeSample(type, unit, parentId, objid, PrtgJson.GetString(el, "status"),
+                    HasValue: ParseNumber(PrtgJson.GetString(el, "lastvalue_raw")).HasValue);
             });
 
             if (parsedSensors.CorruptedCount > 0)
@@ -338,14 +347,21 @@ public static class PrtgProbeRunner
         };
         console.WriteLine("[7] 分頁語意：" + string.Join("；", pagingVerdicts));
 
-        // 步驟 8：數值單位判定（不影響探測成敗）——四類內建對照（CPU／記憶體／磁碟／Ping）各挑一顆，
-        // 讀它的頻道表，印頻道 0（historicdata 的第一組 value_raw）名稱與目前值、對照語意與值是否合理。
+        // 步驟 8：兩來源頻道比對（不影響探測成敗）——白名單每個型別挑一顆，讀頻道表、sensor 的 lastvalue_raw
+        // 與最近一個完整小時的歷史值，判定快照與歷史是不是同一個頻道（每型別固定三個請求）。
         ct.ThrowIfCancellationRequested();
-        console.WriteLine("[8] 數值單位判定（四類各一顆，看頻道 0 與對照語意是否吻合）");
-        foreach (var type in PrtgValueSemantics.BuiltinTypes)
+        var types = (whitelistTypes.Count > 0 ? whitelistTypes : SystemSettings.DefaultPrtgSensorTypeWhitelist)
+            .Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        console.WriteLine($"[8] 兩來源頻道比對（白名單 {types.Count} 個型別各一顆：快照的 lastvalue_raw 與歷史的第一組值是否同一頻道）");
+        var mismatched = new List<string>();
+        foreach (var type in types)
         {
-            await DescribeSemanticSampleAsync(client, console, type, sensorSamples, ct);
+            if (!await DescribeChannelAgreementAsync(client, console, type, sensorSamples, DateTime.Now, ct))
+                mismatched.Add(type);
         }
+        if (mismatched.Count > 0)
+            console.WriteLine($"     ⚠ {mismatched.Count} 個型別的快照與歷史不是同一頻道或對不到頻道：{string.Join("、", mismatched)}；" +
+                              "這些型別的數值兩來源不可互換，請回報");
 
         // 步驟 9：逐物件查詢驗證（9d-5，不影響探測成敗）
         ct.ThrowIfCancellationRequested();
@@ -360,7 +376,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     9d-5：無法量測（{ex.Message}）");
+            console.WriteLine($"     9d-5：無法量測（{Failed(ex)}）");
         }
 
         console.WriteLine();
@@ -430,54 +446,64 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            return $"{content} 無法判定（{ex.Message}）";
+            return $"{content} 無法判定（{Failed(ex)}）";
         }
     }
 
+    /// <summary>步驟 8 每個型別最多列出的頻道數（輸出上限）。</summary>
+    internal const int MaxChannelsListed = 8;
+
     /// <summary>
-    /// 步驟 8：挑一顆指定 type 的感測器（優先狀態 Up），讀頻道表印頻道 0 的名稱與目前值，
-    /// 以及內建對照的語意與值是否落在合理範圍。環境沒有這個 type 就印略過。
+    /// 步驟 8：挑一顆指定 type 的感測器（優先狀態 Up），三個請求：頻道表（含 lastvalue_raw）、sensor 的 lastvalue_raw（快照來源）、
+    /// 最近一個完整小時的 historicdata（歷史來源，取第一組 value_raw）。判定在 <see cref="PrtgChannelAgreement"/>。
+    /// 回傳 false＝兩來源不是同一頻道或對不到頻道；環境沒有這個型別或讀取失敗回 true（不算不一致）。
     /// </summary>
-    private static async Task DescribeSemanticSampleAsync(PrtgClient client, IRunConsole console, string type,
-        List<SensorTypeSample> sensorSamples, CancellationToken ct)
+    private static async Task<bool> DescribeChannelAgreementAsync(PrtgClient client, IRunConsole console, string type,
+        List<SensorTypeSample> sensorSamples, DateTime now, CancellationToken ct)
     {
         var sample = sensorSamples
             .Where(s => s.Objid.HasValue && string.Equals(s.Type, type, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(s => s.Status?.StartsWith("Up", StringComparison.OrdinalIgnoreCase) == true)
+            // 優先「狀態 Up 且 lastvalue_raw 有值」：Up 但沒有值的 sensor 會被誤判成對不到頻道；都沒有值時退回只看 Up
+            .OrderByDescending(s => IsUp(s) && s.HasValue)
+            .ThenByDescending(IsUp)
             .ThenBy(s => s.Objid)
             .FirstOrDefault();
+        static bool IsUp(SensorTypeSample s) => s.Status?.StartsWith("Up", StringComparison.OrdinalIgnoreCase) == true;
         if (sample is null)
         {
-            console.WriteLine($"     {type}：略過（環境沒有這個 type）");
-            return;
+            console.WriteLine($"     {type}：沒有可探測的 sensor");
+            return true;
         }
-        // 探測輸出內建對照，無站台覆寫設定，傳空字典
-        PrtgValueSemantics.TryResolve(type, new Dictionary<string, PrtgValueSemantic>(), out var semantic);
         try
         {
-            var json = await client.GetJsonAsync(
-                $"/api/table.json?content=channels&columns=objid,name,lastvalue&count=100&id={sample.Objid}", ct);
-            using var doc = JsonDocument.Parse(json);
-            JsonElement? primary = null;
-            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("channels", out var channels) && channels.ValueKind == JsonValueKind.Array)
+            var channelsJson = await client.GetJsonAsync(
+                $"/api/table.json?content=channels&columns=objid,name,lastvalue,lastvalue_raw&count=100&id={sample.Objid}", ct);
+            var channels = ParseChannels(channelsJson);
+            var sensorJson = await client.GetJsonAsync(
+                $"/api/table.json?content=sensors&columns=objid,lastvalue_raw&filter_objid={sample.Objid}", ct);
+            var snapshotRaw = ParseSensorLastValueRaw(sensorJson, sample.Objid!.Value);
+            var hourEnd = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0);
+            // 歷史查詢字串與夜間取數共用同一個建構函式（驗的是同一個量）
+            var historyJson = await client.GetJsonAsync(
+                PrtgFetchService.HistoricDayQuery(sample.Objid!.Value, hourEnd.AddHours(-1).ToString("yyyy-MM-dd-HH-mm-ss"),
+                    hourEnd.ToString("yyyy-MM-dd-HH-mm-ss")), ct);
+            var historyRaw = ParseFirstHistoricValueRaw(historyJson);
+
+            var result = PrtgChannelAgreement.Compare(channels, snapshotRaw, historyRaw);
+            var listed = string.Join("、", channels.Take(MaxChannelsListed).Select(c => $"{c.Id}「{c.Name}」＝{Format(c.Raw)}"));
+            var more = channels.Count > MaxChannelsListed ? $" 等 {channels.Count} 個" : "";
+            console.WriteLine($"     {type}（sensor {sample.Objid}）：頻道 {listed}{more}；快照 {Format(snapshotRaw)}、歷史 {Format(historyRaw)}");
+            console.WriteLine(result.Verdict switch
             {
-                foreach (var channel in channels.EnumerateArray())
-                {
-                    if (PrtgJson.GetString(channel, "objid") == "0") { primary = channel.Clone(); break; }
-                }
-            }
-            if (primary is not { } row)
-            {
-                console.WriteLine($"     {type}（sensor {sample.Objid}）：⚠ 頻道表沒有頻道 0；對照語意 {semantic}，取值會選錯頻道，請回報");
-                return;
-            }
-            var name = PrtgJson.GetString(row, "name") ?? "（無名稱）";
-            var rawText = PrtgJson.GetString(row, "lastvalue_raw");
-            var plausible = double.TryParse(rawText, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var raw) && PrtgValueSemantics.IsPlausible(semantic, raw);
-            console.WriteLine($"     {type}（sensor {sample.Objid}）：頻道 0「{name}」＝{rawText ?? "無值"}；對照語意 {semantic}；" +
-                              (plausible ? "值合理 ✓" : "⚠ 值不在語意範圍內（感測器停用中或頻道語意不符）"));
+                PrtgChannelVerdict.Same => $"       兩來源同一頻道：{Describe(result.SnapshotChannel)} ✓",
+                PrtgChannelVerdict.Different => $"       ⚠ 兩來源不是同一頻道：快照{Side(result.SnapshotChannel, result.SnapshotAmbiguous)}，" +
+                                                $"歷史{Side(result.HistoryChannel, result.HistoryAmbiguous)}",
+                PrtgChannelVerdict.Unmatched => $"       ⚠ 對不到頻道：快照{Side(result.SnapshotChannel, result.SnapshotAmbiguous)}，" +
+                                                $"歷史{Side(result.HistoryChannel, result.HistoryAmbiguous)}（相對差 5% 內才算相符；" +
+                                                "歷史是一小時平均，數值起伏大的型別可能因此對不到），不當成一致",
+                _ => $"       無法判定：{InconclusiveReason(snapshotRaw, historyRaw)}，不列入警示，可換時段再探測一次"
+            });
+            return result.Verdict is PrtgChannelVerdict.Same or PrtgChannelVerdict.Inconclusive;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -485,9 +511,71 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     {type}（sensor {sample.Objid}）：無法讀取頻道（{ex.Message}）");
+            console.WriteLine($"     {type}（sensor {sample.Objid}）：無法讀取頻道（{Failed(ex)}）");
+            return true;
         }
+
+        static string Format(double? v) => v?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "無值";
+        static string Side(PrtgChannelReading? c, bool ambiguous) =>
+            ambiguous ? "對到多個同值的頻道" : c == null ? "沒有相符的頻道" : $"對到 {Describe(c)}";
+        static string InconclusiveReason(double? snapshot, double? history) =>
+            snapshot is null ? "這顆 sensor 目前沒有值"
+            : history is null ? "上一個整點小時的歷史沒有資料（該小時沒有取樣，或 PRTG 與本站台的時區不同）"
+            : "多個頻道的值相同（例如都是 0），分不出是哪一個";
+        static string Describe(PrtgChannelReading? c) => c == null ? "（無）" : $"頻道 {c.Id}「{c.Name}」";
     }
+
+    internal static List<PrtgChannelReading> ParseChannels(string json)
+    {
+        var list = new List<PrtgChannelReading>();
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("channels", out var channels) || channels.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var channel in channels.EnumerateArray())
+        {
+            if (channel.ValueKind != JsonValueKind.Object) continue;
+            var id = PrtgJson.GetString(channel, "objid");
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            list.Add(new PrtgChannelReading(id, TextTruncation.SafeCut(PrtgJson.GetString(channel, "name") ?? "（無名稱）", 80),
+                ParseNumber(PrtgJson.GetString(channel, "lastvalue_raw"))));
+        }
+        return list;
+    }
+
+    internal static double? ParseSensorLastValueRaw(string json, long objid)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("sensors", out var sensors) || sensors.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var sensor in sensors.EnumerateArray())
+        {
+            if (sensor.ValueKind == JsonValueKind.Object && PrtgJson.GetString(sensor, "objid") == objid.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                return ParseNumber(PrtgJson.GetString(sensor, "lastvalue_raw"));
+        }
+        return null;
+    }
+
+    /// <summary>historicdata 第一個有數值的列的第一組 <c>value_raw</c>（與夜間取數、缺口補抓取的是同一組；空值列略過）。</summary>
+    internal static double? ParseFirstHistoricValueRaw(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("histdata", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object) continue;
+            // 與夜間取數同一組解析（第一組 value_raw、數字或數字字串）
+            if (PrtgFetchService.TryGetFirstProperty(row, "value_raw", out var raw) && PrtgFetchService.TryReadNumber(raw, out var v))
+                return v;
+        }
+        return null;
+    }
+
+    private static double? ParseNumber(string? text) =>
+        double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
 
     /// <summary>
     /// 從步驟 3 的感測器樣本中挑出最多 3 台樣本裝置供步驟 8 messages 診斷與步驟 9d-5 逐物件查詢驗證使用。
@@ -634,7 +722,7 @@ public static class PrtgProbeRunner
             }
             catch (Exception ex)
             {
-                console.WriteLine($"     9d-5：裝置 objid={deviceId} 無法量測（{ex.Message}）");
+                console.WriteLine($"     9d-5：裝置 objid={deviceId} 無法量測（{Failed(ex)}）");
             }
         }
 
@@ -679,7 +767,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     9d-5：感測器 objid={firstSensorId} 逐感測器取狀態變更無法量測（{ex.Message}）");
+            console.WriteLine($"     9d-5：感測器 objid={firstSensorId} 逐感測器取狀態變更無法量測（{Failed(ex)}）");
         }
 
         // (e) 查 filter_objid 分批取值
@@ -736,7 +824,7 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     9d-5：filter_objid 分批取值無法量測（{ex.Message}）");
+            console.WriteLine($"     9d-5：filter_objid 分批取值無法量測（{Failed(ex)}）");
         }
     }
 
@@ -822,40 +910,16 @@ public static class PrtgProbeRunner
         }
         catch (Exception ex)
         {
-            console.WriteLine($"     ✗ 失敗：{ex.Message}");
+            console.WriteLine($"     ✗ 失敗：{Failed(ex)}");
             return false;
         }
     }
 
-    public sealed record SensorTypeSample(string Type, string? Unit, int? ParentId, long? Objid = null, string? Status = null);
+    public sealed record SensorTypeSample(string Type, string? Unit, int? ParentId, long? Objid = null, string? Status = null, bool HasValue = false);
 
     private sealed record PrtgDependencySample(long? SensorObjid, string Dependency);
 
     private sealed record DeviceHostSample(int? Objid, string? Host);
-
-    /// <summary>
-    /// 從 lastvalue 的格式化字串（如「92 %」「12 kbit/s」「&lt;1 ms」「1,234 msec」）萃取單位。
-    /// 只在字串以數值（或比較符號）開頭時視為「數值＋單位」；純文字狀態（如「OK」）與「-」回 null。
-    /// </summary>
-    private static string? ExtractUnitFromLastValue(string? lastValue)
-    {
-        if (string.IsNullOrWhiteSpace(lastValue)) return null;
-        var s = lastValue.Trim();
-
-        var first = s[0];
-        if (!char.IsDigit(first) && first != '<' && first != '>' && first != '~' && first != '-' && first != '+')
-            return null;
-        if (s == "-") return null;
-
-        int i = 0;
-        while (i < s.Length && (char.IsDigit(s[i]) || s[i] is '<' or '>' or '=' or '~' or ',' or '.' or ' ' or '-' or '+'))
-        {
-            i++;
-        }
-
-        var unit = s[i..].Trim();
-        return unit.Length == 0 ? null : unit;
-    }
 
     private sealed record TableParseResult<T>(List<T> Rows, int CorruptedCount, int? TotalTreesize);
 

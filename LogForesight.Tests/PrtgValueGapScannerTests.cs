@@ -125,7 +125,7 @@ public sealed class PrtgValueGapScannerTests : IDisposable
         Map(store, Today, (100, 11));
         Sensors(store, "diskfree", (1001, 100));
         var yesterday = Today.AddDays(-1);
-        store.UpsertValues(Enumerable.Range(0, 12).Select(h => new PrtgValueRow
+        store.UpsertValues(Enumerable.Range(0, PrtgValueGap.SettledFillTargetHours).Select(h => new PrtgValueRow
         { SensorObjid = 1001, PeriodStart = yesterday.AddHours(h), AvgValue = 1, Quality = PrtgDataQuality.Ok }).ToArray());
         var twoAgo = Today.AddDays(-2);
         store.SaveFillAttempt(new PrtgValueFillAttempt(1001, twoAgo, _clock.GetUtcNow().DateTime, PrtgFillAttemptResults.StillShort, true, 0, 0));

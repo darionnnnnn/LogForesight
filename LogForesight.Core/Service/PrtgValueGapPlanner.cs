@@ -4,7 +4,8 @@ namespace LogForesight.Core.Service;
 
 /// <summary>
 /// 數值缺口的判定常數與純函式（不碰資料庫與時鐘；docs/PRTG-SPEC.md §3d）。
-/// 「缺口」＝某 sensor 某日已結算可用小時數＋尚未結算的小時數不足 <see cref="PrtgValueAssessment.MinDailyUsableHours"/>。
+/// 「缺口」分兩段：該日未全日結算時，已結算可用小時數＋尚未結算的小時數不足 <see cref="PrtgValueAssessment.MinDailyUsableHours"/>；
+/// 全日結算後，可用小時數不足 <see cref="SettledFillTargetHours"/>（日結算後補齊，不留半天）。
 /// </summary>
 public static class PrtgValueGap
 {
@@ -16,6 +17,12 @@ public static class PrtgValueGap
 
     /// <summary>連續幾筆「補抓後仍 0」就視為停止回報（暫定）。</summary>
     public const int StopReportStreak = 3;
+
+    /// <summary>
+    /// 全日結算後的補齊門檻（暫定）：可用小時少於這個數仍算缺口。與有效日門檻 <see cref="PrtgValueAssessment.MinDailyUsableHours"/> 分開——
+    /// 那是「這一天能不能拿來評估」，這是「結算後要不要把缺的小時補回來」。
+    /// </summary>
+    public const int SettledFillTargetHours = 20;
 
     /// <summary>
     /// 已結算界線：只有 <c>PeriodStart &lt; settledBefore</c> 的小時算已結算。
@@ -40,9 +47,11 @@ public static class PrtgValueGap
     /// <summary>該日 24:00 是否已經不晚於 settledBefore（整天都已結算）。</summary>
     public static bool IsDaySettled(DateTime day, DateTime settledBefore) => day.Date.AddDays(1) <= settledBefore;
 
-    /// <summary>缺口判定式：已結算可用小時數＋尚未結算的小時數＜門檻。</summary>
+    /// <summary>缺口判定式（規劃與補抓後的「仍不足」共用）：未全日結算時，已結算可用＋未結算＜有效日門檻；全日結算後，可用＜補齊門檻。</summary>
     public static bool IsGap(int settledUsableHours, DateTime day, DateTime settledBefore) =>
-        settledUsableHours + UnsettledHours(day, settledBefore) < PrtgValueAssessment.MinDailyUsableHours;
+        IsDaySettled(day, settledBefore)
+            ? settledUsableHours < SettledFillTargetHours
+            : settledUsableHours + UnsettledHours(day, settledBefore) < PrtgValueAssessment.MinDailyUsableHours;
 }
 
 /// <summary>待補清單的一筆：某 sensor 的某日。</summary>

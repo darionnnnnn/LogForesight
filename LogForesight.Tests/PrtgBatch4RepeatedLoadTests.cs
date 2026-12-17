@@ -93,12 +93,11 @@ public sealed class PrtgBatch4RepeatedLoadTests : IDisposable
         {
             Assert.All(reads, read => Assert.DoesNotContain("json_each", read.Sql));   // 空清單＝不限
         }
-        // 只投影規則評估讀的三個欄位
+        // 只投影規則評估讀的四個欄位（品質用來標示「起點是站台觀測」，第 85 輪 A3）
         Assert.All(reads, read =>
         {
             Assert.DoesNotContain("\"message\"", read.Sql);
             Assert.DoesNotContain("\"prev_status\"", read.Sql);
-            Assert.DoesNotContain("\"quality\"", read.Sql);
         });
     }
 
@@ -127,7 +126,7 @@ public sealed class PrtgBatch4RepeatedLoadTests : IDisposable
         {
             Assert.Null(row.Message);
             Assert.Null(row.PrevStatus);
-            Assert.Equal(string.Empty, row.Quality);
+            Assert.Equal(PrtgDataQuality.Ok, row.Quality);
             Assert.Equal(0, row.Id);
         });
         Assert.Empty(store.GetStateChangesForRuleEvaluation(from, to, Array.Empty<long>()));
@@ -223,7 +222,7 @@ public sealed class PrtgBatch4RepeatedLoadTests : IDisposable
         var rules = KnownIssueCatalog.Rules.Where(r => r.Platform == "prtg" && r.Enabled).ToList();
         var policy = withPolicy ? PrtgBatch4Rig.PolicySensors.ToHashSet() : new HashSet<long>();
         var lookups = PrtgSensorLookups.Build(inputs);
-        var window = new PrtgStateChangeWindow(store, policy);
+        var window = new PrtgStateChangeWindow(store, policy, new PrtgStateCoverageStore(_rig.Backend.Blob(PrtgStateCoverageStore.BlobKey)));
 
         string Signature(DateTime day, IReadOnlyList<PrtgStateChangeRow> changes) => string.Join("\n",
             PrtgRuleEvaluator.Evaluate(day, changes, sensorToDevice, inputs, rules, names, deviceNames,

@@ -94,6 +94,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ISystemSettingsStore>()));
         services.AddSingleton<PrtgLegacyJsonTransferValidator>();
         services.AddHostedService<PrtgDiagnosticRetentionHostedService>();
+        // 站台心跳與停機紀錄（健康頁「站台連續性」、診斷匯出、校準匯出讀它）
+        services.AddHostedService<SiteContinuityHostedService>();
 
         // 寫入面：處理狀態（Web 寫）、權限異動（批次寫異動、Web 寫確認）
         //
@@ -496,7 +498,8 @@ public static class ServiceCollectionExtensions
             sqliteHeap: sp.GetRequiredService<StorageBackend>().TryReadSqliteHeap,
             upgradeMechanisms: sp.GetRequiredService<UpgradeMechanismRegistry>(),
             dashboardTimings: sp.GetRequiredService<DashboardBodyTimings>(),
-            valueGapFill: sp.GetRequiredService<PrtgValueGapFillStatusProvider>()));
+            valueGapFill: sp.GetRequiredService<PrtgValueGapFillStatusProvider>(),
+            siteContinuity: new SiteContinuityStore(sp.GetRequiredService<StorageBackend>().Blob(SiteContinuityStore.BlobKey))));
 
         // 升級期機制完成狀態登錄表（診斷匯出用，無狀態、只讀既有狀態 API）與儀表板摘要分段耗時統計（行程內、固定段數）
         services.AddSingleton<UpgradeMechanismRegistry>(sp => UpgradeMechanismRegistry.ForSite(
@@ -714,14 +717,39 @@ public static class ServiceCollectionExtensions
             var snapshot = sp.GetService<PrtgSnapshotHostedService>();
             var settingsStore = sp.GetRequiredService<ISystemSettingsStore>();
             if (snapshot != null)
+            {
+                var siteContinuity = new SiteContinuityStore(sp.GetRequiredService<StorageBackend>().Blob(SiteContinuityStore.BlobKey));
+                var clock = sp.GetRequiredService<TimeProvider>();
                 calibration.SnapshotStateProvider = () =>
                 {
                     var status = snapshot.GetStatus();
-                    var strategyInterval = PrtgFetchStrategy.Profile(settingsStore.Get().PrtgFetchStrategy).SnapshotIntervalMinutes;
+                    var settingsNow = settingsStore.Get();
+                    var strategyInterval = PrtgFetchStrategy.Profile(settingsNow.PrtgFetchStrategy).SnapshotIntervalMinutes;
+                    var now = clock.LocalNow();
+                    var recent48 = snapshot.Diagnostics.ReadRecent(now, 48);
+                    // 取樣不足與健康頁同一計數（近 24 個完整小時）；帶出的是不足小時數這個事實，
+                    // 不看是否達警示門檻，也不因快照停止或逾時而歸零（那時正是不足最多的時候）
+                    var (lowHours, lowReason) = settingsNow.PrtgEnabled
+                        ? PrtgSnapshotAlert.LowSamplingSummary(settingsNow.PrtgFetchStrategy, recent48.TakeLast(24).ToList(),
+                            snapshot.Diagnostics.FirstRecordedHour())
+                        : (0, null);
+                    // 站台連續性與快照無關：讀不到只讓這一欄成為「—」，不連帶讓快照四欄退回預設值
+                    int? downtime7d;
+                    try { downtime7d = SiteContinuity.DowntimeMinutes(siteContinuity.GetState().Events, now, TimeSpan.FromDays(7)); }
+                    catch (Exception ex)
+                    {
+                        NLog.LogManager.GetLogger(nameof(SiteContinuityStore)).Warn(ex, "校準匯出讀取站台連續性紀錄失敗");
+                        downtime7d = null;
+                    }
                     return new CalibrationSnapshotState(status.LastSuccessAt, status.ConsecutiveFailures,
                         // 待寫檔停止碼優先；沒有停止時帶目前的跳過原因（未啟用、連線設定不齊、讓出給同步或回填等）
-                        status.JournalStopCode ?? status.LastSkipReason, status.IntervalMinutes > strategyInterval);
+                        status.JournalStopCode ?? status.LastSkipReason, status.IntervalMinutes > strategyInterval,
+                        lowHours, lowReason,
+                        HealthService.ProcessStartedAt, downtime7d,
+                        recent48.Select(h => new CalibrationSnapshotHour(h.Hour, h.Targets, h.Attempts, h.Successes, h.Skips,
+                            h.ReasonCodes, h.Recorded)).ToList());
                 };
+            }
             return calibration;
         });
 

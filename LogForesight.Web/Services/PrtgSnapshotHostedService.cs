@@ -289,8 +289,11 @@ public class PrtgSnapshotHostedService : BackgroundService
     /// 退避期間實際取到的樣本本來就少，coverage 要如實變低；改用拉長後的間隔算會把 1 個樣本算成滿涵蓋，
     /// 讓取樣不足的列通過可用門檻進入基線。
     /// </summary>
-    private static int ExpectedSamplesPerHour(SystemSettings settings) =>
-        Math.Max(1, 60 / Math.Max(1, PrtgFetchStrategy.Profile(settings.PrtgFetchStrategy).SnapshotIntervalMinutes));
+    private static int ExpectedSamplesPerHour(SystemSettings settings) => ExpectedRoundsPerHour(settings.PrtgFetchStrategy);
+
+    /// <summary>策略設定的每小時期望快照輪數（取樣涵蓋率與 <see cref="PrtgSnapshotAlert"/> 的取樣不足共用）。</summary>
+    internal static int ExpectedRoundsPerHour(string? fetchStrategy) =>
+        Math.Max(1, 60 / Math.Max(1, PrtgFetchStrategy.Profile(fetchStrategy).SnapshotIntervalMinutes));
 
     public PrtgSnapshotStatus GetStatus()
     {

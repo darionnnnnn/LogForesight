@@ -135,11 +135,11 @@ public sealed class PrtgValueGapFillTests : IDisposable
     }
 
     [Fact]
-    public async Task 過去日補到12_記filled且DaySettled為true()
+    public async Task 過去日補到20_記filled且DaySettled為true()
     {
         var (filler, _, handler) = Build();
         var day = Today.AddDays(-2);
-        handler.Respond = _ => Json(Historic(day, Hours(0, 11)));
+        handler.Respond = _ => Json(Historic(day, Hours(0, PrtgValueGap.SettledFillTargetHours - 1)));
 
         var result = await filler.FillAsync(Sensor, day, CancellationToken.None);
 

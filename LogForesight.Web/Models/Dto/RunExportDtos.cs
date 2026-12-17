@@ -32,6 +32,26 @@ public sealed record RunExportDocument
 
     /// <summary>PRTG 數值缺口補抓的狀態（與維護頁鏡像狀態同一份組裝；只有計數、代碼與原因文字）</summary>
     public ExportPrtgValueGapFillDto PrtgValueGapFill { get; init; } = new();
+
+    /// <summary>站台連續性：行程啟動時刻與近 7 日停機時段（健康頁「站台連續性」同一份紀錄）</summary>
+    public ExportSiteContinuityDto SiteContinuity { get; init; } = new();
+}
+
+public sealed record ExportSiteContinuityDto
+{
+    /// <summary>false＝匯出服務沒有接上站台連續性紀錄（測試組裝）</summary>
+    public bool Attached { get; init; }
+    public string? ProcessStartedAt { get; init; }
+    public string? LastHeartbeatAt { get; init; }
+    public int DowntimeMinutes7d { get; init; }
+    public IReadOnlyList<ExportDowntimeDto> Downtimes7d { get; init; } = Array.Empty<ExportDowntimeDto>();
+}
+
+public sealed record ExportDowntimeDto
+{
+    public string From { get; init; } = string.Empty;
+    public string Through { get; init; } = string.Empty;
+    public int Minutes { get; init; }
 }
 
 /// <summary>

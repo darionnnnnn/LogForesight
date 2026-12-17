@@ -21,7 +21,8 @@ namespace LogForesight.Tests;
 /// PRTG 數值快照背景服務單元測試（docs/PRTG-SPEC.md §3b）。
 /// </summary>
 [CollectionDefinition("PrtgSnapshotSharedBudget", DisableParallelization = true)]
-public sealed class PrtgSnapshotSharedBudgetCollection { }
+public sealed class PrtgSnapshotSharedBudgetCollection {
+ }
 
 [Collection("PrtgSnapshotSharedBudget")]
 public partial class PrtgSnapshotHostedServiceTests : IDisposable
@@ -383,7 +384,7 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
         Assert.Equal(now, service.GetStatus().StartedAt);
         // 重新啟用、尚未成功取樣時，判定點只過了 1 小時，不警示
         var alert = PrtgSnapshotAlert.Evaluate(true, PrtgFetchStrategy.Conservative,
-            service.GetStatus() with { TargetCount = 5 }, now.AddHours(1));
+            service.GetStatus() with { TargetCount = 5 }, now.AddHours(1), Array.Empty<PrtgSnapshotHourDiagnostic>(), firstRecordedHour: null);
         Assert.False(alert.NoRecentSuccess);
     }
 
