@@ -170,6 +170,8 @@ public sealed partial class SentinelClient : ISentinelSearchClient
     private readonly Uri _baseUri;
     private readonly NetiqOptions _settings;
     private readonly HttpClient _http;
+    /// <summary>實際使用的連線處理常式（測試檢查對外連線設定用）。</summary>
+    internal HttpMessageHandler Handler { get; }
     private readonly SentinelClientReadLimits? _readLimits;
     private readonly long _maxResponseBytes;
     private int _httpRequestCount;
@@ -215,7 +217,8 @@ public sealed partial class SentinelClient : ISentinelSearchClient
         _certificateTrust = handler == null
             ? new ServerCertificateTrust(settings.TrustedCertificateSha256, settings.AllowInvalidCertificates)
             : null;
-        var actualHandler = handler ?? OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), _certificateTrust!.Validate);
+        var actualHandler = handler ?? OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), _certificateTrust);
+        Handler = actualHandler;
         if (_readLimits is not null && actualHandler is SocketsHttpHandler boundedHandler)
             boundedHandler.AllowAutoRedirect = false;
         _http = new HttpClient(actualHandler, disposeHandler: ownsHandler)

@@ -33,6 +33,66 @@ public class OutboundTrustBoundaryTests
         Assert.Equal(OutboundHttp.ConnectTimeout, handler.ConnectTimeout);
     }
 
+    // ── 第 86 輪 A3：信任判定不看系統憑證鏈時，建立憑證鏈不下載中繼憑證 ──
+
+    private const string Pin = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    [Theory]
+    [InlineData(Pin, false)]
+    [InlineData(null, true)]
+    [InlineData(Pin, true)]
+    public void A3_設了指紋或忽略錯誤_關閉憑證下載且判定回呼仍掛著(string? pin, bool ignore)
+    {
+        var trust = new ServerCertificateTrust(pin, ignore);
+        using var handler = OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), trust);
+        Assert.False(trust.UsesSystemChain);
+        Assert.NotNull(handler.SslOptions.RemoteCertificateValidationCallback);
+        var policy = Assert.IsType<System.Security.Cryptography.X509Certificates.X509ChainPolicy>(handler.SslOptions.CertificateChainPolicy);
+        Assert.True(policy.DisableCertificateDownloads);
+        Assert.Equal(System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck, policy.RevocationMode);
+    }
+
+    [Fact]
+    public void A3_照系統預設驗證_憑證鏈原則維持預設()
+    {
+        var trust = new ServerCertificateTrust(null, false);
+        using var handler = OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), trust);
+        Assert.True(trust.UsesSystemChain);
+        Assert.NotNull(handler.SslOptions.RemoteCertificateValidationCallback);
+        Assert.Null(handler.SslOptions.CertificateChainPolicy);
+    }
+
+    [Theory]
+    [InlineData(Pin, false, true)]
+    [InlineData("", true, true)]
+    [InlineData("", false, false)]
+    public async Task A3_PRTG與Sentinel自建的連線反映各自的信任設定(string pin, bool ignore, bool downloadsDisabled)
+    {
+        using var prtg = new PrtgClient("https://prtg.local", "tok", 30, ignore, null, PrtgAuthModes.Token, "", "", "", trustedCertificateSha256: pin);
+        var prtgHandler = Assert.IsType<SocketsHttpHandler>(prtg.Handler);
+        Assert.Equal(downloadsDisabled, prtgHandler.SslOptions.CertificateChainPolicy?.DisableCertificateDownloads ?? false);
+
+        await using var sentinel = new SentinelClient(new SentinelServer { BaseUrl = "https://sentinel.local" },
+            new LogForesight.Core.Models.NetiqOptions { AllowInvalidCertificates = ignore, TrustedCertificateSha256 = pin });
+        var sentinelHandler = Assert.IsType<SocketsHttpHandler>(sentinel.Handler);
+        Assert.Equal(downloadsDisabled, sentinelHandler.SslOptions.CertificateChainPolicy?.DisableCertificateDownloads ?? false);
+    }
+
+    [Fact]
+    public async Task A3_關閉下載的憑證鏈原則_實際發起TLS交握不被拒絕()
+    {
+        // 設定錯誤（原則與撤銷模式衝突等）會在交握一開始就擲例外；連到不回應的本機埠，應該走到建立連線逾時
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        using var handler = OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), new ServerCertificateTrust(null, true));
+        handler.ConnectTimeout = TimeSpan.FromMilliseconds(300);
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => http.GetAsync(listener.HttpsUrl));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ex);
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
     [Fact]
     public async Task 收到轉址回應不跟隨()
     {

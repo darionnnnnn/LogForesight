@@ -183,7 +183,7 @@ public sealed class PrtgClient : IDisposable
             throw new PrtgClientException("PRTG 信任的憑證指紋格式不正確，應為 64 個十六進位字元的 SHA-256。");
         // 注入的 handler（測試）不經憑證判定；自建時一律掛上，探測才拿得到伺服器出示的指紋
         _certificateTrust = handler == null ? new ServerCertificateTrust(trustedCertificateSha256, ignoreSslErrors) : null;
-        var actualHandler = handler ?? OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), _certificateTrust!.Validate);
+        var actualHandler = handler ?? OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), _certificateTrust);
         Handler = actualHandler;
 
         _http = new HttpClient(actualHandler, disposeHandler: ownsHandler)
