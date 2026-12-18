@@ -3157,33 +3157,100 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
             .GetMethod("GetClient", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(service, [settings, PrtgRequestPurpose.Snapshot])!;
 
-    [Fact]
-    public async Task 設定指紋不變時重用同一個client_指紋改變才換新並釋放舊的()
+    // ---- 第 86 輪 A2：client 存活範圍＝一次作業 ----
+
+    private List<PrtgClient> CountingClients(PrtgSnapshotHostedService service)
     {
-        var service = CreateService();
         var created = new List<PrtgClient>();
         service.ClientFactory = () =>
         {
             var client = new PrtgClient("https://prtg.example.com", "token123", 30, true, _stubHandler, PrtgAuthModes.Token, "", "", "", CreateFixtureBudget());
-            created.Add(client);
+            lock (created) created.Add(client);
             return client;
         };
-        var settings = _settingsStore.Get();
+        return created;
+    }
 
-        var first = InvokeGetClient(service, settings);
-        var again = InvokeGetClient(service, _settingsStore.Get());
-        Assert.Same(first, again);
+    private static async Task AssertDisposedAsync(PrtgClient client)
+    {
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => client.GetJsonAsync("api/table.json?content=devices", CancellationToken.None));
+        Assert.True(IsDisposedFailure(ex), ex.ToString());
+    }
+
+    [Fact]
+    public async Task A2_每輪建立新的client_一輪結束就釋放()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        _stubHandler.OnSend = (req, _) => Task.FromResult(FilteredValues(req.RequestUri!.ToString()));
+        var hour = DateTime.Today.AddHours(10);
+        var service = CreateService();
+        service.Now = () => hour;
+        var created = CountingClients(service);
+
+        await service.TickAsync();
         Assert.Single(created);
+        Assert.Null(service.CurrentClient);
+        await AssertDisposedAsync(created[0]);
 
-        settings.PrtgTimeoutSeconds += 1;   // 指紋的一部分
-        var replaced = InvokeGetClient(service, settings);
-
-        Assert.NotSame(first, replaced);
+        // 下一輪（同一份設定）建立另一個 client
+        service.Now = () => hour.AddMinutes(20);
+        await service.TickAsync();
         Assert.Equal(2, created.Count);
-        // 舊 client 已釋放：再送請求，底層 HttpClient 擲 ObjectDisposedException（PrtgClient 包成連線失敗）
-        var disposed = await Assert.ThrowsAsync<PrtgClientException>(() => first.GetJsonAsync("api/table.json?content=devices", CancellationToken.None));
-        Assert.IsType<ObjectDisposedException>(disposed.InnerException?.InnerException ?? disposed.InnerException);
-        Assert.Same(replaced, service.CurrentClient);
+        Assert.NotSame(created[0], created[1]);
+        Assert.Null(service.CurrentClient);
+        await AssertDisposedAsync(created[1]);
+    }
+
+    [Fact]
+    public async Task A2_一輪內只建立一個client_失敗的一輪結束後同樣釋放()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        _stubHandler.OnSend = (_, _) => Task.FromResult(JsonResponse("{}", HttpStatusCode.InternalServerError));
+        var service = CreateService();
+        var created = CountingClients(service);
+
+        await service.TickAsync();
+
+        Assert.Equal(1, service.GetStatus().ConsecutiveFailures);
+        Assert.Single(created);
+        Assert.Null(service.CurrentClient);
+        await AssertDisposedAsync(created[0]);
+    }
+
+    [Fact]
+    public async Task A2_作業中途取消_client仍被釋放()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        using var cts = new CancellationTokenSource();
+        _stubHandler.OnSend = async (_, ct) =>
+        {
+            cts.Cancel();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("不會到這裡");
+        };
+        var service = CreateService();
+        var created = CountingClients(service);
+
+        try { await service.TickAsync(cts.Token); }
+        catch (OperationCanceledException) { }
+
+        Assert.Single(created);
+        Assert.Null(service.CurrentClient);
+        await AssertDisposedAsync(created[0]);
+    }
+
+    [Fact]
+    public async Task A2_站台關閉時釋放作業外遺留的client()
+    {
+        var service = CreateService();
+        var created = CountingClients(service);
+        var client = InvokeGetClient(service, _settingsStore.Get());
+        Assert.Same(client, service.CurrentClient);
+
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Null(service.CurrentClient);
+        await AssertDisposedAsync(Assert.Single(created));
     }
 
     // ---- 第 75 輪 G-4：待寫檔停擺的自動封存、手動封存與診斷 ----
