@@ -55,6 +55,10 @@ public class PrtgFreshnessStore : JsonBlobSingleton<Dictionary<string, PrtgFresh
 
     public Dictionary<string, Entry> GetAll() => Get();
 
-    /// <summary>曾經有資料、但最近連續 3 次以上取得 0 筆</summary>
-    public static bool IsSuspicious(Entry e) => e.EverNonZero && e.ZeroStreak >= 3;
+    /// <summary>
+    /// 曾經有資料、但最近連續 3 次以上取得 0 筆。狀態變更不參與：它記的是新增筆數，取數從上次取到的位置接著取，
+    /// 主機狀態平穩的日子新增本來就是 0；漏抓的防線是依現況對帳與查詢未收斂即失敗（docs/PRTG-SPEC.md）。
+    /// </summary>
+    public static bool IsSuspicious(string category, Entry e) =>
+        category != StateChanges && e.EverNonZero && e.ZeroStreak >= 3;
 }
