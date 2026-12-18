@@ -66,6 +66,13 @@ public class PrtgClientException : Exception
     /// 沒有標頭、無法解析或已經過期（零或負值）時為 null。呼叫端不自己解析標頭字串。
     /// </summary>
     public TimeSpan? RetryAfter { get; }
+
+    /// <summary>
+    /// 逾時發生在「建立連線」階段（TCP 連線與 TLS 交握在連線逾時內沒有完成），請求還沒送到 PRTG。
+    /// 只在 <see cref="Kind"/> 為 <see cref="PrtgFailureKind.Timeout"/> 時可能為 true；<see cref="Kind"/> 不因此改變，
+    /// 既有以 <see cref="Kind"/> 判斷重試的呼叫端（分頁查詢）行為不變。
+    /// </summary>
+    public bool IsConnectPhase { get; init; }
 }
 
 /// <summary>Transport metadata is retained separately from the sensor's measurement clock.</summary>
@@ -275,11 +282,13 @@ public sealed class PrtgClient : IDisposable
                 : await Budget.AcquireAsync(PrtgEndpointCategory.Other, ct, RequestPurpose);
 
             HttpResponseMessage resp;
+            Stopwatch? passhashTimer = null;
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 Checkpoint(ct);
                 if (lease != null) await lease.MarkRequestSentAsync(ct);
+                passhashTimer = Stopwatch.StartNew();
                 resp = await _http.SendAsync(request, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -295,7 +304,8 @@ public sealed class PrtgClient : IDisposable
                 var sanitized = StripSecrets(ex.Message);
                 // 帶上 InnerException：呼叫端要分辨「逾時」與「連不上」只能靠原始例外型別，
                 // 訊息字串是在地化的，比對它遲早會錯。
-                throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex);
+                throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex,
+                    IsConnectPhaseTimeout(ex, deadlineFired: false, passhashTimer?.Elapsed));
             }
 
             using (resp)
@@ -382,15 +392,35 @@ public sealed class PrtgClient : IDisposable
         PrtgFailureText.ServerGaveUp, kind: PrtgFailureKind.EmptyPage);
 
     /// <summary>傳輸層失敗：依種類（逾時／連不上）給中文說明，底層英文原文（已遮蔽憑證）附在後面。</summary>
-    private PrtgClientException TransportFailure(string stage, string sanitizedOriginal, Exception ex)
+    private PrtgClientException TransportFailure(string stage, string sanitizedOriginal, Exception ex, bool connectPhase = false)
     {
         // 憑證被拒：原文只會說 SSL 連線失敗，指明是指紋不符或憑證不被信任；重試不會改變結果
         if (ex is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } &&
             _certificateTrust?.LastRejection is { } rejection)
             return new PrtgClientException($"{stage}：{rejection}", ex, PrtgFailureKind.Other);
         var kind = ClassifyTransportFailure(ex);
+        connectPhase &= kind == PrtgFailureKind.Timeout;
         return new PrtgClientException(
-            $"{stage}：{PrtgFailureText.WithOriginal(PrtgFailureText.ForTransport(kind), sanitizedOriginal)}", ex, kind);
+            $"{stage}：{PrtgFailureText.WithOriginal(PrtgFailureText.ForTransport(kind, connectPhase), sanitizedOriginal)}", ex, kind)
+        {
+            IsConnectPhase = connectPhase
+        };
+    }
+
+    /// <summary>
+    /// 逾時是不是發生在建立連線階段。只看型別與時間，不比對訊息字串：
+    /// 只有真實連線池（<see cref="SocketsHttpHandler"/>）會有連線逾時；取消類例外、本 client 的請求期限沒到、
+    /// 經過時間還不到請求逾時——請求逾時不可能提早觸發，剩下的取消來源只有連線逾時。
+    /// 不設「經過時間至少等於連線逾時」的下限：連線池讓請求與連線嘗試脫鉤，並行請求可能收到別的請求先開始的連線嘗試的失敗，
+    /// 自己的經過時間會短於連線逾時。請求逾時不大於連線逾時時兩者分不開，一律當成等候回應逾時（呼叫端不會因此重試）。
+    /// </summary>
+    private bool IsConnectPhaseTimeout(Exception ex, bool deadlineFired, TimeSpan? elapsed)
+    {
+        if (ex is not OperationCanceledException || deadlineFired || elapsed is not { } spent) return false;
+        if (Handler is not SocketsHttpHandler sockets) return false;
+        var connectTimeout = sockets.ConnectTimeout;
+        if (connectTimeout == System.Threading.Timeout.InfiniteTimeSpan || _http.Timeout <= connectTimeout) return false;
+        return spent < _http.Timeout;
     }
 
     /// <summary>讀 400 等錯誤回應的本文（最多 64 KB、讀不到回空字串；不吞呼叫端取消）。</summary>
@@ -545,7 +575,8 @@ public sealed class PrtgClient : IDisposable
             var sanitized = StripSecrets(ex.Message);
             // 帶上 InnerException：呼叫端要分辨「逾時」與「連不上」只能靠原始例外型別，
             // 訊息字串是在地化的，比對它遲早會錯。
-            throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex);
+            throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex,
+                IsConnectPhaseTimeout(ex, deadline.IsCancellationRequested, transportTimer?.Elapsed));
         }
 
         using (resp)

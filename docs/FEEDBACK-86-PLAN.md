@@ -1,6 +1,6 @@
 # FEEDBACK 第 86 輪規劃：PRTG 快照連線建立逾時、快照失敗原因看不到、狀態變更「連續 0 筆」誤報
 
-> 狀態：規劃中（第 3 版：四個角度複查後補強，待使用者決定第 9 節待決事項）
+> 狀態：實作中（第 3 版定案；2026-12-18 使用者指示開始實作，第 9 節 D1～D6 依建議定案）
 > 基準：dev@4c7ef8c5（1.0.85.5；測試基線 Windows 13,571 通過／17 略過、macOS 13,556 通過／32 略過）
 > 來源：使用者於 2026-12-18 提供測試主機的系統健康畫面、排程作業頁診斷匯出（1.0.85.4，期間 12-05～12-18）與 `logs/error.log`（12-18 00:32～15:46）。
 > 分支：`feature/feedback-86`（自 dev 開出）。
@@ -157,7 +157,8 @@
   - 只重試建立連線逾時：請求還沒送到 PRTG，重試不會造成重複查詢或加重 PRTG 負擔。等候回應逾時、HTTP 狀態、格式不符、憑證失敗、401／403 都不重試。
   - 每批最多重試 1 次；重試仍失敗（不論哪一類），該批失敗，照現行流程計數與退避。
 - **建立連線逾時的標示方式**（A1）：`PrtgClientException` 新增一個布林屬性（暫名 `IsConnectPhase`），`Kind` 維持 `Timeout`。不新增 `PrtgFailureKind` 的值：既有的判斷（`PrtgTablePager.cs:326` 的可重試清單、`PrtgFailureText.ForTransport`、`PrtgFetchService.cs:1028,1702`）都以 `Kind` 分支，新增列舉值會讓分頁查詢不再重試這一類逾時。
-- **判準**（A1，暫定）：不比對訊息字串。`SendAsync` 擲出 `OperationCanceledException`、呼叫端權杖沒有取消、期限權杖沒有取消，而且從送出起算的經過時間小於 `HttpClient.Timeout`。PRTG 逾時設定小於或等於 10 秒時兩種逾時分不開，一律當成等候回應逾時（不重試）。實作端先以真實 `SocketsHttpHandler` 實測兩側（A1-6），判準不成立時停下回報。
+- **判準**（A1，實作定案）：不比對訊息字串。處理常式是真實連線池（`SocketsHttpHandler`）、`SendAsync` 擲出 `OperationCanceledException`、呼叫端權杖沒有取消、期限權杖沒有取消，而且從送出起算的經過時間小於 `HttpClient.Timeout`（請求逾時不會提早觸發，剩下的取消來源只有連線逾時）。PRTG 逾時設定小於或等於連線逾時時兩者分不開，一律當成等候回應逾時（不重試）。
+  - 實作時推翻了暫定的「經過時間至少等於連線逾時」下限：連線池讓請求與連線嘗試脫鉤，3 批並行時有一批收到別批先開始的連線嘗試的失敗，自己的經過時間短於連線逾時，被誤判成等候回應逾時而沒重試（A1-5 五次中兩次紅）。改以「真實連線池」排除替身。
 - **給人看的文字**（A1）：建立連線逾時用自己的說明（暫定「與 PRTG 建立連線逾時：10 秒內沒有完成連線與加密交握。請確認網路與 PRTG 伺服器狀態。」），不再顯示「請確認 PRTG 伺服器負載與逾時設定」——那個逾時設定管不到這 10 秒。這段文字經 `PrtgFailureText`，測試連線、探測、回填的失敗訊息一起變正確。
 - **記錄等級**（A1）：重試後成功只寫一行 Warn，不附堆疊；整輪失敗維持現行 `Log.Error` 附堆疊。
 - **client 存活範圍＝一次作業**（A2）：一次作業是一次 `WithOperationScopeAsync`（`PrtgSnapshotHostedService.cs:577` 的一輪快照，以及 `:441-466` 的輪外範圍工作）。作業內三個取用點（`:752` 快照查詢、`:987` 範圍補抓、`:1141` 狀態補抓佇列）共用同一個 client（維持 `PrtgSnapshotHostedServiceTests.cs:3134` 的行為）；作業結束（成功、失敗、取消、例外）就釋放。
@@ -396,3 +397,4 @@
 | 0 | 主代理 | 本文件初版、版號 1.0.86.0 | `VersionRoundGuardTests` | — |
 | 0 | 主代理 | 第 2 版：重新評估假說，主修法改為同輪重試，新增批次 P 與 A3 | `DocNarrativeGuardTests` | — |
 | 0 | 主代理 | 第 3 版：四個角度複查，修正重試的 client 處理、失敗種類的標示方式、原因碼來源，驗收全部改成可自動執行 | `DocNarrativeGuardTests` | — |
+| A1 | 主代理 | `PrtgClientException.IsConnectPhase`、`PrtgFailureText.ConnectTimeout`；快照批次建立連線逾時以一次性新 client 重試，成功記 Warn；測試替身 `SilentTcpListener` | A1-1～A1-10：`PrtgConnectPhaseTimeoutTests`（7）、`PrtgSnapshotHostedServiceTests.A1_*`（8）；定向 `PrtgSnapshot\|PrtgClient\|PrtgFailureText\|PrtgTablePager\|PrtgFetchService\|PrtgBackfill\|PrtgProbe\|Guard\|UserFacingMessage` 1061 通過／2 略過。突變三次皆轉紅：拿掉經過時間下限（當時版本）、拿掉真實連線池條件、重試時釋放共用 client | 判準下限推翻（見 A1 定案）。A1-11（該輪期限已到不重試）沒有獨立測試：重試前檢查 `batchToken`、重試本身帶同一個權杖，期限到時擲取消；無法穩定在「交握逾時與期限同時」的瞬間取消，改以程式碼審查確認。A1-9 以 `PrtgConnectPhaseTimeoutTests` 斷言 `Kind` 不變代替改 `PrtgTablePagerTests`（分頁重試只看 `Kind`，既有 `PrtgTablePagerTests` 全綠） |

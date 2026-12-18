@@ -765,8 +765,16 @@ public class PrtgSnapshotHostedService : BackgroundService
                     try
                     {
                         Interlocked.Increment(ref attempts);
-                        var json = await client.GetBoundedJsonAsync(PrtgSnapshotTargetResolver.BuildSnapshotRelativeUrl(batch),
-                            MaximumSnapshotBatchResponseBytes, batchToken);
+                        var url = PrtgSnapshotTargetResolver.BuildSnapshotRelativeUrl(batch);
+                        string json;
+                        try
+                        {
+                            json = await client.GetBoundedJsonAsync(url, MaximumSnapshotBatchResponseBytes, batchToken);
+                        }
+                        catch (PrtgClientException connectTimeout) when (connectTimeout.IsConnectPhase && !batchToken.IsCancellationRequested)
+                        {
+                            json = await RetryWithFreshClientAsync(settings, url, batchToken);
+                        }
                         // count=batch+1 是哨兵：回應不是恰好要求的那一組 objid（例如 PRTG 忽略 filter_objid 回整站）就整批不收。
                         PrtgSnapshotCapacityResponseValidator.Validate(json, batch);
                         Interlocked.Increment(ref successes);
@@ -814,6 +822,26 @@ public class PrtgSnapshotHostedService : BackgroundService
             RecordDiagnosticBatchCounts(now, Volatile.Read(ref attempts), Volatile.Read(ref successes), targets.Count);
         }
     }
+
+    /// <summary>
+    /// 建立連線逾時（請求還沒送到 PRTG）時，以一個只給這次用的新 client 重試同一批一次。
+    /// 不換掉本輪共用的 client：同一輪最多 <see cref="MaximumConcurrentSnapshotBatches"/> 批並行共用它，中途釋放會讓其他批次失敗。
+    /// 重試仍失敗就把例外交回呼叫端，照一般批次失敗處理。
+    /// </summary>
+    private async Task<string> RetryWithFreshClientAsync(SystemSettings settings, string url, CancellationToken batchToken)
+    {
+        using var fresh = CreateClient(settings);
+        fresh.RequestPurpose = PrtgRequestPurpose.Snapshot;
+        fresh.OperationCheckpoint = _operationCheckpoint;
+        var json = await fresh.GetBoundedJsonAsync(url, MaximumSnapshotBatchResponseBytes, batchToken);
+        Interlocked.Increment(ref _connectRetriesSucceeded);
+        WriteOutput("[PRTG快照] 與 PRTG 建立連線逾時，已改用新的連線重試成功", LogLevel.Warn);
+        return json;
+    }
+
+    /// <summary>建立連線逾時後以新 client 重試成功的累計次數（測試與診斷用；只增不減）。</summary>
+    private int _connectRetriesSucceeded;
+    internal int ConnectRetriesSucceeded => Volatile.Read(ref _connectRetriesSucceeded);
 
     /// <summary>
     /// 解析一份 table.json 回應並逐列累積（分批模式唯一解析入口）。

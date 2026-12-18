@@ -3735,4 +3735,224 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
         compute.Invoke(service, new object[] { store });
         Assert.Equal(2, service.BusinessScopeComputeCount);
     }
+
+    // ---- 第 86 輪 A1：建立連線逾時以一次性的新 client 重試 ----
+
+    /// <summary>
+    /// 前 <paramref name="silentClients"/> 個建立的 client 連到不回應 TLS 的本機埠（300 毫秒內建立連線逾時），之後的走一般替身。
+    /// 回傳建立過的 client 清單（依建立順序）。
+    /// </summary>
+    private List<PrtgClient> UseSilentClients(PrtgSnapshotHostedService service, LogForesight.Tests.TestDoubles.SilentTcpListener listener,
+        int silentClients, List<SocketsHttpHandler> handlers, string silentScheme = "https", int silentTimeoutSeconds = 5)
+    {
+        var created = new List<PrtgClient>();
+        service.ClientFactory = () =>
+        {
+            lock (created)
+            {
+                PrtgClient client;
+                if (created.Count < silentClients)
+                {
+                    var handler = LogForesight.Tests.TestDoubles.SilentTcpListener.ShortConnectTimeoutHandler(TimeSpan.FromMilliseconds(300));
+                    handlers.Add(handler);
+                    client = new PrtgClient($"{silentScheme}://127.0.0.1:{listener.Port}", "token123", silentTimeoutSeconds, true, handler,
+                        PrtgAuthModes.Token, "", "", "", CreateFixtureBudget());
+                }
+                else
+                {
+                    client = new PrtgClient("https://prtg.example.com", "token123", 30, true, _stubHandler, PrtgAuthModes.Token, "", "", "", CreateFixtureBudget());
+                }
+                created.Add(client);
+                return client;
+            }
+        };
+        return created;
+    }
+
+    [Fact]
+    public async Task A1_建立連線逾時_以新的client重試同一批_該輪成功且不算失敗()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        _stubHandler.OnSend = (req, _) => Task.FromResult(FilteredValues(req.RequestUri!.ToString()));
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        var created = UseSilentClients(service, listener, 1, handlers);
+
+        try
+        {
+            await service.TickAsync();
+
+            Assert.Equal(0, service.GetStatus().ConsecutiveFailures);
+            Assert.Equal(1, service.GetStatus().LastSensorCount);
+            Assert.Single(SnapshotUrls());
+            Assert.Equal(1, service.ConnectRetriesSucceeded);
+            Assert.True(created.Count >= 2);
+            Assert.NotSame(created[0], created[1]);
+            // 重試用的 client 用完就釋放
+            var disposed = await Assert.ThrowsAnyAsync<Exception>(() => created[1].GetJsonAsync("api/table.json?content=devices", CancellationToken.None));
+            Assert.True(IsDisposedFailure(disposed), disposed.ToString());
+            Assert.Contains(Outputs(service), l => l.Contains("已改用新的連線重試成功"));
+        }
+        finally
+        {
+            foreach (var h in handlers) h.Dispose();
+        }
+    }
+
+    private static bool IsDisposedFailure(Exception? ex)
+    {
+        for (; ex != null; ex = ex.InnerException)
+            if (ex is ObjectDisposedException) return true;
+        return false;
+    }
+
+    [Fact]
+    public async Task A1_三批並行都建立連線逾時_各自重試成功_共用client沒有被中途釋放()
+    {
+        SetupTargetSensors(ManyTargets(1001, 250));
+        _stubHandler.OnSend = (req, _) => Task.FromResult(FilteredValues(req.RequestUri!.ToString()));
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        UseSilentClients(service, listener, 1, handlers);
+
+        try
+        {
+            await service.TickAsync();
+
+            Assert.Equal(3, service.ConnectRetriesSucceeded);
+            Assert.Equal(3, SnapshotUrls().Count);
+            Assert.Equal(250, service.GetStatus().LastSensorCount);
+            Assert.Equal(0, service.GetStatus().ConsecutiveFailures);
+            Assert.DoesNotContain(Outputs(service), l => l.Contains("批查詢失敗"));
+        }
+        finally
+        {
+            foreach (var h in handlers) h.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task A1_重試仍建立連線逾時_該輪失敗只算一次_只重試一次()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        var created = UseSilentClients(service, listener, 2, handlers);
+
+        try
+        {
+            await service.TickAsync();
+
+            Assert.Equal(1, service.GetStatus().ConsecutiveFailures);
+            Assert.Equal(0, service.ConnectRetriesSucceeded);
+            Assert.Equal(2, created.Count);
+            Assert.Empty(SnapshotUrls());
+        }
+        finally
+        {
+            foreach (var h in handlers) h.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task A1_等候回應逾時_不重試()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        // http：連線一建立就算完成，之後不回應，1 秒後是等候回應逾時
+        var created = UseSilentClients(service, listener, 1, handlers, silentScheme: "http", silentTimeoutSeconds: 1);
+
+        try
+        {
+            await service.TickAsync();
+
+            Assert.Equal(1, service.GetStatus().ConsecutiveFailures);
+            Assert.Single(created);
+            Assert.Empty(SnapshotUrls());
+        }
+        finally
+        {
+            foreach (var h in handlers) h.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(401)]
+    public async Task A1_HTTP錯誤狀態與認證失敗_不重試(int status)
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        _stubHandler.OnSend = (_, _) => Task.FromResult(JsonResponse("{}", (HttpStatusCode)status));
+        var service = CreateService();
+        var created = 0;
+        service.ClientFactory = () =>
+        {
+            Interlocked.Increment(ref created);
+            return new PrtgClient("https://prtg.example.com", "token123", 30, true, _stubHandler, PrtgAuthModes.Token, "", "", "", CreateFixtureBudget());
+        };
+
+        await service.TickAsync();
+
+        Assert.Equal(1, service.GetStatus().ConsecutiveFailures);
+        Assert.Single(SnapshotUrls());
+        Assert.Equal(1, created);
+        Assert.Equal(0, service.ConnectRetriesSucceeded);
+    }
+
+    [Fact]
+    public async Task A1_回應格式不符_不重試()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        _stubHandler.OnSend = (_, _) => Task.FromResult(JsonResponse("[]"));
+        var service = CreateService();
+
+        await service.TickAsync();
+
+        Assert.Equal(1, service.GetStatus().ConsecutiveFailures);
+        Assert.Single(SnapshotUrls());
+        Assert.Equal(0, service.ConnectRetriesSucceeded);
+    }
+
+    [Fact]
+    public async Task A1_重試成功只寫Warn不寫Error_整輪失敗仍寫Error()
+    {
+        var target = new NLog.Targets.MemoryTarget("a1-memory") { Layout = "${level}|${message}" };
+        var config = NLog.LogManager.Configuration ?? new NLog.Config.LoggingConfiguration();
+        var rule = new NLog.Config.LoggingRule("*PrtgSnapshotHostedService*", NLog.LogLevel.Warn, target);
+        config.AddTarget(target);
+        config.LoggingRules.Add(rule);
+        NLog.LogManager.Configuration = config;
+        try
+        {
+            SetupTargetSensors(new[] { (501L, "Ping") });
+            _stubHandler.OnSend = (req, _) => Task.FromResult(FilteredValues(req.RequestUri!.ToString()));
+            using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+            var handlers = new List<SocketsHttpHandler>();
+            var service = CreateService();
+            UseSilentClients(service, listener, 1, handlers);
+            try
+            {
+                await service.TickAsync();
+            }
+            finally
+            {
+                foreach (var h in handlers) h.Dispose();
+            }
+
+            var mine = target.Logs.Where(l => l.Contains("建立連線逾時") || l.Contains("PRTG 快照執行失敗")).ToList();
+            Assert.Contains(mine, l => l.StartsWith("Warn|") && l.Contains("已改用新的連線重試成功"));
+            Assert.DoesNotContain(mine, l => l.StartsWith("Error|"));
+        }
+        finally
+        {
+            config.LoggingRules.Remove(rule);
+            config.RemoveTarget("a1-memory");
+            NLog.LogManager.Configuration = config;
+        }
+    }
 }
