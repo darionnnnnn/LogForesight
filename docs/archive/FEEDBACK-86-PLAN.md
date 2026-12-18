@@ -410,6 +410,8 @@
 - **全量測試（macOS，2026-12-19）**：總計 13,646，13,613 通過／1 失敗／32 略過，4 分 31 秒。唯一失敗是 `ExternalCallLimitTests.快照_設定不變連續兩輪只建一次client`（守著被 A2 推翻的重用契約，規劃遺漏，見 A2 列）；改寫後定向重跑 `ExternalCallLimitTests|PrtgSnapshotHostedServiceTests.A` 22 通過。改寫的只有該測試，沒有再跑一次全量（只改了一個測試的斷言，定向已涵蓋）。
   與基線比：macOS 13,556 → 13,614 通過（+58，本輪新增測試），略過 32 不變。Windows 全量未跑。
 - **未驗證**：Windows 上關閉憑證下載後建立憑證鏈不連外、Windows 測試主機以 `SourceRevisionId` 發行、測試主機上建立連線逾時是否消失——都屬第 11 節上線後觀察。
-- **版號**：維持 1.0.86.0；本輪收官的補測與文件修正沒有改產品程式，第四碼由收尾依規則檢查。
+- **版號**：1.0.86.1（實作方自查修正加 1 次修訂）。
+- **實作方自查（2026-12-19）**：逐段比對 diff 與規劃、追原因碼的全部消費端（健康頁、PRTG 維護頁、校準匯出、診斷匯出）、client 取用點都在作業範圍內、`IsSuspicious` 只有一個呼叫端、passhash 每次作業重取已列入成本、診斷 blob 多出的原因碼遠低於 4 MiB 上限，沒有發現行為缺陷。修正三處文字：`_operationClient` 上方殘留舊「重用中的 client」摘要（同一欄位兩個 `<summary>`）、`CurrentClient` 與 `SettingsBoundClient` 的註解仍把快照服務列為重用者；說明書 `22-system-health.ai.md` 補「狀態變更不參與擷取可疑」。定向 `HelpContentServiceTests|HelpWritingGuide|DocNarrativeGuard|PrtgSnapshotHostedServiceTests|SettingsBoundClient` 183 通過。
+  已知取捨（不改）：建立連線逾時重試成功、但回應沒通過哨兵檢查時，該批同時記「重試成功」與「其他原因」——重試成功指的是連線，批次失敗另計。
 - **給體檢的重點**：`PrtgClient.IsConnectPhaseTimeout` 的判準（2026-12 實作定案推翻了經過時間下限，理由在 A1 定案）；`FetchFilteredAsync` 重試與共用 client 的互動；`RecordBatchCounts` 併入原因碼後「一輪只寫一次 blob」的既有測試；匯出 `schemaVersion` 3 的消費端。
 

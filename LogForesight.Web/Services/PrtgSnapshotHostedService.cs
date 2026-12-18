@@ -188,8 +188,6 @@ public class PrtgSnapshotHostedService : BackgroundService
 
     internal Func<PrtgClient>? ClientFactory { get; set; }
 
-    /// <summary>重用中的 PRTG client：設定指紋不同才換新的、換掉的舊 client 立即釋放（見 <see cref="GetClient"/>）。
-    /// 只由 ExecuteAsync 的單一迴圈使用，換 client 時沒有進行中的請求，所以不需要寬限期。</summary>
     /// <summary>
     /// 本次作業（一輪快照或一次輪外範圍工作，<see cref="WithOperationScopeAsync"/>）的 PRTG client：作業內第一次取用時建立、作業結束就釋放。
     /// 不跨作業重用：15 分鐘的輪距下池內連線早已閒置回收，重用省不到連線；測試主機上沿用的 client 曾每隔一輪在建立連線時逾時（第 86 輪）。
@@ -198,7 +196,7 @@ public class PrtgSnapshotHostedService : BackgroundService
     private PrtgClient? _operationClient;
     private Action? _operationCheckpoint;
 
-    /// <summary>目前重用中的 client（診斷與測試讀取；不觸發重建）。</summary>
+    /// <summary>本次作業的 client（沒有進行中的作業時為 null；診斷與測試讀取，不觸發建立）。</summary>
     internal PrtgClient? CurrentClient => _operationClient;
     internal IRunConsole? Console { get; set; }
     internal Func<DateTime> Now { get; set; } = () => DateTime.Now;
