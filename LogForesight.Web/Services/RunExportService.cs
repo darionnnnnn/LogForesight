@@ -75,7 +75,7 @@ public sealed class RunExportService : IRunExportService
 {
     private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
 
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     // 訊號等級（排序用）
     private const int RankWarn = 1;
@@ -141,6 +141,9 @@ public sealed class RunExportService : IRunExportService
     private readonly PrtgValueGapFillStatusProvider? _valueGapFill;
     private readonly SiteContinuityStore? _siteContinuity;
 
+    /// <summary>快照逐小時診斷（<see cref="PrtgSnapshotDiagnosticsService.ReadRecent"/>；null＝沒有接上）</summary>
+    private readonly Func<DateTime, int, IReadOnlyList<PrtgSnapshotHourDiagnostic>>? _snapshotHours;
+
     /// <summary>SQLite 原生堆讀取（匯出 meta.memory 用；null＝不讀，例如測試）</summary>
     private readonly Func<(long? Used, long? Highwater)>? _sqliteHeap;
 
@@ -150,8 +153,10 @@ public sealed class RunExportService : IRunExportService
         RunExportLimits? limits = null, Func<(long? Used, long? Highwater)>? sqliteHeap = null,
         UpgradeMechanismRegistry? upgradeMechanisms = null, DashboardBodyTimings? dashboardTimings = null,
         PrtgValueGapFillStatusProvider? valueGapFill = null,
-        SiteContinuityStore? siteContinuity = null)
+        SiteContinuityStore? siteContinuity = null,
+        Func<DateTime, int, IReadOnlyList<PrtgSnapshotHourDiagnostic>>? snapshotHours = null)
     {
+        _snapshotHours = snapshotHours;
         _siteContinuity = siteContinuity;
         _valueGapFill = valueGapFill;
         _upgradeMechanisms = upgradeMechanisms;
@@ -503,6 +508,7 @@ public sealed class RunExportService : IRunExportService
             var dashboardTimings = BuildDashboardTimings();
             var valueGapFill = BuildPrtgValueGapFill();
             var siteContinuity = BuildSiteContinuity();
+            var snapshotHours = BuildPrtgSnapshotHours(settings.PrtgEnabled);
 
             // 5. meta 最後組：代號數量要等所有遮罩都做完
             var meta = new RunExportMetaDto
@@ -553,7 +559,8 @@ public sealed class RunExportService : IRunExportService
                 UpgradeMechanisms = upgradeMechanisms,
                 DashboardBodyTimings = dashboardTimings,
                 PrtgValueGapFill = valueGapFill,
-                SiteContinuity = siteContinuity
+                SiteContinuity = siteContinuity,
+                PrtgSnapshotHours = snapshotHours
             };
 
             // 6. 序列化 → 結果掃描（guide 是程式寫死的說明，不進掃描；其餘全掃，只掃值）→ 輸出
@@ -874,6 +881,28 @@ public sealed class RunExportService : IRunExportService
                 LastHeartbeatAt = Ts(state.LastHeartbeatAt),
                 Downtimes7d = downtimes,
                 DowntimeMinutes7d = SiteContinuity.DowntimeMinutes(state.Events, _now, TimeSpan.FromDays(7))
+            };
+        }
+
+        /// <summary>快照近 24 個完整小時的診斷：與健康頁快照卡同一個讀取點；沒接上或 PRTG 擷取未啟用時 attached 為 false</summary>
+        private ExportPrtgSnapshotHoursDto BuildPrtgSnapshotHours(bool prtgEnabled)
+        {
+            if (_s._snapshotHours == null || !prtgEnabled) return new ExportPrtgSnapshotHoursDto();
+            return new ExportPrtgSnapshotHoursDto
+            {
+                Attached = true,
+                Hours = _s._snapshotHours(_now, 24).OrderBy(h => h.Hour).Select(h => new ExportPrtgSnapshotHourDto
+                {
+                    Hour = Ts(h.Hour),
+                    Recorded = h.Recorded,
+                    Targets = h.Targets,
+                    Attempts = h.Attempts,
+                    Successes = h.Successes,
+                    Skips = h.Skips,
+                    ExpectedPause = h.IsExpectedPause,
+                    ReasonCodes = h.ReasonCodes.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                        .Select(kv => new ExportReasonCountDto(Lit(kv.Key), kv.Value)).ToList()
+                }).ToList()
             };
         }
 
@@ -1540,6 +1569,7 @@ public sealed class RunExportService : IRunExportService
             "【儀表板分段耗時】dashboardBodyTimings 記錄儀表板摘要主體「未命中快取」時的計算耗時，單位一律毫秒，行程重啟歸零；命中快取不計。misses 是未命中次數，overall 是整段、stages 是各段（avgMs 平均、maxMs 最大、lastMs 最近一次）；overall.maxVisibleHosts 與 maxDays 是最大那一次當時的可見主機數與查詢天數。count 為 0 時耗時欄是 null（沒量過，不是 0 毫秒）；attached 為 false 代表匯出服務沒有接上統計。各段加總小於 overall，差額是段與段之間未量測的程式碼。",
             "【站台連續性】siteContinuity 與健康頁「站台連續性」是同一份紀錄：processStartedAt 是目前行程的啟動時刻、lastHeartbeatAt 是最後一次心跳（每 5 分鐘一次），downtimes7d 是近 7 日的停機時段（兩次心跳相隔超過 15 分鐘即記一筆，行程重啟與主機睡眠都算），downtimeMinutes7d 是落在近 7 日內的合計分鐘數；停機期間沒有排程、快照與心跳，那段時間的資料缺口不是 PRTG 的問題。attached 為 false 代表匯出服務沒有接上這份紀錄。",
             "【PRTG 數值缺口補抓】prtgValueGapFill 與 PRTG 維護頁「鏡像狀態」的「數值缺口補抓」是同一份數字：paused 是否暫停（沒有缺口不算暫停；PRTG 未啟用、連線設定不齊、白名單為空也記為暫停，code 分別是 prtg-disabled、connection-not-configured、whitelist-empty，屬設定狀態不是故障；剛啟動尚未檢查是 code＝starting）、code／text 是狀態代碼與原因文字、intervalMinutes 目前檢查間隔（失敗後加倍，上限 60）、pausedSince 暫停起始、lastScanAt 最近掃描時刻、pendingGaps 待補缺口數（null＝尚未掃描，0＝掃過沒有缺口）、stoppedSensors 停止回報的感測器數、filledLast24h／stillShortLast24h 近 24 小時補回與確認無資料的缺口數、isHeavy 待補超過 1,440 個（建議改用歷史回填）、estimatedHours 量大時以每分鐘補 1 個估計的補完小時數。只有計數與原因文字，不含感測器名稱或編號；attached 為 false 代表匯出服務沒有接上補抓狀態。",
+            "【PRTG 數值快照】prtgSnapshotHours 與健康頁「PRTG 即時快照」卡讀同一份逐小時診斷：hours 是近 24 個完整小時（由舊到新），每小時 attempts／successes 是查詢批數與成功批數（一批最多 100 顆感測器）、targets 是目標感測器數、skips 是跳過的輪數、expectedPause 為 true 代表這個小時是預期中的暫停（夜間取數的 PRTG 階段、結構同步、歷史回填、維護時段），recorded 為 false 代表這個小時沒有任何紀錄（站台沒在跑），計數為 0 不代表成功或失敗。reasonCodes 是原因碼與次數：prtg-connect-timeout＝與 PRTG 建立連線逾時（請求還沒送到 PRTG，已換新連線重試一次仍失敗）、prtg-response-timeout＝等候 PRTG 回應逾時、prtg-transport＝連不上 PRTG、prtg-http-status＝PRTG 回應錯誤狀態、prtg-credential＝PRTG 認證失敗、prtg-other＝其他原因（含回應格式不符）、prtg-connect-retried-ok＝建立連線逾時後換新連線重試成功（不是失敗）；其餘是跳過原因與 snapshot-window-incomplete（一輪沒能在採樣間隔內完成）。attached 為 false 代表匯出服務沒有接上快照診斷，或 PRTG 擷取未啟用。",
             "【數字】小數一律四捨五入到第 4 位；陣列順序固定，同一份資料重複匯出內容相同（exportedAt 與 meta.memory 除外）。"
         };
     }

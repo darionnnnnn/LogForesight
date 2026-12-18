@@ -189,7 +189,7 @@ public class RunExportServiceTests
             Assert.Equal(DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), rows[^1].G("date").GetString());
             Assert.Equal(DateTime.Today.ToString("yyyy-MM-dd"), rows[^1].G("runDate").GetString());
             Assert.Equal(BatchRun.PrtgOutcomePartial, rows[^1].G("prtgOutcome").GetString());
-            Assert.Equal(2, root.G("meta").G("schemaVersion").GetInt32());
+            Assert.Equal(3, root.G("meta").G("schemaVersion").GetInt32());
             var guideText = string.Join('\n', root.G("guide").L().Select(x => x.GetString()));
             Assert.Contains("dailyHealth 的 date 是「資料日」", guideText);
             Assert.DoesNotContain("D 對應 D-1", guideText);
@@ -1696,5 +1696,109 @@ public class RunExportServiceTests
         Assert.Equal(60, downtimes[0].G("minutes").GetInt32());
         Assert.Equal(60, site.G("downtimeMinutes7d").GetInt32());
         Assert.DoesNotContain("SRV-SECRET-NAME", System.Text.Encoding.UTF8.GetString(result.Bytes));
+    }
+
+    // ---- 第 86 輪 B2：PRTG 數值快照逐小時診斷 ----
+
+    private static (RunExportService Service, DateTime Hour) SnapshotExport(RunExportHarness h, bool prtgEnabled, bool attach = true)
+    {
+        h.Settings.Update(x => x.PrtgEnabled = prtgEnabled);
+        var store = new PrtgSnapshotDiagnosticsStore(h.Fx.Blob("prtg_snapshot_diagnostics_v1"));
+        var reader = new PrtgSnapshotDiagnosticsService(store);
+        var now = DateTime.Now;
+        var lastComplete = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0).AddHours(-1);
+        store.RecordBatchCounts(lastComplete.AddMinutes(5), 4, 2, 120, new Dictionary<string, int>
+        {
+            [PrtgSnapshotFailureReasons.ConnectTimeout] = 1,
+            [PrtgSnapshotFailureReasons.ConnectRetriedOk] = 1,
+            [PrtgSnapshotFailureReasons.HttpStatus] = 1
+        });
+        store.Record(lastComplete.AddHours(-1).AddMinutes(1), "skip", "結構同步執行中，暫停快照", 120,
+            reasonCode: PrtgSnapshotSkipReasonCodes.StructureSyncActive);
+        var service = new RunExportService(h.Runs, h.Monitor, h.Settings, h.Schedule, h.Hosts, h.Records, () => h.Factory.Create(),
+            snapshotHours: attach ? reader.ReadRecent : null);
+        return (service, lastComplete);
+    }
+
+    [Fact]
+    public void B2_1_匯出帶出快照近24個完整小時_沒有紀錄的小時寫recorded_false()
+    {
+        using var h = new RunExportHarness();
+        var (service, lastHour) = SnapshotExport(h, prtgEnabled: true);
+
+        using var doc = JsonDocument.Parse(service.Build(14, CancellationToken.None).Bytes);
+        var section = doc.RootElement.G("prtgSnapshotHours");
+        Assert.True(section.G("attached").GetBoolean());
+        var hours = section.G("hours").L();
+        Assert.Equal(24, hours.Count);
+
+        var last = hours[^1];
+        Assert.Equal(lastHour.ToString("yyyy-MM-dd'T'HH:mm:ss"), last.G("hour").GetString());
+        Assert.True(last.G("recorded").GetBoolean());
+        Assert.Equal((4, 2, 120), (last.G("attempts").GetInt32(), last.G("successes").GetInt32(), last.G("targets").GetInt32()));
+        Assert.False(last.G("expectedPause").GetBoolean());
+        var codes = last.G("reasonCodes").L().Select(c => (c.G("code").GetString(), c.G("count").GetInt32())).ToList();
+        Assert.Equal(new[]
+        {
+            (PrtgSnapshotFailureReasons.ConnectRetriedOk, 1),
+            (PrtgSnapshotFailureReasons.ConnectTimeout, 1),
+            (PrtgSnapshotFailureReasons.HttpStatus, 1)
+        }, codes);
+
+        var paused = hours[^2];
+        Assert.True(paused.G("expectedPause").GetBoolean());
+        Assert.Equal(1, paused.G("skips").GetInt32());
+
+        var missing = hours[0];
+        Assert.False(missing.G("recorded").GetBoolean());
+        Assert.Equal(0, missing.G("attempts").GetInt32());
+        Assert.Empty(missing.G("reasonCodes").L());
+    }
+
+    [Fact]
+    public void B2_2_PRTG未啟用或沒接上時_attached為false且沒有小時()
+    {
+        using (var h = new RunExportHarness())
+        {
+            var (service, _) = SnapshotExport(h, prtgEnabled: false);
+            using var doc = JsonDocument.Parse(service.Build(14, CancellationToken.None).Bytes);
+            Assert.False(doc.RootElement.G("prtgSnapshotHours").G("attached").GetBoolean());
+            Assert.Empty(doc.RootElement.G("prtgSnapshotHours").G("hours").L());
+        }
+        using (var h = new RunExportHarness())
+        {
+            var (service, _) = SnapshotExport(h, prtgEnabled: true, attach: false);
+            using var doc = JsonDocument.Parse(service.Build(14, CancellationToken.None).Bytes);
+            Assert.False(doc.RootElement.G("prtgSnapshotHours").G("attached").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public void B2_2_同一份資料重複匯出_快照節內容相同()
+    {
+        using var h = new RunExportHarness();
+        var (service, _) = SnapshotExport(h, prtgEnabled: true);
+        string Section()
+        {
+            using var doc = JsonDocument.Parse(service.Build(14, CancellationToken.None).Bytes);
+            return doc.RootElement.G("prtgSnapshotHours").GetRawText();
+        }
+        var first = Section();
+        var second = Section();
+        // 跨整點時近 24 小時的窗口會位移一小時；只有同一小時內的兩次匯出可比
+        if (DateTime.Now.Minute == 59 && DateTime.Now.Second > 50) return;
+        Assert.Equal(first, second);
+    }
+
+    [Fact]
+    public void B2_3_結構版本為3_guide有快照段落_新節不經遮罩也沒有代號()
+    {
+        using var h = new RunExportHarness();
+        var (service, _) = SnapshotExport(h, prtgEnabled: true);
+        using var doc = JsonDocument.Parse(service.Build(14, CancellationToken.None).Bytes);
+        Assert.Equal(3, doc.RootElement.G("meta").G("schemaVersion").GetInt32());
+        Assert.Contains(doc.RootElement.G("guide").L(), g => g.GetString()!.StartsWith("【PRTG 數值快照】prtgSnapshotHours"));
+        var raw = doc.RootElement.G("prtgSnapshotHours").GetRawText();
+        Assert.DoesNotMatch(new Regex(@"(host|user|ip|secret|domain|sentinel)-\d{3}"), raw);
     }
 }
