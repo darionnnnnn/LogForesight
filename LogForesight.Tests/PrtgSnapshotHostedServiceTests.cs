@@ -3240,6 +3240,32 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A2_輪外範圍工作結束後client已釋放()
+    {
+        const long device = 740;
+        SeedManualBusinessDevice(device);
+        SetupOkDevices(new long[] { 10 });
+        SeedCurrentMappedSensors();
+        SeedCompletedMappedQueueRows(DateTime.Today);
+        _backend.PrtgStore().UpsertSensorsAndEnqueueRecentStateChanges(new[]
+        {
+            new PrtgSensorRow { Objid = 741, DeviceObjid = device, Name = "Ping", SensorType = "ping" }
+        }, DateTime.Now, NewRecentStateQueueItem(device, DateTime.Today));
+        _stubHandler.OnSend = (request, _) => Task.FromResult(request.RequestUri!.Query.Contains("content=messages", StringComparison.Ordinal)
+            ? JsonResponse("{\"treesize\":0,\"messages\":[]}")
+            : JsonResponse("{\"treesize\":0,\"sensors\":[]}"));
+        var service = CreateService();
+        var created = CountingClients(service);
+
+        await service.ScopeRefreshTickAsync();
+
+        Assert.Contains(_stubHandler.RequestedUrls, url => url.Contains($"id={device}", StringComparison.Ordinal));
+        Assert.Single(created);
+        Assert.Null(service.CurrentClient);
+        await AssertDisposedAsync(created[0]);
+    }
+
+    [Fact]
     public async Task A2_站台關閉時釋放作業外遺留的client()
     {
         var service = CreateService();
@@ -3917,6 +3943,30 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
             Assert.Equal(0, service.ConnectRetriesSucceeded);
             Assert.Equal(2, created.Count);
             Assert.Empty(SnapshotUrls());
+        }
+        finally
+        {
+            foreach (var h in handlers) h.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task A1_建立連線途中該輪被取消_不重試()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        var created = UseSilentClients(service, listener, 2, handlers);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));   // 早於 300 毫秒的連線逾時
+
+        try
+        {
+            try { await service.TickAsync(cts.Token); }
+            catch (OperationCanceledException) { }
+
+            Assert.Single(created);
+            Assert.Equal(0, service.ConnectRetriesSucceeded);
         }
         finally
         {
