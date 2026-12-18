@@ -750,6 +750,9 @@ public class PrtgSnapshotHostedService : BackgroundService
         // 已知差異：輪中途查看診斷頁時，本輪的嘗試數要到輪末才出現；行程在輪中途崩潰時該輪的嘗試數不記入（診斷本來就是盡力而為）。
         var attempts = 0;
         var successes = 0;
+        // 各批的失敗原因碼（含重試成功），與計數同一次寫入
+        var reasonCodes = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        void CountReason(string code) => reasonCodes.AddOrUpdate(code, 1, (_, n) => n + 1);
         try
         {
             var client = GetClient(settings);
@@ -777,6 +780,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                         catch (PrtgClientException connectTimeout) when (connectTimeout.IsConnectPhase && !batchToken.IsCancellationRequested)
                         {
                             json = await RetryWithFreshClientAsync(settings, url, batchToken);
+                            CountReason(PrtgSnapshotFailureReasons.ConnectRetriedOk);
                         }
                         // count=batch+1 是哨兵：回應不是恰好要求的那一組 objid（例如 PRTG 忽略 filter_objid 回整站）就整批不收。
                         PrtgSnapshotCapacityResponseValidator.Validate(json, batch);
@@ -792,6 +796,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                     catch (Exception ex)
                     {
                         Interlocked.Increment(ref failedBatches);
+                        CountReason(PrtgSnapshotFailureReasons.For(ex));
                         lastError = ex;
                     }
                 });
@@ -810,7 +815,11 @@ public class PrtgSnapshotHostedService : BackgroundService
 
             if (failedBatches > 0)
             {
-                WriteOutput($"[PRTG快照] {failedBatches} 批查詢失敗，其餘已取得", LogLevel.Warn);
+                var causes = string.Join("、", reasonCodes
+                    .Where(kv => kv.Key != PrtgSnapshotFailureReasons.ConnectRetriedOk)
+                    .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                    .Select(kv => $"{PrtgSnapshotAlert.ReasonLabel(kv.Key)} {kv.Value} 批"));
+                WriteOutput($"[PRTG快照] {failedBatches} 批查詢失敗（{causes}），其餘已取得", LogLevel.Warn);
             }
 
             // 取不齊只比對成功的批次：失敗批次已在上一行出聲，不重複算成「缺」
@@ -822,7 +831,8 @@ public class PrtgSnapshotHostedService : BackgroundService
         }
         finally
         {
-            RecordDiagnosticBatchCounts(now, Volatile.Read(ref attempts), Volatile.Read(ref successes), targets.Count);
+            RecordDiagnosticBatchCounts(now, Volatile.Read(ref attempts), Volatile.Read(ref successes), targets.Count,
+                reasonCodes.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal));
         }
     }
 
@@ -1798,10 +1808,11 @@ public class PrtgSnapshotHostedService : BackgroundService
         catch (Exception ex) { Log.Warn(ex, "PRTG 快照診斷統計寫入失敗（不影響取樣）"); }
     }
 
-    private void RecordDiagnosticBatchCounts(DateTime at, int attempts, int successes, int targets)
+    private void RecordDiagnosticBatchCounts(DateTime at, int attempts, int successes, int targets,
+        IReadOnlyDictionary<string, int>? reasonCodes = null)
     {
         if (attempts == 0 && successes == 0) return;
-        try { _diagnosticsStore.RecordBatchCounts(at, attempts, successes, targets); }
+        try { _diagnosticsStore.RecordBatchCounts(at, attempts, successes, targets, reasonCodes); }
         catch (Exception ex) { Log.Warn(ex, "PRTG 快照診斷統計寫入失敗（不影響取樣）"); }
     }
 

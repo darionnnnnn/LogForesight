@@ -4022,4 +4022,72 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
             NLog.LogManager.Configuration = config;
         }
     }
+
+    // ---- 第 86 輪 B1：每批失敗原因寫進該小時診斷 ----
+
+    private IReadOnlyDictionary<string, int> HourReasonCodes(DateTime now) =>
+        ReadSnapshotDiagnostics(now).Hour?.ReasonCodes ?? new Dictionary<string, int>();
+
+    [Fact]
+    public async Task B1_重試後仍建立連線逾時_該小時記建立連線逾時一次_沒有重試成功()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        var now = DateTime.Now;
+        service.Now = () => now;
+        UseSilentClients(service, listener, 2, handlers);
+        try { await service.TickAsync(); }
+        finally { foreach (var h in handlers) h.Dispose(); }
+
+        var codes = HourReasonCodes(now);
+        Assert.Equal(1, codes.GetValueOrDefault(PrtgSnapshotFailureReasons.ConnectTimeout));
+        Assert.False(codes.ContainsKey(PrtgSnapshotFailureReasons.ConnectRetriedOk));
+        Assert.False(codes.ContainsKey(PrtgSnapshotFailureReasons.ResponseTimeout));
+    }
+
+    [Fact]
+    public async Task B1_一輪兩批一批HTTP500_記錯誤狀態一次_成功一批_輸出行帶原因()
+    {
+        SetupTargetSensors(ManyTargets(1001, 150));
+        _stubHandler.OnSend = (req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            return Task.FromResult(FilterObjids(url).Contains(1001L)
+                ? JsonResponse("{}", HttpStatusCode.InternalServerError)
+                : FilteredValues(url));
+        };
+        var service = CreateService();
+        var now = DateTime.Now;
+        var targets = Enumerable.Range(1001, 150).Select(i => (long)i).ToList();
+
+        await InvokeFetchFilteredAsync(service, _settingsStore.Get(), targets, now, CancellationToken.None);
+
+        var hour = ReadSnapshotDiagnostics(now).Hour!;
+        Assert.Equal((2, 1), (hour.Attempts, hour.Successes));
+        Assert.Equal(1, hour.ReasonCodes.GetValueOrDefault(PrtgSnapshotFailureReasons.HttpStatus));
+        Assert.Single(hour.ReasonCodes);
+        Assert.Contains(Outputs(service), l => l.Contains("1 批查詢失敗（PRTG 回應錯誤狀態 1 批）"));
+    }
+
+    [Fact]
+    public async Task B1_重試成功_記重試成功一次_不記建立連線逾時_嘗試與成功各加一()
+    {
+        SetupTargetSensors(new[] { (501L, "Ping") });
+        _stubHandler.OnSend = (req, _) => Task.FromResult(FilteredValues(req.RequestUri!.ToString()));
+        using var listener = new LogForesight.Tests.TestDoubles.SilentTcpListener();
+        var handlers = new List<SocketsHttpHandler>();
+        var service = CreateService();
+        var now = DateTime.Now;
+        service.Now = () => now;
+        UseSilentClients(service, listener, 1, handlers);
+        try { await service.TickAsync(); }
+        finally { foreach (var h in handlers) h.Dispose(); }
+
+        var hour = ReadSnapshotDiagnostics(now).Hour!;
+        Assert.Equal((1, 1), (hour.Attempts, hour.Successes));
+        Assert.Equal(1, hour.ReasonCodes.GetValueOrDefault(PrtgSnapshotFailureReasons.ConnectRetriedOk));
+        Assert.False(hour.ReasonCodes.ContainsKey(PrtgSnapshotFailureReasons.ConnectTimeout));
+    }
 }

@@ -1332,7 +1332,10 @@ function renderSnapshotDiagnostics(hours) {
             { title: '快照寫入', render: row => formatNumber(row.availableValues) },
             { title: '成功／嘗試', render: row => `${formatNumber(row.successes)} / ${formatNumber(row.attempts)}` },
             { title: '跳過／寫入失敗', render: row => `${formatNumber(row.skips)} / ${formatNumber(row.writeFailures)}` },
-            { title: '原因', render: row => Object.entries(row.reasons ?? {}).map(([reason, count]) => `${reason} (${formatNumber(count)})`).join('、') || '—' },
+            { title: '原因', render: row => [
+                ...Object.entries(row.reasons ?? {}).map(([reason, count]) => `${reason} (${formatNumber(count)})`),
+                ...(row.failures ?? []).map(f => `${f.label} (${formatNumber(f.count)})`)
+            ].join('、') || '—' },
             { title: '建議檢查', render: row => snapshotNextSteps[row.state] ?? snapshotNextSteps.unknown }
         ],
         rows: hours,

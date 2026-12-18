@@ -315,6 +315,42 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public void B1_8_沒有原因碼的舊診斷讀得進來_批次計數連同失敗原因累加後可再寫入()
+    {
+        const string legacy = """
+            {"Hours":[{"Hour":"2026-12-18T10:00:00","Targets":1,"Attempts":2,"Successes":1,
+            "Skips":0,"WriteFailures":0,"Sampled":0,"Reasons":{}}]}
+            """;
+        _backend.Blob("prtg_snapshot_diagnostics_v1").Mutate<bool>(_ => (legacy, true));
+        var at = new DateTime(2026, 12, 18, 10, 20, 0);
+
+        NewStore().RecordBatchCounts(at, 1, 0, 1, new Dictionary<string, int> { [PrtgSnapshotFailureReasons.ConnectTimeout] = 1 });
+        NewStore().RecordBatchCounts(at.AddMinutes(15), 1, 1, 1, new Dictionary<string, int>
+        {
+            [PrtgSnapshotFailureReasons.ConnectTimeout] = 1,
+            [PrtgSnapshotFailureReasons.ConnectRetriedOk] = 1
+        });
+
+        var row = Assert.Single(NewStore().ReadHours());
+        Assert.Equal((4, 2), (row.Attempts, row.Successes));
+        Assert.Equal(2, row.ReasonCodes[PrtgSnapshotFailureReasons.ConnectTimeout]);
+        Assert.Equal(1, row.ReasonCodes[PrtgSnapshotFailureReasons.ConnectRetriedOk]);
+        var recent = NewReader().ReadRecent(new DateTime(2026, 12, 18, 11, 0, 0), 1).Single();
+        Assert.Equal(2, recent.ReasonCodes[PrtgSnapshotFailureReasons.ConnectTimeout]);
+    }
+
+    [Fact]
+    public void B1_8_原因碼超過長度上限_整筆不寫()
+    {
+        var at = new DateTime(2026, 12, 18, 10, 0, 0);
+        NewStore().RecordBatchCounts(at, 1, 1, 1);
+        var version = _backend.Blob("prtg_snapshot_diagnostics_v1").ReadVersion();
+        Assert.Throws<InvalidDataException>(() => NewStore().RecordBatchCounts(at, 1, 0, 1,
+            new Dictionary<string, int> { [new string('x', 4097)] = 1 }));
+        Assert.Equal(version, _backend.Blob("prtg_snapshot_diagnostics_v1").ReadVersion());
+    }
+
+    [Fact]
     public void 穩定代碼略過每小時只計一次且診斷保留中文文案()
     {
         var hour = new DateTime(2026, 9, 23, 10, 0, 0);

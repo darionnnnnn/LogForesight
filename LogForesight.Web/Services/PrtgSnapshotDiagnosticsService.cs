@@ -16,6 +16,37 @@ public static class PrtgSnapshotSkipReasonCodes
     public const string MaintenanceConfirmed = "maintenance-confirmed";
 }
 
+/// <summary>
+/// 快照單批查詢失敗的原因碼：由 <see cref="For"/> 從 <see cref="PrtgClientException.Kind"/> 與
+/// <see cref="PrtgClientException.IsConnectPhase"/> 得出，不另立分類。一批記一次，寫進該小時診斷的原因碼計數。
+/// </summary>
+public static class PrtgSnapshotFailureReasons
+{
+    public const string ConnectTimeout = "prtg-connect-timeout";
+    public const string ResponseTimeout = "prtg-response-timeout";
+    public const string Transport = "prtg-transport";
+    public const string HttpStatus = "prtg-http-status";
+    public const string Credential = "prtg-credential";
+    public const string Other = "prtg-other";
+
+    /// <summary>建立連線逾時、以新 client 重試成功：不是失敗，只供診斷計數，不當成取樣不足的原因</summary>
+    public const string ConnectRetriedOk = "prtg-connect-retried-ok";
+
+    /// <summary>全部原因碼（含重試成功），依顯示順序。</summary>
+    public static IReadOnlyList<string> All { get; } =
+        [ConnectTimeout, ResponseTimeout, Transport, HttpStatus, Credential, Other, ConnectRetriedOk];
+
+    /// <summary>一批查詢最終失敗的原因碼（建立連線逾時重試後仍失敗時，看的是重試那次的例外）。</summary>
+    public static string For(Exception ex) => ex is not LogForesight.Core.PrtgClientException prtg ? Other : prtg.Kind switch
+    {
+        LogForesight.Core.PrtgFailureKind.Timeout => prtg.IsConnectPhase ? ConnectTimeout : ResponseTimeout,
+        LogForesight.Core.PrtgFailureKind.Transport => Transport,
+        LogForesight.Core.PrtgFailureKind.HttpStatus => HttpStatus,
+        LogForesight.Core.PrtgFailureKind.Credential => Credential,
+        _ => Other
+    };
+}
+
 /// <summary>AvailableValues is the persisted snapshot write count; it may double-count retries and proves no per-sensor coverage.</summary>
 public sealed record PrtgSnapshotHourDiagnostic(DateTime Hour, PrtgSnapshotHourState State,
     int Targets, int AvailableValues, int Attempts, int Successes, int Skips, int WriteFailures,

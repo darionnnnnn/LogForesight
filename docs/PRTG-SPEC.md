@@ -177,7 +177,9 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   **不再靜默**：待寫檔停止時診斷小時狀態為 `stopped`（目標數未知記 -1、顯示「未知」，不再顯示「無目標」）；系統健康 PRTG 快照卡在保守策略下「停止」立即警示、「目標非空卻超過 6 小時沒有成功取樣」（從啟動與最近成功取晚者起算）也警示，
   **取樣不足**也警示（狀態 `low-sampling`）：近 24 小時內，成功輪數低於期望的 75%（`LowSamplingRoundRatio`；成功輪數＝成功批次 ÷ ⌈目標數 ÷ 100⌉，期望＝每小時採樣輪數）、或沒有診斷紀錄的小時（行程不在，原因「站台未執行」）累計達 6 小時（`LowSamplingHoursThreshold`）；
   依策略預期的讓出（結構同步、回填、夜間 PRTG 階段）與 PRTG 擷取停用的小時不算，第一筆診斷紀錄之前的小時不算。這條與「最近成功時間」無關，站台重啟或歷史值補抓都遮不住。判定單一入口 `PrtgSnapshotAlert.Evaluate`；
-  最常見原因取不足小時的原因碼（沒有原因碼但嘗試批數多於成功批數記 `batch-failed`，都沒有記「取樣輪數不足」），畫面以 `PrtgSnapshotAlert.ReasonLabel` 顯示白話說明、匯出保留原因碼；
+  每批查詢失敗時把原因碼記進該小時診斷（`PrtgSnapshotFailureReasons.For`，由 `PrtgClientException.Kind` 與 `IsConnectPhase` 得出，一批記一次）：`prtg-connect-timeout`（建立連線逾時、重試後仍失敗）、`prtg-response-timeout`、`prtg-transport`、`prtg-http-status`、`prtg-credential`、`prtg-other`；
+  建立連線逾時（請求還沒送到 PRTG）時以一次性的新 client 重試同一批一次，成功記 `prtg-connect-retried-ok`、寫一行 Warn，不算失敗也不當取樣不足的原因。PRTG 維護頁逐小時診斷的「原因」欄列出這些原因與次數（`GET api/prtg-snapshot-diagnostics` 的 `failures`）。
+  最常見原因取不足小時的原因碼（排除 `prtg-connect-retried-ok`；沒有原因碼但嘗試批數多於成功批數記 `batch-failed`，顯示「查詢 PRTG 失敗（原因未分類）」；都沒有記「取樣輪數不足」），畫面以 `PrtgSnapshotAlert.ReasonLabel` 顯示白話說明、匯出保留原因碼；
   說明句 `LowSamplingText` 由系統健康 PRTG 快照卡與 PRTG 維護頁鏡像狀態的數值快照列共用，健康卡在取樣不足時改列最近 6 個不足的小時（成功／嘗試批數，沒有紀錄的小時寫「站台未執行」）；
   PRTG 維護頁頁首「啟用準備」多「數值快照」一項；夜間輸出改寫為「取數策略為保守，但數值快照已停止（原因：…），今晚沒有數值來源」並列為警告。
 - 每輪通過前置條件後補抓「範圍內但鏡像沒有感測器」的裝置（每輪最多 50 台，§3c），守門覆寫清單中鏡像找不到的 sensor 所在裝置排最前。
