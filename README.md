@@ -276,7 +276,7 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control" /v ServicesPipeTimeout /t REG_DW
 站台可以掛在 IIS 網站底下的 Application，網址帶前綴（`http://host/LogForesight/...`）：
 
 1. **安裝 ASP.NET Core 10 Hosting Bundle**，裝完執行 `iisreset`。沒裝就部署會看到「HTTP Error 500.31 - Failed to load ASP.NET Core runtime」。主機不能安裝執行階段時，改用自帶執行階段的發行方式：`dotnet publish LogForesight.Web -c Release -r win-x64 --self-contained true`（IIS 仍需 ASP.NET Core Module）。.NET 8 與 .NET 10 的 Hosting Bundle 可以並存。
-2. **`dotnet publish -c Release`**：輸出會自動含 `web.config`。在 git 工作目錄內建置才會帶 commit，部署後到「設定 > 系統健康」核對版本（顯示「建置時未取得版本識別」就分不出部署了哪一版）。
+2. **`dotnet publish -c Release`**：輸出會自動含 `web.config`。在 git 工作目錄內建置會自動帶 commit；從壓縮檔或複製的資料夾建置（沒有 `.git`）時，加上 `-p:SourceRevisionId=<commit>`（取自 `git rev-parse --short HEAD`），例如 `dotnet publish LogForesight.Web -c Release -p:SourceRevisionId=1de4ef36`。部署後到「設定 > 系統健康」核對版本（顯示「建置時未取得版本識別」就分不出部署了哪一版）。
 3. **IIS 管理員**：在網站底下「新增應用程式」，別名填 `LogForesight`、實體路徑指向發行目錄。
 4. **應用程式集區**設為「無受控程式碼」，身分要能讀寫 `Storage:DataRoot`（含 `keys\`）與 `logs\`。
 5. **應用程式集區必須常駐**：排程、AI 分析、PRTG 快照都跑在站台行程裡，IIS 預設閒置 20 分鐘就回收，夜間沒人開頁面時排程窗口會整段錯過。

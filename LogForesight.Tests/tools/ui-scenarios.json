@@ -1772,6 +1772,120 @@
     ]
   },
   {
+    "name": "PRTG維護-快照逐小時診斷-失敗原因",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "steps": [
+      {
+        "waitFor": "#prtg-snapshot-diagnostics table"
+      },
+      {
+        "patchApi": {
+          "/prtg-snapshot-diagnostics": {
+            "hours": [
+              {
+                "hour": "2026-12-18T10:00:00",
+                "state": "insufficient",
+                "targets": 120,
+                "availableValues": 0,
+                "attempts": 8,
+                "successes": 4,
+                "skips": 0,
+                "writeFailures": 0,
+                "reasons": {},
+                "sampledUsableValues": 0,
+                "sampledLowCoverageValues": 0,
+                "okValues": 0,
+                "databaseUsableValues": 60,
+                "failures": [
+                  {
+                    "code": "prtg-connect-timeout",
+                    "label": "與 PRTG 建立連線逾時",
+                    "count": 2
+                  },
+                  {
+                    "code": "prtg-connect-retried-ok",
+                    "label": "建立連線逾時、重試成功",
+                    "count": 2
+                  }
+                ]
+              },
+              {
+                "hour": "2026-12-18T11:00:00",
+                "state": "insufficient",
+                "targets": 120,
+                "availableValues": 0,
+                "attempts": 6,
+                "successes": 3,
+                "skips": 0,
+                "writeFailures": 0,
+                "reasons": {
+                  "結構同步執行中，暫停快照": 1
+                },
+                "sampledUsableValues": 0,
+                "sampledLowCoverageValues": 0,
+                "okValues": 0,
+                "databaseUsableValues": 60,
+                "failures": [
+                  {
+                    "code": "prtg-response-timeout",
+                    "label": "等候 PRTG 回應逾時",
+                    "count": 1
+                  },
+                  {
+                    "code": "prtg-http-status",
+                    "label": "PRTG 回應錯誤狀態",
+                    "count": 1
+                  },
+                  {
+                    "code": "prtg-other",
+                    "label": "查詢 PRTG 失敗（其他原因）",
+                    "count": 1
+                  }
+                ]
+              },
+              {
+                "hour": "2026-12-18T12:00:00",
+                "state": "insufficient",
+                "targets": 120,
+                "availableValues": 0,
+                "attempts": 8,
+                "successes": 8,
+                "skips": 0,
+                "writeFailures": 0,
+                "reasons": {},
+                "sampledUsableValues": 0,
+                "sampledLowCoverageValues": 0,
+                "okValues": 0,
+                "databaseUsableValues": 60,
+                "failures": []
+              }
+            ]
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#prtg-snapshot-diagnostics table",
+        "timeout": 20000
+      },
+      {
+        "assert": {
+          "sel": "#prtg-snapshot-diagnostics",
+          "text": "與 PRTG 建立連線逾時 (2)、建立連線逾時、重試成功 (2)"
+        }
+      },
+      {
+        "assert": {
+          "sel": "#prtg-snapshot-diagnostics",
+          "text": "結構同步執行中，暫停快照 (1)、等候 PRTG 回應逾時 (1)"
+        }
+      }
+    ]
+  },
+  {
     "name": "PRTG維護-環境探測頁籤",
     "role": "ui-admin",
     "path": "/admin/prtg#probe",
