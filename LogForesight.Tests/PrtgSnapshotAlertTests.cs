@@ -282,7 +282,7 @@ public sealed class PrtgSnapshotAlertTests
             .ToList();
         var alert = Low(recent);
         Assert.Equal(PrtgSnapshotAlert.BatchFailedReason, alert.LowSamplingReason);
-        Assert.Contains("部分批次查詢 PRTG 失敗", PrtgSnapshotAlert.LowSamplingText(alert));
+        Assert.Contains("查詢 PRTG 失敗（原因未分類）", PrtgSnapshotAlert.LowSamplingText(alert));
         // 沒有失敗批次也沒有原因碼：輪數不足
         Assert.Equal(PrtgSnapshotAlert.RoundsShortReason, Low(Enumerable.Range(0, 24).Select(i => Hour(i, i < 8 ? 1 : 4)).ToList()).LowSamplingReason);
     }
@@ -322,5 +322,66 @@ public sealed class PrtgSnapshotAlertTests
         var provider = source.Substring(start, source.IndexOf("return calibration;", start, StringComparison.Ordinal) - start);
         Assert.Contains("PrtgSnapshotAlert.LowSamplingSummary(", provider);
         Assert.DoesNotContain("PrtgSnapshotAlert.Evaluate(", provider);
+    }
+
+    // ---- 第 86 輪 B1：快照失敗原因碼 ----
+
+    public static TheoryData<Exception, string> FailureCases() => new()
+    {
+        { new LogForesight.Core.PrtgClientException("x", null, LogForesight.Core.PrtgFailureKind.Timeout) { IsConnectPhase = true }, PrtgSnapshotFailureReasons.ConnectTimeout },
+        { new LogForesight.Core.PrtgClientException("x", null, LogForesight.Core.PrtgFailureKind.Timeout), PrtgSnapshotFailureReasons.ResponseTimeout },
+        { new LogForesight.Core.PrtgClientException("x", null, LogForesight.Core.PrtgFailureKind.Transport), PrtgSnapshotFailureReasons.Transport },
+        { new LogForesight.Core.PrtgClientException("x", null, LogForesight.Core.PrtgFailureKind.HttpStatus, 500), PrtgSnapshotFailureReasons.HttpStatus },
+        { new LogForesight.Core.PrtgClientException("x", null, LogForesight.Core.PrtgFailureKind.Credential), PrtgSnapshotFailureReasons.Credential },
+        { new LogForesight.Core.PrtgClientException("x", null, LogForesight.Core.PrtgFailureKind.EmptyPage), PrtgSnapshotFailureReasons.Other },
+        { new LogForesight.Core.PrtgClientException("x"), PrtgSnapshotFailureReasons.Other },
+        { new InvalidDataException("回應不是要求的那一組"), PrtgSnapshotFailureReasons.Other },
+        // 不是 PRTG 例外時不看 IsConnectPhase 之類的屬性
+        { new TimeoutException(), PrtgSnapshotFailureReasons.Other },
+    };
+
+    [Theory]
+    [MemberData(nameof(FailureCases))]
+    public void B1_1_失敗原因碼由失敗種類與建立連線旗標得出(Exception ex, string expected) =>
+        Assert.Equal(expected, PrtgSnapshotFailureReasons.For(ex));
+
+    [Fact]
+    public void B1_1_每個原因碼都有白話標籤()
+    {
+        foreach (var code in PrtgSnapshotFailureReasons.All)
+            Assert.NotEqual(code, PrtgSnapshotAlert.ReasonLabel(code));
+    }
+
+    [Fact]
+    public void B1_5_不足小時都是建立連線逾時_最常見原因是建立連線逾時()
+    {
+        var alert = Low(Day(6, i => Hour(i, 1, codes: new() { [PrtgSnapshotFailureReasons.ConnectTimeout] = 2 })));
+        Assert.Equal(PrtgSnapshotFailureReasons.ConnectTimeout, alert.LowSamplingReason);
+        Assert.Contains("最常見原因：與 PRTG 建立連線逾時", PrtgSnapshotAlert.LowSamplingText(alert));
+    }
+
+    [Fact]
+    public void B1_6_重試成功不當最常見原因_只有它的小時改看其他原因()
+    {
+        // 每個不足小時重試成功 3 次（次數最多）、真正原因（等候回應逾時）各 1 次
+        var withOther = Low(Day(6, i => Hour(i, 1, codes: new()
+        {
+            [PrtgSnapshotFailureReasons.ConnectRetriedOk] = 3,
+            [PrtgSnapshotFailureReasons.ResponseTimeout] = 1
+        })));
+        Assert.Equal(PrtgSnapshotFailureReasons.ResponseTimeout, withOther.LowSamplingReason);
+
+        // 只有重試成功、沒有失敗批次：退回「取樣輪數不足」，不是重試成功
+        var onlyRetried = Low(Day(6, i => Hour(i, 1, codes: new() { [PrtgSnapshotFailureReasons.ConnectRetriedOk] = 2 })));
+        Assert.Equal(PrtgSnapshotAlert.RoundsShortReason, onlyRetried.LowSamplingReason);
+    }
+
+    [Theory]
+    [InlineData(3, false)]   // 4 輪期望的 75%＝3 輪：剛好達標不算不足
+    [InlineData(2.5, true)]
+    public void B1_4_重試成功的小時照成功輪數判定_邊界兩側(double rounds, bool low)
+    {
+        var hour = Hour(0, rounds, codes: new() { [PrtgSnapshotFailureReasons.ConnectRetriedOk] = 4 });
+        Assert.Equal(low, PrtgSnapshotAlert.IsLowSampling(hour, 4));
     }
 }

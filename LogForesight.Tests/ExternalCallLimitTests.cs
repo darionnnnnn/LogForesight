@@ -274,7 +274,7 @@ public class ExternalCallLimitTests : IDisposable
     }
 
     [Fact]
-    public async Task 快照_設定不變連續兩輪只建一次client()
+    public async Task 快照_每輪只建一個client_不跨輪重用()
     {
         var (service, _, handler, _, _, _) = NewSnapshotService();
         var clock = DateTime.Today.AddHours(10);
@@ -286,10 +286,11 @@ public class ExternalCallLimitTests : IDisposable
             clock = clock.AddHours(1);
             await TickWithinDeadlineAsync(service);
 
-            // 兩輪都真的打了 PRTG，才代表「只建一次」不是因為第二輪根本沒走到取數
+            // 兩輪都真的打了 PRTG，才代表計數不是因為第二輪根本沒走到取數。
+            // client 存活範圍＝一次作業（第 86 輪 A2）：每輪一個、輪內各批與範圍工作共用，不會逐批或逐請求新建
             Assert.True(afterFirst > 0);
             Assert.True(handler.Calls > afterFirst);
-            Assert.Equal(1, service.CreateCount);
+            Assert.Equal(2, service.CreateCount);
         }
         finally { service.Dispose(); }
     }

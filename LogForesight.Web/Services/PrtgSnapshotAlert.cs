@@ -40,7 +40,7 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
     /// <summary>沒有診斷紀錄的小時（行程不在）顯示的原因</summary>
     public const string NotRunningReason = "站台未執行";
 
-    /// <summary>沒有跳過原因碼、但有批次查詢失敗的小時（嘗試批數多於成功批數）</summary>
+    /// <summary>沒有原因碼、但有批次查詢失敗的小時（嘗試批數多於成功批數；升級前留下的小時）</summary>
     public const string BatchFailedReason = "batch-failed";
 
     /// <summary>沒有任何原因碼也沒有失敗批次的小時</summary>
@@ -50,7 +50,14 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
     public static string ReasonLabel(string? code) => code switch
     {
         null => "不明",
-        BatchFailedReason => "部分批次查詢 PRTG 失敗",
+        BatchFailedReason => "查詢 PRTG 失敗（原因未分類）",
+        PrtgSnapshotFailureReasons.ConnectTimeout => "與 PRTG 建立連線逾時",
+        PrtgSnapshotFailureReasons.ResponseTimeout => "等候 PRTG 回應逾時",
+        PrtgSnapshotFailureReasons.Transport => "連不上 PRTG",
+        PrtgSnapshotFailureReasons.HttpStatus => "PRTG 回應錯誤狀態",
+        PrtgSnapshotFailureReasons.Credential => "PRTG 認證失敗",
+        PrtgSnapshotFailureReasons.Other => "查詢 PRTG 失敗（其他原因）",
+        PrtgSnapshotFailureReasons.ConnectRetriedOk => "建立連線逾時、重試成功",
         "snapshot-window-incomplete" => "一輪快照沒能在採樣間隔內完成（PRTG 回應慢）",
         PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured => "PRTG 連線設定不齊",
         "snapshot-empty-scope-idle" => "快照範圍為空",
@@ -135,7 +142,9 @@ public sealed record PrtgSnapshotAlert(bool Stopped, bool NoRecentSuccess, strin
         foreach (var h in hours)
         {
             if (!h.Recorded) { counts[NotRunningReason] = counts.GetValueOrDefault(NotRunningReason) + 1; continue; }
-            var source = h.ReasonCodes.Count > 0 ? h.ReasonCodes : h.Reasons;
+            // 重試成功不是失敗，不當候選：只有它的小時看其他原因
+            var codes = h.ReasonCodes.Where(kv => kv.Key != PrtgSnapshotFailureReasons.ConnectRetriedOk).ToList();
+            var source = codes.Count > 0 ? codes : h.Reasons.ToList();
             var top = source.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key).FirstOrDefault()
                       ?? (h.Attempts > h.Successes ? BatchFailedReason : RoundsShortReason);
             counts[top] = counts.GetValueOrDefault(top) + 1;

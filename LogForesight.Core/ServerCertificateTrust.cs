@@ -38,6 +38,12 @@ public sealed class ServerCertificateTrust
 
     public bool IgnoreErrors { get; }
 
+    /// <summary>
+    /// 判定是否採用系統憑證鏈的結果：只有沒設指紋、也沒開忽略錯誤時才看 <see cref="SslPolicyErrors"/>。
+    /// 為 false 時憑證鏈怎麼建都不影響判定（<see cref="OutboundHttp"/> 據此關閉中繼憑證下載）。
+    /// </summary>
+    public bool UsesSystemChain => PinnedSha256 is null && !IgnoreErrors;
+
     /// <summary>最近一次連線時伺服器出示的憑證指紋（還沒連過為 null）</summary>
     public string? LastPresentedSha256 => _lastPresented;
 

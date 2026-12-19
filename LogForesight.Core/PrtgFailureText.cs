@@ -13,6 +13,7 @@ public static class PrtgFailureText
     public const int MaxOriginalLength = 500;
 
     public const string Timeout = "等候 PRTG 回應逾時，請稍後再試，或確認 PRTG 伺服器負載與逾時設定。";
+    public const string ConnectTimeout = "與 PRTG 建立連線逾時：在連線逾時內沒有完成連線與加密交握，請求還沒送到 PRTG。請確認網路與 PRTG 伺服器狀態。";
     public const string Unreachable = "連不上 PRTG 伺服器，請確認連線位址、連接埠與網路。";
     public const string CredentialToken = "PRTG 認證失敗：API token 無效或權限不足。";
     public const string CredentialAccount = "PRTG 認證失敗：帳號或密碼錯誤，或帳號憑證無效、權限不足。";
@@ -21,8 +22,9 @@ public static class PrtgFailureText
     public const string BadRequest = "PRTG 拒絕了這個查詢（HTTP 400）";
     public const string InitFailed = "無法建立 PRTG 連線，請檢查連線位址與認證設定。";
 
-    /// <summary>傳輸層失敗的說明：逾時與連不上各一種。</summary>
-    public static string ForTransport(PrtgFailureKind kind) => kind == PrtgFailureKind.Timeout ? Timeout : Unreachable;
+    /// <summary>傳輸層失敗的說明：建立連線逾時、等候回應逾時與連不上各一種。</summary>
+    public static string ForTransport(PrtgFailureKind kind, bool connectPhase = false) =>
+        kind != PrtgFailureKind.Timeout ? Unreachable : connectPhase ? ConnectTimeout : Timeout;
 
     /// <summary>憑證失敗的說明：帳號類與 token 各一種。</summary>
     public static string ForCredential(bool usesUsernameAuth) => usesUsernameAuth ? CredentialAccount : CredentialToken;

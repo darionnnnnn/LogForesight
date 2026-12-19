@@ -499,7 +499,8 @@ public static class ServiceCollectionExtensions
             upgradeMechanisms: sp.GetRequiredService<UpgradeMechanismRegistry>(),
             dashboardTimings: sp.GetRequiredService<DashboardBodyTimings>(),
             valueGapFill: sp.GetRequiredService<PrtgValueGapFillStatusProvider>(),
-            siteContinuity: new SiteContinuityStore(sp.GetRequiredService<StorageBackend>().Blob(SiteContinuityStore.BlobKey))));
+            siteContinuity: new SiteContinuityStore(sp.GetRequiredService<StorageBackend>().Blob(SiteContinuityStore.BlobKey)),
+            snapshotHours: (now, hours) => sp.GetRequiredService<PrtgSnapshotHostedService>().Diagnostics.ReadRecent(now, hours)));
 
         // 升級期機制完成狀態登錄表（診斷匯出用，無狀態、只讀既有狀態 API）與儀表板摘要分段耗時統計（行程內、固定段數）
         services.AddSingleton<UpgradeMechanismRegistry>(sp => UpgradeMechanismRegistry.ForSite(

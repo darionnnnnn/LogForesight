@@ -35,7 +35,36 @@ public sealed record RunExportDocument
 
     /// <summary>站台連續性：行程啟動時刻與近 7 日停機時段（健康頁「站台連續性」同一份紀錄）</summary>
     public ExportSiteContinuityDto SiteContinuity { get; init; } = new();
+
+    /// <summary>PRTG 數值快照近 24 個完整小時的診斷（健康頁快照卡同一個讀取點；只有計數與固定原因碼）</summary>
+    public ExportPrtgSnapshotHoursDto PrtgSnapshotHours { get; init; } = new();
 }
+
+/// <summary>
+/// PRTG 數值快照逐小時診斷的匯出節：attached 為 false＝匯出服務沒有接上快照診斷，或 PRTG 擷取未啟用（hours 為空）。
+/// 不含感測器或主機。
+/// </summary>
+public sealed record ExportPrtgSnapshotHoursDto
+{
+    public bool Attached { get; init; }
+    public IReadOnlyList<ExportPrtgSnapshotHourDto> Hours { get; init; } = Array.Empty<ExportPrtgSnapshotHourDto>();
+}
+
+public sealed record ExportPrtgSnapshotHourDto
+{
+    public string Hour { get; init; } = string.Empty;
+
+    /// <summary>false＝這個小時沒有任何診斷紀錄（站台沒在跑），其餘計數為 0，不代表查詢成功或失敗</summary>
+    public bool Recorded { get; init; }
+    public int Targets { get; init; }
+    public int Attempts { get; init; }
+    public int Successes { get; init; }
+    public int Skips { get; init; }
+    public bool ExpectedPause { get; init; }
+    public IReadOnlyList<ExportReasonCountDto> ReasonCodes { get; init; } = Array.Empty<ExportReasonCountDto>();
+}
+
+public sealed record ExportReasonCountDto(string Code, int Count);
 
 public sealed record ExportSiteContinuityDto
 {

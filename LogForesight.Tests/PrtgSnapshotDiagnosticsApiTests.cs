@@ -30,6 +30,27 @@ public sealed class PrtgSnapshotDiagnosticsApiTests
     }
 
     [Fact]
+    public void B1_9_逐小時診斷帶出失敗原因與重試成功次數_依固定順序_只含快照失敗原因碼()
+    {
+        var codes = new Dictionary<string, int>
+        {
+            [PrtgSnapshotFailureReasons.ConnectRetriedOk] = 3,
+            [PrtgSnapshotFailureReasons.ConnectTimeout] = 2,
+            [PrtgSnapshotSkipReasonCodes.StructureSyncActive] = 1,   // 跳過原因已在 reasons 顯示，不重複
+            [PrtgSnapshotFailureReasons.HttpStatus] = 0
+        };
+
+        var failures = PrtgSnapshotDiagnosticsController.FailureCounts(codes);
+
+        Assert.Equal(new[]
+        {
+            new PrtgSnapshotFailureCountDto(PrtgSnapshotFailureReasons.ConnectTimeout, "與 PRTG 建立連線逾時", 2),
+            new PrtgSnapshotFailureCountDto(PrtgSnapshotFailureReasons.ConnectRetriedOk, "建立連線逾時、重試成功", 3)
+        }, failures);
+        Assert.Empty(PrtgSnapshotDiagnosticsController.FailureCounts(new Dictionary<string, int>()));
+    }
+
+    [Fact]
     public void 封存端點_要求Maintain與ViewAll且是POST()
     {
         var method = typeof(PrtgSnapshotDiagnosticsController).GetMethod(nameof(PrtgSnapshotDiagnosticsController.ArchiveJournal))!;

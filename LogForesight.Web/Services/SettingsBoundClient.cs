@@ -17,11 +17,11 @@ namespace LogForesight.Web.Services;
 /// 「未設定時回 null」的判斷交給 <paramref name="factory"/> 自行決定（例如 baseUrl 空白，
 /// 或 AD 伺服器清單為空）——本類別只負責快照比對與重建，不預設任何「未設定」的形狀。
 ///
-/// 被換掉的舊實例若是 <see cref="IDisposable"/>（AIService、PrtgClient 的 HttpClient 與連線池）要釋放，
+/// 被換掉的舊實例若是 <see cref="IDisposable"/>（AIService 的 HttpClient 與連線池）要釋放，
 /// 否則每改一次設定就洩漏一組連線。但舊實例可能還有進行中的請求（站台上互動與對話請求並行），
 /// 立刻釋放會讓它們擲 <see cref="ObjectDisposedException"/>：所以換掉時不立刻釋放，
 /// 而是等 <c>disposeGrace</c>（預設兩分鐘，大於最長的互動請求逾時）後由計時器釋放；
-/// 只被單一迴圈循序使用、不會有進行中請求的呼叫端（PRTG 快照服務）傳 <see cref="TimeSpan.Zero"/> 立即釋放。
+/// 只被單一迴圈循序使用、不會有進行中請求的呼叫端可傳 <see cref="TimeSpan.Zero"/> 立即釋放。
 /// 不用參考計數：取用端不必改成「借用／歸還」的寫法，寬限期內重建又被換掉的舊實例各自有自己的計時器。
 /// </summary>
 public sealed class SettingsBoundClient<TSnapshot, TClient> where TClient : class

@@ -82,9 +82,13 @@ internal sealed class PrtgSnapshotDiagnosticsStore
     /// <summary>
     /// 一輪快照的嘗試數與成功數一次寫入（等同對同一小時逐批呼叫 <c>attempt</c>／<c>success</c>）：
     /// 整份診斷 blob 只讀改寫一次。<paramref name="targets"/> 取最大值，與逐批記錄相同。
+    /// <paramref name="reasonCodes"/> 是本輪各批的失敗原因碼與次數（<see cref="PrtgSnapshotFailureReasons"/>），累加進該小時的原因碼計數。
     /// </summary>
-    internal void RecordBatchCounts(DateTime at, int attempts, int successes, int targets)
+    internal void RecordBatchCounts(DateTime at, int attempts, int successes, int targets,
+        IReadOnlyDictionary<string, int>? reasonCodes = null)
     {
+        if (reasonCodes != null && reasonCodes.Any(kv => kv.Key.Length > MaximumReasonCharacters || kv.Value < 0))
+            throw new InvalidDataException("snapshot-diagnostics-reason-cap-exceeded");
         if (attempts < 0 || successes < 0) throw new ArgumentOutOfRangeException(nameof(attempts));
         var hour = new DateTime(at.Year, at.Month, at.Day, at.Hour, 0, 0);
         var retentionDays = Math.Clamp(_retentionDays(), 1, RetentionDays);
@@ -98,6 +102,9 @@ internal sealed class PrtgSnapshotDiagnosticsStore
                 row.Targets = Math.Max(row.Targets, targets);
                 row.Attempts += attempts;
                 row.Successes += successes;
+                if (reasonCodes != null)
+                    foreach (var (code, count) in reasonCodes)
+                        if (count > 0) row.ReasonCodes[code] = row.ReasonCodes.GetValueOrDefault(code) + count;
                 var cutoff = at.Date.AddDays(-retentionDays);
                 doc.Hours.RemoveAll(x => x.Hour < cutoff);
                 Validate(doc);

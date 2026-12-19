@@ -111,7 +111,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   `messages` 搭配 `filter_drel` 時 `treesize` 是否為過濾後筆數尚未證實（實機固定 100 萬），不擲例外、不寫警告，階段結束印一行彙總台數。
 - **分頁等待重試**（`PrtgTablePager.FetchAsync` 單點，由 `PrtgFetchService` 的 `retryTransientPaging` 開啟）：只包「單次請求本身」，每次 pager 執行（整個 devices／sensors／messages 讀取）**共最多 2 次**重試，不是每頁各 2 次；第 1 次重試前等 15 秒、第 2 次前等 60 秒（`RetryDelays`，暫定值），以 Polly 重試管線實作、等待走可注入的 `TimeProvider`（預設是 PRTG 用戶端的配額時鐘，測試的共用配額池為加速時鐘），等待期間取消令牌生效（只有「OCE 且呼叫端取消」才是使用者取消）；等待長度固定，不讀 `Retry-After`（逐顆取數的暫停閘才依 `Retry-After`）。只對 `PrtgClientException.Kind` 為 `Timeout`、`Transport`，或 `HttpStatus` 且狀態碼為 5xx／429 者重試（`IsRetryable`，不比對訊息字串）；401／403／其他 4xx、`Credential`（含已黏住的憑證失敗）與 `Other` 立即擲出，不重試也不等待。重試只寫 Info（PRTG 慢的夜晚不讓趟次變「有警告」），用盡後的最終失敗照舊由呼叫端記錄。開啟的路徑只有夜間管線、結構同步與歷史回填；探測、快照與資源守門維持單次失敗即回報；逐顆 `historicdata` 不重試。
 - **逐台階段的暫停閘與待補**（`PrtgFetchService.RunDevicesWithPauseAsync`，逐台 sensors 與 messages 共用；開啟重試的路徑才等待）：逐台路徑不用上一條的分頁重試，避免兩層等待疊加。任一台可重試失敗就拉起共用暫停閘（與數值取數同一份 `PauseSession`：15、60、180 秒加誤差、`Retry-After`），暫停期間不佔併發名額、不送新請求；失敗的台在全部送完後重排一次。明確不成立的 4xx（如已刪除的 404）不重排也不進待補。連續 10 台或總暫停將達 15 分鐘就停損，剩餘裝置不送請求，並進入實例層冷卻，同一趟後面的階段直接記待補；下一趟是新實例。沒完成的裝置記入逐日統計 `PendingSensorDevices`／`PendingMessageDevices`（`null`＝舊紀錄未知），該日 `NeedsReevaluation=true`、`Outcome=partial`，`SourceSynced` 仍為真（已完成的裝置是完整的）。單台失敗不算影響歷史。過期感測器清除只針對完成同步的裝置。**同一波在途請求只算一次**：閘帶世代號，送出前記下、回來比對，不一致的失敗不讓序列前進，不一致的成功也不歸零（數值路徑同樣適用）。狀態卡：進度軌顯示「PRTG 回應異常，暫停中（第 N 次，約 X 秒後重試）」與「PRTG 已停止本趟取數，N 台待補」。
-- **失敗說明**（`PrtgFailureText` 單一對照，給使用者的訊息說明在前、原文附後並截斷到 500 字，原文先遮蔽憑證）：逾時「等候 PRTG 回應逾時…」、連不上「連不上 PRTG 伺服器…」、認證失敗「PRTG 認證失敗：…」、伺服器放棄（HTTP 200 的空白 OK 頁）「PRTG 回應 OK 但沒有回資料…」；HTTP 400 帶出 PRTG 本文的 `<error>` 文字。使用者按停止（OCE 且 ct 已取消）照舊判為取消，不走這份說明。初始化連線失敗：`PrtgClientException` 沿用其訊息，其餘例外只給固定說明、原文進記錄檔。
+- **失敗說明**（`PrtgFailureText` 單一對照，給使用者的訊息說明在前、原文附後並截斷到 500 字，原文先遮蔽憑證）：逾時「等候 PRTG 回應逾時…」、建立連線逾時「與 PRTG 建立連線逾時…」（`PrtgClientException.IsConnectPhase`：真實連線池、本 client 的請求期限沒到、經過時間落在連線逾時與請求逾時的中點之前——請求還沒送到 PRTG；`Kind` 仍是 `Timeout`，分頁與數值取數的重試判斷不變）、連不上「連不上 PRTG 伺服器…」、認證失敗「PRTG 認證失敗：…」、伺服器放棄（HTTP 200 的空白 OK 頁）「PRTG 回應 OK 但沒有回資料…」；HTTP 400 帶出 PRTG 本文的 `<error>` 文字。使用者按停止（OCE 且 ct 已取消）照舊判為取消，不走這份說明。初始化連線失敗：`PrtgClientException` 沿用其訊息，其餘例外只給固定說明、原文進記錄檔。
   維護頁結構同步的狀態欄位（`LastErrorMessage`）走 `PrtgFailureText.ForStatus`：`PrtgClientException` 的訊息照留（已保證不含憑證，是判斷帳密、網路、逾時的依據），其他例外只給「發生非預期的錯誤（型別名），詳細原因見記錄檔」，原文只進主控台與記錄檔。
 - **數值取數的暫停與補抓**（`PrtgFetchService.FetchValuesAsync` 單點，夜間階段 4、觸發式取數、回填共用；常數在 `PrtgValueFetchRetryPolicy`，不開放設定）：逾時、連線失敗、5xx、429 與 PRTG 空白「OK」頁（`PrtgFailureKind.EmptyPage`：HTTP 200 但內文只有 `<B class="no-content">OK</B>`，PRTG 在伺服器端放棄處理時這樣回，不是認證錯誤）時全部工作共用一個暫停閘，依序等 15、60、180 秒（之後維持 180，加 0～20% 誤差，`Retry-After` 較長時取它），成功一顆就歸零；閘已拉起時其他顆的失敗不讓序列前進。失敗的顆在全部送完後逐顆補抓一次，補抓不推進進度。實際總暫停將達 15 分鐘就停損（另有「連續 10 次可重試失敗」的保險，同一個閘內只算一次，正常時鐘下總暫停上限一定先到，它只防時鐘不走的情況）：剩餘的顆計失敗、不送請求，同一個服務實例冷卻 10 分鐘（期間呼叫直接回全部失敗），避免觸發式輪詢與逐日回填反覆打停機的 PRTG；觸發式輪詢在冷卻期內碰到的新問題主機不算已抓，冷卻結束的下一輪再抓。401、403、其他 4xx、解析與寫入失敗不暫停也不補抓。暫停與補抓寫 Info，停損寫 Warn。PRTG 完全不回時，約 20 分鐘內由總暫停上限停損，與併發數無關。
 - **去重鍵是該 content 真正的唯一鍵**：預設 objid；messages 的 objid 是發出訊息的 sensor，列鍵為「objid＋時間」。
@@ -123,6 +123,8 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   區間時刻存成不帶時區的本地時間（與狀態列相同）。涵蓋紀錄讀不到（blob 損毀、資料庫暫時失敗）時視為沒有紀錄：不接續、不延續，取數與評估照常；寫回失敗只記錄，不讓已寫入的狀態列被判成取數失敗。
   要查哪些物件集中在 `StateChangeQueryObjects`。`filter_drel` 取涵蓋區間起點的最小級距（7days／30days／12months），
   用戶端區間過濾仍保留。每頁時間全部可解析、非遞增且早於「區間起點前一天」時提早停止。
+- **擷取新鮮度**（`PrtgFreshnessStore`，blob `prtg_freshness`）：各類資料成功完成擷取時記時間、筆數與連續 0 筆次數；曾有資料、連續 3 次 0 筆判為可疑（`IsSuspicious`，PRTG 維護頁鏡像狀態、設定頁與健康告示 `prtgFreshness` 共用）。
+  狀態變更不參與可疑判定：它記的是新增筆數，取數接續上次取到的位置，主機狀態平穩的日子新增本來就是 0；筆數與連續次數照記照顯示，漏抓的防線是依現況對帳（§9）與查詢未收斂即失敗。
 - **PRTG 對大回應回 HTTP 200 空白 HTML**：`PrtgClient.GetJsonAsync` 遇到以 `<` 開頭的內容擲 `PrtgClientException`（含開頭 80 字）。
 - 每個請求有 `PrtgTimeoutSeconds` 逾時，迴圈有上限並接受取消；記憶體有界（每 500 筆寫入一次、每批新 `DbContext`）。單一 sensor 失敗只影響它自己。
 - **`historicdata` 解析**（`PrtgFetchService.ParseHistoricData`）：值取第一個 `value_raw`（主要頻道），缺失退回 `value_`／`value`；
@@ -162,7 +164,8 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 - 每 60 秒檢查，依策略與退避間隔採樣；結構同步、回填與夜間 PRTG 階段執行中最多讓出一個採樣間隔。**先定目標再查**（`PrtgSnapshotTargetResolver`）：最近合格主機對應、有效主機、IP 排除與白名單決定精確 sensor 集合，
   監看政策的 sensor 清單非空時再縮圈。目標集合（含資源守門監看的 sensor 與 sensor 型別對照）每小時重算一次，型別白名單、守門設定（啟用、覆寫清單、PRTG 網址）、主機或 Sentinel 清單有變時下一輪立即重算，結構同步（不論成敗，以 `PrtgStructureSyncService.CompletionCount` 偵測）、範圍補抓與設定變更後也立即重算；目標集合與感測器型別對照是同一份讀取，整輪換算用同一份（`RequestScopeRefresh` 中途清快取不影響已解析的那一輪）；主機對應的變動最慢一小時反映。目標為空不發請求，也**不記成功**（不推進最近成功時間、不重設連續失敗、不寫新鮮度），略過原因寫「取數範圍為空：沒有已對應主機的白名單 sensor」。
 - **有界查詢**：依 objid 排序，每批 100 顆（`filter_objid`，`count=batch+1` 為哨兵，`PrtgSnapshotCapacityResponseValidator` → `PrtgSnapshotResponseContract`），
-  最多 3 批在途；一輪必須在一個採樣間隔內完成，否則已取得批次保留、該輪計失敗並說明涵蓋率偏低。單批失敗只記數，全部失敗才進退避。
+  最多 3 批在途；一輪必須在一個採樣間隔內完成，否則已取得批次保留、該輪計失敗並說明涵蓋率偏低。建立連線逾時的批次先以一次性的新 client 重試一次（不動在途批次共用的 client），其餘單批失敗只記數，全部失敗才進退避。
+  **client 存活範圍＝一次作業**：一輪快照或一次輪外範圍工作內的快照查詢、範圍補抓與狀態補抓佇列共用一個 client，作業結束（成功、失敗、取消、例外）與站台關閉時釋放，不跨輪重用——15 分鐘的輪距下池內連線早已回收；憑證錯誤的黏住因此只延續到該次作業結束。
   **回應契約**：回應含請求集合以外的 objid、不是 `sensors` 陣列、列缺 `status`／`lastcheck`、或為空，整批不收；回應是請求集合的**非空真子集**（PRTG 已刪除其中幾顆）時照收，
   整輪結束印「要求 N 顆、取回 M 顆，缺 K 顆」警告（只比對成功的批次），缺的 sensor 隨下次結構同步修正。
 - **退避**：連續失敗每滿三次間隔加倍（上限 60 分鐘），成功即恢復；從最近一次嘗試起算。
@@ -177,7 +180,9 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
   **不再靜默**：待寫檔停止時診斷小時狀態為 `stopped`（目標數未知記 -1、顯示「未知」，不再顯示「無目標」）；系統健康 PRTG 快照卡在保守策略下「停止」立即警示、「目標非空卻超過 6 小時沒有成功取樣」（從啟動與最近成功取晚者起算）也警示，
   **取樣不足**也警示（狀態 `low-sampling`）：近 24 小時內，成功輪數低於期望的 75%（`LowSamplingRoundRatio`；成功輪數＝成功批次 ÷ ⌈目標數 ÷ 100⌉，期望＝每小時採樣輪數）、或沒有診斷紀錄的小時（行程不在，原因「站台未執行」）累計達 6 小時（`LowSamplingHoursThreshold`）；
   依策略預期的讓出（結構同步、回填、夜間 PRTG 階段）與 PRTG 擷取停用的小時不算，第一筆診斷紀錄之前的小時不算。這條與「最近成功時間」無關，站台重啟或歷史值補抓都遮不住。判定單一入口 `PrtgSnapshotAlert.Evaluate`；
-  最常見原因取不足小時的原因碼（沒有原因碼但嘗試批數多於成功批數記 `batch-failed`，都沒有記「取樣輪數不足」），畫面以 `PrtgSnapshotAlert.ReasonLabel` 顯示白話說明、匯出保留原因碼；
+  每批查詢失敗時把原因碼記進該小時診斷（`PrtgSnapshotFailureReasons.For`，由 `PrtgClientException.Kind` 與 `IsConnectPhase` 得出，一批記一次）：`prtg-connect-timeout`（建立連線逾時、重試後仍失敗）、`prtg-response-timeout`、`prtg-transport`、`prtg-http-status`、`prtg-credential`、`prtg-other`；
+  建立連線逾時的批次重試成功時記 `prtg-connect-retried-ok`、寫一行 Warn，不算失敗也不當取樣不足的原因。PRTG 維護頁逐小時診斷的「原因」欄列出這些原因與次數（`GET api/prtg-snapshot-diagnostics` 的 `failures`）。
+  最常見原因取不足小時的原因碼（排除 `prtg-connect-retried-ok`；沒有原因碼但嘗試批數多於成功批數記 `batch-failed`，顯示「查詢 PRTG 失敗（原因未分類）」；都沒有記「取樣輪數不足」），畫面以 `PrtgSnapshotAlert.ReasonLabel` 顯示白話說明、匯出保留原因碼；
   說明句 `LowSamplingText` 由系統健康 PRTG 快照卡與 PRTG 維護頁鏡像狀態的數值快照列共用，健康卡在取樣不足時改列最近 6 個不足的小時（成功／嘗試批數，沒有紀錄的小時寫「站台未執行」）；
   PRTG 維護頁頁首「啟用準備」多「數值快照」一項；夜間輸出改寫為「取數策略為保守，但數值快照已停止（原因：…），今晚沒有數值來源」並列為警告。
 - 每輪通過前置條件後補抓「範圍內但鏡像沒有感測器」的裝置（每輪最多 50 台，§3c），守門覆寫清單中鏡像找不到的 sensor 所在裝置排最前。

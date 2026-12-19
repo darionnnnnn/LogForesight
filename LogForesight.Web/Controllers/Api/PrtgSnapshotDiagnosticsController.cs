@@ -32,7 +32,8 @@ public sealed class PrtgSnapshotDiagnosticsController : ControllerBase
             // ok 可用值可能覆蓋 sampled；它不能證明快照成功，因此 API 不將其回報為健康快照。
             StateName(x.State),
             x.Targets, x.AvailableValues, x.Attempts, x.Successes, x.Skips, x.WriteFailures,
-            x.Reasons, x.SampledUsableValues, x.SampledLowCoverageValues, x.OkValues, x.DatabaseUsableValues)).ToArray();
+            x.Reasons, x.SampledUsableValues, x.SampledLowCoverageValues, x.OkValues, x.DatabaseUsableValues,
+            FailureCounts(x.ReasonCodes))).ToArray();
         return ApiResponse<PrtgSnapshotDiagnosticsDto>.Ok(new PrtgSnapshotDiagnosticsDto(hours, PrtgSnapshotJournalDto.From(_snapshot.GetJournalPreview())));
     }
 
@@ -54,6 +55,13 @@ public sealed class PrtgSnapshotDiagnosticsController : ControllerBase
         return ApiResponse<PrtgSnapshotArchiveDto>.Ok(
             new PrtgSnapshotArchiveDto(result.Location, result.Rows, result.Earliest, result.Latest, result.StopCode));
     }
+
+    /// <summary>該小時各批查詢的失敗原因與重試成功次數（固定原因碼＋白話標籤，依 <see cref="PrtgSnapshotFailureReasons.All"/> 的順序）。</summary>
+    internal static IReadOnlyList<PrtgSnapshotFailureCountDto> FailureCounts(IReadOnlyDictionary<string, int> reasonCodes) =>
+        PrtgSnapshotFailureReasons.All
+            .Where(code => reasonCodes.GetValueOrDefault(code) > 0)
+            .Select(code => new PrtgSnapshotFailureCountDto(code, PrtgSnapshotAlert.ReasonLabel(code), reasonCodes[code]))
+            .ToArray();
 
     internal static string StateName(PrtgSnapshotHourState state) => state switch
     {
@@ -80,4 +88,8 @@ public sealed record PrtgSnapshotJournalDto(bool Stopped, string? StopCode, stri
 public sealed record PrtgSnapshotArchiveDto(string Location, int Rows, DateTime? Earliest, DateTime? Latest, string StopCode);
 public sealed record PrtgSnapshotHourDto(DateTime Hour, string State, int Targets, int AvailableValues,
     int Attempts, int Successes, int Skips, int WriteFailures, IReadOnlyDictionary<string, int> Reasons,
-    int SampledUsableValues, int SampledLowCoverageValues, int OkValues, int DatabaseUsableValues);
+    int SampledUsableValues, int SampledLowCoverageValues, int OkValues, int DatabaseUsableValues,
+    IReadOnlyList<PrtgSnapshotFailureCountDto> Failures);
+
+/// <summary>一個小時內某種批次查詢失敗（或建立連線逾時後重試成功）的次數。</summary>
+public sealed record PrtgSnapshotFailureCountDto(string Code, string Label, int Count);

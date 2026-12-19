@@ -188,13 +188,16 @@ public class PrtgSnapshotHostedService : BackgroundService
 
     internal Func<PrtgClient>? ClientFactory { get; set; }
 
-    /// <summary>重用中的 PRTG client：設定指紋不同才換新的、換掉的舊 client 立即釋放（見 <see cref="GetClient"/>）。
-    /// 只由 ExecuteAsync 的單一迴圈使用，換 client 時沒有進行中的請求，所以不需要寬限期。</summary>
-    private readonly SettingsBoundClient<PrtgClientSnapshot, PrtgClient> _clientBinding;
+    /// <summary>
+    /// 本次作業（一輪快照或一次輪外範圍工作，<see cref="WithOperationScopeAsync"/>）的 PRTG client：作業內第一次取用時建立、作業結束就釋放。
+    /// 不跨作業重用：15 分鐘的輪距下池內連線早已閒置回收，重用省不到連線；測試主機上沿用的 client 曾每隔一輪在建立連線時逾時（第 86 輪）。
+    /// 只由 ExecuteAsync 的單一迴圈存取。
+    /// </summary>
+    private PrtgClient? _operationClient;
     private Action? _operationCheckpoint;
 
-    /// <summary>目前重用中的 client（診斷與測試讀取；不觸發重建）。</summary>
-    internal PrtgClient? CurrentClient => _clientBinding.Current;
+    /// <summary>本次作業的 client（沒有進行中的作業時為 null；診斷與測試讀取，不觸發建立）。</summary>
+    internal PrtgClient? CurrentClient => _operationClient;
     internal IRunConsole? Console { get; set; }
     internal Func<DateTime> Now { get; set; } = () => DateTime.Now;
     internal PrtgSnapshotAccumulator Accumulator => _accumulator;
@@ -232,8 +235,6 @@ public class PrtgSnapshotHostedService : BackgroundService
         IHostApplicationLifetime lifetime,
         TimeSpan pollInterval)
     {
-        _clientBinding = new SettingsBoundClient<PrtgClientSnapshot, PrtgClient>(
-            snapshot => CreateClient(snapshot.Settings), disposeGrace: TimeSpan.Zero);
         _pollInterval = pollInterval;
         _hosts = hostStore ?? throw new ArgumentNullException(nameof(hostStore));
         _probeState = probeState ?? throw new ArgumentNullException(nameof(probeState));
@@ -499,7 +500,7 @@ public class PrtgSnapshotHostedService : BackgroundService
         finally
         {
             _operationCheckpoint = null;
-            if (_clientBinding.Current is { } client) client.OperationCheckpoint = null;
+            DisposeClient();
         }
     }
 
@@ -747,6 +748,9 @@ public class PrtgSnapshotHostedService : BackgroundService
         // 已知差異：輪中途查看診斷頁時，本輪的嘗試數要到輪末才出現；行程在輪中途崩潰時該輪的嘗試數不記入（診斷本來就是盡力而為）。
         var attempts = 0;
         var successes = 0;
+        // 各批的失敗原因碼（含重試成功），與計數同一次寫入
+        var reasonCodes = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        void CountReason(string code) => reasonCodes.AddOrUpdate(code, 1, (_, n) => n + 1);
         try
         {
             var client = GetClient(settings);
@@ -765,8 +769,17 @@ public class PrtgSnapshotHostedService : BackgroundService
                     try
                     {
                         Interlocked.Increment(ref attempts);
-                        var json = await client.GetBoundedJsonAsync(PrtgSnapshotTargetResolver.BuildSnapshotRelativeUrl(batch),
-                            MaximumSnapshotBatchResponseBytes, batchToken);
+                        var url = PrtgSnapshotTargetResolver.BuildSnapshotRelativeUrl(batch);
+                        string json;
+                        try
+                        {
+                            json = await client.GetBoundedJsonAsync(url, MaximumSnapshotBatchResponseBytes, batchToken);
+                        }
+                        catch (PrtgClientException connectTimeout) when (connectTimeout.IsConnectPhase && !batchToken.IsCancellationRequested)
+                        {
+                            json = await RetryWithFreshClientAsync(settings, url, batchToken);
+                            CountReason(PrtgSnapshotFailureReasons.ConnectRetriedOk);
+                        }
                         // count=batch+1 是哨兵：回應不是恰好要求的那一組 objid（例如 PRTG 忽略 filter_objid 回整站）就整批不收。
                         PrtgSnapshotCapacityResponseValidator.Validate(json, batch);
                         Interlocked.Increment(ref successes);
@@ -781,6 +794,7 @@ public class PrtgSnapshotHostedService : BackgroundService
                     catch (Exception ex)
                     {
                         Interlocked.Increment(ref failedBatches);
+                        CountReason(PrtgSnapshotFailureReasons.For(ex));
                         lastError = ex;
                     }
                 });
@@ -799,7 +813,11 @@ public class PrtgSnapshotHostedService : BackgroundService
 
             if (failedBatches > 0)
             {
-                WriteOutput($"[PRTG快照] {failedBatches} 批查詢失敗，其餘已取得", LogLevel.Warn);
+                var causes = string.Join("、", reasonCodes
+                    .Where(kv => kv.Key != PrtgSnapshotFailureReasons.ConnectRetriedOk)
+                    .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                    .Select(kv => $"{PrtgSnapshotAlert.ReasonLabel(kv.Key)} {kv.Value} 批"));
+                WriteOutput($"[PRTG快照] {failedBatches} 批查詢失敗（{causes}），其餘已取得", LogLevel.Warn);
             }
 
             // 取不齊只比對成功的批次：失敗批次已在上一行出聲，不重複算成「缺」
@@ -811,9 +829,30 @@ public class PrtgSnapshotHostedService : BackgroundService
         }
         finally
         {
-            RecordDiagnosticBatchCounts(now, Volatile.Read(ref attempts), Volatile.Read(ref successes), targets.Count);
+            RecordDiagnosticBatchCounts(now, Volatile.Read(ref attempts), Volatile.Read(ref successes), targets.Count,
+                reasonCodes.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal));
         }
     }
+
+    /// <summary>
+    /// 建立連線逾時（請求還沒送到 PRTG）時，以一個只給這次用的新 client 重試同一批一次。
+    /// 不換掉本輪共用的 client：同一輪最多 <see cref="MaximumConcurrentSnapshotBatches"/> 批並行共用它，中途釋放會讓其他批次失敗。
+    /// 重試仍失敗就把例外交回呼叫端，照一般批次失敗處理。
+    /// </summary>
+    private async Task<string> RetryWithFreshClientAsync(SystemSettings settings, string url, CancellationToken batchToken)
+    {
+        using var fresh = CreateClient(settings);
+        fresh.RequestPurpose = PrtgRequestPurpose.Snapshot;
+        fresh.OperationCheckpoint = _operationCheckpoint;
+        var json = await fresh.GetBoundedJsonAsync(url, MaximumSnapshotBatchResponseBytes, batchToken);
+        Interlocked.Increment(ref _connectRetriesSucceeded);
+        WriteOutput("[PRTG快照] 與 PRTG 建立連線逾時，已改用新的連線重試成功", LogLevel.Warn);
+        return json;
+    }
+
+    /// <summary>建立連線逾時後以新 client 重試成功的累計次數（測試與診斷用；只增不減）。</summary>
+    private int _connectRetriesSucceeded;
+    internal int ConnectRetriesSucceeded => Volatile.Read(ref _connectRetriesSucceeded);
 
     /// <summary>
     /// 解析一份 table.json 回應並逐列累積（分批模式唯一解析入口）。
@@ -1176,7 +1215,7 @@ public class PrtgSnapshotHostedService : BackgroundService
             }
             finally
             {
-                if (_clientBinding.Current is { } client) client.OperationCheckpoint = _operationCheckpoint;
+                if (_operationClient is { } client) client.OperationCheckpoint = _operationCheckpoint;
             }
         }
     }
@@ -1767,18 +1806,17 @@ public class PrtgSnapshotHostedService : BackgroundService
         catch (Exception ex) { Log.Warn(ex, "PRTG 快照診斷統計寫入失敗（不影響取樣）"); }
     }
 
-    private void RecordDiagnosticBatchCounts(DateTime at, int attempts, int successes, int targets)
+    private void RecordDiagnosticBatchCounts(DateTime at, int attempts, int successes, int targets,
+        IReadOnlyDictionary<string, int>? reasonCodes = null)
     {
         if (attempts == 0 && successes == 0) return;
-        try { _diagnosticsStore.RecordBatchCounts(at, attempts, successes, targets); }
+        try { _diagnosticsStore.RecordBatchCounts(at, attempts, successes, targets, reasonCodes); }
         catch (Exception ex) { Log.Warn(ex, "PRTG 快照診斷統計寫入失敗（不影響取樣）"); }
     }
 
     private void RecordFailure(Exception ex)
     {
-        // 失敗的一輪丟掉重用中的 client：PrtgClient 會把帳號類憑證失敗「黏住」（防 PRTG 帳號被鎖），
-        // 重用後若不丟，PRTG 端解鎖或修好帳號但站台設定沒變時，快照會永遠卡在那個失敗上
-        DisposeClient();
+        // client 在作業結束時釋放（WithOperationScopeAsync）；下一輪一定是新的，帳號類憑證失敗的「黏住」不會延續到下一輪
         _consecutiveFailures++;
         if (_consecutiveFailures >= 3 && _consecutiveFailures % 3 == 0)
         {
@@ -1818,35 +1856,15 @@ public class PrtgSnapshotHostedService : BackgroundService
     }
 
     /// <summary>
-    /// 取得重用的 PRTG client：每輪都建新的會讓 SocketsHttpHandler 的連線池與 TLS 握手每輪重來。
-    /// 設定指紋（連線位址、認證方式、帳號、各憑證密文、逾時、忽略憑證錯誤）不同才換新的。
-    /// 只由 ExecuteAsync 的單一迴圈呼叫，沒有併發。
+    /// 取得本次作業的 PRTG client（作業內第一次取用時建立，見 <see cref="_operationClient"/>）。
+    /// 用途（快照／一般）與取消點每次取用都重設：同一個 client 在一次作業內先後做快照與範圍補抓。
     /// </summary>
     private PrtgClient GetClient(SystemSettings settings, PrtgRequestPurpose purpose = PrtgRequestPurpose.Snapshot)
     {
-        var fingerprint = string.Join("\u001f",
-            settings.PrtgUrl ?? string.Empty,
-            settings.PrtgAuthMode ?? string.Empty,
-            settings.PrtgUsername ?? string.Empty,
-            settings.PrtgPasswordEnc ?? string.Empty,
-            settings.PrtgPasshashEnc ?? string.Empty,
-            settings.PrtgApiTokenEnc ?? string.Empty,
-            settings.PrtgTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            settings.PrtgIgnoreSslErrors ? "1" : "0",
-            settings.PrtgTrustedCertificateSha256 ?? string.Empty);
-
-        var client = _clientBinding.Get(new PrtgClientSnapshot(fingerprint, settings))!;
-        // Scope discovery and messages use the general purpose; refresh it on every use of the cached client.
+        var client = _operationClient ??= CreateClient(settings);
         client.RequestPurpose = purpose;
         client.OperationCheckpoint = _operationCheckpoint;
         return client;
-    }
-
-    /// <summary>設定指紋相同就視為同一個 client；<see cref="Settings"/> 只供建立新 client 時使用，不參與比對。</summary>
-    private sealed record PrtgClientSnapshot(string Fingerprint, SystemSettings Settings)
-    {
-        public bool Equals(PrtgClientSnapshot? other) => other != null && Fingerprint == other.Fingerprint;
-        public override int GetHashCode() => Fingerprint.GetHashCode();
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -1864,7 +1882,12 @@ public class PrtgSnapshotHostedService : BackgroundService
         else _ = ExecuteTask.ContinueWith(_ => _journal.Dispose(), TaskScheduler.Default);
     }
 
-    private void DisposeClient() => _clientBinding.Dispose();
+    private void DisposeClient()
+    {
+        var client = _operationClient;
+        _operationClient = null;
+        client?.Dispose();
+    }
 
     internal virtual PrtgClient CreateClient(SystemSettings settings)
     {

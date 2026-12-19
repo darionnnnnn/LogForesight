@@ -66,6 +66,13 @@ public class PrtgClientException : Exception
     /// 沒有標頭、無法解析或已經過期（零或負值）時為 null。呼叫端不自己解析標頭字串。
     /// </summary>
     public TimeSpan? RetryAfter { get; }
+
+    /// <summary>
+    /// 逾時發生在「建立連線」階段（TCP 連線與 TLS 交握在連線逾時內沒有完成），請求還沒送到 PRTG。
+    /// 只在 <see cref="Kind"/> 為 <see cref="PrtgFailureKind.Timeout"/> 時可能為 true；<see cref="Kind"/> 不因此改變，
+    /// 既有以 <see cref="Kind"/> 判斷重試的呼叫端（分頁查詢）行為不變。
+    /// </summary>
+    public bool IsConnectPhase { get; init; }
 }
 
 /// <summary>Transport metadata is retained separately from the sensor's measurement clock.</summary>
@@ -176,7 +183,7 @@ public sealed class PrtgClient : IDisposable
             throw new PrtgClientException("PRTG 信任的憑證指紋格式不正確，應為 64 個十六進位字元的 SHA-256。");
         // 注入的 handler（測試）不經憑證判定；自建時一律掛上，探測才拿得到伺服器出示的指紋
         _certificateTrust = handler == null ? new ServerCertificateTrust(trustedCertificateSha256, ignoreSslErrors) : null;
-        var actualHandler = handler ?? OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), _certificateTrust!.Validate);
+        var actualHandler = handler ?? OutboundHttp.CreateHandler(TimeSpan.FromMinutes(5), _certificateTrust);
         Handler = actualHandler;
 
         _http = new HttpClient(actualHandler, disposeHandler: ownsHandler)
@@ -275,11 +282,13 @@ public sealed class PrtgClient : IDisposable
                 : await Budget.AcquireAsync(PrtgEndpointCategory.Other, ct, RequestPurpose);
 
             HttpResponseMessage resp;
+            Stopwatch? passhashTimer = null;
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 Checkpoint(ct);
                 if (lease != null) await lease.MarkRequestSentAsync(ct);
+                passhashTimer = Stopwatch.StartNew();
                 resp = await _http.SendAsync(request, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -295,7 +304,8 @@ public sealed class PrtgClient : IDisposable
                 var sanitized = StripSecrets(ex.Message);
                 // 帶上 InnerException：呼叫端要分辨「逾時」與「連不上」只能靠原始例外型別，
                 // 訊息字串是在地化的，比對它遲早會錯。
-                throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex);
+                throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex,
+                    IsConnectPhaseTimeout(ex, deadlineFired: false, passhashTimer?.Elapsed));
             }
 
             using (resp)
@@ -382,15 +392,43 @@ public sealed class PrtgClient : IDisposable
         PrtgFailureText.ServerGaveUp, kind: PrtgFailureKind.EmptyPage);
 
     /// <summary>傳輸層失敗：依種類（逾時／連不上）給中文說明，底層英文原文（已遮蔽憑證）附在後面。</summary>
-    private PrtgClientException TransportFailure(string stage, string sanitizedOriginal, Exception ex)
+    private PrtgClientException TransportFailure(string stage, string sanitizedOriginal, Exception ex, bool connectPhase = false)
     {
         // 憑證被拒：原文只會說 SSL 連線失敗，指明是指紋不符或憑證不被信任；重試不會改變結果
         if (ex is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } &&
             _certificateTrust?.LastRejection is { } rejection)
             return new PrtgClientException($"{stage}：{rejection}", ex, PrtgFailureKind.Other);
         var kind = ClassifyTransportFailure(ex);
+        connectPhase &= kind == PrtgFailureKind.Timeout;
         return new PrtgClientException(
-            $"{stage}：{PrtgFailureText.WithOriginal(PrtgFailureText.ForTransport(kind), sanitizedOriginal)}", ex, kind);
+            $"{stage}：{PrtgFailureText.WithOriginal(PrtgFailureText.ForTransport(kind, connectPhase), sanitizedOriginal)}", ex, kind)
+        {
+            IsConnectPhase = connectPhase
+        };
+    }
+
+    /// <summary>
+    /// 逾時是不是發生在建立連線階段。只看型別與時間，不比對訊息字串：
+    /// 只有真實連線池（<see cref="SocketsHttpHandler"/>）會有連線逾時；取消類例外、本 client 的請求期限沒到，
+    /// 再由經過時間判斷它比較接近哪一個逾時（<see cref="ElapsedIndicatesConnectPhase"/>）。
+    /// </summary>
+    private bool IsConnectPhaseTimeout(Exception ex, bool deadlineFired, TimeSpan? elapsed)
+    {
+        if (ex is not OperationCanceledException || deadlineFired || elapsed is not { } spent) return false;
+        return Handler is SocketsHttpHandler sockets && ElapsedIndicatesConnectPhase(sockets.ConnectTimeout, _http.Timeout, spent);
+    }
+
+    /// <summary>
+    /// 經過時間落在連線逾時與請求逾時的中點之前，才算建立連線逾時。
+    /// 不以「短於請求逾時」為界：計時器依系統時鐘刻度（Windows 約 15 毫秒）觸發，請求逾時實際可能比設定值早幾毫秒到，
+    /// 貼著請求逾時的那一側要算成等候回應逾時，否則呼叫端會對已送到 PRTG 的查詢重試。
+    /// 不設「至少等於連線逾時」的下限：連線池讓請求與連線嘗試脫鉤，並行請求可能收到別的請求先開始的連線嘗試的失敗，
+    /// 自己的經過時間會短於連線逾時。請求逾時不大於連線逾時時兩者分不開，一律當成等候回應逾時（呼叫端不會因此重試）。
+    /// </summary>
+    internal static bool ElapsedIndicatesConnectPhase(TimeSpan connectTimeout, TimeSpan requestTimeout, TimeSpan spent)
+    {
+        if (connectTimeout == System.Threading.Timeout.InfiniteTimeSpan || requestTimeout <= connectTimeout) return false;
+        return spent < connectTimeout + (requestTimeout - connectTimeout) / 2;
     }
 
     /// <summary>讀 400 等錯誤回應的本文（最多 64 KB、讀不到回空字串；不吞呼叫端取消）。</summary>
@@ -545,7 +583,8 @@ public sealed class PrtgClient : IDisposable
             var sanitized = StripSecrets(ex.Message);
             // 帶上 InnerException：呼叫端要分辨「逾時」與「連不上」只能靠原始例外型別，
             // 訊息字串是在地化的，比對它遲早會錯。
-            throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex);
+            throw TransportFailure("連線 PRTG 伺服器失敗", sanitized, ex,
+                IsConnectPhaseTimeout(ex, deadline.IsCancellationRequested, transportTimer?.Elapsed));
         }
 
         using (resp)

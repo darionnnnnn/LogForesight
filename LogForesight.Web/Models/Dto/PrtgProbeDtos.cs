@@ -168,7 +168,7 @@ public class PrtgFreshnessDto
                 LastSuccessAt = all[c].LastSuccessAt,
                 LastCount = all[c].LastCount,
                 ZeroStreak = all[c].ZeroStreak,
-                Suspicious = PrtgFreshnessStore.IsSuspicious(all[c])
+                Suspicious = PrtgFreshnessStore.IsSuspicious(c, all[c])
             })
             .ToList();
     }
