@@ -1,6 +1,6 @@
 # FEEDBACK 第 86 輪規劃：PRTG 快照連線建立逾時、快照失敗原因看不到、狀態變更「連續 0 筆」誤報
 
-> 狀態：實作完成，待換模型體檢（第 3 版定案；2026-12-18 使用者指示開始實作，第 9 節 D1～D6 依建議定案）
+> 狀態：全案完成（2026-12-19 換模型體檢與終檢完成，併入 dev；第 3 版定案；2026-12-18 使用者指示開始實作，第 9 節 D1～D6 依建議定案）
 > 基準：dev@4c7ef8c5（1.0.85.5；測試基線 Windows 13,571 通過／17 略過、macOS 13,556 通過／32 略過）
 > 來源：使用者於 2026-12-18 提供測試主機的系統健康畫面、排程作業頁診斷匯出（1.0.85.4，期間 12-05～12-18）與 `logs/error.log`（12-18 00:32～15:46）。
 > 分支：`feature/feedback-86`（自 dev 開出）。
@@ -415,3 +415,38 @@
   已知取捨（不改）：建立連線逾時重試成功、但回應沒通過哨兵檢查時，該批同時記「重試成功」與「其他原因」——重試成功指的是連線，批次失敗另計。
 - **給體檢的重點**：`PrtgClient.IsConnectPhaseTimeout` 的判準（2026-12 實作定案推翻了經過時間下限，理由在 A1 定案）；`FetchFilteredAsync` 重試與共用 client 的互動；`RecordBatchCounts` 併入原因碼後「一輪只寫一次 blob」的既有測試；匯出 `schemaVersion` 3 的消費端。
 
+## 16. 體檢輪修正（2026-12-19）
+
+實作與自查：Claude Opus 5.5。體檢：Claude Fable 5.2（未參與實作）。範圍：`dev@4c7ef8c5..51d1b868` 全部正式碼 diff、規劃第 5～8 節逐條契約與驗收、本輪分支的 CI 紀錄。
+
+| # | 哪裡 | 症狀 | 修法 | 迴歸測試 |
+|---|---|---|---|---|
+| 1 | `PrtgSnapshotHostedServiceTests.A1_建立連線途中該輪被取消_不重試` | 分支上的 Windows CI 自 A1 起每次推送都紅（最後一次 13,628 通過／1 失敗）。取消從該輪開始起算 100 毫秒，CI 機器上還沒建立 client 就取消，`Assert.Single(created)` 拿到空集合。交接節寫「Windows 全量未跑」，CI 其實每次都跑了 | 取消改從 client 建立那一刻起算 50 毫秒（仍早於 300 毫秒的連線逾時）；正式碼沒有問題 | 同一測試；本機連跑 5 次通過 |
+| 2 | `PrtgClient.IsConnectPhaseTimeout` | 判準是「經過時間短於請求逾時」。計時器依系統時鐘刻度觸發（Windows 約 15 毫秒），請求逾時實際可能比設定值早幾毫秒到；取 passhash 的路徑沒有期限權杖可以擋，主路徑在兩個計時器先後顛倒時也擋不住。這時等候回應逾時會被標成建立連線逾時，快照對已送到 PRTG 的查詢重試一次，原因碼也記錯。屬讀碼推論：macOS 的時鐘刻度細，重現不出來 | 判準改為「經過時間落在連線逾時與請求逾時的中點之前」，抽成 `ElapsedIndicatesConnectPhase`（純函式）。建立連線逾時的經過時間不會超過連線逾時太多，中點兩側都有餘裕 | `PrtgConnectPhaseTimeoutTests.經過時間_落在兩個逾時的中點之前才算建立連線逾時`（10 例，含貼著請求逾時的 59,990 毫秒）與 `…連線逾時不設限時…`；突變：改回「短於請求逾時」→ 3 例紅 |
+| 3 | `docs/PRTG-SPEC.md` §3b | 「建立連線逾時以一次性新 client 重試」在同一節寫了兩次；失敗說明的判準敘述要跟著 #2 改 | 第二處只留「重試成功時記 `prtg-connect-retried-ok`」；判準改寫為中點 | `DocNarrativeGuardTests` |
+
+查過、沒有問題的地方：
+
+- `WithOperationScopeAsync` 沒有巢狀呼叫，三個 `GetClient` 取用點都在作業範圍內；設定變更被吞掉的取消也會經 `finally` 釋放 client。
+- 重試成功的 Warn 從並行批次內寫出：正式站台的快照服務沒有指派 `Console`，只走 NLog，沒有共用可變狀態。
+- `IsExpectedPause` 只看五個跳過原因碼；新的失敗原因碼不會讓預期暫停的小時變成取樣不足，也不會反過來。
+- 診斷匯出的接線用 `GetRequiredService<PrtgSnapshotHostedService>`：該服務無條件註冊為 singleton，匯出不會因此失敗。
+- 逐小時診斷端點的 `failures` 只取 `PrtgSnapshotFailureReasons.All` 裡的碼，與 `reasons`（文字）不重複列。
+- A3 的憑證鏈原則只在判定不採用系統憑證鏈時設定，撤銷檢查維持不查；判定回呼照樣掛著。
+
+與規劃的落差（不改，記錄）：
+
+- A1-9 規劃點名在 `PrtgTablePagerTests` 新增一例，實作放在 `PrtgConnectPhaseTimeoutTests.分頁查詢_建立連線逾時仍算可重試的逾時`，斷言的是 `Kind` 仍為 `Timeout`（分頁的可重試判斷只看 `Kind`），沒有實際跑分頁器。
+- A3 的測試類規劃暫名 `OutboundHttpTests`，實作併入既有的 `OutboundTrustBoundaryTests`。
+- `ConnectRetriesSucceeded` 計數只有測試讀取；正式的次數看逐小時診斷的原因碼。
+
+版號：1.0.86.2（換模型體檢修正加 1 次修訂）。
+
+測試（macOS，最終的樹）：總計 13,657，13,625 通過／0 失敗／32 略過，4 分 52 秒。Windows 以本輪分支尖端的 CI 為準，結論記在終檢輪。
+
+## 17. 終檢輪（2026-12-19）
+
+- 體檢修正、文件普查與基線更新都在 `feature/feedback-86` 提交完，對最終的樹跑過 macOS 全量。dev 自分支起點（`4c7ef8c5`）沒有移動，併入後的樹與分支相同，併入後不重跑全量。
+- 文件：`CLAUDE.md` 測試基線更新；`docs/PRTG-SPEC.md` 見上表 #3；`docs/BACKLOG.md` 的「快照建立連線逾時的根因」保留到測試主機有結論；`README.md`、`docs/WEB-SPEC.md`、說明書與程式一致，沒有再改。
+- 仍未驗證（都要在測試主機看，見第 11 節）：有填指紋或忽略憑證錯誤時 Windows 建立憑證鏈不再連外、以 `SourceRevisionId` 在 Windows 發行、建立連線逾時是否消失。
+- 終檢無新發現。

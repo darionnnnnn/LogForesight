@@ -3958,7 +3958,15 @@ public partial class PrtgSnapshotHostedServiceTests : IDisposable
         var handlers = new List<SocketsHttpHandler>();
         var service = CreateService();
         var created = UseSilentClients(service, listener, 2, handlers);
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));   // 早於 300 毫秒的連線逾時
+        // 取消從 client 建立那一刻起算（早於 300 毫秒的連線逾時）：從該輪開始起算的話，慢的機器上還沒建立 client 就取消了
+        using var cts = new CancellationTokenSource();
+        var silentFactory = service.ClientFactory!;
+        service.ClientFactory = () =>
+        {
+            var client = silentFactory();
+            cts.CancelAfter(TimeSpan.FromMilliseconds(50));
+            return client;
+        };
 
         try
         {

@@ -106,6 +106,27 @@ public class PrtgConnectPhaseTimeoutTests
         Assert.DoesNotContain("逾時設定", PrtgFailureText.ConnectTimeout);
     }
 
+    [Theory]
+    // 連線逾時 10 秒、請求逾時 60 秒：中點 35 秒
+    [InlineData(10, 60, 2_000, true)]     // 並行請求收到別的連線嘗試的失敗，短於連線逾時
+    [InlineData(10, 60, 10_050, true)]    // 連線逾時剛到
+    [InlineData(10, 60, 34_999, true)]
+    [InlineData(10, 60, 35_000, false)]   // 中點起算等候回應逾時
+    [InlineData(10, 60, 59_990, false)]   // 請求逾時的計時器早幾毫秒觸發：仍是等候回應逾時
+    [InlineData(10, 60, 60_000, false)]
+    [InlineData(10, 11, 10_050, true)]    // 兩個逾時只差 1 秒也分得開
+    [InlineData(10, 11, 10_990, false)]
+    [InlineData(10, 10, 5_000, false)]    // 請求逾時不大於連線逾時：分不開
+    [InlineData(10, 5, 4_990, false)]
+    public void 經過時間_落在兩個逾時的中點之前才算建立連線逾時(int connectSeconds, int requestSeconds, int spentMs, bool expected) =>
+        Assert.Equal(expected, PrtgClient.ElapsedIndicatesConnectPhase(
+            TimeSpan.FromSeconds(connectSeconds), TimeSpan.FromSeconds(requestSeconds), TimeSpan.FromMilliseconds(spentMs)));
+
+    [Fact]
+    public void 經過時間_連線逾時不設限時不算建立連線逾時() =>
+        Assert.False(PrtgClient.ElapsedIndicatesConnectPhase(
+            System.Threading.Timeout.InfiniteTimeSpan, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(1)));
+
     [Fact]
     public async Task 分頁查詢_建立連線逾時仍算可重試的逾時()
     {

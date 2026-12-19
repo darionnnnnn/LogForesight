@@ -409,18 +409,26 @@ public sealed class PrtgClient : IDisposable
 
     /// <summary>
     /// 逾時是不是發生在建立連線階段。只看型別與時間，不比對訊息字串：
-    /// 只有真實連線池（<see cref="SocketsHttpHandler"/>）會有連線逾時；取消類例外、本 client 的請求期限沒到、
-    /// 經過時間還不到請求逾時——請求逾時不可能提早觸發，剩下的取消來源只有連線逾時。
-    /// 不設「經過時間至少等於連線逾時」的下限：連線池讓請求與連線嘗試脫鉤，並行請求可能收到別的請求先開始的連線嘗試的失敗，
-    /// 自己的經過時間會短於連線逾時。請求逾時不大於連線逾時時兩者分不開，一律當成等候回應逾時（呼叫端不會因此重試）。
+    /// 只有真實連線池（<see cref="SocketsHttpHandler"/>）會有連線逾時；取消類例外、本 client 的請求期限沒到，
+    /// 再由經過時間判斷它比較接近哪一個逾時（<see cref="ElapsedIndicatesConnectPhase"/>）。
     /// </summary>
     private bool IsConnectPhaseTimeout(Exception ex, bool deadlineFired, TimeSpan? elapsed)
     {
         if (ex is not OperationCanceledException || deadlineFired || elapsed is not { } spent) return false;
-        if (Handler is not SocketsHttpHandler sockets) return false;
-        var connectTimeout = sockets.ConnectTimeout;
-        if (connectTimeout == System.Threading.Timeout.InfiniteTimeSpan || _http.Timeout <= connectTimeout) return false;
-        return spent < _http.Timeout;
+        return Handler is SocketsHttpHandler sockets && ElapsedIndicatesConnectPhase(sockets.ConnectTimeout, _http.Timeout, spent);
+    }
+
+    /// <summary>
+    /// 經過時間落在連線逾時與請求逾時的中點之前，才算建立連線逾時。
+    /// 不以「短於請求逾時」為界：計時器依系統時鐘刻度（Windows 約 15 毫秒）觸發，請求逾時實際可能比設定值早幾毫秒到，
+    /// 貼著請求逾時的那一側要算成等候回應逾時，否則呼叫端會對已送到 PRTG 的查詢重試。
+    /// 不設「至少等於連線逾時」的下限：連線池讓請求與連線嘗試脫鉤，並行請求可能收到別的請求先開始的連線嘗試的失敗，
+    /// 自己的經過時間會短於連線逾時。請求逾時不大於連線逾時時兩者分不開，一律當成等候回應逾時（呼叫端不會因此重試）。
+    /// </summary>
+    internal static bool ElapsedIndicatesConnectPhase(TimeSpan connectTimeout, TimeSpan requestTimeout, TimeSpan spent)
+    {
+        if (connectTimeout == System.Threading.Timeout.InfiniteTimeSpan || requestTimeout <= connectTimeout) return false;
+        return spent < connectTimeout + (requestTimeout - connectTimeout) / 2;
     }
 
     /// <summary>讀 400 等錯誤回應的本文（最多 64 KB、讀不到回空字串；不吞呼叫端取消）。</summary>
