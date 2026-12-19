@@ -449,4 +449,5 @@
 - 體檢修正、文件普查與基線更新都在 `feature/feedback-86` 提交完，對最終的樹跑過 macOS 全量。dev 自分支起點（`4c7ef8c5`）沒有移動，併入後的樹與分支相同，併入後不重跑全量。
 - 文件：`CLAUDE.md` 測試基線更新；`docs/PRTG-SPEC.md` 見上表 #3；`docs/BACKLOG.md` 的「快照建立連線逾時的根因」保留到測試主機有結論；`README.md`、`docs/WEB-SPEC.md`、說明書與程式一致，沒有再改。
 - 仍未驗證（都要在測試主機看，見第 11 節）：有填指紋或忽略憑證錯誤時 Windows 建立憑證鏈不再連外、以 `SourceRevisionId` 在 Windows 發行、建立連線逾時是否消失。
+- 分支尖端 `c00b69ba` 的 CI：Windows 13,640 通過／17 略過、macOS 13,625 通過／32 略過，兩個平台都綠（本輪分支第一次 Windows 全綠）。
 - 終檢無新發現。
