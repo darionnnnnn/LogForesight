@@ -14,6 +14,7 @@ import { safeStorage } from './storage.js';
 import { normalizeFontScale } from './font-scale.js';
 import { formatUserName, formatNumber, formatDateTime } from './format.js';
 import { initBrandAlign } from './brand-align.js';
+import { installModalGuard } from './modal-guard.js';
 import { startBadgePolling } from './badges.js';
 import { pollWhile } from './async-guards.js';
 import { clearAllDraftsForUser } from './note-editor.js';
@@ -896,5 +897,6 @@ if (typeof window !== 'undefined' && window.document) {
     initFontScale();
     initBrandAlign();
     initModalFocusReturn();
+    installModalGuard();
     init();
 }

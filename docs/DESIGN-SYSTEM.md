@@ -240,7 +240,14 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - 送出後**就地更新**：只重繪受影響的列或區塊，保留使用者的勾選、展開與捲動位置；不整頁重載。
 - 表單驗證錯誤：欄位紅框＋欄位下方 `invalid-feedback` 文字＋`focus` 到第一個錯誤欄位；錯誤訊息容器帶
   `role="alert"` 或 `aria-live`。紅框單獨出現不算完成。
+- modal 的送出類按鈕一律在頁尾、與「關閉」同列，順序為「關閉、次要、主要」，內文捲動時仍看得到；
+  經 `showDetailModal` 的 `actions` 帶入（預設尺寸），送出表單的按鈕以 `form` 屬性關聯表單，Enter 送出照常。表單要先載入資料的彈窗，按鈕先以停用狀態放進頁尾。
 - 有未送出內容的 modal，Esc／點遮罩／關閉鈕都要先確認；長文字輸入自動保留草稿（見 `core/note-editor.js`）。
+  確認由 `core/modal-guard.js` 全站處理（`core/layout.js` 裝一次），頁面不自己接 `hide.bs.modal`：使用者在彈窗內輸入過才問，
+  在同一個視窗的頁尾問「尚未儲存，要放棄嗎？」並把焦點移到「繼續編輯」；程式呼叫 `hide()`（儲存成功）不攔。
+  只用來篩選的欄位設 `type="search"`，不算輸入。彈窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
+  不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
+  `data-lf-guard-note` 在詢問下方加一句補充。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 
 **窄螢幕（處理人會在機房用手機看單）**
@@ -399,7 +406,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 網址 hash 或資料字串進 CSS 選擇器 | `selectors.js` `currentHashId()`、`findByData(名稱, 值, root)`、`escapeSelectorValue(值)`：值經跳脫、找不到回 `null`、不擲例外 |
 | 文字排序 | `collation.js` `compareText(a, b)`（`Intl.Collator('zh-Hant', { numeric: true })`：中文依語系、"9" 排在 "10" 前）；`sortRows` 的字串欄位已使用 |
 | 狀態輪詢 | `async-guards.js` `pollWhile(fn, 間隔或 (ctx) => 間隔, { pauseWhenHidden, backoffMaxMs })`：間隔可依上一輪結果（`ctx.lastResult`、`ctx.failures`）重算；`pauseWhenHidden` 在背景分頁暫停、回前景立即補一次；`backoffMaxMs` 讓連續失敗時退避。導覽列的徽章、執行中告示、排程狀態、已耗時計時與精靈掃描進度都走它；頁面不手寫遞迴 `setTimeout` 或 `setInterval` 輪詢 |
-| 對話框（唯讀詳情） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose })` 回傳 `{ close(), element }`；頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
+| 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
 | 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
 | 「清單有更新」提示（我的交辦、交辦單頁） | `list-update-notice.js` `createListUpdateNotice({ anchor, onReload })` 回傳 `{ rebase }`：訂閱 `lf:badges`、不另開輪詢；頁面自己重載清單後呼叫 `rebase()` |

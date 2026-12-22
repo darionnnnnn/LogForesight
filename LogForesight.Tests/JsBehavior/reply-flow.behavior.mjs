@@ -57,10 +57,10 @@ const cases = {
 
         m.pick('in_progress');
         assert.equal(m.submitBtn.disabled, false);
-        assert.equal(textOf(m.submitBtn), '更新說明（不結案）');
+        assert.equal(textOf(m.submitBtn), '更新為處理中（不結案）');
         assert.equal(hidden(m.required), true, '選了結論就不再顯示原因');
         m.pick('resolved');
-        assert.equal(textOf(m.submitBtn), '送出', '其他結論的鈕文字是「送出」');
+        assert.equal(textOf(m.submitBtn), '結案 20 台', '結案類結論的鈕寫出要結案幾台');
         assert.deepEqual(m.active(), ['resolved'], '單選：只有一顆是選取狀態');
         assert.equal(m.chip('resolved').getAttribute('aria-pressed'), 'true');
         assert.equal(m.chip('in_progress').getAttribute('aria-pressed'), 'false');
@@ -137,6 +137,46 @@ const cases = {
         assert.equal(loaded.env.toasts[0].message, '已回覆 1 台為已處理');
     },
 
+    // 送出鈕寫出結案幾台：整單、只回覆部分、其餘一起結案、續問其餘、單一主機的多個問題
+    async closingSubmitButtonNamesTheCount() {
+        const tick = async box => { box.checked = !box.checked; await fire(box, 'change'); };
+        const settle = () => new Promise(r => setTimeout(r, 0));
+        const load = async () => ({ items: [1, 2, 3, 4, 5].map(i => ({ caseId: `c${i}`, hostName: `SRV-00${i}` })), total: 5 });
+        const loaded = loadReplyModule();
+        const m = openReply(loaded, {
+            picker: { load }, submit: async () => ({ cases: 2 }),
+            followUp: { remaining: async () => 3, submitRest: async () => ({}) }
+        });
+        for (const status of ['resolved', 'wont_fix', 'false_positive', 'known_noise']) {
+            m.pick(status);
+            assert.equal(textOf(m.submitBtn), '結案 20 台', status);
+        }
+        for (const status of ['observing', 'escalated']) {
+            m.pick(status);
+            assert.equal(textOf(m.submitBtn), '送出', status);
+        }
+        m.pick('resolved');
+        m.toggle.click();
+        await settle();
+        assert.equal(textOf(m.submitBtn), '送出', '部分模式還沒勾主機：沒有台數可寫');
+        const boxes = () => all(m.body).filter(n => n.type === 'checkbox' && n.title === '選取這台主機');
+        await tick(boxes()[0]);
+        await tick(boxes()[1]);
+        assert.equal(textOf(m.submitBtn), '結案 2 台');
+        const rest = status => all(byId(m.body, 'wo-reply-rest-status')).find(n => n.dataset.restStatus === status);
+        rest('resolved').click();
+        assert.equal(textOf(m.submitBtn), '結案 5 台', '其餘也結案：兩部分合計');
+        rest('observing').click();
+        assert.equal(textOf(m.submitBtn), '結案 2 台', '其餘不是結案類：只算勾選的');
+        rest('observing').click();
+        await m.send();
+        m.pick('resolved');
+        assert.equal(textOf(m.submitBtn), '結案 3 台', '續問其餘');
+
+        const byIssue = openReply(loaded, { aiContext: { hostCount: 1 }, issueCount: 3, initialStatus: 'resolved' });
+        assert.equal(textOf(byIssue.submitBtn), '結案 3 個問題');
+    },
+
     // 成功訊息寫出結論（三個呼叫端共用 replyOutcomeText／toastReply*Result）
     async successMessagesNameTheConclusion() {
         const loaded = loadReplyModule();
@@ -147,7 +187,16 @@ const cases = {
         };
         assert.equal(say({ cases: 20 }, { status: 'resolved' }), '已回覆 20 台為已處理');
         assert.equal(say({ cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
-        assert.equal(say({ cases: 2 }, { status: 'in_progress' }), '已更新 2 台的說明（仍為處理中）');
+        // 不論原本是處理中、混合或觀察中，回覆處理中之後都成立
+        assert.equal(say({ cases: 2 }, { status: 'in_progress' }), '2 台目前為處理中，說明已更新');
+        assert.equal(say({ workOrders: 2, cases: 5, closedWorkOrders: 0 }, { status: 'in_progress' }, true), '2 張單共 5 台目前為處理中，說明已更新');
+        loaded.env.toasts.length = 0;
+        loaded.toastReplyBoth({ cases: 2 }, { status: 'resolved' }, { cases: 3 }, { status: 'in_progress' });
+        assert.equal(loaded.env.toasts[0].message, '已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
+        // 主機詳情「這台的交辦」的訊息走同一支
+        const hostMessage = new Function('replyOutcomeText',
+            `${extract(read('pages', 'host-orders.js'), 'export function hostRepliesMessage(')}\nreturn hostRepliesMessage;`)(loaded.replyOutcomeText);
+        assert.equal(hostMessage({ succeeded: [{ workOrderId: 1, cases: 2 }], failed: [] }, { status: 'in_progress' }).text, '2 個問題目前為處理中，說明已更新');
         assert.equal(say({ cases: 3 }, { status: 'escalated', note: 'x' }), '3 台已上報管理者');
         assert.equal(say({ cases: 1 }, { status: 'wont_fix' }), '已回覆 1 台為不處理');
         assert.equal(say({ cases: 1 }, { status: 'false_positive' }), '已回覆 1 台為誤報');
@@ -224,19 +273,11 @@ const cases = {
         await fire(guard.note, 'keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
         assert.equal(guard.submits.length, 0, '單按 Enter 與組字中的 Ctrl＋Enter 不送出');
 
-        // Esc（hide.bs.modal）：說明欄有字先問；放棄關閉後草稿仍在
-        const closedBefore = loaded.env.closed;
+        // 關閉保護由 core/modal-guard.js 處理：這裡只交代草稿說明，草稿本身由說明欄增強保存
         const esc = openReply(loaded, { draftKey: 'order:9:all' });
         esc.write('寫到一半的說明');
-        const hideEvent = await fire(esc.entry.element, 'hide.bs.modal');
-        assert.equal(hideEvent.defaultPrevented, true, '有字時先攔下並詢問');
-        assert.equal(loaded.env.confirms, 1);
-        assert.equal(loaded.env.closed, closedBefore + 1, '確認後關閉');
-        assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明', '關閉後草稿仍在');
-        // 說明欄空的 Esc 直接關閉、不詢問
-        const empty = openReply(loaded);
-        const emptyEvent = await fire(empty.entry.element, 'hide.bs.modal');
-        assert.equal(emptyEvent.defaultPrevented, undefined);
+        assert.equal(esc.entry.element.dataset.lfGuardNote, '草稿已自動保留，下次打開同一張單會還原。');
+        assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明');
     },
 
     // 被拒（403 單已改派）：訊息常駐、含新處理人、草稿保留、可複製說明、通知呼叫端重載

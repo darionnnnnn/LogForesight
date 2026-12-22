@@ -80,12 +80,11 @@ public class NoteEditorUiTests
     }
 
     [Fact]
-    public void 交辦單回覆彈窗_監聽關閉事件並套用說明增強()
+    public void 交辦單回覆彈窗_關閉提示說明草稿並套用說明增強()
     {
         var modal = ExtractTopLevelFunction(ReadJs("pages", "issue-status-reply.js"), "export function openWorkOrderReplyModal(");
 
-        Assert.Contains("'hide.bs.modal'", modal);
-        Assert.Contains("event.preventDefault()", modal);
+        Assert.Contains("dataset.lfGuardNote", modal);
         Assert.Contains("attachNoteEditor(noteInput", modal);
         Assert.Contains("clearDraft()", modal);
     }

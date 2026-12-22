@@ -1461,11 +1461,13 @@ function openBulkCloseModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入受影響主機…');
 
-    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg' });
-    loadBulkCloseForm(group, body, modal);
+    const submit = button('套用', { variant: 'primary', size: null, type: 'submit', disabled: true });
+    submit.setAttribute('form', 'bulk-close-form');
+    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg', actions: [submit] });
+    loadBulkCloseForm(group, body, modal, submit);
 }
 
-async function loadBulkCloseForm(group, body, modal) {
+async function loadBulkCloseForm(group, body, modal, submit) {
     const filters = collectFilters();
     const params = new URLSearchParams({ source: group.source, eventId: String(group.eventId) });
     if (filters.from) params.set('from', filters.from);
@@ -1477,18 +1479,20 @@ async function loadBulkCloseForm(group, body, modal) {
     } catch (error) {
         body.replaceChildren();
         body.appendChild(statusNote('error', error?.message || '載入受影響主機失敗'));
+        submit.remove();
         return;
     }
 
-    renderBulkCloseForm(body, group, preview, modal);
+    renderBulkCloseForm(body, group, preview, modal, submit);
 }
 
-function renderBulkCloseForm(body, group, preview, modal) {
+function renderBulkCloseForm(body, group, preview, modal, submit) {
     body.replaceChildren();
 
     const targets = preview.hosts.filter(h => !h.skipReason && h.dayCount > 0);
     const skipped = preview.hosts.filter(h => h.skipReason);
     const form = document.createElement('form');
+    form.id = 'bulk-close-form';
 
     // 期間：定案 6-2 要求「正在處理的使用者」看得到本次的邊界，不能只寫在說明裡
     const rangeNote = document.createElement('div');
@@ -1590,14 +1594,12 @@ function renderBulkCloseForm(body, group, preview, modal) {
         form.appendChild(autoApplyWrap);
     }
 
-    const submit = button('套用', { variant: 'primary', size: '', type: 'submit' });
     // 上限用總數判斷，不是本頁列出的筆數——列表被截斷不代表可以送出更多
     const overLimit = preview.totalDayCount > BULK_CLOSE_DAY_LIMIT;
     // 還沒選結論時不能套用；選了才啟用（對象為 0 或超過上限時一律停用）
     const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value; };
     statusSelect.addEventListener('change', syncSubmit);
     syncSubmit();
-    form.appendChild(submit);
 
     if (overLimit) {
         const limitNote = document.createElement('div');
@@ -1697,11 +1699,13 @@ function openWorkOrderModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入中…');
 
-    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg' });
-    loadWorkOrderForm(group, body, modal);
+    const submitBtn = button('建立交辦單', { variant: 'primary', size: null, type: 'submit', disabled: true });
+    submitBtn.setAttribute('form', 'wo-assign-form');
+    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg', actions: [submitBtn] });
+    loadWorkOrderForm(group, body, modal, submitBtn);
 }
 
-async function loadWorkOrderForm(group, body, modal) {
+async function loadWorkOrderForm(group, body, modal, submitBtn) {
     let users, groups;
     try {
         // 人選走派工人選端點（啟用且具 Handle，附看得到幾台／暫停／最近處理過）；
@@ -1720,10 +1724,11 @@ async function loadWorkOrderForm(group, body, modal) {
     } catch (error) {
         body.replaceChildren();
         body.appendChild(statusNote('error', error?.message || '載入資料失敗'));
+        submitBtn.remove();
         return;
     }
 
-    renderWorkOrderForm(body, group, users, groups, modal);
+    renderWorkOrderForm(body, group, users, groups, modal, submitBtn);
 }
 
 /** 交辦範圍由頁面篩選推導：有選主機→Hosts；否則有選主機群組→Groups；都沒有→All（payload 與畫面共用） */
@@ -1920,7 +1925,7 @@ function renderWorkOrderPreviewSummary(summaryWrap, preview) {
     }
 }
 
-function renderWorkOrderForm(body, group, users, groups, modal) {
+function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
     body.replaceChildren();
 
     const filters = collectFilters();
@@ -1933,6 +1938,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     let pendingFetch = null;
 
     const form = document.createElement('form');
+    form.id = 'wo-assign-form';
 
     // 1. 常駐說明（lf-hint）
     const hint = document.createElement('div');
@@ -2139,11 +2145,8 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     notifyNowLabel.append(notifyNowCheck, document.createTextNode('立即通知處理人（不等摘要時刻）'));
     form.appendChild(notifyNowLabel);
 
-    // 8. 送出按鈕
-    const submitBtn = button('建立交辦單', { variant: 'primary', size: '', type: 'submit' });
-    form.appendChild(submitBtn);
-
     body.appendChild(form);
+    submitBtn.disabled = false;
 
     // ── 預覽與送出共用的組請求函式 ───────────────────────────────────────
     function buildWorkOrderPayload(page = 1) {

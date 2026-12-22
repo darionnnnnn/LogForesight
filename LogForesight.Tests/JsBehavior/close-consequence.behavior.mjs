@@ -57,7 +57,7 @@ function makeEnv() {
     const { statusNote } = loadElements(dom);
     const button = loadButton(dom);
     const shown = [];
-    const showDetailModal = ({ title, body }) => { body.closest = () => null; shown.push({ title, body }); return { close() { }, element: null }; };
+    const showDetailModal = ({ title, body, actions = [] }) => { shown.push({ title, body, actions }); return { close() { }, element: null }; };
     const posts = [];
     const toasts = [];
     return { dom, statusNote, button, shown, showDetailModal, posts, toasts };
@@ -101,7 +101,7 @@ async function openAdminClose(activeCount = 3, onDisabled = 0, { mail = true, is
         blockWrap: block._parent,
         reason: byId(body, 'wo-close-reason'),
         consequence: byId(body, 'wo-close-consequence'),
-        submit: all(body).find(n => n.tagName === 'BUTTON' && n.type === 'submit'),
+        submit: env.shown[0].actions.find(n => n.type === 'submit'),
         pick(value) { this.select.value = value; this.select.dispatch('change'); },
         write(text) { this.reason.value = text; this.reason.dispatch('input'); },
         tick() { this.block.dispatch('change'); },

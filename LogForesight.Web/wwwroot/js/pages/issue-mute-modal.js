@@ -245,9 +245,9 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
     }
 
     // ── 6. 送出 ───────────────────────────────────────────────────────────
-    const submitBtn = button(actionText, { variant: 'primary', type: 'submit' });
-    submitBtn.classList.add('mt-3');
-    form.appendChild(submitBtn);
+    form.id = 'issue-mute-form';
+    const submitBtn = button(actionText, { variant: 'primary', size: null, type: 'submit' });
+    submitBtn.setAttribute('form', 'issue-mute-form');
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -296,7 +296,7 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
     });
 
     body.appendChild(form);
-    modal = showDetailModal({ title: `${actionText}：${issueLabel}`, body });
+    modal = showDetailModal({ title: `${actionText}：${issueLabel}`, body, actions: [submitBtn] });
 }
 
 /** 靜音 modal 的唯一入口：前置資料請求回來前再觸發會被忽略，不會疊開第二個對話框 */

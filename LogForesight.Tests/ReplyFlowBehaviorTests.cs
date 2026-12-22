@@ -26,6 +26,7 @@ public class ReplyFlowBehaviorTests
     [InlineData("noConclusionDisablesSubmit")]
     [InlineData("observingDefaultsToSevenDaysWithQuickButtons")]
     [InlineData("successMessagesNameTheConclusion")]
+    [InlineData("closingSubmitButtonNamesTheCount")]
     [InlineData("escalationMessageNamesNotifiedAdmins")]
     [InlineData("keyboardArrowKeysCtrlEnterAndEscKeepDraft")]
     [InlineData("rejected403KeepsMessageDraftAndOffersCopy")]
