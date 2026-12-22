@@ -14,6 +14,8 @@ public class FormAssistBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("clearSecretOnlyShownWhenStored")]
+    [InlineData("clearSecretHiddenAgainIsUnchecked")]
     [InlineData("prefillFillsEmptyFieldAndMarksIt")]
     [InlineData("prefillKeepsSavedValueAndSkipsUnknown")]
     [InlineData("prefillDoesNotRefillWhatUserCleared")]

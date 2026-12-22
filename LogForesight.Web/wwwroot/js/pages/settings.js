@@ -4,7 +4,7 @@
  */
 
 import { api, getCurrentUser } from '../core/api.js';
-import { adBaseDn, clearPrefill, prefill, siteUrlSuggestion } from '../core/form-assist.js';
+import { adBaseDn, clearPrefill, prefill, siteUrlSuggestion, syncSecretClear } from '../core/form-assist.js';
 import { renderAlertToolsTable } from '../core/alert-tools-table.js';
 import {
     toast, withBusy, trackUnsaved, bindTabs, showTab, icon, confirmAction, renderTable, collectLines,
@@ -467,7 +467,9 @@ function renderAiFields(settings) {
 
     setHint(document.getElementById('ai-api-key-hint'), settings.aiHasApiKey ? '已設定金鑰' : '');
 
-    document.getElementById('ai-api-key-clear').checked = false;
+    const clearApiKey = document.getElementById('ai-api-key-clear');
+    clearApiKey.checked = false;
+    syncSecretClear(clearApiKey, settings.aiHasApiKey);
 
     // AI 進階參數（§12：自 appsettings 遷入）
     setNumber('ai-timeout-seconds', settings.aiTimeoutSeconds);
@@ -598,7 +600,9 @@ function renderMailFields(settings) {
     document.getElementById('smtp-password').value = '';
     document.getElementById('smtp-password').placeholder = settings.smtpHasPassword ? KEEP_EXISTING_PLACEHOLDER : '選填';
     setHint(document.getElementById('smtp-password-hint'), settings.smtpHasPassword ? '已設定密碼' : '');
-    document.getElementById('smtp-password-clear').checked = false;
+    const clearSmtpPassword = document.getElementById('smtp-password-clear');
+    clearSmtpPassword.checked = false;
+    syncSecretClear(clearSmtpPassword, settings.smtpHasPassword);
 
     document.getElementById('mail-from').value = settings.mailFrom ?? '';
     document.getElementById('mail-recipients').value = (settings.mailRecipients ?? []).join('\n');

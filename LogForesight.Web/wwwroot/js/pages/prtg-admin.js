@@ -2,6 +2,7 @@
  * PRTG 維護（「系統管理 > PRTG 維護」頁）：連線設定、擷取參數、鏡像狀態與環境探測。
  */
 
+import { syncSecretClear } from '../core/form-assist.js';
 import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
@@ -693,7 +694,9 @@ function renderPrtgFields(settings) {
     }
 
     document.getElementById('prtg-api-token').value = '';
-    document.getElementById('prtg-clear-token').checked = false;
+    const clearTokenCheck = document.getElementById('prtg-clear-token');
+    clearTokenCheck.checked = false;
+    syncSecretClear(clearTokenCheck, settings.prtgHasApiToken);
 
     const tokenHint = document.getElementById('prtg-api-token-hint');
     tokenHint.textContent = undecryptableSecretHint(settings, 'token', 'API token') ?? (settings.prtgHasApiToken
@@ -713,6 +716,7 @@ function renderPrtgFields(settings) {
     const clearPasswordCheck = document.getElementById('prtg-clear-password');
     if (clearPasswordCheck) {
         clearPasswordCheck.checked = false;
+        syncSecretClear(clearPasswordCheck, settings.prtgHasPassword);
     }
 
     const passwordHint = document.getElementById('prtg-password-hint');
@@ -730,6 +734,7 @@ function renderPrtgFields(settings) {
     const clearPasshashCheck = document.getElementById('prtg-clear-passhash');
     if (clearPasshashCheck) {
         clearPasshashCheck.checked = false;
+        syncSecretClear(clearPasshashCheck, settings.prtgHasPasshash);
     }
 
     const passhashHint = document.getElementById('prtg-passhash-hint');

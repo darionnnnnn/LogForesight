@@ -103,7 +103,7 @@
                 <input type="password" class="form-control" id="ai-api-key" autocomplete="new-password" placeholder="選填" />
                 <div class="form-text" id="ai-api-key-hint"></div>
             </div>
-            <div class="form-check" id="ai-api-key-clear-wrap">
+            <div class="form-check d-none" id="ai-api-key-clear-wrap">
                 <input class="form-check-input" type="checkbox" id="ai-api-key-clear" />
                 <label class="form-check-label" for="ai-api-key-clear">清除目前的 API 金鑰</label>
             </div>
@@ -697,7 +697,7 @@
                 <label for="prtg-guard-sensor-objids" class="form-label">受監看感測器覆寫清單（objid）</label>
                 <div id="prtg-guard-autodetect-note" class="lf-text-meta mb-1"></div>
                 <textarea class="form-control lf-mono" id="prtg-guard-sensor-objids" rows="4"
-                          placeholder="1001&#10;1002"></textarea>
+                          placeholder="例如 1001"></textarea>
                 <div class="form-text">
                     一行一個 objid；留空＝自動偵測。
                     鏡像尚未同步過時自動偵測會落空，這時用「自動偵測並填入」直接查 PRTG 取得 objid。
@@ -752,7 +752,7 @@
                     <div class="form-text" id="smtp-password-hint"></div>
                 </div>
                 <div class="col-12">
-                    <div class="form-check">
+                    <div class="form-check d-none">
                         <input class="form-check-input" type="checkbox" id="smtp-password-clear" />
                         <label class="form-check-label" for="smtp-password-clear">清除目前的 SMTP 密碼</label>
                     </div>

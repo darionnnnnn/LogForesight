@@ -86,7 +86,64 @@ function groupsPage(put) {
     return { ...fns, dom, toggled, spy };
 }
 
+/** 渲染函式用的寬鬆 DOM：任何 id 都給一個元素，勾選框的外層記錄有沒有藏起來 */
+function renderDom() {
+    const dom = byId();
+    const wraps = new Map();
+    const get = id => {
+        const el = dom.get(id);
+        if (!el.closest) {
+            const wrap = { hidden: undefined };
+            wrap.classList = { toggle: (name, on) => { assert.equal(name, 'd-none'); wrap.hidden = on; } };
+            wraps.set(id, wrap);
+            el.closest = selector => { assert.equal(selector, '.form-check'); return wrap; };
+            el.classList = { toggle() { } };
+            el.replaceChildren = () => { };
+        }
+        return el;
+    };
+    return { get, document: { getElementById: get }, hidden: id => wraps.get(id).hidden, checked: id => get(id).checked };
+}
+
+const SECRETS = [
+    ['pages/settings.js', 'function renderAiFields', 'aiHasApiKey', 'ai-api-key-clear'],
+    ['pages/settings.js', 'function renderMailFields', 'smtpHasPassword', 'smtp-password-clear'],
+    ['pages/prtg-admin.js', 'function renderPrtgFields', 'prtgHasApiToken', 'prtg-clear-token'],
+    ['pages/prtg-admin.js', 'function renderPrtgFields', 'prtgHasPassword', 'prtg-clear-password'],
+    ['pages/prtg-admin.js', 'function renderPrtgFields', 'prtgHasPasshash', 'prtg-clear-passhash']
+];
+
+function renderSecrets(file, decl, settings) {
+    const dom = renderDom();
+    const noop = () => { };
+    const stubs = {
+        document: dom.document, syncSecretClear: assist.syncSecretClear, setHint: noop, setNumber: noop,
+        updateAiProviderFields: noop, calcAndRenderCost: noop, KEEP_EXISTING_PLACEHOLDER: '',
+        undecryptableSecretHint: () => null, syncPrtgAuthFields: noop, toScopeSelectValue: () => '', syncScopeFields: noop,
+        syncStrategyHint: noop, syncStructureSyncGate: noop, renderUpdatedAt: noop, prtgEnabled: false, prtgStructureConfigured: false
+    };
+    const render = run(read(file), [decl], stubs, decl.replace('function ', ''));
+    return { dom, render: () => render(settings) };
+}
+
 const cases = {
+    clearSecretOnlyShownWhenStored() {
+        for (const [file, decl, flag, checkbox] of SECRETS) {
+            const empty = renderSecrets(file, decl, {});
+            empty.render();
+            assert.equal(empty.dom.hidden(checkbox), true, `${checkbox} 沒存過不顯示`);
+            const stored = renderSecrets(file, decl, { [flag]: true });
+            stored.render();
+            assert.equal(stored.dom.hidden(checkbox), false, `${checkbox} 存過才顯示`);
+        }
+    },
+    clearSecretHiddenAgainIsUnchecked() {
+        const dom = renderDom();
+        const box = dom.get('ai-api-key-clear');
+        box.checked = true;
+        assist.syncSecretClear(box, false);
+        assert.equal(box.checked, false, '藏起來的勾選不能跟著送出');
+    },
     settingsFillsSiteUrlAndRecipients() {
         const { dom, again } = settingsPage();
         assert.equal(dom.get('site-base-url').value, 'https://lf.example.com/lf');

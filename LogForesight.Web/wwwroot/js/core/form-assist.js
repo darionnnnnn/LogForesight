@@ -41,6 +41,12 @@ export function prefill(input, value) {
     input.prefillNote = note;
 }
 
+/** 「清除目前的…」勾選只在存過密碼／金鑰時出現；藏起來時一併取消勾選 */
+export function syncSecretClear(checkbox, stored) {
+    checkbox.closest('.form-check').classList.toggle('d-none', !stored);
+    if (!stored) checkbox.checked = false;
+}
+
 const isIpLiteral = host => /^[\d.]+$/.test(host) || host.includes(':');
 
 /** 目前網址（含子路徑）作為站台網址；localhost 與 IP 別人點不到，回空字串 */
