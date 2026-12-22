@@ -42,6 +42,10 @@ public sealed class UserGroupPreviewService
         (Capability.ViewAudit, "查閱稽核紀錄")
     };
 
+    /// <summary>能力的中文清單（依 <see cref="CapabilityTexts"/> 的順序）</summary>
+    internal static List<string> TextsOf(IReadOnlySet<Capability> capabilities) =>
+        CapabilityTexts.Where(c => capabilities.Contains(c.Capability)).Select(c => c.Text).ToList();
+
     /// <param name="userId">編輯中的既有使用者；新增中為 null（沒有負責主機、也沒有負責人隱含能力）</param>
     /// <param name="groupIds">目前勾選的群組（不存在的編號略過）</param>
     /// <param name="active">視窗上「啟用」的目前值；停用帳號登入不了，摘要一律是無能力、看不到主機、不在派工池</param>
@@ -62,7 +66,7 @@ public sealed class UserGroupPreviewService
             GroupIds = picked.Select(g => g.GroupId).ToList()
         };
         var capabilities = _capabilities.Resolve(probe);
-        dto.Capabilities = CapabilityTexts.Where(c => capabilities.Contains(c.Capability)).Select(c => c.Text).ToList();
+        dto.Capabilities = TextsOf(capabilities);
         dto.CanHandle = capabilities.Contains(Capability.Handle);
         dto.InPool = activeGroups.Any(g => g.DispatchPool);
 

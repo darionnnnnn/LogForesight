@@ -8,7 +8,7 @@
  * 可見主機以**被查看者**為準，與 handler-detail.js（以檢視者可見範圍過濾）刻意不同。
  */
 
-import { api, getCurrentUser } from '../core/api.js';
+import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import { appUrl, recordDetailUrl } from '../core/paths.js';
 import { renderTable, renderLoading, renderError, renderPagination, kpiStrip, guardLoad, linkButton } from '../core/ui.js';
 import { metaLine, roleText, statusNote, fact } from '../core/elements.js';
@@ -134,11 +134,16 @@ function viewerHasNoBusinessScope() {
     return currentUser?.isServerAdmin === true;
 }
 
+/** 工作負載以檢視者的可見範圍計算；只有看不到全部主機的人，數字才可能少於此人實際的工作 */
+function viewerSeesAllHosts() {
+    return hasCapability(currentUser, 'ViewAll');
+}
+
 function renderKpi(detail, workload) {
     const container = document.getElementById('user-detail-kpi');
     container.replaceChildren();
 
-    const scopeNote = '以您的可見範圍計算，可能不完整';
+    const scopeNote = viewerSeesAllHosts() ? undefined : '以您的可見範圍計算，可能不完整';
     const noScope = viewerHasNoBusinessScope();
 
     const cards = [
@@ -290,9 +295,11 @@ function renderOpenWork(workload) {
         return;
     }
 
-    const scopeNote = roleText('lf-text-meta', '以下項目以您的可見範圍顯示，可能不完整（下方「被指派歷程」以此人為準）。');
-    scopeNote.classList.add('d-block', 'px-3', 'pt-3');
-    container.appendChild(scopeNote);
+    if (!viewerSeesAllHosts()) {
+        const scopeNote = roleText('lf-text-meta', '以下項目以您的可見範圍顯示，可能不完整（下方「被指派歷程」以此人為準）。');
+        scopeNote.classList.add('d-block', 'px-3', 'pt-3');
+        container.appendChild(scopeNote);
+    }
 
     const casesTitle = sectionLabel(`進行中案件（${formatNumber(workload.casesTotal)}）`);
     container.appendChild(casesTitle);
@@ -380,7 +387,10 @@ function workOrderCell(workOrderId) {
     return link;
 }
 
-function renderAssignmentHistory(history) {
+/** 被指派歷程每頁筆數；整份歷程已隨 detail 取回，分頁在前端做 */
+const HISTORY_PAGE_SIZE = 20;
+
+function renderAssignmentHistory(history, page = 1) {
     renderTable(document.getElementById('user-assignment-history'), {
         columns: [
             { title: '交辦時間', className: 'text-nowrap', render: h => roleText('lf-text-data', formatDateTime(h.createdAt)) },
@@ -391,9 +401,14 @@ function renderAssignmentHistory(history) {
             { title: '所屬交辦單', className: 'text-nowrap', render: h => workOrderCell(h.workOrderId) },
             { title: '涵蓋範圍', render: h => roleText('lf-text-meta', `${h.firstLinkedDate} ~ ${h.lastLinkedDate}`) }
         ],
-        rows: history,
+        rows: history.slice((page - 1) * HISTORY_PAGE_SIZE, page * HISTORY_PAGE_SIZE),
         rowHref: h => (h.hostId ? `/records/${h.hostId}/${h.lastLinkedDate}` : null),
         empty: { title: '尚未被指派過任何問題案件', hint: '於問題查詢「依問題」視角或風險日詳情指派後，這裡會留下紀錄。' }
+    });
+    renderPagination(document.getElementById('user-assignment-history-pager'), {
+        page,
+        totalPages: Math.ceil(history.length / HISTORY_PAGE_SIZE),
+        onPage: next => renderAssignmentHistory(history, next)
     });
 }
 
