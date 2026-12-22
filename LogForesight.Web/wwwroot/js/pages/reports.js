@@ -26,12 +26,12 @@ import {
     issueBaselineText, toLocalDateString
 } from '../core/format.js';
 import * as chartLib from '../core/charts.js';
-import { bindRangeChips, rangeFromDays } from '../core/date-range.js';
+import { bindRangeChips, rangeFromDays, rangeProblem } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { filterDisclosure, roleText, fact, metaLine } from '../core/elements.js';
 import { createWall } from './reports-wall.js';
 import {
-    VIEWS, viewFromSearch, searchWithView, normalizeView, rangeProblem, createViewState, loadViewData,
+    VIEWS, viewFromSearch, searchWithView, normalizeView, REPORT_MAX_DAYS, createViewState, loadViewData,
     printAllViews, createWallViewKeeper
 } from './reports-common.js';
 import { createEffectivenessView } from './reports-effectiveness.js';
@@ -100,20 +100,11 @@ async function load() {
     const from = document.getElementById('report-from').value;
     const to = document.getElementById('report-to').value;
 
-    if (from && to) {
-        if (from > to) {
-            requestedScope = null;   // 沒發出查詢就不留下想切的範圍，否則之後按「查詢」會用沒亮起的範圍
-            toast('起日不可晚於迄日，請調整日期範圍', 'danger');
-            return;
-        }
-        const fromDate = new Date(from);
-        const toDate = new Date(to);
-        const diffDays = Math.round((toDate - fromDate) / 86400000) + 1;
-        if (diffDays > 366) {
-            requestedScope = null;
-            toast('查詢區間不可超過 366 天，請縮小範圍', 'danger');
-            return;
-        }
+    const problem = rangeProblem(from, to, { maxDays: REPORT_MAX_DAYS });
+    if (problem) {
+        requestedScope = null;   // 沒發出查詢就不留下想切的範圍，否則之後按「查詢」會用沒亮起的範圍
+        toast(problem, 'danger');
+        return;
     }
 
     const kpiContainer = document.getElementById('report-kpi');
@@ -970,7 +961,7 @@ function reload() {
  * 檢查文字與 load() 相同，由 rangeProblem 提供。
  */
 async function loadOtherView(view) {
-    const problem = rangeProblem(document.getElementById('report-from').value, document.getElementById('report-to').value);
+    const problem = rangeProblem(document.getElementById('report-from').value, document.getElementById('report-to').value, { maxDays: REPORT_MAX_DAYS });
     if (problem) {
         requestedScope = null;   // 沒發出查詢就不留下沒生效的範圍
         toast(problem, 'danger');

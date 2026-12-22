@@ -30,7 +30,7 @@ import { renderAiText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
-import { bindRangeChips } from '../core/date-range.js';
+import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
@@ -136,6 +136,7 @@ function showAiSummaryNotice(area, text) {
 }
 
 async function runAiSummary() {
+    if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) return;
     const area = document.getElementById('ai-summary');
     const button = document.getElementById('btn-ai-summary');
     const restore = withBusy(button, '歸納中');
@@ -484,6 +485,13 @@ const searchGuard = createSeqGuard();
 async function search() {
     const seq = searchGuard.next();
     const view = currentView;
+    if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) {
+        lastResult = null;
+        for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
+        renderHideGuide(false);
+        renderEmpty(listContainer, RANGE_BLOCKED);
+        return;
+    }
     const filters = collectFilters();
     const query = buildQueryString(filters, currentPage);
 

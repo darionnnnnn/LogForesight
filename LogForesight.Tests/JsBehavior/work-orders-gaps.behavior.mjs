@@ -40,7 +40,7 @@ const NAMES = [
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
     'activeListContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
-    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef'
+    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem'
 ];
 
 function env({ confirm = true, preview = null, result = null, canAssign = true, reduceMotion = false, activeTab = 'gaps' } = {}) {
@@ -103,6 +103,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         historyRef: { replaceState: (_s, _t, url) => { log.replaced = url; } },
         tabsEl: { querySelector: () => ({ dataset: { tab: activeTab } }) },
         tabsRef: { show: name => { log.shown = name; return true; } },
+        showRangeProblem: () => null,
         locationRef: { href: 'http://lf.local/lf/work-orders#gaps', pathname: '/lf/work-orders', search: '', hash: '#gaps' }
     };
     const factory = new Function(...NAMES, `

@@ -23,6 +23,7 @@ globalThis.window.addEventListener = () => { };
 globalThis.bootstrap.Popover = class { constructor(el) { this.el = el; } };   // helpIcon 建立說明氣泡用   // renderTable 的橫向捲動提示在沒有 ResizeObserver 時綁 resize
 const load = file => import(pathToFileURL(path.join(jsRoot, ...file.split('/'))).href);
 const common = await load('pages/reports-common.js');
+const { rangeProblem } = await load('core/date-range.js');
 const { recordsUrl } = await load('core/paths.js');
 const { createEffectivenessView, bucketDrillUrl, recurrenceSummary, agingSwatches, unresolvedBreakdownLines } = await load('pages/reports-effectiveness.js');
 const { createCategoryView, cellDrillUrl, cellAriaLabel } = await load('pages/reports-category.js');
@@ -129,7 +130,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
     }`, {
         calls, api, document, location, history, scope,
         createViewState: common.createViewState, viewFromSearch: common.viewFromSearch, searchWithView: common.searchWithView,
-        normalizeView: common.normalizeView, rangeProblem: common.rangeProblem, loadViewData: common.loadViewData,
+        normalizeView: common.normalizeView, rangeProblem, REPORT_MAX_DAYS: common.REPORT_MAX_DAYS, loadViewData: common.loadViewData,
         VIEWS: common.VIEWS
     });
     inst.calls = calls;

@@ -6,9 +6,10 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderLoading, renderPager, loadPageSize, guardLoad } from '../core/ui.js';
+import { renderTable, renderLoading, renderEmpty, renderPager, loadPageSize, guardLoad } from '../core/ui.js';
 import { formatDateTime, formatUserName, toLocalDateString } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { disclosure, roleText } from '../core/elements.js';
 
 const RESULT_META = {
@@ -123,6 +124,14 @@ async function loadActionOptions() {
 
 async function search() {
     const container = document.getElementById('audit-list');
+    if (showRangeProblem(document.getElementById('audit-from'), document.getElementById('audit-to'))) {
+        searchGuard.next();
+        lastResult = null;
+        for (const id of ['audit-count', 'audit-pager']) document.getElementById(id).replaceChildren();
+        renderDefaultRangeNotice(false);
+        renderEmpty(container, RANGE_BLOCKED);
+        return;
+    }
     renderLoading(container, 8);
 
     const params = new URLSearchParams();

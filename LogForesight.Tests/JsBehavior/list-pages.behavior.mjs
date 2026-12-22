@@ -68,7 +68,7 @@ function makeAudit() {
         const searchGuard = createSeqGuard();
         const document = { getElementById: () => ({ value: '', selectedOptions: [] }) };
         const render = () => onRender(lastResult);
-    `, { api, createSeqGuard, renderLoading: () => {}, onRender: (r) => rendered.push(r) });
+    `, { api, createSeqGuard, renderLoading: () => {}, showRangeProblem: () => null, onRender: (r) => rendered.push(r) });
     return { run: inst.search, api, rendered };
 }
 
@@ -103,6 +103,7 @@ function makePerm(subnetValue = '') {
         const loadGuard = createSeqGuard();
         const document = { getElementById: () => ({}) };
         const history = { replaceState() {} };
+        const fromInput = null, toInput = null;
         const clearSubnetError = () => {};
         const saveStoredFilters = () => {};
         const buildQueryParams = () => new URLSearchParams();
@@ -110,7 +111,7 @@ function makePerm(subnetValue = '') {
         const toast = () => {};
         const render = () => onRender(lastResult);
     `, {
-        api, createSeqGuard, renderLoading: () => {}, subnetValue,
+        api, createSeqGuard, renderLoading: () => {}, subnetValue, showRangeProblem: () => null,
         showSubnetError: (m) => subnetErrors.push(m),
         onRender: (r) => rendered.push(r)
     });

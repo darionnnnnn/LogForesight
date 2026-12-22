@@ -44,6 +44,7 @@ function makeContext() {
         const history = { replaceState() {} };
         const location = { pathname: '/records' };
         const document = { getElementById: () => ({ replaceChildren() {} }) };
+        const showRangeProblem = () => null;
         const collectFilters = () => ({});
         const buildQueryString = () => 'q=1';
         const renderActiveConditions = () => {};
@@ -111,6 +112,7 @@ function makeAiContext() {
     const api = { get: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })) };
     const loc = { search: '?q=1' };
     const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', `
+        const showRangeProblem = () => null;
         ${extractFunction('function showAiSummaryNotice')}
         ${extractFunction('async function runAiSummary')}
         return { runAiSummary };
