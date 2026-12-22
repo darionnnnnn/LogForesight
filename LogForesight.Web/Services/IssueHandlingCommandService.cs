@@ -122,7 +122,9 @@ public class IssueHandlingCommandService
         var previousStatus = _issueStore.GetForDay(host.HostName, date)
             .FirstOrDefault(h => IssueSignatureKeyComparer.Instance.Equals(h.IssueKey, request.IssueKey))?.Status;
 
-        var caseSync = ApplyIssueStatus(host, date, request.IssueKey, issue.SourceEventLabel, request.Status, request.Note, request.DueDate, request.ForgetNoise, clearing, _clock.LocalNow());
+        var occurredAt = _clock.LocalNow();
+        var closedOrders = ClosedOrdersOf(host.HostName, date, new[] { request.IssueKey }, request.Status, occurredAt);
+        var caseSync = ApplyIssueStatus(host, date, request.IssueKey, issue.SourceEventLabel, request.Status, request.Note, request.DueDate, request.ForgetNoise, clearing, occurredAt);
 
         _audit.Record(
             action: AuditActions.HandlingStatus,
@@ -148,7 +150,8 @@ public class IssueHandlingCommandService
             ClosedIssues = progress.Closed,
             DayStatus = progress.DayStatus,
             DayStatusText = HandlingTextHelpers.StatusText(progress.DayStatus),
-            CaseSyncedDayCount = caseSync.Applied ? caseSync.SyncedDayCount : 0
+            CaseSyncedDayCount = caseSync.Applied ? caseSync.SyncedDayCount : 0,
+            ClosedWorkOrders = closedOrders
         };
     }
 
@@ -197,6 +200,7 @@ public class IssueHandlingCommandService
             !previousStatusByKey.TryGetValue(k, out var prev) || prev != IssueHandlingStatuses.Escalated).ToList();
 
         var occurredAt = _clock.LocalNow();
+        var closedOrders = ClosedOrdersOf(host.HostName, date, appliedKeys, request.Status, occurredAt);
         var totalSyncedDays = 0;
         foreach (var issueKey in appliedKeys)
         {
@@ -234,8 +238,33 @@ public class IssueHandlingCommandService
             ClosedIssues = progress.Closed,
             DayStatus = progress.DayStatus,
             DayStatusText = HandlingTextHelpers.StatusText(progress.DayStatus),
-            CaseSyncedDayCount = totalSyncedDays
+            CaseSyncedDayCount = totalSyncedDays,
+            ClosedWorkOrders = closedOrders
         };
+    }
+
+    /// <summary>
+    /// 這次要改的日子裡，屬於已結案交辦單成員的那些單。要在寫入前取：改單日會重寫該列，不再帶案件編號。
+    /// 有進行中案件的問題不列（改動會同步整件案件，不是只改一天）；改成的狀態與結案狀態相同不列（沒有矛盾）；
+    /// 呼叫者看不到的單不列（不洩漏單號）。
+    /// </summary>
+    private List<ClosedWorkOrderNoticeDto> ClosedOrdersOf(
+        string hostName, DateTime date, IReadOnlyCollection<string> issueKeys, string newStatus, DateTime now)
+    {
+        var keys = issueKeys.ToHashSet(IssueSignatureKeyComparer.Instance);
+        return _issueStore.GetForDay(hostName, date)
+            .Where(row => row.CaseId != null && keys.Contains(row.IssueKey) && _cases.GetOpen(hostName, row.IssueKey) == null)
+            .Select(row => _workOrders.ClosedOrderOfCase(row.CaseId!, _currentUser.UserId, now))
+            .OfType<ClosedCaseOrder>()
+            .Where(x => x.ClosedStatus != newStatus && _currentUser.CanViewWorkOrder(x.Order))
+            .DistinctBy(x => x.Order.WorkOrderId)
+            .OrderBy(x => x.Order.WorkOrderId)
+            .Select(x => new ClosedWorkOrderNoticeDto
+            {
+                WorkOrderId = x.Order.WorkOrderId, WorkOrderClosed = x.Order.ClosedAt != null,
+                ClosedStatus = x.ClosedStatus, ClosedStatusText = HandlingTextHelpers.IssueStatusText(x.ClosedStatus), CanUndo = x.CanUndo
+            })
+            .ToList();
     }
 
     /// <summary>

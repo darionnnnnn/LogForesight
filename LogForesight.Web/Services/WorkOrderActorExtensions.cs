@@ -13,4 +13,12 @@ public static class WorkOrderActorExtensions
         ActorAccount = currentUser.Account,
         OccurredAt = (clock ?? TimeProvider.System).LocalNow()
     };
+
+    /// <summary>
+    /// 能不能檢視這張單的唯一判定：具 Assign 或 ViewAll、處理人本人，或最近一次被改派走的原處理人（唯讀）。
+    /// 單頁授權與「帶出相關單號」的回應共用，不得把看不到的單號帶給呼叫者。
+    /// </summary>
+    public static bool CanViewWorkOrder(this ICurrentUser currentUser, WorkOrder order) =>
+        currentUser.Has(Capability.Assign) || currentUser.Has(Capability.ViewAll)
+        || order.HandlerId == currentUser.UserId || order.PreviousHandlerId == currentUser.UserId;
 }

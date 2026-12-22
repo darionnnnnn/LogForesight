@@ -987,6 +987,18 @@ public class WorkOrderCoordinator
         lock (OrderMutationLock) return UndoCloseLocked(workOrderId, expectedClosedAt, dueDate, actor);
     }
 
+    /// <summary>已結案（非取消）的成員所屬的單，與 <paramref name="userId"/> 現在能否撤回它；案件不存在、進行中、已取消或沒有單回 null。只讀</summary>
+    public ClosedCaseOrder? ClosedOrderOfCase(string caseId, long userId, DateTime now)
+    {
+        var issueCase = _cases.Get(caseId);
+        if (issueCase is not { ClosedAt: not null, Cancelled: false, WorkOrderId: { } orderId }) return null;
+        var order = _orders.Get(orderId);
+        if (order == null) return null;
+
+        var plan = WorkOrderUndoClosePlan.For(order, userId, now, _orders, _cases);
+        return new ClosedCaseOrder(order, issueCase.Status, plan.Batch.Any(c => c.CaseId == caseId));
+    }
+
     private WorkOrderUndoCloseResult UndoCloseLocked(long workOrderId, DateTime expectedClosedAt, DateTime? dueDate, WorkOrderActor actor)
     {
         var order = _orders.Get(workOrderId)

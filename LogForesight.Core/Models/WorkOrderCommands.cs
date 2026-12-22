@@ -155,6 +155,12 @@ public sealed class WorkOrderReturnResult
     public long HandlerId { get; set; }
 }
 
+/// <summary>
+/// 已結案的成員所屬的交辦單（<c>WorkOrderCoordinator.ClosedOrderOfCase</c>）：手動改單日後提示「單仍是結案」用。
+/// <c>CanUndo</c>＝詢問的使用者現在能在單上撤回這個成員的結案。
+/// </summary>
+public sealed record ClosedCaseOrder(WorkOrder Order, string ClosedStatus, bool CanUndo);
+
 /// <summary>撤回結案的結果</summary>
 public sealed class WorkOrderUndoCloseResult
 {
