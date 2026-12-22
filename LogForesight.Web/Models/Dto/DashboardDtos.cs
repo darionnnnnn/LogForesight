@@ -302,6 +302,9 @@ public class ReportSummaryDto
     /// <summary>KPI 卡：本期數字＋與前一個等長期間的對比</summary>
     public ReportKpiDto Kpi { get; set; } = new();
 
+    /// <summary>比較期間沒有任何分析紀錄：畫面寫「前期沒有資料」，不把前期數字當成 0</summary>
+    public bool ComparisonNoData { get; set; }
+
     /// <summary>趨勢折線：逐日的高/中風險數</summary>
     public List<ReportTrendPointDto> Trend { get; set; } = new();
 
@@ -314,7 +317,7 @@ public class ReportSummaryDto
     /// <summary>本期有風險日的主機總數——主機量大時 Top 10 之外還有多少台，畫面要說得出來</summary>
     public int RankedHostCount { get; set; }
 
-    /// <summary>Top 10 以外主機的合計（高＋中風險日），供「其他 N 台」彙總條；無其他主機時為 null</summary>
+    /// <summary>Top 10 以外主機的合計（高＋中風險日），供排行圖下「其他 N 台」那一行與表格彙總列；無其他主機時為 null</summary>
     public HostRankingOthersDto? Others { get; set; }
 
     /// <summary>問題排行：報表總覽與主機排行並排的另一張卡，與儀表板「重點問題」同一份投影（IssueRankingBuilder）</summary>

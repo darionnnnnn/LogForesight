@@ -287,18 +287,29 @@ const cases = {
         assert.equal(cards[1].value, '11 / 12 台');
         assert.equal(cards[0].value, '134');
     },
-    前期為0與兩期皆0的對比文字() {
+    對比_分母為0寫前期0不畫箭頭() {
+        const badge = makeKpi(baseData()).comparisonBadge(0, 0);
+        assert.equal(badge.textContent, '前期 0');
+        assert(has(badge, 'lf-text-meta'), '沒變化不上警示色');
+    },
+    對比_前期為0寫前期0不畫箭頭() {
+        const badge = makeKpi(baseData()).comparisonBadge(5, 0);
+        assert.equal(badge.textContent, '前期 0');
+        assert(!has(badge, 'lf-text-alert'));
+    },
+    對比_前期沒有資料() {
+        const cards = makeKpi(baseData({ comparisonNoData: true, kpi: { highRiskDays: 5, highRiskDaysPrevious: 0, affectedHosts: 2, affectedHostsPrevious: 0 } })).buildKpiCards();
+        assert.equal(cards[0].sub.textContent, '前期沒有資料');
+        assert.equal(cards[1].sub.textContent, '前期沒有資料');
+        assert(has(cards[0].sub, 'lf-text-meta'));
+    },
+    對比_正常時寫出分子與分母() {
         const { comparisonBadge } = makeKpi(baseData());
-        const fromZero = comparisonBadge(5, 0);
-        assert.equal(fromZero.textContent, '↑ 前期為 0');
         // 變化不是風險狀態：紅色只給逾期、失敗這類要處理的事（DESIGN-SYSTEM §8.1），上升靠箭頭與文字辨識
-        assert(!has(fromZero, 'lf-text-alert'), '前期為 0 不上紅色');
         assert(!has(comparisonBadge(10, 5), 'lf-text-alert'), '上升不上紅色');
-        const bothZero = comparisonBadge(0, 0);
-        assert.equal(bothZero.textContent, '與前期相同');
-        assert(has(bothZero, 'lf-text-meta'), '沒變化不上警示色');
-        assert.equal(comparisonBadge(10, 5).textContent, '↑ 100%（前期 5）');
-        assert.equal(comparisonBadge(3, 6).textContent, '↓ 50%（前期 6）');
+        assert.equal(comparisonBadge(10, 5).textContent, '↑ 100%（增 5／前期 5）');
+        assert.equal(comparisonBadge(3, 6).textContent, '↓ 50%（減 3／前期 6）');
+        assert.equal(comparisonBadge(2200, 1000).textContent, '↑ 120%（增 1,200／前期 1,000）');
         assert.equal(comparisonBadge(4, 4).textContent, '與前期持平');
     },
     前期為空時對比副標留空() {

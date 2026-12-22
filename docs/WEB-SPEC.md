@@ -2275,7 +2275,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **處理狀態顯示範圍（§5，收在「更多條件」面板）**：一組**單選** chip——全部（預設）／未結案
   ／未處理／未指派（單選讓每個數字都有明確母體，不用語意重疊的多 checkbox）。
   `HandlingHistoryQueryService.FilterByScope` **先過濾再聚合**：KPI、趨勢、主機排行、處理進度反映同一範圍；
-  問題排行、處理成效與問題類型兩個視角是獨立投影，不套 scope（視角列右側寫「此視角不套用顯示範圍」）；前期對比套同一 scope 才可比。狀態推導與 `GetTodo`／問題查詢清單同源
+  問題排行、處理成效與問題類型兩個視角是獨立投影，不套 scope（視角列右側寫「此視角不套用顯示範圍」）；前期對比套同一 scope 才可比，寫成「↑ N%（增 X／前期 Y）」；前期為 0 寫「前期 0」不畫箭頭，比較期間沒有任何分析紀錄（`ReportSummaryDto.ComparisonNoData`）寫「前期沒有資料」。狀態推導與 `GetTodo`／問題查詢清單同源
   （`DayHandlingDerivation`）；「未指派」＝日層級無處理人且無進行中案件涵蓋。scope≠all 時
   低風險日一律排除（不在待辦語意內）、「處理進度」卡隱藏（母體已抽掉已處理，恆 0%/100%
   無資訊量）。scope 存 URL（可分享；all 不留參數）、不入 localStorage（誠實預設）；

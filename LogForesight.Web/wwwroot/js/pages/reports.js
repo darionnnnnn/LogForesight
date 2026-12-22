@@ -394,37 +394,24 @@ function coverageCard(coverage) {
 }
 
 /**
- * 與前期對比。注意方向：告警數上升是**變壞**，所以上升用紅色——
- * 一般儀表板「上升＝綠色」的直覺在這裡是反的。
+ * 與前期對比。百分比後面寫出分子（增減多少）與分母（前期值）。前期是 0 算不出百分比，也不畫箭頭；
+ * 前期沒有分析紀錄時不能當成 0（沒有資料不等於沒有風險）。
+ * 上升不上紅色（變化不是風險狀態，DESIGN-SYSTEM §8.1），靠箭頭辨識。
  */
 function comparisonBadge(current, previous) {
     const wrap = document.createElement('div');
-
-    if (previous === 0 && current === 0) {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = '與前期相同';
-        return wrap;
-    }
-
-    // 上升不上紅色（變化不是風險狀態，DESIGN-SYSTEM §8.1）：靠箭頭辨識
-    if (previous === 0) {
-        wrap.textContent = `↑ 前期為 0`;
-        return wrap;
-    }
-
     const delta = current - previous;
-    const percent = Math.round((delta / previous) * 100);
+    const percent = Math.abs(Math.round((delta / previous) * 100));
 
-    if (delta === 0) {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = '與前期持平';
-    } else if (delta > 0) {
-        wrap.textContent = `↑ ${percent}%（前期 ${formatNumber(previous)}）`;
-    } else {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = `↓ ${Math.abs(percent)}%（前期 ${formatNumber(previous)}）`;
+    if (delta <= 0 || previous === 0 || currentData.comparisonNoData) wrap.className = 'lf-text-meta';
+
+    if (currentData.comparisonNoData) wrap.textContent = '前期沒有資料';
+    else if (previous === 0) wrap.textContent = '前期 0';
+    else if (delta === 0) wrap.textContent = '與前期持平';
+    else {
+        const [arrow, verb] = delta > 0 ? ['↑', '增'] : ['↓', '減'];
+        wrap.textContent = `${arrow} ${percent}%（${verb} ${formatNumber(Math.abs(delta))}／前期 ${formatNumber(previous)}）`;
     }
-
     return wrap;
 }
 
