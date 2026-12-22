@@ -321,10 +321,15 @@
                         作業系統決定這批主機套用哪個平台的規則面（規則維護頁的 Windows規則／Linux規則）。
                     </p>
                     <p class="lf-text-meta">
-                        各網段可選既有主機群組、建立新群組，或跳過（跳過＝未分組，只有 admin 看得到）。
+                        每個網段都要選：既有主機群組、建立新群組，或未分組（只有 admin 看得到）。
                         只影響本次<strong>新增</strong>的主機，既有主機的群組不會被改動。
                     </p>
                     <div id="wizard-group-assign"></div>
+                    <div class="mt-3" role="group" aria-labelledby="wizard-access-label">
+                        <div class="lf-text-label" id="wizard-access-label">哪些使用者群組看得到（選填）</div>
+                        <p class="lf-text-meta mb-1">匯入後授權勾選的群組檢視上面選的整個主機群組，未分組的主機不在內。只會增加授權，既有授權不變。</p>
+                        <div id="wizard-access-checks"></div>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">

@@ -90,11 +90,13 @@
   - `#wizard-os`：作業系統下拉選單（`windows` / `linux`，預設為該 Sentinel 之 OS，僅影響本次新增主機）。
   - `#wizard-tier`：分級下拉選單（`core` / `standard` / `test`，預設為 `standard`，僅影響本次新增主機）。
   - 網段群組對應清單（`#wizard-group-assign`）：
-    - 下拉選項包含「未分組（僅 admin 可見）」（`skip`）、「既有群組」（`existing:{groupId}`）與「＋ 建立新群組…」（`new`）。
-    - 選擇建立新群組時展開輸入框 `#newNameInput` 輸入新群組名稱。
+    - 下拉選項包含「既有群組」（`existing:{groupId}`）、「＋ 建立新群組…」（`new`）與「未分組（僅 admin 可見）」（`skip`）。
+    - 沒有任何主機群組時預設 `new`；已有群組時不預選，沒選就不能完成。
+    - 選擇建立新群組時展開名稱輸入框，先帶入網段（可改）；同名群組會沿用既有的。
+  - 使用者群組勾選（`#wizard-access-checks`，選填）：匯入成功後以 `PUT /api/admin/access/{userGroupId}` 授權勾選的群組檢視這次選的主機群組，只增不減。
 - **提交匯入（`wizardSubmitImport`）**：
   - 呼叫 `POST /api/admin/netiq/import`，送出 Token、選取之 IP 清單、網段群組指派、OS 與 Tier。
-  - 匯入成功後跳出 Toast 提示「已匯入：新增 N、更新 M、復活 K」，關閉精靈並自動重載 Sentinel 清單與掃描日誌。
+  - 匯入成功後顯示完成畫面（匯入台數、分組與授權結果），並自動重載 Sentinel 清單與掃描日誌。授權失敗時寫「已匯入，但授權未完成」並附群組授權連結。
 
 ### 3. 最近的掃描匯入紀錄（`#netiq-import-logs`）
 - 列出 `kind === 'Netiq'` 的匯入紀錄。

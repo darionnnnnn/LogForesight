@@ -282,6 +282,9 @@ public class NetiqImportResultDto
 
     /// <summary>這些主機中未分組的台數</summary>
     public int UngroupedCount { get; set; }
+
+    /// <summary>這次為勾選的主機指定的主機群組（既有或新建，不含未分組）；精靈據此授權使用者群組</summary>
+    public List<long> AssignedGroupIds { get; set; } = new();
 }
 
 // ── 連線與節流參數（「系統管理 > NetIQ 維護」頁）───────────────────────────
