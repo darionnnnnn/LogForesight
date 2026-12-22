@@ -10,10 +10,11 @@
 
 import { api, getCurrentUser } from '../core/api.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
-import { toast, withBusy, showDetailModal, confirmAction, bindPastDateCheck, renderChips, button as makeButton } from '../core/ui.js';
+import { toast, withBusy, showDetailModal, bindPastDateCheck, renderChips, button as makeButton } from '../core/ui.js';
 import { copyText } from '../core/clipboard.js';
 import { createHostPicker } from './reply-host-picker.js';
 import { attachNoteEditor } from '../core/note-editor.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
 import { todayLocal, toLocalDateString, dateAfterDays } from '../core/format.js';
@@ -584,6 +585,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         renderStatusChips();
         noteEditor.setValue(preset?.note ?? '');
         noteEditor.clearDraft();
+        // 上一步已寫入、這一步還沒填：不必問要不要放棄。帶回失敗的內容（preset）時仍有沒送出的東西，照問
+        if (!preset) clearModalGuard(modal.element);
         syncHint();
         onStatusChanged();
     }
@@ -698,9 +701,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                 return;
             }
         }
-        closeConfirmed = true;
         // 下一張等這個彈窗完全關閉才開：兩個 modal 的淡出／淡入交疊時，前一個收尾會拿掉頁面的捲動鎖定
-        if (goNext) modalEl.addEventListener('hidden.bs.modal', () => onNext(payload), { once: true });
+        if (goNext) modal.element.addEventListener('hidden.bs.modal', () => onNext(payload), { once: true });
         modal?.close();
         onApplied?.(restRemaining > 0 ? { restRemaining } : undefined);
     }
@@ -708,21 +710,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     body.appendChild(form);
     modal = showDetailModal({ title, body, actions: [nextBtn, submitBtn] });
 
-    // 關閉保護（DESIGN-SYSTEM §6b）：Esc／點遮罩／關閉鈕都走 hide.bs.modal，說明欄有字時先問；草稿一律保留
-    let closeConfirmed = false;
-    const modalEl = modal.element;
-    modalEl?.addEventListener('hide.bs.modal', async event => {
-        if (closeConfirmed || !noteInput.value.trim()) return;
-        event.preventDefault();
-        const confirmed = await confirmAction({
-            title: '放棄未送出的處理說明？',
-            message: '草稿已自動保留，下次打開同一張單會還原。',
-            confirmText: '關閉'
-        });
-        if (!confirmed) return;
-        closeConfirmed = true;
-        modal.close();
-    });
+    // 關閉保護由 core/modal-guard.js 全站處理；草稿一律保留
+    modal.element.dataset.lfGuardNote = '草稿已自動保留，下次打開同一張單會還原。';
 }
 
 /**

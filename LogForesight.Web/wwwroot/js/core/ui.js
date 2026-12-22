@@ -1611,7 +1611,7 @@ export function searchableUserSelect(users, { selectedId = null, includeNone = f
     wrap.className = 'input-group input-group-sm';
 
     const search = document.createElement('input');
-    search.type = 'text';
+    search.type = 'search';
     search.className = 'form-control lf-flex-search';
     search.placeholder = '篩選…';
     search.autocomplete = 'off';
@@ -1769,7 +1769,7 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
     wrap.className = 'input-group input-group-sm';
 
     const search = document.createElement('input');
-    search.type = 'text';
+    search.type = 'search';
     search.className = 'form-control lf-flex-search';
     search.placeholder = '輸入主機名稱、顯示名稱或 IP 搜尋…';
     search.autocomplete = 'off';

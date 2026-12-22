@@ -224,19 +224,11 @@ const cases = {
         await fire(guard.note, 'keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
         assert.equal(guard.submits.length, 0, '單按 Enter 與組字中的 Ctrl＋Enter 不送出');
 
-        // Esc（hide.bs.modal）：說明欄有字先問；放棄關閉後草稿仍在
-        const closedBefore = loaded.env.closed;
+        // 關閉保護由 core/modal-guard.js 處理：這裡只交代草稿說明，草稿本身由說明欄增強保存
         const esc = openReply(loaded, { draftKey: 'order:9:all' });
         esc.write('寫到一半的說明');
-        const hideEvent = await fire(esc.entry.element, 'hide.bs.modal');
-        assert.equal(hideEvent.defaultPrevented, true, '有字時先攔下並詢問');
-        assert.equal(loaded.env.confirms, 1);
-        assert.equal(loaded.env.closed, closedBefore + 1, '確認後關閉');
-        assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明', '關閉後草稿仍在');
-        // 說明欄空的 Esc 直接關閉、不詢問
-        const empty = openReply(loaded);
-        const emptyEvent = await fire(empty.entry.element, 'hide.bs.modal');
-        assert.equal(emptyEvent.defaultPrevented, undefined);
+        assert.equal(esc.entry.element.dataset.lfGuardNote, '草稿已自動保留，下次打開同一張單會還原。');
+        assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明');
     },
 
     // 被拒（403 單已改派）：訊息常駐、含新處理人、草稿保留、可複製說明、通知呼叫端重載

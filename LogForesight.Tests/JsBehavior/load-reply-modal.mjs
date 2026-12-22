@@ -3,7 +3,7 @@
  *
  * 做法：整份原始碼去掉 import／export 後以 new Function 執行，只把它匯入的邊界換成替身——
  * 狀態目錄、statusNote、button、renderChips、withBusy、日期函式都用 production 版（從原始碼切出），
- * api／toast／showDetailModal／attachNoteEditor／copyText／confirmAction 是可觀察的替身。
+ * api／toast／showDetailModal／attachNoteEditor／copyText／clearModalGuard 是可觀察的替身。
  * issue-status-reply.js 新增匯入時，這裡的 STUBS 要跟著補，否則載入就會明確報錯。
  */
 import assert from 'node:assert/strict';
@@ -48,10 +48,9 @@ const IMPORT_LINES = /^import .*;$/gm;
 /**
  * @param {object} [options]
  * @param {(url: string) => any} [options.apiGet] api.get 的替身
- * @param {boolean} [options.confirmResult] confirmAction 的回覆
  * @param {{ok: boolean, reason?: string}} [options.copyResult] copyText 的回覆
  */
-export function loadReplyModule({ apiGet = async () => ({}), confirmResult = true, copyResult = { ok: true } } = {}) {
+export function loadReplyModule({ apiGet = async () => ({}), copyResult = { ok: true } } = {}) {
     const dom = installDom();
     const originalCreate = document.createElement;
     document.createElement = tag => {
@@ -79,7 +78,7 @@ ${extract(formatSource, 'export function dateAfterDays(')}
 return { toLocalDateString, todayLocal, dateAfterDays };`)();
 
     const env = {
-        dom, toasts: [], posts: [], gets: [], confirms: 0, copied: [], drafts: {}, shown: [], closed: 0, fieldErrors: []
+        dom, toasts: [], posts: [], gets: [], cleared: 0, copied: [], drafts: {}, shown: [], closed: 0, fieldErrors: []
     };
     // 彈窗尚未接上文件：依 id 在已開的彈窗本體裡找（createPageSelection 的選取列靠 getElementById 定位）
     const baseGetById = document.getElementById;
@@ -150,7 +149,7 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
             env.shown.push(entry);
             return { close: entry.close, element };
         },
-        confirmAction: async () => { env.confirms++; return confirmResult; },
+        clearModalGuard: () => { env.cleared++; },
         bindPastDateCheck: () => ({ validate: () => true }),
         renderChips,
         makeButton: button,

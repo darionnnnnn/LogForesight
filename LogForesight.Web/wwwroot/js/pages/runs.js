@@ -2424,6 +2424,7 @@ function confirmRunWithPrtgValues(days, segment) {
             actions: [okButton],
             onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
         });
+        modal.element.dataset.lfGuard = 'off';   // 只有一個執行選項，沒有要保存的內容
 
         const params = new URLSearchParams({ days: String(days) });
         if (segment) params.set('segment', segment);

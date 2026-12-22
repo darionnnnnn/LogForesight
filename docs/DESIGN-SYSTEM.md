@@ -243,6 +243,11 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - modal 的送出類按鈕一律在頁尾、與「關閉」同列，順序為「關閉、次要、主要」，內文捲動時仍看得到；
   經 `showDetailModal` 的 `actions` 帶入（預設尺寸），送出表單的按鈕以 `form` 屬性關聯表單，Enter 送出照常。表單要先載入資料的彈窗，按鈕先以停用狀態放進頁尾。
 - 有未送出內容的 modal，Esc／點遮罩／關閉鈕都要先確認；長文字輸入自動保留草稿（見 `core/note-editor.js`）。
+  確認由 `core/modal-guard.js` 全站處理（`core/layout.js` 裝一次），頁面不自己接 `hide.bs.modal`：使用者在彈窗內輸入過才問，
+  在同一個視窗的頁尾問「尚未儲存，要放棄嗎？」並把焦點移到「繼續編輯」；程式呼叫 `hide()`（儲存成功）不攔。
+  只用來篩選的欄位設 `type="search"`，不算輸入。彈窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
+  不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
+  `data-lf-guard-note` 在詢問下方加一句補充。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 
 **窄螢幕（處理人會在機房用手機看單）**

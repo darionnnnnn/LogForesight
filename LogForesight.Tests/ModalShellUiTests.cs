@@ -53,7 +53,7 @@ public class ModalShellUiTests
         {
             var js = File.ReadAllText(file);
             Assert.DoesNotContain("placeSubmitInFooter", js);
-            if (!file.EndsWith(Path.Combine("core", "ui.js")))
+            if (!file.EndsWith(Path.Combine("core", "ui.js")) && !file.EndsWith(Path.Combine("core", "modal-guard.js")))
                 Assert.False(js.Contains("querySelector('.modal-footer')"), $"{file}：頁尾按鈕一律走 showDetailModal 的 actions");
         }
     }
