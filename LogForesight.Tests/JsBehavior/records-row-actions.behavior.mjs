@@ -124,7 +124,7 @@ const cases = {
                 hosts: [
                     { hostName: 'MINE', dayCount: 3, overwriteDayCount: 0, alreadyClosedDayCount: 0, skipReason: null },
                     { hostName: 'OTHER', dayCount: 0, overwriteDayCount: 0, alreadyClosedDayCount: 0, skipReason: '不是你負責的主機' }]
-            }, { close: noop });
+            }, { close: noop }, button('套用', { type: 'submit' }));
             return container;
         };
         const owner = render(['Handle']);
@@ -149,15 +149,15 @@ const cases = {
             n => String(n), () => [{ value: 'resolved', shortLabel: '已處理', closed: true }, { value: 'known_noise', shortLabel: '已知雜訊', closed: true }],
             () => noop, noop, {}, () => ({}), noop, noop, 5000);
         const container = document.createElement('div');
+        const submit = button('套用', { type: 'submit' });
         f(container, { source: 'disk', eventId: 153, issueLabel: 'x' }, {
             from: null, to: null, truncated: false, totalHostCount: 1, skippedHostCount: 0, totalDayCount: 3,
             hosts: [{ hostName: 'MINE', dayCount: 3, overwriteDayCount: 0, alreadyClosedDayCount: 0, skipReason: null }]
-        }, { close: noop });
+        }, { close: noop }, submit);
         const select = container.find(n => n.id === 'bulk-close-status');
         const options = select.children.map(o => [o.value, o.textContent]);
         assert.deepEqual(options[0], ['', '請選擇結論…'], '第一個選項是空的提示');
         assert.equal(options.length, 3);
-        const submit = container.find(n => n.tagName === 'BUTTON' && n.textContent.trim() === '套用');
         assert.equal(submit.disabled, true, '沒選結論：套用停用');
         select.value = 'known_noise';
         select.dispatch('change');

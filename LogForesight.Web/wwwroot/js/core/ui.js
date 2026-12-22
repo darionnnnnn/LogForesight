@@ -671,8 +671,9 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
 }
 
 /**
- * 通用資訊 modal（骨架抽自 confirmAction，避免第三份動態 modal 複本）：純檢視用途，
- * 沒有確認/取消語意，只有一個關閉鈕。回傳 `{ close(), element }`，close() 以 Bootstrap 的 hide 關閉（走一般關閉流程，onClose 與焦點歸還照常）。body 收 DOM 節點而非 HTML 字串——內容常來自
+ * 通用 modal（骨架抽自 confirmAction，避免第三份動態 modal 複本）：頁尾固定有「關閉」，
+ * 會送出的彈窗以 actions 帶入呼叫端建好的按鈕節點，排在「關閉」右邊（次要在前、主要最後；null 略過）；
+ * 停用、忙碌等狀態由呼叫端控制。送出表單的按鈕以 `form` 屬性關聯表單，離開表單仍是它的送出鈕。回傳 `{ close(), element }`，close() 以 Bootstrap 的 hide 關閉（走一般關閉流程，onClose 與焦點歸還照常）。body 收 DOM 節點而非 HTML 字串——內容常來自
  * 事件原始訊息等攻擊者可控字串，維持 textContent 純文字組裝原則（S7）。
  * size 可傳 'modal-lg' 等 Bootstrap modal-dialog 尺寸 class；fullscreen 為 true 時改用
  * modal-fullscreen（兩者擇一，同時傳入以 fullscreen 優先）。
@@ -682,7 +683,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
  * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼
  * （docs/archive/FEEDBACK-3-PLAN.md #6：chat-panel.js 的放大檢視即用此手法）。
  */
-export function showDetailModal({ title = '', body, size, fullscreen = false, onClose } = {}) {
+export function showDetailModal({ title = '', body, size, fullscreen = false, onClose, actions = [] } = {}) {
     const el = document.createElement('div');
     el.className = 'modal fade';
     // 標題與對話框的關聯（體檢 M6）：沒有 aria-labelledby 時螢幕閱讀器只會唸「對話方塊」，
@@ -710,6 +711,8 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     titleEl.setAttribute('id', titleId);
     titleEl.textContent = title;
     if (body) el.querySelector('.modal-body').appendChild(body);
+    const footer = el.querySelector('.modal-footer');
+    for (const action of actions) if (action) footer.appendChild(action);
 
     document.body.appendChild(el);
     const modal = new bootstrap.Modal(el);

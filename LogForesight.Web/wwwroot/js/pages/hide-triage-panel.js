@@ -202,8 +202,9 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     const errorSlot = document.createElement('div');
     form.append(summaryBox, errorSlot);
 
-    const submitBtn = button('套用', { variant: 'primary', type: 'submit' });
-    form.appendChild(submitBtn);
+    form.id = 'hide-triage-form';
+    const submitBtn = button('套用', { variant: 'primary', size: null, type: 'submit' });
+    submitBtn.setAttribute('form', 'hide-triage-form');
 
     const groupPreviewGuard = createSeqGuard();
     let groupPreviewText = '';
@@ -334,7 +335,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         onApplied?.();
     });
 
-    modal = showDetailModal({ title: `不再顯示這個問題：${issueLabel}`, body, size: 'modal-lg' });
+    modal = showDetailModal({ title: `不再顯示這個問題：${issueLabel}`, body, size: 'modal-lg', actions: [submitBtn] });
 }
 
 /** 分流面板的唯一入口：前置請求回來前再觸發會被忽略，不會疊開第二個對話框 */

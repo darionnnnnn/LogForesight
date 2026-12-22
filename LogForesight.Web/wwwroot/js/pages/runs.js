@@ -2377,7 +2377,7 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
 
 /**
  * 保守策略的立即執行確認框：多一個預設勾選的「一併補齊這 N 天的 PRTG 逐小時數值」。
- * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組，版面比照 confirmAction。
+ * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組。
  * 估算取不到時只顯示不帶數字的勾選文字。
  * @param {number} days 回望天數
  * @param {string|null} segment 網段範圍（null＝全部主機）；估算只算那些主機
@@ -2406,28 +2406,24 @@ function confirmRunWithPrtgValues(days, segment) {
         body.append(message, check);
 
         let confirmed = false;
-        showDetailModal({
-            title: 'PRTG 回望範圍',
-            body,
-            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
-        });
-
-        // showDetailModal 只有「關閉」鈕：改成「取消」並補上確認鈕，與 confirmAction 同一組按鈕
-        const modalEl = body.closest('.modal');
-        modalEl.querySelector('.modal-dialog').classList.add('modal-dialog-centered');
-        const footer = modalEl.querySelector('.modal-footer');
-        footer.querySelector('[data-bs-dismiss="modal"]').textContent = '取消';
+        let modal = null;
         const okButton = button('仍要開始', {
             variant: 'primary',
             size: null,
             onClick: () => {
                 confirmed = true;
-                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                modal.close();
             }
         });
-        footer.appendChild(okButton);
         // 估算回來前先停用「仍要開始」：查詢量大時勾選要改成預設不勾，太早按會用到預設的勾選
         okButton.disabled = true;
+        modal = showDetailModal({
+            title: 'PRTG 回望範圍',
+            body,
+            size: 'modal-dialog-centered',
+            actions: [okButton],
+            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
+        });
 
         const params = new URLSearchParams({ days: String(days) });
         if (segment) params.set('segment', segment);

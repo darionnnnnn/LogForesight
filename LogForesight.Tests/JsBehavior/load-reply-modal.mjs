@@ -135,15 +135,16 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
         clearFieldError: input => { input.invalid = false; },
         toast: (message, type) => env.toasts.push({ message, type }),
         withBusy,
-        showDetailModal: ({ title, body }) => {
+        showDetailModal: ({ title, body, actions = [] }) => {
             const element = dom.newElement('div');
-            // 與 showDetailModal 的真實結構一致：頁尾有「關閉」鈕，送出類按鈕會被搬進來（X3）
+            // 與 showDetailModal 的真實結構一致：頁尾是「關閉」鈕接呼叫端的 actions
             const footer = dom.newElement('div');
             footer.className = 'modal-footer';
             const closeBtn = dom.newElement('button');
             closeBtn.type = 'button';
             closeBtn.textContent = '關閉';
             footer.appendChild(closeBtn);
+            for (const action of actions) if (action) footer.appendChild(action);
             element.appendChild(footer);
             const entry = { title, body, element, footer, close() { env.closed++; } };
             env.shown.push(entry);
