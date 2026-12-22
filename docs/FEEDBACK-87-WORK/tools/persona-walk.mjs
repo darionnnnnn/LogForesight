@@ -47,6 +47,26 @@ const METRICS = `(() => { ${HELP}
     screens: +(document.documentElement.scrollHeight / innerHeight).toFixed(1),
     toast: [...document.querySelectorAll('.toast')].filter(vis).map(t => norm(t.innerText)), text: norm(box.innerText).slice(0, 1500) }; })()`;
 
+// 無障礙速查：沒有名稱的控制項、沒有標籤的欄位、小於 24px 的點擊區、文字對比不足、標題跳級、重複 id
+const AX = `
+  const box = top() || document.body, out = {};
+  const nm = e => norm(e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(' ').map(i => document.getElementById(i)?.innerText).join(' ') || (e.labels && [...e.labels].map(l => l.innerText).join(' ')) || e.innerText || e.title || '');
+  const id = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + '.' + String(e.className.baseVal ?? e.className).split(' ').slice(0, 2).join('.');
+  const ctl = [...box.querySelectorAll('button,a[href],input:not([type=hidden]),select,textarea,summary')].filter(vis);
+  out.noName = ctl.filter(e => !nm(e)).map(id);
+  out.placeholderOnly = ctl.filter(e => /INPUT|TEXTAREA/.test(e.tagName) && !nm(e) && e.placeholder).map(id);
+  out.small = ctl.filter(e => { if (e.tagName === 'A' && getComputedStyle(e).display === 'inline') return false; const t = e.closest('label') || e; const r = t.getBoundingClientRect(); return r.width && (r.width < 24 || r.height < 24); }).map(e => id(e) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height));
+  const names = {}; ctl.filter(e => /BUTTON|A/.test(e.tagName)).forEach(e => { const n = nm(e); names[n] = (names[n] || 0) + 1; }); out.sameName = Object.entries(names).filter(x => x[1] > 3);
+  const hs = [...box.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(vis).map(h => +h.tagName[1]); out.headings = hs.join(''); 
+  const ids = {}; document.querySelectorAll('[id]').forEach(e => ids[e.id] = (ids[e.id] || 0) + 1); out.dupId = Object.keys(ids).filter(k => ids[k] > 1);
+  const rgb = c => { const m = c.match(/[\\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
+  const lum = c => { const f = c.slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]; };
+  const bg = e => { const st = []; for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length < 4) c[3] = 1; if (c[3] > 0) st.push(c); if (c[3] === 1) break; } let r = [255, 255, 255]; st.reverse().forEach(c => { r = r.map((v, i) => v * (1 - c[3]) + c[i] * c[3]); }); return r; };
+  const low = new Map(); const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) { const e = w.currentNode.parentElement, t = norm(w.currentNode.data); if (!t || !vis(e) || e.closest('[disabled],.disabled,script,style')) continue; const cs = getComputedStyle(e), b = bg(e), c = rgb(cs.color), al = c.length > 3 ? c[3] : 1; const f = c.slice(0, 3).map((v, i) => v * al + b[i] * (1 - al)); const a1 = lum(f), a2 = lum(b), k = (Math.max(a1, a2) + .05) / (Math.min(a1, a2) + .05); const big = parseFloat(cs.fontSize) >= 24 || (parseFloat(cs.fontSize) >= 18.6 && +cs.fontWeight >= 700); if (k < (big ? 3 : 4.5)) low.set(id(e), t.slice(0, 14) + ' ' + k.toFixed(1)); }
+  out.lowContrast = [...low].slice(0, 12);
+  for (const k of Object.keys(out)) if (!out[k].length) delete out[k]; return JSON.stringify(out);`;
+
 const S = new Map();
 async function open(name, account, w, h) {
     const { browserContextId } = await send('Target.createBrowserContext');
@@ -56,6 +76,13 @@ async function open(name, account, w, h) {
     u.c = (m, p) => send(m, p, sessionId);
     u.ev = async x => { const r = await u.c('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0]); return r.result.value; };
     subs.set(sessionId, (m, p) => {
+        if (m === 'Fetch.requestPaused') {
+            const f = u.fault, hit = f && new RegExp(f.re).test(p.request.url) && (!f.method || f.method === p.request.method);
+            const go = () => (hit && f.status === 0 ? u.c('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionFailed' })
+                : hit && f.status ? u.c('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: f.status, responseHeaders: [{ name: 'Content-Type', value: f.html ? 'text/html' : 'application/json' }], body: Buffer.from(f.html || JSON.stringify(f.body || { success: false, error: { code: 'INTERNAL_ERROR', message: '系統發生錯誤' } })).toString('base64') })
+                : u.c('Fetch.continueRequest', { requestId: p.requestId })).catch(() => { });
+            hit && f.delay ? setTimeout(go, f.delay) : go(); return;
+        }
         if (m === 'Network.requestWillBeSent' && p.request.url.includes('/api/')) u.inflight.set(p.requestId, { m: p.request.method, p: p.request.url.replace(base, ''), t: Date.now() });
         else if (m === 'Network.responseReceived' && u.inflight.has(p.requestId)) u.inflight.get(p.requestId).st = p.response.status;
         else if ((m === 'Network.loadingFinished' || m === 'Network.loadingFailed') && u.inflight.has(p.requestId)) { const r = u.inflight.get(p.requestId); u.inflight.delete(p.requestId); u.api.push(`${r.m} ${r.p} ${r.st || '失敗'} ${Date.now() - r.t}ms`); }
@@ -84,6 +111,16 @@ async function nav(u, p) { await u.c('Page.navigate', { url: base + p }); for (l
 async function act(u, a) {
     if (a.goto !== undefined) return nav(u, a.goto);
     if (a.size) return size(u, ...a.size);
+    // 例外情況：fail＝讓符合的 API 失敗或變慢（{re, status?, delay?, method?}，null 解除）；offline；media／vision＝列印、減少動態、色弱
+    if (a.fail !== undefined) { u.fault = a.fail; return u.c(a.fail ? 'Fetch.enable' : 'Fetch.disable', a.fail ? { patterns: [{ urlPattern: '*' + '/api/*' }] } : {}); }
+    if (a.offline !== undefined) return u.c('Network.emulateNetworkConditions', { offline: a.offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    if (a.media) return u.c('Emulation.setEmulatedMedia', a.media);
+    if (a.pdf) { const r = await u.c('Page.printToPDF', { printBackground: true, paperWidth: 8.27, paperHeight: 11.69 }); writeFileSync(join(out, 'shots', u.name, a.pdf), Buffer.from(r.data, 'base64')); return; }
+    if (a.vision) return u.c('Emulation.setEmulatedVisionDeficiency', { type: a.vision });
+    if (a.back) { await u.ev('history.back()'); await sleep(600); return settle(u); }
+    if (a.reload) { await u.c('Page.reload'); await sleep(600); return settle(u); }
+    if (a.logout) return u.c('Network.clearBrowserCookies');
+    if (a.ax) return u.ev(`(async()=>{${HELP}${AX}})()`);
     if (a.wait) return sleep(a.wait);
     if (a.eval) return u.ev(`(async()=>{${HELP}${a.eval}})()`);
     if (a.key) { const k = { Enter: 13, Escape: 27, Tab: 9, ' ': 32, ArrowDown: 40 }[a.key]; for (const type of ['keyDown', 'keyUp']) await u.c('Input.dispatchKeyEvent', { type, key: a.key, code: a.key, windowsVirtualKeyCode: k, text: type === 'keyDown' && a.key === 'Enter' ? '\r' : undefined }); return; }
@@ -98,7 +135,7 @@ async function act(u, a) {
     if (a.select !== undefined) return u.ev(`(()=>{${HELP} const e=find(${JSON.stringify(a)}); const o=[...e.options].find(o=>o.value===${JSON.stringify(a.select)}||norm(o.text).includes(${JSON.stringify(a.select)})); if(!o) throw new Error('沒有選項'); e.value=o.value; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return o.text;})()`);
     await u.c('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
     if (a.hover) return;
-    for (const type of ['mousePressed', 'mouseReleased']) await u.c('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+    for (let i = 0; i < (a.times || 1); i++) for (const type of ['mousePressed', 'mouseReleased']) await u.c('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: i + 1 });
     if (a.type !== undefined) { await u.ev(`(()=>{const e=document.activeElement; if(e&&e.select) e.select();})()`); await u.c('Input.insertText', { text: a.type }); await u.ev(`document.activeElement.dispatchEvent(new Event('change',{bubbles:true}))`); }
 }
 async function run(u, a) {
@@ -123,6 +160,6 @@ createServer((q, r) => { let b = ''; q.on('data', d => b += d); q.on('end', asyn
     const res = []; try {
         if (q.url === '/quit') { r.end('bye'); chrome.kill(); process.exit(0); }
         const j = JSON.parse(b); let u = S.get(j.s); if (!u) { u = await open(j.s, j.account, j.w, j.h); res.push(`登入落點：${u.landing}`); }
-        for (const a of j.acts) { const x = await run(u, a); res.push(`[${x.shot}] 步${x.step} ${x.ok ? 'OK' : '失敗 ' + x.error} ${JSON.stringify(a).slice(0, 110)} ${x.ms}ms url=${x.url} 控制項${x.controls}/${x.controlsInView} 欄${x.fields} 字${x.chars} 列${x.rows} 屏${x.screens}${x.modal ? ' 彈窗=' + x.modal : ''}${x.toast?.length ? ' 提示=' + x.toast.join('／') : ''}${x.api.filter(p => / (4|5)\d\d |失敗/.test(p)).map(p => ' !API ' + p).join('')}${x.console.length ? ' !console ' + x.console.join('|') : ''}${x.ret !== undefined && x.ret !== null && a.eval ? '\n   → ' + (typeof x.ret === 'string' ? x.ret : JSON.stringify(x.ret)) : ''}${j.text ? '\n   ' + (x.text || '').slice(0, j.text) : ''}`); if (!x.ok && !j.keep) break; }
+        for (const a of j.acts) { const x = await run(u, a); res.push(`[${x.shot}] 步${x.step} ${x.ok ? 'OK' : '失敗 ' + x.error} ${JSON.stringify(a).slice(0, 110)} ${x.ms}ms url=${x.url} 控制項${x.controls}/${x.controlsInView} 欄${x.fields} 字${x.chars} 列${x.rows} 屏${x.screens}${x.modal ? ' 彈窗=' + x.modal : ''}${x.toast?.length ? ' 提示=' + x.toast.join('／') : ''}${x.api.filter(p => / (4|5)\d\d |失敗/.test(p)).map(p => ' !API ' + p).join('')}${x.console.length ? ' !console ' + x.console.join('|') : ''}${x.ret !== undefined && x.ret !== null && (a.eval || a.ax) ? '\n   → ' + (typeof x.ret === 'string' ? x.ret : JSON.stringify(x.ret)) : ''}${j.text ? '\n   ' + (x.text || '').slice(0, j.text) : ''}`); if (!x.ok && !j.keep) break; }
     } catch (e) { res.push('錯誤 ' + e.message); }
     r.end(res.join('\n') + '\n'); }); }).listen(ctl, () => console.log('ready ' + ctl));
