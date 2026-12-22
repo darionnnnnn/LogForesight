@@ -155,6 +155,14 @@ public class PagesController : Controller
     [HttpGet("/access-denied")]
     public IActionResult AccessDenied() => View();
 
+    /// <summary>不存在的網址由 <see cref="NotFoundPage"/> 改派到這裡</summary>
+    [HttpGet(NotFoundPage.Route)]
+    public IActionResult Missing()
+    {
+        Response.StatusCode = StatusCodes.Status404NotFound;
+        return View("NotFound");
+    }
+
     [HttpGet("/error")]
     [AllowAnonymous]
     public IActionResult Error() => View();

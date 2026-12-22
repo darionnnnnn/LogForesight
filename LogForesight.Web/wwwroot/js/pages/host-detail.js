@@ -345,6 +345,9 @@ const ISSUE_COLUMNS = [
     }
 ];
 
+/** 重點問題進頁只列前幾個，其餘按「顯示全部」才列出；按過之後排序與切換天數都維持 */
+const ISSUES_PREVIEW_COUNT = 10;
+let issuesShowAll = false;
 let issuesSort = null;
 let currentDetail = null;
 
@@ -386,6 +389,28 @@ function renderIssues(detail) {
         // 避免使用者把「期間內沒有重點問題」誤讀成「這台主機根本沒被監控」
         empty: { title: '期間內未偵測到問題', hint: '時間軸灰格代表該日無分析紀錄，與「這天沒風險」是不同的意思。' }
     });
+    if (!issuesShowAll) previewIssueRows(document.getElementById('host-issues'), rows.length);
+}
+
+/** 超過預覽筆數的列只在畫面上藏起（d-print-table-row：列印仍全部印出） */
+function previewIssueRows(container, total) {
+    if (total <= ISSUES_PREVIEW_COUNT) return;
+    const extra = [...container.querySelector('tbody').children]
+        .filter(row => !row.classList.contains('lf-row-detail'))
+        .slice(ISSUES_PREVIEW_COUNT);
+    for (const row of extra) row.classList.add('d-none', 'd-print-table-row');
+
+    const bar = document.createElement('div');
+    bar.className = 'p-2 text-center lf-no-print';
+    bar.appendChild(button(`顯示全部 ${formatNumber(total)} 個問題`, {
+        onClick: () => {
+            issuesShowAll = true;
+            for (const row of extra) row.classList.remove('d-none', 'd-print-table-row');
+            bar.remove();
+            extra[0].focus();
+        }
+    }));
+    container.appendChild(bar);
 }
 
 // 每個問題簽章一份面板狀態：排序重建表格時沿用，已取得的明細不必重打 API
@@ -588,7 +613,7 @@ function renderCheckup(detail) {
 
 function openHostUpdateModal(detail) {
     document.getElementById('host-update-message').textContent =
-        `重新分析「${detail.hostName}」的缺漏日；已分析過的日子仍會冪等跳過，不會重複產生紀錄。`;
+        `重新分析「${detail.hostName}」的缺漏日；已分析過的日子會略過，不會重複產生紀錄。`;
     const backfillInput = document.getElementById('host-update-backfill');
     if (backfillInput) {
         backfillInput.value = '';
@@ -597,7 +622,7 @@ function openHostUpdateModal(detail) {
         'host-update-backfill',
         'host-update-backfill-help',
         detail.maxBackfillDays,
-        `往回檢查幾天內有沒有缺漏或需要補跑的日子（上限 ${detail.maxBackfillDays} 天），已完成的日子不會重跑。只影響這次執行，不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機不受此影響）。`
+        `往回檢查幾天內有沒有缺漏或需要補跑的日子（上限 ${detail.maxBackfillDays} 天），已完成的日子不會重跑。只影響這次執行，不會改到設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機不受此影響）。`
     );
     hostUpdateModal.show();
 }

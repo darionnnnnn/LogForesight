@@ -1180,7 +1180,7 @@ internal static class SchemaUpgrader
 
         ctx.SaveChanges();
 
-        Log.Info("[SQL] lf_issue_first_seen 機房首見日冪等合併完成（浮水印更新至 {Watermark}）：補缺 {Inserted} 列，修正 {Updated} 列，耗時 {Ms}ms",
+        Log.Info("[SQL] lf_issue_first_seen 機房首見日合併完成（浮水印更新至 {Watermark}）：補缺 {Inserted} 列，修正 {Updated} 列，耗時 {Ms}ms",
             currentMaxRecordId, inserted, updated, sw.ElapsedMilliseconds);
 
         return IssueFirstSeenSeedMergeOutcome.Completed;

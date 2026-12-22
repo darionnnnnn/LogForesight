@@ -951,7 +951,7 @@ function renderSetupGuideHealth(guide) {
     } else {
         const text = document.createElement('span');
         text.className = 'lf-text-meta';
-        text.textContent = '引導會在初始設定完成前顯示';
+        text.textContent = '引導會在初始設定完成前顯示在儀表板';
         host.replaceChildren(text);
     }
 }
@@ -1082,9 +1082,28 @@ export function hostDayRecoveryStatus(recovery) {
         : `排隊處理中 ${formatNumber(recovery.waiting)} 筆（${breakdown}）`;
 }
 
+/** 後端回的遷移與合併狀態代碼轉成白話 */
+function jobStateText(state) {
+    const texts = { unknown: '尚未確認', not_started: '尚未開始', pending: '等待中', running: '進行中', completed: '完成', skipped: '略過', failed: '失敗' };
+    return texts[state] ?? state ?? '尚未確認';
+}
+
+/** 快取統計的名稱（後端回類別名） */
+function cacheName(name) {
+    const texts = {
+        ActionableSnapshotCache: '待處理清單',
+        IssueRankingCache: '問題排行',
+        NextUnhandledSequenceCache: '下一筆未處理的順序',
+        PrtgDeviceIndexCache: 'PRTG 裝置索引',
+        IssueOwnedHostIdsCache: '問題負責人的主機',
+        SummaryCache: '儀表板與報表摘要'
+    };
+    return texts[name] ?? name ?? '';
+}
+
 /** 背景工作：分析、回填、兩項遷移、首見日合併、暫停的郵件收件人（兩欄表） */
 function renderBackgroundJobs(detail) {
-    const withError = (state, error) => (error ? `${state || '未知'}（錯誤：${error}）` : (state || '未知'));
+    const withError = (state, error) => (error ? `${jobStateText(state)}（錯誤：${error}）` : jobStateText(state));
     const suspended = detail.suspendedMailRecipients ?? [];
     const rows = [
         {
@@ -1240,7 +1259,7 @@ function renderMemoryHealth(memory, memoryWarning) {
     if (!cacheHost) return;
     renderTable(cacheHost, {
         columns: [
-            { title: '快取', render: c => c.name ?? '' },
+            { title: '快取', render: c => cacheName(c.name) },
             { title: '條目', className: 'text-end', render: c => formatNumber(c.entries ?? 0) },
             { title: '元素', className: 'text-end', render: c => formatNumber(c.elements ?? 0) },
             { title: '命中率', className: 'text-end', render: c => formatHitRate(c.hits, c.misses) }

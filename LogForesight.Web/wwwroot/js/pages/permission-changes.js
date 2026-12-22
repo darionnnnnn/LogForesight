@@ -1013,7 +1013,7 @@ function openConfirm(change, targetStatus) {
     pendingConfirm = { change, targetStatus };
 
     document.getElementById('confirm-modal-title').textContent =
-        targetStatus === 'authorized' ? '確認為授權操作' : '標記為可疑';
+        targetStatus === 'authorized' ? '確認為授權操作' : '標記可疑';
 
     const detail = document.getElementById('confirm-detail');
     detail.replaceChildren();

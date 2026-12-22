@@ -442,7 +442,7 @@ export const ALERT_PRIORITIES = {
 
 /**
  * 提醒排序純函式（可測）。
- * 輸入來源清單（字串陣列、含 key 的物件陣列或物件字典），輸出最高兩條 visibleKeys 與超出數量 hiddenCount。
+ * 輸入來源清單（字串陣列、含 key 的物件陣列或物件字典），輸出最重要的一條 visibleKeys 與超出數量 hiddenCount。
  */
 export function resolveAlerts(sources) {
     if (!sources) return { visibleKeys: [], hiddenCount: 0 };
@@ -467,12 +467,16 @@ export function resolveAlerts(sources) {
     }
     keys = [...new Set(keys)];
     keys.sort((a, b) => (ALERT_PRIORITIES[b] ?? 0) - (ALERT_PRIORITIES[a] ?? 0));
-    const visibleKeys = keys.slice(0, 2);
-    const hiddenCount = Math.max(0, keys.length - 2);
-    return { visibleKeys, hiddenCount };
+    const visibleKeys = keys.slice(0, 1);
+    const hiddenCount = Math.max(0, keys.length - 1);
+    return { visibleKeys, hiddenCount, orderedKeys: keys };
 }
 
 const activeAlerts = new Map();
+/** 「另有 N 則提醒」是否已展開：放在模組層，背景輪詢重繪告示時不收回 */
+let alertsExpanded = false;
+let alertsSummary = null;
+let alertsToggle = null;
 
 /**
  * 來源登記／移除：node 為 null 代表該來源無提醒。
@@ -489,10 +493,11 @@ export function registerAlert(key, node) {
 function coordinateAlerts() {
     const topContainer = document.getElementById('lf-top-alerts');
     if (!topContainer) return;
-    const summaryEl = document.getElementById('lf-alerts-summary');
+    // 摘要列掛在最重要那則告示裡面，告示重建時會跟著離開文件，所以參照要自己留著
+    alertsSummary ??= document.getElementById('lf-alerts-summary');
 
-    const activeKeys = Array.from(activeAlerts.keys());
-    const { visibleKeys, hiddenCount } = resolveAlerts(activeKeys);
+    const { orderedKeys, visibleKeys, hiddenCount } = resolveAlerts(Array.from(activeAlerts.keys()));
+    const shownKeys = alertsExpanded ? orderedKeys : visibleKeys;
 
     const containers = {
         setup: document.getElementById('lf-setup-return-banner'),
@@ -508,7 +513,10 @@ function coordinateAlerts() {
     }
     containers['case-sync'] = caseSyncContainer;
 
-    for (const key of visibleKeys) {
+    // 搬移節點會讓焦點掉回 body：搬完若切換鈕原本有焦點就還給它
+    const toggleFocused = !!alertsToggle && document.activeElement === alertsToggle;
+
+    for (const key of shownKeys) {
         const node = activeAlerts.get(key);
         const container = containers[key];
         if (container && node) {
@@ -518,25 +526,41 @@ function coordinateAlerts() {
         }
     }
 
-    if (summaryEl) {
-        if (hiddenCount > 0) {
-            summaryEl.textContent = `另有 ${hiddenCount} 則提醒`;
-            summaryEl.className = 'lf-text-meta py-1 px-1 mb-2 lf-no-print';
-            summaryEl.classList.remove('d-none');
-            topContainer.appendChild(summaryEl);
-        } else {
-            summaryEl.textContent = '';
-            summaryEl.classList.add('d-none');
-        }
-    }
-
     for (const [key, container] of Object.entries(containers)) {
-        if (!visibleKeys.includes(key) && container) {
+        if (!shownKeys.includes(key) && container) {
             container.replaceChildren();
             if (key === 'setup') container.classList.add('d-none');
             topContainer.appendChild(container);
         }
     }
+
+    renderAlertsSummary(activeAlerts.get(visibleKeys[0]), hiddenCount);
+    if (toggleFocused) alertsToggle.focus();
+}
+
+/** 「另有 N 則提醒」放在最重要那則告示的同一列，告示區收合時只佔一行 */
+function renderAlertsSummary(leadNode, hiddenCount) {
+    if (!alertsSummary) return;
+    if (!leadNode || hiddenCount === 0) {
+        alertsExpanded = false;
+        alertsSummary.classList.add('d-none');
+        alertsSummary.replaceChildren();
+        alertsToggle = null;
+        return;
+    }
+    if (!alertsToggle) {
+        alertsToggle = disclosure('', null, {
+            expanded: alertsExpanded,
+            onToggle: open => {
+                alertsExpanded = open;
+                coordinateAlerts();
+            }
+        });
+        alertsSummary.replaceChildren(alertsToggle);
+    }
+    alertsToggle.querySelector('.lf-disclosure__label').textContent = `另有 ${hiddenCount} 則提醒`;
+    alertsSummary.className = 'ms-auto lf-no-print';
+    leadNode.appendChild(alertsSummary);
 }
 
 // ── 初始設定引導（回饋五十輪批次F-1c）────────────────────────────────────────
@@ -570,7 +594,7 @@ async function loadSetupGuide(user) {
         return;
     }
 
-    if (isSetupGuideDismissed(user)) {
+    if (isSetupGuideDismissed(user) || (!isFromSetup && appPath() !== '/')) {
         registerAlert('setup', null);
         return;
     }
@@ -631,13 +655,6 @@ async function loadSetupGuide(user) {
         const titleSpan = document.createElement('span');
         titleSpan.textContent = `初始設定 ${settledCount}/${totalCount} 完成——下一步：${nextStep.title}`;
         content.appendChild(titleSpan);
-
-        if (nextStep.detail) {
-            const detailSpan = document.createElement('div');
-            detailSpan.className = 'lf-text-meta';
-            detailSpan.textContent = nextStep.detail;
-            content.appendChild(detailSpan);
-        }
     }
     bar.appendChild(content);
 
@@ -881,16 +898,12 @@ async function loadHealthBanner(user) {
             item.textContent = r.text;
             list.appendChild(item);
         }
-        // 原因多於兩項時收進揭露：告示在每一頁頂端，常駐的長清單會把「一屏看完」的版面頂掉；
-        // 標題列已寫明項數，要看逐項再展開（兩項以內照舊直接列出）
-        if (reasons.length > 2) {
-            bar.appendChild(disclosure(`看 ${reasons.length} 項原因`, list));
-        }
+        // 原因一律收進揭露：告示在每一頁頂端，常駐清單會把版面頂掉；按鈕寫明項數
+        bar.appendChild(disclosure(`看 ${reasons.length} 項原因`, list));
         bar.appendChild(list);
         // 沒有 Maintain 的人（開發人員）進不了系統健康頁，只看得到原因：補上下一步，免得看完不知道找誰；主文已列出聯絡人就不重複
         if (!hasCapability(user, 'Maintain') && !mainTextHasContacts) {
-            const contact = document.createElement('div');
-            contact.className = 'w-100';
+            const contact = document.createElement('span');
             contact.setAttribute('data-health-contact', '1');
             contact.textContent = '請聯絡系統管理員。';
             bar.appendChild(contact);

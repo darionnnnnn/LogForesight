@@ -382,7 +382,7 @@ function render() {
             reload();
         },
         empty: !hasFilter && lastResult.total === 0
-            ? { title: '尚無主機', hint: '批次分析執行時會自動登記本機；NetIQ 主機請用「新增主機」或「批次貼上」建立。' }
+            ? { title: '尚無主機', hint: '批次分析執行時會自動登記本機；NetIQ 主機請用「新增主機」或「批次登錄 NetIQ 主機」建立。' }
             : { title: '沒有符合條件的主機', hint: '請調整搜尋或篩選條件後再試。' }
     });
 

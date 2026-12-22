@@ -119,6 +119,18 @@ const cases = {
         assert.equal(tables[0].spec.empty.title, '近 30 天沒有停機或環境變更');
         assert.ok(tables[0].spec.empty.hint.includes('15 分鐘'));
     },
+    // 後端的狀態代碼與快取類別名不直接上畫面
+    backgroundCodesAreTranslated() {
+        const source = read('pages/settings.js');
+        const build = name => new Function(`${extractFunction(source, `function ${name}(`)}\nreturn ${name};`)();
+        const state = build('jobStateText');
+        assert.deepEqual(['completed', 'not_started', 'running', 'pending', 'skipped', 'failed', 'unknown'].map(state),
+            ['完成', '尚未開始', '進行中', '等待中', '略過', '失敗', '尚未確認']);
+        assert.equal(state(null), '尚未確認');
+        const cache = build('cacheName');
+        assert.equal(cache('SummaryCache'), '儀表板與報表摘要');
+        assert.equal(cache('其他'), '其他');
+    },
     // C14-a：需要注意 → 一則警告＋逐項原因（每項一行，文字原樣）
     overallShowsStatusAndReasons() {
         const { render, host } = overallEnv();
@@ -199,7 +211,7 @@ const cases = {
         assert.deepEqual(find(node, n => n.tagName === 'A').map(a => a.href), ['/runs', '/admin/settings#health']);
     },
 
-    // 原因多於兩項：清單收進揭露（預設收合、按鈕寫明項數），告示不把頁面頂掉；兩項以內照舊直接列出
+    // 原因清單一律收進揭露（預設收合、按鈕寫明項數），告示才只佔一行
     async bannerCollapsesReasonsBeyondTwo() {
         const many = [
             { key: 'a', text: '原因甲。' }, { key: 'b', text: '原因乙。' }, { key: 'c', text: '原因丙。' }
@@ -218,8 +230,8 @@ const cases = {
         assert.ok(!list.className.includes('d-none'), '展開後可見');
         const few = bannerEnv({ capabilities: ['Maintain'], attention: { status: 'degraded', reasons: many.slice(0, 2) } });
         await few.load({});
-        assert.equal(find(few.bar(), n => n.tagName === 'BUTTON').length, 0);
-        assert.ok(!find(few.bar(), n => n.attributes?.['data-health-reasons'] === '1')[0].className.includes('d-none'));
+        assert.equal(find(few.bar(), n => n.tagName === 'BUTTON').length, 1);
+        assert.ok(find(few.bar(), n => n.attributes?.['data-health-reasons'] === '1')[0].className.includes('d-none'));
     },
 
     // 正常且排程沒過期 → 不顯示

@@ -2575,7 +2575,7 @@ public sealed class CalibrationService
         if (captureChanged) explanations.Add("校準不可用：收集期間規則或主機對應變更；已拒絕混合版本結果。");
         explanations.Add("FormalCurrentHitCounts 與 MagnitudeSamples 以 messages 逐日重放 down、flapping、warning 三種狀態型規則；DailyRuleHits 是既有持久化歷史彙總，可能包含其他規則，不能當成本次重算結果。");
         explanations.Add("未支援規則代碼列在 UnsupportedByMagnitudeAnalysisRuleCodes，代表本分析未評估，不能解讀為零命中；silent 依現況判定、趨勢規則依數值判定，都不在本分析內。");
-        explanations.Add("MagnitudeSummaries.HitsAtCurrentThreshold 是不限分類規則門檻對樣本的分佈對照，不代表正式 finding 命中數；正式命中依 rule id／分類列於 FormalCurrentHitCounts。");
+        explanations.Add("MagnitudeSummaries.HitsAtCurrentThreshold 是不限分類規則門檻對樣本的分佈對照，不代表正式問題命中數；正式命中依 rule id／分類列於 FormalCurrentHitCounts。");
         explanations.Add("CoveredDays 是窗口內有主機對應紀錄（當夜結構同步成功）的天數。");
         explanations.Add("CurrentRules 的 RuleEnabled 是規則目錄開關；停用規則仍列出門檻與樣本分佈，但不計入 FormalCurrentHitCounts。");
         if (capacityExceeded || captureChanged)

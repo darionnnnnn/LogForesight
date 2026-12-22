@@ -60,7 +60,7 @@ export function checkAiProbeResult(statusData) {
     const aiStep = statusData?.steps?.find(s => s.id === 'ai');
     return {
         isSuccess: Boolean(aiStep?.done),
-        detail: aiStep?.detail || (aiStep?.done ? 'AI 服務探活成功，可正常提供白話摘要。' : 'AI 服務尚未就緒或探活失敗。')
+        detail: aiStep?.detail || (aiStep?.done ? 'AI 服務連線測試成功，可正常提供白話摘要。' : 'AI 服務尚未就緒或連線測試失敗。')
     };
 }
 
@@ -786,7 +786,7 @@ function renderAiInlineForm(step) {
             const { isSuccess, detail } = checkAiProbeResult(newStatus);
 
             if (isSuccess) {
-                toast('已儲存 AI 服務設定且探活成功', 'success');
+                toast('已儲存 AI 服務設定且連線測試成功', 'success');
                 await load();
                 const nextIncomplete = status?.steps?.find(s => !s.done && !s.skipped) || status?.steps?.find(s => !s.done);
                 if (nextIncomplete) {
@@ -794,7 +794,7 @@ function renderAiInlineForm(step) {
                     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
                 }
             } else {
-                showNote(feedback, 'error', `儲存成功但探活失敗：${detail}`);
+                showNote(feedback, 'error', `儲存成功但連線測試失敗：${detail}`);
                 if (apiKeyHint) {
                     apiKeyHint.textContent = settingsSnapshot?.aiHasApiKey ? '已設定金鑰' : '';
                     if (settingsSnapshot?.aiHasApiKey) apiKeyHint.classList.remove('d-none'); else apiKeyHint.classList.add('d-none');

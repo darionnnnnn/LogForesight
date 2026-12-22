@@ -283,6 +283,7 @@ GET	/handlers/{userId:long}	C=-;A=-	-	-	-	PagesController
 GET	/help/manual	C=-;A=-	-	-	-	PagesController
 GET	/hosts/{hostId:long}	C=-;A=-	-	-	-	PagesController
 GET	/login	C=-;A=-	anonymous	-	-	PagesController
+GET	/not-found	C=-;A=-	-	-	-	PagesController
 GET	/permission-changes	C=-;A=ConfirmPermission	-	-	-	PagesController
 GET	/records	C=-;A=-	-	-	-	PagesController
 GET	/records/{hostId:long}/{date}	C=-;A=-	-	-	-	PagesController
