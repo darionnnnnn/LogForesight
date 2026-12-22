@@ -712,6 +712,10 @@
         display: flex !important;
     }
 
+    body {
+        background: #fff;
+    }
+
     .lf-content {
         padding: 0;
     }
