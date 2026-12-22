@@ -251,7 +251,7 @@ const RULE_COLUMNS = [
         sortValue: r => r.matchOrder, render: r => roleText('lf-text-data', String(r.matchOrder))
     },
     { title: '規則', sortKey: 'id', sortValue: r => r.id, render: r => ruleCell(r) },
-    { title: '比對', render: r => matchCell(r) },
+    { title: '比對', className: 'lf-minw-sm lf-break-anywhere', render: r => matchCell(r) },
     {
         title: '類別', className: 'lf-col-nowrap', sortKey: 'category', sortValue: r => categoryName(r.category),
         render: r => roleText('lf-text-meta', categoryName(r.category))
@@ -328,6 +328,7 @@ function renderRules() {
 
     renderTable(document.getElementById('rule-list'), {
         columns: RULE_COLUMNS,
+        stickyLastColumn: true,   // 停用、抑制都收在「更多」裡，窄畫面也要一直看得到
         rows: pageRows,
         sort: ruleSort,
         onSort: (key, dir) => {
