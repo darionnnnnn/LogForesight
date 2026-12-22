@@ -1,6 +1,6 @@
 /**
  * 第 76-2 輪批次 C-4：健康整體狀態的兩個消費端。
- *  - 健康頁頂端（settings.js 的 renderHealthOverall）：顯示狀態與原因；正常時不顯示原因清單。
+ *  - 健康頁頂端（health.js 的 renderHealthOverall）：顯示狀態與原因；正常時不顯示原因清單。
  *  - 導覽健康告示（core/layout.js 的 loadHealthBanner）：狀態不正常時列出原因；沒有維護與開發監看能力的角色不發請求。
  * 以 production 原始碼切出函式本體執行，只替換外部相依（API／能力判斷／共用元件）。
  * 由 HealthAttentionBehaviorTests 以 `node health-attention.behavior.mjs <案例名>` 逐案執行。
@@ -37,7 +37,7 @@ function overallEnv() {
     const { statusNote } = loadElements(dom);
     const host = document.createElement('div');
     const docStub = { getElementById: id => (id === 'health-overall' ? host : null), createElement: t => document.createElement(t) };
-    const source = read('pages/settings.js');
+    const source = read('pages/health.js');
     const factory = new Function('document', 'statusNote', 'formatNumber',
         `${extractFunction(source, 'function renderHealthOverall(')}\nreturn renderHealthOverall;`);
     return { render: factory(docStub, statusNote, n => String(n)), host };
@@ -85,7 +85,7 @@ function siteEnv() {
         getElementById: id => (id === 'health-site-continuity' ? host : id === 'health-site-continuity-events' ? eventsHost : null),
         createElement: t => document.createElement(t)
     };
-    const source = read('pages/settings.js');
+    const source = read('pages/health.js');
     const factory = new Function('document', 'statusNote', 'formatNumber', 'formatDateTime', 'renderTable',
         `${extractFunction(source, 'function renderSiteContinuity(')}\nreturn renderSiteContinuity;`);
     const render = factory(docStub, statusNote, n => String(n), v => `T(${v})`, (container, spec) => tables.push({ container, spec }));
@@ -95,6 +95,38 @@ function siteEnv() {
 const site = events => ({ processStartedAt: '2026-12-10T08:00:00', lastHeartbeatAt: '2026-12-10T09:00:00', downtimeMinutes24h: 45, events });
 
 const cases = {
+    // 指向 #health 的舊連結由設定頁轉到健康頁；子路徑部署帶掛載前綴，其他 hash 不動
+    oldHealthHashRedirects() {
+        const appUrl = new Function('window',
+            `${extractFunction(read('core/paths.js'), 'function appUrl(')}\nconst BASE = window.LF_BASE;\nreturn appUrl;`)({ LF_BASE: '/LogForesight' });
+        const run = hash => {
+            const replaced = [];
+            new Function('location', 'appUrl', `${extractFunction(read('pages/settings.js'), 'function redirectHealthHash(')}\nreturn redirectHealthHash;`)(
+                { hash, replace: url => replaced.push(url) }, appUrl)();
+            return replaced;
+        };
+        assert.deepEqual(run('#health'), ['/LogForesight/admin/health']);
+        assert.deepEqual(run('#retention'), []);
+        assert.deepEqual(run(''), []);
+    },
+
+    // 資料保留面板：回填進行中時顯示狀態，沒有回填時不顯示
+    async retentionShowsBackfill() {
+        const run = async detail => {
+            const dom = installDom();
+            const el = dom.newElement('div');
+            el.classList.add('d-none');
+            const fn = new Function('document', 'api', `${extractFunction(read('pages/settings.js'), 'async function loadBackfillStatus(')}\nreturn loadBackfillStatus;`)(
+                { getElementById: id => (id === 'backfill-status' ? el : null) }, { get: async () => detail });
+            await fn();
+            return el;
+        };
+        const busy = await run({ backfillInProgress: true, backfillDone: 3, backfillTotal: 9 });
+        assert.ok(!busy.classList.contains('d-none'));
+        assert.match(busy.textContent, /3 \/ 9/);
+        assert.ok((await run({ backfillInProgress: false })).classList.contains('d-none'));
+    },
+
     // C1-8／C1-10：警示文字取自後端原因（不重算門檻）、外部字串原樣成為文字
     siteContinuityAlertFromReason() {
         const { render, host, tables } = siteEnv();
@@ -181,7 +213,7 @@ const cases = {
         const items = find(node, n => n.tagName === 'LI').map(n => n.textContent);
         assert.deepEqual(items, [reasons[0].text, reasons[1].text]);
         const links = find(node, n => n.tagName === 'A').map(a => a.href);
-        assert.deepEqual(links, ['/admin/settings#health']);
+        assert.deepEqual(links, ['/admin/health']);
         assert.ok(node.children[0].textContent.includes('需要注意'));
     },
 
@@ -196,7 +228,7 @@ const cases = {
         const node = bar();
         assert.ok(node.children[0].textContent.includes('排程資料已超過 48 小時沒有成功更新'));
         assert.equal(find(node, n => n.tagName === 'LI').length, 2);
-        assert.deepEqual(find(node, n => n.tagName === 'A').map(a => a.href), ['/runs', '/admin/settings#health']);
+        assert.deepEqual(find(node, n => n.tagName === 'A').map(a => a.href), ['/runs', '/admin/health']);
     },
 
     // 原因多於兩項：清單收進揭露（預設收合、按鈕寫明項數），告示不把頁面頂掉；兩項以內照舊直接列出

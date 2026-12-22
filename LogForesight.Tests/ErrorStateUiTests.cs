@@ -31,11 +31,11 @@ public class ErrorStateUiTests
         Assert.Contains("if (!retryBody) showDetailModal", runs);
         Assert.DoesNotContain("renderEmpty(body, { title: '載入執行詳情失敗'", runs);
 
-        var settings = Read("LogForesight.Web/wwwroot/js/pages/settings.js");
-        Assert.Contains("onRetry: () => loadHealthTab({ refresh: true })", settings);
-        Assert.Contains("onRetry: loadSetupGuideHealth", settings);
-        Assert.Contains("onRetry: loadLoginThrottle", settings);
-        Assert.DoesNotContain("renderEmpty(host, { title: '無法載入", settings);
+        var health = Read("LogForesight.Web/wwwroot/js/pages/health.js");
+        Assert.Contains("onRetry: loadHealth", health);
+        Assert.Contains("onRetry: loadSetupGuideHealth", health);
+        Assert.Contains("onRetry: loadLoginThrottle", health);
+        Assert.DoesNotContain("renderEmpty(host, { title: '無法載入", health);
     }
 
     [Fact]

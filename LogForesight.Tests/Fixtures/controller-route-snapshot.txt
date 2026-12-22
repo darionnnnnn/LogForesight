@@ -2,6 +2,7 @@ GET	/	C=-;A=-	-	-	-	PagesController
 GET	/access-denied	C=-;A=-	-	-	-	PagesController
 GET	/admin/calibration	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/groups	C=-;A=Maintain	-	-	-	PagesController
+GET	/admin/health	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/hosts	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/imports	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/issue-owners	C=-;A=Maintain	-	-	-	PagesController

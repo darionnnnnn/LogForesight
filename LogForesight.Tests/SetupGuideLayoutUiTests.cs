@@ -22,15 +22,6 @@ public class SetupGuideLayoutUiTests
 
     private static string Read(params string[] parts) =>
         File.ReadAllText(Path.Combine(new[] { FindRepoRoot() }.Concat(parts).ToArray()));
-
-    private static string PanelBlock(string cshtml, string name)
-    {
-        var start = cshtml.IndexOf($"data-panel=\"{name}\"", StringComparison.Ordinal);
-        Assert.True(start >= 0, $"找不到 data-panel=\"{name}\"");
-        var next = cshtml.IndexOf("data-panel=\"", start + 1, StringComparison.Ordinal);
-        return next < 0 ? cshtml[start..] : cshtml[start..next];
-    }
-
     private static string ExtractFunctionBody(string js, string functionHeader)
     {
         var match = Regex.Match(js, functionHeader);
@@ -156,10 +147,9 @@ console.log('PASS_ALERT_COORDINATION');
     }
 
     [Fact]
-    public void Settings健康panel有初始設定卡片與按鈕且typeButton且JS_PUT_hidden_false()
+    public void 健康頁有初始設定卡片與按鈕且typeButton且JS_PUT_hidden_false()
     {
-        var cshtml = Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml");
-        var healthPanel = PanelBlock(cshtml, "health");
+        var healthPanel = Read("LogForesight.Web", "Views", "Pages", "Health.cshtml");
         Assert.Contains("id=\"health-setup-guide\"", healthPanel);
         Assert.Contains("初始設定", healthPanel);
 
@@ -169,7 +159,7 @@ console.log('PASS_ALERT_COORDINATION');
             Assert.Contains("type=\"button\"", b.Value);
         }
 
-        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
+        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js");
         Assert.Contains("api.get('/api/me/setup-guide'", js);
         Assert.Contains("api.put('/api/me/setup-guide', { hidden: false })", js);
         // 按鈕改經共用 button() 工廠；表單內不得變成 submit，由工廠的 type 預設值 'button' 保證

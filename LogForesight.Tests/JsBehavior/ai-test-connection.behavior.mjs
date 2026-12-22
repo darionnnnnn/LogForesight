@@ -13,6 +13,7 @@ const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot'
 const read = name => fs.readFileSync(path.join(jsRoot, name), 'utf8').replaceAll('\r\n', '\n');
 const settingsSrc = read('settings.js');
 const setupSrc = read('setup.js');
+const healthSrc = read('health.js');
 
 const extract = (src, decl) => {
     const start = src.indexOf(decl);
@@ -162,7 +163,7 @@ const cases = {
         assert.equal(spy.polls, 0);
     },
     healthBackgroundRowTextCoversAllProbeStates() {
-        const fn = new Function(`${extract(settingsSrc, 'function aiProbeStatusText')}\nreturn aiProbeStatusText;`)();
+        const fn = new Function(`${extract(healthSrc, 'function aiProbeStatusText')}\nreturn aiProbeStatusText;`)();
         assert.equal(fn({ aiProbeStatus: 'Ready' }), '連線正常');
         assert.ok(fn({ aiProbeStatus: 'Failed' }).startsWith('連線失敗'));
         assert.ok(fn({ aiProbeStatus: 'NotConfigured' }).includes('尚未設定'));

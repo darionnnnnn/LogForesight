@@ -142,6 +142,10 @@ public class PagesController : Controller
     [Permission(Capability.Maintain)]
     public IActionResult Settings() => View();
 
+    [HttpGet("/admin/health")]
+    [Permission(Capability.Maintain)]
+    public IActionResult Health() => View();
+
     /// <summary>操作說明書：全登入使用者皆可存取，章節內容由 API 依 Maintain 能力過濾。</summary>
     [HttpGet("/help/manual")]
     public IActionResult HelpManual() => View();

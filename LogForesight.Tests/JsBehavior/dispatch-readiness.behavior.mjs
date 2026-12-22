@@ -1,7 +1,7 @@
 /**
  * 第 81 輪批次 U：就緒檢查與上線輔助的前端行為。
  *  - 使用者編輯視窗的群組即時摘要（core/user-group-summary.js，直接匯入 production 模組）。
- *  - 健康頁「派工就緒」卡（settings.js renderDispatchReadiness）、主機群組清單的「看得到的派工池群組」欄
+ *  - 健康頁「派工就緒」卡（health.js renderDispatchReadiness）、主機群組清單的「看得到的派工池群組」欄
  *    （groups.js visiblePoolGroupsCell）、批次設定群組後的提示（hosts.js noPoolGroupsNotice）：切 production 函式本體執行。
  * 由 DispatchReadinessBehaviorTests 以 `node dispatch-readiness.behavior.mjs <案例名>` 逐案執行。
  */
@@ -204,7 +204,7 @@ function readinessEnv() {
             container.appendChild(content instanceof Node ? content : document.createTextNode(String(content ?? '')));
         }
     };
-    const source = read('pages/settings.js');
+    const source = read('pages/health.js');
     const body = `${extractFunction(source, 'function renderDispatchReadiness(')}\n${extractFunction(source, 'function dispatchReadinessDetail(')}\nreturn renderDispatchReadiness;`;
     const render = new Function('document', 'statusNote', 'statusBadge', 'renderTable', 'formatNumber', 'appUrl', body)(
         docStub, note, badge, renderTable, n => String(n), p => `/app${p}`);

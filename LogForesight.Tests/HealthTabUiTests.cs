@@ -4,7 +4,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 系統健康頁籤、全站過期告示列、儀表板資料時間（任務 A-4）的前端結構守門。
+/// 系統健康頁、全站過期告示列、儀表板資料時間（任務 A-4）的前端結構守門。
 /// </summary>
 public class HealthTabUiTests
 {
@@ -43,9 +43,9 @@ public class HealthTabUiTests
     }
 
     [Fact]
-    public void 健康頁籤內所有按鈕都是TypeButton()
+    public void 健康頁內所有按鈕都是TypeButton()
     {
-        var panel = PanelBlock(Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml"), "health");
+        var panel = Read("LogForesight.Web", "Views", "Pages", "Health.cshtml");
         var buttons = Regex.Matches(panel, @"<button\b[^>]*>");
         Assert.NotEmpty(buttons);   // 空集合會讓下面的斷言恆真
         foreach (Match b in buttons)
@@ -70,46 +70,48 @@ public class HealthTabUiTests
     }
 
     [Fact]
-    public void 慢查詢容器在健康頁籤而非資料保留面板()
+    public void 慢查詢容器在健康頁而非資料保留面板()
     {
-        var cshtml = Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml");
-        Assert.Contains("id=\"slow-query-status\"", PanelBlock(cshtml, "health"));
-        Assert.DoesNotContain("slow-query-status", PanelBlock(cshtml, "retention"));
+        var health = Read("LogForesight.Web", "Views", "Pages", "Health.cshtml");
+        Assert.Contains("id=\"slow-query-status\"", health);
+        var settings = Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml");
+        Assert.DoesNotContain("slow-query-status", PanelBlock(settings, "retention"));
 
-        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
-        var host = FunctionBody(js, "resolveSlowQueryHost");
+        var host = FunctionBody(Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js"), "resolveSlowQueryHost");
         Assert.Contains("'slow-query-status'", host);
         Assert.DoesNotContain("backfill-status", host);
         Assert.DoesNotContain("createElement", host);
 
-        // 回填狀態（資料保留面板）不再渲染慢查詢
-        Assert.DoesNotContain("renderSlowQueries", FunctionBody(js, "loadBackfillStatus"));
+        // 回填狀態（資料保留面板）不渲染慢查詢
+        Assert.DoesNotContain("renderSlowQueries",
+            FunctionBody(Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js"), "loadBackfillStatus"));
     }
 
     [Fact]
     public void 健康頁有記憶體卡且載入時渲染()
     {
-        var cshtml = Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml");
-        Assert.Contains("id=\"health-memory\"", PanelBlock(cshtml, "health"));
-        Assert.Contains("id=\"health-memory-caches\"", PanelBlock(cshtml, "health"));
+        var cshtml = Read("LogForesight.Web", "Views", "Pages", "Health.cshtml");
+        Assert.Contains("id=\"health-memory\"", cshtml);
+        Assert.Contains("id=\"health-memory-caches\"", cshtml);
 
-        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
-        Assert.Contains("renderMemoryHealth(detail.memory, detail.memoryWarning)", FunctionBody(js, "loadHealthTab"));
+        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js");
+        Assert.Contains("renderMemoryHealth(detail.memory, detail.memoryWarning)", FunctionBody(js, "loadHealth"));
         Assert.Contains("接近上限", FunctionBody(js, "renderMemoryHealth"));
     }
 
     [Fact]
-    public void 設定頁啟用Hash深連結且HealthDetail只有單一讀取點()
+    public void 設定頁啟用Hash深連結且兩頁各只有一個HealthDetail讀取點()
     {
-        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
-        Assert.Contains("hash: true", js);
-        Assert.Single(Regex.Matches(js, "api/health/detail'"));
+        var settings = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
+        Assert.Contains("hash: true", settings);
+        Assert.Single(Regex.Matches(settings, "api/health/detail'"));
+        Assert.Single(Regex.Matches(Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js"), "api/health/detail'"));
     }
 
     [Fact]
     public void 健康頁金鑰狀態引用金鑰檔位置提示()
     {
-        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
+        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js");
         var start = js.IndexOf("function cryptoStatus", StringComparison.Ordinal);
         Assert.True(start >= 0, "找不到 cryptoStatus");
         var end = js.IndexOf("\nfunction ", start + 10, StringComparison.Ordinal);

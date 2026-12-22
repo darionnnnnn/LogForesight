@@ -64,7 +64,7 @@ public class SettingsDispatchTabTests
     {
         var setup = Read("LogForesight.Web", "Views", "Pages", "Setup.cshtml");
         Assert.Contains("id=\"setup-dispatch-readiness\"", setup);
-        Assert.Contains("admin/settings\")#health", setup);
+        Assert.Contains("admin/health\")", setup);
 
         var readiness = Read("LogForesight.Web", "Services", "DispatchReadinessService.cs");
         Assert.Contains("\"/admin/settings#dispatch\"", readiness);   // 自動派工開關不通過 → 修正連結指到派工頁籤

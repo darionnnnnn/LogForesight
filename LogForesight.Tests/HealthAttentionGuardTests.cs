@@ -23,14 +23,6 @@ public class HealthAttentionGuardTests
     private static string Read(params string[] parts) =>
         File.ReadAllText(Path.Combine(new[] { FindRepoRoot() }.Concat(parts).ToArray()));
 
-    private static string HealthPanel(string cshtml)
-    {
-        var start = cshtml.IndexOf("data-panel=\"health\"", StringComparison.Ordinal);
-        Assert.True(start >= 0, "找不到健康頁籤");
-        var next = cshtml.IndexOf("data-panel=\"", start + 1, StringComparison.Ordinal);
-        return next < 0 ? cshtml[start..] : cshtml[start..next];
-    }
-
     /// <summary>警示樣式的寫法：徽章警示色、警示型 statusNote／statusBadge、風險紅字。</summary>
     private static readonly Regex WarningStyle = new(
         @"text-bg-warning|text-bg-danger|statusBadge\([^)]*'(?:warning|danger)'\)|statusNote\('(?:warning|error)'|lf-text-alert|lf-status-note--(?:warning|error)",
@@ -42,9 +34,9 @@ public class HealthAttentionGuardTests
     internal static List<string> Violations(string cshtml, string js)
     {
         var violations = new List<string>();
-        var panel = HealthPanel(cshtml);
+        var panel = cshtml;
 
-        // 卡片：lf-card 區塊（到下一張 lf-card 或面板結尾）；每張都必須宣告 data-health-alert
+        // 卡片：lf-card 區塊（到下一張 lf-card 或檢視結尾）；每張都必須宣告 data-health-alert
         var cardStarts = Regex.Matches(panel, @"<div class=""lf-card(?:\s[^""]*)?""[^>]*>").Cast<Match>().ToList();
         Assert.NotEmpty(cardStarts);   // 空集合會讓下面的檢查恆真
         var cards = new List<(string Declared, string Block)>();
@@ -91,8 +83,8 @@ public class HealthAttentionGuardTests
     public void 健康頁有警示樣式的卡片都在併入清單內()
     {
         var violations = Violations(
-            Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml"),
-            Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js"));
+            Read("LogForesight.Web", "Views", "Pages", "Health.cshtml"),
+            Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js"));
 
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
     }
@@ -100,7 +92,7 @@ public class HealthAttentionGuardTests
     [Fact]
     public void 併入清單的每個原因種類至少有一張健康頁卡片承接()
     {
-        var panel = HealthPanel(Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml"));
+        var panel = Read("LogForesight.Web", "Views", "Pages", "Health.cshtml");
         var declared = Regex.Matches(panel, @"data-health-alert=""([^""]*)""").Cast<Match>()
             .SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .ToHashSet();
@@ -113,8 +105,8 @@ public class HealthAttentionGuardTests
     [Fact]
     public void 反例_暫存一張不在清單的警示卡_會被抓到()
     {
-        var cshtml = Read("LogForesight.Web", "Views", "Pages", "Settings.cshtml");
-        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "settings.js");
+        var cshtml = Read("LogForesight.Web", "Views", "Pages", "Health.cshtml");
+        var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "health.js");
         Assert.Empty(Violations(cshtml, js));   // 基準：現況通過
 
         // 反例一：新增一張卡片沒宣告

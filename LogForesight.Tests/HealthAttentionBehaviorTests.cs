@@ -17,6 +17,8 @@ public sealed class HealthAttentionBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("health-attention.behavior.mjs", "oldHealthHashRedirects")]
+    [InlineData("health-attention.behavior.mjs", "retentionShowsBackfill")]
     [InlineData("health-attention.behavior.mjs", "overallShowsStatusAndReasons")]
     [InlineData("health-attention.behavior.mjs", "siteContinuityAlertFromReason")]
     [InlineData("health-attention.behavior.mjs", "siteContinuityEmptyShowsHint")]

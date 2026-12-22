@@ -134,7 +134,8 @@ public class EmptyStateGuidanceUiTests
             "records.js",
             "record-detail.js",
             "issue-owners.js",
-            "settings.js"
+            "settings.js",
+            "health.js"
         };
 
         var hintRegex = new Regex(@"hint\s*:\s*['""](?<hint>[^'""]+)['""]", RegexOptions.Compiled);

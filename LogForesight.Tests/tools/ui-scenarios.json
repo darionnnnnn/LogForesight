@@ -2041,12 +2041,12 @@
     ]
   },
   {
-    "name": "設定-頁籤-health",
+    "name": "系統健康-頁面",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
-        "waitFor": "[data-panel=\"health\"]:not(.d-none)"
+        "waitFor": "#health-overall"
       },
       {
         "waitFor": "#health-freshness *",
@@ -2055,9 +2055,9 @@
     ]
   },
   {
-    "name": "設定-健康-需要注意",
+    "name": "系統健康-需要注意",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2097,9 +2097,9 @@
     ]
   },
   {
-    "name": "設定-健康-站台停機",
+    "name": "系統健康-站台停機",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2159,9 +2159,9 @@
     ]
   },
   {
-    "name": "設定-健康-快照取樣不足",
+    "name": "系統健康-快照取樣不足",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2262,9 +2262,9 @@
     ]
   },
   {
-    "name": "設定-健康-正常",
+    "name": "系統健康-正常",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -5796,9 +5796,9 @@
     ]
   },
   {
-    "name": "設定-健康-派工就緒卡",
+    "name": "系統健康-派工就緒卡",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -5948,7 +5948,7 @@
         }
       },
       {
-        "evalAssert": "const mail = document.querySelector('[data-panel=\"mail\"]'); if (mail && mail.querySelector('#auto-dispatch-enabled')) return '自動派工開關仍在郵件通知頁籤'; const link = document.querySelector('[data-panel=\"dispatch\"] a[href$=\"#health\"]'); if (!link) return '派工頁籤缺少連到系統健康「派工就緒」的連結'; return null;"
+        "evalAssert": "const mail = document.querySelector('[data-panel=\"mail\"]'); if (mail && mail.querySelector('#auto-dispatch-enabled')) return '自動派工開關仍在郵件通知頁籤'; const link = document.querySelector('[data-panel=\"dispatch\"] a[href$=\"/admin/health\"]'); if (!link) return '派工頁籤缺少連到系統健康「派工就緒」的連結'; return null;"
       }
     ]
   },

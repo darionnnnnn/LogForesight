@@ -47,7 +47,7 @@ public class FrontendMiscUiTests
     [Fact]
     public void 系統健康背景工作表接上郵件帳本提示且不含案件字樣()
     {
-        var source = ReadPage("settings.js");
+        var source = ReadPage("health.js");
         var render = FunctionBody(source, "function renderBackgroundJobs(");
         Assert.Contains("mailLedgerNotice(detail.mailContributionLedger)", render);
         Assert.Contains("item: '郵件貢獻帳本'", render);

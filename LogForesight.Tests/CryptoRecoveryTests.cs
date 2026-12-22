@@ -253,7 +253,7 @@ public class CryptoRecoveryTests : IDisposable
     public void 健康頁文案_區分金鑰不符與部分憑證解不開()
     {
         var root = FindRepoRoot();
-        var js = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "wwwroot", "js", "pages", "settings.js"));
+        var js = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "wwwroot", "js", "pages", "health.js"));
         Assert.Contains("金鑰與資料庫不相符：重新輸入全部憑證後重新啟動站台即解除", js);
         Assert.Contains("部分憑證無法解密，請重新輸入", js);
         // 金鑰不符的分支在前，只有解密失敗才落到後者
