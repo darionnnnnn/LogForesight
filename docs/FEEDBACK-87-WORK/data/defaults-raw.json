@@ -1,0 +1,8616 @@
+{
+ "/admin/settings": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#ai": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#ad": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#analysis": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#retention": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#guard": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#mail": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": true,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#dispatch": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/settings#brand": [
+  {
+   "id": "default-note-phrases",
+   "l": "預設常用語",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一條，例如：\n已確認為例行維護，屬正常現象\n已通知廠商到場檢修",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-provider",
+   "l": "服務提供者",
+   "t": "select-one",
+   "v": "本機 OpenAI 相容端點",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-base-url",
+   "l": "API 位址",
+   "t": "text",
+   "v": "http://127.0.0.1:5182",
+   "ph": "http://localhost:8080",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-model",
+   "l": "模型名稱",
+   "t": "text",
+   "v": "local-model",
+   "ph": "local-model",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-deployment",
+   "l": "部署名稱（Deployment Name）",
+   "t": "text",
+   "v": "",
+   "ph": "例如 gpt-4o",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-azure-api-version",
+   "l": "API 版本",
+   "t": "text",
+   "v": "2024-10-21",
+   "ph": "2024-10-21",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key",
+   "l": "API 金鑰（選填）",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-api-key-clear",
+   "l": "清除目前的 API 金鑰",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-timeout-seconds",
+   "l": "單次呼叫逾時（秒）",
+   "t": "number",
+   "v": "1200",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-count",
+   "l": "網路層重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-retry-delay-seconds",
+   "l": "首次重試等待（秒）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-json-retry-count",
+   "l": "JSON 檢查未過重問次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-max-tokens",
+   "l": "一般呼叫 token 上限",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-deep-dive-max-tokens",
+   "l": "深入分析 token 上限",
+   "t": "number",
+   "v": "8192",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-frequency-penalty",
+   "l": "頻率懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-presence-penalty",
+   "l": "存在懲罰",
+   "t": "number",
+   "v": "0.8",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-extra-request-fields",
+   "l": "額外請求欄位（JSON）",
+   "t": "textarea",
+   "v": "{\"chat_template_kwargs\":{\"enable_thinking\":false},\"rep_pen\":1.3}",
+   "ph": "{\"rep_pen\": 1.3}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-input-price",
+   "l": "input 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ai-output-price",
+   "l": "output 每百萬 token 金額",
+   "t": "number",
+   "v": "0",
+   "ph": "0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "server-description",
+   "l": "伺服器角色描述",
+   "t": "text",
+   "v": "",
+   "ph": "例如：公司機房的 AD 網域控制站",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "checkup-interval-days",
+   "l": "體檢間隔天數",
+   "t": "number",
+   "v": "7",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "watched-folders",
+   "l": "額外監控權限異動的資料夾",
+   "t": "textarea",
+   "v": "",
+   "ph": "C:\\inetpub\\wwwroot\n%ProgramFiles%\\YourApp",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "analysis-channels",
+   "l": "要掃描的 Event Log 頻道",
+   "t": "textarea",
+   "v": "",
+   "ph": "留空＝預設六頻道",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-operator-fields",
+   "l": "操作者帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-member-fields",
+   "l": "成員帳號自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-group-fields",
+   "l": "群組名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "perm-object-fields",
+   "l": "物件名稱自訂欄位",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一個欄位名",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-file-size-kb",
+   "l": "CSV 匯入檔案大小上限（KB）",
+   "t": "number",
+   "v": "2048",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "import-max-rows",
+   "l": "CSV 匯入資料列上限",
+   "t": "number",
+   "v": "5000",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-auth-enabled",
+   "l": "啟用 AD 驗證",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-servers",
+   "l": "AD 伺服器",
+   "t": "textarea",
+   "v": "",
+   "ph": "一行一台，例如：\ndc1.corp.local\ndc2.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-base",
+   "l": "查詢基準 DN（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "DC=corp,DC=local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-search-filter",
+   "l": "查詢過濾器",
+   "t": "text",
+   "v": "(sAMAccountName={0})",
+   "ph": "(sAMAccountName={0})",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "account-display-rules",
+   "l": "規則（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "例如：\n^台積電- =>\n^VENDOR_(.+)$ => $1（外包）",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-account",
+   "l": "測試帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "ad-test-password",
+   "l": "測試密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "retention-days",
+   "l": "歷史資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "raw-event-retention-days",
+   "l": "原始事件內容保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "run-log-retention-days",
+   "l": "執行歷程保留天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "audit-retention-days",
+   "l": "稽核與追責紀錄保留天數",
+   "t": "number",
+   "v": "730",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "report-retention-days",
+   "l": "報告保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "initial-history-days",
+   "l": "首次執行回補天數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "health-ack-until",
+   "l": "靜音到",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-enabled",
+   "l": "啟用資源守門",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-cpu-percent",
+   "l": "CPU 門檻（%）",
+   "t": "number",
+   "v": "85",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-memory-free-percent",
+   "l": "可用記憶體門檻（%）",
+   "t": "number",
+   "v": "10",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-check-seconds",
+   "l": "檢查間隔（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-pause-minutes",
+   "l": "暫停檢查時間（分鐘）",
+   "t": "number",
+   "v": "5",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-strikes",
+   "l": "連續超標次數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-max-pause-minutes",
+   "l": "累計暫停上限（分鐘）",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-guard-sensor-objids",
+   "l": "受監看感測器覆寫清單（objid）",
+   "t": "textarea",
+   "v": "",
+   "ph": "1001\n1002",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-enabled",
+   "l": "啟用郵件通知",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-server",
+   "l": "SMTP 伺服器",
+   "t": "text",
+   "v": "127.0.0.1",
+   "ph": "smtp.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-port",
+   "l": "Port",
+   "t": "number",
+   "v": "5183",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-use-tls",
+   "l": "使用 TLS",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-account",
+   "l": "SMTP 帳號（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "留空＝匿名／不驗證",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password",
+   "l": "SMTP 密碼",
+   "t": "password",
+   "v": "",
+   "ph": "選填",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "smtp-password-clear",
+   "l": "清除目前的 SMTP 密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-from",
+   "l": "寄件人",
+   "t": "text",
+   "v": "lf@example.test",
+   "ph": "logforesight@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-recipients",
+   "l": "收件人",
+   "t": "textarea",
+   "v": "admin@example.test",
+   "ph": "一行一位，例如：\nops@corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-host-owners",
+   "l": "同時通知負責人（問題負責人優先，其次主機負責人）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-min-risk-level",
+   "l": "摘要納入門檻",
+   "t": "select-one",
+   "v": "高",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-on-run-completed",
+   "l": "排程／手動執行結束後寄執行摘要",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-urgent-enabled",
+   "l": "高風險日即時通知",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-enabled",
+   "l": "每日摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-daily-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-enabled",
+   "l": "每週摘要",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-day",
+   "l": "星期",
+   "t": "select-one",
+   "v": "星期一",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-weekly-time",
+   "l": "時刻",
+   "t": "time",
+   "v": "08:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-digest-skip-empty",
+   "l": "期間內無達門檻風險日時不寄摘要信",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-notify-work-orders",
+   "l": "交辦單通知（建立／改派／取消與夜間摘要）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-work-order-digest-times",
+   "l": "交辦摘要時刻",
+   "t": "text",
+   "v": "08:00, 12:00",
+   "ph": "08:00, 12:00",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "escalation-reminder-days",
+   "l": "管理者提醒間隔（天）",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "mail-subject-template",
+   "l": "標題模板",
+   "t": "text",
+   "v": "[{site}] {type}：{date} {summary}",
+   "ph": "[{site}] {type}：{date} {summary}",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "mail-body-intro",
+   "l": "信件開頭（選填）",
+   "t": "textarea",
+   "v": "",
+   "ph": "純文字，會加在信件內容最前面",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "site-base-url",
+   "l": "站台網址（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "https://lf.example.com 或 https://srv.example.com/lf",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "auto-dispatch-enabled",
+   "l": "夜間分析後自動派工",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "brand-name",
+   "l": "主標題",
+   "t": "text",
+   "v": "LogForesight",
+   "ph": "LogForesight",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "brand-subtitle",
+   "l": "副標題",
+   "t": "text",
+   "v": "事件日誌預警",
+   "ph": "事件日誌預警",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "brand-icon-file",
+   "l": "圖示",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": true,
+   "req": false
+  }
+ ],
+ "/admin/netiq": [
+  {
+   "id": "opt-query-delay",
+   "l": "節流間隔（毫秒）",
+   "t": "number",
+   "v": "0",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-page-size",
+   "l": "單頁筆數",
+   "t": "number",
+   "v": "500",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-max-results",
+   "l": "單一查詢最多筆數",
+   "t": "number",
+   "v": "100000",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-timeout",
+   "l": "逾時秒數",
+   "t": "number",
+   "v": "120",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-retry-count",
+   "l": "失敗重試次數",
+   "t": "number",
+   "v": "3",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-backfill-days",
+   "l": "每次執行回望天數",
+   "t": "number",
+   "v": "1",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-max-parallel-servers",
+   "l": "同時處理幾台 Sentinel",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-max-parallel-queries",
+   "l": "單台 Sentinel 內查詢平行度",
+   "t": "number",
+   "v": "1",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-allow-invalid-certs",
+   "l": "略過憑證驗證（沒填信任指紋時才生效）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-trusted-cert",
+   "l": "信任的憑證指紋（SHA-256）",
+   "t": "textarea",
+   "v": "",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-offline-demo",
+   "l": "使用離線示範資料（固定台數／網段，非真實掃描）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "opt-chat-live-fetch",
+   "l": "詢問 AI 查無暫存資料時，向 Sentinel 即時查詢現場事件（僅 NetIQ 主機）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "scan-sentinel-select",
+   "l": "",
+   "t": "select-one",
+   "v": "總部 Sentinel",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "scan-subnet-input",
+   "l": "",
+   "t": "text",
+   "v": "",
+   "ph": "網段，例：192.168.0",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "scan-granularity-select",
+   "l": "",
+   "t": "select-one",
+   "v": "每段 254 台（預設）",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "scan-concurrency-select",
+   "l": "",
+   "t": "select-one",
+   "v": "單一查詢（預設）",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "probe-sentinel",
+   "l": "Sentinel *",
+   "t": "select-one",
+   "v": "總部 Sentinel",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "probe-sample-ip",
+   "l": "樣本 IP（Windows，選填）",
+   "t": "text",
+   "v": "",
+   "ph": "192.168.0.34",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "probe-sample-linux-ip",
+   "l": "樣本 IP（Linux，選填）",
+   "t": "text",
+   "v": "",
+   "ph": "192.168.0.56",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "probe-output",
+   "l": "診斷輸出 複製",
+   "t": "textarea",
+   "v": "",
+   "ph": "尚未執行過診斷。",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "probe-metadata-output",
+   "l": "安全欄位形狀報告 複製",
+   "t": "textarea",
+   "v": "",
+   "ph": "尚未執行過安全欄位探測。",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "sentinel-name",
+   "l": "名稱 *",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": true
+  },
+  {
+   "id": "sentinel-base-url",
+   "l": "連線位址",
+   "t": "text",
+   "v": "",
+   "ph": "https://sentinel.corp.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "sentinel-username",
+   "l": "探索帳號",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "sentinel-password",
+   "l": "探索密碼",
+   "t": "password",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "sentinel-os",
+   "l": "作業系統",
+   "t": "select-one",
+   "v": "Windows",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "sentinel-use-esm",
+   "l": "以 ESM 事件來源目錄探索（需 ESM 唯讀權限）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "wizard-os",
+   "l": "",
+   "t": "select-one",
+   "v": "Windows",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "wizard-tier",
+   "l": "",
+   "t": "select-one",
+   "v": "一般",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/prtg": [
+  {
+   "id": "prtg-effectiveness-from",
+   "l": "起始日期",
+   "t": "date",
+   "v": "2026-11-23",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-effectiveness-through",
+   "l": "結束日期",
+   "t": "date",
+   "v": "2026-12-22",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-selected-backfill-search",
+   "l": "搜尋已儲存主機",
+   "t": "search",
+   "v": "",
+   "ph": "輸入主機名稱或 IP",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.10 (10.60.1.10)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.11 (10.60.1.11)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.12 (10.60.1.12)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.13 (10.60.1.13)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.14 (10.60.1.14)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.15 (10.60.1.15)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.16 (10.60.1.16)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.17 (10.60.1.17)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.18 (10.60.1.18)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.19 (10.60.1.19)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.20 (10.60.1.20)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.21 (10.60.1.21)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.22 (10.60.1.22)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.23 (10.60.1.23)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.24 (10.60.1.24)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.25 (10.60.1.25)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.26 (10.60.1.26)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.27 (10.60.1.27)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.28 (10.60.1.28)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.29 (10.60.1.29)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.30 (10.60.1.30)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.31 (10.60.1.31)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.32 (10.60.1.32)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.33 (10.60.1.33)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.34 (10.60.1.34)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.35 (10.60.1.35)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.36 (10.60.1.36)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.37 (10.60.1.37)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.38 (10.60.1.38)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.39 (10.60.1.39)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.40 (10.60.1.40)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.41 (10.60.1.41)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.42 (10.60.1.42)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.43 (10.60.1.43)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.44 (10.60.1.44)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.45 (10.60.1.45)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.46 (10.60.1.46)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.47 (10.60.1.47)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.48 (10.60.1.48)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.49 (10.60.1.49)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.50 (10.60.1.50)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.51 (10.60.1.51)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.52 (10.60.1.52)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.53 (10.60.1.53)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.54 (10.60.1.54)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.55 (10.60.1.55)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.56 (10.60.1.56)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.57 (10.60.1.57)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.58 (10.60.1.58)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.59 (10.60.1.59)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-selected-backfill-from",
+   "l": "起始日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-selected-backfill-to",
+   "l": "結束日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-url",
+   "l": "PRTG 位址",
+   "t": "text",
+   "v": "",
+   "ph": "https://prtg.example.local",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-auth-mode",
+   "l": "認證方式",
+   "t": "select-one",
+   "v": "API token（推薦，PRTG 21+）",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-username",
+   "l": "使用者帳號",
+   "t": "text",
+   "v": "",
+   "ph": "prtgadmin",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-api-token",
+   "l": "API token",
+   "t": "password",
+   "v": "",
+   "ph": "留空＝沿用既有 API token",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-clear-token",
+   "l": "清除目前的 API token",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-password",
+   "l": "密碼",
+   "t": "password",
+   "v": "",
+   "ph": "留空＝沿用既有密碼",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-clear-password",
+   "l": "清除目前的密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-passhash",
+   "l": "PRTG passhash",
+   "t": "password",
+   "v": "",
+   "ph": "留空＝沿用既有 passhash",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-clear-passhash",
+   "l": "清除目前的 passhash",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-fetch-strategy",
+   "l": "取數策略",
+   "t": "select-one",
+   "v": "保守（預設）：每 15 分鐘快照一次，夜間不逐顆查詢",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-enabled",
+   "l": "啟用 PRTG 擷取",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-value-fetch-scope",
+   "l": "夜間數值取數對象",
+   "t": "select-one",
+   "v": "只抓觸發主機",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-ignore-ssl",
+   "l": "忽略憑證錯誤",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-trusted-cert",
+   "l": "信任的憑證指紋（SHA-256）",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-timeout-seconds",
+   "l": "請求逾時（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-fetch-concurrency",
+   "l": "併發請求數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-backfill-days",
+   "l": "歷史回填天數",
+   "t": "number",
+   "v": "30",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-retention-days",
+   "l": "PRTG 資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-sensor-type-whitelist",
+   "l": "擷取數值的 sensor type 白名單",
+   "t": "textarea",
+   "v": "Ping\nSNMP Disk Free\nSNMP CPU Load\nSNMP Memory\nSNMP Linux Meminfo\nWindows Network Card\nWMI Free Disk Space (Multi Disk)",
+   "ph": "SNMP Disk Free\nSNMP CPU Load",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-sensor-type-category-overrides",
+   "l": "sensor type 分類補充對照",
+   "t": "textarea",
+   "v": "",
+   "ph": "SNMP Dell PowerEdge System Health=hardware",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-value-fetch-extra-hosts",
+   "l": "額外納入的主機名稱",
+   "t": "textarea",
+   "v": "",
+   "ph": "SRV-DB01\nSRV-APP02",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-host-search",
+   "l": "搜尋主機（勾選狀態會跨頁保留）",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-saved-host-search",
+   "l": "搜尋已儲存主機",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-sensor-search",
+   "l": "搜尋所選主機的 sensor",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-selected-sensor-search",
+   "l": "搜尋已選 sensor ID",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "搜尋目標主機",
+   "t": "text",
+   "v": "",
+   "ph": "輸入主機名稱、顯示名稱或 IP 搜尋…",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-conflict-batch-host",
+   "l": "目標主機：",
+   "t": "select-one",
+   "v": "請選擇主機…",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-conflict-batch-note",
+   "l": "說明：",
+   "t": "text",
+   "v": "",
+   "ph": "可選說明",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "每頁顯示筆數",
+   "t": "select-one",
+   "v": "20 筆",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-probe-output",
+   "l": "探測輸出",
+   "t": "textarea",
+   "v": "",
+   "ph": "尚未執行過探測。",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "calibration-summary-check",
+   "l": "只匯出摘要（不含逐日原始列，檔案小、適合直接閱讀）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "calibration-override-check",
+   "l": "仍要匯出（若指標未全數達標，強制覆寫閘門限制進行匯出）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-export-from",
+   "l": "匯出起始日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-export-to",
+   "l": "匯出結束日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-import-file",
+   "l": "匯入 JSON 檔",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-assign-host",
+   "l": "目標主機",
+   "t": "select-one",
+   "v": "請選擇主機…",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-assign-note",
+   "l": "備註（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "例如：手動指定對應原因",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-host-assign-query",
+   "l": "搜尋 PRTG 裝置（名稱或 IP，至少 2 字）",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-host-assign-note",
+   "l": "說明（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "例如：手動指定對應原因",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/prtg#params": [
+  {
+   "id": "prtg-effectiveness-from",
+   "l": "起始日期",
+   "t": "date",
+   "v": "2026-11-23",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-effectiveness-through",
+   "l": "結束日期",
+   "t": "date",
+   "v": "2026-12-22",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-selected-backfill-search",
+   "l": "搜尋已儲存主機",
+   "t": "search",
+   "v": "",
+   "ph": "輸入主機名稱或 IP",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.10 (10.60.1.10)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.11 (10.60.1.11)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.12 (10.60.1.12)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.13 (10.60.1.13)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.14 (10.60.1.14)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.15 (10.60.1.15)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.16 (10.60.1.16)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.17 (10.60.1.17)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.18 (10.60.1.18)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.19 (10.60.1.19)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.20 (10.60.1.20)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.21 (10.60.1.21)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.22 (10.60.1.22)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.23 (10.60.1.23)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.24 (10.60.1.24)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.25 (10.60.1.25)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.26 (10.60.1.26)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.27 (10.60.1.27)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.28 (10.60.1.28)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.29 (10.60.1.29)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.30 (10.60.1.30)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.31 (10.60.1.31)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.32 (10.60.1.32)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.33 (10.60.1.33)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.34 (10.60.1.34)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.35 (10.60.1.35)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.36 (10.60.1.36)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.37 (10.60.1.37)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.38 (10.60.1.38)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.39 (10.60.1.39)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.40 (10.60.1.40)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.41 (10.60.1.41)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.42 (10.60.1.42)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.43 (10.60.1.43)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.44 (10.60.1.44)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.45 (10.60.1.45)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.46 (10.60.1.46)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.47 (10.60.1.47)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.48 (10.60.1.48)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.49 (10.60.1.49)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.50 (10.60.1.50)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.51 (10.60.1.51)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.52 (10.60.1.52)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.53 (10.60.1.53)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.54 (10.60.1.54)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.55 (10.60.1.55)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.56 (10.60.1.56)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.57 (10.60.1.57)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.58 (10.60.1.58)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "10.60.1.59 (10.60.1.59)",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-selected-backfill-from",
+   "l": "起始日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-selected-backfill-to",
+   "l": "結束日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-url",
+   "l": "PRTG 位址",
+   "t": "text",
+   "v": "",
+   "ph": "https://prtg.example.local",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-auth-mode",
+   "l": "認證方式",
+   "t": "select-one",
+   "v": "API token（推薦，PRTG 21+）",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-username",
+   "l": "使用者帳號",
+   "t": "text",
+   "v": "",
+   "ph": "prtgadmin",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-api-token",
+   "l": "API token",
+   "t": "password",
+   "v": "",
+   "ph": "留空＝沿用既有 API token",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-clear-token",
+   "l": "清除目前的 API token",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-password",
+   "l": "密碼",
+   "t": "password",
+   "v": "",
+   "ph": "留空＝沿用既有密碼",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-clear-password",
+   "l": "清除目前的密碼",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-passhash",
+   "l": "PRTG passhash",
+   "t": "password",
+   "v": "",
+   "ph": "留空＝沿用既有 passhash",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-clear-passhash",
+   "l": "清除目前的 passhash",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-fetch-strategy",
+   "l": "取數策略",
+   "t": "select-one",
+   "v": "保守（預設）：每 15 分鐘快照一次，夜間不逐顆查詢",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-enabled",
+   "l": "啟用 PRTG 擷取",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-value-fetch-scope",
+   "l": "夜間數值取數對象",
+   "t": "select-one",
+   "v": "只抓觸發主機",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-ignore-ssl",
+   "l": "忽略憑證錯誤",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-trusted-cert",
+   "l": "信任的憑證指紋（SHA-256）",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-timeout-seconds",
+   "l": "請求逾時（秒）",
+   "t": "number",
+   "v": "60",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-fetch-concurrency",
+   "l": "併發請求數",
+   "t": "number",
+   "v": "2",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-backfill-days",
+   "l": "歷史回填天數",
+   "t": "number",
+   "v": "30",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-retention-days",
+   "l": "PRTG 資料保留天數",
+   "t": "number",
+   "v": "180",
+   "ph": "",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-sensor-type-whitelist",
+   "l": "擷取數值的 sensor type 白名單",
+   "t": "textarea",
+   "v": "Ping\nSNMP Disk Free\nSNMP CPU Load\nSNMP Memory\nSNMP Linux Meminfo\nWindows Network Card\nWMI Free Disk Space (Multi Disk)",
+   "ph": "SNMP Disk Free\nSNMP CPU Load",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-sensor-type-category-overrides",
+   "l": "sensor type 分類補充對照",
+   "t": "textarea",
+   "v": "",
+   "ph": "SNMP Dell PowerEdge System Health=hardware",
+   "vis": true,
+   "req": false
+  },
+  {
+   "id": "prtg-value-fetch-extra-hosts",
+   "l": "額外納入的主機名稱",
+   "t": "textarea",
+   "v": "",
+   "ph": "SRV-DB01\nSRV-APP02",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-host-search",
+   "l": "搜尋主機（勾選狀態會跨頁保留）",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-saved-host-search",
+   "l": "搜尋已儲存主機",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-sensor-search",
+   "l": "搜尋所選主機的 sensor",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-monitoring-selected-sensor-search",
+   "l": "搜尋已選 sensor ID",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "搜尋目標主機",
+   "t": "text",
+   "v": "",
+   "ph": "輸入主機名稱、顯示名稱或 IP 搜尋…",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-conflict-batch-host",
+   "l": "目標主機：",
+   "t": "select-one",
+   "v": "請選擇主機…",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-conflict-batch-note",
+   "l": "說明：",
+   "t": "text",
+   "v": "",
+   "ph": "可選說明",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "每頁顯示筆數",
+   "t": "select-one",
+   "v": "20 筆",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-probe-output",
+   "l": "探測輸出",
+   "t": "textarea",
+   "v": "",
+   "ph": "尚未執行過探測。",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "calibration-summary-check",
+   "l": "只匯出摘要（不含逐日原始列，檔案小、適合直接閱讀）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "calibration-override-check",
+   "l": "仍要匯出（若指標未全數達標，強制覆寫閘門限制進行匯出）",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-export-from",
+   "l": "匯出起始日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-export-to",
+   "l": "匯出結束日期",
+   "t": "date",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-import-file",
+   "l": "匯入 JSON 檔",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-assign-host",
+   "l": "目標主機",
+   "t": "select-one",
+   "v": "請選擇主機…",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-assign-note",
+   "l": "備註（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "例如：手動指定對應原因",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-host-assign-query",
+   "l": "搜尋 PRTG 裝置（名稱或 IP，至少 2 字）",
+   "t": "text",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "prtg-host-assign-note",
+   "l": "說明（選填）",
+   "t": "text",
+   "v": "",
+   "ph": "例如：手動指定對應原因",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/runs#schedule": [
+  {
+   "id": "run-errors-level",
+   "l": "顯示等級",
+   "t": "select-one",
+   "v": "Error 以上",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "schedule-enabled",
+   "l": "啟用排程",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "schedule-local-analysis",
+   "l": "分析本機主機",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "schedule-auto-catchup",
+   "l": "錯過窗口時自動補跑",
+   "t": "checkbox",
+   "v": "開",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "",
+   "t": "time",
+   "v": "01:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "",
+   "t": "time",
+   "v": "07:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "schedule-debug-dump",
+   "l": "AI 診斷傾印",
+   "t": "checkbox",
+   "v": "關",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "",
+   "t": "time",
+   "v": "00:00",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "",
+   "l": "",
+   "t": "time",
+   "v": "23:59",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "schedule-ai-concurrency",
+   "l": "併發數",
+   "t": "number",
+   "v": "1",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "run-now-scope-all",
+   "l": "全部主機（等同排程觸發的完整執行）",
+   "t": "radio",
+   "v": "all",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "run-now-scope-hosts",
+   "l": "指定主機",
+   "t": "radio",
+   "v": "hosts",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "run-now-scope-segment",
+   "l": "網段範圍（僅 NetIQ 主機）",
+   "t": "radio",
+   "v": "segment",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "run-now-segment",
+   "l": "",
+   "t": "text",
+   "v": "",
+   "ph": "例如 192.168.0 或 192.168.0.0/24",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "run-now-backfill",
+   "l": "回望天數（選填）",
+   "t": "number",
+   "v": "",
+   "ph": "",
+   "vis": false,
+   "req": false
+  },
+  {
+   "id": "run-now-rerun-mode",
+   "l": "執行模式",
+   "t": "select-one",
+   "v": "只補跑失敗或未執行（預設）",
+   "ph": "",
+   "vis": false,
+   "req": false
+  }
+ ],
+ "/admin/imports": [
+  {
+   "id": "import-owners-file",
+   "l": "選擇要上傳的負責人 CSV 檔",
+   "t": "file",
+   "v": "",
+   "ph": "",
+   "vis": true,
+   "req": false
+  }
+ ]
+}

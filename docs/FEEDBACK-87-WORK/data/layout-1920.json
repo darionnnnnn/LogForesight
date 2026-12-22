@@ -1,0 +1,1660 @@
+{
+ "1920 /": {
+  "載入": {
+   "h": 2.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 7,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 7,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /records?view=issue": {
+  "載入": {
+   "h": 3.1,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 2690,
+     "p": "tr.lf-row-expandable列下",
+     "q": "div.lf-card環下",
+     "near": "UiBulk-Source-27 EventId"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "button#btn-reset.btn.btn-sm.btn-outline-secondary 清除條件",
+     "q": "button.btn.btn-outline-secondary 昨日"
+    }
+   ],
+   "cutN": 20,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 8.6,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "button#btn-reset.btn.btn-sm.btn-outline-secondary 清除條件",
+     "q": "button.btn.btn-outline-secondary 昨日"
+    }
+   ],
+   "cutN": 21,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "不再顯示這個問題：六種做法的比較",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 167,
+     "n": 40
+    }
+   ],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /records?view=detail": {
+  "載入": {
+   "h": 2.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "button#btn-reset.btn.btn-sm.btn-outline-secondary 清除條件",
+     "q": "button.btn.btn-outline-secondary 昨日"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "button#btn-reset.btn.btn-sm.btn-outline-secondary 清除條件",
+     "q": "button.btn.btn-outline-secondary 昨日"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /records?view=host": {
+  "載入": {
+   "h": 1.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "button#btn-reset.btn.btn-sm.btn-outline-secondary 清除條件",
+     "q": "button.btn.btn-outline-secondary 昨日"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "button#btn-reset.btn.btn-sm.btn-outline-secondary 清除條件",
+     "q": "button.btn.btn-outline-secondary 昨日"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /work-orders": {
+  "載入": {
+   "h": 2.1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "select#wo-handler.form-select.form-select-sm.w-auto 全部 <b>粗體</",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1930,
+     "has": 1594
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最近新增",
+      "狀態"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "select#wo-handler.form-select.form-select-sm.w-auto 全部 <b>粗體</",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1930,
+     "has": 1594
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最近新增",
+      "狀態"
+     ]
+    }
+   ]
+  }
+ },
+ "1920 /work-orders#load": {
+  "載入": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /work-orders#gaps": {
+  "載入": {
+   "h": 3.4,
+   "dbl": [
+    {
+     "d": 2,
+     "y": 3008,
+     "p": "div.lf-card__header下",
+     "q": "section#wo-dismissed-card.lf-card.mt-4環下",
+     "near": "不再自動派工 被擋住的問題 共 2 個問題、7 "
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：可以派",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 7.3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 6,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：可以派",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：派不出去",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：不會派",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "Ui-Dismissed-Noise EventId 8700 不再自動派工的主",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "Ui-Dismissed-Single EventId 8710 不再自動派工的",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /work-orders/11": {
+  "載入": {
+   "h": 4.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 4.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /handlers/3": {
+  "載入": {
+   "h": 1.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 5.6,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 2679,
+     "n": 2
+    }
+   ],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /hosts/1": {
+  "載入": {
+   "h": 14,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 11973,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card.mt-3環下",
+     "near": "Ui-Security-Low EventId "
+    },
+    {
+     "d": 2.5,
+     "y": 11973,
+     "p": "td.lf-break-anywhere下",
+     "q": "section.lf-card.mt-3環下",
+     "near": "Security 類別的已知問題說明（Low）"
+    }
+   ],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 19.5,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 16913,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card.mt-3環下",
+     "near": "Ui-Security-Low EventId "
+    },
+    {
+     "d": 2.5,
+     "y": 16913,
+     "p": "td.lf-break-anywhere下",
+     "q": "section.lf-card.mt-3環下",
+     "near": "Security 類別的已知問題說明（Low）"
+    }
+   ],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /reports": {
+  "載入": {
+   "h": 1,
+   "dbl": [
+    {
+     "d": 7,
+     "y": 404,
+     "p": "a.lf-kpi-card.lf-kpi-card--link環下",
+     "q": "section#trend-section.lf-card環上",
+     "near": "12 / 53 台 受影響主機 ↑ 前期為 0"
+    },
+    {
+     "d": 7,
+     "y": 404,
+     "p": "div.lf-kpi-card環下",
+     "q": "section#handling-section.lf-card環上",
+     "near": "缺 27 資料完整度 主機日沒有分析資料"
+    },
+    {
+     "d": 7,
+     "y": 635,
+     "p": "section#trend-section.lf-card環下",
+     "q": "section#host-section.lf-card環上",
+     "near": "風險趨勢 表格 下載 CSV"
+    },
+    {
+     "d": 7,
+     "y": 635,
+     "p": "section#handling-section.lf-card環下",
+     "q": "section#issue-section.lf-card環上",
+     "near": "處理進度 處理狀態 已處理 2 處理中 15 未"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.btn.btn-outline-secondary 近 90 天",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-report-fullscreen.btn.btn-sm.btn-outline-secondary 大螢幕"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [
+    {
+     "d": 7,
+     "y": 487,
+     "p": "a.lf-kpi-card.lf-kpi-card--link環下",
+     "q": "section#trend-section.lf-card環上",
+     "near": "12 / 53 台 受影響主機 ↑ 前期為 0"
+    },
+    {
+     "d": 7,
+     "y": 487,
+     "p": "div.lf-kpi-card環下",
+     "q": "section#handling-section.lf-card環上",
+     "near": "缺 27 資料完整度 主機日沒有分析資料"
+    },
+    {
+     "d": 7,
+     "y": 718,
+     "p": "section#trend-section.lf-card環下",
+     "q": "section#host-section.lf-card環上",
+     "near": "風險趨勢 表格 下載 CSV"
+    },
+    {
+     "d": 7,
+     "y": 718,
+     "p": "section#handling-section.lf-card環下",
+     "q": "section#issue-section.lf-card環上",
+     "near": "處理進度 處理狀態 已處理 2 處理中 15 未"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.btn.btn-outline-secondary 近 90 天",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-report-fullscreen.btn.btn-sm.btn-outline-secondary 大螢幕"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /reports?view=effectiveness": {
+  "載入": {
+   "h": 1,
+   "dbl": [
+    {
+     "d": 7,
+     "y": 559,
+     "p": "section#eff-buckets-section.lf-card環下",
+     "q": "section#eff-recur-section.lf-card環上",
+     "near": "各時段的處理狀態 表格"
+    },
+    {
+     "d": 7,
+     "y": 559,
+     "p": "section#eff-aging-section.lf-card環下",
+     "q": "section#eff-recur-section.lf-card環上",
+     "near": "未結案帳齡 未結案 40 0–3 19 4–7 "
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.btn.btn-outline-secondary 近 90 天",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-report-fullscreen.btn.btn-sm.btn-outline-secondary 大螢幕"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [
+    {
+     "d": 7,
+     "y": 604,
+     "p": "section#eff-buckets-section.lf-card環下",
+     "q": "section#eff-recur-section.lf-card環上",
+     "near": "各時段的處理狀態 表格"
+    },
+    {
+     "d": 7,
+     "y": 604,
+     "p": "section#eff-aging-section.lf-card環下",
+     "q": "section#eff-recur-section.lf-card環上",
+     "near": "未結案帳齡 未結案 40 0–3 19 4–7 "
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.btn.btn-outline-secondary 近 90 天",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-report-fullscreen.btn.btn-sm.btn-outline-secondary 大螢幕"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /reports?view=category": {
+  "載入": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.btn.btn-outline-secondary 近 90 天",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-report-fullscreen.btn.btn-sm.btn-outline-secondary 大螢幕"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "類別與時間的問題日熱度表",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.btn.btn-outline-secondary 近 90 天",
+     "q": "button.lf-disclosure.lf-no-print 更多條件"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-report-fullscreen.btn.btn-sm.btn-outline-secondary 大螢幕"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "類別與時間的問題日熱度表",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /permission-changes": {
+  "載入": {
+   "h": 1.1,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 929,
+     "p": "tr.lf-row-expandable列下",
+     "q": "div.lf-card環下",
+     "near": "2026-12-20 21:44 UI-WIN-"
+    },
+    {
+     "d": 2.5,
+     "y": 929,
+     "p": "td.text-nowrap下",
+     "q": "div.lf-card環下",
+     "near": "2026-12-20 21:44"
+    },
+    {
+     "d": 2.5,
+     "y": 929,
+     "p": "td下",
+     "q": "div.lf-card環下",
+     "near": "物件權限變更"
+    },
+    {
+     "d": 2.5,
+     "y": 929,
+     "p": "td.lf-perm-summary-col下",
+     "q": "div.lf-card環下",
+     "near": "<script>alert(1)</script"
+    }
+   ],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 4.5,
+   "dbl": [
+    {
+     "d": 13.5,
+     "y": 2975,
+     "p": "tr.lf-row-expandable.lf-row-open列下",
+     "q": "div.p-3.bg-light.rounded上",
+     "near": "2026-12-20 21:44 UI-WIN-"
+    },
+    {
+     "d": 13.5,
+     "y": 2975,
+     "p": "td.text-nowrap下",
+     "q": "div.p-3.bg-light.rounded上",
+     "near": "2026-12-20 21:44"
+    },
+    {
+     "d": 13.5,
+     "y": 2975,
+     "p": "td下",
+     "q": "div.p-3.bg-light.rounded上",
+     "near": "物件權限變更"
+    },
+    {
+     "d": 13.5,
+     "y": 2975,
+     "p": "td.lf-perm-summary-col下",
+     "q": "div.p-3.bg-light.rounded上",
+     "near": "<script>alert(1)</script"
+    },
+    {
+     "d": 12.5,
+     "y": 2888,
+     "p": "div.p-3.bg-light.rounded下",
+     "q": "tr.lf-row-detail列下",
+     "near": "行為說明： FIN-DB-01 的 Audit "
+    },
+    {
+     "d": 12.5,
+     "y": 2888,
+     "p": "div.p-3.bg-light.rounded下",
+     "q": "td下",
+     "near": "行為說明： FIN-DB-01 的 Audit "
+    },
+    {
+     "d": 12.5,
+     "y": 2082,
+     "p": "div.lf-text-data.border.rounded下",
+     "q": "tr.lf-row-expandable.lf-row-open列下",
+     "near": "???"
+    },
+    {
+     "d": 12.5,
+     "y": 2082,
+     "p": "div.lf-text-data.border.rounded下",
+     "q": "td.lf-perm-summary-col下",
+     "near": "???"
+    },
+    {
+     "d": 14,
+     "y": 4004,
+     "p": "div.p-3.bg-light.rounded下",
+     "q": "div.lf-card環下",
+     "near": "行為說明： UI-WIN-NORMAL 的 AB"
+    }
+   ],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 379,
+     "n": 10
+    },
+    {
+     "s": "table.table.table-sm.mb-0",
+     "mid": 155,
+     "n": 2
+    }
+   ],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /audit": {
+  "載入": {
+   "h": 1.8,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.8,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /runs": {
+  "載入": {
+   "h": 2,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 1755,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card.mb-3環下",
+     "near": "2026-12-07 12-08 — 53 台未"
+    },
+    {
+     "d": 2.5,
+     "y": 1755,
+     "p": "td.lf-minw-sm下",
+     "q": "section.lf-card.mb-3環下",
+     "near": "53 台未執行，可補跑"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 6,
+     "dh": 12,
+     "p": "button#runs-export-btn.btn.btn-sm.btn-outline-secondary 匯出分析資料",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 22.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 6,
+     "dh": 12,
+     "p": "button#runs-export-btn.btn.btn-sm.btn-outline-secondary 匯出分析資料",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 1227,
+     "n": 30
+    }
+   ],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/rules": {
+  "載入": {
+   "h": 2.4,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-help ",
+     "q": "button.lf-chip.active 全部"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.4,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-help ",
+     "q": "button.lf-chip.active 全部"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/hosts": {
+  "載入": {
+   "h": 2.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/users": {
+  "載入": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-help ",
+     "q": "button.lf-chip.active 全部"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-help ",
+     "q": "button.lf-chip.active 全部"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/groups": {
+  "載入": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/issue-owners": {
+  "載入": {
+   "h": 2.2,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 1982,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card環下",
+     "near": "UiFixture-LongSource-xxx"
+    },
+    {
+     "d": 2.5,
+     "y": 1982,
+     "p": "td.lf-minw-lg下",
+     "q": "section.lf-card環下",
+     "near": "來源名稱長達 255 字元。"
+    },
+    {
+     "d": 2.5,
+     "y": 1982,
+     "p": "td.text-end.lf-minw-sm下",
+     "q": "section.lf-card環下",
+     "near": "1 台主機，最近 2026-12-02"
+    },
+    {
+     "d": 2.5,
+     "y": 1982,
+     "p": "td.text-nowrap下",
+     "q": "section.lf-card環下",
+     "near": "2026-12-22 13:44（介面測試管理員"
+    }
+   ],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 7
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1732,
+     "has": 1626
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "更新"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 7.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 403,
+     "n": 14
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 2
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1732,
+     "has": 1626
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "更新"
+     ]
+    }
+   ]
+  }
+ },
+ "1920 /admin/imports": {
+  "載入": {
+   "h": 1,
+   "dbl": [
+    {
+     "d": 5.9,
+     "y": 498,
+     "p": "tr列下",
+     "q": "div.lf-card.h-100環下",
+     "near": ""
+    },
+    {
+     "d": 5.9,
+     "y": 498,
+     "p": "td下",
+     "q": "div.lf-card.h-100環下",
+     "near": ""
+    }
+   ],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "選擇要上傳的負責人 CSV 檔",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "選擇要上傳的負責人 CSV 檔",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/netiq": {
+  "載入": {
+   "h": 1.3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-new-sentinel.btn.btn-sm.btn-primary 新增 Sentine",
+     "q": "button.lf-help "
+    },
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "input#opt-query-delay.form-control ",
+     "q": "input#opt-page-size.form-control "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-new-sentinel.btn.btn-sm.btn-primary 新增 Sentine",
+     "q": "button.lf-help "
+    },
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "input#opt-query-delay.form-control ",
+     "q": "input#opt-page-size.form-control "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/prtg": {
+  "載入": {
+   "h": 1.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings": {
+  "載入": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#ai": {
+  "載入": {
+   "h": 2.1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-ai-advanced-reset.btn.btn-sm.btn-outline-secondary 還原預設值",
+     "q": "button.lf-help "
+    },
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "input#ai-max-tokens.form-control ",
+     "q": "input#ai-deep-dive-max-tokens.form-control "
+    },
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "input#ai-frequency-penalty.form-control ",
+     "q": "input#ai-presence-penalty.form-control "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-ai-advanced-reset.btn.btn-sm.btn-outline-secondary 還原預設值",
+     "q": "button.lf-help "
+    },
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "input#ai-max-tokens.form-control ",
+     "q": "input#ai-deep-dive-max-tokens.form-control "
+    },
+    {
+     "dt": 3,
+     "dh": 0,
+     "p": "input#ai-frequency-penalty.form-control ",
+     "q": "input#ai-presence-penalty.form-control "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#analysis": {
+  "載入": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#retention": {
+  "載入": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#health": {
+  "載入": {
+   "h": 4.7,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "記憶體指標",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "快取統計",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 4.7,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "記憶體指標",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "快取統計",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#guard": {
+  "載入": {
+   "h": 1.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#mail": {
+  "載入": {
+   "h": 2.3,
+   "dbl": [
+    {
+     "d": 5.6,
+     "y": 837,
+     "p": "div.d-flex.align-items-center.gap-3上",
+     "q": "hrhr",
+     "near": "儲存 最後更新：2026-12-22 13:44"
+    }
+   ],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.3,
+   "dbl": [
+    {
+     "d": 5.6,
+     "y": 837,
+     "p": "div.d-flex.align-items-center.gap-3上",
+     "q": "hrhr",
+     "near": "儲存 最後更新：2026-12-22 13:44"
+    }
+   ],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#dispatch": {
+  "載入": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /admin/settings#brand": {
+  "載入": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 2,
+     "dh": 4,
+     "p": "input#brand-icon-file.form-control ",
+     "q": "button#brand-icon-clear.btn.btn-sm.btn-outline-secondary 移除圖示"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 2,
+     "dh": 4,
+     "p": "input#brand-icon-file.form-control ",
+     "q": "button#brand-icon-clear.btn.btn-sm.btn-outline-secondary 移除圖示"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /setup": {
+  "載入": {
+   "h": 3.5,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 3.5,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "1920 /help/manual": {
+  "載入": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "向說明書提問",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "向說明書提問",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ }
+}
