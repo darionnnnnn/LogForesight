@@ -194,6 +194,12 @@
     min-height: 130px;
 }
 
+/* 排行卡圖下還有一行「其他」彙總：卡身直向排列，圖表讓出那一行的高度 */
+.lf-report-page .lf-report-rank-body {
+    display: flex;
+    flex-direction: column;
+}
+
 /* 「此期間沒有資料」的替代文字（charts.js renderNoData）：.lf-empty 帶的是給整頁空狀態
    設計的大留白，塞進被版面壓縮過的圖卡裡會頂破容器（實測在全新環境逼出捲軸）。
    收掉留白並置中，讓它安分待在圖表原本的位置 */
