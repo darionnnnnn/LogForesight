@@ -623,7 +623,9 @@ const cases = {
     charts報表頁進入與離開列印時現存圖表都重新量尺寸() {
         const env = chartsEnv({ root: 16 });
         const resized = [];
-        env.FakeChart.instances = { 1: { resize: () => resized.push('a') }, 2: { resize: () => resized.push('b') } };
+        // 動畫中的圖會延後調整尺寸：必須先停動畫
+        const chartOf = id => { let running = true; return { stop: () => { running = false; }, resize: () => { if (!running) resized.push(id); running = true; } }; };
+        env.FakeChart.instances = { 1: chartOf('a'), 2: chartOf('b') };
         for (const type of ['beforeprint', 'afterprint', 'print-change']) {
             resized.length = 0;
             env.dispatch(type);
