@@ -319,6 +319,8 @@ public sealed class DesignSystemGuardUiTests
         var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
 
         Assert.Matches(@"\.table > tbody > tr:nth-last-child\(1 of :not\(\.d-none\)\) > :is\(td, th\) \{ border-bottom: none; \}", css);
+        // 內容收合的卡片：標頭的分界線不得與卡片外框並排
+        Assert.Contains(".lf-card__header:nth-last-child(1 of :not(.d-none))", css);
         Assert.DoesNotContain(".table > tbody > tr:last-child", css);
 
         // 列印時風險日詳情的收合明細列照樣印出，主列與末列明細之間要保留分界、末列明細不留底線

@@ -131,7 +131,7 @@ function makeRank({ hosts = [], others = null, issues = [], issueOthers = null }
         bar: (_canvas, spec) => { calls.bar.push(spec); return { destroy() { } }; },
         renderNoData: () => { }
     };
-    const inst = build(['const RANK_BAR', 'const MAX_TICK_CHARS', 'const NARROW_TICK_CHARS', 'function rankTickLabel(', 'function truncateLabel(',
+    const inst = build(['const RANK_BAR', 'const rankScales', 'const MAX_TICK_CHARS', 'const NARROW_TICK_CHARS', 'function rankTickLabel(', 'function truncateLabel(',
         'function renderRankOthers(', 'function hostRankLabel(', 'function hostAxisLabel(', 'function renderHostChart(', 'function renderIssueRankChart('], `
         const currentData = data;
         const chartInstances = {};
@@ -199,6 +199,7 @@ const cases = {
         r.renderHostChart();
         r.renderIssueRankChart();
         const [host, issue] = r.calls.bar;
+        for (const spec of [host, issue]) assert.equal(spec.options.scales.y.ticks.autoSkip, false, '每一項的名稱與數值都要畫出來');
         for (const width of [900, 320]) {
             const hostTicks = tickLabels(host, width);
             assert(hostTicks[0].startsWith('very') && hostTicks[0].includes('…') && hostTicks[0].endsWith('　1,200,000'), `${width}：${hostTicks[0]}`);

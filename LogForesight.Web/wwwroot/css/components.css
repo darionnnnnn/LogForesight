@@ -210,6 +210,10 @@
     margin: 0 0 0 auto;
 }
 
+/* 內容收合時標頭就是卡片最後一塊：分界線會緊貼卡片外框，看起來像兩條底線 */
+.lf-card__header:nth-last-child(1 of :not(.d-none)),
+details:not([open]) > summary.lf-card__header { border-bottom: none; }
+
 summary.lf-card__header {
     cursor: pointer;
     list-style: none;
@@ -906,6 +910,9 @@ a.lf-badge:hover { text-decoration: underline; }
     padding-top: var(--lf-space-3);
     border-top: 1px solid var(--lf-border);
 }
+
+/* 靠底排列時，分段控制四周的 3px 底色會讓裡面的按鈕比旁邊的按鈕高 3px：以負外距抵銷，按鈕才在同一條線上 */
+.lf-toolbar .align-self-end > .btn-group { margin-bottom: -3px; }
 
 .lf-toolbar__search {
     flex: 1 1 220px;
