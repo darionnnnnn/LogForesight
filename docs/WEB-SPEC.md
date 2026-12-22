@@ -3470,7 +3470,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   都只跑 NetIQ（`RunRequest.IncludeLocal`，`SchedulerHostedService.TriggerRunAsync` 統一以當下
   設定覆寫，同 DebugDump 慣例）、「全部主機」範圍與 run-preview 不含本機、主機詳情頁對本機
   隱藏「指定主機更新」、指定本機主機更新回 400、執行總表本機空白日顯示「本機分析已停用」
-  而非「未執行」（`RunMonitorService`＋`RunDaySummaryDto.LocalDisabledCount`）。**Linux 主機比照 Windows
+  而非「未執行」（`RunMonitorService`＋`RunDaySummaryDto.LocalDisabledCount`）。出廠值是分析本機；設定從未存過（`updatedAt` 為空）且已有啟用中的 NetIQ 主機（`hasNetiqHosts`）時，
+  有維護權限的人看到的表單預設不勾並說明原因，存檔才生效。**Linux 主機比照 Windows
   正式支援**：run-preview
   台數為單一總數，不再拆分 `LinuxCount`／附加「暫不查詢」提示——Sentinel 搜尋已有 Linux
   取數分支（依 `Os` 分流查詢與映射），Linux 主機和 Windows 主機走同一條

@@ -52,6 +52,25 @@ public class ScheduleGuardStatusCodeTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    /// <summary>表單預設不勾「分析本機主機」只看這兩個欄位；讀取不得改動設定，沒存檔就照出廠值執行</summary>
+    [Theory]
+    [InlineData("netiq", true, true)]
+    [InlineData("netiq", false, false)]
+    [InlineData("local", true, false)]
+    public void 排程設定_回報有沒有啟用中的NetIQ主機_讀取不改設定(string source, bool active, bool expected)
+    {
+        new HostStore(_backend.Blob("hosts")).Upsert(new WebHost { HostName = "10.0.0.1", Source = source, Active = active });
+        var controller = CreateScheduleController(new SchedulerRunState(), new AiAnalysisRunState(), webAi: null);
+
+        var dto = controller.GetOptions().Data!;
+
+        Assert.Equal(expected, dto.HasNetiqHosts);
+        Assert.Null(dto.UpdatedAt);
+        var stored = new ScheduleOptionsStore(_backend.Blob("schedule_options")).Get();
+        Assert.True(stored.LocalAnalysisEnabled);
+        Assert.Null(stored.UpdatedAt);
+    }
+
     // ── 共用替身與工廠 ────────────────────────────────────────────────
 
     /// <summary>只回答「AI 有沒有設定好」的假服務（與 AiAnalysisSchedulerTests 同一套判準）。</summary>
