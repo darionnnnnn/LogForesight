@@ -909,6 +909,87 @@ function memberEmptyState(status, hostName, counts) {
     return { title: '沒有符合條件的主機', hint: '請調整狀態篩選。' };
 }
 
+/** 期限與逾期 */
+function memberDueContent(item) {
+    const wrap = document.createElement('div');
+    wrap.className = 'd-flex align-items-center gap-1 text-nowrap';
+    wrap.appendChild(roleText('lf-text-data', item.dueDate ? formatDate(item.dueDate) : '—'));
+    if (item.overdue) {
+        // 逾期是風險狀態
+        wrap.appendChild(roleText('lf-text-alert', '逾期'));
+    }
+    return wrap;
+}
+
+/** 附註：逐日同步、取消、結案、回覆說明、關聯單與佐證；emptyText 是沒有任何狀態文字時的佔位字 */
+function memberNoteContent(item, emptyText) {
+    const notes = [];
+    if (item.daySyncPending) notes.push('逐日同步中');
+    if (item.cancelled) notes.push('已取消');
+    if (item.closedAt) notes.push(`結案 ${formatDateTime(item.closedAt)}`);
+    const wrap = document.createElement('div');
+    wrap.className = 'd-flex flex-column align-items-start gap-1';
+    const noteText = notes.join('、') || ((item.relatedWorkOrderId || item.note) ? '' : emptyText);
+    if (noteText) wrap.appendChild(roleText('lf-text-meta', noteText));
+    // 處理人回覆時寫的說明：上報中的成員這就是上報原因，管理者要處理時第一眼就要看到
+    if (item.note) {
+        const reason = item.status === 'escalated' ? '上報原因' : '處理說明';
+        const noteRow = document.createElement('div');
+        noteRow.className = 'lf-text-meta text-wrap';
+        noteRow.append(roleText('lf-text-label', reason), ' ', item.note);
+        wrap.appendChild(noteRow);
+    }
+    if (item.relatedWorkOrderId) {
+        const link = document.createElement('a');
+        link.href = appUrl('/work-orders/' + item.relatedWorkOrderId);
+        link.textContent = `同主機／sensor 關聯單 #${item.relatedWorkOrderId}`;
+        wrap.appendChild(link);
+    }
+    if (item.diskTrend) {
+        wrap.appendChild(roleText('lf-text-meta', `同感測器磁碟趨勢（${item.diskTrend.sensorId}）｜資料截至 ${formatDate(item.diskTrend.recordDate)}`));
+        if (item.diskTrend.detail) {
+            const detail = document.createElement('div');
+            detail.textContent = item.diskTrend.detail;
+            wrap.appendChild(detail);
+        }
+    }
+    if (item.prtgEvidence) {
+        // 佐證層：建案當時的 PRTG 證據預設收合，點「PRTG 建案證據」才展開
+        const evidence = document.createElement('div');
+        const detail = document.createElement('p');
+        detail.className = 'lf-text-meta text-wrap d-none mb-0';
+        const parentLabels = { available: item.prtgEvidenceRecordPath ? '原分析仍可查閱' : '原分析仍保留；您的權限僅限此交辦單證據', 'host-deleted': '主機已刪除',
+            'deleted-or-not-retained': '原分析已刪除或超過保留期', 'detail-pruned': '原分析詳情已精簡',
+            'reanalysed-without-finding': '原日期已重新分析，目前不含此判定' };
+        detail.textContent = `${item.prtgEvidence.summary}（品質：${item.prtgEvidence.quality}）。${parentLabels[item.prtgEvidenceParentStatus] || '原分析狀態未知'}。這是建案時保留的證據；目前狀態請查最新分析紀錄。`;
+        evidence.append(disclosure(`PRTG 建案證據｜${formatDate(item.prtgEvidence.recordDate)}`, detail), detail);
+        if (item.prtgEvidenceRecordPath && item.prtgEvidenceParentStatus === 'available') {
+            const link = document.createElement('a'); link.href = appUrl(item.prtgEvidenceRecordPath);
+            link.textContent = '查看原日期分析與 PRTG 補充問題'; detail.append(' ', link);
+        }
+        wrap.appendChild(evidence);
+    }
+    return wrap;
+}
+
+/**
+ * 窄螢幕（<576px）只留主機欄：狀態、期限與附註接在主機名稱下方（大字級下兩欄並排放不進 375 寬），
+ * 期間不帶；寬螢幕這一行不顯示。
+ */
+function memberNarrowLine(item) {
+    let due = null;
+    if (item.dueDate) {
+        due = memberDueContent(item);
+        // 大字級下「期限＋日期＋逾期」放不進一行：可換行，日期本身不從中斷開
+        due.classList.remove('text-nowrap');
+        due.classList.add('flex-wrap');
+        due.children[0].classList.add('text-nowrap');
+        due.prepend(roleText('lf-text-label', '期限'));
+    }
+    const note = memberNoteContent(item, '');
+    return metaLine([memberStatusCell(item), due, note.children.length > 0 ? note : null], { className: 'd-sm-none mt-1' });
+}
+
 function renderMembers(data) {
     lastMemberData = data;
     currentMemberItems = data.items || [];
@@ -954,84 +1035,34 @@ function renderMembers(data) {
     columns.push(
         {
             title: '主機',
-            truncate: true,
-            render: item => renderMemberHostCell(item, showOccurrence, (hostRows.get(item.hostName) ?? 0) > 1)
+            className: 'lf-truncate-sm',
+            render: item => {
+                const name = renderMemberHostCell(item, showOccurrence, (hostRows.get(item.hostName) ?? 0) > 1);
+                name.title = name.textContent.trim();
+                const cell = document.createDocumentFragment();
+                cell.append(name, memberNarrowLine(item));
+                return cell;
+            }
         },
         {
             title: '狀態',
+            className: 'd-none d-sm-table-cell',
             render: item => memberStatusCell(item)
         },
         {
             title: '期限',
-            className: 'text-nowrap',
-            render: item => {
-                const wrap = document.createElement('div');
-                wrap.className = 'd-flex align-items-center gap-1 text-nowrap';
-                wrap.appendChild(roleText('lf-text-data', item.dueDate ? formatDate(item.dueDate) : '—'));
-                if (item.overdue) {
-                    // 逾期是風險狀態
-                    wrap.appendChild(roleText('lf-text-alert', '逾期'));
-                }
-                return wrap;
-            }
+            className: 'text-nowrap d-none d-sm-table-cell',
+            render: item => memberDueContent(item)
         },
         {
             title: '期間',
-            className: 'text-nowrap',
+            className: 'text-nowrap d-none d-sm-table-cell',
             render: item => roleText('lf-text-meta', `${formatDate(item.firstLinkedDate)} ~ ${formatDate(item.lastLinkedDate)}`)
         },
         {
             title: '附註',
-            className: 'text-nowrap',
-            render: item => {
-                const notes = [];
-                if (item.daySyncPending) notes.push('逐日同步中');
-                if (item.cancelled) notes.push('已取消');
-                if (item.closedAt) notes.push(`結案 ${formatDateTime(item.closedAt)}`);
-                const wrap = document.createElement('div');
-                wrap.className = 'd-flex flex-column align-items-start gap-1';
-                const noteText = notes.join('、') || ((item.relatedWorkOrderId || item.note) ? '' : '—');
-                if (noteText) wrap.appendChild(roleText('lf-text-meta', noteText));
-                // 處理人回覆時寫的說明：上報中的成員這就是上報原因，管理者要處理時第一眼就要看到
-                if (item.note) {
-                    const reason = item.status === 'escalated' ? '上報原因' : '處理說明';
-                    const noteRow = document.createElement('div');
-                    noteRow.className = 'lf-text-meta text-wrap';
-                    noteRow.append(roleText('lf-text-label', reason), ' ', item.note);
-                    wrap.appendChild(noteRow);
-                }
-                if (item.relatedWorkOrderId) {
-                    const link = document.createElement('a');
-                    link.href = appUrl('/work-orders/' + item.relatedWorkOrderId);
-                    link.textContent = `同主機／sensor 關聯單 #${item.relatedWorkOrderId}`;
-                    wrap.appendChild(link);
-                }
-                if (item.diskTrend) {
-                    wrap.appendChild(roleText('lf-text-meta', `同感測器磁碟趨勢（${item.diskTrend.sensorId}）｜資料截至 ${formatDate(item.diskTrend.recordDate)}`));
-                    if (item.diskTrend.detail) {
-                        const detail = document.createElement('div');
-                        detail.textContent = item.diskTrend.detail;
-                        wrap.appendChild(detail);
-                    }
-                }
-                if (item.prtgEvidence) {
-                    // 佐證層：建案當時的 PRTG 證據預設收合，點「PRTG 建案證據」才展開
-                    const evidence = document.createElement('div');
-                    const detail = document.createElement('p');
-                    detail.className = 'lf-text-meta text-wrap d-none mb-0';
-                    const parentLabels = { available: item.prtgEvidenceRecordPath ? '原分析仍可查閱' : '原分析仍保留；您的權限僅限此交辦單證據', 'host-deleted': '主機已刪除',
-                        'deleted-or-not-retained': '原分析已刪除或超過保留期', 'detail-pruned': '原分析詳情已精簡',
-                        'reanalysed-without-finding': '原日期已重新分析，目前不含此判定' };
-                    detail.textContent = `${item.prtgEvidence.summary}（品質：${item.prtgEvidence.quality}）。${parentLabels[item.prtgEvidenceParentStatus] || '原分析狀態未知'}。這是建案時保留的證據；目前狀態請查最新分析紀錄。`;
-                    evidence.append(disclosure(`PRTG 建案證據｜${formatDate(item.prtgEvidence.recordDate)}`, detail), detail);
-                    if (item.prtgEvidenceRecordPath && item.prtgEvidenceParentStatus === 'available') {
-                        const link = document.createElement('a'); link.href = appUrl(item.prtgEvidenceRecordPath);
-                        link.textContent = '查看原日期分析與 PRTG 補充問題'; detail.append(' ', link);
-                    }
-                    wrap.appendChild(evidence);
-                }
-                return wrap;
-            }
+            className: 'text-nowrap d-none d-sm-table-cell',
+            render: item => memberNoteContent(item, '—')
         }
     );
 

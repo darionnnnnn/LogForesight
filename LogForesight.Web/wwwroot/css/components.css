@@ -1314,6 +1314,22 @@ a.lf-badge:hover { text-decoration: underline; }
     max-width: 18rem;
 }
 
+/* 只在寬螢幕截斷的長字串欄：窄螢幕同一格下方接著被隱藏欄的內容，整格省略會把它截掉 */
+@media (min-width: 576px) {
+    .lf-table-wrap td.lf-truncate-sm {
+        max-width: 18rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .lf-table-wrap td.lf-truncate-sm {
+        overflow-wrap: anywhere;
+    }
+}
+
 /* 還有內容在右邊看不到時的線索（體檢 M2／W1）：容器右緣的內陰影，捲到底自動消失（ui.js 切換類別）。
    1024×768 下依問題視角的內容寬 1512px、可視寬僅 709px，右側的動作欄整段在畫面外——
    沒有線索的話，第一次使用的人會認定「這個視角沒有指派功能」。
