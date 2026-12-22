@@ -490,6 +490,40 @@ const cases = {
         assert.deepEqual(events[0].detail, { myWork: 20, myWorkOrders: 3, unread: 2 });
     },
 
+    // 徽章顯示待處理件數；事件仍帶進行中總數（「清單有更新」靠它），只剩觀察中時不顯示徽章
+    async badgeShowsTodoCountAndEventKeepsActiveTotal() {
+        installDom();
+        const source = read('core', 'badges.js');
+        const fns = ['async function refreshBadges(', 'async function loadMyWorkBadge(', 'async function loadUnreadBadge(', 'function setBadge(']
+            .map(d => extract(source, d)).join('\n');
+        const events = [];
+        class FakeCustomEvent { constructor(type, init) { this.type = type; this.detail = init.detail; } }
+        let badge = null;
+        const link = { querySelector: () => badge, appendChild(node) { badge = node; node.remove = () => { badge = null; }; } };
+        let summary;
+        const refresh = new Function('api', 'hasCapability', 'document', 'window', 'CustomEvent',
+            `const lastKnown = { myWork: null, myWorkOrders: null, unread: null };\nlet refreshing = false;\n${fns}\nreturn refreshBadges;`)(
+            { get: async url => (url.includes('badge') ? summary : { count: 0 }) }, () => true,
+            { querySelector: sel => (sel.includes('my-work') ? link : null), createElement: () => ({ classList: { toggle(_c, on) { this.overdue = on; } } }) },
+            { dispatchEvent: e => events.push(e) }, FakeCustomEvent);
+
+        summary = { activeMembers: 20, todoHosts: 7, activeWorkOrders: 3, overdueMembers: 2, unrepliedWorkOrders: 1 };
+        await refresh({ userId: 1 });
+        assert.equal(badge.textContent, '7');
+        assert.equal(badge.title, '今天要處理 7 件，其中逾期 2 件；進行中交辦單 3 張、未回覆 1 張');
+        assert.equal(badge.classList.overdue, true);
+        assert.equal(events.at(-1).detail.myWork, 20);
+
+        summary = { activeMembers: 4, todoHosts: 0, activeWorkOrders: 1, overdueMembers: 0, unrepliedWorkOrders: 0 };
+        await refresh({ userId: 1 });
+        assert.equal(badge, null, '只有觀察中：徽章不顯示');
+        assert.equal(events.at(-1).detail.myWork, 4, '事件仍送進行中總數');
+
+        summary = { ...summary, activeMembers: 5 };
+        await refresh({ userId: 1 });
+        assert.notEqual(events.at(-1).detail.myWork, events.at(-2).detail.myWork, '觀察中增加時提示仍比得出差異');
+    },
+
     // 未讀徽章的提示文字：有上報時帶「其中上報 M 張」，沒有時維持原文
     async unreadBadgeTitleMentionsEscalated() {
         installDom();

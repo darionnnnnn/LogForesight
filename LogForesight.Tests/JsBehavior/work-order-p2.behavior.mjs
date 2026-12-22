@@ -78,16 +78,38 @@ function handlerEnv({ search = '', status = 'todo' } = {}) {
         extract(handlerSource, 'function syncFlagUrl('),
         extract(handlerSource, 'function ordersUrl('),
         extract(handlerSource, 'function applyFlag('),
-        extract(handlerSource, 'function todayCards(')
+        extract(handlerSource, 'function todayTags(')
     ].join('\n');
     const factory = new Function('document', 'userId', 'bannerEl', 'statusSelect', 'sortSelect', 'pausedCheckbox', 'loadPageSize',
         'location', 'history', 'roleText', 'button', 'formatNumber', 'onOrderFilterChange', 'initialSearch', 'appUrlFn',
         `let orderPage = 1;\nlet activeFlag = null;\nconst flagBannerEl = bannerEl;\nconst appUrl = appUrlFn;\nactiveFlag = urlOrderFlag(initialSearch);\n${source}\n` +
-        'return { ordersUrl, applyFlag, todayCards, renderFlagBanner, flagBannerText, urlOrderFlag, getFlag: () => activeFlag };');
+        'return { ordersUrl, applyFlag, todayTags, renderFlagBanner, flagBannerText, urlOrderFlag, getFlag: () => activeFlag };');
     const api = factory(document, 9, bannerEl, statusSelect, sortSelect, pausedCheckbox, () => 20, loc, history, roleText, button, n => String(n),
         () => { requests.push(api.ordersUrl()); }, search, p => p);
     api.renderFlagBanner();
     return { ...api, bannerEl, statusSelect, requests, historyCalls, loc };
+}
+
+/** 摘要區（句子、今天的標籤、存量行）：切出 production 的繪製函式 */
+function handlerSummaryView() {
+    const { dom, roleText } = env();
+    const { metaLine } = loadElements(dom);
+    const root = dom.newElement('div');
+    const applied = [];
+    const source = [
+        'const ORDER_FLAGS = ' + /const ORDER_FLAGS = ([\s\S]*?\n\});?\n/.exec(handlerSource)?.[1],
+        ...['todoSentence', 'flagLink', 'todayTags', 'todayLine', 'stockLine', 'renderKpi']
+            .map(name => extract(handlerSource, `function ${name}(`))
+    ].join('\n');
+    const render = new Function('document', 'userId', 'kpiEl', 'roleText', 'metaLine', 'formatNumber', 'appUrl', 'applyFlag',
+        `${source}\nreturn renderKpi;`)(document, 9, root, roleText, metaLine, n => String(n), p => p, (...args) => applied.push(args));
+    return {
+        root, applied, render,
+        sentence: () => root.children[0],
+        stock: () => root.children.at(-1),
+        chips: () => findAll(root, n => n.tagName === 'A' && n.className.includes('lf-chip')),
+        alerts: () => findAll(root, n => n.className?.includes('lf-text-alert'))
+    };
 }
 
 const cases = {
@@ -193,36 +215,57 @@ const cases = {
         assert.ok(/urlParamChoice\(location\.search, 'sort'/.test(read('pages', 'work-orders.js')), '總覽也接網址 sort');
     },
 
-    // ── 4. KPI「今天需要你處理」 ─────────────────────────────────────────────
-    todayCardsClickAppliesFlagFilter() {
+    // ── 4. 「今天需要你處理」標籤與存量行 ─────────────────────────────────────
+    todayTagsListOnlyPositiveItems() {
         const e = handlerEnv();
-        const data = { newTodayHosts: 4, recurrenceHosts: 3, returnedMembers: 2, observationExpiredHosts: 1, dueSoonMembers: 6 };
-        const cards = e.todayCards(data);
-        assert.deepEqual(cards.map(c => c.label), ['今天新增', '復發', '被退回', '觀察到期', '3 天內到期']);
-        assert.deepEqual(cards.map(c => c.value), ['4', '3', '2', '1', '6']);
-        const expected = ['newToday', 'recurrence', 'returned', 'observationExpired', 'dueSoon'];
-        cards.forEach((c, i) => {
-            e.requests.length = 0;
-            c.onClick({ preventDefault() { } });
-            assert.equal(e.requests.length, 1, c.label);
-            assert.ok(new URLSearchParams(e.requests[0].split('?')[1]).get('flag') === expected[i], `${c.label} → ${e.requests[0]}`);
-            assert.equal(e.statusSelect.value, 'active', '標記數字以進行中成員計，狀態改為進行中以免被「待我處理」再篩一次');
-        });
+        const tags = e.todayTags({ newTodayHosts: 4, recurrenceHosts: 3, returnedMembers: 2, observationExpiredHosts: 0, dueSoonMembers: 1 });
+        assert.deepEqual(tags.map(t => t.flag), ['newToday', 'returned', 'dueSoon'], '0 的不列；復發放在存量行');
+        assert.deepEqual(tags.map(t => t.value), [4, 2, 1]);
+        assert.deepEqual(e.todayTags({}), [], '全部為 0 或欄位缺漏：沒有項目');
     },
 
-    todayCardsZeroIsShownButNotClickable() {
-        const e = handlerEnv();
-        const cards = e.todayCards({ newTodayHosts: 0, returnedMembers: 2 });
-        const zero = cards.find(c => c.label === '今天新增');
-        assert.equal(zero.value, '0', '0 照顯示');
-        assert.equal(zero.onClick, undefined, '0 不可點');
-        assert.equal(zero.url, undefined);
-        assert.equal(zero.variant, 'secondary', '0 淡化');
-        assert.equal(cards.find(c => c.label === '復發').value, '0', '欄位缺漏當 0');
-        const live = cards.find(c => c.label === '被退回');
-        assert.equal(typeof live.onClick, 'function');
-        assert.ok(live.url.includes('flag=returned'), live.url);
-        assert.notEqual(live.variant, 'secondary');
+    todaySummaryShowsSentenceAndOnlyNonZeroTags() {
+        const h = handlerSummaryView();
+        h.render({ todoHosts: 5, overdueMembers: 2, returnedMembers: 1 });
+        assert.equal(h.sentence().textContent, '今天要處理 5 件，其中逾期 2 件');
+        assert.equal(h.alerts().length, 1, '有逾期用警示文字');
+        assert.ok(textOf(h.root).includes('今天需要你處理'));
+        assert.deepEqual(h.chips().map(c => c.textContent), ['被退回1']);
+        h.render({ todoHosts: 3, overdueMembers: 0 });
+        assert.equal(h.sentence().textContent, '今天要處理 3 件，其中逾期 0 件');
+        assert.equal(h.alerts().length, 0);
+        assert.equal(h.chips().length, 0);
+        assert.ok(!textOf(h.root).includes('今天需要你處理'), '全部為 0 時整行不顯示');
+        h.render({});
+        assert.equal(h.sentence().textContent, '今天要處理 0 件，其中逾期 0 件', '舊回應沒有欄位當 0');
+    },
+
+    todayFiveFiltersStayClickable() {
+        const h = handlerSummaryView();
+        h.render({ newTodayHosts: 4, recurrenceHosts: 3, returnedMembers: 2, observationExpiredHosts: 1, dueSoonMembers: 6 });
+        const links = findAll(h.root, n => n.tagName === 'A');
+        assert.equal(links.length, 5);
+        for (const [i, flag] of ['newToday', 'returned', 'observationExpired', 'dueSoon', 'recurrence'].entries()) {
+            assert.equal(links[i].href, `/handlers/9?status=active&flag=${flag}`, '中鍵／新分頁可用');
+            h.applied.length = 0;
+            let prevented = false;
+            links[i].listeners.click[0]({ button: 0, preventDefault() { prevented = true; } });
+            assert.deepEqual(h.applied, [[flag, { status: 'active' }]], flag);
+            assert.ok(prevented);
+        }
+        h.applied.length = 0;
+        links[0].listeners.click[0]({ button: 0, ctrlKey: true, preventDefault() { assert.fail('開新分頁不可攔下'); } });
+        assert.deepEqual(h.applied, []);
+    },
+
+    stockLineKeepsEveryCountAndRecurrenceLinkOnlyWhenPositive() {
+        const h = handlerSummaryView();
+        h.render({ activeWorkOrders: 5, observingHosts: 15, escalatedHosts: 3, recurrenceHosts: 0, unrepliedWorkOrders: 1 });
+        const text = h.stock().children.map(c => c.textContent);
+        assert.deepEqual(text, ['進行中單 5 張', '觀察期內 15 件', '上報中 3 件', '復發 0 件', '未回覆 1 張']);
+        assert.equal(findAll(h.stock(), n => n.tagName === 'A').length, 0, '0 件復發不可點');
+        h.render({ recurrenceHosts: 1 });
+        assert.equal(findAll(h.stock(), n => n.tagName === 'A')[0].textContent, '復發 1 件');
     },
 
     // ── 5. 篩選橫幅 ──────────────────────────────────────────────────────────

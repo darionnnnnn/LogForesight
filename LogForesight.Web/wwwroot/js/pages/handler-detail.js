@@ -20,7 +20,6 @@ import {
     renderTable,
     renderEmpty,
     renderPagination,
-    kpiStrip,
     guardLoad,
     renderPageHeader,
     loadPageSize,
@@ -71,7 +70,7 @@ function urlOrderStatus(search, validValues) {
 }
 
 /**
- * 標記篩選（摘要信連結 `?flag=returned`、「今天需要你處理」各數字）：值與後端 `flag` 參數一致，
+ * 標記篩選（摘要信連結 `?flag=returned`、「今天需要你處理」各標籤與存量行的「復發」）：值與後端 `flag` 參數一致，
  * 橫幅文字也只在這一張表。未知的值不出橫幅，但仍原樣送給後端，驗證錯誤照後端訊息顯示。
  */
 const ORDER_FLAGS = {
@@ -105,7 +104,7 @@ let currentUser = null;
 let isSelf = false;                // 檢視自己的頁
 let canReply = false;              // 本人檢視自己的頁且具 Handle
 let summary = null;                // work-orders/summary
-let activeFlag = urlOrderFlag(location.search);   // 標記篩選（網址帶入或點「今天需要你處理」的數字）
+let activeFlag = urlOrderFlag(location.search);   // 標記篩選（網址帶入或點「今天需要你處理」的標籤）
 let orderPage = 1;
 let orderTotalPages = 1;
 let currentRows = [];              // 目前這一頁的單（清單排序），「下一張」依此找
@@ -253,61 +252,80 @@ function renderHeader(data) {
     renderPageHeader(document.getElementById('page-header'), { subtitle });
 }
 
-/**
- * KPI 卡：進行中的台數分成三個互斥數字——待我處理（含觀察到期）、觀察期內、上報中，相加等於進行中台數；
- * 另有進行中單、逾期台數與未回覆單。欄位缺漏（舊回應）一律當 0。
- */
-function kpiCards(data) {
+/** 頂端一句：今天要處理幾件、其中幾件逾期（件數與側欄徽章相同）。欄位缺漏（舊回應）一律當 0 */
+function todoSentence(data) {
+    const line = document.createElement('p');
+    line.className = 'lf-text-title mb-0';
     const overdue = data.overdueMembers ?? 0;
-    return [
-        { value: data.activeWorkOrders ?? 0, label: '進行中單' },
-        { value: data.todoHosts ?? 0, label: '待我處理' },
-        { value: data.observingHosts ?? 0, label: '觀察期內' },
-        { value: data.escalatedHosts ?? 0, label: '上報中' },
-        { value: overdue, label: '逾期台數', variant: overdue > 0 ? 'danger' : 'secondary' },
-        { value: data.unrepliedWorkOrders ?? 0, label: '未回覆單' }
-    ];
+    const head = document.createElement('span');
+    head.textContent = `今天要處理 ${formatNumber(data.todoHosts ?? 0)} 件，其中`;
+    // 逾期是風險狀態：有逾期用警示文字
+    line.append(head, roleText(overdue > 0 ? 'lf-text-alert' : '', `逾期 ${formatNumber(overdue)} 件`));
+    return line;
 }
 
-/**
- * 「今天需要你處理」五個數字（主要一行）：今天新增、復發、被退回、觀察到期、3 天內到期。
- * 大於 0 的整張卡可點，套用對應的標記篩選（狀態改為進行中：數字以進行中成員計，不能再被「待我處理」篩掉一部分）；
- * 0 照顯示、淡化（secondary）且不可點。欄位缺漏（舊回應）一律當 0。
- */
-function todayCards(data) {
-    const defs = [
-        { flag: 'newToday', label: '今天新增', value: data.newTodayHosts, sub: '台' },
-        { flag: 'recurrence', label: '復發', value: data.recurrenceHosts, sub: '台' },
-        { flag: 'returned', label: '被退回', value: data.returnedMembers, sub: '件' },
-        { flag: 'observationExpired', label: '觀察到期', value: data.observationExpiredHosts, sub: '台' },
-        { flag: 'dueSoon', label: '3 天內到期', value: data.dueSoonMembers, sub: '件' }
-    ];
-    return defs.map(d => {
-        const value = d.value ?? 0;
-        const card = { value: formatNumber(value), label: d.label, sub: d.sub };
-        if (value > 0) {
-            // url 讓中鍵／新分頁可用（頁面載入時由 urlOrderFlag 接手）；一般點擊就地套用
-            card.url = `/handlers/${userId}?status=active&flag=${d.flag}`;
-            card.onClick = () => applyFlag(d.flag, { status: 'active' });
-            card.title = `只看${ORDER_FLAGS[d.flag]}`;
-        } else {
-            card.variant = 'secondary';
-        }
-        return card;
+/** 套用標記篩選的連結：href 讓中鍵／新分頁可用（頁面載入時由 urlOrderFlag 接手），一般點擊就地套用 */
+function flagLink(flag, className) {
+    const link = document.createElement('a');
+    link.className = className;
+    link.href = appUrl(`/handlers/${userId}?status=active&flag=${flag}`);
+    link.title = `只看${ORDER_FLAGS[flag]}`;
+    link.addEventListener('click', event => {
+        if (event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        // 狀態改為進行中：數字以進行中成員計，不能再被「待我處理」篩掉一部分
+        applyFlag(flag, { status: 'active' });
     });
+    return link;
+}
+
+/** 「今天需要你處理」的項目：只列大於 0 的（復發放在存量行） */
+function todayTags(data) {
+    return [
+        { flag: 'newToday', label: '今天新增', value: data.newTodayHosts },
+        { flag: 'returned', label: '被退回', value: data.returnedMembers },
+        { flag: 'observationExpired', label: '觀察到期', value: data.observationExpiredHosts },
+        { flag: 'dueSoon', label: '3 天內到期', value: data.dueSoonMembers }
+    ].filter(tag => (tag.value ?? 0) > 0);
+}
+
+/** 一行可點的標籤；沒有任何項目時回 null */
+function todayLine(data) {
+    const tags = todayTags(data);
+    if (tags.length === 0) return null;
+    const line = document.createElement('div');
+    line.className = 'd-flex flex-wrap align-items-center gap-2 mt-2';
+    line.appendChild(roleText('lf-text-label', '今天需要你處理'));
+    for (const tag of tags) {
+        const chip = flagLink(tag.flag, 'lf-chip lf-touch-36');
+        const count = document.createElement('span');
+        count.className = 'lf-chip__count';
+        count.textContent = formatNumber(tag.value);
+        chip.append(roleText('', tag.label), count);
+        line.appendChild(chip);
+    }
+    return line;
+}
+
+/** 存量一行小字：進行中單、觀察期內、上報中、復發（大於 0 可點）、未回覆 */
+function stockLine(data) {
+    let recurrence = `復發 ${formatNumber(data.recurrenceHosts ?? 0)} 件`;
+    if ((data.recurrenceHosts ?? 0) > 0) {
+        const link = flagLink('recurrence', '');
+        link.textContent = recurrence;
+        recurrence = link;
+    }
+    return metaLine([
+        `進行中單 ${formatNumber(data.activeWorkOrders ?? 0)} 張`,
+        `觀察期內 ${formatNumber(data.observingHosts ?? 0)} 件`,
+        `上報中 ${formatNumber(data.escalatedHosts ?? 0)} 件`,
+        recurrence,
+        `未回覆 ${formatNumber(data.unrepliedWorkOrders ?? 0)} 張`
+    ], { className: 'mt-2' });
 }
 
 function renderKpi(data) {
-    kpiEl.replaceChildren();
-
-    // 主要一行：今天需要你處理；次要一行：存量（進行中單、三個互斥台數、逾期、未回覆）
-    kpiEl.appendChild(kpiStrip([{ title: '今天需要你處理', cards: todayCards(data) }], { singleRow: true }));
-    const stock = kpiStrip([{
-        title: '目前存量',
-        cards: kpiCards(data).map(c => ({ value: formatNumber(c.value), label: c.label, variant: c.variant }))
-    }], { singleRow: true });
-    stock.classList.add('mt-3');
-    kpiEl.appendChild(stock);
+    kpiEl.replaceChildren(...[todoSentence(data), todayLine(data), stockLine(data)].filter(Boolean));
 }
 
 /** 標記橫幅文字：已知值回「只看：…」，未知或沒有回 null */
@@ -383,7 +401,7 @@ async function loadOrders() {
 }
 
 /**
- * 回覆成功後的就地更新：只重打摘要（KPI）與目前這一頁，不呼叫 workload、不顯示骨架列；
+ * 回覆成功後的就地更新：只重打摘要與目前這一頁，不呼叫 workload、不顯示骨架列；
  * 重繪後恢復勾選（扣掉已結案的單）、先前展開的列與視窗捲動位置。
  * 進階檢視若已展開順便重載；收合中則標記過期，下次展開才重載。
  */

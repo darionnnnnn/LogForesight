@@ -58,7 +58,8 @@ async function refreshBadges(user) {
 }
 
 /**
- * 「我的交辦」徽章。回傳顯示的台數；不適用（無連結、無 Handle）回 null；取數失敗回 undefined（維持原樣）。
+ * 「我的交辦」徽章：顯示今天要處理的件數。回傳進行中的件數與單數（「清單有更新」的比對值，不是徽章上的數字）；
+ * 不適用（無連結、無 Handle）回 null；取數失敗回 undefined（維持原樣）。
  *
  * 回饋十三輪 A4：沒有 Handle 能力的人（如只有 ViewAll 的主管角色）不載入徽章——
  * 「我的交辦」頁本身仍可進，但未結案「數字」是處理人視角的待辦提醒，對無法動手處理的角色只是噪音。
@@ -70,12 +71,11 @@ async function loadMyWorkBadge(user) {
 
     try {
         const summary = await api.get('/api/handlers/me/badge', { silent: true, background: true });
-        // 數字取「手上進行中的主機數」：一張單可能含多台，台數才是實際還有多少事要處理
-        const count = summary.activeMembers ?? 0;
-        const title = `進行中交辦單 ${summary.activeWorkOrders ?? 0} 張、${count} 台；`
-            + `逾期 ${summary.overdueMembers ?? 0} 台、未回覆 ${summary.unrepliedWorkOrders ?? 0} 張`;
-        setBadge(link, count, title, (summary.overdueMembers ?? 0) > 0);
-        return { members: count, orders: summary.activeWorkOrders ?? 0 };
+        const todo = summary.todoHosts ?? 0;
+        const title = `今天要處理 ${todo} 件，其中逾期 ${summary.overdueMembers ?? 0} 件；`
+            + `進行中交辦單 ${summary.activeWorkOrders ?? 0} 張、未回覆 ${summary.unrepliedWorkOrders ?? 0} 張`;
+        setBadge(link, todo, title, (summary.overdueMembers ?? 0) > 0);
+        return { members: summary.activeMembers ?? 0, orders: summary.activeWorkOrders ?? 0 };
     } catch {
         return undefined;
     }

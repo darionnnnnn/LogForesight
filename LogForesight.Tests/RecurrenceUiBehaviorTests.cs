@@ -35,7 +35,6 @@ public sealed class RecurrenceUiBehaviorTests
     [InlineData("replyModalSuggestionsHiddenInRestMode")]
     [InlineData("replyModalRecurrenceCountFollowsPartialSelection")]
     [InlineData("singleMemberReplyUsesMembersOwnRecurrence")]
-    [InlineData("handlerKpiShowsTodoObservingEscalated")]
     [InlineData("handlerDefaultStatusIsTodoAndUrlWins")]
     [InlineData("observedTextHasThreeForms")]
     [InlineData("quietCloseButtonHiddenUnlessEligible")]

@@ -362,21 +362,6 @@ const cases = {
     },
 
     // ── 4. 我的交辦觀察分流 ──────────────────────────────────────────────────
-    handlerKpiShowsTodoObservingEscalated() {
-        const cards = new Function(`${extract(handlerSource, 'function kpiCards(')}\nreturn kpiCards;`)()(
-            { activeWorkOrders: 5, activeMembers: 30, overdueMembers: 2, unrepliedWorkOrders: 1, todoHosts: 12, observingHosts: 15, escalatedHosts: 3 });
-        const by = label => cards.find(c => c.label === label);
-        assert.equal(by('待我處理').value, 12);
-        assert.equal(by('觀察期內').value, 15);
-        assert.equal(by('上報中').value, 3);
-        assert.equal(by('逾期台數').variant, 'danger');
-        assert.equal(by('進行中單').value, 5);
-        assert.equal(by('進行中台數'), undefined, '三個互斥數字取代原本的進行中台數');
-        // 舊回應沒有欄位：不出 undefined
-        const old = new Function(`${extract(handlerSource, 'function kpiCards(')}\nreturn kpiCards;`)()({ activeWorkOrders: 1 });
-        assert.equal(old.find(c => c.label === '待我處理').value, 0);
-    },
-
     handlerDefaultStatusIsTodoAndUrlWins() {
         const view = fs.readFileSync(path.join(webRoot, 'Views', 'Pages', 'HandlerDetail.cshtml'), 'utf8');
         const select = view.match(/<select id="handler-wo-status"[\s\S]*?<\/select>/)[0];

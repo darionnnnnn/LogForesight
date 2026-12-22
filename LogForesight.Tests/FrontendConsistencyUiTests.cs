@@ -676,7 +676,6 @@ public class FrontendConsistencyUiTests
 
     [Theory]
     [InlineData("dashboard.js")]
-    [InlineData("handler-detail.js")]
     [InlineData("reports.js")]
     [InlineData("user-detail.js")]
     public void KPI卡列四頁一律走kpiStrip_不再手刻欄格(string page)

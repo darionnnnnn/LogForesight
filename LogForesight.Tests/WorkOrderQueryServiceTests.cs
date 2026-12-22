@@ -965,6 +965,29 @@ public class WorkOrderQueryServiceTests
     }
 
     [Fact]
+    public void 今天要處理的件數_摘要_徽章_待我處理清單三者相同_逾期是其中一部分()
+    {
+        var a = AddOrder(_alice.UserId, eventId: 1);
+        var b = AddOrder(_alice.UserId, eventId: 2);
+        var c = AddOrder(_alice.UserId, eventId: 3);
+        AddMember(a, "H1", IssueHandlingStatuses.InProgress, due: DateTime.Today.AddDays(-1));
+        AddMember(a, "H2", IssueHandlingStatuses.Observing, due: DateTime.Today.AddDays(-1));   // 觀察到期：待處理且逾期
+        AddMember(a, "H3", IssueHandlingStatuses.Observing, due: DateTime.Today.AddDays(3));
+        AddMember(b, "H4", IssueHandlingStatuses.Open);
+        AddMember(b, "H5", IssueHandlingStatuses.Escalated);
+        AddMember(c, "H6", IssueHandlingStatuses.Observing, due: DateTime.Today);   // 只剩觀察中的單不在待我處理
+        var svc = Service(As(_alice.UserId, Capability.Handle));
+
+        var summary = svc.HandlerSummary(_alice.UserId);
+        var list = svc.ListForHandler(_alice.UserId, new WorkOrderListRequest { Status = "todo" });
+
+        Assert.Equal(3, summary.TodoHosts);
+        Assert.Equal(summary.TodoHosts, svc.MyBadge().TodoHosts);
+        Assert.Equal(summary.TodoHosts, list.Items.Sum(r => r.TodoHosts));
+        Assert.Equal(2, summary.OverdueMembers);
+    }
+
+    [Fact]
     public void MyBadge_ServerAdmin回全0不擲()
     {
         AddOrder(0);

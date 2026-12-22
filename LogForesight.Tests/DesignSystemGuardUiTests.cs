@@ -150,7 +150,7 @@ public sealed class DesignSystemGuardUiTests
         ["core/format.js"] = 2,            // 逾期的狀態文字與預計完成日
         ["core/note-editor.js"] = 2,       // 字數超過上限、AI 整理前沒有內容
         ["pages/dashboard.js"] = 2,        // 關聯訊號、資料過期
-        ["pages/handler-detail.js"] = 3,   // 逾期
+        ["pages/handler-detail.js"] = 4,   // 逾期
         ["pages/handling-panel.js"] = 2,   // 逾期
         ["pages/hosts.js"] = 2,            // 失聯主機
         ["pages/imports.js"] = 2,          // 匯入錯誤筆數

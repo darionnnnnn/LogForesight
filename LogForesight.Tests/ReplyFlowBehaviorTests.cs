@@ -36,6 +36,7 @@ public class ReplyFlowBehaviorTests
     [InlineData("workOrderPageReplyEntryAndRejection")]
     [InlineData("workOrderPageActionOpensModalForAllCounts")]
     [InlineData("badgeEventCarriesMemberAndOrderCounts")]
+    [InlineData("badgeShowsTodoCountAndEventKeepsActiveTotal")]
     [InlineData("unreadBadgeTitleMentionsEscalated")]
     [InlineData("unreadBadgeOnlyForAssign")]
     [InlineData("listUpdateNoticeAppearsOnlyWhenCountsDiffer")]
