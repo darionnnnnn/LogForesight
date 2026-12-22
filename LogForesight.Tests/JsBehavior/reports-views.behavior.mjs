@@ -793,8 +793,9 @@ const cases = {
         assert.equal(tooLarge.length, 2);
         assert.equal(tooLarge[1], '待派與不需處理：期間太長，無法拆開，請縮短期間');
         // 沒有派工權限時原因不是期間：寫明需要權限，不叫人縮短期間
-        const noPermission = unresolvedBreakdownLines({ inHandlers: { cases: 1, hostDays: 2 }, pendingDispatch: { tooLarge: true, unsplitReason: 'permission' }, notNeeded: {} });
-        assert.equal(noPermission[1], '待派與不需處理：需要派工權限才能拆開');
+        // 沒有派工權限時只給合計（未結案扣掉在處理人手上），不叫人去拿權限
+        const noPermission = unresolvedBreakdownLines({ inHandlers: { cases: 1, hostDays: 2 }, pendingDispatch: { tooLarge: true, unsplitReason: 'permission' }, notNeeded: {} }, 9);
+        assert.equal(noPermission[1], '待派與不需處理合計：7 個主機日');
         assert.deepEqual(unresolvedBreakdownLines(null), []);
     }
 

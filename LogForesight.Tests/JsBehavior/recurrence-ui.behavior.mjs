@@ -400,10 +400,11 @@ const cases = {
         const observing = d => cell({ status: 'observing', closedAt: null, isRecurrence: false, ...d }).textContent;
         assert.ok(observing({ observedRecurDays: 3 }).includes('觀察期間再發生 3 天'));
         assert.ok(observing({ observedRecurDays: 0 }).includes('沒有再發生'));
-        assert.ok(observing({ observedRecurDays: null }).includes('無資料'));
-        assert.ok(observing({}).includes('無資料'), '欄位缺漏視同無資料');
+        const noRecords = '觀察期間沒有收到紀錄，無法判斷是否再發生';
+        assert.ok(observing({ observedRecurDays: null }).includes(noRecords));
+        assert.ok(observing({}).includes(noRecords), '欄位缺漏視同沒有紀錄');
         // 不是觀察中就不寫
-        assert.ok(!cell({ status: 'in_progress', observedRecurDays: null }).textContent.includes('無資料'));
+        assert.ok(!cell({ status: 'in_progress', observedRecurDays: null }).textContent.includes(noRecords));
         assert.ok(!cell({ status: 'resolved', observedRecurDays: 0 }).textContent.includes('沒有再發生'));
     },
 

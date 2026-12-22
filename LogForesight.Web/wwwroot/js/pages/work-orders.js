@@ -29,7 +29,7 @@ import {
     showTab,
     createPageSelection
 } from '../core/ui.js';
-import { formatDate, formatDateTime, formatNumber, statusBadge, todayLocal, workOrderClosedReasonText, renderIssueCell, originBadge, hostCountText, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
+import { formatDate, formatDateTime, formatNumber, statusBadge, todayLocal, workOrderClosedReasonText, renderIssueCell, hostCountText, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { roleText, filterDisclosure, statusNote, disclosure } from '../core/elements.js';
 import { statusBadgeMeta } from '../core/handling-statuses.js';
@@ -143,10 +143,20 @@ if (hasUrlFilter) {
     }
 }
 
-// 網址帶 sort 時優先於預設（最新建立）；不認得的值沿用預設
+// 網址帶 sort 時優先於預設；不認得的值沿用預設
+let sortChosen = false; // 網址指定或使用者自己選過排序，就不再隨狀態改
 {
     const urlSort = activeSortSelect && urlParamChoice(location.search, 'sort', Array.from(activeSortSelect.options ?? []).map(o => o.value));
-    if (urlSort) activeSortSelect.value = urlSort;
+    if (urlSort) {
+        activeSortSelect.value = urlSort;
+        sortChosen = true;
+    }
+}
+
+/** 預設排序依狀態：還要處理的單看處理優先序；已結案與全部看最新建立 */
+function applyDefaultSort() {
+    if (sortChosen) return;
+    activeSortSelect.value = ['closed', 'all'].includes(activeStatusSelect.value) ? 'created_desc' : 'priority';
 }
 
 // 只帶 status（例如提醒區的「上報中」連結）：預選狀態下拉，其餘篩選維持預設
@@ -348,6 +358,7 @@ async function loadActive() {
     renderLoading(activeListContainer, 5);
 
     const status = activeStatusSelect.value;
+    applyDefaultSort();
     const sort = activeSortSelect.value;
     const resumed = activeResumedCheckbox.checked;
     const pageSize = loadPageSize('work-orders');
@@ -386,6 +397,16 @@ function continuationStoppedBadge(r) {
     return statusBadge(`續掛已停止：${label}`, 'warning', { title: '夜間派工不再把新主機續掛進這張單；處理人恢復資格後，之後新出現的主機照常續掛。' });
 }
 
+/** 進行中單的例外狀態：靜音暫停、自靜音恢復、續掛已停止 */
+function exceptionalStateBadges(r) {
+    if (r.closedAt) return [];
+    return [
+        r.paused ? statusBadge(`暫停（靜音至 ${r.mutedUntil || ''}）`, 'warning') : null,
+        r.resumedFromMuteAt ? statusBadge(`${r.resumedFromMuteAt} 自靜音恢復`, 'info') : null,
+        continuationStoppedBadge(r)
+    ].filter(Boolean);
+}
+
 function renderActiveTable(data) {
     activeItems = data.items || [];
     consumeAutoSelect(data);
@@ -400,6 +421,8 @@ let lastActiveData = null;
 function renderActiveRows(data = lastActiveData) {
     if (!data) return;
     lastActiveData = data;
+    // 「狀態」欄只在篩選為全部時有分辨力；其他篩選下例外狀態附在問題格
+    const showStatus = activeStatusSelect.value === 'all';
     const columns = [];
     if (canAssign) {
         columns.push({
@@ -428,6 +451,13 @@ function renderActiveRows(data = lastActiveData) {
                 const cell = renderIssueCell(r.issueLabel, r.plainExplanation);
                 const flags = workOrderFlagBadges(r, { recurrence: true });
                 if (flags) cell.appendChild(flags);
+                const states = showStatus ? [] : exceptionalStateBadges(r);
+                if (states.length > 0) {
+                    const wrap = document.createElement('div');
+                    wrap.className = 'd-flex flex-wrap align-items-center gap-1 mt-1';
+                    wrap.append(...states);
+                    cell.appendChild(wrap);
+                }
                 return cell;
             }
         },
@@ -438,7 +468,7 @@ function renderActiveRows(data = lastActiveData) {
         },
         {
             title: '處理人',
-            className: 'lf-minw-sm',
+            className: 'lf-minw-xs',
             render: r => {
                 const wrap = document.createElement('div');
                 wrap.className = 'd-flex align-items-center gap-1 flex-wrap';
@@ -458,12 +488,16 @@ function renderActiveRows(data = lastActiveData) {
             title: '成員',
             className: 'lf-minw-xs',
             render: r => {
+                // 限寬：台數分成進行中／歷來兩行、狀態彙總按項換行，讓整張表少橫捲
                 const wrap = document.createElement('div');
+                wrap.className = 'lf-maxw-sm';
                 const counts = r.counts || {};
-                const main = document.createElement('div');
-                main.className = 'text-nowrap lf-text-data';
-                main.textContent = hostCountText(r);
-                wrap.appendChild(main);
+                for (const text of hostCountText(r).split('；')) {
+                    const line = document.createElement('div');
+                    line.className = 'text-nowrap lf-text-data';
+                    line.textContent = text;
+                    wrap.appendChild(line);
+                }
 
                 const parts = [];
                 if (counts.inProgress > 0) parts.push(`處理中 ${counts.inProgress}`);
@@ -473,61 +507,48 @@ function renderActiveRows(data = lastActiveData) {
                 if (counts.daySyncPending > 0) parts.push(`逐日同步中 ${counts.daySyncPending}`);
                 // 停用主機上的進行中成員不計入左邊的台數（與處理人徽章、負載看板同一口徑）
                 if (counts.activeOnDisabledHosts > 0) parts.push(`主機已停用 ${counts.activeOnDisabledHosts}`);
+                if (r.lastAppendedAt) parts.push(`最近新增 ${formatDate(r.lastAppendedAt)}`);
 
                 if (parts.length > 0) {
                     const sub = document.createElement('div');
                     sub.className = 'lf-text-meta';
-                    sub.textContent = parts.join('、');
+                    parts.forEach((text, n) => {
+                        const item = document.createElement('span');
+                        item.className = 'd-inline-block';
+                        item.textContent = n < parts.length - 1 ? `${text}、` : text;
+                        sub.appendChild(item);
+                    });
                     wrap.appendChild(sub);
                 }
                 return wrap;
             }
         },
         {
-            title: '逾期',
-            className: 'text-end',
-            render: r => {
-                const overdue = r.counts?.overdue ?? 0;
-                if (overdue > 0) {
-                    return statusBadge(String(overdue), 'danger');
-                }
-                const span = document.createElement('span');
-                span.textContent = '0';
-                return span;
-            }
-        },
-        {
             title: '未回覆',
             className: 'text-end text-nowrap',
-            render: r => (r.unrepliedDays == null ? '—' : roleText('lf-text-data', `${r.unrepliedDays} 天`))
-        },
-        {
-            title: '未讀回覆',
-            className: 'text-nowrap',
-            render: r => (r.unreadReply
-                ? statusBadge('有新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' })
-                : '—')
+            render: r => {
+                if (r.unreadReply) return statusBadge('有新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' });
+                return r.unrepliedDays == null ? '—' : roleText('lf-text-data', `${r.unrepliedDays} 天`);
+            }
         },
         {
             title: '期限',
             className: 'text-nowrap',
-            render: r => (r.dueDate ? roleText('lf-text-data', formatDate(r.dueDate)) : '—')
-        },
-        {
-            title: '來源',
-            render: r => originBadge(r.origin)
-        },
-        {
-            title: '建立',
-            className: 'text-nowrap',
-            render: r => roleText('lf-text-data', formatDateTime(r.createdAt))
-        },
-        {
-            title: '最近新增',
-            className: 'text-nowrap',
-            render: r => (r.lastAppendedAt ? roleText('lf-text-data', formatDateTime(r.lastAppendedAt)) : '—')
-        },
-        {
+            render: r => {
+                const wrap = document.createElement('div');
+                wrap.appendChild(r.dueDate ? roleText('lf-text-data', formatDate(r.dueDate)) : document.createTextNode('—'));
+                const overdue = r.counts?.overdue ?? 0;
+                if (overdue > 0) {
+                    const line = document.createElement('div');
+                    line.appendChild(statusBadge(`逾期 ${overdue}`, 'danger'));
+                    wrap.appendChild(line);
+                }
+                return wrap;
+            }
+        }
+    );
+    if (showStatus) {
+        columns.push({
             title: '狀態',
             render: r => {
                 const wrap = document.createElement('div');
@@ -535,22 +556,13 @@ function renderActiveRows(data = lastActiveData) {
                 if (r.closedAt) {
                     wrap.appendChild(statusBadge('已結案', 'neutral', { title: workOrderClosedReasonText(r.closedReason) }));
                 } else {
-                    if (r.paused) {
-                        wrap.appendChild(statusBadge(`暫停（靜音至 ${r.mutedUntil || ''}）`, 'warning'));
-                    }
-                    if (r.resumedFromMuteAt) {
-                        wrap.appendChild(statusBadge(`${r.resumedFromMuteAt} 自靜音恢復`, 'info'));
-                    }
-                    if (!r.paused && !r.resumedFromMuteAt) {
-                        wrap.appendChild(statusBadge('進行中', 'primary'));
-                    }
-                    const stopped = continuationStoppedBadge(r);
-                    if (stopped) wrap.appendChild(stopped);
+                    if (!r.paused && !r.resumedFromMuteAt) wrap.appendChild(statusBadge('進行中', 'primary'));
+                    wrap.append(...exceptionalStateBadges(r));
                 }
                 return wrap;
             }
-        }
-    );
+        });
+    }
 
     renderTable(activeListContainer, {
         columns,
@@ -1792,6 +1804,7 @@ const onActiveFilterChange = () => {
     guardLoad(activeListContainer, loadActive);
 };
 activeStatusSelect.addEventListener('change', onActiveFilterChange);
+activeSortSelect.addEventListener('change', () => { sortChosen = true; });
 activeSortSelect.addEventListener('change', onActiveFilterChange);
 activeGroupSelect.addEventListener('change', onActiveFilterChange);
 activeHandlerSelect?.addEventListener('change', onActiveFilterChange);
