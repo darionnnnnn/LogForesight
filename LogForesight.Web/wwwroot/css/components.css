@@ -1072,7 +1072,8 @@ a.lf-badge:hover { text-decoration: underline; }
     font-variant-numeric: tabular-nums;
 }
 
-.table > tbody > tr:last-child > :is(td, th) { border-bottom: none; }   /* 列標題（th scope=row）也要一起，否則末列只剩第一欄有線 */
+/* 「末列」指看得到的最後一列：可展開表格收合時，DOM 末列是隱藏的明細列。列標題（th scope=row）也要一起，否則末列只剩第一欄有線 */
+.table > tbody > tr:nth-last-child(1 of :not(.d-none)) > :is(td, th) { border-bottom: none; }
 
 /* 出現密度條（docs/SCALE-ISSUE-FIRST-PLAN.md §10.3）：文字「2/90」是主要資訊，
    這條只是讓比例一眼可辨的輔助——**不可拿掉文字只留圖**，那會讓精確值消失，

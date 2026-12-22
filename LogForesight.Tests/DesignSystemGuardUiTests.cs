@@ -308,4 +308,21 @@ public sealed class DesignSystemGuardUiTests
         var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
         Assert.DoesNotMatch(@"\.lf-card--(critical|warning|ok)\s*\{[^}]*border-left", css);
     }
+
+    /// <summary>
+    /// 可展開表格的末列是收合中的明細列（`lf-row-detail d-none`），以 `tr:last-child` 去底線會命中看不到的列，
+    /// 可見的末列底線就和卡片邊框疊成兩條（DESIGN-SYSTEM §8.4a）。
+    /// </summary>
+    [Fact]
+    public void 表格末列去底線要略過收合中的明細列_列印展開時分界仍在()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+
+        Assert.Matches(@"\.table > tbody > tr:nth-last-child\(1 of :not\(\.d-none\)\) > :is\(td, th\) \{ border-bottom: none; \}", css);
+        Assert.DoesNotContain(".table > tbody > tr:last-child", css);
+
+        // 列印時風險日詳情的收合明細列照樣印出，主列與末列明細之間要保留分界、末列明細不留底線
+        Assert.Matches(@"#detail-issues \.table > tbody > tr:has\(\+ tr\.lf-row-detail\.d-none:last-child\) > :is\(td, th\) \{\s*border-bottom: var\(--bs-border-width\) solid var\(--lf-border\);", css);
+        Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child > :is\(td, th\) \{ border-bottom: none; \}", css);
+    }
 }
