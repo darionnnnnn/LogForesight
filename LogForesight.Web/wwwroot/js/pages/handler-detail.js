@@ -20,7 +20,6 @@ import {
     renderTable,
     renderEmpty,
     renderPagination,
-    kpiStrip,
     guardLoad,
     renderPageHeader,
     loadPageSize,
@@ -31,8 +30,8 @@ import {
     createPageSelection
 } from '../core/ui.js';
 import { metaLine, roleText, disclosure } from '../core/elements.js';
-import { formatDate, formatDateTime, formatNumber, formatUserName, riskBadge, statusBadge, toLocalDateString, statusText, dueCell, ORIGIN_LABELS, hostCountText, severityName, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
-import { openWorkOrderReplyModal, toastReplyResult, toastReplyManyResult, workOrdersDraftKey, describeReplyRejection, orderMembersUrl, remainingActiveCount, caseIdsDraftKey } from './issue-status-reply.js';
+import { formatDate, formatDateTime, formatNumber, formatUserName, riskBadge, statusBadge, toLocalDateString, statusText, dueCell, ORIGIN_LABELS, hostCountText, scopeCountText, severityName, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
+import { openWorkOrderReplyModal, toastReplyResult, toastReplyManyResult, workOrdersDraftKey, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, caseIdsDraftKey } from './issue-status-reply.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { statusBadgeMeta, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
 import { createSeqGuard } from '../core/async-guards.js';
@@ -41,6 +40,7 @@ const root = document.getElementById('handler-detail');
 const userId = Number(root.dataset.userId);
 
 const kpiEl = document.getElementById('handler-kpi');
+const caliberEl = document.getElementById('handler-caliber-note');
 const casesEl = document.getElementById('handler-cases');
 const daysEl = document.getElementById('handler-days');
 const ordersEl = document.getElementById('handler-wo-list');
@@ -71,7 +71,7 @@ function urlOrderStatus(search, validValues) {
 }
 
 /**
- * 標記篩選（摘要信連結 `?flag=returned`、「今天需要你處理」各數字）：值與後端 `flag` 參數一致，
+ * 標記篩選（摘要信連結 `?flag=returned`、「今天需要你處理」各標籤與存量行的「復發」）：值與後端 `flag` 參數一致，
  * 橫幅文字也只在這一張表。未知的值不出橫幅，但仍原樣送給後端，驗證錯誤照後端訊息顯示。
  */
 const ORDER_FLAGS = {
@@ -105,13 +105,13 @@ let currentUser = null;
 let isSelf = false;                // 檢視自己的頁
 let canReply = false;              // 本人檢視自己的頁且具 Handle
 let summary = null;                // work-orders/summary
-let activeFlag = urlOrderFlag(location.search);   // 標記篩選（網址帶入或點「今天需要你處理」的數字）
+let activeFlag = urlOrderFlag(location.search);   // 標記篩選（網址帶入或點「今天需要你處理」的標籤）
 let orderPage = 1;
 let orderTotalPages = 1;
 let currentRows = [];              // 目前這一頁的單（清單排序），「下一張」依此找
 const selectedOrderIds = new Set();
 const orderRowsById = new Map();   // 目前這一頁的單
-const selectedOrderMeta = new Map(); // 勾選中的單在勾選當下的台數與問題名稱（換頁後仍算得出台數）
+const selectedOrderMeta = new Map(); // 勾選中的單在勾選當下的問題名稱與復發台數（換頁後仍拿得到）
 const handledOrderIds = new Set(); // 這次在頁上回覆過的單：「下一張」跳過
 let lastRefresh = Promise.resolve();
 let advancedLoaded = false;
@@ -253,61 +253,83 @@ function renderHeader(data) {
     renderPageHeader(document.getElementById('page-header'), { subtitle });
 }
 
-/**
- * KPI 卡：進行中的台數分成三個互斥數字——待我處理（含觀察到期）、觀察期內、上報中，相加等於進行中台數；
- * 另有進行中單、逾期台數與未回覆單。欄位缺漏（舊回應）一律當 0。
- */
-function kpiCards(data) {
+/** 頂端一句：今天要處理幾件、其中幾件逾期（件數與側欄徽章相同）。欄位缺漏（舊回應）一律當 0 */
+function todoSentence(data) {
+    const line = document.createElement('p');
+    line.className = 'lf-text-title mb-0';
     const overdue = data.overdueMembers ?? 0;
-    return [
-        { value: data.activeWorkOrders ?? 0, label: '進行中單' },
-        { value: data.todoHosts ?? 0, label: '待我處理' },
-        { value: data.observingHosts ?? 0, label: '觀察期內' },
-        { value: data.escalatedHosts ?? 0, label: '上報中' },
-        { value: overdue, label: '逾期台數', variant: overdue > 0 ? 'danger' : 'secondary' },
-        { value: data.unrepliedWorkOrders ?? 0, label: '未回覆單' }
-    ];
+    const head = document.createElement('span');
+    head.textContent = `今天要處理 ${formatNumber(data.todoCases ?? 0)} 件，其中`;
+    // 逾期是風險狀態：有逾期用警示文字
+    line.append(head, roleText(overdue > 0 ? 'lf-text-alert' : '', `逾期 ${formatNumber(overdue)} 件`));
+    return line;
 }
 
-/**
- * 「今天需要你處理」五個數字（主要一行）：今天新增、復發、被退回、觀察到期、3 天內到期。
- * 大於 0 的整張卡可點，套用對應的標記篩選（狀態改為進行中：數字以進行中成員計，不能再被「待我處理」篩掉一部分）；
- * 0 照顯示、淡化（secondary）且不可點。欄位缺漏（舊回應）一律當 0。
- */
-function todayCards(data) {
-    const defs = [
-        { flag: 'newToday', label: '今天新增', value: data.newTodayHosts, sub: '台' },
-        { flag: 'recurrence', label: '復發', value: data.recurrenceHosts, sub: '台' },
-        { flag: 'returned', label: '被退回', value: data.returnedMembers, sub: '件' },
-        { flag: 'observationExpired', label: '觀察到期', value: data.observationExpiredHosts, sub: '台' },
-        { flag: 'dueSoon', label: '3 天內到期', value: data.dueSoonMembers, sub: '件' }
-    ];
-    return defs.map(d => {
-        const value = d.value ?? 0;
-        const card = { value: formatNumber(value), label: d.label, sub: d.sub };
-        if (value > 0) {
-            // url 讓中鍵／新分頁可用（頁面載入時由 urlOrderFlag 接手）；一般點擊就地套用
-            card.url = `/handlers/${userId}?status=active&flag=${d.flag}`;
-            card.onClick = () => applyFlag(d.flag, { status: 'active' });
-            card.title = `只看${ORDER_FLAGS[d.flag]}`;
-        } else {
-            card.variant = 'secondary';
-        }
-        return card;
+/** 套用標記篩選的連結：href 讓中鍵／新分頁可用（頁面載入時由 urlOrderFlag 接手），一般點擊就地套用 */
+function flagLink(flag, className) {
+    const link = document.createElement('a');
+    link.className = className;
+    link.href = appUrl(`/handlers/${userId}?status=active&flag=${flag}`);
+    link.title = `只看${ORDER_FLAGS[flag]}`;
+    link.addEventListener('click', event => {
+        if (event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        // 狀態改為進行中：數字以進行中成員計，不能再被「待我處理」篩掉一部分
+        applyFlag(flag, { status: 'active' });
     });
+    return link;
+}
+
+/** 「今天需要你處理」的項目：只列大於 0 的（復發放在存量行） */
+function todayTags(data) {
+    return [
+        { flag: 'newToday', label: '今天新增', value: data.newTodayCases },
+        { flag: 'returned', label: '被退回', value: data.returnedMembers },
+        { flag: 'observationExpired', label: '觀察到期', value: data.observationExpiredCases },
+        { flag: 'dueSoon', label: '3 天內到期', value: data.dueSoonMembers }
+    ].filter(tag => (tag.value ?? 0) > 0);
+}
+
+/** 一行可點的標籤；沒有任何項目時回 null */
+function todayLine(data) {
+    const tags = todayTags(data);
+    if (tags.length === 0) return null;
+    const line = document.createElement('div');
+    line.className = 'd-flex flex-wrap align-items-center gap-2 mt-2';
+    line.appendChild(roleText('lf-text-label', '今天需要你處理'));
+    for (const tag of tags) {
+        const chip = flagLink(tag.flag, 'lf-chip lf-touch-36');
+        const count = document.createElement('span');
+        count.className = 'lf-chip__count';
+        count.textContent = formatNumber(tag.value);
+        chip.append(roleText('', tag.label), count);
+        line.appendChild(chip);
+    }
+    return line;
+}
+
+/** 存量一行小字：進行中單、觀察期內、上報中、復發（大於 0 可點）、未回覆 */
+function stockLine(data) {
+    let recurrence = `復發 ${formatNumber(data.recurrenceCases ?? 0)} 件`;
+    if ((data.recurrenceCases ?? 0) > 0) {
+        const link = flagLink('recurrence', '');
+        link.textContent = recurrence;
+        recurrence = link;
+    }
+    return metaLine([
+        `進行中單 ${formatNumber(data.activeWorkOrders ?? 0)} 張`,
+        `觀察期內 ${formatNumber(data.observingCases ?? 0)} 件`,
+        `上報中 ${formatNumber(data.escalatedCases ?? 0)} 件`,
+        recurrence,
+        `未回覆 ${formatNumber(data.unrepliedWorkOrders ?? 0)} 張`
+    ], { className: 'mt-2' });
 }
 
 function renderKpi(data) {
-    kpiEl.replaceChildren();
-
-    // 主要一行：今天需要你處理；次要一行：存量（進行中單、三個互斥台數、逾期、未回覆）
-    kpiEl.appendChild(kpiStrip([{ title: '今天需要你處理', cards: todayCards(data) }], { singleRow: true }));
-    const stock = kpiStrip([{
-        title: '目前存量',
-        cards: kpiCards(data).map(c => ({ value: formatNumber(c.value), label: c.label, variant: c.variant }))
-    }], { singleRow: true });
-    stock.classList.add('mt-3');
-    kpiEl.appendChild(stock);
+    // 自己的頁沒有任何進行中的單：數字全是 0、口徑說明也沒有對象，不畫，讓清單區的說明排在最前面
+    const nothingAssigned = isSelf && !(data.activeWorkOrders > 0);
+    caliberEl.classList.toggle('d-none', nothingAssigned);
+    kpiEl.replaceChildren(...(nothingAssigned ? [] : [todoSentence(data), todayLine(data), stockLine(data)].filter(Boolean)));
 }
 
 /** 標記橫幅文字：已知值回「只看：…」，未知或沒有回 null */
@@ -383,7 +405,7 @@ async function loadOrders() {
 }
 
 /**
- * 回覆成功後的就地更新：只重打摘要（KPI）與目前這一頁，不呼叫 workload、不顯示骨架列；
+ * 回覆成功後的就地更新：只重打摘要與目前這一頁，不呼叫 workload、不顯示骨架列；
  * 重繪後恢復勾選（扣掉已結案的單）、先前展開的列與視窗捲動位置。
  * 進階檢視若已展開順便重載；收合中則標記過期，下次展開才重載。
  */
@@ -457,7 +479,7 @@ function expandOrderRow(workOrderId) {
 
 function selectOrder(row) {
     selectedOrderIds.add(row.workOrderId);
-    selectedOrderMeta.set(row.workOrderId, { active: replyableCount(row.counts), issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases });
+    selectedOrderMeta.set(row.workOrderId, { issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases });
 }
 
 function unselectOrder(id) {
@@ -465,10 +487,10 @@ function unselectOrder(id) {
     selectedOrderMeta.delete(id);
 }
 
-/** 勾選中的單的台數與問題名稱：本頁的用最新列，不在本頁的用勾選當下記的那份 */
+/** 勾選中的單的問題名稱與復發台數：本頁的用最新列，不在本頁的用勾選當下記的那份 */
 function selectedInfo(id) {
     const row = orderRowsById.get(id);
-    return row ? { active: replyableCount(row.counts), issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases } : selectedOrderMeta.get(id);
+    return row ? { issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases } : selectedOrderMeta.get(id);
 }
 
 function renderOrders(data) {
@@ -633,11 +655,11 @@ function renderOrdersEmpty() {
         return;
     }
     // 預設的「待我處理」是空的、但還有觀察期內或上報中的單：說明它們在哪，不要讓人以為沒有工作
-    const waiting = (summary.observingHosts ?? 0) + (summary.escalatedHosts ?? 0);
+    const waiting = (summary.observingCases ?? 0) + (summary.escalatedCases ?? 0);
     if (statusSelect.value === 'todo' && waiting > 0) {
         renderEmpty(ordersEl, {
             title: '目前沒有待我處理的交辦單',
-            hint: `觀察期內 ${summary.observingHosts ?? 0} 台、上報中 ${summary.escalatedHosts ?? 0} 台；把狀態篩選改為「進行中」可以看到它們。`
+            hint: `觀察期內 ${summary.observingCases ?? 0} 件、上報中 ${summary.escalatedCases ?? 0} 件；把狀態篩選改為「進行中」可以看到它們。`
         });
         return;
     }
@@ -645,7 +667,13 @@ function renderOrdersEmpty() {
         renderEmpty(ordersEl, { title: '尚未被授權任何主機', hint: '請聯絡系統管理員為你設定主機群組授權。' });
         return;
     }
-    renderEmpty(ordersEl, { title: '目前沒有被指派的工作', hint: '目前沒有進行中的交辦單；可前往總覽儀表板查看最新狀況。' });
+    renderNoAssignment('目前沒有進行中的交辦單；可前往總覽儀表板查看最新狀況。');
+    showVisibleIssuesInEmpty(emptyHintGuard.next());
+}
+
+/** 沒有被指派的工作：說明加「前往總覽儀表板」連結 */
+function renderNoAssignment(text) {
+    renderEmpty(ordersEl, { title: '目前沒有被指派的工作', hint: text });
     const link = document.createElement('a');
     link.href = appUrl('/');
     link.textContent = '前往總覽儀表板';
@@ -653,12 +681,11 @@ function renderOrdersEmpty() {
     actionEl.className = 'mt-2';
     actionEl.appendChild(link);
     ordersEl.firstElementChild.appendChild(actionEl);
-    showVisibleIssuesInEmpty(emptyHintGuard.next());
 }
 
 /**
  * 空狀態第三分支補充：沒有交辦單，但可見範圍內仍有未處理問題時，改寫成「你可以看到的主機目前有 N 個未處理問題（影響 M 台）」
- * 並連到問題查詢；N 為 0 或取不到時維持原文。數字取儀表板摘要的 issueTodo（同一口徑，不另寫查詢），期間用儀表板的設定。
+ * 並附主要按鈕「查看未處理問題」；N 為 0 或取不到時各自明講（取不到不能讓人以為沒有問題）。數字取儀表板摘要的 issueTodo（同一口徑，不另寫查詢），期間用儀表板的設定。
  */
 async function showVisibleIssuesInEmpty(seq) {
     let data;
@@ -666,21 +693,25 @@ async function showVisibleIssuesInEmpty(seq) {
         const days = Number(safeStorage.get('lf.dashboard.days')) || 7;
         data = await api.get(`/api/dashboard/summary?days=${days}`, { silent: true });
     } catch {
-        return;   // 補充資訊：取不到就維持原文
+        if (emptyHintGuard.isCurrent(seq)) renderNoAssignment('暫時取不到未處理問題的數量；可前往總覽儀表板查看。');
+        return;
     }
     if (!emptyHintGuard.isCurrent(seq)) return;
     const open = data?.issueTodo?.openIssueCount ?? 0;
-    if (open <= 0) return;
+    if (open <= 0) {
+        renderNoAssignment('你可以看到的主機目前沒有未處理問題。');
+        return;
+    }
 
     const hosts = data.issueTodo.affectedHostCount ?? 0;
     renderEmpty(ordersEl, {
         title: `你可以看到的主機目前有 ${formatNumber(open)} 個未處理問題（影響 ${formatNumber(hosts)} 台）`,
         hint: '目前沒有指派給你的交辦單；可到問題查詢看看有哪些問題。'
     });
-    const link = document.createElement('a');
     // 三級嚴重度全帶、期間同儀表板：與儀表板「未處理問題」卡落在同一份清單
-    link.href = appUrl(recordsUrl({ view: 'issue', statuses: 'open', riskLevels: '高,中,低', from: data.from, to: data.to }));
-    link.textContent = '查看未處理問題';
+    const href = appUrl(recordsUrl({ view: 'issue', statuses: 'open', riskLevels: '高,中,低', from: data.from, to: data.to }));
+    const link = linkButton('查看未處理問題', href, { variant: 'primary' });
+    link.classList.add('lf-touch-36');
     const actionEl = document.createElement('div');
     actionEl.className = 'mt-2';
     actionEl.appendChild(link);
@@ -704,12 +735,19 @@ function updateReplyOrdersBtn() {
     selectedCountEl.classList.toggle('d-none', !canReply || total === 0);
 }
 
-replyOrdersBtn.addEventListener('click', () => {
+replyOrdersBtn.addEventListener('click', async () => {
     if (selectedOrderIds.size === 0) return;
 
     let workOrderIds = [...selectedOrderIds];
     const infos = workOrderIds.map(selectedInfo).filter(Boolean);
-    const hosts = infos.reduce((sum, info) => sum + info.active, 0);
+    // 同一台主機出現在多張單只算一台，各單自己的台數加不出來
+    let scope;
+    try {
+        scope = await replyScope(workOrderIds);
+    } catch {
+        return;   // api.js 已出過錯誤 toast
+    }
+    const { hosts, cases } = scope;
     // 選取的單都是同一個問題才帶問題名稱，不同問題混在一起時只帶主機數
     const labels = new Set(infos.map(info => info.issueLabel));
     const [onlyLabel] = labels;
@@ -720,9 +758,10 @@ replyOrdersBtn.addEventListener('click', () => {
         recurrence: { hosts: infos.reduce((sum, info) => sum + (info.recurrence ?? 0), 0) },
         dismissalReleases: infos.length > 0 && infos.every(info => info.dismissalReleases),
         title: '回覆選取的交辦單',
-        targetText: `${workOrderIds.length} 張單共 ${hosts} 台`,
+        targetText: `${workOrderIds.length} 張單共 ${scopeCountText(hosts, cases)}`,
         draftKey: workOrdersDraftKey(workOrderIds),
         aiContext,
+        cases,
         submit: async payload => {
             const result = await api.post('/api/work-orders/reply-many', { workOrderIds, ...payload }, { silent: true });
             toastReplyManyResult(result, payload);
@@ -788,10 +827,11 @@ async function replyOrder(row, carry) {
     openWholeOrderReply(row, count, carry);
 }
 
-/** 部分回覆結案後續問「其餘 N 台」用：取剩餘台數、以 caseIds 為空送出（onClosed＝這次寫入使整張單結案） */
+/** 部分回覆結案後續問「其餘」用：取剩餘台數與件數、以 caseIds 為空送出（onClosed＝這次寫入使整張單結案） */
 function replyFollowUp(workOrderId, onClosed) {
     return {
-        remaining: () => remainingActiveCount(workOrderId),
+        remaining: () => remainingActiveScope(workOrderId),
+        restScope: excludeCaseIds => replyScope([workOrderId], excludeCaseIds, { silent: true }),
         // context.batch＝同表單的兩次送出，成功訊息由彈窗合併成一則
         submitRest: async (payload, context) => {
             const result = await api.post(`/api/work-orders/${workOrderId}/reply`, { caseIds: [], ...payload }, { silent: true });
@@ -810,9 +850,10 @@ function openWholeOrderReply(row, count, carry) {
         recurrence: { hosts: row.recurrenceHosts ?? 0 },
         dismissalReleases: !!row.dismissalReleases,
         title: `回覆交辦單 #${row.workOrderId}`,
-        targetText: `全部進行中主機（${count} 台）`,
+        targetText: `全部進行中主機（${scopeCountText(row.replyableHosts, count)}）`,
         draftKey: `order:${row.workOrderId}:all`,
-        aiContext: { issueLabel: row.issueLabel, hostCount: count },
+        aiContext: { issueLabel: row.issueLabel, hostCount: row.replyableHosts },
+        cases: count,
         initialStatus: carry ? carry.status : undefined,
         previousNote: carry ? carry.note : null,
         // 彈窗內可切換成「只回覆部分主機」；部分回覆結案後單若還有進行中主機，續問「其餘 N 台」
@@ -843,6 +884,7 @@ function openSingleReply(row, member, carry) {
         targetText: `主機 ${member.hostName}${member.hostDisabled ? '（主機已停用）' : ''}`,
         draftKey: `order:${row.workOrderId}:cases:${member.caseId}`,
         aiContext: { issueLabel: row.issueLabel, hostCount: 1 },
+        cases: 1,
         reuseIssueKey: member.issueKey || null,
         initialStatus: carry ? carry.status : undefined,
         previousNote: carry ? carry.note : null,
@@ -1190,17 +1232,20 @@ function buildMemberPanel(row, cell) {
         if (selectedCases.size === 0) return;
         const caseIds = [...selectedCases.keys()];
         const issueKeys = new Set([...selectedCases.values()].map(item => item.issueKey));
-        const activeInOrder = replyableCount(row.counts);   // 進行中台數：已結案的成員不在可回覆的對象裡
+        // 整張單的進行中對象（已結案的成員不在可回覆的對象裡）與這次勾選的
+        const inOrder = { hosts: row.replyableHosts, cases: replyableCount(row.counts) };
+        const picked = { hosts: distinctHosts([...selectedCases.values()]), cases: caseIds.length };
         let closedNow = false;
 
         openWorkOrderReplyModal({
             title: `回覆交辦單 #${row.workOrderId}`,
             recurrence: { hosts: [...selectedCases.values()].filter(item => item?.isRecurrence).length },
             dismissalReleases: !!row.dismissalReleases,
-            multiTarget: caseIds.length > 1,
-            targetText: `本單進行中 ${activeInOrder} 台中的 ${caseIds.length} 台`,
+            multiTarget: picked.hosts > 1,
+            targetText: `本單進行中 ${scopeCountText(inOrder.hosts, inOrder.cases)}中的 ${scopeCountText(picked.hosts, picked.cases)}`,
             draftKey: caseIdsDraftKey(row.workOrderId, caseIds),
-            aiContext: { issueLabel: row.issueLabel, hostCount: caseIds.length },
+            aiContext: { issueLabel: row.issueLabel, hostCount: picked.hosts },
+            cases: picked.cases,
             // 勾選的主機都是同一個問題簽章才能沿用上次的說明
             reuseIssueKey: issueKeys.size === 1 ? [...issueKeys][0] : null,
             partialTarget: true,

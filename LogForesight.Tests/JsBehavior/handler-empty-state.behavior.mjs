@@ -46,6 +46,11 @@ function load({ isSelf = true, status = 'active', paused = false, visibleHostCou
         },
         appUrl: p => `/lf${p}`,
         recordsUrl: filters => `/records?${new URLSearchParams(filters)}`,
+        linkButton: (text, href, { variant }) => {
+            const a = dom.newElement('a');
+            a.textContent = text; a.href = href; a.variant = variant;
+            return a;
+        },
         formatNumber: n => String(n),
         safeStorage: { get: () => stored },
         api: {
@@ -61,6 +66,7 @@ function load({ isSelf = true, status = 'active', paused = false, visibleHostCou
         let isSelf = ${isSelf};
         let summary = { visibleHostCount: ${visibleHostCount} };
         ${extract('function renderOrdersEmpty')}
+        ${extract('function renderNoAssignment')}
         ${extract('async function showVisibleIssuesInEmpty')}
         const bump = () => { emptyHintGuard.next(); };
         return { renderOrdersEmpty, bump };`;
@@ -98,17 +104,19 @@ const cases = {
         const q = new URLSearchParams(href.split('?')[1]);
         assert.equal(q.get('view'), 'issue');
         assert.equal(q.get('statuses'), 'open');
+        assert.equal(linkOf(ordersEl).textContent, '查看未處理問題');
+        assert.equal(linkOf(ordersEl).variant, 'primary', '這是這一頁的主要按鈕');
         assert.equal(spy.gets[0].url, '/api/dashboard/summary?days=7');
         assert.equal(spy.gets[0].opts.silent, true, '補充資訊失敗不跳錯誤');
     },
 
-    // 分支三：真的沒事（0 個未處理問題）——維持原文與「前往總覽儀表板」
-    async zeroOpenIssuesKeepsOriginalText() {
+    // 分支三：真的沒事（0 個未處理問題）——明講沒有未處理問題，保留「前往總覽儀表板」
+    async zeroOpenIssuesSaysSo() {
         const { renderOrdersEmpty, spy, ordersEl } = load({ summary: todo(0, 0) });
         renderOrdersEmpty();
         await settle();
-        assert.equal(spy.empties.length, 1, '不重畫');
-        assert.equal(spy.empties[0].title, '目前沒有被指派的工作');
+        assert.equal(spy.empties.at(-1).title, '目前沒有被指派的工作');
+        assert.equal(spy.empties.at(-1).hint, '你可以看到的主機目前沒有未處理問題。');
         assert.equal(linkOf(ordersEl).textContent, '前往總覽儀表板');
     },
 
@@ -120,13 +128,14 @@ const cases = {
         assert.equal(spy.empties.at(-1).title, '你可以看到的主機目前有 1 個未處理問題（影響 1 台）');
     },
 
-    // 取不到摘要：維持原文、不擲例外
-    async fetchFailureKeepsOriginalText() {
-        const { renderOrdersEmpty, spy } = load({ failSummary: true });
+    // 取不到摘要：說明取不到（不能當成沒有問題）、不擲例外
+    async fetchFailureSaysSo() {
+        const { renderOrdersEmpty, spy, ordersEl } = load({ failSummary: true });
         renderOrdersEmpty();
         await settle();
-        assert.equal(spy.empties.length, 1);
-        assert.equal(spy.empties[0].title, '目前沒有被指派的工作');
+        assert.equal(spy.empties.at(-1).title, '目前沒有被指派的工作');
+        assert.equal(spy.empties.at(-1).hint, '暫時取不到未處理問題的數量；可前往總覽儀表板查看。');
+        assert.equal(linkOf(ordersEl).textContent, '前往總覽儀表板');
     },
 
     // 補查回來前又畫了新的一頁：過期回應不得寫回

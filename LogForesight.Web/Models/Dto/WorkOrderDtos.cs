@@ -444,6 +444,11 @@ public class WorkOrderRowDto
     /// </summary>
     public int ActiveHosts { get; set; }
 
+    /// <summary>
+    /// 回覆整張單會涵蓋的不重複主機數：全部進行中成員（含停用主機上的，回覆端點與成員清單都涵蓋它們）；已結案的單為 0。
+    /// </summary>
+    public int ReplyableHosts { get; set; }
+
     /// <summary>歷來不重複主機數（全部成員，含已結案與停用主機上的成員）</summary>
     public int TotalHosts { get; set; }
 
@@ -1172,6 +1177,9 @@ public class WorkOrderReplyResultDto
 {
     public long WorkOrderId { get; set; }
     public int Cases { get; set; }
+
+    /// <summary>本次寫入的不重複主機數</summary>
+    public int Hosts { get; set; }
     public bool WorkOrderClosed { get; set; }
     public int DaySyncPendingCases { get; set; }
 
@@ -1181,6 +1189,22 @@ public class WorkOrderReplyResultDto
     /// 為 null＝這次沒有新上報（狀態不是無法處理，或這些成員原本就已上報而不重複通知），前端不提。
     /// </summary>
     public int? EscalationNotifiedAdmins { get; set; }
+}
+
+/// <summary>回覆對象的台數與件數：指定單的全部進行中成員，扣掉 <see cref="ExcludeCaseIds"/></summary>
+public class WorkOrderReplyScopeRequest
+{
+    public List<long> WorkOrderIds { get; set; } = new();
+    public List<string> ExcludeCaseIds { get; set; } = new();
+}
+
+public class WorkOrderReplyScopeDto
+{
+    /// <summary>不重複主機數（跨單去重）</summary>
+    public int Hosts { get; set; }
+
+    /// <summary>成員（一台主機的一個問題）數</summary>
+    public int Cases { get; set; }
 }
 
 /// <summary>多張交辦單一次回覆（每張全部進行中成員）</summary>
@@ -1197,6 +1221,9 @@ public class WorkOrderReplyManyResultDto
 {
     public int WorkOrders { get; set; }
     public int Cases { get; set; }
+
+    /// <summary>本次寫入的不重複主機數（跨單去重）</summary>
+    public int Hosts { get; set; }
     public int ClosedWorkOrders { get; set; }
     public int DaySyncPendingCases { get; set; }
 
@@ -1231,36 +1258,35 @@ public class HandlerSummaryDto
     public int PausedWorkOrders { get; set; }
 
     /// <summary>
-    /// 進行中台數（<see cref="ActiveMembers"/>）的三個互斥分法，三者相加恆等於 <see cref="ActiveMembers"/>：
+    /// 進行中件數（<see cref="ActiveMembers"/>）的三個互斥分法，三者相加恆等於 <see cref="ActiveMembers"/>：
     /// 待我處理（進行中、非上報中、非觀察期內；觀察到期算在這裡）、觀察期內（觀察中且觀察至 &gt;= 今天）、上報中。
-    /// 口徑同 <see cref="ActiveMembers"/>（非暫停單、不含停用主機）；數的是成員（主機×問題）。
+    /// 口徑同 <see cref="ActiveMembers"/>（非暫停單、不含停用主機）；件＝成員（主機×問題）。
     /// </summary>
-    public int TodoHosts { get; set; }
+    public int TodoCases { get; set; }
 
-    /// <summary>觀察期內的台數（見 <see cref="TodoHosts"/>）</summary>
-    public int ObservingHosts { get; set; }
+    /// <summary>觀察期內的件數（見 <see cref="TodoCases"/>）</summary>
+    public int ObservingCases { get; set; }
 
-    /// <summary>上報中的台數（見 <see cref="TodoHosts"/>）</summary>
-    public int EscalatedHosts { get; set; }
+    /// <summary>上報中的件數（見 <see cref="TodoCases"/>）</summary>
+    public int EscalatedCases { get; set; }
 
     // ── 今天需要你處理（只有 HandlerSummary 端點填，側欄徽章不填、恆為 0）─────────────────────────
-    // 口徑同 ActiveMembers：進行中交辦單（不含暫停單）底下的進行中成員、不含停用主機。
-    // 「以主機計」的三個數字是各單的不重複主機數加總，等於清單各列同名欄位相加；同一台主機出現在兩張單算兩次。
+    // 口徑同 ActiveMembers：進行中交辦單（不含暫停單）底下的進行中成員、不含停用主機；一律以件（成員）計。
 
-    /// <summary>今天新增（以主機計）：成員建立日是今天；等於清單各列 <see cref="WorkOrderRowDto.NewTodayHosts"/> 相加</summary>
-    public int NewTodayHosts { get; set; }
+    /// <summary>今天新增：成員建立日是今天</summary>
+    public int NewTodayCases { get; set; }
 
-    /// <summary>復發（以主機計）：進行中成員是復發（<c>IssueRecurrence</c>）；等於各列 <see cref="WorkOrderRowDto.RecurrenceHosts"/> 相加</summary>
-    public int RecurrenceHosts { get; set; }
+    /// <summary>復發：進行中成員是復發（<c>IssueRecurrence</c>）</summary>
+    public int RecurrenceCases { get; set; }
 
-    /// <summary>被退回（以成員計）：等於各列 <see cref="WorkOrderRowDto.ReturnedMembers"/> 相加</summary>
+    /// <summary>被退回：等於各列 <see cref="WorkOrderRowDto.ReturnedMembers"/> 相加</summary>
     public int ReturnedMembers { get; set; }
 
-    /// <summary>觀察到期（以主機計）：觀察中且觀察至早於今天；等於各列 <see cref="WorkOrderRowDto.ObservationExpiredHosts"/> 相加</summary>
-    public int ObservationExpiredHosts { get; set; }
+    /// <summary>觀察到期：觀察中且觀察至早於今天</summary>
+    public int ObservationExpiredCases { get; set; }
 
     /// <summary>
-    /// 3 天內到期（以成員計）：處理中成員的期限在今天～今天＋3 天（含兩端）；判定見 <c>WorkOrderQueries.IsDueSoon</c>。
+    /// 3 天內到期：處理中成員的期限在今天～今天＋3 天（含兩端）；判定見 <c>WorkOrderQueries.IsDueSoon</c>。
     /// 已逾期的不算（逾期是 <see cref="OverdueMembers"/>）。
     /// </summary>
     public int DueSoonMembers { get; set; }

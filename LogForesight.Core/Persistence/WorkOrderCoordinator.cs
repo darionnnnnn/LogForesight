@@ -969,7 +969,11 @@ public class WorkOrderCoordinator
         AppendEvent(workOrderId, WorkOrderEventActions.Replied, actor, 0, ReplyNoteOf(status, note, members.Count));
         var closed = RecomputeClosure(workOrderId, actor.OccurredAt);
 
-        return new WorkOrderReplyResult { Cases = members.Count, WorkOrderClosed = closed, DaySync = daySync };
+        return new WorkOrderReplyResult
+        {
+            Cases = members.Count, WorkOrderClosed = closed, DaySync = daySync,
+            HostKeys = members.Select(m => HostNameKey.Of(m.HostName)).Distinct(StringComparer.Ordinal).ToList()
+        };
     }
 
     /// <summary>

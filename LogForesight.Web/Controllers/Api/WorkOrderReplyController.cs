@@ -34,6 +34,12 @@ public class WorkOrderReplyController : ControllerBase
     public ApiResponse<WorkOrderDueDateResultDto> ChangeDueDate(long id, [FromBody] WorkOrderDueDateRequest request) =>
         ApiResponse<WorkOrderDueDateResultDto>.Ok(_service.ChangeDueDate(id, request));
 
+    /// <summary>只讀：回覆彈窗要寫「幾台、幾件」而畫面手上只有各單的數字時用（跨單的同一台只算一台）</summary>
+    [SkipDataVersionBump]
+    [HttpPost("reply-scope")]
+    public ApiResponse<WorkOrderReplyScopeDto> ReplyScope([FromBody] WorkOrderReplyScopeRequest request) =>
+        ApiResponse<WorkOrderReplyScopeDto>.Ok(_service.Scope(request));
+
     [HttpPost("reply-many")]
     public ApiResponse<WorkOrderReplyManyResultDto> ReplyMany([FromBody] WorkOrderReplyManyRequest request) =>
         ApiResponse<WorkOrderReplyManyResultDto>.Ok(_service.ReplyMany(request));

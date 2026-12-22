@@ -977,6 +977,7 @@ a.lf-badge:hover { text-decoration: underline; }
     font-weight: 500;
     line-height: 1.4;
     cursor: pointer;
+    text-decoration: none; /* chip 也用在連結上（可開新分頁的篩選） */
     /* 名稱來自資料（主機群組名可能很長）：一般長度維持一行，比容器寬時才換行，不撐寬工具列 */
     white-space: normal;
     overflow-wrap: anywhere;

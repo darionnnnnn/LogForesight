@@ -262,6 +262,7 @@ GET	/api/work-orders/handler-groups	C=Assign|ViewAll;A=-	-	-	-	WorkOrderListCont
 GET	/api/work-orders/load-board	C=Assign|ViewAll;A=-	-	-	-	WorkOrderBoardController
 POST	/api/work-orders/preview	C=Assign;A=-	-	-	skipbump	WorkOrdersController
 POST	/api/work-orders/reply-many	C=Handle;A=-	-	-	-	WorkOrderReplyController
+POST	/api/work-orders/reply-scope	C=Handle;A=-	-	-	skipbump	WorkOrderReplyController
 GET	/api/work-orders/unread-count	C=Assign|ViewAll;A=-	-	-	-	WorkOrderListController
 GET	/api/work-orders/{id:long}	C=-;A=-	-	-	-	WorkOrderViewController
 POST	/api/work-orders/{id:long}/admin-close	C=Assign&Handle;A=-	-	-	-	WorkOrderAdminCloseController

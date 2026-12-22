@@ -397,6 +397,11 @@ export function hostCountText(row) {
     return `進行中 ${active} 台；${history}、${members} 件`;
 }
 
+/** 回覆對象的台數與件數：「台」是不重複主機、「件」是一台主機的一個問題；兩者相同時只寫台 */
+export function scopeCountText(hosts, cases) {
+    return hosts === cases ? `${hosts} 台` : `${hosts} 台、${cases} 件`;
+}
+
 /** 已執行時長「分:秒」（例如 12:05；超過一小時分鐘數照累加）。負值視為 0 */
 export function formatElapsed(ms) {
     const totalSeconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));

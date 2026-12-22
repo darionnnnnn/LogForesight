@@ -28,8 +28,8 @@ import {
     createPageSelection
 } from '../core/ui.js';
 import { metaLine, roleText, disclosure, fact, statusNote } from '../core/elements.js';
-import { formatDate, formatDateTime, statusBadge, workOrderClosedReasonText, originBadge, hostCountText } from '../core/format.js';
-import { openWorkOrderReplyModal, toastReplyResult, describeReplyRejection, orderMembersUrl, remainingActiveCount, caseIdsDraftKey } from './issue-status-reply.js';
+import { formatDate, formatDateTime, statusBadge, workOrderClosedReasonText, originBadge, hostCountText, scopeCountText } from '../core/format.js';
+import { openWorkOrderReplyModal, toastReplyResult, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, hostsPhrase, caseIdsDraftKey } from './issue-status-reply.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { copyText } from '../core/clipboard.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
@@ -614,7 +614,7 @@ const openAdminCloseModal = exclusive(buildAdminCloseModal);
  * caseIds 為空＝全部進行中主機（端點語意），此時 hostCount 帶實際台數；被拒（單已結案、成員已非進行中、單已改派）
  * 一樣重新載入單頭、成員表與時間軸，訊息與草稿由彈窗保留，403 改寫成含新處理人的說明。
  */
-function openMemberReply(caseIds, targetText, hostCount = caseIds.length, recurrenceHosts = null) {
+function openMemberReply(caseIds, targetText, hostCount = caseIds.length, recurrenceHosts = null, cases = hostCount) {
     // 復發主機數：指定成員的（成員表勾選、單一成員）由呼叫端以成員自己的 isRecurrence 數好傳入；整張單回覆取單頭的數字；
     // 指定成員卻沒給數字就不提示（不拿單頭的數字近似——單頭有復發不代表這一台是）
     const recurrenceInReply = recurrenceHosts
@@ -627,6 +627,7 @@ function openMemberReply(caseIds, targetText, hostCount = caseIds.length, recurr
         targetText,
         draftKey: caseIdsDraftKey(workOrderId, caseIds),
         aiContext: { issueLabel: currentDetail.issueLabel, hostCount },
+        cases,
         reuseIssueKey: currentDetail.issueKey || null,
         // 對象是全部進行中主機時，彈窗內可切換成「只回覆部分主機」（面板挑的 caseId 以第二個參數傳回）
         picker: caseIds.length === 0
@@ -634,7 +635,8 @@ function openMemberReply(caseIds, targetText, hostCount = caseIds.length, recurr
             : undefined,
         partialTarget: caseIds.length > 0,
         followUp: {
-            remaining: () => remainingActiveCount(workOrderId),
+            remaining: () => remainingActiveScope(workOrderId),
+            restScope: excludeCaseIds => replyScope([workOrderId], excludeCaseIds, { silent: true }),
             // context.batch＝同表單的兩次送出，成功訊息由彈窗合併成一則
             submitRest: async (payload, context) => {
                 const result = await api.post(`/api/work-orders/${workOrderId}/reply`, { caseIds: [], ...payload }, { silent: true });
@@ -750,7 +752,8 @@ function renderActions(detail, user) {
                 return;
             }
             if (activeCount > 1) {
-                openMemberReply([], `全部進行中主機（${activeCount} 台）`, activeCount);
+                const hosts = detail.replyableHosts;
+                openMemberReply([], `全部進行中主機（${scopeCountText(hosts, activeCount)}）`, hosts, null, activeCount);
                 return;
             }
             const params = new URLSearchParams({ status: 'active', page: '1', pageSize: '1' });
@@ -1174,7 +1177,8 @@ memberReplyBtn.addEventListener('click', () => {
     if (selectedCaseIds.size === 0) return;
     const caseIds = [...selectedCaseIds.keys()];
     const recurrenceHosts = [...selectedCaseIds.values()].filter(item => item?.isRecurrence).length;
-    openMemberReply(caseIds, `選取的 ${caseIds.length} 台主機`, caseIds.length, recurrenceHosts);
+    const picked = { hosts: distinctHosts([...selectedCaseIds.values()]), cases: caseIds.length };
+    openMemberReply(caseIds, hostsPhrase('選取的', picked), picked.hosts, recurrenceHosts, picked.cases);
 });
 
 memberCsvBtn.addEventListener('click', async () => {

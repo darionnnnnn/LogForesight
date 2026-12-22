@@ -184,6 +184,9 @@ public sealed class WorkOrderReplyResult
 {
     public int Cases { get; set; }
 
+    /// <summary>本次寫入成員的不重複主機鍵（呼叫端算「幾台」，跨單回覆時取聯集）</summary>
+    public IReadOnlyList<string> HostKeys { get; set; } = Array.Empty<string>();
+
     /// <summary>回覆後成員全結案、單因而結案</summary>
     public bool WorkOrderClosed { get; set; }
 

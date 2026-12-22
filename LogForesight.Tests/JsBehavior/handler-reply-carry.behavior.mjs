@@ -87,12 +87,18 @@ function makeContext(members) {
     const createPageSelectionSource = extractSelection(uiSource, 'export function createPageSelection(');
     const replySource = fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js', 'pages', 'issue-status-reply.js'), 'utf8').replaceAll('\r\n', '\n');
     const caseIdsDraftKeySource = extractFrom(replySource, 'export function caseIdsDraftKey(').replace('export function', 'function');
+    const formatSource = fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js', 'core', 'format.js'), 'utf8').replaceAll('\r\n', '\n');
+    const scopeSources = [
+        extractFrom(formatSource, 'export function scopeCountText('),
+        extractFrom(replySource, 'export function distinctHosts(')
+    ].map(source => source.replace('export function', 'function')).join('\n');
 
     const replyableCountSource = extractFrom(statusesSource, 'export function replyableCount(').replace('export function', 'function');
     const code = `
 ${replyableCountSource}
 ${createPageSelectionSource}
 ${caseIdsDraftKeySource}
+${scopeSources}
 let lastMembersUrl = null;
 const pendingReplyCarry = new Map();
 const rows = new Map();
@@ -159,7 +165,8 @@ const openWholeOrderReply = ${openWholeOrderReply};
 const rejectedReply = ${rejectedReply};
 const replyFollowUp = ${replyFollowUp};
 const orderMembersUrl = (id, { status, page, pageSize, hostNames }) => '/api/work-orders/' + id + '/members?status=' + status + '&page=' + page + '&pageSize=' + pageSize + (hostNames || []).map(n => '&hostName=' + n).join('');
-const remainingActiveCount = async () => 7;
+const remainingActiveScope = async () => ({ hosts: 7, cases: 7 });
+const replyScope = async () => ({ hosts: 0, cases: 0 });
 const replyOrder = ${replyOrder.toString().replace(/^async function replyOrder/, 'async function replyOrder')};
 
 function renderTable(container, { columns, rows: items }) {
@@ -222,7 +229,7 @@ return { handled: () => [...handledOrderIds], posts, toasts, replyToasts, refres
 // 下一張沿用上一張的結論與說明：多台單的整單彈窗帶 initialStatus／previousNote，且有「送出並回覆下一張」
 async function nextMultiHostReplyCarriesStatusAndNote() {
     const context = makeContext();
-    const row = { workOrderId: 50, counts: { active: 2, total: 2 }, issueLabel: '問題 A' };
+    const row = { workOrderId: 50, counts: { active: 2, total: 2 }, replyableHosts: 2, issueLabel: '問題 A' };
     context.register(row);
     const carry = { status: 'in_progress', note: '上一張說明' };
 
@@ -238,7 +245,7 @@ async function nextMultiHostReplyCarriesStatusAndNote() {
 // 手動點列上的「回覆」（carry 為 null）不可沿用任何上一張的內容
 async function manualReplyDoesNotCarry() {
     const context = makeContext();
-    const row = { workOrderId: 51, counts: { active: 2, total: 2 }, issueLabel: '問題 B' };
+    const row = { workOrderId: 51, counts: { active: 2, total: 2 }, replyableHosts: 2, issueLabel: '問題 B' };
     context.register(row);
     await context.replyOrder(row, { status: 'in_progress', note: '只准下一張使用' });
     context.clearLastModal();
@@ -251,14 +258,14 @@ async function manualReplyDoesNotCarry() {
 // 列上「回覆」：1 台開單台彈窗、20 台開整單彈窗且送出的 caseIds 為空（端點語意＝全部進行中）、0 台不開彈窗
 async function rowReplyOpensModalForOneManyAndZero() {
     const one = makeContext();
-    const oneRow = { workOrderId: 60, counts: { active: 1, total: 1 }, issueLabel: '問題' };
+    const oneRow = { workOrderId: 60, counts: { active: 1, total: 1 }, replyableHosts: 1, issueLabel: '問題' };
     one.register(oneRow);
     await one.replyOrder(oneRow, null);
     assert(one.getLastModal(), '1 台開彈窗');
     assert(one.getLastModal().targetText.includes('SRV-A'));
 
     const many = makeContext();
-    const manyRow = { workOrderId: 61, counts: { active: 20, total: 20 }, issueLabel: '問題' };
+    const manyRow = { workOrderId: 61, counts: { active: 20, total: 20 }, replyableHosts: 20, issueLabel: '問題' };
     many.register(manyRow);
     await many.replyOrder(manyRow, null);
     const modal = many.getLastModal();
@@ -275,7 +282,7 @@ async function rowReplyOpensModalForOneManyAndZero() {
     assert.deepEqual(many.replyToasts[0].payload, { status: 'resolved', note: null, dueDate: null }, '成功訊息拿得到結論');
 
     const none = makeContext();
-    const noneRow = { workOrderId: 62, counts: { active: 0, total: 5 }, issueLabel: '問題' };
+    const noneRow = { workOrderId: 62, counts: { active: 0, total: 5 }, replyableHosts: 0, issueLabel: '問題' };
     none.register(noneRow);
     await none.replyOrder(noneRow, null);
     assert.equal(none.getLastModal(), null, '0 台不開彈窗');
@@ -285,7 +292,7 @@ async function rowReplyOpensModalForOneManyAndZero() {
 // 被拒（403／400）：重新載入摘要與清單；單張單的 403 回傳含新處理人的說明，其他沿用伺服器訊息
 async function rejectedReplyRefreshesListAndNamesHandler() {
     const context = makeContext();
-    const row = { workOrderId: 70, counts: { active: 20, total: 20 }, issueLabel: '問題' };
+    const row = { workOrderId: 70, counts: { active: 20, total: 20 }, replyableHosts: 20, issueLabel: '問題' };
     context.register(row);
     await context.replyOrder(row, null);
     const modal = context.getLastModal();
@@ -305,7 +312,7 @@ async function rejectedReplyRefreshesListAndNamesHandler() {
 // 只剩一台進行中、而且在停用主機上：counts.active 是 0，但回覆端點與成員清單都涵蓋它——要當單台直接開回覆，標題寫對台
 async function singleActiveOnDisabledHostOpensSingleReply() {
     const context = makeContext([{ caseId: 601, issueKey: 'issue-d', hostName: 'SRV-OFF', hostDisabled: true, status: 'active', closedAt: null }]);
-    const row = { workOrderId: 60, counts: { active: 0, activeOnDisabledHosts: 1, total: 1 }, issueLabel: '問題 D' };
+    const row = { workOrderId: 60, counts: { active: 0, activeOnDisabledHosts: 1, total: 1 }, replyableHosts: 1, issueLabel: '問題 D' };
     context.register(row);
 
     await context.replyOrder(row, null);
@@ -323,7 +330,7 @@ async function oneActivePlusOneDisabledOpensWholeOrderModal() {
         { caseId: 701, issueKey: 'issue-e', hostName: 'SRV-ON', status: 'active', closedAt: null },
         { caseId: 702, issueKey: 'issue-e', hostName: 'SRV-OFF', hostDisabled: true, status: 'active', closedAt: null }
     ]);
-    const row = { workOrderId: 70, counts: { active: 1, activeOnDisabledHosts: 1, total: 2 }, issueLabel: '問題 E' };
+    const row = { workOrderId: 70, counts: { active: 1, activeOnDisabledHosts: 1, total: 2 }, replyableHosts: 2, issueLabel: '問題 E' };
     context.register(row);
 
     await context.replyOrder(row, null);
@@ -337,7 +344,7 @@ async function oneActivePlusOneDisabledOpensWholeOrderModal() {
 // 整單彈窗提供「只回覆部分主機」面板與「其餘 N 台」續問：面板只取進行中成員、勾選的 caseId 以第二個參數送出、續問以空 caseIds 送出
 async function wholeOrderModalOffersPartialPickAndRest() {
     const context = makeContext();
-    const row = { workOrderId: 80, counts: { active: 20, total: 20 }, issueLabel: '問題' };
+    const row = { workOrderId: 80, counts: { active: 20, total: 20 }, replyableHosts: 20, issueLabel: '問題' };
     context.register(row);
     await context.replyOrder(row, null);
     const modal = context.getLastModal();
@@ -351,7 +358,7 @@ async function wholeOrderModalOffersPartialPickAndRest() {
     await modal.submit({ status: 'resolved', note: null, dueDate: null });
     assert.deepEqual(context.posts.at(-1).body.caseIds, [], '沒切換面板仍是全部進行中');
 
-    assert.equal(await modal.followUp.remaining({}), 7);
+    assert.deepEqual(await modal.followUp.remaining({}), { hosts: 7, cases: 7 });
     await modal.followUp.submitRest({ status: 'resolved', note: 'x', dueDate: null });
     assert.deepEqual(context.posts.at(-1).body, { caseIds: [], status: 'resolved', note: 'x', dueDate: null }, '其餘以 caseIds 為空送出（不新增請求欄位）');
     assert.equal(context.posts.at(-1).options.silent, true);
@@ -364,7 +371,7 @@ async function memberReplyUsesActiveCountAndSortedDraftKey() {
         { caseId: 'a-guid', issueKey: 'k', hostName: 'SRV-A', status: 'active', closedAt: null }
     ];
     const context = makeContext(members);
-    const row = { workOrderId: 90, counts: { active: 2, closed: 3, total: 5 }, issueLabel: '問題' };
+    const row = { workOrderId: 90, counts: { active: 2, closed: 3, total: 5 }, replyableHosts: 2, issueLabel: '問題' };
     const { tr } = context.register(row);
     tr.click();
     await context.waitForLoad();
@@ -386,7 +393,7 @@ async function memberReplyUsesActiveCountAndSortedDraftKey() {
 // 整單彈窗：部分主機結案後直接接下一張、單仍有進行中主機時不標成已處理（「下一張」之後仍能回到這張）
 async function wholeOrderNextWithRemainderStaysUnhandled() {
     const context = makeContext();
-    const row = { workOrderId: 91, counts: { active: 5, total: 5 }, issueLabel: '問題' };
+    const row = { workOrderId: 91, counts: { active: 5, total: 5 }, replyableHosts: 5, issueLabel: '問題' };
     context.register(row);
     await context.replyOrder(row, null);
     const modal = context.getLastModal();
