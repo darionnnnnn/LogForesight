@@ -31,6 +31,12 @@ public class HandlerReplyCarryBehaviorTests
     [InlineData("wholeOrderModalOffersPartialPickAndRest")]
     [InlineData("memberReplyUsesActiveCountAndSortedDraftKey")]
     [InlineData("wholeOrderNextWithRemainderStaysUnhandled")]
+    [InlineData("nextWrapsToEarlierOnSamePage")]
+    [InlineData("nextFindsEarlierPageAfterLaterPages")]
+    [InlineData("nextPrefersRowsJoinedByRefresh")]
+    [InlineData("nextRequestsEachPageAtMostOnce")]
+    [InlineData("nextSaysCheckedRemainInsteadOfAllDone")]
+    [InlineData("nextStopsWhenFilterChangesWhileSearching")]
     public void 列上回覆入口與下一張carry行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

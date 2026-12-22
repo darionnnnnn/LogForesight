@@ -355,6 +355,8 @@ function applyFlag(flag, { status = null } = {}) {
 const ordersGuard = createSeqGuard();
 /** 空狀態補查的請求序號：重畫、換頁後，過期的回應不得寫回畫面 */
 const emptyHintGuard = createSeqGuard();
+/** 使用者改篩選或換頁時遞增：進行中的「下一張」搜尋就此作廢，不開舊條件下的單 */
+const nextOrderGuard = createSeqGuard();
 
 function ordersUrl() {
     const pageSize = loadPageSize('handler-work-orders');
@@ -604,10 +606,12 @@ function renderOrders(data) {
         totalPages: Math.ceil(data.total / data.pageSize),
         pageSize: data.pageSize,
         onPage: newPage => {
+            nextOrderGuard.next();
             orderPage = newPage;
             guardLoad(ordersEl, loadOrders);
         },
         onPageSize: newSize => {
+            nextOrderGuard.next();
             savePageSize('handler-work-orders', newSize);
             orderPage = 1;
             guardLoad(ordersEl, loadOrders);
@@ -863,10 +867,11 @@ function isNextCandidate(row, fromId) {
 }
 
 /**
- * 下一張＝目前清單排序中本張之後第一張候選；本頁沒有 → 等就地更新完，先看補進本頁的單，
- * 再換下一頁取第一張；都沒有就告知處理完。
+ * 下一張依序找：本頁後面 → 就地更新後補進本頁的 → 後面各頁 → 第 1 頁起到原本那頁（每頁最多讀一次）。
+ * 都沒有候選時，還有勾選的單就指向批次回覆，否則告知處理完。
  */
 async function openNextOrder(fromId, carry) {
+    const turn = nextOrderGuard.next();
     const index = currentRows.findIndex(r => r.workOrderId === fromId);
     const seen = new Set(currentRows.map(r => r.workOrderId));
     const next = currentRows.slice(index + 1).find(r => isNextCandidate(r, fromId));
@@ -876,22 +881,32 @@ async function openNextOrder(fromId, carry) {
     }
 
     await lastRefresh;
+    if (!nextOrderGuard.isCurrent(turn)) return;
     const joined = currentRows.find(r => !seen.has(r.workOrderId) && isNextCandidate(r, fromId));
     if (joined) {
         replyOrder(joined, carry);
         return;
     }
 
-    for (let page = orderPage + 1; page <= orderTotalPages; page++) {
-        orderPage = page;
-        await guardLoad(ordersEl, loadOrders);
-        const first = currentRows.find(r => isNextCandidate(r, fromId));
-        if (first) {
-            replyOrder(first, carry);
+    const startPage = orderPage;
+    const pages = [];
+    for (let page = startPage + 1; page <= orderTotalPages; page++) pages.push(page);
+    for (let page = 1; page <= startPage; page++) pages.push(page);
+    for (const page of pages) {
+        if (page !== orderPage) {
+            orderPage = page;
+            let loaded = false;
+            await guardLoad(ordersEl, async () => { await loadOrders(); loaded = true; });
+            if (!loaded || !nextOrderGuard.isCurrent(turn)) return;
+        }
+        const found = currentRows.find(r => isNextCandidate(r, fromId));
+        if (found) {
+            replyOrder(found, carry);
             return;
         }
     }
-    toast('清單中的交辦單都已處理完', 'info');
+    const checked = [...selectedOrderIds].filter(id => id !== fromId && !handledOrderIds.has(id)).length;
+    toast(checked > 0 ? `其餘 ${checked} 張已勾選，請用批次回覆` : '清單中的交辦單都已處理完', 'info');
 }
 
 // ── 期限就地修改 ───────────────────────────────────────────────────────────
@@ -1400,6 +1415,7 @@ function orderIssueCell(row) {
 
 /** 篩選、排序、只看暫停變更：回第一頁並清除全部勾選（勾選是對「這個條件下的清單」做的） */
 const onOrderFilterChange = () => {
+    nextOrderGuard.next();
     orderPage = 1;
     const hadSelection = selectedOrderIds.size > 0;
     selectedOrderIds.clear();
