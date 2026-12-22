@@ -871,6 +871,11 @@ a.lf-calendar__cell:focus-visible {
 /* 列印：紙上沒有「點了展開」，佐證層一律印出（內容一字不減）；收合區見 layout.css 的 .lf-disclosure-target */
 @media print {
     #detail-issues tr.lf-row-detail.d-none { display: table-row !important; }
+    /* 印出末列明細後，「看得到的末列」是它而不是主列：主列補回分界、末列明細不留底線 */
+    #detail-issues .table > tbody > tr:has(+ tr.lf-row-detail.d-none:last-child) > :is(td, th) {
+        border-bottom: var(--bs-border-width) solid var(--lf-border);
+    }
+    #detail-issues .table > tbody > tr.lf-row-detail.d-none:last-child > :is(td, th) { border-bottom: none; }
 }
 
 /* 分節標頭的「全部展開」靠右 */

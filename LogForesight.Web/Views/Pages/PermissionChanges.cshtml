@@ -14,16 +14,16 @@
 <div class="lf-toolbar">
     <form id="filter-form" class="lf-toolbar__row">
         <div class="lf-toolbar__search">
-            <input type="search" class="form-control form-control-sm" id="filter-keyword"
+            <input type="search" class="form-control form-control-sm" id="filter-keyword" aria-label="搜尋權限異動"
                    placeholder="搜尋主機、帳號、對象、說明" autocomplete="off" />
         </div>
         <div class="lf-toolbar__field position-relative lf-minw-lg">
-            <input type="text" class="form-control form-control-sm" id="filter-subnet"
+            <input type="text" class="form-control form-control-sm" id="filter-subnet" aria-label="網段"
                    placeholder="網段，例：192.168.1.0/24" autocomplete="off" />
             <div class="invalid-feedback" id="filter-subnet-feedback"></div>
         </div>
         <div class="lf-toolbar__field lf-minw-xs">
-            <select class="form-select form-select-sm" id="filter-source">
+            <select class="form-select form-select-sm" id="filter-source" aria-label="來源">
                 <option value="">全部來源</option>
                 <option value="本機監控">本機監控</option>
                 <option value="NetIQ 事件">NetIQ 事件</option>

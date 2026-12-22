@@ -40,10 +40,10 @@ async function load() {
     renderLoading(document.getElementById('user-closed-work'), 2);
     renderLoading(document.getElementById('user-assignment-history'), 3);
 
-    // 兩支端點平行取：detail 查無此人會 404，workload 也會，錯誤由 api.js 統一顯示
+    // 兩支端點平行取：detail 查無此人會 404，workload 也會，訊息由 guardLoad 呈現一次
     const [detail, workload, me] = await Promise.all([
-        api.get(`/api/admin/users/${userId}/detail`),
-        api.get(workloadUrl(1, 1)),
+        api.get(`/api/admin/users/${userId}/detail`, { silent: true }),
+        api.get(workloadUrl(1, 1), { silent: true }),
         getCurrentUser()
     ]);
     currentUser = me;
@@ -432,10 +432,9 @@ function sectionLabel(text) {
     return div;
 }
 
-// backLink 只在 404 時出現（體檢 M1）：使用者打錯 id 或該帳號已被刪除時，
-// 「請重新整理再試」永遠不會成功，要給的是回得去的出口
+// 使用者打錯 id 或該帳號已被刪除時，重試永遠不會成功：整頁只留說明與回得去的出口
 guardLoad([
     document.getElementById('user-visible-hosts'),
     document.getElementById('user-open-work'),
     document.getElementById('user-assignment-history')
-], load, { backLink: { href: '/admin/users', text: '返回使用者清單' } });
+], load, { page: document.getElementById('user-detail'), backLink: { href: '/admin/users', text: '返回使用者清單' } });

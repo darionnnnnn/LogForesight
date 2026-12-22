@@ -1332,7 +1332,7 @@ function backLinkFor(user) {
 
 async function guardedLoadAll() {
     const user = await getCurrentUser().catch(() => null);
-    await guardLoad([headerContainer, membersContainer, timelineContainer], loadAll, { backLink: backLinkFor(user) });
+    await guardLoad([headerContainer, membersContainer, timelineContainer], loadAll, { page: rootEl, backLink: backLinkFor(user) });
 }
 
 function init() {

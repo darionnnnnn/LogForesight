@@ -652,6 +652,7 @@ function currentMemberRow(member) {
     box.type = 'checkbox';
     box.className = 'form-check-input lf-current-member';
     box.dataset.hostId = String(member.hostId);
+    box.setAttribute('aria-label', `選取 ${member.hostName}`);
     box.checked = selectedCurrent.has(member.hostId);
     box.addEventListener('change', () => {
         // 勾選存在記憶體：跨頁保留，連同 otherGroupCount（切頁後仍能算「將未分組」）
@@ -820,6 +821,7 @@ function memberCheckbox(candidate) {
     box.type = 'checkbox';
     box.className = 'form-check-input';
     box.dataset.hostId = String(candidate.hostId);
+    box.setAttribute('aria-label', `選取 ${candidate.hostName}`);
     box.checked = !candidate.alreadyInTarget && selectedAdd.has(candidate.hostId);
     box.disabled = candidate.alreadyInTarget;
     box.title = candidate.alreadyInTarget ? '已在本群組' : '';
@@ -933,6 +935,7 @@ function renderDispatchPoolToggle(group) {
     input.type = 'checkbox';
     input.className = 'form-check-input';
     input.checked = !!group.dispatchPool;
+    input.setAttribute('aria-label', `派工池：${group.groupName}`);
 
     if (group.builtin) {
         input.disabled = true;
