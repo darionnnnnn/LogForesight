@@ -14,6 +14,11 @@ public class FocusFirstBehaviorTests
     [InlineData("layout-alerts.behavior.mjs", "fourAlertsExpandShowsAllAndSurvivesRerender")]
     [InlineData("layout-alerts.behavior.mjs", "setupGuideOnlyOnDashboard")]
     [InlineData("layout-alerts.behavior.mjs", "returnToWizardOnTargetPage")]
+    [InlineData("host-detail-issues.behavior.mjs", "nineShowsAll")]
+    [InlineData("host-detail-issues.behavior.mjs", "tenShowsAll")]
+    [InlineData("host-detail-issues.behavior.mjs", "elevenShowsTenAndButton")]
+    [InlineData("host-detail-issues.behavior.mjs", "sortTakesNewFirstTen")]
+    [InlineData("host-detail-issues.behavior.mjs", "showAllStaysAfterSort")]
     public void 前端行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");
