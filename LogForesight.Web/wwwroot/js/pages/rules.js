@@ -51,6 +51,7 @@ const restoreModal = new bootstrap.Modal(document.getElementById('restore-modal'
 const suppressModal = new bootstrap.Modal(document.getElementById('suppress-modal'));
 
 let rules = [];
+let ruleIdFollowsFields = false;   // 新增規則且 Id 未被手動改過
 let suppressions = [];
 let editingRule = null;
 let templateSourceRuleId = null; // 以此為範本建立時的來源規則 Id（回饋十五輪 R4）；非範本模式為 null
@@ -635,9 +636,10 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
             : `新增${platformLabel}規則`;
     document.getElementById('rule-id').value = asTemplate ? suggestCustomId(rule.id) : (rule?.id ?? 'custom-');
     document.getElementById('rule-id').disabled = !isNew;   // Id 是穩定識別鍵，建立後不可改
-    document.getElementById('rule-id-hint').textContent = isNew
-        ? '新規則必須以 custom- 開頭。'
-        : 'Id 一經建立即不可變更（seed 同步與抑制設定都靠它比對）。';
+    ruleIdFollowsFields = isNew && !asTemplate;
+    document.getElementById('rule-id-hint').textContent = !isNew
+        ? 'Id 一經建立即不可變更（seed 同步與抑制設定都靠它比對）。'
+        : asTemplate ? '系統帶入，可修改；新規則必須以 custom- 開頭。' : '新規則必須以 custom- 開頭。';
 
     document.getElementById('rule-source').value = rule?.sourcePattern ?? '';
     document.getElementById('rule-event-ids').value = rule?.eventIds.join(', ') ?? '';
@@ -694,12 +696,26 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
     ruleModal.show();
 }
 
-/** builtin Id 慣例是 builtin-xxx（見 KnownIssueSeed）——去掉前綴、換成 custom- 當預設建議值，
- * 使用者仍可自行改，只是不必從空白開始想名字。Id 欄位在範本模式下未鎖定，重複時走既有的
- * 「Id 重複」驗證錯誤，不需要在這裡另外查重。 */
+/** 預設建議的規則 Id：builtin Id 慣例是 builtin-xxx（見 KnownIssueSeed），去掉前綴換成 custom-；
+ * 與既有規則重複時加序號。使用者仍可自行改。 */
 function suggestCustomId(originalId) {
     const stripped = originalId.startsWith('builtin-') ? originalId.slice('builtin-'.length) : originalId;
-    return `custom-${stripped}`;
+    const taken = new Set(rules.map(r => r.id.toLowerCase()));
+    const stem = `custom-${stripped}`;
+    let id = stem;
+    for (let n = 2; taken.has(id.toLowerCase()); n++) id = `${stem}-${n}`;
+    return id;
+}
+
+/** 新增規則時由比對欄位推出的 Id（來源＋事件編號；各平台取自己的欄位），還沒填就只有前綴 */
+function suggestRuleId(platform) {
+    const value = id => document.getElementById(id).value;
+    const parts = platform === 'prtg' ? [value('rule-prtg-code')]
+        : platform === 'linux' ? [value('rule-program'), value('rule-event-name')]
+        : [value('rule-source'), value('rule-event-ids').split(',')[0]];
+    const stem = parts.map(p => p.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+        .filter(Boolean).join('-').slice(0, 80);
+    return stem ? suggestCustomId(stem) : 'custom-';
 }
 
 /** 依平台顯示/隱藏比對欄位區塊（Windows：來源+Event ID；Linux：Program+事件名+訊息子字串） */
@@ -816,6 +832,18 @@ document.getElementById('rule-prtg-trend-clear').addEventListener('click', () =>
     diskPreviewOffset = 0;
     clearDiskPreview('預覽結果已清除。');
 });
+
+document.getElementById('rule-form').addEventListener('input', followRuleId);
+
+/** Id 跟著比對欄位帶入，使用者自己改過 Id 之後就不再覆蓋 */
+function followRuleId(event) {
+    if (event.target.id === 'rule-id') ruleIdFollowsFields = false;
+    if (!ruleIdFollowsFields) return;
+    const id = suggestRuleId(currentPlatform);
+    document.getElementById('rule-id').value = id;
+    document.getElementById('rule-id-hint').textContent = id === 'custom-'
+        ? '新規則必須以 custom- 開頭。' : '系統帶入，可修改；新規則必須以 custom- 開頭。';
+}
 
 document.getElementById('rule-form').addEventListener('input', event => {
     if (event.target.id === 'rule-disk-preview-days' || event.target.id === 'rule-disk-preview-limit') {

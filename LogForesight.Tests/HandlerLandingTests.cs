@@ -91,6 +91,21 @@ public class HandlerLandingTests : IDisposable
     }
 
     [Fact]
+    public async Task 登入API_回應自己的Email_沒有就是null()
+    {
+        var users = new FakeUserStore();
+        var groups = new FakeUserGroupStore();
+        users.Upsert(new WebUser { Account = "DOMAIN\\mail", Email = "mail@example.test" });
+        users.Upsert(new WebUser { Account = "DOMAIN\\nomail" });
+
+        var with = await LoginJson(LoginController(users, groups), "DOMAIN\\mail");
+        var without = await LoginJson(LoginController(users, groups), "DOMAIN\\nomail");
+
+        Assert.Equal("mail@example.test", with.GetProperty("email").GetString());
+        Assert.Equal(JsonValueKind.Null, without.GetProperty("email").ValueKind);
+    }
+
+    [Fact]
     public async Task 登入API_是否為主機負責人_決定ownsAnyHost()
     {
         var users = new FakeUserStore();

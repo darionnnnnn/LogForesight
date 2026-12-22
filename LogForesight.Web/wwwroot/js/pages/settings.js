@@ -3,7 +3,8 @@
  * 單一表單、單一 PUT，三個卡片對應同一份 SystemSettingsDto。
  */
 
-import { api } from '../core/api.js';
+import { api, getCurrentUser } from '../core/api.js';
+import { adBaseDn, clearPrefill, prefill, siteUrlSuggestion } from '../core/form-assist.js';
 import { renderAlertToolsTable } from '../core/alert-tools-table.js';
 import {
     toast, withBusy, trackUnsaved, bindTabs, showTab, icon, confirmAction, renderTable, collectLines,
@@ -81,6 +82,7 @@ const DISPLAY_MODES = [
 const DAY_RISK_LEVELS = ['高', '中', '低'];
 
 let current = null;
+let currentUser = null;   // 收件人帶入登入者 email 用
 
 /**
  * 載入指示掛在「最後更新」那行（回饋第 45 輪 B7）：本頁是一整片表單，不能拿骨架列
@@ -94,7 +96,7 @@ async function load() {
 }
 
 async function loadSettings() {
-    current = await api.get('/api/admin/settings');
+    [current, currentUser] = await Promise.all([api.get('/api/admin/settings'), getCurrentUser()]);
     applySettings(current);
     loadBackfillStatus();   // 獨立打，失敗靜默、不阻塞其餘欄位（見函式註解）
     loadAiUsage();          // 獨立打，失敗靜默（見函式註解）
@@ -118,6 +120,18 @@ function applySettings(settings) {
     renderBrandFields(settings);
     loadGuardFields(settings);
     renderUpdatedAt(document.getElementById('settings-updated'), settings);
+    prefillDerivedDefaults();
+}
+
+/** 整頁套用已存值之後，替沒存過的欄位帶入系統推得出的值 */
+function prefillDerivedDefaults() {
+    for (const [id, value] of [['site-base-url', siteUrlSuggestion()], ['mail-recipients', currentUser?.email]]) {
+        const input = document.getElementById(id);
+        clearPrefill(input);
+        prefill(input, value);
+    }
+    // 查詢基準 DN 只在使用者輸入 AD 伺服器時推算（既有站台刻意留空＝查整個網域，不能開頁就改）
+    clearPrefill(document.getElementById('ad-search-base'));
 }
 
 // 按鈕反白樣式沿用風險日詳情頁的嚴重度篩選鈕（record-detail.js renderSeverityFilter），
@@ -262,7 +276,7 @@ function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiK
         setHint(providerHint, '');
         baseUrlWrap.classList.remove('d-none');
         baseUrlLabel.textContent = 'API 位址';
-        baseUrlInput.placeholder = 'http://localhost:8080';
+        baseUrlInput.placeholder = '例如 http://localhost:8080';
         setHint(baseUrlHint, '留空會停用 AI 分析與加值功能。');
         modelWrap.classList.remove('d-none');
         modelLabel.textContent = '模型名稱';
@@ -1935,6 +1949,8 @@ document.getElementById('ai-output-price')?.addEventListener('input', calcAndRen
 // AD 生效狀態同樣即時反映目前欄位內容，不必先儲存
 document.getElementById('ad-auth-enabled')?.addEventListener('change', renderAdStatus);
 document.getElementById('ad-servers')?.addEventListener('input', renderAdStatus);
+document.getElementById('ad-servers')?.addEventListener('input', event =>
+    prefill(document.getElementById('ad-search-base'), adBaseDn(event.target.value)));
 bindBrandIcon();
 // #settings-tabs 在 <form> 外面，切頁籤的點擊不會冒泡進表單的 trackUnsaved 監聽器，
 // 不需要額外排除——見 activateTabForElement 的說明
