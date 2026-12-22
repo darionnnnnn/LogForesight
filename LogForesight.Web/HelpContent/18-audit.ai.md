@@ -97,6 +97,8 @@
 ### 1. 篩選表單（`#audit-filter`）
 - `#audit-from`：起始日期輸入框（`<input type="date">`），預設值為 6 天前之本地日期（`toLocalDateString`）。
 - `#audit-to`：結束日期輸入框（`<input type="date">`），預設值為今日之本地日期。後端在查詢時會自動將結束時間擴充為 `parsedTo.AddDays(1).AddSeconds(-1)`（即當日 23:59:59），確保當天產生的所有紀錄均可被查出。
+- `#btn-audit-all-dates`：「不限日期」鈕，清空起訖日期並重查（沒給起日而有其他篩選條件時查近 90 天）。
+- `#audit-hide-logins`：「隱藏登入成功與登出」勾選框，預設勾選；送 `excludeActions=login,logout`。登入失敗與登入節流事件照常列出；同時在「動作」指定了項目時以指定的動作為準。網址帶 `from`、`to`、`actions` 或 `result` 時，這個勾選與近 7 天預設都不套用。
 - `#audit-actions`：動作多選下拉選單（`<select multiple size="1">`），於初始化時向 `GET /api/audit/actions` 載入全量動作代碼與中文名稱。
 - `#audit-result`：結果下拉選單，選項包含：
   - `""`（全部）

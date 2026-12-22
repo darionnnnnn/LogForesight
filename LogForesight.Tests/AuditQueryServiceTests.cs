@@ -1,4 +1,4 @@
-using LogForesight.Web.Services;
+﻿using LogForesight.Web.Services;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -69,6 +69,20 @@ public class AuditQueryServiceTests : IDisposable
             userId: null, actions: null, targetKind: null, result: null);
 
         Assert.Single(顛倒.Data!.Items);
+    }
+
+    [Fact]
+    public void Controller_excludeActions參數排除指定動作()
+    {
+        _store.Append(new AuditEntry { Action = "login", OccurredAt = DateTime.Today, Account = "DOMAIN\\alice" });
+        _store.Append(new AuditEntry { Action = "host_update", OccurredAt = DateTime.Today, Account = "DOMAIN\\alice" });
+        var controller = new LogForesight.Web.Controllers.Api.AuditController(_service);
+
+        var response = controller.Query(
+            from: null, to: null, userId: null, actions: null, targetKind: null, result: null,
+            excludeActions: "login,logout");
+
+        Assert.Equal("host_update", Assert.Single(response.Data!.Items).Action);
     }
 
     /// <summary>

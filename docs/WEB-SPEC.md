@@ -3628,6 +3628,9 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   上方有「搜尋動作」輸入框，名稱或代碼包含關鍵字即顯示，已勾選的選項搜尋時一律保留，整組都隱藏時連標題一起隱藏。分組只影響呈現，動作代碼與名稱仍由 `GET api/audit/actions` 提供。
 - API：`GET api/audit?from=&to=&userId=&actions=&targetKind=&result=&dir=&page=&pageSize=`、
   `GET api/audit/actions`（動作代碼與中文名稱對照）
+- **預設檢視**：進頁帶近 7 天的起訖日期，並勾選「隱藏登入成功與登出」（送 `excludeActions=login,logout`；登入失敗照常列出）。
+  同時指定了動作時以指定的動作為準（不套用排除）。取消勾選就看得到登入與登出；「不限日期」一鍵清空起訖日期。
+  網址帶 `from`、`to`、`actions` 或 `result` 進來時兩項預設都不套用。排除條件與其他篩選條件同一路徑：總筆數與分頁以排除後為準，沒給起日時查近 90 天。
 
 ## 10. 資料模型與儲存層
 

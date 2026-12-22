@@ -1,4 +1,4 @@
-using Xunit;
+﻿using Xunit;
 
 namespace LogForesight.Tests;
 
@@ -185,6 +185,53 @@ public class AuditLogStorePageTests : IDisposable
         var result = store.Query(new AuditQuery { UserId = null, Actions = new List<string> { "login" }, Ascending = true });
 
         Assert.Equal(new long[] { 1, 2, 3 }, result.Items.Select(e => e.AuditId));
+    }
+
+    // ── 排除動作 ─────────────────────────────────────────────────────────────
+
+    private static readonly List<string> LoginNoise = new() { AuditActions.Login, AuditActions.Logout };
+
+    /// <summary>排除登入成功與登出；登入失敗保留；總筆數與分頁以排除後為準</summary>
+    [Fact]
+    public void Query_排除動作_登入失敗保留且總筆數與分頁一致()
+    {
+        var store = CreateStore();
+        foreach (var action in new[] { "login", "host_update", "logout", "login_failed", "login", "rule_update" })
+            store.Append(Entry(action, DateTime.Today));
+
+        var page1 = store.Query(new AuditQuery { ExcludeActions = LoginNoise, PageSize = 2 });
+        var page2 = store.Query(new AuditQuery { ExcludeActions = LoginNoise, PageSize = 2, Page = 2 });
+
+        Assert.Equal(3, page1.Total);
+        Assert.Equal(new[] { "rule_update", "login_failed" }, page1.Items.Select(e => e.Action));
+        Assert.Equal(new[] { "host_update" }, page2.Items.Select(e => e.Action));
+    }
+
+    [Fact]
+    public void Query_排除與指定動作同時存在_以指定動作為準()
+    {
+        var store = CreateStore();
+        store.Append(Entry("login", DateTime.Today));
+        store.Append(Entry("host_update", DateTime.Today));
+
+        var result = store.Query(new AuditQuery { Actions = new List<string> { "login" }, ExcludeActions = LoginNoise });
+
+        Assert.Equal(1, result.Total);
+        Assert.Equal("login", result.Items[0].Action);
+    }
+
+    /// <summary>只有排除條件也算有篩選：沒給起日時套用 90 天下界，排除條件要帶進套用後的查詢</summary>
+    [Fact]
+    public void Query_只有排除條件且沒給起日_套用預設起日並仍排除()
+    {
+        var store = CreateStore();
+        store.Append(Entry("login", DateTime.Today));
+        store.Append(Entry("host_update", DateTime.Today));
+
+        var result = store.Query(new AuditQuery { ExcludeActions = LoginNoise });
+
+        Assert.True(result.DefaultRangeApplied);
+        Assert.Equal(1, result.Total);
     }
 
     // ── Count ────────────────────────────────────────────────────────────────
