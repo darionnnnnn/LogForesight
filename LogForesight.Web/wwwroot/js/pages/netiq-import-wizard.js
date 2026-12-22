@@ -67,6 +67,7 @@ function renderScanPicker(allSentinels) {
     const select = document.createElement('select');
     select.className = 'form-select lf-maxw-md';
     select.id = 'scan-sentinel-select';
+    select.setAttribute('aria-label', 'Sentinel');
     for (const sentinel of discoverableSentinels) {
         select.appendChild(new Option(sentinel.name, sentinel.name));
     }
@@ -78,6 +79,7 @@ function renderScanPicker(allSentinels) {
     subnetInput.type = 'text';
     subnetInput.className = 'form-control lf-maxw-md';
     subnetInput.id = 'scan-subnet-input';
+    subnetInput.setAttribute('aria-label', '網段');
     subnetInput.placeholder = '網段，例：192.168.0';
     row.appendChild(subnetInput);
 
@@ -87,6 +89,7 @@ function renderScanPicker(allSentinels) {
     // 固定上限而截斷最長的選項文字（「每段 254 台（預設）」）。改用 auto 交給瀏覽器算，
     // 換字型或使用者放大字級都不會再截斷，不必回頭調魔術數字。
     granularitySelect.id = 'scan-granularity-select';
+    granularitySelect.setAttribute('aria-label', '掃描分段大小');
     granularitySelect.appendChild(new Option('每段 254 台（預設）', '24', true, true));
     granularitySelect.appendChild(new Option('每段 62 台（最細）', '26'));
     row.appendChild(granularitySelect);
@@ -94,6 +97,7 @@ function renderScanPicker(allSentinels) {
     const concurrencySelect = document.createElement('select');
     concurrencySelect.className = 'form-select w-auto';
     concurrencySelect.id = 'scan-concurrency-select';
+    concurrencySelect.setAttribute('aria-label', '同時查詢數');
     concurrencySelect.appendChild(new Option('單一查詢（預設）', '1', true, true));
     concurrencySelect.appendChild(new Option('同時 2 個查詢', '2'));
     concurrencySelect.appendChild(new Option('同時 3 個查詢', '3'));
@@ -513,6 +517,7 @@ function renderSubnetSelection() {
         const segBox = document.createElement('input');
         segBox.type = 'checkbox';
         segBox.className = 'form-check-input me-2';
+        segBox.setAttribute('aria-label', `選取網段 ${subnet.cidr}`);
         segBox.addEventListener('click', e => e.stopPropagation());
         segBox.addEventListener('change', () => {
             for (const box of details.querySelectorAll('input.lf-wizard-host:not(:disabled)')) box.checked = segBox.checked;
@@ -551,6 +556,7 @@ function wizardHostRow(host) {
     box.type = 'checkbox';
     box.className = 'form-check-input lf-wizard-host flex-shrink-0';
     box.dataset.ip = host.ipAddress;
+    box.setAttribute('aria-label', `選取 ${host.ipAddress} ${host.hostName}`);
     // 新主機與可復活的預設勾選；使用中的既有主機預設不勾（再勾＝更新歸屬）
     box.checked = host.orphanOverlap || (!host.exists);
     box.addEventListener('change', updateSubnetSelectionHint);
@@ -615,6 +621,7 @@ async function renderGroupAssignment() {
         selectCol.className = 'col-4';
         const select = document.createElement('select');
         select.className = 'form-select form-select-sm lf-wizard-group-mode';
+        select.setAttribute('aria-label', `${subnet.cidr} 的群組指派`);
         select.appendChild(new Option('未分組（僅 admin 可見）', 'skip', true, true));
         for (const group of hostGroups) {
             select.appendChild(new Option(group.groupName, `existing:${group.groupId}`));
@@ -627,6 +634,7 @@ async function renderGroupAssignment() {
         inputCol.className = 'col-4';
         const newNameInput = document.createElement('input');
         newNameInput.type = 'text';
+        newNameInput.setAttribute('aria-label', `${subnet.cidr} 的新群組名稱`);
         newNameInput.className = 'form-control form-control-sm lf-wizard-group-new d-none';
         newNameInput.placeholder = '新群組名稱';
         inputCol.appendChild(newNameInput);

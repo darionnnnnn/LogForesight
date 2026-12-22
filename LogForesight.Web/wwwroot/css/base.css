@@ -535,6 +535,9 @@ select[multiple] option:checked {
     box-shadow: var(--lf-focus-ring);
 }
 
+/* 未勾選的框線要看得見（對白底至少 3:1）；勾選與焦點的框線由下面兩條蓋過 */
+.form-check-input { border-color: var(--lf-gray-500); }
+
 .form-check-input:checked {
     background-color: var(--lf-primary);
     border-color: var(--lf-primary);

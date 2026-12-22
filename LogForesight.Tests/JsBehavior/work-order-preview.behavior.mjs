@@ -33,7 +33,8 @@ const dom = installDom();
 const { statusNote } = loadElements(dom);
 const formatNumber = n => String(n);
 const renderTable = new Function('document', 'renderEmpty', 'bindScrollAffordance',
-    `${extractFunction(ui, 'export function renderTable')}\nreturn renderTable;`)(document, () => { }, () => { });
+    `${['export function renderTable', 'function nameRowControls', 'function rowControls', 'function cellName', 'function findTitle', 'function shortName']
+        .map(d => extractFunction(ui, d)).join('\n')}\nreturn renderTable;`)(document, () => { }, () => { });
 const recordsFns = ['export function workOrderHostStatusText', 'export function renderWorkOrderHostTable', 'function renderWorkOrderPreviewSummary']
     .map(d => extractFunction(records, d)).join('\n');
 const { workOrderHostStatusText, renderWorkOrderHostTable, renderWorkOrderPreviewSummary } =
