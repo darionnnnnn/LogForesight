@@ -1213,7 +1213,11 @@ function applyScheduleOptions(options) {
     document.getElementById('schedule-enabled').checked = options.enabled;
     document.getElementById('schedule-debug-dump').checked = options.debugDump;
     document.getElementById('schedule-debug-dump-badge').classList.toggle('d-none', !options.debugDump || aiAvailable !== true);
-    document.getElementById('schedule-local-analysis').checked = options.localAnalysisEnabled;
+    // 排程設定從未存過、主機又已由 NetIQ 收集：預設不勾並說明，管理員存檔才生效。
+    // 沒有維護權限的人存不了檔，照實顯示目前生效的值
+    const suggestLocalOff = canMaintainSchedule && !options.updatedAt && options.hasNetiqHosts;
+    document.getElementById('schedule-local-analysis').checked = options.localAnalysisEnabled && !suggestLocalOff;
+    document.getElementById('schedule-local-analysis-hint').classList.toggle('d-none', !suggestLocalOff);
     document.getElementById('schedule-auto-catchup').checked = options.autoCatchUp;
     localAnalysisEnabled = options.localAnalysisEnabled;
     const scopeAllLabel = document.getElementById('run-now-scope-all-label');

@@ -41,6 +41,9 @@ public class ScheduleOptionsDto
 
     /// <summary>回望天數有效上限（歷史資料保留天數）</summary>
     public int MaxBackfillDays { get; set; }
+
+    /// <summary>已有啟用中的 NetIQ 主機。設定從未存過（<see cref="UpdatedAt"/> 為空）時，表單據此預設不勾「分析本機主機」；不影響實際行為</summary>
+    public bool HasNetiqHosts { get; set; }
 }
 
 public class SaveScheduleOptionsRequest

@@ -8,7 +8,7 @@ namespace LogForesight.Web.Services;
 /// <see cref="UserCapabilityResolver"/> 與 <see cref="HostVisibilityResolver"/>，這裡只呼叫、不複製。
 ///
 /// Singleton：相依全是 Singleton store。<see cref="UserCapabilityResolver"/> 在 DI 註冊為 Scoped，
-/// 不能注入 Singleton，所以以同一批 Singleton store 自行建構一份（它本身無狀態）。
+/// 不能注入 Singleton，所以呼叫它的靜態入口。
 /// </summary>
 public sealed class DispatchCandidateSource : IDispatchCandidateSource
 {
@@ -20,7 +20,6 @@ public sealed class DispatchCandidateSource : IDispatchCandidateSource
     private readonly IIssueAggregateQuery _issueAggregates;
     private readonly ISystemSettingsStore _settings;
     private readonly IWorkOrderStore _orders;
-    private readonly UserCapabilityResolver _capabilities;
 
     public DispatchCandidateSource(
         IUserStore users, IUserGroupStore userGroups, IHostStore hosts, IGroupAccessStore access,
@@ -35,13 +34,19 @@ public sealed class DispatchCandidateSource : IDispatchCandidateSource
         _issueAggregates = issueAggregates;
         _settings = settings;
         _orders = orders;
-        _capabilities = new UserCapabilityResolver(userGroups, hosts, issueOwners);
     }
 
     public DispatchCandidatePool Build()
     {
         var retentionDays = _settings.Get().RetentionDays;
-        var poolGroupIds = _userGroups.GetAll()
+        // 每份資料只讀一次再逐人判定：每次讀取都要探測版本，乘上人數就是就緒檢查與初始設定狀態端點的主要成本
+        var userGroups = _userGroups.GetAll();
+        var hosts = _hosts.GetAll();
+        var hostSnapshot = _hosts.CapturePrtgSnapshot();
+        var access = _access.GetAll();
+        var issueOwners = _issueOwners.GetAll();
+
+        var poolGroupIds = userGroups
             .Where(g => g.Active && g.DispatchPool)
             .Select(g => g.GroupId)
             .ToHashSet();
@@ -55,14 +60,14 @@ public sealed class DispatchCandidateSource : IDispatchCandidateSource
         var byUserId = new Dictionary<long, DispatchCandidate>();
         foreach (var user in _users.GetAll().Where(u => u.Active))
         {
-            if (!_capabilities.Resolve(user).Contains(Capability.Handle)) continue;
+            if (!UserCapabilityResolver.Resolve(user, userGroups, hosts, issueOwners).Contains(Capability.Handle)) continue;
 
             var inPool = user.GroupIds.Any(poolGroupIds.Contains);
             // 可見主機只用於資格判定：群組授權、主機負責人、問題負責人；案件授與不在 HostVisibilityResolver 內，
             // 也不得加進來（案件授與只讓處理人打開自己的處理紀錄，不代表可以再派新問題給他）
             var visible = (inPool || continuationHandlerIds.Contains(user.UserId)) && !user.DispatchPaused
-                ? HostVisibilityResolver.GetVisibleHostIds(_hosts, _users, _userGroups, _access, user.UserId,
-                    _issueOwners, _issueAggregates, retentionDays)
+                ? HostVisibilityResolver.GetVisibleHostIds(hostSnapshot, user, userGroups, access,
+                    issueOwners, _issueAggregates, retentionDays)
                 : new HashSet<long>();
 
             byUserId[user.UserId] = new DispatchCandidate

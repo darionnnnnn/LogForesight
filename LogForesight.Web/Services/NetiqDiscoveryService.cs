@@ -402,7 +402,8 @@ public class NetiqDiscoveryService
             Revived = outcome.Revived,
             ImportedCount = importedHosts.Count,
             GroupCount = groupCount,
-            UngroupedCount = ungroupedCount
+            UngroupedCount = ungroupedCount,
+            AssignedGroupIds = wanted.Select(ip => groupByIp.GetValueOrDefault(ip)).OfType<long>().Distinct().ToList()
         };
     }
 

@@ -289,6 +289,7 @@
                             data-bs-content="關閉後排程／立即執行只跑 NetIQ 機房分析，本機（Web 主機自身）不再逐日分析。若同一台機器日後也以 IP 登錄為 NetIQ 主機，仍會照常從 Sentinel 取數，不受此開關影響。">
                         <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                     </button>
+                    <div class="form-text d-none" id="schedule-local-analysis-hint">已由 NetIQ 收集主機；要一併分析這台再勾選。存檔後才生效。</div>
                 </div>
 
                 <div class="form-check form-switch mb-3">

@@ -2666,6 +2666,9 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   主機改多欄 CSS grid（避免一台一列直排，網段常有數十台要捲很久）；單一網段主機數超過 20 台
   預設收合（summary 上的計數維持可判斷）；加「全選新主機／全不選」快捷（前者＝恢復預設勾選狀態：
   新主機與可復活的勾、既有使用中主機不勾，不是無條件全選）。
+- **精靈群組步驟**：沒有任何主機群組時預設「建立新群組」並帶入網段（同名群組沿用既有的）；已有群組時不預選、每個網段必須選一個，「未分組」仍可選。
+  同一步可勾選哪些使用者群組看得到（只列啟用中、靠授權才看得到主機的群組，不預先勾選）；匯入成功後對每個勾選的群組送 `PUT api/admin/access/{userGroupId}`，
+  只帶 `grant`（匯入結果的 `assignedGroupIds`），既有授權不變。任一群組失敗時完成畫面寫「已匯入，但授權未完成」並附群組授權連結，匯入本身不受影響。
 - **網段範圍掃描**：掃描前必須輸入要掃描的網段前綴（如 `192.168.0`）或
   CIDR（`/16`／`/24`），前端在呼叫 API 前先擋空白輸入（掃描列下方就地 `statusNote` 警告）；後端
   `SentinelQueryBuilder.NormalizeSubnetPrefix` 再次驗證（拒絕單段「等同全站」與完整 4 段單一 IP）。
@@ -3139,12 +3142,17 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   （缺欄位與失敗為 `error`、`role="alert"`；測試成功為 `success`），欄位標籤是一般 `form-label`，不再疊 `small fw-semibold`。
 
 - **回答「設好了嗎」，與 `/api/health/detail` 的「現在健康嗎」刻意分開**（後者是六大塊維運
-  訊號，硬併會讓它更難用）。`SetupReadinessService` 彙整十個一次性設定步驟成 checklist：
-  storage／ad／admin-account／dept-groups／netiq／groups／prtg／mail／ai／schedule；storage 與 admin-account 不可跳過，
+  訊號，硬併會讓它更難用）。`SetupReadinessService` 彙整十一個一次性設定步驟成 checklist：
+  storage／ad／admin-account／dept-groups／netiq／groups／prtg／mail／ai／schedule／dispatch；storage 與 admin-account 不可跳過，
   ad 僅在 `Auth.Provider=Stub` 時可跳過，其餘可跳過、可逆。
   「完成」全部自動判定（讀現成 store，不新增探測邏輯）、「跳過」由使用者手動決定
   （`SetupWizardStateStore`，blob `setup_wizard_state`）。步驟清單不含規則版本——規則庫由
   RuleBootstrapper 啟動時自動就緒，使用者無事可做。
+- **「處理人員與派工」步驟（dispatch）**：完成條件是 `DispatchReadinessService` 的 `no-pool`、`host-group-no-pool`、`auto-dispatch-off` 三項都通過，精靈不另寫判定；
+  還缺的項目放在該步驟的 `missing`，逐項顯示就緒檢查的說明與連結。自動派工由管理員按「開啟自動派工」才開（讀取設定、改這一欄、儲存），旁邊「先看會派出哪些」連到待派清單。
+  跳過後不再評估（候選人快照要查進行中的單與每人可見主機，而狀態端點每次管理員開頁都會讀），取消跳過才重新判定。
+- **步驟版本**（`SetupWizardState.StepsVersion`，目前 3）：加步驟時升版。升級當下已完成（以該站台當時的步驟清單判定；AI 設有位址就算完成，因為此時還沒有探測結果）或已隱藏精靈的站台，
+  自動略過新增的步驟、不再出現提示；做到一半的照常列出。
 - **AI 步驟不等探測**：`GET api/admin/setup/status` 只回**上次探測結果**並在背景更新（AI 不通時探測要等逾時，每分鐘第一個開管理頁的人不該為此等待；首次載入尚無探測結果時，AI 步驟的 `checking` 為 true、畫面顯示「檢查中」並每 3 秒（背景請求）重抓一次狀態、最多 5 次，取得結果後依結果更新：表單沒被動過就整頁重畫，使用者已改過 AI 表單欄位時只更新該步驟的徽章與說明、不清掉輸入；5 次仍沒有結果時徽章改為終態「尚未取得結果，請重新整理」），不阻塞回應；
   精靈 AI 表單的「儲存並測試」與設定頁的「測試連線」走明確的同步探測 `POST api/admin/setup/ai-probe`（不看快取、等結果，逾時 10 秒，`[SkipDataVersionBump]`、不寫稽核）。
 - **郵件步驟**：「測試寄信」成功且四種通知觸發（執行摘要、每日、每週、即時）都沒開時，代勾「啟用郵件通知」與「執行摘要」，不自動儲存；
@@ -3152,7 +3160,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
 - **不進側欄**：入口在操作說明書清單第一項（type=link 導引卡，見 §9.9c）；直接輸入網址也可達。
   全部步驟達終態（`allSettled`）後可勾「隱藏教學文件裡的精靈入口」（隱藏只影響清單入口，
   `/setup` 本身仍可用）。
-- **版面**：頂部整體進度（n/10＋進度條）＋垂直 checklist（狀態圓點＋標題＋detail＋
+- **版面**：頂部整體進度（n/11＋進度條）＋垂直 checklist（狀態圓點＋標題＋detail＋
   「前往設定」「跳過此步」）；聚焦步驟寫入 `location.hash`（`#step-{id}`）深連結；「前往設定」
   帶 `?from=setup`，目標頁（`layout.js` 共用）顯示可關閉的「返回啟動精靈」提示列。
 - API：`GET api/admin/setup/status`、`POST api/admin/setup/ai-probe`、`POST api/admin/setup/skip/{stepId}`（未知／不可跳過的
@@ -3495,7 +3503,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   都只跑 NetIQ（`RunRequest.IncludeLocal`，`SchedulerHostedService.TriggerRunAsync` 統一以當下
   設定覆寫，同 DebugDump 慣例）、「全部主機」範圍與 run-preview 不含本機、主機詳情頁對本機
   隱藏「指定主機更新」、指定本機主機更新回 400、執行總表本機空白日顯示「本機分析已停用」
-  而非「未執行」（`RunMonitorService`＋`RunDaySummaryDto.LocalDisabledCount`）。**Linux 主機比照 Windows
+  而非「未執行」（`RunMonitorService`＋`RunDaySummaryDto.LocalDisabledCount`）。出廠值是分析本機；設定從未存過（`updatedAt` 為空）且已有啟用中的 NetIQ 主機（`hasNetiqHosts`）時，
+  有維護權限的人看到的表單預設不勾並說明原因，存檔才生效。**Linux 主機比照 Windows
   正式支援**：run-preview
   台數為單一總數，不再拆分 `LinuxCount`／附加「暫不查詢」提示——Sentinel 搜尋已有 Linux
   取數分支（依 `Os` 分流查詢與映射），Linux 主機和 Windows 主機走同一條

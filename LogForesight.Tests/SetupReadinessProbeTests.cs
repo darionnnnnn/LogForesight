@@ -33,6 +33,7 @@ public class SetupReadinessProbeTests : IDisposable
     private readonly FakeUserStore _users = new();
     private readonly FakeUserGroupStore _groups = new();
     private readonly FakeHostStore _hosts = new();
+    private readonly FakeHostGroupStore _hostGroups = new();
     private readonly FakeSystemSettingsStore _settings = new();
     private readonly FakeSentinelStore _sentinels = new();
     private readonly FakeGroupAccessStore _groupAccess = new();
@@ -56,6 +57,12 @@ public class SetupReadinessProbeTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
         GC.SuppressFinalize(this);
     }
+
+    private DispatchReadinessService NewDispatchReadiness() => new(
+        _hosts, _hostGroups, _users, _groups,
+        new DispatchCandidateSource(_users, _groups, _hosts, _groupAccess, new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(),
+            _settings, new FakeWorkOrderStore(new FakeIssueCaseStore())),
+        _settings, _scheduleOptions);
 
     private SetupReadinessService CreateService(IAiProbeService aiProbe)
     {
@@ -82,7 +89,8 @@ public class SetupReadinessProbeTests : IDisposable
 
         return new SetupReadinessService(
             health, identity, _settings, _sentinels, _hosts, _groupAccess, _groups,
-            _scheduleOptions, _stateStore, appSettings, _prtgSyncStore, aiProbe);
+            _scheduleOptions, _stateStore, appSettings, _prtgSyncStore, aiProbe,
+            NewDispatchReadiness());
     }
 
     private sealed class ProbeTestHttpMessageHandler : HttpMessageHandler
@@ -580,7 +588,8 @@ public class SetupReadinessProbeTests : IDisposable
 
         var setupService = new SetupReadinessService(
             health, identity, countingSettings, _sentinels, _hosts, _groupAccess, _groups,
-            _scheduleOptions, _stateStore, appSettings, _prtgSyncStore, new FakeAiProbeService());
+            _scheduleOptions, _stateStore, appSettings, _prtgSyncStore, new FakeAiProbeService(),
+            NewDispatchReadiness());
 
         // 模擬升級情境（StepsVersion < 2），會觸發舊七步遷移檢查
         _stateStore.Update(s => s.StepsVersion = 1);

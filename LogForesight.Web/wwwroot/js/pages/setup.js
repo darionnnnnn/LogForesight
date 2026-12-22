@@ -310,6 +310,8 @@ function renderSteps() {
             body.appendChild(renderMailInlineForm(step));
         } else if (step.id === 'ai' && !step.done && !step.skipped) {
             body.appendChild(renderAiInlineForm(step));
+        } else if (step.missing?.length > 0) {
+            body.appendChild(renderDispatchMissing(step.missing));
         }
 
         const actions = document.createElement('div');
@@ -769,6 +771,54 @@ function renderAiInlineForm(step) {
     });
 
     return form;
+}
+
+/**
+ * 「處理人員與派工」還缺的項目：說明與連結沿用派工就緒檢查，這裡不另寫條件。
+ * 缺的是自動派工開關時，由管理員在這裡按下才開；旁邊可先看會派出哪些。
+ */
+function renderDispatchMissing(missing) {
+    const list = document.createElement('div');
+    list.className = 'd-grid gap-2 mt-2';
+    missing.forEach((item, index) => {
+        const block = document.createElement('div');
+        const detail = document.createElement('div');
+        detail.textContent = item.detail;
+        const actions = document.createElement('div');
+        actions.className = 'd-flex flex-wrap gap-2 mt-1';
+        block.append(detail, actions);
+
+        // 一個步驟至多一顆主要按鈕：給第一個缺項
+        const variant = index === 0 ? 'primary' : 'outline-secondary';
+        const fixUrl = buildSetupTargetUrl(item.fixUrl);
+        if (item.id === 'auto-dispatch-off') {
+            const feedback = document.createElement('div');
+            const enableButton = button('開啟自動派工', { variant, onClick: () => enableAutoDispatch(enableButton, feedback) });
+            actions.append(enableButton,
+                linkButton('先看會派出哪些', buildSetupTargetUrl('/work-orders?section=dispatchable#gaps'), { variant: 'outline-secondary' }),
+                linkButton(item.fixLabel, fixUrl, { variant: 'outline-secondary' }));
+            block.appendChild(feedback);
+        } else {
+            actions.appendChild(linkButton(item.fixLabel, fixUrl, { variant }));
+        }
+        list.appendChild(block);
+    });
+    return list;
+}
+
+async function enableAutoDispatch(enableButton, feedback) {
+    showNote(feedback, null);
+    const restore = withBusy(enableButton, '開啟中');
+    try {
+        const latest = await api.get('/api/admin/settings');
+        await api.put('/api/admin/settings', { ...latest, autoDispatchEnabled: true, expectedRevision: latest.revision });
+        toast('已開啟自動派工', 'success');
+        await load();
+    } catch (err) {
+        showNote(feedback, 'error', err?.message || '開啟自動派工失敗。');
+    } finally {
+        restore();
+    }
 }
 
 function stepState(step) {

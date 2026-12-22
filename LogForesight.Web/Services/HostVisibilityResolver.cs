@@ -20,12 +20,14 @@ internal static class HostVisibilityResolver
         => GetOwnedHostIds(hosts.CapturePrtgSnapshot(), users, userId);
 
     public static IReadOnlySet<long> GetOwnedHostIds(PrtgHostSnapshot hosts, IUserStore users, long userId)
+        => OwnedHostIds(hosts, users.Get(userId));
+
+    private static IReadOnlySet<long> OwnedHostIds(PrtgHostSnapshot hosts, WebUser? user)
     {
-        var user = users.Get(userId);
-        if (userId <= 0 || user == null || !user.Active) return new HashSet<long>();
+        if (user == null || user.UserId <= 0 || !user.Active) return new HashSet<long>();
 
         return hosts.Hosts
-            .Where(h => h.Active && h.OwnerUserIds.Contains(userId))
+            .Where(h => h.Active && h.OwnerUserIds.Contains(user.UserId))
             .Select(h => h.HostId)
             .ToHashSet();
     }
@@ -42,13 +44,16 @@ internal static class HostVisibilityResolver
     private static IReadOnlySet<long> GetGroupVisibleHostIds(
         PrtgHostSnapshot hosts, IUserStore users, IUserGroupStore userGroups, IGroupAccessStore access, long userId,
         bool? viewAll)
+        => GroupVisibleHostIds(hosts, users.Get(userId), userGroups.GetAll(), access.GetAll(), viewAll);
+
+    private static IReadOnlySet<long> GroupVisibleHostIds(
+        PrtgHostSnapshot hosts, WebUser? user, IReadOnlyList<UserGroup> userGroups, IReadOnlyList<GroupAccess> access, bool? viewAll)
     {
-        var user = users.Get(userId);
         if (user == null || !user.Active) return new HashSet<long>();
 
         // 對象持有 ViewAll（dev/manager/admin 群組）時看得到全部主機——能力來自所屬群組的
         // 角色聯集，與登入時解析 cap claim 的規則同一套（RoleCapabilityMap）
-        var activeGroups = userGroups.GetAll()
+        var activeGroups = userGroups
             .Where(g => g.Active && user.GroupIds.Contains(g.GroupId))
             .ToList();
 
@@ -63,13 +68,17 @@ internal static class HostVisibilityResolver
     /// <param name="viewAll">null＝由群組角色即時算；非 null＝由呼叫端提供（目前登入者以登入 cookie 的 claim 為準）</param>
     public static IReadOnlySet<long> GroupVisibleHostIds(
         PrtgHostSnapshot hosts, IReadOnlyList<UserGroup> activeGroups, IGroupAccessStore access, bool? viewAll = null)
+        => GroupVisibleHostIds(hosts, activeGroups, access.GetAll(), viewAll);
+
+    private static IReadOnlySet<long> GroupVisibleHostIds(
+        PrtgHostSnapshot hosts, IReadOnlyList<UserGroup> activeGroups, IReadOnlyList<GroupAccess> access, bool? viewAll)
     {
         var allHosts = hosts.Hosts.Where(h => h.Active).ToList();
 
         if (viewAll ?? RoleCapabilityMap.For(activeGroups.Select(g => g.Role)).Contains(Capability.ViewAll))
             return allHosts.Select(h => h.HostId).ToHashSet();
 
-        var hostGroupIds = access.GetAll()
+        var hostGroupIds = access
             .Where(a => activeGroups.Any(g => g.GroupId == a.UserGroupId))
             .Select(a => a.HostGroupId)
             .ToHashSet();
@@ -95,12 +104,16 @@ internal static class HostVisibilityResolver
     public static IReadOnlySet<long> GetIssueOwnedHostIds(
         PrtgHostSnapshot hosts, IIssueOwnerStore issueOwners, IUserStore users, IIssueAggregateQuery issueAggregates,
         long userId, int retentionDays)
-    {
-        var user = users.Get(userId);
-        if (userId <= 0 || user == null || !user.Active) return new HashSet<long>();
+        => IssueOwnedHostIds(hosts, issueOwners.GetAll(), users.Get(userId), issueAggregates, retentionDays);
 
-        var owned = issueOwners.GetAll()
-            .Where(r => r.OwnerUserIds.Contains(userId))
+    private static IReadOnlySet<long> IssueOwnedHostIds(
+        PrtgHostSnapshot hosts, IReadOnlyList<IssueProfile> issueOwners, WebUser? user, IIssueAggregateQuery issueAggregates,
+        int retentionDays)
+    {
+        if (user == null || user.UserId <= 0 || !user.Active) return new HashSet<long>();
+
+        var owned = issueOwners
+            .Where(r => r.OwnerUserIds.Contains(user.UserId))
             .Select(r => (Source: WorkOrderIssueKey.SourceKeyOf(r.SourceName), r.EventId))
             .ToList();
         if (owned.Count == 0) return new HashSet<long>();
@@ -129,12 +142,19 @@ internal static class HostVisibilityResolver
     public static IReadOnlySet<long> GetVisibleHostIds(
         PrtgHostSnapshot hosts, IUserStore users, IUserGroupStore userGroups, IGroupAccessStore access, long userId,
         IIssueOwnerStore? issueOwners, IIssueAggregateQuery? issueAggregates, int retentionDays)
+        => GetVisibleHostIds(hosts, users.Get(userId), userGroups.GetAll(), access.GetAll(),
+            issueOwners?.GetAll(), issueAggregates, retentionDays);
+
+    /// <summary>同上，資料由呼叫端先讀好：逐一計算多位使用者時（派工候選人快照）每份資料只讀一次。</summary>
+    public static IReadOnlySet<long> GetVisibleHostIds(
+        PrtgHostSnapshot hosts, WebUser? user, IReadOnlyList<UserGroup> userGroups, IReadOnlyList<GroupAccess> access,
+        IReadOnlyList<IssueProfile>? issueOwners, IIssueAggregateQuery? issueAggregates, int retentionDays)
     {
-        var visible = GetGroupVisibleHostIds(hosts, users, userGroups, access, userId).ToHashSet();
-        visible.UnionWith(GetOwnedHostIds(hosts, users, userId));
+        var visible = GroupVisibleHostIds(hosts, user, userGroups, access, viewAll: null).ToHashSet();
+        visible.UnionWith(OwnedHostIds(hosts, user));
         if (issueOwners != null && issueAggregates != null)
         {
-            visible.UnionWith(GetIssueOwnedHostIds(hosts, issueOwners, users, issueAggregates, userId, retentionDays));
+            visible.UnionWith(IssueOwnedHostIds(hosts, issueOwners, user, issueAggregates, retentionDays));
         }
         return visible;
     }
