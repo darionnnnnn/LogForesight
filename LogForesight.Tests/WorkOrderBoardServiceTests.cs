@@ -145,7 +145,7 @@ public partial class WorkOrderBoardServiceTests : IDisposable
         var service = new WorkOrderBoardService(
             closing, _caseStore, _users, _userGroups, _hosts, _hostGroups, _ruleStore, _suppressionStore, _query, _aggregates,
             _candidates, _issueOwners, _noiseMarks, _settingsStore, coordinator,
-            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, WorkOrderBoardService.DefaultMaxOccurrences);
+            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, new FixedIssueExclusionSource(IssueExclusion.None), WorkOrderBoardService.DefaultMaxOccurrences);
 
         var result = service.RunAutoDispatch(null, null);
 
@@ -170,10 +170,11 @@ public partial class WorkOrderBoardServiceTests : IDisposable
     }
 
     private WorkOrderBoardService Service(int maxOccurrences = WorkOrderBoardService.DefaultMaxOccurrences,
-        IIssueAggregateQuery? aggregates = null, TimeProvider? clock = null, ICurrentUser? user = null) => new(
+        IIssueAggregateQuery? aggregates = null, TimeProvider? clock = null, ICurrentUser? user = null, IssueExclusion? exclusion = null) => new(
         _orderStore, _caseStore, _users, _userGroups, _hosts, _hostGroups, _ruleStore, _suppressionStore, _query, aggregates ?? _aggregates,
         _candidates, _issueOwners, _noiseMarks, _settingsStore, _coordinator,
-        user ?? FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, maxOccurrences, clock);
+        user ?? FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail,
+        new FixedIssueExclusionSource(exclusion ?? IssueExclusion.None), maxOccurrences, clock);
 
     /// <summary>批次 S：立即派工放行「不再打擾已滿 30 天」的主機時，與夜間派工同一段累計寫一筆系統事件（同張單合併一筆，只算放行的那台）</summary>
     [Fact]
@@ -513,6 +514,61 @@ public partial class WorkOrderBoardServiceTests : IDisposable
 
         Assert.Equal("（已刪除）", rows[0].Name);
         Assert.Equal(new[] { "AMY(amy)", "ZED(Zed)" }, rows.Skip(1).Select(r => r.Name));
+    }
+
+    [Fact]
+    public void 看板_待處理觀察中上報相加等於進行中_依待處理排序_與本人摘要同數字()
+    {
+        var pool = AddPoolGroup();
+        var alice = AddUser("alice", groupIds: pool.GroupId);
+        var bob = AddUser("bob", groupIds: pool.GroupId);
+        GiveMembers(alice, "watch", IssueHandlingStatuses.Observing, DateTime.Today, 3);          // 觀察至今天＝觀察中
+        GiveMembers(alice, "expired", IssueHandlingStatuses.Observing, DateTime.Today.AddDays(-1), 1); // 到期＝待處理
+        GiveMembers(alice, "up", IssueHandlingStatuses.Escalated, null, 1);
+        GiveLoad(alice, 2, "muted");                                                              // 靜音暫停的單不計
+        GiveLoad(bob, 2, "b1");
+        var muted = IssueExclusion.From(new[]
+        {
+            new IssueProfile { SourceName = "muted", EventId = 1, Mutes = new() { new MuteInterval { From = DateTime.Today, To = DateTime.Today } } }
+        }, DateTime.Today);
+
+        var rows = Service(exclusion: muted).GetLoadBoard(null).Rows;
+
+        Assert.Equal(new[] { bob.UserId, alice.UserId }, rows.Select(r => r.UserId));   // 待處理 2 > 1，雖然 alice 進行中較多
+        var a = rows[1];
+        Assert.Equal((1, 3, 5), (a.TodoMembers, a.ObservingMembers, a.ActiveMembers));
+        var self = _orderStore.HandlerSummary(alice.UserId, muted.CurrentlyMutedCompositeKeys);
+        Assert.Equal((self.TodoMembers, self.ObservingMembers, self.ActiveMembers), (a.TodoMembers, a.ObservingMembers, a.ActiveMembers));
+        Assert.Equal(a.ActiveMembers, a.TodoMembers + a.ObservingMembers + self.EscalatedMembers);
+        Assert.Equal((2, 0), (rows[0].TodoMembers, rows[0].ObservingMembers));
+    }
+
+    /// <summary>夜間派工挑人看的是進行中全部成員（含觀察中），不是看板上的待處理件數</summary>
+    [Fact]
+    public void 派工選人依進行中總數_不因觀察中而改變()
+    {
+        var pool = AddPoolGroup();
+        var todo = AddUser("todo", groupIds: pool.GroupId);
+        var watching = AddUser("watching", groupIds: pool.GroupId);
+        var host = AddHost("HOST-PICK");
+        Candidate(todo, inPool: true, host.HostId);
+        Candidate(watching, inPool: true, host.HostId);
+        GiveLoad(todo, 2, "t1");
+        GiveMembers(watching, "w1", IssueHandlingStatuses.Observing, DateTime.Today.AddDays(5), 3);
+
+        var row = Assert.Single(Service().GetGaps(null, null, 1).Rows);
+
+        Assert.Equal(todo.UserId, Assert.Single(row.Suggested).HandlerId);
+    }
+
+    private void GiveMembers(WebUser user, string source, string status, DateTime? due, int n)
+    {
+        var orderId = GiveLoad(user, n, source, due);
+        foreach (var c in _caseStore.GetByWorkOrder(orderId, 0, int.MaxValue))
+        {
+            c.Status = status;
+            _caseStore.Save(c);
+        }
     }
 
     // ── 待派清單 ─────────────────────────────────────────────────────────────
@@ -998,7 +1054,7 @@ public partial class WorkOrderBoardServiceTests : IDisposable
         var service = new WorkOrderBoardService(
             failing, _caseStore, _users, _userGroups, _hosts, _hostGroups, _ruleStore, _suppressionStore, _query, _aggregates,
             _candidates, _issueOwners, _noiseMarks, _settingsStore, coordinator,
-            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, WorkOrderBoardService.DefaultMaxOccurrences);
+            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, new FixedIssueExclusionSource(IssueExclusion.None), WorkOrderBoardService.DefaultMaxOccurrences);
 
         var result = service.RunAutoDispatch(null, null);
 
@@ -1027,7 +1083,7 @@ public partial class WorkOrderBoardServiceTests : IDisposable
         return new WorkOrderBoardService(
             failing, _caseStore, _users, _userGroups, _hosts, _hostGroups, _ruleStore, _suppressionStore, _query, _aggregates,
             _candidates, _issueOwners, _noiseMarks, _settingsStore, coordinator,
-            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, WorkOrderBoardService.DefaultMaxOccurrences);
+            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, new FixedIssueExclusionSource(IssueExclusion.None), WorkOrderBoardService.DefaultMaxOccurrences);
     }
 
     /// <summary>E1-a／E1-b：一般例外（訊息含檔案路徑與網址）→ 回應不含原文，記錄檔含原文</summary>
@@ -1072,7 +1128,7 @@ public partial class WorkOrderBoardServiceTests : IDisposable
         var service = new WorkOrderBoardService(
             failing, _caseStore, _users, _userGroups, _hosts, _hostGroups, _ruleStore, _suppressionStore, _query, _aggregates,
             _candidates, _issueOwners, _noiseMarks, _settingsStore, coordinator,
-            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, WorkOrderBoardService.DefaultMaxOccurrences);
+            FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _displayNames, _mail, new FixedIssueExclusionSource(IssueExclusion.None), WorkOrderBoardService.DefaultMaxOccurrences);
 
         var result = service.RunAutoDispatch(null, null);
 

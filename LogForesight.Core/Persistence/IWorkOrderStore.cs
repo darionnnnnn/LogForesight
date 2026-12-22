@@ -133,6 +133,11 @@ public interface IWorkOrderStore
     WorkOrderHandlerSummary HandlerSummary(long handlerId, IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null);
 
     /// <summary>
+    /// 全部處理人的進行中摘要（負載看板、手動派工人選）：每位有進行中單的處理人一列，口徑同 <see cref="HandlerSummary"/>。
+    /// </summary>
+    List<WorkOrderHandlerSummary> HandlerSummaries(IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null);
+
+    /// <summary>
     /// 進行中、但底下已沒有任何進行中案件的單（含零成員），依 work_order_id 升冪取前 <paramref name="take"/> 筆。
     /// 單句 SQL；供背景結案掃描補上「成員在交辦單以外的路徑全結案」的單。
     /// </summary>

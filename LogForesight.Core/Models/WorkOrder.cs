@@ -449,6 +449,8 @@ public static class WorkOrderQueries
 /// <summary>單一處理人的進行中摘要（IWorkOrderStore.HandlerSummary）</summary>
 public sealed class WorkOrderHandlerSummary
 {
+    public long HandlerId { get; init; }
+
     /// <summary>進行中的單數</summary>
     public int ActiveWorkOrders { get; init; }
 

@@ -148,13 +148,14 @@ const cases = {
     },
     candidateBadgesAndOrder() {
         const [a, b, c] = candidatesToUserOptions([
-            { userId: 1, account: 'a', displayName: 'A', recentlyResolvedSameIssue: true, activeLoad: 5, hiddenHostCount: 2, hasEmail: false, paused: true },
-            { userId: 2, account: 'b', displayName: 'B', activeLoad: 0, hiddenHostCount: 0, hasEmail: true },
-            { userId: 3, account: 'c', displayName: 'C', activeLoad: 0 }
+            { userId: 1, account: 'a', displayName: 'A', recentlyResolvedSameIssue: true, activeLoad: 5, todoLoad: 2, hiddenHostCount: 2, hasEmail: false, paused: true },
+            { userId: 2, account: 'b', displayName: 'B', activeLoad: 0, todoLoad: 0, hiddenHostCount: 0, hasEmail: true },
+            { userId: 3, account: 'c', displayName: 'C', activeLoad: 4, todoLoad: 0 }
         ]);
-        assert.deepEqual(a.badges, ['最近處理過', '進行中 5 台', '看不到 2 台（將以交辦授與補上）', '沒有 email', '暫停接單']);
+        assert.deepEqual(a.badges, ['最近處理過', '待處理 2 件', '進行中 5 件', '看不到 2 台（將以交辦授與補上）', '沒有 email', '暫停接單']);
         assert.deepEqual(b.badges, ['目前沒有進行中']);
-        assert.deepEqual(c.badges, ['目前沒有進行中'], 'hasEmail 未提供時不標沒有 email');
+        assert.deepEqual([a.userId, b.userId, c.userId], [1, 2, 3], '順序照後端回傳');
+        assert.deepEqual(c.badges, ['待處理 0 件', '進行中 4 件'], 'hasEmail 未提供時不標沒有 email');
     }
 };
 

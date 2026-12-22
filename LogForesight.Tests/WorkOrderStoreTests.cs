@@ -747,6 +747,22 @@ public class WorkOrderStoreTests : IDisposable
         Assert.Contains("lf_issue_cases", sql);
     }
 
+    [Theory]
+    [InlineData("sqlserver")]
+    [InlineData("sqlite")]
+    public void HandlerSummaries兩後端都翻譯成單一SQL(string provider)
+    {
+        var builder = new DbContextOptionsBuilder<LfDbContext>();
+        if (provider == "sqlserver") builder.UseSqlServer("Server=.;Database=LfTranslateOnly;Trusted_Connection=True;");
+        else builder.UseSqlite("Data Source=:memory:");
+        using var ctx = new LfDbContext(builder.Options);
+
+        var sql = EfWorkOrderStore.BuildHandlerSummariesQuery(ctx, new[] { "DISK#153" }, excludedHostKeys: new[] { "OFF" }).ToQueryString();
+
+        Assert.Contains("GROUP BY", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("lf_issue_cases", sql);
+    }
+
     // ── 暫停單（回饋第 47 輪 B-2b）：EF 與替身同資料雙跑 ─────────────────────────────
 
     private static readonly string[] DiskPaused = { IssueExclusion.CompositeKey("Disk", 153) };
@@ -785,6 +801,13 @@ public class WorkOrderStoreTests : IDisposable
             Assert.Equal(2, summary.ActiveMembers);
             Assert.Equal(1, summary.OverdueMembers);
             Assert.Equal(1, summary.PausedWorkOrders);
+
+            // 全部處理人的版本與單人版同一份判定
+            var all = Assert.Single(orders.HandlerSummaries(DiskPaused));
+            Assert.Equal(1, all.HandlerId);
+            Assert.Equal(
+                (summary.ActiveMembers, summary.OverdueMembers, summary.TodoMembers, summary.ObservingMembers, summary.EscalatedMembers, summary.PausedWorkOrders),
+                (all.ActiveMembers, all.OverdueMembers, all.TodoMembers, all.ObservingMembers, all.EscalatedMembers, all.PausedWorkOrders));
 
             var unpaused = orders.HandlerSummary(1, Array.Empty<string>());
             Assert.Equal(3, unpaused.ActiveWorkOrders);
