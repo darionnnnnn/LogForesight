@@ -114,13 +114,24 @@ export function createHostPicker({ load, onChange }) {
         errorEl.classList.add('d-none');
     }
 
+    const statusText = item => statusBadgeMeta(item.status)?.label ?? item.status ?? '';
+
+    /** 窄螢幕（<576px）狀態欄隱藏，接在主機名稱下方：大字級下兩欄並排在彈窗內放不進 375 寬 */
+    function renderHostCell(item) {
+        const cell = document.createElement('div');
+        const status = roleText('lf-text-meta', statusText(item));
+        status.classList.add('d-block', 'd-sm-none');
+        cell.append(roleText('lf-text-title', item.hostName || ''), status);
+        return cell;
+    }
+
     function render() {
         const emptyTitle = mode === 'pasted' || filterNames ? '沒有符合條件的進行中主機' : '這張單沒有進行中的主機';
         renderTable(tableBox, {
             columns: [
                 { title: '', className: 'text-center text-nowrap', renderHeader: () => selection.selectAllHeaderCheckbox(), render: item => selection.rowCheckboxCell(item) },
-                { title: '主機', render: item => roleText('lf-text-title', item.hostName || '') },
-                { title: '狀態', className: 'text-nowrap', render: item => roleText('lf-text-meta', statusBadgeMeta(item.status)?.label ?? item.status ?? '') }
+                { title: '主機', render: renderHostCell },
+                { title: '狀態', className: 'text-nowrap d-none d-sm-table-cell', render: item => roleText('lf-text-meta', statusText(item)) }
             ],
             rows: items,
             empty: { title: emptyTitle, hint: '可清除搜尋框的內容，或改輸入其他主機名。' }
