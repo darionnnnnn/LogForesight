@@ -1078,30 +1078,22 @@ function issueAssignedCell(group) {
 }
 
 /**
- * 處理概況：三種狀態各一行（未處理／處理中／已處理），數量為 0 時淡色呈現；預設不處理另列一行，有才顯示
+ * 處理概況：未處理／處理中／已處理／預設不處理，只列有數量的狀態。
+ * 預設不處理（沒有任何標記、嚴重度不在需處理名單）不與已處理合計。
  */
 function issueHandlingSummaryCell(group) {
     const wrap = document.createElement('div');
-
-    const unhandled = document.createElement('div');
-    unhandled.className = group.unhandledCount > 0 ? 'lf-text-data' : 'lf-text-meta';
-    unhandled.textContent = `${formatNumber(group.unhandledCount)} 台未處理`;
-
-    const inProgress = document.createElement('div');
-    inProgress.className = group.inProgressCount > 0 ? 'lf-text-data' : 'lf-text-meta';
-    inProgress.textContent = `${formatNumber(group.inProgressCount)} 台處理中`;
-
-    const resolved = document.createElement('div');
-    resolved.className = group.resolvedCount > 0 ? 'lf-text-data' : 'lf-text-meta';
-    resolved.textContent = `${formatNumber(group.resolvedCount)} 台已處理`;
-
-    wrap.append(unhandled, inProgress, resolved);
-    // 預設不處理（沒有任何標記、嚴重度不在需處理名單）不與已處理合計；沒有時不佔行
-    if (group.defaultIgnoredCount > 0) {
-        const ignored = document.createElement('div');
-        ignored.className = 'lf-text-data';
-        ignored.textContent = `${formatNumber(group.defaultIgnoredCount)} 台預設不處理`;
-        wrap.append(ignored);
+    const lines = [
+        [group.unhandledCount, '未處理'],
+        [group.inProgressCount, '處理中'],
+        [group.resolvedCount, '已處理'],
+        [group.defaultIgnoredCount, '預設不處理']
+    ].filter(([count]) => count > 0);
+    for (const [count, text] of lines.length > 0 ? lines : [[0, '未處理']]) {
+        const line = document.createElement('div');
+        line.className = 'lf-text-data';
+        line.textContent = `${formatNumber(count)} 台${text}`;
+        wrap.append(line);
     }
     return wrap;
 }

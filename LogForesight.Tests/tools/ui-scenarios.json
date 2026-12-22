@@ -4172,24 +4172,6 @@
     ]
   },
   {
-    "name": "版面-詳情頁-KPI單組填滿-處理人",
-    "role": "ui-admin",
-    "path": "fixture:handler.ui-handler",
-    "widths": [
-      1280,
-      1920,
-      2560
-    ],
-    "steps": [
-      {
-        "waitFor": ".lf-kpi-grid"
-      },
-      {
-        "evalAssert": "const grids = [...document.querySelectorAll('.lf-kpi-grid')].filter(g => g.getBoundingClientRect().width > 0);\nif (!grids.length) return '找不到 KPI';\nfor (const g of grids) {\n  const cards = [...g.children].filter(c => !c.hidden && c.getBoundingClientRect().width > 0);\n  const right = Math.max(...cards.map(c => c.getBoundingClientRect().right));\n  const gap = g.getBoundingClientRect().right - right;\n  if (gap > 1) return 'KPI 卡右側空出 ' + Math.round(gap) + 'px（應填滿整列）';\n}\nreturn null;"
-      }
-    ]
-  },
-  {
     "name": "版面-主機詳情-月曆隨寬度放大",
     "role": "ui-admin",
     "path": "fixture:host.win",

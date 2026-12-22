@@ -16,7 +16,7 @@ import { copyText } from '../core/clipboard.js';
 import { readNumberFields } from '../core/number-field.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 
-bindTabs(document.getElementById('netiq-tabs'), { hash: true });
+const tabs = bindTabs(document.getElementById('netiq-tabs'), { hash: true });
 initNetiqImportTab({ reloadSentinels: () => loadSentinels() });
 
 // ── Sentinel 清單與編輯 ──────────────────────────────────────────────────────
@@ -222,9 +222,12 @@ sentinelForm.addEventListener('submit', async event => {
             password: document.getElementById('sentinel-password').value || null
         });
 
-        toast(editingSentinel ? '已更新 Sentinel' : '已新增 Sentinel', 'success');
+        // 第一台剛加好時還沒有任何主機，下一步只有匯入：直接切過去
+        const isFirst = !editingSentinel && sentinels.length === 0;
+        toast(editingSentinel ? '已更新 Sentinel' : isFirst ? '已新增 Sentinel，接著匯入主機' : '已新增 Sentinel', 'success');
         sentinelModal.hide();
         await loadSentinels();
+        if (isFirst) tabs.show('import');
     } catch {
         // 錯誤訊息已由 api.js 以 toast 顯示
     } finally {
