@@ -198,7 +198,7 @@ public sealed class DesignSystemGuardUiTests
             .SelectMany(f => ButtonVariants(Read(f)).Select(v => (f, v)))
             .Where(x => !AllowedButtonVariants.Contains(x.v))
             // 唯一例外：深色側欄上的登出鈕，淺色底的變體在深底上看不見
-            .Where(x => !(x.f == "Views/Shared/_Layout.cshtml" && x.v == "outline-light"))
+            .Where(x => !(x.f is "Views/Shared/_Layout.cshtml" or "wwwroot/js/core/layout.js" && x.v == "outline-light"))
             .Select(x => $"{x.f}：{x.v}")
             .ToList();
         Assert.True(bad.Count == 0, $"以下按鈕用了白名單外的變體（只能 primary／outline-primary／outline-secondary／outline-danger／danger）：{string.Join("、", bad)}");

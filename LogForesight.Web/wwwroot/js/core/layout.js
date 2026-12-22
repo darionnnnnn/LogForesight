@@ -94,13 +94,13 @@ async function init() {
     let user;
     try {
         user = await getCurrentUser();
-    } catch {
-        return;   // 401 已由 api.js 導向登入頁
+    } catch (error) {
+        if (error?.status !== 401) renderNavFailure();   // 401 已由 api.js 導向登入頁
+        return;
     }
 
     checkSetupReturnParam();
     renderNav(user);
-    bindMobileMenu();
     renderCurrentUser(user);
     initHostQuickSearch(user);
     bindLogout(user);
@@ -113,6 +113,23 @@ async function init() {
         const { toast } = await import('./ui.js');
         toast('目前尚未指派任何 admin 成員，請至「使用者」頁將管理者加入 admin 群組。', 'warning', 10000);
     }
+}
+
+/** 取不到目前使用者時側欄不留白：一行說明與重試 */
+function renderNavFailure() {
+    const nav = document.getElementById('lf-nav');
+    if (!nav) return;
+    const text = document.createElement('div');
+    text.className = 'lf-sidebar__section';
+    text.textContent = '選單載入失敗';
+    const retry = button('重試', {
+        variant: 'outline-light',
+        onClick: () => {
+            nav.replaceChildren();
+            init();
+        }
+    });
+    nav.replaceChildren(text, retry);
 }
 
 /** 「跳到主要內容」：只移動焦點、不改網址——依 hash 切頁籤的頁面不受影響 */
@@ -909,5 +926,6 @@ if (typeof window !== 'undefined' && window.document) {
     initBrandAlign();
     initModalFocusReturn();
     bindSkipLink();
+    bindMobileMenu();   // 側欄載入失敗時手機仍要打得開選單看到重試
     init();
 }

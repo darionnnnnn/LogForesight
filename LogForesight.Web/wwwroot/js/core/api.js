@@ -282,13 +282,18 @@ export const api = {
  * 頁面模組的既有慣例是把它放進 `load()` 的 `Promise.all` 一起取、存成模組變數，
  * 同步的渲染函式再讀那個變數——它有快取，這樣做是零額外成本。
  */
-let currentUserCache = null;
+let currentUserRequest = null;
 
-export async function getCurrentUser() {
-    if (currentUserCache === null) {
-        currentUserCache = await api.get('/api/auth/me');
+/** 快取的是請求本身：同時呼叫的人共用同一支（失敗也只提示一次）；失敗後清掉，下次重送 */
+export function getCurrentUser() {
+    if (currentUserRequest === null) {
+        const request = api.get('/api/auth/me').catch(error => {
+            if (currentUserRequest === request) currentUserRequest = null;
+            throw error;
+        });
+        currentUserRequest = request;
     }
-    return currentUserCache;
+    return currentUserRequest;
 }
 
 export function hasCapability(user, capability) {

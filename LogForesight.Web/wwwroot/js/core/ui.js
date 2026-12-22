@@ -1452,7 +1452,7 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
             }
             : {
                 title: '載入失敗',
-                hint: '請重新整理頁面後再試；若持續失敗請聯絡系統管理員。',
+                hint: '請按重試；持續失敗請聯絡系統管理員。',
                 icon: 'exclamation-triangle'
             };
 
