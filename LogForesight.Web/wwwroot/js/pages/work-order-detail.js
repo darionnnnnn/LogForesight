@@ -1068,6 +1068,9 @@ function eventNoteText(note) {
     return meta ? meta.label + note.slice(code[1].length) : note;
 }
 
+/** 歷程先列最近幾筆；更早的按鈕展開 */
+const TIMELINE_PREVIEW = 10;
+
 function renderTimeline(timeline) {
     if (!timeline || timeline.length === 0) {
         renderEmpty(timelineContainer, { title: '尚無歷程', hint: '此交辦單尚未有改派、回覆或結案等稽核紀錄。' });
@@ -1076,11 +1079,13 @@ function renderTimeline(timeline) {
 
     const items = timeline.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     const list = document.createElement('div');
-    list.className = 'list-group list-group-flush';
+    list.className = 'list-group list-group-flush lf-history-list';
 
-    for (const ev of items) {
+    for (const [index, ev] of items.entries()) {
         const item = document.createElement('div');
         item.className = 'list-group-item px-0 py-2';
+        // 用 hidden 而不是不畫：列印樣式一律印出全部（components.css）
+        item.hidden = index >= TIMELINE_PREVIEW;
 
         const topRow = document.createElement('div');
         topRow.className = 'd-flex flex-wrap align-items-center gap-2';
@@ -1113,6 +1118,18 @@ function renderTimeline(timeline) {
     }
 
     timelineContainer.replaceChildren(list);
+
+    if (items.length > TIMELINE_PREVIEW) {
+        const bar = document.createElement('div');
+        bar.className = 'lf-reveal-bar';
+        bar.appendChild(button(`顯示更早的 ${items.length - TIMELINE_PREVIEW} 筆`, {
+            onClick: () => {
+                for (const item of list.children) item.hidden = false;
+                bar.remove();
+            }
+        }));
+        timelineContainer.appendChild(bar);
+    }
 }
 
 // ── 事件綁定 ───────────────────────────────────────────────────────────────

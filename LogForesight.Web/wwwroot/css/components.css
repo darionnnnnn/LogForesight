@@ -478,7 +478,8 @@ a.lf-kpi-card--link:focus-visible {
 
 @media print {
     .lf-kpi-grid > [hidden],
-    .lf-category-grid > [hidden] {
+    .lf-category-grid > [hidden],
+    .lf-history-list > [hidden] {
         display: block !important;
     }
 
