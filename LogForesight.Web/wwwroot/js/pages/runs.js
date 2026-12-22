@@ -1282,7 +1282,7 @@ function renderAiWindowProposal(options) {
     document.getElementById('schedule-ai-window-proposal').classList.toggle('d-none', !show);
     if (show) {
         document.getElementById('schedule-ai-window-proposal-text').textContent =
-            `目前沒有設定背景補跑窗口，AI 不會自動補跑。建議接在排程之後：${proposal.start}→${proposal.end}。`;
+            `背景補跑窗口還沒存過，AI 不會自動補跑。直接儲存會用下面的全天時段；建議接在排程之後：${proposal.start}→${proposal.end}。`;
     }
 }
 

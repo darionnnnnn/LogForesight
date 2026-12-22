@@ -38,7 +38,7 @@ function apply(options, canMaintain = true) {
     const stubs = {
         document: { getElementById: el },
         canMaintainSchedule: canMaintain, aiAvailable: false,
-        renderScheduleWindows: () => { }, renderAiWindowState: () => { }, applyBackfillDaysLimit: () => { },
+        renderScheduleWindows: () => { }, renderAiWindowState: () => { }, renderAiWindowProposal: () => { }, applyBackfillDaysLimit: () => { },
         formatDateTime: v => v, formatUserName: v => v
     };
     const names = Object.keys(stubs);
