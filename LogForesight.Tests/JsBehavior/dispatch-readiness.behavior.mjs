@@ -1,7 +1,7 @@
 /**
  * 第 81 輪批次 U：就緒檢查與上線輔助的前端行為。
  *  - 使用者編輯視窗的群組即時摘要（core/user-group-summary.js，直接匯入 production 模組）。
- *  - 健康頁「派工就緒」卡（settings.js renderDispatchReadiness）、主機群組清單的「看得到的派工池群組」欄
+ *  - 健康頁「派工就緒」卡（health.js renderDispatchReadiness）、主機群組清單的「看得到的派工池群組」欄
  *    （groups.js visiblePoolGroupsCell）、批次設定群組後的提示（hosts.js noPoolGroupsNotice）：切 production 函式本體執行。
  * 由 DispatchReadinessBehaviorTests 以 `node dispatch-readiness.behavior.mjs <案例名>` 逐案執行。
  */
@@ -108,7 +108,7 @@ const cases = {
     // ── 健康頁派工就緒卡 ────────────────────────────────────
 
     renderReadinessShowsFailuresWithFixLinks() {
-        const { render, host } = readinessEnv();
+        const { render, host, card } = readinessEnv();
         render({
             failedCount: 1, mailChecked: true,
             items: [
@@ -118,6 +118,7 @@ const cases = {
         });
         const text = textOf(host);
         assert(text.includes('有 1 項會讓派工靜默失效'), text);
+        assert.equal(card.open, true, '有不通過的項目就展開卡片');
         assert(text.includes('不通過') && text.includes('通過'), text);
         assert(text.includes('（A、B 等 7 項）'), text);
         const links = find(host, n => n.tagName === 'A');
@@ -195,6 +196,8 @@ function badge(text, variant) {
 
 function readinessEnv() {
     const host = dom.newElement('div');
+    const card = { open: false };
+    host.closest = () => card;
     const docStub = { getElementById: id => (id === 'health-dispatch-readiness' ? host : null), createElement: t => document.createElement(t) };
     const note = (type, text) => { const el = dom.newElement('div'); el.textContent = text; el.className = type; return el; };
     // renderTable 替身：逐列逐欄執行 production 的 render，結果平放進容器，足夠檢查文字與連結
@@ -204,11 +207,11 @@ function readinessEnv() {
             container.appendChild(content instanceof Node ? content : document.createTextNode(String(content ?? '')));
         }
     };
-    const source = read('pages/settings.js');
+    const source = read('pages/health.js');
     const body = `${extractFunction(source, 'function renderDispatchReadiness(')}\n${extractFunction(source, 'function dispatchReadinessDetail(')}\nreturn renderDispatchReadiness;`;
     const render = new Function('document', 'statusNote', 'statusBadge', 'renderTable', 'formatNumber', 'appUrl', body)(
         docStub, note, badge, renderTable, n => String(n), p => `/app${p}`);
-    return { render, host };
+    return { render, host, card };
 }
 
 function groupCellFn() {

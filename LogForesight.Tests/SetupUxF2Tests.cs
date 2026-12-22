@@ -106,6 +106,8 @@ public class SetupUxF2Tests : IDisposable
         Assert.Equal(5, result.ImportedCount);
         Assert.Equal(2, result.GroupCount);      // 新群組（2 台）＋既有（10.1.3.13 與既有主機）
         Assert.Equal(1, result.UngroupedCount);  // 10.1.5.14
+        // 精靈授權用：這次指定的群組各一次（同名新群組只算一個），未分組不列
+        Assert.Equal(new[] { existing.GroupId, _hostGroups.FindByName("新群組")!.GroupId }.OrderBy(id => id), result.AssignedGroupIds.OrderBy(id => id));
         Assert.Equal(new[] { existing.GroupId }, _hosts.FindByName("10.1.4.20")!.GroupIds);
     }
 

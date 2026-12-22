@@ -745,6 +745,7 @@ public sealed partial class UiFixtureDataSet
         Scenarios.Add(new UiFixtureScenario("page.admin-issue-owners", "問題負責與靜音", "/admin/issue-owners"));
         Scenarios.Add(new UiFixtureScenario("page.admin-calibration", "校準匯出（有 PRTG 數值）", "/admin/calibration"));
         Scenarios.Add(new UiFixtureScenario("page.admin-settings", "系統設定", "/admin/settings"));
+        Scenarios.Add(new UiFixtureScenario("page.admin-health", "系統健康", "/admin/health"));
         Scenarios.Add(new UiFixtureScenario("page.admin-imports", "匯入", "/admin/imports"));
     }
 }

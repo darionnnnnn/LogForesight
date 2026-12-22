@@ -32,9 +32,9 @@ public static class RuntimeSettingsResolver
             var systemSettings = systemSettingsStore.Get();
 
             // 「從未在設定頁存過」（UpdatedAt==null）與「存過但刻意清空」要分開：前者沿用
-            // 內建預設值（既有部署升級後行為不變），後者空字串＝真的停用 AI（設定頁明講留空停用），
+            // 內建預設值（例外：新建資料庫的初始設定位址就是空的，照用），後者空字串＝真的停用 AI（設定頁明講留空停用），
             // AI 呼叫失敗時各日自動降級為統計模式，規則/趨勢/關聯偵測不受影響
-            if (systemSettings.UpdatedAt != null)
+            if (systemSettings.UpdatedAt != null || systemSettings.AiBaseUrl.Length == 0)
                 settings.Ai.BaseUrl = systemSettings.AiBaseUrl.Trim();
             // 解不開（金鑰不符）當成未設定，不讓分析整趟失敗（AI 呼叫失敗時各日自動降級）
             if (CryptoHelper.IsEncrypted(systemSettings.AiApiKeyEnc))

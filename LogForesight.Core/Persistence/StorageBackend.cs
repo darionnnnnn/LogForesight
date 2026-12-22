@@ -1,3 +1,5 @@
+using System.Text.Json;
+using LogForesight.Core.Models;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -190,7 +192,7 @@ public class StorageBackend
             var exclusive = gate.RunExclusive(() =>
             {
                 using var ctx = _dbFactory();
-                ctx.Database.EnsureCreated();
+                if (ctx.Database.EnsureCreated()) WriteInitialSettings();
                 // EnsureCreated 只在資料庫不存在時建表，對既有 DB 什麼都不做——
                 // 這裡補上既有 DB 缺的欄位/索引（自製冪等 DDL）
                 SchemaUpgrader.Upgrade(ctx);
@@ -229,6 +231,24 @@ public class StorageBackend
             // 連線/建表失敗要顯性——這是 SQL 模式跑不起來的第一線索
             Log.Error(ex, "[SQL] 連線或建立 schema 失敗：{Msg}。請確認 Storage.ConnectionString 與資料庫可用性。", ex.Message);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 只在這次啟動新建資料庫時呼叫：寫入一份 AI 位址為空的初始設定，新站台顯示「尚未設定」而不是連線失敗。
+    /// 直接寫 blob、不經 <see cref="SystemSettingsStore.Update"/>——UpdatedAt 與 Revision 代表「使用者存過設定」，不能蓋章。
+    /// 寫入失敗不擋啟動：下次啟動資料庫已存在、不會再寫，所以記錄裡要講清楚怎麼補。
+    /// </summary>
+    private void WriteInitialSettings()
+    {
+        try
+        {
+            Blob("system_settings").Mutate(current =>
+                (current ?? JsonSerializer.Serialize(new SystemSettings { AiBaseUrl = "" }, LfJsonOptions.Pretty), true));
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "[SQL] 新資料庫寫入初始設定失敗，AI 服務位址會是出廠值；若未使用本機 AI，請到「系統管理 > 設定」清空位址");
         }
     }
 

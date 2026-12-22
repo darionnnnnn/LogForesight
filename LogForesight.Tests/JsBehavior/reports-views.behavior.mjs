@@ -23,6 +23,7 @@ globalThis.window.addEventListener = () => { };
 globalThis.bootstrap.Popover = class { constructor(el) { this.el = el; } };   // helpIcon 建立說明氣泡用   // renderTable 的橫向捲動提示在沒有 ResizeObserver 時綁 resize
 const load = file => import(pathToFileURL(path.join(jsRoot, ...file.split('/'))).href);
 const common = await load('pages/reports-common.js');
+const { rangeProblem } = await load('core/date-range.js');
 const { recordsUrl } = await load('core/paths.js');
 const { createEffectivenessView, bucketDrillUrl, recurrenceSummary, agingSwatches, unresolvedBreakdownLines } = await load('pages/reports-effectiveness.js');
 const { createCategoryView, cellDrillUrl, cellAriaLabel } = await load('pages/reports-category.js');
@@ -129,7 +130,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
     }`, {
         calls, api, document, location, history, scope,
         createViewState: common.createViewState, viewFromSearch: common.viewFromSearch, searchWithView: common.searchWithView,
-        normalizeView: common.normalizeView, rangeProblem: common.rangeProblem, loadViewData: common.loadViewData,
+        normalizeView: common.normalizeView, rangeProblem, REPORT_MAX_DAYS: common.REPORT_MAX_DAYS, loadViewData: common.loadViewData,
         VIEWS: common.VIEWS
     });
     inst.calls = calls;
@@ -792,8 +793,9 @@ const cases = {
         assert.equal(tooLarge.length, 2);
         assert.equal(tooLarge[1], '待派與不需處理：期間太長，無法拆開，請縮短期間');
         // 沒有派工權限時原因不是期間：寫明需要權限，不叫人縮短期間
-        const noPermission = unresolvedBreakdownLines({ inHandlers: { cases: 1, hostDays: 2 }, pendingDispatch: { tooLarge: true, unsplitReason: 'permission' }, notNeeded: {} });
-        assert.equal(noPermission[1], '待派與不需處理：需要派工權限才能拆開');
+        // 沒有派工權限時只給合計（未結案扣掉在處理人手上），不叫人去拿權限
+        const noPermission = unresolvedBreakdownLines({ inHandlers: { cases: 1, hostDays: 2 }, pendingDispatch: { tooLarge: true, unsplitReason: 'permission' }, notNeeded: {} }, 9);
+        assert.equal(noPermission[1], '待派與不需處理合計：7 個主機日');
         assert.deepEqual(unresolvedBreakdownLines(null), []);
     }
 

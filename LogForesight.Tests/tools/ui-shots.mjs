@@ -73,7 +73,12 @@ const globalAsserts = args['no-global'] ? []
     : JSON.parse(readFileSync(args.global || new URL('./ui-global-asserts.json', import.meta.url), 'utf8'));
 const scenarios = [...JSON.parse(readFileSync(args.scenarios || new URL('./ui-scenarios.json', import.meta.url), 'utf8')), ...fixtureScenarios]
     .filter(s => !args.only || s.name.includes(args.only))
-    .filter(s => !s.path.startsWith('fixture:') || fixturePaths.has(s.path.slice(8)))
+    .filter(s => {
+        if (!s.path.startsWith('fixture:') || fixturePaths.has(s.path.slice(8))) return true;
+        // 給了資料集卻找不到鍵＝情境寫錯，不能靜默少量一個
+        if (args.fixture) console.warn(`略過「${s.name}」：資料集沒有 ${s.path.slice(8)}`);
+        return false;
+    })
     .map(s => (s.path.startsWith('fixture:') ? { ...s, path: fixturePaths.get(s.path.slice(8)) } : s));
 
 const FULL_MATRIX = [
@@ -239,6 +244,7 @@ function pageMeasure() {
     const targets = document.querySelectorAll('a[href], button, [role="button"], input:not([type="hidden"]), select, summary, [tabindex="0"]');
     for (const el of targets) {
         if (!visible(el) || el.disabled) continue;
+        if (el.id === 'lf-skip-link') continue;   // 「跳到主要內容」平時縮成 1px，取得焦點才放大，不是滑鼠的點擊目標
         const cs = getComputedStyle(el);
         if (el.tagName === 'A' && cs.display === 'inline') continue;   // WCAG 2.5.8 行內例外
         // 有可見 <label> 的勾選框／單選鈕：點標籤也會切換，等同擴大的點擊範圍（WCAG 2.5.8 的同等控制例外）

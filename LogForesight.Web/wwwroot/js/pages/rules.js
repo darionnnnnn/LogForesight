@@ -16,6 +16,7 @@ import {
     renderPagination, sortRows, loadPageSize, savePageSize, searchableHostSelect
 } from '../core/ui.js';
 import { statusNote, roleText } from '../core/elements.js';
+import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
 
@@ -51,6 +52,7 @@ const restoreModal = new bootstrap.Modal(document.getElementById('restore-modal'
 const suppressModal = new bootstrap.Modal(document.getElementById('suppress-modal'));
 
 let rules = [];
+let ruleIdFollowsFields = false;   // 新增規則且 Id 未被手動改過
 let suppressions = [];
 let editingRule = null;
 let templateSourceRuleId = null; // 以此為範本建立時的來源規則 Id（回饋十五輪 R4）；非範本模式為 null
@@ -250,7 +252,7 @@ const RULE_COLUMNS = [
         sortValue: r => r.matchOrder, render: r => roleText('lf-text-data', String(r.matchOrder))
     },
     { title: '規則', sortKey: 'id', sortValue: r => r.id, render: r => ruleCell(r) },
-    { title: '比對', render: r => matchCell(r) },
+    { title: '比對', className: 'lf-minw-sm lf-break-anywhere', render: r => matchCell(r) },
     {
         title: '類別', className: 'lf-col-nowrap', sortKey: 'category', sortValue: r => categoryName(r.category),
         render: r => roleText('lf-text-meta', categoryName(r.category))
@@ -327,6 +329,7 @@ function renderRules() {
 
     renderTable(document.getElementById('rule-list'), {
         columns: RULE_COLUMNS,
+        stickyLastColumn: true,   // 停用、抑制都收在「更多」裡，窄畫面也要一直看得到
         rows: pageRows,
         sort: ruleSort,
         onSort: (key, dir) => {
@@ -562,38 +565,34 @@ function suppressionTargetText(s) {
 
 function actionsCell(rule) {
     const wrap = document.createElement('div');
-    wrap.className = 'd-flex gap-1 justify-content-end flex-wrap';
+    wrap.className = 'lf-row-actions';
 
-    wrap.appendChild(button('', { variant: 'outline-primary', icon: 'pencil', title: '編輯', onClick: () => openRuleModal(rule) }));
-    wrap.appendChild(button('', {
-        variant: 'outline-secondary',
-        icon: rule.enabled ? 'slash-circle' : 'plus-lg',
-        // 停用只關掉分類與知識庫顯示，不影響趨勢層／關聯層偵測（同頁首提示與 modal 內的說明）——
-        // 這裡也帶一份，逐列操作時不必先展開編輯 modal 才看得到
-        title: rule.enabled ? '停用（不影響趨勢層／關聯層對同一事件的偵測）' : '啟用',
-        onClick: () => toggleEnabled(rule)
-    }));
-    wrap.appendChild(button('', { variant: 'outline-secondary', icon: 'bell-slash', title: '抑制', onClick: () => openSuppressModal(rule) }));
+    // 停用只關掉分類與知識庫顯示，不影響趨勢層／關聯層偵測（同頁首提示與 modal 內的說明）——
+    // 選單項也帶一份，逐列操作時不必先展開編輯 modal 才看得到
+    const more = [
+        {
+            text: rule.enabled ? '停用' : '啟用',
+            title: rule.enabled ? '停用（不影響趨勢層／關聯層對同一事件的偵測）' : '啟用',
+            opens: false,
+            run: () => toggleEnabled(rule)
+        },
+        { text: '抑制告警', title: '抑制告警', run: () => openSuppressModal(rule) }
+    ];
 
-    // 回饋十三輪 A10：builtin 規則本身可編輯可回復（見頁首提示），但「改內容」與「照著寫一條
-    // 新規則」是兩種不同意圖——後者過去只能手動把每個欄位抄一遍。以此為範本開新規則modal，
-    // 帶入來源欄位值但 Id 清空待填（必須以 custom- 開頭，見 openRuleModal 的 asTemplate 分支）。
+    // builtin 規則本身可編輯可回復（見頁首提示），但「改內容」與「照著寫一條新規則」是兩種不同意圖：
+    // 以此為範本開新規則 modal，帶入來源欄位值（見 openRuleModal 的 asTemplate 分支）
     if (rule.origin !== 'custom') {
-        wrap.appendChild(button('', {
-            variant: 'outline-secondary', icon: 'copy', title: '以此為範本建立自訂規則',
-            onClick: () => openRuleModal(rule, { asTemplate: true })
-        }));
+        more.push({ text: '以此為範本建立自訂規則', title: '以此為範本建立自訂規則', run: () => openRuleModal(rule, { asTemplate: true }) });
     }
-
     if (rule.canRestore) {
-        wrap.appendChild(button('', { variant: 'outline-secondary', icon: 'arrow-counterclockwise', title: '回復預設', onClick: () => openRestoreModal(rule) }));
+        more.push({ text: '回復預設', title: '回復預設', run: () => openRestoreModal(rule) });
     }
-
-    // builtin 沒有刪除鈕——不需要它時請停用（可隨時恢復）
+    // builtin 沒有刪除——不需要它時請停用（可隨時恢復）
     if (rule.canDelete) {
-        wrap.appendChild(button('', { variant: 'outline-danger', icon: 'trash', title: '刪除', onClick: () => deleteRule(rule) }));
+        more.push({ text: '刪除', title: '刪除', run: () => deleteRule(rule) });
     }
 
+    wrap.append(button('編輯', { variant: 'outline-primary', opens: 'dialog', onClick: () => openRuleModal(rule) }), moreMenu(more));
     return wrap;
 }
 
@@ -635,9 +634,10 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
             : `新增${platformLabel}規則`;
     document.getElementById('rule-id').value = asTemplate ? suggestCustomId(rule.id) : (rule?.id ?? 'custom-');
     document.getElementById('rule-id').disabled = !isNew;   // Id 是穩定識別鍵，建立後不可改
-    document.getElementById('rule-id-hint').textContent = isNew
-        ? '新規則必須以 custom- 開頭。'
-        : 'Id 一經建立即不可變更（seed 同步與抑制設定都靠它比對）。';
+    ruleIdFollowsFields = isNew && !asTemplate;
+    document.getElementById('rule-id-hint').textContent = !isNew
+        ? 'Id 一經建立即不可變更（內建規則更新與抑制設定都靠它比對）。'
+        : asTemplate ? '系統帶入，可修改；新規則必須以 custom- 開頭。' : '新規則必須以 custom- 開頭。';
 
     document.getElementById('rule-source').value = rule?.sourcePattern ?? '';
     document.getElementById('rule-event-ids').value = rule?.eventIds.join(', ') ?? '';
@@ -694,12 +694,26 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
     ruleModal.show();
 }
 
-/** builtin Id 慣例是 builtin-xxx（見 KnownIssueSeed）——去掉前綴、換成 custom- 當預設建議值，
- * 使用者仍可自行改，只是不必從空白開始想名字。Id 欄位在範本模式下未鎖定，重複時走既有的
- * 「Id 重複」驗證錯誤，不需要在這裡另外查重。 */
+/** 預設建議的規則 Id：builtin Id 慣例是 builtin-xxx（見 KnownIssueSeed），去掉前綴換成 custom-；
+ * 與既有規則重複時加序號。使用者仍可自行改。 */
 function suggestCustomId(originalId) {
     const stripped = originalId.startsWith('builtin-') ? originalId.slice('builtin-'.length) : originalId;
-    return `custom-${stripped}`;
+    const taken = new Set(rules.map(r => r.id.toLowerCase()));
+    const stem = `custom-${stripped}`;
+    let id = stem;
+    for (let n = 2; taken.has(id.toLowerCase()); n++) id = `${stem}-${n}`;
+    return id;
+}
+
+/** 新增規則時由比對欄位推出的 Id（來源＋事件編號；各平台取自己的欄位），還沒填就只有前綴 */
+function suggestRuleId(platform) {
+    const value = id => document.getElementById(id).value;
+    const parts = platform === 'prtg' ? [value('rule-prtg-code')]
+        : platform === 'linux' ? [value('rule-program'), value('rule-event-name')]
+        : [value('rule-source'), value('rule-event-ids').split(',')[0]];
+    const stem = parts.map(p => p.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+        .filter(Boolean).join('-').slice(0, 80);
+    return stem ? suggestCustomId(stem) : 'custom-';
 }
 
 /** 依平台顯示/隱藏比對欄位區塊（Windows：來源+Event ID；Linux：Program+事件名+訊息子字串） */
@@ -816,6 +830,21 @@ document.getElementById('rule-prtg-trend-clear').addEventListener('click', () =>
     diskPreviewOffset = 0;
     clearDiskPreview('預覽結果已清除。');
 });
+
+document.getElementById('rule-form').addEventListener('input', followRuleId);
+
+/** Id 跟著比對欄位帶入，使用者自己改過 Id 之後就不再覆蓋 */
+function followRuleId(event) {
+    if (event.target.id === 'rule-id') {
+        ruleIdFollowsFields = false;
+        document.getElementById('rule-id-hint').textContent = '新規則必須以 custom- 開頭。';
+    }
+    if (!ruleIdFollowsFields) return;
+    const id = suggestRuleId(currentPlatform);
+    document.getElementById('rule-id').value = id;
+    document.getElementById('rule-id-hint').textContent = id === 'custom-'
+        ? '新規則必須以 custom- 開頭。' : '系統帶入，可修改；新規則必須以 custom- 開頭。';
+}
 
 document.getElementById('rule-form').addEventListener('input', event => {
     if (event.target.id === 'rule-disk-preview-days' || event.target.id === 'rule-disk-preview-limit') {

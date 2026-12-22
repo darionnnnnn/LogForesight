@@ -161,7 +161,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     });
     const ordersSummary = document.createElement('div');
     ordersSummary.className = 'lf-text-meta mb-1';
-    ordersSummary.textContent = `這個問題目前有 ${active.orders} 張進行中交辦單、共 ${active.hosts} 台。`;
+    ordersSummary.textContent = `這個問題目前有 ${active.orders} 張進行中交辦單、共 ${active.hosts} 件。`;
     const ordersBlock = document.createElement('div');
     ordersBlock.append(ordersSummary, orders.element);
     if (active.orders > 0) form.appendChild(ordersBlock);
@@ -202,8 +202,9 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     const errorSlot = document.createElement('div');
     form.append(summaryBox, errorSlot);
 
-    const submitBtn = button('套用', { variant: 'primary', type: 'submit' });
-    form.appendChild(submitBtn);
+    form.id = 'hide-triage-form';
+    const submitBtn = button('套用', { variant: 'primary', size: null, type: 'submit' });
+    submitBtn.setAttribute('form', 'hide-triage-form');
 
     const groupPreviewGuard = createSeqGuard();
     let groupPreviewText = '';
@@ -334,7 +335,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         onApplied?.();
     });
 
-    modal = showDetailModal({ title: `不再顯示這個問題：${issueLabel}`, body, size: 'modal-lg' });
+    modal = showDetailModal({ title: `不再顯示這個問題：${issueLabel}`, body, size: 'modal-lg', actions: [submitBtn] });
 }
 
 /** 分流面板的唯一入口：前置請求回來前再觸發會被忽略，不會疊開第二個對話框 */

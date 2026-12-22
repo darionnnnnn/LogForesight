@@ -367,7 +367,9 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
     function renderMenu(data) {
         const items = [];
         for (const phrase of data.phrases ?? []) {
-            items.push(menuItem(phrase, () => insertPhrase(textarea, phrase, hadFocus, setValue)));
+            const item = menuItem(phrase, () => insertPhrase(textarea, phrase, hadFocus, setValue));
+            item.dataset.lfEdits = '';   // 插入文字算輸入（core/modal-guard.js）
+            items.push(item);
         }
         if (items.length === 0) {
             const empty = document.createElement('li');
@@ -418,18 +420,9 @@ function openPhraseManager(data) {
     input.value = (data.phrases ?? []).join('\n');
     label.htmlFor = input.id = `lf-phrases-${Math.random().toString(36).slice(2, 10)}`;
 
-    const actions = document.createElement('div');
-    actions.className = 'd-flex gap-2';
-    const save = document.createElement('button');
-    save.type = 'button';
-    save.className = 'btn btn-primary btn-sm';
-    save.textContent = '儲存';
-    const reset = document.createElement('button');
-    reset.type = 'button';
-    reset.className = 'btn btn-outline-secondary btn-sm';
-    reset.textContent = '恢復預設';
-    actions.append(save, reset);
-    body.append(label, input, actions);
+    const save = button('儲存', { variant: 'primary', size: null });
+    const reset = button('恢復預設', { size: null });
+    body.append(label, input);
 
     async function submit(list) {
         save.disabled = reset.disabled = true;
@@ -448,7 +441,7 @@ function openPhraseManager(data) {
     save.addEventListener('click', () => submit(input.value.split('\n')));
     reset.addEventListener('click', () => submit([]));
 
-    showDetailModal({ title: '管理常用語', body });
+    showDetailModal({ title: '管理常用語', body, actions: [reset, save] });
 }
 
 /**

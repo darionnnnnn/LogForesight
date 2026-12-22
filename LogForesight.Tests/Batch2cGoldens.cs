@@ -19,13 +19,13 @@ HOST-1|Application|Cpu|22|1|Open|case=|handling=/|inherited=False
 
     public const string Digest = """
 【新交辦】
-  單號 1：Schannel 36888（2 台）
+  單號 1：Schannel 36888（2 件）
     主機：host-01、host-03
     交辦說明：備註-Schannel 36888
-  單號 2：DCOM 10016（1 台）
+  單號 2：DCOM 10016（1 件）
     主機：host-01
     交辦說明：備註-DCOM 10016
-  單號 3：Disk 7（1 台）
+  單號 3：Disk 7（1 件）
     主機：host-01
     交辦說明：備註-Disk 7
 

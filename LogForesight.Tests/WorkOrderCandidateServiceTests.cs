@@ -44,9 +44,9 @@ public class WorkOrderCandidateServiceTests
         _access.SetForUserGroup(_dept.GroupId, new long[] { 10 });
     }
 
-    private WorkOrderCandidateService Service() =>
+    private WorkOrderCandidateService Service(IssueExclusion? exclusion = null) =>
         new(_users, _groups, _hosts, _access, _issueOwners, _aggregates, _settings, _cases, _orders,
-            new UserDisplayNameService(_settings));
+            new UserDisplayNameService(_settings), new FixedIssueExclusionSource(exclusion ?? IssueExclusion.None));
 
     private WebUser User(string account, UserGroup? group = null, bool paused = false, bool active = true) =>
         _users.Upsert(new WebUser
@@ -122,6 +122,53 @@ public class WorkOrderCandidateServiceTests
         Assert.True(item.Paused);
         Assert.True(item.InPool);
         Assert.Equal(2, item.VisibleHostCount);
+    }
+
+    [Fact]
+    public void 派工池成員排在非成員前面_其餘順序不變()
+    {
+        var idleOutsider = User("aaa", _noAccess);
+        var recentOutsider = User("bbb", _noAccess);
+        var busyPool = User("zzz", _dept);
+        var idlePool = User("yyy", _dept);
+        Resolved(recentOutsider.UserId, daysAgo: 1);
+        Load(busyPool, 3, IssueHandlingStatuses.InProgress);
+
+        var list = Service().Get(new WorkOrderCandidatesRequest { Source = Source, EventId = EventId });
+
+        Assert.Equal(new[] { idlePool.UserId, busyPool.UserId, recentOutsider.UserId, idleOutsider.UserId }, list.Select(c => c.UserId));
+    }
+
+    [Fact]
+    public void 待處理件數不含觀察中與暫停單_負載仍含()
+    {
+        var user = User("u", _dept);
+        Load(user, 2, IssueHandlingStatuses.InProgress);
+        Load(user, 3, IssueHandlingStatuses.Observing, due: DateTime.Today, source: "watch");
+        Load(user, 4, IssueHandlingStatuses.InProgress, source: "muted");
+
+        var item = Assert.Single(Service(IssueExclusion.From(new[]
+        {
+            new IssueProfile { SourceName = "muted", EventId = 1, Mutes = new() { new MuteInterval { From = DateTime.Today, To = DateTime.Today } } }
+        }, DateTime.Today)).Get(Req()));
+
+        Assert.Equal(2, item.TodoLoad);
+        Assert.Equal(9, item.ActiveLoad);
+    }
+
+    private void Load(WebUser user, int n, string status, DateTime? due = null, string source = "other")
+    {
+        var orderId = _orders.Insert(new WorkOrder
+        {
+            SourceName = source, EventId = 1, IssueLabel = source, HandlerId = user.UserId,
+            Origin = WorkOrderOrigins.Manual, CreatedAt = DateTime.Today, CreatedByAccount = "x"
+        });
+        for (var i = 0; i < n; i++)
+            _cases.Save(new IssueCase
+            {
+                CaseId = Guid.NewGuid().ToString("n"), HostName = $"L-{orderId}-{i}", IssueKey = "System|other|1|1",
+                Status = status, HandlerId = user.UserId, WorkOrderId = orderId, DueDate = due
+            });
     }
 
     [Fact]

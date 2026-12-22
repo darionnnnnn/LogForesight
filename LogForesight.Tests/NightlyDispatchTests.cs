@@ -620,7 +620,7 @@ public class NightlyDispatchTests
             }
         });
 
-        Assert.Equal("自動派工：建 2 單／掛入 7 台／無候選人 3 台／靜音略過 1／閘門略過 22（抑制 4、已知雜訊 5、嚴重度 6、不再打擾 7）", text);
+        Assert.Equal("自動派工：建 2 單／掛入 7 件／無候選人 3 件／靜音略過 1／閘門略過 22（抑制 4、已知雜訊 5、嚴重度 6、不再打擾 7）", text);
     }
 
     [Fact]

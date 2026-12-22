@@ -37,6 +37,7 @@ public static class AuthorizationCoverageLists
         ["POST /api/admin/settings/prtg-scope-purge/jobs/{jobId}/resume"] = "同上：動作內檢查作業建立者與維護授權，由 Self_authorized_purge_endpoints_reject_foreign_callers 驗證",
         ["GET /"] = "頁面殼：只回 View，資料由 API 層授權（API 都在矩陣或待測清單）",
         ["GET /access-denied"] = "頁面殼：權限不足說明頁",
+        ["GET /not-found"] = "頁面殼：找不到頁面說明頁",
         ["GET /help/manual"] = "頁面殼：只回 View",
         ["GET /records"] = "頁面殼：只回 View，資料由 /api/records 授權（讀取矩陣）",
         ["GET /records/{hostId:long}/{date}"] = "頁面殼：只回 View，資料由 /api/records/{hostId}/{date} 授權（讀取矩陣）",

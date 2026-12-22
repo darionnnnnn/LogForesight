@@ -183,6 +183,9 @@ public static class WorkOrderEventActions
 
     /// <summary>管理者把「無法處理」的成員退回給處理人（escalated → in_progress）</summary>
     public const string Returned = "returned";
+
+    /// <summary>處理人撤回當天最近一次結案（成員改回處理中；單已結案時一併重開）</summary>
+    public const string CloseUndone = "close_undone";
 }
 
 /// <summary>單張交辦單的成員案件計數</summary>
@@ -446,6 +449,8 @@ public static class WorkOrderQueries
 /// <summary>單一處理人的進行中摘要（IWorkOrderStore.HandlerSummary）</summary>
 public sealed class WorkOrderHandlerSummary
 {
+    public long HandlerId { get; init; }
+
     /// <summary>進行中的單數</summary>
     public int ActiveWorkOrders { get; init; }
 

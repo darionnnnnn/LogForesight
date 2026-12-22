@@ -208,7 +208,7 @@ const cases = {
         const btn = buttonsOf(dismissedContainer).find(b => b.textContent === '整個問題恢復');
         await Promise.all(btn.listeners.click.map(h => h()));
         assert.equal(log.confirms[0].confirmVariant, 'primary');
-        assert.ok(log.confirms[0].message.includes('4 台') && log.confirms[0].message.includes('disk 153'));
+        assert.ok(log.confirms[0].message.includes('4 件') && log.confirms[0].message.includes('disk 153'));
         assert.deepEqual(log.posts, [{ url: '/api/work-orders/dismissed/restore-issue', body: { source: 'disk', eventId: 153 } }]);
         assert.equal(log.loads, 1);
     },

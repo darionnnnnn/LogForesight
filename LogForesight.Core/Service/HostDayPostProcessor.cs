@@ -399,7 +399,7 @@ public static class HostDayPostProcessor
             if (hasWorkflow)
                 try { workflow!.RecordCaseResults(hostId, date, expectedCaseKeys, [], expectedCaseKeys, version); }
                 catch (Exception workflowError) { Log.Warn(workflowError, "{Context}{Date:yyyy-MM-dd} case failure workflow tracking failed", logContext, date); }
-            Log.Warn(ex, "{Context}{Date:yyyy-MM-dd} 案件掛接或派工失敗（不影響分析結果，下次執行冪等補掛）", logContext, date);
+            Log.Warn(ex, "{Context}{Date:yyyy-MM-dd} 案件掛接或派工失敗（不影響分析結果，下次執行會補掛）", logContext, date);
             return false;
         }
     }

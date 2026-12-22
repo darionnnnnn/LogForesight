@@ -72,7 +72,7 @@ public class WorkOrderReplyService
 
         _audit.Record(
             action: AuditActions.HandlingStatus,
-            summary: $"回覆交辦單 #{id}「{LabelOf(order)}」：{result.Cases} 台標為「{HandlingTextHelpers.IssueStatusText(req.Status)}」",
+            summary: $"回覆交辦單 #{id}「{LabelOf(order)}」：{result.Cases} 件標為「{HandlingTextHelpers.IssueStatusText(req.Status)}」",
             targetKind: TargetKind,
             targetId: id.ToString(),
             detail: new { WorkOrderId = id, req.CaseIds, req.Status, req.Note, req.DueDate, result.Cases, result.WorkOrderClosed });
@@ -83,6 +83,7 @@ public class WorkOrderReplyService
         {
             WorkOrderId = id,
             Cases = result.Cases,
+            Hosts = result.HostKeys.Count,
             WorkOrderClosed = result.WorkOrderClosed,
             DaySyncPendingCases = result.DaySync.PendingCases,
             EscalationNotifiedAdmins = notified
@@ -107,6 +108,7 @@ public class WorkOrderReplyService
         long? failedId = null;
         string? failureMessage = null;
         var cases = 0;
+        var hostKeys = new HashSet<string>(StringComparer.Ordinal);
         var closed = 0;
         var pending = 0;
         foreach (var order in orders)
@@ -133,13 +135,14 @@ public class WorkOrderReplyService
             succeeded.Add(order);
             newlyEscalated.AddRange(escalatedHosts);
             cases += result.Cases;
+            hostKeys.UnionWith(result.HostKeys);
             if (result.WorkOrderClosed) closed++;
             pending += result.DaySync.PendingCases;
 
             // 逐張稽核：寫入成功就立即留紀錄，後面的單失敗也不會讓這張沒有稽核
             _audit.Record(
                 action: AuditActions.HandlingStatus,
-                summary: $"回覆交辦單 #{order.WorkOrderId}：{result.Cases} 台標為「{statusText}」",
+                summary: $"回覆交辦單 #{order.WorkOrderId}：{result.Cases} 件標為「{statusText}」",
                 targetKind: TargetKind,
                 targetId: order.WorkOrderId.ToString(),
                 detail: new { order.WorkOrderId, BatchWorkOrderIds = ids, req.Status, req.Note, req.DueDate, result.Cases, result.WorkOrderClosed });
@@ -153,6 +156,7 @@ public class WorkOrderReplyService
         {
             WorkOrders = succeeded.Count,
             Cases = cases,
+            Hosts = hostKeys.Count,
             ClosedWorkOrders = closed,
             DaySyncPendingCases = pending,
             EscalationNotifiedAdmins = notified,
@@ -162,6 +166,21 @@ public class WorkOrderReplyService
             NotProcessed = failedId == null
                 ? new List<long>()
                 : orders.SkipWhile(o => o.WorkOrderId != failedId).Skip(1).Select(o => o.WorkOrderId).ToList()
+        };
+    }
+
+    /// <summary>回覆彈窗用的對象台數與件數；授權同回覆（逐單須為本人且進行中）</summary>
+    public WorkOrderReplyScopeDto Scope(WorkOrderReplyScopeRequest req)
+    {
+        var ids = req.WorkOrderIds.Distinct().ToList();
+        foreach (var id in ids) RequireOwnActive(id, batch: ids.Count > 1);
+
+        var excluded = req.ExcludeCaseIds.ToHashSet(StringComparer.Ordinal);
+        var members = _cases.GetActiveMemberSummaries(ids).Where(c => !excluded.Contains(c.CaseId)).ToList();
+        return new WorkOrderReplyScopeDto
+        {
+            Hosts = members.Select(c => HostNameKey.Of(c.HostName)).Distinct(StringComparer.Ordinal).Count(),
+            Cases = members.Count
         };
     }
 
@@ -244,10 +263,11 @@ public class WorkOrderReplyService
     private int? NotifyEscalation(string status, string issueLabel, List<string> newlyEscalatedHosts, string? note, long? workOrderId)
     {
         if (status != IssueHandlingStatuses.Escalated || newlyEscalatedHosts.Count == 0) return null;
+        var hosts = newlyEscalatedHosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var recipients = _mail.CountEscalationRecipients();
         _ = _mail.NotifyEscalationAsync(new EscalationNotice(
             issueLabel,
-            newlyEscalatedHosts.Count == 1 ? newlyEscalatedHosts[0] : $"{newlyEscalatedHosts.Count} 台主機",
+            hosts.Count == 1 ? hosts[0] : $"{hosts.Count} 台主機",
             _currentUser.Account, note, workOrderId));
         return recipients;
     }

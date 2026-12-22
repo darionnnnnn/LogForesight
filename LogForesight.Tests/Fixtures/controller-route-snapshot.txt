@@ -2,6 +2,7 @@ GET	/	C=-;A=-	-	-	-	PagesController
 GET	/access-denied	C=-;A=-	-	-	-	PagesController
 GET	/admin/calibration	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/groups	C=-;A=Maintain	-	-	-	PagesController
+GET	/admin/health	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/hosts	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/imports	C=-;A=Maintain	-	-	-	PagesController
 GET	/admin/issue-owners	C=-;A=Maintain	-	-	-	PagesController
@@ -262,6 +263,7 @@ GET	/api/work-orders/handler-groups	C=Assign|ViewAll;A=-	-	-	-	WorkOrderListCont
 GET	/api/work-orders/load-board	C=Assign|ViewAll;A=-	-	-	-	WorkOrderBoardController
 POST	/api/work-orders/preview	C=Assign;A=-	-	-	skipbump	WorkOrdersController
 POST	/api/work-orders/reply-many	C=Handle;A=-	-	-	-	WorkOrderReplyController
+POST	/api/work-orders/reply-scope	C=Handle;A=-	-	-	skipbump	WorkOrderReplyController
 GET	/api/work-orders/unread-count	C=Assign|ViewAll;A=-	-	-	-	WorkOrderListController
 GET	/api/work-orders/{id:long}	C=-;A=-	-	-	-	WorkOrderViewController
 POST	/api/work-orders/{id:long}/admin-close	C=Assign&Handle;A=-	-	-	-	WorkOrderAdminCloseController
@@ -275,12 +277,14 @@ POST	/api/work-orders/{id:long}/return	C=Assign;A=-	-	-	-	WorkOrdersController
 POST	/api/work-orders/{id:long}/seen	C=-;A=-	-	-	skipbump	WorkOrderViewController
 POST	/api/work-orders/{id:long}/split	C=Assign;A=-	-	-	-	WorkOrdersController
 GET	/api/work-orders/{id:long}/timeline	C=-;A=-	-	-	-	WorkOrderViewController
+POST	/api/work-orders/{id:long}/undo-close	C=Handle;A=-	-	-	-	WorkOrderUndoCloseController
 GET	/audit	C=-;A=ViewAudit	-	-	-	PagesController
 GET	/error	C=-;A=-	anonymous	-	-	PagesController
 GET	/handlers/{userId:long}	C=-;A=-	-	-	-	PagesController
 GET	/help/manual	C=-;A=-	-	-	-	PagesController
 GET	/hosts/{hostId:long}	C=-;A=-	-	-	-	PagesController
 GET	/login	C=-;A=-	anonymous	-	-	PagesController
+GET	/not-found	C=-;A=-	-	-	-	PagesController
 GET	/permission-changes	C=-;A=ConfirmPermission	-	-	-	PagesController
 GET	/records	C=-;A=-	-	-	-	PagesController
 GET	/records/{hostId:long}/{date}	C=-;A=-	-	-	-	PagesController

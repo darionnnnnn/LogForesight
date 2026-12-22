@@ -944,12 +944,12 @@ public class WorkOrderCoordinatorTests
 
         var replied = w.Orders.ListEvents(id).Where(e => e.Action == WorkOrderEventActions.Replied).ToList();
         Assert.Equal(2, replied.Count);
-        Assert.Equal("in_progress：換硬碟中（1 台）", replied[0].Note);
+        Assert.Equal("in_progress：換硬碟中（1 件）", replied[0].Note);
         Assert.Equal(9, replied[0].ActorId);
         Assert.Equal("boss", replied[0].ActorAccount);
         Assert.Equal(0, replied[0].MemberDelta);
         Assert.Equal(t1, replied[0].CreatedAt);
-        Assert.Equal("resolved（3 台）", replied[1].Note);
+        Assert.Equal("resolved（3 件）", replied[1].Note);
         Assert.Equal(new[] { WorkOrderEventActions.Replied, WorkOrderEventActions.Closed }, w.Events(id).TakeLast(2));
     }
 

@@ -29,12 +29,13 @@ import {
     showTab,
     createPageSelection
 } from '../core/ui.js';
-import { formatDate, formatDateTime, formatNumber, statusBadge, todayLocal, workOrderClosedReasonText, renderIssueCell, originBadge, hostCountText, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
+import { formatDate, formatDateTime, formatNumber, statusBadge, todayLocal, workOrderClosedReasonText, renderIssueCell, hostCountText, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { roleText, filterDisclosure, statusNote, disclosure } from '../core/elements.js';
 import { statusBadgeMeta } from '../core/handling-statuses.js';
 import { compareText } from '../core/collation.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createBulkReassignPanel, BULK_REASSIGN_MAX } from './work-orders-bulk.js';
 
 // DOM 元素
@@ -142,10 +143,20 @@ if (hasUrlFilter) {
     }
 }
 
-// 網址帶 sort 時優先於預設（最新建立）；不認得的值沿用預設
+// 網址帶 sort 時優先於預設；不認得的值沿用預設
+let sortChosen = false; // 網址指定或使用者自己選過排序，就不再隨狀態改
 {
     const urlSort = activeSortSelect && urlParamChoice(location.search, 'sort', Array.from(activeSortSelect.options ?? []).map(o => o.value));
-    if (urlSort) activeSortSelect.value = urlSort;
+    if (urlSort) {
+        activeSortSelect.value = urlSort;
+        sortChosen = true;
+    }
+}
+
+/** 預設排序依狀態：還要處理的單看處理優先序；已結案與全部看最新建立 */
+function applyDefaultSort() {
+    if (sortChosen) return;
+    activeSortSelect.value = ['closed', 'all'].includes(activeStatusSelect.value) ? 'created_desc' : 'priority';
 }
 
 // 只帶 status（例如提醒區的「上報中」連結）：預選狀態下拉，其餘篩選維持預設
@@ -347,6 +358,7 @@ async function loadActive() {
     renderLoading(activeListContainer, 5);
 
     const status = activeStatusSelect.value;
+    applyDefaultSort();
     const sort = activeSortSelect.value;
     const resumed = activeResumedCheckbox.checked;
     const pageSize = loadPageSize('work-orders');
@@ -385,6 +397,17 @@ function continuationStoppedBadge(r) {
     return statusBadge(`續掛已停止：${label}`, 'warning', { title: '夜間派工不再把新主機續掛進這張單；處理人恢復資格後，之後新出現的主機照常續掛。' });
 }
 
+/** 例外狀態：進行中的單是靜音暫停、自靜音恢復、續掛已停止；已結案的單是「不是由處理人全部結案」的原因 */
+function exceptionalStateBadges(r) {
+    if (r.closedAt)
+        return r.closedReason && r.closedReason !== 'all_closed' ? [statusBadge(workOrderClosedReasonText(r.closedReason), 'neutral')] : [];
+    return [
+        r.paused ? statusBadge(`暫停（靜音至 ${r.mutedUntil || ''}）`, 'warning') : null,
+        r.resumedFromMuteAt ? statusBadge(`${r.resumedFromMuteAt} 自靜音恢復`, 'info') : null,
+        continuationStoppedBadge(r)
+    ].filter(Boolean);
+}
+
 function renderActiveTable(data) {
     activeItems = data.items || [];
     consumeAutoSelect(data);
@@ -399,6 +422,8 @@ let lastActiveData = null;
 function renderActiveRows(data = lastActiveData) {
     if (!data) return;
     lastActiveData = data;
+    // 「狀態」欄只在篩選為全部時有分辨力；其他篩選下例外狀態附在問題格
+    const showStatus = activeStatusSelect.value === 'all';
     const columns = [];
     if (canAssign) {
         columns.push({
@@ -427,6 +452,13 @@ function renderActiveRows(data = lastActiveData) {
                 const cell = renderIssueCell(r.issueLabel, r.plainExplanation);
                 const flags = workOrderFlagBadges(r, { recurrence: true });
                 if (flags) cell.appendChild(flags);
+                const states = showStatus ? [] : exceptionalStateBadges(r);
+                if (states.length > 0) {
+                    const wrap = document.createElement('div');
+                    wrap.className = 'd-flex flex-wrap align-items-center gap-1 mt-1';
+                    wrap.append(...states);
+                    cell.appendChild(wrap);
+                }
                 return cell;
             }
         },
@@ -437,7 +469,7 @@ function renderActiveRows(data = lastActiveData) {
         },
         {
             title: '處理人',
-            className: 'lf-minw-sm',
+            className: 'lf-minw-xs',
             render: r => {
                 const wrap = document.createElement('div');
                 wrap.className = 'd-flex align-items-center gap-1 flex-wrap';
@@ -457,12 +489,16 @@ function renderActiveRows(data = lastActiveData) {
             title: '成員',
             className: 'lf-minw-xs',
             render: r => {
+                // 限寬：台數分成進行中／歷來兩行、狀態彙總按項換行，讓整張表少橫捲
                 const wrap = document.createElement('div');
+                wrap.className = 'lf-maxw-sm';
                 const counts = r.counts || {};
-                const main = document.createElement('div');
-                main.className = 'text-nowrap lf-text-data';
-                main.textContent = hostCountText(r);
-                wrap.appendChild(main);
+                for (const text of hostCountText(r).split('；')) {
+                    const line = document.createElement('div');
+                    line.className = 'text-nowrap lf-text-data';
+                    line.textContent = text;
+                    wrap.appendChild(line);
+                }
 
                 const parts = [];
                 if (counts.inProgress > 0) parts.push(`處理中 ${counts.inProgress}`);
@@ -472,84 +508,64 @@ function renderActiveRows(data = lastActiveData) {
                 if (counts.daySyncPending > 0) parts.push(`逐日同步中 ${counts.daySyncPending}`);
                 // 停用主機上的進行中成員不計入左邊的台數（與處理人徽章、負載看板同一口徑）
                 if (counts.activeOnDisabledHosts > 0) parts.push(`主機已停用 ${counts.activeOnDisabledHosts}`);
+                if (r.lastAppendedAt) parts.push(`最近新增 ${formatDate(r.lastAppendedAt)}`);
 
                 if (parts.length > 0) {
                     const sub = document.createElement('div');
                     sub.className = 'lf-text-meta';
-                    sub.textContent = parts.join('、');
+                    parts.forEach((text, n) => {
+                        const item = document.createElement('span');
+                        item.className = 'd-inline-block';
+                        item.textContent = n < parts.length - 1 ? `${text}、` : text;
+                        sub.appendChild(item);
+                    });
                     wrap.appendChild(sub);
                 }
                 return wrap;
             }
         },
         {
-            title: '逾期',
-            className: 'text-end',
-            render: r => {
-                const overdue = r.counts?.overdue ?? 0;
-                if (overdue > 0) {
-                    return statusBadge(String(overdue), 'danger');
-                }
-                const span = document.createElement('span');
-                span.textContent = '0';
-                return span;
-            }
-        },
-        {
             title: '未回覆',
             className: 'text-end text-nowrap',
-            render: r => (r.unrepliedDays == null ? '—' : roleText('lf-text-data', `${r.unrepliedDays} 天`))
-        },
-        {
-            title: '未讀回覆',
-            className: 'text-nowrap',
-            render: r => (r.unreadReply
-                ? statusBadge('有新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' })
-                : '—')
+            render: r => {
+                if (r.unreadReply) return statusBadge('有新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' });
+                return r.unrepliedDays == null ? '—' : roleText('lf-text-data', `${r.unrepliedDays} 天`);
+            }
         },
         {
             title: '期限',
             className: 'text-nowrap',
-            render: r => (r.dueDate ? roleText('lf-text-data', formatDate(r.dueDate)) : '—')
-        },
-        {
-            title: '來源',
-            render: r => originBadge(r.origin)
-        },
-        {
-            title: '建立',
-            className: 'text-nowrap',
-            render: r => roleText('lf-text-data', formatDateTime(r.createdAt))
-        },
-        {
-            title: '最近新增',
-            className: 'text-nowrap',
-            render: r => (r.lastAppendedAt ? roleText('lf-text-data', formatDateTime(r.lastAppendedAt)) : '—')
-        },
-        {
-            title: '狀態',
             render: r => {
                 const wrap = document.createElement('div');
-                wrap.className = 'd-flex align-items-center gap-1 flex-wrap';
-                if (r.closedAt) {
-                    wrap.appendChild(statusBadge('已結案', 'neutral', { title: workOrderClosedReasonText(r.closedReason) }));
-                } else {
-                    if (r.paused) {
-                        wrap.appendChild(statusBadge(`暫停（靜音至 ${r.mutedUntil || ''}）`, 'warning'));
-                    }
-                    if (r.resumedFromMuteAt) {
-                        wrap.appendChild(statusBadge(`${r.resumedFromMuteAt} 自靜音恢復`, 'info'));
-                    }
-                    if (!r.paused && !r.resumedFromMuteAt) {
-                        wrap.appendChild(statusBadge('進行中', 'primary'));
-                    }
-                    const stopped = continuationStoppedBadge(r);
-                    if (stopped) wrap.appendChild(stopped);
+                wrap.appendChild(r.dueDate ? roleText('lf-text-data', formatDate(r.dueDate)) : document.createTextNode('—'));
+                const overdue = r.counts?.overdue ?? 0;
+                if (overdue > 0) {
+                    const line = document.createElement('div');
+                    line.appendChild(statusBadge(`逾期 ${overdue}`, 'danger'));
+                    wrap.appendChild(line);
                 }
                 return wrap;
             }
         }
     );
+    if (showStatus) {
+        columns.push({
+            title: '狀態',
+            render: r => {
+                const wrap = document.createElement('div');
+                wrap.className = 'd-flex align-items-center gap-1 flex-wrap lf-maxw-sm';   // 長的例外徽章換行，不把整張表撐到要橫捲
+                if (r.closedAt) {
+                    wrap.appendChild(statusBadge('已結案', 'neutral', { title: workOrderClosedReasonText(r.closedReason) }));
+                } else {
+                    if (!r.paused && !r.resumedFromMuteAt) wrap.appendChild(statusBadge('進行中', 'primary'));
+                    wrap.append(...exceptionalStateBadges(r));
+                }
+                // 例外徽章帶原因與日期、長度不定：在欄內換行
+                for (const badge of wrap.children) badge.classList.add('lf-badge--wrap');
+                return wrap;
+            }
+        });
+    }
 
     renderTable(activeListContainer, {
         columns,
@@ -588,7 +604,7 @@ function handlerFilterLink(row) {
     const link = document.createElement('a');
     link.href = appUrl('/work-orders') + '?handlerId=' + row.userId;
     link.textContent = row.name || '';
-    link.title = '看他名下進行中的交辦單';
+    link.title = '看此人進行中的交辦單';
     link.addEventListener('click', event => {
         event.preventDefault();
         applyHandlerFilter(row.userId, { name: row.name });
@@ -596,12 +612,12 @@ function handlerFilterLink(row) {
     return link;
 }
 
-/** 負載看板每列的操作：「改派他名下的單…」（具 Assign 且他名下有進行中單）與處理人工作頁連結 */
+/** 負載看板每列的操作：「改派此人的單…」（具 Assign 且此人名下有進行中單）與處理人工作頁連結 */
 function loadBoardActions(row) {
     const wrap = document.createElement('div');
     wrap.className = 'd-flex align-items-center gap-2';
     if (canAssign && row.activeWorkOrders > 0) {
-        wrap.appendChild(button('改派他名下的單…', {
+        wrap.appendChild(button('改派此人的單…', {
             title: `篩選 ${row.name} 名下進行中的單並勾選，再選新處理人`,
             onClick: () => applyHandlerFilter(row.userId, { name: row.name, autoSelect: true })
         }));
@@ -614,7 +630,8 @@ function loadBoardActions(row) {
 }
 
 function renderLoadBoardTable(data) {
-    const rows = (data.rows || []).slice().sort((a, b) => b.activeMembers - a.activeMembers);
+    // 列順序由後端決定（待處理由多到少）
+    const rows = data.rows || [];
 
     const columns = [
         {
@@ -642,7 +659,17 @@ function renderLoadBoardTable(data) {
             render: r => roleText('lf-text-data', formatNumber(r.activeWorkOrders))
         },
         {
-            title: '進行中台數',
+            title: '待處理',
+            className: 'text-end',
+            render: r => roleText('lf-text-data', formatNumber(r.todoMembers))
+        },
+        {
+            title: '觀察中',
+            className: 'text-end',
+            render: r => roleText('lf-text-data', formatNumber(r.observingMembers))
+        },
+        {
+            title: '進行中件數',
             className: 'text-end',
             render: r => roleText('lf-text-data', formatNumber(r.activeMembers))
         },
@@ -652,7 +679,7 @@ function renderLoadBoardTable(data) {
             render: r => roleText('lf-text-data', formatNumber(r.unrepliedWorkOrders))
         },
         {
-            title: '逾期台數',
+            title: '逾期件數',
             className: 'text-end',
             render: r => roleText('lf-text-data', formatNumber(r.overdueMembers))
         },
@@ -720,7 +747,7 @@ let remindersReady = Promise.resolve();
 function gapSectionText(name, counts) {
     const issues = counts?.issues ?? 0;
     const hosts = counts?.hosts ?? 0;
-    return issues === 0 ? '0 個問題' : `${formatNumber(issues)} 個問題、${formatNumber(hosts)} 台`;
+    return issues === 0 ? '0 個問題' : `${formatNumber(issues)} 個問題、${formatNumber(hosts)} 件`;
 }
 
 /** 把一段的標頭（展開鈕＋標題＋統計）與內容容器建好；回傳狀態物件 */
@@ -758,8 +785,16 @@ function buildGapSection(name, data) {
 }
 
 async function loadGaps() {
-    renderLoading(gapsContainer, 5);
     const seq = gapsGuard.next();
+    if (showRangeProblem(gapsFromInput, gapsToInput)) {
+        gapsNoteEl.textContent = '';
+        gapsMeta = null;
+        loadedTabs.add('gaps');
+        pendingGapLanding = null;
+        renderEmpty(gapsContainer, RANGE_BLOCKED);
+        return;
+    }
+    renderLoading(gapsContainer, 5);
 
     const data = await fetchSectionPage('dispatchable');
     if (!gapsGuard.isCurrent(seq)) return;
@@ -888,6 +923,7 @@ function ensureGapSectionLoaded(state) {
 }
 
 async function loadGapSectionRows(state) {
+    if (showRangeProblem(gapsFromInput, gapsToInput)) return;
     const seq = state.guard.next();
     state.rowsHost ??= document.createElement('div');
     renderLoading(state.rowsHost, 3);
@@ -926,7 +962,7 @@ function renderUnassignableSummary(state, data) {
         const line = document.createElement('div');
         line.append(
             roleText('lf-text-label', UNASSIGNABLE_LABELS[reason.reason] || reason.reason), ' ',
-            roleText('lf-text-meta', `${formatNumber(reason.issues)} 個問題、${formatNumber(reason.hosts)} 台`));
+            roleText('lf-text-meta', `${formatNumber(reason.issues)} 個問題、${formatNumber(reason.hosts)} 件`));
         block.appendChild(line);
         const hint = (data.canGrantAccess ? UNASSIGNABLE_HINTS : UNASSIGNABLE_HINTS_NO_MAINTAIN)[reason.reason];
         if (hint) {
@@ -1191,16 +1227,18 @@ function gapColumns(sectionName) {
 
 // ── 立即派工（整頁）與單題派工：先預覽、確認後才派 ────────────────────────────
 
-/** 確認框內文：將建立／併入幾張單、每人幾台、派不出去的 */
+/** 確認框內文：將建立／併入幾張單、每人多少、派不出去的 */
 function dispatchPreviewText(preview, scope) {
     const lines = [];
+    // 單一問題的數字是不重複主機（台）；整頁立即派工是各問題加總（件）
+    const unit = scope ? '台' : '件';
     lines.push(scope
-        ? `「${scope.label}」將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} 台。`
-        : `將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} 台。`);
-    for (const p of preview.perHandler ?? []) lines.push(`${p.name}　${formatNumber(p.hosts)} 台`);
+        ? `「${scope.label}」將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} ${unit}。`
+        : `將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} ${unit}。`);
+    for (const p of preview.perHandler ?? []) lines.push(`${p.name}　${formatNumber(p.hosts)} ${unit}`);
     const unassigned = (preview.unassigned ?? []).filter(u => u.hosts > 0);
     if (unassigned.length > 0) {
-        lines.push(`另有派不出去的：${unassigned.map(u => `${UNASSIGNABLE_LABELS[u.reason] || u.reason} ${formatNumber(u.hosts)} 台`).join('、')}`);
+        lines.push(`另有派不出去的：${unassigned.map(u => `${UNASSIGNABLE_LABELS[u.reason] || u.reason} ${formatNumber(u.hosts)} ${unit}`).join('、')}`);
     }
     return lines.join('\n');
 }
@@ -1208,7 +1246,7 @@ function dispatchPreviewText(preview, scope) {
 /** 派工結果的提示文字（成功、部分失敗與零成員三種）；回傳 { message, kind } */
 function dispatchResultNote(res) {
     if (res.nothingToDispatch) return { message: res.message || '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' };
-    let msg = `已建立 ${res.createdOrders} 張、併入 ${res.mergedOrders} 張，共 ${res.assignedMembers} 台`;
+    let msg = `已建立 ${res.createdOrders} 張、併入 ${res.mergedOrders} 張，共 ${res.assignedMembers} 件`;
     if (res.daySyncPendingCases > 0) msg += '，逐日同步在背景完成';
     const failed = res.failedGroups ?? [];
     if (failed.length > 0) return { message: `${msg}，${failed.length} 組失敗`, kind: 'warning' };
@@ -1217,6 +1255,7 @@ function dispatchResultNote(res) {
 
 /** scope 為 null＝整頁立即派工；{ source, eventId, label }＝只派這個問題 */
 async function runDispatch(scope) {
+    if (showRangeProblem(gapsFromInput, gapsToInput)) return;
     const from = gapsFromInput.value;
     const to = gapsToInput.value;
     const body = { from: from || null, to: to || null };
@@ -1348,7 +1387,7 @@ function renderDismissed(data, canRestore) {
         head.className = 'd-flex flex-wrap align-items-start justify-content-between gap-2 mb-2';
         const title = document.createElement('div');
         title.appendChild(renderIssueCell(group.issueLabel, group.plainExplanation));
-        title.appendChild(roleText('lf-text-meta', `${group.hosts} 台`));
+        title.appendChild(roleText('lf-text-meta', `${group.hosts} 件`));
         head.appendChild(title);
         if (canRestore) {
             head.appendChild(button('整個問題恢復', {
@@ -1440,14 +1479,14 @@ async function restoreDismissedRow(group, row) {
 async function restoreDismissedIssue(group) {
     const confirmed = await confirmAction({
         title: '恢復整個問題的自動派工',
-        message: `「${group.issueLabel}」目前有 ${group.hosts} 台不再自動派工，全部恢復後，下一次夜間派工會重新判斷。確定恢復？`,
+        message: `「${group.issueLabel}」目前有 ${group.hosts} 件不再自動派工，全部恢復後，下一次夜間派工會重新判斷。確定恢復？`,
         confirmText: '確定全部恢復',
         confirmVariant: 'primary'
     });
     if (!confirmed) return;
     try {
         const res = await api.post('/api/work-orders/dismissed/restore-issue', { source: group.source, eventId: group.eventId });
-        toast(`已恢復「${group.issueLabel}」${res.restored} 台`, 'success');
+        toast(`已恢復「${group.issueLabel}」${res.restored} 件`, 'success');
         await reloadDismissed();
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
@@ -1719,7 +1758,7 @@ function renderReminders(data) {
             '看是哪些', rows, noRecipient);
     }
     if (inactiveHandlers > 0) {
-        const rows = (data.inactiveHandlers ?? []).map(h => [span(`${h.name}　${h.disabled ? '帳號已停用' : '暫停接單'}　${formatNumber(h.activeWorkOrders)} 張、${formatNumber(h.activeMembers)} 台`)]);
+        const rows = (data.inactiveHandlers ?? []).map(h => [span(`${h.name}　${h.disabled ? '帳號已停用' : '暫停接單'}　${formatNumber(h.activeWorkOrders)} 張、${formatNumber(h.activeMembers)} 件`)]);
         addRow(`處理人已停用或暫停接單、名下仍有單：${formatNumber(inactiveHandlers)} 人`, '看這些單',
             appUrl('/work-orders') + '?status=active&handlerInactive=1', '看是哪些人', rows, inactiveHandlers);
     }
@@ -1781,6 +1820,7 @@ const onActiveFilterChange = () => {
     guardLoad(activeListContainer, loadActive);
 };
 activeStatusSelect.addEventListener('change', onActiveFilterChange);
+activeSortSelect.addEventListener('change', () => { sortChosen = true; });
 activeSortSelect.addEventListener('change', onActiveFilterChange);
 activeGroupSelect.addEventListener('change', onActiveFilterChange);
 activeHandlerSelect?.addEventListener('change', onActiveFilterChange);

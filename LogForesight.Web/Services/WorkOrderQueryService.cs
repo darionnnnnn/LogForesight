@@ -125,10 +125,10 @@ public class WorkOrderQueryService
         if (orders.Count == 0) return;
 
         var facts = BuildFacts(orders, DisabledHostKeys(), SeverityScope.None, out _);
-        dto.NewTodayHosts = facts.Values.Sum(f => f.NewToday);
-        dto.RecurrenceHosts = facts.Values.Sum(f => f.Recurrence);
+        dto.NewTodayCases = facts.Values.Sum(f => f.NewTodayMembers);
+        dto.RecurrenceCases = facts.Values.Sum(f => f.RecurrenceMembers);
         dto.ReturnedMembers = facts.Values.Sum(f => f.ReturnedMembers);
-        dto.ObservationExpiredHosts = facts.Values.Sum(f => f.Expired);
+        dto.ObservationExpiredCases = facts.Values.Sum(f => f.ExpiredMembers);
         dto.DueSoonMembers = facts.Values.Sum(f => f.DueSoonMembers);
     }
 
@@ -148,7 +148,7 @@ public class WorkOrderQueryService
             ActiveWorkOrders = s.ActiveWorkOrders, ActiveMembers = s.ActiveMembers,
             OverdueMembers = s.OverdueMembers, UnrepliedWorkOrders = s.UnrepliedWorkOrders,
             PausedWorkOrders = s.PausedWorkOrders,
-            TodoHosts = s.TodoMembers, ObservingHosts = s.ObservingMembers, EscalatedHosts = s.EscalatedMembers
+            TodoCases = s.TodoMembers, ObservingCases = s.ObservingMembers, EscalatedCases = s.EscalatedMembers
         };
     }
 
@@ -374,12 +374,39 @@ public class WorkOrderQueryService
         dto.ViewerIsHandler = order.HandlerId == _currentUser.UserId;
         dto.ViewerCanReply = order.HandlerId == _currentUser.UserId
             && _currentUser.Has(Capability.Handle) && order.ClosedAt == null;
+        dto.UndoClose = UndoCloseOf(order);
         dto.ViewerIsPreviousHandler = order.PreviousHandlerId == _currentUser.UserId;
         dto.ViewerCanAssign = _currentUser.Has(Capability.Assign);
         dto.HandlerUnseenMemberCount = order.ClosedAt == null
             ? HandlerUnseenMembers(order, counts.TryGetValue(id, out var c) ? c.Active : 0, allHosts)
             : 0;
         return dto;
+    }
+
+    /// <summary>
+    /// 目前使用者對這張單的撤回結案判定，與撤回後的新期限（這一批的最高嚴重度自今天起算；低嚴重度或推導不到為 null）。
+    /// 詳情預覽與 <see cref="WorkOrderUndoCloseService"/> 共用，畫面寫的期限就是寫入的期限。
+    /// </summary>
+    internal (WorkOrderUndoClosePlan Plan, DateTime? NewDueDate) UndoClosePlanOf(WorkOrder order)
+    {
+        var plan = WorkOrderUndoClosePlan.For(order, _currentUser.UserId, _clock.LocalNow(), _orders, _cases);
+        if (!plan.CanUndo) return (plan, null);
+
+        var severity = SeverityOf(new[] { order }, new Dictionary<long, List<IssueCase>> { [order.WorkOrderId] = plan.Batch.ToList() }, withFallback: false);
+        return (plan, severity.TryGetValue(order.WorkOrderId, out var s) ? DefaultDueDays.DueDateFor(s.Severity, _clock.LocalToday()) : null);
+    }
+
+    private WorkOrderUndoCloseDto? UndoCloseOf(WorkOrder order)
+    {
+        if (order.HandlerId != _currentUser.UserId || !_currentUser.Has(Capability.Handle)) return null;
+
+        var (plan, dueDate) = UndoClosePlanOf(order);
+        if (!plan.CanUndo) return plan.ShowBlockedReason ? new WorkOrderUndoCloseDto { BlockedReason = plan.BlockedReason } : null;
+        return new WorkOrderUndoCloseDto
+        {
+            CanUndo = true, Cases = plan.Batch.Count, ClosedAt = plan.ClosedAt, NewDueDate = dueDate,
+            StatusText = HandlingTextHelpers.IssueStatusText(plan.Batch[0].Status)
+        };
     }
 
     // ── 主機詳情「這台的交辦」───────────────────────────────────────────────
@@ -829,14 +856,12 @@ public class WorkOrderQueryService
 
     // ── 內部 ────────────────────────────────────────────────────────────────
 
-    /// <summary>逐單授權的唯一一處：不存在 404；非 Assign／ViewAll 且非處理人（含最近一次被改派走的原處理人，唯讀）403</summary>
+    /// <summary>逐單授權的唯一一處：不存在 404；看不到（<see cref="WorkOrderActorExtensions.CanViewWorkOrder"/>）403</summary>
     private WorkOrder Authorize(long id)
     {
         var order = _orders.Get(id) ?? throw DomainException.NotFound("找不到這張交辦單。");
-        if (_currentUser.Has(Capability.Assign) || _currentUser.Has(Capability.ViewAll)) return order;
-        if (order.HandlerId == _currentUser.UserId) return order;
-        if (order.PreviousHandlerId == _currentUser.UserId) return order;
-        throw DomainException.Forbidden("沒有檢視這張交辦單的權限。");
+        if (!_currentUser.CanViewWorkOrder(order)) throw DomainException.Forbidden("沒有檢視這張交辦單的權限。");
+        return order;
     }
 
     private T FillRow<T>(T dto, WorkOrder o, Dictionary<long, WebUser> users,
@@ -874,6 +899,7 @@ public class WorkOrderQueryService
         };
         var hs = hostStats.GetValueOrDefault(o.WorkOrderId);
         dto.ActiveHosts = hs.Active;
+        dto.ReplyableHosts = hs.Replyable;
         dto.TotalHosts = hs.Total;
         dto.RecurrenceHosts = hs.Recurrence;
         dto.PriorDismissalHosts = hs.PriorDismissal;
@@ -886,7 +912,7 @@ public class WorkOrderQueryService
         dto.ReturnedMembers = hs.ReturnedMembers;
         dto.Severity = hs.Severity?.ToString();
         dto.Critical = hs.Critical;
-        dto.DueDate = o.DueDate;
+        dto.DueDate = hs.ShownDue;
         dto.CreatedAt = o.CreatedAt;
         dto.LastAppendedAt = o.LastAppendedAt;
         dto.LastReplyAt = o.LastReplyAt;
@@ -914,11 +940,13 @@ public class WorkOrderQueryService
     /// 主機統計類（Active…Todo、NewToday）是不重複主機數；ReturnedMembers、OverdueMembers、DueSoonMembers 是成員（案件）數。
     /// </summary>
     /// <param name="EarliestDue">進行中且處理中成員的最早期限；沒有時退回單本身的期限（進行中的單）；都沒有為 null（排序時排最後）</param>
+    /// <param name="ShownDue">畫面上的期限，見 <see cref="ShownDueOf"/></param>
     /// <param name="Severity">單內進行中成員最近一次出現的最高嚴重度（已正規化）；推導不到為 null</param>
     private readonly record struct OrderFacts(
         int Active, int Total, int Recurrence, int PriorDismissal, int Observing, int Expired, int Todo,
-        int NewToday, int ReturnedMembers, int OverdueMembers, int DueSoonMembers, DateTime? EarliestDue,
-        IssueSeverity? Severity, bool Critical);
+        int NewToday, int ReturnedMembers, int OverdueMembers, int DueSoonMembers, DateTime? EarliestDue, DateTime? ShownDue,
+        IssueSeverity? Severity, bool Critical,
+        int Replyable, int NewTodayMembers, int RecurrenceMembers, int ExpiredMembers);
 
     /// <summary>嚴重度推導的範圍：不算／只算有進行中成員的單（全體排序用）／連「沒有進行中成員」的單也補全部成員最後已知值（本頁與單頭）</summary>
     private enum SeverityScope { None, ActiveOnly, WithFallback }
@@ -941,10 +969,14 @@ public class WorkOrderQueryService
         var totals = _cases.CountDistinctHosts(orders.Select(o => o.WorkOrderId).ToList());
         var activeIds = orders.Where(o => o.ClosedAt == null).Select(o => o.WorkOrderId).ToList();
         var disabled = disabledKeys.ToHashSet(StringComparer.Ordinal);
+        var replyable = new Dictionary<long, int>();
         if (activeIds.Count > 0)
-            activeLive = _cases.GetActiveMemberSummaries(activeIds)
-                .Where(c => c.WorkOrderId != null && !disabled.Contains(HostNameKey.Of(c.HostName)))
-                .ToList();
+        {
+            var active = _cases.GetActiveMemberSummaries(activeIds).Where(c => c.WorkOrderId != null).ToList();
+            replyable = active.GroupBy(c => c.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.Select(c => HostNameKey.Of(c.HostName)).Distinct(StringComparer.Ordinal).Count());
+            activeLive = active.Where(c => !disabled.Contains(HostNameKey.Of(c.HostName))).ToList();
+        }
 
         var (recurrence, priorDismissals) = RecurrenceOf(activeLive, boundedWindow: true);
         var today = _clock.LocalToday();
@@ -972,9 +1004,26 @@ public class WorkOrderQueryService
                 OverdueMembers: members.Count(c => WorkOrderQueries.IsOverdue(c, today)),
                 DueSoonMembers: members.Count(c => WorkOrderQueries.IsDueSoon(c, today)),
                 EarliestDue: EarliestDueOf(o, members),
-                Severity: sev?.Severity, Critical: sev?.Critical ?? false);
+                ShownDue: ShownDueOf(o, members, today),
+                Severity: sev?.Severity, Critical: sev?.Critical ?? false,
+                Replyable: replyable.GetValueOrDefault(o.WorkOrderId),
+                NewTodayMembers: members.Count(c => c.CreatedAt.Date == today.Date),
+                RecurrenceMembers: members.Count(c => recurrence.GetValueOrDefault(c.CaseId, RecurrenceInfo.None).IsRecurrence),
+                ExpiredMembers: members.Count(c => IssueHandlingStatuses.IsObservationExpired(c.Status, c.DueDate, today)));
         }
         return result;
+    }
+
+    /// <summary>
+    /// 畫面上的期限：單的期限（處理人改得到的就是它）。單的期限已過、而進行中成員都帶著更晚的期限時（續掛的成員自續掛日起算、
+    /// 觀察中的成員是觀察到期日），改顯示成員最早的期限——否則會看到「期限已過」卻「逾期 0 件」。
+    /// </summary>
+    private static DateTime? ShownDueOf(WorkOrder o, List<IssueCase> activeMembers, DateTime today)
+    {
+        if (o.ClosedAt != null || o.DueDate == null || o.DueDate.Value.Date >= today.Date) return o.DueDate;
+        if (activeMembers.Count == 0 || activeMembers.Any(c => c.DueDate == null)) return o.DueDate;
+        var earliest = activeMembers.Min(c => c.DueDate!.Value.Date);
+        return earliest > o.DueDate.Value.Date ? earliest : o.DueDate;
     }
 
     /// <summary>最早期限：進行中且處理中成員的最早期限；沒有就退回進行中單本身的期限（單結案了為 null）</summary>

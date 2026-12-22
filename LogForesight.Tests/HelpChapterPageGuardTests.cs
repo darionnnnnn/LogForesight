@@ -32,18 +32,18 @@ public sealed class HelpChapterPageGuardTests
         ["settings"] = (nameof(PagesController.Settings), "設定"),
         ["reports"] = (nameof(PagesController.Reports), "報表"),
         ["issue-owners"] = (nameof(PagesController.IssueOwners), "問題負責與靜音"),
+        ["system-health"] = (nameof(PagesController.Health), "系統健康"),
         ["netiq"] = (nameof(PagesController.Netiq), "NetIQ 維護"),
         ["prtg"] = (nameof(PagesController.Prtg), "PRTG 維護"),
         ["audit"] = (nameof(PagesController.Audit), "稽核紀錄")
     };
 
-    /// <summary>沒有獨立頁面、跟著所屬頁面條件走的有條件章節（抑制在規則維護頁、資源守門在 PRTG 維護頁、
-    /// 系統健康與問題負責在維護類頁面）；它們的條件另外要求與所屬頁面相同。</summary>
+    /// <summary>沒有獨立頁面、跟著所屬頁面條件走的有條件章節（抑制在規則維護頁、資源守門在 PRTG 維護頁）；
+    /// 它們的條件另外要求與所屬頁面相同。</summary>
     private static readonly Dictionary<string, string> Embedded = new()
     {
         ["suppression"] = nameof(PagesController.Rules),
-        ["resource-guard"] = nameof(PagesController.Prtg),
-        ["system-health"] = nameof(PagesController.Settings)
+        ["resource-guard"] = nameof(PagesController.Prtg)
     };
 
     private readonly HelpContentService _service = new();

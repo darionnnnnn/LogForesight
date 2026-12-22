@@ -230,6 +230,59 @@ public class HandlerWorkPageTests : IDisposable
     private string Members(long id) => string.Join(";", _cases.GetByWorkOrder(id, 0, 100)
         .OrderBy(c => c.HostName).Select(c => $"{c.HostName}:{c.Status}:{c.DueDate}:{c.Note}:{c.ClosedAt}"));
 
+    private long CreateOrderFor(WebUser handler, int eventId, params (string Host, int Event)[] members) =>
+        _coordinator.Create(new WorkOrderCreateRequest
+        {
+            Source = Source, EventId = eventId, IssueLabel = $"disk {eventId}", HandlerId = handler.UserId,
+            Members = members.Select(m => new WorkOrderMember
+            {
+                HostName = m.Host, IssueKey = IssueSignatureKey.For(Signature(m.Event)), IssueLabel = $"disk {m.Event}", TriggerDate = D2
+            }).ToList(),
+            Actor = new WorkOrderActor { ActorId = handler.UserId, ActorAccount = handler.Account, OccurredAt = DateTime.Now.AddMinutes(-5) }
+        }).WorkOrderId;
+
+    [Fact]
+    public void 回覆範圍_跨單的同一台主機只算一台_排除的案件不算()
+    {
+        var a = CreateOrderFor(_alice, 153, ("H1", 153), ("H2", 153));
+        var b = CreateOrderFor(_alice, 154, ("H1", 154));
+
+        var all = Controller(_alice).ReplyScope(new WorkOrderReplyScopeRequest { WorkOrderIds = new() { a, b } }).Data!;
+        Assert.Equal((2, 3), (all.Hosts, all.Cases));
+
+        var h1InA = _cases.GetByWorkOrder(a, 0, 100).Single(c => c.HostName == "H1").CaseId;
+        var rest = Controller(_alice).ReplyScope(new WorkOrderReplyScopeRequest { WorkOrderIds = new() { a }, ExcludeCaseIds = new() { h1InA } }).Data!;
+        Assert.Equal((1, 1), (rest.Hosts, rest.Cases));
+    }
+
+    [Fact]
+    public void 回覆範圍_他人的單_403()
+    {
+        var id = CreateOrder(_alice);
+
+        var ex = Assert.Throws<DomainException>(() =>
+            Controller(_bob).ReplyScope(new WorkOrderReplyScopeRequest { WorkOrderIds = new() { id } }));
+
+        Assert.Equal(ApiErrorCodes.Forbidden, ex.Code);
+    }
+
+    [Fact]
+    public void 回覆結果帶不重複主機數_多單回覆跨單去重()
+    {
+        var a = CreateOrderFor(_alice, 153, ("H1", 153), ("H2", 153));
+        var b = CreateOrderFor(_alice, 154, ("H1", 154));
+        var c = CreateOrderFor(_alice, 155, ("H1", 155), ("H2", 155));
+
+        var single = Controller(_alice).Reply(c, new WorkOrderReplyRequest { Status = IssueHandlingStatuses.InProgress }).Data!;
+        Assert.Equal((2, 2), (single.Hosts, single.Cases));
+
+        var many = Controller(_alice).ReplyMany(new WorkOrderReplyManyRequest
+        {
+            WorkOrderIds = new() { a, b }, Status = IssueHandlingStatuses.InProgress
+        }).Data!;
+        Assert.Equal((2, 3), (many.Hosts, many.Cases));
+    }
+
     [Fact]
     public void 期限端點_他人的單_403_零寫入()
     {
@@ -329,5 +382,16 @@ public class HandlerWorkPageTests : IDisposable
         Assert.Equal(expected, summary.VisibleHostCount);
         Assert.Equal("DOMAIN\\a", summary.Account);
         Assert.True(summary.Active);
+    }
+
+    /// <summary>我的交辦摘要的數字是件（成員），舊的「以台計」欄位名不得回來——名字寫 Hosts、內容是件數，下一個消費端就會標錯單位。</summary>
+    [Fact]
+    public void 我的交辦摘要DTO不得有被取代的舊欄位名()
+    {
+        var replaced = new[] { "TodoHosts", "ObservingHosts", "EscalatedHosts", "NewTodayHosts", "RecurrenceHosts", "ObservationExpiredHosts" };
+
+        var names = typeof(HandlerSummaryDto).GetProperties().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Empty(replaced.Where(names.Contains));
     }
 }

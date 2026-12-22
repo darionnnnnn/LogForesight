@@ -103,13 +103,13 @@ const cases = {
         assert.equal(e.activeHandlerSelect.value, '', '空字串＝全部');
     },
 
-    // A12：負載看板每列「改派他名下的單…」：有單且具 Assign 才出現；點下去篩選該處理人並預先全選
+    // A12：負載看板每列「改派此人的單…」：有單且具 Assign 才出現；點下去篩選該處理人並預先全選
     loadBoardReassignButtonOnlyWhenAssignableAndHasOrders() {
         const withOrders = listEnv();
         const wrap = withOrders.loadBoardActions({ userId: 7, name: '王小明', activeWorkOrders: 3 });
         const btn = wrap.find(n => n.tagName === 'BUTTON');
         assert.ok(btn, '有進行中單要有按鈕');
-        assert.equal(btn.textContent, '改派他名下的單…');
+        assert.equal(btn.textContent, '改派此人的單…');
         btn.listeners.click[0]();
         assert.equal(withOrders.activeHandlerSelect.value, '7');
         assert.equal(withOrders.pendingAutoSelect, true);
@@ -119,6 +119,24 @@ const cases = {
         const viewer = listEnv({ canAssign: false }).loadBoardActions({ userId: 7, name: '王小明', activeWorkOrders: 3 });
         assert.equal(viewer.find(n => n.tagName === 'BUTTON'), null, '沒有 Assign 不給按鈕');
         assert.ok(viewer.find(n => n.tagName === 'A'), '處理人工作頁連結仍在');
+    },
+
+    // 負載看板：有待處理、觀察中兩欄，列順序照後端（依待處理排序），前端不另排
+    loadBoardShowsTodoAndObservingInServerOrder() {
+        installDom();
+        let table = null;
+        const render = new Function('renderTable', 'loadContainer', 'roleText', 'formatNumber', 'formatDate', 'statusBadge',
+            'handlerFilterLink', 'loadBoardActions', 'document',
+            `${extractFunction(listSource, 'function renderLoadBoardTable(')}\nreturn renderLoadBoardTable;`)(
+            (_, options) => { table = options; }, {}, (_, text) => text, n => String(n), d => d, () => null,
+            () => null, () => null, document);
+        render({ rows: [{ userId: 1, todoMembers: 2, observingMembers: 0, activeMembers: 2 },
+                        { userId: 2, todoMembers: 1, observingMembers: 3, activeMembers: 5 }] });
+        assert.deepEqual(table.rows.map(r => r.userId), [1, 2]);
+        const cell = title => table.columns.find(c => c.title === title).render(table.rows[1]);
+        assert.equal(cell('待處理'), '1');
+        assert.equal(cell('觀察中'), '3');
+        assert.equal(cell('進行中件數'), '5');
     },
 
     // 預先全選：全部放得進一頁時勾好；超過一頁或超過上限時不勾並提示
@@ -182,7 +200,7 @@ const cases = {
         const base = { totalOrders: 17, newCount: 14, mergeCount: 3, skipCount: 0, movedMembers: 34, grantHostCount: 0, handlerName: '乙', handlerPaused: false, handlerHasNoEmail: false, handlerCannotHandle: false };
         const plain = bulkPreviewLines(base);
         assert.equal(plain.length, 1);
-        assert.ok(plain[0].text.includes('共 17 張') && plain[0].text.includes('原單換人 14') && plain[0].text.includes('併入對方既有的單 3') && plain[0].text.includes('34 台'));
+        assert.ok(plain[0].text.includes('共 17 張') && plain[0].text.includes('原單換人 14') && plain[0].text.includes('併入對方既有的單 3') && plain[0].text.includes('34 件'));
 
         const all = bulkPreviewLines({ ...base, grantHostCount: 5, handlerPaused: true, handlerHasNoEmail: true, handlerCannotHandle: true });
         assert.equal(all.length, 5);
@@ -355,14 +373,14 @@ function usersEnv({ summary, summaryError = false, choice = 'skip' } = {}) {
 }
 
 Object.assign(cases, {
-    // 有單：先說明張數與台數，並帶出三個選擇；「先不處理」仍可停用
+    // 有單：先說明張數與件數，並帶出三個選擇；「先不處理」仍可停用
     async availabilityAsksWithCountsWhenOrdersExist() {
         const e = usersEnv({ summary: { activeWorkOrders: 3, pausedWorkOrders: 1, activeMembers: 12 }, choice: 'skip' });
         const result = await e.confirmBeforeAvailabilityChange({ userId: 5, account: 'DOMAIN\\h1' }, '停用');
         assert.equal(result, 'informed', '先不處理＝仍可停用，且不再重複提示');
         assert.equal(e.asked[0], '/api/handlers/5/work-orders/summary');
         const dialog = e.asked[1];
-        assert.ok(dialog.message.includes('4 張') && dialog.message.includes('12 台'), '張數含暫停單');
+        assert.ok(dialog.message.includes('4 張') && dialog.message.includes('12 件'), '張數含暫停單');
         assert.ok(dialog.message.includes('1 張暫停中'));
         assert.ok(dialog.title.includes('停用'));
     },

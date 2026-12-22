@@ -13,6 +13,7 @@ const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot'
 const read = name => fs.readFileSync(path.join(jsRoot, name), 'utf8').replaceAll('\r\n', '\n');
 const settingsSrc = read('settings.js');
 const setupSrc = read('setup.js');
+const healthSrc = read('health.js');
 
 const extract = (src, decl) => {
     const start = src.indexOf(decl);
@@ -73,8 +74,8 @@ function loadRecheck(initialStatus, responses) {
     const body = [extract(setupSrc, 'function stepState'), extract(setupSrc, 'function updateStepInPlace'),
         extract(setupSrc, 'function applyRecheckResult'), extract(setupSrc, 'function scheduleCheckingRecheck')].join('\n');
     const names = Object.keys(stubs);
-    const code = `${consts}\n${metaBlock}\nlet status = initial; let recheckExhausted = false; let aiFormDirty = false; const stepViews = views;\n${body}\n`
-        + 'return { schedule: scheduleCheckingRecheck, getStatus: () => status, setDirty: v => { aiFormDirty = v; }, exhausted: () => recheckExhausted };';
+    const code = `${consts}\n${metaBlock}\nlet status = initial; let recheckExhausted = false; const formCache = new Map(); const stepViews = views;\n${body}\n`
+        + 'return { schedule: scheduleCheckingRecheck, getStatus: () => status, setDirty: v => { formCache.set("ai", { dirty: v }); }, exhausted: () => recheckExhausted };';
     const api = new Function('initial', 'views', ...names, code)(initialStatus, views, ...names.map(n => stubs[n]));
     views.set('ai', makeView());
     return { schedule: api.schedule, setDirty: api.setDirty, exhausted: api.exhausted, getStatus: api.getStatus, view: views.get('ai'), spy };
@@ -162,7 +163,7 @@ const cases = {
         assert.equal(spy.polls, 0);
     },
     healthBackgroundRowTextCoversAllProbeStates() {
-        const fn = new Function(`${extract(settingsSrc, 'function aiProbeStatusText')}\nreturn aiProbeStatusText;`)();
+        const fn = new Function(`${extract(healthSrc, 'function aiProbeStatusText')}\nreturn aiProbeStatusText;`)();
         assert.equal(fn({ aiProbeStatus: 'Ready' }), '連線正常');
         assert.ok(fn({ aiProbeStatus: 'Failed' }).startsWith('連線失敗'));
         assert.ok(fn({ aiProbeStatus: 'NotConfigured' }).includes('尚未設定'));

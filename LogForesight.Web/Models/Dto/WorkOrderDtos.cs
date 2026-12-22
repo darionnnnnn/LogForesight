@@ -444,6 +444,11 @@ public class WorkOrderRowDto
     /// </summary>
     public int ActiveHosts { get; set; }
 
+    /// <summary>
+    /// 回覆整張單會涵蓋的不重複主機數：全部進行中成員（含停用主機上的，回覆端點與成員清單都涵蓋它們）；已結案的單為 0。
+    /// </summary>
+    public int ReplyableHosts { get; set; }
+
     /// <summary>歷來不重複主機數（全部成員，含已結案與停用主機上的成員）</summary>
     public int TotalHosts { get; set; }
 
@@ -547,6 +552,11 @@ public class WorkOrderDetailDto : WorkOrderRowDto
     /// <summary>可回覆：檢視者是目前處理人本人、具 Handle 能力、且單尚未結案，三者皆成立（後端單點決定）</summary>
     public bool ViewerCanReply { get; set; }
 
+    /// <summary>
+    /// 撤回結案的預覽（只給處理人本人）：能撤回，或今天有結案但被擋下（帶原因）時才有值；其餘為 null，畫面什麼都不顯示。
+    /// </summary>
+    public WorkOrderUndoCloseDto? UndoClose { get; set; }
+
     /// <summary>檢視者是最近一次被改派走的原處理人（只能唯讀檢視）</summary>
     public bool ViewerIsPreviousHandler { get; set; }
     public bool ViewerCanAssign { get; set; }
@@ -601,7 +611,7 @@ public class WorkOrderMemberDto
 
     public string HostName { get; set; } = string.Empty;
 
-    /// <summary>這台主機已停用：進行中時不計入處理人的台數（徽章、負載看板、總覽）；重新啟用後恢復計入</summary>
+    /// <summary>這台主機已停用：進行中時不計入處理人的件數（徽章、負載看板、總覽）；重新啟用後恢復計入</summary>
     public bool HostDisabled { get; set; }
     public string IssueKey { get; set; } = string.Empty;
 
@@ -781,7 +791,16 @@ public class LoadBoardRowDto
     public bool Paused { get; set; }
     public bool InPool { get; set; }
     public int ActiveWorkOrders { get; set; }
+
+    /// <summary>進行中件數；與 <see cref="TodoMembers"/>、<see cref="ObservingMembers"/>、<see cref="OverdueMembers"/> 都與處理人自己「我的交辦」同口徑（不含暫停單）</summary>
     public int ActiveMembers { get; set; }
+
+    /// <summary>進行中成員裡待處理的件數</summary>
+    public int TodoMembers { get; set; }
+
+    /// <summary>進行中成員裡觀察期內的件數</summary>
+    public int ObservingMembers { get; set; }
+
     public int UnrepliedWorkOrders { get; set; }
     public int OverdueMembers { get; set; }
     public int ClosedLast7Days { get; set; }
@@ -1124,10 +1143,52 @@ public class WorkOrderDueDateResultDto
     public DateTime? DueDate { get; set; }
 }
 
+/// <summary>撤回結案的預覽；判定與動作共用 <c>WorkOrderUndoClosePlan</c></summary>
+public class WorkOrderUndoCloseDto
+{
+    public bool CanUndo { get; set; }
+
+    /// <summary>不能撤回的原因；可以撤回時為 null</summary>
+    public string? BlockedReason { get; set; }
+
+    /// <summary>會撤回的件數（成員案件數）</summary>
+    public int Cases { get; set; }
+
+    /// <summary>這一批目前的結論（中文）</summary>
+    public string StatusText { get; set; } = string.Empty;
+
+    /// <summary>這一批的結案時間；撤回時原樣送回，伺服器據此確認撤回的就是畫面上這一批</summary>
+    public DateTime? ClosedAt { get; set; }
+
+    /// <summary>撤回後的新期限（依嚴重度自今天起算）；低嚴重度不設期限為 null</summary>
+    public DateTime? NewDueDate { get; set; }
+}
+
+/// <summary>撤回結案（POST api/work-orders/{id}/undo-close）</summary>
+public class WorkOrderUndoCloseRequest
+{
+    /// <summary>畫面上那一批的結案時間（<see cref="WorkOrderUndoCloseDto.ClosedAt"/>）</summary>
+    public DateTime ClosedAt { get; set; }
+}
+
+public class WorkOrderUndoCloseResultDto
+{
+    public long WorkOrderId { get; set; }
+    public int Cases { get; set; }
+
+    /// <summary>單因撤回由結案變回進行中</summary>
+    public bool WorkOrderReopened { get; set; }
+    public DateTime? NewDueDate { get; set; }
+    public int DaySyncPendingCases { get; set; }
+}
+
 public class WorkOrderReplyResultDto
 {
     public long WorkOrderId { get; set; }
     public int Cases { get; set; }
+
+    /// <summary>本次寫入的不重複主機數</summary>
+    public int Hosts { get; set; }
     public bool WorkOrderClosed { get; set; }
     public int DaySyncPendingCases { get; set; }
 
@@ -1137,6 +1198,22 @@ public class WorkOrderReplyResultDto
     /// 為 null＝這次沒有新上報（狀態不是無法處理，或這些成員原本就已上報而不重複通知），前端不提。
     /// </summary>
     public int? EscalationNotifiedAdmins { get; set; }
+}
+
+/// <summary>回覆對象的台數與件數：指定單的全部進行中成員，扣掉 <see cref="ExcludeCaseIds"/></summary>
+public class WorkOrderReplyScopeRequest
+{
+    public List<long> WorkOrderIds { get; set; } = new();
+    public List<string> ExcludeCaseIds { get; set; } = new();
+}
+
+public class WorkOrderReplyScopeDto
+{
+    /// <summary>不重複主機數（跨單去重）</summary>
+    public int Hosts { get; set; }
+
+    /// <summary>成員（一台主機的一個問題）數</summary>
+    public int Cases { get; set; }
 }
 
 /// <summary>多張交辦單一次回覆（每張全部進行中成員）</summary>
@@ -1153,6 +1230,9 @@ public class WorkOrderReplyManyResultDto
 {
     public int WorkOrders { get; set; }
     public int Cases { get; set; }
+
+    /// <summary>本次寫入的不重複主機數（跨單去重）</summary>
+    public int Hosts { get; set; }
     public int ClosedWorkOrders { get; set; }
     public int DaySyncPendingCases { get; set; }
 
@@ -1187,36 +1267,35 @@ public class HandlerSummaryDto
     public int PausedWorkOrders { get; set; }
 
     /// <summary>
-    /// 進行中台數（<see cref="ActiveMembers"/>）的三個互斥分法，三者相加恆等於 <see cref="ActiveMembers"/>：
+    /// 進行中件數（<see cref="ActiveMembers"/>）的三個互斥分法，三者相加恆等於 <see cref="ActiveMembers"/>：
     /// 待我處理（進行中、非上報中、非觀察期內；觀察到期算在這裡）、觀察期內（觀察中且觀察至 &gt;= 今天）、上報中。
-    /// 口徑同 <see cref="ActiveMembers"/>（非暫停單、不含停用主機）；數的是成員（主機×問題）。
+    /// 口徑同 <see cref="ActiveMembers"/>（非暫停單、不含停用主機）；件＝成員（主機×問題）。
     /// </summary>
-    public int TodoHosts { get; set; }
+    public int TodoCases { get; set; }
 
-    /// <summary>觀察期內的台數（見 <see cref="TodoHosts"/>）</summary>
-    public int ObservingHosts { get; set; }
+    /// <summary>觀察期內的件數（見 <see cref="TodoCases"/>）</summary>
+    public int ObservingCases { get; set; }
 
-    /// <summary>上報中的台數（見 <see cref="TodoHosts"/>）</summary>
-    public int EscalatedHosts { get; set; }
+    /// <summary>上報中的件數（見 <see cref="TodoCases"/>）</summary>
+    public int EscalatedCases { get; set; }
 
     // ── 今天需要你處理（只有 HandlerSummary 端點填，側欄徽章不填、恆為 0）─────────────────────────
-    // 口徑同 ActiveMembers：進行中交辦單（不含暫停單）底下的進行中成員、不含停用主機。
-    // 「以主機計」的三個數字是各單的不重複主機數加總，等於清單各列同名欄位相加；同一台主機出現在兩張單算兩次。
+    // 口徑同 ActiveMembers：進行中交辦單（不含暫停單）底下的進行中成員、不含停用主機；一律以件（成員）計。
 
-    /// <summary>今天新增（以主機計）：成員建立日是今天；等於清單各列 <see cref="WorkOrderRowDto.NewTodayHosts"/> 相加</summary>
-    public int NewTodayHosts { get; set; }
+    /// <summary>今天新增：成員建立日是今天</summary>
+    public int NewTodayCases { get; set; }
 
-    /// <summary>復發（以主機計）：進行中成員是復發（<c>IssueRecurrence</c>）；等於各列 <see cref="WorkOrderRowDto.RecurrenceHosts"/> 相加</summary>
-    public int RecurrenceHosts { get; set; }
+    /// <summary>復發：進行中成員是復發（<c>IssueRecurrence</c>）</summary>
+    public int RecurrenceCases { get; set; }
 
-    /// <summary>被退回（以成員計）：等於各列 <see cref="WorkOrderRowDto.ReturnedMembers"/> 相加</summary>
+    /// <summary>被退回：等於各列 <see cref="WorkOrderRowDto.ReturnedMembers"/> 相加</summary>
     public int ReturnedMembers { get; set; }
 
-    /// <summary>觀察到期（以主機計）：觀察中且觀察至早於今天；等於各列 <see cref="WorkOrderRowDto.ObservationExpiredHosts"/> 相加</summary>
-    public int ObservationExpiredHosts { get; set; }
+    /// <summary>觀察到期：觀察中且觀察至早於今天</summary>
+    public int ObservationExpiredCases { get; set; }
 
     /// <summary>
-    /// 3 天內到期（以成員計）：處理中成員的期限在今天～今天＋3 天（含兩端）；判定見 <c>WorkOrderQueries.IsDueSoon</c>。
+    /// 3 天內到期：處理中成員的期限在今天～今天＋3 天（含兩端）；判定見 <c>WorkOrderQueries.IsDueSoon</c>。
     /// 已逾期的不算（逾期是 <see cref="OverdueMembers"/>）。
     /// </summary>
     public int DueSoonMembers { get; set; }
@@ -1253,6 +1332,9 @@ public class WorkOrderCandidateDto
     public bool InPool { get; set; }
     public bool RecentlyResolvedSameIssue { get; set; }
     public int ActiveLoad { get; set; }
+
+    /// <summary>待處理件數（同該處理人「我的交辦」的數字；不影響排序）</summary>
+    public int TodoLoad { get; set; }
 
     /// <summary>使用者是否設定了 email（沒有就收不到交辦通知）</summary>
     public bool HasEmail { get; set; }

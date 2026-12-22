@@ -6,17 +6,19 @@
  * 從其他頁按「前往設定」做完事回來，精靈頁本身沒有跨頁狀態同步的負擔，重新整理就拿到最新判定。
  */
 
-import { api } from '../core/api.js';
+import { api, getCurrentUser } from '../core/api.js';
+import { adBaseDn, bindSmtpPortHint, prefill } from '../core/form-assist.js';
 import { pollWhile } from '../core/async-guards.js';
 import { appUrl } from '../core/paths.js';
-import { toast, withBusy, guardLoad, button, linkButton } from '../core/ui.js';
-import { roleText, statusNote } from '../core/elements.js';
+import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton } from '../core/ui.js';
+import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
 
 const stepsContainer = document.getElementById('setup-steps');
 let status = null;
 let settingsSnapshot = null;
+let currentUser = null;   // 收件人帶入登入者 email 用
 
 /**
  * 伺服器依一行一台 trim、去空白、去重
@@ -58,7 +60,7 @@ export function checkAiProbeResult(statusData) {
     const aiStep = statusData?.steps?.find(s => s.id === 'ai');
     return {
         isSuccess: Boolean(aiStep?.done),
-        detail: aiStep?.detail || (aiStep?.done ? 'AI 服務探活成功，可正常提供白話摘要。' : 'AI 服務尚未就緒或探活失敗。')
+        detail: aiStep?.detail || (aiStep?.done ? 'AI 服務連線測試成功，可正常提供白話摘要。' : 'AI 服務尚未就緒或連線測試失敗。')
     };
 }
 
@@ -121,7 +123,7 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
         if (providerHint) providerHint.textContent = '';
         baseUrlWrap?.classList.remove('d-none');
         if (baseUrlLabel) baseUrlLabel.textContent = 'API 位址';
-        if (baseUrlInput) baseUrlInput.placeholder = 'http://localhost:8080';
+        if (baseUrlInput) baseUrlInput.placeholder = '例如 http://localhost:8080';
         if (baseUrlHint) baseUrlHint.textContent = '';
         modelWrap?.classList.remove('d-none');
         if (modelLabel) modelLabel.textContent = '模型名稱';
@@ -142,10 +144,12 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
 }
 
 async function load() {
-    const [statusData, settingsData] = await Promise.all([
+    const [statusData, settingsData, user] = await Promise.all([
         api.get('/api/admin/setup/status'),
-        api.get('/api/admin/settings')
+        api.get('/api/admin/settings'),
+        getCurrentUser()
     ]);
+    currentUser = user;
     status = statusData;
     settingsSnapshot = settingsData;
     render();
@@ -180,7 +184,7 @@ function updateStepInPlace(step) {
 function applyRecheckResult(latest) {
     status = latest;
     const ai = latest.steps.find(s => s.id === 'ai');
-    if (!aiFormDirty) {
+    if (!formCache.get('ai')?.dirty) {
         render();
         return;
     }
@@ -256,12 +260,45 @@ const STEP_STATE_META = {
 // 每個步驟的可就地更新的畫面節點（重抓結果回來時只更新這些，不重畫整個精靈、不清掉使用者已輸入的表單）
 const stepViews = new Map();   // stepId → { dot, badgeSlot, detail }
 let recheckExhausted = false;  // 重抓到上限仍沒有結果
-let aiFormDirty = false;       // 使用者動過 AI 表單欄位
+const formCache = new Map();   // stepId → { form, dirty }：動過的表單重畫時沿用，輸入不會不見
+const openChoice = new Map();  // stepId → 使用者自己展開（含網址指定）或收起的結果
+if (currentHashId()) openChoice.set(currentHashId(), true);
+
+/**
+ * 就地表單：只有目前要做的步驟（第一個未完成）自動攤開，其他步驟給「展開設定」。
+ * 使用者自己展開過、或填過內容的表單不自動收起。
+ */
+function inlineFormNodes(stepId, createForm, isCurrent) {
+    let entry = formCache.get(stepId);
+    // 沒動過的表單重建，帶入最新的設定值
+    if (!entry?.dirty) {
+        const created = { form: createForm(), dirty: false };
+        const markDirty = () => { created.dirty = true; };
+        created.form.addEventListener('input', markDirty);
+        created.form.addEventListener('change', markDirty);
+        // 按了測試鈕也算動過：測試進行中遇到重畫，結果才不會寫到已離開畫面的舊表單
+        created.form.addEventListener('click', event => { if (event.target.closest?.('button')) markDirty(); });
+        formCache.set(stepId, created);
+        entry = created;
+    }
+
+    const open = openChoice.get(stepId) ?? (isCurrent || entry.dirty);
+    entry.form.classList.toggle('d-none', !open);
+    if (isCurrent && !openChoice.has(stepId)) return [entry.form];
+
+    const toggle = disclosure('展開設定', entry.form, {
+        expanded: open,
+        className: 'mt-2',
+        onToggle: expanded => openChoice.set(stepId, expanded)
+    });
+    return [toggle, entry.form];
+}
 
 function renderSteps() {
+    const focused = document.activeElement;
+    const current = status.steps.find(s => !s.done && !s.skipped);
     stepsContainer.replaceChildren();
     stepViews.clear();
-    aiFormDirty = false;
 
     const list = document.createElement('div');
     list.className = 'list-group list-group-flush';
@@ -300,12 +337,20 @@ function renderSteps() {
         body.appendChild(detail);
         stepViews.set(step.id, { dot, badgeSlot, detail });
 
+        let createForm = null;
         if (step.id === 'ad' && !step.done) {
-            body.appendChild(renderAdInlineForm(step));
+            createForm = () => renderAdInlineForm(step);
         } else if (step.id === 'mail' && !step.done) {
-            body.appendChild(renderMailInlineForm(step));
+            createForm = () => renderMailInlineForm(step);
         } else if (step.id === 'ai' && !step.done && !step.skipped) {
-            body.appendChild(renderAiInlineForm(step));
+            createForm = () => renderAiInlineForm(step);
+        }
+
+        if (createForm) {
+            body.append(...inlineFormNodes(step.id, createForm, step.id === current?.id));
+        } else {
+            formCache.delete(step.id);
+            if (step.missing?.length > 0) body.appendChild(renderDispatchMissing(step.missing));
         }
 
         const actions = document.createElement('div');
@@ -328,6 +373,8 @@ function renderSteps() {
     });
 
     stepsContainer.appendChild(list);
+    // 沿用的表單搬回畫面後，游標留在原本的欄位
+    if (focused?.isConnected) focused.focus?.();
 }
 
 /** 測試與儲存的結果訊息：statusNote 取代整格內容（error 帶 role=alert）；type 為 null 時清空 */
@@ -340,6 +387,7 @@ function renderAdInlineForm(step) {
     const form = template.content.firstElementChild.cloneNode(true);
     // layout.js 只在頁面載入時掃描一次 popover；範本複製出來的 ? 要自行初始化
     for (const el of form.querySelectorAll('[data-bs-toggle="popover"]')) {
+        if (el.classList.contains('lf-help')) nameHelpButton(el);
         new bootstrap.Popover(el, { trigger: 'hover focus', html: false });
     }
 
@@ -358,6 +406,7 @@ function renderAdInlineForm(step) {
     serversInput.value = (settingsSnapshot?.adServers ?? []).join('\n');
     searchBaseInput.value = settingsSnapshot?.adSearchBase ?? '';
     searchFilterInput.value = settingsSnapshot?.adSearchFilter ?? '';
+    serversInput.addEventListener('input', () => prefill(searchBaseInput, adBaseDn(serversInput.value)));
     accountInput.value = '';
     passwordInput.value = '';
     passwordInput.setAttribute('autocomplete', 'off');
@@ -477,9 +526,19 @@ function renderMailInlineForm(step) {
     smtpPasswordInput.setAttribute('autocomplete', 'off');
     mailFromInput.value = settingsSnapshot?.mailFrom ?? '';
     mailRecipientsInput.value = (settingsSnapshot?.mailRecipients ?? []).join('\n');
+    prefill(mailRecipientsInput, currentUser?.email);
     mailOnRunCompletedCheckbox.checked = Boolean(settingsSnapshot?.mailOnRunCompleted);
+    bindSmtpPortHint({
+        port: smtpPortInput,
+        tls: smtpUseTlsCheckbox,
+        hint: form.querySelector('#setup-smtp-port-hint'),
+        apply: form.querySelector('#setup-smtp-port-apply')
+    });
     testBtn.type = 'button';
     saveBtn.type = 'button';
+
+    // 代勾只做一次：使用者取消勾選後再測試，不能又被勾回
+    let triggersAutoChecked = false;
 
     testBtn.addEventListener('click', async () => {
         showNote(testResult, null);
@@ -530,7 +589,18 @@ function renderMailInlineForm(step) {
                 subjectTemplate: settingsSnapshot?.mailSubjectTemplate ?? '',
                 bodyIntro: settingsSnapshot?.mailBodyIntro ?? ''
             }, { silent: true });
-            showNote(testResult, result.success ? 'success' : 'error', result.message);
+            let message = result.message;
+            const hasTrigger = mailOnRunCompletedCheckbox.checked || Boolean(settingsSnapshot?.mailDailyEnabled
+                || settingsSnapshot?.mailWeeklyEnabled || settingsSnapshot?.mailUrgentEnabled);
+            if (result.success && !hasTrigger && !triggersAutoChecked) {
+                triggersAutoChecked = true;
+                enabledCheckbox.checked = true;
+                mailOnRunCompletedCheckbox.checked = true;
+                // 代勾也算動過這張表單：重畫清單時保留，不會勾了又不見
+                enabledCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+                message += ' 已勾選「啟用郵件通知」與「執行摘要」，按「儲存並繼續」才生效。';
+            }
+            showNote(testResult, result.success ? 'success' : 'error', message);
         } catch (err) {
             showNote(testResult, 'error', err?.message || '測試寄信失敗。');
         } finally {
@@ -635,8 +705,6 @@ function renderAiInlineForm(step) {
     const apiKeyHint = form.querySelector('#setup-ai-api-key-hint');
     const saveTestBtn = form.querySelector('#setup-ai-save-test-btn');
     const feedback = form.querySelector('#setup-ai-feedback');
-    form.addEventListener('input', () => { aiFormDirty = true; });
-    form.addEventListener('change', () => { aiFormDirty = true; });
 
     const currentProvider = settingsSnapshot?.aiProvider || 'Local';
     providerSelect.value = currentProvider;
@@ -723,7 +791,7 @@ function renderAiInlineForm(step) {
             const { isSuccess, detail } = checkAiProbeResult(newStatus);
 
             if (isSuccess) {
-                toast('已儲存 AI 服務設定且探活成功', 'success');
+                toast('已儲存 AI 服務設定且連線測試成功', 'success');
                 await load();
                 const nextIncomplete = status?.steps?.find(s => !s.done && !s.skipped) || status?.steps?.find(s => !s.done);
                 if (nextIncomplete) {
@@ -731,7 +799,7 @@ function renderAiInlineForm(step) {
                     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
                 }
             } else {
-                showNote(feedback, 'error', `儲存成功但探活失敗：${detail}`);
+                showNote(feedback, 'error', `儲存成功但連線測試失敗：${detail}`);
                 if (apiKeyHint) {
                     apiKeyHint.textContent = settingsSnapshot?.aiHasApiKey ? '已設定金鑰' : '';
                     if (settingsSnapshot?.aiHasApiKey) apiKeyHint.classList.remove('d-none'); else apiKeyHint.classList.add('d-none');
@@ -745,6 +813,54 @@ function renderAiInlineForm(step) {
     });
 
     return form;
+}
+
+/**
+ * 「處理人員與派工」還缺的項目：說明與連結沿用派工就緒檢查，這裡不另寫條件。
+ * 缺的是自動派工開關時，由管理員在這裡按下才開；旁邊可先看會派出哪些。
+ */
+function renderDispatchMissing(missing) {
+    const list = document.createElement('div');
+    list.className = 'd-grid gap-2 mt-2';
+    missing.forEach((item, index) => {
+        const block = document.createElement('div');
+        const detail = document.createElement('div');
+        detail.textContent = item.detail;
+        const actions = document.createElement('div');
+        actions.className = 'd-flex flex-wrap gap-2 mt-1';
+        block.append(detail, actions);
+
+        // 一個步驟至多一顆主要按鈕：給第一個缺項
+        const variant = index === 0 ? 'primary' : 'outline-secondary';
+        const fixUrl = buildSetupTargetUrl(item.fixUrl);
+        if (item.id === 'auto-dispatch-off') {
+            const feedback = document.createElement('div');
+            const enableButton = button('開啟自動派工', { variant, onClick: () => enableAutoDispatch(enableButton, feedback) });
+            actions.append(enableButton,
+                linkButton('先看會派出哪些', buildSetupTargetUrl('/work-orders?section=dispatchable#gaps'), { variant: 'outline-secondary' }),
+                linkButton(item.fixLabel, fixUrl, { variant: 'outline-secondary' }));
+            block.appendChild(feedback);
+        } else {
+            actions.appendChild(linkButton(item.fixLabel, fixUrl, { variant }));
+        }
+        list.appendChild(block);
+    });
+    return list;
+}
+
+async function enableAutoDispatch(enableButton, feedback) {
+    showNote(feedback, null);
+    const restore = withBusy(enableButton, '開啟中');
+    try {
+        const latest = await api.get('/api/admin/settings');
+        await api.put('/api/admin/settings', { ...latest, autoDispatchEnabled: true, expectedRevision: latest.revision });
+        toast('已開啟自動派工', 'success');
+        await load();
+    } catch (err) {
+        showNote(feedback, 'error', err?.message || '開啟自動派工失敗。');
+    } finally {
+        restore();
+    }
 }
 
 function stepState(step) {
@@ -789,7 +905,10 @@ function renderSettledCard() {
 }
 
 window.addEventListener('hashchange', () => {
-    findByData('step-row', currentHashId())?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const stepId = currentHashId();
+    openChoice.set(stepId, true);
+    if (status) renderSteps();
+    findByData('step-row', stepId)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 });
 
 guardLoad(stepsContainer, load);

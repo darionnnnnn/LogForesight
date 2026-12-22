@@ -82,7 +82,7 @@ function renderPrtgDaySummaryCell(s) {
     line.appendChild(badge);
     if (s.prtgFindings != null) {
         const findings = document.createElement('small');
-        findings.textContent = `finding ${s.prtgFindings}`;
+        findings.textContent = `問題 ${s.prtgFindings}`;
         line.appendChild(findings);
     }
     if (s.prtgTargetSensors != null && s.prtgTargetSensors > 0) {
@@ -880,7 +880,7 @@ async function showDetail(runId, retryBody = null) {
             columns: [
                 { title: '資料日', className: 'text-nowrap', render: d => String(d.date).slice(0, 10) },
                 { title: '結局', render: d => renderPrtgBadge(d.outcome) ?? d.outcome },
-                { title: 'finding', render: d => formatNumber(d.findings) },
+                { title: '問題', render: d => formatNumber(d.findings) },
                 { title: '歸戶主機', render: d => formatNumber(d.attributedHosts) },
                 { title: '對應', render: d => (d.mapAvailable ? '有' : '無') },
                 { title: '觸發主機', render: d => triggerCount(d.triggerHosts) },
@@ -903,6 +903,8 @@ async function showDetail(runId, retryBody = null) {
     filterWrap.className = 'd-flex justify-content-end mb-2';
     const levelSelect = document.createElement('select');
     levelSelect.className = 'form-select form-select-sm lf-w-lg';
+    levelSelect.setAttribute('aria-label', '紀錄等級');
+    levelSelect.dataset.lfView = '';
     // 預設「重要紀錄」：執行輸出（Logger=Output）量大，預設隱藏，只看里程碑／警告／錯誤
     for (const [value, text] of [['important', '重要紀錄'], ['', '全部（含執行輸出）'], ['Warn', 'Warn 以上'], ['Error', 'Error 以上']]) {
         const option = document.createElement('option');
@@ -1212,7 +1214,11 @@ function applyScheduleOptions(options) {
     document.getElementById('schedule-enabled').checked = options.enabled;
     document.getElementById('schedule-debug-dump').checked = options.debugDump;
     document.getElementById('schedule-debug-dump-badge').classList.toggle('d-none', !options.debugDump || aiAvailable !== true);
-    document.getElementById('schedule-local-analysis').checked = options.localAnalysisEnabled;
+    // 排程設定從未存過、主機又已由 NetIQ 收集：預設不勾並說明，管理員存檔才生效。
+    // 沒有維護權限的人存不了檔，照實顯示目前生效的值
+    const suggestLocalOff = canMaintainSchedule && !options.updatedAt && options.hasNetiqHosts;
+    document.getElementById('schedule-local-analysis').checked = options.localAnalysisEnabled && !suggestLocalOff;
+    document.getElementById('schedule-local-analysis-hint').classList.toggle('d-none', !suggestLocalOff);
     document.getElementById('schedule-auto-catchup').checked = options.autoCatchUp;
     localAnalysisEnabled = options.localAnalysisEnabled;
     const scopeAllLabel = document.getElementById('run-now-scope-all-label');
@@ -1231,6 +1237,7 @@ function applyScheduleOptions(options) {
 
     renderScheduleWindows('schedule-windows', scheduleWindows);
     renderScheduleWindows('schedule-ai-windows', scheduleAiWindows);
+    renderAiWindowProposal(options);
 
     document.getElementById('schedule-updated').textContent = options.updatedAt
         ? `最後更新：${formatDateTime(options.updatedAt)}${options.updatedByAccount ? `（${formatUserName(options.updatedByDisplayName, options.updatedByAccount)}）` : ''}`
@@ -1255,9 +1262,40 @@ function applyScheduleOptions(options) {
         'run-now-backfill',
         'run-now-backfill-help',
         options.maxBackfillDays,
-        `檢查最近幾天內的日子（上限 ${options.maxBackfillDays} 天）：沒有分析紀錄的補跑，已有紀錄的依下方「執行模式」重新分析。本機主機與 NetIQ 主機都適用。只作用於這次執行、不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機留空時回補趨勢窗口內的缺漏日）。`
+        `檢查最近幾天內的日子（上限 ${options.maxBackfillDays} 天）：沒有分析紀錄的補跑，已有紀錄的依下方「執行模式」重新分析。本機主機與 NetIQ 主機都適用。只作用於這次執行、不會改到設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機留空時回補趨勢窗口內的缺漏日）。`
     );
 }
+
+/** 建議的背景補跑窗口：接在排程第一個窗口結束之後，到下一次排程開始為止；空檔不到一小時就不建議 */
+function proposedAiWindow(windows) {
+    if (windows.length === 0) return null;
+    const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+    const sorted = [...windows].sort((a, b) => minutes(a.start) - minutes(b.start));
+    const start = sorted[0].end;
+    const end = (sorted[1] ?? sorted[0]).start;
+    return (minutes(end) - minutes(start) + 1440) % 1440 >= 60 ? { start, end } : null;
+}
+
+/** AI 已設定卻沒有任何背景補跑窗口時提議一組；按了才帶入表單，仍要按儲存 */
+function renderAiWindowProposal(options) {
+    const proposal = proposedAiWindow(scheduleWindows);
+    const show = canMaintainSchedule && aiAvailable === true && !options.aiWindowConfigured && proposal !== null;
+    document.getElementById('schedule-ai-window-proposal').classList.toggle('d-none', !show);
+    if (show) {
+        document.getElementById('schedule-ai-window-proposal-text').textContent =
+            `背景補跑窗口還沒存過，AI 不會自動補跑。直接儲存會用下面的全天時段；建議接在排程之後：${proposal.start}→${proposal.end}。`;
+    }
+}
+
+function applyAiWindowProposal() {
+    const proposal = proposedAiWindow(scheduleWindows);
+    if (!proposal) return;
+    scheduleAiWindows.splice(0, scheduleAiWindows.length, proposal);
+    renderScheduleWindows('schedule-ai-windows', scheduleAiWindows);
+    document.getElementById('schedule-ai-window-proposal').classList.toggle('d-none', true);
+}
+
+document.getElementById('schedule-ai-window-apply')?.addEventListener('click', applyAiWindowProposal);
 
 function renderScheduleWindows(containerId = 'schedule-windows', windowsList = scheduleWindows) {
     const container = document.getElementById(containerId);
@@ -1275,6 +1313,7 @@ function renderScheduleWindows(containerId = 'schedule-windows', windowsList = s
         // （「上午 01:00」＋時鐘圖示）比固定值寬，寫死 px 會把數字裁掉。
         start.className = 'form-control form-control-sm lf-time-input';
         start.value = window_.start;
+        start.setAttribute('aria-label', `窗口 ${index + 1} 開始時間`);
         start.disabled = !canMaintainSchedule;
         start.addEventListener('change', () => { window_.start = start.value; });
 
@@ -1286,6 +1325,7 @@ function renderScheduleWindows(containerId = 'schedule-windows', windowsList = s
         end.type = 'time';
         end.className = 'form-control form-control-sm lf-time-input';
         end.value = window_.end;
+        end.setAttribute('aria-label', `窗口 ${index + 1} 結束時間`);
         end.disabled = !canMaintainSchedule;
         end.addEventListener('change', () => { window_.end = end.value; });
 
@@ -1583,11 +1623,15 @@ function renderAiWindowState(el, available, nextTriggerTime, windowConfigured) {
     } else if (available === null) {
         el.textContent = '—';   // 還不知道 AI 設定狀態，不落到最樂觀的那句
     } else if (windowConfigured === false) {
-        el.append('未設定窗口，AI 不會自動執行　');
-        const link = document.createElement('a');
-        link.href = `${appUrl('/runs')}#settings`;   // bindTabs 只認頁籤名；窗口設定在「設定」頁籤
-        link.textContent = '前往設定窗口';
-        el.append(link);
+        if (canMaintainSchedule) {
+            el.append('未設定窗口，AI 不會自動執行　');
+            const link = document.createElement('a');
+            link.href = `${appUrl('/runs')}#settings`;   // bindTabs 只認頁籤名；窗口設定在「設定」頁籤
+            link.textContent = '前往設定窗口';
+            el.append(link);
+        } else {
+            el.textContent = '未設定窗口，AI 不會自動執行；請管理員設定背景補跑窗口';
+        }
     } else if (nextTriggerTime) {
         el.textContent = formatDateTime(nextTriggerTime);
     } else {
@@ -1607,9 +1651,17 @@ const AI_IDLE_REASON_TEXT = {
     'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑」）'
 };
 
+/** 沒有維護權限的人看不到設定與「立即補跑」：同一原因改請管理員處理 */
+const AI_IDLE_REASON_TEXT_NO_MAINTAIN = {
+    'disabled': 'AI 服務未設定，待補不會被處理；請管理員完成 AI 服務設定。',
+    'no-window': '未設定窗口，AI 不會自動執行；請管理員設定背景補跑窗口。',
+    'backoff': '上一輪沒有進度，暫停自動重試中'
+};
+
 // 閒置提示文案：退避中且後端給了 nextRetryAt 時，句尾補「，約 HH:mm 再試」；其餘原樣取對照表
 function aiIdleHintText(status) {
-    const base = AI_IDLE_REASON_TEXT[status.idleReason] ?? '';
+    const own = canMaintainSchedule ? null : AI_IDLE_REASON_TEXT_NO_MAINTAIN[status.idleReason];
+    const base = own ?? AI_IDLE_REASON_TEXT[status.idleReason] ?? '';
     if (status.idleReason === 'backoff' && status.nextRetryAt) {
         const clock = formatDateTime(status.nextRetryAt).slice(-5);
         if (clock) return `${base}，約 ${clock} 再試`;
@@ -2377,7 +2429,7 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
 
 /**
  * 保守策略的立即執行確認框：多一個預設勾選的「一併補齊這 N 天的 PRTG 逐小時數值」。
- * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組，版面比照 confirmAction。
+ * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組。
  * 估算取不到時只顯示不帶數字的勾選文字。
  * @param {number} days 回望天數
  * @param {string|null} segment 網段範圍（null＝全部主機）；估算只算那些主機
@@ -2406,28 +2458,25 @@ function confirmRunWithPrtgValues(days, segment) {
         body.append(message, check);
 
         let confirmed = false;
-        showDetailModal({
-            title: 'PRTG 回望範圍',
-            body,
-            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
-        });
-
-        // showDetailModal 只有「關閉」鈕：改成「取消」並補上確認鈕，與 confirmAction 同一組按鈕
-        const modalEl = body.closest('.modal');
-        modalEl.querySelector('.modal-dialog').classList.add('modal-dialog-centered');
-        const footer = modalEl.querySelector('.modal-footer');
-        footer.querySelector('[data-bs-dismiss="modal"]').textContent = '取消';
+        let modal = null;
         const okButton = button('仍要開始', {
             variant: 'primary',
             size: null,
             onClick: () => {
                 confirmed = true;
-                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                modal.close();
             }
         });
-        footer.appendChild(okButton);
         // 估算回來前先停用「仍要開始」：查詢量大時勾選要改成預設不勾，太早按會用到預設的勾選
         okButton.disabled = true;
+        modal = showDetailModal({
+            title: 'PRTG 回望範圍',
+            body,
+            size: 'modal-dialog-centered',
+            actions: [okButton],
+            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
+        });
+        modal.element.dataset.lfGuard = 'off';   // 只有一個執行選項，沒有要保存的內容
 
         const params = new URLSearchParams({ days: String(days) });
         if (segment) params.set('segment', segment);

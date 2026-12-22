@@ -136,12 +136,12 @@ async function stoppedStateLabelAndNextStep() {
     const labels = new Function(`${extractConst('snapshotStateLabels')}\n${extractConst('snapshotNextSteps')}\nreturn { snapshotStateLabels, snapshotNextSteps };`)();
     assert.equal(labels.snapshotStateLabels.stopped, '已停止：待寫檔無法使用');
     assert.match(labels.snapshotNextSteps.stopped, /PRTG 維護 > 鏡像狀態封存舊待寫資料/);
-    // 系統管理設定頁的同一份對照
-    const settings = read('settings.js');
-    assert.match(settings, /stopped: '已停止：待寫檔無法使用'/);
+    // 系統健康頁的同一份對照
+    const health = read('health.js');
+    assert.match(health, /stopped: '已停止：待寫檔無法使用'/);
     // 目標數未知（-1）顯示「未知」而不是 0 或 -1
     assert.match(source, /row\.targets < 0 \? '未知'/);
-    assert.match(settings, /hour\.targets < 0 \? '未知'/);
+    assert.match(health, /hour\.targets < 0 \? '未知'/);
 }
 
 function makeChecklistHarness(alert) {

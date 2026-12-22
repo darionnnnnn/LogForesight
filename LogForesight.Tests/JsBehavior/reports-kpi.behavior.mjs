@@ -121,7 +121,95 @@ function makeTrend(points, { visibleRisk = ['高', '中', '低'], scope = 'all',
     return inst;
 }
 
+/** 主機排行與問題排行：回傳圖表設定、表格內容與圖下那行 */
+function makeRank({ hosts = [], others = null, issues = [], issueOthers = null } = {}) {
+    for (const id of ['host-wrapper', 'host-toolbar', 'host-chart', 'host-others', 'issue-wrapper', 'issue-toolbar', 'issue-chart', 'issue-others'])
+        dom.byId.set(id, dom.newElement(id.endsWith('chart') ? 'canvas' : 'div'));
+    const calls = { bar: [], toolbar: [] };
+    const charts = {
+        riskColors: () => ({ 高: 'c-high', 中: 'c-mid' }),
+        bar: (_canvas, spec) => { calls.bar.push(spec); return { destroy() { } }; },
+        renderNoData: () => { }
+    };
+    const inst = build(['const RANK_BAR', 'const rankScales', 'const MAX_TICK_CHARS', 'const NARROW_TICK_CHARS', 'function rankTickLabel(', 'function truncateLabel(',
+        'function renderRankOthers(', 'function hostRankLabel(', 'function hostAxisLabel(', 'function renderHostChart(', 'function renderIssueRankChart('], `
+        const currentData = data;
+        const chartInstances = {};
+        const renderHostRankMeta = () => { };
+        const renderIssueRankMeta = () => { };
+        const mountToolbar = (_t, _w, spec) => { calls.toolbar.push(spec); };
+        const clearToolbar = () => { };
+    `, '{ renderHostChart, renderIssueRankChart }', {
+        data: { from: '2026-10-12', to: '2026-11-10', hostRanking: hosts, others, issueRanking: issues, issueOthers },
+        calls, charts, formatNumber, recordsUrl, categoryName: x => x, severityName: x => x, issueBaselineText: () => ''
+    });
+    inst.calls = calls;
+    inst.line = id => dom.byId.get(id);
+    return inst;
+}
+
+const tickLabels = (spec, width) => spec.data.labels.map((_, i) =>
+    spec.options.scales.y.ticks.callback.call({ getLabelForValue: v => spec.data.labels[v], chart: { width } }, i));
+
+const issueRow = (issueLabel, totalCount) => ({ issueLabel, totalCount, priorityScore: 1, category: 'Storage', maxSeverity: 'High', hostCount: 1, dayCount: 1, firstSeen: '2026-11-01', source: 's', eventId: 1 });
+const hostRow = (hostName, highRiskDays, mediumRiskDays, displayName = null) => ({ hostId: 1, hostName, displayName, highRiskDays, mediumRiskDays, correlationDays: 0, latestHeadline: '' });
+
 const cases = {
+    排行_其他不進圖表_改成圖下一行_表格仍列彙總() {
+        const r = makeRank({
+            hosts: [hostRow('SRV-01', 3, 1)], others: { hostCount: 5, highRiskDays: 1200, mediumRiskDays: 8 },
+            issues: [issueRow('磁碟錯誤', 9)], issueOthers: { issueCount: 4, totalCount: 1234, hostCount: 2 }
+        });
+        r.renderHostChart();
+        r.renderIssueRankChart();
+        const [host, issue] = r.calls.bar;
+        assert.deepEqual(host.data.labels, ['SRV-01']);
+        assert.deepEqual(host.data.datasets.map(d => d.data), [[3], [1]]);
+        assert.deepEqual(issue.data.labels, ['磁碟錯誤']);
+        assert.deepEqual(issue.data.datasets[0].data, [9]);
+        assert.equal(r.line('host-others').hidden, false);
+        assert.equal(r.line('host-others').textContent, '其他 5 台：高風險日 1,200、中風險日 8');
+        assert.equal(r.line('issue-others').hidden, false);
+        assert.equal(r.line('issue-others').textContent, '其他 4 個問題：事件 1,234 次');
+        assert.deepEqual(r.calls.toolbar[0].tableRows.at(-1), ['其他 5 台（彙總）', 1200, 8, '', '']);
+        assert.deepEqual(r.calls.toolbar[1].tableRows.at(-1), ['其他 4 個問題（彙總）', '', '', '', 2, '', 1234, '', '']);
+    },
+    排行_沒有其他時不顯示那行() {
+        const r = makeRank({ hosts: [hostRow('SRV-01', 1, 0)], issues: [issueRow('磁碟錯誤', 9)] });
+        r.renderHostChart();
+        r.renderIssueRankChart();
+        assert.equal(r.line('host-others').hidden, true);
+        assert.equal(r.line('issue-others').hidden, true);
+    },
+    排行_沒有資料時收掉上一次的其他那行() {
+        const r = makeRank();
+        r.line('host-others').hidden = false;
+        r.line('issue-others').hidden = false;
+        r.renderHostChart();
+        r.renderIssueRankChart();
+        assert.equal(r.line('host-others').hidden, true);
+        assert.equal(r.line('issue-others').hidden, true);
+    },
+    排行_座標軸名稱後接完整數值_截斷只截名稱() {
+        const longName = 'very-long-host-name-in-the-datacenter.example.internal';
+        const r = makeRank({
+            hosts: [hostRow(longName, 1200000, 0), hostRow('10.0.0.2', 60, 3, '檔案伺服器')],
+            issues: [issueRow('很長的問題名稱'.repeat(5), 1200000), issueRow('小問題', 7)]
+        });
+        r.renderHostChart();
+        r.renderIssueRankChart();
+        const [host, issue] = r.calls.bar;
+        for (const spec of [host, issue]) assert.equal(spec.options.scales.y.ticks.autoSkip, false, '每一項的名稱與數值都要畫出來');
+        for (const width of [900, 320]) {
+            const hostTicks = tickLabels(host, width);
+            assert(hostTicks[0].startsWith('very') && hostTicks[0].includes('…') && hostTicks[0].endsWith('　1,200,000'), `${width}：${hostTicks[0]}`);
+            assert.equal(hostTicks[1], '檔案伺服器　63', '高＋中＝長條長度');
+            const issueTicks = tickLabels(issue, width);
+            assert(issueTicks[0].includes('…') && issueTicks[0].endsWith('　1,200,000'), `${width}：${issueTicks[0]}`);
+            assert.equal(issueTicks[1], '小問題　7');
+        }
+    },
+
     // ── 資料完整度（第一排第四格）──────────────────────────────────────────
     資料完整度_無資料() {
         const card = coverageOf(null, { noData: true });
@@ -200,18 +288,29 @@ const cases = {
         assert.equal(cards[1].value, '11 / 12 台');
         assert.equal(cards[0].value, '134');
     },
-    前期為0與兩期皆0的對比文字() {
+    對比_分母為0寫前期0不畫箭頭() {
+        const badge = makeKpi(baseData()).comparisonBadge(0, 0);
+        assert.equal(badge.textContent, '前期 0');
+        assert(has(badge, 'lf-text-meta'), '沒變化不上警示色');
+    },
+    對比_前期為0寫前期0不畫箭頭() {
+        const badge = makeKpi(baseData()).comparisonBadge(5, 0);
+        assert.equal(badge.textContent, '前期 0');
+        assert(!has(badge, 'lf-text-alert'));
+    },
+    對比_前期沒有資料() {
+        const cards = makeKpi(baseData({ comparisonNoData: true, kpi: { highRiskDays: 5, highRiskDaysPrevious: 0, affectedHosts: 2, affectedHostsPrevious: 0 } })).buildKpiCards();
+        assert.equal(cards[0].sub.textContent, '前期沒有資料');
+        assert.equal(cards[1].sub.textContent, '前期沒有資料');
+        assert(has(cards[0].sub, 'lf-text-meta'));
+    },
+    對比_正常時寫出分子與分母() {
         const { comparisonBadge } = makeKpi(baseData());
-        const fromZero = comparisonBadge(5, 0);
-        assert.equal(fromZero.textContent, '↑ 前期為 0');
         // 變化不是風險狀態：紅色只給逾期、失敗這類要處理的事（DESIGN-SYSTEM §8.1），上升靠箭頭與文字辨識
-        assert(!has(fromZero, 'lf-text-alert'), '前期為 0 不上紅色');
         assert(!has(comparisonBadge(10, 5), 'lf-text-alert'), '上升不上紅色');
-        const bothZero = comparisonBadge(0, 0);
-        assert.equal(bothZero.textContent, '與前期相同');
-        assert(has(bothZero, 'lf-text-meta'), '沒變化不上警示色');
-        assert.equal(comparisonBadge(10, 5).textContent, '↑ 100%（前期 5）');
-        assert.equal(comparisonBadge(3, 6).textContent, '↓ 50%（前期 6）');
+        assert.equal(comparisonBadge(10, 5).textContent, '↑ 100%（增 5／前期 5）');
+        assert.equal(comparisonBadge(3, 6).textContent, '↓ 50%（減 3／前期 6）');
+        assert.equal(comparisonBadge(2200, 1000).textContent, '↑ 120%（增 1,200／前期 1,000）');
         assert.equal(comparisonBadge(4, 4).textContent, '與前期持平');
     },
     前期為空時對比副標留空() {

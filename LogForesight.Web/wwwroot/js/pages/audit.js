@@ -6,9 +6,10 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderLoading, renderPager, loadPageSize, guardLoad } from '../core/ui.js';
+import { renderTable, renderLoading, renderEmpty, renderPager, loadPageSize, guardLoad } from '../core/ui.js';
 import { formatDateTime, formatUserName, toLocalDateString } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { disclosure, roleText } from '../core/elements.js';
 
 const RESULT_META = {
@@ -26,16 +27,20 @@ const searchGuard = createSeqGuard();   // 連點篩選／換頁時，慢的舊�
 async function init() {
     await loadActionOptions();
 
-    const to = new Date();
-    const from = new Date();
-    from.setDate(from.getDate() - 6);
-    // 本地日期（S12）：toISOString() 取的是 UTC 日期，台灣（UTC+8）凌晨 0~8 點呼叫會少算一天
-    document.getElementById('audit-from').value = toLocalDateString(from);
-    document.getElementById('audit-to').value = toLocalDateString(to);
-
     // 套用 URL 帶入的篩選條件（§8.4 下鑽）：儀表板的登入失敗卡會導向
     // /audit?actions=login_failed&from=…&to=…，不讀 URL 的話下鑽連結等於壞的
     const params = new URLSearchParams(location.search);
+
+    // 預設檢視（近 7 天、隱藏登入成功與登出）只在沒帶條件進來時套用：帶條件的連結要照連結指定的範圍顯示
+    if (!['result', 'from', 'to', 'actions'].some(key => params.get(key))) {
+        const from = new Date();
+        from.setDate(from.getDate() - 6);
+        // 本地日期（S12）：toISOString() 取的是 UTC 日期，台灣（UTC+8）凌晨 0~8 點呼叫會少算一天
+        document.getElementById('audit-from').value = toLocalDateString(from);
+        document.getElementById('audit-to').value = toLocalDateString(new Date());
+        document.getElementById('audit-hide-logins').checked = true;
+    }
+
     if (params.get('result')) document.getElementById('audit-result').value = params.get('result');
     if (params.get('from')) document.getElementById('audit-from').value = params.get('from');
     if (params.get('to')) document.getElementById('audit-to').value = params.get('to');
@@ -123,6 +128,14 @@ async function loadActionOptions() {
 
 async function search() {
     const container = document.getElementById('audit-list');
+    if (showRangeProblem(document.getElementById('audit-from'), document.getElementById('audit-to'))) {
+        searchGuard.next();
+        lastResult = null;
+        for (const id of ['audit-count', 'audit-pager']) document.getElementById(id).replaceChildren();
+        renderDefaultRangeNotice(false);
+        renderEmpty(container, RANGE_BLOCKED);
+        return;
+    }
     renderLoading(container, 8);
 
     const params = new URLSearchParams();
@@ -131,6 +144,8 @@ async function search() {
 
     const actions = Array.from(document.getElementById('audit-actions').selectedOptions).map(o => o.value);
     if (actions.length) params.set('actions', actions.join(','));
+    // 同時指定了動作時，後端以指定的動作為準
+    if (document.getElementById('audit-hide-logins').checked) params.set('excludeActions', 'login,logout');
 
     const resultFilter = document.getElementById('audit-result').value;
     if (resultFilter) params.set('result', resultFilter);
@@ -242,6 +257,18 @@ document.getElementById('audit-filter').addEventListener('submit', event => {
     event.preventDefault();
     currentPage = 1;
     updateDeniedButtonState();
+    reload();
+});
+
+document.getElementById('audit-hide-logins').addEventListener('change', () => {
+    currentPage = 1;
+    reload();
+});
+
+document.getElementById('btn-audit-all-dates').addEventListener('click', () => {
+    document.getElementById('audit-from').value = '';
+    document.getElementById('audit-to').value = '';
+    currentPage = 1;
     reload();
 });
 

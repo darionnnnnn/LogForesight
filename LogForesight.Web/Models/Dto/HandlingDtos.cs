@@ -190,6 +190,25 @@ public class BatchSetIssueStatusRequest
     public bool ForgetNoise { get; set; }
 }
 
+/// <summary>
+/// 剛才手動改的那一天屬於這張單的已結案成員：單不會跟著變，畫面據此說明「只改了這一天」並連到單。
+/// 只在檢視者看得到這張單、該（主機, 問題）沒有進行中案件、且改成的狀態與結案狀態不同時才帶。
+/// </summary>
+public class ClosedWorkOrderNoticeDto
+{
+    public long WorkOrderId { get; set; }
+
+    /// <summary>整張單已結案；false＝單還在進行，只有這台主機的成員已結案</summary>
+    public bool WorkOrderClosed { get; set; }
+
+    /// <summary>成員目前的結案狀態（代碼）</summary>
+    public string ClosedStatus { get; set; } = string.Empty;
+    public string ClosedStatusText { get; set; } = string.Empty;
+
+    /// <summary>呼叫者現在可以到單上撤回這次結案</summary>
+    public bool CanUndo { get; set; }
+}
+
 /// <summary>批次套用後的結果：更新了哪些問題＋更新後的當日進度</summary>
 public class BatchIssueStatusResultDto
 {
@@ -202,6 +221,9 @@ public class BatchIssueStatusResultDto
     /// <summary>本批次因案件同步而額外更新的天數總和（跨全部勾選問題加總，不含各自的觸發日）；
     /// 0＝這批問題目前都沒有進行中案件（docs/archive/FEEDBACK-4-PLAN.md §2）</summary>
     public int CaseSyncedDayCount { get; set; }
+
+    /// <summary>改到的日子所屬、仍是結案的交辦單（同一張單只列一次）；沒有為空</summary>
+    public List<ClosedWorkOrderNoticeDto> ClosedWorkOrders { get; set; } = new();
 }
 
 /// <summary>問題狀態更新後回傳的當日進度（讓前端就地更新「N/M 已處理」與日層級推導狀態）</summary>
@@ -222,6 +244,9 @@ public class IssueStatusResultDto
     /// <summary>這個問題若有進行中案件，這次標記同步展開到的天數（不含觸發日本身）；
     /// 0＝目前沒有進行中案件（docs/archive/FEEDBACK-4-PLAN.md §2）</summary>
     public int CaseSyncedDayCount { get; set; }
+
+    /// <summary>改到的這一天所屬、仍是結案的交辦單（至多一張）；沒有為空</summary>
+    public List<ClosedWorkOrderNoticeDto> ClosedWorkOrders { get; set; } = new();
 }
 
 public class HandlingLogDto

@@ -25,6 +25,9 @@
     min-height: calc(var(--lf-font-size-sm) * var(--bs-body-line-height, 1.5));
 }
 
+/* 提示行內的連結點擊區至少 24px 高 */
+.lf-hint > a { display: inline-flex; align-items: center; min-height: 24px; }
+
 .lf-hint .lf-icon {
     margin-top: .15em;
     color: var(--lf-gray-400);
@@ -73,6 +76,10 @@
 
 .lf-help:hover { color: var(--lf-primary); }
 
+/* 欄位標籤旁的說明鈕比標籤行高高，上下負邊距抵銷多出的高度（可點範圍仍是 24px），同列輸入框才不會高低不齊 */
+.form-label + .lf-help,
+.form-label .lf-help { margin-block: -4px; vertical-align: middle; }
+
 /* ── 文字角色（docs/DESIGN-SYSTEM.md §8.1）───────────────────────────────
    頁面只用角色，不再現場拼 small／text-muted／fw-semibold。沒有角色的文字就是正文。
    一律用 rem token：Bootstrap 的 .small 是相對 em，巢狀時會連乘縮小。 */
@@ -120,6 +127,9 @@
 .lf-disclosure:focus-visible { outline: 2px solid transparent; color: var(--lf-primary); box-shadow: var(--lf-focus-ring); }
 .lf-disclosure__icon { width: .85em; height: .85em; flex-shrink: 0; transform: rotate(-90deg); transition: transform var(--lf-transition); }
 .lf-disclosure[aria-expanded="true"] .lf-disclosure__icon { transform: none; }
+/* 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致 */
+.lf-toolbar__row > .lf-disclosure,
+.lf-list-row > .lf-disclosure { min-height: var(--lf-control-height-sm); }
 
 .lf-icon-link {
     display: inline-flex;
@@ -202,6 +212,10 @@
 .lf-card__header > .lf-reveal-bar {
     margin: 0 0 0 auto;
 }
+
+/* 內容收合時標頭就是卡片最後一塊：分界線會緊貼卡片外框，看起來像兩條底線 */
+.lf-card__header:nth-last-child(1 of :not(.d-none)),
+details:not([open]) > summary.lf-card__header { border-bottom: none; }
 
 summary.lf-card__header {
     cursor: pointer;
@@ -467,7 +481,8 @@ a.lf-kpi-card--link:focus-visible {
 
 @media print {
     .lf-kpi-grid > [hidden],
-    .lf-category-grid > [hidden] {
+    .lf-category-grid > [hidden],
+    .lf-history-list > [hidden] {
         display: block !important;
     }
 
@@ -900,6 +915,9 @@ a.lf-badge:hover { text-decoration: underline; }
     border-top: 1px solid var(--lf-border);
 }
 
+/* 靠底排列時，分段控制四周的 3px 底色會讓裡面的按鈕比旁邊的按鈕高 3px：以負外距抵銷，按鈕才在同一條線上 */
+.lf-toolbar .align-self-end > .btn-group { margin-bottom: -3px; }
+
 .lf-toolbar__search {
     flex: 1 1 220px;
     min-width: 180px;
@@ -937,6 +955,8 @@ a.lf-badge:hover { text-decoration: underline; }
     flex-wrap: wrap;
     gap: var(--lf-space-1);
 }
+/* 篩選列一次並排十幾個短選項：左右留白收窄，1440 寬時整列排得下，不會剩一個掉到第二行 */
+.lf-toolbar__chips > .lf-chip { padding-inline: .55rem; }
 
 .lf-toolbar__spacer { flex: 1 1 auto; }
 
@@ -962,6 +982,7 @@ a.lf-badge:hover { text-decoration: underline; }
     font-weight: 500;
     line-height: 1.4;
     cursor: pointer;
+    text-decoration: none; /* chip 也用在連結上（可開新分頁的篩選） */
     /* 名稱來自資料（主機群組名可能很長）：一般長度維持一行，比容器寬時才換行，不撐寬工具列 */
     white-space: normal;
     overflow-wrap: anywhere;
@@ -1072,7 +1093,8 @@ a.lf-badge:hover { text-decoration: underline; }
     font-variant-numeric: tabular-nums;
 }
 
-.table > tbody > tr:last-child > :is(td, th) { border-bottom: none; }   /* 列標題（th scope=row）也要一起，否則末列只剩第一欄有線 */
+/* 「末列」指看得到的最後一列：可展開表格收合時，DOM 末列是隱藏的明細列。列標題（th scope=row）也要一起，否則末列只剩第一欄有線 */
+.table > tbody > tr:nth-last-child(1 of :not(.d-none)) > :is(td, th) { border-bottom: none; }
 
 /* 出現密度條（docs/SCALE-ISSUE-FIRST-PLAN.md §10.3）：文字「2/90」是主要資訊，
    這條只是讓比例一眼可辨的輔助——**不可拿掉文字只留圖**，那會讓精確值消失，
@@ -1125,6 +1147,7 @@ a.lf-badge:hover { text-decoration: underline; }
 /* 問題欄的寬度上界：說明放得下就完整顯示，真的過長才以 ellipsis 收尾。
    32rem 是「一句白話說明的合理長度」，只在說明異常長時才生效。 */
 .lf-issue-col {
+    min-width: 12rem;
     max-width: 32rem;
 }
 
@@ -1294,6 +1317,22 @@ a.lf-badge:hover { text-decoration: underline; }
    完整文字放在 title。max-width 預設 18rem，不寫 inline style。 */
 .lf-table-wrap td.text-truncate {
     max-width: 18rem;
+}
+
+/* 只在寬螢幕截斷的長字串欄：窄螢幕同一格下方接著被隱藏欄的內容，整格省略會把它截掉 */
+@media (min-width: 576px) {
+    .lf-table-wrap td.lf-truncate-sm {
+        max-width: 18rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .lf-table-wrap td.lf-truncate-sm {
+        overflow-wrap: anywhere;
+    }
 }
 
 /* 還有內容在右邊看不到時的線索（體檢 M2／W1）：容器右緣的內陰影，捲到底自動消失（ui.js 切換類別）。

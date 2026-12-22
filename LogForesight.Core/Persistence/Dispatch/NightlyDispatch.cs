@@ -266,18 +266,18 @@ public sealed class NightlyDispatch
 
         var gate = Count(WorkOrderDispatcher.SkipSuppressed) + Count(WorkOrderDispatcher.SkipNoise)
                    + Count(WorkOrderDispatcher.SkipSeverity) + Count(WorkOrderDispatcher.SkipDismissed);
-        var text = $"自動派工：建 {summary.CreatedOrders} 單／掛入 {summary.AttachedMembers} 台／無候選人 {Count(WorkOrderDispatcher.SkipNoCandidate)} 台" +
+        var text = $"自動派工：建 {summary.CreatedOrders} 單／掛入 {summary.AttachedMembers} 件／無候選人 {Count(WorkOrderDispatcher.SkipNoCandidate)} 件" +
                    $"／靜音略過 {Count(WorkOrderDispatcher.SkipMuted)}／閘門略過 {gate}" +
                    $"（抑制 {Count(WorkOrderDispatcher.SkipSuppressed)}、已知雜訊 {Count(WorkOrderDispatcher.SkipNoise)}、" +
                    $"嚴重度 {Count(WorkOrderDispatcher.SkipSeverity)}、不再打擾 {Count(WorkOrderDispatcher.SkipDismissed)}）";
         if (Count(WorkOrderCoordinator.SkipOrderClosedMidrun) > 0)
-            text += $"；交辦單在派工途中已結案 {Count(WorkOrderCoordinator.SkipOrderClosedMidrun)} 台";
+            text += $"；交辦單在派工途中已結案 {Count(WorkOrderCoordinator.SkipOrderClosedMidrun)} 件";
         if (Count(WorkOrderCoordinator.SkipOpenCaseExists) > 0)
-            text += $"；已有進行中案件略過 {Count(WorkOrderCoordinator.SkipOpenCaseExists)} 台";
+            text += $"；已有進行中案件略過 {Count(WorkOrderCoordinator.SkipOpenCaseExists)} 件";
         if (Count(WorkOrderCoordinator.HandlerChangedMidrun) > 0)
-            text += $"；交辦單在派工途中已改派，已依新處理人掛入 {Count(WorkOrderCoordinator.HandlerChangedMidrun)} 台";
+            text += $"；交辦單在派工途中已改派，已依新處理人掛入 {Count(WorkOrderCoordinator.HandlerChangedMidrun)} 件";
         if (Count(WorkOrderDispatcher.SkipUnavailable) > 0) text += "；派工資料讀取失敗，本趟未派工";
-        if (Count(SkipRelatedWarningActive) > 0) text += $"；已有同感測器 Warning 交辦 {Count(SkipRelatedWarningActive)} 台";
+        if (Count(SkipRelatedWarningActive) > 0) text += $"；已有同感測器 Warning 交辦 {Count(SkipRelatedWarningActive)} 件";
         return text;
     }
 

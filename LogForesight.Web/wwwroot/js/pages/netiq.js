@@ -8,7 +8,7 @@
 
 import { api, getAiAvailable } from '../core/api.js';
 import { renderTable, renderLoading, renderSpinner, toast, confirmAction, withBusy, bindTabs, guardLoad, applyBackfillDaysLimit, renderUpdatedAt, button } from '../core/ui.js';
-import { roleText, statusNote } from '../core/elements.js';
+import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { initNetiqImportTab, refreshScanPicker } from './netiq-import-wizard.js';
 import { pollWhile } from '../core/async-guards.js';
@@ -16,7 +16,7 @@ import { copyText } from '../core/clipboard.js';
 import { readNumberFields } from '../core/number-field.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 
-bindTabs(document.getElementById('netiq-tabs'), { hash: true });
+const tabs = bindTabs(document.getElementById('netiq-tabs'), { hash: true });
 initNetiqImportTab({ reloadSentinels: () => loadSentinels() });
 
 // ── Sentinel 清單與編輯 ──────────────────────────────────────────────────────
@@ -222,9 +222,12 @@ sentinelForm.addEventListener('submit', async event => {
             password: document.getElementById('sentinel-password').value || null
         });
 
-        toast(editingSentinel ? '已更新 Sentinel' : '已新增 Sentinel', 'success');
+        // 第一台剛加好時還沒有任何主機，下一步只有匯入：直接切過去
+        const isFirst = !editingSentinel && sentinels.length === 0;
+        toast(editingSentinel ? '已更新 Sentinel' : isFirst ? '已新增 Sentinel，接著匯入主機' : '已新增 Sentinel', 'success');
         sentinelModal.hide();
         await loadSentinels();
+        if (isFirst) tabs.show('import');
     } catch {
         // 錯誤訊息已由 api.js 以 toast 顯示
     } finally {
@@ -233,6 +236,27 @@ sentinelForm.addEventListener('submit', async event => {
 });
 
 // ── 連線與節流參數 ───────────────────────────────────────────────────────────
+
+const advanced = document.getElementById('netiq-advanced');
+const advancedToggle = disclosure('進階', advanced);
+advanced.before(advancedToggle);
+
+/** 展開「進階」並把焦點移到指定欄位（收合中的欄位無法聚焦）；不是進階裡的欄位就不動 */
+function revealAdvanced(field) {
+    if (!field || !advanced.contains(field)) return;
+    if (advancedToggle.getAttribute('aria-expanded') !== 'true') advancedToggle.click();
+    field.focus();
+}
+
+// 連到收合區欄位的錨點（#opt-…）
+function revealFromHash() {
+    revealAdvanced(document.getElementById(location.hash.slice(1)));
+}
+revealFromHash();
+window.addEventListener('hashchange', revealFromHash);
+
+// 瀏覽器內建的欄位驗證（min／max）在送出前發生，事件不冒泡，以擷取階段接
+advanced.addEventListener('invalid', event => revealAdvanced(event.target), true);
 
 async function loadOptions() {
     const [options, aiReady] = await Promise.all([
@@ -296,7 +320,10 @@ document.getElementById('netiq-options-form').addEventListener('submit', async e
         maxParallelServers: { source: 'opt-max-parallel-servers', integer: true },
         maxParallelQueriesPerServer: { source: 'opt-max-parallel-queries', integer: true }
     });
-    if (!numbers.ok) return;
+    if (!numbers.ok) {
+        revealAdvanced(advanced.querySelector('.is-invalid'));
+        return;
+    }
 
     const saveButton = document.getElementById('netiq-options-save');
     const restore = withBusy(saveButton, '儲存中');

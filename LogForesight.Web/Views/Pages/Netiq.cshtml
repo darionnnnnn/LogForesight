@@ -31,58 +31,61 @@
         </div>
         <div class="lf-card__body">
             <p class="lf-text-meta mb-3">套用於全部 Sentinel 的查詢行為，不是個別 Sentinel 的連線設定。</p>
-            <div class="row g-3">
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-query-delay" class="form-label">節流間隔（毫秒）</label>
-                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="每次 REST 呼叫之間的間隔。0＝不節流。">
-                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-                    </button>
-                    <input type="number" class="form-control" id="opt-query-delay" min="0" max="60000" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-page-size" class="form-label">單頁筆數</label>
-                    <input type="number" class="form-control" id="opt-page-size" min="1" max="5000" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-max-results" class="form-label">單一查詢最多筆數</label>
-                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="超過時該批標記結果被截斷，防止異常爆量日無限制拉取。">
-                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-                    </button>
-                    <input type="number" class="form-control" id="opt-max-results" min="1" max="10000000" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-timeout" class="form-label">逾時秒數</label>
-                    <input type="number" class="form-control" id="opt-timeout" min="1" max="3600" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-retry-count" class="form-label">失敗重試次數</label>
-                    <input type="number" class="form-control" id="opt-retry-count" min="0" max="20" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-backfill-days" class="form-label">每次執行回望天數</label>
-                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" id="opt-backfill-days-help"
-                            data-bs-content="每台主機每次執行往回檢查幾天內有沒有缺漏或需要補跑的日子，已完成的日子不會重跑。正式環境建議 1（只查前一天）——2000 台規模下對 Sentinel 做大量歷史日查詢會拖垮執行時間。需要補較久以前的歷史時可暫時調大此值、跑一次、再調回來。">
-                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-                    </button>
-                    <input type="number" class="form-control" id="opt-backfill-days" min="1" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-max-parallel-servers" class="form-label">同時處理幾台 Sentinel</label>
-                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="各台 Sentinel 轄下主機互不重疊，可平行處理縮短整體執行時間。設 1＝完全依序處理（既有行為）。上限 3：分析與網站同一個行程，平行度上限 3，避免拖慢前景畫面（不是效能旋鈕，調更高不會生效）。">
-                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-                    </button>
-                    <input type="number" class="form-control" id="opt-max-parallel-servers" min="1" max="3" />
-                </div>
-                <div class="col-sm-6 col-lg-4">
-                    <label for="opt-max-parallel-queries" class="form-label">單台 Sentinel 內查詢平行度</label>
-                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="同一台 Sentinel 當天要查的主機批次最多同時開幾條查詢。與「同時處理幾台 Sentinel」是不同維度——這個是單一 Sentinel 內部再往下一層，只有 1～2 台 Sentinel 但主機量大時最有感。設 1＝完全依序處理（既有行為）。上限 4：同一個行程架構上限，不是效能旋鈕。">
-                        <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
-                    </button>
-                    <input type="number" class="form-control" id="opt-max-parallel-queries" min="1" max="4" />
+            @* 節流參數收在「進階」（netiq.js 產生揭露按鈕）；憑證設定留在外面，第一次連線常用到 *@
+            <div id="netiq-advanced">
+                <div class="row g-3">
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-query-delay" class="form-label">節流間隔（毫秒）</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                data-bs-content="每次 REST 呼叫之間的間隔。0＝不節流。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <input type="number" class="form-control" id="opt-query-delay" min="0" max="60000" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-page-size" class="form-label">單頁筆數</label>
+                        <input type="number" class="form-control" id="opt-page-size" min="1" max="5000" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-max-results" class="form-label">單一查詢最多筆數</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                data-bs-content="超過時該批標記結果被截斷，防止異常爆量日無限制拉取。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <input type="number" class="form-control" id="opt-max-results" min="1" max="10000000" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-timeout" class="form-label">逾時秒數</label>
+                        <input type="number" class="form-control" id="opt-timeout" min="1" max="3600" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-retry-count" class="form-label">失敗重試次數</label>
+                        <input type="number" class="form-control" id="opt-retry-count" min="0" max="20" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-backfill-days" class="form-label">每次執行回望天數</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" id="opt-backfill-days-help"
+                                data-bs-content="每台主機每次執行往回檢查幾天內有沒有缺漏或需要補跑的日子，已完成的日子不會重跑。正式環境建議 1（只查前一天）——2000 台規模下對 Sentinel 做大量歷史日查詢會拖垮執行時間。需要補較久以前的歷史時可暫時調大此值、跑一次、再調回來。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <input type="number" class="form-control" id="opt-backfill-days" min="1" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-max-parallel-servers" class="form-label">同時處理幾台 Sentinel</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                data-bs-content="各台 Sentinel 轄下主機互不重疊，可平行處理縮短整體執行時間。設 1＝完全依序處理（既有行為）。上限 3：分析與網站同一個行程，平行度上限 3，避免拖慢前景畫面（不是效能旋鈕，調更高不會生效）。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <input type="number" class="form-control" id="opt-max-parallel-servers" min="1" max="3" />
+                    </div>
+                    <div class="col-sm-6 col-lg-4">
+                        <label for="opt-max-parallel-queries" class="form-label">單台 Sentinel 內查詢平行度</label>
+                        <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
+                                data-bs-content="同一台 Sentinel 當天要查的主機批次最多同時開幾條查詢。與「同時處理幾台 Sentinel」是不同維度——這個是單一 Sentinel 內部再往下一層，只有 1～2 台 Sentinel 但主機量大時最有感。設 1＝完全依序處理（既有行為）。上限 4：同一個行程架構上限，不是效能旋鈕。">
+                            <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                        </button>
+                        <input type="number" class="form-control" id="opt-max-parallel-queries" min="1" max="4" />
+                    </div>
                 </div>
             </div>
             <div class="form-check mt-3">
@@ -111,7 +114,7 @@
                 <input class="form-check-input" type="checkbox" id="opt-chat-live-fetch" />
                 <label class="form-check-label" for="opt-chat-live-fetch">詢問 AI 查無暫存資料時，向 Sentinel 即時查詢現場事件（僅 NetIQ 主機）</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                        data-bs-content="風險日詳情「詢問 AI」對話第一輪一律先查風險 log 暫存資料庫（毫秒級，不打 Sentinel，本開關管不到）；只有暫存查無（超過保留天數、功能上線前分析的日子、或不屬風險簽章）才用到本開關——開啟時會 fallback 向該主機所屬 Sentinel 發一次即時查詢。預設關閉；全站併發上限 1、結果快取 10 分鐘，且只對 NetIQ 主機生效（本機直讀主機沒有這條路徑）。">
+                        data-bs-content="風險日詳情「詢問 AI」對話第一輪一律先查風險 log 暫存資料庫（毫秒級，不打 Sentinel，本開關管不到）；只有暫存查無（超過保留天數、功能上線前分析的日子、或不屬風險簽章）才用到本開關——開啟時會改向該主機所屬 Sentinel 發一次即時查詢。預設關閉；全站併發上限 1、結果快取 10 分鐘，且只對 NetIQ 主機生效（本機直讀主機沒有這條路徑）。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
             </div>
@@ -299,7 +302,7 @@
                     <div class="row g-2 align-items-center mb-3">
                         <div class="col-4 lf-text-label">作業系統</div>
                         <div class="col-4">
-                            <select class="form-select form-select-sm" id="wizard-os">
+                            <select class="form-select form-select-sm" id="wizard-os" aria-label="作業系統">
                                 <option value="windows">Windows</option>
                                 <option value="linux">Linux</option>
                             </select>
@@ -309,7 +312,7 @@
                     <div class="row g-2 align-items-center mb-3">
                         <div class="col-4 lf-text-label">分級</div>
                         <div class="col-4">
-                            <select class="form-select form-select-sm" id="wizard-tier">
+                            <select class="form-select form-select-sm" id="wizard-tier" aria-label="主機分級">
                                 <option value="core">核心</option>
                                 <option value="standard" selected>一般</option>
                                 <option value="test">測試</option>
@@ -321,10 +324,15 @@
                         作業系統決定這批主機套用哪個平台的規則面（規則維護頁的 Windows規則／Linux規則）。
                     </p>
                     <p class="lf-text-meta">
-                        各網段可選既有主機群組、建立新群組，或跳過（跳過＝未分組，只有 admin 看得到）。
+                        每個網段都要選：既有主機群組、建立新群組，或未分組（只有 admin 看得到）。
                         只影響本次<strong>新增</strong>的主機，既有主機的群組不會被改動。
                     </p>
                     <div id="wizard-group-assign"></div>
+                    <div class="mt-3" role="group" aria-labelledby="wizard-access-label">
+                        <div class="lf-text-label" id="wizard-access-label">哪些使用者群組看得到（選填）</div>
+                        <p class="lf-text-meta mb-1">匯入後授權勾選的群組檢視上面選的整個主機群組，未分組的主機不在內。只會增加授權，既有授權不變。</p>
+                        <div id="wizard-access-checks"></div>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">

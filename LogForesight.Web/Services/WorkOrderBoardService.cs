@@ -57,6 +57,7 @@ public class WorkOrderBoardService
     private readonly MailNotificationService _mail;
     private readonly int _maxOccurrences;
 
+    private readonly IIssueExclusionSource _exclusions;
     private readonly TimeProvider _clock;
 
     public WorkOrderBoardService(
@@ -79,9 +80,10 @@ public class WorkOrderBoardService
         IAuditService audit,
         IUserDisplayNameService displayNames,
         MailNotificationService mail,
+        IIssueExclusionSource exclusions,
         TimeProvider? clock = null)
         : this(orders, cases, users, userGroups, hosts, hostGroups, rules, suppressions, query, aggregates, candidates, issueOwners,
-            noiseMarks, settings, coordinator, currentUser, audit, displayNames, mail, DefaultMaxOccurrences, clock)
+            noiseMarks, settings, coordinator, currentUser, audit, displayNames, mail, exclusions, DefaultMaxOccurrences, clock)
     {
     }
 
@@ -106,6 +108,7 @@ public class WorkOrderBoardService
         IAuditService audit,
         IUserDisplayNameService displayNames,
         MailNotificationService mail,
+        IIssueExclusionSource exclusions,
         int maxOccurrences,
         TimeProvider? clock = null)
     {
@@ -129,6 +132,7 @@ public class WorkOrderBoardService
         _audit = audit;
         _displayNames = displayNames;
         _mail = mail;
+        _exclusions = exclusions;
         _maxOccurrences = maxOccurrences;
     }
 
@@ -136,11 +140,16 @@ public class WorkOrderBoardService
 
     /// <summary>
     /// 列＝LoadBoard 回傳的處理人 ∪ 屬於任一啟用中派工池群組的啟用使用者；
-    /// <paramref name="userGroupId"/> 有值時只留該使用者群組成員。查詢：負載、使用者、群組各一次。
+    /// <paramref name="userGroupId"/> 有值時只留該使用者群組成員。依待處理件數由多到少。
+    /// 進行中、待處理、觀察中、逾期的件數取自處理人摘要（與本人在「我的交辦」看到的相同，不含暫停單）；
+    /// 單數與近 7 天結案取自派工負載。查詢：負載、摘要、主機、使用者、群組各一次。
     /// </summary>
     public LoadBoardDto GetLoadBoard(long? userGroupId)
     {
-        var loads = _orders.LoadBoard(WorkOrderQueries.DisabledHostKeys(_hosts.GetAll())).ToDictionary(l => l.HandlerId);
+        var disabled = WorkOrderQueries.DisabledHostKeys(_hosts.GetAll());
+        var loads = _orders.LoadBoard(disabled).ToDictionary(l => l.HandlerId);
+        var summaries = _orders.HandlerSummaries(_exclusions.Current().CurrentlyMutedCompositeKeys, disabled)
+            .ToDictionary(s => s.HandlerId);
         var users = _users.GetAll().ToDictionary(u => u.UserId);
         var poolGroupIds = _userGroups.GetAll()
             .Where(g => g.Active && g.DispatchPool)
@@ -158,6 +167,7 @@ public class WorkOrderBoardService
             {
                 users.TryGetValue(id, out var user);
                 var load = loads.GetValueOrDefault(id);
+                var summary = summaries.GetValueOrDefault(id);
                 return new
                 {
                     Account = user == null ? string.Empty : user.Account,
@@ -169,15 +179,17 @@ public class WorkOrderBoardService
                         Paused = user != null && user.DispatchPaused,
                         InPool = user != null && user.GroupIds.Any(poolGroupIds.Contains),
                         ActiveWorkOrders = load == null ? 0 : load.ActiveWorkOrders,
-                        ActiveMembers = load == null ? 0 : load.ActiveMembers,
+                        ActiveMembers = summary?.ActiveMembers ?? 0,
+                        TodoMembers = summary?.TodoMembers ?? 0,
+                        ObservingMembers = summary?.ObservingMembers ?? 0,
                         UnrepliedWorkOrders = load == null ? 0 : load.UnrepliedWorkOrders,
-                        OverdueMembers = load == null ? 0 : load.OverdueMembers,
+                        OverdueMembers = summary?.OverdueMembers ?? 0,
                         ClosedLast7Days = load == null ? 0 : load.ClosedLast7Days,
                         OldestActiveCreatedAt = load == null ? null : load.OldestActiveCreatedAt
                     }
                 };
             })
-            .OrderByDescending(x => x.Row.ActiveMembers)
+            .OrderByDescending(x => x.Row.TodoMembers)
             .ThenBy(x => x.Account, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Row.UserId)
             .Select(x => x.Row)
@@ -598,9 +610,11 @@ public class WorkOrderBoardService
         var period = $"{trial.Scope.From:yyyy-MM-dd}~{trial.Scope.To:yyyy-MM-dd}";
         var attachedHosts = perHandler.Sum(p => p.Hosts);
         var unassignedHosts = unassigned.Sum(u => u.Hosts);
+        // 單一問題的數字是不重複主機（台）；整頁立即派工是各問題加總（件）
+        var unit = filter == null ? "件" : "台";
         _audit.Record(
             action: AuditActions.WorkOrderAutoDispatchRun,
-            summary: $"{(filter == null ? "立即派工" : "單題派工")}（{period}）：新建 {created} 張、併入 {merged} 張，掛入 {attachedHosts} 台，無法派 {unassignedHosts} 台，失敗 {failedGroups.Count} 組",
+            summary: $"{(filter == null ? "立即派工" : "單題派工")}（{period}）：新建 {created} 張、併入 {merged} 張，掛入 {attachedHosts} {unit}，無法派 {unassignedHosts} {unit}，失敗 {failedGroups.Count} 組",
             targetKind: TargetKind,
             targetId: period,
             detail: new

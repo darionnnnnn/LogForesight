@@ -1,4 +1,4 @@
-using Xunit;
+﻿using Xunit;
 
 namespace LogForesight.Tests;
 
@@ -14,6 +14,8 @@ public sealed class RecordsRowActionsBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("records-row-actions.behavior.mjs", "ruleRowKeepsEditInlineRestInMenu")]
+    [InlineData("records-row-actions.behavior.mjs", "ruleRowBuiltinDisabled")]
     [InlineData("records-row-actions.behavior.mjs", "fourActionsKeepFirstInlineRestInMenu")]
     [InlineData("records-row-actions.behavior.mjs", "threeActionsAdminNotMine")]
     [InlineData("records-row-actions.behavior.mjs", "twoActionsInlineWithoutMenu")]

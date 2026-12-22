@@ -12,6 +12,7 @@
  * 避免貼上單一名稱或打字途中就觸發查詢。
  */
 
+import { markModalEdited } from '../core/modal-guard.js';
 import { createPageSelection, renderTable, renderPagination, button } from '../core/ui.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { roleText } from '../core/elements.js';
@@ -42,7 +43,7 @@ export function parseHostNames(text) {
  * @param {(params: {page: number, pageSize: number, hostNames: string[]|null}) => Promise<{items: object[], total: number, page: number, pageSize: number}>} options.load
  * @param {() => void} [options.onChange] 勾選集合有變時呼叫
  */
-export function createHostPicker({ load, onChange }) {
+export function createHostPicker({ load, onChange, unit }) {
     const element = document.createElement('div');
     element.id = 'wo-reply-picker';
     element.className = 'mb-3 d-none';
@@ -55,6 +56,7 @@ export function createHostPicker({ load, onChange }) {
     search.id = 'wo-reply-pick-search';
     search.className = 'form-control form-control-sm';
     search.rows = 2;
+    search.dataset.lfView = '';   // 只用來找主機；勾選才算改過
     search.placeholder = '輸入一個主機名篩選清單，或貼上多個主機名（換行、逗號、空白分隔）自動勾選';
     const applyBtn = button('篩選／勾選', { onClick: () => apply() });
     applyBtn.id = 'wo-reply-pick-apply';
@@ -100,7 +102,7 @@ export function createHostPicker({ load, onChange }) {
         isSelectable: () => true,
         getPageItems: () => items,
         labels: { row: '選取這台主機', all: '全選本頁主機' },
-        bar: { barId: 'wo-reply-pick-count', countId: 'wo-reply-pick-count', unit: '台' },
+        bar: { barId: 'wo-reply-pick-count', countId: 'wo-reply-pick-count', unit },
         onSelectAll: () => render(),
         onChange
     });
@@ -114,13 +116,24 @@ export function createHostPicker({ load, onChange }) {
         errorEl.classList.add('d-none');
     }
 
+    const statusText = item => statusBadgeMeta(item.status)?.label ?? item.status ?? '';
+
+    /** 窄螢幕（<576px）狀態欄隱藏，接在主機名稱下方：大字級下兩欄並排在彈窗內放不進 375 寬 */
+    function renderHostCell(item) {
+        const cell = document.createElement('div');
+        const status = roleText('lf-text-meta', statusText(item));
+        status.classList.add('d-block', 'd-sm-none');
+        cell.append(roleText('lf-text-title', item.hostName || ''), status);
+        return cell;
+    }
+
     function render() {
         const emptyTitle = mode === 'pasted' || filterNames ? '沒有符合條件的進行中主機' : '這張單沒有進行中的主機';
         renderTable(tableBox, {
             columns: [
                 { title: '', className: 'text-center text-nowrap', renderHeader: () => selection.selectAllHeaderCheckbox(), render: item => selection.rowCheckboxCell(item) },
-                { title: '主機', render: item => roleText('lf-text-title', item.hostName || '') },
-                { title: '狀態', className: 'text-nowrap', render: item => roleText('lf-text-meta', statusBadgeMeta(item.status)?.label ?? item.status ?? '') }
+                { title: '主機', render: renderHostCell },
+                { title: '狀態', className: 'text-nowrap d-none d-sm-table-cell', render: item => roleText('lf-text-meta', statusText(item)) }
             ],
             rows: items,
             empty: { title: emptyTitle, hint: '可清除搜尋框的內容，或改輸入其他主機名。' }
@@ -206,6 +219,7 @@ export function createHostPicker({ load, onChange }) {
         const matchedNames = new Set([...unique.values()].map(item => String(item.hostName || '').toUpperCase()));
         for (const item of unique.values()) selection.selected.set(item.caseId, item);
         selection.renderBar();
+        if (unique.size > 0) markModalEdited(search);   // 勾選是程式寫入的，沒有使用者的 change 事件
 
         const missing = names.filter(name => !matchedNames.has(name.toUpperCase()));
         if (missing.length > 0) {

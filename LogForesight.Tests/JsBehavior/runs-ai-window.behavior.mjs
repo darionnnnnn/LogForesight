@@ -25,15 +25,27 @@ const extract = decl => {
     throw new Error(`未閉合 ${decl}`);
 };
 
-function load() {
+function load(canMaintain = true) {
     const stubs = {
         document,
         appUrl: p => `/app${p}`,
-        formatDateTime: v => `T:${v}`
+        formatDateTime: v => `T:${v}`,
+        canMaintainSchedule: canMaintain
     };
     const names = Object.keys(stubs);
     const body = `${extract('function renderAiWindowState')}\nreturn renderAiWindowState;`;
     return new Function(...names, body)(...names.map(n => stubs[n]));
+}
+
+/** 閒置提示：兩份文案常數＋aiIdleHintText */
+function loadHint(canMaintain) {
+    const constant = name => {
+        const start = src.indexOf(`const ${name} = {`);
+        assert(start >= 0, `找不到 ${name}`);
+        return src.slice(start, src.indexOf('\n};', start) + 3);
+    };
+    const body = `${constant('AI_IDLE_REASON_TEXT')}\n${constant('AI_IDLE_REASON_TEXT_NO_MAINTAIN')}\n${extract('function aiIdleHintText')}\nreturn aiIdleHintText;`;
+    return new Function('canMaintainSchedule', 'formatDateTime', body)(canMaintain, v => v);
 }
 
 const render = (...args) => {
@@ -52,6 +64,24 @@ const cases = {
         const link = el.children.find(c => c.tagName?.toLowerCase() === 'a');
         assert.ok(link, '要有連結');
         assert.equal(link.href, '/app/runs#settings');
+    },
+    // 沒有維護權限：請管理員設定，不給進不去的連結
+    async noWindowWithoutMaintainHasNoLink() {
+        const el = dom.newElement('span');
+        load(false)(el, true, null, false);
+        assert.ok(el.textContent.includes('未設定窗口，AI 不會自動執行；請管理員'), el.textContent);
+        assert.ok(!el.children.some(c => c.tagName?.toLowerCase() === 'a'), '不得給連結');
+        assert.ok(!el.textContent.includes('前往設定窗口'), el.textContent);
+    },
+    // 閒置提示：有維護權限指向設定與按鈕；沒有的只請管理員，不提看不到的按鈕
+    async idleHintFollowsCapability() {
+        assert.ok(loadHint(true)({ idleReason: 'no-window' }).includes('按「立即補跑」'));
+        for (const reason of ['no-window', 'disabled', 'backoff']) {
+            const hint = loadHint(false)({ idleReason: reason });
+            assert.ok(hint && !hint.includes('立即補跑') && !hint.includes('設定 >'), `${reason}：${hint}`);
+        }
+        for (const reason of ['no-window', 'disabled']) assert.ok(loadHint(false)({ idleReason: reason }).includes('請管理員'), reason);
+        assert.equal(loadHint(false)({ idleReason: 'outside-window' }), loadHint(true)({ idleReason: 'outside-window' }));
     },
     // 窗口內：有窗口、下一次時間為 null → 隨時可跑
     async inWindowSaysAnytime() {

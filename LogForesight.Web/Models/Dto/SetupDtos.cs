@@ -12,7 +12,7 @@ public class SetupStepDto
     /// <summary>使用者是否明確跳過這一步（可逆）</summary>
     public bool Skipped { get; set; }
 
-    /// <summary>這一步能不能跳過——儲存體與管理員帳號不能跳過，其餘可以</summary>
+    /// <summary>這一步能不能跳過——儲存體與管理員帳號不能跳過；AD 只在 Stub 驗證時可以，其餘都可以</summary>
     public bool CanSkip { get; set; }
 
     public string Detail { get; set; } = string.Empty;
@@ -25,6 +25,9 @@ public class SetupStepDto
 
     /// <summary>「前往設定」導向的頁面；null＝這一步沒有可前往的頁面（如儲存體）</summary>
     public string? TargetUrl { get; set; }
+
+    /// <summary>「處理人員與派工」步驟還缺的派工就緒項目（說明與修正連結取自就緒檢查）；其他步驟為空</summary>
+    public List<DispatchReadinessItemDto> Missing { get; set; } = new();
 }
 
 public class SetupStatusDto

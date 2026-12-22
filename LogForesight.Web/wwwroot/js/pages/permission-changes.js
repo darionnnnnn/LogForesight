@@ -9,12 +9,12 @@
 
 import { api } from '../core/api.js';
 import {
-    renderTable, buildKeyValueTable, renderLoading, renderPager, loadPageSize,
+    renderTable, buildKeyValueTable, renderLoading, renderEmpty, renderPager, loadPageSize,
     guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button
 } from '../core/ui.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openReportModal } from '../core/report-view.js';
-import { bindRangeChips } from '../core/date-range.js';
+import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { roleText } from '../core/elements.js';
@@ -268,9 +268,17 @@ const loadGuard = createSeqGuard();
 
 async function load() {
     clearSubnetError();
+    const container = document.getElementById('perm-list');
+    if (showRangeProblem(fromInput, toInput)) {
+        loadGuard.next();
+        lastResult = null;
+        for (const id of ['perm-count', 'perm-pager']) document.getElementById(id).replaceChildren();
+        selection.renderBar();
+        renderEmpty(container, RANGE_BLOCKED);
+        return;
+    }
     saveStoredFilters();
 
-    const container = document.getElementById('perm-list');
     renderLoading(container, 5);
 
     const params = buildQueryParams(true);
@@ -320,6 +328,7 @@ function reload() {
  * 伺服器端以同一組篩選條件解析出 changeIds 清單，跨頁選取不需使用者逐頁翻過去。
  */
 async function selectAllMatching(button) {
+    if (showRangeProblem(fromInput, toInput)) return;
     const restore = withBusy(button, '選取中');
     try {
         const params = buildQueryParams(false);
@@ -875,6 +884,8 @@ function detailView(change) {
         const authorized = button('確認為授權操作', { variant: 'outline-primary', opens: 'dialog', onClick: () => openConfirm(change, 'authorized') });
         const suspicious = button('標記可疑', { variant: 'outline-danger', opens: 'dialog', onClick: () => openConfirm(change, 'suspicious') });
 
+        nameForChange(authorized, change);
+        nameForChange(suspicious, change);
         actions.append(authorized, suspicious);
         actionArea.append(prompt, actions);
         wrap.appendChild(actionArea);
@@ -932,6 +943,11 @@ function detailView(change) {
     return wrap;
 }
 
+/** 全部展開時每一筆都有同名按鈕：可及名稱補上是哪一筆，螢幕閱讀器才分得出來 */
+function nameForChange(btn, change) {
+    btn.setAttribute('aria-label', `${btn.textContent}：${[change.hostName, change.target, formatDateTime(change.detectedAt)].filter(Boolean).join('、')}`);
+}
+
 /**
  * 當日權限異動報告全文的入口。
  *
@@ -949,6 +965,7 @@ function dayReportLink(change) {
     area.className = 'pt-2 mt-2 border-top lf-no-print';
 
     const btn = button('查看當日權限異動報告全文', { opens: 'dialog' });
+    nameForChange(btn, change);
     btn.addEventListener('click', async () => {
         // 日期取異動的偵測日：報告是以主機日為單位產生的
         const day = String(change.detectedAt ?? '').slice(0, 10);
@@ -1004,7 +1021,7 @@ function openConfirm(change, targetStatus) {
     pendingConfirm = { change, targetStatus };
 
     document.getElementById('confirm-modal-title').textContent =
-        targetStatus === 'authorized' ? '確認為授權操作' : '標記為可疑';
+        targetStatus === 'authorized' ? '確認為授權操作' : '標記可疑';
 
     const detail = document.getElementById('confirm-detail');
     detail.replaceChildren();

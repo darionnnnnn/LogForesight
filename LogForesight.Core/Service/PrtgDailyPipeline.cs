@@ -96,7 +96,7 @@ internal static class PrtgDailyPipeline
                 failedTrendLabels.Add(label);
                 if (dayStates.TryGetValue(newest, out var newestState)) newestState.TrendFailedLabels.Add(label);
                 Log.Error(ex, "PRTG {Label}趨勢評估失敗；既有 findings 照常發布", label);
-                prtgConsole.WriteLine($"  ⚠ {label}趨勢評估失敗，既有 findings 照常發布：" + ex.Message);
+                prtgConsole.WriteLine($"  ⚠ {label}趨勢評估失敗，既有問題照常發布：" + ex.Message);
             }
         }
         var syncFailed = false;
@@ -529,7 +529,7 @@ internal static class PrtgDailyPipeline
                     if (!state.MapAvailable)
                     {
                         // 往回與往後都沒有任何對應（從未完成過一次主機對應）
-                        prtgConsole.WriteLine($"{day:yyyy-MM-dd} 無主機對應可用（尚未完成任何一次主機對應），PRTG finding 未歸戶");
+                        prtgConsole.WriteLine($"{day:yyyy-MM-dd} 無主機對應可用（尚未完成任何一次主機對應），PRTG 問題未歸戶");
                         plan.DayEvaluated = true;
                         continue;
                     }
@@ -629,7 +629,7 @@ internal static class PrtgDailyPipeline
                         ? $"磁碟趨勢評估（{newest:yyyy-MM-dd}）：無可評估 sensor（範圍內沒有已對應的磁碟 sensor）。"
                         : $"磁碟趨勢評估（{newest:yyyy-MM-dd}）：{candidates.Count} 顆，" +
                           string.Join("、", reasons.OrderBy(pair => pair.Key).Select(pair =>
-                              $"{PrtgValueReasonText.Label(pair.Key)} {pair.Value}")) + $"；新增 finding {added} 筆。");
+                              $"{PrtgValueReasonText.Label(pair.Key)} {pair.Value}")) + $"；新增問題 {added} 筆。");
                 });
             }
 
@@ -695,7 +695,7 @@ internal static class PrtgDailyPipeline
                             ? $"{label}趨勢評估（{newest:yyyy-MM-dd}）：無可評估 sensor（範圍內沒有已對應的 {category} sensor）。"
                             : $"{label}趨勢評估（{newest:yyyy-MM-dd}）：{candidates.Count} 顆，" +
                               string.Join("、", reasons.OrderBy(pair => pair.Key).Select(pair =>
-                                  $"{PrtgValueReasonText.Label(pair.Key)} {pair.Value}")) + $"；新增 finding {added} 筆。");
+                                  $"{PrtgValueReasonText.Label(pair.Key)} {pair.Value}")) + $"；新增問題 {added} 筆。");
                     });
                 }
             }
@@ -821,8 +821,8 @@ internal static class PrtgDailyPipeline
                             else pendingHosts++;
                         }
 
-                        var summary = $"PRTG 規則評估完成（{day:yyyy-MM-dd}）：finding {plan.FindingCount} 筆（其中已抑制 {suppressedCount} 筆、已於 PRTG 確認 {plan.AcknowledgedCount} 筆、已合併 {plan.MergedCount} 筆、跨日升級 {escalatedCount} 筆、持平降級 {steadyCount} 筆、長期 Down {chronicCount} 筆、跨來源佐證（補追加階段）{corroboratedCount} 筆）、涉及主機 {involvedHosts} 台、" +
-                                      $"本階段追加 {appendedHosts} 台、PRTG 獨立主機日 {prtgOnlyHosts} 台（其餘 {pendingHosts} 台無變動：finding 已在紀錄中，或只剩被抑制的 finding）";
+                        var summary = $"PRTG 規則評估完成（{day:yyyy-MM-dd}）：問題 {plan.FindingCount} 筆（其中已抑制 {suppressedCount} 筆、已於 PRTG 確認 {plan.AcknowledgedCount} 筆、已合併 {plan.MergedCount} 筆、跨日升級 {escalatedCount} 筆、持平降級 {steadyCount} 筆、長期 Down {chronicCount} 筆、跨來源佐證（補追加階段）{corroboratedCount} 筆）、涉及主機 {involvedHosts} 台、" +
+                                      $"本階段追加 {appendedHosts} 台、PRTG 獨立主機日 {prtgOnlyHosts} 台（其餘 {pendingHosts} 台無變動：問題已在紀錄中，或只剩被抑制的 finding）";
                         prtgConsole.WriteLine(summary);
                         runRecorder.Milestone(summary);
                     }
@@ -833,7 +833,7 @@ internal static class PrtgDailyPipeline
                     catch (Exception ex)
                     {
                         Log.Error(ex, "PRTG finding 補追加失敗，不影響分析成果");
-                        prtgConsole.WriteLine("  ✗ PRTG finding 補追加失敗：" + ex.Message);
+                        prtgConsole.WriteLine("  ✗ PRTG 問題補追加失敗：" + ex.Message);
                     }
                 }
                 catch (OperationCanceledException)

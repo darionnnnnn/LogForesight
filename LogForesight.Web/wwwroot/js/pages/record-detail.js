@@ -19,6 +19,7 @@ import { reportCard } from '../core/report-view.js';
 import { statusesWhere, statusVariant } from '../core/handling-statuses.js';
 import { copyText } from '../core/clipboard.js';
 import { escapeSelectorValue } from '../core/selectors.js';
+import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
 
 const root = document.getElementById('record-detail');
 const hostId = Number(root.dataset.hostId);
@@ -162,7 +163,7 @@ async function load() {
     selectedIssueKeys.clear();
 
     const [detail, user, aiReady, displaySettings] = await Promise.all([
-        api.get(`/api/records/${hostId}/${date}`),
+        api.get(`/api/records/${hostId}/${date}`, { silent: true }),
         getCurrentUser(),
         getAiAvailable(),
         getDisplaySettings()
@@ -301,9 +302,19 @@ function expandSideRailForSelection(anchor) {
     }
 }
 
+/** 查無紀錄或無權限時整頁只留一塊說明 */
+function unavailablePage() {
+    return { page: document.getElementById('record-detail'), backLink: { href: '/records', text: '返回問題查詢' } };
+}
+
+/** 載入整頁；失敗的提示與「查無／無權限」畫面都由 guardLoad 處理（明細請求是 silent） */
+function loadPage() {
+    return guardLoad(document.getElementById('detail-issues'), load, unavailablePage());
+}
+
 /** 批次套用成功後：重載頁面，已知雜訊另接治本提議（建立抑制規則） */
 async function onBatchSaved(result) {
-    await guardLoad(document.getElementById('detail-issues'), load);
+    await loadPage();
     if (result?.status === 'known_noise') await offerBatchSuppression(result.issueKeys);
 }
 
@@ -1049,7 +1060,9 @@ async function setIssueStatus(issue, status, wrap, extra = {}) {
         // 案件同步提示（docs/archive/FEEDBACK-4-PLAN.md §2）：這個問題有進行中案件時，這次標記
         // 也會連動到案件涵蓋的其他日子，提示使用者「不是只改了眼前這一列」
         const caseNote = result?.caseSyncedDayCount > 0 ? `（已同步交辦涵蓋的 ${result.caseSyncedDayCount} 天）` : '';
-        toast((status ? `已標為「${issue.handlingStatusText || '未處理'}」` : '已清除處理標記') + caseNote, 'success');
+        const closedOrders = closedOrderNotice(result?.closedWorkOrders);
+        toast((status ? `已標為「${issue.handlingStatusText || '未處理'}」` : '已清除處理標記') + caseNote + closedOrders.text, 'success',
+            closedOrders.text ? CLOSED_ORDER_NOTICE_DELAY : undefined, { link: closedOrders.link });
     } catch {
         // 標記已成立，失敗的是 silent 的重新取回：api.js 沒出過訊息，這裡要自己講
         toast('已更新，但重新載入狀態失敗，請重新整理頁面', 'warning');
@@ -2265,7 +2278,7 @@ async function suppressCorrelationPattern(ref) {
             reason
         });
         toast('已抑制此關聯模式', 'success');
-        await load();
+        await loadPage();
     } catch {
         // api.js 已以 toast 顯示錯誤
     }
@@ -2291,7 +2304,7 @@ async function suppressVolumeAlert(volumeKind) {
             reason
         });
         toast(`已抑制${label}`, 'success');
-        await load();
+        await loadPage();
     } catch {
         // api.js 已以 toast 顯示錯誤
     }
@@ -2455,6 +2468,7 @@ function aiInterpretPanel(issue) {
     wrap.className = 'lf-guidance';
 
     const button = makeButton('產生判讀');
+    button.setAttribute('aria-label', `產生判讀：${issue.sourceEventLabel}`);
 
     const output = document.createElement('div');
     output.className = 'small mt-2';
@@ -2585,4 +2599,4 @@ async function loadReports() {
     checkupReportCard.setReport(checkup);
 }
 
-guardLoad(document.getElementById('detail-issues'), load);
+loadPage();

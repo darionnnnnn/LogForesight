@@ -14,6 +14,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { compareText } from '../core/collation.js';
 
 const listContainer = document.getElementById('host-list');
@@ -382,7 +383,7 @@ function render() {
             reload();
         },
         empty: !hasFilter && lastResult.total === 0
-            ? { title: '尚無主機', hint: '批次分析執行時會自動登記本機；NetIQ 主機請用「新增主機」或「批次貼上」建立。' }
+            ? { title: '尚無主機', hint: '批次分析執行時會自動登記本機；NetIQ 主機請用「新增主機」或「批次登錄 NetIQ 主機」建立。' }
             : { title: '沒有符合條件的主機', hint: '請調整搜尋或篩選條件後再試。' }
     });
 
@@ -693,6 +694,7 @@ bulkForm.addEventListener('submit', async event => {
         });
 
         renderBulkResult(result);
+        clearModalGuard(document.getElementById('bulk-modal'));   // 已登錄、視窗還開著看略過的行：關閉時不再問要不要放棄
         toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
         await guardLoad(listContainer, load);
     } catch {

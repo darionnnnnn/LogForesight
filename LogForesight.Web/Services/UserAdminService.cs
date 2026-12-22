@@ -122,7 +122,7 @@ public class UserAdminService
                 Active = g.Active,
                 MemberCount = _users.GetAll().Count(u => u.GroupIds.Contains(g.GroupId))
             }).ToList(),
-            Capabilities = capabilities.Select(c => c.ToString()).OrderBy(c => c).ToList(),
+            Capabilities = UserGroupPreviewService.TextsOf(capabilities),
             VisibleHostCount = visibleHostCount,
             AssignmentHistory = BuildAssignmentHistory(userId, hostsById)
         };

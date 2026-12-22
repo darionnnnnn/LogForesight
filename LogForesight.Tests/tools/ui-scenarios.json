@@ -2041,23 +2041,26 @@
     ]
   },
   {
-    "name": "設定-頁籤-health",
+    "name": "系統健康-頁面",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
-        "waitFor": "[data-panel=\"health\"]:not(.d-none)"
+        "waitFor": "#health-overall"
       },
       {
         "waitFor": "#health-freshness *",
         "timeout": 20000
+      },
+      {
+        "evalAssert": "document.querySelectorAll('details[data-health-alert], details[data-health-alert] details').forEach(d => d.open = true); return null;"
       }
     ]
   },
   {
-    "name": "設定-健康-需要注意",
+    "name": "系統健康-需要注意",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2093,13 +2096,16 @@
       },
       {
         "evalAssert": "const rows = document.querySelectorAll('#health-overall [data-reason-key]'); if (rows.length !== 3) return `原因應列 3 行，實際 ${rows.length}`; const note = document.querySelector('#health-overall .lf-status-note--warning'); if (!note) return '頂端缺少警告型狀態訊息'; return null;"
+      },
+      {
+        "evalAssert": "const wrong = [...document.querySelectorAll('details[data-health-alert]')].filter(d => d.open !== d.dataset.healthAlert.split(',').some(k => ['retention', 'lastRun', 'prtgDevicesPurged'].includes(k))).map(d => d.dataset.healthAlert.split(',')[0]); if (wrong.length) return `卡片展開狀態不符整體狀態原因：${wrong}`; return null;"
       }
     ]
   },
   {
-    "name": "設定-健康-站台停機",
+    "name": "系統健康-站台停機",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2155,13 +2161,16 @@
       },
       {
         "evalAssert": "const rows = document.querySelectorAll('#health-site-continuity-events tbody tr'); if (rows.length !== 3) return `停機與環境變更應列 3 行，實際 ${rows.length}`; if (document.querySelector('#health-site-continuity-events b')) return '外部字串被當成 HTML'; return null;"
+      },
+      {
+        "evalAssert": "const wrong = [...document.querySelectorAll('details[data-health-alert]')].filter(d => d.open !== d.dataset.healthAlert.split(',').some(k => ['siteDowntime'].includes(k))).map(d => d.dataset.healthAlert.split(',')[0]); if (wrong.length) return `卡片展開狀態不符整體狀態原因：${wrong}`; return null;"
       }
     ]
   },
   {
-    "name": "設定-健康-快照取樣不足",
+    "name": "系統健康-快照取樣不足",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2258,13 +2267,16 @@
           "sel": "#health-prtg-snapshot",
           "text": "站台未執行"
         }
+      },
+      {
+        "evalAssert": "document.querySelectorAll('details[data-health-alert], details[data-health-alert] details').forEach(d => d.open = true); return null;"
       }
     ]
   },
   {
-    "name": "設定-健康-正常",
+    "name": "系統健康-正常",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -2287,6 +2299,9 @@
       },
       {
         "evalAssert": "return document.querySelector('#health-overall [data-health-reasons]') ? '正常時不應顯示原因清單' : null;"
+      },
+      {
+        "evalAssert": "const wrong = [...document.querySelectorAll('details[data-health-alert]')].filter(d => d.open !== d.dataset.healthAlert.split(',').some(k => [].includes(k))).map(d => d.dataset.healthAlert.split(',')[0]); if (wrong.length) return `卡片展開狀態不符整體狀態原因：${wrong}`; return null;"
       }
     ]
   },
@@ -2485,7 +2500,7 @@
   {
     "name": "初始設定-AD測試失敗顯示alert",
     "role": "ui-admin",
-    "path": "/setup",
+    "path": "/setup#ad",
     "widths": [
       375,
       1280
@@ -4157,24 +4172,6 @@
     ]
   },
   {
-    "name": "版面-詳情頁-KPI單組填滿-處理人",
-    "role": "ui-admin",
-    "path": "fixture:handler.ui-handler",
-    "widths": [
-      1280,
-      1920,
-      2560
-    ],
-    "steps": [
-      {
-        "waitFor": ".lf-kpi-grid"
-      },
-      {
-        "evalAssert": "const grids = [...document.querySelectorAll('.lf-kpi-grid')].filter(g => g.getBoundingClientRect().width > 0);\nif (!grids.length) return '找不到 KPI';\nfor (const g of grids) {\n  const cards = [...g.children].filter(c => !c.hidden && c.getBoundingClientRect().width > 0);\n  const right = Math.max(...cards.map(c => c.getBoundingClientRect().right));\n  const gap = g.getBoundingClientRect().right - right;\n  if (gap > 1) return 'KPI 卡右側空出 ' + Math.round(gap) + 'px（應填滿整列）';\n}\nreturn null;"
-      }
-    ]
-  },
-  {
     "name": "版面-主機詳情-月曆隨寬度放大",
     "role": "ui-admin",
     "path": "fixture:host.win",
@@ -4528,6 +4525,26 @@
       },
       {
         "evalAssert": "const btns = [...document.querySelectorAll('.lf-list-row .btn-outline-danger')].filter(b => b.getBoundingClientRect().width > 0);\nif (!btns.length) return '找不到清單列內的抑制鈕';\nconst ringed = btns.filter(b => { const c = getComputedStyle(b).borderTopColor; return c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent'; });\nreturn ringed.length ? ('清單列內的圖示鈕被加了細環：' + ringed.length + ' 顆') : null;"
+      }
+    ]
+  },
+  {
+    "name": "版面-儀表板重點問題表不必橫捲",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280,
+      1440
+    ],
+    "steps": [
+      {
+        "waitFor": "#dashboard-issues table"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const box = document.querySelector('#dashboard-issues table').parentElement;\nconst over = box.scrollWidth - box.clientWidth;\nreturn over > 0 ? ('重點問題表要橫捲 ' + over + 'px') : null;"
       }
     ]
   },
@@ -5397,7 +5414,7 @@
       {
         "assert": {
           "sel": "#wo-header",
-          "text": "不計入處理人的台數"
+          "text": "不計入處理人的件數"
         }
       },
       {
@@ -5448,7 +5465,7 @@
       {
         "assert": {
           "sel": "#wo-header",
-          "text": "處理人目前看不到 1 台"
+          "text": "處理人目前看不到 1 件"
         }
       }
     ]
@@ -5587,14 +5604,14 @@
       },
       {
         "assert": {
-          "sel": ".modal.show form button[type=submit]",
+          "sel": ".modal.show .modal-footer button[type=submit]",
           "text": "代為結案 2 台"
         }
       },
       {
         "assert": {
           "sel": ".modal.show #wo-close-consequence",
-          "text": "含已停用主機 1 台"
+          "text": "含已停用主機上的 1 件"
         }
       }
     ]
@@ -5796,9 +5813,9 @@
     ]
   },
   {
-    "name": "設定-健康-派工就緒卡",
+    "name": "系統健康-派工就緒卡",
     "role": "ui-admin",
-    "path": "/admin/settings#health",
+    "path": "/admin/health",
     "steps": [
       {
         "waitFor": "#health-freshness *",
@@ -5930,6 +5947,9 @@
       },
       {
         "evalAssert": "const host = document.getElementById('health-dispatch-readiness'); const rows = host.querySelectorAll('tbody tr'); if (rows.length !== 8) return `就緒卡應列 8 項，實際 ${rows.length}`; const links = host.querySelectorAll('tbody a[href]'); if (links.length !== 4) return `不通過的 4 項各應有 1 個修正連結，實際 ${links.length}`; if (!host.querySelector('.lf-status-note--warning')) return '缺少警告型摘要訊息'; return null;"
+      },
+      {
+        "evalAssert": "const wrong = [...document.querySelectorAll('details[data-health-alert]')].filter(d => d.open !== d.dataset.healthAlert.split(',').some(k => ['dispatchReadiness'].includes(k))).map(d => d.dataset.healthAlert.split(',')[0]); if (wrong.length) return `卡片展開狀態不符整體狀態原因：${wrong}`; return null;"
       }
     ]
   },
@@ -5948,7 +5968,7 @@
         }
       },
       {
-        "evalAssert": "const mail = document.querySelector('[data-panel=\"mail\"]'); if (mail && mail.querySelector('#auto-dispatch-enabled')) return '自動派工開關仍在郵件通知頁籤'; const link = document.querySelector('[data-panel=\"dispatch\"] a[href$=\"#health\"]'); if (!link) return '派工頁籤缺少連到系統健康「派工就緒」的連結'; return null;"
+        "evalAssert": "const mail = document.querySelector('[data-panel=\"mail\"]'); if (mail && mail.querySelector('#auto-dispatch-enabled')) return '自動派工開關仍在郵件通知頁籤'; const link = document.querySelector('[data-panel=\"dispatch\"] a[href$=\"/admin/health#dispatch-readiness\"]'); if (!link) return '派工頁籤缺少連到系統健康「派工就緒」的連結'; return null;"
       }
     ]
   },
@@ -6087,7 +6107,7 @@
   {
     "name": "版面-問題負責與靜音-不顯示設定總覽",
     "role": "ui-admin",
-    "path": "/admin/issue-owners",
+    "path": "/admin/issue-owners#hidden",
     "steps": [
       {
         "waitFor": "#issue-hide-summary tbody tr"
@@ -6115,7 +6135,7 @@
         "evalAssert": "const toggle = document.querySelector('#record-list tbody tr.lf-row-expandable .dropdown-toggle');\nif (!toggle) return '依問題視角的列沒有「更多」選單';\ntoggle.click();\nconst item = [...document.querySelectorAll('#record-list .dropdown-menu.show .dropdown-item')].find(i => i.textContent.trim() === '不再顯示這個問題…');\nif (!item) return '「更多」裡沒有「不再顯示這個問題…」';\nitem.click();\nreturn null;"
       },
       {
-        "waitFor": ".modal.show form button[type=submit]"
+        "waitFor": ".modal.show .modal-footer button[type=submit]"
       },
       {
         "evalAssert": "const modal = document.querySelector('.modal.show');\nconst groups = modal.querySelectorAll('.btn-group[role=group]');\nif (groups.length < 3) return '要有多久、範圍（以及已交辦的單或結論）分段控制，實際 ' + groups.length;\nconst status = modal.querySelector('[role=status]');\nif (!status || !status.textContent.includes('做法：靜音')) return '預設（暫時＋全站）後果摘要要寫「做法：靜音」';\nconst primary = modal.querySelectorAll('.btn-primary');\nif (primary.length !== 1) return '面板只能有一顆主要按鈕，實際 ' + primary.length;\nif (modal.scrollWidth > modal.clientWidth + 1) return '面板有橫向溢出';\nreturn null;"

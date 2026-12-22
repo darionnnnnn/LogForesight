@@ -619,6 +619,23 @@ const cases = {
         // 儀表板只用色盤：匯入 charts.js 卻沒有載入 Chart.js
         const env = chartsEnv({ root: 16, withChart: false });
         assert.doesNotThrow(() => env.dispatch('lf:font-scale'));
+    },
+    charts報表頁進入與離開列印時現存圖表都重新量尺寸() {
+        const env = chartsEnv({ root: 16 });
+        const resized = [];
+        // 動畫中的圖會延後調整尺寸：必須先停動畫
+        const chartOf = id => { let running = true; return { stop: () => { running = false; }, resize: () => { if (!running) resized.push(id); running = true; } }; };
+        env.FakeChart.instances = { 1: chartOf('a'), 2: chartOf('b') };
+        for (const type of ['beforeprint', 'afterprint', 'print-change']) {
+            resized.length = 0;
+            env.dispatch(type);
+            assert.deepEqual(resized, ['a', 'b'], type);
+        }
+    },
+    charts儀表板沒有載入Chartjs時觸發列印不擲錯() {
+        const env = chartsEnv({ root: 16, withChart: false });
+        for (const type of ['beforeprint', 'afterprint', 'print-change'])
+            assert.doesNotThrow(() => env.dispatch(type), type);
     }
 };
 
@@ -647,7 +664,13 @@ function chartsEnv({ root, withChart = true }) {
     const getComputedStyle = el => el === html
         ? { fontSize: `${state.root}px` }
         : { fontSize: `${resolve(el.className.match(/lf-chart-probe__(\w+)/)[1])}px` };
-    const win = { addEventListener: (type, fn) => listeners.set(type, fn) };
+    const win = {
+        addEventListener: (type, fn) => listeners.set(type, fn),
+        matchMedia: query => {
+            assert.equal(query, 'print');
+            return { addEventListener: (_type, fn) => listeners.set('print-change', fn) };
+        }
+    };
     const source = read('core', 'charts.js');
     const body = source.replace(/^import .*$/gm, '').replace(/^export /gm, '');
     const api = new Function('Chart', 'appUrl', 'formatNumber', 'cssVar', 'document', 'getComputedStyle', 'window', 'FONT_SCALE_EVENT',

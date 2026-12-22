@@ -238,6 +238,9 @@ public class ReportService
             ComparisonMode = actualComparisonMode,
             ComparisonOutOfRetention = outOfRetention,
             ComparisonPartiallyOutOfRetention = partiallyOutOfRetention,
+            // 前期數字是 0 才需要分辨「沒有風險」與「沒有紀錄」，有數字就不多查
+            ComparisonNoData = kpi.HighRiskDaysPrevious == 0 && kpi.AffectedHostsPrevious == 0
+                && _aggregates.AggregateReportCoverage(exclusion, previousFrom, previousTo, ActiveHostIds(visibleHosts)).NoData,
             RetentionDays = retentionDays,
             Kpi = kpi,
             Trend = trend,
@@ -269,6 +272,9 @@ public class ReportService
         return dto;
     }
 
+    private static List<long> ActiveHostIds(List<WebHost> visibleHosts) =>
+        visibleHosts.Where(h => h.Active && h.MergedInto == null).Select(h => h.HostId).ToList();
+
     /// <summary>
     /// 資料完整度：不論顯示範圍、風險等級篩選都算同一份（完整度與處理狀態無關）。
     /// 缺漏主機日與缺口紀錄由同一個聚合、同一個母體（啟用、未合併主機的日誌分析紀錄）一次算出。
@@ -276,7 +282,7 @@ public class ReportService
     private ReportCoverageDto BuildCoverage(
         IssueExclusion exclusion, DateTime from, DateTime to, List<WebHost> visibleHosts)
     {
-        var activeIds = visibleHosts.Where(h => h.Active && h.MergedInto == null).Select(h => h.HostId).ToList();
+        var activeIds = ActiveHostIds(visibleHosts);
         // 不看 nothingVisible：管理者把風險等級全部隱藏時，資料有沒有收齊仍是同一個答案
         if (activeIds.Count == 0) return new ReportCoverageDto { NoData = true };
 

@@ -639,6 +639,7 @@ public class ScheduleController : ControllerBase
             ? null
             : (_users.FindByAccount(options.UpdatedByAccount) is { } user ? _userDisplayNames.Of(user.DisplayName) : null),
         NextTriggerTime = options.Enabled ? ScheduleCalculator.NextTriggerTime(DateTime.Now, options.Windows) : null,
-        MaxBackfillDays = NetiqOptions.GetEffectiveBackfillDaysLimit(_settingsStore.Get().RetentionDays)
+        MaxBackfillDays = NetiqOptions.GetEffectiveBackfillDaysLimit(_settingsStore.Get().RetentionDays),
+        HasNetiqHosts = NetiqHostList.Listed(_hosts.GetAll()).Any()
     };
 }

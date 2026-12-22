@@ -252,6 +252,41 @@ public static class WriteMatrix
         };
     }
 
+    private static WritePlan UndoClosePlan(WriteCtx c)
+    {
+        var o = ResolveOrder(c, withMember: true);
+        // 自己的單先以本人回覆結案，才有東西可撤回；別人的單在比對結案時間之前就要被擋
+        var closedAt = DateTime.Now;
+        if (o.Own)
+        {
+            c.Probe.CloseOrderAsHandler(o.Id, c.Identity.UserId, closedAt);
+        }
+        return new WritePlan
+        {
+            Method = HttpMethod.Post,
+            Url = $"/api/work-orders/{o.Id}/undo-close",
+            Body = new { closedAt },
+            Expect = o.Own ? WriteExpect.Write : WriteExpect.Reject,
+            Snapshot = () => c.Probe.OrderSnapshot(o.Id),
+            ForbiddenHosts = Unauthorized(c.Identity)
+        };
+    }
+
+    /// <summary>只讀（回覆彈窗取台數與件數）：他人的單被拒，本人的單成功但不寫任何資料</summary>
+    private static WritePlan ReplyScopePlan(WriteCtx c)
+    {
+        var o = ResolveOrder(c, withMember: true);
+        return new WritePlan
+        {
+            Method = HttpMethod.Post,
+            Url = "/api/work-orders/reply-scope",
+            Body = new { workOrderIds = new[] { o.Id } },
+            Expect = o.Own ? WriteExpect.OkNoWrite : WriteExpect.Reject,
+            Snapshot = () => c.Probe.OrderSnapshot(o.Id),
+            ForbiddenHosts = Unauthorized(c.Identity)
+        };
+    }
+
     private static WritePlan DueDatePlan(WriteCtx c)
     {
         var o = ResolveOrder(c, withMember: false);
@@ -357,6 +392,8 @@ public static class WriteMatrix
         // 成對：A／C 打別人的單被擋；C 回覆自己名下的 WO-C 成功（正向，證明判準比得到東西）
         new() { Key = "POST /api/work-orders/{id:long}/reply", Cases = AOnOrders.Append(("C案件授與", "WO-C")).ToArray(), Plan = ReplyPlan },
         new() { Key = "POST /api/work-orders/reply-many", Cases = AOnOrders, Plan = ReplyManyPlan },
+        new() { Key = "POST /api/work-orders/{id:long}/undo-close", Cases = AOnOrders, Plan = UndoClosePlan },
+        new() { Key = "POST /api/work-orders/reply-scope", Cases = AOnOrders, Plan = ReplyScopePlan },
         new() { Key = "PUT /api/work-orders/{id:long}/due-date", Cases = AOnOrders, Plan = DueDatePlan },
         new() { Key = "POST /api/work-orders/{id:long}/seen", Cases = AOnOrders.Take(2).ToArray(), Plan = SeenPlan },
         new() { Key = "POST /api/ai/tidy-note", Cases = new[] { ("A受限", "-") }, Plan = TidyNotePlan },

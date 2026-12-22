@@ -24,6 +24,9 @@ public class CurrentUserDto
 
     public bool IsServerAdmin { get; set; }
 
+    /// <summary>登入者自己的 Email（表單帶入收件人用）；沒有則 null</summary>
+    public string? Email { get; set; }
+
     /// <summary>能力字串陣列。**前端只用來決定顯示什麼，真正的防線在後端**</summary>
     public List<string> Capabilities { get; set; } = new();
 

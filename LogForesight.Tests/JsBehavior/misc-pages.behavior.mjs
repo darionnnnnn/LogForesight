@@ -18,6 +18,10 @@ function sourceOf(page) {
     return fs.readFileSync(path.join(jsRoot, 'pages', page), 'utf8').replaceAll('\r\n', '\n');
 }
 
+// reports.js load() 用的起訖檢查：production 判定與上限
+const rangeProblem = new Function(`${extractFunction(fs.readFileSync(path.join(jsRoot, 'core', 'date-range.js'), 'utf8').replaceAll('\r\n', '\n'), 'function rangeProblem(')}\nreturn rangeProblem;`)();
+const rangeStubs = { rangeProblem, REPORT_MAX_DAYS: 366 };
+
 function extractFunction(source, declaration) {
     const start = source.indexOf(declaration);
     assert(start >= 0, `找不到 production 函式：${declaration}`);
@@ -70,7 +74,7 @@ function makeMemoryCard() {
         getElementById: (id) => hosts[id],
         createElement: () => node()
     };
-    const inst = build('settings.js', ['function formatMegabytes(', 'function formatHitRate(', 'function renderMemoryHealth('], '',
+    const inst = build('health.js', ['function formatMegabytes(', 'function formatHitRate(', 'function renderMemoryHealth('], '',
         '{ renderMemoryHealth }', {
             document: documentStub,
             formatNumber: (n) => n.toLocaleString('en-US'),
@@ -387,6 +391,7 @@ const cases = {
         `, '{ load }', {
             values,
             toast: (m, t) => toasts.push([m, t]),
+            ...rangeStubs,
             renderLoading: () => {},
             guardLoad: (_c, fn) => fn()
         });
@@ -413,6 +418,7 @@ const cases = {
             createSeqGuard: () => { let n = 0; return { next: () => ++n, isCurrent: (s) => s === n }; },
             getDisplaySettings: async () => ({}),
             toast: () => {},
+            ...rangeStubs,
             renderLoading: () => {},
             // 與 production guardLoad 同形：失敗吞掉並回傳 undefined
             guardLoad: async (_c, fn) => { try { return await fn(); } catch { return undefined; } }
@@ -448,6 +454,7 @@ const cases = {
             createSeqGuard: () => { let n = 0; return { next: () => ++n, isCurrent: (s) => s === n }; },
             getDisplaySettings: async () => ({}),
             toast: () => {},
+            ...rangeStubs,
             renderLoading: () => {},
             guardLoad: async (_c, fn) => { try { return await fn(); } catch { return undefined; } }
         });
@@ -465,7 +472,7 @@ const cases = {
             const loadReport = async () => true;
             const syncScopeChips = () => {};
         `, '{ load, requested: () => requestedScope }', {
-            toast: () => {}, renderLoading: () => {}, guardLoad: (_c, fn) => fn()
+            ...rangeStubs, toast: () => {}, renderLoading: () => {}, guardLoad: (_c, fn) => fn()
         });
         await inst.load();
         assert.equal(inst.requested(), null, '提前 return 沒發出查詢，不得留下沒生效的範圍');
@@ -485,7 +492,7 @@ const cases = {
             api,
             createSeqGuard: () => { let n = 0; return { next: () => ++n, isCurrent: (s) => s === n }; },
             getDisplaySettings: async () => ({}),
-            toast: () => {}, renderLoading: () => {},
+            ...rangeStubs, toast: () => {}, renderLoading: () => {},
             guardLoad: async (_c, fn) => { try { return await fn(); } catch { return undefined; } }
         });
         await inst.load();
@@ -907,14 +914,14 @@ const cases = {
         const hrefs = (bar) => bar.children.filter((c) => c.tag === 'a').map((c) => c.href);
 
         const maintainer = await render({ ...stale, adminContacts: [] }, ['Maintain']);
-        assert.deepEqual(hrefs(maintainer), ['/runs', '/admin/netiq', '/admin/prtg#connection', '/admin/settings#health']);
+        assert.deepEqual(hrefs(maintainer), ['/runs', '/admin/netiq', '/admin/prtg#connection', '/admin/health']);
 
         const devMonitor = await render(stale, ['DevMonitor']);
         assert.deepEqual(hrefs(devMonitor), ['/runs'], '進不去的維護頁不給連結');
         assert(devMonitor.children[0].textContent.includes('請聯絡：甲、乙'), devMonitor.children[0].textContent);
 
         const noCredential = await render({ ...stale, credentialIssue: false, lastRunStatus: 'failed', adminContacts: [] }, ['Maintain']);
-        assert.deepEqual(hrefs(noCredential), ['/runs', '/admin/settings#health']);
+        assert.deepEqual(hrefs(noCredential), ['/runs', '/admin/health']);
 
         assert.equal(await render({ ...stale, acked: true }, ['Maintain']), null);
     },
@@ -1053,22 +1060,22 @@ const cases = {
         assert.equal(scrolls.n, 1, '點擊／hashchange 切章要捲到內文');
     },
 
-    // ---- settings：郵件貢獻帳本健康提示 ----
+    // ---- health：郵件貢獻帳本健康提示 ----
     郵件帳本提示_未達九成且無滿載紀錄時不顯示() {
-        const inst = build('settings.js', ['function mailLedgerNotice('], '',
+        const inst = build('health.js', ['function mailLedgerNotice('], '',
             '{ mailLedgerNotice }', { formatNumber: (n) => String(n), formatDateTime: (v) => `T(${v})` });
         assert.equal(inst.mailLedgerNotice({ occupiedKeys: 10799, limit: 12000, lastFullAtUtc: null, lastFullRecipient: null }), null);
         assert.equal(inst.mailLedgerNotice(null), null);
     },
     郵件帳本提示_滿載時帶出數字時間與收件人() {
-        const inst = build('settings.js', ['function mailLedgerBreakdown(', 'function mailLedgerNotice('], '',
+        const inst = build('health.js', ['function mailLedgerBreakdown(', 'function mailLedgerNotice('], '',
             '{ mailLedgerNotice }', { formatNumber: (n) => String(n), formatDateTime: (v) => `T(${v})` });
         const text = inst.mailLedgerNotice({ occupiedKeys: 12000, limit: 12000, lastFullAtUtc: '2026-10-30T01:02:03Z', lastFullRecipient: 'a@test.local' });
         assert(text.startsWith('郵件貢獻帳本已滿（12000／上限 12000）：最近一次於 T(2026-10-30T01:02:03Z) 略過收件人 a@test.local，該收件人本輪不寄。'));
         assert(!text.includes('案件'));
     },
     郵件帳本提示_顯示五個佔用分項且各有白話說明() {
-        const inst = build('settings.js', ['function mailLedgerBreakdown(', 'function mailLedgerNotice('], '',
+        const inst = build('health.js', ['function mailLedgerBreakdown(', 'function mailLedgerNotice('], '',
             '{ mailLedgerNotice }', { formatNumber: (n) => String(n), formatDateTime: (v) => `T(${v})` });
         const text = inst.mailLedgerNotice({
             occupiedKeys: 12000, limit: 12000, lastFullAtUtc: '2026-10-30T01:02:03Z', lastFullRecipient: 'a@test.local',
@@ -1085,14 +1092,14 @@ const cases = {
         assert(near.includes('結果不確定 0（'), near);
     },
     郵件帳本提示_達九成但無滿載紀錄時顯示接近上限() {
-        const inst = build('settings.js', ['function mailLedgerBreakdown(', 'function mailLedgerNotice('], '',
+        const inst = build('health.js', ['function mailLedgerBreakdown(', 'function mailLedgerNotice('], '',
             '{ mailLedgerNotice }', { formatNumber: (n) => String(n), formatDateTime: (v) => `T(${v})` });
         const text = inst.mailLedgerNotice({ occupiedKeys: 10800, limit: 12000, lastFullAtUtc: null, lastFullRecipient: null });
         assert.match(text, /^郵件貢獻帳本接近上限（10800／上限 12000）/);
     },
-    // ---- settings：記憶體卡 ----
+    // ---- health：記憶體卡 ----
     記憶體卡_格式化函式處理空值千分位與命中率() {
-        const inst = build('settings.js', ['function formatMegabytes(', 'function formatHitRate('], '',
+        const inst = build('health.js', ['function formatMegabytes(', 'function formatHitRate('], '',
             '{ formatMegabytes, formatHitRate }', { formatNumber: (n) => n.toLocaleString('en-US') });
         assert.equal(inst.formatMegabytes(null), '—');
         const big = inst.formatMegabytes(1048576 * 1536);

@@ -60,7 +60,7 @@ const cases = {
         const source = read('pages/handler-detail.js');
         const fn = extractBlock(source, 'function renderNoHandleCapability(', '{', '}');
         const rendered = [];
-        const render = new Function('renderEmpty', `${fn}\nreturn renderNoHandleCapability;`)((_c, opts) => rendered.push(opts));
+        const render = new Function('renderEmpty', 'hideListControls', `${fn}\nreturn renderNoHandleCapability;`)((_c, opts) => rendered.push(opts), () => { });
         render({});
         assert.equal(rendered.length, 1);
         assert.ok(rendered[0].title.includes('沒有處理能力'));

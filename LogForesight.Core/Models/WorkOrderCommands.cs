@@ -155,10 +155,37 @@ public sealed class WorkOrderReturnResult
     public long HandlerId { get; set; }
 }
 
+/// <summary>
+/// 已結案的成員所屬的交辦單（<c>WorkOrderCoordinator.ClosedOrderOfCase</c>）：手動改單日後提示「單仍是結案」用。
+/// <c>CanUndo</c>＝詢問的使用者現在能在單上撤回這個成員的結案。
+/// </summary>
+public sealed record ClosedCaseOrder(WorkOrder Order, string ClosedStatus, bool CanUndo);
+
+/// <summary>撤回結案的結果</summary>
+public sealed class WorkOrderUndoCloseResult
+{
+    /// <summary>被撤回的成員（主機, 問題鍵）</summary>
+    public required IReadOnlyList<(string HostName, string IssueKey)> Members { get; init; }
+
+    /// <summary>撤回前的結案狀態（同一批結案的狀態相同）</summary>
+    public required string ClosedStatus { get; init; }
+
+    /// <summary>被撤回的那一次結案時間</summary>
+    public DateTime ClosedAt { get; init; }
+
+    /// <summary>單因撤回由結案變回進行中</summary>
+    public bool WorkOrderReopened { get; init; }
+
+    public CaseDaySubmitResult DaySync { get; init; }
+}
+
 /// <summary>處理人回覆的結果</summary>
 public sealed class WorkOrderReplyResult
 {
     public int Cases { get; set; }
+
+    /// <summary>本次寫入成員的不重複主機鍵（呼叫端算「幾台」，跨單回覆時取聯集）</summary>
+    public IReadOnlyList<string> HostKeys { get; set; } = Array.Empty<string>();
 
     /// <summary>回覆後成員全結案、單因而結案</summary>
     public bool WorkOrderClosed { get; set; }

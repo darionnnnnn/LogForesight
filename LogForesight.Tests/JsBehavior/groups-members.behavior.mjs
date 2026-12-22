@@ -22,7 +22,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 function load({ pages, previewResult = null, failPages = new Set(), delays = {} }) {
     const src = fs.readFileSync(path.join(jsRoot, 'pages', 'groups.js'), 'utf8').replaceAll('\r\n', '\n');
     const imports = src.match(/^import .*;$/gm) ?? [];
-    assert.equal(imports.length, 6, 'groups.js 的匯入行數變了，替身要跟著檢查');
+    assert.equal(imports.length, 7, 'groups.js 的匯入行數變了，替身要跟著檢查');
     const body = src.replace(/^import .*;$/gm, '');
 
     const els = new Map();
@@ -37,7 +37,7 @@ function load({ pages, previewResult = null, failPages = new Set(), delays = {} 
         querySelectorAll: () => [],
         createElement: tag => document.createElement(tag)
     };
-    const spy = { posts: [], gets: [], pagers: new Map(), confirms: 0, errors: [] };
+    const spy = { posts: [], gets: [], pagers: new Map(), confirms: 0, guardCleared: 0, errors: [] };
     const stubs = {
         document: fakeDocument,
         bootstrap: { Modal: class { show() { } hide() { } } },
@@ -58,6 +58,7 @@ function load({ pages, previewResult = null, failPages = new Set(), delays = {} 
         },
         renderTable: () => { }, renderLoading: () => { }, renderEmpty: () => { }, toast: () => { },
         renderError: (container, opts) => spy.errors.push(opts),
+        clearModalGuard: () => { spy.guardCleared++; },
         createSeqGuard: () => { let latest = 0; return { next: () => ++latest, isCurrent: seq => seq === latest }; },
         confirmAction: async () => { spy.confirms++; return true; },
         withBusy: () => () => { },
@@ -155,6 +156,7 @@ const cases = {
         const remove = spy.posts.find(p => p.url.endsWith('/members/remove'));
         assert.ok(remove, '沒有送出移出請求');
         assert.equal(remove.url, '/api/admin/host-groups/7/members/remove');
+        assert.equal(spy.guardCleared, 1, '已存檔：關閉視窗時不再問要不要放棄');
         assert.deepEqual([...remove.body.hostIds].sort((a, b) => a - b), [1, 3, 52]);
         assert.equal(spy.confirms, 1);
     },

@@ -1,6 +1,6 @@
 /**
  * 第 76-2 輪批次 C-4：健康整體狀態的兩個消費端。
- *  - 健康頁頂端（settings.js 的 renderHealthOverall）：顯示狀態與原因；正常時不顯示原因清單。
+ *  - 健康頁頂端（health.js 的 renderHealthOverall）：顯示狀態與原因；正常時不顯示原因清單。
  *  - 導覽健康告示（core/layout.js 的 loadHealthBanner）：狀態不正常時列出原因；沒有維護與開發監看能力的角色不發請求。
  * 以 production 原始碼切出函式本體執行，只替換外部相依（API／能力判斷／共用元件）。
  * 由 HealthAttentionBehaviorTests 以 `node health-attention.behavior.mjs <案例名>` 逐案執行。
@@ -37,7 +37,7 @@ function overallEnv() {
     const { statusNote } = loadElements(dom);
     const host = document.createElement('div');
     const docStub = { getElementById: id => (id === 'health-overall' ? host : null), createElement: t => document.createElement(t) };
-    const source = read('pages/settings.js');
+    const source = read('pages/health.js');
     const factory = new Function('document', 'statusNote', 'formatNumber',
         `${extractFunction(source, 'function renderHealthOverall(')}\nreturn renderHealthOverall;`);
     return { render: factory(docStub, statusNote, n => String(n)), host };
@@ -85,7 +85,7 @@ function siteEnv() {
         getElementById: id => (id === 'health-site-continuity' ? host : id === 'health-site-continuity-events' ? eventsHost : null),
         createElement: t => document.createElement(t)
     };
-    const source = read('pages/settings.js');
+    const source = read('pages/health.js');
     const factory = new Function('document', 'statusNote', 'formatNumber', 'formatDateTime', 'renderTable',
         `${extractFunction(source, 'function renderSiteContinuity(')}\nreturn renderSiteContinuity;`);
     const render = factory(docStub, statusNote, n => String(n), v => `T(${v})`, (container, spec) => tables.push({ container, spec }));
@@ -94,7 +94,108 @@ function siteEnv() {
 
 const site = events => ({ processStartedAt: '2026-12-10T08:00:00', lastHeartbeatAt: '2026-12-10T09:00:00', downtimeMinutes24h: 45, events });
 
+// ── 健康頁卡片收合 ─────────────────────────────────────────
+
+/** 卡片清單取自 Health.cshtml 的宣告，展開邏輯取自 health.js */
+function cardEnv() {
+    const view = fs.readFileSync(path.resolve(jsRoot, '..', '..', 'Views', 'Pages', 'Health.cshtml'), 'utf8');
+    const list = [...view.matchAll(/<details class="lf-card[^>]*data-health-alert="([^"]+)"/g)]
+        .map(m => ({ open: false, dataset: { healthAlert: m[1] } }));
+    assert.ok(list.length >= 9, `健康頁卡片都要是可收合的 details：${list.length}`);
+    const open = new Function('document', `${extractFunction(read('pages/health.js'), 'function openAlertedCards(')}\nreturn openAlertedCards;`)(
+        { querySelectorAll: () => list });
+    return { cards: () => list, open };
+}
+
 const cases = {
+    // 每一種 data-health-alert 發生時，宣告它的卡片展開、其他維持收合
+    healthCardsOpenForEveryReason() {
+        const { cards, open } = cardEnv();
+        const keys = [...new Set(cards().flatMap(c => c.dataset.healthAlert.split(',')))].filter(k => k !== 'none');
+        assert.ok(keys.length >= 19, `健康頁宣告的原因種類太少：${keys.length}`);
+        for (const key of keys) {
+            const fresh = cardEnv();
+            fresh.open([{ key }]);
+            for (const card of fresh.cards()) {
+                assert.equal(card.open, card.dataset.healthAlert.split(',').includes(key), `${key} → ${card.dataset.healthAlert}`);
+            }
+        }
+    },
+
+    // 全部正常時沒有展開的卡片；背景更新只展開不收合，使用者自己展開的保持原樣
+    healthCardsStayCollapsedWhenNormalAndKeepUserChoice() {
+        const { cards, open } = cardEnv();
+        open([]);
+        assert.ok(cards().every(c => !c.open));
+        const manual = cards()[1];
+        manual.open = true;
+        open([]);
+        assert.ok(manual.open);
+    },
+
+    // 由設定頁、精靈帶 #dispatch-readiness 進來時展開派工就緒卡
+    healthDispatchReadinessHashOpensCard() {
+        const run = hash => {
+            const card = { open: false };
+            new Function('location', 'document', `${extractFunction(read('pages/health.js'), 'function openHashCard(')}\nreturn openHashCard;`)(
+                { hash }, { getElementById: id => (id === 'health-dispatch-readiness-card' ? card : null) })();
+            return card.open;
+        };
+        assert.equal(run('#dispatch-readiness'), true);
+        assert.equal(run(''), false);
+    },
+
+    // 讀取失敗：頂端顯示錯誤（不在收合的卡片裡），不顯示正常、不展開任何卡片
+    async healthLoadFailureShowsErrorOnTop() {
+        const host = { id: 'health-overall' };
+        const errors = [];
+        const calls = [];
+        const fn = new Function('document', 'api', 'renderError', 'loadSetupGuideHealth', 'renderHealthOverall', 'openAlertedCards',
+            `${extractFunction(read('pages/health.js'), 'async function loadHealth(')}\nreturn loadHealth;`)(
+            { getElementById: id => (id === 'health-overall' ? host : null) },
+            { get: async () => { throw new Error('boom'); } },
+            (target, options) => errors.push({ target, options }),
+            async () => {}, () => calls.push('overall'), () => calls.push('open'));
+        await fn();
+        assert.equal(errors.length, 1);
+        assert.equal(errors[0].target, host);
+        assert.equal(errors[0].options.message, '無法載入系統健康資訊');
+        assert.equal(errors[0].options.onRetry, fn);
+        assert.deepEqual(calls, []);
+    },
+
+    // 指向 #health 的舊連結由設定頁轉到健康頁；子路徑部署帶掛載前綴，其他 hash 不動
+    oldHealthHashRedirects() {
+        const appUrl = new Function('window',
+            `${extractFunction(read('core/paths.js'), 'function appUrl(')}\nconst BASE = window.LF_BASE;\nreturn appUrl;`)({ LF_BASE: '/LogForesight' });
+        const run = hash => {
+            const replaced = [];
+            new Function('location', 'appUrl', `${extractFunction(read('pages/settings.js'), 'function redirectHealthHash(')}\nreturn redirectHealthHash;`)(
+                { hash, replace: url => replaced.push(url) }, appUrl)();
+            return replaced;
+        };
+        assert.deepEqual(run('#health'), ['/LogForesight/admin/health']);
+        assert.deepEqual(run('#retention'), []);
+        assert.deepEqual(run(''), []);
+    },
+
+    // 資料保留面板：回填進行中時顯示狀態，沒有回填時不顯示
+    async retentionShowsBackfill() {
+        const run = async detail => {
+            const dom = installDom();
+            const el = dom.newElement('div');
+            el.classList.add('d-none');
+            const fn = new Function('document', 'api', `${extractFunction(read('pages/settings.js'), 'async function loadBackfillStatus(')}\nreturn loadBackfillStatus;`)(
+                { getElementById: id => (id === 'backfill-status' ? el : null) }, { get: async () => detail });
+            await fn();
+            return el;
+        };
+        const busy = await run({ backfillInProgress: true, backfillDone: 3, backfillTotal: 9 });
+        assert.ok(!busy.classList.contains('d-none'));
+        assert.match(busy.textContent, /3 \/ 9/);
+        assert.ok((await run({ backfillInProgress: false })).classList.contains('d-none'));
+    },
+
     // C1-8／C1-10：警示文字取自後端原因（不重算門檻）、外部字串原樣成為文字
     siteContinuityAlertFromReason() {
         const { render, host, tables } = siteEnv();
@@ -118,6 +219,18 @@ const cases = {
         assert.equal(tables[0].spec.rows.length, 0);
         assert.equal(tables[0].spec.empty.title, '近 30 天沒有停機或環境變更');
         assert.ok(tables[0].spec.empty.hint.includes('15 分鐘'));
+    },
+    // 後端的狀態代碼與快取類別名不直接上畫面
+    backgroundCodesAreTranslated() {
+        const source = read('pages/health.js');
+        const build = name => new Function(`${extractFunction(source, `function ${name}(`)}\nreturn ${name};`)();
+        const state = build('jobStateText');
+        assert.deepEqual(['completed', 'not_started', 'running', 'pending', 'skipped', 'failed', 'unknown'].map(state),
+            ['完成', '尚未開始', '進行中', '等待中', '略過', '失敗', '尚未確認']);
+        assert.equal(state(null), '尚未確認');
+        const cache = build('cacheName');
+        assert.equal(cache('SummaryCache'), '儀表板與報表摘要');
+        assert.equal(cache('其他'), '其他');
     },
     // C14-a：需要注意 → 一則警告＋逐項原因（每項一行，文字原樣）
     overallShowsStatusAndReasons() {
@@ -181,7 +294,7 @@ const cases = {
         const items = find(node, n => n.tagName === 'LI').map(n => n.textContent);
         assert.deepEqual(items, [reasons[0].text, reasons[1].text]);
         const links = find(node, n => n.tagName === 'A').map(a => a.href);
-        assert.deepEqual(links, ['/admin/settings#health']);
+        assert.deepEqual(links, ['/admin/health']);
         assert.ok(node.children[0].textContent.includes('需要注意'));
     },
 
@@ -196,10 +309,10 @@ const cases = {
         const node = bar();
         assert.ok(node.children[0].textContent.includes('排程資料已超過 48 小時沒有成功更新'));
         assert.equal(find(node, n => n.tagName === 'LI').length, 2);
-        assert.deepEqual(find(node, n => n.tagName === 'A').map(a => a.href), ['/runs', '/admin/settings#health']);
+        assert.deepEqual(find(node, n => n.tagName === 'A').map(a => a.href), ['/runs', '/admin/health']);
     },
 
-    // 原因多於兩項：清單收進揭露（預設收合、按鈕寫明項數），告示不把頁面頂掉；兩項以內照舊直接列出
+    // 原因清單一律收進揭露（預設收合、按鈕寫明項數），告示才只佔一行
     async bannerCollapsesReasonsBeyondTwo() {
         const many = [
             { key: 'a', text: '原因甲。' }, { key: 'b', text: '原因乙。' }, { key: 'c', text: '原因丙。' }
@@ -218,8 +331,8 @@ const cases = {
         assert.ok(!list.className.includes('d-none'), '展開後可見');
         const few = bannerEnv({ capabilities: ['Maintain'], attention: { status: 'degraded', reasons: many.slice(0, 2) } });
         await few.load({});
-        assert.equal(find(few.bar(), n => n.tagName === 'BUTTON').length, 0);
-        assert.ok(!find(few.bar(), n => n.attributes?.['data-health-reasons'] === '1')[0].className.includes('d-none'));
+        assert.equal(find(few.bar(), n => n.tagName === 'BUTTON').length, 1);
+        assert.ok(find(few.bar(), n => n.attributes?.['data-health-reasons'] === '1')[0].className.includes('d-none'));
     },
 
     // 正常且排程沒過期 → 不顯示

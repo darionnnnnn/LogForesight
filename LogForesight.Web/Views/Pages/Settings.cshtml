@@ -5,18 +5,15 @@
 
 <ul class="nav nav-tabs mb-3" id="settings-tabs">
     <li class="nav-item"><button class="nav-link active" data-tab="levels" type="button">層級與顯示</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="analysis" type="button">分析參數</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="dispatch" type="button">派工</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="ai" type="button">AI 服務</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="ad" type="button">AD 驗證</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="analysis" type="button">分析參數</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="mail" type="button">郵件通知</button></li>
     <li class="nav-item"><button class="nav-link" data-tab="retention" type="button">資料保留</button></li>
-    @* 系統健康：沒有可儲存欄位，純維運資訊（排程新鮮度、慢查詢、背景工作），不參與設定表單 *@
-    <li class="nav-item"><button class="nav-link" data-tab="health" type="button">系統健康</button></li>
     @* 資源守門：同時節制 NetIQ 取數與 PRTG 擷取兩路，因此放在全站設定而非 PRTG 維護頁 *@
     <li class="nav-item"><button class="nav-link" data-tab="guard" type="button">資源守門</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="mail" type="button">郵件通知</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="dispatch" type="button">派工</button></li>
-    @* 外觀（docs/archive/FEEDBACK-10-PLAN.md §1）：放最後一個頁籤——找 logo／名稱的人會直覺點「外觀」，
-       塞進「層級與顯示」反而找不到；擺最後則不動預設落地頁籤（層級與顯示仍是主要入口） *@
+    @* 外觀放最後一個頁籤：找 logo／名稱的人會直覺點「外觀」，塞進「層級與顯示」反而找不到 *@
     <li class="nav-item"><button class="nav-link" data-tab="brand" type="button">外觀</button></li>
 </ul>
 
@@ -79,7 +76,7 @@
                         data-bs-content="OpenAI 相容端點，如 llama.cpp、KoboldCpp。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
-                <input type="text" class="form-control" id="ai-base-url" placeholder="http://localhost:8080" />
+                <input type="text" class="form-control" id="ai-base-url" placeholder="例如 http://localhost:8080" />
                 <div class="form-text" id="ai-base-url-hint"></div>
             </div>
 
@@ -103,7 +100,7 @@
                 <input type="password" class="form-control" id="ai-api-key" autocomplete="new-password" placeholder="選填" />
                 <div class="form-text" id="ai-api-key-hint"></div>
             </div>
-            <div class="form-check" id="ai-api-key-clear-wrap">
+            <div class="form-check d-none" id="ai-api-key-clear-wrap">
                 <input class="form-check-input" type="checkbox" id="ai-api-key-clear" />
                 <label class="form-check-label" for="ai-api-key-clear">清除目前的 API 金鑰</label>
             </div>
@@ -536,100 +533,6 @@
         </div>
     </div>
 
-    @* 系統健康：切到本頁籤（或 #health 深連結進站）才載入 /api/health/detail。
-       整頁在 settings-form 內，按鈕一律 type="button"，避免觸發表單送出 *@
-    <div class="d-none" data-panel="health">
-        @* 整體狀態與原因清單（頂端）：資料來自 detail.statusReasons，判定唯一在後端 HealthAttention。
-           每張卡片以 data-health-alert 宣告它的警示對應哪些原因種類（none＝不會出現警示樣式），
-           HealthAttentionGuardTests 比對這份宣告與 HealthAttentionKeys，新增會亮警示的卡片必須併進清單 *@
-        <div class="mb-3" id="health-overall" role="status"></div>
-        <p class="lf-text-meta mb-3" id="health-build" role="status"></p>
-        @* 派工就緒（第 81 輪批次 U）：八種「派工靜默失效」的狀況逐項列出；不通過的項目併入整體狀態原因（HealthAttention） *@
-        <div class="lf-card mb-3" data-health-alert="dispatchReadiness" id="health-dispatch-readiness-card">
-            <div class="lf-card__header"><h2 class="lf-card__title">派工就緒</h2></div>
-            <div class="lf-card__body">
-                <div id="health-dispatch-readiness" role="status" aria-live="polite"></div>
-            </div>
-        </div>
-        <div class="lf-card mb-3" data-health-alert="prtgSnapshot">
-            <div class="lf-card__header"><h2 class="lf-card__title">PRTG 快照</h2></div>
-            <div class="lf-card__body">
-                <div id="health-prtg-snapshot" role="status" aria-live="polite"></div>
-                <p class="mb-0 mt-2"><a href="@Url.Content("~/admin/prtg#mirror")">前往 PRTG 維護頁檢查鏡像</a></p>
-            </div>
-        </div>
-        @* 站台連續性：行程啟動時刻、近 30 天停機與環境變更；近 24 小時停機合計達門檻併入整體狀態原因 *@
-        <div class="lf-card mb-3" data-health-alert="siteDowntime">
-            <div class="lf-card__header"><h2 class="lf-card__title">站台連續性</h2></div>
-            <div class="lf-card__body">
-                <div id="health-site-continuity" role="status"></div>
-                <div id="health-site-continuity-events" class="mt-3"></div>
-            </div>
-        </div>
-        <div class="lf-card mb-3" data-health-alert="freshness">
-            <div class="lf-card__header">
-                <h2 class="lf-card__title">排程資料新鮮度</h2>
-            </div>
-            <div class="lf-card__body">
-                <div id="health-freshness" role="status"></div>
-                <div class="d-flex flex-wrap align-items-center gap-2 mt-3 d-none" id="health-ack-row">
-                    <label for="health-ack-until" class="form-label mb-0">靜音到</label>
-                    <input type="date" class="form-control lf-maxw-sm" id="health-ack-until" />
-                    <button type="button" class="btn btn-outline-secondary" id="health-ack-btn">確認並靜音</button>
-                </div>
-                <div id="health-ack-note" class="mt-2"></div>
-                <p class="mb-0 mt-3"><a id="health-runs-link" href="@Url.Content("~/runs")">前往排程作業</a></p>
-            </div>
-        </div>
-
-        <div class="lf-card mb-3" data-health-alert="memory">
-            <div class="lf-card__header">
-                <h2 class="lf-card__title">記憶體</h2>
-            </div>
-            <div class="lf-card__body">
-                <div id="health-memory" role="status"></div>
-                <div id="health-memory-caches" class="mt-3"></div>
-            </div>
-        </div>
-
-        <div class="lf-card mb-3" data-health-alert="slowQueries">
-            <div class="lf-card__header">
-                <h2 class="lf-card__title">慢查詢</h2>
-            </div>
-            <div class="lf-card__body">
-                <div id="slow-query-status" role="status"></div>
-            </div>
-        </div>
-
-        <div class="lf-card mb-3" data-health-alert="firstSeen,crypto,migration,prtgFreshness,hostDayRecovery,lastRun,mailSuspended,retention,prtgSensorsEmpty,prtgDevicesPurged,certificateTrust,outboxDropped,aiUnreachable">
-            <div class="lf-card__header">
-                <h2 class="lf-card__title">背景工作</h2>
-            </div>
-            <div class="lf-card__body">
-                <div id="health-background"></div>
-            </div>
-        </div>
-
-        @* 登入暫停：登入節流擋下的帳號與 IP（站台重啟即清空），可手動解除 *@
-        <div class="lf-card mb-3" data-health-alert="none">
-            <div class="lf-card__header">
-                <h2 class="lf-card__title">登入暫停</h2>
-            </div>
-            <div class="lf-card__body">
-                <div id="health-login-throttle"></div>
-            </div>
-        </div>
-
-        <div class="lf-card mb-3" data-health-alert="none">
-            <div class="lf-card__header">
-                <h2 class="lf-card__title">初始設定</h2>
-            </div>
-            <div class="lf-card__body">
-                <div id="health-setup-guide"></div>
-            </div>
-        </div>
-    </div>
-
     @* 郵件通知（docs/archive/FEEDBACK-15-PLAN.md 批次D）：SMTP 連線＋收件人＋三路觸發開關。
        版面比照「AD 驗證」區塊（連線設定＋折疊進階＋測試按鈕） *@
     <div class="lf-card mb-3 d-none" data-panel="guard" id="guard">
@@ -697,7 +600,7 @@
                 <label for="prtg-guard-sensor-objids" class="form-label">受監看感測器覆寫清單（objid）</label>
                 <div id="prtg-guard-autodetect-note" class="lf-text-meta mb-1"></div>
                 <textarea class="form-control lf-mono" id="prtg-guard-sensor-objids" rows="4"
-                          placeholder="1001&#10;1002"></textarea>
+                          placeholder="例如 1001"></textarea>
                 <div class="form-text">
                     一行一個 objid；留空＝自動偵測。
                     鏡像尚未同步過時自動偵測會落空，這時用「自動偵測並填入」直接查 PRTG 取得 objid。
@@ -742,6 +645,10 @@
                         <label class="form-check-label" for="smtp-use-tls">使用 TLS</label>
                     </div>
                 </div>
+                <div class="col-12 d-none" id="smtp-port-hint">
+                    <span class="form-text me-2">勾了 TLS 時，多數伺服器用 587。</span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="smtp-port-apply">改用 587</button>
+                </div>
                 <div class="col-md-6">
                     <label for="smtp-account" class="form-label">SMTP 帳號（選填）</label>
                     <input type="text" class="form-control" id="smtp-account" placeholder="留空＝匿名／不驗證" />
@@ -752,7 +659,7 @@
                     <div class="form-text" id="smtp-password-hint"></div>
                 </div>
                 <div class="col-12">
-                    <div class="form-check">
+                    <div class="form-check d-none">
                         <input class="form-check-input" type="checkbox" id="smtp-password-clear" />
                         <label class="form-check-label" for="smtp-password-clear">清除目前的 SMTP 密碼</label>
                     </div>
@@ -939,7 +846,7 @@
                 <span>目前沒有任何使用者群組被設為派工池，自動派工不會派出任何單。請到「群組與授權」設定。</span>
             </div>
             <div id="auto-dispatch-alert-tools"></div>
-            <p class="mb-0 mt-3"><a href="@Url.Content("~/admin/settings")#health">前往系統健康檢查「派工就緒」</a></p>
+            <p class="mb-0 mt-3"><a href="@Url.Content("~/admin/health")#dispatch-readiness">前往系統健康檢查「派工就緒」</a></p>
         </div>
     </div>
 

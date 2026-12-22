@@ -148,15 +148,15 @@ public class HandlingNoteBackendTests : IDisposable
     }
 
     [Fact]
-    public void 回覆事件說明_說明空白_只有狀態與台數()
+    public void 回覆事件說明_說明空白_只有狀態與件數()
     {
-        Assert.Equal("wont_fix（2 台）", WorkOrderCoordinator.ReplyNoteOf("wont_fix", "  ", 2));
+        Assert.Equal("wont_fix（2 件）", WorkOrderCoordinator.ReplyNoteOf("wont_fix", "  ", 2));
     }
 
     [Fact]
     public void 回覆事件說明_短說明不截()
     {
-        Assert.Equal("resolved：修好了（1 台）", WorkOrderCoordinator.ReplyNoteOf("resolved", "修好了", 1));
+        Assert.Equal("resolved：修好了（1 件）", WorkOrderCoordinator.ReplyNoteOf("resolved", "修好了", 1));
     }
 
     [Fact]
@@ -212,7 +212,7 @@ public class HandlingNoteBackendTests : IDisposable
 
         var entry = Assert.Single(_audit.Entries);
         Assert.Equal(a.ToString(), entry.TargetId);
-        Assert.Contains($"回覆交辦單 #{a}：1 台標為", entry.Summary);
+        Assert.Contains($"回覆交辦單 #{a}：1 件標為", entry.Summary);
         Assert.Null(_orders.Get(c)!.LastReplyAt);
     }
 

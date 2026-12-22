@@ -22,7 +22,7 @@ const cases = {
         assert.equal(none.path, '/runs#list');
         const ok = only('scheduled-run', { scheduleStatus: { isRunning: false, prtgLastScheduledDay: day('success') } });
         assert.equal(ok.state, 'ok');
-        assert.match(ok.detail, /finding 3 筆、歸戶主機 2 台/);
+        assert.match(ok.detail, /問題 3 筆、歸戶主機 2 台/);
         // 「檢視該趟執行」直接開那趟執行詳情，不是只到總表
         assert.equal(ok.path, '/runs?run=9#list');
         const partial = only('scheduled-run', { scheduleStatus: { isRunning: false, prtgLastScheduledDay: day('partial') } });

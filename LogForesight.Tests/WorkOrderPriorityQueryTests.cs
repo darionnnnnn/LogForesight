@@ -558,15 +558,34 @@ public sealed class WorkOrderPriorityQueryTests
         var summary = svc.HandlerSummary(_alice.UserId);
         var rows = svc.ListForHandler(_alice.UserId, new WorkOrderListRequest { PageSize = 100 }).Items;
 
-        Assert.Equal(2, summary.NewTodayHosts);
-        Assert.Equal(1, summary.RecurrenceHosts);
+        Assert.Equal(2, summary.NewTodayCases);
+        Assert.Equal(1, summary.RecurrenceCases);
         Assert.Equal(2, summary.ReturnedMembers);
-        Assert.Equal(1, summary.ObservationExpiredHosts);
+        Assert.Equal(1, summary.ObservationExpiredCases);
         Assert.Equal(1, summary.DueSoonMembers);
-        Assert.Equal(rows.Sum(r => r.NewTodayHosts), summary.NewTodayHosts);
-        Assert.Equal(rows.Sum(r => r.RecurrenceHosts), summary.RecurrenceHosts);
+        Assert.Equal(rows.Sum(r => r.NewTodayHosts), summary.NewTodayCases);
+        Assert.Equal(rows.Sum(r => r.RecurrenceHosts), summary.RecurrenceCases);
         Assert.Equal(rows.Sum(r => r.ReturnedMembers), summary.ReturnedMembers);
-        Assert.Equal(rows.Sum(r => r.ObservationExpiredHosts), summary.ObservationExpiredHosts);
+        Assert.Equal(rows.Sum(r => r.ObservationExpiredHosts), summary.ObservationExpiredCases);
+    }
+
+    /// <summary>單的期限（相對今天的天數）、兩個成員的期限（null＝沒有）、清單上該顯示的期限</summary>
+    [Theory]
+    [InlineData(-3, 4, 6, 4)]       // 單期限已過、成員都續到更晚：顯示成員最早的
+    [InlineData(-1, 0, 6, 0)]       // 昨天到期、有成員今天到期
+    [InlineData(0, 4, 6, 0)]        // 單期限就是今天：還沒過，照單的
+    [InlineData(5, 2, 6, 5)]        // 單期限在未來（例如處理人剛改過）：照單的
+    [InlineData(-3, -5, 6, -3)]     // 有成員更早就過期：照單的，逾期照算
+    [InlineData(-3, null, 6, -3)]   // 有成員沒有期限：照單的
+    public void 清單與單頭的期限_單期限已過而成員都有更晚的期限時顯示成員最早的(int orderDue, int? first, int second, int expected)
+    {
+        var id = AddOrder(2001, dueDate: Today.AddDays(orderDue));
+        AddMember(id, "D1", due: first is { } f ? Today.AddDays(f) : null, eventId: 2001);
+        AddMember(id, "D2", status: IssueHandlingStatuses.Observing, due: Today.AddDays(second), eventId: 2001);
+
+        var row = Assert.Single(Service(Alice()).ListForHandler(_alice.UserId, new WorkOrderListRequest { PageSize = 100 }).Items);
+
+        Assert.Equal(Today.AddDays(expected), row.DueDate);
     }
 
     [Fact]
@@ -574,8 +593,8 @@ public sealed class WorkOrderPriorityQueryTests
     {
         var summary = Service(Alice()).HandlerSummary(_alice.UserId);
 
-        Assert.Equal(0, summary.NewTodayHosts + summary.RecurrenceHosts + summary.ReturnedMembers
-            + summary.ObservationExpiredHosts + summary.DueSoonMembers);
+        Assert.Equal(0, summary.NewTodayCases + summary.RecurrenceCases + summary.ReturnedMembers
+            + summary.ObservationExpiredCases + summary.DueSoonMembers);
         Assert.Equal(0, summary.ActiveWorkOrders);
     }
 
@@ -588,6 +607,6 @@ public sealed class WorkOrderPriorityQueryTests
         var badge = Service(Alice()).MyBadge();
 
         Assert.Equal(1, badge.ActiveWorkOrders);
-        Assert.Equal(0, badge.NewTodayHosts);
+        Assert.Equal(0, badge.NewTodayCases);
     }
 }

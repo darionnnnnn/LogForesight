@@ -3,7 +3,7 @@
  *
  * 做法：整份原始碼去掉 import／export 後以 new Function 執行，只把它匯入的邊界換成替身——
  * 狀態目錄、statusNote、button、renderChips、withBusy、日期函式都用 production 版（從原始碼切出），
- * api／toast／showDetailModal／attachNoteEditor／copyText／confirmAction 是可觀察的替身。
+ * api／toast／showDetailModal／attachNoteEditor／copyText／clearModalGuard 是可觀察的替身。
  * issue-status-reply.js 新增匯入時，這裡的 STUBS 要跟著補，否則載入就會明確報錯。
  */
 import assert from 'node:assert/strict';
@@ -48,10 +48,9 @@ const IMPORT_LINES = /^import .*;$/gm;
 /**
  * @param {object} [options]
  * @param {(url: string) => any} [options.apiGet] api.get 的替身
- * @param {boolean} [options.confirmResult] confirmAction 的回覆
  * @param {{ok: boolean, reason?: string}} [options.copyResult] copyText 的回覆
  */
-export function loadReplyModule({ apiGet = async () => ({}), confirmResult = true, copyResult = { ok: true } } = {}) {
+export function loadReplyModule({ apiGet = async () => ({}), copyResult = { ok: true } } = {}) {
     const dom = installDom();
     const originalCreate = document.createElement;
     document.createElement = tag => {
@@ -76,10 +75,11 @@ export function loadReplyModule({ apiGet = async () => ({}), confirmResult = tru
     const formatFns = new Function(`${extract(formatSource, 'export function toLocalDateString(')}
 ${extract(formatSource, 'export function todayLocal(')}
 ${extract(formatSource, 'export function dateAfterDays(')}
-return { toLocalDateString, todayLocal, dateAfterDays };`)();
+${extract(formatSource, 'export function scopeCountText(')}
+return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
 
     const env = {
-        dom, toasts: [], posts: [], gets: [], confirms: 0, copied: [], drafts: {}, shown: [], closed: 0, fieldErrors: []
+        dom, toasts: [], posts: [], gets: [], cleared: 0, copied: [], drafts: {}, shown: [], closed: 0, fieldErrors: []
     };
     // 彈窗尚未接上文件：依 id 在已開的彈窗本體裡找（createPageSelection 的選取列靠 getElementById 定位）
     const baseGetById = document.getElementById;
@@ -119,7 +119,8 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
         const next = button('下一頁', { onClick: () => onPage(page + 1) });
         container.replaceChildren(prev, next);
     };
-    const PICKER_STUBS = { createPageSelection, renderTable, renderPagination, button, createSeqGuard, roleText, statusBadgeMeta: catalog.statusBadgeMeta };
+    const PICKER_STUBS = { createPageSelection, renderTable, renderPagination, button, createSeqGuard, roleText, statusBadgeMeta: catalog.statusBadgeMeta,
+        markModalEdited: field => { env.markedEdited = field; } };
     for (const name of pickerImports) assert(name in PICKER_STUBS, `reply-host-picker.js 匯入了 ${name}，load-reply-modal.mjs 沒有對應替身`);
     const pickerModule = new Function(...Object.keys(PICKER_STUBS),
         `${pickerSource.replace(/^import .*;$/gm, '').replace(/^export /gm, '')}\nreturn { createHostPicker, parseHostNames };`)(...Object.values(PICKER_STUBS));
@@ -135,21 +136,22 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
         clearFieldError: input => { input.invalid = false; },
         toast: (message, type) => env.toasts.push({ message, type }),
         withBusy,
-        showDetailModal: ({ title, body }) => {
+        showDetailModal: ({ title, body, actions = [] }) => {
             const element = dom.newElement('div');
-            // 與 showDetailModal 的真實結構一致：頁尾有「關閉」鈕，送出類按鈕會被搬進來（X3）
+            // 與 showDetailModal 的真實結構一致：頁尾是「關閉」鈕接呼叫端的 actions
             const footer = dom.newElement('div');
             footer.className = 'modal-footer';
             const closeBtn = dom.newElement('button');
             closeBtn.type = 'button';
             closeBtn.textContent = '關閉';
             footer.appendChild(closeBtn);
+            for (const action of actions) if (action) footer.appendChild(action);
             element.appendChild(footer);
             const entry = { title, body, element, footer, close() { env.closed++; } };
             env.shown.push(entry);
             return { close: entry.close, element };
         },
-        confirmAction: async () => { env.confirms++; return confirmResult; },
+        clearModalGuard: () => { env.cleared++; },
         bindPastDateCheck: () => ({ validate: () => true }),
         renderChips,
         makeButton: button,
@@ -170,7 +172,8 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
         statusNote,
         todayLocal: formatFns.todayLocal,
         toLocalDateString: formatFns.toLocalDateString,
-        dateAfterDays: formatFns.dateAfterDays
+        dateAfterDays: formatFns.dateAfterDays,
+        scopeCountText: formatFns.scopeCountText
     };
 
     let source = read('pages', 'issue-status-reply.js');
@@ -178,7 +181,7 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
         .flatMap(m => m[1].split(',').map(x => x.trim().split(/\s+as\s+/).pop()).filter(Boolean));
     for (const name of imported) assert(name in STUBS, `issue-status-reply.js 匯入了 ${name}，load-reply-modal.mjs 沒有對應替身`);
     source = source.replace(IMPORT_LINES, '').replace(/^export /gm, '');
-    const exported = ['orderMembersUrl', 'remainingActiveCount', 'openWorkOrderReplyModal', 'toastReplyResult', 'toastReplyManyResult', 'replyOutcomeText', 'describeReplyRejection', 'workOrdersDraftKey', 'noFixConsequenceText', 'caseIdsDraftKey'];
+    const exported = ['orderMembersUrl', 'remainingActiveScope', 'distinctHosts', 'hostsPhrase', 'openWorkOrderReplyModal', 'toastReplyResult', 'toastReplyManyResult', 'toastReplyBoth', 'replyOutcomeText', 'describeReplyRejection', 'workOrdersDraftKey', 'noFixConsequenceText', 'caseIdsDraftKey'];
     const module = new Function(...Object.keys(STUBS), `${source}\nreturn { ${exported.join(', ')} };`)(...Object.values(STUBS));
     return { env, ...module, formatFns, ...pickerModule };
 }
@@ -189,7 +192,7 @@ export function openReply(loaded, options = {}) {
     const submits = [];
     const submit = options.submit ?? (async payload => { submits.push(payload); });
     openWorkOrderReplyModal({
-        title: 't', targetText: '全部進行中主機（20 台）', draftKey: 'order:7:all',
+        title: 't', targetText: '全部進行中主機（20 台）', draftKey: 'order:7:all', aiContext: { hostCount: 20 }, cases: 20,
         ...options, submit
     });
     const entry = env.shown[env.shown.length - 1];

@@ -58,3 +58,35 @@ public static class ApiStatusEnvelope
         await http.Response.WriteAsJsonAsync(ApiResponse<object>.Fail(envelope.Code, envelope.Message));
     }
 }
+
+/// <summary>
+/// 打錯或已不存在的頁面網址顯示站台自己的頁面，狀態碼維持 404。/api 維持信封、帶副檔名的靜態檔不套頁；
+/// 路由有對到端點的 404 不在此列。未登入者在授權階段就已轉去登入頁。
+/// </summary>
+public static class NotFoundPage
+{
+    public const string Route = "/not-found";
+
+    public static async Task WriteAsync(StatusCodeContext context)
+    {
+        var http = context.HttpContext;
+        var request = http.Request;
+        if (http.Response.StatusCode != StatusCodes.Status404NotFound || !HttpMethods.IsGet(request.Method)
+            || ApiStatusEnvelope.IsApiRequest(request) || Path.HasExtension(request.Path) || http.GetEndpoint() != null)
+        {
+            await ApiStatusEnvelope.WriteAsync(context);
+            return;
+        }
+
+        var original = request.Path;
+        request.Path = Route;
+        try
+        {
+            await context.Next(http);
+        }
+        finally
+        {
+            request.Path = original;
+        }
+    }
+}

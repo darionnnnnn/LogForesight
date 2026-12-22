@@ -35,7 +35,7 @@ function scheduledRunItem(status) {
     // 後端只看最近幾天已結束的排程執行（SchedulerHostedService.PrtgRunHealth）；天數不在這裡再寫一份
     if (!day) return { ...base, state: 'nodata', detail: '最近沒有已結束的排程執行（立即執行不計入）。' };
     const linked = { ...base, path: `/runs?run=${encodeURIComponent(day.runId)}#list`, linkText: '檢視該趟執行' };
-    const summary = `${day.date}：finding ${day.findings} 筆、歸戶主機 ${day.attributedHosts} 台`;
+    const summary = `${day.date}：問題 ${day.findings} 筆、歸戶主機 ${day.attributedHosts} 台`;
     return day.outcome === 'success'
         ? { ...linked, state: 'ok', detail: `${summary}。` }
         : { ...linked, state: 'pending', detail: `${summary}，結局為「${OUTCOME_TEXT[day.outcome] ?? '未知'}」。` };

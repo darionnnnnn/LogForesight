@@ -57,7 +57,7 @@ function makeEnv() {
     const { statusNote } = loadElements(dom);
     const button = loadButton(dom);
     const shown = [];
-    const showDetailModal = ({ title, body }) => { body.closest = () => null; shown.push({ title, body }); return { close() { }, element: null }; };
+    const showDetailModal = ({ title, body, actions = [] }) => { shown.push({ title, body, actions }); return { close() { }, element: null }; };
     const posts = [];
     const toasts = [];
     return { dom, statusNote, button, shown, showDetailModal, posts, toasts };
@@ -70,6 +70,7 @@ const textOf = node => node.textContent;
 const notes = root => all(root).filter(n => n.classList?.contains('lf-status-note'));
 
 // ── 代為結案對話框 ───────────────────────────────────────────────
+const scopeCountText = new Function(`${extract(read('core', 'format.js'), 'export function scopeCountText(').replace(/^export /, '')}\nreturn scopeCountText;`)();
 function loadAdminClose(env, { settings, currentDetail, getDisplaySettings, selectedCaseIds }) {
     const source = read('pages', 'work-order-detail.js');
     const fn = extract(source, 'async function buildAdminCloseModal(');
@@ -80,16 +81,17 @@ function loadAdminClose(env, { settings, currentDetail, getDisplaySettings, sele
     const scopeFns = `${extract(reference, 'export function adminCloseScopeOptions(').replace(/^export /, '')}\n${extract(reference, 'export function defaultAdminCloseScope(').replace(/^export /, '')}`;
     const api = { post: async (url, payload) => { env.posts.push({ url, payload }); return { closedCases: 1 }; } };
     return new Function('button', 'statusNote', 'statusesWhere', 'isNoFixClosure', 'showDetailModal', 'api', 'toast', 'withBusy',
-        'currentDetail', 'workOrderId', 'reloadAll', 'getDisplaySettings', 'mailNotifyText', 'exclusive', 'selectedCaseIds',
+        'currentDetail', 'workOrderId', 'reloadAll', 'getDisplaySettings', 'mailNotifyText', 'exclusive', 'selectedCaseIds', 'scopeCountText', 'distinctHosts',
         `${scopeFns}\n${blockTargetText}\n${fn}\n${wiring}\nreturn openAdminCloseModal;`)(
         env.button, env.statusNote, catalog.statusesWhere, catalog.isNoFixClosure, env.showDetailModal, api,
         (m, t) => env.toasts.push({ m, t }), () => () => { }, currentDetail, 7, async () => { },
-        getDisplaySettings ?? (async () => settings), mailNotifyText, exclusive, selectedCaseIds ?? new Map());
+        getDisplaySettings ?? (async () => settings), mailNotifyText, exclusive, selectedCaseIds ?? new Map(), scopeCountText,
+        members => new Set(members.map(m => m?.hostName)).size);
 }
 
 async function openAdminClose(activeCount = 3, onDisabled = 0, { mail = true, issueSource = 'Security', settings, escalatedCaseIds, selectedCaseIds } = {}) {
     const env = makeEnv();
-    const detail = { source: issueSource, counts: { active: activeCount, activeOnDisabledHosts: onDisabled }, escalatedCaseIds };
+    const detail = { source: issueSource, counts: { active: activeCount, activeOnDisabledHosts: onDisabled }, replyableHosts: activeCount + onDisabled, escalatedCaseIds };
     const run = loadAdminClose(env, { settings: settings ?? { mailWorkOrdersEnabled: mail }, currentDetail: detail, selectedCaseIds });
     await run();
     const body = env.shown[0].body;
@@ -101,7 +103,7 @@ async function openAdminClose(activeCount = 3, onDisabled = 0, { mail = true, is
         blockWrap: block._parent,
         reason: byId(body, 'wo-close-reason'),
         consequence: byId(body, 'wo-close-consequence'),
-        submit: all(body).find(n => n.tagName === 'BUTTON' && n.type === 'submit'),
+        submit: env.shown[0].actions.find(n => n.type === 'submit'),
         pick(value) { this.select.value = value; this.select.dispatch('change'); },
         write(text) { this.reason.value = text; this.reason.dispatch('input'); },
         tick() { this.block.dispatch('change'); },
@@ -125,15 +127,17 @@ function loadActions({ counts, settings = { mailWorkOrdersEnabled: true } }) {
     };
     const detail = {
         viewerCanReply: true, viewerCanAssign: true, closedAt: null, handlerId: 1, source: 'Security',
-        counts: { total: 1, ...counts }
+        counts: { total: 1, ...counts },
+        replyableHosts: (counts.active ?? 0) + (counts.activeOnDisabledHosts ?? 0)
     };
     const run = new Function('actionsContainer', 'button', 'toast', 'memberStatusSelect', 'selectedCaseIds', 'guardLoad', 'loadMembersOnly', 'membersContainer',
         'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'openSelectHandlerModal', 'loadedMemberHosts', 'reloadAll', 'confirmActionWithReason', 'withBusy',
-        'getDisplaySettings', 'mailNotifyText', 'replyableCount', 'appUrl', 'location', 'openAdminCloseModal',
+        'getDisplaySettings', 'mailNotifyText', 'replyableCount', 'appUrl', 'location', 'openAdminCloseModal', 'undoCloseButton', 'scopeCountText', 'exclusive',
         `let memberPage = 1;\n${optional}\n${fn}\nreturn renderActions;`)(
         actionsContainer, env.button, (m, t) => env.toasts.push({ m, t }), memberStatusSelect, new Set(), async (_c, f) => f(), async () => { },
         { scrollIntoView() { } }, api, 7, (caseIds, targetText) => opened.push({ caseIds, targetText }), () => true, () => { }, new Map(), async () => { },
-        async options => { confirms.push(options); return null; }, () => () => { }, async () => settings, mailNotifyText, catalog.replyableCount, p => p, {}, async () => { });
+        async options => { confirms.push(options); return null; }, () => () => { }, async () => settings, mailNotifyText, catalog.replyableCount, p => p, {}, async () => { }, () => null,
+        (hosts, cases) => hosts === cases ? `${hosts} 台` : `${hosts} 台、${cases} 件`, f => f);
     run(detail, {});
     return {
         env, opened, confirms, memberStatusSelect, toasts: env.toasts,
@@ -199,7 +203,7 @@ const cases = {
         const m = await openAdminClose(0, 2);
         assert.ok(textOf(m.submit).includes('代為結案 2 台'), `只剩停用主機時台數不是 0：${textOf(m.submit)}`);
         m.pick('resolved');
-        assert.ok(notes(m.consequence).map(textOf).join('').includes('含已停用主機 2 台'));
+        assert.ok(notes(m.consequence).map(textOf).join('').includes('含已停用主機上的 2 件'));
         const mixed = await openAdminClose(3, 1);
         assert.ok(textOf(mixed.submit).includes('代為結案 4 台'));
         const none = await openAdminClose(3, 0);
@@ -309,7 +313,7 @@ const cases = {
         const radios = all(dlg.body).filter(n => n.tagName === 'INPUT' && n.type === 'radio');
         assert.deepEqual(radios.map(r => r.value), ['all', 'escalated']);
         assert.deepEqual(radios.map(r => r.checked), [false, true], '預設選「只有上報中的」');
-        assert(textOf(dlg.submit).includes('代為結案 2 台'), textOf(dlg.submit));
+        assert(textOf(dlg.submit).includes('代為結案 2 件'), textOf(dlg.submit));
         assert(!hidden(radios[0]._parent._parent), '有範圍可選時範圍區塊顯示');
 
         dlg.pick('wont_fix');

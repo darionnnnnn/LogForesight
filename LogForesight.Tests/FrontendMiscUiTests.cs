@@ -47,7 +47,7 @@ public class FrontendMiscUiTests
     [Fact]
     public void 系統健康背景工作表接上郵件帳本提示且不含案件字樣()
     {
-        var source = ReadPage("settings.js");
+        var source = ReadPage("health.js");
         var render = FunctionBody(source, "function renderBackgroundJobs(");
         Assert.Contains("mailLedgerNotice(detail.mailContributionLedger)", render);
         Assert.Contains("item: '郵件貢獻帳本'", render);
@@ -140,7 +140,10 @@ public class FrontendMiscUiTests
         Assert.Equal(2, Regex.Matches(reports, @"\.catch\(\(\) => null\)").Count);
 
         var saved = FunctionBody(source, "async function onBatchSaved(");
-        Assert.Contains("guardLoad(", saved);
+        Assert.Contains("loadPage()", saved);
+        Assert.Contains("guardLoad(", FunctionBody(source, "function loadPage("));
+        // 單筆抑制後的重載也走同一出口：明細請求是 silent，直接呼叫 load() 失敗時畫面沒有任何訊息
+        Assert.DoesNotContain("await load();", source);
         Assert.DoesNotContain("await load();", saved);
     }
 
@@ -198,7 +201,7 @@ public class FrontendMiscUiTests
 
         var reports = ReadPage("reports.js");
         var load = FunctionBody(reports, "async function load(");
-        Assert.Contains("from > to", load);
+        Assert.Contains("rangeProblem(from, to", load);
         Assert.Contains("syncScopeChips()", load);
 
         // 點 chip 只發查詢，不再當場改 currentScope／active

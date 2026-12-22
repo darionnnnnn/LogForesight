@@ -305,6 +305,17 @@ const cases = {
         assert.equal(todoCards().at(-1).sub, '其中 3 台有 PRTG 監測項目異常');
     },
 
+    // 我的交辦單卡：件數與側欄徽章、我的交辦頁同一個「今天要處理」
+    myOrdersCardShowsTodoCount() {
+        const { render, todoCard } = silentCardHarness();
+        render({ pendingDispatch: null }, { capabilities: ['Handle'], userId: 1 },
+            { activeWorkOrders: 3, activeMembers: 20, todoCases: 7, overdueMembers: 2, unrepliedWorkOrders: 1 });
+        const card = todoCard('我的交辦單');
+        assert.equal(String(card.value), '3');
+        assert.equal(card.sub, '今天要處理 7 件，其中逾期 2 件；未回覆 1 張');
+        assert.equal(card.variant, 'danger');
+    },
+
     // 未回報主機卡：有 Maintain 才是連結（目的地需要 Maintain）；其他角色不可點，提示列出可見範圍的主機名
     silentHostsCardLinkOnlyForMaintain() {
         const { render, silentCard } = silentCardHarness();
@@ -367,7 +378,8 @@ function silentCardHarness() {
         silentHostsPrtgDownCount: 0, pendingPermissionChanges: 0, recentLoginFailures: null
     };
     return {
-        render: (extra, user) => renderKpi({ ...data, ...extra }, user, { visibleDayRiskLevels: ['高', '中'] }, null),
+        render: (extra, user, badge = null) => renderKpi({ ...data, ...extra }, user, { visibleDayRiskLevels: ['高', '中'] }, badge),
+        todoCard: label => captured.find(group => group.title === '待處理').cards.find(card => card.label === label),
         silentCard: () => captured.find(group => group.title === '待處理').cards.find(card => card.label === '未回報主機')
     };
 }

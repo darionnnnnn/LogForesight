@@ -281,7 +281,7 @@ const cases = {
         const m = openReply(loadReplyModule(), {
             recurrence: { hosts: 2 }, partialTarget: true,
             submit: async () => ({ cases: 1, workOrderClosed: false }),
-            followUp: { remaining: async () => 3, submitRest: async () => ({}) }
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) }
         });
         assert.equal(hidden(byId(m.body, 'wo-reply-suggest')), false);
         m.pick('resolved');
@@ -362,21 +362,6 @@ const cases = {
     },
 
     // ── 4. 我的交辦觀察分流 ──────────────────────────────────────────────────
-    handlerKpiShowsTodoObservingEscalated() {
-        const cards = new Function(`${extract(handlerSource, 'function kpiCards(')}\nreturn kpiCards;`)()(
-            { activeWorkOrders: 5, activeMembers: 30, overdueMembers: 2, unrepliedWorkOrders: 1, todoHosts: 12, observingHosts: 15, escalatedHosts: 3 });
-        const by = label => cards.find(c => c.label === label);
-        assert.equal(by('待我處理').value, 12);
-        assert.equal(by('觀察期內').value, 15);
-        assert.equal(by('上報中').value, 3);
-        assert.equal(by('逾期台數').variant, 'danger');
-        assert.equal(by('進行中單').value, 5);
-        assert.equal(by('進行中台數'), undefined, '三個互斥數字取代原本的進行中台數');
-        // 舊回應沒有欄位：不出 undefined
-        const old = new Function(`${extract(handlerSource, 'function kpiCards(')}\nreturn kpiCards;`)()({ activeWorkOrders: 1 });
-        assert.equal(old.find(c => c.label === '待我處理').value, 0);
-    },
-
     handlerDefaultStatusIsTodoAndUrlWins() {
         const view = fs.readFileSync(path.join(webRoot, 'Views', 'Pages', 'HandlerDetail.cshtml'), 'utf8');
         const select = view.match(/<select id="handler-wo-status"[\s\S]*?<\/select>/)[0];
@@ -400,10 +385,11 @@ const cases = {
         const observing = d => cell({ status: 'observing', closedAt: null, isRecurrence: false, ...d }).textContent;
         assert.ok(observing({ observedRecurDays: 3 }).includes('觀察期間再發生 3 天'));
         assert.ok(observing({ observedRecurDays: 0 }).includes('沒有再發生'));
-        assert.ok(observing({ observedRecurDays: null }).includes('無資料'));
-        assert.ok(observing({}).includes('無資料'), '欄位缺漏視同無資料');
+        const noRecords = '觀察期間沒有收到紀錄，無法判斷是否再發生';
+        assert.ok(observing({ observedRecurDays: null }).includes(noRecords));
+        assert.ok(observing({}).includes(noRecords), '欄位缺漏視同沒有紀錄');
         // 不是觀察中就不寫
-        assert.ok(!cell({ status: 'in_progress', observedRecurDays: null }).textContent.includes('無資料'));
+        assert.ok(!cell({ status: 'in_progress', observedRecurDays: null }).textContent.includes(noRecords));
         assert.ok(!cell({ status: 'resolved', observedRecurDays: 0 }).textContent.includes('沒有再發生'));
     },
 
@@ -422,12 +408,12 @@ const cases = {
         const env = quietCloseEnv();
         const detail = { viewerCanReply: true, closedAt: null, observationExpiredQuietCaseIds: ['c1', 'c2', 'c3'] };
         const btn = env.quietCloseButton(detail);
-        assert.ok(textOf(btn).includes('把到期且沒有再發生的 3 台結案'), textOf(btn));
+        assert.ok(textOf(btn).includes('把到期且沒有再發生的 3 件結案'), textOf(btn));
         env.state.confirm = false;
         await btn.listeners.click[0]();
         assert.equal(env.posts.length, 0, '先 confirmAction：取消就不送');
         assert.equal(env.confirms.length, 1);
-        assert.ok(env.confirms[0].message.includes('3 台'), env.confirms[0].message);
+        assert.ok(env.confirms[0].message.includes('3 件'), env.confirms[0].message);
 
         env.state.confirm = true;
         await btn.listeners.click[0]();

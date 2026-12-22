@@ -11,7 +11,7 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, collapsibleText, guardLoad, renderPageHeader, confirmAndClearMute } from '../core/ui.js';
+import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, collapsibleText, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
 import { roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
@@ -63,8 +63,15 @@ async function load() {
     users = userList;
 
     renderList();
-    // 不顯示設定總覽（批次 N）：與清單同一時機重載；失敗只影響總覽，不拖住清單
-    guardHideSummary(hideSummaryContainer, () => guardLoad(listContainer, load));
+}
+
+/** 不顯示設定總覽：打開它的分頁時才載入（每次打開都重抓，反映另一分頁的變更）；失敗只影響總覽 */
+function showHideSummary() {
+    guardHideSummary(hideSummaryContainer, () => {
+        // 在總覽裡解除：總覽與另一分頁的清單都要更新
+        showHideSummary();
+        guardLoad(listContainer, load);
+    });
 }
 
 /** 問題顯示標籤的單一出口：後端已算好 displayLabel（Linux 的 EventId 恆 0，不顯示無意義的「(0)」），
@@ -528,4 +535,8 @@ async function removeRule(rule) {
     }
 }
 
+bindTabs(document.getElementById('issue-owner-tabs'), {
+    hash: true,
+    onChange: name => { if (name === 'hidden') showHideSummary(); }
+});
 guardLoad(listContainer, load);

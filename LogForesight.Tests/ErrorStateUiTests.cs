@@ -31,11 +31,11 @@ public class ErrorStateUiTests
         Assert.Contains("if (!retryBody) showDetailModal", runs);
         Assert.DoesNotContain("renderEmpty(body, { title: '載入執行詳情失敗'", runs);
 
-        var settings = Read("LogForesight.Web/wwwroot/js/pages/settings.js");
-        Assert.Contains("onRetry: () => loadHealthTab({ refresh: true })", settings);
-        Assert.Contains("onRetry: loadSetupGuideHealth", settings);
-        Assert.Contains("onRetry: loadLoginThrottle", settings);
-        Assert.DoesNotContain("renderEmpty(host, { title: '無法載入", settings);
+        var health = Read("LogForesight.Web/wwwroot/js/pages/health.js");
+        Assert.Contains("onRetry: loadHealth", health);
+        Assert.Contains("onRetry: loadSetupGuideHealth", health);
+        Assert.Contains("onRetry: loadLoginThrottle", health);
+        Assert.DoesNotContain("renderEmpty(host, { title: '無法載入", health);
     }
 
     [Fact]
@@ -56,4 +56,24 @@ public class ErrorStateUiTests
             Assert.Contains("guardLoad(", js);
         }
     }
+
+    /// <summary>找不到或無權限時整頁只留一塊說明：詳情頁把整頁容器交給 guardLoad，主要請求不各自跳提示。</summary>
+    [Fact]
+    public void 詳情頁找不到資料時整頁交給guardLoad()
+    {
+        foreach (var (page, root, call) in new[]
+                 {
+                     ("host-detail.js", "getElementById('host-detail')", "api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true })"),
+                     ("record-detail.js", "getElementById('record-detail')", "api.get(`/api/records/${hostId}/${date}`, { silent: true })"),
+                     ("user-detail.js", "getElementById('user-detail')", "api.get(`/api/admin/users/${userId}/detail`, { silent: true })"),
+                     ("work-order-detail.js", "page: rootEl", "api.get(`/api/work-orders/${workOrderId}`, { silent: true })")
+                 })
+        {
+            var js = Read("LogForesight.Web/wwwroot/js/pages/" + page);
+            Assert.Contains(root, js);
+            Assert.Contains("page:", js);
+            Assert.Contains(call, js);
+        }
+    }
 }
+

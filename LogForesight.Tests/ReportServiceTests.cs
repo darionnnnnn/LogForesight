@@ -99,6 +99,24 @@ public class ReportServiceTests : IDisposable
         Assert.Contains(scoped.IssueRanking, i => i.Source == "allowed-src");
     }
 
+    /// <summary>「前期沒有資料」與「前期是 0」要分得出來：前者是整段沒有分析紀錄，不是沒有風險日</summary>
+    [Theory]
+    [InlineData(null, "all", true)]      // 前期沒有任何紀錄
+    [InlineData("低", "all", false)]     // 有紀錄、沒有高中風險日：前期 0
+    [InlineData("高", "all", false)]
+    [InlineData(null, "open", true)]     // 顯示範圍走記憶體路徑，判定相同
+    [InlineData("低", "open", false)]
+    public void GetSummary_前期有沒有資料(string? previousRiskLevel, string scope, bool noData)
+    {
+        var host = AddHost("H1");
+        AddRecord(host, DateTime.Today, "高");
+        if (previousRiskLevel != null) AddRecord(host, DateTime.Today.AddDays(-8), previousRiskLevel);
+
+        var summary = _service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today, scope);
+
+        Assert.Equal(noData, summary.ComparisonNoData);
+    }
+
     // ── CSV 匯出（F20-4） ────────────────────────────────────────────────────
 
     [Fact]

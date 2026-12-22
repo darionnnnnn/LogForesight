@@ -17,7 +17,14 @@ public sealed class HealthAttentionBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("health-attention.behavior.mjs", "healthCardsOpenForEveryReason")]
+    [InlineData("health-attention.behavior.mjs", "healthCardsStayCollapsedWhenNormalAndKeepUserChoice")]
+    [InlineData("health-attention.behavior.mjs", "healthDispatchReadinessHashOpensCard")]
+    [InlineData("health-attention.behavior.mjs", "healthLoadFailureShowsErrorOnTop")]
+    [InlineData("health-attention.behavior.mjs", "oldHealthHashRedirects")]
+    [InlineData("health-attention.behavior.mjs", "retentionShowsBackfill")]
     [InlineData("health-attention.behavior.mjs", "overallShowsStatusAndReasons")]
+    [InlineData("health-attention.behavior.mjs", "backgroundCodesAreTranslated")]
     [InlineData("health-attention.behavior.mjs", "siteContinuityAlertFromReason")]
     [InlineData("health-attention.behavior.mjs", "siteContinuityEmptyShowsHint")]
     [InlineData("health-attention.behavior.mjs", "overallNormalShowsNoReasonList")]

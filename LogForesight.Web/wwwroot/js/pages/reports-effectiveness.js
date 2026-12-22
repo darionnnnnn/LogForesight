@@ -43,7 +43,7 @@ export function agingSwatches(count, readToken) {
  * 「未結案」三段的說明列（純函式）：每段寫明單位。三段的「主機日」相加＝未結案主機日；
  * 案件數與「問題×主機」是另一種單位，只列在旁邊對照。待派試跑超過上限時拆不開，直說，不猜。
  */
-export function unresolvedBreakdownLines(unresolved) {
+export function unresolvedBreakdownLines(unresolved, unresolvedTotal) {
     if (!unresolved) return [];
     const inHand = unresolved.inHandlers ?? {};
     const pending = unresolved.pendingDispatch ?? {};
@@ -51,8 +51,9 @@ export function unresolvedBreakdownLines(unresolved) {
     const oldest = inHand.oldestDays == null ? '' : `，最舊 ${inHand.oldestDays} 天`;
     const lines = [`在處理人手上：${inHand.hostDays ?? 0} 個主機日（進行中交辦 ${inHand.cases ?? 0} 項${oldest}）`];
     if (pending.tooLarge) {
+        // 拆不開時三段仍相加等於未結案主機日，所以合計＝總數扣掉在處理人手上
         lines.push(pending.unsplitReason === 'permission'
-            ? '待派與不需處理：需要派工權限才能拆開'
+            ? `待派與不需處理合計：${unresolvedTotal - (inHand.hostDays ?? 0)} 個主機日`
             : '待派與不需處理：期間太長，無法拆開，請縮短期間');
     } else {
         lines.push(`待派：${pending.hostDays ?? 0} 個主機日（可派的問題×主機 ${pending.issueHosts ?? 0} 個）`);
@@ -163,7 +164,7 @@ export function createEffectivenessView(deps) {
 
         const lines = doc.createElement('ul');
         lines.className = 'lf-text-meta mt-2 mb-0';
-        for (const text of unresolvedBreakdownLines(data.unresolved)) {
+        for (const text of unresolvedBreakdownLines(data.unresolved, data.unresolvedTotal)) {
             const item = doc.createElement('li');
             item.textContent = text;
             lines.appendChild(item);

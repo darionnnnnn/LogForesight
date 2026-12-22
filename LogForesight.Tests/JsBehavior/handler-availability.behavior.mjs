@@ -69,20 +69,20 @@ const cases = {
         assert.deepEqual(memberGapFacts({ counts: {} }), []);
     },
 
-    // D8：>0 時事實列顯示「處理人目前看不到 N 台」
+    // D8：>0 時事實列顯示「處理人目前看不到 N 件」
     unseenFactShownWhenPositive() {
         const { memberGapFacts } = detailFns(env());
         const facts = memberGapFacts({ counts: { active: 3 }, handlerUnseenMemberCount: 2 });
         assert.equal(facts.length, 1);
-        assert.equal(facts[0].textContent, '處理人目前看不到 2 台');
+        assert.equal(facts[0].textContent, '處理人目前看不到 2 件');
     },
 
-    // D6：停用主機上的進行中成員有數字時，事實列說明它們不計入處理人的台數
+    // D6：停用主機上的進行中成員有數字時，事實列說明它們不計入處理人的件數
     disabledHostFactShownWhenPositive() {
         const { memberGapFacts } = detailFns(env());
         const facts = memberGapFacts({ counts: { active: 1, activeOnDisabledHosts: 1 }, handlerUnseenMemberCount: 0 });
         assert.equal(facts.length, 1);
-        assert.ok(facts[0].textContent.startsWith('主機已停用 1 台'));
+        assert.ok(facts[0].textContent.startsWith('主機已停用 1 件'));
     },
 
     // D4-b：續掛已停止時詳情出現說明列，內容是原因顯示名稱；沒停止就沒有

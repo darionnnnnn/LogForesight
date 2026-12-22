@@ -1,0 +1,3881 @@
+{
+ "375 /": {
+  "載入": {
+   "h": 4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 23,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1146,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 356,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 456,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "嚴重度",
+      "主機數",
+      "未處理",
+      "vs 基準",
+      "本期首見",
+      "首見（機房）",
+      "出現密度",
+      "變化",
+      "總次數"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": []
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "中風險日",
+      "未處理"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 5.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 23,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1146,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 356,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 456,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "嚴重度",
+      "主機數",
+      "未處理",
+      "vs 基準",
+      "本期首見",
+      "首見（機房）",
+      "出現密度",
+      "變化",
+      "總次數"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": []
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "中風險日",
+      "未處理"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /records?view=issue": {
+  "載入": {
+   "h": 5.9,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 4718,
+     "p": "tr.lf-row-expandable列下",
+     "q": "div.lf-card環下",
+     "near": "UiBulk-Source-27 EventId"
+    }
+   ],
+   "uneven": [],
+   "cutN": 21,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 148,
+     "n": 20
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1507,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "分類",
+      "嚴重度",
+      "主機數 / 主機日",
+      "vs 基準",
+      "首見",
+      "出現密度",
+      "總次數",
+      "最近出現",
+      "處理概況",
+      "處理人",
+      "已交辦"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 18.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 43,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "不再顯示這個問題：六種做法的比較",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 297,
+     "n": 6
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 265,
+     "n": 40
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 135,
+     "n": 2
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 248,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 199,
+     "n": 6
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 135,
+     "n": 6
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 362,
+     "n": 2
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 134,
+     "n": 1
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 438,
+     "has": 293
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1507,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 628,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 576,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 768,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 763,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 609,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 617,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 590,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 590,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 590,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 590,
+     "has": 269
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 590,
+     "has": 269
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "進行中的交辦單",
+      "之後會不會再派工"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "分類",
+      "嚴重度",
+      "主機數 / 主機日",
+      "vs 基準",
+      "首見",
+      "出現密度",
+      "總次數",
+      "最近出現",
+      "處理概況",
+      "處理人",
+      "已交辦"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機",
+      "天數",
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機",
+      "天數",
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "出現日",
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "最高嚴重度",
+      "處理概況",
+      "處理人",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /records?view=detail": {
+  "載入": {
+   "h": 4.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1231,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機",
+      "風險",
+      "狀況",
+      "類型",
+      "處理狀態",
+      "處理人"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 5.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1231,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機",
+      "風險",
+      "狀況",
+      "類型",
+      "處理狀態",
+      "處理人"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /records?view=host": {
+  "載入": {
+   "h": 3.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1205,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "高風險",
+      "中風險",
+      "低風險",
+      "關聯訊號",
+      "類型",
+      "最新狀況"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 3.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1205,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "高風險",
+      "中風險",
+      "低風險",
+      "關聯訊號",
+      "類型",
+      "最新狀況"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /work-orders": {
+  "載入": {
+   "h": 3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1930,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "問題",
+      "嚴重度",
+      "處理人",
+      "成員",
+      "逾期",
+      "未回覆",
+      "未讀回覆",
+      "期限",
+      "來源",
+      "建立",
+      "最近新增",
+      "狀態"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 3.6,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1930,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "問題",
+      "嚴重度",
+      "處理人",
+      "成員",
+      "逾期",
+      "未回覆",
+      "未讀回覆",
+      "期限",
+      "來源",
+      "建立",
+      "最近新增",
+      "狀態"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /work-orders#load": {
+  "載入": {
+   "h": 2.8,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 102,
+     "n": 7
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 920,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "進行中台數",
+      "未回覆單",
+      "逾期台數",
+      "近 7 天結案",
+      "最舊進行中",
+      "操作"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 2.8,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 102,
+     "n": 7
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 920,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "進行中台數",
+      "未回覆單",
+      "逾期台數",
+      "近 7 天結案",
+      "最舊進行中",
+      "操作"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /work-orders#gaps": {
+  "載入": {
+   "h": 8.8,
+   "dbl": [
+    {
+     "d": 2,
+     "y": 7083,
+     "p": "div.lf-card__header下",
+     "q": "section#wo-dismissed-card.lf-card.mt-4環下",
+     "near": "不再自動派工 被擋住的問題 共 2 個問題、7 "
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：可以派",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 137,
+     "n": 28
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 529,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "可派台數",
+      "建議處理人",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 16.2,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看上報中的單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看單號 6",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些"
+    },
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "a.btn.btn-sm.btn-outline-primary 看這些單",
+     "q": "button.lf-disclosure.lf-no-print 看是哪些人"
+    }
+   ],
+   "cutN": 11,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：可以派",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：派不出去",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "待派清單：不會派",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "Ui-Dismissed-Noise EventId 8700 不再自動派工的主",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 137,
+     "n": 28
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 397,
+     "n": 2
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 6
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 1
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 529,
+     "has": 293
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 350,
+     "has": 293
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 755,
+     "has": 259
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 609,
+     "has": 259
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "可派台數",
+      "建議處理人",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "不會派的原因"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機",
+      "先前結案狀態",
+      "結案的人",
+      "日期",
+      "恢復派工",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "結案的人",
+      "日期",
+      "恢復派工",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /work-orders/11": {
+  "載入": {
+   "h": 6.7,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 665,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "期限",
+      "期間",
+      "附註"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 6.8,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 665,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "期限",
+      "期間",
+      "附註"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /handlers/3": {
+  "載入": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 130,
+     "n": 1
+    }
+   ],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 9.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 2721,
+     "n": 2
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 20
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 520,
+     "has": 237
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 597,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "期限",
+      "期間"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "問題",
+      "狀態",
+      "涵蓋範圍",
+      "預計完成"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /hosts/1": {
+  "載入": {
+   "h": 44.5,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 35467,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card.mt-3環下",
+     "near": "Ui-Security-Low EventId "
+    }
+   ],
+   "uneven": [],
+   "cutN": 3,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 298,
+     "n": 10
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 149,
+     "n": 132
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 891,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 683,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 711,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理人",
+      "狀態",
+      "單號"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "總次數",
+      "出現天數",
+      "最近出現",
+      "說明"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "類型",
+      "分類",
+      "狀態",
+      "數值資料"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 52.7,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 42090,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card.mt-3環下",
+     "near": "Ui-Security-Low EventId "
+    }
+   ],
+   "uneven": [],
+   "cutN": 28,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 298,
+     "n": 10
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 149,
+     "n": 157
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 1
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 891,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 683,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 360,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 316,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 316,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 360,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 330,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 316,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 316,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 316,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 316,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 711,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理人",
+      "狀態",
+      "單號"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "總次數",
+      "出現天數",
+      "最近出現",
+      "說明"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "日風險",
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "日風險",
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "處理狀態"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "類型",
+      "分類",
+      "狀態",
+      "數值資料"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /reports": {
+  "載入": {
+   "h": 2.5,
+   "dbl": [
+    {
+     "d": 11,
+     "y": 1148,
+     "p": "section#trend-section.lf-card環下",
+     "q": "section#handling-section.lf-card環上",
+     "near": "風險趨勢 表格 下載 CSV"
+    },
+    {
+     "d": 7,
+     "y": 1383,
+     "p": "section#handling-section.lf-card環下",
+     "q": "section#host-section.lf-card環上",
+     "near": "處理進度 處理狀態 已處理 2 處理中 15 未"
+    },
+    {
+     "d": 11,
+     "y": 1698,
+     "p": "section#host-section.lf-card環下",
+     "q": "section#issue-section.lf-card環上",
+     "near": "主機排行 檢視全部 表格 下載 CSV"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-print-report.btn.btn-sm.btn-outline-secondary 列印 / 存成 PD"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.8,
+   "dbl": [
+    {
+     "d": 11,
+     "y": 1434,
+     "p": "section#trend-section.lf-card環下",
+     "q": "section#handling-section.lf-card環上",
+     "near": "風險趨勢 表格 下載 CSV"
+    },
+    {
+     "d": 7,
+     "y": 1669,
+     "p": "section#handling-section.lf-card環下",
+     "q": "section#host-section.lf-card環上",
+     "near": "處理進度 處理狀態 已處理 2 處理中 15 未"
+    },
+    {
+     "d": 11,
+     "y": 1984,
+     "p": "section#host-section.lf-card環下",
+     "q": "section#issue-section.lf-card環上",
+     "near": "主機排行 檢視全部 表格 下載 CSV"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-print-report.btn.btn-sm.btn-outline-secondary 列印 / 存成 PD"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /reports?view=effectiveness": {
+  "載入": {
+   "h": 1.6,
+   "dbl": [
+    {
+     "d": 11,
+     "y": 863,
+     "p": "section#eff-buckets-section.lf-card環下",
+     "q": "section#eff-aging-section.lf-card環上",
+     "near": "各時段的處理狀態 表格"
+    },
+    {
+     "d": 7,
+     "y": 1154,
+     "p": "section#eff-aging-section.lf-card環下",
+     "q": "section#eff-recur-section.lf-card環上",
+     "near": "未結案帳齡 未結案 40 0–3 19 4–7 "
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-print-report.btn.btn-sm.btn-outline-secondary 列印 / 存成 PD"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2,
+   "dbl": [
+    {
+     "d": 11,
+     "y": 1150,
+     "p": "section#eff-buckets-section.lf-card環下",
+     "q": "section#eff-aging-section.lf-card環上",
+     "near": "各時段的處理狀態 表格"
+    },
+    {
+     "d": 7,
+     "y": 1440,
+     "p": "section#eff-aging-section.lf-card環下",
+     "q": "section#eff-recur-section.lf-card環上",
+     "near": "未結案帳齡 未結案 40 0–3 19 4–7 "
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-print-report.btn.btn-sm.btn-outline-secondary 列印 / 存成 PD"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /reports?view=category": {
+  "載入": {
+   "h": 1.2,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-print-report.btn.btn-sm.btn-outline-secondary 列印 / 存成 PD"
+    }
+   ],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "類別與時間的問題日熱度表",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 695,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "11/30–12/06",
+      "12/07–12/13",
+      "12/14–12/20",
+      "12/21",
+      "合計"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 1.6,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-disclosure.lf-no-print 更多條件",
+     "q": "button#btn-print-report.btn.btn-sm.btn-outline-secondary 列印 / 存成 PD"
+    }
+   ],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "caption.visually-hidden",
+     "t": "類別與時間的問題日熱度表",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 695,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "11/30–12/06",
+      "12/07–12/13",
+      "12/14–12/20",
+      "12/21",
+      "合計"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /permission-changes": {
+  "載入": {
+   "h": 2.1,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 1640,
+     "p": "tr.lf-row-expandable列下",
+     "q": "div.lf-card環下",
+     "near": "2026-12-20 21:44 UI-WIN-"
+    }
+   ],
+   "uneven": [],
+   "cutN": 5,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 978,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機 (IP)",
+      "帳號",
+      "類別",
+      "異動說明",
+      "狀態"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 10.2,
+   "dbl": [
+    {
+     "d": 13.5,
+     "y": 4532,
+     "p": "tr.lf-row-expandable.lf-row-open列下",
+     "q": "div.p-3.bg-light.rounded上",
+     "near": "2026-12-20 21:44 UI-WIN-"
+    },
+    {
+     "d": 12.5,
+     "y": 4444,
+     "p": "div.p-3.bg-light.rounded下",
+     "q": "tr.lf-row-detail列下",
+     "near": "行為說明： FIN-DB-01 的 Audit "
+    },
+    {
+     "d": 12.5,
+     "y": 4444,
+     "p": "div.p-3.bg-light.rounded下",
+     "q": "td下",
+     "near": "行為說明： FIN-DB-01 的 Audit "
+    },
+    {
+     "d": 12.5,
+     "y": 3240,
+     "p": "div.lf-text-data.border.rounded下",
+     "q": "tr.lf-row-expandable.lf-row-open列下",
+     "near": "???"
+    },
+    {
+     "d": 12.5,
+     "y": 3240,
+     "p": "div.lf-text-data.border.rounded下",
+     "q": "td.lf-perm-summary-col下",
+     "near": "???"
+    },
+    {
+     "d": 14,
+     "y": 8181,
+     "p": "div.p-3.bg-light.rounded下",
+     "q": "div.lf-card環下",
+     "near": "行為說明： UI-WIN-NORMAL 的 AB"
+    }
+   ],
+   "uneven": [],
+   "cutN": 5,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 449,
+     "n": 10
+    },
+    {
+     "s": "table.table.table-sm.mb-0",
+     "mid": 935,
+     "n": 2
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 978,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "主機 (IP)",
+      "帳號",
+      "類別",
+      "異動說明",
+      "狀態"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /audit": {
+  "載入": {
+   "h": 4.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 20
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 628,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "結果",
+      "內容",
+      "來源 IP"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 4.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 20
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 628,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "結果",
+      "內容",
+      "來源 IP"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /runs": {
+  "載入": {
+   "h": 4,
+   "dbl": [
+    {
+     "d": 11,
+     "y": 660,
+     "p": "section#schedule-run-card.lf-card環下",
+     "q": "section#schedule-ai-card.lf-card環上",
+     "near": "取數執行 目前狀態 閒置 下次觸發 排程未啟用 "
+    },
+    {
+     "d": 11,
+     "y": 1023,
+     "p": "section#schedule-ai-card.lf-card環下",
+     "q": "section#prtg-status-card.lf-card環上",
+     "near": "AI 分析 目前狀態 閒置 背景補跑窗口 未設定"
+    },
+    {
+     "d": 2.5,
+     "y": 3217,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card.mb-3環下",
+     "near": "2026-12-07 12-08 — 53 台未"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 6,
+     "dh": 12,
+     "p": "button#runs-export-btn.btn.btn-sm.btn-outline-secondary 匯出分析資料",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 721,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "結論",
+      "PRTG",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 47.5,
+   "dbl": [
+    {
+     "d": 11,
+     "y": 660,
+     "p": "section#schedule-run-card.lf-card環下",
+     "q": "section#schedule-ai-card.lf-card環上",
+     "near": "取數執行 目前狀態 閒置 下次觸發 排程未啟用 "
+    },
+    {
+     "d": 11,
+     "y": 1023,
+     "p": "section#schedule-ai-card.lf-card環下",
+     "q": "section#prtg-status-card.lf-card環上",
+     "near": "AI 分析 目前狀態 閒置 背景補跑窗口 未設定"
+    }
+   ],
+   "uneven": [
+    {
+     "dt": 6,
+     "dh": 12,
+     "p": "button#runs-export-btn.btn.btn-sm.btn-outline-secondary 匯出分析資料",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 16,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 2276,
+     "n": 30
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 721,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 524,
+     "has": 285
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "結論",
+      "PRTG",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "整體工作流",
+      "分析天數",
+      "警告 / 錯誤",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/rules": {
+  "載入": {
+   "h": 6.8,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-help ",
+     "q": "button.lf-chip.active 全部"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 211,
+     "n": 20
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1129,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "規則",
+      "比對",
+      "類別",
+      "嚴重度",
+      "門檻",
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 6.8,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button.lf-help ",
+     "q": "button.lf-chip.active 全部"
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 211,
+     "n": 20
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1129,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "規則",
+      "比對",
+      "類別",
+      "嚴重度",
+      "門檻",
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/hosts": {
+  "載入": {
+   "h": 3.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1325,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "來源",
+      "IP",
+      "OS",
+      "分級",
+      "角色描述",
+      "主機群組",
+      "負責人",
+      "最近回報",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 3.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1325,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "來源",
+      "IP",
+      "OS",
+      "分級",
+      "角色描述",
+      "主機群組",
+      "負責人",
+      "最近回報",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/users": {
+  "載入": {
+   "h": 2.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1030,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "Email",
+      "群組",
+      "上次登入",
+      "接單",
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 2.4,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1030,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "Email",
+      "群組",
+      "上次登入",
+      "接單",
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/groups": {
+  "載入": {
+   "h": 1.6,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 453,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 471,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "狀態",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 1.6,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 453,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 471,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "狀態",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/issue-owners": {
+  "載入": {
+   "h": 2.9,
+   "dbl": [
+    {
+     "d": 2.5,
+     "y": 2309,
+     "p": "tr.lf-row-expandable列下",
+     "q": "section.lf-card環下",
+     "near": "UiFixture-LongSource-xxx"
+    },
+    {
+     "d": 2.5,
+     "y": 2309,
+     "p": "td.lf-minw-lg下",
+     "q": "section.lf-card環下",
+     "near": "UiFixture-LongSource-xxx"
+    }
+   ],
+   "uneven": [],
+   "cutN": 2,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 124,
+     "n": 7
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 940,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1732,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "靜音",
+      "機房結論",
+      "抑制",
+      "不再打擾"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "問題",
+      "負責人",
+      "近期出現（30 天）",
+      "備註",
+      "機房結論",
+      "靜音",
+      "更新"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 12.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 6,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 512,
+     "n": 14
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 173,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 173,
+     "n": 1
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 3273,
+     "n": 2
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 940,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 1732,
+     "has": 325
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 560,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 564,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 564,
+     "has": 253
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 657,
+     "has": 253
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "靜音",
+      "機房結論",
+      "抑制",
+      "不再打擾"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "問題",
+      "負責人",
+      "近期出現（30 天）",
+      "備註",
+      "機房結論",
+      "靜音",
+      "更新"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "操作者",
+      "開始日",
+      "到期日",
+      "理由"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "操作者",
+      "開始日",
+      "到期日",
+      "理由"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "操作者",
+      "開始日",
+      "到期日",
+      "理由"
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "操作者",
+      "開始日",
+      "到期日",
+      "理由"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/imports": {
+  "載入": {
+   "h": 1.4,
+   "dbl": [
+    {
+     "d": 6.8,
+     "y": 842,
+     "p": "div.lf-card.mt-3環上",
+     "q": "tr列下",
+     "near": "匯入紀錄 尚無匯入紀錄 上傳並套用負責人 CSV"
+    }
+   ],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "選擇要上傳的負責人 CSV 檔",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "選擇要上傳的負責人 CSV 檔",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/netiq": {
+  "載入": {
+   "h": 2.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-new-sentinel.btn.btn-sm.btn-primary 新增 Sentine",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 978,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "連線位址",
+      "作業系統",
+      "探索帳密",
+      "主機數",
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 2.5,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-new-sentinel.btn.btn-sm.btn-primary 新增 Sentine",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 978,
+     "has": 325
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "連線位址",
+      "作業系統",
+      "探索帳密",
+      "主機數",
+      "狀態",
+      ""
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/prtg": {
+  "載入": {
+   "h": 2.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.1,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings": {
+  "載入": {
+   "h": 1.8,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.8,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings#ai": {
+  "載入": {
+   "h": 3.6,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-ai-advanced-reset.btn.btn-sm.btn-outline-secondary 還原預設值",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 3.6,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 5,
+     "dh": 10,
+     "p": "button#btn-ai-advanced-reset.btn.btn-sm.btn-outline-secondary 還原預設值",
+     "q": "button.lf-help "
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings#analysis": {
+  "載入": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings#retention": {
+  "載入": {
+   "h": 2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings#health": {
+  "載入": {
+   "h": 7.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 5,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "記憶體指標",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "快取統計",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 223,
+     "n": 6
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 520,
+     "has": 293
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 423,
+     "has": 293
+    },
+    {
+     "s": "table#slow-query-table.table.table-sm.table-hover",
+     "need": 531,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "狀態",
+      "說明",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "條目",
+      "元素",
+      "命中率"
+     ]
+    },
+    {
+     "s": "table#slow-query-table.table.table-sm.table-hover",
+     "hidden": [
+      "操作",
+      "次數",
+      "最大耗時",
+      "最近一次"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 7.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 5,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "記憶體指標",
+     "tip": false
+    },
+    {
+     "s": "caption.visually-hidden",
+     "t": "快取統計",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    },
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 223,
+     "n": 6
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 520,
+     "has": 293
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 423,
+     "has": 293
+    },
+    {
+     "s": "table#slow-query-table.table.table-sm.table-hover",
+     "need": 531,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "狀態",
+      "說明",
+      ""
+     ]
+    },
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "條目",
+      "元素",
+      "命中率"
+     ]
+    },
+    {
+     "s": "table#slow-query-table.table.table-sm.table-hover",
+     "hidden": [
+      "操作",
+      "次數",
+      "最大耗時",
+      "最近一次"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/settings#guard": {
+  "載入": {
+   "h": 2.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.2,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings#mail": {
+  "載入": {
+   "h": 3.5,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 3.5,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /admin/settings#dispatch": {
+  "載入": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 248,
+     "n": 4
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 325,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "範圍與期限"
+     ]
+    }
+   ]
+  },
+  "展開": {
+   "h": 2.3,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "span.visually-hidden",
+     "t": "表格可左右捲動",
+     "tip": false
+    }
+   ],
+   "tall": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "mid": 248,
+     "n": 4
+    }
+   ],
+   "over": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "need": 325,
+     "has": 293
+    }
+   ],
+   "cover": [
+    {
+     "s": "table.table.table-sm.table-hover",
+     "hidden": [
+      "範圍與期限"
+     ]
+    }
+   ]
+  }
+ },
+ "375 /admin/settings#brand": {
+  "載入": {
+   "h": 1.3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 2,
+     "dh": 4,
+     "p": "input#brand-icon-file.form-control ",
+     "q": "button#brand-icon-clear.btn.btn-sm.btn-outline-secondary 移除圖示"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 1.3,
+   "dbl": [],
+   "uneven": [
+    {
+     "dt": 2,
+     "dh": 4,
+     "p": "input#brand-icon-file.form-control ",
+     "q": "button#brand-icon-clear.btn.btn-sm.btn-outline-secondary 移除圖示"
+    }
+   ],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /setup": {
+  "載入": {
+   "h": 4.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 4.9,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 0,
+   "cutNoTip": [],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ },
+ "375 /help/manual": {
+  "載入": {
+   "h": 2.7,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "向說明書提問",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  },
+  "展開": {
+   "h": 2.7,
+   "dbl": [],
+   "uneven": [],
+   "cutN": 1,
+   "cutNoTip": [
+    {
+     "s": "label.visually-hidden",
+     "t": "向說明書提問",
+     "tip": false
+    }
+   ],
+   "tall": [],
+   "over": [],
+   "cover": []
+  }
+ }
+}

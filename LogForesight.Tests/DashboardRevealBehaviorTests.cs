@@ -40,6 +40,7 @@ public class DashboardRevealBehaviorTests
     [InlineData("dashboard收合時strip有collapsed類別且展開移除")]
     [InlineData("todoGroupOrder")]
     [InlineData("silentHostsCardLinkOnlyForMaintain")]
+    [InlineData("myOrdersCardShowsTodoCount")]
     [InlineData("silentHostsCardNonMaintainTitleListsNames")]
     public void 第一排揭露與待處理順序(string caseName)
     {

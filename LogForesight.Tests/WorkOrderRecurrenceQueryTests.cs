@@ -455,10 +455,10 @@ public sealed class WorkOrderRecurrenceQueryTests
         var s = Service(FakeCurrentUser.ForUser(_alice.UserId, new[] { Capability.Handle })).HandlerSummary(_alice.UserId);
 
         Assert.Equal(6, s.ActiveMembers);
-        Assert.Equal(3, s.TodoHosts);        // H1、H2、H4
-        Assert.Equal(2, s.ObservingHosts);   // H3、H6
-        Assert.Equal(1, s.EscalatedHosts);   // H5
-        Assert.Equal(s.ActiveMembers, s.TodoHosts + s.ObservingHosts + s.EscalatedHosts);
+        Assert.Equal(3, s.TodoCases);        // H1、H2、H4
+        Assert.Equal(2, s.ObservingCases);   // H3、H6
+        Assert.Equal(1, s.EscalatedCases);   // H5
+        Assert.Equal(s.ActiveMembers, s.TodoCases + s.ObservingCases + s.EscalatedCases);
     }
 
     [Fact]
@@ -472,8 +472,8 @@ public sealed class WorkOrderRecurrenceQueryTests
         var badge = svc.MyBadge();
         var summary = svc.HandlerSummary(_alice.UserId);
 
-        Assert.Equal((summary.TodoHosts, summary.ObservingHosts, summary.EscalatedHosts), (badge.TodoHosts, badge.ObservingHosts, badge.EscalatedHosts));
-        Assert.Equal((1, 1, 0), (badge.TodoHosts, badge.ObservingHosts, badge.EscalatedHosts));
+        Assert.Equal((summary.TodoCases, summary.ObservingCases, summary.EscalatedCases), (badge.TodoCases, badge.ObservingCases, badge.EscalatedCases));
+        Assert.Equal((1, 1, 0), (badge.TodoCases, badge.ObservingCases, badge.EscalatedCases));
     }
 
     private List<WorkOrderRowDto> TodoList() =>

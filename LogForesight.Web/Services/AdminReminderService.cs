@@ -277,7 +277,7 @@ public sealed class AdminReminderService
         {
             var key = $"handler:{h.UserId}";
             todo.Add(new TodoEntry(ReminderDetailItem.CategoryInactiveHandler, key, "【處理人已停用或暫停接單、名下仍有單】", "位", inactive.Count,
-                $"{h.Name}（{(h.Disabled ? "已停用" : reasons.GetValueOrDefault(h.UserId, "暫停接單"))}）名下還有 {h.ActiveWorkOrders} 張單、{h.ActiveMembers} 台，請改派",
+                $"{h.Name}（{(h.Disabled ? "已停用" : reasons.GetValueOrDefault(h.UserId, "暫停接單"))}）名下還有 {h.ActiveWorkOrders} 張單、{h.ActiveMembers} 件，請改派",
                 days > 0 && IsDue(state, key, today, days)));
         }
 

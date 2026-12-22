@@ -23,7 +23,7 @@
     <div class="lf-toolbar">
         <div class="lf-toolbar__row">
             <div class="lf-toolbar__search">
-                <input type="search" class="form-control form-control-sm" id="rule-search" placeholder="搜尋來源、Event ID、說明" />
+                <input type="search" class="form-control form-control-sm" id="rule-search" aria-label="搜尋規則" placeholder="搜尋來源、Event ID、說明" />
             </div>
             <div class="lf-toolbar__spacer"></div>
             <button type="button" class="btn btn-sm btn-primary" id="btn-new-rule">新增規則</button>
@@ -221,7 +221,7 @@
                             </div>
                         </div>
                         <div class="col-12 d-none" id="rule-prtg-trend-preview-container" data-platform-block="prtg">
-                            <section class="border rounded p-3 mt-3" aria-labelledby="rule-disk-preview-title">
+                            <section class="border rounded p-3 mt-3" aria-labelledby="rule-disk-preview-title" data-lf-view>
                                 <h3 class="h6" id="rule-disk-preview-title">未儲存門檻預覽</h3>
                                 <p class="lf-text-meta mb-2" id="rule-disk-preview-description">預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。</p>
                                 <div class="row g-2 align-items-end">
@@ -375,7 +375,7 @@
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="restore-modal-title">回復為程式內建預設</h5>
+                <h5 class="modal-title" id="restore-modal-title">回復預設</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
             </div>
             <div class="modal-body" id="restore-body"></div>
@@ -392,7 +392,7 @@
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="suppress-modal-title">抑制此規則的告警</h5>
+                <h5 class="modal-title" id="suppress-modal-title">抑制告警</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
             </div>
             <form id="suppress-form">

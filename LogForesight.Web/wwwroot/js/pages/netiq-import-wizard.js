@@ -9,7 +9,9 @@
 
 import { api } from '../core/api.js';
 import { pollWhile } from '../core/async-guards.js';
-import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad, button } from '../core/ui.js';
+import { clearModalGuard } from '../core/modal-guard.js';
+import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad, button, checkboxList } from '../core/ui.js';
+import { prefill } from '../core/form-assist.js';
 import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
@@ -67,6 +69,7 @@ function renderScanPicker(allSentinels) {
     const select = document.createElement('select');
     select.className = 'form-select lf-maxw-md';
     select.id = 'scan-sentinel-select';
+    select.setAttribute('aria-label', 'Sentinel');
     for (const sentinel of discoverableSentinels) {
         select.appendChild(new Option(sentinel.name, sentinel.name));
     }
@@ -78,6 +81,7 @@ function renderScanPicker(allSentinels) {
     subnetInput.type = 'text';
     subnetInput.className = 'form-control lf-maxw-md';
     subnetInput.id = 'scan-subnet-input';
+    subnetInput.setAttribute('aria-label', '網段');
     subnetInput.placeholder = '網段，例：192.168.0';
     row.appendChild(subnetInput);
 
@@ -87,6 +91,7 @@ function renderScanPicker(allSentinels) {
     // 固定上限而截斷最長的選項文字（「每段 254 台（預設）」）。改用 auto 交給瀏覽器算，
     // 換字型或使用者放大字級都不會再截斷，不必回頭調魔術數字。
     granularitySelect.id = 'scan-granularity-select';
+    granularitySelect.setAttribute('aria-label', '掃描分段大小');
     granularitySelect.appendChild(new Option('每段 254 台（預設）', '24', true, true));
     granularitySelect.appendChild(new Option('每段 62 台（最細）', '26'));
     row.appendChild(granularitySelect);
@@ -94,6 +99,7 @@ function renderScanPicker(allSentinels) {
     const concurrencySelect = document.createElement('select');
     concurrencySelect.className = 'form-select w-auto';
     concurrencySelect.id = 'scan-concurrency-select';
+    concurrencySelect.setAttribute('aria-label', '同時查詢數');
     concurrencySelect.appendChild(new Option('單一查詢（預設）', '1', true, true));
     concurrencySelect.appendChild(new Option('同時 2 個查詢', '2'));
     concurrencySelect.appendChild(new Option('同時 3 個查詢', '3'));
@@ -429,7 +435,8 @@ function renderWizardPane() {
     }
 }
 
-function renderImportDone(result) {
+/** grants：匯入後的授權結果（grantImportedGroups 的回傳） */
+function renderImportDone(result, { granted, failed, noTarget, failReason }) {
     const summary = document.createElement('p');
     summary.className = 'mb-2';
     summary.textContent = `已匯入 ${result.importedCount} 台，分入 ${result.groupCount} 個群組（未分組 ${result.ungroupedCount} 台）`;
@@ -437,15 +444,21 @@ function renderImportDone(result) {
     const detail = wizardNote(`新增 ${result.added}、更新 ${result.updated}` +
         (result.revived > 0 ? `、復活 ${result.revived}` : '') + '。既有主機的群組維持原樣。');
 
-    const next = document.createElement('p');
-    next.className = 'mb-0';
-    next.append('下一步：');
-    const link = document.createElement('a');
-    link.href = appUrl('/admin/groups');
-    link.textContent = '設定群組授權';
-    next.append(link, '——讓部門使用者看得到這些主機。');
+    const access = [];
+    if (granted.length > 0) access.push(statusNote('success', `已授權使用者群組「${granted.join('、')}」檢視這次選的主機群組。`));
+    if (failed.length > 0) access.push(statusNote('error', `已匯入，但授權未完成：使用者群組「${failed.join('、')}」還看不到這些主機。${failReason ? `原因：${failReason}` : ''}`));
 
-    wizardDonePane.replaceChildren(summary, detail, next);
+    if (noTarget.length > 0) access.push(statusNote('warning', `沒有授權使用者群組「${noTarget.join('、')}」：這批主機都沒有分組，只有 admin 看得到。`));
+
+    const next = document.createElement('p');
+    next.className = 'mb-0 mt-2';
+    const link = document.createElement('a');
+    link.href = appUrl('/admin/groups') + '#access';
+    link.textContent = '設定群組授權';
+    if (granted.length > 0 && failed.length === 0) next.append('要調整請到「', link, '」。');
+    else next.append('下一步：', link, '——讓部門使用者看得到這些主機。');
+
+    wizardDonePane.replaceChildren(summary, detail, ...access, next);
 }
 
 function wizardAdvanceToGroups() {
@@ -462,6 +475,7 @@ async function wizardSubmitImport() {
     const selectedIps = selectedWizardIps();
     const groupAssignments = collectGroupAssignments();
     if (!groupAssignments) return;
+    const userGroups = selectedAccessGroups();
 
     const restore = withBusy(wizardPrimaryButton, '匯入中');
     try {
@@ -472,10 +486,13 @@ async function wizardSubmitImport() {
             os: document.getElementById('wizard-os').value,
             tier: document.getElementById('wizard-tier').value
         });
-        toast(`已匯入 ${result.importedCount} 台`, 'success');
-        renderImportDone(result);
+        const access = await grantImportedGroups(userGroups, result.assignedGroupIds);
+        if (access.failed.length > 0) toast('已匯入，但授權未完成', 'warning');
+        else toast(`已匯入 ${result.importedCount} 台`, 'success');
+        renderImportDone(result, access);
         wizardPane = 'done';
         renderWizardPane();
+        clearModalGuard(document.getElementById('netiq-wizard-modal'));   // 已匯入、視窗還開著：關閉時不再問要不要放棄
         // 匯入會改變主機數，Sentinel 清單（含主機數欄）要跟著更新——由 netiq.js 重載，
         // 它會在完成後回頭呼叫 refreshScanPicker
         await onSentinelsChanged?.();
@@ -485,6 +502,34 @@ async function wizardSubmitImport() {
     } finally {
         restore();
     }
+}
+
+/** 勾選要授權的使用者群組：[{ id, name }] */
+function selectedAccessGroups() {
+    return Array.from(document.querySelectorAll('#wizard-access-checks input:checked'))
+        .map(box => ({ id: box.value, name: accessGroupNames.get(box.value) }));
+}
+
+/**
+ * 匯入成功後逐一授權：端點是增減式的，只送 grant 就不會動到既有授權。
+ * 一個群組失敗不影響其他群組，也不影響已完成的匯入；結果由完成畫面說明。
+ */
+async function grantImportedGroups(userGroups, assignedGroupIds) {
+    const granted = [];
+    const failed = [];
+    let failReason = '';   // 請求不出 toast（silent），原因寫在完成畫面
+    // 全部選「未分組」就沒有主機群組可以授權：勾過的群組要說明，不能默默略過
+    if (assignedGroupIds.length === 0) return { granted, failed, noTarget: userGroups.map(group => group.name) };
+    for (const group of userGroups) {
+        try {
+            await api.put(`/api/admin/access/${group.id}`, { grant: assignedGroupIds }, { silent: true });
+            granted.push(group.name);
+        } catch (error) {
+            failed.push(group.name);
+            failReason ||= error?.message || '';
+        }
+    }
+    return { granted, failed, noTarget: [], failReason };
 }
 
 // ── 精靈步驟 2：網段主機勾選（掃描結果） ─────────────────────────────────────
@@ -513,6 +558,7 @@ function renderSubnetSelection() {
         const segBox = document.createElement('input');
         segBox.type = 'checkbox';
         segBox.className = 'form-check-input me-2';
+        segBox.setAttribute('aria-label', `選取網段 ${subnet.cidr}`);
         segBox.addEventListener('click', e => e.stopPropagation());
         segBox.addEventListener('change', () => {
             for (const box of details.querySelectorAll('input.lf-wizard-host:not(:disabled)')) box.checked = segBox.checked;
@@ -551,6 +597,7 @@ function wizardHostRow(host) {
     box.type = 'checkbox';
     box.className = 'form-check-input lf-wizard-host flex-shrink-0';
     box.dataset.ip = host.ipAddress;
+    box.setAttribute('aria-label', `選取 ${host.ipAddress} ${host.hostName}`);
     // 新主機與可復活的預設勾選；使用中的既有主機預設不勾（再勾＝更新歸屬）
     box.checked = host.orphanOverlap || (!host.exists);
     box.addEventListener('change', updateSubnetSelectionHint);
@@ -590,11 +637,15 @@ function updateSubnetSelectionHint() {
 
 // ── 精靈步驟 3：網段群組指派（只影響本次新增的主機，定案 8） ─────────────────
 
+let accessGroupNames = new Map();   // 使用者群組 id（字串）→ 名稱
+
 async function renderGroupAssignment() {
     const container = document.getElementById('wizard-group-assign');
     container.replaceChildren(wizardNote('載入群組清單中…'));
 
-    const hostGroups = await api.get('/api/admin/host-groups');
+    // 授權矩陣一次帶回主機群組與「要靠授權才看得到主機」的使用者群組
+    const { hostGroups, userGroups } = await api.get('/api/admin/access');
+    renderAccessChecks(userGroups);
     const selected = new Set(selectedWizardIps());
     container.replaceChildren();
 
@@ -615,11 +666,16 @@ async function renderGroupAssignment() {
         selectCol.className = 'col-4';
         const select = document.createElement('select');
         select.className = 'form-select form-select-sm lf-wizard-group-mode';
-        select.appendChild(new Option('未分組（僅 admin 可見）', 'skip', true, true));
-        for (const group of hostGroups) {
+        select.setAttribute('aria-label', `${subnet.cidr} 的群組指派`);
+        // 已有群組時不預選：猜錯會把主機放進別人的群組，漏選會變成沒人看得到。
+        // 沒有群組時第一個選項就是「建立新群組」，由下拉選單預設選取
+        if (hostGroups.some(g => g.active)) select.appendChild(new Option('請選擇…', '', true, true));
+        // 停用的群組不能授權，也不該再放新主機
+        for (const group of hostGroups.filter(g => g.active)) {
             select.appendChild(new Option(group.groupName, `existing:${group.groupId}`));
         }
         select.appendChild(new Option('＋ 建立新群組…', 'new'));
+        select.appendChild(new Option('未分組（僅 admin 可見）', 'skip'));
         selectCol.appendChild(select);
         row.appendChild(selectCol);
 
@@ -627,13 +683,16 @@ async function renderGroupAssignment() {
         inputCol.className = 'col-4';
         const newNameInput = document.createElement('input');
         newNameInput.type = 'text';
-        newNameInput.className = 'form-control form-control-sm lf-wizard-group-new d-none';
+        newNameInput.setAttribute('aria-label', `${subnet.cidr} 的新群組名稱`);
+        newNameInput.className = 'form-control form-control-sm lf-wizard-group-new';
         newNameInput.placeholder = '新群組名稱';
         inputCol.appendChild(newNameInput);
+        prefill(newNameInput, subnet.cidr);
+        inputCol.classList.toggle('d-none', select.value !== 'new');
         row.appendChild(inputCol);
 
         select.addEventListener('change', () => {
-            newNameInput.classList.toggle('d-none', select.value !== 'new');
+            inputCol.classList.toggle('d-none', select.value !== 'new');
             clearAssignmentError(row);
         });
         newNameInput.addEventListener('input', () => clearAssignmentError(row));
@@ -646,6 +705,14 @@ async function renderGroupAssignment() {
     }
 }
 
+function renderAccessChecks(userGroups) {
+    const active = userGroups.filter(g => g.active);
+    accessGroupNames = new Map(active.map(g => [String(g.userGroupId), g.userGroupName]));
+    checkboxList(document.getElementById('wizard-access-checks'),
+        active.map(g => ({ id: g.userGroupId, label: g.userGroupName, checked: false })),
+        '還沒有一般使用者的部門群組；匯入後可到「群組與授權」建立並授權。');
+}
+
 function clearAssignmentError(row) {
     for (const el of row.querySelectorAll('select, input')) clearFieldError(el);
 }
@@ -655,7 +722,7 @@ function markAssignmentError(row, field, message) {
 }
 
 /**
- * 收集各網段的群組指派；任一列不合（新群組沒填名稱、既有群組沒選到）就標出欄位、
+ * 收集各網段的群組指派；任一列不合（沒選、新群組沒填名稱）就標出欄位、
  * 捲到並 focus 第一個錯誤列，回傳 null 不送出——不再把它默默改成未分組。
  */
 function collectGroupAssignments() {
@@ -667,14 +734,12 @@ function collectGroupAssignments() {
         const mode = select.value;
         const assignment = { cidr: row.dataset.cidr, mode: 'skip' };
 
-        if (mode.startsWith('existing:')) {
-            const groupId = Number(mode.split(':')[1]);
-            if (!(groupId > 0)) {
-                markAssignmentError(row, select, '請選擇群組');
-                firstInvalid ??= select;
-            }
+        if (mode === '') {
+            markAssignmentError(row, select, '請選擇群組；不想分組請選「未分組」');
+            firstInvalid ??= select;
+        } else if (mode.startsWith('existing:')) {
             assignment.mode = 'existing';
-            assignment.hostGroupId = groupId;
+            assignment.hostGroupId = Number(mode.split(':')[1]);
         } else if (mode === 'new') {
             const input = row.querySelector('.lf-wizard-group-new');
             const name = input.value.trim();

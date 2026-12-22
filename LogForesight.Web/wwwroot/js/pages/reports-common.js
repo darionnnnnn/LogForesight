@@ -29,13 +29,8 @@ export function searchWithView(search, view) {
     return query ? `?${query}` : '';
 }
 
-/** 起訖日期檢查（起日晚於迄日、含首尾超過 366 天）：沒問題回 null，有問題回要給使用者看的訊息；與後端同口徑 */
-export function rangeProblem(from, to) {
-    if (!from || !to) return null;
-    if (from > to) return '起日不可晚於迄日，請調整日期範圍';
-    const days = Math.round((new Date(to) - new Date(from)) / 86400000) + 1;
-    return days > 366 ? '查詢區間不可超過 366 天，請縮小範圍' : null;
-}
+/** 報表的查詢區間上限（含首尾），與後端同值 */
+export const REPORT_MAX_DAYS = 366;
 
 // ── 分桶標籤（後端依期間長度分日／週／月桶，見 ReportBucketing）────────────────
 

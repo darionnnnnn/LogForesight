@@ -127,10 +127,10 @@ const cases = {
         let applied = 0;
         const m = openReply(loaded, {
             picker: { load: src.load },
-            submit: async (payload, picked) => { calls.push({ kind: 'submit', payload, picked }); return { cases: 2, workOrderClosed: false }; },
+            submit: async (payload, picked) => { calls.push({ kind: 'submit', payload, picked }); return { hosts: 2, cases: 2, workOrderClosed: false }; },
             followUp: {
-                remaining: async () => 3,
-                submitRest: async payload => { calls.push({ kind: 'rest', payload }); return { cases: 3, workOrderClosed: true }; }
+                remaining: async () => ({ hosts: 3, cases: 3 }),
+                submitRest: async payload => { calls.push({ kind: 'rest', payload }); return { hosts: 3, cases: 3, workOrderClosed: true }; }
             },
             onApplied: () => { applied++; }
         });
@@ -151,6 +151,7 @@ const cases = {
         assert.equal(hidden(m.panel), true);
         assert.equal(hidden(m.toggle), true, '續問時不再提供切換部分主機');
         assert.equal(m.submitBtn.disabled, true);
+        assert.equal(loaded.env.cleared, 1, '上一步已寫入、這一步還沒填：關閉保護重新起算');
 
         m.pick('resolved');
         await m.send();
@@ -169,8 +170,8 @@ const cases = {
             const m = openReply(loaded, {
                 picker: picking ? { load: src.load } : undefined,
                 partialTarget,
-                submit: async () => ({ cases: 1, workOrderClosed }),
-                followUp: { remaining: async () => { counts.remaining++; return remaining; }, submitRest: async () => ({}) }
+                submit: async () => ({ hosts: 1, cases: 1, workOrderClosed }),
+                followUp: { remaining: async () => { counts.remaining++; return { hosts: remaining, cases: remaining }; }, submitRest: async () => ({}) }
             });
             if (picking) {
                 m.toggle.click();
@@ -249,7 +250,7 @@ const cases = {
     async restSectionShowsForClosedPartialReply() {
         const src = memberSource(5);
         const loaded = loadReplyModule();
-        const m = openReply(loaded, { picker: { load: src.load }, followUp: { remaining: async () => 3, submitRest: async () => ({}) } });
+        const m = openReply(loaded, { picker: { load: src.load }, followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) } });
         const box = byId(m.body, 'wo-reply-rest');
         assert.equal(hidden(box), true, '整單模式沒有這一段');
         m.toggle.click();
@@ -284,6 +285,58 @@ const cases = {
         assert.equal(hidden(byId(noFollow.body, 'wo-reply-rest')), true, '沒有 followUp 不出現');
     },
 
+    // 每台不只一個問題：台與件不同時兩個都寫，其餘台數向伺服器問；送出鈕與標題一致
+    async hostsAndCasesAreBothNamedWhenTheyDiffer() {
+        // 3 台各 2 件
+        const items = Array.from({ length: 6 }, (_, i) => ({
+            caseId: `c${i + 1}`, hostName: `SRV-${Math.floor(i / 2) + 1}`, status: 'in_progress', closedAt: null
+        }));
+        const asked = [];
+        const loaded = loadReplyModule();
+        const m = openReply(loaded, {
+            aiContext: { hostCount: 3 }, cases: 6, targetText: '全部進行中主機（3 台、6 件）',
+            picker: { load: async ({ page, pageSize }) => ({ items, total: 6, page, pageSize }) },
+            followUp: {
+                remaining: async () => ({ hosts: 3, cases: 4 }),
+                restScope: async ids => { asked.push([...ids].sort()); return { hosts: 3, cases: 6 - ids.length }; },
+                submitRest: async () => ({})
+            }
+        });
+        m.pick('resolved');
+        assert.equal(textOf(m.submitBtn), '結案 3 台、6 件');
+        m.toggle.click();
+        await settle();
+        await tick(rowChecks(m.body)[0]);
+        await tick(rowChecks(m.body)[2]);
+        await settle();
+        assert.deepEqual(asked.at(-1), ['c1', 'c3']);
+        assert.equal(textOf(m.panel.find(n => n.id === 'wo-reply-pick-count')), '已選 2 件', '每台不只一件時面板以件計');
+        assert.equal(textOf(byId(m.body, 'wo-reply-rest-label')), '其餘 3 台、4 件一起設為…（選填）');
+        assert.ok(m.hintText().includes('選取的 2 台主機'), m.hintText());
+        assert.equal(textOf(m.submitBtn), '結案 2 台', '兩台各勾一件：台與件相同只寫台');
+    },
+
+    // 其餘也結案時，送出鈕寫整個對象的台與件
+    async restClosedButtonNamesWholeTarget() {
+        const items = Array.from({ length: 4 }, (_, i) => ({
+            caseId: `c${i + 1}`, hostName: `SRV-${Math.floor(i / 2) + 1}`, status: 'in_progress', closedAt: null
+        }));
+        const loaded = loadReplyModule();
+        const m = openReply(loaded, {
+            aiContext: { hostCount: 2 }, cases: 4,
+            picker: { load: async ({ page, pageSize }) => ({ items, total: 4, page, pageSize }) },
+            followUp: { remaining: async () => ({ hosts: 2, cases: 3 }), restScope: async () => ({ hosts: 2, cases: 3 }), submitRest: async () => ({}) }
+        });
+        m.toggle.click();
+        await settle();
+        await tick(rowChecks(m.body)[0]);
+        m.pick('resolved');
+        await settle();
+        const restChip = all(byId(m.body, 'wo-reply-rest-status')).find(n => n.dataset?.restStatus === 'resolved');
+        await fire(restChip, 'click');
+        assert.equal(textOf(m.submitBtn), '結案 2 台、4 件');
+    },
+
     // 選其餘＝觀察中後送出：先送勾選的、再以 submitRest 送其餘；兩次都成功才關閉、一則合併訊息
     async restChosenSendsBothRequestsThenCloses() {
         const src = memberSource(5);
@@ -292,10 +345,10 @@ const cases = {
         let applied = 0;
         const m = openReply(loaded, {
             picker: { load: src.load },
-            submit: async (payload, picked, context) => { calls.push({ kind: 'submit', payload, picked, context }); return { cases: 2 }; },
+            submit: async (payload, picked, context) => { calls.push({ kind: 'submit', payload, picked, context }); return { hosts: 2, cases: 2 }; },
             followUp: {
-                remaining: async () => 3,
-                submitRest: async (payload, context) => { calls.push({ kind: 'rest', payload, context }); return { cases: 3 }; }
+                remaining: async () => ({ hosts: 3, cases: 3 }),
+                submitRest: async (payload, context) => { calls.push({ kind: 'rest', payload, context }); return { hosts: 3, cases: 3 }; }
             },
             onApplied: () => { applied++; }
         });
@@ -331,8 +384,8 @@ const cases = {
         const calls = [];
         const m = openReply(loaded, {
             picker: { load: src.load },
-            submit: async (payload, picked, context) => { calls.push({ kind: 'submit', context }); return { cases: 2 }; },
-            followUp: { remaining: async () => 3, submitRest: async () => { calls.push({ kind: 'rest' }); return {}; } }
+            submit: async (payload, picked, context) => { calls.push({ kind: 'submit', context }); return { hosts: 2, cases: 2 }; },
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => { calls.push({ kind: 'rest' }); return {}; } }
         });
         m.toggle.click();
         await settle();
@@ -357,8 +410,8 @@ const cases = {
         let applied = 0;
         const m = openReply(loaded, {
             picker: { load: src.load },
-            submit: async () => ({ cases: 2 }),
-            followUp: { remaining: async () => 3, submitRest: async () => { throw Object.assign(new Error('伺服器忙碌'), { status: 500 }); } },
+            submit: async () => ({ hosts: 2, cases: 2 }),
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => { throw Object.assign(new Error('伺服器忙碌'), { status: 500 }); } },
             onApplied: () => { applied++; }
         });
         m.toggle.click();
@@ -378,6 +431,7 @@ const cases = {
         assert.deepEqual(m.active(), ['observing'], '保留使用者選的其餘結論');
         assert.equal(m.due.value, picked, '保留日期');
         assert.equal(m.note.value, '說明', '保留說明');
+        assert.equal(loaded.env.cleared, 0, '還有沒送出的內容：關閉保護不重新起算');
         assert.ok(loaded.env.toasts.some(t => t.type === 'danger'), '顯示錯誤');
         assert.equal(hidden(byId(m.body, 'wo-reply-rest')), true, '舊的其餘區收起');
         // 直接再送一次：走既有 rest 模式的送出
@@ -390,8 +444,8 @@ const cases = {
         const loaded = loadReplyModule();
         const m = openReply(loaded, {
             picker: { load: src.load },
-            submit: async () => ({ cases: 1 }),
-            followUp: { remaining: async () => 3, submitRest: async () => ({}) }
+            submit: async () => ({ hosts: 1, cases: 1 }),
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) }
         });
         const slot = () => byId(m.body, 'wo-reply-status-required-slot');
         const check = label => {
@@ -427,7 +481,7 @@ const cases = {
     async memberEmptyStateTexts() {
         const fn = extract(read('pages', 'work-order-detail.js'), 'function memberEmptyState(');
         const run = new Function(`${fn}\nreturn memberEmptyState;`)();
-        assert.equal(run('active', '', { closed: 5 }).title, '沒有進行中的主機（已結案 5 台）');
+        assert.equal(run('active', '', { closed: 5 }).title, '沒有進行中的主機（已結案 5 件）');
         assert.equal(run('active', '', { closed: 0 }).title, '沒有進行中的主機');
         assert.equal(run('active', '', undefined).title, '沒有進行中的主機');
         assert.equal(run('active', 'SRV-X', { closed: 5 }).title, '沒有符合條件的主機', '有主機名篩選一律是沒有符合條件');
@@ -537,7 +591,7 @@ return { renderMembers, selection, page: () => memberPage };`);
     // 其餘選到不處理類：同款後果說明（複數／單數、30 天解除），收起或取消選擇時一起隱藏
     async restNoFixNoteFollowsRestChoice() {
         const loaded = loadReplyModule();
-        const m = openReply(loaded, { picker: { load: memberSource(5).load }, followUp: { remaining: async () => 3, submitRest: async () => ({}) } });
+        const m = openReply(loaded, { picker: { load: memberSource(5).load }, followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) } });
         const note = () => byId(m.body, 'wo-reply-rest-no-fix-note');
         const restChip = status => nodes(byId(m.body, 'wo-reply-rest-status'), n => n.dataset?.restStatus === status)[0];
         m.toggle.click();
@@ -559,7 +613,7 @@ return { renderMembers, selection, page: () => memberPage };`);
         assert.equal(hidden(note()), true, '其餘區收起（主結論改成非結案類）：一起隱藏');
 
         // 其餘剩 1 台＝單數說法；整批 30 天解除
-        const one = openReply(loadReplyModule(), { picker: { load: memberSource(2).load }, dismissalReleases: true, followUp: { remaining: async () => 1, submitRest: async () => ({}) } });
+        const one = openReply(loadReplyModule(), { picker: { load: memberSource(2).load }, dismissalReleases: true, followUp: { remaining: async () => ({ hosts: 1, cases: 1 }), submitRest: async () => ({}) } });
         one.toggle.click();
         await settle();
         await tick(rowChecks(one.body)[0]);
@@ -616,7 +670,7 @@ return { renderMembers, selection, page: () => memberPage };`);
         let rejected = 0;
         const m = openReply(loaded, {
             picker: { load },
-            followUp: { remaining: async () => 0, submitRest: async () => ({}) },
+            followUp: { remaining: async () => ({ hosts: 0, cases: 0 }), submitRest: async () => ({}) },
             submit: async () => { throw Object.assign(new Error('主機 SRV-001 已不是交辦單 7 的進行中成員'), { status: 400 }); },
             onRejected: () => { rejected++; }
         });
@@ -656,8 +710,8 @@ return { renderMembers, selection, page: () => memberPage };`);
             const applied = [];
             const m = openReply(loaded, {
                 picker: { load: memberSource(5).load }, onNext: p => nexts.push(p), onApplied: info => applied.push(info),
-                submit: async () => ({ cases: 2, workOrderClosed: false }),
-                followUp: { remaining: async () => remaining, submitRest: async () => ({}) }
+                submit: async () => ({ hosts: 2, cases: 2, workOrderClosed: false }),
+                followUp: { remaining: async () => ({ hosts: remaining, cases: remaining }), submitRest: async () => ({}) }
             });
             if (partial) {
                 m.toggle.click();

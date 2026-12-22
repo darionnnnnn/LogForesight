@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using LogForesight.Core.Models;
 using LogForesight.Core.Persistence;
 using LogForesight.Web.Configuration;
@@ -6,11 +7,11 @@ using LogForesight.Web.Models.Dto;
 namespace LogForesight.Web.Services;
 
 /// <summary>
-/// 首次啟動精靈的就緒度判定（回饋十八輪批次H，「/setup」頁；五十輪擴充為十步）：把 /api/health/detail 已有的
+/// 首次啟動精靈的就緒度判定（「/setup」頁，十一步）：把 /api/health/detail 已有的
 /// 部分狀態（儲存體）與其餘散落各處的設定狀態彙整成一份 checklist，一眼看出「還缺什麼」。
 ///
 /// **與 /api/health/detail 刻意分開**：那支 API 回答「現在健康嗎」（六大塊，含慢操作／
-/// 遷移進度等維運訊號），這支回答「設好了嗎」（十個一次性設定步驟），關注點不同，硬併會讓
+/// 遷移進度等維運訊號），這支回答「設好了嗎」（十一個一次性設定步驟），關注點不同，硬併會讓
 /// health/detail 更難用（那支已經 90% 內容沒有 UI 消費）。
 ///
 /// 混合制：「完成」全部自動判定（讀現成 store，不新增探測邏輯），「跳過」由使用者手動決定
@@ -31,6 +32,7 @@ public class SetupReadinessService
     private readonly WebAppSettings _webSettings;
     private readonly PrtgStructureSyncStatusStore _prtgSyncStatus;
     private readonly IAiProbeService _aiProbe;
+    private readonly DispatchReadinessService _dispatch;
 
     public SetupReadinessService(
         HealthService health,
@@ -44,7 +46,8 @@ public class SetupReadinessService
         SetupWizardStateStore state,
         WebAppSettings webSettings,
         PrtgStructureSyncStatusStore prtgSyncStatus,
-        IAiProbeService aiProbe)
+        IAiProbeService aiProbe,
+        DispatchReadinessService dispatch)
     {
         _health = health;
         _identity = identity;
@@ -58,6 +61,7 @@ public class SetupReadinessService
         _webSettings = webSettings;
         _prtgSyncStatus = prtgSyncStatus;
         _aiProbe = aiProbe ?? throw new ArgumentNullException(nameof(aiProbe));
+        _dispatch = dispatch;
     }
 
     public Task<AiProbeResult> RefreshProbeAsync(CancellationToken ct = default) =>
@@ -96,7 +100,23 @@ public class SetupReadinessService
         public required bool LegacyAiConfigured { get; init; }
         public required bool ScheduleEnabled { get; init; }
         public required bool ScheduleConfigured { get; init; }
+
+        /// <summary>
+        /// 派工條件中不通過的項目。延後到真的要判定才算：它要建候選人快照（查進行中的單、算每人看得到的主機），
+        /// 而狀態端點每次管理員開頁都會讀；已跳過這一步的站台不付這個成本。
+        /// </summary>
+        public required Lazy<List<DispatchReadinessItemDto>> DispatchMissing { get; init; }
     }
+
+    /// <summary>步驟清單版本（<see cref="SetupWizardState.StepsVersion"/>）：加步驟時加一，並在 <see cref="MigrateSteps"/> 處理既有站台。</summary>
+    private const int CurrentStepsVersion = 3;
+
+    private const string DispatchStepId = "dispatch";
+
+    /// <summary>「處理人員與派工」的完成條件：<see cref="DispatchReadinessService"/> 的這三項都通過，而且不是每台主機都沒有群組
+    /// （全部未分組時沒有主機群組可判定，「主機群組都有派工池看得到」會成立，但派工池其實一台都看不到）。</summary>
+    private static readonly FrozenSet<string> DispatchItemIds =
+        new[] { "no-pool", "host-group-no-pool", "auto-dispatch-off" }.ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly IReadOnlyList<StepMetadata> StepDefinitions = new[]
     {
@@ -143,12 +163,19 @@ public class SetupReadinessService
         new StepMetadata("ai", "AI 服務", "/admin/settings#ai",
             _ => true,
             ctx => ctx.AiConfigured,
-            _ => "AI 服務探活成功，可正常提供白話摘要。", ctx => ctx.AiProbeDetail),
+            _ => "AI 服務連線測試成功，可正常提供白話摘要。", ctx => ctx.AiProbeDetail),
 
         new StepMetadata("schedule", "排程啟用", "/runs#settings",
             _ => true,
             ctx => ctx.ScheduleConfigured,
-            _ => "排程已啟用且設有執行窗口，將自動定時執行分析。", _ => "排程尚未啟用或未設定執行窗口，僅能於「排程作業」頁手動立即執行。")
+            _ => "排程已啟用且設有執行窗口，將自動定時執行分析。", _ => "排程尚未啟用或未設定執行窗口，僅能於「排程作業」頁手動立即執行。"),
+
+        // 沒有單一目標頁：缺的每一項各帶自己的說明與連結（SetupStepDto.Missing）
+        new StepMetadata(DispatchStepId, "處理人員與派工", null,
+            _ => true,
+            ctx => ctx.DispatchMissing.Value.Count == 0,
+            _ => "有可接單的處理人、主機群組都有人看得到，夜間分析後會自動派工。",
+            ctx => $"還沒達成：{string.Join("、", ctx.DispatchMissing.Value.Select(i => i.Title))}。")
     };
 
     private static readonly Dictionary<string, StepMetadata> StepDefinitionsById =
@@ -169,46 +196,19 @@ public class SetupReadinessService
         var state = _state.Get();
         var evalCtx = BuildEvaluationContext();
 
-        if (state.StepsVersion < 2)
+        if (state.StepsVersion < CurrentStepsVersion)
         {
-            var oldSevenDoneOrSkipped = OldSevenStepIds.All(id =>
-            {
-                var def = StepDefinitionsById[id];
-                // 升級判斷必須沿用舊七步當時的完成口徑。舊版排程只看 Enabled；舊版 AI 只看 AiBaseUrl；
-                // 若改用新版「至少一個窗口」或「實際探活」，原本已全部完成的站台會被誤判成未完成，
-                // 進而在升級後突然顯示三個新增步驟。
-                var legacyDone = id == "schedule"
-                    ? evalCtx.ScheduleEnabled
-                    : (id == "ai" ? evalCtx.LegacyAiConfigured : def.IsDone(evalCtx));
-                return legacyDone || (def.CanSkip(_webSettings) && state.SkippedSteps.Contains(id));
-            });
-
-            bool shouldMigrate = state.Hidden || oldSevenDoneOrSkipped;
-
-            _state.Update(s =>
-            {
-                s.StepsVersion = 2;
-                if (shouldMigrate)
-                {
-                    foreach (var id in NewThreeStepIds)
-                    {
-                        var def = StepDefinitionsById[id];
-                        if (!def.IsDone(evalCtx) && def.CanSkip(_webSettings))
-                        {
-                            s.SkippedSteps.Add(id);
-                        }
-                    }
-                }
-            });
-
+            MigrateSteps(state, evalCtx);
             state = _state.Get();
         }
 
         var steps = StepDefinitions.Select(def =>
         {
             bool canSkip = def.CanSkip(_webSettings);
-            bool done = def.IsDone(evalCtx);
             bool skipped = canSkip && state.SkippedSteps.Contains(def.Id);
+            // 派工步驟跳過後就不再判定（理由見 DispatchMissing）；其餘步驟跳過後做完了仍顯示已完成
+            bool dispatchSkipped = skipped && def.Id == DispatchStepId;
+            bool done = !dispatchSkipped && def.IsDone(evalCtx);
             bool checking = def.Id == "ai" && !done && evalCtx.AiChecking;
             return new SetupStepDto
             {
@@ -217,7 +217,9 @@ public class SetupReadinessService
                 Done = done,
                 Skipped = skipped,
                 CanSkip = canSkip,
-                Detail = done ? def.DoneDetail(evalCtx) : def.NotDoneDetail(evalCtx),
+                Detail = dispatchSkipped ? "已跳過，不檢查派工條件；要在這裡設定請取消跳過。"
+                    : done ? def.DoneDetail(evalCtx) : def.NotDoneDetail(evalCtx),
+                Missing = def.Id == DispatchStepId && !skipped ? evalCtx.DispatchMissing.Value : new(),
                 Checking = checking,
                 TargetUrl = def.TargetUrl
             };
@@ -229,6 +231,45 @@ public class SetupReadinessService
             AllSettled = steps.All(s => s.Done || s.Skipped),
             Hidden = state.Hidden
         };
+    }
+
+    /// <summary>
+    /// 步驟清單升級：精靈已完成或已隱藏的站台自動略過新增的步驟，不再跳出提示；做到一半的照常列出。
+    /// 「已完成」以該站台當時的步驟清單判定。
+    /// </summary>
+    private void MigrateSteps(SetupWizardState state, SetupEvaluationContext evalCtx)
+    {
+        var isSevenSteps = state.StepsVersion < 2;
+        var newStepIds = isSevenSteps ? NewThreeStepIds.Append(DispatchStepId) : new[] { DispatchStepId };
+        var previousStepIds = isSevenSteps
+            ? OldSevenStepIds
+            : StepDefinitions.Select(d => d.Id).Where(id => id != DispatchStepId);
+
+        // AI 以「設有位址」判定，不看探測：升級後第一次讀取時還沒有探測結果，看探測會把已完成的站台誤判成做到一半。
+        // 七步版的排程只要求啟用，不要求執行窗口。
+        bool WasSettled(string id)
+        {
+            var def = StepDefinitionsById[id];
+            var done = id switch
+            {
+                "ai" => evalCtx.AiConfigured || evalCtx.LegacyAiConfigured,
+                "schedule" when isSevenSteps => evalCtx.ScheduleEnabled,
+                _ => def.IsDone(evalCtx)
+            };
+            return done || (def.CanSkip(_webSettings) && state.SkippedSteps.Contains(id));
+        }
+
+        // 派工步驟不論現在是否達成都略過：條件會隨暫停接單、關閉自動派工變動，不略過的話提示之後又會跳出來
+        var toSkip = state.Hidden || previousStepIds.All(WasSettled)
+            ? newStepIds.Where(id => id == DispatchStepId
+                || (StepDefinitionsById[id].CanSkip(_webSettings) && !StepDefinitionsById[id].IsDone(evalCtx))).ToList()
+            : new List<string>();
+
+        _state.Update(s =>
+        {
+            s.StepsVersion = CurrentStepsVersion;
+            s.SkippedSteps.UnionWith(toSkip);
+        });
     }
 
     public void SetSkipped(string stepId, bool skipped)
@@ -249,6 +290,7 @@ public class SetupReadinessService
     {
         var settings = _settings.Get();
         var allHosts = _hosts.GetAll();
+        var activeHosts = allHosts.Count(h => h.Active && h.MergedInto == null);
         var scheduleOptions = _scheduleOptions.Get();
         var prtgSync = _prtgSyncStatus.GetOrNull();
 
@@ -271,7 +313,9 @@ public class SetupReadinessService
             AiProbeDetail = probe.Detail,
             LegacyAiConfigured = !string.IsNullOrWhiteSpace(settings.AiBaseUrl),
             ScheduleEnabled = scheduleOptions.Enabled,
-            ScheduleConfigured = scheduleOptions.Enabled && (scheduleOptions.Windows?.Count ?? 0) > 0
+            ScheduleConfigured = scheduleOptions.Enabled && (scheduleOptions.Windows?.Count ?? 0) > 0,
+            DispatchMissing = new(() => _dispatch.Evaluate().Items
+                .Where(i => !i.Passed && (DispatchItemIds.Contains(i.Id) || (i.Id == "host-no-group" && i.Affected == activeHosts))).ToList())
         };
     }
 

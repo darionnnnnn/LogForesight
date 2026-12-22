@@ -4,12 +4,12 @@ using NLog;
 namespace LogForesight.Core.Persistence;
 
 /// <summary>
-/// 交辦單的唯一寫入入口：建單、追加、改派、拆單、取消、代為結案、回覆、結案推導。
+/// 交辦單的唯一寫入入口：建單、追加、改派、拆單、取消、代為結案、回覆、撤回結案、結案推導。
 /// Web API 只做授權、解析與稽核，所有「動到交辦單」的操作都呼叫這裡。
 ///
 /// 已確認的事實（不要寫出相反的邏輯）：
-///   - 案件沒有重開路徑：全專案沒有把 <see cref="IssueCase.ClosedAt"/> 清回 null 的程式碼
-///     （<see cref="IssueCaseCoordinator.SyncStatus"/> 只作用於進行中案件），所以交辦單不做「成員重開→單重開」。
+///   - 案件重開只有一條路徑：處理人當天撤回自己最近一次結案（<see cref="UndoClose"/>），單已結案時一併重開。
+///     其他地方不得把 <see cref="IssueCase.ClosedAt"/> 清回 null（<see cref="IssueCaseCoordinator.SyncStatus"/> 只作用於進行中案件）。
 ///   - <see cref="IWorkOrderStore.Save"/> 是整列覆寫＋UpdatedAt 併發檢查：一律 Get 讀新值→改→Save，
 ///     衝突時重讀重做一次，再衝突就讓例外往上拋（<see cref="UpdateOrder"/>）。
 ///   - 案件 store 的 Save 只在 WorkOrderId 非 null 時寫該欄：連結只會換單、不會清成 null。
@@ -738,7 +738,7 @@ public class WorkOrderCoordinator
     /// </summary>
     public void RecordDismissalReleased(long workOrderId, int hosts, DateTime occurredAt) =>
         AppendEvent(workOrderId, WorkOrderEventActions.DismissalReleased, NightlyActor(occurredAt), hosts,
-            $"{hosts} 台先前判定不處理已滿 {DismissalRelease.Days} 天，重新派工");
+            $"{hosts} 件先前判定不處理已滿 {DismissalRelease.Days} 天，重新派工");
 
     /// <summary>夜間派工一趟結束：寫入（或清除）續掛停止標示；只寫標示欄位，不動單的其他欄位與併發權杖</summary>
     public void RecordContinuationStops(IReadOnlyCollection<ContinuationStopUpdate> updates)
@@ -969,7 +969,90 @@ public class WorkOrderCoordinator
         AppendEvent(workOrderId, WorkOrderEventActions.Replied, actor, 0, ReplyNoteOf(status, note, members.Count));
         var closed = RecomputeClosure(workOrderId, actor.OccurredAt);
 
-        return new WorkOrderReplyResult { Cases = members.Count, WorkOrderClosed = closed, DaySync = daySync };
+        return new WorkOrderReplyResult
+        {
+            Cases = members.Count, WorkOrderClosed = closed, DaySync = daySync,
+            HostKeys = members.Select(m => HostNameKey.Of(m.HostName)).Distinct(StringComparer.Ordinal).ToList()
+        };
+    }
+
+    /// <summary>
+    /// 撤回結案：把處理人自己當天最近一次結案的那一批成員改回處理中，單已結案時一併重開。能不能撤回只由
+    /// <see cref="WorkOrderUndoClosePlan"/> 判定，這裡在鎖內重算；<paramref name="expectedClosedAt"/> 是畫面看到的那一批的結案時間，
+    /// 對不上代表那一批已經被撤回或又有新的結案，擋下——連按兩下或另一個分頁不會撤到使用者沒看過的一批。
+    ///
+    /// 期限由呼叫端依嚴重度算好（<see cref="DefaultDueDays"/>）傳入：成員一律用新期限；單只在重開時換成新期限，
+    /// 沒有新期限（低嚴重度）就保留單上還沒過的期限。
+    ///
+    /// 先重開單再改成員：中途失敗時單是「進行中但沒有進行中成員」，由結案掃描補回結案；成員的結案時間沒動，可以再撤回一次。
+    /// </summary>
+    public WorkOrderUndoCloseResult UndoClose(long workOrderId, DateTime expectedClosedAt, DateTime? dueDate, WorkOrderActor actor)
+    {
+        lock (OrderMutationLock) return UndoCloseLocked(workOrderId, expectedClosedAt, dueDate, actor);
+    }
+
+    /// <summary>已結案（非取消）的成員所屬的單，與 <paramref name="userId"/> 現在能否撤回它；案件不存在、進行中、已取消或沒有單回 null。只讀</summary>
+    public ClosedCaseOrder? ClosedOrderOfCase(string caseId, long userId, DateTime now)
+    {
+        var issueCase = _cases.Get(caseId);
+        if (issueCase is not { ClosedAt: not null, Cancelled: false, WorkOrderId: { } orderId }) return null;
+        var order = _orders.Get(orderId);
+        if (order == null) return null;
+
+        var plan = WorkOrderUndoClosePlan.For(order, userId, now, _orders, _cases);
+        return new ClosedCaseOrder(order, issueCase.Status, plan.Batch.Any(c => c.CaseId == caseId));
+    }
+
+    private WorkOrderUndoCloseResult UndoCloseLocked(long workOrderId, DateTime expectedClosedAt, DateTime? dueDate, WorkOrderActor actor)
+    {
+        var order = _orders.Get(workOrderId)
+                    ?? throw new WorkOrderRuleException($"找不到交辦單 {workOrderId}。");
+        // 畫面那一批已不存在（多半是另一個分頁撤回了）：單上還有更早的結案時，往下會得到「只有結案當天可以撤回」，反而誤導
+        var closedTimes = _cases.GetMemberSummaries(new[] { workOrderId }).Where(c => c.ClosedAt != null).Select(c => c.ClosedAt).ToList();
+        if (closedTimes.Count > 0 && !closedTimes.Contains(expectedClosedAt))
+            throw new WorkOrderRuleException("這張單的結案內容已經變動（可能已在別處撤回），請重新整理。");
+        var plan = WorkOrderUndoClosePlan.For(order, actor.ActorId ?? 0, actor.OccurredAt, _orders, _cases);
+        if (plan.BlockedReason != null) throw new WorkOrderRuleException(plan.BlockedReason);
+        if (plan.ClosedAt != expectedClosedAt)
+            throw new WorkOrderRuleException("這張單的結案內容已經變動，請重新整理後再撤回。");
+
+        var closedStatus = plan.Batch[0].Status;
+        var ids = plan.Batch.Select(c => c.CaseId).ToHashSet(StringComparer.Ordinal);
+        var members = Members(workOrderId, c => ids.Contains(c.CaseId));
+
+        var reopened = UpdateOrder(workOrderId, o =>
+        {
+            if (o.ClosedAt == null) return false;
+            o.ClosedAt = null;
+            o.ClosedReason = null;
+            o.DueDate = dueDate ?? (o.DueDate?.Date >= actor.OccurredAt.Date ? o.DueDate : null);
+            return true;
+        });
+
+        foreach (var member in members)
+        {
+            member.ApplyStatus(IssueHandlingStatuses.InProgress, actor.OccurredAt);
+            member.Note = null;
+            member.DueDate = dueDate;
+            member.ClosedAt = null;
+            member.BlocksRedispatch = null;
+            member.UpdatedAt = actor.OccurredAt;
+        }
+        var daySync = _caseCoordinator.SubmitCaseDays(members, new CaseDayIntent
+        {
+            Mode = CaseDayModes.UndoClose, Status = IssueHandlingStatuses.InProgress, DueDate = dueDate,
+            ActorId = actor.ActorId, ActorAccount = actor.ActorAccount, OccurredAt = actor.OccurredAt,
+            UndoneClosedAt = expectedClosedAt
+        }, _caseDayInlineRowLimit);
+
+        AppendEvent(workOrderId, WorkOrderEventActions.CloseUndone, actor, 0,
+            $"{closedStatus}（{members.Count} 件），新期限 {DueDateText(dueDate)}");
+
+        return new WorkOrderUndoCloseResult
+        {
+            Members = members.Select(c => (c.HostName, c.IssueKey)).ToList(),
+            ClosedStatus = closedStatus, ClosedAt = expectedClosedAt, WorkOrderReopened = reopened, DaySync = daySync
+        };
     }
 
     /// <summary>
@@ -1026,8 +1109,8 @@ public class WorkOrderCoordinator
     /// <summary>回覆事件說明的唯一一份（<see cref="Reply"/> 用）</summary>
     internal static string ReplyNoteOf(string status, string? note, int caseCount) =>
         string.IsNullOrWhiteSpace(note)
-            ? $"{status}（{caseCount} 台）"
-            : EventNoteOf($"{status}：", note, $"（{caseCount} 台）");
+            ? $"{status}（{caseCount} 件）"
+            : EventNoteOf($"{status}：", note, $"（{caseCount} 件）");
 
     /// <summary>
     /// 事件說明組字的唯一一份（回覆與代為結案共用）：先保留使用者原文，
@@ -1224,13 +1307,16 @@ public class WorkOrderCoordinator
     }
 
     /// <summary>單的全部進行中成員（分頁取完）</summary>
-    private List<IssueCase> ActiveMembers(long workOrderId)
+    private List<IssueCase> ActiveMembers(long workOrderId) => Members(workOrderId, c => c.ClosedAt == null);
+
+    /// <summary>單上符合條件的成員（分頁取完）</summary>
+    private List<IssueCase> Members(long workOrderId, Func<IssueCase, bool> predicate)
     {
         var result = new List<IssueCase>();
         for (var skip = 0; ; skip += MemberPageSize)
         {
             var page = _cases.GetByWorkOrder(workOrderId, skip, MemberPageSize);
-            result.AddRange(page.Where(c => c.ClosedAt == null));
+            result.AddRange(page.Where(predicate));
             if (page.Count < MemberPageSize) break;
         }
         return result;

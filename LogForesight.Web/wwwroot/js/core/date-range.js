@@ -8,6 +8,41 @@
  * 這裡是唯一一份計算：各頁原本各有一份逐行等價的複本，加一個選項要改多個地方。
  */
 import { toLocalDateString } from './format.js';
+import { setFieldError, clearFieldError } from './field-errors.js';
+
+/**
+ * 起訖日期檢查：只填一邊不檢查；起日晚於迄日一律擋。maxDays（含首尾）只有查詢區間有上限的地方傳入。
+ * 沒問題回 null，有問題回要給使用者看的訊息；與後端同口徑。
+ */
+export function rangeProblem(from, to, { maxDays } = {}) {
+    if (!from || !to) return null;
+    if (from > to) return '起日不可晚於迄日，請調整日期範圍';
+    const days = Math.round((new Date(to) - new Date(from)) / 86400000) + 1;
+    return days > maxDays ? `查詢區間不可超過 ${maxDays} 天，請縮小範圍` : null;
+}
+
+/** 查詢頁的起訖欄位：問題寫在迄日欄旁（沒問題就清掉），回傳訊息或 null */
+export function showRangeProblem(fromInput, toInput) {
+    const problem = rangeProblem(fromInput.value, toInput.value);
+    if (problem) {
+        setFieldError(toInput, problem);
+        // 日期改對了就收起，不必等下一次查詢：錯誤不該掛在已經正確的欄位上（每組欄位只掛一次）
+        if (!toInput.lfRangeWatched) {
+            toInput.lfRangeWatched = true;
+            for (const input of [fromInput, toInput]) {
+                input.addEventListener('change', () => {
+                    if (!rangeProblem(fromInput.value, toInput.value)) clearFieldError(toInput);
+                });
+            }
+        }
+    } else {
+        clearFieldError(toInput);
+    }
+    return problem;
+}
+
+/** 日期有誤而沒有送出查詢時，清單區顯示的說明（renderEmpty 的內容） */
+export const RANGE_BLOCKED = { title: '日期範圍有誤', hint: '請修正起訖日期後再查詢。' };
 
 /**
  * 由天數算出 { from, to } 兩個本地日期字串（yyyy-MM-dd）。

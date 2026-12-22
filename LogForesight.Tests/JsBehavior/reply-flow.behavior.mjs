@@ -57,10 +57,10 @@ const cases = {
 
         m.pick('in_progress');
         assert.equal(m.submitBtn.disabled, false);
-        assert.equal(textOf(m.submitBtn), '更新說明（不結案）');
+        assert.equal(textOf(m.submitBtn), '更新為處理中（不結案）');
         assert.equal(hidden(m.required), true, '選了結論就不再顯示原因');
         m.pick('resolved');
-        assert.equal(textOf(m.submitBtn), '送出', '其他結論的鈕文字是「送出」');
+        assert.equal(textOf(m.submitBtn), '結案 20 台', '結案類結論的鈕寫出要結案幾台');
         assert.deepEqual(m.active(), ['resolved'], '單選：只有一顆是選取狀態');
         assert.equal(m.chip('resolved').getAttribute('aria-pressed'), 'true');
         assert.equal(m.chip('in_progress').getAttribute('aria-pressed'), 'false');
@@ -127,14 +127,54 @@ const cases = {
             (many ? loaded.toastReplyManyResult : loaded.toastReplyResult)(result, { status: 'escalated', note: 'x' });
             return loaded.env.toasts[0].message;
         };
-        assert.equal(say({ cases: 3, escalationNotifiedAdmins: 2 }), '3 台已上報管理者，已通知 2 位管理員');
-        assert.equal(say({ cases: 3, escalationNotifiedAdmins: 0 }), '3 台已上報管理者，目前沒有可通知的管理員，已列入交辦總覽提醒');
-        assert.equal(say({ cases: 3, escalationNotifiedAdmins: null }), '3 台已上報管理者');
-        assert.equal(say({ workOrders: 2, cases: 5, escalationNotifiedAdmins: 1 }, true), '2 張單共 5 台已上報管理者，已通知 1 位管理員');
+        assert.equal(say({ hosts: 3, cases: 3, escalationNotifiedAdmins: 2 }), '3 台已上報管理者，已通知 2 位管理員');
+        assert.equal(say({ hosts: 3, cases: 3, escalationNotifiedAdmins: 0 }), '3 台已上報管理者，目前沒有可通知的管理員，已列入交辦總覽提醒');
+        assert.equal(say({ hosts: 3, cases: 3, escalationNotifiedAdmins: null }), '3 台已上報管理者');
+        assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, escalationNotifiedAdmins: 1 }, true), '2 張單共 5 台已上報管理者，已通知 1 位管理員');
         // 非上報狀態即使帶了數字也不提
         loaded.env.toasts.length = 0;
-        loaded.toastReplyResult({ cases: 1, escalationNotifiedAdmins: 2 }, { status: 'resolved' });
+        loaded.toastReplyResult({ hosts: 1, cases: 1, escalationNotifiedAdmins: 2 }, { status: 'resolved' });
         assert.equal(loaded.env.toasts[0].message, '已回覆 1 台為已處理');
+    },
+
+    // 送出鈕寫出結案幾台：整單、只回覆部分、其餘一起結案、續問其餘、單一主機的多個問題
+    async closingSubmitButtonNamesTheCount() {
+        const tick = async box => { box.checked = !box.checked; await fire(box, 'change'); };
+        const settle = () => new Promise(r => setTimeout(r, 0));
+        const load = async () => ({ items: [1, 2, 3, 4, 5].map(i => ({ caseId: `c${i}`, hostName: `SRV-00${i}` })), total: 5 });
+        const loaded = loadReplyModule();
+        const m = openReply(loaded, {
+            picker: { load }, submit: async () => ({ hosts: 2, cases: 2 }),
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) }
+        });
+        for (const status of ['resolved', 'wont_fix', 'false_positive', 'known_noise']) {
+            m.pick(status);
+            assert.equal(textOf(m.submitBtn), '結案 20 台', status);
+        }
+        for (const status of ['observing', 'escalated']) {
+            m.pick(status);
+            assert.equal(textOf(m.submitBtn), '送出', status);
+        }
+        m.pick('resolved');
+        m.toggle.click();
+        await settle();
+        assert.equal(textOf(m.submitBtn), '送出', '部分模式還沒勾主機：沒有台數可寫');
+        const boxes = () => all(m.body).filter(n => n.type === 'checkbox' && n.title === '選取這台主機');
+        await tick(boxes()[0]);
+        await tick(boxes()[1]);
+        assert.equal(textOf(m.submitBtn), '結案 2 台');
+        const rest = status => all(byId(m.body, 'wo-reply-rest-status')).find(n => n.dataset.restStatus === status);
+        rest('resolved').click();
+        assert.equal(textOf(m.submitBtn), '結案 5 台', '其餘也結案：兩部分合計');
+        rest('observing').click();
+        assert.equal(textOf(m.submitBtn), '結案 2 台', '其餘不是結案類：只算勾選的');
+        rest('observing').click();
+        await m.send();
+        m.pick('resolved');
+        assert.equal(textOf(m.submitBtn), '結案 3 台', '續問其餘');
+
+        const byIssue = openReply(loaded, { aiContext: { hostCount: 1 }, issueCount: 3, initialStatus: 'resolved' });
+        assert.equal(textOf(byIssue.submitBtn), '結案 3 個問題');
     },
 
     // 成功訊息寫出結論（三個呼叫端共用 replyOutcomeText／toastReply*Result）
@@ -145,21 +185,32 @@ const cases = {
             (many ? loaded.toastReplyManyResult : loaded.toastReplyResult)(result, payload);
             return loaded.env.toasts[0].message;
         };
-        assert.equal(say({ cases: 20 }, { status: 'resolved' }), '已回覆 20 台為已處理');
-        assert.equal(say({ cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
-        assert.equal(say({ cases: 2 }, { status: 'in_progress' }), '已更新 2 台的說明（仍為處理中）');
-        assert.equal(say({ cases: 3 }, { status: 'escalated', note: 'x' }), '3 台已上報管理者');
-        assert.equal(say({ cases: 1 }, { status: 'wont_fix' }), '已回覆 1 台為不處理');
-        assert.equal(say({ cases: 1 }, { status: 'false_positive' }), '已回覆 1 台為誤報');
-        assert.equal(say({ cases: 1 }, { status: 'known_noise' }), '已回覆 1 台為已知雜訊');
+        assert.equal(say({ hosts: 20, cases: 20 }, { status: 'resolved' }), '已回覆 20 台為已處理');
+        assert.equal(say({ hosts: 40, cases: 200 }, { status: 'resolved' }), '已回覆 40 台、200 件為已處理');
+        assert.equal(say({ workOrders: 2, hosts: 40, cases: 200, closedWorkOrders: 0 }, { status: 'resolved' }, true), '已回覆 2 張單共 40 台、200 件為已處理');
+        assert.equal(say({ hosts: 2, cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
+        // 不論原本是處理中、混合或觀察中，回覆處理中之後都成立
+        assert.equal(say({ hosts: 2, cases: 2 }, { status: 'in_progress' }), '2 台目前為處理中，說明已更新');
+        assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, closedWorkOrders: 0 }, { status: 'in_progress' }, true), '2 張單共 5 台目前為處理中，說明已更新');
+        loaded.env.toasts.length = 0;
+        loaded.toastReplyBoth({ hosts: 2, cases: 2 }, { status: 'resolved' }, { hosts: 3, cases: 3 }, { status: 'in_progress' });
+        assert.equal(loaded.env.toasts[0].message, '已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
+        // 主機詳情「這台的交辦」的訊息走同一支
+        const hostMessage = new Function('replyOutcomeText',
+            `${extract(read('pages', 'host-orders.js'), 'export function hostRepliesMessage(')}\nreturn hostRepliesMessage;`)(loaded.replyOutcomeText);
+        assert.equal(hostMessage({ succeeded: [{ workOrderId: 1, cases: 2 }], failed: [] }, { status: 'in_progress' }).text, '2 個問題目前為處理中，說明已更新');
+        assert.equal(say({ hosts: 3, cases: 3 }, { status: 'escalated', note: 'x' }), '3 台已上報管理者');
+        assert.equal(say({ hosts: 1, cases: 1 }, { status: 'wont_fix' }), '已回覆 1 台為不處理');
+        assert.equal(say({ hosts: 1, cases: 1 }, { status: 'false_positive' }), '已回覆 1 台為誤報');
+        assert.equal(say({ hosts: 1, cases: 1 }, { status: 'known_noise' }), '已回覆 1 台為已知雜訊');
         // 整單結案：保留原有的後綴
-        assert.equal(say({ cases: 20, workOrderClosed: true }, { status: 'resolved' }), '已回覆 20 台為已處理，整張單已結案');
+        assert.equal(say({ hosts: 20, cases: 20, workOrderClosed: true }, { status: 'resolved' }), '已回覆 20 台為已處理，整張單已結案');
         // 多張單：沿用「其中 N 張結案」
-        assert.equal(say({ workOrders: 3, cases: 20, closedWorkOrders: 1 }, { status: 'resolved' }, true), '已回覆 3 張單共 20 台為已處理，其中 1 張結案');
-        assert.equal(say({ workOrders: 2, cases: 5, closedWorkOrders: 0 }, { status: 'observing', dueDate: '2026-12-01' }, true), '2 張單共 5 台改為觀察中，至 12-01');
+        assert.equal(say({ workOrders: 3, hosts: 20, cases: 20, closedWorkOrders: 1 }, { status: 'resolved' }, true), '已回覆 3 張單共 20 台為已處理，其中 1 張結案');
+        assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, closedWorkOrders: 0 }, { status: 'observing', dueDate: '2026-12-01' }, true), '2 張單共 5 台改為觀察中，至 12-01');
         // 背景同步提示照舊
         loaded.env.toasts.length = 0;
-        loaded.toastReplyResult({ cases: 1, daySyncPendingCases: 2 }, { status: 'resolved' });
+        loaded.toastReplyResult({ hosts: 1, cases: 1, daySyncPendingCases: 2 }, { status: 'resolved' });
         assert.deepEqual(loaded.env.toasts.map(t => t.message), ['已回覆 1 台為已處理', '逐日同步在背景進行']);
         // 部分失敗的警告不變
         loaded.env.toasts.length = 0;
@@ -224,19 +275,11 @@ const cases = {
         await fire(guard.note, 'keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
         assert.equal(guard.submits.length, 0, '單按 Enter 與組字中的 Ctrl＋Enter 不送出');
 
-        // Esc（hide.bs.modal）：說明欄有字先問；放棄關閉後草稿仍在
-        const closedBefore = loaded.env.closed;
+        // 關閉保護由 core/modal-guard.js 處理：這裡只交代草稿說明，草稿本身由說明欄增強保存
         const esc = openReply(loaded, { draftKey: 'order:9:all' });
         esc.write('寫到一半的說明');
-        const hideEvent = await fire(esc.entry.element, 'hide.bs.modal');
-        assert.equal(hideEvent.defaultPrevented, true, '有字時先攔下並詢問');
-        assert.equal(loaded.env.confirms, 1);
-        assert.equal(loaded.env.closed, closedBefore + 1, '確認後關閉');
-        assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明', '關閉後草稿仍在');
-        // 說明欄空的 Esc 直接關閉、不詢問
-        const empty = openReply(loaded);
-        const emptyEvent = await fire(empty.entry.element, 'hide.bs.modal');
-        assert.equal(emptyEvent.defaultPrevented, undefined);
+        assert.equal(esc.entry.element.dataset.lfGuardNote, '說明的草稿已自動保留，下次打開同一張單會還原；結論要重選。');
+        assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明');
     },
 
     // 被拒（403 單已改派）：訊息常駐、含新處理人、草稿保留、可複製說明、通知呼叫端重載
@@ -264,7 +307,7 @@ const cases = {
         assert.equal(m.note.value, '已處理好但單被改派', '說明欄內容保留');
         assert.equal(loaded.env.closed, 0, '彈窗不關');
         assert.equal(m.submitBtn.disabled, false, '送出鈕還原');
-        assert.equal(hidden(m.copyBtn), false, '403 才提供複製說明');
+        assert.equal(hidden(m.copyBtn), false, '被拒就提供複製說明');
 
         // 複製說明：成功
         await fire(m.copyBtn, 'click');
@@ -303,7 +346,7 @@ const cases = {
         assert.deepEqual(seen, ['這張單已結案，無法回覆。']);
         assert.equal(hidden(m.rejected), false);
         assert.ok(textOf(m.rejected).includes('這張單已結案，無法回覆。'), '沒有改寫時顯示伺服器訊息');
-        assert.equal(hidden(m.copyBtn), true, '400 不顯示複製說明');
+        assert.equal(hidden(m.copyBtn), false, '400 也提供：批次被拒要先關窗取消勾選，草稿鍵會跟著變');
         assert.equal(loaded.env.drafts['wo-reply:k400'], '草稿');
         assert.equal(loaded.env.toasts.length, 0);
 
@@ -325,6 +368,23 @@ const cases = {
         assert.equal(partial.env.toasts.length, 0);
         assert.equal(hidden(p.rejected), true);
         assert.equal(p.submitBtn.disabled, false, '失敗後可再送出');
+    },
+
+    // 多張單部分失敗：送出鈕改寫剩下的對象，不再是開窗時的台數
+    async partialFailureShowsRemainingTargets() {
+        const loaded = loadReplyModule();
+        const p = openReply(loaded, {
+            aiContext: { hostCount: 40 }, cases: 200, recurrence: { hosts: 50, unit: 'orders' },
+            submit: async () => { throw Object.assign(new Error('partial'), { remainingText: '2 張單共 3 台' }); }
+        });
+        p.pick('resolved');
+        assert.ok(p.submitBtn.textContent.includes('40 台'));
+        const hint = byId(p.body, 'wo-reply-recurrence');
+        assert.ok(textOf(hint).startsWith('其中有反覆發生的問題。'), '多張單的台數不能相加，不寫數字');
+        await p.send();
+        assert.equal(p.submitBtn.textContent, '結案 2 張單共 3 台');
+        assert.equal(hidden(hint), true, '開窗時的復發件數不再適用');
+        assert.equal(p.submitBtn.disabled, false);
     },
 
     // 單張單被拒的說明：403 重新讀單取新處理人；讀不到就不指名；400 沿用伺服器訊息
@@ -370,7 +430,7 @@ const cases = {
         const opened = [];
         const posts = [];
         let reloads = 0;
-        const api = { post: async (url, body, options) => { posts.push({ url, body, options }); return { cases: 20 }; } };
+        const api = { post: async (url, body, options) => { posts.push({ url, body, options }); return { hosts: 20, cases: 20 }; } };
         const run = new Function('openWorkOrderReplyModal', 'workOrderId', 'currentDetail', 'api', 'toastReplyResult', 'describeReplyRejection', 'reloadAll', 'caseIdsDraftKey',
             `${fn}\nreturn openMemberReply;`)(
             options => opened.push(options), 7, { issueLabel: '問題', issueKey: 'k' }, api, loaded.toastReplyResult,
@@ -409,18 +469,24 @@ const cases = {
         const actionsContainer = document.createElement('div');
         const button = loadButton(env.env.dom);
         const api = { get: async url => (url.includes('/members?') ? { items: [{ caseId: 55, hostName: 'HOST-D' }] } : {}), post: async () => ({}) };
+        const exclusive = new Function(`${extract(read('core', 'async-guards.js'), 'export function exclusive(').replace('export ', '')}\nreturn exclusive;`)();
         const make = counts => {
             actionsContainer.replaceChildren();
-            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location',
+            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location', 'undoCloseButton', 'scopeCountText', 'exclusive',
                 `${fn}\nreturn renderActions;`)(
-                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {});
-            run({ viewerCanReply: true, viewerCanAssign: false, closedAt: null, handlerId: 1, counts: { total: counts.active, ...counts } }, {});
+                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {}, () => null, env.formatFns.scopeCountText, exclusive);
+            run({ viewerCanReply: true, viewerCanAssign: false, closedAt: null, handlerId: 1, replyableHosts: counts.active, counts: { total: counts.active, ...counts } }, {});
             return all(actionsContainer).find(n => n.tagName === 'BUTTON' && textOf(n).includes('回覆這張單'));
         };
         await fire(make({ active: 20 }), 'click');
-        assert.deepEqual(opened.at(-1), [[], '全部進行中主機（20 台）', 20], '20 台開整單彈窗、caseIds 為空');
+        assert.deepEqual(opened.at(-1), [[], '全部進行中主機（20 台）', 20, null, 20], '20 台開整單彈窗、caseIds 為空');
         await fire(make({ active: 1 }), 'click');
         assert.deepEqual(opened.at(-1).slice(0, 2), [[55], '主機 HOST-D']);
+        // 1 台要先取成員再開窗：等待期間連點不會疊開第二個彈窗（Bootstrap 不支援疊開）
+        const single = make({ active: 1 });
+        const openedBeforeDouble = opened.length;
+        await Promise.all([fire(single, 'click'), fire(single, 'click')]);
+        assert.equal(opened.length, openedBeforeDouble + 1, '連點只開一個彈窗');
         const before = opened.length;
         await fire(make({ active: 0 }), 'click');
         assert.equal(opened.length, before, '0 台不開彈窗');
@@ -447,6 +513,40 @@ const cases = {
         await make({ activeMembers: 20, activeWorkOrders: 3, overdueMembers: 0, unrepliedWorkOrders: 0 })({ userId: 1 });
         assert.equal(events[0].type, 'lf:badges');
         assert.deepEqual(events[0].detail, { myWork: 20, myWorkOrders: 3, unread: 2 });
+    },
+
+    // 徽章顯示待處理件數；事件仍帶進行中總數（「清單有更新」靠它），只剩觀察中時不顯示徽章
+    async badgeShowsTodoCountAndEventKeepsActiveTotal() {
+        installDom();
+        const source = read('core', 'badges.js');
+        const fns = ['async function refreshBadges(', 'async function loadMyWorkBadge(', 'async function loadUnreadBadge(', 'function setBadge(']
+            .map(d => extract(source, d)).join('\n');
+        const events = [];
+        class FakeCustomEvent { constructor(type, init) { this.type = type; this.detail = init.detail; } }
+        let badge = null;
+        const link = { querySelector: () => badge, appendChild(node) { badge = node; node.remove = () => { badge = null; }; } };
+        let summary;
+        const refresh = new Function('api', 'hasCapability', 'document', 'window', 'CustomEvent',
+            `const lastKnown = { myWork: null, myWorkOrders: null, unread: null };\nlet refreshing = false;\n${fns}\nreturn refreshBadges;`)(
+            { get: async url => (url.includes('badge') ? summary : { count: 0 }) }, () => true,
+            { querySelector: sel => (sel.includes('my-work') ? link : null), createElement: () => ({ classList: { toggle(_c, on) { this.overdue = on; } } }) },
+            { dispatchEvent: e => events.push(e) }, FakeCustomEvent);
+
+        summary = { activeMembers: 20, todoCases: 7, activeWorkOrders: 3, overdueMembers: 2, unrepliedWorkOrders: 1 };
+        await refresh({ userId: 1 });
+        assert.equal(badge.textContent, '7');
+        assert.equal(badge.title, '今天要處理 7 件，其中逾期 2 件；進行中交辦單 3 張、未回覆 1 張');
+        assert.equal(badge.classList.overdue, true);
+        assert.equal(events.at(-1).detail.myWork, 20);
+
+        summary = { activeMembers: 4, todoCases: 0, activeWorkOrders: 1, overdueMembers: 0, unrepliedWorkOrders: 0 };
+        await refresh({ userId: 1 });
+        assert.equal(badge, null, '只有觀察中：徽章不顯示');
+        assert.equal(events.at(-1).detail.myWork, 4, '事件仍送進行中總數');
+
+        summary = { ...summary, activeMembers: 5 };
+        await refresh({ userId: 1 });
+        assert.notEqual(events.at(-1).detail.myWork, events.at(-2).detail.myWork, '觀察中增加時提示仍比得出差異');
     },
 
     // 未讀徽章的提示文字：有上報時帶「其中上報 M 張」，沒有時維持原文

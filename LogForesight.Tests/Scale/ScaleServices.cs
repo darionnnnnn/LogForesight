@@ -171,6 +171,7 @@ internal sealed class ScaleServices
             currentUser,
             auditService,
             displayNames,
-            _mail);
+            _mail,
+            new FixedIssueExclusionSource(IssueExclusion.None));
     }
 }

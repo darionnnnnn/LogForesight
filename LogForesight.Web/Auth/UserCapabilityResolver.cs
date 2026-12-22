@@ -38,11 +38,16 @@ public class UserCapabilityResolver
     /// <c>CookieSessionEvents</c>（逐請求 401），呼叫端若需要「停用即無能力」的呈現語意
     /// （例如使用者詳細頁），自行先判斷 <c>user.Active</c>。
     /// </summary>
-    public IReadOnlySet<Capability> Resolve(WebUser user)
+    public IReadOnlySet<Capability> Resolve(WebUser user) =>
+        Resolve(user, _groups.GetAll(), _hosts.GetAll(), _issueOwners?.GetAll());
+
+    /// <summary>同上，資料由呼叫端先讀好：逐一判定多位使用者時（派工候選人快照）每份資料只讀一次。</summary>
+    public static IReadOnlySet<Capability> Resolve(
+        WebUser user, IReadOnlyList<UserGroup> groups, IReadOnlyList<WebHost> hosts, IReadOnlyList<IssueProfile>? issueOwners)
     {
         // 停用的群組不給能力：停用群組是「暫時收回這批人的權限」的手段，
         // 如果成員資格還在就照給，那個手段等於沒用。
-        var roles = _groups.GetAll()
+        var roles = groups
             .Where(g => g.Active && user.GroupIds.Contains(g.GroupId))
             .Select(g => g.Role)
             .ToList();
@@ -54,7 +59,7 @@ public class UserCapabilityResolver
         // 負責人看得到的是自己那幾台，不是全站。
         // 問題負責人（回饋十八輪批次F）是相同概念、相同待遇——與主機負責人同一句判斷式，
         // 不另開分支：兩條路徑都是「這個人自動具備處理能力，但不代表能看到全站」。
-        if (IsHostOwner(user.UserId) || IsIssueOwner(user.UserId)) roles.Add(UserRole.User);
+        if (IsHostOwner(user.UserId, hosts) || IsIssueOwner(user.UserId, issueOwners)) roles.Add(UserRole.User);
 
         return RoleCapabilityMap.For(roles);
     }
@@ -63,11 +68,11 @@ public class UserCapabilityResolver
     /// 是不是任一**啟用中**主機的負責人。停用主機不算——停用主機的資料已整批退出可見範圍
     /// （§7.1），拿它當能力來源會出現「看不到任何東西卻有 Handle」的空殼權限。
     /// </summary>
-    private bool IsHostOwner(long userId) =>
-        userId > 0 && _hosts.GetAll().Any(h => h.Active && h.OwnerUserIds.Contains(userId));
+    private static bool IsHostOwner(long userId, IReadOnlyList<WebHost> hosts) =>
+        userId > 0 && hosts.Any(h => h.Active && h.OwnerUserIds.Contains(userId));
 
     /// <summary>是不是任一問題的負責人（回饋十八輪批次F）。問題負責人規則沒有「啟用中」欄位
     /// （不像主機有 Active）——規則本身要嘛存在要嘛刪除，沒有停用態。</summary>
-    private bool IsIssueOwner(long userId) =>
-        userId > 0 && _issueOwners != null && _issueOwners.GetAll().Any(r => r.OwnerUserIds.Contains(userId));
+    private static bool IsIssueOwner(long userId, IReadOnlyList<IssueProfile>? issueOwners) =>
+        userId > 0 && issueOwners != null && issueOwners.Any(r => r.OwnerUserIds.Contains(userId));
 }

@@ -1,0 +1,17 @@
+﻿day	ordersOpen	casesOpen	casesOverdue	ordersCreatedToday	repliedToday	maxHandlerCases	minHandlerCases	repeatNewOrders	autoOrdersWithDuePct
+1	2	14	0	5	54	10	0	0	100
+2	4	60	0	5	90	50	0	2	100
+3	6	84	0	3	46	40	0	2	100
+4	7	94	0	2	29	40	0	1	100
+5	7	94	0	1	11	40	0	1	100
+6	7	94	0	1	2	40	0	1	100
+7	7	94	0	1	1	40	0	1	100
+8	7	94	0	1	1	40	0	1	100
+9	6	90	0	1	6	40	0	1	100
+10	6	89	0	1	47	40	0	1	100
+11	7	90	0	1	64	40	0	1	100
+12	7	93	0	0	41	40	0	0	NA
+13	7	94	0	0	33	40	0	0	NA
+14	7	94	0	0	23	40	0	0	NA
+#outbox	40
+#elapsed	00:03:39.4715442

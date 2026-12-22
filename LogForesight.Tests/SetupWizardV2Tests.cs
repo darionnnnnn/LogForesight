@@ -10,7 +10,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 初始設定精靈十步與升級相容驗收測試（回饋五十輪批次F-1a）。
+/// 初始設定精靈的步驟清單、完成條件與步驟版本升級。
 /// </summary>
 public class SetupWizardV2Tests : IDisposable
 {
@@ -19,6 +19,7 @@ public class SetupWizardV2Tests : IDisposable
     private readonly FakeUserStore _users = new();
     private readonly FakeUserGroupStore _groups = new();
     private readonly FakeHostStore _hosts = new();
+    private readonly FakeHostGroupStore _hostGroups = new();
     private readonly FakeSystemSettingsStore _settings = new();
     private readonly FakeSentinelStore _sentinels = new();
     private readonly FakeGroupAccessStore _groupAccess = new();
@@ -44,6 +45,25 @@ public class SetupWizardV2Tests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private int _candidateBuilds;
+
+    private sealed class CountingCandidateSource(IDispatchCandidateSource inner, Action onBuild) : IDispatchCandidateSource
+    {
+        public DispatchCandidatePool Build()
+        {
+            onBuild();
+            return inner.Build();
+        }
+    }
+
+    private DispatchReadinessService NewDispatchReadiness() => new(
+        _hosts, _hostGroups, _users, _groups,
+        new CountingCandidateSource(
+            new DispatchCandidateSource(_users, _groups, _hosts, _groupAccess, new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(),
+                _settings, new FakeWorkOrderStore(new FakeIssueCaseStore())),
+            () => _candidateBuilds++),
+        _settings, _scheduleOptions);
+
     private SetupReadinessService CreateService(string authProvider = "Stub")
     {
         var appSettings = new WebAppSettings
@@ -65,7 +85,8 @@ public class SetupWizardV2Tests : IDisposable
 
         return new SetupReadinessService(
             health, identity, _settings, _sentinels, _hosts, _groupAccess, _groups,
-            _scheduleOptions, _stateStore, appSettings, _prtgSyncStore, _aiProbe);
+            _scheduleOptions, _stateStore, appSettings, _prtgSyncStore, _aiProbe,
+            NewDispatchReadiness());
     }
 
     private MailNotificationService NewMailService()
@@ -80,7 +101,7 @@ public class SetupWizardV2Tests : IDisposable
     }
 
     [Fact]
-    public void 十步順序_正確依序排列()
+    public void 十一步順序_正確依序排列()
     {
         var service = CreateService();
         var status = service.GetStatus();
@@ -88,7 +109,7 @@ public class SetupWizardV2Tests : IDisposable
         var expectedIds = new[]
         {
             "storage", "ad", "admin-account", "dept-groups", "netiq",
-            "groups", "prtg", "mail", "ai", "schedule"
+            "groups", "prtg", "mail", "ai", "schedule", "dispatch"
         };
 
         Assert.Equal(expectedIds, status.Steps.Select(s => s.Id).ToArray());
@@ -168,7 +189,7 @@ public class SetupWizardV2Tests : IDisposable
         var serviceStub = CreateService(authProvider: "Stub");
         var statusStub = serviceStub.GetStatus();
 
-        Assert.Equal(2, _stateStore.Get().StepsVersion);
+        Assert.Equal(3, _stateStore.Get().StepsVersion);
         Assert.True(statusStub.Steps.Single(s => s.Id == "ad").Skipped);
         Assert.True(statusStub.Steps.Single(s => s.Id == "dept-groups").Skipped);
         Assert.True(statusStub.Steps.Single(s => s.Id == "prtg").Skipped);
@@ -184,7 +205,7 @@ public class SetupWizardV2Tests : IDisposable
         var serviceAd = CreateService(authProvider: "Ad");
         var statusAd = serviceAd.GetStatus();
 
-        Assert.Equal(2, _stateStore.Get().StepsVersion);
+        Assert.Equal(3, _stateStore.Get().StepsVersion);
         Assert.False(statusAd.Steps.Single(s => s.Id == "ad").Skipped);
         Assert.False(statusAd.Steps.Single(s => s.Id == "ad").Done);
         Assert.True(statusAd.Steps.Single(s => s.Id == "dept-groups").Skipped);
@@ -238,7 +259,7 @@ public class SetupWizardV2Tests : IDisposable
         var service = CreateService(authProvider: "Stub");
         var status1 = service.GetStatus();
         Assert.True(status1.Steps.Single(s => s.Id == "dept-groups").Skipped);
-        Assert.Equal(2, _stateStore.Get().StepsVersion);
+        Assert.Equal(3, _stateStore.Get().StepsVersion);
 
         // 使用者手動取消跳過
         service.SetSkipped("dept-groups", false);
@@ -290,7 +311,7 @@ public class SetupWizardV2Tests : IDisposable
         var service = CreateService(authProvider: "Stub");
         var status = service.GetStatus();
 
-        Assert.Equal(2, _stateStore.Get().StepsVersion);
+        Assert.Equal(3, _stateStore.Get().StepsVersion);
         Assert.False(status.Steps.Single(s => s.Id == "ad").Skipped);
         Assert.False(status.Steps.Single(s => s.Id == "dept-groups").Skipped);
         Assert.False(status.Steps.Single(s => s.Id == "prtg").Skipped);
@@ -378,5 +399,130 @@ public class SetupWizardV2Tests : IDisposable
             s.MapOk = 3;
         });
         Assert.True(service.GetStatus().Steps.Single(s => s.Id == "prtg").Done);
+    }
+
+    /// <summary>派工三項都通過的環境：派工池有可接單的處理人、主機群組已授權給他、自動派工已開</summary>
+    private (WebUser Handler, UserGroup Pool) DispatchReady()
+    {
+        var pool = _groups.Upsert(new UserGroup { GroupName = "維運", Role = UserRole.User, Active = true, DispatchPool = true });
+        var room = _hostGroups.Upsert(new HostGroup { GroupName = "機房", Active = true });
+        _groupAccess.SetForUserGroup(pool.GroupId, new[] { room.GroupId });
+        _hosts.Upsert(new WebHost { HostName = "H1", Active = true, GroupIds = new List<long> { room.GroupId } });
+        var handler = _users.Upsert(new WebUser { Account = "handler", Active = true, GroupIds = new List<long> { pool.GroupId } });
+        _settings.Update(s => s.AutoDispatchEnabled = true);
+        return (handler, pool);
+    }
+
+    [Theory]
+    [InlineData("都滿足", null)]
+    [InlineData("沒有處理人", "no-pool")]
+    [InlineData("全部暫停接單", "no-pool")]
+    [InlineData("處理人看不到主機", "host-group-no-pool")]
+    [InlineData("主機全部沒有群組", "host-no-group")]
+    [InlineData("只有部分主機沒有群組", null)]
+    [InlineData("自動派工關閉", "auto-dispatch-off")]
+    public void 派工步驟_三項都通過才完成_缺項帶既有的說明與連結(string situation, string? missingId)
+    {
+        var (handler, pool) = DispatchReady();
+        switch (situation)
+        {
+            case "沒有處理人": handler.Active = false; _users.Upsert(handler); break;
+            case "全部暫停接單": handler.DispatchPaused = true; _users.Upsert(handler); break;
+            case "處理人看不到主機": _groupAccess.SetForUserGroup(pool.GroupId, Array.Empty<long>()); break;
+            case "主機全部沒有群組": _hosts.Upsert(new WebHost { HostId = _hosts.GetAll().Single().HostId, HostName = "H1", Active = true }); break;
+            case "只有部分主機沒有群組": _hosts.Upsert(new WebHost { HostName = "H2", Active = true }); break;
+            case "自動派工關閉": _settings.Update(s => s.AutoDispatchEnabled = false); break;
+        }
+
+        var step = CreateService().GetStatus().Steps.Single(s => s.Id == "dispatch");
+
+        Assert.Equal(missingId == null, step.Done);
+        Assert.False(step.Skipped);
+        Assert.True(step.CanSkip);
+        if (missingId == null)
+        {
+            Assert.Empty(step.Missing);
+            return;
+        }
+        var item = Assert.Single(step.Missing);
+        var expected = NewDispatchReadiness().Evaluate().Items.Single(i => i.Id == missingId);
+        Assert.Equal((expected.Id, expected.Detail, expected.FixUrl, expected.FixLabel), (item.Id, item.Detail, item.FixUrl, item.FixLabel));
+        Assert.Contains(expected.Title, step.Detail);
+    }
+
+    /// <summary>狀態端點每次管理員開頁都會讀：跳過派工步驟的站台不建候選人快照</summary>
+    [Fact]
+    public void 派工步驟_跳過後不再判定_取消跳過才重新判定()
+    {
+        DispatchReady();
+        var service = CreateService();
+        service.SetSkipped("dispatch", true);
+        service.GetStatus();   // 新站台第一次讀取會寫入步驟版本
+        _candidateBuilds = 0;
+
+        var skipped = service.GetStatus().Steps.Single(s => s.Id == "dispatch");
+
+        Assert.True(skipped.Skipped);
+        Assert.Equal(0, _candidateBuilds);
+
+        service.SetSkipped("dispatch", false);
+        Assert.True(service.GetStatus().Steps.Single(s => s.Id == "dispatch").Done);
+        Assert.Equal(1, _candidateBuilds);
+    }
+
+    /// <summary>
+    /// 升級到有派工步驟的版本：已完成或已隱藏的站台自動略過、提示條件（還有未完成的步驟）不成立；做到一半的照常列出。
+    /// 「已完成」刻意不跳過 AI、也沒有探測結果：升級後第一次讀取就是這個狀態。
+    /// </summary>
+    [Theory]
+    [InlineData(1, "已完成", true)]
+    [InlineData(1, "已隱藏", true)]
+    [InlineData(1, "做到一半", false)]
+    [InlineData(2, "已完成", true)]
+    [InlineData(2, "已隱藏", true)]
+    [InlineData(2, "做到一半", false)]
+    public void 升級_已完成或已隱藏略過派工步驟_做到一半照常(int version, string progress, bool expectSkipped)
+    {
+        var admins = _groups.Upsert(new UserGroup { GroupName = "Admins", Role = UserRole.Admin, Active = true });
+        _users.Upsert(new WebUser { Account = "admin", Active = true, GroupIds = new List<long> { admins.GroupId } });
+        _settings.Update(s => s.AiBaseUrl = "http://ai.example.test");
+        _aiProbe.LatestResult = new AiProbeResult(false, AiProbeStatus.NotProbed, "尚未探測", DateTime.Now);
+        _stateStore.Update(s =>
+        {
+            s.StepsVersion = version;
+            s.Hidden = progress == "已隱藏";
+            if (progress == "已完成")
+                s.SkippedSteps.UnionWith(version == 1
+                    ? new[] { "netiq", "groups", "mail", "schedule" }
+                    : new[] { "ad", "dept-groups", "netiq", "groups", "prtg", "mail", "schedule" });
+        });
+        var service = CreateService();
+
+        var step = service.GetStatus().Steps.Single(s => s.Id == "dispatch");
+
+        Assert.Equal(expectSkipped, step.Skipped);
+        Assert.False(step.Done);
+        Assert.Equal(3, _stateStore.Get().StepsVersion);
+        if (progress == "已完成")
+        {
+            // 探測回來後全部到終態：不再有任何提示
+            _aiProbe.LatestResult = new AiProbeResult(true, AiProbeStatus.Ready, "OK", DateTime.Now);
+            Assert.True(service.GetStatus().AllSettled);
+        }
+    }
+
+    /// <summary>升級當下派工條件剛好都達成也一樣略過：之後有人暫停接單，已完成的站台不該又跳出提示</summary>
+    [Fact]
+    public void 升級_已隱藏的站台派工條件之後變動_不會重新出現提示()
+    {
+        var (handler, _) = DispatchReady();
+        _stateStore.Update(s => { s.StepsVersion = 2; s.Hidden = true; });
+        var service = CreateService();
+        service.GetStatus();
+
+        handler.DispatchPaused = true;
+        _users.Upsert(handler);
+
+        Assert.True(service.GetStatus().Steps.Single(s => s.Id == "dispatch").Skipped);
     }
 }
