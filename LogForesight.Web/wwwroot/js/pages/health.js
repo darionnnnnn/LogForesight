@@ -16,6 +16,19 @@ function resolveSlowQueryHost() {
     return document.getElementById('slow-query-status');
 }
 
+/** 展開整體狀態原因指到的卡片；只展開不收合，使用者自己展開的保持原樣 */
+function openAlertedCards(reasons) {
+    const keys = new Set((reasons ?? []).map(r => r.key));
+    for (const card of document.querySelectorAll('[data-health-alert]')) {
+        if (card.dataset.healthAlert.split(',').some(key => keys.has(key))) card.open = true;
+    }
+}
+
+/** 設定頁與初始設定精靈以 #dispatch-readiness 連到派工就緒卡：直接展開 */
+function openHashCard() {
+    if (location.hash === '#dispatch-readiness') document.getElementById('health-dispatch-readiness-card').open = true;
+}
+
 /** 各區塊都來自同一次 /api/health/detail */
 async function loadHealth() {
     const setupGuideTask = loadSetupGuideHealth();
@@ -23,8 +36,8 @@ async function loadHealth() {
     try {
         detail = await api.get('/api/health/detail', { silent: true });
     } catch {
-        document.getElementById('health-overall')?.replaceChildren();
-        renderError(document.getElementById('health-freshness'), {
+        // 錯誤放在頂端：卡片預設收合，放在卡片裡等於看不到
+        renderError(document.getElementById('health-overall'), {
             message: '無法載入系統健康資訊', onRetry: loadHealth
         });
         await setupGuideTask;
@@ -39,6 +52,7 @@ async function loadHealth() {
     renderSlowQueries(detail.topSlowOperations);
     renderBackgroundJobs(detail);
     renderMemoryHealth(detail.memory, detail.memoryWarning);
+    openAlertedCards(detail.statusReasons);
     await Promise.all([loadLoginThrottle(), setupGuideTask]);
 }
 
@@ -227,6 +241,7 @@ async function loadSetupGuideHealth() {
         guide = await api.get('/api/me/setup-guide', { silent: true });
     } catch {
         renderError(host, { message: '無法載入初始設定狀態', onRetry: loadSetupGuideHealth });
+        host.closest('details').open = true;
         return;
     }
     renderSetupGuideHealth(guide);
@@ -267,6 +282,7 @@ async function loadLoginThrottle() {
         entries = await api.get('/api/health/login-throttle', { silent: true });
     } catch {
         renderError(host, { message: '無法載入登入暫停清單', onRetry: loadLoginThrottle });
+        host.closest('details').open = true;
         return;
     }
     renderTable(host, {
@@ -633,4 +649,5 @@ export function renderSlowQueries(items, host = resolveSlowQueryHost()) {
 }
 
 bindFreshnessAck();
+openHashCard();
 loadHealth();

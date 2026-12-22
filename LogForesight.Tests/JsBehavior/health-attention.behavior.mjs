@@ -94,7 +94,76 @@ function siteEnv() {
 
 const site = events => ({ processStartedAt: '2026-12-10T08:00:00', lastHeartbeatAt: '2026-12-10T09:00:00', downtimeMinutes24h: 45, events });
 
+// ── 健康頁卡片收合 ─────────────────────────────────────────
+
+/** 卡片清單取自 Health.cshtml 的宣告，展開邏輯取自 health.js */
+function cardEnv() {
+    const view = fs.readFileSync(path.resolve(jsRoot, '..', '..', 'Views', 'Pages', 'Health.cshtml'), 'utf8');
+    const list = [...view.matchAll(/<details class="lf-card[^>]*data-health-alert="([^"]+)"/g)]
+        .map(m => ({ open: false, dataset: { healthAlert: m[1] } }));
+    assert.ok(list.length >= 9, `健康頁卡片都要是可收合的 details：${list.length}`);
+    const open = new Function('document', `${extractFunction(read('pages/health.js'), 'function openAlertedCards(')}\nreturn openAlertedCards;`)(
+        { querySelectorAll: () => list });
+    return { cards: () => list, open };
+}
+
 const cases = {
+    // 每一種 data-health-alert 發生時，宣告它的卡片展開、其他維持收合
+    healthCardsOpenForEveryReason() {
+        const { cards, open } = cardEnv();
+        const keys = [...new Set(cards().flatMap(c => c.dataset.healthAlert.split(',')))].filter(k => k !== 'none');
+        assert.ok(keys.length >= 19, `健康頁宣告的原因種類太少：${keys.length}`);
+        for (const key of keys) {
+            const fresh = cardEnv();
+            fresh.open([{ key }]);
+            for (const card of fresh.cards()) {
+                assert.equal(card.open, card.dataset.healthAlert.split(',').includes(key), `${key} → ${card.dataset.healthAlert}`);
+            }
+        }
+    },
+
+    // 全部正常時沒有展開的卡片；背景更新只展開不收合，使用者自己展開的保持原樣
+    healthCardsStayCollapsedWhenNormalAndKeepUserChoice() {
+        const { cards, open } = cardEnv();
+        open([]);
+        assert.ok(cards().every(c => !c.open));
+        const manual = cards()[1];
+        manual.open = true;
+        open([]);
+        assert.ok(manual.open);
+    },
+
+    // 由設定頁、精靈帶 #dispatch-readiness 進來時展開派工就緒卡
+    healthDispatchReadinessHashOpensCard() {
+        const run = hash => {
+            const card = { open: false };
+            new Function('location', 'document', `${extractFunction(read('pages/health.js'), 'function openHashCard(')}\nreturn openHashCard;`)(
+                { hash }, { getElementById: id => (id === 'health-dispatch-readiness-card' ? card : null) })();
+            return card.open;
+        };
+        assert.equal(run('#dispatch-readiness'), true);
+        assert.equal(run(''), false);
+    },
+
+    // 讀取失敗：頂端顯示錯誤（不在收合的卡片裡），不顯示正常、不展開任何卡片
+    async healthLoadFailureShowsErrorOnTop() {
+        const host = { id: 'health-overall' };
+        const errors = [];
+        const calls = [];
+        const fn = new Function('document', 'api', 'renderError', 'loadSetupGuideHealth', 'renderHealthOverall', 'openAlertedCards',
+            `${extractFunction(read('pages/health.js'), 'async function loadHealth(')}\nreturn loadHealth;`)(
+            { getElementById: id => (id === 'health-overall' ? host : null) },
+            { get: async () => { throw new Error('boom'); } },
+            (target, options) => errors.push({ target, options }),
+            async () => {}, () => calls.push('overall'), () => calls.push('open'));
+        await fn();
+        assert.equal(errors.length, 1);
+        assert.equal(errors[0].target, host);
+        assert.equal(errors[0].options.message, '無法載入系統健康資訊');
+        assert.equal(errors[0].options.onRetry, fn);
+        assert.deepEqual(calls, []);
+    },
+
     // 指向 #health 的舊連結由設定頁轉到健康頁；子路徑部署帶掛載前綴，其他 hash 不動
     oldHealthHashRedirects() {
         const appUrl = new Function('window',

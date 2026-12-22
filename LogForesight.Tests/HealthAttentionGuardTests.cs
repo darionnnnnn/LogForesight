@@ -37,7 +37,7 @@ public class HealthAttentionGuardTests
         var panel = cshtml;
 
         // 卡片：lf-card 區塊（到下一張 lf-card 或檢視結尾）；每張都必須宣告 data-health-alert
-        var cardStarts = Regex.Matches(panel, @"<div class=""lf-card(?:\s[^""]*)?""[^>]*>").Cast<Match>().ToList();
+        var cardStarts = Regex.Matches(panel, @"<(?:div|details) class=""lf-card(?:\s[^""]*)?""[^>]*>").Cast<Match>().ToList();
         Assert.NotEmpty(cardStarts);   // 空集合會讓下面的檢查恆真
         var cards = new List<(string Declared, string Block)>();
         for (var i = 0; i < cardStarts.Count; i++)

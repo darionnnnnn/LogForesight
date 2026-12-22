@@ -2754,7 +2754,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   （`activateTabForElement`），避免「錯誤欄位在隱藏頁籤裡看不到」。頁籤 `<ul>` 刻意放在
   `<form>` **外面**：點頁籤的 click 事件不會冒泡進表單，不會誤觸 `trackUnsaved` 的未儲存提醒。
   **資源守門**頁籤：八個 `PrtgResourceGuard*` 欄位、「預覽」與「自動偵測並填入」；清單是夜間自動偵測結果時，清單上方顯示「自動偵測 yyyy-MM-dd」（預覽回傳 `autoDetectedAt`，PRTG-SPEC §12）。
-- **系統健康頁**（`/admin/health`，側欄「系統」群組，`Maintain`；`pages/health.js`）：沒有可儲存的欄位。指向 `/admin/settings#health` 的舊連結由設定頁轉到本頁（`appUrl`）。頂端是整體狀態（`#health-overall`），其下顯示「PRTG 快照」、「站台連續性」、「排程資料新鮮度」、「記憶體」、「慢查詢」、「背景工作」、「登入暫停」與「初始設定」。
+- **系統健康頁**（`/admin/health`，側欄「系統」群組，`Maintain`；`pages/health.js`）：沒有可儲存的欄位。指向 `/admin/settings#health` 的舊連結由設定頁轉到本頁（`appUrl`）。各卡片是預設收合的 `<details class="lf-card">`（標頭即 `summary`）：整體狀態原因的 `key` 在該卡 `data-health-alert` 內才展開（`openAlertedCards`），重新載入只展開不收合，使用者自己展開的保持原樣；`#dispatch-readiness` 進站展開派工就緒卡（設定頁「派工」頁籤與初始設定精靈用它）；記憶體卡的快取統計另收在卡內 `details`。整體資料讀取失敗時，錯誤與重試顯示在頂端整體狀態的位置。頂端是整體狀態（`#health-overall`），其下顯示「PRTG 快照」、「站台連續性」、「排程資料新鮮度」、「記憶體」、「慢查詢」、「背景工作」、「登入暫停」與「初始設定」。
   **站台連續性卡**（`#health-site-continuity`、`#health-site-continuity-events`，`data-health-alert="siteDowntime"`；資料 `HealthDetailDto.SiteContinuity`）：目前行程的啟動時刻與最近心跳，下方以表格列近 30 天的停機時段（起訖、分鐘）與環境變更（主機名稱、時區），沒有時顯示「近 30 天沒有停機或環境變更」。
   來源是 `SiteContinuityHostedService`：每 5 分鐘與站台停止時各寫一次心跳（blob `site_continuity`，DB-SPEC），兩次心跳間隔超過 15 分鐘記一筆停機（第一次啟用不記、時鐘倒退不記，間隔以 UTC 計算、日光節約時間切換不誤判）；主機名稱或時區與上次不同記一筆環境變更（同一時區的 Windows 與 IANA 識別碼視為相同）。
   主機名稱改變（資料庫搬到另一台）時兩台之間的空白不記停機，只在環境變更的說明附上前一台的最後心跳——那是搬移空窗，不是這個站台停機；事件保留 30 天、至多 200 筆。寫入失敗只記錄。
