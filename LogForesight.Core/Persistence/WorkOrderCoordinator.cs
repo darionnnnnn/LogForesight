@@ -738,7 +738,7 @@ public class WorkOrderCoordinator
     /// </summary>
     public void RecordDismissalReleased(long workOrderId, int hosts, DateTime occurredAt) =>
         AppendEvent(workOrderId, WorkOrderEventActions.DismissalReleased, NightlyActor(occurredAt), hosts,
-            $"{hosts} 台先前判定不處理已滿 {DismissalRelease.Days} 天，重新派工");
+            $"{hosts} 件先前判定不處理已滿 {DismissalRelease.Days} 天，重新派工");
 
     /// <summary>夜間派工一趟結束：寫入（或清除）續掛停止標示；只寫標示欄位，不動單的其他欄位與併發權杖</summary>
     public void RecordContinuationStops(IReadOnlyCollection<ContinuationStopUpdate> updates)
@@ -1042,7 +1042,7 @@ public class WorkOrderCoordinator
         }, _caseDayInlineRowLimit);
 
         AppendEvent(workOrderId, WorkOrderEventActions.CloseUndone, actor, 0,
-            $"{closedStatus}（{members.Count} 台），新期限 {DueDateText(dueDate)}");
+            $"{closedStatus}（{members.Count} 件），新期限 {DueDateText(dueDate)}");
 
         return new WorkOrderUndoCloseResult
         {
@@ -1105,8 +1105,8 @@ public class WorkOrderCoordinator
     /// <summary>回覆事件說明的唯一一份（<see cref="Reply"/> 用）</summary>
     internal static string ReplyNoteOf(string status, string? note, int caseCount) =>
         string.IsNullOrWhiteSpace(note)
-            ? $"{status}（{caseCount} 台）"
-            : EventNoteOf($"{status}：", note, $"（{caseCount} 台）");
+            ? $"{status}（{caseCount} 件）"
+            : EventNoteOf($"{status}：", note, $"（{caseCount} 件）");
 
     /// <summary>
     /// 事件說明組字的唯一一份（回覆與代為結案共用）：先保留使用者原文，

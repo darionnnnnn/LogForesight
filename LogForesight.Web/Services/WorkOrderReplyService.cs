@@ -72,7 +72,7 @@ public class WorkOrderReplyService
 
         _audit.Record(
             action: AuditActions.HandlingStatus,
-            summary: $"回覆交辦單 #{id}「{LabelOf(order)}」：{result.Cases} 台標為「{HandlingTextHelpers.IssueStatusText(req.Status)}」",
+            summary: $"回覆交辦單 #{id}「{LabelOf(order)}」：{result.Cases} 件標為「{HandlingTextHelpers.IssueStatusText(req.Status)}」",
             targetKind: TargetKind,
             targetId: id.ToString(),
             detail: new { WorkOrderId = id, req.CaseIds, req.Status, req.Note, req.DueDate, result.Cases, result.WorkOrderClosed });
@@ -142,7 +142,7 @@ public class WorkOrderReplyService
             // 逐張稽核：寫入成功就立即留紀錄，後面的單失敗也不會讓這張沒有稽核
             _audit.Record(
                 action: AuditActions.HandlingStatus,
-                summary: $"回覆交辦單 #{order.WorkOrderId}：{result.Cases} 台標為「{statusText}」",
+                summary: $"回覆交辦單 #{order.WorkOrderId}：{result.Cases} 件標為「{statusText}」",
                 targetKind: TargetKind,
                 targetId: order.WorkOrderId.ToString(),
                 detail: new { order.WorkOrderId, BatchWorkOrderIds = ids, req.Status, req.Note, req.DueDate, result.Cases, result.WorkOrderClosed });
@@ -263,10 +263,11 @@ public class WorkOrderReplyService
     private int? NotifyEscalation(string status, string issueLabel, List<string> newlyEscalatedHosts, string? note, long? workOrderId)
     {
         if (status != IssueHandlingStatuses.Escalated || newlyEscalatedHosts.Count == 0) return null;
+        var hosts = newlyEscalatedHosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var recipients = _mail.CountEscalationRecipients();
         _ = _mail.NotifyEscalationAsync(new EscalationNotice(
             issueLabel,
-            newlyEscalatedHosts.Count == 1 ? newlyEscalatedHosts[0] : $"{newlyEscalatedHosts.Count} 台主機",
+            hosts.Count == 1 ? hosts[0] : $"{hosts.Count} 台主機",
             _currentUser.Account, note, workOrderId));
         return recipients;
     }

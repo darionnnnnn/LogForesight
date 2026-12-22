@@ -45,7 +45,7 @@ public sealed partial class HandoffScenarioTests
             var detail = d.Probe("detail").Data!.Value;
             return $"{detail.GetProperty("priorDismissalHosts").GetInt32()}/{Flag(detail.GetProperty("dismissalReleases").GetBoolean())}";
         }))
-        .Expect(Check("S31.d33.event", 33, "單歷程有一筆系統事件（合併成一筆）", "1/1 台先前判定不處理已滿 30 天，重新派工", d =>
+        .Expect(Check("S31.d33.event", 33, "單歷程有一筆系統事件（合併成一筆）", "1/1 件先前判定不處理已滿 30 天，重新派工", d =>
         {
             var events = d.Probe("timeline").Data!.Value.EnumerateArray()
                 .Where(e => e.Str("action") == WorkOrderEventActions.DismissalReleased).ToList();

@@ -315,7 +315,7 @@ const cases = {
         assert.ok(message.includes('王小明　5 台') && message.includes('李小華　7 台'), message);
         assert.ok(message.includes('disk 153'));
         assert.equal(e.log.confirms[0].confirmVariant, 'primary');
-        assert.equal(e.log.toasts[0].message, '已建立 2 張、併入 1 張，共 12 台');
+        assert.equal(e.log.toasts[0].message, '已建立 2 張、併入 1 張，共 12 件');
         assert.equal(e.log.gapReloads, 1);
     },
 
@@ -326,8 +326,8 @@ const cases = {
         await e.runDispatch(null);
         assert.deepEqual(e.log.posts[0].body, { from: '2026-11-18', to: '2026-11-24' });
         const message = e.log.confirms[0].message;
-        assert.ok(message.includes('將建立 5 張單、併入 0 張單，共 9 台'));
-        assert.ok(message.includes('另有派不出去的：派工池成員都看不到這些主機 4 台'), message);
+        assert.ok(message.includes('將建立 5 張單、併入 0 張單，共 9 件'));
+        assert.ok(message.includes('另有派不出去的：派工池成員都看不到這些主機 4 件'), message);
         assert.equal(e.log.confirms[0].title, '立即派工');
     },
 
@@ -369,7 +369,7 @@ const cases = {
         const e = env();
         const note = e.dispatchResultNote({ createdOrders: 1, mergedOrders: 0, assignedMembers: 4, daySyncPendingCases: 2, failedGroups: [{}, {}], nothingToDispatch: false });
         assert.equal(note.kind, 'warning');
-        assert.equal(note.message, '已建立 1 張、併入 0 張，共 4 台，逐日同步在背景完成，2 組失敗');
+        assert.equal(note.message, '已建立 1 張、併入 0 張，共 4 件，逐日同步在背景完成，2 組失敗');
     },
 
     // CU-9：頁籤數字只走輕量計數端點（不讀整份問題負責清單）
@@ -644,7 +644,7 @@ const cases = {
         const e = env();
         const { section } = e.buildGapSection('notDispatched', gapsData({ notDispatched: { issues: 12, hosts: 329 } }));
         assert.ok(text(section).includes('不會派'));
-        assert.ok(text(section).includes('12 個問題、329 台'));
+        assert.ok(text(section).includes('12 個問題、329 件'));
         const body = flat(section).find(n => n.id === 'wo-gaps-section-notDispatched');
         assert.ok(body.classList.contains('d-none'), '不會派預設收合');
         const open = e.buildGapSection('dispatchable', gapsData({ dispatchable: { issues: 0, hosts: 0 } }));

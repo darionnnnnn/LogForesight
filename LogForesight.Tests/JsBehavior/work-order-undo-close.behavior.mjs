@@ -51,10 +51,10 @@ const cases = {
         const env = detailEnv();
         await env.undoCloseButton({ undoClose: UNDO }).listeners.click[0]();
         const { message, confirmText } = env.confirms[0];
-        for (const part of ['5 台', '「誤報」', '「處理中」', '2026-11-23', '依嚴重度從今天重新起算']) assert.ok(message.includes(part), part);
-        assert.equal(confirmText, '撤回 5 台');
+        for (const part of ['5 件', '「誤報」', '「處理中」', '2026-11-23', '依嚴重度從今天重新起算']) assert.ok(message.includes(part), part);
+        assert.equal(confirmText, '撤回 5 件');
         assert.deepEqual(env.posts, [{ url: '/api/work-orders/7/undo-close', body: { closedAt: UNDO.closedAt } }], '結案時間原樣送回，不經 Date 轉換');
-        assert.deepEqual(env.toasts, [{ message: '已撤回結案，5 台改回處理中', type: 'success' }]);
+        assert.deepEqual(env.toasts, [{ message: '已撤回結案，5 件改回處理中', type: 'success' }]);
         assert.equal(env.reloads.length, 1);
     },
 

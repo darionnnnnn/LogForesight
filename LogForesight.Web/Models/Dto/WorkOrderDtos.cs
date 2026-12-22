@@ -611,7 +611,7 @@ public class WorkOrderMemberDto
 
     public string HostName { get; set; } = string.Empty;
 
-    /// <summary>這台主機已停用：進行中時不計入處理人的台數（徽章、負載看板、總覽）；重新啟用後恢復計入</summary>
+    /// <summary>這台主機已停用：進行中時不計入處理人的件數（徽章、負載看板、總覽）；重新啟用後恢復計入</summary>
     public bool HostDisabled { get; set; }
     public string IssueKey { get; set; } = string.Empty;
 

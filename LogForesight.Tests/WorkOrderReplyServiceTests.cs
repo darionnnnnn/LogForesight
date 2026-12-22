@@ -186,7 +186,7 @@ public class WorkOrderReplyServiceTests : IDisposable
         Assert.Equal(AuditActions.HandlingStatus, entry.Action);
         Assert.Equal("work_order", entry.TargetKind);
         Assert.Equal(id.ToString(), entry.TargetId);
-        Assert.Equal($"回覆交辦單 #{id}「disk EventId 153」：2 台標為「已處理」", entry.Summary);
+        Assert.Equal($"回覆交辦單 #{id}「disk EventId 153」：2 件標為「已處理」", entry.Summary);
     }
 
     [Theory]

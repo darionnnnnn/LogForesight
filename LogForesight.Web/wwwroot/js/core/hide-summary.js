@@ -26,12 +26,12 @@ export function suppressionText(row) {
     return `${s.total} 條：${parts.join('、')}`;
 }
 
-/** 不再打擾：「3 台」，有會自動恢復的再補「其中 2 台會恢復，最早 21 天後」 */
+/** 不再打擾：「3 件」，有會自動恢復的再補「其中 2 件會恢復，最早 21 天後」 */
 export function dismissedText(row) {
     const d = row.dismissed;
     if (!d) return null;
     if (d.releasingHosts > 0) {
-        return `${d.hosts} 台，其中 ${d.releasingHosts} 台會自動恢復，最早 ${d.nextReleaseInDays} 天後`;
+        return `${d.hosts} 件，其中 ${d.releasingHosts} 件會自動恢復，最早 ${d.nextReleaseInDays} 天後`;
     }
-    return `${d.hosts} 台，不會自動恢復`;
+    return `${d.hosts} 件，不會自動恢復`;
 }

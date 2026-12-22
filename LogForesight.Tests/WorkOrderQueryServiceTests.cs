@@ -862,7 +862,7 @@ public class WorkOrderQueryServiceTests
         var timeline = Service(As(1, Capability.Assign)).Timeline(id);
 
         Assert.Equal(new[] { "建立", "追加主機", "已回覆", "改派", "追加主機" }, timeline.Select(e => e.ActionText));
-        Assert.Equal("in_progress：處理中（2 台）", timeline[2].Note);
+        Assert.Equal("in_progress：處理中（2 件）", timeline[2].Note);
         Assert.Equal("愛麗絲(DOMAIN\\alice)", timeline[2].ActorName);
         // 改派註記存的是 id→id，對外換成「名稱(帳號) → 名稱(帳號)」，前端不必再查人（含已停用者）
         Assert.Matches(@"^.+\(.+\) → .+\(.+\)$", timeline[3].Note);

@@ -200,7 +200,7 @@ const cases = {
         const base = { totalOrders: 17, newCount: 14, mergeCount: 3, skipCount: 0, movedMembers: 34, grantHostCount: 0, handlerName: '乙', handlerPaused: false, handlerHasNoEmail: false, handlerCannotHandle: false };
         const plain = bulkPreviewLines(base);
         assert.equal(plain.length, 1);
-        assert.ok(plain[0].text.includes('共 17 張') && plain[0].text.includes('原單換人 14') && plain[0].text.includes('併入對方既有的單 3') && plain[0].text.includes('34 台'));
+        assert.ok(plain[0].text.includes('共 17 張') && plain[0].text.includes('原單換人 14') && plain[0].text.includes('併入對方既有的單 3') && plain[0].text.includes('34 件'));
 
         const all = bulkPreviewLines({ ...base, grantHostCount: 5, handlerPaused: true, handlerHasNoEmail: true, handlerCannotHandle: true });
         assert.equal(all.length, 5);
@@ -373,14 +373,14 @@ function usersEnv({ summary, summaryError = false, choice = 'skip' } = {}) {
 }
 
 Object.assign(cases, {
-    // 有單：先說明張數與台數，並帶出三個選擇；「先不處理」仍可停用
+    // 有單：先說明張數與件數，並帶出三個選擇；「先不處理」仍可停用
     async availabilityAsksWithCountsWhenOrdersExist() {
         const e = usersEnv({ summary: { activeWorkOrders: 3, pausedWorkOrders: 1, activeMembers: 12 }, choice: 'skip' });
         const result = await e.confirmBeforeAvailabilityChange({ userId: 5, account: 'DOMAIN\\h1' }, '停用');
         assert.equal(result, 'informed', '先不處理＝仍可停用，且不再重複提示');
         assert.equal(e.asked[0], '/api/handlers/5/work-orders/summary');
         const dialog = e.asked[1];
-        assert.ok(dialog.message.includes('4 張') && dialog.message.includes('12 台'), '張數含暫停單');
+        assert.ok(dialog.message.includes('4 張') && dialog.message.includes('12 件'), '張數含暫停單');
         assert.ok(dialog.message.includes('1 張暫停中'));
         assert.ok(dialog.title.includes('停用'));
     },

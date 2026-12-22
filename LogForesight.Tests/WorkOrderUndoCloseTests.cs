@@ -189,7 +189,7 @@ public sealed class WorkOrderUndoCloseTests : IDisposable
         Undo(order);
 
         var evt = Assert.Single(_orders.ListEvents(order), e => e.Action == WorkOrderEventActions.CloseUndone);
-        Assert.Equal((Alice, 0, $"wont_fix（1 台），新期限 {NewDue:yyyy-MM-dd}"), (evt.ActorId, evt.MemberDelta, evt.Note));
+        Assert.Equal((Alice, 0, $"wont_fix（1 件），新期限 {NewDue:yyyy-MM-dd}"), (evt.ActorId, evt.MemberDelta, evt.Note));
         var logs = _log.Logs.Where(l => l.Action == HandlingActions.CaseCloseUndone).ToList();
         Assert.Equal(new[] { D1, D2, D3 }, logs.Select(l => l.Date).Order());
         Assert.All(logs, l => Assert.Equal((Alice, IssueHandlingStatuses.InProgress, $"新期限 {NewDue:yyyy-MM-dd}"), (l.ActorId, l.Status, l.Note)));

@@ -131,7 +131,7 @@ public class WorkOrderUndoCloseServiceTests
         Assert.All(_w.Cases.GetByWorkOrder(order, 0, 10), c => Assert.Equal((IssueHandlingStatuses.InProgress, due), (c.Status, c.DueDate)));
         var audit = Assert.Single(_w.Audit.Entries);
         Assert.Equal((AuditActions.WorkOrderUndoClose, "work_order", order.ToString()), (audit.Action, audit.TargetKind, audit.TargetId));
-        Assert.Equal($"撤回交辦單 #{order}「disk EventId 153」的結案：2 台由「誤報」改回處理中", audit.Summary);
+        Assert.Equal($"撤回交辦單 #{order}「disk EventId 153」的結案：2 件由「誤報」改回處理中", audit.Summary);
         Assert.Null(Preview(order));
     }
 

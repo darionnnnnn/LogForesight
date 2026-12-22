@@ -408,12 +408,12 @@ const cases = {
         const env = quietCloseEnv();
         const detail = { viewerCanReply: true, closedAt: null, observationExpiredQuietCaseIds: ['c1', 'c2', 'c3'] };
         const btn = env.quietCloseButton(detail);
-        assert.ok(textOf(btn).includes('把到期且沒有再發生的 3 台結案'), textOf(btn));
+        assert.ok(textOf(btn).includes('把到期且沒有再發生的 3 件結案'), textOf(btn));
         env.state.confirm = false;
         await btn.listeners.click[0]();
         assert.equal(env.posts.length, 0, '先 confirmAction：取消就不送');
         assert.equal(env.confirms.length, 1);
-        assert.ok(env.confirms[0].message.includes('3 台'), env.confirms[0].message);
+        assert.ok(env.confirms[0].message.includes('3 件'), env.confirms[0].message);
 
         env.state.confirm = true;
         await btn.listeners.click[0]();

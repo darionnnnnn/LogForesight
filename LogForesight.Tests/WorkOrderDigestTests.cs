@@ -158,7 +158,7 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
 
         var body = Assert.Single(_sender.Sent).Message.Body;
-        Assert.Contains($"單號 {id}：Schannel 36888（2 台）", body);
+        Assert.Contains($"單號 {id}：Schannel 36888（2 件）", body);
         Assert.Contains("主機：host-01、host-03", body);
         Assert.DoesNotContain("host-02", body);
     }
@@ -179,7 +179,7 @@ public class WorkOrderDigestTests : IDisposable
 
         var body = Assert.Single(_sender.Sent).Message.Body;
         Assert.Contains($"單號 {id}：Schannel 36888（成員已結案、移出或主機已停用）", body);
-        Assert.DoesNotContain("0 台", body);
+        Assert.DoesNotContain("0 件", body);
         Assert.DoesNotContain("主機：", body);
     }
 
@@ -202,7 +202,7 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
 
         var body = Assert.Single(_sender.Sent).Message.Body;
-        Assert.Contains("（3 台）", body);
+        Assert.Contains("（3 件）", body);
         Assert.Contains("主機：h-228、h-229、h-230", body);
     }
 
@@ -444,7 +444,7 @@ public class WorkOrderDigestTests : IDisposable
 
         var (_, body) = WorkOrderDigestBuilder.Build(rows);
 
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(body, "其中 2 台先前判定不處理、已滿 30 天仍在發生").Count);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(body, "其中 2 件先前判定不處理、已滿 30 天仍在發生").Count);
 
         var none = WorkOrderDigestBuilder.Build(new List<(WorkOrderOutboxItem, WorkOrderDigestOrder?)>
         {
@@ -459,8 +459,8 @@ public class WorkOrderDigestTests : IDisposable
             (Item(WorkOrderOutboxKinds.Appended, 5, delta: 1), new WorkOrderDigestOrder(5, "disk 153", null, 2, new[] { "host-a" }, null, null) { PriorDismissalCreatedAts = marked }),
             (Item(WorkOrderOutboxKinds.Cancelled, 6), new WorkOrderDigestOrder(6, "disk 153", null, 2, new[] { "host-a" }, null, null) { PriorDismissalCreatedAts = marked })
         }).Body;
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(capped, "其中 1 台先前判定不處理").Count);
-        Assert.DoesNotContain("其中 2 台先前判定不處理", capped);
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(capped, "其中 1 件先前判定不處理").Count);
+        Assert.DoesNotContain("其中 2 件先前判定不處理", capped);
     }
 
     [Fact]
@@ -473,7 +473,7 @@ public class WorkOrderDigestTests : IDisposable
             (Item(WorkOrderOutboxKinds.Created, 7), (WorkOrderDigestOrder?)Order(7, hostCount: 25, hosts: names))
         });
 
-        Assert.Contains($"主機：{string.Join("、", names.Take(20))}…等 25 台", body);
+        Assert.Contains($"主機：{string.Join("、", names.Take(20))}…（共 25 件）", body);
         Assert.Contains("host-20", body);
         Assert.DoesNotContain("host-21", body);
     }
@@ -488,7 +488,7 @@ public class WorkOrderDigestTests : IDisposable
         });
 
         Assert.Contains("新交辦 1 張", summary);
-        Assert.Contains("單號 101：Schannel 36888（2 台）", body);
+        Assert.Contains("單號 101：Schannel 36888（2 件）", body);
         Assert.Contains("主機：host-a、host-b", body);
         Assert.Contains("說明：TLS 握手失敗", body);
         Assert.Contains("交辦說明：請優先排查", body);
@@ -598,9 +598,9 @@ public class WorkOrderDigestTests : IDisposable
             (Item(WorkOrderOutboxKinds.Appended, 101, delta: 3, recurrence: 0), (WorkOrderDigestOrder?)Order(101))
         });
 
-        Assert.Contains("新增 3 台", withRecurrence);
-        Assert.Contains("其中 2 台是復發", withRecurrence);
-        Assert.Contains("新增 3 台", without);
+        Assert.Contains("新增 3 件", withRecurrence);
+        Assert.Contains("其中 2 件是復發", withRecurrence);
+        Assert.Contains("新增 3 件", without);
         Assert.DoesNotContain("復發", without);
     }
 
@@ -638,7 +638,7 @@ public class WorkOrderDigestTests : IDisposable
         Assert.Contains($"單號 {id1}", mailA.Body);
         Assert.Contains($"單號 {id2}", mailA.Body);
         Assert.DoesNotContain($"單號 {id3}", mailA.Body);
-        Assert.Contains("其中 2 台是復發", mailA.Body);
+        Assert.Contains("其中 2 件是復發", mailA.Body);
         Assert.Contains($"單號 {id3}", mailB.Body);
         Assert.DoesNotContain($"單號 {id1}", mailB.Body);
         Assert.DoesNotContain("復發", mailB.Body);
@@ -653,8 +653,8 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 8));
 
         var sent = Assert.Single(_sender.Sent);
-        Assert.Contains("（25 台）", sent.Message.Body);
-        Assert.Contains("…等 25 台", sent.Message.Body);
+        Assert.Contains("（25 件）", sent.Message.Body);
+        Assert.Contains("…（共 25 件）", sent.Message.Body);
         Assert.Contains("host-20", sent.Message.Body);
         Assert.DoesNotContain("host-21", sent.Message.Body);
     }
@@ -723,7 +723,7 @@ public class WorkOrderDigestTests : IDisposable
         partial.MemberDelta = 2;
         partial.Status = IssueHandlingStatuses.Resolved;
         var (_, partialBody) = WorkOrderDigestBuilder.Build(new[] { (partial, (WorkOrderDigestOrder?)Order(501)) });
-        Assert.Contains("2 台已由管理者", partialBody);
+        Assert.Contains("2 件已由管理者", partialBody);
         Assert.Contains("單仍在進行中", partialBody);
 
         var whole = Item(WorkOrderOutboxKinds.AdminClosed, 502);

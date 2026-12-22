@@ -383,4 +383,15 @@ public class HandlerWorkPageTests : IDisposable
         Assert.Equal("DOMAIN\\a", summary.Account);
         Assert.True(summary.Active);
     }
+
+    /// <summary>我的交辦摘要的數字是件（成員），舊的「以台計」欄位名不得回來——名字寫 Hosts、內容是件數，下一個消費端就會標錯單位。</summary>
+    [Fact]
+    public void 我的交辦摘要DTO不得有被取代的舊欄位名()
+    {
+        var replaced = new[] { "TodoHosts", "ObservingHosts", "EscalatedHosts", "NewTodayHosts", "RecurrenceHosts", "ObservationExpiredHosts" };
+
+        var names = typeof(HandlerSummaryDto).GetProperties().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Empty(replaced.Where(names.Contains));
+    }
 }

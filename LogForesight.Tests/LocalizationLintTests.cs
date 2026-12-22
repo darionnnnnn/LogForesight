@@ -78,6 +78,13 @@ public class LocalizationLintTests
             for (var i = 0; i < lines.Length; i++) Check(file, i + 1, lines[i], onScreen: true);
         }
 
+        // 操作說明書（使用者版與 AI 版）也是使用者看得到的字：同一份禁用詞
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(web, "HelpContent"), "*.md"))
+        {
+            var lines = File.ReadAllLines(file);
+            for (var i = 0; i < lines.Length; i++) Check(file, i + 1, lines[i], onScreen: false);
+        }
+
         var sources = Directory.EnumerateFiles(Path.Combine(web, "wwwroot", "js"), "*.js", SearchOption.AllDirectories)
             .Concat(new[] { web, Path.Combine(root, "LogForesight.Core") }
                 .SelectMany(dir => Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))

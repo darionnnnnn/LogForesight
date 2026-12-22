@@ -744,7 +744,7 @@ let remindersReady = Promise.resolve();
 function gapSectionText(name, counts) {
     const issues = counts?.issues ?? 0;
     const hosts = counts?.hosts ?? 0;
-    return issues === 0 ? '0 個問題' : `${formatNumber(issues)} 個問題、${formatNumber(hosts)} 台`;
+    return issues === 0 ? '0 個問題' : `${formatNumber(issues)} 個問題、${formatNumber(hosts)} 件`;
 }
 
 /** 把一段的標頭（展開鈕＋標題＋統計）與內容容器建好；回傳狀態物件 */
@@ -959,7 +959,7 @@ function renderUnassignableSummary(state, data) {
         const line = document.createElement('div');
         line.append(
             roleText('lf-text-label', UNASSIGNABLE_LABELS[reason.reason] || reason.reason), ' ',
-            roleText('lf-text-meta', `${formatNumber(reason.issues)} 個問題、${formatNumber(reason.hosts)} 台`));
+            roleText('lf-text-meta', `${formatNumber(reason.issues)} 個問題、${formatNumber(reason.hosts)} 件`));
         block.appendChild(line);
         const hint = (data.canGrantAccess ? UNASSIGNABLE_HINTS : UNASSIGNABLE_HINTS_NO_MAINTAIN)[reason.reason];
         if (hint) {
@@ -1224,16 +1224,18 @@ function gapColumns(sectionName) {
 
 // ── 立即派工（整頁）與單題派工：先預覽、確認後才派 ────────────────────────────
 
-/** 確認框內文：將建立／併入幾張單、每人幾台、派不出去的 */
+/** 確認框內文：將建立／併入幾張單、每人多少、派不出去的 */
 function dispatchPreviewText(preview, scope) {
     const lines = [];
+    // 單一問題的數字是不重複主機（台）；整頁立即派工是各問題加總（件）
+    const unit = scope ? '台' : '件';
     lines.push(scope
-        ? `「${scope.label}」將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} 台。`
-        : `將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} 台。`);
-    for (const p of preview.perHandler ?? []) lines.push(`${p.name}　${formatNumber(p.hosts)} 台`);
+        ? `「${scope.label}」將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} ${unit}。`
+        : `將建立 ${formatNumber(preview.createOrders)} 張單、併入 ${formatNumber(preview.mergeOrders)} 張單，共 ${formatNumber(preview.hosts)} ${unit}。`);
+    for (const p of preview.perHandler ?? []) lines.push(`${p.name}　${formatNumber(p.hosts)} ${unit}`);
     const unassigned = (preview.unassigned ?? []).filter(u => u.hosts > 0);
     if (unassigned.length > 0) {
-        lines.push(`另有派不出去的：${unassigned.map(u => `${UNASSIGNABLE_LABELS[u.reason] || u.reason} ${formatNumber(u.hosts)} 台`).join('、')}`);
+        lines.push(`另有派不出去的：${unassigned.map(u => `${UNASSIGNABLE_LABELS[u.reason] || u.reason} ${formatNumber(u.hosts)} ${unit}`).join('、')}`);
     }
     return lines.join('\n');
 }
@@ -1241,7 +1243,7 @@ function dispatchPreviewText(preview, scope) {
 /** 派工結果的提示文字（成功、部分失敗與零成員三種）；回傳 { message, kind } */
 function dispatchResultNote(res) {
     if (res.nothingToDispatch) return { message: res.message || '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' };
-    let msg = `已建立 ${res.createdOrders} 張、併入 ${res.mergedOrders} 張，共 ${res.assignedMembers} 台`;
+    let msg = `已建立 ${res.createdOrders} 張、併入 ${res.mergedOrders} 張，共 ${res.assignedMembers} 件`;
     if (res.daySyncPendingCases > 0) msg += '，逐日同步在背景完成';
     const failed = res.failedGroups ?? [];
     if (failed.length > 0) return { message: `${msg}，${failed.length} 組失敗`, kind: 'warning' };
@@ -1382,7 +1384,7 @@ function renderDismissed(data, canRestore) {
         head.className = 'd-flex flex-wrap align-items-start justify-content-between gap-2 mb-2';
         const title = document.createElement('div');
         title.appendChild(renderIssueCell(group.issueLabel, group.plainExplanation));
-        title.appendChild(roleText('lf-text-meta', `${group.hosts} 台`));
+        title.appendChild(roleText('lf-text-meta', `${group.hosts} 件`));
         head.appendChild(title);
         if (canRestore) {
             head.appendChild(button('整個問題恢復', {
@@ -1474,14 +1476,14 @@ async function restoreDismissedRow(group, row) {
 async function restoreDismissedIssue(group) {
     const confirmed = await confirmAction({
         title: '恢復整個問題的自動派工',
-        message: `「${group.issueLabel}」目前有 ${group.hosts} 台不再自動派工，全部恢復後，下一次夜間派工會重新判斷。確定恢復？`,
+        message: `「${group.issueLabel}」目前有 ${group.hosts} 件不再自動派工，全部恢復後，下一次夜間派工會重新判斷。確定恢復？`,
         confirmText: '確定全部恢復',
         confirmVariant: 'primary'
     });
     if (!confirmed) return;
     try {
         const res = await api.post('/api/work-orders/dismissed/restore-issue', { source: group.source, eventId: group.eventId });
-        toast(`已恢復「${group.issueLabel}」${res.restored} 台`, 'success');
+        toast(`已恢復「${group.issueLabel}」${res.restored} 件`, 'success');
         await reloadDismissed();
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
@@ -1753,7 +1755,7 @@ function renderReminders(data) {
             '看是哪些', rows, noRecipient);
     }
     if (inactiveHandlers > 0) {
-        const rows = (data.inactiveHandlers ?? []).map(h => [span(`${h.name}　${h.disabled ? '帳號已停用' : '暫停接單'}　${formatNumber(h.activeWorkOrders)} 張、${formatNumber(h.activeMembers)} 台`)]);
+        const rows = (data.inactiveHandlers ?? []).map(h => [span(`${h.name}　${h.disabled ? '帳號已停用' : '暫停接單'}　${formatNumber(h.activeWorkOrders)} 張、${formatNumber(h.activeMembers)} 件`)]);
         addRow(`處理人已停用或暫停接單、名下仍有單：${formatNumber(inactiveHandlers)} 人`, '看這些單',
             appUrl('/work-orders') + '?status=active&handlerInactive=1', '看是哪些人', rows, inactiveHandlers);
     }

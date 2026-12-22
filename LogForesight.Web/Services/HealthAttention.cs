@@ -8,7 +8,7 @@ namespace LogForesight.Web.Services;
 public sealed record HealthReason(string Key, string Text);
 
 /// <summary>
-/// 整體狀態的原因種類。健康頁每張可能出現警示樣式的卡片都在 Settings.cshtml 以 <c>data-health-alert</c> 宣告它對應哪些種類，
+/// 整體狀態的原因種類。健康頁每張可能出現警示樣式的卡片都在 Health.cshtml 以 <c>data-health-alert</c> 宣告它對應哪些種類，
 /// <c>HealthAttentionGuardTests</c> 比對兩邊：新增一張會亮警示的卡卻沒併進這份清單，守門測試會轉紅。
 /// </summary>
 public static class HealthAttentionKeys

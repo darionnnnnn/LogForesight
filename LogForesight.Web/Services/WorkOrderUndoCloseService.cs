@@ -54,7 +54,7 @@ public class WorkOrderUndoCloseService
         _audit.Record(
             action: AuditActions.WorkOrderUndoClose,
             summary: $"撤回交辦單 #{id}「{order.DisplayLabel(KnownIssueCatalog.ResolveRules(_rules))}」的結案："
-                     + $"{result.Members.Count} 台由「{HandlingTextHelpers.IssueStatusText(result.ClosedStatus)}」改回處理中",
+                     + $"{result.Members.Count} 件由「{HandlingTextHelpers.IssueStatusText(result.ClosedStatus)}」改回處理中",
             targetKind: "work_order",
             targetId: id.ToString(),
             detail: new

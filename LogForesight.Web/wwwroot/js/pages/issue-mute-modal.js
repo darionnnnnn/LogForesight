@@ -200,7 +200,7 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
 
         const summary = document.createElement('div');
         summary.className = 'mb-1';
-        summary.textContent = `這個問題目前有 ${activeOrders.orders} 張進行中交辦單、共 ${activeOrders.hosts} 台`;
+        summary.textContent = `這個問題目前有 ${activeOrders.orders} 張進行中交辦單、共 ${activeOrders.hosts} 件`;
         section.appendChild(summary);
 
         const groupName = `lf-mute-orders-${Math.random().toString(36).slice(2, 10)}`;

@@ -68,7 +68,7 @@ const selection = createPageSelection({
     isSelectable: item => !item.closedAt,
     getPageItems: () => currentMemberItems,
     labels: { row: '選取這台主機', all: '全選本頁可處理主機' },
-    bar: { barId: 'wo-member-selected', countId: 'wo-member-selected', unit: '台' },
+    bar: { barId: 'wo-member-selected', countId: 'wo-member-selected', unit: '件' },
     onSelectAll: () => { renderMemberRows(); },
     onChange: () => { updateSplitBtn(); updateReplyBtn(); }
 });
@@ -247,9 +247,9 @@ function renderMemberHostCell(item, showOccurrence = false, multiOnPage = false)
     }
     const occurrence = item.occurrence ?? 1;
     const occurrenceTag = showOccurrence && (occurrence > 1 || multiOnPage) ? roleText('lf-text-meta', `第 ${occurrence} 次`) : null;
-    // 停用主機上的進行中成員不計入處理人的台數：成員列標出來，管理者才知道為什麼數字對不上
+    // 停用主機上的進行中成員不計入處理人的件數：成員列標出來，管理者才知道為什麼數字對不上
     const disabledTag = item.hostDisabled && !item.closedAt
-        ? statusBadge('主機已停用', 'neutral', { title: '這台主機已停用，不計入處理人的台數；重新啟用後恢復計入。' })
+        ? statusBadge('主機已停用', 'neutral', { title: '這台主機已停用，不計入處理人的件數；重新啟用後恢復計入。' })
         : null;
     // 同主機在同一頁有多列時標出登錄類型（Error／Warning 等不同登錄類型各自是一件案件，否則看起來是重複列）
     const logNameTag = multiOnPage && item.logName ? roleText('lf-text-meta', `登錄類型：${item.logName}`) : null;
@@ -270,16 +270,16 @@ function viewerIsAdminLike() {
 }
 
 /**
- * 成員台數旁的補充事實（有值才出現）：停用主機上的成員不計入左邊的台數，處理人目前看不到的台數是讀取時算的。
+ * 成員數字旁的補充事實（有值才出現，單位是件）：停用主機上的成員不計入左邊的台數，處理人目前看不到的件數是讀取時算的。
  * 兩者都是 0 時回空陣列，頁首不多一個字。
  */
 function memberGapFacts(detail) {
     const facts = [];
     const disabled = detail.counts?.activeOnDisabledHosts ?? 0;
-    if (disabled > 0) facts.push(fact('主機已停用', `${disabled} 台（不計入處理人的台數）`));
+    if (disabled > 0) facts.push(fact('主機已停用', `${disabled} 件（不計入處理人的件數）`));
     // 「處理人看不到」是寫給管理者的訊息：處理人本人看了只會困惑（他無從處理），只對具 Assign／ViewAll 的檢視者出現
     const unseen = detail.handlerUnseenMemberCount ?? 0;
-    if (unseen > 0 && viewerIsAdminLike()) facts.push(fact('處理人目前看不到', `${unseen} 台`));
+    if (unseen > 0 && viewerIsAdminLike()) facts.push(fact('處理人目前看不到', `${unseen} 件`));
     return facts;
 }
 
@@ -302,7 +302,7 @@ function memberSummaryText(detail) {
     if (counts.observing > 0) memberParts.push(`觀察 ${counts.observing}`);
     if (counts.open > 0) memberParts.push(`未處理 ${counts.open}`);
     if (counts.escalated > 0) memberParts.push(`上報 ${counts.escalated}`);
-    if (counts.daySyncPending > 0) memberParts.push(`逐日同步中 ${counts.daySyncPending} 台`);
+    if (counts.daySyncPending > 0) memberParts.push(`逐日同步中 ${counts.daySyncPending} 件`);
     const recurrence = detail.recurrenceHosts > 0 ? `；其中 ${detail.recurrenceHosts} 台是復發` : '';
     const prior = detail.priorDismissalHosts > 0 ? `；其中 ${detail.priorDismissalHosts} 台先前判定不處理、已滿 30 天仍在發生` : '';
     return hostCountText(detail) + recurrence + prior + (memberParts.length > 0 ? `（${memberParts.join('、')}）` : '');
@@ -431,11 +431,14 @@ function renderHeader(detail) {
 // 處理人回覆的入口在處理人工作頁（/handlers/{id}），詳情頁只放管理動作
 
 /**
- * 勾選框與後果說明指稱的對象（同一份，兩處不各拼一份）：台數含停用主機；
+ * 勾選框與後果說明指稱的對象（同一份，兩處不各拼一份）：數字含停用主機；
  * 只有單一問題的單（有 source）才能說「這個問題」，多問題單改指稱主機上的問題。
  */
-function blockTargetText(activeCount, singleIssue) {
-    const hosts = activeCount > 1 ? `這 ${activeCount} 台主機` : '這台主機';
+function blockTargetText(activeCount, singleIssue, hostCount = activeCount) {
+    // hostCount 為 null＝只知道件數（上報中的範圍沒有不重複主機數）
+    const hosts = hostCount === null
+        ? (activeCount > 1 ? `這 ${activeCount} 件所在主機` : '這台主機')
+        : (hostCount > 1 ? `這 ${hostCount} 台主機` : '這台主機');
     return singleIssue ? `${hosts}的這個問題` : `${hosts}上的問題`;
 }
 
@@ -443,14 +446,16 @@ async function buildAdminCloseModal() {
     let modal = null;   // showDetailModal 回傳的控制代碼，送出成功後以 close() 關閉
     // 結案通知要不要寄取決於交辦單通知開關：依實際設定說明，不承諾不一定寄出的信；讀不到設定就用中性句
     const mailSettings = await getDisplaySettings();
-    // 後端 AdminClose 結案所有進行中成員，含停用主機上的：台數要連停用的一起算
+    // 後端 AdminClose 結案所有進行中成員，含停用主機上的：件數要連停用的一起算
     const onDisabled = currentDetail?.counts?.activeOnDisabledHosts ?? 0;
     const activeCount = (currentDetail?.counts?.active ?? 0) + onDisabled;
     // 範圍：全部進行中／只有上報中的／勾選的成員（後兩者有才出現）；有上報成員時預設「只有上報中的」
     const scopeOptions = adminCloseScopeOptions({
         activeCount,
+        activeHosts: currentDetail?.replyableHosts ?? null,
         escalatedCaseIds: currentDetail?.escalatedCaseIds ?? [],
-        selectedCaseIds: [...selectedCaseIds.keys()]
+        selectedCaseIds: [...selectedCaseIds.keys()],
+        selectedHosts: distinctHosts([...selectedCaseIds.values()])
     });
     let scope = scopeOptions.find(option => option.value === defaultAdminCloseScope(scopeOptions));
     const body = document.createElement('div');
@@ -520,7 +525,7 @@ async function buildAdminCloseModal() {
     blockLabel.className = 'form-check-label';
     blockLabel.htmlFor = 'wo-close-block';
     // 後果說明指稱的對象依所選範圍的台數；範圍換了要重寫（syncState）
-    let targetText = blockTargetText(scope.count, !!currentDetail?.source);
+    let targetText = blockTargetText(scope.count, !!currentDetail?.source, scope.hosts);
     blockWrap.append(blockInput, blockLabel);
 
     // 後果說明：通知依設定而定；不處理類再依勾選說明問題再出現時會怎樣
@@ -539,14 +544,14 @@ async function buildAdminCloseModal() {
     reasonInput.rows = 3;
     reasonInput.required = true;
 
-    const submitBtn = button(`代為結案 ${scope.count} 台`, { variant: 'primary', size: null, type: 'submit', disabled: true });
+    const submitBtn = button(`代為結案 ${scope.text}`, { variant: 'primary', size: null, type: 'submit', disabled: true });
     form.id = 'wo-admin-close-form';
     submitBtn.setAttribute('form', 'wo-admin-close-form');
 
     function renderConsequence() {
         const notifyText = mailNotifyText(mailSettings, '處理人會在下一封交辦摘要收到結案通知', '目前未啟用交辦單通知，請自行告知處理人');
-        const notes = [statusNote('info', `${notifyText}。` + (scope.value === 'all' && onDisabled > 0 ? `含已停用主機 ${onDisabled} 台。` : ''))];
-        if (scope.value !== 'all') notes.push(statusNote('info', `只結案${scope.name} ${scope.count} 台，其餘成員維持原狀、單繼續進行。`));
+        const notes = [statusNote('info', `${notifyText}。` + (scope.value === 'all' && onDisabled > 0 ? `含已停用主機上的 ${onDisabled} 件。` : ''))];
+        if (scope.value !== 'all') notes.push(statusNote('info', `只結案${scope.name} ${scope.text}，其餘成員維持原狀、單繼續進行。`));
         if (isNoFixClosure(statusSelect.value)) {
             notes.push(statusNote('warning', blockInput.checked
                 ? `已勾選：${targetText}之後不會再自動派工。`
@@ -555,9 +560,9 @@ async function buildAdminCloseModal() {
         consequence.replaceChildren(...notes);
     }
     function syncState() {
-        targetText = blockTargetText(scope.count, !!currentDetail?.source);
+        targetText = blockTargetText(scope.count, !!currentDetail?.source, scope.hosts);
         blockLabel.textContent = `${targetText}之後不再自動派工（勾選＝永久，不會因時間自動恢復）`;
-        submitBtn.children[submitBtn.children.length - 1].textContent = `代為結案 ${scope.count} 台`;   // button() 的文字在最後一個子節點
+        submitBtn.children[submitBtn.children.length - 1].textContent = `代為結案 ${scope.text}`;   // button() 的文字在最後一個子節點
         const noFix = isNoFixClosure(statusSelect.value);
         blockWrap.classList.toggle('d-none', !noFix);
         if (!noFix) blockInput.checked = false;
@@ -595,7 +600,7 @@ async function buildAdminCloseModal() {
                 ...(scope.caseIds ? { caseIds: scope.caseIds } : {})
             });
             modal.close();
-            toast(`已代為結案 ${res.closedCases} 台`, 'success');
+            toast(`已代為結案 ${res.closedCases === scope.count ? scope.text : `${res.closedCases} 件`}`, 'success');
             await reloadAll();
         } catch {
             restore();
@@ -658,17 +663,17 @@ function openMemberReply(caseIds, targetText, hostCount = caseIds.length, recurr
 }
 
 /**
- * 「把到期且沒有再發生的 N 台結案」：觀察期滿、觀察期間確定沒有再發生的成員（後端 observationExpiredQuietCaseIds）一次結案。
+ * 「把到期且沒有再發生的 N 件結案」：觀察期滿、觀察期間確定沒有再發生的成員（後端 observationExpiredQuietCaseIds）一次結案。
  * 不自動結案——先 confirmAction 說清楚影響，再以既有回覆端點送「已處理」、說明「觀察期滿未再發生」；
  * 成功沿用回覆的共用成功訊息並重載單頭、成員與時間軸。名單為空、檢視者不能回覆或單已結案時回 null。
  */
 function quietCloseButton(detail) {
     const caseIds = detail?.observationExpiredQuietCaseIds ?? [];
     if (caseIds.length === 0 || !detail.viewerCanReply || detail.closedAt) return null;
-    const btn = button(`把到期且沒有再發生的 ${caseIds.length} 台結案`, { variant: 'outline-secondary', size: null, onClick: async () => {
+    const btn = button(`把到期且沒有再發生的 ${caseIds.length} 件結案`, { variant: 'outline-secondary', size: null, onClick: async () => {
         const confirmed = await confirmAction({
             title: '結案觀察期滿的主機？',
-            message: `將把 ${caseIds.length} 台觀察期已滿、期間沒有再發生的主機設為「已處理」，說明寫「${QUIET_CLOSE_NOTE}」。觀察期間沒有分析資料的主機不在其中。`,
+            message: `將把 ${caseIds.length} 件觀察期已滿、期間沒有再發生的主機問題設為「已處理」，說明寫「${QUIET_CLOSE_NOTE}」。觀察期間沒有分析資料的主機不在其中。`,
             confirmText: '結案',
             confirmVariant: 'primary'
         });
@@ -692,7 +697,7 @@ function quietCloseButton(detail) {
 }
 
 /**
- * 「撤回結案」：處理人當天按錯結案時，把自己最近一次結案的那一批改回處理中。能不能撤回、撤回幾台、新期限都由後端算好
+ * 「撤回結案」：處理人當天按錯結案時，把自己最近一次結案的那一批改回處理中。能不能撤回、撤回幾件、新期限都由後端算好
  * （detail.undoClose），這裡只負責說明影響並送出；closedAt 原樣送回，伺服器據此確認撤回的就是畫面上這一批。
  */
 function undoCloseButton(detail) {
@@ -704,15 +709,15 @@ function undoCloseButton(detail) {
             : '不設期限（依嚴重度沒有預設期限）';
         const confirmed = await confirmAction({
             title: '撤回結案？',
-            message: `將把最近一次結案的 ${undo.cases} 台由「${undo.statusText}」改回「處理中」，${due}。更早以前各自已有結論的日子不變。`,
-            confirmText: `撤回 ${undo.cases} 台`,
+            message: `將把最近一次結案的 ${undo.cases} 件由「${undo.statusText}」改回「處理中」，${due}。更早以前各自已有結論的日子不變。`,
+            confirmText: `撤回 ${undo.cases} 件`,
             confirmVariant: 'primary'
         });
         if (!confirmed) return;
         const restore = withBusy(btn, '撤回中…');
         try {
             const result = await api.post(`/api/work-orders/${workOrderId}/undo-close`, { closedAt: undo.closedAt }, { silent: true });
-            toast(`已撤回結案，${result.cases} 台改回處理中`, 'success');
+            toast(`已撤回結案，${result.cases} 件改回處理中`, 'success');
             if (result.daySyncPendingCases > 0) toast('逐日同步在背景進行', 'info');
         } catch (error) {
             restore();
@@ -786,13 +791,13 @@ function renderActions(detail, user) {
                 closeModal();
                 const noEmailNote = res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : '';
                 if (res.mergedIntoExisting) {
-                    toast(`已改派 ${res.movedCases} 台，併入單號 #${res.targetWorkOrderId}${noEmailNote}`, 'success');
+                    toast(`已改派 ${res.movedCases} 件，併入單號 #${res.targetWorkOrderId}${noEmailNote}`, 'success');
                 } else {
-                    toast(`已改派 ${res.movedCases} 台${noEmailNote}`, 'success');
+                    toast(`已改派 ${res.movedCases} 件${noEmailNote}`, 'success');
                 }
                 if (res.assigneeCannotHandle && res.assigneeCannotHandle.length > 0) {
                     for (const item of res.assigneeCannotHandle) {
-                        toast(`${item.handlerName} 沒有處理權限（${item.hostCount} 台）`, 'warning');
+                        toast(`${item.handlerName} 沒有處理權限（${item.hostCount} 件）`, 'warning');
                     }
                 }
                 if (res.targetWorkOrderId !== workOrderId) {
@@ -821,7 +826,7 @@ function renderActions(detail, user) {
             const restore = withBusy(returnBtn, '處理中…');
             try {
                 const res = await api.post(`/api/work-orders/${workOrderId}/return`, { note });
-                toast(`已退回，${res.returnedCases} 台改回處理中`, 'success');
+                toast(`已退回，${res.returnedCases} 件改回處理中`, 'success');
                 await reloadAll();
             } catch {
                 // 錯誤訊息已由 api.js 顯示
@@ -847,7 +852,7 @@ function renderActions(detail, user) {
         const restore = withBusy(cancelBtn, '處理中…');
         try {
             const res = await api.post(`/api/work-orders/${workOrderId}/cancel`, { reason });
-            toast(`已取消，${res.closedCases} 台調回未處理`, 'success');
+            toast(`已取消，${res.closedCases} 件調回未處理`, 'success');
             await reloadAll();
         } catch {
             // 錯誤訊息已由 api.js 顯示
@@ -897,13 +902,13 @@ function renderMemberRows() {
 }
 
 /**
- * 成員表空狀態依篩選組字：有主機名篩選＝沒有符合條件；「進行中」篩選但單上有已結案成員＝直說已結案幾台
+ * 成員表空狀態依篩選組字：有主機名篩選＝沒有符合條件；「進行中」篩選但單上有已結案成員＝直說已結案幾件
  * （不再寫「沒有關聯的成員主機」——單上其實有成員，只是都結案了）。
  */
 function memberEmptyState(status, hostName, counts) {
     if (hostName) return { title: '沒有符合條件的主機', hint: '請確認主機名完整相符，或清除主機名篩選。' };
     if (status === 'active' && (counts?.closed ?? 0) > 0) {
-        return { title: `沒有進行中的主機（已結案 ${counts.closed} 台）`, hint: '把狀態篩選改為「已結案」或「全部」可查看這些主機。' };
+        return { title: `沒有進行中的主機（已結案 ${counts.closed} 件）`, hint: '把狀態篩選改為「已結案」或「全部」可查看這些主機。' };
     }
     if (status === 'active') return { title: '沒有進行中的主機', hint: '這張單目前沒有進行中的成員主機。' };
     return { title: '沒有符合條件的主機', hint: '請調整狀態篩選。' };
@@ -998,7 +1003,7 @@ function renderMembers(data) {
         if (m.hostId != null) loadedMemberHosts.set(m.caseId, m.hostId);
     }
     if (data.hiddenMemberCount > 0) {
-        memberNoteEl.textContent = `另有 ${data.hiddenMemberCount} 台主機不在您的檢視範圍，未列出`;
+        memberNoteEl.textContent = `另有 ${data.hiddenMemberCount} 件因主機不在您的檢視範圍，未列出`;
         memberNoteEl.classList.remove('d-none');
     } else {
         memberNoteEl.textContent = '';
@@ -1096,7 +1101,7 @@ function eventNoteText(note) {
     // 系統結案事件的註記就是結案原因代碼本身（all_closed／moved／empty_dispatch…）
     const reason = workOrderClosedReasonText(note);
     if (reason !== note) return reason;
-    // 「狀態碼：說明（N 台）」與不填說明的「狀態碼（N 台）」：開頭的狀態碼緊接全形冒號或左括號
+    // 「狀態碼：說明（N 件）」與不填說明的「狀態碼（N 件）」：開頭的狀態碼緊接全形冒號或左括號
     const code = note.match(/^([a-z_]+)(?=[：（])/);
     const meta = code ? statusBadgeMeta(code[1]) : null;
     return meta ? meta.label + note.slice(code[1].length) : note;
@@ -1135,7 +1140,7 @@ function renderTimeline(timeline) {
         topRow.appendChild(actionSpan);
 
         if (ev.memberDelta !== 0) {
-            const deltaBadge = statusBadge(ev.memberDelta > 0 ? `+${ev.memberDelta} 台` : `−${Math.abs(ev.memberDelta)} 台`, 'light');
+            const deltaBadge = statusBadge(ev.memberDelta > 0 ? `+${ev.memberDelta} 件` : `−${Math.abs(ev.memberDelta)} 件`, 'light');
             deltaBadge.classList.add('border');
             topRow.appendChild(deltaBadge);
         }
@@ -1192,10 +1197,10 @@ memberSplitBtn.addEventListener('click', () => {
             const caseIds = [...selectedCaseIds.keys()];
             const res = await api.post(`/api/work-orders/${workOrderId}/split`, { caseIds, handlerId });
             closeModal();
-            toast(`已拆出 ${res.movedCases} 台到單號 #${res.targetWorkOrderId}${res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : ''}`, 'success');
+            toast(`已拆出 ${res.movedCases} 件到單號 #${res.targetWorkOrderId}${res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : ''}`, 'success');
             if (res.assigneeCannotHandle && res.assigneeCannotHandle.length > 0) {
                 for (const item of res.assigneeCannotHandle) {
-                    toast(`${item.handlerName} 沒有處理權限（${item.hostCount} 台）`, 'warning');
+                    toast(`${item.handlerName} 沒有處理權限（${item.hostCount} 件）`, 'warning');
                 }
             }
             selection.clear();
@@ -1265,7 +1270,7 @@ memberCsvBtn.addEventListener('click', async () => {
 
         const csvContent = rows.join('\r\n');
         const copied = await copyText(csvContent);
-        if (copied.ok) toast(`已複製 ${allItems.length} 台`, 'success');
+        if (copied.ok) toast(`已複製 ${allItems.length} 件`, 'success');
         else toast(`複製失敗：${copied.reason}`, 'danger');
     } catch {
         // api.js 已跳出錯誤提示
