@@ -39,6 +39,8 @@ public class ModalGuardUiTests
     [InlineData("searchAndProgramEventsDoNotCount")]
     [InlineData("buttonChoicesCount")]
     [InlineData("viewOnlyControlsDoNotCount")]
+    [InlineData("programmaticEditCanBeMarked")]
+    [InlineData("hiddenFieldFallsBackToModal")]
     [InlineData("plainButtonsDoNotCount")]
     [InlineData("exemptModalIsNotGuarded")]
     [InlineData("noteIsShownUnderQuestion")]

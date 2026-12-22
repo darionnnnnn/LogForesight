@@ -20,10 +20,10 @@ function detailEnv() {
     const actionsContainer = dom.newElement('div');
     const api = { post: async (url, body) => { posts.push({ url, body }); if (state.postError) throw state.postError; return { cases: 5, daySyncPendingCases: state.pending }; } };
     const { undoCloseButton, renderActions } = new Function(
-        'button', 'withBusy', 'api', 'workOrderId', 'confirmAction', 'toast', 'reloadAll', 'formatDate', 'actionsContainer',
+        'button', 'withBusy', 'api', 'workOrderId', 'confirmAction', 'toast', 'reloadAll', 'formatDate', 'actionsContainer', 'exclusive',
         `${extract(detailSource, 'function undoCloseButton(')}\n${extract(detailSource, 'function renderActions(')}\nreturn { undoCloseButton, renderActions };`)(
         button, withBusy, api, 7, async o => { confirms.push(o); return state.confirm; },
-        (message, type) => toasts.push({ message, type }), async () => { reloads.push(1); }, d => String(d).slice(0, 10), actionsContainer);
+        (message, type) => toasts.push({ message, type }), async () => { reloads.push(1); }, d => String(d).slice(0, 10), actionsContainer, f => f);
     const labels = () => all(actionsContainer).filter(n => n.tagName === 'BUTTON').map(textOf);
     return { undoCloseButton, renderActions, state, posts, confirms, toasts, reloads, labels };
 }

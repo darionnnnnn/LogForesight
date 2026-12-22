@@ -12,6 +12,7 @@
  * 避免貼上單一名稱或打字途中就觸發查詢。
  */
 
+import { markModalEdited } from '../core/modal-guard.js';
 import { createPageSelection, renderTable, renderPagination, button } from '../core/ui.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { roleText } from '../core/elements.js';
@@ -218,6 +219,7 @@ export function createHostPicker({ load, onChange, unit }) {
         const matchedNames = new Set([...unique.values()].map(item => String(item.hostName || '').toUpperCase()));
         for (const item of unique.values()) selection.selected.set(item.caseId, item);
         selection.renderBar();
+        if (unique.size > 0) markModalEdited(search);   // 勾選是程式寫入的，沒有使用者的 change 事件
 
         const missing = names.filter(name => !matchedNames.has(name.toUpperCase()));
         if (missing.length > 0) {

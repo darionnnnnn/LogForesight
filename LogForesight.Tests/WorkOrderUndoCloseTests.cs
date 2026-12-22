@@ -139,7 +139,7 @@ public sealed class WorkOrderUndoCloseTests : IDisposable
     {
         using var ctx = _fx.NewContext();
         return string.Join("|", ctx.IssueCases.OrderBy(c => c.CaseId).AsEnumerable().Select(c => $"{c.CaseId}{c.Status}{c.ClosedAt:o}{c.UpdatedAt:o}{c.DueDate:o}"))
-               + string.Join("|", ctx.WorkOrders.OrderBy(o => o.WorkOrderId).AsEnumerable().Select(o => $"{o.WorkOrderId}{o.ClosedAt:o}{o.ClosedReason}{o.UpdatedAt:o}"))
+               + string.Join("|", ctx.WorkOrders.OrderBy(o => o.WorkOrderId).ToList().Select(o => $"{o.WorkOrderId}{o.ClosedAt:o}{o.ClosedReason}{o.UpdatedAt:o}{o.DueDate:o}#{_orders.ListEvents(o.WorkOrderId).Count}"))
                + string.Join("|", _hosts.GetAll().Select(h => h.HostName + StatusesOf(h.HostName)));
     }
 
@@ -502,7 +502,7 @@ public sealed class WorkOrderUndoCloseTests : IDisposable
 
     /// <summary>另一個分頁已撤回：要說「已經撤回」，不能說成「只有結案當天可以撤回」（單上有前幾天的結案時就會走到那句）</summary>
     [Fact]
-    public void 已經撤回過再按一次_說明已撤回()
+    public void 已經撤回過再按一次_說明可能已在別處撤回()
     {
         var order = Order(Alice, "Y1", "H1");
         _now = D3.AddHours(9);
@@ -513,7 +513,7 @@ public sealed class WorkOrderUndoCloseTests : IDisposable
 
         var ex = Assert.Throws<WorkOrderRuleException>(() => _coordinator.UndoClose(order, closedAt, NewDue, By(Alice)));
 
-        Assert.Contains("已經撤回", ex.Message);
+        Assert.Contains("已在別處撤回", ex.Message);
     }
 
     [Fact]

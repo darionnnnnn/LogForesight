@@ -111,7 +111,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], put =
     };
 }
 
-const EXISTING = [{ groupId: 5, groupName: '機房' }];
+const EXISTING = [{ groupId: 5, groupName: '機房', active: true }, { groupId: 6, groupName: '已撤除機房', active: false }];
 const USERS = [
     { userGroupId: 8, userGroupName: '維運', active: true },
     { userGroupId: 9, userGroupName: '網管', active: true },
@@ -129,6 +129,8 @@ const cases = {
         const page = load({ hostGroups: EXISTING });
         await page.render();
         assert.equal(page.select().value, '', '已有群組時不預選');
+        const offered = page.select().children.map(o => o._value);
+        assert.ok(offered.includes('existing:5') && !offered.includes('existing:6'), `停用的群組不列出：${offered}`);
         await page.submit();
         assert.equal(page.spy.posts.length, 0, '沒選就不能完成');
         assert.match(page.spy.errors[0], /請選擇群組/);
@@ -171,7 +173,7 @@ const cases = {
         await page.submit();
         assert.equal(page.spy.puts.length, 2, '一個群組失敗不擋其他群組');
         const text = page.done.textContent;
-        assert.match(text, /已匯入，但授權未完成：使用者群組「維運」/);
+        assert.match(text, /已匯入，但授權未完成：使用者群組「維運」還看不到這些主機。原因：x/, '失敗原因寫在完成畫面（請求不出 toast）');
         assert.match(text, /已授權使用者群組「網管」/);
         assert.equal(page.done.all().find(e => e.tag === 'a').href, '/sub/admin/groups#access');
         assert.deepEqual(page.spy.toasts, [{ text: '已匯入，但授權未完成', tone: 'warning' }]);

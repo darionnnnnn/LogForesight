@@ -108,7 +108,7 @@ const cases = {
     // ── 健康頁派工就緒卡 ────────────────────────────────────
 
     renderReadinessShowsFailuresWithFixLinks() {
-        const { render, host } = readinessEnv();
+        const { render, host, card } = readinessEnv();
         render({
             failedCount: 1, mailChecked: true,
             items: [
@@ -118,6 +118,7 @@ const cases = {
         });
         const text = textOf(host);
         assert(text.includes('有 1 項會讓派工靜默失效'), text);
+        assert.equal(card.open, true, '有不通過的項目就展開卡片');
         assert(text.includes('不通過') && text.includes('通過'), text);
         assert(text.includes('（A、B 等 7 項）'), text);
         const links = find(host, n => n.tagName === 'A');
@@ -195,6 +196,8 @@ function badge(text, variant) {
 
 function readinessEnv() {
     const host = dom.newElement('div');
+    const card = { open: false };
+    host.closest = () => card;
     const docStub = { getElementById: id => (id === 'health-dispatch-readiness' ? host : null), createElement: t => document.createElement(t) };
     const note = (type, text) => { const el = dom.newElement('div'); el.textContent = text; el.className = type; return el; };
     // renderTable 替身：逐列逐欄執行 production 的 render，結果平放進容器，足夠檢查文字與連結
@@ -208,7 +211,7 @@ function readinessEnv() {
     const body = `${extractFunction(source, 'function renderDispatchReadiness(')}\n${extractFunction(source, 'function dispatchReadinessDetail(')}\nreturn renderDispatchReadiness;`;
     const render = new Function('document', 'statusNote', 'statusBadge', 'renderTable', 'formatNumber', 'appUrl', body)(
         docStub, note, badge, renderTable, n => String(n), p => `/app${p}`);
-    return { render, host };
+    return { render, host, card };
 }
 
 function groupCellFn() {

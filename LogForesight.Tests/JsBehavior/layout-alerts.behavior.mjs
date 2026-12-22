@@ -87,6 +87,16 @@ const cases = {
         assert.equal(toggle().textContent, '另有 1 則提醒');
         assert.equal(toggle().getAttribute('aria-expanded'), 'false');
     },
+    // 從精靈前往設定頁：「返回啟動精靈」不論有幾則更重要的告示都看得到，不佔那一則的名額
+    returnToSetupStaysVisibleBesideMoreImportantAlerts() {
+        const { shown, toggle, register } = env({ fromSetup: true });
+        register('setup', 'run', 'health');
+        assert.deepEqual(shown().sort(), ['health', 'setup']);
+        assert.equal(toggle().textContent, '另有 1 則提醒');
+        const plain = env();
+        plain.register('setup', 'health');
+        assert.deepEqual(plain.shown(), ['health'], '平常照排序只留一則');
+    },
     fourAlertsExpandShowsAllAndSurvivesRerender() {
         const { layout, shown, toggle, register, alertNode } = env();
         register('setup', 'case-sync', 'run', 'health');

@@ -11,6 +11,7 @@ public class FocusFirstBehaviorTests
     [InlineData("layout-alerts.behavior.mjs", "noAlertNoButton")]
     [InlineData("layout-alerts.behavior.mjs", "oneAlertNoButton")]
     [InlineData("layout-alerts.behavior.mjs", "twoAlertsKeepTheImportantOne")]
+    [InlineData("layout-alerts.behavior.mjs", "returnToSetupStaysVisibleBesideMoreImportantAlerts")]
     [InlineData("layout-alerts.behavior.mjs", "fourAlertsExpandShowsAllAndSurvivesRerender")]
     [InlineData("layout-alerts.behavior.mjs", "setupGuideOnlyOnDashboard")]
     [InlineData("layout-alerts.behavior.mjs", "returnToWizardOnTargetPage")]

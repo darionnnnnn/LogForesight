@@ -307,7 +307,7 @@ const cases = {
         assert.equal(m.note.value, '已處理好但單被改派', '說明欄內容保留');
         assert.equal(loaded.env.closed, 0, '彈窗不關');
         assert.equal(m.submitBtn.disabled, false, '送出鈕還原');
-        assert.equal(hidden(m.copyBtn), false, '403 才提供複製說明');
+        assert.equal(hidden(m.copyBtn), false, '被拒就提供複製說明');
 
         // 複製說明：成功
         await fire(m.copyBtn, 'click');
@@ -346,7 +346,7 @@ const cases = {
         assert.deepEqual(seen, ['這張單已結案，無法回覆。']);
         assert.equal(hidden(m.rejected), false);
         assert.ok(textOf(m.rejected).includes('這張單已結案，無法回覆。'), '沒有改寫時顯示伺服器訊息');
-        assert.equal(hidden(m.copyBtn), true, '400 不顯示複製說明');
+        assert.equal(hidden(m.copyBtn), false, '400 也提供：批次被拒要先關窗取消勾選，草稿鍵會跟著變');
         assert.equal(loaded.env.drafts['wo-reply:k400'], '草稿');
         assert.equal(loaded.env.toasts.length, 0);
 
@@ -374,13 +374,13 @@ const cases = {
     async partialFailureShowsRemainingTargets() {
         const loaded = loadReplyModule();
         const p = openReply(loaded, {
-            aiContext: { hostCount: 40 }, cases: 200, recurrence: { hosts: 50, unit: 'case' },
+            aiContext: { hostCount: 40 }, cases: 200, recurrence: { hosts: 50, unit: 'orders' },
             submit: async () => { throw Object.assign(new Error('partial'), { remainingText: '2 張單共 3 台' }); }
         });
         p.pick('resolved');
         assert.ok(p.submitBtn.textContent.includes('40 台'));
         const hint = byId(p.body, 'wo-reply-recurrence');
-        assert.ok(textOf(hint).includes('其中 50 件是反覆發生的問題'), '多張單相加的是件數，不寫成台');
+        assert.ok(textOf(hint).startsWith('其中有反覆發生的問題。'), '多張單的台數不能相加，不寫數字');
         await p.send();
         assert.equal(p.submitBtn.textContent, '結案 2 張單共 3 台');
         assert.equal(hidden(hint), true, '開窗時的復發件數不再適用');
@@ -469,11 +469,12 @@ const cases = {
         const actionsContainer = document.createElement('div');
         const button = loadButton(env.env.dom);
         const api = { get: async url => (url.includes('/members?') ? { items: [{ caseId: 55, hostName: 'HOST-D' }] } : {}), post: async () => ({}) };
+        const exclusive = new Function(`${extract(read('core', 'async-guards.js'), 'export function exclusive(').replace('export ', '')}\nreturn exclusive;`)();
         const make = counts => {
             actionsContainer.replaceChildren();
-            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location', 'undoCloseButton', 'scopeCountText',
+            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location', 'undoCloseButton', 'scopeCountText', 'exclusive',
                 `${fn}\nreturn renderActions;`)(
-                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {}, () => null, env.formatFns.scopeCountText);
+                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {}, () => null, env.formatFns.scopeCountText, exclusive);
             run({ viewerCanReply: true, viewerCanAssign: false, closedAt: null, handlerId: 1, replyableHosts: counts.active, counts: { total: counts.active, ...counts } }, {});
             return all(actionsContainer).find(n => n.tagName === 'BUTTON' && textOf(n).includes('回覆這張單'));
         };
@@ -481,6 +482,11 @@ const cases = {
         assert.deepEqual(opened.at(-1), [[], '全部進行中主機（20 台）', 20, null, 20], '20 台開整單彈窗、caseIds 為空');
         await fire(make({ active: 1 }), 'click');
         assert.deepEqual(opened.at(-1).slice(0, 2), [[55], '主機 HOST-D']);
+        // 1 台要先取成員再開窗：等待期間連點不會疊開第二個彈窗（Bootstrap 不支援疊開）
+        const single = make({ active: 1 });
+        const openedBeforeDouble = opened.length;
+        await Promise.all([fire(single, 'click'), fire(single, 'click')]);
+        assert.equal(opened.length, openedBeforeDouble + 1, '連點只開一個彈窗');
         const before = opened.length;
         await fire(make({ active: 0 }), 'click');
         assert.equal(opened.length, before, '0 台不開彈窗');

@@ -749,7 +749,7 @@ function renderActions(detail, user) {
     if (detail.viewerCanReply) {
         // 與工作頁列上的「回覆」同一套：一律開回覆彈窗（0 台不開）；1 台對象是那一台，多台預設全部進行中主機（caseIds 為空）
         // 處理人在這一頁最常做的事：頁面唯一的實心主要按鈕（管理動作是一般次要按鈕，處理人看不到）
-        const replyBtn = button('回覆這張單', { variant: 'primary', size: null, onClick: async () => {
+        const replyBtn = button('回覆這張單', { variant: 'primary', size: null, onClick: exclusive(async () => {
             // 含停用主機上的進行中成員：成員清單與回覆端點都涵蓋它們（與處理人工作頁同一個算法）
             const activeCount = replyableCount(detail.counts);
             if (activeCount === 0) {
@@ -769,7 +769,7 @@ function renderActions(detail, user) {
                 return;
             }
             openMemberReply([member.caseId], `主機 ${member.hostName}`, 1, member.isRecurrence ? 1 : 0);
-        } });
+        }) });
         actionsContainer.appendChild(replyBtn);
     }
     if (undoBtn) actionsContainer.appendChild(undoBtn);
@@ -1163,8 +1163,12 @@ function renderTimeline(timeline) {
         bar.className = 'lf-reveal-bar';
         bar.appendChild(button(`顯示更早的 ${items.length - TIMELINE_PREVIEW} 筆`, {
             onClick: () => {
+                const firstNew = list.children[TIMELINE_PREVIEW];
                 for (const item of list.children) item.hidden = false;
                 bar.remove();
+                // 按鈕移除後焦點會掉到頁面上：移到第一筆新顯示的歷程
+                firstNew.tabIndex = -1;
+                firstNew.focus();
             }
         }));
         timelineContainer.appendChild(bar);

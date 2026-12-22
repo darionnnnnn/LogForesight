@@ -403,7 +403,8 @@ public class NetiqDiscoveryService
             ImportedCount = importedHosts.Count,
             GroupCount = groupCount,
             UngroupedCount = ungroupedCount,
-            AssignedGroupIds = wanted.Select(ip => groupByIp.GetValueOrDefault(ip)).OfType<long>().Distinct().ToList()
+            // 取落盤後這批主機實際所在的群組：復活與既有主機的群組不動，依請求推算會授權到它們不在的群組
+            AssignedGroupIds = importedHosts.SelectMany(h => h.GroupIds).Distinct().ToList()
         };
     }
 

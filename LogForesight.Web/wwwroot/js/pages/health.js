@@ -112,6 +112,8 @@ function renderDispatchReadiness(readiness) {
         return;
     }
     const items = readiness.items ?? [];
+    // 排程未啟用、自動派工關閉不併入整體狀態，但卡內有不通過的項目就要看得到
+    if (readiness.failedCount > 0) host.closest('details').open = true;
     const summary = readiness.failedCount > 0
         ? statusNote('warning', `有 ${formatNumber(readiness.failedCount)} 項會讓派工靜默失效，請逐項處理`)
         : statusNote('success', '派工所需的設定都已就緒');
@@ -296,6 +298,7 @@ async function loadLoginThrottle() {
         host.closest('details').open = true;
         return;
     }
+    if (entries.length > 0) host.closest('details').open = true;   // 有人被暫停：管理員是來解除的
     renderTable(host, {
         columns: [
             { key: 'key', title: '對象' },

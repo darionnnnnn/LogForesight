@@ -132,12 +132,12 @@ function loadActions({ counts, settings = { mailWorkOrdersEnabled: true } }) {
     };
     const run = new Function('actionsContainer', 'button', 'toast', 'memberStatusSelect', 'selectedCaseIds', 'guardLoad', 'loadMembersOnly', 'membersContainer',
         'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'openSelectHandlerModal', 'loadedMemberHosts', 'reloadAll', 'confirmActionWithReason', 'withBusy',
-        'getDisplaySettings', 'mailNotifyText', 'replyableCount', 'appUrl', 'location', 'openAdminCloseModal', 'undoCloseButton', 'scopeCountText',
+        'getDisplaySettings', 'mailNotifyText', 'replyableCount', 'appUrl', 'location', 'openAdminCloseModal', 'undoCloseButton', 'scopeCountText', 'exclusive',
         `let memberPage = 1;\n${optional}\n${fn}\nreturn renderActions;`)(
         actionsContainer, env.button, (m, t) => env.toasts.push({ m, t }), memberStatusSelect, new Set(), async (_c, f) => f(), async () => { },
         { scrollIntoView() { } }, api, 7, (caseIds, targetText) => opened.push({ caseIds, targetText }), () => true, () => { }, new Map(), async () => { },
         async options => { confirms.push(options); return null; }, () => () => { }, async () => settings, mailNotifyText, catalog.replyableCount, p => p, {}, async () => { }, () => null,
-        (hosts, cases) => hosts === cases ? `${hosts} 台` : `${hosts} 台、${cases} 件`);
+        (hosts, cases) => hosts === cases ? `${hosts} 台` : `${hosts} 台、${cases} 件`, f => f);
     run(detail, {});
     return {
         env, opened, confirms, memberStatusSelect, toasts: env.toasts,

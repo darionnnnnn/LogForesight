@@ -436,7 +436,7 @@ function renderWizardPane() {
 }
 
 /** grants：匯入後的授權結果（grantImportedGroups 的回傳） */
-function renderImportDone(result, { granted, failed, noTarget }) {
+function renderImportDone(result, { granted, failed, noTarget, failReason }) {
     const summary = document.createElement('p');
     summary.className = 'mb-2';
     summary.textContent = `已匯入 ${result.importedCount} 台，分入 ${result.groupCount} 個群組（未分組 ${result.ungroupedCount} 台）`;
@@ -446,7 +446,7 @@ function renderImportDone(result, { granted, failed, noTarget }) {
 
     const access = [];
     if (granted.length > 0) access.push(statusNote('success', `已授權使用者群組「${granted.join('、')}」檢視這次選的主機群組。`));
-    if (failed.length > 0) access.push(statusNote('error', `已匯入，但授權未完成：使用者群組「${failed.join('、')}」還看不到這些主機。`));
+    if (failed.length > 0) access.push(statusNote('error', `已匯入，但授權未完成：使用者群組「${failed.join('、')}」還看不到這些主機。${failReason ? `原因：${failReason}` : ''}`));
 
     if (noTarget.length > 0) access.push(statusNote('warning', `沒有授權使用者群組「${noTarget.join('、')}」：這批主機都沒有分組，只有 admin 看得到。`));
 
@@ -517,17 +517,19 @@ function selectedAccessGroups() {
 async function grantImportedGroups(userGroups, assignedGroupIds) {
     const granted = [];
     const failed = [];
+    let failReason = '';   // 請求不出 toast（silent），原因寫在完成畫面
     // 全部選「未分組」就沒有主機群組可以授權：勾過的群組要說明，不能默默略過
     if (assignedGroupIds.length === 0) return { granted, failed, noTarget: userGroups.map(group => group.name) };
     for (const group of userGroups) {
         try {
             await api.put(`/api/admin/access/${group.id}`, { grant: assignedGroupIds }, { silent: true });
             granted.push(group.name);
-        } catch {
+        } catch (error) {
             failed.push(group.name);
+            failReason ||= error?.message || '';
         }
     }
-    return { granted, failed, noTarget: [] };
+    return { granted, failed, noTarget: [], failReason };
 }
 
 // ── 精靈步驟 2：網段主機勾選（掃描結果） ─────────────────────────────────────
@@ -667,8 +669,9 @@ async function renderGroupAssignment() {
         select.setAttribute('aria-label', `${subnet.cidr} 的群組指派`);
         // 已有群組時不預選：猜錯會把主機放進別人的群組，漏選會變成沒人看得到。
         // 沒有群組時第一個選項就是「建立新群組」，由下拉選單預設選取
-        if (hostGroups.length > 0) select.appendChild(new Option('請選擇…', '', true, true));
-        for (const group of hostGroups) {
+        if (hostGroups.some(g => g.active)) select.appendChild(new Option('請選擇…', '', true, true));
+        // 停用的群組不能授權，也不該再放新主機
+        for (const group of hostGroups.filter(g => g.active)) {
             select.appendChild(new Option(group.groupName, `existing:${group.groupId}`));
         }
         select.appendChild(new Option('＋ 建立新群組…', 'new'));

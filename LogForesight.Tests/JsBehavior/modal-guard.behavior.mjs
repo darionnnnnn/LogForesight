@@ -20,7 +20,7 @@ function setup() {
     const hidden = [];
     const bootstrap = { Modal: { getInstance: modal => ({ hide: () => hidden.push(modal) }) } };
     const source = read('core', 'modal-guard.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
-    const guard = new Function('button', 'document', 'bootstrap', `${source}\nreturn { installModalGuard, clearModalGuard };`)(
+    const guard = new Function('button', 'document', 'bootstrap', `${source}\nreturn { installModalGuard, clearModalGuard, markModalEdited };`)(
         loadButton(dom), document, bootstrap);
 
     const listeners = {};
@@ -239,6 +239,27 @@ const cases = {
             env.type(m, m.save);
             assert.equal(env.userClose(m), true, target);
         }
+    },
+    programmaticEditCanBeMarked() {
+        // 貼上清單後由程式勾選：沒有使用者事件，頁面自己記一筆；檢視用欄位也可以當回到的位置
+        const env = setup();
+        const m = env.modal();
+        m.field.dataset.lfView = '';
+        env.guard.markModalEdited(m.field);
+        assert.equal(env.userClose(m), true);
+        env.promptButton(m, '繼續編輯').click();
+        assert.equal(env.focused(), m.field);
+    },
+    hiddenFieldFallsBackToModal() {
+        const env = setup();
+        const m = env.modal();
+        let modalFocused = false;
+        m.root.focus = () => { modalFocused = true; };
+        env.type(m);
+        m.field.offsetParent = null;   // 還在文件裡但被藏起來
+        env.userClose(m);
+        env.promptButton(m, '繼續編輯').click();
+        assert.equal(modalFocused, true, '焦點退到彈窗本身，Esc 仍有作用');
     },
     plainButtonsDoNotCount() {
         const env = setup();

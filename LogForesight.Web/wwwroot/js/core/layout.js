@@ -444,8 +444,9 @@ export const ALERT_PRIORITIES = {
 /**
  * 提醒排序純函式（可測）。
  * 輸入來源清單（字串陣列、含 key 的物件陣列或物件字典），輸出最重要的一條 visibleKeys 與超出數量 hiddenCount。
+ * pinnedKey＝不論排序都要看得到的那一則（從精靈前往設定頁時的「返回啟動精靈」），不佔那一條的名額。
  */
-export function resolveAlerts(sources) {
+export function resolveAlerts(sources, pinnedKey = null) {
     if (!sources) return { visibleKeys: [], hiddenCount: 0 };
     let keys = [];
     if (Array.isArray(sources)) {
@@ -469,7 +470,8 @@ export function resolveAlerts(sources) {
     keys = [...new Set(keys)];
     keys.sort((a, b) => (ALERT_PRIORITIES[b] ?? 0) - (ALERT_PRIORITIES[a] ?? 0));
     const visibleKeys = keys.slice(0, 1);
-    const hiddenCount = Math.max(0, keys.length - 1);
+    if (pinnedKey && keys.includes(pinnedKey) && !visibleKeys.includes(pinnedKey)) visibleKeys.push(pinnedKey);
+    const hiddenCount = keys.length - visibleKeys.length;
     return { visibleKeys, hiddenCount, orderedKeys: keys };
 }
 
@@ -497,7 +499,7 @@ function coordinateAlerts() {
     // 摘要列掛在最重要那則告示裡面，告示重建時會跟著離開文件，所以參照要自己留著
     alertsSummary ??= document.getElementById('lf-alerts-summary');
 
-    const { orderedKeys, visibleKeys, hiddenCount } = resolveAlerts(Array.from(activeAlerts.keys()));
+    const { orderedKeys, visibleKeys, hiddenCount } = resolveAlerts(Array.from(activeAlerts.keys()), isFromSetup ? 'setup' : null);
     const shownKeys = alertsExpanded ? orderedKeys : visibleKeys;
 
     const containers = {

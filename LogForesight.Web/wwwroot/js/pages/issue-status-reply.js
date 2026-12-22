@@ -79,7 +79,7 @@ export function noFixConsequenceText({ multiHosts = false, multiIssues = false, 
  * @param {number} [options.cases] 對象的件數（一台主機的一個問題），與 aiContext.hostCount 一起寫在送出鈕與提示上；issueCount 有給時不用
  * @param {number} [options.issueCount] 對象以問題計（主機詳情「這台的交辦」）時的問題數；送出鈕寫「結案 N 個問題」
  * @param {boolean} [options.partialTarget] 呼叫端傳進來的對象本身就是部分主機（例如成員表勾選的幾台）
- * @param {{hosts: number, unit?: 'issue'|'case'}} [options.recurrence] 這次涵蓋的主機裡有幾台是反覆發生（復發）的問題：hosts > 0 時彈窗頂端提示，
+ * @param {{hosts: number, unit?: 'issue'|'orders'}} [options.recurrence] 這次涵蓋的主機裡有幾台是反覆發生（復發）的問題：hosts > 0 時彈窗頂端提示，
  *        並在結論按鈕前列三個建議（還在處理、觀察 7 日、請管理員評估）；沒有或 0 台不顯示。建議只是預選結論並預填，不擋其他結論
  * @param {{remaining: (result: any) => Promise<number>, submitRest: (payload: object, context?: {batch: boolean}) => Promise<any>}} [options.followUp]
  *        部分主機以結案類結論回覆時處理「其餘 N 台」：remaining 取剩下的進行中台數，submitRest 以 caseIds 為空
@@ -145,9 +145,9 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     // 復發提示與三個建議（有復發主機才有）：放在結論按鈕之前，點了等於選對應結論並預填
     const recurrenceHosts = recurrence?.hosts > 0 ? recurrence.hosts : 0;
     // 計數單位：一般入口是主機；主機詳情「這台的交辦」是同一台主機的多個問題，改用「個問題」；
-    // 多張單是把各單的數字相加，同一台會重複算，改用「件」
+    // 多張單（'orders'）各單的台數不能相加（同一台會重複算），不寫數字
     const recurrenceByIssue = multiIssues || recurrence?.unit === 'issue';
-    const recurrenceText = count => (recurrence?.unit === 'case' ? `其中 ${count} 件是反覆發生的問題。` : recurrenceByIssue ? `其中 ${count} 個問題是反覆發生的。` : `其中 ${count} 台是反覆發生的問題。`)
+    const recurrenceText = count => (recurrence?.unit === 'orders' ? '其中有反覆發生的問題。' : recurrenceByIssue ? `其中 ${count} 個問題是反覆發生的。` : `其中 ${count} 台是反覆發生的問題。`)
         + '結案後又出現，建議先看原因：';
     const recurrenceHint = recurrenceHosts > 0 ? statusNote('info', recurrenceText(recurrenceHosts)) : null;
     const suggestRow = recurrenceHosts > 0 ? document.createElement('div') : null;
@@ -382,6 +382,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             onToggle: (value, nowActive) => {
                 restStatus = nowActive ? value : null;
                 renderRestChips();
+                // 重畫後原本那顆鈕已不在文件裡，把焦點放回同一個選項
+                Array.from(restGroup.children).find(node => node.dataset?.restStatus === value)?.focus?.();
                 syncRestDue();
                 syncSubmitState();
             }
@@ -603,7 +605,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     async function handleFailure(error) {
         const status = error?.status;
         if (status === 400 || status === 403) {
-            const withCopy = status === 403;
+            // 被拒後常要先關窗處理（取消勾選、重新整理）：一律提供複製說明
+            const withCopy = true;
             showRejection(error.message || '這次回覆被拒絕', withCopy);
             let better;
             // 部分主機模式：勾選的成員可能已非進行中，面板清單與勾選以伺服器現況重整（已選台數跟著更新）
@@ -646,7 +649,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         }
         renderStatusChips();
         noteEditor.setValue(preset?.note ?? '');
-        noteEditor.clearDraft();
+        // 帶回失敗的內容時草稿留著：關閉保護說「草稿已保留」，重開要拿得回來
+        if (!preset) noteEditor.clearDraft();
         // 上一步已寫入、這一步還沒填：不必問要不要放棄。帶回失敗的內容（preset）時仍有沒送出的東西，照問
         if (!preset) clearModalGuard(modal.element);
         syncHint();
@@ -724,6 +728,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         } catch (error) {
             restore();
             syncSubmitState();
+            button.focus?.();   // 送出時按鈕被停用，焦點掉到頁面上，Esc 就沒有作用
             await handleFailure(error);
             return;
         }
@@ -953,7 +958,7 @@ export async function openIssueStatusReplyModal(group, onApplied) {
         draftKey: workOrdersDraftKey(workOrderIds),
         aiContext: { issueLabel: group.issueLabel, hostCount: scope.hosts },
         cases: scope.cases,
-        recurrence: { hosts: orders.reduce((sum, order) => sum + (order.recurrenceHosts ?? 0), 0), unit: orders.length > 1 ? 'case' : undefined },
+        recurrence: { hosts: orders.reduce((sum, order) => sum + (order.recurrenceHosts ?? 0), 0), unit: orders.length > 1 ? 'orders' : undefined },
         dismissalReleases: orders.every(order => order.dismissalReleases),
         // 依問題視角只有 Source＋EventId、沒有完整簽章（同一事件可能分屬多個簽章），不顯示沿用
         reuseIssueKey: null,

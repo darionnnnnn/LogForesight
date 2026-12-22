@@ -835,7 +835,10 @@ document.getElementById('rule-form').addEventListener('input', followRuleId);
 
 /** Id 跟著比對欄位帶入，使用者自己改過 Id 之後就不再覆蓋 */
 function followRuleId(event) {
-    if (event.target.id === 'rule-id') ruleIdFollowsFields = false;
+    if (event.target.id === 'rule-id') {
+        ruleIdFollowsFields = false;
+        document.getElementById('rule-id-hint').textContent = '新規則必須以 custom- 開頭。';
+    }
     if (!ruleIdFollowsFields) return;
     const id = suggestRuleId(currentPlatform);
     document.getElementById('rule-id').value = id;

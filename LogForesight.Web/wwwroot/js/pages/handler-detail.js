@@ -611,7 +611,7 @@ function renderOrders(data) {
             render: row => {
                 if (row.closedAt) return '';
                 // 處理人會在機房用手機回覆：觸控區至少 36px 高（DESIGN-SYSTEM §6b）
-                const btn = button('回覆', { variant: 'outline-primary', className: 'lf-touch-36', onClick: () => replyOrder(row, null) });
+                const btn = button('回覆', { variant: 'outline-primary', className: 'lf-touch-36', onClick: exclusive(() => replyOrder(row, null)) });
                 btn.classList.add('text-nowrap');
                 return btn;
             }
@@ -763,7 +763,7 @@ replyOrdersBtn.addEventListener('click', exclusive(async () => {
 
     openWorkOrderReplyModal({
         multiTarget: workOrderIds.length > 1 || hosts > 1,
-        recurrence: { hosts: infos.reduce((sum, info) => sum + (info.recurrence ?? 0), 0), unit: infos.length > 1 ? 'case' : undefined },
+        recurrence: { hosts: infos.reduce((sum, info) => sum + (info.recurrence ?? 0), 0), unit: infos.length > 1 ? 'orders' : undefined },
         dismissalReleases: infos.length > 0 && infos.every(info => info.dismissalReleases),
         title: '回覆選取的交辦單',
         targetText: `${workOrderIds.length} 張單共 ${scopeCountText(hosts, cases)}`,

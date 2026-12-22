@@ -31,6 +31,12 @@ export function clearModalGuard(modal) {
     states.delete(modal);
 }
 
+/** 程式代替使用者改了內容（例如貼上清單後自動勾選）時由頁面呼叫：之後關閉會先問，「繼續編輯」回到 field */
+export function markModalEdited(field) {
+    const modal = field?.closest?.('.modal');
+    if (modal) stateOf(modal).field = field;
+}
+
 export function installModalGuard(target = window) {
     // 使用者最近一次「要關閉」的事件。hide.bs.modal 在它的派發過程中同步發出，
     // 以 eventPhase 判斷還在派發中：沒有導致關閉的舊事件（phase 0）不會讓之後的程式關閉被攔。
@@ -113,7 +119,8 @@ function ask(modal, state) {
         onClick: () => {
             dismiss();
             const field = state.field;
-            (field.isConnected ? field : modal.querySelector('.modal-content')).focus();
+            // 欄位已移除或被藏起來（例如切回整單後的勾選框）就退到彈窗本身，Esc 才有作用
+            (field.isConnected && field.offsetParent !== null ? field : modal).focus();
         }
     });
     const discard = button('放棄', {

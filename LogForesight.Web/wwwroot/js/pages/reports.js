@@ -500,7 +500,8 @@ function renderTrendChart() {
 
     // 前期以「期間第幾天」與本期對齊：前期比本期短（資料被保留期截掉一部分）時，對不到的天留空
     const previous = new Map((currentData.previousTrend ?? []).map(p => [p.dayIndex, p]));
-    const showPrevious = previous.size > 0;
+    // 前期沒有資料時不畫前期線：一條貼在 0 的線會被讀成「前期零風險」，與 KPI 的「前期沒有資料」矛盾
+    const showPrevious = previous.size > 0 && !currentData.comparisonNoData;
     const showMedium = visibleDayRisk.has('中');   // 中風險被顯示設定藏起來時整條不畫（後端母體已過濾，恆為 0）
 
     // 資料點小而可點：游標靠近就算命中（pointHitRadius），不必精準對準那個點

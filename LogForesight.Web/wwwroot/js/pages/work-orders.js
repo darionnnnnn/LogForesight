@@ -553,13 +553,15 @@ function renderActiveRows(data = lastActiveData) {
             title: '狀態',
             render: r => {
                 const wrap = document.createElement('div');
-                wrap.className = 'd-flex align-items-center gap-1 flex-wrap';
+                wrap.className = 'd-flex align-items-center gap-1 flex-wrap lf-maxw-sm';   // 長的例外徽章換行，不把整張表撐到要橫捲
                 if (r.closedAt) {
                     wrap.appendChild(statusBadge('已結案', 'neutral', { title: workOrderClosedReasonText(r.closedReason) }));
                 } else {
                     if (!r.paused && !r.resumedFromMuteAt) wrap.appendChild(statusBadge('進行中', 'primary'));
                     wrap.append(...exceptionalStateBadges(r));
                 }
+                // 例外徽章帶原因與日期、長度不定：在欄內換行
+                for (const badge of wrap.children) badge.classList.add('lf-badge--wrap');
                 return wrap;
             }
         });

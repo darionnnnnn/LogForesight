@@ -119,7 +119,8 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         const next = button('下一頁', { onClick: () => onPage(page + 1) });
         container.replaceChildren(prev, next);
     };
-    const PICKER_STUBS = { createPageSelection, renderTable, renderPagination, button, createSeqGuard, roleText, statusBadgeMeta: catalog.statusBadgeMeta };
+    const PICKER_STUBS = { createPageSelection, renderTable, renderPagination, button, createSeqGuard, roleText, statusBadgeMeta: catalog.statusBadgeMeta,
+        markModalEdited: field => { env.markedEdited = field; } };
     for (const name of pickerImports) assert(name in PICKER_STUBS, `reply-host-picker.js 匯入了 ${name}，load-reply-modal.mjs 沒有對應替身`);
     const pickerModule = new Function(...Object.keys(PICKER_STUBS),
         `${pickerSource.replace(/^import .*;$/gm, '').replace(/^export /gm, '')}\nreturn { createHostPicker, parseHostNames };`)(...Object.values(PICKER_STUBS));

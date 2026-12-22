@@ -1151,7 +1151,7 @@ public class WorkOrderUndoCloseDto
     /// <summary>不能撤回的原因；可以撤回時為 null</summary>
     public string? BlockedReason { get; set; }
 
-    /// <summary>會撤回的台數（與回覆的「N 台」同一口徑：成員案件數）</summary>
+    /// <summary>會撤回的件數（成員案件數）</summary>
     public int Cases { get; set; }
 
     /// <summary>這一批目前的結論（中文）</summary>

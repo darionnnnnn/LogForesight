@@ -83,6 +83,7 @@ const cases = {
         more.click();
         assert.equal(view.items().filter(n => n.hidden).length, 0);
         assert.equal(view.buttons().length, 0);
+        assert.equal(view.items()[10].tabIndex, -1, '焦點移到第一筆新顯示的歷程，不掉到頁面上');
     },
     // 列印時收起的筆數一律印出、按鈕不印；只在列印媒體生效，所以列印後自然還原
     printShowsEverythingOnlyInPrint() {

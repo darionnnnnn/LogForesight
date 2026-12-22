@@ -276,6 +276,8 @@ function inlineFormNodes(stepId, createForm, isCurrent) {
         const markDirty = () => { created.dirty = true; };
         created.form.addEventListener('input', markDirty);
         created.form.addEventListener('change', markDirty);
+        // 按了測試鈕也算動過：測試進行中遇到重畫，結果才不會寫到已離開畫面的舊表單
+        created.form.addEventListener('click', event => { if (event.target.closest?.('button')) markDirty(); });
         formCache.set(stepId, created);
         entry = created;
     }

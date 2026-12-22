@@ -1007,10 +1007,10 @@ public class WorkOrderCoordinator
     {
         var order = _orders.Get(workOrderId)
                     ?? throw new WorkOrderRuleException($"找不到交辦單 {workOrderId}。");
-        // 畫面那一批已經被撤回、單上還有更早的結案時，往下會得到「只有結案當天可以撤回」，反而誤導
-        var closed = Members(workOrderId, c => c.ClosedAt != null);
-        if (closed.Count > 0 && closed.All(c => c.ClosedAt != expectedClosedAt))
-            throw new WorkOrderRuleException("這次結案已經撤回，請重新整理。");
+        // 畫面那一批已不存在（多半是另一個分頁撤回了）：單上還有更早的結案時，往下會得到「只有結案當天可以撤回」，反而誤導
+        var closedTimes = _cases.GetMemberSummaries(new[] { workOrderId }).Where(c => c.ClosedAt != null).Select(c => c.ClosedAt).ToList();
+        if (closedTimes.Count > 0 && !closedTimes.Contains(expectedClosedAt))
+            throw new WorkOrderRuleException("這張單的結案內容已經變動（可能已在別處撤回），請重新整理。");
         var plan = WorkOrderUndoClosePlan.For(order, actor.ActorId ?? 0, actor.OccurredAt, _orders, _cases);
         if (plan.BlockedReason != null) throw new WorkOrderRuleException(plan.BlockedReason);
         if (plan.ClosedAt != expectedClosedAt)

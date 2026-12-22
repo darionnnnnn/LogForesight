@@ -111,6 +111,16 @@ const cases = {
         assert.equal(showRangeProblem(from, to), null);
         assert.equal(errorText(to), null);
         assert.equal(to._parent.children.length, 1, '修正後訊息消失');
+        // 還沒按查詢，只把日期改對：錯誤當下就收起；改了但仍是反的則留著
+        to.value = '2026-12-01';
+        showRangeProblem(from, to);
+        to.value = '2026-12-10';
+        to.dispatch('change');
+        assert.equal(errorText(to), REVERSED, '仍是反的就留著');
+        from.value = '2026-12-05';
+        from.dispatch('change');
+        assert.equal(errorText(to), null, '改對了不必等下一次查詢');
+        assert.equal(from.listeners.change.length, 1, '同一組欄位只掛一次');
     },
 
     async recordsSearchBlocksReversedRange() {

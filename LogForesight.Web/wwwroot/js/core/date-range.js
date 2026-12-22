@@ -24,8 +24,20 @@ export function rangeProblem(from, to, { maxDays } = {}) {
 /** 查詢頁的起訖欄位：問題寫在迄日欄旁（沒問題就清掉），回傳訊息或 null */
 export function showRangeProblem(fromInput, toInput) {
     const problem = rangeProblem(fromInput.value, toInput.value);
-    if (problem) setFieldError(toInput, problem);
-    else clearFieldError(toInput);
+    if (problem) {
+        setFieldError(toInput, problem);
+        // 日期改對了就收起，不必等下一次查詢：錯誤不該掛在已經正確的欄位上（每組欄位只掛一次）
+        if (!toInput.lfRangeWatched) {
+            toInput.lfRangeWatched = true;
+            for (const input of [fromInput, toInput]) {
+                input.addEventListener('change', () => {
+                    if (!rangeProblem(fromInput.value, toInput.value)) clearFieldError(toInput);
+                });
+            }
+        }
+    } else {
+        clearFieldError(toInput);
+    }
     return problem;
 }
 
