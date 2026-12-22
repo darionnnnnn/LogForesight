@@ -6087,7 +6087,7 @@
   {
     "name": "版面-問題負責與靜音-不顯示設定總覽",
     "role": "ui-admin",
-    "path": "/admin/issue-owners",
+    "path": "/admin/issue-owners#hidden",
     "steps": [
       {
         "waitFor": "#issue-hide-summary tbody tr"

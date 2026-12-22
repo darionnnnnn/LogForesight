@@ -49,7 +49,7 @@
 - `#sentinel-save`：儲存按鈕。
 
 ### 3. 連線與節流參數表單（`#netiq-options-form`）
-對應 `NetiqOptions` 模型：
+對應 `NetiqOptions` 模型。節流間隔到單台查詢平行度八個欄位收在「進階」揭露（預設收合，欄位驗證失敗或網址錨點指向其中欄位時自動展開）：
 - `#opt-query-delay`（`queryDelayMs`）：節流間隔（0~60000 毫秒），每次 REST API 呼叫之間的等待時間。
 - `#opt-page-size`（`pageSize`）：單頁筆數（1~5000）。
 - `#opt-max-results`（`maxResultsPerJob`）：單一查詢最多筆數（1~10000000），超過時截斷防爆量。

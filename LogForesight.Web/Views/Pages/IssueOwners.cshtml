@@ -4,19 +4,28 @@
 
 <div id="page-header"></div>
 
-<section class="lf-card mb-4" aria-labelledby="issue-hide-summary-title">
-    <div class="lf-card__header">
-        <div>
-            <h2 class="lf-card__title" id="issue-hide-summary-title">不顯示設定總覽</h2>
-            <div class="lf-text-meta">每個問題一列，目前生效的靜音、機房結論、抑制與不再打擾；旁邊有解除或前往的動作</div>
-        </div>
-    </div>
-    <div class="lf-card__body p-0" id="issue-hide-summary"></div>
-</section>
+<ul class="nav nav-tabs mb-3" id="issue-owner-tabs">
+    <li class="nav-item"><button class="nav-link active" data-tab="owners" type="button">問題負責</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="hidden" type="button">不顯示設定</button></li>
+</ul>
 
-<section class="lf-card">
-    <div class="lf-card__body p-0" id="issue-owner-list"></div>
-</section>
+<div data-panel="owners">
+    <section class="lf-card">
+        <div class="lf-card__body p-0" id="issue-owner-list"></div>
+    </section>
+</div>
+
+<div data-panel="hidden" class="d-none">
+    <section class="lf-card" aria-labelledby="issue-hide-summary-title">
+        <div class="lf-card__header">
+            <div>
+                <h2 class="lf-card__title" id="issue-hide-summary-title">不顯示設定總覽</h2>
+                <div class="lf-text-meta">每個問題一列，目前生效的靜音、機房結論、抑制與不再打擾；旁邊有解除或前往的動作</div>
+            </div>
+        </div>
+        <div class="lf-card__body p-0" id="issue-hide-summary"></div>
+    </section>
+</div>
 
 <div class="modal fade" id="issue-owner-modal" tabindex="-1" aria-labelledby="issue-owner-modal-title">
     <div class="modal-dialog modal-dialog-centered modal-lg">

@@ -16,6 +16,7 @@ import {
     renderPagination, sortRows, loadPageSize, savePageSize, searchableHostSelect
 } from '../core/ui.js';
 import { statusNote, roleText } from '../core/elements.js';
+import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
 
@@ -562,38 +563,34 @@ function suppressionTargetText(s) {
 
 function actionsCell(rule) {
     const wrap = document.createElement('div');
-    wrap.className = 'd-flex gap-1 justify-content-end flex-wrap';
+    wrap.className = 'lf-row-actions';
 
-    wrap.appendChild(button('', { variant: 'outline-primary', icon: 'pencil', title: '編輯', onClick: () => openRuleModal(rule) }));
-    wrap.appendChild(button('', {
-        variant: 'outline-secondary',
-        icon: rule.enabled ? 'slash-circle' : 'plus-lg',
-        // 停用只關掉分類與知識庫顯示，不影響趨勢層／關聯層偵測（同頁首提示與 modal 內的說明）——
-        // 這裡也帶一份，逐列操作時不必先展開編輯 modal 才看得到
-        title: rule.enabled ? '停用（不影響趨勢層／關聯層對同一事件的偵測）' : '啟用',
-        onClick: () => toggleEnabled(rule)
-    }));
-    wrap.appendChild(button('', { variant: 'outline-secondary', icon: 'bell-slash', title: '抑制', onClick: () => openSuppressModal(rule) }));
+    // 停用只關掉分類與知識庫顯示，不影響趨勢層／關聯層偵測（同頁首提示與 modal 內的說明）——
+    // 選單項也帶一份，逐列操作時不必先展開編輯 modal 才看得到
+    const more = [
+        {
+            text: rule.enabled ? '停用' : '啟用',
+            title: rule.enabled ? '停用（不影響趨勢層／關聯層對同一事件的偵測）' : '啟用',
+            opens: false,
+            run: () => toggleEnabled(rule)
+        },
+        { text: '抑制', title: '抑制', run: () => openSuppressModal(rule) }
+    ];
 
-    // 回饋十三輪 A10：builtin 規則本身可編輯可回復（見頁首提示），但「改內容」與「照著寫一條
-    // 新規則」是兩種不同意圖——後者過去只能手動把每個欄位抄一遍。以此為範本開新規則modal，
-    // 帶入來源欄位值但 Id 清空待填（必須以 custom- 開頭，見 openRuleModal 的 asTemplate 分支）。
+    // builtin 規則本身可編輯可回復（見頁首提示），但「改內容」與「照著寫一條新規則」是兩種不同意圖：
+    // 以此為範本開新規則 modal，帶入來源欄位值（見 openRuleModal 的 asTemplate 分支）
     if (rule.origin !== 'custom') {
-        wrap.appendChild(button('', {
-            variant: 'outline-secondary', icon: 'copy', title: '以此為範本建立自訂規則',
-            onClick: () => openRuleModal(rule, { asTemplate: true })
-        }));
+        more.push({ text: '以此為範本建立自訂規則', title: '以此為範本建立自訂規則', run: () => openRuleModal(rule, { asTemplate: true }) });
     }
-
     if (rule.canRestore) {
-        wrap.appendChild(button('', { variant: 'outline-secondary', icon: 'arrow-counterclockwise', title: '回復預設', onClick: () => openRestoreModal(rule) }));
+        more.push({ text: '回復預設', title: '回復預設', run: () => openRestoreModal(rule) });
     }
-
-    // builtin 沒有刪除鈕——不需要它時請停用（可隨時恢復）
+    // builtin 沒有刪除——不需要它時請停用（可隨時恢復）
     if (rule.canDelete) {
-        wrap.appendChild(button('', { variant: 'outline-danger', icon: 'trash', title: '刪除', onClick: () => deleteRule(rule) }));
+        more.push({ text: '刪除', title: '刪除', run: () => deleteRule(rule) });
     }
 
+    wrap.append(button('編輯', { variant: 'outline-primary', opens: 'dialog', onClick: () => openRuleModal(rule) }), moreMenu(more));
     return wrap;
 }
 

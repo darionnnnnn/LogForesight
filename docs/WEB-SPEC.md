@@ -449,6 +449,8 @@ GET `recent-issues`（近 30 天出現過的問題選擇器，依主機數排序
 PUT、DELETE `{source}/{eventId}/conclusion`（機房結論）／PUT、DELETE `{source}/{eventId}/mute`（靜音），
 寫入走稽核（`IssueOwnerAdminService`）；新增時可從近期問題挑選或手動輸入
 (Source, EventId)，編輯時鍵鎖定只能改負責人與備註。
+頁面分兩個分頁（`bindTabs`，hash 同步）：「問題負責」（`#owners`，預設）放負責人清單，「不顯示設定」（`#hidden`）放四種設定的總覽；
+總覽打開分頁時才請求 `GET api/admin/issue-owners/hide-summary`，每次打開都重抓。
 
 **機房結論**：`IssueProfile` 額外承載
 `ConclusionStatus`（限 `IssueHandlingStatuses` 四種結案態：resolved／wont_fix／
@@ -2342,6 +2344,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   `RuleBootstrapper.Run`（那會連帶初始化 `KnownIssueCatalog` 的全域分類狀態，
   是批次分析時才用得到的，Web 不需要）。初始化失敗只記警告、不擋站台啟動。
 - 清單（Id/類別/嚴重度/Origin/Enabled/已修改徽章/種子有新版標示）；
+  列上只有「編輯」，停用／啟用、抑制、以此為範本建立自訂規則、回復預設、刪除收在「更多」選單並寫出文字（`core/row-menu.js`，與問題查詢依問題視角同一份）；
   編輯表單（builtin 無刪除鈕、有「回復預設」含前後對照確認）；抑制管理頁籤（規則/範圍/事由/到期；
   頁籤頂端一段收合式「什麼情況用哪個工具？」決策表——靜音／抑制／統一標記／不再打擾各一列，
   畫面文字只寫在 `core/alert-tools-table.js` 一處，設定頁「自動派工」段共用，連到說明書 `#alert-tools`；
@@ -2579,6 +2582,8 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   把驗證閘門放在人的流程裡。取不到或格式不符時自動改用事件掃描並在掃描結果顯示警告
   （警告文字要說得出下一步：關開關、要權限、或回報輸出以定案格式）。
   設計與退路詳見 docs/NETIQ-API-REFERENCE.md §3.5。
+- **節流參數收合**：`/admin/netiq` 的節流間隔、筆數、逾時、重試、回望天數與兩個平行度收在「進階」揭露（預設收合）；憑證設定與其下的勾選項在收合區外。
+  網址錨點指向收合區欄位（如 `#opt-page-size`）或該區欄位驗證失敗時自動展開並聚焦。
 - **連線與節流參數**：`QueryDelayMs`／`PageSize`／`MaxResultsPerJob`／`TimeoutSeconds`／
   `RetryCount`／`AllowInvalidCertificates`，套用於全部 Sentinel（`SentinelClient` 查詢行為），
   另有「每台主機每次執行最多回補幾天」（`BackfillDays`，預設 1＝只查前一天，範圍 1–365，實際上限夾在歷史資料保留天數；首次與非首次一律套用同一值，缺漏日不自動自癒）、
