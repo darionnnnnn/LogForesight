@@ -908,6 +908,9 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
    **`isRunning` 是「取數或 AI 任一在跑」的聯集，只能用來決定告示出不出現**；
    要判斷「某個動作現在能不能做」必須看 `isFetchRun`——後端只在取數執行中擋主機更新，
    AI 單獨在跑時那個動作是允許的。
+   **頁頂告示只佔一行**（`layout.js` 的 `resolveAlerts`）：健康、執行中、逐日同步、初始設定四種依此順序取最重要的一則；
+   還有其他則時，同一列放「另有 N 則提醒」按鈕，按下全部列出（再按收回），背景輪詢重繪時維持展開。
+   初始設定提示只在儀表板出現；帶 `?from=setup` 進入的目標頁另顯示「返回啟動精靈」。
 6b. **GET 逾時 60 秒，寫入不逾時**：讀取逾時後把骨架換成失敗狀態並可重試；已知會超過的
    查詢由呼叫端以 `timeoutMs` 覆寫（校準判定、報表匯總、帶處理狀態篩選的記錄查詢）；
    POST／PUT／DELETE **一律不設逾時**——長時間寫入若在客戶端中止，伺服器仍會做完，
@@ -2758,7 +2761,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   頂端顯示：正常時只有一則「系統狀態正常」（`statusNote` success），不顯示原因清單；需要注意時一則 warning `statusNote`「系統需要注意（N 項）」加每項一行（`lf-list-row`，`data-reason-key`，文字走 `textContent`）；`down` 為 error 型。
   健康頁每張卡片以 `data-health-alert` 宣告它的警示對應哪些原因種類（`none`＝不出現警示樣式），`HealthAttentionGuardTests` 比對這份宣告與 `HealthAttentionKeys`：新增會亮警示的卡片必須併進清單。
   **導覽健康告示**（`layout.js` 的 `loadHealthBanner`）：只有具 Maintain 或 DevMonitor 能力的人進頁查一次、不輪詢，其他角色不發請求；並行讀 `GET api/health/freshness` 與 `GET api/health/attention`（`Maintain`／`DevMonitor` 任一，回 `status` 與 `reasons`，與 detail 同一份判定；結果在行程內快取 30 秒，內容是全站狀態、與呼叫者無關），各自失敗當作沒有。
-  排程資料過期且未確認時顯示排程過期那一條；`attention` 狀態不是 `ok` 時在告示內多列原因（`freshness` 這一項由排程過期那一條說明，不重複列）；兩者都沒有則不顯示。
+  排程資料過期且未確認時顯示排程過期那一條；`attention` 狀態不是 `ok` 時在告示內附原因清單，收在「看 N 項原因」揭露鈕後（`freshness` 這一項由排程過期那一條說明，不重複列）；兩者都沒有則不顯示。
   「記憶體」卡（`#health-memory`、`#health-memory-caches`）以兩欄表列出工作集（目前／峰值）、私有記憶體、.NET 堆、.NET 硬上限（附已用百分比與設定百分比；沒設 `HeapHardLimitPercent` 時改稱「.NET 可用記憶體」並標「未設硬上限」，數值為 GC 可用總量＝實體記憶體或容器上限）、GC 已提交、大型物件堆（LOH）、GC 模式（Server／Workstation，有值時附保守回收設定）、Gen2 回收次數、SQLite 堆（非 Sqlite 顯示「不適用」）與 NLog 規則數，數字一律以 MB 整數顯示、讀不到顯示「—」；下方另有快取統計表（快取、條目、元素、命中率，分母為 0 顯示「—」）。.NET 堆占 GC 可用總量（有設定時即硬上限）的比例達 85% 時整體狀態為 `degraded`，同時 `memoryWarning` 為真，卡片上方顯示黃色「警示」徽章與「.NET 記憶體已接近上限（硬上限），排程可能因記憶體不足中止」（未設硬上限時括號內為「本機可用記憶體」；runtime 未設 `HeapHardLimitPercent` 時讀回的值是 0，一律視為未設定）。
   「背景工作」表的「主機日恢復」列（`HealthDetailDto.HostDayRecovery`，`HostDayWorkflowRecoveryHostedService.GetWaitingSummary`）：沒有等待時「正常」；
   只有排隊等逐列恢復的超大主機日時「排隊處理中 N 筆」；有內容無法解析、主機編號無效或超過單列上限的列時「需要檢查 N 筆」並附原因分布（DB-SPEC 主機日工作流狀態）。「需要檢查」的筆數並入整體狀態（`hostDayRecovery`），排隊處理中不算。

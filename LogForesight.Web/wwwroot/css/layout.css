@@ -492,7 +492,6 @@
 .lf-setup-bar__content > :not(.lf-setup-bar__progress) { grid-column: 2; }
 
 .lf-setup-bar__progress {
-    grid-row: 1 / span 2;
     width: 5rem;
     height: .375rem;
     border-radius: var(--lf-radius-pill);

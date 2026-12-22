@@ -919,7 +919,7 @@ function renderSetupGuideHealth(guide) {
     } else {
         const text = document.createElement('span');
         text.className = 'lf-text-meta';
-        text.textContent = '引導會在初始設定完成前顯示';
+        text.textContent = '引導會在初始設定完成前顯示在儀表板';
         host.replaceChildren(text);
     }
 }

@@ -67,34 +67,31 @@ public class SetupGuideLayoutUiTests
     }
 
     [Fact]
-    public void 四個來源同時有值_純函式結果只顯示health與run_hiddenCount為2_換順序結果相同_移除health後顯示run與caseSync()
+    public void 四個來源同時有值_純函式結果只顯示health_hiddenCount為3_換順序結果相同_移除health後顯示run()
     {
         var jsCode = @"
 globalThis.window = { LF_BASE: '' };
 const { resolveAlerts } = await import('./LogForesight.Web/wwwroot/js/core/layout.js');
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-// 1. 四個來源同時有值：純函式結果只顯示 health/run，hiddenCount=2
+// 1. 四個來源同時有值：純函式結果只顯示 health，hiddenCount=3
 const r1 = resolveAlerts(['health', 'run', 'case-sync', 'setup']);
-assert(r1.visibleKeys.length === 2, 'visibleKeys length should be 2');
-assert(r1.visibleKeys[0] === 'health' && r1.visibleKeys[1] === 'run', 'visibleKeys should be health and run');
-assert(r1.hiddenCount === 2, 'hiddenCount should be 2');
+assert(r1.visibleKeys.join() === 'health', 'visibleKeys should be health');
+assert(r1.hiddenCount === 3, 'hiddenCount should be 3');
 
 // 2. 換輸入順序結果相同
 const r2 = resolveAlerts(['setup', 'case-sync', 'run', 'health']);
-assert(r2.visibleKeys.length === 2, 'visibleKeys length should be 2');
-assert(r2.visibleKeys[0] === 'health' && r2.visibleKeys[1] === 'run', 'visibleKeys should be health and run');
-assert(r2.hiddenCount === 2, 'hiddenCount should be 2');
+assert(r2.visibleKeys.join() === 'health', 'visibleKeys should be health');
+assert(r2.hiddenCount === 3, 'hiddenCount should be 3');
 
-// 3. health 移除後顯示 run/case-sync
+// 3. health 移除後顯示 run
 const r3 = resolveAlerts(['run', 'case-sync', 'setup']);
-assert(r3.visibleKeys.length === 2, 'visibleKeys length should be 2');
-assert(r3.visibleKeys[0] === 'run' && r3.visibleKeys[1] === 'case-sync', 'visibleKeys should be run and case-sync');
-assert(r3.hiddenCount === 1, 'hiddenCount should be 1');
+assert(r3.visibleKeys.join() === 'run', 'visibleKeys should be run');
+assert(r3.hiddenCount === 2, 'hiddenCount should be 2');
 
-// 4. 僅有兩條或少於兩條時，hiddenCount 為 0
-const r4 = resolveAlerts(['run', 'case-sync']);
-assert(r4.visibleKeys.length === 2 && r4.hiddenCount === 0, 'hiddenCount should be 0');
+// 4. 只有一條時 hiddenCount 為 0
+const r4 = resolveAlerts(['run']);
+assert(r4.visibleKeys.length === 1 && r4.hiddenCount === 0, 'hiddenCount should be 0');
 
 console.log('PASS_ALERT_COORDINATION');
 ";
