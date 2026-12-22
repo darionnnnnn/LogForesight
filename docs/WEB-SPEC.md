@@ -3143,6 +3143,8 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
 - **畫面層級（設計系統 v3）**：步驟標題 `lf-text-title`、detail `lf-text-meta`；「前往設定」是 `linkButton`（換頁）、「跳過此步」是 `button()`；AD／郵件／AI 三張內嵌表單的測試與儲存結果一律 `statusNote`
   （缺欄位與失敗為 `error`、`role="alert"`；測試成功為 `success`），欄位標籤是一般 `form-label`，不再疊 `small fw-semibold`。
 
+- **一次攤開一步**：AD／郵件／AI 表單只有第一個未完成（未跳過）的步驟自動攤開，其他步驟給「展開設定」；使用者展開過或填過內容的表單不自動收起，
+  重畫與背景更新沿用填過的表單（輸入與游標保留）；網址指定步驟（`/setup#ad`）時該步展開。
 - **回答「設好了嗎」，與 `/api/health/detail` 的「現在健康嗎」刻意分開**（後者是六大塊維運
   訊號，硬併會讓它更難用）。`SetupReadinessService` 彙整十一個一次性設定步驟成 checklist：
   storage／ad／admin-account／dept-groups／netiq／groups／prtg／mail／ai／schedule／dispatch；storage 與 admin-account 不可跳過，

@@ -2485,7 +2485,7 @@
   {
     "name": "初始設定-AD測試失敗顯示alert",
     "role": "ui-admin",
-    "path": "/setup",
+    "path": "/setup#ad",
     "widths": [
       375,
       1280

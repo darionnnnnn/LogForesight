@@ -11,7 +11,7 @@ import { adBaseDn, bindSmtpPortHint, prefill } from '../core/form-assist.js';
 import { pollWhile } from '../core/async-guards.js';
 import { appUrl } from '../core/paths.js';
 import { toast, withBusy, guardLoad, button, linkButton } from '../core/ui.js';
-import { roleText, statusNote } from '../core/elements.js';
+import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
 
@@ -184,7 +184,7 @@ function updateStepInPlace(step) {
 function applyRecheckResult(latest) {
     status = latest;
     const ai = latest.steps.find(s => s.id === 'ai');
-    if (!aiFormDirty) {
+    if (!formCache.get('ai')?.dirty) {
         render();
         return;
     }
@@ -260,12 +260,43 @@ const STEP_STATE_META = {
 // 每個步驟的可就地更新的畫面節點（重抓結果回來時只更新這些，不重畫整個精靈、不清掉使用者已輸入的表單）
 const stepViews = new Map();   // stepId → { dot, badgeSlot, detail }
 let recheckExhausted = false;  // 重抓到上限仍沒有結果
-let aiFormDirty = false;       // 使用者動過 AI 表單欄位
+const formCache = new Map();   // stepId → { form, dirty }：動過的表單重畫時沿用，輸入不會不見
+const openChoice = new Map();  // stepId → 使用者自己展開（含網址指定）或收起的結果
+if (currentHashId()) openChoice.set(currentHashId(), true);
+
+/**
+ * 就地表單：只有目前要做的步驟（第一個未完成）自動攤開，其他步驟給「展開設定」。
+ * 使用者自己展開過、或填過內容的表單不自動收起。
+ */
+function inlineFormNodes(stepId, createForm, isCurrent) {
+    let entry = formCache.get(stepId);
+    // 沒動過的表單重建，帶入最新的設定值
+    if (!entry?.dirty) {
+        const created = { form: createForm(), dirty: false };
+        const markDirty = () => { created.dirty = true; };
+        created.form.addEventListener('input', markDirty);
+        created.form.addEventListener('change', markDirty);
+        formCache.set(stepId, created);
+        entry = created;
+    }
+
+    const open = openChoice.get(stepId) ?? (isCurrent || entry.dirty);
+    entry.form.classList.toggle('d-none', !open);
+    if (isCurrent && !openChoice.has(stepId)) return [entry.form];
+
+    const toggle = disclosure('展開設定', entry.form, {
+        expanded: open,
+        className: 'mt-2',
+        onToggle: expanded => openChoice.set(stepId, expanded)
+    });
+    return [toggle, entry.form];
+}
 
 function renderSteps() {
+    const focused = document.activeElement;
+    const current = status.steps.find(s => !s.done && !s.skipped);
     stepsContainer.replaceChildren();
     stepViews.clear();
-    aiFormDirty = false;
 
     const list = document.createElement('div');
     list.className = 'list-group list-group-flush';
@@ -304,14 +335,20 @@ function renderSteps() {
         body.appendChild(detail);
         stepViews.set(step.id, { dot, badgeSlot, detail });
 
+        let createForm = null;
         if (step.id === 'ad' && !step.done) {
-            body.appendChild(renderAdInlineForm(step));
+            createForm = () => renderAdInlineForm(step);
         } else if (step.id === 'mail' && !step.done) {
-            body.appendChild(renderMailInlineForm(step));
+            createForm = () => renderMailInlineForm(step);
         } else if (step.id === 'ai' && !step.done && !step.skipped) {
-            body.appendChild(renderAiInlineForm(step));
-        } else if (step.missing?.length > 0) {
-            body.appendChild(renderDispatchMissing(step.missing));
+            createForm = () => renderAiInlineForm(step);
+        }
+
+        if (createForm) {
+            body.append(...inlineFormNodes(step.id, createForm, step.id === current?.id));
+        } else {
+            formCache.delete(step.id);
+            if (step.missing?.length > 0) body.appendChild(renderDispatchMissing(step.missing));
         }
 
         const actions = document.createElement('div');
@@ -334,6 +371,8 @@ function renderSteps() {
     });
 
     stepsContainer.appendChild(list);
+    // 沿用的表單搬回畫面後，游標留在原本的欄位
+    if (focused?.isConnected) focused.focus?.();
 }
 
 /** 測試與儲存的結果訊息：statusNote 取代整格內容（error 帶 role=alert）；type 為 null 時清空 */
@@ -661,8 +700,6 @@ function renderAiInlineForm(step) {
     const apiKeyHint = form.querySelector('#setup-ai-api-key-hint');
     const saveTestBtn = form.querySelector('#setup-ai-save-test-btn');
     const feedback = form.querySelector('#setup-ai-feedback');
-    form.addEventListener('input', () => { aiFormDirty = true; });
-    form.addEventListener('change', () => { aiFormDirty = true; });
 
     const currentProvider = settingsSnapshot?.aiProvider || 'Local';
     providerSelect.value = currentProvider;
@@ -863,7 +900,10 @@ function renderSettledCard() {
 }
 
 window.addEventListener('hashchange', () => {
-    findByData('step-row', currentHashId())?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const stepId = currentHashId();
+    openChoice.set(stepId, true);
+    if (status) renderSteps();
+    findByData('step-row', stepId)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 });
 
 guardLoad(stepsContainer, load);
