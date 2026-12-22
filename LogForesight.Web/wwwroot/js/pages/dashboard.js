@@ -11,7 +11,7 @@ import { appUrl, recordsUrl } from '../core/paths.js';
 import { renderTable, renderLoading, renderEmpty, icon, kpiStrip, guardLoad, helpIcon } from '../core/ui.js';
 import { roleText } from '../core/elements.js';
 import { revealFirstRow } from '../core/reveal.js';
-import { categoryName, statusBadge, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineCell, severityCell, issueDensityCell } from '../core/format.js';
+import { categoryName, statusBadge, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell } from '../core/format.js';
 import { categoryColors } from '../core/charts.js';
 import { renderAiInline } from '../core/markdown-lite.js';
 import { bindRangeChips, setActiveChip } from '../core/date-range.js';
@@ -654,10 +654,7 @@ function renderTopIssues(data) {
             { title: '嚴重度', className: 'lf-col-nowrap', render: i => severityCell(i.maxSeverity, i.elevatesDayRisk) },
             { title: '主機數', className: 'text-end lf-col-nowrap', render: i => issueHostCell(i) },
             { title: '未處理', className: 'text-end lf-col-nowrap', render: i => issueOpenCell(i) },
-            // 機房級基準線（回饋十九輪批次G1）：與問題查詢「依問題」共用 format.js 的同一個 cell
-            { title: 'vs 基準', className: 'lf-col-nowrap', render: i => issueBaselineCell(i) },
-            { title: '本期首見', className: 'lf-col-nowrap', render: i => issueSpanCell(i) },
-            { title: '首見（機房）', className: 'lf-col-nowrap', render: i => issueFleetFirstSeenCell(i) },
+            { title: '首見', className: 'lf-col-nowrap', render: i => issueFirstSeenCell(i) },
             { title: '出現密度', className: 'text-end lf-col-nowrap', render: i => issueDensityCell(i, { layout: 'row' }) },
             { title: '變化', className: 'text-end lf-col-nowrap', render: i => issueChangeCell(i) },
             { title: '總次數', className: 'text-end lf-col-nowrap', render: i => formatNumber(i.totalCount) }
@@ -768,6 +765,12 @@ function issueHostCell(issue) {
         ratio.title = '影響率＝主機數 ÷ 可見主機總數';
         wrap.appendChild(ratio);
     }
+    // 與平時相比有沒有擴散：和問題查詢「依問題」同一顆徽章；沒有基準可比時不顯示
+    const badge = issueBaselineBadge(issue);
+    if (badge) {
+        badge.title = `${issueBaselineText(issue)}\n${badge.title}`;
+        wrap.appendChild(badge);
+    }
     return wrap;
 }
 
@@ -806,17 +809,18 @@ function issuePriorityScoreCell(issue) {
 }
 
 /**
- * 本期首見（回饋十九輪批次G4，欄名由「涵蓋範圍」改標）：本次查詢期間內第一次出現的日期
- * ＋是否仍在發生。與新增的「首見（機房）」欄分開——這裡受查詢期間截斷，答的是「這次查詢看到
- * 的最早一筆」；機房首見不受截斷，答的是「這個問題第一次在機房出現是什麼時候」。
+ * 首見：機房第一次出現的日期（不受查詢期間截斷）；本期第一次出現的日子不同時放在提示。
+ * 第二行回答「還在不在發生」。
  */
-function issueSpanCell(issue) {
+function issueFirstSeenCell(issue) {
     const wrap = document.createElement('div');
 
-    const span = document.createElement('div');
-    span.className = 'lf-text-data';
-    span.textContent = issue.firstSeen;
-    wrap.appendChild(span);
+    const first = issue.fleetFirstSeen || issue.firstSeen;
+    const date = document.createElement('div');
+    date.className = 'lf-text-data';
+    date.textContent = first;
+    if (issue.firstSeen !== first) date.title = `本期首見 ${issue.firstSeen}`;
+    wrap.appendChild(date);
 
     const hint = document.createElement('div');
     if (issue.daysSinceLastSeen === 0) {
@@ -824,19 +828,11 @@ function issueSpanCell(issue) {
         hint.textContent = '昨日仍在發生';
     } else {
         hint.className = 'lf-text-meta';
-        hint.textContent = `${issue.daysSinceLastSeen} 天前`;
+        hint.textContent = `最近 ${issue.daysSinceLastSeen} 天前`;
     }
     wrap.appendChild(hint);
 
     return wrap;
-}
-
-/** 機房首見（回饋十九輪批次G4）：不受查詢期間截斷的真正第一次出現日期 */
-function issueFleetFirstSeenCell(issue) {
-    const span = document.createElement('span');
-    span.className = 'lf-text-data';
-    span.textContent = issue.fleetFirstSeen || issue.firstSeen;
-    return span;
 }
 
 /**

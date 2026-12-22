@@ -1878,6 +1878,8 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
     const modeUserBtn = button('單一使用者', { variant: 'outline-secondary', onClick: () => setMode('single') });
     const modeGroupBtn = button('使用者群組（平均分攤）', { variant: 'outline-secondary', onClick: () => setMode('group') });
     modeUserBtn.classList.add('active');
+    modeUserBtn.setAttribute('aria-pressed', 'true');
+    modeGroupBtn.setAttribute('aria-pressed', 'false');
     modeGroup.append(modeUserBtn, modeGroupBtn);
     modeWrap.append(modeLabel, modeGroup);
     form.appendChild(modeWrap);
@@ -1943,6 +1945,8 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         assignMode = next;
         modeUserBtn.classList.toggle('active', assignMode === 'single');
         modeGroupBtn.classList.toggle('active', assignMode === 'group');
+        modeUserBtn.setAttribute('aria-pressed', String(assignMode === 'single'));
+        modeGroupBtn.setAttribute('aria-pressed', String(assignMode === 'group'));
         handlerSelectWrap.classList.toggle('d-none', assignMode !== 'single');
         groupWrap.classList.toggle('d-none', assignMode !== 'group');
         currentPage = 1;

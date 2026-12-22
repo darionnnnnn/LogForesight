@@ -37,6 +37,8 @@ public class ModalGuardUiTests
     [InlineData("reopenStartsOver")]
     [InlineData("clearedGuardStartsOver")]
     [InlineData("searchAndProgramEventsDoNotCount")]
+    [InlineData("buttonChoicesCount")]
+    [InlineData("plainButtonsDoNotCount")]
     [InlineData("exemptModalIsNotGuarded")]
     [InlineData("noteIsShownUnderQuestion")]
     [InlineData("modalWithoutFooterStillAsks")]
@@ -73,6 +75,6 @@ public class ModalGuardUiTests
     {
         var reply = Js("pages", "issue-status-reply.js");
         Assert.DoesNotContain("hide.bs.modal", reply);
-        Assert.Contains("dataset.lfGuardNote = '草稿已自動保留", reply);
+        Assert.Contains("dataset.lfGuardNote = '說明的草稿已自動保留", reply);
     }
 }

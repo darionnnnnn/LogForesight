@@ -278,7 +278,7 @@ const cases = {
         // 關閉保護由 core/modal-guard.js 處理：這裡只交代草稿說明，草稿本身由說明欄增強保存
         const esc = openReply(loaded, { draftKey: 'order:9:all' });
         esc.write('寫到一半的說明');
-        assert.equal(esc.entry.element.dataset.lfGuardNote, '草稿已自動保留，下次打開同一張單會還原。');
+        assert.equal(esc.entry.element.dataset.lfGuardNote, '說明的草稿已自動保留，下次打開同一張單會還原；結論要重選。');
         assert.equal(loaded.env.drafts['wo-reply:order:9:all'], '寫到一半的說明');
     },
 

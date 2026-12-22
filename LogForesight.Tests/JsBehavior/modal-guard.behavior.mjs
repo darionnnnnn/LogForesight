@@ -51,6 +51,8 @@ function setup() {
             el.closest = selector => {
                 for (let n = el; n; n = n._parent) {
                     if (selector === '.modal' && n.classList.contains('modal')) return n;
+                    if (selector.includes('[aria-pressed]') && n.tagName === 'BUTTON'
+                        && (n.getAttribute('aria-pressed') !== null || n.dataset.lfEdits !== undefined || n._parent?.dataset.lfEdits !== undefined)) return n;
                     if (selector === '[data-bs-dismiss="modal"]' && n.getAttribute('data-bs-dismiss') === 'modal') return n;
                 }
                 return null;
@@ -203,6 +205,34 @@ const cases = {
         env.fire('change', search);
         env.type(m, m.field, { isTrusted: false });
         env.fire('change', m.field, { isTrusted: false });
+        assert.equal(env.userClose(m), false);
+    },
+    buttonChoicesCount() {
+        // 切換鈕、標了 data-lf-edits 的快捷鈕（標在按鈕或外層）：沒打字也算改過
+        const marks = {
+            pressed: (m, btn) => btn.setAttribute('aria-pressed', 'false'),
+            self: (m, btn) => { btn.dataset.lfEdits = ''; },
+            parent: (m, btn) => { btn._parent.dataset.lfEdits = ''; }
+        };
+        for (const [kind, mark] of Object.entries(marks)) {
+            const env = setup();
+            const m = env.modal();
+            const btn = m.node('button', '', m.node('div', '', m.body));
+            btn.isConnected = true;
+            mark(m, btn);
+            env.fire('click', btn);
+            assert.equal(env.userClose(m), true, kind);
+            env.promptButton(m, '繼續編輯').click();
+            assert.equal(env.focused(), btn, `${kind}：焦點回到剛才的選擇`);
+        }
+    },
+    plainButtonsDoNotCount() {
+        const env = setup();
+        const m = env.modal();
+        env.fire('click', m.node('button', '', m.body));
+        const chip = m.node('button', '', m.body);
+        chip.setAttribute('aria-pressed', 'false');
+        env.fire('click', chip, { isTrusted: false });
         assert.equal(env.userClose(m), false);
     },
     exemptModalIsNotGuarded() {

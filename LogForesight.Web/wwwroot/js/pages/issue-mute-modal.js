@@ -172,6 +172,7 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
     function syncDuration() {
         for (const entry of durationButtons) {
             entry.btn.classList.toggle('active', entry.option === selected);
+            entry.btn.setAttribute('aria-pressed', String(entry.option === selected));
         }
         customWrap.classList.toggle('d-none', selected.days !== null);
         rangeHint.textContent = muteRangeText(selected.days === null ? Number(customInput.value) : selected.days);

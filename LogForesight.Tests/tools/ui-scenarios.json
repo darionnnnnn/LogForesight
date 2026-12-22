@@ -4529,6 +4529,26 @@
     ]
   },
   {
+    "name": "版面-儀表板重點問題表不必橫捲",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280,
+      1440
+    ],
+    "steps": [
+      {
+        "waitFor": "#dashboard-issues table"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const box = document.querySelector('#dashboard-issues table').parentElement;\nconst over = box.scrollWidth - box.clientWidth;\nreturn over > 0 ? ('重點問題表要橫捲 ' + over + 'px') : null;"
+      }
+    ]
+  },
+  {
     "name": "版面-紅字只剩風險狀態-儀表板",
     "role": "ui-admin",
     "path": "/",

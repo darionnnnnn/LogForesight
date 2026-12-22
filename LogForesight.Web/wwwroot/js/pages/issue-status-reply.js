@@ -153,6 +153,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         recurrenceHint.classList.add('mb-2');
         suggestRow.id = 'wo-reply-suggest';
         suggestRow.className = 'd-flex flex-wrap gap-2 mb-3';
+        suggestRow.dataset.lfEdits = '';   // 按一下就選定結論：算輸入（core/modal-guard.js）
         form.append(recurrenceHint, suggestRow);
     }
 
@@ -214,6 +215,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     if (previousNote) {
         previousNoteLink = makeButton('帶入上一張的說明');
         previousNoteLink.classList.add('mb-1', 'd-block');
+        previousNoteLink.dataset.lfEdits = '';
         form.appendChild(previousNoteLink);
     }
     form.appendChild(noteInput);
@@ -262,6 +264,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     const quickRow = document.createElement('div');
     quickRow.className = 'd-flex gap-2 mb-2';
     quickRow.id = 'wo-reply-due-quick';
+    quickRow.dataset.lfEdits = '';
     for (const days of OBSERVE_QUICK_DAYS) {
         quickRow.appendChild(makeButton(`${days} 日`, {
             onClick: () => {
@@ -321,6 +324,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     const restQuickRow = document.createElement('div');
     restQuickRow.className = 'd-flex gap-2 mb-2';
     restQuickRow.id = 'wo-reply-rest-due-quick';
+    restQuickRow.dataset.lfEdits = '';
     const restNeedsDue = () => restStatus === 'in_progress' || restStatus === 'observing';
     const restDueCheck = bindPastDateCheck(restDueInput, restDueError, { message: '預計完成日不可早於今天', isActive: restNeedsDue });
     let restDueAutofilled = false;
@@ -760,7 +764,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     modal = showDetailModal({ title, body, actions: [nextBtn, submitBtn] });
 
     // 關閉保護由 core/modal-guard.js 全站處理；草稿一律保留
-    modal.element.dataset.lfGuardNote = '草稿已自動保留，下次打開同一張單會還原。';
+    modal.element.dataset.lfGuardNote = '說明的草稿已自動保留，下次打開同一張單會還原；結論要重選。';
 }
 
 /**

@@ -429,11 +429,6 @@ export function elapsedSinceText(startedAt) {
     return `（已執行 ${formatElapsed(Date.now() - new Date(startedAt).getTime())}）`;
 }
 
-/**
- * 機房級基準線的純文字描述（回饋十九輪批次G1）：儀表板重點問題卡／報表問題排行／
- * 依問題視角三處共用同一份措辭與四捨五入規則，「vs 基準」欄位的數字才不會各自寫法不同。
- * 基準期（過去 30 天）出現不足 3 天視為新問題，沒有「平常長什麼樣」可比。
- */
 /** 與基準比較的倍數徽章；沒有基準或倍數時回 null */
 export function issueBaselineBadge(group) {
     const multiplier = group.baselineDeviationMultiplier;
@@ -456,47 +451,9 @@ export function issueBaselineBadge(group) {
 }
 
 /**
- * 機房級基準線的視覺 cell（回饋二十輪 K2／終檢收斂為共用）：第一行「基準 N 台/日 → M 台」，
- * 第二行倍數徽章——≥2 危險色「擴散」、1～2 中性「正常」、<1 綠色「收斂」。
- * 問題查詢「依問題」與儀表板「重點問題」共用這一份，兩頁的呈現不會漂移；
- * 純文字匯出（報表 CSV）走 issueBaselineText。
+ * 基準比較的單行文字：報表表格與 CSV、問題查詢展開列、儀表板提示共用同一份措辭與四捨五入規則。
+ * 過去 30 天出現不足 3 天視為新問題，沒有「平常長什麼樣」可比。
  */
-export function issueBaselineCell(group) {
-    const wrap = document.createElement('div');
-    const noBaseline = group.baselineOccurrenceDays < 3 || group.baselineMedianHostCount == null;
-
-    if (noBaseline) {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = '新問題，無基準';
-        wrap.title = '過去 30 天出現不足 3 天，視為新問題，尚無基準可比';
-        return wrap;
-    }
-
-    const median = Number.isInteger(group.baselineMedianHostCount)
-        ? String(group.baselineMedianHostCount)
-        : group.baselineMedianHostCount.toFixed(1);
-
-    const line1 = document.createElement('div');
-    line1.className = 'small lf-mono text-nowrap';
-    line1.textContent = `基準 ${median} 台/日`;
-    wrap.appendChild(line1);
-
-    const line2 = document.createElement('div');
-    line2.className = 'small lf-mono text-nowrap';
-    line2.textContent = `→ ${group.baselineLatestHostCount} 台`;
-    wrap.appendChild(line2);
-
-    const badge = issueBaselineBadge(group);
-    if (badge) {
-        const line3 = document.createElement('div');
-        line3.className = 'mt-1';
-        line3.appendChild(badge);
-        wrap.appendChild(line3);
-    }
-
-    return wrap;
-}
-
 export function issueBaselineText(issue) {
     if (issue.baselineOccurrenceDays < 3 || issue.baselineMedianHostCount == null) {
         return '新問題，無基準';

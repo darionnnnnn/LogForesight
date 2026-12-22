@@ -4,6 +4,8 @@
  * 使用者在彈窗內輸入過，且這次關閉是使用者自己觸發（Esc、關閉類按鈕、點背景）時攔下，
  * 在同一個視窗的頁尾問要不要放棄。程式呼叫 hide()（例如儲存成功）不攔。
  * 不算輸入：搜尋欄（type=search）、程式派發的 input／change（isTrusted 為 false）。
+ * 按鈕式的選擇也算輸入：切換鈕（帶 aria-pressed 的 chip 與分段控制），以及標了 `data-lf-edits` 的快捷鈕
+ * （標在按鈕或外層；按一下就改掉欄位內容，例如帶入上一張的說明、觀察 7 日）。
  *
  * modal 元素上的屬性：`data-lf-guard="off"` 不保護（守門測試逐一列出理由）；
  * `data-lf-guard-note` 詢問下方的補充說明。
@@ -14,6 +16,8 @@ import { button } from './ui.js';
 
 /** 每個彈窗：field＝最後一次被使用者改過的欄位（有值就是「改過」）；dismissPrompt＝詢問顯示中的收合函式 */
 const states = new WeakMap();
+
+const EDIT_BUTTONS = '[aria-pressed], button[data-lf-edits], [data-lf-edits] button';
 
 function stateOf(modal) {
     if (!states.has(modal)) states.set(modal, { field: null, dismissPrompt: null });
@@ -34,7 +38,9 @@ export function installModalGuard(target = window) {
     const listen = (type, handler) => target.addEventListener(type, handler, true);
 
     const markEdited = event => {
-        const field = event.target;
+        remember(event.target, event);
+    };
+    const remember = (field, event) => {
         const modal = field?.closest?.('.modal');
         if (!modal || event.isTrusted === false || field.type === 'search') return;
         stateOf(modal).field = field;
@@ -48,6 +54,7 @@ export function installModalGuard(target = window) {
     listen('click', event => {
         // 點背景時事件目標是 .modal 本身
         const el = event.target;
+        remember(el?.closest?.(EDIT_BUTTONS), event);
         if (el?.closest?.('[data-bs-dismiss="modal"]') || el?.classList?.contains('modal')) closeEvent = event;
     });
 

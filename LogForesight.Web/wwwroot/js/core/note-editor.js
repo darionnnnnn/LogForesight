@@ -367,7 +367,9 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
     function renderMenu(data) {
         const items = [];
         for (const phrase of data.phrases ?? []) {
-            items.push(menuItem(phrase, () => insertPhrase(textarea, phrase, hadFocus, setValue)));
+            const item = menuItem(phrase, () => insertPhrase(textarea, phrase, hadFocus, setValue));
+            item.dataset.lfEdits = '';   // 插入文字算輸入（core/modal-guard.js）
+            items.push(item);
         }
         if (items.length === 0) {
             const empty = document.createElement('li');
