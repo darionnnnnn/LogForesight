@@ -73,7 +73,12 @@ const globalAsserts = args['no-global'] ? []
     : JSON.parse(readFileSync(args.global || new URL('./ui-global-asserts.json', import.meta.url), 'utf8'));
 const scenarios = [...JSON.parse(readFileSync(args.scenarios || new URL('./ui-scenarios.json', import.meta.url), 'utf8')), ...fixtureScenarios]
     .filter(s => !args.only || s.name.includes(args.only))
-    .filter(s => !s.path.startsWith('fixture:') || fixturePaths.has(s.path.slice(8)))
+    .filter(s => {
+        if (!s.path.startsWith('fixture:') || fixturePaths.has(s.path.slice(8))) return true;
+        // 給了資料集卻找不到鍵＝情境寫錯，不能靜默少量一個
+        if (args.fixture) console.warn(`略過「${s.name}」：資料集沒有 ${s.path.slice(8)}`);
+        return false;
+    })
     .map(s => (s.path.startsWith('fixture:') ? { ...s, path: fixturePaths.get(s.path.slice(8)) } : s));
 
 const FULL_MATRIX = [

@@ -1321,7 +1321,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
         Scenarios.Add(new UiFixtureScenario("page.work-orders", "交辦單清單", "/work-orders"));
         foreach (var account in new[] { "ui-handler", "ui-handler-long", "ui-same-a", "ui-same-b" })
             Scenarios.Add(new UiFixtureScenario($"work-order.{account}", $"交辦單詳情（處理人 {account}）", $"/work-orders/{WorkOrderIds[account]}"));
-        foreach (var account in new[] { "ui-handler", "ui-handler-long", "ui-same-a", "ui-same-b" })
+        foreach (var account in new[] { "ui-handler", "ui-handler-long", "ui-same-a", "ui-same-b", "ui-paused" })
             Scenarios.Add(new UiFixtureScenario($"handler.{account}", $"處理人頁面（{account}）", $"/handlers/{UserIds[account]}"));
         Scenarios.Add(new UiFixtureScenario("admin.hosts", "主機管理", "/admin/hosts"));
         Scenarios.Add(new UiFixtureScenario("admin.groups", "群組管理（主機群組 0 台／很多台／超長名稱）", "/admin/groups"));
