@@ -126,7 +126,33 @@ function makeTabsEnv({ names, panelNames, hash = '', extraPanels = [] }) {
     };
 }
 
+/** 從 core 模組原文切出單一函式（layout.js 頂層有頁面啟動行為，不整檔載入） */
+function extractFunction(file, declaration) {
+    const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), jsRoot, file), 'utf8').replaceAll('\r\n', '\n');
+    const start = source.indexOf(declaration);
+    assert(start >= 0, `找不到 production 函式：${declaration}`);
+    const open = source.indexOf('{', source.indexOf(')', start));
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+        if (source[i] === '{') depth++;
+        else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+    }
+    throw new Error(`production 函式未閉合：${declaration}`);
+}
+
 const cases = {
+    async 跳到主要內容只移焦點不改網址() {
+        const link = dom.newElement('a');
+        const main = dom.newElement('main');
+        dom.byId.set('lf-skip-link', link);
+        dom.byId.set('lf-main-content', main);
+        new Function('document', `${extractFunction('layout.js', 'function bindSkipLink(')}\nreturn bindSkipLink;`)(document)();
+        let prevented = false;
+        link.listeners.click[0]({ preventDefault: () => { prevented = true; } });
+        expectEqual(prevented, true, '擋下預設的錨點導覽（不改 hash，依 hash 切頁籤的頁面不受影響）');
+        expectEqual(main.focused, true, '焦點移到主要內容');
+    },
+
     // I1 剪貼簿
     async 安全環境走clipboard複製成功() {
         const written = [];

@@ -23,6 +23,7 @@ public class SharedFrontBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("跳到主要內容只移焦點不改網址")]
     [InlineData("安全環境走clipboard複製成功")]
     [InlineData("非安全環境無clipboard走退路複製成功")]
     [InlineData("焦點在modal內時退路的textarea掛進該modal")]

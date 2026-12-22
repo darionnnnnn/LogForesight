@@ -115,6 +115,17 @@ async function init() {
     }
 }
 
+/** 「跳到主要內容」：只移動焦點、不改網址——依 hash 切頁籤的頁面不受影響 */
+function bindSkipLink() {
+    const link = document.getElementById('lf-skip-link');
+    const main = document.getElementById('lf-main-content');
+    if (!link || !main) return;
+    link.addEventListener('click', event => {
+        event.preventDefault();
+        main.focus();
+    });
+}
+
 function bindMobileMenu() {
     const toggle = document.getElementById('lf-mobile-menu');
     const sidebar = document.querySelector('.lf-sidebar');
@@ -896,5 +907,6 @@ if (typeof window !== 'undefined' && window.document) {
     initFontScale();
     initBrandAlign();
     initModalFocusReturn();
+    bindSkipLink();
     init();
 }

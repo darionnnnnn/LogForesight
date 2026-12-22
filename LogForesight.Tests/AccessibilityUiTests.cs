@@ -341,4 +341,38 @@ public class AccessibilityUiTests
         Assert.Contains("stickyLastColumn: true", js);
         Assert.Contains("aria-label', `選取單號 ${row.workOrderId}`", js);
     }
+
+    [Fact]
+    public void 第一個可聚焦元素是跳到主要內容_主要內容可程式聚焦()
+    {
+        var layout = ReadWeb("Views", "Shared", "_Layout.cshtml");
+        var body = layout[layout.IndexOf("<body>", StringComparison.Ordinal)..];
+
+        var first = Regex.Match(body, @"<(a|button|input|select|textarea)\b[^>]*>");
+        Assert.Contains("href=\"#lf-main-content\"", first.Value);
+        Assert.Contains("id=\"lf-skip-link\"", first.Value);
+        Assert.Contains("visually-hidden-focusable", first.Value);
+        Assert.Matches(@"<main\b[^>]*id=""lf-main-content""[^>]*tabindex=""-1""", body);
+        Assert.Contains("bindSkipLink();", ReadWeb("wwwroot", "js", "core", "layout.js"));
+    }
+
+    [Fact]
+    public void 未勾選的核取框框線對白底對比至少三比一()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        var rule = Regex.Match(css, @"(?<![^\s}])\.form-check-input \{ border-color: var\((--lf-[\w-]+)\); \}");
+        Assert.True(rule.Success, "找不到未勾選核取框的框線規則");
+        // 勾選與焦點的框線規則排在後面才蓋得過（同為類別選擇器，靠順序與虛擬類別）
+        Assert.True(rule.Index < css.IndexOf(".form-check-input:checked", StringComparison.Ordinal));
+
+        var color = Regex.Match(css, Regex.Escape(rule.Groups[1].Value) + @":\s*#([0-9a-fA-F]{6});").Groups[1].Value;
+        Assert.Equal(6, color.Length);
+        double Channel(int i)
+        {
+            var c = Convert.ToInt32(color.Substring(i * 2, 2), 16) / 255.0;
+            return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+        var luminance = 0.2126 * Channel(0) + 0.7152 * Channel(1) + 0.0722 * Channel(2);
+        Assert.True(1.05 / (luminance + 0.05) >= 3, $"#{color} 對白底對比不足");
+    }
 }
