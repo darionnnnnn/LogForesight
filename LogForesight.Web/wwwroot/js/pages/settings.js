@@ -262,7 +262,7 @@ function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiK
         setHint(providerHint, '');
         baseUrlWrap.classList.remove('d-none');
         baseUrlLabel.textContent = 'API 位址';
-        baseUrlInput.placeholder = 'http://localhost:8080';
+        baseUrlInput.placeholder = '例如 http://localhost:8080';
         setHint(baseUrlHint, '留空會停用 AI 分析與加值功能。');
         modelWrap.classList.remove('d-none');
         modelLabel.textContent = '模型名稱';

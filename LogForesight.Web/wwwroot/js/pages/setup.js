@@ -121,7 +121,7 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
         if (providerHint) providerHint.textContent = '';
         baseUrlWrap?.classList.remove('d-none');
         if (baseUrlLabel) baseUrlLabel.textContent = 'API 位址';
-        if (baseUrlInput) baseUrlInput.placeholder = 'http://localhost:8080';
+        if (baseUrlInput) baseUrlInput.placeholder = '例如 http://localhost:8080';
         if (baseUrlHint) baseUrlHint.textContent = '';
         modelWrap?.classList.remove('d-none');
         if (modelLabel) modelLabel.textContent = '模型名稱';
