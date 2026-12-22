@@ -22,6 +22,7 @@ public class SetupReadinessServiceTests : IDisposable
     private readonly FakeUserStore _users = new();
     private readonly FakeUserGroupStore _groups = new();
     private readonly FakeHostStore _hosts = new();
+    private readonly FakeHostGroupStore _hostGroups = new();
     private readonly FakeSystemSettingsStore _settings = new();
     private readonly FakeSentinelStore _sentinels = new();
     private readonly FakeGroupAccessStore _groupAccess = new();
@@ -41,6 +42,12 @@ public class SetupReadinessServiceTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private DispatchReadinessService NewDispatchReadiness() => new(
+        _hosts, _hostGroups, _users, _groups,
+        new DispatchCandidateSource(_users, _groups, _hosts, _groupAccess, new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(),
+            _settings, new FakeWorkOrderStore(new FakeIssueCaseStore())),
+        _settings, new ScheduleOptionsStore(_backend.Blob("schedule_options")));
+
     private SetupReadinessService Create()
     {
         var appSettings = new WebAppSettings { Auth = new AuthSettings { Provider = "Stub", ServerAdmin = new ServerAdminSettings() } };
@@ -56,7 +63,8 @@ public class SetupReadinessServiceTests : IDisposable
             new SetupWizardStateStore(_backend.Blob("setup_wizard_state")),
             appSettings,
             new PrtgStructureSyncStatusStore(_backend.Blob(PrtgStructureSyncStatusStore.BlobKey)),
-            _aiProbe);
+            _aiProbe,
+            NewDispatchReadiness());
     }
 
     private MailNotificationService NewMailService()
