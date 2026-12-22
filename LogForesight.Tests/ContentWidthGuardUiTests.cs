@@ -11,7 +11,7 @@ namespace LogForesight.Tests;
 /// </summary>
 public sealed class ContentWidthGuardUiTests
 {
-    private static readonly string[] BoundedViews = { "Settings.cshtml", "Setup.cshtml" };
+    private static readonly string[] BoundedViews = { "Health.cshtml", "Settings.cshtml", "Setup.cshtml" };
 
     private static string PagesDir()
     {

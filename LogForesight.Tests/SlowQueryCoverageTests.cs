@@ -223,9 +223,9 @@ public class SlowQueryCoverageTests : IDisposable
     // ── C2：前端「尚無慢查詢」 ──────────────────────────────────────────
 
     [Fact]
-    public void 設定頁在清單為空時顯示尚無慢查詢()
+    public void 健康頁在清單為空時顯示尚無慢查詢()
     {
-        var js = File.ReadAllText(Path.Combine(RepoRoot(), "LogForesight.Web", "wwwroot", "js", "pages", "settings.js"));
+        var js = File.ReadAllText(Path.Combine(RepoRoot(), "LogForesight.Web", "wwwroot", "js", "pages", "health.js"));
 
         Assert.Contains("renderSlowQueries", js);
         Assert.Contains("detail.topSlowOperations", js);

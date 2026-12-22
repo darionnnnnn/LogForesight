@@ -78,6 +78,7 @@ const NAV_SECTIONS = [
             // admin/serverAdmin 的排程設定共用同一頁，serverAdmin 有 Maintain 卻沒有 DevMonitor，
             // 沒有這個入口就搆不到全新環境的排程初始設定）
             { href: '/runs', label: '排程作業', icon: 'activity', requires: ['DevMonitor', 'Maintain'] },
+            { href: '/admin/health', label: '系統健康', icon: 'activity', requires: 'Maintain' },
             { href: '/audit', label: '稽核紀錄', icon: 'journal-text', requires: 'ViewAudit' },
             // 操作說明書：全登入角色皆可見入口，章節內容由 API 依權限過濾
             { href: '/help/manual', label: '操作說明書', icon: 'info-circle' }
@@ -881,10 +882,10 @@ async function loadHealthBanner(user) {
         }
     }
 
-    // 確認靜音與系統健康頁都在設定頁、需要 Maintain：只有 DevMonitor 的人看得到告示，但不給他進不去的連結
+    // 確認靜音在系統健康頁、需要 Maintain：只有 DevMonitor 的人看得到告示，但不給他進不去的連結
     if (hasCapability(user, 'Maintain')) {
         const healthLink = document.createElement('a');
-        healthLink.href = appUrl('/admin/settings#health');
+        healthLink.href = appUrl('/admin/health');
         healthLink.textContent = stale ? '確認並靜音' : '查看系統健康';
         bar.appendChild(healthLink);
     }

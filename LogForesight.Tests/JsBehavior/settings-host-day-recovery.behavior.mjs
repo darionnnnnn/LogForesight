@@ -1,11 +1,11 @@
-// 系統健康「主機日恢復」列的文字（settings.js hostDayRecoveryStatus）：切出 production 函式本體執行
+// 系統健康「主機日恢復」列的文字（health.js hostDayRecoveryStatus）：切出 production 函式本體執行
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(path.join(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'pages', 'settings.js'), 'utf8')
+const source = fs.readFileSync(path.join(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'pages', 'health.js'), 'utf8')
     .replaceAll('\r\n', '\n');
 const start = source.indexOf('export function hostDayRecoveryStatus');
 assert(start >= 0, '找不到 production 函式 hostDayRecoveryStatus');
