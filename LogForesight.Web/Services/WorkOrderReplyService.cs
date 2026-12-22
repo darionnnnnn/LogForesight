@@ -83,6 +83,7 @@ public class WorkOrderReplyService
         {
             WorkOrderId = id,
             Cases = result.Cases,
+            Hosts = result.HostKeys.Count,
             WorkOrderClosed = result.WorkOrderClosed,
             DaySyncPendingCases = result.DaySync.PendingCases,
             EscalationNotifiedAdmins = notified
@@ -107,6 +108,7 @@ public class WorkOrderReplyService
         long? failedId = null;
         string? failureMessage = null;
         var cases = 0;
+        var hostKeys = new HashSet<string>(StringComparer.Ordinal);
         var closed = 0;
         var pending = 0;
         foreach (var order in orders)
@@ -133,6 +135,7 @@ public class WorkOrderReplyService
             succeeded.Add(order);
             newlyEscalated.AddRange(escalatedHosts);
             cases += result.Cases;
+            hostKeys.UnionWith(result.HostKeys);
             if (result.WorkOrderClosed) closed++;
             pending += result.DaySync.PendingCases;
 
@@ -153,6 +156,7 @@ public class WorkOrderReplyService
         {
             WorkOrders = succeeded.Count,
             Cases = cases,
+            Hosts = hostKeys.Count,
             ClosedWorkOrders = closed,
             DaySyncPendingCases = pending,
             EscalationNotifiedAdmins = notified,
@@ -162,6 +166,21 @@ public class WorkOrderReplyService
             NotProcessed = failedId == null
                 ? new List<long>()
                 : orders.SkipWhile(o => o.WorkOrderId != failedId).Skip(1).Select(o => o.WorkOrderId).ToList()
+        };
+    }
+
+    /// <summary>回覆彈窗用的對象台數與件數；授權同回覆（逐單須為本人且進行中）</summary>
+    public WorkOrderReplyScopeDto Scope(WorkOrderReplyScopeRequest req)
+    {
+        var ids = req.WorkOrderIds.Distinct().ToList();
+        foreach (var id in ids) RequireOwnActive(id);
+
+        var excluded = req.ExcludeCaseIds.ToHashSet(StringComparer.Ordinal);
+        var members = _cases.GetActiveMemberSummaries(ids).Where(c => !excluded.Contains(c.CaseId)).ToList();
+        return new WorkOrderReplyScopeDto
+        {
+            Hosts = members.Select(c => HostNameKey.Of(c.HostName)).Distinct(StringComparer.Ordinal).Count(),
+            Cases = members.Count
         };
     }
 

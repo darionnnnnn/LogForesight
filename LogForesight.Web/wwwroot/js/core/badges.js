@@ -71,7 +71,7 @@ async function loadMyWorkBadge(user) {
 
     try {
         const summary = await api.get('/api/handlers/me/badge', { silent: true, background: true });
-        const todo = summary.todoHosts ?? 0;
+        const todo = summary.todoCases ?? 0;
         const title = `今天要處理 ${todo} 件，其中逾期 ${summary.overdueMembers ?? 0} 件；`
             + `進行中交辦單 ${summary.activeWorkOrders ?? 0} 張、未回覆 ${summary.unrepliedWorkOrders ?? 0} 張`;
         setBadge(link, todo, title, (summary.overdueMembers ?? 0) > 0);

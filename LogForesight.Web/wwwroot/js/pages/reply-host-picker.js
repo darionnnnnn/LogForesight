@@ -42,7 +42,7 @@ export function parseHostNames(text) {
  * @param {(params: {page: number, pageSize: number, hostNames: string[]|null}) => Promise<{items: object[], total: number, page: number, pageSize: number}>} options.load
  * @param {() => void} [options.onChange] 勾選集合有變時呼叫
  */
-export function createHostPicker({ load, onChange }) {
+export function createHostPicker({ load, onChange, unit }) {
     const element = document.createElement('div');
     element.id = 'wo-reply-picker';
     element.className = 'mb-3 d-none';
@@ -100,7 +100,7 @@ export function createHostPicker({ load, onChange }) {
         isSelectable: () => true,
         getPageItems: () => items,
         labels: { row: '選取這台主機', all: '全選本頁主機' },
-        bar: { barId: 'wo-reply-pick-count', countId: 'wo-reply-pick-count', unit: '台' },
+        bar: { barId: 'wo-reply-pick-count', countId: 'wo-reply-pick-count', unit },
         onSelectAll: () => render(),
         onChange
     });

@@ -30,6 +30,8 @@ public class ReplyPartialBehaviorTests
     [InlineData("pasteAutoSelectsOnlyWhenTwoOrMoreNames")]
     [InlineData("pasteOverLimitSendsNoLookup")]
     [InlineData("restSectionShowsForClosedPartialReply")]
+    [InlineData("hostsAndCasesAreBothNamedWhenTheyDiffer")]
+    [InlineData("restClosedButtonNamesWholeTarget")]
     [InlineData("restChosenSendsBothRequestsThenCloses")]
     [InlineData("restChoiceCanBeToggledOffAndFallsBackToSecondStep")]
     [InlineData("restRequestFailureKeepsModalInRestModeWithChoice")]

@@ -30,8 +30,8 @@ import {
     createPageSelection
 } from '../core/ui.js';
 import { metaLine, roleText, disclosure } from '../core/elements.js';
-import { formatDate, formatDateTime, formatNumber, formatUserName, riskBadge, statusBadge, toLocalDateString, statusText, dueCell, ORIGIN_LABELS, hostCountText, severityName, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
-import { openWorkOrderReplyModal, toastReplyResult, toastReplyManyResult, workOrdersDraftKey, describeReplyRejection, orderMembersUrl, remainingActiveCount, caseIdsDraftKey } from './issue-status-reply.js';
+import { formatDate, formatDateTime, formatNumber, formatUserName, riskBadge, statusBadge, toLocalDateString, statusText, dueCell, ORIGIN_LABELS, hostCountText, scopeCountText, severityName, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
+import { openWorkOrderReplyModal, toastReplyResult, toastReplyManyResult, workOrdersDraftKey, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, caseIdsDraftKey } from './issue-status-reply.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { statusBadgeMeta, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
 import { createSeqGuard } from '../core/async-guards.js';
@@ -111,7 +111,7 @@ let orderTotalPages = 1;
 let currentRows = [];              // 目前這一頁的單（清單排序），「下一張」依此找
 const selectedOrderIds = new Set();
 const orderRowsById = new Map();   // 目前這一頁的單
-const selectedOrderMeta = new Map(); // 勾選中的單在勾選當下的台數與問題名稱（換頁後仍算得出台數）
+const selectedOrderMeta = new Map(); // 勾選中的單在勾選當下的問題名稱與復發台數（換頁後仍拿得到）
 const handledOrderIds = new Set(); // 這次在頁上回覆過的單：「下一張」跳過
 let lastRefresh = Promise.resolve();
 let advancedLoaded = false;
@@ -259,7 +259,7 @@ function todoSentence(data) {
     line.className = 'lf-text-title mb-0';
     const overdue = data.overdueMembers ?? 0;
     const head = document.createElement('span');
-    head.textContent = `今天要處理 ${formatNumber(data.todoHosts ?? 0)} 件，其中`;
+    head.textContent = `今天要處理 ${formatNumber(data.todoCases ?? 0)} 件，其中`;
     // 逾期是風險狀態：有逾期用警示文字
     line.append(head, roleText(overdue > 0 ? 'lf-text-alert' : '', `逾期 ${formatNumber(overdue)} 件`));
     return line;
@@ -283,9 +283,9 @@ function flagLink(flag, className) {
 /** 「今天需要你處理」的項目：只列大於 0 的（復發放在存量行） */
 function todayTags(data) {
     return [
-        { flag: 'newToday', label: '今天新增', value: data.newTodayHosts },
+        { flag: 'newToday', label: '今天新增', value: data.newTodayCases },
         { flag: 'returned', label: '被退回', value: data.returnedMembers },
-        { flag: 'observationExpired', label: '觀察到期', value: data.observationExpiredHosts },
+        { flag: 'observationExpired', label: '觀察到期', value: data.observationExpiredCases },
         { flag: 'dueSoon', label: '3 天內到期', value: data.dueSoonMembers }
     ].filter(tag => (tag.value ?? 0) > 0);
 }
@@ -310,16 +310,16 @@ function todayLine(data) {
 
 /** 存量一行小字：進行中單、觀察期內、上報中、復發（大於 0 可點）、未回覆 */
 function stockLine(data) {
-    let recurrence = `復發 ${formatNumber(data.recurrenceHosts ?? 0)} 件`;
-    if ((data.recurrenceHosts ?? 0) > 0) {
+    let recurrence = `復發 ${formatNumber(data.recurrenceCases ?? 0)} 件`;
+    if ((data.recurrenceCases ?? 0) > 0) {
         const link = flagLink('recurrence', '');
         link.textContent = recurrence;
         recurrence = link;
     }
     return metaLine([
         `進行中單 ${formatNumber(data.activeWorkOrders ?? 0)} 張`,
-        `觀察期內 ${formatNumber(data.observingHosts ?? 0)} 件`,
-        `上報中 ${formatNumber(data.escalatedHosts ?? 0)} 件`,
+        `觀察期內 ${formatNumber(data.observingCases ?? 0)} 件`,
+        `上報中 ${formatNumber(data.escalatedCases ?? 0)} 件`,
         recurrence,
         `未回覆 ${formatNumber(data.unrepliedWorkOrders ?? 0)} 張`
     ], { className: 'mt-2' });
@@ -479,7 +479,7 @@ function expandOrderRow(workOrderId) {
 
 function selectOrder(row) {
     selectedOrderIds.add(row.workOrderId);
-    selectedOrderMeta.set(row.workOrderId, { active: replyableCount(row.counts), issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases });
+    selectedOrderMeta.set(row.workOrderId, { issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases });
 }
 
 function unselectOrder(id) {
@@ -487,10 +487,10 @@ function unselectOrder(id) {
     selectedOrderMeta.delete(id);
 }
 
-/** 勾選中的單的台數與問題名稱：本頁的用最新列，不在本頁的用勾選當下記的那份 */
+/** 勾選中的單的問題名稱與復發台數：本頁的用最新列，不在本頁的用勾選當下記的那份 */
 function selectedInfo(id) {
     const row = orderRowsById.get(id);
-    return row ? { active: replyableCount(row.counts), issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases } : selectedOrderMeta.get(id);
+    return row ? { issueLabel: row.issueLabel, recurrence: row.recurrenceHosts ?? 0, dismissalReleases: !!row.dismissalReleases } : selectedOrderMeta.get(id);
 }
 
 function renderOrders(data) {
@@ -655,11 +655,11 @@ function renderOrdersEmpty() {
         return;
     }
     // 預設的「待我處理」是空的、但還有觀察期內或上報中的單：說明它們在哪，不要讓人以為沒有工作
-    const waiting = (summary.observingHosts ?? 0) + (summary.escalatedHosts ?? 0);
+    const waiting = (summary.observingCases ?? 0) + (summary.escalatedCases ?? 0);
     if (statusSelect.value === 'todo' && waiting > 0) {
         renderEmpty(ordersEl, {
             title: '目前沒有待我處理的交辦單',
-            hint: `觀察期內 ${summary.observingHosts ?? 0} 台、上報中 ${summary.escalatedHosts ?? 0} 台；把狀態篩選改為「進行中」可以看到它們。`
+            hint: `觀察期內 ${summary.observingCases ?? 0} 件、上報中 ${summary.escalatedCases ?? 0} 件；把狀態篩選改為「進行中」可以看到它們。`
         });
         return;
     }
@@ -735,12 +735,19 @@ function updateReplyOrdersBtn() {
     selectedCountEl.classList.toggle('d-none', !canReply || total === 0);
 }
 
-replyOrdersBtn.addEventListener('click', () => {
+replyOrdersBtn.addEventListener('click', async () => {
     if (selectedOrderIds.size === 0) return;
 
     let workOrderIds = [...selectedOrderIds];
     const infos = workOrderIds.map(selectedInfo).filter(Boolean);
-    const hosts = infos.reduce((sum, info) => sum + info.active, 0);
+    // 同一台主機出現在多張單只算一台，各單自己的台數加不出來
+    let scope;
+    try {
+        scope = await replyScope(workOrderIds);
+    } catch {
+        return;   // api.js 已出過錯誤 toast
+    }
+    const { hosts, cases } = scope;
     // 選取的單都是同一個問題才帶問題名稱，不同問題混在一起時只帶主機數
     const labels = new Set(infos.map(info => info.issueLabel));
     const [onlyLabel] = labels;
@@ -751,9 +758,10 @@ replyOrdersBtn.addEventListener('click', () => {
         recurrence: { hosts: infos.reduce((sum, info) => sum + (info.recurrence ?? 0), 0) },
         dismissalReleases: infos.length > 0 && infos.every(info => info.dismissalReleases),
         title: '回覆選取的交辦單',
-        targetText: `${workOrderIds.length} 張單共 ${hosts} 台`,
+        targetText: `${workOrderIds.length} 張單共 ${scopeCountText(hosts, cases)}`,
         draftKey: workOrdersDraftKey(workOrderIds),
         aiContext,
+        cases,
         submit: async payload => {
             const result = await api.post('/api/work-orders/reply-many', { workOrderIds, ...payload }, { silent: true });
             toastReplyManyResult(result, payload);
@@ -819,10 +827,11 @@ async function replyOrder(row, carry) {
     openWholeOrderReply(row, count, carry);
 }
 
-/** 部分回覆結案後續問「其餘 N 台」用：取剩餘台數、以 caseIds 為空送出（onClosed＝這次寫入使整張單結案） */
+/** 部分回覆結案後續問「其餘」用：取剩餘台數與件數、以 caseIds 為空送出（onClosed＝這次寫入使整張單結案） */
 function replyFollowUp(workOrderId, onClosed) {
     return {
-        remaining: () => remainingActiveCount(workOrderId),
+        remaining: () => remainingActiveScope(workOrderId),
+        restScope: excludeCaseIds => replyScope([workOrderId], excludeCaseIds, { silent: true }),
         // context.batch＝同表單的兩次送出，成功訊息由彈窗合併成一則
         submitRest: async (payload, context) => {
             const result = await api.post(`/api/work-orders/${workOrderId}/reply`, { caseIds: [], ...payload }, { silent: true });
@@ -841,9 +850,10 @@ function openWholeOrderReply(row, count, carry) {
         recurrence: { hosts: row.recurrenceHosts ?? 0 },
         dismissalReleases: !!row.dismissalReleases,
         title: `回覆交辦單 #${row.workOrderId}`,
-        targetText: `全部進行中主機（${count} 台）`,
+        targetText: `全部進行中主機（${scopeCountText(row.replyableHosts, count)}）`,
         draftKey: `order:${row.workOrderId}:all`,
-        aiContext: { issueLabel: row.issueLabel, hostCount: count },
+        aiContext: { issueLabel: row.issueLabel, hostCount: row.replyableHosts },
+        cases: count,
         initialStatus: carry ? carry.status : undefined,
         previousNote: carry ? carry.note : null,
         // 彈窗內可切換成「只回覆部分主機」；部分回覆結案後單若還有進行中主機，續問「其餘 N 台」
@@ -874,6 +884,7 @@ function openSingleReply(row, member, carry) {
         targetText: `主機 ${member.hostName}${member.hostDisabled ? '（主機已停用）' : ''}`,
         draftKey: `order:${row.workOrderId}:cases:${member.caseId}`,
         aiContext: { issueLabel: row.issueLabel, hostCount: 1 },
+        cases: 1,
         reuseIssueKey: member.issueKey || null,
         initialStatus: carry ? carry.status : undefined,
         previousNote: carry ? carry.note : null,
@@ -1221,17 +1232,20 @@ function buildMemberPanel(row, cell) {
         if (selectedCases.size === 0) return;
         const caseIds = [...selectedCases.keys()];
         const issueKeys = new Set([...selectedCases.values()].map(item => item.issueKey));
-        const activeInOrder = replyableCount(row.counts);   // 進行中台數：已結案的成員不在可回覆的對象裡
+        // 整張單的進行中對象（已結案的成員不在可回覆的對象裡）與這次勾選的
+        const inOrder = { hosts: row.replyableHosts, cases: replyableCount(row.counts) };
+        const picked = { hosts: distinctHosts([...selectedCases.values()]), cases: caseIds.length };
         let closedNow = false;
 
         openWorkOrderReplyModal({
             title: `回覆交辦單 #${row.workOrderId}`,
             recurrence: { hosts: [...selectedCases.values()].filter(item => item?.isRecurrence).length },
             dismissalReleases: !!row.dismissalReleases,
-            multiTarget: caseIds.length > 1,
-            targetText: `本單進行中 ${activeInOrder} 台中的 ${caseIds.length} 台`,
+            multiTarget: picked.hosts > 1,
+            targetText: `本單進行中 ${scopeCountText(inOrder.hosts, inOrder.cases)}中的 ${scopeCountText(picked.hosts, picked.cases)}`,
             draftKey: caseIdsDraftKey(row.workOrderId, caseIds),
-            aiContext: { issueLabel: row.issueLabel, hostCount: caseIds.length },
+            aiContext: { issueLabel: row.issueLabel, hostCount: picked.hosts },
+            cases: picked.cases,
             // 勾選的主機都是同一個問題簽章才能沿用上次的說明
             reuseIssueKey: issueKeys.size === 1 ? [...issueKeys][0] : null,
             partialTarget: true,

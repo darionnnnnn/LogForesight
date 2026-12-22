@@ -399,7 +399,7 @@ function renderKpi(data, user, displaySettings, myBadge) {
             // 0 張時仍顯示（處理人看到「0 張」是有意義的），只是不用強調色
             variant: (myBadge.overdueMembers ?? 0) > 0 ? 'danger'
                 : ((myBadge.activeWorkOrders ?? 0) > 0 ? 'primary' : 'secondary'),
-            hint: `今天要處理 ${formatNumber(myBadge.todoHosts ?? 0)} 件，`
+            hint: `今天要處理 ${formatNumber(myBadge.todoCases ?? 0)} 件，`
                 + `其中逾期 ${formatNumber(myBadge.overdueMembers ?? 0)} 件；`
                 + `未回覆 ${formatNumber(myBadge.unrepliedWorkOrders ?? 0)} 張`,
             url: `/handlers/${user.userId}`

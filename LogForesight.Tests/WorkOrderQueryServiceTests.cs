@@ -981,10 +981,65 @@ public class WorkOrderQueryServiceTests
         var summary = svc.HandlerSummary(_alice.UserId);
         var list = svc.ListForHandler(_alice.UserId, new WorkOrderListRequest { Status = "todo" });
 
-        Assert.Equal(3, summary.TodoHosts);
-        Assert.Equal(summary.TodoHosts, svc.MyBadge().TodoHosts);
-        Assert.Equal(summary.TodoHosts, list.Items.Sum(r => r.TodoHosts));
+        Assert.Equal(3, summary.TodoCases);
+        Assert.Equal(summary.TodoCases, svc.MyBadge().TodoCases);
+        Assert.Equal(summary.TodoCases, list.Items.Sum(r => r.TodoHosts));
         Assert.Equal(2, summary.OverdueMembers);
+    }
+
+    /// <summary>台＝不重複主機、件＝一台主機的一個問題：40 台 × 5 個問題的單，摘要是 200 件、清單列是 40 台</summary>
+    [Fact]
+    public void 摘要以件計_清單列以台計()
+    {
+        var order = AddOrder(_alice.UserId);
+        for (var host = 1; host <= 40; host++)
+            for (var sensor = 1; sensor <= 5; sensor++)
+                AddPrtgMember(order, $"H{host:00}", "sensor-down", $"s{sensor}");
+        var svc = Service(As(_alice.UserId, Capability.Handle));
+
+        var summary = svc.HandlerSummary(_alice.UserId);
+        var row = Assert.Single(svc.ListForHandler(_alice.UserId, new WorkOrderListRequest()).Items);
+
+        Assert.Equal(200, summary.TodoCases);
+        Assert.Equal(200, svc.MyBadge().TodoCases);
+        Assert.Equal(40, row.TodoHosts);
+        Assert.Equal(40, row.ReplyableHosts);
+    }
+
+    /// <summary>可回覆主機數含停用主機上的進行中成員（回覆端點涵蓋它們），進行中主機數不含</summary>
+    [Fact]
+    public void 可回覆主機數含停用主機上的成員()
+    {
+        var order = AddOrder(_alice.UserId);
+        AddMember(order, "H1", IssueHandlingStatuses.InProgress);
+        AddMember(order, "H2", IssueHandlingStatuses.InProgress);
+        var h2 = _hosts.FindByName("H2")!;
+        h2.Active = false;
+        _hosts.Upsert(h2);
+        var svc = Service(As(_alice.UserId, Capability.Handle));
+
+        var row = Assert.Single(svc.ListForHandler(_alice.UserId, new WorkOrderListRequest()).Items);
+
+        Assert.Equal(1, row.ActiveHosts);
+        Assert.Equal(2, row.ReplyableHosts);
+        Assert.Equal(2, svc.Get(order).ReplyableHosts);
+    }
+
+    /// <summary>摘要的今天新增也以件計：同一台主機兩個問題是 2 件；清單列仍是 1 台</summary>
+    [Fact]
+    public void 摘要今天新增以件計()
+    {
+        var order = AddOrder(_alice.UserId);
+        foreach (var sensor in new[] { "s1", "s2" })
+        {
+            var c = AddPrtgMember(order, "H1", "sensor-down", sensor);
+            c.CreatedAt = DateTime.Now;
+            _cases.Save(c);
+        }
+        var svc = Service(As(_alice.UserId, Capability.Handle));
+
+        Assert.Equal(2, svc.HandlerSummary(_alice.UserId).NewTodayCases);
+        Assert.Equal(1, Assert.Single(svc.ListForHandler(_alice.UserId, new WorkOrderListRequest()).Items).NewTodayHosts);
     }
 
     [Fact]

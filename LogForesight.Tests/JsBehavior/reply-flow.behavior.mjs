@@ -127,13 +127,13 @@ const cases = {
             (many ? loaded.toastReplyManyResult : loaded.toastReplyResult)(result, { status: 'escalated', note: 'x' });
             return loaded.env.toasts[0].message;
         };
-        assert.equal(say({ cases: 3, escalationNotifiedAdmins: 2 }), '3 台已上報管理者，已通知 2 位管理員');
-        assert.equal(say({ cases: 3, escalationNotifiedAdmins: 0 }), '3 台已上報管理者，目前沒有可通知的管理員，已列入交辦總覽提醒');
-        assert.equal(say({ cases: 3, escalationNotifiedAdmins: null }), '3 台已上報管理者');
-        assert.equal(say({ workOrders: 2, cases: 5, escalationNotifiedAdmins: 1 }, true), '2 張單共 5 台已上報管理者，已通知 1 位管理員');
+        assert.equal(say({ hosts: 3, cases: 3, escalationNotifiedAdmins: 2 }), '3 台已上報管理者，已通知 2 位管理員');
+        assert.equal(say({ hosts: 3, cases: 3, escalationNotifiedAdmins: 0 }), '3 台已上報管理者，目前沒有可通知的管理員，已列入交辦總覽提醒');
+        assert.equal(say({ hosts: 3, cases: 3, escalationNotifiedAdmins: null }), '3 台已上報管理者');
+        assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, escalationNotifiedAdmins: 1 }, true), '2 張單共 5 台已上報管理者，已通知 1 位管理員');
         // 非上報狀態即使帶了數字也不提
         loaded.env.toasts.length = 0;
-        loaded.toastReplyResult({ cases: 1, escalationNotifiedAdmins: 2 }, { status: 'resolved' });
+        loaded.toastReplyResult({ hosts: 1, cases: 1, escalationNotifiedAdmins: 2 }, { status: 'resolved' });
         assert.equal(loaded.env.toasts[0].message, '已回覆 1 台為已處理');
     },
 
@@ -144,8 +144,8 @@ const cases = {
         const load = async () => ({ items: [1, 2, 3, 4, 5].map(i => ({ caseId: `c${i}`, hostName: `SRV-00${i}` })), total: 5 });
         const loaded = loadReplyModule();
         const m = openReply(loaded, {
-            picker: { load }, submit: async () => ({ cases: 2 }),
-            followUp: { remaining: async () => 3, submitRest: async () => ({}) }
+            picker: { load }, submit: async () => ({ hosts: 2, cases: 2 }),
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) }
         });
         for (const status of ['resolved', 'wont_fix', 'false_positive', 'known_noise']) {
             m.pick(status);
@@ -185,30 +185,32 @@ const cases = {
             (many ? loaded.toastReplyManyResult : loaded.toastReplyResult)(result, payload);
             return loaded.env.toasts[0].message;
         };
-        assert.equal(say({ cases: 20 }, { status: 'resolved' }), '已回覆 20 台為已處理');
-        assert.equal(say({ cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
+        assert.equal(say({ hosts: 20, cases: 20 }, { status: 'resolved' }), '已回覆 20 台為已處理');
+        assert.equal(say({ hosts: 40, cases: 200 }, { status: 'resolved' }), '已回覆 40 台、200 件為已處理');
+        assert.equal(say({ workOrders: 2, hosts: 40, cases: 200, closedWorkOrders: 0 }, { status: 'resolved' }, true), '已回覆 2 張單共 40 台、200 件為已處理');
+        assert.equal(say({ hosts: 2, cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
         // 不論原本是處理中、混合或觀察中，回覆處理中之後都成立
-        assert.equal(say({ cases: 2 }, { status: 'in_progress' }), '2 台目前為處理中，說明已更新');
-        assert.equal(say({ workOrders: 2, cases: 5, closedWorkOrders: 0 }, { status: 'in_progress' }, true), '2 張單共 5 台目前為處理中，說明已更新');
+        assert.equal(say({ hosts: 2, cases: 2 }, { status: 'in_progress' }), '2 台目前為處理中，說明已更新');
+        assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, closedWorkOrders: 0 }, { status: 'in_progress' }, true), '2 張單共 5 台目前為處理中，說明已更新');
         loaded.env.toasts.length = 0;
-        loaded.toastReplyBoth({ cases: 2 }, { status: 'resolved' }, { cases: 3 }, { status: 'in_progress' });
+        loaded.toastReplyBoth({ hosts: 2, cases: 2 }, { status: 'resolved' }, { hosts: 3, cases: 3 }, { status: 'in_progress' });
         assert.equal(loaded.env.toasts[0].message, '已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
         // 主機詳情「這台的交辦」的訊息走同一支
         const hostMessage = new Function('replyOutcomeText',
             `${extract(read('pages', 'host-orders.js'), 'export function hostRepliesMessage(')}\nreturn hostRepliesMessage;`)(loaded.replyOutcomeText);
         assert.equal(hostMessage({ succeeded: [{ workOrderId: 1, cases: 2 }], failed: [] }, { status: 'in_progress' }).text, '2 個問題目前為處理中，說明已更新');
-        assert.equal(say({ cases: 3 }, { status: 'escalated', note: 'x' }), '3 台已上報管理者');
-        assert.equal(say({ cases: 1 }, { status: 'wont_fix' }), '已回覆 1 台為不處理');
-        assert.equal(say({ cases: 1 }, { status: 'false_positive' }), '已回覆 1 台為誤報');
-        assert.equal(say({ cases: 1 }, { status: 'known_noise' }), '已回覆 1 台為已知雜訊');
+        assert.equal(say({ hosts: 3, cases: 3 }, { status: 'escalated', note: 'x' }), '3 台已上報管理者');
+        assert.equal(say({ hosts: 1, cases: 1 }, { status: 'wont_fix' }), '已回覆 1 台為不處理');
+        assert.equal(say({ hosts: 1, cases: 1 }, { status: 'false_positive' }), '已回覆 1 台為誤報');
+        assert.equal(say({ hosts: 1, cases: 1 }, { status: 'known_noise' }), '已回覆 1 台為已知雜訊');
         // 整單結案：保留原有的後綴
-        assert.equal(say({ cases: 20, workOrderClosed: true }, { status: 'resolved' }), '已回覆 20 台為已處理，整張單已結案');
+        assert.equal(say({ hosts: 20, cases: 20, workOrderClosed: true }, { status: 'resolved' }), '已回覆 20 台為已處理，整張單已結案');
         // 多張單：沿用「其中 N 張結案」
-        assert.equal(say({ workOrders: 3, cases: 20, closedWorkOrders: 1 }, { status: 'resolved' }, true), '已回覆 3 張單共 20 台為已處理，其中 1 張結案');
-        assert.equal(say({ workOrders: 2, cases: 5, closedWorkOrders: 0 }, { status: 'observing', dueDate: '2026-12-01' }, true), '2 張單共 5 台改為觀察中，至 12-01');
+        assert.equal(say({ workOrders: 3, hosts: 20, cases: 20, closedWorkOrders: 1 }, { status: 'resolved' }, true), '已回覆 3 張單共 20 台為已處理，其中 1 張結案');
+        assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, closedWorkOrders: 0 }, { status: 'observing', dueDate: '2026-12-01' }, true), '2 張單共 5 台改為觀察中，至 12-01');
         // 背景同步提示照舊
         loaded.env.toasts.length = 0;
-        loaded.toastReplyResult({ cases: 1, daySyncPendingCases: 2 }, { status: 'resolved' });
+        loaded.toastReplyResult({ hosts: 1, cases: 1, daySyncPendingCases: 2 }, { status: 'resolved' });
         assert.deepEqual(loaded.env.toasts.map(t => t.message), ['已回覆 1 台為已處理', '逐日同步在背景進行']);
         // 部分失敗的警告不變
         loaded.env.toasts.length = 0;
@@ -411,7 +413,7 @@ const cases = {
         const opened = [];
         const posts = [];
         let reloads = 0;
-        const api = { post: async (url, body, options) => { posts.push({ url, body, options }); return { cases: 20 }; } };
+        const api = { post: async (url, body, options) => { posts.push({ url, body, options }); return { hosts: 20, cases: 20 }; } };
         const run = new Function('openWorkOrderReplyModal', 'workOrderId', 'currentDetail', 'api', 'toastReplyResult', 'describeReplyRejection', 'reloadAll', 'caseIdsDraftKey',
             `${fn}\nreturn openMemberReply;`)(
             options => opened.push(options), 7, { issueLabel: '問題', issueKey: 'k' }, api, loaded.toastReplyResult,
@@ -452,14 +454,14 @@ const cases = {
         const api = { get: async url => (url.includes('/members?') ? { items: [{ caseId: 55, hostName: 'HOST-D' }] } : {}), post: async () => ({}) };
         const make = counts => {
             actionsContainer.replaceChildren();
-            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location',
+            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location', 'scopeCountText',
                 `${fn}\nreturn renderActions;`)(
-                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {});
-            run({ viewerCanReply: true, viewerCanAssign: false, closedAt: null, handlerId: 1, counts: { total: counts.active, ...counts } }, {});
+                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {}, env.formatFns.scopeCountText);
+            run({ viewerCanReply: true, viewerCanAssign: false, closedAt: null, handlerId: 1, replyableHosts: counts.active, counts: { total: counts.active, ...counts } }, {});
             return all(actionsContainer).find(n => n.tagName === 'BUTTON' && textOf(n).includes('回覆這張單'));
         };
         await fire(make({ active: 20 }), 'click');
-        assert.deepEqual(opened.at(-1), [[], '全部進行中主機（20 台）', 20], '20 台開整單彈窗、caseIds 為空');
+        assert.deepEqual(opened.at(-1), [[], '全部進行中主機（20 台）', 20, null, 20], '20 台開整單彈窗、caseIds 為空');
         await fire(make({ active: 1 }), 'click');
         assert.deepEqual(opened.at(-1).slice(0, 2), [[55], '主機 HOST-D']);
         const before = opened.length;
@@ -507,14 +509,14 @@ const cases = {
             { querySelector: sel => (sel.includes('my-work') ? link : null), createElement: () => ({ classList: { toggle(_c, on) { this.overdue = on; } } }) },
             { dispatchEvent: e => events.push(e) }, FakeCustomEvent);
 
-        summary = { activeMembers: 20, todoHosts: 7, activeWorkOrders: 3, overdueMembers: 2, unrepliedWorkOrders: 1 };
+        summary = { activeMembers: 20, todoCases: 7, activeWorkOrders: 3, overdueMembers: 2, unrepliedWorkOrders: 1 };
         await refresh({ userId: 1 });
         assert.equal(badge.textContent, '7');
         assert.equal(badge.title, '今天要處理 7 件，其中逾期 2 件；進行中交辦單 3 張、未回覆 1 張');
         assert.equal(badge.classList.overdue, true);
         assert.equal(events.at(-1).detail.myWork, 20);
 
-        summary = { activeMembers: 4, todoHosts: 0, activeWorkOrders: 1, overdueMembers: 0, unrepliedWorkOrders: 0 };
+        summary = { activeMembers: 4, todoCases: 0, activeWorkOrders: 1, overdueMembers: 0, unrepliedWorkOrders: 0 };
         await refresh({ userId: 1 });
         assert.equal(badge, null, '只有觀察中：徽章不顯示');
         assert.equal(events.at(-1).detail.myWork, 4, '事件仍送進行中總數');

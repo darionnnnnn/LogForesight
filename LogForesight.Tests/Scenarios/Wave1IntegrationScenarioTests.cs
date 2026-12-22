@@ -333,7 +333,7 @@ public sealed class Wave1IntegrationScenarioTests
                 return $"{Members(d.Probe("members"))}/{(until - firstToday).Days}";
             }))
             .Expect(CheckDay("W1.d2.summary", 2, "步驟 4：我的交辦摘要 觀察期內 1、待我處理 0（兩者相加＝進行中 1）", "1/0/1", d =>
-                $"{d.Probe("summary").Int("observingHosts")}/{d.Probe("summary").Int("todoHosts")}/{d.Probe("summary").Int("activeMembers")}"))
+                $"{d.Probe("summary").Int("observingCases")}/{d.Probe("summary").Int("todoCases")}/{d.Probe("summary").Int("activeMembers")}"))
             .Expect(CheckDay("W1.d2.todo-list", 2, "步驟 4：todo 篩選不列這張單（單內只剩觀察期內成員）；active 篩選仍列", "0/1", d =>
                 $"{d.Probe("todo").Items("items").Count}/{d.Probe("active").Items("items").Count}"));
 
@@ -354,7 +354,7 @@ public sealed class Wave1IntegrationScenarioTests
         // 步驟 5：觀察到期且沒有再發生
         scenario
             .Expect(CheckDay("W1.d5.not-expired", 5, "步驟 5（前一天）：觀察至當天仍在觀察期內，不列為到期", "1/0/0", d =>
-                $"{d.Probe("summary").Int("observingHosts")}/{d.Probe("summary").Int("observationExpiredHosts")}/{d.Probe("detail").Items("observationExpiredQuietCaseIds").Count}"))
+                $"{d.Probe("summary").Int("observingCases")}/{d.Probe("summary").Int("observationExpiredCases")}/{d.Probe("detail").Items("observationExpiredQuietCaseIds").Count}"))
             .Expect(Check("W1.d6.quiet-ids", 6, "步驟 5：到期隔天單頭 observationExpiredQuietCaseIds 恰為 H1 那件", "是", () =>
             {
                 var ids = View(s, "d6.detail").Data!.Value.GetProperty("observationExpiredQuietCaseIds")

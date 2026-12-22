@@ -219,7 +219,7 @@ const cases = {
     // ── 4. 「今天需要你處理」標籤與存量行 ─────────────────────────────────────
     todayTagsListOnlyPositiveItems() {
         const e = handlerEnv();
-        const tags = e.todayTags({ newTodayHosts: 4, recurrenceHosts: 3, returnedMembers: 2, observationExpiredHosts: 0, dueSoonMembers: 1 });
+        const tags = e.todayTags({ newTodayCases: 4, recurrenceCases: 3, returnedMembers: 2, observationExpiredCases: 0, dueSoonMembers: 1 });
         assert.deepEqual(tags.map(t => t.flag), ['newToday', 'returned', 'dueSoon'], '0 的不列；復發放在存量行');
         assert.deepEqual(tags.map(t => t.value), [4, 2, 1]);
         assert.deepEqual(e.todayTags({}), [], '全部為 0 或欄位缺漏：沒有項目');
@@ -227,12 +227,12 @@ const cases = {
 
     todaySummaryShowsSentenceAndOnlyNonZeroTags() {
         const h = handlerSummaryView();
-        h.render({ todoHosts: 5, overdueMembers: 2, returnedMembers: 1 });
+        h.render({ todoCases: 5, overdueMembers: 2, returnedMembers: 1 });
         assert.equal(h.sentence().textContent, '今天要處理 5 件，其中逾期 2 件');
         assert.equal(h.alerts().length, 1, '有逾期用警示文字');
         assert.ok(textOf(h.root).includes('今天需要你處理'));
         assert.deepEqual(h.chips().map(c => c.textContent), ['被退回1']);
-        h.render({ todoHosts: 3, overdueMembers: 0 });
+        h.render({ todoCases: 3, overdueMembers: 0 });
         assert.equal(h.sentence().textContent, '今天要處理 3 件，其中逾期 0 件');
         assert.equal(h.alerts().length, 0);
         assert.equal(h.chips().length, 0);
@@ -243,7 +243,7 @@ const cases = {
 
     todayFiveFiltersStayClickable() {
         const h = handlerSummaryView();
-        h.render({ newTodayHosts: 4, recurrenceHosts: 3, returnedMembers: 2, observationExpiredHosts: 1, dueSoonMembers: 6 });
+        h.render({ newTodayCases: 4, recurrenceCases: 3, returnedMembers: 2, observationExpiredCases: 1, dueSoonMembers: 6 });
         const links = findAll(h.root, n => n.tagName === 'A');
         assert.equal(links.length, 5);
         for (const [i, flag] of ['newToday', 'returned', 'observationExpired', 'dueSoon', 'recurrence'].entries()) {
@@ -261,11 +261,11 @@ const cases = {
 
     stockLineKeepsEveryCountAndRecurrenceLinkOnlyWhenPositive() {
         const h = handlerSummaryView();
-        h.render({ activeWorkOrders: 5, observingHosts: 15, escalatedHosts: 3, recurrenceHosts: 0, unrepliedWorkOrders: 1 });
+        h.render({ activeWorkOrders: 5, observingCases: 15, escalatedCases: 3, recurrenceCases: 0, unrepliedWorkOrders: 1 });
         const text = h.stock().children.map(c => c.textContent);
         assert.deepEqual(text, ['進行中單 5 張', '觀察期內 15 件', '上報中 3 件', '復發 0 件', '未回覆 1 張']);
         assert.equal(findAll(h.stock(), n => n.tagName === 'A').length, 0, '0 件復發不可點');
-        h.render({ recurrenceHosts: 1 });
+        h.render({ recurrenceCases: 1 });
         assert.equal(findAll(h.stock(), n => n.tagName === 'A')[0].textContent, '復發 1 件');
     },
 

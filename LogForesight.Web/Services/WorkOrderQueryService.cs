@@ -125,10 +125,10 @@ public class WorkOrderQueryService
         if (orders.Count == 0) return;
 
         var facts = BuildFacts(orders, DisabledHostKeys(), SeverityScope.None, out _);
-        dto.NewTodayHosts = facts.Values.Sum(f => f.NewToday);
-        dto.RecurrenceHosts = facts.Values.Sum(f => f.Recurrence);
+        dto.NewTodayCases = facts.Values.Sum(f => f.NewTodayMembers);
+        dto.RecurrenceCases = facts.Values.Sum(f => f.RecurrenceMembers);
         dto.ReturnedMembers = facts.Values.Sum(f => f.ReturnedMembers);
-        dto.ObservationExpiredHosts = facts.Values.Sum(f => f.Expired);
+        dto.ObservationExpiredCases = facts.Values.Sum(f => f.ExpiredMembers);
         dto.DueSoonMembers = facts.Values.Sum(f => f.DueSoonMembers);
     }
 
@@ -148,7 +148,7 @@ public class WorkOrderQueryService
             ActiveWorkOrders = s.ActiveWorkOrders, ActiveMembers = s.ActiveMembers,
             OverdueMembers = s.OverdueMembers, UnrepliedWorkOrders = s.UnrepliedWorkOrders,
             PausedWorkOrders = s.PausedWorkOrders,
-            TodoHosts = s.TodoMembers, ObservingHosts = s.ObservingMembers, EscalatedHosts = s.EscalatedMembers
+            TodoCases = s.TodoMembers, ObservingCases = s.ObservingMembers, EscalatedCases = s.EscalatedMembers
         };
     }
 
@@ -874,6 +874,7 @@ public class WorkOrderQueryService
         };
         var hs = hostStats.GetValueOrDefault(o.WorkOrderId);
         dto.ActiveHosts = hs.Active;
+        dto.ReplyableHosts = hs.Replyable;
         dto.TotalHosts = hs.Total;
         dto.RecurrenceHosts = hs.Recurrence;
         dto.PriorDismissalHosts = hs.PriorDismissal;
@@ -918,7 +919,8 @@ public class WorkOrderQueryService
     private readonly record struct OrderFacts(
         int Active, int Total, int Recurrence, int PriorDismissal, int Observing, int Expired, int Todo,
         int NewToday, int ReturnedMembers, int OverdueMembers, int DueSoonMembers, DateTime? EarliestDue,
-        IssueSeverity? Severity, bool Critical);
+        IssueSeverity? Severity, bool Critical,
+        int Replyable, int NewTodayMembers, int RecurrenceMembers, int ExpiredMembers);
 
     /// <summary>嚴重度推導的範圍：不算／只算有進行中成員的單（全體排序用）／連「沒有進行中成員」的單也補全部成員最後已知值（本頁與單頭）</summary>
     private enum SeverityScope { None, ActiveOnly, WithFallback }
@@ -941,10 +943,14 @@ public class WorkOrderQueryService
         var totals = _cases.CountDistinctHosts(orders.Select(o => o.WorkOrderId).ToList());
         var activeIds = orders.Where(o => o.ClosedAt == null).Select(o => o.WorkOrderId).ToList();
         var disabled = disabledKeys.ToHashSet(StringComparer.Ordinal);
+        var replyable = new Dictionary<long, int>();
         if (activeIds.Count > 0)
-            activeLive = _cases.GetActiveMemberSummaries(activeIds)
-                .Where(c => c.WorkOrderId != null && !disabled.Contains(HostNameKey.Of(c.HostName)))
-                .ToList();
+        {
+            var active = _cases.GetActiveMemberSummaries(activeIds).Where(c => c.WorkOrderId != null).ToList();
+            replyable = active.GroupBy(c => c.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.Select(c => HostNameKey.Of(c.HostName)).Distinct(StringComparer.Ordinal).Count());
+            activeLive = active.Where(c => !disabled.Contains(HostNameKey.Of(c.HostName))).ToList();
+        }
 
         var (recurrence, priorDismissals) = RecurrenceOf(activeLive, boundedWindow: true);
         var today = _clock.LocalToday();
@@ -972,7 +978,11 @@ public class WorkOrderQueryService
                 OverdueMembers: members.Count(c => WorkOrderQueries.IsOverdue(c, today)),
                 DueSoonMembers: members.Count(c => WorkOrderQueries.IsDueSoon(c, today)),
                 EarliestDue: EarliestDueOf(o, members),
-                Severity: sev?.Severity, Critical: sev?.Critical ?? false);
+                Severity: sev?.Severity, Critical: sev?.Critical ?? false,
+                Replyable: replyable.GetValueOrDefault(o.WorkOrderId),
+                NewTodayMembers: members.Count(c => c.CreatedAt.Date == today.Date),
+                RecurrenceMembers: members.Count(c => recurrence.GetValueOrDefault(c.CaseId, RecurrenceInfo.None).IsRecurrence),
+                ExpiredMembers: members.Count(c => IssueHandlingStatuses.IsObservationExpired(c.Status, c.DueDate, today)));
         }
         return result;
     }

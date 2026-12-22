@@ -281,7 +281,7 @@ const cases = {
         const m = openReply(loadReplyModule(), {
             recurrence: { hosts: 2 }, partialTarget: true,
             submit: async () => ({ cases: 1, workOrderClosed: false }),
-            followUp: { remaining: async () => 3, submitRest: async () => ({}) }
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) }
         });
         assert.equal(hidden(byId(m.body, 'wo-reply-suggest')), false);
         m.pick('resolved');

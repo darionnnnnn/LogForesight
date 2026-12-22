@@ -1766,7 +1766,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **頁首**：處理人名稱（停用帳號加說明）。
 - **摘要**（`GET api/handlers/{userId}/work-orders/summary`，三行，不用 KPI 卡）：
   第一行「今天要處理 N 件，其中逾期 M 件」（逾期大於 0 用警示文字），N＝待我處理件數，與側欄徽章、「待我處理」清單同口徑。
-  第二行「今天需要你處理」的可點標籤——今天新增（台）、被退回（件）、觀察到期（台）、3 天內到期（件）；只列大於 0 的，全部為 0 整行不顯示。
+  第二行「今天需要你處理」的可點標籤——今天新增、被退回、觀察到期、3 天內到期（都以件計）；只列大於 0 的，全部為 0 整行不顯示。
   第三行是存量小字：進行中單、觀察期內、上報中、復發、未回覆；復發大於 0 時可點。待我處理＋觀察期內＋上報中＝進行中件數（三者互斥，觀察到期算待我處理）。
   標籤與「復發」就地套用對應的標記篩選（狀態切到「進行中」、網址同步帶 `?status=active&flag=…`，中鍵與新分頁可用），清單上方顯示「只看：…」橫幅與「清除」鈕。
   各數字口徑同儀表板「我的交辦單」卡（非暫停單的進行中成員、不含停用主機）；今天新增、復發、被退回、觀察到期、3 天內到期只在這支摘要端點計算，徽章端點不算。
@@ -1789,7 +1789,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
     看**自己**的頁時，每列的「回覆」一律開回覆彈窗（對象預設全部進行中主機；彈窗內可切「只回覆部分主機」，規則見 §9.4b「回覆彈窗」），
     展開的成員表可搜尋主機名、跨頁勾選後回覆選取的主機（`POST api/work-orders/{id}/reply`，`caseIds` 空＝全部進行中成員），
     或勾選多張單一次回覆（`POST api/work-orders/reply-many`）；回覆 modal 為共用元件
-    `issue-status-reply.js`，對象文字寫明「全部進行中主機（N 台）」「主機 {名稱}」或「K 張單共 N 台」。
+    `issue-status-reply.js`，對象文字寫明「全部進行中主機（N 台）」「主機 {名稱}」或「K 張單共 N 台」（台數與件數不同時寫「N 台、M 件」）。
     看別人的頁不顯示回覆——回覆只能回自己的單。
     **暫停的單**（問題目前靜音中）預設不列，清單下方寫「另有 N 張暫停（問題靜音中，到期自動恢復）」。
   - **依主機**：成員平鋪（主機｜問題｜狀態｜涵蓋範圍｜預計完成），列點擊到最近出現日的 §9.3 詳情。
@@ -1943,7 +1943,9 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 
 **台數、成員表與回覆**（下列欄位皆讀取時推導、不存欄位）：
 - **台數口徑**：單頭、我的交辦與交辦總覽的「台」是不重複主機數，「件」是成員（主機×問題）數；文字由 `format.js` 的 `hostCountText` 組成「進行中 N 台；歷來 M 台、K 件」（歷來同進行中時寫「歷來同」）。
-  詳情與清單列在既有的 `counts` 之外另帶 `activeHosts`、`totalHosts`、`recurrenceHosts`、`observingHosts`、`observationExpiredHosts`、`todoHosts`、`newTodayHosts`、`returnedMembers`、`severity`、`critical`（停用主機上的成員不計入各主機數；`counts` 的語意不變）。
+  詳情與清單列在既有的 `counts` 之外另帶 `activeHosts`、`replyableHosts`（回覆整張單涵蓋的主機，含停用主機）、`totalHosts`、`recurrenceHosts`、`observingHosts`、`observationExpiredHosts`、`todoHosts`、`newTodayHosts`、`returnedMembers`、`severity`、`critical`（停用主機上的成員不計入各主機數；`counts` 的語意不變）。
+  處理人摘要（`HandlerSummaryDto`）的 `todoCases`、`observingCases`、`escalatedCases`、`newTodayCases`、`recurrenceCases`、`observationExpiredCases` 都是件數。
+  回覆對象、送出鈕與成功訊息以 `format.js` 的 `scopeCountText` 寫台與件：兩者相同只寫「N 台」，不同寫「40 台、200 件」。台數跨單去重，由 `POST api/work-orders/reply-scope` 或回覆回應的 `hosts` 提供。
   單頭的成員行寫「其中 N 台是復發」；嚴重度取單內進行中成員最近一次出現的最高嚴重度，沒有進行中成員時取最後已知值，推導不到顯示「—」。
 - **復發**（唯一判定 `IssueRecurrence`，與派工延續性偏好共用 `DispatchContext.ContinuityDays`）：同主機同問題的上一件案件以「已處理」結案，且結案日距本件建立不超過 30 天（日曆日差，第 30 天算、第 31 天不算）。
   不處理類結案、已取消的案件、沒有上一件都不算。成員帶 `isRecurrence`、`recurrenceCount`、`lastReply`、`occurrence`。
@@ -1954,7 +1956,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **回覆彈窗**（共用元件 `issue-status-reply.js`；清單列「回覆」、交辦單頁「回覆這張單」、依問題視角同一個入口）：對象預設「全部進行中主機（N 台）」，送出時 `caseIds` 為空；0 台不開窗並提示「這張單已沒有進行中的主機」。
   彈窗內「只回覆部分主機」切到就地面板（不另開 modal）：搜尋或貼上多個主機名（換行、逗號、空白分隔）自動勾選命中的，找不到的名稱列在面板內（「找不到 N 個進行中的主機：…」），勾選跨頁保留並顯示已選台數；貼上清單前端每 40 名一批查詢。
   在搜尋框貼上（`paste`）切出兩個以上名稱時，自動執行與「篩選／勾選」鈕、Enter 同一個查詢與勾選；只貼一個名稱不自動篩選。
-  「這次的結論」是一排單選按鈕、**不預選**，未選時送出鈕停用並提示「請選擇這次的結論」；選「處理中」時送出鈕寫「更新為處理中（不結案）」、選結案類結論時寫「結案 N 台」（主機詳情「這台的交辦」以問題計寫「結案 N 個問題」；其餘一起結案時是兩部分合計）；選「觀察中」提供 3／7／14 日快捷、預設 7 日。
+  「這次的結論」是一排單選按鈕、**不預選**，未選時送出鈕停用並提示「請選擇這次的結論」；選「處理中」時送出鈕寫「更新為處理中（不結案）」、選結案類結論時寫「結案 N 台」（件數與台數不同時寫「結案 40 台、200 件」；主機詳情「這台的交辦」以問題計寫「結案 N 個問題」；其餘一起結案時是兩部分合計）；選「觀察中」提供 3／7／14 日快捷、預設 7 日。
   提示行「請選擇這次的結論」放在固定一行高的槽（`lf-hint-slot`）裡，選了結論提示收起後槽仍佔一行，底部按鈕不位移（整單、部分、其餘三種模式皆然）。
   「其餘 N 台」有兩種走法，`caseIds` 為空＝全部進行中（回覆端點沒有新欄位）：
   1. 同表單設定：只回覆部分主機、選了結案類結論、`followUp` 存在且面板已取得進行中總台數時，結論下方多一段「其餘 N 台一起設為…（選填）」（N＝進行中總台數－已勾選台數，0 台不出現）；
@@ -2077,7 +2079,8 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 | `POST candidates { hostIds, source?, eventId? }` | `Assign` | 手動派工人選（啟用且具 Handle；附可見台數、暫停、最近處理過同問題、負載、有無 email；排序：最近處理過 → 看得到全部主機 → 負載輕 → 帳號） |
 | `POST {id}/admin-close { status, reason, blockRedispatch, caseIds? }` | `Assign`＋`Handle` | 代為結案；`caseIds` 限範圍 |
 | `GET api/host-detail/{hostId}/orders` | 無能力標註（資料範圍過濾） | 主機詳情「這台的交辦」（§9.4） |
-| `POST {id}/reply`／`POST reply-many` | `Handle`，限本人的單 | 回覆；多單回覆含別人的單時整筆 403 零寫入 |
+| `POST {id}/reply`／`POST reply-many` | `Handle`，限本人的單 | 回覆；回應帶件數 `cases` 與不重複主機數 `hosts`；多單回覆含別人的單時整筆 403 零寫入 |
+| `POST reply-scope { workOrderIds, excludeCaseIds? }` | `Handle`，限本人進行中的單 | 只讀：回覆對象的不重複主機數與件數（跨單去重） |
 
 稽核動作：`work_order_create`／`_append`／`_reassign`／`_split`／`_cancel`／`_return`／`_due_date`／`_admin_close`／`_auto_dispatch_run`，
 `targetKind="work_order"`、`targetId`＝單號；處理人回覆（含多單一次回覆，逐張一筆）記 `handling_status`，同樣以單號為目標。

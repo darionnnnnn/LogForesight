@@ -17,7 +17,7 @@ import { attachNoteEditor } from '../core/note-editor.js';
 import { clearModalGuard } from '../core/modal-guard.js';
 import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
-import { todayLocal, toLocalDateString, dateAfterDays } from '../core/format.js';
+import { todayLocal, toLocalDateString, dateAfterDays, scopeCountText } from '../core/format.js';
 
 /**
  * 處理人可回覆的狀態：由 core/handling-statuses.js 的 replyable 衍生（不含「未處理」——
@@ -60,7 +60,7 @@ export function noFixConsequenceText({ multiHosts = false, multiIssues = false, 
  *        被拒（400 單已結案／成員已非進行中、403 單已改派）時呼叫：呼叫端在這裡重新載入頁面資料，
  *        可回傳一段取代伺服器訊息的說明（例如補上新處理人）；草稿不清
  * @param {string} options.draftKey 草稿識別（必填）：可區分回覆對象的字串，下次打開同一批對象會還原草稿
- * @param {{issueLabel?: string, hostCount?: number}} [options.aiContext] 「AI 整理」的問題脈絡；
+ * @param {{issueLabel?: string, hostCount?: number}} [options.aiContext] 「AI 整理」的問題脈絡；hostCount 是對象的不重複主機數，
  *        一次回覆多張不同問題的單時不帶 issueLabel
  * @param {string|null} [options.reuseIssueKey] 「沿用此問題上次的說明」的完整問題簽章；
  *        沒有單一明確的簽章（例如一次回覆多張單）時傳 null，不顯示沿用連結
@@ -76,7 +76,8 @@ export function noFixConsequenceText({ multiHosts = false, multiIssues = false, 
  * @param {{load: (params: {page: number, pageSize: number, hostNames: string[]|null}) => Promise<object>}} [options.picker]
  *        有值時對象是「全部進行中主機」的彈窗多一個「只回覆部分主機」切換：就地面板列出進行中成員讓人勾選或貼上主機名；
  *        勾選後送出時 submit 的第二個參數是勾選的 caseId 陣列（沒切換時為 undefined，呼叫端用預設對象）
- * @param {number} [options.issueCount] 對象以問題計（主機詳情「這台的交辦」）時的問題數；送出鈕寫「結案 N 個問題」，未傳＝以台數（aiContext.hostCount）計
+ * @param {number} [options.cases] 對象的件數（一台主機的一個問題），與 aiContext.hostCount 一起寫在送出鈕與提示上；issueCount 有給時不用
+ * @param {number} [options.issueCount] 對象以問題計（主機詳情「這台的交辦」）時的問題數；送出鈕寫「結案 N 個問題」
  * @param {boolean} [options.partialTarget] 呼叫端傳進來的對象本身就是部分主機（例如成員表勾選的幾台）
  * @param {{hosts: number, unit?: 'issue'}} [options.recurrence] 這次涵蓋的主機裡有幾台是反覆發生（復發）的問題：hosts > 0 時彈窗頂端提示，
  *        並在結論按鈕前列三個建議（還在處理、觀察 7 日、請管理員評估）；沒有或 0 台不顯示。建議只是預選結論並預填，不擋其他結論
@@ -89,7 +90,7 @@ export function noFixConsequenceText({ multiHosts = false, multiIssues = false, 
  *        2. 沒選其餘結論：勾選的送出成功、單還有進行中主機時，彈窗不關閉，改問「其餘 N 台要一起設為…」。
  *        第一次是非結案類（處理中、觀察中、上報）時不提示、直接關閉。需要 submit 回傳 API 回應
  */
-export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, onApplied, onRejected, aiContext = {}, reuseIssueKey = null, onNext, initialStatus, previousNote, multiTarget = false, picker: pickerOptions, partialTarget = false, followUp, recurrence, dismissalReleases = false, multiIssues = false, issueCount }) {
+export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, onApplied, onRejected, aiContext = {}, reuseIssueKey = null, onNext, initialStatus, previousNote, multiTarget = false, picker: pickerOptions, partialTarget = false, followUp, recurrence, dismissalReleases = false, multiIssues = false, issueCount, cases }) {
     let modal = null;   // showDetailModal 回傳的控制代碼，送出成功後以 close() 關閉
     const body = document.createElement('div');
     const form = document.createElement('form');
@@ -102,8 +103,13 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     // 部分主機：切換成就地面板（不另開 modal）；rest＝部分回覆結案後問「其餘 N 台」
     let picking = false;
     let mode = 'whole';
-    let restCount = 0;
-    const picker = pickerOptions ? createHostPicker({ load: pickerOptions.load, onChange: () => { syncHint(); syncRecurrence(); syncRest(); syncSubmitState(); } }) : null;
+    let remainingScope = null;   // rest 模式的對象 { hosts, cases }
+    // 對象裡每台只有一個問題：任何子集的台數都等於件數
+    const oneEach = aiContext.hostCount === cases;
+    let fetchedRestHosts = null;   // 沒勾選的其餘台數（每台一個問題時不必問伺服器）
+    let restQueryKey = '';
+    // 面板一列是一件：每台只有一個問題時數「台」，否則數「件」
+    const picker = pickerOptions ? createHostPicker({ load: pickerOptions.load, unit: oneEach ? '台' : '件', onChange: () => { syncHint(); syncRecurrence(); syncRest(); syncSubmitState(); } }) : null;
     const pickToggle = makeButton('只回覆部分主機', { onClick: () => togglePicking() });
     pickToggle.id = 'wo-reply-pick-toggle';
     pickToggle.classList.add('mb-3', picker ? 'd-inline-block' : 'd-none');
@@ -111,8 +117,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     if (picker) form.appendChild(picker.element);
     function syncHint() {
         const target = mode === 'rest'
-            ? `其餘 ${restCount} 台進行中主機`
-            : (picking ? `選取的 ${picker.selected.size} 台主機` : targetText);
+            ? hostsPhrase('其餘', remainingScope, '進行中主機')
+            : (picking ? hostsPhrase('選取的', pickedScope()) : targetText);
         hint.textContent = `套用對象：${target}；每台主機的交辦會連同它涵蓋的日期一起更新。`;
     }
     syncHint();
@@ -158,13 +164,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         if (!recurrenceHint) return;
         let count = recurrenceHosts;
         if (mode === 'rest') count = 0;
-        else if (picking) {
-            const hosts = new Set();
-            for (const item of picker.selected.values()) {
-                if (item?.isRecurrence) hosts.add(String(item.hostName ?? item.hostId ?? item.caseId).toUpperCase());
-            }
-            count = hosts.size;
-        }
+        else if (picking) count = distinctHosts([...picker.selected.values()].filter(item => item?.isRecurrence));
         if (count > 0) recurrenceHint.textContent = recurrenceText(count);
         recurrenceHint.classList.toggle('d-none', count === 0);
         suggestRow.classList.toggle('d-none', count === 0);
@@ -341,7 +341,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
 
     function syncRestNoFix() {
         const show = isNoFixClosure(restStatus);
-        if (show) restNoFixNote.textContent = noFixConsequenceText({ multiHosts: restHostCount() > 1, releases: dismissalReleases });
+        const rest = restTarget();
+        if (show) restNoFixNote.textContent = noFixConsequenceText({ multiHosts: (rest.hosts ?? rest.cases) > 1, releases: dismissalReleases });
         restNoFixNote.classList.toggle('d-none', !show);
     }
 
@@ -380,8 +381,39 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         });
     }
 
-    /** 沒勾選的其餘台數：面板還沒取得進行中總台數、或不在部分主機模式時為 0（這段不出現，維持現行的兩段式） */
-    function restHostCount() {
+    /** 部分主機模式目前勾選的台數與件數 */
+    function pickedScope() {
+        return { hosts: distinctHosts([...picker.selected.values()]), cases: picker.selected.size };
+    }
+
+    /** 沒勾選的其餘：件數由面板總數推得；台數在每台一個問題時等於件數，否則是伺服器回報的（還沒回來是 null） */
+    function restTarget() {
+        const count = restCaseCount();
+        return { hosts: oneEach ? count : fetchedRestHosts, cases: count };
+    }
+
+    function restText() {
+        const { hosts, cases: count } = restTarget();
+        return hosts === null ? `${count} 件` : scopeCountText(hosts, count);
+    }
+
+    /** 每台不只一個問題時，勾選變動就向伺服器問一次其餘台數；晚回來的舊答案丟掉 */
+    async function queryRestHosts() {
+        const ids = picker.selectedIds();
+        const key = [...ids].sort().join(',');
+        if (key === restQueryKey) return;
+        restQueryKey = key;
+        fetchedRestHosts = null;
+        let scope;
+        try { scope = await followUp.restScope(ids); } catch { return; }
+        if (key !== restQueryKey) return;
+        fetchedRestHosts = scope.hosts;
+        syncRest();
+        syncSubmitState();
+    }
+
+    /** 沒勾選的其餘件數：面板還沒取得進行中總件數、或不在部分主機模式時為 0（這段不出現，維持現行的兩段式） */
+    function restCaseCount() {
         if (mode !== 'whole' || !picking || !picker || !followUp) return 0;
         const total = picker.activeTotal();
         return total === null ? 0 : Math.max(0, total - picker.selected.size);
@@ -389,14 +421,14 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
 
     /** 這段只在部分主機＋結案類結論＋其餘至少 1 台時出現；收起時一併清掉已選的其餘結論，避免藏著的選擇被送出 */
     function syncRest() {
-        const count = statusMeta(selectedStatus)?.closed ? restHostCount() : 0;
-        const show = count > 0;
+        const show = !!statusMeta(selectedStatus)?.closed && restCaseCount() > 0;
         restBox.classList.toggle('d-none', !show);
         if (!show) {
             restStatus = null;
             restGroup.replaceChildren();
         } else {
-            restLabel.textContent = `其餘 ${count} 台一起設為…（選填）`;
+            if (!oneEach) queryRestHosts();
+            restLabel.textContent = `其餘 ${restText()}一起設為…（選填）`;
             renderRestChips();
         }
         syncRestDue();
@@ -441,9 +473,15 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     function closingCountText() {
-        if (mode === 'rest') return `${restCount} 台`;
-        if (picking) return `${picker.selected.size + (statusMeta(restStatus)?.closed ? restHostCount() : 0)} 台`;
-        return issueCount ? `${issueCount} 個問題` : `${aiContext.hostCount} 台`;
+        if (mode === 'rest') return scopeCountText(remainingScope.hosts, remainingScope.cases);
+        if (picking) {
+            const picked = pickedScope();
+            if (!statusMeta(restStatus)?.closed) return scopeCountText(picked.hosts, picked.cases);
+            // 勾選的加其餘的就是整個對象
+            const total = picked.cases + restCaseCount();
+            return scopeCountText(oneEach ? total : aiContext.hostCount, total);
+        }
+        return issueCount ? `${issueCount} 個問題` : scopeCountText(aiContext.hostCount, cases);
     }
 
     /** 結論變動（點選、方向鍵、初始值）後同步所有跟著結論走的欄位與按鈕 */
@@ -575,9 +613,9 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
      * 部分回覆結案後的第二步：同一個彈窗改問「其餘 N 台要一起設為…」，結論重選、說明清空，以 caseIds 為空送出。
      * preset＝同表單設定其餘時第二次送出失敗，帶回使用者選的其餘結論、日期與說明，讓人直接再送一次。
      */
-    function enterRestMode(count, preset) {
+    function enterRestMode(scope, preset) {
         mode = 'rest';
-        restCount = count;
+        remainingScope = scope;
         picking = false;
         picker?.element.classList.add('d-none');
         pickToggle.classList.add('d-none');
@@ -586,7 +624,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         rejectBox.replaceChildren();
         // 復發主機數是原對象的數字，不適用於「其餘」：mode 先設成 rest，syncRecurrence 會把提示與建議收起
         syncRecurrence();
-        statusLabel.textContent = `其餘 ${count} 台要一起設為…`;
+        statusLabel.textContent = `其餘 ${scopeCountText(scope.hosts, scope.cases)}要一起設為…`;
         selectedStatus = preset?.status ?? null;
         if (preset?.dueDate) {
             dueInput.value = preset.dueDate;   // 先放日期：onStatusChanged 看到已有值就不再帶預設
@@ -657,7 +695,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         const restPayload = restStatus && mode === 'whole' && picking
             ? { status: restStatus, note: payload.note, dueDate: restNeedsDue() ? (restDueInput.value || null) : null }
             : null;
-        const restTargetCount = restPayload ? restHostCount() : 0;
+        const restBeforeSubmit = restPayload ? restTarget() : null;
         const restore = withBusy(button, '送出中');
         submitBtn.disabled = true;
         if (nextBtn) nextBtn.disabled = true;
@@ -689,22 +727,23 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                     restore();
                     toastReplyResult(result, payload);
                     onApplied?.();
-                    let remaining = 0;
-                    try { remaining = await followUp.remaining(result); } catch { remaining = 0; }
-                    enterRestMode(remaining > 0 ? remaining : restTargetCount, { ...restPayload });
+                    let remaining = null;
+                    try { remaining = await followUp.remaining(result); } catch { /* 查不到就用送出前算的其餘 */ }
+                    enterRestMode(remaining?.cases > 0 ? remaining
+                        : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases }, { ...restPayload });
                     await handleFailure(error);
                     return;
                 }
                 toastReplyBoth(result, payload, restResult, restPayload);
             }
         } else if (partial && followUp && statusMeta(payload.status)?.closed && !result?.workOrderClosed) {
-            let remaining = 0;
-            try { remaining = await followUp.remaining(result); } catch { remaining = 0; }
-            if (remaining > 0 && goNext) {
+            let remaining = null;
+            try { remaining = await followUp.remaining(result); } catch { /* 查不到就不問其餘 */ }
+            if (remaining?.cases > 0 && goNext) {
                 // 「送出並回覆下一張」不停下來問其餘：交代還剩幾台，並讓呼叫端知道這張單還沒處理完（不標成已處理）
-                restRemaining = remaining;
-                toast(`其餘 ${remaining} 台尚未處理，這張單之後還會再出現`, 'info');
-            } else if (remaining > 0) {
+                restRemaining = remaining.cases;
+                toast(`其餘 ${scopeCountText(remaining.hosts, remaining.cases)}尚未處理，這張單之後還會再出現`, 'info');
+            } else if (remaining?.cases > 0) {
                 restore();
                 onApplied?.();   // 剛回覆的那幾台先更新到畫面；彈窗留著等「其餘」的決定
                 enterRestMode(remaining);
@@ -734,10 +773,25 @@ export function orderMembersUrl(workOrderId, { status = 'all', page = 1, pageSiz
     return `/api/work-orders/${workOrderId}/members?${params}`;
 }
 
-/** 這張單目前還有幾台進行中主機（含停用主機上的）：部分回覆結案後決定要不要問「其餘 N 台」 */
-export async function remainingActiveCount(workOrderId) {
+/** 這張單目前還有幾台、幾件進行中（含停用主機上的）：部分回覆結案後決定要不要問「其餘」 */
+export async function remainingActiveScope(workOrderId) {
     const detail = await api.get(`/api/work-orders/${workOrderId}`, { silent: true });
-    return replyableCount(detail?.counts);
+    return { hosts: detail?.replyableHosts ?? 0, cases: replyableCount(detail?.counts) };
+}
+
+/** 指定單的進行中對象（扣掉 excludeCaseIds）幾台、幾件；台數跨單去重，只有伺服器算得出 */
+export function replyScope(workOrderIds, excludeCaseIds = [], options) {
+    return api.post('/api/work-orders/reply-scope', { workOrderIds, excludeCaseIds }, options);
+}
+
+/** 不重複主機數（主機名不分大小寫） */
+export function distinctHosts(items) {
+    return new Set(items.map(item => String(item.hostName ?? item.hostId ?? item.caseId).toUpperCase())).size;
+}
+
+/** 「選取的 3 台主機」；台與件不同時兩個數字放在括號裡：「選取的主機（3 台、5 件）」 */
+export function hostsPhrase(prefix, { hosts, cases }, noun = '主機') {
+    return hosts === cases ? `${prefix} ${hosts} 台${noun}` : `${prefix}${noun}（${scopeCountText(hosts, cases)}）`;
 }
 
 /**
@@ -779,7 +833,7 @@ function monthDay(dueDate) {
 /**
  * 回覆成功訊息的「結論」部分——三個呼叫端（我的交辦、交辦單頁、依問題視角）共用這一支，
  * 不各寫一份：結案類寫出結論名稱、處理中說明「目前為處理中，說明已更新」、觀察中帶到期日、上報說明已通知管理者。
- * scope＝涵蓋範圍文字（「20 台」「3 張單共 20 台」）；沒有 payload（取不到結論）時退回最簡說法。
+ * scope＝涵蓋範圍文字（「20 台」「3 張單共 40 台、200 件」）；沒有 payload（取不到結論）時退回最簡說法。
  */
 export function replyOutcomeText(payload, scope, notifiedAdmins) {
     const meta = statusMeta(payload?.status);
@@ -810,7 +864,7 @@ function escalationNotifyText(notifiedAdmins) {
  */
 export function toastReplyBoth(first, firstPayload, rest, restPayload) {
     const closed = first?.workOrderClosed || rest?.workOrderClosed ? '，整張單已結案' : '';
-    const part = (result, payload) => replyOutcomeText(payload, `${result?.cases ?? 0} 台`, result?.escalationNotifiedAdmins);
+    const part = (result, payload) => replyOutcomeText(payload, scopeCountText(result?.hosts ?? 0, result?.cases ?? 0), result?.escalationNotifiedAdmins);
     toast(`${part(first, firstPayload)}；${part(rest, restPayload)}${closed}`, 'success');
     if (first?.daySyncPendingCases > 0 || rest?.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
@@ -820,7 +874,7 @@ export function toastReplyBoth(first, firstPayload, rest, restPayload) {
 /** 單張交辦單回覆的成功訊息（POST /api/work-orders/{id}/reply 的回應）；payload＝這次送出的 { status, dueDate } */
 export function toastReplyResult(result, payload) {
     const closed = result.workOrderClosed ? '，整張單已結案' : '';
-    toast(`${replyOutcomeText(payload, `${result.cases} 台`, result.escalationNotifiedAdmins)}${closed}`, 'success');
+    toast(`${replyOutcomeText(payload, scopeCountText(result.hosts, result.cases), result.escalationNotifiedAdmins)}${closed}`, 'success');
     if (result.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
     }
@@ -837,7 +891,7 @@ export function toastReplyManyResult(result, payload) {
             + `尚有 ${notProcessed} 張未處理，已保留勾選可直接重送。`, 'warning');
     } else {
         const closed = result.closedWorkOrders > 0 ? `，其中 ${result.closedWorkOrders} 張結案` : '';
-        toast(`${replyOutcomeText(payload, `${result.workOrders} 張單共 ${result.cases} 台`, result.escalationNotifiedAdmins)}${closed}`, 'success');
+        toast(`${replyOutcomeText(payload, `${result.workOrders} 張單共 ${scopeCountText(result.hosts, result.cases)}`, result.escalationNotifiedAdmins)}${closed}`, 'success');
     }
     if (result.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
@@ -870,15 +924,21 @@ export async function openIssueStatusReplyModal(group, onApplied) {
         return;
     }
 
-    const hosts = orders.reduce((sum, order) => sum + replyableCount(order.counts), 0);
     const workOrderIds = orders.map(order => order.workOrderId);
+    let scope;
+    try {
+        scope = await replyScope(workOrderIds);
+    } catch {
+        return;
+    }
 
     openWorkOrderReplyModal({
-        multiTarget: orders.length > 1 || hosts > 1,
+        multiTarget: orders.length > 1 || scope.hosts > 1,
         title: `回覆處理狀態：${group.issueLabel}`,
-        targetText: `${orders.length} 張單共 ${hosts} 台`,
+        targetText: `${orders.length} 張單共 ${scopeCountText(scope.hosts, scope.cases)}`,
         draftKey: workOrdersDraftKey(workOrderIds),
-        aiContext: { issueLabel: group.issueLabel, hostCount: hosts },
+        aiContext: { issueLabel: group.issueLabel, hostCount: scope.hosts },
+        cases: scope.cases,
         recurrence: { hosts: orders.reduce((sum, order) => sum + (order.recurrenceHosts ?? 0), 0) },
         dismissalReleases: orders.every(order => order.dismissalReleases),
         // 依問題視角只有 Source＋EventId、沒有完整簽章（同一事件可能分屬多個簽章），不顯示沿用

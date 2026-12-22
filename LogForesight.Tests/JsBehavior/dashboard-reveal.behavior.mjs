@@ -309,7 +309,7 @@ const cases = {
     myOrdersCardShowsTodoCount() {
         const { render, todoCard } = silentCardHarness();
         render({ pendingDispatch: null }, { capabilities: ['Handle'], userId: 1 },
-            { activeWorkOrders: 3, activeMembers: 20, todoHosts: 7, overdueMembers: 2, unrepliedWorkOrders: 1 });
+            { activeWorkOrders: 3, activeMembers: 20, todoCases: 7, overdueMembers: 2, unrepliedWorkOrders: 1 });
         const card = todoCard('我的交辦單');
         assert.equal(String(card.value), '3');
         assert.equal(card.sub, '今天要處理 7 件，其中逾期 2 件；未回覆 1 張');

@@ -558,15 +558,15 @@ public sealed class WorkOrderPriorityQueryTests
         var summary = svc.HandlerSummary(_alice.UserId);
         var rows = svc.ListForHandler(_alice.UserId, new WorkOrderListRequest { PageSize = 100 }).Items;
 
-        Assert.Equal(2, summary.NewTodayHosts);
-        Assert.Equal(1, summary.RecurrenceHosts);
+        Assert.Equal(2, summary.NewTodayCases);
+        Assert.Equal(1, summary.RecurrenceCases);
         Assert.Equal(2, summary.ReturnedMembers);
-        Assert.Equal(1, summary.ObservationExpiredHosts);
+        Assert.Equal(1, summary.ObservationExpiredCases);
         Assert.Equal(1, summary.DueSoonMembers);
-        Assert.Equal(rows.Sum(r => r.NewTodayHosts), summary.NewTodayHosts);
-        Assert.Equal(rows.Sum(r => r.RecurrenceHosts), summary.RecurrenceHosts);
+        Assert.Equal(rows.Sum(r => r.NewTodayHosts), summary.NewTodayCases);
+        Assert.Equal(rows.Sum(r => r.RecurrenceHosts), summary.RecurrenceCases);
         Assert.Equal(rows.Sum(r => r.ReturnedMembers), summary.ReturnedMembers);
-        Assert.Equal(rows.Sum(r => r.ObservationExpiredHosts), summary.ObservationExpiredHosts);
+        Assert.Equal(rows.Sum(r => r.ObservationExpiredHosts), summary.ObservationExpiredCases);
     }
 
     [Fact]
@@ -574,8 +574,8 @@ public sealed class WorkOrderPriorityQueryTests
     {
         var summary = Service(Alice()).HandlerSummary(_alice.UserId);
 
-        Assert.Equal(0, summary.NewTodayHosts + summary.RecurrenceHosts + summary.ReturnedMembers
-            + summary.ObservationExpiredHosts + summary.DueSoonMembers);
+        Assert.Equal(0, summary.NewTodayCases + summary.RecurrenceCases + summary.ReturnedMembers
+            + summary.ObservationExpiredCases + summary.DueSoonMembers);
         Assert.Equal(0, summary.ActiveWorkOrders);
     }
 
@@ -588,6 +588,6 @@ public sealed class WorkOrderPriorityQueryTests
         var badge = Service(Alice()).MyBadge();
 
         Assert.Equal(1, badge.ActiveWorkOrders);
-        Assert.Equal(0, badge.NewTodayHosts);
+        Assert.Equal(0, badge.NewTodayCases);
     }
 }
