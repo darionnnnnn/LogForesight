@@ -2463,6 +2463,7 @@ function aiInterpretPanel(issue) {
     wrap.className = 'lf-guidance';
 
     const button = makeButton('產生判讀');
+    button.setAttribute('aria-label', `產生判讀：${issue.sourceEventLabel}`);
 
     const output = document.createElement('div');
     output.className = 'small mt-2';

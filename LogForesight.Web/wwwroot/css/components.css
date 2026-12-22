@@ -25,6 +25,9 @@
     min-height: calc(var(--lf-font-size-sm) * var(--bs-body-line-height, 1.5));
 }
 
+/* 提示行內的連結點擊區至少 24px 高 */
+.lf-hint > a { display: inline-flex; align-items: center; min-height: 24px; }
+
 .lf-hint .lf-icon {
     margin-top: .15em;
     color: var(--lf-gray-400);
@@ -952,6 +955,8 @@ a.lf-badge:hover { text-decoration: underline; }
     flex-wrap: wrap;
     gap: var(--lf-space-1);
 }
+/* 篩選列一次並排十幾個短選項：左右留白收窄，1440 寬時整列排得下，不會剩一個掉到第二行 */
+.lf-toolbar__chips > .lf-chip { padding-inline: .55rem; }
 
 .lf-toolbar__spacer { flex: 1 1 auto; }
 

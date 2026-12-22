@@ -10,7 +10,7 @@ import { api, getCurrentUser } from '../core/api.js';
 import { adBaseDn, bindSmtpPortHint, prefill } from '../core/form-assist.js';
 import { pollWhile } from '../core/async-guards.js';
 import { appUrl } from '../core/paths.js';
-import { toast, withBusy, guardLoad, button, linkButton } from '../core/ui.js';
+import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton } from '../core/ui.js';
 import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
@@ -385,6 +385,7 @@ function renderAdInlineForm(step) {
     const form = template.content.firstElementChild.cloneNode(true);
     // layout.js 只在頁面載入時掃描一次 popover；範本複製出來的 ? 要自行初始化
     for (const el of form.querySelectorAll('[data-bs-toggle="popover"]')) {
+        if (el.classList.contains('lf-help')) nameHelpButton(el);
         new bootstrap.Popover(el, { trigger: 'hover focus', html: false });
     }
 

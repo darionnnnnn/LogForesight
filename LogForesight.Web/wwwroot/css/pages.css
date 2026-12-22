@@ -1335,3 +1335,6 @@ a.lf-calendar__cell:focus-visible {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* 還沒有 AI 歸納時不留空白 */
+#ai-summary:empty { display: none; }

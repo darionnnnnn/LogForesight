@@ -884,6 +884,8 @@ function detailView(change) {
         const authorized = button('確認為授權操作', { variant: 'outline-primary', opens: 'dialog', onClick: () => openConfirm(change, 'authorized') });
         const suspicious = button('標記可疑', { variant: 'outline-danger', opens: 'dialog', onClick: () => openConfirm(change, 'suspicious') });
 
+        nameForChange(authorized, change);
+        nameForChange(suspicious, change);
         actions.append(authorized, suspicious);
         actionArea.append(prompt, actions);
         wrap.appendChild(actionArea);
@@ -941,6 +943,11 @@ function detailView(change) {
     return wrap;
 }
 
+/** 全部展開時每一筆都有同名按鈕：可及名稱補上是哪一筆，螢幕閱讀器才分得出來 */
+function nameForChange(btn, change) {
+    btn.setAttribute('aria-label', `${btn.textContent}：${[change.hostName, change.target, formatDateTime(change.detectedAt)].filter(Boolean).join('、')}`);
+}
+
 /**
  * 當日權限異動報告全文的入口。
  *
@@ -958,6 +965,7 @@ function dayReportLink(change) {
     area.className = 'pt-2 mt-2 border-top lf-no-print';
 
     const btn = button('查看當日權限異動報告全文', { opens: 'dialog' });
+    nameForChange(btn, change);
     btn.addEventListener('click', async () => {
         // 日期取異動的偵測日：報告是以主機日為單位產生的
         const day = String(change.detectedAt ?? '').slice(0, 10);
