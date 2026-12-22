@@ -395,6 +395,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 狀態、層級、旗標標記 | `format.js` `statusBadge`／`severityBadge`／`riskBadge`／`elevatesBadge`（形式見 §8.8） |
 | 複製文字到剪貼簿 | `clipboard.js` `copyText(文字)` → `{ ok, method }`／`{ ok: false, reason }`：優先 `navigator.clipboard`，http 等非安全來源退回隱藏 textarea＋`execCommand('copy')`；失敗時把 `reason` 顯示給使用者，頁面不直接呼叫 `navigator.clipboard` |
 | 欄位錯誤（紅框＋訊息，含 `aria-invalid`、`aria-describedby`、訊息 id） | `field-errors.js` `setFieldError(欄位, 文字, { feedback })`／`clearFieldError(欄位)`；頁面不手寫 `is-invalid`（`bindPastDateCheck`、`confirmActionWithReason` 也走它） |
+| 系統推得出的值帶進空欄位（標「系統帶入，可修改」，按儲存才生效；不蓋已存值與使用者改過的值） | `form-assist.js` `prefill(欄位, 值)`／`clearPrefill(欄位)`；站台網址 `siteUrlSuggestion()`、AD 基準 DN `adBaseDn(伺服器欄)` |
 | 讀數字欄位（空欄位不當成 0） | `number-field.js` `readNumberField(欄位或 id, { required, integer, message })` 空值回 `null`、必填時標欄位錯誤；一組欄位用 `readNumberFields({ 鍵: 欄位 })` 回 `{ ok, values }`；填 0 回 0 |
 | 網址 hash 或資料字串進 CSS 選擇器 | `selectors.js` `currentHashId()`、`findByData(名稱, 值, root)`、`escapeSelectorValue(值)`：值經跳脫、找不到回 `null`、不擲例外 |
 | 文字排序 | `collation.js` `compareText(a, b)`（`Intl.Collator('zh-Hant', { numeric: true })`：中文依語系、"9" 排在 "10" 前）；`sortRows` 的字串欄位已使用 |

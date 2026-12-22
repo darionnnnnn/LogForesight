@@ -14,6 +14,7 @@ public class SetupMailBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("recipientsPrefillLoginEmailOnlyWhenEmpty")]
     [InlineData("successWithoutTriggerChecksBothAndDoesNotSave")]
     [InlineData("failureChangesNothing")]
     [InlineData("existingTriggerChangesNothing")]

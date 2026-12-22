@@ -6,7 +6,8 @@
  * 從其他頁按「前往設定」做完事回來，精靈頁本身沒有跨頁狀態同步的負擔，重新整理就拿到最新判定。
  */
 
-import { api } from '../core/api.js';
+import { api, getCurrentUser } from '../core/api.js';
+import { adBaseDn, prefill } from '../core/form-assist.js';
 import { pollWhile } from '../core/async-guards.js';
 import { appUrl } from '../core/paths.js';
 import { toast, withBusy, guardLoad, button, linkButton } from '../core/ui.js';
@@ -17,6 +18,7 @@ import { currentHashId, findByData } from '../core/selectors.js';
 const stepsContainer = document.getElementById('setup-steps');
 let status = null;
 let settingsSnapshot = null;
+let currentUser = null;   // 收件人帶入登入者 email 用
 
 /**
  * 伺服器依一行一台 trim、去空白、去重
@@ -142,10 +144,12 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
 }
 
 async function load() {
-    const [statusData, settingsData] = await Promise.all([
+    const [statusData, settingsData, user] = await Promise.all([
         api.get('/api/admin/setup/status'),
-        api.get('/api/admin/settings')
+        api.get('/api/admin/settings'),
+        getCurrentUser()
     ]);
+    currentUser = user;
     status = statusData;
     settingsSnapshot = settingsData;
     render();
@@ -358,6 +362,7 @@ function renderAdInlineForm(step) {
     serversInput.value = (settingsSnapshot?.adServers ?? []).join('\n');
     searchBaseInput.value = settingsSnapshot?.adSearchBase ?? '';
     searchFilterInput.value = settingsSnapshot?.adSearchFilter ?? '';
+    serversInput.addEventListener('input', () => prefill(searchBaseInput, adBaseDn(serversInput.value)));
     accountInput.value = '';
     passwordInput.value = '';
     passwordInput.setAttribute('autocomplete', 'off');
@@ -477,6 +482,7 @@ function renderMailInlineForm(step) {
     smtpPasswordInput.setAttribute('autocomplete', 'off');
     mailFromInput.value = settingsSnapshot?.mailFrom ?? '';
     mailRecipientsInput.value = (settingsSnapshot?.mailRecipients ?? []).join('\n');
+    prefill(mailRecipientsInput, currentUser?.email);
     mailOnRunCompletedCheckbox.checked = Boolean(settingsSnapshot?.mailOnRunCompleted);
     testBtn.type = 'button';
     saveBtn.type = 'button';

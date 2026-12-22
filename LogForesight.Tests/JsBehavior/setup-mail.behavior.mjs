@@ -35,7 +35,7 @@ function element() {
     };
 }
 
-function load(snapshot, testResult = { success: true, message: '測試信已寄出' }) {
+function load(snapshot, testResult = { success: true, message: '測試信已寄出' }, email = 'me@example.test') {
     const elements = new Map();
     const get = id => elements.get(id) ?? elements.set(id, element()).get(id);
     const form = { querySelector: selector => get(selector.slice(1)) };
@@ -43,6 +43,8 @@ function load(snapshot, testResult = { success: true, message: '測試信已寄�
     const stubs = {
         document: { getElementById: () => ({ content: { firstElementChild: { cloneNode: () => form } } }) },
         settingsSnapshot: snapshot,
+        currentUser: { email },
+        prefill: (input, value) => { if (!input.value && value) input.value = value; },
         api: {
             post: async () => { if (testResult instanceof Error) throw testResult; return testResult; },
             get: async () => snapshot,
@@ -57,9 +59,11 @@ function load(snapshot, testResult = { success: true, message: '測試信已寄�
     render({ id: 'mail' });
     get('setup-smtp-server').value = 'smtp.example.test';
     get('setup-mail-from').value = 'a@example.test';
+    const prefilledRecipients = get('setup-mail-recipients').value;
     get('setup-mail-recipients').value = 'b@example.test';
     return {
         spy,
+        prefilledRecipients,
         enabled: get('setup-mail-enabled'),
         runCompleted: get('setup-mail-on-run-completed'),
         test: () => get('setup-mail-test-btn').fire('click')
@@ -67,6 +71,11 @@ function load(snapshot, testResult = { success: true, message: '測試信已寄�
 }
 
 const cases = {
+    async recipientsPrefillLoginEmailOnlyWhenEmpty() {
+        assert.equal(load({}).prefilledRecipients, 'me@example.test');
+        assert.equal(load({ mailRecipients: ['ops@example.test'] }).prefilledRecipients, 'ops@example.test');
+        assert.equal(load({}, undefined, null).prefilledRecipients, '');
+    },
     async successWithoutTriggerChecksBothAndDoesNotSave() {
         const page = load({});
         await page.test();

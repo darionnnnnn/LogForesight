@@ -411,6 +411,9 @@ function openModal(kind, group) {
         updateHostAccessVisibility();
     }
 
+    document.getElementById('group-dispatch-pool').checked = true;
+    syncDispatchPoolField(kind, group, roleSelect.value);
+
     modal.show();
 }
 
@@ -430,7 +433,27 @@ function updateHostAccessVisibility() {
     document.getElementById('group-host-access-viewall').classList.toggle('d-none', isUserRole);
 }
 
-document.getElementById('group-role').addEventListener('change', updateHostAccessVisibility);
+document.getElementById('group-role').addEventListener('change', event => {
+    updateHostAccessVisibility();
+    syncDispatchPoolField(editing.kind, editing.group, event.target.value);
+});
+
+/** 「加入派工池」只出現在新增處理人（User 角色）群組時；既有群組在清單的「派工池」欄切換 */
+function syncDispatchPoolField(kind, group, role) {
+    const visible = kind === 'user' && !group && role === 'User';
+    document.getElementById('group-dispatch-pool-field').classList.toggle('d-none', !visible);
+}
+
+/** 群組存檔後寫派工池開關；失敗時群組保留，告訴使用者去哪裡補 */
+async function joinDispatchPool(group) {
+    if (document.getElementById('group-dispatch-pool-field').classList.contains('d-none')
+        || !document.getElementById('group-dispatch-pool').checked) return;
+    try {
+        await api.put(`/api/admin/groups/${group.groupId}/dispatch-pool`, { inPool: true }, { silent: true });
+    } catch {
+        toast(`群組「${group.groupName}」已儲存，但加入派工池失敗，請在清單的「派工池」欄勾選。`, 'warning', 8000);
+    }
+}
 
 function selectedHostAccessIds() {
     return Array.from(document.querySelectorAll('#group-host-access-checks input:checked'))
@@ -461,6 +484,7 @@ form.addEventListener('submit', async event => {
         if (editing.kind === 'user') {
             payload.role = document.getElementById('group-role').value;
             const saved = await api.post('/api/admin/groups', payload);
+            await joinDispatchPool(saved);
 
             // 兩段式：群組本身已存檔，主機可見範圍走既有 access API 另外送出。
             if (payload.role === 'User') {
