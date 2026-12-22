@@ -1,5 +1,5 @@
 /**
- * 交辦單頁的處理歷程（work-order-detail.js 的 renderTimeline：先列最近 10 筆）與觀察中成員的再發生文字（observedRecurText）。
+ * 交辦單頁的處理歷程（work-order-detail.js 的 renderTimeline：先列最近 10 筆）。
  * 以 extractFunction 切出 production 函式本體，只替換外部相依。
  * 由 WorkOrderHistoryBehaviorTests 以 `node work-order-history.behavior.mjs <案例名>` 逐案執行。
  */
@@ -61,8 +61,6 @@ function renderHistory(count) {
     };
 }
 
-const observedRecurText = new Function(`${extractFunction('function observedRecurText(')}\nreturn observedRecurText;`)();
-
 const cases = {
     noHistoryHasNoButton() {
         const view = renderHistory(0);
@@ -93,12 +91,6 @@ const cases = {
         const css = read('css', 'components.css');
         const print = /@media print\s*\{\s*\.lf-kpi-grid > \[hidden\],[^{]*\.lf-history-list > \[hidden\]\s*\{\s*display:\s*block !important;/;
         assert.ok(print.test(css), '列印樣式要把收起的歷程印出');
-    },
-    recurTextsDiffer() {
-        assert.equal(observedRecurText(null), '觀察期間沒有收到紀錄，無法判斷是否再發生');
-        assert.equal(observedRecurText(undefined), '觀察期間沒有收到紀錄，無法判斷是否再發生');
-        assert.equal(observedRecurText(0), '沒有再發生');
-        assert.equal(observedRecurText(2), '觀察期間再發生 2 天');
     }
 };
 

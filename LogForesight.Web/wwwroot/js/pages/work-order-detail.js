@@ -106,9 +106,9 @@ function lastReplyParts(lastReply) {
     return { text: note ? `${head}：${shown}` : head, full: note ? `${head}：${note}` : '' };
 }
 
-/** 觀察中成員的「觀察期間再發生」文字：null＝觀察期間沒有任何分析紀錄（無資料，不等於沒有再發生） */
+/** 觀察中成員的「觀察期間再發生」文字：null＝觀察期間沒有任何分析紀錄，不等於沒有再發生 */
 function observedRecurText(days) {
-    if (days == null) return '無資料';
+    if (days == null) return '觀察期間沒有收到紀錄，無法判斷是否再發生';
     return days === 0 ? '沒有再發生' : `觀察期間再發生 ${days} 天`;
 }
 

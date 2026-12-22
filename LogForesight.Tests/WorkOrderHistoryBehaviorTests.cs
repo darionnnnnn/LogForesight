@@ -2,7 +2,7 @@ using Xunit;
 
 namespace LogForesight.Tests;
 
-/// <summary>交辦單頁：處理歷程先列最近 10 筆、觀察中成員的再發生文字的 production 行為。</summary>
+/// <summary>交辦單頁：處理歷程先列最近 10 筆的 production 行為。</summary>
 public sealed class WorkOrderHistoryBehaviorTests
 {
     private static string FindRepoRoot()
