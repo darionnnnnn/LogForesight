@@ -24,6 +24,8 @@ public class ListPagesBehaviorTests
     [InlineData("audit舊回應晚到不渲染")]
     [InlineData("audit舊請求失敗不外擲")]
     [InlineData("audit最新請求失敗要外擲")]
+    [InlineData("audit預設近七天並排除登入登出")]
+    [InlineData("audit帶條件的連結不套用預設")]
     [InlineData("hosts舊回應晚到不渲染")]
     [InlineData("hosts舊請求失敗不外擲")]
     [InlineData("hosts最新請求失敗要外擲")]

@@ -13,6 +13,9 @@
                 <label for="audit-to" class="form-label lf-text-label mb-1">結束日期</label>
                 <input type="date" class="form-control form-control-sm" id="audit-to" />
             </div>
+            <div class="col-auto">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-audit-all-dates">不限日期</button>
+            </div>
             <div class="col-md-3">
                 <label for="audit-actions" class="form-label lf-text-label mb-1">動作</label>
                 <input type="search" class="form-control form-control-sm mb-1" id="audit-actions-search" placeholder="搜尋動作" aria-label="搜尋動作" autocomplete="off" />
@@ -26,6 +29,12 @@
                     <option value="Denied">被拒</option>
                     <option value="Failed">失敗</option>
                 </select>
+            </div>
+            <div class="col-auto">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="audit-hide-logins" />
+                    <label class="form-check-label lf-text-label" for="audit-hide-logins">隱藏登入成功與登出</label>
+                </div>
             </div>
             <div class="col-auto ms-md-auto d-flex flex-wrap gap-2">
                 <button type="button" class="btn btn-sm btn-outline-danger" id="btn-denied">
