@@ -7,6 +7,7 @@ import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { safeSession } from '../core/storage.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
+import { rangeProblem } from '../core/date-range.js';
 import {
     bindTabs, showTab, toast, withBusy, setSpinnerText, confirmAction, guardLoad, renderSpinner,
     renderPagination, loadPageSize, savePageSize, PAGE_SIZE_OPTIONS, bindRememberedCollapse,
@@ -141,10 +142,7 @@ function renderSetupSummary() {
 
 function effectivenessRangeError(from, through) {
     if (!from || !through) return '請選擇起始與結束日期。';
-    const days = Math.round((Date.parse(`${through}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
-    if (days < 1) return '起始日期不得晚於結束日期。';
-    if (days > 366) return '日期範圍最多 366 天（含起訖日）。';
-    return null;
+    return rangeProblem(from, through, { maxDays: 366 });
 }
 
 function renderEffectiveness(summary) {
@@ -2891,8 +2889,9 @@ function bindPrtgDataTransfer() {
             return;
         }
 
-        if (from > to) {
-            toast('匯出起始日期不得大於結束日期。', 'warning');
+        const problem = rangeProblem(from, to);
+        if (problem) {
+            toast(problem, 'warning');
             return;
         }
 

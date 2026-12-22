@@ -99,7 +99,7 @@ function expandChat() {
     const originalParent = chatBody.parentElement;
     const originalNextSibling = chatBody.nextSibling;
 
-    showDetailModal({
+    const modal = showDetailModal({
         title: '詢問 AI（實驗性）',
         body: chatBody,
         fullscreen: true,
@@ -108,6 +108,7 @@ function expandChat() {
             scrollMessagesToBottom();
         }
     });
+    modal.element.dataset.lfGuard = 'off';   // 關閉時整塊搬回原頁面，輸入中的問題不會不見
     scrollMessagesToBottom();
 }
 

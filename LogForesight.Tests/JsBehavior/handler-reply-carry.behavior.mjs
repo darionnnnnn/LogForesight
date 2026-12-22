@@ -396,7 +396,130 @@ async function wholeOrderNextWithRemainderStaysUnhandled() {
     assert.deepEqual(context.handled(), [91], '一般送出：標成已處理');
 }
 
+// ── 「下一張」的尋找順序 ────────────────────────────────────────────────────
+
+/**
+ * pages＝每一頁的單號；opened／requests／toasts 供斷言。loadOrders 以替身換頁，
+ * during 在每次換頁「回應回來前」執行（模擬使用者在等待中改篩選）。
+ */
+function makeNextContext({ pages, startPage = 1, selected = [], handled = [], closed = [], during = null }) {
+    const seqSource = fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js', 'core', 'async-guards.js'), 'utf8').replaceAll('\r\n', '\n');
+    const code = `
+${extractSelection(seqSource, 'export function createSeqGuard(')}
+const pages = ${JSON.stringify(pages)};
+const closed = new Set(${JSON.stringify(closed)});
+const rowsOf = page => (pages[page - 1] || []).map(id => ({ workOrderId: id, closedAt: closed.has(id) ? 'x' : null }));
+let orderPage = ${startPage};
+let orderTotalPages = pages.length;
+let currentRows = rowsOf(orderPage);
+let lastRefresh = Promise.resolve();
+const selectedOrderIds = new Set(${JSON.stringify(selected)});
+const handledOrderIds = new Set(${JSON.stringify(handled)});
+const selectedOrderMeta = new Map();
+const opened = [], requests = [], toasts = [];
+const ordersEl = null;
+const replyOrder = row => { opened.push(row.workOrderId); };
+const toast = message => { toasts.push(message); };
+const guardLoad = (_element, load) => load();
+const loadOrders = async () => {
+    const page = orderPage;
+    requests.push(page);
+    if (during) during(onOrderFilterChange);
+    await null;
+    currentRows = rowsOf(page);
+};
+${/const nextOrderGuard = createSeqGuard\(\);/.exec(handlerSource)?.[0] ?? ''}
+${extractFunction('const onOrderFilterChange = () =>')};
+${extractFunction('function isNextCandidate(')}
+${extractFunction('async function openNextOrder(')}
+return { opened, requests, toasts, openNextOrder, selectedOrderIds,
+    setRefresh: (rows) => { lastRefresh = Promise.resolve().then(() => { currentRows = rows.map(id => ({ workOrderId: id, closedAt: null })); }); },
+    changeFilterNow: () => onOrderFilterChange() };
+`;
+    return new Function('during', code)(during);
+}
+
+async function nextWrapsToEarlierOnSamePage() {
+    const context = makeNextContext({ pages: [[1, 2, 3]] });
+    await context.openNextOrder(3, {});
+    assert.deepEqual(context.opened, [1], '從最後一張開始要回頭開前面那張');
+    assert.deepEqual(context.requests, [], '只有一頁不必再讀');
+
+    const later = makeNextContext({ pages: [[1, 2, 3]] });
+    await later.openNextOrder(2, {});
+    assert.deepEqual(later.opened, [3], '後面有單先開後面');
+}
+
+async function nextFindsEarlierPageAfterLaterPages() {
+    const earlier = makeNextContext({ pages: [[1, 2], [3, 4]], startPage: 2 });
+    await earlier.openNextOrder(4, {});
+    assert.deepEqual(earlier.opened, [1], '前面那一頁的單也找得到');
+    assert.deepEqual(earlier.requests, [1]);
+
+    const both = makeNextContext({ pages: [[1], [2], [3]], startPage: 2 });
+    await both.openNextOrder(2, {});
+    assert.deepEqual(both.opened, [3], '後面各頁優先於第 1 頁');
+    assert.deepEqual(both.requests, [3]);
+}
+
+async function nextPrefersRowsJoinedByRefresh() {
+    const context = makeNextContext({ pages: [[1, 2], [3]] });
+    context.setRefresh([1, 9]);
+    await context.openNextOrder(2, {});
+    assert.deepEqual(context.opened, [9], '就地更新後補進本頁的單優先於換頁');
+    assert.deepEqual(context.requests, []);
+}
+
+async function nextRequestsEachPageAtMostOnce() {
+    const context = makeNextContext({ pages: [[1], [2], [3], [4]], startPage: 2, handled: [1, 3, 4] });
+    await context.openNextOrder(2, {});
+    assert.deepEqual(context.requests, [3, 4, 1, 2]);
+    assert.deepEqual(context.opened, []);
+    assert.deepEqual(context.toasts, ['清單中的交辦單都已處理完']);
+}
+
+async function nextSaysCheckedRemainInsteadOfAllDone() {
+    const checked = makeNextContext({ pages: [[1, 2], [3]], selected: [1, 3] });
+    await checked.openNextOrder(2, {});
+    assert.deepEqual(checked.opened, [], '勾選的單走批次回覆');
+    assert.deepEqual(checked.toasts, ['其餘 2 張已勾選，請用批次回覆']);
+
+    // 本張自己被勾選不算「其餘」
+    const self = makeNextContext({ pages: [[1]], selected: [1] });
+    await self.openNextOrder(1, {});
+    assert.deepEqual(self.toasts, ['清單中的交辦單都已處理完']);
+}
+
+async function nextStopsWhenFilterChangesWhileSearching() {
+    let changed = false;
+    const paging = makeNextContext({
+        pages: [[1], [2], [3]],
+        during: change => { if (!changed) { changed = true; change(); } }
+    });
+    await paging.openNextOrder(1, {});
+    assert.deepEqual(paging.opened, [], '換頁途中改了篩選，不開舊條件下的單');
+    assert.deepEqual(paging.toasts, []);
+
+    const refreshing = makeNextContext({ pages: [[1]] });
+    refreshing.setRefresh([1, 9]);
+    const pending = refreshing.openNextOrder(1, {});
+    refreshing.changeFilterNow();
+    await pending;
+    assert.deepEqual(refreshing.opened, [], '等就地更新時改了篩選，同樣不開');
+
+    // 分頁鈕換頁同樣作廢
+    for (const name of ['onPage: newPage =>', 'onPageSize: newSize =>']) {
+        assert(extractFrom(handlerSource, name).includes('nextOrderGuard.next()'), `${name} 要作廢進行中的「下一張」`);
+    }
+}
+
 const cases = {
+    nextWrapsToEarlierOnSamePage,
+    nextFindsEarlierPageAfterLaterPages,
+    nextPrefersRowsJoinedByRefresh,
+    nextRequestsEachPageAtMostOnce,
+    nextSaysCheckedRemainInsteadOfAllDone,
+    nextStopsWhenFilterChangesWhileSearching,
     wholeOrderNextWithRemainderStaysUnhandled,
     memberReplyUsesActiveCountAndSortedDraftKey,
     singleActiveOnDisabledHostOpensSingleReply,

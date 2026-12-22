@@ -26,12 +26,12 @@ import {
     issueBaselineText, toLocalDateString
 } from '../core/format.js';
 import * as chartLib from '../core/charts.js';
-import { bindRangeChips, rangeFromDays } from '../core/date-range.js';
+import { bindRangeChips, rangeFromDays, rangeProblem } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { filterDisclosure, roleText, fact, metaLine } from '../core/elements.js';
 import { createWall } from './reports-wall.js';
 import {
-    VIEWS, viewFromSearch, searchWithView, normalizeView, rangeProblem, createViewState, loadViewData,
+    VIEWS, viewFromSearch, searchWithView, normalizeView, REPORT_MAX_DAYS, createViewState, loadViewData,
     printAllViews, createWallViewKeeper
 } from './reports-common.js';
 import { createEffectivenessView } from './reports-effectiveness.js';
@@ -100,20 +100,11 @@ async function load() {
     const from = document.getElementById('report-from').value;
     const to = document.getElementById('report-to').value;
 
-    if (from && to) {
-        if (from > to) {
-            requestedScope = null;   // 沒發出查詢就不留下想切的範圍，否則之後按「查詢」會用沒亮起的範圍
-            toast('起日不可晚於迄日，請調整日期範圍', 'danger');
-            return;
-        }
-        const fromDate = new Date(from);
-        const toDate = new Date(to);
-        const diffDays = Math.round((toDate - fromDate) / 86400000) + 1;
-        if (diffDays > 366) {
-            requestedScope = null;
-            toast('查詢區間不可超過 366 天，請縮小範圍', 'danger');
-            return;
-        }
+    const problem = rangeProblem(from, to, { maxDays: REPORT_MAX_DAYS });
+    if (problem) {
+        requestedScope = null;   // 沒發出查詢就不留下想切的範圍，否則之後按「查詢」會用沒亮起的範圍
+        toast(problem, 'danger');
+        return;
     }
 
     const kpiContainer = document.getElementById('report-kpi');
@@ -394,37 +385,24 @@ function coverageCard(coverage) {
 }
 
 /**
- * 與前期對比。注意方向：告警數上升是**變壞**，所以上升用紅色——
- * 一般儀表板「上升＝綠色」的直覺在這裡是反的。
+ * 與前期對比。百分比後面寫出分子（增減多少）與分母（前期值）。前期是 0 算不出百分比，也不畫箭頭；
+ * 前期沒有分析紀錄時不能當成 0（沒有資料不等於沒有風險）。
+ * 上升不上紅色（變化不是風險狀態，DESIGN-SYSTEM §8.1），靠箭頭辨識。
  */
 function comparisonBadge(current, previous) {
     const wrap = document.createElement('div');
-
-    if (previous === 0 && current === 0) {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = '與前期相同';
-        return wrap;
-    }
-
-    // 上升不上紅色（變化不是風險狀態，DESIGN-SYSTEM §8.1）：靠箭頭辨識
-    if (previous === 0) {
-        wrap.textContent = `↑ 前期為 0`;
-        return wrap;
-    }
-
     const delta = current - previous;
-    const percent = Math.round((delta / previous) * 100);
+    const percent = Math.abs(Math.round((delta / previous) * 100));
 
-    if (delta === 0) {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = '與前期持平';
-    } else if (delta > 0) {
-        wrap.textContent = `↑ ${percent}%（前期 ${formatNumber(previous)}）`;
-    } else {
-        wrap.className = 'lf-text-meta';
-        wrap.textContent = `↓ ${Math.abs(percent)}%（前期 ${formatNumber(previous)}）`;
+    if (delta <= 0 || previous === 0 || currentData.comparisonNoData) wrap.className = 'lf-text-meta';
+
+    if (currentData.comparisonNoData) wrap.textContent = '前期沒有資料';
+    else if (previous === 0) wrap.textContent = '前期 0';
+    else if (delta === 0) wrap.textContent = '與前期持平';
+    else {
+        const [arrow, verb] = delta > 0 ? ['↑', '增'] : ['↓', '減'];
+        wrap.textContent = `${arrow} ${percent}%（${verb} ${formatNumber(Math.abs(delta))}／前期 ${formatNumber(previous)}）`;
     }
-
     return wrap;
 }
 
@@ -473,15 +451,28 @@ function clearToolbar(container, wrapper) {
 /** 長標籤在座標軸上截斷（完整文字仍在提示與表格）；量測不得出現溢出卡片 */
 const MAX_TICK_CHARS = 18;
 const NARROW_TICK_CHARS = 9;
-function truncateTick(value) {
-    return truncateLabel(this.getLabelForValue(value), this.chart);
+
+/**
+ * 排行的座標軸標籤：名稱後面接數值。排名靠長條比長度，差距懸殊時短的那幾條看不出差別，數值要直接看得到。
+ * 只截名稱、不截數值；數字約為中文字的一半寬，名稱讓出對應字數（至少留 6 字），整個標籤不致被畫布左緣裁掉。
+ */
+function rankTickLabel(name, value, chart) {
+    const figure = formatNumber(value);
+    return `${truncateLabel(name, chart, Math.ceil(figure.length / 2))}　${figure}`;
 }
 
 /** 窄畫布（手機單欄）放不下完整長度的標籤，會被畫布左緣裁掉：依畫布寬度收短 */
-function truncateLabel(text, chart) {
+function truncateLabel(text, chart, reserved) {
     const label = String(text);
-    const max = (chart?.width ?? Infinity) < 480 ? NARROW_TICK_CHARS : MAX_TICK_CHARS;
+    const max = Math.max(((chart?.width ?? Infinity) < 480 ? NARROW_TICK_CHARS : MAX_TICK_CHARS) - reserved, 6);
     return label.length > max ? `${label.slice(0, max - 1)}…` : label;
+}
+
+/** 排行 Top 10 以外的彙總寫成圖下一行文字：放進圖裡會與單一項目共用刻度，把前幾名壓成看不出差別 */
+function renderRankOthers(id, text) {
+    const line = document.getElementById(id);
+    line.hidden = !text;
+    line.textContent = text ?? '';
 }
 
 /**
@@ -692,22 +683,19 @@ function renderHostChart() {
         chartInstances.host?.destroy();
         chartInstances.host = null;
         clearToolbar(toolbar, wrapper);
+        renderRankOthers('host-others', null);
         charts.renderNoData(wrapper, '此期間沒有風險主機');
         return;
     }
 
-    // 主機量大時，Top 10 之外的主機併成一條「其他 N 台」——尾端主機不會完全隱形，
-    // 也看得出前 10 佔整體多少。這一條不可下鑽（它是彙總，不是單一主機）。
+    renderRankOthers('host-others', others
+        ? `其他 ${others.hostCount} 台：高風險日 ${formatNumber(others.highRiskDays)}、中風險日 ${formatNumber(others.mediumRiskDays)}`
+        : null);
+
     const labels = hosts.map(hostRankLabel);
     const axisLabels = hosts.map(hostAxisLabel);
     const high = hosts.map(h => h.highRiskDays);
     const medium = hosts.map(h => h.mediumRiskDays);
-    if (others) {
-        labels.push(`其他 ${others.hostCount} 台`);
-        axisLabels.push(`其他 ${others.hostCount} 台`);
-        high.push(others.highRiskDays);
-        medium.push(others.mediumRiskDays);
-    }
 
     const risk = charts.riskColors();
     chartInstances.host?.destroy();
@@ -723,11 +711,11 @@ function renderHostChart() {
             indexAxis: 'y',
             scales: {
                 x: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
-                y: { stacked: true, grid: { display: false }, ticks: { callback(value) { return truncateLabel(axisLabels[value] ?? this.getLabelForValue(value), this.chart); } } }
+                y: { stacked: true, grid: { display: false }, ticks: { callback(value) { return rankTickLabel(axisLabels[value], high[value] + medium[value], this.chart); } } }
             }
         },
         drillTo: point => {
-            const host = hosts[point.index];   // 「其他」條沒有對應 hosts 元素，回 null 不下鑽
+            const host = hosts[point.index];
             return host && host.hostId > 0 ? `/hosts/${host.hostId}` : null;
         }
     });
@@ -764,16 +752,17 @@ function renderIssueRankChart() {
         chartInstances.issue?.destroy();
         chartInstances.issue = null;
         clearToolbar(toolbar, wrapper);
+        renderRankOthers('issue-others', null);
         charts.renderNoData(wrapper, '此期間沒有問題事件');
         return;
     }
 
+    renderRankOthers('issue-others', others
+        ? `其他 ${others.issueCount} 個問題：事件 ${formatNumber(others.totalCount)} 次`
+        : null);
+
     const labels = issues.map(i => i.issueLabel);
     const counts = issues.map(i => i.totalCount);
-    if (others) {
-        labels.push(`其他 ${others.issueCount} 個問題`);
-        counts.push(others.totalCount);
-    }
 
     chartInstances.issue?.destroy();
     chartInstances.issue = charts.bar(document.getElementById('issue-chart'), {
@@ -785,11 +774,11 @@ function renderIssueRankChart() {
             indexAxis: 'y',
             scales: {
                 x: { beginAtZero: true, ticks: { precision: 0 } },
-                y: { grid: { display: false }, ticks: { callback: truncateTick } }
+                y: { grid: { display: false }, ticks: { callback(value) { return rankTickLabel(labels[value], counts[value], this.chart); } } }
             }
         },
         drillTo: point => {
-            const issue = issues[point.index];   // 「其他」條是彙總，不下鑽
+            const issue = issues[point.index];
             return issue
                 ? recordsUrl({ view: 'issue', source: issue.source, eventId: issue.eventId,
                                riskLevels: '高,中,低', from: currentData.from, to: currentData.to })
@@ -970,7 +959,7 @@ function reload() {
  * 檢查文字與 load() 相同，由 rangeProblem 提供。
  */
 async function loadOtherView(view) {
-    const problem = rangeProblem(document.getElementById('report-from').value, document.getElementById('report-to').value);
+    const problem = rangeProblem(document.getElementById('report-from').value, document.getElementById('report-to').value, { maxDays: REPORT_MAX_DAYS });
     if (problem) {
         requestedScope = null;   // 沒發出查詢就不留下沒生效的範圍
         toast(problem, 'danger');

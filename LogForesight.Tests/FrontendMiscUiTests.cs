@@ -198,7 +198,7 @@ public class FrontendMiscUiTests
 
         var reports = ReadPage("reports.js");
         var load = FunctionBody(reports, "async function load(");
-        Assert.Contains("from > to", load);
+        Assert.Contains("rangeProblem(from, to", load);
         Assert.Contains("syncScopeChips()", load);
 
         // 點 chip 只發查詢，不再當場改 currentScope／active

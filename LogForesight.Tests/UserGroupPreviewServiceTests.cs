@@ -144,4 +144,15 @@ public class UserGroupPreviewServiceTests
 
         Assert.Empty(_users.Get(user.UserId)!.GroupIds);
     }
+
+    /// <summary>使用者詳細頁與編輯視窗都靠這張表轉中文：少一項，那個能力就整個不顯示</summary>
+    [Fact]
+    public void CapabilityTexts_每種能力都有中文()
+    {
+        foreach (var capability in Enum.GetValues<Capability>())
+        {
+            var text = Assert.Single(UserGroupPreviewService.TextsOf(new HashSet<Capability> { capability }));
+            Assert.Matches(@"\p{IsCJKUnifiedIdeographs}", text);
+        }
+    }
 }

@@ -35,6 +35,7 @@ import { roleText, filterDisclosure, statusNote, disclosure } from '../core/elem
 import { statusBadgeMeta } from '../core/handling-statuses.js';
 import { compareText } from '../core/collation.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createBulkReassignPanel, BULK_REASSIGN_MAX } from './work-orders-bulk.js';
 
 // DOM 元素
@@ -758,8 +759,16 @@ function buildGapSection(name, data) {
 }
 
 async function loadGaps() {
-    renderLoading(gapsContainer, 5);
     const seq = gapsGuard.next();
+    if (showRangeProblem(gapsFromInput, gapsToInput)) {
+        gapsNoteEl.textContent = '';
+        gapsMeta = null;
+        loadedTabs.add('gaps');
+        pendingGapLanding = null;
+        renderEmpty(gapsContainer, RANGE_BLOCKED);
+        return;
+    }
+    renderLoading(gapsContainer, 5);
 
     const data = await fetchSectionPage('dispatchable');
     if (!gapsGuard.isCurrent(seq)) return;
@@ -888,6 +897,7 @@ function ensureGapSectionLoaded(state) {
 }
 
 async function loadGapSectionRows(state) {
+    if (showRangeProblem(gapsFromInput, gapsToInput)) return;
     const seq = state.guard.next();
     state.rowsHost ??= document.createElement('div');
     renderLoading(state.rowsHost, 3);
@@ -1217,6 +1227,7 @@ function dispatchResultNote(res) {
 
 /** scope 為 null＝整頁立即派工；{ source, eventId, label }＝只派這個問題 */
 async function runDispatch(scope) {
+    if (showRangeProblem(gapsFromInput, gapsToInput)) return;
     const from = gapsFromInput.value;
     const to = gapsToInput.value;
     const body = { from: from || null, to: to || null };

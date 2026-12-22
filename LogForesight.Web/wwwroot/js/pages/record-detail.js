@@ -162,7 +162,7 @@ async function load() {
     selectedIssueKeys.clear();
 
     const [detail, user, aiReady, displaySettings] = await Promise.all([
-        api.get(`/api/records/${hostId}/${date}`),
+        api.get(`/api/records/${hostId}/${date}`, { silent: true }),
         getCurrentUser(),
         getAiAvailable(),
         getDisplaySettings()
@@ -301,9 +301,14 @@ function expandSideRailForSelection(anchor) {
     }
 }
 
+/** 查無紀錄或無權限時整頁只留一塊說明 */
+function unavailablePage() {
+    return { page: document.getElementById('record-detail'), backLink: { href: '/records', text: '返回問題查詢' } };
+}
+
 /** 批次套用成功後：重載頁面，已知雜訊另接治本提議（建立抑制規則） */
 async function onBatchSaved(result) {
-    await guardLoad(document.getElementById('detail-issues'), load);
+    await guardLoad(document.getElementById('detail-issues'), load, unavailablePage());
     if (result?.status === 'known_noise') await offerBatchSuppression(result.issueKeys);
 }
 
@@ -2585,4 +2590,4 @@ async function loadReports() {
     checkupReportCard.setReport(checkup);
 }
 
-guardLoad(document.getElementById('detail-issues'), load);
+guardLoad(document.getElementById('detail-issues'), load, unavailablePage());

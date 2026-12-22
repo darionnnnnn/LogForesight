@@ -60,7 +60,81 @@ export function helpIcon(content, title) {
     btn.setAttribute('data-bs-content', content);
     btn.appendChild(icon('question-circle'));
     new bootstrap.Popover(btn, { trigger: 'hover focus', html: false });
+    // 呼叫端拿到按鈕後才掛上畫面，旁邊的欄位名要等掛好才讀得到
+    queueMicrotask(() => nameHelpButton(btn));
     return btn;
+}
+
+/** 說明鈕的可及名稱：「說明：{popover 標題，沒有就用旁邊的欄位名}」；已有名稱的不覆蓋 */
+export function nameHelpButton(btn) {
+    if (btn.getAttribute('aria-label') !== null || btn.getAttribute('aria-labelledby') !== null) return;
+    const name = btn.getAttribute('data-bs-title') || nearbyText(btn);
+    btn.setAttribute('aria-label', name ? `說明：${name}` : '說明');
+}
+
+/** 元素前面最近的一段文字（欄位標籤、表頭或區段標題）；控制項與註解節點不算 */
+function nearbyText(element) {
+    for (let node = element, level = 0; node.parentNode && level < 3; node = node.parentNode, level++) {
+        for (let sibling = node.previousSibling; sibling; sibling = sibling.previousSibling) {
+            if (['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(sibling.tagName) || sibling.nodeType === 8) continue;
+            const text = shortName(sibling.textContent);
+            if (text) return text;
+        }
+    }
+    return '';
+}
+
+/** 拿畫面文字當名稱：收斂空白、去掉結尾的必填星號與冒號、過長截短 */
+function shortName(text) {
+    return String(text ?? '').replace(/\s+/g, ' ').replace(/[\s*：:]+$/, '').trim().slice(0, 40);
+}
+
+/**
+ * 表格列內的按鈕與勾選框每列同名，報讀分不出是哪一列：可及名稱補上該列名稱（畫面文字不變）。
+ * 列名稱取前兩個有文字的格子（格內有 lf-text-title 就取它）；仍同名時再加列序。
+ */
+function nameRowControls(tbody) {
+    const used = new Set();
+    let rowNumber = 0;
+    for (const tr of tbody.children) {
+        if (tr.classList.contains('lf-row-detail')) continue;
+        rowNumber++;
+        const parts = [...tr.children].map(cellName).filter(Boolean).slice(0, 2);
+        const rowName = parts.join(' ');
+        for (const control of rowControls(tr)) {
+            const base = control.getAttribute('aria-label') || shortName(control.textContent) || control.title || '選取';
+            let name = !rowName || base.includes(parts[0]) ? base : `${base}（${rowName}）`;
+            if (used.has(name)) name = `${base}（${rowName ? `${rowName}，` : ''}第 ${rowNumber} 列）`;
+            used.add(name);
+            control.setAttribute('aria-label', name);
+        }
+    }
+}
+
+/** 列內需要補名稱的控制項：按鈕、按鈕外觀的連結，以及沒有包在 label 裡的勾選框 */
+function rowControls(node, inLabel = false) {
+    const found = [];
+    for (const child of node.children) {
+        const checkbox = child.tagName === 'INPUT' && child.type === 'checkbox';
+        if (child.tagName === 'BUTTON' || (child.tagName === 'A' && child.classList.contains('btn')) || (checkbox && !inLabel)) found.push(child);
+        else found.push(...rowControls(child, inLabel || child.tagName === 'LABEL'));
+    }
+    return found;
+}
+
+function cellName(td) {
+    const title = findTitle(td);
+    if (title) return shortName(title.textContent);
+    return rowControls(td).length ? '' : shortName(td.textContent);
+}
+
+function findTitle(node) {
+    for (const child of node.children) {
+        if (child.classList.contains('lf-text-title')) return child;
+        const hit = findTitle(child);
+        if (hit) return hit;
+    }
+    return null;
 }
 
 /**
@@ -671,8 +745,9 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
 }
 
 /**
- * 通用資訊 modal（骨架抽自 confirmAction，避免第三份動態 modal 複本）：純檢視用途，
- * 沒有確認/取消語意，只有一個關閉鈕。回傳 `{ close(), element }`，close() 以 Bootstrap 的 hide 關閉（走一般關閉流程，onClose 與焦點歸還照常）。body 收 DOM 節點而非 HTML 字串——內容常來自
+ * 通用 modal（骨架抽自 confirmAction，避免第三份動態 modal 複本）：頁尾固定有「關閉」，
+ * 會送出的彈窗以 actions 帶入呼叫端建好的按鈕節點，排在「關閉」右邊（次要在前、主要最後；null 略過）；
+ * 停用、忙碌等狀態由呼叫端控制。送出表單的按鈕以 `form` 屬性關聯表單，離開表單仍是它的送出鈕。回傳 `{ close(), element }`，close() 以 Bootstrap 的 hide 關閉（走一般關閉流程，onClose 與焦點歸還照常）。body 收 DOM 節點而非 HTML 字串——內容常來自
  * 事件原始訊息等攻擊者可控字串，維持 textContent 純文字組裝原則（S7）。
  * size 可傳 'modal-lg' 等 Bootstrap modal-dialog 尺寸 class；fullscreen 為 true 時改用
  * modal-fullscreen（兩者擇一，同時傳入以 fullscreen 優先）。
@@ -682,7 +757,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
  * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼
  * （docs/archive/FEEDBACK-3-PLAN.md #6：chat-panel.js 的放大檢視即用此手法）。
  */
-export function showDetailModal({ title = '', body, size, fullscreen = false, onClose } = {}) {
+export function showDetailModal({ title = '', body, size, fullscreen = false, onClose, actions = [] } = {}) {
     const el = document.createElement('div');
     el.className = 'modal fade';
     // 標題與對話框的關聯（體檢 M6）：沒有 aria-labelledby 時螢幕閱讀器只會唸「對話方塊」，
@@ -710,6 +785,8 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     titleEl.setAttribute('id', titleId);
     titleEl.textContent = title;
     if (body) el.querySelector('.modal-body').appendChild(body);
+    const footer = el.querySelector('.modal-footer');
+    for (const action of actions) if (action) footer.appendChild(action);
 
     document.body.appendChild(el);
     const modal = new bootstrap.Modal(el);
@@ -925,6 +1002,7 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
         }
     }
     table.appendChild(tbody);
+    nameRowControls(tbody);
 
     if (Array.isArray(footer) && footer.length > 0) {
         const tfoot = document.createElement('tfoot');
@@ -1353,11 +1431,23 @@ export function renderError(container, { message = '載入失敗，請再試一�
  * 失敗狀態附「重試」鈕（回饋第 45 輪 B7）：載入失敗的下一步過去只有「請重新整理頁面」，
  * 而整頁重載會丟掉使用者已經設好的篩選條件。重試只重跑同一段載入流程，先回到骨架狀態
  * 再跑——否則按下去畫面毫無變化，使用者無從判斷有沒有反應。
+ *
+ * page（詳情頁的整頁容器）：404 或 403 代表整頁沒有東西可看，整頁只留一塊說明與返回出口。
+ * 原內容收進隱藏的容器而不是移除，晚到的請求寫得進去、畫面不會再出現；主要請求要帶 silent，
+ * 404／403 才不會另跳提示，其他錯誤的提示由這裡補上。
  */
-export async function guardLoad(containers, fn, { backLink } = {}) {
+export async function guardLoad(containers, fn, { backLink, page } = {}) {
     try {
         return await fn();
     } catch (error) {
+        if (page) {
+            if (error?.status === 404 || error?.status === 403) {
+                renderPageUnavailable(page, error, backLink);
+                console.error('[load]', error);
+                return undefined;
+            }
+            if (typeof error?.status === 'number' && error.status !== 401) toast(error.message, 'danger');
+        }
         // 404 與其他失敗要分開講（體檢 M1）：「請重新整理再試」對「這筆不存在」永遠不會成功，
         // 是誤導。後端一律回可直接顯示的中文（如「找不到這個使用者，可能已被刪除。」），
         // 過去被一視同仁的文案吞掉、只剩幾秒就消失的 toast。
@@ -1377,7 +1467,7 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
             }
             : {
                 title: '載入失敗',
-                hint: '請重新整理頁面後再試；若持續失敗請聯絡系統管理員。',
+                hint: '請按重試；持續失敗請聯絡系統管理員。',
                 icon: 'exclamation-triangle'
             };
 
@@ -1390,7 +1480,7 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
                 if (notFound && backLink) container.appendChild(backLinkNode(backLink));
                 // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
                 // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink }));
+                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink, page }));
             } else {
                 container.replaceChildren();
             }
@@ -1400,6 +1490,21 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
         console.error('[load]', error);
         return undefined;
     }
+}
+
+/** 整頁換成一塊「找不到／無法檢視」說明；沒有重試（再試也不會成功） */
+function renderPageUnavailable(page, error, backLink) {
+    const stash = document.createElement('div');
+    stash.className = 'd-none';
+    stash.append(...page.childNodes);
+    const panel = document.createElement('div');
+    renderEmpty(panel, {
+        title: error.status === 404 ? '找不到資料' : '無法檢視',
+        hint: error.message,
+        icon: 'exclamation-triangle'
+    });
+    if (backLink) panel.appendChild(backLinkNode(backLink));
+    page.replaceChildren(stash, panel);
 }
 
 /**
@@ -1523,6 +1628,7 @@ export function checkboxList(container, items, emptyHint, options) {
         filterInput.type = 'text';
         filterInput.className = 'form-control form-control-sm mb-2';
         filterInput.placeholder = '輸入文字篩選…';
+        filterInput.setAttribute('aria-label', '篩選清單');
         filterInput.autocomplete = 'off';
         container.appendChild(filterInput);
     }
@@ -1608,13 +1714,15 @@ export function searchableUserSelect(users, { selectedId = null, includeNone = f
     wrap.className = 'input-group input-group-sm';
 
     const search = document.createElement('input');
-    search.type = 'text';
+    search.type = 'search';
     search.className = 'form-control lf-flex-search';
     search.placeholder = '篩選…';
+    search.setAttribute('aria-label', '篩選使用者');
     search.autocomplete = 'off';
 
     const select = document.createElement('select');
     select.className = 'form-select';
+    select.setAttribute('aria-label', '使用者');
 
     const pinned = new Set(pinnedNames);
     const serverOrdered = users.some(u => Array.isArray(u.badges));
@@ -1766,13 +1874,15 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
     wrap.className = 'input-group input-group-sm';
 
     const search = document.createElement('input');
-    search.type = 'text';
+    search.type = 'search';
     search.className = 'form-control lf-flex-search';
     search.placeholder = '輸入主機名稱、顯示名稱或 IP 搜尋…';
+    search.setAttribute('aria-label', '搜尋主機');
     search.autocomplete = 'off';
 
     const select = document.createElement('select');
     select.className = 'form-select';
+    select.setAttribute('aria-label', '主機');
 
     const hint = document.createElement('div');
     hint.className = 'form-text';

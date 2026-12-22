@@ -46,6 +46,8 @@ public class ReportsWallBehaviorTests
     [InlineData("charts頁面自訂座標軸補上token字級_頁面自己指定的優先")]
     [InlineData("charts字級偏好切換時現存圖表重畫_大螢幕倍率變兩倍時字級變兩倍")]
     [InlineData("charts沒有載入Chartjs的頁面切換字級偏好不擲錯")]
+    [InlineData("charts報表頁進入與離開列印時現存圖表都重新量尺寸")]
+    [InlineData("charts儀表板沒有載入Chartjs時觸發列印不擲錯")]
     public void 大螢幕模式行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

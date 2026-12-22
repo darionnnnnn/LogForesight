@@ -9,12 +9,12 @@
 
 import { api } from '../core/api.js';
 import {
-    renderTable, buildKeyValueTable, renderLoading, renderPager, loadPageSize,
+    renderTable, buildKeyValueTable, renderLoading, renderEmpty, renderPager, loadPageSize,
     guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button
 } from '../core/ui.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openReportModal } from '../core/report-view.js';
-import { bindRangeChips } from '../core/date-range.js';
+import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { roleText } from '../core/elements.js';
@@ -268,9 +268,17 @@ const loadGuard = createSeqGuard();
 
 async function load() {
     clearSubnetError();
+    const container = document.getElementById('perm-list');
+    if (showRangeProblem(fromInput, toInput)) {
+        loadGuard.next();
+        lastResult = null;
+        for (const id of ['perm-count', 'perm-pager']) document.getElementById(id).replaceChildren();
+        selection.renderBar();
+        renderEmpty(container, RANGE_BLOCKED);
+        return;
+    }
     saveStoredFilters();
 
-    const container = document.getElementById('perm-list');
     renderLoading(container, 5);
 
     const params = buildQueryParams(true);
@@ -320,6 +328,7 @@ function reload() {
  * 伺服器端以同一組篩選條件解析出 changeIds 清單，跨頁選取不需使用者逐頁翻過去。
  */
 async function selectAllMatching(button) {
+    if (showRangeProblem(fromInput, toInput)) return;
     const restore = withBusy(button, '選取中');
     try {
         const params = buildQueryParams(false);

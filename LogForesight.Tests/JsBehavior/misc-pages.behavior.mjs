@@ -18,6 +18,10 @@ function sourceOf(page) {
     return fs.readFileSync(path.join(jsRoot, 'pages', page), 'utf8').replaceAll('\r\n', '\n');
 }
 
+// reports.js load() 用的起訖檢查：production 判定與上限
+const rangeProblem = new Function(`${extractFunction(fs.readFileSync(path.join(jsRoot, 'core', 'date-range.js'), 'utf8').replaceAll('\r\n', '\n'), 'function rangeProblem(')}\nreturn rangeProblem;`)();
+const rangeStubs = { rangeProblem, REPORT_MAX_DAYS: 366 };
+
 function extractFunction(source, declaration) {
     const start = source.indexOf(declaration);
     assert(start >= 0, `找不到 production 函式：${declaration}`);
@@ -387,6 +391,7 @@ const cases = {
         `, '{ load }', {
             values,
             toast: (m, t) => toasts.push([m, t]),
+            ...rangeStubs,
             renderLoading: () => {},
             guardLoad: (_c, fn) => fn()
         });
@@ -413,6 +418,7 @@ const cases = {
             createSeqGuard: () => { let n = 0; return { next: () => ++n, isCurrent: (s) => s === n }; },
             getDisplaySettings: async () => ({}),
             toast: () => {},
+            ...rangeStubs,
             renderLoading: () => {},
             // 與 production guardLoad 同形：失敗吞掉並回傳 undefined
             guardLoad: async (_c, fn) => { try { return await fn(); } catch { return undefined; } }
@@ -448,6 +454,7 @@ const cases = {
             createSeqGuard: () => { let n = 0; return { next: () => ++n, isCurrent: (s) => s === n }; },
             getDisplaySettings: async () => ({}),
             toast: () => {},
+            ...rangeStubs,
             renderLoading: () => {},
             guardLoad: async (_c, fn) => { try { return await fn(); } catch { return undefined; } }
         });
@@ -465,7 +472,7 @@ const cases = {
             const loadReport = async () => true;
             const syncScopeChips = () => {};
         `, '{ load, requested: () => requestedScope }', {
-            toast: () => {}, renderLoading: () => {}, guardLoad: (_c, fn) => fn()
+            ...rangeStubs, toast: () => {}, renderLoading: () => {}, guardLoad: (_c, fn) => fn()
         });
         await inst.load();
         assert.equal(inst.requested(), null, '提前 return 沒發出查詢，不得留下沒生效的範圍');
@@ -485,7 +492,7 @@ const cases = {
             api,
             createSeqGuard: () => { let n = 0; return { next: () => ++n, isCurrent: (s) => s === n }; },
             getDisplaySettings: async () => ({}),
-            toast: () => {}, renderLoading: () => {},
+            ...rangeStubs, toast: () => {}, renderLoading: () => {},
             guardLoad: async (_c, fn) => { try { return await fn(); } catch { return undefined; } }
         });
         await inst.load();

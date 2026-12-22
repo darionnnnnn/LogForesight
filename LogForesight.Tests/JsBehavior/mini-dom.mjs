@@ -92,6 +92,8 @@ class FakeNode {
         const index = siblings.indexOf(this);
         return index > 0 ? siblings[index - 1] : null;
     }
+    get parentNode() { return this._parent ?? null; }
+    get previousSibling() { return this.previousElementSibling; }
     insertAdjacentElement(position, el) {
         if (position === 'afterend') this.after(el);
         else if (position === 'beforebegin') this.before(el);

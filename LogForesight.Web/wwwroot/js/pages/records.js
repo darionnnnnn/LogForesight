@@ -30,7 +30,7 @@ import { renderAiText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
-import { bindRangeChips } from '../core/date-range.js';
+import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
@@ -136,6 +136,7 @@ function showAiSummaryNotice(area, text) {
 }
 
 async function runAiSummary() {
+    if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) return;
     const area = document.getElementById('ai-summary');
     const button = document.getElementById('btn-ai-summary');
     const restore = withBusy(button, '歸納中');
@@ -484,6 +485,13 @@ const searchGuard = createSeqGuard();
 async function search() {
     const seq = searchGuard.next();
     const view = currentView;
+    if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) {
+        lastResult = null;
+        for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
+        renderHideGuide(false);
+        renderEmpty(listContainer, RANGE_BLOCKED);
+        return;
+    }
     const filters = collectFilters();
     const query = buildQueryString(filters, currentPage);
 
@@ -1453,11 +1461,13 @@ function openBulkCloseModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入受影響主機…');
 
-    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg' });
-    loadBulkCloseForm(group, body, modal);
+    const submit = button('套用', { variant: 'primary', size: null, type: 'submit', disabled: true });
+    submit.setAttribute('form', 'bulk-close-form');
+    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg', actions: [submit] });
+    loadBulkCloseForm(group, body, modal, submit);
 }
 
-async function loadBulkCloseForm(group, body, modal) {
+async function loadBulkCloseForm(group, body, modal, submit) {
     const filters = collectFilters();
     const params = new URLSearchParams({ source: group.source, eventId: String(group.eventId) });
     if (filters.from) params.set('from', filters.from);
@@ -1469,18 +1479,20 @@ async function loadBulkCloseForm(group, body, modal) {
     } catch (error) {
         body.replaceChildren();
         body.appendChild(statusNote('error', error?.message || '載入受影響主機失敗'));
+        submit.remove();
         return;
     }
 
-    renderBulkCloseForm(body, group, preview, modal);
+    renderBulkCloseForm(body, group, preview, modal, submit);
 }
 
-function renderBulkCloseForm(body, group, preview, modal) {
+function renderBulkCloseForm(body, group, preview, modal, submit) {
     body.replaceChildren();
 
     const targets = preview.hosts.filter(h => !h.skipReason && h.dayCount > 0);
     const skipped = preview.hosts.filter(h => h.skipReason);
     const form = document.createElement('form');
+    form.id = 'bulk-close-form';
 
     // 期間：定案 6-2 要求「正在處理的使用者」看得到本次的邊界，不能只寫在說明裡
     const rangeNote = document.createElement('div');
@@ -1558,6 +1570,7 @@ function renderBulkCloseForm(body, group, preview, modal) {
     noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '原因（必填）';
     const noteInput = document.createElement('textarea');
+    noteInput.setAttribute('aria-label', '原因');
     noteInput.className = 'form-control form-control-sm mb-3';
     noteInput.rows = 3;
     noteInput.placeholder = '例：確認為週期性維護作業產生，非異常。';
@@ -1582,14 +1595,12 @@ function renderBulkCloseForm(body, group, preview, modal) {
         form.appendChild(autoApplyWrap);
     }
 
-    const submit = button('套用', { variant: 'primary', size: '', type: 'submit' });
     // 上限用總數判斷，不是本頁列出的筆數——列表被截斷不代表可以送出更多
     const overLimit = preview.totalDayCount > BULK_CLOSE_DAY_LIMIT;
     // 還沒選結論時不能套用；選了才啟用（對象為 0 或超過上限時一律停用）
     const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value; };
     statusSelect.addEventListener('change', syncSubmit);
     syncSubmit();
-    form.appendChild(submit);
 
     if (overLimit) {
         const limitNote = document.createElement('div');
@@ -1689,11 +1700,13 @@ function openWorkOrderModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入中…');
 
-    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg' });
-    loadWorkOrderForm(group, body, modal);
+    const submitBtn = button('建立交辦單', { variant: 'primary', size: null, type: 'submit', disabled: true });
+    submitBtn.setAttribute('form', 'wo-assign-form');
+    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg', actions: [submitBtn] });
+    loadWorkOrderForm(group, body, modal, submitBtn);
 }
 
-async function loadWorkOrderForm(group, body, modal) {
+async function loadWorkOrderForm(group, body, modal, submitBtn) {
     let users, groups;
     try {
         // 人選走派工人選端點（啟用且具 Handle，附看得到幾台／暫停／最近處理過）；
@@ -1712,10 +1725,11 @@ async function loadWorkOrderForm(group, body, modal) {
     } catch (error) {
         body.replaceChildren();
         body.appendChild(statusNote('error', error?.message || '載入資料失敗'));
+        submitBtn.remove();
         return;
     }
 
-    renderWorkOrderForm(body, group, users, groups, modal);
+    renderWorkOrderForm(body, group, users, groups, modal, submitBtn);
 }
 
 /** 交辦範圍由頁面篩選推導：有選主機→Hosts；否則有選主機群組→Groups；都沒有→All（payload 與畫面共用） */
@@ -1912,7 +1926,7 @@ function renderWorkOrderPreviewSummary(summaryWrap, preview) {
     }
 }
 
-function renderWorkOrderForm(body, group, users, groups, modal) {
+function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
     body.replaceChildren();
 
     const filters = collectFilters();
@@ -1925,6 +1939,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     let pendingFetch = null;
 
     const form = document.createElement('form');
+    form.id = 'wo-assign-form';
 
     // 1. 常駐說明（lf-hint）
     const hint = document.createElement('div');
@@ -1965,6 +1980,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     groupWrap.className = 'mb-3 d-none';
 
     const groupSelect = document.createElement('select');
+    groupSelect.setAttribute('aria-label', '使用者群組');
     groupSelect.className = 'form-select form-select-sm mb-2';
     for (const g of groups.filter(x => x.active)) {
         const option = document.createElement('option');
@@ -1983,6 +1999,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     splitLabel.className = 'lf-text-label';
     splitLabel.textContent = '分攤方式';
     const splitSelect = document.createElement('select');
+    splitSelect.setAttribute('aria-label', '分攤方式');
     splitSelect.className = 'form-select form-select-sm w-auto';
     for (const option of [
         { value: 'byLoad', label: '依現有負載（手上交辦少的人多分）' },
@@ -2057,6 +2074,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '說明（選填）';
     const noteInput = document.createElement('textarea');
+    noteInput.setAttribute('aria-label', '說明');
     noteInput.className = 'form-control form-control-sm mb-3';
     noteInput.rows = 2;
     form.append(noteLabel, noteInput);
@@ -2066,6 +2084,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     dueLabel.textContent = '預計完成日（選填）';
     const dueInput = document.createElement('input');
     dueInput.type = 'date';
+    dueInput.setAttribute('aria-label', '預計完成日');
     dueInput.className = 'form-control form-control-sm';
     // 預計完成日不可早於今天：change／blur 即時檢查，送出前再檢查一次（後端另有同一條防線）
     const dueError = document.createElement('div');
@@ -2131,11 +2150,8 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     notifyNowLabel.append(notifyNowCheck, document.createTextNode('立即通知處理人（不等摘要時刻）'));
     form.appendChild(notifyNowLabel);
 
-    // 8. 送出按鈕
-    const submitBtn = button('建立交辦單', { variant: 'primary', size: '', type: 'submit' });
-    form.appendChild(submitBtn);
-
     body.appendChild(form);
+    submitBtn.disabled = false;
 
     // ── 預覽與送出共用的組請求函式 ───────────────────────────────────────
     function buildWorkOrderPayload(page = 1) {

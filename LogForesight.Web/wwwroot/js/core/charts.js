@@ -98,6 +98,17 @@ export function refreshFonts() {
 }
 if (typeof window !== 'undefined') window.addEventListener(FONT_SCALE_EVENT, refreshFonts);
 
+/** 列印版面的寬度與畫面不同，Chart.js 不會自己察覺：進入與離開列印各重新量一次尺寸（沒載入 Chart.js 的頁面沒有圖表可量） */
+function resizeCharts() {
+    if (typeof Chart === 'undefined') return;
+    for (const chart of Object.values(Chart.instances ?? {})) chart.resize();
+}
+if (typeof window !== 'undefined') {
+    window.addEventListener('beforeprint', resizeCharts);
+    window.addEventListener('afterprint', resizeCharts);
+    window.matchMedia('print').addEventListener('change', resizeCharts);
+}
+
 function baseOptions({ drillTo, onDrill }) {
     const options = {
         responsive: true,

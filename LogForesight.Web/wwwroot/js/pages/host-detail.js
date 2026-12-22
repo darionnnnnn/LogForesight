@@ -51,7 +51,7 @@ async function load() {
     renderLoading(document.getElementById('host-issues'), 3);
 
     const [detail, user] = await Promise.all([
-        api.get(`/api/host-detail/${hostId}?days=${currentDays}`),
+        api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
         getCurrentUser()
     ]);
     currentUser = user;
@@ -815,6 +815,9 @@ function renderPrtgDevices(container, data) {
     }
 }
 
+/** 查無主機或無權限時整頁只留一塊說明 */
+const unavailablePage = { page: document.getElementById('host-detail'), backLink: { href: '/records', text: '返回問題查詢' } };
+
 // 切換時間軸天數：期間變了，時間軸與重點問題都要重取
 for (const dayButton of document.querySelectorAll('[data-days]')) {
     dayButton.addEventListener('click', () => {
@@ -826,7 +829,7 @@ for (const dayButton of document.querySelectorAll('[data-days]')) {
             other.classList.toggle('active', active);
             other.setAttribute('aria-pressed', String(active));
         }
-        guardLoad([document.getElementById('host-timeline'), document.getElementById('host-issues')], load);
+        guardLoad([document.getElementById('host-timeline'), document.getElementById('host-issues')], load, unavailablePage);
     });
 }
 
@@ -834,4 +837,4 @@ guardLoad([
     document.getElementById('host-timeline'),
     document.getElementById('host-issues'),
     document.getElementById('host-prtg')
-], load);
+], load, unavailablePage);
