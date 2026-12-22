@@ -119,7 +119,7 @@ public class RiskReportServiceTests
 
         var draft = await service.PrepareAsync(MakeRecord(issue), new List<EventLogEntryData>());
 
-        Assert.Contains("PRTG量值／期間說明（原始 finding；不代表跨來源確認）：兩小時可用空間均值 4.2%", draft.Content);
+        Assert.Contains("PRTG量值／期間說明（原始判定；不代表跨來源確認）：兩小時可用空間均值 4.2%", draft.Content);
         Assert.Contains("UTC 時間：[2026-10-05T08:00:00.0000000+00:00,2026-10-05T10:00:00.0000000+00:00)", draft.Content);
         Assert.Contains("主機身分：已確認（host-id:17）", draft.Content);
         Assert.Contains("資源身分：未確認", draft.Content);

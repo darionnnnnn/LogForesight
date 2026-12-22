@@ -630,7 +630,7 @@ public class PrtgBackfillService : IPrtgBackfillTail
                 operation.Checkpoint();
                 var store = _backend.PrtgStore();
                 var fetch = PrtgFetchService.Create(run.Client, _backend, store, run.Settings, console, guard: null);
-                console.WriteLine($"開始指定主機 PRTG 數值回填（{from:yyyy-MM-dd}～{to:yyyy-MM-dd}，主機 {hostIds.Count} 台）；不回填狀態、不補派歷史 finding。");
+                console.WriteLine($"開始指定主機 PRTG 數值回填（{from:yyyy-MM-dd}～{to:yyyy-MM-dd}，主機 {hostIds.Count} 台）；不回填狀態、不補派歷史問題。");
                 success = await PrtgBackfillRunner.RunValuesForHostsAsync(
                     fetch, from, to, hostIds, run.Settings.PrtgFetchConcurrency,
                     run.Settings.PrtgSensorTypeWhitelist, store, console, operation.Token,

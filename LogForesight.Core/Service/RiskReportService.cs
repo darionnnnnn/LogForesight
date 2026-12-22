@@ -567,7 +567,7 @@ public class RiskReportService
             if (!string.IsNullOrWhiteSpace(detail) && !ContainsCredentialAssignment(detail))
             {
                 sb.AppendLine();
-                sb.Append($"  PRTG量值／期間說明（原始 finding；不代表跨來源確認）：{detail}");
+                sb.Append($"  PRTG量值／期間說明（原始判定；不代表跨來源確認）：{detail}");
             }
 
             var proof = i.SourceObservations?.FirstOrDefault(e => e.SourceKind == SourceEvidenceKind.Prtg)?.BoundedCopy();
