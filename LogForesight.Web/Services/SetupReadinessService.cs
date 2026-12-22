@@ -113,7 +113,8 @@ public class SetupReadinessService
 
     private const string DispatchStepId = "dispatch";
 
-    /// <summary>「處理人員與派工」的完成條件：<see cref="DispatchReadinessService"/> 的這三項都通過。</summary>
+    /// <summary>「處理人員與派工」的完成條件：<see cref="DispatchReadinessService"/> 的這三項都通過，而且不是每台主機都沒有群組
+    /// （全部未分組時沒有主機群組可判定，「主機群組都有派工池看得到」會成立，但派工池其實一台都看不到）。</summary>
     private static readonly FrozenSet<string> DispatchItemIds =
         new[] { "no-pool", "host-group-no-pool", "auto-dispatch-off" }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -289,6 +290,7 @@ public class SetupReadinessService
     {
         var settings = _settings.Get();
         var allHosts = _hosts.GetAll();
+        var activeHosts = allHosts.Count(h => h.Active && h.MergedInto == null);
         var scheduleOptions = _scheduleOptions.Get();
         var prtgSync = _prtgSyncStatus.GetOrNull();
 
@@ -313,7 +315,7 @@ public class SetupReadinessService
             ScheduleEnabled = scheduleOptions.Enabled,
             ScheduleConfigured = scheduleOptions.Enabled && (scheduleOptions.Windows?.Count ?? 0) > 0,
             DispatchMissing = new(() => _dispatch.Evaluate().Items
-                .Where(i => DispatchItemIds.Contains(i.Id) && !i.Passed).ToList())
+                .Where(i => !i.Passed && (DispatchItemIds.Contains(i.Id) || (i.Id == "host-no-group" && i.Affected == activeHosts))).ToList())
         };
     }
 

@@ -212,6 +212,27 @@ public class ReportAnalyticsTests : IDisposable
         Assert.True(eff.Buckets.Sum(b => b.Total) > 0 && eff.UnresolvedTotal > 0);
     }
 
+    /// <summary>撤回結案會把逐日列改回處理中、之後再結案：報表看的是目前狀態，每個主機日只算一次</summary>
+    [Fact]
+    public void 處理成效_結案後撤回再結案_不重複計數()
+    {
+        var host = AddHost("H1");
+        var issue = Issue("disk", 7);
+        Rec(host, D0, "高", issue);
+        (int Total, int Resolved, int InProgress, int Unresolved) Now()
+        {
+            var eff = MakeRig().Effectiveness.Get(D0, PeriodTo);
+            return (eff.Buckets.Sum(b => b.Total), eff.Buckets.Sum(b => b.Resolved), eff.Buckets.Sum(b => b.InProgress), eff.UnresolvedTotal);
+        }
+
+        Mark(host, D0, issue, IssueHandlingStatuses.FalsePositive);
+        Assert.Equal((1, 1, 0, 0), Now());
+        Mark(host, D0, issue, IssueHandlingStatuses.InProgress);
+        Assert.Equal((1, 0, 1, 1), Now());
+        Mark(host, D0, issue, IssueHandlingStatuses.Resolved);
+        Assert.Equal((1, 1, 0, 0), Now());
+    }
+
     [Fact]
     public void 處理成效_週數依起日而定_桶涵蓋整段期間()
     {

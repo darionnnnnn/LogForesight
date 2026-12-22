@@ -1625,7 +1625,7 @@ export function checkboxList(container, items, emptyHint, options) {
     let filterInput = null;
     if (filterable) {
         filterInput = document.createElement('input');
-        filterInput.type = 'text';
+        filterInput.type = 'search';   // 篩選不是資料：關閉視窗時不算「尚未儲存」
         filterInput.className = 'form-control form-control-sm mb-2';
         filterInput.placeholder = '輸入文字篩選…';
         filterInput.setAttribute('aria-label', '篩選清單');

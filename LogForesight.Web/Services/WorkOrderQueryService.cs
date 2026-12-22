@@ -912,7 +912,7 @@ public class WorkOrderQueryService
         dto.ReturnedMembers = hs.ReturnedMembers;
         dto.Severity = hs.Severity?.ToString();
         dto.Critical = hs.Critical;
-        dto.DueDate = o.DueDate;
+        dto.DueDate = hs.ShownDue;
         dto.CreatedAt = o.CreatedAt;
         dto.LastAppendedAt = o.LastAppendedAt;
         dto.LastReplyAt = o.LastReplyAt;
@@ -940,10 +940,11 @@ public class WorkOrderQueryService
     /// 主機統計類（Active…Todo、NewToday）是不重複主機數；ReturnedMembers、OverdueMembers、DueSoonMembers 是成員（案件）數。
     /// </summary>
     /// <param name="EarliestDue">進行中且處理中成員的最早期限；沒有時退回單本身的期限（進行中的單）；都沒有為 null（排序時排最後）</param>
+    /// <param name="ShownDue">畫面上的期限，見 <see cref="ShownDueOf"/></param>
     /// <param name="Severity">單內進行中成員最近一次出現的最高嚴重度（已正規化）；推導不到為 null</param>
     private readonly record struct OrderFacts(
         int Active, int Total, int Recurrence, int PriorDismissal, int Observing, int Expired, int Todo,
-        int NewToday, int ReturnedMembers, int OverdueMembers, int DueSoonMembers, DateTime? EarliestDue,
+        int NewToday, int ReturnedMembers, int OverdueMembers, int DueSoonMembers, DateTime? EarliestDue, DateTime? ShownDue,
         IssueSeverity? Severity, bool Critical,
         int Replyable, int NewTodayMembers, int RecurrenceMembers, int ExpiredMembers);
 
@@ -1003,6 +1004,7 @@ public class WorkOrderQueryService
                 OverdueMembers: members.Count(c => WorkOrderQueries.IsOverdue(c, today)),
                 DueSoonMembers: members.Count(c => WorkOrderQueries.IsDueSoon(c, today)),
                 EarliestDue: EarliestDueOf(o, members),
+                ShownDue: ShownDueOf(o, members, today),
                 Severity: sev?.Severity, Critical: sev?.Critical ?? false,
                 Replyable: replyable.GetValueOrDefault(o.WorkOrderId),
                 NewTodayMembers: members.Count(c => c.CreatedAt.Date == today.Date),
@@ -1010,6 +1012,18 @@ public class WorkOrderQueryService
                 ExpiredMembers: members.Count(c => IssueHandlingStatuses.IsObservationExpired(c.Status, c.DueDate, today)));
         }
         return result;
+    }
+
+    /// <summary>
+    /// 畫面上的期限：單的期限（處理人改得到的就是它）。單的期限已過、而進行中成員都帶著更晚的期限時（續掛的成員自續掛日起算、
+    /// 觀察中的成員是觀察到期日），改顯示成員最早的期限——否則會看到「期限已過」卻「逾期 0 件」。
+    /// </summary>
+    private static DateTime? ShownDueOf(WorkOrder o, List<IssueCase> activeMembers, DateTime today)
+    {
+        if (o.ClosedAt != null || o.DueDate == null || o.DueDate.Value.Date >= today.Date) return o.DueDate;
+        if (activeMembers.Count == 0 || activeMembers.Any(c => c.DueDate == null)) return o.DueDate;
+        var earliest = activeMembers.Min(c => c.DueDate!.Value.Date);
+        return earliest > o.DueDate.Value.Date ? earliest : o.DueDate;
     }
 
     /// <summary>最早期限：進行中且處理中成員的最早期限；沒有就退回進行中單本身的期限（單結案了為 null）</summary>

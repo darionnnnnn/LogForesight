@@ -6,6 +6,7 @@
 import { api } from '../core/api.js';
 import { renderTable, renderLoading, renderEmpty, renderError, toast, confirmAction, withBusy, bindTabs, checkboxList, button, guardLoad, renderPagination } from '../core/ui.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { formatNumber, statusBadge } from '../core/format.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { compareText } from '../core/collation.js';
@@ -728,6 +729,7 @@ document.getElementById('current-members-remove').addEventListener('click', asyn
         await api.post(`/api/admin/host-groups/${membersState.groupId}/members/remove`, { hostIds });
         toast(`已移出 ${formatNumber(hostIds.length)} 台主機`, 'success');
         selectedCurrent.clear();
+        clearModalGuard(document.getElementById('members-modal'));   // 已存檔、視窗還開著：關閉時不再問要不要放棄
         await loadCurrentMembers(membersState.groupId, currentMembers.page);
         await guardLoad(groupLoadContainers(), load);   // 群組清單的主機數要跟著更新
     } catch {

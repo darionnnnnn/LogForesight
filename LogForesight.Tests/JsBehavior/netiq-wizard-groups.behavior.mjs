@@ -60,7 +60,7 @@ class El {
 
 const SUBNET = { cidr: '10.1.2.0/24', hosts: [{ ipAddress: '10.1.2.11' }] };
 
-function load({ hostGroups = [], userGroups = [], put = async () => { } } = {}) {
+function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], put = async () => { } } = {}) {
     const byId = new Map();
     const el = id => byId.get(id) ?? byId.set(id, new El('div')).get(id);
     const spy = { errors: [], posts: [], puts: [], toasts: [] };
@@ -77,7 +77,7 @@ function load({ hostGroups = [], userGroups = [], put = async () => { } } = {}) 
         Option: function (text, value, _def, selected) { return Object.assign(new El('option'), { isOption: true, _text: text, _value: value, selected: Boolean(selected) }); },
         api: {
             get: async url => { assert.equal(url, '/api/admin/access'); return { hostGroups, userGroups }; },
-            post: async (url, body) => { spy.posts.push(body); return { importedCount: 1, groupCount: 1, ungroupedCount: 0, added: 1, updated: 0, revived: 0, assignedGroupIds: [31] }; },
+            post: async (url, body) => { spy.posts.push(body); return { importedCount: 1, groupCount: 1, ungroupedCount: 0, added: 1, updated: 0, revived: 0, assignedGroupIds }; },
             put: async (url, body) => { spy.puts.push({ url, body }); return put(url); }
         },
         checkboxList: (container, items) => container.replaceChildren(...items.map(i => Object.assign(new El('input'), { _value: String(i.id), checked: i.checked, label: i.label }))),
@@ -155,6 +155,14 @@ const cases = {
         assert.equal(page.spy.posts.length, 1);
         assert.equal(page.spy.puts.length, 0);
         assert.match(page.done.textContent, /下一步：設定群組授權/);
+    },
+    async checkedGroupsWithoutHostGroupAreExplained() {
+        const page = load({ userGroups: USERS, assignedGroupIds: [] });
+        await page.render();
+        page.access()[0].checked = true;
+        await page.submit();
+        assert.equal(page.spy.puts.length, 0);
+        assert.match(page.done.textContent, /沒有授權使用者群組「維運」：這批主機都沒有分組/);
     },
     async grantFailureSaysImportedButNotGranted() {
         const page = load({ userGroups: USERS, put: async url => { if (url.endsWith('/8')) throw new Error('x'); } });

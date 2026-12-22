@@ -418,6 +418,8 @@ public class SetupWizardV2Tests : IDisposable
     [InlineData("沒有處理人", "no-pool")]
     [InlineData("全部暫停接單", "no-pool")]
     [InlineData("處理人看不到主機", "host-group-no-pool")]
+    [InlineData("主機全部沒有群組", "host-no-group")]
+    [InlineData("只有部分主機沒有群組", null)]
     [InlineData("自動派工關閉", "auto-dispatch-off")]
     public void 派工步驟_三項都通過才完成_缺項帶既有的說明與連結(string situation, string? missingId)
     {
@@ -427,6 +429,8 @@ public class SetupWizardV2Tests : IDisposable
             case "沒有處理人": handler.Active = false; _users.Upsert(handler); break;
             case "全部暫停接單": handler.DispatchPaused = true; _users.Upsert(handler); break;
             case "處理人看不到主機": _groupAccess.SetForUserGroup(pool.GroupId, Array.Empty<long>()); break;
+            case "主機全部沒有群組": _hosts.Upsert(new WebHost { HostId = _hosts.GetAll().Single().HostId, HostName = "H1", Active = true }); break;
+            case "只有部分主機沒有群組": _hosts.Upsert(new WebHost { HostName = "H2", Active = true }); break;
             case "自動派工關閉": _settings.Update(s => s.AutoDispatchEnabled = false); break;
         }
 
