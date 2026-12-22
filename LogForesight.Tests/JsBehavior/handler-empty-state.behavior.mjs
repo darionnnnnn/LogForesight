@@ -162,10 +162,16 @@ const cases = {
     emptyStatesUseSlashCircleIcon() {
         const icons = [];
         const renderEmpty = (container, opts) => icons.push(opts.icon);
-        const body = `${extract('function renderNoHandleCapability')}\n${extract('function renderSelfOnly')}\nreturn { renderNoHandleCapability, renderSelfOnly };`;
-        const fns = new Function('renderEmpty', 'linkButton', 'appUrl', body)(renderEmpty, () => dom.newElement('a'), p => p);
-        fns.renderNoHandleCapability({});
-        fns.renderSelfOnly({}, null);
+        const nodes = new Map(['handler-wo-filters', 'handler-caliber-note'].map(id => [id, dom.newElement('div')]));
+        const doc = { getElementById: id => nodes.get(id) ?? null };
+        const body = `${extract('function hideListControls')}\n${extract('function renderNoHandleCapability')}\n${extract('function renderSelfOnly')}\nreturn { renderNoHandleCapability, renderSelfOnly };`;
+        const fns = new Function('renderEmpty', 'linkButton', 'appUrl', 'document', body)(renderEmpty, () => dom.newElement('a'), p => p, doc);
+        const hidden = () => [...nodes.values()].map(n => n.classList.contains('d-none'));
+        for (const show of [() => fns.renderNoHandleCapability({}), () => fns.renderSelfOnly({}, null)]) {
+            nodes.forEach(n => n.classList.remove('d-none'));
+            show();
+            assert.deepEqual(hidden(), [true, true], '沒有清單可看時，篩選列與口徑說明一起收起');
+        }
         assert.deepEqual(icons, ['slash-circle', 'slash-circle']);
     },
 

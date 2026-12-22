@@ -171,6 +171,7 @@ async function load() {
 
 /** 自己的角色沒有處理能力：交辦單只會派給有處理能力的人，這頁因此不會有內容 */
 function renderNoHandleCapability(container) {
+    hideListControls();
     renderEmpty(container, {
         title: '你的角色沒有處理能力',
         hint: '交辦單只會派給有處理能力的人，所以這裡不會有內容。需要處理交辦時，請管理者調整你的群組角色。',
@@ -178,8 +179,14 @@ function renderNoHandleCapability(container) {
     });
 }
 
+/** 沒有清單可看時，篩選列與數字口徑說明也沒有作用，一起收起來 */
+function hideListControls() {
+    for (const id of ['handler-wo-filters', 'handler-caliber-note']) document.getElementById(id)?.classList.add('d-none');
+}
+
 /** 無權檢視他人處理人頁：說明原因並帶回自己的交辦 */
 function renderSelfOnly(container, user) {
+    hideListControls();
     renderEmpty(container, {
         title: '只能檢視自己的交辦',
         hint: '其他處理人的交辦單只有管理者看得到。',
