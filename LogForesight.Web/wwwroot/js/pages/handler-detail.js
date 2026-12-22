@@ -40,6 +40,7 @@ const root = document.getElementById('handler-detail');
 const userId = Number(root.dataset.userId);
 
 const kpiEl = document.getElementById('handler-kpi');
+const caliberEl = document.getElementById('handler-caliber-note');
 const casesEl = document.getElementById('handler-cases');
 const daysEl = document.getElementById('handler-days');
 const ordersEl = document.getElementById('handler-wo-list');
@@ -325,7 +326,10 @@ function stockLine(data) {
 }
 
 function renderKpi(data) {
-    kpiEl.replaceChildren(...[todoSentence(data), todayLine(data), stockLine(data)].filter(Boolean));
+    // 自己的頁沒有任何進行中的單：數字全是 0、口徑說明也沒有對象，不畫，讓清單區的說明排在最前面
+    const nothingAssigned = isSelf && !(data.activeWorkOrders > 0);
+    caliberEl.classList.toggle('d-none', nothingAssigned);
+    kpiEl.replaceChildren(...(nothingAssigned ? [] : [todoSentence(data), todayLine(data), stockLine(data)].filter(Boolean)));
 }
 
 /** 標記橫幅文字：已知值回「只看：…」，未知或沒有回 null */
@@ -663,7 +667,13 @@ function renderOrdersEmpty() {
         renderEmpty(ordersEl, { title: '尚未被授權任何主機', hint: '請聯絡系統管理員為你設定主機群組授權。' });
         return;
     }
-    renderEmpty(ordersEl, { title: '目前沒有被指派的工作', hint: '目前沒有進行中的交辦單；可前往總覽儀表板查看最新狀況。' });
+    renderNoAssignment('目前沒有進行中的交辦單；可前往總覽儀表板查看最新狀況。');
+    showVisibleIssuesInEmpty(emptyHintGuard.next());
+}
+
+/** 沒有被指派的工作：說明加「前往總覽儀表板」連結 */
+function renderNoAssignment(text) {
+    renderEmpty(ordersEl, { title: '目前沒有被指派的工作', hint: text });
     const link = document.createElement('a');
     link.href = appUrl('/');
     link.textContent = '前往總覽儀表板';
@@ -671,12 +681,11 @@ function renderOrdersEmpty() {
     actionEl.className = 'mt-2';
     actionEl.appendChild(link);
     ordersEl.firstElementChild.appendChild(actionEl);
-    showVisibleIssuesInEmpty(emptyHintGuard.next());
 }
 
 /**
  * 空狀態第三分支補充：沒有交辦單，但可見範圍內仍有未處理問題時，改寫成「你可以看到的主機目前有 N 個未處理問題（影響 M 台）」
- * 並連到問題查詢；N 為 0 或取不到時維持原文。數字取儀表板摘要的 issueTodo（同一口徑，不另寫查詢），期間用儀表板的設定。
+ * 並附主要按鈕「查看未處理問題」；N 為 0 或取不到時各自明講（取不到不能讓人以為沒有問題）。數字取儀表板摘要的 issueTodo（同一口徑，不另寫查詢），期間用儀表板的設定。
  */
 async function showVisibleIssuesInEmpty(seq) {
     let data;
@@ -684,21 +693,25 @@ async function showVisibleIssuesInEmpty(seq) {
         const days = Number(safeStorage.get('lf.dashboard.days')) || 7;
         data = await api.get(`/api/dashboard/summary?days=${days}`, { silent: true });
     } catch {
-        return;   // 補充資訊：取不到就維持原文
+        if (emptyHintGuard.isCurrent(seq)) renderNoAssignment('暫時取不到未處理問題的數量；可前往總覽儀表板查看。');
+        return;
     }
     if (!emptyHintGuard.isCurrent(seq)) return;
     const open = data?.issueTodo?.openIssueCount ?? 0;
-    if (open <= 0) return;
+    if (open <= 0) {
+        renderNoAssignment('你可以看到的主機目前沒有未處理問題。');
+        return;
+    }
 
     const hosts = data.issueTodo.affectedHostCount ?? 0;
     renderEmpty(ordersEl, {
         title: `你可以看到的主機目前有 ${formatNumber(open)} 個未處理問題（影響 ${formatNumber(hosts)} 台）`,
         hint: '目前沒有指派給你的交辦單；可到問題查詢看看有哪些問題。'
     });
-    const link = document.createElement('a');
     // 三級嚴重度全帶、期間同儀表板：與儀表板「未處理問題」卡落在同一份清單
-    link.href = appUrl(recordsUrl({ view: 'issue', statuses: 'open', riskLevels: '高,中,低', from: data.from, to: data.to }));
-    link.textContent = '查看未處理問題';
+    const href = appUrl(recordsUrl({ view: 'issue', statuses: 'open', riskLevels: '高,中,低', from: data.from, to: data.to }));
+    const link = linkButton('查看未處理問題', href, { variant: 'primary' });
+    link.classList.add('lf-touch-36');
     const actionEl = document.createElement('div');
     actionEl.className = 'mt-2';
     actionEl.appendChild(link);

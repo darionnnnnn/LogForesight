@@ -29,6 +29,7 @@ public sealed class WorkOrderP2BehaviorTests
     [InlineData("todaySummaryShowsSentenceAndOnlyNonZeroTags")]
     [InlineData("todayFiveFiltersStayClickable")]
     [InlineData("stockLineKeepsEveryCountAndRecurrenceLinkOnlyWhenPositive")]
+    [InlineData("summaryHiddenOnOwnPageWithoutOrders")]
     [InlineData("flagBannerShowsForKnownFlagAndClearDropsIt")]
     [InlineData("flagBannerHiddenWithoutFlagOrWithUnknownFlag")]
     [InlineData("overdueSingleShowsAlertTextInList")]

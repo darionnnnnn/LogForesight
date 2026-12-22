@@ -91,7 +91,7 @@ function handlerEnv({ search = '', status = 'todo' } = {}) {
 }
 
 /** 摘要區（句子、今天的標籤、存量行）：切出 production 的繪製函式 */
-function handlerSummaryView() {
+function handlerSummaryView({ isSelf = false } = {}) {
     const { dom, roleText } = env();
     const { metaLine } = loadElements(dom);
     const root = dom.newElement('div');
@@ -101,10 +101,11 @@ function handlerSummaryView() {
         ...['todoSentence', 'flagLink', 'todayTags', 'todayLine', 'stockLine', 'renderKpi']
             .map(name => extract(handlerSource, `function ${name}(`))
     ].join('\n');
-    const render = new Function('document', 'userId', 'kpiEl', 'roleText', 'metaLine', 'formatNumber', 'appUrl', 'applyFlag',
-        `${source}\nreturn renderKpi;`)(document, 9, root, roleText, metaLine, n => String(n), p => p, (...args) => applied.push(args));
+    const caliber = dom.newElement('p');
+    const render = new Function('document', 'userId', 'kpiEl', 'caliberEl', 'isSelf', 'roleText', 'metaLine', 'formatNumber', 'appUrl', 'applyFlag',
+        `${source}\nreturn renderKpi;`)(document, 9, root, caliber, isSelf, roleText, metaLine, n => String(n), p => p, (...args) => applied.push(args));
     return {
-        root, applied, render,
+        root, caliber, applied, render,
         sentence: () => root.children[0],
         stock: () => root.children.at(-1),
         chips: () => findAll(root, n => n.tagName === 'A' && n.className.includes('lf-chip')),
@@ -266,6 +267,21 @@ const cases = {
         assert.equal(findAll(h.stock(), n => n.tagName === 'A').length, 0, '0 件復發不可點');
         h.render({ recurrenceHosts: 1 });
         assert.equal(findAll(h.stock(), n => n.tagName === 'A')[0].textContent, '復發 1 件');
+    },
+
+    // 自己的頁沒有任何進行中的單：數字與口徑說明不佔第一屏
+    summaryHiddenOnOwnPageWithoutOrders() {
+        const own = handlerSummaryView({ isSelf: true });
+        own.render({ activeWorkOrders: 0 });
+        assert.equal(own.root.children.length, 0);
+        assert.ok(hidden(own.caliber));
+        own.render({ activeWorkOrders: 1 });
+        assert.equal(own.root.children.length, 2, '句子與存量行');
+        assert.ok(!hidden(own.caliber));
+        const other = handlerSummaryView();
+        other.render({ activeWorkOrders: 0 });
+        assert.equal(other.root.children.length, 2, '看別人的頁照常顯示 0');
+        assert.ok(!hidden(other.caliber));
     },
 
     // ── 5. 篩選橫幅 ──────────────────────────────────────────────────────────
