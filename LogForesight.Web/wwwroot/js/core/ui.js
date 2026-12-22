@@ -1428,11 +1428,23 @@ export function renderError(container, { message = '載入失敗，請再試一�
  * 失敗狀態附「重試」鈕（回饋第 45 輪 B7）：載入失敗的下一步過去只有「請重新整理頁面」，
  * 而整頁重載會丟掉使用者已經設好的篩選條件。重試只重跑同一段載入流程，先回到骨架狀態
  * 再跑——否則按下去畫面毫無變化，使用者無從判斷有沒有反應。
+ *
+ * page（詳情頁的整頁容器）：404 或 403 代表整頁沒有東西可看，整頁只留一塊說明與返回出口。
+ * 原內容收進隱藏的容器而不是移除，晚到的請求寫得進去、畫面不會再出現；主要請求要帶 silent，
+ * 404／403 才不會另跳提示，其他錯誤的提示由這裡補上。
  */
-export async function guardLoad(containers, fn, { backLink } = {}) {
+export async function guardLoad(containers, fn, { backLink, page } = {}) {
     try {
         return await fn();
     } catch (error) {
+        if (page) {
+            if (error?.status === 404 || error?.status === 403) {
+                renderPageUnavailable(page, error, backLink);
+                console.error('[load]', error);
+                return undefined;
+            }
+            if (typeof error?.status === 'number' && error.status !== 401) toast(error.message, 'danger');
+        }
         // 404 與其他失敗要分開講（體檢 M1）：「請重新整理再試」對「這筆不存在」永遠不會成功，
         // 是誤導。後端一律回可直接顯示的中文（如「找不到這個使用者，可能已被刪除。」），
         // 過去被一視同仁的文案吞掉、只剩幾秒就消失的 toast。
@@ -1465,7 +1477,7 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
                 if (notFound && backLink) container.appendChild(backLinkNode(backLink));
                 // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
                 // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink }));
+                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink, page }));
             } else {
                 container.replaceChildren();
             }
@@ -1475,6 +1487,21 @@ export async function guardLoad(containers, fn, { backLink } = {}) {
         console.error('[load]', error);
         return undefined;
     }
+}
+
+/** 整頁換成一塊「找不到／無法檢視」說明；沒有重試（再試也不會成功） */
+function renderPageUnavailable(page, error, backLink) {
+    const stash = document.createElement('div');
+    stash.className = 'd-none';
+    stash.append(...page.childNodes);
+    const panel = document.createElement('div');
+    renderEmpty(panel, {
+        title: error.status === 404 ? '找不到資料' : '無法檢視',
+        hint: error.message,
+        icon: 'exclamation-triangle'
+    });
+    if (backLink) panel.appendChild(backLinkNode(backLink));
+    page.replaceChildren(stash, panel);
 }
 
 /**

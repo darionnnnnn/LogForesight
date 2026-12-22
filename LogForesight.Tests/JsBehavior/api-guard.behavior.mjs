@@ -62,6 +62,24 @@ function envelope(status, body) {
 const failure = (status, message) => envelope(status, { success: false, error: { code: 'x', message } });
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
+/** 整頁容器＋兩張卡片；回傳頁面與卡片 */
+function makePage() {
+    const page = dom.newElement('div');
+    const main = dom.newElement('div');
+    const other = dom.newElement('div');
+    other.textContent = '另一張卡片';
+    page.append(main, other);
+    dom.body.appendChild(page);
+    return { page, main, other };
+}
+
+/** 畫面上看得到的文字（略過 d-none 子樹） */
+function visibleText(node) {
+    if (node.classList.contains('d-none')) return '';
+    return node.children.length ? node.children.map(visibleText).join('') : node.textContent;
+}
+const hasRetry = node => node.find(n => n.tagName === 'BUTTON' && n.textContent.includes('重試')) !== null;
+
 /** layout.js 的 init 與側欄失敗畫面，其餘啟動動作換替身 */
 function makeLayoutInit(getUser) {
     const source = fs.readFileSync(new URL('../../LogForesight.Web/wwwroot/js/core/layout.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -128,6 +146,32 @@ const cases = {
         await ui.guardLoad(container, async () => { throw new Error('boom'); });
         assert(container.textContent.includes('請按重試；持續失敗請聯絡系統管理員。'), container.textContent);
     },
+    async 整頁找不到資料只留一塊說明() {
+        for (const [status, title] of [[404, '找不到資料'], [403, '無法檢視']]) {
+            const { page, main, other } = makePage();
+            globalThis.fetch = async () => failure(status, '伺服器的說明');
+            const toastsBefore = dom.toasts.length;
+            await ui.guardLoad(main, () => api.get('/api/x', { silent: true }), { page, backLink: { href: '/records', text: '返回問題查詢' } });
+            const text = visibleText(page);
+            assert(text.includes(title) && text.split('伺服器的說明').length === 2, `${status}：${text}`);
+            assert(text.includes('返回問題查詢') && !text.includes('另一張卡片'), `${status}：${text}`);
+            assert(!hasRetry(page), `${status} 不給重試`);
+            assert(dom.toasts.length === toastsBefore, `${status} 不另跳提示`);
+            // 之後才完成的請求寫回卡片或取消隱藏，畫面仍只有整頁說明
+            other.textContent = '晚到的內容';
+            other.classList.remove('d-none');
+            assert(!visibleText(page).includes('晚到的內容'), `${status}：晚到的內容不得出現`);
+        }
+    },
+    async 整頁容器遇到其他錯誤仍可重試且保留其他卡片() {
+        const { page, main } = makePage();
+        globalThis.fetch = async () => failure(500, '伺服器忙碌');
+        await ui.guardLoad(main, () => api.get('/api/x', { silent: true }), { page });
+        assert(hasRetry(main), '500 仍有重試');
+        assert(visibleText(page).includes('另一張卡片'), '其他卡片保留');
+        assert(dom.toasts.length === 1, `仍有一則提示，實際 ${dom.toasts.length}`);
+    },
+
     async 登入逾期401把拒絕原因記下且登入頁只讀一次() {
         globalThis.sessionStorage = fakeSessionStorage();
         const { takeSessionNotice } = await import('../../LogForesight.Web/wwwroot/js/core/session-notice.js');
