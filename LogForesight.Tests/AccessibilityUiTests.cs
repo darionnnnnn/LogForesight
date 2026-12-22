@@ -375,4 +375,39 @@ public class AccessibilityUiTests
         var luminance = 0.2126 * Channel(0) + 0.7152 * Channel(1) + 0.0722 * Channel(2);
         Assert.True(1.05 / (luminance + 0.05) >= 3, $"#{color} 對白底對比不足");
     }
+
+    /// <summary>說明鈕的名稱由 helpIcon／initHelpPopovers 統一補；輸入欄要自己帶標籤（只有 placeholder 不算名稱）。</summary>
+    [Fact]
+    public void 頁面的輸入欄都有名稱()
+    {
+        var problems = new List<string>();
+        var total = 0;
+        foreach (var file in AllViews())
+        {
+            var text = Regex.Replace(File.ReadAllText(file), @"@\*.*?\*@", string.Empty, RegexOptions.Singleline);
+            var fors = Regex.Matches(text, @"<label\b[^>]*\bfor=""([^""]+)""").Select(m => m.Groups[1].Value).ToHashSet();
+            var wrapping = Regex.Matches(text, @"<label\b.*?</label>", RegexOptions.Singleline).ToList();
+            foreach (Match m in Regex.Matches(text, @"<(input|select|textarea)\b[^>]*>", RegexOptions.Singleline))
+            {
+                if (m.Value.Contains("type=\"hidden\"")) continue;
+                total++;
+                if (m.Value.Contains("aria-label") || m.Value.Contains("title=\"")) continue;
+                var id = Regex.Match(m.Value, @"\bid=""([^""]+)""");
+                if (id.Success && fors.Contains(id.Groups[1].Value)) continue;
+                if (wrapping.Any(l => m.Index > l.Index && m.Index < l.Index + l.Length)) continue;
+                problems.Add($"{Path.GetFileName(file)}: {m.Value}");
+            }
+        }
+
+        Assert.True(total >= 50, $"只掃到 {total} 個輸入欄，正規式可能失準");
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    [Fact]
+    public void 全情境版面檢查包含控制項名稱()
+    {
+        var json = File.ReadAllText(Path.Combine(FindRepoRoot(), "LogForesight.Tests", "tools", "ui-global-asserts.json"));
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Contains(doc.RootElement.EnumerateArray(), e => e.GetProperty("name").GetString() == "控制項名稱");
+    }
 }

@@ -903,6 +903,7 @@ async function showDetail(runId, retryBody = null) {
     filterWrap.className = 'd-flex justify-content-end mb-2';
     const levelSelect = document.createElement('select');
     levelSelect.className = 'form-select form-select-sm lf-w-lg';
+    levelSelect.setAttribute('aria-label', '紀錄等級');
     // 預設「重要紀錄」：執行輸出（Logger=Output）量大，預設隱藏，只看里程碑／警告／錯誤
     for (const [value, text] of [['important', '重要紀錄'], ['', '全部（含執行輸出）'], ['Warn', 'Warn 以上'], ['Error', 'Error 以上']]) {
         const option = document.createElement('option');
@@ -1275,6 +1276,7 @@ function renderScheduleWindows(containerId = 'schedule-windows', windowsList = s
         // （「上午 01:00」＋時鐘圖示）比固定值寬，寫死 px 會把數字裁掉。
         start.className = 'form-control form-control-sm lf-time-input';
         start.value = window_.start;
+        start.setAttribute('aria-label', `窗口 ${index + 1} 開始時間`);
         start.disabled = !canMaintainSchedule;
         start.addEventListener('change', () => { window_.start = start.value; });
 
@@ -1286,6 +1288,7 @@ function renderScheduleWindows(containerId = 'schedule-windows', windowsList = s
         end.type = 'time';
         end.className = 'form-control form-control-sm lf-time-input';
         end.value = window_.end;
+        end.setAttribute('aria-label', `窗口 ${index + 1} 結束時間`);
         end.disabled = !canMaintainSchedule;
         end.addEventListener('change', () => { window_.end = end.value; });
 

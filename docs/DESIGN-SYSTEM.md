@@ -187,6 +187,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - [ ] 1280 與 1920 截圖：畫面上最醒目的是風險訊號，不是按鈕或裝飾；寬螢幕沒有大片無意義空白
 - [ ] hover 只變色與陰影、不位移；prefers-reduced-motion 生效；列印樣式存活（佐證層與收合區印出）
 
+- 每個控制項都有可及名稱：說明鈕由 `helpIcon`／`initHelpPopovers` 補「說明：{標題或旁邊的欄位名}」，不逐一標記；輸入欄有可見標籤或 `aria-label`（placeholder 不算）；`renderTable` 列內的按鈕與勾選框名稱自動帶該列名稱，畫面文字不變（`ui-global-asserts.json` 每個情境檢查）。
 - 版面第一個可聚焦元素是「跳到主要內容」（取得焦點才出現），只移焦點、不改網址；未勾選的核取框／單選框框線用 `--lf-gray-500`（對白底 ≥3:1）。
 
 ## 6a. 視窗高度驅動的版面（詳見 docs/archive/FEEDBACK-10-PLAN.md §5）

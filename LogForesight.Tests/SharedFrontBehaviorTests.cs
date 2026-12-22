@@ -24,6 +24,12 @@ public class SharedFrontBehaviorTests
 
     [NodeTheory]
     [InlineData("跳到主要內容只移焦點不改網址")]
+    [InlineData("說明鈕有標題時名稱取標題")]
+    [InlineData("動態產生的說明鈕沒有標題時名稱取旁邊的欄位名")]
+    [InlineData("已有名稱的說明鈕不覆蓋")]
+    [InlineData("頁面上的說明鈕由版面初始化補名稱")]
+    [InlineData("表格列內重複按鈕的名稱帶上該列名稱且不重複")]
+    [InlineData("列名稱取標題角色的文字")]
     [InlineData("安全環境走clipboard複製成功")]
     [InlineData("非安全環境無clipboard走退路複製成功")]
     [InlineData("焦點在modal內時退路的textarea掛進該modal")]

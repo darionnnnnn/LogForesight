@@ -1558,6 +1558,7 @@ function renderBulkCloseForm(body, group, preview, modal) {
     noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '原因（必填）';
     const noteInput = document.createElement('textarea');
+    noteInput.setAttribute('aria-label', '原因');
     noteInput.className = 'form-control form-control-sm mb-3';
     noteInput.rows = 3;
     noteInput.placeholder = '例：確認為週期性維護作業產生，非異常。';
@@ -1965,6 +1966,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     groupWrap.className = 'mb-3 d-none';
 
     const groupSelect = document.createElement('select');
+    groupSelect.setAttribute('aria-label', '使用者群組');
     groupSelect.className = 'form-select form-select-sm mb-2';
     for (const g of groups.filter(x => x.active)) {
         const option = document.createElement('option');
@@ -1983,6 +1985,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     splitLabel.className = 'lf-text-label';
     splitLabel.textContent = '分攤方式';
     const splitSelect = document.createElement('select');
+    splitSelect.setAttribute('aria-label', '分攤方式');
     splitSelect.className = 'form-select form-select-sm w-auto';
     for (const option of [
         { value: 'byLoad', label: '依現有負載（手上交辦少的人多分）' },
@@ -2057,6 +2060,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '說明（選填）';
     const noteInput = document.createElement('textarea');
+    noteInput.setAttribute('aria-label', '說明');
     noteInput.className = 'form-control form-control-sm mb-3';
     noteInput.rows = 2;
     form.append(noteLabel, noteInput);
@@ -2066,6 +2070,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     dueLabel.textContent = '預計完成日（選填）';
     const dueInput = document.createElement('input');
     dueInput.type = 'date';
+    dueInput.setAttribute('aria-label', '預計完成日');
     dueInput.className = 'form-control form-control-sm';
     // 預計完成日不可早於今天：change／blur 即時檢查，送出前再檢查一次（後端另有同一條防線）
     const dueError = document.createElement('div');

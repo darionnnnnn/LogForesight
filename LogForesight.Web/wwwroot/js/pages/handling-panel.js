@@ -570,6 +570,7 @@ function handlingForm() {
     dueInput.type = 'date';
     dueInput.className = 'form-control form-control-sm';
     dueInput.id = 'due-date';
+    dueInput.setAttribute('aria-label', '預計完成日');
     dueInput.value = sameModeDraft ? sameModeDraft.dueDate : (batchMode ? '' : (handling.dueDate ?? ''));
 
     dueWrap.append(quickRow, dueInput);

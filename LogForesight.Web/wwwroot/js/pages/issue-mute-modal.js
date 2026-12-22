@@ -145,6 +145,7 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
     customWrap.className = 'mb-3 d-none';
     const customInput = document.createElement('input');
     customInput.type = 'number';
+    customInput.setAttribute('aria-label', '靜音天數');
     customInput.className = 'form-control form-control-sm';
     customInput.min = String(MIN_DAYS);
     customInput.max = String(MAX_DAYS);
@@ -185,6 +186,7 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
     const reasonInput = document.createElement('textarea');
     reasonInput.className = 'form-control form-control-sm';
     reasonInput.rows = 2;
+    reasonInput.setAttribute('aria-label', '靜音原因');
     reasonInput.maxLength = 500;
     const reasonError = statusNote('error', '請填寫靜音原因');
     reasonError.classList.add('d-none');

@@ -7,7 +7,7 @@
 
 import { api, getCurrentUser, hasCapability } from './api.js';
 import { appUrl, appPath } from './paths.js';
-import { icon, button, linkButton } from './ui.js';
+import { icon, button, linkButton, nameHelpButton } from './ui.js';
 import { disclosure } from './elements.js';
 import { FONT_SCALE_EVENT } from './reveal.js';
 import { safeStorage } from './storage.js';
@@ -338,6 +338,7 @@ function initHelpPopovers() {
         // hover 補 focus（原本只有 focus，需要點擊/Tab 到才看得到）——docs/archive/FEEDBACK-5-PLAN.md §6：
         // 常駐說明文字收斂進 icon 後，滑鼠滑過就要能看到，不能還要求使用者先點一下
         new bootstrap.Popover(el, { trigger: 'hover focus', html: false });
+        if (el.classList.contains('lf-help')) nameHelpButton(el);
     }
 }
 

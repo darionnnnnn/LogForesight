@@ -60,7 +60,81 @@ export function helpIcon(content, title) {
     btn.setAttribute('data-bs-content', content);
     btn.appendChild(icon('question-circle'));
     new bootstrap.Popover(btn, { trigger: 'hover focus', html: false });
+    // 呼叫端拿到按鈕後才掛上畫面，旁邊的欄位名要等掛好才讀得到
+    queueMicrotask(() => nameHelpButton(btn));
     return btn;
+}
+
+/** 說明鈕的可及名稱：「說明：{popover 標題，沒有就用旁邊的欄位名}」；已有名稱的不覆蓋 */
+export function nameHelpButton(btn) {
+    if (btn.getAttribute('aria-label') !== null || btn.getAttribute('aria-labelledby') !== null) return;
+    const name = btn.getAttribute('data-bs-title') || nearbyText(btn);
+    btn.setAttribute('aria-label', name ? `說明：${name}` : '說明');
+}
+
+/** 元素前面最近的一段文字（欄位標籤、表頭或區段標題）；控制項與註解節點不算 */
+function nearbyText(element) {
+    for (let node = element, level = 0; node.parentNode && level < 3; node = node.parentNode, level++) {
+        for (let sibling = node.previousSibling; sibling; sibling = sibling.previousSibling) {
+            if (['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(sibling.tagName) || sibling.nodeType === 8) continue;
+            const text = shortName(sibling.textContent);
+            if (text) return text;
+        }
+    }
+    return '';
+}
+
+/** 拿畫面文字當名稱：收斂空白、去掉結尾的必填星號與冒號、過長截短 */
+function shortName(text) {
+    return String(text ?? '').replace(/\s+/g, ' ').replace(/[\s*：:]+$/, '').trim().slice(0, 40);
+}
+
+/**
+ * 表格列內的按鈕與勾選框每列同名，報讀分不出是哪一列：可及名稱補上該列名稱（畫面文字不變）。
+ * 列名稱取前兩個有文字的格子（格內有 lf-text-title 就取它）；仍同名時再加列序。
+ */
+function nameRowControls(tbody) {
+    const used = new Set();
+    let rowNumber = 0;
+    for (const tr of tbody.children) {
+        if (tr.classList.contains('lf-row-detail')) continue;
+        rowNumber++;
+        const parts = [...tr.children].map(cellName).filter(Boolean).slice(0, 2);
+        const rowName = parts.join(' ');
+        for (const control of rowControls(tr)) {
+            const base = control.getAttribute('aria-label') || shortName(control.textContent) || control.title || '選取';
+            let name = !rowName || base.includes(parts[0]) ? base : `${base}（${rowName}）`;
+            if (used.has(name)) name = `${base}（${rowName ? `${rowName}，` : ''}第 ${rowNumber} 列）`;
+            used.add(name);
+            control.setAttribute('aria-label', name);
+        }
+    }
+}
+
+/** 列內需要補名稱的控制項：按鈕、按鈕外觀的連結，以及沒有包在 label 裡的勾選框 */
+function rowControls(node, inLabel = false) {
+    const found = [];
+    for (const child of node.children) {
+        const checkbox = child.tagName === 'INPUT' && child.type === 'checkbox';
+        if (child.tagName === 'BUTTON' || (child.tagName === 'A' && child.classList.contains('btn')) || (checkbox && !inLabel)) found.push(child);
+        else found.push(...rowControls(child, inLabel || child.tagName === 'LABEL'));
+    }
+    return found;
+}
+
+function cellName(td) {
+    const title = findTitle(td);
+    if (title) return shortName(title.textContent);
+    return rowControls(td).length ? '' : shortName(td.textContent);
+}
+
+function findTitle(node) {
+    for (const child of node.children) {
+        if (child.classList.contains('lf-text-title')) return child;
+        const hit = findTitle(child);
+        if (hit) return hit;
+    }
+    return null;
 }
 
 /**
@@ -925,6 +999,7 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
         }
     }
     table.appendChild(tbody);
+    nameRowControls(tbody);
 
     if (Array.isArray(footer) && footer.length > 0) {
         const tfoot = document.createElement('tfoot');
@@ -1523,6 +1598,7 @@ export function checkboxList(container, items, emptyHint, options) {
         filterInput.type = 'text';
         filterInput.className = 'form-control form-control-sm mb-2';
         filterInput.placeholder = '輸入文字篩選…';
+        filterInput.setAttribute('aria-label', '篩選清單');
         filterInput.autocomplete = 'off';
         container.appendChild(filterInput);
     }
@@ -1611,10 +1687,12 @@ export function searchableUserSelect(users, { selectedId = null, includeNone = f
     search.type = 'text';
     search.className = 'form-control lf-flex-search';
     search.placeholder = '篩選…';
+    search.setAttribute('aria-label', '篩選使用者');
     search.autocomplete = 'off';
 
     const select = document.createElement('select');
     select.className = 'form-select';
+    select.setAttribute('aria-label', '使用者');
 
     const pinned = new Set(pinnedNames);
     const serverOrdered = users.some(u => Array.isArray(u.badges));
@@ -1769,10 +1847,12 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
     search.type = 'text';
     search.className = 'form-control lf-flex-search';
     search.placeholder = '輸入主機名稱、顯示名稱或 IP 搜尋…';
+    search.setAttribute('aria-label', '搜尋主機');
     search.autocomplete = 'off';
 
     const select = document.createElement('select');
     select.className = 'form-select';
+    select.setAttribute('aria-label', '主機');
 
     const hint = document.createElement('div');
     hint.className = 'form-text';

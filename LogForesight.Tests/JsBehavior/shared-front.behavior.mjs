@@ -140,7 +140,98 @@ function extractFunction(file, declaration) {
     throw new Error(`production 函式未閉合：${declaration}`);
 }
 
+/** 掛一顆說明鈕到「欄位名＋下拉＋說明鈕」的列上 */
+function helpRow(...before) {
+    const row = dom.newElement('div');
+    row.append(...before);
+    return row;
+}
+function textNode(tag, text) {
+    const node = dom.newElement(tag);
+    node.textContent = text;
+    return node;
+}
+const installPopover = () => { globalThis.bootstrap.Popover = class {}; };
+const buttonsOf = root => {
+    const hits = [];
+    const walk = node => { for (const child of node.children) { if (child.tagName === 'BUTTON') hits.push(child); walk(child); } };
+    walk(root);
+    return hits;
+};
+
 const cases = {
+    async 說明鈕有標題時名稱取標題() {
+        installPopover();
+        const btn = ui.helpIcon('內容', '基準怎麼算');
+        helpRow(textNode('label', '別的欄位'), btn);
+        await Promise.resolve();
+        expectEqual(btn.getAttribute('aria-label'), '說明：基準怎麼算', '名稱');
+    },
+
+    async 動態產生的說明鈕沒有標題時名稱取旁邊的欄位名() {
+        installPopover();
+        const btn = ui.helpIcon('內容');
+        const select = textNode('select', '選項甲選項乙');
+        helpRow(textNode('label', '處理人 *'), select, btn);
+        await Promise.resolve();
+        expectEqual(btn.getAttribute('aria-label'), '說明：處理人', '略過下拉的選項文字與必填星號');
+    },
+
+    async 已有名稱的說明鈕不覆蓋() {
+        for (const attribute of ['aria-label', 'aria-labelledby']) {
+            const btn = dom.newElement('button');
+            btn.setAttribute(attribute, '既有');
+            btn.setAttribute('data-bs-title', '標題');
+            ui.nameHelpButton(btn);
+            expectEqual(btn.getAttribute(attribute), '既有', attribute);
+            expectEqual(btn.getAttribute('aria-label') ?? '', attribute === 'aria-label' ? '既有' : '', '不另加 aria-label');
+        }
+    },
+
+    async 頁面上的說明鈕由版面初始化補名稱() {
+        installPopover();
+        const help = dom.newElement('button');
+        help.className = 'lf-help';
+        helpRow(textNode('label', '保留天數'), help);
+        const other = dom.newElement('span');
+        const fakeDocument = { querySelectorAll: () => [help, other] };
+        new Function('document', 'bootstrap', 'nameHelpButton', `${extractFunction('layout.js', 'function initHelpPopovers(')}\nreturn initHelpPopovers;`)(
+            fakeDocument, globalThis.bootstrap, ui.nameHelpButton)();
+        expectEqual(help.getAttribute('aria-label'), '說明：保留天數', '說明鈕');
+        expectEqual(other.getAttribute('aria-label'), null, '非說明鈕的 popover 觸發點不改');
+    },
+
+    async 表格列內重複按鈕的名稱帶上該列名稱且不重複() {
+        window.addEventListener = () => {};
+        const container = dom.newElement('div');
+        const edit = () => ui.button('編輯');
+        ui.renderTable(container, {
+            columns: [
+                { title: '主機', render: r => r.host },
+                { title: '', render: () => edit() },
+            ],
+            rows: [{ host: 'WEB01' }, { host: 'DB01' }, { host: 'DB01' }],
+        });
+        const names = buttonsOf(container).map(b => b.getAttribute('aria-label'));
+        expectEqual(names[0], '編輯（WEB01）', '第一列');
+        expectEqual(names[1], '編輯（DB01）', '第二列');
+        expectEqual(names[2], '編輯（DB01，第 3 列）', '同名列仍可分辨');
+        expectEqual(buttonsOf(container)[0].textContent, '編輯', '畫面文字不變');
+    },
+
+    async 列名稱取標題角色的文字() {
+        window.addEventListener = () => {};
+        const container = dom.newElement('div');
+        ui.renderTable(container, {
+            columns: [
+                { title: '問題', render: () => { const cell = dom.newElement('div'); const title = textNode('span', 'disk 7'); title.className = 'lf-text-title'; cell.append(title, textNode('span', '很長的說明'), ui.button('全文')); return cell; } },
+                { title: '', render: () => ui.button('交辦') },
+            ],
+            rows: [{}],
+        });
+        expectEqual(buttonsOf(container)[1].getAttribute('aria-label'), '交辦（disk 7）', '取 lf-text-title，不含說明與按鈕文字');
+    },
+
     async 跳到主要內容只移焦點不改網址() {
         const link = dom.newElement('a');
         const main = dom.newElement('main');
