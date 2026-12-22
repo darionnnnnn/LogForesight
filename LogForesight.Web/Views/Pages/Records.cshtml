@@ -29,6 +29,10 @@
                 <label for="filter-source" class="form-label lf-text-label mb-1">來源</label>
                 <input type="text" class="form-control form-control-sm" id="filter-source" placeholder="如 disk" autocomplete="off" />
             </div>
+            <div class="lf-toolbar__group w-100" id="filter-group-row">
+                <span class="lf-toolbar__group-label">主機群組</span>
+                <div class="lf-toolbar__chips" id="filter-group-chips"></div>
+            </div>
         </div>
         <div class="d-flex gap-2 align-self-end">
             <button type="submit" class="btn btn-sm btn-primary">套用</button>
@@ -87,13 +91,6 @@
         </div>
     </div>
 
-    <div class="lf-toolbar__row" id="filter-group-row">
-        <div class="lf-toolbar__group">
-            <span class="lf-toolbar__group-label">主機群組</span>
-            <div class="lf-toolbar__chips" id="filter-group-chips"></div>
-        </div>
-    </div>
-
     <div class="lf-toolbar__row" id="active-conditions"></div>
 </div>
 
@@ -111,6 +108,17 @@
             <span class="lf-text-meta lf-records-head__count" id="result-count"></span>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            <select class="form-select form-select-sm w-auto lf-no-print d-none" id="issue-sort" aria-label="排序">
+                <option value="">預設排序</option>
+                <option value="severity:desc">排序：嚴重度 高到低</option>
+                <option value="severity:asc">排序：嚴重度 低到高</option>
+                <option value="hostCount:desc">排序：主機數 多到少</option>
+                <option value="hostCount:asc">排序：主機數 少到多</option>
+                <option value="totalCount:desc">排序：總次數 多到少</option>
+                <option value="totalCount:asc">排序：總次數 少到多</option>
+                <option value="lastSeen:desc">排序：最近出現 新到舊</option>
+                <option value="lastSeen:asc">排序：最近出現 舊到新</option>
+            </select>
             <button type="button" class="btn btn-sm btn-outline-secondary lf-no-print d-none" id="btn-ai-summary">AI 歸納</button>
             <button type="button" class="btn btn-sm btn-outline-secondary lf-no-print" id="btn-copy-csv">複製為 CSV</button>
         </div>

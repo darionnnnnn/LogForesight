@@ -187,6 +187,9 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - [ ] 1280 與 1920 截圖：畫面上最醒目的是風險訊號，不是按鈕或裝飾；寬螢幕沒有大片無意義空白
 - [ ] hover 只變色與陰影、不位移；prefers-reduced-motion 生效；列印樣式存活（佐證層與收合區印出）
 
+- 每個控制項都有可及名稱：說明鈕由 `helpIcon`／`initHelpPopovers` 補「說明：{標題或旁邊的欄位名}」，不逐一標記；輸入欄有可見標籤或 `aria-label`（placeholder 不算）；`renderTable` 列內的按鈕與勾選框名稱自動帶該列名稱，畫面文字不變（`ui-global-asserts.json` 每個情境檢查）。
+- 版面第一個可聚焦元素是「跳到主要內容」（取得焦點才出現），只移焦點、不改網址；未勾選的核取框／單選框框線用 `--lf-gray-500`（對白底 ≥3:1）。
+
 ## 6a. 視窗高度驅動的版面（詳見 docs/archive/FEEDBACK-10-PLAN.md §5）
 
 報表頁是全站第一個「一屏內看完」的版面，作法可供日後同類需求沿用：
@@ -240,7 +243,14 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - 送出後**就地更新**：只重繪受影響的列或區塊，保留使用者的勾選、展開與捲動位置；不整頁重載。
 - 表單驗證錯誤：欄位紅框＋欄位下方 `invalid-feedback` 文字＋`focus` 到第一個錯誤欄位；錯誤訊息容器帶
   `role="alert"` 或 `aria-live`。紅框單獨出現不算完成。
+- modal 的送出類按鈕一律在頁尾、與「關閉」同列，順序為「關閉、次要、主要」，內文捲動時仍看得到；
+  經 `showDetailModal` 的 `actions` 帶入（預設尺寸），送出表單的按鈕以 `form` 屬性關聯表單，Enter 送出照常。表單要先載入資料的彈窗，按鈕先以停用狀態放進頁尾。
 - 有未送出內容的 modal，Esc／點遮罩／關閉鈕都要先確認；長文字輸入自動保留草稿（見 `core/note-editor.js`）。
+  確認由 `core/modal-guard.js` 全站處理（`core/layout.js` 裝一次），頁面不自己接 `hide.bs.modal`：使用者在彈窗內輸入過才問，
+  在同一個視窗的頁尾問「尚未儲存，要放棄嗎？」並把焦點移到「繼續編輯」；程式呼叫 `hide()`（儲存成功）不攔。
+  只用來篩選的欄位設 `type="search"`，不算輸入。彈窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
+  不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
+  `data-lf-guard-note` 在詢問下方加一句補充。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 
 **窄螢幕（處理人會在機房用手機看單）**
@@ -348,6 +358,8 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   資料來的長字串（規則描述、來源名）可能不含空白，吸收欄要加 `lf-break-anywhere`，否則一列就能把整張表撐到上萬 px。
 - **同一張卡片內結構相同的多張表**（群組與授權兩張、風險日詳情各類別）：容器加 `lf-table-aligned`（≥ 992px 改固定版面、最小寬 40rem——側軌展開這類窄容器下表格在容器內捲動，吸收欄不被壓到一百多 px），短值欄用 `lf-col-w-sm／md／lg`（6／10／12rem）給相同寬度，欄位起點才一致；窄螢幕維持自動版面、在容器內捲動。
 - 表格內的單行省略說明（`.lf-issue-explanation`，限問題查詢的「問題」欄 `td.lf-issue-col`）寬度 0、至少撐滿儲存格，不參與欄寬計算——否則它的整段文字寬會成為欄的最小寬度，整張表縮不進來。
+- 同一列的欄位上緣對齊：欄位標籤旁的說明鈕以上下負邊距抵銷多出的高度（可點範圍仍 24px）；揭露鈕與按鈕、輸入框並排時取 `--lf-control-height-sm`。
+- 表格末列不畫底線（分界由卡片邊框提供）。「末列」是看得到的最後一列：選擇器用 `tr:nth-last-child(1 of :not(.d-none))`，`tr:last-child` 會命中收合中的明細列而留下兩條相鄰的線；列印時展開明細列的表格另外補回主列與明細的分界。卡片內容收合、只剩標頭時，標頭同樣不畫底線。
 - 表格寬到要橫向捲動時，容器右緣的內容以遮罩淡出（捲到底消失），文字提示只給輔助技術；不用畫在容器上的內陰影——儲存格有不透明底色，會把它整個蓋住。有固定末欄的表格不另加，固定欄左側的陰影就是分界。
 
 **鍵值列**（`.lf-kv`，排程作業狀態卡）：標籤固定 6.5rem、值緊跟其後靠左，長值自然換行並以 `text-wrap: pretty` 避免最後一行只剩一個字；一個值由兩段組成時（時間＋對應數）每段包成 `.lf-kv__part`，換行時整段換。不用兩端對齊——寬螢幕上短值會離標籤好幾百 px。
@@ -382,6 +394,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 操作結果與驗證訊息 | `elements.js` `statusNote(error／warning／success／info, 文字)` |
 | 按鈕 | `ui.js` `button(文字, { variant, size, icon, title, opens, className, disabled, onClick })` |
 | 換頁但要按鈕外觀 | `ui.js` `linkButton(文字, href, opts)` |
+| 表格列的次要動作（「更多」下拉） | `row-menu.js` `moreMenu([{ text, title, run, href, opens }])`：列上留主要動作，其餘寫出文字收進選單 |
 | 頁內導航（捲到分節、切頁籤） | `lf-nav-item`（句中用 `lf-nav-item--inline`） |
 | 整列導向的表格 | `renderTable(..., { rowHref })`：列保有 `<tr>` 語意，第一個沒有互動元素的儲存格放真正的 `<a href>`（`lf-row-link__anchor`，`appUrl` 組網址），以 `::after` 延伸點擊區涵蓋整列；Tab 聚焦、Enter 啟用、中鍵或 Ctrl／Cmd 點擊開新分頁，焦點框畫在整列上。列內其他連結、按鈕、表單控制項與帶 `title` 的元素（進度、關聯訊號格的提示）抬到延伸區之上、保有自己的行為；列內文字無法拖曳選取是延伸點擊區的固有代價；每格都有互動元素時放空連結並以首格文字當 `aria-label`。可展開的列（`rowDetail`／`onRowExpand`）是另一回事，仍是 `aria-expanded` 的列層級切換 |
 | 頁籤 | `ui.js` `bindTabs(tabsEl, { onChange(name, 按鈕), hash })`：`ul.nav.nav-tabs` 內 `button.nav-link[data-tab]` 與同層 `[data-panel]` 以 data 值配對（多顆按鈕可共用一個面板）；Bootstrap 5.3 Tab 外掛提供 `tablist／tab／tabpanel` 角色、`aria-selected`、roving tabindex 與方向鍵、Home／End，`bindTabs` 補 id、`aria-controls`、面板 `d-none`、面板 `aria-labelledby` 與 hash 同步（`history.replaceState`、不捲動；進站與 `hashchange` 依 hash 切換，hash 進選擇器前經 `selectors.js`）。非作用中面板初始 HTML 自帶 `d-none`。頁面以程式切頁籤用 `showTab(頁籤列 id, 名稱)` 或 `bindTabs` 回傳的 `show(名稱)`，不對頁籤按鈕模擬點擊 |
@@ -400,7 +413,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 網址 hash 或資料字串進 CSS 選擇器 | `selectors.js` `currentHashId()`、`findByData(名稱, 值, root)`、`escapeSelectorValue(值)`：值經跳脫、找不到回 `null`、不擲例外 |
 | 文字排序 | `collation.js` `compareText(a, b)`（`Intl.Collator('zh-Hant', { numeric: true })`：中文依語系、"9" 排在 "10" 前）；`sortRows` 的字串欄位已使用 |
 | 狀態輪詢 | `async-guards.js` `pollWhile(fn, 間隔或 (ctx) => 間隔, { pauseWhenHidden, backoffMaxMs })`：間隔可依上一輪結果（`ctx.lastResult`、`ctx.failures`）重算；`pauseWhenHidden` 在背景分頁暫停、回前景立即補一次；`backoffMaxMs` 讓連續失敗時退避。導覽列的徽章、執行中告示、排程狀態、已耗時計時與精靈掃描進度都走它；頁面不手寫遞迴 `setTimeout` 或 `setInterval` 輪詢 |
-| 對話框（唯讀詳情） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose })` 回傳 `{ close(), element }`；頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
+| 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
 | 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
 | 「清單有更新」提示（我的交辦、交辦單頁） | `list-update-notice.js` `createListUpdateNotice({ anchor, onReload })` 回傳 `{ rebase }`：訂閱 `lf:badges`、不另開輪詢；頁面自己重載清單後呼叫 `rebase()` |

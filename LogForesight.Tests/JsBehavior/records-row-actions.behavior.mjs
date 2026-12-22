@@ -1,6 +1,7 @@
 /**
  * 第 74 輪批次F：問題查詢依問題視角的列內動作（records.js 的 issueActionsCell／issueActions／
- * issueActionButton／issueMoreMenu）。以 extractFunction 切出 production 函式本體，
+ * issueActionButton）與規則清單的列內動作（rules.js 的 actionsCell）；兩者共用 core/row-menu.js 的「更多」選單。
+ * 以 extractFunction 切出 production 函式本體，
  * 只替換外部相依（目前使用者、能力判斷、四個視窗、Bootstrap 下拉選單）。
  * 由 RecordsRowActionsBehaviorTests 以 `node records-row-actions.behavior.mjs <案例名>` 逐案執行。
  */
@@ -28,8 +29,11 @@ function extractFunction(source, declaration) {
     throw new Error(`production 函式未閉合：${declaration}`);
 }
 
-const SOURCES = ['function issueActionsCell', 'function issueActions(', 'function issueActionButton', 'function issueMoreMenu']
-    .map(declaration => extractFunction(records, declaration)).join('\n');
+const jsRoot = path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js');
+const read = (...parts) => fs.readFileSync(path.join(jsRoot, ...parts), 'utf8').replaceAll('\r\n', '\n');
+const MORE_MENU = extractFunction(read('core', 'row-menu.js'), 'function moreMenu(');
+const SOURCES = ['function issueActionsCell', 'function issueActions(', 'function issueActionButton']
+    .map(declaration => extractFunction(records, declaration)).concat(MORE_MENU).join('\n');
 
 /** 組一個頁面層環境：caps＝目前使用者的能力，mine＝這一列是不是自己的案件 */
 function env({ caps = [], mine = false, owner = true } = {}) {
@@ -50,6 +54,22 @@ function env({ caps = [], mine = false, owner = true } = {}) {
     return { result: cell(group), opened, hidden };
 }
 
+/** 規則清單的一列：回傳動作格與各動作被呼叫的紀錄 */
+function ruleRow(rule) {
+    const dom = installDom();
+    const button = loadButton(dom);
+    const ran = [];
+    const bootstrap = { Dropdown: { getOrCreateInstance: () => ({ hide: () => { } }) } };
+    const action = name => (...args) => ran.push([name, ...args]);
+    const source = `${MORE_MENU}\n${extractFunction(read('pages', 'rules.js'), 'function actionsCell(')}\nreturn actionsCell;`;
+    const cell = new Function('document', 'button', 'bootstrap', 'openRuleModal', 'toggleEnabled', 'openSuppressModal', 'openRestoreModal', 'deleteRule', source)(
+        document, button, bootstrap, action('edit'), action('toggle'), action('suppress'), action('restore'), action('delete'));
+    return { result: cell(rule), ran };
+}
+
+const click = element => (element.listeners.click || []).forEach(h => h({ stopPropagation() { }, preventDefault() { } }));
+const menuItems = wrap => menuOf(wrap).find(n => n.classList.contains('dropdown-menu')).children.map(li => li.children[0]);
+
 const inlineTexts = wrap => wrap.children.filter(c => c.tagName === 'BUTTON').map(b => b.textContent);
 const menuOf = wrap => wrap.children.find(c => c.classList.contains('dropdown')) ?? null;
 const menuTexts = wrap => {
@@ -58,6 +78,31 @@ const menuTexts = wrap => {
 };
 
 const cases = {
+    // 規則列：只留「編輯」，其餘收進「更多」並寫出文字；停用不影響哪些偵測的說明跟著選單項
+    ruleRowKeepsEditInlineRestInMenu() {
+        const custom = { id: 'custom-a', origin: 'custom', enabled: true, canRestore: false, canDelete: true };
+        const { result, ran } = ruleRow(custom);
+        assert.deepEqual(inlineTexts(result), ['編輯']);
+        assert.deepEqual(menuTexts(result), ['停用', '抑制', '刪除']);
+        const [stop, suppress, remove] = menuItems(result);
+        assert.equal(stop.title, '停用（不影響趨勢層／關聯層對同一事件的偵測）');
+        assert.equal(stop.getAttribute('aria-haspopup'), null, '停用不開視窗');
+        assert.equal(suppress.getAttribute('aria-haspopup'), 'dialog');
+        click(result.children.find(c => c.tagName === 'BUTTON'));
+        for (const item of [stop, suppress, remove]) click(item);
+        assert.deepEqual(ran.map(r => r[0]), ['edit', 'toggle', 'suppress', 'delete']);
+        assert.equal(ran[3][1], custom);
+    },
+    ruleRowBuiltinDisabled() {
+        const { result, ran } = ruleRow({ id: 'b', origin: 'builtin', enabled: false, canRestore: true, canDelete: false });
+        assert.deepEqual(inlineTexts(result), ['編輯']);
+        assert.deepEqual(menuTexts(result), ['啟用', '抑制', '以此為範本建立自訂規則', '回復預設']);
+        const [, , template, restore] = menuItems(result);
+        click(template);
+        click(restore);
+        assert.deepEqual(ran.map(r => r[0]), ['edit', 'restore']);
+        assert.deepEqual(ran[0][2], { asTemplate: true });
+    },
     // 五個都可用：回覆處理狀態留在列上，其餘四個收進「更多」（批次 N 起多一個「不再顯示這個問題…」）
     fourActionsKeepFirstInlineRestInMenu() {
         const { result } = env({ caps: ['Handle', 'Assign', 'Maintain'], mine: true });
@@ -124,7 +169,7 @@ const cases = {
                 hosts: [
                     { hostName: 'MINE', dayCount: 3, overwriteDayCount: 0, alreadyClosedDayCount: 0, skipReason: null },
                     { hostName: 'OTHER', dayCount: 0, overwriteDayCount: 0, alreadyClosedDayCount: 0, skipReason: '不是你負責的主機' }]
-            }, { close: noop });
+            }, { close: noop }, button('套用', { type: 'submit' }));
             return container;
         };
         const owner = render(['Handle']);
@@ -149,15 +194,15 @@ const cases = {
             n => String(n), () => [{ value: 'resolved', shortLabel: '已處理', closed: true }, { value: 'known_noise', shortLabel: '已知雜訊', closed: true }],
             () => noop, noop, {}, () => ({}), noop, noop, 5000);
         const container = document.createElement('div');
+        const submit = button('套用', { type: 'submit' });
         f(container, { source: 'disk', eventId: 153, issueLabel: 'x' }, {
             from: null, to: null, truncated: false, totalHostCount: 1, skippedHostCount: 0, totalDayCount: 3,
             hosts: [{ hostName: 'MINE', dayCount: 3, overwriteDayCount: 0, alreadyClosedDayCount: 0, skipReason: null }]
-        }, { close: noop });
+        }, { close: noop }, submit);
         const select = container.find(n => n.id === 'bulk-close-status');
         const options = select.children.map(o => [o.value, o.textContent]);
         assert.deepEqual(options[0], ['', '請選擇結論…'], '第一個選項是空的提示');
         assert.equal(options.length, 3);
-        const submit = container.find(n => n.tagName === 'BUTTON' && n.textContent.trim() === '套用');
         assert.equal(submit.disabled, true, '沒選結論：套用停用');
         select.value = 'known_noise';
         select.dispatch('change');

@@ -239,6 +239,7 @@ function pageMeasure() {
     const targets = document.querySelectorAll('a[href], button, [role="button"], input:not([type="hidden"]), select, summary, [tabindex="0"]');
     for (const el of targets) {
         if (!visible(el) || el.disabled) continue;
+        if (el.id === 'lf-skip-link') continue;   // 「跳到主要內容」平時縮成 1px，取得焦點才放大，不是滑鼠的點擊目標
         const cs = getComputedStyle(el);
         if (el.tagName === 'A' && cs.display === 'inline') continue;   // WCAG 2.5.8 行內例外
         // 有可見 <label> 的勾選框／單選鈕：點標籤也會切換，等同擴大的點擊範圍（WCAG 2.5.8 的同等控制例外）

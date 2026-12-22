@@ -72,6 +72,38 @@ function makeAudit() {
     return { run: inst.search, api, rendered };
 }
 
+/** 稽核頁進頁：帶網址參數跑 production 的 init 與 search，回傳欄位狀態與送出的查詢字串 */
+async function openAudit(query) {
+    const source = sourceOf('audit.js');
+    const nodes = new Map();
+    const node = id => {
+        if (!nodes.has(id)) nodes.set(id, { value: '', checked: false, options: [], selectedOptions: [] });
+        return nodes.get(id);
+    };
+    // 動作下拉：selectedOptions 依 option.selected 即時推得
+    const options = ['login', 'logout', 'login_failed'].map(value => ({ value, selected: false }));
+    nodes.set('audit-actions', { options, get selectedOptions() { return options.filter(o => o.selected); } });
+    const urls = [];
+    const init = new Function('api', 'document', 'location', 'createSeqGuard', 'showRangeProblem', 'renderLoading', 'render',
+        'loadActionOptions', 'updateDeniedButtonState', 'toLocalDateString', `
+        let currentPage = 1, pageSize = 20, lastResult = null;
+        let sort = { key: 'occurredAt', dir: 'desc' };
+        const searchGuard = createSeqGuard();
+        ${extractFunction(source, 'async function init(')}
+        ${extractFunction(source, 'async function search(')}
+        return init;
+    `)({ get: async url => { urls.push(url); return {}; } }, { getElementById: node }, { search: query }, createSeqGuard,
+        () => null, () => {}, () => {}, async () => {}, () => {}, date => date.toISOString().slice(0, 10));
+    await init();
+    assert.equal(urls.length, 1);
+    return {
+        params: new URL(urls[0], 'http://x').searchParams,
+        from: node('audit-from').value,
+        to: node('audit-to').value,
+        hideLogins: node('audit-hide-logins').checked
+    };
+}
+
 function makeHosts() {
     const api = makeApi();
     const rendered = [];
@@ -214,6 +246,27 @@ const cases = {
         assert.equal(c.container.children.length, 0, '非 429 的失敗維持整卡不顯示');
     },
     // ---- audit ----
+    async audit預設近七天並排除登入登出() {
+        const page = await openAudit('');
+        assert.equal(page.hideLogins, true);
+        assert.equal((new Date(page.to) - new Date(page.from)) / 86400000, 6);
+        assert.equal(page.params.get('excludeActions'), 'login,logout');
+        assert.equal(page.params.get('from'), page.from);
+    },
+
+    async audit帶條件的連結不套用預設() {
+        const dashboard = await openAudit('?actions=login_failed&from=2026-12-01&to=2026-12-02');
+        assert.equal(dashboard.hideLogins, false);
+        assert.equal(dashboard.params.has('excludeActions'), false);
+        assert.equal(dashboard.params.get('from'), '2026-12-01');
+        assert.equal(dashboard.params.get('actions'), 'login_failed');
+
+        const resultOnly = await openAudit('?result=Denied');
+        assert.equal(resultOnly.hideLogins, false);
+        assert.equal(resultOnly.from, '');
+        assert.equal(resultOnly.to, '');
+        assert.equal(resultOnly.params.has('excludeActions'), false);
+    },
     async audit舊回應晚到不渲染() {
         const c = makeAudit();
         const first = c.run();

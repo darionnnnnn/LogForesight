@@ -25,7 +25,8 @@ public class WorkOrderEventTextTests
         Assert.Contains(WorkOrderEventActions.DueDateChanged, codes);
         Assert.Contains(WorkOrderEventActions.Returned, codes);
         Assert.Contains(WorkOrderEventActions.DismissalReleased, codes);
-        Assert.Equal(13, codes.Count);
+        Assert.Contains(WorkOrderEventActions.CloseUndone, codes);
+        Assert.Equal(14, codes.Count);
     }
 
     [Fact]

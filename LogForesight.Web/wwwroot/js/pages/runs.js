@@ -903,6 +903,7 @@ async function showDetail(runId, retryBody = null) {
     filterWrap.className = 'd-flex justify-content-end mb-2';
     const levelSelect = document.createElement('select');
     levelSelect.className = 'form-select form-select-sm lf-w-lg';
+    levelSelect.setAttribute('aria-label', '紀錄等級');
     // 預設「重要紀錄」：執行輸出（Logger=Output）量大，預設隱藏，只看里程碑／警告／錯誤
     for (const [value, text] of [['important', '重要紀錄'], ['', '全部（含執行輸出）'], ['Warn', 'Warn 以上'], ['Error', 'Error 以上']]) {
         const option = document.createElement('option');
@@ -1307,6 +1308,7 @@ function renderScheduleWindows(containerId = 'schedule-windows', windowsList = s
         // （「上午 01:00」＋時鐘圖示）比固定值寬，寫死 px 會把數字裁掉。
         start.className = 'form-control form-control-sm lf-time-input';
         start.value = window_.start;
+        start.setAttribute('aria-label', `窗口 ${index + 1} 開始時間`);
         start.disabled = !canMaintainSchedule;
         start.addEventListener('change', () => { window_.start = start.value; });
 
@@ -1318,6 +1320,7 @@ function renderScheduleWindows(containerId = 'schedule-windows', windowsList = s
         end.type = 'time';
         end.className = 'form-control form-control-sm lf-time-input';
         end.value = window_.end;
+        end.setAttribute('aria-label', `窗口 ${index + 1} 結束時間`);
         end.disabled = !canMaintainSchedule;
         end.addEventListener('change', () => { window_.end = end.value; });
 
@@ -2409,7 +2412,7 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
 
 /**
  * 保守策略的立即執行確認框：多一個預設勾選的「一併補齊這 N 天的 PRTG 逐小時數值」。
- * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組，版面比照 confirmAction。
+ * confirmAction 不支援內嵌核取方塊（簽章不動），改用 showDetailModal 自組。
  * 估算取不到時只顯示不帶數字的勾選文字。
  * @param {number} days 回望天數
  * @param {string|null} segment 網段範圍（null＝全部主機）；估算只算那些主機
@@ -2438,28 +2441,25 @@ function confirmRunWithPrtgValues(days, segment) {
         body.append(message, check);
 
         let confirmed = false;
-        showDetailModal({
-            title: 'PRTG 回望範圍',
-            body,
-            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
-        });
-
-        // showDetailModal 只有「關閉」鈕：改成「取消」並補上確認鈕，與 confirmAction 同一組按鈕
-        const modalEl = body.closest('.modal');
-        modalEl.querySelector('.modal-dialog').classList.add('modal-dialog-centered');
-        const footer = modalEl.querySelector('.modal-footer');
-        footer.querySelector('[data-bs-dismiss="modal"]').textContent = '取消';
+        let modal = null;
         const okButton = button('仍要開始', {
             variant: 'primary',
             size: null,
             onClick: () => {
                 confirmed = true;
-                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                modal.close();
             }
         });
-        footer.appendChild(okButton);
         // 估算回來前先停用「仍要開始」：查詢量大時勾選要改成預設不勾，太早按會用到預設的勾選
         okButton.disabled = true;
+        modal = showDetailModal({
+            title: 'PRTG 回望範圍',
+            body,
+            size: 'modal-dialog-centered',
+            actions: [okButton],
+            onClose: () => resolve({ confirmed, includePrtgValues: confirmed && input.checked })
+        });
+        modal.element.dataset.lfGuard = 'off';   // 只有一個執行選項，沒有要保存的內容
 
         const params = new URLSearchParams({ days: String(days) });
         if (segment) params.set('segment', segment);

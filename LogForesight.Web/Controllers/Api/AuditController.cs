@@ -30,6 +30,7 @@ public class AuditController : ControllerBase
         [FromQuery] string? actions,
         [FromQuery] string? targetKind,
         [FromQuery] string? result,
+        [FromQuery] string? excludeActions = null,
         [FromQuery] string dir = "desc",
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50)
@@ -49,6 +50,7 @@ public class AuditController : ControllerBase
         };
 
         query.Actions = ParseStrings(actions);
+        query.ExcludeActions = ParseStrings(excludeActions);
 
         if (!string.IsNullOrWhiteSpace(result) &&
             InputParsing.TryParseDefinedEnum<AuditResult>(result, out var auditResult))

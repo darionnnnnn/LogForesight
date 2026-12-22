@@ -71,7 +71,7 @@ public class AuditLogStore
         // （schema 升級前寫入）在 SQL 端無法精確判斷是否落在範圍內，全表無篩選時這個顧慮不存在。
         var noFilter = query.From == null && query.To == null && query.UserId == null &&
                        query.Result == null && string.IsNullOrEmpty(query.TargetKind) && string.IsNullOrEmpty(query.TargetId) &&
-                       query.Actions is not { Count: > 0 };
+                       query.Actions is not { Count: > 0 } && query.ExcludeActions is not { Count: > 0 };
 
         if (noFilter)
         {
@@ -96,6 +96,7 @@ public class AuditLogStore
                 To = query.To,
                 UserId = query.UserId,
                 Actions = query.Actions,
+                ExcludeActions = query.ExcludeActions,
                 TargetKind = query.TargetKind,
                 TargetId = query.TargetId,
                 Result = query.Result,
@@ -142,8 +143,10 @@ public class AuditLogStore
         if (query.Result.HasValue && entry.Result != query.Result.Value) return false;
         if (!string.IsNullOrEmpty(query.TargetKind) &&
             !string.Equals(entry.TargetKind, query.TargetKind, StringComparison.OrdinalIgnoreCase)) return false;
-        if (query.Actions is { Count: > 0 } &&
-            !query.Actions.Contains(entry.Action, StringComparer.OrdinalIgnoreCase)) return false;
+        if (query.Actions is { Count: > 0 })
+            return query.Actions.Contains(entry.Action, StringComparer.OrdinalIgnoreCase);
+        if (query.ExcludeActions is { Count: > 0 } &&
+            query.ExcludeActions.Contains(entry.Action, StringComparer.OrdinalIgnoreCase)) return false;
         return true;
     }
 }

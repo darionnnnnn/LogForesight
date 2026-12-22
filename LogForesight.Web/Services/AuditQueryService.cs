@@ -63,6 +63,7 @@ public class AuditQueryService
         [AuditActions.WorkOrderCancel] = "取消交辦",
         [AuditActions.WorkOrderAdminClose] = "代為結案",
         [AuditActions.WorkOrderReturn] = "退回處理人",
+        [AuditActions.WorkOrderUndoClose] = "撤回結案",
         [AuditActions.WorkOrderDueDate] = "修改交辦單期限",
         [AuditActions.WorkOrderAutoDispatchRun] = "立即派工",
         [AuditActions.WorkOrderDismissRestore] = "恢復自動派工",

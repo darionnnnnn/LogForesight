@@ -463,6 +463,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<WorkOrderBulkReassignService>();
         // 交辦單回覆（處理人本人；授權在服務內）
         services.AddScoped<WorkOrderReplyService>();
+        // 撤回結案（處理人本人、當天；判定在 Core 的 WorkOrderUndoClosePlan）
+        services.AddScoped<WorkOrderUndoCloseService>();
         // 交辦單負載看板／待派清單（派工試跑）／立即派工
         services.AddScoped<WorkOrderBoardService>();
         services.AddScoped<DismissedIssueService>();

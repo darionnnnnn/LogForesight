@@ -415,7 +415,7 @@ public class UserAdminServiceTests
 
         var detail = Create().GetUserDetail(user.UserId);
 
-        Assert.Contains(nameof(LogForesight.Web.Auth.Capability.Handle), detail.Capabilities);
+        Assert.Contains("處理（標記狀態、回覆交辦）", detail.Capabilities);
     }
 
     [Fact]

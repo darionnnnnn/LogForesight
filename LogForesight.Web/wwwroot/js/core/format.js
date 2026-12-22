@@ -429,6 +429,27 @@ export function elapsedSinceText(startedAt) {
  * 依問題視角三處共用同一份措辭與四捨五入規則，「vs 基準」欄位的數字才不會各自寫法不同。
  * 基準期（過去 30 天）出現不足 3 天視為新問題，沒有「平常長什麼樣」可比。
  */
+/** 與基準比較的倍數徽章；沒有基準或倍數時回 null */
+export function issueBaselineBadge(group) {
+    const multiplier = group.baselineDeviationMultiplier;
+    if (group.baselineOccurrenceDays < 3 || group.baselineMedianHostCount == null || multiplier == null) return null;
+    const m = multiplier.toFixed(1);
+    const tooltip = `基準倍數（最近出現主機數 ÷ 過去 30 天基準中位數）：大於 1 表示影響擴大（≥2 為異常擴散）；小於 1（如 ×${m}）表示影響台數低於平時基準，情況正在收斂。`;
+
+    let badge;
+    if (multiplier >= 2) {
+        badge = statusBadge(`×${m} 擴散`, 'danger', { title: tooltip });
+    } else if (multiplier >= 1) {
+        badge = statusBadge(`×${m} 正常`, 'neutral', { title: tooltip });
+    } else {
+        // 收斂用 success 而非 neutral：neutral/secondary/light 三個變體樣式相同，
+        // 都用 neutral 的話「正常」與「收斂」在畫面上長得一模一樣，等於沒有區分。
+        // 影響台數低於基準本來就是好消息，淡綠底語意也對
+        badge = statusBadge(`×${m} 收斂`, 'success', { title: tooltip });
+    }
+    return badge;
+}
+
 /**
  * 機房級基準線的視覺 cell（回饋二十輪 K2／終檢收斂為共用）：第一行「基準 N 台/日 → M 台」，
  * 第二行倍數徽章——≥2 危險色「擴散」、1～2 中性「正常」、<1 綠色「收斂」。
@@ -449,7 +470,6 @@ export function issueBaselineCell(group) {
     const median = Number.isInteger(group.baselineMedianHostCount)
         ? String(group.baselineMedianHostCount)
         : group.baselineMedianHostCount.toFixed(1);
-    const multiplier = group.baselineDeviationMultiplier;
 
     const line1 = document.createElement('div');
     line1.className = 'small lf-mono text-nowrap';
@@ -461,23 +481,10 @@ export function issueBaselineCell(group) {
     line2.textContent = `→ ${group.baselineLatestHostCount} 台`;
     wrap.appendChild(line2);
 
-    if (multiplier != null) {
+    const badge = issueBaselineBadge(group);
+    if (badge) {
         const line3 = document.createElement('div');
         line3.className = 'mt-1';
-        const m = multiplier.toFixed(1);
-        const tooltip = `基準倍數（最近出現主機數 ÷ 過去 30 天基準中位數）：大於 1 表示影響擴大（≥2 為異常擴散）；小於 1（如 ×${m}）表示影響台數低於平時基準，情況正在收斂。`;
-
-        let badge;
-        if (multiplier >= 2) {
-            badge = statusBadge(`×${m} 擴散`, 'danger', { title: tooltip });
-        } else if (multiplier >= 1) {
-            badge = statusBadge(`×${m} 正常`, 'neutral', { title: tooltip });
-        } else {
-            // 收斂用 success 而非 neutral：neutral/secondary/light 三個變體樣式相同，
-            // 都用 neutral 的話「正常」與「收斂」在畫面上長得一模一樣，等於沒有區分。
-            // 影響台數低於基準本來就是好消息，淡綠底語意也對
-            badge = statusBadge(`×${m} 收斂`, 'success', { title: tooltip });
-        }
         line3.appendChild(badge);
         wrap.appendChild(line3);
     }

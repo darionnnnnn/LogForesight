@@ -198,7 +198,7 @@ public sealed class DesignSystemGuardUiTests
             .SelectMany(f => ButtonVariants(Read(f)).Select(v => (f, v)))
             .Where(x => !AllowedButtonVariants.Contains(x.v))
             // 唯一例外：深色側欄上的登出鈕，淺色底的變體在深底上看不見
-            .Where(x => !(x.f == "Views/Shared/_Layout.cshtml" && x.v == "outline-light"))
+            .Where(x => !(x.f is "Views/Shared/_Layout.cshtml" or "wwwroot/js/core/layout.js" && x.v == "outline-light"))
             .Select(x => $"{x.f}：{x.v}")
             .ToList();
         Assert.True(bad.Count == 0, $"以下按鈕用了白名單外的變體（只能 primary／outline-primary／outline-secondary／outline-danger／danger）：{string.Join("、", bad)}");
@@ -307,5 +307,38 @@ public sealed class DesignSystemGuardUiTests
     {
         var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
         Assert.DoesNotMatch(@"\.lf-card--(critical|warning|ok)\s*\{[^}]*border-left", css);
+    }
+
+    /// <summary>
+    /// 可展開表格的末列是收合中的明細列（`lf-row-detail d-none`），以 `tr:last-child` 去底線會命中看不到的列，
+    /// 可見的末列底線就和卡片邊框疊成兩條（DESIGN-SYSTEM §8.4a）。
+    /// </summary>
+    [Fact]
+    public void 表格末列去底線要略過收合中的明細列_列印展開時分界仍在()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+
+        Assert.Matches(@"\.table > tbody > tr:nth-last-child\(1 of :not\(\.d-none\)\) > :is\(td, th\) \{ border-bottom: none; \}", css);
+        // 內容收合的卡片：標頭的分界線不得與卡片外框並排
+        Assert.Contains(".lf-card__header:nth-last-child(1 of :not(.d-none))", css);
+        Assert.DoesNotContain(".table > tbody > tr:last-child", css);
+
+        // 列印時風險日詳情的收合明細列照樣印出，主列與末列明細之間要保留分界、末列明細不留底線
+        Assert.Matches(@"#detail-issues \.table > tbody > tr:has\(\+ tr\.lf-row-detail\.d-none:last-child\) > :is\(td, th\) \{\s*border-bottom: var\(--bs-border-width\) solid var\(--lf-border\);", css);
+        Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child > :is\(td, th\) \{ border-bottom: none; \}", css);
+    }
+
+    /// <summary>
+    /// 同一列的欄位對齊（DESIGN-SYSTEM §8.4a）：說明鈕固定高 24px、比標籤行高高，以負邊距抵銷、可點範圍不縮；
+    /// 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致。
+    /// </summary>
+    [Fact]
+    public void 標籤旁說明鈕不撐高欄位_並排揭露鈕與控制項同高()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+
+        Assert.Matches(@"\.form-label \+ \.lf-help,\s*\.form-label \.lf-help \{ margin-block: -4px; vertical-align: middle; \}", css);
+        Assert.Matches(@"\.lf-toolbar__row > \.lf-disclosure,\s*\.lf-list-row > \.lf-disclosure \{ min-height: var\(--lf-control-height-sm\); \}", css);
+        Assert.Matches(@"(?s)\.lf-help \{.*?min-height: 24px;", css);
     }
 }

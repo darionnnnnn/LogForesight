@@ -97,6 +97,7 @@ public static class AuditActions
     public const string WorkOrderCancel = "work_order_cancel";
     public const string WorkOrderAdminClose = "work_order_admin_close";
     public const string WorkOrderReturn = "work_order_return";
+    public const string WorkOrderUndoClose = "work_order_undo_close";
     public const string WorkOrderAutoDispatchRun = "work_order_auto_dispatch_run";
     public const string WorkOrderDismissRestore = "work_order_dismiss_restore";
 
@@ -223,6 +224,10 @@ public class AuditQuery
     public DateTime? To { get; set; }
     public long? UserId { get; set; }
     public List<string>? Actions { get; set; }
+
+    /// <summary>要排除的動作代碼；有指定 <see cref="Actions"/> 時不套用（以指定的動作為準）</summary>
+    public List<string>? ExcludeActions { get; set; }
+
     public string? TargetKind { get; set; }
     public AuditResult? Result { get; set; }
 
