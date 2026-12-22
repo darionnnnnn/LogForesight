@@ -206,8 +206,8 @@ try
     // 例外出口：/api 請求由 ApiExceptionHandler 回信封（含中介層、驗證階段的例外）；頁面請求轉 /error。
     // 所有環境一致，開發環境也不回框架的例外頁給 API 呼叫端。
     app.UseExceptionHandler(new ExceptionHandlerOptions { ExceptionHandlingPath = "/error" });
-    // /api 下沒有本文的 404／405／413／415／403 補成信封（頁面請求不受影響）
-    app.UseStatusCodePages(LogForesight.Web.Filters.ApiStatusEnvelope.WriteAsync);
+    // /api 下沒有本文的 404／405／413／415／403 補成信封；不存在的頁面網址顯示站台的找不到頁面
+    app.UseStatusCodePages(LogForesight.Web.Filters.NotFoundPage.WriteAsync);
     if (!app.Environment.IsDevelopment())
     {
         app.UseHsts();

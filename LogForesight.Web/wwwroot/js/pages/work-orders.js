@@ -589,7 +589,7 @@ function handlerFilterLink(row) {
     const link = document.createElement('a');
     link.href = appUrl('/work-orders') + '?handlerId=' + row.userId;
     link.textContent = row.name || '';
-    link.title = '看他名下進行中的交辦單';
+    link.title = '看此人進行中的交辦單';
     link.addEventListener('click', event => {
         event.preventDefault();
         applyHandlerFilter(row.userId, { name: row.name });
@@ -597,12 +597,12 @@ function handlerFilterLink(row) {
     return link;
 }
 
-/** 負載看板每列的操作：「改派他名下的單…」（具 Assign 且他名下有進行中單）與處理人工作頁連結 */
+/** 負載看板每列的操作：「改派此人的單…」（具 Assign 且此人名下有進行中單）與處理人工作頁連結 */
 function loadBoardActions(row) {
     const wrap = document.createElement('div');
     wrap.className = 'd-flex align-items-center gap-2';
     if (canAssign && row.activeWorkOrders > 0) {
-        wrap.appendChild(button('改派他名下的單…', {
+        wrap.appendChild(button('改派此人的單…', {
             title: `篩選 ${row.name} 名下進行中的單並勾選，再選新處理人`,
             onClick: () => applyHandlerFilter(row.userId, { name: row.name, autoSelect: true })
         }));

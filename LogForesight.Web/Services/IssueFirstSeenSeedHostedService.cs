@@ -74,7 +74,7 @@ public class IssueFirstSeenSeedHostedService : BackgroundService
                             Progress.Failures++;
                             Progress.LastError = "合併失敗；詳細原因見記錄檔。";
                             Progress.State = IssueFirstSeenSeedStates.Failed;
-                            Log.Error(ex, "[SQL] lf_issue_first_seen 冪等合併失敗（第 {Failures}/{Max} 次）：{Msg}",
+                            Log.Error(ex, "[SQL] lf_issue_first_seen 合併失敗（第 {Failures}/{Max} 次）：{Msg}",
                                 Progress.Failures, MaxRetries, ex.Message);
                         }
                         finally
@@ -103,7 +103,7 @@ public class IssueFirstSeenSeedHostedService : BackgroundService
             if (Progress.Failures >= MaxRetries)
             {
                 Progress.State = IssueFirstSeenSeedStates.Failed;
-                Log.Error("[SQL] lf_issue_first_seen 冪等合併已連續失敗達上限 {Max} 次，停止重試", MaxRetries);
+                Log.Error("[SQL] lf_issue_first_seen 合併已連續失敗達上限 {Max} 次，停止重試", MaxRetries);
                 return;
             }
 

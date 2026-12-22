@@ -225,10 +225,10 @@ console.log('PASS_UPDATE_AI_PROVIDER_VIEW');
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // 1. 成功案例：done 為 true
-const okStatus = { steps: [{ id: 'ai', done: true, detail: 'AI 服務探活成功，可正常提供白話摘要。' }] };
+const okStatus = { steps: [{ id: 'ai', done: true, detail: 'AI 服務連線測試成功，可正常提供白話摘要。' }] };
 const r1 = checkAiProbeResult(okStatus);
 assert(r1.isSuccess === true, 'done: true must yield isSuccess: true');
-assert(r1.detail.includes('探活成功'), 'detail should match');
+assert(r1.detail.includes('連線測試成功'), 'detail should match');
 
 // 2. 失敗案例：HTTP 200 返回但 done 為 false
 const failStatus = { steps: [{ id: 'ai', done: false, detail: '連接端點超時 (15s)' }] };
@@ -251,7 +251,7 @@ console.log('PASS_CHECK_AI_PROBE_RESULT');
         Assert.Contains("checkAiProbeResult(newStatus)", renderForm);
         Assert.Contains("if (isSuccess) {", renderForm);
         Assert.Contains("await load()", renderForm);
-        Assert.Contains("showNote(feedback, 'error', `儲存成功但探活失敗：${detail}`)", renderForm);
+        Assert.Contains("showNote(feedback, 'error', `儲存成功但連線測試失敗：${detail}`)", renderForm);
     }
 
     [Fact]

@@ -100,7 +100,7 @@ public class AiProbeService : IAiProbeService
     }
 
     public AiProbeResult LatestResult =>
-        _latestResult ?? new AiProbeResult(false, AiProbeStatus.NotProbed, "AI 服務尚未探活。", DateTime.MinValue);
+        _latestResult ?? new AiProbeResult(false, AiProbeStatus.NotProbed, "AI 服務尚未測試連線。", DateTime.MinValue);
 
     private DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
 
@@ -262,15 +262,15 @@ public class AiProbeService : IAiProbeService
                 return new AiProbeResult(
                     true,
                     AiProbeStatus.Ready,
-                    "AI 服務探活成功，小請求回應格式相容；正式摘要仍由分析作業產生。",
+                    "AI 服務連線測試成功，小請求回應格式相容；正式摘要仍由分析作業產生。",
                     now, Math.Round(timer.Elapsed.TotalMilliseconds, 3), tokens);
             }
 
-            Log.Warn("AI 探活收到非成功狀態碼：{0}", (int)response.StatusCode);
+            Log.Warn("AI 連線測試收到非成功狀態碼：{0}", (int)response.StatusCode);
             return new AiProbeResult(
                 false,
                 AiProbeStatus.Failed,
-                "AI 服務探活失敗，服務回應非成功狀態碼（分析將以統計模式執行）。",
+                "AI 服務連線測試失敗，服務回應非成功狀態碼（分析將以統計模式執行）。",
                 now);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -279,20 +279,20 @@ public class AiProbeService : IAiProbeService
         }
         catch (OperationCanceledException)
         {
-            Log.Warn("AI 探活逾時（上限 {0} 秒）", effectiveTimeout.TotalSeconds);
+            Log.Warn("AI 連線測試逾時（上限 {0} 秒）", effectiveTimeout.TotalSeconds);
             return new AiProbeResult(
                 false,
                 AiProbeStatus.Failed,
-                "AI 服務探活逾時，請檢查服務位址與網路連線（分析將以統計模式執行）。",
+                "AI 服務連線測試逾時，請檢查服務位址與網路連線（分析將以統計模式執行）。",
                 now);
         }
         catch (Exception ex)
         {
-            Log.Warn(ex, "AI 探活連線失敗：{0}", ex.Message);
+            Log.Warn(ex, "AI 連線測試失敗：{0}", ex.Message);
             return new AiProbeResult(
                 false,
                 AiProbeStatus.Failed,
-                "AI 服務探活失敗，請檢查服務位址與連線狀態（分析將以統計模式執行）。",
+                "AI 服務連線測試失敗，請檢查服務位址與連線狀態（分析將以統計模式執行）。",
                 now);
         }
     }

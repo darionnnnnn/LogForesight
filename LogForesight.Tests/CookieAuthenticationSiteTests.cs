@@ -143,6 +143,33 @@ public class CookieAuthenticationSiteTests
         }
     }
 
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("/lf", "/lf")]
+    public async Task 不存在的網址_頁面顯示站台的404頁_API與靜態檔不套頁(string? pathBase, string prefix)
+    {
+        using var site = new AuthSite(pathBase: pathBase);
+
+        using var anonymous = await site.Send(HttpMethod.Get, $"{prefix}/zz-not-here", cookie: null);
+        Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
+        Assert.StartsWith($"{prefix}/login?returnUrl=", anonymous.Headers.Location!.OriginalString);
+
+        var cookie = await site.LoginCookie();
+        using var page = await site.Send(HttpMethod.Get, $"{prefix}/zz-not-here/deeper", cookie);
+        Assert.Equal(HttpStatusCode.NotFound, page.StatusCode);
+        var html = WebUtility.HtmlDecode(await Body(page));
+        Assert.Contains("找不到這個頁面", html);
+        Assert.Contains($"href=\"{prefix}/\" class=\"btn btn-primary mt-3\">回到總覽", html);
+
+        using var api = await site.Send(HttpMethod.Get, $"{prefix}/api/zz-not-here", cookie);
+        Assert.Equal(HttpStatusCode.NotFound, api.StatusCode);
+        Assert.Equal(ApiErrorCodes.NotFound, ErrorCode(await Body(api)));
+
+        using var file = await site.Send(HttpMethod.Get, $"{prefix}/js/zz-not-here.js", cookie);
+        Assert.Equal(HttpStatusCode.NotFound, file.StatusCode);
+        Assert.Empty(await Body(file));
+    }
+
     private static string ErrorCode(string body) =>
         JsonDocument.Parse(body).RootElement.GetProperty("error").GetProperty("code").GetString()!;
 

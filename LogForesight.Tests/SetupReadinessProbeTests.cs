@@ -179,7 +179,7 @@ public class SetupReadinessProbeTests : IDisposable
         var initialStatus = setupService.GetStatus();
         var initialAi = initialStatus.Steps.Single(s => s.Id == "ai");
         Assert.False(initialAi.Done);
-        Assert.Contains("尚未探活", initialAi.Detail);
+        Assert.Contains("尚未測試連線", initialAi.Detail);
 
         // 執行刷新探活，探活失敗（回傳 500）
         var probeResult = await setupService.RefreshProbeAsync();
@@ -192,7 +192,7 @@ public class SetupReadinessProbeTests : IDisposable
         var status = setupService.GetStatus();
         var aiStep = status.Steps.Single(s => s.Id == "ai");
         Assert.False(aiStep.Done);
-        Assert.Contains("探活失敗", aiStep.Detail);
+        Assert.Contains("連線測試失敗", aiStep.Detail);
     }
 
     [Fact]
@@ -211,7 +211,7 @@ public class SetupReadinessProbeTests : IDisposable
         var status1 = setupService.GetStatus();
         var aiStep1 = status1.Steps.Single(s => s.Id == "ai");
         Assert.True(aiStep1.Done);
-        Assert.Contains("探活成功", aiStep1.Detail);
+        Assert.Contains("連線測試成功", aiStep1.Detail);
         Assert.Equal(1, handler.CallCount);
 
         // 第二次請求刷新探活（在 60 秒內），快取命中

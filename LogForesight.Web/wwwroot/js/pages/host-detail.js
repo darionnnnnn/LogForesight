@@ -613,7 +613,7 @@ function renderCheckup(detail) {
 
 function openHostUpdateModal(detail) {
     document.getElementById('host-update-message').textContent =
-        `重新分析「${detail.hostName}」的缺漏日；已分析過的日子仍會冪等跳過，不會重複產生紀錄。`;
+        `重新分析「${detail.hostName}」的缺漏日；已分析過的日子會略過，不會重複產生紀錄。`;
     const backfillInput = document.getElementById('host-update-backfill');
     if (backfillInput) {
         backfillInput.value = '';
@@ -622,7 +622,7 @@ function openHostUpdateModal(detail) {
         'host-update-backfill',
         'host-update-backfill-help',
         detail.maxBackfillDays,
-        `往回檢查幾天內有沒有缺漏或需要補跑的日子（上限 ${detail.maxBackfillDays} 天），已完成的日子不會重跑。只影響這次執行，不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機不受此影響）。`
+        `往回檢查幾天內有沒有缺漏或需要補跑的日子（上限 ${detail.maxBackfillDays} 天），已完成的日子不會重跑。只影響這次執行，不會改到設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機不受此影響）。`
     );
     hostUpdateModal.show();
 }

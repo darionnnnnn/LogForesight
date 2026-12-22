@@ -574,7 +574,7 @@ function actionsCell(rule) {
             opens: false,
             run: () => toggleEnabled(rule)
         },
-        { text: '抑制', title: '抑制', run: () => openSuppressModal(rule) }
+        { text: '抑制告警', title: '抑制告警', run: () => openSuppressModal(rule) }
     ];
 
     // builtin 規則本身可編輯可回復（見頁首提示），但「改內容」與「照著寫一條新規則」是兩種不同意圖：
@@ -634,7 +634,7 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
     document.getElementById('rule-id').disabled = !isNew;   // Id 是穩定識別鍵，建立後不可改
     document.getElementById('rule-id-hint').textContent = isNew
         ? '新規則必須以 custom- 開頭。'
-        : 'Id 一經建立即不可變更（seed 同步與抑制設定都靠它比對）。';
+        : 'Id 一經建立即不可變更（內建規則更新與抑制設定都靠它比對）。';
 
     document.getElementById('rule-source').value = rule?.sourcePattern ?? '';
     document.getElementById('rule-event-ids').value = rule?.eventIds.join(', ') ?? '';

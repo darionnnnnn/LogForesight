@@ -143,7 +143,7 @@ public class SetupReadinessService
         new StepMetadata("ai", "AI 服務", "/admin/settings#ai",
             _ => true,
             ctx => ctx.AiConfigured,
-            _ => "AI 服務探活成功，可正常提供白話摘要。", ctx => ctx.AiProbeDetail),
+            _ => "AI 服務連線測試成功，可正常提供白話摘要。", ctx => ctx.AiProbeDetail),
 
         new StepMetadata("schedule", "排程啟用", "/runs#settings",
             _ => true,

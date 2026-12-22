@@ -103,13 +103,13 @@ const cases = {
         assert.equal(e.activeHandlerSelect.value, '', '空字串＝全部');
     },
 
-    // A12：負載看板每列「改派他名下的單…」：有單且具 Assign 才出現；點下去篩選該處理人並預先全選
+    // A12：負載看板每列「改派此人的單…」：有單且具 Assign 才出現；點下去篩選該處理人並預先全選
     loadBoardReassignButtonOnlyWhenAssignableAndHasOrders() {
         const withOrders = listEnv();
         const wrap = withOrders.loadBoardActions({ userId: 7, name: '王小明', activeWorkOrders: 3 });
         const btn = wrap.find(n => n.tagName === 'BUTTON');
         assert.ok(btn, '有進行中單要有按鈕');
-        assert.equal(btn.textContent, '改派他名下的單…');
+        assert.equal(btn.textContent, '改派此人的單…');
         btn.listeners.click[0]();
         assert.equal(withOrders.activeHandlerSelect.value, '7');
         assert.equal(withOrders.pendingAutoSelect, true);

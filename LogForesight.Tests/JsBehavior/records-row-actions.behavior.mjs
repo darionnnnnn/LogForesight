@@ -83,7 +83,7 @@ const cases = {
         const custom = { id: 'custom-a', origin: 'custom', enabled: true, canRestore: false, canDelete: true };
         const { result, ran } = ruleRow(custom);
         assert.deepEqual(inlineTexts(result), ['編輯']);
-        assert.deepEqual(menuTexts(result), ['停用', '抑制', '刪除']);
+        assert.deepEqual(menuTexts(result), ['停用', '抑制告警', '刪除']);
         const [stop, suppress, remove] = menuItems(result);
         assert.equal(stop.title, '停用（不影響趨勢層／關聯層對同一事件的偵測）');
         assert.equal(stop.getAttribute('aria-haspopup'), null, '停用不開視窗');
@@ -96,7 +96,7 @@ const cases = {
     ruleRowBuiltinDisabled() {
         const { result, ran } = ruleRow({ id: 'b', origin: 'builtin', enabled: false, canRestore: true, canDelete: false });
         assert.deepEqual(inlineTexts(result), ['編輯']);
-        assert.deepEqual(menuTexts(result), ['啟用', '抑制', '以此為範本建立自訂規則', '回復預設']);
+        assert.deepEqual(menuTexts(result), ['啟用', '抑制告警', '以此為範本建立自訂規則', '回復預設']);
         const [, , template, restore] = menuItems(result);
         click(template);
         click(restore);

@@ -82,7 +82,7 @@ function renderPrtgDaySummaryCell(s) {
     line.appendChild(badge);
     if (s.prtgFindings != null) {
         const findings = document.createElement('small');
-        findings.textContent = `finding ${s.prtgFindings}`;
+        findings.textContent = `問題 ${s.prtgFindings}`;
         line.appendChild(findings);
     }
     if (s.prtgTargetSensors != null && s.prtgTargetSensors > 0) {
@@ -880,7 +880,7 @@ async function showDetail(runId, retryBody = null) {
             columns: [
                 { title: '資料日', className: 'text-nowrap', render: d => String(d.date).slice(0, 10) },
                 { title: '結局', render: d => renderPrtgBadge(d.outcome) ?? d.outcome },
-                { title: 'finding', render: d => formatNumber(d.findings) },
+                { title: '問題', render: d => formatNumber(d.findings) },
                 { title: '歸戶主機', render: d => formatNumber(d.attributedHosts) },
                 { title: '對應', render: d => (d.mapAvailable ? '有' : '無') },
                 { title: '觸發主機', render: d => triggerCount(d.triggerHosts) },
@@ -1256,7 +1256,7 @@ function applyScheduleOptions(options) {
         'run-now-backfill',
         'run-now-backfill-help',
         options.maxBackfillDays,
-        `檢查最近幾天內的日子（上限 ${options.maxBackfillDays} 天）：沒有分析紀錄的補跑，已有紀錄的依下方「執行模式」重新分析。本機主機與 NetIQ 主機都適用。只作用於這次執行、不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機留空時回補趨勢窗口內的缺漏日）。`
+        `檢查最近幾天內的日子（上限 ${options.maxBackfillDays} 天）：沒有分析紀錄的補跑，已有紀錄的依下方「執行模式」重新分析。本機主機與 NetIQ 主機都適用。只作用於這次執行、不會改到設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機留空時回補趨勢窗口內的缺漏日）。`
     );
 }
 

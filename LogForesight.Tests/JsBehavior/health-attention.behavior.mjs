@@ -119,6 +119,18 @@ const cases = {
         assert.equal(tables[0].spec.empty.title, '近 30 天沒有停機或環境變更');
         assert.ok(tables[0].spec.empty.hint.includes('15 分鐘'));
     },
+    // 後端的狀態代碼與快取類別名不直接上畫面
+    backgroundCodesAreTranslated() {
+        const source = read('pages/settings.js');
+        const build = name => new Function(`${extractFunction(source, `function ${name}(`)}\nreturn ${name};`)();
+        const state = build('jobStateText');
+        assert.deepEqual(['completed', 'not_started', 'running', 'pending', 'skipped', 'failed', 'unknown'].map(state),
+            ['完成', '尚未開始', '進行中', '等待中', '略過', '失敗', '尚未確認']);
+        assert.equal(state(null), '尚未確認');
+        const cache = build('cacheName');
+        assert.equal(cache('SummaryCache'), '儀表板與報表摘要');
+        assert.equal(cache('其他'), '其他');
+    },
     // C14-a：需要注意 → 一則警告＋逐項原因（每項一行，文字原樣）
     overallShowsStatusAndReasons() {
         const { render, host } = overallEnv();

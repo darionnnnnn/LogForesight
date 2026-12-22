@@ -232,7 +232,7 @@ function renderLastLogin(lastLoginAt) {
 async function notifyActiveWorkOrders(user, count, action) {
     const n = Number(count) || 0;
     if (n <= 0) return;
-    const message = `${user.account} 名下還有 ${n} 張進行中的交辦單，${action}後這些單仍在他名下`;
+    const message = `${user.account} 名下還有 ${n} 張進行中的交辦單，${action}後這些單仍在此人名下`;
     // 交辦總覽只有具 Assign 或 ViewAll 的人進得去（例如救援帳號就沒有）：進不去就不附連結，改請人通知系統管理員
     let me = null;
     try {
@@ -278,7 +278,7 @@ async function confirmBeforeAvailabilityChange(user, action) {
     const choice = await askWorkOrderChoice({
         title: `${action}前先確認交辦單`,
         message: `${user.account} 名下還有 ${orders} 張進行中的交辦單、${members} 台${pausedNote}。\n` +
-            `${action}後這些單仍在他名下，不會自動轉走。\n` +
+            `${action}後這些單仍在此人名下，不會自動轉走。\n` +
             '「一併改派」：儲存後直接進交辦總覽，改派給其他處理人。「先不處理」：照常' + action + '，之後再處理。'
     });
     if (choice === 'reassign') return 'reassign';

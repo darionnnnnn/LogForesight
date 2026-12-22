@@ -161,7 +161,7 @@ function renderEffectiveness(summary) {
         ['建立交辦單', summary.workOrdersCreated, '所選期間建立、來源為 PRTG 的交辦單列數。'],
         ['曾有回覆的交辦單', summary.workOrdersReplied, '上述建立交辦單中 LastReplyAt 有值的列數，不限回覆日期。'],
         ['抑制的問題訊號', summary.suppressedFindings, '日期分析內容中標記為抑制的 PRTG 特徵數。'],
-        ['期間有靜音設定的問題', summary.mutedPrtgProfiles, '來源為 PRTG、靜音區間與所選日期重疊的問題檔案數；不代表該期間曾出現 finding。'],
+        ['期間有靜音設定的問題', summary.mutedPrtgProfiles, '來源為 PRTG、靜音區間與所選日期重疊的問題檔案數；不代表該期間曾出現問題。'],
         ['有 PRTG 佐證的主機日', summary.corroboratedHostDays, '含 PRTG 佐證參照或抑制佐證文字的主機日數。']
     ];
     for (const [label, value, description] of definitions) {
@@ -475,7 +475,7 @@ function bindSelectedBackfill() {
     document.getElementById('prtg-selected-backfill-start').addEventListener('click', async () => {
         const request = selectedBackfillRequest();
         if (!selectedBackfillPreview || selectedBackfillFormError(request)) { toast('請先完成有效的預覽。', 'warning'); return; }
-        const confirmed = await confirmAction({ title: '確認指定範圍的歷史補值', message: `即將對 ${selectedBackfillPreview.hostCount} 台主機、${selectedBackfillPreview.dayCount} 天執行約 ${formatNumber(selectedBackfillPreview.estimatedRequests)} 次 PRTG 歷史數值請求。這只寫入數值，不會補跑 finding 或派送。`, confirmText: '開始補值', confirmVariant: 'primary' });
+        const confirmed = await confirmAction({ title: '確認指定範圍的歷史補值', message: `即將對 ${selectedBackfillPreview.hostCount} 台主機、${selectedBackfillPreview.dayCount} 天執行約 ${formatNumber(selectedBackfillPreview.estimatedRequests)} 次 PRTG 歷史數值請求。這只寫入數值，不會重新評估問題或派送。`, confirmText: '開始補值', confirmVariant: 'primary' });
         if (!confirmed) return;
         const button = document.getElementById('prtg-selected-backfill-start');
         const restore = withBusy(button, '啟動中');
