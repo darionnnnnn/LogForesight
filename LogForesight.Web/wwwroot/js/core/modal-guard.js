@@ -3,7 +3,8 @@
  *
  * 使用者在彈窗內輸入過，且這次關閉是使用者自己觸發（Esc、關閉類按鈕、點背景）時攔下，
  * 在同一個視窗的頁尾問要不要放棄。程式呼叫 hide()（例如儲存成功）不攔。
- * 不算輸入：搜尋欄（type=search）、程式派發的 input／change（isTrusted 為 false）。
+ * 不算輸入：搜尋欄（type=search）、標了 `data-lf-view` 的檢視用控制項（篩選、試算條件；標在欄位或外層）、
+ * 程式派發的 input／change（isTrusted 為 false）。
  * 按鈕式的選擇也算輸入：切換鈕（帶 aria-pressed 的 chip 與分段控制），以及標了 `data-lf-edits` 的快捷鈕
  * （標在按鈕或外層；按一下就改掉欄位內容，例如帶入上一張的說明、觀察 7 日）。
  *
@@ -42,7 +43,7 @@ export function installModalGuard(target = window) {
     };
     const remember = (field, event) => {
         const modal = field?.closest?.('.modal');
-        if (!modal || event.isTrusted === false || field.type === 'search') return;
+        if (!modal || event.isTrusted === false || field.type === 'search' || field.closest('[data-lf-view]')) return;
         stateOf(modal).field = field;
     };
     listen('input', markEdited);

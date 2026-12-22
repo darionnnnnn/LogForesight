@@ -31,6 +31,7 @@ public class ReplyFlowBehaviorTests
     [InlineData("keyboardArrowKeysCtrlEnterAndEscKeepDraft")]
     [InlineData("rejected403KeepsMessageDraftAndOffersCopy")]
     [InlineData("rejected400AndOtherErrors")]
+    [InlineData("partialFailureShowsRemainingTargets")]
     [InlineData("describeRejectionNamesNewHandler")]
     [InlineData("successClearsDraftClosesAndApplies")]
     [InlineData("workOrderPageReplyEntryAndRejection")]

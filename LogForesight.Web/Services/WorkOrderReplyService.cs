@@ -173,7 +173,7 @@ public class WorkOrderReplyService
     public WorkOrderReplyScopeDto Scope(WorkOrderReplyScopeRequest req)
     {
         var ids = req.WorkOrderIds.Distinct().ToList();
-        foreach (var id in ids) RequireOwnActive(id);
+        foreach (var id in ids) RequireOwnActive(id, batch: ids.Count > 1);
 
         var excluded = req.ExcludeCaseIds.ToHashSet(StringComparer.Ordinal);
         var members = _cases.GetActiveMemberSummaries(ids).Where(c => !excluded.Contains(c.CaseId)).ToList();

@@ -397,9 +397,10 @@ function continuationStoppedBadge(r) {
     return statusBadge(`續掛已停止：${label}`, 'warning', { title: '夜間派工不再把新主機續掛進這張單；處理人恢復資格後，之後新出現的主機照常續掛。' });
 }
 
-/** 進行中單的例外狀態：靜音暫停、自靜音恢復、續掛已停止 */
+/** 例外狀態：進行中的單是靜音暫停、自靜音恢復、續掛已停止；已結案的單是「不是由處理人全部結案」的原因 */
 function exceptionalStateBadges(r) {
-    if (r.closedAt) return [];
+    if (r.closedAt)
+        return r.closedReason && r.closedReason !== 'all_closed' ? [statusBadge(workOrderClosedReasonText(r.closedReason), 'neutral')] : [];
     return [
         r.paused ? statusBadge(`暫停（靜音至 ${r.mutedUntil || ''}）`, 'warning') : null,
         r.resumedFromMuteAt ? statusBadge(`${r.resumedFromMuteAt} 自靜音恢復`, 'info') : null,

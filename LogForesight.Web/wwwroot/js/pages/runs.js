@@ -904,6 +904,7 @@ async function showDetail(runId, retryBody = null) {
     const levelSelect = document.createElement('select');
     levelSelect.className = 'form-select form-select-sm lf-w-lg';
     levelSelect.setAttribute('aria-label', '紀錄等級');
+    levelSelect.dataset.lfView = '';
     // 預設「重要紀錄」：執行輸出（Logger=Output）量大，預設隱藏，只看里程碑／警告／錯誤
     for (const [value, text] of [['important', '重要紀錄'], ['', '全部（含執行輸出）'], ['Warn', 'Warn 以上'], ['Error', 'Error 以上']]) {
         const option = document.createElement('option');

@@ -307,9 +307,14 @@ function unavailablePage() {
     return { page: document.getElementById('record-detail'), backLink: { href: '/records', text: '返回問題查詢' } };
 }
 
+/** 載入整頁；失敗的提示與「查無／無權限」畫面都由 guardLoad 處理（明細請求是 silent） */
+function loadPage() {
+    return guardLoad(document.getElementById('detail-issues'), load, unavailablePage());
+}
+
 /** 批次套用成功後：重載頁面，已知雜訊另接治本提議（建立抑制規則） */
 async function onBatchSaved(result) {
-    await guardLoad(document.getElementById('detail-issues'), load, unavailablePage());
+    await loadPage();
     if (result?.status === 'known_noise') await offerBatchSuppression(result.issueKeys);
 }
 
@@ -2273,7 +2278,7 @@ async function suppressCorrelationPattern(ref) {
             reason
         });
         toast('已抑制此關聯模式', 'success');
-        await load();
+        await loadPage();
     } catch {
         // api.js 已以 toast 顯示錯誤
     }
@@ -2299,7 +2304,7 @@ async function suppressVolumeAlert(volumeKind) {
             reason
         });
         toast(`已抑制${label}`, 'success');
-        await load();
+        await loadPage();
     } catch {
         // api.js 已以 toast 顯示錯誤
     }
@@ -2594,4 +2599,4 @@ async function loadReports() {
     checkupReportCard.setReport(checkup);
 }
 
-guardLoad(document.getElementById('detail-issues'), load, unavailablePage());
+loadPage();

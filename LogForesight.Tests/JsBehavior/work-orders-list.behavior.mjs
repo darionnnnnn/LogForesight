@@ -147,6 +147,12 @@ const cases = {
         const load = extractFunction('async function loadActive(');
         assert.ok(load.indexOf('applyDefaultSort()') >= 0 && load.indexOf('applyDefaultSort()') < load.indexOf('activeSortSelect.value'));
     },
+    // 篩「已結案」時沒有狀態欄：代為結案、取消這類原因要寫在問題格；處理人自己全部結案的不必寫
+    closedFilterShowsUnusualReason() {
+        const closed = reason => renderRows(baseRow({ closedAt: '2026-12-20T10:00:00', closedReason: reason }), { status: 'closed' }).cell('問題');
+        assert.ok(closed('admin_closed').includes('admin_closed'));
+        assert.ok(!closed('all_closed').includes('all_closed'));
+    },
     mergedColumnsAreGone() {
         const { titles } = renderRows(baseRow());
         for (const gone of ['逾期', '未讀回覆', '來源', '建立', '最近新增', '狀態']) assert.ok(!titles.includes(gone), gone);

@@ -34,7 +34,7 @@ import { formatDate, formatDateTime, formatNumber, formatUserName, riskBadge, st
 import { openWorkOrderReplyModal, toastReplyResult, toastReplyManyResult, workOrdersDraftKey, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, caseIdsDraftKey } from './issue-status-reply.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { statusBadgeMeta, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
-import { createSeqGuard } from '../core/async-guards.js';
+import { createSeqGuard, exclusive } from '../core/async-guards.js';
 
 const root = document.getElementById('handler-detail');
 const userId = Number(root.dataset.userId);
@@ -742,7 +742,7 @@ function updateReplyOrdersBtn() {
     selectedCountEl.classList.toggle('d-none', !canReply || total === 0);
 }
 
-replyOrdersBtn.addEventListener('click', async () => {
+replyOrdersBtn.addEventListener('click', exclusive(async () => {
     if (selectedOrderIds.size === 0) return;
 
     let workOrderIds = [...selectedOrderIds];
@@ -752,7 +752,8 @@ replyOrdersBtn.addEventListener('click', async () => {
     try {
         scope = await replyScope(workOrderIds);
     } catch {
-        return;   // api.js 已出過錯誤 toast
+        lastRefresh = scheduleRefresh(null, false);   // api.js 已出過錯誤 toast；勾到已改派或結案的單時，清單要跟上現況
+        return;
     }
     const { hosts, cases } = scope;
     // 選取的單都是同一個問題才帶問題名稱，不同問題混在一起時只帶主機數
@@ -762,7 +763,7 @@ replyOrdersBtn.addEventListener('click', async () => {
 
     openWorkOrderReplyModal({
         multiTarget: workOrderIds.length > 1 || hosts > 1,
-        recurrence: { hosts: infos.reduce((sum, info) => sum + (info.recurrence ?? 0), 0) },
+        recurrence: { hosts: infos.reduce((sum, info) => sum + (info.recurrence ?? 0), 0), unit: infos.length > 1 ? 'case' : undefined },
         dismissalReleases: infos.length > 0 && infos.every(info => info.dismissalReleases),
         title: '回覆選取的交辦單',
         targetText: `${workOrderIds.length} 張單共 ${scopeCountText(hosts, cases)}`,
@@ -782,7 +783,11 @@ replyOrdersBtn.addEventListener('click', async () => {
             if (result.failedWorkOrderId != null) {
                 workOrderIds = [result.failedWorkOrderId, ...(result.notProcessed || [])];
                 lastRefresh = scheduleRefresh(null, false);
-                throw new Error('partial');
+                // 對象變少了：送出鈕與對象說明要跟著改。剩下的單可能已改派，算不出台數就只寫張數
+                const rest = await replyScope(workOrderIds, [], { silent: true }).catch(() => null);
+                throw Object.assign(new Error('partial'), {
+                    remainingText: rest ? `${workOrderIds.length} 張單共 ${scopeCountText(rest.hosts, rest.cases)}` : `${workOrderIds.length} 張單`
+                });
             }
         },
         onRejected: error => rejectedReply(error, null),
@@ -790,7 +795,7 @@ replyOrdersBtn.addEventListener('click', async () => {
             lastRefresh = scheduleRefresh(null, false);
         }
     });
-});
+}));
 
 // ── 列上的「回覆」與下一張 ─────────────────────────────────────────────────
 
@@ -1246,7 +1251,7 @@ function buildMemberPanel(row, cell) {
 
         openWorkOrderReplyModal({
             title: `回覆交辦單 #${row.workOrderId}`,
-            recurrence: { hosts: [...selectedCases.values()].filter(item => item?.isRecurrence).length },
+            recurrence: { hosts: distinctHosts([...selectedCases.values()].filter(item => item?.isRecurrence)) },
             dismissalReleases: !!row.dismissalReleases,
             multiTarget: picked.hosts > 1,
             targetText: `本單進行中 ${scopeCountText(inOrder.hosts, inOrder.cases)}中的 ${scopeCountText(picked.hosts, picked.cases)}`,

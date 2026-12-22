@@ -55,6 +55,7 @@ export function createHostPicker({ load, onChange, unit }) {
     search.id = 'wo-reply-pick-search';
     search.className = 'form-control form-control-sm';
     search.rows = 2;
+    search.dataset.lfView = '';   // 只用來找主機；勾選才算改過
     search.placeholder = '輸入一個主機名篩選清單，或貼上多個主機名（換行、逗號、空白分隔）自動勾選';
     const applyBtn = button('篩選／勾選', { onClick: () => apply() });
     applyBtn.id = 'wo-reply-pick-apply';

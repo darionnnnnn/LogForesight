@@ -18,6 +18,7 @@ public sealed class WorkOrdersListBehaviorTests
     [InlineData("work-orders-list.behavior.mjs", "urlSortWins")]
     [InlineData("work-orders-list.behavior.mjs", "userChosenSortSurvivesStatusChange")]
     [InlineData("work-orders-list.behavior.mjs", "sortChangeIsRememberedBeforeReload")]
+    [InlineData("work-orders-list.behavior.mjs", "closedFilterShowsUnusualReason")]
     [InlineData("work-orders-list.behavior.mjs", "mergedColumnsAreGone")]
     [InlineData("work-orders-list.behavior.mjs", "overdueShowsInDueDate")]
     [InlineData("work-orders-list.behavior.mjs", "unreadReplyShowsInUnreplied")]

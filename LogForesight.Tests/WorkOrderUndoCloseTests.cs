@@ -500,6 +500,22 @@ public sealed class WorkOrderUndoCloseTests : IDisposable
         Assert.Equal(before, Snapshot());
     }
 
+    /// <summary>另一個分頁已撤回：要說「已經撤回」，不能說成「只有結案當天可以撤回」（單上有前幾天的結案時就會走到那句）</summary>
+    [Fact]
+    public void 已經撤回過再按一次_說明已撤回()
+    {
+        var order = Order(Alice, "Y1", "H1");
+        _now = D3.AddHours(9);
+        Reply(order, IssueHandlingStatuses.Resolved, "Y1");
+        _now = Today.AddHours(10);
+        var closedAt = Reply(order, IssueHandlingStatuses.Resolved, "H1");
+        _coordinator.UndoClose(order, closedAt, NewDue, By(Alice));
+
+        var ex = Assert.Throws<WorkOrderRuleException>(() => _coordinator.UndoClose(order, closedAt, NewDue, By(Alice)));
+
+        Assert.Contains("已經撤回", ex.Message);
+    }
+
     [Fact]
     public async Task 同時送出兩次撤回_只成功一次()
     {

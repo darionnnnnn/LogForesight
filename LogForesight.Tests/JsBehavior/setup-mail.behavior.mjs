@@ -30,6 +30,7 @@ function element() {
         get value() { return value; }, set value(v) { value = String(v ?? ''); },
         checked: false, listeners,
         addEventListener: (type, h) => { (listeners[type] ??= []).push(h); },
+        dispatchEvent(event) { this.dispatched = event; },
         fire: async type => { for (const h of listeners[type] ?? []) await h(); },
         setAttribute() { }, focus() { }
     };
@@ -88,6 +89,8 @@ const cases = {
         await page.test();
         assert.equal(page.enabled.checked, true);
         assert.equal(page.runCompleted.checked, true);
+        assert.equal(page.enabled.dispatched?.type, 'change', '代勾也算動過表單，重畫時才不會不見');
+        assert.equal(page.enabled.dispatched.bubbles, true);
         assert.equal(page.spy.puts, 0, '只代勾，不儲存');
         assert.match(page.spy.notes.at(-1).text, /儲存並繼續/);
     },

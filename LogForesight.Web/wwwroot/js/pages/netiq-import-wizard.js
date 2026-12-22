@@ -9,6 +9,7 @@
 
 import { api } from '../core/api.js';
 import { pollWhile } from '../core/async-guards.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad, button, checkboxList } from '../core/ui.js';
 import { prefill } from '../core/form-assist.js';
 import { statusNote } from '../core/elements.js';
@@ -491,6 +492,7 @@ async function wizardSubmitImport() {
         renderImportDone(result, access);
         wizardPane = 'done';
         renderWizardPane();
+        clearModalGuard(document.getElementById('netiq-wizard-modal'));   // 已匯入、視窗還開著：關閉時不再問要不要放棄
         // 匯入會改變主機數，Sentinel 清單（含主機數欄）要跟著更新——由 netiq.js 重載，
         // 它會在完成後回頭呼叫 refreshScanPicker
         await onSentinelsChanged?.();

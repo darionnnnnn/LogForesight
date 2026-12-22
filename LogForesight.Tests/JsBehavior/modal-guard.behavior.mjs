@@ -53,6 +53,7 @@ function setup() {
                     if (selector === '.modal' && n.classList.contains('modal')) return n;
                     if (selector.includes('[aria-pressed]') && n.tagName === 'BUTTON'
                         && (n.getAttribute('aria-pressed') !== null || n.dataset.lfEdits !== undefined || n._parent?.dataset.lfEdits !== undefined)) return n;
+                    if (selector === '[data-lf-view]' && n.dataset.lfView !== undefined) return n;
                     if (selector === '[data-bs-dismiss="modal"]' && n.getAttribute('data-bs-dismiss') === 'modal') return n;
                 }
                 return null;
@@ -224,6 +225,19 @@ const cases = {
             assert.equal(env.userClose(m), true, kind);
             env.promptButton(m, '繼續編輯').click();
             assert.equal(env.focused(), btn, `${kind}：焦點回到剛才的選擇`);
+        }
+    },
+    viewOnlyControlsDoNotCount() {
+        // 檢視用的篩選（標在欄位或外層）不算；同一個彈窗的其他欄位照樣算
+        for (const target of ['field', 'body']) {
+            const env = setup();
+            const m = env.modal();
+            m[target].dataset.lfView = '';
+            env.type(m);
+            env.fire('change', m.field);
+            assert.equal(env.userClose(m), false, target);
+            env.type(m, m.save);
+            assert.equal(env.userClose(m), true, target);
         }
     },
     plainButtonsDoNotCount() {

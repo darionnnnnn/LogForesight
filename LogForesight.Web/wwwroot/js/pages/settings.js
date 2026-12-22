@@ -1018,8 +1018,11 @@ function bindForm() {
         const mailFrom = document.getElementById('mail-from').value.trim();
         if (mailEnabled && (mailOnRunCompleted || mailDailyEnabled || mailWeeklyEnabled || mailUrgentEnabled)) {
             if (!smtpServer || !mailFrom || mailRecipients.length === 0) {
-                activateTabForElement(document.getElementById('mail-recipients'));
-                showSaveNote('warning', '已啟用郵件通知的觸發項目，請填妥 SMTP 伺服器、寄件人與至少一位收件人。');
+                const recipientsInput = document.getElementById('mail-recipients');
+                // 收件人是帶入的、送出時人在別的頁籤：值看起來已經填好，要說明還差一次確認
+                const onlyConfirm = smtpServer && mailFrom && isUnseenPrefill(recipientsInput);
+                activateTabForElement(recipientsInput);
+                showSaveNote('warning', onlyConfirm ? '收件人是系統帶入的，請看過再按一次儲存。' : '已啟用郵件通知的觸發項目，請填妥 SMTP 伺服器、寄件人與至少一位收件人。');
                 return;
             }
         }

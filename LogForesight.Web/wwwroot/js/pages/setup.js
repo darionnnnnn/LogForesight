@@ -594,6 +594,8 @@ function renderMailInlineForm(step) {
                 triggersAutoChecked = true;
                 enabledCheckbox.checked = true;
                 mailOnRunCompletedCheckbox.checked = true;
+                // 代勾也算動過這張表單：重畫清單時保留，不會勾了又不見
+                enabledCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
                 message += ' 已勾選「啟用郵件通知」與「執行摘要」，按「儲存並繼續」才生效。';
             }
             showNote(testResult, result.success ? 'success' : 'error', message);

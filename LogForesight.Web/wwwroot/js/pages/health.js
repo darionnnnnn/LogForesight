@@ -29,6 +29,17 @@ function openHashCard() {
     if (location.hash === '#dispatch-readiness') document.getElementById('health-dispatch-readiness-card').open = true;
 }
 
+// 收合的卡片印不出內容：列印時全部展開，印完還原使用者的開合
+let closedBeforePrint = [];
+window.addEventListener('beforeprint', () => {
+    closedBeforePrint = [...document.querySelectorAll('main details:not([open])')];
+    for (const card of closedBeforePrint) card.open = true;
+});
+window.addEventListener('afterprint', () => {
+    for (const card of closedBeforePrint) card.open = false;
+    closedBeforePrint = [];
+});
+
 /** 各區塊都來自同一次 /api/health/detail */
 async function loadHealth() {
     const setupGuideTask = loadSetupGuideHealth();

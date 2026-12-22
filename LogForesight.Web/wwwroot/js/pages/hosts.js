@@ -14,6 +14,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { compareText } from '../core/collation.js';
 
 const listContainer = document.getElementById('host-list');
@@ -693,6 +694,7 @@ bulkForm.addEventListener('submit', async event => {
         });
 
         renderBulkResult(result);
+        clearModalGuard(document.getElementById('bulk-modal'));   // 已登錄、視窗還開著看略過的行：關閉時不再問要不要放棄
         toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
         await guardLoad(listContainer, load);
     } catch {

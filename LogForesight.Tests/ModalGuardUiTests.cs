@@ -38,6 +38,7 @@ public class ModalGuardUiTests
     [InlineData("clearedGuardStartsOver")]
     [InlineData("searchAndProgramEventsDoNotCount")]
     [InlineData("buttonChoicesCount")]
+    [InlineData("viewOnlyControlsDoNotCount")]
     [InlineData("plainButtonsDoNotCount")]
     [InlineData("exemptModalIsNotGuarded")]
     [InlineData("noteIsShownUnderQuestion")]
@@ -54,6 +55,19 @@ public class ModalGuardUiTests
     public void 全站由共用版型裝一次()
     {
         Assert.Single(Regex.Matches(Js("core", "layout.js"), @"installModalGuard\(\);"));
+    }
+
+    /// <summary>存檔後不關閉的視窗要自己清掉「改過」，否則已經存好了還問要不要放棄。</summary>
+    [Theory]
+    [InlineData("hosts.js", "renderBulkResult(result);", "bulk-modal")]
+    [InlineData("netiq-import-wizard.js", "wizardPane = 'done';", "netiq-wizard-modal")]
+    [InlineData("groups.js", "", "members-modal")]
+    public void 存檔後仍開著的視窗要清掉改過的記錄(string page, string afterSaved, string modalId)
+    {
+        var js = Js("pages", page);
+        var saved = js.IndexOf(afterSaved, StringComparison.Ordinal);
+        Assert.True(saved >= 0, $"{page} 找不到「{afterSaved}」");
+        Assert.Contains($"clearModalGuard(document.getElementById('{modalId}'))", js[saved..]);
     }
 
     [Fact]

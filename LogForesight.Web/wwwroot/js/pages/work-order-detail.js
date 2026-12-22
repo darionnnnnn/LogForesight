@@ -1212,7 +1212,7 @@ memberSplitBtn.addEventListener('click', () => {
 memberReplyBtn.addEventListener('click', () => {
     if (selectedCaseIds.size === 0) return;
     const caseIds = [...selectedCaseIds.keys()];
-    const recurrenceHosts = [...selectedCaseIds.values()].filter(item => item?.isRecurrence).length;
+    const recurrenceHosts = distinctHosts([...selectedCaseIds.values()].filter(item => item?.isRecurrence));
     const picked = { hosts: distinctHosts([...selectedCaseIds.values()]), cases: caseIds.length };
     openMemberReply(caseIds, hostsPhrase('選取的', picked), picked.hosts, recurrenceHosts, picked.cases);
 });

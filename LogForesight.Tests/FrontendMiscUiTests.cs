@@ -140,7 +140,10 @@ public class FrontendMiscUiTests
         Assert.Equal(2, Regex.Matches(reports, @"\.catch\(\(\) => null\)").Count);
 
         var saved = FunctionBody(source, "async function onBatchSaved(");
-        Assert.Contains("guardLoad(", saved);
+        Assert.Contains("loadPage()", saved);
+        Assert.Contains("guardLoad(", FunctionBody(source, "function loadPage("));
+        // 單筆抑制後的重載也走同一出口：明細請求是 silent，直接呼叫 load() 失敗時畫面沒有任何訊息
+        Assert.DoesNotContain("await load();", source);
         Assert.DoesNotContain("await load();", saved);
     }
 

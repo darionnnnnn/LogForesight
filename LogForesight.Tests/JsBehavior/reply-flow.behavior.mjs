@@ -370,6 +370,23 @@ const cases = {
         assert.equal(p.submitBtn.disabled, false, '失敗後可再送出');
     },
 
+    // 多張單部分失敗：送出鈕改寫剩下的對象，不再是開窗時的台數
+    async partialFailureShowsRemainingTargets() {
+        const loaded = loadReplyModule();
+        const p = openReply(loaded, {
+            aiContext: { hostCount: 40 }, cases: 200, recurrence: { hosts: 50, unit: 'case' },
+            submit: async () => { throw Object.assign(new Error('partial'), { remainingText: '2 張單共 3 台' }); }
+        });
+        p.pick('resolved');
+        assert.ok(p.submitBtn.textContent.includes('40 台'));
+        const hint = byId(p.body, 'wo-reply-recurrence');
+        assert.ok(textOf(hint).includes('其中 50 件是反覆發生的問題'), '多張單相加的是件數，不寫成台');
+        await p.send();
+        assert.equal(p.submitBtn.textContent, '結案 2 張單共 3 台');
+        assert.equal(hidden(hint), true, '開窗時的復發件數不再適用');
+        assert.equal(p.submitBtn.disabled, false);
+    },
+
     // 單張單被拒的說明：403 重新讀單取新處理人；讀不到就不指名；400 沿用伺服器訊息
     async describeRejectionNamesNewHandler() {
         const named = loadReplyModule({ apiGet: async () => ({ handlerName: 'h-chen' }) });
