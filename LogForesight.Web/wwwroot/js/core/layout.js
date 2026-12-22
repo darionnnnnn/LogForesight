@@ -549,16 +549,16 @@ function renderAlertsSummary(leadNode, hiddenCount) {
         return;
     }
     if (!alertsToggle) {
-        alertsToggle = button('', {
-            onClick: () => {
-                alertsExpanded = !alertsExpanded;
+        alertsToggle = disclosure('', null, {
+            expanded: alertsExpanded,
+            onToggle: open => {
+                alertsExpanded = open;
                 coordinateAlerts();
             }
         });
         alertsSummary.replaceChildren(alertsToggle);
     }
-    alertsToggle.textContent = alertsExpanded ? '收合提醒' : `另有 ${hiddenCount} 則提醒`;
-    alertsToggle.setAttribute('aria-expanded', String(alertsExpanded));
+    alertsToggle.querySelector('.lf-disclosure__label').textContent = `另有 ${hiddenCount} 則提醒`;
     alertsSummary.className = 'ms-auto lf-no-print';
     leadNode.appendChild(alertsSummary);
 }

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
+import { loadElements } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -32,12 +33,8 @@ function env({ path: pagePath = '/', fromSetup = false } = {}) {
         getElementById: id => nodes[id] ?? nodes['lf-top-alerts'].find(n => n.id === id),
         createElement: tag => dom.newElement(tag)
     };
-    const button = (text, options = {}) => {
-        const b = dom.newElement('button');
-        b.textContent = text;
-        if (options.onClick) b.addEventListener('click', options.onClick);
-        return b;
-    };
+    const { disclosure } = loadElements(dom);
+    const button = text => { const b = dom.newElement('button'); b.textContent = text; return b; };
     const calls = [];
     const api = {
         get: async url => {
@@ -54,10 +51,10 @@ function env({ path: pagePath = '/', fromSetup = false } = {}) {
         cut('export function registerAlert', '// ── 初始設定引導').replace('export ', ''),
         cut('function setupGuideSessionKey', '// ── 全站執行中告示')
     ].join('\n');
-    const factory = new Function('document', 'button', 'api', 'hasCapability', 'appPath', 'appUrl', 'linkButton', 'isFromSetup',
+    const factory = new Function('document', 'button', 'api', 'hasCapability', 'appPath', 'appUrl', 'linkButton', 'isFromSetup', 'disclosure',
         `${body}\nreturn { registerAlert, loadSetupGuide };`);
     const link = text => { const a = dom.newElement('a'); a.textContent = text; return a; };
-    const layout = factory(doc, button, api, () => true, () => pagePath, p => p, link, fromSetup);
+    const layout = factory(doc, button, api, () => true, () => pagePath, p => p, link, fromSetup, disclosure);
     const top = nodes['lf-top-alerts'];
     const alertNode = name => { const n = dom.newElement('div'); n.name = name; return n; };
     const shown = () => {
