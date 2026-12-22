@@ -481,6 +481,9 @@ function renderMailInlineForm(step) {
     testBtn.type = 'button';
     saveBtn.type = 'button';
 
+    // 代勾只做一次：使用者取消勾選後再測試，不能又被勾回
+    let triggersAutoChecked = false;
+
     testBtn.addEventListener('click', async () => {
         showNote(testResult, null);
 
@@ -530,7 +533,16 @@ function renderMailInlineForm(step) {
                 subjectTemplate: settingsSnapshot?.mailSubjectTemplate ?? '',
                 bodyIntro: settingsSnapshot?.mailBodyIntro ?? ''
             }, { silent: true });
-            showNote(testResult, result.success ? 'success' : 'error', result.message);
+            let message = result.message;
+            const hasTrigger = mailOnRunCompletedCheckbox.checked || Boolean(settingsSnapshot?.mailDailyEnabled
+                || settingsSnapshot?.mailWeeklyEnabled || settingsSnapshot?.mailUrgentEnabled);
+            if (result.success && !hasTrigger && !triggersAutoChecked) {
+                triggersAutoChecked = true;
+                enabledCheckbox.checked = true;
+                mailOnRunCompletedCheckbox.checked = true;
+                message += ' 已勾選「啟用郵件通知」與「執行摘要」，按「儲存並繼續」才生效。';
+            }
+            showNote(testResult, result.success ? 'success' : 'error', message);
         } catch (err) {
             showNote(testResult, 'error', err?.message || '測試寄信失敗。');
         } finally {
