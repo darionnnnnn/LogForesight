@@ -73,8 +73,8 @@ function loadRecheck(initialStatus, responses) {
     const body = [extract(setupSrc, 'function stepState'), extract(setupSrc, 'function updateStepInPlace'),
         extract(setupSrc, 'function applyRecheckResult'), extract(setupSrc, 'function scheduleCheckingRecheck')].join('\n');
     const names = Object.keys(stubs);
-    const code = `${consts}\n${metaBlock}\nlet status = initial; let recheckExhausted = false; let aiFormDirty = false; const stepViews = views;\n${body}\n`
-        + 'return { schedule: scheduleCheckingRecheck, getStatus: () => status, setDirty: v => { aiFormDirty = v; }, exhausted: () => recheckExhausted };';
+    const code = `${consts}\n${metaBlock}\nlet status = initial; let recheckExhausted = false; const formCache = new Map(); const stepViews = views;\n${body}\n`
+        + 'return { schedule: scheduleCheckingRecheck, getStatus: () => status, setDirty: v => { formCache.set("ai", { dirty: v }); }, exhausted: () => recheckExhausted };';
     const api = new Function('initial', 'views', ...names, code)(initialStatus, views, ...names.map(n => stubs[n]));
     views.set('ai', makeView());
     return { schedule: api.schedule, setDirty: api.setDirty, exhausted: api.exhausted, getStatus: api.getStatus, view: views.get('ai'), spy };

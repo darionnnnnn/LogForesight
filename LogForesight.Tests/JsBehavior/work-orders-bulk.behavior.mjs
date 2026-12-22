@@ -121,6 +121,24 @@ const cases = {
         assert.ok(viewer.find(n => n.tagName === 'A'), '處理人工作頁連結仍在');
     },
 
+    // 負載看板：有待處理、觀察中兩欄，列順序照後端（依待處理排序），前端不另排
+    loadBoardShowsTodoAndObservingInServerOrder() {
+        installDom();
+        let table = null;
+        const render = new Function('renderTable', 'loadContainer', 'roleText', 'formatNumber', 'formatDate', 'statusBadge',
+            'handlerFilterLink', 'loadBoardActions', 'document',
+            `${extractFunction(listSource, 'function renderLoadBoardTable(')}\nreturn renderLoadBoardTable;`)(
+            (_, options) => { table = options; }, {}, (_, text) => text, n => String(n), d => d, () => null,
+            () => null, () => null, document);
+        render({ rows: [{ userId: 1, todoMembers: 2, observingMembers: 0, activeMembers: 2 },
+                        { userId: 2, todoMembers: 1, observingMembers: 3, activeMembers: 5 }] });
+        assert.deepEqual(table.rows.map(r => r.userId), [1, 2]);
+        const cell = title => table.columns.find(c => c.title === title).render(table.rows[1]);
+        assert.equal(cell('待處理'), '1');
+        assert.equal(cell('觀察中'), '3');
+        assert.equal(cell('進行中件數'), '5');
+    },
+
     // 預先全選：全部放得進一頁時勾好；超過一頁或超過上限時不勾並提示
     autoSelectWhenEverythingFitsOnePage() {
         const e = listEnv();

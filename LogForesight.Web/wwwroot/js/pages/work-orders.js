@@ -627,7 +627,8 @@ function loadBoardActions(row) {
 }
 
 function renderLoadBoardTable(data) {
-    const rows = (data.rows || []).slice().sort((a, b) => b.activeMembers - a.activeMembers);
+    // 列順序由後端決定（待處理由多到少）
+    const rows = data.rows || [];
 
     const columns = [
         {
@@ -655,7 +656,17 @@ function renderLoadBoardTable(data) {
             render: r => roleText('lf-text-data', formatNumber(r.activeWorkOrders))
         },
         {
-            title: '進行中台數',
+            title: '待處理',
+            className: 'text-end',
+            render: r => roleText('lf-text-data', formatNumber(r.todoMembers))
+        },
+        {
+            title: '觀察中',
+            className: 'text-end',
+            render: r => roleText('lf-text-data', formatNumber(r.observingMembers))
+        },
+        {
+            title: '進行中件數',
             className: 'text-end',
             render: r => roleText('lf-text-data', formatNumber(r.activeMembers))
         },
@@ -665,7 +676,7 @@ function renderLoadBoardTable(data) {
             render: r => roleText('lf-text-data', formatNumber(r.unrepliedWorkOrders))
         },
         {
-            title: '逾期台數',
+            title: '逾期件數',
             className: 'text-end',
             render: r => roleText('lf-text-data', formatNumber(r.overdueMembers))
         },

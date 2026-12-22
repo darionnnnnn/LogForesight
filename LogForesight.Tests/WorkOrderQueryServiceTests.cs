@@ -83,6 +83,8 @@ public class WorkOrderQueryServiceTests
         public List<WorkOrderEvent> ListEvents(long workOrderId) => _inner.ListEvents(workOrderId);
         public Dictionary<long, WorkOrderMemberCounts> CountMembers(IReadOnlyCollection<long> workOrderIds, IReadOnlyCollection<string>? excludedHostKeys = null) => _inner.CountMembers(workOrderIds, excludedHostKeys);
         public WorkOrderPage QueryOrders(WorkOrderQuery q) => _inner.QueryOrders(q);
+        public List<WorkOrderHandlerSummary> HandlerSummaries(IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null) =>
+            _inner.HandlerSummaries(pausedKeys, excludedHostKeys);
         public List<HandlerLoad> LoadBoard(IReadOnlyCollection<string>? excludedHostKeys = null) => _inner.LoadBoard(excludedHostKeys);
         public WorkOrderHandlerSummary HandlerSummary(long handlerId, IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null) => _inner.HandlerSummary(handlerId, pausedKeys, excludedHostKeys);
         public List<long> FindActiveWithoutActiveMembers(int take) => _inner.FindActiveWithoutActiveMembers(take);

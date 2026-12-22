@@ -460,12 +460,28 @@ public sealed class EfWorkOrderStore : IWorkOrderStore
         return BuildHandlerSummaryQuery(ctx, handlerId, pausedKeys, _clock, excludedHostKeys).FirstOrDefault() ?? new WorkOrderHandlerSummary();
     }
 
+    public List<WorkOrderHandlerSummary> HandlerSummaries(IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null)
+    {
+        using var ctx = _contextFactory();
+        return BuildHandlerSummariesQuery(ctx, pausedKeys, _clock, excludedHostKeys).ToList();
+    }
+
+    /// <summary>單一處理人版的 <see cref="BuildHandlerSummariesQuery"/></summary>
+    internal static IQueryable<WorkOrderHandlerSummary> BuildHandlerSummaryQuery(LfDbContext ctx, long handlerId, IReadOnlyCollection<string> pausedKeys, TimeProvider? clock = null,
+        IReadOnlyCollection<string>? excludedHostKeys = null) =>
+        SummarizeByHandler(ctx, ctx.WorkOrders.AsNoTracking().Where(w => w.HandlerId == handlerId), pausedKeys, clock, excludedHostKeys);
+
+    /// <summary>全部處理人的摘要查詢本體（抽出供兩後端 SQL 翻譯測試）</summary>
+    internal static IQueryable<WorkOrderHandlerSummary> BuildHandlerSummariesQuery(LfDbContext ctx, IReadOnlyCollection<string> pausedKeys, TimeProvider? clock = null,
+        IReadOnlyCollection<string>? excludedHostKeys = null) =>
+        SummarizeByHandler(ctx, ctx.WorkOrders.AsNoTracking(), pausedKeys, clock, excludedHostKeys);
+
     /// <summary>
-    /// 處理人摘要的查詢本體（抽出供兩後端 SQL 翻譯測試）；形狀同 <see cref="BuildLoadBoardQuery"/>。
+    /// 待處理／觀察中／上報中等進行中數字的唯一一份判定；形狀同 <see cref="BuildLoadBoardQuery"/>。
     /// 暫停單（組合鍵在 <paramref name="pausedKeys"/> 內）不計入四個既有數字，含成員子查詢。
     /// </summary>
-    internal static IQueryable<WorkOrderHandlerSummary> BuildHandlerSummaryQuery(LfDbContext ctx, long handlerId, IReadOnlyCollection<string> pausedKeys, TimeProvider? clock = null,
-        IReadOnlyCollection<string>? excludedHostKeys = null)
+    private static IQueryable<WorkOrderHandlerSummary> SummarizeByHandler(LfDbContext ctx, IQueryable<WorkOrderRow> orders,
+        IReadOnlyCollection<string> pausedKeys, TimeProvider? clock, IReadOnlyCollection<string>? excludedHostKeys)
     {
         var today = (clock ?? TimeProvider.System).LocalToday();
         var keys = pausedKeys.Distinct().ToList();
@@ -473,11 +489,12 @@ public sealed class EfWorkOrderStore : IWorkOrderStore
 
         // 逾期條件與 WorkOrderQueries.IsOverdue 同義。
         // 「非暫停」寫成 source_key 或 event_id 為 null、或組合鍵不在集合內——先擋 null，NOT IN 才不會遇到 NULL 語意
-        return ctx.WorkOrders.AsNoTracking()
-            .Where(w => w.HandlerId == handlerId && w.ClosedAt == null)
+        return orders
+            .Where(w => w.ClosedAt == null)
             .GroupBy(w => w.HandlerId)
             .Select(g => new WorkOrderHandlerSummary
             {
+                HandlerId = g.Key,
                 ActiveWorkOrders = g.Count(w => w.SourceKey == null || w.EventId == null
                     || !keys.Contains(w.SourceKey + IssueExclusion.CompositeKeySeparator + w.EventId.Value.ToString())),
                 UnrepliedWorkOrders = g.Count(w => w.LastReplyAt == null && (w.SourceKey == null || w.EventId == null

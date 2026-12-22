@@ -279,7 +279,7 @@ public class WorkOrderOutboxTests : IDisposable
         var board = new WorkOrderBoardService(
             orderStore, caseStore, _users, _userGroups, _hosts, hostGroups, ruleStore, suppressionStore,
             query, aggregates, candidates, issueOwners, noiseMarks, _settingsStore, coordinator,
-            FakeCurrentUser.WithCapabilities(Capability.Maintain), new RecordingAuditService(), displayNames, _mail);
+            FakeCurrentUser.WithCapabilities(Capability.Maintain), new RecordingAuditService(), displayNames, _mail, new FixedIssueExclusionSource(IssueExclusion.None));
 
         var pool = _userGroups.Upsert(new UserGroup { GroupName = "派工池", Role = UserRole.User, Active = true, DispatchPool = true });
         var handler = _users.Upsert(new WebUser { Account = "engineer1", DisplayName = "工程師", Email = "eng1@test.local", Active = true, GroupIds = new List<long> { pool.GroupId } });

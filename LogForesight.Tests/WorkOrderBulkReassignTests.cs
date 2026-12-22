@@ -71,7 +71,7 @@ public class WorkOrderBulkReassignTests : IDisposable
             capabilities, FakeCurrentUser.WithCapabilities(Capability.Assign, Capability.Handle),
             _audit, displayNames, mail, new FakeRuleStore());
         var candidates = new WorkOrderCandidateService(_users, _userGroups, _hosts, _access, new FakeIssueOwnerStore(),
-            new FakeIssueAggregateQuery(), _settingsStore, _caseStore, _orderStore, displayNames);
+            new FakeIssueAggregateQuery(), _settingsStore, _caseStore, _orderStore, displayNames, new FixedIssueExclusionSource(IssueExclusion.None));
         _service = new WorkOrderBulkReassignService(_commands, candidates, _orderStore, _caseStore, _hosts, _users,
             new FakeRuleStore(), capabilities, _audit, displayNames);
 

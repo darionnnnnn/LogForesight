@@ -791,7 +791,16 @@ public class LoadBoardRowDto
     public bool Paused { get; set; }
     public bool InPool { get; set; }
     public int ActiveWorkOrders { get; set; }
+
+    /// <summary>進行中件數；與 <see cref="TodoMembers"/>、<see cref="ObservingMembers"/>、<see cref="OverdueMembers"/> 都與處理人自己「我的交辦」同口徑（不含暫停單）</summary>
     public int ActiveMembers { get; set; }
+
+    /// <summary>進行中成員裡待處理的件數</summary>
+    public int TodoMembers { get; set; }
+
+    /// <summary>進行中成員裡觀察期內的件數</summary>
+    public int ObservingMembers { get; set; }
+
     public int UnrepliedWorkOrders { get; set; }
     public int OverdueMembers { get; set; }
     public int ClosedLast7Days { get; set; }
@@ -1323,6 +1332,9 @@ public class WorkOrderCandidateDto
     public bool InPool { get; set; }
     public bool RecentlyResolvedSameIssue { get; set; }
     public int ActiveLoad { get; set; }
+
+    /// <summary>待處理件數（同該處理人「我的交辦」的數字；不影響排序）</summary>
+    public int TodoLoad { get; set; }
 
     /// <summary>使用者是否設定了 email（沒有就收不到交辦通知）</summary>
     public bool HasEmail { get; set; }

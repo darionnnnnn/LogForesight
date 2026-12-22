@@ -20,6 +20,7 @@ public sealed class WorkOrdersBulkReassignBehaviorTests
     [InlineData("work-orders-bulk.behavior.mjs", "loadBoardNameAppliesHandlerFilter")]
     [InlineData("work-orders-bulk.behavior.mjs", "unknownHandlerGetsAnOption")]
     [InlineData("work-orders-bulk.behavior.mjs", "loadBoardReassignButtonOnlyWhenAssignableAndHasOrders")]
+    [InlineData("work-orders-bulk.behavior.mjs", "loadBoardShowsTodoAndObservingInServerOrder")]
     [InlineData("work-orders-bulk.behavior.mjs", "autoSelectWhenEverythingFitsOnePage")]
     [InlineData("work-orders-bulk.behavior.mjs", "autoSelectSkippedWhenMoreThanOnePage")]
     [InlineData("work-orders-bulk.behavior.mjs", "autoSelectBoundaryAtTheBatchLimit")]

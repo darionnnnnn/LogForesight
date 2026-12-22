@@ -27,13 +27,14 @@ public sealed class WorkOrderCandidateService
     private readonly IUserDisplayNameService _displayNames;
     private readonly UserCapabilityResolver _capabilities;
 
+    private readonly IIssueExclusionSource _exclusions;
     private readonly TimeProvider _clock;
 
     public WorkOrderCandidateService(
         IUserStore users, IUserGroupStore userGroups, IHostStore hosts, IGroupAccessStore access,
         IIssueOwnerStore issueOwners, IIssueAggregateQuery issueAggregates, ISystemSettingsStore settings,
         IIssueCaseStore cases, IWorkOrderStore orders, IUserDisplayNameService displayNames,
-        TimeProvider? clock = null)
+        IIssueExclusionSource exclusions, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
         _users = users;
@@ -46,6 +47,7 @@ public sealed class WorkOrderCandidateService
         _cases = cases;
         _orders = orders;
         _displayNames = displayNames;
+        _exclusions = exclusions;
         _capabilities = new UserCapabilityResolver(userGroups, hosts, issueOwners);
     }
 
@@ -59,7 +61,10 @@ public sealed class WorkOrderCandidateService
             .ToHashSet();
 
         var recentHandlers = RecentHandlersOfSameIssue(req);
-        var loads = _orders.LoadBoard(WorkOrderQueries.DisabledHostKeys(_hosts.GetAll())).ToDictionary(l => l.HandlerId, l => l.ActiveMembers);
+        var disabled = WorkOrderQueries.DisabledHostKeys(_hosts.GetAll());
+        var loads = _orders.LoadBoard(disabled).ToDictionary(l => l.HandlerId, l => l.ActiveMembers);
+        var todo = _orders.HandlerSummaries(_exclusions.Current().CurrentlyMutedCompositeKeys, disabled)
+            .ToDictionary(s => s.HandlerId, s => s.TodoMembers);
 
         // 主機快照只取一次：IHostStore 多載每次都重讀整份主機 blob，乘上候選人數就是每開一次窗讀幾十份
         var hostSnapshot = requested.Count > 0 ? _hosts.CapturePrtgSnapshot() : null;
@@ -88,13 +93,15 @@ public sealed class WorkOrderCandidateService
                 InPool = user.GroupIds.Any(poolGroupIds.Contains),
                 RecentlyResolvedSameIssue = recentHandlers.Contains(user.UserId),
                 ActiveLoad = loads.TryGetValue(user.UserId, out var load) ? load : 0,
+                TodoLoad = todo.GetValueOrDefault(user.UserId),
                 HasEmail = !string.IsNullOrWhiteSpace(user.Email)
             });
         }
 
-        // 最近處理過同問題者優先 → 看得到全部主機者優先 → 負載輕者優先 → 帳號
+        // 派工池成員優先 → 最近處理過同問題者優先 → 看得到全部主機者優先 → 負載輕者優先 → 帳號
         return result
-            .OrderByDescending(c => c.RecentlyResolvedSameIssue)
+            .OrderByDescending(c => c.InPool)
+            .ThenByDescending(c => c.RecentlyResolvedSameIssue)
             .ThenBy(c => c.HiddenHostCount == 0 ? 0 : 1)
             .ThenBy(c => c.ActiveLoad)
             .ThenBy(c => c.Account, StringComparer.OrdinalIgnoreCase)

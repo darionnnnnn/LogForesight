@@ -253,6 +253,11 @@ internal class FakeWorkOrderStore : IWorkOrderStore
         o.ClosedAt == null && o.SourceName != null && o.EventId != null
         && keys.Contains(IssueExclusion.CompositeKey(o.SourceName, o.EventId.Value));
 
+    public List<WorkOrderHandlerSummary> HandlerSummaries(IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null) =>
+        _orders.Where(o => o.ClosedAt == null).Select(o => o.HandlerId).Distinct()
+            .Select(id => HandlerSummary(id, pausedKeys, excludedHostKeys))
+            .ToList();
+
     /// <summary>同 EF 版：只算該處理人的進行中單（排除暫停單）；沒有進行中單回全 0</summary>
     public WorkOrderHandlerSummary HandlerSummary(long handlerId, IReadOnlyCollection<string> pausedKeys, IReadOnlyCollection<string>? excludedHostKeys = null)
     {
@@ -265,6 +270,7 @@ internal class FakeWorkOrderStore : IWorkOrderStore
             .ToList();
         return new WorkOrderHandlerSummary
         {
+            HandlerId = handlerId,
             ActiveWorkOrders = active.Count,
             UnrepliedWorkOrders = active.Count(o => o.LastReplyAt == null),
             ActiveMembers = members.Count,
