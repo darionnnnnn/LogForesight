@@ -742,6 +742,10 @@
                         <label class="form-check-label" for="smtp-use-tls">使用 TLS</label>
                     </div>
                 </div>
+                <div class="col-12 d-none" id="smtp-port-hint">
+                    <span class="form-text me-2">勾了 TLS 時，多數伺服器用 587。</span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="smtp-port-apply">改用 587</button>
+                </div>
                 <div class="col-md-6">
                     <label for="smtp-account" class="form-label">SMTP 帳號（選填）</label>
                     <input type="text" class="form-control" id="smtp-account" placeholder="留空＝匿名／不驗證" />

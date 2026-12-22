@@ -14,6 +14,10 @@ public class FormAssistBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("smtpHintOnlyForTlsOnPort25")]
+    [InlineData("smtpPortChangesOnlyWhenApplied")]
+    [InlineData("aiWindowProposedOnlyWhenAiSetAndNoWindow")]
+    [InlineData("aiWindowAppliedOnlyOnClick")]
     [InlineData("saveFromAnotherTabKeepsStoredValues")]
     [InlineData("saveFromSameTabWritesPrefilledValues")]
     [InlineData("saveWritesUserEditedValuesFromAnyTab")]

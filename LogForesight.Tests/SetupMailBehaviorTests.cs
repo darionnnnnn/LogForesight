@@ -14,6 +14,7 @@ public class SetupMailBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("smtpPortHintBoundToThisForm")]
     [InlineData("recipientsPrefillLoginEmailOnlyWhenEmpty")]
     [InlineData("successWithoutTriggerChecksBothAndDoesNotSave")]
     [InlineData("failureChangesNothing")]

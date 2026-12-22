@@ -44,6 +44,7 @@ function load(snapshot, testResult = { success: true, message: '測試信已寄�
         document: { getElementById: () => ({ content: { firstElementChild: { cloneNode: () => form } } }) },
         settingsSnapshot: snapshot,
         currentUser: { email },
+        bindSmtpPortHint: elements => { spy.portHint = elements; },
         prefill: (input, value) => { if (!input.value && value) input.value = value; },
         api: {
             post: async () => { if (testResult instanceof Error) throw testResult; return testResult; },
@@ -71,6 +72,12 @@ function load(snapshot, testResult = { success: true, message: '測試信已寄�
 }
 
 const cases = {
+    async smtpPortHintBoundToThisForm() {
+        const page = load({ smtpUseTls: true });
+        assert.equal(page.spy.portHint.port.value, '25');
+        assert.equal(page.spy.portHint.tls.checked, true, '綁定時已套用已存值');
+        assert.ok(page.spy.portHint.hint && page.spy.portHint.apply);
+    },
     async recipientsPrefillLoginEmailOnlyWhenEmpty() {
         assert.equal(load({}).prefilledRecipients, 'me@example.test');
         assert.equal(load({ mailRecipients: ['ops@example.test'] }).prefilledRecipients, 'ops@example.test');

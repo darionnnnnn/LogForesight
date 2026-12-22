@@ -7,7 +7,7 @@
  */
 
 import { api, getCurrentUser } from '../core/api.js';
-import { adBaseDn, prefill } from '../core/form-assist.js';
+import { adBaseDn, bindSmtpPortHint, prefill } from '../core/form-assist.js';
 import { pollWhile } from '../core/async-guards.js';
 import { appUrl } from '../core/paths.js';
 import { toast, withBusy, guardLoad, button, linkButton } from '../core/ui.js';
@@ -484,6 +484,12 @@ function renderMailInlineForm(step) {
     mailRecipientsInput.value = (settingsSnapshot?.mailRecipients ?? []).join('\n');
     prefill(mailRecipientsInput, currentUser?.email);
     mailOnRunCompletedCheckbox.checked = Boolean(settingsSnapshot?.mailOnRunCompleted);
+    bindSmtpPortHint({
+        port: smtpPortInput,
+        tls: smtpUseTlsCheckbox,
+        hint: form.querySelector('#setup-smtp-port-hint'),
+        apply: form.querySelector('#setup-smtp-port-apply')
+    });
     testBtn.type = 'button';
     saveBtn.type = 'button';
 

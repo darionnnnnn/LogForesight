@@ -120,7 +120,7 @@ function renderSecrets(file, decl, settings) {
         document: dom.document, syncSecretClear: assist.syncSecretClear, setHint: noop, setNumber: noop,
         updateAiProviderFields: noop, calcAndRenderCost: noop, KEEP_EXISTING_PLACEHOLDER: '',
         undecryptableSecretHint: () => null, syncPrtgAuthFields: noop, toScopeSelectValue: () => '', syncScopeFields: noop,
-        syncStrategyHint: noop, syncStructureSyncGate: noop, renderUpdatedAt: noop, prtgEnabled: false, prtgStructureConfigured: false
+        syncStrategyHint: noop, syncSmtpPortHint: noop, syncStructureSyncGate: noop, renderUpdatedAt: noop, prtgEnabled: false, prtgStructureConfigured: false
     };
     const render = run(read(file), [decl], stubs, decl.replace('function ', ''));
     return { dom, render: () => render(settings) };
@@ -146,7 +146,64 @@ function savePrefillable({ visible, edit = false }) {
     }, 'collectPrefillableFields')();
 }
 
+function portHint(port, useTls) {
+    const els = { port: element(port), tls: element(), hint: element(), apply: element() };
+    els.tls.checked = useTls;
+    els.hint.classList = { toggle: (name, hidden) => { assert.equal(name, 'd-none'); els.hint.hidden = hidden; } };
+    assist.bindSmtpPortHint(els);
+    return els;
+}
+
+function aiWindowPage({ ai = true, configured = false, maintain = true, windows = [{ start: '01:00', end: '07:00' }] } = {}) {
+    const dom = byId();
+    const wrap = dom.get('schedule-ai-window-proposal');
+    wrap.classList = { toggle: (_name, hidden) => { wrap.hidden = hidden; } };
+    const aiWindows = [{ start: '00:00', end: '23:59' }];
+    const spy = { renders: 0 };
+    const fns = run(read('pages/runs.js'), ['function proposedAiWindow', 'function renderAiWindowProposal', 'function applyAiWindowProposal'], {
+        document: dom.document, aiAvailable: ai, canMaintainSchedule: maintain, scheduleWindows: windows, scheduleAiWindows: aiWindows,
+        renderScheduleWindows: () => { spy.renders++; }
+    }, '({ render: renderAiWindowProposal, apply: applyAiWindowProposal })');
+    fns.render({ aiWindowConfigured: configured });
+    return { ...fns, dom, wrap, aiWindows, spy };
+}
+
 const cases = {
+    smtpHintOnlyForTlsOnPort25() {
+        assert.equal(portHint(25, true).hint.hidden, false);
+        assert.equal(portHint(25, false).hint.hidden, true);
+        assert.equal(portHint(587, true).hint.hidden, true);
+    },
+    smtpPortChangesOnlyWhenApplied() {
+        const page = portHint(25, false);
+        page.tls.checked = true;
+        page.tls.fire('change');
+        assert.equal(page.hint.hidden, false);
+        assert.equal(page.port.value, '25', '只提示、不代改');
+        page.apply.fire('click');
+        assert.equal(page.port.value, '587');
+        assert.equal(page.hint.hidden, true);
+        page.port.type('25');
+        assert.equal(page.hint.hidden, false);
+    },
+    aiWindowProposedOnlyWhenAiSetAndNoWindow() {
+        assert.equal(aiWindowPage().wrap.hidden, false);
+        for (const off of [{ ai: false }, { ai: null }, { configured: true }, { maintain: false }, { windows: [] },
+            { windows: [{ start: '00:00', end: '23:59' }] }])
+            assert.equal(aiWindowPage(off).wrap.hidden, true, JSON.stringify(off));
+    },
+    aiWindowAppliedOnlyOnClick() {
+        const page = aiWindowPage({ windows: [{ start: '13:00', end: '14:00' }, { start: '01:00', end: '07:00' }] });
+        assert.match(page.dom.get('schedule-ai-window-proposal-text').textContent, /07:00→13:00/);
+        assert.deepEqual(page.aiWindows, [{ start: '00:00', end: '23:59' }], '沒按時送出的內容不變');
+        page.apply();
+        assert.deepEqual(page.aiWindows, [{ start: '07:00', end: '13:00' }]);
+        assert.equal(page.spy.renders, 1);
+        assert.equal(page.wrap.hidden, true);
+        const single = aiWindowPage({ windows: [{ start: '22:00', end: '06:00' }] });
+        single.apply();
+        assert.deepEqual(single.aiWindows, [{ start: '06:00', end: '22:00' }]);
+    },
     saveFromAnotherTabKeepsStoredValues() {
         assert.deepEqual(savePrefillable({ visible: false }), { siteBaseUrl: '', mailRecipients: [], adSearchBase: '' });
     },

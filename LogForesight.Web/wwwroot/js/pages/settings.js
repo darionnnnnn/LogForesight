@@ -4,7 +4,7 @@
  */
 
 import { api, getCurrentUser } from '../core/api.js';
-import { adBaseDn, clearPrefill, isUnseenPrefill, prefill, siteUrlSuggestion, syncSecretClear } from '../core/form-assist.js';
+import { adBaseDn, bindSmtpPortHint, clearPrefill, isUnseenPrefill, prefill, siteUrlSuggestion, syncSecretClear } from '../core/form-assist.js';
 import { renderAlertToolsTable } from '../core/alert-tools-table.js';
 import {
     toast, withBusy, trackUnsaved, bindTabs, showTab, icon, confirmAction, renderTable, collectLines,
@@ -608,6 +608,7 @@ function renderMailFields(settings) {
     document.getElementById('smtp-server').value = settings.smtpServer ?? '';
     document.getElementById('smtp-port').value = settings.smtpPort ?? 25;
     document.getElementById('smtp-use-tls').checked = settings.smtpUseTls;
+    syncSmtpPortHint();
     document.getElementById('smtp-account').value = settings.smtpAccount ?? '';
 
     document.getElementById('smtp-password').value = '';
@@ -1969,6 +1970,12 @@ document.getElementById('ad-servers')?.addEventListener('input', renderAdStatus)
 document.getElementById('ad-servers')?.addEventListener('input', event =>
     prefill(document.getElementById('ad-search-base'), adBaseDn(event.target.value)));
 bindBrandIcon();
+const syncSmtpPortHint = bindSmtpPortHint({
+    port: document.getElementById('smtp-port'),
+    tls: document.getElementById('smtp-use-tls'),
+    hint: document.getElementById('smtp-port-hint'),
+    apply: document.getElementById('smtp-port-apply')
+});
 // #settings-tabs 在 <form> 外面，切頁籤的點擊不會冒泡進表單的 trackUnsaved 監聽器，
 // 不需要額外排除——見 activateTabForElement 的說明
 bindTabs(document.getElementById('settings-tabs'), {

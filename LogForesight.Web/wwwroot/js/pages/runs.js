@@ -1231,6 +1231,7 @@ function applyScheduleOptions(options) {
 
     renderScheduleWindows('schedule-windows', scheduleWindows);
     renderScheduleWindows('schedule-ai-windows', scheduleAiWindows);
+    renderAiWindowProposal(options);
 
     document.getElementById('schedule-updated').textContent = options.updatedAt
         ? `最後更新：${formatDateTime(options.updatedAt)}${options.updatedByAccount ? `（${formatUserName(options.updatedByDisplayName, options.updatedByAccount)}）` : ''}`
@@ -1258,6 +1259,37 @@ function applyScheduleOptions(options) {
         `檢查最近幾天內的日子（上限 ${options.maxBackfillDays} 天）：沒有分析紀錄的補跑，已有紀錄的依下方「執行模式」重新分析。本機主機與 NetIQ 主機都適用。只作用於這次執行、不會落地變更設定值；留空則沿用 NetIQ 維護頁設定的回望天數（本機主機留空時回補趨勢窗口內的缺漏日）。`
     );
 }
+
+/** 建議的背景補跑窗口：接在排程第一個窗口結束之後，到下一次排程開始為止；空檔不到一小時就不建議 */
+function proposedAiWindow(windows) {
+    if (windows.length === 0) return null;
+    const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+    const sorted = [...windows].sort((a, b) => minutes(a.start) - minutes(b.start));
+    const start = sorted[0].end;
+    const end = (sorted[1] ?? sorted[0]).start;
+    return (minutes(end) - minutes(start) + 1440) % 1440 >= 60 ? { start, end } : null;
+}
+
+/** AI 已設定卻沒有任何背景補跑窗口時提議一組；按了才帶入表單，仍要按儲存 */
+function renderAiWindowProposal(options) {
+    const proposal = proposedAiWindow(scheduleWindows);
+    const show = canMaintainSchedule && aiAvailable === true && !options.aiWindowConfigured && proposal !== null;
+    document.getElementById('schedule-ai-window-proposal').classList.toggle('d-none', !show);
+    if (show) {
+        document.getElementById('schedule-ai-window-proposal-text').textContent =
+            `目前沒有設定背景補跑窗口，AI 不會自動補跑。建議接在排程之後：${proposal.start}→${proposal.end}。`;
+    }
+}
+
+function applyAiWindowProposal() {
+    const proposal = proposedAiWindow(scheduleWindows);
+    if (!proposal) return;
+    scheduleAiWindows.splice(0, scheduleAiWindows.length, proposal);
+    renderScheduleWindows('schedule-ai-windows', scheduleAiWindows);
+    document.getElementById('schedule-ai-window-proposal').classList.toggle('d-none', true);
+}
+
+document.getElementById('schedule-ai-window-apply')?.addEventListener('click', applyAiWindowProposal);
 
 function renderScheduleWindows(containerId = 'schedule-windows', windowsList = scheduleWindows) {
     const container = document.getElementById(containerId);

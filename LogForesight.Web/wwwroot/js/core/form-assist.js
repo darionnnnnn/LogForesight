@@ -52,6 +52,22 @@ export function isUnseenPrefill(input) {
     return input.dataset.prefilled === input.value && Boolean(input.closest('[data-panel].d-none'));
 }
 
+/**
+ * 勾了 TLS 而 Port 仍是 25 時顯示提示；按了才改成 587（有些伺服器在 25 上用 STARTTLS，不代改）。
+ * 回傳重新判斷的函式，以程式寫入欄位值之後呼叫。
+ */
+export function bindSmtpPortHint({ port, tls, hint, apply }) {
+    const sync = () => hint.classList.toggle('d-none', !(tls.checked && port.value === '25'));
+    tls.addEventListener('change', sync);
+    port.addEventListener('input', sync);
+    apply.addEventListener('click', () => {
+        port.value = '587';
+        sync();
+    });
+    sync();
+    return sync;
+}
+
 const isIpLiteral = host => /^[\d.]+$/.test(host) || host.includes(':');
 
 /** 目前網址（含子路徑）作為站台網址；localhost 與 IP 別人點不到，回空字串 */
