@@ -24,7 +24,7 @@ ws.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.id) { 
 const send = (method, params = {}, sessionId) => new Promise((ok, no) => { pend.set(++id, { ok, no }); ws.send(JSON.stringify({ id, method, params, sessionId })); });
 
 const HELP = `
-const vis = e => { if (!e || !e.getClientRects().length) return false; const c = getComputedStyle(e); return c.visibility !== 'hidden' && c.display !== 'none'; };
+const vis = e => { if (!e || !e.getClientRects().length || !e.checkVisibility()) return false; const c = getComputedStyle(e); return c.visibility !== 'hidden' && c.display !== 'none'; };
 const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
 const top = () => [...document.querySelectorAll('.modal.show')].pop();
 const label = e => norm(e.innerText || e.getAttribute('aria-label') || e.title || e.value);
