@@ -126,7 +126,38 @@ function renderSecrets(file, decl, settings) {
     return { dom, render: () => render(settings) };
 }
 
+function savePrefillable({ visible, edit = false }) {
+    const dom = byId();
+    for (const id of ['site-base-url', 'mail-recipients', 'ad-search-base']) {
+        dom.get(id).closest = selector => { assert.equal(selector, '[data-panel].d-none'); return visible ? null : {}; };
+    }
+    assist.prefill(dom.get('site-base-url'), 'https://lf.example.com');
+    assist.prefill(dom.get('mail-recipients'), 'me@example.test');
+    assist.prefill(dom.get('ad-search-base'), 'DC=corp,DC=local');
+    if (edit) {
+        dom.get('site-base-url').type('https://other.example.com');
+        dom.get('mail-recipients').type('ops@example.test');
+        dom.get('ad-search-base').type('DC=other,DC=local');
+    }
+    const lines = id => dom.get(id).value.split('\n').filter(Boolean);
+    return run(read('pages/settings.js'), ['function collectPrefillableFields'], {
+        document: dom.document, current: { siteBaseUrl: '', mailRecipients: [], adSearchBase: '' },
+        isUnseenPrefill: assist.isUnseenPrefill, collectMailRecipients: () => lines('mail-recipients')
+    }, 'collectPrefillableFields')();
+}
+
 const cases = {
+    saveFromAnotherTabKeepsStoredValues() {
+        assert.deepEqual(savePrefillable({ visible: false }), { siteBaseUrl: '', mailRecipients: [], adSearchBase: '' });
+    },
+    saveFromSameTabWritesPrefilledValues() {
+        assert.deepEqual(savePrefillable({ visible: true }),
+            { siteBaseUrl: 'https://lf.example.com', mailRecipients: ['me@example.test'], adSearchBase: 'DC=corp,DC=local' });
+    },
+    saveWritesUserEditedValuesFromAnyTab() {
+        assert.deepEqual(savePrefillable({ visible: false, edit: true }),
+            { siteBaseUrl: 'https://other.example.com', mailRecipients: ['ops@example.test'], adSearchBase: 'DC=other,DC=local' });
+    },
     clearSecretOnlyShownWhenStored() {
         for (const [file, decl, flag, checkbox] of SECRETS) {
             const empty = renderSecrets(file, decl, {});

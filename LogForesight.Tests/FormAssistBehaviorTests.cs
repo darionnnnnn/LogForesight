@@ -14,6 +14,9 @@ public class FormAssistBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("saveFromAnotherTabKeepsStoredValues")]
+    [InlineData("saveFromSameTabWritesPrefilledValues")]
+    [InlineData("saveWritesUserEditedValuesFromAnyTab")]
     [InlineData("clearSecretOnlyShownWhenStored")]
     [InlineData("clearSecretHiddenAgainIsUnchecked")]
     [InlineData("prefillFillsEmptyFieldAndMarksIt")]

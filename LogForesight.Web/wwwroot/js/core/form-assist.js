@@ -47,6 +47,11 @@ export function syncSecretClear(checkbox, stored) {
     if (!stored) checkbox.checked = false;
 }
 
+/** 欄位裡是沒改過的系統帶入值，而且所在頁籤沒顯示（使用者看不到它）——整份設定一起送出時不能寫入 */
+export function isUnseenPrefill(input) {
+    return input.dataset.prefilled === input.value && Boolean(input.closest('[data-panel].d-none'));
+}
+
 const isIpLiteral = host => /^[\d.]+$/.test(host) || host.includes(':');
 
 /** 目前網址（含子路徑）作為站台網址；localhost 與 IP 別人點不到，回空字串 */

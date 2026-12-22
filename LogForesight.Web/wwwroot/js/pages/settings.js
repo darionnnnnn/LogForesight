@@ -4,7 +4,7 @@
  */
 
 import { api, getCurrentUser } from '../core/api.js';
-import { adBaseDn, clearPrefill, prefill, siteUrlSuggestion, syncSecretClear } from '../core/form-assist.js';
+import { adBaseDn, clearPrefill, isUnseenPrefill, prefill, siteUrlSuggestion, syncSecretClear } from '../core/form-assist.js';
 import { renderAlertToolsTable } from '../core/alert-tools-table.js';
 import {
     toast, withBusy, trackUnsaved, bindTabs, showTab, icon, confirmAction, renderTable, collectLines,
@@ -121,6 +121,19 @@ function applySettings(settings) {
     loadGuardFields(settings);
     renderUpdatedAt(document.getElementById('settings-updated'), settings);
     prefillDerivedDefaults();
+}
+
+/** 會被系統帶入的欄位要送出的值：沒改過的帶入值只在使用者看得到它時才送，否則送已存值 */
+function collectPrefillableFields() {
+    const pick = (id, stored, read) => {
+        const input = document.getElementById(id);
+        return isUnseenPrefill(input) ? stored : read(input);
+    };
+    return {
+        siteBaseUrl: pick('site-base-url', current?.siteBaseUrl ?? '', input => input.value.trim()),
+        mailRecipients: pick('mail-recipients', current?.mailRecipients ?? [], () => collectMailRecipients()),
+        adSearchBase: pick('ad-search-base', current?.adSearchBase ?? '', input => input.value.trim())
+    };
 }
 
 /** 整頁套用已存值之後，替沒存過的欄位帶入系統推得出的值 */
@@ -1638,7 +1651,7 @@ function bindForm() {
         // 郵件通知（回饋十五輪批次D）：與後端 SystemSettingsService.Update 的驗證規則對齊，
         // 前端先擋一次是體驗，後端仍會再驗一次（前端驗證不是防線）
         const mailEnabled = document.getElementById('mail-enabled').checked;
-        const mailRecipients = collectMailRecipients();
+        const { siteBaseUrl, mailRecipients, adSearchBase } = collectPrefillableFields();
         const mailOnRunCompleted = document.getElementById('mail-on-run-completed').checked;
         const mailDailyEnabled = document.getElementById('mail-daily-enabled').checked;
         const mailWeeklyEnabled = document.getElementById('mail-weekly-enabled').checked;
@@ -1690,7 +1703,7 @@ function bindForm() {
                 reportRetentionDays,
                 adAuthEnabled,
                 adServers,
-                adSearchBase: document.getElementById('ad-search-base').value.trim(),
+                adSearchBase,
                 adSearchFilter: document.getElementById('ad-search-filter').value.trim(),
                 accountDisplayRules: document.getElementById('account-display-rules').value,
                 // AI 進階參數（§12）
@@ -1738,7 +1751,7 @@ function bindForm() {
                 mailUrgentEnabled,
                 mailSubjectTemplate: document.getElementById('mail-subject-template').value.trim(),
                 mailBodyIntro: document.getElementById('mail-body-intro').value.trim(),
-                siteBaseUrl: document.getElementById('site-base-url').value.trim(),
+                siteBaseUrl,
                 mailDigestSkipEmpty: document.getElementById('mail-digest-skip-empty').checked,
                 mailNotifyWorkOrders: document.getElementById('mail-notify-work-orders').checked,
                 mailWorkOrderDigestTimes: document.getElementById('mail-work-order-digest-times').value.split(',').map(s => s.trim()).filter(Boolean),
