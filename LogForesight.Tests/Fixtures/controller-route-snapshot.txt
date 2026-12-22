@@ -275,6 +275,7 @@ POST	/api/work-orders/{id:long}/return	C=Assign;A=-	-	-	-	WorkOrdersController
 POST	/api/work-orders/{id:long}/seen	C=-;A=-	-	-	skipbump	WorkOrderViewController
 POST	/api/work-orders/{id:long}/split	C=Assign;A=-	-	-	-	WorkOrdersController
 GET	/api/work-orders/{id:long}/timeline	C=-;A=-	-	-	-	WorkOrderViewController
+POST	/api/work-orders/{id:long}/undo-close	C=Handle;A=-	-	-	-	WorkOrderUndoCloseController
 GET	/audit	C=-;A=ViewAudit	-	-	-	PagesController
 GET	/error	C=-;A=-	anonymous	-	-	PagesController
 GET	/handlers/{userId:long}	C=-;A=-	-	-	-	PagesController

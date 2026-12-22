@@ -366,6 +366,9 @@ function renderHeader(detail) {
         nodes.push(quietRow);
     }
 
+    // 今天結案但不能撤回：後端只在這時給原因，說明按錯時該找誰
+    if (detail.undoClose?.blockedReason) nodes.push(statusNote('info', detail.undoClose.blockedReason));
+
     const stopNote = continuationStopNote(detail);
     if (stopNote) nodes.push(stopNote);
 
@@ -687,6 +690,42 @@ function quietCloseButton(detail) {
     return btn;
 }
 
+/**
+ * 「撤回結案」：處理人當天按錯結案時，把自己最近一次結案的那一批改回處理中。能不能撤回、撤回幾台、新期限都由後端算好
+ * （detail.undoClose），這裡只負責說明影響並送出；closedAt 原樣送回，伺服器據此確認撤回的就是畫面上這一批。
+ */
+function undoCloseButton(detail) {
+    const undo = detail.undoClose;
+    if (!undo?.canUndo) return null;
+    const btn = button('撤回結案', { variant: 'outline-secondary', size: null, onClick: async () => {
+        const due = undo.newDueDate
+            ? `新期限為 ${formatDate(undo.newDueDate)}（依嚴重度從今天重新起算）`
+            : '不設期限（依嚴重度沒有預設期限）';
+        const confirmed = await confirmAction({
+            title: '撤回結案？',
+            message: `將把最近一次結案的 ${undo.cases} 台由「${undo.statusText}」改回「處理中」，${due}。更早以前各自已有結論的日子不變。`,
+            confirmText: `撤回 ${undo.cases} 台`,
+            confirmVariant: 'primary'
+        });
+        if (!confirmed) return;
+        const restore = withBusy(btn, '撤回中…');
+        try {
+            const result = await api.post(`/api/work-orders/${workOrderId}/undo-close`, { closedAt: undo.closedAt }, { silent: true });
+            toast(`已撤回結案，${result.cases} 台改回處理中`, 'success');
+            if (result.daySyncPendingCases > 0) toast('逐日同步在背景進行', 'info');
+        } catch (error) {
+            restore();
+            toast(error?.message || '撤回失敗，請再試一次', 'danger');
+            // 被拒（那一批已撤回、過了當天、單已改派）：畫面資料已過期，重載
+            if (error?.status === 400 || error?.status === 403) await reloadAll();
+            return;
+        }
+        restore();
+        await reloadAll();
+    } });
+    return btn;
+}
+
 function renderActions(detail, user) {
     actionsContainer.replaceChildren();
 
@@ -695,7 +734,9 @@ function renderActions(detail, user) {
         return;
     }
 
+    const undoBtn = undoCloseButton(detail);
     if (detail.closedAt) {
+        if (undoBtn) actionsContainer.appendChild(undoBtn);
         return;
     }
 
@@ -724,6 +765,7 @@ function renderActions(detail, user) {
         } });
         actionsContainer.appendChild(replyBtn);
     }
+    if (undoBtn) actionsContainer.appendChild(undoBtn);
 
     if (!detail.viewerCanAssign) {
         return;

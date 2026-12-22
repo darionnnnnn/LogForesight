@@ -411,9 +411,9 @@ const cases = {
         const api = { get: async url => (url.includes('/members?') ? { items: [{ caseId: 55, hostName: 'HOST-D' }] } : {}), post: async () => ({}) };
         const make = counts => {
             actionsContainer.replaceChildren();
-            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location',
+            const run = new Function('actionsContainer', 'button', 'toast', 'api', 'workOrderId', 'openMemberReply', 'hasCapability', 'replyableCount', 'appUrl', 'location', 'undoCloseButton',
                 `${fn}\nreturn renderActions;`)(
-                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {});
+                actionsContainer, button, (m, t) => toasts.push({ m, t }), api, 7, (...args) => opened.push(args), () => false, catalog.replyableCount, p => p, {}, () => null);
             run({ viewerCanReply: true, viewerCanAssign: false, closedAt: null, handlerId: 1, counts: { total: counts.active, ...counts } }, {});
             return all(actionsContainer).find(n => n.tagName === 'BUTTON' && textOf(n).includes('回覆這張單'));
         };

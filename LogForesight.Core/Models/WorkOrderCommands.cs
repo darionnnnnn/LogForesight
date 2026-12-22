@@ -155,6 +155,24 @@ public sealed class WorkOrderReturnResult
     public long HandlerId { get; set; }
 }
 
+/// <summary>撤回結案的結果</summary>
+public sealed class WorkOrderUndoCloseResult
+{
+    /// <summary>被撤回的成員（主機, 問題鍵）</summary>
+    public required IReadOnlyList<(string HostName, string IssueKey)> Members { get; init; }
+
+    /// <summary>撤回前的結案狀態（同一批結案的狀態相同）</summary>
+    public required string ClosedStatus { get; init; }
+
+    /// <summary>被撤回的那一次結案時間</summary>
+    public DateTime ClosedAt { get; init; }
+
+    /// <summary>單因撤回由結案變回進行中</summary>
+    public bool WorkOrderReopened { get; init; }
+
+    public CaseDaySubmitResult DaySync { get; init; }
+}
+
 /// <summary>處理人回覆的結果</summary>
 public sealed class WorkOrderReplyResult
 {

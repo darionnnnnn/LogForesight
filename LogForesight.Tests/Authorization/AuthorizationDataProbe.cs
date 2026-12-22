@@ -124,6 +124,11 @@ public sealed class AuthorizationDataProbe
 
     // ── 交辦單 ──────────────────────────────────────────────────────────────
 
+    /// <summary>以處理人本人把整張單回覆結案（撤回結案的前置）</summary>
+    public void CloseOrderAsHandler(long orderId, long handlerId, DateTime closedAt) =>
+        Get<WorkOrderCoordinator>().Reply(orderId, null, IssueHandlingStatuses.Resolved, "寫入矩陣結案", null,
+            new WorkOrderActor { ActorId = handlerId, ActorAccount = "write-matrix", OccurredAt = closedAt });
+
     public string OrderSnapshot(long orderId)
     {
         var orders = Get<IWorkOrderStore>();

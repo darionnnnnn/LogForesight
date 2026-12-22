@@ -374,12 +374,39 @@ public class WorkOrderQueryService
         dto.ViewerIsHandler = order.HandlerId == _currentUser.UserId;
         dto.ViewerCanReply = order.HandlerId == _currentUser.UserId
             && _currentUser.Has(Capability.Handle) && order.ClosedAt == null;
+        dto.UndoClose = UndoCloseOf(order);
         dto.ViewerIsPreviousHandler = order.PreviousHandlerId == _currentUser.UserId;
         dto.ViewerCanAssign = _currentUser.Has(Capability.Assign);
         dto.HandlerUnseenMemberCount = order.ClosedAt == null
             ? HandlerUnseenMembers(order, counts.TryGetValue(id, out var c) ? c.Active : 0, allHosts)
             : 0;
         return dto;
+    }
+
+    /// <summary>
+    /// 目前使用者對這張單的撤回結案判定，與撤回後的新期限（這一批的最高嚴重度自今天起算；低嚴重度或推導不到為 null）。
+    /// 詳情預覽與 <see cref="WorkOrderUndoCloseService"/> 共用，畫面寫的期限就是寫入的期限。
+    /// </summary>
+    internal (WorkOrderUndoClosePlan Plan, DateTime? NewDueDate) UndoClosePlanOf(WorkOrder order)
+    {
+        var plan = WorkOrderUndoClosePlan.For(order, _currentUser.UserId, _clock.LocalNow(), _orders, _cases);
+        if (!plan.CanUndo) return (plan, null);
+
+        var severity = SeverityOf(new[] { order }, new Dictionary<long, List<IssueCase>> { [order.WorkOrderId] = plan.Batch.ToList() }, withFallback: false);
+        return (plan, severity.TryGetValue(order.WorkOrderId, out var s) ? DefaultDueDays.DueDateFor(s.Severity, _clock.LocalToday()) : null);
+    }
+
+    private WorkOrderUndoCloseDto? UndoCloseOf(WorkOrder order)
+    {
+        if (order.HandlerId != _currentUser.UserId || !_currentUser.Has(Capability.Handle)) return null;
+
+        var (plan, dueDate) = UndoClosePlanOf(order);
+        if (!plan.CanUndo) return plan.ShowBlockedReason ? new WorkOrderUndoCloseDto { BlockedReason = plan.BlockedReason } : null;
+        return new WorkOrderUndoCloseDto
+        {
+            CanUndo = true, Cases = plan.Batch.Count, ClosedAt = plan.ClosedAt, NewDueDate = dueDate,
+            StatusText = HandlingTextHelpers.IssueStatusText(plan.Batch[0].Status)
+        };
     }
 
     // ── 主機詳情「這台的交辦」───────────────────────────────────────────────

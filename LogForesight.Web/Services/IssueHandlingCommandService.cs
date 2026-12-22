@@ -347,7 +347,8 @@ public class IssueHandlingCommandService
                 HostName = host.HostName,
                 IssueKey = issueKey,
                 MarkedByAccount = _currentUser.Account,
-                MarkedAt = _clock.LocalNow(),
+                // 與結案同一個時間：撤回結案據此認出「這筆記憶是那一次結案寫的」而一併刪除
+                MarkedAt = occurredAt,
                 Note = trimmedNote
             });
         }

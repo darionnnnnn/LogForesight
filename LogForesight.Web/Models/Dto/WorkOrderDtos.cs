@@ -547,6 +547,11 @@ public class WorkOrderDetailDto : WorkOrderRowDto
     /// <summary>可回覆：檢視者是目前處理人本人、具 Handle 能力、且單尚未結案，三者皆成立（後端單點決定）</summary>
     public bool ViewerCanReply { get; set; }
 
+    /// <summary>
+    /// 撤回結案的預覽（只給處理人本人）：能撤回，或今天有結案但被擋下（帶原因）時才有值；其餘為 null，畫面什麼都不顯示。
+    /// </summary>
+    public WorkOrderUndoCloseDto? UndoClose { get; set; }
+
     /// <summary>檢視者是最近一次被改派走的原處理人（只能唯讀檢視）</summary>
     public bool ViewerIsPreviousHandler { get; set; }
     public bool ViewerCanAssign { get; set; }
@@ -1122,6 +1127,45 @@ public class WorkOrderDueDateResultDto
 {
     public long WorkOrderId { get; set; }
     public DateTime? DueDate { get; set; }
+}
+
+/// <summary>撤回結案的預覽；判定與動作共用 <c>WorkOrderUndoClosePlan</c></summary>
+public class WorkOrderUndoCloseDto
+{
+    public bool CanUndo { get; set; }
+
+    /// <summary>不能撤回的原因；可以撤回時為 null</summary>
+    public string? BlockedReason { get; set; }
+
+    /// <summary>會撤回的台數（與回覆的「N 台」同一口徑：成員案件數）</summary>
+    public int Cases { get; set; }
+
+    /// <summary>這一批目前的結論（中文）</summary>
+    public string StatusText { get; set; } = string.Empty;
+
+    /// <summary>這一批的結案時間；撤回時原樣送回，伺服器據此確認撤回的就是畫面上這一批</summary>
+    public DateTime? ClosedAt { get; set; }
+
+    /// <summary>撤回後的新期限（依嚴重度自今天起算）；低嚴重度不設期限為 null</summary>
+    public DateTime? NewDueDate { get; set; }
+}
+
+/// <summary>撤回結案（POST api/work-orders/{id}/undo-close）</summary>
+public class WorkOrderUndoCloseRequest
+{
+    /// <summary>畫面上那一批的結案時間（<see cref="WorkOrderUndoCloseDto.ClosedAt"/>）</summary>
+    public DateTime ClosedAt { get; set; }
+}
+
+public class WorkOrderUndoCloseResultDto
+{
+    public long WorkOrderId { get; set; }
+    public int Cases { get; set; }
+
+    /// <summary>單因撤回由結案變回進行中</summary>
+    public bool WorkOrderReopened { get; set; }
+    public DateTime? NewDueDate { get; set; }
+    public int DaySyncPendingCases { get; set; }
 }
 
 public class WorkOrderReplyResultDto
