@@ -178,7 +178,7 @@ return { toLocalDateString, todayLocal, dateAfterDays };`)();
         .flatMap(m => m[1].split(',').map(x => x.trim().split(/\s+as\s+/).pop()).filter(Boolean));
     for (const name of imported) assert(name in STUBS, `issue-status-reply.js 匯入了 ${name}，load-reply-modal.mjs 沒有對應替身`);
     source = source.replace(IMPORT_LINES, '').replace(/^export /gm, '');
-    const exported = ['orderMembersUrl', 'remainingActiveCount', 'openWorkOrderReplyModal', 'toastReplyResult', 'toastReplyManyResult', 'replyOutcomeText', 'describeReplyRejection', 'workOrdersDraftKey', 'noFixConsequenceText', 'caseIdsDraftKey'];
+    const exported = ['orderMembersUrl', 'remainingActiveCount', 'openWorkOrderReplyModal', 'toastReplyResult', 'toastReplyManyResult', 'toastReplyBoth', 'replyOutcomeText', 'describeReplyRejection', 'workOrdersDraftKey', 'noFixConsequenceText', 'caseIdsDraftKey'];
     const module = new Function(...Object.keys(STUBS), `${source}\nreturn { ${exported.join(', ')} };`)(...Object.values(STUBS));
     return { env, ...module, formatFns, ...pickerModule };
 }
@@ -189,7 +189,7 @@ export function openReply(loaded, options = {}) {
     const submits = [];
     const submit = options.submit ?? (async payload => { submits.push(payload); });
     openWorkOrderReplyModal({
-        title: 't', targetText: '全部進行中主機（20 台）', draftKey: 'order:7:all',
+        title: 't', targetText: '全部進行中主機（20 台）', draftKey: 'order:7:all', aiContext: { hostCount: 20 },
         ...options, submit
     });
     const entry = env.shown[env.shown.length - 1];

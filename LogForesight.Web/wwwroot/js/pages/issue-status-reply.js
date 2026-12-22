@@ -76,6 +76,7 @@ export function noFixConsequenceText({ multiHosts = false, multiIssues = false, 
  * @param {{load: (params: {page: number, pageSize: number, hostNames: string[]|null}) => Promise<object>}} [options.picker]
  *        有值時對象是「全部進行中主機」的彈窗多一個「只回覆部分主機」切換：就地面板列出進行中成員讓人勾選或貼上主機名；
  *        勾選後送出時 submit 的第二個參數是勾選的 caseId 陣列（沒切換時為 undefined，呼叫端用預設對象）
+ * @param {number} [options.issueCount] 對象以問題計（主機詳情「這台的交辦」）時的問題數；送出鈕寫「結案 N 個問題」，未傳＝以台數（aiContext.hostCount）計
  * @param {boolean} [options.partialTarget] 呼叫端傳進來的對象本身就是部分主機（例如成員表勾選的幾台）
  * @param {{hosts: number, unit?: 'issue'}} [options.recurrence] 這次涵蓋的主機裡有幾台是反覆發生（復發）的問題：hosts > 0 時彈窗頂端提示，
  *        並在結論按鈕前列三個建議（還在處理、觀察 7 日、請管理員評估）；沒有或 0 台不顯示。建議只是預選結論並預填，不擋其他結論
@@ -88,7 +89,7 @@ export function noFixConsequenceText({ multiHosts = false, multiIssues = false, 
  *        2. 沒選其餘結論：勾選的送出成功、單還有進行中主機時，彈窗不關閉，改問「其餘 N 台要一起設為…」。
  *        第一次是非結案類（處理中、觀察中、上報）時不提示、直接關閉。需要 submit 回傳 API 回應
  */
-export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, onApplied, onRejected, aiContext = {}, reuseIssueKey = null, onNext, initialStatus, previousNote, multiTarget = false, picker: pickerOptions, partialTarget = false, followUp, recurrence, dismissalReleases = false, multiIssues = false }) {
+export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, onApplied, onRejected, aiContext = {}, reuseIssueKey = null, onNext, initialStatus, previousNote, multiTarget = false, picker: pickerOptions, partialTarget = false, followUp, recurrence, dismissalReleases = false, multiIssues = false, issueCount }) {
     let modal = null;   // showDetailModal 回傳的控制代碼，送出成功後以 close() 關閉
     const body = document.createElement('div');
     const form = document.createElement('form');
@@ -374,6 +375,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                 restStatus = nowActive ? value : null;
                 renderRestChips();
                 syncRestDue();
+                syncSubmitState();
             }
         });
     }
@@ -433,7 +435,15 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         if (nextBtn) nextBtn.disabled = missing;
         statusRequiredHint.textContent = noHosts ? '請勾選要回覆的主機' : '請選擇這次的結論';
         statusRequiredHint.classList.toggle('d-none', !missing);
-        submitBtn.textContent = selectedStatus === 'in_progress' ? '更新說明（不結案）' : '送出';
+        // 結案類結論在鈕上寫出這次要結案幾台，送出前看得到
+        submitBtn.textContent = !missing && statusMeta(selectedStatus).closed ? `結案 ${closingCountText()}`
+            : selectedStatus === 'in_progress' ? '更新為處理中（不結案）' : '送出';
+    }
+
+    function closingCountText() {
+        if (mode === 'rest') return `${restCount} 台`;
+        if (picking) return `${picker.selected.size + (statusMeta(restStatus)?.closed ? restHostCount() : 0)} 台`;
+        return issueCount ? `${issueCount} 個問題` : `${aiContext.hostCount} 台`;
     }
 
     /** 結論變動（點選、方向鍵、初始值）後同步所有跟著結論走的欄位與按鈕 */
@@ -768,7 +778,7 @@ function monthDay(dueDate) {
 
 /**
  * 回覆成功訊息的「結論」部分——三個呼叫端（我的交辦、交辦單頁、依問題視角）共用這一支，
- * 不各寫一份：結案類寫出結論名稱、處理中說明「仍為處理中」、觀察中帶到期日、上報說明已通知管理者。
+ * 不各寫一份：結案類寫出結論名稱、處理中說明「目前為處理中，說明已更新」、觀察中帶到期日、上報說明已通知管理者。
  * scope＝涵蓋範圍文字（「20 台」「3 張單共 20 台」）；沒有 payload（取不到結論）時退回最簡說法。
  */
 export function replyOutcomeText(payload, scope, notifiedAdmins) {
@@ -780,7 +790,7 @@ export function replyOutcomeText(payload, scope, notifiedAdmins) {
         return `${scope}改為觀察中${until ? `，至 ${until}` : ''}`;
     }
     if (meta.value === 'escalated') return `${scope}已上報管理者${escalationNotifyText(notifiedAdmins)}`;
-    return `已更新 ${scope}的說明（仍為${meta.shortLabel}）`;
+    return `${scope}目前為${meta.shortLabel}，說明已更新`;   // 回應沒有原狀態：這句不論原本是什麼狀態都成立
 }
 
 /**
