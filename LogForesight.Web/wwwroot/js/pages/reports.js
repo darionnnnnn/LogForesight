@@ -654,6 +654,12 @@ function renderHandlingProgress() {
 // ── 排行（主機排行、問題排行並排兩張卡）────────────────────────────────────────
 
 /** 排行條收窄、留白加大：排名比較靠長度，不靠一整片實心色塊 */
+/** 排行的座標軸：每一項的數值已接在名稱後面，下方刻度不必再畫；名稱一項都不能省略，否則那幾項看不到數值 */
+const rankScales = (tick, stacked) => ({
+    x: { display: false, stacked, beginAtZero: true },
+    y: { stacked, grid: { display: false }, ticks: { autoSkip: false, callback: tick } }
+});
+
 const RANK_BAR = { barPercentage: 0.62, categoryPercentage: 0.8, maxBarThickness: 28 };
 
 /**
@@ -709,10 +715,7 @@ function renderHostChart() {
         },
         options: {
             indexAxis: 'y',
-            scales: {
-                x: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
-                y: { stacked: true, grid: { display: false }, ticks: { callback(value) { return rankTickLabel(axisLabels[value], high[value] + medium[value], this.chart); } } }
-            }
+            scales: rankScales(function (value) { return rankTickLabel(axisLabels[value], high[value] + medium[value], this.chart); }, true)
         },
         drillTo: point => {
             const host = hosts[point.index];
@@ -772,10 +775,9 @@ function renderIssueRankChart() {
         },
         options: {
             indexAxis: 'y',
-            scales: {
-                x: { beginAtZero: true, ticks: { precision: 0 } },
-                y: { grid: { display: false }, ticks: { callback(value) { return rankTickLabel(labels[value], counts[value], this.chart); } } }
-            }
+            // 只有一種數列，標題與圖下的文字已說明是事件次數
+            plugins: { legend: { display: false } },
+            scales: rankScales(function (value) { return rankTickLabel(labels[value], counts[value], this.chart); }, false)
         },
         drillTo: point => {
             const issue = issues[point.index];

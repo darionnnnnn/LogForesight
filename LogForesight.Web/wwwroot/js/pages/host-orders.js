@@ -185,6 +185,7 @@ export function createHostOrders({ hostId, hostName, container, currentUser, can
             draftKey: hostOrdersDraftKey(hostId, picked),
             multiTarget: false,
             multiIssues: picked.length > 1,
+            issueCount: picked.length,
             aiContext: { issueLabel: picked.length === 1 ? picked[0].issueLabel : undefined, hostCount: 1 },
             // 這個入口的單位是「問題」（同一台主機的多個問題），復發提示用「N 個問題」計
             recurrence: { hosts: picked.filter(row => row.isRecurrence).length, unit: 'issue' },

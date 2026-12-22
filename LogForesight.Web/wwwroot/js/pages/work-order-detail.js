@@ -172,8 +172,9 @@ async function openSelectHandlerModal({ title, submitText, currentHandlerId, onS
         noneLabel: '請選擇處理人…'
     });
 
+    form.id = 'wo-select-handler-form';
     const submitBtn = button(submitText || '確定', { variant: 'primary', size: null, type: 'submit' });
-    submitBtn.classList.add('mt-3');
+    submitBtn.setAttribute('form', 'wo-select-handler-form');
 
     // 立即通知（預設不勾：通知照交辦摘要時刻寄出）；只有會寄通知的操作（改派）才顯示
     const notifyNowCheck = document.createElement('input');
@@ -185,7 +186,6 @@ async function openSelectHandlerModal({ title, submitText, currentHandlerId, onS
 
     form.append(label, selectWrap);
     if (showNotifyNow) form.appendChild(notifyNowLabel);
-    form.appendChild(submitBtn);
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -205,7 +205,7 @@ async function openSelectHandlerModal({ title, submitText, currentHandlerId, onS
     });
 
     body.appendChild(form);
-    modal = showDetailModal({ title, body });
+    modal = showDetailModal({ title, body, actions: [submitBtn] });
 }
 
 // ── 標頭渲染 ───────────────────────────────────────────────────────────────
@@ -537,9 +537,8 @@ async function buildAdminCloseModal() {
     reasonInput.required = true;
 
     const submitBtn = button(`代為結案 ${scope.count} 台`, { variant: 'primary', size: null, type: 'submit', disabled: true });
-    const actions = document.createElement('div');
-    actions.className = 'lf-form-actions d-flex justify-content-end';
-    actions.appendChild(submitBtn);
+    form.id = 'wo-admin-close-form';
+    submitBtn.setAttribute('form', 'wo-admin-close-form');
 
     function renderConsequence() {
         const notifyText = mailNotifyText(mailSettings, '處理人會在下一封交辦摘要收到結案通知', '目前未啟用交辦單通知，請自行告知處理人');
@@ -567,7 +566,7 @@ async function buildAdminCloseModal() {
     reasonInput.addEventListener('input', syncState);
     syncState();
 
-    form.append(scopeWrap, statusLabel, statusSelect, blockWrap, reasonLabel, reasonInput, consequence, actions);
+    form.append(scopeWrap, statusLabel, statusSelect, blockWrap, reasonLabel, reasonInput, consequence);
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -601,7 +600,7 @@ async function buildAdminCloseModal() {
     });
 
     body.appendChild(form);
-    modal = showDetailModal({ title: '代為結案', body });
+    modal = showDetailModal({ title: '代為結案', body, actions: [submitBtn] });
 }
 
 /** 設定請求回來前再按一次不會疊開第二個對話框 */
@@ -1333,7 +1332,7 @@ function backLinkFor(user) {
 
 async function guardedLoadAll() {
     const user = await getCurrentUser().catch(() => null);
-    await guardLoad([headerContainer, membersContainer, timelineContainer], loadAll, { backLink: backLinkFor(user) });
+    await guardLoad([headerContainer, membersContainer, timelineContainer], loadAll, { page: rootEl, backLink: backLinkFor(user) });
 }
 
 function init() {

@@ -19,13 +19,13 @@ import {
     loadPageSize, PAGE_SIZE_OPTIONS, showDetailModal, button, searchableUserSelect, candidatesToUserOptions, guardLoad,
     headerWithHelp, icon, bindPastDateCheck, linkButton
 } from '../core/ui.js';
-import { statusNote, roleText, filterDisclosure, disclosure } from '../core/elements.js';
+import { statusNote, roleText, filterDisclosure, disclosure, metaLine, fact } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { HIDE_GUIDE_COLUMNS, HIDE_GUIDE_ROWS, HIDE_GUIDE_LEAD } from '../core/hide-guide.js';
 import { statusesWhere, statusMeta } from '../core/handling-statuses.js';
 import {
     riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_ORDER, categoryName, severityName, formatNumber,
-    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineCell, severityCell, issueDensityCell
+    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
 } from '../core/format.js';
 import { renderAiText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
@@ -66,12 +66,13 @@ let currentUser = null;
 const selectedHosts = new Map();   // hostId(string) → hostName
 let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
+let refreshMoreFilters;
 
 async function init() {
     // 從報表熱度格下鑽來的才顯示單位說明；要在首次 search() 改寫網址前讀
     showHeatDrillNote(document.getElementById('heat-drill-note'), arrivalSearch, currentView);
     applyUrlToForm();
-    setupMoreFilters();
+    refreshMoreFilters = setupMoreFilters();
     currentUser = await getCurrentUser();
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
     await search();
@@ -297,9 +298,6 @@ function setupHostAutocomplete() {
 
 /** 主機群組 chip（§5.4 D-4）：只列出目前使用者看得到主機所屬的群組，選了不限的角色不會看到空群組 */
 async function loadGroupOptions() {
-    const params = new URLSearchParams(location.search);
-    for (const id of splitCsv(params.get('groupIds'))) activeGroupIds.add(id);
-
     try {
         hostGroups = await api.get('/api/hosts/groups', { silent: true });
     } catch {
@@ -317,20 +315,23 @@ async function loadGroupOptions() {
         multi: true,
         onToggle: (value, active) => {
             if (active) activeGroupIds.add(value); else activeGroupIds.delete(value);
+            refreshMoreFilters();
             currentPage = 1;
             search();
         }
     });
 }
 
-/** Event ID 與來源是次要條件：收進「更多條件」，標籤帶已填的條件數（URL 帶進來時預設展開） */
+/** Event ID、來源與主機群組是次要條件：收進「更多條件」，標籤帶已套用的條件數（URL 帶進來時預設展開） */
 function setupMoreFilters() {
     const more = document.getElementById('filter-more');
     const inputs = [document.getElementById('filter-event-id'), document.getElementById('filter-source')];
     const { button, refresh } = filterDisclosure(more,
-        () => inputs.filter(input => input.value.trim() !== '').length, { className: 'align-self-end' });
+        () => inputs.filter(input => input.value.trim() !== '').length + (activeGroupIds.size > 0 ? 1 : 0),
+        { className: 'align-self-end' });
     more.before(button);
     inputs.forEach(input => input.addEventListener('input', refresh));
+    return refresh;
 }
 
 /** URL → 表單／chip。下鑽進來的連結帶著條件，畫面必須反映它們 */
@@ -347,6 +348,7 @@ function applyUrlToForm() {
     document.getElementById('filter-to').value = params.get('to') ?? today();
     document.getElementById('filter-event-id').value = params.get('eventId') ?? '';
     document.getElementById('filter-source').value = params.get('source') ?? '';
+    for (const id of splitCsv(params.get('groupIds'))) activeGroupIds.add(id);
 
     // 預設視角（§10）：URL 完全沒有查詢參數（從側欄直接進頁）→ 依問題；帶任何參數（下鑽連結
     // 帶 statuses/severity 等明細專屬條件）→ 維持明細，下鑽連結零改動、數字對得上
@@ -409,6 +411,9 @@ function setActiveView(view) {
     }
 
     syncRiskChipSemantics();
+
+    // 排序選單僅「依問題」視角顯示：總次數沒有自己的欄，其餘排序也能從表頭點
+    document.getElementById('issue-sort').classList.toggle('d-none', view !== 'issue');
 
     // 未指派 chip 僅「依問題」視角顯示（§10）：問題角度的分派入口
     document.getElementById('filter-unassigned-group').classList.toggle('d-none', view !== 'issue');
@@ -652,6 +657,12 @@ function applySort(key, dir) {
     search();
 }
 
+/** 排序選單的值是「欄位:方向」，空字串＝預設排序 */
+function applyIssueSort(value) {
+    const [key, dir = 'desc'] = value.split(':');
+    applySort(key, dir);
+}
+
 /** 類別條件跟著連結進明細（§8.4 下鑽上下文不中斷）：明細頁會高亮並捲到對應的問題分節 */
 function detailQuery() {
     const categories = activeChips('filter-category-chips', 'category');
@@ -823,68 +834,26 @@ function detailForDate(date) {
 // ── 依問題視角（主機與日期都合併，docs/archive/FEEDBACK-4-PLAN.md §4）──────────────────
 
 function renderIssueView() {
-    // 欄位順序＝「這個問題有多嚴重／影響多廣／什麼形狀／誰在處理」（規劃 §10.2 的四個維度）。
-    // 「涵蓋範圍」與「出現密度」是需求「期間跨度」的落地：只有「最近出現」看不出
-    // 這是天天都有的背景值、還是近三天才冒出來的新問題。
+    // 欄位只留判斷「要不要處理」需要的；首見、出現密度、總次數與基準說明在展開列首行（issueEvidenceLine）。
+    // 「問題」是唯一的吸收欄，其餘短值欄依內容收緊（DESIGN-SYSTEM §8.4a）。
     const columns = [
         { title: '問題', className: 'lf-issue-col', render: i => issueGroupCell(i) },
-        { title: '分類', className: 'text-nowrap', render: i => roleText('lf-text-meta', categoryName(i.category)) },
-        { title: '嚴重度', sortKey: 'severity', render: i => severityCell(i.maxSeverity, i.elevatesDayRisk) },
+        { title: '嚴重度', className: 'lf-col-nowrap', sortKey: 'severity', render: i => severityCell(i.maxSeverity, i.elevatesDayRisk) },
         {
-            title: '主機數 / 主機日',
-            // 兩個數字上下兩行（回饋二十六輪 E1）：單行 nowrap 時這一欄要 12 個字寬，
-            // 依問題視角有 12 欄，寬度全被少數幾欄吃掉
-            className: 'text-end',
+            title: '主機數',
+            className: 'text-end lf-col-nowrap',
             sortKey: 'hostCount', sortDefaultDir: 'desc',
-            renderHeader: () => headerWithHelp('主機數 / 主機日', '在本次查詢日期區間內，曾出現此問題的相異主機總台數（台），以及累計出現的主機日總數（主機日，即展開明細的總筆數）。', '主機數與主機日'),
-            render: i => {
-                const wrap = document.createElement('div');
-                const hosts = document.createElement('div');
-                hosts.className = 'lf-text-data text-nowrap';
-                hosts.textContent = `${formatNumber(i.hostCount)} 台`;
-                const days = document.createElement('div');
-                days.className = 'lf-text-meta text-nowrap';
-                days.textContent = `${formatNumber(i.dayCount)} 主機日`;
-                wrap.append(hosts, days);
-                return wrap;
-            }
+            renderHeader: () => headerWithHelp('主機數', '台：本次查詢日期區間內出現過此問題的相異主機數。主機日：累計出現的「主機×天」（即展開明細的總筆數）。徽章：最近一次影響台數 ÷ 過去 30 天每日中位數，2 倍以上（紅色）為異常擴散，小於 1 倍（綠色）為收斂。', '主機數'),
+            render: i => issueHostCountCell(i)
         },
-        {
-            title: 'vs 基準',
-            // 徽章與基準說明各自一行（E1）：不 nowrap 整欄，由 issueBaselineCell 內部
-            // 對「基準 N 台/日 → M 台」那一行自己保 nowrap
-            className: '',
-            renderHeader: () => headerWithHelp('vs 基準', '最近一次出現時的受影響主機數，與過去 30 天歷史中位數（基準台數/日）的比較。倍數大於等於 2（紅色）代表異常擴散，1 到 2 之間（灰色）為正常波動，小於 1（綠色「收斂」）代表影響範圍已低於平時基準。', 'vs 基準線'),
-            render: i => issueBaselineCell(i)
-        },
-        {
-            title: '首見',
-            className: 'text-nowrap',
-            renderHeader: () => headerWithHelp('首見', '此問題在全機房歷史記錄中首次出現的日期。若本次查詢區間內的首次出現日與機房首見不同，第二行會額外標示本次查詢區間的「本期首見」日期。', '首見日期'),
-            render: i => issueFirstSeenCell(i)
-        },
-        {
-            title: '出現密度',
-            className: 'text-center text-nowrap',
-            renderHeader: () => headerWithHelp('出現密度', '查詢期間內有發生此問題的天數比例（出現天數 / 查詢天數）。比例高（如 30/30）代表天天發生的背景雜訊；比例低（如 2/30）代表近期或零星爆發的突發狀況。', '出現密度'),
-            render: i => issueDensityCell(i, { layout: 'column' })
-        },
-        {
-            title: '總次數',
-            className: 'text-end',
-            sortKey: 'totalCount', sortDefaultDir: 'desc',
-            renderHeader: () => headerWithHelp('總次數', '在本次查詢日期區間內，所有受影響主機累計觸發此事件記錄的總次數。', '總次數'),
-            render: i => roleText('lf-text-data', formatNumber(i.totalCount))
-        },
-        { title: '最近出現', className: 'text-nowrap', sortKey: 'lastSeen', sortDefaultDir: 'desc', render: i => issueLastSeenCell(i) },
+        { title: '最近出現', className: 'lf-col-nowrap', sortKey: 'lastSeen', sortDefaultDir: 'desc', render: i => issueLastSeenCell(i) },
         {
             title: '處理概況',
-            className: 'text-nowrap',
+            className: 'lf-col-nowrap',
             renderHeader: () => headerWithHelp('處理概況', '受此問題影響的主機目前處理狀態分佈。分為未指派或待確認的「未處理」、已有交辦或跟進中的「處理中」，以及已結案或確認為雜訊/誤報的「已處理」台數。沒有任何標記、只因嚴重度不在需處理名單而視為已處理的，另列「預設不處理」，不與已處理合計。', '處理概況'),
             render: i => issueHandlingSummaryCell(i)
         },
-        { title: '處理人', render: i => issueHandlersCell(i) },
-        { title: '已交辦', render: i => issueAssignedCell(i) }
+        { title: '處理人', render: i => issueOwnershipCell(i) }
     ];
 
     // 動作欄：admin 的「指派」與處理人自己的「回覆處理狀態」（§11）共用同一欄——
@@ -894,6 +863,8 @@ function renderIssueView() {
         className: 'text-end lf-no-print',
         render: i => issueActionsCell(i)
     });
+
+    document.getElementById('issue-sort').value = sort.key ? `${sort.key}:${sort.dir}` : '';
 
     renderTable(listContainer, {
         columns,
@@ -920,7 +891,7 @@ const ISSUE_HOSTS_PAGE_SIZE = 20;
  * 篩選條件在展開當下讀一次（filterQuery），換頁與重試沿用——表單之後被改但沒送出時，同一列的各頁仍是同一組條件。
  */
 async function renderIssueOccurrences(cell, group, page = 1, filterQuery = buildQueryString(collectFilters(), 1)) {
-    cell.replaceChildren();
+    cell.replaceChildren(issueEvidenceLine(group));
     const wrap = document.createElement('div');
     wrap.className = 'p-2';
     renderLoading(wrap, 3);
@@ -988,6 +959,20 @@ async function renderIssueOccurrences(cell, group, page = 1, filterQuery = build
     foot.append(`共 ${formatNumber(result.total)} 台主機。`, allLink);
 
     wrap.replaceChildren(inner, pager, foot);
+}
+
+/** 展開列首行：表上沒有欄位的時間與數量資訊 */
+function issueEvidenceLine(group) {
+    const fleetFirst = group.fleetFirstSeen || group.firstSeen;
+    const first = fact('首見', fleetFirst);
+    first.title = '此問題在全機房歷史記錄中首次出現的日期';
+    const periodFirst = group.firstSeen !== fleetFirst ? fact('本期首見', group.firstSeen) : null;
+    if (periodFirst) periodFirst.title = '此問題在本次查詢區間內首次出現的日期';
+    const density = fact('出現密度', issueDensityCell(group));
+    density.title = '查詢期間內出現天數 ÷ 期間天數';
+    const baseline = roleText('lf-text-meta', issueBaselineText(group));
+    baseline.title = '最近一次影響台數與過去 30 天每日影響台數中位數的比較';
+    return metaLine([first, periodFirst, density, fact('總次數', formatNumber(group.totalCount)), baseline], { className: 'px-2 pt-2' });
 }
 
 /** 「天數」格：天數；最近出現日是期間最後一天時接「仍在發生」 */
@@ -1121,43 +1106,29 @@ function issueHandlingSummaryCell(group) {
     return wrap;
 }
 
-/**
- * 首見（兩欄合併）：預設顯示機房首見；當本期首見與機房首見不同時，
- * 換行顯示第二行標示本期首見，並附 SVG 圖示標記差異；相同時只顯示一行。
- * 兩行都以日期起頭，標記放在日期之後——圖示放行首會把第二行的日期推開，
- * 兩個日期的左緣就對不齊了。
- */
-function issueFirstSeenCell(group) {
+/** 主機數格：台數、主機日，以及與基準比較的徽章（擴散警訊在表上就看得到） */
+function issueHostCountCell(group) {
     const wrap = document.createElement('div');
-    const fleetFirst = group.fleetFirstSeen || group.firstSeen;
-    const periodFirst = group.firstSeen;
-
-    wrap.title = '機房首見：此問題在全機房歷史記錄中首次出現的日期。\n本期首見：此問題在本次查詢區間內首次出現的日期。';
-
-    const fleetLine = document.createElement('div');
-    fleetLine.className = 'lf-text-data';
-    fleetLine.textContent = fleetFirst;
-    wrap.appendChild(fleetLine);
-
-    if (periodFirst && periodFirst !== fleetFirst) {
-        const periodLine = document.createElement('div');
-        periodLine.className = 'lf-text-meta d-flex align-items-center gap-1 mt-1';
-        const date = document.createElement('span');
-        date.textContent = periodFirst;
-        periodLine.appendChild(date);
-        const marker = document.createElement('span');
-        marker.className = 'd-inline-flex align-items-center gap-1';
-        marker.appendChild(icon('info-circle'));
-        const text = document.createElement('span');
-        text.textContent = '本期';
-        marker.appendChild(text);
-        periodLine.appendChild(marker);
-        wrap.appendChild(periodLine);
-    }
-
+    wrap.append(
+        roleText('lf-text-data d-block', `${formatNumber(group.hostCount)} 台`),
+        roleText('lf-text-meta d-block', `${formatNumber(group.dayCount)} 主機日`));
+    const badge = issueBaselineBadge(group);
+    if (badge) wrap.appendChild(badge);
     return wrap;
 }
 
+/** 處理人格：誰在處理，以及已交辦幾台 */
+function issueOwnershipCell(group) {
+    const wrap = document.createElement('div');
+    const handlers = issueHandlersCell(group);
+    if (handlers) {
+        const line = document.createElement('div');
+        line.appendChild(handlers);
+        wrap.appendChild(line);
+    }
+    wrap.appendChild(issueAssignedCell(group));
+    return wrap;
+}
 
 /**
  * 最近出現：日期＋「還在不在發生」（§10.3）。
@@ -1189,10 +1160,10 @@ function issueLastSeenCell(group) {
 
 function issueGroupCell(group) {
     const wrap = document.createElement('div');
-    const title = document.createElement('div');
-    title.className = 'lf-text-title';
-    title.textContent = group.issueLabel;
-    wrap.appendChild(title);
+    const head = document.createElement('div');
+    head.className = 'd-flex flex-wrap align-items-baseline gap-2';
+    head.append(roleText('lf-text-title lf-break-anywhere', group.issueLabel), roleText('lf-text-meta', categoryName(group.category)));
+    wrap.appendChild(head);
 
     // 白話說明：在來源(EventId)之下多一行；單行截斷、設最大寬度、hover/focus 可看完整內容。
     // 沒有說明且分類是「其他」時改顯示固定句（回饋二十六輪 E3）——「其他」在定義上就是
@@ -1418,11 +1389,13 @@ function openBulkCloseModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入受影響主機…');
 
-    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg' });
-    loadBulkCloseForm(group, body, modal);
+    const submit = button('套用', { variant: 'primary', size: null, type: 'submit', disabled: true });
+    submit.setAttribute('form', 'bulk-close-form');
+    const modal = showDetailModal({ title: `統一標記：${group.issueLabel}`, body, size: 'modal-lg', actions: [submit] });
+    loadBulkCloseForm(group, body, modal, submit);
 }
 
-async function loadBulkCloseForm(group, body, modal) {
+async function loadBulkCloseForm(group, body, modal, submit) {
     const filters = collectFilters();
     const params = new URLSearchParams({ source: group.source, eventId: String(group.eventId) });
     if (filters.from) params.set('from', filters.from);
@@ -1434,18 +1407,20 @@ async function loadBulkCloseForm(group, body, modal) {
     } catch (error) {
         body.replaceChildren();
         body.appendChild(statusNote('error', error?.message || '載入受影響主機失敗'));
+        submit.remove();
         return;
     }
 
-    renderBulkCloseForm(body, group, preview, modal);
+    renderBulkCloseForm(body, group, preview, modal, submit);
 }
 
-function renderBulkCloseForm(body, group, preview, modal) {
+function renderBulkCloseForm(body, group, preview, modal, submit) {
     body.replaceChildren();
 
     const targets = preview.hosts.filter(h => !h.skipReason && h.dayCount > 0);
     const skipped = preview.hosts.filter(h => h.skipReason);
     const form = document.createElement('form');
+    form.id = 'bulk-close-form';
 
     // 期間：定案 6-2 要求「正在處理的使用者」看得到本次的邊界，不能只寫在說明裡
     const rangeNote = document.createElement('div');
@@ -1523,6 +1498,7 @@ function renderBulkCloseForm(body, group, preview, modal) {
     noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '原因（必填）';
     const noteInput = document.createElement('textarea');
+    noteInput.setAttribute('aria-label', '原因');
     noteInput.className = 'form-control form-control-sm mb-3';
     noteInput.rows = 3;
     noteInput.placeholder = '例：確認為週期性維護作業產生，非異常。';
@@ -1547,14 +1523,12 @@ function renderBulkCloseForm(body, group, preview, modal) {
         form.appendChild(autoApplyWrap);
     }
 
-    const submit = button('套用', { variant: 'primary', size: '', type: 'submit' });
     // 上限用總數判斷，不是本頁列出的筆數——列表被截斷不代表可以送出更多
     const overLimit = preview.totalDayCount > BULK_CLOSE_DAY_LIMIT;
     // 還沒選結論時不能套用；選了才啟用（對象為 0 或超過上限時一律停用）
     const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value; };
     statusSelect.addEventListener('change', syncSubmit);
     syncSubmit();
-    form.appendChild(submit);
 
     if (overLimit) {
         const limitNote = document.createElement('div');
@@ -1654,11 +1628,13 @@ function openWorkOrderModal(group) {
     body.appendChild(loadingWrap);
     renderSpinner(loadingWrap, '載入中…');
 
-    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg' });
-    loadWorkOrderForm(group, body, modal);
+    const submitBtn = button('建立交辦單', { variant: 'primary', size: null, type: 'submit', disabled: true });
+    submitBtn.setAttribute('form', 'wo-assign-form');
+    const modal = showDetailModal({ title: `交辦：${group.issueLabel}`, body, size: 'modal-lg', actions: [submitBtn] });
+    loadWorkOrderForm(group, body, modal, submitBtn);
 }
 
-async function loadWorkOrderForm(group, body, modal) {
+async function loadWorkOrderForm(group, body, modal, submitBtn) {
     let users, groups;
     try {
         // 人選走派工人選端點（啟用且具 Handle，附看得到幾台／暫停／最近處理過）；
@@ -1677,10 +1653,11 @@ async function loadWorkOrderForm(group, body, modal) {
     } catch (error) {
         body.replaceChildren();
         body.appendChild(statusNote('error', error?.message || '載入資料失敗'));
+        submitBtn.remove();
         return;
     }
 
-    renderWorkOrderForm(body, group, users, groups, modal);
+    renderWorkOrderForm(body, group, users, groups, modal, submitBtn);
 }
 
 /** 交辦範圍由頁面篩選推導：有選主機→Hosts；否則有選主機群組→Groups；都沒有→All（payload 與畫面共用） */
@@ -1877,7 +1854,7 @@ function renderWorkOrderPreviewSummary(summaryWrap, preview) {
     }
 }
 
-function renderWorkOrderForm(body, group, users, groups, modal) {
+function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
     body.replaceChildren();
 
     const filters = collectFilters();
@@ -1890,6 +1867,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     let pendingFetch = null;
 
     const form = document.createElement('form');
+    form.id = 'wo-assign-form';
 
     // 1. 常駐說明（lf-hint）
     const hint = document.createElement('div');
@@ -1930,6 +1908,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     groupWrap.className = 'mb-3 d-none';
 
     const groupSelect = document.createElement('select');
+    groupSelect.setAttribute('aria-label', '使用者群組');
     groupSelect.className = 'form-select form-select-sm mb-2';
     for (const g of groups.filter(x => x.active)) {
         const option = document.createElement('option');
@@ -1948,6 +1927,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     splitLabel.className = 'lf-text-label';
     splitLabel.textContent = '分攤方式';
     const splitSelect = document.createElement('select');
+    splitSelect.setAttribute('aria-label', '分攤方式');
     splitSelect.className = 'form-select form-select-sm w-auto';
     for (const option of [
         { value: 'byLoad', label: '依現有負載（手上交辦少的人多分）' },
@@ -2022,6 +2002,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     noteLabel.className = 'form-label lf-text-label';
     noteLabel.textContent = '說明（選填）';
     const noteInput = document.createElement('textarea');
+    noteInput.setAttribute('aria-label', '說明');
     noteInput.className = 'form-control form-control-sm mb-3';
     noteInput.rows = 2;
     form.append(noteLabel, noteInput);
@@ -2031,6 +2012,7 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     dueLabel.textContent = '預計完成日（選填）';
     const dueInput = document.createElement('input');
     dueInput.type = 'date';
+    dueInput.setAttribute('aria-label', '預計完成日');
     dueInput.className = 'form-control form-control-sm';
     // 預計完成日不可早於今天：change／blur 即時檢查，送出前再檢查一次（後端另有同一條防線）
     const dueError = document.createElement('div');
@@ -2096,11 +2078,8 @@ function renderWorkOrderForm(body, group, users, groups, modal) {
     notifyNowLabel.append(notifyNowCheck, document.createTextNode('立即通知處理人（不等摘要時刻）'));
     form.appendChild(notifyNowLabel);
 
-    // 8. 送出按鈕
-    const submitBtn = button('建立交辦單', { variant: 'primary', size: '', type: 'submit' });
-    form.appendChild(submitBtn);
-
     body.appendChild(form);
+    submitBtn.disabled = false;
 
     // ── 預覽與送出共用的組請求函式 ───────────────────────────────────────
     function buildWorkOrderPayload(page = 1) {
@@ -2369,6 +2348,8 @@ document.getElementById('view-toggle').addEventListener('click', event => {
     sort = { key: '', dir: 'desc' };   // 排序欄位命名空間隨視角而異，換視角不沿用
     search();
 });
+
+document.getElementById('issue-sort').addEventListener('change', event => applyIssueSort(event.target.value));
 
 bindRangeChips({
     fromInput: document.getElementById('filter-from'),

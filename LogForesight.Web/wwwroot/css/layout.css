@@ -922,3 +922,17 @@
         display: block !important;
     }
 }
+
+/* 跳過連結：平時只給鍵盤與輔助技術（visually-hidden-focusable），取得焦點時浮在左上角、蓋過側欄 */
+.lf-skip-link:focus {
+    position: fixed;
+    top: var(--lf-space-2);
+    left: var(--lf-space-2);
+    z-index: 1100;
+    padding: var(--lf-space-2) var(--lf-space-3);
+    background: var(--lf-card-bg);
+    border: 1px solid var(--lf-primary);
+    border-radius: var(--lf-radius-sm);
+}
+/* 主要內容只由程式聚焦，整塊不畫焦點框 */
+.lf-content:focus { outline: none; }

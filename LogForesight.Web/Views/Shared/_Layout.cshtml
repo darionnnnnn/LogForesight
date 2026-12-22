@@ -33,6 +33,7 @@
     }));</script>
 </head>
 <body>
+    <a class="lf-skip-link visually-hidden-focusable lf-no-print" href="#lf-main-content" id="lf-skip-link">跳到主要內容</a>
     <div class="lf-layout">
         <aside class="lf-sidebar lf-no-print">
             <partial name="_Brand" model="brand" view-data='new ViewDataDictionary(ViewData) { ["BrandVariant"] = "sidebar", ["BrandHref"] = Url.Content("~/") }' />
@@ -77,7 +78,7 @@
                 <div id="lf-alerts-summary" class="d-none lf-no-print"></div>
             </div>
 
-            <main class="lf-content@(ViewData["ContentWidth"] as string == "bounded" ? " lf-content--bounded" : "")">
+            <main id="lf-main-content" tabindex="-1" class="lf-content@(ViewData["ContentWidth"] as string == "bounded" ? " lf-content--bounded" : "")">
                 @RenderBody()
             </main>
         </div>

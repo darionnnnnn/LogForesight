@@ -151,6 +151,7 @@ const cases = {
         assert.equal(hidden(m.panel), true);
         assert.equal(hidden(m.toggle), true, '續問時不再提供切換部分主機');
         assert.equal(m.submitBtn.disabled, true);
+        assert.equal(loaded.env.cleared, 1, '上一步已寫入、這一步還沒填：關閉保護重新起算');
 
         m.pick('resolved');
         await m.send();
@@ -378,6 +379,7 @@ const cases = {
         assert.deepEqual(m.active(), ['observing'], '保留使用者選的其餘結論');
         assert.equal(m.due.value, picked, '保留日期');
         assert.equal(m.note.value, '說明', '保留說明');
+        assert.equal(loaded.env.cleared, 0, '還有沒送出的內容：關閉保護不重新起算');
         assert.ok(loaded.env.toasts.some(t => t.type === 'danger'), '顯示錯誤');
         assert.equal(hidden(byId(m.body, 'wo-reply-rest')), true, '舊的其餘區收起');
         // 直接再送一次：走既有 rest 模式的送出

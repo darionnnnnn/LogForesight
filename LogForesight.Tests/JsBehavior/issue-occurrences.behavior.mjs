@@ -38,6 +38,7 @@ function load({ apiResult = null } = {}) {
         buildQueryString: () => `view=issues&sort=count&dir=desc&page=3&from=${spy.from}`,
         collectFilters: () => ({}),
         formatNumber: n => String(n),
+        issueEvidenceLine: () => document.createElement('div'),
         renderLoading: () => { },
         renderError: () => { },
         renderEmpty: (c, o) => spy.empties.push(o),
