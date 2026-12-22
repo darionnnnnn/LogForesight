@@ -1586,11 +1586,15 @@ function renderAiWindowState(el, available, nextTriggerTime, windowConfigured) {
     } else if (available === null) {
         el.textContent = '—';   // 還不知道 AI 設定狀態，不落到最樂觀的那句
     } else if (windowConfigured === false) {
-        el.append('未設定窗口，AI 不會自動執行　');
-        const link = document.createElement('a');
-        link.href = `${appUrl('/runs')}#settings`;   // bindTabs 只認頁籤名；窗口設定在「設定」頁籤
-        link.textContent = '前往設定窗口';
-        el.append(link);
+        if (canMaintainSchedule) {
+            el.append('未設定窗口，AI 不會自動執行　');
+            const link = document.createElement('a');
+            link.href = `${appUrl('/runs')}#settings`;   // bindTabs 只認頁籤名；窗口設定在「設定」頁籤
+            link.textContent = '前往設定窗口';
+            el.append(link);
+        } else {
+            el.textContent = '未設定窗口，AI 不會自動執行；請管理員設定背景補跑窗口';
+        }
     } else if (nextTriggerTime) {
         el.textContent = formatDateTime(nextTriggerTime);
     } else {
@@ -1610,9 +1614,17 @@ const AI_IDLE_REASON_TEXT = {
     'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑」）'
 };
 
+/** 沒有維護權限的人看不到設定與「立即補跑」：同一原因改請管理員處理 */
+const AI_IDLE_REASON_TEXT_NO_MAINTAIN = {
+    'disabled': 'AI 服務未設定，待補不會被處理；請管理員完成 AI 服務設定。',
+    'no-window': '未設定窗口，AI 不會自動執行；請管理員設定背景補跑窗口。',
+    'backoff': '上一輪沒有進度，暫停自動重試中'
+};
+
 // 閒置提示文案：退避中且後端給了 nextRetryAt 時，句尾補「，約 HH:mm 再試」；其餘原樣取對照表
 function aiIdleHintText(status) {
-    const base = AI_IDLE_REASON_TEXT[status.idleReason] ?? '';
+    const own = canMaintainSchedule ? null : AI_IDLE_REASON_TEXT_NO_MAINTAIN[status.idleReason];
+    const base = own ?? AI_IDLE_REASON_TEXT[status.idleReason] ?? '';
     if (status.idleReason === 'backoff' && status.nextRetryAt) {
         const clock = formatDateTime(status.nextRetryAt).slice(-5);
         if (clock) return `${base}，約 ${clock} 再試`;
