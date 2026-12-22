@@ -39,6 +39,7 @@ internal static class HandlingTextHelpers
         HandlingActions.OwnerAutoAssign => "依問題負責人自動派送",
         HandlingActions.AutoDispatch => "系統自動派工",
         HandlingActions.WorkOrderAttach => "交辦單續掛",
+        HandlingActions.CaseCloseUndone => "撤回結案",
         HandlingActions.FleetApply => "套用機房結論",
         HandlingActions.StatusChange => "變更狀態",
         HandlingActions.NoteUpdate => "更新說明",

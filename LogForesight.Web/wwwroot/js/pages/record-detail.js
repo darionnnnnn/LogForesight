@@ -19,6 +19,7 @@ import { reportCard } from '../core/report-view.js';
 import { statusesWhere, statusVariant } from '../core/handling-statuses.js';
 import { copyText } from '../core/clipboard.js';
 import { escapeSelectorValue } from '../core/selectors.js';
+import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
 
 const root = document.getElementById('record-detail');
 const hostId = Number(root.dataset.hostId);
@@ -1054,7 +1055,9 @@ async function setIssueStatus(issue, status, wrap, extra = {}) {
         // 案件同步提示（docs/archive/FEEDBACK-4-PLAN.md §2）：這個問題有進行中案件時，這次標記
         // 也會連動到案件涵蓋的其他日子，提示使用者「不是只改了眼前這一列」
         const caseNote = result?.caseSyncedDayCount > 0 ? `（已同步交辦涵蓋的 ${result.caseSyncedDayCount} 天）` : '';
-        toast((status ? `已標為「${issue.handlingStatusText || '未處理'}」` : '已清除處理標記') + caseNote, 'success');
+        const closedOrders = closedOrderNotice(result?.closedWorkOrders);
+        toast((status ? `已標為「${issue.handlingStatusText || '未處理'}」` : '已清除處理標記') + caseNote + closedOrders.text, 'success',
+            closedOrders.text ? CLOSED_ORDER_NOTICE_DELAY : undefined, { link: closedOrders.link });
     } catch {
         // 標記已成立，失敗的是 silent 的重新取回：api.js 沒出過訊息，這裡要自己講
         toast('已更新，但重新載入狀態失敗，請重新整理頁面', 'warning');

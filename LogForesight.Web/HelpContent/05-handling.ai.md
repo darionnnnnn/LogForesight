@@ -18,7 +18,7 @@
   - 立即派工（待派頁籤的 `POST auto-dispatch`）：`Assign`。
   - 自動派工開關、問題靜音：`Maintain`。
   - 看交辦單：處理人本人、`Assign`、`ViewAll` 三者之一；其他人回 403。成員依檢視者可見範圍過濾，看不到的台數會說明。
-- **主要 API**（前綴 `/api/work-orders`）：`POST preview` 與 `POST`（交辦預覽與建單）、`POST {id}/append|reassign|split|cancel|admin-close`、`POST {id}/reply`、`POST reply-many`、`GET`（清單）、`GET handler-groups`、`GET {id}`／`{id}/members`／`{id}/timeline`、`GET load-board`、`GET gaps`、`POST auto-dispatch`。處理人頁用 `GET /api/handlers/{userId}/work-orders`、`/work-orders/summary`、`/api/handlers/me/badge`（側欄徽章）、`/workload`（被指派的風險日）。
+- **主要 API**（前綴 `/api/work-orders`）：`POST preview` 與 `POST`（交辦預覽與建單）、`POST {id}/append|reassign|split|cancel|admin-close`、`POST {id}/reply`、`POST {id}/undo-close`（處理人撤回當天的結案）、`POST reply-many`、`GET`（清單）、`GET handler-groups`、`GET {id}`／`{id}/members`／`{id}/timeline`、`GET load-board`、`GET gaps`、`POST auto-dispatch`。處理人頁用 `GET /api/handlers/{userId}/work-orders`、`/work-orders/summary`、`/api/handlers/me/badge`（側欄徽章）、`/workload`（被指派的風險日）。
 
 ## 處理狀態模型
 
@@ -42,9 +42,18 @@
 - **不變式**：
   - 進行中的案件一定屬於某張交辦單。
   - 同一處理人同一問題同時最多一張進行中單；再交辦同一問題給同一人＝追加成員、範圍取聯集。
-- **推導狀態**（不另存狀態）：進行中（任一成員未結案）、已結案（全部結案；原因 all_closed／moved／cancelled／admin_closed／empty_dispatch）、上報中（任一成員 escalated）、暫停（問題目前靜音中）、未回覆（處理人從未回覆）。沒有重開：結案後同問題再出現是新案件、新單；畫面以讀取時推導標示**復發**（見下「復發、台數與觀察到期」）。
+- **推導狀態**（不另存狀態）：進行中（任一成員未結案）、已結案（全部結案；原因 all_closed／moved／cancelled／admin_closed／empty_dispatch）、上報中（任一成員 escalated）、暫停（問題目前靜音中）、未回覆（處理人從未回覆）。結案後同問題再出現是新案件、新單，不重開舊的；唯一的回頭路是處理人當天「撤回結案」（見「撤回結案」）；畫面以讀取時推導標示**復發**（見下「復發、台數與觀察到期」）。
 - **來源**：manual（人工交辦）、owner_rule（問題負責人）、auto_dispatch（自動派工）、day_assign（詳情頁日層級指派）、backfill（升級時把舊案件整理成單）。
 - **範圍與續掛**：範圍是全站、主機群組或指定主機。續掛開啟時，夜間分析發現範圍內新出現此問題、還沒有人處理的主機，自動加進這張單。指定主機的單不續掛；夜間自動建的單一律是指定主機、不續掛。
+
+## 撤回結案
+
+- 處理人本人當天可在交辦單詳情按「撤回結案」，把自己最近一次結案的那一批（一次回覆送出的全部主機）改回「處理中」；單已結案時一併回到進行中，部分主機結案、單還在進行時也能撤回。
+- 期限依嚴重度從撤回日起算（高 3 天、中 7 天、低不設）。處理說明清空，原說明仍在處理歷程。更早就有結論的日子、結案後手動改成其他結論的日子不變。
+- 不能撤回：不是處理人本人（管理員也不行）、過了結案當天（午夜為界）、管理員代為結案或取消（含靜音時代為結案）、主機已移到別張單、每日紀錄還在寫入、同主機同問題已有新的交辦、同一問題已有另一張自己的進行中單。今天結案但被擋時，單頁最上方寫原因；其他人看不到這個按鈕與說明。
+- 撤回後「不再派工」一併取消；當時在風險日詳情標「已知雜訊」寫下的雜訊記憶也一併刪除。留下單歷程、處理歷程與稽核「撤回結案」，不寄信。
+- 過了當天要繼續處理：請管理員重新交辦。
+- 在風險日詳情把已結案交辦單的某一天改成別的狀態，只改那一天、單不變；成功訊息寫「只改了這一天；交辦單 #N 仍為「…」結案，不會有人繼續追」並附單的連結（看不到那張單的人不會看到單號）。
 
 ## 復發、台數與觀察到期
 

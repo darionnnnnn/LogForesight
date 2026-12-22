@@ -18,6 +18,7 @@ import { statusMeta, statusesWhere, statusVariant, isNoFixClosure } from '../cor
 import { noFixConsequenceText } from './issue-status-reply.js';
 import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
+import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
 
 /** 操作者顯示：帳號空＝系統動作（docs/archive/FEEDBACK-8-PLAN.md #6） */
 function operatorLabel(actorDisplayName, actorAccount) {
@@ -790,7 +791,9 @@ function handlingForm() {
                 // 案件同步提示（docs/archive/FEEDBACK-4-PLAN.md §2）：這批問題中有屬進行中案件的，
                 // 這次套用也會連動到案件涵蓋的其他日子
                 const caseNote = result.caseSyncedDayCount > 0 ? `；已同步交辦涵蓋的 ${result.caseSyncedDayCount} 天` : '';
-                toast(`已套用處理狀態；本日狀態：${result.dayStatusText}${progress}${caseNote}`, 'success');
+                const closedOrders = closedOrderNotice(result.closedWorkOrders);
+                toast(`已套用處理狀態；本日狀態：${result.dayStatusText}${progress}${caseNote}${closedOrders.text}`, 'success',
+                    closedOrders.text ? CLOSED_ORDER_NOTICE_DELAY : undefined, { link: closedOrders.link });
                 // 把套用結果回報給頁面：已知雜訊等狀態的後續治本提議（建立抑制規則）由呼叫端接手
                 await state.onBatchSaved?.({ status: selectedStatus, issueKeys });
             } else {

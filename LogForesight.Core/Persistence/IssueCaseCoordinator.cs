@@ -96,6 +96,7 @@ public class IssueCaseCoordinator
     {
         var openCase = _cases.GetOpen(hostName, issueKey);
         if (openCase == null) return new CaseSyncResult(Applied: false, SyncedDayCount: 0, CaseClosed: false);
+        FinishPendingUndo(new[] { openCase });
 
         var host = _hosts.FindByName(hostName)
                    ?? throw new WorkOrderRuleException($"找不到主機「{hostName}」。");
@@ -379,7 +380,7 @@ public class IssueCaseCoordinator
     private const int CaseDaySaveBatchSize = 5000;
 
     /// <summary>
-    /// 一次把多個案件的狀態展開到各自的合格日（三種模式見 <see cref="CaseDayModes"/>）。
+    /// 一次把多個案件的狀態展開到各自的合格日（各模式見 <see cref="CaseDayModes"/>）。
     /// 預估列數 ≤ <paramref name="inlineRowLimit"/> 當場寫完；否則只把意圖存在案件上，由背景
     /// （<see cref="ApplyPendingCaseDays"/>）分批寫。兩條路都會把傳入的案件物件原樣存回。
     /// 冪等：既有列內容與目標相同且 UpdatedAt 等於 OccurredAt 的日子不寫列、不記歷程、不計列數。
@@ -387,6 +388,7 @@ public class IssueCaseCoordinator
     public CaseDaySubmitResult SubmitCaseDays(IReadOnlyList<IssueCase> cases, CaseDayIntent intent, int inlineRowLimit)
     {
         if (cases.Count == 0) return new CaseDaySubmitResult(Inline: true, Rows: 0, PendingCases: 0);
+        FinishPendingUndo(cases);
 
         var plans = PlanCaseDays(cases.Select(c => (c, intent)).ToList());
         var rows = plans.Sum(p => p.Rows.Count);
@@ -411,6 +413,25 @@ public class IssueCaseCoordinator
         }
         _cases.SaveMany(cases);
         return new CaseDaySubmitResult(Inline: false, Rows: rows, PendingCases: cases.Count);
+    }
+
+    /// <summary>
+    /// 案件上還有沒寫完的撤回結案時，先把它寫完再接新的動作。其他模式的意圖可以被新意圖直接取代（都只寫沒有結論的日子），
+    /// 撤回不行：只有它會改掉舊結案留下的結案列，被取代掉那些日子就停在結案、案件卻是進行中。
+    /// </summary>
+    private void FinishPendingUndo(IReadOnlyList<IssueCase> cases)
+    {
+        var pending = cases
+            .Where(c => c.DaySyncPending && c.DaySyncIntent?.Mode == CaseDayModes.UndoClose)
+            .ToList();
+        if (pending.Count == 0) return;
+
+        WritePlans(PlanCaseDays(pending.Select(c => (c, c.DaySyncIntent!)).ToList()));
+        foreach (var issueCase in pending)
+        {
+            issueCase.DaySyncPending = false;
+            issueCase.DaySyncIntent = null;
+        }
     }
 
     /// <summary>
@@ -542,7 +563,7 @@ public class IssueCaseCoordinator
             }
         }
 
-        // 每個案件的候選日（指派／同步含觸發日；取消不查候選日，既有列依案件 id 精確查）
+        // 每個案件的候選日（指派／同步含觸發日；取消不查候選日）
         var candidateDays = new List<List<DateTime>>(work.Count);
         DateTime? from = null, to = null;
         void Widen(DateTime d)
@@ -564,12 +585,12 @@ public class IssueCaseCoordinator
             candidateDays.Add(days);
         }
 
-        // 取消模式的既有列：依案件 id 精確查——觸發日可能落在 First/LastLinkedDate 範圍外
+        // 取消與撤回模式改的是本案件自己寫的列：依案件 id 精確查——觸發日可能落在 First/LastLinkedDate 範圍外
         // （SyncStatus 會寫觸發日但不推進關聯日期），用日期範圍查會漏
         var ownedByCaseId = new Dictionary<string, List<IssueHandling>>(StringComparer.Ordinal);
-        var cancelIds = work.Where(w => w.Intent.Mode == CaseDayModes.Cancel)
+        var ownedIds = work.Where(w => w.Intent.Mode is CaseDayModes.Cancel or CaseDayModes.UndoClose)
             .Select(w => w.Case.CaseId).Distinct(StringComparer.Ordinal).ToList();
-        foreach (var batch in cancelIds.Chunk(CaseDayCaseIdBatchSize))
+        foreach (var batch in ownedIds.Chunk(CaseDayCaseIdBatchSize))
         {
             foreach (var row in _issueHandlings.GetByCases(batch))
             {
@@ -602,7 +623,13 @@ public class IssueCaseCoordinator
             var existingByDate = intent.Mode == CaseDayModes.Cancel
                 ? OwnedByDate(ownedByCaseId.GetValueOrDefault(issueCase.CaseId), issueCase)
                 : existing.GetValueOrDefault((issueCase.HostName, issueCase.IssueKey)) ?? new Dictionary<DateTime, IssueHandling>();
-            IssueHandling? Existing(DateTime d) => existingByDate.GetValueOrDefault(d.Date);
+            // 撤回：那一次結案由本案件寫的結案列。結案後手動改過的日子不在內——改過的列不再帶案件編號、時間也不同
+            var undoneByDate = intent.Mode == CaseDayModes.UndoClose
+                ? OwnedByDate(ownedByCaseId.GetValueOrDefault(issueCase.CaseId), issueCase)
+                    .Where(e => e.Value.UpdatedAt == intent.UndoneClosedAt && !IsOverwritable(e.Value))
+                    .ToDictionary(e => e.Key, e => e.Value)
+                : new Dictionary<DateTime, IssueHandling>();
+            IssueHandling? Existing(DateTime d) => undoneByDate.GetValueOrDefault(d.Date) ?? existingByDate.GetValueOrDefault(d.Date);
 
             var plan = new CaseDayPlan { Case = issueCase, Intent = intent, CandidateDayCount = candidateDays[i].Count };
             plans.Add(plan);
@@ -617,7 +644,9 @@ public class IssueCaseCoordinator
             }
             else
             {
-                days = candidateDays[i].Where(d => IsOverwritable(Existing(d))).ToList();
+                // 撤回也要接上沒有結論的日子（結案後手動清掉或改成未結案的、撤回寫到一半的）：
+                // 案件回到進行中就擁有這些日子，留著不接會有案件沒有任何逐日列、或同一問題各日狀態對不起來
+                days = candidateDays[i].Where(d => IsOverwritable(Existing(d))).Union(undoneByDate.Keys).ToList();
                 if (intent.TriggerDate != null && !days.Contains(intent.TriggerDate.Value.Date))
                     days.Add(intent.TriggerDate.Value.Date);
             }
@@ -655,7 +684,7 @@ public class IssueCaseCoordinator
         return plans;
     }
 
-    /// <summary>取消模式：案件擁有的列（限本案件主機與問題鍵）依日期索引</summary>
+    /// <summary>取消與撤回模式：案件擁有的列（限本案件主機與問題鍵）依日期索引</summary>
     private static Dictionary<DateTime, IssueHandling> OwnedByDate(List<IssueHandling>? owned, IssueCase issueCase)
     {
         var byDate = new Dictionary<DateTime, IssueHandling>();
@@ -686,6 +715,7 @@ public class IssueCaseCoordinator
         switch (intent.Mode)
         {
             case CaseDayModes.Assign:
+            case CaseDayModes.UndoClose:
                 row.Status = intent.Status;
                 row.Note = intent.Note;
                 row.DueDate = intent.DueDate;
@@ -713,6 +743,7 @@ public class IssueCaseCoordinator
     private static string? LogNote(CaseDayIntent intent, IssueHandling target) => intent.Mode switch
     {
         CaseDayModes.Sync => IssueHandlingStatuses.ComposeLogNote(target.Status, target.Note, target.DueDate),
+        CaseDayModes.UndoClose => intent.DueDate is { } due ? $"新期限 {due:yyyy-MM-dd}" : null,
         _ => intent.Note
     };
 
@@ -727,6 +758,8 @@ public class IssueCaseCoordinator
                 if (intent.TriggerDate != null && date == intent.TriggerDate.Value.Date)
                     return intent.Clearing ? HandlingActions.IssueStatusCleared : HandlingActions.IssueStatus;
                 return HandlingActions.CaseSync;
+            case CaseDayModes.UndoClose:
+                return HandlingActions.CaseCloseUndone;
             default:
                 return HandlingActions.IssueStatusCleared;
         }

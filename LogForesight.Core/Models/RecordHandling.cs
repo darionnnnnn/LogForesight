@@ -172,4 +172,7 @@ public static class HandlingActions
 
     /// <summary>夜間派工把新主機續掛進可續掛的交辦單並建立案件（逐日一列，actor＝系統）</summary>
     public const string WorkOrderAttach = "work_order_attach";
+
+    /// <summary>處理人撤回結案，逐日列改回處理中（逐日一列，actor＝處理人本人）</summary>
+    public const string CaseCloseUndone = "case_close_undone";
 }

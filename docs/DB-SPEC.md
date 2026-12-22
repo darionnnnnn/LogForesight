@@ -800,7 +800,7 @@ lf_work_order_events                                 -- 交辦單事件（append
   work_order_id      bigint NOT NULL
   action             nvarchar(30) NOT NULL           -- created | appended | merged_in | reassigned | split_out |
                                                      -- split_in | cancelled | admin_closed | closed | replied |
-                                                     -- due_date_changed | returned
+                                                     -- due_date_changed | returned | close_undone
   actor_id           bigint NULL                     -- 系統事件為 null
   actor_account      nvarchar(255) NOT NULL
   member_delta       int NOT NULL                    -- 本次增減的成員台數
