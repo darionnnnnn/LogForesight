@@ -196,7 +196,7 @@ public partial class WorkOrderBoardServiceTests : IDisposable
         var order = Assert.Single(_orderStore.All);
         var released = Assert.Single(_orderStore.ListEvents(order.WorkOrderId), e => e.Action == WorkOrderEventActions.DismissalReleased);
         Assert.Equal(1, released.MemberDelta);
-        Assert.Contains("1 台先前判定不處理已滿 30 天，重新派工", released.Note);
+        Assert.Contains("1 件先前判定不處理已滿 30 天，重新派工", released.Note);
         Assert.Equal(h.UserId, order.HandlerId);
 
         // 距結案第 30 天仍擋：沒有放行、不建案、不寫事件
@@ -1036,7 +1036,7 @@ public partial class WorkOrderBoardServiceTests : IDisposable
         Assert.Equal("work_order", entry.TargetKind);
         Assert.Equal($"{from:yyyy-MM-dd}~{Yesterday:yyyy-MM-dd}", entry.TargetId);
         Assert.Contains($"新建 {result.CreatedOrders} 張", entry.Summary);
-        Assert.Contains("無法派 1 台", entry.Summary);
+        Assert.Contains("無法派 1 件", entry.Summary);
     }
 
     /// <summary>某一組建單擲例外：其餘組照常建單、失敗組列出、稽核仍寫一筆</summary>

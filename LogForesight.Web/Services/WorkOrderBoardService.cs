@@ -610,9 +610,11 @@ public class WorkOrderBoardService
         var period = $"{trial.Scope.From:yyyy-MM-dd}~{trial.Scope.To:yyyy-MM-dd}";
         var attachedHosts = perHandler.Sum(p => p.Hosts);
         var unassignedHosts = unassigned.Sum(u => u.Hosts);
+        // 單一問題的數字是不重複主機（台）；整頁立即派工是各問題加總（件）
+        var unit = filter == null ? "件" : "台";
         _audit.Record(
             action: AuditActions.WorkOrderAutoDispatchRun,
-            summary: $"{(filter == null ? "立即派工" : "單題派工")}（{period}）：新建 {created} 張、併入 {merged} 張，掛入 {attachedHosts} 台，無法派 {unassignedHosts} 台，失敗 {failedGroups.Count} 組",
+            summary: $"{(filter == null ? "立即派工" : "單題派工")}（{period}）：新建 {created} 張、併入 {merged} 張，掛入 {attachedHosts} {unit}，無法派 {unassignedHosts} {unit}，失敗 {failedGroups.Count} 組",
             targetKind: TargetKind,
             targetId: period,
             detail: new

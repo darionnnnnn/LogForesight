@@ -481,7 +481,7 @@ const cases = {
     async memberEmptyStateTexts() {
         const fn = extract(read('pages', 'work-order-detail.js'), 'function memberEmptyState(');
         const run = new Function(`${fn}\nreturn memberEmptyState;`)();
-        assert.equal(run('active', '', { closed: 5 }).title, '沒有進行中的主機（已結案 5 台）');
+        assert.equal(run('active', '', { closed: 5 }).title, '沒有進行中的主機（已結案 5 件）');
         assert.equal(run('active', '', { closed: 0 }).title, '沒有進行中的主機');
         assert.equal(run('active', '', undefined).title, '沒有進行中的主機');
         assert.equal(run('active', 'SRV-X', { closed: 5 }).title, '沒有符合條件的主機', '有主機名篩選一律是沒有符合條件');

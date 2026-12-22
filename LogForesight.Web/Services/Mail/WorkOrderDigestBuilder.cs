@@ -260,9 +260,9 @@ internal static class WorkOrderDigestBuilder
                     break;
                 case WorkOrderOutboxKinds.AdminClosed:
                     body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}");
-                    // 範圍結案、單仍進行中（MemberDelta＞0）：只寫這幾台被結案，不能讓人以為整張單結了
+                    // 範圍結案、單仍進行中（MemberDelta＞0）：只寫這幾件被結案，不能讓人以為整張單結了
                     body.AppendLine(item.MemberDelta > 0
-                        ? $"    {item.MemberDelta} 台已由管理者 {item.ActorAccount} 代為結案（單仍在進行中），結案狀態：{StatusText(item.Status)}。"
+                        ? $"    {item.MemberDelta} 件已由管理者 {item.ActorAccount} 代為結案（單仍在進行中），結案狀態：{StatusText(item.Status)}。"
                         : $"    由 {item.ActorAccount} 代為結案，結案狀態：{StatusText(item.Status)}。");
                     AppendReason(body, item);
                     body.AppendLine($"    {RedispatchText(item)}");
@@ -294,7 +294,7 @@ internal static class WorkOrderDigestBuilder
 
     private static void AppendOrderDetail(StringBuilder body, WorkOrderOutboxItem item, WorkOrderDigestOrder order)
     {
-        // 台數只算進行中且未停用的主機：寄出前成員已全數結案、移出或主機已停用時，不寫「0 台」也不列主機行
+        // 件數只算進行中且未停用主機上的成員：寄出前成員已全數結案、移出或主機已停用時，不寫「0 件」也不列主機行
         if (order.HostCount == 0)
         {
             body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}（{NoActiveHostsText}）");
@@ -302,17 +302,17 @@ internal static class WorkOrderDigestBuilder
             return;
         }
 
-        body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}（{order.HostCount} 台）");
+        body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}（{order.HostCount} 件）");
 
         if (item.Kind == WorkOrderOutboxKinds.Appended)
         {
-            var line = $"    新增 {item.MemberDelta} 台";
-            if (item.RecurrenceMembers > 0) line += $"，其中 {item.RecurrenceMembers} 台是復發：你最近 30 天內修好過的主機又出現同一個問題";
+            var line = $"    新增 {item.MemberDelta} 件";
+            if (item.RecurrenceMembers > 0) line += $"，其中 {item.RecurrenceMembers} 件是復發：你最近 30 天內修好過的主機又出現同一個問題";
             body.AppendLine(line);
         }
         else if (item.RecurrenceMembers > 0)
         {
-            body.AppendLine($"    其中 {item.RecurrenceMembers} 台是復發：你最近 30 天內修好過的主機又出現同一個問題");
+            body.AppendLine($"    其中 {item.RecurrenceMembers} 件是復發：你最近 30 天內修好過的主機又出現同一個問題");
         }
 
         // 期滿放行後重新派工的成員：新交辦段整張單算，新增成員段只算這次新增的（不超過新增台數）
@@ -324,14 +324,14 @@ internal static class WorkOrderDigestBuilder
             _ => 0
         };
         if (priorDismissed > 0)
-            body.AppendLine($"    其中 {priorDismissed} 台先前判定不處理、已滿 {DismissalRelease.Days} 天仍在發生");
+            body.AppendLine($"    其中 {priorDismissed} 件先前判定不處理、已滿 {DismissalRelease.Days} 天仍在發生");
 
         if (order.HostNames.Count > 0)
         {
             var hostList = string.Join("、", order.HostNames.Take(HostListLimit));
             // 以總台數判定：呼叫端可能只傳部分主機名，名單比總數少就要註明總數
             body.AppendLine(order.HostCount > Math.Min(order.HostNames.Count, HostListLimit)
-                ? $"    主機：{hostList}…等 {order.HostCount} 台"
+                ? $"    主機：{hostList}…（共 {order.HostCount} 件）"
                 : $"    主機：{hostList}");
         }
         if (!string.IsNullOrWhiteSpace(order.PlainExplanation)) body.AppendLine($"    說明：{order.PlainExplanation}");

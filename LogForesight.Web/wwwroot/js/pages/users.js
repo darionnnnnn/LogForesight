@@ -257,11 +257,11 @@ function reassignUrl(user) {
 }
 
 /**
- * 停用或暫停接單「之前」先看名下進行中的交辦單（L12）：有單就顯示張數與台數，讓管理者選
+ * 停用或暫停接單「之前」先看名下進行中的交辦單（L12）：有單就顯示張數與件數，讓管理者選
  * 「一併改派」或「先不處理」（仍可停用）；取消＝不做這次變更。
  * 回傳 'cancel'（不做）、'reassign'（做完後進批次改派）、'informed'（看過說明、先不處理）、
  * 'silent'（沒有單，或查不到摘要——例如沒有檢視交辦的能力：沿用儲存後的提示）。
- * 張數含暫停中的單；台數取處理人摘要的進行中台數（不含暫停單）。
+ * 張數含暫停中的單；件數取處理人摘要的進行中件數（不含暫停單）。
  */
 async function confirmBeforeAvailabilityChange(user, action) {
     let summary = null;
@@ -274,10 +274,10 @@ async function confirmBeforeAvailabilityChange(user, action) {
     const orders = (Number(summary?.activeWorkOrders) || 0) + paused;
     if (orders <= 0) return 'silent';
     const members = Number(summary?.activeMembers) || 0;
-    const pausedNote = paused > 0 ? `（其中 ${paused} 張暫停中，台數不含暫停單）` : '';
+    const pausedNote = paused > 0 ? `（其中 ${paused} 張暫停中，件數不含暫停單）` : '';
     const choice = await askWorkOrderChoice({
         title: `${action}前先確認交辦單`,
-        message: `${user.account} 名下還有 ${orders} 張進行中的交辦單、${members} 台${pausedNote}。\n` +
+        message: `${user.account} 名下還有 ${orders} 張進行中的交辦單、${members} 件${pausedNote}。\n` +
             `${action}後這些單仍在此人名下，不會自動轉走。\n` +
             '「一併改派」：儲存後直接進交辦總覽，改派給其他處理人。「先不處理」：照常' + action + '，之後再處理。'
     });

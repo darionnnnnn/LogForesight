@@ -241,7 +241,7 @@ Object.assign(cases, {
         assert.ok(rows[0].textContent.includes('最近一趟取數失敗（T:2026-11-25T02:00:00）'), rows[0].textContent);
         assert.ok(rows[1].textContent.includes('可派未派的問題：4 個'));
         assert.ok(rows[2].textContent.includes('處理人已停用或暫停接單、名下仍有單：1 人'));
-        assert.ok(rows[2].textContent.includes('王小明(wang)') && rows[2].textContent.includes('帳號已停用') && rows[2].textContent.includes('2 張、5 台'));
+        assert.ok(rows[2].textContent.includes('王小明(wang)') && rows[2].textContent.includes('帳號已停用') && rows[2].textContent.includes('2 張、5 件'));
         assert.ok(rows[3].textContent.includes('未分組主機：3 台'));
         const links = find(remindersContainer, n => n.tagName === 'A').map(a => a.href);
         assert.deepEqual(links, ['/lf/runs', '/lf/work-orders?section=dispatchable#gaps', '/lf/work-orders?status=active&handlerInactive=1', '/lf/admin/hosts?status=ungrouped']);

@@ -134,7 +134,7 @@ public class WorkOrderBulkReassignService
         _audit.Record(
             action: AuditActions.WorkOrderReassign,
             summary: $"批次改派 {plan.Rows.Count} 張交辦單給 {result.HandlerName}：成功 {result.SucceededCount} 張" +
-                     $"（原單換人 {result.NewCount}、併入既有單 {result.MergeCount}，共 {result.MovedMembers} 台），" +
+                     $"（原單換人 {result.NewCount}、併入既有單 {result.MergeCount}，共 {result.MovedMembers} 件），" +
                      $"略過 {result.SkippedCount} 張、失敗 {result.FailedCount} 張",
             targetKind: "work_order",
             targetId: string.Join(",", plan.Rows.Take(20).Select(r => r.WorkOrderId)),

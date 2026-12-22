@@ -354,7 +354,7 @@ public sealed class AdminReminderTodoTests : IDisposable
         Assert.Contains("名下仍有單 1 位", body);
         Assert.Contains("未分組主機 1 台", body);
         Assert.Contains("【處理人已停用或暫停接單、名下仍有單】共 1 位", body);
-        Assert.Contains("休假者(rest)（暫停接單）名下還有 1 張單、2 台，請改派", body);
+        Assert.Contains("休假者(rest)（暫停接單）名下還有 1 張單、2 件，請改派", body);
     }
 
     [Fact]

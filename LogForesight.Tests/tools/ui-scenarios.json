@@ -5445,7 +5445,7 @@
       {
         "assert": {
           "sel": "#wo-header",
-          "text": "處理人目前看不到 1 台"
+          "text": "處理人目前看不到 1 件"
         }
       }
     ]
@@ -5591,7 +5591,7 @@
       {
         "assert": {
           "sel": ".modal.show #wo-close-consequence",
-          "text": "含已停用主機 1 台"
+          "text": "含已停用主機上的 1 件"
         }
       }
     ]

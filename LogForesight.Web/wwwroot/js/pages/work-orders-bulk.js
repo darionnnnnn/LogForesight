@@ -23,7 +23,7 @@ export const BULK_REASSIGN_MAX = 100;
 export function bulkPreviewLines(preview) {
     const lines = [{
         type: 'info',
-        text: `共 ${preview.totalOrders} 張：原單換人 ${preview.newCount} 張、併入對方既有的單 ${preview.mergeCount} 張、略過 ${preview.skipCount} 張；會移動 ${preview.movedMembers} 台。`
+        text: `共 ${preview.totalOrders} 張：原單換人 ${preview.newCount} 張、併入對方既有的單 ${preview.mergeCount} 張、略過 ${preview.skipCount} 張；會移動 ${preview.movedMembers} 件。`
     }];
     const name = preview.handlerName;
     if (preview.grantHostCount > 0) {
@@ -43,7 +43,7 @@ export function bulkPreviewLines(preview) {
 
 /** 套用結果的一句話摘要與等級（有失敗就是 warning） */
 export function bulkResultSummary(result) {
-    const parts = [`已改派 ${result.succeededCount} 張（原單換人 ${result.newCount}、併入既有單 ${result.mergeCount}，共 ${result.movedMembers} 台）`];
+    const parts = [`已改派 ${result.succeededCount} 張（原單換人 ${result.newCount}、併入既有單 ${result.mergeCount}，共 ${result.movedMembers} 件）`];
     if (result.skippedCount > 0) parts.push(`略過 ${result.skippedCount} 張`);
     if (result.failedCount > 0) parts.push(`失敗 ${result.failedCount} 張`);
     return { type: result.failedCount > 0 ? 'warning' : 'success', text: `${parts.join('，')}。` };
@@ -189,7 +189,7 @@ export function createBulkReassignPanel({ container, getSelectedIds, onApplied }
                 { title: '改派方式', className: 'lf-minw-md', render: r => (r.outcome === 'skip'
                     ? statusBadge(bulkOutcomeText(r), 'secondary')
                     : roleText('lf-text-data', bulkOutcomeText(r))) },
-                { title: '台數', className: 'text-end text-nowrap', render: r => roleText('lf-text-data', r.outcome === 'skip' ? '—' : String(r.memberCount)) },
+                { title: '件數', className: 'text-end text-nowrap', render: r => roleText('lf-text-data', r.outcome === 'skip' ? '—' : String(r.memberCount)) },
                 { title: '補上授與', className: 'text-end text-nowrap', render: r => roleText('lf-text-data', r.outcome === 'skip' ? '—' : `${r.grantHostCount} 台`) }
             ],
             rows: preview.rows,

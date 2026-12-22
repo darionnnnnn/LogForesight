@@ -1104,7 +1104,7 @@ function buildMemberPanel(row, cell) {
         isSelectable: item => !item.closedAt,
         getPageItems: () => currentItems,
         labels: { row: '選取這台主機', all: '全選本頁主機' },
-        bar: { barId: selectedCountEl.id, countId: selectedCountEl.id, unit: '台' },
+        bar: { barId: selectedCountEl.id, countId: selectedCountEl.id, unit: '件' },
         onSelectAll: () => { if (lastData) renderMembers(lastData); },
         onChange: () => updateReplyHostsBtn()
     });
@@ -1129,7 +1129,7 @@ function buildMemberPanel(row, cell) {
         currentItems = items;
 
         noteEl.textContent = data.hiddenMemberCount > 0
-            ? `另有 ${data.hiddenMemberCount} 台主機不在您的檢視範圍，未列出`
+            ? `另有 ${data.hiddenMemberCount} 件因主機不在您的檢視範圍，未列出`
             : '';
         noteEl.classList.toggle('d-none', !(data.hiddenMemberCount > 0));
 

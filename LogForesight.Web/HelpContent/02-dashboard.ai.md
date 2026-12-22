@@ -2,7 +2,7 @@
 
 ## 頁面基本資訊與存取架構
 
-- **頁面路徑**：`/`（系統預設落地首頁；只處理交辦的帳號登入後進「我的交辦」，有 DevMonitor、沒有 Handle 也沒有 Assign 的帳號〔開發維運〕進「排程作業」）。
+- **頁面路徑**：`/`（系統預設首頁；只處理交辦的帳號登入後進「我的交辦」，有 DevMonitor、沒有 Handle 也沒有 Assign 的帳號〔開發維運〕進「排程作業」）。
 - **存取權限**：所有已登入角色（`user`、`dev`、`manager`、`admin`）均可存取。一般 `user` 角色的統計資料經 `IVisibilityService` 自動過濾，僅計算其授權主機群組或負責的主機。
 - **後端端點**：
   - 儀表板總覽聚合：`GET /api/dashboard/summary?days={days}`（`days` 預設為 7，合法值夾在 1 至 90 天之間；前端預設值存於 localStorage `lf.dashboard.days`）。

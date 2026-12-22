@@ -11,6 +11,7 @@
 import { appUrl, ruleEditUrl } from '../core/paths.js';
 import { roleText } from '../core/elements.js';
 import { button, linkButton } from '../core/ui.js';
+import { scopeCountText } from '../core/format.js';
 
 /** 一組「小標＋清單」；沒有項目就不畫。ordered＝有先後的步驟 */
 function listSection(parent, label, items, ordered) {
@@ -117,15 +118,21 @@ export function issueShortcuts(detail, { canListOrders, canMaintain, onMute, onH
  * 代為結案可選的範圍：全部進行中（整張單結案，現行行為）、只有上報中的、勾選的成員。
  * 後兩者只有在確實有上報成員／有勾選時才出現；沒有任何額外範圍時只剩「全部」，畫面不必顯示選項。
  * caseIds 為 null＝不帶案件清單（伺服器端是全部進行中成員）。
- * @param {{activeCount: number, escalatedCaseIds?: string[], selectedCaseIds?: string[]}} input activeCount 含停用主機上的進行中成員
+ * 件數是成員（主機×問題）數；知道不重複主機數時同時寫台與件（scopeCountText），只知道件數時只寫件。
+ * @param {{activeCount: number, activeHosts?: number, escalatedCaseIds?: string[], selectedCaseIds?: string[], selectedHosts?: number}} input
+ * activeCount 含停用主機上的進行中成員；activeHosts／selectedHosts 是對應範圍的不重複主機數
  */
-export function adminCloseScopeOptions({ activeCount, escalatedCaseIds = [], selectedCaseIds = [] }) {
-    const options = [{ value: 'all', name: '全部進行中的成員', label: `全部進行中（${activeCount} 台）`, count: activeCount, caseIds: null }];
+export function adminCloseScopeOptions({ activeCount, activeHosts = null, escalatedCaseIds = [], selectedCaseIds = [], selectedHosts = null }) {
+    const option = (value, name, prefix, count, hosts, caseIds) => {
+        const text = hosts === null ? `${count} 件` : scopeCountText(hosts, count);
+        return { value, name, label: `${prefix}（${text}）`, count, hosts, text, caseIds };
+    };
+    const options = [option('all', '全部進行中的成員', '全部進行中', activeCount, activeHosts, null)];
     if (escalatedCaseIds.length > 0) {
-        options.push({ value: 'escalated', name: '上報中的成員', label: `只有上報中的（${escalatedCaseIds.length} 台）`, count: escalatedCaseIds.length, caseIds: [...escalatedCaseIds] });
+        options.push(option('escalated', '上報中的成員', '只有上報中的', escalatedCaseIds.length, null, [...escalatedCaseIds]));
     }
     if (selectedCaseIds.length > 0) {
-        options.push({ value: 'selected', name: '勾選的成員', label: `勾選的成員（${selectedCaseIds.length} 台）`, count: selectedCaseIds.length, caseIds: [...selectedCaseIds] });
+        options.push(option('selected', '勾選的成員', '勾選的成員', selectedCaseIds.length, selectedHosts, [...selectedCaseIds]));
     }
     return options;
 }

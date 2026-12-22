@@ -264,8 +264,8 @@ const cases = {
         assert.equal(suppressionText({ suppression: { total: 3, siteCount: 1, groupCount: 1, hostCount: 1 } }), '3 條：全站 1、主機群組 1、單一主機 1');
         assert.equal(suppressionText({ suppression: { total: 2, siteCount: 0, groupCount: 0, hostCount: 2 } }), '2 條：單一主機 2');
         assert.equal(dismissedText({ dismissed: null }), null);
-        assert.equal(dismissedText({ dismissed: { hosts: 3, releasingHosts: 0, nextReleaseInDays: null } }), '3 台，不會自動恢復');
-        assert.equal(dismissedText({ dismissed: { hosts: 3, releasingHosts: 2, nextReleaseInDays: 21 } }), '3 台，其中 2 台會自動恢復，最早 21 天後');
+        assert.equal(dismissedText({ dismissed: { hosts: 3, releasingHosts: 0, nextReleaseInDays: null } }), '3 件，不會自動恢復');
+        assert.equal(dismissedText({ dismissed: { hosts: 3, releasingHosts: 2, nextReleaseInDays: 21 } }), '3 件，其中 2 件會自動恢復，最早 21 天後');
     },
 
     // 交辦單頁捷徑：傳了 onHideTriage 且具 Maintain、單未結案才有「不再顯示這個問題…」；其餘三種情形都沒有

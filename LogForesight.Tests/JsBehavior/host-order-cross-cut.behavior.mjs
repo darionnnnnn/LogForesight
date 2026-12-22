@@ -46,6 +46,7 @@ function loadModule(rel, injections) {
     return new Function(...names, `${body}\nreturn { ${exported.join(', ')} };`)(...names.map(n => injections[n]));
 }
 
+const scopeCountText = new Function(`${extractFunction(readJs('core/format.js'), 'export function scopeCountText(')}\nreturn scopeCountText;`)();
 const all = node => { const out = []; const walk = n => { out.push(n); n.children.forEach(walk); }; walk(node); return out; };
 const textOf = node => node.textContent;
 const hasClass = (node, name) => String(node.className || '').split(' ').includes(name);
@@ -318,7 +319,7 @@ const cases = {
     async guidanceAndSamplePanels() {
         const dom = installDom();
         const button = loadButton(dom);
-        const ref = loadModule('pages/work-order-reference.js', {
+        const ref = loadModule('pages/work-order-reference.js', { scopeCountText,
             appUrl, ruleEditUrl: id => `/admin/rules?ruleId=${id}`, roleText: loadElements(dom).roleText, button, linkButton: () => null
         });
 
@@ -342,7 +343,7 @@ const cases = {
         const dom = installDom();
         const button = loadButton(dom);
         const linkButton = (text, href, options = {}) => { const a = dom.newElement('a'); a.textContent = text; a.href = href; a.title = options.title; return a; };
-        const ref = loadModule('pages/work-order-reference.js', {
+        const ref = loadModule('pages/work-order-reference.js', { scopeCountText,
             appUrl, ruleEditUrl: id => `/admin/rules?ruleId=${encodeURIComponent(id)}`, roleText: loadElements(dom).roleText, button, linkButton
         });
         const detail = { source: 'Disk', eventId: 153, ruleId: 'builtin-disk', closedAt: null };
@@ -372,7 +373,7 @@ const cases = {
     async adminCloseScopeOptions() {
         const dom = installDom();
         const ref = loadModule('pages/work-order-reference.js', {
-            appUrl, ruleEditUrl: id => id, roleText: loadElements(dom).roleText, button: loadButton(dom), linkButton: () => null
+            appUrl, ruleEditUrl: id => id, roleText: loadElements(dom).roleText, button: loadButton(dom), linkButton: () => null, scopeCountText
         });
         const plain = ref.adminCloseScopeOptions({ activeCount: 60 });
         assert.deepEqual(plain.map(o => o.value), ['all'], '沒有上報成員也沒有勾選：只剩全部');
@@ -389,6 +390,10 @@ const cases = {
         assert.equal(ref.defaultAdminCloseScope(picked), 'all', '只有勾選沒有上報成員：預設仍是全部（不替人縮小範圍）');
         const both = ref.adminCloseScopeOptions({ activeCount: 60, escalatedCaseIds: ['e1'], selectedCaseIds: ['s1', 's2'] });
         assert.deepEqual(both.map(o => o.value), ['all', 'escalated', 'selected']);
+
+        // 台與件：知道不重複主機數時兩者並列（相同只寫台）；只知道件數（上報中）只寫件
+        const mixed = ref.adminCloseScopeOptions({ activeCount: 5, activeHosts: 3, escalatedCaseIds: ['e1'], selectedCaseIds: ['s1'], selectedHosts: 1 });
+        assert.deepEqual(mixed.map(o => o.text), ['3 台、5 件', '1 件', '1 台']);
     },
 
     // ── H11 風險日側欄的處理人 ──────────────────────────────────────────────

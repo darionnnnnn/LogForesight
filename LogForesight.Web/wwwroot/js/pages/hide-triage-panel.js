@@ -161,7 +161,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     });
     const ordersSummary = document.createElement('div');
     ordersSummary.className = 'lf-text-meta mb-1';
-    ordersSummary.textContent = `這個問題目前有 ${active.orders} 張進行中交辦單、共 ${active.hosts} 台。`;
+    ordersSummary.textContent = `這個問題目前有 ${active.orders} 張進行中交辦單、共 ${active.hosts} 件。`;
     const ordersBlock = document.createElement('div');
     ordersBlock.append(ordersSummary, orders.element);
     if (active.orders > 0) form.appendChild(ordersBlock);

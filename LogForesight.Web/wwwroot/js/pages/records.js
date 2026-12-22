@@ -2220,7 +2220,7 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
             // 全部成員都因問題簽章過長被略過、沒有任何單成立時，只顯示下面的警告（不先報「已建立 0 張」的成功）
             const nothingCreated = orders.length === 0 && (result.overlongSkipped?.length ?? 0) > 0;
             if (!nothingCreated) {
-                toast(`已建立 ${createdCount} 張、併入 ${mergedCount} 張，共 ${totalCases} 台${noEmailNote}`, 'success', 8000, { link: orderLinks });
+                toast(`已建立 ${createdCount} 張、併入 ${mergedCount} 張，共 ${totalCases} 件${noEmailNote}`, 'success', 8000, { link: orderLinks });
             }
 
             if (result.daySyncPendingCases > 0) {
@@ -2235,7 +2235,7 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
                 // 訊息由後端組好（主機、長度、上限）；最多列 3 筆，其餘以件數帶過
                 const shown = result.overlongSkipped.slice(0, 3).map(o => o.message);
                 const rest = result.overlongSkipped.length - shown.length;
-                toast(shown.join('') + (rest > 0 ? `另有 ${rest} 台同樣未建立。` : ''), 'warning');
+                toast(shown.join('') + (rest > 0 ? `另有 ${rest} 件同樣未建立。` : ''), 'warning');
             }
 
             if (result.assigneeCannotHandle && result.assigneeCannotHandle.length > 0) {
