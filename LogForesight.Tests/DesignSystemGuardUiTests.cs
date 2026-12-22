@@ -325,4 +325,18 @@ public sealed class DesignSystemGuardUiTests
         Assert.Matches(@"#detail-issues \.table > tbody > tr:has\(\+ tr\.lf-row-detail\.d-none:last-child\) > :is\(td, th\) \{\s*border-bottom: var\(--bs-border-width\) solid var\(--lf-border\);", css);
         Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child > :is\(td, th\) \{ border-bottom: none; \}", css);
     }
+
+    /// <summary>
+    /// 同一列的欄位對齊（DESIGN-SYSTEM §8.4a）：說明鈕固定高 24px、比標籤行高高，以負邊距抵銷、可點範圍不縮；
+    /// 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致。
+    /// </summary>
+    [Fact]
+    public void 標籤旁說明鈕不撐高欄位_並排揭露鈕與控制項同高()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+
+        Assert.Matches(@"\.form-label \+ \.lf-help,\s*\.form-label \.lf-help \{ margin-block: -4px; vertical-align: middle; \}", css);
+        Assert.Matches(@"\.lf-toolbar__row > \.lf-disclosure,\s*\.lf-list-row > \.lf-disclosure \{ min-height: var\(--lf-control-height-sm\); \}", css);
+        Assert.Matches(@"(?s)\.lf-help \{.*?min-height: 24px;", css);
+    }
 }
