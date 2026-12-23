@@ -19,7 +19,11 @@ const { setFieldError, clearFieldError } = await import(jsRoot + 'field-errors.j
 const { readNumberField, readNumberFields } = await import(jsRoot + 'number-field.js');
 const { escapeSelectorValue, currentHashId, findByData } = await import(jsRoot + 'selectors.js');
 const { compareText } = await import(jsRoot + 'collation.js');
+// 過渡只在使用者操作過這一頁之後才加（core/motion.js）：攔下它的監聽，由案例自己按
+const page = {};
+globalThis.addEventListener = (type, listener) => { page[type] = listener; };
 const ui = await import(jsRoot + 'ui.js');
+delete globalThis.addEventListener;
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -635,6 +639,7 @@ const cases = {
         const env = makeTabsEnv({ names: ['a', 'b'] });
         const changes = [];
         ui.bindTabs(env.tabsEl, { hash: true, onChange: name => changes.push(name) });
+        page.pointerdown();
         env.userShow('b');
         expectEqual(env.panels[0].classList.contains('d-none'), true, '舊面板隱藏');
         expectEqual(env.panels[1].classList.contains('d-none'), false, '新面板顯示');
@@ -645,16 +650,10 @@ const cases = {
     },
 
     進頁套用網址的頁籤時面板不淡入() {
-        const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-        Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userActivation: { hasBeenActive: false } } });
-        try {
-            const env = makeTabsEnv({ names: ['a', 'b'], hash: '#b' });
-            ui.bindTabs(env.tabsEl, { hash: true });
-            expectEqual(env.panels[1].classList.contains('d-none'), false, '切到 b');
-            expectEqual(env.panels[1].classList.contains('lf-enter'), false, '使用者還沒操作，不淡入');
-        } finally {
-            Object.defineProperty(globalThis, 'navigator', before);
-        }
+        const env = makeTabsEnv({ names: ['a', 'b'], hash: '#b' });
+        ui.bindTabs(env.tabsEl, { hash: true });
+        expectEqual(env.panels[1].classList.contains('d-none'), false, '切到 b');
+        expectEqual(env.panels[1].classList.contains('lf-enter'), false, '使用者還沒操作，不淡入');
     },
 
     網址hash指到頁籤時開啟對應頁籤() {

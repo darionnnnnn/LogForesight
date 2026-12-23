@@ -703,9 +703,6 @@ a.lf-calendar__cell:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .lf-calendar__cell {
-        transition: none;
-    }
     a.lf-calendar__cell:hover {
         transform: none;
     }

@@ -82,6 +82,7 @@ public sealed partial class MotionGuardUiTests
 
     [NodeTheory]
     [InlineData("motion.behavior.mjs", "scrollFollowsMotionPreference")]
+    [InlineData("motion.behavior.mjs", "scrollWaitsForUnfoldingTarget")]
     [InlineData("motion.behavior.mjs", "revealSwitchesImmediately")]
     [InlineData("motion.behavior.mjs", "revealHasNoTransitionBeforeUserActs")]
     [InlineData("motion.behavior.mjs", "revealSkipsWhenNothingChangesOrContainerHidden")]

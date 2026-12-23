@@ -164,11 +164,12 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - **間距**：`--lf-space-*` 不變（已是 4/8 節奏）。表格列高目標 36px、卡片內距 12–16px（skill Data-Dense 建議值，Phase 3 元件層落實）。
 - **動效**：每個動態都要有用途——說明東西從哪來、指出哪裡變了、表示系統在忙；純裝飾的不做。**hover／pressed 不得位移佈局**（用底色、色彩）。
   - 節奏只有三種，寫在 `base.css`：快 `--lf-motion-fast` 0.15 秒（滑過、變色、氣泡；`--lf-transition` 是它的別名）、中 `--lf-motion-mid` 0.24 秒（視窗、面板、展開）、離開 `--lf-motion-exit` 0.18 秒；緩動 `--lf-ease-enter`／`--lf-ease-exit`。循環與定位提示用 `--lf-motion-loop`／`--lf-motion-flash`。樣式表其他地方不寫秒數（`MotionGuardUiTests` 守門）。
-  - 出現與消失：`core/motion.js` 的 `reveal(元素, 顯示與否)`（揭露鈕 `disclosure` 已內建）。`d-none` 在當下就切換，過渡由 `.lf-reveal` 補上，過程中可反向。只用在**使用者剛做的動作**讓它出現的內容；由資料決定顯示與否的、輪詢會重畫的維持瞬間切換。
+  - 出現與消失：`core/motion.js` 的 `reveal(元素, 顯示與否)`（揭露鈕 `disclosure` 已內建）。`d-none` 在當下就切換，過渡由 `.lf-reveal` 補上，過程中可反向。只用在**使用者剛做的動作**讓它出現的內容；由資料決定顯示與否的、輪詢會重畫的維持瞬間切換（`<details>` 同理，焦點在它的 `summary` 上才有過程）。
+  - 列印沒有過程：`@media print` 關掉全部動畫與轉場，途中按列印也印得完整。
   - 載入：骨架與轉圈（`renderLoading`／`renderSpinner`）等 `--lf-motion-wait` 0.3 秒才現身，回得快就看不到；經過骨架換上的內容淡入一次，輪詢重畫不動。檢視頁裡等資料的格子留空並掛 `lf-pending`，「載入中…」由樣式表補上，頁面與模組不自行寫這幾個字（`FrontendConsistencyUiTests` 守門）。
   - 忙碌中的按鈕（`withBusy`）維持原寬度，忙碌文字放不下時只留轉圈，文字仍給報讀軟體。
   - 捲到定點用 `scrollToElement`／`scrollToTop`，指出剛定位到或剛被改動的那一塊用 `flash`；頁面不自行寫平滑捲動。
-  - 減少動態：全站規則把動畫與轉場壓到近乎瞬時，捲動出口改為直接到位，功能與版面不變。
+  - 減少動態：全站規則關掉轉場、動畫一格到底，捲動出口改為直接到位，功能與版面不變。轉場不可只縮短：每個樣式變化會多停一格，看起來是閃一下。
 - **下拉選項**：`select option／optgroup` 明確指定 `--lf-text` 與 `--lf-card-bg`、`select` 宣告 `color-scheme: light`——選項背景透明時 Windows 版 Chrome 部分寬下拉的選項文字畫不出來（`FrontendConsistencyUiTests` 守門）。
 - **焦點指示**：`--lf-focus-ring` 是 2px 面板色間隔＋2px 實心 `--lf-focus-color`（品牌藍），合成後對白底、淡底、頁底都 ≥ 3:1；嵌在列或標頭內的用 `--lf-focus-ring-inset`。半透明光暈對白底只有約 1.5:1，不得使用（`AccessibilityUiTests` 守門）。深色側欄的元件另用淺色外框。
 - **捲軸**：顏色由 `html` 的 `scrollbar-color` 繼承到全站（拇指 `--lf-scrollbar-thumb`，軌道透明，對白底 4.8:1）；寬度分兩級——頁面主內容區與 modal 內文維持預設寬度（細捲軸不好抓），側欄選單、`.lf-table-wrap`、`.lf-scroll-*` 這類小型捲動容器用 `thin`。側欄另用 `--lf-scrollbar-thumb-sidebar`（對側欄底 3.2:1），滑過側欄時提亮。只用標準屬性，不用 `::-webkit-scrollbar`。
@@ -258,6 +259,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
+- 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 
 **窄螢幕（處理人會在機房用手機看單）**
@@ -397,7 +399,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 容器內的長字串可在任意位置斷行 | `lf-break-anywhere` |
 | 表單必填星號 | `lf-required-mark` |
 | 就地展開／收合 | `elements.js` `disclosure(標籤, 目標, opts)` |
-| 工具列的次要條件（「更多條件 2」） | `elements.js` `filterDisclosure(目標, 已套用數, opts)`，回傳 `{ button, refresh }` |
+| 工具列的次要條件（「更多條件 2」） | `elements.js` `filterDisclosure(目標, 已套用數, opts)`，回傳 `{ button, refresh }`；條件由程式帶入（找資料、還原）時用 `refresh({ expand: true })`，收著的條件被改到才看得見 |
 | 操作結果與驗證訊息 | `elements.js` `statusNote(error／warning／success／info, 文字)` |
 | 按鈕 | `ui.js` `button(文字, { variant, size, icon, title, opens, className, disabled, onClick })` |
 | 換頁但要按鈕外觀 | `ui.js` `linkButton(文字, href, opts)` |
@@ -466,6 +468,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   `ui-shots.mjs` 被逾時或中斷時會留下無頭 Edge 程序，累積後同樣讓行為案例在約 5 秒處逾時：跑測試前清掉命令列含 `--headless` 的 `msedge`（不要動使用者自己開的瀏覽器）。
   情境步驟 `evalAssert`（函式本體，回傳 null 通過、字串為失敗訊息）用來量六項指標以外的東西：圖示外框是否落在按鈕內、字高下限、欄數、是否需捲動。
   `hover`（選擇器或 null）以真實滑鼠事件移入，量滑過樣式；`key`（Enter、Escape、方向鍵、Tab、空白）對目前焦點送真實按鍵，量鍵盤操作；`type`（選擇器、文字）與 `select`（選擇器、值或顯示文字）填表，送出用 `click`，找不到元素或選項一律失敗；`tools/ui-global-asserts.json` 是每個情境都跑的全域斷言（載入後與步驟後各一次，失敗計入 assert 項），`--global`／`--no-global` 切換。
+  `click` 是程式觸發，不移動焦點也不算「使用者操作過」；要量焦點歸還，先送一次 `key` 再聚焦。量動態的情境標 `"motion": true`（不模擬減少動態、先當作操作過頁面），量進頁當下另加 `"untouched": true`；`media` 步驟切成列印樣式。
   修畫面缺陷時先寫會紅的斷言、在未修正的建置上確認它紅，再修——六項量測抓不到「欄位起點不一致」「孤立元素」這類版面關係。
 - **截圖與量測** `tools/ui-shots.mjs --base <網址> --fixture <目錄>/ai [--matrix full|widths|quick|screens] [--height] [--only]`：
   溢出量測（`overflow`）除了比元素方框，也抓「方框在格子內、文字越過格子」——格線欄 `minmax(0, 1fr)` 內不斷行的長值屬於這一型。

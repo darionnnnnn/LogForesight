@@ -12,7 +12,7 @@
 
 import { api, getCurrentUser } from './api.js';
 import { createSeqGuard } from './async-guards.js';
-import { button, confirmAction, renderSpinner, showDetailModal, toast } from './ui.js';
+import { button, confirmAction, renderSpinner, showDetailModal, toast, withBusy } from './ui.js';
 
 const KEY_PREFIX = 'lf-draft:';
 const SAVE_DELAY_MS = 500;
@@ -464,9 +464,11 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
     button.textContent = 'AI 整理';
 
     const requestGuard = createSeqGuard();
+    let restore = null;   // 整理中才有
     const abandon = inlineAction('放棄', () => {
         requestGuard.next();   // 這次回應到了也不採用
         setIdle();
+        button.focus();   // 「放棄」已經藏起來
     });
     abandon.classList.add('d-none');
 
@@ -483,8 +485,8 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
     let undoText = null;
 
     function setIdle() {
-        button.disabled = false;
-        button.textContent = 'AI 整理';
+        restore?.();
+        restore = null;
         abandon.classList.add('d-none');
     }
 
@@ -511,8 +513,7 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
         showMessage();
 
         const seq = requestGuard.next();
-        button.disabled = true;
-        button.textContent = '整理中…';
+        restore = withBusy(button, '整理中…');
         abandon.classList.remove('d-none');
 
         let result = null;

@@ -525,6 +525,11 @@
     border-top: 1px solid var(--lf-border);
 }
 
+/* 手機與平板寬度放不下三樣：有儲存結果時只留儲存鈕與結果 */
+@media (max-width: 991.98px) {
+    .lf-settings-footer:has(.lf-status-note) > .lf-text-meta { display: none; }
+}
+
 /* ── 詳情頁頁首卡（風險日／主機／使用者／交辦單共用；docs/DESIGN-SYSTEM.md §8.5）──────
    主體名稱為主標，身分資訊（徽章、IP、狀態）同一列，頁面層級動作靠右；
    次要資訊另起一行 metaLine。長名稱（63 字元主機名、長標題）在容器內換行，不撐出水平捲軸。 */
@@ -684,12 +689,6 @@
     .lf-wall .lf-wall-exit.is-visible,
     .lf-wall .lf-wall-exit:focus-within {
         opacity: 1;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .lf-wall .lf-wall-exit {
-            transition: none;
-        }
     }
 }
 
@@ -880,7 +879,12 @@
     border-color: var(--lf-border-strong);
 }
 
-.lf-side-rail__btn:focus-visible,
+/* 側軌自己會捲動，往外擴的焦點環會被裁掉，所以畫在按鈕裡面 */
+.lf-side-rail__btn:focus-visible {
+    box-shadow: var(--lf-focus-ring-inset);
+    outline: none;
+}
+
 .lf-side-rail__collapse:focus-visible {
     box-shadow: var(--lf-focus-ring);
     outline: none;
@@ -939,9 +943,14 @@
 /* ── 替詢問 AI 的圖示讓位（元件樣式在 components.css）────────────────────────
    只在這頁有圖示時才讓：AI 未設定、大螢幕展示與列印都維持原本的版面。 */
 @media screen {
-    /* 捲到底時，最後一列、分頁鈕與固定操作欄不被圖示蓋住。設定頁的儲存列貼齊視窗底、按鈕靠左，不必讓 */
+    /* 捲到底時，最後一列、分頁鈕與固定操作欄不被圖示蓋住 */
     :root:not(.lf-wall) body:has(> .lf-ai) .lf-content:not(:has(.lf-settings-footer)) {
         padding-bottom: calc(var(--lf-ai-size) + 2 * var(--lf-space-4));
+    }
+
+    /* 設定頁的儲存列貼齊視窗底，改從右側讓：儲存結果顯示在這一列 */
+    body:has(> .lf-ai) .lf-settings-footer {
+        padding-right: calc(var(--lf-ai-size) + 2 * var(--lf-space-4));
     }
 
     /* 側軌停在視窗頂端、跟圖示同一欄：矮視窗時自己捲動，不伸到圖示底下 */

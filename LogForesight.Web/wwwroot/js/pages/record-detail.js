@@ -192,10 +192,11 @@ async function load() {
     renderAlerts(currentDetail);
     renderCategories(currentDetail);
     renderCoverage(currentDetail);
-    // 當日沒有看得到的問題就沒有「問這頁」；重載後再登記一次不影響已有的對話
+    // 當日沒有重點問題就沒有「問這頁」（與畫面上的篩選無關，否則篩選後重載會把問到一半的對話收走）；
+    // 重載後再登記一次不影響已有的對話
     registerAiPage({
         getQuery: () => `hostId=${hostId}&date=${date}`,
-        askPage: visibleTopIssues().length > 0,
+        askPage: currentDetail.topIssues.length > 0,
         placeholder: '可以同時問多個問題，例如：4625 和 4735 有關聯嗎？',
         focus: aiFocus
     });
@@ -2374,7 +2375,7 @@ function scrollToCategory(category) {
     }
 
     scrollToElement(section);
-    flash(section);
+    flash(section.querySelector('.lf-issue-group__header'));   // 整節的內框會被標題與表格的底色蓋住
 }
 
 /**
