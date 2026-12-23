@@ -45,8 +45,8 @@ public class InlineStyleUiTests
             "--lf-probe-font-family", "--lf-probe-font-size", "--lf-probe-font-weight", "--lf-probe-font-style"
         },
         // 圖例色塊顏色、甜甜圈中央文字依容器短邊縮放的字級
-        // 載入骨架列的隨機寬度
-        ["core/ui.js"] = new[] { "--lf-skeleton-width" },
+        // 載入骨架列的隨機寬度、忙碌中按鈕維持的原寬度
+        ["core/ui.js"] = new[] { "--lf-skeleton-width", "--lf-busy-width" },
         // 初始設定提醒列的進度細條寬度
         ["core/layout.js"] = new[] { "--lf-progress" },
         // 問題密度條寬度（issueDensityCell）

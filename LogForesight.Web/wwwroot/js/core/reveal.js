@@ -12,6 +12,7 @@
  * 記憶鍵與 bindRememberedCollapse 同一個前綴與 open／closed 值，讀寫各一行不另抽共用函式。
  */
 import { safeStorage } from './storage.js';
+import { fadeIn } from './motion.js';
 
 /** layout.js 切換字級時派發：rem 變了但格線寬度沒變，ResizeObserver 不會觸發 */
 export const FONT_SCALE_EVENT = 'lf:font-scale';
@@ -100,7 +101,9 @@ export function revealFirstRow({
         expanded = !expanded;
         storage.set(storageKey, expanded ? 'open' : 'closed');
         notifyState();
+        const wasHidden = grids.flatMap(grid => [...grid.children].filter(child => child.hidden));
         render();
+        if (expanded) wasHidden.forEach(fadeIn);
     });
 
     const observer = createObserver(refresh);

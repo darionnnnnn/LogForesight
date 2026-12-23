@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
-import { loadElements, loadButton } from './load-elements.mjs';
+import { loadElements, loadButton, motion } from './load-elements.mjs';
 import { loadReplyModule } from './load-reply-modal.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -83,7 +83,7 @@ function setupHostOrders({ rows, user = { userId: 7 }, caps = ['Handle'], post, 
     const tables = [];
     const modals = [];
     const uiSource = readJs('core/ui.js');
-    const createPageSelection = new Function(`${extractFunction(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)();
+    const createPageSelection = new Function('reveal', `${extractFunction(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)(motion.reveal);
     const reply = loadReplyModule();
     const stubs = {
         api: {

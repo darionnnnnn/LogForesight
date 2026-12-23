@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
+import { motion } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -29,7 +30,7 @@ const USER_GROUPS = [{ groupId: 5, groupName: '維運部', role: 'User', builtin
 function load({ granted = [19], put, matrixAfter = null, hostGroupsAfter = null }) {
     const src = fs.readFileSync(path.join(jsRoot, 'pages', 'groups.js'), 'utf8').replaceAll('\r\n', '\n');
     const imports = src.match(/^import .*;$/gm) ?? [];
-    assert.equal(imports.length, 7, 'groups.js 的匯入行數變了，替身要跟著檢查');
+    assert.equal(imports.length, 8, 'groups.js 的匯入行數變了，替身要跟著檢查');
     const body = src.replace(/^import .*;$/gm, '');
 
     const els = new Map();
@@ -76,6 +77,7 @@ function load({ granted = [19], put, matrixAfter = null, hostGroupsAfter = null 
         renderPagination: () => { },
         formatNumber: n => String(n),
         statusBadge: (text) => { const n = dom.newElement('span'); n.textContent = text; return n; },
+        reveal: motion.reveal,
         compareText: (a, b) => String(a).localeCompare(String(b)),
         roleText: (cls, text) => { const n = dom.newElement('span'); n.textContent = text; return n; },
         statusNote: (type, text) => { const n = dom.newElement('div'); n.textContent = text; return n; },

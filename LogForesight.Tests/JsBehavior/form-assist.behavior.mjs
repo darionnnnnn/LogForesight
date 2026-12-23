@@ -81,7 +81,8 @@ function groupsPage(put) {
     const api = { put: async (url, body) => { spy.puts.push({ url, body }); return put?.(); } };
     const src = read('pages/groups.js');
     const fns = run(src, ['function syncDispatchPoolField', 'async function joinDispatchPool'], {
-        document: dom.document, api, toast: (text, tone) => spy.toasts.push({ text, tone })
+        document: dom.document, api, toast: (text, tone) => spy.toasts.push({ text, tone }),
+        reveal: (target, show) => { target.classList.toggle('d-none', !show); }
     }, '({ sync: syncDispatchPoolField, join: joinDispatchPool })');
     return { ...fns, dom, toggled, spy };
 }

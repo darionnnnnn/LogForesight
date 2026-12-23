@@ -18,6 +18,7 @@ import { clearModalGuard } from '../core/modal-guard.js';
 import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
 import { todayLocal, toLocalDateString, dateAfterDays, scopeCountText } from '../core/format.js';
+import { reveal } from '../core/motion.js';
 
 /**
  * 處理人可回覆的狀態：由 core/handling-statuses.js 的 replyable 衍生（不含「未處理」——
@@ -126,7 +127,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     syncHint();
     function togglePicking() {
         picking = !picking;
-        picker.element.classList.toggle('d-none', !picking);
+        reveal(picker.element, picking);
         pickToggle.textContent = picking ? '改為回覆全部進行中主機' : '只回覆部分主機';
         // 進行中總台數在第一頁載入後才知道：載入完再算一次「其餘 N 台」
         if (picking) Promise.resolve(picker.open()).then(() => syncRest());
@@ -188,7 +189,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     // 選到不處理類時說明後果：這是處理人單方面的決定，之後不會再派給任何人（管理者代為結案才有「是否停派」可選）
     const noFixNote = statusNote('warning', noFixConsequenceText({ multiHosts: multiTarget, multiIssues, releases: dismissalReleases }));
     noFixNote.classList.add('mb-3');
-    noFixNote.classList.add('d-none');
+    reveal(noFixNote, false);
     noFixNote.id = 'wo-reply-no-fix-note';
     form.append(statusLabel, statusGroup, noFixNote);
     // 「其餘 N 台一起設為…（選填）」：部分主機＋結案類結論時才出現，內容見 syncRest 一帶
@@ -286,9 +287,9 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     let dueAutofilled = false;
     dueInput.addEventListener('input', () => { dueAutofilled = false; });
     function syncDueVisibility() {
-        dueLabel.classList.toggle('d-none', !needsDue());
-        dueInput.classList.toggle('d-none', !needsDue());
-        quickRow.classList.toggle('d-none', selectedStatus !== 'observing');
+        reveal(dueLabel, needsDue());
+        reveal(dueInput, needsDue());
+        reveal(quickRow, selectedStatus === 'observing');
         if (selectedStatus === 'observing' && !dueInput.value) {
             dueInput.value = dateAfterDays(OBSERVE_DEFAULT_DAYS);
             dueAutofilled = true;
@@ -350,13 +351,13 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         const show = isNoFixClosure(restStatus);
         const rest = restTarget();
         if (show) restNoFixNote.textContent = noFixConsequenceText({ multiHosts: (rest.hosts ?? rest.cases) > 1, releases: dismissalReleases });
-        restNoFixNote.classList.toggle('d-none', !show);
+        reveal(restNoFixNote, show);
     }
 
     function syncRestDue() {
-        restDueLabel.classList.toggle('d-none', !restNeedsDue());
-        restDueInput.classList.toggle('d-none', !restNeedsDue());
-        restQuickRow.classList.toggle('d-none', restStatus !== 'observing');
+        reveal(restDueLabel, restNeedsDue());
+        reveal(restDueInput, restNeedsDue());
+        reveal(restQuickRow, restStatus === 'observing');
         if (restStatus === 'observing') {
             if (restQuickRow.children.length === 0) restQuickRow.append(...restQuickButtons());
         } else {
@@ -431,7 +432,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     /** 這段只在部分主機＋結案類結論＋其餘至少 1 台時出現；收起時一併清掉已選的其餘結論，避免藏著的選擇被送出 */
     function syncRest() {
         const show = !!statusMeta(selectedStatus)?.closed && restCaseCount() > 0;
-        restBox.classList.toggle('d-none', !show);
+        reveal(restBox, show);
         if (!show) {
             restStatus = null;
             restGroup.replaceChildren();
@@ -496,7 +497,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
 
     /** 結論變動（點選、方向鍵、初始值）後同步所有跟著結論走的欄位與按鈕 */
     function onStatusChanged() {
-        noFixNote.classList.toggle('d-none', !isNoFixClosure(selectedStatus));
+        reveal(noFixNote, isNoFixClosure(selectedStatus));
         syncNoteField();
         syncDueVisibility();
         syncRest();
@@ -579,13 +580,13 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     function showRejection(message, withCopy) {
         const dismiss = makeButton('關閉訊息', {
             onClick: () => {
-                rejectBox.classList.add('d-none');
+                reveal(rejectBox, false);
                 rejectBox.replaceChildren();
             }
         });
         dismiss.classList.add('mt-2');
         rejectBox.replaceChildren(statusNote('error', message), dismiss);
-        rejectBox.classList.remove('d-none');
+        reveal(rejectBox, true);
         copyNoteBtn.classList.toggle('d-none', !withCopy);
     }
 
@@ -637,7 +638,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         picker?.element.classList.add('d-none');
         pickToggle.classList.add('d-none');
         pickToggle.classList.remove('d-inline-block');
-        rejectBox.classList.add('d-none');
+        reveal(rejectBox, false);
         rejectBox.replaceChildren();
         // 復發主機數是原對象的數字，不適用於「其餘」：mode 先設成 rest，syncRecurrence 會把提示與建議收起
         syncRecurrence();

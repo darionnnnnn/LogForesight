@@ -6173,5 +6173,370 @@
  ]},
  {"name":"動態-節奏數值","role":"ui-admin","path":"/records","widths":[1280],"steps":[
   {"evalAssert":"const cs = getComputedStyle(document.documentElement); const got = ['fast', 'mid', 'exit'].map(k => parseFloat(cs.getPropertyValue('--lf-motion-' + k))).join('/'); return got === '0.15/0.24/0.18' ? null : '節奏應為 0.15/0.24/0.18，實際 ' + got;"}
- ]}
+ ]},
+  {
+    "name": "動態-原生收合有過程且收合後按不到裡面",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/health",
+    "widths": [
+      1280,
+      375
+    ],
+    "steps": [
+      {
+        "waitFor": "#health-freshness *",
+        "timeout": 20000
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const d = [...document.querySelectorAll('main details:not([open])')].find(x => x.checkVisibility()); if (!d) return '前提：要有收合的區塊'; const h0 = d.getBoundingClientRect().height; d.querySelector('summary').click(); await wait(70); const h1 = d.getBoundingClientRect().height; await wait(400); const h2 = d.getBoundingClientRect().height; if (!(h0 < h1 && h1 < h2)) return '展開高度應漸增：' + [h0, h1, h2].join('/'); d.querySelector('summary').click(); await wait(400); if (Math.abs(d.getBoundingClientRect().height - h0) > 1) return '收合後高度沒有還原'; if ([...d.querySelectorAll('a,button')].some(x => !x.closest('summary') && x.checkVisibility({ contentVisibilityAuto: true }))) return '收合後裡面的按鈕還按得到'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-表格列展開收合有過程",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/records?view=issue",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const tr = document.querySelector('#record-list tbody tr.lf-row-expandable'); const d = tr.nextElementSibling; tr.click(); await wait(40); if (!d.getAnimations({ subtree: true }).length) return '展開沒有過程'; await wait(1500); if (d.getAnimations({ subtree: true }).some(a => a.transitionProperty) || d.classList.contains('lf-reveal')) return '完成後過渡類別沒拿掉'; tr.click(); if (!d.classList.contains('d-none')) return '狀態要當下切換'; await wait(40); if (getComputedStyle(d).display === 'none') return '收合應有過程'; await wait(350); if (getComputedStyle(d).display !== 'none') return '收合後應消失'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-只顯示第一排的展開有過程",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/",
+    "widths": [
+      375
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-reveal-toggle"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const b = [...document.querySelectorAll('.lf-reveal-toggle')].find(x => x.checkVisibility()); if (!b) return '前提：要有「顯示其餘」'; const g = document.getElementById(b.getAttribute('aria-controls').split(' ')[0]); if (b.getAttribute('aria-expanded') === 'true') b.click(); b.click(); await wait(60); const kids = b.getAttribute('aria-controls').split(' ').flatMap(i => [...document.getElementById(i).children]); if (!kids.some(k => k.getAnimations().length)) return '展開沒有過程'; await wait(400); if (kids.some(k => k.classList.contains('lf-enter'))) return '類別沒拿掉'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-設定換AI供應商",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/settings",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "click": "[data-tab=ai]"
+      },
+      {
+        "wait": 300
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { { const e = await probe('Azure 部署名稱', () => { const s = document.querySelector(\"#ai-provider\"); s.value = \"AzureOpenAi\"; s.dispatchEvent(new Event(\"change\", { bubbles: true })); }, '#ai-azure-deployment-wrap'); if (e) return e; } { const e = await probe('模型名稱', () => { const s = document.querySelector(\"#ai-provider\"); s.value = \"OpenAi\"; s.dispatchEvent(new Event(\"change\", { bubbles: true })); }, '#ai-model-wrap'); if (e) return e; }  return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-立即執行範圍",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '立即執行').click(); await wait(700); if (document.querySelector('#run-now-modal .lf-reveal')) return '開視窗時欄位不該跟著動'; { const e = await probe('網段', () => { document.querySelector(\"#run-now-scope-segment\").click(); }, '#run-now-segment-field'); if (e) return e; }  return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-使用者單筆批次",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/users",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#user-list tbody tr, #users-list tbody tr, main tbody tr"
+      },
+      {
+        "click": "#btn-new-user"
+      },
+      {
+        "waitFor": "#user-modal.show"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { { const e = await probe('多筆', () => { document.querySelector(\"#user-mode-toggle [data-mode=batch]\").click(); }, '#user-account-batch-group'); if (e) return e; } { const e = await probe('單筆', () => { document.querySelector(\"#user-mode-toggle [data-mode=single]\").click(); }, '#user-account-single-group'); if (e) return e; }  return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-PRTG認證方式",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/prtg",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-auth-mode"
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { { const e = await probe('密碼', () => { const s = document.querySelector(\"#prtg-auth-mode\"); s.value = \"password\"; s.dispatchEvent(new Event(\"change\", { bubbles: true })); }, '#prtg-auth-password-fields'); if (e) return e; } { const e = await probe('token', () => { const s = document.querySelector(\"#prtg-auth-mode\"); s.value = \"token\"; s.dispatchEvent(new Event(\"change\", { bubbles: true })); }, '#prtg-auth-token-fields'); if (e) return e; }  return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-主機選取列",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/hosts",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { { const e = await probe('選取列', () => { document.querySelector(\"main tbody .form-check-input\").click(); }, '#host-selection-bar'); if (e) return e; }  return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-群組成員",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "fixture:admin.groups",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "click": "#host-group-list tbody tr button[aria-haspopup=\"dialog\"]"
+      },
+      {
+        "waitFor": "#members-modal.show"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { { const e = await probe('加入頁尾', () => { document.querySelector(\"#members-tabs [data-tab=add]\").click(); }, '#members-footer-add'); if (e) return e; }  return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-處理面板與回覆視窗",
+    "role": "ui-handler",
+    "motion": true,
+    "path": "/work-orders/1",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "click": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "waitFor": ".modal.show form"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const m = document.querySelector('.modal.show'); const b = [...m.querySelectorAll('button, label')].find(x => x.textContent.trim().startsWith('觀察')); if (!b) return '找不到「觀察」狀態'; b.click(); await wait(60); if (!m.querySelectorAll('.lf-reveal').length) return '日期欄位出現時沒有過程'; await wait(450); if (m.querySelector('.lf-reveal')) return '類別沒拿掉'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-處理面板",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody tr"
+      },
+      {
+        "click": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "clickIf": ".lf-side-rail__btn[aria-expanded=\"false\"]"
+      },
+      {
+        "waitFor": "#handling-panel button[type=\"submit\"]"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const m = document.getElementById('handling-panel'); const b = [...m.querySelectorAll('button, label')].find(x => x.textContent.trim().startsWith('觀察')); if (!b) return '找不到「觀察」狀態'; b.click(); await wait(60); if (!m.querySelectorAll('.lf-reveal').length) return '觀察天數出現時沒有過程'; await wait(450); if (m.querySelector('.lf-reveal')) return '類別沒拿掉'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-不再顯示分流",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/records?view=issue",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { document.querySelector('#record-list tbody tr.lf-row-expandable .dropdown-toggle').click(); await wait(200); [...document.querySelectorAll('.dropdown-menu.show .dropdown-item')].find(i => i.textContent.trim() === '不再顯示這個問題…').click(); for (let i = 0; i < 40 && !document.querySelector('.modal.show .btn-group[role=group]'); i++) await wait(100); await wait(500); const m = document.querySelector('.modal.show'); const b = [...m.querySelectorAll('.btn-group button')].find(x => /一段時間|暫時|幾天/.test(x.textContent) && !x.classList.contains('active')) || [...m.querySelectorAll('.btn-group button')].find(x => /主機/.test(x.textContent) && !x.disabled); if (!b) return '找不到會帶出欄位的選項'; b.click(); await wait(60); if (!m.querySelectorAll('.lf-reveal').length) return '欄位出現時沒有過程'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-條件欄位-問題負責手動輸入",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "fixture:page.admin-issue-owners",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "click": "#issue-owner-new"
+      },
+      {
+        "waitFor": "#issue-owner-modal.show"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const f = document.getElementById('issue-owner-source'); document.getElementById('issue-owner-manual-toggle').click(); if (!document.querySelector('#issue-owner-modal .lf-reveal')) return '切到手動輸入沒有過程'; await wait(450); if (!f.checkVisibility()) return '手動欄位沒出現'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-骨架-很快回來看不到",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/records",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "faultApi": {
+          "delay": {
+            "/api/records": 100
+          }
+        }
+      },
+      {
+        "evalAssert": "window.__seen = 0; return null;"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const list = document.getElementById('record-list'); let max = 0; let on = true; const tick = () => { const s = list.querySelector('.lf-loading'); if (s) max = Math.max(max, Number(getComputedStyle(s).opacity)); if (on) requestAnimationFrame(tick); }; tick(); document.querySelector('.pagination .page-item:nth-child(3) .page-link').click(); await wait(280); on = false; if (max > 0) return '0.1 秒就回來時不該看到骨架，最大透明度 ' + max; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-骨架-慢的時候出現且換上內容淡入",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/records",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "faultApi": {
+          "delay": {
+            "/api/records/by-issue": 1000
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const list = document.getElementById('record-list'); document.querySelector('.pagination .page-item:nth-child(3) .page-link').click(); await wait(700); const s = list.querySelector('.lf-loading'); if (!s || Number(getComputedStyle(s).opacity) < .9) return '等了 0.7 秒應該看得到骨架'; let faded = false; for (let i = 0; i < 60 && !faded; i++) { await wait(20); if (!list.querySelector('.lf-loading') && list.getAnimations().length) faded = true; } if (!faded) return '內容換上時沒有淡入'; await wait(500); if (list.classList.contains('lf-enter')) return '淡入後類別沒拿掉'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-輪詢不觸發任何動畫",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#run-summary tbody tr"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const hits = []; const f = e => hits.push(e.type + ':' + (e.animationName || e.propertyName) + '@' + (e.target.id || e.target.className)); document.addEventListener('animationstart', f, true); document.addEventListener('transitionrun', f, true); await wait(12000); return hits.length ? '輪詢時觸發了動畫：' + hits.slice(0, 5).join('、') : null; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-按鈕忙碌寬度不跳",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/records",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const { withBusy } = await import('/js/core/ui.js'); for (const [text, busy] of [['確定', '儲存中…'], ['儲存並測試連線', '測試中…']]) { const b = document.createElement('button'); b.className = 'btn btn-primary'; b.textContent = text; document.querySelector('main').prepend(b); const w = b.getBoundingClientRect().width; const done = withBusy(b, busy); const w2 = b.getBoundingClientRect().width; if (Math.abs(w - w2) > 1) return text + '：忙碌時寬度 ' + w + ' → ' + w2; if (!b.textContent.includes(busy)) return '忙碌文字要留給報讀'; done(); const w3 = b.getBoundingClientRect().width; if (Math.abs(w - w3) > 1 || b.textContent !== text) return text + '：還原後寬度不對'; b.remove(); } return null; })();"
+      }
+    ]
+  }
 ]

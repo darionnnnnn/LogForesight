@@ -179,6 +179,7 @@
     --lf-ease-exit: cubic-bezier(.4, 0, 1, 1);
     --lf-transition: var(--lf-motion-fast) ease;
     /* 循環（骨架、三點跳動）與定位提示 */
+    --lf-motion-wait: .3s;
     --lf-motion-loop: 1.2s;
     --lf-motion-flash: 1.5s;
 
@@ -374,6 +375,9 @@ small, .small { font-size: var(--lf-font-size-sm); }
 
 /* 勾選框與開關靠標籤擴大點擊範圍：行內標籤的上下內距只擴大可點區、不改變行高（小字級時標籤字高不到 20px） */
 .form-check-label { padding-block: 3px; }
+
+/* 忙碌中的按鈕維持原本寬度（core/ui.js 的 withBusy） */
+.btn[data-lf-busy] { min-width: var(--lf-busy-width, auto); }
 
 .btn-primary {
     --bs-btn-bg: var(--lf-primary);
@@ -609,6 +613,9 @@ select[multiple] option:checked {
 .modal-title { font-size: var(--lf-font-size-lg); font-weight: 600; }
 .modal-body { padding: var(--lf-space-5); }
 .modal-footer { border-top-color: var(--lf-border); padding: var(--lf-space-3) var(--lf-space-5); }
+
+/* Bootstrap 收合區 */
+.collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-enter); }
 
 /* 下拉/提示氣泡 */
 .dropdown-menu {

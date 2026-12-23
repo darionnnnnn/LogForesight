@@ -16,6 +16,7 @@ import { statusNote } from '../core/elements.js';
 import { mailNotifyText } from '../core/mail-notify.js';
 import { exclusive } from '../core/async-guards.js';
 import { formatDateTime, toLocalDateString } from '../core/format.js';
+import { reveal } from '../core/motion.js';
 
 /** 前五顆快捷時長；自訂以 days: null 表示，選中時才顯示天數輸入 */
 const DURATION_OPTIONS = [
@@ -174,7 +175,7 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
             entry.btn.classList.toggle('active', entry.option === selected);
             entry.btn.setAttribute('aria-pressed', String(entry.option === selected));
         }
-        customWrap.classList.toggle('d-none', selected.days !== null);
+        reveal(customWrap, selected.days === null);
         rangeHint.textContent = muteRangeText(selected.days === null ? Number(customInput.value) : selected.days);
     }
     customInput.addEventListener('input', syncDuration);

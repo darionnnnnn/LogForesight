@@ -12,7 +12,7 @@
 
 import { api, getCurrentUser } from './api.js';
 import { createSeqGuard } from './async-guards.js';
-import { button, confirmAction, showDetailModal, toast } from './ui.js';
+import { button, confirmAction, renderSpinner, showDetailModal, toast } from './ui.js';
 
 const KEY_PREFIX = 'lf-draft:';
 const SAVE_DELAY_MS = 500;
@@ -391,7 +391,7 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
         const loading = document.createElement('li');
         const text = document.createElement('span');
         text.className = 'dropdown-item-text lf-text-meta';
-        text.textContent = '載入中…';
+        renderSpinner(text);
         loading.appendChild(text);
         menu.replaceChildren(loading);
         loadPhrases().then(renderMenu).catch(() => {

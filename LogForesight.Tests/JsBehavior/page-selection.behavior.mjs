@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
+import { motion } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..', '..');
@@ -39,7 +40,7 @@ function load() {
     };
 
     const body = extractFunction('export function createPageSelection').replace(/^export /, '');
-    const createPageSelection = new Function('document', `${body}\nreturn createPageSelection;`)(globalThis.document);
+    const createPageSelection = new Function('document', 'reveal', `${body}\nreturn createPageSelection;`)(globalThis.document, motion.reveal);
 
     let page = [];
     let selectAllCalls = 0;

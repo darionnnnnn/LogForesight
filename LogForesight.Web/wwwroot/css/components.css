@@ -1429,6 +1429,24 @@ a.lf-badge:hover { text-decoration: underline; }
     animation: lf-skeleton-shimmer var(--lf-motion-loop) ease-in-out infinite;
 }
 
+@keyframes lf-fade-in {
+    from { opacity: 0; }
+}
+
+/* 骨架與等待文字：先等一下才出現，很快就回來的請求看不到它們 */
+.lf-loading,
+.lf-pending:empty::after { animation: lf-fade-in var(--lf-motion-fast) var(--lf-ease-enter) var(--lf-motion-wait) backwards; }
+
+/* 頁面殼裡等資料填入的位置：內容填進來就自動消失 */
+.lf-pending:empty::after {
+    content: "載入中…";
+    color: var(--lf-text-muted);
+    font-weight: 400;
+}
+
+.lf-fade-in,
+.lf-enter:not(:has(> .lf-loading)) { animation: lf-fade-in var(--lf-motion-mid) var(--lf-ease-enter); }
+
 
 @keyframes lf-skeleton-shimmer {
     0% { background-position: 100% 50%; }
@@ -1674,7 +1692,9 @@ a.lf-badge:hover { text-decoration: underline; }
    狀態仍由 d-none 決定、當下就切換，這裡只補畫面過程；過程中再點一次會從目前位置反向。
    只在螢幕上生效：列印時收合的內容直接印出。 */
 @media screen {
-    .lf-reveal {
+    /* 表格列本身不能過渡高度，動的是儲存格裡的內容 */
+    .lf-reveal,
+    .lf-reveal > td > * {
         interpolate-size: allow-keywords;
         transition-property: opacity, height, padding-block, margin-block, overflow, display;
         transition-duration: var(--lf-motion-mid);
@@ -1682,7 +1702,8 @@ a.lf-badge:hover { text-decoration: underline; }
         transition-behavior: allow-discrete;
     }
 
-    .lf-reveal.d-none {
+    .lf-reveal.d-none,
+    .lf-reveal.d-none > td > * {
         height: 0;
         padding-block: 0 !important;
         margin-block: 0 !important;
@@ -1693,12 +1714,31 @@ a.lf-badge:hover { text-decoration: underline; }
     }
 
     @starting-style {
-        .lf-reveal:not(.d-none) {
+        .lf-reveal:not(.d-none),
+        .lf-reveal:not(.d-none) > td > * {
             height: 0;
             padding-block: 0;
             margin-block: 0;
             overflow: clip;
             opacity: 0;
         }
+    }
+
+    /* 原生 <details>：瀏覽器自己管狀態，只補過程 */
+    details {
+        interpolate-size: allow-keywords;
+    }
+
+    details::details-content {
+        transition: height var(--lf-motion-mid) var(--lf-ease-enter), opacity var(--lf-motion-mid) var(--lf-ease-enter),
+            content-visibility var(--lf-motion-mid) allow-discrete;
+    }
+
+    details:not([open])::details-content {
+        height: 0;
+        overflow: clip;
+        opacity: 0;
+        transition-duration: var(--lf-motion-exit);
+        transition-timing-function: var(--lf-ease-exit);
     }
 }

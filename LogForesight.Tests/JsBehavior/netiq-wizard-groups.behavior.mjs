@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { motion } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -87,6 +88,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], put =
         appUrl: p => `/sub${p}`,
         toast: (text, tone) => spy.toasts.push({ text, tone }),
         withBusy: () => () => { },
+        reveal: motion.reveal,
         selectedWizardIps: () => ['10.1.2.11'],
         wizardScan: { token: 't', subnets: [SUBNET] },
         wizardPrimaryButton: {}, wizardDonePane: el('done'),

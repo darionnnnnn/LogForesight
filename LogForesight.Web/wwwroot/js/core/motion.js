@@ -4,9 +4,13 @@
  * 節奏與緩動只寫在 base.css 的 --lf-motion-*；這裡只負責「什麼時候動」：
  *   - scrollToElement／scrollToTop：捲到定點，減少動態時直接到位
  *   - reveal：使用者操作讓某一塊出現或消失
+ *   - fadeIn：剛換上的內容淡入
  *   - flash：指出剛才定位到、或剛被改動的那一塊
  */
 
+const REVEAL_CLASS = 'lf-reveal';
+const ENTER_CLASS = 'lf-enter';
+const ENTER_ANIMATION = 'lf-fade-in';
 const FLASH_CLASS = 'lf-focus-flash';
 const FLASH_MS = 1500;
 
@@ -26,12 +30,33 @@ export function scrollToTop() {
 
 /**
  * 顯示或隱藏一塊內容並帶過渡。d-none 在呼叫當下就切換，讀狀態的程式與測試不必等動畫。
- * 使用者還沒操作過頁面時（進頁套用初始狀態）不加過渡，避免一載入就到處在動。
+ * 不加過渡的情況：使用者還沒操作過頁面（進頁套用初始狀態）、還沒掛上頁面或所在的容器
+ * 本身還沒顯示（開視窗前先擺好欄位）。過渡結束就拿掉類別，否則容器下次顯示時會再演一次。
  */
 export function reveal(target, show) {
-    if (!target) return;
-    if (globalThis.navigator?.userActivation?.hasBeenActive !== false) target.classList.add('lf-reveal');
+    if (!target || target.classList.contains('d-none') === !show) return;
+    const container = target.parentElement;
+    if (globalThis.navigator?.userActivation?.hasBeenActive !== false
+        && container && container.checkVisibility?.() !== false) {
+        target.classList.add(REVEAL_CLASS);
+        target.ontransitionend = event => {
+            if (event.target !== target || event.propertyName !== 'opacity') return;
+            target.classList.remove(REVEAL_CLASS);
+            target.ontransitionend = null;
+        };
+    }
     target.classList.toggle('d-none', !show);
+}
+
+/** 讓剛換上的內容淡入一次；動畫結束就拿掉類別，之後的輪詢重畫不會再動 */
+export function fadeIn(target) {
+    if (!target) return;
+    target.classList.add(ENTER_CLASS);
+    target.onanimationend = event => {
+        if (event.target !== target || event.animationName !== ENTER_ANIMATION) return;
+        target.classList.remove(ENTER_CLASS);
+        target.onanimationend = null;
+    };
 }
 
 export function flash(target) {
