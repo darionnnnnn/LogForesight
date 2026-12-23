@@ -352,7 +352,6 @@ function dataDateCell(s) {
     return wrap;
 }
 
-/** 進度條寬度是動態量值：設 CSS 變數，由 .lf-progress-fill 消費 */
 function notRunCell(s) {
     return s.isToday && s.notRunCount > 0 ? `${s.notRunCount}（尚未處理）` : countCell(s.notRunCount, 'none');
 }

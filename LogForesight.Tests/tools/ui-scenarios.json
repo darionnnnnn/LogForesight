@@ -9415,5 +9415,148 @@
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const button = document.getElementById('btn-ai-summary'); if (!button || button.offsetParent === null) return '找不到歸納按鈕'; button.focus(); button.click(); await wait(100); if (!button.disabled) return '按鈕沒有進入忙碌'; window.scrollTo(0, document.documentElement.scrollHeight); await wait(100); const before = scrollY; if (before < 200) return '頁面不夠長，量不出來'; for (let i = 0; i < 60 && button.disabled; i++) await wait(100); if (button.disabled) return '一直沒有完成'; await wait(300); if (document.activeElement !== button) return '焦點沒有還給按鈕'; return Math.abs(scrollY - before) > 80 ? '畫面從 ' + Math.round(before) + ' 被拉回 ' + Math.round(scrollY) : null; })();"
       }
     ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-每日分析嚴重度",
+    "path": "fixture:record.all-kinds",
+    "steps": [
+      {
+        "waitFor": "#detail-severity-filter .btn"
+      },
+      {
+        "evalAssert": "const g = document.querySelector('#detail-severity-filter'); if (!g || !g.checkVisibility()) return '這一組沒有顯示'; return g.querySelector('.btn.active[aria-pressed=\"true\"], .btn[aria-pressed=\"true\"]') ? null : '沒有選中的選項，或報讀不到';"
+      },
+      {
+        "evalAssert": "const on = [...document.querySelectorAll('#detail-severity-filter .btn[aria-pressed=\"true\"]')]; if (on.length < 2 || !document.querySelector('#detail-severity-filter .btn[aria-pressed=\"false\"]')) return '前提不成立：要有兩個以上選中、至少一個沒選'; const plain = on.find(b => getComputedStyle(b).fontWeight < 600 || getComputedStyle(b).boxShadow === 'none'); return plain ? '選中的「' + plain.textContent.trim() + '」除了顏色沒有其他線索' : null;"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (!on.length) continue; seen++; const off = btns.filter(b => !on.includes(b));  const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, on.includes(b) ? getComputedStyle(b).backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-群組成員查找方式",
+    "path": "/admin/groups",
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "click": "#host-group-list tbody tr button[aria-haspopup=\"dialog\"]"
+      },
+      {
+        "waitFor": "#members-modal.show"
+      },
+      {
+        "click": "#members-tabs [data-tab=\"add\"]"
+      },
+      {
+        "waitFor": "#members-mode .btn"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const g = document.querySelector('#members-mode'); return g?.checkVisibility() && g.querySelector('.btn.active') ? null : '這一組沒有顯示，或沒有選中的選項';"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-交辦對象",
+    "path": "/records?view=issue",
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const tr = document.querySelector('#record-list .lf-table-wrap > table > tbody > tr:not(.lf-row-detail)'); const b = [...tr.querySelectorAll('button, .dropdown-item')].find(i => i.textContent.trim() === '交辦'); if (!b) return '這一列沒有「交辦」'; if (b.classList.contains('dropdown-item')) { tr.querySelector('.dropdown-toggle').click(); await wait(300); } b.click(); if (!await until(() => document.querySelector('.modal.show .btn-group'))) return '沒有打開'; await wait(500); return null; })();"
+      },
+      {
+        "evalAssert": "const g = document.querySelector('.modal.show .btn-group'); if (!g || !g.checkVisibility()) return '這一組沒有顯示'; return g.querySelector('.btn.active[aria-pressed=\"true\"], .btn[aria-pressed=\"true\"]') ? null : '沒有選中的選項，或報讀不到';"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-不再顯示這個問題",
+    "path": "/records?view=issue",
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const tr = document.querySelector('#record-list .lf-table-wrap > table > tbody > tr:not(.lf-row-detail)'); const b = [...tr.querySelectorAll('button, .dropdown-item')].find(i => i.textContent.trim() === '不再顯示這個問題…'); if (!b) return '這一列沒有「不再顯示這個問題…」'; if (b.classList.contains('dropdown-item')) { tr.querySelector('.dropdown-toggle').click(); await wait(300); } b.click(); if (!await until(() => document.querySelector('.modal.show .btn-group'))) return '沒有打開'; await wait(500); return null; })();"
+      },
+      {
+        "evalAssert": "const g = document.querySelector('.modal.show .btn-group'); if (!g || !g.checkVisibility()) return '這一組沒有顯示'; return g.querySelector('.btn.active[aria-pressed=\"true\"], .btn[aria-pressed=\"true\"]') ? null : '沒有選中的選項，或報讀不到';"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-handler",
+    "widths": [
+      1280
+    ],
+    "name": "元件-開關-我的交辦",
+    "path": "/handlers/3",
+    "steps": [
+      {
+        "waitFor": "#handler-advanced-toggle button"
+      },
+      {
+        "click": "#handler-advanced-toggle button"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "waitFor": "#toggle-resolved-days"
+      },
+      {
+        "evalAssert": "return (async () => { const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const list = [...document.querySelectorAll('.form-switch .form-check-input')].filter(x => x.checkVisibility() && !x.disabled); if (!list.length) return '沒有看得到的開關'; const bg = x => { for (let n = x.parentElement; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') return c; } return '#fff'; }; for (const x of list) { for (const state of [true, false]) { x.checked = state; await new Promise(r => setTimeout(r, 250)); const c = getComputedStyle(x); const tone = state ? c.backgroundColor : c.borderColor; if (ratio(tone, bg(x)) < 3) return x.id + (state ? '開' : '關') + '的外框對比 ' + ratio(tone, bg(x)).toFixed(2); } } const t = list[0]; t.checked = false; t.focus(); window.__sw = t; return null; return null; })();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "return window.__sw.checked ? null : '按空白鍵沒有切換';"
+      }
+    ]
   }
 ]
