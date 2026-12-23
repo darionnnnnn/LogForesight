@@ -71,6 +71,34 @@ public class AuditQueryServiceTests : IDisposable
         Assert.Single(顛倒.Data!.Items);
     }
 
+    /// <summary>
+    /// 選了帳號就只有那個人的紀錄，包含密碼錯誤的登入失敗（當下還不知道是誰，列上沒有使用者編號、只有輸入的帳號）。
+    /// </summary>
+    [Fact]
+    public void Controller選帳號_只有該帳號的紀錄_含密碼錯誤的登入失敗()
+    {
+        var alice = _users.Upsert(new WebUser { Account = "alice", DisplayName = "小美" });
+        var bob = _users.Upsert(new WebUser { Account = "bob", DisplayName = "小明" });
+        void Add(string action, string account, long? userId) =>
+            _store.Append(new AuditEntry { Action = action, OccurredAt = DateTime.Today, Account = account, UserId = userId });
+        Add("host_update", "alice", alice.UserId);
+        Add("login_failed", "Alice", null);
+        Add("login_failed", "CORP\\alice", null);
+        Add("login_failed", "malice", null);
+        Add("host_update", "bob", bob.UserId);
+        Add("login_failed", "bob", null);
+        var controller = new LogForesight.Web.Controllers.Api.AuditController(_service);
+
+        List<string> Accounts(long? userId) => controller.Query(
+            from: null, to: null, userId: userId, actions: null, targetKind: null, result: null)
+            .Data!.Items.Select(i => i.Account).OrderBy(a => a, StringComparer.Ordinal).ToList();
+
+        Assert.Equal(new[] { "Alice", "CORP\\alice", "alice" }, Accounts(alice.UserId));
+        Assert.Equal(new[] { "bob", "bob" }, Accounts(bob.UserId));
+        Assert.Empty(Accounts(9999));
+        Assert.Equal(6, Accounts(null).Count);
+    }
+
     [Fact]
     public void Controller_excludeActions參數排除指定動作()
     {

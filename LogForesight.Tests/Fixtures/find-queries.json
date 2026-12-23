@@ -1,0 +1,38 @@
+[
+  {
+    "page": "records",
+    "sentence": "上週業務部 DB07 還沒處理的嚴重硬碟問題",
+    "reply": { "dates": "last_week", "hosts": ["DB07"], "groups": ["業務部"], "riskLevels": ["高"], "categories": ["Storage"], "statuses": ["open"] },
+    "query": "hostIds=4&groupIds=1&riskLevels=%E9%AB%98&categories=Storage&from=2026-12-14&to=2026-12-20&statuses=open&view=issue"
+  },
+  {
+    "page": "records",
+    "sentence": "已經逾期、還沒指派的 7031，來源 Service Control (SCM)!",
+    "reply": { "overdue": true, "unassigned": true, "eventId": 7031, "source": "Service Control (SCM)!" },
+    "query": "riskLevels=%E9%AB%98%2C%E4%B8%AD&from=2026-12-16&to=2026-12-22&eventId=7031&overdue=true&unassigned=true&source=Service+Control+%28SCM%29%21"
+  },
+  {
+    "page": "records",
+    "sentence": "10/5 每天的狀況",
+    "reply": { "from": "10/5", "to": "10/5", "view": "date" },
+    "query": "riskLevels=%E9%AB%98%2C%E4%B8%AD&from=2026-10-05&to=2026-10-05&view=date"
+  },
+  {
+    "page": "audit",
+    "sentence": "王小美上週登入失敗或登入幾次",
+    "reply": { "dates": "last_week", "account": "王小美", "actions": ["login_failed", "login"], "result": "Failed" },
+    "query": "from=2026-12-14&to=2026-12-20&userId=1&actions=login%2Clogin_failed&result=Failed"
+  },
+  {
+    "page": "audit",
+    "sentence": "從以前到現在的紀錄",
+    "reply": { "dates": "all" },
+    "query": "from=&to=&excludeActions=login%2Clogout"
+  },
+  {
+    "page": "audit",
+    "sentence": "昨天全部的紀錄，登入登出也要",
+    "reply": { "dates": "yesterday", "hideLogins": false },
+    "query": "from=2026-12-22&to=2026-12-22"
+  }
+]

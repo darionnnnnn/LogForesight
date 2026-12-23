@@ -95,6 +95,7 @@ public class AuditLogStore
                 From = _clock.LocalToday().AddDays(-DefaultRangeDays),
                 To = query.To,
                 UserId = query.UserId,
+                Account = query.Account,
                 Actions = query.Actions,
                 ExcludeActions = query.ExcludeActions,
                 TargetKind = query.TargetKind,
@@ -134,12 +135,18 @@ public class AuditLogStore
     /// <summary>清除超過保留天數的稽核紀錄，回傳刪除筆數（docs/archive/HISTORY.md P0-3）</summary>
     public int Prune(int retentionDays) => _log.Prune(_clock.LocalToday().AddDays(-retentionDays));
 
+    /// <summary>沒有使用者編號、但輸入的帳號就是這個人（不分大小寫，前面可帶「網域\\」）</summary>
+    private static bool IsUnresolvedEntryOf(AuditEntry entry, string? account) =>
+        entry.UserId == null && !string.IsNullOrEmpty(account) &&
+        (string.Equals(entry.Account, account, StringComparison.OrdinalIgnoreCase) ||
+         entry.Account.EndsWith("\\" + account, StringComparison.OrdinalIgnoreCase));
+
     private static bool Matches(AuditEntry entry, AuditQuery query)
     {
         if (!string.IsNullOrEmpty(query.TargetId) && !string.Equals(entry.TargetId, query.TargetId, StringComparison.OrdinalIgnoreCase)) return false;
         if (query.From.HasValue && entry.OccurredAt < query.From.Value) return false;
         if (query.To.HasValue && entry.OccurredAt > query.To.Value) return false;
-        if (query.UserId.HasValue && entry.UserId != query.UserId.Value) return false;
+        if (query.UserId.HasValue && entry.UserId != query.UserId.Value && !IsUnresolvedEntryOf(entry, query.Account)) return false;
         if (query.Result.HasValue && entry.Result != query.Result.Value) return false;
         if (!string.IsNullOrEmpty(query.TargetKind) &&
             !string.Equals(entry.TargetKind, query.TargetKind, StringComparison.OrdinalIgnoreCase)) return false;

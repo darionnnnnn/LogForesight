@@ -43,8 +43,8 @@ const form = document.getElementById('filter-form');
 const listContainer = document.getElementById('record-list');
 
 let currentView = 'detail';
-/** 頁面載入時的查詢字串：熱度格下鑽提醒要看它（首次查詢會改寫網址、拿掉辨識參數） */
-const arrivalSearch = location.search;
+/** 頁面載入（或整組套用條件）時的查詢字串：熱度格下鑽提醒要看它（首次查詢會改寫網址、拿掉辨識參數） */
+let arrivalSearch = location.search;
 let currentPage = 1;
 let pageSize = loadPageSize('records');
 // 表頭排序：key 隨視角而異（明細 date/host/risk；依主機 host/highRisk/...；依日期 date/hostCount/...），
@@ -185,16 +185,22 @@ function updateAiSummaryButton() {
  * （不受 query= 搜尋的 20 筆上限），下鑽連結（例如報表的主機排行）才能正確還原成 chip。
  */
 async function resolveSelectedHostsFromUrl() {
-    const params = new URLSearchParams(location.search);
-    const csv = params.get('hostIds');
-    if (!csv) return;
-
-    try {
-        const result = await api.get(`/api/hosts?ids=${encodeURIComponent(csv)}`, { silent: true });
-        for (const host of result.items) selectedHosts.set(String(host.hostId), host.hostName);
-    } catch {
-        // 解析失敗就不顯示 chip；篩選條件本身仍在 URL 上，重新查詢不受影響
+    const query = location.search;
+    const csv = new URLSearchParams(query).get('hostIds');
+    let hosts = [];
+    if (csv) {
+        try {
+            const result = await api.get(`/api/hosts?ids=${encodeURIComponent(csv)}`, { silent: true });
+            hosts = result.items.map(host => [String(host.hostId), host.hostName]);
+        } catch {
+            // 名稱查不到時以編號顯示：丟掉的話，這次查詢會悄悄變成全部主機
+            hosts = splitCsv(csv).map(id => [id, `主機 #${id}`]);
+        }
     }
+    // 等名稱的期間又套用了另一組條件：這份已經不是目前網址的主機
+    if (location.search !== query) return;
+    selectedHosts.clear();
+    for (const [id, name] of hosts) selectedHosts.set(id, name);
     renderHostChips();
 }
 
@@ -334,6 +340,26 @@ function setupMoreFilters() {
     return refresh;
 }
 
+const applyGuard = createSeqGuard();
+
+/**
+ * 以查詢字串（不含問號，參數名與本頁網址相同）整組取代目前的條件並重新查詢；沒帶到的條件回到本頁預設。
+ * 條件的還原只有「網址 → 表單」這一份，與重新整理、開啟連結走同一條路，三者的結果才會一致。
+ */
+export async function applyQuery(query) {
+    const seq = applyGuard.next();
+    history.replaceState(null, '', query ? `?${query}` : location.pathname);
+    arrivalSearch = location.search;
+    document.getElementById('filter-host-search').value = '';
+    applyUrlToForm();
+    setChips('filter-group-chips', 'group', [...activeGroupIds]);
+    refreshMoreFilters();
+    updateAiSummaryButton();
+    await resolveSelectedHostsFromUrl();
+    // 連續套用時只由最後一次查詢：前一次的主機名稱晚到，不能用它的時機把還沒填好的條件送出去
+    if (applyGuard.isCurrent(seq)) await search();
+}
+
 /** URL → 表單／chip。下鑽進來的連結帶著條件，畫面必須反映它們 */
 function applyUrlToForm() {
     const params = new URLSearchParams(location.search);
@@ -348,6 +374,7 @@ function applyUrlToForm() {
     document.getElementById('filter-to').value = params.get('to') ?? today();
     document.getElementById('filter-event-id').value = params.get('eventId') ?? '';
     document.getElementById('filter-source').value = params.get('source') ?? '';
+    activeGroupIds.clear();
     for (const id of splitCsv(params.get('groupIds'))) activeGroupIds.add(id);
 
     // 預設視角（§10）：URL 完全沒有查詢參數（從側欄直接進頁）→ 依問題；帶任何參數（下鑽連結
@@ -371,7 +398,9 @@ function splitCsv(csv) {
 function setChips(containerId, attr, values) {
     const wanted = new Set(values);
     for (const btn of document.querySelectorAll(`#${containerId} [data-${attr}]`)) {
-        btn.classList.toggle('active', wanted.has(btn.dataset[attr]));
+        const active = wanted.has(btn.dataset[attr]);
+        btn.classList.toggle('active', active);
+        if (btn.getAttribute('aria-pressed') !== null) btn.setAttribute('aria-pressed', String(active));
     }
 }
 

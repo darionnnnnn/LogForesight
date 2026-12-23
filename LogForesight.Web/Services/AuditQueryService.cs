@@ -1,3 +1,4 @@
+using LogForesight.Web.Auth;
 using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Services;
@@ -18,10 +19,13 @@ public class AuditQueryService
 
     public AuditPageDto Query(AuditQuery query)
     {
+        var users = _users.GetAll();
+        if (query.UserId is { } userId)
+            query.Account = users.FirstOrDefault(u => u.UserId == userId) is { } user ? AccountNames.Canonical(user.Account) : null;
         var result = _store.Query(query);
 
         // 一次載入做字典（docs/archive/FEEDBACK-8-PLAN.md #6）：單頁筆數有限，不必逐筆查
-        var byAccount = _users.GetAll().ToDictionary(u => u.Account, u => _displayNameService.Of(u.DisplayName), StringComparer.OrdinalIgnoreCase);
+        var byAccount = users.ToDictionary(u => u.Account, u => _displayNameService.Of(u.DisplayName), StringComparer.OrdinalIgnoreCase);
 
         return new AuditPageDto
         {
@@ -35,8 +39,8 @@ public class AuditQueryService
 
     public Dictionary<string, string> GetActionNames() => new(ActionNames);
 
-    /// <summary>供 AuditActionNamesTests 對照 AuditActions 常數（守門：新增動作常數必須同時補中文名）</summary>
-    internal static IReadOnlyDictionary<string, string> ActionNamesForTest => ActionNames;
+    /// <summary>動作代碼對中文名，「找資料」的條件清單由它產生（新增動作常數必須同時補中文名，由 AuditActionNamesTests 守門）</summary>
+    public static IReadOnlyDictionary<string, string> ActionNameMap => ActionNames;
 
     /// <summary>
     /// 動作代碼 → 中文。放在後端而不是前端：動作代碼由後端定義，

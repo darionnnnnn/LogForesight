@@ -226,6 +226,13 @@ public class AuditQuery
     public DateTime? From { get; set; }
     public DateTime? To { get; set; }
     public long? UserId { get; set; }
+
+    /// <summary>
+    /// <see cref="UserId"/> 對應的帳號。密碼錯誤時還不知道是誰、只記得下輸入的帳號（列上沒有使用者編號），
+    /// 帶了它這類紀錄才算在同一個人名下；不含網域前綴，只搭配 <see cref="UserId"/> 使用。
+    /// </summary>
+    public string? Account { get; set; }
+
     public List<string>? Actions { get; set; }
 
     /// <summary>要排除的動作代碼；有指定 <see cref="Actions"/> 時不套用（以指定的動作為準）</summary>
