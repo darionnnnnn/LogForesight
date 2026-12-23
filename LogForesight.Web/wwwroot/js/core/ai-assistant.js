@@ -91,7 +91,8 @@ function createShell(store, pageCode, capabilities, canFind) {
     let runHintLoaded = false;
     let pageKey = null;                         // 目前條件的「問這頁」串
     let blockedText = null;
-    let shownView = null;                       // 上次畫的是哪一串、到哪一則
+    let shownView = null;                       // 上次畫的是哪幾串、各到哪一則
+    let latestNode = null;                      // 最新的一則，捲動從這裡看起
     // 不屬於目前條件、但這次載入中看得到的「問這頁」串：換條件前的、換頁時還在等或還沒看的
     const earlierKeys = new Set();
     const appliedHere = new Set();              // 這次載入中帶入或還原過的找資料訊息
@@ -411,17 +412,19 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     // ── 畫面 ─────────────────────────────────────────────────────────────
 
-    /** 還是同一串、沒有新的一則，就留在讀到的地方；否則從最新一則看起 */
+    /** 畫面上的對話沒有變，就留在讀到的地方；否則從最新一則看起 */
     function render({ fresh = null, greet = false } = {}) {
         const active = activeMode();
         const reading = ui.messages.scrollTop;
         const thread = currentThread();
         const earlier = active === 'page' ? earlierThreads() : [];
-        const waitingHere = !!state.pending && [thread, ...earlier].some(t => t?.key === state.pending.key);
+        const shown = [...earlier, thread].filter(Boolean);
+        const waitingHere = shown.some(t => t.key === state.pending?.key);
         const readOnly = active === 'page' && !page.askPage;   // 換頁前問的，這一頁沒有「問這頁」
         const block = active === 'page' && !readOnly ? blocked() : null;
 
-        if (isShown()) for (const t of [thread, ...earlier]) if (t) t.unread = false;
+        const newest = fresh ?? shown.find(t => t.unread)?.messages.at(-1);
+        if (isShown()) for (const t of shown) t.unread = false;
 
         // 按鈕只建一次：重建會讓剛按下的那顆失去鍵盤焦點
         const modes = availableModes();
@@ -442,23 +445,23 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.clear.disabled = waitingHere;
 
         renderFocusView(active === 'page' && !readOnly && !block, waitingHere, thread);
-        const freshNode = renderMessages({ thread, earlier, active, fresh, greet, block, readOnly });
+        renderMessages({ thread, earlier, active, fresh, newest, greet, block, readOnly });
 
         ui.status.classList.toggle('d-none', !state.pending);
         ui.form.classList.toggle('d-none', !!block || readOnly);
         ui.input.placeholder = (active === 'page' && page.placeholder) || MODES[active].placeholder;
         ui.input.disabled = !!state.pending;
         ui.send.disabled = !!state.pending;
-        const view = JSON.stringify([threadKey(active), !!block, waitingHere, [...earlier, thread].map(t => t?.messages.length)]);
+        const view = JSON.stringify([!!block, waitingHere, shown.map(t => [t.key, t.messages.length])]);
         if (view === shownView) ui.messages.scrollTop = reading;
-        else scrollToLatest(freshNode);
+        else scrollToLatest();
         shownView = view;
     }
 
     /** 回答比面板長時從開頭讀起；自己問的看最下面，等待與沒有回覆的說明在那裡 */
-    function scrollToLatest(freshNode = null) {
-        const node = freshNode ?? ui.messages.lastElementChild;
-        ui.messages.scrollTop = node.classList.contains('lf-ai__message--mine') ? ui.messages.scrollHeight : node.offsetTop;
+    function scrollToLatest() {
+        const mine = latestNode.classList.contains('lf-ai__message--mine');
+        ui.messages.scrollTop = mine ? ui.messages.scrollHeight : latestNode.offsetTop;
     }
 
     function renderFocusView(show, locked, thread) {
@@ -478,9 +481,9 @@ function createShell(store, pageCode, capabilities, canFind) {
         focusView.update({ items: thread?.focus ?? looseFocus, locked });
     }
 
-    function renderMessages({ thread, earlier, active, fresh, greet, block, readOnly }) {
+    function renderMessages({ thread, earlier, active, fresh, newest, greet, block, readOnly }) {
         const nodes = [];
-        let freshNode = null;
+        latestNode = null;
         // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到
         const onNavigate = () => { if (media.matches) setOpen(false); };
         const append = source => {
@@ -494,7 +497,7 @@ function createShell(store, pageCode, capabilities, canFind) {
                     onNavigate
                 });
                 nodes.push(node);
-                if (message === fresh) freshNode = node;
+                if (message === newest) latestNode = node;
             }
             if (source.key === state.pending?.key) nodes.push(renderThinking());
         };
@@ -515,7 +518,7 @@ function createShell(store, pageCode, capabilities, canFind) {
             nodes.push(roleText('lf-ai__intro', MODES[active].intro), promptList(active, greet));
         }
         ui.messages.replaceChildren(...nodes);
-        return freshNode;
+        latestNode ??= nodes.at(-1);   // 剛到的、還沒看的那則後面，可能還接著依目前條件的一串
     }
 
     /** 預設提問：點了直接送出 */

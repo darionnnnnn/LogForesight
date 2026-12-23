@@ -296,7 +296,7 @@ const cases = {
         assert.equal(threads()[0].unread, false, '看到了就記下來，換頁後不再當成新的');
     },
 
-    // 照著回答的步驟一項項點篩選：換條件只換「問這頁」的對話，正在讀的操作說明不能跳走
+    // 照著回答的步驟一項項點篩選：正在讀的還在畫面上，就不能跳走
     async changingConditionsKeepsReadingPlace() {
         const query = { value: 'view=issue' };
         const page = await openPage({ register: recordsPage(query) });
@@ -308,10 +308,17 @@ const cases = {
         page.handle.refresh();
         assert.equal(page.messages.scrollTop, 40);
         page.tab('問這頁');
+        await askAndAnswer(page, '低風險的有幾筆');
         page.messages.scrollTop = 40;
         query.value = 'view=issue&risks=High';
         page.handle.refresh();
-        assert.equal(page.messages.scrollTop, page.messages.lastElementChild.offsetTop, '對話換了一串，從最新的看起');
+        assert(textOf(page.messages).includes('依先前的條件'));
+        assert.equal(page.messages.scrollTop, 40, '「問這頁」也一樣');
+        await askAndAnswer(page, '高風險的有幾筆');
+        page.messages.scrollTop = 40;
+        query.value = 'view=issue&risks=Low';
+        page.handle.refresh();
+        assert.equal(page.messages.scrollTop, page.bubbles.at(-1).offsetTop, '換回問過的條件，從那一串的最後一則看起');
     },
 
     // 等待中收起去做別的事是主要用法：回覆比面板長時停在最底，就得自己往上捲才讀得到開頭
@@ -334,6 +341,14 @@ const cases = {
         page.tab('問這頁');
         startsAtLastReply(page, '看別的分頁時到的');
         startsAtLastReply(await openPage({ register: recordsPage() }), '換頁後接著看');
+        const fourth = await page.ask('最後一題');
+        page.toggle.click();
+        fourth.resolve({ text: '第四題的回答' });
+        await tick();
+        const next = await openPage({ script: 'reports', register: recordsPage({ value: 'days=7' }) });
+        next.open();
+        assert(textOf(next.messages).includes('以下依目前的條件'), '前提：回答後面還有這一頁的預設提問');
+        startsAtLastReply(next, '還沒看就換頁');
     },
 
     async replyForAnotherTabKeepsReadingPlace() {
