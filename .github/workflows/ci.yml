@@ -1,11 +1,11 @@
 name: CI
 
-# 最低限度：每次提交測試必跑（docs/OPS-HARDENING-PLAN.md P1-4）。單人開發，
-# 先求建置與測試不紅字即可，不上完整 pipeline（linting/覆蓋率等留待有需要再加）。
+# 每一輪併入 dev 時跑一次，結果確認後才刪該輪分支（CLAUDE.md「分支流程」）；
+# 開發分支與 master 的推送不跑，開發中以本機測試為準。
+# 只求建置與測試不紅字，不上完整 pipeline（linting/覆蓋率等留待有需要再加）。
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [dev]
 
 permissions:
   contents: read
