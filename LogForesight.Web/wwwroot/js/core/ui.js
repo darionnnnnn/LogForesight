@@ -23,7 +23,7 @@ import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
 import { safeStorage } from './storage.js';
 import { createSeqGuard } from './async-guards.js';
-import { fadeIn, reveal, scrollToTop } from './motion.js';
+import { fadeIn, reveal, scrollToTop, userHasActed } from './motion.js';
 import { compareText } from './collation.js';
 import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
 import { setFieldError, clearFieldError } from './field-errors.js';
@@ -333,6 +333,7 @@ export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
         const btn = event.target;
         if (!btn?.dataset?.tab) return;
         apply(btn, { updateHash: true });
+        if (userHasActed()) fadeIn(panelFor(btn.dataset.tab));
     });
 
     const show = name => {

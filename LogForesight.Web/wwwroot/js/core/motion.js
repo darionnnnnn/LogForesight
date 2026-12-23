@@ -28,6 +28,9 @@ export function scrollToTop() {
     window.scrollTo({ top: 0, behavior: scrollBehavior() });
 }
 
+/** 使用者操作過頁面了嗎：進頁套用初始狀態時不加過渡 */
+export const userHasActed = () => globalThis.navigator?.userActivation?.hasBeenActive !== false;
+
 /**
  * 顯示或隱藏一塊內容並帶過渡。d-none 在呼叫當下就切換，讀狀態的程式與測試不必等動畫。
  * 不加過渡的情況：使用者還沒操作過頁面（進頁套用初始狀態）、還沒掛上頁面或所在的容器
@@ -36,8 +39,7 @@ export function scrollToTop() {
 export function reveal(target, show) {
     if (!target || target.classList.contains('d-none') === !show) return;
     const container = target.parentElement;
-    if (globalThis.navigator?.userActivation?.hasBeenActive !== false
-        && container && container.checkVisibility?.() !== false) {
+    if (userHasActed() && container && container.checkVisibility?.() !== false) {
         target.classList.add(REVEAL_CLASS);
         target.ontransitionend = event => {
             if (event.target !== target || event.propertyName !== 'opacity') return;

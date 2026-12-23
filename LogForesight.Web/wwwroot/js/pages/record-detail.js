@@ -1589,11 +1589,12 @@ function issueCell(issue) {
         wrap.appendChild(collapsibleText(text));
     }
 
-    // 時段是這一組事件在當日最早到最晚出現的時間（不是來源提供的時間）——口徑放在 title，來源實際時間在佐證的來源觀測區
+    // 時段是這一組事件在當日最早到最晚出現的時間（不是來源提供的時間）——直接寫出口徑，觸控裝置才看得到；來源實際時間在佐證的來源觀測區
     const period = document.createElement('span');
     period.className = 'text-nowrap';
-    period.textContent = `${issue.firstSeen}–${issue.lastSeen}`;
-    period.title = '這組事件當天最早與最晚出現的時間；來源實際提供的時間請看佐證裡的來源觀測';
+    period.textContent = issue.firstSeen === issue.lastSeen
+        ? `出現於 ${issue.firstSeen}`
+        : `最早 ${issue.firstSeen}、最晚 ${issue.lastSeen}`;
     const meta = metaLine([
         `${formatNumber(issue.count)} 次`,
         period,

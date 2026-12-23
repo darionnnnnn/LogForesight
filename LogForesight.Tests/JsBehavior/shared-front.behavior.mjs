@@ -641,6 +641,20 @@ const cases = {
         expectEqual(env.panels[1].getAttribute('aria-labelledby'), env.buttons[1].id, '面板標籤指向目前頁籤');
         expectEqual(changes.join(','), 'b', 'onChange');
         expectEqual(env.replaced.join(','), '#b', 'replaceState 同步 hash');
+        expectEqual(env.panels[1].classList.contains('lf-enter'), true, '換上的面板淡入');
+    },
+
+    進頁套用網址的頁籤時面板不淡入() {
+        const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+        Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userActivation: { hasBeenActive: false } } });
+        try {
+            const env = makeTabsEnv({ names: ['a', 'b'], hash: '#b' });
+            ui.bindTabs(env.tabsEl, { hash: true });
+            expectEqual(env.panels[1].classList.contains('d-none'), false, '切到 b');
+            expectEqual(env.panels[1].classList.contains('lf-enter'), false, '使用者還沒操作，不淡入');
+        } finally {
+            Object.defineProperty(globalThis, 'navigator', before);
+        }
     },
 
     網址hash指到頁籤時開啟對應頁籤() {

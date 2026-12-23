@@ -7438,5 +7438,134 @@
     "allowConsole": [
       "connect-src"
     ]
+  },
+  {
+    "name": "動態-頁籤內容淡入-群組",
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "path": "/admin/groups",
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const links = [...document.querySelectorAll('#group-tabs [data-tab]')].filter(x => x.checkVisibility()); const now = links.find(x => x.classList.contains('active')); const target = links.find(x => x !== now && x.dataset.tab !== now.dataset.tab); target.click(); await wait(60); const panel = document.getElementById(target.getAttribute('aria-controls')); if (!panel.getAnimations().some(a => a.animationName === 'lf-fade-in')) return '「' + target.textContent.trim() + '」的內容直接換上，沒有淡入'; await wait(500); if (panel.classList.contains('lf-enter') || getComputedStyle(panel).opacity !== '1') return '淡入後沒有收乾淨'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-頁籤內容淡入-規則維護",
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "path": "/admin/rules",
+    "steps": [
+      {
+        "waitFor": "#rule-tabs"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const links = [...document.querySelectorAll('#rule-tabs [data-tab]')].filter(x => x.checkVisibility()); const now = links.find(x => x.classList.contains('active')); const target = links.find(x => x !== now && x.dataset.tab !== now.dataset.tab); target.click(); await wait(60); const panel = document.getElementById(target.getAttribute('aria-controls')); if (!panel.getAnimations().some(a => a.animationName === 'lf-fade-in')) return '「' + target.textContent.trim() + '」的內容直接換上，沒有淡入'; await wait(500); if (panel.classList.contains('lf-enter') || getComputedStyle(panel).opacity !== '1') return '淡入後沒有收乾淨'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-頁籤內容淡入-設定",
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "path": "/admin/settings",
+    "steps": [
+      {
+        "waitFor": "#settings-tabs"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const links = [...document.querySelectorAll('#settings-tabs [data-tab]')].filter(x => x.checkVisibility()); const now = links.find(x => x.classList.contains('active')); const target = links.find(x => x !== now && x.dataset.tab !== now.dataset.tab); target.click(); await wait(60); const panel = document.getElementById(target.getAttribute('aria-controls')); if (!panel.getAnimations().some(a => a.animationName === 'lf-fade-in')) return '「' + target.textContent.trim() + '」的內容直接換上，沒有淡入'; await wait(500); if (panel.classList.contains('lf-enter') || getComputedStyle(panel).opacity !== '1') return '淡入後沒有收乾淨'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-警示條-登入失敗",
+    "path": "/login",
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "allowStatus": [
+      401
+    ],
+    "allowConsole": [
+      "401"
+    ],
+    "steps": [
+      {
+        "evalAssert": "const inputs = [...document.querySelectorAll('#lf-login-form input')].filter(x => ['text', 'password'].includes(x.type)); for (const x of inputs) { x.value = 'no-such-user'; x.dispatchEvent(new Event('input', { bubbles: true })); } const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const box = document.querySelector('#login-error'); let moved = false; document.querySelector('#login-submit').click(); for (let i = 0; i < 100 && !box.checkVisibility(); i++) await wait(20); if (!box.checkVisibility()) return '登入失敗沒有出現訊息'; moved = box.getAnimations().length > 0; if (!moved) return '訊息直接跳出來，沒有過程'; await wait(500); const cs = getComputedStyle(box); return cs.opacity === '1' && cs.overflow !== 'clip' ? null : '出現後仍被裁切'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-警示條-重跑方式說明",
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "path": "/runs",
+    "steps": [
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '立即執行').click(); await wait(700); const mode = document.querySelector('#run-now-rerun-mode'), box = document.querySelector('#run-now-rerun-warning'); const pick = v => { mode.value = v; mode.dispatchEvent(new Event('change', { bubbles: true })); }; const other = [...mode.options].map(o => o.value).find(v => v !== 'None'); if (box.checkVisibility()) return '還沒選重跑方式就有警示'; pick(other); await wait(60); if (!box.checkVisibility() || !box.textContent.trim()) return '選了重跑方式沒有出現警示'; if (!box.getAnimations().length) return '警示直接跳出來'; await wait(450); pick('None'); await wait(40); if (!box.getAnimations().length) return '警示直接消失'; await wait(450); return box.checkVisibility() ? '改回不重跑後警示還在' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-警示條-關閉提醒",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "patchApi": {
+          "/api/admin/setup/status": {
+            "allSettled": false,
+            "steps": [
+              {
+                "id": "ai",
+                "title": "AI 服務",
+                "done": false,
+                "skipped": false
+              }
+            ]
+          },
+          "/api/me/setup-guide": {
+            "hidden": false
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#lf-alerts-summary .lf-disclosure"
+      },
+      {
+        "click": "#lf-alerts-summary .lf-disclosure"
+      },
+      {
+        "waitFor": ".lf-setup-bar"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const bar = document.querySelector('.lf-setup-bar'); bar.querySelector('.btn-close').click(); await wait(50); if (!bar.isConnected || !bar.getAnimations().length) return '提醒列直接消失，下面的內容往上跳'; await wait(500); if (document.querySelector('.lf-setup-bar')) return '收合完沒有移除'; return null; })();"
+      }
+    ]
   }
 ]

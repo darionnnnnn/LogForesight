@@ -7,7 +7,7 @@ import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { safeSession } from '../core/storage.js';
-import { flash, reveal, scrollToElement } from '../core/motion.js';
+import { fadeIn, flash, reveal, scrollToElement } from '../core/motion.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 import { rangeProblem } from '../core/date-range.js';
 import {
@@ -391,6 +391,7 @@ function renderSelectedBackfillPreview(preview) {
     note.textContent = preview.hasTargets ? (preview.message || '檢查範圍後，按「確認並開始補值」才會送出請求。') : (preview.message || '此範圍沒有可補值目標，不會啟動回填。');
     box.appendChild(note);
     root.appendChild(box);
+    fadeIn(box);
     document.getElementById('prtg-selected-backfill-start').disabled = !preview.hasTargets;
 }
 
