@@ -58,6 +58,16 @@ public sealed partial class MotionGuardUiTests
         Assert.Contains("--lf-transition: var(--lf-motion-fast) ease;", css, StringComparison.Ordinal);
     }
 
+    private static bool BypassesMotionModule(string js) =>
+        Regex.IsMatch(js, @"behavior:[^,}]*smooth") || js.Contains("lf-focus-flash", StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("card.scrollIntoView({ behavior: 'smooth', block: 'start' });", true)]
+    [InlineData("card.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });", true)]
+    [InlineData("row.classList.add('lf-focus-flash');", true)]
+    [InlineData("card.scrollIntoView({ block: 'nearest' });", false)]
+    public void 繞過動態出口的寫法認得出來(string js, bool expected) => Assert.Equal(expected, BypassesMotionModule(js));
+
     [Fact]
     public void 平滑捲動與閃一下只走共用出口()
     {
@@ -65,7 +75,7 @@ public sealed partial class MotionGuardUiTests
         var hits = Directory.GetFiles(js, "*.js", SearchOption.AllDirectories)
             .Where(file => Path.GetRelativePath(js, file).Replace('\\', '/') != "core/motion.js")
             .Where(file => File.ReadAllText(file, Encoding.UTF8) is var text &&
-                (Regex.IsMatch(text, @"behavior:[^,}]*smooth") || text.Contains("lf-focus-flash", StringComparison.Ordinal)))
+                BypassesMotionModule(text))
             .Select(file => Path.GetRelativePath(js, file)).ToList();
         Assert.True(hits.Count == 0, "捲到定點用 scrollToElement／scrollToTop、定位提示用 flash（core/motion.js），才會遵守減少動態：\n" + string.Join("\n", hits));
     }

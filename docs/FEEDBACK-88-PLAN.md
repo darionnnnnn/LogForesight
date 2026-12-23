@@ -136,7 +136,7 @@
 | 問題負責 `issue-owners.js` | 手動輸入欄、結論欄位 |
 | 規則 `rules.js` | 切換比對方式與範圍後出現的欄位組 |
 | 使用者、群組 | 單筆／批次、加入／移除模式切換 |
-| 設定、初始設定、登入 | 換 AI 供應商後的欄位組、登入密碼欄 |
+| 設定、初始設定 | 換 AI 供應商後的欄位組（登入頁密碼欄與 PRTG 指派主機搜尋欄在顯示前就決定好，沒有「切換」這個動作，維持瞬間） |
 | 排程作業 | 立即執行的範圍欄位 |
 | NetIQ 匯入精靈 | 步驟切換 |
 | PRTG | 認證方式切換後的欄位組、指派主機的搜尋欄 |
@@ -520,3 +520,24 @@ D 到 G 的驗收都要看得到「送給 AI 的是什麼」並控制它多久�
 | E2 | Opus 代理實作，主代理驗收 | 完成 | 交辦單備料 18 例；真路由：處理人的提示只有單上的主機、不是處理人回 403 且沒有問 AI；突變「拿掉可見成員過濾」轉紅；處理人手機與電腦寬度各一次真實來回 | 預設 3 台、每台 3 個成員、每成員 5 筆過去紀錄皆為暫定 |
 | E3、E4 | Opus 代理實作，主代理驗收並接前端 | 完成 | 真路由擷取提示：受限者三頁皆無未授權主機、總數與同條件清單 API 相同、換 AI 回覆依據不變；突變「總數改用截斷筆數」轉紅；真瀏覽器「問這頁-」四情境 6 格為 0，既有詢問 AI、找資料、派工情境 80 格為 0 | 問題查詢預設就是「依問題」，其他視角預設開「問操作」、點「問這頁」才看到說明；翻頁不算換條件；`docs/BACKLOG.md` 該條縮成只剩「AI 歸納」 |
 | E6 | 主代理 | 完成，用詞待使用者確認 | 每頁每個角色至少 2 句、有問這頁的各 2～3 句、問操作每句都選得到該頁章節 | 全部集中在 `core/ai-prompts.js`，改用詞只看這一份；選段對不上的四句已換掉 |
+| B0～B4 | 主代理 | 實作與驗收完成，**尚未併入本輪分支** | 視窗 10 個、元件 31 個情境全為 0；前端定向 2,377 例；前端行為 1,183 例 | 並排稿已交使用者，等確認後才併入；程式在本機分支 `r88/skin` |
+| H1 | Sonnet 代理寫說明書，主代理寫規格並驗收 | 完成 | 說明書、用詞、現行文件守門 915 例 | 交辦逾期的口徑一併分清「我的交辦」與儀表板 |
+| 補測 | Opus 代理唯讀核對，主代理補齊 | 完成 | 新增 19 個情境全為 0：其餘條件欄位、收合後 Tab 走不到、進頁不動、換頁接回答、AI 沒有回覆時重送、從儀表板帶條件到問題查詢 | 救援帳號原本在每頁都看得到「找資料」但一定被拒，改為只在稽核頁出現；NetIQ 匯入精靈以替換過的掃描結果驗證步驟切換 |
+| H3 畫面 | 主代理 | 完成 | 換裝後的整份情境五個寬度共 1,225 格，14 格有問題、集中在 5 個情境 | 全部是量測情境本身的問題：健康頁情境沒固定派工就緒資料；固定動作欄的判斷沒算入單行截斷；開關情境在過渡途中就量顏色；初始設定那格用的是修正前的建置。修正後重跑為 0，固定動作欄另以突變確認仍抓得到 |
+
+**跨頁帶條件與本頁套用**：同一句話在本頁套用時網址另有 `pageSize`，跨頁連結沒有，條件本身相同。
+
+**量測工具**：偵錯連接埠改由瀏覽器自配。原本隨機挑號，撞到別的程式開著的瀏覽器時會連過去。
+
+### 13.1 八題定案對照（H2）
+
+| # | 實作 | 測試 |
+|---|---|---|
+| Q1 | `ManualQuestionBriefer`；`AiQuestionsController` 只要求登入；舊端點移除 | `ManualQuestionBrieferTests`、`AiPromptAuthorizationHttpTests`；「實驗性」只在三頁由 `AiAssistantUiTests` 守門 |
+| Q2 | `core/ai-assistant-store.js`、登入頁清空 | `ai-assistant.behavior.mjs` 的 `conversationSurvivesNavigation`、`sixthThreadDropsOldest`、`anotherUserSeesNothing`、`loginPageClearsConversations`；「詢問AI-換頁還原不播動畫不搶焦點」 |
+| Q3 | 收起與換頁都接著等、進度文字、提示要求精簡 | 「詢問AI-送出後換頁接著等到回覆」「詢問AI-收起時回覆到達只輕彈一次」 |
+| Q4 | `AiQuestionQueue`、`AiRequestGate` 對話車道、健康頁計數 | `AiQuestionQueueTests`、`AiConversationLaneTests`、`AiRequestGateTests`、`HealthAndPerformanceTests` |
+| Q5 | 交辦單、每日分析、儀表板、報表、問題查詢五個備料；健康與排程附警示原因 | `WorkOrderAiBrieferTests`、`RecordDetailAiBrieferTests`、`PageQuestionBrieferTests`、`ManualQuestionBrieferTests`；「問這頁-」情境 |
+| Q6 | `FindQuestionBriefer`、`FindCatalogs`、`FindDates`、`core/ai-assistant-find.js` | `FindQuestionBrieferTests`、`FindDatesTests`、`FindCatalogGuardTests`、`FindSentenceTests`；「找資料-」情境 |
+| Q7 | `core/ai-prompts.js`；規則維護的 AI 草擬 | `AiPromptsTests`、`RuleDraftAiTests`、`RuleDraftBehaviorTests`；草擬情境。兩個暫緩項目依定案不做 |
+| Q8 | `core/motion.js`、`--lf-motion-*`、展開收合與載入的共用過程；元件換裝在 `r88/skin` 待併 | `MotionGuardUiTests`；「動態-」情境；換裝的「視窗-」「元件-」情境隨該分支併入 |

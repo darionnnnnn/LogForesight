@@ -114,6 +114,24 @@ const cases = {
         const viewer = await shown(['ViewAll']);
         assert(!viewer.includes('修好了，處理結果要怎麼更新？'), '只能檢視的人不引導他去回報');
         assert(viewer.length >= 2);
+
+        const dispatcherOnly = '沒人接的問題要怎麼派出去？';
+        const orders = async capabilities => {
+            const page = await openPage({ script: 'work-orders', capabilities });
+            page.open();
+            return buttonsOf(page.byClass('lf-ai__prompts')).map(textOf);
+        };
+        assert((await orders(['Assign'])).includes(dispatcherOnly));
+        assert(!(await orders(['Handle'])).includes(dispatcherOnly), '處理人不能派工，不引導他去問');
+    },
+
+    async rescueAccountFindsOnlyOnAudit() {
+        const page = await openPage({ script: 'health', isServerAdmin: true });
+        page.open();
+        assert.deepEqual(page.tabs(), ['問操作'], '救援帳號沒有業務資料，不給送出後必被拒絕的分頁');
+        const audit = await openPage({ script: 'audit', isServerAdmin: true });
+        audit.open();
+        assert(audit.tabs().includes('找資料'), '稽核紀錄它看得到');
     },
 
     async everyTabHasPromptsByDefault() {
@@ -424,6 +442,7 @@ const cases = {
         assert(page.toggle.classList.contains('has-unread'));
         assert(page.toggle.classList.contains('is-nudged'), '輕彈一次');
         assert(page.toggle.getAttribute('aria-label').includes('有新的回覆'));
+        assert.equal(page.live, 'AI 已回覆', '報讀軟體聽得到');
         page.toggle.fire('animationend');
         assert(!page.toggle.classList.contains('is-nudged'));
         const next = await openPage({ script: 'hosts' });
@@ -464,6 +483,7 @@ const cases = {
         await tick();
         assert(textOf(page.messages).includes('現在問的人比較多，請稍後再試'), '伺服器的說明原樣顯示');
         assert.equal(page.input.value, '怎麼轉派', '輸入框還有原問題');
+        assert.equal(page.live, 'AI 沒有回覆，可以重送', '報讀軟體聽得到');
         assert.equal(page.input.disabled, false);
         assert.equal(document.activeElement, page.input);
         page.messageButton('重送').click();
@@ -667,8 +687,8 @@ const cases = {
         const page = await openPage({ script: 'dashboard', base: '' });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, '某人上週做了什麼', { text: '', find: { page: 'audit', query: 'userId=3', applied: [] } });
-        assert.deepEqual(page.links().map(a => [textOf(a), a.href]), [['開啟稽核紀錄', '/audit?userId=3']]);
+        await askAndAnswer(page, '上週高風險', { text: '', find: { page: 'records', query: 'view=issue&risks=High', applied: [] } });
+        assert.deepEqual(page.links().map(a => [textOf(a), a.href]), [['開啟問題查詢', '/records?view=issue&risks=High']]);
         assert.equal(page.messageButton('還原'), null);
     },
 

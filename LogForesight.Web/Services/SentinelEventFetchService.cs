@@ -7,7 +7,7 @@ namespace LogForesight.Web.Services;
 public record LiveEventFetchResult(List<string> Messages);
 
 /// <summary>
-/// 詢問 AI（實驗性）詢問當下向 Sentinel 即時查詢現場事件（docs/archive/FEEDBACK-4-PLAN.md §5）。
+/// 詢問 AI 發問當下向 Sentinel 即時查詢現場事件（docs/archive/FEEDBACK-4-PLAN.md §5）。
 ///
 /// **確定性預取，不是 MCP**：查詢參數（IP＋EventId＋當日時間窗）完全由伺服器端從
 /// issueKey 推導，模型不參與「查什麼」的決策——理由見規劃文件 §5 的 MCP 評估：

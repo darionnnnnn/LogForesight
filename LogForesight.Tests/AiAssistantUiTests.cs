@@ -57,6 +57,22 @@ public class AiAssistantUiTests
         Assert.Empty(hits);
     }
 
+    /// <summary>只有儀表板、報表、問題查詢的「問這頁」是實驗性；別處再寫就是舊說法沒清乾淨</summary>
+    [Fact]
+    public void 實驗性只寫在外殼與三頁的說明()
+    {
+        var web = Path.Combine(Root(), "LogForesight.Web");
+        var files = new[] { "Views", Path.Combine("wwwroot", "js"), "HelpContent" }
+            .SelectMany(dir => Directory.GetFiles(Path.Combine(web, dir), "*.*", SearchOption.AllDirectories));
+        var hits = files.Where(file => File.ReadAllText(file).Contains("實驗性", StringComparison.Ordinal))
+            .Select(file => Path.GetFileName(file)!).OrderBy(name => name, StringComparer.Ordinal).ToList();
+        Assert.Equal(new[]
+        {
+            "02-dashboard.ai.md", "02-dashboard.md", "03-issues.ai.md", "03-issues.md", "15-reports.ai.md", "15-reports.md",
+            "24-whats-changed.ai.md", "24-whats-changed.md", "ai-assistant.js"
+        }, hits);
+    }
+
     [Fact]
     public void 對話的動畫只動transform與opacity()
     {
@@ -93,6 +109,7 @@ public class AiAssistantBehaviorTests
     [InlineData("promptsSendDirectly")]
     [InlineData("pagingKeepsConversation")]
     [InlineData("promptsFollowCapabilities")]
+    [InlineData("rescueAccountFindsOnlyOnAudit")]
     [InlineData("everyTabHasPromptsByDefault")]
     [InlineData("askManualAgainKeepsQuestion")]
     [InlineData("modalHidesAndRestores")]

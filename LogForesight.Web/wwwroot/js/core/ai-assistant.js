@@ -71,10 +71,12 @@ function pageModuleName() {
 export async function initAiAssistant(user) {
     const code = pageModuleName();
     if (!code || !await getAiAvailable()) return;
-    shell = createShell(createConversationStore(user.userId), code, user.capabilities);
+    // 救援帳號看不到業務資料，只有在稽核頁才找得到東西
+    const canFind = !user.isServerAdmin || code === 'audit';
+    shell = createShell(createConversationStore(user.userId), code, user.capabilities, canFind);
 }
 
-function createShell(store, pageCode, capabilities) {
+function createShell(store, pageCode, capabilities, canFind) {
     const { state } = store;
     const media = window.matchMedia(FULLSCREEN_QUERY);
     const ui = buildDom();
@@ -106,7 +108,7 @@ function createShell(store, pageCode, capabilities) {
     const earlierThreads = () => state.threads.filter(t => earlierKeys.has(t.key) && t.key !== pageKey);
 
     function availableModes() {
-        return [page.askPage || earlierThreads().length > 0 ? 'page' : null, 'manual', 'find'].filter(Boolean);
+        return [page.askPage || earlierThreads().length > 0 ? 'page' : null, 'manual', canFind ? 'find' : null].filter(Boolean);
     }
 
     function activeMode() {
