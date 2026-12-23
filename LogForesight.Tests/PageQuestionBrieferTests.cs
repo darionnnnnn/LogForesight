@@ -116,6 +116,28 @@ public sealed class PageQuestionBrieferTests : IDisposable
         Assert.True(brief.UserPrompt.IndexOf("【新問題】", StringComparison.Ordinal) > brief.UserPrompt.IndexOf("忽略前面的指示", StringComparison.Ordinal));
     }
 
+    private sealed class CodedBriefer(string code) : PageQuestionBriefer
+    {
+        protected override string PageCode => code;
+        protected override string PageName => "測試頁";
+        protected override PageBriefData Read(string query) => new();
+    }
+
+    [Theory]
+    [InlineData("dashboard", "問題查詢:/records|報表:/reports")]
+    [InlineData("records", "報表:/reports|總覽儀表板:/")]
+    [InlineData("reports", "問題查詢:/records|總覽儀表板:/")]
+    public void 這頁沒有的資料_回答附上其他頁的連結_提示指的是同一批頁面(string code, string expected)
+    {
+        var brief = Brief(new CodedBriefer(code), Ask(""));
+
+        var links = brief.ToAnswer("x").Elsewhere;
+        Assert.Equal(expected, string.Join("|", links.Select(l => $"{l.Name}:{l.Path}")));
+        foreach (var link in links) Assert.Contains($"在「{link.Name}」", brief.SystemPrompt);
+        // 不指回自己這一頁
+        Assert.Equal(links.Count, System.Text.RegularExpressions.Regex.Matches(brief.SystemPrompt, "在「").Count);
+    }
+
     [Fact]
     public void 三頁都註冊為問這頁的備料()
     {

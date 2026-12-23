@@ -31,16 +31,27 @@ public abstract class PageQuestionBriefer : IAiQuestionBriefer
     public Task<AiBrief> BriefAsync(AskAiRequest request, CancellationToken ct)
     {
         var (data, basis) = Read(request.Query).Render(DataMaxTokens);
+        var elsewhere = OtherPages().Select(p => new AiPageLinkDto { Name = p.Name, Path = p.Path }).ToList();
         return Task.FromResult(new AiBrief(SystemPrompt(), UserPrompt(data, request.Messages),
-            text => new AiAnswerDto { Text = text, Basis = basis }) { Label = $"ask-{PageCode}" });
+            text => new AiAnswerDto { Text = text, Basis = basis, Elsewhere = elsewhere }) { Label = $"ask-{PageCode}" });
     }
+
+    /// <summary>這頁答不出來時指引去的頁面，三頁所有登入者都開得了；提示裡的說法與回答下方的連結出自這一張表</summary>
+    private static readonly (string Code, string Name, string Path, string Holds)[] Pages =
+    {
+        ("records", "問題查詢", "/records", "單一主機或某一天的細節、處理人與處理狀態"),
+        ("reports", "報表", "/reports", "期間比較與處理成效"),
+        ("dashboard", "總覽儀表板", "/", "目前的整體狀況")
+    };
+
+    private IEnumerable<(string Code, string Name, string Path, string Holds)> OtherPages() => Pages.Where(p => p.Code != PageCode);
 
     private string SystemPrompt() =>
         $"你是維運分析助手，正在回答使用者對「{PageName}」這一頁的提問。" + PromptGuidelines.Language +
         "只能依據提供的資料回答。數字照抄，不要自行加總、相減、換算百分比，也不要推測原因或未來。" +
         "標示「前 N 筆」的清單只是排在最前面的幾筆，不是全部；總數以「共 N 筆」為準。" +
         "資料裡沒有的，直接回答「這頁沒有這項資料」，並說可以到哪一頁看：" +
-        "單一主機或某一天的細節、處理人與處理狀態在「問題查詢」；期間比較與處理成效在「報表」；目前的整體狀況在「總覽儀表板」。" +
+        string.Join("；", OtherPages().Select(p => $"{p.Holds}在「{p.Name}」")) + "。" +
         "先前對話裡的數字可能是換條件之前的，一律以這次提供的資料為準。" +
         "不要叫使用者呼叫 API、改程式或查資料庫。" + PromptDataFence.SystemNotice + AiPromptParts.PlainFormatRule;
 

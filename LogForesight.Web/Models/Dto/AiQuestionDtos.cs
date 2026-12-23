@@ -80,6 +80,9 @@ public class AiAnswerDto
     /// <summary>問操作：提供給 AI 的說明書章節，都是提問者看得到的</summary>
     public List<AiChapterDto> Chapters { get; set; } = new();
 
+    /// <summary>問這頁：這頁沒有的資料可以去看的頁面，由伺服器列出、與 AI 的文字無關</summary>
+    public List<AiPageLinkDto> Elsewhere { get; set; } = new();
+
     /// <summary>每日分析：這輪採用的焦點與來源（見 ChatFocusResolver）</summary>
     public List<AiChatFocusItemDto>? Focus { get; set; }
     public string? FocusSource { get; set; }
@@ -89,6 +92,14 @@ public class AiAnswerDto
 
     /// <summary>找資料：帶出的篩選條件；其他問法為 null</summary>
     public AiFindDto? Find { get; set; }
+}
+
+public class AiPageLinkDto
+{
+    /// <summary>選單上的頁面名稱</summary>
+    public string Name { get; set; } = string.Empty;
+    /// <summary>站內路徑（<c>/records</c>），前端經 <c>appUrl</c> 補上站台前綴</summary>
+    public string Path { get; set; } = string.Empty;
 }
 
 public class AiChapterDto

@@ -20,6 +20,7 @@ public class PermissionUnparsedRawBehaviorTests
     [InlineData("unparsedRowFallsBackToAlertTextThenNote")]
     [InlineData("parsedRowHasNoToggle")]
     [InlineData("confirmWorksAgainForNextRow")]
+    [InlineData("confirmSentOnceWhenPressedTwice")]
     [InlineData("confirmButtonKeepsNextRowsText")]
     public void 權限異動檢核頁的行為(string caseName)
     {

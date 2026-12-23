@@ -10,7 +10,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 問操作的備料（第 88 輪 D5、D6、E5）：斷言實際組出來的提示字串——看得到的章節、只附一輪問答、
+/// 問操作的備料：斷言實際組出來的提示字串——看得到的章節、只附一輪問答、
 /// 資料界線，以及系統健康／排程作業頁的警示原因只給看得到的人。
 /// </summary>
 [Collection("CryptoKeyState")]

@@ -68,6 +68,14 @@ const cases = {
         }
         assert.deepEqual(sent, ['/api/permission-changes/1/confirm', '/api/permission-changes/2/confirm']);
     },
+    // 成功後視窗還在淡出，連按兩下的第二下不能再送一次
+    async confirmSentOnceWhenPressedTwice() {
+        const { openConfirm, submit, sent } = confirmDialog();
+        openConfirm({ changeId: 1, hostName: 'A' }, 'authorized');
+        await submit();
+        await submit();
+        assert.deepEqual(sent, ['/api/permission-changes/1/confirm']);
+    },
     // 上一筆的清單還在重載就開下一筆：按鈕文字不能被換回上一筆的
     async confirmButtonKeepsNextRowsText() {
         let loaded;

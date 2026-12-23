@@ -35,14 +35,22 @@ function basisBlock(basis) {
     return element('div', '', disclosure(`依據的資料（${basis.length} 項）`, list), list);
 }
 
-function chapterBlock(chapters, onNavigate) {
-    return element('div', 'lf-ai__chapters', roleText('lf-text-label', '參考章節'), ...chapters.map(({ id, title }) => {
-        const link = element('a', 'lf-nav-item lf-nav-item--inline', icon('file-earmark-text'), ` ${title}`);
-        link.href = `${appUrl('/help/manual')}#${id}`;
+/** 回答下方的一排站內連結 */
+function linkBlock(label, iconName, links, onNavigate) {
+    return element('div', 'lf-ai__chapters', roleText('lf-text-label', label), ...links.map(({ text, href }) => {
+        const link = element('a', 'lf-nav-item lf-nav-item--inline', icon(iconName), ` ${text}`);
+        link.href = href;
         link.addEventListener('click', onNavigate);
         return link;
     }));
 }
+
+const chapterBlock = (chapters, onNavigate) => linkBlock('參考章節', 'file-earmark-text',
+    chapters.map(({ id, title }) => ({ text: title, href: `${appUrl('/help/manual')}#${id}` })), onNavigate);
+
+/** 這頁沒有的資料去哪裡看：由伺服器列出，AI 只會用文字說頁面名稱 */
+const elsewhereBlock = (pages, onNavigate) => linkBlock('這頁沒有的資料可以到', 'box-arrow-right',
+    pages.map(({ name, path }) => ({ text: name, href: appUrl(path) })), onNavigate);
 
 function userMessage(message, { resend, locked }) {
     const bubble = element('div', 'lf-ai__bubble lf-ai__bubble--mine lf-pre-wrap');
@@ -66,7 +74,8 @@ function answerMessage(message, { askManual, renderExtra, locked, onNavigate }) 
         message.truncated && roleText('lf-text-meta', '回答太長，後面被切斷了。可以把問題問得更小一點，或請 AI 接著說。'),
         ...(renderExtra?.(message) ?? []),
         message.basis?.length > 0 && basisBlock(message.basis),
-        message.chapters?.length > 0 && chapterBlock(message.chapters, onNavigate));
+        message.chapters?.length > 0 && chapterBlock(message.chapters, onNavigate),
+        message.elsewhere?.length > 0 && elsewhereBlock(message.elsewhere, onNavigate));
     const foot = element('div', 'lf-ai__foot', roleText('lf-text-meta', timeText(message.at)));
     if (askManual) foot.append(button('改用問操作再問一次', { disabled: locked, onClick: () => askManual(message.question) }));
     return element('div', 'lf-ai__message', bubble, foot);

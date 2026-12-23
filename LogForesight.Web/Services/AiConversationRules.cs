@@ -15,7 +15,7 @@ public static class AiConversationRules
 
     public static void Validate(List<ChatMessageDto> messages)
     {
-        if (messages.Count == 0) throw DomainException.Validation("對話內容不可為空。");
+        if (messages.Count == 0 || messages.Any(m => m is null)) throw DomainException.Validation("對話內容不可為空。");
 
         var userTurns = messages.Count(m => m.Role == "user");
         if (userTurns > MaxTurns) throw DomainException.Validation("對話已達 10 輪上限，請清除重來。");
