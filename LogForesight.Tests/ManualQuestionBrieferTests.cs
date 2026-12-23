@@ -64,6 +64,8 @@ public sealed class ManualQuestionBrieferTests : IDisposable
             Messages = turns.Select((t, i) => new ChatMessageDto { Role = i % 2 == 0 ? "user" : "assistant", Content = t }).ToList()
         }, CancellationToken.None);
 
+    private static List<string> ChapterIds(AiBrief brief) => brief.ToAnswer("x").Chapters.Select(c => c.Id).ToList();
+
     private IEnumerable<HelpSection> SectionsRequiring(string capability) => _content.Chapters
         .Where(c => c.Requires?.Contains(capability) == true)
         .SelectMany(_content.SectionsOf);
@@ -77,12 +79,11 @@ public sealed class ManualQuestionBrieferTests : IDisposable
 
         var handler = await Brief(UserRole.User, "rules", question);
         Assert.All(maintainOnly, s => Assert.DoesNotContain(s.Text, handler.UserPrompt));
-        Assert.DoesNotContain("規則維護", string.Join(",", handler.ToAnswer("x").ChapterIds));
 
         var admin = await Brief(UserRole.Admin, "rules", question);
         Assert.Contains(maintainOnly, s => admin.UserPrompt.Contains(s.Text));
-        Assert.Contains("rules", admin.ToAnswer("x").ChapterIds);
-        Assert.DoesNotContain("rules", handler.ToAnswer("x").ChapterIds);
+        Assert.Contains("rules", ChapterIds(admin));
+        Assert.DoesNotContain("rules", ChapterIds(handler));
     }
 
     [Fact]
@@ -92,7 +93,7 @@ public sealed class ManualQuestionBrieferTests : IDisposable
 
         Assert.Contains("## 頁面與權限", brief.UserPrompt);
         Assert.Contains("使用者目前所在頁面的說明章節是「", brief.UserPrompt);
-        Assert.Equal("handling", brief.ToAnswer("x").ChapterIds[0]);
+        Assert.Equal("handling", ChapterIds(brief)[0]);
     }
 
     [Fact]
@@ -132,18 +133,18 @@ public sealed class ManualQuestionBrieferTests : IDisposable
     }
 
     [Fact]
-    public async Task 回答帶章節代號_去重且照選取順序()
+    public async Task 回答帶章節_去重且照選取順序()
     {
         var brief = await Brief(UserRole.User, "handler-detail", "清單裡怎麼看不到我的單子");
 
-        var answer = brief.ToAnswer("  回答  ");
+        var answer = brief.ToAnswer("回答");
 
         Assert.Equal("回答", answer.Text);
         var expected = HelpSectionSelector.Select("清單裡怎麼看不到我的單子", null, "handler-detail",
                 _content.GetVisibleChapters(RoleCapabilityMap.For(UserRole.User)), _content.SectionsOf)
-            .Select(s => s.ChapterId).Distinct().ToList();
-        Assert.Equal(expected, answer.ChapterIds);
-        Assert.Equal("my-work", answer.ChapterIds[0]);
+            .Select(s => (s.ChapterId, s.ChapterTitle)).Distinct().ToList();
+        Assert.Equal(expected, answer.Chapters.Select(c => (c.Id, c.Title)));
+        Assert.Equal("my-work", answer.Chapters[0].Id);
     }
 
     [Theory]

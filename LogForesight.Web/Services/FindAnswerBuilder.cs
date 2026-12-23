@@ -1,13 +1,16 @@
 using System.Globalization;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Services;
 
 /// <summary>一個可以比對的名稱：主機（名稱、顯示名、IP）、群組或帳號（姓名、帳號）</summary>
-internal sealed record FindName(long Id, string Label, IReadOnlyList<string> Names);
+internal sealed record FindName(long Id, string Label, IReadOnlyList<string> Names)
+{
+    /// <summary>主機所屬的群組；群組與帳號沒有</summary>
+    public IReadOnlyCollection<long> GroupIds { get; init; } = Array.Empty<long>();
+}
 
 /// <summary>檢查回覆要用的純資料，備料當下以提問者的權限取好；不在裡面的主機、群組、帳號一律比對不到</summary>
 internal sealed record FindScope(
@@ -38,8 +41,6 @@ internal sealed class FindAnswerBuilder
     private readonly List<AiFindChoiceDto> _choices = new();
     private string? _choiceLabel;
     private string? _choiceNote;
-    private int _accepted;
-    private int _skipped;
 
     private FindAnswerBuilder(FindCatalog catalog, FindScope scope, string sentence, IReadOnlyDictionary<string, JsonElement> reply)
     {
@@ -56,11 +57,11 @@ internal sealed class FindAnswerBuilder
         // 空物件是「沒有提到任何條件」，但只在它就是整份回覆時採信；夾在其他文字裡的 {} 不是答案
         if (parsed is null || (parsed.Count == 0 && reply.Trim() != "{}"))
             return Reject(catalog, "AI 這次的回覆不是篩選條件，沒有套用。請換個說法再試一次。");
-        if (parsed.TryGetValue(FindCatalog.UnderstoodField, out var understood) && understood.ValueKind == JsonValueKind.False)
+        if (parsed.TryGetValue(FindCatalog.UnderstoodField, out var understood) && Bool(understood) == false)
             return Reject(catalog, $"這句話看不出要找什麼資料，沒有套用。可以寫出日期、對象或狀態，例如「{catalog.Examples[0].Sentence}」。");
 
         var builder = new FindAnswerBuilder(catalog, scope, sentence, parsed);
-        if (parsed.Keys.Any(k => !known.Contains(k))) builder.Skip("AI 填了這一頁沒有的條件，已略過。");
+        if (parsed.Keys.Any(k => !known.Contains(k))) builder.Note("AI 填了這一頁沒有的條件，已略過。");
         return builder.Build();
     }
 
@@ -69,30 +70,42 @@ internal sealed class FindAnswerBuilder
         if (!TryDates(out var from, out var to)) return Reject(_catalog, _notes[^1]);
 
         var query = _catalog.Page == "audit" ? BuildAudit(from, to) : BuildRecords(from, to);
-        foreach (var text in Texts("unused")) _notes.Add($"這一頁沒有對應「{Quote(text)}」的條件，結果不會照它篩選。");
+        foreach (var text in Texts("unused")) Note($"這一頁沒有對應「{Quote(text)}」的條件，結果不會照它篩選。");
 
         // 提到的條件全部不能用：套用預設等於把使用者原本的條件換成一份他沒有要的結果
-        if (_accepted == 0 && _skipped > 0) return Reject(_catalog, _notes.ToArray());
+        if (_notes.Count > 0 && _choices.Count == 0 && _applied.All(a => a.IsDefault))
+            return Reject(_catalog, _notes.Append("沒有其他可以用的條件，沒有套用。").ToArray());
 
-        return Answer(new AiFindDto
+        return new AiAnswerDto
         {
-            Page = _catalog.Page,
-            PageName = _catalog.PageName,
-            Query = _choices.Count > 0 ? null : query,
-            Applied = _applied,
-            Notes = _notes,
-            ChoiceLabel = _choiceLabel,
-            ChoiceNote = _choiceNote,
-            Choices = _choices
-        });
+            Find = new AiFindDto
+            {
+                Page = _catalog.Page,
+                Query = _choices.Count > 0 ? null : query,
+                Applied = _applied,
+                Notes = _notes,
+                ChoiceLabel = _choiceLabel,
+                ChoiceNote = _choiceNote,
+                Choices = _choices
+            }
+        };
     }
 
     // ── 問題查詢 ─────────────────────────────────────────────
 
     private string BuildRecords(string from, string to)
     {
-        var hosts = Match("hosts", _scope.Hosts, "台");
-        var groups = Match("groups", _scope.Groups, "個");
+        // 該頁的主機與群組是「任一符合就列出」。「業務部的 WEB01」指的是那一台，兩個都帶會把整個業務部列出來：
+        // 主機先在提到的群組裡找；指定的主機所在的群組只是在說是哪一台，不再帶，其他群組照帶
+        var groupTerms = Texts("groups");
+        var mentioned = groupTerms.SelectMany(term => Lookup(_scope.Groups, term)).Select(g => g.Id).ToHashSet();
+        var members = _scope.Hosts.Where(h => h.GroupIds.Any(mentioned.Contains)).Select(h => h.Id).ToHashSet();
+        var hosts = Match("hosts", Texts("hosts"), _scope.Hosts, "台", members);
+        var hostGroups = hosts.All.SelectMany(h => h.GroupIds).ToHashSet();
+        var ofHosts = groupTerms.Where(term => Lookup(_scope.Groups, term).Any(g => hostGroups.Contains(g.Id))).ToList();
+        var groups = Match("groups", groupTerms.Except(ofHosts).ToList(), _scope.Groups, "個");
+        if (ofHosts.Count > 0) Note($"已經指定主機，不另外列出{string.Concat(ofHosts.Select(term => $"「{Quote(term)}」"))}的其他主機。");
+        if (hosts.All.Any() && groups.All.Any()) Note("主機和主機群組是任一符合就列出，不是兩個都要符合。");
         var risks = Options("riskLevels");
         var riskDefault = risks.Count == 0;
         if (riskDefault) risks = _catalog.Field("riskLevels").Options.Where(o => RiskLevels.IsActionable(o.Code)).ToList();
@@ -146,9 +159,9 @@ internal sealed class FindAnswerBuilder
         {
             var old = ViewLabel(view);
             view = new[] { RecordView.ByIssue, RecordView.Detail }.First(v => conditions.All(c => RecordQuerySupport.Supports(v, c)));
-            _notes.Add($"「{string.Join('、', blocked.Select(c => _catalog.Field(c).Label))}」在「{old}」檢視不能用，已改成「{ViewLabel(view)}」檢視。");
+            Note($"「{string.Join('、', blocked.Select(c => _catalog.Field(c).Label))}」在「{old}」檢視不能用，已改成「{ViewLabel(view)}」檢視。");
         }
-        _applied.Add(new AiFindConditionDto { Label = _catalog.Field("view").Label, Value = ViewLabel(view), IsDefault = requested is null && blocked.Count == 0 });
+        Add("view", ViewLabel(view), isDefault: view == RecordView.ByIssue);
         return view;
     }
 
@@ -165,10 +178,10 @@ internal sealed class FindAnswerBuilder
         if (result is not null) Add("result", result.Label);
 
         // 指定了動作就照指定的查；沒指定時沿用該頁預設，不讓大量登入登出蓋過其他紀錄
-        var hideLogins = Flag("hideLogins");
-        var hide = actions.Count == 0 && hideLogins != false;
-        if (hide) _applied.Add(new AiFindConditionDto { Label = "登入成功與登出", Value = "隱藏", IsDefault = hideLogins is null });
-        else if (actions.Count == 0) _applied.Add(new AiFindConditionDto { Label = "登入成功與登出", Value = "顯示" });
+        var hide = actions.Count == 0 && Flag("hideLogins") != false;
+        if (actions.Count == 0) _applied.Add(new AiFindConditionDto { Label = "登入成功與登出", Value = hide ? "隱藏" : "顯示", IsDefault = hide });
+        if (from.Length == 0 && (hide || actions.Count > 0 || result is not null || account.All.Any()))
+            Note($"不限日期又有其他條件時，只查得到近 {AuditLogStore.DefaultRangeDays} 天；要看更早的請寫出日期。");
 
         // 參數名、順序與寫法同 audit.js 的 conditionParams；不限日期時 from／to 仍以空值寫出
         string Query(IEnumerable<long> userIds) => QueryString(new[] { "from", "to" },
@@ -186,12 +199,12 @@ internal sealed class FindAnswerBuilder
 
     private FindMatch Account()
     {
-        if (Raw("account") is not [FindCatalogs.Self]) return Match("account", _scope.Accounts, "個");
+        if (Raw("account") is not [FindCatalogs.Self]) return Match("account", Texts("account"), _scope.Accounts, "個");
 
         var self = _scope.Accounts.FirstOrDefault(a => a.Id == _scope.SelfUserId);
         if (self is null)
         {
-            Skip("你目前的帳號不在使用者清單裡，無法只看自己的紀錄。");
+            Note("你目前的帳號不在使用者清單裡，無法只看自己的紀錄。");
             return FindMatch.None;
         }
         Add("account", self.Label);
@@ -211,13 +224,13 @@ internal sealed class FindAnswerBuilder
         var weekday = Number("weekday", 1, 7);
         var lastDays = Number("lastDays", 1, FindDates.MaxLastDays);
         var byWeekday = weekday is not null && code?.Code is (FindDates.ThisWeek or FindDates.LastWeek);
-        if (weekday is not null && !byWeekday)
-        {
-            _accepted--;
-            Skip("星期幾要搭配本週或上週才算得出日期，已略過。");
-        }
-        var writtenFrom = WrittenDate("from", null);
-        var writtenTo = WrittenDate("to", writtenFrom?.From);
+        if (weekday is not null && !byWeekday) Note("星期幾要搭配本週或上週才算得出日期，已略過。");
+
+        // 沒寫年份的日期取今天以前最近的一次；句子說了去年，就從去年底往前算
+        var notAfter = code?.Code == FindDates.LastYear ? new DateTime(_scope.Today.Year - 1, 12, 31) : _scope.Today;
+        var useGuess = code is null ? lastDays is null : IsPartOf(code.Code, notAfter);
+        var writtenFrom = WrittenDate("from", notAfter, null, useGuess);
+        var writtenTo = WrittenDate("to", notAfter, writtenFrom?.From, useGuess);
 
         FindRange range;
         string? said = null;
@@ -226,23 +239,12 @@ internal sealed class FindAnswerBuilder
         {
             if (writtenFrom is { } start && writtenTo is { } end && end.To < start.From)
             {
-                _notes.Add($"結束日期（{Day(end.To)}）早於開始日期（{Day(start.From)}），沒有套用。請確認日期後再說一次。");
+                Note($"結束日期（{Day(end.To)}）早於開始日期（{Day(start.From)}），沒有套用。請確認日期後再說一次。");
                 return false;
             }
-            if (writtenFrom is null && _catalog.Page == "audit")
-            {
-                to = Day(writtenTo!.Value.To);
-                Add("dates", $"到 {to} 為止");
-                return true;
-            }
             var last = writtenTo?.To ?? (writtenFrom!.Value.From > Latest ? writtenFrom.Value.To : Latest);
-            range = new FindRange(writtenFrom?.From ?? last.AddDays(-6), last);
-            if (writtenFrom is null) _notes.Add("沒有寫起始日期，先看到結束日期為止的 7 天。");
-        }
-        else if (lastDays is { } days)
-        {
-            range = FindDates.LastDays(days, Latest);
-            said = $"最近 {days} 天";
+            range = writtenFrom is { } first ? new FindRange(first.From, last) : FindDates.LastDays(DaysWithoutStart, last);
+            if (writtenFrom is null) Note($"沒有寫起始日期，先看到結束日期為止的 {DaysWithoutStart} 天。");
         }
         else if (code?.Code == FindDates.Unlimited)
         {
@@ -254,6 +256,11 @@ internal sealed class FindAnswerBuilder
             range = FindDates.Of(code.Code, weekday, _scope.Today, Latest);
             said = byWeekday ? $"{code.Label}{"一二三四五六日"[weekday!.Value - 1]}" : code.Label;
         }
+        else if (lastDays is { } days)
+        {
+            range = FindDates.LastDays(days, Latest);
+            said = $"最近 {days} 天";
+        }
         else
         {
             range = FindDates.LastDays(7, Latest);
@@ -264,26 +271,46 @@ internal sealed class FindAnswerBuilder
         from = Day(range.From);
         to = Day(range.To);
         var span = range.From == range.To ? from : $"{from}～{to}";
-        _applied.Add(new AiFindConditionDto { Label = _catalog.Field("dates").Label, Value = said is null ? span : $"{said}（{span}）", IsDefault = isDefault });
+        Add("dates", said is null ? span : $"{said}（{span}）", isDefault);
 
-        if (range.From > _scope.Today) _notes.Add("這段日期還沒到，查不到資料。");
-        else if (_catalog.Page != "audit" && range.To >= _scope.Today) _notes.Add("今天的資料要等夜間分析後才看得到。");
+        if (range.From > _scope.Today) Note("這段日期還沒到，查不到資料。");
+        else if (_catalog.Page != "audit" && range.To >= _scope.Today) Note("今天的資料要等夜間分析後才看得到。");
         return true;
     }
 
-    private FindRange? WrittenDate(string name, DateTime? notBefore)
+    /// <summary>只寫了結束日期時往前看幾天。稽核沒有起始日期時只查近 90 天，照樣留空的話，更早的結束日期會一筆都查不到</summary>
+    private int DaysWithoutStart => _catalog.Page == "audit" ? AuditLogStore.DefaultRangeDays : 7;
+
+    /// <summary>
+    /// 使用者寫的日期。句子裡沒有這幾個字就是 AI 自己算的：句子已經用「上週」「最近 3 天」表示期間時不採用，
+    /// <paramref name="useGuess"/>（沒有別的依據，「十月五號」會變成 10/5；或 <see cref="IsPartOf"/>）時才採用，並請使用者確認。
+    /// </summary>
+    private FindRange? WrittenDate(string name, DateTime notAfter, DateTime? notBefore, bool useGuess)
     {
-        var text = Raw(name).FirstOrDefault();
-        if (text is null) return null;
-        if (FindDates.Parse(text, _scope.Today, notBefore) is { } range)
-        {
-            _accepted++;
-            return range;
-        }
-        Skip(Mentioned(text)
-            ? $"看不懂日期「{Quote(text)}」，已略過。日期可以寫成 10/5 或 2026/10/5。"
-            : $"「{_catalog.Field(name).Label}」的內容不是日期，已略過。");
-        return null;
+        if (Raw(name).FirstOrDefault() is not { } text) return null;
+        var mentioned = Mentioned(text);
+        if (!mentioned && !useGuess) return null;
+
+        var range = FindDates.Parse(text, notAfter, notBefore);
+        if (range is null)
+            Note(mentioned
+                ? $"看不懂日期「{Quote(text)}」，已略過。日期可以寫成 10/5 或 2026/10/5。"
+                : $"「{_catalog.Field(name).Label}」的內容不是日期，已略過。");
+        else if (!mentioned)
+            Note("日期是 AI 推算的，請確認是不是你要的。");
+        return range;
+    }
+
+    /// <summary>
+    /// 「上個月五號」「去年十月以後」：月與年沒有別的欄位可以填到日，AI 只能自己換算成 11/5、10月，落在那段期間裡就是使用者說的。
+    /// 剛好是整段、或超出去的，是 AI 替「上個月」算的頭尾，程式算的才準。
+    /// </summary>
+    private bool IsPartOf(string code, DateTime notAfter)
+    {
+        if (!FindDates.IsMonthOrYear(code) || Raw("from").FirstOrDefault() is not { } text || FindDates.Parse(text, notAfter) is not { } start) return false;
+        var period = FindDates.Of(code, null, _scope.Today, Latest);
+        var end = Raw("to").FirstOrDefault() is { } to ? FindDates.Parse(to, notAfter, start.From)?.To : period.To;
+        return start.From >= period.From && end <= period.To && (start.From, end) != (period.From, period.To);
     }
 
     private static string Day(DateTime date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -295,13 +322,25 @@ internal sealed class FindAnswerBuilder
     {
         public static readonly FindMatch None = new(Array.Empty<FindName>(), null, Array.Empty<FindName>());
         public IEnumerable<long> Ids => Picked.Select(p => p.Id);
+        public IEnumerable<FindName> All => Picked.Concat(Candidates);
+    }
+
+    private static bool IsNamed(FindName item, string term) => item.Names.Any(x => string.Equals(x, term, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>完全相同優先，其次是包含。完整的 IP 只認完全相同：10.0.0.1 不是 10.0.0.11</summary>
+    private static List<FindName> Lookup(IReadOnlyList<FindName> all, string term)
+    {
+        var exact = all.Where(n => IsNamed(n, term)).ToList();
+        return exact.Count > 0 || IpSyntax.IsStrictIpv4(term)
+            ? exact
+            : all.Where(n => n.Names.Any(x => x.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
     /// <summary>
-    /// 逐個名稱在可見範圍內比對：完全相同優先，其次是包含。只有一個符合直接帶入；符合多個時讓使用者選，
-    /// 一次只問一個，其他符合多個的名稱全部帶入並說明。
+    /// 逐個名稱在可見範圍內比對。只有一個符合直接帶入；符合多個時讓使用者選，一次只問一個，其他符合多個的名稱全部帶入並說明。
+    /// 有 <paramref name="prefer"/> 裡的就只看那些。
     /// </summary>
-    private FindMatch Match(string field, IReadOnlyList<FindName> all, string unit)
+    private FindMatch Match(string field, IReadOnlyList<string> terms, IReadOnlyList<FindName> all, string unit, IReadOnlySet<long>? prefer = null)
     {
         var label = _catalog.Field(field).Label;
         var single = _catalog.Field(field).Kind == FindFieldKind.Text;
@@ -309,40 +348,38 @@ internal sealed class FindAnswerBuilder
         string? askTerm = null;
         IReadOnlyList<FindName> ask = Array.Empty<FindName>();
 
-        foreach (var term in Texts(field))
+        foreach (var term in terms)
         {
-            var exact = all.Where(n => n.Names.Any(x => string.Equals(x, term, StringComparison.OrdinalIgnoreCase))).ToList();
-            var found = exact.Count > 0 ? exact : all.Where(n => n.Names.Any(x => x.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
+            var found = Lookup(all, term);
+            var preferred = found.Where(n => prefer?.Contains(n.Id) == true).ToList();
+            if (preferred.Count > 0) found = preferred;
+
             if (found.Count == 0)
-                Reconsider($"找不到{label}「{Quote(term)}」：可能不存在，或不在你看得到的範圍，已略過。");
+                Note($"找不到{label}「{Quote(term)}」：可能不存在，或不在你看得到的範圍，已略過。");
             else if (found.Count == 1)
+            {
                 picked.Add(found[0]);
+                if (!IsNamed(found[0], term)) Note($"沒有{label}正好叫「{Quote(term)}」，已帶入名稱包含它的「{found[0].Label}」。");
+            }
             else if (found.Count > MaxMatches)
-                Reconsider($"符合「{Quote(term)}」的{label}有 {found.Count} {unit}，太多了，已略過。請寫完整一點。");
+                Note($"符合「{Quote(term)}」的{label}有 {found.Count} {unit}，太多了，已略過。請寫完整一點。");
             else if (_choiceLabel is null)
             {
                 _choiceLabel = label;
                 (askTerm, ask) = (term, found);
             }
             else if (single)
-                Reconsider($"符合「{Quote(term)}」的{label}有 {found.Count} {unit}，已略過。請寫完整一點。");
+                Note($"符合「{Quote(term)}」的{label}有 {found.Count} {unit}，已略過。請寫完整一點。");
             else
             {
                 picked.AddRange(found);
-                _notes.Add($"符合「{Quote(term)}」的{label}有 {found.Count} {unit}，已全部帶入。");
+                Note($"符合「{Quote(term)}」的{label}有 {found.Count} {unit}，已全部帶入。");
             }
         }
 
         picked = picked.DistinctBy(p => p.Id).ToList();
-        if (picked.Count > 0 && askTerm is null) Add(field, Names(picked));
+        if (picked.Count > 0) Add(field, Names(picked));
         return new FindMatch(picked, askTerm, ask);
-
-        // 名稱在讀取時已計入「有效條件」，比對不到就改記成略過
-        void Reconsider(string note)
-        {
-            _accepted--;
-            Skip(note);
-        }
     }
 
     private void AddChoices(FindMatch match, string unit, Func<IEnumerable<long>, string> query, bool offerAll = true)
@@ -379,7 +416,7 @@ internal sealed class FindAnswerBuilder
                 if (text.Length > 0) texts.Add(text);
             }
             else if (item.ValueKind != JsonValueKind.Null)
-                Skip($"「{_catalog.Field(name).Label}」的內容不能用，已略過。");
+                Note($"「{_catalog.Field(name).Label}」的內容不能用，已略過。");
         }
         return texts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
@@ -391,11 +428,10 @@ internal sealed class FindAnswerBuilder
         var kept = new List<string>();
         foreach (var text in Raw(name))
         {
-            if (field.Kind == FindFieldKind.Text && kept.Count == 1) Skip($"「{field.Label}」一次只能查一個，只採用第一個。");
+            if (field.Kind == FindFieldKind.Text && kept.Count == 1) Note($"「{field.Label}」一次只能查一個，只採用第一個。");
             else if (Mentioned(text)) kept.Add(text);
-            else if (field.Params.Count > 0) Skip($"AI 填的「{field.Label}」不在你的句子裡，已略過。");
+            else if (field.Params.Count > 0) Note($"AI 填的「{field.Label}」不在你的句子裡，已略過。");
         }
-        if (field.Params.Count > 0) _accepted += kept.Count;
         return kept;
     }
 
@@ -405,13 +441,12 @@ internal sealed class FindAnswerBuilder
         var wanted = Raw(name);
         // 依清單順序，不依 AI 給的順序：同一組條件永遠是同一個網址
         var kept = field.Options.Where(o => wanted.Contains(o.Code, StringComparer.Ordinal)).ToList();
-        if (kept.Count < wanted.Count) Skip($"AI 填的「{field.Label}」有清單外的選項，已略過。");
+        if (kept.Count < wanted.Count) Note($"AI 填的「{field.Label}」有清單外的選項，已略過。");
         if (field.Kind == FindFieldKind.Option && kept.Count > 1)
         {
-            Skip($"「{field.Label}」一次只能選一個，只採用「{kept[0].Label}」。");
+            Note($"「{field.Label}」一次只能選一個，只採用「{kept[0].Label}」。");
             kept = kept.Take(1).ToList();
         }
-        _accepted += kept.Count;
         return kept;
     }
 
@@ -420,24 +455,25 @@ internal sealed class FindAnswerBuilder
     private bool? Flag(string name)
     {
         if (!_reply.TryGetValue(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
-        if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            _accepted++;
-            return value.GetBoolean();
-        }
-        Skip($"「{_catalog.Field(name).Label}」的內容不能用，已略過。");
-        return null;
+        var flag = Bool(value);
+        if (flag is null) Note($"「{_catalog.Field(name).Label}」的內容不能用，已略過。");
+        return flag;
     }
+
+    /// <summary>小模型偶爾把 true／false 寫成字串</summary>
+    private static bool? Bool(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.String when bool.TryParse(value.GetString(), out var parsed) => parsed,
+        _ => null
+    };
 
     private int? Number(string name, int min, int max)
     {
         if (Raw(name).FirstOrDefault() is not { } text) return null;
-        if (int.TryParse(text, out var number) && number >= min && number <= max)
-        {
-            _accepted++;
-            return number;
-        }
-        Skip($"「{_catalog.Field(name).Label}」要是 {min} 到 {max} 的數字，已略過。");
+        if (int.TryParse(text, out var number) && number >= min && number <= max) return number;
+        Note($"「{_catalog.Field(name).Label}」要是 {min} 到 {max} 的數字，已略過。");
         return null;
     }
 
@@ -445,26 +481,24 @@ internal sealed class FindAnswerBuilder
     {
         if (Texts("eventId").FirstOrDefault() is not { } text) return null;
         if (int.TryParse(text, out var id) && id >= 0) return id;
-        _accepted--;
-        Skip("Event ID 要是數字，已略過。");
+        Note("Event ID 要是數字，已略過。");
         return null;
     }
 
     // ── 共用 ─────────────────────────────────────────────────
 
-    private void Add(string field, string value) =>
-        _applied.Add(new AiFindConditionDto { Label = _catalog.Field(field).Label, Value = value });
+    private void Add(string field, string value, bool isDefault = false) =>
+        _applied.Add(new AiFindConditionDto { Label = _catalog.Field(field).Label, Value = value, IsDefault = isDefault });
 
     private void AddOptions(string field, IReadOnlyList<FindOption> options, bool isDefault = false)
     {
-        if (options.Count == 0) return;
-        _applied.Add(new AiFindConditionDto { Label = _catalog.Field(field).Label, Value = string.Join('、', options.Select(o => o.Label)), IsDefault = isDefault });
+        if (options.Count > 0) Add(field, string.Join('、', options.Select(o => o.Label)), isDefault);
     }
 
-    private void Skip(string note)
+    /// <summary>略過了什麼、自動調整了什麼；同一句只留一次</summary>
+    private void Note(string text)
     {
-        _skipped++;
-        if (!_notes.Contains(note)) _notes.Add(note);
+        if (!_notes.Contains(text)) _notes.Add(text);
     }
 
     private bool Mentioned(string text) => _sentence.Contains(Compact(text), StringComparison.OrdinalIgnoreCase);
@@ -485,22 +519,5 @@ internal sealed class FindAnswerBuilder
         WebUtility.UrlEncode(value).Replace("!", "%21").Replace("(", "%28").Replace(")", "%29");
 
     private static AiAnswerDto Reject(FindCatalog catalog, params string[] reasons) =>
-        Answer(new AiFindDto { Page = catalog.Page, PageName = catalog.PageName, Notes = reasons.ToList() });
-
-    /// <summary>文字版的回答：由程式依結果寫出，內容與 <see cref="AiAnswerDto.Find"/> 相同</summary>
-    private static AiAnswerDto Answer(AiFindDto find)
-    {
-        var text = new StringBuilder();
-        if (find.Applied.Count > 0)
-        {
-            text.AppendLine(find.Choices.Count > 0 ? $"「{find.PageName}」的條件：" : $"已帶入「{find.PageName}」的條件：");
-            text.AppendLine();
-            foreach (var condition in find.Applied)
-                text.AppendLine($"- {condition.Label}：{condition.Value}{(condition.IsDefault ? "（預設）" : string.Empty)}");
-            text.AppendLine();
-        }
-        foreach (var note in find.Notes) text.AppendLine(note).AppendLine();
-        if (find.ChoiceNote is not null) text.AppendLine(find.ChoiceNote);
-        return new AiAnswerDto { Text = text.ToString().Trim(), Find = find };
-    }
+        new() { Find = new AiFindDto { Page = catalog.Page, Notes = reasons.ToList() } };
 }

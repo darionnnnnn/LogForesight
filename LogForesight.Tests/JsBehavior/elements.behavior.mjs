@@ -81,6 +81,20 @@ const cases = {
         assert(!target.classList.contains('d-none'));
         assert.equal(labelOf(button), '其他條件 1');
     },
+    filterDisclosureExpandsWhenAppliedFromElsewhere() {
+        const target = dom.newElement('div');
+        let applied = 0;
+        const { button, refresh } = filterDisclosure(target, () => applied);
+        refresh({ expand: true });
+        assert.equal(button.getAttribute('aria-expanded'), 'false', '沒有落在這裡的條件就不必展開');
+        applied = 1;
+        refresh();
+        assert.equal(button.getAttribute('aria-expanded'), 'false', '在這裡自己填的只更新數字');
+        refresh({ expand: true });
+        assert.equal(button.getAttribute('aria-expanded'), 'true');
+        refresh({ expand: true });
+        assert.equal(button.getAttribute('aria-expanded'), 'true', '已經展開的不會被收起來');
+    },
     metaLineEmptyReturnsNull() {
         assert.equal(metaLine([]), null);
         assert.equal(metaLine(null), null);

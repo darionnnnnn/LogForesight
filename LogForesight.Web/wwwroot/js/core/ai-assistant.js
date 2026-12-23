@@ -14,7 +14,7 @@ import { roleText } from './elements.js';
 import { createConversationStore, pageThreadKey, FIND_KEY, MANUAL_KEY } from './ai-assistant-store.js';
 import { createQuestionRunner, newQuestionId } from './ai-assistant-question.js';
 import { focusHint, renderMessage, renderThinking } from './ai-assistant-messages.js';
-import { isReady, readFind, renderFind } from './ai-assistant-find.js';
+import { isReady, renderFind } from './ai-assistant-find.js';
 import { promptsFor } from './ai-prompts.js';
 
 const MAX_TURNS = 10;             // 與後端 AiConversationRules 一致；真正的防線在後端
@@ -46,13 +46,12 @@ let shell = null;    // 裝好之後才有；AI 未設定、登入頁與錯誤�
  * 頁面登記自己。可重複呼叫（資料重載後再登記一次），不影響已有的對話。
  *
  * @param {object} options
- * @param {string} [options.code] 頁面代號；省略時用頁面模組的檔名
  * @param {() => string} [options.getQuery] 目前條件的查詢字串（參數名與該頁查詢端點相同，不含問號）
  * @param {boolean} [options.askPage] 有沒有「問這頁」
  * @param {boolean} [options.experimental] 標「實驗性」並在輸入框下常駐提醒
  * @param {string} [options.placeholder] 「問這頁」輸入框的提示
  * @param {{ mount: Function }} [options.focus] 指定焦點的呈現（樣板：pages/issue-focus.js）
- * @param {(query: string) => Promise<void>} [options.applyQuery] 找資料時在本頁套用整組條件；沒有就給前往目標頁的按鈕
+ * @param {(query: string) => void} [options.applyQuery] 找資料時當場換成整組條件並重新查詢，載入與失敗由頁面自己呈現；沒有就給前往目標頁的按鈕
  * @param {() => ({ message: string, actionText: string, onAction: Function } | null)} [options.getBlocked] 這頁暫時不能問的說明與切換
  * @returns {{ refresh(): void }} 條件或能不能問改變後呼叫 refresh()
  */
@@ -81,7 +80,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     const media = window.matchMedia(FULLSCREEN_QUERY);
     const ui = buildDom();
 
-    let mode = state.open ? state.tab : null;   // 使用者選的分頁；沒選過就用這頁的預設
+    let mode = null;                            // 使用者選的分頁；沒選過就用這頁的預設
     let suspended = false;                      // 彈出視窗開著
     let looseFocus = [];                        // 還沒問第一題之前選的焦點
     let focusView = null;
@@ -92,7 +91,8 @@ function createShell(store, pageCode, capabilities, canFind) {
     let pageKey = null;                         // 目前條件的「問這頁」串
     let blockedText = null;
     // 不屬於目前條件、但這次載入中看得到的「問這頁」串：換條件前的、換頁時還在等或還沒看的
-    const earlierKeys = new Set(state.threads.filter(t => t.mode === 'page' && (t.unread || t.key === state.pending?.key)).map(t => t.key));
+    const earlierKeys = new Set();
+    const appliedHere = new Set();              // 這次載入中帶入或還原過的找資料訊息
 
     const runner = createQuestionRunner({
         onProgress: question => setStage(question.state === 'queued' ? `排在第 ${question.position} 位` : 'AI 回答中'),
@@ -102,7 +102,6 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     // ── 頁面狀態 ─────────────────────────────────────────────────────────
 
-    const code = () => page.code ?? pageCode;
     const pageQuery = () => (page.getQuery?.() ?? '').replace(/^\?/, '');
     const blocked = () => page.getBlocked?.() ?? null;
     const earlierThreads = () => state.threads.filter(t => earlierKeys.has(t.key) && t.key !== pageKey);
@@ -124,7 +123,7 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     /** 對照頁面目前的條件；有變才回 true */
     function syncPage() {
-        const nextKey = page.askPage ? pageThreadKey(code(), pageQuery()) : null;
+        const nextKey = page.askPage ? pageThreadKey(pageCode, pageQuery()) : null;
         const nextBlocked = blocked()?.message ?? null;
         if (nextKey === pageKey && nextBlocked === blockedText) return false;
         if (nextKey !== pageKey) {
@@ -161,13 +160,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         if (open) {
             const unread = state.threads.find(t => t.unread);
             if (unread) mode = unread.mode;
-            if (!runHintLoaded) {
-                runHintLoaded = true;
-                loadRunHint(ui.runHint);
-            }
+            showRunHint();
             syncPage();
-        } else {
-            mode = null;
         }
         applyVisibility();
         render({ greet: open && !greeted });
@@ -180,14 +174,23 @@ function createShell(store, pageCode, capabilities, canFind) {
         saveView();
     }
 
+    function showRunHint() {
+        if (runHintLoaded) return;
+        runHintLoaded = true;
+        loadRunHint(ui.runHint);
+    }
+
     function saveView() {
         state.tab = activeMode();
         store.save();
     }
 
     /** 全螢幕時不直接聚焦輸入框：一打開就跳出鍵盤會蓋掉大半畫面 */
+    const canType = () => !media.matches && !ui.input.disabled && !ui.form.classList.contains('d-none');
+
+    /** 輸入框不能用時落在標題：焦點留在面板內，Esc 才收得起來 */
     function focusInput() {
-        (media.matches || ui.input.disabled ? ui.title : ui.input).focus();
+        (canType() ? ui.input : ui.title).focus();
     }
 
     function setMode(next) {
@@ -215,11 +218,12 @@ function createShell(store, pageCode, capabilities, canFind) {
         if (!content || state.pending || !key || (askMode === 'page' && blocked())) return false;
         const existing = store.get(key);
         if (askMode !== 'find' && turnsOf(existing) >= MAX_TURNS) {
+            if (askMode !== activeMode()) setMode(askMode);   // 要清的是那一串，先切過去才不會清錯
             toast('對話已達 10 輪上限，請清除重來。', 'warning');
             return false;
         }
         const thread = store.ensure(key, {
-            mode: askMode, page: code(), query: pageQuery(), focus: looseFocus,
+            mode: askMode, page: pageCode, query: pageQuery(), focus: looseFocus,
             title: document.querySelector('.lf-topbar__title')?.textContent ?? ''
         });
         mode = askMode;
@@ -244,7 +248,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         runner.ask({
             id: state.pending.id,
             mode: thread.mode,
-            page: isPage ? thread.page : code(),
+            page: isPage ? thread.page : pageCode,
             query: isPage ? thread.query : pageQuery(),
             ...(isPage && { focusKeys: thread.focus.map(f => f.issueKey) }),
             messages: historyOf(thread)
@@ -258,32 +262,26 @@ function createShell(store, pageCode, capabilities, canFind) {
         submit(thread, message.content);
     }
 
-    async function receiveAnswer(answer) {
-        const pending = state.pending;
-        const thread = store.get(pending.key);
-        const find = readFind(answer);
+    function receiveAnswer(answer) {
+        const thread = store.get(state.pending.key);
+        const { find } = answer;
         if (!answer.text && !find) {
             receiveFailure('AI 目前忙碌或無法回應，稍後再試。');
             return;
         }
         const message = {
-            // 找資料的結果由 renderFind 呈現，伺服器附的文字版內容相同，不重複顯示
-            role: 'assistant', content: find ? '' : answer.text ?? '', at: Date.now(),
+            role: 'assistant', content: answer.text, at: Date.now(),
             question: thread.messages.at(-1).content,
             hint: focusHint(answer), fetchedLogCount: answer.fetchedLogCount,
-            basis: answer.basis, truncated: answer.truncated, chapterIds: answer.chapterIds, find
+            basis: answer.basis, truncated: answer.truncated, chapters: answer.chapters, find
         };
         // 以伺服器實際採用的焦點為準。預設焦點（系統取的最嚴重幾項）只用於這一輪：
         // 存起來下一輪會被當成使用者指定，之後問別的問題時一直夾帶這幾項
         if (Array.isArray(answer.focus) && answer.focusSource !== 'default') {
             thread.focus = answer.focus.map(({ issueKey, label }) => ({ issueKey, label }));
         }
-        if (find && isReady(find) && canApply(find)) {
-            setStage('正在帶入條件');
-            await applyFind(message, find.query);
-            if (state.pending !== pending) return;   // 帶入期間清除或取消了這題
-        }
         thread.messages.push(message);
+        if (find && isReady(find) && canApply(find)) applyFind(message, find.query);
         settle(thread, message);
     }
 
@@ -308,7 +306,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.live.textContent = fresh ? 'AI 已回覆' : 'AI 沒有回覆，可以重送';
         if (!isShown()) ui.toggle.classList.add('is-nudged');
         // 使用者已經回到頁面上做別的事，就不把焦點搶回來
-        if (visible && hadFocus && !media.matches) ui.input.focus();
+        if (visible && hadFocus && canType()) ui.input.focus();
     }
 
     function cancel() {
@@ -318,14 +316,9 @@ function createShell(store, pageCode, capabilities, canFind) {
         focusInput();
     }
 
-    /** 清除目前這個分頁看得到的對話；進行中的那題一併作廢，晚到的回覆不會出現 */
+    /** 清除目前這個分頁看得到的對話；這裡有題目在等時按鈕是停用的 */
     function clear() {
         const keys = [threadKey(activeMode()), ...(activeMode() === 'page' ? earlierThreads().map(t => t.key) : [])];
-        if (keys.includes(state.pending?.key)) {
-            runner.cancel();
-            state.pending = null;
-            stopProgress();
-        }
         for (const key of keys) {
             store.remove(key);
             earlierKeys.delete(key);
@@ -339,44 +332,52 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     // ── 找資料 ───────────────────────────────────────────────────────────
 
-    const canApply = find => !!page.applyQuery && find.page === code();
+    const canApply = find => !!page.applyQuery && find.page === pageCode;
 
-    /** choice：符合的不只一個時使用者選的那一項 */
-    async function applyFind(message, query, choice) {
-        const before = pageQuery();
-        try {
-            await page.applyQuery(query);
-            message.applied = { before, choice };
-        } catch {
-            message.applied = { before, failed: true };
-        }
+    /** 條件當場就換好，不等清單載完：等待中按取消、重新整理，都還找得到還原。choice：符合的不只一個時使用者選的那一項 */
+    function applyFind(message, query, choice) {
+        message.applied = { query, choice, before: pageQuery() };
+        appliedHere.add(message);
+        page.applyQuery(query);
         syncPage();
     }
 
-    async function restoreFind(message) {
-        try {
-            await page.applyQuery(message.applied.before);
-            message.applied.restored = true;
-        } catch {
-            toast('條件沒有還原成功，請再試一次。', 'danger');
-        }
+    function restoreFind(message) {
+        message.applied.restored = true;
+        appliedHere.add(message);
+        page.applyQuery(message.applied.before);
+        syncPage();
     }
 
     /** 按下訊息裡的按鈕之後：那顆按鈕已重畫，焦點移回輸入框 */
-    async function runInMessage(action) {
-        await action();
+    function runInMessage(action) {
+        action();
         refresh(true);
         store.save();
         focusInput();
     }
 
-    function findNodes(message, thread) {
-        if (!message.find) return [];
-        const usable = canApply(message.find);
-        return renderFind(message.find, {
-            applied: message.applied,
-            apply: usable ? (query, choice) => runInMessage(() => applyFind(message, query, choice)) : null,
-            restore: usable && message === thread.messages.at(-1) ? () => runInMessage(() => restoreFind(message)) : null
+    /**
+     * 帶入的紀錄；undefined＝還沒帶入。這次載入之前的紀錄只在條件仍在畫面上時才算：離開再回來已是另一組條件，讓人可以再帶入一次。
+     * 反過來，從別頁帶著條件開過來的沒有紀錄，但條件已經在畫面上，不再請使用者帶入。
+     */
+    function appliedOf(message) {
+        if (appliedHere.has(message)) return message.applied;
+        const query = message.applied?.query ?? message.find.query;
+        const inPlace = query !== null && pageThreadKey(pageCode, query) === pageThreadKey(pageCode, pageQuery());
+        return inPlace ? { ...message.applied, restored: false } : undefined;
+    }
+
+    function findNodes(message, thread, onNavigate) {
+        const { find } = message;
+        if (!find) return [];
+        if (!canApply(find)) return renderFind(find, { onNavigate });
+        const applied = appliedOf(message);
+        const latest = thread.messages.findLast(m => m.applied && !m.applied.restored);
+        return renderFind(find, {
+            applied,
+            apply: (query, choice) => runInMessage(() => applyFind(message, query, choice)),
+            restore: applied && message === latest ? () => runInMessage(() => restoreFind(message)) : null
         });
     }
 
@@ -408,8 +409,10 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     // ── 畫面 ─────────────────────────────────────────────────────────────
 
-    function render({ fresh = null, greet = false } = {}) {
+    /** stay：內容沒變、只是重畫，捲動位置留在原處 */
+    function render({ fresh = null, greet = false, stay = false } = {}) {
         const active = activeMode();
+        const reading = ui.messages.scrollTop;
         const thread = currentThread();
         const earlier = active === 'page' ? earlierThreads() : [];
         const waitingHere = !!state.pending && [thread, ...earlier].some(t => t?.key === state.pending.key);
@@ -445,7 +448,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.input.disabled = !!state.pending;
         ui.send.disabled = !!state.pending;
         // 回答比視窗長時從開頭讀起，其他情況看最新一則
-        ui.messages.scrollTop = fresh?.role === 'assistant' && freshNode ? freshNode.offsetTop : ui.messages.scrollHeight;
+        ui.messages.scrollTop = stay ? reading
+            : fresh?.role === 'assistant' && freshNode ? freshNode.offsetTop : ui.messages.scrollHeight;
     }
 
     function renderFocusView(show, locked, thread) {
@@ -468,6 +472,8 @@ function createShell(store, pageCode, capabilities, canFind) {
     function renderMessages({ thread, earlier, active, fresh, greet, block, readOnly }) {
         const nodes = [];
         let freshNode = null;
+        // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到
+        const onNavigate = () => { if (media.matches) setOpen(false); };
         const append = source => {
             for (const message of source.messages) {
                 const node = renderMessage(message, {
@@ -475,8 +481,8 @@ function createShell(store, pageCode, capabilities, canFind) {
                     locked: !!state.pending,
                     resend: m => resend(source, m),
                     askManual: source.mode === 'manual' ? null : question => ask(question, 'manual'),
-                    renderExtra: m => findNodes(m, source),
-                    onNavigate: () => { if (media.matches) setOpen(false); }
+                    renderExtra: m => findNodes(m, source, onNavigate),
+                    onNavigate
                 });
                 nodes.push(node);
                 if (message === fresh) freshNode = node;
@@ -485,7 +491,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         };
 
         for (const source of earlier) {
-            const elsewhere = source.page !== code();
+            const elsewhere = source.page !== pageCode;
             nodes.push(roleText('lf-ai__divider lf-text-meta', elsewhere ? `在「${source.title}」問的，依先前的條件` : '依先前的條件'));
             append(source);
         }
@@ -493,7 +499,7 @@ function createShell(store, pageCode, capabilities, canFind) {
 
         if (block) {
             nodes.push(roleText('lf-ai__intro', block.message));
-            if (block.actionText) nodes.push(button(block.actionText, { onClick: () => { block.onAction(); refresh(); } }));
+            if (block.actionText) nodes.push(button(block.actionText, { onClick: () => { block.onAction(); refresh(); focusInput(); } }));
         } else if (thread) {
             append(thread);
         } else if (!readOnly) {
@@ -507,13 +513,14 @@ function createShell(store, pageCode, capabilities, canFind) {
     function promptList(active, greet) {
         const list = document.createElement('div');
         list.className = greet ? 'lf-ai__prompts is-fresh' : 'lf-ai__prompts';
-        list.append(...promptsFor(code(), active, capabilities)
+        list.append(...promptsFor(pageCode, active, capabilities)
             .map(text => button(text, { disabled: !!state.pending, onClick: () => ask(text) })));
         return list;
     }
 
     function refresh(force = false) {
-        if (syncPage() || force) render();
+        const changed = syncPage();
+        if (changed || force) render({ stay: !changed });
     }
 
     // ── 事件 ─────────────────────────────────────────────────────────────
@@ -554,7 +561,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         if (document.querySelector('.modal.show')) return;
         suspended = false;
         applyVisibility();
-        render();
+        render({ stay: true });
+        store.save();   // 視窗開著時到的回答，現在看到了
     });
 
     // 螢幕鍵盤彈出時，看得到的高度變小但版面不變：全螢幕面板跟著縮，輸入框才不會被鍵盤蓋住（放大頁面時不跟）
@@ -569,16 +577,30 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     // ── 起始 ─────────────────────────────────────────────────────────────
 
-    // 上一頁問的題目接著等；沒送到伺服器的查不到，留著讓使用者重送
-    syncPage();
-    applyVisibility();
-    if (state.pending) {
-        startProgress('等待回覆');
-        runner.resume(state.pending.id);
+    /** 從存下的內容接續。上一頁問的題目接著等；沒送到伺服器的查不到，留著讓使用者重送 */
+    function resume() {
+        mode = state.open ? state.tab : null;
+        earlierKeys.clear();
+        for (const t of state.threads) if (t.mode === 'page' && (t.unread || t.key === state.pending?.key)) earlierKeys.add(t.key);
+        if (state.open) showRunHint();
+        syncPage();
+        applyVisibility();
+        stopProgress();
+        if (state.pending) startProgress('等待回覆');
+        runner.resume(state.pending?.id);
+        render();
     }
-    render();
+
+    resume();
     document.body.appendChild(ui.root);   // 狀態套好才掛上：原本開著就直接開著，不播動畫、不搶焦點
     ui.messages.scrollTop = ui.messages.scrollHeight;
+
+    // 按「上一頁」時瀏覽器會把整頁原樣放回來，記憶體裡還是離開當時的對話
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        store.reload();
+        resume();
+    });
 
     return { refresh };
 }

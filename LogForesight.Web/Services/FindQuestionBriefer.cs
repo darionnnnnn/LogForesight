@@ -10,8 +10,6 @@ namespace LogForesight.Web.Services;
 /// </summary>
 public class FindQuestionBriefer : IAiQuestionBriefer
 {
-    internal const int MaxSentenceLength = 500;
-
     private readonly ICurrentUser _currentUser;
     private readonly IVisibilityService _visibility;
     private readonly IHostGroupStore _groups;
@@ -36,9 +34,7 @@ public class FindQuestionBriefer : IAiQuestionBriefer
     public Task<AiBrief> BriefAsync(AskAiRequest request, CancellationToken ct)
     {
         // 一句話就是一組完整的條件，只看最後一句；前面的對話不影響結果
-        var sentence = request.Messages.LastOrDefault()?.Content.Trim() ?? string.Empty;
-        if (sentence.Length == 0) throw DomainException.Validation("請輸入要找什麼資料。");
-        if (sentence.Length > MaxSentenceLength) throw DomainException.Validation($"一句話請在 {MaxSentenceLength} 字以內。");
+        var sentence = request.Messages[^1].Content.Trim();
 
         var audit = request.Page == "audit" && _currentUser.Has(Capability.ViewAudit);
         // 救援帳號沒有業務資料的檢視權，問題查詢頁對它是空的
@@ -57,7 +53,7 @@ public class FindQuestionBriefer : IAiQuestionBriefer
             .OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase).ToList();
         var groupIds = hosts.SelectMany(h => h.GroupIds).ToHashSet();
         return new FindScope(_clock.LocalToday(),
-            hosts.Select(h => new FindName(h.HostId, h.HostName, NonEmpty(h.HostName, h.DisplayName, h.IpAddress))).ToList(),
+            hosts.Select(h => new FindName(h.HostId, h.HostName, NonEmpty(h.HostName, h.DisplayName, h.IpAddress)) { GroupIds = h.GroupIds }).ToList(),
             _groups.GetAll().Where(g => groupIds.Contains(g.GroupId))
                 .OrderBy(g => g.GroupName, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new FindName(g.GroupId, g.GroupName, NonEmpty(g.GroupName))).ToList(),

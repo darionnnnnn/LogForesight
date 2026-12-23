@@ -221,6 +221,7 @@ const cases = {
         ctx.calls[0].resolve({ text: '回覆', focus: FOCUS2, focusSource: 'manual' });
         await tick();
         await send('再問');
+        page.cancel.click();   // 等待中清除鈕是停用的，先取消
         page.clear.click();
         assert.equal(page.bubbles.length, 0, '清除後訊息清空');
         assert.equal(chips().length, 0, '清除後焦點清空');

@@ -1,5 +1,5 @@
 /**
- * 詢問 AI 等待回覆時的行為：鎖定控制項、清除重來後舊的回覆與失敗一律丟棄。
+ * 詢問 AI 等待回覆時的行為：鎖定控制項、取消並清除重來後舊的回覆與失敗一律丟棄。
  * 由 AiAssistantGenerationBehaviorTests 逐案執行。
  */
 import assert from 'node:assert/strict';
@@ -28,6 +28,12 @@ async function setup() {
 /** 送出一則訊息，回覆懸置中 */
 const send = (text = '請說明') => page.ask(text);
 const bubbles = () => page.bubbles;
+/** 等待中不想等了：先取消才能清除（等待中清除鈕是停用的） */
+function startOver() {
+    page.cancel.click();
+    assert.equal(page.clear.disabled, false, '取消後清除鈕才可用');
+    page.clear.click();
+}
 const focusChips = () => page.all('lf-focus-chip');
 
 const cases = {
@@ -53,8 +59,7 @@ const cases = {
     async staleReplyDropped() {
         const ctx = await setup();
         await send();
-        // 等待期間清除重來（程式路徑；畫面上等待中清除鈕是停用的）
-        page.clear.click();
+        startOver();
         ctx.calls[0].resolve({ text: '舊問題的回覆' });
         await tick();
         assert.equal(bubbles().length, 0, '舊對話的回覆不得出現在新對話裡');
@@ -68,7 +73,7 @@ const cases = {
     async staleFailureDropped() {
         const ctx = await setup();
         await send();
-        page.clear.click();
+        startOver();
         ctx.calls[0].reject('boom');
         await tick();
         assert.equal(bubbles().length, 0, '舊對話的失敗訊息也不得出現在新對話裡');
@@ -79,7 +84,7 @@ const cases = {
     async staleReplyDoesNotChangeFocus() {
         const ctx = await setup();
         await send();
-        page.clear.click();
+        startOver();
         ctx.calls[0].resolve({ text: '舊回覆', focus: [{ issueKey: 'A', label: '問題甲' }], focusSource: 'keyword' });
         await tick();
         assert.equal(focusChips().length, 0, '舊回覆的焦點不得套用到清除後的對話');
@@ -89,7 +94,7 @@ const cases = {
         const ctx = await setup();
         await send();
         // 等待舊回覆期間清除重來，並在新對話送出新請求、等待回覆
-        page.clear.click();
+        startOver();
         await send('新問題');
         assert.equal(ctx.calls.length, 2, '新對話應已送出自己的請求');
         assert.equal(page.send.disabled, true, '前提：新請求等待中送出鈕停用');

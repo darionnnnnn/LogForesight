@@ -95,23 +95,25 @@ async function openRecords(search, { hosts = {}, holdHosts = null } = {}) {
             return { items: [], total: 0 };
         }
     };
+    const expandedWith = [];
     const format = await load('core', 'format.js');
     const ui = read('core', 'ui.js');
     const page = runPage('records.js', {
         ...format, api,
         createSeqGuard: (await load('core', 'async-guards.js')).createSeqGuard,
         renderChips: new Function('document', `${extract(ui, 'export function renderChips(')}\nreturn renderChips;`)(document),
-        filterDisclosure: () => ({ button: dom.newElement('button'), refresh() { } }),
+        filterDisclosure: (_target, count) => ({ button: dom.newElement('button'), refresh({ expand } = {}) { expandedWith.push(expand === true && count() > 0); } }),
         showRangeProblem: () => null, bindRangeChips() { }, loadPageSize: () => 20, PAGE_SIZE_OPTIONS: [20, 50, 100],
         getAiAvailable: async () => false, getCurrentUser: async () => ({ capabilities: [] }),
         getDisplaySettings: async () => ({ visibleDayRiskLevels: ['高', '中', '低'] }),
         guardLoad: (_c, fn) => fn(), showHeatDrillNote() { }, hasCapability: () => false
-    }, { document, ...bar }, 'applyQuery, collectFilters');
+    }, { document, ...bar }, 'applyQuery, collectFilters, search');
     await settle();
 
     const active = id => get(id).children.filter(b => b.classList.contains('active')).map(b => Object.values(b.dataset)[0]);
     return {
-        page, queries, location: bar.location,
+        page, queries, location: bar.location, expandedWith,
+        hostChips: () => get('filter-host-chips').children.map(chip => chip.children[0].textContent),
         form: () => ({
             hosts: page.collectFilters().hostIds,
             groups: active('filter-group-chips'), risks: active('filter-risk-chips'), categories: active('filter-category-chips'),
@@ -251,6 +253,47 @@ const cases = {
         assert.deepEqual(p.form().hosts, ['6']);
         assert.equal(p.queries.length, before + 1);
         assert.equal(paramsOf(p.queries.at(-1)).get('hostIds'), '6');
+    },
+
+    // 主機名稱還沒回來就按查詢：送出去的已經是新的主機，不是前一組、也不是全部
+    async recordsHostConditionCountsBeforeNamesArrive() {
+        let release;
+        const held = new Promise(r => { release = r; });
+        const p = await openRecords('?hostIds=6&view=issue', { hosts: { 5: 'WEB01', 6: 'DB02' }, holdHosts: ids => ids.includes('5') ? held : null });
+        const applying = p.page.applyQuery('hostIds=5&riskLevels=高&from=2026-12-01&to=2026-12-07');
+        await p.page.search();
+        assert.equal(paramsOf(p.queries.at(-1)).get('hostIds'), '5');
+        release();
+        await applying;
+        assert.deepEqual(p.hostChips(), ['WEB01']);
+        assert.equal(paramsOf(p.location.search).get('hostIds'), '5');
+    },
+
+    // 名稱查不到（已停用、看不到）的主機仍是條件：丟掉就變成查全部主機
+    async recordsKeepsHostsWithoutNames() {
+        const p = await openRecords('?hostIds=5,9&view=issue', { hosts: { 5: 'WEB01' } });
+        assert.deepEqual(p.hostChips(), ['WEB01', '主機 #9']);
+        assert.equal(paramsOf(p.queries.at(-1)).get('hostIds'), '5,9');
+    },
+
+    // 條件落在「更多條件」裡時要展開，否則畫面上看不出多了什麼
+    async recordsOpensMoreFiltersWhenApplied() {
+        const p = await openRecords('');
+        await p.page.applyQuery('riskLevels=高&from=2026-12-01&to=2026-12-07');
+        assert.equal(p.expandedWith.at(-1), false);
+        await p.page.applyQuery('source=disk&from=2026-12-01&to=2026-12-07');
+        assert.equal(p.expandedWith.at(-1), true);
+    },
+
+    // 之前搜尋動作時藏起來的選項，套用後要看得到選了哪些
+    async auditApplyShowsHiddenActions() {
+        const p = await openAudit('');
+        const options = () => p.get('audit-actions').children.flatMap(g => g.children);
+        p.get('audit-actions-search').value = '主機';
+        for (const o of options()) o.hidden = o.value !== 'host_update';
+        await p.page.applyQuery('actions=login_failed&from=2026-12-01&to=2026-12-07');
+        assert.equal(p.get('audit-actions-search').value, '');
+        assert.deepEqual(options().filter(o => o.hidden).map(o => o.value), []);
     },
 
     async auditSecondApplyLeavesNothingBehind() {

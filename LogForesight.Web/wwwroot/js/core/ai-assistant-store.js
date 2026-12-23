@@ -19,6 +19,7 @@ export function pageThreadKey(page, query) {
     const params = new URLSearchParams(query);
     params.delete('page');
     params.delete('pageSize');
+    params.sort();   // 同一組條件，參數順序不同也是同一串
     return `page:${page}?${params}`;
 }
 
@@ -43,12 +44,19 @@ export function createConversationStore(userId) {
     const storageKey = `${PREFIX}${userId}`;
     const state = read(storageKey);
     const get = key => state.threads.find(thread => thread.key === key) ?? null;
+    const save = () => safeSession.set(storageKey, JSON.stringify(state));
+
+    // 別的分頁換人登入時沒經過這個分頁的登入頁，前一人的對話還留著：只留下自己的
+    clearAllConversations();
+    save();
 
     return {
         state,
         get,
-        save() {
-            safeSession.set(storageKey, JSON.stringify(state));
+        save,
+        /** 按「上一頁」回來時，記憶體裡的是離開當時的內容：換成後來存下的 */
+        reload() {
+            Object.assign(state, read(storageKey));
         },
         /** 取得或建立一串並排到最新；超過上限時丟最久沒問的 */
         ensure(key, initial) {

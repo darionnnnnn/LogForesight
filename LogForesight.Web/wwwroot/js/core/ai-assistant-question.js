@@ -78,6 +78,8 @@ export function createQuestionRunner({ onProgress, onAnswer, onFailure }) {
             try {
                 question = await api.post('/api/ai/questions', body, { silent: true });
             } catch (error) {
+                // 沒有拿到伺服器的答覆，但它可能已經收下這題：不取消的話，重送會被「還有一題在處理中」擋下
+                if (!error?.status) discard(body.id);
                 if (guard.isCurrent(seq)) finish(() => onFailure(error?.message || BUSY_TEXT));
                 return;
             }
@@ -87,10 +89,10 @@ export function createQuestionRunner({ onProgress, onAnswer, onFailure }) {
             }
             if (advance(question)) watch(seq, body.id);
         },
-        /** 換頁後接著等同一題 */
+        /** 換頁後接著等同一題；沒有在等的就停止查進度 */
         resume(id) {
             const seq = stop();
-            watch(seq, id);
+            if (id) watch(seq, id);
         },
         cancel() {
             const id = currentId;

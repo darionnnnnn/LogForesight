@@ -84,8 +84,11 @@ public sealed class FindDatesTests
 
     [Theory]
     [InlineData("2026-12-28", "1/3", "2027-01-10", "2027-01-03")]   // 跨年的起訖
+    [InlineData("2026-12-28", "1/3", "2026-12-30", "2027-01-03")]   // 跨年而且還沒到
     [InlineData("2026-12-20", "12/25", "2026-12-23", "2026-12-25")] // 訖日還沒到，仍是同一年
     [InlineData("2026-10-08", "10/5", "2026-12-23", "2026-10-05")]  // 起訖顛倒：保留同一年，交給呼叫端說明
+    [InlineData("2026-10-08", "4/8", "2026-12-23", "2027-04-08")]   // 跨年最多接到六個月後
+    [InlineData("2026-10-08", "4/9", "2026-12-23", "2026-04-09")]   // 再遠就當成起訖顛倒
     public void 結束日期沒寫年份時接在起始日期之後(string start, string text, string today, string expected) =>
         Assert.Equal(D(expected), FindDates.Parse(text, D(today), D(start))!.Value.To);
 }

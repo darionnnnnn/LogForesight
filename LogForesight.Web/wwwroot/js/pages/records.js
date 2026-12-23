@@ -161,7 +161,8 @@ async function runAiSummary() {
     const isStale = () => location.search !== queryAtClick;
     try {
         const params = new URLSearchParams(queryAtClick);
-        const result = await api.get(`/api/ai/query-summary?${params.toString()}`, { silent: true });
+        // 先彙總整批結果再等 AI，可能超過一般查詢的逾時
+        const result = await api.get(`/api/ai/query-summary?${params.toString()}`, { silent: true, timeoutMs: 120000 });
         if (isStale()) return;
         area.replaceChildren();
         if (!result || !result.text) {
@@ -198,24 +199,22 @@ function updateAiSummaryButton() {
 /**
  * 網址帶的 hostIds 只有數字，畫面上的 chip 需要顯示名稱——用 ids= 參數精確取回
  * （不受 query= 搜尋的 20 筆上限），下鑽連結（例如報表的主機排行）才能正確還原成 chip。
+ * 條件當場就換好，不等名稱：等的期間按查詢或改其他條件，用的也是網址上的主機。
  */
 async function resolveSelectedHostsFromUrl() {
-    const query = location.search;
-    const csv = new URLSearchParams(query).get('hostIds');
-    let hosts = [];
-    if (csv) {
-        try {
-            const result = await api.get(`/api/hosts?ids=${encodeURIComponent(csv)}`, { silent: true });
-            hosts = result.items.map(host => [String(host.hostId), host.hostName]);
-        } catch {
-            // 名稱查不到時以編號顯示：丟掉的話，這次查詢會悄悄變成全部主機
-            hosts = splitCsv(csv).map(id => [id, `主機 #${id}`]);
-        }
-    }
-    // 等名稱的期間又套用了另一組條件：這份已經不是目前網址的主機
-    if (location.search !== query) return;
+    const ids = splitCsv(new URLSearchParams(location.search).get('hostIds'));
     selectedHosts.clear();
-    for (const [id, name] of hosts) selectedHosts.set(id, name);
+    // 查不到名稱的以編號顯示：丟掉的話，這次查詢會悄悄變成全部主機
+    for (const id of ids) selectedHosts.set(id, `主機 #${id}`);
+    if (ids.length > 0) {
+        try {
+            const { items } = await api.get(`/api/hosts?ids=${encodeURIComponent(ids.join(','))}`, { silent: true });
+            for (const host of items) {
+                const id = String(host.hostId);
+                if (selectedHosts.has(id)) selectedHosts.set(id, host.hostName);   // 等的期間可能已換成別的主機
+            }
+        } catch { /* 留著編號 */ }
+    }
     renderHostChips();
 }
 
@@ -361,7 +360,7 @@ const applyGuard = createSeqGuard();
  * 以查詢字串（不含問號，參數名與本頁網址相同）整組取代目前的條件並重新查詢；沒帶到的條件回到本頁預設。
  * 條件的還原只有「網址 → 表單」這一份，與重新整理、開啟連結走同一條路，三者的結果才會一致。
  */
-export async function applyQuery(query) {
+async function applyQuery(query) {
     const seq = applyGuard.next();
     const flashChanges = watchChanges(document.querySelectorAll('.lf-toolbar__field, .lf-toolbar__group'));
     history.replaceState(null, '', query ? `?${query}` : location.pathname);
@@ -369,7 +368,7 @@ export async function applyQuery(query) {
     document.getElementById('filter-host-search').value = '';
     applyUrlToForm();
     setChips('filter-group-chips', 'group', [...activeGroupIds]);
-    refreshMoreFilters();
+    refreshMoreFilters({ expand: true });
     updateAiSummaryButton();
     await resolveSelectedHostsFromUrl();
     // 連續套用時只由最後一次查詢：前一次的主機名稱晚到，不能用它的時機把還沒填好的條件送出去

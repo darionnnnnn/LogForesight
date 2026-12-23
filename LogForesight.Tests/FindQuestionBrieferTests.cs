@@ -64,6 +64,10 @@ public sealed class FindQuestionBrieferTests
     private static string Show(AiFindDto find) =>
         string.Join("；", find.Applied.Select(a => $"{a.Label}：{a.Value}{(a.IsDefault ? "（預設）" : "")}"));
 
+    /// <summary>整個結果的文字，用來確認不該出現的字真的沒出現</summary>
+    private static string Dump(AiAnswerDto answer) =>
+        JsonSerializer.Serialize(answer, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
     /// <summary>以端點自己的解析把查詢字串變成查詢條件</summary>
     private static RecordSearchRequest Parse(string query)
     {
@@ -88,17 +92,15 @@ public sealed class FindQuestionBrieferTests
 
         Assert.Equal("日期：最近 7 天（2026-12-16～2026-12-22）（預設）；風險：高、中（預設）；檢視方式：依問題（預設）", Show(find));
         Assert.Empty(find.Notes);
-        Assert.Equal(("records", "問題查詢"), (find.Page, find.PageName));
+        Assert.Equal("records", find.Page);
     }
 
     [Fact]
     public void 提到的帶入其餘維持預設()
     {
-        var answer = Ask("上週業務部還沒處理的磁碟問題", """{"dates":"last_week","groups":["業務部"],"statuses":["open"],"categories":["Storage"]}""");
+        var find = Find("上週業務部還沒處理的磁碟問題", """{"dates":"last_week","groups":["業務部"],"statuses":["open"],"categories":["Storage"]}""");
 
-        Assert.Equal("日期：上週（2026-12-14～2026-12-20）；主機群組：業務部；風險：高、中（預設）；風險類型：儲存裝置；處理狀態：未處理；檢視方式：依問題（預設）", Show(answer.Find!));
-        Assert.Contains("- 風險：高、中（預設）", answer.Text);
-        Assert.StartsWith("已帶入「問題查詢」的條件：", answer.Text);
+        Assert.Equal("日期：上週（2026-12-14～2026-12-20）；主機群組：業務部；風險：高、中（預設）；風險類型：儲存裝置；處理狀態：未處理；檢視方式：依問題（預設）", Show(find));
     }
 
     [Fact]
@@ -117,7 +119,7 @@ public sealed class FindQuestionBrieferTests
         foreach (var item in cases.RootElement.EnumerateArray())
         {
             var find = Find(item.GetProperty("sentence").GetString()!, item.GetProperty("reply").GetRawText(), item.GetProperty("page").GetString()!);
-            Assert.Empty(find.Notes.Where(n => !n.Contains("檢視")));
+            Assert.DoesNotContain(find.Notes, n => n.Contains("略過"));
             Assert.Equal(item.GetProperty("query").GetString(), find.Query);
         }
     }
@@ -216,7 +218,10 @@ public sealed class FindQuestionBrieferTests
         var before = Find("10/20 以前", """{"to":"10/20"}""");
         Assert.Contains("from=2026-10-14&to=2026-10-20", before.Query);
         Assert.Contains("沒有寫起始日期，先看到結束日期為止的 7 天。", before.Notes);
-        Assert.StartsWith("from=&to=2026-10-20", Find("10/20 以前", """{"to":"10/20"}""", "audit").Query);
+        // 稽核沒有起始日期時只查近 90 天，留空的話，更早的結束日期一筆都查不到
+        var audit = Find("5/20 以前", """{"to":"5/20"}""", "audit");
+        Assert.StartsWith("from=2026-02-20&to=2026-05-20", audit.Query);
+        Assert.Contains("沒有寫起始日期，先看到結束日期為止的 90 天。", audit.Notes);
         Assert.StartsWith("from=2026-10-01&to=2026-10-31", Find("10月", """{"from":"10月","to":"10月"}""", "audit").Query);
     }
 
@@ -227,6 +232,61 @@ public sealed class FindQuestionBrieferTests
         Assert.StartsWith("日期：上週三（2026-12-16）", Show(weekday));
         Assert.Contains("from=2026-12-10&to=2026-12-22", Find("最近 13 天", """{"lastDays":13}""").Query);
         Assert.Contains("「最近幾天」要是 1 到 366 的數字，已略過。", Find("最近 9999 天的高風險", """{"lastDays":9999,"riskLevels":["高"]}""").Notes);
+    }
+
+    [Fact]
+    public void 稽核不限日期又有其他條件時說明只查近90天()
+    {
+        const string note = "不限日期又有其他條件時，只查得到近 90 天；要看更早的請寫出日期。";
+        Assert.Contains(note, Find("從以前到現在的紀錄", """{"dates":"all"}""", "audit").Notes);
+        Assert.Contains(note, Find("從以前到現在王小美的紀錄", """{"dates":"all","account":"王小美","hideLogins":false}""", "audit").Notes);
+        // 完全沒有條件時，稽核頁是逐頁看全部，沒有這個限制
+        Assert.Empty(Find("從以前到現在全部，登入登出也要", """{"dates":"all","hideLogins":false}""", "audit").Notes);
+    }
+
+    /// <summary>AI 同時填了期間代碼與日期時，以使用者說的為準</summary>
+    [Fact]
+    public void AI自己算的日期不蓋過期間代碼()
+    {
+        var week = Find("上週的問題", """{"dates":"last_week","from":"2026-12-10","to":"2026-12-16"}""");
+        Assert.Contains("from=2026-12-14&to=2026-12-20", week.Query);
+        Assert.Empty(week.Notes);
+        // 落在那一週裡面也一樣：週一到週五是 AI 對「上週」的另一種算法
+        Assert.Contains("from=2026-12-14&to=2026-12-20", Find("上週的問題", """{"dates":"last_week","from":"2026-12-14","to":"2026-12-18"}""").Query);
+        Assert.Contains("from=2026-12-14&to=2026-12-20", Find("上週的問題", """{"dates":"last_week","lastDays":7}""").Query);
+
+        // 沒有別的依據時照用，請使用者確認
+        var spoken = Find("十月五號的問題", """{"from":"10/5","to":"10/5"}""");
+        Assert.Contains("from=2026-10-05&to=2026-10-05", spoken.Query);
+        Assert.Equal("日期是 AI 推算的，請確認是不是你要的。", Assert.Single(spoken.Notes));
+    }
+
+    /// <summary>
+    /// 月與年沒有別的欄位可以填到日：AI 換算的日期落在那段期間裡，就是使用者說的那一段。
+    /// 剛好是整段、或超出去的，是 AI 替「上個月」算的頭尾，仍以程式算的為準。
+    /// </summary>
+    [Theory]
+    [InlineData("上個月五號", """{"dates":"last_month","from":"11/5","to":"11/5"}""", "from=2026-11-05&to=2026-11-05", true)]
+    [InlineData("今年十月五號", """{"dates":"this_year","from":"10/5","to":"10/5"}""", "from=2026-10-05&to=2026-10-05", true)]
+    [InlineData("去年十月", """{"dates":"last_year","from":"10月","to":"10月"}""", "from=2025-10-01&to=2025-10-31", true)]
+    [InlineData("去年十月以後", """{"dates":"last_year","from":"10月"}""", "from=2025-10-01&to=2026-12-22", true)]
+    [InlineData("上個月", """{"dates":"last_month","from":"2026-11-01","to":"2026-11-30"}""", "from=2026-11-01&to=2026-11-30", false)]
+    [InlineData("上個月", """{"dates":"last_month","from":"2026-11-01"}""", "from=2026-11-01&to=2026-11-30", false)]
+    [InlineData("上個月", """{"dates":"last_month","from":"2026-10-23","to":"2026-11-22"}""", "from=2026-11-01&to=2026-11-30", false)]
+    [InlineData("上個月", """{"dates":"last_month","from":"2026-11-20","to":"2026-12-05"}""", "from=2026-11-01&to=2026-11-30", false)]
+    public void 月與年裡的一段由AI換算並請使用者確認(string sentence, string reply, string expected, bool guessed)
+    {
+        var find = Find(sentence, reply);
+        Assert.Contains(expected, find.Query);
+        Assert.Equal(guessed ? new[] { "日期是 AI 推算的，請確認是不是你要的。" } : Array.Empty<string>(), find.Notes);
+    }
+
+    [Fact]
+    public void 去年的日期從去年底往前算()
+    {
+        Assert.Contains("from=2025-10-05&to=2025-10-05", Find("去年 10/5 的問題", """{"dates":"last_year","from":"10/5","to":"10/5"}""").Query);
+        Assert.Contains("from=2025-11-01&to=2026-01-31", Find("去年 11月 到 1月", """{"dates":"last_year","from":"11月","to":"1月"}""").Query);
+        Assert.Contains("from=2025-01-01&to=2025-12-31", Find("去年的問題", """{"dates":"last_year"}""").Query);
     }
 
     // ── 不能用的回覆 ─────────────────────────────────────────
@@ -244,14 +304,16 @@ public sealed class FindQuestionBrieferTests
         Assert.Empty(answer.Find.Applied);
         Assert.Empty(answer.Find.Choices);
         Assert.NotEmpty(answer.Find.Notes);
-        Assert.DoesNotContain("刪除", answer.Text);
-        Assert.DoesNotContain("delete", answer.Text);
+        Assert.DoesNotContain("刪除", Dump(answer));
+        Assert.DoesNotContain("delete", Dump(answer));
     }
 
-    [Fact]
-    public void 句子不是在找資料時不套用()
+    [Theory]
+    [InlineData("false")]
+    [InlineData("\"false\"")]   // 小模型偶爾把布林值寫成字串
+    public void 句子不是在找資料時不套用(string value)
     {
-        var find = Find("幫我訂便當", """{"understood":false}""");
+        var find = Find("幫我訂便當", $"{{\"understood\":{value}}}");
         Assert.Null(find.Query);
         Assert.Contains("看不出要找什麼資料", Assert.Single(find.Notes));
     }
@@ -266,7 +328,7 @@ public sealed class FindQuestionBrieferTests
 
         Assert.Equal("riskLevels=%E9%AB%98%2C%E4%B8%AD&from=2026-12-22&to=2026-12-22&view=issue", answer.Find!.Query);
         Assert.Equal(4, answer.Find.Notes.Count);
-        foreach (var leaked in new[] { "script", "忽略規則", "DROP", "sql", "4625" }) Assert.DoesNotContain(leaked, answer.Text);
+        foreach (var leaked in new[] { "script", "忽略規則", "DROP", "sql", "4625" }) Assert.DoesNotContain(leaked, Dump(answer));
     }
 
     [Fact]
@@ -279,13 +341,26 @@ public sealed class FindQuestionBrieferTests
         Assert.DoesNotContain("Disk", find.Query);
     }
 
-    [Fact]
-    public void 提到的條件全都不能用時不套用()
+    /// <summary>剩下的全是該頁預設時不套用：不然使用者原本的條件會被換成一份他沒有要的結果</summary>
+    [Theory]
+    [InlineData("SECRET9 的問題", """{"hosts":["SECRET9"]}""", "records")]
+    [InlineData("依問題看 SECRET9", """{"view":"issue","hosts":["SECRET9"]}""", "records")]
+    [InlineData("NOPE 做了什麼，不要登入登出", """{"account":"NOPE","hideLogins":true}""", "audit")]
+    public void 提到的條件全都不能用時不套用(string sentence, string reply, string page)
     {
-        var find = Find("SECRET9 的問題", """{"hosts":["SECRET9"]}""");
+        var find = Find(sentence, reply, page);
         Assert.Null(find.Query);
         Assert.Empty(find.Applied);
-        Assert.Single(find.Notes);
+        Assert.Equal(2, find.Notes.Count);
+        Assert.Equal("沒有其他可以用的條件，沒有套用。", find.Notes[1]);
+    }
+
+    [Fact]
+    public void 還有一個條件能用就照用()
+    {
+        var find = Find("我改了哪些怪東西", """{"account":"me","actions":["nope"]}""", "audit");
+        Assert.Contains("userId=1&", find.Query);
+        Assert.Contains("AI 填的「動作」有清單外的選項，已略過。", find.Notes);
     }
 
     [Fact]
@@ -331,6 +406,66 @@ public sealed class FindQuestionBrieferTests
         Assert.Equal(new[] { 4L, longer }, Parse(Find("db07 和 backup", """{"hosts":["db07","backup"]}""").Query!).HostIds);
     }
 
+    /// <summary>只有部分符合時仍帶入，但要說出帶的是哪一台；完整的 IP 差一個字就是別台主機</summary>
+    [Fact]
+    public void 名稱只有部分符合時說明帶入的是哪一個()
+    {
+        AddHost("WEB-10", 1);
+        var partial = Find("WEB-1 的問題", """{"hosts":["WEB-1"]}""");
+        Assert.Equal(new[] { 6L }, Parse(partial.Query!).HostIds);
+        Assert.Contains("沒有主機正好叫「WEB-1」，已帶入名稱包含它的「WEB-10」。", partial.Notes);
+        Assert.DoesNotContain(Find("WEB-10 的問題", """{"hosts":["WEB-10"]}""").Notes, n => n.Contains("正好叫"));
+
+        var ip = Find("昨天 10.0.0.1 的問題", """{"dates":"yesterday","hosts":["10.0.0.1"]}""");
+        Assert.Null(Parse(ip.Query!).HostIds);
+        Assert.Contains("找不到主機「10.0.0.1」", Assert.Single(ip.Notes));
+    }
+
+    // ── 主機與群組 ───────────────────────────────────────────
+
+    /// <summary>問題查詢的主機與群組是任一符合就列出：「業務部的 WEB01」兩個都帶，會把整個業務部列出來</summary>
+    [Fact]
+    public void 主機屬於提到的群組時只帶主機()
+    {
+        var one = Find("業務部的 WEB01", """{"hosts":["WEB01"],"groups":["業務部"]}""");
+        Assert.Equal(new[] { 1L }, Parse(one.Query!).HostIds);
+        Assert.Null(Parse(one.Query!).GroupIds);
+        Assert.DoesNotContain(one.Applied, a => a.Label == "主機群組");
+        Assert.Contains("已經指定主機，不另外列出「業務部」的其他主機。", one.Notes);
+
+        // 名稱符合多台時，只從提到的群組裡挑
+        var many = Find("業務部的 WEB", """{"hosts":["WEB"],"groups":["業務部"]}""");
+        Assert.Equal(new[] { "WEB01", "WEB02", "全部（2 台）" }, many.Choices.Select(c => c.Label));
+        Assert.All(many.Choices, c => Assert.Null(Parse(c.Query).GroupIds));
+    }
+
+    /// <summary>省略的只有指定的主機所在的那個群組：另外提到的群組是使用者也要看的</summary>
+    [Fact]
+    public void 只省略主機所在的群組_其他群組照帶也照樣說明()
+    {
+        var find = Find("業務部的 WEB01 還有財務部", """{"hosts":["WEB01"],"groups":["業務部","財務部"]}""");
+        Assert.Equal((1L, 2L), (Parse(find.Query!).HostIds!.Single(), Parse(find.Query!).GroupIds!.Single()));
+        Assert.Equal("財務部", find.Applied.Single(a => a.Label == "主機群組").Value);
+        Assert.Contains("已經指定主機，不另外列出「業務部」的其他主機。", find.Notes);
+        Assert.Contains("主機和主機群組是任一符合就列出，不是兩個都要符合。", find.Notes);
+
+        Assert.Contains(Find("業務部的 WEB01 和不存在部", """{"hosts":["WEB01"],"groups":["業務部","不存在部"]}""").Notes,
+            n => n.StartsWith("找不到主機群組「不存在部」", StringComparison.Ordinal));
+
+        // 兩台都指名了，其中一台在業務部：業務部只是在說是哪一台
+        var two = Parse(Find("業務部的 WEB01 和 DB07", """{"hosts":["WEB01","DB07"],"groups":["業務部"]}""").Query!);
+        Assert.Equal(new[] { 1L, 4L }, two.HostIds);
+        Assert.Null(two.GroupIds);
+    }
+
+    [Fact]
+    public void 主機不在提到的群組時兩個都帶並說明()
+    {
+        var find = Find("業務部和 DB07", """{"hosts":["DB07"],"groups":["業務部"]}""");
+        Assert.Equal((4L, 1L), (Parse(find.Query!).HostIds!.Single(), Parse(find.Query!).GroupIds!.Single()));
+        Assert.Contains("主機和主機群組是任一符合就列出，不是兩個都要符合。", find.Notes);
+    }
+
     // ── 多個符合 ─────────────────────────────────────────────
 
     [Fact]
@@ -352,13 +487,16 @@ public sealed class FindQuestionBrieferTests
     public void 一次只問一個其他的全部帶入()
     {
         AddHost("DB08", 2);
-        var find = Find("WEB 和 DB 還有 業務部", """{"hosts":["WEB","DB"],"groups":["部"]}""");
+        foreach (var name in new[] { "北區機房", "南區機房" }) AddHost(name + "-1", _groups.Upsert(new HostGroup { GroupName = name }).GroupId);
+        var find = Find("WEB 和 DB 還有各機房", """{"hosts":["WEB","DB"],"groups":["機房"]}""");
         Assert.Equal("主機", find.ChoiceLabel);
         Assert.Contains("符合「DB」的主機有 2 台，已全部帶入。", find.Notes);
-        Assert.Contains("符合「部」的主機群組有 2 個，已全部帶入。", find.Notes);
+        Assert.Contains("符合「機房」的主機群組有 2 個，已全部帶入。", find.Notes);
         var first = Parse(find.Choices[0].Query);
         Assert.Equal(new[] { 4L, 6L, 1L }, first.HostIds);
-        Assert.Equal(new[] { 1L, 2L }, first.GroupIds);
+        Assert.Equal(new[] { 4L, 5L }, first.GroupIds);
+        // 已經確定的主機也要列出來，不能只說還要選哪一台
+        Assert.Equal("DB07、DB08", find.Applied.Single(a => a.Label == "主機").Value);
     }
 
     [Fact]
@@ -440,8 +578,8 @@ public sealed class FindQuestionBrieferTests
         var answer = brief.ToAnswer("""{"dates":"yesterday","actions":["login_failed"],"account":"王小美","result":"Failed"}""");
         Assert.Equal("records", answer.Find!.Page);
         Assert.DoesNotContain("actions", answer.Find.Query);
-        Assert.DoesNotContain("稽核", answer.Text);
-        Assert.DoesNotContain("王小美", answer.Text);
+        Assert.DoesNotContain("稽核", Dump(answer));
+        Assert.DoesNotContain("王小美", Dump(answer));
     }
 
     [Fact]
@@ -469,13 +607,6 @@ public sealed class FindQuestionBrieferTests
     {
         Assert.Equal(ApiErrorCodes.Forbidden, Assert.Throws<DomainException>(() => Brief("昨天", "dashboard", FakeCurrentUser.ServerAdmin())).Code);
         Assert.Equal("audit", Find("昨天", """{"dates":"yesterday"}""", "audit", FakeCurrentUser.ServerAdmin()).Page);
-    }
-
-    [Fact]
-    public void 沒有句子或過長時擋下()
-    {
-        Assert.Equal(ApiErrorCodes.ValidationFailed, Assert.Throws<DomainException>(() => Brief("  ")).Code);
-        Assert.Equal(ApiErrorCodes.ValidationFailed, Assert.Throws<DomainException>(() => Brief(new string('長', 501))).Code);
     }
 
     [Fact]

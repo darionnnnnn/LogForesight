@@ -20,6 +20,8 @@ public sealed class RuleDraftBehaviorTests
     [InlineData("草稿填入後按Esc會詢問")]
     [InlineData("已有內容沒確認前不變_覆蓋後才換")]
     [InlineData("保留原內容")]
+    [InlineData("確認前自己改過的欄位不被覆蓋")]
+    [InlineData("AI全部沒把握時照實說")]
     [InlineData("覆蓋後按Esc會詢問")]
     [InlineData("只回兩欄時另兩欄有提示")]
     [InlineData("關閉後晚到的回覆不填入")]
