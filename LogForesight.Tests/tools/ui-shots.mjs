@@ -48,6 +48,9 @@
 //   { type: ["選擇器", "文字"] }                     設定輸入欄的值並觸發 input／change
 //   { select: ["選擇器", "值或顯示文字"] }           下拉選值：先比 option 的 value、再比顯示文字；下拉或選項不存在都是失敗
 //
+// 過程動畫：情境標 "motion": true 時不模擬「減少動態」。步驟之間會等頁面靜止，要量動畫途中的狀態，
+//   在同一個 evalAssert 內觸發並取樣（可回傳 Promise），例如點擊後立刻讀 document.getAnimations()。
+//
 // 全域斷言（每個情境都跑）：tools/ui-global-asserts.json（[{ name, body }]，body 同 evalAssert 的函式本體），
 //   在頁面載入完成後與情境步驟跑完後各執行一次，失敗計入 assert 項（不另增量測項）。
 //   --global <檔案> 改用別的清單；--no-global 不跑。
@@ -514,7 +517,8 @@ async function runScenario(browser, scenario, cell, state) {
         await browser.send('Emulation.setDeviceMetricsOverride', { width, height: viewportHeight, deviceScaleFactor: 1, mobile: false });
         await browser.send('Emulation.setEmulatedMedia', {
             media: scenario.media === 'print' ? 'print' : '',
-            features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+            // 預設量終點狀態；標了 motion 的情境看得到過程動畫
+            features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }]
         });
         await evaluate(browser, `localStorage.setItem('lf.fontScale', ${JSON.stringify(scale)}); true`);
         // 網址帶 #片段且與目前頁完全相同時（同一情境換寬度），瀏覽器把導覽當成同文件內跳轉、不重新載入，
