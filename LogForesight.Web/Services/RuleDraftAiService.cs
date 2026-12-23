@@ -114,7 +114,7 @@ public class RuleDraftAiService
 
         Line("類別", InputParsing.TryParseDefinedEnum<IssueCategory>(request.Category, out var category)
             ? IssueCategoryNames.Zh(category) : request.Category);
-        Line("嚴重度", request.Severity switch { "High" => "高", "Medium" => "中", "Low" => "低", _ => request.Severity });
+        Line("嚴重度", AiPromptParts.SeverityText(request.Severity));
         if (request.ElevatesDayRisk) Line("重大", "命中當天直接列為高風險日");
         if (request.CountThreshold > 1) Line("當天次數門檻", request.CountThreshold.ToString());
         Line("現有的一句話說明", request.Description);
