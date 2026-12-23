@@ -6,6 +6,7 @@ namespace LogForesight.Tests;
 public sealed class ApplyConditionsBehaviorTests
 {
     [NodeTheory]
+    [InlineData("findQueriesBecomeThePageUrl")]
     [InlineData("recordsSecondApplyLeavesNothingBehind")]
     [InlineData("recordsRestoreGivesIdenticalUrl")]
     [InlineData("recordsOverdueIsSentInDetailView")]

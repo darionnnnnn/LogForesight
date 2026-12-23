@@ -185,6 +185,17 @@ function assertUrlMatchesQuery(page) {
 }
 
 const cases = {
+    // 「找資料」產生的查詢字串（與 FindQuestionBrieferTests 共用同一份）套到該頁後，網址逐字相同、只多了該頁自己的分頁筆數
+    async findQueriesBecomeThePageUrl() {
+        const file = path.join(jsRoot, '..', '..', '..', 'LogForesight.Tests', 'Fixtures', 'find-queries.json');
+        for (const { page, query } of JSON.parse(fs.readFileSync(file, 'utf8'))) {
+            const p = page === 'audit' ? await openAudit('') : await openRecords('', { hosts: { 4: 'DB07' } });
+            await p.page.applyQuery(query);
+            assert.equal(p.location.search, page === 'audit' ? `?${query}` : `?${query}&pageSize=20`);
+            assertUrlMatchesQuery(p);
+        }
+    },
+
     // 連續套用兩句：第一句的群組、主機、類型、狀態都不殘留，表單、網址、送出的查詢三者一致
     async recordsSecondApplyLeavesNothingBehind() {
         const p = await openRecords('', { hosts: { 5: 'WEB01', 6: 'DB02' } });

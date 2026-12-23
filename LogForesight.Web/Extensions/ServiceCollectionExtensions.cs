@@ -354,6 +354,7 @@ public static class ServiceCollectionExtensions
         // 建互動情境的短逾時客戶端；Singleton 讓快取與 HttpClient 共用一份
         services.AddSingleton<IWebAiService, WebAiService>();
         services.AddScoped<AiInsightService>();
+        services.AddScoped<IAiQuestionBriefer, FindQuestionBriefer>();
 
         // 操作說明書（回饋十五輪批次E）：內容編譯進組件、執行期間不變，Singleton＋Lazy 延後載入
         services.AddSingleton<HelpContentService>();

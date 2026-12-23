@@ -82,6 +82,54 @@ public class AiAnswerDto
 
     /// <summary>每日分析：這輪另外取回的現場事件數；沒有取則為 null</summary>
     public int? FetchedLogCount { get; set; }
+
+    /// <summary>找資料：帶出的篩選條件；其他問法為 null</summary>
+    public AiFindDto? Find { get; set; }
+}
+
+/// <summary>找資料的結果。條件一律以該頁的網址查詢字串表示，本頁套用、還原與跨頁開啟共用同一種格式。</summary>
+public class AiFindDto
+{
+    /// <summary>目標頁代號：records（問題查詢）或 audit（稽核紀錄）</summary>
+    public string Page { get; set; } = string.Empty;
+
+    /// <summary>目標頁的畫面名稱</summary>
+    public string PageName { get; set; } = string.Empty;
+
+    /// <summary>接在該頁網址問號後面的查詢字串，是一組完整條件；null＝沒有可套用的條件，或要先從 <see cref="Choices"/> 選一個</summary>
+    public string? Query { get; set; }
+
+    /// <summary>已帶入的條件，含沒提到而採用的預設；等使用者選的那個條件不在裡面</summary>
+    public List<AiFindConditionDto> Applied { get; set; } = new();
+
+    /// <summary>略過了什麼、自動調整了什麼</summary>
+    public List<string> Notes { get; set; } = new();
+
+    /// <summary>要使用者選的是哪個條件，例如「主機」；沒有要選時為 null</summary>
+    public string? ChoiceLabel { get; set; }
+
+    /// <summary>為什麼要選，例如「符合「WEB」的主機有 3 台，請選一個。」</summary>
+    public string? ChoiceNote { get; set; }
+
+    /// <summary>名稱符合多個時的選項；主機與群組最後一個是「全部」</summary>
+    public List<AiFindChoiceDto> Choices { get; set; } = new();
+}
+
+public class AiFindConditionDto
+{
+    public string Label { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+
+    /// <summary>句子沒提到，採用該頁預設</summary>
+    public bool IsDefault { get; set; }
+}
+
+public class AiFindChoiceDto
+{
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>選這個時的完整查詢字串，用法同 <see cref="AiFindDto.Query"/></summary>
+    public string Query { get; set; } = string.Empty;
 }
 
 /// <summary>依據的一項，例如「高風險日｜12」</summary>

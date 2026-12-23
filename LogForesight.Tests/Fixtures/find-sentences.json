@@ -1,0 +1,65 @@
+{
+  "說明": [
+    "「找資料」的測試句與標準答案。改句子、改答案、增減句子都直接改這個檔案。",
+    "expect 是 AI 應該回的內容，欄位與代碼見 LogForesight.Web/Services/FindCatalog.cs；比對的是換算後的完整條件，欄位順序不影響。",
+    "句子裡的主機、群組、帳號必須是下面 hosts、accounts 列出的；asker 是提問者（句子裡的「我」）。",
+    "執行方式見 FindSentenceTests.cs。"
+  ],
+  "today": "2026-12-23",
+  "asker": "ming",
+  "hosts": [
+    { "name": "WEB01", "group": "業務部" },
+    { "name": "WEB02", "group": "業務部" },
+    { "name": "DB07", "group": "財務部" },
+    { "name": "MAIL01", "group": "資訊部" },
+    { "name": "FS01", "group": "資訊部" }
+  ],
+  "accounts": [
+    { "account": "ming", "name": "王小明" },
+    { "account": "meiling", "name": "陳美玲" },
+    { "account": "zhihao", "name": "林志豪" }
+  ],
+  "sentences": [
+    { "page": "records", "text": "昨天有什麼嚴重的問題", "expect": { "dates": "yesterday", "riskLevels": ["高"] } },
+    { "page": "records", "text": "上禮拜業務部的機器有沒有出狀況", "expect": { "dates": "last_week", "groups": ["業務部"] } },
+    { "page": "records", "text": "最近三天還沒有人處理的有哪些", "expect": { "lastDays": 3, "statuses": ["open"] } },
+    { "page": "records", "text": "WEB01 這個月發生過什麼事", "expect": { "dates": "this_month", "hosts": ["WEB01"] } },
+    { "page": "records", "text": "最近有沒有硬碟快壞掉的狀況", "expect": { "categories": ["Storage"] } },
+    { "page": "records", "text": "上個月備份失敗的", "expect": { "dates": "last_month", "categories": ["Backup"] } },
+    { "page": "records", "text": "已經超過期限的問題有哪些", "expect": { "overdue": true } },
+    { "page": "records", "text": "還沒指派給任何人的問題", "expect": { "unassigned": true } },
+    { "page": "records", "text": "有人正在處理的高風險問題", "expect": { "riskLevels": ["高"], "statuses": ["in_progress"] } },
+    { "page": "records", "text": "12/1 到 12/10 財務部的問題", "expect": { "from": "12/1", "to": "12/10", "groups": ["財務部"] } },
+    { "page": "records", "text": "上週五 DB07 怎麼了", "expect": { "dates": "last_week", "weekday": 5, "hosts": ["DB07"] } },
+    { "page": "records", "text": "前天有沒有人一直打錯密碼", "expect": { "dates": "day_before_yesterday", "categories": ["Security"] } },
+    { "page": "records", "text": "事件 7031 最近 30 天出現在哪裡", "expect": { "lastDays": 30, "eventId": 7031 } },
+    { "page": "records", "text": "上週的問題依主機排給我看", "expect": { "dates": "last_week", "view": "host" } },
+    { "page": "records", "text": "這個禮拜每天各有多少問題", "expect": { "dates": "this_week", "view": "date" } },
+    { "page": "records", "text": "今天有什麼問題", "expect": { "dates": "today" } },
+    { "page": "records", "text": "最近一週只看低風險的", "expect": { "lastDays": 7, "riskLevels": ["低"] } },
+    { "page": "records", "text": "10月的資安問題", "expect": { "from": "10月", "to": "10月", "categories": ["Security"] } },
+    { "page": "records", "text": "MAIL01 記憶體不夠用的問題", "expect": { "hosts": ["MAIL01"], "categories": ["Resource"] } },
+    { "page": "records", "text": "有沒有憑證快到期", "expect": { "categories": ["Config"] } },
+    { "page": "records", "text": "昨天有哪些服務自己停掉", "expect": { "dates": "yesterday", "categories": ["Service"] } },
+    { "page": "records", "text": "資訊部已經處理好的有哪些", "expect": { "groups": ["資訊部"], "statuses": ["resolved"] } },
+    { "page": "records", "text": "去年的硬體問題", "expect": { "dates": "last_year", "categories": ["Hardware"] } },
+    { "page": "records", "text": "來源是 disk 的問題", "expect": { "source": "disk" } },
+    { "page": "records", "text": "上週的，高中低風險全部都要", "expect": { "dates": "last_week", "riskLevels": ["高", "中", "低"] } },
+    { "page": "records", "text": "DB07 跟 WEB02 昨天的問題", "expect": { "dates": "yesterday", "hosts": ["DB07", "WEB02"] } },
+    { "page": "records", "text": "12月15號發生什麼事", "expect": { "from": "12月15號", "to": "12月15號" } },
+    { "page": "records", "text": "幫我訂明天的便當", "expect": { "understood": false } },
+
+    { "page": "audit", "text": "陳美玲上週做了什麼", "expect": { "dates": "last_week", "account": "陳美玲" } },
+    { "page": "audit", "text": "昨天誰登入失敗", "expect": { "dates": "yesterday", "actions": ["login_failed"] } },
+    { "page": "audit", "text": "這個月有誰刪過規則", "expect": { "dates": "this_month", "actions": ["rule_delete"] } },
+    { "page": "audit", "text": "最近 7 天有哪些操作因為權限不夠被擋", "expect": { "lastDays": 7, "result": "Denied" } },
+    { "page": "audit", "text": "林志豪 12/1 到 12/5 的紀錄", "expect": { "from": "12/1", "to": "12/5", "account": "林志豪" } },
+    { "page": "audit", "text": "我昨天做過哪些事", "expect": { "dates": "yesterday", "account": "me" } },
+    { "page": "audit", "text": "上個月誰改過系統設定", "expect": { "dates": "last_month", "actions": ["settings_update"] } },
+    { "page": "audit", "text": "今天有誰登入", "expect": { "dates": "today", "actions": ["login"] } },
+    { "page": "audit", "text": "陳美玲改派過哪些交辦單", "expect": { "account": "陳美玲", "actions": ["work_order_reassign"] } },
+    { "page": "audit", "text": "從以前到現在新增過哪些使用者", "expect": { "dates": "all", "actions": ["user_create"] } },
+    { "page": "audit", "text": "昨天全部的紀錄，登入登出也要", "expect": { "dates": "yesterday", "hideLogins": false } },
+    { "page": "audit", "text": "上週三誰手動跑過分析", "expect": { "dates": "last_week", "weekday": 3, "actions": ["schedule_manual_run"] } }
+  ]
+}
