@@ -156,6 +156,67 @@ public class SaveRuleRequest
     public List<string> NextSteps { get; set; } = new();
 }
 
+/// <summary>
+/// 「AI 草擬說明」的輸入：規則表單當下用來描述這條規則的欄位（不含四個知識庫欄位本身）。
+/// </summary>
+public class RuleDraftRequest
+{
+    [StringLength(100)]
+    public string RuleId { get; set; } = string.Empty;
+
+    [StringLength(20)]
+    public string Platform { get; set; } = "windows";
+
+    [StringLength(255)]
+    public string SourcePattern { get; set; } = string.Empty;
+
+    [MaxLength(200, ErrorMessage = "Event ID 最多 200 個")]
+    public List<int> EventIds { get; set; } = new();
+
+    public bool MatchAllEventIds { get; set; }
+
+    [StringLength(255)]
+    public string ProgramPattern { get; set; } = string.Empty;
+
+    [StringLength(255)]
+    public string EventNamePattern { get; set; } = string.Empty;
+
+    [MaxLength(50, ErrorMessage = "訊息子字串最多 50 項")]
+    public List<string> MessagePatterns { get; set; } = new();
+
+    [StringLength(50)]
+    public string? PrtgRuleCode { get; set; }
+
+    public int PrtgThreshold { get; set; }
+
+    [StringLength(50)]
+    public string? PrtgSensorCategory { get; set; }
+
+    [StringLength(30)]
+    public string Category { get; set; } = string.Empty;
+
+    [StringLength(30)]
+    public string Severity { get; set; } = string.Empty;
+
+    public bool ElevatesDayRisk { get; set; }
+
+    public int CountThreshold { get; set; } = 1;
+
+    [StringLength(500)]
+    public string Description { get; set; } = string.Empty;
+}
+
+/// <summary>「AI 草擬說明」回應：一律 HTTP 200，由旗標區分結果；AI 沒有把握的欄位是空字串／空清單</summary>
+public class RuleDraftResponseDto
+{
+    public string PlainExplanation { get; set; } = string.Empty;
+    public string Impact { get; set; } = string.Empty;
+    public List<string> LikelyCauses { get; set; } = new();
+    public List<string> NextSteps { get; set; } = new();
+    public bool Unavailable { get; set; }
+    public bool Failed { get; set; }
+}
+
 public class SetRuleEnabledRequest
 {
     public bool Enabled { get; set; }

@@ -212,6 +212,9 @@ public static class AuditActions
     /// <summary>處理說明 AI 整理（回饋第 50 輪批次C-3）：DetailJson 只含長度／問題名稱／結果，不含原文與輸出</summary>
     public const string AiNoteTidy = "ai_note_tidy";
 
+    /// <summary>規則維護 AI 草擬說明：對象是規則編號，DetailJson 只含結果，不含草稿內容</summary>
+    public const string AiRuleDraft = "ai_rule_draft";
+
     /// <summary>系統自動行為的帳號值（如負責人唯一時自動帶入處理人）</summary>
     public const string SystemAccount = "(system)";
 }

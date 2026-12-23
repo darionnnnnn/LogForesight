@@ -222,6 +222,7 @@ GET	/api/reports/export/{table}	C=-;A=-	-	-	-	ReportsController
 GET	/api/reports/summary	C=-;A=-	-	-	-	ReportsController
 GET	/api/rules	C=Maintain;A=-	-	-	-	RulesController
 POST	/api/rules	C=Maintain;A=-	-	-	-	RulesController
+POST	/api/rules/ai-draft	C=Maintain;A=-	-	-	skipbump	RulesController
 POST	/api/rules/disk-trend-preview	C=Maintain;A=-	-	-	skipbump	RulesController
 POST	/api/rules/import-apply	C=Maintain;A=-	-	-	-	RulesController
 GET	/api/rules/import-preview	C=Maintain;A=-	-	-	-	RulesController

@@ -6161,5 +6161,135 @@
         "evalAssert": "const badges = [...document.querySelectorAll('#detail-issues .lf-status-cell__wrap .lf-badge--primary')]; if (!badges.length) return '資料集沒有案件徽章'; const bad = []; for (const b of badges) { const td = b.closest('td'); const r = document.createRange(); r.selectNodeContents(b); const right = Math.max(...[...r.getClientRects()].map(x => x.right)); if (right > td.getBoundingClientRect().right + 1) bad.push(Math.round(right - td.getBoundingClientRect().right)); } return bad.length ? ('案件徽章超出儲存格 ' + bad.join(',') + 'px') : null;"
       }
     ]
+  },
+  {
+    "name": "互動-規則維護-AI草擬說明-空欄填入與關閉詢問",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "patchApi": {
+          "api/ai/status": {
+            "available": true,
+            "external": true
+          },
+          "api/rules/ai-draft": {
+            "failed": false,
+            "unavailable": false,
+            "plainExplanation": "磁碟讀寫出錯，資料可能讀不出來。",
+            "impact": "",
+            "likelyCauses": [
+              "磁碟老化",
+              "線材鬆脫"
+            ],
+            "nextSteps": []
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "click": "#btn-new-rule"
+      },
+      {
+        "waitFor": "#rule-modal.show #rule-draft-run:not(.d-none)"
+      },
+      {
+        "type": [
+          "#rule-source",
+          "disk"
+        ]
+      },
+      {
+        "click": "#rule-draft-run"
+      },
+      {
+        "waitFor": "#rule-kb.show"
+      },
+      {
+        "evalAssert": "const modal = document.getElementById('rule-modal'); const v = id => document.getElementById(id).value; if (!v('rule-plain').startsWith('磁碟讀寫出錯')) return '白話說明沒有填入'; if (v('rule-causes') !== '磁碟老化\\n線材鬆脫') return '常見原因要一行一項，實際 ' + JSON.stringify(v('rule-causes')); if (v('rule-impact') || v('rule-steps')) return 'AI 沒給的欄位要留空'; const unsure = [...modal.querySelectorAll('.form-text')].filter(e => e.textContent === 'AI 沒有把握，請自行填寫' && e.offsetHeight > 0); if (unsure.length !== 2) return '兩個留空欄位要各有提示，實際 ' + unsure.length; if (!modal.textContent.includes('以下由 AI 草擬，請核對後再儲存')) return '缺少核對提示'; if (!modal.textContent.includes('內容會送至外部 AI 服務')) return '缺少外部服務提示'; if (modal.querySelectorAll('.btn-primary:not(.d-none)').length > 2) return '主要按鈕多於既有的兩顆（儲存、試算草稿）'; const body = modal.querySelector('.modal-body'); return body.scrollWidth > body.clientWidth + 1 ? '視窗內容有橫向溢出' : null;"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "waitFor": "#rule-modal.show .modal-footer [role=alert]"
+      },
+      {
+        "evalAssert": "const modal = document.getElementById('rule-modal'); if (!modal.textContent.includes('尚未儲存，要放棄嗎？')) return '草稿後按 Esc 要詢問'; [...modal.querySelectorAll('.modal-footer button')].find(b => b.textContent.trim() === '放棄').click(); return new Promise(r => setTimeout(() => r(modal.classList.contains('show') ? '按放棄後視窗沒有關閉' : null), 800));"
+      },
+      {
+        "click": "#btn-new-rule"
+      },
+      {
+        "waitFor": "#rule-modal.show #rule-draft-run:not(.d-none)"
+      },
+      {
+        "evalAssert": "const modal = document.getElementById('rule-modal'); if (modal.textContent.includes('AI 沒有把握') && [...modal.querySelectorAll('.form-text')].some(e => e.textContent.startsWith('AI ') && !e.classList.contains('d-none'))) return '重開後欄位提示沒有清掉'; if (modal.textContent.includes('以下由 AI 草擬')) return '重開後核對提示沒有清掉'; return document.getElementById('rule-plain').value ? '重開後欄位要是空的' : null;"
+      }
+    ]
+  },
+  {
+    "name": "互動-規則維護-AI草擬說明-已有內容就地確認",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "patchApi": {
+          "api/ai/status": {
+            "available": true,
+            "external": true
+          },
+          "api/rules/ai-draft": {
+            "failed": false,
+            "unavailable": false,
+            "plainExplanation": "磁碟讀寫出錯，資料可能讀不出來。",
+            "impact": "",
+            "likelyCauses": [
+              "磁碟老化",
+              "線材鬆脫"
+            ],
+            "nextSteps": []
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "click": "#rule-list tbody tr .lf-row-actions button"
+      },
+      {
+        "waitFor": "#rule-modal.show #rule-draft-run:not(.d-none)"
+      },
+      {
+        "type": [
+          "#rule-plain",
+          "我自己寫的說明"
+        ]
+      },
+      {
+        "click": "#rule-draft-run"
+      },
+      {
+        "waitFor": "#rule-draft-panel .lf-status-note--warning"
+      },
+      {
+        "evalAssert": "const modal = document.getElementById('rule-modal'); if (document.getElementById('rule-plain').value !== '我自己寫的說明') return '沒確認前欄位就變了'; if (document.querySelectorAll('.modal.show').length !== 1) return '確認不可疊開第二個視窗'; if (![...modal.querySelectorAll('#rule-draft-panel button')].some(b => b.textContent.trim() === '覆蓋')) return '缺少覆蓋按鈕'; const body = modal.querySelector('.modal-body'); if (body.scrollWidth > body.clientWidth + 1) return '視窗內容有橫向溢出'; [...modal.querySelectorAll('#rule-draft-panel button')].find(b => b.textContent.trim() === '覆蓋').click(); return document.getElementById('rule-plain').value.startsWith('磁碟讀寫出錯') ? null : '按覆蓋後沒有換成草稿';"
+      }
+    ]
   }
 ]

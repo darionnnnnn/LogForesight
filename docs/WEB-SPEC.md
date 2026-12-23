@@ -2405,6 +2405,13 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **規則試算**（F19-2，編輯視窗「試算」鈕 `#rule-trial-run`，`POST api/rules/trial`，`Maintain`，`[SkipDataVersionBump]`，唯讀、不寫任何資料）：調整門檻、嚴重度或重大旗標時，把草稿規則套在近 30 天既有的問題子列上，
   回「命中主機日 N → M」「重大主機日」「會被派工的（主機, 問題）N → M」（`RuleTrialDto` 的 Before／After；重用正式分析的判定，不另寫第二份）。資料來源只到問題子列、不重讀原始事件，所以門檻調低、嚴重度或重大旗標調高、範圍變大的結果標示為**下限估計**（低於舊門檻而沒被記錄的事件看不到）；
   訊息內容條件是分析當下才比對，試算沿用已記錄的命中結果。新規則「→」前是 0；不支援試算的規則（例如趨勢類另有草稿試算）回 `supported=false` 與原因。連按時以請求序號守門，慢的舊回應不蓋掉新結果。
+- **AI 草擬說明**（編輯視窗「AI 草擬說明」鈕 `#rule-draft-run`，「處置知識庫」開合鈕旁；`pages/rule-draft.js`；`POST api/rules/ai-draft`，`Maintain`，`[SkipDataVersionBump]`，不寫入規則）：
+  依表單當下的平台、比對條件、類別、嚴重度、重大旗標、門檻與「說明」欄草擬「白話說明」「不處理的影響」「常見原因」「處置步驟」。這些欄位整段經 `PromptDataFence` 包進資料界線，超長由 DTO 上限擋下；
+  沒有任何比對條件也沒有說明時回驗證錯誤、不呼叫 AI。模型回固定四鍵的 JSON（走 `AIService.ChatJsonAsync`，不快取，逾時與輸出上限同對話），提示要求白話台灣繁中、沒把握就留空；說明與影響各截到 500 字，原因與步驟各至多 8 項、每項 200 字。
+  AI 未設定（`GET api/ai/status`）時按鈕不出現；內容會送外部服務、排程分析執行中時在按鈕下方提示。每人 60 秒 6 次（`ManualAiThrottle`），冷卻與併發走全站 AI 閘道；失敗就地說明、表單不變。
+  只填空欄；已有內容且草稿不同的欄位，草稿列在欄位下方，按「覆蓋」才換（視窗內就地確認，不疊開第二個視窗）。AI 留空且表單也空的欄位標「AI 沒有把握，請自行填寫」。
+  有填入時顯示「以下由 AI 草擬，請核對後再儲存」，並以 `markModalEdited` 讓關閉保護視為已編輯。視窗關閉或換一條規則時提示清掉，晚到的回覆丟棄；執行中可按「放棄」。
+  真的送出 AI 的每一次寫稽核 `ai_rule_draft`（對象＝規則 Id、操作者，`detail` 只有結果，不記草稿）。
 - **規則直達與版本衝突**：網址帶 `?ruleId=`（交辦單頁與問題查詢的「調整這條規則」，`ruleEditUrl`）載入完成後切到該規則的平台頁籤並開編輯，找不到時 toast「找不到規則…可能已被刪除」。
   `RuleDto.Version` 是該條規則的內容雜湊（不新增欄位），編輯既有規則儲存時 `SaveRuleRequest.Version` 必填，空白或與伺服器當下不同＝`ConcurrentUpdateException`→409（`conflict`，訊息「這筆資料剛被其他人修改，請重新載入後再改」），整筆不寫入；
   畫面保留剛填的內容、顯示常駐訊息與「重新載入」，不自動覆蓋。規則的停用、刪除、回復預設、匯入也在同一個臨界區內套用，找不到規則時給明確提示；新增沒有舊版本。
@@ -2437,7 +2444,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   分類與套用邏輯在 Core 純函數 `RuleImportPlanner.BuildPlan/Apply`；Web 是唯一的入口，
   套用走既有儲存前驗證管線，寫稽核 `rule_seed_import`。
 - API：`GET api/rules`（全量清單）、`POST api/rules`（新增或更新，`SaveRule`）、`POST api/rules/validate`（儲存前驗證）、
-  `POST api/rules/disk-trend-preview`（磁碟趨勢規則試算）、`POST api/rules/trial`（規則試算）、`DELETE api/rules/{id}`、
+  `POST api/rules/disk-trend-preview`（磁碟趨勢規則試算）、`POST api/rules/trial`（規則試算）、`POST api/rules/ai-draft`（AI 草擬說明）、`DELETE api/rules/{id}`、
   `GET api/rules/{id}/restore-preview`、`POST api/rules/{id}/restore`、`PUT api/rules/{id}/enabled`、
   `GET api/rules/suppressions`（全部抑制清單）、`POST/DELETE api/rules/{id}/suppressions`、
   `GET api/rules/{id}/suppression-preview`。

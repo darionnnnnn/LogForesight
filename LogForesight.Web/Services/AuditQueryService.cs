@@ -136,6 +136,7 @@ public class AuditQueryService
         [AuditActions.CalibrationExport] = "匯出校準數值",
         [AuditActions.RunDiagnosticsExport] = "匯出排程診斷資料",
         [AuditActions.AiNoteTidy] = "AI 整理處理說明",
+        [AuditActions.AiRuleDraft] = "AI 草擬規則說明",
 
         [AuditActions.IssueOwnerUpdate] = "設定問題負責人",
         [AuditActions.IssueOwnerDelete] = "刪除問題負責人",

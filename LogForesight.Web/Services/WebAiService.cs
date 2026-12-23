@@ -45,6 +45,13 @@ public interface IWebAiService
     /// 任何失敗回 null，呼叫端顯示「AI 目前忙碌或無法回應」。
     /// </summary>
     Task<string?> ChatOnceAsync(string systemPrompt, string userPrompt);
+
+    /// <summary>
+    /// 使用者按一次才做一次的 JSON 草稿：不走快取（再按一次就是要重新產生），逾時與輸出上限比照對話。
+    /// 任何失敗（含 <paramref name="validate"/> 不過）回 null。
+    /// </summary>
+    Task<T?> GenerateOnceAsync<T>(string systemPrompt, string userPrompt, Func<T, bool> validate) where T : class =>
+        Task.FromResult<T?>(null);
 }
 
 /// <summary>
@@ -229,6 +236,23 @@ public class WebAiService : IWebAiService
         catch (Exception ex)
         {
             Log.Debug(ex, "詳情頁對話呼叫失敗（靜默降級）：{0}", ex.Message);
+            return null;
+        }
+    }
+
+    public async Task<T?> GenerateOnceAsync<T>(string systemPrompt, string userPrompt, Func<T, bool> validate) where T : class
+    {
+        try
+        {
+            var ai = GetChatClient();
+            if (ai == null) return null;
+
+            var result = await ai.ChatJsonAsync<T>(userPrompt, systemPrompt, validate, label: "web-draft");
+            return result.Success ? result.Value : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "AI 草稿呼叫失敗（靜默降級）：{0}", ex.Message);
             return null;
         }
     }

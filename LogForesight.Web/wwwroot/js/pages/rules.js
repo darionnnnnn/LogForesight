@@ -19,6 +19,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { attachRuleDraft } from './rule-draft.js';
 
 // chip 篩選狀態（§5.1 D-2）：狀態/來源/抑制/重大為單選（含「全部」＝空字串），嚴重度/類別為多選（空集合＝不限）
 const chipFilters = {
@@ -684,15 +685,55 @@ function openRuleModal(rule, { asTemplate = false } = {}) {
     applyPrtgSensorCategoryLock();
 
     // 處置知識庫預設收合（漸進揭露）；已填內容的規則自動展開，摘要行顯示填了幾欄
-    const kbFilled = [rule?.plainExplanation, rule?.impact, rule?.likelyCauses?.length, rule?.nextSteps?.length]
-        .filter(Boolean).length;
-    document.getElementById('rule-kb-summary').textContent = kbFilled > 0 ? `已填 ${kbFilled}/4 欄` : '未填寫';
-    const kbToggle = document.querySelector('[data-bs-target="#rule-kb"]');
-    kbToggle.setAttribute('aria-expanded', kbFilled > 0 ? 'true' : 'false');
+    const kbFilled = updateKbSummary();
+    document.querySelector('[data-bs-target="#rule-kb"]').setAttribute('aria-expanded', kbFilled > 0 ? 'true' : 'false');
     if (kbFilled > 0) kbCollapse.show(); else kbCollapse.hide();
 
+    ruleDraft.open();
     ruleModal.show();
 }
+
+const KB_FIELD_IDS = { plainExplanation: 'rule-plain', impact: 'rule-impact', likelyCauses: 'rule-causes', nextSteps: 'rule-steps' };
+
+/** 知識庫摘要行依表單目前內容更新，回傳已填欄數 */
+function updateKbSummary() {
+    const filled = Object.values(KB_FIELD_IDS).filter(id => document.getElementById(id).value.trim()).length;
+    document.getElementById('rule-kb-summary').textContent = filled > 0 ? `已填 ${filled}/4 欄` : '未填寫';
+    return filled;
+}
+
+const ruleDraft = attachRuleDraft({
+    trigger: document.getElementById('rule-draft-run'),
+    panel: document.getElementById('rule-draft-panel'),
+    fields: Object.fromEntries(Object.entries(KB_FIELD_IDS).map(([key, id]) => [key, document.getElementById(id)])),
+    collect: () => {
+        const rule = collectRule();
+        return {
+            ruleId: rule.id,
+            platform: rule.platform,
+            sourcePattern: rule.sourcePattern,
+            eventIds: rule.eventIds,
+            matchAllEventIds: rule.matchAllEventIds,
+            programPattern: rule.programPattern,
+            eventNamePattern: rule.eventNamePattern,
+            messagePatterns: rule.messagePatterns,
+            prtgRuleCode: rule.prtgRuleCode,
+            prtgThreshold: rule.prtgThreshold,
+            prtgSensorCategory: rule.prtgSensorCategory,
+            category: rule.category,
+            severity: rule.severity,
+            elevatesDayRisk: rule.elevatesDayRisk,
+            countThreshold: rule.countThreshold,
+            description: rule.description
+        };
+    },
+    onDraft: () => {
+        updateKbSummary();
+        document.querySelector('[data-bs-target="#rule-kb"]').setAttribute('aria-expanded', 'true');
+        kbCollapse.show();
+    }
+});
+document.getElementById('rule-modal').addEventListener('hidden.bs.modal', () => ruleDraft.close());
 
 /** 預設建議的規則 Id：builtin Id 慣例是 builtin-xxx（見 KnownIssueSeed），去掉前綴換成 custom-；
  * 與既有規則重複時加序號。使用者仍可自行改。 */
