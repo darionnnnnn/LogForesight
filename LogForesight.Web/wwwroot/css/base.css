@@ -260,6 +260,8 @@
     --bs-primary: var(--lf-primary);
     --bs-primary-rgb: 30, 64, 175;
     --bs-link-color: var(--lf-primary);
+    --bs-link-color-rgb: 30, 64, 175;         /* 與 --lf-primary 同值：連結的顏色由這個變數決定 */
+    --bs-link-hover-color-rgb: 30, 58, 138;   /* 與 --lf-primary-dark 同值 */
     --bs-link-hover-color: var(--lf-primary-dark);
     --bs-body-color: var(--lf-text);
     --bs-border-color: var(--lf-border);
@@ -518,9 +520,31 @@ summary { min-height: max(24px, 1.5rem); }
 /* 關閉鈕（提示列、modal、toast）：Bootstrap 是 content-box 1em＋.25em 內距，小字級時不到 24px——
    補內容區下限讓整顆點擊區至少 24×24（DESIGN-SYSTEM §8.2） */
 .btn-close {
+    --bs-btn-close-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3e%3cpath d='M3 3l10 10M13 3L3 13'/%3e%3c/svg%3e");
+    --bs-btn-close-opacity: .6;
+    --bs-btn-close-hover-opacity: 1;
+    --bs-btn-close-focus-shadow: var(--lf-focus-ring);
     min-width: calc(24px - .5em);
     min-height: calc(24px - .5em);
+    background-size: .9em;
+    border-radius: var(--lf-radius-sm);
+    transition: background-color var(--lf-transition), opacity var(--lf-transition);
 }
+
+.btn-close:hover { background-color: var(--lf-sunken); }
+
+/* 按鈕上的展開箭頭：與揭露鈕、下拉欄位同一種折線，不用實心三角形 */
+.dropdown-toggle::after {
+    width: .7em;
+    height: .7em;
+    border: 0;
+    vertical-align: -.05em;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M2.5 5.5L8 11l5.5-5.5'/%3e%3c/svg%3e") center / contain no-repeat;
+    transition: transform var(--lf-transition);
+}
+
+.dropdown-toggle[aria-expanded="true"]::after { transform: rotate(180deg); }
 
 /* 下拉選項明確指定前景與背景：選項背景預設透明時，Windows 版 Chrome 部分寬下拉的選項文字畫不出來
    （點得到、看不到，重繪後才出現）。本站沒有深色模式，select 一併宣告淺色配色。不要當成多餘樣式刪掉。 */
@@ -546,7 +570,10 @@ select[multiple] option:checked {
 }
 
 /* 未勾選的框線要看得見（對白底至少 3:1）；勾選與焦點的框線由下面兩條蓋過 */
-.form-check-input { border-color: var(--lf-gray-500); }
+.form-check-input {
+    border-color: var(--lf-gray-500);
+    transition: background-color var(--lf-transition), border-color var(--lf-transition), background-position var(--lf-transition);
+}
 
 .form-check-input:checked {
     background-color: var(--lf-primary);
@@ -556,6 +583,76 @@ select[multiple] option:checked {
 .form-check-input:focus {
     border-color: var(--lf-primary-hover);
     box-shadow: var(--lf-focus-ring);
+}
+
+/* 開關：關著是白底灰框灰鈕、開著是品牌色白鈕，除了顏色還有鈕的位置與底色深淺可分辨 */
+.form-switch .form-check-input {
+    --lf-switch-knob: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='2.6' fill='%2364748b'/%3e%3c/svg%3e");
+    --bs-form-switch-bg: var(--lf-switch-knob);
+    width: 2.25em;
+    height: 1.25em;
+    margin-top: .15em;
+    background-color: var(--lf-card-bg);
+}
+
+.form-switch { padding-left: 2.85em; }
+.form-switch .form-check-input { margin-left: -2.85em; }
+.form-switch .form-check-input:focus { --bs-form-switch-bg: var(--lf-switch-knob); }
+
+.form-switch .form-check-input:checked {
+    --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='2.8' fill='%23fff'/%3e%3c/svg%3e");
+    background-color: var(--lf-primary);
+}
+
+/* 進度條：細軌道、圓頭，前進有過渡 */
+.progress {
+    --bs-progress-height: 6px;
+    --bs-progress-bg: var(--lf-sunken);
+    --bs-progress-border-radius: var(--lf-radius-pill);
+    --bs-progress-bar-bg: var(--lf-primary);
+    box-shadow: inset 0 0 0 1px var(--lf-border);
+}
+
+.progress-bar {
+    border-radius: var(--lf-radius-pill);
+    transition: width var(--lf-motion-mid) var(--lf-ease-enter);
+}
+
+/* 欄位附加鈕／附加說明 */
+.input-group { --bs-border-radius: var(--lf-radius-sm); }
+
+.input-group-text {
+    background: var(--lf-sunken);
+    border-color: var(--lf-border-strong);
+    color: var(--lf-text-muted);
+    font-size: var(--lf-font-size-sm);
+}
+
+/* 清單列 */
+.list-group {
+    --bs-list-group-border-color: var(--lf-border);
+    --bs-list-group-border-radius: var(--lf-radius);
+    --bs-list-group-color: var(--lf-text);
+    --bs-list-group-action-color: var(--lf-text);
+    --bs-list-group-action-hover-color: var(--lf-text);
+    --bs-list-group-action-hover-bg: var(--lf-gray-50);
+    --bs-list-group-action-active-color: var(--lf-text);
+    --bs-list-group-action-active-bg: var(--lf-primary-soft);
+    --bs-list-group-active-color: var(--lf-primary-text);
+    --bs-list-group-active-bg: var(--lf-primary-soft);
+    --bs-list-group-active-border-color: var(--lf-border);
+}
+
+.list-group-item-action { transition: background-color var(--lf-transition), color var(--lf-transition); }
+
+.list-group-item.active {
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--lf-primary);
+}
+
+.list-group-item-action:focus-visible {
+    outline: none;
+    box-shadow: var(--lf-focus-ring-inset);
 }
 
 /* modal 內的互動元件：鍵盤 focus 一律可見（沿用既有 focus ring token，不另造顏色） */
@@ -590,11 +687,40 @@ select[multiple] option:checked {
     --bs-pagination-focus-box-shadow: var(--lf-focus-ring);
     --bs-pagination-active-bg: var(--lf-primary);
     --bs-pagination-active-border-color: var(--lf-primary);
-    --bs-pagination-border-color: var(--lf-border);
-    --bs-pagination-border-radius: var(--lf-radius-sm);
+    --bs-pagination-bg: transparent;
+    --bs-pagination-disabled-bg: transparent;
+    --bs-pagination-disabled-color: var(--lf-gray-400);
+    --bs-pagination-border-width: 0;
+    gap: 2px;
 }
 
-/* 模態框 */
+/* 頁碼各自獨立，不連成一條 */
+.pagination .page-link {
+    border-radius: var(--lf-radius-sm);
+    transition: background-color var(--lf-transition), color var(--lf-transition);
+}
+
+.pagination .page-item.active .page-link { font-weight: 600; }
+
+/* 模態框：遮罩淡入、視窗由下往上到位；關閉較快（節奏見 §4） */
+.modal-backdrop {
+    --bs-backdrop-bg: var(--lf-gray-900);
+    --bs-backdrop-opacity: .45;
+}
+
+.fade { transition: opacity var(--lf-motion-mid) var(--lf-ease-enter); }
+.fade:not(.show) { transition-duration: var(--lf-motion-exit); transition-timing-function: var(--lf-ease-exit); }
+
+.modal.fade .modal-dialog {
+    transform: translateY(1rem) scale(.985);
+    transition: transform var(--lf-motion-exit) var(--lf-ease-exit);
+}
+
+.modal.fade.show .modal-dialog {
+    transform: none;
+    transition: transform var(--lf-motion-mid) var(--lf-ease-enter);
+}
+
 .modal-content {
     border: none;
     border-radius: var(--lf-radius-lg);
@@ -615,10 +741,29 @@ select[multiple] option:checked {
     --bs-dropdown-border-color: var(--lf-border);
     --bs-dropdown-border-radius: var(--lf-radius);
     --bs-dropdown-box-shadow: var(--lf-shadow-md);
-    --bs-dropdown-link-active-bg: var(--lf-primary);
+    --bs-dropdown-link-active-bg: var(--lf-primary-soft);
+    --bs-dropdown-link-active-color: var(--lf-primary-text);
+    --bs-dropdown-link-hover-bg: var(--lf-gray-100);
+    --bs-dropdown-item-padding-x: .75rem;
+    --bs-dropdown-item-padding-y: .375rem;
+    --bs-dropdown-padding-x: .25rem;
+    --bs-dropdown-padding-y: .25rem;
     box-shadow: var(--lf-shadow-md);
     font-size: var(--lf-font-size-sm);
 }
+
+.dropdown-item { border-radius: var(--lf-radius-sm); }
+
+/* 浮在內容上方的選單只淡入：位置由定位程式決定，動位移會看到它跳一下 */
+.dropdown-menu.show,
+.lf-host-search__results { transition: opacity var(--lf-motion-fast) var(--lf-ease-enter); }
+
+@starting-style {
+    .dropdown-menu.show,
+    .lf-host-search__results { opacity: 0; }
+}
+
+.popover.fade { transition-duration: var(--lf-motion-fast); }
 
 .popover {
     --bs-popover-border-color: var(--lf-border);
@@ -667,6 +812,37 @@ select[multiple] option:checked {
     border-color: var(--lf-success-line);
 }
 
+/* 提示訊息：面板底加狀態圖示（core/ui.js 的 toast）。左側色條與圖示表示類型，文字維持內文色 */
+.lf-toast {
+    --bs-toast-bg: var(--lf-card-bg);
+    --bs-toast-color: var(--lf-text);
+    --bs-toast-border-color: var(--lf-border);
+    --bs-toast-border-radius: var(--lf-radius);
+    --bs-toast-box-shadow: var(--lf-shadow-lg);
+    --bs-toast-font-size: var(--lf-font-size-sm);
+    --bs-toast-max-width: 22rem;
+    --lf-toast-tone: var(--lf-primary);
+    overflow: hidden;
+    transition: opacity var(--lf-motion-mid) var(--lf-ease-enter), transform var(--lf-motion-mid) var(--lf-ease-enter);
+}
+
+.lf-toast__row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--lf-space-2);
+    padding: var(--lf-space-3);
+    border-left: 3px solid var(--lf-toast-tone);
+}
+
+.lf-toast__row > .lf-icon { flex-shrink: 0; margin-top: .15em; color: var(--lf-toast-tone); }
+.lf-toast .toast-body { flex: 1; min-width: 0; padding: 0; }
+.lf-toast.showing { transform: translateY(.5rem); }
+.lf-toast.hide,
+.lf-toast.showing.show { transition-duration: var(--lf-motion-exit); }
+.lf-toast--success { --lf-toast-tone: var(--lf-success); }
+.lf-toast--warning { --lf-toast-tone: var(--lf-warning); }
+.lf-toast--danger { --lf-toast-tone: var(--lf-danger); }
+
 /* 底線式頁籤（三個用 nav-tabs 的頁面零 markup 變更即生效）*/
 .nav-tabs {
     --bs-nav-tabs-border-color: var(--lf-border);
@@ -678,11 +854,24 @@ select[multiple] option:checked {
     color: var(--lf-text-muted);
     font-weight: 500;
     border: none;
-    border-bottom: 2px solid transparent;
+    position: relative;
     margin-bottom: -1px;
-    padding: var(--lf-space-2) var(--lf-space-3);
-    transition: color var(--lf-transition), border-color var(--lf-transition);
+    padding: var(--lf-space-2) var(--lf-space-3) calc(var(--lf-space-2) + 2px);
+    transition: color var(--lf-transition);
 }
+
+/* 選中的底線由中間往兩側展開 */
+.nav-tabs .nav-link::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--lf-primary);
+    transform: scaleX(0);
+    transition: transform var(--lf-motion-mid) var(--lf-ease-enter);
+}
+
+.nav-tabs .nav-link.active::after { transform: none; }
 
 .nav-tabs .nav-link:hover { color: var(--lf-primary); border-color: transparent; }
 
@@ -691,5 +880,4 @@ select[multiple] option:checked {
     font-weight: 600;
     background: none;
     border: none;
-    border-bottom: 2px solid var(--lf-primary);
 }

@@ -581,6 +581,8 @@ export function bindPastDateCheck(input, feedback, { message, isActive = () => t
     return { validate, clear };
 }
 
+const TOAST_ICONS = { success: 'clipboard-check', warning: 'exclamation-triangle', danger: 'slash-circle', info: 'info-circle' };
+
 /**
  * 右下角提示。type: success | danger | warning | info
  * options.link：{ href, text } 或其陣列——訊息後面附上連結（以 DOM 建立、textContent 填字）。
@@ -595,13 +597,14 @@ export function toast(message, type = 'info', delay = 4000, options = {}) {
     }
 
     const el = document.createElement('div');
-    el.className = `toast align-items-center text-bg-${type} border-0`;
+    el.className = `toast lf-toast lf-toast--${type}`;
     el.setAttribute('role', 'alert');
     el.innerHTML = `
-        <div class="d-flex">
+        <div class="lf-toast__row">
             <div class="toast-body"></div>
-            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="關閉"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="關閉"></button>
         </div>`;
+    el.querySelector('.lf-toast__row').prepend(icon(TOAST_ICONS[type] ?? TOAST_ICONS.info));
     // message 可以是字串或 Node——後者供「操作完成後給一個追溯／下一步連結」的情境使用
     // （例如統一標記完成後的「檢視這次影響的清單」，體檢 X6）。
     // 一律用 textContent／appendChild，**絕不 innerHTML**：toast 內容可能含主機名或
@@ -614,7 +617,7 @@ export function toast(message, type = 'info', delay = 4000, options = {}) {
         bodyEl.append(index === 0 ? '　' : '、');
         const a = document.createElement('a');
         a.href = item.href;
-        a.className = 'text-reset fw-semibold';
+        a.className = 'fw-semibold';
         a.textContent = item.text;
         bodyEl.appendChild(a);
     });
