@@ -72,7 +72,8 @@ export async function initAiAssistant(user) {
     if (!code || !await getAiAvailable()) return;
     // 救援帳號看不到業務資料，只有在稽核頁才找得到東西
     const canFind = !user.isServerAdmin || code === 'audit';
-    shell = createShell(createConversationStore(user.userId), code, user.capabilities, canFind);
+    const siteVersion = document.querySelector('.lf-sidebar__version')?.textContent;
+    shell = createShell(createConversationStore(user.userId, siteVersion), code, user.capabilities, canFind);
 }
 
 function createShell(store, pageCode, capabilities, canFind) {

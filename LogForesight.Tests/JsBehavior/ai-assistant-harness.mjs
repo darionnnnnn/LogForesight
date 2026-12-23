@@ -113,7 +113,7 @@ export function textOf(node) {
 /**
  * 載入一頁並裝好對話。script：頁面模組檔名，沒有就是找不到頁面那類；register：頁面登記的內容。
  */
-export async function openPage({ script = 'records', capabilities = [], title = '問題查詢', userId = 7, isServerAdmin = false, narrow = false, base = '', register, beforeInit } = {}) {
+export async function openPage({ script = 'records', capabilities = [], title = '問題查詢', userId = 7, isServerAdmin = false, narrow = false, base = '', version = 'v1.0.0.0', register, beforeInit } = {}) {
     timers = [];   // 換頁後前一頁的計時器不會再跑
     const documentListeners = {};
     const windowListeners = {};
@@ -148,6 +148,7 @@ export async function openPage({ script = 'records', capabilities = [], title = 
         querySelector: selector => {
             if (selector.startsWith('script')) return script ? { getAttribute: () => `${base}/js/pages/${script}.js?v=abc` } : null;
             if (selector === '.lf-topbar__title') return heading;
+            if (selector === '.lf-sidebar__version') return { textContent: version };
             if (selector === '.modal.show') return openModals.count > 0 ? {} : null;
             throw new Error(`沒有替身的選擇器：${selector}`);
         }

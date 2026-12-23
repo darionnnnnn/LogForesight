@@ -131,6 +131,7 @@ public class AiAssistantBehaviorTests
     [InlineData("loginPageClearsConversations")]
     [InlineData("blockedStorageStillChats")]
     [InlineData("brokenStorageStartsEmpty")]
+    [InlineData("upgradedSiteStartsEmpty")]
     [InlineData("waitingShowsPlaceAndSeconds")]
     [InlineData("replyWhileClosedShowsDot")]
     [InlineData("replyWhileOpenHasNoDot")]

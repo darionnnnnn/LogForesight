@@ -2,6 +2,7 @@
  * 詢問 AI 的對話保留：換頁後還在，關掉分頁就沒有（sessionStorage）。
  *
  * - 鍵含使用者 Id，換帳號看不到前一人的內容；登入頁載入時整批清空（clearAllConversations）。
+ * - 鍵也含站台版本：分頁開著跨過升級時，上一版存的訊息這一版不一定畫得出來，從頭開始。
  * - 「問這頁」的一串綁「頁面代號＋查詢字串」：條件不同，數字就不同，不能接在同一串裡。
  * - 最多 5 串，超過丟最久沒問的；「問操作」跨頁共用一串，不丟。
  * - 記憶體裡的這一份才是正本，瀏覽器不給存時照樣能對話，只是換頁後不在。
@@ -40,13 +41,13 @@ function read(storageKey) {
  * state：{ threads: [{ key, mode, page, query, title, focus, unread, messages }], pending, open, tab }
  * pending 是進行中的那一題（{ id, key, at }），換頁後接著等。改完內容呼叫 save()。
  */
-export function createConversationStore(userId) {
-    const storageKey = `${PREFIX}${userId}`;
+export function createConversationStore(userId, siteVersion) {
+    const storageKey = `${PREFIX}${userId}.${siteVersion}`;
     const state = read(storageKey);
     const get = key => state.threads.find(thread => thread.key === key) ?? null;
     const save = () => safeSession.set(storageKey, JSON.stringify(state));
 
-    // 別的分頁換人登入時沒經過這個分頁的登入頁，前一人的對話還留著：只留下自己的
+    // 別的分頁換人登入時沒經過這個分頁的登入頁，前一人的對話還留著：只留下目前這一份
     clearAllConversations();
     save();
 

@@ -452,10 +452,24 @@ const cases = {
     },
 
     async brokenStorageStartsEmpty() {
-        sessionStorage.setItem('lf.ai.chat.7', '{壞掉');
+        await openPage();
+        assert.equal(stored().length, 1, '前提：換頁會讀這一份');
+        sessionStorage.setItem(stored()[0][0], '{壞掉');
         const page = await openPage();
         page.open();
         assert.equal(page.bubbles.length, 0);
+    },
+
+    // 分頁可以開著跨過站台升級：訊息的欄位改過時，照舊讀會畫不出來，連圖示都不會出現
+    async upgradedSiteStartsEmpty() {
+        const before = await openPage({ version: 'v1.0.88.2' });
+        before.open();
+        await askAndAnswer(before, '升級前問的');
+        const after = await openPage({ version: 'v1.0.88.3' });
+        assert(after.toggle, '圖示照常出現');
+        after.open();
+        assert.equal(after.bubbles.length, 0);
+        assert(!stored().some(([, value]) => value.includes('升級前問的')), '上一版的內容也不留著');
     },
 
     // ── 等待 ─────────────────────────────────────────────────────────────
