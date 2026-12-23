@@ -15,16 +15,18 @@ public class FindQuestionBriefer : IAiQuestionBriefer
     private readonly IHostGroupStore _groups;
     private readonly IUserStore _users;
     private readonly IUserDisplayNameService _displayNames;
+    private readonly ISystemSettingsService _settings;
     private readonly TimeProvider _clock;
 
     public FindQuestionBriefer(ICurrentUser currentUser, IVisibilityService visibility, IHostGroupStore groups,
-        IUserStore users, IUserDisplayNameService displayNames, TimeProvider clock)
+        IUserStore users, IUserDisplayNameService displayNames, ISystemSettingsService settings, TimeProvider clock)
     {
         _currentUser = currentUser;
         _visibility = visibility;
         _groups = groups;
         _users = users;
         _displayNames = displayNames;
+        _settings = settings;
         _clock = clock;
     }
 
@@ -57,7 +59,7 @@ public class FindQuestionBriefer : IAiQuestionBriefer
             _groups.GetAll().Where(g => groupIds.Contains(g.GroupId))
                 .OrderBy(g => g.GroupName, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new FindName(g.GroupId, g.GroupName, NonEmpty(g.GroupName))).ToList(),
-            Array.Empty<FindName>(), _currentUser.UserId);
+            Array.Empty<FindName>(), _currentUser.UserId) { DayRiskLevels = _settings.GetVisibleDayRiskLevels() };
     }
 
     /// <summary>帳號範圍同稽核頁的帳號欄，含已停用的</summary>
