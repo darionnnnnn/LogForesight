@@ -140,6 +140,11 @@ export async function openPage({ script = 'records', capabilities = [], title = 
             return full;
         }
     });
+    // 替身沒有版面：每個節點當成 100 高，看得出捲動停在哪一則
+    Object.defineProperties(Node.prototype, {
+        offsetTop: { configurable: true, get() { return this._parent.children.indexOf(this) * 100; } },
+        scrollHeight: { configurable: true, get() { return this.children.length * 100; } }
+    });
     const heading = dom.newElement('h1');
     heading.textContent = title;
     Object.assign(document, {

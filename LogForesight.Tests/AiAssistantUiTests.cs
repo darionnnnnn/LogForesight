@@ -122,6 +122,8 @@ public class AiAssistantBehaviorTests
     [InlineData("closingKeepsChosenTab")]
     [InlineData("redrawKeepsReadingPlace")]
     [InlineData("changingConditionsKeepsReadingPlace")]
+    [InlineData("replyArrivingOutOfSightReadsFromItsStart")]
+    [InlineData("replyForAnotherTabKeepsReadingPlace")]
     [InlineData("conversationSurvivesNavigation")]
     [InlineData("pendingContinuesOnNextPage")]
     [InlineData("leavingBeforeResponseStillGetsAnswer")]

@@ -91,6 +91,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     let runHintLoaded = false;
     let pageKey = null;                         // 目前條件的「問這頁」串
     let blockedText = null;
+    let shownView = null;                       // 上次畫的是哪一串、到哪一則
     // 不屬於目前條件、但這次載入中看得到的「問這頁」串：換條件前的、換頁時還在等或還沒看的
     const earlierKeys = new Set();
     const appliedHere = new Set();              // 這次載入中帶入或還原過的找資料訊息
@@ -410,8 +411,8 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     // ── 畫面 ─────────────────────────────────────────────────────────────
 
-    /** stay：內容沒變、只是重畫，捲動位置留在原處 */
-    function render({ fresh = null, greet = false, stay = false } = {}) {
+    /** 還是同一串、沒有新的一則，就留在讀到的地方；否則從最新一則看起 */
+    function render({ fresh = null, greet = false } = {}) {
         const active = activeMode();
         const reading = ui.messages.scrollTop;
         const thread = currentThread();
@@ -448,9 +449,16 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.input.placeholder = (active === 'page' && page.placeholder) || MODES[active].placeholder;
         ui.input.disabled = !!state.pending;
         ui.send.disabled = !!state.pending;
-        // 回答比視窗長時從開頭讀起，其他情況看最新一則
-        ui.messages.scrollTop = stay ? reading
-            : fresh?.role === 'assistant' && freshNode ? freshNode.offsetTop : ui.messages.scrollHeight;
+        const view = JSON.stringify([threadKey(active), !!block, waitingHere, [...earlier, thread].map(t => t?.messages.length)]);
+        if (view === shownView) ui.messages.scrollTop = reading;
+        else scrollToLatest(freshNode);
+        shownView = view;
+    }
+
+    /** 回答比面板長時從開頭讀起；自己問的看最下面，等待與沒有回覆的說明在那裡 */
+    function scrollToLatest(freshNode = null) {
+        const node = freshNode ?? ui.messages.lastElementChild;
+        ui.messages.scrollTop = node.classList.contains('lf-ai__message--mine') ? ui.messages.scrollHeight : node.offsetTop;
     }
 
     function renderFocusView(show, locked, thread) {
@@ -519,10 +527,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         return list;
     }
 
-    /** 換條件只換「問這頁」的對話；看著其他分頁時（例如照步驟點篩選）留在讀到的地方 */
     function refresh(force = false) {
-        const changed = syncPage();
-        if (changed || force) render({ stay: !changed || activeMode() !== 'page' });
+        if (syncPage() || force) render();
     }
 
     // ── 事件 ─────────────────────────────────────────────────────────────
@@ -563,7 +569,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         if (document.querySelector('.modal.show')) return;
         suspended = false;
         applyVisibility();
-        render({ stay: true });
+        render();
         store.save();   // 視窗開著時到的回答，現在看到了
     });
 
@@ -595,7 +601,7 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     resume();
     document.body.appendChild(ui.root);   // 狀態套好才掛上：原本開著就直接開著，不播動畫、不搶焦點
-    ui.messages.scrollTop = ui.messages.scrollHeight;
+    scrollToLatest();                     // 掛上之後才有版面可以算位置
 
     // 按「上一頁」時瀏覽器會把整頁原樣放回來，記憶體裡還是離開當時的對話
     window.addEventListener('pageshow', event => {

@@ -252,6 +252,13 @@ const cases = {
         assert(!page.byClass('lf-ai__form').classList.contains('d-none'));
         assert(!textOf(page.messages).includes('只有「依問題」'));
         assert.equal(document.activeElement, page.input, '按鈕不見了，焦點還在面板內，Esc 收得起來');
+        await askAndAnswer(page, '有幾筆');
+        blocked = true;
+        page.handle.refresh();
+        page.messages.scrollTop = 0;   // 說明很短，瀏覽器會停在頂端
+        blocked = false;
+        page.handle.refresh();
+        assert.equal(page.messages.scrollTop, page.bubbles.at(-1).offsetTop, '又能問了，從最新一則看起');
     },
 
     async closingKeepsChosenTab() {
@@ -271,13 +278,15 @@ const cases = {
         const page = await openPage({ register: recordsPage() });
         page.open();
         await askAndAnswer(page, '有幾筆');
-        page.messages.scrollHeight = 900;
-        page.messages.scrollTop = 120;
+        page.messages.scrollTop = 40;
         page.module.registerAiPage(recordsPage());
-        assert.equal(page.messages.scrollTop, 120, '頁面重載資料時不跳走');
+        assert.equal(page.messages.scrollTop, 40, '頁面重載資料時不跳走');
         page.showModal();
         page.hideModal();
-        assert.equal(page.messages.scrollTop, 120, '開關視窗也不跳走');
+        assert.equal(page.messages.scrollTop, 40, '開關視窗也不跳走');
+        page.toggle.click();
+        page.open();
+        assert.equal(page.messages.scrollTop, 40, '收起來看一眼清單，再打開還在讀到的地方');
         page.showModal();
         const question = await page.ask('還有呢');
         question.resolve({ text: '沒有了' });
@@ -294,16 +303,58 @@ const cases = {
         page.open();
         page.tab('問操作');
         await askAndAnswer(page, '怎麼篩選');
-        page.messages.scrollHeight = 900;
-        page.messages.scrollTop = 120;
+        page.messages.scrollTop = 40;
         query.value = 'view=issue&risks=Low';
         page.handle.refresh();
-        assert.equal(page.messages.scrollTop, 120);
+        assert.equal(page.messages.scrollTop, 40);
         page.tab('問這頁');
-        page.messages.scrollTop = 120;
+        page.messages.scrollTop = 40;
         query.value = 'view=issue&risks=High';
         page.handle.refresh();
-        assert.equal(page.messages.scrollTop, 900, '對話換了一串，從最新的看起');
+        assert.equal(page.messages.scrollTop, page.messages.lastElementChild.offsetTop, '對話換了一串，從最新的看起');
+    },
+
+    // 等待中收起去做別的事是主要用法：回覆比面板長時停在最底，就得自己往上捲才讀得到開頭
+    async replyArrivingOutOfSightReadsFromItsStart() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '有幾筆');
+        const startsAtLastReply = (p, why) => assert.equal(p.messages.scrollTop, p.bubbles.at(-1).offsetTop, why);
+        startsAtLastReply(page, '看著等到的');
+        const second = await page.ask('還有呢');
+        page.toggle.click();
+        second.resolve({ text: '第二題的回答' });
+        await tick();
+        page.open();
+        startsAtLastReply(page, '收起時到的');
+        const third = await page.ask('再來呢');
+        page.tab('問操作');
+        third.resolve({ text: '第三題的回答' });
+        await tick();
+        page.tab('問這頁');
+        startsAtLastReply(page, '看別的分頁時到的');
+        startsAtLastReply(await openPage({ register: recordsPage() }), '換頁後接著看');
+    },
+
+    async replyForAnotherTabKeepsReadingPlace() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.tab('問操作');
+        await askAndAnswer(page, '怎麼篩選');
+        page.tab('問這頁');
+        const question = await page.ask('哪一個最嚴重');
+        page.tab('問操作');
+        page.messages.scrollTop = 40;
+        question.resolve({ text: '主機甲' });
+        await tick();
+        assert.equal(page.messages.scrollTop, 40);
+        page.tab('問這頁');
+        const failing = await page.ask('還有呢');
+        page.tab('問操作');
+        page.messages.scrollTop = 40;
+        failing.reject('現在問的人比較多，請稍後再試');
+        await tick();
+        assert.equal(page.messages.scrollTop, 40, '沒有回覆也一樣');
     },
 
     // ── 對話保留 ─────────────────────────────────────────────────────────
@@ -427,10 +478,14 @@ const cases = {
         const first = await openPage();
         first.open();
         await askAndAnswer(first, '第一頁問的');
+        first.messages.scrollTop = 40;
+        await first.back();
+        assert.equal(first.messages.scrollTop, 40, '沒有新的就還在讀到的地方');
         const second = await openPage({ script: 'hosts' });
         await askAndAnswer(second, '第二頁問的');
         await first.back();
         assert(textOf(first.messages).includes('回答：第二頁問的'), '後一頁問的還在');
+        assert.equal(first.messages.scrollTop, first.bubbles.at(-1).offsetTop, '從後一頁那則回答的開頭讀');
         (await first.ask('再問')).accept();
         await tick();
         assert.equal(threads()[0].messages.length, 5, '存回去時沒有蓋掉後一頁的');
@@ -587,9 +642,11 @@ const cases = {
         const page = await openPage();
         page.open();
         const question = await page.ask('怎麼轉派');
+        assert.equal(page.messages.scrollTop, page.messages.scrollHeight, '看得到等待中的三點');
         question.reject('現在問的人比較多，請稍後再試');
         await tick();
         assert(textOf(page.messages).includes('現在問的人比較多，請稍後再試'), '伺服器的說明原樣顯示');
+        assert.equal(page.messages.scrollTop, page.messages.scrollHeight, '說明在那則問題的最下面');
         assert.equal(page.input.value, '怎麼轉派', '輸入框還有原問題');
         assert.equal(page.live, 'AI 沒有回覆，可以重送', '報讀軟體聽得到');
         assert.equal(page.input.disabled, false);
