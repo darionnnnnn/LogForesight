@@ -287,6 +287,9 @@ const cases = {
         page.toggle.click();
         page.open();
         assert.equal(page.messages.scrollTop, 40, '收起來看一眼清單，再打開還在讀到的地方');
+        page.tab('找資料');
+        page.tab('問這頁');
+        assert.equal(page.messages.scrollTop, 40, '切到別的分頁看一眼再回來也一樣');
         page.showModal();
         const question = await page.ask('還有呢');
         question.resolve({ text: '沒有了' });
@@ -1002,6 +1005,39 @@ const cases = {
         assert(textOf(reloaded.messages).includes('會帶入'));
         assert.equal(reloaded.messageButton('還原'), null, '還原會蓋掉剛改的條件');
         assert(reloaded.messageButton('帶入條件'));
+    },
+
+    // 同一次載入裡帶入後自己又改了條件：「還原」會把剛改的一起蓋回去
+    async findChangedByHandWithoutReloadDropsRestore() {
+        const query = { value: 'from=2026-12-17' };
+        const page = await openPage({ script: 'audit', register: { getQuery: () => query.value, applyQuery: q => { query.value = q; } } });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '昨天的登入失敗', found({ page: 'audit', query: 'actions=login_failed', applied: [{ label: '動作', value: '登入失敗', isDefault: false }] }));
+        assert(page.messageButton('還原'), '前提：剛帶入時可以還原');
+        query.value = 'actions=login_failed&sort=user&page=2';
+        page.handle.refresh();
+        assert(page.messageButton('還原'), '只是排序翻頁，還是同一組條件');
+        query.value = 'actions=login_failed&result=denied';
+        page.handle.refresh();
+        assert.equal(page.messageButton('還原'), null);
+        page.messageButton('帶入條件').click();
+        await advance(600);
+        page.messageButton('還原').click();
+        assert.equal(query.value, 'actions=login_failed&result=denied', '還原回到的是這次帶入前');
+        query.value = 'from=2026-12-01';
+        page.handle.refresh();
+        assert(!textOf(page.messages).includes('已還原'), '還原後又改了條件，不再寫已還原');
+    },
+
+    async findForUnknownPageShowsConditionsOnly() {
+        const page = await openPage({ script: 'dashboard' });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '找主機', found({ page: 'hosts', query: 'q=dc', applied: [{ label: '主機', value: 'dc', isDefault: false }] }));
+        assert(textOf(page.messages).includes('主機'));
+        assert.equal(page.links().length, 0, '這一版還不認得的頁面不給連結，也不出錯');
+        assert.equal(page.input.disabled, false);
     },
 
     async findElsewhereGivesLink() {

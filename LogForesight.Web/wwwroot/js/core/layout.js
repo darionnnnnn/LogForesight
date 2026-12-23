@@ -938,6 +938,8 @@ function initModalFocusReturn() {
         const active = document.activeElement;
         if (active && active !== document.body && !event.target.contains(active)) {
             openers.set(event.target, active);
+            // 視窗淡入的這一小段，焦點還在開啟它的按鈕上：再按一次 Enter 會開出第二個，兩個疊在一起只關得掉一個
+            active.blur();
         }
     });
     document.addEventListener('hidden.bs.modal', event => {

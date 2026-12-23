@@ -96,6 +96,22 @@ public class DefaultInputLimitsTests
     }
 
     [Fact]
+    public void 字串集合的每個元素都有長度上限_集合自己宣告了筆數上限也一樣()
+    {
+        static Microsoft.AspNetCore.Mvc.Filters.ActionExecutingContext Context(object dto) => new(
+            new Microsoft.AspNetCore.Mvc.ActionContext(new Microsoft.AspNetCore.Http.DefaultHttpContext(),
+                new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()),
+            new List<Microsoft.AspNetCore.Mvc.Filters.IFilterMetadata>(), new Dictionary<string, object?> { ["request"] = dto }, controller: new object());
+        var filter = new LogForesight.Web.Filters.DefaultInputLimitsFilter();
+        var limit = LogForesight.Web.Filters.DefaultInputLimitsFilter.DefaultMaxStringLength;
+        LogForesight.Web.Models.Dto.AskAiRequest With(string key) => new() { FocusKeys = new() { "ok", key } };
+
+        filter.OnActionExecuting(Context(With(new string('k', limit))));
+        var ex = Assert.Throws<LogForesight.Web.Models.DomainException>(() => filter.OnActionExecuting(Context(With(new string('k', limit + 1)))));
+        Assert.Equal(LogForesight.Web.Models.ApiErrorCodes.ValidationFailed, ex.Code);
+    }
+
+    [Fact]
     public void 宣告成唯讀介面或集合型別的屬性同樣套集合上限()
     {
         var names = LogForesight.Web.Filters.DefaultInputLimitsFilter.FindUnbounded(typeof(Sample)).Select(p => p.Name).ToList();

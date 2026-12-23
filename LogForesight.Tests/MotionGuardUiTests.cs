@@ -18,16 +18,21 @@ public sealed partial class MotionGuardUiTests
         return Path.Combine(dir!.FullName, "LogForesight.Web", "wwwroot");
     }
 
-    /// <summary>秒數常數：.15s、0.24s、300ms；--lf-motion-* 的定義與減少動態的 .01ms 除外</summary>
-    [GeneratedRegex(@"(?<![\w.-])\d*\.?\d+m?s\b")]
+    /// <summary>秒數常數：.15s、0.24s、300ms、1S、-.3s、1e-1s；節奏的定義與減少動態的 .01ms 除外</summary>
+    [GeneratedRegex(@"(?<![\w.-])-?\d*\.?\d+(e[+-]?\d+)?m?s\b", RegexOptions.IgnoreCase)]
     private static partial Regex SecondsPattern();
+
+    /// <summary>節奏的定義：整行只有一個 --lf-motion-* 宣告（同一行後面再接別的規則不算）</summary>
+    [GeneratedRegex(@"^\s*--lf-motion-[\w-]+:[^;{}]+;\s*$")]
+    private static partial Regex TokenLinePattern();
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex CommentPattern();
 
-    private static List<string> HardcodedSeconds(string css) =>
+    /// <param name="definesTokens">這份樣式表可以定義節奏（只有 base.css）；別處自訂一個新節奏等於寫死秒數</param>
+    private static List<string> HardcodedSeconds(string css, bool definesTokens) =>
         CommentPattern().Replace(css, "").Split('\n')
-            .Where(line => !line.TrimStart().StartsWith("--lf-motion-", StringComparison.Ordinal) && !line.Contains(".01ms !important", StringComparison.Ordinal))
+            .Where(line => !(definesTokens && TokenLinePattern().IsMatch(line.TrimEnd('\r'))) && !line.Contains(".01ms !important", StringComparison.Ordinal))
             .Where(line => SecondsPattern().IsMatch(line))
             .Select(line => line.Trim()).ToList();
 
@@ -35,18 +40,27 @@ public sealed partial class MotionGuardUiTests
     public void 樣式表不寫死秒數()
     {
         var hits = Directory.GetFiles(Path.Combine(WebRoot(), "css"), "*.css")
-            .SelectMany(file => HardcodedSeconds(File.ReadAllText(file, Encoding.UTF8)).Select(line => $"{Path.GetFileName(file)}：{line}")).ToList();
-        Assert.True(hits.Count == 0, "動畫與轉場的秒數一律引用 --lf-motion-*（或 --lf-transition）：\n" + string.Join("\n", hits));
+            .SelectMany(file => HardcodedSeconds(File.ReadAllText(file, Encoding.UTF8), Path.GetFileName(file) == "base.css")
+                .Select(line => $"{Path.GetFileName(file)}：{line}")).ToList();
+        Assert.True(hits.Count == 0, "動畫與轉場的秒數一律引用 base.css 定義的 --lf-motion-*（或 --lf-transition）：\n" + string.Join("\n", hits));
     }
 
     [Theory]
     [InlineData("    transition: transform .15s ease;", true)]
     [InlineData("    animation: x 300ms;", true)]
     [InlineData("    animation: x 1.2s infinite;", true)]
+    [InlineData("    transition-duration: 1S;", true)]
+    [InlineData("    transition: opacity -.3s;", true)]
+    [InlineData("    transition: opacity 1e-1s;", true)]
+    [InlineData("    --lf-motion-fast: .15s; } .x { transition: opacity 9s;", true)]
     [InlineData("    transition: opacity var(--lf-motion-mid);", false)]
     [InlineData("    --lf-motion-mid: .24s;", false)]
     [InlineData("    padding: 1.5rem;", false)]
-    public void 秒數判準認得寫死的寫法(string line, bool expected) => Assert.Equal(expected, HardcodedSeconds(line).Count > 0);
+    public void 秒數判準認得寫死的寫法(string line, bool expected) => Assert.Equal(expected, HardcodedSeconds(line, definesTokens: true).Count > 0);
+
+    [Fact]
+    public void 節奏只能定義在base樣式表() =>
+        Assert.NotEmpty(HardcodedSeconds("    --lf-motion-slow: 5s;", definesTokens: false));
 
     [Fact]
     public void 節奏只有快中離開三種()

@@ -164,6 +164,8 @@ public class AiAssistantBehaviorTests
     [InlineData("findRestoreSurvivesReload")]
     [InlineData("findStaysAppliedWhenOnlySortedOrReordered")]
     [InlineData("findNoticesConditionsChangedByHand")]
+    [InlineData("findChangedByHandWithoutReloadDropsRestore")]
+    [InlineData("findForUnknownPageShowsConditionsOnly")]
     [InlineData("findElsewhereGivesLink")]
     [InlineData("findCarriedOverCountsAsApplied")]
     [InlineData("findNothingUsableExplains")]

@@ -159,9 +159,11 @@ public static class NodeRuntime
         foreach (var arg in args) psi.ArgumentList.Add(arg);
 
         using var process = Process.Start(psi) ?? throw new InvalidOperationException("Process.Start 回傳 null");
-        // 兩條管線同時讀：循序讀時 stderr 寫滿管線緩衝會讓 node 卡住，stdout 永遠讀不完
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        // 兩條管線同時讀：循序讀時 stderr 寫滿管線緩衝會讓 node 卡住，stdout 永遠讀不完。
+        // 各用自己的執行緒：Windows 的匿名管線是同步的，ReadToEndAsync 會占住執行緒集區的執行緒直到 node 結束，
+        // 全量並行時集區補不上，程序早就結束、讀取卻排不到執行緒，5 秒後被誤判成管線沒讀完
+        var stdoutTask = Task.Factory.StartNew(process.StandardOutput.ReadToEnd, TaskCreationOptions.LongRunning);
+        var stderrTask = Task.Factory.StartNew(process.StandardError.ReadToEnd, TaskCreationOptions.LongRunning);
         if (stdin != null)
         {
             try

@@ -1938,8 +1938,10 @@ a.lf-badge:hover { text-decoration: underline; }
         margin-block: 0 !important;
         overflow: clip;
         opacity: 0;
-        transition-duration: var(--lf-motion-exit);
-        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
+        /* 內容淡出比出現快；佔的位置（高度與間距）進出同一個時間、同一條曲線——
+           同一處一塊收起、一塊出現時兩邊的變化剛好互補，版面不會先被撐開或先縮一下再到位 */
+        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), step-start;
     }
 
     @starting-style {

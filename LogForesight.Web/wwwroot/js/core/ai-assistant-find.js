@@ -50,9 +50,9 @@ export function renderFind(find, { applied, apply, restore, onNavigate }) {
         if (mustChoose) {
             const list = document.createElement('div');
             list.className = 'lf-ai__choices';
-            list.append(...find.choices.map(({ label, query }) => go(label, query, label)));
+            if (apply || target) list.append(...find.choices.map(({ label, query }) => go(label, query, label)));
             nodes.push(roleText('lf-text-meta', find.choiceNote), list);
-        } else if (find.query !== null) {
+        } else if (find.query !== null && (apply || target)) {
             nodes.push(go(apply ? '帶入條件' : `開啟${target.name}`, find.query));
         }
     }

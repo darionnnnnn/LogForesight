@@ -496,6 +496,7 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
     function setIdle() {
         restore?.();
         restore = null;
+        if (document.activeElement === abandon) button.focus();
         abandon.classList.add('d-none');
     }
 
@@ -524,6 +525,7 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
         const seq = requestGuard.next();
         restore = withBusy(button, '整理中…');
         abandon.classList.remove('d-none');
+        abandon.focus();   // 按鈕等待中停用：焦點留在視窗裡，Esc 才有作用
 
         let result = null;
         let errorText = null;

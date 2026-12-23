@@ -80,6 +80,7 @@ export function attachRuleDraft({ trigger, panel, fields, collect, onDraft }) {
         running?.controller.abort();
         running?.restore();
         running = null;
+        if (document.activeElement === abandon) trigger.focus();
         abandon.classList.add('d-none');
     }
 
@@ -161,6 +162,7 @@ export function attachRuleDraft({ trigger, panel, fields, collect, onDraft }) {
         const controller = new AbortController();
         running = { controller, restore: withBusy(trigger, '草擬中…') };
         abandon.classList.remove('d-none');
+        abandon.focus();   // 按鈕等待中停用：焦點留在視窗裡，Esc 才有作用
 
         let draft = null;
         let errorText = null;

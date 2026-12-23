@@ -1051,6 +1051,7 @@ function openConfirm(change, targetStatus) {
 
 confirmForm.addEventListener('submit', async event => {
     event.preventDefault();
+    if (!pendingConfirm) return;   // 這一筆已經送出，視窗正在關
 
     const note = document.getElementById('confirm-note').value.trim();
     if (pendingConfirm.targetStatus === 'suspicious' && !note) {
@@ -1074,6 +1075,7 @@ confirmForm.addEventListener('submit', async event => {
 
     selectedChanges.delete(pendingConfirm.change.changeId);
     toast(pendingConfirm.targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑', 'success');
+    pendingConfirm = null;
     modal.hide();
     await reload();
 });

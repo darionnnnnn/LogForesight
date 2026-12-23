@@ -211,6 +211,11 @@ public sealed class AiQuestionsControllerTests : IDisposable
         Assert.Throws<DomainException>(() => AiConversationRules.Validate(Of(0, 1)));
     }
 
+    [Fact]
+    public void 對話規則_陣列裡有空項目是輸入錯誤_不是系統錯誤() =>
+        Assert.Equal(ApiErrorCodes.ValidationFailed,
+            Assert.Throws<DomainException>(() => AiConversationRules.Validate(new List<ChatMessageDto> { null! })).Code);
+
     // ── 工具 ──────────────────────────────────────────────
 
     private static List<ChatMessageDto> Turns(int userTurns) => Enumerable.Range(0, userTurns * 2 - 1)

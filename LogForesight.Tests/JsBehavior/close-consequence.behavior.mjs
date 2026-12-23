@@ -50,7 +50,6 @@ function makeEnv() {
     const originalCreate = document.createElement;
     document.createElement = tag => {
         const el = originalCreate(tag);
-        el.focus = () => { };
         if (tag === 'textarea' || tag === 'input') el.value = '';
         return el;
     };

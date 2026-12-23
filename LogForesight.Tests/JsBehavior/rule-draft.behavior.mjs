@@ -18,7 +18,7 @@ const realCreate = document.createElement;
 document.createElement = tag => {
     const el = realCreate(tag);
     el.value = '';
-    el.focus = () => { };
+    el.focus = () => { document.activeElement = el; };
     el.closest = selector => {
         for (let node = el; node; node = node._parent) {
             if (selector === '.modal' && node.classList.contains('modal')) return node;
@@ -143,6 +143,7 @@ const cases = {
         assert.equal(env.fields.nextSteps.value, '備份\n更換磁碟');
         assert(env.text().includes('以下由 AI 草擬，請核對後再儲存'));
         assert.equal(env.drafts.length, 1);
+        assert.equal(document.activeElement, env.trigger, '等待中焦點在「放棄」，它藏起來前先還給按鈕');
         assert.deepEqual(requests.filter(r => r.method !== 'GET').map(r => r.url), ['/api/rules/ai-draft'], '草擬不儲存規則');
     },
     async 草稿填入後按Esc會詢問() {
@@ -255,12 +256,14 @@ const cases = {
         const release = hold();
         env.trigger.click();
         assert.equal(env.trigger.disabled, true);
+        assert.equal(document.activeElement, env.buttonNamed('放棄'), '等待中焦點留在視窗裡，Esc 才有作用');
         const draftSignal = () => requests.findLast(r => r.method === 'POST').signal;
         env.buttonNamed('放棄').click();
         assert.equal(draftSignal().aborted, true, '連線一併中斷，伺服器才會停下來');
         await release();
         assert.deepEqual(env.values(), empty);
         assert.equal(env.trigger.disabled, false);
+        assert.equal(document.activeElement, env.trigger, '「放棄」藏起來後焦點回到按鈕');
         hold();
         env.trigger.click();
         assert.equal(draftSignal().aborted, false);

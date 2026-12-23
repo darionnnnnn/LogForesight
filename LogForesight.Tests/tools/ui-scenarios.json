@@ -7262,7 +7262,7 @@
     "motion": true
   },
   {
-    "name": "動態-進頁一秒內沒有進入動畫",
+    "name": "動態-進頁一秒內不播展開或收合的過程",
     "role": "ui-admin",
     "path": "/records",
     "widths": [
@@ -8263,6 +8263,110 @@
       },
       {
         "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-確認框-淡入時再按一次Enter不會開出第二個",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-content tbody tr"
+      },
+      {
+        "evalAssert": "const b = [...document.querySelectorAll('.lf-content button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === '刪除' && x.checkVisibility()); if (!b) return '找不到刪除鈕'; b.focus(); window.__opener = b; return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 80
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const n = document.querySelectorAll('.modal.show').length; return n === 1 ? null : '開出 ' + n + ' 個確認框';"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "if (document.querySelector('.modal.show')) return '按 Esc 後還有視窗沒關'; if (document.body.style.overflow === 'hidden') return '視窗都關了，頁面仍不能捲動'; return document.activeElement === window.__opener ? null : '關閉後焦點沒有回到按鈕，停在 ' + document.activeElement.tagName;"
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "動態-新增使用者切換單筆與多筆時頁尾不被撐開再彈回",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#btn-new-user"
+      },
+      {
+        "click": "#btn-new-user"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const footer = document.querySelector('#user-modal .modal-footer'); const bottom = () => footer.getBoundingClientRect().bottom; window.__swap = { before: bottom(), max: bottom(), min: bottom() }; const tick = () => { const b = bottom(); window.__swap.max = Math.max(window.__swap.max, b); window.__swap.min = Math.min(window.__swap.min, b); if (performance.now() < window.__swapUntil) requestAnimationFrame(tick); else window.__swap.after = b; }; window.__swapUntil = performance.now() + 700; requestAnimationFrame(tick); const batch = document.querySelector('#user-mode-toggle button[data-mode=batch]'); if (!batch || !batch.checkVisibility()) return '找不到多筆的切換鈕'; batch.click(); return null;"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const s = window.__swap; if (s.after === undefined) return '沒有量到'; if (Math.abs(s.after - s.before) < 1) return '前提不成立：切換前後頁尾位置相同'; const hi = Math.max(s.before, s.after), lo = Math.min(s.before, s.after); const over = Math.max(s.max - hi, lo - s.min); return over > 6 ? '切換途中頁尾超出起訖位置 ' + Math.round(over) + 'px（' + Math.round(s.before) + ' → ' + Math.round(s.after) + '，途中 ' + Math.round(s.min) + '～' + Math.round(s.max) + '）' : null;"
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "排程作業-狀態讀不到時不停在載入中",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "allowStatus": [
+      500
+    ],
+    "allowConsole": [
+      "量測工具模擬的失敗"
+    ],
+    "steps": [
+      {
+        "faultApi": {
+          "fail": {
+            "/api/admin/schedule/status": 500,
+            "/api/admin/schedule/ai-status": 500,
+            "/api/admin/schedule/options": 500
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 1800
+      },
+      {
+        "evalAssert": "const stuck = [...document.querySelectorAll('.lf-pending:empty')].filter(e => e.checkVisibility()).map(e => e.id || e.className); return stuck.length ? '讀不到資料卻還顯示載入中：' + stuck.join('、') : null;"
       }
     ]
   }

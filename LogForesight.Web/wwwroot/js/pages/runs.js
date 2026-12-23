@@ -2638,7 +2638,12 @@ bindTabs(document.getElementById('runs-tabs'), {
     }
 });
 
-loadSchedule();
+// 讀不到時寫明，不讓狀態格一直顯示「載入中…」；之後的輪詢讀到了會換上
+loadSchedule().finally(() => {
+    for (const el of document.querySelectorAll('#schedule-run-state, #schedule-ai-run-state, #prtg-module-state')) {
+        if (!el.textContent) el.textContent = '讀取失敗';
+    }
+});
 initExportButton();
 bindPrtgBackfill();
 bindPrtgSync();

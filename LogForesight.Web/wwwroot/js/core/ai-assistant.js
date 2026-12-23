@@ -91,7 +91,8 @@ function createShell(store, pageCode, capabilities, canFind) {
     let runHintLoaded = false;
     let pageKey = null;                         // 目前條件的「問這頁」串
     let blockedText = null;
-    let shownView = null;                       // 上次畫的是哪幾串、各到哪一則
+    const shownViews = new Map();               // 分頁 → 上次畫的是哪幾串、各到哪一則，與當時讀到的位置
+    let shownMode = null;
     let latestNode = null;                      // 最新的一則，捲動從這裡看起
     // 不屬於目前條件、但這次載入中看得到的「問這頁」串：換條件前的、換頁時還在等或還沒看的
     const earlierKeys = new Set();
@@ -342,6 +343,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         message.applied = { query, choice, before: pageQuery() };
         appliedHere.add(message);
         page.applyQuery(query);
+        message.applied.seen = pageQuery();
         syncPage();
     }
 
@@ -349,6 +351,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         message.applied.restored = true;
         appliedHere.add(message);
         page.applyQuery(message.applied.before);
+        message.applied.seen = pageQuery();
         syncPage();
     }
 
@@ -361,11 +364,12 @@ function createShell(store, pageCode, capabilities, canFind) {
     }
 
     /**
-     * 帶入的紀錄；undefined＝還沒帶入。這次載入之前的紀錄只在條件仍在畫面上時才算：離開再回來已是另一組條件，讓人可以再帶入一次。
+     * 帶入的紀錄；undefined＝還沒帶入。帶入或還原之後使用者又自己改了條件就不算：「還原」會把他剛改的一起蓋掉。
+     * 這次載入之前的紀錄只在條件仍在畫面上時才算：離開再回來已是另一組條件，讓人可以再帶入一次。
      * 反過來，從別頁帶著條件開過來的沒有紀錄，但條件已經在畫面上，不再請使用者帶入。
      */
     function appliedOf(message) {
-        if (appliedHere.has(message)) return message.applied;
+        if (appliedHere.has(message) && sameConditions(message.applied.seen, pageQuery())) return message.applied;
         const query = message.applied?.query ?? message.find.query;
         const inPlace = query !== null && sameConditions(query, pageQuery());
         return inPlace ? { ...message.applied, restored: false } : undefined;
@@ -452,10 +456,14 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.input.placeholder = (active === 'page' && page.placeholder) || MODES[active].placeholder;
         ui.input.disabled = !!state.pending;
         ui.send.disabled = !!state.pending;
+        // 切到別的分頁看一眼再回來也算沒有變
+        if (shownMode) shownViews.get(shownMode).top = reading;
         const view = JSON.stringify([!!block, waitingHere, shown.map(t => [t.key, t.messages.length])]);
-        if (view === shownView) ui.messages.scrollTop = reading;
+        const last = shownViews.get(active);
+        if (last?.view === view) ui.messages.scrollTop = last.top;
         else scrollToLatest();
-        shownView = view;
+        shownViews.set(active, { view, top: ui.messages.scrollTop });
+        shownMode = active;
     }
 
     /** 回答比面板長時從開頭讀起；自己問的看最下面，等待與沒有回覆的說明在那裡 */
