@@ -35,12 +35,6 @@ public class AiTextDto
     public string? FocusSource { get; set; }
 }
 
-public class AiChatFocusItemDto
-{
-    public string IssueKey { get; set; } = string.Empty;
-    public string Label { get; set; } = string.Empty;
-}
-
 /// <summary>
 /// AI 加值功能（docs/archive/HISTORY.md §6 W1＋W2）。
 /// 每個功能：把**已彙總的結構化統計**餵給 AI，要一段短輸出。程式先算好確定性的部分，
