@@ -117,13 +117,16 @@ function parseArgs(list) {
 
 async function launchBrowser() {
     const profile = mkdtempSync(join(tmpdir(), 'lf-edge-'));
-    const port = 9300 + Math.floor(Math.random() * 500);
-    const proc = spawn(edgePath, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+    const proc = spawn(edgePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
         '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--disable-component-extensions-with-background-pages', '--hide-scrollbars', '--force-color-profile=srgb',
         '--font-render-hinting=none', 'about:blank'], { stdio: 'ignore' });
     let page;
     for (let i = 0; i < 100 && !page; i++) {
-        try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page'); } catch { /* 還沒起來 */ }
+        // 連接埠由瀏覽器自己挑、寫在自己的設定檔目錄：自己猜號碼會撞上別人開著的瀏覽器，連進去操作到別人的分頁
+        try {
+            const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+            page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page');
+        } catch { /* 還沒起來 */ }
         if (!page) await sleep(200);
     }
     if (!page) throw new Error('Edge 沒有在 20 秒內開出可連線的分頁，確認 --edge 路徑');
