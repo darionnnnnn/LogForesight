@@ -51,6 +51,8 @@ public class InlineStyleUiTests
         ["core/layout.js"] = new[] { "--lf-progress" },
         // 問題密度條寬度（issueDensityCell）
         ["core/format.js"] = new[] { "--lf-progress" },
+        // 螢幕鍵盤彈出時全螢幕面板看得到的高度與位移
+        ["core/ai-assistant.js"] = new[] { "--lf-ai-viewport", "--lf-ai-offset" },
         // 類別卡色點
         ["pages/dashboard.js"] = new[] { "--lf-swatch" },
         // 時間軸格子的風險色、圖例色塊

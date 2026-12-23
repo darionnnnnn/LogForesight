@@ -39,6 +39,19 @@ function createSafeStore(getStore) {
                 /* 無法移除即略過，不影響頁面流程 */
             }
         },
+
+        /** @param {string} prefix 移除所有以此開頭的鍵（鍵名含使用者 Id、呼叫端還不知道是誰的時候用） */
+        removeByPrefix(prefix) {
+            try {
+                const store = getStore();
+                for (let i = store.length - 1; i >= 0; i--) {
+                    const key = store.key(i);
+                    if (key?.startsWith(prefix)) store.removeItem(key);
+                }
+            } catch {
+                /* 無法移除即略過，不影響頁面流程 */
+            }
+        },
     };
 }
 

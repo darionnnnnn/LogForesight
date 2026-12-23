@@ -11,7 +11,6 @@ public class ModalGuardUiTests
     /// <summary>不套用關閉保護的彈窗與理由；新增一個要在這裡寫明。</summary>
     private static readonly Dictionary<string, string> Exempt = new()
     {
-        ["chat-panel.js"] = "詢問 AI 放大檢視：關閉時整塊搬回原頁面，輸入中的問題不會不見",
         ["runs.js"] = "PRTG 回望範圍確認框：只有一個執行選項，沒有要保存的內容",
     };
 

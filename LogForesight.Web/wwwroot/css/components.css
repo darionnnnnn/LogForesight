@@ -728,59 +728,310 @@ a.lf-badge:hover { text-decoration: underline; }
     background: var(--lf-gray-50);
 }
 
-/* ── 詢問 AI（實驗性）對話區塊 ───────────────────────────────────────────────
-   固定高度＋捲軸：對話一長會把下方報告全文卡越推越遠，改成有限高度、內部捲動。
-   用 max-height 而非 height——對話還沒開始時區塊維持精簡，不擺一個空框。 */
-.lf-chat-messages {
-    max-height: 340px;
-    overflow-y: auto;
+/* ── 詢問 AI：右下角圖示與面板（core/ai-assistant.js）─────────────────────────
+   疊在頁面內容之上，在頂列搜尋結果（1050）與彈出視窗之下。關著的面板用 visibility 藏起來而不是 display：
+   過程中再按一次會從目前的樣子反向，換頁時原本開著的也不會重播一次。動畫只動 transform 與 opacity。
+   頁面為它讓出的位置（內容區底部、側軌、提示訊息）在 layout.css。 */
+.lf-ai__toggle,
+.lf-ai__panel {
+    position: fixed;
+    right: var(--lf-space-4);
+    z-index: 1030;
 }
 
-/* 風險日詳情的詢問 AI 卡展開時：內容區約為視窗高度的一半（下限 20rem），訊息區吃掉焦點列與輸入列以外的空間、
-   內部捲動，輸入列固定在卡片底部。只作用於卡片內的 #chat-collapse；「放大檢視」把 #chat-body 搬進 modal 後
-   由下方 .modal-body 的規則接手，搬回來時這組規則自然再命中（第 73 輪 B） */
-#chat-collapse > .lf-card__body {
+.lf-ai__toggle {
+    bottom: var(--lf-space-4);
+    display: grid;
+    place-items: center;
+    width: var(--lf-ai-size);
+    height: var(--lf-ai-size);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--lf-primary);
+    color: #fff;
+    font-size: var(--lf-font-size-xl);
+    box-shadow: var(--lf-shadow-md);
+    transition: background-color var(--lf-transition), opacity var(--lf-transition);
+}
+
+/* 大螢幕展示沒有人操作 */
+.lf-wall .lf-ai { display: none; }
+
+.lf-ai__toggle:hover { background: var(--lf-primary-hover); }
+.lf-ai__toggle:focus-visible { outline: none; box-shadow: var(--lf-focus-ring); }
+
+/* 開著時對話圖示換成關閉圖示，兩個疊在同一格交替淡入 */
+.lf-ai__toggle > .lf-icon {
+    grid-area: 1 / 1;
+    transition: opacity var(--lf-motion-mid) var(--lf-ease-enter), transform var(--lf-motion-mid) var(--lf-ease-enter);
+}
+
+.lf-ai:not(.is-open) .lf-ai__toggle-close,
+.lf-ai.is-open .lf-ai__toggle-open {
+    opacity: 0;
+    transform: rotate(90deg) scale(.5);
+}
+
+/* 有還沒看的回覆：圖示與分頁上的提示點 */
+.lf-ai .has-unread::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: .75rem;
+    height: .75rem;
+    border: 2px solid var(--lf-card-bg);
+    border-radius: 50%;
+    background: var(--lf-danger);
+}
+
+.lf-ai__tabs > .btn { position: relative; }
+
+.lf-ai__toggle.is-nudged { animation: lf-ai-nudge calc(var(--lf-motion-mid) * 2) var(--lf-ease-enter); }
+
+@keyframes lf-ai-nudge {
+    40% { transform: translateY(-.5rem); }
+}
+
+.lf-ai__panel {
+    bottom: calc(var(--lf-ai-size) + var(--lf-space-4) + var(--lf-space-3));
     display: flex;
     flex-direction: column;
-    height: max(20rem, 50vh);
+    gap: var(--lf-space-2);
+    width: var(--lf-ai-width);
+    height: min(38rem, calc(100dvh - var(--lf-ai-size) - var(--lf-space-4) * 2 - var(--lf-space-3)));
+    padding: var(--lf-space-3);
+    border-radius: var(--lf-radius-lg);
+    background: var(--lf-card-bg);
+    box-shadow: var(--lf-panel-ring), var(--lf-shadow-lg);
+    transform-origin: calc(100% - var(--lf-ai-size) / 2) calc(100% + var(--lf-space-3) + var(--lf-ai-size) / 2);
+    transition-property: opacity, transform;
+    transition-duration: var(--lf-motion-mid);
+    transition-timing-function: var(--lf-ease-enter);
 }
 
-#chat-collapse #chat-body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    /* 「指定問題」面板展開時整組內容可能超過卡高：在卡內捲動，不讓輸入列溢出到下一張卡 */
-    overflow-y: auto;
+.lf-ai:not(.is-open) .lf-ai__panel {
+    visibility: hidden;
+    opacity: 0;
+    transform: scale(.2);
+    transition-property: opacity, transform, visibility;
+    transition-duration: var(--lf-motion-exit);
+    transition-timing-function: var(--lf-ease-exit);
 }
 
-/* 訊息區留最小高度：面板展開時不被擠成 0（其餘子項不縮，只有它會讓出空間） */
-#chat-collapse #chat-messages {
-    flex: 1 0 auto;
-    min-height: 6rem;
-    max-height: none;
+.lf-ai.is-suspended .lf-ai__toggle {
+    visibility: hidden;
+    opacity: 0;
 }
 
-.lf-chat-focus {
+.lf-ai__header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--lf-space-2);
 }
 
-/* 「指定問題」就地面板：焦點列下方展開的 checkbox 清單，過長時內部捲動 */
+.lf-ai__title {
+    margin: 0;
+    font-size: var(--lf-font-size-lg);
+    font-weight: 600;
+}
+
+.lf-ai__title:focus { outline: none; }
+.lf-ai__turns { margin-left: auto; }
+
+/* 桌機由圖示負責收起；全螢幕時圖示被蓋住，標題列才需要自己的關閉鈕 */
+.lf-ai__close { display: none; }
+
+.lf-ai__tabs {
+    display: flex;
+    gap: var(--lf-space-1);
+}
+
+.lf-ai__tabs > .btn {
+    flex: 1;
+    justify-content: center;
+}
+
+/* 指定問題展開時最多佔一半，訊息區與輸入框一直看得到 */
+.lf-ai__focus {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 50%;
+    overflow-y: auto;
+}
+
+.lf-ai__messages {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 4rem;
+    padding: var(--lf-space-1);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--lf-radius-sm);
+}
+
+.lf-ai__messages:focus-visible { outline: none; box-shadow: var(--lf-focus-ring); }
+
+.lf-ai__message {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--lf-space-1);
+    margin-bottom: var(--lf-space-3);
+}
+
+.lf-ai__message--mine { align-items: flex-end; }
+
+.lf-ai__bubble {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--lf-space-2);
+    max-width: 92%;
+    overflow-wrap: break-word;
+}
+
+.lf-ai__bubble--mine {
+    display: block;
+    padding: var(--lf-space-2) var(--lf-space-3);
+    border-radius: var(--lf-radius);
+    background: var(--lf-primary);
+    color: #fff;
+}
+
+.lf-ai__answer { max-width: 100%; }
+
+.lf-ai__foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lf-space-2);
+}
+
+.lf-ai__basis {
+    margin: var(--lf-space-1) 0 0;
+    padding-left: var(--lf-space-4);
+}
+
+.lf-ai__chapters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lf-space-2);
+}
+
+.lf-ai__divider {
+    display: block;
+    margin-bottom: var(--lf-space-2);
+    padding-bottom: var(--lf-space-1);
+    border-bottom: 1px solid var(--lf-border);
+}
+
+.lf-ai__intro {
+    display: block;
+    margin-bottom: var(--lf-space-3);
+}
+
+.lf-ai__prompts,
+.lf-ai__choices {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--lf-space-2);
+}
+
+.lf-ai__prompts > .btn,
+.lf-ai__choices > .btn {
+    text-align: start;
+    white-space: normal;
+}
+
+.lf-ai__status {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-2);
+}
+
+.lf-ai__status > .btn { margin-left: auto; }
+
+.lf-ai__form {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--lf-space-2);
+}
+
+.lf-ai__form > textarea { resize: none; }
+
+.lf-ai__form > .btn { flex-shrink: 0; }
+
+/* 剛發生的那一則：自己的訊息輕輕滑入；回答依段落先後浮現，最後一段在 0.6 秒內到位（0.35 秒延遲＋0.24 秒） */
+.lf-ai__message--mine.is-fresh,
+.lf-ai__message.is-fresh .lf-ai__bubble > :not(.lf-ai__answer),
+.lf-ai__message.is-fresh .lf-ai__answer > *,
+.lf-ai__prompts.is-fresh > * {
+    --lf-ai-step: 0;
+    animation: lf-ai-rise var(--lf-motion-mid) var(--lf-ease-enter) backwards;
+    animation-delay: calc(var(--lf-motion-fast) / 3 * var(--lf-ai-step));
+}
+
+.is-fresh .lf-ai__answer > :nth-child(1), .lf-ai__prompts.is-fresh > :nth-child(1) { --lf-ai-step: 1; }
+.is-fresh .lf-ai__answer > :nth-child(2), .lf-ai__prompts.is-fresh > :nth-child(2) { --lf-ai-step: 2; }
+.is-fresh .lf-ai__answer > :nth-child(3), .lf-ai__prompts.is-fresh > :nth-child(3) { --lf-ai-step: 3; }
+.is-fresh .lf-ai__answer > :nth-child(4), .lf-ai__prompts.is-fresh > :nth-child(4) { --lf-ai-step: 4; }
+.is-fresh .lf-ai__answer > :nth-child(5) { --lf-ai-step: 5; }
+.is-fresh .lf-ai__answer > :nth-child(6) { --lf-ai-step: 6; }
+.is-fresh .lf-ai__answer > :nth-child(n + 7),
+.lf-ai__message.is-fresh .lf-ai__bubble > .lf-ai__answer ~ * { --lf-ai-step: 7; }
+
+@keyframes lf-ai-rise {
+    from { opacity: 0; transform: translateY(.5rem); }
+}
+
+/* 全站的減少動態規則只縮短長度：先後延遲還在，繼承來的 visibility 也會一層一層各自過渡，
+   打開當下輸入框還是隱藏的、接不到焦點。這裡直接不播，一次到位 */
+@media (prefers-reduced-motion: reduce) {
+    .lf-ai,
+    .lf-ai * {
+        transition-property: none !important;
+        animation: none !important;
+    }
+}
+
+/* 手機全螢幕，從底部滑上。高度跟著看得到的範圍（螢幕鍵盤彈出時由 JS 給），輸入框與送出鈕一直在畫面內 */
+@media (max-width: 767.98px) {
+    .lf-ai__panel {
+        top: var(--lf-ai-offset, 0);
+        right: 0;
+        bottom: auto;
+        z-index: 1045;
+        width: 100%;
+        height: var(--lf-ai-viewport, 100dvh);
+        border-radius: 0;
+    }
+
+    .lf-ai:not(.is-open) .lf-ai__panel { transform: translateY(100%); }
+    .lf-ai__close { display: inline-flex; }
+}
+
+/* ── 指定問題（pages/issue-focus.js）：焦點標籤列與就地展開的勾選清單 ─────────── */
+.lf-focus-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lf-space-2);
+}
+
 .lf-focus-picker {
     padding: var(--lf-space-3);
     border: 1px solid var(--lf-border);
     border-radius: var(--lf-radius);
     background: var(--lf-card-bg);
+    margin-top: var(--lf-space-2);
 }
 
-.lf-focus-picker__list {
-    max-height: 220px;
-    overflow-y: auto;
-    margin-bottom: var(--lf-space-3);
-}
+.lf-focus-picker__list { margin-bottom: var(--lf-space-3); }
 
 .lf-focus-picker__actions {
     display: flex;
@@ -810,35 +1061,12 @@ a.lf-badge:hover { text-decoration: underline; }
     cursor: not-allowed;
 }
 
-.modal-body #chat-focus { flex: none; }
-
-/* 放大檢視全螢幕 modal（docs/FEEDBACK-3-PLAN.md #6）：#chat-body 被搬進 .modal-body 後
-   改撐滿可用高度——下拉與輸入表單維持原本高度釘在上下，訊息區用 flex:1 取代固定
-   340px，可視空間隨螢幕大小放大。id 選擇器的特異度足以覆蓋 .lf-chat-messages，
-   不需要 !important；搬回卡片原位後這兩條規則自然不再命中（選擇器要求 .modal-body 父層）。 */
-.modal-body #chat-body {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-}
-
-.modal-body #chat-messages {
-    flex: 1;
-    max-height: none;
-}
-
 /* 處理歷程卡固定高度（docs/WEB-FEEDBACK-2-PLAN.md #13）：D4 改逐問題逐筆記錄後歷程
    只會更長，不限高會把下方的程式偵測訊號／類型分布／資料涵蓋率卡推到很深的位置。
    逐筆明細改到「放大檢視」modal 看，不受這個高度限制。 */
 #handling-log {
     max-height: 320px;
     overflow-y: auto;
-}
-
-/* 送出鈕在 flex 輸入列裡寬度僅容「送出」二字，withBusy 換成「spinner＋送出中」後
-   nowrap 會把它撐開；nowrap 已避免折行，這裡再擋住 flex 反過來把它壓扁（#9） */
-#chat-send {
-    flex-shrink: 0;
 }
 
 /* AI 思考中的三點跳動動畫：送出訊息後到收到回覆前的等待回饋 */
@@ -1492,7 +1720,6 @@ a.lf-badge:hover { text-decoration: underline; }
     margin-top: 0;
 }
 .input-group > .lf-flex-search { flex: 0 1 40%; }
-.lf-bubble { max-width: 85%; }
 .lf-wizard-host-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));

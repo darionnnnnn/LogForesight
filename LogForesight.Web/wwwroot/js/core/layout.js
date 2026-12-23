@@ -19,6 +19,7 @@ import { startBadgePolling } from './badges.js';
 import { pollWhile } from './async-guards.js';
 import { clearAllDraftsForUser } from './note-editor.js';
 import { initHostQuickSearch } from './host-quick-search.js';
+import { initAiAssistant } from './ai-assistant.js';
 
 /**
  * 詳情頁路徑前綴 → 父選單 href：詳情頁不在選單上，沒有這張表就沒有任何項目高亮。
@@ -110,6 +111,7 @@ async function init() {
     startRunActivityPolling();   // 執行中告示：取得使用者成功之後才開始（未登入時上面已提前返回）
     loadHealthBanner(user);
     loadSetupGuide(user);
+    initAiAssistant(user);
 
     if (user.needsAdminSetup) {
         const { toast } = await import('./ui.js');
