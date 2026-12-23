@@ -11,6 +11,7 @@ import { initBrandAlign } from '../core/brand-align.js';
 import { isSafeReturnUrl } from '../core/safe-return-url.js';
 import { statusNote } from '../core/elements.js';
 import { takeSessionNotice } from '../core/session-notice.js';
+import { clearAllConversations } from '../core/ai-assistant-store.js';
 
 const form = document.getElementById('lf-login-form');
 const accountInput = document.getElementById('account');
@@ -86,6 +87,8 @@ function showSessionNotice() {
     if (message) form.before(statusNote('info', message));
 }
 
+// 登出、閒置逾時、換帳號都會經過登入頁：上一位使用者與 AI 的對話只在這裡清一次
+clearAllConversations();
 showSessionNotice();
 init();
 

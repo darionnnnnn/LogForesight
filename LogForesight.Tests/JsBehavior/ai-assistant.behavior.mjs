@@ -1,0 +1,658 @@
+/**
+ * 詢問 AI 浮動對話（core/ai-assistant.js 與它的分工模組）：開合、分頁、送出、等待、對話保留、
+ * 依據與參考章節、找資料的帶入與還原。由 AiAssistantBehaviorTests 逐案執行。
+ */
+import assert from 'node:assert/strict';
+import { advance, load, memoryStorage, openPage, pendingTimers, requestsTo, run, server, textOf, tick } from './ai-assistant-harness.mjs';
+
+const QUESTION = /^\/api\/ai\/questions\//;
+const recordsPage = (query = { value: 'view=issues' }, extra = {}) => ({ getQuery: () => query.value, askPage: true, ...extra });
+const stored = () => [...sessionStorage.map.entries()].filter(([key]) => key.startsWith('lf.ai.chat.'));
+const threads = () => JSON.parse(stored()[0][1]).threads;
+const buttonsOf = node => { const found = []; const walk = n => { if (n.tagName === 'BUTTON') found.push(n); n.children.forEach(walk); }; walk(node); return found; };
+
+/** 問一題並立刻得到回答 */
+async function askAndAnswer(page, text, answer = { text: `回答：${text}` }) {
+    const question = await page.ask(text);
+    question.resolve(answer);
+    await tick();
+    return question;
+}
+
+const cases = {
+    // ── 外殼 ─────────────────────────────────────────────────────────────
+
+    async aiUnavailableHasNoIcon() {
+        server.available = false;
+        const page = await openPage({ register: recordsPage() });
+        assert.equal(page.root, null);
+    },
+
+    async pageWithoutModuleHasNoIcon() {
+        const page = await openPage({ script: null });
+        assert.equal(page.root, null, '找不到頁面、沒有權限不顯示');
+        assert.equal(server.requests.length, 0, '也不必問 AI 狀態');
+    },
+
+    async idleSendsNothingButStatus() {
+        const page = await openPage({ register: recordsPage(), beforeInit: async () => { (await load('core/api.js')).getAiAvailable(); } });
+        await advance(30000);
+        assert.deepEqual(server.requests.map(r => r.url), ['/api/ai/status'], '頁面模組同時也在問時仍只有一次');
+        page.open();
+        await advance(30000);
+        assert.equal(requestsTo(QUESTION).length, 0, '開著但沒有題目時不查進度');
+        assert.equal(pendingTimers(), 0, '沒有任何計時器在等');
+    },
+
+    async keyboardOpensAndEscReturnsToIcon() {
+        const page = await openPage();
+        assert.equal(page.toggle.tagName, 'BUTTON');
+        assert.equal(page.toggle.getAttribute('aria-expanded'), 'false');
+        assert.equal(page.panel.inert, true, '收著時 Tab 不會走進面板');
+        page.toggle.click();
+        assert.equal(page.isOpen, true);
+        assert.equal(page.toggle.getAttribute('aria-expanded'), 'true');
+        assert.equal(page.panel.inert, false);
+        assert.equal(document.activeElement, page.input);
+        page.input.fire('keydown', { key: 'Escape' });
+        assert.equal(page.isOpen, false);
+        assert.equal(document.activeElement, page.toggle, '焦點回到圖示');
+    },
+
+    async enterSendsExceptWhileComposing() {
+        const page = await openPage();
+        page.open();
+        page.input.value = '怎麼轉派';
+        assert.equal(page.input.fire('keydown', { key: 'Enter', isComposing: true }).defaultPrevented, false);
+        page.input.fire('keydown', { key: 'Enter', keyCode: 229 });
+        await tick();
+        assert.equal(server.questions.length, 0, '選字中的 Enter 不送出');
+        assert.equal(page.input.fire('keydown', { key: 'Enter', shiftKey: true }).defaultPrevented, false, 'Shift+Enter 換行');
+        await tick();
+        assert.equal(server.questions.length, 0);
+        page.input.fire('keydown', { key: 'Enter' });
+        await tick();
+        assert.equal(server.questions.length, 1);
+        assert.equal(server.questions[0].body.messages.at(-1).content, '怎麼轉派');
+        assert.equal(page.input.value, '');
+    },
+
+    async tabsFollowRegistration() {
+        const page = await openPage({ script: 'hosts' });
+        assert.deepEqual(page.tabs(), ['問操作', '找資料'], '沒登記的頁面沒有「問這頁」');
+        page.module.registerAiPage(recordsPage());
+        assert.deepEqual(page.tabs(), ['問這頁', '問操作', '找資料']);
+        assert.equal(page.activeTab(), '問這頁', '有「問這頁」就預設在這裡');
+    },
+
+    async lateRegistrationKeepsTypingTab() {
+        const page = await openPage();
+        page.open();
+        page.input.value = '怎麼';
+        page.input.fire('input');
+        page.module.registerAiPage(recordsPage());
+        assert.equal(page.activeTab(), '問操作', '已經開始打字就不換分頁');
+    },
+
+    async promptsSendDirectly() {
+        const page = await openPage({ register: recordsPage(undefined, { prompts: { page: ['哪一個最嚴重？', '跟上週比呢？'] } }) });
+        page.open();
+        page.messageButton('跟上週比呢？').click();
+        await tick();
+        const { body } = server.questions[0];
+        assert.deepEqual([body.mode, body.page, body.query], ['page', 'records', 'view=issues']);
+        assert.equal(body.messages[0].content, '跟上週比呢？');
+    },
+
+    async everyTabHasPromptsByDefault() {
+        const page = await openPage();
+        page.open();
+        for (const tab of page.tabs()) {
+            page.tab(tab);
+            assert(buttonsOf(page.byClass('lf-ai__prompts')).length >= 2, `${tab} 至少兩顆預設提問`);
+        }
+    },
+
+    async askManualAgainKeepsQuestion() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '怎麼匯出');
+        page.messageButton('改用問操作再問一次').click();
+        await tick();
+        assert.equal(page.activeTab(), '問操作');
+        const { body } = server.questions[1];
+        assert.equal(body.mode, 'manual');
+        assert.deepEqual(body.messages, [{ role: 'user', content: '怎麼匯出' }]);
+        server.questions[1].resolve({ text: '按匯出' });
+        await tick();
+        assert.equal(page.messageButton('改用問操作再問一次'), undefined ?? null, '問操作自己的回答不需要這顆');
+    },
+
+    async modalHidesAndRestores() {
+        const page = await openPage();
+        page.open();
+        page.showModal();
+        assert.equal(page.isOpen, false, '視窗開著時面板收起');
+        assert.equal(page.panel.inert, true);
+        assert(page.root.classList.contains('is-suspended'), '圖示也隱藏');
+        page.showModal();
+        page.hideModal();
+        assert.equal(page.isOpen, false, '還有一層視窗開著');
+        document.body.focus();
+        page.hideModal();
+        assert.equal(page.isOpen, true, '全部關掉後還原');
+        assert(!page.root.classList.contains('is-suspended'));
+        assert.equal(document.activeElement, document.body, '還原時不搶焦點');
+    },
+
+    async cancelledModalDoesNotHide() {
+        const page = await openPage();
+        page.open();
+        page.showModal({ defaultPrevented: true });
+        assert.equal(page.isOpen, true, '沒真的開起來的視窗不影響');
+    },
+
+    async phoneCoversPage() {
+        const page = await openPage({ narrow: true });
+        page.open();
+        assert.equal(page.layout.inert, true, '手機全螢幕時背景不可操作');
+        assert.equal(page.panel.getAttribute('aria-modal'), 'true');
+        assert.notEqual(document.activeElement, page.input, '不自動跳出鍵盤');
+        assert(page.panel.contains(document.activeElement));
+        page.button('').click();
+        assert.equal(page.isOpen, false);
+        assert.equal(page.layout.inert, false);
+        assert.equal(page.toggle.inert, false);
+
+        const desktop = await openPage();
+        desktop.open();
+        assert.equal(desktop.layout.inert, false, '桌機開著仍可操作頁面');
+        assert.equal(desktop.panel.getAttribute('aria-modal'), 'false');
+    },
+
+    async hiddenChaptersAreOmitted() {
+        server.chapters = [{ id: '05-handling', title: '處理與交辦' }];
+        const page = await openPage();
+        page.open();
+        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapterIds: ['05-handling', '99-hidden'] });
+        const links = page.links();
+        assert.equal(links.length, 1, '看不到的章節不列');
+        assert.equal(textOf(links[0]).trim(), '處理與交辦');
+        assert.equal(links[0].href, '/help/manual#05-handling');
+    },
+
+    async subPathPrefixesRequestsAndLinks() {
+        server.chapters = [{ id: '05-handling', title: '處理與交辦' }];
+        const page = await openPage({ base: '/LogForesight' });
+        page.open();
+        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapterIds: ['05-handling'] });
+        assert.equal(server.questions[0].body.page, 'records', '有前綴時仍認得頁面');
+        assert(server.requests.every(r => r.fullUrl.startsWith('/LogForesight/api/')));
+        assert.equal(page.links()[0].href, '/LogForesight/help/manual#05-handling');
+    },
+
+    async experimentalOnlyWhenRegistered() {
+        const page = await openPage({ register: recordsPage(undefined, { experimental: true }) });
+        page.open();
+        const marks = () => [page.dom.body.find(n => n.className?.includes?.('lf-badge--warning')), page.panel.find(n => n.textContent === 'AI 可能答錯，數字請以畫面為準。')]
+            .map(n => !n.classList.contains('d-none'));
+        assert.deepEqual(marks(), [true, true]);
+        page.tab('問操作');
+        assert.deepEqual(marks(), [false, false], '問操作不標');
+        page.tab('問這頁');
+        page.module.registerAiPage(recordsPage());
+        assert.deepEqual(marks(), [false, false], '沒登記實驗性的頁面不標');
+    },
+
+    async blockedPageExplainsAndSwitches() {
+        let blocked = true;
+        const page = await openPage({
+            register: recordsPage(undefined, {
+                getBlocked: () => (blocked ? { message: '只有「依問題」可以問。', actionText: '切到依問題', onAction: () => { blocked = false; } } : null)
+            })
+        });
+        page.open();
+        assert(textOf(page.messages).includes('只有「依問題」可以問。'));
+        assert(page.byClass('lf-ai__form').classList.contains('d-none'), '不能問時沒有輸入框');
+        page.messageButton('切到依問題').click();
+        assert(!page.byClass('lf-ai__form').classList.contains('d-none'));
+        assert(!textOf(page.messages).includes('只有「依問題」'));
+    },
+
+    // ── 對話保留 ─────────────────────────────────────────────────────────
+
+    async conversationSurvivesNavigation() {
+        const first = await openPage();
+        first.open();
+        await askAndAnswer(first, '怎麼轉派');
+        const second = await openPage({ script: 'hosts' });
+        assert.equal(second.isOpen, true, '原本開著就直接開著');
+        assert.equal(document.activeElement, document.body, '不搶焦點');
+        assert.equal(second.all('is-fresh').length, 0, '不重播進場動畫');
+        assert.equal(second.bubbles.length, 2);
+        assert(textOf(second.messages).includes('回答：怎麼轉派'));
+        assert(second.bubbles.every(b => textOf(b).includes('10:00')), '每則標時間');
+        const question = await second.ask('那第二步呢');
+        assert.deepEqual(question.body.messages.map(m => m.role), ['user', 'assistant', 'user'], '接著問會帶前一輪');
+    },
+
+    async pendingContinuesOnNextPage() {
+        const first = await openPage({ register: recordsPage() });
+        first.open();
+        (await first.ask('哪一個最嚴重')).accept();
+        await tick();
+        const second = await openPage({ script: 'hosts', title: '主機' });
+        assert.deepEqual(second.tabs(), ['前一頁', '問操作', '找資料'], '上一頁問的還看得到');
+        assert(second.byClass('lf-ai__form').classList.contains('d-none'), '這一頁不能接著問上一頁的資料');
+        server.progress.q1 = { id: 'q1', state: 'done', answer: { text: '主機甲最嚴重' } };
+        await advance(1500);
+        assert(textOf(second.messages).includes('主機甲最嚴重'));
+        assert(textOf(second.messages).includes('在「問題查詢」問的'));
+        await advance(30000);
+        assert.equal(requestsTo(QUESTION).length, 1, '拿到回答後不再查');
+    },
+
+    async undeliveredQuestionCanBeResent() {
+        const first = await openPage({ register: recordsPage() });
+        first.open();
+        await first.ask('哪一個最嚴重');   // 伺服器還沒回編號就換頁
+        const second = await openPage({ script: 'hosts' });
+        assert(textOf(second.messages).includes('請重送'));
+        second.messageButton('重送').click();
+        await tick();
+        const { body } = server.questions[1];
+        assert.deepEqual([body.mode, body.page, body.query], ['page', 'records', 'view=issues'], '重送的是原本那一頁、那組條件');
+    },
+
+    async sixthThreadDropsOldest() {
+        const query = { value: 'n=0' };
+        const page = await openPage({ register: recordsPage(query) });
+        page.open();
+        page.tab('問操作');
+        await askAndAnswer(page, '怎麼轉派');
+        page.tab('問這頁');
+        for (let n = 1; n <= 4; n++) {
+            query.value = `n=${n}`;
+            await askAndAnswer(page, `第 ${n} 組`);
+        }
+        assert.equal(threads().length, 5);
+        query.value = 'n=5';
+        await askAndAnswer(page, '第 5 組');
+        assert.deepEqual(threads().map(t => t.query && t.mode === 'page' ? t.query : t.key), ['manual', 'n=2', 'n=3', 'n=4', 'n=5'], '最舊的一串消失，問操作還在');
+    },
+
+    async changedConditionsMarkOldThread() {
+        const query = { value: 'risk=high' };
+        const page = await openPage({ register: recordsPage(query) });
+        page.open();
+        await askAndAnswer(page, '有幾筆');
+        assert(!textOf(page.messages).includes('依先前的條件'));
+        query.value = 'risk=low';
+        page.handle.refresh();
+        assert(textOf(page.messages).includes('依先前的條件'));
+        assert(textOf(page.messages).includes('回答：有幾筆'), '舊對話還看得到');
+        const question = await page.ask('現在呢');
+        assert.equal(question.body.query, 'risk=low');
+        assert.equal(question.body.messages.length, 1, '不同條件的數字不接在同一串');
+        question.resolve({ text: '零筆' });
+        await tick();
+        query.value = 'risk=high';
+        page.handle.refresh();
+        assert.equal((await page.ask('再問')).body.messages.length, 3, '換回原條件接著原本那串');
+    },
+
+    async anotherUserSeesNothing() {
+        const first = await openPage({ userId: 7 });
+        first.open();
+        await askAndAnswer(first, '只有我知道');
+        const second = await openPage({ userId: 8 });
+        second.open();
+        assert.equal(second.bubbles.length, 0);
+        assert(!textOf(second.messages).includes('只有我知道'));
+    },
+
+    async loginPageClearsConversations() {
+        const page = await openPage();
+        page.open();
+        await askAndAnswer(page, '怎麼轉派');
+        assert.equal(stored().length, 1, '前提：有存下來');
+        sessionStorage.setItem('lf.other', '別的功能');
+        const byId = new Map();
+        const parent = page.dom.newElement('div');
+        document.getElementById = id => {
+            if (!byId.has(id)) byId.set(id, parent.appendChild(page.dom.newElement('div')));
+            return byId.get(id);
+        };
+        document.querySelector = () => null;
+        await load('pages/login.js').catch(() => { /* 登入頁其他部分用不到的瀏覽器功能不在替身內 */ });
+        assert.equal(stored().length, 0, '進登入頁後對話已清空');
+        assert.equal(sessionStorage.getItem('lf.other'), '別的功能', '只清自己的');
+    },
+
+    async blockedStorageStillChats() {
+        Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+        const page = await openPage();
+        page.open();
+        await askAndAnswer(page, '怎麼轉派');
+        assert(textOf(page.messages).includes('回答：怎麼轉派'));
+        assert.equal((await page.ask('然後呢')).body.messages.length, 3, '同一頁內仍接得下去');
+    },
+
+    async brokenStorageStartsEmpty() {
+        sessionStorage.setItem('lf.ai.chat.7', '{壞掉');
+        const page = await openPage();
+        page.open();
+        assert.equal(page.bubbles.length, 0);
+    },
+
+    // ── 等待 ─────────────────────────────────────────────────────────────
+
+    async waitingShowsPlaceAndSeconds() {
+        const page = await openPage();
+        assert(page.status.classList.contains('d-none'));
+        page.open();
+        (await page.ask('怎麼轉派')).accept('queued', 2);
+        await tick();
+        assert(!page.status.classList.contains('d-none'));
+        assert(textOf(page.status).includes('排在第 2 位'));
+        const seconds = [];
+        for (let i = 0; i < 3; i++) {
+            seconds.push(/已等 (\d+) 秒/.exec(textOf(page.status))[1]);
+            await advance(1000);
+        }
+        assert.deepEqual(seconds, ['0', '1', '2'], '每秒更新');
+        server.progress.q1 = { id: 'q1', state: 'running', position: 0 };
+        await advance(1500);
+        assert(textOf(page.status).includes('AI 回答中'));
+        server.progress.q1 = { id: 'q1', state: 'done', answer: { text: '這樣做' } };
+        await advance(1500);
+        assert(page.status.classList.contains('d-none'));
+        const checks = requestsTo(QUESTION);
+        assert(checks.length > 0 && checks.every(r => r.headers['X-Lf-Background'] === '1'), '查進度不延長閒置登出');
+        const before = server.requests.length;
+        await advance(30000);
+        assert.equal(server.requests.length, before, '結束後不再查');
+        assert.equal(pendingTimers(), 0);
+    },
+
+    async replyWhileClosedShowsDot() {
+        const page = await openPage();
+        page.open();
+        const question = await page.ask('怎麼轉派');
+        page.toggle.click();
+        assert.equal(page.isOpen, false, '等待中可以收起');
+        question.resolve({ text: '這樣做' });
+        await tick();
+        assert(page.toggle.classList.contains('has-unread'));
+        assert(page.toggle.classList.contains('is-nudged'), '輕彈一次');
+        assert(page.toggle.getAttribute('aria-label').includes('有新的回覆'));
+        page.toggle.fire('animationend');
+        assert(!page.toggle.classList.contains('is-nudged'));
+        const next = await openPage({ script: 'hosts' });
+        assert(next.toggle.classList.contains('has-unread'), '換頁後提示還在');
+        next.open();
+        assert(!next.toggle.classList.contains('has-unread'), '打開就消失');
+        assert(textOf(next.messages).includes('這樣做'));
+    },
+
+    async replyWhileOpenHasNoDot() {
+        const page = await openPage();
+        page.open();
+        await askAndAnswer(page, '怎麼轉派');
+        assert(!page.toggle.classList.contains('has-unread'));
+        assert(!page.toggle.classList.contains('is-nudged'));
+    },
+
+    async replyOnAnotherTabMarksThatTab() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        const question = await page.ask('哪一個最嚴重');
+        page.tab('問操作');
+        assert.equal(page.input.disabled, true, '同時只有一題');
+        question.resolve({ text: '主機甲' });
+        await tick();
+        const tab = page.all('btn').find(b => textOf(b) === '問這頁');
+        assert(tab.classList.contains('has-unread'));
+        page.tab('問這頁');
+        assert(!tab.classList.contains('has-unread'));
+        assert(textOf(page.messages).includes('主機甲'));
+    },
+
+    async failureKeepsQuestion() {
+        const page = await openPage();
+        page.open();
+        const question = await page.ask('怎麼轉派');
+        question.reject('現在問的人比較多，請稍後再試');
+        await tick();
+        assert(textOf(page.messages).includes('現在問的人比較多，請稍後再試'), '伺服器的說明原樣顯示');
+        assert.equal(page.input.value, '怎麼轉派', '輸入框還有原問題');
+        assert.equal(page.input.disabled, false);
+        assert.equal(document.activeElement, page.input);
+        page.messageButton('重送').click();
+        await tick();
+        assert.equal(page.input.value, '');
+        assert.deepEqual(server.questions[1].body.messages, [{ role: 'user', content: '怎麼轉派' }]);
+        server.questions[1].resolve({ text: '這樣做' });
+        await tick();
+        assert.equal(page.bubbles.length, 2, '重送不留下兩則一樣的問題');
+        assert.equal(page.messageButton('重送'), null);
+    },
+
+    async failedStateUsesServerReason() {
+        const page = await openPage();
+        page.open();
+        (await page.ask('怎麼轉派')).accept();
+        await tick();
+        server.progress.q1 = { id: 'q1', state: 'failed', message: 'AI 暫時無法連線' };
+        await advance(1500);
+        assert(textOf(page.messages).includes('AI 暫時無法連線'));
+    },
+
+    async missingQuestionOffersResend() {
+        const page = await openPage();
+        page.open();
+        (await page.ask('怎麼轉派')).accept();
+        await tick();
+        delete server.progress.q1;   // 站台重新啟動
+        await advance(1500);
+        assert(textOf(page.messages).includes('這題沒有等到回覆'));
+        assert(textOf(page.messages).includes('怎麼轉派'));
+        assert(page.messageButton('重送'));
+        assert.equal(pendingTimers(), 0);
+    },
+
+    async offlineRetriesThenGivesUp() {
+        const page = await openPage();
+        page.open();
+        (await page.ask('怎麼轉派')).accept();
+        await tick();
+        server.progress.q1 = 'offline';
+        await advance(1500);
+        assert(!page.messageButton('重送'), '斷線一下還會再試');
+        await advance(120000);
+        assert.equal(requestsTo(QUESTION).length, 8, '有次數上限');
+        assert(page.messageButton('重送'));
+        assert.equal(pendingTimers(), 0);
+    },
+
+    async cancelFreesTheQuestion() {
+        const page = await openPage();
+        page.open();
+        (await page.ask('怎麼轉派')).accept();
+        await tick();
+        page.cancel.click();
+        await tick();
+        assert.deepEqual(requestsTo(QUESTION, 'DELETE').map(r => r.url), ['/api/ai/questions/q1']);
+        assert(textOf(page.messages).includes('已取消'));
+        assert.equal(page.input.value, '怎麼轉派');
+        await advance(30000);
+        assert.equal(requestsTo(QUESTION).length, 0, '取消後不再查進度');
+    },
+
+    async cancelBeforeAcceptedStillFrees() {
+        const page = await openPage();
+        page.open();
+        const question = await page.ask('怎麼轉派');
+        page.cancel.click();
+        question.accept();
+        await tick();
+        assert.deepEqual(requestsTo(QUESTION, 'DELETE').map(r => r.url), ['/api/ai/questions/q1'], '晚到的編號也要取消，不佔名額');
+        await advance(30000);
+        assert.equal(requestsTo(QUESTION).length, 0);
+    },
+
+    async replyDoesNotStealFocusFromPage() {
+        const page = await openPage();
+        page.open();
+        const question = await page.ask('怎麼轉派');
+        assert(page.panel.contains(document.activeElement), '等待中焦點仍在面板內，Esc 有作用');
+        document.body.focus();
+        question.resolve({ text: '這樣做' });
+        await tick();
+        assert.equal(document.activeElement, document.body, '使用者已經回頁面做事');
+    },
+
+    // ── 動態 ─────────────────────────────────────────────────────────────
+
+    async entranceAnimationPlaysOnce() {
+        const page = await openPage();
+        page.open();
+        assert(page.byClass('lf-ai__prompts').classList.contains('is-fresh'), '第一次打開，預設提問依序出現');
+        page.toggle.click();
+        page.open();
+        assert(!page.byClass('lf-ai__prompts').classList.contains('is-fresh'), '之後不再重播');
+        await askAndAnswer(page, '怎麼轉派');
+        const fresh = () => page.bubbles.map(b => b.classList.contains('is-fresh'));
+        assert.deepEqual(fresh(), [false, true], '只有剛到的回答帶進場動畫');
+        page.tab('找資料');
+        page.tab('問操作');
+        assert.deepEqual(fresh(), [false, false], '重畫舊訊息不重播');
+    },
+
+    // ── 回答內容 ─────────────────────────────────────────────────────────
+
+    async answerListsBasisAndTruncation() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '有幾筆', { text: '共 12 筆', truncated: true, basis: [{ label: '高風險日', value: '12' }, { label: '問題', value: '前 20 筆／共 34 筆' }] });
+        const items = page.byClass('lf-ai__basis').children.map(textOf);
+        assert.deepEqual(items, ['高風險日 12', '問題 前 20 筆／共 34 筆']);
+        assert(textOf(page.messages).includes('依據的資料（2 項）'));
+        assert(textOf(page.messages).includes('被切斷'));
+        await askAndAnswer(page, '還有呢', { text: '沒有了', truncated: false, basis: [] });
+        assert.equal(page.all('lf-ai__basis').length, 1, '沒有依據就不列');
+    },
+
+    async fetchedLogCountIsShown() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '為什麼', { text: '因為', fetchedLogCount: 5 });
+        assert(textOf(page.messages).includes('已取回現場事件 5 則納入分析'));
+        await askAndAnswer(page, '還有呢', { text: '沒有', fetchedLogCount: null });
+        assert(!textOf(page.bubbles.at(-1)).includes('現場事件'));
+    },
+
+    async aiTextIsNeverParsedAsHtml() {
+        const page = await openPage();
+        page.open();
+        await askAndAnswer(page, '<b>問</b>', { text: '**重點**<img src=x onerror=alert(1)>' });
+        assert.equal(page.panel.find(n => n.tagName === 'IMG'), null);
+        assert.equal(textOf(page.panel.find(n => n.tagName === 'STRONG')), '重點');
+        assert.equal(page.panel.find(n => n.innerHTML), null, '整個面板沒有用到 innerHTML');
+        assert(textOf(page.messages).includes('<b>問</b>'));
+    },
+
+    async historyStaysAlternatingAndBounded() {
+        const page = await openPage();
+        page.open();
+        await askAndAnswer(page, '一', { text: `${'長'.repeat(1499)}😀尾巴` });
+        (await page.ask('二')).reject('忙碌');
+        await tick();
+        const { messages } = (await page.ask('三')).body;
+        assert.deepEqual(messages.map(m => m.role), ['user', 'assistant', 'user'], '失敗的那則不進歷史');
+        assert.equal(messages[1].content, '長'.repeat(1499), '不留半個表情符號');
+    },
+
+    async tenTurnsThenAsksToClear() {
+        const page = await openPage();
+        page.open();
+        for (let n = 1; n <= 10; n++) await askAndAnswer(page, `第 ${n} 題`);
+        assert.equal(page.turns, '10/10');
+        await page.ask('第 11 題');
+        assert.equal(server.questions.length, 10, '不送出');
+        assert.equal(page.input.value, '第 11 題', '打好的字還在');
+        assert(page.dom.toasts.some(t => textOf(t).includes('10 輪上限')));
+        page.clear.click();
+        assert.equal(page.turns, '0/10');
+        await page.ask('重新開始');
+        assert.equal(server.questions.length, 11);
+    },
+
+    // ── 找資料 ───────────────────────────────────────────────────────────
+
+    async findAppliesOnThisPageAndRestores() {
+        const query = { value: 'risk=low' };
+        const applied = [];
+        const page = await openPage({ register: recordsPage(query, { applyQuery: async q => { applied.push(q); query.value = q; } }) });
+        page.open();
+        page.tab('找資料');
+        const find = { page: 'records', query: '?riskLevels=高&from=2026-12-14', conditions: [{ label: '風險', value: '高' }, { label: '狀態', value: '待處理', isDefault: true }], notes: ['今天的資料要等夜間分析後才看得到'] };
+        const question = await askAndAnswer(page, '上週高風險', { text: '', find });
+        assert.equal(question.body.mode, 'find');
+        assert.deepEqual(applied, ['riskLevels=高&from=2026-12-14'], '直接套用整組條件');
+        const text = textOf(page.messages);
+        assert(text.includes('已帶入：') && text.includes('風險 高') && text.includes('狀態 待處理（預設）') && text.includes('夜間分析'));
+        page.messageButton('還原').click();
+        await tick();
+        assert.equal(applied.at(-1), 'risk=low', '還原成帶入前的查詢字串');
+        assert(textOf(page.messages).includes('已還原'));
+        assert.equal(page.messageButton('還原'), null);
+        assert.equal((await page.ask('昨天的')).body.messages.length, 1, '一句話就是完整條件，不帶前一句');
+    },
+
+    async findOptionsAskFirst() {
+        const applied = [];
+        const page = await openPage({ register: recordsPage(undefined, { applyQuery: async q => { applied.push(q); } }) });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, 'WEB 的問題', { text: '', find: { page: 'records', query: null, options: [{ label: 'WEB01', query: 'hostIds=1' }, { label: '全部', query: 'hostIds=1,2' }] } });
+        assert.deepEqual(applied, [], '要先選，不直接套用');
+        page.messageButton('全部').click();
+        await tick();
+        assert.deepEqual(applied, ['hostIds=1,2']);
+        assert(textOf(page.messages).includes('已帶入：全部'));
+    },
+
+    async findElsewhereGivesLink() {
+        const page = await openPage({ script: 'dashboard', base: '' });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '某人上週做了什麼', { text: '', find: { page: 'audit', query: 'userId=3', conditions: [] } });
+        assert.deepEqual(page.links().map(a => [textOf(a), a.href]), [['開啟稽核紀錄', '/audit?userId=3']]);
+        assert.equal(page.messageButton('還原'), null);
+    },
+
+    async findFailureCanRetry() {
+        let fail = true;
+        const page = await openPage({ register: recordsPage(undefined, { applyQuery: async () => { if (fail) throw new Error('x'); } }) });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '上週高風險', { text: '', find: { page: 'records', query: 'a=1', conditions: [] } });
+        assert(textOf(page.messages).includes('沒有帶入成功'));
+        fail = false;
+        page.messageButton('帶入條件').click();
+        await tick();
+        assert(textOf(page.messages).includes('已帶入'));
+    },
+
+    async findNothingUsableExplains() {
+        const page = await openPage({ register: recordsPage(undefined, { applyQuery: async () => { throw new Error('不該呼叫'); } }) });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '天氣如何', { text: '', find: { page: 'records', query: null, notes: '看不出要找什麼' } });
+        assert(textOf(page.messages).includes('看不出要找什麼'));
+        assert.equal(page.links().length, 0);
+    }
+};
+
+await run(cases);

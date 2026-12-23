@@ -1,0 +1,94 @@
+/**
+ * 一題的送出、查進度與取消。同一時間只有一題，沒有題目時不送任何請求。
+ *
+ * 伺服器 45 秒沒被查到進度就當作使用者離開並取消，所以背景分頁也照常查，不暫停。
+ */
+import { api } from './api.js';
+import { createSeqGuard, pollWhile } from './async-guards.js';
+
+const CHECK_MS = 1500;
+const CHECK_TIMEOUT_MS = 10000;
+const CHECK_BACKOFF_MAX_MS = 10000;
+const MAX_CHECK_FAILURES = 8;   // 連不上超過伺服器保留的時間，再查也只會得到「找不到」
+
+const BUSY_TEXT = 'AI 目前忙碌或無法回應，稍後再試。';
+const LOST_TEXT = '這題沒有等到回覆，請重送。';
+
+/**
+ * onAccepted(id)：伺服器收下；onProgress(dto)：排隊或回答中；onAnswer(answer)、onFailure(message)：結束，各題恰好一次。
+ * 取消或改問下一題之後，先前那一題的回應一律丟棄。
+ */
+export function createQuestionRunner({ onAccepted, onProgress, onAnswer, onFailure }) {
+    const guard = createSeqGuard();
+    let polling = null;
+    let currentId = null;
+
+    const discard = id => api.delete(`/api/ai/questions/${encodeURIComponent(id)}`, { silent: true }).catch(() => { /* 沒人查進度，伺服器 45 秒後自行取消 */ });
+
+    function stop() {
+        polling?.stop();
+        polling = null;
+        currentId = null;
+        return guard.next();
+    }
+
+    function finish(report) {
+        stop();
+        report();
+        return false;
+    }
+
+    /** 依進度推進；回傳 false 代表這題已結束 */
+    function advance(question) {
+        if (question?.state === 'done') return finish(() => onAnswer(question.answer ?? {}));
+        if (question?.state === 'failed') return finish(() => onFailure(question.message || BUSY_TEXT));
+        onProgress(question);
+        return true;
+    }
+
+    async function check(seq, id) {
+        let question;
+        try {
+            question = await api.get(`/api/ai/questions/${encodeURIComponent(id)}`, { silent: true, background: true, timeoutMs: CHECK_TIMEOUT_MS });
+        } catch (error) {
+            if (!guard.isCurrent(seq)) return false;
+            if (error?.status === 404 || polling.failures + 1 >= MAX_CHECK_FAILURES) return finish(() => onFailure(LOST_TEXT));
+            throw error;   // 交給 pollWhile 拉長間隔再查
+        }
+        return guard.isCurrent(seq) ? advance(question) : false;
+    }
+
+    function watch(seq, id) {
+        currentId = id;
+        polling = pollWhile(() => check(seq, id), CHECK_MS, { backoffMaxMs: CHECK_BACKOFF_MAX_MS });
+    }
+
+    return {
+        async ask(body) {
+            const seq = stop();
+            let question;
+            try {
+                question = await api.post('/api/ai/questions', body, { silent: true });
+            } catch (error) {
+                if (guard.isCurrent(seq)) finish(() => onFailure(error?.message || BUSY_TEXT));
+                return;
+            }
+            if (!guard.isCurrent(seq)) {
+                if (question?.id) discard(question.id);
+                return;
+            }
+            onAccepted(question.id);
+            if (advance(question)) watch(seq, question.id);
+        },
+        /** 換頁後接著等同一題 */
+        resume(id) {
+            const seq = stop();
+            watch(seq, id);
+        },
+        cancel() {
+            const id = currentId;
+            stop();
+            if (id) discard(id);
+        }
+    };
+}

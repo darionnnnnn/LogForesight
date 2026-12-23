@@ -50,25 +50,17 @@ public class BriefRenameGuardTests
     }
 
     [Fact]
-    public void 詢問AI在重點問題卡之後且沒有脈絡收合區()
+    public void 詳情頁沒有脈絡收合區且類型分布在右欄()
     {
-        // 第 73 輪 B：「脈絡」只剩詢問 AI 一張卡，拿掉這一層；詢問 AI 留在主欄、緊接重點問題，類型分布留在右欄
+        // 詢問 AI 在全站右下角的浮動對話（AiAssistantUiTests），主欄不另放一張卡
         var cshtml = Read("LogForesight.Web", "Views", "Pages", "RecordDetail.cshtml");
         var js = Read("LogForesight.Web", "wwwroot", "js", "pages", "record-detail.js");
         Assert.DoesNotContain("record-context", cshtml);
         Assert.DoesNotContain("record-context", js);
-        var issuesAt = cshtml.IndexOf("id=\"detail-issues\"", StringComparison.Ordinal);
-        var chatAt = cshtml.IndexOf("id=\"chat-card\"", StringComparison.Ordinal);
         var sideAt = cshtml.IndexOf("id=\"record-side\"", StringComparison.Ordinal);
-        Assert.True(issuesAt >= 0 && chatAt > issuesAt && chatAt < sideAt, "詢問 AI 應在主欄、重點問題卡之後");
+        Assert.True(sideAt > cshtml.IndexOf("id=\"detail-issues\"", StringComparison.Ordinal), "右欄應在主欄之後");
         Assert.True(cshtml.IndexOf("id=\"categories-card\"", StringComparison.Ordinal) > sideAt, "類型分布應在右欄");
-        Assert.DoesNotContain("['chat-card',", js);
         Assert.DoesNotContain("['categories-card',", js);
-        // 詢問 AI 預設收合（不帶 show）、開合由共用的 bindRememberedCollapse 記住（行為見 ui-collapse.behavior.mjs）
-        Assert.Contains("<div class=\"collapse\" id=\"chat-collapse\">", cshtml);
-        Assert.Contains("bindRememberedCollapse(document.getElementById('chat-collapse'), document.getElementById('chat-toggle'), 'record-detail-chat',", js);
-        // 整個標題列可點（觸發鈕在卡片標題列內，行為見 ui-collapse.behavior.mjs headerClickForwardsToToggle）
-        Assert.Contains("{ header: document.querySelector('#chat-card > .lf-card__header') }", js);
     }
 
     [Fact]

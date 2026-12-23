@@ -755,8 +755,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
  *
  * body 若是呼叫端既有的 DOM 節點（而非新建立的），appendChild 會把它從原位置「搬移」
  * 過來（節點的事件監聽器與內部狀態隨之保留，不是複製）——關閉時傳 onClose 把節點搬回原位，
- * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼
- * （docs/archive/FEEDBACK-3-PLAN.md #6：chat-panel.js 的放大檢視即用此手法）。
+ * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼。
  */
 export function showDetailModal({ title = '', body, size, fullscreen = false, onClose, actions = [] } = {}) {
     const el = document.createElement('div');

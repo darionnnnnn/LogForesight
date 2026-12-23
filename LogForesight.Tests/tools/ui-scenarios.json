@@ -2937,19 +2937,22 @@
         "waitFor": "#detail-issues tbody tr"
       },
       {
-        "clickIf": "#chat-toggle[aria-expanded=\"false\"]"
+        "waitFor": ".lf-ai__toggle"
       },
       {
-        "wait": 600
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
       },
       {
-        "click": "#chat-focus .lf-focus-pick"
+        "reload": true
       },
       {
-        "evalAssert": "const body = document.querySelector('#chat-collapse > .lf-card__body').getBoundingClientRect(); const picker = document.getElementById('chat-focus-picker'); if (picker.classList.contains('d-none') || picker.getBoundingClientRect().height === 0) return '指定問題面板沒有展開'; const m = document.getElementById('chat-messages').getBoundingClientRect(); if (m.height < 40) return '指定問題面板展開時訊息區被擠到 ' + Math.round(m.height) + 'px'; const next = document.getElementById('chat-card').getBoundingClientRect().bottom; const form = document.getElementById('chat-form').getBoundingClientRect(); const cb = document.getElementById('chat-body'); if (form.bottom > next + 1 && cb.scrollHeight <= cb.clientHeight + 1) return '輸入列溢出卡片外且無法捲動'; for (const el of cb.children) { const r = el.getBoundingClientRect(); if (r.height > 0 && r.top < body.bottom && r.bottom > body.bottom + 1 && getComputedStyle(cb).overflowY === 'visible') return '內容溢出卡片：' + el.id; } return null;"
+        "waitFor": ".lf-ai__toggle"
       },
       {
-        "clickIf": "#chat-focus-picker .btn-outline-secondary"
+        "evalAssert": "const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { toggle.click(); await wait(300); if ($('.lf-ai__tabs [aria-pressed=\"true\"]').textContent !== '問這頁') return '每日分析預設應在「問這頁」'; if ([...panel.querySelectorAll('.lf-badge--warning')].some(b => b.checkVisibility())) return '每日分析不標實驗性'; $('.lf-focus-pick').click(); await wait(100); const p = $('.lf-focus-picker'); if (!p.checkVisibility()) return '指定問題沒有展開'; const m = rect($('.lf-ai__messages')); if (m.height < 40) return '指定問題展開時訊息區被擠到 ' + Math.round(m.height) + 'px'; const f = rect($('.lf-ai__form')), box = rect(panel); if (f.bottom > box.bottom + 1 || f.top < box.top) return '輸入列溢出面板'; p.querySelector('.btn-outline-secondary').click(); ($('.lf-ai__close').checkVisibility() ? $('.lf-ai__close') : toggle).click(); await wait(300); return null; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
       },
       {
         "clickIf": ".lf-side-rail__btn[aria-expanded=\"false\"]"
@@ -3508,100 +3511,6 @@
     ]
   },
   {
-    "name": "互動-風險日詳情-詢問AI可收合",
-    "role": "ui-admin",
-    "path": "fixture:record.all-kinds",
-    "widths": [
-      375,
-      1280,
-      2560
-    ],
-    "steps": [
-      {
-        "waitFor": "#detail-issues tbody tr"
-      },
-      {
-        "evalAssert": "localStorage.removeItem('lf.collapse.record-detail-chat'); return null;"
-      },
-      {
-        "reload": true
-      },
-      {
-        "waitFor": "#chat-card:not(.d-none)"
-      },
-      {
-        "evalAssert": "const c = document.getElementById('chat-collapse'); const t = document.getElementById('chat-toggle'); if (c.classList.contains('show')) return '首次進頁應為收合'; if (t.getAttribute('aria-expanded') !== 'false') return 'aria-expanded 應為 false'; const card = document.getElementById('chat-card'); const issues = document.getElementById('detail-issues').closest('section'); if (!card.closest('.lf-detail-main')) return '詢問 AI 應在主欄'; if (issues.nextElementSibling !== card) return '詢問 AI 應緊接重點問題卡'; return null;"
-      },
-      {
-        "click": "#chat-toggle"
-      },
-      {
-        "wait": 600
-      },
-      {
-        "evalAssert": "const c = document.getElementById('chat-collapse'); if (!c.classList.contains('show')) return '按展開後應為展開'; const body = c.querySelector('.lf-card__body'); const h = body.getBoundingClientRect().height; const rem = parseFloat(getComputedStyle(document.documentElement).fontSize); const want = Math.max(20 * rem, innerHeight / 2); if (Math.abs(h - want) > want * 0.05) return '展開高度 ' + Math.round(h) + 'px，應約 ' + Math.round(want) + 'px'; const form = document.getElementById('chat-form').getBoundingClientRect(); if (form.bottom > body.getBoundingClientRect().bottom + 1) return '輸入列超出卡片'; const m = document.getElementById('chat-messages'); if (getComputedStyle(m).overflowY !== 'auto') return '訊息區應內部捲動'; return null;"
-      },
-      {
-        "reload": true
-      },
-      {
-        "waitFor": "#chat-card:not(.d-none)"
-      },
-      {
-        "evalAssert": "return document.getElementById('chat-collapse').classList.contains('show') && document.getElementById('chat-toggle').getAttribute('aria-expanded') === 'true' ? null : '重新進頁應記住展開';"
-      },
-      {
-        "click": "#chat-toggle"
-      },
-      {
-        "wait": 600
-      },
-      {
-        "evalAssert": "localStorage.removeItem('lf.collapse.record-detail-chat'); return document.getElementById('chat-collapse').classList.contains('show') ? '再按應收合' : null;"
-      }
-    ]
-  },
-  {
-    "name": "互動-風險日詳情-收合時放大檢視",
-    "role": "ui-admin",
-    "path": "fixture:record.all-kinds",
-    "widths": [
-      1280
-    ],
-    "steps": [
-      {
-        "waitFor": "#detail-issues tbody tr"
-      },
-      {
-        "evalAssert": "localStorage.removeItem('lf.collapse.record-detail-chat'); return null;"
-      },
-      {
-        "reload": true
-      },
-      {
-        "waitFor": "#chat-card:not(.d-none)"
-      },
-      {
-        "click": "#chat-expand"
-      },
-      {
-        "waitFor": ".modal.show #chat-body"
-      },
-      {
-        "evalAssert": "const m = document.querySelector('.modal.show #chat-messages'); const b = document.querySelector('.modal.show .modal-body'); return m.getBoundingClientRect().height < b.getBoundingClientRect().height * 0.5 ? '放大檢視的訊息區應撐滿' : null;"
-      },
-      {
-        "click": ".modal.show .btn-close"
-      },
-      {
-        "wait": 600
-      },
-      {
-        "evalAssert": "const body = document.getElementById('chat-body'); if (!body.closest('#chat-collapse')) return '關閉後 #chat-body 應回到卡片內'; return document.getElementById('chat-collapse').classList.contains('show') ? '放大檢視不應改變卡片開合' : null;"
-      }
-    ]
-  },
-  {
     "name": "互動-風險日詳情-類型分布在右欄",
     "role": "ui-admin",
     "path": "fixture:record.all-kinds",
@@ -3636,23 +3545,6 @@
       },
       {
         "evalAssert": "const name = document.querySelector('#detail-categories button').textContent.trim(); const sec = [...document.querySelectorAll('#detail-issues [data-category]')].find(s => s.getBoundingClientRect().top >= -2 && s.getBoundingClientRect().top < innerHeight); return sec ? null : '點類別後沒有任何問題分節進入視窗（' + name + '）';"
-      }
-    ]
-  },
-  {
-    "name": "版面-風險日詳情-列印不含詢問AI",
-    "role": "ui-admin",
-    "path": "fixture:record.all-kinds",
-    "widths": [
-      1280
-    ],
-    "media": "print",
-    "steps": [
-      {
-        "waitFor": "#detail-issues tbody tr"
-      },
-      {
-        "evalAssert": "const chat = document.getElementById('chat-card'); if (chat.getBoundingClientRect().height > 0) return '列印時詢問 AI 應隱藏'; const cat = document.getElementById('categories-card'); return cat.getBoundingClientRect().height > 0 ? null : '列印時類型分布應可見';"
       }
     ]
   },
@@ -3744,7 +3636,7 @@
         "wait": 800
       },
       {
-        "evalAssert": "const chat = document.getElementById('chat-card'); if (!chat.classList.contains('d-none')) return '當日沒有問題時詢問 AI 卡應隱藏'; const cat = document.getElementById('detail-categories').textContent; if (!cat.includes('無分類資料')) return '0 類時應顯示「無分類資料」：' + cat.slice(0, 40); const btn = [...document.querySelectorAll('.lf-side-rail__btn')].find(b => b.querySelector('.lf-side-rail__label').textContent === '類型分布'); if (!btn) return '找不到類型分布側軌按鈕'; const sum = btn.querySelector('.lf-side-rail__summary').textContent; return sum === '0 類' ? null : '側軌摘要應為「0 類」：' + sum;"
+        "evalAssert": "const tabs = [...document.querySelectorAll('.lf-ai__tabs .btn')].filter(x => !x.classList.contains('d-none')).map(x => x.textContent); if (!tabs.length || tabs.includes('問這頁')) return '當日沒有問題時不該有「問這頁」：' + tabs; const cat = document.getElementById('detail-categories').textContent; if (!cat.includes('無分類資料')) return '0 類時應顯示「無分類資料」：' + cat.slice(0, 40); const btn = [...document.querySelectorAll('.lf-side-rail__btn')].find(b => b.querySelector('.lf-side-rail__label').textContent === '類型分布'); if (!btn) return '找不到類型分布側軌按鈕'; const sum = btn.querySelector('.lf-side-rail__summary').textContent; return sum === '0 類' ? null : '側軌摘要應為「0 類」：' + sum;"
       }
     ]
   },
@@ -4667,70 +4559,6 @@
       },
       {
         "evalAssert": "if (innerWidth < 1920) return null; const rem = parseFloat(getComputedStyle(document.documentElement).fontSize); const ths=[...document.querySelectorAll('#perm-list table thead th')]; const th=ths.find(t=>t.textContent.trim().startsWith('異動說明')); if (!th) return '找不到異動說明欄'; const w=th.getBoundingClientRect().width; return w < 14 * rem ? ('異動說明欄只剩 ' + Math.round(w) + 'px') : null;"
-      }
-    ]
-  },
-  {
-    "name": "互動-風險日詳情-詢問AI點標題列開合",
-    "role": "ui-admin",
-    "path": "fixture:record.all-kinds",
-    "widths": [
-      1280
-    ],
-    "steps": [
-      {
-        "waitFor": "#detail-issues tbody tr"
-      },
-      {
-        "evalAssert": "localStorage.removeItem('lf.collapse.record-detail-chat'); return null;"
-      },
-      {
-        "reload": true
-      },
-      {
-        "waitFor": "#chat-card:not(.d-none)"
-      },
-      {
-        "evalAssert": "const h = document.querySelector('#chat-card > .lf-card__header'); if (!h.classList.contains('lf-card__header--clickable')) return '詢問 AI 標題列沒有可點線索'; if (h.hasAttribute('tabindex') || h.getAttribute('role')) return '標題列不應另成焦點停駐點'; window.__bg = getComputedStyle(h).backgroundColor; return null;"
-      },
-      {
-        "hover": "#chat-card > .lf-card__header .lf-card__title"
-      },
-      {
-        "evalAssert": "const h = document.querySelector('#chat-card > .lf-card__header'); return getComputedStyle(h).backgroundColor === window.__bg ? '標題列滑過沒有底色變化' : null;"
-      },
-      {
-        "hover": null
-      },
-      {
-        "click": "#chat-card > .lf-card__header .lf-card__title"
-      },
-      {
-        "wait": 600
-      },
-      {
-        "evalAssert": "return document.getElementById('chat-collapse').classList.contains('show') ? null : '點標題文字沒有展開';"
-      },
-      {
-        "evalAssert": "return document.getElementById('chat-toggle').getAttribute('aria-expanded') === 'true' ? null : '展開後觸發鈕 aria-expanded 應為 true';"
-      },
-      {
-        "click": "#chat-card > .lf-card__header .lf-card__title"
-      },
-      {
-        "wait": 600
-      },
-      {
-        "evalAssert": "return document.getElementById('chat-collapse').classList.contains('show') ? '再點標題文字沒有收合' : null;"
-      },
-      {
-        "click": "#chat-toggle"
-      },
-      {
-        "wait": 600
-      },
-      {
-        "evalAssert": "return document.getElementById('chat-collapse').classList.contains('show') ? null : '觸發鈕本身仍要能展開';"
       }
     ]
   },
@@ -6174,6 +6002,190 @@
  {"name":"動態-節奏數值","role":"ui-admin","path":"/records","widths":[1280],"steps":[
   {"evalAssert":"const cs = getComputedStyle(document.documentElement); const got = ['fast', 'mid', 'exit'].map(k => parseFloat(cs.getPropertyValue('--lf-motion-' + k))).join('/'); return got === '0.15/0.24/0.18' ? null : '節奏應為 0.15/0.24/0.18，實際 ' + got;"}
  ]},
+ {"name":"詢問AI-圖示不蓋住內容-問題查詢","role":"ui-admin","path":"/records","widths":[375,768,1280,1920,2560],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"wait":600},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const box = $('.lf-content'); window.scrollTo(0, document.documentElement.scrollHeight); box.scrollTop = box.scrollHeight; await wait(100); const t = rect(toggle); if (!(t.width >= 44 && t.height >= 44)) return '圖示點擊區 ' + Math.round(t.width) + '×' + Math.round(t.height); if (t.right > innerWidth || t.bottom > innerHeight) return '圖示超出畫面'; const bad = [...document.querySelectorAll('.lf-content button, .lf-content a[href], .lf-content input, .lf-content select, .lf-content td, .lf-side-rail__btn, .lf-chart, .lf-settings-footer .btn')].filter(e => getComputedStyle(e).visibility !== 'hidden' && hit(rect(e), t)).map(e => e.tagName + '.' + String(e.className).split(' ')[0] + '「' + e.textContent.trim().slice(0, 12) + '」'); return bad.length ? '捲到底仍被圖示蓋住：' + bad.slice(0, 4).join('、') : null; })();"}
+ ]},
+ {"name":"詢問AI-圖示不蓋住內容-交辦單","role":"ui-admin","path":"/work-orders","widths":[375,768,1280,1920,2560],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"wait":600},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const box = $('.lf-content'); window.scrollTo(0, document.documentElement.scrollHeight); box.scrollTop = box.scrollHeight; await wait(100); const t = rect(toggle); if (!(t.width >= 44 && t.height >= 44)) return '圖示點擊區 ' + Math.round(t.width) + '×' + Math.round(t.height); if (t.right > innerWidth || t.bottom > innerHeight) return '圖示超出畫面'; const bad = [...document.querySelectorAll('.lf-content button, .lf-content a[href], .lf-content input, .lf-content select, .lf-content td, .lf-side-rail__btn, .lf-chart, .lf-settings-footer .btn')].filter(e => getComputedStyle(e).visibility !== 'hidden' && hit(rect(e), t)).map(e => e.tagName + '.' + String(e.className).split(' ')[0] + '「' + e.textContent.trim().slice(0, 12) + '」'); return bad.length ? '捲到底仍被圖示蓋住：' + bad.slice(0, 4).join('、') : null; })();"}
+ ]},
+ {"name":"詢問AI-圖示不蓋住內容-每日分析","role":"ui-admin","path":"fixture:record.all-kinds","widths":[375,768,1280,1920,2560],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"wait":600},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const box = $('.lf-content'); window.scrollTo(0, document.documentElement.scrollHeight); box.scrollTop = box.scrollHeight; await wait(100); const t = rect(toggle); if (!(t.width >= 44 && t.height >= 44)) return '圖示點擊區 ' + Math.round(t.width) + '×' + Math.round(t.height); if (t.right > innerWidth || t.bottom > innerHeight) return '圖示超出畫面'; const bad = [...document.querySelectorAll('.lf-content button, .lf-content a[href], .lf-content input, .lf-content select, .lf-content td, .lf-side-rail__btn, .lf-chart, .lf-settings-footer .btn')].filter(e => getComputedStyle(e).visibility !== 'hidden' && hit(rect(e), t)).map(e => e.tagName + '.' + String(e.className).split(' ')[0] + '「' + e.textContent.trim().slice(0, 12) + '」'); return bad.length ? '捲到底仍被圖示蓋住：' + bad.slice(0, 4).join('、') : null; })();"}
+ ]},
+ {"name":"詢問AI-圖示不蓋住內容-設定","role":"ui-admin","path":"/admin/settings","widths":[375,768,1280,1920,2560],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"wait":600},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const box = $('.lf-content'); window.scrollTo(0, document.documentElement.scrollHeight); box.scrollTop = box.scrollHeight; await wait(100); const t = rect(toggle); if (!(t.width >= 44 && t.height >= 44)) return '圖示點擊區 ' + Math.round(t.width) + '×' + Math.round(t.height); if (t.right > innerWidth || t.bottom > innerHeight) return '圖示超出畫面'; const bad = [...document.querySelectorAll('.lf-content button, .lf-content a[href], .lf-content input, .lf-content select, .lf-content td, .lf-side-rail__btn, .lf-chart, .lf-settings-footer .btn')].filter(e => getComputedStyle(e).visibility !== 'hidden' && hit(rect(e), t)).map(e => e.tagName + '.' + String(e.className).split(' ')[0] + '「' + e.textContent.trim().slice(0, 12) + '」'); return bad.length ? '捲到底仍被圖示蓋住：' + bad.slice(0, 4).join('、') : null; })();"}
+ ]},
+ {"name":"詢問AI-圖示不蓋住內容-稽核","role":"ui-admin","path":"/audit","widths":[375,768,1280,1920,2560],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"wait":600},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const box = $('.lf-content'); window.scrollTo(0, document.documentElement.scrollHeight); box.scrollTop = box.scrollHeight; await wait(100); const t = rect(toggle); if (!(t.width >= 44 && t.height >= 44)) return '圖示點擊區 ' + Math.round(t.width) + '×' + Math.round(t.height); if (t.right > innerWidth || t.bottom > innerHeight) return '圖示超出畫面'; const bad = [...document.querySelectorAll('.lf-content button, .lf-content a[href], .lf-content input, .lf-content select, .lf-content td, .lf-side-rail__btn, .lf-chart, .lf-settings-footer .btn')].filter(e => getComputedStyle(e).visibility !== 'hidden' && hit(rect(e), t)).map(e => e.tagName + '.' + String(e.className).split(' ')[0] + '「' + e.textContent.trim().slice(0, 12) + '」'); return bad.length ? '捲到底仍被圖示蓋住：' + bad.slice(0, 4).join('、') : null; })();"}
+ ]},
+ {"name":"詢問AI-圖示不蓋住內容-報表","role":"ui-admin","path":"/reports","widths":[375,768,1280,1920,2560],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"wait":600},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const box = $('.lf-content'); window.scrollTo(0, document.documentElement.scrollHeight); box.scrollTop = box.scrollHeight; await wait(100); const t = rect(toggle); if (!(t.width >= 44 && t.height >= 44)) return '圖示點擊區 ' + Math.round(t.width) + '×' + Math.round(t.height); if (t.right > innerWidth || t.bottom > innerHeight) return '圖示超出畫面'; const bad = [...document.querySelectorAll('.lf-content button, .lf-content a[href], .lf-content input, .lf-content select, .lf-content td, .lf-side-rail__btn, .lf-chart, .lf-settings-footer .btn')].filter(e => getComputedStyle(e).visibility !== 'hidden' && hit(rect(e), t)).map(e => e.tagName + '.' + String(e.className).split(' ')[0] + '「' + e.textContent.trim().slice(0, 12) + '」'); return bad.length ? '捲到底仍被圖示蓋住：' + bad.slice(0, 4).join('、') : null; })();"}
+ ]},
+ {"name":"詢問AI-側軌不伸到圖示底下","role":"ui-admin","path":"fixture:record.all-kinds","widths":[{"width":1280,"height":720},{"width":1280,"height":500}],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"waitFor":".lf-side-rail__btn"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); window.scrollTo(0, 0); const rail = $('.lf-side-rail'); return hit(rect(rail), rect(toggle)) ? '側軌與圖示重疊' : null;"}
+ ]},
+ {"name":"詢問AI-提示訊息避讓","role":"ui-admin","path":"/records","widths":[375,768,1280,1920],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ui = await import($('script[src*=\"/js/core/layout.js\"]').src.replace(/layout\\.js.*$/, 'ui.js')); ui.toast('提示訊息的位置', 'info', 60000); await wait(400); const box = $('#lf-toast-container'); const toast = () => rect(box.querySelector('.toast')); if (hit(toast(), rect(toggle))) return '收起時提示訊息與圖示重疊'; toggle.click(); await wait(400); const t = toast(); if (innerWidth >= 768 && hit(t, rect(panel))) return '面板開著時提示訊息與面板重疊'; if (innerWidth < 992 && t.top > innerHeight / 3) return '窄螢幕時提示訊息應移到上方'; if (t.left < 0 || t.right > innerWidth + 1) return '提示訊息超出畫面'; toggle.click(); return null; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-開合動畫長度與反向","role":"ui-admin","motion":true,"path":"/records","widths":[1280,375],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const token = k => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-' + k)) * 1000; const see = () => panel.getAnimations(); const o = () => Number(getComputedStyle(panel).opacity); if (getComputedStyle(panel).visibility !== 'hidden') return '前提：一開始是收著的'; toggle.click(); await wait(60); const props = see().map(a => a.transitionProperty); if (!props.includes('opacity') || !props.includes('transform') || props.some(p => !['opacity', 'transform', 'visibility'].includes(p))) return '只能動 opacity 與 transform，實際 ' + props; const length = see()[0].effect.getTiming().duration; if (length !== token('mid') || token('mid') !== 240) return '打開長度應等於 --lf-motion-mid，實際 ' + length; const mid = o(); if (!(mid > 0 && mid < 1)) return '打開途中透明度應介於 0 與 1，實際 ' + mid; const before = o(); $('.lf-ai__close').checkVisibility() ? $('.lf-ai__close').click() : toggle.click(); await wait(40); if (getComputedStyle(panel).visibility !== 'visible') return '反向途中不該直接消失'; if (!(o() < Math.max(before, .99))) return '過程中再按應反向'; await wait(500); if (getComputedStyle(panel).visibility !== 'hidden' || see().length) return '收起後應看不見且沒有動畫'; toggle.click(); await wait(500); if (o() !== 1 || see().length) return '打開後應靜止'; ($('.lf-ai__close').checkVisibility() ? $('.lf-ai__close') : toggle).click(); await wait(40); const exit = see().find(a => a.transitionProperty === 'opacity')?.effect.getTiming().duration; return exit === token('exit') ? null : '收起長度應等於 --lf-motion-exit，實際 ' + exit; })();"},
+  {"wait":300},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-換頁還原不播動畫不搶焦點","role":"ui-admin","motion":true,"path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { toggle.click(); await wait(500); return getComputedStyle(panel).visibility === 'visible' ? null : '前提：換頁前是開著的'; })();"},
+  {"faultApi":{"delay":{"/api/ai/status":5000}}},
+  {"reload":true},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { if ($('.lf-ai')) return '前提：要在對話裝好之前就開始記錄'; const played = []; for (const type of ['transitionrun', 'animationstart']) document.addEventListener(type, e => { if (e.target.closest?.('.lf-ai')) played.push(type + ':' + e.target.className); }, true); for (let i = 0; i < 160 && !$('.lf-ai'); i++) await wait(50); await wait(600); const root = $('.lf-ai'); if (!root?.classList.contains('is-open')) return '原本開著，換頁後應直接開著'; if (played.length) return '換頁不該重播動畫：' + played.join('、'); return root.contains(document.activeElement) ? '換頁不該搶焦點' : null; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-回覆依段落浮現0.6秒內完成","role":"ui-admin","motion":true,"path":"/records","widths":[1280,375],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapterIds: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; toggle.click(); await wait(400); await ask('怎麼用'); let items = []; for (let i = 0; i < 20 && !items.length; i++) { await wait(10); items = $('.lf-ai__messages').getAnimations({ subtree: true }).filter(a => a.animationName === 'lf-ai-rise' && a.effect.target.closest('.lf-ai__answer')); } if (items.length < 8) return '每一段都要有自己的進場，實際 ' + items.length; const ends = items.map(a => a.effect.getComputedTiming().endTime); if (new Set(ends).size < 5) return '段落應先後出現'; if (Math.max(...ends) > 600) return '最後一段應在 600ms 內到位，實際 ' + Math.max(...ends); await wait(700); return $('.lf-ai').getAnimations({ subtree: true }).length ? '回覆呈現後不該還有動畫' : null; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-收起時回覆到達只輕彈一次","role":"ui-admin","motion":true,"path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapterIds: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; let nudges = 0; toggle.addEventListener('animationstart', e => { if (e.animationName === 'lf-ai-nudge') nudges++; }); window.__ask.hold = true; toggle.click(); await wait(400); await ask('怎麼用'); await wait(1700); const status = $('.lf-ai__status'); if (!status.textContent.includes('排在第 2 位')) return '應顯示排在第幾位：' + status.textContent; const sec = () => Number(/已等 (\\d+) 秒/.exec(status.textContent)[1]); const a = sec(); await wait(2100); if (sec() < a + 1) return '秒數應持續增加'; toggle.click(); window.__ask.hold = false; await wait(2500); if (!toggle.classList.contains('has-unread')) return '收起時回覆到了應有提示點'; if (parseFloat(getComputedStyle(toggle, '::after').width) < 8) return '提示點看不見'; if (nudges !== 1) return '應輕彈一次，實際 ' + nudges; if (toggle.getAnimations().length) return '不該持續跳動'; toggle.click(); await wait(400); return toggle.classList.contains('has-unread') ? '打開後提示點應消失' : null; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-減少動態時動畫數為0","role":"ui-admin","path":"/records","widths":[1280,375],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapterIds: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const count = () => $('.lf-ai').getAnimations({ subtree: true }).length; toggle.click(); await frame(); await wait(30); if (count()) return '打開後動畫數應為 0，實際 ' + count(); await ask('怎麼用'); await frame(); await wait(60); if (!$('.lf-ai__answer')) return '前提：回覆已到'; return count() ? '回覆呈現後動畫數應為 0，實際 ' + count() : null; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-手機高度500仍看得到輸入框","role":"ui-admin","path":"fixture:record.all-kinds","widths":[{"width":375,"height":500},{"width":375,"height":812}],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const inside = (e, what) => { const r = rect(e); if (r.width === 0 || r.top < 0 || r.bottom > innerHeight + 1 || r.left < 0 || r.right > innerWidth + 1) return what + '不在畫面內（' + Math.round(r.top) + '～' + Math.round(r.bottom) + '，畫面高 ' + innerHeight + '）'; const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.contains(at) ? null : what + '被其他東西蓋住'; }; const send = $('.lf-ai__form .btn-primary'); toggle.click(); await wait(300); if (rect(panel).height < innerHeight - 1 || rect(panel).width < innerWidth - 1) return '手機應全螢幕'; if (!$('.lf-layout').inert) return '背景應不可操作'; const bad = inside(input, '輸入框') || inside(send, '送出鈕') || inside($('.lf-ai__close'), '關閉鈕'); if (bad) return bad; $('.lf-focus-pick').click(); await wait(100); const open = inside(input, '指定問題展開時輸入框') || inside(send, '指定問題展開時送出鈕'); if (open) return open; if (rect($('.lf-ai__messages')).height < 40) return '指定問題展開時訊息區只剩 ' + Math.round(rect($('.lf-ai__messages')).height) + 'px'; $('.lf-ai__close').click(); await wait(300); return $('.lf-layout').inert ? '收起後背景應恢復可操作' : null; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-鍵盤開關與焦點","role":"ui-admin","path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); if (toggle.tabIndex !== 0 || toggle.inert) return '圖示應能用 Tab 到達'; toggle.focus(); return document.activeElement === toggle ? null : '圖示無法取得焦點';"},
+  {"key":"Enter"},
+  {"wait":300},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); if (getComputedStyle(panel).visibility !== 'visible') return 'Enter 應打開'; if (document.activeElement !== input) return '打開後焦點應在輸入框'; const main = $('.lf-content button, .lf-content input'); if (main.closest('[inert]')) return '桌機開著時頁面仍要能操作'; return null;"},
+  {"key":"Escape"},
+  {"wait":300},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); if (getComputedStyle(panel).visibility !== 'hidden') return 'Esc 應收起'; return document.activeElement === toggle ? null : '收起後焦點應回到圖示';"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-沒有題目時30秒內不查進度","role":"ui-admin","path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { toggle.click(); await wait(30000); const seen = performance.getEntriesByType('resource').map(e => new URL(e.name).pathname); if (seen.some(p => p.includes('/api/ai/questions'))) return '沒有題目卻查了進度'; const status = seen.filter(p => p.endsWith('/api/ai/status')).length; return status === 1 ? null : 'AI 狀態應只查 1 次，實際 ' + status; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-彈出視窗開著時收起關閉後還原","role":"ui-admin","path":"/records","widths":[1280,375],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ui = await import($('script[src*=\"/js/core/layout.js\"]').src.replace(/layout\\.js.*$/, 'ui.js')); toggle.click(); await wait(400); const m = ui.showDetailModal({ title: '測試視窗', body: document.createElement('div') }); await wait(600); if (getComputedStyle(panel).visibility !== 'hidden' || getComputedStyle(toggle).visibility !== 'hidden') return '視窗開著時面板與圖示都應隱藏'; if ($('.lf-layout').inert) return '視窗開著時不該留著全螢幕的鎖定'; m.close(); await wait(800); return getComputedStyle(panel).visibility === 'visible' ? null : '視窗關閉後應還原'; })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
+ {"name":"詢問AI-手機選單蓋在圖示上","role":"ui-admin","path":"/records","widths":[{"width":375,"height":500}],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"click":"#lf-mobile-menu"},
+  {"wait":300},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); const side = rect($('.lf-sidebar')), t = rect(toggle); if (!hit(side, t)) return null; const at = document.elementFromPoint(t.left + t.width / 2, Math.min(t.top + 4, side.bottom - 2)); return toggle.contains(at) ? '展開的選單被圖示蓋住' : null;"}
+ ]},
+ {"name":"詢問AI-大螢幕展示不出現","role":"ui-admin","path":"/reports?display=wall","widths":[1920],"steps":[
+  {"wait":1500},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return toggle && toggle.checkVisibility() ? '展示模式不該有圖示' : null;"}
+ ]},
+ {"name":"詢問AI-列印不出現","role":"ui-admin","media":"print","path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return rect(toggle).height > 0 || rect(panel).height > 0 ? '列印時不該有圖示與面板' : parseFloat(getComputedStyle($('.lf-content')).paddingBottom) > 0 ? '列印時不必替圖示留白' : null;"}
+ ]},
+ {"name":"詢問AI-未設定時沒有圖示","role":"ui-admin","path":"/records","widths":[1280],"steps":[
+  {"patchApi":{"/api/ai/status":{"available":false}}},
+  {"reload":true},
+  {"wait":1000},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return toggle ? 'AI 未設定時不該有圖示' : null;"}
+ ]},
+ {"name":"詢問AI-找不到頁面時沒有圖示","role":"ui-admin","allowStatus":[404],"path":"/no-such-page","widths":[1280],"steps":[
+  {"wait":1000},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return toggle ? '錯誤頁不該有圖示' : null;"}
+ ]},
+ {"name":"詢問AI-真實來回","role":"ui-admin","allowConsole":["connect-src"],"path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
+  {"reload":true},
+  {"waitFor":".lf-ai__toggle"},
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; await fetch('http://127.0.0.1:8080/__fake/config', { method: 'POST', body: JSON.stringify({ delay: 2500 }) }); toggle.click(); await wait(300); [...document.querySelectorAll('.lf-ai__tabs .btn')].find(b => b.textContent === '問操作').click(); await ask('怎麼把交辦單轉給別人？'); await wait(1500); const waiting = $('.lf-ai__status').textContent; for (let i = 0; i < 40 && !$('.lf-ai__answer'); i++) await wait(500); await fetch('http://127.0.0.1:8080/__fake/reset', { method: 'POST' }); if (!/已等 \\d+ 秒/.test(waiting)) return '等待中應顯示已等秒數：' + waiting; return $('.lf-ai__answer')?.textContent.includes('假 AI 的回覆') ? null : '20 秒內沒有拿到回覆：' + $('.lf-ai__messages').textContent.slice(0, 120); })();"},
+  {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
+ ]},
   {
     "name": "動態-原生收合有過程且收合後按不到裡面",
     "role": "ui-admin",
@@ -6541,7 +6553,10 @@
   },
   {
     "name": "互動-規則維護-AI草擬說明-空欄填入與關閉詢問",
-    "widths": [375, 1280],
+    "widths": [
+      375,
+      1280
+    ],
     "role": "ui-admin",
     "path": "/admin/rules",
     "steps": [
@@ -6616,7 +6631,10 @@
   },
   {
     "name": "互動-規則維護-AI草擬說明-已有內容就地確認",
-    "widths": [375, 1280],
+    "widths": [
+      375,
+      1280
+    ],
     "role": "ui-admin",
     "path": "/admin/rules",
     "steps": [

@@ -183,6 +183,10 @@
     --lf-motion-loop: 1.2s;
     --lf-motion-flash: 1.5s;
 
+    /* 詢問 AI 的圖示大小與面板寬度：面板自己、內容區讓位、提示訊息避讓都用這兩個值 */
+    --lf-ai-size: 3rem;
+    --lf-ai-width: min(26rem, calc(100vw - 2 * var(--lf-space-4)));
+
     /* 舊 token 別名（保留既有元件引用，升級零成本）*/
     --lf-card-radius: var(--lf-radius);
     --lf-card-shadow: var(--lf-panel-ring);

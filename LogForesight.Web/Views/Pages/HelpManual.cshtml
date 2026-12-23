@@ -29,30 +29,6 @@
     </div>
 </div>
 
-@* 詢問說明書：移到章節內容下方（回饋十六輪批次E-4），AI 未設定時整卡隱藏
-   （回饋十六輪批次D-3，與全站其他 AI 入口一致，不再顯示「未設定」文案） *@
-<div class="lf-card mt-3 d-none" id="help-ask-card">
-    <div class="lf-card__header">
-        <h2 class="lf-card__title">
-            詢問說明書
-            <span class="lf-badge lf-badge--warning ms-1">實驗性</span>
-        </h2>
-    </div>
-    <div class="lf-card__body">
-        <p class="lf-text-meta mb-2">
-            單輪問答，不保留對話歷史；只依據下方說明書內容作答，說明書沒寫的會誠實告知未涵蓋。
-        </p>
-        <div class="lf-text-meta mb-2 d-none" id="help-ask-run-hint">分析執行中，AI 回應可能較慢。</div>
-        <form id="help-ask-form" class="d-flex gap-2 mb-2">
-            <label for="help-ask-input" class="visually-hidden">向說明書提問</label>
-            <input type="text" class="form-control" id="help-ask-input" maxlength="500"
-                   placeholder="例如：怎麼抑制某條規則的告警？" autocomplete="off" />
-            <button type="submit" class="btn btn-primary" id="help-ask-submit">提問</button>
-        </form>
-        <div id="help-ask-result"></div>
-    </div>
-</div>
-
 @section Scripts {
     <script type="module" src="~/js/pages/help-manual.js" asp-append-version="true"></script>
 }

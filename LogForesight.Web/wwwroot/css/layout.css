@@ -935,3 +935,55 @@
 }
 /* 主要內容只由程式聚焦，整塊不畫焦點框 */
 .lf-content:focus { outline: none; }
+
+/* ── 替詢問 AI 的圖示讓位（元件樣式在 components.css）────────────────────────
+   只在這頁有圖示時才讓：AI 未設定、大螢幕展示與列印都維持原本的版面。 */
+@media screen {
+    /* 捲到底時，最後一列、分頁鈕與固定操作欄不被圖示蓋住。設定頁的儲存列貼齊視窗底、按鈕靠左，不必讓 */
+    :root:not(.lf-wall) body:has(> .lf-ai) .lf-content:not(:has(.lf-settings-footer)) {
+        padding-bottom: calc(var(--lf-ai-size) + 2 * var(--lf-space-4));
+    }
+
+    /* 側軌停在視窗頂端、跟圖示同一欄：矮視窗時自己捲動，不伸到圖示底下 */
+    body:has(> .lf-ai) .lf-detail-layout .lf-side-rail {
+        max-height: calc(100dvh - var(--lf-ai-size) - 3 * var(--lf-space-4));
+        overflow-y: auto;
+    }
+
+    body:has(> .lf-ai) .lf-side-rail__btn { flex-shrink: 0; }
+
+    /* 提示訊息原本就在右下角：平時往上避開圖示，面板開著時移到面板左側 */
+    body:has(> .lf-ai) #lf-toast-container { margin-bottom: calc(var(--lf-ai-size) + var(--lf-space-2)); }
+
+    body:has(> .lf-ai.is-open) #lf-toast-container {
+        margin-right: calc(var(--lf-ai-width) + var(--lf-space-4));
+        margin-bottom: 0;
+    }
+}
+
+/* 報表頁一屏看完、高度都分給圖表：改從右側讓出圖示的寬度，不壓縮圖表高度 */
+@media screen and (min-width: 992px) {
+    :root:not(.lf-wall) body:has(> .lf-ai) .lf-layout:has(.lf-report-page) .lf-content:not(:has(.lf-settings-footer)) {
+        padding-right: calc(var(--lf-ai-size) + 2 * var(--lf-space-4));
+        padding-bottom: var(--lf-space-2);
+    }
+}
+
+/* 面板左側放不下提示訊息時移到上方（蓋過 Bootstrap 定位類別的 !important） */
+@media screen and (max-width: 991.98px) {
+    body:has(> .lf-ai.is-open) #lf-toast-container {
+        top: 0 !important;
+        right: auto !important;
+        bottom: auto !important;
+        left: 0 !important;
+        margin: 0;
+    }
+}
+
+@media (max-width: 767.98px) {
+    /* 手機展開的選單蓋在圖示上面；全螢幕面板的層級比它高 */
+    .lf-sidebar.is-mobile-open {
+        position: relative;
+        z-index: 1035;
+    }
+}
