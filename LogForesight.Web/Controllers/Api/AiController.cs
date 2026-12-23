@@ -132,27 +132,19 @@ public class AiController : ControllerBase
         return gate.Rejected ? AiRateLimit.Reject<AiFocusDto?>(Response, gate.RetryAfter) : ApiResponse<AiFocusDto?>.Ok(focus);
     }
 
-    /// <summary>查詢結果 AI 歸納（W1-2）：跨主機同簽章聚類 → AI 講白話</summary>
+    /// <summary>
+    /// 查詢結果 AI 歸納（W1-2）：跨主機同簽章聚類 → AI 講白話。
+    /// 按鈕只在明細視角出現，條件的參數與解析都和明細清單同一份，送給 AI 的才是畫面上那些主機日的問題。
+    /// </summary>
     [HttpGet("query-summary")]
-    public async Task<ApiResponse<AiTextDto?>> QuerySummary(
-        [FromQuery] string? hostIds, [FromQuery] string? from, [FromQuery] string? to,
-        [FromQuery] string? riskLevels, [FromQuery] string? categories)
+    public async Task<ApiResponse<AiTextDto?>> QuerySummary([FromQuery] RecordQuery query)
     {
         if (!_ai.Available) return ApiResponse<AiTextDto?>.Ok(null);
 
-        var (parsedFrom, parsedTo) = ParseDateRange(from, to);
-        var request = new RecordSearchRequest
-        {
-            HostIds = ParseLongs(hostIds),
-            From = parsedFrom,
-            To = parsedTo,
-            RiskLevels = ParseStrings(riskLevels),
-            Categories = ParseStrings(categories)
-        };
+        var request = RecordsController.BuildRequest(query, RecordView.Detail);
         var clusters = _recordsList.ClusterSignatures(request);
-        var salt = $"{from}|{to}|{riskLevels}|{categories}|{hostIds}";
         var gate = AiRateLimit.Gate(_autoThrottle, _currentUser.UserId);
-        var summary = await _ai.SummarizeQueryAsync(clusters, salt, gate.BeforeCall);
+        var summary = await _ai.SummarizeQueryAsync(clusters, _recordsList.ConditionKey(request), gate.BeforeCall);
         return gate.Rejected ? AiRateLimit.Reject<AiTextDto?>(Response, gate.RetryAfter) : ApiResponse<AiTextDto?>.Ok(summary);
     }
 

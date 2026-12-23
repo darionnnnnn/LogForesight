@@ -153,6 +153,8 @@ const cases = {
                     let currentPage = 1, pageSize = 20, lastResult = null;
                     const sort = { dir: 'desc' };
                     const searchGuard = createSeqGuard();
+                    const history = { replaceState() {} };
+                    const conditionParams = () => new URLSearchParams();
                     const renderDefaultRangeNotice = () => {};`,
                 exportsExpr: 'search'
             });

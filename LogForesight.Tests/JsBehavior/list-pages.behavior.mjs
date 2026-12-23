@@ -67,6 +67,8 @@ function makeAudit() {
         let lastResult = null;
         const searchGuard = createSeqGuard();
         const document = { getElementById: () => ({ value: '', selectedOptions: [] }) };
+        const history = { replaceState() {} };
+        const conditionParams = () => new URLSearchParams();
         const render = () => onRender(lastResult);
     `, { api, createSeqGuard, renderLoading: () => {}, showRangeProblem: () => null, onRender: (r) => rendered.push(r) });
     return { run: inst.search, api, rendered };
@@ -86,10 +88,15 @@ async function openAudit(query) {
     const urls = [];
     const init = new Function('api', 'document', 'location', 'createSeqGuard', 'showRangeProblem', 'renderLoading', 'render',
         'loadActionOptions', 'updateDeniedButtonState', 'toLocalDateString', `
+        const history = { replaceState() {} };
+        const loadAccounts = async () => {}, renderAccountFilter = () => {}, accountValue = () => '';
+        ${source.match(/^const (HIDDEN_LOGIN_ACTIONS|CONDITION_PARAMS) = .*;$/gm).join('\n')}
         let currentPage = 1, pageSize = 20, lastResult = null;
         let sort = { key: 'occurredAt', dir: 'desc' };
         const searchGuard = createSeqGuard();
         ${extractFunction(source, 'async function init(')}
+        ${extractFunction(source, 'function applyUrlToForm(')}
+        ${extractFunction(source, 'function conditionParams(')}
         ${extractFunction(source, 'async function search(')}
         return init;
     `)({ get: async url => { urls.push(url); return {}; } }, { getElementById: node }, { search: query }, createSeqGuard,

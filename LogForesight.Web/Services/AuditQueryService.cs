@@ -1,3 +1,4 @@
+using LogForesight.Web.Auth;
 using LogForesight.Web.Models.Dto;
 
 namespace LogForesight.Web.Services;
@@ -18,10 +19,13 @@ public class AuditQueryService
 
     public AuditPageDto Query(AuditQuery query)
     {
+        var users = _users.GetAll();
+        if (query.UserId is { } userId)
+            query.Account = users.FirstOrDefault(u => u.UserId == userId) is { } user ? AccountNames.Canonical(user.Account) : null;
         var result = _store.Query(query);
 
         // 一次載入做字典（docs/archive/FEEDBACK-8-PLAN.md #6）：單頁筆數有限，不必逐筆查
-        var byAccount = _users.GetAll().ToDictionary(u => u.Account, u => _displayNameService.Of(u.DisplayName), StringComparer.OrdinalIgnoreCase);
+        var byAccount = users.ToDictionary(u => u.Account, u => _displayNameService.Of(u.DisplayName), StringComparer.OrdinalIgnoreCase);
 
         return new AuditPageDto
         {
