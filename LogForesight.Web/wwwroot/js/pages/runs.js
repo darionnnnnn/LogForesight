@@ -2240,15 +2240,11 @@ function updateRerunModeUI() {
     if (keepsEl) keepsEl.textContent = config?.keeps ?? '';
 
     if (!config || rerunMode === 'None') {
-        if (warningEl) {
-            warningEl.hidden = true;
-            warningEl.textContent = '';
-        }
+        reveal(warningEl, false);
     } else {
         if (warningEl) {
-            warningEl.className = 'mb-3';
             warningEl.replaceChildren(statusNote(config.variant === 'danger' ? 'error' : 'warning', config.consequence));
-            warningEl.hidden = false;
+            reveal(warningEl, true);
         }
     }
 }

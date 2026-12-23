@@ -23,7 +23,7 @@ public record LiveEventFetchResult(List<string> Messages);
 ///   3. 10 分鐘記憶體快取——同一問題同一天的後續詢問／其他使用者重用，不重複打 Sentinel。
 ///
 /// 任何失敗（開關關閉、非 NetIQ 主機、連線失敗、逾時、搶不到併發旗標、0 筆結果）一律回
-/// null——呼叫端（AiInsightService.ChatAsync）據此略過現場事件區塊，符合 AI 加值層
+/// null——呼叫端（RiskyEventLookupService）據此略過現場事件區塊，符合 AI 加值層
 /// 「掛掉不影響頁面」的既有鐵律。唯讀查詢，不寫稽核（不是使用者主動的異動操作）。
 /// </summary>
 public interface ISentinelEventFetcher

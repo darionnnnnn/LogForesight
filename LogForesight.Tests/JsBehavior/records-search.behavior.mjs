@@ -112,7 +112,7 @@ function makeAiContext() {
     const state = { restored: 0, toasts: [] };
     const api = { get: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })) };
     const loc = { search: '?q=1' };
-    const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', `
+    const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', 'fadeIn', `
         const showRangeProblem = () => null;
         ${extractFunction('function showAiSummaryNotice')}
         ${extractFunction('async function runAiSummary')}
@@ -121,7 +121,8 @@ function makeAiContext() {
     const { runAiSummary } = factory(api, globalThis.document, loc,
         () => () => { state.restored++; },
         (message) => state.toasts.push(message),
-        (box, text) => { box.textContent = text; });
+        (box, text) => { box.textContent = text; },
+        () => {});
     const boxes = () => area.children.filter(c => c.className.includes('alert'));
     const notices = () => area.children.filter(c => c.getAttribute('data-role') === 'ai-summary-notice');
     return { runAiSummary, area, pending, state, loc, boxes, notices };

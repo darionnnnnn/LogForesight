@@ -67,6 +67,7 @@ public class SharedFrontBehaviorTests
     [InlineData("沒有rowHref時截斷欄的title仍在td上")]
     [InlineData("頁籤配上外掛屬性並建立外掛實例")]
     [InlineData("切換頁籤時同步面板與標籤與回呼與hash")]
+    [InlineData("進頁套用網址的頁籤時面板不淡入")]
     [InlineData("網址hash指到頁籤時開啟對應頁籤")]
     [InlineData("網址hash指到目前頁籤時仍呼叫一次回呼")]
     [InlineData("網址hash含特殊字元時不擲例外且不切換")]

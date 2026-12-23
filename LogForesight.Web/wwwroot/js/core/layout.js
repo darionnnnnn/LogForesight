@@ -10,6 +10,7 @@ import { appUrl, appPath } from './paths.js';
 import { icon, button, linkButton, nameHelpButton } from './ui.js';
 import { disclosure } from './elements.js';
 import { FONT_SCALE_EVENT } from './reveal.js';
+import { reveal } from './motion.js';
 import { safeStorage } from './storage.js';
 import { normalizeFontScale } from './font-scale.js';
 import { formatUserName, formatNumber, formatDateTime } from './format.js';
@@ -495,6 +496,15 @@ export function registerAlert(key, node) {
     coordinateAlerts();
 }
 
+/** 使用者自己關掉的告示：收合完才移除，下面的內容不會突然往上跳 */
+async function dismissAlert(key) {
+    const node = activeAlerts.get(key);
+    if (!node) return;
+    reveal(node, false);
+    await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
+    if (activeAlerts.get(key) === node) registerAlert(key, null);
+}
+
 function coordinateAlerts() {
     const topContainer = document.getElementById('lf-top-alerts');
     if (!topContainer) return;
@@ -674,7 +684,7 @@ async function loadSetupGuide(user) {
     hideBtn.addEventListener('click', async () => {
         try {
             await api.put('/api/me/setup-guide', { hidden: true });
-            registerAlert('setup', null);
+            await dismissAlert('setup');
         } catch {
             // api.js 已顯示錯誤；保留提醒，避免把未成功儲存誤呈現成永久關閉。
         }
@@ -687,7 +697,7 @@ async function loadSetupGuide(user) {
     closeBtn.setAttribute('aria-label', '關閉');
     closeBtn.addEventListener('click', () => {
         setSetupGuideDismissed(user);
-        registerAlert('setup', null);
+        dismissAlert('setup');
     });
     actions.appendChild(closeBtn);
 

@@ -5,6 +5,7 @@
 
 import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
+import { reveal } from '../core/motion.js';
 import { withBusy } from '../core/ui.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { initBrandAlign } from '../core/brand-align.js';
@@ -74,11 +75,11 @@ form.addEventListener('submit', async event => {
 
 function showError(message) {
     errorBox.textContent = message;
-    errorBox.classList.remove('d-none');
+    reveal(errorBox, true);
 }
 
 function hideError() {
-    errorBox.classList.add('d-none');
+    reveal(errorBox, false);
 }
 
 /** 被踢回登入頁的原因（api.js 轉址前記下）：顯示一次，textContent 出口 */

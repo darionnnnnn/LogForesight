@@ -33,7 +33,7 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { reveal, watchChanges } from '../core/motion.js';
+import { fadeIn, reveal, watchChanges } from '../core/motion.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
@@ -173,6 +173,7 @@ async function runAiSummary() {
         // AI 產出走 markdown-lite 唯一渲染出口（S7）：DOM 組裝、不解析 HTML
         renderAiText(box, result.text, { badge: 'AI 歸納', badgeClassName: 'lf-badge lf-badge--secondary me-2' });
         area.appendChild(box);
+        fadeIn(box);
     } catch (err) {
         if (isStale()) return;
         // 失敗一律不清空既有摘要，只在最後一列補一行中性提示（同一列覆寫，不疊兩行）
