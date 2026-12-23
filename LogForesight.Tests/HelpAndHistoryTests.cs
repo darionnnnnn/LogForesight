@@ -41,21 +41,4 @@ public class HelpAndHistoryTests
         // 全部能力＝所有章節（權限異動檢核要 ConfirmPermission、稽核紀錄要 ViewAudit，單有 Maintain 不夠）
         Assert.Equal(content.Chapters.Count, content.GetManual(RoleCapabilityMap.For(UserRole.Admin)).Chapters.Count);
     }
-
-    [Fact]
-    public async Task 處理人問管理問題也不會將管理章節送給AI()
-    {
-        var content = new HelpContentService();
-        var ai = new FakeWebAi { Available = true, Response = "請聯絡管理員" };
-        var service = new HelpQaService(content, ai, FakeCurrentUser.WithCapabilities(Capability.Handle));
-        var result = await service.AskAsync("SMTP 郵件通知與 AD 驗證設定如何管理？");
-        Assert.NotNull(result);
-        Assert.NotNull(ai.LastUserPrompt);
-        foreach (var restricted in content.Chapters.Where(c => c.Requires != null))
-        {
-            Assert.DoesNotContain(restricted.Id, result!.CitedChapterIds);
-            if (!string.IsNullOrWhiteSpace(restricted.ContentForAi))
-                Assert.DoesNotContain(restricted.ContentForAi, ai.LastUserPrompt);
-        }
-    }
 }

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { installDom } from './mini-dom.mjs';
 import { loadReplyModule, openReply, read, extract, fire, all, byId, textOf, hidden, catalog } from './load-reply-modal.mjs';
+import { motion } from './load-elements.mjs';
 
 /** 假的成員端點：total 台進行中成員 SRV-001…，依 hostNames 完全相符（不分大小寫）篩選並分頁 */
 function memberSource(total, { closed = new Set() } = {}) {
@@ -511,7 +512,7 @@ const cases = {
             'markSeenOnce', 'renderHeader', 'renderReassignedHint', 'renderActions', 'renderMembers', 'renderTimeline', 'renderError',
             'headerContainer', 'membersContainer', 'timelineContainer', 'actionsContainer', 'badgesEl', 'canViewHandlerPage', 'hasCapability', 'linkButton', 'appUrl', 'backLinkFor',
             `let memberPage = 3; let memberHostName = ''; let currentUser = null; let currentDetail = null; let memberAutoSwitched = false;
-const setDetailSectionsDenied = () => { };
+const setDetailSectionsDenied = () => { }, registerAiPage = () => { };
 ${memberListUrl}\n${loadAll}\nreturn { loadAll, state: () => ({ memberPage, currentDetail }) };`)(
             async () => ({ userId: 1 }), { get: async (url, o) => { const r = await api.get(url, o); return detailClosed || !r.closedAt ? r : { ...r, closedAt: null }; } },
             7, memberStatusSelect, loaded.orderMembersUrl, 50, () => { }, () => { }, () => { }, () => { }, members => rendered.push(members), () => { }, () => { },
@@ -543,7 +544,7 @@ ${memberListUrl}\n${loadAll}\nreturn { loadAll, state: () => ({ memberPage, curr
         const source = read('pages', 'work-order-detail.js');
         const renderMembers = extract(source, 'function renderMembers(');
         const uiSource = read('core', 'ui.js');
-        const createPageSelection = new Function(`${extract(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)();
+        const createPageSelection = new Function('reveal', `${extract(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)(motion.reveal);
         const bar = dom.newElement('span');
         bar.className = 'd-none';
         bar.classList.toggle = (name, force) => { if (force) bar.classList.add(name); else bar.classList.remove(name); };

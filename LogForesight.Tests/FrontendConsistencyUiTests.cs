@@ -623,6 +623,11 @@ public class FrontendConsistencyUiTests
             }
         }
 
+        // 頁面殼用 lf-pending，文字由樣式表補
+        var views = Path.GetFullPath(Path.Combine(JsDir("pages"), "..", "..", "..", "Views"));
+        offenders.AddRange(Directory.GetFiles(views, "*.cshtml", SearchOption.AllDirectories)
+            .Where(f => File.ReadAllText(f).Contains("載入中…", StringComparison.Ordinal)).Select(f => Path.GetFileName(f)));
+
         Assert.True(offenders.Count == 0, "以下位置直接寫「載入中…」，請改用 renderSpinner／renderLoading／withBusy：" + string.Join("; ", offenders));
     }
 

@@ -118,7 +118,7 @@ class FakeNode {
     // id 屬性與 setAttribute('id') 同步（真瀏覽器行為；欄位錯誤的 aria-describedby 靠它配對）
     get id() { return this.attributes.id ?? ''; }
     set id(value) { this.attributes.id = String(value); }
-    focus() { this.focused = true; }
+    focus() { this.focused = true; if (globalThis.document) globalThis.document.activeElement = this; }
     // 真瀏覽器的 click() 會派發 click 事件；捲動只記下最後一次的參數供斷言（替身沒有版面）
     click() { (this.listeners.click || []).forEach(h => h({ preventDefault() { }, stopPropagation() { }, target: this })); }
     scrollIntoView(options) { this.scrolledWith = options ?? {}; }
@@ -145,12 +145,13 @@ class FakeNode {
         return null;
     }
 
-    /** 只支援單一 class 選擇器（.lf-chip 之類），深度優先、不含自己；renderChips 的單選清除會用到 */
+    /** 只支援單一 class（.lf-chip）或單一標籤名（option），深度優先、不含自己 */
     querySelectorAll(selector) {
-        const name = selector.replace(/^\./, '');
-        if (!selector.startsWith('.') || /[\s,>\[:]/.test(name)) throw new Error(`mini-dom：querySelectorAll 只支援單一 class 選擇器：${selector}`);
+        const [, dot, name] = /^(\.?)([\w-]+)$/.exec(selector) ?? [];
+        if (!name) throw new Error(`mini-dom：querySelectorAll 只支援單一 class 或標籤名：${selector}`);
+        const matches = node => (dot ? node.classList?.contains(name) : node.tagName === name.toUpperCase());
         const hits = [];
-        const walk = node => { for (const child of node.children) { if (child.classList?.contains(name)) hits.push(child); walk(child); } };
+        const walk = node => { for (const child of node.children) { if (matches(child)) hits.push(child); walk(child); } };
         walk(this);
         return hits;
     }

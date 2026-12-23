@@ -17,6 +17,7 @@ import { prtgHostMapSummary, prtgModuleStateText } from '../core/prtg-scope-labe
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { disclosure, statusNote } from '../core/elements.js';
+import { reveal } from '../core/motion.js';
 
 /* 色值於執行期讀樣式表語意 token（§8.2 原則 3：同一語意全站同色）——圖例色塊/狀態字
    是 style 直塗、吃不到 CSS class，故以 cssVar 取值：success=--lf-success、
@@ -456,7 +457,7 @@ function openRunNowForDay(summary) {
     document.getElementById('run-now-scope-hosts-label').textContent =
         `指定主機（${carry.hostCount} 台：${carry.hostNames.slice(0, 3).join('、')}${carry.hostNames.length > 3 ? ' 等' : ''}）`;
     runNowHostNames = useHosts ? carry.hostNames : [];
-    document.getElementById('run-now-segment-field').classList.add('d-none');
+    reveal(document.getElementById('run-now-segment-field'), false);
     document.getElementById('run-now-backfill').value = String(carry.backfillDays);
     document.getElementById('run-now-rerun-mode').value = carry.mode;
     updateRerunModeUI();
@@ -2244,15 +2245,11 @@ function updateRerunModeUI() {
     if (keepsEl) keepsEl.textContent = config?.keeps ?? '';
 
     if (!config || rerunMode === 'None') {
-        if (warningEl) {
-            warningEl.hidden = true;
-            warningEl.textContent = '';
-        }
+        reveal(warningEl, false);
     } else {
         if (warningEl) {
-            warningEl.className = 'mb-3';
             warningEl.replaceChildren(statusNote(config.variant === 'danger' ? 'error' : 'warning', config.consequence));
-            warningEl.hidden = false;
+            reveal(warningEl, true);
         }
     }
 }
@@ -2271,7 +2268,7 @@ document.getElementById('schedule-run-now')?.addEventListener('click', () => {
     runNowHostNames = [];
     document.getElementById('run-now-scope-hosts-row').classList.add('d-none');
     document.getElementById('run-now-scope-all').checked = true;
-    document.getElementById('run-now-segment-field').classList.add('d-none');
+    reveal(document.getElementById('run-now-segment-field'), false);
     updateRerunModeUI();
     updateRunNowPreview();
     refreshScheduleStatus();
@@ -2280,7 +2277,7 @@ document.getElementById('schedule-run-now')?.addEventListener('click', () => {
 
 for (const radio of document.querySelectorAll('input[name="run-now-scope"]')) {
     radio.addEventListener('change', () => {
-        document.getElementById('run-now-segment-field').classList.toggle('d-none', radio.value !== 'segment');
+        reveal(document.getElementById('run-now-segment-field'), radio.value === 'segment');
         updateRunNowPreview();
     });
 }
@@ -2641,7 +2638,12 @@ bindTabs(document.getElementById('runs-tabs'), {
     }
 });
 
-loadSchedule();
+// 讀不到時寫明，不讓狀態格一直顯示「載入中…」；之後的輪詢讀到了會換上
+loadSchedule().finally(() => {
+    for (const el of document.querySelectorAll('#schedule-run-state, #schedule-ai-run-state, #prtg-module-state')) {
+        if (!el.textContent) el.textContent = '讀取失敗';
+    }
+});
 initExportButton();
 bindPrtgBackfill();
 bindPrtgSync();

@@ -21,7 +21,6 @@ globalThis.bootstrap.Popover = class { };
 const realCreate = document.createElement;
 document.createElement = tag => {
     const el = realCreate(tag);
-    el.focus = () => { };
     el.setCustomValidity = () => { };
     el.checkValidity = () => true;
     el.setSelectionRange = () => { };
@@ -91,6 +90,8 @@ async function aiTidyCase({ detach }) {
         writes.length = 0;
         button.dispatch('click');
         await wait();
+        const abandon = form.find(n => n.tagName === 'BUTTON' && n.textContent === '放棄');
+        assert.equal(document.activeElement, abandon, '等待中焦點留在視窗裡，Esc 才有作用');
         if (detach) form.remove();
         release();
         await wait();
@@ -99,6 +100,7 @@ async function aiTidyCase({ detach }) {
             assert.deepEqual(writes, [], '欄位已卸下時不得寫本機草稿');
         } else {
             assert.equal(textarea.value, '整理後的內容');
+            assert.equal(document.activeElement, button, '「放棄」藏起來前先把焦點還給按鈕');
         }
     } finally {
         globalThis.fetch = realFetch;

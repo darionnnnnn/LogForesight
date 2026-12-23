@@ -10,6 +10,7 @@ import { api } from '../core/api.js';
 import { renderTable, renderLoading, confirmAction, withBusy, guardLoad, renderPageHeader } from '../core/ui.js';
 import { statusNote } from '../core/elements.js';
 import { appUrl } from '../core/paths.js';
+import { reveal, scrollToElement } from '../core/motion.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 
 const previewCard = document.getElementById('preview-card');
@@ -65,8 +66,8 @@ for (const input of document.querySelectorAll('[data-upload]')) {
         formData.append('file', file);
 
         renderLoading(previewRows, 4);
-        previewCard.classList.remove('d-none');
-        previewCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        reveal(previewCard, true);
+        scrollToElement(previewCard);
 
         try {
             // 檔案上傳同樣走 api.js（它認得 FormData，會讓瀏覽器自己帶 multipart boundary）：
@@ -76,7 +77,7 @@ for (const input of document.querySelectorAll('[data-upload]')) {
             currentKind = kind;
             renderPreview();
         } catch (error) {
-            previewCard.classList.add('d-none');
+            reveal(previewCard, false);
             showStatus('error', error.message);
         } finally {
             input.value = '';   // 清空以便重新選同一個檔案
@@ -202,7 +203,7 @@ applyButton.addEventListener('click', async () => {
 
         showStatus('success', `匯入完成：新增 ${result.added}、更新 ${result.updated}`);
 
-        previewCard.classList.add('d-none');
+        reveal(previewCard, false);
         currentPlan = null;
         await guardLoad(document.getElementById('import-logs'), loadLogs);
     } catch {
@@ -213,7 +214,7 @@ applyButton.addEventListener('click', async () => {
 });
 
 document.getElementById('preview-cancel').addEventListener('click', () => {
-    previewCard.classList.add('d-none');
+    reveal(previewCard, false);
     currentPlan = null;
 });
 

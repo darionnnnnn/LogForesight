@@ -16,6 +16,7 @@ import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
+import { reveal } from '../core/motion.js';
 
 let scanPicker = null;
 let discoverableSentinels = [];
@@ -415,9 +416,9 @@ function wizardNote(text) {
 }
 
 function renderWizardPane() {
-    document.getElementById('wizard-pane-subnets').classList.toggle('d-none', wizardPane !== 'subnets');
-    document.getElementById('wizard-pane-groups').classList.toggle('d-none', wizardPane !== 'groups');
-    wizardDonePane.classList.toggle('d-none', wizardPane !== 'done');
+    reveal(document.getElementById('wizard-pane-subnets'), wizardPane === 'subnets');
+    reveal(document.getElementById('wizard-pane-groups'), wizardPane === 'groups');
+    reveal(wizardDonePane, wizardPane === 'done');
 
     wizardBackButton.classList.toggle('d-none', wizardPane !== 'groups');
     wizardHint.textContent = '';
@@ -688,11 +689,11 @@ async function renderGroupAssignment() {
         newNameInput.placeholder = '新群組名稱';
         inputCol.appendChild(newNameInput);
         prefill(newNameInput, subnet.cidr);
-        inputCol.classList.toggle('d-none', select.value !== 'new');
+        reveal(inputCol, select.value === 'new');
         row.appendChild(inputCol);
 
         select.addEventListener('change', () => {
-            inputCol.classList.toggle('d-none', select.value !== 'new');
+            reveal(inputCol, select.value === 'new');
             clearAssignmentError(row);
         });
         newNameInput.addEventListener('input', () => clearAssignmentError(row));

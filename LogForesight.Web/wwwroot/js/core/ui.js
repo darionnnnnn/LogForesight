@@ -23,6 +23,7 @@ import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
 import { safeStorage } from './storage.js';
 import { createSeqGuard } from './async-guards.js';
+import { fadeIn, reveal, scrollToTop, userHasActed } from './motion.js';
 import { compareText } from './collation.js';
 import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
 import { setFieldError, clearFieldError } from './field-errors.js';
@@ -332,6 +333,7 @@ export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
         const btn = event.target;
         if (!btn?.dataset?.tab) return;
         apply(btn, { updateHash: true });
+        if (userHasActed()) fadeIn(panelFor(btn.dataset.tab));
     });
 
     const show = name => {
@@ -471,7 +473,7 @@ export function renderPager(containerId, result, { pageSizeKey, onPage }) {
         totalPages,
         onPage: page => {
             onPage(page, result.pageSize);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            scrollToTop();
         },
         pageSize: result.pageSize,
         onPageSize: size => {
@@ -636,6 +638,7 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
         // 標題與對話框的關聯：每次呼叫產生唯一 id，避免同時開多個確認框時撞號
         const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
         el.setAttribute('aria-labelledby', titleId);
+        el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
@@ -692,6 +695,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
         // 標題與對話框的關聯：每次呼叫產生唯一 id，避免同時開多個確認框時撞號
         const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
         el.setAttribute('aria-labelledby', titleId);
+        el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
@@ -754,8 +758,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
  *
  * body 若是呼叫端既有的 DOM 節點（而非新建立的），appendChild 會把它從原位置「搬移」
  * 過來（節點的事件監聽器與內部狀態隨之保留，不是複製）——關閉時傳 onClose 把節點搬回原位，
- * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼
- * （docs/archive/FEEDBACK-3-PLAN.md #6：chat-panel.js 的放大檢視即用此手法）。
+ * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼。
  */
 export function showDetailModal({ title = '', body, size, fullscreen = false, onClose, actions = [] } = {}) {
     const el = document.createElement('div');
@@ -793,11 +796,13 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
 
     // 開啟後把焦點移進對話框（體檢 M6）：不做的話 document.activeElement 仍是 <body>，
     // 鍵盤使用者按 Tab 是從整個頁面最上方開始，而不是從 modal 內開始。
-    // 選第一個可聚焦元素而非固定聚焦關閉鈕——使用者要做的事在 body 裡，不是關掉它。
+    // 選第一個看得見的可聚焦元素而非固定聚焦關閉鈕——使用者要做的事在 body 裡，不是關掉它；
+    // 聚焦藏起來的元素不會成功，焦點會留在背景。
     el.addEventListener('shown.bs.modal', () => {
-        const focusable = el.querySelector(
+        const focusable = Array.from(el.querySelectorAll(
             '.modal-body button:not([disabled]), .modal-body a[href], .modal-body input:not([disabled]), ' +
-            '.modal-body select:not([disabled]), .modal-body textarea:not([disabled])');
+            '.modal-body select:not([disabled]), .modal-body textarea:not([disabled])'))
+            .find(node => node.offsetParent !== null);
         (focusable ?? el.querySelector('.modal-content')).focus?.();
     });
 
@@ -978,7 +983,7 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             // 知道現在是展開還是收合——只有視覺上的箭頭對輔助技術等於沒有狀態
             tr.setAttribute('aria-expanded', 'false');
             const setExpanded = open => {
-                detailRow.classList.toggle('d-none', !open);
+                reveal(detailRow, open);
                 tr.classList.toggle('lf-row-open', open);
                 tr.setAttribute('aria-expanded', String(open));
                 // 首次展開才呼叫 onRowExpand 填內容（之後展開/收合重用同一份 DOM）
@@ -1265,15 +1270,15 @@ export function toggleAllTableDetails(container, expand) {
         : Array.from(rows).some(r => r.getAttribute('aria-expanded') !== 'true');
 
     for (const tr of rows) {
+        // 先切換顯示，下面就不會再加過渡：整頁幾百列一起動又慢又亂，直接到位
+        const detailRow = tr.nextElementSibling;
+        if (detailRow?.classList.contains('lf-row-detail')) detailRow.classList.toggle('d-none', !shouldExpand);
         // renderTable 建的列走它自己的切換（同步 expandedKeys、lazy 內容、onRowToggle）
         if (tr._lfSetExpanded) {
             if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand);
             continue;
         }
-        const detailRow = tr.nextElementSibling;
         if (!detailRow || !detailRow.classList.contains('lf-row-detail')) continue;
-
-        detailRow.classList.toggle('d-none', !shouldExpand);
         tr.classList.toggle('lf-row-open', shouldExpand);
         tr.setAttribute('aria-expanded', String(shouldExpand));
     }
@@ -1545,10 +1550,10 @@ export function cssVar(name, fallback = '') {
     return value || fallback;
 }
 
-/** 載入中的骨架列（§8.6-6） */
+/** 載入中的骨架列（§8.6-6）。空間立刻留好，骨架本身延遲出現：很快就回來的請求不閃一下 */
 export function renderLoading(container, rows = 4) {
     const el = document.createElement('div');
-    el.className = 'p-3';
+    el.className = 'p-3 lf-loading';
     for (let i = 0; i < rows; i++) {
         const bar = document.createElement('div');
         bar.className = 'lf-skeleton mb-2';
@@ -1556,6 +1561,8 @@ export function renderLoading(container, rows = 4) {
         el.appendChild(bar);
     }
     container.replaceChildren(el);
+    // 換上骨架以外的內容時淡入一次（樣式表的 .lf-enter 排除骨架本身）；沒有經過骨架的輪詢重畫不受影響
+    fadeIn(container);
 }
 
 /**
@@ -1570,7 +1577,7 @@ export function renderLoading(container, rows = 4) {
  */
 export function renderSpinner(container, text = '載入中…') {
     const el = document.createElement('div');
-    el.className = 'lf-text-meta d-flex align-items-center gap-2';
+    el.className = 'lf-text-meta d-flex align-items-center gap-2 lf-fade-in';
 
     const spinner = document.createElement('span');
     spinner.className = 'spinner-border spinner-border-sm';
@@ -2053,11 +2060,15 @@ export function kpiStrip(groups, { singleRow = false } = {}) {
     return strip;
 }
 
-/** 送出中的按鈕狀態：disable 防連點（§8.6-6） */
+/**
+ * 送出中的按鈕狀態：disable 防連點（§8.6-6）。寬度維持不變，旁邊的東西不會跟著跳：
+ * 忙碌文字放不下時畫面上只留轉圈，文字仍在（報讀得到）。
+ */
 export function withBusy(button, busyText) {
     // 已在忙碌中再呼叫：不重複保存（否則保存到的是 spinner，還原後按鈕文字就不見了）
     if (button.dataset.lfBusy === '1') return () => {};
     button.dataset.lfBusy = '1';
+    const hadFocus = document.activeElement === button;
     // 保存原本的子節點（含文字節點）而不是 innerHTML 字串：還原時放回同一批節點，不經 HTML 解析
     const original = Array.from(button.childNodes);
     button.disabled = true;
@@ -2065,12 +2076,25 @@ export function withBusy(button, busyText) {
         // DOM 組裝：busyText 走文字節點，不當 HTML 解析
         const spinner = document.createElement('span');
         spinner.className = 'spinner-border spinner-border-sm me-2';
-        button.replaceChildren(spinner, document.createTextNode(busyText));
+        const label = document.createElement('span');
+        label.textContent = busyText;
+        const width = button.getBoundingClientRect?.().width;
+        if (width) button.style.setProperty('--lf-busy-width', `${width}px`);
+        button.replaceChildren(spinner, label);
+        if (width && button.getBoundingClientRect().width > width + 1) {
+            spinner.classList.remove('me-2');
+            label.className = 'visually-hidden';
+        }
     }
     return () => {
         button.disabled = false;
         delete button.dataset.lfBusy;
-        if (busyText) button.replaceChildren(...original);
+        if (busyText) {
+            button.replaceChildren(...original);
+        }
+        // 停用的按鈕留不住焦點：使用者沒有移到別處就還給它，否則在視窗裡按 Esc 沒有反應。
+        // 只還焦點、不捲動：等待中往下讀的人不能被拉回按鈕那裡
+        if (hadFocus && document.activeElement === document.body) button.focus({ preventScroll: true });
     };
 }
 
@@ -2165,7 +2189,7 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
     function renderBar() {
         const barEl = document.getElementById(bar.barId);
         if (barEl) {
-            barEl.classList.toggle('d-none', selected.size === 0);
+            reveal(barEl, selected.size > 0);
             const countEl = document.getElementById(bar.countId);
             if (countEl) countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
         }

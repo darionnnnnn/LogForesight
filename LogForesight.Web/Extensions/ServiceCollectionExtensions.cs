@@ -354,15 +354,25 @@ public static class ServiceCollectionExtensions
         // 建互動情境的短逾時客戶端；Singleton 讓快取與 HttpClient 共用一份
         services.AddSingleton<IWebAiService, WebAiService>();
         services.AddScoped<AiInsightService>();
+        services.AddScoped<IAiQuestionBriefer, FindQuestionBriefer>();
 
         // 操作說明書（回饋十五輪批次E）：內容編譯進組件、執行期間不變，Singleton＋Lazy 延後載入
         services.AddSingleton<HelpContentService>();
-        services.AddScoped<HelpQaService>();
+        services.AddScoped<IAiQuestionBriefer, ManualQuestionBriefer>();
 
         // 處理說明 AI 整理（回饋第 50 輪批次C-3）：節流窗口要全站共用，Singleton
         services.AddScoped<HandlingNoteAiService>();
+        services.AddScoped<RuleDraftAiService>();
         services.AddSingleton<ManualAiThrottle>();
         services.AddSingleton<AutoAiThrottle>();
+
+        // 詢問 AI：佇列全站一份（名額、排隊、結果保管），備料依問法各一個、在提問者的請求內執行
+        services.AddSingleton<AiQuestionQueue>();
+        services.AddScoped<IAiQuestionBriefer, RecordDetailAiBriefer>();
+        services.AddScoped<IAiQuestionBriefer, WorkOrderAiBriefer>();
+        services.AddScoped<IAiQuestionBriefer, DashboardQuestionBriefer>();
+        services.AddScoped<IAiQuestionBriefer, ReportsQuestionBriefer>();
+        services.AddScoped<IAiQuestionBriefer, RecordsQuestionBriefer>();
 
         // CSP 違規回報端點的節流：窗口要全站共用，Singleton
         services.AddSingleton<CspReportIpThrottle>();

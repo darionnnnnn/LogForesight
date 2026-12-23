@@ -21,6 +21,7 @@ public sealed class LongLivedCollectionGuardTests(ITestOutputHelper output)
     private static readonly Dictionary<string, string> Registry = new(StringComparer.Ordinal)
     {
         ["LogForesight.Web.Filters.DefaultInputLimitsFilter.UnboundedProperties"] = "以請求 DTO 型別為鍵的反射快取；型別數量固定（程式碼內定義），不隨請求成長",
+        ["LogForesight.Web.Filters.DefaultInputLimitsFilter.StringCollections"] = "同上：以請求 DTO 型別為鍵的反射快取，型別數量固定",
         ["LogForesight.Web.Services.DashboardBodyTimings._stages"] = "鍵是固定的 11 個段名（StageNames），建構時一次建好，之後只更新既有項目、不增不減，不隨請求成長；行程重啟歸零",
         ["LogForesight.Core.Analysis.LinuxAuthParser.LoginFailureRuleIds"] = "常數查找表：型別初始化時建好，之後只讀",
         ["LogForesight.Core.Analysis.SentinelQueryBuilder.LinuxNoisyPrograms"] = "常數查找表：型別初始化時建好，之後只讀",
@@ -50,6 +51,8 @@ public sealed class LongLivedCollectionGuardTests(ITestOutputHelper output)
         ["LogForesight.Web.Services.VisibleHostKeyPart.Memo"] = "ConditionalWeakTable：鍵（可見主機集合物件）被回收時條目自動消失；只記憶 IReadOnlySet",
         ["LogForesight.Web.Services.AiInsightService.KnownCategories"] = "常數查找表：型別初始化時建好，之後只讀",
         ["LogForesight.Web.Services.AiInsightService.KnownRisks"] = "常數查找表：型別初始化時建好，之後只讀",
+        ["LogForesight.Web.Services.AiQuestionQueue._questions"] = "進行中最多 6 題（執行 2＋等待 4），45 秒沒查進度即移除；完成的結果 5 分鐘清掉、最多 200 筆（MaxKept）",
+        ["LogForesight.Web.Services.AiQuestionQueue._waiting"] = "排隊中最多 4 題（MaxWaiting），開始執行、取消、離線或失敗時移出",
         ["LogForesight.Web.Services.AuditQueryService.ActionNames"] = "常數查找表：型別初始化時建好，之後只讀",
         ["LogForesight.Web.Services.HostDayWorkflowRecoveryHostedService._oversized"] = "列被讀到後保留 2 天（InMemoryRetention），走完一次深層巡掃才丟；巡掃預算見第 78 輪批次 O",
         ["LogForesight.Web.Services.HostDayWorkflowRecoveryHostedService._waiting"] = "同 _oversized：保留 2 天並等一次深層巡掃",

@@ -8,16 +8,18 @@
 
 import { api, getAiAvailable, getCurrentUser, hasCapability, getDisplaySettings, canViewHandlerPage } from '../core/api.js';
 import { appUrl, recordsUrl, recordDetailUrl } from '../core/paths.js';
-import { renderTable, renderLoading, renderEmpty, toast, icon, confirmAction, confirmActionWithReason, withBusy, showDetailModal, guardLoad, helpIcon, button, button as makeButton, linkButton, collapsibleText, toggleAllTableDetails, bindRememberedCollapse } from '../core/ui.js';
+import { renderTable, renderLoading, renderEmpty, toast, icon, confirmAction, confirmActionWithReason, withBusy, showDetailModal, guardLoad, helpIcon, button, button as makeButton, linkButton, collapsibleText, toggleAllTableDetails } from '../core/ui.js';
 import { categoryName, riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, severityName, SEVERITY_ORDER, todayLocal, aiStateOf, aiDegradedBadge, severityCell, logSourceName, netiqAttemptStatusName } from '../core/format.js';
 import { initHandlingPanel, refreshSelection, derivedStatusLabel, derivedStatusShortLabel, issueOrdersOf } from './handling-panel.js';
 import { createSideRail } from '../core/side-rail.js';
-import { initChatPanel, updateIssueOptions } from './chat-panel.js';
+import { registerAiPage } from '../core/ai-assistant.js';
+import { issueFocus } from './issue-focus.js';
 import { renderAiText, renderAiInline } from '../core/markdown-lite.js';
 import { metaLine, disclosure, statusNote } from '../core/elements.js';
 import { reportCard } from '../core/report-view.js';
 import { statusesWhere, statusVariant } from '../core/handling-statuses.js';
 import { copyText } from '../core/clipboard.js';
+import { scrollToElement, flash } from '../core/motion.js';
 import { escapeSelectorValue } from '../core/selectors.js';
 import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
 
@@ -26,7 +28,7 @@ const hostId = Number(root.dataset.hostId);
 const date = root.dataset.date;
 
 function initRecordSections() {
-    // 類型分布留在右欄（側軌有按鈕）、詢問 AI 留在主欄重點問題下方，兩者不搬（第 73 輪 B）
+    // 類型分布留在右欄（側軌有按鈕），不搬
     const destinations = [
         ['report-cards', 'record-evidence-main'],
         ['alerts-card', 'record-evidence-side'],
@@ -62,15 +64,6 @@ function initRecordSections() {
 }
 
 initRecordSections();
-// 詢問 AI 預設收合、記住使用者的開合（不列印，所以列印前不必展開）
-bindRememberedCollapse(document.getElementById('chat-collapse'), document.getElementById('chat-toggle'), 'record-detail-chat',
-    { header: document.querySelector('#chat-card > .lf-card__header') });
-// 收合時訊息區是 display:none，捲到底無效（例如收合狀態下用「放大檢視」對話後關閉）；每次展開完成再捲到最新一則
-document.getElementById('chat-collapse')?.addEventListener('shown.bs.collapse', () => {
-    const messages = document.getElementById('chat-messages');
-    if (messages) messages.scrollTop = messages.scrollHeight;
-});
-
 // 頁面層級動作「下一筆未處理」放在頁首卡的標題列右側（renderHeader），不另佔一整列頁首。
 // 先以 d-none 建立（保留原 id），待 load() 之後的 setupNextUnhandled() 取得下一筆再顯示；
 // 每次 renderHeader 重繪都把同一個元素接回去，已取得的連結不會因重繪消失。
@@ -157,6 +150,9 @@ function inCurrentScope(issue) {
     return currentScopeOption().buckets.includes(issueBucket(issue));
 }
 
+/** 詢問 AI 的「指定問題」只列目前篩選後看得到的問題 */
+const aiFocus = issueFocus(() => visibleTopIssues());
+
 async function load() {
     // 只有第一次載入顯示骨架列：批次套用後的重載若先換成骨架，頁面高度瞬間縮短、捲動位置跟著跳走
     if (!currentDetail) renderLoading(document.getElementById('detail-issues'), 5);
@@ -196,8 +192,14 @@ async function load() {
     renderAlerts(currentDetail);
     renderCategories(currentDetail);
     renderCoverage(currentDetail);
-    // 詢問 AI 的下拉只列出目前嚴重度篩選後仍可見的問題（docs/archive/HISTORY.md #4）
-    initChatPanel(hostId, date, visibleTopIssues(), aiAvailable);
+    // 當日沒有重點問題就沒有「問這頁」（與畫面上的篩選無關，否則篩選後重載會把問到一半的對話收走）；
+    // 重載後再登記一次不影響已有的對話
+    registerAiPage({
+        getQuery: () => `hostId=${hostId}&date=${date}`,
+        askPage: currentDetail.topIssues.length > 0,
+        placeholder: '可以同時問多個問題，例如：4625 和 4735 有關聯嗎？',
+        focus: aiFocus
+    });
 
     // 側軌只建立一次：load() 因批次儲存重繪時不得重建、也不得重置展開狀態與手動選擇旗標
     if (!sideRail) {
@@ -688,19 +690,20 @@ function priorHandlingTrigger(issue) {
     trigger.addEventListener('click', async event => {
         event.stopPropagation();
         const restore = withBusy(trigger, '載入中');
+        let history;
         try {
-            const history = await api.get(
+            history = await api.get(
                 `/api/records/${hostId}/${date}/handling/issue-history?issueKey=${encodeURIComponent(issue.issueKey)}`);
-            showDetailModal({
-                title: `先前處理（${issue.sourceEventLabel}）`,
-                body: issueHistoryBody(history),
-                size: 'modal-lg'
-            });
         } catch {
-            // 錯誤已由 api.js 顯示
+            return;   // 錯誤已由 api.js 顯示
         } finally {
-            restore();
+            restore();   // 先還原再開視窗：停用中的按鈕留不住焦點，視窗關閉後就回不來
         }
+        showDetailModal({
+            title: `先前處理（${issue.sourceEventLabel}）`,
+            body: issueHistoryBody(history),
+            size: 'modal-lg'
+        });
     });
 
     return trigger;
@@ -1299,7 +1302,6 @@ function changeScope(newScope) {
     renderIssues(currentDetail);
     renderSeverityFilter(currentDetail);
     renderScopeFilter(currentDetail);
-    updateIssueOptions(visibleTopIssues());
 }
 
 /**
@@ -1365,8 +1367,7 @@ function renderSeverityFilter(detail) {
             // 顯示範圍下拉的數量是「嚴重度篩選後」的數量（§8），改嚴重度就要重算，
             // 否則下拉會停在舊數字、與實際看到的列數對不起來
             renderScopeFilter(currentDetail);
-            updateIssueOptions(visibleTopIssues());
-        });
+                });
         container.appendChild(btn);
     }
 }
@@ -1520,7 +1521,7 @@ function renderIssues(detail) {
     }
 
     // 下鑽進來時直接捲到命中的第一個類別分節
-    container.querySelector('.lf-issue-group--hit')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    scrollToElement(container.querySelector('.lf-issue-group--hit'));
 }
 
 /**
@@ -1590,11 +1591,12 @@ function issueCell(issue) {
         wrap.appendChild(collapsibleText(text));
     }
 
-    // 時段是這一組事件在當日最早到最晚出現的時間（不是來源提供的時間）——口徑放在 title，來源實際時間在佐證的來源觀測區
+    // 時段是這一組事件在當日最早到最晚出現的時間（不是來源提供的時間）——直接寫出口徑，觸控裝置才看得到；來源實際時間在佐證的來源觀測區
     const period = document.createElement('span');
     period.className = 'text-nowrap';
-    period.textContent = `${issue.firstSeen}–${issue.lastSeen}`;
-    period.title = '這組事件當天最早與最晚出現的時間；來源實際提供的時間請看佐證裡的來源觀測';
+    period.textContent = issue.firstSeen === issue.lastSeen
+        ? `出現於 ${issue.firstSeen}`
+        : `最早 ${issue.firstSeen}、最晚 ${issue.lastSeen}`;
     const meta = metaLine([
         `${formatNumber(issue.count)} 次`,
         period,
@@ -2373,9 +2375,8 @@ function scrollToCategory(category) {
         return;
     }
 
-    section.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    section.classList.add('lf-issue-group--flash');
-    setTimeout(() => section.classList.remove('lf-issue-group--flash'), 1200);
+    scrollToElement(section);
+    flash(section.querySelector('.lf-issue-group__header'));   // 整節的內框會被標題與表格的底色蓋住
 }
 
 /**

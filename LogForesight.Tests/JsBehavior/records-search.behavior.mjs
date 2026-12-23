@@ -50,6 +50,7 @@ function makeContext() {
         const renderActiveConditions = () => {};
         const render = () => onRender(currentView, lastResult);
         const searchGuard = createSeqGuard();
+        const aiPage = null;
         ${extractFunction('async function search')}
         return { search, setView: v => { currentView = v; }, getResult: () => lastResult };
     `);
@@ -109,9 +110,9 @@ function makeAiContext() {
     dom.byId.set('btn-ai-summary', button);
     const pending = [];
     const state = { restored: 0, toasts: [] };
-    const api = { get: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })) };
+    const api = { get: (url, options) => new Promise((resolve, reject) => pending.push({ url, options, resolve, reject })) };
     const loc = { search: '?q=1' };
-    const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', `
+    const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', 'fadeIn', `
         const showRangeProblem = () => null;
         ${extractFunction('function showAiSummaryNotice')}
         ${extractFunction('async function runAiSummary')}
@@ -120,7 +121,8 @@ function makeAiContext() {
     const { runAiSummary } = factory(api, globalThis.document, loc,
         () => () => { state.restored++; },
         (message) => state.toasts.push(message),
-        (box, text) => { box.textContent = text; });
+        (box, text) => { box.textContent = text; },
+        () => {});
     const boxes = () => area.children.filter(c => c.className.includes('alert'));
     const notices = () => area.children.filter(c => c.getAttribute('data-role') === 'ai-summary-notice');
     return { runAiSummary, area, pending, state, loc, boxes, notices };
@@ -248,6 +250,7 @@ const cases = {
         ctx.pending[0].resolve({ text: '別組條件的歸納' });
         await run;
         assert.equal(ctx.pending.length, 1, '必須真的送出請求');
+        assert(ctx.pending[0].options.timeoutMs >= 120000, '先做一次同清單的彙總再等 AI，逾時不能比清單短');
         assert.equal(ctx.area.children.length, 0, '過期的歸納不得寫進摘要區');
         assert.equal(ctx.state.toasts.length, 0);
         assert.equal(ctx.state.restored, 1, '按鈕仍要還原');

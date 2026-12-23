@@ -232,6 +232,27 @@ const cases = {
         assert.equal(cache('SummaryCache'), '儀表板與報表摘要');
         assert.equal(cache('其他'), '其他');
     },
+    // 詢問 AI 的計數接在「AI 服務連線」後面；後端沒帶時整組不顯示
+    backgroundShowsAiQuestionCounts() {
+        const source = read('pages/health.js');
+        const tables = [];
+        const names = ['renderBackgroundJobs', 'jobStateText', 'aiProbeStatusText', 'aiQuestionRows'];
+        const render = new Function('document', 'renderTable', 'formatNumber', 'cryptoStatus', 'mailLedgerNotice',
+            `${names.map(n => extractFunction(source, `function ${n}(`)).join('\n')}\nreturn renderBackgroundJobs;`)(
+            { getElementById: () => ({ appendChild() {} }) }, (host, spec) => tables.push(spec),
+            v => Number(v).toLocaleString('en-US'), () => '正常', () => null);
+
+        render({ aiQuestions: { asked: 1200, queued: 4, rejectedFull: 2, failed: 1, within15Seconds: 1190, within30Seconds: 7, over30Seconds: 2 } });
+        const rows = tables[0].rows;
+        const at = rows.findIndex(r => r.item === 'AI 服務連線');
+        assert.deepEqual(rows.slice(at + 1, at + 3).map(r => [r.item, r.status]), [
+            ['詢問 AI（站台啟動後）', '問了 1,200 題，其中排過隊 4 題、失敗 1 題；另有 2 次因人多被拒'],
+            ['詢問 AI 的回覆時間', '15 秒內 1,190 題、15～30 秒 7 題、超過 30 秒 2 題']
+        ]);
+
+        render({});
+        assert.ok(!tables[1].rows.some(r => r.item.startsWith('詢問 AI')));
+    },
     // C14-a：需要注意 → 一則警告＋逐項原因（每項一行，文字原樣）
     overallShowsStatusAndReasons() {
         const { render, host } = overallEnv();

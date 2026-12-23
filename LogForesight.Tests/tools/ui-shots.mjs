@@ -48,6 +48,11 @@
 //   { type: ["選擇器", "文字"] }                     設定輸入欄的值並觸發 input／change
 //   { select: ["選擇器", "值或顯示文字"] }           下拉選值：先比 option 的 value、再比顯示文字；下拉或選項不存在都是失敗
 //
+// 過程動畫：情境標 "motion": true 時不模擬「減少動態」，並先當作使用者已操作過頁面。步驟之間會等頁面靜止，要量動畫途中的狀態，
+//   在同一個 evalAssert 內觸發並取樣（可回傳 Promise），例如點擊後立刻讀 document.getAnimations()。
+//   "untouched": true                                量「還沒操作過」的頁面（進頁時不該自己動）
+//   { media: "print" }                               中途切成列印樣式：量開著的頁面拿去印時的樣子
+//
 // 全域斷言（每個情境都跑）：tools/ui-global-asserts.json（[{ name, body }]，body 同 evalAssert 的函式本體），
 //   在頁面載入完成後與情境步驟跑完後各執行一次，失敗計入 assert 項（不另增量測項）。
 //   --global <檔案> 改用別的清單；--no-global 不跑。
@@ -114,13 +119,16 @@ function parseArgs(list) {
 
 async function launchBrowser() {
     const profile = mkdtempSync(join(tmpdir(), 'lf-edge-'));
-    const port = 9300 + Math.floor(Math.random() * 500);
-    const proc = spawn(edgePath, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+    const proc = spawn(edgePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
         '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--disable-component-extensions-with-background-pages', '--hide-scrollbars', '--force-color-profile=srgb',
         '--font-render-hinting=none', 'about:blank'], { stdio: 'ignore' });
     let page;
     for (let i = 0; i < 100 && !page; i++) {
-        try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page'); } catch { /* 還沒起來 */ }
+        // 連接埠由瀏覽器自己挑、寫在自己的設定檔目錄：自己猜號碼會撞上別人開著的瀏覽器，連進去操作到別人的分頁
+        try {
+            const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+            page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page');
+        } catch { /* 還沒起來 */ }
         if (!page) await sleep(200);
     }
     if (!page) throw new Error('Edge 沒有在 20 秒內開出可連線的分頁，確認 --edge 路徑');
@@ -144,6 +152,11 @@ async function launchBrowser() {
         const id = ++seq;
         pending.set(id, { resolve, reject });
         ws.send(JSON.stringify({ id, method, params }));
+    });
+    // 情境動過表單後離開，瀏覽器會跳「有未儲存變更」的原生確認框；沒有人按的話，下一次換頁就永遠等不到回應
+    listeners.add(msg => {
+        if (msg.method !== 'Page.javascriptDialogOpening') return;
+        send('Page.handleJavaScriptDialog', { accept: msg.params.type === 'beforeunload' }).catch(() => { });
     });
     const close = () => {
         try { ws.close(); } catch { /* 已關 */ }
@@ -351,11 +364,19 @@ function marksSelectors(steps, current) {
     return list[list.length - 1].markRect;
 }
 
-async function runSteps(browser, steps, inflight, width, patchScripts) {
+/** 按一下不影響內容的鍵：頁面在使用者操作過之後才加過渡（core/motion.js），元素的 click() 不算操作 */
+async function touchPage(browser) {
+    for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+}
+
+async function runSteps(browser, scenario, inflight, width, patchScripts) {
     const failures = [];
+    const steps = scenario.steps || [];
+    const acts = scenario.motion && !scenario.untouched;
+    if (acts) await touchPage(browser);
     let marked = null;
     let marks = null;
-    for (const step of steps || []) {
+    for (const step of steps) {
         if (step.click) {
             // scrollIntoView 只在元素不在視窗內時才捲，避免「量捲動是否跳動」的情境被工具自己捲動
             const ok = await evaluate(browser, `(() => { const el = document.querySelector(${JSON.stringify(step.click)}); if (!el) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; })()`);
@@ -397,7 +418,8 @@ async function runSteps(browser, steps, inflight, width, patchScripts) {
             const keys = { Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Escape: { code: 'Escape', keyCode: 27 }, ArrowDown: { code: 'ArrowDown', keyCode: 40 }, ArrowUp: { code: 'ArrowUp', keyCode: 38 }, Tab: { code: 'Tab', keyCode: 9 }, ' ': { code: 'Space', keyCode: 32, text: ' ' } };
             const k = keys[step.key];
             if (!k) { failures.push(`不支援的按鍵：${step.key}`); continue; }
-            const base = { key: step.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode };
+            // 不帶 nativeVirtualKeyCode：這裡的鍵碼是 Windows 的，macOS 的 Chrome 會當成別的快捷鍵，開出新分頁把受測頁蓋到背景
+            const base = { key: step.key, code: k.code, windowsVirtualKeyCode: k.keyCode };
             await browser.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, ...(k.text ? { text: k.text } : {}) });
             await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
             await sleep(300);
@@ -427,6 +449,8 @@ async function runSteps(browser, steps, inflight, width, patchScripts) {
         } else if (step.beforeUnload !== undefined) {
             const prevented = await evaluate(browser, `(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()`);
             if (prevented !== step.beforeUnload) failures.push(`${width}px：離開頁面提醒預期${step.beforeUnload ? '啟動' : '不啟動'}，實際${prevented ? '啟動' : '未啟動'}`);
+        } else if (step.media !== undefined) {
+            await browser.send('Emulation.setEmulatedMedia', { media: step.media, features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }] });
         } else if (step.wait) {
             await sleep(Number(step.wait));
         } else if (step.faultApi) {
@@ -443,6 +467,7 @@ async function runSteps(browser, steps, inflight, width, patchScripts) {
             await browser.send('Page.reload', {});
             await sleep(300);
             await settle(browser, inflight);
+            if (acts) await touchPage(browser);
         } else if (step.markRect) {
             marks = await evaluate(browser, `(${measureRects.toString()})(${JSON.stringify(step.markRect)})`);
             const missing = step.markRect.filter((sel, i) => marks[i] === null);
@@ -501,6 +526,8 @@ async function runScenario(browser, scenario, cell, state) {
             if (status >= 400 && !allowed) errors.push(`HTTP ${status}：${msg.params.response.url.replace(base, '')}`);
         } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
             errors.push(`console.error：${msg.params.args.map(a => a.value ?? a.description ?? '').join(' ').slice(0, 300)}`);
+        } else if (msg.method === 'Page.javascriptDialogOpening' && msg.params.type !== 'beforeunload') {
+            errors.push(`跳出瀏覽器原生對話框：${msg.params.message.slice(0, 200)}`);
         } else if (msg.method === 'Runtime.exceptionThrown') {
             errors.push(`未攔截例外：${(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text || '').slice(0, 300)}`);
         } else if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error' && msg.params.entry.source !== 'network'
@@ -514,7 +541,8 @@ async function runScenario(browser, scenario, cell, state) {
         await browser.send('Emulation.setDeviceMetricsOverride', { width, height: viewportHeight, deviceScaleFactor: 1, mobile: false });
         await browser.send('Emulation.setEmulatedMedia', {
             media: scenario.media === 'print' ? 'print' : '',
-            features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+            // 預設量終點狀態；標了 motion 的情境看得到過程動畫
+            features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }]
         });
         await evaluate(browser, `localStorage.setItem('lf.fontScale', ${JSON.stringify(scale)}); true`);
         // 網址帶 #片段且與目前頁完全相同時（同一情境換寬度），瀏覽器把導覽當成同文件內跳轉、不重新載入，
@@ -530,7 +558,7 @@ async function runScenario(browser, scenario, cell, state) {
         let assertFailures;
         try {
             const beforeSteps = await runGlobalAsserts(browser, width, '載入後');
-            assertFailures = [...beforeSteps, ...await runSteps(browser, scenario.steps, state.inflight, width, patchScripts)];
+            assertFailures = [...beforeSteps, ...await runSteps(browser, scenario, state.inflight, width, patchScripts)];
             if (scenario.steps?.length) assertFailures.push(...await runGlobalAsserts(browser, width, '步驟後'));
         } finally {
             // 登記在新文件的 fetch 覆蓋只屬於這個情境，之後的情境不能沿用

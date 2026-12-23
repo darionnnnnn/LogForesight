@@ -89,7 +89,7 @@ public class RunExportControllerTests : IDisposable
         Assert.Contains("\"Bytes\":", entry.DetailJson);
         Assert.Contains("\"host\":2", entry.DetailJson);
         Assert.DoesNotContain("SRV-ORIGINAL", entry.DetailJson + entry.Summary);
-        Assert.True(AuditQueryService.ActionNamesForTest.ContainsKey(AuditActions.RunDiagnosticsExport));
+        Assert.True(AuditQueryService.ActionNameMap.ContainsKey(AuditActions.RunDiagnosticsExport));
     }
 
     [Fact]

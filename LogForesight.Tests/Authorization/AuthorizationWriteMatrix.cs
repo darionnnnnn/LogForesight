@@ -1,5 +1,9 @@
 using System.Net;
+using LogForesight.Core.Analysis;
 using LogForesight.Core.Models;
+using LogForesight.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
 
 namespace LogForesight.Tests.Authorization;
 
@@ -72,6 +76,8 @@ public sealed record WriteRow
 
 public static class WriteMatrix
 {
+    private static readonly (string, string)[] AskCases = { ("A受限", "H1"), ("A受限", "H2") };
+
     private static readonly (string, string)[] AOnHosts =
         { ("A受限", "H1"), ("A受限", "H2"), ("A受限", "H3"), ("A受限", "H4") };
 
@@ -328,23 +334,24 @@ public static class WriteMatrix
         ForbiddenHosts = new[] { 1, 2, 3, 4 }
     };
 
-    private static WritePlan ChatPlan(WriteCtx c)
+    private static WritePlan AskPlan(WriteCtx c)
     {
+        // 前一個案例的題目在背景執行，且會因 AI 連不上而開啟全站冷卻：等它結束並解除，這一題才走得到備料的授權
+        var queue = c.Fx.Services.GetRequiredService<AiQuestionQueue>();
+        Assert.True(SpinWait.SpinUntil(() => queue.ActiveCount == 0, TimeSpan.FromSeconds(30)), "前一題沒有結束");
+        c.Fx.Services.GetRequiredService<IAiRequestGate>().ReportSuccess();
+
         var h = c.Host;
-        var own = c.Identity.VisOf(h.N) == Visibility.Full;
         return new WritePlan
         {
             Method = HttpMethod.Post,
-            Url = "/api/ai/chat",
+            Url = "/api/ai/questions",
             Body = new
             {
-                hostId = h.Id,
-                date = c.Day,
-                issueKey = "",
+                mode = "page", page = "record-detail", query = $"hostId={h.Id}&date={c.Day}", focusKeys = Array.Empty<string>(),
                 messages = new[] { new { role = "user", content = "請說明這一天的狀況" } }
             },
-            // AI 指向一個接受連線即關閉的埠：自己的主機不要求寫入、也不檢查狀態碼（失敗時回 200＋data:null 或錯誤信封都可）
-            Expect = own ? WriteExpect.OkNoWrite : WriteExpect.Reject,
+            Expect = c.Identity.VisOf(h.N) == Visibility.Full ? WriteExpect.OkNoWrite : WriteExpect.Reject,
             Snapshot = c.Probe.Global,
             ForbiddenHosts = Unauthorized(c.Identity)
         };
@@ -397,7 +404,8 @@ public static class WriteMatrix
         new() { Key = "PUT /api/work-orders/{id:long}/due-date", Cases = AOnOrders, Plan = DueDatePlan },
         new() { Key = "POST /api/work-orders/{id:long}/seen", Cases = AOnOrders.Take(2).ToArray(), Plan = SeenPlan },
         new() { Key = "POST /api/ai/tidy-note", Cases = new[] { ("A受限", "-") }, Plan = TidyNotePlan },
-        new() { Key = "POST /api/ai/chat", Cases = AOnHosts, Plan = ChatPlan },
+        // 每題都扣本人的節流額度（每分鐘 6 次），各身分只取看得到與看不到的主機各一
+        new() { Key = "POST /api/ai/questions", Cases = AskCases, Plan = AskPlan },
         new() { Key = "PUT /api/me/setup-guide", Cases = new[] { ("A受限", "self") }, Plan = SetupGuidePlan },
         new() { Key = "PUT /api/me/note-phrases", Cases = new[] { ("A受限", "self") }, Plan = NotePhrasesPlan },
     };

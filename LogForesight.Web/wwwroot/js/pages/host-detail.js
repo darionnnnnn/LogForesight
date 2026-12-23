@@ -476,7 +476,7 @@ function occurrenceDetailPanel(signature) {
     }
 
     async function fetchAndRender() {
-        renderSpinner(container, '載入中…');
+        renderSpinner(container);
 
         try {
             const params = new URLSearchParams({ source: signature.source, eventId: String(signature.eventId), days: String(currentDays) });

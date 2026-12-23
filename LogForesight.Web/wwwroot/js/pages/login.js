@@ -5,12 +5,14 @@
 
 import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
+import { reveal } from '../core/motion.js';
 import { withBusy } from '../core/ui.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { initBrandAlign } from '../core/brand-align.js';
 import { isSafeReturnUrl } from '../core/safe-return-url.js';
 import { statusNote } from '../core/elements.js';
 import { takeSessionNotice } from '../core/session-notice.js';
+import { clearAllConversations } from '../core/ai-assistant-store.js';
 
 const form = document.getElementById('lf-login-form');
 const accountInput = document.getElementById('account');
@@ -73,11 +75,11 @@ form.addEventListener('submit', async event => {
 
 function showError(message) {
     errorBox.textContent = message;
-    errorBox.classList.remove('d-none');
+    reveal(errorBox, true);
 }
 
 function hideError() {
-    errorBox.classList.add('d-none');
+    reveal(errorBox, false);
 }
 
 /** 被踢回登入頁的原因（api.js 轉址前記下）：顯示一次，textContent 出口 */
@@ -86,6 +88,8 @@ function showSessionNotice() {
     if (message) form.before(statusNote('info', message));
 }
 
+// 登出、閒置逾時、換帳號都會經過登入頁：上一位使用者與 AI 的對話只在這裡清一次
+clearAllConversations();
 showSessionNotice();
 init();
 

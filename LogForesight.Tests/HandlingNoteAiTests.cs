@@ -176,7 +176,7 @@ public class HandlingNoteAiTests
 
     private static AiController CreateController(IWebAiService ai, ICurrentUser user, IAuditService audit, ManualAiThrottle throttle) =>
         // 與 tidy-note 無關的相依不會被觸及，傳 null 即可
-        new(null!, null!, null!, null!, null!, null!,
+        new(null!, null!, null!, null!, null!,
             new HandlingNoteAiService(ai), throttle, new AutoAiThrottle(), user, audit, new FakeSystemSettingsStore(), new AiAnalysisRunState());
 
     [Fact]

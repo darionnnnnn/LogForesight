@@ -15,6 +15,7 @@ import {
     scopeAvailability, ordersAvailability, coerceOrders, validateTriage, buildTriagePlan, triageSummary, applyTriage
 } from '../core/hide-triage.js';
 import { loadActiveOrders } from './issue-mute-modal.js';
+import { reveal } from '../core/motion.js';
 
 /** 暫時的天數選項（預設 7 天）；後端上限 365 */
 const DAY_CHOICES = [1, 7, 30, 90, 180, 365];
@@ -284,10 +285,10 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         if (!scopeAvailability(answers.scope, ctx).available) answers.scope = 'site';
         answers.orders = coerceOrders(answers, ctx);
         duration.sync(answers.duration);
-        daysWrap.classList.toggle('d-none', answers.duration !== 'temporary');
+        reveal(daysWrap, answers.duration === 'temporary');
         scope.sync(answers.scope, value => scopeAvailability(value, ctx));
-        groupWrap.classList.toggle('d-none', answers.scope !== 'group');
-        hostWrap.classList.toggle('d-none', answers.scope !== 'host');
+        reveal(groupWrap, answers.scope === 'group');
+        reveal(hostWrap, answers.scope === 'host');
         if (answers.scope === 'group') ensureGroups();
         if (answers.scope === 'host' && !hostWidget) {
             hostWidget = searchableHostSelect({
@@ -299,7 +300,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         if (active.orders > 0) {
             orders.sync(answers.orders, value => ordersAvailability(value, answers, ctx));
         }
-        conclusion.element.classList.toggle('d-none', !(answers.scope === 'site' && answers.duration === 'permanent'));
+        reveal(conclusion.element, answers.scope === 'site' && answers.duration === 'permanent');
         conclusion.sync(params.conclusion);
         renderSummary();
     }

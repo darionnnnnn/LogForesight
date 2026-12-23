@@ -32,6 +32,7 @@ import { formatDate, formatDateTime, statusBadge, workOrderClosedReasonText, ori
 import { openWorkOrderReplyModal, toastReplyResult, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, hostsPhrase, caseIdsDraftKey } from './issue-status-reply.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { copyText } from '../core/clipboard.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage } from './hide-triage-panel.js';
 import { guidancePanel, sampleMessagesPanel, issueShortcuts, adminCloseScopeOptions, defaultAdminCloseScope } from './work-order-reference.js';
@@ -1385,6 +1386,8 @@ async function loadAll() {
         renderActions(detail, user);
         renderMembers(members);
         renderTimeline(timeline);
+        // 看得到這張單才能問；沒有權限的人停在上面的 403 說明
+        registerAiPage({ getQuery: () => `id=${workOrderId}`, askPage: true, placeholder: '想問某一台時，把主機名稱寫進來' });
     } catch (error) {
         if (error?.status === 403) {
             renderError(headerContainer, { message: error.message || '您沒有權限檢視這張交辦單。' });

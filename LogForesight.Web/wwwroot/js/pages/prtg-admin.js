@@ -7,6 +7,7 @@ import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { safeSession } from '../core/storage.js';
+import { fadeIn, flash, reveal, scrollToElement } from '../core/motion.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 import { rangeProblem } from '../core/date-range.js';
 import {
@@ -390,6 +391,7 @@ function renderSelectedBackfillPreview(preview) {
     note.textContent = preview.hasTargets ? (preview.message || '檢查範圍後，按「確認並開始補值」才會送出請求。') : (preview.message || '此範圍沒有可補值目標，不會啟動回填。');
     box.appendChild(note);
     root.appendChild(box);
+    fadeIn(box);
     document.getElementById('prtg-selected-backfill-start').disabled = !preview.hasTargets;
 }
 
@@ -660,16 +662,16 @@ function syncPrtgAuthFields() {
     const passhashFields = document.getElementById('prtg-auth-passhash-fields');
 
     if (usernameField) {
-        usernameField.classList.toggle('d-none', authMode === 'token');
+        reveal(usernameField, authMode !== 'token');
     }
     if (tokenFields) {
-        tokenFields.classList.toggle('d-none', authMode !== 'token');
+        reveal(tokenFields, authMode === 'token');
     }
     if (passwordFields) {
-        passwordFields.classList.toggle('d-none', authMode !== 'password');
+        reveal(passwordFields, authMode === 'password');
     }
     if (passhashFields) {
-        passhashFields.classList.toggle('d-none', authMode !== 'passhash');
+        reveal(passhashFields, authMode === 'passhash');
     }
 
     const clearHidden = (inputId, checkboxId) => {
@@ -1631,8 +1633,7 @@ function revealPinnedUnmatchedHost(hostId, items) {
     if (items.length === 0 || items[0].hostId !== hostId) return;
     const row = document.getElementById('prtg-unmatched-table')?.querySelector('tbody tr');
     if (!row) return;
-    row.classList.add('lf-focus-flash');
-    setTimeout(() => row.classList.remove('lf-focus-flash'), 1500);
+    flash(row);
 }
 
 /** 鏡像清單表格的載入中佔位：spinner 置中，等待樣式與全站其他區塊一致（ui.js 的 renderSpinner） */
@@ -1755,7 +1756,7 @@ function renderUnmappedHosts(items) {
                         link.textContent = '到衝突清單處理';
                         link.addEventListener('click', () => {
                             const target = document.getElementById('prtg-conflicts-section');
-                            target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            scrollToElement(target, { block: 'nearest' });
                         });
                         box.appendChild(link);
                     }
@@ -2032,7 +2033,7 @@ async function searchPrtgDevicesForHost() {
     hostAssignSelectedObjid = null;
     document.getElementById('prtg-host-assign-submit').disabled = true;
     moreEl.classList.add('d-none');
-    renderSpinner(box, '載入中…');
+    renderSpinner(box);
     try {
         const res = await api.get(`/api/admin/settings/prtg-devices/search?q=${encodeURIComponent(q)}`, { silent: true });
         if (!hostAssignSearchGuard.isCurrent(seq)) return;
@@ -3164,7 +3165,7 @@ function bindUnmatchedControls() {
 
     const jumpToUnmatched = () => {
         ensureExpanded();
-        section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        scrollToElement(section, { block: 'nearest' });
         section.focus();
     };
     if (section) jumpToUnmatchedSection = jumpToUnmatched;

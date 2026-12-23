@@ -70,6 +70,12 @@
                             <div class="form-text">建立後不可修改。</div>
                         </div>
 
+                        <div class="col-md-6" id="user-display-name-group">
+                            <label for="user-display-name" class="form-label">顯示名稱</label>
+                            <input type="text" class="form-control" id="user-display-name" />
+                        </div>
+
+                        @* 多筆的帳號欄排在這一列最後：切換時它自己佔一行，不會把並排的兩欄拆成兩行、版面先撐開再彈回 *@
                         <div class="col-12 d-none" id="user-account-batch-group">
                             <label for="user-accounts-batch" class="form-label">帳號 <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
@@ -77,11 +83,6 @@
                                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                             </button>
                             <textarea class="form-control" id="user-accounts-batch" rows="6" placeholder="一行一個帳號，也接受逗號分隔&#10;DOMAIN\user1&#10;DOMAIN\user2"></textarea>
-                        </div>
-
-                        <div class="col-md-6" id="user-display-name-group">
-                            <label for="user-display-name" class="form-label">顯示名稱</label>
-                            <input type="text" class="form-control" id="user-display-name" />
                         </div>
                     </div>
 

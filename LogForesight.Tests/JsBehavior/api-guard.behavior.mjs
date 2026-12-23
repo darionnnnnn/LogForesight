@@ -98,10 +98,10 @@ function makeLayoutInit(getUser) {
     dom.byId.set('lf-nav', nav);
     const noop = () => { };
     const factory = new Function('document', 'button', 'getCurrentUser', 'renderNav', 'checkSetupReturnParam', 'renderCurrentUser',
-        'initHostQuickSearch', 'bindLogout', 'initHelpPopovers', 'startRunActivityPolling', 'loadHealthBanner', 'loadSetupGuide',
+        'initHostQuickSearch', 'bindLogout', 'initHelpPopovers', 'startRunActivityPolling', 'loadHealthBanner', 'loadSetupGuide', 'initAiAssistant',
         `${extract('async function init(')}\n${extract('function renderNavFailure(')}\nreturn init;`);
     const init = factory(document, ui.button, getUser, () => { const link = dom.newElement('a'); link.textContent = '總覽儀表板'; nav.appendChild(link); },
-        noop, noop, noop, noop, noop, noop, noop, noop);
+        noop, noop, noop, noop, noop, noop, noop, noop, noop);
     return { init, nav };
 }
 

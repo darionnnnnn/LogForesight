@@ -512,9 +512,13 @@ public static class KnownIssueCatalog
     ///   (a) EventNamePattern 非空且命中該事件的正規化事件名
     ///   (b) ProgramPattern 非空且命中 program，且 MessagePatterns 為空或其中任一子字串命中訊息
     /// </summary>
-    public static KnownIssueRule? FindLinuxRule(string program, string? eventName, string message)
+    public static KnownIssueRule? FindLinuxRule(string program, string? eventName, string message) =>
+        FindLinuxRule(Rules, program, eventName, message);
+
+    /// <summary>同上，但比對對象由呼叫端提供；理由同 <see cref="FindRule(IReadOnlyList{KnownIssueRule}, string, int)"/></summary>
+    public static KnownIssueRule? FindLinuxRule(IReadOnlyList<KnownIssueRule> rules, string program, string? eventName, string message)
     {
-        foreach (var rule in Rules)
+        foreach (var rule in rules)
         {
             if (rule.Platform != "linux" || !rule.Enabled)
             {

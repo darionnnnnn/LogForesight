@@ -10,6 +10,7 @@
  * 文字一律走 textContent，外部字串不會被解析成 HTML。
  */
 import { icon } from './ui.js';
+import { reveal } from './motion.js';
 
 let disclosureSeq = 0;
 
@@ -41,16 +42,14 @@ export function disclosure(label, target, { expanded = false, onToggle, manageTa
     }
 
     let open = expanded;
-    const apply = () => {
-        button.setAttribute('aria-expanded', String(open));
-        if (target && manageTarget) target.classList.toggle('d-none', !open);
-    };
-    apply();
+    button.setAttribute('aria-expanded', String(open));
+    if (target && manageTarget) target.classList.toggle('d-none', !open);
 
     button.addEventListener('click', event => {
         event.stopPropagation();
         open = !open;
-        apply();
+        button.setAttribute('aria-expanded', String(open));
+        if (manageTarget) reveal(target, open);
         onToggle?.(open);
     });
     return button;
@@ -59,15 +58,16 @@ export function disclosure(label, target, { expanded = false, onToggle, manageTa
 /**
  * 工具列的次要條件：不常用的篩選收進 target，按鈕標籤後接已套用的條件數（0 個時只寫標籤）。
  * countApplied() 回傳目前已套用幾個條件；條件變動後呼叫回傳的 refresh() 更新標籤。
- * 進頁時已有套用中的條件（下鑽連結帶進來）就預設展開，看得到是哪些條件在作用。
+ * 條件不是在這裡填的（下鑽連結帶進來，或由對話整組套用而傳 expand）時展開，看得到是哪些條件在作用。
  */
 export function filterDisclosure(target, countApplied, { label = '更多條件', className = '' } = {}) {
     const button = disclosure(label, target, { expanded: countApplied() > 0, className });
     target.classList.remove('lf-disclosure-target');   // 篩選欄位不是內容：收合時列印不印出
     const text = button.querySelector('.lf-disclosure__label');
-    const refresh = () => {
+    const refresh = ({ expand = false } = {}) => {
         const count = countApplied();
         text.textContent = count > 0 ? `${label} ${count}` : label;
+        if (expand && count > 0 && button.getAttribute('aria-expanded') === 'false') button.click();
     };
     refresh();
     return { button, refresh };

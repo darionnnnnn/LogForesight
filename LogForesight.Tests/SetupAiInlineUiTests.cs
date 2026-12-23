@@ -160,6 +160,7 @@ function createMockForm() {
 }
 
 const CLOUD_AI_DECLARATION = '雲端聲明';
+const reveal = (target, show) => show ? target.classList.remove('d-none') : target.classList.add('d-none');
 " + @"function updateAiProviderView(form, provider, { hasApiKey = false, declaration = '' } = {}) " + updateBody + @"
 
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };

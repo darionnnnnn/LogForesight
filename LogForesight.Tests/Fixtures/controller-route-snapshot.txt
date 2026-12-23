@@ -135,9 +135,11 @@ GET	/api/admin/users/{userId:long}/detail	C=Maintain;A=-	-	-	-	AdminController
 PUT	/api/admin/users/{userId:long}/dispatch-paused	C=Maintain;A=-	-	-	-	AdminController
 PUT	/api/admin/users/{userId:long}/groups	C=Maintain;A=-	-	-	-	AdminController
 GET	/api/admin/users/{userId:long}/visible-hosts	C=Maintain;A=-	-	-	-	AdminController
-POST	/api/ai/chat	C=-;A=-	-	-	skipbump	AiController
 GET	/api/ai/interpret-issue	C=-;A=-	-	-	-	AiController
 GET	/api/ai/query-summary	C=-;A=-	-	-	-	AiController
+POST	/api/ai/questions	C=-;A=-	-	-	skipbump	AiQuestionsController
+DELETE	/api/ai/questions/{id}	C=-;A=-	-	-	skipbump	AiQuestionsController
+GET	/api/ai/questions/{id}	C=-;A=-	-	-	-	AiQuestionsController
 GET	/api/ai/status	C=-;A=-	-	-	-	AiController
 POST	/api/ai/tidy-note	C=-;A=Handle	-	-	skipbump	AiController
 GET	/api/ai/today-focus	C=-;A=-	-	-	-	AiController
@@ -163,8 +165,6 @@ GET	/api/health/freshness	C=-;A=-	-	-	-	HealthController
 POST	/api/health/freshness-ack	C=-;A=Maintain	-	-	-	HealthController
 GET	/api/health/login-throttle	C=-;A=Maintain	-	-	-	HealthController
 DELETE	/api/health/login-throttle/{key}	C=-;A=Maintain	-	-	-	HealthController
-POST	/api/help/ask	C=-;A=Maintain	-	-	skipbump	HelpController
-GET	/api/help/ask-available	C=-;A=-	-	-	-	HelpController
 GET	/api/help/manual	C=-;A=-	-	-	-	HelpController
 GET	/api/host-detail/{hostId:long}	C=-;A=-	-	-	-	HostDetailController
 GET	/api/host-detail/{hostId:long}/issues	C=-;A=-	-	-	-	HostDetailController
@@ -222,6 +222,7 @@ GET	/api/reports/export/{table}	C=-;A=-	-	-	-	ReportsController
 GET	/api/reports/summary	C=-;A=-	-	-	-	ReportsController
 GET	/api/rules	C=Maintain;A=-	-	-	-	RulesController
 POST	/api/rules	C=Maintain;A=-	-	-	-	RulesController
+POST	/api/rules/ai-draft	C=Maintain;A=-	-	-	skipbump	RulesController
 POST	/api/rules/disk-trend-preview	C=Maintain;A=-	-	-	skipbump	RulesController
 POST	/api/rules/import-apply	C=Maintain;A=-	-	-	-	RulesController
 GET	/api/rules/import-preview	C=Maintain;A=-	-	-	-	RulesController

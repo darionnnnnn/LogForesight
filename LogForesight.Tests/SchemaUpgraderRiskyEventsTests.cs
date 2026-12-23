@@ -41,7 +41,7 @@ public class SchemaUpgraderRiskyEventsTests : IDisposable
             new() { HostId = 1, Date = date, LogName = "System", Source = "disk", EventId = 153, Message = "msg", EventTime = date }
         });
 
-        var result = store.Query(1, date, "disk", 153, 20);
+        var result = store.Query(1, date, "disk", 153, null, 20);
         Assert.Single(result);
         Assert.Equal("msg", result[0].Message);
     }
@@ -90,7 +90,7 @@ public class SchemaUpgraderRiskyEventsTests : IDisposable
         {
             new() { HostId = 1, Date = date, LogName = "System", Source = "disk", EventId = 153, Message = "m", EventTime = date, RuleId = longId }
         });
-        var result = store.Query(1, date, "disk", 153, 20);
+        var result = store.Query(1, date, "disk", 153, null, 20);
         Assert.Single(result);
         Assert.Equal(100, result[0].RuleId!.Length);
     }

@@ -27,7 +27,7 @@ public sealed class AuditActionNamesTests
     [Fact]
     public void 每個動作常數都有中文名()
     {
-        var names = AuditQueryService.ActionNamesForTest;
+        var names = AuditQueryService.ActionNameMap;
         var missing = ActionConstants().Where(c => !names.ContainsKey(c.Value)).Select(c => $"{c.Name} = \"{c.Value}\"").ToList();
         Assert.True(missing.Count == 0, "下列 AuditActions 常數沒有在 AuditQueryService 對照表補中文名：\n" + string.Join("\n", missing));
     }
@@ -36,7 +36,7 @@ public sealed class AuditActionNamesTests
     public void 對照表每個鍵都對應一個動作常數()
     {
         var values = ActionConstants().Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
-        var orphans = AuditQueryService.ActionNamesForTest.Keys.Where(k => !values.Contains(k)).OrderBy(k => k).ToList();
+        var orphans = AuditQueryService.ActionNameMap.Keys.Where(k => !values.Contains(k)).OrderBy(k => k).ToList();
         Assert.True(orphans.Count == 0, "下列對照表的鍵不是任何 AuditActions 動作常數的值：\n" + string.Join("\n", orphans));
     }
 
@@ -47,13 +47,13 @@ public sealed class AuditActionNamesTests
         Assert.True(constants.Count > 50, "反射抓到的動作常數數量異常偏少，掃描條件可能壞了");
         var duplicates = constants.GroupBy(c => c.Value).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
         Assert.Empty(duplicates);
-        Assert.All(AuditQueryService.ActionNamesForTest.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
+        Assert.All(AuditQueryService.ActionNameMap.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
     }
 
     [Fact]
     public void 權限不足動作常數是access_denied()
     {
         Assert.Equal("access_denied", AuditActions.AccessDenied);
-        Assert.Equal("權限不足被拒", AuditQueryService.ActionNamesForTest[AuditActions.AccessDenied]);
+        Assert.Equal("權限不足被拒", AuditQueryService.ActionNameMap[AuditActions.AccessDenied]);
     }
 }

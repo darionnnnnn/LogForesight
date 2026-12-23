@@ -35,7 +35,7 @@ public sealed class RiskyEventSourceKeyTests : IDisposable
             Assert.Equal(WorkOrderIssueKey.SourceKeyOf("évent"), row.SourceKey);
         }
 
-        var result = store.Query(1, Date, "ÉVENT", 7, maxResults: 20);
+        var result = store.Query(1, Date, "ÉVENT", 7, null, maxResults: 20);
 
         var match = Assert.Single(result);
         Assert.Equal("match", match.Message);
@@ -52,7 +52,7 @@ public sealed class RiskyEventSourceKeyTests : IDisposable
 
         var store = new EfRiskyEventStore(_fx.NewContext, () => false);
 
-        Assert.Single(store.Query(1, Date, "STORAHCI", 129, maxResults: 20));
+        Assert.Single(store.Query(1, Date, "STORAHCI", 129, null, maxResults: 20));
     }
 
     [Fact]

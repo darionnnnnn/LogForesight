@@ -29,8 +29,8 @@ public class ReportsController : ControllerBase
         _categoryTrend = categoryTrend;
     }
 
-    /// <summary>報表三個端點共用的期間解析：to 預設昨天（前端一律帶明確日期）、from 預設 to 往前 29 天、最長 366 天、起訖顛倒擲錯</summary>
-    private static (DateTime From, DateTime To) ParseReportRange(string? from, string? to)
+    /// <summary>報表三個端點與詢問 AI 的備料共用的期間解析：to 預設昨天（前端一律帶明確日期）、from 預設 to 往前 29 天、最長 366 天、起訖顛倒擲錯</summary>
+    internal static (DateTime From, DateTime To) ParseReportRange(string? from, string? to)
     {
         var toDefault = DateTime.Today.AddDays(-1);
         var (fromDate, toDate) = ParseDateRange(

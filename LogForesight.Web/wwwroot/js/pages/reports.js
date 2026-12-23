@@ -27,6 +27,7 @@ import {
 } from '../core/format.js';
 import * as chartLib from '../core/charts.js';
 import { bindRangeChips, rangeFromDays, rangeProblem } from '../core/date-range.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { filterDisclosure, roleText, fact, metaLine } from '../core/elements.js';
 import { createWall } from './reports-wall.js';
@@ -915,6 +916,17 @@ function noteAppliedRange(from, to) {
     const range = `${from}|${to}`;
     if (appliedRange !== null && appliedRange !== range) markOtherViewsDirty();
     appliedRange = range;
+    syncAiPage();
+}
+
+/** 詢問 AI 的條件：畫面上這份資料實際套用的，不讀還沒按「套用」的輸入欄 */
+function syncAiPage() {
+    if (appliedRange === null) return;
+    const [from, to] = appliedRange.split('|');
+    registerAiPage({
+        getQuery: () => new URLSearchParams({ from, to, handlingScope: currentScope, compare: appliedView.compare, view: currentView }).toString(),
+        askPage: true, experimental: true
+    });
 }
 
 /** 「此視角不套用顯示範圍」：在處理成效與問題類型，且顯示範圍不是「全部」時才出現（總覽套用範圍，沒有這個誤會） */
@@ -943,6 +955,7 @@ function setView(view) {
     if (next === currentView) return;
     applyView(next);
     history.replaceState(null, '', searchWithView(location.search, next) || location.pathname);
+    syncAiPage();
     if (needsLoad(next)) loadCurrentView();
 }
 

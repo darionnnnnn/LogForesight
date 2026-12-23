@@ -343,17 +343,21 @@ export async function getDisplaySettings() {
  * 才不會被畫成「AI 服務未設定」還附上設定頁連結。
  */
 let aiAvailableCache = null;
+let aiAvailableRequest = null;   // 進行中的那一次：版型與頁面模組同時問時共用，每頁只送一次
 
 export async function getAiAvailable() {
     if (aiAvailableCache === null) {
         try {
-            const status = await api.get('/api/ai/status', { silent: true });
+            aiAvailableRequest ??= api.get('/api/ai/status', { silent: true });
+            const status = await aiAvailableRequest;
             aiAvailableCache = !!status?.available;
         } catch {
             // null＝還不知道：暫時性失敗不等於「未設定」。只做真值判斷的呼叫端把 null 當不可用
             // （與過去行為相同）；排程頁比對的是明確的 false，網路偶發失敗才不會被畫成
             // 「AI 服務未設定」還附上設定頁連結。失敗不快取，下一次呼叫會再問一次。
             return null;
+        } finally {
+            aiAvailableRequest = null;
         }
     }
     return aiAvailableCache;

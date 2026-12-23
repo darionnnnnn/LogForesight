@@ -6,11 +6,14 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderLoading, renderEmpty, renderPager, loadPageSize, guardLoad } from '../core/ui.js';
+import { renderTable, renderLoading, renderEmpty, renderPager, loadPageSize, guardLoad, searchableUserSelect } from '../core/ui.js';
 import { formatDateTime, formatUserName, toLocalDateString } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { disclosure, roleText } from '../core/elements.js';
+import { compareText } from '../core/collation.js';
+import { watchChanges } from '../core/motion.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 
 const RESULT_META = {
     ok: { text: '成功', variant: 'light' },
@@ -22,37 +25,106 @@ let currentPage = 1;
 let pageSize = loadPageSize('audit');
 let sort = { key: 'occurredAt', dir: 'desc' };   // 稽核頁原本恆為新到舊，維持同一預設
 let lastResult = null;
+let accounts = [];         // 帳號條件的選項；讀不到時為空，網址帶入的帳號仍以編號顯示
 const searchGuard = createSeqGuard();   // 連點篩選／換頁時，慢的舊回應不得蓋掉新結果
+let aiPage;
 
 async function init() {
-    await loadActionOptions();
-
-    // 套用 URL 帶入的篩選條件（§8.4 下鑽）：儀表板的登入失敗卡會導向
-    // /audit?actions=login_failed&from=…&to=…，不讀 URL 的話下鑽連結等於壞的
-    const params = new URLSearchParams(location.search);
-
-    // 預設檢視（近 7 天、隱藏登入成功與登出）只在沒帶條件進來時套用：帶條件的連結要照連結指定的範圍顯示
-    if (!['result', 'from', 'to', 'actions'].some(key => params.get(key))) {
-        const from = new Date();
-        from.setDate(from.getDate() - 6);
-        // 本地日期（S12）：toISOString() 取的是 UTC 日期，台灣（UTC+8）凌晨 0~8 點呼叫會少算一天
-        document.getElementById('audit-from').value = toLocalDateString(from);
-        document.getElementById('audit-to').value = toLocalDateString(new Date());
-        document.getElementById('audit-hide-logins').checked = true;
-    }
-
-    if (params.get('result')) document.getElementById('audit-result').value = params.get('result');
-    if (params.get('from')) document.getElementById('audit-from').value = params.get('from');
-    if (params.get('to')) document.getElementById('audit-to').value = params.get('to');
-    if (params.get('actions')) {
-        const wanted = params.get('actions').split(',');
-        for (const option of document.getElementById('audit-actions').options) {
-            option.selected = wanted.includes(option.value);
-        }
-    }
-
-    updateDeniedButtonState();
+    await Promise.all([loadActionOptions(), loadAccounts()]);
+    applyUrlToForm();
+    // 條件的選項到齊才開放由對話帶入
+    aiPage = registerAiPage({ getQuery: () => location.search, applyQuery });
     await search();
+}
+
+/** 「隱藏登入成功與登出」送出的排除動作；同時指定了動作時，後端以指定的動作為準 */
+const HIDDEN_LOGIN_ACTIONS = 'login,logout';
+
+/** 會影響查詢結果的網址參數；只有一個都沒帶時才套用預設檢視 */
+const CONDITION_PARAMS = ['from', 'to', 'userId', 'actions', 'result', 'excludeActions'];
+
+/**
+ * 網址 → 表單，整組取代（§8.4 下鑽、重新整理、整組套用都走這裡）。
+ * 預設檢視（近 7 天、隱藏登入成功與登出）只在沒帶條件進來時套用：帶條件的連結要照連結指定的範圍顯示。
+ * 「不限日期」以空的 from／to 寫在網址上，與沒帶條件分得開。
+ */
+function applyUrlToForm() {
+    const params = new URLSearchParams(location.search);
+    const useDefaults = !CONDITION_PARAMS.some(key => params.has(key));
+
+    const weekAgo = new Date();
+    weekAgo.setDate(weekAgo.getDate() - 6);
+    // 本地日期（S12）：toISOString() 取的是 UTC 日期，台灣（UTC+8）凌晨 0~8 點呼叫會少算一天
+    document.getElementById('audit-from').value = useDefaults ? toLocalDateString(weekAgo) : params.get('from') ?? '';
+    document.getElementById('audit-to').value = useDefaults ? toLocalDateString(new Date()) : params.get('to') ?? '';
+    document.getElementById('audit-hide-logins').checked = useDefaults || params.get('excludeActions') === HIDDEN_LOGIN_ACTIONS;
+    document.getElementById('audit-result').value = params.get('result') ?? '';
+    renderAccountFilter(params.get('userId') ?? '');
+
+    const wanted = (params.get('actions') ?? '').split(',');
+    for (const option of document.getElementById('audit-actions').options) option.selected = wanted.includes(option.value);
+
+    currentPage = Number(params.get('page')) || 1;
+    sort = { key: 'occurredAt', dir: params.get('dir') === 'asc' ? 'asc' : 'desc' };
+    updateDeniedButtonState();
+}
+
+/** 目前表單的條件，參數名與 API 相同；日期一律寫入，空字串代表使用者選了不限 */
+function conditionParams() {
+    const params = new URLSearchParams();
+    params.set('from', document.getElementById('audit-from').value);
+    params.set('to', document.getElementById('audit-to').value);
+
+    const userId = accountValue();
+    if (userId) params.set('userId', userId);
+
+    const actions = Array.from(document.getElementById('audit-actions').selectedOptions).map(o => o.value);
+    if (actions.length) params.set('actions', actions.join(','));
+    if (document.getElementById('audit-hide-logins').checked) params.set('excludeActions', HIDDEN_LOGIN_ACTIONS);
+
+    const result = document.getElementById('audit-result').value;
+    if (result) params.set('result', result);
+    return params;
+}
+
+/**
+ * 以查詢字串（不含問號，參數名與本頁網址相同）整組取代目前的條件並重新查詢；空字串＝回到預設檢視。
+ */
+function applyQuery(query) {
+    const flashChanges = watchChanges(document.querySelectorAll('#audit-filter > div'));
+    history.replaceState(null, '', query ? `?${query}` : location.pathname);
+    applyUrlToForm();
+    // 之前搜尋動作時藏起來的選項要放回來，才看得到這次選了哪些
+    document.getElementById('audit-actions-search').value = '';
+    applyAuditActionSearch(document.getElementById('audit-actions'), '');
+    flashChanges();
+    return reload();
+}
+
+/** 帳號條件的選項：停用的帳號也列出，離職的人做過什麼正是稽核要查的 */
+async function loadAccounts() {
+    try {
+        const users = await api.get('/api/admin/users', { silent: true });
+        accounts = users
+            .map(u => ({ userId: u.userId, account: u.account, displayName: u.displayName, active: true, badges: u.active ? [] : ['已停用'] }))
+            .sort((a, b) => compareText(a.displayName, b.displayName));
+    } catch {
+        accounts = [];   // 其他條件照常可用；帳號欄只剩「全部」
+    }
+}
+
+/** 重畫帳號欄並選好指定的帳號。清單裡沒有的編號也保留成一個選項，條件不會被悄悄丟掉 */
+function renderAccountFilter(selectedId) {
+    const known = !selectedId || accounts.some(u => String(u.userId) === selectedId);
+    const options = known ? accounts : [...accounts, { userId: selectedId, displayName: `帳號 #${selectedId}`, account: '', active: true, badges: [] }];
+    const { element, select } = searchableUserSelect(options, { selectedId: selectedId || null, includeNone: true, noneLabel: '全部' });
+    select.id = 'audit-account';
+    select.setAttribute('aria-label', '帳號');
+    document.getElementById('audit-account-field').replaceChildren(element);
+}
+
+function accountValue() {
+    return document.getElementById('audit-account')?.value ?? '';
 }
 
 /**
@@ -138,17 +210,13 @@ async function search() {
     }
     renderLoading(container, 8);
 
-    const params = new URLSearchParams();
-    params.set('from', document.getElementById('audit-from').value);
-    params.set('to', document.getElementById('audit-to').value);
-
-    const actions = Array.from(document.getElementById('audit-actions').selectedOptions).map(o => o.value);
-    if (actions.length) params.set('actions', actions.join(','));
-    // 同時指定了動作時，後端以指定的動作為準
-    if (document.getElementById('audit-hide-logins').checked) params.set('excludeActions', 'login,logout');
-
-    const resultFilter = document.getElementById('audit-result').value;
-    if (resultFilter) params.set('result', resultFilter);
+    const params = conditionParams();
+    // 條件寫回網址：重新整理、複製網址都回到同一份結果
+    const urlParams = new URLSearchParams(params);
+    if (sort.dir === 'asc') urlParams.set('dir', 'asc');
+    if (currentPage > 1) urlParams.set('page', String(currentPage));
+    history.replaceState(null, '', `?${urlParams}`);
+    aiPage?.refresh();
 
     params.set('dir', sort.dir);
     params.set('page', String(currentPage));

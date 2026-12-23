@@ -12,7 +12,7 @@
 
 import { api, getCurrentUser } from './api.js';
 import { createSeqGuard } from './async-guards.js';
-import { button, confirmAction, showDetailModal, toast } from './ui.js';
+import { button, confirmAction, renderSpinner, showDetailModal, toast, withBusy } from './ui.js';
 
 const KEY_PREFIX = 'lf-draft:';
 const SAVE_DELAY_MS = 500;
@@ -57,12 +57,12 @@ export function clearAllDraftsForUser(userId) {
 }
 
 /**
- * AI 狀態（/api/ai/status）模組內快取：同頁多個說明欄只問一次。存的是 Promise，
+ * AI 狀態（/api/ai/status）模組內快取：同一頁的 AI 按鈕（說明欄、規則草擬）只問一次。存的是 Promise，
  * 同時初始化的編輯器共用同一個請求；失敗時清掉快取、這次當不可用（按鈕不出現）。
  */
 let aiStatusPromise = null;
 
-function loadAiStatus() {
+export function loadAiStatus() {
     if (!aiStatusPromise) {
         aiStatusPromise = api.get('/api/ai/status', { silent: true }).catch(() => {
             aiStatusPromise = null;
@@ -156,6 +156,12 @@ export function attachNoteEditor(textarea, { draftKey, maxLength = 1000, ai, reu
         notice = null;
     }
 
+    /** 按了提示裡的按鈕：按鈕隨提示消失，焦點不移到說明欄的話，在視窗裡按 Esc 沒有作用 */
+    function dismissNotice() {
+        removeNotice();
+        textarea.focus();
+    }
+
     /** 程式帶入文字：走 input 事件讓呼叫端的監聽（表單暫存、清紅框）一併更新，草稿立即寫入 */
     function setValue(text) {
         textarea.value = text ?? '';
@@ -180,7 +186,7 @@ export function attachNoteEditor(textarea, { draftKey, maxLength = 1000, ai, reu
             textarea.dispatchEvent(new Event('input', { bubbles: true }));
             // 捨棄＝清空說明欄；setValue 以空值寫入即刪除草稿鍵
             showNotice(['已還原未送出的草稿', inlineAction('捨棄', () => {
-                removeNotice();
+                dismissNotice();
                 setValue('');
             })]);
             return;
@@ -197,11 +203,11 @@ export function attachNoteEditor(textarea, { draftKey, maxLength = 1000, ai, reu
                     confirmVariant: 'primary'
                 });
                 if (!confirmed) return;
-                removeNotice();
+                dismissNotice();
                 setValue(draft);
             }),
             inlineAction('捨棄', () => {
-                removeNotice();
+                dismissNotice();
                 clearDraft();
             })
         ]);
@@ -261,14 +267,14 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         const key = issueKey();
         if (!key) return;
         hint.textContent = '';
-        link.disabled = true;
+        const restore = withBusy(link);
         let found = null;
         try {
             found = await api.get(`/api/handling/last-note?${new URLSearchParams({ issueKey: key })}`);
         } catch {
             return;   // 錯誤訊息已由 api.js 顯示
         } finally {
-            link.disabled = false;
+            restore();
         }
         if (!found || !found.note) {
             hint.textContent = '此問題還沒有其他人寫過說明';
@@ -383,7 +389,10 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
         const hr = document.createElement('hr');
         hr.className = 'dropdown-divider';
         divider.appendChild(hr);
-        items.push(divider, menuItem('管理常用語…', () => openPhraseManager(data)));
+        items.push(divider, menuItem('管理常用語…', () => {
+            toggle.focus();   // 視窗關閉時焦點回到開啟者，而選單項那時已經隱藏（同 row-menu.js）
+            openPhraseManager(data);
+        }));
         menu.replaceChildren(...items);
     }
 
@@ -391,7 +400,7 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
         const loading = document.createElement('li');
         const text = document.createElement('span');
         text.className = 'dropdown-item-text lf-text-meta';
-        text.textContent = '載入中…';
+        renderSpinner(text);
         loading.appendChild(text);
         menu.replaceChildren(loading);
         loadPhrases().then(renderMenu).catch(() => {
@@ -425,7 +434,7 @@ function openPhraseManager(data) {
     body.append(label, input);
 
     async function submit(list) {
-        save.disabled = reset.disabled = true;
+        const restores = [save, reset].map(b => withBusy(b));
         try {
             const result = await api.put('/api/me/note-phrases', { phrases: list });
             phrasesPromise = Promise.resolve(result);
@@ -434,7 +443,7 @@ function openPhraseManager(data) {
         } catch {
             // 驗證失敗（超過條數或字數）的訊息已由 api.js 顯示，留在 modal 讓使用者修改
         } finally {
-            save.disabled = reset.disabled = false;
+            for (const restore of restores) restore();
         }
     }
 
@@ -464,9 +473,11 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
     button.textContent = 'AI 整理';
 
     const requestGuard = createSeqGuard();
+    let restore = null;   // 整理中才有
     const abandon = inlineAction('放棄', () => {
         requestGuard.next();   // 這次回應到了也不採用
         setIdle();
+        button.focus();   // 「放棄」已經藏起來
     });
     abandon.classList.add('d-none');
 
@@ -483,8 +494,9 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
     let undoText = null;
 
     function setIdle() {
-        button.disabled = false;
-        button.textContent = 'AI 整理';
+        restore?.();
+        restore = null;
+        if (document.activeElement === abandon) button.focus();
         abandon.classList.add('d-none');
     }
 
@@ -511,9 +523,9 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
         showMessage();
 
         const seq = requestGuard.next();
-        button.disabled = true;
-        button.textContent = '整理中…';
+        restore = withBusy(button, '整理中…');
         abandon.classList.remove('d-none');
+        abandon.focus();   // 按鈕等待中停用：焦點留在視窗裡，Esc 才有作用
 
         let result = null;
         let errorText = null;
@@ -549,6 +561,7 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
             const original = undoText;
             resetUndo();
             setValue(original);
+            textarea.focus();   // 「復原」已經不在了
         });
         showMessage(result.truncated ? '已整理，請檢查後再送出（內容過長已截斷）' : '已整理，請檢查後再送出', undo);
     });

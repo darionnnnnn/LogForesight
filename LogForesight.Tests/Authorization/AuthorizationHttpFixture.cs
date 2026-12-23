@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using LogForesight.Core.Models;
 using LogForesight.Core.Persistence;
 using LogForesight.Web.Auth;
+using LogForesight.Web.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -193,7 +194,13 @@ public sealed class AuthorizationHttpFixture : IDisposable
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting(Microsoft.AspNetCore.Hosting.WebHostDefaults.EnvironmentKey, "Development");
-                builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<IHostedService>();
+                    // 這個站台驗授權、由多個測試類別共用：同一帳號一分鐘內的呼叫會累加，次數上限會讓案例依執行順序與快慢變紅
+                    services.RemoveAll<ManualAiThrottle>();
+                    services.AddSingleton(new ManualAiThrottle(int.MaxValue));
+                });
             });
 
             _client = _factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -473,16 +480,49 @@ public sealed class AuthorizationHttpFixture : IDisposable
     // ── 登入與請求 ────────────────────────────────────────────────────────────
     private void LoginAll()
     {
-        foreach (var id in Identities.Where(i => !i.Anonymous))
-        {
-            using var response = _client.PostAsJsonAsync("api/auth/login", new { account = id.Account, password = "" })
-                .GetAwaiter().GetResult();
-            Assert.True(response.StatusCode == HttpStatusCode.OK,
-                $"登入 {id.Name}（{id.Account}）失敗：{(int)response.StatusCode} {response.Content.ReadAsStringAsync().GetAwaiter().GetResult()}");
-            var cookie = AuthTestKit.ReadSessionCookiePair(response);
-            Assert.False(string.IsNullOrEmpty(cookie), $"登入 {id.Name} 沒有回登入 Cookie");
-            id.Token = cookie;   // 「名稱=值」整組，之後原樣放進 Cookie 標頭
-        }
+        foreach (var id in Identities.Where(i => !i.Anonymous)) Login(id);
+    }
+
+    private void Login(IdentityFx id)
+    {
+        using var response = _client.PostAsJsonAsync("api/auth/login", new { account = id.Account, password = "" })
+            .GetAwaiter().GetResult();
+        Assert.True(response.StatusCode == HttpStatusCode.OK,
+            $"登入 {id.Name}（{id.Account}）失敗：{(int)response.StatusCode} {response.Content.ReadAsStringAsync().GetAwaiter().GetResult()}");
+        var cookie = AuthTestKit.ReadSessionCookiePair(response);
+        Assert.False(string.IsNullOrEmpty(cookie), $"登入 {id.Name} 沒有回登入 Cookie");
+        id.Token = cookie;   // 「名稱=值」整組，之後原樣放進 Cookie 標頭
+    }
+
+    /// <summary>
+    /// 建一個與 <paramref name="source"/> 同使用者群組（能力與群組授權都相同）的新帳號並登入。
+    /// 詢問 AI 每人同時只能有一題，要連問好幾題的測試各用自己的帳號，不影響其他案例。
+    /// 只複製群組，不複製主機負責人與案件授與。
+    /// </summary>
+    public IdentityFx NewPeerOf(IdentityFx source)
+    {
+        var groupIds = _factory.Services.GetRequiredService<IUserStore>().GetAll().Single(u => u.UserId == source.UserId).GroupIds;
+        var peer = NewAccount(source.Name + "同組", groupIds, source.Caps);
+        foreach (var (n, visibility) in source.Vis) peer.Vis[n] = visibility;
+        return peer;
+    }
+
+    /// <summary>建一個只有指定角色、沒有任何主機授權的新帳號並登入</summary>
+    public IdentityFx NewAccountWithRole(UserRole role)
+    {
+        var group = _factory.Services.GetRequiredService<IUserGroupStore>()
+            .Upsert(new UserGroup { GroupName = "authz-" + Guid.NewGuid().ToString("N")[..12], Role = role });
+        return NewAccount(role.ToString(), new[] { group.GroupId }, RoleCapabilityMap.For(role));
+    }
+
+    private IdentityFx NewAccount(string name, IEnumerable<long> groupIds, IEnumerable<Capability> caps)
+    {
+        var account = "authz-" + Guid.NewGuid().ToString("N")[..12];
+        var user = _factory.Services.GetRequiredService<IUserStore>()
+            .Upsert(new WebUser { Account = account, DisplayName = name, GroupIds = groupIds.ToList() });
+        var identity = new IdentityFx { Name = name, Account = account, UserId = user.UserId, Caps = caps.ToHashSet() };
+        Login(identity);
+        return identity;
     }
 
     /// <summary>以指定身分（匿名＝不帶 token）送 GET，回傳狀態碼與回應全文</summary>

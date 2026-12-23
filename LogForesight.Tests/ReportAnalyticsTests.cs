@@ -806,4 +806,62 @@ public class ReportAnalyticsTests : IDisposable
         Assert.Equal(4, sumB.Handling.TotalCount);
         Assert.Equal(sumA.Trend.Sum(t => t.HighRisk + t.MediumRisk), sumA.Handling.TotalCount);
     }
+
+    // ── 問這頁的備料 ────────────────────────────────────────────────────
+
+    private AiBrief AskReports(string query)
+    {
+        var rig = MakeRig();
+        var briefer = new ReportsQuestionBriefer(rig.Summary, rig.Effectiveness, rig.CategoryTrend, _visibleSettings);
+        return briefer.BriefAsync(new AskAiRequest
+        {
+            Mode = AiQuestionModes.Page, Page = "reports", Query = query,
+            Messages = new() { new ChatMessageDto { Role = "user", Content = "跟前期比呢？" } }
+        }, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    /// <summary>畫面在這時會註明；不說的話，AI 會把整份排行講成「未處理的問題」</summary>
+    [Theory]
+    [InlineData("all", false)]
+    [InlineData("open", true)]
+    [InlineData("unassigned", true)]
+    public void 問報表_縮小顯示範圍時註明問題排行不受影響(string scope, bool noted)
+    {
+        Rec(AddHost("HOST-A"), D0.AddDays(10), "高");
+
+        var brief = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope={scope}&compare=previous");
+
+        Assert.Equal(noted, brief.UserPrompt.Contains("問題排行不受「顯示範圍」影響"));
+    }
+
+    [Theory]
+    [InlineData(3, 2, "2", "增加 1（50%）")]
+    [InlineData(1, 8, "8", "減少 7（87%）")]   // -87.5% 照 JS Math.round 是 -87
+    [InlineData(2, 2, "2", "持平")]
+    [InlineData(2, 0, "前期沒有資料", null)]
+    public void 問報表_前期與增減由伺服器算好(int current, int previous, string expectedPrevious, string? expectedDelta)
+    {
+        var host = AddHost("HOST-A");
+        for (var i = 0; i < current; i++) Rec(host, D0.AddDays(10 + i), "高");
+        for (var i = 0; i < previous; i++) Rec(host, D0.AddDays(i), "高");
+
+        var brief = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope=all&compare=previous");
+        var basis = brief.ToAnswer("x").Basis.ToDictionary(b => b.Label, b => b.Value);
+
+        Assert.Equal(current.ToString(), basis["高風險日"]);
+        Assert.Equal(expectedPrevious, basis["高風險日（前期）"]);
+        Assert.Equal(expectedDelta, basis.GetValueOrDefault("高風險日與前期相比"));
+        if (expectedDelta != null) Assert.Contains($"高風險日與前期相比：{expectedDelta}", brief.UserPrompt);
+    }
+
+    [Fact]
+    public void 問報表_隱藏的風險等級要說明0不代表沒有發生()
+    {
+        Rec(AddHost("HOST-A"), D0, "高");
+        _visibleSettings.VisibleDayRiskLevels = new HashSet<string> { "中", "低" };
+
+        Assert.Contains("系統設定不顯示高風險日", AskReports($"from={F(D0)}&to={F(PeriodTo)}").UserPrompt);
+    }
+
+    private static string F(DateTime date) => date.ToString("yyyy-MM-dd");
 }

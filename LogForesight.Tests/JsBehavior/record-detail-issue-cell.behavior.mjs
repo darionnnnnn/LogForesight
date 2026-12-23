@@ -114,9 +114,10 @@ const cases = {
         assert.equal(explain.textContent, '有人一直猜密碼');
         assert.equal(known.textContent, '已知問題 A');
         assert(meta.className.includes('lf-meta-line'));
-        assert.deepEqual(meta.children.map(c => c.textContent), ['3 次', '01:00–02:00', 'Security']);
-        assert(meta.children[1].title.includes('最早與最晚'), '時段的口徑放在 title（白話，不用內部用語）');
+        assert.deepEqual(meta.children.map(c => c.textContent), ['3 次', '最早 01:00、最晚 02:00', 'Security']);
         assert(!allText(wrap).includes('群組顯示時段 '), '判斷層不再出現「群組顯示時段」字樣');
+        const once = fns.issueCell(baseIssue({ lastSeen: '01:00' }));
+        assert(allText(once).includes('出現於 01:00'), '只有一個時間點就不寫最早最晚');
     },
     identicalTextShownOnce() {
         reset();
@@ -392,6 +393,20 @@ const cases = {
         assert(numbersOnly.children[0].className.includes('lf-meta-line'));
         assert.equal(fns.trendCell('').textContent, '');
         assert.equal(fns.trendCell('首次出現').children.length, 1, '只有狀態詞時不留空的數字行');
+    },
+    // ── 先前處理 ──
+    // 視窗關閉後焦點要回到這顆按鈕；停用中的按鈕留不住焦點，所以要先還原才開視窗
+    async priorHandlingRestoresButtonBeforeOpening() {
+        const run = async get => {
+            const steps = [];
+            const trigger = new Function('button', 'withBusy', 'api', 'showDetailModal', 'issueHistoryBody', 'hostId', 'date',
+                `${extractFunction(recordDetail, 'function priorHandlingTrigger(')} return priorHandlingTrigger;`)(
+                button, () => () => steps.push('還原按鈕'), { get }, o => steps.push(o.title), h => h, 1, '2026-01-01');
+            await trigger(baseIssue({ issueKey: 'k' })).listeners.click[0]({ stopPropagation() { } });
+            return steps;
+        };
+        assert.deepEqual(await run(async () => ({})), ['還原按鈕', '先前處理（Security 4625）']);
+        assert.deepEqual(await run(async () => { throw new Error('讀不到'); }), ['還原按鈕'], '讀取失敗不開空視窗，按鈕要能再按');
     }
 };
 

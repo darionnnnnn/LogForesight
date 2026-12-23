@@ -6,6 +6,7 @@
  * 由 FrontendMiscBehaviorTests 以 `node misc-pages.behavior.mjs <案例名>` 逐案執行。
  */
 
+import { motionSource } from './load-elements.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +40,7 @@ function build(page, declarations, prelude, returns, args = {}) {
     const source = sourceOf(page);
     const names = Object.keys(args);
     const body = declarations.map((d) => extractFunction(source, d)).join('\n');
-    const factory = new Function(...names, `${prelude}\n${body}\nreturn ${returns};`);
+    const factory = new Function(...names, `${motionSource()}\n${prelude}\n${body}\nreturn ${returns};`);
     return factory(...names.map((n) => args[n]));
 }
 

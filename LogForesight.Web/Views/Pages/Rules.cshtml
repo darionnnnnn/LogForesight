@@ -323,6 +323,9 @@
                                     data-bs-content="規則命中時直接渲染這裡的內容，不呼叫 AI——更快、更一致、零幻覺。（選填）">
                                 <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                             </button>
+                            @* AI 未設定時不出現（由 rule-draft.js 依 /api/ai/status 顯示） *@
+                            <button type="button" class="btn btn-sm btn-outline-secondary ms-2 d-none" id="rule-draft-run">AI 草擬說明</button>
+                            <div class="mt-2" id="rule-draft-panel" aria-live="polite"></div>
                         </div>
 
                         <div class="col-12 collapse" id="rule-kb">

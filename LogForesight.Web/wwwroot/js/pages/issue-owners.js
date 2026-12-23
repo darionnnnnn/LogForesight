@@ -16,6 +16,7 @@ import { roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { guardHideSummary } from './issue-hide-summary.js';
+import { reveal } from '../core/motion.js';
 
 const listContainer = document.getElementById('issue-owner-list');
 const hideSummaryContainer = document.getElementById('issue-hide-summary');
@@ -363,7 +364,7 @@ function renderConclusionSection(rule) {
 }
 
 function syncConclusionFieldsVisibility() {
-    conclusionFields.classList.toggle('d-none', !conclusionStatus.value);
+    reveal(conclusionFields, conclusionStatus.value);
 }
 
 conclusionStatus.addEventListener('change', syncConclusionFieldsVisibility);
@@ -448,9 +449,8 @@ function renderPicker(rule) {
 manualToggle.addEventListener('click', () => setManualMode(true));
 
 function setManualMode(manual) {
-    pickerField.classList.toggle('d-none', manual);
-    manualField.classList.remove('d-none');   // 手動欄位固定顯示，避免使用者以為輸入不見了
-    manualField.classList.toggle('d-none', !manual);
+    reveal(pickerField, !manual);
+    reveal(manualField, manual);
     if (manual) {
         document.getElementById('issue-owner-source').focus();
     }

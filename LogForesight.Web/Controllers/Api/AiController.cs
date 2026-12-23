@@ -25,7 +25,6 @@ public class AiController : ControllerBase
     private readonly DashboardService _dashboard;
     private readonly RecordListQueryService _recordsList;
     private readonly RecordDetailQueryService _recordsDetail;
-    private readonly RiskyEventLookupService _eventLookup;
     private readonly IHostStore _hosts;
     private readonly HandlingNoteAiService _noteAi;
     private readonly ManualAiThrottle _manualThrottle;
@@ -41,7 +40,6 @@ public class AiController : ControllerBase
         DashboardService dashboard,
         RecordListQueryService recordsList,
         RecordDetailQueryService recordsDetail,
-        RiskyEventLookupService eventLookup,
         IHostStore hosts,
         HandlingNoteAiService noteAi,
         ManualAiThrottle manualThrottle,
@@ -57,7 +55,6 @@ public class AiController : ControllerBase
         _dashboard = dashboard;
         _recordsList = recordsList;
         _recordsDetail = recordsDetail;
-        _eventLookup = eventLookup;
         _hosts = hosts;
         _noteAi = noteAi;
         _manualThrottle = manualThrottle;
@@ -132,27 +129,19 @@ public class AiController : ControllerBase
         return gate.Rejected ? AiRateLimit.Reject<AiFocusDto?>(Response, gate.RetryAfter) : ApiResponse<AiFocusDto?>.Ok(focus);
     }
 
-    /// <summary>查詢結果 AI 歸納（W1-2）：跨主機同簽章聚類 → AI 講白話</summary>
+    /// <summary>
+    /// 查詢結果 AI 歸納（W1-2）：跨主機同簽章聚類 → AI 講白話。
+    /// 按鈕只在明細視角出現，條件的參數與解析都和明細清單同一份，送給 AI 的才是畫面上那些主機日的問題。
+    /// </summary>
     [HttpGet("query-summary")]
-    public async Task<ApiResponse<AiTextDto?>> QuerySummary(
-        [FromQuery] string? hostIds, [FromQuery] string? from, [FromQuery] string? to,
-        [FromQuery] string? riskLevels, [FromQuery] string? categories)
+    public async Task<ApiResponse<AiTextDto?>> QuerySummary([FromQuery] RecordQuery query)
     {
         if (!_ai.Available) return ApiResponse<AiTextDto?>.Ok(null);
 
-        var (parsedFrom, parsedTo) = ParseDateRange(from, to);
-        var request = new RecordSearchRequest
-        {
-            HostIds = ParseLongs(hostIds),
-            From = parsedFrom,
-            To = parsedTo,
-            RiskLevels = ParseStrings(riskLevels),
-            Categories = ParseStrings(categories)
-        };
+        var request = RecordsController.BuildRequest(query, RecordView.Detail);
         var clusters = _recordsList.ClusterSignatures(request);
-        var salt = $"{from}|{to}|{riskLevels}|{categories}|{hostIds}";
         var gate = AiRateLimit.Gate(_autoThrottle, _currentUser.UserId);
-        var summary = await _ai.SummarizeQueryAsync(clusters, salt, gate.BeforeCall);
+        var summary = await _ai.SummarizeQueryAsync(clusters, _recordsList.ConditionKey(request), gate.BeforeCall);
         return gate.Rejected ? AiRateLimit.Reject<AiTextDto?>(Response, gate.RetryAfter) : ApiResponse<AiTextDto?>.Ok(summary);
     }
 
@@ -172,85 +161,4 @@ public class AiController : ControllerBase
         var text = await _ai.InterpretIssueAsync(issue, detail.HostName, detail.Date, _hosts.Get(hostId)?.Os, gate.BeforeCall);
         return gate.Rejected ? AiRateLimit.Reject<AiTextDto?>(Response, gate.RetryAfter) : ApiResponse<AiTextDto?>.Ok(text);
     }
-
-    /// <summary>
-    /// 詳情頁對話（R7 精簡版）：單一問題為範圍，不持久化，client 每輪送完整歷史。
-    /// 授權與 context 完全複用 GetDetail（同 interpret-issue），不信任 client 帶來的內容以外欄位——
-    /// 輪數、角色交錯、單則長度一律伺服器端強制，不只是前端 UX 限制。
-    /// </summary>
-    [SkipDataVersionBump]
-    [HttpPost("chat")]
-    public async Task<ApiResponse<AiTextDto?>> Chat([FromBody] ChatRequest request)
-    {
-        if (!_ai.Available) return ApiResponse<AiTextDto?>.Ok(null);
-
-        var parsedDate = ParseRequiredDate(request.Date);
-        var detail = _recordsDetail.GetDetail(request.HostId, parsedDate);
-        if (detail.TopIssues.Count == 0) return ApiResponse<AiTextDto?>.Ok(null);
-
-        ValidateChatMessages(request.Messages);
-
-        // 焦點以確定性規則決定（不呼叫 AI 做路由）：舊的 IssueKey 併入 FocusKeys 最前面
-        var focusKeys = new List<string>();
-        if (!string.IsNullOrWhiteSpace(request.IssueKey)) focusKeys.Add(request.IssueKey);
-        if (request.FocusKeys != null) focusKeys.AddRange(request.FocusKeys.Where(k => !string.IsNullOrWhiteSpace(k)));
-        var (focus, focusSource) = ChatFocusResolver.Resolve(detail.TopIssues, focusKeys, request.Messages[^1].Content);
-
-        // 對話沒有快取，通過驗證、確定要呼叫 AI（含第一輪的現場事件查詢）時才扣額
-        if (!_manualThrottle.TryAcquire(_currentUser.UserId, DateTime.UtcNow, out var chatRetryAfter))
-            return AiRateLimit.Reject<AiTextDto?>(Response, chatRetryAfter);
-
-        // 當日分析報告全文一併餵給 AI（docs/archive/HISTORY.md #11）：與「報告全文」卡同一條路、
-        // 同一套授權（GetReport 內部同樣先 GetOne 驗證可見範圍）；無報告（低風險日）時為 null，
-        // ChatAsync 略過即可，不影響既有問答流程
-        var report = _recordsDetail.GetReport(request.HostId, parsedDate);
-
-        // 詢問 AI 現場事件取得：只在第一輪、焦點恰 1 個且來源是使用者指定或關鍵字命中時取一次
-        // （預設焦點代表使用者沒指向任何項目，不為猜測的項目查）。RiskyEventLookupService 內部先查風險 log
-        // 暫存、查無才 fallback 既有的 Sentinel 即時查詢。任何失敗／不符資格一律回 null，靜默降級。
-        LiveEventFetchResult? liveEvents = null;
-        if (request.Messages.Count == 1 && focus.Count == 1 && focusSource != ChatFocusResolver.SourceDefault)
-        {
-            var host = _hosts.Get(request.HostId);
-            if (host != null) liveEvents = await _eventLookup.FindAsync(host, parsedDate, focus[0].Source, focus[0].EventId);
-        }
-
-        var result = await _ai.ChatAsync(detail, focus, request.Messages, report, liveEvents);
-        if (result != null)
-        {
-            result.Focus = focus.Select(f => new AiChatFocusItemDto { IssueKey = f.IssueKey, Label = f.SourceEventLabel }).ToList();
-            result.FocusSource = focusSource;
-        }
-        return ApiResponse<AiTextDto?>.Ok(result);
-    }
-
-    private const int MaxChatTurns = 10;
-    private const int MaxUserMessageChars = 500;
-    private const int MaxAssistantMessageChars = 1500;
-
-    /// <summary>
-    /// 對話輪數上限、角色交錯、單則長度一律在這裡強制——client 端的限制只是 UX，
-    /// 真正的防線在這裡（例如用 curl 直接打這支 API 跳過前端）。
-    /// </summary>
-    private static void ValidateChatMessages(List<ChatMessageDto> messages)
-    {
-        if (messages.Count == 0) throw DomainException.Validation("對話內容不可為空。");
-
-        var userTurns = messages.Count(m => m.Role == "user");
-        if (userTurns > MaxChatTurns) throw DomainException.Validation("對話已達 10 輪上限，請清除重來。");
-
-        if (messages[^1].Role != "user") throw DomainException.Validation("對話格式錯誤：最後一則必須是使用者訊息。");
-
-        for (int i = 0; i < messages.Count; i++)
-        {
-            var expectedRole = i % 2 == 0 ? "user" : "assistant";
-            if (messages[i].Role != expectedRole)
-                throw DomainException.Validation("對話格式錯誤：角色必須依使用者／AI 交替。");
-
-            var maxLen = messages[i].Role == "user" ? MaxUserMessageChars : MaxAssistantMessageChars;
-            if (string.IsNullOrWhiteSpace(messages[i].Content) || messages[i].Content.Length > maxLen)
-                throw DomainException.Validation($"對話格式錯誤：訊息內容不可為空，且不可超過 {maxLen} 字。");
-        }
-    }
-
 }

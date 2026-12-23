@@ -111,5 +111,27 @@ public static class ChatFocusResolver
         return false;
     }
 
+    /// <summary>
+    /// 主機名在訊息中第一次整詞出現的位置（不分大小寫），沒有則為 -1。主機名本身常含「-」與「.」，所以比
+    /// <see cref="Contains"/> 嚴：隔著這兩個字元又接英數的算同一個名稱（問 WEB-01 或 SRV-WEB 都不算提到 WEB），
+    /// 句尾的「DC01.」與緊鄰中文仍算提到。
+    /// </summary>
+    internal static int IndexOfHostName(string message, string? hostName)
+    {
+        if (string.IsNullOrWhiteSpace(hostName)) return -1;
+        var name = hostName.Trim();
+        bool WordAt(int i) => i >= 0 && i < message.Length && IsWordChar(message[i]);
+        bool JoinedAt(int i, int step) => WordAt(i)
+            || (i >= 0 && i < message.Length && message[i] is '-' or '.' && WordAt(i + step));
+        for (var from = 0; from < message.Length;)
+        {
+            var idx = message.IndexOf(name, from, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return -1;
+            if (!JoinedAt(idx - 1, -1) && !JoinedAt(idx + name.Length, 1)) return idx;
+            from = idx + 1;
+        }
+        return -1;
+    }
+
     private static bool IsWordChar(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
 }

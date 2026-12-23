@@ -19,7 +19,7 @@ public class RiskyEventLookupServiceTests
         var fetcher = new FakeSentinelEventFetcher { Result = new LiveEventFetchResult(new List<string> { "should-not-be-used" }) };
         var service = new RiskyEventLookupService(store, fetcher);
 
-        var result = await service.FindAsync(Host, Date, "disk", 153);
+        var result = await service.FindAsync(Host, Date, "disk", 153, "rule-1");
 
         Assert.NotNull(result);
         Assert.Equal(new List<string> { "stored-msg" }, result!.Messages);
@@ -34,7 +34,7 @@ public class RiskyEventLookupServiceTests
         var fetcher = new FakeSentinelEventFetcher { Result = liveResult };
         var service = new RiskyEventLookupService(store, fetcher);
 
-        var result = await service.FindAsync(Host, Date, "disk", 153);
+        var result = await service.FindAsync(Host, Date, "disk", 153, "rule-1");
 
         Assert.True(fetcher.Called);
         Assert.Same(liveResult, result);
@@ -47,7 +47,7 @@ public class RiskyEventLookupServiceTests
         var fetcher = new FakeSentinelEventFetcher { Result = null };
         var service = new RiskyEventLookupService(store, fetcher);
 
-        var result = await service.FindAsync(Host, Date, "disk", 153);
+        var result = await service.FindAsync(Host, Date, "disk", 153, "rule-1");
 
         Assert.Null(result);
         Assert.True(fetcher.Called);
@@ -60,12 +60,13 @@ public class RiskyEventLookupServiceTests
         var fetcher = new FakeSentinelEventFetcher { Result = null };
         var service = new RiskyEventLookupService(store, fetcher);
 
-        await service.FindAsync(Host, Date, "disk", 153);
+        await service.FindAsync(Host, Date, "disk", 153, "rule-1");
 
         Assert.Equal(7, store.LastHostId);
         Assert.Equal(Date, store.LastDate);
         Assert.Equal("disk", store.LastSource);
         Assert.Equal(153, store.LastEventId);
+        Assert.Equal(("rule-1", "rule-1"), (store.LastRuleId, fetcher.LastRuleId));
     }
 
     private static RiskyEvent RiskyEvt(string message) => new()

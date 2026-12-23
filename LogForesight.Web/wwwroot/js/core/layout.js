@@ -10,6 +10,7 @@ import { appUrl, appPath } from './paths.js';
 import { icon, button, linkButton, nameHelpButton } from './ui.js';
 import { disclosure } from './elements.js';
 import { FONT_SCALE_EVENT } from './reveal.js';
+import { reveal, transitionsDone } from './motion.js';
 import { safeStorage } from './storage.js';
 import { normalizeFontScale } from './font-scale.js';
 import { formatUserName, formatNumber, formatDateTime } from './format.js';
@@ -19,6 +20,7 @@ import { startBadgePolling } from './badges.js';
 import { pollWhile } from './async-guards.js';
 import { clearAllDraftsForUser } from './note-editor.js';
 import { initHostQuickSearch } from './host-quick-search.js';
+import { initAiAssistant } from './ai-assistant.js';
 
 /**
  * 詳情頁路徑前綴 → 父選單 href：詳情頁不在選單上，沒有這張表就沒有任何項目高亮。
@@ -110,6 +112,7 @@ async function init() {
     startRunActivityPolling();   // 執行中告示：取得使用者成功之後才開始（未登入時上面已提前返回）
     loadHealthBanner(user);
     loadSetupGuide(user);
+    initAiAssistant(user);
 
     if (user.needsAdminSetup) {
         const { toast } = await import('./ui.js');
@@ -493,6 +496,15 @@ export function registerAlert(key, node) {
     coordinateAlerts();
 }
 
+/** 使用者自己關掉的告示：收合完才移除，下面的內容不會突然往上跳 */
+async function dismissAlert(key) {
+    const node = activeAlerts.get(key);
+    if (!node) return;
+    reveal(node, false);
+    await transitionsDone(node);
+    if (activeAlerts.get(key) === node) registerAlert(key, null);
+}
+
 function coordinateAlerts() {
     const topContainer = document.getElementById('lf-top-alerts');
     if (!topContainer) return;
@@ -672,7 +684,7 @@ async function loadSetupGuide(user) {
     hideBtn.addEventListener('click', async () => {
         try {
             await api.put('/api/me/setup-guide', { hidden: true });
-            registerAlert('setup', null);
+            await dismissAlert('setup');
         } catch {
             // api.js 已顯示錯誤；保留提醒，避免把未成功儲存誤呈現成永久關閉。
         }
@@ -685,7 +697,7 @@ async function loadSetupGuide(user) {
     closeBtn.setAttribute('aria-label', '關閉');
     closeBtn.addEventListener('click', () => {
         setSetupGuideDismissed(user);
-        registerAlert('setup', null);
+        dismissAlert('setup');
     });
     actions.appendChild(closeBtn);
 
@@ -926,6 +938,8 @@ function initModalFocusReturn() {
         const active = document.activeElement;
         if (active && active !== document.body && !event.target.contains(active)) {
             openers.set(event.target, active);
+            // 視窗淡入的這一小段，焦點還在開啟它的按鈕上：再按一次 Enter 會開出第二個，兩個疊在一起只關得掉一個
+            active.blur();
         }
     });
     document.addEventListener('hidden.bs.modal', event => {

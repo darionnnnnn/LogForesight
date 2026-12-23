@@ -73,6 +73,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
     };
     const stubs = Object.fromEntries(names.map(n => [n, () => ({})]));
     Object.assign(stubs, {
+        attachRuleDraft: () => ({ open() { }, close() { } }),
         api: {
             get: (url) => respond('GET', url),
             post: (url, bodyArg) => respond('POST', url, bodyArg),

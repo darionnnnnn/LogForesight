@@ -7,7 +7,7 @@ namespace LogForesight.Web.Services;
 /// <summary>
 /// 處理說明「AI 整理」（回饋第 50 輪批次C-3）：把使用者已寫下的零散處理紀錄整理成固定四段條列，
 /// 填回輸入框讓使用者檢查後再送出。只組 prompt、呼叫 <see cref="IWebAiService.ChatOnceAsync"/>
-/// （同 <see cref="HelpQaService"/> 的做法）；輸出只是文字框內容，不給任何自動判定消費。
+/// （同其他 AI 提示的做法）；輸出只是文字框內容，不給任何自動判定消費。
 /// </summary>
 public class HandlingNoteAiService
 {

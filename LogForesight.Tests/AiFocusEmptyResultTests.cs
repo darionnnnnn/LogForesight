@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
-using System.Text;
 using LogForesight.Core.Analysis;
 using LogForesight.Core.Persistence;
 using LogForesight.Web.Models.Dto;
@@ -100,59 +97,5 @@ public class AiFocusEmptyResultTests : IDisposable
         });
         return new WebAiService(new AiCacheStore(_backend.Blob("ai_cache")), settings,
             new AiUsageStore(_backend.Blob("ai_usage")), new AiRequestGate(() => 1));
-    }
-
-    /// <summary>每個請求都回同一段 chat completions 內容，記錄請求數。</summary>
-    private sealed class FakeAiServer : IDisposable
-    {
-        private readonly HttpListener _listener = new();
-        private readonly CancellationTokenSource _stop = new();
-        private readonly Task _loop;
-        private int _requests;
-
-        public int Port { get; }
-        public int Requests => Volatile.Read(ref _requests);
-
-        public FakeAiServer(string content)
-        {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            Port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
-            _listener.Start();
-            var body = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                choices = new[] { new { message = new { role = "assistant", content }, finish_reason = "stop" } },
-                usage = new { prompt_tokens = 1, completion_tokens = 1, total_tokens = 2 }
-            });
-            var bytes = Encoding.UTF8.GetBytes(body);
-            _loop = Task.Run(async () =>
-            {
-                try
-                {
-                    while (!_stop.IsCancellationRequested)
-                    {
-                        var context = await _listener.GetContextAsync().WaitAsync(_stop.Token);
-                        Interlocked.Increment(ref _requests);
-                        context.Response.ContentType = "application/json";
-                        context.Response.ContentLength64 = bytes.Length;
-                        await context.Response.OutputStream.WriteAsync(bytes, _stop.Token);
-                        context.Response.Close();
-                    }
-                }
-                catch (OperationCanceledException) { }
-                catch (HttpListenerException) when (_stop.IsCancellationRequested) { }
-                catch (ObjectDisposedException) when (_stop.IsCancellationRequested) { }
-            });
-        }
-
-        public void Dispose()
-        {
-            _stop.Cancel();
-            _listener.Close();
-            try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
-            _stop.Dispose();
-        }
     }
 }

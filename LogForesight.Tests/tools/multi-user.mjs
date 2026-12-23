@@ -8,7 +8,7 @@
 // 情境定義在 multi-user-scenarios.mjs。站台需以 Stub 登入（測試資料集）。
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,15 +53,18 @@ class Cdp {
 
 async function launch() {
     const profile = mkdtempSync(join(tmpdir(), 'lf-mu-'));
-    const port = 9400 + Math.floor(Math.random() * 400);
-    const flags = [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    const flags = ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
         '--disable-gpu', '--window-size=1440,900'];
     if (!args.headed) flags.unshift('--headless=new');
     const proc = spawn(chromePath, flags, { stdio: 'ignore' });
     let version = null;
     for (let i = 0; i < 60 && !version; i++) {
         await sleep(250);
-        try { version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch { /* 尚未就緒 */ }
+        // 連接埠由瀏覽器自己挑：自己猜號碼會撞上別人開著的瀏覽器
+        try {
+            const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+            version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+        } catch { /* 尚未就緒 */ }
     }
     if (!version) { proc.kill(); throw new Error('Chrome 沒有在時限內開啟偵錯埠'); }
     const ws = new WebSocket(version.webSocketDebuggerUrl);

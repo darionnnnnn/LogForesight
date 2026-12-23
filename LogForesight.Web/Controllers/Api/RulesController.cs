@@ -1,3 +1,4 @@
+using LogForesight.Core.Models;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Configuration;
 using LogForesight.Web.Filters;
@@ -45,6 +46,50 @@ public class RulesController : ControllerBase
     [HttpPost("trial")]
     public ApiResponse<RuleTrialDto> Trial([FromBody] SaveRuleRequest request) =>
         ApiResponse<RuleTrialDto>.Ok(_service.TrialRule(request));
+
+    /// <summary>
+    /// 「AI 草擬說明」：依表單當下的比對條件草擬四個知識庫欄位，不寫入規則。每使用者 60 秒 6 次節流；
+    /// 真的送出 AI 的每一次寫一筆稽核，只記規則編號與結果，**不記草稿內容**。
+    /// </summary>
+    [SkipDataVersionBump]
+    [HttpPost("ai-draft")]
+    public async Task<ActionResult<ApiResponse<RuleDraftResponseDto>>> AiDraft(
+        [FromBody] RuleDraftRequest request,
+        [FromServices] RuleDraftAiService drafter,
+        [FromServices] IAiRequestGate gate,
+        [FromServices] ManualAiThrottle throttle,
+        [FromServices] ICurrentUser currentUser,
+        [FromServices] IAuditService audit,
+        CancellationToken ct)
+    {
+        RuleDraftAiService.EnsureDescribable(request);
+        // AI 未設定或剛連不上：這次不會送出，不扣次數也不寫稽核
+        if (!drafter.Available || gate.InteractiveCoolingDown)
+            return ApiResponse<RuleDraftResponseDto>.Ok(new RuleDraftResponseDto { Unavailable = true });
+        if (!throttle.TryAcquire(currentUser.UserId, DateTime.UtcNow, out var retryAfter))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                AiRateLimit.Reject<RuleDraftResponseDto>(Response, retryAfter));
+        }
+
+        var ruleId = request.RuleId.Trim();
+        void Audit(string outcome) => audit.Record(AuditActions.AiRuleDraft, $"AI 草擬規則說明 {ruleId}（結果 {outcome}）",
+            targetKind: "rule", targetId: ruleId, detail: new { Outcome = outcome });
+
+        RuleDraftResponseDto result;
+        try
+        {
+            result = await drafter.DraftAsync(request, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 放棄之前可能已經送出
+            Audit("cancelled");
+            throw;
+        }
+        Audit(result.Failed ? "failed" : "ok");
+        return ApiResponse<RuleDraftResponseDto>.Ok(result);
+    }
 
     [HttpPost]
     public ApiResponse<RuleDto> Save([FromBody] SaveRuleRequest request) =>
