@@ -811,6 +811,17 @@ const cases = {
         assert.equal(page.all('lf-ai__basis').length, 1, '沒有依據就不列');
     },
 
+    // 「這頁沒有這項資料」時去哪裡看：連結由伺服器列出，帶站台前綴
+    async answerLinksToOtherPages() {
+        const page = await openPage({ script: 'dashboard', base: '/lf', register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, 'DC01 怎麼了', { text: '這頁沒有這項資料，可以到問題查詢看。', basis: [], elsewhere: [{ name: '問題查詢', path: '/records' }, { name: '報表', path: '/reports' }] });
+        assert(textOf(page.messages).includes('這頁沒有的資料可以到'));
+        assert.deepEqual(page.links().map(a => [textOf(a).trim(), a.href]), [['問題查詢', '/lf/records'], ['報表', '/lf/reports']]);
+        await askAndAnswer(page, '怎麼匯出', { text: '按匯出。', basis: [], elsewhere: [] });
+        assert.equal(page.links().length, 2, '沒有列就不顯示');
+    },
+
     async fetchedLogCountIsShown() {
         const page = await openPage({ register: recordsPage() });
         page.open();

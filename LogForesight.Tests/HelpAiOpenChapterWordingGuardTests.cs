@@ -5,7 +5,7 @@ using Xunit;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 第 88 輪 D5：開放章節（所有人都看得到、會拿去回答「怎麼操作」）的 AI 版只用畫面上看得到的說法，
+/// 開放章節（所有人都看得到、會拿去回答「怎麼操作」）的 AI 版只用畫面上看得到的說法，
 /// 不寫端點路徑、元素代號、程式檔名、能力代碼與程式識別字——模型照抄出來使用者看不懂也做不到。
 /// </summary>
 public sealed class HelpAiOpenChapterWordingGuardTests

@@ -163,8 +163,8 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - **陰影**：只給浮在內容上方的東西（下拉選單、popover、modal、toast）。面板靜止時靠 `--lf-panel-ring` 與頁底分開，不靠陰影。只有可點的卡片（連結內的卡、按鈕形式的卡、`lf-card--clickable`）滑過才有回饋：換淺灰底（`--lf-gray-50`）、只給滑鼠裝置、不加陰影不位移；頁首、處理狀態、狀態卡這類不可點的卡片滑過不變（`FrontendConsistencyUiTests` 守門）。下拉選單的陰影直接寫 `box-shadow`（Bootstrap 5.3.8 沒有規則引用 `--bs-dropdown-box-shadow`）。
 - **間距**：`--lf-space-*` 不變（已是 4/8 節奏）。表格列高目標 36px、卡片內距 12–16px（skill Data-Dense 建議值，Phase 3 元件層落實）。
 - **動效**：每個動態都要有用途——說明東西從哪來、指出哪裡變了、表示系統在忙；純裝飾的不做。**hover／pressed 不得位移佈局**（用底色、色彩）。
-  - 節奏只有三種，寫在 `base.css`：快 `--lf-motion-fast` 0.15 秒（滑過、變色、氣泡；`--lf-transition` 是它的別名）、中 `--lf-motion-mid` 0.24 秒（視窗、面板、展開）、離開 `--lf-motion-exit` 0.18 秒；緩動 `--lf-ease-enter`／`--lf-ease-exit`。循環與定位提示用 `--lf-motion-loop`／`--lf-motion-flash`。樣式表其他地方不寫秒數（`MotionGuardUiTests` 守門）。
-  - 出現與消失：`core/motion.js` 的 `reveal(元素, 顯示與否)`（揭露鈕 `disclosure` 已內建）。`d-none` 在當下就切換，過渡由 `.lf-reveal` 補上，過程中可反向。只用在**使用者剛做的動作**讓它出現的內容；由資料決定顯示與否的、輪詢會重畫的維持瞬間切換（`<details>` 同理，焦點在它的 `summary` 上才有過程）。
+  - 節奏只有三種，寫在 `base.css`：快 `--lf-motion-fast` 0.15 秒（滑過、變色、氣泡；`--lf-transition` 是它的別名）、中 `--lf-motion-mid` 0.24 秒（視窗、面板、展開）、離開 `--lf-motion-exit` 0.18 秒；緩動 `--lf-ease-enter`／`--lf-ease-exit`。循環與定位提示用 `--lf-motion-loop`／`--lf-motion-flash`。樣式表其他地方不寫秒數，`--lf-motion-*` 也只在 `base.css` 定義（`MotionGuardUiTests` 守門）。
+  - 出現與消失：`core/motion.js` 的 `reveal(元素, 顯示與否)`（揭露鈕 `disclosure` 已內建）。`d-none` 在當下就切換，過渡由 `.lf-reveal` 補上，過程中可反向。收起時內容以離開的節奏淡出，佔的位置（高度與間距）進出同一個節奏與曲線：同一處一塊收起、一塊出現時兩邊互補，版面不會先撐開再彈回；互換的兩塊在標記裡相鄰，中間不夾別的欄位。只用在**使用者剛做的動作**讓它出現的內容；由資料決定顯示與否的、輪詢會重畫的維持瞬間切換（`<details>` 同理，焦點在它的 `summary` 上才有過程）。
   - 列印沒有過程：`@media print` 關掉全部動畫與轉場，途中按列印也印得完整。
   - 載入：骨架與轉圈（`renderLoading`／`renderSpinner`）等 `--lf-motion-wait` 0.3 秒才現身，回得快就看不到；經過骨架換上的內容淡入一次，輪詢重畫不動。檢視頁裡等資料的格子留空並掛 `lf-pending`，「載入中…」由樣式表補上，頁面與模組不自行寫這幾個字（`FrontendConsistencyUiTests` 守門）。
   - 忙碌中的按鈕（`withBusy`）維持原寬度，忙碌文字放不下時只留轉圈，文字仍給報讀軟體。
@@ -259,7 +259,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
-- 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理。
+- 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。
 - 按下後會消失的按鈕（「覆蓋」「捨棄」「復原」「放棄」），處理完把焦點移到還在的元素；等待中停用按鈕一律用 `withBusy`，要接著開視窗就先還原再開。少了這步，焦點掉到頁首，視窗裡按 Esc 沒有反應。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 

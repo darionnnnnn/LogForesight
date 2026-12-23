@@ -277,7 +277,7 @@ function createShell(store, pageCode, capabilities, canFind) {
             role: 'assistant', content: answer.text, at: Date.now(),
             question: thread.messages.at(-1).content,
             hint: focusHint(answer), fetchedLogCount: answer.fetchedLogCount,
-            basis: answer.basis, truncated: answer.truncated, chapters: answer.chapters, find
+            basis: answer.basis, truncated: answer.truncated, chapters: answer.chapters, elsewhere: answer.elsewhere, find
         };
         // 以伺服器實際採用的焦點為準。預設焦點（系統取的最嚴重幾項）只用於這一輪：
         // 存起來下一輪會被當成使用者指定，之後問別的問題時一直夾帶這幾項

@@ -85,7 +85,7 @@ public sealed class HelpChapterPageGuardTests
     }
 
     [Fact]
-    public void D6_每個頁面都有開得了該頁的人看得到的章節()
+    public void 每個頁面都有開得了該頁的人看得到的章節()
     {
         var actions = PageActions();
         var named = _service.Chapters.SelectMany(c => c.Pages ?? Array.Empty<string>()).ToHashSet();

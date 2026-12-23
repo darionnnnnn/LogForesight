@@ -24,6 +24,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 | 任務 | 讀哪裡 |
 |---|---|
 | 改 Web（頁面/API/授權/前端/設定） | `docs/WEB-SPEC.md`（§編號被程式碼註解大量引用，**勿拆檔**） |
+| 改詢問 AI 的浮動對話／問這頁／問操作／找資料 | `docs/WEB-SPEC.md` §9.12（前端、各頁備料、找資料的條件清單）、§9.10「詢問 AI 的佇列」（名額、節流、逾時）；動態節奏 `docs/DESIGN-SYSTEM.md` §4 |
 | 改交辦單／自動派工／問題靜音 | `docs/WEB-SPEC.md` §9.4b（夜間掛接優先序、逐日同步、靜音判定）；表結構 `docs/DB-SPEC.md` §A |
 | 改偵測邏輯/危險訊號清單/趨勢/關聯/AI 策略 | `docs/DETECTION-SPEC.md` |
 | 改規則機制（語意邊界/seed/匯入/DB 映射） | `docs/RULES-SPEC.md`；Linux 規則面 `docs/LINUX-RULES.md` |
@@ -43,7 +44,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   歷次基線見 `docs/archive/README.md`。Windows 略過的 19 筆是 18 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
   `dotnet test --filter "FullyQualifiedName~HelpContentServiceTests|FullyQualifiedName~HelpWritingGuide"`（後者是說明書句長守門，名稱不含 HelpContent，漏掉就是超長句一路帶到全量）與 JSON／Markdown 結構校驗；
   不把定向結果當成整合基線。**改前端的段落**定向篩選至少要含 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`——
-  後三類名稱不含 UiTests，漏掉就是漏 import、`mini-dom` 缺方法這種整頁掛掉的退化一路帶到輪末全量才紅；改 view markup 前先 `grep` 測試專案找被斷言的字串（斷言 markup 的測試不一定叫 UiTests），新增或改 `*.behavior.mjs` 加跑 `NodeRuntimeTests`，改現行文件加跑 `DocNarrativeGuardTests`；新增或搬動端點、在 `IIssueAggregateQuery` 加方法時加跑 `Authorization|ControllerRouteSnapshot|IssueExclusionTests`（授權涵蓋清單與介面反射守門，名稱與被改的服務無關，定向篩選掃不到）；
+  後三類名稱不含 UiTests，漏掉就是漏 import、`mini-dom` 缺方法這種整頁掛掉的退化一路帶到輪末全量才紅；改詢問 AI 或說明書的 AI 版加 `HelpSectionSelection|HelpAiOpenChapter|AiPrompts`，改篩選列的 markup 或選項加 `FindCatalog`；改 view markup 前先 `grep` 測試專案找被斷言的字串（斷言 markup 的測試不一定叫 UiTests），新增或改 `*.behavior.mjs` 加跑 `NodeRuntimeTests`，改現行文件加跑 `DocNarrativeGuardTests`；新增或搬動端點、在 `IIssueAggregateQuery` 加方法時加跑 `Authorization|ControllerRouteSnapshot|IssueExclusionTests`（授權涵蓋清單與介面反射守門，名稱與被改的服務無關，定向篩選掃不到）；
   全量裡單一 Node 行為案例約 5 秒逾時而其餘全綠時，單獨重跑該測試類，通過即為負載下的偶發；
   `LogForesight.Tests/JsBehavior/*.behavior.mjs` 以切函式＋替身執行頁面模組，頁面新增匯入的共用函式要在替身補一份。SQL Server 驗證限 EF `ToQueryString` provider 翻譯，未連線實際 SQL Server；模擬整合／SQLite 結果也不代表正式站台或真實 PRTG 驗證。
   交辦與派工的整體行為另有三個工具（預設不跑）：`UsabilitySimulationTests`（`LF_USABILITY_SIM=<目錄>`，多日模擬，輸出 `metrics.tsv`）、
@@ -188,6 +189,10 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 不要新增 SQL 指令字串串接：值一律走參數，表名等常數插入要在使用處以 `[SuppressMessage("Security", "CA2100", Justification = …)]` 附理由。`CA2100`／`EF1002`／`EF1003`／`CA5394`／`CA1310` 在根目錄 `.editorconfig` 是建置錯誤；新規則升成錯誤前先確認零命中。
 - 不要在 `runtimeconfig.template.json` 加白名單外的 `System.GC.*` 鍵：runtime 對認不得的鍵靜默忽略，錯鍵看起來有設定、實際沒生效（`System.GC.Conserve` 沉默了 32 輪）；鍵名進 `RuntimeConfigGuardTests` 白名單，生效值由啟動 log 與健康頁記憶體卡用 `GC.GetConfigurationVariables()` 讀回。讀回時 `GCHeapHardLimitPercent` 未設是值 0 不是缺鍵，判斷有無硬上限要看「值 > 0」。
 - 不要用「是不是 `OperationCanceledException`」判斷使用者取消：HttpClient 逾時擲的 `TaskCanceledException` 也是 OCE，只有「OCE 且 ct 已取消」才是取消（樣板見 `PrtgScopeEstimateController`）。
+- 不要替對話另開一條路：頁面要能被問，就寫一個 `IAiQuestionBriefer`（三頁的問這頁繼承 `PageQuestionBriefer`）並在頁面模組 `registerAiPage`，送出、排隊、保留與呈現都在 `AiQuestionQueue` 與 `core/ai-assistant*.js`。備料只用該頁 API 的同一個服務、套提問者的權限，不收前端傳來的資料；回答下方的依據、章節、連結由伺服器列出，不從 AI 的文字解析。
+- 不要替找資料寫語言規則：句子交給 AI，程式只做日期換算、名稱比對、選項檢查；新條件或新選項加進 `FindCatalogs`（`FindCatalogGuardTests` 對照畫面）。面板的閱讀位置只由 `ai-assistant.js` 的 `render` 判斷，呼叫端不自己捲動。
+- 不要在樣式表寫動畫秒數或另訂節奏：一律引用 `base.css` 的 `--lf-motion-*`（`MotionGuardUiTests`）。`reveal` 只用在使用者剛做的動作，資料決定的顯示與輪詢重畫維持瞬間；同一處互換的兩塊在標記裡要相鄰，中間夾別的欄位就會先撐開再彈回。
+- 會真的呼叫 AI 的真路由測試不要共用帳號連打：每人每分鐘 6 次（`ManualAiThrottle`）是行程內共用的，全量並行時互相占用次數就是偶發 429；畫面量測情境同理，一批裡放多個會問 AI 的情境要分開跑。
 - 新增 `*.behavior.mjs` 案例要同時在 C# `InlineData` 登錄，前端行為測試一律經 `NodeRuntime.RunOrFail` 執行（`NodeRuntimeTests` 守門兩件事）。
 - K 的來源鍵就緒閘門必須分開：`IIssueAggregateQuery` 等 `lf_top_issues.source_key` 回填與
   `lf_issue_first_seen` 舊鍵重整完成；`IRiskyEventStore` 只等 `lf_risky_events.source_key`

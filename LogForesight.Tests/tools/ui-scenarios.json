@@ -8369,5 +8369,39 @@
         "evalAssert": "const stuck = [...document.querySelectorAll('.lf-pending:empty')].filter(e => e.checkVisibility()).map(e => e.id || e.className); return stuck.length ? '讀不到資料卻還顯示載入中：' + stuck.join('、') : null;"
       }
     ]
+  },
+  {
+    "name": "問這頁-儀表板-這頁沒有的資料附上其他頁的連結",
+    "role": "ui-admin",
+    "allowConsole": [
+      "connect-src"
+    ],
+    "path": "/",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); return (async () => { $('.lf-ai__toggle').click(); await wait(400); const b = [...document.querySelectorAll('.lf-ai__prompts .btn')].find(x => x.textContent === '今天最該先看什麼？'); if (!b) return '沒有這顆預設提問'; b.click(); for (let i = 0; i < 60 && !$('.lf-ai__basis') && !$('.lf-ai__messages .text-danger'); i++) await wait(250); const box = [...document.querySelectorAll('.lf-ai__chapters')].find(e => e.textContent.includes('這頁沒有的資料可以到')); if (!box) return '回答下方沒有其他頁的連結：' + $('.lf-ai__messages').textContent.slice(0, 200); const base = document.querySelector('.lf-nav-item[href]') ? new URL(document.baseURI).origin : ''; const got = [...box.querySelectorAll('a')].map(a => a.textContent.trim() + ' ' + new URL(a.href).pathname).join('｜'); const nav = n => { const a = [...document.querySelectorAll('nav a, .lf-sidebar a')].find(x => x.textContent.trim() === n); return a ? new URL(a.href).pathname : '(選單沒有)'; }; const want = ['問題查詢', '報表'].map(n => n + ' ' + nav(n)).join('｜'); return got === want ? null : '連結與選單不同：' + got + ' ≠ ' + want; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
   }
 ]
