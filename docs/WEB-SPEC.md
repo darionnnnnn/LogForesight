@@ -906,7 +906,7 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
    該端點**任何登入者可讀**（刻意不掛 `[Permission]`）：變慢的是所有人的畫面。
    狀態另以 `lf:` 前綴的 `CustomEvent` 廣播並保存最後一次於 `window`，頁面模組**訂閱它**
    而不是各自輪詢（比第一次回應更晚才載入的模組讀得到最後狀態，不會停在初值）。
-   面板型的一次性查詢（AI 對話面板、說明書問答的「AI 回應會變慢」提示）例外：開啟當下查一次、不輪詢。
+   面板型的一次性查詢（詢問 AI 面板的「AI 回應會變慢」提示）例外：開啟當下查一次、不輪詢。
    觸發者只對具 DevMonitor／Maintain 的使用者回傳，其餘角色的告示不講是誰按的。
    **`isRunning` 是「取數或 AI 任一在跑」的聯集，只能用來決定告示出不出現**；
    要判斷「某個動作現在能不能做」必須看 `isFetchRun`——後端只在取數執行中擋主機更新，
@@ -1203,7 +1203,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **AI 無摘要出口**：沒有 AI 摘要的日子（統計模式或 AI 未跑）全站經同一個出口 `NoAiSummary`：標題顯示當日最重問題的名稱與白話說明
   （重大旗標優先、再嚴重度、再次數；已抑制的問題不參與，全部被抑制才使用；當日無問題寫「今日未偵測到需要處理的問題」，當日資料不完整（`HasCoverageGap`）時寫「資料不完整，尚未偵測到需要處理的問題」），
   空白或舊版佔位括號字讀取時現場補，不搬資料；風險日詳情標題區的摘要不重複標題。
-- **AI 暫時不通**：AI 網路層失敗後互動入口（今日焦點、查詢歸納、判讀、整理說明、詢問 AI）進入 60 秒冷卻，期間不送請求：今日焦點不出現、整理說明等入口顯示一般失敗文字（畫面沒有「AI 暫時無法連線」這句），背景排程不受冷卻影響（細節見 §9.10 AI 窗口）。
+- **AI 暫時不通**：AI 網路層失敗後互動入口（今日焦點、查詢歸納、判讀、整理說明、詢問 AI）進入 60 秒冷卻，期間不送請求：今日焦點不出現、整理說明等入口顯示一般失敗文字，只有詢問 AI 會寫「AI 暫時無法連線，請稍後再試。」，背景排程不受冷卻影響（細節見 §9.10 AI 窗口）。
 - **依群組風險概況**：每個主機群組一列（主機數/高風險日/中風險日/未處理數），
   點列導向 `/records?groupIds={id}&riskLevels=高,中`。兩千台規模的主要動線是「先看部門、再下鑽個別主機」。
   「未處理數」**只計未處理（Open）**，與 KPI 卡「未處理問題」同一個定義——含處理中會讓
@@ -1664,8 +1664,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   EventId（恆 0），問題列標題／原始訊息彈窗／先前處理彈窗／詢問 AI 的指定問題清單一律改顯示
   `IssueDto.SourceEventLabel`（後端算好：命中 Linux 規則時顯示「{Source}（規則Id）」，其餘
   沿用既有「{Source} EventId {EventId}」）——避免 Linux 問題列出現無意義的「EventId 0」。
-- **詢問 AI 對話區塊**（實驗性精簡版）：主欄、重點問題卡正下方的可收合卡，AI 可用且當日有重點問題才顯示。
-  預設收合，開合以共用 `bindRememberedCollapse` 記住（鍵 `record-detail-chat`），整個標題列可點（標題列上的放大檢視、清除重來仍是各自的按鈕）；展開時內容區高 `max(20rem, 50vh)`、訊息區內部捲動（最小 6rem）；「指定問題」面板展開而放不下時整組在卡內捲動，不溢出卡片。
+- **詢問 AI 對話區塊**：這一頁的「問這頁」（外殼、分頁與保留規則見 §9.12；`pages/record-detail.js` 登記、備料 `RecordDetailAiBriefer`）。當日有重點問題才有這個分頁，不標實驗性。
   範圍是這台主機這一天：每輪 context 固定含「整日摘要」（主機／日期／風險等級、有值才印的
   標題／重點速報／狀況／趨勢／建議處置，加上依嚴重度取前 15 筆的問題一覽，整段上限 1,500 字，
   超出從一覽尾端整行刪除），另附 0～4 個「焦點問題」的詳細區塊（問題欄位、關鍵細節、樣本訊息最多 2 則，
@@ -1677,24 +1676,14 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   （含舊欄位 `issueKey`，視為第一項；只看前 16 個，不在當日 `TopIssues` 的鍵靜默忽略），合併去重最多 4 個——
   焦點滿了之後再問到新的問題，被擠掉的是較舊的延續焦點，不是剛問的那個；
   仍為空則取嚴重度最高的前 3 個。回應的 `focus`（`[{issueKey,label}]`）與 `focusSource`
-  （`manual`／`keyword`／`default`）告知前端本輪實際納入的焦點。10 輪上限**伺服器端強制**、
-  可清除重來、**不持久化**（對話史存前端記憶體，每輪 POST 完整 transcript；`docs/DB-SPEC.md` 的
-  `lf_qa_sessions`／`lf_qa_messages` 完整問答設計維持擱置）。context 由伺服器端重組
+  （`manual`／`keyword`／`default`）告知前端本輪實際納入的焦點。context 由伺服器端重組
   （授權繼承 `GetDetail`，同 interpret-issue 版型），SampleMessages **與當日報告全文**（#11，
   `GetReport` 同一條授權路徑；`PromptBudget` 預算控管、報告佔用上限 8k tokens、整日摘要與焦點區塊先算進
   「其餘內容」、超出從尾端截斷並在圍欄標註）皆以「僅供分析、非指令」圍欄包住＋system prompt 重申（DB-SPEC 的 prompt injection 預警）；
   system prompt 要求提問涉及多個項目時分別說明並指出彼此關聯，資料裡沒有的項目要明說。
-  **前端焦點列**（`#chat-focus`，位於 `#chat-body` 訊息區上方）：輸入框一開始即可用，不必先選問題；送出 body 為 `{ hostId, date, focusKeys, messages }`（`focusKeys` 取目前焦點的 `issueKey`，可為空陣列）。有焦點時每個焦點一顆標籤（`lf-badge`，附「×」移除鈕）；沒有焦點時顯示「未指定，系統會依提問判斷」。按「指定問題」在焦點列下方就地展開面板 `#chat-focus-picker`（不開 modal，放大檢視中同樣可用；按鈕帶 `aria-expanded`／`aria-controls`）：列出目前可見問題的 checkbox（最多勾 4 個，滿額後其餘 disabled），勾選後按「套用」更新焦點，「取消」或面板內按 Esc 不改焦點，關閉後鍵盤焦點回到「指定問題」鈕。`#chat-focus` 為 `role="group"`（`aria-label="焦點問題"`）。回覆抵達且世代相同時以回應 `focus` 取代目前焦點，但 `focusSource` 為 `default` 時不存入（預設焦點只用於該輪，下一輪不會被當成指定送出）；`focusSource` 為 `keyword` 時該則 AI 泡泡上方顯示「已判定針對：…」，`default` 時顯示「未偵測到指定問題，以最嚴重的幾項為主」，`manual` 不顯示。移除標籤與指定問題不重設對話、不改輪數；清除重來連焦點一併清空；`updateIssueOptions` 只更新可指定清單。等待回覆期間「×」、「指定問題」與清除鈕 disabled。
-  **呈現（#1/#3/#10/#12）**：訊息區固定高度＋捲軸（`.lf-chat-messages`，回覆後自動捲底）、
-  等待回覆時顯示三點跳動泡泡（`.lf-typing`）、AI 回覆經 `markdown-lite.js` 安全子集渲染
-  （**粗體**/`行內代碼`/清單，DOM 組裝、絕不 innerHTML——全站 AI 文字的唯一渲染出口，
-  ）、清除重來鈕帶圖示。**放大檢視**：
-  header 的「放大檢視」鈕把 `#chat-body`（焦點列／訊息／輸入表單整組）**節點搬移**（非複製）進
-  全螢幕 modal（`showDetailModal` 擴充 `fullscreen`／`onClose`，關閉時於 modal 殼銷毀前搬回
-  原位）——監聽器與對話狀態隨節點保留，chat-panel.js 對話邏輯零改動；modal 內訊息區
-  改 flex 撐滿高度（`.modal-body #chat-messages` 覆寫），關閉後自動恢復 340px 上限。
-  焦點、報告全文、現場事件與提示的組裝只有一份（`RecordDetailAiBriefer`），`POST api/ai/chat` 與
-  `POST api/ai/questions` 共用；`WebAiService` 的三個 `AIService` 實例與佇列見 §9.10「詢問 AI 的佇列」。
+  **焦點列**（`pages/issue-focus.js`，位於輸入框上方，`role="group"`、`aria-label="焦點問題"`）：不必先選問題就能發問，請求的 `focusKeys` 取目前焦點的 `issueKey`，可為空陣列。每個焦點一顆標籤附「×」；沒有焦點時顯示「未指定，系統會依提問判斷」。
+  「指定問題」在下方就地展開勾選清單（不開 modal；按鈕帶 `aria-expanded`／`aria-controls`），列出目前可見的問題，最多勾 4 個；「套用」更新焦點，「取消」或清單內按 Esc 不改焦點，也不會把整個對話收起。
+  回覆的 `focus` 取代目前焦點，但 `focusSource` 為 `default` 時不存入（預設焦點只用於該輪）；`keyword` 時回答上方顯示「已判定針對：…」，`default` 時說明以最嚴重的幾項為主，`manual` 不顯示。變更焦點不重設對話、不改輪數；清除重來連焦點一併清空；等待回覆期間不能改焦點。
   **現場事件取得（兩段式）**：對話首輪
   （尚無歷史）且焦點恰 1 個、焦點來源是 `manual` 或 `keyword` 時，伺服器端先查**風險 log 暫存**（`lf_risky_events`——批次分析當晚就地存下
   規則命中／趨勢異常簽章的原始事件，`RiskyEventSelector` 選取、每簽章 50／每主機日 500 筆
@@ -1720,10 +1709,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   `PUT api/records/{key}/handling/issues`（單筆問題層級狀態）、
   `PUT api/records/{key}/handling/issues/batch`（批次套用，`issueKeys` 陣列＋同一組 `status`／`note`／
   `dueDate`／`forgetNoise`，回傳套用結果與更新後的當日進度）、
-  `POST api/ai/chat`（對話一輪：`{hostId, date, focusKeys?, issueKey?, messages}`，兩個焦點欄位皆可省略；回應 `{text, fetchedLogCount, focus, focusSource}`；輪數／角色交錯／單則長度
-  伺服器端驗證，AI 不可用或失敗回 `data:null`；首輪視情況併入現場事件——風險 log 暫存優先、
-  Sentinel 即時查詢 fallback，見上方「現場事件取得」）、
-  `POST api/ai/questions`（同一套備料，經佇列；`mode=page`、`page=record-detail`、`query=hostId=…&date=…`，見 §9.10「詢問 AI 的佇列」）
+  `POST api/ai/questions`（`mode=page`、`page=record-detail`、`query=hostId=…&date=…`，見 §9.12 與 §9.10「詢問 AI 的佇列」）
 
 ### 9.4 `/hosts/{id}` 主機詳情/時間軸（全角色，限授權）
 - **頁首卡**（`lf-entity-head`，不另設頁首）：主機名（NetIQ 主機一併顯示 Sentinel 回報的顯示名，詳見
@@ -3068,7 +3054,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   `GET api/settings/display`（任何已登入者，公開子集，見上方 1b）
   （PRTG 相關端點見 §9.9e）
 
-### 9.9c `/help/manual` 操作說明書＋AI 提問（所有已登入者；AI 提問需 `Maintain`）
+### 9.9c `/help/manual` 操作說明書與「問操作」（所有已登入者）
 
 - **選單位置**：側欄「系統」分組最下方。操作說明書本身對所有已登入者顯示；章節依
   manifest 的 `requires` 過濾，維護章節與首次啟動精靈連結需 `Maintain`。AI 提問端點另需
@@ -3092,7 +3078,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   - 兩者的單一匯合點在 `HelpChapter.ContentForAi`（`HelpContentService`）：
     有 `aiFile` 就用詳細版，沒有則 fallback 回使用者版。
     `GetManual()` 只塞 `Content`，**AI 版不會外洩到前端**；
-    選節計分（`HelpChapterScorer`）與 `HelpQaService` 組 prompt 時用的都是 `ContentForAi`。
+    「問操作」選小節（`HelpSectionSelector`）與組提示（`ManualQuestionBriefer`）用的都是 `ContentForAi`。
   - 目前 24 章全數具備 `aiFile`；其中包含「PRTG 維護」、「資源守門」、「系統健康」、
     「我的交辦：三分鐘上手」與「權限異動檢核」（後者不設 `requires`，讓具確認權限的一般使用者也讀得到）。
     使用者版的寫法依 docs/HELP-WRITING-GUIDE.md。
@@ -3110,7 +3096,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
 - **頁面版面**：左側章節目錄（`list-group`，每項含圖示）＋右側內容（單一 `GET /api/help/manual`
   一次取回 manifest＋全部章節內容，總量 &lt;200KB，不值得分節載入）；章節切換用 URL hash
   深連結（`#{章節id}`），章節結尾的「相關功能」連結（頁內導航項 `lf-nav-item`）沿用 manifest 的 `related`，人與 AI
-  問答共用同一份關聯資訊。**問答框位於章節內容下方**。**章節內容區自然展開**：
+  問答共用同一份關聯資訊。**章節內容區自然展開**：
   不用 `help-manual.js` 量測目錄卡高度、不把內容區塞進同高的 `max-height` 內捲動——否則內容
   一長就要在小視窗裡捲兩層（頁面本身＋內容區）。左側目錄卡 `position: sticky`
   跟著頁面捲動（`.lf-topbar` 非 fixed，不會擋住），內容區不設 `max-height`，多長顯示多長；
@@ -3139,32 +3125,15 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   可信，仍照這個既有的 XSS 紀律走，不為單一頁面開一個新的渲染路徑。這是全站 AI 文字的
   單一渲染入口，表格支援對聊天面板／風險日詳情／儀表板／問題查詢等所有 AI 輸出面同時生效，
   不只限於本頁。
-- **AI 問答（實驗性徽章）**：`AiBaseUrl` 未設定時**整張問答卡隱藏**。卡片顯示時另外查一次 `GET /api/run-activity`（任何登入者可讀、不掛
-  `[Permission]`，見 §9.1），執行中時在問答框上方顯示「分析執行中，AI 回應可能較慢」
-  ；查一次不輪詢，分析動輒數小時，輪詢不會讓提示
-  更準確。詳情頁對話（`chat-panel.js`）比照同一套提示。
-  `POST /api/help/ask` 流程：
-  1. **選節**（`HelpChapterScorer`，純靜態、無外部依賴）：對 question 做關鍵字比對計分
-     （title 命中 ×3、keywords 命中 ×2、內文命中 ×1；中文以雙字元 bigram 切詞、英文以連續
-     字母數字為一個詞），取最高分節＋其 manifest 的 `related` 節；完全比對不到任何章節時
-     選節回空清單，**仍會呼叫 AI**（不在這裡用寫死的訊息取代 AI 的判斷），system prompt
-     要求 AI 依系統提示誠實回答「說明書未涵蓋」。
-  2. **預算控制**：以 `PromptBudget.EstimateTokens` 累計已選章節內容，上限約 12K token，
-     超出即停止加節（最高分節本身永遠保留，即使自己已超過預算——只是不再加更多節）；是否
-     連同輸出上限一起超出 context 總預算，交給 `AIService.ChatAsync` 既有的
-     `PromptBudget.ExceedsBudget` 防線把關，這裡不重複做同一件事。
-  3. **呼叫**：既有 `IWebAiService.ChatOnceAsync`（詳情頁對話同一套介面，單輪、不留歷史），
-     system prompt 固定要求台灣繁中回答、僅依提供章節內容作答、章節沒寫的明說「未涵蓋」、
-     結尾列出引用章節標題。任何失敗（未設定、逾時、選不到節仍呼叫失敗）一律回 `data:null`
-     （比照 `AiController` 既有慣例），前端顯示「AI 服務暫時無法回應，可先查閱下方章節」。
-     回應的 `citedChapterIds` 是 `HelpChapterScorer` 選進 prompt 的候選章節，**不是**模型
-     自述實際引用了哪些——兩者可能不同（模型未必用到候選裡的每一節）。前端標籤誠實標為
-     「參考章節（提供給 AI 的內容）」，不宣稱是模型的實際引用。
-- **明確不做**（功能範圍界定）：向量 RAG／embedding、多輪對話、非 admin 開放、手冊全文塞進
-  prompt。文件量若日後成長到選節命中率明顯不足，再評估 RAG——manifest 的 keywords／related
-  結構已為它預留素材。
-- API：`GET api/help/manual`（任何已登入者；回應依能力過濾章節）、`GET api/help/ask-available`
-  （任何已登入者；沒有 `Maintain` 時回 `available=false`，前端因此不顯示問答卡）、`POST api/help/ask`（`Maintain`）。
+- **問操作**（`mode=manual`，`ManualQuestionBriefer`；入口是全站的浮動對話，見 §9.12，說明書頁沒有另外的問答區塊）：任何登入者可用，不標實驗性。能問到什麼由章節決定——先依提問者的能力過濾章節
+  （`HelpContentService.GetVisibleChapters`），看不到的章節不進選段，也就不進提示。
+  1. **選小節**（`HelpSectionSelector`，純靜態）：AI 版內容依 `##`／`###` 標題切成小節，以 BM25 排序，標題、章名與 manifest `keywords` 各有加權；目前頁面對應的章節（manifest `pages`）優先，「這頁怎麼用」這種沒有關鍵字的問題也拿得到該頁的說明。
+     上一題以較低的權重一起比對，「那第二步呢」才接得上。依序裝到 5,000 token 為止，裝不下的小節跳過、繼續試下一個。契約是 `HelpSectionSelectionTests` 的 20 句問句與 `AiPromptsTests`（各頁預設提問都要選得到內容）；改 AI 版標題前先跑這兩類。
+  2. **提示**：固定要求台灣繁中、只依提供的內容作答、步驟最多五個、全文約 200 字、用畫面上的名稱、不叫使用者呼叫 API 或改檔案；沒涵蓋就回答「說明書未涵蓋這個問題」。附上一輪問答（每則最多 500 字）。使用者的問題放在資料界線內。
+  3. **警示原因**：從系統健康（`health`）與排程作業（`runs`）兩頁發問，且本人有 `Maintain` 或 `DevMonitor` 時，附上目前的警示原因（`HealthAttention` 同一份判定）；頁面代號是前端送的，不能當成授權。
+  4. **參考章節**：回答的 `chapterIds` 是選進提示的小節所屬章節，不是模型自述引用了哪些；畫面列在「參考章節」，點了開該章。
+- **明確不做**：向量 RAG／embedding、說明書全文塞進提示、問答寫入資料庫。
+- API：`GET api/help/manual`（任何已登入者；回應依能力過濾章節）。發問走 `POST api/ai/questions`（§9.10）。
 
 ### 9.9d `/setup` 首次啟動精靈（`Maintain`）
 
@@ -3493,7 +3462,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   - 送出順序：AI 已設定 → 不在冷卻中 → 對話規則（`AiConversationRules`：10 輪、使用者 500 字、AI 1,500 字、角色交錯、最後一則是使用者）與有對應的備料 → 占名額 → 每人節流（`ManualAiThrottle`）→ 備料 → 排入。前面擋下就不做後面的事；備料失敗歸還名額。
   - 名額：同時執行 2 題、等待 4 題（備料中的也占名額）、每人同時一題，先送入佇列的先執行。45 秒沒查進度視為離開，取消並讓出名額；取消會中斷到 AI 的連線。結果保留 5 分鐘、最多 200 筆，站台重啟即清空。期限以一次性計時器處理，沒有題目時不計時。
   - 失敗：給固定說明，原文只進記錄檔。執行中的一題使 AI 進入冷卻時，排隊中的全部立即以冷卻訊息結束。
-  - 備料（`IAiQuestionBriefer`，scoped）依 `mode` 與 `page` 對應，在送出的請求內執行，交出組好的提示與「文字→回答」的轉換（`AiBrief`）；佇列不知道問的是什麼。每日分析是 `RecordDetailAiBriefer`（§9.3 詢問 AI 對話區塊）。
+  - 備料（`IAiQuestionBriefer`，scoped）依 `mode` 與 `page` 對應，在送出的請求內執行，交出組好的提示與「文字→回答」的轉換（`AiBrief`）；佇列不知道問的是什麼。各頁的備料見 §9.12。
   - `WebAiService` 有三個 `AIService` 實例：小卡片（8 秒／256 tokens）、長文（60 秒／768，整理說明與不經佇列的單次對話）、對話（60 秒／768，佇列專用）；都不重試。回覆碰到長度上限時 `AiAnswerDto.Truncated` 為真。
 - **閒置原因**：AI 排程每輪輪詢有多個前置條件，任一不成立就整輪不跑，而狀態卡只顯示
   「閒置＋N 件待補」，使用者無從分辨是設定沒開、不在窗口、還是真的沒事做。
@@ -3716,7 +3685,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   匯入精靈一致（`NormalizeSubnetPrefix` 共用同一份，比對用 `CidrMatcher`）。
 
 ### 9.11 `/audit` 稽核紀錄（`ViewAudit`）
-- 篩選（期間/使用者/動作分類/對象/result，denied 快速鈕）、清單（時間/帳號/summary/result）、
+- 篩選（期間／帳號／動作／結果，「只看被拒的存取」快速鈕）、清單（時間/帳號/summary/result）、
   展開 before/after 對照。時間欄支援表頭排序（`dir`，預設新到舊）＋每頁筆數下拉。
 - **版面（設計系統 v3）**：「內容」欄的摘要是每列主體（`lf-text-title`），其下「詳細」是 `disclosure`（箭頭加文字）展開 before/after JSON；
   時間與來源 IP 用 `lf-text-data`，帳號用 `lf-text-meta`。篩選動作（「只看被拒的存取」「查詢」）在篩選列右側。
@@ -3726,7 +3695,44 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   `GET api/audit/actions`（動作代碼與中文名稱對照）
 - **預設檢視**：進頁帶近 7 天的起訖日期，並勾選「隱藏登入成功與登出」（送 `excludeActions=login,logout`；登入失敗照常列出）。
   同時指定了動作時以指定的動作為準（不套用排除）。取消勾選就看得到登入與登出；「不限日期」一鍵清空起訖日期。
-  網址帶 `from`、`to`、`actions` 或 `result` 進來時兩項預設都不套用。排除條件與其他篩選條件同一路徑：總筆數與分頁以排除後為準，沒給起日時查近 90 天。
+  網址帶任何條件（`from`、`to`、`userId`、`actions`、`result`、`excludeActions`）進來時兩項預設都不套用，完全照網址。排除條件與其他篩選條件同一路徑：總筆數與分頁以排除後為準，沒給起日時查近 90 天。
+- **帳號條件**：可搜尋的單選下拉（預設「全部」，已停用的帳號仍可選並標示），送 `userId`。
+- **條件寫在網址**：查詢後以 `history.replaceState` 寫回日期、帳號、動作、結果、排除登入、排序與頁碼，重新整理或分享網址得到同一組條件；「不限日期」寫成空的 `from`／`to`，與「沒帶條件」分得開。
+- **找資料**：本頁套用一句話帶出的條件（§9.12）；沒有「問這頁」——只交得出目前這一頁的紀錄，AI 會把「這頁沒有」說成「沒有」。
+
+### 9.12 詢問 AI 的浮動對話（全站）
+
+右下角的圖示與面板，由 `core/layout.js` 在每頁裝一次；AI 未設定（`GET api/ai/status` 的 `available`）、登入頁、沒有頁面模組的頁、報表大螢幕模式與列印都沒有。送出與查進度的伺服器端規則見 §9.10「詢問 AI 的佇列」。
+
+- **三個分頁**：「問這頁」（`page`，有登記的頁才有）、「問操作」（`manual`，每頁都有，§9.9c）、「找資料」（`find`，每頁都有）。沒選過分頁時開第一個能問的；使用者換過就記住。不以 AI 或規則判斷使用者想問哪一種；回答下方有「改用問操作再問一次」。
+- **模組分工**：`core/ai-assistant.js`（開合、分頁、流程）、`-store`（保留）、`-question`（送出與查進度）、`-messages`（呈現）、`-find`（找資料的結果）、`core/ai-prompts.js`（全站預設提問，依頁面、分頁與能力過濾；新增頁面或改用詞只改這一份）。
+- **頁面登記**：`registerAiPage({ code, getQuery, askPage, experimental, placeholder, focus, applyQuery, getBlocked })`，回 `{ refresh() }`，條件或能不能問改變後呼叫。前端只送「在哪一頁、當下的條件、問了什麼」，資料由伺服器依本人權限重取。
+- **開合**：桌面是面板，開著仍可操作頁面；寬度小於 768px 是全螢幕，背景設 `inert`。Esc 收起並把焦點還給圖示；選字中的 Enter 不送出，Shift+Enter 換行。彈出視窗開啟時面板暫時收起，關閉後還原。提示訊息的容器避開圖示與面板（`layout.css` 的 `body:has(> .lf-ai)`）。
+- **等待**：依序顯示「送出中」「排在第 N 位」「AI 回答中」與已等秒數，可取消；收起或換頁都接著等，回覆到了圖示出現提示點。失敗的題目留在原處附「重送」，文字放回輸入框。沒有題目在等時不發查進度的請求。
+- **保留**（`sessionStorage`，不進資料庫）：鍵含使用者 Id，登入頁載入時整批清空，所以登出、逾時、換帳號都看不到前一人的內容。「問這頁」的一串綁頁面代號加條件的查詢字串（`page`、`pageSize` 不算條件），條件改變後舊的一串標「依先前的條件」且不能續問；「問操作」跨頁共用一串。最多 5 串，超過丟最久沒問的，「問操作」不丟。每串 10 輪，「清除重來」重新開始。
+- **回答**一律經 `markdown-lite.js` 呈現（DOM 組裝、不用 `innerHTML`）。碰到長度上限時說明內容可能不完整。
+- **問這頁**的備料（`IAiQuestionBriefer`，`page` 是頁面模組檔名）：
+
+  | 頁面 | `query` | 備料 | 實驗性 |
+  |---|---|---|---|
+  | 風險日詳情 `record-detail` | `hostId`、`date` | `RecordDetailAiBriefer`（§9.3） | 否 |
+  | 交辦單 `work-order-detail` | `id` | `WorkOrderAiBriefer` | 否 |
+  | 儀表板 `dashboard` | `days` | `DashboardQuestionBriefer` | 是 |
+  | 報表 `reports` | 該頁查詢參數加 `view`（`overview`／`effectiveness`／`category`，省略＝總覽） | `ReportsQuestionBriefer` | 是 |
+  | 問題查詢 `records` | 該頁查詢參數，必須是 `view=issue` | `RecordsQuestionBriefer` | 是 |
+
+  標實驗性的三頁在分頁旁有「實驗性」，輸入框下常駐「AI 可能答錯，數字請以畫面為準」。
+  - **共同規則**：資料由該頁 API 的同一個服務取得，套提問者的可見範圍與能力；加總、排行與前期差異都是伺服器算好的，提示要求 AI 不自己加總換算，資料裡沒有的直說並指引到別頁。外部文字一律包在資料界線內。
+  - **依據的資料**（`basis`）：由產生提示的同一份內容列出，與 AI 的文字無關；只帶部分時寫「前 N 筆／共 M 筆」，服務沒有總數時只寫「前 N 筆」。風險日詳情不列（改以焦點標籤與「已取回現場事件 N 則」說明用了什麼）。
+  - **儀表板、報表、問題查詢**（`PageQuestionBriefer`）：頁面資料上限 6,000 token、對話 3,000 token；超量從最後一個清單的尾端拿掉並註明。儀表板的待派、需要你處理、權限異動待確認、24 小時登入失敗，只有畫面看得到的人才交給 AI。報表只帶目前頁籤；增減百分比的公式與前端相同，兩邊要一起改。
+    問題查詢只在「依問題」視角可問（只有它有全部結果的總數），其他視角說明原因並給切換鈕；帶總筆數與同一排序的前 20 筆。
+  - **交辦單**：授權、成員可見範圍與數字沿用 `WorkOrderQueryService`，沒有檢視權的人得到與詳情頁相同的拒絕。帶問題名稱、處置參考、訊息樣本、成員狀態與說明、PRTG 佐證，以及同一台主機同一問題過去的結案說明；看得到整台主機的人帶完整歷史，只因交辦才看得到的人只帶頁面上的「上一件」。
+    預設帶最嚴重的 3 台，提到成員主機名時改帶提到的（整詞比對，最多 3 台，追問時延續）；看不到的主機不會被帶出。資料約 8,000 token，超過從尾端截斷並在 `basis` 註明。
+- **找資料**（`FindQuestionBriefer`、`FindAnswerBuilder`）：一句話就是一組完整的條件，只看最後一句，不與目前條件疊加。句子的理解交給 AI，程式只做三件查表的事：日期換算、名稱在提問者可見範圍內比對、選項是否在清單上。
+  - **條件清單**（`FindCatalogs`）：問題查詢與稽核各一份，同時用來組提示與檢查回覆；選項取自既有常數與稽核動作表，畫面上的條件或選項在清單沒有說明時 `FindCatalogGuardTests` 會紅。人在稽核頁且有 `ViewAudit` 才用稽核的清單，其他一律帶問題查詢；救援帳號沒有業務資料的檢視權，回 403。
+  - **結果**：條件一律以該頁的網址查詢字串表示，本頁套用、還原、跨頁開啟共用。沒提到的用該頁預設並標「（預設）」；清單外、看不到的、句子裡沒出現過的字都丟掉並說明，AI 寫的文字不會原樣出現在回答裡。名稱符合多個時列出讓使用者選（最多 8 個，另有「全部」；帳號只能選一個）。結束早於開始時整句不套用；帶了某視角不支援的條件時改視角並說明。
+  - **套用**：在目標頁直接套用、閃一下被改的條件、可還原（只有最新一則）；其他頁給「開啟問題查詢」。
+  - **句子測試集**（`LogForesight.Tests/Fixtures/find-sentences.json`，`FindSentenceTests`）：對真實模型的那一筆預設略過，以 `LF_FIND_AI_URL`、`LF_FIND_AI_MODEL` 指定模型才跑，輸出答對率與答錯的句子；換模型或改提示後重跑。
 
 ## 10. 資料模型與儲存層
 

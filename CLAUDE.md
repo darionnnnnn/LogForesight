@@ -173,7 +173,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 不要對測試的 `HttpListener` 呼叫 `Stop`：Unix 上 `Dispose` 會重新綁 port，被平行測試占走就擲例外，Windows 測不出來；一律用 `Close`（`LogForesight.Tests/BannedSymbols.txt` 禁用）。
 - 不要在測試傳 node 實驗旗標：會隨大版本移除，一移除就是整批行為測試同時紅（`NodeRuntimeTests` 守門）。版本下限只在 `NodeRuntime.MinimumVersion` 判定。
 - 不要在正式碼用 `System.Diagnostics.EventLogEntryType`：它的組件標 Windows 專屬，一律用 `LogEntryType`，只有 `EventRecordMapper.FromClassic` 是轉換點（`BannedSymbols.txt` 禁用）。呼叫 Windows 專屬 API 要有平台守門；`CA1416` 在 `Directory.Build.props` 是建置錯誤，不得用 `NoWarn`／`#pragma` 壓掉。
-- 不要在 `showDetailModal` 開著時再開一個：Bootstrap 5.3 不支援疊開，內層關閉後背景可捲動、外層焦點鎖定失效。已在 modal 內的次要選擇用就地面板（樣板：`chat-panel.js` 的「指定問題」）。
+- 不要在 `showDetailModal` 開著時再開一個：Bootstrap 5.3 不支援疊開，內層關閉後背景可捲動、外層焦點鎖定失效。已在 modal 內的次要選擇用就地面板（樣板：`issue-focus.js` 的「指定問題」）。
 - 詢問 AI 的焦點只由 `ChatFocusResolver` 決定（確定性規則、整詞比對、不呼叫 AI 做路由），整日摘要只取自 `GetDetail` 回傳的 DTO——另讀紀錄會把案件授與檢視範圍外的整日敘事帶進 prompt。
 - 不要在頁面現場拼文字樣式、按鈕類別，也不要寫設計系統外的中斷點與按鈕變體：`text-danger|text-warning|text-success`、`small text-muted`、`btn-link`、
   頁面模組手寫 `'btn btn-…'` 全站禁止（`DesignSystemGuardUiTests`）。規則在 DESIGN-SYSTEM §8.1～§8.4、共用出口在 §8.6；
