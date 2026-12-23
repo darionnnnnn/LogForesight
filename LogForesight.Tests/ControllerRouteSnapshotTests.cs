@@ -34,6 +34,7 @@ public class ControllerRouteSnapshotTests
         ["PrtgScopePurgeJobsController"] = "action 內自行檢查：Confirm／Get／Resume 皆驗作業擁有者並呼叫 PrtgScopePurgeAuthorizationService 的 Check／CheckRead（刻意不掛 Maintain，撤權後擁有者仍可讀進度）",
         ["PagesController"] = "頁面殼：只回傳 View、不帶資料，資料由 API 層授權",
         ["AiController"] = "讀取類 action 登入即可（FallbackPolicy），可見範圍由 Service 層 IVisibilityService 過濾；寫入類 action 另有自己的 [Permission]",
+        ["AiQuestionsController"] = "任何登入者可用（FallbackPolicy）；能問到什麼由各備料以本人可見範圍決定，查進度與取消只認本人送出的編號",
         ["DashboardController"] = "讀取類 action 登入即可（FallbackPolicy），可見範圍由 Service 層 IVisibilityService 過濾",
         ["RunActivityController"] = "讀取類 action 登入即可（FallbackPolicy），可見範圍由 Service 層 IVisibilityService 過濾",
         ["HostDetailController"] = "讀取類 action 登入即可（FallbackPolicy），可見範圍由 Service 層 IVisibilityService 過濾",

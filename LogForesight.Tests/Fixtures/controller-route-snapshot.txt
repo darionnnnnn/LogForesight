@@ -138,6 +138,9 @@ GET	/api/admin/users/{userId:long}/visible-hosts	C=Maintain;A=-	-	-	-	AdminContr
 POST	/api/ai/chat	C=-;A=-	-	-	skipbump	AiController
 GET	/api/ai/interpret-issue	C=-;A=-	-	-	-	AiController
 GET	/api/ai/query-summary	C=-;A=-	-	-	-	AiController
+POST	/api/ai/questions	C=-;A=-	-	-	skipbump	AiQuestionsController
+DELETE	/api/ai/questions/{id}	C=-;A=-	-	-	skipbump	AiQuestionsController
+GET	/api/ai/questions/{id}	C=-;A=-	-	-	-	AiQuestionsController
 GET	/api/ai/status	C=-;A=-	-	-	-	AiController
 POST	/api/ai/tidy-note	C=-;A=Handle	-	-	skipbump	AiController
 GET	/api/ai/today-focus	C=-;A=-	-	-	-	AiController

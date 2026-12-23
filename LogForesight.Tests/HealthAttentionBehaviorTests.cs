@@ -25,6 +25,7 @@ public sealed class HealthAttentionBehaviorTests
     [InlineData("health-attention.behavior.mjs", "retentionShowsBackfill")]
     [InlineData("health-attention.behavior.mjs", "overallShowsStatusAndReasons")]
     [InlineData("health-attention.behavior.mjs", "backgroundCodesAreTranslated")]
+    [InlineData("health-attention.behavior.mjs", "backgroundShowsAiQuestionCounts")]
     [InlineData("health-attention.behavior.mjs", "siteContinuityAlertFromReason")]
     [InlineData("health-attention.behavior.mjs", "siteContinuityEmptyShowsHint")]
     [InlineData("health-attention.behavior.mjs", "overallNormalShowsNoReasonList")]

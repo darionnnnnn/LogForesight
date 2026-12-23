@@ -3,11 +3,14 @@ using NLog;
 
 namespace LogForesight.Core.Analysis;
 
-/// <summary>AI 請求的來源：互動（畫面上有人在等）或背景（排程判讀、深析、報告重生）。</summary>
+/// <summary>AI 請求的來源：互動小卡片、詢問 AI 的對話（兩者畫面上都有人在等），或背景（排程判讀、深析、報告重生）。</summary>
 public enum AiLane
 {
     Interactive,
-    Background
+    Background,
+
+    /// <summary>對話：與互動共用名額和冷卻，只有最長等待不同——使用者送出後看得到進度，值得等久一點。</summary>
+    Conversation
 }
 
 /// <summary>
@@ -28,6 +31,9 @@ public interface IAiRequestGate
     /// </summary>
     TimeSpan InteractiveMaxWait { get; }
 
+    /// <summary>對話車道排隊的上限，套用位置同 <see cref="InteractiveMaxWait"/>。預設與互動相同，測試替身不必跟著改。</summary>
+    TimeSpan ConversationMaxWait => InteractiveMaxWait;
+
     /// <summary>
     /// 強制格式（response_format）的啟用狀態記憶（第 70 輪 C-1）：跨 <see cref="AIService"/> 實例與跨呼叫共用，
     /// 掛在閘道上是因為閘道本來就是全站唯一、每個 <see cref="AIService"/> 建構點都必須帶的物件。
@@ -42,7 +48,7 @@ public interface IAiRequestGate
     bool InteractiveCoolingDown => false;
 
     /// <summary>
-    /// 回報一次網路層失敗。只有互動車道的失敗會開啟（或延長）冷卻：背景請求逾時多半是「這個 prompt 就是跑不完」，
+    /// 回報一次網路層失敗。只有畫面上有人在等的車道（互動、對話）失敗才會開啟（或延長）冷卻：背景請求逾時多半是「這個 prompt 就是跑不完」，
     /// 不代表 AI 掛了。呼叫端負責分辨失敗種類（<see cref="AIService.IsNetworkFailure"/>），使用者取消不得回報。
     /// </summary>
     void ReportNetworkFailure(AiLane lane) { }
@@ -72,8 +78,8 @@ public sealed class NullAiRequestGate : IAiRequestGate
 }
 
 /// <summary>
-/// 互動優先的兩車道閘道：
-/// - 互動：同時最多 <see cref="InteractiveLimit"/> 條，不等背景；排隊超過上限就放棄（使用者不會一直等）。
+/// 互動優先的閘道：
+/// - 互動與對話：合計同時最多 <see cref="InteractiveLimit"/> 條，不等背景；排隊超過各自的上限就放棄（使用者不會一直等）。
 /// - 背景：同時最多「AI 併發數」條（每次取許可時重讀設定）；有互動在途時不開新請求，
 ///   最多讓 <c>backgroundMaxYield</c>，之後照常放行，連續互動也不會讓背景餓死。已在途的背景請求不中斷。
 /// </summary>
@@ -83,6 +89,7 @@ public sealed class AiRequestGate : IAiRequestGate
 
     public const int InteractiveLimit = 2;
     public static readonly TimeSpan DefaultInteractiveMaxWait = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan DefaultConversationMaxWait = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan DefaultBackgroundMaxYield = TimeSpan.FromSeconds(30);
 
     /// <summary>網路層失敗後互動車道的冷卻時間（程式常數，不開設定）。</summary>
@@ -96,6 +103,7 @@ public sealed class AiRequestGate : IAiRequestGate
 
     private readonly Func<int> _backgroundLimit;
     private readonly TimeSpan _interactiveMaxWait;
+    private readonly TimeSpan _conversationMaxWait;
     private readonly TimeSpan _backgroundMaxYield;
     private readonly object _lock = new();
     private int _interactive;
@@ -108,21 +116,24 @@ public sealed class AiRequestGate : IAiRequestGate
     /// <param name="backgroundLimit">背景併發上限（AI 併發數設定），夾在 1～8</param>
     /// <param name="timeProvider">冷卻判定用的時鐘（「現在」一律走注入的 TimeProvider）；預設系統時鐘</param>
     public AiRequestGate(Func<int> backgroundLimit, TimeSpan? interactiveMaxWait = null, TimeSpan? backgroundMaxYield = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, TimeSpan? conversationMaxWait = null)
     {
         _time = timeProvider ?? TimeProvider.System;
         _backgroundLimit = backgroundLimit;
         _interactiveMaxWait = interactiveMaxWait ?? DefaultInteractiveMaxWait;
+        _conversationMaxWait = conversationMaxWait ?? DefaultConversationMaxWait;
         _backgroundMaxYield = backgroundMaxYield ?? DefaultBackgroundMaxYield;
     }
 
     public TimeSpan InteractiveMaxWait => _interactiveMaxWait;
 
+    public TimeSpan ConversationMaxWait => _conversationMaxWait;
+
     public bool InteractiveCoolingDown => _time.GetUtcNow().UtcTicks < Interlocked.Read(ref _cooldownUntilTicks);
 
     public void ReportNetworkFailure(AiLane lane)
     {
-        if (lane != AiLane.Interactive) return;
+        if (lane == AiLane.Background) return;
         var until = _time.GetUtcNow().UtcTicks + NetworkFailureCooldown.Ticks;
         long seen;
         // 只往後延、不往前縮：並發的失敗回報以最晚的到期時刻為準
@@ -145,6 +156,7 @@ public sealed class AiRequestGate : IAiRequestGate
 
     public async Task<IDisposable> EnterAsync(AiLane lane, CancellationToken ct)
     {
+        var userMaxWait = lane == AiLane.Conversation ? _conversationMaxWait : _interactiveMaxWait;
         var started = Stopwatch.GetTimestamp();
         var waitLogged = false;
         while (true)
@@ -157,16 +169,16 @@ public sealed class AiRequestGate : IAiRequestGate
             Task changed;
             lock (_lock)
             {
-                if (lane == AiLane.Interactive)
+                if (lane != AiLane.Background)
                 {
                     if (_interactive < InteractiveLimit)
                     {
                         _interactive++;
                         return new Lease(this, lane);
                     }
-                    wait = _interactiveMaxWait - waited;
+                    wait = userMaxWait - waited;
                     if (wait <= TimeSpan.Zero)
-                        throw new TimeoutException(InteractiveTimeoutMessage(_interactiveMaxWait));
+                        throw new TimeoutException(InteractiveTimeoutMessage(userMaxWait));
                 }
                 else
                 {
@@ -195,8 +207,8 @@ public sealed class AiRequestGate : IAiRequestGate
         TaskCompletionSource signal;
         lock (_lock)
         {
-            if (lane == AiLane.Interactive) _interactive--;
-            else _background--;
+            if (lane == AiLane.Background) _background--;
+            else _interactive--;
             signal = _changed;
             _changed = NewSignal();
         }
