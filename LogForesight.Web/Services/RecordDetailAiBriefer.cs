@@ -91,17 +91,8 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
         return sb.ToString();
     }
 
-    /// <summary>報告全文在對話 prompt 中的佔用上限（docs/archive/HISTORY.md #11）。
-    /// 不是有多少預算就填多少——地端模型 prefill 一萬多 token 要數十秒，60 秒逾時會開始不夠；
-    /// 8k 涵蓋絕大多數報告，延遲仍可控。之後換更快硬體只需調這一個數字。</summary>
-    private const int ReportMaxTokens = 8000;
-
-    /// <summary>對話情境的輸出上限（須與 WebAiService 對話用 AiSettings.MaxTokens 一致）——
-    /// 這裡只是估算報告可用空間的保守假設，不是真正送出的請求參數，兩處數字各自維護但意義相同。</summary>
-    private const int ChatOutputTokens = 768;
-
     /// <summary>現場取回事件在對話 prompt 中的佔用上限（docs/archive/FEEDBACK-4-PLAN.md §5 D4）：
-    /// 這是「部分關鍵 log」而非報告全文，預算給得比 ReportMaxTokens 小很多</summary>
+    /// 這是「部分關鍵 log」而非報告全文，預算給得比 <see cref="AiPromptParts.DataMaxTokens"/> 小很多</summary>
     private const int LiveLogMaxTokens = 3000;
 
     /// <summary>整日摘要區塊字數上限（暫定）</summary>
@@ -216,11 +207,10 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
             PromptDataFence.SystemNotice +
             "無法從提供的資料回答時要明說，不編造。" + PromptGuidelines.Language +
             "提問涉及多個項目時分別說明並指出彼此關聯；提供的資料裡沒有的項目要明說。" +
-            // 畫面只渲染粗體、行內代碼、清單與表格（markdown-lite），LaTeX 會原樣露出 $\rightarrow$ 這種字
-            "回答用一般文字、條列或表格，不要使用 LaTeX 數學式；箭頭與比較符號直接寫成 →、≤、≥ 這類字元。";
+            AiPromptParts.PlainFormatRule;
 
         var head = BuildDaySummary(detail) + BuildFocusBlocks(focus, detail.HostName, detail.Date);
-        var tail = BuildChatTail(messages);
+        var tail = AiPromptParts.ConversationTail(messages);
         var liveBlock = BuildLiveEventsBlock(liveEvents);
 
         // 整日摘要、焦點、現場事件與報告全文都是外部文字：一起經 PromptDataFence 包進界線；
@@ -245,7 +235,7 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
     /// <summary>
     /// 詢問 AI 現場事件（docs/archive/FEEDBACK-4-PLAN.md §5、docs/archive/WEB-SCHEDULER-PLAN.md §2.2.4）：
     /// 來源可能是風險 log 暫存（優先）或 Sentinel 即時查詢（fallback），圍欄文字因此不標注
-    /// 來源。與事件原始訊息（BuildChatTail）同樣的雙重防線——圍欄聲明＋system prompt 重申，
+    /// 來源。與事件原始訊息（<see cref="BuildFocusBlock"/>）同樣的雙重防線——圍欄聲明＋system prompt 重申，
     /// 因為內容同樣是攻擊者可控字串。null／空清單時回空字串（呼叫端不必另外判斷）。
     /// </summary>
     private static string BuildLiveEventsBlock(LiveEventFetchResult? liveEvents)
@@ -253,7 +243,7 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
         if (liveEvents == null || liveEvents.Messages.Count == 0) return string.Empty;
 
         var joined = string.Join("\n---\n", liveEvents.Messages);
-        var trimmed = TruncateToBudget(joined, LiveLogMaxTokens);
+        var trimmed = AiPromptParts.TruncateToBudget(joined, LiveLogMaxTokens);
 
         var sb = new StringBuilder();
         sb.AppendLine($"【現場取回的原始事件（共 {liveEvents.Messages.Count} 則）——" +
@@ -264,48 +254,21 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
         return sb.ToString();
     }
 
-    /// <summary>對話歷史＋新問題＋語言提醒——與整日摘要／焦點區塊（head）分開，
-    /// 讓報告區塊（BuildReportBlock）可以插在兩者中間，同時仍算得出「其餘內容」的預算佔用</summary>
-    private static string BuildChatTail(List<ChatMessageDto> messages)
-    {
-        var sb = new StringBuilder();
-
-        // 對話歷史攤平成單一 user prompt：小模型對 chat template 多輪的遵循度本就不可靠，
-        // 攤平反而可控——與 AIService.ChatAsync 只支援 [system,user] 的既有限制一致
-        if (messages.Count > 1)
-        {
-            sb.AppendLine();
-            sb.AppendLine("【對話至今】");
-            foreach (var m in messages.Take(messages.Count - 1))
-                sb.AppendLine($"{(m.Role == "assistant" ? "AI" : "使用者")}：{m.Content}");
-        }
-
-        sb.AppendLine();
-        sb.AppendLine($"【新問題】{messages[^1].Content}");
-        // 尾端語言強化（S7）：對話輪數愈多，攤平後的 prompt 愈長，system prompt 尾端規範
-        // 被稀釋的風險愈高——在 user prompt 真正的最後一行重申一次
-        sb.AppendLine(PromptGuidelines.LanguageReminder);
-
-        return sb.ToString();
-    }
-
     /// <summary>
     /// 報告全文區塊：用 Core 既有的 PromptBudget 控管，不再自寫一套截斷邏輯。
     /// 先估算其餘內容（問題欄位＋事件訊息＋對話歷史＋新問題＋system prompt＋對話輸出上限）
-    /// 的佔用，報告只填剩餘預算，另受 <see cref="ReportMaxTokens"/> 上限——超出時從報告
+    /// 的佔用，報告只填剩餘預算，另受 <see cref="AiPromptParts.DataMaxTokens"/> 上限——超出時從報告
     /// **尾端**截斷（保留開頭，報告開頭通常是最重要的摘要），並在圍欄註明已截斷，
     /// 不能讓 AI 誤以為看到的是報告全文。
     /// </summary>
     private static string BuildReportBlock(string reportText, string system, string head, string tail)
     {
-        var used = PromptBudget.EstimateTokens(system) + PromptBudget.EstimateTokens(head) + PromptBudget.EstimateTokens(tail);
-        var remaining = PromptBudget.UsableTokens - used - ChatOutputTokens;
-        var budget = Math.Min(ReportMaxTokens, Math.Max(0, remaining));
+        var budget = AiPromptParts.RemainingDataTokens(system, head, tail);
 
         // 預算耗盡的極端情況（對話歷史已經很長）：略過報告，不硬塞到超出 context
         if (budget <= 0) return string.Empty;
 
-        var trimmed = TruncateToBudget(reportText, budget);
+        var trimmed = AiPromptParts.TruncateToBudget(reportText, budget);
         var truncated = trimmed.Length < reportText.Length;
 
         var sb = new StringBuilder();
@@ -314,20 +277,5 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
         if (truncated) sb.AppendLine("（報告過長，以上為節錄前段，已從尾端截斷）");
         sb.AppendLine();
         return sb.ToString();
-    }
-
-    /// <summary>將文字截到估計不超過 maxTokens，保留開頭、從尾端截斷；二分搜尋找最長符合的前綴</summary>
-    private static string TruncateToBudget(string text, int maxTokens)
-    {
-        if (PromptBudget.EstimateTokens(text) <= maxTokens) return text;
-
-        int lo = 0, hi = text.Length;
-        while (lo < hi)
-        {
-            int mid = (lo + hi + 1) / 2;
-            if (PromptBudget.EstimateTokens(text[..mid]) <= maxTokens) lo = mid;
-            else hi = mid - 1;
-        }
-        return TextTruncation.SafeCut(text, lo);
     }
 }

@@ -350,13 +350,7 @@ public class WorkOrderQueryService
         var hostStats = BuildFacts(new[] { order }, WorkOrderQueries.DisabledHostKeys(allHosts), SeverityScope.WithFallback, out var activeLive);
         var dto = FillRow(new WorkOrderDetailDto(), order, users, counts, hostStats, rules, _exclusions.Current());
         // 單頭的案件編號清單跟成員清單一樣只給檢視者看得到的主機（受限檢視者不能靠它取得看不到的案件）
-        var quietPool = activeLive;
-        if (!_currentUser.Has(Capability.ViewAll) && order.HandlerId != _currentUser.UserId)
-        {
-            var visible = _visibility.GetVisibleHostIds();
-            var visibleKeys = allHosts.Where(h => visible.Contains(h.HostId)).Select(h => HostNameKey.Of(h.HostName)).ToHashSet(StringComparer.Ordinal);
-            quietPool = activeLive.Where(c => visibleKeys.Contains(HostNameKey.Of(c.HostName))).ToList();
-        }
+        var quietPool = VisibleMembers(order, activeLive, allHosts);
         dto.ObservationExpiredQuietCaseIds = QuietExpiredCaseIds(quietPool, allHosts);
         dto.EscalatedCaseIds = quietPool
             .Where(c => c.Status == IssueHandlingStatuses.Escalated)
@@ -600,15 +594,10 @@ public class WorkOrderQueryService
         var nameKeys = NormalizeHostNameFilter(hostNames);
 
         var hosts = _hosts.GetAll();
-        var filtered = !_currentUser.Has(Capability.ViewAll) && order.HandlerId != _currentUser.UserId;
-
-        IReadOnlyCollection<string>? hostKeys = nameKeys;
-        if (filtered)
-        {
-            var visible = _visibility.GetVisibleHostIds();
-            var visibleKeys = hosts.Where(h => visible.Contains(h.HostId)).Select(h => HostNameKey.Of(h.HostName)).Distinct().ToList();
-            hostKeys = nameKeys == null ? visibleKeys : visibleKeys.Intersect(nameKeys, StringComparer.Ordinal).ToList();
-        }
+        var visibleKeys = VisibleMemberHostKeys(order, hosts);
+        var filtered = visibleKeys != null;
+        IReadOnlyCollection<string>? hostKeys = visibleKeys == null ? nameKeys
+            : nameKeys == null ? visibleKeys : visibleKeys.Intersect(nameKeys, StringComparer.Ordinal).ToList();
 
         var (items, total) = _cases.QueryMembers(new WorkOrderMemberQuery
         {
@@ -688,6 +677,48 @@ public class WorkOrderQueryService
             Page = page,
             PageSize = pageSize
         };
+    }
+
+    /// <summary>
+    /// 檢視者看得到的成員主機名（不重複），最嚴重的在前：進行中（停用主機上的不算）→ 最近一次出現的嚴重度 → 重大 → 上報中 → 逾期 → 主機名。
+    /// 授權與可見範圍同 <see cref="Members"/>；詢問 AI 以它挑選要帶哪幾台，也只在這份清單裡比對使用者提到的主機名。
+    /// </summary>
+    public List<string> MemberHostNamesBySeverity(long id)
+    {
+        var order = Authorize(id);
+        var hosts = _hosts.GetAll();
+        var disabled = WorkOrderQueries.DisabledHostKeys(hosts).ToHashSet(StringComparer.Ordinal);
+        bool IsActive(IssueCase c) => c.ClosedAt == null && !disabled.Contains(HostNameKey.Of(c.HostName));
+        var members = VisibleMembers(order, _cases.GetMemberSummaries(new[] { id }), hosts);
+        var active = members.Where(IsActive).ToList();
+        var occurrences = LatestOccurrencesOf(active.Count > 0 ? active : members);
+        var today = _clock.LocalToday();
+
+        return members
+            .Select(c => (Case: c, Occurrence: occurrences.GetValueOrDefault(c.CaseId)))
+            .OrderByDescending(x => IsActive(x.Case))
+            .ThenByDescending(x => x.Occurrence == null ? -1 : LegacySeverityRank.Normalize(x.Occurrence.SeverityRank))
+            .ThenByDescending(x => x.Occurrence?.ElevatesDayRisk ?? false)
+            .ThenByDescending(x => x.Case.Status == IssueHandlingStatuses.Escalated)
+            .ThenByDescending(x => WorkOrderQueries.IsOverdue(x.Case, today))
+            .ThenBy(x => HostNameKey.Of(x.Case.HostName), StringComparer.Ordinal)
+            .Select(x => x.Case.HostName)
+            .DistinctBy(HostNameKey.Of)
+            .ToList();
+    }
+
+    /// <summary>檢視者看得到的成員主機鍵；null＝不過濾（具 ViewAll，或就是這張單的處理人）</summary>
+    private List<string>? VisibleMemberHostKeys(WorkOrder order, IReadOnlyCollection<WebHost> hosts)
+    {
+        if (_currentUser.Has(Capability.ViewAll) || order.HandlerId == _currentUser.UserId) return null;
+        var visible = _visibility.GetVisibleHostIds();
+        return hosts.Where(h => visible.Contains(h.HostId)).Select(h => HostNameKey.Of(h.HostName)).Distinct().ToList();
+    }
+
+    private List<IssueCase> VisibleMembers(WorkOrder order, List<IssueCase> members, IReadOnlyCollection<WebHost> hosts)
+    {
+        var keys = VisibleMemberHostKeys(order, hosts)?.ToHashSet(StringComparer.Ordinal);
+        return keys == null ? members : members.Where(c => keys.Contains(HostNameKey.Of(c.HostName))).ToList();
     }
 
     /// <summary>主機名篩選正規化成 host_name_key 集合：去空白、去重；沒有任何名稱＝不篩選（null）；超過上限回驗證錯誤</summary>
@@ -1094,8 +1125,29 @@ public class WorkOrderQueryService
                 membersByOrder[g.Key] = g.ToList();
         }
 
-        var all = membersByOrder.Values.SelectMany(x => x).Where(c => c.SourceName != null && c.EventId != null).ToList();
-        if (all.Count == 0) return result;
+        var latest = LatestOccurrencesOf(membersByOrder.Values.SelectMany(x => x).ToList());
+        foreach (var (orderId, members) in membersByOrder)
+        {
+            int? maxRank = null;
+            var critical = false;
+            foreach (var c in members)
+            {
+                if (!latest.TryGetValue(c.CaseId, out var occ)) continue;
+                var rank = LegacySeverityRank.Normalize(occ.SeverityRank);
+                if (maxRank == null || rank > maxRank) maxRank = rank;
+                critical |= occ.ElevatesDayRisk;
+            }
+            if (maxRank != null) result[orderId] = (LegacySeverityRank.ToSeverity(maxRank.Value), critical);
+        }
+        return result;
+    }
+
+    /// <summary>成員（主機, 完整簽章）最近一次出現點，以 CaseId 為鍵、一次查詢取回；沒有注入彙總查詢、對不到主機或沒有出現點者不在結果裡</summary>
+    private Dictionary<string, HostIssueOccurrence> LatestOccurrencesOf(IReadOnlyCollection<IssueCase> members)
+    {
+        var result = new Dictionary<string, HostIssueOccurrence>(StringComparer.Ordinal);
+        var all = members.Where(c => c.SourceName != null && c.EventId != null).ToList();
+        if (_aggregates == null || all.Count == 0) return result;
 
         var hostIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var h in _hosts.GetAll()) hostIdByKey.TryAdd(HostNameKey.Of(h.HostName), h.HostId);
@@ -1119,18 +1171,9 @@ public class WorkOrderQueryService
             inner.TryAdd(occ.IssueKey, occ);
         }
 
-        foreach (var (orderId, members) in membersByOrder)
+        foreach (var c in all)
         {
-            int? maxRank = null;
-            var critical = false;
-            foreach (var c in members)
-            {
-                if (!byHost.TryGetValue(HostIdOf(c), out var inner) || !inner.TryGetValue(c.IssueKey, out var occ)) continue;
-                var rank = LegacySeverityRank.Normalize(occ.SeverityRank);
-                if (maxRank == null || rank > maxRank) maxRank = rank;
-                critical |= occ.ElevatesDayRisk;
-            }
-            if (maxRank != null) result[orderId] = (LegacySeverityRank.ToSeverity(maxRank.Value), critical);
+            if (byHost.TryGetValue(HostIdOf(c), out var inner) && inner.TryGetValue(c.IssueKey, out var occ)) result[c.CaseId] = occ;
         }
         return result;
     }
