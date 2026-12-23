@@ -15,9 +15,12 @@ namespace LogForesight.Web.Services;
 /// 不要直接讀這個欄位。
 /// <paramref name="Requires"/>（第 76-2 輪批次 F）：章節可見所需的能力清單，**任一**命中即可見
 /// （與頁面 <c>[Permission]</c> 多個能力的 OR 語意相同）；null 表示公開章節。
-/// 能力名稱在載入時就驗證過必為 <see cref="Capability"/> 成員。</summary>
+/// 能力名稱在載入時就驗證過必為 <see cref="Capability"/> 成員。
+/// <paramref name="Pages"/>：說明這一章的頁面代號（<c>wwwroot/js/pages</c> 的檔名），第一項是主要頁面；
+/// 章節條件與該頁的存取條件相同。null＝不對應特定頁面。</summary>
 public record HelpChapter(string Id, string Title, string Content, List<string> Keywords, List<string> Related, string Icon,
-    string Type = "markdown", string? Href = null, string AiContent = "", IReadOnlyList<string>? Requires = null)
+    string Type = "markdown", string? Href = null, string AiContent = "", IReadOnlyList<string>? Requires = null,
+    IReadOnlyList<string>? Pages = null)
 {
     /// <summary>實際餵給 AI 的內容：沒有 AI 版時 fallback 成使用者版。
     /// **fallback 只寫在這裡一處**——寫在載入端的話，任何直接建構 HelpChapter 的地方
@@ -39,6 +42,18 @@ public class HelpContentService
     private readonly Lazy<List<HelpChapter>> _chapters = new(Load);
 
     public IReadOnlyList<HelpChapter> Chapters => _chapters.Value;
+
+    // 以章節 id 為鍵：內容編在組件裡、執行期間不變，切一次即可（筆數＝章節數）
+    private readonly Lazy<Dictionary<string, IReadOnlyList<HelpSection>>> _sections;
+
+    public HelpContentService()
+    {
+        _sections = new Lazy<Dictionary<string, IReadOnlyList<HelpSection>>>(
+            () => Chapters.ToDictionary(c => c.Id, HelpSectionSelector.Split));
+    }
+
+    /// <summary>章節 AI 版依標題切出的小節</summary>
+    public IReadOnlyList<HelpSection> SectionsOf(HelpChapter chapter) => _sections.Value[chapter.Id];
 
     /// <summary>依檢視者的 Capabilities 過濾出可見章節清單。</summary>
     public IReadOnlyList<HelpChapter> GetVisibleChapters(IReadOnlySet<Capability> capabilities, bool hideSetupWizard = false)
@@ -92,7 +107,7 @@ public class HelpContentService
             if (entry.Type == "link")
             {
                 chapters.Add(new HelpChapter(entry.Id, entry.Title, "", entry.Keywords, entry.Related, entry.Icon,
-                    entry.Type, entry.Href, AiContent: "", Requires: ParseRequires(entry.Id, entry.Requires)));
+                    entry.Type, entry.Href, AiContent: "", Requires: ParseRequires(entry.Id, entry.Requires), Pages: entry.Pages));
                 continue;
             }
 
@@ -117,7 +132,7 @@ public class HelpContentService
             }
 
             chapters.Add(new HelpChapter(entry.Id, entry.Title, content,
-                entry.Keywords, entry.Related, entry.Icon, entry.Type, entry.Href, AiContent: aiContent, Requires: ParseRequires(entry.Id, entry.Requires)));
+                entry.Keywords, entry.Related, entry.Icon, entry.Type, entry.Href, AiContent: aiContent, Requires: ParseRequires(entry.Id, entry.Requires), Pages: entry.Pages));
         }
         return chapters;
     }
@@ -191,6 +206,9 @@ public class HelpContentService
         /// <summary>選填：章節所需的 Capability 名稱，單一字串（"Maintain"）或字串陣列（["DevMonitor","Maintain"]，
         /// 任一能力即可見，與頁面 [Permission] 的 OR 語意相同）。未指定表示公開章節，登入者皆可見。</summary>
         public JsonElement? Requires { get; set; }
+
+        /// <summary>選填：對應的頁面代號，見 <see cref="HelpChapter.Pages"/></summary>
+        public List<string>? Pages { get; set; }
     }
 
     private class ManifestRoot

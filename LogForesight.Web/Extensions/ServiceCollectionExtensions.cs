@@ -358,6 +358,7 @@ public static class ServiceCollectionExtensions
         // 操作說明書（回饋十五輪批次E）：內容編譯進組件、執行期間不變，Singleton＋Lazy 延後載入
         services.AddSingleton<HelpContentService>();
         services.AddScoped<HelpQaService>();
+        services.AddScoped<IAiQuestionBriefer, ManualQuestionBriefer>();
 
         // 處理說明 AI 整理（回饋第 50 輪批次C-3）：節流窗口要全站共用，Singleton
         services.AddScoped<HandlingNoteAiService>();
