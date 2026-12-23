@@ -14,67 +14,8 @@ public static class HelpChapterScorer
     private const int KeywordWeight = 2;
     private const int ContentWeight = 1;
 
-    /// <summary>CJK 判定沿用 PromptBudget 的範圍（含常用漢字），bigram 切詞用</summary>
-    private static bool IsCjk(char c) =>
-        (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF);
-
-    /// <summary>
-    /// 中文以雙字元 bigram 切詞（"風險等級" → "風險"／"險等"／"等級"），英文／數字以連續字母數字
-    /// 為一個詞、標點與空白斷詞。單一 CJK 字元（bigram 湊不出兩個字）仍收一個單字元 token，
-    /// 避免一個字的關鍵字（罕見但不該直接漏接）永遠比對不到。
-    /// </summary>
-    internal static HashSet<string> Tokenize(string text)
-    {
-        var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(text)) return tokens;
-
-        var cjkRun = new List<char>();
-        var wordRun = new System.Text.StringBuilder();
-
-        void FlushCjk()
-        {
-            if (cjkRun.Count == 1)
-            {
-                tokens.Add(cjkRun[0].ToString());
-            }
-            else
-            {
-                for (var i = 0; i + 1 < cjkRun.Count; i++)
-                {
-                    tokens.Add(new string(new[] { cjkRun[i], cjkRun[i + 1] }));
-                }
-            }
-            cjkRun.Clear();
-        }
-
-        void FlushWord()
-        {
-            if (wordRun.Length > 0) tokens.Add(wordRun.ToString());
-            wordRun.Clear();
-        }
-
-        foreach (var ch in text)
-        {
-            if (IsCjk(ch))
-            {
-                FlushWord();
-                cjkRun.Add(ch);
-            }
-            else if (char.IsLetterOrDigit(ch))
-            {
-                FlushCjk();
-                wordRun.Append(ch);
-            }
-            else
-            {
-                FlushCjk();
-                FlushWord();
-            }
-        }
-        FlushCjk();
-        FlushWord();
-        return tokens;
-    }
+    internal static HashSet<string> Tokenize(string text) =>
+        HelpSectionSelector.Tokens(text).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static int Score(HashSet<string> questionTokens, HelpChapter chapter)
     {
