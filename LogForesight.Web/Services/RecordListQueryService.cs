@@ -1314,7 +1314,7 @@ public class RecordListQueryService
     }
 
     /// <summary>對外三態文字（#12）：呼叫端一律先經 HandlingStatuses.ExternalOf，這裡只需覆蓋三態</summary>
-    private static string HandlingStatusText(string status) => status switch
+    internal static string HandlingStatusText(string status) => status switch
     {
         HandlingStatuses.Open => "未處理",
         HandlingStatuses.InProgress => "處理中",
