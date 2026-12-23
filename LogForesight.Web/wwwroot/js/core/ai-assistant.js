@@ -5,7 +5,7 @@
  * 資料由伺服器依本人權限重取，前端只送「在哪一頁、當下的條件、問了什麼」。
  *
  * 分工：對話保留在 ai-assistant-store.js、送出與查進度在 ai-assistant-question.js、
- * 訊息呈現在 ai-assistant-messages.js、找資料的結果在 ai-assistant-find.js。
+ * 訊息呈現在 ai-assistant-messages.js、找資料的結果在 ai-assistant-find.js、預設提問在 ai-prompts.js。
  */
 import { getAiAvailable } from './api.js';
 import { pollWhile } from './async-guards.js';
@@ -15,6 +15,7 @@ import { createConversationStore, pageThreadKey, FIND_KEY, MANUAL_KEY } from './
 import { createQuestionRunner, newQuestionId } from './ai-assistant-question.js';
 import { focusHint, renderMessage, renderThinking } from './ai-assistant-messages.js';
 import { isReady, readFind, renderFind } from './ai-assistant-find.js';
+import { promptsFor } from './ai-prompts.js';
 
 const MAX_TURNS = 10;             // 與後端 AiConversationRules 一致；真正的防線在後端
 const MAX_ANSWER_CHARS = 1500;    // 送回歷史時一則 AI 回答的上限，同上
@@ -24,20 +25,17 @@ const MODES = {
     page: {
         label: '問這頁',
         intro: '針對這一頁的內容發問。',
-        placeholder: '想問這一頁的什麼？',
-        prompts: []
+        placeholder: '想問這一頁的什麼？'
     },
     manual: {
         label: '問操作',
         intro: '這套系統怎麼操作都可以問，AI 會依說明書回答。',
-        placeholder: '例如：怎麼把交辦單轉給別人？',
-        prompts: ['這一頁怎麼用？', '怎麼把交辦單轉給別人？']
+        placeholder: '例如：怎麼把交辦單轉給別人？'
     },
     find: {
         label: '找資料',
         intro: '用一句話說要找什麼，AI 會換成篩選條件。',
-        placeholder: '例如：上週高風險的主機',
-        prompts: ['上週高風險的問題', '昨天的登入失敗']
+        placeholder: '例如：上週高風險的主機'
     }
 };
 
@@ -53,7 +51,6 @@ let shell = null;    // 裝好之後才有；AI 未設定、登入頁與錯誤�
  * @param {boolean} [options.askPage] 有沒有「問這頁」
  * @param {boolean} [options.experimental] 標「實驗性」並在輸入框下常駐提醒
  * @param {string} [options.placeholder] 「問這頁」輸入框的提示
- * @param {{ page?: string[], manual?: string[], find?: string[] }} [options.prompts] 預設提問，點了直接送出
  * @param {{ mount: Function }} [options.focus] 指定焦點的呈現（樣板：pages/issue-focus.js）
  * @param {(query: string) => Promise<void>} [options.applyQuery] 找資料時在本頁套用整組條件；沒有就給前往目標頁的按鈕
  * @param {() => ({ message: string, actionText: string, onAction: Function } | null)} [options.getBlocked] 這頁暫時不能問的說明與切換
@@ -74,10 +71,10 @@ function pageModuleName() {
 export async function initAiAssistant(user) {
     const code = pageModuleName();
     if (!code || !await getAiAvailable()) return;
-    shell = createShell(createConversationStore(user.userId), code);
+    shell = createShell(createConversationStore(user.userId), code, user.capabilities);
 }
 
-function createShell(store, pageCode) {
+function createShell(store, pageCode, capabilities) {
     const { state } = store;
     const media = window.matchMedia(FULLSCREEN_QUERY);
     const ui = buildDom();
@@ -114,7 +111,9 @@ function createShell(store, pageCode) {
 
     function activeMode() {
         const modes = availableModes();
-        return modes.includes(mode) ? mode : modes[0];
+        if (modes.includes(mode)) return mode;
+        // 沒選過分頁時不停在不能問的那一頁
+        return blocked() && earlierThreads().length === 0 ? 'manual' : modes[0];
     }
 
     const threadKey = m => (m === 'page' ? pageKey : m === 'manual' ? MANUAL_KEY : FIND_KEY);
@@ -506,7 +505,7 @@ function createShell(store, pageCode) {
     function promptList(active, greet) {
         const list = document.createElement('div');
         list.className = greet ? 'lf-ai__prompts is-fresh' : 'lf-ai__prompts';
-        list.append(...(page.prompts?.[active] ?? MODES[active].prompts)
+        list.append(...promptsFor(code(), active, capabilities)
             .map(text => button(text, { disabled: !!state.pending, onClick: () => ask(text) })));
         return list;
     }

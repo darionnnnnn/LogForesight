@@ -29,7 +29,7 @@ function runPage(file, provided, { document, location, history }, exposed) {
         .flatMap(m => m[1].split(',').map(n => n.trim()).filter(Boolean));
     const body = source.replace(/^import [\s\S]*?;$/gm, '').replace(/^export /gm, '');
     const names = ['document', 'location', 'history', ...imports];
-    const values = [document, location, history, ...imports.map(n => provided[n] ?? (n === 'watchChanges' ? () => () => { } : () => ({ classList: { add() { } }, append() { } })))];
+    const values = [document, location, history, ...imports.map(n => provided[n] ?? (n === 'watchChanges' ? () => () => { } : () => ({ classList: { add() { } }, append() { }, refresh() { } })))];
     return new Function(...names, `${body}\nreturn { ${exposed} };`)(...values);
 }
 

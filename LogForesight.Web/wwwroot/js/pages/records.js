@@ -33,7 +33,7 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { watchChanges } from '../core/motion.js';
+import { reveal, watchChanges } from '../core/motion.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
@@ -69,6 +69,7 @@ const selectedHosts = new Map();   // hostId(string) → hostName
 let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
 let refreshMoreFilters;
+let aiPage;
 
 async function init() {
     // 從報表熱度格下鑽來的才顯示單位說明；要在首次 search() 改寫網址前讀
@@ -78,10 +79,19 @@ async function init() {
     currentUser = await getCurrentUser();
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
     // 條件的選項到齊才開放由對話帶入
-    registerAiPage({ getQuery: () => location.search, applyQuery });
+    aiPage = registerAiPage({ getQuery: () => location.search, applyQuery, askPage: true, experimental: true, getBlocked: askBlocked });
     await search();
     initAiSummary();
     setupHostAutocomplete();
+}
+
+/** 只有「依問題」有全部結果的總數；其他檢視只交得出目前這一頁，AI 會把「這頁沒有」說成「沒有」 */
+function askBlocked() {
+    return currentView === 'issue' ? null : {
+        message: '這個檢視只看得到目前這一頁的資料。切到「依問題」，AI 才有全部結果的統計可以回答。',
+        actionText: '切到「依問題」',
+        onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
+    };
 }
 
 /**
@@ -541,6 +551,7 @@ async function search() {
     // 目前視角不支援的條件仍保留在網址（只是不送給 API），切回支援的視角時自動恢復
     const urlQuery = buildQueryString(filters, currentPage, { keepUnsupported: true });
     history.replaceState(null, '', urlQuery ? `?${urlQuery}` : location.pathname);
+    aiPage?.refresh();
 
     renderActiveConditions(filters);
     document.getElementById('ai-summary').replaceChildren();   // 篩選變了，舊的 AI 歸納作廢
@@ -1654,7 +1665,7 @@ function openWorkOrderModal(group) {
     const loadingWrap = document.createElement('div');
     loadingWrap.className = 'd-flex justify-content-center py-3';
     body.appendChild(loadingWrap);
-    renderSpinner(loadingWrap, '載入中…');
+    renderSpinner(loadingWrap);
 
     const submitBtn = button('建立交辦單', { variant: 'primary', size: null, type: 'submit', disabled: true });
     submitBtn.setAttribute('form', 'wo-assign-form');
@@ -1983,8 +1994,8 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         modeGroupBtn.classList.toggle('active', assignMode === 'group');
         modeUserBtn.setAttribute('aria-pressed', String(assignMode === 'single'));
         modeGroupBtn.setAttribute('aria-pressed', String(assignMode === 'group'));
-        handlerSelectWrap.classList.toggle('d-none', assignMode !== 'single');
-        groupWrap.classList.toggle('d-none', assignMode !== 'group');
+        reveal(handlerSelectWrap, assignMode === 'single');
+        reveal(groupWrap, assignMode === 'group');
         currentPage = 1;
         requestPreview(1);
     }

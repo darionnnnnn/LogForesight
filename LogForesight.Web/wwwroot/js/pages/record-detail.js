@@ -197,7 +197,6 @@ async function load() {
         getQuery: () => `hostId=${hostId}&date=${date}`,
         askPage: visibleTopIssues().length > 0,
         placeholder: '可以同時問多個問題，例如：4625 和 4735 有關聯嗎？',
-        prompts: { page: ['這天最該先處理哪一個？', '這些問題彼此有關聯嗎？', '接下來要查什麼？'] },
         focus: aiFocus
     });
 

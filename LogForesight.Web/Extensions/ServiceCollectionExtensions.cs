@@ -370,6 +370,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AiQuestionQueue>();
         services.AddScoped<IAiQuestionBriefer, RecordDetailAiBriefer>();
         services.AddScoped<IAiQuestionBriefer, WorkOrderAiBriefer>();
+        services.AddScoped<IAiQuestionBriefer, DashboardQuestionBriefer>();
+        services.AddScoped<IAiQuestionBriefer, ReportsQuestionBriefer>();
+        services.AddScoped<IAiQuestionBriefer, RecordsQuestionBriefer>();
 
         // CSP 違規回報端點的節流：窗口要全站共用，Singleton
         services.AddSingleton<CspReportIpThrottle>();

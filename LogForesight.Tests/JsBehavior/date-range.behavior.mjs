@@ -135,6 +135,7 @@ const cases = {
                     const location = { pathname: '/records' };
                     const collectFilters = () => ({});
                     const buildQueryString = () => 'q=1';
+                    const aiPage = null;
                     const renderActiveConditions = () => {};
                     const searchGuard = createSeqGuard();`,
                 exportsExpr: 'search'

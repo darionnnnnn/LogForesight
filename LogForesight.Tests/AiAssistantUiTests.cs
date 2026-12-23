@@ -91,6 +91,8 @@ public class AiAssistantBehaviorTests
     [InlineData("tabsFollowRegistration")]
     [InlineData("lateRegistrationKeepsTypingTab")]
     [InlineData("promptsSendDirectly")]
+    [InlineData("pagingKeepsConversation")]
+    [InlineData("promptsFollowCapabilities")]
     [InlineData("everyTabHasPromptsByDefault")]
     [InlineData("askManualAgainKeepsQuestion")]
     [InlineData("modalHidesAndRestores")]

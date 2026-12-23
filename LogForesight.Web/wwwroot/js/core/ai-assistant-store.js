@@ -14,7 +14,13 @@ const MAX_THREADS = 5;
 export const MANUAL_KEY = 'manual';
 export const FIND_KEY = 'find';
 
-export const pageThreadKey = (page, query) => `page:${page}?${query}`;
+export function pageThreadKey(page, query) {
+    // 翻頁與每頁筆數不是條件：翻到第 2 頁還是同一串對話
+    const params = new URLSearchParams(query);
+    params.delete('page');
+    params.delete('pageSize');
+    return `page:${page}?${params}`;
+}
 
 /** 登入頁用：此時還不知道是誰，依前綴清掉所有人的對話 */
 export function clearAllConversations() {

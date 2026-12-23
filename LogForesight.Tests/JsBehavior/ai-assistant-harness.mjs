@@ -112,7 +112,7 @@ export function textOf(node) {
 /**
  * 載入一頁並裝好對話。script：頁面模組檔名，沒有就是找不到頁面那類；register：頁面登記的內容。
  */
-export async function openPage({ script = 'records', title = '問題查詢', userId = 7, narrow = false, base = '', register, beforeInit } = {}) {
+export async function openPage({ script = 'records', capabilities = [], title = '問題查詢', userId = 7, narrow = false, base = '', register, beforeInit } = {}) {
     timers = [];   // 換頁後前一頁的計時器不會再跑
     const documentListeners = {};
     const openModals = { count: 0 };
@@ -153,7 +153,7 @@ export async function openPage({ script = 'records', title = '問題查詢', use
     const module = await load('core/ai-assistant.js', `?page=${++pageCount}`);
     const handle = register ? module.registerAiPage(register) : null;
     await beforeInit?.(module);
-    await module.initAiAssistant({ userId });
+    await module.initAiAssistant({ userId, capabilities });
     await tick();
 
     const find = predicate => dom.body.find(predicate);

@@ -199,6 +199,7 @@ function makeDashboard() {
         const renderGroupRisk = () => onWrite('groupRisk');
         const renderServerAdminGuide = () => onWrite('guide');
         const loadAiFocus = () => onWrite('ai');
+        const registerAiPage = () => { };
         const mountReveal = (key, bar) => onReveal([key, bar]);
     `, {
         api, createSeqGuard, renderLoading: () => {},

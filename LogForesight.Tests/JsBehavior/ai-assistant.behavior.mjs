@@ -95,13 +95,25 @@ const cases = {
     },
 
     async promptsSendDirectly() {
-        const page = await openPage({ register: recordsPage(undefined, { prompts: { page: ['哪一個最嚴重？', '跟上週比呢？'] } }) });
+        const page = await openPage({ register: recordsPage() });
         page.open();
-        page.messageButton('跟上週比呢？').click();
+        page.messageButton('影響最多主機的是哪一個？').click();
         await tick();
         const { body } = server.questions[0];
         assert.deepEqual([body.mode, body.page, body.query], ['page', 'records', 'view=issues']);
-        assert.equal(body.messages[0].content, '跟上週比呢？');
+        assert.equal(body.messages[0].content, '影響最多主機的是哪一個？');
+    },
+
+    async promptsFollowCapabilities() {
+        const shown = async capabilities => {
+            const page = await openPage({ script: 'work-order-detail', capabilities });
+            page.open();
+            return buttonsOf(page.byClass('lf-ai__prompts')).map(textOf);
+        };
+        assert((await shown(['Handle'])).includes('修好了，處理結果要怎麼更新？'));
+        const viewer = await shown(['ViewAll']);
+        assert(!viewer.includes('修好了，處理結果要怎麼更新？'), '只能檢視的人不引導他去回報');
+        assert(viewer.length >= 2);
     },
 
     async everyTabHasPromptsByDefault() {
@@ -212,6 +224,8 @@ const cases = {
             })
         });
         page.open();
+        assert.equal(page.activeTab(), '問操作', '不能問的分頁不當預設');
+        page.tab('問這頁');
         assert(textOf(page.messages).includes('只有「依問題」可以問。'));
         assert(page.byClass('lf-ai__form').classList.contains('d-none'), '不能問時沒有輸入框');
         page.messageButton('切到依問題').click();
@@ -220,6 +234,17 @@ const cases = {
     },
 
     // ── 對話保留 ─────────────────────────────────────────────────────────
+
+    async pagingKeepsConversation() {
+        const query = { value: 'view=issue&pageSize=20' };
+        const page = await openPage({ register: recordsPage(query) });
+        page.open();
+        await askAndAnswer(page, '哪一個最嚴重');
+        query.value = 'view=issue&pageSize=50&page=3';
+        page.handle.refresh();
+        assert.equal(page.bubbles.length, 2, '翻頁還是同一串');
+        assert(!textOf(page.messages).includes('依先前的條件'));
+    },
 
     async conversationSurvivesNavigation() {
         const first = await openPage();

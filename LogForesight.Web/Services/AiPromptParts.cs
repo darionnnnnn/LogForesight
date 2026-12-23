@@ -30,7 +30,7 @@ internal static class AiPromptParts
 
     /// <summary>規則嚴重度的畫面用字</summary>
     public static string SeverityText(string severity) =>
-        severity switch { "High" => "高", "Medium" => "中", "Low" => "低", _ => severity };
+        severity switch { "High" or "Critical" => "高", "Medium" => "中", "Low" => "低", _ => severity };
 
     /// <summary>
     /// 對話歷史＋新問題＋語言提醒；使用者自己的提問，放在資料界線外。

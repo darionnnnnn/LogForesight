@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Globalization;
 using LogForesight.Web.Models;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace LogForesight.Web.Controllers.Api;
 
@@ -84,6 +86,30 @@ internal static class QueryStringParsing
     /// <summary>空白回 null（未指定）；有填但不是 yyyy-MM-dd 就丟 Validation</summary>
     public static DateTime? ParseOptionalDate(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : ParseRequiredDate(value);
+
+    /// <summary>
+    /// 把一整串查詢字串（不含問號）綁到查詢端點用的參數類別，規則同 <c>[FromQuery]</c>：名稱不分大小寫、
+    /// 空白＝未指定、多出來的參數忽略、轉不成欄位型別就丟 Validation。
+    /// 給條件以字串帶進來的請求用（詢問 AI），與該頁的查詢端點共用同一個參數類別，新增條件不必改這裡。
+    /// </summary>
+    public static T Bind<T>(string? query) where T : new()
+    {
+        var values = QueryHelpers.ParseQuery(query);
+        var target = new T();
+        foreach (var property in typeof(T).GetProperties())
+        {
+            if (!values.TryGetValue(property.Name, out var given) || string.IsNullOrWhiteSpace(given[0])) continue;
+            try
+            {
+                property.SetValue(target, TypeDescriptor.GetConverter(property.PropertyType).ConvertFromInvariantString(given[0]!));
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                throw DomainException.Validation($"「{Truncate(given[0]!)}」不是有效的條件。");
+            }
+        }
+        return target;
+    }
 
     private static string Truncate(string value) => value.Length <= 32 ? value : value[..32] + "…";
 }

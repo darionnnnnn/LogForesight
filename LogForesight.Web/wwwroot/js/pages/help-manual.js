@@ -7,7 +7,6 @@
 import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { icon, guardLoad, renderLoading, linkButton } from '../core/ui.js';
-import { registerAiPage } from '../core/ai-assistant.js';
 import { renderAiText } from '../core/markdown-lite.js';
 import { scrollToElement } from '../core/motion.js';
 
@@ -140,6 +139,4 @@ window.addEventListener('hashchange', () => {
     const hashId = location.hash.replace(/^#/, '');
     if (chapterById.has(hashId) && hashId !== currentId) selectChapter(hashId);
 });
-
-registerAiPage({ prompts: { manual: ['怎麼看今天有沒有風險？', '怎麼把交辦單轉給別人？', '高風險是怎麼判定的？'] } });
 load();
