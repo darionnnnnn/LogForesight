@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
-import { loadButton, loadElements } from './load-elements.mjs';
+import { loadButton, loadElements, motionSource } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const setupSrc = fs.readFileSync(path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'pages', 'setup.js'), 'utf8')
@@ -70,7 +70,7 @@ function load({ hash = '', done = [], skipped = [] } = {}) {
         setupSrc.slice(hashStart, setupSrc.indexOf('\n});', hashStart) + 4)
     ].join('\n');
     const names = Object.keys(stubs);
-    const render = new Function(...names, `${body}\nreturn renderSteps;`)(...names.map(n => stubs[n]));
+    const render = new Function(...names, `${motionSource()}\n${body}\nreturn renderSteps;`)(...names.map(n => stubs[n]));
     render();
 
     const row = id => container.find(n => n.dataset?.stepRow === id);

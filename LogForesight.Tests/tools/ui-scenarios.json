@@ -6161,5 +6161,17 @@
         "evalAssert": "const badges = [...document.querySelectorAll('#detail-issues .lf-status-cell__wrap .lf-badge--primary')]; if (!badges.length) return '資料集沒有案件徽章'; const bad = []; for (const b of badges) { const td = b.closest('td'); const r = document.createRange(); r.selectNodeContents(b); const right = Math.max(...[...r.getClientRects()].map(x => x.right)); if (right > td.getBoundingClientRect().right + 1) bad.push(Math.round(right - td.getBoundingClientRect().right)); } return bad.length ? ('案件徽章超出儲存格 ' + bad.join(',') + 'px') : null;"
       }
     ]
-  }
+  },
+ {"name":"動態-揭露鈕展開收合有過程且可反向","role":"ui-admin","motion":true,"path":"/records","widths":[1280,375],"steps":[
+  {"waitFor":".lf-disclosure[aria-controls]"},
+  {"evalAssert":"return document.querySelector('.lf-reveal') ? '進頁時不該有任何過渡中的元素' : null;"},
+  {"evalAssert":"const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const b = document.querySelector('.lf-disclosure[aria-controls]'); const t = document.getElementById(b.getAttribute('aria-controls')); if (!t.classList.contains('d-none')) return '前提：預設收合'; b.click(); if (t.classList.contains('d-none')) return 'd-none 要在點擊當下切換'; await wait(70); const mid = Number(getComputedStyle(t).opacity); const running = t.getAnimations(); if (!(mid > 0 && mid < 1)) return '展開中途透明度應介於 0 與 1，實際 ' + mid; const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; if (token !== 240 || running[0].effect.getTiming().duration !== token) return '展開長度應等於 --lf-motion-mid，實際 ' + running[0].effect.getTiming().duration; b.click(); await wait(20); const back = Number(getComputedStyle(t).opacity); if (!(back < 1)) return '過程中再點應反向'; await wait(400); if (getComputedStyle(t).display !== 'none') return '收合後應消失'; for (let i = 0; i < 4; i++) b.click(); await wait(400); if (!t.classList.contains('d-none') || b.getAttribute('aria-expanded') !== 'false' || getComputedStyle(t).display !== 'none') return '連點 4 下後狀態不一致'; b.click(); await wait(400); const cs = getComputedStyle(t); if (cs.overflow !== 'visible' || cs.opacity !== '1') return '展開完成後不得裁切：' + cs.overflow; if (t.getAnimations().length) return '展開完成後不該還有動畫'; return null; })();"}
+ ]},
+ {"name":"動態-減少動態時直接到位","role":"ui-admin","path":"/records","widths":[1280],"steps":[
+  {"waitFor":".lf-disclosure[aria-controls]"},
+  {"evalAssert":"return (async () => { const b = document.querySelector('.lf-disclosure[aria-controls]'); const t = document.getElementById(b.getAttribute('aria-controls')); b.click(); t.classList.add('lf-reveal'); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); await new Promise(r => setTimeout(r, 30)); const n = t.getAnimations().length; return n === 0 && getComputedStyle(t).opacity === '1' ? null : '減少動態時動畫數應為 0，實際 ' + n; })();"}
+ ]},
+ {"name":"動態-節奏數值","role":"ui-admin","path":"/records","widths":[1280],"steps":[
+  {"evalAssert":"const cs = getComputedStyle(document.documentElement); const got = ['fast', 'mid', 'exit'].map(k => parseFloat(cs.getPropertyValue('--lf-motion-' + k))).join('/'); return got === '0.15/0.24/0.18' ? null : '節奏應為 0.15/0.24/0.18，實際 ' + got;"}
+ ]}
 ]

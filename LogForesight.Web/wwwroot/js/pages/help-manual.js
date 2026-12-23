@@ -9,6 +9,7 @@ import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { toast, withBusy, icon, guardLoad, renderLoading, loadRunHint, linkButton } from '../core/ui.js';
 import { renderAiText } from '../core/markdown-lite.js';
+import { scrollToElement } from '../core/motion.js';
 
 /** 沒有指定圖示的章節（理論上不會發生，manifest 十四章都已配置）退回這個通用圖示 */
 const DEFAULT_CHAPTER_ICON = 'file-earmark-text';
@@ -73,7 +74,7 @@ function selectChapter(id, { scroll = true } = {}) {
     renderChapterContent(chapter);
     renderRelated(chapter);
 
-    if (scroll) document.getElementById('help-chapter-content').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (scroll) scrollToElement(document.getElementById('help-chapter-content'));
 }
 
 /** 章名已在卡片標題（h2）顯示，內文開頭的「# 章名」再印一次只會讓層次變平，渲染前拿掉 */

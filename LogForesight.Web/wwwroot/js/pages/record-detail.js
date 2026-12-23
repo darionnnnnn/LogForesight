@@ -18,6 +18,7 @@ import { metaLine, disclosure, statusNote } from '../core/elements.js';
 import { reportCard } from '../core/report-view.js';
 import { statusesWhere, statusVariant } from '../core/handling-statuses.js';
 import { copyText } from '../core/clipboard.js';
+import { scrollToElement, flash } from '../core/motion.js';
 import { escapeSelectorValue } from '../core/selectors.js';
 import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
 
@@ -1520,7 +1521,7 @@ function renderIssues(detail) {
     }
 
     // 下鑽進來時直接捲到命中的第一個類別分節
-    container.querySelector('.lf-issue-group--hit')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    scrollToElement(container.querySelector('.lf-issue-group--hit'));
 }
 
 /**
@@ -2373,9 +2374,8 @@ function scrollToCategory(category) {
         return;
     }
 
-    section.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    section.classList.add('lf-issue-group--flash');
-    setTimeout(() => section.classList.remove('lf-issue-group--flash'), 1200);
+    scrollToElement(section);
+    flash(section);
 }
 
 /**

@@ -23,6 +23,7 @@ import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
 import { safeStorage } from './storage.js';
 import { createSeqGuard } from './async-guards.js';
+import { scrollToTop } from './motion.js';
 import { compareText } from './collation.js';
 import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
 import { setFieldError, clearFieldError } from './field-errors.js';
@@ -471,7 +472,7 @@ export function renderPager(containerId, result, { pageSizeKey, onPage }) {
         totalPages,
         onPage: page => {
             onPage(page, result.pageSize);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            scrollToTop();
         },
         pageSize: result.pageSize,
         onPageSize: size => {

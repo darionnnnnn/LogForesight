@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { installDom } from './mini-dom.mjs';
-import { loadButton, loadElements } from './load-elements.mjs';
+import { loadButton, loadElements, motionSource } from './load-elements.mjs';
 import { read, extract, all } from './load-reply-modal.mjs';
 
 const source = read('pages', 'work-orders.js');
@@ -109,6 +109,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
     const factory = new Function(...NAMES, `
         const currentUser = currentUserRef;
         const window = windowRef;
+        ${motionSource()}
         const history = historyRef;
         const tabs = tabsRef;
         const location = locationRef;

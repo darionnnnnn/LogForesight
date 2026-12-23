@@ -10,6 +10,7 @@ import { api } from '../core/api.js';
 import { renderTable, renderLoading, confirmAction, withBusy, guardLoad, renderPageHeader } from '../core/ui.js';
 import { statusNote } from '../core/elements.js';
 import { appUrl } from '../core/paths.js';
+import { scrollToElement } from '../core/motion.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 
 const previewCard = document.getElementById('preview-card');
@@ -66,7 +67,7 @@ for (const input of document.querySelectorAll('[data-upload]')) {
 
         renderLoading(previewRows, 4);
         previewCard.classList.remove('d-none');
-        previewCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        scrollToElement(previewCard);
 
         try {
             // 檔案上傳同樣走 api.js（它認得 FormData，會讓瀏覽器自己帶 multipart boundary）：

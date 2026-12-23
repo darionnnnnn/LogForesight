@@ -15,6 +15,7 @@
 import { api, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl, recordDetailUrl, recordsUrl, urlParamChoice } from '../core/paths.js';
 import { safeStorage } from '../core/storage.js';
+import { scrollToElement } from '../core/motion.js';
 import {
     renderLoading,
     renderTable,
@@ -233,7 +234,7 @@ async function locateOrder(targetOrderId) {
 function highlightOrderRow(workOrderId) {
     const tr = orderRowEl(workOrderId);
     if (!tr) return false;
-    tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    scrollToElement(tr, { block: 'center' });
     tr.classList.add('lf-row--highlight');
     expandOrderRow(workOrderId);
     return true;

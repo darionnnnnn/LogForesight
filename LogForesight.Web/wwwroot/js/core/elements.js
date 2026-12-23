@@ -10,6 +10,7 @@
  * 文字一律走 textContent，外部字串不會被解析成 HTML。
  */
 import { icon } from './ui.js';
+import { reveal } from './motion.js';
 
 let disclosureSeq = 0;
 
@@ -41,16 +42,14 @@ export function disclosure(label, target, { expanded = false, onToggle, manageTa
     }
 
     let open = expanded;
-    const apply = () => {
-        button.setAttribute('aria-expanded', String(open));
-        if (target && manageTarget) target.classList.toggle('d-none', !open);
-    };
-    apply();
+    button.setAttribute('aria-expanded', String(open));
+    if (target && manageTarget) target.classList.toggle('d-none', !open);
 
     button.addEventListener('click', event => {
         event.stopPropagation();
         open = !open;
-        apply();
+        button.setAttribute('aria-expanded', String(open));
+        if (manageTarget) reveal(target, open);
         onToggle?.(open);
     });
     return button;

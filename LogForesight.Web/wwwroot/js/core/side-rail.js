@@ -10,6 +10,8 @@
  * 視窗 < lg 時 CSS 讓兩欄上下堆疊、側軌不顯示、右欄內容一律展開（見 layout.css）。
  */
 
+import { scrollToElement } from './motion.js';
+
 const OPEN_CLASS = 'lf-detail-layout--side-open';
 
 /** 側軌模式的斷點（>= lg）。與 layout.css 的 `@media (min-width: 992px)` 側軌規則是同一個值，兩處要一起改。 */
@@ -96,10 +98,6 @@ export function createSideRail({ layout, side, items, collapseHost = null }) {
         collapseButton.setAttribute('aria-expanded', String(value));
     }
 
-    function prefersReducedMotion() {
-        try { return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
-    }
-
     function expand(key, { focus = true, scroll = true } = {}) {
         const entry = buttons.get(key);
         if (!entry) return;
@@ -107,7 +105,7 @@ export function createSideRail({ layout, side, items, collapseHost = null }) {
         setOpen(true);
         const target = entry.item.target;
         if (scroll) {
-            target.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+            scrollToElement(target, { block: 'nearest' });
         }
         if (focus) {
             const heading = target.querySelector('.lf-card__title');

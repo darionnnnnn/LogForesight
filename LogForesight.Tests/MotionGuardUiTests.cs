@@ -1,0 +1,85 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Xunit;
+
+namespace LogForesight.Tests;
+
+/// <summary>
+/// 全站動態只有一套節奏（docs/DESIGN-SYSTEM.md §4）：秒數寫在 base.css 的 --lf-motion-*，
+/// 捲動、出現與消失、定位提示的程式出口在 core/motion.js。
+/// </summary>
+public sealed partial class MotionGuardUiTests
+{
+    private static string WebRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        Assert.True(dir != null, "找不到 LogForesight.sln，無法定位專案根目錄");
+        return Path.Combine(dir!.FullName, "LogForesight.Web", "wwwroot");
+    }
+
+    /// <summary>秒數常數：.15s、0.24s、300ms；--lf-motion-* 的定義與減少動態的 .01ms 除外</summary>
+    [GeneratedRegex(@"(?<![\w.-])\d*\.?\d+m?s\b")]
+    private static partial Regex SecondsPattern();
+
+    [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
+    private static partial Regex CommentPattern();
+
+    private static List<string> HardcodedSeconds(string css) =>
+        CommentPattern().Replace(css, "").Split('\n')
+            .Where(line => !line.TrimStart().StartsWith("--lf-motion-", StringComparison.Ordinal) && !line.Contains(".01ms !important", StringComparison.Ordinal))
+            .Where(line => SecondsPattern().IsMatch(line))
+            .Select(line => line.Trim()).ToList();
+
+    [Fact]
+    public void 樣式表不寫死秒數()
+    {
+        var hits = Directory.GetFiles(Path.Combine(WebRoot(), "css"), "*.css")
+            .SelectMany(file => HardcodedSeconds(File.ReadAllText(file, Encoding.UTF8)).Select(line => $"{Path.GetFileName(file)}：{line}")).ToList();
+        Assert.True(hits.Count == 0, "動畫與轉場的秒數一律引用 --lf-motion-*（或 --lf-transition）：\n" + string.Join("\n", hits));
+    }
+
+    [Theory]
+    [InlineData("    transition: transform .15s ease;", true)]
+    [InlineData("    animation: x 300ms;", true)]
+    [InlineData("    animation: x 1.2s infinite;", true)]
+    [InlineData("    transition: opacity var(--lf-motion-mid);", false)]
+    [InlineData("    --lf-motion-mid: .24s;", false)]
+    [InlineData("    padding: 1.5rem;", false)]
+    public void 秒數判準認得寫死的寫法(string line, bool expected) => Assert.Equal(expected, HardcodedSeconds(line).Count > 0);
+
+    [Fact]
+    public void 節奏只有快中離開三種()
+    {
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "css", "base.css"), Encoding.UTF8);
+        Assert.Contains("--lf-motion-fast: .15s;", css, StringComparison.Ordinal);
+        Assert.Contains("--lf-motion-mid: .24s;", css, StringComparison.Ordinal);
+        Assert.Contains("--lf-motion-exit: .18s;", css, StringComparison.Ordinal);
+        Assert.Contains("--lf-transition: var(--lf-motion-fast) ease;", css, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 平滑捲動與閃一下只走共用出口()
+    {
+        var js = Path.Combine(WebRoot(), "js");
+        var hits = Directory.GetFiles(js, "*.js", SearchOption.AllDirectories)
+            .Where(file => Path.GetRelativePath(js, file).Replace('\\', '/') != "core/motion.js")
+            .Where(file => File.ReadAllText(file, Encoding.UTF8) is var text &&
+                (Regex.IsMatch(text, @"behavior:[^,}]*smooth") || text.Contains("lf-focus-flash", StringComparison.Ordinal)))
+            .Select(file => Path.GetRelativePath(js, file)).ToList();
+        Assert.True(hits.Count == 0, "捲到定點用 scrollToElement／scrollToTop、定位提示用 flash（core/motion.js），才會遵守減少動態：\n" + string.Join("\n", hits));
+    }
+
+    [NodeTheory]
+    [InlineData("motion.behavior.mjs", "scrollFollowsMotionPreference")]
+    [InlineData("motion.behavior.mjs", "revealSwitchesImmediately")]
+    [InlineData("motion.behavior.mjs", "revealHasNoTransitionBeforeUserActs")]
+    [InlineData("motion.behavior.mjs", "flashRemovesItself")]
+    public void 動態出口的production行為(string scriptName, string caseName)
+    {
+        var scriptDir = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(WebRoot()))!, "LogForesight.Tests", "JsBehavior");
+        var r = NodeRuntime.RunOrFail(new[] { Path.Combine(scriptDir, scriptName), caseName }, scriptDir, timeout: TimeSpan.FromSeconds(60), label: caseName);
+        Assert.True(r.ExitCode == 0, $"行為案例失敗：{caseName}{Environment.NewLine}{r.Stdout}{r.Stderr}");
+        Assert.Contains($"PASS {caseName}", r.Stdout);
+    }
+}

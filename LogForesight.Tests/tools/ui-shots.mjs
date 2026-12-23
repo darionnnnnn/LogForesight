@@ -159,7 +159,7 @@ async function launchBrowser() {
 }
 
 async function evaluate(browser, expression) {
-    const r = await browser.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    const r = await browser.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: Boolean(browser.userGesture) });
     if (r.exceptionDetails) throw new Error(`頁面內執行失敗：${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
     return r.result.value;
 }
@@ -515,6 +515,8 @@ async function runScenario(browser, scenario, cell, state) {
     browser.on(onEvent);
     try {
         await browser.send('Emulation.setDeviceMetricsOverride', { width, height: viewportHeight, deviceScaleFactor: 1, mobile: false });
+        // 頁面以「使用者操作過沒」決定要不要加過渡（core/motion.js），過程動畫情境的操作要算使用者操作
+        browser.userGesture = scenario.motion;
         await browser.send('Emulation.setEmulatedMedia', {
             media: scenario.media === 'print' ? 'print' : '',
             // 預設量終點狀態；標了 motion 的情境看得到過程動畫

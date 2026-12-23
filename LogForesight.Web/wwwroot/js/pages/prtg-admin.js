@@ -7,6 +7,7 @@ import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { safeSession } from '../core/storage.js';
+import { scrollToElement, flash } from '../core/motion.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 import { rangeProblem } from '../core/date-range.js';
 import {
@@ -1631,8 +1632,7 @@ function revealPinnedUnmatchedHost(hostId, items) {
     if (items.length === 0 || items[0].hostId !== hostId) return;
     const row = document.getElementById('prtg-unmatched-table')?.querySelector('tbody tr');
     if (!row) return;
-    row.classList.add('lf-focus-flash');
-    setTimeout(() => row.classList.remove('lf-focus-flash'), 1500);
+    flash(row);
 }
 
 /** 鏡像清單表格的載入中佔位：spinner 置中，等待樣式與全站其他區塊一致（ui.js 的 renderSpinner） */
@@ -1755,7 +1755,7 @@ function renderUnmappedHosts(items) {
                         link.textContent = '到衝突清單處理';
                         link.addEventListener('click', () => {
                             const target = document.getElementById('prtg-conflicts-section');
-                            target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            scrollToElement(target, { block: 'nearest' });
                         });
                         box.appendChild(link);
                     }
@@ -3164,7 +3164,7 @@ function bindUnmatchedControls() {
 
     const jumpToUnmatched = () => {
         ensureExpanded();
-        section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        scrollToElement(section, { block: 'nearest' });
         section.focus();
     };
     if (section) jumpToUnmatchedSection = jumpToUnmatched;

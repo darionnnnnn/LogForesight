@@ -34,6 +34,7 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { roleText, filterDisclosure, statusNote, disclosure } from '../core/elements.js';
 import { statusBadgeMeta } from '../core/handling-statuses.js';
 import { compareText } from '../core/collation.js';
+import { scrollToElement } from '../core/motion.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createBulkReassignPanel, BULK_REASSIGN_MAX } from './work-orders-bulk.js';
@@ -866,8 +867,7 @@ async function landOnGapSection(name) {
     }
     await remindersReady;
     if (!state.section.isConnected) return;
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    state.section.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    scrollToElement(state.section);
     state.title.setAttribute('tabindex', '-1');
     state.title.focus?.({ preventScroll: true });
 }
@@ -1324,7 +1324,7 @@ async function loadDismissedCount() {
 /** 展開「不再自動派工」並捲到那一區（待派的「不再打擾」台數連結用） */
 function openDismissed() {
     if (!dismissedOpen) dismissedToggleBtn?.click();
-    dismissedCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    scrollToElement(dismissedCard, { block: 'nearest' });
 }
 
 function setupDismissedToggle() {

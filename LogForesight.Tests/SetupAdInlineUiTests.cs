@@ -189,7 +189,7 @@ public class SetupAdInlineUiTests
         Assert.Contains("toast(", afterPut);
         Assert.Contains("'success'", afterPut);
         Assert.Contains("await load()", afterPut);
-        Assert.Contains("scrollIntoView", afterPut);
+        Assert.Contains("scrollToElement(", afterPut);
 
         var loadBody = ExtractBody(js, @"async\s+function\s+load\s*\(");
         Assert.Contains("/api/admin/setup/status", loadBody);

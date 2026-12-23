@@ -223,7 +223,7 @@ summary.lf-card__header {
 }
 summary.lf-card__header::-webkit-details-marker { display: none; }
 summary.lf-card__header:focus-visible { outline: none; box-shadow: var(--lf-focus-ring-inset); }
-summary.lf-card__header::after { content: '▾'; margin-left: auto; color: var(--lf-text-muted); transition: transform .15s ease; }
+summary.lf-card__header::after { content: '▾'; margin-left: auto; color: var(--lf-text-muted); transition: transform var(--lf-transition); }
 details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 
 .lf-card__title {
@@ -854,11 +854,11 @@ a.lf-badge:hover { text-decoration: underline; }
     height: 6px;
     border-radius: 50%;
     background: var(--lf-gray-400);
-    animation: lf-typing-bounce 1.2s ease-in-out infinite;
+    animation: lf-typing-bounce var(--lf-motion-loop) ease-in-out infinite;
 }
 
-.lf-typing span:nth-child(2) { animation-delay: 0.15s; }
-.lf-typing span:nth-child(3) { animation-delay: 0.3s; }
+.lf-typing span:nth-child(2) { animation-delay: calc(var(--lf-motion-loop) / 8); }
+.lf-typing span:nth-child(3) { animation-delay: calc(var(--lf-motion-loop) / 4); }
 
 @keyframes lf-typing-bounce {
     0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
@@ -890,14 +890,16 @@ a.lf-badge:hover { text-decoration: underline; }
 }
 
 /* 排程作業頁的小尺寸控制項（匯出鈕、等級下拉）：觸控區至少 36px 高 */
-/* 從他頁連結定位到某一列時的短暫高亮（1.5 秒後由 JS 移除類別）；動態淡出只在使用者不要求減少動態時才有 */
+/* 剛定位到或剛被改動的那一塊的短暫提示（core/motion.js 的 flash 加上、時間到移除）；減少動態時外框靜止到移除為止 */
+.lf-focus-flash:not(tr),
 .lf-focus-flash > td {
     box-shadow: var(--lf-focus-ring-inset);
 }
 
 @media (prefers-reduced-motion: no-preference) {
+    .lf-focus-flash:not(tr),
     .lf-focus-flash > td {
-        animation: lf-focus-flash-fade 1.5s ease-out;
+        animation: lf-focus-flash-fade var(--lf-motion-flash) ease-out;
     }
 }
 
@@ -1066,7 +1068,7 @@ a.lf-badge:hover { text-decoration: underline; }
     display: inline-flex;
     opacity: .35;
     transform: rotate(180deg);   /* 預設朝上，代表尚未排序／asc 的視覺基準 */
-    transition: transform .15s ease, opacity .15s ease;
+    transition: transform var(--lf-transition), opacity var(--lf-transition);
 }
 .lf-th-sort--active .lf-th-sort__caret { opacity: 1; }
 .lf-th-sort__caret--desc { transform: rotate(0); }
@@ -1232,7 +1234,7 @@ a.lf-badge:hover { text-decoration: underline; }
     margin-top: .15em;
     color: var(--lf-text-muted);
     transform: rotate(-90deg);
-    transition: transform .15s ease;
+    transition: transform var(--lf-transition);
 }
 .lf-row-open .lf-row-caret { transform: rotate(0); }
 /* 剛回覆而結案的列：就地重繪前短暫淡化（處理人工作頁） */
@@ -1424,7 +1426,7 @@ a.lf-badge:hover { text-decoration: underline; }
     border-radius: var(--lf-radius-sm);
     background: linear-gradient(90deg, var(--lf-gray-100) 25%, var(--lf-gray-200) 37%, var(--lf-gray-100) 63%);
     background-size: 400% 100%;
-    animation: lf-skeleton-shimmer 1.2s ease-in-out infinite;
+    animation: lf-skeleton-shimmer var(--lf-motion-loop) ease-in-out infinite;
 }
 
 
@@ -1665,4 +1667,38 @@ a.lf-badge:hover { text-decoration: underline; }
     display: inline-flex;
     align-items: center;
     min-height: max(24px, 1.5rem);
+}
+
+/* ── 出現與消失 ───────────────────────────────────────────────────────────
+   使用者操作讓一塊內容出現或收起時的過渡（core/motion.js 的 reveal 加上這個類別）。
+   狀態仍由 d-none 決定、當下就切換，這裡只補畫面過程；過程中再點一次會從目前位置反向。
+   只在螢幕上生效：列印時收合的內容直接印出。 */
+@media screen {
+    .lf-reveal {
+        interpolate-size: allow-keywords;
+        transition-property: opacity, height, padding-block, margin-block, overflow, display;
+        transition-duration: var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-enter);
+        transition-behavior: allow-discrete;
+    }
+
+    .lf-reveal.d-none {
+        height: 0;
+        padding-block: 0 !important;
+        margin-block: 0 !important;
+        overflow: clip;
+        opacity: 0;
+        transition-duration: var(--lf-motion-exit);
+        transition-timing-function: var(--lf-ease-exit);
+    }
+
+    @starting-style {
+        .lf-reveal:not(.d-none) {
+            height: 0;
+            padding-block: 0;
+            margin-block: 0;
+            overflow: clip;
+            opacity: 0;
+        }
+    }
 }

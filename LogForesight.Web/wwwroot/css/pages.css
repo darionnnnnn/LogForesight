@@ -572,13 +572,6 @@ a.lf-heat__cell--5 {
 .lf-issue-group__header--medium { background: var(--lf-warning-soft); }
 .lf-issue-group__header--low { background: var(--lf-neutral-soft); }
 
-/* 類型分布頁內導航的短暫高亮：點某一類 → 捲到分節並閃一下主色底 */
-.lf-issue-group--flash { animation: lf-flash 1.2s ease-out; }
-@keyframes lf-flash {
-    0%   { background: var(--lf-primary-soft); }
-    100% { background: transparent; }
-}
-
 /* ── 主機詳情：月曆式風險時間軸（docs/task-M.md）────────────────────────── */
 
 .lf-calendar {
@@ -642,10 +635,10 @@ a.lf-heat__cell--5 {
     color: var(--lf-gray-900, #0f172a);
     user-select: none;
     position: relative;
-    transition: transform var(--lf-transition, .15s ease),
-                opacity var(--lf-transition, .15s ease),
-                outline-color var(--lf-transition, .15s ease),
-                box-shadow var(--lf-transition, .15s ease);
+    transition: transform var(--lf-transition),
+                opacity var(--lf-transition),
+                outline-color var(--lf-transition),
+                box-shadow var(--lf-transition);
 }
 
 .lf-calendar__cell[data-risk="高"] {
@@ -959,7 +952,7 @@ a.lf-calendar__cell:focus-visible {
 .lf-collapse-caret {
     display: inline-flex;
     transform: rotate(-90deg);
-    transition: transform .15s ease;
+    transition: transform var(--lf-transition);
 }
 .lf-collapse-caret--open { transform: rotate(0); }
 

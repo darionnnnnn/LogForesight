@@ -162,7 +162,11 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - **圓角**（收緊一階，data-dense 專業感）：`--lf-radius-sm: .25rem`、`--lf-radius: .5rem`、`--lf-radius-lg: .75rem`、pill 不變。
 - **陰影**：只給浮在內容上方的東西（下拉選單、popover、modal、toast）。面板靜止時靠 `--lf-panel-ring` 與頁底分開，不靠陰影。只有可點的卡片（連結內的卡、按鈕形式的卡、`lf-card--clickable`）滑過才有回饋：換淺灰底（`--lf-gray-50`）、只給滑鼠裝置、不加陰影不位移；頁首、處理狀態、狀態卡這類不可點的卡片滑過不變（`FrontendConsistencyUiTests` 守門）。下拉選單的陰影直接寫 `box-shadow`（Bootstrap 5.3.8 沒有規則引用 `--bs-dropdown-box-shadow`）。
 - **間距**：`--lf-space-*` 不變（已是 4/8 節奏）。表格列高目標 36px、卡片內距 12–16px（skill Data-Dense 建議值，Phase 3 元件層落實）。
-- **動效**：`--lf-transition: .15s ease` 維持；較大轉場（modal、燈箱）150–300ms `ease-out`；**hover/pressed 不得位移佈局**（用透明度/陰影/色彩）；新增全站 `prefers-reduced-motion: reduce` 支援（動畫關閉、transition 降為 0）。
+- **動效**：每個動態都要有用途——說明東西從哪來、指出哪裡變了、表示系統在忙；純裝飾的不做。**hover／pressed 不得位移佈局**（用底色、色彩）。
+  - 節奏只有三種，寫在 `base.css`：快 `--lf-motion-fast` 0.15 秒（滑過、變色、氣泡；`--lf-transition` 是它的別名）、中 `--lf-motion-mid` 0.24 秒（視窗、面板、展開）、離開 `--lf-motion-exit` 0.18 秒；緩動 `--lf-ease-enter`／`--lf-ease-exit`。循環與定位提示用 `--lf-motion-loop`／`--lf-motion-flash`。樣式表其他地方不寫秒數（`MotionGuardUiTests` 守門）。
+  - 出現與消失：`core/motion.js` 的 `reveal(元素, 顯示與否)`（揭露鈕 `disclosure` 已內建）。`d-none` 在當下就切換，過渡由 `.lf-reveal` 補上，過程中可反向。只用在**使用者剛做的動作**讓它出現的內容；由資料決定顯示與否的、輪詢會重畫的維持瞬間切換。
+  - 捲到定點用 `scrollToElement`／`scrollToTop`，指出剛定位到或剛被改動的那一塊用 `flash`；頁面不自行寫平滑捲動。
+  - 減少動態：全站規則把動畫與轉場壓到近乎瞬時，捲動出口改為直接到位，功能與版面不變。
 - **下拉選項**：`select option／optgroup` 明確指定 `--lf-text` 與 `--lf-card-bg`、`select` 宣告 `color-scheme: light`——選項背景透明時 Windows 版 Chrome 部分寬下拉的選項文字畫不出來（`FrontendConsistencyUiTests` 守門）。
 - **焦點指示**：`--lf-focus-ring` 是 2px 面板色間隔＋2px 實心 `--lf-focus-color`（品牌藍），合成後對白底、淡底、頁底都 ≥ 3:1；嵌在列或標頭內的用 `--lf-focus-ring-inset`。半透明光暈對白底只有約 1.5:1，不得使用（`AccessibilityUiTests` 守門）。深色側欄的元件另用淺色外框。
 - **捲軸**：顏色由 `html` 的 `scrollbar-color` 繼承到全站（拇指 `--lf-scrollbar-thumb`，軌道透明，對白底 4.8:1）；寬度分兩級——頁面主內容區與 modal 內文維持預設寬度（細捲軸不好抓），側欄選單、`.lf-table-wrap`、`.lf-scroll-*` 這類小型捲動容器用 `thin`。側欄另用 `--lf-scrollbar-thumb-sidebar`（對側欄底 3.2:1），滑過側欄時提亮。只用標準屬性，不用 `::-webkit-scrollbar`。

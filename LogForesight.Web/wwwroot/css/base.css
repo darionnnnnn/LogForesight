@@ -170,7 +170,17 @@
     --lf-focus-color: var(--lf-primary);
     --lf-focus-ring: 0 0 0 2px var(--lf-card-bg), 0 0 0 4px var(--lf-focus-color);
     --lf-focus-ring-inset: inset 0 0 0 2px var(--lf-focus-color);
-    --lf-transition: .15s ease;
+    /* 節奏（docs/DESIGN-SYSTEM.md §4）：快＝滑過、變色、氣泡；中＝視窗、面板、展開；離開比進入短。
+       全站的秒數只寫在這裡（MotionGuardUiTests 守門） */
+    --lf-motion-fast: .15s;
+    --lf-motion-mid: .24s;
+    --lf-motion-exit: .18s;
+    --lf-ease-enter: cubic-bezier(.2, 0, 0, 1);
+    --lf-ease-exit: cubic-bezier(.4, 0, 1, 1);
+    --lf-transition: var(--lf-motion-fast) ease;
+    /* 循環（骨架、三點跳動）與定位提示 */
+    --lf-motion-loop: 1.2s;
+    --lf-motion-flash: 1.5s;
 
     /* 舊 token 別名（保留既有元件引用，升級零成本）*/
     --lf-card-radius: var(--lf-radius);
