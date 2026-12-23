@@ -177,6 +177,18 @@ public class ApiExceptionFilterTests
         Assert.Equal(404, Assert.IsType<ObjectResult>(ctx.Result).StatusCode);
     }
 
+    /// <summary>AI 連不上時每個人每問一次都會走到這裡：是寫好的說明，不是未預期的故障，不能洗滿錯誤記錄</summary>
+    [Fact]
+    public void 領域例外即使是503也不記Warn以上()
+    {
+        var ctx = NewContext(new DomainException(ApiErrorCodes.AiUnavailable, "AI 暫時無法連線，請稍後再試。"), aborted: false);
+        var logs = RunFilter(ctx);
+
+        Assert.Equal(503, Assert.IsType<ObjectResult>(ctx.Result).StatusCode);
+        Assert.Contains(logs, l => l.StartsWith("Info|"));
+        Assert.DoesNotContain(logs, IsWarnOrAbove);
+    }
+
     [Fact]
     public void 一般例外回500並記Error()
     {

@@ -15,9 +15,6 @@ public abstract class PageQuestionBriefer : IAiQuestionBriefer
     /// <summary>頁面資料最多占用的 token（暫定）。放得下兩份前 20 名的清單；再多，地端模型光讀提示就要數十秒</summary>
     internal const int DataMaxTokens = 6000;
 
-    /// <summary>先前對話最多占用的 token（暫定），超過時從最舊的一則開始不附</summary>
-    internal const int HistoryMaxTokens = 3000;
-
     public string Mode => AiQuestionModes.Page;
 
     public string? Page => PageCode;
@@ -53,7 +50,7 @@ public abstract class PageQuestionBriefer : IAiQuestionBriefer
         var sb = new StringBuilder();
         sb.AppendLine($"使用者在「{PageName}」頁看到的資料：");
         sb.Append(new PromptDataFence().Block(data));
-        sb.Append(AiPromptParts.ConversationTail(messages, HistoryMaxTokens));
+        sb.Append(AiPromptParts.ConversationTail(messages));
         return sb.ToString();
     }
 

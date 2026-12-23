@@ -28,7 +28,8 @@ public record LiveEventFetchResult(List<string> Messages);
 /// </summary>
 public interface ISentinelEventFetcher
 {
-    Task<LiveEventFetchResult?> FetchAsync(WebHost host, DateTime date, string source, int eventId, CancellationToken ct = default);
+    /// <param name="ruleId">問題命中的規則，沒有命中為 null。Linux 只能以程式名稱查 Sentinel，取回後靠它挑出這個問題的事件</param>
+    Task<LiveEventFetchResult?> FetchAsync(WebHost host, DateTime date, string source, int eventId, string? ruleId, CancellationToken ct = default);
 }
 
 public class SentinelEventFetchService : ISentinelEventFetcher
@@ -53,19 +54,21 @@ public class SentinelEventFetchService : ISentinelEventFetcher
     /// <summary>Sentinel 查詢上限（這是「部分關鍵 log」，不是把整天搬回來）</summary>
     private const int MaxResults = 50;
 
-    /// <summary>注入 prompt 的則數上限——實際截斷／token 預算控管在 AiInsightService（PromptBudget）</summary>
+    /// <summary>注入 prompt 的則數上限——實際截斷／token 預算控管在 <see cref="RecordDetailAiBriefer"/></summary>
     private const int MaxInjected = 20;
 
     private readonly INetiqServerCatalog _catalog;
     private readonly NetiqOptionsStore _netiqOptionsStore;
+    private readonly IKnownIssueRuleStore _rules;
 
-    public SentinelEventFetchService(INetiqServerCatalog catalog, NetiqOptionsStore netiqOptionsStore)
+    public SentinelEventFetchService(INetiqServerCatalog catalog, NetiqOptionsStore netiqOptionsStore, IKnownIssueRuleStore rules)
     {
         _catalog = catalog;
         _netiqOptionsStore = netiqOptionsStore;
+        _rules = rules;
     }
 
-    public async Task<LiveEventFetchResult?> FetchAsync(WebHost host, DateTime date, string source, int eventId, CancellationToken ct = default)
+    public async Task<LiveEventFetchResult?> FetchAsync(WebHost host, DateTime date, string source, int eventId, string? ruleId, CancellationToken ct = default)
     {
         var options = _netiqOptionsStore.Get();
         if (!options.ChatLiveFetchEnabled) return null;
@@ -74,7 +77,7 @@ public class SentinelEventFetchService : ISentinelEventFetcher
         // 靜默維持現狀（不顯示任何取數跡象，不誤導使用者以為有查過）
         if (string.IsNullOrWhiteSpace(host.NetiqServer) || string.IsNullOrWhiteSpace(host.IpAddress)) return null;
 
-        var cacheKey = $"{host.HostName}|{date:yyyy-MM-dd}|{source}|{eventId}";
+        var cacheKey = $"{host.HostName}|{date:yyyy-MM-dd}|{source}|{eventId}|{ruleId}";
         if (Cache.TryGetValue(cacheKey, out var cached) && cached.Expiry > DateTime.UtcNow) return cached.Result;
 
         // 搶不到併發旗標就直接跳過——不排隊等待，這是加值功能不是主業
@@ -86,7 +89,7 @@ public class SentinelEventFetchService : ISentinelEventFetcher
 
         try
         {
-            var result = await FetchInternalAsync(host, date, source, eventId, ct);
+            var result = await FetchInternalAsync(host, date, source, eventId, ruleId, ct);
             if (Cache.Count >= MaxCacheEntries) Cache.Clear();
             Cache[cacheKey] = (DateTime.UtcNow.Add(CacheTtl), result);
             return result;
@@ -102,7 +105,7 @@ public class SentinelEventFetchService : ISentinelEventFetcher
         }
     }
 
-    private async Task<LiveEventFetchResult?> FetchInternalAsync(WebHost host, DateTime date, string source, int eventId, CancellationToken ct)
+    private async Task<LiveEventFetchResult?> FetchInternalAsync(WebHost host, DateTime date, string source, int eventId, string? ruleId, CancellationToken ct)
     {
         var server = _catalog.GetServer(host.NetiqServer);
         if (server == null) return null;
@@ -130,19 +133,32 @@ public class SentinelEventFetchService : ISentinelEventFetcher
         var searchResult = await client.SearchAsync(request, timeoutCts.Token);
         if (searchResult.Events.Count == 0) return null;
 
-        // Source/program 過濾在取回後於記憶體端再比對一次——filter 只鎖 IP+內容子句避免過嚴漏抓
-        // （Linux 版還額外用了前綴萬用字元），這裡用完整值再篩一次收緊
-        var messages = searchResult.Events
-            .Where(e => !e.Fields.TryGetValue(query.SourceField, out var s) || string.Equals(s, source, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(e => e.Fields.TryGetValue(SentinelFieldMap.Timestamp, out var t) ? t : string.Empty)
-            .Take(MaxInjected)
-            .Select(e => e.Fields.TryGetValue(SentinelFieldMap.Message, out var m) ? m : string.Empty)
-            .Where(m => !string.IsNullOrWhiteSpace(m))
-            .Select(m => m.Length > 500 ? m[..500] : m)
-            .ToList();
-
+        var messages = PickMessages(searchResult.Events, query.SourceField, source, ruleId,
+            IsLinux(host.Os) ? KnownIssueCatalog.ResolveRules(_rules) : null);
         return messages.Count > 0 ? new LiveEventFetchResult(messages) : null;
     }
+
+    private static bool IsLinux(string os) => os.Equals(WebHost.OsLinux, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 取回的事件裡屬於這個問題的，由新到舊。來源在記憶體端再比對一次完整值：filter 只鎖 IP＋內容子句避免過嚴漏抓，
+    /// Linux 版還用了前綴萬用字元。
+    /// </summary>
+    /// <param name="linuxRules">
+    /// Linux 才給：以程式名稱取回的是同一支程式的全部事件，要再挑出命中 <paramref name="ruleId"/> 的（null＝沒有命中任何規則的）。
+    /// 與分析時的分組同一套比對（<see cref="LogAggregator"/>），一個問題才不會混進同程式另一個問題的事件
+    /// </param>
+    internal static List<string> PickMessages(IReadOnlyList<SentinelEvent> events, string sourceField, string source, string? ruleId,
+        IReadOnlyList<KnownIssueRule>? linuxRules) =>
+        events
+            .Where(e => !e.Fields.TryGetValue(sourceField, out var s) || string.Equals(s, source, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(e => e.Fields.TryGetValue(SentinelFieldMap.Timestamp, out var t) ? t : string.Empty)
+            .Select(e => e.Fields.TryGetValue(SentinelFieldMap.Message, out var m) ? m : string.Empty)
+            .Where(m => !string.IsNullOrWhiteSpace(m)
+                        && (linuxRules is null || KnownIssueCatalog.FindLinuxRule(linuxRules, source, eventName: null, m)?.Id == ruleId))
+            .Take(MaxInjected)
+            .Select(m => m.Length > 500 ? m[..500] : m)
+            .ToList();
 
     private static readonly System.Text.RegularExpressions.Regex SafeProgramPattern =
         new(@"^[A-Za-z0-9_.\-]+\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -165,7 +181,7 @@ public class SentinelEventFetchService : ISentinelEventFetcher
     /// </summary>
     internal static LiveFetchQuery BuildQuery(string os, string ip, string source, int eventId)
     {
-        var isLinux = os.Equals(WebHost.OsLinux, StringComparison.OrdinalIgnoreCase);
+        var isLinux = IsLinux(os);
         // 位址不是 IPv4 時不組查詢（BuildIpClause 只放行 IPv4，全不合法會擲例外）；
         // 與下方不安全 program 同一種處理：回 Filter 為空字串的「不查詢」結果，由呼叫端視為查不到。
         if (!IpSyntax.IsStrictIpv4(ip))

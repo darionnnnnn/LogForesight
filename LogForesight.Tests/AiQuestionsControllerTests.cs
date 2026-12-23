@@ -31,7 +31,7 @@ public sealed class AiQuestionsControllerTests : IDisposable
     [Fact]
     public async Task 送出後拿到編號_查得到回答()
     {
-        var sent = (await For(1).Ask(Request(), CancellationToken.None)).Data!;
+        var sent = (await For(1).Ask(Request())).Data!;
         Assert.NotEmpty(sent.Id);
         await Until(() => For(1).Get(sent.Id).Data!.State == AiQuestionStates.Done);
         Assert.Equal("回答", For(1).Get(sent.Id).Data!.Answer!.Text);
@@ -40,8 +40,8 @@ public sealed class AiQuestionsControllerTests : IDisposable
     [Fact]
     public async Task 查別人的_不存在的_已取消的編號_都是同一個404()
     {
-        var mine = (await For(1).Ask(Request(), CancellationToken.None)).Data!;
-        var cancelled = (await For(3).Ask(Request(), CancellationToken.None)).Data!;
+        var mine = (await For(1).Ask(Request())).Data!;
+        var cancelled = (await For(3).Ask(Request())).Data!;
         Assert.True(For(3).Cancel(cancelled.Id).Success);
 
         var errors = new Action[]
@@ -73,7 +73,7 @@ public sealed class AiQuestionsControllerTests : IDisposable
 
         Assert.Equal(0, _briefer.Calls);
         _gate.ReportSuccess();
-        Assert.True((await For(1).Ask(Request(), CancellationToken.None)).Success);
+        Assert.True((await For(1).Ask(Request())).Success);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class AiQuestionsControllerTests : IDisposable
         Assert.Equal(0, _briefer.Calls);
 
         places[0].Dispose();
-        Assert.True((await For(1).Ask(Request(), CancellationToken.None)).Success);
+        Assert.True((await For(1).Ask(Request())).Success);
     }
 
     [Fact]
@@ -108,7 +108,7 @@ public sealed class AiQuestionsControllerTests : IDisposable
         for (var i = 0; i < 6; i++) Assert.True(_throttle.TryAcquire(1, _clock.GetUtcNow().UtcDateTime));
 
         var controller = For(1);
-        var rejected = await controller.Ask(Request(), CancellationToken.None);
+        var rejected = await controller.Ask(Request());
 
         Assert.Equal(ApiErrorCodes.RateLimited, rejected.Error!.Code);
         Assert.Equal(429, controller.Response.StatusCode);
@@ -120,11 +120,46 @@ public sealed class AiQuestionsControllerTests : IDisposable
     public async Task 備料擲例外_名額歸還_本人可再問()
     {
         _briefer.Error = new InvalidOperationException("備料失敗");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => For(1).Ask(Request(), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => For(1).Ask(Request()));
         Assert.Equal(0, _queue.ActiveCount);
 
         _briefer.Error = null;
-        Assert.True((await For(1).Ask(Request(), CancellationToken.None)).Success);
+        Assert.True((await For(1).Ask(Request())).Success);
+    }
+
+    /// <summary>送出後立刻換頁：瀏覽器中斷送出的請求，但換頁後前端會拿同一個編號接著查</summary>
+    [Fact]
+    public async Task 備料途中瀏覽器斷線_照常備完並排入()
+    {
+        using var disconnected = new CancellationTokenSource();
+        var controller = For(1);
+        controller.HttpContext.RequestAborted = disconnected.Token;
+        _briefer.Hold = new TaskCompletionSource();
+        var request = Request();
+        request.Id = "0123456789abcdef0123456789abcdef";
+
+        var asking = controller.Ask(request);
+        disconnected.Cancel();
+        Assert.False(_briefer.Token.IsCancellationRequested);
+        _briefer.Hold.SetResult();
+        await asking;
+
+        await Until(() => For(1).Get(request.Id).Data!.State == AiQuestionStates.Done);
+    }
+
+    [Fact]
+    public async Task 備料途中本人取消_備料停下_名額歸還()
+    {
+        _briefer.Hold = new TaskCompletionSource();
+        var request = Request();
+        request.Id = "0123456789abcdef0123456789abcdef";
+
+        var asking = For(1).Ask(request);
+        Assert.True(For(1).Cancel(request.Id).Success);
+
+        var ex = await Assert.ThrowsAsync<DomainException>(() => asking.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal((ApiErrorCodes.NotFound, AiQuestionQueue.MissingMessage), (ex.Code, ex.Message));
+        Assert.Equal((0, 0), (_queue.ActiveCount, _ai.Calls));
     }
 
     [Fact]
@@ -135,7 +170,7 @@ public sealed class AiQuestionsControllerTests : IDisposable
         request.Mode = AiQuestionModes.Manual;
         request.Page = "work-orders";
 
-        await For(1, _briefer, anyPage).Ask(request, CancellationToken.None);
+        await For(1, _briefer, anyPage).Ask(request);
 
         Assert.Equal((0, 1), (_briefer.Calls, anyPage.Calls));
     }
@@ -195,7 +230,7 @@ public sealed class AiQuestionsControllerTests : IDisposable
 
     private async Task<DomainException> Rejected(string code, AskAiRequest request)
     {
-        var ex = await Assert.ThrowsAsync<DomainException>(() => For(1).Ask(request, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<DomainException>(() => For(1).Ask(request));
         Assert.Equal(code, ex.Code);
         return ex;
     }
@@ -213,12 +248,17 @@ public sealed class AiQuestionsControllerTests : IDisposable
         public int Calls { get; private set; }
         public Exception? Error { get; set; }
 
-        public Task<AiBrief> BriefAsync(AskAiRequest request, CancellationToken ct)
+        /// <summary>有值時備料停在這裡，直到放行或被取消</summary>
+        public TaskCompletionSource? Hold { get; set; }
+        public CancellationToken Token { get; private set; }
+
+        public async Task<AiBrief> BriefAsync(AskAiRequest request, CancellationToken ct)
         {
             Calls++;
-            return Error != null
-                ? Task.FromException<AiBrief>(Error)
-                : Task.FromResult(new AiBrief("system", "user", text => new AiAnswerDto { Text = text }));
+            Token = ct;
+            if (Hold != null) await Hold.Task.WaitAsync(ct);
+            if (Error != null) throw Error;
+            return new AiBrief("system", "user", text => new AiAnswerDto { Text = text });
         }
     }
 }

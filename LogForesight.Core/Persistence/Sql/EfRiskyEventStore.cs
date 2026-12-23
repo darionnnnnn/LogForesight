@@ -66,7 +66,7 @@ public class EfRiskyEventStore : IRiskyEventStore
             hostId, day, removed, events.Count);
     }
 
-    public List<RiskyEvent> Query(long hostId, DateTime date, string source, int eventId, int maxResults)
+    public List<RiskyEvent> Query(long hostId, DateTime date, string source, int eventId, string? ruleId, int maxResults)
     {
         var day = date.Date;
         using var ctx = _contextFactory();
@@ -74,6 +74,7 @@ public class EfRiskyEventStore : IRiskyEventStore
         var sourceKeyReady = _sourceKeyReady();
         var query = ctx.RiskyEvents.AsNoTracking()
             .Where(r => r.HostId == hostId && r.Date == day && r.EventId == eventId);
+        if (eventId == 0) query = query.Where(r => r.RuleId == ruleId);
         query = ApplySourceFilter(query, source, sourceKeyReady);
 
         var rows = query

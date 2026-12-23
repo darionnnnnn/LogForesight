@@ -103,7 +103,6 @@ public sealed class AiRequestGate : IAiRequestGate
 
     private readonly Func<int> _backgroundLimit;
     private readonly TimeSpan _interactiveMaxWait;
-    private readonly TimeSpan _conversationMaxWait;
     private readonly TimeSpan _backgroundMaxYield;
     private readonly object _lock = new();
     private int _interactive;
@@ -116,18 +115,17 @@ public sealed class AiRequestGate : IAiRequestGate
     /// <param name="backgroundLimit">背景併發上限（AI 併發數設定），夾在 1～8</param>
     /// <param name="timeProvider">冷卻判定用的時鐘（「現在」一律走注入的 TimeProvider）；預設系統時鐘</param>
     public AiRequestGate(Func<int> backgroundLimit, TimeSpan? interactiveMaxWait = null, TimeSpan? backgroundMaxYield = null,
-        TimeProvider? timeProvider = null, TimeSpan? conversationMaxWait = null)
+        TimeProvider? timeProvider = null)
     {
         _time = timeProvider ?? TimeProvider.System;
         _backgroundLimit = backgroundLimit;
         _interactiveMaxWait = interactiveMaxWait ?? DefaultInteractiveMaxWait;
-        _conversationMaxWait = conversationMaxWait ?? DefaultConversationMaxWait;
         _backgroundMaxYield = backgroundMaxYield ?? DefaultBackgroundMaxYield;
     }
 
     public TimeSpan InteractiveMaxWait => _interactiveMaxWait;
 
-    public TimeSpan ConversationMaxWait => _conversationMaxWait;
+    public TimeSpan ConversationMaxWait => DefaultConversationMaxWait;
 
     public bool InteractiveCoolingDown => _time.GetUtcNow().UtcTicks < Interlocked.Read(ref _cooldownUntilTicks);
 
@@ -156,7 +154,7 @@ public sealed class AiRequestGate : IAiRequestGate
 
     public async Task<IDisposable> EnterAsync(AiLane lane, CancellationToken ct)
     {
-        var userMaxWait = lane == AiLane.Conversation ? _conversationMaxWait : _interactiveMaxWait;
+        var userMaxWait = lane == AiLane.Conversation ? ConversationMaxWait : _interactiveMaxWait;
         var started = Stopwatch.GetTimestamp();
         var waitLogged = false;
         while (true)

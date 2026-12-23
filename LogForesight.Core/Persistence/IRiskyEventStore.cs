@@ -14,10 +14,12 @@ public interface IRiskyEventStore
     void ReplaceDay(long hostId, DateTime date, List<RiskyEvent> events);
 
     /// <summary>
-    /// 依主機＋日期＋簽章（Source/EventId）查詢，依事件時間新到舊排序，取前 <paramref name="maxResults"/> 筆。
-    /// 查無資格內的簽章或已超出保留天數時回空清單（呼叫端據此 fallback 即時查詢）。
+    /// 依主機＋日期＋問題（Source/EventId/規則）查詢，依事件時間新到舊排序，取前 <paramref name="maxResults"/> 筆。
+    /// 查無資格內的問題或已超出保留天數時回空清單（呼叫端據此 fallback 即時查詢）。
     /// </summary>
-    List<RiskyEvent> Query(long hostId, DateTime date, string source, int eventId, int maxResults);
+    /// <param name="ruleId">問題命中的規則，沒有命中為 null。Linux 事件的 EventId 恆 0，同一支程式的不同問題只差在這裡，
+    /// 所以 EventId 為 0 時一併比對；不給它，問到的會是同一支程式全部問題的事件</param>
+    List<RiskyEvent> Query(long hostId, DateTime date, string source, int eventId, string? ruleId, int maxResults);
 
     /// <summary>
     /// 依主機＋日期取整日暫存（回饋十三輪 C，體檢批 0 #6：孤兒補跑產報告）——不分簽章，一次拿回

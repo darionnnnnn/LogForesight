@@ -27,9 +27,6 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
     /// <summary>單一說明欄位的字數上限：一則很長的說明不能把其他主機擠出提示</summary>
     private const int FieldMaxChars = 500;
 
-    /// <summary>先前對話的上限：對話長度的合法上限本身就接近整個預算，資料要留得下位置</summary>
-    private const int HistoryMaxTokens = 4000;
-
     private const string TruncatedNote = "（資料過長，以上為節錄，已從尾端截斷）";
 
     private const string SystemPrompt =
@@ -149,7 +146,7 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
         var basis = BuildBasis(detail, hosts);
         var facts = string.Concat(basis.Select(b => $"{b.Label}：{b.Value}\n"));
         var body = BuildBody(detail, hosts, byName);
-        var tail = AiPromptParts.ConversationTail(messages, HistoryMaxTokens);
+        var tail = AiPromptParts.ConversationTail(messages);
 
         // 數字在截斷範圍之外：再長的說明也不能讓依據列出提示裡沒有的數字
         var budget = AiPromptParts.RemainingDataTokens(SystemPrompt, new PromptDataFence().Wrap(facts + TruncatedNote), tail);
@@ -245,7 +242,7 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
         {
             sb.AppendLine();
             sb.AppendLine("【訊息樣本——成員中最近一次出現當天的事件原文】");
-            sb.AppendLine(string.Join("\n---\n", detail.SampleMessages.Select(Clip)));
+            sb.AppendLine(string.Join("\n---\n", detail.SampleMessages.Select(Cut)));
         }
         return sb.ToString();
     }
@@ -281,7 +278,10 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
 
     private static string? Day(DateTime? date) => date?.ToString("yyyy-MM-dd");
 
-    private static string Clip(string text) => TextTruncation.SafeCut(text.Trim(), FieldMaxChars, "…（節錄）");
+    /// <summary>說明類欄位：收成一行再截斷，換行才不能冒充另一台主機的紀錄</summary>
+    private static string Clip(string text) => Cut(text.ReplaceLineEndings(" "));
+
+    private static string Cut(string text) => TextTruncation.SafeCut(text.Trim(), FieldMaxChars, "…（節錄）");
 
     /// <summary>一台主機與它在這張單的成員；<paramref name="HasMore"/>＝還有成員沒帶</summary>
     internal sealed record HostMembers(string HostName, bool HasMore, IReadOnlyList<MemberContext> Members);

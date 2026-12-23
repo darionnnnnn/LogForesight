@@ -56,12 +56,15 @@ public class RulesController : ControllerBase
     public async Task<ActionResult<ApiResponse<RuleDraftResponseDto>>> AiDraft(
         [FromBody] RuleDraftRequest request,
         [FromServices] RuleDraftAiService drafter,
+        [FromServices] IAiRequestGate gate,
         [FromServices] ManualAiThrottle throttle,
         [FromServices] ICurrentUser currentUser,
-        [FromServices] IAuditService audit)
+        [FromServices] IAuditService audit,
+        CancellationToken ct)
     {
         RuleDraftAiService.EnsureDescribable(request);
-        if (!drafter.Available)
+        // AI 未設定或剛連不上：這次不會送出，不扣次數也不寫稽核
+        if (!drafter.Available || gate.InteractiveCoolingDown)
             return ApiResponse<RuleDraftResponseDto>.Ok(new RuleDraftResponseDto { Unavailable = true });
         if (!throttle.TryAcquire(currentUser.UserId, DateTime.UtcNow, out var retryAfter))
         {
@@ -69,12 +72,22 @@ public class RulesController : ControllerBase
                 AiRateLimit.Reject<RuleDraftResponseDto>(Response, retryAfter));
         }
 
-        var result = await drafter.DraftAsync(request);
         var ruleId = request.RuleId.Trim();
-        var outcome = result.Failed ? "failed" : "ok";
-        audit.Record(AuditActions.AiRuleDraft, $"AI 草擬規則說明 {ruleId}（結果 {outcome}）",
+        void Audit(string outcome) => audit.Record(AuditActions.AiRuleDraft, $"AI 草擬規則說明 {ruleId}（結果 {outcome}）",
             targetKind: "rule", targetId: ruleId, detail: new { Outcome = outcome });
 
+        RuleDraftResponseDto result;
+        try
+        {
+            result = await drafter.DraftAsync(request, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 放棄之前可能已經送出
+            Audit("cancelled");
+            throw;
+        }
+        Audit(result.Failed ? "failed" : "ok");
         return ApiResponse<RuleDraftResponseDto>.Ok(result);
     }
 

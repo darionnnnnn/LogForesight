@@ -109,7 +109,7 @@ public class RecordDetailChatPromptTests
         var p = brief.UserPrompt;
         Assert.DoesNotContain("HEADLINE-MARK", p);
         Assert.DoesNotContain("標題：", p);
-        Assert.Single(p.Split('\n').Where(l => l.StartsWith("- ")));
+        Assert.Single(p.Split('\n'), l => l.StartsWith("- "));
         Assert.DoesNotContain("當日分析報告全文", p);
     }
 
@@ -160,6 +160,27 @@ public class RecordDetailChatPromptTests
         Assert.Contains("已從尾端截斷", brief.UserPrompt);
         Assert.Contains("REPORT-HEAD-MARKER", brief.UserPrompt);   // 保留開頭
         Assert.DoesNotContain("REPORT-TAIL-MARKER", brief.UserPrompt);   // 尾端已被截掉
+    }
+
+    /// <summary>十輪問滿時先前對話本身就接近整個預算：省略最舊的，報告不能因此整份不見</summary>
+    [Fact]
+    public void 對話_問到第十輪_報告仍在_省略最舊的對話並註明()
+    {
+        var messages = Enumerable.Range(1, 9).SelectMany(i => new[]
+        {
+            new ChatMessageDto { Role = "user", Content = $"問{i}#" + new string('問', 480) },
+            new ChatMessageDto { Role = "assistant", Content = $"答{i}#" + new string('答', 1480) }
+        }).Append(new ChatMessageDto { Role = "user", Content = "最後一問" }).ToList();
+        AiConversationRules.Validate(messages);
+
+        var brief = Compose(Detail(Issue()), Focus(Issue()), messages, "REPORT-HEAD " + new string('報', 5000));
+
+        Assert.False(PromptBudget.ExceedsBudget(brief.SystemPrompt + brief.UserPrompt, AiPromptParts.OutputTokens, out var tokens), $"{tokens}");
+        Assert.Contains("REPORT-HEAD", brief.UserPrompt);
+        Assert.Contains("較早的對話已省略", brief.UserPrompt);
+        Assert.DoesNotContain("問1#", brief.UserPrompt);
+        Assert.Contains("答9#", brief.UserPrompt);
+        Assert.Contains("【新問題】最後一問", brief.UserPrompt);
     }
 
     [Fact]
@@ -274,6 +295,26 @@ public sealed class RecordDetailAiBrieferTests : IDisposable
     }
 
     [Fact]
+    public async Task 查現場事件_帶焦點問題命中的規則()
+    {
+        var linux = new LogIssueSignature
+        {
+            LogName = "Linux", Source = "sshd", EventId = 0, EntryType = LogEntryType.Warning, EventKey = "ssh-bruteforce", RuleId = "ssh-bruteforce"
+        };
+        _records.Append(new DailyAnalysisRecord
+        {
+            HostId = _host.HostId, Host = _host.HostName, Date = Day.AddDays(1), RiskLevel = "高",
+            TopIssues = new List<LogIssueSignature> { linux }
+        });
+        var request = Request("這個嚴重嗎", IssueSignatureKey.For(linux));
+        request.Query = request.Query.Replace("07-27", "07-28");
+
+        await Briefer().BriefAsync(request, CancellationToken.None);
+
+        Assert.Equal((1, "ssh-bruteforce"), (_fetcher.Calls, _fetcher.LastRuleId));
+    }
+
+    [Fact]
     public async Task 第二輪不再查現場事件()
     {
         var request = Request("這個嚴重嗎", _key4625);
@@ -332,9 +373,11 @@ public sealed class RecordDetailAiBrieferTests : IDisposable
     private sealed class CountingFetcher : ISentinelEventFetcher
     {
         public int Calls;
-        public Task<LiveEventFetchResult?> FetchAsync(WebHost host, DateTime date, string source, int eventId, CancellationToken ct = default)
+        public string? LastRuleId;
+        public Task<LiveEventFetchResult?> FetchAsync(WebHost host, DateTime date, string source, int eventId, string? ruleId, CancellationToken ct = default)
         {
             Calls++;
+            LastRuleId = ruleId;
             return Task.FromResult<LiveEventFetchResult?>(new LiveEventFetchResult(new List<string> { "LIVE-MARK" }));
         }
     }

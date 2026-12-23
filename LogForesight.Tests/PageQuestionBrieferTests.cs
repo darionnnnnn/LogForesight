@@ -185,6 +185,14 @@ public sealed class PageQuestionBrieferTests : IDisposable
         AssertWithinBudget(brief);
     }
 
+    [Fact]
+    public void 問題查詢_條件的名稱同依問題檢視的畫面()
+    {
+        var brief = Brief(new RecordsQuestionBriefer(ListWith(1)), Ask($"view=issue&riskLevels={Uri.EscapeDataString("高,中")}"));
+
+        Assert.Equal("問題嚴重度 高、中", brief.ToAnswer("x").Basis.Single(b => b.Label == "條件").Value);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("view=detail")]

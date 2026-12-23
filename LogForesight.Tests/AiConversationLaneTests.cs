@@ -119,6 +119,17 @@ public sealed class AiConversationLaneTests : IDisposable
         Assert.Equal(AiRequestGate.CooldownMessage, (await Ask(ai, "乙")).Error);
     }
 
+    /// <summary>重試會讓一題占著名額兩倍的時間；換設定後舊的連線也只多留兩分鐘</summary>
+    [Fact]
+    public async Task AI回伺服器錯誤_只送一次不重試()
+    {
+        using var server = new FakeAiServer("好") { Status = HttpStatusCode.InternalServerError };
+        var ai = WebAi(server.Port, new AiRequestGate(() => 1));
+
+        Assert.False((await Ask(ai, "甲")).Success);
+        Assert.Equal(1, server.Requests);
+    }
+
     [Fact]
     public async Task 回覆被長度上限切斷_帶得出來()
     {

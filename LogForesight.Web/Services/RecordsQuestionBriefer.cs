@@ -70,7 +70,7 @@ public sealed class RecordsQuestionBriefer : PageQuestionBriefer
         }
         if (request.HostIds != null) parts.Add($"指定主機 {request.HostIds.Count} 台");
         if (request.GroupIds != null) parts.Add($"指定主機群組 {request.GroupIds.Count} 個");
-        Add("風險", request.RiskLevels);
+        Add("問題嚴重度", request.RiskLevels);
         Add("風險類型", request.Categories?.Select(IssueCategoryNames.Zh));
         Add("處理狀態", request.Statuses?.Select(RecordListQueryService.HandlingStatusText));
         if (!string.IsNullOrWhiteSpace(request.Severity)) Add("嚴重度", new[] { AiPromptParts.SeverityText(request.Severity) });

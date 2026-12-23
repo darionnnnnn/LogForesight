@@ -24,7 +24,7 @@ public sealed class SentinelEventFetchCacheBoundTests : IDisposable
         _optionsStore = new NetiqOptionsStore(_fixture.Blob("netiq_options"));
         // 開關要開，否則在寫入快取之前就回 null（那是另外三道防線，見 SentinelEventFetchServiceTests）
         _optionsStore.Update(o => o.ChatLiveFetchEnabled = true);
-        _service = new SentinelEventFetchService(new FakeNetiqServerCatalog(Array.Empty<string>()), _optionsStore);
+        _service = new SentinelEventFetchService(new FakeNetiqServerCatalog(Array.Empty<string>()), _optionsStore, new FakeRuleStore());
         CacheField.Clear();
     }
 
@@ -55,8 +55,18 @@ public sealed class SentinelEventFetchCacheBoundTests : IDisposable
         for (var i = 0; i < count; i++)
         {
             // 每次都是不同的鍵（日期逐日推進）——這就是正式路徑長期執行的成長方式
-            await _service.FetchAsync(Host(), day.AddDays(i), "disk", 153);
+            await _service.FetchAsync(Host(), day.AddDays(i), "disk", 153, null);
         }
+    }
+
+    /// <summary>同一支 Linux 程式的不同問題只差在規則，鍵少了它就會拿到另一個問題的事件</summary>
+    [Fact]
+    public async Task 快取鍵含規則()
+    {
+        foreach (var ruleId in new[] { "ssh-bruteforce", "ssh-accept", null, "ssh-accept" })
+            await _service.FetchAsync(Host(), new DateTime(2026, 1, 1), "sshd", 0, ruleId);
+
+        Assert.Equal(3, CacheField.Count);
     }
 
     [Fact]

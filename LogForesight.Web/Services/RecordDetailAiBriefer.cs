@@ -57,7 +57,7 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
         if (messages.Count == 1 && focus.Count == 1 && focusSource != ChatFocusResolver.SourceDefault)
         {
             var host = _hosts.Get(hostId);
-            if (host != null) liveEvents = await _eventLookup.FindAsync(host, date, focus[0].Source, focus[0].EventId, ct);
+            if (host != null) liveEvents = await _eventLookup.FindAsync(host, date, focus[0].Source, focus[0].EventId, focus[0].RuleId, ct);
         }
 
         return Compose(detail, focus, focusSource, messages, report, liveEvents);

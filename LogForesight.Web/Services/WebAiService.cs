@@ -48,9 +48,9 @@ public interface IWebAiService
 
     /// <summary>
     /// 使用者按一次才做一次的 JSON 草稿：不走快取（再按一次就是要重新產生），逾時與輸出上限同長回覆。
-    /// 任何失敗（含 <paramref name="validate"/> 不過）回 null。
+    /// 任何失敗（含 <paramref name="validate"/> 不過）回 null；使用者放棄時擲 <see cref="OperationCanceledException"/>，讓出 AI 的名額。
     /// </summary>
-    Task<T?> GenerateOnceAsync<T>(string systemPrompt, string userPrompt, Func<T, bool> validate) where T : class =>
+    Task<T?> GenerateOnceAsync<T>(string systemPrompt, string userPrompt, Func<T, bool> validate, CancellationToken ct) where T : class =>
         Task.FromResult<T?>(null);
 
     /// <summary>
@@ -173,8 +173,7 @@ public class WebAiService : IWebAiService
             // 讓卡片安靜消失、讓提問的人自己重問，比讓人盯著轉圈更好。
             TimeoutSeconds = timeoutSeconds,
             MaxTokens = maxTokens,
-            RetryCount = 1,          // Polly 要求 ≥1；退避設 0 讓失敗不再被拖長
-            RetryDelaySeconds = 0,
+            RetryCount = 0,
             JsonRetryCount = 0,
             DeepDiveMaxTokens = advanced.DeepDiveMaxTokens,
             FrequencyPenalty = advanced.FrequencyPenalty,
@@ -223,17 +222,17 @@ public class WebAiService : IWebAiService
         }
     }
 
-    public async Task<T?> GenerateOnceAsync<T>(string systemPrompt, string userPrompt, Func<T, bool> validate) where T : class
+    public async Task<T?> GenerateOnceAsync<T>(string systemPrompt, string userPrompt, Func<T, bool> validate, CancellationToken ct) where T : class
     {
         try
         {
             var ai = _longTextClient.Get(BuildSnapshot(_systemSettings.Get()));
             if (ai == null) return null;
 
-            var result = await ai.ChatJsonAsync<T>(userPrompt, systemPrompt, validate, label: "web-draft");
+            var result = await ai.ChatJsonAsync<T>(userPrompt, systemPrompt, validate, label: "web-draft", ct: ct);
             return result.Success ? result.Value : null;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             Log.Debug(ex, "AI 草稿呼叫失敗（靜默降級）：{0}", ex.Message);
             return null;
