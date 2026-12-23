@@ -3704,7 +3704,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
 
 右下角的圖示與面板，由 `core/layout.js` 在每頁裝一次；AI 未設定（`GET api/ai/status` 的 `available`）、登入頁、沒有頁面模組的頁、報表大螢幕模式與列印都沒有。送出與查進度的伺服器端規則見 §9.10「詢問 AI 的佇列」。
 
-- **三個分頁**：「問這頁」（`page`，有登記的頁才有）、「問操作」（`manual`，每頁都有，§9.9c）、「找資料」（`find`，每頁都有）。沒選過分頁時開第一個能問的；使用者換過就記住。不以 AI 或規則判斷使用者想問哪一種；回答下方有「改用問操作再問一次」。
+- **三個分頁**：「問這頁」（`page`，有登記的頁才有）、「問操作」（`manual`，每頁都有，§9.9c）、「找資料」（`find`，每頁都有；救援帳號沒有業務資料檢視，只在稽核紀錄頁有）。沒選過分頁時開第一個能問的；使用者換過就記住。不以 AI 或規則判斷使用者想問哪一種；回答下方有「改用問操作再問一次」。
 - **模組分工**：`core/ai-assistant.js`（開合、分頁、流程）、`-store`（保留）、`-question`（送出與查進度）、`-messages`（呈現）、`-find`（找資料的結果）、`core/ai-prompts.js`（全站預設提問，依頁面、分頁與能力過濾；新增頁面或改用詞只改這一份）。
 - **頁面登記**：`registerAiPage({ code, getQuery, askPage, experimental, placeholder, focus, applyQuery, getBlocked })`，回 `{ refresh() }`，條件或能不能問改變後呼叫。前端只送「在哪一頁、當下的條件、問了什麼」，資料由伺服器依本人權限重取。
 - **開合**：桌面是面板，開著仍可操作頁面；寬度小於 768px 是全螢幕，背景設 `inert`。Esc 收起並把焦點還給圖示；選字中的 Enter 不送出，Shift+Enter 換行。彈出視窗開啟時面板暫時收起，關閉後還原。提示訊息的容器避開圖示與面板（`layout.css` 的 `body:has(> .lf-ai)`）。

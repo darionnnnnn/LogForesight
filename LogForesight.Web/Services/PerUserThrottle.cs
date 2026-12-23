@@ -104,7 +104,7 @@ public sealed class CspReportDedupThrottle : SlidingWindowThrottle<string>
     public CspReportDedupThrottle() : base(MaxCalls, Window) { }
 }
 
-/// <summary>手動觸發的 AI 端點（tidy-note、interpret-issue、questions、chat、help/ask）：每人 60 秒 6 次</summary>
+/// <summary>手動觸發的 AI 端點（tidy-note、interpret-issue、questions、rules/ai-draft）：每人 60 秒 6 次</summary>
 public sealed class ManualAiThrottle : PerUserThrottle
 {
     public const int MaxCalls = 6;

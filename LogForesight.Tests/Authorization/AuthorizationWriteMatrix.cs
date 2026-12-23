@@ -404,7 +404,7 @@ public static class WriteMatrix
         new() { Key = "PUT /api/work-orders/{id:long}/due-date", Cases = AOnOrders, Plan = DueDatePlan },
         new() { Key = "POST /api/work-orders/{id:long}/seen", Cases = AOnOrders.Take(2).ToArray(), Plan = SeenPlan },
         new() { Key = "POST /api/ai/tidy-note", Cases = new[] { ("A受限", "-") }, Plan = TidyNotePlan },
-        // 每題都扣本人的節流額度（與 chat 共用、每分鐘 6 次），各身分只取看得到與看不到的主機各一
+        // 每題都扣本人的節流額度（每分鐘 6 次），各身分只取看得到與看不到的主機各一
         new() { Key = "POST /api/ai/questions", Cases = AskCases, Plan = AskPlan },
         new() { Key = "PUT /api/me/setup-guide", Cases = new[] { ("A受限", "self") }, Plan = SetupGuidePlan },
         new() { Key = "PUT /api/me/note-phrases", Cases = new[] { ("A受限", "self") }, Plan = NotePhrasesPlan },

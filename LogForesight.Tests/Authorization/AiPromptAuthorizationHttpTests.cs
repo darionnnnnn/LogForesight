@@ -261,6 +261,17 @@ public sealed class AiPromptAuthorizationHttpTests : IDisposable
 
     // ── 不合法的條件 ──────────────────────────────────────────────────
 
+    /// <summary>三個入口併成 /api/ai/questions 之後，舊網址要真的不存在，不是換個地方還留著</summary>
+    [Theory]
+    [InlineData("POST", "/api/ai/chat")]
+    [InlineData("POST", "/api/help/ask")]
+    [InlineData("GET", "/api/help/ask-available")]
+    public async Task 舊的問答端點_404(string method, string path)
+    {
+        var (status, _, _) = await _fx.SendAsync(_fx.Admin, new HttpMethod(method), path, method == "GET" ? null : new { question = "x" });
+        Assert.Equal(HttpStatusCode.NotFound, status);
+    }
+
     [Fact]
     public async Task 不合法的條件_400且沒有問AI()
     {
