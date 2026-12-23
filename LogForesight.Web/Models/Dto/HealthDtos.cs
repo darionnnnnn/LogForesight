@@ -64,6 +64,9 @@ public class HealthDetailDto : HealthDto
     /// <summary>AI 探測上次結果的一句中文說明（固定文字）</summary>
     public string? AiProbeDetail { get; set; }
 
+    /// <summary>詢問 AI 自站台啟動累計的計數；儲存連不上時為 null</summary>
+    public AiQuestionStatsDto? AiQuestions { get; set; }
+
     /// <summary>建置時有沒有取得 commit；false 時無法從版本判斷站台部署了哪一版</summary>
     public bool BuildShaKnown { get; set; }
 
@@ -203,6 +206,25 @@ public class HealthDetailDto : HealthDto
 
     /// <summary>託管堆占上限比例達警戒線（<c>HealthService.DegradedMemoryUsageRatio</c>），已使整體狀態為 degraded。</summary>
     public bool MemoryWarning { get; set; }
+}
+
+/// <summary>詢問 AI 自站台啟動累計的計數。回覆時間從送出算到完成（含備料與排隊），只計成功的。</summary>
+public sealed class AiQuestionStatsDto
+{
+    public int Asked { get; set; }
+
+    /// <summary>送出時沒有空位、排過隊的題數</summary>
+    public int Queued { get; set; }
+
+    /// <summary>因執行與排隊都滿了而被拒絕的次數（不計入 <see cref="Asked"/>）</summary>
+    public int RejectedFull { get; set; }
+
+    public int Failed { get; set; }
+    public int Within15Seconds { get; set; }
+
+    /// <summary>超過 15 秒、30 秒以內</summary>
+    public int Within30Seconds { get; set; }
+    public int Over30Seconds { get; set; }
 }
 
 /// <summary>單一快取的統計（與 <c>CacheStatisticsSnapshot</c> 一一對應）。</summary>

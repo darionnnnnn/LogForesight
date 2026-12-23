@@ -54,11 +54,19 @@ const cases = {
     // 稽核頁以這組參數開啟：動作下拉選到「登入失敗」、結果下拉是「全部」、起迄日是帶入的兩天
     async auditPageAppliesDrillDownParams() {
         const els = {
+            'audit-hide-logins': { checked: false },
             'audit-from': { value: '' }, 'audit-to': { value: '' }, 'audit-result': { value: '' },
             'audit-actions': { options: [
                 { value: 'login', selected: true }, { value: 'login_failed', selected: false }, { value: 'logout', selected: true }] }
         };
-        const body = extract(read('pages', 'audit.js'), 'async function init(');
+        const source = read('pages', 'audit.js');
+        const body = [
+            'let currentPage = 1, sort = {};',
+            'const loadAccounts = async () => {}, renderAccountFilter = () => {}, registerAiPage = () => {}, applyQuery = () => {};',
+            ...source.match(/^const (HIDDEN_LOGIN_ACTIONS|CONDITION_PARAMS) = .*;$/gm),
+            extract(source, 'function applyUrlToForm('),
+            extract(source, 'async function init(')
+        ].join('\n');
         let searched = 0;
         const init = new Function('document', 'location', 'toLocalDateString', 'loadActionOptions', 'updateDeniedButtonState', 'search',
             `${body}\nreturn init;`)(

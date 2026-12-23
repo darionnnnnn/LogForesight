@@ -17,6 +17,7 @@ import { prtgHostMapSummary, prtgModuleStateText } from '../core/prtg-scope-labe
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { disclosure, statusNote } from '../core/elements.js';
+import { reveal } from '../core/motion.js';
 
 /* 色值於執行期讀樣式表語意 token（§8.2 原則 3：同一語意全站同色）——圖例色塊/狀態字
    是 style 直塗、吃不到 CSS class，故以 cssVar 取值：success=--lf-success、
@@ -456,7 +457,7 @@ function openRunNowForDay(summary) {
     document.getElementById('run-now-scope-hosts-label').textContent =
         `指定主機（${carry.hostCount} 台：${carry.hostNames.slice(0, 3).join('、')}${carry.hostNames.length > 3 ? ' 等' : ''}）`;
     runNowHostNames = useHosts ? carry.hostNames : [];
-    document.getElementById('run-now-segment-field').classList.add('d-none');
+    reveal(document.getElementById('run-now-segment-field'), false);
     document.getElementById('run-now-backfill').value = String(carry.backfillDays);
     document.getElementById('run-now-rerun-mode').value = carry.mode;
     updateRerunModeUI();
@@ -2271,7 +2272,7 @@ document.getElementById('schedule-run-now')?.addEventListener('click', () => {
     runNowHostNames = [];
     document.getElementById('run-now-scope-hosts-row').classList.add('d-none');
     document.getElementById('run-now-scope-all').checked = true;
-    document.getElementById('run-now-segment-field').classList.add('d-none');
+    reveal(document.getElementById('run-now-segment-field'), false);
     updateRerunModeUI();
     updateRunNowPreview();
     refreshScheduleStatus();
@@ -2280,7 +2281,7 @@ document.getElementById('schedule-run-now')?.addEventListener('click', () => {
 
 for (const radio of document.querySelectorAll('input[name="run-now-scope"]')) {
     radio.addEventListener('change', () => {
-        document.getElementById('run-now-segment-field').classList.toggle('d-none', radio.value !== 'segment');
+        reveal(document.getElementById('run-now-segment-field'), radio.value === 'segment');
         updateRunNowPreview();
     });
 }

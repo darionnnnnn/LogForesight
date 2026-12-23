@@ -450,7 +450,7 @@
                     <div class="lf-text-meta mt-2 d-none" id="prtg-structure-sync-disabled-hint">
                         請先儲存 PRTG 位址與認證，才能同步結構與對應。
                     </div>
-                    <div class="small mt-2" id="prtg-structure-sync-status">上次同步：載入中…</div>
+                    <div class="small mt-2 lf-pending" id="prtg-structure-sync-status"></div>
                     <div class="mt-2" id="prtg-structure-sync-warnings"></div>
                     <div class="lf-text-meta" id="prtg-structure-sync-progress"></div>
                 </div>
@@ -484,7 +484,7 @@
                 <div class="border rounded p-3 mb-3">
                     <div class="lf-text-label mb-2">數值缺口補抓</div>
                     <div class="lf-text-meta mb-2">背景每分鐘最多補抓一個缺口；連續確認無資料的停止回報感測器不重複詢問。</div>
-                    <div id="prtg-mirror-gapfill"><div class="lf-text-label">載入中…</div></div>
+                    <div class="lf-pending" id="prtg-mirror-gapfill"></div>
                 </div>
                 <div class="border rounded p-3 mb-3">
                     <div class="lf-text-label mb-2">擷取紀錄</div>
@@ -501,7 +501,7 @@
                         不屬於任何監看裝置的數值與狀態變更。夜間同步會自動清除；監看裝置數驟減或第一次時不自動清，需在這裡確認。
                     </div>
                     <div class="lf-text-meta d-none" id="prtg-scope-purge-blocked" role="status"></div>
-                    <div class="small" id="prtg-scope-purge-summary">載入中…</div>
+                    <div class="small lf-pending" id="prtg-scope-purge-summary"></div>
                     <details class="lf-text-meta mt-1 d-none" id="prtg-scope-purge-devices-details">
                         <summary>涉及的裝置名稱（範圍外資料，多半不在主機清單內）</summary>
                         <div id="prtg-scope-purge-devices"></div>
@@ -523,7 +523,7 @@
                         <div>其中已對應主機：<span class="lf-text-data" id="prtg-mirror-whitelist-mapped">0</span></div>
                     </div>
                     <div class="lf-text-meta mb-3">白名單 sensor 是每日實際會擷取數值的量級。</div>
-                      <div class="small border rounded p-2 mb-3" id="prtg-risk-review" role="status">歷史風險重評：載入中…</div>
+                      <div class="small border rounded p-2 mb-3 lf-pending" id="prtg-risk-review" role="status"></div>
                       <button class="btn btn-sm btn-outline-secondary mb-3" type="button" id="prtg-risk-review-retry">重試歷史風險重評（最多 100 筆）</button>
 
                     <div class="mb-3" id="prtg-conflicts-section">
@@ -545,7 +545,7 @@
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="prtg-conflict-batch-submit" disabled>一次送出</button>
                         </div>
                         <!-- 表格由 prtg-admin.js 以 renderTable 填入（含表頭全選 checkbox） -->
-                        <div id="prtg-mirror-conflicts-table"><div class="lf-text-meta text-center py-2">載入中…</div></div>
+                        <div class="lf-pending" id="prtg-mirror-conflicts-table"></div>
                         <div id="prtg-conflicts-pagination" class="mt-2"></div>
                     </div>
 
@@ -557,7 +557,7 @@
                             </button>
                         </div>
                         <div class="collapse show" id="prtg-unmatched-collapse">
-                            <div id="prtg-unmatched-table"><div class="lf-text-meta text-center py-2">載入中…</div></div>
+                            <div class="lf-pending" id="prtg-unmatched-table"></div>
                             <div id="prtg-unmatched-pagination" class="mt-2"></div>
                         </div>
                     </div>
@@ -581,7 +581,7 @@
                     <div class="mt-4">
                         <div class="lf-text-label mb-1">IP 排除清單</div>
                         <div class="lf-text-meta mb-2">排除的 IP 不會進行 PRTG 主機對應，其底下的 device 也不會取數。</div>
-                        <div id="prtg-ip-excludes-table"><div class="lf-text-meta text-center py-2">載入中…</div></div>
+                        <div class="lf-pending" id="prtg-ip-excludes-table"></div>
                     </div>
                 </div>
             </div>

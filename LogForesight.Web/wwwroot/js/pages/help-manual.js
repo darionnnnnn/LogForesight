@@ -1,13 +1,12 @@
 ﻿/**
- * 操作說明書（docs/archive/FEEDBACK-15-PLAN.md 批次E）：左側章節目錄＋右側內容，
- * 頂部單輪 AI 問答（實驗性）。內容渲染沿用 markdown-lite.js 的安全子集——
+ * 操作說明書（docs/archive/FEEDBACK-15-PLAN.md 批次E）：左側章節目錄＋右側內容。內容渲染沿用 markdown-lite.js 的安全子集——
  * 這是全站唯一不使用可解析 HTML/連結的 Markdown 庫的渲染方式，即使手冊內容是自家資源，
  * 仍照專案既有的 XSS 紀律走（不引入新的可解析 HTML 的路徑）。
  */
 
 import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
-import { toast, withBusy, icon, guardLoad, renderLoading, loadRunHint, linkButton } from '../core/ui.js';
+import { icon, guardLoad, renderLoading, linkButton } from '../core/ui.js';
 import { renderAiText } from '../core/markdown-lite.js';
 import { scrollToElement } from '../core/motion.js';
 
@@ -40,8 +39,6 @@ async function loadManual() {
     const hashId = location.hash.replace(/^#/, '');
     // 首次載入不捲動：頁面一開就跳到內文會讓人看不到頁首；只有換章（點擊、hashchange）才捲
     selectChapter(chapterById.has(hashId) ? hashId : chapters[0]?.id, { scroll: false });
-
-    loadAskAvailability();   // 獨立打，失敗不擋住章節內容（同 settings.js 的 backfill 狀態慣例）
 }
 
 function renderNav() {
@@ -138,83 +135,8 @@ function renderRelated(chapter) {
     wrap.classList.remove('d-none');
 }
 
-/**
- * AI 問答卡：未設定時整卡隱藏（回饋十六輪批次D-3，行為變更）——與全站其他 AI 入口
- * （儀表板焦點卡、清單頁歸納鈕、詳情頁對話）一致，不再顯示「未設定 AI 服務」的說明文案。
- */
-async function loadAskAvailability() {
-    try {
-        const status = await api.get('/api/help/ask-available', { silent: true });
-        document.getElementById('help-ask-card').classList.toggle('d-none', !status.available);
-        if (status.available) loadRunHint(document.getElementById('help-ask-run-hint'));
-    } catch {
-        // 靜默：問答框本來就是加值功能，查詢失敗維持預設隱藏狀態即可，不擋住手冊內容
-    }
-}
-
-function bindAskForm() {
-    const form = document.getElementById('help-ask-form');
-    const submitButton = document.getElementById('help-ask-submit');
-    const resultEl = document.getElementById('help-ask-result');
-
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-
-        const input = document.getElementById('help-ask-input');
-        const question = input.value.trim();
-        if (!question) return;
-
-        const restore = withBusy(submitButton, '思考中');
-        resultEl.replaceChildren();
-        try {
-            const result = await api.post('/api/help/ask', { question }, { silent: true });
-            if (!result) {
-                const warn = document.createElement('div');
-                warn.className = 'lf-text-meta';
-                warn.textContent = 'AI 服務暫時無法回應，可先查閱下方章節。';
-                resultEl.appendChild(warn);
-                return;
-            }
-
-            const answerBox = document.createElement('div');
-            answerBox.className = 'border rounded p-2 mb-2';
-            renderAiText(answerBox, result.answer, { badge: 'AI 回答' });
-            resultEl.appendChild(answerBox);
-
-            // 回饋十六輪批次D-2：這是 HelpChapterScorer 選進 prompt 的候選章節，不是模型自述
-            // 實際引用了哪些——SystemPrompt 另外要求模型在回答結尾自列引用，兩份清單可能不同
-            // （模型可能只用到候選裡的一部分）。標籤誠實反映「這是什麼」，避免與模型自述矛盾。
-            const citedChapters = (result.citedChapterIds ?? []).map(id => chapterById.get(id)).filter(Boolean);
-            if (citedChapters.length > 0) {
-                const citeLabel = document.createElement('div');
-                citeLabel.className = 'lf-text-label mb-1';
-                citeLabel.textContent = '參考章節（提供給 AI 的內容）：';
-                resultEl.appendChild(citeLabel);
-
-                const citeList = document.createElement('div');
-                citeList.className = 'd-flex flex-wrap gap-2 lf-help-nav-links';
-                for (const chapter of citedChapters) {
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'lf-nav-item lf-nav-item--inline';
-                    btn.append(icon('file-earmark-text'), document.createTextNode(' ' + chapter.title));
-                    btn.addEventListener('click', () => selectChapter(chapter.id));
-                    citeList.appendChild(btn);
-                }
-                resultEl.appendChild(citeList);
-            }
-        } catch (error) {
-            toast(error?.message || '提問失敗，請稍後再試。', 'danger');
-        } finally {
-            restore();
-        }
-    });
-}
-
 window.addEventListener('hashchange', () => {
     const hashId = location.hash.replace(/^#/, '');
     if (chapterById.has(hashId) && hashId !== currentId) selectChapter(hashId);
 });
-
-bindAskForm();
 load();

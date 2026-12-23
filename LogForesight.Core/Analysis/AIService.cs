@@ -45,6 +45,9 @@ public class AiResponse
     /// <summary>伺服器回報的 choices[0].finish_reason（stop／length…）；沒有欄位為 null</summary>
     public string? FinishReason { get; init; }
 
+    /// <summary>回覆碰到 max_tokens 上限、內容不完整（各相容伺服器都以 finish_reason＝length 回報）</summary>
+    public bool Truncated => string.Equals(FinishReason, "length", StringComparison.OrdinalIgnoreCase);
+
     // 以下為「清洗前」的證據（第 63-2 輪 B-a-1）：<see cref="Content"/> 是清洗（去 channel 標記、簡轉繁）後的結果，
     // 清洗把思考文字與標記整段剝掉，失敗時就看不到模型實際吐了什麼；這裡留下原文的長度與頭尾。
 
@@ -127,8 +130,9 @@ public class AIService : IAiService, IDisposable
     /// <summary>
     /// 請求佇列：同一時間只發出一個 request 給 AI API，其餘呼叫依序排隊。
     /// 本機 llama.cpp 同時處理多個請求會互搶 GPU 資源導致全部變慢甚至逾時，序列化最穩定。
+    /// 對話車道例外：兩個人同時問就同時送，上限等於閘道給的名額，實例佇列不另外把它壓成一次一個。
     /// </summary>
-    private readonly SemaphoreSlim _requestQueue = new(1, 1);
+    private readonly SemaphoreSlim _requestQueue;
     private int _disposed;
 
     /// <summary>全站 AI 閘道（跨實例的互動優先與併發上限）與本實例走的車道。</summary>
@@ -158,6 +162,8 @@ public class AIService : IAiService, IDisposable
         _gate = gate ?? throw new ArgumentNullException(nameof(gate));
         _grammarMemory = _gate.GrammarMemory;
         _lane = lane;
+        var concurrency = lane == AiLane.Conversation ? AiRequestGate.InteractiveLimit : 1;
+        _requestQueue = new SemaphoreSlim(concurrency, concurrency);
         _httpClient = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds),
@@ -331,27 +337,33 @@ public class AIService : IAiService, IDisposable
         Log.Debug("Chat 請求：jsonMode={JsonMode}, promptChars={PromptChars}, systemPromptChars={SystemPromptChars}",
             jsonMode, prompt.Length, systemPrompt?.Length ?? 0);
 
-        // 互動車道（畫面上有人在等）連本實例的佇列都不無限等：排隊逾上限照一般失敗降級（體檢輪）。
+        // 互動與對話車道（畫面上有人在等）連本實例的佇列都不無限等：排隊逾上限照一般失敗降級（體檢輪）。
         // 閘道在佇列之後取，上限只套在閘道上等於沒限——第二個問題會在佇列裡等到前一個答完。
         // 冷卻中（AI 剛網路層失敗）：互動入口連佇列都不排，直接回「暫時無法連線」，不讓每個人各等一次逾時
-        if (_lane == AiLane.Interactive && _gate.InteractiveCoolingDown)
+        var userWaiting = _lane != AiLane.Background;
+        if (userWaiting && _gate.InteractiveCoolingDown)
             return CooldownResponse(prompt, systemPrompt);
-        if (_lane == AiLane.Interactive && !await _requestQueue.WaitAsync(_gate.InteractiveMaxWait, ct))
+        var maxWait = _lane switch
         {
-            Log.Warn("Chat 互動請求在實例佇列排隊超過 {Seconds} 秒，放棄", _gate.InteractiveMaxWait.TotalSeconds);
-            return new AiResponse { Success = false, Error = AiRequestGate.InteractiveTimeoutMessage(_gate.InteractiveMaxWait) };
+            AiLane.Interactive => _gate.InteractiveMaxWait,
+            AiLane.Conversation => _gate.ConversationMaxWait,
+            _ => Timeout.InfiniteTimeSpan
+        };
+        if (!await _requestQueue.WaitAsync(maxWait, ct))
+        {
+            Log.Warn("Chat 互動請求在實例佇列排隊超過 {Seconds} 秒，放棄", maxWait.TotalSeconds);
+            return new AiResponse { Success = false, Error = AiRequestGate.InteractiveTimeoutMessage(maxWait) };
         }
-        if (_lane != AiLane.Interactive) await _requestQueue.WaitAsync(ct);
         var sw = Stopwatch.StartNew();
         // 最近一次 HTTP 回應的診斷資訊（Polly 重試時以最後一次為準）；只讀取、不影響任何判斷
         ChatCallInfo? lastCallInfo = null;
         try
         {
             // 排隊期間別人的請求失敗而開了冷卻：排在後面的人不必再各送一次（第一個失敗後其餘走冷卻）
-            if (_lane == AiLane.Interactive && _gate.InteractiveCoolingDown)
+            if (userWaiting && _gate.InteractiveCoolingDown)
                 return CooldownResponse(prompt, systemPrompt);
             // 全站閘道在本實例佇列之後取：排在自己佇列裡的呼叫不佔全站許可。
-            // 互動車道排不到會擲 TimeoutException，由下方 catch 照一般失敗降級。
+            // 互動與對話車道排不到會擲 TimeoutException，由下方 catch 照一般失敗降級。
             using var lease = await _gate.EnterAsync(_lane, ct);
             var content = await _retryPipeline.ExecuteAsync(async attemptCt =>
             {

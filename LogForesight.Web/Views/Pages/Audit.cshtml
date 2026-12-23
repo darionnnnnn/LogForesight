@@ -17,6 +17,11 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-audit-all-dates">不限日期</button>
             </div>
             <div class="col-md-3">
+                @* 可搜尋的帳號選單由 audit.js 建立，名稱以 aria-label 帶入 *@
+                <span class="form-label lf-text-label d-block mb-1">帳號</span>
+                <div id="audit-account-field"></div>
+            </div>
+            <div class="col-md-3">
                 <label for="audit-actions" class="form-label lf-text-label mb-1">動作</label>
                 <input type="search" class="form-control form-control-sm mb-1" id="audit-actions-search" placeholder="搜尋動作" aria-label="搜尋動作" autocomplete="off" />
                 <select class="form-select form-select-sm" id="audit-actions" multiple size="5"></select>

@@ -50,6 +50,7 @@ function makeContext() {
         const renderActiveConditions = () => {};
         const render = () => onRender(currentView, lastResult);
         const searchGuard = createSeqGuard();
+        const aiPage = null;
         ${extractFunction('async function search')}
         return { search, setView: v => { currentView = v; }, getResult: () => lastResult };
     `);

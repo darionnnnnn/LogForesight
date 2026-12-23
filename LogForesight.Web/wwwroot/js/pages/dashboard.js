@@ -17,6 +17,7 @@ import { renderAiInline } from '../core/markdown-lite.js';
 import { bindRangeChips, setActiveChip } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { safeStorage } from '../core/storage.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 
 let currentDays = Number(safeStorage.get('lf.dashboard.days')) || 7;
 const loadGuard = createSeqGuard();      // 連點期間切換時，慢的舊回應不得蓋掉新結果
@@ -80,6 +81,8 @@ async function load() {
     renderHosts(data);
     renderGroupRisk(data, user);
 
+    // 條件取自畫面上這份資料；換期間重新載入後再登記一次
+    registerAiPage({ getQuery: () => `days=${data.days}`, askPage: true, experimental: true });
     loadAiFocus();   // AI 今日焦點：非同步、失敗靜默，不擋主畫面
 }
 

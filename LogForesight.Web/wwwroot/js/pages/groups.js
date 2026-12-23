@@ -10,6 +10,7 @@ import { clearModalGuard } from '../core/modal-guard.js';
 import { formatNumber, statusBadge } from '../core/format.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { compareText } from '../core/collation.js';
+import { reveal } from '../core/motion.js';
 
 const modal = new bootstrap.Modal(document.getElementById('group-modal'));
 const form = document.getElementById('group-form');
@@ -430,8 +431,8 @@ function renderHostAccessChecks(grantedIds) {
 /** 其他角色（Dev/Manager/Admin）本來就看得到全部主機，勾選對它們沒有意義，改顯示說明文字 */
 function updateHostAccessVisibility() {
     const isUserRole = document.getElementById('group-role').value === 'User';
-    document.getElementById('group-host-access-checks').classList.toggle('d-none', !isUserRole);
-    document.getElementById('group-host-access-viewall').classList.toggle('d-none', isUserRole);
+    reveal(document.getElementById('group-host-access-checks'), isUserRole);
+    reveal(document.getElementById('group-host-access-viewall'), !isUserRole);
 }
 
 document.getElementById('group-role').addEventListener('change', event => {
@@ -442,7 +443,7 @@ document.getElementById('group-role').addEventListener('change', event => {
 /** 「加入派工池」只出現在新增處理人（User 角色）群組時；既有群組在清單的「派工池」欄切換 */
 function syncDispatchPoolField(kind, group, role) {
     const visible = kind === 'user' && !group && role === 'User';
-    document.getElementById('group-dispatch-pool-field').classList.toggle('d-none', !visible);
+    reveal(document.getElementById('group-dispatch-pool-field'), visible);
 }
 
 /** 群組存檔後寫派工池開關；失敗時群組保留，告訴使用者去哪裡補 */
@@ -552,8 +553,8 @@ document.querySelector('[data-new-host-group]').addEventListener('click', () => 
 
 const membersTabs = bindTabs(document.getElementById('members-tabs'), {
     onChange: name => {
-        document.getElementById('members-footer-current').classList.toggle('d-none', name !== 'current');
-        document.getElementById('members-footer-add').classList.toggle('d-none', name !== 'add');
+        reveal(document.getElementById('members-footer-current'), name === 'current');
+        reveal(document.getElementById('members-footer-add'), name === 'add');
     }
 });
 
@@ -571,7 +572,7 @@ function openMembersModal(group) {
     document.getElementById('members-summary').textContent = '';
     document.getElementById('members-preview').replaceChildren();
     document.getElementById('members-pager').replaceChildren();
-    document.getElementById('members-remove-field').classList.add('d-none');
+    reveal(document.getElementById('members-remove-field'), false);
     document.getElementById('members-remove-others').checked = false;
     // 上一個群組還在途的預覽作廢：不然它回來時會畫進這個群組的視窗
     previewSeq.next();
@@ -832,13 +833,13 @@ function renderMembersPreview(preview) {
     });
 
     if (preview.inOtherGroupsCount === 0) hideRemoveOthers();
-    else removeField.classList.remove('d-none');
+    else reveal(removeField, true);
     updateMembersApplyState();
 }
 
 /** 沒有主機屬其他群組時收起「移出原群組」並取消勾選：看不到的勾選不得跟著送出 */
 function hideRemoveOthers() {
-    document.getElementById('members-remove-field').classList.add('d-none');
+    reveal(document.getElementById('members-remove-field'), false);
     document.getElementById('members-remove-others').checked = false;
 }
 

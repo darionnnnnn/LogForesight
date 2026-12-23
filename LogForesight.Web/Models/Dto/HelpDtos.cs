@@ -26,16 +26,3 @@ public class HelpManualDto
 {
     public List<HelpChapterDto> Chapters { get; set; } = new();
 }
-
-public class AskHelpRequest
-{
-    public string Question { get; set; } = "";
-}
-
-/// <summary>AI 問答結果。AI 未設定或呼叫失敗時 Controller 回 data:null（比照 AiController 既有慣例），
-/// 不用這個型別本身表達失敗。</summary>
-public class AskHelpResponseDto
-{
-    public string Answer { get; set; } = "";
-    public List<string> CitedChapterIds { get; set; } = new();
-}

@@ -19,6 +19,7 @@ import { noFixConsequenceText } from './issue-status-reply.js';
 import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
+import { reveal } from '../core/motion.js';
 
 /** 操作者顯示：帳號空＝系統動作（docs/archive/FEEDBACK-8-PLAN.md #6） */
 function operatorLabel(actorDisplayName, actorAccount) {
@@ -720,11 +721,11 @@ function handlingForm() {
     }
 
     function updateFieldsForStatus() {
-        dueWrap.classList.toggle('d-none', selectedStatus !== 'in_progress');
-        observeWrap.classList.toggle('d-none', selectedStatus !== 'observing');
-        forgetNoiseWrap.classList.toggle('d-none', selectedStatus !== 'open');
-        ruleHint.classList.toggle('d-none', !(selectedStatus === 'false_positive' && state.options.canMaintainRules));
-        noFixNote.classList.toggle('d-none', !isNoFixClosure(selectedStatus));
+        reveal(dueWrap, selectedStatus === 'in_progress');
+        reveal(observeWrap, selectedStatus === 'observing');
+        reveal(forgetNoiseWrap, selectedStatus === 'open');
+        reveal(ruleHint, selectedStatus === 'false_positive' && state.options.canMaintainRules);
+        reveal(noFixNote, isNoFixClosure(selectedStatus));
 
         const field = noteFieldOf(selectedStatus);
         noteLabel.textContent = field.label;

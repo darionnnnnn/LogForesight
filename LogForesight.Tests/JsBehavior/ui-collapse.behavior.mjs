@@ -83,7 +83,7 @@ const cases = {
         const toggle = element();
         let clicks = 0;
         toggle.click = () => { clicks++; };
-        load(memoryStorage())(element(), toggle, 'record-detail-chat', { header });
+        load(memoryStorage())(element(), toggle, 'prtg-monitoring', { header });
         assert(header.classList.contains('lf-card__header--clickable'), '標題列有可點線索');
 
         const blank = { closest: () => null };

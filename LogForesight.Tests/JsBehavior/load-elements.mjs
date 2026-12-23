@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..', '..');
@@ -17,6 +17,9 @@ const MOTION_LINE = "import { reveal } from './motion.js';";
 /** production 的 core/motion.js 原始碼，去掉 export，供切函式的測試併入 */
 export const motionSource = () =>
     fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js', 'core', 'motion.js'), 'utf8').replaceAll('\r\n', '\n').replace(/^export /gm, '');
+
+/** production 的 core/motion.js（不碰其他模組，可直接匯入）：切函式執行的頁面片段以參數帶入它的出口 */
+export const motion = await import(pathToFileURL(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js', 'core', 'motion.js')).href);
 
 /** production 的 ui.js button()：頁面模組的按鈕工廠（icon 換替身、ICON_FALLBACK_LABELS 給空表） */
 export function loadButton(dom) {

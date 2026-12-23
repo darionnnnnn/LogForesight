@@ -33,6 +33,8 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { reveal, watchChanges } from '../core/motion.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
 
@@ -43,8 +45,8 @@ const form = document.getElementById('filter-form');
 const listContainer = document.getElementById('record-list');
 
 let currentView = 'detail';
-/** 頁面載入時的查詢字串：熱度格下鑽提醒要看它（首次查詢會改寫網址、拿掉辨識參數） */
-const arrivalSearch = location.search;
+/** 頁面載入（或整組套用條件）時的查詢字串：熱度格下鑽提醒要看它（首次查詢會改寫網址、拿掉辨識參數） */
+let arrivalSearch = location.search;
 let currentPage = 1;
 let pageSize = loadPageSize('records');
 // 表頭排序：key 隨視角而異（明細 date/host/risk；依主機 host/highRisk/...；依日期 date/hostCount/...），
@@ -67,6 +69,7 @@ const selectedHosts = new Map();   // hostId(string) → hostName
 let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
 let refreshMoreFilters;
+let aiPage;
 
 async function init() {
     // 從報表熱度格下鑽來的才顯示單位說明；要在首次 search() 改寫網址前讀
@@ -75,9 +78,20 @@ async function init() {
     refreshMoreFilters = setupMoreFilters();
     currentUser = await getCurrentUser();
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
+    // 條件的選項到齊才開放由對話帶入
+    aiPage = registerAiPage({ getQuery: () => location.search, applyQuery, askPage: true, experimental: true, getBlocked: askBlocked });
     await search();
     initAiSummary();
     setupHostAutocomplete();
+}
+
+/** 只有「依問題」有全部結果的總數；其他檢視只交得出目前這一頁，AI 會把「這頁沒有」說成「沒有」 */
+function askBlocked() {
+    return currentView === 'issue' ? null : {
+        message: '這個檢視只看得到目前這一頁的資料。切到「依問題」，AI 才有全部結果的統計可以回答。',
+        actionText: '切到「依問題」',
+        onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
+    };
 }
 
 /**
@@ -185,16 +199,22 @@ function updateAiSummaryButton() {
  * （不受 query= 搜尋的 20 筆上限），下鑽連結（例如報表的主機排行）才能正確還原成 chip。
  */
 async function resolveSelectedHostsFromUrl() {
-    const params = new URLSearchParams(location.search);
-    const csv = params.get('hostIds');
-    if (!csv) return;
-
-    try {
-        const result = await api.get(`/api/hosts?ids=${encodeURIComponent(csv)}`, { silent: true });
-        for (const host of result.items) selectedHosts.set(String(host.hostId), host.hostName);
-    } catch {
-        // 解析失敗就不顯示 chip；篩選條件本身仍在 URL 上，重新查詢不受影響
+    const query = location.search;
+    const csv = new URLSearchParams(query).get('hostIds');
+    let hosts = [];
+    if (csv) {
+        try {
+            const result = await api.get(`/api/hosts?ids=${encodeURIComponent(csv)}`, { silent: true });
+            hosts = result.items.map(host => [String(host.hostId), host.hostName]);
+        } catch {
+            // 名稱查不到時以編號顯示：丟掉的話，這次查詢會悄悄變成全部主機
+            hosts = splitCsv(csv).map(id => [id, `主機 #${id}`]);
+        }
     }
+    // 等名稱的期間又套用了另一組條件：這份已經不是目前網址的主機
+    if (location.search !== query) return;
+    selectedHosts.clear();
+    for (const [id, name] of hosts) selectedHosts.set(id, name);
     renderHostChips();
 }
 
@@ -334,6 +354,29 @@ function setupMoreFilters() {
     return refresh;
 }
 
+const applyGuard = createSeqGuard();
+
+/**
+ * 以查詢字串（不含問號，參數名與本頁網址相同）整組取代目前的條件並重新查詢；沒帶到的條件回到本頁預設。
+ * 條件的還原只有「網址 → 表單」這一份，與重新整理、開啟連結走同一條路，三者的結果才會一致。
+ */
+export async function applyQuery(query) {
+    const seq = applyGuard.next();
+    const flashChanges = watchChanges(document.querySelectorAll('.lf-toolbar__field, .lf-toolbar__group'));
+    history.replaceState(null, '', query ? `?${query}` : location.pathname);
+    arrivalSearch = location.search;
+    document.getElementById('filter-host-search').value = '';
+    applyUrlToForm();
+    setChips('filter-group-chips', 'group', [...activeGroupIds]);
+    refreshMoreFilters();
+    updateAiSummaryButton();
+    await resolveSelectedHostsFromUrl();
+    // 連續套用時只由最後一次查詢：前一次的主機名稱晚到，不能用它的時機把還沒填好的條件送出去
+    if (!applyGuard.isCurrent(seq)) return;
+    flashChanges();
+    await search();
+}
+
 /** URL → 表單／chip。下鑽進來的連結帶著條件，畫面必須反映它們 */
 function applyUrlToForm() {
     const params = new URLSearchParams(location.search);
@@ -348,6 +391,7 @@ function applyUrlToForm() {
     document.getElementById('filter-to').value = params.get('to') ?? today();
     document.getElementById('filter-event-id').value = params.get('eventId') ?? '';
     document.getElementById('filter-source').value = params.get('source') ?? '';
+    activeGroupIds.clear();
     for (const id of splitCsv(params.get('groupIds'))) activeGroupIds.add(id);
 
     // 預設視角（§10）：URL 完全沒有查詢參數（從側欄直接進頁）→ 依問題；帶任何參數（下鑽連結
@@ -371,7 +415,9 @@ function splitCsv(csv) {
 function setChips(containerId, attr, values) {
     const wanted = new Set(values);
     for (const btn of document.querySelectorAll(`#${containerId} [data-${attr}]`)) {
-        btn.classList.toggle('active', wanted.has(btn.dataset[attr]));
+        const active = wanted.has(btn.dataset[attr]);
+        btn.classList.toggle('active', active);
+        if (btn.getAttribute('aria-pressed') !== null) btn.setAttribute('aria-pressed', String(active));
     }
 }
 
@@ -505,6 +551,7 @@ async function search() {
     // 目前視角不支援的條件仍保留在網址（只是不送給 API），切回支援的視角時自動恢復
     const urlQuery = buildQueryString(filters, currentPage, { keepUnsupported: true });
     history.replaceState(null, '', urlQuery ? `?${urlQuery}` : location.pathname);
+    aiPage?.refresh();
 
     renderActiveConditions(filters);
     document.getElementById('ai-summary').replaceChildren();   // 篩選變了，舊的 AI 歸納作廢
@@ -1618,7 +1665,7 @@ function openWorkOrderModal(group) {
     const loadingWrap = document.createElement('div');
     loadingWrap.className = 'd-flex justify-content-center py-3';
     body.appendChild(loadingWrap);
-    renderSpinner(loadingWrap, '載入中…');
+    renderSpinner(loadingWrap);
 
     const submitBtn = button('建立交辦單', { variant: 'primary', size: null, type: 'submit', disabled: true });
     submitBtn.setAttribute('form', 'wo-assign-form');
@@ -1947,8 +1994,8 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         modeGroupBtn.classList.toggle('active', assignMode === 'group');
         modeUserBtn.setAttribute('aria-pressed', String(assignMode === 'single'));
         modeGroupBtn.setAttribute('aria-pressed', String(assignMode === 'group'));
-        handlerSelectWrap.classList.toggle('d-none', assignMode !== 'single');
-        groupWrap.classList.toggle('d-none', assignMode !== 'group');
+        reveal(handlerSelectWrap, assignMode === 'single');
+        reveal(groupWrap, assignMode === 'group');
         currentPage = 1;
         requestPreview(1);
     }

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
-import { loadElements, loadButton } from './load-elements.mjs';
+import { loadElements, loadButton, motion } from './load-elements.mjs';
 import { loadReplyModule, openReply } from './load-reply-modal.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -470,13 +470,13 @@ const cases = {
             const api = { get: async () => ({ total: 1, items: [{ counts: { active: 2 } }] }), put: async () => ({}) };
             const user = { capabilities: ['Assign', 'Handle'] };
             const run = new Function('api', 'getCurrentUser', 'hasCapability', 'getDisplaySettings', 'button', 'statusNote', 'showDetailModal', 'toast', 'withBusy',
-                'formatDateTime', 'toLocalDateString', 'mailNotifyText', 'exclusive', 'DURATION_OPTIONS', 'MIN_DAYS', 'MAX_DAYS', 'DEFAULT_CUSTOM_DAYS',
+                'formatDateTime', 'toLocalDateString', 'mailNotifyText', 'exclusive', 'DURATION_OPTIONS', 'MIN_DAYS', 'MAX_DAYS', 'DEFAULT_CUSTOM_DAYS', 'reveal',
                 `${fn}\nreturn openIssueMuteModal;`)(
                 api, async () => user, () => true,
                 async () => { if (gate) await gate.promise; return settings; },
                 env.button, env.statusNote, env.showDetailModal, () => { }, () => () => { },
                 v => String(v), () => '2026-01-01', mailNotifyText, exclusive,
-                [{ label: '1 天', days: 1 }, { label: '1 週', days: 7 }, { label: '自訂', days: null }], 1, 365, 30);
+                [{ label: '1 天', days: 1 }, { label: '1 週', days: 7 }, { label: '自訂', days: null }], 1, 365, 30, motion.reveal);
             return { env, run };
         };
         const noteOf = async settings => {

@@ -12,7 +12,7 @@
 
 import { api, getCurrentUser } from './api.js';
 import { createSeqGuard } from './async-guards.js';
-import { button, confirmAction, showDetailModal, toast } from './ui.js';
+import { button, confirmAction, renderSpinner, showDetailModal, toast } from './ui.js';
 
 const KEY_PREFIX = 'lf-draft:';
 const SAVE_DELAY_MS = 500;
@@ -57,12 +57,12 @@ export function clearAllDraftsForUser(userId) {
 }
 
 /**
- * AI 狀態（/api/ai/status）模組內快取：同頁多個說明欄只問一次。存的是 Promise，
+ * AI 狀態（/api/ai/status）模組內快取：同一頁的 AI 按鈕（說明欄、規則草擬）只問一次。存的是 Promise，
  * 同時初始化的編輯器共用同一個請求；失敗時清掉快取、這次當不可用（按鈕不出現）。
  */
 let aiStatusPromise = null;
 
-function loadAiStatus() {
+export function loadAiStatus() {
     if (!aiStatusPromise) {
         aiStatusPromise = api.get('/api/ai/status', { silent: true }).catch(() => {
             aiStatusPromise = null;
@@ -391,7 +391,7 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
         const loading = document.createElement('li');
         const text = document.createElement('span');
         text.className = 'dropdown-item-text lf-text-meta';
-        text.textContent = '載入中…';
+        renderSpinner(text);
         loading.appendChild(text);
         menu.replaceChildren(loading);
         loadPhrases().then(renderMenu).catch(() => {

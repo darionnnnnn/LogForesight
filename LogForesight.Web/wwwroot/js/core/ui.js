@@ -23,7 +23,7 @@ import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
 import { safeStorage } from './storage.js';
 import { createSeqGuard } from './async-guards.js';
-import { scrollToTop } from './motion.js';
+import { fadeIn, reveal, scrollToTop } from './motion.js';
 import { compareText } from './collation.js';
 import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
 import { setFieldError, clearFieldError } from './field-errors.js';
@@ -758,8 +758,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
  *
  * body 若是呼叫端既有的 DOM 節點（而非新建立的），appendChild 會把它從原位置「搬移」
  * 過來（節點的事件監聽器與內部狀態隨之保留，不是複製）——關閉時傳 onClose 把節點搬回原位，
- * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼
- * （docs/archive/FEEDBACK-3-PLAN.md #6：chat-panel.js 的放大檢視即用此手法）。
+ * 在 el.remove() **之前**呼叫，讓節點回到 DOM 上有效位置後才銷毀 modal 殼。
  */
 export function showDetailModal({ title = '', body, size, fullscreen = false, onClose, actions = [] } = {}) {
     const el = document.createElement('div');
@@ -982,7 +981,7 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             // 知道現在是展開還是收合——只有視覺上的箭頭對輔助技術等於沒有狀態
             tr.setAttribute('aria-expanded', 'false');
             const setExpanded = open => {
-                detailRow.classList.toggle('d-none', !open);
+                reveal(detailRow, open);
                 tr.classList.toggle('lf-row-open', open);
                 tr.setAttribute('aria-expanded', String(open));
                 // 首次展開才呼叫 onRowExpand 填內容（之後展開/收合重用同一份 DOM）
@@ -1549,10 +1548,10 @@ export function cssVar(name, fallback = '') {
     return value || fallback;
 }
 
-/** 載入中的骨架列（§8.6-6） */
+/** 載入中的骨架列（§8.6-6）。空間立刻留好，骨架本身延遲出現：很快就回來的請求不閃一下 */
 export function renderLoading(container, rows = 4) {
     const el = document.createElement('div');
-    el.className = 'p-3';
+    el.className = 'p-3 lf-loading';
     for (let i = 0; i < rows; i++) {
         const bar = document.createElement('div');
         bar.className = 'lf-skeleton mb-2';
@@ -1560,6 +1559,8 @@ export function renderLoading(container, rows = 4) {
         el.appendChild(bar);
     }
     container.replaceChildren(el);
+    // 換上骨架以外的內容時淡入一次（樣式表的 .lf-enter 排除骨架本身）；沒有經過骨架的輪詢重畫不受影響
+    fadeIn(container);
 }
 
 /**
@@ -1574,7 +1575,7 @@ export function renderLoading(container, rows = 4) {
  */
 export function renderSpinner(container, text = '載入中…') {
     const el = document.createElement('div');
-    el.className = 'lf-text-meta d-flex align-items-center gap-2';
+    el.className = 'lf-text-meta d-flex align-items-center gap-2 lf-fade-in';
 
     const spinner = document.createElement('span');
     spinner.className = 'spinner-border spinner-border-sm';
@@ -2057,7 +2058,10 @@ export function kpiStrip(groups, { singleRow = false } = {}) {
     return strip;
 }
 
-/** 送出中的按鈕狀態：disable 防連點（§8.6-6） */
+/**
+ * 送出中的按鈕狀態：disable 防連點（§8.6-6）。寬度維持不變，旁邊的東西不會跟著跳：
+ * 忙碌文字放不下時畫面上只留轉圈，文字仍在（報讀得到）。
+ */
 export function withBusy(button, busyText) {
     // 已在忙碌中再呼叫：不重複保存（否則保存到的是 spinner，還原後按鈕文字就不見了）
     if (button.dataset.lfBusy === '1') return () => {};
@@ -2069,12 +2073,22 @@ export function withBusy(button, busyText) {
         // DOM 組裝：busyText 走文字節點，不當 HTML 解析
         const spinner = document.createElement('span');
         spinner.className = 'spinner-border spinner-border-sm me-2';
-        button.replaceChildren(spinner, document.createTextNode(busyText));
+        const label = document.createElement('span');
+        label.textContent = busyText;
+        const width = button.getBoundingClientRect?.().width;
+        if (width) button.style.setProperty('--lf-busy-width', `${width}px`);
+        button.replaceChildren(spinner, label);
+        if (width && button.getBoundingClientRect().width > width + 1) {
+            spinner.classList.remove('me-2');
+            label.className = 'visually-hidden';
+        }
     }
     return () => {
         button.disabled = false;
         delete button.dataset.lfBusy;
-        if (busyText) button.replaceChildren(...original);
+        if (busyText) {
+            button.replaceChildren(...original);
+        }
     };
 }
 
@@ -2169,7 +2183,7 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
     function renderBar() {
         const barEl = document.getElementById(bar.barId);
         if (barEl) {
-            barEl.classList.toggle('d-none', selected.size === 0);
+            reveal(barEl, selected.size > 0);
             const countEl = document.getElementById(bar.countId);
             if (countEl) countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
         }

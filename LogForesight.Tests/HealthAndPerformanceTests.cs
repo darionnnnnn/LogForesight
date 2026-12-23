@@ -1,5 +1,6 @@
 using LogForesight.Core.Persistence;
 using LogForesight.Core.Persistence.Sql;
+using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Services;
 using LogForesight.Web.Services.Mail;
 using Xunit;
@@ -228,6 +229,21 @@ public class HealthServiceTests : IDisposable
         Assert.Equal("分析主機", dto.AnalysisPhase);
         Assert.Equal(30, dto.AnalysisDone);
         Assert.Equal(100, dto.AnalysisTotal);
+    }
+
+    [Fact]
+    public void 詳細健康_帶出詢問AI的計數_站台剛啟動全為零()
+    {
+        var gate = new LogForesight.Core.Analysis.AiRequestGate(() => 1);
+        using var queue = new AiQuestionQueue(new FakeWebAi { Response = "好" }, gate, TimeProvider.System);
+        HealthDetailDto Detail() => new HealthService(_backend, new SchedulerRunState(), _backend.TopIssueBackfiller(),
+            NewMailService(), NewFreshnessService(), aiQuestions: queue).GetDetail();
+        Assert.Equal(0, Detail().AiQuestions!.Asked);
+
+        using var place = queue.Reserve(1);
+        place.Submit(new AiBrief("s", "u", text => new AiAnswerDto { Text = text }));
+
+        Assert.Equal(1, Detail().AiQuestions!.Asked);
     }
 
     /// <summary>首見日合併失敗重試：連續失敗達上限（3次）後停止重試並標記為失敗狀態</summary>

@@ -107,7 +107,7 @@ public class RecordListQueryService
         // （docs/archive/HISTORY.md P1-2），只為「這一頁」載入處理狀態，這是 2000 台規模下清單頁
         // 最常見瀏覽情境（不勾狀態篩選）的效能關鍵路徑；三個條件任一啟用時退回 QueryLightweight
         // 整批撈回（回饋十九輪批次E3，只帶輕量欄位，不是整份 ContentJson）。
-        var needsHandlingFilter = request.Statuses is { Count: > 0 } || request.Overdue == true || request.Unassigned;
+        var needsHandlingFilter = NeedsHandlingFilter(request);
 
         // 缺省日期下界（回饋四十五輪 B2）：呼叫端沒帶起始日期時，原本的起點是「不限」
         // ——等於每次都掃整個保留期。只在**沒有處理狀態類篩選**的路徑收斂成
@@ -144,8 +144,55 @@ public class RecordListQueryService
             };
         }
 
+        var (records, lookup, handlings, progress, isOverdue) = LoadHandlingFiltered(request, filter, exclusion, enforceCandidateLimit);
+
+        // 緊急程度排序（§DB-PLAN E 節定案）：風險層級 → 有無關聯訊號 → 日期新到舊——
+        // 表頭指定排序時整段改用單欄排序（與 EfAnalysisRecordStore.QueryPage 的下推路徑同一套規則）
+        var ordered = (request.SortKey switch
+        {
+            "date" => request.Ascending ? records.OrderBy(r => r.Date) : records.OrderByDescending(r => r.Date),
+            "host" => request.Ascending
+                ? records.OrderBy(r => lookup.For(r)?.HostName ?? r.Host, StringComparer.OrdinalIgnoreCase)
+                : records.OrderByDescending(r => lookup.For(r)?.HostName ?? r.Host, StringComparer.OrdinalIgnoreCase),
+            "risk" => request.Ascending
+                ? records.OrderBy(r => RiskLevels.Rank(r.RiskLevel))
+                : records.OrderByDescending(r => RiskLevels.Rank(r.RiskLevel)),
+            _ => records.OrderByDescending(r => RiskLevels.Rank(r.RiskLevel))
+                .ThenByDescending(r => r.CorrelationAlerts.Count > 0)
+                .ThenByDescending(r => r.Date)
+        }).ToList();
+
+        var pageItems = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+        // 案件只為「這一頁」載入（同 handlings/issueHandlings 的既有取捨）：慢速路徑的候選集
+        // 可能是全部符合篩選的紀錄，逐筆載入案件會退化成全量掃描
+        var openCases = LoadOpenCases(pageItems, lookup);
+
+        return new PagedResult<RecordListItemDto>
+        {
+            Items = pageItems
+                .Select(r => ToListItem(r, lookup, FindHandling(handlings, lookup, r), progress(r), isOverdue(r), openCases))
+                .ToList(),
+            Page = page,
+            PageSize = pageSize,
+            Total = ordered.Count
+        };
+    }
+
+    /// <summary>這組條件要不要先算出每一筆的處理狀態才能篩（狀態／逾期／未指派）</summary>
+    private static bool NeedsHandlingFilter(RecordSearchRequest request) =>
+        request.Statuses is { Count: > 0 } || request.Overdue == true || request.Unassigned;
+
+    /// <summary>已套完處理狀態類條件的候選紀錄，以及推導時用到的索引（排序與投影接著用同一份）</summary>
+    private sealed record HandlingFilteredRecords(
+        List<DailyAnalysisRecord> Records, HostLookup Lookup, HandlingIndex Handlings,
+        Func<DailyAnalysisRecord, DayHandlingDerivation.DayProgress> Progress, Func<DailyAnalysisRecord, bool> IsOverdue);
+
+    /// <summary>整批載入候選紀錄、推導處理狀態並套用狀態／逾期／未指派條件。清單與 AI 歸納共用，兩邊才是同一批主機日。</summary>
+    private HandlingFilteredRecords LoadHandlingFiltered(
+        RecordSearchRequest request, RecordQueryFilter filter, IssueExclusion exclusion, bool enforceCandidateLimit)
+    {
         // 全面 SQL 化（回饋十九輪批次E3）：這條慢速路徑必須整批撈回才能逐筆算處理狀態，
-        // 不能像上面的快速路徑一樣把分頁下推給 SQL——但撈回的不必是整份 ContentJson，
+        // 不能像清單的的快速路徑一樣把分頁下推給 SQL——但撈回的不必是整份 ContentJson，
         // 改用 QueryLightweight 只帶處理狀態判定/分類/風險等級需要的欄位
         // 未指定風險等級時只查高／中風險日（與前端 DEFAULT_RISKS 一致），
         // 避免 API 呼叫端沒帶時把含低風險的整個保留期整批撈回
@@ -203,36 +250,7 @@ public class RecordListQueryService
             records = records.Where(r => IsUnassigned(r, lookup, handlings, allOpenCases)).ToList();
         }
 
-        // 緊急程度排序（§DB-PLAN E 節定案）：風險層級 → 有無關聯訊號 → 日期新到舊——
-        // 表頭指定排序時整段改用單欄排序（與 EfAnalysisRecordStore.QueryPage 的下推路徑同一套規則）
-        var ordered = (request.SortKey switch
-        {
-            "date" => request.Ascending ? records.OrderBy(r => r.Date) : records.OrderByDescending(r => r.Date),
-            "host" => request.Ascending
-                ? records.OrderBy(r => lookup.For(r)?.HostName ?? r.Host, StringComparer.OrdinalIgnoreCase)
-                : records.OrderByDescending(r => lookup.For(r)?.HostName ?? r.Host, StringComparer.OrdinalIgnoreCase),
-            "risk" => request.Ascending
-                ? records.OrderBy(r => RiskLevels.Rank(r.RiskLevel))
-                : records.OrderByDescending(r => RiskLevels.Rank(r.RiskLevel)),
-            _ => records.OrderByDescending(r => RiskLevels.Rank(r.RiskLevel))
-                .ThenByDescending(r => r.CorrelationAlerts.Count > 0)
-                .ThenByDescending(r => r.Date)
-        }).ToList();
-
-        var pageItems = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-        // 案件只為「這一頁」載入（同 handlings/issueHandlings 的既有取捨）：慢速路徑的候選集
-        // 可能是全部符合篩選的紀錄，逐筆載入案件會退化成全量掃描
-        var openCases = LoadOpenCases(pageItems, lookup);
-
-        return new PagedResult<RecordListItemDto>
-        {
-            Items = pageItems
-                .Select(r => ToListItem(r, lookup, FindHandling(handlings, lookup, r), progress(r), IsOverdue(r), openCases))
-                .ToList(),
-            Page = page,
-            PageSize = pageSize,
-            Total = ordered.Count
-        };
+        return new HandlingFilteredRecords(records, lookup, handlings, progress, IsOverdue);
     }
 
     private DomainException CandidateLimitExceeded() =>
@@ -791,8 +809,10 @@ public class RecordListQueryService
     /// <summary>
     /// 依問題視角的後段篩選述詞（主清單與靜音清單共用，回饋第 47 輪 G-2a）。
     /// 輸入是問題層級的 (來源, 事件編號, 類別, 期間最高嚴重度)。
+    /// <paramref name="riskLevelsAreIssueSeverity"/>：依問題視角的風險條件是問題嚴重度；明細的母體則是日風險等級，已在取數時套用。
     /// </summary>
-    private static Func<(string Source, int EventId, string Category, int MaxSeverityRank), bool> IssuePostFilter(RecordSearchRequest request)
+    private static Func<(string Source, int EventId, string Category, int MaxSeverityRank), bool> IssuePostFilter(
+        RecordSearchRequest request, bool riskLevelsAreIssueSeverity = true)
     {
         var eventId = request.EventId;
         var source = string.IsNullOrWhiteSpace(request.Source) ? null : request.Source;
@@ -806,7 +826,7 @@ public class RecordListQueryService
         // 問題嚴重度過濾（docs/archive/FEEDBACK-8-PLAN.md #5）：這裡篩的是問題層級的期間內最高嚴重度
         // （聚合端已套用 LegacySeverityRank 正規化，不會再看到 Critical）。
         // 依問題視角是問題主視角，chip 一律是「問題嚴重度」語意，畫面上也這樣標示
-        HashSet<IssueSeverity>? allowedSeverities = request.RiskLevels is { Count: > 0 } riskLevels
+        HashSet<IssueSeverity>? allowedSeverities = riskLevelsAreIssueSeverity && request.RiskLevels is { Count: > 0 } riskLevels
             ? riskLevels.SelectMany(MapRiskLevelToSeverities).ToHashSet()
             : null;
 
@@ -1094,41 +1114,82 @@ public class RecordListQueryService
     }
 
     /// <summary>
-    /// 跨主機同簽章聚類（AI 歸納用，回饋十九輪批次E6）：欄位是 <see cref="IssueAggregate"/>
-    /// 的現成真子集（Source／EventId／HostCount／TotalCount），改走 <see cref="IIssueAggregateQuery.Aggregate"/>
-    /// 不必另建聚合查詢——與 SearchByIssue（批次E1）同一套過濾邏輯。
+    /// 跨主機同簽章聚類（AI 歸納用）：母體是**明細清單在同一組條件下的那些主機日**，再留下符合來源、事件編號、
+    /// 類別與嚴重度門檻的問題——AI 講的才是使用者正在看的那一份。風險層級因此是日風險等級，與明細清單同一語意。
+    ///
+    /// 沒有處理狀態類條件時由 <see cref="IIssueAggregateQuery.Aggregate"/> 一次聚合回答；
+    /// 帶狀態／逾期／未指派時與清單共用 <see cref="LoadHandlingFiltered"/>，從同一批主機日的問題聚合。
     /// </summary>
     public List<IssueClusterDto> ClusterSignatures(RecordSearchRequest request)
     {
-        var hostIds = ResolveVisibleHostIds(request);
-        var (from, to) = ResolveDateRange(request);
-        var visibleSeverities = ResolveVisibleSeverities();
+        var exclusion = _exclusions.Current();
+        var postFilter = IssuePostFilter(request, riskLevelsAreIssueSeverity: false);
+        var groups = NeedsHandlingFilter(request)
+            ? ClustersOfHandlingFiltered(request, exclusion)
+            : ClustersOfAllDays(request, exclusion);
 
-        // 母體＝全站「日風險等級顯示」設定允許的主機日（**不是**畫面上的 chip——在依問題視角
-        // chip 篩的是問題嚴重度，見下方）。與儀表板風險類型卡傳同一組值，兩邊才是同一個 universe，
-        // 卡片數字才等於下鑽進來的筆數
-        var aggregates = _aggregates.Aggregate(_exclusions.Current(), from, to, hostIds, visibleSeverities, ResolveVisibleDayRiskLevels());
-
-        // 後段篩選與主清單共用 IssuePostFilter，不另寫一份
-        var postFilter = IssuePostFilter(request);
-        aggregates = aggregates
-            .Where(a => postFilter((a.Source, a.EventId, a.Category, a.MaxSeverityRank)))
-            .ToList();
-
-        return aggregates
+        return groups
+            .Where(g => postFilter((g.Cluster.Source, g.Cluster.EventId, g.Category, g.MaxSeverityRank)))
+            .Select(g => g.Cluster)
             // 只保留跨主機的——單台出現的不叫「共通」，AI 歸納那些沒有價值
-            .Where(a => a.HostCount > 1)
-            .Select(a => new IssueClusterDto
-            {
-                Source = a.Source,
-                EventId = a.EventId,
-                HostCount = a.HostCount,
-                TotalCount = (int)Math.Min(a.TotalCount, int.MaxValue)
-            })
+            .Where(c => c.HostCount > 1)
             .OrderByDescending(c => c.HostCount)
             .ThenByDescending(c => c.TotalCount)
             .Take(5)
             .ToList();
+    }
+
+    private IEnumerable<(IssueClusterDto Cluster, string Category, int MaxSeverityRank)> ClustersOfAllDays(
+        RecordSearchRequest request, IssueExclusion exclusion)
+    {
+        // 沒帶起日時與明細清單同一個缺省下界；空的風險等級交集代表零筆，聚合介面對空集合就是這個語意
+        var (_, to) = ResolveDateRange(request);
+        var dayRiskLevels = RecordRepository.ResolveDayRiskLevels(
+            ResolveVisibleDayRiskLevels(), request.RiskLevels is { Count: > 0 } levels ? levels : null);
+        return _aggregates
+            .Aggregate(exclusion, request.From ?? DefaultLookbackStart(), to, ResolveVisibleHostIds(request),
+                ResolveVisibleSeverities(), dayRiskLevels)
+            .Select(a => (Cluster(a.Source, a.EventId, a.HostCount, a.TotalCount), a.Category, a.MaxSeverityRank));
+    }
+
+    private IEnumerable<(IssueClusterDto Cluster, string Category, int MaxSeverityRank)> ClustersOfHandlingFiltered(
+        RecordSearchRequest request, IssueExclusion exclusion)
+    {
+        var (records, lookup, _, _, _) = LoadHandlingFiltered(request, BuildFilter(request), exclusion, enforceCandidateLimit: true);
+        return records
+            .SelectMany(r => r.TopIssues
+                .Where(i => !exclusion.IsMuted(i.Source, i.EventId, r.Date))
+                .Select(i => (Host: HostNameOf(lookup, r), Issue: i)))
+            .GroupBy(x => (Source: WorkOrderIssueKey.SourceKeyOf(x.Issue.Source), x.Issue.EventId))
+            .Select(g => (
+                Cluster(g.First().Issue.Source, g.Key.EventId,
+                    g.Select(x => x.Host).Distinct(StringComparer.OrdinalIgnoreCase).Count(), g.Sum(x => (long)x.Issue.Count)),
+                g.First().Issue.Category.ToString(),
+                g.Max(x => (int)x.Issue.Severity)));
+    }
+
+    private static IssueClusterDto Cluster(string source, int eventId, int hostCount, long totalCount) => new()
+    {
+        Source = source,
+        EventId = eventId,
+        HostCount = hostCount,
+        TotalCount = (int)Math.Min(totalCount, int.MaxValue)
+    };
+
+    /// <summary>
+    /// 一組查詢條件的識別字串，供 AI 歸納組快取鍵：可見主機集合加上每一個會改變結果的條件。
+    /// 排序與分頁不影響歸納內容，不列入（<c>AiQuerySummaryTests</c> 以反射檢查新增的條件有沒有漏）。
+    /// </summary>
+    public string ConditionKey(RecordSearchRequest request)
+    {
+        static string Join<T>(IEnumerable<T>? values) => values == null ? "*" : string.Join(",", values);
+        return string.Join("|",
+            VisibleHostKeyPart.Of(_visibility.GetVisibleHostIds()),
+            Join(request.HostIds), Join(request.GroupIds),
+            $"{request.From:yyyyMMdd}", $"{request.To:yyyyMMdd}",
+            Join(request.RiskLevels), Join(request.Categories), request.Severity,
+            request.EventId, request.Source,
+            Join(request.Statuses), request.Overdue, request.Unassigned);
     }
 
     /// <summary>未指派（§5/§10）：日層級無處理人且無進行中案件涵蓋當日任一問題——與清單處理人欄
@@ -1253,7 +1314,7 @@ public class RecordListQueryService
     }
 
     /// <summary>對外三態文字（#12）：呼叫端一律先經 HandlingStatuses.ExternalOf，這裡只需覆蓋三態</summary>
-    private static string HandlingStatusText(string status) => status switch
+    internal static string HandlingStatusText(string status) => status switch
     {
         HandlingStatuses.Open => "未處理",
         HandlingStatuses.InProgress => "處理中",

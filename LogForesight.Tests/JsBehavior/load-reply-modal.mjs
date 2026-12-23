@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
-import { loadElements, loadButton } from './load-elements.mjs';
+import { loadElements, loadButton, motion } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 export const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -71,7 +71,7 @@ export function loadReplyModule({ apiGet = async () => ({}), copyResult = { ok: 
     const formatSource = read('core', 'format.js');
     const renderChips = new Function(`${extract(uiSource, 'export function renderChips(')}\nreturn renderChips;`)();
     const withBusy = new Function(`${extract(uiSource, 'export function withBusy(')}\nreturn withBusy;`)();
-    const createPageSelection = new Function(`${extract(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)();
+    const createPageSelection = new Function('reveal', `${extract(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)(motion.reveal);
     const formatFns = new Function(`${extract(formatSource, 'export function toLocalDateString(')}
 ${extract(formatSource, 'export function todayLocal(')}
 ${extract(formatSource, 'export function dateAfterDays(')}
@@ -136,6 +136,7 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         clearFieldError: input => { input.invalid = false; },
         toast: (message, type) => env.toasts.push({ message, type }),
         withBusy,
+        reveal: motion.reveal,
         showDetailModal: ({ title, body, actions = [] }) => {
             const element = dom.newElement('div');
             // 與 showDetailModal 的真實結構一致：頁尾是「關閉」鈕接呼叫端的 actions

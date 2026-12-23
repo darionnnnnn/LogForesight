@@ -132,16 +132,20 @@ public class RunsPageUiTests
         Assert.True(File.Exists(cshtmlPath), $"找不到檔案: {cshtmlPath}");
         var lines = File.ReadAllLines(cshtmlPath);
 
-        // 狀態文字初值必須是「載入中…」而非空白或「閒置」——狀態查詢與 options／ai-status
+        // 狀態文字初值必須顯示「載入中…」（lf-pending 由樣式表補字）而非空白或「閒置」——狀態查詢與 options／ai-status
         // 同時發出、不等彼此，初值寫成閒置的話進站會先看到「沒有執行中」，過一下才跳出執行中。
         // 取數與 AI 兩張狀態卡各一個。
         var runStateLine = Array.Find(lines, l => l.Contains("id=\"schedule-run-state\""));
         Assert.NotNull(runStateLine);
-        Assert.Contains("載入中", runStateLine);
+        Assert.Contains("lf-pending", runStateLine);
+        Assert.Contains("></span>", runStateLine);
 
         var aiStateLine = Array.Find(lines, l => l.Contains("id=\"schedule-ai-run-state\""));
         Assert.NotNull(aiStateLine);
-        Assert.Contains("載入中", aiStateLine);
+        Assert.Contains("lf-pending", aiStateLine);
+        Assert.Contains("></span>", aiStateLine);
+        var css = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "wwwroot", "css", "components.css"));
+        Assert.Matches(@"\.lf-pending:empty::after \{\s*content: ""載入中…"";", css);
     }
 
     [Fact]
@@ -1055,7 +1059,7 @@ console.log('PASS operational status refresh');
         render = render[..render.IndexOf("\nasync function ", StringComparison.Ordinal)];
         Assert.Contains("statusEl.textContent = '尚未回填';", render);
         Assert.DoesNotContain("statusEl.textContent = '';", render);
-        Assert.Contains("id=\"prtg-backfill-status\">載入中…</span>", cshtml);
+        Assert.Contains("class=\"lf-kv__value lf-pending\" id=\"prtg-backfill-status\"></span>", cshtml);
     }
 
     /// <summary>

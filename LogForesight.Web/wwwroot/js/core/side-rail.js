@@ -10,7 +10,7 @@
  * 視窗 < lg 時 CSS 讓兩欄上下堆疊、側軌不顯示、右欄內容一律展開（見 layout.css）。
  */
 
-import { scrollToElement } from './motion.js';
+import { fadeIn, scrollToElement } from './motion.js';
 
 const OPEN_CLASS = 'lf-detail-layout--side-open';
 
@@ -102,8 +102,10 @@ export function createSideRail({ layout, side, items, collapseHost = null }) {
         const entry = buttons.get(key);
         if (!entry) return;
         lastTrigger = entry.button;
+        const wasOpen = open;
         setOpen(true);
         const target = entry.item.target;
+        if (!wasOpen) fadeIn(target);
         if (scroll) {
             scrollToElement(target, { block: 'nearest' });
         }

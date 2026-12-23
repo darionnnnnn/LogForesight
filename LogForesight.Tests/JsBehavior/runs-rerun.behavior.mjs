@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
-import { loadButton } from './load-elements.mjs';
+import { loadButton, motion } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..', '..');
@@ -36,10 +36,10 @@ function env({ maintain = true } = {}) {
     el('run-now-form').reset = () => { calls.form++; };
     const modal = { show: () => { calls.shown++; } };
     const state = { names: [] };
-    const factory = new Function('document', 'button', 'updateRerunModeUI', 'updateRunNowPreview', 'refreshScheduleStatus', 'runNowModal', 'state', 'canMaintainSchedule',
+    const factory = new Function('document', 'button', 'updateRerunModeUI', 'updateRunNowPreview', 'refreshScheduleStatus', 'runNowModal', 'state', 'canMaintainSchedule', 'reveal',
         `let runNowHostNames = [];\n${SOURCES}\n` +
         `return { runNowCarryFor, openRunNowForDay, rerunCell, names: () => runNowHostNames };`);
-    const api = factory(fakeDocument, button, () => { calls.modeUi++; }, () => { calls.preview++; }, () => { calls.status++; }, modal, state, maintain);
+    const api = factory(fakeDocument, button, () => { calls.modeUi++; }, () => { calls.preview++; }, () => { calls.status++; }, modal, state, maintain, motion.reveal);
     return { api, el, calls };
 }
 

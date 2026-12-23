@@ -109,8 +109,6 @@ public class AccessibilityUiTests
     }
 
     [Theory]
-    [InlineData("RecordDetail.cshtml", "chat-input")]
-    [InlineData("HelpManual.cshtml", "help-ask-input")]
     [InlineData("Imports.cshtml", "import-owners-file")]
     public void 原本沒有label的輸入現在有label或aria_label(string view, string inputId)
     {

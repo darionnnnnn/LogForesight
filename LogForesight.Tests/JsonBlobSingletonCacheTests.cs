@@ -222,8 +222,8 @@ public class DataVersionStampPolicyTests
     [Theory]
     [InlineData("POST", "/api/auth/login")]
     [InlineData("POST", "/api/auth/logout")]
-    [InlineData("POST", "/api/help/ask")]
-    [InlineData("POST", "/api/ai/chat")]
+    [InlineData("POST", "/api/ai/questions")]
+    [InlineData("DELETE", "/api/ai/questions/{id}")]
     [InlineData("POST", "/api/work-orders/candidates")]
     [InlineData("POST", "/api/records/{hostId:long}/{date}/handling/assign/preview")]
     [InlineData("POST", "/api/work-orders/{id:long}/seen")]
@@ -233,6 +233,7 @@ public class DataVersionStampPolicyTests
     [InlineData("POST", "/api/admin/settings/prtg-import-transfers/{transferId:guid}/complete")]
     [InlineData("POST", "/api/ai/tidy-note")]
     [InlineData("POST", "/api/rules/validate")]
+    [InlineData("POST", "/api/rules/ai-draft")]
     [InlineData("POST", "/api/rules/disk-trend-preview")]
     [InlineData("POST", "/api/admin/settings/ad-test")]
     [InlineData("POST", "/api/admin/settings/mail-test")]
@@ -270,7 +271,7 @@ public class DataVersionStampPolicyTests
     {
         var root = RepoRoot();
         var program = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "Program.cs"));
-        foreach (var legacy in new[] { "ReadOnlyPostSuffixes", "EndsWith(\"/candidates\"", "\"/api/auth/login\"", "\"/api/help/ask\"",
+        foreach (var legacy in new[] { "ReadOnlyPostSuffixes", "EndsWith(\"/candidates\"", "\"/api/auth/login\"",
                      "Whitelist", "prtg-import-transfers" })
             Assert.DoesNotContain(legacy, program);
         var monitoring = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "Controllers", "Api", "PrtgMonitoringController.cs"));

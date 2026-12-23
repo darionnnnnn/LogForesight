@@ -45,12 +45,14 @@ public class InlineStyleUiTests
             "--lf-probe-font-family", "--lf-probe-font-size", "--lf-probe-font-weight", "--lf-probe-font-style"
         },
         // 圖例色塊顏色、甜甜圈中央文字依容器短邊縮放的字級
-        // 載入骨架列的隨機寬度
-        ["core/ui.js"] = new[] { "--lf-skeleton-width" },
+        // 載入骨架列的隨機寬度、忙碌中按鈕維持的原寬度
+        ["core/ui.js"] = new[] { "--lf-skeleton-width", "--lf-busy-width" },
         // 初始設定提醒列的進度細條寬度
         ["core/layout.js"] = new[] { "--lf-progress" },
         // 問題密度條寬度（issueDensityCell）
         ["core/format.js"] = new[] { "--lf-progress" },
+        // 螢幕鍵盤彈出時全螢幕面板看得到的高度與位移
+        ["core/ai-assistant.js"] = new[] { "--lf-ai-viewport", "--lf-ai-offset" },
         // 類別卡色點
         ["pages/dashboard.js"] = new[] { "--lf-swatch" },
         // 時間軸格子的風險色、圖例色塊
