@@ -110,7 +110,10 @@ public sealed class ManualAiThrottle : PerUserThrottle
     public const int MaxCalls = 6;
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(60);
 
-    public ManualAiThrottle() : base(MaxCalls, Window) { }
+    public ManualAiThrottle() : this(MaxCalls) { }
+
+    /// <summary>測試用：驗別件事的共用站台不該受次數上限干擾</summary>
+    internal ManualAiThrottle(int maxCalls) : base(maxCalls, Window) { }
 }
 
 /// <summary>進頁或換條件自動呼叫的 AI 端點（today-focus、query-summary）：每人 60 秒 30 次</summary>

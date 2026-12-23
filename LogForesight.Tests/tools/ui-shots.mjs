@@ -151,6 +151,11 @@ async function launchBrowser() {
         pending.set(id, { resolve, reject });
         ws.send(JSON.stringify({ id, method, params }));
     });
+    // 情境動過表單後離開，瀏覽器會跳「有未儲存變更」的原生確認框；沒有人按的話，下一次換頁就永遠等不到回應
+    listeners.add(msg => {
+        if (msg.method !== 'Page.javascriptDialogOpening') return;
+        send('Page.handleJavaScriptDialog', { accept: msg.params.type === 'beforeunload' }).catch(() => { });
+    });
     const close = () => {
         try { ws.close(); } catch { /* 已關 */ }
         proc.kill();
@@ -508,6 +513,8 @@ async function runScenario(browser, scenario, cell, state) {
             if (status >= 400 && !allowed) errors.push(`HTTP ${status}：${msg.params.response.url.replace(base, '')}`);
         } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
             errors.push(`console.error：${msg.params.args.map(a => a.value ?? a.description ?? '').join(' ').slice(0, 300)}`);
+        } else if (msg.method === 'Page.javascriptDialogOpening' && msg.params.type !== 'beforeunload') {
+            errors.push(`跳出瀏覽器原生對話框：${msg.params.message.slice(0, 200)}`);
         } else if (msg.method === 'Runtime.exceptionThrown') {
             errors.push(`未攔截例外：${(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text || '').slice(0, 300)}`);
         } else if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error' && msg.params.entry.source !== 'network'

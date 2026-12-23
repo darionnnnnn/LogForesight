@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using LogForesight.Core.Models;
 using LogForesight.Core.Persistence;
 using LogForesight.Web.Auth;
+using LogForesight.Web.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -193,7 +194,13 @@ public sealed class AuthorizationHttpFixture : IDisposable
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting(Microsoft.AspNetCore.Hosting.WebHostDefaults.EnvironmentKey, "Development");
-                builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<IHostedService>();
+                    // 這個站台驗授權、由多個測試類別共用：同一帳號一分鐘內的呼叫會累加，次數上限會讓案例依執行順序與快慢變紅
+                    services.RemoveAll<ManualAiThrottle>();
+                    services.AddSingleton(new ManualAiThrottle(int.MaxValue));
+                });
             });
 
             _client = _factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -489,7 +496,7 @@ public sealed class AuthorizationHttpFixture : IDisposable
 
     /// <summary>
     /// 建一個與 <paramref name="source"/> 同使用者群組（能力與群組授權都相同）的新帳號並登入。
-    /// 手動 AI 每人每分鐘有次數上限，要連問好幾題的測試各用自己的帳號，不占矩陣案例的額度。
+    /// 詢問 AI 每人同時只能有一題，要連問好幾題的測試各用自己的帳號，不影響其他案例。
     /// 只複製群組，不複製主機負責人與案件授與。
     /// </summary>
     public IdentityFx NewPeerOf(IdentityFx source)
