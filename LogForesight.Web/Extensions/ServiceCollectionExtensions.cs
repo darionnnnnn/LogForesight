@@ -361,6 +361,7 @@ public static class ServiceCollectionExtensions
 
         // 處理說明 AI 整理（回饋第 50 輪批次C-3）：節流窗口要全站共用，Singleton
         services.AddScoped<HandlingNoteAiService>();
+        services.AddScoped<RuleDraftAiService>();
         services.AddSingleton<ManualAiThrottle>();
         services.AddSingleton<AutoAiThrottle>();
 

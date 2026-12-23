@@ -233,6 +233,7 @@ public class DataVersionStampPolicyTests
     [InlineData("POST", "/api/admin/settings/prtg-import-transfers/{transferId:guid}/complete")]
     [InlineData("POST", "/api/ai/tidy-note")]
     [InlineData("POST", "/api/rules/validate")]
+    [InlineData("POST", "/api/rules/ai-draft")]
     [InlineData("POST", "/api/rules/disk-trend-preview")]
     [InlineData("POST", "/api/admin/settings/ad-test")]
     [InlineData("POST", "/api/admin/settings/mail-test")]
