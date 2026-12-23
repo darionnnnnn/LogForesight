@@ -366,6 +366,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ManualAiThrottle>();
         services.AddSingleton<AutoAiThrottle>();
 
+        // 詢問 AI：佇列全站一份（名額、排隊、結果保管），備料依問法各一個、在提問者的請求內執行
+        services.AddSingleton<AiQuestionQueue>();
+        services.AddScoped<IAiQuestionBriefer, RecordDetailAiBriefer>();
+
         // CSP 違規回報端點的節流：窗口要全站共用，Singleton
         services.AddSingleton<CspReportIpThrottle>();
         services.AddSingleton<CspReportDedupThrottle>();

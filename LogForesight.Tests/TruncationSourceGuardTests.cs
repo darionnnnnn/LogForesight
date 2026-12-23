@@ -130,7 +130,6 @@ public class TruncationSourceGuardTests
         ["LogForesight.Web/Controllers/Api/CspReportController.cs"] = 1,
         ["LogForesight.Web/Controllers/Api/PrtgTransferController.cs"] = 1,   // 稽核明細的封包雜湊前 12 碼
         ["LogForesight.Web/Controllers/Api/QueryStringParsing.cs"] = 1,
-        ["LogForesight.Web/Services/AiInsightService.cs"] = 1,
         ["LogForesight.Web/Services/HandlingNoteAiService.cs"] = 1,
         ["LogForesight.Web/Services/SentinelEventFetchService.cs"] = 1,
         ["LogForesight.Web/Services/SettingsAuditProjection.cs"] = 1,

@@ -224,6 +224,8 @@ public class DataVersionStampPolicyTests
     [InlineData("POST", "/api/auth/logout")]
     [InlineData("POST", "/api/help/ask")]
     [InlineData("POST", "/api/ai/chat")]
+    [InlineData("POST", "/api/ai/questions")]
+    [InlineData("DELETE", "/api/ai/questions/{id}")]
     [InlineData("POST", "/api/work-orders/candidates")]
     [InlineData("POST", "/api/records/{hostId:long}/{date}/handling/assign/preview")]
     [InlineData("POST", "/api/work-orders/{id:long}/seen")]

@@ -37,6 +37,7 @@ public class HealthService
     private readonly TimeProvider _clock;
     private readonly IAiProbeService? _aiProbe;
     private readonly DispatchReadinessService? _readiness;
+    private readonly AiQuestionQueue? _aiQuestions;
 
     /// <summary>目前行程的啟動時刻（本地時間）；行程內不變</summary>
     internal static readonly DateTime ProcessStartedAt = System.Diagnostics.Process.GetCurrentProcess().StartTime;
@@ -53,8 +54,10 @@ public class HealthService
         HostDayWorkflowRecoveryHostedService? recoveryService = null,
         TimeProvider? clock = null,
         IAiProbeService? aiProbe = null,
-        DispatchReadinessService? readiness = null)
+        DispatchReadinessService? readiness = null,
+        AiQuestionQueue? aiQuestions = null)
     {
+        _aiQuestions = aiQuestions;
         _readiness = readiness;
         _aiProbe = aiProbe;
         _clock = clock ?? TimeProvider.System;
@@ -279,6 +282,7 @@ public class HealthService
             DispatchReadiness = dispatchReadiness,
             AiProbeStatus = aiProbe?.Status.ToString(),
             AiProbeDetail = aiProbe?.Detail,
+            AiQuestions = _aiQuestions?.GetStats(),
             RetentionFailedSegments = retentionFailure?.Segments.ToList() ?? new List<string>(),
             PrtgSyncWarnings = prtgSyncWarnings.Select(w => w.Message).ToList(),
             Version = Version,

@@ -462,6 +462,30 @@ public class CookieAuthenticationSiteTests
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
     }
 
+    /// <summary>
+    /// 查詢問 AI 的進度是背景請求：等一題再久也不延長閒置時限。用不存在的編號就夠——是否續發與有沒有這一題無關。
+    /// </summary>
+    [Fact]
+    public async Task 查詢問AI的進度_不延長閒置時限()
+    {
+        using var site = new AuthSite(expireHours: 8);
+        var cookie = await site.LoginCookie();
+        const string url = "api/ai/questions/no-such-question";
+        void Bg(HttpRequestMessage r) => r.Headers.Add("X-Lf-Background", "1");
+
+        for (var i = 0; i < 4; i++)
+        {
+            site.Clock.Advance(TimeSpan.FromHours(2) - TimeSpan.FromMinutes(1));
+            using var poll = await site.Send(HttpMethod.Get, url, cookie, configure: Bg);
+            Assert.Equal(HttpStatusCode.NotFound, poll.StatusCode);
+            Assert.Null(AuthTestKit.ReadSessionCookiePair(poll));
+        }
+
+        site.Clock.Advance(TimeSpan.FromMinutes(10));
+        using var expired = await site.Send(HttpMethod.Get, url, cookie, configure: Bg);
+        Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+    }
+
     /// <summary>背景請求遇到權限版號變更：仍換主體並續發（必要的續發，不是活動延長）</summary>
     [Fact]
     public async Task 背景請求遇權限變更_仍換主體並續發()

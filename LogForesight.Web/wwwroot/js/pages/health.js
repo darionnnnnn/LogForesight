@@ -475,6 +475,7 @@ function renderBackgroundJobs(detail) {
         { item: '密碼欄位加密', status: cryptoStatus(detail) },
         { item: 'AI 服務連線', status: aiProbeStatusText(detail) }
     ];
+    if (detail.aiQuestions) rows.push(...aiQuestionRows(detail.aiQuestions));
     if (detail.hostDayRecovery) rows.push({ item: '主機日恢復', status: hostDayRecoveryStatus(detail.hostDayRecovery) });
     const ledgerNotice = mailLedgerNotice(detail.mailContributionLedger);
     if (ledgerNotice) rows.push({ item: '郵件貢獻帳本', status: ledgerNotice });
@@ -515,6 +516,21 @@ function aiProbeStatusText(detail) {
         case 'NotConfigured': return '尚未設定（以統計模式運作）';
         default: return '尚未探測';
     }
+}
+
+/** 背景工作表的詢問 AI 計數（站台啟動後累計，重啟歸零） */
+function aiQuestionRows(stats) {
+    const n = v => formatNumber(v ?? 0);
+    return [
+        {
+            item: '詢問 AI（站台啟動後）',
+            status: `問了 ${n(stats.asked)} 題，其中排過隊 ${n(stats.queued)} 題、失敗 ${n(stats.failed)} 題；另有 ${n(stats.rejectedFull)} 次因人多被拒`
+        },
+        {
+            item: '詢問 AI 的回覆時間',
+            status: `15 秒內 ${n(stats.within15Seconds)} 題、15～30 秒 ${n(stats.within30Seconds)} 題、超過 30 秒 ${n(stats.over30Seconds)} 題`
+        }
+    ];
 }
 
 /** bytes 轉 MB 文字（整數、千分位）；null 或非數字顯示「—」 */

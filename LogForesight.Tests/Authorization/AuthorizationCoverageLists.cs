@@ -31,6 +31,8 @@ public static class AuthorizationCoverageLists
         ["GET /api/settings/display"] = "全站顯示偏好（郵件布林、字級等），不含主機或問題資料",
         ["GET /api/health/freshness"] = "全站排程新鮮度狀態，內容與使用者無關（快取鍵不帶授權維度的理由寫在控制器），不含主機資料",
         ["GET /api/help/ask-available"] = "說明書問答是否可用的旗標，不含業務資料",
+        ["GET /api/ai/questions/{id}"] = "只回本人送出的那一題；別人的、過期的、不存在的編號一律同樣的 404，由 AiQuestionQueueTests 與 AiQuestionsControllerTests 驗證。內容在送出時已依本人權限備料（POST 在寫入矩陣）",
+        ["DELETE /api/ai/questions/{id}"] = "只能取消本人送出的那一題，不碰業務資料；別人的編號 404，驗證位置同上",
         ["GET /api/help/manual"] = "操作說明書靜態內容，不含業務資料",
         ["POST /api/admin/settings/prtg-scope-purge/confirm"] = "刻意不掛 [Permission]（Maintain 撤銷後建立者仍要能讀進度），改在動作內以耐久授權與建立者檢查；他人或不存在的預覽一律 4xx，由 AuthorizationRoleGateHttpTests.Self_authorized_purge_endpoints_reject_foreign_callers 驗證",
         ["GET /api/admin/settings/prtg-scope-purge/jobs/{jobId}"] = "同上：動作內檢查作業建立者與讀取授權，由 Self_authorized_purge_endpoints_reject_foreign_callers 驗證",

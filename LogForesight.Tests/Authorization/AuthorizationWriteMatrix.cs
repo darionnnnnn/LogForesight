@@ -1,5 +1,9 @@
 using System.Net;
+using LogForesight.Core.Analysis;
 using LogForesight.Core.Models;
+using LogForesight.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
 
 namespace LogForesight.Tests.Authorization;
 
@@ -72,6 +76,8 @@ public sealed record WriteRow
 
 public static class WriteMatrix
 {
+    private static readonly (string, string)[] AskCases = { ("A受限", "H1"), ("A受限", "H2") };
+
     private static readonly (string, string)[] AOnHosts =
         { ("A受限", "H1"), ("A受限", "H2"), ("A受限", "H3"), ("A受限", "H4") };
 
@@ -350,6 +356,29 @@ public static class WriteMatrix
         };
     }
 
+    private static WritePlan AskPlan(WriteCtx c)
+    {
+        // 前一個案例的題目在背景執行，且會因 AI 連不上而開啟全站冷卻：等它結束並解除，這一題才走得到備料的授權
+        var queue = c.Fx.Services.GetRequiredService<AiQuestionQueue>();
+        Assert.True(SpinWait.SpinUntil(() => queue.ActiveCount == 0, TimeSpan.FromSeconds(30)), "前一題沒有結束");
+        c.Fx.Services.GetRequiredService<IAiRequestGate>().ReportSuccess();
+
+        var h = c.Host;
+        return new WritePlan
+        {
+            Method = HttpMethod.Post,
+            Url = "/api/ai/questions",
+            Body = new
+            {
+                mode = "page", page = "record-detail", query = $"hostId={h.Id}&date={c.Day}", focusKeys = Array.Empty<string>(),
+                messages = new[] { new { role = "user", content = "請說明這一天的狀況" } }
+            },
+            Expect = c.Identity.VisOf(h.N) == Visibility.Full ? WriteExpect.OkNoWrite : WriteExpect.Reject,
+            Snapshot = c.Probe.Global,
+            ForbiddenHosts = Unauthorized(c.Identity)
+        };
+    }
+
     // ── 使用者自己的設定（只寫到自己）──────────────────────────────────────
 
     private static WritePlan SetupGuidePlan(WriteCtx c)
@@ -398,6 +427,8 @@ public static class WriteMatrix
         new() { Key = "POST /api/work-orders/{id:long}/seen", Cases = AOnOrders.Take(2).ToArray(), Plan = SeenPlan },
         new() { Key = "POST /api/ai/tidy-note", Cases = new[] { ("A受限", "-") }, Plan = TidyNotePlan },
         new() { Key = "POST /api/ai/chat", Cases = AOnHosts, Plan = ChatPlan },
+        // 每題都扣本人的節流額度（與 chat 共用、每分鐘 6 次），各身分只取看得到與看不到的主機各一
+        new() { Key = "POST /api/ai/questions", Cases = AskCases, Plan = AskPlan },
         new() { Key = "PUT /api/me/setup-guide", Cases = new[] { ("A受限", "self") }, Plan = SetupGuidePlan },
         new() { Key = "PUT /api/me/note-phrases", Cases = new[] { ("A受限", "self") }, Plan = NotePhrasesPlan },
     };
