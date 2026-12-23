@@ -138,6 +138,7 @@ export function attachRuleDraft({ trigger, panel, fields, collect, onDraft }) {
                 filled = true;
                 renderResult();
                 onDraft();
+                trigger.focus();   // 這兩顆按鈕按過就消失：焦點不留在視窗裡，Esc 沒有作用
             }
         });
         const keep = button('保留原內容', {
@@ -146,6 +147,7 @@ export function attachRuleDraft({ trigger, panel, fields, collect, onDraft }) {
                 for (const key of pending.keys()) setNote(key, '');
                 pending.clear();
                 renderResult();
+                trigger.focus();
             }
         });
         const actions = document.createElement('div');

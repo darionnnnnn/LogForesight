@@ -44,6 +44,7 @@ public sealed class RecordDetailIssueCellBehaviorTests
     [InlineData("loginFailureLongAccountCollapses")]
     [InlineData("loginFailureLongSourceAndReasonCollapse")]
     [InlineData("trendCellSplitsWordAndNumbers")]
+    [InlineData("priorHandlingRestoresButtonBeforeOpening")]
     public void 問題欄白話說明的production行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

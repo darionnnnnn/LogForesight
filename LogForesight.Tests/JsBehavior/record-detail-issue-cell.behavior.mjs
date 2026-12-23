@@ -393,6 +393,20 @@ const cases = {
         assert(numbersOnly.children[0].className.includes('lf-meta-line'));
         assert.equal(fns.trendCell('').textContent, '');
         assert.equal(fns.trendCell('首次出現').children.length, 1, '只有狀態詞時不留空的數字行');
+    },
+    // ── 先前處理 ──
+    // 視窗關閉後焦點要回到這顆按鈕；停用中的按鈕留不住焦點，所以要先還原才開視窗
+    async priorHandlingRestoresButtonBeforeOpening() {
+        const run = async get => {
+            const steps = [];
+            const trigger = new Function('button', 'withBusy', 'api', 'showDetailModal', 'issueHistoryBody', 'hostId', 'date',
+                `${extractFunction(recordDetail, 'function priorHandlingTrigger(')} return priorHandlingTrigger;`)(
+                button, () => () => steps.push('還原按鈕'), { get }, o => steps.push(o.title), h => h, 1, '2026-01-01');
+            await trigger(baseIssue({ issueKey: 'k' })).listeners.click[0]({ stopPropagation() { } });
+            return steps;
+        };
+        assert.deepEqual(await run(async () => ({})), ['還原按鈕', '先前處理（Security 4625）']);
+        assert.deepEqual(await run(async () => { throw new Error('讀不到'); }), ['還原按鈕'], '讀取失敗不開空視窗，按鈕要能再按');
     }
 };
 

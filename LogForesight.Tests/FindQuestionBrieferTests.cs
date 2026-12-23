@@ -24,6 +24,7 @@ public sealed class FindQuestionBrieferTests
     private readonly List<long> _visible = new();
     private readonly long _hiddenHost;
     private readonly WebUser _mei;
+    private readonly FakeSystemSettingsService _settings = new();
     private DateTime _now = Now;
 
     public FindQuestionBrieferTests()
@@ -51,7 +52,7 @@ public sealed class FindQuestionBrieferTests
 
     private AiBrief Brief(string sentence, string page = "records", ICurrentUser? user = null) =>
         new FindQuestionBriefer(user ?? FakeCurrentUser.ForUser(1), new HostScopedVisibility(_hosts, _visible.ToArray()), _groups, _users,
-                new UserDisplayNameService(new FakeSystemSettingsStore()), new FixedLocalClock(_now))
+                new UserDisplayNameService(new FakeSystemSettingsStore()), _settings, new FixedLocalClock(_now))
             .BriefAsync(new AskAiRequest { Mode = AiQuestionModes.Find, Page = page, Messages = { new ChatMessageDto { Role = "user", Content = sentence } } }, default)
             .GetAwaiter().GetResult();
 
@@ -109,6 +110,22 @@ public sealed class FindQuestionBrieferTests
         var find = Find("最近的紀錄", "{}", "audit");
         Assert.Equal("日期：最近 7 天（2026-12-17～2026-12-23）（預設）；登入成功與登出：隱藏（預設）", Show(find));
         Assert.Equal("from=2026-12-17&to=2026-12-23&excludeActions=login%2Clogout", find.Query);
+    }
+
+    /// <summary>站台設定不顯示的日風險等級，在依主機等檢視選不到；依問題檢視篩的是問題嚴重度，照帶</summary>
+    [Theory]
+    [InlineData("高,中", """{"view":"host","riskLevels":["低"]}""", "高,中", "低")]
+    [InlineData("高,中", """{"view":"detail","riskLevels":["高","低"]}""", "高", "低")]
+    [InlineData("高", """{"view":"date"}""", "高", null)]
+    [InlineData("高,中", """{"riskLevels":["低"]}""", "低", null)]
+    [InlineData(null, """{"view":"host","riskLevels":["低"]}""", "低", null)]
+    public void 站台不顯示的日風險等級不帶入並說明(string? shown, string reply, string expected, string? skipped)
+    {
+        _settings.VisibleDayRiskLevels = shown?.Split(',').ToHashSet();
+        var find = Find("看低風險", reply);
+
+        Assert.Equal(expected, QueryHelpers.ParseQuery(find.Query)["riskLevels"].ToString());
+        Assert.Equal(skipped is null ? Array.Empty<string>() : new[] { $"站台設定不顯示風險「{skipped}」的日子，已略過。" }, find.Notes);
     }
 
     /// <summary>查詢字串逐字固定；同一份檔案由 apply-conditions.behavior.mjs 套到兩頁，證明套用後的網址相同</summary>
@@ -628,7 +645,7 @@ public sealed class FindQuestionBrieferTests
     {
         var source = File.ReadAllText(Path.Combine(ConvergenceScan.FindRepoRoot(), "LogForesight.Web", "Extensions", "ServiceCollectionExtensions.cs"));
         Assert.Contains("services.AddScoped<IAiQuestionBriefer, FindQuestionBriefer>();", source);
-        var briefer = new FindQuestionBriefer(null!, null!, null!, null!, null!, null!);
+        var briefer = new FindQuestionBriefer(null!, null!, null!, null!, null!, null!, null!);
         Assert.Equal((AiQuestionModes.Find, null), (briefer.Mode, briefer.Page));
     }
 }

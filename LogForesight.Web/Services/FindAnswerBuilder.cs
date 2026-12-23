@@ -14,7 +14,11 @@ internal sealed record FindName(long Id, string Label, IReadOnlyList<string> Nam
 
 /// <summary>檢查回覆要用的純資料，備料當下以提問者的權限取好；不在裡面的主機、群組、帳號一律比對不到</summary>
 internal sealed record FindScope(
-    DateTime Today, IReadOnlyList<FindName> Hosts, IReadOnlyList<FindName> Groups, IReadOnlyList<FindName> Accounts, long SelfUserId);
+    DateTime Today, IReadOnlyList<FindName> Hosts, IReadOnlyList<FindName> Groups, IReadOnlyList<FindName> Accounts, long SelfUserId)
+{
+    /// <summary>站台設定要顯示的日風險等級；null＝全部</summary>
+    public IReadOnlySet<string>? DayRiskLevels { get; init; }
+}
 
 /// <summary>
 /// AI 的回覆 → 一組完整的查詢條件。AI 只負責理解句子；這裡逐項對照條件清單與可見範圍，
@@ -106,28 +110,26 @@ internal sealed class FindAnswerBuilder
         var groups = Match("groups", groupTerms.Except(ofHosts).ToList(), _scope.Groups, "個");
         if (ofHosts.Count > 0) Note($"已經指定主機，不另外列出{string.Concat(ofHosts.Select(term => $"「{Quote(term)}」"))}的其他主機。");
         if (hosts.All.Any() && groups.All.Any()) Note("主機和主機群組是任一符合就列出，不是兩個都要符合。");
-        var risks = Options("riskLevels");
-        var riskDefault = risks.Count == 0;
-        if (riskDefault) risks = _catalog.Field("riskLevels").Options.Where(o => RiskLevels.IsActionable(o.Code)).ToList();
-        AddOptions("riskLevels", risks, riskDefault);
-        var categories = Options("categories");
-        AddOptions("categories", categories);
         var statuses = Options("statuses");
-        AddOptions("statuses", statuses);
         var overdue = Flag("overdue") == true;
-        if (overdue) Add("overdue", "是");
         var unassigned = Flag("unassigned") == true;
-        if (unassigned) Add("unassigned", "是");
-        var eventId = EventId();
-        if (eventId is { } id) Add("eventId", id.ToString());
-        var source = Texts("source").FirstOrDefault();
-        if (source is not null) Add("source", Quote(source));
         var view = View(new[]
         {
             (RecordQuerySupport.Statuses, statuses.Count > 0),
             (RecordQuerySupport.Overdue, overdue),
             (RecordQuerySupport.Unassigned, unassigned)
         }.Where(c => c.Item2).Select(c => c.Item1).ToList());
+        var risks = Risks(view);
+        var categories = Options("categories");
+        AddOptions("categories", categories);
+        AddOptions("statuses", statuses);
+        if (overdue) Add("overdue", "是");
+        if (unassigned) Add("unassigned", "是");
+        var eventId = EventId();
+        if (eventId is { } id) Add("eventId", id.ToString());
+        var source = Texts("source").FirstOrDefault();
+        if (source is not null) Add("source", Quote(source));
+        Add("view", ViewLabel(view), isDefault: view == RecordView.ByIssue);
 
         // 參數名、順序與寫法同 records.js 的 buildQueryString，套用後網址才會逐字相同
         string Query(IEnumerable<long> hostIds, IEnumerable<long> groupIds) => QueryString(
@@ -149,6 +151,25 @@ internal sealed class FindAnswerBuilder
         return Query(hosts.Ids, groups.Ids);
     }
 
+    /// <summary>
+    /// 依問題檢視篩的是問題的嚴重度；其他檢視篩的是日風險等級，站台設定不顯示的等級在那裡選不到，帶過去會變成不限等級。
+    /// </summary>
+    private IReadOnlyList<FindOption> Risks(RecordView view)
+    {
+        var shown = view == RecordView.ByIssue ? null : _scope.DayRiskLevels;
+        bool IsShown(FindOption option) => shown is null || shown.Contains(option.Code);
+
+        var asked = Options("riskLevels");
+        var hidden = asked.Where(o => !IsShown(o)).Select(o => o.Label).ToList();
+        if (hidden.Count > 0) Note($"站台設定不顯示風險「{string.Join('、', hidden)}」的日子，已略過。");
+
+        var risks = asked.Where(IsShown).ToList();
+        var isDefault = risks.Count == 0;
+        if (isDefault) risks = _catalog.Field("riskLevels").Options.Where(o => RiskLevels.IsActionable(o.Code) && IsShown(o)).ToList();
+        AddOptions("riskLevels", risks, isDefault);
+        return risks;
+    }
+
     /// <summary>檢視方式：沒指定用該頁預設（依問題）；帶了那個檢視不支援的條件時，換成支援的並說明</summary>
     private RecordView View(IReadOnlyList<string> conditions)
     {
@@ -161,7 +182,6 @@ internal sealed class FindAnswerBuilder
             view = new[] { RecordView.ByIssue, RecordView.Detail }.First(v => conditions.All(c => RecordQuerySupport.Supports(v, c)));
             Note($"「{string.Join('、', blocked.Select(c => _catalog.Field(c).Label))}」在「{old}」檢視不能用，已改成「{ViewLabel(view)}」檢視。");
         }
-        Add("view", ViewLabel(view), isDefault: view == RecordView.ByIssue);
         return view;
     }
 

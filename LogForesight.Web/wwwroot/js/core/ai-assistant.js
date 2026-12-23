@@ -11,7 +11,7 @@ import { getAiAvailable } from './api.js';
 import { pollWhile } from './async-guards.js';
 import { button, icon, loadRunHint, toast } from './ui.js';
 import { roleText } from './elements.js';
-import { createConversationStore, pageThreadKey, FIND_KEY, MANUAL_KEY } from './ai-assistant-store.js';
+import { createConversationStore, pageThreadKey, sameConditions, FIND_KEY, MANUAL_KEY } from './ai-assistant-store.js';
 import { createQuestionRunner, newQuestionId } from './ai-assistant-question.js';
 import { focusHint, renderMessage, renderThinking } from './ai-assistant-messages.js';
 import { isReady, renderFind } from './ai-assistant-find.js';
@@ -122,9 +122,9 @@ function createShell(store, pageCode, capabilities, canFind) {
     const currentThread = () => store.get(threadKey(activeMode()));
     const turnsOf = thread => (thread?.messages ?? []).filter(m => m.role === 'user' && !m.failed).length;
 
-    /** 對照頁面目前的條件；有變才回 true */
+    /** 對照頁面目前的條件；有變才回 true。只能找資料的頁面也要比：帶入的條件還在不在畫面上會跟著變 */
     function syncPage() {
-        const nextKey = page.askPage ? pageThreadKey(pageCode, pageQuery()) : null;
+        const nextKey = page.askPage || page.applyQuery ? pageThreadKey(pageCode, pageQuery()) : null;
         const nextBlocked = blocked()?.message ?? null;
         if (nextKey === pageKey && nextBlocked === blockedText) return false;
         if (nextKey !== pageKey) {
@@ -365,7 +365,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     function appliedOf(message) {
         if (appliedHere.has(message)) return message.applied;
         const query = message.applied?.query ?? message.find.query;
-        const inPlace = query !== null && pageThreadKey(pageCode, query) === pageThreadKey(pageCode, pageQuery());
+        const inPlace = query !== null && sameConditions(query, pageQuery());
         return inPlace ? { ...message.applied, restored: false } : undefined;
     }
 
@@ -519,9 +519,10 @@ function createShell(store, pageCode, capabilities, canFind) {
         return list;
     }
 
+    /** 換條件只換「問這頁」的對話；看著其他分頁時（例如照步驟點篩選）留在讀到的地方 */
     function refresh(force = false) {
         const changed = syncPage();
-        if (changed || force) render({ stay: !changed });
+        if (changed || force) render({ stay: !changed || activeMode() !== 'page' });
     }
 
     // ── 事件 ─────────────────────────────────────────────────────────────

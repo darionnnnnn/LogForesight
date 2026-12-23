@@ -9558,5 +9558,235 @@
         "evalAssert": "return window.__sw.checked ? null : '按空白鍵沒有切換';"
       }
     ]
+  },
+  {
+    "name": "視窗焦點-規則草擬-決定覆蓋或保留後Esc仍會詢問",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "patchApi": {
+          "api/ai/status": {
+            "available": true,
+            "external": false
+          },
+          "api/rules/ai-draft": {
+            "failed": false,
+            "unavailable": false,
+            "plainExplanation": "磁碟讀寫出錯，資料可能讀不出來。",
+            "impact": "",
+            "likelyCauses": [],
+            "nextSteps": []
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "click": "#btn-new-rule"
+      },
+      {
+        "waitFor": "#rule-modal.show #rule-draft-run:not(.d-none)"
+      },
+      {
+        "type": [
+          "#rule-source",
+          "disk"
+        ]
+      },
+      {
+        "evalAssert": "const kb = document.getElementById('rule-kb'); if (!kb.classList.contains('show')) document.querySelector('[data-bs-target=\"#rule-kb\"], [href=\"#rule-kb\"]').click(); return null;"
+      },
+      {
+        "waitFor": "#rule-kb.show"
+      },
+      {
+        "type": [
+          "#rule-plain",
+          "自己寫的說明"
+        ]
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('AI 草擬說明')) { done(null); } else if (++n > 40) done('找不到「AI 草擬說明」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('保留原內容')) { setTimeout(() => { const m = document.querySelector('.modal.show'); done(m.contains(document.activeElement) ? null : '按「保留原內容」後焦點離開視窗，停在 ' + document.activeElement.tagName); }, 200); } else if (++n > 40) done('找不到「保留原內容」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('AI 草擬說明')) { done(null); } else if (++n > 40) done('找不到「AI 草擬說明」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('覆蓋')) { setTimeout(() => { const m = document.querySelector('.modal.show'); done(m.contains(document.activeElement) ? null : '按「覆蓋」後焦點離開視窗，停在 ' + document.activeElement.tagName); }, 200); } else if (++n > 40) done('找不到「覆蓋」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 300
+      },
+      {
+        "evalAssert": "return document.getElementById('rule-modal').textContent.includes('尚未儲存，要放棄嗎？') ? null : '按 Esc 沒有反應';"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-說明草稿-捨棄後Esc關得掉",
+    "role": "ui-handler",
+    "path": "fixture:work-order.ui-handler",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-content .btn-primary"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('回覆這張單')) { done(null); } else if (++n > 40) done('找不到「回覆這張單」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "type": [
+          ".modal.show textarea",
+          "先寫一半"
+        ]
+      },
+      {
+        "wait": 800
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-content .btn-primary"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('回覆這張單')) { done(null); } else if (++n > 40) done('找不到「回覆這張單」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "evalAssert": "window.__reply = window.__opener; return null;"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('捨棄')) { setTimeout(() => { const m = document.querySelector('.modal.show'); done(m.contains(document.activeElement) ? null : '按「捨棄」後焦點離開視窗，停在 ' + document.activeElement.tagName); }, 200); } else if (++n > 40) done('找不到「捨棄」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "evalAssert": "return document.querySelector('.modal.show textarea').value === '' ? null : '草稿沒有清掉';"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "if (document.querySelector('.modal.show')) return '按 Esc 沒有關閉視窗'; return document.activeElement === window.__reply ? null : '關閉後焦點沒有回到開啟它的按鈕，停在 ' + document.activeElement.tagName;"
+      }
+    ]
+  },
+  {
+    "name": "設定-載入失敗時出現別的訊息仍看得到重試",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      375,
+      768,
+      1280
+    ],
+    "allowStatus": [
+      500
+    ],
+    "allowConsole": [
+      "[load]"
+    ],
+    "steps": [
+      {
+        "waitFor": "#settings-save"
+      },
+      {
+        "faultApi": {
+          "fail": {
+            "/api/admin/settings": 500
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#settings-updated button"
+      },
+      {
+        "evalAssert": "document.getElementById('brand-reset').click(); return document.querySelector('#settings-save-status > *') ? null : '沒有顯示訊息';"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const retry = document.querySelector('#settings-updated button'); if (!retry.checkVisibility()) return '「重試」被藏起來了'; const r = retry.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 ? null : '「重試」跑出畫面外';"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-管理常用語-關閉後回覆視窗的Esc仍有作用",
+    "role": "ui-handler",
+    "path": "fixture:work-order.ui-handler",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-content .btn-primary"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('回覆這張單')) { done(null); } else if (++n > 40) done('找不到「回覆這張單」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('常用語')) { done(null); } else if (++n > 40) done('找不到「常用語」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return new Promise(done => { let n = 0; const go = () => { if (press('管理常用語…')) { done(null); } else if (++n > 40) done('找不到「管理常用語…」'); else setTimeout(go, 100); }; go(); });"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "return document.querySelectorAll('.modal.show').length === 2 ? null : '管理常用語沒有打開';"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const m = document.querySelector('.modal.show'); if (!m) return '回覆視窗也被關掉了'; return m.contains(document.activeElement) ? null : '關閉後焦點離開視窗，停在 ' + document.activeElement.tagName;"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "return document.querySelector('.modal.show') ? '回覆視窗按 Esc 沒有反應' : null;"
+      }
+    ]
   }
 ]

@@ -24,6 +24,16 @@ export function pageThreadKey(page, query) {
     return `page:${page}?${params}`;
 }
 
+/** 找到的是不是同一批資料：排序只影響呈現；多選的值由各頁依畫面上的順序寫回網址，不看先後 */
+export function sameConditions(a, b) {
+    const normalized = query => {
+        const params = new URLSearchParams(query);
+        for (const name of ['page', 'pageSize', 'sort', 'dir']) params.delete(name);
+        return [...params].map(([name, value]) => `${name}=${value.split(',').sort()}`).sort().join('&');
+    };
+    return normalized(a) === normalized(b);
+}
+
 /** 登入頁用：此時還不知道是誰，依前綴清掉所有人的對話 */
 export function clearAllConversations() {
     safeSession.removeByPrefix(PREFIX);

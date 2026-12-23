@@ -47,7 +47,7 @@ internal sealed class FindSentenceSet
         var asker = users.FindByAccount(root.GetProperty("asker").GetString()!)!;
 
         _briefer = new FindQuestionBriefer(FakeCurrentUser.ForUser(asker.UserId, Capability.ViewAudit), new AlwaysVisibleService(hosts), groups, users,
-            new UserDisplayNameService(new FakeSystemSettingsStore()),
+            new UserDisplayNameService(new FakeSystemSettingsStore()), new FakeSystemSettingsService(),
             new FixedLocalClock(DateTime.ParseExact(root.GetProperty("today").GetString()!, "yyyy-MM-dd", null).AddHours(9)));
     }
 

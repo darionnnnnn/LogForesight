@@ -4,7 +4,7 @@ using Xunit;
 
 namespace LogForesight.Tests;
 
-/// <summary>權限異動檢核：無法解析的列可就地展開原文，可解析的列沒有展開鈕。</summary>
+/// <summary>權限異動檢核：無法解析的列可就地展開原文，可解析的列沒有展開鈕；確認完一筆可以接著確認下一筆。</summary>
 public class PermissionUnparsedRawBehaviorTests
 {
     private static string FindRepoRoot()
@@ -19,7 +19,9 @@ public class PermissionUnparsedRawBehaviorTests
     [InlineData("unparsedRowHasToggleThatShowsRawText")]
     [InlineData("unparsedRowFallsBackToAlertTextThenNote")]
     [InlineData("parsedRowHasNoToggle")]
-    public void 無法解析列展開原文行為(string caseName)
+    [InlineData("confirmWorksAgainForNextRow")]
+    [InlineData("confirmButtonKeepsNextRowsText")]
+    public void 權限異動檢核頁的行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");
         var script = Path.Combine(scriptDir, "permission-unparsed-raw.behavior.mjs");
