@@ -287,6 +287,25 @@ const cases = {
         assert.equal(threads()[0].unread, false, '看到了就記下來，換頁後不再當成新的');
     },
 
+    // 照著回答的步驟一項項點篩選：換條件只換「問這頁」的對話，正在讀的操作說明不能跳走
+    async changingConditionsKeepsReadingPlace() {
+        const query = { value: 'view=issue' };
+        const page = await openPage({ register: recordsPage(query) });
+        page.open();
+        page.tab('問操作');
+        await askAndAnswer(page, '怎麼篩選');
+        page.messages.scrollHeight = 900;
+        page.messages.scrollTop = 120;
+        query.value = 'view=issue&risks=Low';
+        page.handle.refresh();
+        assert.equal(page.messages.scrollTop, 120);
+        page.tab('問這頁');
+        page.messages.scrollTop = 120;
+        query.value = 'view=issue&risks=High';
+        page.handle.refresh();
+        assert.equal(page.messages.scrollTop, 900, '對話換了一串，從最新的看起');
+    },
+
     // ── 對話保留 ─────────────────────────────────────────────────────────
 
     async pagingKeepsConversation() {
@@ -422,6 +441,24 @@ const cases = {
         assert.equal(first.input.disabled, false, '在等的那一題已在別頁取消，不再鎖住');
         await advance(30000);
         assert.equal(requestsTo(QUESTION).length, 0, '也不再查它的進度');
+    },
+
+    // 送出中就換頁再按「上一頁」：接著等的是同一題，送出的結果晚到不能把它取消
+    async backWhileSendingKeepsWaiting() {
+        for (const late of ['accept', 'lose']) {
+            const first = await openPage();
+            first.open();
+            const question = await first.ask(`晚到的是 ${late}`);
+            question.arrive();
+            await openPage({ script: 'hosts' });
+            await first.back();
+            question[late]();
+            await tick();
+            assert.deepEqual(requestsTo(QUESTION, 'DELETE'), [], `${late}：沒有人取消`);
+            server.progress[question.id] = { id: question.id, state: 'done', answer: { text: `${late} 等到了` } };
+            await advance(1500);
+            assert(textOf(first.messages).includes(`${late} 等到了`));
+        }
     },
 
     async loginPageClearsConversations() {
@@ -857,6 +894,42 @@ const cases = {
         await advance(500);
         back.messageButton('還原').click();
         assert.equal(query.value, 'risk=default', '還原的是這次帶入前的條件');
+    },
+
+    // 頁面會把多選的值改成畫面上的順序、加上排序與筆數再寫回網址：條件沒變，仍要還原得回去
+    async findStaysAppliedWhenOnlySortedOrReordered() {
+        const query = { value: 'from=&to=' };
+        const options = { register: recordsPage(query, { applyQuery: q => { query.value = q; } }) };
+        const page = await openPage(options);
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '改過哪些規則', found({ query: 'from=2026-12-14&actions=rule_create,rule_update', applied: [{ label: '動作', value: '新增規則、修改規則', isDefault: false }] }));
+        query.value = '?from=2026-12-14&actions=rule_update%2Crule_create&sort=hostCount&dir=asc&page=2&pageSize=50';
+        const reloaded = await openPage(options);
+        assert(textOf(reloaded.messages).includes('已帶入：動作 新增規則、修改規則'));
+        await advance(500);
+        reloaded.messageButton('還原').click();
+        assert.equal(query.value, 'from=&to=');
+
+        query.value = 'from=2026-12-14&actions=rule_create';
+        assert(textOf((await openPage(options)).messages).includes('會帶入'), '少了一個就是另一組條件');
+    },
+
+    // 稽核頁沒有「問這頁」，自己改了條件之後一樣要看得出面板上那一組已經不在畫面上
+    async findNoticesConditionsChangedByHand() {
+        const query = { value: 'from=2026-12-17' };
+        const options = { script: 'audit', register: { getQuery: () => query.value, applyQuery: q => { query.value = q; } } };
+        const page = await openPage(options);
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '昨天的登入失敗', found({ page: 'audit', query: 'actions=login_failed', applied: [{ label: '動作', value: '登入失敗', isDefault: false }] }));
+        const reloaded = await openPage(options);
+        assert(reloaded.messageButton('還原'), '前提：重新整理後條件還在畫面上');
+        query.value = 'actions=login_failed&userId=7';
+        reloaded.handle.refresh();
+        assert(textOf(reloaded.messages).includes('會帶入'));
+        assert.equal(reloaded.messageButton('還原'), null, '還原會蓋掉剛改的條件');
+        assert(reloaded.messageButton('帶入條件'));
     },
 
     async findElsewhereGivesLink() {

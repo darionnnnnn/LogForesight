@@ -66,6 +66,7 @@ function makeAudit() {
         let sort = { key: 'occurredAt', dir: 'desc' };
         let lastResult = null;
         const searchGuard = createSeqGuard();
+        const aiPage = null;
         const document = { getElementById: () => ({ value: '', selectedOptions: [] }) };
         const history = { replaceState() {} };
         const conditionParams = () => new URLSearchParams();

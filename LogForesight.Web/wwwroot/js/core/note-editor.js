@@ -156,6 +156,12 @@ export function attachNoteEditor(textarea, { draftKey, maxLength = 1000, ai, reu
         notice = null;
     }
 
+    /** 按了提示裡的按鈕：按鈕隨提示消失，焦點不移到說明欄的話，在視窗裡按 Esc 沒有作用 */
+    function dismissNotice() {
+        removeNotice();
+        textarea.focus();
+    }
+
     /** 程式帶入文字：走 input 事件讓呼叫端的監聽（表單暫存、清紅框）一併更新，草稿立即寫入 */
     function setValue(text) {
         textarea.value = text ?? '';
@@ -180,7 +186,7 @@ export function attachNoteEditor(textarea, { draftKey, maxLength = 1000, ai, reu
             textarea.dispatchEvent(new Event('input', { bubbles: true }));
             // 捨棄＝清空說明欄；setValue 以空值寫入即刪除草稿鍵
             showNotice(['已還原未送出的草稿', inlineAction('捨棄', () => {
-                removeNotice();
+                dismissNotice();
                 setValue('');
             })]);
             return;
@@ -197,11 +203,11 @@ export function attachNoteEditor(textarea, { draftKey, maxLength = 1000, ai, reu
                     confirmVariant: 'primary'
                 });
                 if (!confirmed) return;
-                removeNotice();
+                dismissNotice();
                 setValue(draft);
             }),
             inlineAction('捨棄', () => {
-                removeNotice();
+                dismissNotice();
                 clearDraft();
             })
         ]);
@@ -261,14 +267,14 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         const key = issueKey();
         if (!key) return;
         hint.textContent = '';
-        link.disabled = true;
+        const restore = withBusy(link);
         let found = null;
         try {
             found = await api.get(`/api/handling/last-note?${new URLSearchParams({ issueKey: key })}`);
         } catch {
             return;   // 錯誤訊息已由 api.js 顯示
         } finally {
-            link.disabled = false;
+            restore();
         }
         if (!found || !found.note) {
             hint.textContent = '此問題還沒有其他人寫過說明';
@@ -383,7 +389,10 @@ function attachPhraseMenu(textarea, leftTools, setValue) {
         const hr = document.createElement('hr');
         hr.className = 'dropdown-divider';
         divider.appendChild(hr);
-        items.push(divider, menuItem('管理常用語…', () => openPhraseManager(data)));
+        items.push(divider, menuItem('管理常用語…', () => {
+            toggle.focus();   // 視窗關閉時焦點回到開啟者，而選單項那時已經隱藏（同 row-menu.js）
+            openPhraseManager(data);
+        }));
         menu.replaceChildren(...items);
     }
 
@@ -425,7 +434,7 @@ function openPhraseManager(data) {
     body.append(label, input);
 
     async function submit(list) {
-        save.disabled = reset.disabled = true;
+        const restores = [save, reset].map(b => withBusy(b));
         try {
             const result = await api.put('/api/me/note-phrases', { phrases: list });
             phrasesPromise = Promise.resolve(result);
@@ -434,7 +443,7 @@ function openPhraseManager(data) {
         } catch {
             // 驗證失敗（超過條數或字數）的訊息已由 api.js 顯示，留在 modal 讓使用者修改
         } finally {
-            save.disabled = reset.disabled = false;
+            for (const restore of restores) restore();
         }
     }
 
@@ -550,6 +559,7 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
             const original = undoText;
             resetUndo();
             setValue(original);
+            textarea.focus();   // 「復原」已經不在了
         });
         showMessage(result.truncated ? '已整理，請檢查後再送出（內容過長已截斷）' : '已整理，請檢查後再送出', undo);
     });

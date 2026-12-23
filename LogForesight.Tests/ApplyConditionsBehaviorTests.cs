@@ -16,6 +16,7 @@ public sealed class ApplyConditionsBehaviorTests
     [InlineData("recordsOpensMoreFiltersWhenApplied")]
     [InlineData("auditApplyShowsHiddenActions")]
     [InlineData("auditSecondApplyLeavesNothingBehind")]
+    [InlineData("auditTellsAssistantTheNewConditions")]
     [InlineData("auditReloadKeepsConditions")]
     [InlineData("auditReloadKeepsUnlimitedDates")]
     [InlineData("auditAccountCanBeClearedAndListsInactive")]

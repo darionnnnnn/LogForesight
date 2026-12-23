@@ -690,19 +690,20 @@ function priorHandlingTrigger(issue) {
     trigger.addEventListener('click', async event => {
         event.stopPropagation();
         const restore = withBusy(trigger, '載入中');
+        let history;
         try {
-            const history = await api.get(
+            history = await api.get(
                 `/api/records/${hostId}/${date}/handling/issue-history?issueKey=${encodeURIComponent(issue.issueKey)}`);
-            showDetailModal({
-                title: `先前處理（${issue.sourceEventLabel}）`,
-                body: issueHistoryBody(history),
-                size: 'modal-lg'
-            });
         } catch {
-            // 錯誤已由 api.js 顯示
+            return;   // 錯誤已由 api.js 顯示
         } finally {
-            restore();
+            restore();   // 先還原再開視窗：停用中的按鈕留不住焦點，視窗關閉後就回不來
         }
+        showDetailModal({
+            title: `先前處理（${issue.sourceEventLabel}）`,
+            body: issueHistoryBody(history),
+            size: 'modal-lg'
+        });
     });
 
     return trigger;

@@ -27,12 +27,13 @@ let sort = { key: 'occurredAt', dir: 'desc' };   // 稽核頁原本恆為新到�
 let lastResult = null;
 let accounts = [];         // 帳號條件的選項；讀不到時為空，網址帶入的帳號仍以編號顯示
 const searchGuard = createSeqGuard();   // 連點篩選／換頁時，慢的舊回應不得蓋掉新結果
+let aiPage;
 
 async function init() {
     await Promise.all([loadActionOptions(), loadAccounts()]);
     applyUrlToForm();
     // 條件的選項到齊才開放由對話帶入
-    registerAiPage({ getQuery: () => location.search, applyQuery });
+    aiPage = registerAiPage({ getQuery: () => location.search, applyQuery });
     await search();
 }
 
@@ -215,6 +216,7 @@ async function search() {
     if (sort.dir === 'asc') urlParams.set('dir', 'asc');
     if (currentPage > 1) urlParams.set('page', String(currentPage));
     history.replaceState(null, '', `?${urlParams}`);
+    aiPage?.refresh();
 
     params.set('dir', sort.dir);
     params.set('page', String(currentPage));

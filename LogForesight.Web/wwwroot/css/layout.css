@@ -525,9 +525,9 @@
     border-top: 1px solid var(--lf-border);
 }
 
-/* 手機與平板寬度放不下三樣：有儲存結果時只留儲存鈕與結果 */
+/* 手機與平板寬度放不下三樣：有儲存結果時只留儲存鈕與結果；載入失敗的「重試」也畫在同一處，不能藏 */
 @media (max-width: 991.98px) {
-    .lf-settings-footer:has(.lf-status-note) > .lf-text-meta { display: none; }
+    .lf-settings-footer:has(.lf-status-note) > .lf-text-meta:not(:has(button)) { display: none; }
 }
 
 /* ── 詳情頁頁首卡（風險日／主機／使用者／交辦單共用；docs/DESIGN-SYSTEM.md §8.5）──────

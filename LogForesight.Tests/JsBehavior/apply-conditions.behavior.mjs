@@ -160,6 +160,7 @@ async function openAudit(search, { failUsers = false } = {}) {
             return { items: [], total: 0 };
         }
     };
+    const told = [];   // 每次通知對話時，網址上的條件
     const format = await load('core', 'format.js');
     const { compareText } = await load('core', 'collation.js');
     const page = runPage('audit.js', {
@@ -167,12 +168,13 @@ async function openAudit(search, { failUsers = false } = {}) {
         createSeqGuard: (await load('core', 'async-guards.js')).createSeqGuard,
         searchableUserSelect: new Function('document', 'formatUserName', 'compareText',
             `${extract(read('core', 'ui.js'), 'export function searchableUserSelect(')}\nreturn searchableUserSelect;`)(document, format.formatUserName, compareText),
-        showRangeProblem: () => null, loadPageSize: () => 20, guardLoad: (_c, fn) => fn()
+        showRangeProblem: () => null, loadPageSize: () => 20, guardLoad: (_c, fn) => fn(),
+        registerAiPage: ({ getQuery }) => ({ refresh() { told.push(getQuery()); } })
     }, { document, ...bar }, 'applyQuery, search');
     await settle();
 
     return {
-        page, queries, location: bar.location, get,
+        page, queries, location: bar.location, get, told,
         account: () => document.getElementById('audit-account'),
         form: () => ({
             from: get('audit-from').value, to: get('audit-to').value, result: get('audit-result').value,
@@ -305,6 +307,15 @@ const cases = {
         await p.page.applyQuery('from=2026-12-10&to=2026-12-11&excludeActions=login%2Clogout');
         assert.deepEqual(p.form(), { from: '2026-12-10', to: '2026-12-11', result: '', userId: '', hideLogins: true, actions: [] });
         assertUrlMatchesQuery(p);
+    },
+
+    // 自己改條件再查詢：詢問 AI 的面板要知道畫面上的條件已經不同
+    async auditTellsAssistantTheNewConditions() {
+        const p = await openAudit('');
+        p.get('audit-result').value = 'Denied';
+        await p.page.search();
+        assert.equal(p.told.at(-1), p.location.search);
+        assert(p.location.search.includes('result=Denied'));
     },
 
     // 重新整理＝用網址列當下的內容再開一次頁

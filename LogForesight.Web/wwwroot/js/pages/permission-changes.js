@@ -1066,15 +1066,16 @@ confirmForm.addEventListener('submit', async event => {
             status: pendingConfirm.targetStatus,
             note: note || null
         });
-
-        selectedChanges.delete(pendingConfirm.change.changeId);
-
-        toast(pendingConfirm.targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑', 'success');
-        modal.hide();
-        await reload();
     } catch {
-        restore();
+        return;   // 錯誤已由 api.js 顯示
+    } finally {
+        restore();   // 下一筆用的是同一顆按鈕；等清單重載完才還原，會蓋掉下一筆已換上的文字
     }
+
+    selectedChanges.delete(pendingConfirm.change.changeId);
+    toast(pendingConfirm.targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑', 'success');
+    modal.hide();
+    await reload();
 });
 
 /**

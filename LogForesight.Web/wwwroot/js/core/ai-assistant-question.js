@@ -74,17 +74,19 @@ export function createQuestionRunner({ onProgress, onAnswer, onFailure }) {
         async ask(body) {
             const seq = stop();
             currentId = body.id;
+            // 換頁後按「上一頁」回來，已由 resume 接著等同一題：這時送出的結果才到，不能把它取消
+            const resumed = () => !guard.isCurrent(seq) && currentId === body.id;
             let question;
             try {
                 question = await api.post('/api/ai/questions', body, { silent: true });
             } catch (error) {
                 // 沒有拿到伺服器的答覆，但它可能已經收下這題：不取消的話，重送會被「還有一題在處理中」擋下
-                if (!error?.status) discard(body.id);
+                if (!error?.status && !resumed()) discard(body.id);
                 if (guard.isCurrent(seq)) finish(() => onFailure(error?.message || BUSY_TEXT));
                 return;
             }
             if (!guard.isCurrent(seq)) {
-                discard(body.id);   // 取消比送出先到伺服器時，這裡再取消一次，不占名額
+                if (!resumed()) discard(body.id);   // 取消比送出先到伺服器時，這裡再取消一次，不占名額
                 return;
             }
             if (advance(question)) watch(seq, body.id);
