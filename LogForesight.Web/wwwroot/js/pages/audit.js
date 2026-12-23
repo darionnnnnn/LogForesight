@@ -12,6 +12,8 @@ import { createSeqGuard } from '../core/async-guards.js';
 import { showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { disclosure, roleText } from '../core/elements.js';
 import { compareText } from '../core/collation.js';
+import { watchChanges } from '../core/motion.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 
 const RESULT_META = {
     ok: { text: '成功', variant: 'light' },
@@ -29,6 +31,8 @@ const searchGuard = createSeqGuard();   // 連點篩選／換頁時，慢的舊�
 async function init() {
     await Promise.all([loadActionOptions(), loadAccounts()]);
     applyUrlToForm();
+    // 條件的選項到齊才開放由對話帶入
+    registerAiPage({ getQuery: () => location.search, applyQuery });
     await search();
 }
 
@@ -86,8 +90,10 @@ function conditionParams() {
  * 以查詢字串（不含問號，參數名與本頁網址相同）整組取代目前的條件並重新查詢；空字串＝回到預設檢視。
  */
 export function applyQuery(query) {
+    const flashChanges = watchChanges(document.querySelectorAll('#audit-filter > div'));
     history.replaceState(null, '', query ? `?${query}` : location.pathname);
     applyUrlToForm();
+    flashChanges();
     return reload();
 }
 

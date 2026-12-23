@@ -252,11 +252,24 @@ const cases = {
         assert.equal(requestsTo(QUESTION).length, 1, '拿到回答後不再查');
     },
 
+    async leavingBeforeResponseStillGetsAnswer() {
+        const first = await openPage({ register: recordsPage() });
+        first.open();
+        (await first.ask('哪一個最嚴重')).arrive();   // 伺服器收到了，回應還沒回來就換頁
+        const second = await openPage({ script: 'hosts' });
+        await advance(1500);
+        assert(!second.messageButton('重送'));
+        server.progress.q1 = { id: 'q1', state: 'done', answer: { text: '主機甲最嚴重' } };
+        await advance(1500);
+        assert(textOf(second.messages).includes('主機甲最嚴重'));
+    },
+
     async undeliveredQuestionCanBeResent() {
         const first = await openPage({ register: recordsPage() });
         first.open();
-        await first.ask('哪一個最嚴重');   // 伺服器還沒回編號就換頁
+        await first.ask('哪一個最嚴重');   // 還沒送到伺服器就換頁
         const second = await openPage({ script: 'hosts' });
+        await advance(1500);
         assert(textOf(second.messages).includes('請重送'));
         second.messageButton('重送').click();
         await tick();
@@ -496,7 +509,7 @@ const cases = {
         page.cancel.click();
         question.accept();
         await tick();
-        assert.deepEqual(requestsTo(QUESTION, 'DELETE').map(r => r.url), ['/api/ai/questions/q1'], '晚到的編號也要取消，不佔名額');
+        assert.deepEqual(requestsTo(QUESTION, 'DELETE').map(r => r.url), ['/api/ai/questions/q1', '/api/ai/questions/q1'], '立刻取消；取消先到伺服器時，回應回來再取消一次，不佔名額');
         await advance(30000);
         assert.equal(requestsTo(QUESTION).length, 0);
     },
@@ -596,11 +609,12 @@ const cases = {
         const page = await openPage({ register: recordsPage(query, { applyQuery: async q => { applied.push(q); query.value = q; } }) });
         page.open();
         page.tab('找資料');
-        const find = { page: 'records', query: '?riskLevels=高&from=2026-12-14', conditions: [{ label: '風險', value: '高' }, { label: '狀態', value: '待處理', isDefault: true }], notes: ['今天的資料要等夜間分析後才看得到'] };
-        const question = await askAndAnswer(page, '上週高風險', { text: '', find });
+        const find = { page: 'records', query: '?riskLevels=高&from=2026-12-14', applied: [{ label: '風險', value: '高' }, { label: '狀態', value: '待處理', isDefault: true }], notes: ['今天的資料要等夜間分析後才看得到'] };
+        const question = await askAndAnswer(page, '上週高風險', { text: '文字版的條件', find });
         assert.equal(question.body.mode, 'find');
         assert.deepEqual(applied, ['riskLevels=高&from=2026-12-14'], '直接套用整組條件');
         const text = textOf(page.messages);
+        assert(!text.includes('文字版的條件'), '同樣的內容不顯示兩次');
         assert(text.includes('已帶入：') && text.includes('風險 高') && text.includes('狀態 待處理（預設）') && text.includes('夜間分析'));
         page.messageButton('還原').click();
         await tick();
@@ -615,8 +629,9 @@ const cases = {
         const page = await openPage({ register: recordsPage(undefined, { applyQuery: async q => { applied.push(q); } }) });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, 'WEB 的問題', { text: '', find: { page: 'records', query: null, options: [{ label: 'WEB01', query: 'hostIds=1' }, { label: '全部', query: 'hostIds=1,2' }] } });
+        await askAndAnswer(page, 'WEB 的問題', { text: '', find: { page: 'records', query: null, choiceNote: '「WEB」有 2 台，請選一個：', choices: [{ label: 'WEB01', query: 'hostIds=1' }, { label: '全部', query: 'hostIds=1,2' }] } });
         assert.deepEqual(applied, [], '要先選，不直接套用');
+        assert(textOf(page.messages).includes('「WEB」有 2 台，請選一個：'));
         page.messageButton('全部').click();
         await tick();
         assert.deepEqual(applied, ['hostIds=1,2']);
@@ -627,7 +642,7 @@ const cases = {
         const page = await openPage({ script: 'dashboard', base: '' });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, '某人上週做了什麼', { text: '', find: { page: 'audit', query: 'userId=3', conditions: [] } });
+        await askAndAnswer(page, '某人上週做了什麼', { text: '', find: { page: 'audit', query: 'userId=3', applied: [] } });
         assert.deepEqual(page.links().map(a => [textOf(a), a.href]), [['開啟稽核紀錄', '/audit?userId=3']]);
         assert.equal(page.messageButton('還原'), null);
     },
@@ -637,7 +652,7 @@ const cases = {
         const page = await openPage({ register: recordsPage(undefined, { applyQuery: async () => { if (fail) throw new Error('x'); } }) });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, '上週高風險', { text: '', find: { page: 'records', query: 'a=1', conditions: [] } });
+        await askAndAnswer(page, '上週高風險', { text: '', find: { page: 'records', query: 'a=1', applied: [] } });
         assert(textOf(page.messages).includes('沒有帶入成功'));
         fail = false;
         page.messageButton('帶入條件').click();

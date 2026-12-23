@@ -89,7 +89,7 @@ async function openAudit(query) {
     const init = new Function('api', 'document', 'location', 'createSeqGuard', 'showRangeProblem', 'renderLoading', 'render',
         'loadActionOptions', 'updateDeniedButtonState', 'toLocalDateString', `
         const history = { replaceState() {} };
-        const loadAccounts = async () => {}, renderAccountFilter = () => {}, accountValue = () => '';
+        const loadAccounts = async () => {}, renderAccountFilter = () => {}, accountValue = () => '', registerAiPage = () => {}, applyQuery = () => {};
         ${source.match(/^const (HIDDEN_LOGIN_ACTIONS|CONDITION_PARAMS) = .*;$/gm).join('\n')}
         let currentPage = 1, pageSize = 20, lastResult = null;
         let sort = { key: 'occurredAt', dir: 'desc' };

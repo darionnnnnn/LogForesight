@@ -29,7 +29,7 @@ function runPage(file, provided, { document, location, history }, exposed) {
         .flatMap(m => m[1].split(',').map(n => n.trim()).filter(Boolean));
     const body = source.replace(/^import [\s\S]*?;$/gm, '').replace(/^export /gm, '');
     const names = ['document', 'location', 'history', ...imports];
-    const values = [document, location, history, ...imports.map(n => provided[n] ?? (() => ({ classList: { add() { } }, append() { } })))];
+    const values = [document, location, history, ...imports.map(n => provided[n] ?? (n === 'watchChanges' ? () => () => { } : () => ({ classList: { add() { } }, append() { } })))];
     return new Function(...names, `${body}\nreturn { ${exposed} };`)(...values);
 }
 
@@ -74,6 +74,7 @@ async function openRecords(search, { hosts = {}, holdHosts = null } = {}) {
         addEventListener() { },
         getElementById: get,
         querySelectorAll(selector) {
+            if (selector.startsWith('.lf-toolbar__field')) return [];   // 只供閃動，另由 motion.behavior.mjs 驗
             const m = /^#([\w-]+) (?:\[data-([\w-]+)\](\.active)?|button)$/.exec(selector);
             assert(m, `未支援的選擇器：${selector}`);
             return get(m[1]).children.filter(b => (!m[2] || m[2] in b.dataset) && (!m[3] || b.classList.contains('active')));
@@ -140,7 +141,8 @@ async function openAudit(search, { failUsers = false } = {}) {
         getElementById(id) {
             // 帳號選單由頁面建立並掛進欄位，要從樹上找
             return id === 'audit-account' ? get('audit-account-field').find(n => n.id === id) : get(id);
-        }
+        },
+        querySelectorAll: () => []   // 只供閃動，另由 motion.behavior.mjs 驗
     };
     globalThis.document = document;
 

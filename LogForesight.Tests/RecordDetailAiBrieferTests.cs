@@ -263,6 +263,17 @@ public sealed class RecordDetailAiBrieferTests : IDisposable
     }
 
     [Fact]
+    public async Task 指定的焦點不在當天清單上_忽略並改用預設()
+    {
+        var brief = await Briefer().BriefAsync(Request("整天怎麼樣", "System|nope|1|1"), CancellationToken.None);
+
+        var answer = brief.ToAnswer("x");
+        Assert.Equal(ChatFocusResolver.SourceDefault, answer.FocusSource);
+        Assert.Equal(2, answer.Focus!.Count);
+        Assert.DoesNotContain(answer.Focus, x => x.IssueKey == "System|nope|1|1");
+    }
+
+    [Fact]
     public async Task 第二輪不再查現場事件()
     {
         var request = Request("這個嚴重嗎", _key4625);

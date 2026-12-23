@@ -14,11 +14,17 @@ const MAX_CHECK_FAILURES = 8;   // 連不上超過伺服器保留的時間，再
 const BUSY_TEXT = 'AI 目前忙碌或無法回應，稍後再試。';
 const LOST_TEXT = '這題沒有等到回覆，請重送。';
 
+/** 題號由前端產生：回應還沒回來就換頁，下一頁照樣查得到這一題 */
+export function newQuestionId() {
+    // randomUUID 只有 https 才有，內網站台多半是 http
+    return [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /**
- * onAccepted(id)：伺服器收下；onProgress(dto)：排隊或回答中；onAnswer(answer)、onFailure(message)：結束，各題恰好一次。
+ * onProgress(dto)：排隊或回答中；onAnswer(answer)、onFailure(message)：結束，各題恰好一次。
  * 取消或改問下一題之後，先前那一題的回應一律丟棄。
  */
-export function createQuestionRunner({ onAccepted, onProgress, onAnswer, onFailure }) {
+export function createQuestionRunner({ onProgress, onAnswer, onFailure }) {
     const guard = createSeqGuard();
     let polling = null;
     let currentId = null;
@@ -64,8 +70,10 @@ export function createQuestionRunner({ onAccepted, onProgress, onAnswer, onFailu
     }
 
     return {
+        /** body.id 用 {@link newQuestionId} 產生 */
         async ask(body) {
             const seq = stop();
+            currentId = body.id;
             let question;
             try {
                 question = await api.post('/api/ai/questions', body, { silent: true });
@@ -74,11 +82,10 @@ export function createQuestionRunner({ onAccepted, onProgress, onAnswer, onFailu
                 return;
             }
             if (!guard.isCurrent(seq)) {
-                if (question?.id) discard(question.id);
+                discard(body.id);   // 取消比送出先到伺服器時，這裡再取消一次，不占名額
                 return;
             }
-            onAccepted(question.id);
-            if (advance(question)) watch(seq, question.id);
+            if (advance(question)) watch(seq, body.id);
         },
         /** 換頁後接著等同一題 */
         resume(id) {

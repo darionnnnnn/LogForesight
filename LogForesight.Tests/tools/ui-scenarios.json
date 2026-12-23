@@ -6056,7 +6056,7 @@
   {"reload":true},
   {"waitFor":".lf-ai__toggle"},
   {"waitFor":".lf-side-rail__btn"},
-  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); window.scrollTo(0, 0); const rail = $('.lf-side-rail'); return hit(rect(rail), rect(toggle)) ? '側軌與圖示重疊' : null;"}
+  {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); const rail = $('.lf-side-rail'); return (async () => { $('.lf-detail-layout').scrollIntoView(); await wait(200); const box = $('.lf-content'); box.scrollTop += 200; window.scrollBy(0, 200); await wait(200); if (rect(rail).top > 120) return '側軌沒有貼住視窗頂端，量不到：' + Math.round(rect(rail).top); return hit(rect(rail), rect(toggle)) ? '側軌與圖示重疊' : null; })();"}
  ]},
  {"name":"詢問AI-提示訊息避讓","role":"ui-admin","path":"/records","widths":[375,768,1280,1920],"steps":[
   {"waitFor":".lf-ai__toggle"},
@@ -6686,6 +6686,80 @@
       },
       {
         "evalAssert": "const modal = document.getElementById('rule-modal'); if (document.getElementById('rule-plain').value !== '我自己寫的說明') return '沒確認前欄位就變了'; if (document.querySelectorAll('.modal.show').length !== 1) return '確認不可疊開第二個視窗'; if (![...modal.querySelectorAll('#rule-draft-panel button')].some(b => b.textContent.trim() === '覆蓋')) return '缺少覆蓋按鈕'; const body = modal.querySelector('.modal-body'); if (body.scrollWidth > body.clientWidth + 1) return '視窗內容有橫向溢出'; [...modal.querySelectorAll('#rule-draft-panel button')].find(b => b.textContent.trim() === '覆蓋').click(); return document.getElementById('rule-plain').value.startsWith('磁碟讀寫出錯') ? null : '按覆蓋後沒有換成草稿';"
+      }
+    ]
+  },
+  {
+    "name": "找資料-問題查詢-帶入與還原",
+    "role": "ui-admin",
+    "allowConsole": [
+      "connect-src"
+    ],
+    "path": "/records",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const input = $('#lf-ai-input'); return (async () => { await fetch('http://127.0.0.1:8080/__fake/config', { method: 'POST', body: JSON.stringify({ replies: [{ match: '還沒處理的磁碟', content: '{\"dates\":\"last_week\",\"statuses\":[\"open\"],\"categories\":[\"Storage\"]}' }] }) }); const before = location.search; $('.lf-ai__toggle').click(); await wait(300); [...document.querySelectorAll('.lf-ai__tabs .btn')].find(b => b.textContent === '找資料').click(); input.value = '上週還沒處理的磁碟問題'; input.dispatchEvent(new Event('input', { bubbles: true })); let flashed = 0; const watch = setInterval(() => { flashed = Math.max(flashed, document.querySelectorAll('.lf-toolbar .lf-focus-flash').length); }, 50); $('.lf-ai__form .btn-primary').click(); for (let i = 0; i < 40 && !$('.lf-ai__conditions'); i++) await wait(250); clearInterval(watch); await fetch('http://127.0.0.1:8080/__fake/reset', { method: 'POST' }); const text = $('.lf-ai__messages').textContent; if (!text.includes('已帶入：')) return '10 秒內沒有帶入：' + text.slice(0, 160); const q = new URLSearchParams(location.search); if (q.get('categories') !== 'Storage' || q.get('statuses') !== 'open' || !q.get('from')) return '網址沒有帶到條件：' + location.search; const on = id => [...document.querySelectorAll('#' + id + ' .active')].map(b => b.textContent.trim()).join(); if (on('filter-category-chips') !== '儲存裝置' || on('filter-status-chips') !== '未處理') return '表單與網址不一致'; if (flashed < 3) return '被改的條件應各閃一下，只有 ' + flashed; window.__find = { before }; return null; })();"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { [...document.querySelectorAll('.lf-ai__messages .btn')].find(b => b.textContent.includes('還原')).click(); await wait(1200); const same = location.search === window.__find.before; Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return same ? null : '還原後網址不同：' + window.__find.before + ' → ' + location.search; })();"
+      }
+    ]
+  },
+  {
+    "name": "找資料-稽核-帶入帳號與日期",
+    "role": "ui-admin",
+    "allowConsole": [
+      "connect-src"
+    ],
+    "path": "/audit",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const input = $('#lf-ai-input'); return (async () => { const accounts = [...$('#audit-account').options].filter(o => o.value).map(o => o.textContent); const name = accounts.find(a => a.includes('管理員')) ?? accounts[0]; const short = name.split(/[（(]/)[0].trim(); await fetch('http://127.0.0.1:8080/__fake/config', { method: 'POST', body: JSON.stringify({ replies: [{ match: '最近做了什麼', content: JSON.stringify({ dates: 'last_7_days', account: short }) }] }) }); $('.lf-ai__toggle').click(); await wait(300); [...document.querySelectorAll('.lf-ai__tabs .btn')].find(b => b.textContent === '找資料').click(); input.value = short + '最近做了什麼'; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); const done = () => $('.lf-ai__conditions') || $('.lf-ai__choices') || $('.lf-ai__message .lf-note, .lf-ai__bubble .lf-text-meta'); for (let i = 0; i < 40 && !done(); i++) await wait(250); await fetch('http://127.0.0.1:8080/__fake/reset', { method: 'POST' }); if (!new URLSearchParams(location.search).get('userId')) return '沒有帶入帳號（' + short + '）：' + $('.lf-ai__messages').textContent.slice(0, 200) + location.search; return $('#audit-account').value === new URLSearchParams(location.search).get('userId') ? null : '帳號欄與網址不一致'; })();"
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "const id = new URLSearchParams(location.search).get('userId'); const same = id && document.querySelector('#audit-account').value === id; Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return same ? null : '重新整理後帳號條件不見了';"
       }
     ]
   }

@@ -14,16 +14,17 @@ const TARGETS = {
 const asList = value => (Array.isArray(value) ? value : value ? [value] : []);
 const asQuery = value => (typeof value === 'string' ? value.replace(/^\?/, '') : null);
 
-/** answer.find → { page, query, conditions, notes, options }；沒有這個欄位回 null */
+/** answer.find（後端 AiFindDto）→ { page, query, conditions, notes, options, optionsNote }；沒有這個欄位回 null */
 export function readFind(answer) {
     const find = answer?.find;
     if (!find) return null;
     return {
         page: find.page ?? '',
         query: asQuery(find.query),
-        conditions: asList(find.conditions).map(c => ({ label: c.label, value: c.value, isDefault: c.isDefault === true })),
+        conditions: asList(find.applied).map(c => ({ label: c.label, value: c.value, isDefault: c.isDefault === true })),
         notes: asList(find.notes),
-        options: asList(find.options).map(o => ({ label: o.label, query: asQuery(o.query) ?? '' }))
+        options: asList(find.choices).map(o => ({ label: o.label, query: asQuery(o.query) ?? '' })),
+        optionsNote: find.choiceNote ?? ''
     };
 }
 
@@ -60,7 +61,7 @@ export function renderFind(find, { applied, apply, restore } = {}) {
             const list = document.createElement('div');
             list.className = 'lf-ai__choices';
             list.append(...find.options.map(option => go(option.label, option.query)).filter(Boolean));
-            nodes.push(roleText('lf-text-meta', '符合的不只一個，請選一個：'), list);
+            nodes.push(roleText('lf-text-meta', find.optionsNote), list);
         } else if (find.query !== null) {
             nodes.push(go(apply ? '帶入條件' : `開啟${target?.name ?? ''}`, find.query));
         }

@@ -59,6 +59,20 @@ export function fadeIn(target) {
     };
 }
 
+/** 欄位目前的內容：輸入值、勾選、選取的選項、點亮的標籤 */
+function contentOf(field) {
+    const values = [...field.querySelectorAll('input, select')].map(control =>
+        (control.type === 'checkbox' ? control.checked : [...(control.selectedOptions ?? [control])].map(o => o.value)));
+    const marks = [...field.querySelectorAll('.active, .lf-badge')].map(mark => mark.textContent.trim());
+    return JSON.stringify([values, marks]);
+}
+
+/** 先記下各欄位的內容；之後呼叫回傳的函式，內容變了的欄位各閃一下。整組改條件時用，讓人看得出改了哪幾個 */
+export function watchChanges(fields) {
+    const before = [...fields].map(field => [field, contentOf(field)]);
+    return () => before.filter(([field, content]) => contentOf(field) !== content).forEach(([field]) => flash(field));
+}
+
 export function flash(target) {
     if (!target) return;
     target.classList.add(FLASH_CLASS);

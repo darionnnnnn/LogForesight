@@ -12,7 +12,7 @@ import { pollWhile } from './async-guards.js';
 import { button, icon, loadRunHint, toast } from './ui.js';
 import { roleText } from './elements.js';
 import { createConversationStore, pageThreadKey, FIND_KEY, MANUAL_KEY } from './ai-assistant-store.js';
-import { createQuestionRunner } from './ai-assistant-question.js';
+import { createQuestionRunner, newQuestionId } from './ai-assistant-question.js';
 import { focusHint, renderMessage, renderThinking } from './ai-assistant-messages.js';
 import { isReady, readFind, renderFind } from './ai-assistant-find.js';
 
@@ -96,7 +96,6 @@ function createShell(store, pageCode) {
     const earlierKeys = new Set(state.threads.filter(t => t.mode === 'page' && (t.unread || t.key === state.pending?.key)).map(t => t.key));
 
     const runner = createQuestionRunner({
-        onAccepted: id => { state.pending.id = id; store.save(); },
         onProgress: question => setStage(question.state === 'queued' ? `排在第 ${question.position} 位` : 'AI 回答中'),
         onAnswer: receiveAnswer,
         onFailure: receiveFailure
@@ -233,7 +232,7 @@ function createShell(store, pageCode) {
         if (last?.failed && last.content === content) thread.messages.pop();
         const message = { role: 'user', content, at: Date.now() };
         thread.messages.push(message);
-        state.pending = { id: null, key: thread.key, at: message.at };
+        state.pending = { id: newQuestionId(), key: thread.key, at: message.at };
         startProgress('送出中');
         render({ fresh: message });
         saveView();
@@ -242,6 +241,7 @@ function createShell(store, pageCode) {
 
         const isPage = thread.mode === 'page';
         runner.ask({
+            id: state.pending.id,
             mode: thread.mode,
             page: isPage ? thread.page : code(),
             query: isPage ? thread.query : pageQuery(),
@@ -266,7 +266,8 @@ function createShell(store, pageCode) {
             return;
         }
         const message = {
-            role: 'assistant', content: answer.text ?? '', at: Date.now(),
+            // 找資料的結果由 renderFind 呈現，伺服器附的文字版內容相同，不重複顯示
+            role: 'assistant', content: find ? '' : answer.text ?? '', at: Date.now(),
             question: thread.messages.at(-1).content,
             hint: focusHint(answer), fetchedLogCount: answer.fetchedLogCount,
             basis: answer.basis, truncated: answer.truncated, chapterIds: answer.chapterIds, find
@@ -567,15 +568,14 @@ function createShell(store, pageCode) {
 
     // ── 起始 ─────────────────────────────────────────────────────────────
 
-    // 上一頁問的題目接著等；沒來得及拿到編號的那題問不到結果，留著讓使用者重送
+    // 上一頁問的題目接著等；沒送到伺服器的查不到，留著讓使用者重送
     syncPage();
     applyVisibility();
-    if (state.pending?.id) {
+    if (state.pending) {
         startProgress('等待回覆');
         runner.resume(state.pending.id);
     }
     render();
-    if (state.pending && !state.pending.id) receiveFailure('換頁時這題還沒送到，請重送。');
     document.body.appendChild(ui.root);   // 狀態套好才掛上：原本開著就直接開著，不播動畫、不搶焦點
     ui.messages.scrollTop = ui.messages.scrollHeight;
 

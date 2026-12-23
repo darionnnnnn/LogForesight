@@ -334,28 +334,6 @@ public static class WriteMatrix
         ForbiddenHosts = new[] { 1, 2, 3, 4 }
     };
 
-    private static WritePlan ChatPlan(WriteCtx c)
-    {
-        var h = c.Host;
-        var own = c.Identity.VisOf(h.N) == Visibility.Full;
-        return new WritePlan
-        {
-            Method = HttpMethod.Post,
-            Url = "/api/ai/chat",
-            Body = new
-            {
-                hostId = h.Id,
-                date = c.Day,
-                issueKey = "",
-                messages = new[] { new { role = "user", content = "請說明這一天的狀況" } }
-            },
-            // AI 指向一個接受連線即關閉的埠：自己的主機不要求寫入、也不檢查狀態碼（失敗時回 200＋data:null 或錯誤信封都可）
-            Expect = own ? WriteExpect.OkNoWrite : WriteExpect.Reject,
-            Snapshot = c.Probe.Global,
-            ForbiddenHosts = Unauthorized(c.Identity)
-        };
-    }
-
     private static WritePlan AskPlan(WriteCtx c)
     {
         // 前一個案例的題目在背景執行，且會因 AI 連不上而開啟全站冷卻：等它結束並解除，這一題才走得到備料的授權
@@ -426,7 +404,6 @@ public static class WriteMatrix
         new() { Key = "PUT /api/work-orders/{id:long}/due-date", Cases = AOnOrders, Plan = DueDatePlan },
         new() { Key = "POST /api/work-orders/{id:long}/seen", Cases = AOnOrders.Take(2).ToArray(), Plan = SeenPlan },
         new() { Key = "POST /api/ai/tidy-note", Cases = new[] { ("A受限", "-") }, Plan = TidyNotePlan },
-        new() { Key = "POST /api/ai/chat", Cases = AOnHosts, Plan = ChatPlan },
         // 每題都扣本人的節流額度（與 chat 共用、每分鐘 6 次），各身分只取看得到與看不到的主機各一
         new() { Key = "POST /api/ai/questions", Cases = AskCases, Plan = AskPlan },
         new() { Key = "PUT /api/me/setup-guide", Cases = new[] { ("A受限", "self") }, Plan = SetupGuidePlan },

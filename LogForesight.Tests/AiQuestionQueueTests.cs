@@ -95,6 +95,33 @@ public sealed class AiQuestionQueueTests : IDisposable
         Assert.Equal("running", State(1, sent.Id));
     }
 
+    [Fact]
+    public void 前端題號_備料中就查得到_別人用同一個編號互不影響()
+    {
+        using var mine = _queue.Reserve(1, "same");
+        Assert.Equal("running", State(1, "same"));
+        Assert.Null(_queue.Get(2, "same"));
+
+        using var other = _queue.Reserve(2, "same");
+        Assert.True(_queue.Cancel(2, "same"));
+        Assert.Equal("running", State(1, "same"));
+        Assert.Equal("same", mine.Submit(Brief("q1")).Id);
+    }
+
+    [Fact]
+    public void 備料中取消_名額立即讓出_備料完也不會再排進去()
+    {
+        using var place = _queue.Reserve(1, "a");
+        Assert.True(_queue.Cancel(1, "a"));
+        Assert.Equal(0, _queue.ActiveCount);
+
+        using var next = _queue.Reserve(1, "b");
+        Assert.Throws<DomainException>(() => place.Submit(Brief("q1")));
+        place.Dispose();
+        Assert.Equal(1, _queue.ActiveCount);
+        Assert.Null(_queue.Get(1, "a"));
+    }
+
     // ── 擁有者 ──────────────────────────────────────────────
 
     [Fact]

@@ -77,6 +77,7 @@ public sealed partial class MotionGuardUiTests
     [InlineData("motion.behavior.mjs", "revealSkipsWhenNothingChangesOrContainerHidden")]
     [InlineData("motion.behavior.mjs", "revealClassLeavesAfterTransition")]
     [InlineData("motion.behavior.mjs", "enterPlaysOnce")]
+    [InlineData("motion.behavior.mjs", "watchChangesFlashesOnlyChangedFields")]
     [InlineData("motion.behavior.mjs", "flashRemovesItself")]
     public void 動態出口的production行為(string scriptName, string caseName)
     {

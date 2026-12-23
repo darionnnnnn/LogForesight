@@ -25,7 +25,6 @@ public class AiController : ControllerBase
     private readonly DashboardService _dashboard;
     private readonly RecordListQueryService _recordsList;
     private readonly RecordDetailQueryService _recordsDetail;
-    private readonly RiskyEventLookupService _eventLookup;
     private readonly IHostStore _hosts;
     private readonly HandlingNoteAiService _noteAi;
     private readonly ManualAiThrottle _manualThrottle;
@@ -41,7 +40,6 @@ public class AiController : ControllerBase
         DashboardService dashboard,
         RecordListQueryService recordsList,
         RecordDetailQueryService recordsDetail,
-        RiskyEventLookupService eventLookup,
         IHostStore hosts,
         HandlingNoteAiService noteAi,
         ManualAiThrottle manualThrottle,
@@ -57,7 +55,6 @@ public class AiController : ControllerBase
         _dashboard = dashboard;
         _recordsList = recordsList;
         _recordsDetail = recordsDetail;
-        _eventLookup = eventLookup;
         _hosts = hosts;
         _noteAi = noteAi;
         _manualThrottle = manualThrottle;
@@ -163,37 +160,5 @@ public class AiController : ControllerBase
         var gate = AiRateLimit.Gate(_manualThrottle, _currentUser.UserId);
         var text = await _ai.InterpretIssueAsync(issue, detail.HostName, detail.Date, _hosts.Get(hostId)?.Os, gate.BeforeCall);
         return gate.Rejected ? AiRateLimit.Reject<AiTextDto?>(Response, gate.RetryAfter) : ApiResponse<AiTextDto?>.Ok(text);
-    }
-
-    /// <summary>
-    /// 詳情頁對話（R7 精簡版）：單一問題為範圍，不持久化，client 每輪送完整歷史。
-    /// 授權與 context 完全複用 GetDetail（同 interpret-issue），不信任 client 帶來的內容以外欄位——
-    /// 輪數、角色交錯、單則長度一律伺服器端強制，不只是前端 UX 限制。
-    /// </summary>
-    [SkipDataVersionBump]
-    [HttpPost("chat")]
-    public async Task<ApiResponse<AiTextDto?>> Chat([FromBody] ChatRequest request)
-    {
-        if (!_ai.Available) return ApiResponse<AiTextDto?>.Ok(null);
-
-        var parsedDate = ParseRequiredDate(request.Date);
-        var detail = _recordsDetail.GetDetail(request.HostId, parsedDate);
-        if (detail.TopIssues.Count == 0) return ApiResponse<AiTextDto?>.Ok(null);
-
-        AiConversationRules.Validate(request.Messages);
-
-        // 對話沒有快取，通過驗證、確定要呼叫 AI（含第一輪的現場事件查詢）時才扣額
-        if (!_manualThrottle.TryAcquire(_currentUser.UserId, DateTime.UtcNow, out var chatRetryAfter))
-            return AiRateLimit.Reject<AiTextDto?>(Response, chatRetryAfter);
-
-        // 舊的 IssueKey 併入 FocusKeys 最前面
-        var focusKeys = new List<string>();
-        if (!string.IsNullOrWhiteSpace(request.IssueKey)) focusKeys.Add(request.IssueKey);
-        if (request.FocusKeys != null) focusKeys.AddRange(request.FocusKeys.Where(k => !string.IsNullOrWhiteSpace(k)));
-
-        // 焦點、報告、現場事件與提示只有一份（RecordDetailAiBriefer），與 POST /api/ai/questions 共用
-        var briefer = new RecordDetailAiBriefer(_recordsDetail, _eventLookup, _hosts);
-        var brief = await briefer.BriefAsync(detail, request.HostId, parsedDate, focusKeys, request.Messages, CancellationToken.None);
-        return ApiResponse<AiTextDto?>.Ok(await _ai.ChatAsync(brief));
     }
 }

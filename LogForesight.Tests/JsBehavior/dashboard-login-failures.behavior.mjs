@@ -62,7 +62,7 @@ const cases = {
         const source = read('pages', 'audit.js');
         const body = [
             'let currentPage = 1, sort = {};',
-            'const loadAccounts = async () => {}, renderAccountFilter = () => {};',
+            'const loadAccounts = async () => {}, renderAccountFilter = () => {}, registerAiPage = () => {}, applyQuery = () => {};',
             ...source.match(/^const (HIDDEN_LOGIN_ACTIONS|CONDITION_PARAMS) = .*;$/gm),
             extract(source, 'function applyUrlToForm('),
             extract(source, 'async function init(')

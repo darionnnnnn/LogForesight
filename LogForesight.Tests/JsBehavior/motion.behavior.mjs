@@ -93,6 +93,34 @@ const cases = {
         fadeIn(null);
     },
 
+    async watchChangesFlashesOnlyChangedFields() {
+        const { watchChanges } = await load();
+        const field = (controls, marks = []) => {
+            const { el } = setup();
+            el.querySelectorAll = selector => (selector.startsWith('input') ? controls : marks);
+            return el;
+        };
+        const date = { value: '2026-12-01' };
+        const box = { type: 'checkbox', value: 'on', checked: false };
+        const several = { value: 'a', selectedOptions: [{ value: 'a' }] };
+        const chips = [{ textContent: '高' }];
+        const fields = [field([date]), field([box]), field([several]), field([], chips), field([{ value: 'disk' }])];
+        const real = globalThis.setTimeout;
+        globalThis.setTimeout = () => 0;
+        const flashed = () => fields.map(f => f.classList.contains('lf-focus-flash'));
+        try {
+            const flashChanges = watchChanges(fields);
+            flashChanges();
+            assert.deepEqual(flashed(), [false, false, false, false, false], '沒變就不閃');
+            date.value = '2026-12-14';
+            box.checked = true;
+            several.selectedOptions.push({ value: 'b' });   // 複選的 value 只有第一個
+            chips.push({ textContent: '中' });
+            flashChanges();
+            assert.deepEqual(flashed(), [true, true, true, true, false]);
+        } finally { globalThis.setTimeout = real; }
+    },
+
     async flashRemovesItself() {
         const { flash } = await load();
         const { el } = setup();

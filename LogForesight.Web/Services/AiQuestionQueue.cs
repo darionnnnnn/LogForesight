@@ -31,6 +31,7 @@ public sealed class AiQuestionQueue : IDisposable
 
     public const string FullMessage = "現在問的人比較多，請稍後再試";
     public const string PendingMessage = "你還有一題在處理中，請等它回覆或先取消，再問下一題";
+    public const string MissingMessage = "找不到這一題，可能已經過期或取消，請重新送出。";
     public const string FailedMessage = "AI 目前忙碌或無法回應，稍後再試。";
 
     private readonly IWebAiService _ai;
@@ -39,7 +40,7 @@ public sealed class AiQuestionQueue : IDisposable
     private readonly object _lock = new();
 
     /// <summary>所有還查得到的題目：進行中最多 6 題，加上保留中的結果</summary>
-    private readonly Dictionary<string, Question> _questions = new(StringComparer.Ordinal);
+    private readonly Dictionary<(long UserId, string Id), Question> _questions = new();
 
     /// <summary>排隊中的題目，先到的在前</summary>
     private readonly List<Question> _waiting = new();
@@ -65,8 +66,9 @@ public sealed class AiQuestionQueue : IDisposable
 
     /// <summary>
     /// 先占一個名額再去備料：備料會查資料庫，滿了就不該做。沒有 <see cref="Place.Submit"/> 就 Dispose（備料失敗）會還名額。
+    /// <paramref name="id"/> 由前端產生，占到名額就查得到進度、取消得掉——送出後立刻換頁也接得上；只在本人的題目裡比對，撞到別人的編號沒有影響。
     /// </summary>
-    public Place Reserve(long userId)
+    public Place Reserve(long userId, string? id = null)
     {
         lock (_lock)
         {
@@ -79,8 +81,9 @@ public sealed class AiQuestionQueue : IDisposable
                 _rejectedFull++;
                 throw new DomainException(ApiErrorCodes.AiQueueFull, FullMessage);
             }
-            var question = new Question(Guid.NewGuid().ToString("N"), userId, _time.GetUtcNow());
-            _questions.Add(question.Id, question);
+            var question = new Question(string.IsNullOrEmpty(id) ? Guid.NewGuid().ToString("N") : id, userId, _time.GetUtcNow());
+            // 同一個編號又送一次：舊的已經結束，以新的為準
+            _questions[question.Key] = question;
             return new Place(this, question);
         }
     }
@@ -146,6 +149,8 @@ public sealed class AiQuestionQueue : IDisposable
         {
             // 備料途中站台關閉：題目已移除，不能再排進去
             ObjectDisposedException.ThrowIf(_disposed, this);
+            // 備料途中本人已取消：名額在當下就還了
+            if (question.State != QuestionState.Preparing) throw DomainException.NotFound(MissingMessage);
             question.Brief = brief;
             question.State = QuestionState.Waiting;
             question.LastSeenAt = _time.GetUtcNow();
@@ -253,7 +258,7 @@ public sealed class AiQuestionQueue : IDisposable
 
     private void RemoveLocked(Question question)
     {
-        _questions.Remove(question.Id);
+        _questions.Remove(question.Key);
         _waiting.Remove(question);
         question.State = QuestionState.Removed;
         // 非同步取消：取消的後續動作不得在持鎖時就地執行
@@ -297,7 +302,7 @@ public sealed class AiQuestionQueue : IDisposable
     }
 
     private bool TryFindLocked(long userId, string id, out Question question) =>
-        _questions.TryGetValue(id, out question!) && question.UserId == userId && question.State != QuestionState.Preparing;
+        _questions.TryGetValue((userId, id), out question!);
 
     private AiQuestionDto ToDtoLocked(Question question) => new()
     {
@@ -305,7 +310,7 @@ public sealed class AiQuestionQueue : IDisposable
         State = question.State switch
         {
             QuestionState.Waiting => AiQuestionStates.Queued,
-            QuestionState.Running => AiQuestionStates.Running,
+            QuestionState.Preparing or QuestionState.Running => AiQuestionStates.Running,
             QuestionState.Done => AiQuestionStates.Done,
             _ => AiQuestionStates.Failed
         },
@@ -337,6 +342,7 @@ public sealed class AiQuestionQueue : IDisposable
     {
         public string Id { get; } = id;
         public long UserId { get; } = userId;
+        public (long, string) Key => (UserId, Id);
         public DateTimeOffset AskedAt { get; } = askedAt;
         public DateTimeOffset LastSeenAt { get; set; }
         public DateTimeOffset FinishedAt { get; set; }

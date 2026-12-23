@@ -66,18 +66,25 @@ const reply = (status, data, error) => ({
     clone() { return this; }
 });
 
+// 題號是前端亂數產生的；案例裡依送出順序稱作 q1、q2…
+const aliasOf = id => `q${server.questions.findIndex(q => q.body.id === id) + 1}`;
+
 globalThis.fetch = (url, init) => {
-    const request = { url: url.replace(globalThis.window.LF_BASE, ''), method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : null, fullUrl: url };
+    const path = url.replace(globalThis.window.LF_BASE, '').replace(/[0-9a-f]{32}$/, aliasOf);
+    const request = { url: path, method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : null, fullUrl: url };
     server.requests.push(request);
     if (request.url === '/api/ai/status') return Promise.resolve(reply(200, { available: server.available }));
     if (request.url === '/api/run-activity') return Promise.resolve(reply(200, { isRunning: server.running }));
     if (request.url === '/api/help/manual') return Promise.resolve(reply(200, { chapters: server.chapters }));
     if (request.url === '/api/ai/questions' && request.method === 'POST') {
         return new Promise(resolve => {
+            assert.match(request.body.id, /^[0-9a-f]{32}$/);
             const id = `q${server.questions.length + 1}`;
+            // arrive：伺服器收到了，但回應還沒回到瀏覽器
+            const arrive = (state = 'running', position = 0) => { server.progress[id] = { id: request.body.id, state, position }; };
             server.questions.push({
-                id, body: request.body,
-                accept: (state = 'running', position = 0) => { server.progress[id] = { id, state, position }; resolve(reply(200, server.progress[id])); },
+                id, body: request.body, arrive,
+                accept: (state, position) => { arrive(state, position); resolve(reply(200, server.progress[id])); },
                 resolve: answer => resolve(reply(200, { id, state: 'done', position: 0, answer })),
                 reject: (message, status = 503) => resolve(reply(status, null, { code: 'x', message }))
             });

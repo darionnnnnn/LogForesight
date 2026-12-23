@@ -90,7 +90,7 @@ public sealed class AiQuerySummaryTests : IDisposable
         query.From ??= Range.Split('|')[0];
         query.To ??= Range.Split('|')[1];
         var controller = new AiController(
-            new AiInsightService(_webAi), null!, ListService(visible ?? Everyone), null!, null!, _hosts, null!,
+            new AiInsightService(_webAi), null!, ListService(visible ?? Everyone), null!, _hosts, null!,
             new ManualAiThrottle(), new AutoAiThrottle(), FakeCurrentUser.ForUser(userId), new RecordingAuditService(),
             new FakeSystemSettingsStore(), new AiAnalysisRunState());
         return controller.QuerySummary(query);

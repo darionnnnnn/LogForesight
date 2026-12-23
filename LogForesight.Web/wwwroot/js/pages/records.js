@@ -33,6 +33,8 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { watchChanges } from '../core/motion.js';
+import { registerAiPage } from '../core/ai-assistant.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
 
@@ -75,6 +77,8 @@ async function init() {
     refreshMoreFilters = setupMoreFilters();
     currentUser = await getCurrentUser();
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
+    // 條件的選項到齊才開放由對話帶入
+    registerAiPage({ getQuery: () => location.search, applyQuery });
     await search();
     initAiSummary();
     setupHostAutocomplete();
@@ -348,6 +352,7 @@ const applyGuard = createSeqGuard();
  */
 export async function applyQuery(query) {
     const seq = applyGuard.next();
+    const flashChanges = watchChanges(document.querySelectorAll('.lf-toolbar__field, .lf-toolbar__group'));
     history.replaceState(null, '', query ? `?${query}` : location.pathname);
     arrivalSearch = location.search;
     document.getElementById('filter-host-search').value = '';
@@ -357,7 +362,9 @@ export async function applyQuery(query) {
     updateAiSummaryButton();
     await resolveSelectedHostsFromUrl();
     // 連續套用時只由最後一次查詢：前一次的主機名稱晚到，不能用它的時機把還沒填好的條件送出去
-    if (applyGuard.isCurrent(seq)) await search();
+    if (!applyGuard.isCurrent(seq)) return;
+    flashChanges();
+    await search();
 }
 
 /** URL → 表單／chip。下鑽進來的連結帶著條件，畫面必須反映它們 */

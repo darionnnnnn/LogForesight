@@ -222,8 +222,6 @@ public class DataVersionStampPolicyTests
     [Theory]
     [InlineData("POST", "/api/auth/login")]
     [InlineData("POST", "/api/auth/logout")]
-    [InlineData("POST", "/api/help/ask")]
-    [InlineData("POST", "/api/ai/chat")]
     [InlineData("POST", "/api/ai/questions")]
     [InlineData("DELETE", "/api/ai/questions/{id}")]
     [InlineData("POST", "/api/work-orders/candidates")]
@@ -273,7 +271,7 @@ public class DataVersionStampPolicyTests
     {
         var root = RepoRoot();
         var program = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "Program.cs"));
-        foreach (var legacy in new[] { "ReadOnlyPostSuffixes", "EndsWith(\"/candidates\"", "\"/api/auth/login\"", "\"/api/help/ask\"",
+        foreach (var legacy in new[] { "ReadOnlyPostSuffixes", "EndsWith(\"/candidates\"", "\"/api/auth/login\"",
                      "Whitelist", "prtg-import-transfers" })
             Assert.DoesNotContain(legacy, program);
         var monitoring = File.ReadAllText(Path.Combine(root, "LogForesight.Web", "Controllers", "Api", "PrtgMonitoringController.cs"));

@@ -102,6 +102,7 @@ public class AiAssistantBehaviorTests
     [InlineData("blockedPageExplainsAndSwitches")]
     [InlineData("conversationSurvivesNavigation")]
     [InlineData("pendingContinuesOnNextPage")]
+    [InlineData("leavingBeforeResponseStillGetsAnswer")]
     [InlineData("undeliveredQuestionCanBeResent")]
     [InlineData("sixthThreadDropsOldest")]
     [InlineData("changedConditionsMarkOldThread")]

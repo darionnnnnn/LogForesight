@@ -14,7 +14,7 @@ namespace LogForesight.Tests;
 public sealed class AiTodayFocusCooldownTests
 {
     private static AiController Controller(FakeWebAi ai, IAiRequestGate gate) => new(
-        new AiInsightService(ai), null!, null!, null!, null!, new FakeHostStore(),
+        new AiInsightService(ai), null!, null!, null!, new FakeHostStore(),
         new HandlingNoteAiService(ai), new ManualAiThrottle(), new AutoAiThrottle(),
         FakeCurrentUser.ForUser(1), new RecordingAuditService(), new FakeSystemSettingsStore(), new AiAnalysisRunState(),
         gate);

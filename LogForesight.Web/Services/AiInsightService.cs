@@ -22,17 +22,6 @@ public class AiFocusDto
 public class AiTextDto
 {
     public string Text { get; set; } = string.Empty;
-
-    /// <summary>詢問 AI 現場事件（docs/archive/FEEDBACK-4-PLAN.md §5、docs/archive/WEB-SCHEDULER-PLAN.md §2.2.4）：
-    /// 這輪回覆納入分析的原始事件則數（來源為風險 log 暫存或 Sentinel 即時查詢）；
-    /// null＝沒有事件可注入（暫存查無且即時查詢不符資格/失敗、或非首輪對話）</summary>
-    public int? FetchedLogCount { get; set; }
-
-    /// <summary>本輪對話實際納入細節的焦點問題（只有對話端點會填）</summary>
-    public List<AiChatFocusItemDto>? Focus { get; set; }
-
-    /// <summary>焦點來源：manual（使用者指定）／keyword（訊息關鍵字命中）／default（嚴重度最高者）</summary>
-    public string? FocusSource { get; set; }
 }
 
 /// <summary>
@@ -186,17 +175,6 @@ public class AiInsightService
 
         var result = await GenerateAsync<TextResult>(cacheKey, system, sb.ToString(), beforeCall);
         return string.IsNullOrWhiteSpace(result?.Text) ? null : new AiTextDto { Text = result!.Text.Trim() };
-    }
-
-    // ── 每日分析的詢問 AI ──────────────────────────────────────────────────
-
-    /// <summary>送出一輪已組好的提示（<see cref="RecordDetailAiBriefer"/>）；失敗回 null。messages 已由呼叫端驗證過。</summary>
-    public async Task<AiTextDto?> ChatAsync(AiBrief brief)
-    {
-        var reply = await _ai.ChatOnceAsync(brief.SystemPrompt, brief.UserPrompt);
-        if (string.IsNullOrWhiteSpace(reply)) return null;
-        var answer = brief.ToAnswer(reply.Trim());
-        return new AiTextDto { Text = answer.Text, FetchedLogCount = answer.FetchedLogCount, Focus = answer.Focus, FocusSource = answer.FocusSource };
     }
 
     // ── AI 回應契約（內部）──────────────────────────────────────────────────

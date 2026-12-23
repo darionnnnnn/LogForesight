@@ -5,6 +5,10 @@ namespace LogForesight.Web.Models.Dto;
 /// <summary>問 AI 的一題。伺服器只信任「問了什麼、在哪一頁、當下的條件」，資料一律由伺服器依本人權限重取。</summary>
 public class AskAiRequest
 {
+    /// <summary>前端產生的題號：送出後還沒收到回應就換頁，下一頁用它接著查。沒帶時由伺服器產生</summary>
+    [RegularExpression("^[0-9a-f]{32}$", ErrorMessage = "題號格式不正確。")]
+    public string? Id { get; set; }
+
     /// <summary>見 <see cref="AiQuestionModes"/></summary>
     [StringLength(16)]
     public string Mode { get; set; } = string.Empty;

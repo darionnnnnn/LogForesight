@@ -48,7 +48,7 @@ public class AiQuestionsController : ControllerBase
         var briefer = _briefers.FirstOrDefault(b => b.Mode == request.Mode && (b.Page == null || b.Page == request.Page))
             ?? throw DomainException.Validation("這一頁沒有提供這種問法。");
 
-        using var place = _queue.Reserve(_currentUser.UserId);
+        using var place = _queue.Reserve(_currentUser.UserId, request.Id);
         if (!_throttle.TryAcquire(_currentUser.UserId, _time.GetUtcNow().UtcDateTime, out var retryAfter))
             return AiRateLimit.Reject<AiQuestionDto>(Response, retryAfter);
 
@@ -66,5 +66,5 @@ public class AiQuestionsController : ControllerBase
         _queue.Cancel(_currentUser.UserId, id) ? ApiResponse.Ok() : throw Missing();
 
     /// <summary>別人的、過期的、不存在的編號是同一個回應，不透露編號是否存在</summary>
-    private static DomainException Missing() => DomainException.NotFound("找不到這一題，可能已經過期或取消，請重新送出。");
+    private static DomainException Missing() => DomainException.NotFound(AiQuestionQueue.MissingMessage);
 }
