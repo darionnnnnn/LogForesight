@@ -10,7 +10,7 @@ import { appUrl, appPath } from './paths.js';
 import { icon, button, linkButton, nameHelpButton } from './ui.js';
 import { disclosure } from './elements.js';
 import { FONT_SCALE_EVENT } from './reveal.js';
-import { reveal } from './motion.js';
+import { reveal, transitionsDone } from './motion.js';
 import { safeStorage } from './storage.js';
 import { normalizeFontScale } from './font-scale.js';
 import { formatUserName, formatNumber, formatDateTime } from './format.js';
@@ -501,7 +501,7 @@ async function dismissAlert(key) {
     const node = activeAlerts.get(key);
     if (!node) return;
     reveal(node, false);
-    await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
+    await transitionsDone(node);
     if (activeAlerts.get(key) === node) registerAlert(key, null);
 }
 

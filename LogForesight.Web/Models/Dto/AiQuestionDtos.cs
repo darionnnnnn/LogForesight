@@ -68,7 +68,7 @@ public static class AiQuestionStates
 
 public class AiAnswerDto
 {
-    /// <summary>AI 的回答（Markdown）。前端只走 markdown-lite 呈現</summary>
+    /// <summary>AI 的回答（Markdown），前端只走 markdown-lite 呈現；找資料沒有文字，結果都在 <see cref="Find"/></summary>
     public string Text { get; set; } = string.Empty;
 
     /// <summary>回答碰到長度上限被切斷</summary>
@@ -77,8 +77,8 @@ public class AiAnswerDto
     /// <summary>交給 AI 的資料清單，由伺服器列出、與 AI 的文字無關</summary>
     public List<AiBasisItemDto> Basis { get; set; } = new();
 
-    /// <summary>問操作：提供給 AI 的說明書章節</summary>
-    public List<string> ChapterIds { get; set; } = new();
+    /// <summary>問操作：提供給 AI 的說明書章節，都是提問者看得到的</summary>
+    public List<AiChapterDto> Chapters { get; set; } = new();
 
     /// <summary>每日分析：這輪採用的焦點與來源（見 ChatFocusResolver）</summary>
     public List<AiChatFocusItemDto>? Focus { get; set; }
@@ -91,19 +91,22 @@ public class AiAnswerDto
     public AiFindDto? Find { get; set; }
 }
 
+public class AiChapterDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+}
+
 /// <summary>找資料的結果。條件一律以該頁的網址查詢字串表示，本頁套用、還原與跨頁開啟共用同一種格式。</summary>
 public class AiFindDto
 {
     /// <summary>目標頁代號：records（問題查詢）或 audit（稽核紀錄）</summary>
     public string Page { get; set; } = string.Empty;
 
-    /// <summary>目標頁的畫面名稱</summary>
-    public string PageName { get; set; } = string.Empty;
-
     /// <summary>接在該頁網址問號後面的查詢字串，是一組完整條件；null＝沒有可套用的條件，或要先從 <see cref="Choices"/> 選一個</summary>
     public string? Query { get; set; }
 
-    /// <summary>已帶入的條件，含沒提到而採用的預設；等使用者選的那個條件不在裡面</summary>
+    /// <summary>已帶入的條件，含沒提到而採用的預設；等使用者選的那個名稱不在裡面</summary>
     public List<AiFindConditionDto> Applied { get; set; } = new();
 
     /// <summary>略過了什麼、自動調整了什麼</summary>

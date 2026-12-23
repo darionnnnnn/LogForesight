@@ -58,7 +58,7 @@ globalThis.localStorage = memoryStorage();
 
 // ── 伺服器 ──────────────────────────────────────────────────────────────────
 /** 每次請求都記在 requests；送出一題的回應由案例決定何時、回什麼 */
-export const server = { requests: [], questions: [], progress: {}, available: true, chapters: [], running: false };
+export const server = { requests: [], questions: [], progress: {}, available: true, running: false };
 
 const reply = (status, data, error) => ({
     ok: status < 400, status, headers: { get: () => null },
@@ -75,9 +75,8 @@ globalThis.fetch = (url, init) => {
     server.requests.push(request);
     if (request.url === '/api/ai/status') return Promise.resolve(reply(200, { available: server.available }));
     if (request.url === '/api/run-activity') return Promise.resolve(reply(200, { isRunning: server.running }));
-    if (request.url === '/api/help/manual') return Promise.resolve(reply(200, { chapters: server.chapters }));
     if (request.url === '/api/ai/questions' && request.method === 'POST') {
-        return new Promise(resolve => {
+        return new Promise((resolve, drop) => {
             assert.match(request.body.id, /^[0-9a-f]{32}$/);
             const id = `q${server.questions.length + 1}`;
             // arrive：伺服器收到了，但回應還沒回到瀏覽器
@@ -86,6 +85,8 @@ globalThis.fetch = (url, init) => {
                 id, body: request.body, arrive,
                 accept: (state, position) => { arrive(state, position); resolve(reply(200, server.progress[id])); },
                 resolve: answer => resolve(reply(200, { id, state: 'done', position: 0, answer })),
+                /** 連線中斷，瀏覽器沒有拿到答覆 */
+                lose: () => drop(new TypeError('fetch failed')),
                 reject: (message, status = 503) => resolve(reply(status, null, { code: 'x', message }))
             });
         });
@@ -112,11 +113,13 @@ export function textOf(node) {
 /**
  * 載入一頁並裝好對話。script：頁面模組檔名，沒有就是找不到頁面那類；register：頁面登記的內容。
  */
-export async function openPage({ script = 'records', capabilities = [], title = '問題查詢', userId = 7, isServerAdmin = false, narrow = false, base = '', register, beforeInit } = {}) {
+export async function openPage({ script = 'records', capabilities = [], title = '問題查詢', userId = 7, isServerAdmin = false, narrow = false, base = '', version = 'v1.0.0.0', register, beforeInit } = {}) {
     timers = [];   // 換頁後前一頁的計時器不會再跑
     const documentListeners = {};
+    const windowListeners = {};
     const openModals = { count: 0 };
     globalThis.window = {
+        addEventListener: (type, handler) => { (windowListeners[type] ??= []).push(handler); },
         LF_BASE: base,
         LF_LABELS: { categories: {}, severities: Object.fromEntries([0, 1, 2, 3, 4].map(n => [n, `嚴重度${n}`])) },
         matchMedia: query => ({ matches: query.includes('767.98') ? narrow : false, addEventListener() { } })
@@ -145,6 +148,7 @@ export async function openPage({ script = 'records', capabilities = [], title = 
         querySelector: selector => {
             if (selector.startsWith('script')) return script ? { getAttribute: () => `${base}/js/pages/${script}.js?v=abc` } : null;
             if (selector === '.lf-topbar__title') return heading;
+            if (selector === '.lf-sidebar__version') return { textContent: version };
             if (selector === '.modal.show') return openModals.count > 0 ? {} : null;
             throw new Error(`沒有替身的選擇器：${selector}`);
         }
@@ -156,6 +160,7 @@ export async function openPage({ script = 'records', capabilities = [], title = 
     await module.initAiAssistant({ userId, capabilities, isServerAdmin });
     await tick();
 
+    const { window, document: ownDocument, location } = globalThis;
     const find = predicate => dom.body.find(predicate);
     const byClass = name => find(n => n.classList?.contains(name));
     const all = name => dom.body.querySelectorAll(`.${name}`);
@@ -185,6 +190,13 @@ export async function openPage({ script = 'records', capabilities = [], title = 
         messageButton(text) { return buttonIn('lf-ai__messages', text); },
         button(text) { return find(n => n.tagName === 'BUTTON' && textOf(n).trim() === text); },
         open() { if (!this.isOpen) this.toggle.click(); },
+        /** 按「上一頁」回到這一頁：瀏覽器原樣放回，記憶體裡還是離開當時的狀態 */
+        async back() {
+            timers = [];
+            Object.assign(globalThis, { window, document: ownDocument, location });
+            for (const h of windowListeners.pageshow) h({ persisted: true });
+            await tick();
+        },
         async ask(text) {
             this.input.value = text;
             this.input.fire('keydown', { key: 'Enter' });

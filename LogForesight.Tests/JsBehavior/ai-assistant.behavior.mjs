@@ -11,6 +11,9 @@ const stored = () => [...sessionStorage.map.entries()].filter(([key]) => key.sta
 const threads = () => JSON.parse(stored()[0][1]).threads;
 const buttonsOf = node => { const found = []; const walk = n => { if (n.tagName === 'BUTTON') found.push(n); n.children.forEach(walk); }; walk(node); return found; };
 
+/** 找資料的回答，補齊後端 AiFindDto 的欄位 */
+const found = find => ({ text: '', find: { page: 'records', query: null, applied: [], notes: [], choiceLabel: null, choiceNote: null, choices: [], ...find } });
+
 /** 問一題並立刻得到回答 */
 async function askAndAnswer(page, text, answer = { text: `回答：${text}` }) {
     const question = await page.ask(text);
@@ -200,22 +203,21 @@ const cases = {
         assert.equal(desktop.panel.getAttribute('aria-modal'), 'false');
     },
 
-    async hiddenChaptersAreOmitted() {
-        server.chapters = [{ id: '05-handling', title: '處理與交辦' }];
+    async answerLinksItsChapters() {
         const page = await openPage();
         page.open();
-        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapterIds: ['05-handling', '99-hidden'] });
-        const links = page.links();
-        assert.equal(links.length, 1, '看不到的章節不列');
-        assert.equal(textOf(links[0]).trim(), '處理與交辦');
-        assert.equal(links[0].href, '/help/manual#05-handling');
+        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapters: [{ id: '05-handling', title: '處理與交辦' }] });
+        assert.deepEqual(page.links().map(a => [textOf(a).trim(), a.href]), [['處理與交辦', '/help/manual#05-handling']]);
+        const before = server.requests.length;
+        const next = await openPage({ script: 'hosts' });
+        assert.equal(next.links().length, 1, '換頁後還看得到');
+        assert(!server.requests.slice(before).some(r => r.url.includes('help')), '名稱跟著回答來，不必每頁再下載說明書');
     },
 
     async subPathPrefixesRequestsAndLinks() {
-        server.chapters = [{ id: '05-handling', title: '處理與交辦' }];
         const page = await openPage({ base: '/LogForesight' });
         page.open();
-        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapterIds: ['05-handling'] });
+        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapters: [{ id: '05-handling', title: '處理與交辦' }] });
         assert.equal(server.questions[0].body.page, 'records', '有前綴時仍認得頁面');
         assert(server.requests.every(r => r.fullUrl.startsWith('/LogForesight/api/')));
         assert.equal(page.links()[0].href, '/LogForesight/help/manual#05-handling');
@@ -249,6 +251,40 @@ const cases = {
         page.messageButton('切到依問題').click();
         assert(!page.byClass('lf-ai__form').classList.contains('d-none'));
         assert(!textOf(page.messages).includes('只有「依問題」'));
+        assert.equal(document.activeElement, page.input, '按鈕不見了，焦點還在面板內，Esc 收得起來');
+    },
+
+    async closingKeepsChosenTab() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.tab('找資料');
+        page.toggle.click();
+        page.open();
+        assert.equal(page.activeTab(), '找資料', '收起來看一眼清單，再打開還在原來的分頁');
+        page.toggle.click();
+        const next = await openPage({ register: recordsPage() });
+        next.open();
+        assert.equal(next.activeTab(), '問這頁', '收著換頁，從那一頁的預設開始');
+    },
+
+    async redrawKeepsReadingPlace() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '有幾筆');
+        page.messages.scrollHeight = 900;
+        page.messages.scrollTop = 120;
+        page.module.registerAiPage(recordsPage());
+        assert.equal(page.messages.scrollTop, 120, '頁面重載資料時不跳走');
+        page.showModal();
+        page.hideModal();
+        assert.equal(page.messages.scrollTop, 120, '開關視窗也不跳走');
+        page.showModal();
+        const question = await page.ask('還有呢');
+        question.resolve({ text: '沒有了' });
+        await tick();
+        assert.equal(threads()[0].unread, true, '前提：視窗開著時看不到');
+        page.hideModal();
+        assert.equal(threads()[0].unread, false, '看到了就記下來，換頁後不再當成新的');
     },
 
     // ── 對話保留 ─────────────────────────────────────────────────────────
@@ -365,6 +401,27 @@ const cases = {
         second.open();
         assert.equal(second.bubbles.length, 0);
         assert(!textOf(second.messages).includes('只有我知道'));
+        assert(![...sessionStorage.map.values()].some(v => v.includes('只有我知道')), '在別的分頁換人登入，這個分頁也不留前一人的');
+    },
+
+    async backButtonShowsLatestConversation() {
+        const first = await openPage();
+        first.open();
+        await askAndAnswer(first, '第一頁問的');
+        const second = await openPage({ script: 'hosts' });
+        await askAndAnswer(second, '第二頁問的');
+        await first.back();
+        assert(textOf(first.messages).includes('回答：第二頁問的'), '後一頁問的還在');
+        (await first.ask('再問')).accept();
+        await tick();
+        assert.equal(threads()[0].messages.length, 5, '存回去時沒有蓋掉後一頁的');
+
+        const third = await openPage({ script: 'hosts' });
+        third.cancel.click();
+        await first.back();
+        assert.equal(first.input.disabled, false, '在等的那一題已在別頁取消，不再鎖住');
+        await advance(30000);
+        assert.equal(requestsTo(QUESTION).length, 0, '也不再查它的進度');
     },
 
     async loginPageClearsConversations() {
@@ -395,10 +452,24 @@ const cases = {
     },
 
     async brokenStorageStartsEmpty() {
-        sessionStorage.setItem('lf.ai.chat.7', '{壞掉');
+        await openPage();
+        assert.equal(stored().length, 1, '前提：換頁會讀這一份');
+        sessionStorage.setItem(stored()[0][0], '{壞掉');
         const page = await openPage();
         page.open();
         assert.equal(page.bubbles.length, 0);
+    },
+
+    // 分頁可以開著跨過站台升級：訊息的欄位改過時，照舊讀會畫不出來，連圖示都不會出現
+    async upgradedSiteStartsEmpty() {
+        const before = await openPage({ version: 'v1.0.88.2' });
+        before.open();
+        await askAndAnswer(before, '升級前問的');
+        const after = await openPage({ version: 'v1.0.88.3' });
+        assert(after.toggle, '圖示照常出現');
+        after.open();
+        assert.equal(after.bubbles.length, 0);
+        assert(!stored().some(([, value]) => value.includes('升級前問的')), '上一版的內容也不留著');
     },
 
     // ── 等待 ─────────────────────────────────────────────────────────────
@@ -547,6 +618,33 @@ const cases = {
         assert.equal(requestsTo(QUESTION).length, 0, '取消後不再查進度');
     },
 
+    async cancelOnNextPageKeepsFocusInside() {
+        const first = await openPage({ register: recordsPage() });
+        first.open();
+        (await first.ask('哪一個最嚴重')).accept();
+        await tick();
+        const second = await openPage({ script: 'hosts' });
+        second.cancel.click();
+        assert(second.byClass('lf-ai__form').classList.contains('d-none'), '前提：這個分頁沒有輸入框');
+        assert(second.panel.contains(document.activeElement) && document.activeElement !== second.input, '焦點在看得到的地方，Esc 收得起來');
+    },
+
+    async lostResponseDoesNotBlockResend() {
+        const page = await openPage();
+        page.open();
+        const question = await page.ask('怎麼轉派');
+        question.arrive();   // 伺服器收下了，答覆在路上斷線
+        question.lose();
+        await tick();
+        assert(page.messageButton('重送'));
+        assert.deepEqual(requestsTo(QUESTION, 'DELETE').map(r => r.url), ['/api/ai/questions/q1'], '取消那一題，重送才不會被擋');
+        page.messageButton('重送').click();
+        await tick();
+        server.questions[1].reject('你還有一題在處理中', 429);
+        await tick();
+        assert.equal(requestsTo(QUESTION, 'DELETE').length, 1, '伺服器有答覆的失敗不必取消');
+    },
+
     async cancelBeforeAcceptedStillFrees() {
         const page = await openPage();
         page.open();
@@ -646,23 +744,50 @@ const cases = {
         assert.equal(server.questions.length, 11);
     },
 
+    async fullConversationIsShownBeforeClearing() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.tab('問操作');
+        for (let n = 1; n <= 10; n++) await askAndAnswer(page, `第 ${n} 題`);
+        page.tab('問這頁');
+        await askAndAnswer(page, '怎麼匯出');
+        page.messageButton('改用問操作再問一次').click();
+        await tick();
+        assert.equal(server.questions.length, 11, '不送出');
+        assert.equal(page.activeTab(), '問操作', '停在滿了的那一串，照提示清除才不會清錯');
+    },
+
+    async openPanelTellsAnalysisIsRunning() {
+        server.running = true;
+        const first = await openPage();
+        first.open();
+        await tick();
+        const second = await openPage({ script: 'hosts' });
+        assert.equal(requestsTo(/run-activity/).length, 2, '開著換頁也要說');
+        assert(!second.panel.find(n => n.textContent === '分析執行中，AI 回應可能較慢。').classList.contains('d-none'));
+        second.toggle.click();
+        await openPage();
+        assert.equal(requestsTo(/run-activity/).length, 2, '收著就不問');
+    },
+
     // ── 找資料 ───────────────────────────────────────────────────────────
 
     async findAppliesOnThisPageAndRestores() {
         const query = { value: 'risk=low' };
         const applied = [];
-        const page = await openPage({ register: recordsPage(query, { applyQuery: async q => { applied.push(q); query.value = q; } }) });
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { applied.push(q); query.value = q; } }) });
         page.open();
         page.tab('找資料');
-        const find = { page: 'records', query: '?riskLevels=高&from=2026-12-14', applied: [{ label: '風險', value: '高' }, { label: '狀態', value: '待處理', isDefault: true }], notes: ['今天的資料要等夜間分析後才看得到'] };
-        const question = await askAndAnswer(page, '上週高風險', { text: '文字版的條件', find });
+        const question = await askAndAnswer(page, '上週高風險', found({
+            query: 'riskLevels=高&from=2026-12-14', notes: ['今天的資料要等夜間分析後才看得到'],
+            applied: [{ label: '風險', value: '高', isDefault: false }, { label: '狀態', value: '待處理', isDefault: true }]
+        }));
         assert.equal(question.body.mode, 'find');
         assert.deepEqual(applied, ['riskLevels=高&from=2026-12-14'], '直接套用整組條件');
         const text = textOf(page.messages);
-        assert(!text.includes('文字版的條件'), '同樣的內容不顯示兩次');
         assert(text.includes('已帶入：') && text.includes('風險 高') && text.includes('狀態 待處理（預設）') && text.includes('夜間分析'));
+        await advance(500);
         page.messageButton('還原').click();
-        await tick();
         assert.equal(applied.at(-1), 'risk=low', '還原成帶入前的查詢字串');
         assert(textOf(page.messages).includes('已還原'));
         assert.equal(page.messageButton('還原'), null);
@@ -670,46 +795,110 @@ const cases = {
     },
 
     async findOptionsAskFirst() {
+        const query = { value: 'risk=low' };
         const applied = [];
-        const page = await openPage({ register: recordsPage(undefined, { applyQuery: async q => { applied.push(q); } }) });
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { applied.push(q); query.value = q; } }) });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, 'WEB 的問題', { text: '', find: { page: 'records', query: null, choiceNote: '「WEB」有 2 台，請選一個：', choices: [{ label: 'WEB01', query: 'hostIds=1' }, { label: '全部', query: 'hostIds=1,2' }] } });
+        await askAndAnswer(page, 'WEB 的問題', found({
+            choiceLabel: '主機', choiceNote: '「WEB」有 2 台，請選一個：', applied: [{ label: '時間', value: '上週', isDefault: false }],
+            choices: [{ label: 'WEB01', query: 'hostIds=1' }, { label: '全部', query: 'hostIds=1,2' }]
+        }));
         assert.deepEqual(applied, [], '要先選，不直接套用');
         assert(textOf(page.messages).includes('「WEB」有 2 台，請選一個：'));
-        page.messageButton('全部').click();
+        assert(textOf(page.messages).includes('其他條件：時間 上週'));
+        page.messageButton('WEB01').click();
+        assert.deepEqual(applied, ['hostIds=1']);
+        assert(textOf(page.messages).includes('已帶入：主機 WEB01'), '說得出選的是哪個條件');
+        assert.equal(page.messageButton('全部'), null, '選了就換掉選項，不會連點到另一個');
+        page.messageButton('還原').click();
+        assert.equal(applied.length, 1, '「還原」出現在剛按的位置，連點兩下的第二下不算');
+        await advance(500);
+        page.messageButton('還原').click();
+        assert.equal(applied.at(-1), 'risk=low');
+    },
+
+    async findRestoreSurvivesNextFailure() {
+        const query = { value: 'risk=low' };
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { query.value = q; } }) });
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '上週高風險', found({ query: 'risk=high' }));
+        const second = await page.ask('怪怪的');
+        page.cancel.click();
+        second.resolve(found({ query: 'risk=none' }));
         await tick();
-        assert.deepEqual(applied, ['hostIds=1,2']);
-        assert(textOf(page.messages).includes('已帶入：全部'));
+        assert.equal(query.value, 'risk=high', '取消的那一句不帶入');
+        await askAndAnswer(page, '天氣如何', found({ notes: ['看不出要找什麼'] }));
+        await advance(500);
+        page.messageButton('還原').click();
+        assert.equal(query.value, 'risk=low', '畫面上還是第一句的條件，仍可還原');
+        assert.equal(page.messageButton('還原'), null);
+    },
+
+    async findRestoreSurvivesReload() {
+        const query = { value: 'risk=low' };
+        const options = { register: recordsPage(query, { applyQuery: q => { query.value = q; } }) };
+        const page = await openPage(options);
+        page.open();
+        page.tab('找資料');
+        await askAndAnswer(page, '上週高風險', found({ query: 'risk=high', applied: [{ label: '風險', value: '高', isDefault: false }] }));
+        const reloaded = await openPage(options);
+        assert.equal(server.questions.length, 1);
+        await advance(500);
+        reloaded.messageButton('還原').click();
+        assert.equal(query.value, 'risk=low', '重新整理後還原得回帶入前的條件');
+        assert(textOf(reloaded.messages).includes('已還原'));
+        query.value = 'risk=default';   // 離開再回來，條件回到這頁的預設
+        const back = await openPage(options);
+        assert(textOf(back.messages).includes('會帶入：風險 高'), '條件已經不在畫面上，讓人再帶入一次');
+        assert.equal(back.messageButton('還原'), null);
+        back.messageButton('帶入條件').click();
+        await advance(500);
+        back.messageButton('還原').click();
+        assert.equal(query.value, 'risk=default', '還原的是這次帶入前的條件');
     },
 
     async findElsewhereGivesLink() {
         const page = await openPage({ script: 'dashboard', base: '' });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, '上週高風險', { text: '', find: { page: 'records', query: 'view=issue&risks=High', applied: [] } });
+        await askAndAnswer(page, '上週高風險', found({ query: 'view=issue&risks=High' }));
         assert.deepEqual(page.links().map(a => [textOf(a), a.href]), [['開啟問題查詢', '/records?view=issue&risks=High']]);
         assert.equal(page.messageButton('還原'), null);
+        page.links()[0].fire('click');
+        assert.equal(page.isOpen, true, '桌機的面板不擋頁面，開著過去');
+
+        const phone = await openPage({ script: 'dashboard', base: '', narrow: true });
+        phone.links()[0].fire('click');
+        assert.equal(phone.isOpen, false, '手機的面板蓋住整頁，先收起才看得到清單');
     },
 
-    async findFailureCanRetry() {
-        let fail = true;
-        const page = await openPage({ register: recordsPage(undefined, { applyQuery: async () => { if (fail) throw new Error('x'); } }) });
-        page.open();
+    async findCarriedOverCountsAsApplied() {
+        const from = await openPage({ script: 'dashboard', base: '' });
+        from.open();
+        from.tab('找資料');
+        await askAndAnswer(from, '上週高風險', found({ query: 'riskLevels=高&from=2026-12-14&view=issue', applied: [{ label: '風險', value: '高', isDefault: false }] }));
+
+        const query = { value: '?view=issue&from=2026-12-14&riskLevels=%E9%AB%98&pageSize=20' };   // 頁面寫回網址的順序不同
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { query.value = q; } }) });
         page.tab('找資料');
-        await askAndAnswer(page, '上週高風險', { text: '', find: { page: 'records', query: 'a=1', applied: [] } });
-        assert(textOf(page.messages).includes('沒有帶入成功'));
-        fail = false;
+        assert(textOf(page.messages).includes('已帶入：風險 高'), '條件已經在畫面上');
+        assert.equal(page.messageButton('帶入條件'), null);
+        assert.equal(page.messageButton('還原'), null, '這一頁沒有帶入前的條件可以還原');
+
+        query.value = '?view=issue';
+        page.handle.refresh();
         page.messageButton('帶入條件').click();
-        await tick();
-        assert(textOf(page.messages).includes('已帶入'));
+        assert.equal(query.value, 'riskLevels=高&from=2026-12-14&view=issue', '自己改過條件後仍可再帶入一次');
+        assert(page.messageButton('還原'));
     },
 
     async findNothingUsableExplains() {
-        const page = await openPage({ register: recordsPage(undefined, { applyQuery: async () => { throw new Error('不該呼叫'); } }) });
+        const page = await openPage({ register: recordsPage(undefined, { applyQuery: () => { throw new Error('不該呼叫'); } }) });
         page.open();
         page.tab('找資料');
-        await askAndAnswer(page, '天氣如何', { text: '', find: { page: 'records', query: null, notes: '看不出要找什麼' } });
+        await askAndAnswer(page, '天氣如何', found({ notes: ['看不出要找什麼'] }));
         assert(textOf(page.messages).includes('看不出要找什麼'));
         assert.equal(page.links().length, 0);
     }

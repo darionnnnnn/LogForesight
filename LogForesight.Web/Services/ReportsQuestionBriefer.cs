@@ -78,6 +78,8 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
             data.Fact("已結案的風險日", dto.Handling.ResolvedCount);
             data.Fact("高、中風險日合計", dto.Handling.TotalCount);
         }
+        else
+            data.Note("問題排行不受「顯示範圍」影響，列的是全部風險日的問題。");
         data.Fact("資料完整度", dto.Coverage.NoData ? "無資料"
             : dto.Coverage.MissingHostDays > 0 ? $"缺 {PageBriefData.Number(dto.Coverage.MissingHostDays)} 個主機日" : "完整");
         if (dto.ConcludedIssueCount > 0) data.Fact("已有結論、沒有列在問題排行的", dto.ConcludedIssueCount);

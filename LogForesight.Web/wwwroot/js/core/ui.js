@@ -655,6 +655,7 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
         // 標題與對話框的關聯：每次呼叫產生唯一 id，避免同時開多個確認框時撞號
         const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
         el.setAttribute('aria-labelledby', titleId);
+        el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
@@ -711,6 +712,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
         // 標題與對話框的關聯：每次呼叫產生唯一 id，避免同時開多個確認框時撞號
         const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
         el.setAttribute('aria-labelledby', titleId);
+        el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
@@ -811,11 +813,13 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
 
     // 開啟後把焦點移進對話框（體檢 M6）：不做的話 document.activeElement 仍是 <body>，
     // 鍵盤使用者按 Tab 是從整個頁面最上方開始，而不是從 modal 內開始。
-    // 選第一個可聚焦元素而非固定聚焦關閉鈕——使用者要做的事在 body 裡，不是關掉它。
+    // 選第一個看得見的可聚焦元素而非固定聚焦關閉鈕——使用者要做的事在 body 裡，不是關掉它；
+    // 聚焦藏起來的元素不會成功，焦點會留在背景。
     el.addEventListener('shown.bs.modal', () => {
-        const focusable = el.querySelector(
+        const focusable = Array.from(el.querySelectorAll(
             '.modal-body button:not([disabled]), .modal-body a[href], .modal-body input:not([disabled]), ' +
-            '.modal-body select:not([disabled]), .modal-body textarea:not([disabled])');
+            '.modal-body select:not([disabled]), .modal-body textarea:not([disabled])'))
+            .find(node => node.offsetParent !== null);
         (focusable ?? el.querySelector('.modal-content')).focus?.();
     });
 
@@ -1283,15 +1287,15 @@ export function toggleAllTableDetails(container, expand) {
         : Array.from(rows).some(r => r.getAttribute('aria-expanded') !== 'true');
 
     for (const tr of rows) {
+        // 先切換顯示，下面就不會再加過渡：整頁幾百列一起動又慢又亂，直接到位
+        const detailRow = tr.nextElementSibling;
+        if (detailRow?.classList.contains('lf-row-detail')) detailRow.classList.toggle('d-none', !shouldExpand);
         // renderTable 建的列走它自己的切換（同步 expandedKeys、lazy 內容、onRowToggle）
         if (tr._lfSetExpanded) {
             if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand);
             continue;
         }
-        const detailRow = tr.nextElementSibling;
         if (!detailRow || !detailRow.classList.contains('lf-row-detail')) continue;
-
-        detailRow.classList.toggle('d-none', !shouldExpand);
         tr.classList.toggle('lf-row-open', shouldExpand);
         tr.setAttribute('aria-expanded', String(shouldExpand));
     }
@@ -2081,6 +2085,7 @@ export function withBusy(button, busyText) {
     // 已在忙碌中再呼叫：不重複保存（否則保存到的是 spinner，還原後按鈕文字就不見了）
     if (button.dataset.lfBusy === '1') return () => {};
     button.dataset.lfBusy = '1';
+    const hadFocus = document.activeElement === button;
     // 保存原本的子節點（含文字節點）而不是 innerHTML 字串：還原時放回同一批節點，不經 HTML 解析
     const original = Array.from(button.childNodes);
     button.disabled = true;
@@ -2104,6 +2109,9 @@ export function withBusy(button, busyText) {
         if (busyText) {
             button.replaceChildren(...original);
         }
+        // 停用的按鈕留不住焦點：使用者沒有移到別處就還給它，否則在視窗裡按 Esc 沒有反應。
+        // 只還焦點、不捲動：等待中往下讀的人不能被拉回按鈕那裡
+        if (hadFocus && document.activeElement === document.body) button.focus({ preventScroll: true });
     };
 }
 

@@ -54,11 +54,11 @@ public class RuleDraftAiService
             throw DomainException.Validation("請先填寫比對條件或說明，AI 才有依據可以草擬。");
     }
 
-    public async Task<RuleDraftResponseDto> DraftAsync(RuleDraftRequest request)
+    public async Task<RuleDraftResponseDto> DraftAsync(RuleDraftRequest request, CancellationToken ct)
     {
         // 四個鍵一個都沒有＝回的不是這份格式；鍵在、值是空的則是「沒有把握」，屬於正常回覆
         var output = await _ai.GenerateOnceAsync<RuleDraftAiOutput>(SystemPrompt, BuildUserPrompt(request),
-            o => o.PlainExplanation != null || o.Impact != null || o.LikelyCauses != null || o.NextSteps != null);
+            o => o.PlainExplanation != null || o.Impact != null || o.LikelyCauses != null || o.NextSteps != null, ct);
         if (output == null) return new RuleDraftResponseDto { Failed = true };
 
         return new RuleDraftResponseDto

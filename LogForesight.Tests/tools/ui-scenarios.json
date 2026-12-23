@@ -6107,7 +6107,7 @@
   {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
   {"reload":true},
   {"waitFor":".lf-ai__toggle"},
-  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapterIds: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
+  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapters: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
   {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; toggle.click(); await wait(400); await ask('怎麼用'); let items = []; for (let i = 0; i < 20 && !items.length; i++) { await wait(10); items = $('.lf-ai__messages').getAnimations({ subtree: true }).filter(a => a.animationName === 'lf-ai-rise' && a.effect.target.closest('.lf-ai__answer')); } if (items.length < 8) return '每一段都要有自己的進場，實際 ' + items.length; const ends = items.map(a => a.effect.getComputedTiming().endTime); if (new Set(ends).size < 5) return '段落應先後出現'; if (Math.max(...ends) > 600) return '最後一段應在 600ms 內到位，實際 ' + Math.max(...ends); await wait(700); return $('.lf-ai').getAnimations({ subtree: true }).length ? '回覆呈現後不該還有動畫' : null; })();"},
   {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
  ]},
@@ -6116,7 +6116,7 @@
   {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
   {"reload":true},
   {"waitFor":".lf-ai__toggle"},
-  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapterIds: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
+  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapters: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
   {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; let nudges = 0; toggle.addEventListener('animationstart', e => { if (e.animationName === 'lf-ai-nudge') nudges++; }); window.__ask.hold = true; toggle.click(); await wait(400); await ask('怎麼用'); await wait(1700); const status = $('.lf-ai__status'); if (!status.textContent.includes('排在第 2 位')) return '應顯示排在第幾位：' + status.textContent; const sec = () => Number(/已等 (\\d+) 秒/.exec(status.textContent)[1]); const a = sec(); await wait(2100); if (sec() < a + 1) return '秒數應持續增加'; toggle.click(); window.__ask.hold = false; await wait(2500); if (!toggle.classList.contains('has-unread')) return '收起時回覆到了應有提示點'; if (parseFloat(getComputedStyle(toggle, '::after').width) < 8) return '提示點看不見'; if (nudges !== 1) return '應輕彈一次，實際 ' + nudges; if (toggle.getAnimations().length) return '不該持續跳動'; toggle.click(); await wait(400); return toggle.classList.contains('has-unread') ? '打開後提示點應消失' : null; })();"},
   {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
  ]},
@@ -6125,7 +6125,7 @@
   {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"},
   {"reload":true},
   {"waitFor":".lf-ai__toggle"},
-  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapterIds: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
+  {"evalAssert":"const real = window.fetch.bind(window); window.__ask = { hold: false, text: '第一段說明。\\n\\n第二段說明。\\n\\n- 甲\\n- 乙\\n\\n第三段說明。\\n\\n第四段。\\n\\n第五段。\\n\\n第六段。\\n\\n第七段。\\n\\n第八段。', extra: {} }; window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); const a = window.__ask; const data = a.hold ? { id: 'q1', state: 'queued', position: 2 } : { id: 'q1', state: 'done', position: 0, answer: { text: a.text, truncated: false, basis: [], chapters: [], ...a.extra } }; return Promise.resolve(new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"},
   {"evalAssert":"const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const toggle = $('.lf-ai__toggle'), panel = $('.lf-ai__panel'), input = $('#lf-ai-input'); return (async () => { const ask = async text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); $('.lf-ai__form .btn-primary').click(); await wait(0); }; const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const count = () => $('.lf-ai').getAnimations({ subtree: true }).length; toggle.click(); await frame(); await wait(30); if (count()) return '打開後動畫數應為 0，實際 ' + count(); await ask('怎麼用'); await frame(); await wait(60); if (!$('.lf-ai__answer')) return '前提：回覆已到'; return count() ? '回覆呈現後動畫數應為 0，實際 ' + count() : null; })();"},
   {"evalAssert":"Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"}
  ]},
@@ -6217,7 +6217,7 @@
         "timeout": 20000
       },
       {
-        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const d = [...document.querySelectorAll('main details:not([open])')].find(x => x.checkVisibility()); if (!d) return '前提：要有收合的區塊'; const h0 = d.getBoundingClientRect().height; d.querySelector('summary').click(); await wait(70); const h1 = d.getBoundingClientRect().height; await wait(400); const h2 = d.getBoundingClientRect().height; if (!(h0 < h1 && h1 < h2)) return '展開高度應漸增：' + [h0, h1, h2].join('/'); d.querySelector('summary').click(); await wait(400); if (Math.abs(d.getBoundingClientRect().height - h0) > 1) return '收合後高度沒有還原'; if ([...d.querySelectorAll('a,button')].some(x => !x.closest('summary') && x.checkVisibility({ contentVisibilityAuto: true }))) return '收合後裡面的按鈕還按得到'; return null; })();"
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const d = [...document.querySelectorAll('main details:not([open])')].find(x => x.checkVisibility()); if (!d) return '前提：要有收合的區塊'; const h0 = d.getBoundingClientRect().height; const press = () => { const s = d.querySelector('summary'); s.focus(); s.click(); }; press(); await wait(70); const h1 = d.getBoundingClientRect().height; await wait(400); const h2 = d.getBoundingClientRect().height; if (!(h0 < h1 && h1 < h2)) return '展開高度應漸增：' + [h0, h1, h2].join('/'); press(); await wait(400); if (Math.abs(d.getBoundingClientRect().height - h0) > 1) return '收合後高度沒有還原'; if ([...d.querySelectorAll('a,button')].some(x => !x.closest('summary') && x.checkVisibility({ contentVisibilityAuto: true }))) return '收合後裡面的按鈕還按得到'; return null; })();"
       }
     ]
   },
@@ -7127,7 +7127,7 @@
     "motion": true
   },
   {
-    "name": "動態-條件欄位-權限異動與交辦總覽選取列",
+    "name": "動態-條件欄位-權限異動選取列",
     "role": "ui-admin",
     "path": "fixture:page.permission-changes",
     "widths": [
@@ -7139,10 +7139,18 @@
       },
       {
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const pick = (sel, value) => { const s = $(sel); s.value = value; s.dispatchEvent(new Event('change', { bubbles: true })); }; const btn = (root, text) => [...root.querySelectorAll('button, label')].find(b => b.textContent.trim() === text && b.checkVisibility()); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? $(get) : get(); if (!t) return name + '：找不到目標'; if (!t.getAnimations({ subtree: true }).length) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); return cs.opacity !== '1' || cs.overflow === 'clip' ? name + '：完成後仍被裁切' : null; }; return (async () => { return await probe('權限異動選取列', () => [...document.querySelectorAll('main tbody .form-check-input')].find(b => !b.disabled).click(), '#perm-selection-bar'); return null; })();"
-      },
-      {
-        "evalAssert": "location.href = document.querySelector('a[href$=\"/work-orders\"]')?.href ?? '/work-orders'; return null;"
-      },
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "動態-條件欄位-交辦總覽選取列",
+    "role": "ui-admin",
+    "path": "fixture:page.work-orders",
+    "widths": [
+      1280
+    ],
+    "steps": [
       {
         "waitFor": "#wo-list tbody .form-check-input"
       },
@@ -7287,7 +7295,8 @@
         "evalAssert": "const bad = window.__moves.filter(m => !/skeleton|spinner|lf-enter|lf-appear|lf-wait/.test(m)); return bad.length ? '進頁就在動：' + bad.slice(0, 5).join('、') : null;"
       }
     ],
-    "motion": true
+    "motion": true,
+    "untouched": true
   },
   {
     "name": "詢問AI-送出後換頁接著等到回覆",
@@ -8978,6 +8987,432 @@
       },
       {
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const bar = document.querySelector('.lf-setup-bar'); bar.querySelector('.btn-close').click(); await wait(50); if (!bar.isConnected || !bar.getAnimations().length) return '提醒列直接消失，下面的內容往上跳'; await wait(500); if (document.querySelector('.lf-setup-bar')) return '收合完沒有移除'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-交辦單回覆-打開後在視窗內且Esc關得掉",
+    "role": "ui-handler",
+    "path": "fixture:work-order.ui-handler",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-content .btn-primary"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return press('回覆這張單') ? null : '找不到「回覆這張單」';"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const m = document.querySelector('.modal.show'); if (!m) return '視窗沒有打開'; const a = document.activeElement; if (!m.contains(a)) return '打開後焦點不在視窗裡，停在 ' + a.tagName + '「' + (a.textContent || '').trim().slice(0, 12) + '」'; return a === m || a.checkVisibility() ? null : '焦點落在看不見的元素';"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "if (document.querySelector('.modal.show')) return '按 Esc 沒有關閉視窗'; return document.activeElement === window.__opener ? null : '關閉後焦點沒有回到開啟它的按鈕，停在 ' + document.activeElement.tagName;"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-確認框-打開後在視窗內且Esc關得掉",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-content tbody tr"
+      },
+      {
+        "evalAssert": "const press = text => { const b = [...document.querySelectorAll('.lf-content button, .modal.show button')].find(x => x.textContent.replace(/\\s+/g, ' ').trim() === text && x.checkVisibility()); if (!b) return false; b.focus(); b.click(); window.__opener = b; return true; }; return press('刪除') ? null : '找不到「刪除」';"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const m = document.querySelector('.modal.show'); if (!m) return '視窗沒有打開'; const a = document.activeElement; if (!m.contains(a)) return '打開後焦點不在視窗裡，停在 ' + a.tagName + '「' + (a.textContent || '').trim().slice(0, 12) + '」'; return a === m || a.checkVisibility() ? null : '焦點落在看不見的元素';"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "if (document.querySelector('.modal.show')) return '按 Esc 沒有關閉視窗'; return document.activeElement === window.__opener ? null : '關閉後焦點沒有回到開啟它的按鈕，停在 ' + document.activeElement.tagName;"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-規則草擬-看得到儲存鈕且Esc會詢問",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "patchApi": {
+          "api/ai/status": {
+            "available": true,
+            "external": false
+          },
+          "api/rules/ai-draft": {
+            "failed": false,
+            "unavailable": false,
+            "plainExplanation": "磁碟讀寫出錯，資料可能讀不出來。",
+            "impact": "資料可能遺失。",
+            "likelyCauses": [
+              "磁碟老化",
+              "線材鬆脫"
+            ],
+            "nextSteps": [
+              "先備份",
+              "更換磁碟"
+            ]
+          }
+        }
+      },
+      {
+        "faultApi": {
+          "delay": {
+            "api/rules/ai-draft": 700
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "click": "#btn-new-rule"
+      },
+      {
+        "waitFor": "#rule-modal.show #rule-draft-run:not(.d-none)"
+      },
+      {
+        "type": [
+          "#rule-source",
+          "disk"
+        ]
+      },
+      {
+        "evalAssert": "const b = document.getElementById('rule-draft-run'); const w = b.getBoundingClientRect().width; b.focus(); b.click(); return new Promise(r => setTimeout(() => { const now = b.getBoundingClientRect().width; r(Math.abs(now - w) > 1 ? '草擬中按鈕寬度從 ' + Math.round(w) + ' 變成 ' + Math.round(now) : null); }, 250));"
+      },
+      {
+        "waitFor": "#rule-kb.show"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const r = document.getElementById('rule-save').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 1 ? null : '儲存鈕在視窗外，上緣 ' + Math.round(r.top) + '、畫面高 ' + innerHeight;"
+      },
+      {
+        "evalAssert": "const m = document.getElementById('rule-modal'); return m.contains(document.activeElement) ? null : '草擬完焦點不在視窗裡，停在 ' + document.activeElement.tagName;"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 300
+      },
+      {
+        "evalAssert": "const m = document.getElementById('rule-modal'); if (!m.textContent.includes('尚未儲存，要放棄嗎？')) return '草稿後按 Esc 沒有詢問'; const p = m.querySelector('.modal-footer [role=alert]').getBoundingClientRect(); return p.bottom <= innerHeight + 1 ? null : '詢問在畫面外';"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-指定問題-清單再長也看得到套用鈕",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      375,
+      {
+        "width": 375,
+        "height": 500
+      },
+      1280,
+      {
+        "width": 1280,
+        "height": 720
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "click": ".lf-ai__toggle"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "click": ".lf-focus-pick"
+      },
+      {
+        "wait": 200
+      },
+      {
+        "evalAssert": "const p = document.querySelector('.lf-focus-picker'), b = [...p.querySelectorAll('.lf-focus-picker__actions button')].find(x => x.textContent.trim() === '套用'); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (p.querySelectorAll('input').length < 8) return '資料太少，量不出清單過長'; return b.contains(at) ? null : '「套用」看不到（' + Math.round(r.top) + '～' + Math.round(r.bottom) + '，畫面高 ' + innerHeight + '）';"
+      },
+      {
+        "evalAssert": "const p = document.querySelector('.lf-focus-picker'), b = [...p.querySelectorAll('.lf-focus-picker__actions button')].find(x => x.textContent.trim() === '套用'); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); const box = [...p.querySelectorAll('input:not(:disabled)')].at(-1); box.focus(); return new Promise(done => setTimeout(() => { const c = box.getBoundingClientRect(), bar = p.querySelector('.lf-focus-picker__actions').getBoundingClientRect(); done(c.bottom <= bar.top + 1 ? null : '鍵盤移到最後一項時被按鈕列蓋住（' + Math.round(c.bottom) + ' > ' + Math.round(bar.top) + '）'); }, 200));"
+      },
+      {
+        "evalAssert": "const p = document.querySelector('.lf-focus-picker'), b = [...p.querySelectorAll('.lf-focus-picker__actions button')].find(x => x.textContent.trim() === '套用'); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); const box = p.querySelector('input'); box.click(); b.click(); return document.querySelectorAll('.lf-focus-chip').length === 1 ? null : '套用後焦點標籤沒有出現';"
+      }
+    ]
+  },
+  {
+    "name": "列印-側軌收合時處理狀態印得出來",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "motion": true,
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#handling-panel.lf-handling"
+      },
+      {
+        "evalAssert": "return getComputedStyle(document.querySelector('.lf-detail-side__body')).display === 'none' ? null : '前提：這個寬度右欄預設收合';"
+      },
+      {
+        "media": "print"
+      },
+      {
+        "evalAssert": "const p = document.getElementById('handling-panel'); if (!p.checkVisibility()) return '紙上看不到處理狀態'; const moving = document.getAnimations().filter(a => a.effect?.target?.closest?.('.lf-content')); return getComputedStyle(p).animationName === 'none' && moving.length === 0 ? null : '印出時還在淡入，內容是透明的：' + getComputedStyle(p).opacity;"
+      }
+    ]
+  },
+  {
+    "name": "動態-減少動態時原生收合直接到位",
+    "role": "ui-admin",
+    "path": "/admin/health",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#health-freshness *",
+        "timeout": 20000
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const d = [...document.querySelectorAll('main details:not([open])')].find(x => x.checkVisibility()); if (!d) return '前提：要有收合的區塊'; const s = d.querySelector('summary'); s.focus(); s.click(); const moving = d.getAnimations({ subtree: true }).map(a => a.transitionProperty ?? a.animationName); if (moving.length) return '減少動態時仍有過程：' + [...new Set(moving)].join('、'); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const now = d.getBoundingClientRect().height; await wait(500); const end = d.getBoundingClientRect().height; return Math.abs(now - end) <= 1 ? null : '減少動態時應一步到位，實際由 ' + now + ' 長到 ' + end; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-資料決定展開的區塊一步到位",
+    "role": "ui-admin",
+    "path": "/admin/health",
+    "motion": true,
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#health-freshness *",
+        "timeout": 20000
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const d = [...document.querySelectorAll('main details:not([open])')].find(x => x.checkVisibility()); if (!d) return '前提：要有收合的區塊'; const h0 = d.getBoundingClientRect().height; d.open = true; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const now = d.getBoundingClientRect().height; await wait(500); const end = d.getBoundingClientRect().height; if (end <= h0 + 5) return '前提：展開後要變高'; return Math.abs(now - end) <= 1 ? null : '不是使用者按的展開不該有過程，實際由 ' + now + ' 長到 ' + end; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-展開收合途中內容不疊到下面",
+    "role": "ui-admin",
+    "path": "/admin/health",
+    "motion": true,
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#health-freshness *",
+        "timeout": 20000
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const d = [...document.querySelectorAll('main details:not([open])')].find(x => x.checkVisibility()); if (!d) return '前提：要有收合的區塊'; const s = d.querySelector('summary'); const clip = () => getComputedStyle(d, '::details-content').overflow; s.focus(); s.click(); for (const at of [40, 80, 80]) { await wait(at); if (clip() !== 'clip') return '展開途中沒有裁切'; } await wait(300); if (clip() === 'clip') return '展開後仍在裁切，下拉選單會被切掉'; s.click(); await wait(40); return clip() === 'clip' ? null : '收合一開始就要裁切'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-表格列展開途中內容不疊到下一列",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "motion": true,
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "tr.lf-row-expandable"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const tr = document.querySelector('tr.lf-row-expandable'); const box = () => tr.nextElementSibling.querySelector('td > *'); tr.click(); await wait(40); if (!box()) return '前提：展開列要有內容'; for (const at of [0, 80, 80]) { await wait(at); if (getComputedStyle(box()).overflow !== 'clip') return '展開途中沒有裁切'; } await wait(400); if (getComputedStyle(box()).overflow === 'clip') return '展開後仍在裁切'; tr.click(); await wait(40); return getComputedStyle(box()).overflow === 'clip' ? null : '收合一開始就要裁切'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態-展開後捲到看得見內容",
+    "role": "ui-admin",
+    "path": "fixture:page.work-orders",
+    "motion": true,
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#wo-list tbody tr"
+      },
+      {
+        "patchApi": {
+          "section=notDispatched": {
+            "rows": [
+              {
+                "source": "disk",
+                "eventId": 153,
+                "title": "disk EventId 153",
+                "excluded": {
+                  "gate_dismissed": 3
+                },
+                "unassignable": []
+              }
+            ],
+            "total": 1
+          }
+        }
+      },
+      {
+        "click": "#wo-tabs [data-tab=\"gaps\"]"
+      },
+      {
+        "waitFor": "[aria-controls=\"wo-gaps-section-notDispatched\"]"
+      },
+      {
+        "click": "[aria-controls=\"wo-gaps-section-notDispatched\"][aria-expanded=\"false\"]"
+      },
+      {
+        "waitFor": "#wo-gaps-section-notDispatched tbody button"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const link = [...document.querySelectorAll('#wo-gaps-section-notDispatched button')].find(b => b.textContent.includes('不再打擾')); if (!link) return '前提：待派要有「不再打擾」的台數可點'; const card = document.getElementById('wo-dismissed-card'); link.scrollIntoView({ block: 'end' }); await wait(200); link.click(); await wait(2000); const r = card.getBoundingClientRect(); const top = document.querySelector('.lf-topbar')?.getBoundingClientRect().bottom ?? 0; const seen = Math.min(r.bottom, innerHeight) - Math.max(r.top, top); return seen >= Math.min(r.height, innerHeight - top) - 40 ? null : '捲完只看到 ' + Math.round(seen) + 'px，這張卡高 ' + Math.round(r.height) + 'px'; })();"
+      }
+    ]
+  },
+  {
+    "name": "版面-側軌按鈕焦點環完整",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-side-rail__btn"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "evalAssert": "const b = document.querySelector('.lf-side-rail__btn'); const box = b.closest('.lf-side-rail'); b.focus(); if (!b.matches(':focus-visible')) return '前提：要有鍵盤焦點'; const cut = getComputedStyle(box).overflowY !== 'visible'; const shadow = getComputedStyle(b).boxShadow; if (shadow === 'none') return '沒有焦點環'; return cut && !shadow.includes('inset') ? '側軌會裁切，焦點環要畫在按鈕裡面' : null;"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-圖示不蓋住內容-設定儲存訊息",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      375,
+      768,
+      1024,
+      1280,
+      1920
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "document.getElementById('settings-updated').textContent = '最後更新：2026-12-23 15:43　更新者：介面測試管理員(ui-admin)'; document.getElementById('brand-reset').click(); return document.querySelector('#settings-save-status > *') ? null : '沒有顯示訊息';"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const rect = e => e.getBoundingClientRect(); const hit = (a, b) => a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const t = rect(document.querySelector('.lf-ai__toggle')); const footer = document.querySelector('.lf-settings-footer'); const bad = [...footer.querySelectorAll('button, #settings-updated, #settings-save-status, #settings-save-status *')].filter(e => hit(rect(e), t)); if (bad.length) return '圖示蓋住「' + bad.at(-1).textContent.trim().slice(0, 20) + '」'; const save = rect(document.getElementById('settings-save')); if (save.width < 48 || save.height > 60) return '儲存鈕被擠成 ' + Math.round(save.width) + '×' + Math.round(save.height); const updated = rect(document.getElementById('settings-updated')); if (updated.height > 60) return '最後更新被擠成 ' + Math.round(updated.width) + '×' + Math.round(updated.height); return footer.scrollWidth > footer.clientWidth + 1 ? '儲存列水平溢出' : null;"
+      }
+    ]
+  },
+  {
+    "name": "視窗焦點-忙碌結束不把捲開的畫面拉回按鈕",
+    "role": "ui-admin",
+    "path": "/records?view=detail",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#btn-ai-summary"
+      },
+      {
+        "faultApi": {
+          "delay": {
+            "ai/query-summary": 900
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#btn-ai-summary"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const button = document.getElementById('btn-ai-summary'); if (!button || button.offsetParent === null) return '找不到歸納按鈕'; button.focus(); button.click(); await wait(100); if (!button.disabled) return '按鈕沒有進入忙碌'; window.scrollTo(0, document.documentElement.scrollHeight); await wait(100); const before = scrollY; if (before < 200) return '頁面不夠長，量不出來'; for (let i = 0; i < 60 && button.disabled; i++) await wait(100); if (button.disabled) return '一直沒有完成'; await wait(300); if (document.activeElement !== button) return '焦點沒有還給按鈕'; return Math.abs(scrollY - before) > 80 ? '畫面從 ' + Math.round(before) + ' 被拉回 ' + Math.round(scrollY) : null; })();"
       }
     ]
   }

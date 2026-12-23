@@ -860,6 +860,7 @@ a.lf-badge:hover { text-decoration: underline; }
     min-height: 0;
     max-height: 50%;
     overflow-y: auto;
+    scroll-padding-bottom: 3.5rem;   /* 鍵盤移到清單最下面時，不停在固定的按鈕列後面 */
 }
 
 .lf-ai__messages {
@@ -989,14 +990,9 @@ a.lf-badge:hover { text-decoration: underline; }
     from { opacity: 0; transform: translateY(.5rem); }
 }
 
-/* 全站的減少動態規則只縮短長度：先後延遲還在，繼承來的 visibility 也會一層一層各自過渡，
-   打開當下輸入框還是隱藏的、接不到焦點。這裡直接不播，一次到位 */
+/* 全站的減少動態規則（base.css）不動先後延遲：回答會空等到輪到它才出現，這裡直接不播 */
 @media (prefers-reduced-motion: reduce) {
-    .lf-ai,
-    .lf-ai * {
-        transition-property: none !important;
-        animation: none !important;
-    }
+    .lf-ai * { animation: none !important; }
 }
 
 /* 手機全螢幕，從底部滑上。高度跟著看得到的範圍（螢幕鍵盤彈出時由 JS 給），輸入框與送出鈕一直在畫面內 */
@@ -1031,11 +1027,16 @@ a.lf-badge:hover { text-decoration: underline; }
     margin-top: var(--lf-space-2);
 }
 
-.lf-focus-picker__list { margin-bottom: var(--lf-space-3); }
-
+/* 清單再長，「套用」「取消」都看得到 */
 .lf-focus-picker__actions {
+    position: sticky;
+    bottom: 0;
     display: flex;
     gap: var(--lf-space-2);
+    padding-top: var(--lf-space-2);
+    padding-bottom: var(--lf-space-2);
+    border-top: 1px solid var(--lf-border);
+    background: var(--lf-card-bg);
 }
 
 .lf-focus-chip {
@@ -1923,9 +1924,10 @@ a.lf-badge:hover { text-decoration: underline; }
     .lf-reveal,
     .lf-reveal > td > * {
         interpolate-size: allow-keywords;
-        transition-property: opacity, height, padding-block, margin-block, overflow, display;
+        transition-property: opacity, height, padding-block, margin-block, display, overflow;
         transition-duration: var(--lf-motion-mid);
-        transition-timing-function: var(--lf-ease-enter);
+        /* overflow 只有裁與不裁，照一般緩動會在途中翻轉：展開到底才放開、收合一開始就裁，內容不會疊到下面的文字 */
+        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), step-end;
         transition-behavior: allow-discrete;
     }
 
@@ -1937,7 +1939,7 @@ a.lf-badge:hover { text-decoration: underline; }
         overflow: clip;
         opacity: 0;
         transition-duration: var(--lf-motion-exit);
-        transition-timing-function: var(--lf-ease-exit);
+        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
     }
 
     @starting-style {
@@ -1950,22 +1952,28 @@ a.lf-badge:hover { text-decoration: underline; }
             opacity: 0;
         }
     }
+}
 
-    /* 原生 <details>：瀏覽器自己管狀態，只補過程 */
+/* 原生 <details>：瀏覽器自己管狀態，只補過程。焦點在標題上才是使用者按的，
+   由資料或記住的偏好展開的一步到位。減少動態的通則（base.css）選不到 ::details-content，所以在這裡就不給過渡 */
+@media screen and (prefers-reduced-motion: no-preference) {
     details {
         interpolate-size: allow-keywords;
-    }
-
-    details::details-content {
-        transition: height var(--lf-motion-mid) var(--lf-ease-enter), opacity var(--lf-motion-mid) var(--lf-ease-enter),
-            content-visibility var(--lf-motion-mid) allow-discrete;
     }
 
     details:not([open])::details-content {
         height: 0;
         overflow: clip;
         opacity: 0;
+    }
+
+    details:where(:has(> summary:focus))::details-content {
+        transition: height var(--lf-motion-mid) var(--lf-ease-enter), opacity var(--lf-motion-mid) var(--lf-ease-enter),
+            content-visibility var(--lf-motion-mid) allow-discrete, overflow var(--lf-motion-mid) step-end allow-discrete;
+    }
+
+    details:where(:not([open]):has(> summary:focus))::details-content {
         transition-duration: var(--lf-motion-exit);
-        transition-timing-function: var(--lf-ease-exit);
+        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
     }
 }

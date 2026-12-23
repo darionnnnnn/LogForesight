@@ -51,10 +51,9 @@ public sealed class ManualQuestionBriefer : IAiQuestionBriefer
 
         var userPrompt = BuildUserPrompt(question, previousQuestion, previousAnswer,
             PageTitle(chapters, request.Page), sections, AlertReasons(request.Page));
-        var chapterIds = sections.Select(s => s.ChapterId).Distinct().ToList();
+        var used = sections.DistinctBy(s => s.ChapterId).Select(s => new AiChapterDto { Id = s.ChapterId, Title = s.ChapterTitle }).ToList();
 
-        return Task.FromResult(new AiBrief(SystemPrompt, userPrompt,
-            text => new AiAnswerDto { Text = (text ?? "").Trim(), ChapterIds = chapterIds }));
+        return Task.FromResult(new AiBrief(SystemPrompt, userPrompt, text => new AiAnswerDto { Text = text, Chapters = used }));
     }
 
     private static (string? Question, string? Answer) PreviousTurn(IReadOnlyList<ChatMessageDto> messages)

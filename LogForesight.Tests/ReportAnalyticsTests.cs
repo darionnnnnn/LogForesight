@@ -820,6 +820,20 @@ public class ReportAnalyticsTests : IDisposable
         }, CancellationToken.None).GetAwaiter().GetResult();
     }
 
+    /// <summary>畫面在這時會註明；不說的話，AI 會把整份排行講成「未處理的問題」</summary>
+    [Theory]
+    [InlineData("all", false)]
+    [InlineData("open", true)]
+    [InlineData("unassigned", true)]
+    public void 問報表_縮小顯示範圍時註明問題排行不受影響(string scope, bool noted)
+    {
+        Rec(AddHost("HOST-A"), D0.AddDays(10), "高");
+
+        var brief = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope={scope}&compare=previous");
+
+        Assert.Equal(noted, brief.UserPrompt.Contains("問題排行不受「顯示範圍」影響"));
+    }
+
     [Theory]
     [InlineData(3, 2, "2", "增加 1（50%）")]
     [InlineData(1, 8, "8", "減少 7（87%）")]   // -87.5% 照 JS Math.round 是 -87

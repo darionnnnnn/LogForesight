@@ -12,7 +12,7 @@ namespace LogForesight.Web.Services;
 public class RiskyEventLookupService
 {
     /// <summary>注入 prompt 的則數上限，與 SentinelEventFetchService.MaxInjected 同一預算量級——
-    /// 實際截斷／token 預算控管在 AiInsightService（PromptBudget）</summary>
+    /// 實際截斷／token 預算控管在 <see cref="RecordDetailAiBriefer"/></summary>
     private const int MaxInjected = 20;
 
     private readonly IRiskyEventStore _riskyEvents;
@@ -24,14 +24,16 @@ public class RiskyEventLookupService
         _liveFetcher = liveFetcher;
     }
 
-    public async Task<LiveEventFetchResult?> FindAsync(WebHost host, DateTime date, string source, int eventId, CancellationToken ct = default)
+    /// <param name="ruleId">問題命中的規則；同一支 Linux 程式的不同問題只差在這裡（<see cref="IRiskyEventStore.Query"/>）</param>
+    public async Task<LiveEventFetchResult?> FindAsync(WebHost host, DateTime date, string source, int eventId, string? ruleId,
+        CancellationToken ct = default)
     {
-        var stored = _riskyEvents.Query(host.HostId, date, source, eventId, MaxInjected);
+        var stored = _riskyEvents.Query(host.HostId, date, source, eventId, ruleId, MaxInjected);
         if (stored.Count > 0)
         {
             return new LiveEventFetchResult(stored.Select(e => e.Message).ToList());
         }
 
-        return await _liveFetcher.FetchAsync(host, date, source, eventId, ct);
+        return await _liveFetcher.FetchAsync(host, date, source, eventId, ruleId, ct);
     }
 }

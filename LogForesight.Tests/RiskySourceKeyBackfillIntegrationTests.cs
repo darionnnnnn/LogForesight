@@ -63,11 +63,11 @@ public sealed class RiskySourceKeyBackfillIntegrationTests : IDisposable
         var lookup = new EfRiskyEventStore(
             _fx.NewContext, () => topBackfiller.RiskySourceKeyProgress.Completed);
 
-        Assert.Empty(lookup.Query(1, Date, "ÉVENT", 7, maxResults: 20));
+        Assert.Empty(lookup.Query(1, Date, "ÉVENT", 7, null, maxResults: 20));
 
         topBackfiller.RunRiskySourceKeys(new EfRiskyEventStore(_fx.NewContext), CancellationToken.None);
 
-        var result = lookup.Query(1, Date, "ÉVENT", 7, maxResults: 20);
+        var result = lookup.Query(1, Date, "ÉVENT", 7, null, maxResults: 20);
         Assert.Single(result);
         Assert.Equal("unicode", result[0].Message);
     }

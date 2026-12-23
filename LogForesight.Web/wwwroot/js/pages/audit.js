@@ -89,10 +89,13 @@ function conditionParams() {
 /**
  * 以查詢字串（不含問號，參數名與本頁網址相同）整組取代目前的條件並重新查詢；空字串＝回到預設檢視。
  */
-export function applyQuery(query) {
+function applyQuery(query) {
     const flashChanges = watchChanges(document.querySelectorAll('#audit-filter > div'));
     history.replaceState(null, '', query ? `?${query}` : location.pathname);
     applyUrlToForm();
+    // 之前搜尋動作時藏起來的選項要放回來，才看得到這次選了哪些
+    document.getElementById('audit-actions-search').value = '';
+    applyAuditActionSearch(document.getElementById('audit-actions'), '');
     flashChanges();
     return reload();
 }

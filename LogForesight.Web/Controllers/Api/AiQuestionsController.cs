@@ -39,7 +39,7 @@ public class AiQuestionsController : ControllerBase
     /// <summary>送出一題。順序由便宜到昂貴，前面擋下就不做後面的事：備料會查資料庫，甚至即時查 Sentinel。</summary>
     [SkipDataVersionBump]
     [HttpPost]
-    public async Task<ApiResponse<AiQuestionDto>> Ask([FromBody] AskAiRequest request, CancellationToken ct)
+    public async Task<ApiResponse<AiQuestionDto>> Ask([FromBody] AskAiRequest request)
     {
         if (!_ai.Available) throw new DomainException(ApiErrorCodes.AiUnavailable, "AI 服務未設定");
         if (_gate.InteractiveCoolingDown) throw new DomainException(ApiErrorCodes.AiUnavailable, AiRequestGate.CooldownMessage);
@@ -52,7 +52,14 @@ public class AiQuestionsController : ControllerBase
         if (!_throttle.TryAcquire(_currentUser.UserId, _time.GetUtcNow().UtcDateTime, out var retryAfter))
             return AiRateLimit.Reject<AiQuestionDto>(Response, retryAfter);
 
-        return ApiResponse<AiQuestionDto>.Ok(place.Submit(await briefer.BriefAsync(request, ct)));
+        try
+        {
+            return ApiResponse<AiQuestionDto>.Ok(place.Submit(await briefer.BriefAsync(request, place.Cancelled)));
+        }
+        catch (OperationCanceledException) when (place.Cancelled.IsCancellationRequested)
+        {
+            throw Missing();
+        }
     }
 
     /// <summary>查進度；45 秒沒查就視為離開並取消。前端以背景請求呼叫，不延長閒置時限。</summary>

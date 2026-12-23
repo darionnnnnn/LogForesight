@@ -7,15 +7,22 @@ import { installDom } from './mini-dom.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const load = () => import(pathToFileURL(path.join(here, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'core', 'motion.js')).href);
 
-function setup({ reduce = false, active } = {}) {
+const listeners = {};
+/** 使用者在這一頁按了一下：瀏覽器帶過來的 userActivation 不算 */
+const act = () => listeners.pointerdown?.();
+
+function setup({ reduce = false } = {}) {
     const dom = installDom();
     const scrolled = [];
+    globalThis.addEventListener = (type, listener) => { listeners[type] = listener; };
     globalThis.window = { matchMedia: query => ({ matches: reduce && query.includes('reduce') }), scrollTo: options => scrolled.push(options) };
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: active === undefined ? {} : { userActivation: { hasBeenActive: active } } });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userActivation: { hasBeenActive: true } } });
     const el = dom.newElement('div');
     Object.defineProperty(el, 'parentElement', { configurable: true, value: { checkVisibility: () => true } });
     return { el, scrolled };
 }
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
 
 const cases = {
     async scrollFollowsMotionPreference() {
@@ -30,9 +37,24 @@ const cases = {
         scrollToElement(null);   // 找不到目標時安靜略過
     },
 
+    async scrollWaitsForUnfoldingTarget() {
+        const { el } = setup();
+        const { scrollToElement } = await load();
+        let finish;
+        // 骨架的循環動畫永遠不會結束，不能等它
+        el.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise(done => { finish = done; }) }, { animationName: 'lf-skeleton-shimmer', finished: new Promise(() => { }) }];
+        scrollToElement(el);
+        await tick();
+        assert.equal(el.scrolledWith, undefined, '展開途中先不捲');
+        finish();
+        await tick();
+        assert.deepEqual(el.scrolledWith, { behavior: 'smooth', block: 'start' });
+    },
+
     async revealSwitchesImmediately() {
+        const { el } = setup();
         const { reveal } = await load();
-        const { el } = setup({ active: true });
+        act();
         reveal(el, false);
         assert.equal(el.classList.contains('d-none'), true);
         assert.equal(el.classList.contains('lf-reveal'), true);
@@ -42,20 +64,20 @@ const cases = {
     },
 
     async revealHasNoTransitionBeforeUserActs() {
+        const { el } = setup();
         const { reveal } = await load();
-        const { el } = setup({ active: false });
         reveal(el, false);
-        assert.equal(el.classList.contains('lf-reveal'), false);
+        assert.equal(el.classList.contains('lf-reveal'), false, '從別頁點連結進來，還沒操作過這一頁');
         assert.equal(el.classList.contains('d-none'), true);
-        // 瀏覽器沒有這個資訊時照常加過渡
-        const unknown = setup().el;
-        reveal(unknown, false);
-        assert.equal(unknown.classList.contains('lf-reveal'), true);
+        act();
+        reveal(el, true);
+        assert.equal(el.classList.contains('lf-reveal'), true);
     },
 
     async revealSkipsWhenNothingChangesOrContainerHidden() {
+        const { el } = setup();
         const { reveal } = await load();
-        const { el } = setup({ active: true });
+        act();
         reveal(el, true);
         assert.equal(el.classList.contains('lf-reveal'), false, '狀態沒變就不掛過渡');
         // 開視窗前先擺好欄位：容器還沒顯示，直接到位
@@ -64,20 +86,25 @@ const cases = {
         assert.equal(el.classList.contains('d-none'), true);
         assert.equal(el.classList.contains('lf-reveal'), false);
         // 組視窗內容時元素還沒掛上去：過渡不會發生，掛了類別就會留到視窗打開才演
-        const { el: detached } = setup({ active: true });
+        const { el: detached } = setup();
         Object.defineProperty(detached, 'parentElement', { configurable: true, value: null });
         reveal(detached, false);
         assert.equal(detached.classList.contains('lf-reveal'), false);
     },
 
     async revealClassLeavesAfterTransition() {
+        const { el } = setup();
         const { reveal } = await load();
-        const { el } = setup({ active: true });
+        act();
+        const runs = [];
+        el.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise((done, cancel) => runs.push({ done, cancel })) }];
         reveal(el, false);
-        el.ontransitionend({ target: {}, propertyName: 'opacity' });
-        el.ontransitionend({ target: el, propertyName: 'height' });
-        assert.equal(el.classList.contains('lf-reveal'), true, '子元素或其他屬性結束不算');
-        el.ontransitionend({ target: el, propertyName: 'opacity' });
+        reveal(el, true);
+        runs[0].cancel();   // 中途反向：前一次被取消，但這一次還在跑
+        await tick();
+        assert.equal(el.classList.contains('lf-reveal'), true, '只認最近一次');
+        runs[1].cancel();   // 視窗在途中關掉也算結束，下次打開不會再演一次
+        await tick();
         assert.equal(el.classList.contains('lf-reveal'), false);
     },
 

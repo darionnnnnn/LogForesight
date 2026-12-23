@@ -33,6 +33,8 @@ public class RuleDraftAiTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch (IOException) { /* SQLite 連線池可能仍占用檔案 */ }
     }
 
+    private readonly AiRequestGate _gate = new(() => 1);
+
     private RuleDraftAiService Drafter(string baseUrl)
     {
         var settings = new FakeSystemSettingsStore();
@@ -43,7 +45,7 @@ public class RuleDraftAiTests : IDisposable
             value.AiModel = "test-model";
         });
         return new RuleDraftAiService(new WebAiService(new AiCacheStore(_backend.Blob("ai_cache")), settings,
-            new AiUsageStore(_backend.Blob("ai_usage")), new AiRequestGate(() => 1)));
+            new AiUsageStore(_backend.Blob("ai_usage")), _gate));
     }
 
     private static RuleDraftRequest Windows() => new()
@@ -59,14 +61,14 @@ public class RuleDraftAiTests : IDisposable
 
     /// <summary>草擬端點不碰規則服務：傳 null，一旦讀寫規則就會擲例外</summary>
     private Task<ActionResult<ApiResponse<RuleDraftResponseDto>>> Call(
-        RuleDraftAiService drafter, RuleDraftRequest request, ManualAiThrottle? throttle = null)
+        RuleDraftAiService drafter, RuleDraftRequest request, ManualAiThrottle? throttle = null, CancellationToken ct = default)
     {
         var controller = new RulesController(null!)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
-        return controller.AiDraft(request, drafter, throttle ?? new ManualAiThrottle(),
-            FakeCurrentUser.ForUser(7, LogForesight.Web.Auth.Capability.Maintain), _audit);
+        return controller.AiDraft(request, drafter, _gate, throttle ?? new ManualAiThrottle(),
+            FakeCurrentUser.ForUser(7, LogForesight.Web.Auth.Capability.Maintain), _audit, ct);
     }
 
     [Fact]
@@ -176,6 +178,37 @@ public class RuleDraftAiTests : IDisposable
         for (var i = 0; i < ManualAiThrottle.MaxCalls + 1; i++)
             Assert.True((await Call(Drafter(""), Windows(), throttle)).Value!.Data!.Unavailable);
         Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task AI剛連不上的冷卻期間_同未設定處理_不扣節流也不寫稽核()
+    {
+        using var server = new FakeAiServer(TwoFields);
+        var throttle = new ManualAiThrottle();
+        _gate.ReportNetworkFailure(AiLane.Interactive);
+
+        for (var i = 0; i < ManualAiThrottle.MaxCalls + 1; i++)
+            Assert.True((await Call(Drafter(server.BaseUrl), Windows(), throttle)).Value!.Data!.Unavailable);
+
+        Assert.Empty(_audit.Entries);
+        Assert.Equal(0, server.Requests);
+    }
+
+    /// <summary>放棄草擬或關掉視窗：不能讓沒人要的草稿繼續占著 AI 的名額</summary>
+    [Fact]
+    public async Task 等待途中放棄_立刻讓出名額_稽核記已取消_不算AI故障()
+    {
+        using var server = new FakeAiServer(TwoFields) { Delay = TimeSpan.FromSeconds(30) };
+        using var abandoned = new CancellationTokenSource();
+        var drafting = Call(Drafter(server.BaseUrl), Windows(), ct: abandoned.Token);
+        for (var i = 0; i < 2000 && server.Active == 0; i++) await Task.Delay(5);
+        Assert.Equal(1, server.Active);
+
+        abandoned.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => drafting.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Contains("\"Outcome\":\"cancelled\"", Assert.Single(_audit.Entries).DetailJson);
+        Assert.False(_gate.InteractiveCoolingDown);
     }
 
     [Fact]

@@ -128,7 +128,8 @@ public static class ApiExceptionMapping
         {
             Log.Warn("API 外部服務逾時（{0} {1}）：{2}", httpContext.Request.Method, httpContext.Request.Path, exception.GetType().Name);
         }
-        else if (status >= 500)
+        // 領域例外是程式寫好的說明（例如 AI 未設定、AI 冷卻中也是 503），不是未預期的故障
+        else if (status >= 500 && exception is not DomainException)
         {
             Log.Error(exception, "API 未預期例外：{0} {1}", httpContext.Request.Method, httpContext.Request.Path);
         }

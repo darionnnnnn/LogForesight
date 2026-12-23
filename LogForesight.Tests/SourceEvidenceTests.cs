@@ -217,7 +217,7 @@ public sealed class SourceEvidenceTests
             }
         });
 
-        var loaded = Assert.Single(store.Query(77, date, "disk", 153, 5));
+        var loaded = Assert.Single(store.Query(77, date, "disk", 153, null, 5));
         Assert.Equal(evidence.SourceReference, loaded.SourceEvidence!.SourceReference);
         Assert.Equal(evidence.ProjectionFingerprint, loaded.SourceEvidence.ProjectionFingerprint);
     }

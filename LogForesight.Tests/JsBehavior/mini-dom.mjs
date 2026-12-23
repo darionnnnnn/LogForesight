@@ -145,12 +145,13 @@ class FakeNode {
         return null;
     }
 
-    /** 只支援單一 class 選擇器（.lf-chip 之類），深度優先、不含自己；renderChips 的單選清除會用到 */
+    /** 只支援單一 class（.lf-chip）或單一標籤名（option），深度優先、不含自己 */
     querySelectorAll(selector) {
-        const name = selector.replace(/^\./, '');
-        if (!selector.startsWith('.') || /[\s,>\[:]/.test(name)) throw new Error(`mini-dom：querySelectorAll 只支援單一 class 選擇器：${selector}`);
+        const [, dot, name] = /^(\.?)([\w-]+)$/.exec(selector) ?? [];
+        if (!name) throw new Error(`mini-dom：querySelectorAll 只支援單一 class 或標籤名：${selector}`);
+        const matches = node => (dot ? node.classList?.contains(name) : node.tagName === name.toUpperCase());
         const hits = [];
-        const walk = node => { for (const child of node.children) { if (child.classList?.contains(name)) hits.push(child); walk(child); } };
+        const walk = node => { for (const child of node.children) { if (matches(child)) hits.push(child); walk(child); } };
         walk(this);
         return hits;
     }

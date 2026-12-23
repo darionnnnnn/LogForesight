@@ -89,12 +89,11 @@ public static class HelpSectionSelector
     }
 
     /// <summary>
-    /// 依相關度排序後裝到 <paramref name="tokenBudget"/> 為止（裝不下的小節跳過、繼續試下一個）。
+    /// 依相關度排序後裝到 <see cref="TokenBudget"/> 為止（裝不下的小節跳過、繼續試下一個）。
     /// <paramref name="previousQuestion"/> 讓「那第二步呢」這種追問沿用上一題的主題。
     /// </summary>
     public static IReadOnlyList<HelpSection> Select(string question, string? previousQuestion, string? page,
-        IReadOnlyList<HelpChapter> chapters, Func<HelpChapter, IReadOnlyList<HelpSection>> sectionsOf,
-        int tokenBudget = TokenBudget)
+        IReadOnlyList<HelpChapter> chapters, Func<HelpChapter, IReadOnlyList<HelpSection>> sectionsOf)
     {
         var index = chapters.SelectMany(c => sectionsOf(c).Select(s => Index(c, s))).ToList();
         if (index.Count == 0) return Array.Empty<HelpSection>();
@@ -121,7 +120,7 @@ public static class HelpSectionSelector
         foreach (var i in Enumerable.Range(0, scores.Length).Where(i => scores[i] > 0).OrderByDescending(i => scores[i]))
         {
             var tokens = EstimateTokens(index[i].Section);
-            if (used + tokens > tokenBudget) continue;
+            if (used + tokens > TokenBudget) continue;
             selected.Add(index[i].Section);
             used += tokens;
         }

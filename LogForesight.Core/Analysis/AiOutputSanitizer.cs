@@ -11,7 +11,7 @@ namespace LogForesight.Core.Analysis;
 /// PromptGuidelines 的提示詞約束擋不住模型的內在行為，這裡是輸出端的第二道防線。
 ///
 /// <see cref="AIService.ChatAsync"/> 是唯一呼叫點：批次五層分析、Web 互動卡、
-/// 詳情頁對話全部經此清洗，不需要各自處理。
+/// 浮動對話全部經此清洗，不需要各自處理。
 /// </summary>
 internal static class AiOutputSanitizer
 {

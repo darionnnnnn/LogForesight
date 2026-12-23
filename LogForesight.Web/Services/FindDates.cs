@@ -14,12 +14,16 @@ internal static class FindDates
     public const string Unlimited = "all";
     public const string ThisWeek = "this_week";
     public const string LastWeek = "last_week";
+    public const string LastYear = "last_year";
 
     /// <summary>「最近 N 天」的上限</summary>
     public const int MaxLastDays = 366;
 
     /// <summary>沒寫年份的日期往前找幾年（2 月 29 日最久要隔 8 年）</summary>
     private const int YearsBack = 8;
+
+    /// <summary>沒寫年份的結束日期最多接在起始日期之後幾個月；再遠就是起訖寫反了</summary>
+    private const int MaxMonthsAfterStart = 6;
 
     private static readonly FindOption[] RangeCodes =
     {
@@ -31,8 +35,10 @@ internal static class FindDates
         new("this_month", "本月", "這個月"),
         new("last_month", "上月", "上個月整個月"),
         new("this_year", "今年", "今年"),
-        new("last_year", "去年", "去年整年")
+        new(LastYear, "去年", "去年整年")
     };
+
+    public static bool IsMonthOrYear(string code) => code is "this_month" or "last_month" or "this_year" or LastYear;
 
     public static IReadOnlyList<FindOption> Codes(bool unlimited) => unlimited
         ? RangeCodes.Append(new FindOption(Unlimited, "不限日期", "全部期間、從以前到現在")).ToList()
@@ -60,7 +66,7 @@ internal static class FindDates
             "this_month" => UpTo(month, today, latest),
             "last_month" => new FindRange(month.AddMonths(-1), month.AddDays(-1)),
             "this_year" => UpTo(year, today, latest),
-            "last_year" => new FindRange(year.AddYears(-1), year.AddDays(-1)),
+            LastYear => new FindRange(year.AddYears(-1), year.AddDays(-1)),
             _ => throw new ArgumentOutOfRangeException(nameof(code), code, "沒有這個日期代碼")
         };
     }
@@ -77,7 +83,7 @@ internal static class FindDates
 
     /// <summary>
     /// 使用者寫的日期 → 那一天，或那個月的第一天到最後一天。沒寫年份時取 <paramref name="notAfter"/> 以前最近的一次；
-    /// 給了 <paramref name="notBefore"/>（起始日期）時，改取它以後最近的一次，「12/28 到 1/3」才會落在下一年。看不懂回 null。
+    /// 給了 <paramref name="notBefore"/>（起始日期）時，改取它以後最近的一次，「12/28 到 1/3」才會落在下一年，還沒到的也算。看不懂回 null。
     /// </summary>
     public static FindRange? Parse(string text, DateTime notAfter, DateTime? notBefore = null)
     {
@@ -86,7 +92,7 @@ internal static class FindDates
         if (Exact(value, MonthFormats) is { } month) return new FindRange(month, month.AddMonths(1).AddDays(-1));
 
         var years = notBefore is { } start
-            ? new[] { start.Year, start.Year + 1 }.Where(y => y == start.Year || y <= notAfter.Year)
+            ? new[] { start.Year, start.Year + 1 }
             : Enumerable.Range(0, YearsBack + 1).Select(back => notAfter.Year - back);
         FindRange? fallback = null;
         foreach (var year in years)
@@ -97,7 +103,9 @@ internal static class FindDates
             if (range is not { } found) continue;
 
             fallback ??= found;
-            var fits = notBefore is { } s ? found.To >= s && (found.From <= notAfter || year == s.Year) : found.From <= notAfter;
+            var fits = notBefore is { } s
+                ? found.To >= s && (year == s.Year || found.From <= notAfter || found.From <= s.AddMonths(MaxMonthsAfterStart))
+                : found.From <= notAfter;
             if (fits) return found;
         }
         // 起訖顛倒時保留同一年的解讀，由呼叫端說明「結束早於開始」

@@ -20,7 +20,7 @@ public class SentinelEventFetchServiceTests : IDisposable
     public SentinelEventFetchServiceTests()
     {
         _optionsStore = new NetiqOptionsStore(_fixture.Blob("netiq_options"));
-        _service = new SentinelEventFetchService(_catalog, _optionsStore);
+        _service = new SentinelEventFetchService(_catalog, _optionsStore, new FakeRuleStore());
     }
 
     public void Dispose() => _fixture.Dispose();
@@ -33,7 +33,7 @@ public class SentinelEventFetchServiceTests : IDisposable
     [Fact]
     public async Task 開關預設關閉時回null()
     {
-        var result = await _service.FetchAsync(Host("S1", "10.0.0.1"), DateTime.Today, "disk", 153);
+        var result = await _service.FetchAsync(Host("S1", "10.0.0.1"), DateTime.Today, "disk", 153, null);
         Assert.Null(result);
     }
 
@@ -42,7 +42,7 @@ public class SentinelEventFetchServiceTests : IDisposable
     {
         _optionsStore.Update(o => o.ChatLiveFetchEnabled = true);
 
-        var result = await _service.FetchAsync(Host(null, "10.0.0.1"), DateTime.Today, "disk", 153);
+        var result = await _service.FetchAsync(Host(null, "10.0.0.1"), DateTime.Today, "disk", 153, null);
 
         Assert.Null(result);
     }
@@ -52,7 +52,7 @@ public class SentinelEventFetchServiceTests : IDisposable
     {
         _optionsStore.Update(o => o.ChatLiveFetchEnabled = true);
 
-        var result = await _service.FetchAsync(Host("S1", null), DateTime.Today, "disk", 153);
+        var result = await _service.FetchAsync(Host("S1", null), DateTime.Today, "disk", 153, null);
 
         Assert.Null(result);
     }
@@ -63,9 +63,38 @@ public class SentinelEventFetchServiceTests : IDisposable
         _optionsStore.Update(o => o.ChatLiveFetchEnabled = true);
         // _catalog 沒有註冊任何 Sentinel，GetServer("UNKNOWN") 回 null → 不嘗試連線
 
-        var result = await _service.FetchAsync(Host("UNKNOWN", "10.0.0.1"), DateTime.Today, "disk", 153);
+        var result = await _service.FetchAsync(Host("UNKNOWN", "10.0.0.1"), DateTime.Today, "disk", 153, null);
 
         Assert.Null(result);
+    }
+
+    /// <summary>Linux 只能以程式名稱（前綴）查，取回的是同一支程式的全部事件；要依規則挑出這個問題的，停用的規則不算</summary>
+    [Fact]
+    public void 挑出這個問題的訊息_Linux依規則_由新到舊()
+    {
+        KnownIssueRule Rule(string id, string pattern, bool enabled = true) => new()
+        {
+            Id = id, Platform = "linux", ProgramPattern = "sshd", MessagePatterns = new[] { pattern }, Enabled = enabled
+        };
+        var rules = new[] { Rule("off", "Failed", enabled: false), Rule("brute", "Failed password"), Rule("accept", "Accepted") };
+        SentinelEvent Event(string time, string message, string program = "sshd") => new(new Dictionary<string, string>
+        {
+            [SentinelFieldMap.Timestamp] = time, [SentinelFieldMap.LinuxProgram] = program, [SentinelFieldMap.Message] = message
+        });
+        var events = new[]
+        {
+            Event("2026-12-22T01:00:00Z", "Failed password for root"), Event("2026-12-22T03:00:00Z", "Failed password for bob"),
+            Event("2026-12-22T02:00:00Z", "Accepted password for bob"), Event("2026-12-22T04:00:00Z", "Connection closed"),
+            Event("2026-12-22T05:00:00Z", "Failed password for eve", program: "sshd-session")
+        };
+        List<string> Pick(string? ruleId, IReadOnlyList<KnownIssueRule>? linuxRules) =>
+            SentinelEventFetchService.PickMessages(events, SentinelFieldMap.LinuxProgram, "sshd", ruleId, linuxRules);
+
+        Assert.Equal(new[] { "Failed password for bob", "Failed password for root" }, Pick("brute", rules));
+        Assert.Equal(new[] { "Connection closed" }, Pick(null, rules));
+        Assert.Empty(Pick("off", rules));
+        // Windows 以事件編號查，取回的就是這個問題的
+        Assert.Equal(4, Pick("brute", linuxRules: null).Count);
     }
 
     // ── BuildQuery：現場取數的 filter／投影欄位（docs/archive/FEEDBACK-12-PLAN.md §4.6 體檢揪出）──

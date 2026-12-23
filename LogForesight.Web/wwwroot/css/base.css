@@ -327,15 +327,24 @@ small, .small { font-size: var(--lf-font-size-sm); }
 
 /*
   尊重系統「減少動態效果」偏好（DESIGN-SYSTEM.md §6、skill UX 指南）：
-  關閉動畫、把轉場壓到近乎瞬時。前庭功能敏感的使用者不會被卡片抬升、
+  關掉轉場、動畫一格到底。前庭功能敏感的使用者不會被卡片抬升、
   caret 旋轉、skeleton 脈動等效果影響，但版面與功能完全不變。
+  轉場是關掉而不是縮短：縮短會讓每個樣式變化多停一格，展開卡片時標題底線會先閃一格粗線。
 */
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         animation-duration: .01ms !important;
         animation-iteration-count: 1 !important;
-        transition-duration: .01ms !important;
+        transition: none !important;
         scroll-behavior: auto !important;
+    }
+}
+
+/* 紙上沒有過程：列印取的是當下那一格，剛顯示出來的內容若從透明開始淡入，印出來就是空白 */
+@media print {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
     }
 }
 
@@ -745,6 +754,13 @@ select[multiple] option:checked {
 .modal-title { font-size: var(--lf-font-size-lg); font-weight: 600; }
 .modal-body { padding: var(--lf-space-5); }
 .modal-footer { border-top-color: var(--lf-border); padding: var(--lf-space-3) var(--lf-space-5); }
+
+/* 可捲動的視窗把內容整個包在表單裡時，由表單接手分配高度：只捲中間，頁首頁尾一直看得到 */
+.modal-dialog-scrollable .modal-content > form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
 
 /* Bootstrap 收合區 */
 .collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-enter); }

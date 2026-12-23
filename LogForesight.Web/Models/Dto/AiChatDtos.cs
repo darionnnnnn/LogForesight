@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace LogForesight.Web.Models.Dto;
 
-/// <summary>風險日詳情頁對話（R7 精簡版）的一則訊息</summary>
+/// <summary>詢問 AI 的一則訊息</summary>
 public class ChatMessageDto
 {
     public string Role { get; set; } = string.Empty; // "user" | "assistant"

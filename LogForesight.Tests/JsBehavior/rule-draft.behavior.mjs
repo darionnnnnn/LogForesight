@@ -34,7 +34,7 @@ const requests = [];
 const ok = data => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ success: true, data }) });
 globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
-    requests.push({ url: u, method: options.method ?? 'GET', body: options.body });
+    requests.push({ url: u, method: options.method ?? 'GET', body: options.body, signal: options.signal });
     if (u.endsWith('/api/ai/status')) return ok(aiStatus);
     if (u.endsWith('/api/rules/ai-draft')) return draftReply();
     throw new Error(`未預期的請求：${u}`);
@@ -66,6 +66,7 @@ function setup() {
     const footer = node('div', 'modal-footer', content);
     node('button', '', footer).textContent = '儲存';
     const trigger = node('button', 'd-none', body);
+    trigger.append('AI 草擬說明');
     const panel = node('div', '', body);
     const fields = Object.fromEntries(['plainExplanation', 'impact', 'likelyCauses', 'nextSteps']
         .map(key => [key, node('textarea', '', node('div', '', body))]));
@@ -175,6 +176,35 @@ const cases = {
         assert.equal(env.buttonNamed('覆蓋'), null);
         assert.equal(env.noteOf('impact'), '');
     },
+    async 確認前自己改過的欄位不被覆蓋() {
+        const env = setup();
+        env.draft.open();
+        for (const field of Object.values(env.fields)) field.value = '原本';
+        await env.run();
+        env.fields.impact.value = '我剛改的';
+        env.fields.impact.dispatch('input');
+        assert(!env.text().includes('「不處理的影響」') && env.text().includes('「白話說明」'), '提問只剩還沒動過的欄位');
+        assert(env.noteOf('impact').includes('資料可能毀損'), '草稿留著給人對照');
+        env.buttonNamed('覆蓋').click();
+        assert.equal(env.fields.impact.value, '我剛改的');
+        assert.equal(env.fields.plainExplanation.value, '磁碟讀寫出錯');
+
+        for (const key of Object.keys(env.fields)) env.fields[key].value = '原本';
+        await env.run();
+        for (const field of Object.values(env.fields)) field.dispatch('input');
+        assert.equal(env.buttonNamed('覆蓋'), null, '每一欄都自己改過就不再問');
+    },
+    async AI全部沒把握時照實說() {
+        const env = setup();
+        env.draft.open();
+        for (const field of Object.values(env.fields)) field.value = '原本';
+        draftReply = async () => ok({ plainExplanation: '', impact: '', likelyCauses: [], nextSteps: [] });
+        await env.run();
+        assert(env.text().includes('AI 沒有把握，沒有填入任何欄位'));
+        draftReply = async () => ok({ plainExplanation: '原本', impact: '', likelyCauses: ['原本'], nextSteps: [] });
+        await env.run();
+        assert(env.text().includes('AI 的草稿與目前內容相同'));
+    },
     async 覆蓋後按Esc會詢問() {
         const env = setup();
         env.draft.open();
@@ -225,10 +255,17 @@ const cases = {
         const release = hold();
         env.trigger.click();
         assert.equal(env.trigger.disabled, true);
+        const draftSignal = () => requests.findLast(r => r.method === 'POST').signal;
         env.buttonNamed('放棄').click();
+        assert.equal(draftSignal().aborted, true, '連線一併中斷，伺服器才會停下來');
         await release();
         assert.deepEqual(env.values(), empty);
         assert.equal(env.trigger.disabled, false);
+        hold();
+        env.trigger.click();
+        assert.equal(draftSignal().aborted, false);
+        env.draft.close();
+        assert.equal(draftSignal().aborted, true, '關閉視窗也一樣');
     },
     async 重開不殘留提示() {
         const env = setup();

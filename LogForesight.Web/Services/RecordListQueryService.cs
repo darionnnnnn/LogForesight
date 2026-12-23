@@ -192,7 +192,7 @@ public class RecordListQueryService
         RecordSearchRequest request, RecordQueryFilter filter, IssueExclusion exclusion, bool enforceCandidateLimit)
     {
         // 全面 SQL 化（回饋十九輪批次E3）：這條慢速路徑必須整批撈回才能逐筆算處理狀態，
-        // 不能像清單的的快速路徑一樣把分頁下推給 SQL——但撈回的不必是整份 ContentJson，
+        // 不能像清單的快速路徑一樣把分頁下推給 SQL——但撈回的不必是整份 ContentJson，
         // 改用 QueryLightweight 只帶處理狀態判定/分類/風險等級需要的欄位
         // 未指定風險等級時只查高／中風險日（與前端 DEFAULT_RISKS 一致），
         // 避免 API 呼叫端沒帶時把含低風險的整個保留期整批撈回

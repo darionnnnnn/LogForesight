@@ -32,11 +32,14 @@ internal static class AiPromptParts
     public static string SeverityText(string severity) =>
         severity switch { "High" or "Critical" => "高", "Medium" => "中", "Low" => "低", _ => severity };
 
+    /// <summary>先前對話最多占用的 token（暫定）：對話長度的合法上限本身就接近整個預算，不限的話資料會被擠掉</summary>
+    public const int HistoryMaxTokens = 4000;
+
     /// <summary>
     /// 對話歷史＋新問題＋語言提醒；使用者自己的提問，放在資料界線外。
-    /// 歷史超過 <paramref name="historyMaxTokens"/> 時從最舊的開始省略並註明，新問題一定保留。
+    /// 歷史超過 <see cref="HistoryMaxTokens"/> 時從最舊的開始省略並註明，新問題一定保留。
     /// </summary>
-    public static string ConversationTail(IReadOnlyList<ChatMessageDto> messages, int historyMaxTokens = int.MaxValue)
+    public static string ConversationTail(IReadOnlyList<ChatMessageDto> messages)
     {
         var sb = new StringBuilder();
 
@@ -52,7 +55,7 @@ internal static class AiPromptParts
             for (var used = 0; first > 0; first--)
             {
                 used += PromptBudget.EstimateTokens(lines[first - 1]);
-                if (used > historyMaxTokens) break;
+                if (used > HistoryMaxTokens) break;
             }
             if (first > 0) sb.AppendLine("（較早的對話已省略）");
             foreach (var line in lines.Skip(first)) sb.AppendLine(line);

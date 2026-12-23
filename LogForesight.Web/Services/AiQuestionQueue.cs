@@ -331,6 +331,12 @@ public sealed class AiQuestionQueue : IDisposable
             _question = question;
         }
 
+        /// <summary>
+        /// 本人取消這一題（或站台關閉）時觸發。備料看這個、不看送出那個請求的連線：
+        /// 送出後立刻換頁，連線會斷，但換頁後仍要接得上答案。
+        /// </summary>
+        public CancellationToken Cancelled => _question.Cancellation.Token;
+
         public AiQuestionDto Submit(AiBrief brief) => _queue.Submit(_question, brief);
 
         public void Dispose() => _queue.Release(_question);

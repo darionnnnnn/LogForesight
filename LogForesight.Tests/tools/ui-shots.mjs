@@ -48,8 +48,10 @@
 //   { type: ["選擇器", "文字"] }                     設定輸入欄的值並觸發 input／change
 //   { select: ["選擇器", "值或顯示文字"] }           下拉選值：先比 option 的 value、再比顯示文字；下拉或選項不存在都是失敗
 //
-// 過程動畫：情境標 "motion": true 時不模擬「減少動態」。步驟之間會等頁面靜止，要量動畫途中的狀態，
+// 過程動畫：情境標 "motion": true 時不模擬「減少動態」，並先當作使用者已操作過頁面。步驟之間會等頁面靜止，要量動畫途中的狀態，
 //   在同一個 evalAssert 內觸發並取樣（可回傳 Promise），例如點擊後立刻讀 document.getAnimations()。
+//   "untouched": true                                量「還沒操作過」的頁面（進頁時不該自己動）
+//   { media: "print" }                               中途切成列印樣式：量開著的頁面拿去印時的樣子
 //
 // 全域斷言（每個情境都跑）：tools/ui-global-asserts.json（[{ name, body }]，body 同 evalAssert 的函式本體），
 //   在頁面載入完成後與情境步驟跑完後各執行一次，失敗計入 assert 項（不另增量測項）。
@@ -167,7 +169,7 @@ async function launchBrowser() {
 }
 
 async function evaluate(browser, expression) {
-    const r = await browser.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: Boolean(browser.userGesture) });
+    const r = await browser.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error(`頁面內執行失敗：${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
     return r.result.value;
 }
@@ -362,11 +364,19 @@ function marksSelectors(steps, current) {
     return list[list.length - 1].markRect;
 }
 
-async function runSteps(browser, steps, inflight, width, patchScripts) {
+/** 按一下不影響內容的鍵：頁面在使用者操作過之後才加過渡（core/motion.js），元素的 click() 不算操作 */
+async function touchPage(browser) {
+    for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+}
+
+async function runSteps(browser, scenario, inflight, width, patchScripts) {
     const failures = [];
+    const steps = scenario.steps || [];
+    const acts = scenario.motion && !scenario.untouched;
+    if (acts) await touchPage(browser);
     let marked = null;
     let marks = null;
-    for (const step of steps || []) {
+    for (const step of steps) {
         if (step.click) {
             // scrollIntoView 只在元素不在視窗內時才捲，避免「量捲動是否跳動」的情境被工具自己捲動
             const ok = await evaluate(browser, `(() => { const el = document.querySelector(${JSON.stringify(step.click)}); if (!el) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; })()`);
@@ -439,6 +449,8 @@ async function runSteps(browser, steps, inflight, width, patchScripts) {
         } else if (step.beforeUnload !== undefined) {
             const prevented = await evaluate(browser, `(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()`);
             if (prevented !== step.beforeUnload) failures.push(`${width}px：離開頁面提醒預期${step.beforeUnload ? '啟動' : '不啟動'}，實際${prevented ? '啟動' : '未啟動'}`);
+        } else if (step.media !== undefined) {
+            await browser.send('Emulation.setEmulatedMedia', { media: step.media, features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }] });
         } else if (step.wait) {
             await sleep(Number(step.wait));
         } else if (step.faultApi) {
@@ -455,6 +467,7 @@ async function runSteps(browser, steps, inflight, width, patchScripts) {
             await browser.send('Page.reload', {});
             await sleep(300);
             await settle(browser, inflight);
+            if (acts) await touchPage(browser);
         } else if (step.markRect) {
             marks = await evaluate(browser, `(${measureRects.toString()})(${JSON.stringify(step.markRect)})`);
             const missing = step.markRect.filter((sel, i) => marks[i] === null);
@@ -526,8 +539,6 @@ async function runScenario(browser, scenario, cell, state) {
     browser.on(onEvent);
     try {
         await browser.send('Emulation.setDeviceMetricsOverride', { width, height: viewportHeight, deviceScaleFactor: 1, mobile: false });
-        // 頁面以「使用者操作過沒」決定要不要加過渡（core/motion.js），過程動畫情境的操作要算使用者操作
-        browser.userGesture = scenario.motion;
         await browser.send('Emulation.setEmulatedMedia', {
             media: scenario.media === 'print' ? 'print' : '',
             // 預設量終點狀態；標了 motion 的情境看得到過程動畫
@@ -547,7 +558,7 @@ async function runScenario(browser, scenario, cell, state) {
         let assertFailures;
         try {
             const beforeSteps = await runGlobalAsserts(browser, width, '載入後');
-            assertFailures = [...beforeSteps, ...await runSteps(browser, scenario.steps, state.inflight, width, patchScripts)];
+            assertFailures = [...beforeSteps, ...await runSteps(browser, scenario, state.inflight, width, patchScripts)];
             if (scenario.steps?.length) assertFailures.push(...await runGlobalAsserts(browser, width, '步驟後'));
         } finally {
             // 登記在新文件的 fetch 覆蓋只屬於這個情境，之後的情境不能沿用
