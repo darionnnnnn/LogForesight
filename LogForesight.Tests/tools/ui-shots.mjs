@@ -400,7 +400,8 @@ async function runSteps(browser, steps, inflight, width, patchScripts) {
             const keys = { Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Escape: { code: 'Escape', keyCode: 27 }, ArrowDown: { code: 'ArrowDown', keyCode: 40 }, ArrowUp: { code: 'ArrowUp', keyCode: 38 }, Tab: { code: 'Tab', keyCode: 9 }, ' ': { code: 'Space', keyCode: 32, text: ' ' } };
             const k = keys[step.key];
             if (!k) { failures.push(`不支援的按鍵：${step.key}`); continue; }
-            const base = { key: step.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode };
+            // 不帶 nativeVirtualKeyCode：這裡的鍵碼是 Windows 的，macOS 的 Chrome 會當成別的快捷鍵，開出新分頁把受測頁蓋到背景
+            const base = { key: step.key, code: k.code, windowsVirtualKeyCode: k.keyCode };
             await browser.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, ...(k.text ? { text: k.text } : {}) });
             await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
             await sleep(300);

@@ -578,8 +578,10 @@ select[multiple] option:checked {
 }
 
 /* 未勾選的框線要看得見（對白底至少 3:1）；勾選與焦點的框線由下面兩條蓋過 */
-.form-check-input {
-    border-color: var(--lf-gray-500);
+.form-check-input { border-color: var(--lf-gray-500); }
+
+.form-check-input,
+.form-switch .form-check-input {
     transition: background-color var(--lf-transition), border-color var(--lf-transition), background-position var(--lf-transition);
 }
 
@@ -834,7 +836,23 @@ select[multiple] option:checked {
     --bs-toast-max-width: 22rem;
     --lf-toast-tone: var(--lf-primary);
     overflow: hidden;
+    opacity: 1;
     transition: opacity var(--lf-motion-mid) var(--lf-ease-enter), transform var(--lf-motion-mid) var(--lf-ease-enter);
+}
+
+/* Bootstrap 出現與消失都掛 .showing，出現時會先隱形等一段轉場時間：出現改由 @starting-style 起跑，
+   消失由 core/ui.js 標 .is-leaving */
+.lf-toast.showing { opacity: 1; }
+
+@starting-style {
+    .lf-toast.show { opacity: 0; transform: translateY(.5rem); }
+}
+
+.lf-toast.is-leaving {
+    opacity: 0;
+    transform: translateY(.5rem);
+    transition-duration: var(--lf-motion-exit);
+    transition-timing-function: var(--lf-ease-exit);
 }
 
 .lf-toast__row {
@@ -847,9 +865,6 @@ select[multiple] option:checked {
 
 .lf-toast__row > .lf-icon { flex-shrink: 0; margin-top: .15em; color: var(--lf-toast-tone); }
 .lf-toast .toast-body { flex: 1; min-width: 0; padding: 0; }
-.lf-toast.showing { transform: translateY(.5rem); }
-.lf-toast.hide,
-.lf-toast.showing.show { transition-duration: var(--lf-motion-exit); }
 .lf-toast--success { --lf-toast-tone: var(--lf-success); }
 .lf-toast--warning { --lf-toast-tone: var(--lf-warning); }
 .lf-toast--danger { --lf-toast-tone: var(--lf-danger); }

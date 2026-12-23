@@ -581,6 +581,14 @@ export function bindPastDateCheck(input, feedback, { message, isActive = () => t
     return { validate, clear };
 }
 
+/** 進度條的寬度與報讀的數值一起設，兩者不會各說各話。percent 為 null＝還不知道進度：滿格、不報數值 */
+export function setProgress(barEl, percent) {
+    barEl.classList.add('lf-progress-fill');
+    barEl.style.setProperty('--lf-progress', `${percent ?? 100}%`);
+    if (percent === null) barEl.removeAttribute('aria-valuenow');
+    else barEl.setAttribute('aria-valuenow', String(percent));
+}
+
 const TOAST_ICONS = { success: 'clipboard-check', warning: 'exclamation-triangle', danger: 'slash-circle', info: 'info-circle' };
 
 /**
@@ -599,17 +607,12 @@ export function toast(message, type = 'info', delay = 4000, options = {}) {
     const el = document.createElement('div');
     el.className = `toast lf-toast lf-toast--${type}`;
     el.setAttribute('role', 'alert');
-    el.innerHTML = `
-        <div class="lf-toast__row">
-            <div class="toast-body"></div>
-            <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="關閉"></button>
-        </div>`;
-    el.querySelector('.lf-toast__row').prepend(icon(TOAST_ICONS[type] ?? TOAST_ICONS.info));
     // message 可以是字串或 Node——後者供「操作完成後給一個追溯／下一步連結」的情境使用
     // （例如統一標記完成後的「檢視這次影響的清單」，體檢 X6）。
     // 一律用 textContent／appendChild，**絕不 innerHTML**：toast 內容可能含主機名或
     // 問題描述，那是攻擊者可控的字串
-    const bodyEl = el.querySelector('.toast-body');
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'toast-body';
     if (message instanceof Node) bodyEl.appendChild(message);
     else bodyEl.textContent = message;
     const links = options.link ? [].concat(options.link) : [];
@@ -621,9 +624,20 @@ export function toast(message, type = 'info', delay = 4000, options = {}) {
         a.textContent = item.text;
         bodyEl.appendChild(a);
     });
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn-close';
+    close.setAttribute('data-bs-dismiss', 'toast');
+    close.setAttribute('aria-label', '關閉');
+    const row = document.createElement('div');
+    row.className = 'lf-toast__row';
+    row.append(icon(TOAST_ICONS[type] ?? TOAST_ICONS.info), bodyEl, close);
+    el.appendChild(row);
     container.appendChild(el);
 
     const toastInstance = new bootstrap.Toast(el, { delay });
+    el.addEventListener('hide.bs.toast', () => el.classList.add('is-leaving'));
     el.addEventListener('hidden.bs.toast', () => el.remove());
     toastInstance.show();
 }

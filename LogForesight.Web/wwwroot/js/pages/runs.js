@@ -9,7 +9,7 @@ import { api, getAiAvailable, getCurrentUser, hasCapability, saveBlobAsFile } fr
 import { PROGRESS_PHASE_LABEL, PROGRESS_PHASE_UNIT } from '../core/run-phases.js';
 import {
     renderTable, renderLoading, renderEmpty, renderError, labelValue, renderPagination, sortRows, loadPageSize, savePageSize,
-    toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, showTab, applyBackfillDaysLimit, setSpinnerText, cssVar, button
+    toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, showTab, applyBackfillDaysLimit, setSpinnerText, cssVar, button, setProgress
 } from '../core/ui.js';
 import { elapsedSinceText, formatDateTime, formatNumber, formatUserName, statusBadge } from '../core/format.js';
 import { formatDuration, phaseSeconds, prtgPauseLabel, renderDayTiming, renderDayTimingCell, renderPhaseTimeline } from '../core/run-timeline.js';
@@ -353,11 +353,6 @@ function dataDateCell(s) {
 }
 
 /** 進度條寬度是動態量值：設 CSS 變數，由 .lf-progress-fill 消費 */
-function setBarProgress(barEl, percent) {
-    barEl.classList.add('lf-progress-fill');
-    barEl.style.setProperty('--lf-progress', `${percent}%`);
-}
-
 function notRunCell(s) {
     return s.isToday && s.notRunCount > 0 ? `${s.notRunCount}（尚未處理）` : countCell(s.notRunCount, 'none');
 }
@@ -1857,7 +1852,7 @@ function updateProgressBar({ wrapEl, barEl, textEl }, isVisible, done, total, la
         const label = customLabel || defaultLabel;
         barEl?.classList.remove('progress-bar-striped', 'progress-bar-animated');
         if (barEl) {
-            setBarProgress(barEl, 100);
+            setProgress(barEl, 100);
             barEl.title = label;
         }
         if (textEl) textEl.textContent = label;
@@ -1869,7 +1864,7 @@ function updateProgressBar({ wrapEl, barEl, textEl }, isVisible, done, total, la
         const label = customLabel || (labelPrefix ? `${labelPrefix}　${done} / ${total} ${unit}` : `${done} / ${total} ${unit}`);
         barEl?.classList.remove('progress-bar-striped', 'progress-bar-animated');
         if (barEl) {
-            setBarProgress(barEl, pct);
+            setProgress(barEl, pct);
             barEl.title = label;
         }
         if (textEl) textEl.textContent = label;
@@ -1877,7 +1872,7 @@ function updateProgressBar({ wrapEl, barEl, textEl }, isVisible, done, total, la
         const label = customLabel || (labelPrefix ? `${labelPrefix}　準備中…` : '準備中…');
         barEl?.classList.add('progress-bar-striped', 'progress-bar-animated');
         if (barEl) {
-            setBarProgress(barEl, 100);
+            setProgress(barEl, null);
             barEl.title = label;
         }
         if (textEl) textEl.textContent = label;
