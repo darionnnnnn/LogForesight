@@ -188,69 +188,20 @@ public class AiController : ControllerBase
         var detail = _recordsDetail.GetDetail(request.HostId, parsedDate);
         if (detail.TopIssues.Count == 0) return ApiResponse<AiTextDto?>.Ok(null);
 
-        ValidateChatMessages(request.Messages);
-
-        // 焦點以確定性規則決定（不呼叫 AI 做路由）：舊的 IssueKey 併入 FocusKeys 最前面
-        var focusKeys = new List<string>();
-        if (!string.IsNullOrWhiteSpace(request.IssueKey)) focusKeys.Add(request.IssueKey);
-        if (request.FocusKeys != null) focusKeys.AddRange(request.FocusKeys.Where(k => !string.IsNullOrWhiteSpace(k)));
-        var (focus, focusSource) = ChatFocusResolver.Resolve(detail.TopIssues, focusKeys, request.Messages[^1].Content);
+        AiConversationRules.Validate(request.Messages);
 
         // 對話沒有快取，通過驗證、確定要呼叫 AI（含第一輪的現場事件查詢）時才扣額
         if (!_manualThrottle.TryAcquire(_currentUser.UserId, DateTime.UtcNow, out var chatRetryAfter))
             return AiRateLimit.Reject<AiTextDto?>(Response, chatRetryAfter);
 
-        // 當日分析報告全文一併餵給 AI（docs/archive/HISTORY.md #11）：與「報告全文」卡同一條路、
-        // 同一套授權（GetReport 內部同樣先 GetOne 驗證可見範圍）；無報告（低風險日）時為 null，
-        // ChatAsync 略過即可，不影響既有問答流程
-        var report = _recordsDetail.GetReport(request.HostId, parsedDate);
+        // 舊的 IssueKey 併入 FocusKeys 最前面
+        var focusKeys = new List<string>();
+        if (!string.IsNullOrWhiteSpace(request.IssueKey)) focusKeys.Add(request.IssueKey);
+        if (request.FocusKeys != null) focusKeys.AddRange(request.FocusKeys.Where(k => !string.IsNullOrWhiteSpace(k)));
 
-        // 詢問 AI 現場事件取得：只在第一輪、焦點恰 1 個且來源是使用者指定或關鍵字命中時取一次
-        // （預設焦點代表使用者沒指向任何項目，不為猜測的項目查）。RiskyEventLookupService 內部先查風險 log
-        // 暫存、查無才 fallback 既有的 Sentinel 即時查詢。任何失敗／不符資格一律回 null，靜默降級。
-        LiveEventFetchResult? liveEvents = null;
-        if (request.Messages.Count == 1 && focus.Count == 1 && focusSource != ChatFocusResolver.SourceDefault)
-        {
-            var host = _hosts.Get(request.HostId);
-            if (host != null) liveEvents = await _eventLookup.FindAsync(host, parsedDate, focus[0].Source, focus[0].EventId);
-        }
-
-        var result = await _ai.ChatAsync(detail, focus, request.Messages, report, liveEvents);
-        if (result != null)
-        {
-            result.Focus = focus.Select(f => new AiChatFocusItemDto { IssueKey = f.IssueKey, Label = f.SourceEventLabel }).ToList();
-            result.FocusSource = focusSource;
-        }
-        return ApiResponse<AiTextDto?>.Ok(result);
+        // 焦點、報告、現場事件與提示只有一份（RecordDetailAiBriefer），與 POST /api/ai/questions 共用
+        var briefer = new RecordDetailAiBriefer(_recordsDetail, _eventLookup, _hosts);
+        var brief = await briefer.BriefAsync(detail, request.HostId, parsedDate, focusKeys, request.Messages, CancellationToken.None);
+        return ApiResponse<AiTextDto?>.Ok(await _ai.ChatAsync(brief));
     }
-
-    private const int MaxChatTurns = 10;
-    private const int MaxUserMessageChars = 500;
-    private const int MaxAssistantMessageChars = 1500;
-
-    /// <summary>
-    /// 對話輪數上限、角色交錯、單則長度一律在這裡強制——client 端的限制只是 UX，
-    /// 真正的防線在這裡（例如用 curl 直接打這支 API 跳過前端）。
-    /// </summary>
-    private static void ValidateChatMessages(List<ChatMessageDto> messages)
-    {
-        if (messages.Count == 0) throw DomainException.Validation("對話內容不可為空。");
-
-        var userTurns = messages.Count(m => m.Role == "user");
-        if (userTurns > MaxChatTurns) throw DomainException.Validation("對話已達 10 輪上限，請清除重來。");
-
-        if (messages[^1].Role != "user") throw DomainException.Validation("對話格式錯誤：最後一則必須是使用者訊息。");
-
-        for (int i = 0; i < messages.Count; i++)
-        {
-            var expectedRole = i % 2 == 0 ? "user" : "assistant";
-            if (messages[i].Role != expectedRole)
-                throw DomainException.Validation("對話格式錯誤：角色必須依使用者／AI 交替。");
-
-            var maxLen = messages[i].Role == "user" ? MaxUserMessageChars : MaxAssistantMessageChars;
-            if (string.IsNullOrWhiteSpace(messages[i].Content) || messages[i].Content.Length > maxLen)
-                throw DomainException.Validation($"對話格式錯誤：訊息內容不可為空，且不可超過 {maxLen} 字。");
-        }
-    }
-
 }

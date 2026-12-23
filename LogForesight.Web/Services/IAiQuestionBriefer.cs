@@ -22,4 +22,8 @@ public interface IAiQuestionBriefer
 /// 組好的一題。<paramref name="ToAnswer"/> 把 AI 的文字變成回答，並帶上依據、焦點等資料；
 /// 執行時使用者的請求早已結束，只能使用備料當下取好的純資料，不得碰 scoped 服務。
 /// </summary>
-public sealed record AiBrief(string SystemPrompt, string UserPrompt, Func<string, AiAnswerDto> ToAnswer);
+public sealed record AiBrief(string SystemPrompt, string UserPrompt, Func<string, AiAnswerDto> ToAnswer)
+{
+    /// <summary>記錄檔用的名稱（提示超出預算等警告看得出是哪一種問法）；不影響行為</summary>
+    public string Label { get; init; } = "ask-ai";
+}
