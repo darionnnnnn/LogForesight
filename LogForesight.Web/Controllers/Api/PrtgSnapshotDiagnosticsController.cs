@@ -29,7 +29,7 @@ public sealed class PrtgSnapshotDiagnosticsController : ControllerBase
     {
         var hours = _diagnostics.ReadRecent(DateTime.Now, 24).Select(x => new PrtgSnapshotHourDto(
             x.Hour,
-            // ok 可用值可能覆蓋 sampled；它不能證明快照成功，因此 API 不將其回報為健康快照。
+            // ok 可用值可能覆蓋 sampled；它不能證明快照成功，因此 ok-covered 與 healthy 分開回報。
             StateName(x.State),
             x.Targets, x.AvailableValues, x.Attempts, x.Successes, x.Skips, x.WriteFailures,
             x.Reasons, x.SampledUsableValues, x.SampledLowCoverageValues, x.OkValues, x.DatabaseUsableValues,
@@ -65,11 +65,10 @@ public sealed class PrtgSnapshotDiagnosticsController : ControllerBase
 
     internal static string StateName(PrtgSnapshotHourState state) => state switch
     {
-        PrtgSnapshotHourState.Healthy => "coverage-evidence",
+        PrtgSnapshotHourState.Healthy => "healthy",
         PrtgSnapshotHourState.NoTargets => "no-targets",
         PrtgSnapshotHourState.OkCovered => "ok-covered",
         PrtgSnapshotHourState.Insufficient => "insufficient",
-        PrtgSnapshotHourState.ReportedWriteCountMetTarget => "reported-write-count-met-target",
         PrtgSnapshotHourState.Stopped => "stopped",
         _ => "unknown"
     };

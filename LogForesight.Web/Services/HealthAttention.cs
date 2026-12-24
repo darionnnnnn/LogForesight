@@ -93,7 +93,7 @@ public sealed class HealthAttentionInput
 
     /// <summary>
     /// 派工就緒檢查不通過的項目說明（每項一句，來自 <see cref="DispatchReadinessService.Evaluate"/>）；
-    /// 全部通過、略過或沒有派工就緒服務（測試組裝）時為空。判定在就緒服務，這裡只負責併入整體狀態。
+    /// 全部通過、略過、該項不併入整體狀態（<c>AffectsHealth</c> 為 false）或沒有派工就緒服務（測試組裝）時為空。判定在就緒服務，這裡只負責併入整體狀態。
     /// </summary>
     public IReadOnlyList<string> DispatchReadinessFailures { get; init; } = Array.Empty<string>();
 
@@ -183,8 +183,8 @@ public static class HealthAttention
         }
         if (input.UnpinnedCertificateBypass.Count > 0)
             Add(HealthAttentionKeys.CertificateTrust,
-                $"{string.Join("、", input.UnpinnedCertificateBypass)}開了「忽略憑證錯誤」且沒有填信任的憑證指紋，任何憑證都會被接受；" +
-                $"請到{string.Join("、", input.UnpinnedCertificateBypass.Select(CertificateSettingLocation))}填入伺服器的憑證指紋。");
+                $"{string.Join("、", input.UnpinnedCertificateBypass)} 開了「忽略憑證錯誤」且沒有填信任的憑證指紋，任何憑證都會被接受；" +
+                $"請到 {string.Join("、", input.UnpinnedCertificateBypass.Select(CertificateSettingLocation))}填入伺服器的憑證指紋。");
         if (input.InvalidMailSchedules.Count > 0)
             Add(HealthAttentionKeys.MailSuspended, $"郵件設定的{string.Join("、", input.InvalidMailSchedules)}格式不合法，這些摘要不會寄出；請到郵件設定修正為 HH:mm。");
         if (input.RetentionFailure is { } retention)

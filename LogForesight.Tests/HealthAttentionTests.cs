@@ -54,7 +54,7 @@ public class HealthAttentionTests
         {
             PrtgSyncWarnings = new[] { PrtgSyncWarning.Create(PrtgSyncWarning.MappedDevicesPurged, "已對應主機的裝置被清除") }
         }, "已對應主機的裝置被清除"),
-        [HealthAttentionKeys.CertificateTrust] = (new() { UnpinnedCertificateBypass = new[] { "Sentinel" } }, "Sentinel開了「忽略憑證錯誤」"),
+        [HealthAttentionKeys.CertificateTrust] = (new() { UnpinnedCertificateBypass = new[] { "Sentinel" } }, "Sentinel 開了「忽略憑證錯誤」"),
         [HealthAttentionKeys.OutboxDropped] = (new() { OutboxRecentDropped = 3, OutboxLastDroppedAt = Now.AddDays(-1) }, "丟棄了 3 筆"),
         [HealthAttentionKeys.AiUnreachable] = (new() { AiUnreachable = true }, "AI 服務連線失敗"),
         [HealthAttentionKeys.DispatchReadiness] = (new()

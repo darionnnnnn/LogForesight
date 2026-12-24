@@ -101,7 +101,7 @@ function renderHealthOverall(detail) {
 
 /**
  * 派工就緒卡（第 81 輪批次 U）：八種「派工靜默失效」的狀況逐項列出，每項通過／不通過、影響數量、修正連結。
- * 判定全在後端（detail.dispatchReadiness），這裡只顯示；不通過的項目同時出現在上方的整體狀態原因。
+ * 判定全在後端（detail.dispatchReadiness），這裡只顯示；併入整體狀態的項目（affectsHealth）同時出現在上方的原因清單。
  * 郵件通知沒開時兩個 email 項不在清單內，補一行說明。外部字串（主機名、帳號）一律走 textContent。
  */
 function renderDispatchReadiness(readiness) {
@@ -112,10 +112,10 @@ function renderDispatchReadiness(readiness) {
         return;
     }
     const items = readiness.items ?? [];
-    // 排程未啟用、自動派工關閉不併入整體狀態，但卡內有不通過的項目就要看得到
+    // 有些項目不併入整體狀態，但卡內有不通過的項目就要看得到
     if (readiness.failedCount > 0) host.closest('details').open = true;
     const summary = readiness.failedCount > 0
-        ? statusNote('warning', `有 ${formatNumber(readiness.failedCount)} 項會讓派工靜默失效，請逐項處理`)
+        ? statusNote('warning', dispatchReadinessSummary(items, readiness.failedCount))
         : statusNote('success', '派工所需的設定都已就緒');
     const table = document.createElement('div');
     renderTable(table, {
@@ -149,6 +149,16 @@ function renderDispatchReadiness(readiness) {
         children.push(note);
     }
     host.replaceChildren(...children);
+}
+
+/** 卡片摘要（有不通過項目時）：自動派工沒開時沒有東西會「靜默失效」，改說沒開，以及另外還有幾項沒通過 */
+function dispatchReadinessSummary(items, failedCount) {
+    if (!items.some(i => i.id === 'auto-dispatch-off' && !i.passed)) {
+        return `有 ${formatNumber(failedCount)} 項會讓派工靜默失效，請逐項處理`;
+    }
+    return failedCount > 1
+        ? `自動派工沒有開；下面另外還有 ${formatNumber(failedCount - 1)} 項未通過`
+        : '自動派工沒有開，夜間不會自動派單';
 }
 
 /** 說明文字，不通過且有受影響對象時附上名稱（最多後端給的 5 個，其餘以「等 N 項」收尾） */

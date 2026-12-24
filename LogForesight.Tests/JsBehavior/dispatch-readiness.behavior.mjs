@@ -127,6 +127,34 @@ const cases = {
         assert(!text.includes('郵件通知沒有開啟'));
     },
 
+    renderReadinessAutoOffUsesConditionalSentence() {
+        const { render, host } = readinessEnv();
+        const item = (id, passed, affectsHealth) => ({ id, title: id, passed, affectsHealth, skipped: false, affected: 1, detail: 'x', examples: [], fixUrl: '/admin/groups', fixLabel: '前往' });
+        render({ failedCount: 3, mailChecked: true, items: [
+            item('auto-dispatch-off', false, false), item('no-pool', false, false), item('host-no-group', false, false)
+        ] });
+        const text = textOf(host);
+        assert(text.includes('自動派工沒有開；下面另外還有 2 項未通過'), text);
+        assert(!text.includes('請逐項處理'), text);
+    },
+
+    renderReadinessOnlyAutoOffSaysNotDispatching() {
+        const { render, host } = readinessEnv();
+        render({ failedCount: 1, mailChecked: true, items: [
+            { id: 'auto-dispatch-off', title: '自動派工已開啟', passed: false, affectsHealth: false, skipped: false, affected: 1, detail: 'x', examples: [], fixUrl: '/admin/settings#dispatch', fixLabel: '前往' }
+        ] });
+        const text = textOf(host);
+        assert(text.includes('自動派工沒有開，夜間不會自動派單'), text);
+    },
+
+    renderReadinessAutoOffWithOneOther() {
+        const { render, host } = readinessEnv();
+        const item = (id, affectsHealth) => ({ id, title: id, passed: false, affectsHealth, skipped: false, affected: 1, detail: 'x', examples: [], fixUrl: '/admin/users', fixLabel: '前往' });
+        render({ failedCount: 2, mailChecked: true, items: [item('auto-dispatch-off', false), item('admin-no-email', true)] });
+        const text = textOf(host);
+        assert(text.includes('自動派工沒有開；下面另外還有 1 項未通過'), text);
+    },
+
     renderReadinessAllPassedAndMailOffNote() {
         const { render, host } = readinessEnv();
         render({ failedCount: 0, mailChecked: false, items: [
@@ -208,7 +236,7 @@ function readinessEnv() {
         }
     };
     const source = read('pages/health.js');
-    const body = `${extractFunction(source, 'function renderDispatchReadiness(')}\n${extractFunction(source, 'function dispatchReadinessDetail(')}\nreturn renderDispatchReadiness;`;
+    const body = `${extractFunction(source, 'function renderDispatchReadiness(')}\n${extractFunction(source, 'function dispatchReadinessSummary(')}\n${extractFunction(source, 'function dispatchReadinessDetail(')}\nreturn renderDispatchReadiness;`;
     const render = new Function('document', 'statusNote', 'statusBadge', 'renderTable', 'formatNumber', 'appUrl', body)(
         docStub, note, badge, renderTable, n => String(n), p => `/app${p}`);
     return { render, host, card };

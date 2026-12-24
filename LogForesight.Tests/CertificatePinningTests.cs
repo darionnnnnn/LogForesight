@@ -277,8 +277,15 @@ public class CertificatePinningTests
         var prtgOnly = HealthAttention.Evaluate(
             new HealthAttentionInput { UnpinnedCertificateBypass = new[] { "PRTG" } }, DateTime.Now)
             .Single(r => r.Key == HealthAttentionKeys.CertificateTrust);
-        Assert.Contains("PRTG 維護的擷取參數", prtgOnly.Text);
+        Assert.Contains("PRTG 開了「忽略憑證錯誤」", prtgOnly.Text);
+        Assert.Contains("請到 PRTG 維護的擷取參數填入", prtgOnly.Text);
         Assert.DoesNotContain("NetIQ", prtgOnly.Text);
+
+        var sentinelOnly = HealthAttention.Evaluate(
+            new HealthAttentionInput { UnpinnedCertificateBypass = new[] { "Sentinel" } }, DateTime.Now)
+            .Single(r => r.Key == HealthAttentionKeys.CertificateTrust);
+        Assert.Contains("Sentinel 開了「忽略憑證錯誤」", sentinelOnly.Text);
+        Assert.Contains("請到 NetIQ 維護的連線與節流參數填入", sentinelOnly.Text);
     }
 
     [Fact]

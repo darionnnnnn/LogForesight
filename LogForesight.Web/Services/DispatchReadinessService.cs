@@ -25,13 +25,6 @@ public sealed class DispatchReadinessService
 {
     private const int ExampleLimit = 5;
 
-    /// <summary>
-    /// 在健康頁「派工就緒」卡照常顯示不通過與修正連結、但<b>不併入</b>整體狀態（<c>HealthAttention.Evaluate</c>）的項目：
-    /// 自動派工開關與排程啟用是管理員可以刻意關閉的營運選擇，併入會讓導覽告示列常駐。其餘項目照舊併入。
-    /// </summary>
-    public static readonly IReadOnlySet<string> NotInHealthStatusIds =
-        new HashSet<string>(StringComparer.Ordinal) { "auto-dispatch-off", "schedule-off" };
-
     private readonly IHostStore _hosts;
     private readonly IHostGroupStore _hostGroups;
     private readonly IUserStore _users;
@@ -111,13 +104,15 @@ public sealed class DispatchReadinessService
         var users = _users.GetAll();
         var hosts = ActiveHosts();
         var items = new List<DispatchReadinessItemDto>();
+        // 只跟派工池有關的項目：自動派工關閉時夜間派工走不到派工池，卡片照列但不併入整體狀態
+        var poolAffects = settings.AutoDispatchEnabled;
 
         // 1. 主機沒有群組：沒有群組就沒有任何授權路徑（只剩主機負責人），派工池看不到
         var ungrouped = NetiqHostList.Ungrouped(hosts).OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase).ToList();
         items.Add(Item("host-no-group", "主機都有群組", ungrouped.Count == 0, ungrouped.Count,
             ungrouped.Count == 0 ? "所有啟用的主機都已加入主機群組。"
                 : $"有 {ungrouped.Count} 台啟用的主機沒有加入任何主機群組，派工池看不到它們。",
-            ungrouped.Select(h => h.HostName), "/admin/hosts", "前往主機頁"));
+            ungrouped.Select(h => h.HostName), "/admin/hosts", "前往主機頁", poolAffects));
 
         // 2. 主機群組沒授權給任何派工池群組（啟用且有啟用主機的群組才計；空群組不算）
         var poolGroupExists = _userGroups.GetAll().Any(g => g.Active && g.DispatchPool);
@@ -125,12 +120,12 @@ public sealed class DispatchReadinessService
         var unseen = sights.Where(s => s.Evaluated && s.PoolGroups == 0).ToList();
         if (pool.ActivePoolMemberCount == 0)
             items.Add(Skipped("host-group-no-pool", "主機群組都有派工池看得到",
-                "派工池目前沒有可接單的成員，無法判定主機群組有沒有授權給派工池；先處理上一項。", "/admin/groups", "前往群組與授權"));
+                "派工池目前沒有可接單的成員，無法判定主機群組有沒有授權給派工池；先處理下一項。", "/admin/groups", "前往群組與授權"));
         else
             items.Add(Item("host-group-no-pool", "主機群組都有派工池看得到", unseen.Count == 0, unseen.Count,
                 unseen.Count == 0 ? "所有啟用的主機群組都至少有一個派工池群組看得到。"
                     : $"有 {unseen.Count} 個主機群組沒有授權給任何派工池群組，群組內的主機不會被自動派工。",
-                unseen.Select(s => s.GroupName), "/admin/groups", "去授權"));
+                unseen.Select(s => s.GroupName), "/admin/groups", "去授權", poolAffects));
 
         // 3. 派工池：沒有啟用的派工池群組，或群組裡沒有可接單的人（無人、全部停用或全部暫停接單）
         var noPool = pool.ActivePoolMemberCount == 0;
@@ -138,12 +133,12 @@ public sealed class DispatchReadinessService
             !noPool ? $"派工池有 {pool.ActivePoolMemberCount} 位可接單的成員。"
                 : !poolGroupExists ? "沒有任何啟用中的派工池群組，自動派工不會派出任何單。"
                 : "派工池群組裡沒有可接單的成員（沒有人、成員停用或全部暫停接單），自動派工不會派出任何單。",
-            Array.Empty<string>(), "/admin/groups", "前往群組與授權"));
+            Array.Empty<string>(), "/admin/groups", "前往群組與授權", poolAffects));
 
         // 4. 自動派工開關
         items.Add(Item("auto-dispatch-off", "自動派工已開啟", settings.AutoDispatchEnabled, settings.AutoDispatchEnabled ? 0 : 1,
             settings.AutoDispatchEnabled ? "夜間分析後會自動派工。" : "自動派工開關沒有開，夜間分析後不會自動派單（續掛既有單與問題負責人規則不受影響）。",
-            Array.Empty<string>(), "/admin/settings#dispatch", "前往派工設定"));
+            Array.Empty<string>(), "/admin/settings#dispatch", "前往派工設定", affectsHealth: false));
 
         // 5. AI 執行窗口
         var schedule = _schedule.Get();
@@ -160,7 +155,7 @@ public sealed class DispatchReadinessService
         // 6. 排程啟用
         items.Add(Item("schedule-off", "排程已啟用", schedule.Enabled, schedule.Enabled ? 0 : 1,
             schedule.Enabled ? "排程已啟用，會定時取數與分析。" : "排程沒有啟用，不會定時取數與分析，也就不會有夜間派工。",
-            Array.Empty<string>(), "/runs#settings", "前往排程設定"));
+            Array.Empty<string>(), "/runs#settings", "前往排程設定", affectsHealth: false));
 
         var mailChecked = settings.MailEnabled;
         if (mailChecked)
@@ -186,7 +181,7 @@ public sealed class DispatchReadinessService
             items.Add(Item("pool-no-email", "派工池成員都有可用的 email", poolNoEmail.Count == 0, poolNoEmail.Count,
                 poolNoEmail.Count == 0 ? "派工池成員都有可用的 email。"
                     : $"有 {poolNoEmail.Count} 位派工池成員沒有可用的 email，被派到單時收不到通知。",
-                poolNoEmail, "/admin/users", "前往使用者"));
+                poolNoEmail, "/admin/users", "前往使用者", poolAffects));
         }
 
         return new DispatchReadinessDto
@@ -198,10 +193,11 @@ public sealed class DispatchReadinessService
     }
 
     private static DispatchReadinessItemDto Item(string id, string title, bool passed, int affected, string detail,
-        IEnumerable<string> examples, string fixUrl, string fixLabel) => new()
+        IEnumerable<string> examples, string fixUrl, string fixLabel, bool affectsHealth = true) => new()
     {
         Id = id, Title = title, Passed = passed, Affected = affected, Detail = detail,
-        Examples = examples.Take(ExampleLimit).ToList(), FixUrl = fixUrl, FixLabel = fixLabel
+        Examples = examples.Take(ExampleLimit).ToList(), FixUrl = fixUrl, FixLabel = fixLabel,
+        AffectsHealth = affectsHealth
     };
 
     private static DispatchReadinessItemDto Skipped(string id, string title, string detail, string fixUrl, string fixLabel) => new()

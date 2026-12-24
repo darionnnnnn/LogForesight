@@ -19,12 +19,11 @@ public sealed class PrtgSnapshotDiagnosticsApiTests
     }
 
     [Theory]
-    [InlineData(PrtgSnapshotHourState.Healthy, "coverage-evidence")]
+    [InlineData(PrtgSnapshotHourState.Healthy, "healthy")]
     [InlineData(PrtgSnapshotHourState.OkCovered, "ok-covered")]
-    [InlineData(PrtgSnapshotHourState.ReportedWriteCountMetTarget, "reported-write-count-met-target")]
     [InlineData(PrtgSnapshotHourState.NoTargets, "no-targets")]
     [InlineData(PrtgSnapshotHourState.Unknown, "unknown")]
-    public void API不會把可用資料或無目標包裝成快照健康(PrtgSnapshotHourState state, string expected)
+    public void API狀態字串對應(PrtgSnapshotHourState state, string expected)
     {
         Assert.Equal(expected, PrtgSnapshotDiagnosticsController.StateName(state));
     }
@@ -60,6 +59,24 @@ public sealed class PrtgSnapshotDiagnosticsApiTests
         var permission = Assert.Single(typeof(PrtgSnapshotDiagnosticsController).GetCustomAttributes(typeof(PermissionAttribute), false).Cast<PermissionAttribute>());
         Assert.Equal(new[] { Capability.Maintain }, (Capability[])permission.Arguments![0]!);
         Assert.Single(method.GetCustomAttributes(typeof(RequireViewAllAttribute), false));
+    }
+
+    [Theory]
+    [InlineData("snapshotStateLabels")]
+    [InlineData("snapshotNextSteps")]
+    public void F89_維護頁標籤表的鍵與API狀態字串完全相同(string table)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var js = File.ReadAllText(Path.Combine(dir!.FullName, "LogForesight.Web", "wwwroot", "js", "pages", "prtg-admin.js"));
+        var body = System.Text.RegularExpressions.Regex.Match(js, $@"const {table} = \{{(.*?)\n\}};",
+            System.Text.RegularExpressions.RegexOptions.Singleline).Groups[1].Value;
+        var keys = System.Text.RegularExpressions.Regex.Matches(body, @"(?m)^\s*'?([a-z][a-z-]*)'?\s*:")
+            .Select(m => m.Groups[1].Value).ToList();
+
+        var states = Enum.GetValues<PrtgSnapshotHourState>().Select(PrtgSnapshotDiagnosticsController.StateName).ToList();
+
+        Assert.Equal(states.Order(StringComparer.Ordinal), keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]

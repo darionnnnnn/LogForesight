@@ -1309,18 +1309,16 @@ function renderSnapshotArchive(journal, user) {
 const snapshotStateLabels = {
     stopped: '已停止：待寫檔無法使用',
     'no-targets': '無目標',
-    'coverage-evidence': '有覆蓋率達標列；快照健康度未確認',
+    healthy: '可用',
     'ok-covered': '由歷史 ok 數值覆蓋；不代表快照成功',
-    'reported-write-count-met-target': '回報寫入量達目標，逐顆覆蓋未證明',
     insufficient: '數值不足',
     unknown: '資料未知'
 };
 const snapshotNextSteps = {
     stopped: '到 PRTG 維護 > 鏡像狀態封存舊待寫資料',
     'no-targets': '確認 PRTG 啟用狀態與監看目標。',
-    'coverage-evidence': '另看成功／嘗試次數判讀快照執行；此彙總未逐顆核對目標。',
+    healthy: '—',
     'ok-covered': '數值由歷史資料補足；請查看快照成功／嘗試與原因。',
-    'reported-write-count-met-target': '回報寫入量達目標但未逐顆確認；重試或覆寫可能造成重複計數。',
     insufficient: '查看跳過或寫入失敗原因，並確認涵蓋率。',
     unknown: '目前無法判定；確認快照是否啟用及診斷資料是否已累積。'
 };

@@ -35,6 +35,9 @@ public class DispatchReadinessItemDto
 
     public bool Skipped { get; set; }
 
+    /// <summary>不通過時要不要併入健康整體狀態（由 <c>DispatchReadinessService</c> 產生項目時決定）</summary>
+    public bool AffectsHealth { get; set; }
+
     /// <summary>
     /// 受影響的數量。單位依項目而異：<c>host-no-group</c>＝沒有群組的啟用主機台數；<c>host-group-no-pool</c>＝沒有派工池群組看得到的主機群組數
     /// （只算啟用且有啟用主機的群組，空群組不算）；<c>admin-no-email</c>＝沒有可用 email 的管理員人數；
@@ -42,7 +45,7 @@ public class DispatchReadinessItemDto
     /// </summary>
     public int Affected { get; set; }
 
-    /// <summary>一句中文說明（通過與不通過各一句；不通過時也是健康整體狀態的原因文字）</summary>
+    /// <summary>一句中文說明（通過與不通過各一句；不通過且 AffectsHealth 為 true 時也是健康整體狀態的原因文字）</summary>
     public string Detail { get; set; } = string.Empty;
 
     /// <summary>受影響對象的名稱（主機名、群組名或帳號），最多 5 個</summary>
