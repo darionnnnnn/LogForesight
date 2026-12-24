@@ -46,7 +46,7 @@ public class InlineStyleUiTests
         },
         // 圖例色塊顏色、甜甜圈中央文字依容器短邊縮放的字級
         // 載入骨架列的隨機寬度、忙碌中按鈕維持的原寬度
-        ["core/ui.js"] = new[] { "--lf-skeleton-width", "--lf-busy-width" },
+        ["core/ui.js"] = new[] { "--lf-progress", "--lf-skeleton-width", "--lf-busy-width" },
         // 初始設定提醒列的進度細條寬度
         ["core/layout.js"] = new[] { "--lf-progress" },
         // 問題密度條寬度（issueDensityCell）
@@ -60,9 +60,9 @@ public class InlineStyleUiTests
         // 階段時間軸條的位置與寬度
         ["core/run-timeline.js"] = new[] { "--lf-phase-start", "--lf-phase-width" },
         // 狀態圖例色塊、批次進度條寬度、狀態計數文字色
-        ["pages/runs.js"] = new[] { "--lf-swatch", "--lf-progress", "--lf-status-color" },
+        ["pages/runs.js"] = new[] { "--lf-swatch", "--lf-status-color" },
         // 設定精靈進度條寬度、步驟狀態色點
-        ["pages/setup.js"] = new[] { "--lf-progress", "--lf-swatch" },
+        ["pages/setup.js"] = new[] { "--lf-swatch" },
         // 報表處理進度的堆疊條：各段寬度（百分比）與顏色；大螢幕模式的字級倍率（視窗高 ÷ 1080，依量測計算）
         ["pages/reports.js"] = new[] { "--lf-share", "--lf-swatch", "--lf-wall-scale" },
     };

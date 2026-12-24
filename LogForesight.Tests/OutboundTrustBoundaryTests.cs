@@ -453,7 +453,7 @@ public class OutboundTrustBoundaryTests
 
     private sealed class HttpListenerScope : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private int _hits;
         public Action<HttpListenerContext> Respond { get; set; } = _ => { };
         public string Url { get; }
@@ -461,19 +461,8 @@ public class OutboundTrustBoundaryTests
 
         public HttpListenerScope()
         {
-            for (var attempt = 0; ; attempt++)
-            {
-                var port = Random.Shared.Next(20000, 60000);
-                Url = $"http://127.0.0.1:{port}/";
-                try
-                {
-                    _listener.Prefixes.Clear();
-                    _listener.Prefixes.Add(Url);
-                    _listener.Start();
-                    break;
-                }
-                catch (HttpListenerException) when (attempt < 10) { }
-            }
+            (_listener, var port) = LoopbackHttpListener.Start();
+            Url = $"http://127.0.0.1:{port}/";
             _ = Task.Run(async () =>
             {
                 while (_listener.IsListening)

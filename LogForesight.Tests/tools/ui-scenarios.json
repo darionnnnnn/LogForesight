@@ -7449,6 +7449,1419 @@
     ]
   },
   {
+    "name": "視窗-主機",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/hosts",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('host-modal', \"#btn-new-host\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('host-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('host-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('host-modal', \"#btn-new-host\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('host-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('host-modal', \"input[type=text], input:not([type]), textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('host-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('bulk-modal', \"#btn-bulk-hosts\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('bulk-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('bulk-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('bulk-modal', \"#btn-bulk-hosts\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('bulk-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('bulk-modal', \"input[type=text], input:not([type]), textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('bulk-modal');"
+      },
+      {
+        "click": "#host-list tbody input[type=checkbox]"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-groups-modal', \"#btn-batch-groups\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-groups-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('batch-groups-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-groups-modal', \"#btn-batch-groups\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-groups-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('batch-groups-modal', \"input[type=checkbox]\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('batch-groups-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-tier-modal', \"#btn-batch-tier\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-tier-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('batch-tier-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-owners-modal', \"#btn-batch-owners\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-owners-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('batch-owners-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-規則維護",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/rules",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('rule-modal', () => [...document.querySelectorAll('#rule-list tbody button')].find(b => b.checkVisibility() && b.textContent.trim() === '編輯'));"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('rule-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('rule-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('rule-modal', () => [...document.querySelectorAll('#rule-list tbody button')].find(b => b.checkVisibility() && b.textContent.trim() === '編輯'));"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('rule-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('rule-modal', \"input[type=text], input:not([type]), textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('rule-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('suppress-modal', () => [...document.querySelectorAll('#rule-list tbody .dropdown')].find(d => [...d.querySelectorAll('.dropdown-item')].some(i => i.textContent.trim() === '抑制告警' && !i.disabled))?.querySelector('[data-bs-toggle=\"dropdown\"]'));"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "const item = [...document.querySelectorAll('.dropdown-menu.show .dropdown-item')].find(b => b.textContent.trim() === '抑制告警'); if (!item) return '選單裡沒有「抑制告警」'; item.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "return window.__v.opened('suppress-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('suppress-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('suppress-modal', () => [...document.querySelectorAll('#rule-list tbody .dropdown')].find(d => [...d.querySelectorAll('.dropdown-item')].some(i => i.textContent.trim() === '抑制告警' && !i.disabled))?.querySelector('[data-bs-toggle=\"dropdown\"]'));"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "const item = [...document.querySelectorAll('.dropdown-menu.show .dropdown-item')].find(b => b.textContent.trim() === '抑制告警'); if (!item) return '選單裡沒有「抑制告警」'; item.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "return window.__v.opened('suppress-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('suppress-modal', \"textarea, input[type=text]\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('suppress-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('restore-modal', () => [...document.querySelectorAll('#rule-list tbody .dropdown')].find(d => [...d.querySelectorAll('.dropdown-item')].some(i => i.textContent.trim() === '回復預設' && !i.disabled))?.querySelector('[data-bs-toggle=\"dropdown\"]'));"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "const item = [...document.querySelectorAll('.dropdown-menu.show .dropdown-item')].find(b => b.textContent.trim() === '回復預設'); if (!item) return '選單裡沒有「回復預設」'; item.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "return window.__v.opened('restore-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('restore-modal');"
+      },
+      {
+        "evalAssert": "document.getElementById('rule-import-banner').classList.remove('d-none'); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('rule-import-modal', \"#rule-import-preview-btn\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('rule-import-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('rule-import-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-權限異動",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "fixture:page.permission-changes",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#perm-list tbody tr"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "click": "#btn-toggle-expand"
+      },
+      {
+        "evalAssert": "return window.__v.open('confirm-modal', () => [...document.querySelectorAll('#perm-list button')].find(b => b.checkVisibility() && b.textContent.trim() === '標記可疑'));"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('confirm-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('confirm-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('confirm-modal', () => [...document.querySelectorAll('#perm-list button')].find(b => b.checkVisibility() && b.textContent.trim() === '標記可疑'));"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('confirm-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('confirm-modal', \"textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('confirm-modal');"
+      },
+      {
+        "click": "#perm-list tbody .lf-checkbox-cell input"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-confirm-modal', \"#btn-batch-suspicious\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-confirm-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('batch-confirm-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-confirm-modal', \"#btn-batch-suspicious\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-confirm-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('batch-confirm-modal', \"textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('batch-confirm-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('batch-skipped-modal', \".lf-main button, .lf-main a\");"
+      },
+      {
+        "evalAssert": "bootstrap.Modal.getOrCreateInstance(document.getElementById('batch-skipped-modal')).show(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('batch-skipped-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('batch-skipped-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-排程作業",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#schedule-run-now"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('run-now-modal', \"#schedule-run-now\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('run-now-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('run-now-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('schedule-ai-rerun-modal', \".lf-main button, .lf-main a\");"
+      },
+      {
+        "evalAssert": "bootstrap.Modal.getOrCreateInstance(document.getElementById('schedule-ai-rerun-modal')).show(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('schedule-ai-rerun-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('schedule-ai-rerun-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-群組",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/groups",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('group-modal', \"[data-new-user-group]\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('group-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('group-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('group-modal', \"[data-new-user-group]\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('group-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('group-modal', \"input[type=text], input:not([type]), textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('group-modal');"
+      },
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "evalAssert": "return window.__v.open('members-modal', () => [...document.querySelectorAll('#host-group-list tbody button')].find(b => b.checkVisibility() && b.textContent.trim() === '成員'));"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('members-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('members-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-NetIQ維護",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/netiq",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#btn-new-sentinel"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('sentinel-modal', \"#btn-new-sentinel\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('sentinel-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('sentinel-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('sentinel-modal', \"#btn-new-sentinel\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('sentinel-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('sentinel-modal', \"input[type=text], input:not([type]), textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('sentinel-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('netiq-wizard-modal', \".lf-main button, .lf-main a\");"
+      },
+      {
+        "evalAssert": "bootstrap.Modal.getOrCreateInstance(document.getElementById('netiq-wizard-modal')).show(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('netiq-wizard-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('netiq-wizard-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-PRTG維護",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/prtg",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-assign-modal"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('prtg-assign-modal', \".lf-main button, .lf-main a\");"
+      },
+      {
+        "evalAssert": "bootstrap.Modal.getOrCreateInstance(document.getElementById('prtg-assign-modal')).show(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('prtg-assign-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('prtg-assign-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('prtg-host-assign-modal', \".lf-main button, .lf-main a\");"
+      },
+      {
+        "evalAssert": "bootstrap.Modal.getOrCreateInstance(document.getElementById('prtg-host-assign-modal')).show(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('prtg-host-assign-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('prtg-host-assign-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-主機詳情",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "fixture:host.win",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-update-open"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('host-update-modal', \"#host-update-open\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('host-update-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('host-update-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-問題負責與靜音",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "fixture:page.admin-issue-owners",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#issue-owner-list tbody tr"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('issue-owner-modal', \"#issue-owner-new\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('issue-owner-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('issue-owner-modal');"
+      }
+    ]
+  },
+  {
+    "name": "視窗-使用者",
+    "role": "ui-admin",
+    "motion": true,
+    "path": "/admin/users",
+    "widths": [
+      1280
+    ],
+    "allowConsole": [
+      "connect-src"
+    ],
+    "steps": [
+      {
+        "waitFor": "#user-list tbody tr"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const el = id => document.getElementById(id); const gone = m => getComputedStyle(m).display === 'none' && !document.body.classList.contains('modal-open'); const shown = m => m.classList.contains('show') && !m.querySelector('.modal-dialog').getAnimations().length; window.__v = { opener: null, async open(id, find) { const m = el(id); if (!m) return id + '：頁面上沒有這個視窗'; const t = await until(() => (typeof find === 'function' ? find() : [...document.querySelectorAll(find)].find(b => b.checkVisibility()))); if (!t) return id + '：找不到開啟的按鈕'; this.opener = t; t.focus(); let ms = null; m.addEventListener('transitionrun', e => { if (e.target.matches('.modal-dialog') && e.propertyName === 'transform') ms ??= e.target.getAnimations().find(a => a.transitionProperty === 'transform')?.effect.getTiming().duration; }); this.length = () => ms; return null; }, async opened(id) { const m = el(id); if (!await until(() => shown(m))) return id + '：沒有打開'; const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; return this.length() === mid ? null : id + '：開啟動畫長度 ' + this.length() + '，標準是 ' + mid; }, async closed(id) { const m = el(id); if (!await until(() => gone(m), 2500)) return id + '：按 Esc 沒有關閉'; await wait(120); return document.activeElement === this.opener ? null : id + '：焦點沒有回到觸發的按鈕，在 ' + document.activeElement.tagName + ' ' + document.activeElement.textContent.trim().slice(0, 20); }, edit(id, sel) { const x = [...el(id).querySelectorAll(sel)].find(e => e.checkVisibility() && !e.disabled && !e.readOnly); if (!x) return id + '：沒有可改的欄位'; x.focus(); return null; }, async asked(id) { const m = el(id); await wait(400); if (!m.classList.contains('show')) return id + '：改過內容按 Esc 直接關掉了'; const go = [...m.querySelectorAll('button')].find(b => b.checkVisibility() && b.textContent.trim() === '放棄'); if (!m.textContent.includes('尚未儲存') || !go) return id + '：沒有詢問要不要放棄'; go.click(); return await until(() => gone(m), 2500) ? null : id + '：放棄後沒有關閉'; } }; return null;"
+      },
+      {
+        "evalAssert": "return window.__v.open('user-modal', \"#btn-new-user\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('user-modal');"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.closed('user-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.open('user-modal', \"#btn-new-user\");"
+      },
+      {
+        "evalAssert": "window.__v.opener.click(); return null;"
+      },
+      {
+        "evalAssert": "return window.__v.opened('user-modal');"
+      },
+      {
+        "evalAssert": "return window.__v.edit('user-modal', \"input[type=text], input:not([type]), textarea\");"
+      },
+      {
+        "key": " "
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return window.__v.asked('user-modal');"
+      }
+    ]
+  },
+  {
+    "name": "元件-提示訊息四種類型",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      375,
+      768,
+      1280,
+      1920,
+      2560
+    ],
+    "steps": [
+      {
+        "waitFor": "#lf-toast-container, .lf-main"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const { toast } = await import(document.querySelector('script[src*=\"/js/core/layout.js\"]').src.replace(/layout\\.js.*/, 'ui.js')); await wait(300); const kinds = ['success', 'warning', 'danger', 'info']; for (const k of kinds) { document.getElementById('lf-toast-container')?.replaceChildren(); toast('這是一則測試訊息，文字長一點看會不會換行', k, 60000, { link: { href: '#', text: '查看' } }); await wait(400); const t = document.querySelector('#lf-toast-container .toast'); const bg = getComputedStyle(t).backgroundColor; const body = t.querySelector('.toast-body'); if (ratio(getComputedStyle(body).color, bg) < 4.5) return k + ' 文字對比不足'; if (ratio(getComputedStyle(body.querySelector('a')).color, bg) < 4.5) return k + ' 連結對比不足'; const ic = t.querySelector('.lf-icon'); if (ratio(getComputedStyle(ic).color, bg) < 3) return k + ' 圖示對比不足 ' + ratio(getComputedStyle(ic).color, bg).toFixed(2); if (t.getAttribute('role') !== 'alert') return k + ' 的報讀角色變了'; const c = t.querySelector('.btn-close').getBoundingClientRect(); if (c.width < 24 || c.height < 24) return '關閉鈕小於 24'; } return null; })();"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const { toast } = await import(document.querySelector('script[src*=\"/js/core/layout.js\"]').src.replace(/layout\\.js.*/, 'ui.js')); document.getElementById('lf-toast-container').replaceChildren(); const fab = document.querySelector('.lf-ai__toggle, .lf-ai button'); if (!fab?.checkVisibility()) return '找不到詢問 AI 的圖示'; const over = () => { const f = fab.getBoundingClientRect(); const list = [...document.querySelectorAll('#lf-toast-container .toast')]; const i = list.findIndex(t => hit(t.getBoundingClientRect(), f)); if (i >= 0) return '第 ' + (i + 1) + ' 則蓋到詢問 AI 的圖示'; const out = list.find(t => t.getBoundingClientRect().top < 0 || t.getBoundingClientRect().left < 0); return out ? '訊息跑到畫面外' : null; }; for (let i = 0; i < 3; i++) { toast('第 ' + (i + 1) + ' 則訊息，文字長一點看會不會換行', 'success', 60000); await wait(400); const e = over(); if (e) return e; } return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-提示訊息出現過程",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-main"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const { toast } = await import(document.querySelector('script[src*=\"/js/core/layout.js\"]').src.replace(/layout\\.js.*/, 'ui.js')); toast('過程測試', 'info', 60000); await wait(80); const t = document.querySelector('#lf-toast-container .toast'); const a = t.getAnimations(); const mid = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-mid')) * 1000; if (!a.length) return '出現時沒有過程'; if (a.some(x => x.effect.getTiming().duration > mid)) return '過程比標準長'; await wait(500); if (getComputedStyle(t).opacity !== '1') return '沒有完全出現'; return null; })();"
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "元件-下拉選單只淡入",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "document.querySelector('#rule-list tbody [data-bs-toggle=\"dropdown\"]').scrollIntoView({ block: 'center', behavior: 'instant' }); return null;"
+      },
+      {
+        "evalAssert": "const b = document.querySelector('#rule-list tbody [data-bs-toggle=\"dropdown\"]'); b.focus(); window.__menu = { b, rows: [] }; const m = b.parentElement.querySelector('.dropdown-menu'); const tick = () => { if (m.classList.contains('show')) { const r = m.getBoundingClientRect(); window.__menu.rows.push([r.left, r.top, Number(getComputedStyle(m).opacity)]); } if (window.__menu.rows.length < 30) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "evalAssert": "const rows = window.__menu.rows; if (rows.length < 5) return '取樣不足 ' + rows.length; const span = i => Math.max(...rows.map(r => r[i])) - Math.min(...rows.map(r => r[i])); if (span(0) > 1 || span(1) > 1) return '開啟途中位置移動 ' + span(0).toFixed(1) + ',' + span(1).toFixed(1); if (!rows.some(r => r[2] > 0 && r[2] < 1)) return '沒有淡入'; if (rows.at(-1)[2] !== 1) return '沒有完全出現'; return null;"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "evalAssert": "return document.activeElement.matches('.dropdown-menu.show .dropdown-item') ? null : '方向鍵沒有移到選單項目';"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "if (document.querySelector('#rule-list .dropdown-menu.show')) return 'Esc 沒有收起選單'; return document.activeElement === window.__menu.b ? null : 'Esc 後焦點沒有回到「更多」';"
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "元件-主機搜尋浮層只淡入",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#lf-host-search-input"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const input = document.getElementById('lf-host-search-input'); const box = document.getElementById('lf-host-search-results'); const rows = []; let on = true; const tick = () => { if (box.checkVisibility()) { const r = box.getBoundingClientRect(); rows.push([r.left, r.top, Number(getComputedStyle(box).opacity)]); } if (on) requestAnimationFrame(tick); }; requestAnimationFrame(tick); input.focus(); input.value = 'a'; input.dispatchEvent(new Event('input', { bubbles: true })); await wait(2500); on = false; if (rows.length < 5) return '浮層沒有出現'; const span = i => Math.max(...rows.map(r => r[i])) - Math.min(...rows.map(r => r[i])); if (span(0) > 1 || span(1) > 1) return '位置移動 ' + span(0) + ',' + span(1); if (!rows.some(r => r[2] > 0 && r[2] < 1)) return '沒有淡入'; return null; })();"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "return document.getElementById('lf-host-search-results').checkVisibility() ? 'Esc 沒有收起結果' : null;"
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "元件-說明氣泡只淡入",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "[data-bs-toggle=\"popover\"]"
+      },
+      {
+        "evalAssert": "const b = [...document.querySelectorAll('[data-bs-toggle=\"popover\"]')].find(x => x.checkVisibility()); b.dataset.probe = '1'; b.scrollIntoView({ block: 'center', behavior: 'instant' }); const rows = window.__pop = []; const tick = () => { const p = document.querySelector('.popover'); if (p) { const r = p.getBoundingClientRect(); rows.push([r.left, r.top, Number(getComputedStyle(p).opacity)]); } if (rows.length < 40) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return null;"
+      },
+      {
+        "hover": "[data-probe]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const rows = window.__pop; if (rows.length < 5) return '氣泡沒有出現'; const seen = rows.filter(r => r[2] > 0); const span = i => Math.max(...seen.map(r => r[i])) - Math.min(...seen.map(r => r[i])); if (span(0) > 1 || span(1) > 1) return '位置移動 ' + span(0) + ',' + span(1); if (!rows.some(r => r[2] > 0 && r[2] < 1)) return '沒有淡入'; const fast = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lf-motion-fast')); return parseFloat(getComputedStyle(document.querySelector('.popover')).transitionDuration) === fast ? null : '長度不是「快」';"
+      },
+      {
+        "hover": null
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "return document.querySelector('.popover') ? '離開後氣泡沒有收起' : null;"
+      }
+    ],
+    "motion": true
+  },
+  {
+    "name": "元件-頁籤-排程作業",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#runs-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#runs-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-群組",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#group-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-PRTG維護",
+    "role": "ui-admin",
+    "path": "/admin/prtg",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#prtg-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-交辦總覽",
+    "role": "ui-admin",
+    "path": "/work-orders",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#wo-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#wo-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-規則維護",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#rule-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-NetIQ維護",
+    "role": "ui-admin",
+    "path": "/admin/netiq",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#netiq-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#netiq-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-問題負責與靜音",
+    "role": "ui-admin",
+    "path": "fixture:page.admin-issue-owners",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#issue-owner-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#issue-owner-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-設定",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#settings-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#settings-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-權限異動",
+    "role": "ui-admin",
+    "path": "/permission-changes",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#perm-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#perm-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-頁籤-群組成員視窗",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "click": "#host-group-list tbody tr button[aria-haspopup=\"dialog\"]"
+      },
+      {
+        "waitFor": "#members-modal.show"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const nav = document.querySelector('#members-tabs'); const links = () => [...nav.querySelectorAll('.nav-link')].filter(x => x.checkVisibility()); const line = x => getComputedStyle(x, '::after').transform; const check = () => { const on = links().filter(x => x.classList.contains('active')); if (on.length !== 1) return '選中的頁籤有 ' + on.length + ' 個'; const cs = getComputedStyle(on[0]); if (cs.fontWeight < 600) return '選中的頁籤沒有加粗'; if (line(on[0]) !== 'none') return '選中的頁籤沒有底線'; for (const x of links().filter(x => x !== on[0])) if (getComputedStyle(x).fontWeight >= 600 || line(x) === 'none') return '沒選中的「' + x.textContent.trim() + '」看起來像選中'; return null; }; const first = check(); if (first) return first; const target = links().find(x => !x.classList.contains('active')); if (!target) return null; const before = [...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join(); target.click(); await wait(500); if (!target.classList.contains('active')) return '點了沒有切換：' + target.textContent.trim(); const after = check(); if (after) return '切換後' + after; if ([...target.attributes].map(a => a.name).filter(n => n.startsWith('aria-') || n === 'role').join() !== before) return '切換後報讀屬性的種類變了'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-儀表板",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-報表",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-問題查詢",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-主機詳情",
+    "role": "ui-admin",
+    "path": "fixture:host.win",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-排程作業",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-使用者",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-權限異動",
+    "role": "ui-admin",
+    "path": "fixture:page.permission-changes",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".btn-group"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-分段控制-設定層級",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#settings-tabs"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-開關-排程作業",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#runs-tabs"
+      },
+      {
+        "evalAssert": "document.querySelectorAll('.form-switch .form-check-input').forEach(s => { for (let n = s; n; n = n.parentElement) { n.classList.remove('d-none'); if (n.tagName === 'DETAILS') n.open = true; } }); return null;"
+      },
+      {
+        "evalAssert": "return (async () => { const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const list = [...document.querySelectorAll('.form-switch .form-check-input')].filter(x => x.checkVisibility() && !x.disabled); if (!list.length) return '沒有看得到的開關'; const bg = x => { for (let n = x.parentElement; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') return c; } return '#fff'; }; for (const x of list) { for (const state of [true, false]) { x.checked = state; await new Promise(r => setTimeout(r, 250)); const c = getComputedStyle(x); const tone = state ? c.backgroundColor : c.borderColor; if (ratio(tone, bg(x)) < 3) return x.id + (state ? '開' : '關') + '的外框對比 ' + ratio(tone, bg(x)).toFixed(2); } } const t = list[0]; t.checked = false; t.focus(); window.__sw = t; return null; return null; })();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "return window.__sw.checked ? null : '按空白鍵沒有切換';"
+      }
+    ]
+  },
+  {
+    "name": "元件-開關-設定",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#settings-tabs"
+      },
+      {
+        "evalAssert": "document.querySelectorAll('.form-switch .form-check-input').forEach(s => { for (let n = s; n; n = n.parentElement) { n.classList.remove('d-none'); if (n.tagName === 'DETAILS') n.open = true; } }); return null;"
+      },
+      {
+        "evalAssert": "return (async () => { const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const list = [...document.querySelectorAll('.form-switch .form-check-input')].filter(x => x.checkVisibility() && !x.disabled); if (!list.length) return '沒有看得到的開關'; const bg = x => { for (let n = x.parentElement; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') return c; } return '#fff'; }; for (const x of list) { for (const state of [true, false]) { x.checked = state; await new Promise(r => setTimeout(r, 250)); const c = getComputedStyle(x); const tone = state ? c.backgroundColor : c.borderColor; if (ratio(tone, bg(x)) < 3) return x.id + (state ? '開' : '關') + '的外框對比 ' + ratio(tone, bg(x)).toFixed(2); } } const t = list[0]; t.checked = false; t.focus(); window.__sw = t; return null; return null; })();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "return window.__sw.checked ? null : '按空白鍵沒有切換';"
+      }
+    ]
+  },
+  {
+    "name": "元件-名稱與點擊區-主機",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "const bad = [...document.querySelectorAll('.btn-close')].filter(b => !(b.getAttribute('aria-label') || '').trim()); if (bad.length) return '關閉鈕沒有名稱：' + bad.length + ' 個'; const small = [...document.querySelectorAll('.btn-close, .input-group .btn, .list-group-item-action')].filter(b => b.checkVisibility() && (b.getBoundingClientRect().width < 24 || b.getBoundingClientRect().height < 24)); return small.length ? '點擊區小於 24：' + small[0].outerHTML.slice(0, 120) : null;"
+      }
+    ]
+  },
+  {
+    "name": "元件-名稱與點擊區-說明書",
+    "role": "ui-admin",
+    "path": "/help/manual",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#help-chapter-nav .list-group-item"
+      },
+      {
+        "evalAssert": "const bad = [...document.querySelectorAll('.btn-close')].filter(b => !(b.getAttribute('aria-label') || '').trim()); if (bad.length) return '關閉鈕沒有名稱：' + bad.length + ' 個'; const small = [...document.querySelectorAll('.btn-close, .input-group .btn, .list-group-item-action')].filter(b => b.checkVisibility() && (b.getBoundingClientRect().width < 24 || b.getBoundingClientRect().height < 24)); return small.length ? '點擊區小於 24：' + small[0].outerHTML.slice(0, 120) : null;"
+      },
+      {
+        "evalAssert": "const on = document.querySelector('#help-chapter-nav .active'); return on && getComputedStyle(on).fontWeight >= 600 && getComputedStyle(on).boxShadow !== 'none' ? null : '目前章節除了顏色沒有其他線索';"
+      }
+    ]
+  },
+  {
+    "name": "元件-名稱與點擊區-群組成員",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "click": "#host-group-list tbody tr button[aria-haspopup=\"dialog\"]"
+      },
+      {
+        "waitFor": "#members-modal.show"
+      },
+      {
+        "click": "#members-tabs [data-tab=\"add\"]"
+      },
+      {
+        "evalAssert": "const bad = [...document.querySelectorAll('.btn-close')].filter(b => !(b.getAttribute('aria-label') || '').trim()); if (bad.length) return '關閉鈕沒有名稱：' + bad.length + ' 個'; const small = [...document.querySelectorAll('.btn-close, .input-group .btn, .list-group-item-action')].filter(b => b.checkVisibility() && (b.getBoundingClientRect().width < 24 || b.getBoundingClientRect().height < 24)); return small.length ? '點擊區小於 24：' + small[0].outerHTML.slice(0, 120) : null;"
+      }
+    ]
+  },
+  {
+    "name": "元件-名稱與點擊區-PRTG",
+    "role": "ui-admin",
+    "path": "/admin/prtg",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-tabs"
+      },
+      {
+        "evalAssert": "const bad = [...document.querySelectorAll('.btn-close')].filter(b => !(b.getAttribute('aria-label') || '').trim()); if (bad.length) return '關閉鈕沒有名稱：' + bad.length + ' 個'; const small = [...document.querySelectorAll('.btn-close, .input-group .btn, .list-group-item-action')].filter(b => b.checkVisibility() && (b.getBoundingClientRect().width < 24 || b.getBoundingClientRect().height < 24)); return small.length ? '點擊區小於 24：' + small[0].outerHTML.slice(0, 120) : null;"
+      }
+    ]
+  },
+  {
+    "name": "元件-進度條-初始設定",
+    "role": "ui-admin",
+    "path": "/setup",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#setup-progress-bar.lf-progress-fill"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); await wait(500); const b = document.getElementById('setup-progress-bar'); const now = Number(b.getAttribute('aria-valuenow')); const real = b.getBoundingClientRect().width / b.parentElement.getBoundingClientRect().width * 100; if (b.getAttribute('aria-valuenow') === null || Math.abs(now - real) > 1) return '報讀 ' + now + '，實際寬度 ' + real.toFixed(1); if (!document.getElementById(b.getAttribute('aria-labelledby'))?.textContent.trim()) return '進度條沒有名稱'; return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "元件-進度條-排程執行中",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#runs-tabs"
+      },
+      {
+        "patchApi": {
+          "api/admin/schedule/status": {
+            "isRunning": true,
+            "progressPhase": "netiq",
+            "progressDone": 30,
+            "progressTotal": 120
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const bars = [...document.querySelectorAll('.progress-bar')].filter(b => b.checkVisibility() && b.getAttribute('aria-valuenow') !== null); if (!bars.length) return '沒有顯示進度'; for (const b of bars) { const real = b.getBoundingClientRect().width / b.parentElement.getBoundingClientRect().width * 100; if (Math.abs(real - Number(b.getAttribute('aria-valuenow'))) > 1) return b.id + ' 報讀 ' + b.getAttribute('aria-valuenow') + '，實際寬度 ' + real.toFixed(1); if (!b.title) return b.id + ' 沒有名稱'; } return null; })();"
+      }
+    ]
+  },
+  {
     "name": "動態-頁籤內容淡入-群組",
     "role": "ui-admin",
     "widths": [
@@ -8000,6 +9413,149 @@
       },
       {
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); return (async () => { const button = document.getElementById('btn-ai-summary'); if (!button || button.offsetParent === null) return '找不到歸納按鈕'; button.focus(); button.click(); await wait(100); if (!button.disabled) return '按鈕沒有進入忙碌'; window.scrollTo(0, document.documentElement.scrollHeight); await wait(100); const before = scrollY; if (before < 200) return '頁面不夠長，量不出來'; for (let i = 0; i < 60 && button.disabled; i++) await wait(100); if (button.disabled) return '一直沒有完成'; await wait(300); if (document.activeElement !== button) return '焦點沒有還給按鈕'; return Math.abs(scrollY - before) > 80 ? '畫面從 ' + Math.round(before) + ' 被拉回 ' + Math.round(scrollY) : null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-每日分析嚴重度",
+    "path": "fixture:record.all-kinds",
+    "steps": [
+      {
+        "waitFor": "#detail-severity-filter .btn"
+      },
+      {
+        "evalAssert": "const g = document.querySelector('#detail-severity-filter'); if (!g || !g.checkVisibility()) return '這一組沒有顯示'; return g.querySelector('.btn.active[aria-pressed=\"true\"], .btn[aria-pressed=\"true\"]') ? null : '沒有選中的選項，或報讀不到';"
+      },
+      {
+        "evalAssert": "const on = [...document.querySelectorAll('#detail-severity-filter .btn[aria-pressed=\"true\"]')]; if (on.length < 2 || !document.querySelector('#detail-severity-filter .btn[aria-pressed=\"false\"]')) return '前提不成立：要有兩個以上選中、至少一個沒選'; const plain = on.find(b => getComputedStyle(b).fontWeight < 600 || getComputedStyle(b).boxShadow === 'none'); return plain ? '選中的「' + plain.textContent.trim() + '」除了顏色沒有其他線索' : null;"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (!on.length) continue; seen++; const off = btns.filter(b => !on.includes(b));  const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, on.includes(b) ? getComputedStyle(b).backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-群組成員查找方式",
+    "path": "/admin/groups",
+    "steps": [
+      {
+        "waitFor": "#group-tabs"
+      },
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "click": "#host-group-list tbody tr button[aria-haspopup=\"dialog\"]"
+      },
+      {
+        "waitFor": "#members-modal.show"
+      },
+      {
+        "click": "#members-tabs [data-tab=\"add\"]"
+      },
+      {
+        "waitFor": "#members-mode .btn"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const g = document.querySelector('#members-mode'); return g?.checkVisibility() && g.querySelector('.btn.active') ? null : '這一組沒有顯示，或沒有選中的選項';"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-交辦對象",
+    "path": "/records?view=issue",
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const tr = document.querySelector('#record-list .lf-table-wrap > table > tbody > tr:not(.lf-row-detail)'); const b = [...tr.querySelectorAll('button, .dropdown-item')].find(i => i.textContent.trim() === '交辦'); if (!b) return '這一列沒有「交辦」'; if (b.classList.contains('dropdown-item')) { tr.querySelector('.dropdown-toggle').click(); await wait(300); } b.click(); if (!await until(() => document.querySelector('.modal.show .btn-group'))) return '沒有打開'; await wait(500); return null; })();"
+      },
+      {
+        "evalAssert": "const g = document.querySelector('.modal.show .btn-group'); if (!g || !g.checkVisibility()) return '這一組沒有顯示'; return g.querySelector('.btn.active[aria-pressed=\"true\"], .btn[aria-pressed=\"true\"]') ? null : '沒有選中的選項，或報讀不到';"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-admin",
+    "widths": [
+      1280
+    ],
+    "name": "元件-分段控制-不再顯示這個問題",
+    "path": "/records?view=issue",
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const tr = document.querySelector('#record-list .lf-table-wrap > table > tbody > tr:not(.lf-row-detail)'); const b = [...tr.querySelectorAll('button, .dropdown-item')].find(i => i.textContent.trim() === '不再顯示這個問題…'); if (!b) return '這一列沒有「不再顯示這個問題…」'; if (b.classList.contains('dropdown-item')) { tr.querySelector('.dropdown-toggle').click(); await wait(300); } b.click(); if (!await until(() => document.querySelector('.modal.show .btn-group'))) return '沒有打開'; await wait(500); return null; })();"
+      },
+      {
+        "evalAssert": "const g = document.querySelector('.modal.show .btn-group'); if (!g || !g.checkVisibility()) return '這一組沒有顯示'; return g.querySelector('.btn.active[aria-pressed=\"true\"], .btn[aria-pressed=\"true\"]') ? null : '沒有選中的選項，或報讀不到';"
+      },
+      {
+        "evalAssert": "return (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const groups = [...document.querySelectorAll('.btn-group')].filter(g => g.checkVisibility()); if (!groups.length) return '這頁沒有分段控制'; let seen = 0; for (const g of groups) { const btns = [...g.querySelectorAll(':scope > .btn')]; const on = btns.filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); if (on.length > 1) return (g.id || g.getAttribute('aria-label')) + '：選中 ' + on.length + ' 個'; if (!on.length) continue; seen++; const off = btns.filter(b => b !== on[0]); const c = getComputedStyle(on[0]); if (c.fontWeight < 600 || c.boxShadow === 'none') return '選中的「' + on[0].textContent.trim() + '」除了顏色沒有其他線索'; for (const b of off) if (getComputedStyle(b).fontWeight >= 600 || getComputedStyle(b).boxShadow !== 'none') return '沒選中的「' + b.textContent.trim() + '」看起來像選中'; for (const b of btns) if (!b.disabled && ratio(getComputedStyle(b).color, b === on[0] ? c.backgroundColor : getComputedStyle(g).backgroundColor) < 4.5) return '「' + b.textContent.trim() + '」文字對比不足'; } if (!seen) return '沒有任何一組有選中的選項'; return null; })();"
+      }
+    ]
+  },
+  {
+    "role": "ui-handler",
+    "widths": [
+      1280
+    ],
+    "name": "元件-開關-我的交辦",
+    "path": "/handlers/3",
+    "steps": [
+      {
+        "waitFor": "#handler-advanced-toggle button"
+      },
+      {
+        "click": "#handler-advanced-toggle button"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "waitFor": "#toggle-resolved-days"
+      },
+      {
+        "evalAssert": "return (async () => { const rgb = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }; const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }; const list = [...document.querySelectorAll('.form-switch .form-check-input')].filter(x => x.checkVisibility() && !x.disabled); if (!list.length) return '沒有看得到的開關'; const bg = x => { for (let n = x.parentElement; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') return c; } return '#fff'; }; for (const x of list) { for (const state of [true, false]) { x.checked = state; await new Promise(r => setTimeout(r, 250)); const c = getComputedStyle(x); const tone = state ? c.backgroundColor : c.borderColor; if (ratio(tone, bg(x)) < 3) return x.id + (state ? '開' : '關') + '的外框對比 ' + ratio(tone, bg(x)).toFixed(2); } } const t = list[0]; t.checked = false; t.focus(); window.__sw = t; return null; return null; })();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "return window.__sw.checked ? null : '按空白鍵沒有切換';"
       }
     ]
   },

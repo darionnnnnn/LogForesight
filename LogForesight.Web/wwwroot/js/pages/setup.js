@@ -10,7 +10,7 @@ import { api, getCurrentUser } from '../core/api.js';
 import { adBaseDn, bindSmtpPortHint, prefill } from '../core/form-assist.js';
 import { pollWhile } from '../core/async-guards.js';
 import { appUrl } from '../core/paths.js';
-import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton } from '../core/ui.js';
+import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton, setProgress } from '../core/ui.js';
 import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
@@ -240,8 +240,7 @@ function renderProgress() {
         skipped > 0 ? `已完成 ${done} 步，跳過 ${skipped} 步` : `已完成 ${done} 步`;
 
     const bar = document.getElementById('setup-progress-bar');
-    bar.classList.add('lf-progress-fill');
-    bar.style.setProperty('--lf-progress', `${total === 0 ? 0 : Math.round((settled / total) * 100)}%`);
+    setProgress(bar, total === 0 ? 0 : Math.round((settled / total) * 100));
     bar.classList.toggle('bg-success', settled === total && total > 0);
 }
 

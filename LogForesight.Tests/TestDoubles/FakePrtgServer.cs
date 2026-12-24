@@ -45,7 +45,7 @@ internal sealed class FakePrtgServer : IDisposable
         string Path, string RawQuery, string? Content, bool HasId, long? Id, int? Start, int? Count,
         string? DateRel, IReadOnlyList<long> FilterObjids, string? Sdate, string? Edate);
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly CancellationTokenSource _stop = new();
     private readonly List<RecordedRequest> _requests = new();
     private readonly object _gate = new();
@@ -81,29 +81,8 @@ internal sealed class FakePrtgServer : IDisposable
     public FakePrtgServer(string token = "fake-token")
     {
         Token = token;
-        var started = false;
-        string baseUrl = "";
-        for (var attempt = 0; attempt < 10 && !started; attempt++)
-        {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            baseUrl = $"http://127.0.0.1:{port}";
-            try
-            {
-                _listener.Prefixes.Clear();
-                _listener.Prefixes.Add(baseUrl + "/");
-                _listener.Start();
-                started = true;
-            }
-            catch (HttpListenerException)
-            {
-                // 剛好被別的行程占走：換一個 port 再試
-            }
-        }
-        if (!started) throw new InvalidOperationException("找不到可用的本機 port 啟動假 PRTG 伺服器。");
-        BaseUrl = baseUrl;
+        (_listener, var port) = LoopbackHttpListener.Start();
+        BaseUrl = $"http://127.0.0.1:{port}";
         _loop = Task.Run(AcceptLoopAsync);
     }
 
