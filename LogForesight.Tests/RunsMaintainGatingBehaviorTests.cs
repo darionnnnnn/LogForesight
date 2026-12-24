@@ -17,6 +17,7 @@ public class RunsMaintainGatingBehaviorTests
     [InlineData("devMonitorSendsNoMaintainRequestsAndShowsText")]
     [InlineData("devMonitorUsesStatusProjectionForModuleState")]
     [InlineData("maintainSendsAllThreeRequests")]
+    [InlineData("scheduleFormAppearsOnlyAfterOptionsApplied")]
     public void 排程頁Maintain能力行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

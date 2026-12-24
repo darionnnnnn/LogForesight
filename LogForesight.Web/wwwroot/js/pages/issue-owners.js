@@ -46,6 +46,7 @@ let editingRule = null;   // null＝新增；否則正在編輯的既有規則�
 // 綁定之前（模組由上而下執行），否則按鈕還不存在、綁定會失效。
 const newRuleButton = button('新增規則', { variant: 'primary', icon: 'plus-lg' });
 newRuleButton.id = 'issue-owner-new';
+newRuleButton.disabled = true;   // 問題與負責人的選項載好才能開表單
 renderPageHeader(document.getElementById('page-header'), {
     subtitle: '以問題為單位，跨主機生效。',
     help: {
@@ -66,6 +67,7 @@ async function load() {
     recentIssues = recent;
     users = userList;
 
+    newRuleButton.disabled = false;
     renderList();
 }
 

@@ -181,7 +181,7 @@ public class FrontendGuardUiTests
     }
 
     [Theory]
-    [InlineData("hosts.js", "guardLoad(listContainer, search)")]
+    [InlineData("hosts.js", "optionsReady ? guardLoad(listContainer, search) : guardLoad(listContainer, load)")]
     [InlineData("audit.js", "guardLoad(document.getElementById('audit-list'), search)")]
     [InlineData("permission-changes.js", "guardLoad(document.getElementById('perm-list'), load)")]
     public void 篩選換頁重載經過guardLoad(string file, string expected)

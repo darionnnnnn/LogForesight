@@ -2,7 +2,7 @@ using Xunit;
 
 namespace LogForesight.Tests;
 
-/// <summary>主機與問題負責表單的前端行為：新增不覆蓋既有資料、只送有改的部分、已停用的原負責人保留。</summary>
+/// <summary>維護頁表單的前端行為：選項載好才能新增、新增不覆蓋既有資料、只送有改的部分、已停用的原負責人保留。</summary>
 public sealed class FrontendRound89BehaviorTests
 {
     private static string ScriptDir()
@@ -21,6 +21,13 @@ public sealed class FrontendRound89BehaviorTests
         Assert.True(r.ExitCode == 0, $"行為案例失敗：{caseName}{Environment.NewLine}{r.Stdout}{r.Stderr}");
         Assert.Contains($"PASS {caseName}", r.Stdout);
     }
+
+    [NodeTheory]
+    [InlineData("hostsCreateWaitsForOptions")]
+    [InlineData("usersCreateWaitsForOptions")]
+    [InlineData("groupsCreateWaitsForOptions")]
+    [InlineData("issueOwnersCreateWaitsForOptions")]
+    public void 四頁新增鈕等選項載好(string caseName) => Run("form-options-ready.behavior.mjs", caseName);
 
     [NodeTheory]
     [InlineData("newHostSendsIsNewAndSkipsEmptyLists")]

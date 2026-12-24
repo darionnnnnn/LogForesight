@@ -48,6 +48,8 @@ function groupLoadContainers() {
     ];
 }
 
+const createButtons = document.querySelectorAll('[data-new-user-group], [data-new-host-group]');
+
 async function load() {
     renderLoading(document.getElementById('user-group-list'), 3);
     renderLoading(document.getElementById('host-group-list'), 3);
@@ -58,6 +60,7 @@ async function load() {
         api.get('/api/admin/access')
     ]);
 
+    createButtons.forEach(b => { b.disabled = false; });
     renderUserGroups();
     renderHostGroups();
     renderMatrix();

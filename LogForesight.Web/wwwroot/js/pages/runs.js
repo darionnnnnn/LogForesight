@@ -1175,6 +1175,7 @@ async function loadSchedule() {
     if (lastAiScheduleStatus) applyAiScheduleStatus(lastAiScheduleStatus);
 
     applyScheduleOptions(options);
+    document.getElementById('schedule-form').classList.remove('d-none');
     if (settings) {
         // 啟用開關在 PRTG 維護頁「擷取參數」的「啟用 PRTG 擷取」勾選框，本頁只顯示狀態。
         prtgFetchStrategy = settings.prtgFetchStrategy ?? null;
@@ -2633,7 +2634,12 @@ bindTabs(document.getElementById('runs-tabs'), {
 });
 
 // 讀不到時寫明，不讓狀態格一直顯示「載入中…」；之後的輪詢讀到了會換上
-loadSchedule().finally(() => {
+const scheduleLoadState = document.getElementById('schedule-load-state');
+renderLoading(scheduleLoadState);
+guardLoad(scheduleLoadState, async () => {
+    await loadSchedule();
+    scheduleLoadState.replaceChildren();
+}).finally(() => {
     for (const el of document.querySelectorAll('#schedule-run-state, #schedule-ai-run-state, #prtg-module-state')) {
         if (!el.textContent) el.textContent = '讀取失敗';
     }

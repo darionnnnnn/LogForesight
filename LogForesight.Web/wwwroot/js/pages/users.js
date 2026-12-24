@@ -58,6 +58,8 @@ let statusFilter = 'active';
 let roleFilter = '';
 const groupFilter = new Set();
 
+const newUserButton = document.getElementById('btn-new-user');
+
 async function load() {
     renderLoading(listContainer, 5);
 
@@ -66,6 +68,7 @@ async function load() {
         api.get('/api/admin/groups')
     ]);
 
+    newUserButton.disabled = false;
     setupToolbar();
     render();
 }
@@ -551,7 +554,7 @@ async function submitBatch(groupIds, active, saveButton) {
     }
 }
 
-document.getElementById('btn-new-user').addEventListener('click', () => openModal(null));
+newUserButton.addEventListener('click', () => openModal(null));
 searchInput.addEventListener('input', () => { page = 1; render(); });
 
 guardLoad(listContainer, load);

@@ -49,6 +49,9 @@ let editingHost = null;
 // 只改角色描述的人不會把別人剛設的群組或負責人蓋回去。
 // 每開一次換一個新物件：儲存中關掉視窗、改開別台時，前一次的儲存仍跟自己那一份比，也認得出視窗已經換人
 let opened = { groupIds: [], ownerIds: [] };
+// 群組、負責人、Sentinel 的選項都載好才能開表單：用空選項存檔會把既有設定清空
+let optionsReady = false;
+const createButtons = ['btn-new-host', 'btn-bulk-hosts'].map(id => document.getElementById(id));
 let currentPage = 1;
 let pageSize = loadPageSize('hosts');
 let sort = { key: 'name', dir: 'asc' };   // 表頭點擊排序（取代原本的獨立排序下拉）
@@ -100,6 +103,8 @@ async function load() {
         overview.ipConflicts.flatMap(group => group.hosts.filter(h => !h.isPolled).map(h => h.hostId)));
 
     fillSentinelOptions();
+    optionsReady = true;
+    createButtons.forEach(b => { b.disabled = false; });
     setupGroupChips();
     setupOsChips();
     setupPrtgMapChips();
@@ -321,9 +326,12 @@ async function search() {
     render();
 }
 
-/** 篩選、換頁、排序後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架 */
+/**
+ * 篩選、換頁、排序後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架。
+ * 選項還沒載好時改走完整載入：清單上有「編輯」，用空選項開表單再儲存會清掉既有設定。
+ */
 function reload() {
-    return guardLoad(listContainer, search);
+    return optionsReady ? guardLoad(listContainer, search) : guardLoad(listContainer, load);
 }
 
 /**

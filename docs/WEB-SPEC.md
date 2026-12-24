@@ -978,6 +978,10 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
   全部頁面的進入點皆已套用。實際踩到的案例：主機維護頁在**沒有任何 Sentinel 的全新環境**下，
   `fillSentinelOptions` 寫一個不存在節點的 textContent 而丟 TypeError，整頁清單就此卡住
   （根因是 `host-netiq-hint` 節點被漏在 view 之外，已補回並讓提示文字在有無 Sentinel 時都正確切換）。
+- **選項載好才能新增**：主機（含「批次登錄 NetIQ 主機」）、使用者、群組、問題負責與靜音四頁的新增按鈕起始停用
+  （寫在 View 的 `disabled`；問題負責與靜音的按鈕由程式建立，寫在程式裡），表單要用的選項讀到之後才啟用，沒讀到就維持停用。
+  空的勾選清單寫「尚無…」，分不出是沒載好還是真的沒有，存下去就是一筆沒有群組的資料。真的沒有選項時表單照常開。
+  主機頁在選項沒載好時，搜尋與篩選走完整的頁面載入，不畫出能編輯的清單——用空選項存檔會清掉群組、負責人與 Sentinel。
 
 - **清單查詢與狀態輪詢的唯一寫法**（`core/async-guards.js`，無 DOM 相依）：
   - 會被連按篩選、換頁、切換範圍打斷的查詢一律用 `createSeqGuard()`：發出前 `next()` 取序號，回應或失敗回來先 `isCurrent(seq)`，
@@ -3523,6 +3527,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
 - **頁名與權限**：側欄名稱為「排程作業」；權限為 **DevMonitor 或 Maintain 任一**（OR 語意，
   `PermissionAttribute` 接受 `params Capability[]`）——serverAdmin 只有 Maintain 也要能進排程設定所在頁面。dev 進得來但只能看；排程設定／立即執行／停止等會動到系統的操作
   僅 `Maintain`（前端以 `data-maintain-only` 整批隱藏，後端各 API 逐一標註）。
+- **設定讀到之後才顯示表單**：「排程設定」頁籤先顯示載入動畫，設定讀到並填好之後才顯示表單；讀取失敗顯示「載入失敗」與「重試」。
+  空白表單看起來像「全部關閉」，補上執行窗口再儲存就會把排程停用。
 - **排程設定卡**：頁頂新增——
   Enabled 開關（預設關，升級後零行為變化）、執行窗口清單編輯（最多 4 組 Start→End，支援
   跨午夜，儲存時後端 `ScheduleCalculator.Validate` 強制驗證格式/重疊）、AI 診斷傾印開關

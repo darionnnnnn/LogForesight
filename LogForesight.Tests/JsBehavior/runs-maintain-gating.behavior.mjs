@@ -30,7 +30,7 @@ const constLine = name => {
     return m ? m[0] : `const ${name} = undefined;`;
 };
 
-function load(capabilities) {
+function load(capabilities, { options = async () => ({}) } = {}) {
     const spy = { gets: [], moduleState: [] };
     const els = new Map();
     const el = id => { if (!els.has(id)) els.set(id, dom.newElement('span')); return els.get(id); };
@@ -47,14 +47,15 @@ function load(capabilities) {
                 if (url === '/api/admin/settings') return { prtgEnabled: true, prtgValueFetchScope: 'x', prtgFetchStrategy: 'conservative', prtgCredentialState: 'ok', prtgUrl: 'http://p', prtgBackfillDays: 7 };
                 if (url.endsWith('prtg-structure-sync/status')) return { isRunning: false, lastCompletedAt: null };
                 if (url.endsWith('prtg-backfill/status')) return { isRunning: false, completedAt: null };
-                if (url === '/api/admin/schedule/options') return {};
+                if (url === '/api/admin/schedule/options') return options();
                 return {};
             }
         },
         getCurrentUser: async () => ({ capabilities }),
         hasCapability: (user, cap) => user.capabilities.includes(cap),
         getAiAvailable: async () => false,
-        applyAiScheduleStatus: () => { }, applyScheduleOptions: () => { },
+        applyAiScheduleStatus: () => { },
+        applyScheduleOptions: () => { spy.formHiddenWhenApplying = el('schedule-form').classList.contains('d-none'); },
         renderPrtgModuleState: (enabled, scope, strategy, cred) => spy.moduleState.push({ enabled, scope, strategy, cred }),
         renderPrtgSyncSummary: status => { el('prtg-sync-summary').textContent = status.lastCompletedAt ? '已同步' : '尚未同步'; },
         renderPrtgBackfillStatus: status => { el('prtg-backfill-status').textContent = '尚未回填'; },
@@ -80,6 +81,26 @@ const MAINTAIN_ONLY = ['/api/admin/settings', '/api/admin/settings/prtg-structur
 const TEXT = '需要維護權限才能檢視';
 
 const cases = {
+    // 排程設定還沒讀到（延遲、失敗）時不顯示表單；先填好再顯示，空白表單不會被存回去
+    async scheduleFormAppearsOnlyAfterOptionsApplied() {
+        let release;
+        const slow = load(['Maintain'], { options: () => new Promise(resolve => { release = resolve; }) });
+        const form = slow.el('schedule-form');
+        form.classList.add('d-none');
+        const loading = slow.loadSchedule();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(form.classList.contains('d-none'), '讀取中');
+        release({});
+        await loading;
+        assert.equal(slow.spy.formHiddenWhenApplying, true, '先填表單再顯示');
+        assert.equal(form.classList.contains('d-none'), false, '讀到之後顯示');
+
+        const broken = load(['Maintain'], { options: async () => { throw new Error('x'); } });
+        broken.el('schedule-form').classList.add('d-none');
+        await assert.rejects(broken.loadSchedule());
+        assert.ok(broken.el('schedule-form').classList.contains('d-none'), '讀取失敗');
+    },
+
     // DevMonitor：載入與輪詢都不送三個端點；沒有精簡投影可用時三處顯示替代文字
     async devMonitorSendsNoMaintainRequestsAndShowsText() {
         const { loadSchedule, refreshPrtgSyncStatus, refreshPrtgBackfillStatus, spy, el } = load(['DevMonitor', 'ViewAll']);
