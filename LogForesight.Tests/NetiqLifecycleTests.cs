@@ -120,6 +120,9 @@ public class NetiqDiscoveryServiceTests
 
     // FakeClient 已搬到 TestDoubles\NetiqFakes.cs。
 
+    private static List<NetiqSubnetGroupAssignment> SkipAll() =>
+        new() { new NetiqSubnetGroupAssignment { Cidr = "10.1.2.0/24", Mode = "skip" } };
+
     private NetiqDiscoveryService Create(FakeClient client, params SentinelServer[] servers) =>
         new(new FakeNetiqServerCatalog(servers), client, _hosts, _hostGroups, _sentinels,
             _importLogs, new FakeCurrentUser(), _audit, TestPermissionStamps.Shared);
@@ -259,7 +262,7 @@ public class NetiqDiscoveryServiceTests
         var svc = Create(new FakeClient(("SRV-A", "10.1.2.50")), Discoverable("S1"));
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
 
-        var result = svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } });
+        var result = svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() });
 
         Assert.Equal("S1", result.ServerName);
         Assert.Equal(1, result.Added);
@@ -285,7 +288,7 @@ public class NetiqDiscoveryServiceTests
         var svc = Create(new FakeClient(("SRV-A", "10.1.2.50")), Discoverable("S1"));
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
 
-        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } });
+        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() });
 
         var log = Assert.Single(_importLogs.Entries);
         Assert.Equal("Netiq", log.Kind);
@@ -300,7 +303,7 @@ public class NetiqDiscoveryServiceTests
     {
         var svc = Create(new FakeClient(("SRV-A", "10.1.2.50")), Discoverable("S1"));
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
-        var request = new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } };
+        var request = new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() };
 
         svc.Import(request);
 
@@ -615,7 +618,7 @@ public class NetiqDiscoveryServiceTests
             _importLogs, new FakeCurrentUser(), _audit, TestPermissionStamps.Shared);
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
 
-        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } });
+        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() });
 
         Assert.Equal("srv-dc01", _hosts.FindByName("10.1.2.50")!.DisplayName);
     }
@@ -636,7 +639,7 @@ public class NetiqDiscoveryServiceTests
             _importLogs, new FakeCurrentUser(), _audit, TestPermissionStamps.Shared);
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
 
-        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } });
+        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() });
 
         Assert.Null(_hosts.FindByName("10.1.2.50")!.DisplayName);
     }
@@ -657,7 +660,7 @@ public class NetiqDiscoveryServiceTests
             _importLogs, new FakeCurrentUser(), _audit, TestPermissionStamps.Shared);
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
 
-        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } });
+        svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() });
 
         // 既有主機（含復活的孤兒）：更新只動 NetiqServer/SentinelId/Active，DisplayName 不動——
         // 同 groupByIp/os 一致原則，匯入不隱性改既有主機欄位

@@ -210,14 +210,20 @@ public class NetiqScanHostDto
     public string HostName { get; set; } = string.Empty;
     public string IpAddress { get; set; } = string.Empty;
 
-    /// <summary>使用中的既有主機（再勾＝更新顯示名/Sentinel 歸屬）</summary>
+    /// <summary>已登錄的既有主機（再勾＝更新顯示名/Sentinel 歸屬）</summary>
     public bool Exists { get; set; }
+
+    /// <summary>已登錄、但目前停用（Exists 同時為 true）；匯入會重新啟用它</summary>
+    public bool Inactive { get; set; }
 
     /// <summary>與停用的孤兒主機重疊（原屬某 Sentinel、因移除而停用）</summary>
     public bool OrphanOverlap { get; set; }
 
     /// <summary>OrphanOverlap 時：原本所屬的 Sentinel 名稱</summary>
     public string? OrphanedFrom { get; set; }
+
+    /// <summary>已併入別台主機（此時 Exists、OrphanOverlap 皆為 false；匯入會忽略它）</summary>
+    public bool Merged { get; set; }
 }
 
 public class NetiqImportRequest
@@ -229,9 +235,8 @@ public class NetiqImportRequest
     public List<string> SelectedIps { get; set; } = new();
 
     /// <summary>
-    /// 各網段的群組指派（docs/archive/HISTORY.md 定案 8）。省略/空清單＝維持
-    /// Phase 3 的行為（全部落在未分組安全預設）；只影響本次新增的主機，既有主機的
-    /// 群組一律不動。
+    /// 各網段的群組指派（docs/archive/HISTORY.md 定案 8）。勾選主機所在的每個網段
+    /// 都要有一筆（不分組送 skip）；只影響本次新增的主機，既有主機的群組一律不動。
     /// </summary>
     public List<NetiqSubnetGroupAssignment> GroupAssignments { get; set; } = new();
 
@@ -257,8 +262,8 @@ public class NetiqSubnetGroupAssignment
     [Required]
     public string Cidr { get; set; } = string.Empty;
 
-    /// <summary>skip（預設，未分組）| existing（用 HostGroupId）| new（用 NewGroupName 建立）</summary>
-    public string Mode { get; set; } = "skip";
+    /// <summary>skip（未分組）| existing（用 HostGroupId）| new（用 NewGroupName 建立）；必填</summary>
+    public string Mode { get; set; } = "";
 
     public long? HostGroupId { get; set; }
 
@@ -283,8 +288,11 @@ public class NetiqImportResultDto
     /// <summary>這些主機中未分組的台數</summary>
     public int UngroupedCount { get; set; }
 
-    /// <summary>這次為勾選的主機指定的主機群組（既有或新建，不含未分組）；精靈據此授權使用者群組</summary>
+    /// <summary>本次新增的主機被放進的主機群組（不含未分組）；精靈據此授權使用者群組</summary>
     public List<long> AssignedGroupIds { get; set; } = new();
+
+    /// <summary>上面那些群組的名稱（完成畫面用）</summary>
+    public List<string> AssignedGroupNames { get; set; } = new();
 }
 
 // ── 連線與節流參數（「系統管理 > NetIQ 維護」頁）───────────────────────────

@@ -53,13 +53,13 @@ public class RunMonitorService
     private List<HostRef> AllHosts(List<BatchRun> runs)
     {
         var allHosts = _hosts.GetAll().ToList();
-        var activeHosts = allHosts.Where(h => h.Active).ToList();
+        var activeHosts = allHosts.Where(h => h.Active && h.MergedInto == null).ToList();
         var byName = activeHosts
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        // 停用的主機：每趟 BatchRun 都以站台機器名登記，只靠聯集會讓它一直回到總表、還被算成失敗。
+        // 停用或已併入別台的主機：每趟 BatchRun 都以站台機器名登記，只靠聯集會讓它一直回到總表、還被算成失敗。
         // 留下參照，只在它當天真的跑過本機分析時才算入（見 CountsOnDate）。
-        var disabledByName = allHosts.Where(h => !h.Active)
+        var disabledByName = allHosts.Where(h => !h.Active || h.MergedInto != null)
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 

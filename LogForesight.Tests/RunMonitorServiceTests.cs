@@ -1028,6 +1028,18 @@ public class RunMonitorServiceTests : IDisposable
         Assert.DoesNotContain(service.AllDayRows(runDate.AddDays(-1)), row => row.HostName == site);
     }
 
+    /// <summary>資料裡可能有「已併入卻仍啟用」的主機；輪巡不會分析它，總表不得每天算成未執行</summary>
+    [Fact]
+    public void 已併入卻仍啟用的主機_不出現在總表()
+    {
+        var survivor = _hosts.Upsert(new WebHost { HostName = "10.0.2.1", Source = "netiq" });
+        _hosts.Upsert(new WebHost { HostName = "10.0.2.2", Source = "netiq", Active = true, MergedInto = survivor.HostId });
+        var service = Create();
+
+        Assert.Equal(1, Assert.Single(service.GetDaySummaries(1, 1, 30)).TotalHosts);
+        Assert.Equal("10.0.2.1", Assert.Single(service.AllDayRows(DateTime.Today.AddDays(-2))).HostName);
+    }
+
     [Fact]
     public void 停用主機_當天有跑過本機分析_保留歷史且狀態看本機階段()
     {

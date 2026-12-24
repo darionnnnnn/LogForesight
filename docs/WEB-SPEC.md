@@ -2513,7 +2513,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - 主機清單**為伺服器端分頁＋搜尋＋篩選**：`GET api/admin/hosts` 改參數化
   （`HostSearchRequest`：query/status/sentinel/groupIds/**os**/prtgMap/sort/**dir**/page/pageSize；`prtgMap` 為 mapped／conflict／unmatched）回傳 `PagedResult<HostDto>`；
   chip/搜尋/排序/分頁全部觸發伺服器查詢，不再一次載入全部主機到瀏覽器二次篩選。搜尋輸入 300ms 防抖。
-  IP 衝突偵測沿用 `INetiqHostService.GetOverview()`。「未回報」定義與儀表板計數卡同一套（兩天，唯一判定 `HostAdminService.IsSilent`）。
+  IP 衝突偵測沿用 `INetiqHostService.GetOverview()`。「未回報」定義與儀表板計數卡同一套（啟用中、沒有併入別台、兩天沒回報，唯一判定 `HostAdminService.IsSilent`）。
   未回報主機的狀態徽章另加一顆 PRTG 現況（`HostDto.PrtgHint`／`PrtgHintStale`：主機失聯／主機在線，問題在日誌取數端／無資料／無 PRTG 對應，過期加註），只算本頁，語意見 docs/PRTG-SPEC.md §9。
   「無 PRTG 對應」徽章只有具 `ViewAll` 的使用者才是連結（`/admin/prtg?focus=unmatched&hostId=N#mirror`，主機頁以 `getCurrentUser` 判斷）；其他人看到純文字徽章，因為未對應清單端點要 `ViewAll`。PRTG 維護頁讀到參數後，第一頁載入未對應清單時帶一次性的 `pinHostId`（`GET prtg-unmapped-hosts`，選用；該台在未對應集合內就排在整份清單最前面，其餘順序與總數不變，不在集合內當沒給），並把參數從網址移除（`replaceState`、保留 `#mirror`）。**初次載入的所有區塊都結束後**才展開並捲到未對應區塊，並在該台確實排第一筆時高亮那一列 1.5 秒（`lf-focus-flash`，使用者要求減少動態時不淡出）；清單載入失敗（含 403）不捲動，顯示既有錯誤態。
 - **批次改群組**：清單首欄勾選＋表頭全選，勾選跨頁／跨篩選保留
@@ -2526,6 +2526,11 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **NetIQ 匯入即時落盤**：掃描/勾選精靈送出後經 `POST api/admin/netiq/import`
   即時落盤，精靈在 §9.9a「匯入」分頁。落盤邏輯為
   Core 純函數 `NetiqImportApplier`（新增/更新/孤兒復活三態），供 Web 與批次共用同一份規則。
+  **群組指派必填**：勾選主機所在的每個 /24 網段都要有一筆 `groupAssignments`，`mode` 只接受 `skip`（未分組）／`existing`／`new`；
+  少一筆、省略或亂填 `mode` 都回 400（`validation_failed`）。先驗完全部才寫入：被拒絕時不寫主機、不建群組，同一個掃描結果補齊後可以再送。
+  群組、作業系統與分級只作用在本次新增的主機；`assignedGroupIds`／`assignedGroupNames` 也只含新增主機被放進的群組（既有與復活主機原有的群組不在內，精靈據此授權）。
+  掃描結果的主機帶兩個狀態：`merged`（已併入別台，不能匯入；匯入時忽略，全部勾選都是它時回「請至少勾選一台主機。」）、
+  `inactive`（已登錄但目前停用，同時仍是 `exists`；匯入會重新啟用它）。
 - **NetIQ 單筆登錄與啟停**：單筆登錄（`NetiqHostService.AddHost`）對**既有主機**，Sentinel 與角色描述省略（未選／空白）時沿用既有值，明確提供才覆寫
   （與批次登錄 `BulkAddHosts` 同一判定）；群組與負責人不動。主機啟停（`SetActive`）以既有主機的複本只改 `Active`：**停用時保留孤兒標記**
   （仍是原屬某台已移除 Sentinel 的孤兒，掃描精靈據此認出），**人工重新啟用才清除**孤兒標記。
@@ -3608,6 +3613,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   - **執行總表**（**每個資料日一列彙總**：成功/**已回補**/有警告/失敗/**已停止**/異常中斷/執行中/
     未執行計數、空資料待複查計數＋失敗主機清單）＋單日主機明細（**點列就地展開**該資料日逐主機狀態，§2——懶載入 `onRowExpand`，`GET api/runs/day/{資料日}?page=&pageSize=&sort=&dir=&status=`，排序、狀態篩選與分頁在後端（`RunMonitorService.GetDayDetailPage`；排序鍵 hostName／status／workflowComplete／daysAnalyzed／errorCount，沒跑過的值排最前、降冪為整體反轉；`status` 只列該狀態、總數跟著篩選，展開區上方的「狀態」下拉選單帶入，換狀態回到第 1 頁），工作流各腿狀態只讀當頁主機，以「整體工作流」排序時才讀全部；PRTG 腿不適用於該主機日（本機來源、詳情已清除）時顯示「不適用」，與全站未啟用 PRTG 的「停用」分開（PRTG-SPEC「PRTG 腿適用性」）；各列排序／篩選／分頁狀態獨立、可同時展開多天）。
     **列是資料日**（`Date`，表頭「資料日」）：主機狀態、PRTG 都是這一天的資料，之後任何一趟補跑都歸在同一列。
+    **列哪些主機**：啟用中的登記主機，加上有執行紀錄的站台機器名；停用或已併入別台的主機只在當天真的跑過本機分析時才算入。
     排程處理日是資料日的隔天（`RunDate`），「執行日與時間」欄以它開頭；`RunMonitorService` 內部仍以處理日 D 計算（NetIQ／本機核對 D-1），輸出時標成資料日，換算只在 `GetDaySummaries` 與 `GetDayDetailPage`。
     **今天處理的那一列**：今天已有取數趟時，第 1 頁多一列（資料日＝昨天，`IsToday`，執行中再帶 `InProgress`），日期旁標「今日處理」（執行中為「今日處理・執行中」），不佔 `days`、`TotalDays` 不含它；今天還沒處理到的主機是「尚未處理」，不是漏跑。今天沒有趟就不出現。
     **空資料待複查**：NetIQ 帳本最新狀態為 `EmptyOnce` 的主機日，主機狀態值是 `recheck`（畫面「空資料待複查」），

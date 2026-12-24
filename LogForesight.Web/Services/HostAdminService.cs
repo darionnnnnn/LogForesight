@@ -64,11 +64,11 @@ public class HostAdminService
 
     /// <summary>
     /// 「未回報」全站唯一判定（主機頁 silent 篩選與儀表板計數卡共用）：
-    /// 啟用中的主機，從未回報者建立超過 <see cref="NewHostGracePeriod"/>、
+    /// 啟用中、沒有併入別台的主機，從未回報者建立超過 <see cref="NewHostGracePeriod"/>、
     /// 回報過者最後回報超過 <see cref="SilentCutoff"/>。
     /// </summary>
     public static bool IsSilent(WebHost h, DateTime now) =>
-        h.Active && (h.LastReportAt == null
+        h.Active && h.MergedInto == null && (h.LastReportAt == null
             ? now - h.CreatedAt > NewHostGracePeriod
             : now - h.LastReportAt.Value > SilentCutoff);
 

@@ -309,6 +309,18 @@ public class HostAdminServiceTests : IDisposable
     }
 
     [Fact]
+    public void GetHosts_已併入卻仍啟用的主機_不算未回報()
+    {
+        var survivor = _hosts.Upsert(new WebHost { HostName = "10.1.2.9", Active = true, CreatedAt = DateTime.Now });
+        _hosts.Upsert(new WebHost
+        {
+            HostName = "10.1.2.8", Active = true, MergedInto = survivor.HostId, CreatedAt = DateTime.Now.AddDays(-9)
+        });
+
+        Assert.Empty(Create().GetHosts(new HostSearchRequest { Status = "silent" }).Items);
+    }
+
+    [Fact]
     public void GetHosts_已回報過的主機_寬限期不適用_沿用原本兩天判定()
     {
         // 剛建立（1 小時前）但曾經回報過、且那次回報已是 3 天前——寬限期只管「從未回報過」的主機
