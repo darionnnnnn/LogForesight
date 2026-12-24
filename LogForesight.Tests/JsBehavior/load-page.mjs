@@ -71,6 +71,7 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         const box = document.createElement('div');
         box.textContent = `${title}${hint ?? ''}`;
         container.replaceChildren(box);
+        return box;
     };
     const renderLoading = () => { };
     const guardLoad = new Function('renderEmpty', 'renderLoading', 'button', 'toast', 'document', 'console',

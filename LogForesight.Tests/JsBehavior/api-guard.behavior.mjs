@@ -146,6 +146,26 @@ const cases = {
         await ui.guardLoad(container, async () => { throw new Error('boom'); });
         assert(container.textContent.includes('請按重試；持續失敗請聯絡系統管理員。'), container.textContent);
     },
+    /** 同一頁的容器只有第一個畫說明；分在不同頁籤的各畫一塊，而且從哪一塊重試都是整批重載 */
+    async 載入失敗時每個頁籤各有一塊說明() {
+        const panel = name => { const el = dom.newElement('section'); el.setAttribute('data-panel', name); return el; };
+        const [first, second] = [panel('a'), panel('b')];
+        const [a1, a2, b1] = [1, 2, 3].map(() => dom.newElement('div'));
+        first.append(a1, a2);
+        second.append(b1);
+        a2.append('舊內容');
+        let calls = 0;
+        await ui.guardLoad([a1, a2, b1], async () => {
+            if (++calls === 1) throw new Error('boom');
+            [a1, a2, b1].forEach(el => el.replaceChildren());
+        });
+        assert(a1.textContent.includes('載入失敗') && hasRetry(a1), `第一個頁籤：${a1.textContent}`);
+        assert(a2.children.length === 0, `同一個頁籤不重複：${a2.textContent}`);
+        assert(b1.textContent.includes('載入失敗') && hasRetry(b1), `另一個頁籤：${b1.textContent}`);
+        b1.find(n => n.tagName === 'BUTTON' && n.textContent.includes('重試')).click();
+        await tick();
+        assert(calls === 2 && !hasRetry(a1) && !hasRetry(b1), `重試後整批重載：${calls}`);
+    },
     async 整頁找不到資料只留一塊說明() {
         for (const [status, title] of [[404, '找不到資料'], [403, '無法檢視']]) {
             const { page, main, other } = makePage();

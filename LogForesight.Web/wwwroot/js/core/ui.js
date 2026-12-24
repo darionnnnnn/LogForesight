@@ -1416,6 +1416,7 @@ export function renderEmpty(container, { title, hint = '', icon: iconName = 'inb
     }
 
     container.replaceChildren(el);
+    return el;   // 下一步的按鈕放進這一塊裡，才會和說明一起置中
 }
 
 /** 載入失敗與真正沒有資料分開呈現；重試保持在原位置，不丟失使用者所在的視角。 */
@@ -1497,18 +1498,21 @@ export async function guardLoad(containers, fn, { backLink, page } = {}) {
             };
 
         // 一次載入失敗只呈現一塊訊息（體檢 M1 後半）：三個區塊各喊一次「載入失敗」
-        // 會讓人以為壞了三個地方，其餘容器清空即可
-        const targets = [containers].flat().filter(Boolean);
-        targets.forEach((container, index) => {
-            if (index === 0) {
-                renderEmpty(container, state);
-                if (notFound && backLink) container.appendChild(backLinkNode(backLink));
-                // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
-                // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink, page }));
-            } else {
+        // 會讓人以為壞了三個地方，其餘容器清空即可。分在不同頁籤（data-panel）的容器同時只看得到一塊，
+        // 每個頁籤各畫一塊，切過去才不會只剩空白
+        const shownPanels = new Set();
+        [containers].flat().filter(Boolean).forEach(container => {
+            const panel = container.closest('[data-panel]');
+            if (shownPanels.has(panel)) {
                 container.replaceChildren();
+                return;
             }
+            shownPanels.add(panel);
+            const block = renderEmpty(container, state);
+            if (notFound && backLink) block.appendChild(backLinkNode(backLink));
+            // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
+            // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
+            if (!notFound) block.appendChild(retryNode(containers, fn, { backLink, page }));
         });
 
         // 不吞掉：錯誤細節仍要進 console 供排查（api.js 已負責顯示給使用者看的 toast）

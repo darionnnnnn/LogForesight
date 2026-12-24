@@ -975,6 +975,7 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
   「等一下就會有東西」的承諾；各頁的 `load()`／`init()` 若沒有頂層 catch，中途任何一支 API
   失敗或前端例外，骨架列就**永遠**留在畫面上（錯誤 toast 幾秒後消失，使用者看到的是「一直載入」）。
   `ui.js` 的 `guardLoad(containers, fn)` 包住各頁載入流程，失敗時把骨架列換成「載入失敗」空狀態；
+  同一頁的幾個容器只在第一個畫一塊說明，分在不同頁籤（`data-panel`）的容器每個頁籤各畫一塊（群組頁三個頁籤）；
   全部頁面的進入點皆已套用。實際踩到的案例：主機維護頁在**沒有任何 Sentinel 的全新環境**下，
   `fillSentinelOptions` 寫一個不存在節點的 textContent 而丟 TypeError，整頁清單就此卡住
   （根因是 `host-netiq-hint` 節點被漏在 view 之外，已補回並讓提示文字在有無 Sentinel 時都正確切換）。

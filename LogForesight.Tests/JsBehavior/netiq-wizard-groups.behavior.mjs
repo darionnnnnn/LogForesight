@@ -60,6 +60,7 @@ class El {
     }
     replaceChildren(...n) { this._text = ''; this.children = n; }
     after() { }
+    closest() { return null; }   // 精靈裡沒有頁籤
     setAttribute() { }
     addEventListener(t, h) { (this.listeners[t] ??= []).push(h); }
     fire(t) { for (const h of this.listeners[t] ?? []) h(); }
@@ -119,7 +120,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         onSentinelsChanged: null, loadImportLogs: async () => { },
         clearModalGuard: () => { spy.cleared++; },
         stopPolling: () => { }, startPolling: () => { }, renderSpinner: () => { }, wizardModal: { show: () => spy.shown++, hide: () => { } },
-        renderEmpty: (container, { title }) => container.replaceChildren(Object.assign(new El('div'), { _text: title })),
+        renderEmpty: (container, { title }) => { const box = Object.assign(new El('div'), { _text: title }); container.replaceChildren(box); return box; },
         renderLoading: () => { },
         button: (text, { onClick } = {}) => { const b = Object.assign(new El('button'), { _text: text }); if (onClick) b.addEventListener('click', onClick); return b; },
         console: { error: () => { } }

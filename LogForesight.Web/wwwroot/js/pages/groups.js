@@ -40,19 +40,15 @@ bindTabs(document.getElementById('group-tabs'), { hash: true });
 
 // ── 載入與渲染 ───────────────────────────────────────────────────────────────
 
-/** 群組頁 load 會重畫的容器；初次載入、儲存後與刪除後重載都經 guardLoad，失敗要有可重試的狀態 */
+/** 群組頁 load 會重畫的容器，三個頁籤各一個；初次載入、儲存後與刪除後重載都經 guardLoad，失敗時每個頁籤都要有說明與重試 */
 function groupLoadContainers() {
-    return [
-        document.getElementById('user-group-list'),
-        document.getElementById('host-group-list')
-    ];
+    return ['user-group-list', 'host-group-list', 'access-matrix'].map(id => document.getElementById(id));
 }
 
 const createButtons = document.querySelectorAll('[data-new-user-group], [data-new-host-group]');
 
 async function load() {
-    renderLoading(document.getElementById('user-group-list'), 3);
-    renderLoading(document.getElementById('host-group-list'), 3);
+    groupLoadContainers().forEach(container => renderLoading(container, 3));
 
     [userGroups, hostGroups, matrix] = await Promise.all([
         api.get('/api/admin/groups'),

@@ -54,10 +54,10 @@ function loadUserDetail(respond) {
 /** 處理人詳情的 loadAdvanced，外面包真實的 guardLoad（core/ui.js） */
 function loadHandlerDetail(respond) {
     const state = { casesEl: 'init', daysEl: 'init' };
-    const box = name => ({ name, appendChild() { }, replaceChildren() { } });
+    const box = name => ({ name, appendChild() { }, replaceChildren() { }, closest: () => null });
     const casesEl = box('casesEl'), daysEl = box('daysEl');
     const stubs = {
-        renderEmpty: (container, opts) => { state[container.name] = `ERROR:${opts.title}`; },
+        renderEmpty: (container, opts) => { state[container.name] = `ERROR:${opts.title}`; return box('empty'); },
         retryNode: () => ({}), backLinkNode: () => ({}),
         renderLoading: container => { state[container.name] = 'loading'; },
         renderCases: cases => { state.casesEl = `TABLE ${cases[0]}`; },
