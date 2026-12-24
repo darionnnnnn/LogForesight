@@ -486,7 +486,9 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   `ui-shots.mjs` 被逾時或中斷時會留下無頭 Edge 程序，累積後同樣讓行為案例在約 5 秒處逾時：跑測試前清掉命令列含 `--headless` 的 `msedge`（不要動使用者自己開的瀏覽器）。
   情境步驟 `evalAssert`（函式本體，回傳 null 通過、字串為失敗訊息）用來量六項指標以外的東西：圖示外框是否落在按鈕內、字高下限、欄數、是否需捲動。
   `hover`（選擇器或 null）以真實滑鼠事件移入，量滑過樣式；`key`（Enter、Escape、方向鍵、Tab、空白）對目前焦點送真實按鍵，量鍵盤操作；`type`（選擇器、文字）與 `select`（選擇器、值或顯示文字）填表，送出用 `click`，找不到元素或選項一律失敗；`tools/ui-global-asserts.json` 是每個情境都跑的全域斷言（載入後與步驟後各一次，失敗計入 assert 項），`--global`／`--no-global` 切換。
-  `click` 是程式觸發，不移動焦點也不算「使用者操作過」；要量焦點歸還，先送一次 `key` 再聚焦。量動態的情境標 `"motion": true`（不模擬減少動態、先當作操作過頁面），量進頁當下另加 `"untouched": true`；`media` 步驟切成列印樣式。
+  其中兩條守頁面高度：「文件不高過版面外框」（比 `.lf-layout` 高超過 1px 就紅，並指出最低的元素）與「絕對定位元素留在自己的捲動容器裡」。
+  `visually-hidden` 這類絕對定位的元素放進沒有定位的捲動容器，會照內容的位置把整份文件撐高，頁面下方多出一片空白；捲動容器要有定位（例：`.lf-table-wrap` 是 `position: relative`）。
+  `click` 是程式觸發，不移動焦點也不算「使用者操作過」；要量焦點歸還，先送一次 `key` 再聚焦。工具固定模擬「頁面有焦點」（`Emulation.setFocusEmulationEnabled`）：無頭瀏覽器的焦點狀態不固定，`focusin` 不觸發時焦點類情境會時好時壞。量動態的情境標 `"motion": true`（不模擬減少動態、先當作操作過頁面），量進頁當下另加 `"untouched": true`；`media` 步驟切成列印樣式。
   修畫面缺陷時先寫會紅的斷言、在未修正的建置上確認它紅，再修——六項量測抓不到「欄位起點不一致」「孤立元素」這類版面關係。
 - **截圖與量測** `tools/ui-shots.mjs --base <網址> --fixture <目錄>/ai [--matrix full|widths|quick|screens] [--height] [--only]`：
   溢出量測（`overflow`）除了比元素方框，也抓「方框在格子內、文字越過格子」——格線欄 `minmax(0, 1fr)` 內不斷行的長值屬於這一型。
