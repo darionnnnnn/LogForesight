@@ -44,6 +44,8 @@ public class ModalGuardUiTests
     [InlineData("exemptModalIsNotGuarded")]
     [InlineData("noteIsShownUnderQuestion")]
     [InlineData("modalWithoutFooterStillAsks")]
+    [InlineData("promptIsItsOwnRowAndLeavesFootersAlone")]
+    [InlineData("secondCloseOnlyRefocusesKeep")]
     public void 彈窗關閉保護行為(string caseName)
     {
         var scriptDir = Path.GetFullPath(Path.Combine(WebRoot(), "..", "LogForesight.Tests", "JsBehavior"));

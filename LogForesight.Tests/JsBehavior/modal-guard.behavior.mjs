@@ -116,8 +116,7 @@ const cases = {
             assert.equal(env.userClose(m, how), true, how);
             assert.equal(env.prompt(m).textContent, '尚未儲存，要放棄嗎？');
             assert.equal(env.focused().textContent, '繼續編輯', '焦點移到「繼續編輯」');
-            assert.equal(m.cancel.classList.contains('d-none'), true, '原本的頁尾按鈕藏起來');
-            assert.equal(m.save.classList.contains('d-none'), true);
+            assert.equal(m.root.classList.contains('lf-modal-asking'), true, '原頁尾由樣式藏起來');
         }
     },
     changeAlsoCounts() {
@@ -132,7 +131,8 @@ const cases = {
         env.type(m);
         env.userClose(m);
         assert.equal(env.userClose(m, 'backdrop'), true);
-        assert.equal(m.footer.children.length, 3, '兩顆原按鈕加一塊詢問');
+        assert.equal(m.footer.children.length, 2, '原頁尾不動');
+        assert.equal(m.content.querySelectorAll('.lf-modal-guard').length, 1, '只有一列詢問');
     },
     keepEditingRestoresFooterAndFocus() {
         const env = setup();
@@ -159,6 +159,7 @@ const cases = {
         assert.deepEqual(env.hidden, [m.root]);
         assert.equal(env.fire('hide.bs.modal', m.root).defaultPrevented, false);
         assert.equal(env.prompt(m), null);
+        assert.equal(m.root.classList.contains('lf-modal-asking'), false, '頁尾要還原：視窗下次打開時按鈕不能還藏著');
     },
     programmaticHideIsNotBlocked() {
         const env = setup();
@@ -187,7 +188,7 @@ const cases = {
         env.userClose(m);
         env.fire('show.bs.modal', m.root);
         assert.equal(env.prompt(m), null, '上次的詢問收掉');
-        assert.equal(m.cancel.classList.contains('d-none'), false);
+        assert.equal(m.root.classList.contains('lf-modal-asking'), false, '頁尾要還原');
         assert.equal(env.userClose(m), false);
     },
     clearedGuardStartsOver() {
@@ -284,6 +285,47 @@ const cases = {
         env.type(m);
         env.userClose(m);
         assert.equal(env.prompt(m).children[1].textContent, '草稿已自動保留。');
+    },
+    promptIsItsOwnRowAndLeavesFootersAlone() {
+        // 兩個頁尾、頁面自己以 d-none 切換顯示（群組成員視窗）：詢問列不寄放在任何一個裡面
+        const env = setup();
+        const m = env.modal();
+        const second = m.node('div', 'modal-footer', m.content);
+        m.node('button', '', second);
+        m.footer.classList.add('d-none');   // 回報的情境：第一個頁尾藏著
+        const snapshot = () => [m.footer, second].map(f => [f.className, f.children.length, f.children.map(c => c.className)]);
+        const before = snapshot();
+        env.type(m);
+        env.userClose(m);
+        const row = m.content.querySelector('.lf-modal-guard');
+        assert.ok(row.classList.contains('modal-footer'), '自己是一列頁尾');
+        assert.equal(row.parentNode, m.content, '直接掛在彈窗內容下');
+        assert.ok(m.root.classList.contains('lf-modal-asking'));
+        assert.deepEqual(snapshot(), before, '原頁尾的類別與子節點數不變');
+
+        // 詢問期間頁面換頁尾、藏按鈕
+        m.footer.classList.remove('d-none');
+        second.classList.add('d-none');
+        m.save.classList.add('d-none');
+        assert.equal(row.parentNode, m.content);
+        assert.equal(row.classList.contains('d-none'), false, '詢問列還在');
+        const during = snapshot();
+
+        env.promptButton(m, '繼續編輯').click();
+        assert.equal(m.content.querySelector('.lf-modal-guard'), null);
+        assert.equal(m.root.classList.contains('lf-modal-asking'), false);
+        assert.deepEqual(snapshot(), during, '詢問期間頁面做的改動保留');
+    },
+    secondCloseOnlyRefocusesKeep() {
+        const env = setup();
+        const m = env.modal();
+        env.type(m);
+        env.userClose(m);
+        const keep = env.promptButton(m, '繼續編輯');
+        env.promptButton(m, '放棄').focus();
+        assert.equal(env.userClose(m), true);
+        assert.equal(env.focused(), keep);
+        assert.equal(m.content.querySelectorAll('.lf-modal-guard').length, 1);
     },
     modalWithoutFooterStillAsks() {
         const env = setup();

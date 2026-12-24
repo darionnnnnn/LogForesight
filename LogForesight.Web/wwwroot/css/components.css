@@ -1979,3 +1979,6 @@ a.lf-badge:hover { text-decoration: underline; }
         transition-timing-function: var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
     }
 }
+
+/* 關閉前詢問期間只留詢問那一列（modal-guard.js）；頁面自己的頁尾不動，結束後原樣出現 */
+.lf-modal-asking .modal-footer:not(.lf-modal-guard) { display: none !important; }

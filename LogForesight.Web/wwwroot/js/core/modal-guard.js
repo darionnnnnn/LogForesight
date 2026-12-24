@@ -2,7 +2,7 @@
  * 彈窗關閉保護（docs/DESIGN-SYSTEM.md §6b），全站裝一次（core/layout.js）。
  *
  * 使用者在彈窗內輸入過，且這次關閉是使用者自己觸發（Esc、關閉類按鈕、點背景）時攔下，
- * 在同一個視窗的頁尾問要不要放棄。程式呼叫 hide()（例如儲存成功）不攔。
+ * 在同一個視窗最下方加一列，問要不要放棄。程式呼叫 hide()（例如儲存成功）不攔。
  * 不算輸入：搜尋欄（type=search）、標了 `data-lf-view` 的檢視用控制項（篩選、試算條件；標在欄位或外層）、
  * 程式派發的 input／change（isTrusted 為 false）。
  * 按鈕式的選擇也算輸入：切換鈕（帶 aria-pressed 的 chip 與分段控制），以及標了 `data-lf-edits` 的快捷鈕
@@ -75,26 +75,15 @@ export function installModalGuard(target = window) {
     });
 }
 
-/** 在彈窗頁尾詢問要不要放棄（沒有頁尾就補一個）；已在詢問中只把焦點移回「繼續編輯」 */
+/** 在彈窗最下方加一列詢問要不要放棄，頁面自己的頁尾由樣式藏起來、不動它；已在詢問中只把焦點移回「繼續編輯」 */
 function ask(modal, state) {
     if (state.dismissPrompt) {
         state.keepButton.focus();
         return;
     }
 
-    let footer = modal.querySelector('.modal-footer');
-    const ownFooter = !footer;
-    if (ownFooter) {
-        footer = document.createElement('div');
-        footer.className = 'modal-footer';
-        modal.querySelector('.modal-content').appendChild(footer);
-    }
-    // 原本的頁尾按鈕先藏起來，詢問期間只有兩個選擇
-    const covered = Array.from(footer.children).filter(node => !node.classList.contains('d-none'));
-    for (const node of covered) node.classList.add('d-none');
-
     const prompt = document.createElement('div');
-    prompt.className = 'd-flex flex-wrap align-items-center justify-content-end gap-2 w-100';
+    prompt.className = 'modal-footer lf-modal-guard';
     const message = document.createElement('div');
     message.className = 'me-auto';
     message.setAttribute('role', 'alert');
@@ -110,8 +99,7 @@ function ask(modal, state) {
 
     const dismiss = () => {
         prompt.remove();
-        for (const node of covered) node.classList.remove('d-none');
-        if (ownFooter) footer.remove();
+        modal.classList.remove('lf-modal-asking');
         state.dismissPrompt = null;
     };
     const keep = button('繼續編輯', {
@@ -132,7 +120,8 @@ function ask(modal, state) {
         }
     });
     prompt.append(message, keep, discard);
-    footer.appendChild(prompt);
+    modal.classList.add('lf-modal-asking');
+    modal.querySelector('.modal-content').appendChild(prompt);
     state.dismissPrompt = dismiss;
     state.keepButton = keep;
     keep.focus();
