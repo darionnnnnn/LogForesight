@@ -13,7 +13,7 @@ namespace LogForesight.Tests;
 /// </summary>
 internal sealed class FakeAiServer : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _single = new(1, 1);
     private readonly ConcurrentQueue<FakeAiPrompt> _prompts = new();
@@ -59,12 +59,7 @@ internal sealed class FakeAiServer : IDisposable
     public FakeAiServer(string content = "假 AI 回覆")
     {
         Content = content;
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        Port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        _listener.Prefixes.Add($"{BaseUrl}/");
-        _listener.Start();
+        (_listener, Port) = LoopbackHttpListener.Start();
         _loop = Task.Run(AcceptAsync);
     }
 
