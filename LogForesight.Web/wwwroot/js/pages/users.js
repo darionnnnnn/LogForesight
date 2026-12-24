@@ -523,11 +523,13 @@ async function submitBatch(groupIds, active, saveButton) {
     if (conflicts.length > 0) {
         overwriteExisting = await confirmAction({
             title: '部分帳號已存在',
-            message: `以下帳號已存在：${conflicts.join('、')}。點「覆蓋權限」會用這次勾選的群組取代這些帳號原有的群組；` +
-                '點「取消」則保留原樣，只新增其餘尚未存在的帳號。',
+            message: `以下帳號已存在：${conflicts.join('、')}。「覆蓋權限」會用這次勾選的群組取代這些帳號原有的群組；` +
+                '「只新增其餘」則保留它們原樣，只新增尚未存在的帳號。',
             confirmText: '覆蓋權限',
+            cancelText: '只新增其餘',
             confirmVariant: 'primary'
         });
+        if (overwriteExisting === null) return;   // Esc 或右上角關閉：什麼都不做，視窗與輸入保留
     }
 
     const restore = withBusy(saveButton, '儲存中');

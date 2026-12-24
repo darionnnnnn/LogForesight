@@ -261,6 +261,9 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
 - 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。
+  疊在另一個視窗上的視窗（例：確認框）開好之後，焦點不在裡面就放進去一次（同在 `core/layout.js`）：下層的焦點鎖會把焦點拉回下層的關閉鈕，Esc 與 Enter 就打到下層。
+- `confirmAction` 有三種答案：按確定是 `true`、按取消鈕是 `false`、其他方式關掉（Esc、右上角關閉）是 `null`。
+  兩個選項都會做事的詢問（多筆新增遇到已存在的帳號、調回未處理時要不要刪除記憶），兩顆鈕都寫出會做什麼（`confirmText`、`cancelText`），收到 `null` 就整個不做、輸入保留。
 - 按下後會消失的按鈕（「覆蓋」「捨棄」「復原」「放棄」），處理完把焦點移到還在的元素；等待中停用按鈕一律用 `withBusy`，要接著開視窗就先還原再開。少了這步，焦點掉到頁首，視窗裡按 Esc 沒有反應。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 
@@ -440,6 +443,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 網址 hash 或資料字串進 CSS 選擇器 | `selectors.js` `currentHashId()`、`findByData(名稱, 值, root)`、`escapeSelectorValue(值)`：值經跳脫、找不到回 `null`、不擲例外 |
 | 文字排序 | `collation.js` `compareText(a, b)`（`Intl.Collator('zh-Hant', { numeric: true })`：中文依語系、"9" 排在 "10" 前）；`sortRows` 的字串欄位已使用 |
 | 狀態輪詢 | `async-guards.js` `pollWhile(fn, 間隔或 (ctx) => 間隔, { pauseWhenHidden, backoffMaxMs })`：間隔可依上一輪結果（`ctx.lastResult`、`ctx.failures`）重算；`pauseWhenHidden` 在背景分頁暫停、回前景立即補一次；`backoffMaxMs` 讓連續失敗時退避。導覽列的徽章、執行中告示、排程狀態、已耗時計時與精靈掃描進度都走它；頁面不手寫遞迴 `setTimeout` 或 `setInterval` 輪詢 |
+| 二次確認 | `ui.js` `confirmAction({ title, message, confirmText, cancelText, confirmVariant })` 回 `true`／`false`／`null`（確定／取消鈕／其他方式關掉），用法見 §6b |
 | 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
 | 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |

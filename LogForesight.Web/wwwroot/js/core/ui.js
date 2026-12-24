@@ -684,14 +684,17 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
         document.body.appendChild(el);
         const modal = new bootstrap.Modal(el);
 
-        let confirmed = false;
+        // true＝按確定、false＝按取消鈕、null＝其他方式關掉（Esc、右上角 X）。多數呼叫端只分「有沒有確定」，
+        // 「取消」另有意義的呼叫端（兩個選項都會做事）要把 null 當成整個動作不做
+        let answer = null;
         el.querySelector('[data-lf-confirm]').addEventListener('click', () => {
-            confirmed = true;
+            answer = true;
             modal.hide();
         });
+        el.querySelector('[data-lf-cancel]').addEventListener('click', () => { answer = false; });
         el.addEventListener('hidden.bs.modal', () => {
             el.remove();
-            resolve(confirmed);
+            resolve(answer);
         });
 
         modal.show();

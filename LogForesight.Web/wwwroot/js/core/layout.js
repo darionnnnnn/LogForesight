@@ -942,6 +942,10 @@ function initModalFocusReturn() {
             active.blur();
         }
     });
+    // 疊在另一個視窗上時，下層的焦點鎖會在上層開啟的瞬間把焦點拉回下層的「X」，Esc 與 Enter 就打到下層：上層開好後再放進去一次
+    document.addEventListener('shown.bs.modal', event => {
+        if (!event.target.contains(document.activeElement)) event.target.focus();
+    });
     document.addEventListener('hidden.bs.modal', event => {
         const opener = openers.get(event.target);
         openers.delete(event.target);

@@ -1353,8 +1353,7 @@ function issueActions(group) {
         });
     }
     // 靜音（B-3）：把這個問題在一段期間內完全噤聲，到期自動恢復。modal 是共用元件（問題負責與靜音頁的
-    // 「靜音／延長」走同一顆）。依問題視角的列不含靜音區間，傳 null 就是「新設定一段靜音」的版面；
-    // 後端在今天已靜音時本來就會延長，不會因此多出一段區間。
+    // 「靜音／延長」走同一顆）。依問題視角的列不含靜音區間，不傳 currentMute，由視窗自己查是否已在靜音中。
     if (hasCapability(currentUser, 'Maintain')) {
         list.push({
             text: '靜音',
@@ -1363,7 +1362,6 @@ function issueActions(group) {
                 source: group.source,
                 eventId: group.eventId,
                 issueLabel: group.issueLabel,
-                currentMute: null,
                 onApplied: search
             })
         });

@@ -958,8 +958,8 @@ function autoNoiseControl(issue) {
     wrap.appendChild(badge);
 
     const reopenBtn = smallActionButton('調回未處理', async () => {
-        // 兩個對話框各自誠實：第一個的「取消」是真的取消整個動作；
-        // 第二個是獨立的是非題，「取消」＝合理的「不刪除」答案，不會被誤讀成中止操作
+        // 兩個對話框各自誠實：第一個的「取消」是真的取消整個動作；第二個是獨立的是非題，
+        // 兩顆鈕是「刪除記憶／不刪除記憶」，Esc 或右上角關閉（null）＝整個動作不做
         const proceed = await confirmAction({
             title: '調回未處理',
             message: `將「${issue.sourceEventLabel}」標為未處理。`,
@@ -974,8 +974,10 @@ function autoNoiseControl(issue) {
                 '不刪除的話，下次出現這個問題仍會自動判讀成已知雜訊。' +
                 (issue.noiseNote ? `（記憶備註：${issue.noiseNote}）` : ''),
             confirmText: '刪除記憶',
+            cancelText: '不刪除記憶',
             confirmVariant: 'danger'
         });
+        if (forget === null) return;
         await setIssueStatus(issue, 'open', wrap, { forgetNoise: forget });
     });
     wrap.appendChild(reopenBtn);

@@ -385,7 +385,6 @@ function renderHeader(detail) {
             source: detail.source,
             eventId: detail.eventId,
             issueLabel: detail.issueLabel,
-            currentMute: null,
             onApplied: () => reloadAll()
         }),
         onHideTriage: () => openHideTriage({

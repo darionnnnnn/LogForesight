@@ -2,7 +2,8 @@ using Xunit;
 
 namespace LogForesight.Tests;
 
-/// <summary>維護頁表單的前端行為：選項載好才能新增、新增不覆蓋既有資料、只送有改的部分、已停用的原負責人保留。</summary>
+/// <summary>維護頁表單與確認視窗的前端行為：選項載好才能新增、新增不覆蓋既有資料、只送有改的部分、已停用的原負責人保留、
+/// 關掉詢問等於不做、靜音視窗說出目前的靜音。</summary>
 public sealed class FrontendRound89BehaviorTests
 {
     private static string ScriptDir()
@@ -51,4 +52,15 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("manualSummaryNeverSaysUndefined")]
     [InlineData("inactiveOwnerStaysUnlessUnchecked")]
     public void 問題負責表單送出的內容(string caseName) => Run("issue-owner-form.behavior.mjs", caseName);
+
+    [NodeTheory]
+    [InlineData("confirmActionReportsThreeAnswers")]
+    [InlineData("batchUsersHonoursThreeAnswers")]
+    [InlineData("reopenNoiseHonoursThreeAnswers")]
+    [InlineData("muteModalLooksUpCurrentMuteWhenNotTold")]
+    [InlineData("muteModalTrustsCallerWhenTold")]
+    [InlineData("muteModalSaysWhenLookupFails")]
+    [InlineData("muteModalSaysWhenNewPeriodEndsEarlier")]
+    [InlineData("callersDoNotClaimThereIsNoMute")]
+    public void 確認視窗與靜音現況(string caseName) => Run("confirm-answer.behavior.mjs", caseName);
 }
