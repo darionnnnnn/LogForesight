@@ -1,0 +1,47 @@
+using Xunit;
+
+namespace LogForesight.Tests;
+
+/// <summary>主機與問題負責表單的前端行為：新增不覆蓋既有資料、只送有改的部分、已停用的原負責人保留。</summary>
+public sealed class FrontendRound89BehaviorTests
+{
+    private static string ScriptDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        Assert.True(dir != null, "找不到 LogForesight.sln，無法定位專案根目錄");
+        return Path.Combine(dir!.FullName, "LogForesight.Tests", "JsBehavior");
+    }
+
+    private static void Run(string script, string caseName)
+    {
+        var scriptDir = ScriptDir();
+        var r = NodeRuntime.RunOrFail(new[] { Path.Combine(scriptDir, script), caseName }, scriptDir,
+            timeout: TimeSpan.FromSeconds(30), label: caseName);
+        Assert.True(r.ExitCode == 0, $"行為案例失敗：{caseName}{Environment.NewLine}{r.Stdout}{r.Stderr}");
+        Assert.Contains($"PASS {caseName}", r.Stdout);
+    }
+
+    [NodeTheory]
+    [InlineData("newHostSendsIsNewAndSkipsEmptyLists")]
+    [InlineData("rejectedNewHostSendsNothingElseAndReloads")]
+    [InlineData("editSendsOnlyWhatChanged")]
+    [InlineData("partialFailureTurnsIntoEditAndRetries")]
+    [InlineData("earlierSaveLeavesLaterWindowAlone")]
+    [InlineData("inactiveOwnerStaysUnlessUnchecked")]
+    [InlineData("bulkNamesReactivatedHosts")]
+    [InlineData("bulkAllSkippedIsNotSuccess")]
+    public void 主機表單送出的內容(string caseName) => Run("host-form.behavior.mjs", caseName);
+
+    [NodeTheory]
+    [InlineData("newRuleSendsIsNewAndEditDoesNot")]
+    [InlineData("configuredIssueDisablesSaveAndOffersToOpen")]
+    [InlineData("openExistingLoadsRuleAndClearsGuard")]
+    [InlineData("typedNoteIsConfirmedBeforeItIsDropped")]
+    [InlineData("tickedOwnersAreConfirmedToo")]
+    [InlineData("rejectedNewRuleReloadsAndOffersToOpen")]
+    [InlineData("earlierSaveLeavesLaterWindowAlone")]
+    [InlineData("manualSummaryNeverSaysUndefined")]
+    [InlineData("inactiveOwnerStaysUnlessUnchecked")]
+    public void 問題負責表單送出的內容(string caseName) => Run("issue-owner-form.behavior.mjs", caseName);
+}

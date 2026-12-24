@@ -80,6 +80,7 @@
             </div>
             <form id="host-form" novalidate>
                 <div class="modal-body">
+                    <div id="host-save-note" aria-live="polite"></div>
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label for="host-name" class="form-label">主機名稱 <span class="lf-required-mark" aria-hidden="true">*</span></label>
@@ -194,7 +195,7 @@
                     <div class="mb-3">
                         <label for="bulk-os" class="form-label">作業系統類型</label>
                         <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                                data-bs-content="整批同一種作業系統；混合平台請分兩批貼上。">
+                                data-bs-content="整批同一種作業系統；混合平台請分兩批貼上。只套用在本次新增的主機，既有主機的作業系統不動。">
                             <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                         </button>
                         <select class="form-select" id="bulk-os">
@@ -222,6 +223,7 @@
                             一行一台，格式 <code>IP[,角色描述]</code>；<code>#</code> 開頭為註解、空行忽略
                             （與既有 txt 清單格式相同，可直接貼上）。
                             <strong>格式不合的行會被略過並列出原因，不影響其他行。</strong>
+                            已登錄過的主機只更新所屬 Sentinel 與角色描述；原本停用的會重新啟用。
                         </div>
                     </div>
                     <div id="bulk-result"></div>

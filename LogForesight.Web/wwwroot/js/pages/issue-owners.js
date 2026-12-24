@@ -12,7 +12,8 @@
 
 import { api } from '../core/api.js';
 import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, collapsibleText, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
-import { roleText } from '../core/elements.js';
+import { roleText, statusNote } from '../core/elements.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { guardHideSummary } from './issue-hide-summary.js';
@@ -27,6 +28,8 @@ const manualToggle = document.getElementById('issue-owner-manual-toggle');
 const manualField = document.getElementById('issue-owner-manual-field');
 const pickerField = document.getElementById('issue-owner-picker-field');
 const selectedSummary = document.getElementById('issue-owner-selected-summary');
+const existingNotice = document.getElementById('issue-owner-existing');
+const noteInput = document.getElementById('issue-owner-note');
 const conclusionStatus = document.getElementById('issue-owner-conclusion-status');
 const conclusionFields = document.getElementById('issue-owner-conclusion-fields');
 const conclusionNote = document.getElementById('issue-owner-conclusion-note');
@@ -75,11 +78,9 @@ function showHideSummary() {
     });
 }
 
-/** 問題顯示標籤的單一出口：後端已算好 displayLabel（Linux 的 EventId 恆 0，不顯示無意義的「(0)」），
- * 舊資料或尚未帶欄位時退回本地推算 */
+/** 問題顯示標籤的單一出口：後端已算好 displayLabel，前端不自行組名稱 */
 function issueLabel(item) {
-    if (!item) return '';
-    return item.displayLabel;
+    return item?.displayLabel ?? '';
 }
 
 function renderList() {
@@ -306,6 +307,12 @@ async function removeMute(rule) {
 document.getElementById('issue-owner-new').addEventListener('click', () => openModal(null));
 
 function openModal(rule) {
+    fillForm(rule);
+    modal.show();
+}
+
+/** 把視窗內容換成「新增」（rule 為 null）或某一筆的編輯內容；不開關視窗 */
+function fillForm(rule) {
     editingRule = rule;
     document.getElementById('issue-owner-modal-title').textContent = rule ? '編輯問題設定' : '新增問題設定';
 
@@ -327,17 +334,18 @@ function openModal(rule) {
     // 編輯時鍵（Source/EventId）不可改——要換問題請刪除後重新指派，避免「編輯」跟「搬移規則」混淆
     manualToggle.classList.toggle('d-none', !!rule);
 
-    document.getElementById('issue-owner-note').value = rule?.note ?? '';
+    noteInput.value = rule?.note ?? '';
 
-    checkboxList(document.getElementById('issue-owner-users'), users.filter(u => u.active).map(u => ({
+    // 已停用的人只在「這一筆原本就掛著他」時列出：不列出來，儲存時就等於替使用者拿掉
+    const owned = new Set(rule?.ownerUserIds ?? []);
+    checkboxList(document.getElementById('issue-owner-users'), users.filter(u => u.active || owned.has(u.userId)).map(u => ({
         id: u.userId,
-        label: formatUserName(u.displayName, u.account),
-        checked: rule?.ownerUserIds?.includes(u.userId) ?? false
+        label: formatUserName(u.displayName, u.account) + (u.active ? '' : '（已停用）'),
+        checked: owned.has(u.userId)
     })), '尚無使用者，請先於「使用者」頁建立。', { filterable: true });
 
     renderSelectedSummary();
     renderConclusionSection(rule);
-    modal.show();
 }
 
 /**
@@ -390,14 +398,12 @@ conclusionClearButton.addEventListener('click', async () => {
     }
 });
 
-/** 目前選到／輸入的問題摘要——編輯時鍵已鎖定，新增時 picker／手動輸入互斥，
- * 使用者存檔前應該看得到「我現在到底要指派哪個問題」，不必回頭比對上方欄位。 */
-function renderSelectedSummary() {
-    let sourceName, eventId, displayLabel;
+/** 表單目前指的是哪個問題：編輯時鍵已鎖定，新增時 picker／手動輸入互斥；還沒選好時 valid 為 false */
+function selectedIssue() {
+    let sourceName, eventId;
     if (editingRule) {
         sourceName = editingRule.sourceName;
         eventId = editingRule.eventId;
-        displayLabel = editingRule.displayLabel;
     } else if (!manualField.classList.contains('d-none')) {
         sourceName = document.getElementById('issue-owner-source').value.trim();
         const raw = document.getElementById('issue-owner-event-id').value.trim();
@@ -406,18 +412,56 @@ function renderSelectedSummary() {
         const [source, id] = (picker.value || '').split('|');
         sourceName = source;
         eventId = id !== undefined && id !== '' ? Number(id) : NaN;
-        const selectedOption = recentIssues.find(o => matchesIssue(o, { sourceName, eventId }));
-        displayLabel = selectedOption?.displayLabel;
     }
+    return { sourceName, eventId, valid: !!sourceName && Number.isInteger(eventId) && eventId >= 0 };
+}
 
-    const isValid = !!sourceName && Number.isInteger(eventId) && eventId >= 0;
-    if (!isValid) {
-        selectedSummary.textContent = '';
+/** 使用者存檔前應該看得到「我現在到底要指派哪個問題」；手動輸入了系統沒看過的問題時，兩個欄位就在上方，不再覆述 */
+function renderSelectedSummary() {
+    const { sourceName, eventId, valid } = selectedIssue();
+    const known = valid
+        ? editingRule ?? [...rules, ...recentIssues].find(o => matchesIssue(o, { sourceName, eventId }))
+        : null;
+    selectedSummary.textContent = known ? `已選擇：${issueLabel(known)}` : '';
+    renderExistingNotice();
+}
+
+const checkedOwnerIds = () =>
+    Array.from(document.querySelectorAll('#issue-owner-users input:checked')).map(i => Number(i.value));
+
+/** 新增時指到已經有設定的問題：不給儲存（會蓋掉原本的內容），改請使用者開啟那一筆 */
+function renderExistingNotice() {
+    const { sourceName, eventId, valid } = selectedIssue();
+    const rule = !editingRule && valid ? rules.find(r => matchesIssue({ sourceName, eventId }, r)) : undefined;
+    document.getElementById('issue-owner-save').disabled = !!rule;
+    existingNotice.classList.toggle('d-none', !rule);
+    if (!rule) {
+        existingNotice.replaceChildren();
         return;
     }
 
-    const label = issueLabel({ displayLabel, sourceName, eventId });
-    selectedSummary.textContent = `已選擇：${label}`;
+    const open = () => {
+        fillForm(rule);
+        clearModalGuard(document.getElementById('issue-owner-modal'));   // 內容換成既有設定：此刻沒有未儲存的輸入
+        noteInput.focus();
+    };
+    const openButton = button('開啟現有設定', {
+        onClick: () => {
+            if (!noteInput.value.trim() && checkedOwnerIds().length === 0) {
+                open();
+                return;
+            }
+            // 就地確認，不在視窗上再疊一個視窗。剛按的按鈕會被換掉，焦點要接到新的按鈕，否則 Esc 沒有反應
+            const cancel = button('取消', { className: 'ms-2', onClick: () => renderExistingNotice()?.focus() });
+            existingNotice.replaceChildren(
+                statusNote('warning', '剛輸入的內容不會保留。'),
+                button('仍要開啟', { onClick: open }),
+                cancel);
+            cancel.focus();
+        }
+    });
+    existingNotice.replaceChildren(statusNote('info', '這個問題已有設定。'), openButton);
+    return openButton;
 }
 
 picker.addEventListener('change', renderSelectedSummary);
@@ -440,7 +484,7 @@ function renderPicker(rule) {
         el.value = `${option.sourceName}|${option.eventId}`;
         const label = issueLabel(option);
         el.textContent = `${label} — ${option.hostCount} 台主機` +
-            (option.hasOwner && !(rule && matchesIssue(option, rule)) ? '（已指派）' : '');
+            (option.hasOwner && !(rule && matchesIssue(option, rule)) ? '（已有設定）' : '');
         if (rule && matchesIssue(option, rule)) el.selected = true;
         picker.appendChild(el);
     }
@@ -460,59 +504,51 @@ function setManualMode(manual) {
 form.addEventListener('submit', async event => {
     event.preventDefault();
 
-    let sourceName, eventId;
-    if (editingRule) {
-        sourceName = editingRule.sourceName;
-        eventId = editingRule.eventId;
-    } else if (!manualField.classList.contains('d-none')) {
-        sourceName = document.getElementById('issue-owner-source').value.trim();
-        const raw = document.getElementById('issue-owner-event-id').value.trim();
-        eventId = raw === '' ? NaN : Number(raw);
-    } else {
-        const [source, id] = (picker.value || '').split('|');
-        sourceName = source;
-        eventId = id !== undefined && id !== '' ? Number(id) : NaN;
-    }
-
-    if (!sourceName || !Number.isInteger(eventId) || eventId < 0) {
+    const { sourceName, eventId, valid } = selectedIssue();
+    if (!valid) {
         toast('請選擇或輸入要指派的問題', 'warning');
         return;
     }
 
     // 機房結論下拉留白＝這次儲存不動結論欄（既有結論原封不動）；選了狀態才驗證原因必填
-    // ——只有編輯模式看得到這個區塊（新增規則時還沒有鍵可以掛結論，見 renderConclusionSection）
-    const settingConclusion = editingRule && conclusionStatus.value;
-    if (settingConclusion && !conclusionNote.value.trim()) {
+    // ——只有編輯模式看得到這個區塊（新增規則時還沒有鍵可以掛結論，見 renderConclusionSection）。
+    // 送出前就取好：第一支存完時，視窗可能已經關掉、改開別的問題
+    const conclusion = editingRule && conclusionStatus.value
+        ? { status: conclusionStatus.value, note: conclusionNote.value.trim(), autoApply: conclusionAutoApply.checked }
+        : null;
+    if (conclusion && !conclusion.note) {
         toast('請填寫機房結論的原因', 'warning');
         return;
     }
 
-    const ownerUserIds = Array.from(document.querySelectorAll('#issue-owner-users input:checked')).map(i => Number(i.value));
+    const ownerUserIds = checkedOwnerIds();
 
     const saveButton = document.getElementById('issue-owner-save');
     const restore = withBusy(saveButton, '儲存中');
+    const mine = editingRule;
+    const isNew = !mine;
+    let rejected = false;
     try {
         await api.put('/api/admin/issue-owners', {
             sourceName,
             eventId,
             ownerUserIds,
-            note: document.getElementById('issue-owner-note').value.trim() || null
+            note: noteInput.value.trim() || null,
+            isNew
         });
-        if (settingConclusion) {
-            await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, {
-                status: conclusionStatus.value,
-                note: conclusionNote.value.trim(),
-                autoApply: conclusionAutoApply.checked
-            });
-        }
+        if (conclusion) await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, conclusion);
         toast('已儲存問題設定', 'success');
-        modal.hide();
+        if (editingRule === mine) modal.hide();
         await guardLoad(listContainer, load);
-    } catch {
+    } catch (error) {
         // 錯誤已由 api.js 顯示
+        rejected = isNew && error?.status === 400;
+        // 多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
+        if (rejected) await guardLoad(listContainer, load);
     } finally {
         restore();
     }
+    if (rejected) renderExistingNotice();   // 放在 restore 之後：restore 會把儲存鈕重新啟用
 });
 
 async function removeRule(rule) {

@@ -90,10 +90,10 @@ public class AddNetiqHostRequest
     [StringLength(500)]
     public string? RoleDesc { get; set; }
 
-    /// <summary>'windows'（預設）| 'linux'</summary>
+    /// <summary>'windows'（預設）| 'linux'。只套用在新增的主機，既有主機沿用原值</summary>
     public string Os { get; set; } = "windows";
 
-    /// <summary>'core'／'standard'（預設）／'test'（回饋十九輪批次G，選填）</summary>
+    /// <summary>'core'／'standard'（預設）／'test'（回饋十九輪批次G，選填）。只套用在新增的主機，既有主機沿用原值</summary>
     public string? Tier { get; set; }
 }
 
@@ -107,10 +107,10 @@ public class BulkAddNetiqHostsRequest
     [Required(ErrorMessage = "請貼上主機清單")]
     public string Lines { get; set; } = string.Empty;
 
-    /// <summary>'windows'（預設）| 'linux'——整批同一種作業系統，混合平台請分兩批貼上</summary>
+    /// <summary>'windows'（預設）| 'linux'——整批同一種作業系統，混合平台請分兩批貼上。只套用在新增的主機，既有主機沿用原值</summary>
     public string Os { get; set; } = "windows";
 
-    /// <summary>'core'／'standard'（預設）／'test'（回饋十九輪批次G，選填）——整批同一個分級</summary>
+    /// <summary>'core'／'standard'（預設）／'test'（回饋十九輪批次G，選填）——整批同一個分級。只套用在新增的主機，既有主機沿用原值</summary>
     public string? Tier { get; set; }
 }
 
@@ -123,6 +123,9 @@ public class BulkAddResultDto
     public int AddedCount { get; set; }
     public int UpdatedCount { get; set; }
     public List<BulkAddLineDto> Skipped { get; set; } = new();
+
+    /// <summary>原本停用（含孤兒）、這次被重新啟用的主機名稱</summary>
+    public List<string> Reactivated { get; set; } = new();
 }
 
 public class BulkAddLineDto

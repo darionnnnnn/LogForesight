@@ -82,6 +82,58 @@ public class HostAdminServiceTests : IDisposable
         }
     }
 
+    // ── 新增主機（IsNew）不得蓋掉既有資料 ─────────────────────────────────────
+
+    [Theory]
+    [InlineData("merged", "「SRV-01」已併入「SRV-KEEP」，不能重新新增；要分開使用請先在主機清單解除合併。")]
+    [InlineData("inactive", "「SRV-01」已存在但目前停用；請在主機清單按「編輯」重新啟用。")]
+    [InlineData("active", "「SRV-01」已存在；請在主機清單按「編輯」修改。")]
+    public void 新增主機_名稱已存在_拒絕且零寫入(string state, string expected)
+    {
+        var keep = _hosts.Upsert(new WebHost { HostName = "SRV-KEEP", Active = true });
+        _hosts.Upsert(new WebHost
+        {
+            HostName = "SRV-01", RoleDesc = "原描述", IpAddress = "10.0.0.1", Active = state == "active",
+            MergedInto = state == "merged" ? keep.HostId : null,
+            GroupIds = new() { 7 }, OwnerUserIds = new() { 3 }
+        });
+
+        var ex = Assert.Throws<DomainException>(() => Create().SaveHost(new SaveHostRequest
+        {
+            HostName = "srv-01", RoleDesc = "新描述", IpAddress = "10.0.0.2", IsNew = true
+        }));
+
+        Assert.Equal(expected, ex.Message);
+        Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
+        var host = _hosts.FindByName("SRV-01")!;
+        Assert.Equal("SRV-01", host.HostName);
+        Assert.Equal("原描述", host.RoleDesc);
+        Assert.Equal("10.0.0.1", host.IpAddress);
+        Assert.Equal(state == "active", host.Active);
+        Assert.Equal(new long[] { 7 }, host.GroupIds);
+        Assert.Equal(new long[] { 3 }, host.OwnerUserIds);
+        Assert.Empty(_audit.Entries);
+        Assert.Equal(0, _mapRefresher.Calls);
+    }
+
+    [Fact]
+    public void 新增主機_省略IsNew_同名照舊更新()
+    {
+        _hosts.Upsert(new WebHost { HostName = "SRV-01", RoleDesc = "原描述", Active = true });
+
+        Create().SaveHost(new SaveHostRequest { HostName = "srv-01", RoleDesc = "新描述" });
+
+        Assert.Equal("新描述", Assert.Single(_hosts.GetAll()).RoleDesc);
+    }
+
+    [Fact]
+    public void 新增主機_IsNew且名稱未使用_建立()
+    {
+        Create().SaveHost(new SaveHostRequest { HostName = "SRV-02", IsNew = true });
+
+        Assert.NotNull(_hosts.FindByName("SRV-02"));
+    }
+
     /// <summary>全選上限與站台主機上限同源（第 77 輪 E-4）：剛好上限不截斷、上限加一截斷並回報總數。</summary>
     [Theory]
     [InlineData(0, false)]

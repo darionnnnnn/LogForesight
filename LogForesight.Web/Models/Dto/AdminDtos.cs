@@ -463,6 +463,9 @@ public class SaveHostRequest
     public string Tier { get; set; } = "standard";
 
     public bool Active { get; set; } = true;
+
+    /// <summary>true＝這次是「新增主機」：名稱已存在就拒絕。省略＝false（同名即更新）</summary>
+    public bool IsNew { get; set; }
 }
 
 /// <summary>批次設定分級（回饋十九輪批次G，同 SetGroupsBatchRequest 一次 Mutate 完成整批的理由）</summary>

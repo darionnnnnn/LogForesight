@@ -91,8 +91,8 @@ public class NetiqHostService : INetiqHostService
         var os = WebHost.NormalizeOs(request.Os)
                  ?? throw DomainException.Validation($"作業系統類型「{request.Os}」不合法，僅接受 windows 或 linux。");
 
-        // 分級選填：留空時新主機退回一般、既有主機沿用原分級（同 SentinelId 省略＝待歸屬的寬鬆慣例，
-        // 不像 Os 沒有合法空值可退——分級的預設本來就是「一般」，不需要強制輸入）
+        // 分級選填，而且只給新主機：留空退回一般（分級的預設本來就是「一般」，不像 Os 沒有合法空值可退）；
+        // 既有主機一律沿用原值，送了也只驗合法性
         string? tier = null;
         if (!string.IsNullOrWhiteSpace(request.Tier))
         {
@@ -106,6 +106,7 @@ public class NetiqHostService : INetiqHostService
         // 擋下來的話，汰換交接期間「新舊兩台短暫共用同一個 IP 紀錄」就無法登錄，
         // 反而逼使用者先破壞既有資料才能繼續。
         var existing = _hosts.FindByName(ip);
+        if (MergedReason(existing) is { } merged) throw DomainException.Validation($"{merged}。");
         var permissionChanged = existing != null && !existing.Active && existing.OwnerUserIds.Count > 0;
 
         // 省略（null 或空白）＝沿用既有值，與 BulkAddHosts 同一判定（F4 契約 1）；明確提供才覆寫
@@ -120,8 +121,9 @@ public class NetiqHostService : INetiqHostService
             NetiqServer = sentinel ?? existing?.NetiqServer,
             RoleDesc = string.IsNullOrWhiteSpace(roleDesc) ? existing?.RoleDesc ?? "" : roleDesc,
             Source = NetiqHostList.NetiqSource,
-            Os = os,
-            Tier = tier ?? existing?.Tier ?? WebHost.TierStandard,
+            // 作業系統與分級只給新主機，與批次登錄同一原則
+            Os = existing?.Os ?? os,
+            Tier = existing?.Tier ?? tier ?? WebHost.TierStandard,
             Active = true,
             GroupIds = existing?.GroupIds ?? new List<long>(),
             OwnerUserIds = existing?.OwnerUserIds ?? new List<long>()
@@ -133,8 +135,8 @@ public class NetiqHostService : INetiqHostService
         _audit.Record(
             action: AuditActions.HostUpdate,
             summary: existing == null
-                ? $"新增 NetIQ 主機 {ip}（Sentinel：{saved.NetiqServer ?? "待歸屬"}、OS：{os}）"
-                : $"更新 NetIQ 主機 {ip}（Sentinel：{saved.NetiqServer ?? "待歸屬"}、OS：{os}）",
+                ? $"新增 NetIQ 主機 {ip}（Sentinel：{saved.NetiqServer ?? "待歸屬"}、OS：{saved.Os}）"
+                : $"更新 NetIQ 主機 {ip}（Sentinel：{saved.NetiqServer ?? "待歸屬"}、OS：{saved.Os}）",
             targetKind: "host",
             targetId: saved.HostId.ToString(),
             detail: new { saved.HostName, saved.NetiqServer, saved.RoleDesc });
@@ -180,7 +182,13 @@ public class NetiqHostService : INetiqHostService
             }
 
             var existing = _hosts.FindByName(parsed.IpAddress);
+            if (MergedReason(existing) is { } merged)
+            {
+                result.Skipped.Add(Skip(parsed, merged));
+                continue;
+            }
             permissionChanged |= existing != null && !existing.Active && existing.OwnerUserIds.Count > 0;
+            if (existing is { Active: false }) result.Reactivated.Add(existing.HostName);
 
             _hosts.Upsert(new WebHost
             {
@@ -192,7 +200,8 @@ public class NetiqHostService : INetiqHostService
                 // 角色描述留空時保留既有值：重貼一次清單不該把已經填好的描述洗掉
                 RoleDesc = parsed.RoleDesc.Length > 0 ? parsed.RoleDesc : existing?.RoleDesc ?? "",
                 Source = NetiqHostList.NetiqSource,
-                Os = os,
+                // 作業系統與分級同一原則：下拉值只給新主機，改既有主機的 OS 等於換掉整套偵測規則
+                Os = existing?.Os ?? os,
                 // 分級只套用在**新增**的主機（回饋十九輪批次I 體檢修正，與掃描精靈
                 // NetiqImportApplier 同一原則、也是 bulk modal 說明文字的承諾）：前端下拉
                 // 恆送具體值，寫成 tier ?? existing 的話「重貼一次清單」就會把既有主機
@@ -216,7 +225,7 @@ public class NetiqHostService : INetiqHostService
                      $"新增 {result.AddedCount} 台、更新 {result.UpdatedCount} 台、略過 {result.Skipped.Count} 行",
             targetKind: "host",
             targetId: null,
-            detail: new { Sentinel = sentinel, result.AddedCount, result.UpdatedCount, result.Skipped });
+            detail: new { Sentinel = sentinel, result.AddedCount, result.UpdatedCount, result.Reactivated, result.Skipped });
 
         return result;
     }
@@ -260,6 +269,11 @@ public class NetiqHostService : INetiqHostService
         dto.RemapWarning = remapWarning;
         return dto;
     }
+
+    /// <summary>已併入別台的主機不能再登錄（啟用它只會多出一台不會被輪巡的主機）；單筆與批次同一句</summary>
+    private string? MergedReason(WebHost? existing) => existing?.MergedInto == null
+        ? null
+        : $"這台已併入「{HostIdentityResolver.Surviving(_hosts.GetAll(), existing).HostName}」；要分開使用請先在主機清單解除合併";
 
     /// <summary>
     /// 解析 Sentinel 名稱成 (SentinelId, 正規化名稱)：空白＝待歸屬（允許），有填則必須是

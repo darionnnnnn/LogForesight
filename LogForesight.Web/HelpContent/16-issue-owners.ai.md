@@ -14,7 +14,7 @@
 - **後端端點**：
   - 列表查詢：`GET /api/admin/issue-owners`，對應服務為 `IssueOwnerAdminService.List`。
   - 近期問題候選清單：`GET /api/admin/issue-owners/recent-issues`，對應服務為 `IssueOwnerAdminService.RecentIssues`。
-  - 儲存負責人規則：`PUT /api/admin/issue-owners`，對應服務為 `IssueOwnerAdminService.Upsert`。
+  - 儲存負責人規則：`PUT /api/admin/issue-owners`，對應服務為 `IssueOwnerAdminService.Upsert`。新增時帶 `isNew: true`，清單上已有這一筆就拒絕；省略時直接覆寫。
   - 設定機房結論：`PUT /api/admin/issue-owners/{source}/{eventId}/conclusion`，對應服務為 `IssueOwnerAdminService.SetConclusion`。
   - 解除機房結論：`DELETE /api/admin/issue-owners/{source}/{eventId}/conclusion`，對應服務為 `IssueOwnerAdminService.ClearConclusion`。
   - 刪除規則：`DELETE /api/admin/issue-owners/{source}/{eventId}`，對應服務為 `IssueOwnerAdminService.Delete`。
@@ -60,7 +60,9 @@
 ### 2. 新增／編輯彈窗（`#issue-owner-modal`）
 - **視窗標題（`#issue-owner-modal-title`）**：新增時為「新增問題設定」，編輯時為「編輯問題設定」。
 - **問題選擇區塊（`#issue-owner-picker-field`）**：
-  - 下拉選單 `#issue-owner-picker`：資料來源為 `/api/admin/issue-owners/recent-issues`（近 30 天內出現過的問題，依受影響主機數降冪排序）。選項格式為 `{label} — {hostCount} 台主機`，若已被指派過則後綴 `（已指派）`。
+  - 下拉選單 `#issue-owner-picker`：資料來源為 `/api/admin/issue-owners/recent-issues`（近 30 天內出現過的問題，依受影響主機數降冪排序）。選項格式為 `{label} — {hostCount} 台主機`，清單上已有這一筆時後綴 `（已有設定）`。
+  - 選到或手動輸入到已有設定的問題時，顯示「這個問題已有設定。」與「開啟現有設定」，「儲存」停用（`#issue-owner-existing`）。只有機房結論或靜音、沒有負責人的也算已有設定。
+  - 已打了備註或勾了負責人時，按「開啟現有設定」會先就地確認「剛輸入的內容不會保留。」，選「仍要開啟」才換成現有設定，選「取消」就留在原處。
   - 切換按鈕 `#issue-owner-manual-toggle`（一般次要按鈕）：「找不到？改為手動輸入」，點選後隱藏選擇器並展開手動輸入欄位。
 - **手動輸入區塊（`#issue-owner-manual-field`）**：
   - `#issue-owner-source`：來源（Source）文字輸入框，如 `disk`、`DCOM`。必填。
@@ -68,9 +70,10 @@
 - **編輯模式下的鎖定機制**：
   - 當編輯既有規則時，`#issue-owner-source`、`#issue-owner-event-id` 與 `#issue-owner-picker` 均設為 `disabled = true`，且切換手動按鈕被隱藏。此設計旨在防止編輯時誤改鍵值導致搬移規則與歷史對應錯亂。若欲變更問題鍵值，必須刪除後重新建立。
 - **已選擇摘要（`#issue-owner-selected-summary`）**：
-  - 即時監聽輸入與下拉變更，顯示「已選擇：{displayLabel}」，提供視覺回饋避免使用者儲存前混淆。
+  - 即時監聽輸入與下拉變更，顯示「已選擇：{displayLabel}」，提供視覺回饋避免使用者儲存前混淆。手動輸入近期清單沒有的問題時不顯示這一行。
 - **負責人選單（`#issue-owner-users`）**：
-  - 多選核取方塊列表，列出所有狀態為啟用（`active: true`）的使用者。
+  - 多選核取方塊列表，列出所有狀態為啟用（`active: true`）的使用者。編輯時另列原本就掛著的停用者，標「（已停用）」、預設勾選；不動就保留，取消勾選才移除。
+  - 停用的人不能新加進來，後端會回「指定的使用者已停用：帳號。」。
   - 支援文字過濾搜尋。
 - **備註輸入框（`#issue-owner-note`）**：
   - `<textarea rows="2">`，選填。
@@ -128,6 +131,8 @@
 
 - **Q: 為什麼新增問題設定時沒有看到設定機房結論的選項？**
   - **A**: 負責人管理與機房結論是兩支職責分立的 API。新增模式下系統尚未持有該問題的 `(Source, EventId)` 主鍵，因此機房結論區塊在新增時隱藏。請先儲存負責人規則，建立問題設定後，再次點選列表的「編輯」按鈕即可在彈窗下方看到並設定機房結論。
+- **Q: 新增問題設定時「儲存」不能按，顯示「這個問題已有設定。」，怎麼辦？**
+  - **A**: 同一個問題只有一筆設定，再新增一次會蓋掉原本的負責人與備註，所以擋下。點選「開啟現有設定」就能在同一個視窗修改。
 - **Q: 解除機房結論後，以前被自動標記為「已知雜訊」的主機日會變回「未處理」嗎？**
   - **A**: 不會。系統的設計原則是誠實留痕，歷史已寫入的結案狀態不會自動回滾。解除結論只會讓「未來新出現的主機日」不再自動套用。若要修改過去的紀錄，請到問題查詢頁使用篩選與統一標記功能進行狀態翻案。
 - **Q: Linux 問題在介面上該如何設定 Event ID？**

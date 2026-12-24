@@ -88,7 +88,8 @@ Builtin Linux 規則 Id：`builtin-linux-{類別}-{代表}`（如 `builtin-linux
 - **CSV 匯入**：選填 `os` 欄，缺值＝windows（相容既有檔）。
 - 四條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、CSV `os` 欄、掃描精靈）一律經
   `WebHost.NormalizeOs` 正規化（大小寫與空白不拘、不合法值擋下），儲存值恆為小寫。
-- 掃描精靈與 CSV 的 OS 只套用在**本次新增**的主機——既有主機（含復活的孤兒）的 OS 一律不動。
+- NetIQ 單筆／批次登錄、掃描精靈與 CSV 的 OS 只套用在**本次新增**的主機——既有主機（含復活的孤兒）的 OS 一律不動，
+  要改請到主機頁編輯。
 
 ## Web UI
 

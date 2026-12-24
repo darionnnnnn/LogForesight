@@ -45,6 +45,10 @@ let users = [];
 let canViewAll = false;
 let overview = { sentinelNames: [], ipConflicts: [] };
 let editingHost = null;
+// 開視窗當下勾選的群組與負責人（新增＝空）：儲存時只送跟它不同的那一項，
+// 只改角色描述的人不會把別人剛設的群組或負責人蓋回去。
+// 每開一次換一個新物件：儲存中關掉視窗、改開別台時，前一次的儲存仍跟自己那一份比，也認得出視窗已經換人
+let opened = { groupIds: [], ownerIds: [] };
 let currentPage = 1;
 let pageSize = loadPageSize('hosts');
 let sort = { key: 'name', dir: 'asc' };   // 表頭點擊排序（取代原本的獨立排序下拉）
@@ -601,12 +605,18 @@ async function unmerge(host) {
     }
 }
 
-function openModal(host) {
+/** 視窗是「新增」還是「編輯某一台」：標題與名稱欄（建立後不可改）跟著走 */
+function setModalHost(host) {
     editingHost = host;
-
     document.getElementById('host-modal-title').textContent = host ? `編輯 ${host.hostName}` : '新增主機';
     document.getElementById('host-name').value = host?.hostName ?? '';
     document.getElementById('host-name').disabled = !!host;
+}
+
+function openModal(host) {
+    setModalHost(host);
+    document.getElementById('host-save-note').replaceChildren();
+
     document.getElementById('host-ip').value = host?.ipAddress ?? '';
     document.getElementById('host-netiq').value = host?.netiqServer ?? '';
     document.getElementById('host-role-desc').value = host?.roleDesc ?? '';
@@ -620,13 +630,20 @@ function openModal(host) {
         checked: host?.groupIds?.includes(g.groupId) ?? false
     })), '尚無主機群組，請先於「群組與授權」建立。');
 
-    checkboxList(document.getElementById('host-owners'), users.filter(u => u.active).map(u => ({
+    // 已停用的人只在「這台原本就掛著他」時列出：不列出來，儲存時就等於替使用者拿掉
+    const owned = new Set(host?.ownerUserIds ?? []);
+    checkboxList(document.getElementById('host-owners'), users.filter(u => u.active || owned.has(u.userId)).map(u => ({
         id: u.userId,
-        label: formatUserName(u.displayName, u.account),
-        checked: host?.ownerUserIds?.includes(u.userId) ?? false
+        label: formatUserName(u.displayName, u.account) + (u.active ? '' : '（已停用）'),
+        checked: owned.has(u.userId)
     })), '尚無使用者，請先建立或匯入使用者。', { filterable: true });
 
+    opened = { groupIds: selectedIds('host-groups'), ownerIds: selectedIds('host-owners') };
     modal.show();
+}
+
+function sameIds(a, b) {
+    return a.length === b.length && a.every(id => b.includes(id));
 }
 
 form.addEventListener('submit', async event => {
@@ -643,31 +660,57 @@ form.addEventListener('submit', async event => {
 
     const saveButton = document.getElementById('host-save');
     const restore = withBusy(saveButton, '儲存中');
+    const isNew = !editingHost;
+    const mine = opened;
+    let saved = null;
 
     try {
-        const saved = await api.post('/api/admin/hosts', {
+        saved = await api.post('/api/admin/hosts', {
             hostName,
             ipAddress: document.getElementById('host-ip').value.trim() || null,
             netiqServer: document.getElementById('host-netiq').value.trim() || null,
             roleDesc: document.getElementById('host-role-desc').value.trim(),
             os: document.getElementById('host-os').value,
             tier: document.getElementById('host-tier').value,
-            active: document.getElementById('host-active').checked
+            active: document.getElementById('host-active').checked,
+            isNew
         });
 
         // 群組與負責人走獨立端點：兩者各自留下自己的稽核紀錄
         // （群組異動會改變可見範圍，是需要事後查得到的事）
-        await api.put(`/api/admin/hosts/${saved.hostId}/groups`, { ids: groupIds });
-        await api.put(`/api/admin/hosts/${saved.hostId}/owners`, { ids: ownerIds });
+        if (!sameIds(groupIds, mine.groupIds)) {
+            await api.put(`/api/admin/hosts/${saved.hostId}/groups`, { ids: groupIds });
+            mine.groupIds = groupIds;
+        }
+        if (!sameIds(ownerIds, mine.ownerIds)) {
+            await api.put(`/api/admin/hosts/${saved.hostId}/owners`, { ids: ownerIds });
+            mine.ownerIds = ownerIds;
+        }
 
-        toast(editingHost ? '已更新主機' : '已新增主機', 'success');
+        toast(isNew ? '已新增主機' : '已更新主機', 'success');
         // 改了 IP／啟用狀態會重算今天的 PRTG 對應；重算失敗不影響儲存，但要說出來，
         // 否則使用者看到 PRTG 區塊還是舊的，會以為存檔沒生效（docs/PRTG-SPEC.md §4）
         if (saved.remapWarning) toast(saved.remapWarning, 'warning');
-        modal.hide();
+        if (mine === opened) modal.hide();
         await guardLoad(listContainer, load);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        // 錯誤已由 api.js 顯示；視窗與輸入保留。清單重載不等它回來：儲存鈕要先恢復，才能接著改或再按一次
+        if (isNew && saved) {
+            if (mine === opened) {
+                // 主機已經建立：同一個視窗改成編輯它，再按一次儲存走更新
+                setModalHost(saved);
+                const note = statusNote('warning', '主機已建立，但群組或負責人沒有存成功；請確認後再按一次儲存。');
+                note.classList.add('mb-3');
+                document.getElementById('host-save-note').replaceChildren(note);
+            } else {
+                toast(`主機「${saved.hostName}」已建立，但群組或負責人沒有存成功；請從清單按「編輯」補上。`, 'warning');
+            }
+            if (saved.remapWarning) toast(saved.remapWarning, 'warning');
+            guardLoad(listContainer, load);
+        } else if (isNew && error?.status === 400) {
+            // 多半是名稱已被別人建立：訊息叫人到清單找它，清單上要有它
+            guardLoad(listContainer, load);
+        }
     } finally {
         restore();
     }
@@ -695,7 +738,8 @@ bulkForm.addEventListener('submit', async event => {
 
         renderBulkResult(result);
         clearModalGuard(document.getElementById('bulk-modal'));   // 已登錄、視窗還開著看略過的行：關閉時不再問要不要放棄
-        toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
+        if (result.addedCount + result.updatedCount > 0) toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
+        else toast('沒有登錄任何主機，請看略過的原因', 'warning');
         await guardLoad(listContainer, load);
     } catch {
         // 錯誤已由 api.js 顯示
@@ -712,9 +756,12 @@ function renderBulkResult(result) {
     const container = document.getElementById('bulk-result');
     container.replaceChildren();
 
-    const summary = statusNote(result.skipped.length > 0 ? 'info' : 'success',
-        `新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台、略過 ${result.skipped.length} 行。`);
-    container.appendChild(summary);
+    const tone = result.addedCount + result.updatedCount === 0 ? 'warning' : result.skipped.length > 0 ? 'info' : 'success';
+    container.appendChild(statusNote(tone,
+        `新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台、略過 ${result.skipped.length} 行。`));
+    if (result.reactivated.length > 0) {
+        container.appendChild(statusNote('info', `原本停用、這次重新啟用：${result.reactivated.join('、')}。`));
+    }
 
     if (result.skipped.length === 0) return;
 
