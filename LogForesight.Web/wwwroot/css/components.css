@@ -1728,7 +1728,8 @@ a.lf-badge:hover { text-decoration: underline; }
 .lf-progress-thin { height: 8px; }
 .btn-close.lf-close-xs { font-size: .6rem; }
 
-/* 表格內沒有文字標籤的勾選框（逐列選取、全選）：點擊區至少 24×24；有 <label> 的勾選框靠標籤擴大點擊範圍，不在此列 */
+/* 沒有文字標籤的勾選框（表格逐列選取、全選，可收合區塊標題上的全選）：點擊區至少 24×24；有 <label> 的勾選框靠標籤擴大點擊範圍，不在此列 */
+summary > .form-check-input,
 .table td > .form-check-input,
 .table th > .form-check-input,
 .table td .lf-row-expand-cell__body > .form-check-input,

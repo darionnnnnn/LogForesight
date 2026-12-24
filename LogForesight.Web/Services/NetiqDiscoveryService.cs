@@ -338,7 +338,7 @@ public class NetiqDiscoveryService
 
         // 只接受掃描過的 IP（前端不能硬塞任意主機）
         var scannedIps = scan.Hosts.ToDictionary(h => h.IpAddress, StringComparer.OrdinalIgnoreCase);
-        // 已併入別台的主機一律忽略：重新啟用後它不會被輪巡，卻會每天出現在執行總表的未執行與未回報
+        // 已併入別台的主機一律忽略：它的紀錄歸在存活主機名下、不會被輪巡，重新啟用只會多一台顯示啟用卻沒有資料的主機
         var mergedNames = _hosts.GetAll().Where(h => h.MergedInto != null)
             .Select(h => h.HostName)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

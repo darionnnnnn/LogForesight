@@ -20,6 +20,20 @@ public class NetiqWizardGroupsBehaviorTests
     [InlineData("nothingCheckedGrantsNothing")]
     [InlineData("checkedGroupsWithoutHostGroupAreExplained")]
     [InlineData("grantFailureSaysImportedButNotGranted")]
+    [InlineData("listNotReadyKeepsPrimaryDisabledAndSendsNothing")]
+    [InlineData("retryAfterFailureEnablesSubmit")]
+    [InlineData("reopeningStartsWithEmptyChoices")]
+    [InlineData("lateListAnswerDoesNotLeakIntoReopenedWizard")]
+    [InlineData("lateListFailureDoesNotReplaceReopenedWizard")]
+    [InlineData("backAndNextKeepsChoices")]
+    [InlineData("sendingOffersCloseAndDoesNotAsk")]
+    [InlineData("failedImportKeepsGuardAndAllowsRetry")]
+    [InlineData("doneLeavesOnlyOneCloseButton")]
+    [InlineData("onlyExistingHostsLeaveGroupsAlone")]
+    [InlineData("existingOnlyHidesNewHostPartsWhileLoadingAndOnFailure")]
+    [InlineData("mergedHostCannotBePicked")]
+    [InlineData("inactiveHostIsLabelledAndPickingItSaysSo")]
+    [InlineData("secondPressOfDoubleClickIsIgnored")]
     public void 匯入精靈群組與授權(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

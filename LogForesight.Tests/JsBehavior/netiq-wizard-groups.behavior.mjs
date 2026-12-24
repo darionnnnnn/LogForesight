@@ -25,6 +25,17 @@ const extract = (source, decl) => {
     }
     throw new Error(`未閉合 ${decl}`);
 };
+const line = prefix => {
+    const start = src.indexOf(prefix);
+    assert(start >= 0, `找不到 ${prefix}`);
+    return src.slice(start, src.indexOf('\n', start));
+};
+const between = (from, to) => {
+    const start = src.indexOf(from);
+    assert(start >= 0, `找不到 ${from}`);
+    return src.slice(start + from.length, src.indexOf(to, start));
+};
+const ui = fs.readFileSync(path.join(jsRoot, 'core', 'ui.js'), 'utf8').replaceAll('\r\n', '\n');
 
 class El {
     constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.className = ''; this._text = ''; this._value = ''; this.listeners = {}; }
@@ -52,21 +63,24 @@ class El {
     setAttribute() { }
     addEventListener(t, h) { (this.listeners[t] ??= []).push(h); }
     fire(t) { for (const h of this.listeners[t] ?? []) h(); }
-    focus() { this.focused = true; }
+    focus() { El.active = this; }
     scrollIntoView() { }
     all() { return [this, ...this.children.filter(c => c instanceof El).flatMap(c => c.all())]; }
+    get firstChild() { return this.children[0]; }
     querySelector(sel) { return this.all().find(e => e.classList.contains(sel.slice(1))); }
     querySelectorAll() { return this.all().filter(e => e.tag === 'select' || e.tag === 'input'); }
 }
 
 const SUBNET = { cidr: '10.1.2.0/24', hosts: [{ ipAddress: '10.1.2.11' }] };
 
-function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], put = async () => { } } = {}) {
+function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added = 1, selected = ['10.1.2.11'], subnet = SUBNET, put = async () => { }, accessGet = null, post = null } = {}) {
     const byId = new Map();
     const el = id => byId.get(id) ?? byId.set(id, new El('div')).get(id);
-    const spy = { errors: [], posts: [], puts: [], toasts: [] };
+    const spy = { errors: [], posts: [], puts: [], toasts: [], gets: 0, shown: 0, cleared: 0 };
+    const primary = new El('button'), back = new El('button'), hint = new El('div');
     const stubs = {
         document: {
+            get activeElement() { return El.active; },
             createElement: tag => new El(tag),
             getElementById: el,
             querySelectorAll: sel => {
@@ -77,8 +91,18 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], put =
         },
         Option: function (text, value, _def, selected) { return Object.assign(new El('option'), { isOption: true, _text: text, _value: value, selected: Boolean(selected) }); },
         api: {
-            get: async url => { assert.equal(url, '/api/admin/access'); return { hostGroups, userGroups }; },
-            post: async (url, body) => { spy.posts.push(body); return { importedCount: 1, groupCount: 1, ungroupedCount: 0, added: 1, updated: 0, revived: 0, assignedGroupIds }; },
+            get: async url => {
+                assert.equal(url, '/api/admin/access');
+                spy.gets++;
+                if (accessGet) await accessGet(spy.gets);
+                return { hostGroups, userGroups };
+            },
+            post: async (url, body) => {
+                if (url === '/api/admin/netiq/scan') return { jobId: 'j1' };
+                spy.posts.push(body);
+                if (post) await post();
+                return { importedCount: 1, groupCount: 1, ungroupedCount: 0, added, updated: 0, revived: 0, assignedGroupIds, assignedGroupNames: assignedGroupIds.map(id => `群組${id}`) };
+            },
             put: async (url, body) => { spy.puts.push({ url, body }); return put(url); }
         },
         checkboxList: (container, items) => container.replaceChildren(...items.map(i => Object.assign(new El('input'), { _value: String(i.id), checked: i.checked, label: i.label }))),
@@ -86,30 +110,52 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], put =
         clearFieldError: () => { },
         statusNote: (tone, text) => Object.assign(new El('div'), { tone, _text: text }),
         appUrl: p => `/sub${p}`,
-        toast: (text, tone) => spy.toasts.push({ text, tone }),
+        toast: (text, tone, _delay, options) => spy.toasts.push({ text, tone, ...(options?.link && { link: options.link.href }) }),
         withBusy: () => () => { },
         reveal: motion.reveal,
-        selectedWizardIps: () => ['10.1.2.11'],
-        wizardScan: { token: 't', subnets: [SUBNET] },
-        wizardPrimaryButton: {}, wizardDonePane: el('done'),
-        renderWizardPane: () => { }, onSentinelsChanged: null, loadImportLogs: async () => { }
+        selectedWizardIps: () => selected,
+        wizardScan: { token: 't', subnets: [subnet] },
+        wizardPrimaryButton: primary, wizardBackButton: back, wizardTitle: new El('h5'), wizardHint: hint, wizardDonePane: el('done'),
+        onSentinelsChanged: null, loadImportLogs: async () => { },
+        clearModalGuard: () => { spy.cleared++; },
+        stopPolling: () => { }, startPolling: () => { }, renderSpinner: () => { }, wizardModal: { show: () => spy.shown++, hide: () => { } },
+        renderEmpty: (container, { title }) => container.replaceChildren(Object.assign(new El('div'), { _text: title })),
+        renderLoading: () => { },
+        button: (text, { onClick } = {}) => { const b = Object.assign(new El('button'), { _text: text }); if (onClick) b.addEventListener('click', onClick); return b; },
+        console: { error: () => { } }
     };
     const names = Object.keys(stubs);
     const body = [
         "const PREFILL_NOTE = '';", extract(assist, 'export function clearPrefill'), extract(assist, 'export function prefill'),
-        'let accessGroupNames = new Map(); let wizardPane;',
-        ...['function wizardNote', 'function renderImportDone', 'async function wizardSubmitImport', 'function selectedAccessGroups',
-            'async function grantImportedGroups', 'async function renderGroupAssignment', 'function renderAccessChecks',
-            'function clearAssignmentError', 'function markAssignmentError', 'function collectGroupAssignments'].map(d => extract(src, d)),
-        'return { render: renderGroupAssignment, collect: collectGroupAssignments, submit: wizardSubmitImport };'
+        'let accessGroupNames = new Map(); let wizardPane, wizardServer, currentJobId = null;',
+        line('let importing'), line('const isNewHost'), line('let accessRequest'), line('let assignReady'), line('const assignRows'), line('let accessRendered'),
+        extract(ui, 'export async function guardLoad'), extract(ui, 'function retryNode'),
+        ...['function setImporting', 'async function openWizard', 'function renderWizardPane', 'function wizardAdvanceToGroups',
+            'function wizardNote', 'function addedButUngrouped', 'function nextStepLink', 'function renderImportDone', 'async function wizardSubmitImport', 'function selectedAccessGroups',
+            'async function grantImportedGroups', 'function loadAccess', 'async function renderGroupAssignment', 'function renderAccessChecks',
+            'function clearAssignmentError', 'function markAssignmentError', 'function collectGroupAssignments', 'function wizardHostRow', 'function updateSubnetSelectionHint'].map(d => extract(src, d)),
+        `const onPrimary = ${between("wizardPrimaryButton.addEventListener('click', ", '\n    });')}\n};`,
+        `const onHidden = ${between("modalEl.addEventListener('hidden.bs.modal', ", '\n    });')}\n};`,
+        `return {
+            render: renderGroupAssignment, collect: collectGroupAssignments, submit: wizardSubmitImport,
+            open: openWizard, next: wizardAdvanceToGroups, setScan: scan => { wizardScan = scan; },
+            back: () => { wizardPane = 'subnets'; renderWizardPane(); }, pane: () => wizardPane,
+            press: detail => onPrimary({ detail }), closed: () => onHidden(), start: () => { wizardPane = 'subnets'; renderWizardPane(); }, hostRow: wizardHostRow
+        };`
     ].join('\n');
     const fns = new Function(...names, body)(...names.map(n => stubs[n]));
     return {
-        ...fns, spy, done: el('done'),
+        ...fns, spy, done: el('done'), primary, backButton: back, cancel: el('wizard-cancel'), hint: () => hint.textContent,
+        modal: el('netiq-wizard-modal'), assign: el('wizard-group-assign'),
+        rows: () => el('wizard-group-assign').children.filter(r => r.dataset.cidr),
+        retry: () => el('wizard-group-assign').all().find(e => e.tag === 'button' && e.textContent === '重試'),
         row: () => el('wizard-group-assign').children[0],
         select: () => el('wizard-group-assign').children[0].querySelector('.lf-wizard-group-mode'),
+        choose: ips => { selected = ips; },
         nameInput: () => el('wizard-group-assign').children[0].querySelector('.lf-wizard-group-new'),
-        access: () => el('wizard-access-checks').children
+        access: () => el('wizard-access-checks').children,
+        /** 只作用在新主機的兩塊（作業系統與分級、授權）看不看得到 */
+        newHostParts: () => ['wizard-new-host-options', 'wizard-access'].map(id => !el(id).classList.contains('d-none'))
     };
 }
 
@@ -120,7 +166,160 @@ const USERS = [
     { userGroupId: 10, userGroupName: '已停用', active: false }
 ];
 
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const scanOf = () => ({ token: 't', subnets: [SUBNET] });
+
 const cases = {
+    async listNotReadyKeepsPrimaryDisabledAndSendsNothing() {
+        const gate = deferred();
+        const page = load({ accessGet: () => gate.promise });
+        page.next();
+        await settle();
+        assert.equal(page.primary.disabled, true, '載入中');
+        assert.equal(El.active, page.modal, '主按鈕停用後焦點留在視窗，按 Esc 才有反應');
+        await page.submit();
+        assert.equal(page.spy.posts.length, 0, '載入中不送');
+        gate.reject(new Error('x'));
+        await settle();
+        assert.equal(page.primary.disabled, true, '載入失敗');
+        assert.ok(page.retry(), '失敗要能重試');
+        await page.submit();
+        assert.equal(page.spy.posts.length, 0, '載入失敗不送');
+    },
+    async retryAfterFailureEnablesSubmit() {
+        const page = load({ accessGet: async n => { if (n === 1) throw new Error('x'); } });
+        page.next();
+        await settle();
+        El.active = null;
+        page.retry().fire('click');
+        await settle();
+        assert.equal(El.active, page.modal, '「重試」按了就被換掉，焦點留在視窗');
+        assert.equal(page.spy.gets, 2, '失敗後重問一次');
+        assert.equal(page.primary.disabled, false);
+        assert.equal(page.rows().length, 1);
+    },
+    async reopeningStartsWithEmptyChoices() {
+        const gate = deferred();
+        const page = load({ hostGroups: EXISTING, userGroups: USERS, accessGet: n => (n === 2 ? gate.promise : null) });
+        page.next();
+        await settle();
+        page.select().value = 'existing:5';
+        page.access()[0].checked = true;
+        await page.open({ name: 'S', os: 'windows' }, '10.1');
+        assert.equal(page.access().length, 0, '重開當下就清掉上一輪的勾選');
+        page.setScan(scanOf());
+        page.next();
+        await settle();
+        assert.equal(page.access().length, 0, '清單還沒回來時不得留著上一輪的勾選');
+        gate.resolve();
+        await settle();
+        assert.equal(page.select().value, '', '指派回到未選');
+        assert.deepEqual(page.access().map(c => c.checked), [false, false], '授權選項都在、不沿用上一輪的勾選');
+    },
+    async lateListAnswerDoesNotLeakIntoReopenedWizard() {
+        const gate = deferred();
+        const page = load({ hostGroups: EXISTING, userGroups: USERS, accessGet: n => (n === 1 ? gate.promise : null) });
+        page.next();
+        await settle();
+        await page.open({ name: 'S', os: 'windows' }, '10.1');
+        page.setScan(scanOf());
+        gate.resolve();
+        await settle();
+        assert.equal(page.rows().length, 0, '上一輪晚到的清單不得畫進重開的精靈');
+        assert.equal(page.access().length, 0);
+        assert.equal(page.pane(), 'subnets');
+    },
+    async lateListFailureDoesNotReplaceReopenedWizard() {
+        const gate = deferred();
+        const page = load({ hostGroups: EXISTING, userGroups: USERS, accessGet: n => (n === 1 ? gate.promise : null) });
+        page.next();
+        await settle();
+        await page.open({ name: 'S', os: 'windows' }, '10.1');
+        page.setScan(scanOf());
+        page.next();
+        await settle();
+        page.select().value = 'existing:5';
+        gate.reject(new Error('x'));
+        await settle();
+        assert.equal(page.rows().length, 1, '上一輪晚到的失敗不得蓋掉已經畫好的網段');
+        assert.equal(page.select().value, 'existing:5');
+        assert.equal(page.retry(), undefined);
+        page.back();
+        page.next();
+        await settle();
+        assert.equal(page.spy.gets, 2, '這一輪的清單還在，不用再問');
+    },
+    async backAndNextKeepsChoices() {
+        const page = load({ hostGroups: EXISTING, userGroups: USERS });
+        page.next();
+        await settle();
+        page.select().value = 'new';
+        page.nameInput().value = '我的群組';
+        page.access()[1].checked = true;
+        page.back();
+        page.next();
+        await settle();
+        assert.equal(page.select().value, 'new');
+        assert.equal(page.nameInput().value, '我的群組');
+        assert.deepEqual(page.access().map(c => c.checked), [false, true]);
+        assert.equal(page.spy.gets, 1, '同一次精靈只問一次');
+    },
+    async sendingOffersCloseAndDoesNotAsk() {
+        const gate = deferred();
+        const page = load({ post: () => gate.promise });
+        page.next();
+        await settle();
+        page.closed();
+        assert.deepEqual(page.spy.toasts, [], '還沒送出時關閉不提匯入');
+        assert.equal(page.cancel.textContent, '', '送出前不動頁面上的「取消」');
+        const sending = page.submit();
+        await settle();
+        assert.equal(page.backButton.disabled, true);
+        assert.equal(page.cancel.textContent, '關閉', '關閉不會取消匯入，按鈕不能寫「取消」');
+        assert.equal(page.modal.dataset.lfGuard, 'off', '已經送出就不問要不要放棄');
+        page.closed();
+        assert.match(page.spy.toasts[0].text, /匯入已送出，關閉視窗不會取消；請留在這一頁，完成後會通知。/);
+        assert.equal(El.active, page.modal, '主按鈕停用後焦點留在視窗，按 Esc 才有反應');
+        await page.open({ name: 'S', os: 'windows' }, '10.1');
+        assert.equal(page.spy.shown, 0, '匯入還在進行，不另開掃描');
+        assert.match(page.spy.toasts.at(-1).text, /上一批匯入還在進行/);
+        gate.resolve();
+        await sending;
+        assert.equal(page.backButton.disabled, false);
+        assert.equal(page.cancel.textContent, '取消');
+        assert.equal(page.modal.dataset.lfGuard, undefined, '下一次開精靈照常保護');
+        assert.equal(page.spy.cleared, 1, '匯入完成後關閉不再問');
+        page.closed();
+        assert.equal(page.spy.toasts.filter(t => /關閉視窗不會取消/.test(t.text)).length, 1, '完成後關閉不再提');
+    },
+    async failedImportKeepsGuardAndAllowsRetry() {
+        let failed = false;
+        const page = load({ post: async () => { if (!failed) { failed = true; throw new Error('x'); } } });
+        page.next();
+        await settle();
+        await page.submit();
+        assert.equal(page.pane(), 'groups', '失敗留在原步驟');
+        assert.deepEqual(page.spy.toasts, [{ text: '匯入沒有完成：x', tone: 'danger' }], '視窗可能已經關掉，通知要說得出是匯入');
+        assert.equal(page.spy.cleared, 0, '填好的內容還沒送成，關閉仍要問');
+        assert.equal(El.active, page.primary, '焦點還給主按鈕，按 Enter 就能再送');
+        assert.equal(page.modal.dataset.lfGuard, undefined, '已經不是送出中，恢復保護');
+        assert.equal(page.cancel.textContent, '取消');
+        assert.equal(page.backButton.disabled, false);
+        await page.submit();
+        assert.equal(page.pane(), 'done');
+    },
+    async doneLeavesOnlyOneCloseButton() {
+        const page = load();
+        page.next();
+        await settle();
+        await page.submit();
+        assert.equal(page.pane(), 'done');
+        assert.equal(page.primary.textContent, '關閉');
+        assert.equal(page.primary.disabled, false);
+        assert.ok(page.cancel.classList.contains('d-none'), '「取消」藏起來');
+        assert.ok(page.backButton.classList.contains('d-none'), '「上一步」藏起來');
+    },
     async noHostGroupsDefaultsToNewGroupNamedAfterSubnet() {
         const page = load();
         await page.render();
@@ -136,7 +335,7 @@ const cases = {
         await page.submit();
         assert.equal(page.spy.posts.length, 0, '沒選就不能完成');
         assert.match(page.spy.errors[0], /請選擇群組/);
-        assert.equal(page.select().focused, true);
+        assert.equal(El.active, page.select());
         page.select().value = 'existing:5';
         assert.deepEqual(page.collect(), [{ cidr: SUBNET.cidr, mode: 'existing', hostGroupId: 5 }]);
         page.select().value = 'skip';
@@ -150,7 +349,7 @@ const cases = {
         page.access()[0].checked = true;
         await page.submit();
         assert.deepEqual(page.spy.puts, [{ url: '/api/admin/access/8', body: { grant: [31] } }], '只送新增，不動既有授權');
-        assert.match(page.done.textContent, /已授權使用者群組「維運」/);
+        assert.match(page.done.textContent, /已授權使用者群組「維運」檢視主機群組「群組31」/, '寫出實際授權的群組');
     },
     async nothingCheckedGrantsNothing() {
         const page = load({ userGroups: USERS });
@@ -166,7 +365,99 @@ const cases = {
         page.access()[0].checked = true;
         await page.submit();
         assert.equal(page.spy.puts.length, 0);
-        assert.match(page.done.textContent, /沒有授權使用者群組「維運」：這批主機都沒有分組/);
+        assert.match(page.done.textContent, /沒有授權使用者群組「維運」：這次新增的主機都沒有分組/);
+        assert.match(page.done.textContent, /下一步：把主機加進主機群組——讓部門使用者看得到這些主機。/, '沒有分組時授權沒有對象，要先分組');
+        assert.equal(page.done.all().find(e => e.tag === 'a').href, '/sub/admin/groups#host-groups');
+        assert.deepEqual(page.spy.toasts, [{ text: '已匯入，但授權未完成', tone: 'warning', link: '/sub/admin/groups#host-groups' }], '視窗可能已經關掉，通知也要講');
+    },
+    async onlyExistingHostsLeaveGroupsAlone() {
+        const mixed = { cidr: '10.1.2.0/24', hosts: [{ ipAddress: '10.1.2.11', exists: true }, { ipAddress: '10.1.2.12' }, { ipAddress: '10.1.2.13', orphanOverlap: true }] };
+        const page = load({ hostGroups: EXISTING, userGroups: USERS, subnet: mixed, selected: ['10.1.2.11', '10.1.2.13'], assignedGroupIds: [], added: 0 });
+        page.next();
+        await settle();
+        assert.equal(page.select(), undefined, '既有與可復活的主機不給選群組');
+        assert.match(page.row().textContent, /10\.1\.2\.0\/24（2 台）只有既有主機，群組不變/);
+        assert.deepEqual(page.collect(), [{ cidr: '10.1.2.0/24', mode: 'skip' }], '仍要送出這個網段的指派');
+        assert.deepEqual(page.newHostParts(), [false, false], '沒有新主機：作業系統、分級與授權都沒有作用，不給填');
+
+        page.back();
+        page.choose(['10.1.2.11', '10.1.2.12']);
+        page.next();
+        await settle();
+        assert.deepEqual(page.newHostParts(), [true, true], '勾了新主機就要能填');
+        page.select().value = 'existing:5';
+        page.access()[0].checked = true;
+        page.back();
+        page.choose(['10.1.2.11']);
+        page.next();
+        await settle();
+        assert.equal(page.select(), undefined);
+        page.back();
+        page.choose(['10.1.2.12']);
+        page.next();
+        await settle();
+        assert.equal(page.select().value, 'existing:5', '再勾回新主機時保留先前選的群組');
+        assert.match(page.row().textContent, /（1 台）/, '沿用的列要更新台數');
+
+        page.back();
+        page.choose(['10.1.2.11']);   // 先勾了授權，又回上一步把新主機取消
+        page.next();
+        await settle();
+        assert.deepEqual(page.newHostParts(), [false, false]);
+        await page.submit();
+        assert.match(page.done.textContent, /沒有授權使用者群組「維運」：這次沒有新增主機，既有主機的群組與授權都不變。/);
+        assert.deepEqual(page.spy.toasts, [{ text: '已匯入 1 台', tone: 'success' }], '沒有新主機時本來就不動授權，不算沒做到');
+    },
+    async existingOnlyHidesNewHostPartsWhileLoadingAndOnFailure() {
+        const gate = deferred();
+        const page = load({ subnet: { cidr: SUBNET.cidr, hosts: [{ ipAddress: '10.1.2.11', exists: true }] }, accessGet: () => gate.promise });
+        page.next();
+        await settle();
+        assert.deepEqual(page.newHostParts(), [false, false], '載入中');
+        gate.reject(new Error('x'));
+        await settle();
+        assert.ok(page.retry());
+        assert.deepEqual(page.newHostParts(), [false, false], '讀取失敗');
+    },
+    async mergedHostCannotBePicked() {
+        const page = load();
+        const row = page.hostRow({ ipAddress: '10.1.2.11', hostName: 'OLD', merged: true });
+        assert.equal(row.children[0].disabled, true);
+        assert.equal(row.children[0].checked, false);
+        assert.match(row.textContent, /已併入/);
+        const fresh = page.hostRow({ ipAddress: '10.1.2.12', hostName: 'NEW' });
+        assert.equal(fresh.children[0].checked, true, '新主機照舊預設勾選');
+        assert.ok(!fresh.children[0].disabled);
+    },
+    async inactiveHostIsLabelledAndPickingItSaysSo() {
+        const hosts = [{ ipAddress: '10.1.2.11', hostName: 'OFF', exists: true, inactive: true }, { ipAddress: '10.1.2.12', hostName: 'NEW' }];
+        const page = load({ subnet: { cidr: SUBNET.cidr, hosts }, selected: ['10.1.2.12'] });
+        const row = page.hostRow(hosts[0]);
+        assert.equal(row.children[0].checked, false, '預設不勾');
+        assert.ok(!row.children[0].disabled, '可以勾');
+        assert.match(row.textContent, /停用中/);
+        page.start();
+        assert.equal(page.hint(), '已選 1 台');
+        page.choose(['10.1.2.11', '10.1.2.12']);
+        row.children[0].fire('change');
+        assert.equal(page.hint(), '已選 2 台，其中 1 台目前停用，匯入後會重新啟用');
+        const active = page.hostRow({ ipAddress: '10.1.2.13', hostName: 'ON', exists: true });
+        assert.equal('title' in active.children.at(-1), false, '徽章沒有說明時不蓋掉整列的提示');
+        assert.match(active.textContent, /已登錄/);
+        assert.doesNotMatch(active.textContent, /停用中/);
+    },
+    async secondPressOfDoubleClickIsIgnored() {
+        const page = load();
+        page.start();
+        page.press(1);
+        await settle();
+        assert.equal(page.pane(), 'groups');
+        page.press(2);
+        await settle();
+        assert.equal(page.spy.posts.length, 0, '連按的第二下不得送出');
+        page.press(0);
+        await settle();
+        assert.equal(page.spy.posts.length, 1, '鍵盤觸發（detail 為 0）照常送出');
     },
     async grantFailureSaysImportedButNotGranted() {
         const page = load({ userGroups: USERS, put: async url => { if (url.endsWith('/8')) throw new Error('x'); } });
@@ -178,7 +469,7 @@ const cases = {
         assert.match(text, /已匯入，但授權未完成：使用者群組「維運」還看不到這些主機。原因：x/, '失敗原因寫在完成畫面（請求不出 toast）');
         assert.match(text, /已授權使用者群組「網管」/);
         assert.equal(page.done.all().find(e => e.tag === 'a').href, '/sub/admin/groups#access');
-        assert.deepEqual(page.spy.toasts, [{ text: '已匯入，但授權未完成', tone: 'warning' }]);
+        assert.deepEqual(page.spy.toasts, [{ text: '已匯入，但授權未完成', tone: 'warning', link: '/sub/admin/groups#access' }]);
     }
 };
 
