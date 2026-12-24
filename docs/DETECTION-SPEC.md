@@ -173,6 +173,14 @@ Defender／RDP 這類新式 `Microsoft-Windows-*/Operational` 頻道要靠 `Even
 EntryType)` 會全面漂移、既有歷史的趨勢比對全數斷成「首次出現」。混合式讓既有日誌識別鍵零改變、
 新頻道又能讀進來。
 
+**Security 的備援讀取**（`EventLogService.ShouldRetryWithReader`）：classic API 開檔前要先讀登錄機碼
+`HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Security`，這個機碼預設只有 SYSTEM、系統管理員與
+EventLog 服務讀得到；頻道本身則對「Event Log Readers」群組開放，`EventLogReader` 只看頻道權限。
+所以 Security 以 classic API 讀取被登錄權限擋下（`SecurityException`）時，同一次掃描改用 `EventLogReader`
+再讀一次，執行站台的帳號在這個群組就讀得到；兩套都被拒才記警告。備援只限 Security 與這一種例外：
+Security 的來源名稱、類型與編號在兩套 API 相同，識別鍵不漂移，`System`／`Application` 不同。
+classic API 讀得到時不走備援，因為 `EventLogReader` 取訊息文字的時間約是 50 倍。
+
 新頻道有 **3 天暖身期**（`ChannelCoverage.WarmupDays`）：上線首日所有簽章都是「首次出現」，暖身
 期內不產生 New/Rising 告警、不升級嚴重度，避免切換日的告警風暴；規則層與關聯層不受影響（Defender
 真驗出病毒照樣拉高風險）。掃描頻道可在 Web「系統管理 > 設定 > 分析參數」頁調整，以資料庫
@@ -363,8 +371,9 @@ docs/archive/HISTORY.md #1）。
 | Service Control Manager | 7045 | 安裝新服務 — 非預期時可能是後門植入 | High |
 
 > 上表的權限/角色事件無論是「授予」還是「移除」都收錄——移除同樣值得關注
-> （可能是入侵者提權得手後清除稽核紀錄）。這些事件都需要 Security log 讀取權限；
-> 若無法以系統管理員權限執行，改用下方「權限/角色異動監控」章節的機制。
+> （可能是入侵者提權得手後清除稽核紀錄）。這些事件都需要 Security log 讀取權限
+> （執行站台的帳號在「Event Log Readers」群組即可）；讀不到時仍有 `PermissionMonitorService` 的快照比對
+> （README「權限與角色異動監控」）。
 
 #### 權限異動類別（兩來源共用的分類層）
 
@@ -564,7 +573,9 @@ mdadm／SMART／網卡）、資源（磁碟空間／OOM）、服務與排程（s
   代表該來源保留的歷史不足以涵蓋整個回補區間（較舊的事件已被系統覆蓋，不是真的沒事件）。
   這幾天的紀錄會標記 `DataIncomplete = true`，`TrendAnalyzer` 計算 14 日基準時排除這些日子，
   避免不完整的一天把基準值墊低/墊高，讓之後的正常量被誤判為異常（或反過來蓋掉真異常）。
-- **Security log 本次無法讀取**（無系統管理員權限）：紀錄標記 `SecurityLogAvailable = false`，
+  夜間分析的是昨天一整天，所以記錄檔要保留至少兩天。任一來源保留不到一天時，那台主機每天都會被標記，
+  可靠歷史湊不滿 3 天（`ChannelCoverage.WarmupDays`），整台主機（含 `System`、`Application`）都不產生 New/Rising 告警。
+- **Security log 本次無法讀取**（執行站台的帳號不在「Event Log Readers」群組）：紀錄標記 `SecurityLogAvailable = false`，
   執行輸出與風險報告會逐條列出因此停用的偵測項目（入侵跡象規則表、涉及 Security 的關聯模式、
   4624 破解得手比對、安全稽核事件總量趨勢），而不是一句「讀取失敗」帶過——讓看報告的人知道
   「沒告警 ≠ 沒問題，是沒看」。趨勢基準計算也會排除這些日子的 Security 簽章，避免權限恢復後

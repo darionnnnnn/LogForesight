@@ -199,7 +199,17 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control" /v ServicesPipeTimeout /t REG_DW
 
 ### Security log 讀取權限
 
-讀取 **Security log 需要系統管理員權限**（或以 SYSTEM 身分執行）。權限不足時該來源會略過並提示，System／Application 仍正常分析，但入侵偵測會大幅失效：暴力破解、帳號與權限異動、稽核清除、跨日入侵鏈等關聯模式都建立在 Security log 上。部署前務必確認執行帳號讀得到 Security log。
+讀不到 **Security log** 時該來源會略過並提示，System／Application 仍正常分析，但入侵偵測會大幅失效：暴力破解、帳號與權限異動、稽核清除、跨日入侵鏈等關聯模式都建立在 Security log 上。部署前務必確認執行帳號讀得到 Security log。
+
+以 SYSTEM（上面的 `sc create` 沒有指定帳號時就是）或系統管理員帳號執行時，本來就讀得到。其他帳號做這三件事，不必改用系統管理員執行，也不必改登錄機碼的權限：
+
+1. **把執行站台的帳號加入本機「Event Log Readers」群組**（用系統管理員身分開啟命令提示字元執行）：
+   - Windows 服務：`net localgroup "Event Log Readers" "<網域或電腦名稱>\<帳號>" /add`
+   - IIS，集區身分是預設的 ApplicationPoolIdentity：`net localgroup "Event Log Readers" "IIS AppPool\<集區名稱>" /add`，集區叫 `LogForesight` 就填 `IIS AppPool\LogForesight`。集區改用指定帳號時，加入的是那個帳號。
+2. **重新啟動站台服務**（IIS 為應用程式集區）。沒有重新啟動，加了群組也不會生效；IIS 仍讀不到時再執行一次 `iisreset`（同一台 IIS 上的網站都會短暫中斷）。
+3. **讓 Security log 保留至少兩天**：夜間分析的是昨天一整天。保留不到一天時，站台主機每天都標成「涵蓋不完整」、不當趨勢基準，System 與 Application 的趨勢告警也會一起停。加大上限用 `wevtutil sl Security /ms:1073741824`（1 GB，單位是位元組）。
+
+系統健康的提醒要等下次分析讀得到後才會消失；先前讀不到的日子不會自動補回來，要用「立即執行」重新分析。不分析站台自己這台時，到「系統 > 排程作業」的「排程設定」頁籤關掉「分析本機主機」，提醒就會消失。
 
 ### HTTPS（Kestrel）
 
@@ -279,7 +289,7 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control" /v ServicesPipeTimeout /t REG_DW
 1. **安裝 ASP.NET Core 10 Hosting Bundle**，裝完執行 `iisreset`。沒裝就部署會看到「HTTP Error 500.31 - Failed to load ASP.NET Core runtime」。主機不能安裝執行階段時，改用自帶執行階段的發行方式：`dotnet publish LogForesight.Web -c Release -r win-x64 --self-contained true`（IIS 仍需 ASP.NET Core Module）。.NET 8 與 .NET 10 的 Hosting Bundle 可以並存。
 2. **`dotnet publish -c Release`**：輸出會自動含 `web.config`。在 git 工作目錄內建置會自動帶 commit；從壓縮檔或複製的資料夾建置（沒有 `.git`）時，加上 `-p:SourceRevisionId=<commit>`（取自 `git rev-parse --short HEAD`），例如 `dotnet publish LogForesight.Web -c Release -p:SourceRevisionId=1de4ef36`。部署後到「設定 > 系統健康」核對版本（顯示「建置時未取得版本識別」就分不出部署了哪一版）。
 3. **IIS 管理員**：在網站底下「新增應用程式」，別名填 `LogForesight`、實體路徑指向發行目錄。
-4. **應用程式集區**設為「無受控程式碼」，身分要能讀寫 `Storage:DataRoot`（含 `keys\`）與 `logs\`。
+4. **應用程式集區**設為「無受控程式碼」，身分要能讀寫 `Storage:DataRoot`（含 `keys\`）與 `logs\`。要分析這台主機的 Security log，另外把 `IIS AppPool\<集區名稱>` 加入「Event Log Readers」群組，見「[Security log 讀取權限](#security-log-讀取權限)」。
 5. **應用程式集區必須常駐**：排程、AI 分析、PRTG 快照都跑在站台行程裡，IIS 預設閒置 20 分鐘就回收，夜間沒人開頁面時排程窗口會整段錯過。
    - 應用程式集區「進階設定」：**啟動模式＝AlwaysRunning**、**閒置逾時（分鐘）＝0**、**定期回收的固定時間間隔＝0**（需要回收時改設白天的特定時間）。
    - 應用程式「進階設定」：**預先載入已啟用＝True**（需安裝「應用程式初始化」IIS 功能）。
@@ -555,7 +565,7 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 
 除了 Security log 事件規則，`PermissionMonitorService` 另外**直接比對當前狀態與上次的快照**來監控權限異動。每次執行都做一次，反映執行當下的狀態，與歷史回補無關。
 
-**為什麼不能只靠 Security log**：權限與角色事件需要「物件存取稽核」原則正確配置，讀取 Security log 本身也需要系統管理員權限。直接比對快照不依賴稽核原則，讀取資料夾 ACL 與群組成員也只需要該資料夾的讀取權限。兩者互補：都可用時雙重確認，只有一者可用時仍有基本防護。
+**為什麼不能只靠 Security log**：權限與角色事件需要「物件存取稽核」原則正確配置，讀取 Security log 本身也要先給執行帳號讀取權（見「[Security log 讀取權限](#security-log-讀取權限)」）。直接比對快照不依賴稽核原則，讀取資料夾 ACL 與群組成員也只需要該資料夾的讀取權限。兩者互補：都可用時雙重確認，只有一者可用時仍有基本防護。
 
 **監控範圍**：
 

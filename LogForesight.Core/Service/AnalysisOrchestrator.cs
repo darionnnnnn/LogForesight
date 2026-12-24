@@ -1127,7 +1127,7 @@ public class AnalysisOrchestrator
                     }
                     else if (scanResult.SecurityAvailable == false)
                     {
-                        console.WriteLine("  ⚠ Security log 本次無法讀取（需系統管理員權限），入侵跡象相關偵測將標記為未檢查。");
+                        console.WriteLine("  ⚠ Security log 本次無法讀取（執行站台的帳號需加入「Event Log Readers」群組並重新啟動站台服務），入侵跡象相關偵測將標記為未檢查。");
                     }
 
                     var missingChannels = scanResult.ChannelsMissing.Where(c => !c.Equals("Security", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1138,7 +1138,7 @@ public class AnalysisOrchestrator
                     var deniedChannels = scanResult.PlatformUnsupported ? new List<string>() : scanResult.ChannelsDenied.Where(c => !c.Equals("Security", StringComparison.OrdinalIgnoreCase)).ToList();
                     if (deniedChannels.Count > 0)
                     {
-                        console.WriteLine($"  ⚠ 下列頻道存取被拒（需系統管理員權限，屬偵測盲區）：{string.Join("、", deniedChannels)}");
+                        console.WriteLine($"  ⚠ 下列頻道存取被拒（執行站台的帳號需加入「Event Log Readers」群組並重新啟動站台服務，屬偵測盲區）：{string.Join("、", deniedChannels)}");
                     }
                 }
 

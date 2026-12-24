@@ -33,12 +33,13 @@ public static class HealthAttentionKeys
     public const string AiUnreachable = "aiUnreachable";
     public const string DispatchReadiness = "dispatchReadiness";
     public const string SiteDowntime = "siteDowntime";
+    public const string SecurityLog = "securityLog";
 
     public static readonly IReadOnlyList<string> All = new[]
     {
         Storage, SlowQueries, FirstSeen, Freshness, PrtgSnapshot, Memory, Crypto,
         Migration, PrtgFreshness, HostDayRecovery, LastRun, MailSuspended, Retention, PrtgSensorsEmpty, PrtgDevicesPurged,
-        CertificateTrust, OutboxDropped, AiUnreachable, DispatchReadiness, SiteDowntime
+        CertificateTrust, OutboxDropped, AiUnreachable, DispatchReadiness, SiteDowntime, SecurityLog
     };
 }
 
@@ -101,6 +102,9 @@ public sealed class HealthAttentionInput
 
     /// <summary>近 24 小時站台停機合計分鐘數（<see cref="SiteContinuity.DowntimeMinutes"/>）；沒有紀錄為 0</summary>
     public int SiteDowntimeMinutes24h { get; init; }
+
+    /// <summary>站台主機最近一個本機資料日讀不到 Security 記錄檔時的該日（<see cref="LocalSecurityLogCheck"/>）；讀得到或不適用為 null</summary>
+    public DateTime? SecurityLogUnreadableDate { get; init; }
 }
 
 /// <summary>
@@ -209,6 +213,12 @@ public static class HealthAttention
 
         if (input.SiteDowntimeMinutes24h >= SiteContinuity.AlertMinutes)
             Add(HealthAttentionKeys.SiteDowntime, SiteContinuity.AlertText(input.SiteDowntimeMinutes24h));
+
+        if (input.SecurityLogUnreadableDate is { } unreadable)
+            Add(HealthAttentionKeys.SecurityLog,
+                $"站台主機讀不到 Security 記錄檔，登入與權限類事件沒有分析（最近一次 {unreadable.ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture)}）；" +
+                "請把執行站台的帳號加入「Event Log Readers」群組，並重新啟動站台服務（IIS 為應用程式集區）；下次分析讀得到後，這則提醒才會消失。" +
+                "不分析這台時，到排程設定關掉「分析本機主機」。");
 
         return reasons;
     }

@@ -88,6 +88,20 @@ public class DispatchReadinessSiteTests
     }
 
     [Fact]
+    public void F89_健康服務與執行總表都接上Security判定()
+    {
+        using var site = new ScenarioSite();
+        using var scope = site.Services.CreateScope();
+        static object? Field(object target) => target.GetType()
+            .GetField("_securityLog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(target);
+
+        var check = site.Get<LocalSecurityLogCheck>();
+
+        Assert.Same(check, Field(site.Get<HealthService>()));
+        Assert.Same(check, Field(scope.ServiceProvider.GetRequiredService<RunMonitorService>()));
+    }
+
+    [Fact]
     public async Task 群組預覽端點_管理員可呼叫且回傳摘要()
     {
         using var site = new ScenarioSite();

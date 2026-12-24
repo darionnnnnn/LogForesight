@@ -62,6 +62,7 @@ public class HealthAttentionTests
             DispatchReadinessFailures = new[] { "自動派工開關沒有開，夜間分析後不會自動派單。" }
         }, "派工就緒：自動派工開關沒有開"),
         [HealthAttentionKeys.SiteDowntime] = (new() { SiteDowntimeMinutes24h = 45 }, "停止執行合計 45 分鐘"),
+        [HealthAttentionKeys.SecurityLog] = (new() { SecurityLogUnreadableDate = new DateTime(2026, 11, 3) }, "讀不到 Security 記錄檔"),
     };
 
     public static IEnumerable<object[]> AllKeys() => HealthAttentionKeys.All.Select(k => new object[] { k });

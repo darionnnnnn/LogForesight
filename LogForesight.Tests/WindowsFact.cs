@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -20,6 +23,28 @@ public sealed class WindowsFactAttribute : FactAttribute
     public WindowsFactAttribute()
     {
         Skip = WindowsPlatform.SkipReason(OperatingSystem.IsWindows());
+    }
+}
+
+/// <summary>要以傳統 API 讀得到 Security 記錄檔（系統管理員）才執行；讀不到就略過並說明，不當成通過。</summary>
+public sealed class SecurityLogFactAttribute : FactAttribute
+{
+    public SecurityLogFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = WindowsPlatform.SkipText;
+            return;
+        }
+        try
+        {
+            using var log = new EventLog("Security");
+            _ = log.Entries.Count;
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
+        {
+            Skip = "目前的帳號以傳統 API 讀不到 Security 記錄檔（要用系統管理員執行），無法比對兩套 API";
+        }
     }
 }
 

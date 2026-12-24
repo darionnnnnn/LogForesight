@@ -1484,7 +1484,7 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
             .Select(r => new
             {
                 r.HostId, r.HostName, r.RecordDate, r.RiskLevel, r.AiAnalyzed, r.AiPending,
-                r.AiDegradedAttempts, r.DetailPruned, r.LogSource
+                r.AiDegradedAttempts, r.DetailPruned, r.LogSource, r.SecurityLogAvailable
             })
             .ToList();
 
@@ -1494,6 +1494,7 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
             Host = r.HostName,
             Date = r.RecordDate,
             RiskLevel = r.RiskLevel,
+            SecurityLogAvailable = r.SecurityLogAvailable,
             AiAnalyzed = r.AiAnalyzed,
             AiPending = r.AiPending,
             AiDegradedAttempts = r.AiDegradedAttempts,

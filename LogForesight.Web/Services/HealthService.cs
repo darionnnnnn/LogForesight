@@ -38,6 +38,7 @@ public class HealthService
     private readonly IAiProbeService? _aiProbe;
     private readonly DispatchReadinessService? _readiness;
     private readonly AiQuestionQueue? _aiQuestions;
+    private readonly LocalSecurityLogCheck? _securityLog;
 
     /// <summary>目前行程的啟動時刻（本地時間）；行程內不變</summary>
     internal static readonly DateTime ProcessStartedAt = System.Diagnostics.Process.GetCurrentProcess().StartTime;
@@ -55,9 +56,11 @@ public class HealthService
         TimeProvider? clock = null,
         IAiProbeService? aiProbe = null,
         DispatchReadinessService? readiness = null,
-        AiQuestionQueue? aiQuestions = null)
+        AiQuestionQueue? aiQuestions = null,
+        LocalSecurityLogCheck? securityLog = null)
     {
         _aiQuestions = aiQuestions;
+        _securityLog = securityLog;
         _readiness = readiness;
         _aiProbe = aiProbe;
         _clock = clock ?? TimeProvider.System;
@@ -237,6 +240,7 @@ public class HealthService
         var reasons = HealthAttention.Evaluate(new HealthAttentionInput
         {
             SiteDowntimeMinutes24h = siteContinuity.DowntimeMinutes24h,
+            SecurityLogUnreadableDate = _securityLog?.LatestUnreadable(_clock.LocalNow().Date),
             DispatchReadinessFailures = dispatchReadiness?.Items.Where(i => !i.Passed && !DispatchReadinessService.NotInHealthStatusIds.Contains(i.Id)).Select(i => i.Detail).ToList()
                                         ?? new List<string>(),
             InvalidMailSchedules = InvalidMailSchedules(healthSettings),

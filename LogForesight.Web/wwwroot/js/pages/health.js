@@ -57,7 +57,7 @@ async function loadHealth() {
     renderHealthOverall(detail);
     renderBuildInfo(detail);
     renderDispatchReadiness(detail.dispatchReadiness);
-    renderFreshness(detail.scheduleFreshness);
+    renderFreshness(detail.scheduleFreshness, detail.statusReasons);
     renderPrtgSnapshotHealth(detail.prtgSnapshot);
     renderSiteContinuity(detail.siteContinuity, detail.statusReasons);
     renderSlowQueries(detail.topSlowOperations);
@@ -329,7 +329,7 @@ function loginThrottleClearButton(key) {
 }
 
 /** 排程資料新鮮度：啟用狀態、最近一次成功、狀態徽章；過期且未確認時露出確認靜音列 */
-function renderFreshness(freshness) {
+function renderFreshness(freshness, reasons) {
     const host = document.getElementById('health-freshness');
     const ackRow = document.getElementById('health-ack-row');
     if (!host) return;
@@ -354,6 +354,13 @@ function renderFreshness(freshness) {
         line('最近一次成功更新', f.lastSuccessAt ? formatDateTime(f.lastSuccessAt) : '近 14 天沒有成功紀錄'),
         line('狀態', badge)
     );
+    // 排程照跑、但站台主機的 Security 記錄檔讀不到：判定在後端，這裡只顯示那一句
+    const unreadable = (reasons ?? []).find(r => r.key === 'securityLog');
+    if (unreadable) {
+        const note = statusNote('warning', unreadable.text);
+        note.classList.add('mb-2');
+        host.prepend(note);
+    }
 
     const needAck = !!f.stale && !f.acked;
     ackRow?.classList.toggle('d-none', !needAck);
