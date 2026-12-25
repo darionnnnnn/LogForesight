@@ -1221,6 +1221,9 @@ a.lf-badge:hover { text-decoration: underline; }
     transition: background-color var(--lf-transition), border-color var(--lf-transition), color var(--lf-transition);
 }
 
+/* 技術值晶片（出現日）是短值：整段不斷行，否則窄表格裡日期會逐字直排 */
+.lf-chip.lf-mono { white-space: nowrap; }
+
 .lf-chip:hover { border-color: var(--lf-primary-hover); color: var(--lf-primary-text); }
 
 /* 鍵盤焦點（體檢 H6）：chip 是全站最主要的篩選元件（問題查詢、主機、規則、使用者、

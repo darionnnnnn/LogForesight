@@ -79,6 +79,39 @@ public class AiStateUiTests
         Assert.True(match.Success, "format.js 找不到 AI_DEGRADED_MAX_ATTEMPTS");
         Assert.Equal(AiDegradation.MaxAttempts, int.Parse(match.Groups[1].Value));
     }
+
+    /// <summary>
+    /// 主機日標題與 AI 原判讀是模型寫的，會帶粗體標記與 LaTeX：顯示、滑過提示與 CSV 都只能經 markdown-lite 的兩個出口。
+    /// 只判斷「有沒有值」不算顯示
+    /// </summary>
+    private static readonly Regex RawAiHeadline = new(
+        @"(?<!aiPlainText\()(?<!renderAiInline\(\w+, )(?<![\w.])(?<!!)[\w.]+\.(?:headline|latestHeadline|originalHeadline|originalSummary)\b(?!\s*(?:\?(?!\?)|&&|\|\||\)\s*\{))",
+        RegexOptions.Compiled);
+
+    private static string WithoutComments(string js) => Regex.Replace(js, @"/\*[\s\S]*?\*/|//[^\n]*", "");
+
+    [Fact]
+    public void AI標題只經markdown_lite的出口顯示()
+    {
+        var pages = Directory.GetFiles(Path.Combine(JsRoot(), "pages"), "*.js", SearchOption.AllDirectories);
+        var raw = pages.SelectMany(file => RawAiHeadline.Matches(WithoutComments(File.ReadAllText(file)))
+            .Select(m => $"{Path.GetFileName(file)}：{m.Value}")).ToList();
+
+        Assert.True(raw.Count == 0, "AI 寫的標題要經 aiPlainText 或 renderAiInline：" + string.Join("、", raw));
+        Assert.True(pages.Sum(file => Regex.Matches(File.ReadAllText(file), @"aiPlainText\(\w").Count) >= 9, "出口沒有人用，守門等於空的");
+    }
+
+    [Theory]
+    [InlineData("cell.textContent = record.headline;", true)]
+    [InlineData("cell.title = `${day.date}${day.headline ? '｜' + day.headline : ''}`;", true)]
+    [InlineData("const rows = hosts.map(h => [h.latestHeadline]);", true)]
+    [InlineData("quote(item.latestHeadline ?? '')", true)]
+    [InlineData("renderAiInline(headline, detail.headline);", false)]
+    [InlineData("cell.title = day.headline ? '｜' + aiPlainText(day.headline) : '';", false)]
+    [InlineData("if (!detail.headline && !brief) return null;", false)]
+    [InlineData("} else if (record.aiAnalyzed && record.headline) {", false)]
+    public void AI標題守門的判準抓得到直接顯示(string line, bool caught) =>
+        Assert.Equal(caught, RawAiHeadline.IsMatch(line));
 }
 
 /// <summary>AI 摘要狀態行為：載入 production 的 format.js／records.js／record-detail.js 函式，以替身 DOM 驅動。</summary>

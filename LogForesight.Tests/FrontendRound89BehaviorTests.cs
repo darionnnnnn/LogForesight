@@ -28,7 +28,10 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("usersCreateWaitsForOptions")]
     [InlineData("groupsCreateWaitsForOptions")]
     [InlineData("issueOwnersCreateWaitsForOptions")]
-    public void 四頁新增鈕等選項載好(string caseName) => Run("form-options-ready.behavior.mjs", caseName);
+    [InlineData("usersSearchKeepsRetryUntilLoaded")]
+    [InlineData("rulesSearchKeepsRetryUntilLoaded")]
+    [InlineData("netiqOptionsSaveWaitsForOptions")]
+    public void 選項與設定載好才能新增或儲存(string caseName) => Run("form-options-ready.behavior.mjs", caseName);
 
     [NodeTheory]
     [InlineData("newHostSendsIsNewAndSkipsEmptyLists")]
@@ -49,6 +52,11 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("tickedOwnersAreConfirmedToo")]
     [InlineData("rejectedNewRuleReloadsAndOffersToOpen")]
     [InlineData("earlierSaveLeavesLaterWindowAlone")]
+    [InlineData("earlierNewSaveLeavesLaterNewWindowAlone")]
+    [InlineData("editingWhileSavingKeepsSaveDisabled")]
+    [InlineData("earlierClearedConclusionLeavesLaterWindowAlone")]
+    [InlineData("noticeRedrawKeepsFocusInTheForm")]
+    [InlineData("failedSaveRechecksTheIssueChosenMeanwhile")]
     [InlineData("manualSummaryNeverSaysUndefined")]
     [InlineData("inactiveOwnerStaysUnlessUnchecked")]
     public void 問題負責表單送出的內容(string caseName) => Run("issue-owner-form.behavior.mjs", caseName);

@@ -45,6 +45,7 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         if (!registry.has(id)) {
             const el = document.createElement('div');
             el.id = id;
+            dom.body.appendChild(el);   // 真的頁面裡每個元素都有父節點，頁面會用 before() 插兄弟節點
             registry.set(id, el);
         }
         return registry.get(id);
@@ -110,9 +111,10 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
                 return line;
             }));
         },
-        renderPageHeader: (_container, { actions }) => { for (const action of actions) registry.set(action.id, action); },
+        renderPageHeader: (_container, { actions = [] }) => { for (const action of actions) registry.set(action.id, action); },
         loadPageSize: () => 25,
         sortRows: rows => rows,
+        collapsibleText: node => node,
         createPageSelection: () => ({
             selected: new Map(), renderBar: () => { },
             selectAllHeaderCheckbox: () => document.createElement('input'), rowCheckboxCell: () => document.createElement('input')
@@ -122,18 +124,21 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
     };
 
     let source = read('pages', file);
-    const imported = [...source.matchAll(IMPORT)].flatMap(m => m[1].split(',').map(x => x.trim()).filter(Boolean));
+    // `a as b`：以 a 找替身，在頁面裡叫 b
+    const imported = [...source.matchAll(IMPORT)].flatMap(m => m[1].split(',').map(x => x.trim()).filter(Boolean))
+        .map(x => x.split(/\s+as\s+/));
     source = source.replace(IMPORT, '').replace(/^export /gm, '');
     assert(!/^import\b/m.test(source), `${file} 還有沒處理到的 import`);
-    const values = imported.map(name => (name in defaults ? defaults[name] : () => { }));
+    const values = imported.map(([name]) => (name in defaults ? defaults[name] : () => { }));
 
     class Modal {
         constructor(el) { this.el = el; }
         show() { env.shown.push(this.el.id); }
         hide() { env.hidden.push(this.el.id); }
     }
-    new Function(...imported, 'document', 'location', 'bootstrap', source)(
-        ...values, document, { search: '', hash: '', pathname: '/', href: '' }, { Modal });
+    const names = imported.map(([name, alias = name]) => alias);
+    new Function(...names, 'document', 'window', 'location', 'bootstrap', source)(
+        ...values, document, { addEventListener() { } }, { search: '', hash: '', pathname: '/', href: '' }, { Modal, Collapse: Modal });
 
     env.el = element;
     env.click = id => { element(id).click(); };

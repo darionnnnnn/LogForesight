@@ -523,5 +523,11 @@ metadataProbeCopyButton.addEventListener('click', async () => {
 });
 
 guardLoad(sentinelListContainer, loadSentinels);
-loadOptions();
+// 讀到之後才能儲存：讀不到時欄位是空的，存下去會清掉信任的憑證指紋
+const optionsLoadState = document.getElementById('netiq-options-state');
+guardLoad(optionsLoadState, async () => {
+    await loadOptions();
+    optionsLoadState.replaceChildren();
+    document.getElementById('netiq-options-save').disabled = false;
+});
 refreshProbeStatus();

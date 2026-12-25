@@ -276,3 +276,10 @@ export function renderAiText(container, text, { badge, badgeClassName = 'lf-badg
 export function renderAiInline(target, text) {
     appendInline(target, (text ?? '').replace(/\s*\n\s*/g, ' '));
 }
+
+/** 純文字版：只放得下字串的地方（清單欄、滑過提示、CSV）用。規則和畫面同一份，粗體與行內代碼只留文字 */
+export function aiPlainText(text) {
+    const box = document.createElement('span');
+    renderAiInline(box, text);
+    return box.textContent;
+}

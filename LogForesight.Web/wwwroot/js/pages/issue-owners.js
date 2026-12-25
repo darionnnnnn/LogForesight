@@ -181,7 +181,7 @@ async function loadMuteActions(rule, container) {
     try {
         const rows = await api.get(`/api/admin/issue-owners/${encodeURIComponent(rule.sourceName)}/${rule.eventId}/mute-history`, { silent: true });
         const heading = document.createElement('p');
-        heading.className = 'lf-text-title mt-3';
+        heading.className = 'lf-text-label mb-2';
         heading.textContent = '最近 10 筆靜音操作（保留期間內）';
         const table = document.createElement('div');
         container.replaceChildren(heading, table);
@@ -308,6 +308,9 @@ async function removeMute(rule) {
 
 document.getElementById('issue-owner-new').addEventListener('click', () => openModal(null));
 
+// 每次換內容都是新的物件：儲存中關掉、改開別的時，前一次存完不能去動後來的視窗（兩次都是「新增」時 editingRule 分不出來）
+let opened = {};
+
 function openModal(rule) {
     fillForm(rule);
     modal.show();
@@ -315,6 +318,7 @@ function openModal(rule) {
 
 /** 把視窗內容換成「新增」（rule 為 null）或某一筆的編輯內容；不開關視窗 */
 function fillForm(rule) {
+    opened = {};
     editingRule = rule;
     document.getElementById('issue-owner-modal-title').textContent = rule ? '編輯問題設定' : '新增問題設定';
 
@@ -390,11 +394,12 @@ conclusionClearButton.addEventListener('click', async () => {
     });
     if (!confirmed) return;
 
+    const mine = opened;
     try {
         await api.delete(`/api/admin/issue-owners/${encodeURIComponent(editingRule.sourceName)}/${editingRule.eventId}/conclusion`);
         toast('已解除機房結論', 'success');
         await guardLoad(listContainer, load);
-        modal.hide();
+        if (opened === mine) modal.hide();
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -431,11 +436,16 @@ function renderSelectedSummary() {
 const checkedOwnerIds = () =>
     Array.from(document.querySelectorAll('#issue-owner-users input:checked')).map(i => Number(i.value));
 
-/** 新增時指到已經有設定的問題：不給儲存（會蓋掉原本的內容），改請使用者開啟那一筆 */
+/**
+ * 新增時指到已經有設定的問題：不給儲存（會蓋掉原本的內容），改請使用者開啟那一筆。
+ * 重畫會換掉按鈕：焦點原本在這一列時要接到新的按鈕，掉到頁面上 Esc 就沒有反應
+ */
 function renderExistingNotice() {
+    const focused = existingNotice.contains(document.activeElement);
     const { sourceName, eventId, valid } = selectedIssue();
     const rule = !editingRule && valid ? rules.find(r => matchesIssue({ sourceName, eventId }, r)) : undefined;
-    document.getElementById('issue-owner-save').disabled = !!rule;
+    const saveButton = document.getElementById('issue-owner-save');
+    saveButton.disabled = !!rule || saveButton.dataset.lfBusy === '1';   // 儲存中改欄位，不能把送出中的按鈕放開
     existingNotice.classList.toggle('d-none', !rule);
     if (!rule) {
         existingNotice.replaceChildren();
@@ -453,8 +463,8 @@ function renderExistingNotice() {
                 open();
                 return;
             }
-            // 就地確認，不在視窗上再疊一個視窗。剛按的按鈕會被換掉，焦點要接到新的按鈕，否則 Esc 沒有反應
-            const cancel = button('取消', { className: 'ms-2', onClick: () => renderExistingNotice()?.focus() });
+            // 就地確認，不在視窗上再疊一個視窗
+            const cancel = button('取消', { className: 'ms-2', onClick: renderExistingNotice });
             existingNotice.replaceChildren(
                 statusNote('warning', '剛輸入的內容不會保留。'),
                 button('仍要開啟', { onClick: open }),
@@ -463,7 +473,7 @@ function renderExistingNotice() {
         }
     });
     existingNotice.replaceChildren(statusNote('info', '這個問題已有設定。'), openButton);
-    return openButton;
+    if (focused) openButton.focus();
 }
 
 picker.addEventListener('change', renderSelectedSummary);
@@ -527,9 +537,9 @@ form.addEventListener('submit', async event => {
 
     const saveButton = document.getElementById('issue-owner-save');
     const restore = withBusy(saveButton, '儲存中');
-    const mine = editingRule;
-    const isNew = !mine;
-    let rejected = false;
+    const mine = opened;
+    const isNew = !editingRule;
+    let saved = false;
     try {
         await api.put('/api/admin/issue-owners', {
             sourceName,
@@ -539,18 +549,18 @@ form.addEventListener('submit', async event => {
             isNew
         });
         if (conclusion) await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, conclusion);
+        saved = true;
         toast('已儲存問題設定', 'success');
-        if (editingRule === mine) modal.hide();
+        if (opened === mine) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        // 錯誤已由 api.js 顯示
-        rejected = isNew && error?.status === 400;
-        // 多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
-        if (rejected) await guardLoad(listContainer, load);
+        // 錯誤已由 api.js 顯示。多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
+        if (isNew && error?.status === 400) await guardLoad(listContainer, load);
     } finally {
         restore();
     }
-    if (rejected) renderExistingNotice();   // 放在 restore 之後：restore 會把儲存鈕重新啟用
+    // restore 會把儲存鈕重新啟用：視窗還留著（沒存成功，或已改開別的）時，要重新判斷目前選的問題能不能存
+    if (!saved || opened !== mine) renderExistingNotice();
 });
 
 async function removeRule(rule) {

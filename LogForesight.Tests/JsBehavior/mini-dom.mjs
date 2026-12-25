@@ -93,6 +93,7 @@ class FakeNode {
         return index > 0 ? siblings[index - 1] : null;
     }
     get parentNode() { return this._parent ?? null; }
+    contains(node) { for (let n = node; n; n = n._parent) if (n === this) return true; return false; }
     get previousSibling() { return this.previousElementSibling; }
     insertAdjacentElement(position, el) {
         if (position === 'afterend') this.after(el);

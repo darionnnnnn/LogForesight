@@ -128,6 +128,19 @@ public sealed class LocalSecurityLogCheckTests : IDisposable
         Assert.Single(SecurityReasons());
     }
 
+    /// <summary>管理員把 Security 從掃描頻道拿掉後，那一天的紀錄沒有這一欄：已經不分析它了，提醒不該再掛 30 天</summary>
+    [Fact]
+    public void 較新的本機日沒有掃Security時不再提醒_執行總表照舊標讀不到的那天()
+    {
+        var host = AddSite();
+        AddRecord(host, Day(3), available: false);
+        AddRecord(host, Day(2), available: null);
+
+        Assert.Empty(SecurityReasons());
+        Assert.True(Check().Read(Day(5), Day(0)).IsUnreadable(host.HostId, Day(3)));
+        Assert.False(Check().Read(Day(5), Day(0)).IsUnreadable(host.HostId, Day(2)));
+    }
+
     [Theory]
     [InlineData(30, 1)]
     [InlineData(31, 0)]

@@ -64,7 +64,7 @@ public sealed class LocalSecurityLogCheck
                 From = from, To = to,
                 Hosts = new List<HostKey> { new() { HostId = host.HostId, HostName = host.HostName } }
             })
-            .Where(r => r.LogSource is AnalysisLogSource.Local or AnalysisLogSource.Unknown && r.SecurityLogAvailable.HasValue)
+            .Where(r => r.LogSource is AnalysisLogSource.Local or AnalysisLogSource.Unknown)
             .ToList();
         if (records.Count == 0) return SiteSecurityLogState.None;
 

@@ -532,7 +532,17 @@ async function wizardSubmitImport() {
         access = await grantImportedGroups(userGroups, result.assignedGroupIds);
     } catch (error) {
         // 視窗可能已經關掉：通知要說得出是匯入沒有完成，不能只有原因
-        toast(`匯入沒有完成：${error.message}`, 'danger', 12000);
+        const noAnswer = error.status === 0 || error.status >= 502;   // 斷線、代理逾時：伺服器可能已經匯完，不能說沒有完成
+        if (noAnswer) {
+            // 同樣的內容再送一次，伺服器回上一次的結果，授權也接著做；視窗已經關掉就沒有東西可以再送
+            const open = document.getElementById('netiq-wizard-modal').classList.contains('show');
+            toast('沒有收到匯入結果，主機可能已經匯入。' + (open
+                ? '請再按一次「完成匯入」確認，不會重複匯入。'
+                : `重新掃描就看得到哪些已經登錄。${userGroups.length > 0 ? '勾選的使用者群組還沒有授權。' : ''}`), 'warning', 12000);
+            guardLoad(document.getElementById('netiq-import-logs'), loadImportLogs);
+        } else {
+            toast(`匯入沒有完成：${error.message}`, 'danger', 12000);
+        }
         return;
     } finally {
         restore();

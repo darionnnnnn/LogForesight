@@ -14,7 +14,7 @@ import { initHandlingPanel, refreshSelection, derivedStatusLabel, derivedStatusS
 import { createSideRail } from '../core/side-rail.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { issueFocus } from './issue-focus.js';
-import { renderAiText, renderAiInline } from '../core/markdown-lite.js';
+import { renderAiText, renderAiInline, aiPlainText } from '../core/markdown-lite.js';
 import { metaLine, disclosure, statusNote } from '../core/elements.js';
 import { reportCard } from '../core/report-view.js';
 import { statusesWhere, statusVariant } from '../core/handling-statuses.js';
@@ -587,7 +587,7 @@ function renderHeader(detail) {
         history.appendChild(label);
         const oldText = document.createElement('p');
         oldText.className = 'lf-text-meta';
-        oldText.textContent = [detail.riskReview.originalHeadline, detail.riskReview.originalSummary].filter(Boolean).join('；');
+        oldText.textContent = [aiPlainText(detail.riskReview.originalHeadline), aiPlainText(detail.riskReview.originalSummary)].filter(Boolean).join('；');
         history.appendChild(oldText);
         body.appendChild(history);
     }

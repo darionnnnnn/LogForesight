@@ -557,6 +557,10 @@ async function submitBatch(groupIds, active, saveButton) {
 }
 
 newUserButton.addEventListener('click', () => openModal(null));
-searchInput.addEventListener('input', () => { page = 1; render(); });
+searchInput.addEventListener('input', () => {
+    page = 1;
+    // 還沒載好（或載入失敗）就重畫，會把「重試」換成「尚無使用者」；載好時 load 會照目前的關鍵字畫
+    if (!newUserButton.disabled) render();
+});
 
 guardLoad(listContainer, load);

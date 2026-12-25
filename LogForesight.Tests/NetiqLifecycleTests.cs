@@ -296,18 +296,116 @@ public class NetiqDiscoveryServiceTests
         Assert.Equal(1, log.AddedCount);
     }
 
-    /// <summary>token 用過即丟——避免使用者連按兩次「匯入」把同一批主機重複套用（雖然 Upsert 本身冪等，
-    /// 但已用過的 token 理應失效，行為要跟「請重新掃描」一致，不能悄悄再套用一次）</summary>
+    /// <summary>
+    /// 一批掃描結果只套用一次。回應在半路遺失時，瀏覽器會自動重送、使用者也會再按一次：
+    /// 相同內容回上一次的結果（授權靠它的群組清單接下去），不同內容擋下；兩者都不再套用、也不多記一筆
+    /// </summary>
     [Fact]
-    public async System.Threading.Tasks.Task 匯入_同一個token不能重複套用()
+    public async System.Threading.Tasks.Task 匯入_同一批掃描結果只套用一次_重送相同內容回上一次的結果()
+    {
+        var svc = Create(new FakeClient(("SRV-A", "10.1.2.50"), ("SRV-B", "10.1.2.51")), Discoverable("S1"));
+        var scan = await svc.ScanAsync("S1", AnySubnet, default);
+        NetiqImportRequest Request(params string[] ips) => new()
+        {
+            Token = scan.Token,
+            SelectedIps = ips.ToList(),
+            GroupAssignments = new() { new NetiqSubnetGroupAssignment { Cidr = "10.1.2.0/24", Mode = "new", NewGroupName = "機房A" } }
+        };
+
+        var first = svc.Import(Request("10.1.2.50"));
+        var again = svc.Import(Request("10.1.2.50"));
+        var other = Assert.Throws<DomainException>(() => svc.Import(Request("10.1.2.50", "10.1.2.51")));
+
+        Assert.Equal((1, 0, 1), (again.Added, again.Updated, again.ImportedCount));
+        Assert.Equal(first.AssignedGroupIds, again.AssignedGroupIds);
+        Assert.Single(again.AssignedGroupIds);
+        Assert.Contains("已經匯入過", other.Message);
+        Assert.Null(_hosts.FindByName("10.1.2.51"));
+        Assert.Single(_importLogs.Entries);
+    }
+
+    /// <summary>被拒絕的匯入不算用掉：補齊後同一批掃描結果可以再送</summary>
+    [Fact]
+    public async System.Threading.Tasks.Task 匯入_被拒絕後補齊可以再送()
     {
         var svc = Create(new FakeClient(("SRV-A", "10.1.2.50")), Discoverable("S1"));
         var scan = await svc.ScanAsync("S1", AnySubnet, default);
-        var request = new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() };
 
-        svc.Import(request);
+        Assert.Throws<DomainException>(() => svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" } }));
+        var result = svc.Import(new NetiqImportRequest { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() });
 
-        Assert.Throws<DomainException>(() => svc.Import(request));
+        Assert.Equal(1, result.Added);
+    }
+
+    /// <summary>重送只認整份內容：同一批 IP 改了群組也是不同內容，不能默默回上一次的結果</summary>
+    [Fact]
+    public async System.Threading.Tasks.Task 匯入_同一批IP改了群組再送_擋下()
+    {
+        var svc = Create(new FakeClient(("SRV-A", "10.1.2.50")), Discoverable("S1"));
+        var scan = await svc.ScanAsync("S1", AnySubnet, default);
+        NetiqImportRequest Request(string mode) => new()
+        {
+            Token = scan.Token,
+            SelectedIps = new() { "10.1.2.50" },
+            GroupAssignments = new() { new NetiqSubnetGroupAssignment { Cidr = "10.1.2.0/24", Mode = mode, NewGroupName = "機房A" } }
+        };
+        svc.Import(Request("new"));
+
+        var ex = Assert.Throws<DomainException>(() => svc.Import(Request("skip")));
+
+        Assert.Contains("已經匯入過", ex.Message);
+    }
+
+    /// <summary>
+    /// 紀錄寫不進去時使用者會再按一次：要拿到這次真正的結果。重新套用的話，剛新增的主機會變成既有主機，勾選的授權就沒有對象
+    /// </summary>
+    [Fact]
+    public async System.Threading.Tasks.Task 匯入_紀錄寫入失敗後重送_回原本的結果()
+    {
+        var svc = new NetiqDiscoveryService(
+            new FakeNetiqServerCatalog(Discoverable("S1")), new FakeClient(("SRV-A", "10.1.2.50")), _hosts, _hostGroups, _sentinels,
+            new FailingImportLogStore(), new FakeCurrentUser(), _audit, TestPermissionStamps.Shared);
+        var scan = await svc.ScanAsync("S1", AnySubnet, default);
+        NetiqImportRequest Request() => new()
+        {
+            Token = scan.Token,
+            SelectedIps = new() { "10.1.2.50" },
+            GroupAssignments = new() { new NetiqSubnetGroupAssignment { Cidr = "10.1.2.0/24", Mode = "new", NewGroupName = "機房A" } }
+        };
+
+        Assert.Throws<InvalidOperationException>(() => svc.Import(Request()));
+        var again = svc.Import(Request());
+
+        Assert.Equal((1, 0), (again.Added, again.Updated));
+        Assert.Single(again.AssignedGroupIds);
+    }
+
+    private sealed class FailingImportLogStore : IImportLogStore
+    {
+        public void Append(ImportLogEntry entry) => throw new InvalidOperationException("db");
+        public List<ImportLogEntry> GetRecent(int count) => new();
+        public int Prune(int retentionDays) => 0;
+    }
+
+    /// <summary>重送期限從匯入那一刻起算：挑主機花掉的時間不吃掉它；過了期限照樣清掉，不留在記憶體</summary>
+    [Fact]
+    public async System.Threading.Tasks.Task 匯入_重送期限從匯入時間起算()
+    {
+        var registry = new NetiqDiscoveryService.ScanRegistry();
+        var svc = new NetiqDiscoveryService(
+            new FakeNetiqServerCatalog(Discoverable("S1")), new FakeClient(("SRV-A", "10.1.2.50")), _hosts, _hostGroups, _sentinels,
+            _importLogs, new FakeCurrentUser(), _audit, TestPermissionStamps.Shared, registry);
+        var scan = await svc.ScanAsync("S1", AnySubnet, default);
+        NetiqImportRequest Request() => new() { Token = scan.Token, SelectedIps = new() { "10.1.2.50" }, GroupAssignments = SkipAll() };
+        svc.Import(Request());
+
+        registry.Pending[scan.Token] = registry.Pending[scan.Token] with { CreatedAt = DateTime.Now.AddMinutes(-31) };
+        Assert.Equal(1, svc.Import(Request()).Added);
+
+        var pending = registry.Pending[scan.Token];
+        pending.Imported = pending.Imported!.Value with { At = DateTime.Now.AddMinutes(-31) };
+        Assert.Contains("已逾期", Assert.Throws<DomainException>(() => svc.Import(Request())).Message);
+        Assert.Empty(registry.Pending);
     }
 
     /// <summary>批次套用邏輯（NetiqImportApplier）：重疊主機復活保留 HostId 與關聯</summary>

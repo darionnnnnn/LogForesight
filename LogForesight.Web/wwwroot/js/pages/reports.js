@@ -28,6 +28,7 @@ import {
 import * as chartLib from '../core/charts.js';
 import { bindRangeChips, rangeFromDays, rangeProblem } from '../core/date-range.js';
 import { registerAiPage } from '../core/ai-assistant.js';
+import { aiPlainText } from '../core/markdown-lite.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { filterDisclosure, roleText, fact, metaLine } from '../core/elements.js';
 import { createWall } from './reports-wall.js';
@@ -727,7 +728,7 @@ function renderHostChart() {
 
     // 表格模式（工具列切換）：Top 10 逐台＋「其他」彙總列；完整逐台清單走「查看全部」
     // 連到問題查詢的依主機視角（伺服器端排行只回 Top 10＋彙總，不整包搬運）
-    const tableRows = hosts.map(h => [hostRankLabel(h), h.highRiskDays, h.mediumRiskDays, h.correlationDays, h.latestHeadline]);
+    const tableRows = hosts.map(h => [hostRankLabel(h), h.highRiskDays, h.mediumRiskDays, h.correlationDays, aiPlainText(h.latestHeadline)]);
     if (others) {
         tableRows.push([`其他 ${others.hostCount} 台（彙總）`, others.highRiskDays, others.mediumRiskDays, '', '']);
     }

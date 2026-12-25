@@ -54,6 +54,7 @@ const restoreModal = new bootstrap.Modal(document.getElementById('restore-modal'
 const suppressModal = new bootstrap.Modal(document.getElementById('suppress-modal'));
 
 let rules = [];
+let rulesLoaded = false;   // 還沒讀到規則：搜尋、篩選與切換平台都先不畫清單
 let ruleIdFollowsFields = false;   // 新增規則且 Id 未被手動改過
 let suppressions = [];
 let editingRule = null;
@@ -98,6 +99,7 @@ async function load() {
         api.get('/api/rules'),
         api.get('/api/rules/suppressions')
     ]);
+    rulesLoaded = true;
 
     renderRules();
     renderSuppressions();
@@ -287,6 +289,7 @@ const RULE_COLUMNS = [
 ];
 
 function renderRules() {
+    if (!rulesLoaded) return;   // 留著載入中或「重試」，不能說成「沒有符合條件的規則」
     const keyword = document.getElementById('rule-search').value.trim().toLowerCase();
 
     let filtered = rules.filter(r => r.platform === currentPlatform);

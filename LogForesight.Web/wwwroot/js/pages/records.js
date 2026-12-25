@@ -27,7 +27,7 @@ import {
     riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_ORDER, categoryName, severityName, formatNumber,
     formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
 } from '../core/format.js';
-import { renderAiText } from '../core/markdown-lite.js';
+import { renderAiText, aiPlainText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
@@ -749,7 +749,7 @@ function headlineCell(record) {
 
     const text = document.createElement('span');
     // 沒有 AI 摘要時標題由伺服器補成當日最重的問題（NoAiSummary 唯一出口），前端不再自備佔位字
-    text.textContent = record.headline ?? '';
+    text.textContent = aiPlainText(record.headline);
     if (!record.aiAnalyzed && !record.aiPending) text.className = 'lf-text-meta';
     wrap.appendChild(text);
 
@@ -833,7 +833,7 @@ function renderHostView() {
             { title: '低風險', className: 'text-end', sortKey: 'lowRisk', sortDefaultDir: 'desc', render: h => riskCountCell(h.lowRiskDays, '低') },
             { title: '關聯訊號', className: 'text-end', sortKey: 'correlation', sortDefaultDir: 'desc', render: h => correlationCell(h.correlationDays) },
             { title: '類型', render: h => categoryBadges(h.categories) },
-            { title: '最新狀況', render: h => latestStatusCell(h, [h.latestDate, h.latestHeadline].filter(Boolean).join('　')) }
+            { title: '最新狀況', render: h => latestStatusCell(h, [h.latestDate, aiPlainText(h.latestHeadline)].filter(Boolean).join('　')) }
         ],
         rows: lastResult.items,
         sort,
@@ -2434,7 +2434,7 @@ function csvRow(item) {
     const cats = c => quote((c ?? []).map(x => categoryName(x)).join(';'));
     if (currentView === 'host') {
         return [quote(item.hostName), item.highRiskDays, item.mediumRiskDays, item.lowRiskDays,
-            item.correlationDays, cats(item.categories), item.latestDate, quote(item.latestHeadline)];
+            item.correlationDays, cats(item.categories), item.latestDate, quote(aiPlainText(item.latestHeadline))];
     }
     if (currentView === 'date') {
         return [item.date, item.hostCount, item.highRiskHosts, item.mediumRiskHosts, item.lowRiskHosts,
@@ -2454,7 +2454,7 @@ function csvRow(item) {
     const handler = item.handlerName
         ? formatUserName(item.handlerName, item.handlerAccount) + (item.handlerFromCase ? '（交辦）' : '')
         : '';
-    return [item.date, quote(item.hostName), item.riskLevel, quote(item.headline),
+    return [item.date, quote(item.hostName), item.riskLevel, quote(aiPlainText(item.headline)),
         cats(item.categories), quote(item.handlingStatusText), quote(handler)];
 }
 

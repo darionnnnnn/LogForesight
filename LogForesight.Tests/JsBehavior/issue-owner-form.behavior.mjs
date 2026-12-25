@@ -16,9 +16,10 @@ const RECENT = [
     { sourceName: 'DCOM', eventId: 10016, displayLabel: 'DCOM 10016', hostCount: 1, hasOwner: false }
 ];
 
-async function page({ rules = [RULE], putError = 0, hold = null } = {}) {
+async function page({ rules = [RULE], putError = 0, hold = null, stubs = {} } = {}) {
     let error = putError;
     const env = loadPage('issue-owners.js', {
+        stubs,
         get: url => {
             if (url === '/api/admin/issue-owners') return rules;
             if (url === '/api/admin/issue-owners/recent-issues') return RECENT;
@@ -157,6 +158,96 @@ const cases = {
         });
         assert.deepEqual(env.hidden, [], '後來開的視窗留著');
         assert.equal(env.el('issue-owner-note').value, '另一個問題');
+    },
+    async earlierNewSaveLeavesLaterNewWindowAlone() {
+        // 兩次都是「新增」：分不出是哪一次開的，前一次存完就會把後來的視窗關掉
+        let release;
+        const env = await page({ rules: [], hold: new Promise(resolve => { release = () => resolve({}); }) });
+        env.open();
+        env.pick('DCOM|10016');
+        env.submit();
+        await settle();
+        env.open();
+        env.pick('Disk|7');
+        env.el('issue-owner-note').value = '後來打的';
+        release();
+        await settle();
+        assert.deepEqual(env.hidden, [], '後來開的視窗留著');
+        assert.equal(env.el('issue-owner-note').value, '後來打的');
+        assert.equal(env.saveDisabled(), false, '前一次存完，後來的視窗要能存');
+    },
+    async editingWhileSavingKeepsSaveDisabled() {
+        let release;
+        const env = await page({ hold: new Promise(resolve => { release = () => resolve({}); }) });
+        env.open();
+        env.pick('DCOM|10016');
+        env.submit();
+        await settle();
+        env.type('sshd', '0');
+        assert.equal(env.saveDisabled(), true, '還在送出，改欄位不能把儲存鈕放開');
+        release();
+        await settle();
+        assert.equal(env.sends.length, 1);
+    },
+    async earlierClearedConclusionLeavesLaterWindowAlone() {
+        let release;
+        const env = await page({
+            rules: [{ ...RULE, conclusionStatus: 'known', conclusionStatusText: '已知', conclusionNote: '例行' }],
+            hold: new Promise(resolve => { release = () => resolve({}); }),
+            stubs: { confirmAction: async () => true }
+        });
+        env.buttonIn('issue-owner-list', '編輯').click();
+        env.click('issue-owner-conclusion-clear');
+        await settle();
+        env.open();
+        env.el('issue-owner-note').value = '後來打的';
+        release();
+        await settle();
+        assert.equal(env.sends[0].method, 'delete');
+        assert.deepEqual(env.hidden, [], '後來開的視窗留著');
+        assert.equal(env.el('issue-owner-note').value, '後來打的');
+    },
+    async noticeRedrawKeepsFocusInTheForm() {
+        // 前一次儲存回來會重畫提示列：正停在「仍要開啟」的確認時，焦點不能掉到頁面上（Esc 會沒有反應）
+        let release;
+        const env = await page({ hold: new Promise(resolve => { release = () => resolve({}); }) });
+        env.open();
+        env.pick('DCOM|10016');
+        env.submit();
+        await settle();
+        env.open();
+        env.pick('Disk|7');
+        env.el('issue-owner-note').value = '後來打的';
+        env.buttonIn('issue-owner-existing', '開啟現有設定').click();
+        assert.equal(textOf(document.activeElement), '取消');
+        release();
+        await settle();
+        const active = document.activeElement;
+        assert.ok(env.el('issue-owner-existing').contains(active), `焦點在 ${textOf(active)}`);
+        assert.equal(textOf(active), '開啟現有設定');
+        assert.equal(env.saveDisabled(), true);
+
+        // 反過來：提示列在打字途中跳出來，焦點要留在欄位，不能被新的按鈕搶走
+        const typing = await page();
+        typing.open();
+        typing.type('Disk', '70');
+        const field = typing.el('issue-owner-event-id');
+        field.focus();
+        field.value = '7';
+        field.dispatch('input');
+        assert.ok(typing.notice().includes('這個問題已有設定。'), typing.notice());
+        assert.equal(document.activeElement, field);
+    },
+    async failedSaveRechecksTheIssueChosenMeanwhile() {
+        // 儲存中改選已有設定的問題、這次又存失敗：按鈕恢復時要照目前選的問題判斷
+        const env = await page({ putError: 500 });
+        env.open();
+        env.pick('DCOM|10016');
+        const sending = env.submit();
+        env.pick('Disk|7');
+        await sending;
+        assert.equal(env.saveDisabled(), true);
+        assert.ok(env.notice().includes('這個問題已有設定。'), env.notice());
     },
     async manualSummaryNeverSaysUndefined() {
         const env = await page();

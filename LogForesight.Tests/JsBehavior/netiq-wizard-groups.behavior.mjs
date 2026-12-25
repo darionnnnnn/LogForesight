@@ -74,7 +74,7 @@ class El {
 
 const SUBNET = { cidr: '10.1.2.0/24', hosts: [{ ipAddress: '10.1.2.11' }] };
 
-function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added = 1, selected = ['10.1.2.11'], subnet = SUBNET, put = async () => { }, accessGet = null, post = null } = {}) {
+function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added = 1, selected = ['10.1.2.11'], subnet = SUBNET, put = async () => { }, accessGet = null, post = null, loadLogs = () => { } } = {}) {
     const byId = new Map();
     const el = id => byId.get(id) ?? byId.set(id, new El('div')).get(id);
     const spy = { errors: [], posts: [], puts: [], toasts: [], gets: 0, shown: 0, cleared: 0 };
@@ -117,7 +117,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         selectedWizardIps: () => selected,
         wizardScan: { token: 't', subnets: [subnet] },
         wizardPrimaryButton: primary, wizardBackButton: back, wizardTitle: new El('h5'), wizardHint: hint, wizardDonePane: el('done'),
-        onSentinelsChanged: null, loadImportLogs: async () => { },
+        onSentinelsChanged: null, loadImportLogs: async () => loadLogs(),
         clearModalGuard: () => { spy.cleared++; },
         stopPolling: () => { }, startPolling: () => { }, renderSpinner: () => { }, wizardModal: { show: () => spy.shown++, hide: () => { } },
         renderEmpty: (container, { title }) => { const box = Object.assign(new El('div'), { _text: title }); container.replaceChildren(box); return box; },
@@ -309,6 +309,48 @@ const cases = {
         assert.equal(page.backButton.disabled, false);
         await page.submit();
         assert.equal(page.pane(), 'done');
+    },
+    async lostAnswerDoesNotClaimFailure() {
+        // 斷線或代理逾時：伺服器可能已經匯完。同樣的內容再送一次，伺服器回上一次的結果，授權也接著做
+        const lose = async status => {
+            let logs = 0;
+            const answer = { lost: true };
+            const page = load({
+                userGroups: USERS,
+                post: async () => { if (answer.lost) throw Object.assign(new Error('無法連線到伺服器'), { status }); },
+                loadLogs: () => { logs++; }
+            });
+            page.modal.classList.toggle('show', true);
+            page.next();
+            await settle();
+            page.access()[0].checked = true;
+            return { page, answer, logs: () => logs };
+        };
+        for (const status of [0, 502, 504]) {
+            const { page, answer, logs } = await lose(status);
+            await page.submit();
+            assert.deepEqual(page.spy.toasts, [{
+                text: '沒有收到匯入結果，主機可能已經匯入。請再按一次「完成匯入」確認，不會重複匯入。', tone: 'warning'
+            }], String(status));
+            assert.equal(logs(), 1, '匯入紀錄要重新載入，才看得到有沒有這一筆');
+            answer.lost = false;
+            await page.submit();
+            assert.equal(page.pane(), 'done');
+            assert.deepEqual(page.spy.posts[1], page.spy.posts[0], '內容要一樣，伺服器才認得是重送');
+            assert.equal(page.spy.puts.length, 1, '授權接著做');
+        }
+        // 視窗已經關掉：沒有按鈕可以再按，改說怎麼確認、哪件事還沒做
+        const closed = await lose(0);
+        const sending = closed.page.submit();
+        closed.page.modal.classList.toggle('show', false);
+        await sending;
+        assert.equal(closed.page.spy.toasts[0].text, '沒有收到匯入結果，主機可能已經匯入。重新掃描就看得到哪些已經登錄。勾選的使用者群組還沒有授權。');
+        // 有明確回應的失敗維持原來的說法
+        const rejected = load({ post: async () => { throw Object.assign(new Error('x'), { status: 500 }); } });
+        rejected.next();
+        await settle();
+        await rejected.submit();
+        assert.deepEqual(rejected.spy.toasts, [{ text: '匯入沒有完成：x', tone: 'danger' }]);
     },
     async doneLeavesOnlyOneCloseButton() {
         const page = load();

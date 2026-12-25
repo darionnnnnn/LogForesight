@@ -28,7 +28,7 @@ globalThis.document = {
     createTextNode: text => ({ tagName: '#text', textContent: String(text) })
 };
 
-const { renderAiText } = await import('../../LogForesight.Web/wwwroot/js/core/markdown-lite.js');
+const { renderAiText, aiPlainText } = await import('../../LogForesight.Web/wwwroot/js/core/markdown-lite.js');
 
 const sample = ['## 常用操作', '1. 第一步', '2. 第二步', '', '**注意：**刪除後無法復原。', '', '一般段落。', '- 甲', '- 乙'].join('\n');
 const blocks = container => container.children.map(c => `${c.tagName}.${c.className}`);
@@ -94,6 +94,18 @@ const cases = {
             [R`花了$100，狀態$\text{A}\to\text{B}$恢復`, '花了$100，狀態A→B恢復'],
             [R`$\text{90\%}$`, '90%']
         ]) assert.equal(flatText(render(input)), want, input);
+    },
+    // 只放得下字串的地方（清單欄、滑過提示、CSV）：同一套規則，粗體與行內代碼只留文字
+    plainTextSharesTheSameRules() {
+        const R = String.raw;
+        for (const [input, want] of [
+            [R`**svchost** 於 $01:02\text{:}09$ 停止`, 'svchost 於 01:02:09 停止'],
+            [R`帳號 SRV01$ 登入 $\rightarrow$ 鎖定`, '帳號 SRV01$ 登入 → 鎖定'],
+            ['執行 `net use $\\to$` 失敗', R`執行 net use $\to$ 失敗`],
+            ['第一行\n第二行', '第一行 第二行'],
+            [null, ''],
+            [undefined, '']
+        ]) assert.equal(aiPlainText(input), want);
     },
     latexPairsUntouched() {
         // 電腦帳號、管理共用、環境變數、金額、認不得的指令：一個字都不動

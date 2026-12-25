@@ -66,6 +66,85 @@ async function run(spec) {
 
 const cases = Object.fromEntries(Object.entries(PAGES).map(([key, spec]) => [`${key}CreateWaitsForOptions`, () => run(spec)]));
 
+/** 使用者頁的搜尋是就地篩選：載入失敗後打字，不能把「重試」換成「尚無使用者」 */
+cases.usersSearchKeepsRetryUntilLoaded = async () => {
+    let fail = true;
+    const env = loadPage('users.js', {
+        disabled: disabledInView(PAGES.users),
+        get: async url => {
+            if (fail) throw new Error('讀不到');
+            return url === '/api/admin/users' ? [{ userId: 1, account: 'amy', displayName: 'Amy', active: true, groupIds: [] }] : [];
+        }
+    });
+    const search = text => { env.el('user-search').value = text; env.el('user-search').dispatch('input'); };
+    await settle();
+    search('amy');
+    assert.equal(env.rows.length, 0, '還沒載好不畫清單');
+    const retry = env.buttonIn('user-list', '重試');
+    assert.ok(retry, '「重試」要留著');
+
+    fail = false;
+    retry.click();
+    await settle();
+    assert.deepEqual(env.rows.at(-1).rows.map(u => u.account), ['amy'], '載好後照目前的關鍵字畫');
+    search('bob');
+    assert.deepEqual(env.rows.at(-1).rows, [], '載好之後打字照常篩選');
+};
+
+/** 規則頁同樣是就地篩選：搜尋、篩選與切換平台都不能把「重試」換成「沒有符合條件的規則」 */
+cases.rulesSearchKeepsRetryUntilLoaded = async () => {
+    let fail = true;
+    let platform;
+    const env = loadPage('rules.js', {
+        get: async url => {
+            if (fail) throw new Error('讀不到');
+            return url === '/api/rules' ? [{ id: 'r1', description: '磁碟', platform: 'linux', programPattern: '', eventNamePattern: '', messagePatterns: [] }] : [];
+        },
+        stubs: {
+            bindTabs: (tabs, options) => { if (tabs.id === 'rule-tabs') platform = name => options.onChange('rules', { dataset: { platform: name } }); },
+            CATEGORY_NAMES: {}, SEVERITY_ORDER: []
+        }
+    });
+    await settle();
+    platform('linux');
+    env.el('rule-search').value = '磁碟';
+    env.el('rule-search').dispatch('input');
+    assert.equal(env.rows.length, 0, '還沒載好不畫清單');
+    const retry = env.buttonIn('rule-list', '重試');
+    assert.ok(retry, '「重試」要留著');
+
+    fail = false;
+    retry.click();
+    await settle();
+    assert.deepEqual(env.rows.find(t => t.empty.title === '沒有符合條件的規則').rows.map(r => r.id), ['r1'], '載好後照目前的平台與關鍵字畫');
+};
+
+/** NetIQ 的連線參數：空白表單存下去會清掉信任的憑證指紋 */
+cases.netiqOptionsSaveWaitsForOptions = async () => {
+    let fail = true;
+    const env = loadPage('netiq.js', {
+        disabled: disabledInView({ view: 'Netiq', buttons: ['netiq-options-save'] }),
+        get: async url => {
+            if (url !== '/api/admin/netiq/options') return [];
+            if (fail) throw new Error('讀不到');
+            return { trustedCertificateSha256: 'AA,BB', maxBackfillDays: 30 };
+        },
+        stubs: { disclosure: () => document.createElement('button') }
+    });
+    const save = env.el('netiq-options-save');
+    await settle();
+    assert.equal(save.disabled, true, '讀不到時不能儲存');
+    const retry = env.buttonIn('netiq-options-state', '重試');
+    assert.ok(retry, '失敗要能重試');
+
+    fail = false;
+    retry.click();
+    await settle();
+    assert.equal(save.disabled, false);
+    assert.equal(env.el('opt-trusted-cert').value, 'AA\nBB');
+    assert.equal(env.el('netiq-options-state').children.length, 0, '失敗說明要收掉');
+};
+
 const name = process.argv[2];
 if (!name) { console.log(Object.keys(cases).join('\n')); process.exit(0); }
 if (!cases[name]) { console.error(`未知案例：${name}`); process.exit(2); }
