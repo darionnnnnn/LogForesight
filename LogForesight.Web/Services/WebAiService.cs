@@ -28,7 +28,7 @@ public interface IWebAiService
     bool Available { get; }
 
     /// <summary>
-    /// 帶快取地產生 JSON 結果。cacheKey 相同直接回快取（同日多人瀏覽只有第一人觸發呼叫）；
+    /// 帶快取地產生 JSON 結果。cacheKey 與系統提示都相同才回快取（同日多人瀏覽只有第一人觸發呼叫）；
     /// 任何失敗（未設定、逾時、非 JSON、驗證未過）回 null。
     /// </summary>
     Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt) where T : class;
@@ -251,6 +251,8 @@ public class WebAiService : IWebAiService
 
     public async Task<T?> GenerateAsync<T>(string cacheKey, string systemPrompt, string userPrompt, Func<bool> beforeCall) where T : class
     {
+        // 系統提示改了（升版調整規範）就不能沿用舊回答：併進鍵裡，呼叫端不必各自處理
+        cacheKey = $"{cacheKey}|{HashInput(systemPrompt)}";
         var cached = _cache.Get(cacheKey);
         if (cached != null)
         {

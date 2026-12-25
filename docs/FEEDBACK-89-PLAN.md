@@ -923,7 +923,7 @@ function convertLatexPair(whole, before, _dollars, body) {
 | 編號 | 條件 | 怎麼驗 | 修正前 |
 |---|---|---|---|
 | C3-1 | 16 個該轉的例子轉成預期文字，例如 `$01:02\text{:}09$` → `01:02:09`、`$\ge 90\%$` → `≥ 90%` | 行 `latexPairsConverted` | 紅 |
-| C3-2 | 12 個不該轉的例子一字不動，例如 `帳號 SRV01$ 以 CORP\ne 登入 SRV02$ 之後停止`、`$env:TEMP\to 與 $LASTEXITCODE`、`$\frac{1}{2}$`、金額 | 行 `latexPairsUntouched` | 回歸 |
+| C3-2 | 14 個不該轉的例子一字不動，例如 `帳號 SRV01$ 以 CORP\ne 登入 SRV02$ 之後停止`、`$env:TEMP\to 與 $LASTEXITCODE`、`$\frac{1}{2}$`、金額；其中 `\\FS01\C$\to, D$`、`$dir\to$name` 兩例只有錢號前後的邊界擋得住 | 行 `latexPairsUntouched` | 回歸 |
 | C3-3 | 說明書沒有 LaTeX 寫法；放回一處會紅 | 掃 `HelpContentServiceTests.說明書不含LaTeX寫法` | 紅：11 處 |
 | C3-4 | 真的對話裡，畫面文字沒有 LaTeX，帳號的錢號還在 | 量 `C4-真實對話帶到判讀句且畫面沒有LaTeX` | 紅 |
 | C3-5 | 模組裡沒有「往回看」的正規式 | 掃 grep `(?<[!=]` 於 `wwwroot/js`（排除 `lib`）；說明原因的註解用文字寫，不要寫出這個語法 | 回歸：0 處 |

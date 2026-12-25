@@ -47,7 +47,7 @@ public abstract class PageQuestionBriefer : IAiQuestionBriefer
     private IEnumerable<(string Code, string Name, string Path, string Holds)> OtherPages() => Pages.Where(p => p.Code != PageCode);
 
     private string SystemPrompt() =>
-        $"你是維運分析助手，正在回答使用者對「{PageName}」這一頁的提問。" + PromptGuidelines.Language +
+        $"你是維運分析助手，正在回答使用者對「{PageName}」這一頁的提問。" + PromptGuidelines.Narrative +
         "只能依據提供的資料回答。數字照抄，不要自行加總、相減、換算百分比，也不要推測原因或未來。" +
         "標示「前 N 筆」的清單只是排在最前面的幾筆，不是全部；總數以「共 N 筆」為準。" +
         "資料裡沒有的，直接回答「這頁沒有這項資料」，並說可以到哪一頁看：" +

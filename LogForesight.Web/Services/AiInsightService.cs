@@ -62,7 +62,7 @@ public class AiInsightService
         const string system =
             "你是資深維運分析師。以下是一段期間的風險彙總統計。請挑出最值得優先處理的最多三件事，" +
             "每件用一句不超過 40 字的白話說明，並可附一個下鑽篩選（categories 用英文類別、riskLevels 用 高/中/低）。" +
-            "只根據提供的統計，不要臆測。" + PromptGuidelines.Language +
+            "只根據提供的統計，不要臆測。" + PromptGuidelines.Narrative +
             "只輸出 JSON：{\"items\":[{\"text\":\"...\",\"categories\":\"Storage\",\"riskLevels\":\"高,中\"}]}，" +
             "categories/riskLevels 可省略。沒有值得優先處理的事時輸出 {\"items\":[]}。第一個字元必須是 {。";
 
@@ -138,20 +138,25 @@ public class AiInsightService
     {
         if (clusters.Count == 0) return null;
 
-        var sb = new StringBuilder("以下是查詢結果中跨主機出現的相同事件（程式已聚合）：\n");
+        var data = new StringBuilder();
         foreach (var c in clusters.Take(5))
-            sb.AppendLine($"  - {c.Source} (EventId {c.EventId})：{c.HostCount} 台主機、合計 {c.TotalCount} 次");
-        sb.AppendLine(PromptGuidelines.LanguageReminder);
+            data.AppendLine($"  - {c.Source} (EventId {c.EventId})：{c.HostCount} 台主機、合計 {c.TotalCount} 次");
 
-        var cacheKey = $"summary|{WebAiService.HashInput(cacheSalt + sb)}";
+        // 快取鍵用界線包裝前的內容：界線帶每次不同的隨機值，混進鍵就永遠不命中
+        var cacheKey = $"summary|{WebAiService.HashInput(cacheSalt + data)}";
+        var user = FencedPrompt("以下是查詢結果中跨主機出現的相同事件（程式已聚合）：\n", data.ToString());
         const string system =
             "你是資深維運分析師。以下是查詢結果中跨主機的相同事件聚合。請用不超過三句白話點出可能的共通成因或值得注意處。" +
-            "只根據提供的聚合資料，不要臆測。" + PromptGuidelines.Language +
+            "只根據提供的聚合資料，不要臆測。" + PromptDataFence.SystemNotice + PromptGuidelines.Narrative +
             "只輸出 JSON：{\"text\":\"...\"}。第一個字元必須是 {。";
 
-        var result = await GenerateAsync<TextResult>(cacheKey, system, sb.ToString(), beforeCall);
+        var result = await GenerateAsync<TextResult>(cacheKey, system, user, beforeCall);
         return string.IsNullOrWhiteSpace(result?.Text) ? null : new AiTextDto { Text = result!.Text.Trim() };
     }
+
+    /// <summary>外部文字包進資料界線；程式自己的引言在界線前，語言尾端提醒在界線後（仍是最後一句）</summary>
+    private static string FencedPrompt(string intro, string data) =>
+        intro + new PromptDataFence().Wrap(data) + PromptGuidelines.LanguageReminder + Environment.NewLine;
 
     // ── W2 詳情頁快速判讀（主要服務未命中規則的「其他」類別）──────────────
 
@@ -165,15 +170,14 @@ public class AiInsightService
         if (!string.IsNullOrWhiteSpace(issue.KeyDetails)) sb.AppendLine($"關鍵細節：{issue.KeyDetails}");
         if (issue.SampleMessages?.Count > 0)
             sb.AppendLine("範例訊息：" + string.Join(" / ", issue.SampleMessages.Take(2)).Truncate(500));
-        sb.AppendLine(PromptGuidelines.LanguageReminder);
 
         var cacheKey = $"interpret|{hostName}|{PromptGuidelines.HostKindText(hostOs)}|{date}|{issue.IssueKey}|{WebAiService.HashInput(sb.ToString())}";
         var system =
             $"你是資深 {PromptGuidelines.HostKindText(hostOs)} 維運分析師。針對以下單一事件，用兩句話回答：這件事要不要緊、以及該先做什麼。" +
-            "只根據提供的資料，不要臆測。" + PromptGuidelines.Language +
+            "只根據提供的資料，不要臆測。" + PromptDataFence.SystemNotice + PromptGuidelines.Narrative +
             "只輸出 JSON：{\"text\":\"...\"}。第一個字元必須是 {。";
 
-        var result = await GenerateAsync<TextResult>(cacheKey, system, sb.ToString(), beforeCall);
+        var result = await GenerateAsync<TextResult>(cacheKey, system, FencedPrompt(string.Empty, sb.ToString()), beforeCall);
         return string.IsNullOrWhiteSpace(result?.Text) ? null : new AiTextDto { Text = result!.Text.Trim() };
     }
 

@@ -292,8 +292,8 @@ const cases = {
         reset();
         const block = fns.sourceEvidenceBlock({ sourceObservations: obs(3) });
         const summary = block.children[0].children.map(c => c.textContent);
-        // obs(3)：第 1 筆沒有時間、第 2、3 筆是 2026-01-01T00:00Z 的事件；三筆都沒有時間依據
-        assert.deepEqual(summary, [`2 筆事件：${hhmm('2026-01-01T00:00:00Z')}、${hhmm('2026-01-01T00:00:00Z')}`, '1 筆沒有時間資訊', '3 筆缺少時間依據，看不出是否連續發生']);
+        // obs(3)：第 1 筆沒有時間、第 2、3 筆是 2026-01-01T00:00Z 的事件
+        assert.deepEqual(summary, [`2 筆事件：${hhmm('2026-01-01T00:00:00Z')}、${hhmm('2026-01-01T00:00:00Z')}`, '1 筆沒有時間資訊']);
         assert.equal(block.children[2].children.length, 3, '三筆各一列（在技術細節內）');
         assert(!all(block).some(n => n.tagName === 'A'), '佐證層內不產生連結');
         const buttons = all(block).filter(n => n.tagName === 'BUTTON');
@@ -340,11 +340,8 @@ const cases = {
         items[1].windowResolution = '整日彙總';
         const block = fns.sourceEvidenceBlock({ sourceObservations: items });
         const summary = block.children[0].children.map(c => c.textContent);
-        assert(summary.includes('2 筆缺少時間依據，看不出是否連續發生'), '警語筆數＝沒有時間依據的筆數');
+        assert(!summary.some(t => t.includes('缺少時間依據')), '已列出時間的摘要不再說缺少時間依據');
         assert(allText(block.children[2].children[1]).includes('時間依據：整日彙總'), '有值的時間依據照印');
-        items.forEach(i => { i.windowResolution = 'x'; });
-        const all = fns.sourceEvidenceBlock({ sourceObservations: items }).children[0].children.map(c => c.textContent);
-        assert(!all.some(t => t.includes('缺少時間依據')), '全部都有時間依據時沒有警語');
     },
     sourceEvidenceOwnHostName() {
         reset();

@@ -1762,15 +1762,13 @@ function sourceEvidenceBlock(issue) {
 }
 
 /**
- * 來源觀測摘要（白話、當地時間）：事件幾筆在哪些時間、時間區間幾筆、沒有時間資訊幾筆；
- * 沒有時間依據的筆數另外直說「看不出是否連續發生」。時間跨日時每個時間帶月-日。
+ * 來源觀測摘要（白話、當地時間）：事件幾筆在哪些時間、時間區間幾筆、沒有時間資訊幾筆。時間跨日時每個時間帶月-日。
  * 時間點最多列 8 個、區間最多 4 個，超過以「…」收尾（清單本身另有 64 筆上限）。
  */
 function sourceEvidenceSummaryParts(observations, truncated) {
     const events = observations.filter(item => item.eventTimeUtc);
     const windows = observations.filter(item => !item.eventTimeUtc && item.windowStartUtc && item.windowEndUtc);
     const untimed = observations.length - events.length - windows.length;
-    const unresolved = observations.filter(item => !item.windowResolution).length;
 
     const parts = [];
     // 所有時間落在同一個當地日才省略日期；跨日時全部帶月-日，避免 23:50 與 00:10 看起來是同一天
@@ -1789,7 +1787,6 @@ function sourceEvidenceSummaryParts(observations, truncated) {
         parts.push(`${windows.length} 筆時間區間：${clip(spans, 4)}`);
     }
     if (untimed > 0) parts.push(`${untimed} 筆沒有時間資訊`);
-    if (unresolved > 0) parts.push(`${unresolved} 筆缺少時間依據，看不出是否連續發生`);
     if (truncated) parts.push('清單已截斷');
     return parts;
 }

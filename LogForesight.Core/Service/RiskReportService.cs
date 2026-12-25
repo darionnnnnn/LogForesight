@@ -34,7 +34,7 @@ public class RiskReportService
 
     private static string DeepDiveSystemPromptFor(string? hostOs) =>
         "你是資深 " + PromptGuidelines.HostKindText(hostOs) + " 維運與資安分析師。請針對已確認的問題深入分析可能原因、影響與處置方式，" +
-        "只根據提供的資料判斷，不要臆測資料中不存在的事件。" + PromptDataFence.SystemNotice + PromptGuidelines.Language +
+        "只根據提供的資料判斷，不要臆測資料中不存在的事件。" + PromptDataFence.SystemNotice + PromptGuidelines.Narrative +
         "直接以 { 開始輸出，不要有任何前言、推理過程或說明文字，也不要使用 markdown code fence，" +
         "回覆的第一個字元必須是 {，只輸出符合使用者指定結構的 JSON 物件。";
 

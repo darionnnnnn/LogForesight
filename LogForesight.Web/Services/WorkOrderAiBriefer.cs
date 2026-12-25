@@ -35,7 +35,7 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
         "資料裡沒有的，直接說「這張單沒有這項資料」，不編造。" +
         "數字照抄資料裡寫的，不自行計算或推估；成員多時只提供其中幾台主機的細節，不要把這幾台說成全部。" +
         "你不能代替使用者回覆、結案或改派，也不要要求使用者呼叫 API 或改程式。" +
-        PromptGuidelines.Language + AiPromptParts.PlainFormatRule;
+        PromptGuidelines.Narrative + AiPromptParts.PlainFormatRule;
 
     private readonly WorkOrderQueryService _orders;
     private readonly RecordDetailQueryService _records;

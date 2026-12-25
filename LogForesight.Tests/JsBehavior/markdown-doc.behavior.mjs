@@ -74,6 +74,48 @@ const cases = {
         assert.equal(flatText(render('未知 $\\foo$ 指令')), '未知 $\\foo$ 指令');
         assert.equal(flatText(render('用 `$\\rightarrow$` 表示')), '用 $\\rightarrow$ 表示');
     },
+    latexPairsConverted() {
+        const R = String.raw;
+        for (const [input, want] of [
+            [R`嘗試登入 $\rightarrow$ 修改權限 $\Rightarrow$ 抹除痕跡`, '嘗試登入 → 修改權限 ⇒ 抹除痕跡'],
+            [R`$\leq$ 3 次`, '≤ 3 次'],
+            [R`結果 $$\to$$ 下一步`, '結果 → 下一步'],
+            [R`結果 $$\to$ 下一步`, '結果 $→ 下一步'],
+            [R`內側有空白 $ \rightarrow $ 也轉`, '內側有空白 → 也轉'],
+            [R`$01:02\text{:}09$`, '01:02:09'],
+            [R`於$01:02\text{:}09$被鎖定`, '於01:02:09被鎖定'],
+            [R`$\mathrm{CPU} \geq 90\%$`, 'CPU ≥ 90%'],
+            [R`$\text{CPU}\ 90\%$`, 'CPU 90%'],
+            [R`$\text{登入失敗} \rightarrow \text{帳號鎖定}$`, '登入失敗 → 帳號鎖定'],
+            [R`$$\text{A} \to \text{B}$$`, 'A → B'],
+            [R`$90\%$ 以上`, '90% 以上'],
+            [R`WEB01$ 於 $01:02\text{:}09$ 被鎖定`, 'WEB01$ 於 01:02:09 被鎖定'],
+            [R`花了 $100，狀態 $\rightarrow$ 恢復`, '花了 $100，狀態 → 恢復'],
+            [R`花了$100，狀態$\text{A}\to\text{B}$恢復`, '花了$100，狀態A→B恢復'],
+            [R`$\text{90\%}$`, '90%']
+        ]) assert.equal(flatText(render(input)), want, input);
+    },
+    latexPairsUntouched() {
+        // 電腦帳號、管理共用、環境變數、金額、認不得的指令：一個字都不動
+        const R = String.raw;
+        for (const input of [
+            R`授權費 $100`,
+            R`花了 $5 和 $10`,
+            R`未知 $\foo$ 指令`,
+            R`帳號 SRV01$ 以 CORP\ne 登入 SRV02$ 之後停止`,
+            R`$env:TEMP\to 與 $LASTEXITCODE`,
+            R`把 $TEMP\ne 的內容給 SRV01$`,
+            '由 \\\\FS01\\C$\\to\\ 複製到 \\\\FS01\\ADMIN$',
+            R`$\text{CORP\admin}$`,
+            R`$\text{CPU}_{max}$`,
+            R`$\frac{1}{2}$`,
+            R`$C:\Windows\to$`,
+            // 只有邊界擋得住的兩例：開頭 $ 屬於前面的字（管理共用）、結尾 $ 屬於後面的字（變數）
+            R`\\FS01\C$\to, D$`,
+            R`$dir\to$name`,
+            R`$x_1 + y$`
+        ]) assert.equal(flatText(render(input)), input, input);
+    },
     latexDisplayDollarsConverted() {
         // 雙錢號 $$\to$$ 整組換掉，不留前後各一個錢號；錢號數不成對的不算一組
         assert.equal(flatText(render('結果 $$\\to$$ 下一步')), '結果 → 下一步');
