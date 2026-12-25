@@ -531,17 +531,20 @@ async function wizardSubmitImport() {
         }, { silent: true });
         access = await grantImportedGroups(userGroups, result.assignedGroupIds);
     } catch (error) {
-        // 視窗可能已經關掉：通知要說得出是匯入沒有完成，不能只有原因
-        const noAnswer = error.status === 0 || error.status >= 502;   // 斷線、代理逾時：伺服器可能已經匯完，不能說沒有完成
-        if (noAnswer) {
+        const ungranted = userGroups.length > 0 ? '勾選的使用者群組還沒有授權。' : '';
+        if (error.status >= 400 && error.status < 500) {
+            // 視窗可能已經關掉：通知要說得出是匯入，不能只有原因。只說「這次」：這一批先前有一次沒收到結果時，
+            // 那一次可能已經匯完（改過內容再送、掃描結果已清掉都會被拒絕），而授權確定還沒做
+            toast(`這次沒有匯入：${error.message}${wizardScan.answerLost ? ungranted : ''}`, 'danger', 12000);
+        } else {
+            // 只有 4xx 是伺服器明確拒絕。斷線、5xx、回應傳到一半，主機都可能已經匯完。
             // 同樣的內容再送一次，伺服器回上一次的結果，授權也接著做；視窗已經關掉就沒有東西可以再送
+            wizardScan.answerLost = true;
             const open = document.getElementById('netiq-wizard-modal').classList.contains('show');
             toast('沒有收到匯入結果，主機可能已經匯入。' + (open
-                ? '請再按一次「完成匯入」確認，不會重複匯入。'
-                : `重新掃描就看得到哪些已經登錄。${userGroups.length > 0 ? '勾選的使用者群組還沒有授權。' : ''}`), 'warning', 12000);
+                ? '請再按一次「完成匯入」確認，不會重複匯入；持續失敗請聯絡系統管理員。'
+                : `重新掃描就看得到哪些已經登錄。${ungranted}`), 'warning', 12000);
             guardLoad(document.getElementById('netiq-import-logs'), loadImportLogs);
-        } else {
-            toast(`匯入沒有完成：${error.message}`, 'danger', 12000);
         }
         return;
     } finally {

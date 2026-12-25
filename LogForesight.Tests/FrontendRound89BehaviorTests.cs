@@ -29,6 +29,7 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("groupsCreateWaitsForOptions")]
     [InlineData("issueOwnersCreateWaitsForOptions")]
     [InlineData("usersSearchKeepsRetryUntilLoaded")]
+    [InlineData("usersReloadFailureKeepsRetry")]
     [InlineData("rulesSearchKeepsRetryUntilLoaded")]
     [InlineData("netiqOptionsSaveWaitsForOptions")]
     public void 選項與設定載好才能新增或儲存(string caseName) => Run("form-options-ready.behavior.mjs", caseName);

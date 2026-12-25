@@ -296,12 +296,12 @@ const cases = {
     },
     async failedImportKeepsGuardAndAllowsRetry() {
         let failed = false;
-        const page = load({ post: async () => { if (!failed) { failed = true; throw new Error('x'); } } });
+        const page = load({ post: async () => { if (!failed) { failed = true; throw Object.assign(new Error('x'), { status: 400 }); } } });
         page.next();
         await settle();
         await page.submit();
         assert.equal(page.pane(), 'groups', '失敗留在原步驟');
-        assert.deepEqual(page.spy.toasts, [{ text: '匯入沒有完成：x', tone: 'danger' }], '視窗可能已經關掉，通知要說得出是匯入');
+        assert.deepEqual(page.spy.toasts, [{ text: '這次沒有匯入：x', tone: 'danger' }], '視窗可能已經關掉，通知要說得出是匯入');
         assert.equal(page.spy.cleared, 0, '填好的內容還沒送成，關閉仍要問');
         assert.equal(El.active, page.primary, '焦點還給主按鈕，按 Enter 就能再送');
         assert.equal(page.modal.dataset.lfGuard, undefined, '已經不是送出中，恢復保護');
@@ -311,7 +311,7 @@ const cases = {
         assert.equal(page.pane(), 'done');
     },
     async lostAnswerDoesNotClaimFailure() {
-        // 斷線或代理逾時：伺服器可能已經匯完。同樣的內容再送一次，伺服器回上一次的結果，授權也接著做
+        // 斷線、5xx、回應傳到一半（狀態碼 200）：伺服器可能已經匯完。同樣的內容再送一次，伺服器回上一次的結果，授權也接著做
         const lose = async status => {
             let logs = 0;
             const answer = { lost: true };
@@ -326,11 +326,11 @@ const cases = {
             page.access()[0].checked = true;
             return { page, answer, logs: () => logs };
         };
-        for (const status of [0, 502, 504]) {
+        for (const status of [0, 200, 500, 502, 504]) {
             const { page, answer, logs } = await lose(status);
             await page.submit();
             assert.deepEqual(page.spy.toasts, [{
-                text: '沒有收到匯入結果，主機可能已經匯入。請再按一次「完成匯入」確認，不會重複匯入。', tone: 'warning'
+                text: '沒有收到匯入結果，主機可能已經匯入。請再按一次「完成匯入」確認，不會重複匯入；持續失敗請聯絡系統管理員。', tone: 'warning'
             }], String(status));
             assert.equal(logs(), 1, '匯入紀錄要重新載入，才看得到有沒有這一筆');
             answer.lost = false;
@@ -345,12 +345,31 @@ const cases = {
         closed.page.modal.classList.toggle('show', false);
         await sending;
         assert.equal(closed.page.spy.toasts[0].text, '沒有收到匯入結果，主機可能已經匯入。重新掃描就看得到哪些已經登錄。勾選的使用者群組還沒有授權。');
-        // 有明確回應的失敗維持原來的說法
-        const rejected = load({ post: async () => { throw Object.assign(new Error('x'), { status: 500 }); } });
-        rejected.next();
-        await settle();
-        await rejected.submit();
-        assert.deepEqual(rejected.spy.toasts, [{ text: '匯入沒有完成：x', tone: 'danger' }]);
+    },
+    async refusalSpeaksOnlyForThisAttempt() {
+        // 前一次沒收到回應、其實已經匯完：改了內容再送、或掃描結果已清掉，都會被拒絕。
+        // 只能說「這次」沒有匯入，不能連前一次一起否定；授權確定還沒做，要講。
+        // 前一次沒有遺失時，再送一次就會連授權一起做，不提（清除作業進行中的 409 也是這一種）
+        const submitOnce = async (page, ticked) => {
+            page.next();
+            await settle();
+            page.access()[0].checked = ticked;
+            await page.submit();
+        };
+        for (const [status, reason] of [[409, '這批已經匯入過。'], [400, '掃描結果已逾期。'], [409, '監看範圍正在清除中。']]) {
+            for (const lost of [true, false]) {
+                for (const ticked of [true, false]) {
+                    const answers = [...(lost ? [Object.assign(new Error('斷線'), { status: 0 })] : []), Object.assign(new Error(reason), { status })];
+                    const page = load({ userGroups: USERS, post: async () => { throw answers.shift(); } });
+                    await submitOnce(page, ticked);
+                    if (lost) await page.submit();
+                    const tail = lost && ticked ? '勾選的使用者群組還沒有授權。' : '';
+                    assert.deepEqual(page.spy.toasts.at(-1), { text: `這次沒有匯入：${reason}${tail}`, tone: 'danger' }, `${status} ${lost} ${ticked}`);
+                    assert.equal(page.spy.puts.length, 0);
+                    assert.equal(page.pane(), 'groups');
+                }
+            }
+        }
     },
     async doneLeavesOnlyOneCloseButton() {
         const page = load();

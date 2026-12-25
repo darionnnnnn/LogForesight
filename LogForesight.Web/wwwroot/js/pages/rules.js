@@ -20,6 +20,7 @@ import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { reveal } from '../core/motion.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 import { attachRuleDraft } from './rule-draft.js';
 
 // chip 篩選狀態（§5.1 D-2）：狀態/來源/抑制/重大為單選（含「全部」＝空字串），嚴重度/類別為多選（空集合＝不限）
@@ -48,13 +49,14 @@ let suppressionSort = { key: 'targetLabel', dir: 'asc' };
 let suppressionPage = 1;
 let suppressionPageSize = loadPageSize('suppressions');
 
-const ruleModal = new bootstrap.Modal(document.getElementById('rule-modal'));
+const ruleModalElement = document.getElementById('rule-modal');
+const ruleModal = new bootstrap.Modal(ruleModalElement);
 const ruleConflictBox = document.getElementById('rule-conflict');
 const restoreModal = new bootstrap.Modal(document.getElementById('restore-modal'));
 const suppressModal = new bootstrap.Modal(document.getElementById('suppress-modal'));
 
 let rules = [];
-let rulesLoaded = false;   // 還沒讀到規則：搜尋、篩選與切換平台都先不畫清單
+let rulesLoaded = false;   // 載入中或載入失敗：搜尋、篩選與切換平台都先不畫清單
 let ruleIdFollowsFields = false;   // 新增規則且 Id 未被手動改過
 let suppressions = [];
 let editingRule = null;
@@ -90,10 +92,19 @@ bindTabs(document.getElementById('rule-tabs'), {
     }
 });
 
+const ruleList = document.getElementById('rule-list');
+const suppressionList = document.getElementById('suppression-list');
+
+/** 初次載入與存檔後的重新載入都經這裡：失敗時「規則」與「告警抑制」兩邊都看得到說明與「重試」 */
+const reload = () => guardLoad([ruleList, suppressionList], load);
+
 async function load() {
     // 套用內建規則升級後的驗證警告只在「那一次套用」有意義：規則清單重新載入（儲存、刪除…）就清掉，不整頁常駐
     clearRuleImportWarnings();
-    renderLoading(document.getElementById('rule-list'), 8);
+    // 已經有抑制清單就留到新的畫好才換：先換成三列的載入中，長清單會縮短、捲動位置跟著跑掉
+    if (!rulesLoaded) renderLoading(suppressionList, 3);
+    rulesLoaded = false;
+    renderLoading(ruleList, 8);
 
     [rules, suppressions] = await Promise.all([
         api.get('/api/rules'),
@@ -289,7 +300,7 @@ const RULE_COLUMNS = [
 ];
 
 function renderRules() {
-    if (!rulesLoaded) return;   // 留著載入中或「重試」，不能說成「沒有符合條件的規則」
+    if (!rulesLoaded) return;   // 留著載入中或「重試」，不能說成「沒有符合條件的規則」，也不畫存檔前的清單
     const keyword = document.getElementById('rule-search').value.trim().toLowerCase();
 
     let filtered = rules.filter(r => r.platform === currentPlatform);
@@ -332,7 +343,7 @@ function renderRules() {
     if (rulePage > totalPages) rulePage = totalPages;
     const pageRows = filtered.slice((rulePage - 1) * rulePageSize, rulePage * rulePageSize);
 
-    renderTable(document.getElementById('rule-list'), {
+    renderTable(ruleList, {
         columns: RULE_COLUMNS,
         stickyLastColumn: true,   // 停用、抑制都收在「更多」裡，窄畫面也要一直看得到
         rows: pageRows,
@@ -1170,17 +1181,25 @@ function showRuleConflict() {
 }
 
 /** 使用者按「重新載入」才換成伺服器的最新內容（這時才會丟掉自己填的內容） */
-async function reloadAfterRuleConflict() {
+async function reloadAfterRuleConflict(event) {
+    const pressed = event.currentTarget;
     const ruleId = editingRule?.id;
+    const restore = withBusy(pressed, '載入中');   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
+    await reload();
+    restore();
+    // 沒讀到最新內容：填的內容與這則提示都留著，可以再按一次。
+    // 按鈕已經不在畫面上（視窗關掉或改開別條）：不再打開視窗，也不蓋掉後來填的內容
+    if (!rulesLoaded || !pressed.offsetParent) return;
     clearRuleConflict();
-    await load();
     const fresh = rules.find(r => r.id === ruleId);
-    if (fresh) {
-        openRuleModal(fresh);
-    } else {
+    if (!fresh) {
         toast('這條規則已被刪除', 'warning');
         ruleModal.hide();
+        return;
     }
+    openRuleModal(fresh);
+    clearModalGuard(ruleModalElement);   // 內容換成最新值：此刻沒有未儲存的輸入
+    ruleModalElement.focus({ preventScroll: true });   // 「重新載入」已收掉：焦點留在視窗裡，Esc 才有作用
 }
 
 function showValidation(result) {
@@ -1297,7 +1316,7 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
         toast('規則變更只影響之後的分析；如需回溯套用到過去的日子，請至「排程作業」頁使用「立即執行」的重新分析模式。', 'info');
 
         ruleModal.hide();
-        await load();
+        await reload();
     } catch (error) {
         if (error?.status === 409) showRuleConflict();
         else if (error?.name === 'ApiError') toast(error.message, 'danger');
@@ -1319,7 +1338,7 @@ async function toggleEnabled(rule) {
     }
     await api.put(`/api/rules/${encodeURIComponent(rule.id)}/enabled`, { enabled: !rule.enabled });
     toast(`已${rule.enabled ? '停用' : '啟用'}規則 ${rule.id}`, 'success');
-    await load();
+    await reload();
 }
 
 async function deleteRule(rule) {
@@ -1336,7 +1355,7 @@ async function deleteRule(rule) {
 
     await api.delete(`/api/rules/${encodeURIComponent(rule.id)}`);
     toast(`已刪除規則 ${rule.id}`, 'success');
-    await load();
+    await reload();
 }
 
 // ── 回復預設 ─────────────────────────────────────────────────────────────────
@@ -1379,7 +1398,7 @@ document.getElementById('restore-confirm').addEventListener('click', async () =>
     await api.post(`/api/rules/${encodeURIComponent(restoringRuleId)}/restore`);
     toast(`已將 ${restoringRuleId} 回復為內建預設`, 'success');
     restoreModal.hide();
-    await load();
+    await reload();
 });
 
 // ── 抑制 ─────────────────────────────────────────────────────────────────────
@@ -1520,7 +1539,7 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
 
     toast('已建立抑制設定', 'success');
     suppressModal.hide();
-    await load();
+    await reload();
 });
 
 /** 目標欄的顯示文字（回饋十五輪 A）：Rule 顯示規則 Id，其餘三型顯示建立時記錄的人話標籤 */
@@ -1562,6 +1581,7 @@ function targetCell(s) {
 }
 
 function renderSuppressions() {
+    if (!rulesLoaded) return;   // 同 renderRules：不能說成「目前沒有抑制設定」
     let filtered = suppressions;
     // Volume 目標不分平台（platform 恆為 null）——套平台篩選時不該被任一邊排除，
     // 誠實反映「這欄對這筆資料不適用」而不是被平台篩選悄悄吃掉
@@ -1573,7 +1593,7 @@ function renderSuppressions() {
     if (suppressionPage > totalPages) suppressionPage = totalPages;
     const pageRows = filtered.slice((suppressionPage - 1) * suppressionPageSize, suppressionPage * suppressionPageSize);
 
-    renderTable(document.getElementById('suppression-list'), {
+    renderTable(suppressionList, {
         columns: SUPPRESSION_COLUMNS,
         rows: pageRows,
         sort: suppressionSort,
@@ -1644,7 +1664,7 @@ function removeSuppressionButton(suppression) {
 
         await api.delete(`/api/suppressions?${params.toString()}`);
         toast('已解除抑制', 'success');
-        await load();
+        await reload();
     } });
 }
 
@@ -1657,7 +1677,7 @@ if (searchParam) document.getElementById('rule-search').value = searchParam;
 
 updateSearchPlaceholder();
 setupToolbar();
-guardLoad(document.getElementById('rule-list'), load);
+reload();
 
 // ── 內建規則升級（docs/archive/WEB-SCHEDULER-PLAN.md §1.4.9，承接 --import-rules）──────
 
@@ -1776,7 +1796,7 @@ async function applyRuleImport() {
 
         ruleImportModal.hide();
         await checkRuleImportStatus();
-        await load();
+        await reload();
         // 警告是非阻斷性資訊（遮蔽偵測／規則不合格被跳過），不塞進 toast 洗版：
         // 留在頁面上方的說明區（純文字），管理者不必打開瀏覽器主控台就能看；
         // 要在套用後那次重新載入之後才畫（load 會清掉舊警告），下一次重新載入再清掉

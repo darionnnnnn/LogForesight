@@ -10730,6 +10730,140 @@
     ]
   },
   {
+    "name": "規則維護-載入失敗兩個頁籤都有重試",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "faultApi": {
+          "fail": {
+            "/api/rules/suppressions": 500
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\n\n return (async () => {\n          const mid = e => { const b = e.getBoundingClientRect(); return b.left + b.width / 2; };\n          const tabs = [['rules', 'linux', 'Linux規則'], ['suppressions', null, '告警抑制'], ['rules', 'windows', 'Windows規則']];\n          const open = (tab, platform) => $(`#rule-tabs [data-tab=\"${tab}\"]${platform ? `[data-platform=\"${platform}\"]` : ''}`).click();\n          for (const [tab, platform, name] of tabs) {\n              open(tab, platform);\n              const panel = $(`section[data-panel=\"${tab}\"]`);\n              if (!await until(() => vis(panel) && txt(panel).includes('載入失敗'), 40)) return `「${name}」頁籤沒有說載入失敗：` + (txt(panel) || '（空白）').slice(0, 80);\n              const chip = $$('.lf-toolbar__chips button').find(b => panel.contains(b) && vis(b)); if (chip) chip.click();\n              if (tab === 'rules') { $('#rule-search').value = 'disk'; $('#rule-search').dispatchEvent(new Event('input', { bubbles: true })); }\n              await wait(300);\n              const again = btnBy(panel, '重試'); if (!again) return `「${name}」搜尋或篩選之後，重試被換掉：` + txt(panel).slice(0, 80);\n              if (Math.abs(mid(again) - mid(panel.querySelector('.lf-empty__title'))) > 2) return `「${name}」的重試沒有和說明對齊`;\n          }\n          window.__lfFaults = {};\n          open('suppressions'); btnBy($('section[data-panel=\"suppressions\"]'), '重試').click();\n          if (!await until(() => txt($('#suppression-list')) && !txt($('#suppression-list')).includes('載入失敗'))) return '重試後告警抑制沒有載入';\n          open('rules', 'windows');\n          const left = $$('section[data-panel]').find(p => txt(p).includes('載入失敗')); if (left) return '重試成功後還留著失敗說明：' + left.dataset.panel;\n          return $('#rule-list tbody tr') || txt($('#rule-list')).includes('沒有符合條件的規則') ? null : '重試後規則清單沒有載入：' + txt($('#rule-list')).slice(0, 80); })();"
+      }
+    ],
+    "allowStatus": [
+      500
+    ],
+    "allowConsole": [
+      "[load]"
+    ]
+  },
+  {
+    "name": "使用者維護-衝突重新載入只讀一次",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#user-list tbody tr"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  if (!window.__real) {\n    window.__real = window.fetch;\n    window.fetch = async (url, init) => {\n      const list = String(url).endsWith('/api/admin/users');\n      if (list && init?.method === 'POST') return new Response(JSON.stringify({ success: false, error: { code: 'conflict', message: '衝突' } }), { status: 409, headers: { 'Content-Type': 'application/json' } });\n      const answer = await window.__real(url, init);\n      if (list) { window.__reads = (window.__reads ?? 0) + 1; await sleep(1200); }\n      return answer;\n    };\n  }\n  await until(() => $('#user-list tbody tr'));\n  [...$('#user-list tbody tr').querySelectorAll('button')].find(b => b.textContent.trim() === '編輯').click();\n  if (!await until(shown)) return '編輯視窗沒有打開';\n  await sleep(400);\n  window.__value = $('#user-display-name').value;\n  $('#user-display-name').focus();\n  return document.activeElement === $('#user-display-name') ? null : '欄位沒有取得焦點';\n})();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  $('#user-display-name').value = '我剛填的';\n  $('#user-save').click();\n  if (!await until(() => !$('#user-conflict').classList.contains('d-none'))) return '沒有出現衝突提示';\n  window.__reads = 0;\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  reloadButton().focus();\n  reloadButton().click();\n  await sleep(300);\n  if (!reloadButton().disabled) return '讀取途中「重新載入」仍可按';\n  reloadButton().click();\n  if (!await until(() => $('#user-conflict').classList.contains('d-none'))) return '衝突提示沒有收起';\n  if ($('#user-display-name').value !== window.__value) return '沒有換成伺服器的值：' + $('#user-display-name').value;\n  $('#user-display-name').value = '重新載入後又改的';\n  await sleep(1600);\n  if ($('#user-display-name').value !== '重新載入後又改的') return '剛改的內容被晚到的結果蓋掉';\n  return window.__reads === 1 ? null : '清單讀了 ' + window.__reads + ' 次';\n})();"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  if (!await until(() => !shown() && !$('.modal-backdrop'))) return '按 Esc 沒有關掉視窗（沒有改過東西，也不該問要不要放棄）';\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  if (!window.__real) {\n    window.__real = window.fetch;\n    window.fetch = async (url, init) => {\n      const list = String(url).endsWith('/api/admin/users');\n      if (list && init?.method === 'POST') return new Response(JSON.stringify({ success: false, error: { code: 'conflict', message: '衝突' } }), { status: 409, headers: { 'Content-Type': 'application/json' } });\n      const answer = await window.__real(url, init);\n      if (list) { window.__reads = (window.__reads ?? 0) + 1; await sleep(1200); }\n      return answer;\n    };\n  }\n  await until(() => $('#user-list tbody tr'));\n  [...$('#user-list tbody tr').querySelectorAll('button')].find(b => b.textContent.trim() === '編輯').click();\n  if (!await until(shown)) return '編輯視窗沒有打開';\n  await sleep(400);\n  window.__value = $('#user-display-name').value;\n  $('#user-display-name').focus();\n  return document.activeElement === $('#user-display-name') ? null : '欄位沒有取得焦點';\n})();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  $('#user-display-name').value = '我剛填的';\n  $('#user-save').click();\n  if (!await until(() => !$('#user-conflict').classList.contains('d-none'))) return '沒有出現衝突提示';\n  window.__reads = 0;\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#user-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#user-modal').classList.contains('show');\nreturn (async () => {\n  reloadButton().click();\n  await sleep(200);\n  $('#user-modal .btn-close').click();\n  [...$('#user-modal').querySelectorAll('.lf-modal-guard button')].find(b => b.textContent.trim() === '放棄')?.click();\n  if (!await until(() => !shown() && !$('.modal-backdrop'))) return '讀取途中關不掉視窗';\n  await sleep(1800);\n  return shown() ? '已經關掉的視窗又被打開' : null;\n})();"
+      }
+    ],
+    "allowStatus": [
+      409
+    ],
+    "allowConsole": [
+      "409"
+    ]
+  },
+  {
+    "name": "規則維護-衝突重新載入只讀一次",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  if (!window.__real) {\n    window.__real = window.fetch;\n    window.fetch = async (url, init) => {\n      const list = String(url).endsWith('/api/rules');\n      if (list && init?.method === 'POST') return new Response(JSON.stringify({ success: false, error: { code: 'conflict', message: '衝突' } }), { status: 409, headers: { 'Content-Type': 'application/json' } });\n      const answer = await window.__real(url, init);\n      if (list) { window.__reads = (window.__reads ?? 0) + 1; await sleep(1200); }\n      return answer;\n    };\n  }\n  await until(() => $('#rule-list tbody tr'));\n  [...$('#rule-list tbody tr').querySelectorAll('button')].find(b => b.textContent.trim() === '編輯').click();\n  if (!await until(shown)) return '編輯視窗沒有打開';\n  await sleep(400);\n  window.__value = $('#rule-description').value;\n  $('#rule-description').focus();\n  return document.activeElement === $('#rule-description') ? null : '欄位沒有取得焦點';\n})();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  $('#rule-description').value = '我剛填的';\n  $('#rule-save').click();\n  if (!await until(() => !$('#rule-conflict').classList.contains('d-none'))) return '沒有出現衝突提示';\n  window.__reads = 0;\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  reloadButton().focus();\n  reloadButton().click();\n  await sleep(300);\n  if (!reloadButton().disabled) return '讀取途中「重新載入」仍可按';\n  reloadButton().click();\n  if (!await until(() => $('#rule-conflict').classList.contains('d-none'))) return '衝突提示沒有收起';\n  if ($('#rule-description').value !== window.__value) return '沒有換成伺服器的值：' + $('#rule-description').value;\n  $('#rule-description').value = '重新載入後又改的';\n  await sleep(1600);\n  if ($('#rule-description').value !== '重新載入後又改的') return '剛改的內容被晚到的結果蓋掉';\n  return window.__reads === 1 ? null : '清單讀了 ' + window.__reads + ' 次';\n})();"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  if (!await until(() => !shown() && !$('.modal-backdrop'))) return '按 Esc 沒有關掉視窗（沒有改過東西，也不該問要不要放棄）';\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  if (!window.__real) {\n    window.__real = window.fetch;\n    window.fetch = async (url, init) => {\n      const list = String(url).endsWith('/api/rules');\n      if (list && init?.method === 'POST') return new Response(JSON.stringify({ success: false, error: { code: 'conflict', message: '衝突' } }), { status: 409, headers: { 'Content-Type': 'application/json' } });\n      const answer = await window.__real(url, init);\n      if (list) { window.__reads = (window.__reads ?? 0) + 1; await sleep(1200); }\n      return answer;\n    };\n  }\n  await until(() => $('#rule-list tbody tr'));\n  [...$('#rule-list tbody tr').querySelectorAll('button')].find(b => b.textContent.trim() === '編輯').click();\n  if (!await until(shown)) return '編輯視窗沒有打開';\n  await sleep(400);\n  window.__value = $('#rule-description').value;\n  $('#rule-description').focus();\n  return document.activeElement === $('#rule-description') ? null : '欄位沒有取得焦點';\n})();"
+      },
+      {
+        "key": " "
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  $('#rule-description').value = '我剛填的';\n  $('#rule-save').click();\n  if (!await until(() => !$('#rule-conflict').classList.contains('d-none'))) return '沒有出現衝突提示';\n  window.__reads = 0;\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 160; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst reloadButton = () => [...$('#rule-conflict').querySelectorAll('button')][0];\nconst shown = () => $('#rule-modal').classList.contains('show');\nreturn (async () => {\n  reloadButton().click();\n  await sleep(200);\n  $('#rule-modal .btn-close').click();\n  [...$('#rule-modal').querySelectorAll('.lf-modal-guard button')].find(b => b.textContent.trim() === '放棄')?.click();\n  if (!await until(() => !shown() && !$('.modal-backdrop'))) return '讀取途中關不掉視窗';\n  await sleep(1800);\n  return shown() ? '已經關掉的視窗又被打開' : null;\n})();"
+      }
+    ],
+    "allowStatus": [
+      409
+    ],
+    "allowConsole": [
+      "409"
+    ]
+  },
+  {
     "name": "群組-載入失敗每個頁籤都有重試",
     "role": "ui-admin",
     "path": "/admin/groups#host-groups",

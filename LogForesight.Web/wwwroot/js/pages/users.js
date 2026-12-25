@@ -13,6 +13,7 @@ import { appUrl } from '../core/paths.js';
 import { askWorkOrderChoice } from './availability-choice.js';
 import { createUserGroupSummary } from '../core/user-group-summary.js';
 import { reveal } from '../core/motion.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 
 const listContainer = document.getElementById('user-list');
 const searchInput = document.getElementById('user-search');
@@ -60,7 +61,10 @@ const groupFilter = new Set();
 
 const newUserButton = document.getElementById('btn-new-user');
 
+let loaded = false;   // 載入中或載入失敗：搜尋與篩選先不畫清單
+
 async function load() {
+    loaded = false;
     renderLoading(listContainer, 5);
 
     [users, groups] = await Promise.all([
@@ -68,6 +72,7 @@ async function load() {
         api.get('/api/admin/groups')
     ]);
 
+    loaded = true;
     newUserButton.disabled = false;
     setupToolbar();
     render();
@@ -134,6 +139,7 @@ const USER_COLUMNS = [
 ];
 
 function render() {
+    if (!loaded) return;   // 留著載入中或「重試」，不能換成空的或存檔前的清單；載好時 load 會照目前的條件畫
     const keyword = searchInput.value.trim().toLowerCase();
     const groupRoleOf = new Map(groups.map(g => [g.groupId, g.role]));
 
@@ -380,13 +386,24 @@ function showConflict() {
 }
 
 /** 使用者按「重新載入」才換成伺服器的最新值（這時才會丟掉自己填的內容） */
-async function reloadAfterConflict() {
+async function reloadAfterConflict(event) {
+    const pressed = event.currentTarget;
     const userId = editingUser?.userId;
-    clearConflict();
+    const restore = withBusy(pressed, '載入中');   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
     await guardLoad(listContainer, load);
+    restore();
+    // 沒讀到最新值：填的內容與這則提示都留著，可以再按一次。
+    // 按鈕已經不在畫面上（視窗關掉或改開別筆）：不再打開視窗，也不蓋掉後來填的內容
+    if (!loaded || !pressed.offsetParent) return;
+    clearConflict();
     const fresh = users.find(u => u.userId === userId);
-    if (fresh) openModal(fresh);
-    else modal.hide();
+    if (!fresh) {
+        modal.hide();
+        return;
+    }
+    openModal(fresh);
+    clearModalGuard(modalElement);   // 內容換成最新值：此刻沒有未儲存的輸入
+    modalElement.focus({ preventScroll: true });   // 「重新載入」已收掉：焦點留在視窗裡，Esc 才有作用
 }
 
 function openModal(user) {
@@ -557,10 +574,6 @@ async function submitBatch(groupIds, active, saveButton) {
 }
 
 newUserButton.addEventListener('click', () => openModal(null));
-searchInput.addEventListener('input', () => {
-    page = 1;
-    // 還沒載好（或載入失敗）就重畫，會把「重試」換成「尚無使用者」；載好時 load 會照目前的關鍵字畫
-    if (!newUserButton.disabled) render();
-});
+searchInput.addEventListener('input', () => { page = 1; render(); });
 
 guardLoad(listContainer, load);

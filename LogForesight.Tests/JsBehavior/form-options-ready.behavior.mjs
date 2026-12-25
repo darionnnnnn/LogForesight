@@ -91,10 +91,39 @@ cases.usersSearchKeepsRetryUntilLoaded = async () => {
     assert.deepEqual(env.rows.at(-1).rows, [], '載好之後打字照常篩選');
 };
 
-/** 規則頁同樣是就地篩選：搜尋、篩選與切換平台都不能把「重試」換成「沒有符合條件的規則」 */
+/** 存檔後重新載入失敗也一樣：搜尋與篩選不能把「重試」換成存檔前的清單 */
+cases.usersReloadFailureKeepsRetry = async () => {
+    let fail = false;
+    const chips = {};
+    const env = loadPage('users.js', {
+        get: async url => {
+            if (fail) throw new Error('讀不到');
+            return url === '/api/admin/users' ? [{ userId: 1, account: 'amy', displayName: 'Amy', active: true, groupIds: [] }] : [];
+        },
+        stubs: { renderChips: (container, { onToggle }) => { chips[container.id] = onToggle; } }
+    });
+    await settle();
+    const drawn = env.rows.length;
+    assert.ok(drawn > 0, '前提：清單載好過');
+    env.click('btn-new-user');
+    env.el('user-account').value = 'bob';
+    fail = true;
+    env.el('user-form').listeners.submit[0]({ preventDefault() { } });
+    await settle();
+    assert.deepEqual(env.hidden, ['user-modal'], '前提：存檔成功');
+
+    env.el('user-search').dispatch('input');
+    chips['user-status-chips']('active');
+    assert.equal(env.rows.length, drawn, '不畫存檔前的清單');
+    assert.ok(env.buttonIn('user-list', '重試'), '「重試」要留著');
+};
+
+/** 規則頁：規則與告警抑制各在一個頁籤，讀不到時兩邊都要有「重試」，搜尋、篩選與切換平台不能換掉它 */
 cases.rulesSearchKeepsRetryUntilLoaded = async () => {
     let fail = true;
     let platform;
+    const chips = {};
+    const loading = [];
     const env = loadPage('rules.js', {
         get: async url => {
             if (fail) throw new Error('讀不到');
@@ -102,21 +131,43 @@ cases.rulesSearchKeepsRetryUntilLoaded = async () => {
         },
         stubs: {
             bindTabs: (tabs, options) => { if (tabs.id === 'rule-tabs') platform = name => options.onChange('rules', { dataset: { platform: name } }); },
+            renderChips: (container, { onToggle }) => { chips[container.id] = onToggle; },
+            renderLoading: container => loading.push(container.id),
             CATEGORY_NAMES: {}, SEVERITY_ORDER: []
         }
     });
+    env.el('suppression-list').closest = () => 'suppressions';   // 替身沒有版面：標明它在另一個頁籤
+    const touchEverything = () => {
+        platform('windows');
+        platform('linux');
+        env.el('rule-search').value = '磁碟';
+        env.el('rule-search').dispatch('input');
+        chips['suppression-platform-chips']('');
+        chips['suppression-target-type-chips']('');
+    };
+    const retries = () => ['rule-list', 'suppression-list'].map(id => env.buttonIn(id, '重試'));
+
+    assert.deepEqual(loading.sort(), ['rule-list', 'suppression-list'], '第一次載入兩邊都看得到載入中');
     await settle();
-    platform('linux');
-    env.el('rule-search').value = '磁碟';
-    env.el('rule-search').dispatch('input');
+    touchEverything();
     assert.equal(env.rows.length, 0, '還沒載好不畫清單');
-    const retry = env.buttonIn('rule-list', '重試');
-    assert.ok(retry, '「重試」要留著');
+    assert.ok(retries().every(Boolean), '兩個頁籤的「重試」都要留著');
 
     fail = false;
-    retry.click();
+    retries()[1].click();
     await settle();
     assert.deepEqual(env.rows.find(t => t.empty.title === '沒有符合條件的規則').rows.map(r => r.id), ['r1'], '載好後照目前的平台與關鍵字畫');
+    assert.ok(env.rows.some(t => t.empty.title === '目前沒有抑制設定'), '載好之後才說沒有抑制設定');
+
+    const drawn = env.rows.length;
+    fail = true;
+    loading.length = 0;
+    env.click('restore-confirm');   // 任何一種存檔都會重新載入
+    await settle();
+    touchEverything();
+    assert.deepEqual(loading, ['rule-list'], '重新載入時，抑制清單留到新的畫好才換');
+    assert.equal(env.rows.length, drawn, '存檔後讀不到，不畫存檔前的清單');
+    assert.ok(retries().every(Boolean), '存檔後讀不到也要能重試');
 };
 
 /** NetIQ 的連線參數：空白表單存下去會清掉信任的憑證指紋 */

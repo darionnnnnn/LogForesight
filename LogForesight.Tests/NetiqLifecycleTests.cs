@@ -320,6 +320,7 @@ public class NetiqDiscoveryServiceTests
         Assert.Equal(first.AssignedGroupIds, again.AssignedGroupIds);
         Assert.Single(again.AssignedGroupIds);
         Assert.Contains("已經匯入過", other.Message);
+        Assert.Equal(ApiErrorCodes.Conflict, other.Code);   // 畫面靠 409 分辨「先前已經匯完」與「這次沒有完成」
         Assert.Null(_hosts.FindByName("10.1.2.51"));
         Assert.Single(_importLogs.Entries);
     }
@@ -385,6 +386,51 @@ public class NetiqDiscoveryServiceTests
         public void Append(ImportLogEntry entry) => throw new InvalidOperationException("db");
         public List<ImportLogEntry> GetRecent(int count) => new();
         public int Prune(int retentionDays) => 0;
+    }
+
+    /// <summary>瀏覽器自動重送時，第二個請求會在第一個還沒做完時就到：要等它做完、拿同一份結果，不能各套用一次</summary>
+    [Fact]
+    public async System.Threading.Tasks.Task 匯入_第一次還沒做完又送來_等它做完回同一份結果()
+    {
+        var audit = new PausingAuditService();
+        var svc = new NetiqDiscoveryService(
+            new FakeNetiqServerCatalog(Discoverable("S1")), new FakeClient(("SRV-A", "10.1.2.50")), _hosts, _hostGroups, _sentinels,
+            _importLogs, new FakeCurrentUser(), audit, TestPermissionStamps.Shared);
+        var scan = await svc.ScanAsync("S1", AnySubnet, default);
+        NetiqImportRequest Request() => new()
+        {
+            Token = scan.Token,
+            SelectedIps = new() { "10.1.2.50" },
+            GroupAssignments = new() { new NetiqSubnetGroupAssignment { Cidr = "10.1.2.0/24", Mode = "new", NewGroupName = "機房A" } }
+        };
+
+        var first = Task.Run(() => svc.Import(Request()));
+        Assert.True(audit.Paused.Wait(TimeSpan.FromSeconds(30)), "第一次要停在建好群組、還沒寫主機的地方");
+        Thread? resender = null;
+        var resend = Task.Factory.StartNew(() => { resender = Thread.CurrentThread; return svc.Import(Request()); }, TaskCreationOptions.LongRunning);
+        SpinWait.SpinUntil(() => resend.IsCompleted || resender?.ThreadState.HasFlag(ThreadState.WaitSleepJoin) == true, TimeSpan.FromSeconds(30));
+        audit.Resume.Set();
+
+        Assert.Same(await first, await resend);
+        Assert.Single(_importLogs.Entries);
+    }
+
+    /// <summary>第一次寫稽核（建立新群組）時停住，讓第二個請求在匯入做到一半時送到</summary>
+    private sealed class PausingAuditService : IAuditService
+    {
+        public ManualResetEventSlim Paused { get; } = new();
+        public ManualResetEventSlim Resume { get; } = new();
+
+        public void Record(string action, string summary, string? targetKind = null, string? targetId = null,
+            object? detail = null, AuditResult result = AuditResult.Ok)
+        {
+            if (Paused.IsSet) return;
+            Paused.Set();
+            Resume.Wait(TimeSpan.FromSeconds(30));
+        }
+
+        public void RecordAuth(string action, string account, long? userId, string summary, AuditResult result) { }
+        public void RecordSystem(string action, string summary, string? targetKind = null, string? targetId = null) { }
     }
 
     /// <summary>重送期限從匯入那一刻起算：挑主機花掉的時間不吃掉它；過了期限照樣清掉，不留在記憶體</summary>

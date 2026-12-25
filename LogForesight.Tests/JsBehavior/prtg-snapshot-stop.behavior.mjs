@@ -141,7 +141,7 @@ async function stoppedStateLabelAndNextStep() {
     assert.match(health, /stopped: '已停止：待寫檔無法使用'/);
     // 目標數未知（-1）顯示「未知」而不是 0 或 -1
     assert.match(source, /row\.targets < 0 \? '未知'/);
-    assert.match(health, /hour\.targets < 0 \? '未知'/);
+    assert.match(health, /目標\$\{hour\.targets < 0 \? '數未知'/);
 }
 
 function makeChecklistHarness(alert) {

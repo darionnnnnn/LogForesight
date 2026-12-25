@@ -29,6 +29,7 @@ public class NetiqWizardGroupsBehaviorTests
     [InlineData("sendingOffersCloseAndDoesNotAsk")]
     [InlineData("failedImportKeepsGuardAndAllowsRetry")]
     [InlineData("lostAnswerDoesNotClaimFailure")]
+    [InlineData("refusalSpeaksOnlyForThisAttempt")]
     [InlineData("doneLeavesOnlyOneCloseButton")]
     [InlineData("onlyExistingHostsLeaveGroupsAlone")]
     [InlineData("existingOnlyHidesNewHostPartsWhileLoadingAndOnFailure")]

@@ -257,7 +257,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   在同一個視窗最下方問「尚未儲存，要放棄嗎？」並把焦點移到「繼續編輯」；程式呼叫 `hide()`（儲存成功）不攔。
   詢問是自己的一列（`.modal-footer.lf-modal-guard`），這段期間頁面的頁尾只由樣式藏起來（`.lf-modal-asking`）、節點不動：視窗可以有好幾個頁尾，頁面在這段期間切換頁尾或按鈕也不受影響。
   按鈕式的選擇也算輸入：切換鈕帶 `aria-pressed`，按一下就改掉欄位內容的快捷鈕（或外層）標 `data-lf-edits`。
-  只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
+  只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步，或整份換成伺服器的最新內容時，呼叫 `clearModalGuard(element)` 重新起算。
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
 - 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。

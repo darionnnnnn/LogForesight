@@ -82,19 +82,24 @@ public class AiStateUiTests
 
     /// <summary>
     /// 主機日標題與 AI 原判讀是模型寫的，會帶粗體標記與 LaTeX：顯示、滑過提示與 CSV 都只能經 markdown-lite 的兩個出口。
-    /// 只判斷「有沒有值」不算顯示
+    /// 只判斷「有沒有值」不算顯示：if 的條件先整段拿掉，其餘的 <c>||</c> 都是「沒有就用別的字」。
+    /// 解構出來的變數（<c>const { headline } = record</c>）用正規式認不出來，不在這條守門的範圍
     /// </summary>
     private static readonly Regex RawAiHeadline = new(
-        @"(?<!aiPlainText\()(?<!renderAiInline\(\w+, )(?<![\w.])(?<!!)[\w.]+\.(?:headline|latestHeadline|originalHeadline|originalSummary)\b(?!\s*(?:\?(?!\?)|&&|\|\||\)\s*\{))",
+        @"(?<!aiPlainText\()(?<!renderAiInline\(\w+, )(?<![\w.\]])(?<!!)\w+(?:\[(?:[^\[\]]|\[[^\[\]]*\])*\]|\((?:[^()]|\([^()]*\))*\)|\??\.\w+)*?" +
+        @"\??\.(?:headline|latestHeadline|originalHeadline|originalSummary)\b(?!\s*(?:\?(?![?.])|&&))",
         RegexOptions.Compiled);
 
-    private static string WithoutComments(string js) => Regex.Replace(js, @"/\*[\s\S]*?\*/|//[^\n]*", "");
+    /// <summary>去掉註解與 if 的條件（括號成對比對到結尾）</summary>
+    private static string DisplayCode(string js) => Regex.Replace(
+        Regex.Replace(js, @"/\*[\s\S]*?\*/|//[^\n]*", ""),
+        @"\bif \((?>[^()]|(?<open>\()|(?<-open>\)))*(?(open)(?!))\)", "if ()");
 
     [Fact]
     public void AI標題只經markdown_lite的出口顯示()
     {
         var pages = Directory.GetFiles(Path.Combine(JsRoot(), "pages"), "*.js", SearchOption.AllDirectories);
-        var raw = pages.SelectMany(file => RawAiHeadline.Matches(WithoutComments(File.ReadAllText(file)))
+        var raw = pages.SelectMany(file => RawAiHeadline.Matches(DisplayCode(File.ReadAllText(file)))
             .Select(m => $"{Path.GetFileName(file)}：{m.Value}")).ToList();
 
         Assert.True(raw.Count == 0, "AI 寫的標題要經 aiPlainText 或 renderAiInline：" + string.Join("、", raw));
@@ -106,12 +111,25 @@ public class AiStateUiTests
     [InlineData("cell.title = `${day.date}${day.headline ? '｜' + day.headline : ''}`;", true)]
     [InlineData("const rows = hosts.map(h => [h.latestHeadline]);", true)]
     [InlineData("quote(item.latestHeadline ?? '')", true)]
+    [InlineData("cell.textContent = record.headline || '—';", true)]
+    [InlineData("cell.textContent = record?.headline;", true)]
+    [InlineData("cell.textContent = record.headline?.trim();", true)]
+    [InlineData("cell.textContent = rows[0].latestHeadline;", true)]
+    [InlineData("cell.textContent = rows.find(r => r.open).latestHeadline;", true)]
+    [InlineData("cell.textContent = rows.find(r => isOpen(r)).latestHeadline;", true)]
+    [InlineData("cell.textContent = rows[ids[0]].latestHeadline;", true)]
+    [InlineData("if (text) text.textContent = record.headline || '';", true)]
+    [InlineData("if (isOpen(record)) return record.headline;", true)]
+    [InlineData("cell.textContent = aiPlainText(rows[0]?.latestHeadline);", false)]
+    [InlineData("if (detail.headline || (aiOn && !statusBadge)) {", false)]
+    [InlineData("if (aiOn && (record.headline || record.brief)) {", false)]
+    [InlineData("cell.textContent = aiPlainText(rows.find(r => isOpen(r)).latestHeadline);", false)]
     [InlineData("renderAiInline(headline, detail.headline);", false)]
     [InlineData("cell.title = day.headline ? '｜' + aiPlainText(day.headline) : '';", false)]
     [InlineData("if (!detail.headline && !brief) return null;", false)]
     [InlineData("} else if (record.aiAnalyzed && record.headline) {", false)]
     public void AI標題守門的判準抓得到直接顯示(string line, bool caught) =>
-        Assert.Equal(caught, RawAiHeadline.IsMatch(line));
+        Assert.Equal(caught, RawAiHeadline.IsMatch(DisplayCode(line)));
 }
 
 /// <summary>AI 摘要狀態行為：載入 production 的 format.js／records.js／record-detail.js 函式，以替身 DOM 驅動。</summary>

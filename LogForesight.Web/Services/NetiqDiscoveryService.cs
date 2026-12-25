@@ -346,7 +346,7 @@ public class NetiqDiscoveryService
             {
                 return done.Body == body
                     ? done.Result
-                    : throw DomainException.Validation("這批掃描結果已經匯入過；要匯入其他主機，請重新掃描。");
+                    : throw DomainException.Conflict("這批掃描結果已經匯入過，這次的修改沒有套用。要匯入其他主機，請重新掃描。");
             }
             var result = ApplyImport(request, scan);
             // 先記住結果再寫紀錄：紀錄寫不進去時使用者會再按一次，要拿得到這次的結果；

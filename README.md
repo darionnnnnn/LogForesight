@@ -464,6 +464,7 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 - **日誌 logger 名稱變更**：`SettingsController` 拆成 `SettingsController`、`PrtgBackfillAdminController`、`PrtgScopeEstimateController`、`PrtgHostMappingAdminController`、`PrtgTransferController`。部署端若自訂了依 logger 名稱過濾的規則請一併更新，URL 不變。
 - **NetIQ 匯入 API 要帶完整的群組指派**：`POST /api/admin/netiq/import` 的 `groupAssignments` 要為每個有勾選主機的網段各帶一筆，`mode` 必填（`skip` 不分組、`existing` 既有群組、`new` 新群組）。少一個網段或 `mode` 不合法都回 400，整批不寫入。自己寫腳本呼叫的請先調整；畫面上的匯入精靈不受影響。
 - **登錄 NetIQ 主機不再改既有主機的作業系統與分級**：主機頁的「批次登錄 NetIQ 主機」、`POST /api/admin/netiq/hosts/bulk` 與 `POST /api/admin/netiq/hosts`，作業系統與分級都只套用在新增的主機；既有主機要改請到主機清單逐台按「編輯」。已併入別台的主機不登錄：批次列入略過，單筆回 400。
+- **已併入別台的主機不再算進未回報與未執行**：以前被重新啟用過的已併入主機（例如匯入或批次登錄造成的），不再出現在執行總表，儀表板與主機頁的「未回報」台數可能變少。資料不變，不必處理。
 - **Release 發行要有版本識別**：取不到 commit 時 `dotnet publish -c Release` 會失敗，請加 `-p:SourceRevisionId=<commit>`；確定要在沒有識別的情況下發行，加 `-p:AllowUnknownRevision=true`。Debug 發行與一般建置不受影響，取得順序見「[以 IIS 子 Application 部署](#以-iis-子-application-部署)」。
 - **診斷匯出的結構版本是 4**：排程作業「匯出分析資料」的每日列（`dailyHealth`）只含處理日在匯出期間內的日子，比先前少一列；列數等於匯出天數，今天還沒有取數趟時少一列。訊號組的 `stages` 會出現 `netiq+prtg` 這種並行寫法。自己寫程式讀匯出檔的請一併調整。
 - **導覽名稱**：處理人側欄與通知回入口使用「我的交辦」；管理者是「交辦總覽」。
