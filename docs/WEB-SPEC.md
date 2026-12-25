@@ -3530,7 +3530,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   `GET ai-status` 因此帶 `idleReason`（執行中為 null；字面值見 `AiIdleReasons`：
   `disabled`＝AI 服務未設定／`backfill-pending`／`outside-window`／`no-pending`／`waiting-fetch`／`backoff`＝無進度退避），
   判定只有一份：`AiAnalysisHostedService.BlockingIdleReason`，輪詢、跟隨取數的即時觸發（不看窗口）與 `GET ai-status`（`CurrentIdleReason`，**讀取時即時判定**，不用上一輪輪詢留下的值）共用；AI 卡的「AI 服務未設定」判斷跟著 `idleReason` 走；
-  `waiting-fetch` 不擋開跑，只在其他條件都成立時才報。閒置時 `progressPhase` 為 null。
+  `waiting-fetch` 只在其他條件都成立時才報。取數正在等 PRTG 結果（`SchedulerRunState.IsWaitingForFindings`）時，輪詢開跑前先以 `SelectNextBatch` 試選一批，選不到就不開跑、記 `waiting-fetch`，不建執行紀錄也不進退避——待補全被完整性閘門擋住時，開了也是 0 件的空趟；有更早的待補照樣開跑，只處理那些。
+  這道檢查只掛在輪詢：即時觸發（finding 就緒、取數結束）發出時都已不在等待中，手動觸發不經此檢查。閒置時 `progressPhase` 為 null。
   `backoff`：自動觸發（排程、跟隨取數）的一輪沒有任何進度（完成加降級為 0，停止的一輪不算）就暫停自動重試，
   間隔依連續次數 5→10→15 分（上限 15 分），跟隨取數期間上限 5 分；判定排在窗口檢查之後、待補件數查詢之前，退避中不查待補。
   儲存排程設定或系統設定、取數完成（`OnFetchFollowUp`）、任一輪有進度即解除；手動觸發（立即補跑、強制重新分析）不經此判定、不受退避影響，

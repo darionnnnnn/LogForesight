@@ -177,6 +177,15 @@ public class AiAnalysisHostedService : BackgroundService
             return;
         }
 
+        // 取數正在等 PRTG 結果時，待補可能全部被完整性閘門擋住：選不到第一批就不開趟（不建執行紀錄、不進退避）。
+        // 只需掛在輪詢：即時觸發的兩個事件（finding 就緒、取數結束）發出時都已不在等待中
+        if (_schedulerRunState.IsWaitingForFindings() &&
+            SelectNextBatch(new HashSet<(long HostId, string Host, DateTime Date)>()) == null)
+        {
+            _runState.SetIdleReason(AiIdleReasons.WaitingFetch);
+            return;
+        }
+
         _runState.SetIdleReason(null);
 
         await TriggerRunAsync(forceRerun: false, trigger: inWindow ? BatchRunTriggers.Schedule : BatchRunTriggers.FetchFollowUp, externalCt: stoppingToken);
@@ -184,7 +193,8 @@ public class AiAnalysisHostedService : BackgroundService
 
     /// <summary>
     /// 自動開跑前置條件的唯一判定（輪詢與狀態 API 共用，docs/WEB-SPEC.md §9.10「閒置原因」）。
-    /// 回 null＝條件都成立、可以開跑；<paramref name="inWindow"/> 供輪詢決定觸發來源。
+    /// 回 null＝條件都成立、可以開跑（等 PRTG 結果期間一筆都選不到的情形由 <see cref="TickAsync"/> 另外擋下）；
+    /// <paramref name="inWindow"/> 供輪詢決定觸發來源。
     /// 待補件數延後到真的需要時才查（AI 未設定時不必碰資料庫）。
     /// </summary>
     private string? BlockingIdleReason(DateTime now, ScheduleOptions options, Func<int> pendingCount, out bool inWindow,
@@ -244,7 +254,7 @@ public class AiAnalysisHostedService : BackgroundService
     /// <summary>
     /// 狀態 API 讀取當下的閒置原因（執行中回 null）。不用上一輪輪詢留下的值：輪詢 60 秒一次，
     /// 中間條件變了（例如存量校正剛完成）畫面就會同時顯示互相矛盾的兩句話。
-    /// 「等取數」不擋開跑（較舊的待補照樣處理），所以只在其他條件都成立時才報。
+    /// 「等取數」只擋最近的待補：有較舊的照樣開跑，一筆都選不到時輪詢才不開趟（<see cref="TickAsync"/>），所以只在其他條件都成立時才報。
     /// </summary>
     public string? CurrentIdleReason(Func<int> pendingCount)
     {
