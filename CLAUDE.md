@@ -43,11 +43,11 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   GitHub CI 只在推送 `dev` 時跑（`.github/workflows/ci.yml`），開發分支沒有 CI 可看，以本機測試為準。
   併入順序：併 `dev` 並推送 → 看這次 CI 的結論 → 通過才刪除該 `feature/*` 分支；測試紅就在該分支修好再併一次。
   被取消且沒有執行任何步驟是 GitHub 配不到執行機，不是測試紅：重跑該工作，仍配不到時 macOS 以本機全量為準。
-- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **14,413 通過／19 略過**、macOS **14,398 通過／34 略過**，全量 Windows 約 14 分鐘、macOS 約 3～5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
+- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **14,627 通過／19 略過**、macOS **14,611 通過／35 略過**，全量 Windows 約 14 分鐘、macOS 約 3～5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
   歷次基線見 `docs/archive/README.md`。Windows 略過的 19 筆是 18 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
   `dotnet test --filter "FullyQualifiedName~HelpContentServiceTests|FullyQualifiedName~HelpWritingGuide"`（後者是說明書句長守門，名稱不含 HelpContent，漏掉就是超長句一路帶到全量）與 JSON／Markdown 結構校驗；
   不把定向結果當成整合基線。**改前端的段落**定向篩選至少要含 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`——
-  後三類名稱不含 UiTests，漏掉就是漏 import、`mini-dom` 缺方法這種整頁掛掉的退化一路帶到輪末全量才紅；改詢問 AI 或說明書的 AI 版加 `HelpSectionSelection|HelpAiOpenChapter|AiPrompts`，改篩選列的 markup 或選項加 `FindCatalog`；改 view markup 前先 `grep` 測試專案找被斷言的字串（斷言 markup 的測試不一定叫 UiTests），新增或改 `*.behavior.mjs` 加跑 `NodeRuntimeTests`，改現行文件加跑 `DocNarrativeGuardTests`；新增或搬動端點、在 `IIssueAggregateQuery` 加方法時加跑 `Authorization|ControllerRouteSnapshot|IssueExclusionTests`（授權涵蓋清單與介面反射守門，名稱與被改的服務無關，定向篩選掃不到）；
+  後三類名稱不含 UiTests，漏掉就是漏 import、`mini-dom` 缺方法這種整頁掛掉的退化一路帶到輪末全量才紅；改詢問 AI 或說明書的 AI 版加 `HelpSectionSelection|HelpAiOpenChapter|AiPrompts`，改篩選列的 markup 或選項加 `FindCatalog`；改 view markup 前先 `grep` 測試專案找被斷言的字串（斷言 markup 的測試不一定叫 UiTests），改 view（含註解）加跑 `HelpChapterPage`，新增或改 `*.behavior.mjs` 加跑 `NodeRuntimeTests`，改現行文件加跑 `DocNarrativeGuardTests`；新增或搬動端點、在 `IIssueAggregateQuery` 加方法時加跑 `Authorization|ControllerRouteSnapshot|IssueExclusionTests`（授權涵蓋清單與介面反射守門，名稱與被改的服務無關，定向篩選掃不到）；
   全量裡單一 Node 行為案例約 5 秒逾時而其餘全綠時，單獨重跑該測試類，通過即為負載下的偶發；
   `LogForesight.Tests/JsBehavior/*.behavior.mjs` 以切函式＋替身執行頁面模組，頁面新增匯入的共用函式要在替身補一份。SQL Server 驗證限 EF `ToQueryString` provider 翻譯，未連線實際 SQL Server；模擬整合／SQLite 結果也不代表正式站台或真實 PRTG 驗證。
   交辦與派工的整體行為另有三個工具（預設不跑）：`UsabilitySimulationTests`（`LF_USABILITY_SIM=<目錄>`，多日模擬，輸出 `metrics.tsv`）、
@@ -169,6 +169,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 不要另寫「不再打擾」的判定或不處理類狀態清單：閘門只在 `DispatchContext.DismissedCases`（最近一筆未取消案件、不處理類、`BlocksRedispatch` 不為 false），狀態清單只在 `IssueHandlingStatuses.Dismissals`；
   資料保留清除（`EfIssueCaseStore.Expired`）依同一定義保留仍有效的案件——兩邊定義分岔，處理人判定的不處理就會在保留期後悄悄失效。
 - 不要拿版本號判斷站台部署了哪個 commit：版本號在同一個修訂內不隨 commit 變，一律看 `BuildVersion.Current.Label`（`1.0.70.0+短 sha`，執行紀錄、匯出與健康頁都是它）。
+  Release 發行取不到 commit 會失敗；`build-revision.txt` 維持佔位字串，展開後的內容不要提交（`BuildRevisionGuardTests` 守門）。
 - 不要在 action 內手寫「全站檢視」判斷：全站 PRTG 對應類端點一律貼 `[RequireViewAll]`；新增或搬動控制器後 `ControllerRouteSnapshotTests` 必須綠，基準檔只在刻意改權限時以 `LF_UPDATE_ROUTE_SNAPSHOT=1` 重產並逐列檢查差異——漏一行檢查就是把全站主機身分給了受限角色。
 - 不要用 `IPAddress.TryParse`／`Parse` 判斷「是不是 IP」：它把 `10.1`、`12345` 解成別台主機的位址；一律走 `IpSyntax`。由編譯器以符號比對禁用（根目錄 `BannedSymbols.txt`，`RS0030` 是建置錯誤），合法使用處以 `[SuppressMessage]` 附理由放行。
 - 不要在 `Fail(`／`DomainException(` 傳錯誤碼字面：新碼先登錄到 `ApiErrorCodes`（常數＋狀態碼表），WEB-SPEC §7.2 同步。
@@ -194,6 +195,10 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 不要用「是不是 `OperationCanceledException`」判斷使用者取消：HttpClient 逾時擲的 `TaskCanceledException` 也是 OCE，只有「OCE 且 ct 已取消」才是取消（樣板見 `PrtgScopeEstimateController`）。
 - 不要替對話另開一條路：頁面要能被問，就寫一個 `IAiQuestionBriefer`（三頁的問這頁繼承 `PageQuestionBriefer`）並在頁面模組 `registerAiPage`，送出、排隊、保留與呈現都在 `AiQuestionQueue` 與 `core/ai-assistant*.js`。備料只用該頁 API 的同一個服務、套提問者的權限，不收前端傳來的資料；回答下方的依據、章節、連結由伺服器列出，不從 AI 的文字解析。
 - 不要替找資料寫語言規則：句子交給 AI，程式只做日期換算、名稱比對、選項檢查；新條件或新選項加進 `FindCatalogs`（`FindCatalogGuardTests` 對照畫面）。面板的閱讀位置只由 `ai-assistant.js` 的 `render` 判斷，呼叫端不自己捲動。
+- 不要把事件原文、主機或感測器名稱直接接進提示詞：一律包 `PromptDataFence`，對事件做判讀的提示引用 `PromptGuidelines.Narrative`（`PromptNarrativeRuleTests` 守門）。
+  快取鍵用包裝前的內容算——界線帶隨機值，混進鍵就永遠不命中。
+- 不要讓表單在「還沒讀到」時就能送出，也不要讓「新增」走到更新：選項或現值沒載好時送出鈕停用（空白會被當成全部取消寫回去），新增類請求帶 `IsNew`、已存在就擋下並說明去哪裡改。
+- 不要把 `confirmAction` 的 `null` 當成「取消」那一邊：`null` 是 Esc、點遮罩或右上角關閉；兩顆鈕都會做事的視窗，拿到 `null` 要整個不做。
 - 不要在樣式表寫動畫秒數或另訂節奏：一律引用 `base.css` 的 `--lf-motion-*`（`MotionGuardUiTests`）。`reveal` 只用在使用者剛做的動作，資料決定的顯示與輪詢重畫維持瞬間；同一處互換的兩塊在標記裡要相鄰，中間夾別的欄位就會先撐開再彈回。
 - 會真的呼叫 AI 的真路由測試不要共用帳號連打：每人每分鐘 6 次（`ManualAiThrottle`）是行程內共用的，全量並行時互相占用次數就是偶發 429；畫面量測情境同理，一批裡放多個會問 AI 的情境要分開跑。
 - 新增 `*.behavior.mjs` 案例要同時在 C# `InlineData` 登錄，前端行為測試一律經 `NodeRuntime.RunOrFail` 執行（`NodeRuntimeTests` 守門兩件事）。
