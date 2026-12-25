@@ -45,4 +45,12 @@
         <InternalsVisibleTo Include="LogForesight.Tests" />
     </ItemGroup>
 
+    <!-- 沒有版本識別就不發行：部署後看不出站台是哪個 commit。掛在 PrepareForPublish 前，還沒產生輸出就停。
+         只認十六進位字元，和 BuildVersion 的解析一致：填成版本號或分支名，站台一樣顯示不出 commit -->
+    <Target Name="RequireSourceRevision" BeforeTargets="PrepareForPublish" DependsOnTargets="InitializeSourceControlInformation"
+            Condition="'$(Configuration)' == 'Release' and '$(AllowUnknownRevision)' != 'true'">
+        <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(SourceRevisionId)', '^[0-9A-Fa-f]+$'))"
+               Text="發行缺少版本識別：請加上 -p:SourceRevisionId=&lt;commit&gt;（git rev-parse --short HEAD 的輸出，不是版本號或分支名）；確定要在沒有識別的情況下發行，加 -p:AllowUnknownRevision=true。" />
+    </Target>
+
 </Project>

@@ -732,16 +732,17 @@ B5 只換了驗收方式（2.4），D3 沒有修訂。
 1. 根目錄新增 `build-revision.txt`，內容是佔位字串 `$Format:%H$`；`.gitattributes` 加 `build-revision.txt export-subst`。
 2. 版本識別依序取自：建置參數 → 已展開的佔位檔（沒有 `.git` 時才讀）→ git 工作目錄（SDK 自動帶）。`Directory.Build.props`：
    ```xml
-   <PropertyGroup Condition="'$(SourceRevisionId)' == '' and !Exists('$(MSBuildThisFileDirectory).git')">
+   <PropertyGroup Condition="'$(SourceRevisionId)' == '' and !Exists('$(MSBuildThisFileDirectory).git') and Exists('$(MSBuildThisFileDirectory)build-revision.txt')">
      <_ArchiveRevision>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)build-revision.txt').Trim())</_ArchiveRevision>
      <SourceRevisionId Condition="!$(_ArchiveRevision.StartsWith('$'))">$(_ArchiveRevision)</SourceRevisionId>
    </PropertyGroup>
    ```
-3. 三個來源都沒有時，Release 發行失敗，訊息直接寫出要加什麼。`LogForesight.Web.csproj`：
+3. 三個來源都沒有時，Release 發行失敗，訊息直接寫出要加什麼。參數只認十六進位字元，和 `BuildVersion` 的解析一致：填成版本號或分支名，站台一樣顯示不出 commit。`LogForesight.Web.csproj`：
    ```xml
    <Target Name="RequireSourceRevision" BeforeTargets="PrepareForPublish" DependsOnTargets="InitializeSourceControlInformation"
            Condition="'$(Configuration)' == 'Release' and '$(AllowUnknownRevision)' != 'true'">
-     <Error Condition="'$(SourceRevisionId)' == ''" Text="發行缺少版本識別：請加上 -p:SourceRevisionId=&lt;commit&gt;；確定要在沒有識別的情況下發行，加 -p:AllowUnknownRevision=true。" />
+     <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(SourceRevisionId)', '^[0-9A-Fa-f]+$'))"
+            Text="發行缺少版本識別：請加上 -p:SourceRevisionId=&lt;commit&gt;（git rev-parse --short HEAD 的輸出，不是版本號或分支名）；確定要在沒有識別的情況下發行，加 -p:AllowUnknownRevision=true。" />
    </Target>
    ```
 4. 只擋 Release 發行。Debug 發行、`dotnet build`、`dotnet test`、CI 都不受影響。
@@ -755,8 +756,8 @@ B5 只換了驗收方式（2.4），D3 沒有修訂。
 
 | 編號 | 條件 | 怎麼驗 | 修正前 |
 |---|---|---|---|
-| B4-1 | 下表九個情境 | 跑（macOS）。試做版已全部符合 | 情境 a、b 不符合 |
-| B4-2 | 同樣九個情境 | 跑（Windows 11 VM）。試做版已全部符合 | — |
+| B4-1 | 下表十一個情境 | 跑（macOS） | 情境 a、b、i、j 不符合 |
+| B4-2 | 同樣十一個情境 | 跑（Windows 11 VM） | — |
 | B4-3 | 推送後下載這個分支在 GitHub 的壓縮檔（本 repo 自己的原始碼，約 15 MB），不帶參數發行成功，版本是那個 commit | 跑 | — |
 | B4-4 | 佔位檔維持未展開、`.gitattributes` 有那一行；把檔案換成一串十六進位字元會紅 | 掃 `BuildRevisionGuardTests` 2 例（從壓縮檔跑測試時沒有 `.git`，直接略過） | 紅（沒有這個檔） |
 
@@ -771,6 +772,8 @@ B5 只換了驗收方式（2.4），D3 沒有修訂。
 | g1. 同 b，Debug 發行 | 成功 |
 | g2. 同 b，只建置 Release | 成功 |
 | h. 有 `.git`，先建置再 `--no-build` 發行 | 成功，版本帶識別 |
+| i. 同 b，而且連佔位檔都沒有複製過去 | 同樣失敗、同一句訊息，不是 MSBuild 的讀檔錯誤 |
+| j. 同 b，參數填成版本號（`v1.0.89.0`）或分支名 | 失敗，訊息寫出要填的是 `git rev-parse --short HEAD` 的輸出 |
 
 B4-3 若發現 GitHub 的壓縮檔沒有展開佔位檔：定案 2 的第二個來源改成「只適用於 `git archive`」，其餘照舊，發行會停在訊息上，並回寫本文件。
 

@@ -17,6 +17,14 @@
     <WarningsAsErrors>$(WarningsAsErrors);CA1416</WarningsAsErrors>
   </PropertyGroup>
   <!--
+    版本識別（commit）依序取自：建置參數 -p:SourceRevisionId、匯出壓縮檔時展開的 build-revision.txt、git 工作目錄（SDK 自動帶）。
+    三個都沒有時，Release 發行會被 LogForesight.Web.csproj 的 RequireSourceRevision 擋下。
+  -->
+  <PropertyGroup Condition="'$(SourceRevisionId)' == '' and !Exists('$(MSBuildThisFileDirectory).git') and Exists('$(MSBuildThisFileDirectory)build-revision.txt')">
+    <_ArchiveRevision>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)build-revision.txt').Trim())</_ArchiveRevision>
+    <SourceRevisionId Condition="!$(_ArchiveRevision.StartsWith('$'))">$(_ArchiveRevision)</SourceRevisionId>
+  </PropertyGroup>
+  <!--
     分析規則升為建置錯誤的清單在根目錄 .editorconfig（正式碼；測試專案另行放寬）：CA2100／EF1002／EF1003（SQL 指令字串串接，
     值一律走參數）、CA5394（不安全亂數）、CA1310（文化相關字串比對）、CA5359（憑證驗證一律放行）。
     理由：這幾類問題在測試環境看不出來（SQLite 較寬鬆、測試不走真實憑證與文化），等到正式環境才爆，所以交給編譯器擋；

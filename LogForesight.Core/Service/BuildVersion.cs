@@ -4,8 +4,8 @@ namespace LogForesight.Core.Service;
 
 /// <summary>
 /// 這次建置的版本識別。<c>Directory.Build.props</c> 的版本號不隨 commit 變，只看它分不出站台部署了哪一版；
-/// .NET SDK 在有 git 的環境建置時會把 commit 寫進 InformationalVersion（<c>1.0.53.2+完整sha</c>），這裡是唯一的解析點。
-/// 建置環境沒有 git（例如從壓縮檔建置）時沒有 sha，<see cref="ShaKnown"/> 為 false。
+/// 建置時 commit 會寫進 InformationalVersion（<c>1.0.53.2+完整sha</c>），這裡是唯一的解析點。
+/// commit 依序取自建置參數、匯出壓縮檔時展開的 build-revision.txt、git 工作目錄；三個都沒有時沒有 sha，<see cref="ShaKnown"/> 為 false。
 /// </summary>
 public sealed record BuildVersion(string Number, string? Sha)
 {
