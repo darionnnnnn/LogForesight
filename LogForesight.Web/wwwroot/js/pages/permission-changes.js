@@ -736,7 +736,7 @@ function detailView(change) {
     const wrap = document.createElement('div');
     // lf-break-anywhere：對象、處理程序、原文常是無空白長字串，overflow-wrap 會繼承到整個明細，
     // 否則最小內容寬度把整張表格撐出卡片
-    wrap.className = 'p-3 bg-light rounded border lf-break-anywhere';
+    wrap.className = 'lf-break-anywhere';
 
     const metaGrid = document.createElement('div');
     metaGrid.className = 'row g-2 mb-3';

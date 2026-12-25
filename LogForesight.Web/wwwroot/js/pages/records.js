@@ -940,7 +940,7 @@ const ISSUE_HOSTS_PAGE_SIZE = 20;
 async function renderIssueOccurrences(cell, group, page = 1, filterQuery = buildQueryString(collectFilters(), 1)) {
     cell.replaceChildren(issueEvidenceLine(group));
     const wrap = document.createElement('div');
-    wrap.className = 'p-2';
+    wrap.className = 'py-2';
     renderLoading(wrap, 3);
     cell.appendChild(wrap);
 
@@ -1019,7 +1019,7 @@ function issueEvidenceLine(group) {
     density.title = '查詢期間內出現天數 ÷ 期間天數';
     const baseline = roleText('lf-text-meta', issueBaselineText(group));
     baseline.title = '最近一次影響台數與過去 30 天每日影響台數中位數的比較';
-    return metaLine([first, periodFirst, density, fact('總次數', formatNumber(group.totalCount)), baseline], { className: 'px-2 pt-2' });
+    return metaLine([first, periodFirst, density, fact('總次數', formatNumber(group.totalCount)), baseline], { className: 'pt-2' });
 }
 
 /** 「天數」格：天數；最近出現日是期間最後一天時接「仍在發生」 */

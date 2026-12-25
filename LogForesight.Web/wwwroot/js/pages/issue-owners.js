@@ -205,7 +205,7 @@ async function loadMuteActions(rule, container) {
 
 function renderMuteHistoryDetail(rule) {
     const wrap = document.createElement('div');
-    wrap.className = 'p-3 bg-light border-top';
+    wrap.className = 'mt-3';
 
     const header = document.createElement('div');
     header.className = 'lf-text-label mb-2';

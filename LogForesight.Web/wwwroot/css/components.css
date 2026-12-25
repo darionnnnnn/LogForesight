@@ -1470,12 +1470,18 @@ a.lf-badge:hover { text-decoration: underline; }
 .lf-row--done { opacity: .55; }
 /* 由網址 ?order= 定位到的列（處理人工作頁） */
 .table > tbody > tr.lf-row--highlight > td { background-color: var(--lf-primary-soft); }
-.lf-row-detail > td {
+/* 展開列：縮排、底色與分界只寫在這裡，頁面放進去的內容不自己加水平內距。
+   主列與它的展開區是一組：兩者之間不畫線（列印沒有底色可以分辨，維持細線），展開區下緣用較重的線和下一列分開 */
+.table > tbody > tr.lf-row-detail > td {
     background: var(--lf-gray-50);
     /* 展開格不參與列 hover：Bootstrap 的 hover 色是 .table > :not(caption) > * > * 的 inset 陰影，
-       同特異度、本檔後載入即可拿掉；只重設 --bs-table-bg-state 會輸給 .table-hover 的 (0,2,2) */
+       本檔後載入即可拿掉；只重設 --bs-table-bg-state 會輸給 .table-hover 的 (0,2,2) */
     box-shadow: none;
-    padding: var(--lf-space-4) var(--lf-space-4) var(--lf-space-4) var(--lf-space-5);
+    padding: var(--lf-space-3) var(--lf-space-4) var(--lf-space-5) var(--lf-row-indent);
+    border-bottom: 2px solid var(--lf-gray-300);
+}
+@media screen {
+    .table > tbody > tr.lf-row-open > :is(td, th) { border-bottom-color: transparent; }
 }
 
 /* 表格寬到要橫向捲動時，展開列的內容固定在捲動容器的可視範圍內（不然明細右半要捲才看得到）。
@@ -1483,14 +1489,15 @@ a.lf-badge:hover { text-decoration: underline; }
    不支援 container query 的瀏覽器 100cqw 退回視窗寬，仍不會比原本差。 */
 .lf-card > .lf-table-wrap,
 .lf-card__body > .lf-table-wrap,
-.lf-card__body > div > .lf-table-wrap {
+.lf-card__body > div > .lf-table-wrap,
+.lf-table-aligned > .lf-table-wrap {
     container-type: inline-size;
 }
 
 .lf-row-detail > td > * {
     position: sticky;
-    left: var(--lf-space-5);
-    max-width: calc(100cqw - var(--lf-space-5) - var(--lf-space-4));
+    left: var(--lf-row-indent);
+    max-width: calc(100cqw - var(--lf-row-indent) - var(--lf-table-fade));
 }
 
 /* ── 報告全文：等寬原樣呈現（含框線符號），外層給足留白 ─────────────────── */
@@ -1573,8 +1580,8 @@ a.lf-badge:hover { text-decoration: underline; }
    不用內陰影：表格儲存格有不透明底色，畫在容器上的陰影會被整個蓋住。文字提示只給輔助技術（ui.js 的 visually-hidden 節點）。
    有固定末欄的表格不加：固定欄左側本來就有一條陰影當分界。 */
 .lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action) {
-    -webkit-mask-image: linear-gradient(to left, transparent, #000 2rem);
-    mask-image: linear-gradient(to left, transparent, #000 2rem);
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--lf-table-fade));
+    mask-image: linear-gradient(to left, transparent, #000 var(--lf-table-fade));
 }
 
 /* 列內動作（依問題視角）：一顆主要動作＋「更多」選單橫排，不換行 */

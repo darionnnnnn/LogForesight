@@ -790,7 +790,7 @@ a.lf-calendar__cell:focus-visible {
    標題整個換到徽章下一行用滿欄寬，不被徽章擠成一字一行 */
 .lf-issue-cell__head > :first-child { flex-shrink: 0; }
 
-.lf-issue-cell__title { flex: 1 1 12rem; min-width: 0; }
+.lf-issue-cell__title { flex: 1 1 12rem; min-width: 0; font-size: var(--lf-font-size-lg); }
 
 /* 白話說明：正文色、填滿問題欄；只在超寬螢幕以 --lf-measure 封頂（欄寬本身已限制行長） */
 .lf-issue-cell__explain {
@@ -828,7 +828,7 @@ a.lf-calendar__cell:focus-visible {
 /* ── 佐證層（列展開，record-detail.js evidencePanel）：各區眉標＋內容，寬螢幕兩欄並排 ── */
 .lf-evidence {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr));
     gap: var(--lf-space-4) var(--lf-space-5);
     font-size: var(--lf-font-size-sm);
 }

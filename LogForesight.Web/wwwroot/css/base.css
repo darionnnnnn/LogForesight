@@ -187,6 +187,10 @@
     --lf-ai-size: 3rem;
     --lf-ai-width: min(26rem, calc(100vw - 2 * var(--lf-space-4)));
 
+    /* 表格展開列：內容左緣（首欄內距＋展開箭頭與間隔，和主列的文字對齊）；表格右緣淡出的寬度，展開內容要避開它 */
+    --lf-row-indent: calc(var(--lf-space-3) + 1.4 * var(--lf-font-size-base));
+    --lf-table-fade: 2rem;
+
     /* 舊 token 別名（保留既有元件引用，升級零成本）*/
     --lf-card-radius: var(--lf-radius);
     --lf-card-shadow: var(--lf-panel-ring);

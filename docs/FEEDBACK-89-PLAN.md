@@ -811,11 +811,13 @@ B4-3 若發現 GitHub 的壓縮檔沒有展開佔位檔：定案 2 的第二個�
 6. 處理人頁補回展開箭頭；窄螢幕的單號只在一個地方出現。
 
 ```css
-/* components.css */
+/* base.css（token 一律放這裡，DESIGN-SYSTEM §7） */
 :root {
     --lf-row-indent: calc(var(--lf-space-3) + 1.4 * var(--lf-font-size-base));  /* 首欄內距＋展開箭頭＋間隔 */
     --lf-table-fade: 2rem;                                                       /* 表格右緣淡出的寬度 */
 }
+
+/* components.css */
 .table > tbody > tr.lf-row-detail > td {
     background: var(--lf-gray-50);
     box-shadow: none;

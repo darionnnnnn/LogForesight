@@ -455,7 +455,6 @@ function lastSeenLink(signature) {
  */
 function occurrenceDetailPanel(signature) {
     const container = document.createElement('div');
-    container.className = 'p-3';
 
     container.appendChild(roleText('lf-text-meta', '展開檢視發生明細…'));
 
