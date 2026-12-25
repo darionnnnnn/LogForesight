@@ -28,13 +28,15 @@ public sealed class AiConversationLaneTests : IDisposable
     [Fact]
     public async Task 兩題對話同時送到AI()
     {
-        using var server = new FakeAiServer("好") { Delay = TimeSpan.FromSeconds(1) };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new FakeAiServer("好") { Hold = release.Task };
         var ai = WebAi(server.Port, new AiRequestGate(() => 1));
 
-        var replies = await Task.WhenAll(Ask(ai, "甲"), Ask(ai, "乙"));
+        var replies = Task.WhenAll(Ask(ai, "甲"), Ask(ai, "乙"));
+        await Until(() => server.Active == 2);
+        release.SetResult();
 
-        Assert.All(replies, r => Assert.True(r.Success, r.Error));
-        Assert.Equal(2, server.MaxConcurrent);
+        Assert.All(await replies, r => Assert.True(r.Success, r.Error));
     }
 
     [Fact]
@@ -79,7 +81,8 @@ public sealed class AiConversationLaneTests : IDisposable
     [Fact]
     public async Task 對話佔滿名額_小卡片等到自己的上限就放棄_對話不受影響()
     {
-        using var server = new FakeAiServer("好") { Delay = TimeSpan.FromSeconds(2) };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new FakeAiServer("好") { Hold = release.Task };
         var gate = new AiRequestGate(() => 1, interactiveMaxWait: TimeSpan.FromMilliseconds(200));
         var ai = WebAi(server.Port, gate);
         var conversations = new[] { Ask(ai, "甲"), Ask(ai, "乙") };
@@ -88,6 +91,7 @@ public sealed class AiConversationLaneTests : IDisposable
         Assert.Null(await ai.ChatOnceAsync("s", "小卡片"));
         Assert.All(conversations, c => Assert.False(c.IsCompleted));
 
+        release.SetResult();
         Assert.All(await Task.WhenAll(conversations), r => Assert.True(r.Success, r.Error));
         Assert.Equal(2, server.Requests);
     }

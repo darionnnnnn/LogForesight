@@ -57,22 +57,22 @@ public class FakeAiServerTests
         Assert.Equal(1, server.Requests);
     }
 
+    /// <summary>數同時在處理幾題，不比花了多久：慢的機器上並行處理也會超過依序處理該花的時間</summary>
     [Theory]
-    [InlineData(false, 300, 550)]
-    [InlineData(true, 600, int.MaxValue)]
-    public async Task 一次只處理一題時兩題依序完成(bool oneAtATime, int atLeastMs, int belowMs)
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public async Task 一次只處理一題時兩題依序完成(bool oneAtATime, int together)
     {
-        using var server = new FakeAiServer { Delay = TimeSpan.FromMilliseconds(300), OneAtATime = oneAtATime };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new FakeAiServer { Hold = release.Task, Delay = TimeSpan.FromMilliseconds(100), OneAtATime = oneAtATime };
         using var first = Client(server);
         using var second = Client(server);
-        await first.ChatAsync("暖身");
-        var watch = Stopwatch.StartNew();
 
-        await Task.WhenAll(first.ChatAsync("甲"), second.ChatAsync("乙"));
+        var replies = Task.WhenAll(first.ChatAsync("甲"), second.ChatAsync("乙"));
+        for (var i = 0; i < 2000 && (server.Requests < 2 || server.Active < together); i++) await Task.Delay(5);
+        release.SetResult();
 
-        Assert.Equal(2, server.MaxConcurrent);
-        Assert.True(watch.ElapsedMilliseconds >= atLeastMs - 20, $"{watch.ElapsedMilliseconds} 毫秒，太快");
-        if (oneAtATime) return;
-        Assert.True(watch.ElapsedMilliseconds < belowMs + 1500, $"{watch.ElapsedMilliseconds} 毫秒，沒有並行處理");
+        Assert.All(await replies, r => Assert.True(r.Success, r.Error));
+        Assert.Equal(together, server.MaxConcurrent);
     }
 }

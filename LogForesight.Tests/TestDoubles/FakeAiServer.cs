@@ -36,6 +36,9 @@ internal sealed class FakeAiServer : IDisposable
     /// <summary>回覆前等多久</summary>
     public TimeSpan Delay { get; set; }
 
+    /// <summary>放行前，處理中的請求都停著。要證明「同時在處理」就等兩題都到齊再放行，不靠延遲長短：機器一慢就不會重疊</summary>
+    public Task Hold { get; set; } = Task.CompletedTask;
+
     /// <summary>一次只處理一題，其他的在伺服器端等</summary>
     public bool OneAtATime { get; set; }
 
@@ -47,7 +50,7 @@ internal sealed class FakeAiServer : IDisposable
 
     public int Requests => Volatile.Read(ref _requests);
 
-    /// <summary>同一時間處理中的請求數，歷來最大值</summary>
+    /// <summary>同一時間處理中的請求數，歷來最大值；一次只處理一題時，還在排隊的不算</summary>
     public int MaxConcurrent { get { lock (_lock) return _maxActive; } }
 
     /// <summary>目前處理中的請求數</summary>
@@ -88,14 +91,18 @@ internal sealed class FakeAiServer : IDisposable
             var prompt = Parse(await reader.ReadToEndAsync(_stop.Token));
             _prompts.Enqueue(prompt);
             Interlocked.Increment(ref _requests);
+            if (OneAtATime) await _single.WaitAsync(_stop.Token);
             lock (_lock) _maxActive = Math.Max(_maxActive, ++_active);
             try
             {
-                if (OneAtATime) await _single.WaitAsync(_stop.Token);
-                try { if (Delay > TimeSpan.Zero) await Task.Delay(Delay, _stop.Token); }
-                finally { if (OneAtATime) _single.Release(); }
+                await Hold.WaitAsync(_stop.Token);
+                if (Delay > TimeSpan.Zero) await Task.Delay(Delay, _stop.Token);
             }
-            finally { lock (_lock) _active--; }
+            finally
+            {
+                lock (_lock) _active--;
+                if (OneAtATime) _single.Release();
+            }
 
             context.Response.StatusCode = (int)Status;
             if (Status == HttpStatusCode.OK)
