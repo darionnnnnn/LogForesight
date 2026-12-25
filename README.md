@@ -384,6 +384,10 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 - **到「規則維護」套用內建規則更新**：頁頂會出現升級橫幅（目前種子版本 v15，含稽核記錄清除 1102 的 `Eventlog` 來源規則與記憶體、CPU、Ping 趨勢規則）。手動改過的內建規則要勾選「覆蓋已修改的內建規則」才會更新。
 - **確認 AI 是否要啟用**：AI 服務只要設定好就一律啟用，排程作業頁的「啟用 AI 分析排程」勾選已移除。原本刻意關著的站台升級後 AI 會開始運作，不希望如此請到「系統管理 > 設定 > AI 服務」清空設定。存量校正回填未完成前不會搶跑。
 - **SQLite 資料庫位置**：舊版把 `logforesight.db` 放在 `Storage:DataRoot` 直下，現在預設落點是底下的 `Db\`。站台會在新位置建立空資料庫、舊檔留在原地；要沿用既有資料，請在啟動前把 `logforesight.db`（連同 `-wal`／`-shm`）搬進 `Db\`，或在 `Storage:ConnectionString` 明寫舊路徑。
+- **站台主機讀不到 Security 記錄檔時，把執行站台的帳號加入本機「Event Log Readers」群組，再重新啟動站台服務**：讀不到的站台，登入與權限類事件不會分析，系統健康會列為原因，執行總表那幾天是「有警告」。站台掛在 IIS 時，要加入的帳號是 `IIS AppPool\<集區名稱>`，要重新啟動的是應用程式集區，仍讀不到再執行一次 `iisreset`。
+  - 已經加過的站台不必再做。提醒要等下次分析讀得到後才會消失；過去讀不到的日子要重新分析才會補回來。
+  - Security 記錄檔至少要能保留兩天，太小請先加大。
+  - 不分析站台主機時，到排程設定關掉「分析本機主機」，提醒會立刻消失。
 - **部署完成後**：到「系統健康」確認新鮮度；到「稽核紀錄」查詢時指定起日，避免把預設範圍外的舊紀錄誤當成不存在。
 
 ### 登入與帳號
@@ -458,6 +462,10 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 - **API 錯誤碼調整**：登入帳密錯誤回 `auth_failed`、太頻繁回 `rate_limited`（429，帶 `Retry-After`）、升級遷移中回 `service_unavailable`（503）、外部服務逾時回 `upstream_timeout`（503）、用戶端中斷回 499。外部監控若依錯誤碼字串告警請一併調整。AI 功能另有每人每分鐘上限。
 - **補跑預覽遇到 NetIQ 執行狀態帳本不完整時回 HTTP 409**（`netiq_attempt_ledger_invalid`）；自行呼叫 `/api/admin/schedule/run-preview` 的外部腳本若以 HTTP 200 判斷成功，需改看狀態碼。
 - **日誌 logger 名稱變更**：`SettingsController` 拆成 `SettingsController`、`PrtgBackfillAdminController`、`PrtgScopeEstimateController`、`PrtgHostMappingAdminController`、`PrtgTransferController`。部署端若自訂了依 logger 名稱過濾的規則請一併更新，URL 不變。
+- **NetIQ 匯入 API 要帶完整的群組指派**：`POST /api/admin/netiq/import` 的 `groupAssignments` 要為每個有勾選主機的網段各帶一筆，`mode` 必填（`skip` 不分組、`existing` 既有群組、`new` 新群組）。少一個網段或 `mode` 不合法都回 400，整批不寫入。自己寫腳本呼叫的請先調整；畫面上的匯入精靈不受影響。
+- **登錄 NetIQ 主機不再改既有主機的作業系統與分級**：主機頁的「批次登錄 NetIQ 主機」、`POST /api/admin/netiq/hosts/bulk` 與 `POST /api/admin/netiq/hosts`，作業系統與分級都只套用在新增的主機；既有主機要改請到主機清單逐台按「編輯」。已併入別台的主機不登錄：批次列入略過，單筆回 400。
+- **Release 發行要有版本識別**：取不到 commit 時 `dotnet publish -c Release` 會失敗，請加 `-p:SourceRevisionId=<commit>`；確定要在沒有識別的情況下發行，加 `-p:AllowUnknownRevision=true`。Debug 發行與一般建置不受影響，取得順序見「[以 IIS 子 Application 部署](#以-iis-子-application-部署)」。
+- **診斷匯出的結構版本是 4**：排程作業「匯出分析資料」的每日列（`dailyHealth`）只含處理日在匯出期間內的日子，比先前少一列；列數等於匯出天數，今天還沒有取數趟時少一列。訊號組的 `stages` 會出現 `netiq+prtg` 這種並行寫法。自己寫程式讀匯出檔的請一併調整。
 - **導覽名稱**：處理人側欄與通知回入口使用「我的交辦」；管理者是「交辦總覽」。
 - **排程補跑**：錯過窗口只在結束後 4 小時內自動補跑一次；首次啟動精靈會要求確認儲存、認證、排程與外部取數前提。
 
@@ -465,7 +473,7 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 
 ### 排程與立即執行
 
-分析由 Web 觸發，兩種方式擇一或並用（「系統管理 > 排程作業」）：
+分析由 Web 觸發，兩種方式擇一或並用（「系統 > 排程作業」）：
 
 - **排程**：設定每日執行窗口（最多 4 組，支援跨午夜）。Start 到點觸發一次完整執行，End 到點對進行中的執行發出優雅停止。勾選「啟用排程」並儲存。
 - **立即執行**：手動觸發，不受時間窗限制；範圍可選全部主機、網段範圍（僅 NetIQ 主機），或到主機詳情頁針對單台主機觸發。

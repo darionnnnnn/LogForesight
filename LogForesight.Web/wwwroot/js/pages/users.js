@@ -506,7 +506,7 @@ form.addEventListener('submit', async event => {
 
 /**
  * 多筆新增（docs/archive/HISTORY.md #7）：送出前先比對頁面已載入的使用者清單，
- * 發現已存在帳號時跳確認，讓使用者決定「跳過已存在」或「以這次勾選的群組覆蓋其權限」；
+ * 發現已存在帳號時跳確認，讓使用者決定「只新增其餘」或「以這次勾選的群組覆蓋其權限」；按 Esc 或關掉視窗＝什麼都不做。
  * 前端這一步只是 UX 提示，後端仍以自己當下的查詢結果為準（避免兩人同時操作的競態）。
  */
 async function submitBatch(groupIds, active, saveButton) {

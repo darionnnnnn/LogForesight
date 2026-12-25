@@ -262,7 +262,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   `data-lf-guard-note` 在詢問下方加一句補充。
 - 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。
   疊在另一個視窗上的視窗（例：確認框）開好之後，焦點不在裡面就放進去一次（同在 `core/layout.js`）：下層的焦點鎖會把焦點拉回下層的關閉鈕，Esc 與 Enter 就打到下層。
-- `confirmAction` 有三種答案：按確定是 `true`、按取消鈕是 `false`、其他方式關掉（Esc、右上角關閉）是 `null`。
+- `confirmAction` 有三種答案：按確定是 `true`、按取消鈕是 `false`、其他方式關掉（Esc、點遮罩、右上角關閉鈕）是 `null`。
   兩個選項都會做事的詢問（多筆新增遇到已存在的帳號、調回未處理時要不要刪除記憶），兩顆鈕都寫出會做什麼（`confirmText`、`cancelText`），收到 `null` 就整個不做、輸入保留。
 - 按下後會消失的按鈕（「覆蓋」「捨棄」「復原」「放棄」），處理完把焦點移到還在的元素；等待中停用按鈕一律用 `withBusy`，要接著開視窗就先還原再開。少了這步，焦點掉到頁首，視窗裡按 Esc 沒有反應。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。

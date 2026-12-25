@@ -1120,7 +1120,8 @@ if (_schedulerRunState.IsWaitingForFindings() &&
 node LogForesight.Tests/tools/ui-shots.mjs --base http://localhost:5097 --scenarios docs/FEEDBACK-89-WORK/ui-acceptance.json --fixture <資料集>/ai --only F89- --out <輸出目錄>
 ```
 
-- 共 54 個情境、219 格。現行版 1.0.88.5 是 210 格紅、9 格綠：6 格標的是「回歸」，另外 3 格是 A2-8 在 1280 以上的寬度（那個缺陷只出現在窄螢幕）。
+- 共 56 個情境、222 格，其中 2 個（3 格）是實作時補的：匯入精靈選群組步驟按 Esc（A2-11）、群組頁載入失敗時每個頁籤都有重試（A6-6）。
+- 規劃時的 54 個情境、219 格在現行版 1.0.88.5 是 210 格紅、9 格綠：6 格標的是「回歸」，另外 3 格是 A2-8 在 1280 以上的寬度（那個缺陷只出現在窄螢幕）。
 - macOS 要加 `--edge "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`。
 - UI 資料集帶日期，跨日要重產（DESIGN-SYSTEM §8.7）。
 - 會問 AI 的情境共用每人每分鐘 6 次的額度，要分開跑。`C4-…` 要在剛啟動的站台、開著假 AI（8080）跑。
