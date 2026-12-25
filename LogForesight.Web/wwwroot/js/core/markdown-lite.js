@@ -56,8 +56,9 @@ function hasPipeOutsideCode(line) {
 }
 
 /**
- * AI 偶爾仍會輸出 LaTeX 數學式（$\rightarrow$ 之類），這裡只把成對 $…$ 內「單一已知指令」換成對應字元；
- * 認不得的指令、金額（$100）、成對 $ 之間是一般文字的情況一律原樣保留。行內代碼裡的內容不轉（見 appendInline）。
+ * AI 偶爾仍會輸出 LaTeX 數學式（$\rightarrow$、$01:02\text{:}09$ 之類）。同一行成對的 $…$ 內有反斜線指令、
+ * 且每個指令都認得時，解開包裹、換成對應字元、拿掉 $；認不得的指令、金額（$100）、電腦帳號與管理共用
+ * （結尾的 $）一律整段原樣。行內代碼裡的內容不轉（見 appendInline）。
  */
 const LATEX_SYMBOLS = {
     rightarrow: '→', to: '→', leftarrow: '←', gets: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔',
@@ -66,8 +67,24 @@ const LATEX_SYMBOLS = {
 };
 const LATEX_INLINE = /(\$\$?)\s*\\([A-Za-z]+)\s*\1/g;
 
+const LATEX_ESCAPES = { '%': '%', '_': '_', ',': ' ', ' ': ' ' };
+const LATEX_WRAP = /\\(?:text|mathrm)\{([^{}]*)\}/g;
+const LATEX_TOKEN = /\\(?:text|mathrm)\{([^{}]*)\}|\\([A-Za-z]+|.)/g;
+// 開頭 $ 前不是英數字或反斜線（電腦帳號、管理共用以 $ 結尾），內側不貼空白，結尾 $ 後不是英數字或底線（$LASTEXITCODE）。
+// 前一個字元用擷取的，不用「往回看」的寫法：Safari 16.4 以前不認得，整支模組會載不起來
+const LATEX_PAIR = /(^|[^A-Za-z0-9\\])(\$\$?)(?![\s$])(?=[^$]*\\)([^$]*[^$\s])\2(?![A-Za-z0-9_])/g;
+
+function convertLatexPair(whole, before, _dollars, body) {
+    // 包裹以外出現非 ASCII：是一般文字剛好夾在兩個錢號中間，不是數學式
+    if (/[^\x20-\x7e]/.test(body.replace(LATEX_WRAP, ''))) return whole;
+    const text = body.replace(LATEX_TOKEN, (m, wrapped, name) =>
+        wrapped !== undefined ? wrapped.replace(/\\([%_])/g, '$1') : LATEX_SYMBOLS[name] ?? LATEX_ESCAPES[name] ?? m);
+    return /[\\{}]/.test(text) ? whole : before + text;
+}
+
 function replaceLatexSymbols(text) {
-    return text.replace(LATEX_INLINE, (whole, _dollars, name) => LATEX_SYMBOLS[name] ?? whole);
+    return text.replace(LATEX_PAIR, convertLatexPair)
+        .replace(LATEX_INLINE, (whole, _dollars, name) => LATEX_SYMBOLS[name] ?? whole);
 }
 
 /** 一行文字中的 **粗體** 與 `行內代碼` 拆成節點附加到 target；其餘文字原樣 createTextNode（先換掉已知的 LaTeX 符號） */
@@ -258,4 +275,11 @@ export function renderAiText(container, text, { badge, badgeClassName = 'lf-badg
  */
 export function renderAiInline(target, text) {
     appendInline(target, (text ?? '').replace(/\s*\n\s*/g, ' '));
+}
+
+/** 純文字版：只放得下字串的地方（清單欄、滑過提示、CSV）用。規則和畫面同一份，粗體與行內代碼只留文字 */
+export function aiPlainText(text) {
+    const box = document.createElement('span');
+    renderAiInline(box, text);
+    return box.textContent;
 }

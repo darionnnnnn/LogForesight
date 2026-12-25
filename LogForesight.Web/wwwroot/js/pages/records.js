@@ -27,7 +27,7 @@ import {
     riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_ORDER, categoryName, severityName, formatNumber,
     formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
 } from '../core/format.js';
-import { renderAiText } from '../core/markdown-lite.js';
+import { renderAiText, aiPlainText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
@@ -749,7 +749,7 @@ function headlineCell(record) {
 
     const text = document.createElement('span');
     // 沒有 AI 摘要時標題由伺服器補成當日最重的問題（NoAiSummary 唯一出口），前端不再自備佔位字
-    text.textContent = record.headline ?? '';
+    text.textContent = aiPlainText(record.headline);
     if (!record.aiAnalyzed && !record.aiPending) text.className = 'lf-text-meta';
     wrap.appendChild(text);
 
@@ -833,7 +833,7 @@ function renderHostView() {
             { title: '低風險', className: 'text-end', sortKey: 'lowRisk', sortDefaultDir: 'desc', render: h => riskCountCell(h.lowRiskDays, '低') },
             { title: '關聯訊號', className: 'text-end', sortKey: 'correlation', sortDefaultDir: 'desc', render: h => correlationCell(h.correlationDays) },
             { title: '類型', render: h => categoryBadges(h.categories) },
-            { title: '最新狀況', render: h => latestStatusCell(h, [h.latestDate, h.latestHeadline].filter(Boolean).join('　')) }
+            { title: '最新狀況', render: h => latestStatusCell(h, [h.latestDate, aiPlainText(h.latestHeadline)].filter(Boolean).join('　')) }
         ],
         rows: lastResult.items,
         sort,
@@ -940,7 +940,7 @@ const ISSUE_HOSTS_PAGE_SIZE = 20;
 async function renderIssueOccurrences(cell, group, page = 1, filterQuery = buildQueryString(collectFilters(), 1)) {
     cell.replaceChildren(issueEvidenceLine(group));
     const wrap = document.createElement('div');
-    wrap.className = 'p-2';
+    wrap.className = 'py-2';
     renderLoading(wrap, 3);
     cell.appendChild(wrap);
 
@@ -1019,7 +1019,7 @@ function issueEvidenceLine(group) {
     density.title = '查詢期間內出現天數 ÷ 期間天數';
     const baseline = roleText('lf-text-meta', issueBaselineText(group));
     baseline.title = '最近一次影響台數與過去 30 天每日影響台數中位數的比較';
-    return metaLine([first, periodFirst, density, fact('總次數', formatNumber(group.totalCount)), baseline], { className: 'px-2 pt-2' });
+    return metaLine([first, periodFirst, density, fact('總次數', formatNumber(group.totalCount)), baseline], { className: 'pt-2' });
 }
 
 /** 「天數」格：天數；最近出現日是期間最後一天時接「仍在發生」 */
@@ -1353,8 +1353,7 @@ function issueActions(group) {
         });
     }
     // 靜音（B-3）：把這個問題在一段期間內完全噤聲，到期自動恢復。modal 是共用元件（問題負責與靜音頁的
-    // 「靜音／延長」走同一顆）。依問題視角的列不含靜音區間，傳 null 就是「新設定一段靜音」的版面；
-    // 後端在今天已靜音時本來就會延長，不會因此多出一段區間。
+    // 「靜音／延長」走同一顆）。依問題視角的列不含靜音區間，不傳 currentMute，由視窗自己查是否已在靜音中。
     if (hasCapability(currentUser, 'Maintain')) {
         list.push({
             text: '靜音',
@@ -1363,7 +1362,6 @@ function issueActions(group) {
                 source: group.source,
                 eventId: group.eventId,
                 issueLabel: group.issueLabel,
-                currentMute: null,
                 onApplied: search
             })
         });
@@ -2436,7 +2434,7 @@ function csvRow(item) {
     const cats = c => quote((c ?? []).map(x => categoryName(x)).join(';'));
     if (currentView === 'host') {
         return [quote(item.hostName), item.highRiskDays, item.mediumRiskDays, item.lowRiskDays,
-            item.correlationDays, cats(item.categories), item.latestDate, quote(item.latestHeadline)];
+            item.correlationDays, cats(item.categories), item.latestDate, quote(aiPlainText(item.latestHeadline))];
     }
     if (currentView === 'date') {
         return [item.date, item.hostCount, item.highRiskHosts, item.mediumRiskHosts, item.lowRiskHosts,
@@ -2456,7 +2454,7 @@ function csvRow(item) {
     const handler = item.handlerName
         ? formatUserName(item.handlerName, item.handlerAccount) + (item.handlerFromCase ? '（交辦）' : '')
         : '';
-    return [item.date, quote(item.hostName), item.riskLevel, quote(item.headline),
+    return [item.date, quote(item.hostName), item.riskLevel, quote(aiPlainText(item.headline)),
         cats(item.categories), quote(item.handlingStatusText), quote(handler)];
 }
 

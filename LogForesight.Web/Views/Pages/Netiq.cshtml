@@ -31,6 +31,7 @@
         </div>
         <div class="lf-card__body">
             <p class="lf-text-meta mb-3">套用於全部 Sentinel 的查詢行為，不是個別 Sentinel 的連線設定。</p>
+            <div id="netiq-options-state"></div>
             @* 節流參數收在「進階」（netiq.js 產生揭露按鈕）；憑證設定留在外面，第一次連線常用到 *@
             <div id="netiq-advanced">
                 <div class="row g-3">
@@ -122,7 +123,7 @@
     </div>
 
     <div class="d-flex align-items-center gap-3 mt-3">
-        <button type="submit" class="btn btn-outline-secondary" id="netiq-options-save">儲存</button>
+        <button type="submit" class="btn btn-outline-secondary" id="netiq-options-save" disabled>儲存</button>
         <span class="lf-text-meta" id="netiq-options-updated"></span>
     </div>
     </form>
@@ -279,7 +280,7 @@
     </div>
 </div>
 
-<!-- 掃描匯入精靈（§1：自「資料匯入」頁搬來，內容與行為不變） -->
+<!-- 掃描匯入精靈（流程在 netiq-import-wizard.js） -->
 <div class="modal fade" id="netiq-wizard-modal" tabindex="-1" data-bs-backdrop="static" aria-labelledby="wizard-title">
     <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
         <div class="modal-content">
@@ -299,36 +300,38 @@
                 </div>
 
                 <div id="wizard-pane-groups" class="d-none">
-                    <div class="row g-2 align-items-center mb-3">
-                        <div class="col-4 lf-text-label">作業系統</div>
-                        <div class="col-4">
-                            <select class="form-select form-select-sm" id="wizard-os" aria-label="作業系統">
-                                <option value="windows">Windows</option>
-                                <option value="linux">Linux</option>
-                            </select>
+                    <div id="wizard-new-host-options">
+                        <div class="row g-2 align-items-center mb-3">
+                            <div class="col-4 lf-text-label">作業系統</div>
+                            <div class="col-4">
+                                <select class="form-select form-select-sm" id="wizard-os" aria-label="作業系統">
+                                    <option value="windows">Windows</option>
+                                    <option value="linux">Linux</option>
+                                </select>
+                            </div>
+                            <div class="col-4 lf-text-meta">混合平台請分兩次掃描匯入</div>
                         </div>
-                        <div class="col-4 lf-text-meta">混合平台請分兩次掃描匯入</div>
-                    </div>
-                    <div class="row g-2 align-items-center mb-3">
-                        <div class="col-4 lf-text-label">分級</div>
-                        <div class="col-4">
-                            <select class="form-select form-select-sm" id="wizard-tier" aria-label="主機分級">
-                                <option value="core">核心</option>
-                                <option value="standard" selected>一般</option>
-                                <option value="test">測試</option>
-                            </select>
+                        <div class="row g-2 align-items-center mb-3">
+                            <div class="col-4 lf-text-label">分級</div>
+                            <div class="col-4">
+                                <select class="form-select form-select-sm" id="wizard-tier" aria-label="主機分級">
+                                    <option value="core">核心</option>
+                                    <option value="standard" selected>一般</option>
+                                    <option value="test">測試</option>
+                                </select>
+                            </div>
                         </div>
+                        <p class="lf-text-meta">
+                            作業系統與分級只影響本次<strong>新增</strong>的主機——既有主機不會被改動。
+                            作業系統決定這批主機套用哪個平台的規則面（規則維護頁的 Windows規則／Linux規則）。
+                        </p>
+                        <p class="lf-text-meta">
+                            每個網段都要選：既有主機群組、建立新群組，或未分組（只有 admin 看得到）。
+                            只影響本次<strong>新增</strong>的主機，既有主機的群組不會被改動。
+                        </p>
                     </div>
-                    <p class="lf-text-meta">
-                        作業系統與分級只影響本次<strong>新增</strong>的主機——既有主機不會被改動。
-                        作業系統決定這批主機套用哪個平台的規則面（規則維護頁的 Windows規則／Linux規則）。
-                    </p>
-                    <p class="lf-text-meta">
-                        每個網段都要選：既有主機群組、建立新群組，或未分組（只有 admin 看得到）。
-                        只影響本次<strong>新增</strong>的主機，既有主機的群組不會被改動。
-                    </p>
                     <div id="wizard-group-assign"></div>
-                    <div class="mt-3" role="group" aria-labelledby="wizard-access-label">
+                    <div class="mt-3" id="wizard-access" role="group" aria-labelledby="wizard-access-label">
                         <div class="lf-text-label" id="wizard-access-label">哪些使用者群組看得到（選填）</div>
                         <p class="lf-text-meta mb-1">匯入後授權勾選的群組檢視上面選的整個主機群組，未分組的主機不在內。只會增加授權，既有授權不變。</p>
                         <div id="wizard-access-checks"></div>
@@ -338,7 +341,7 @@
             <div class="modal-footer">
                 <div class="me-auto lf-text-meta" id="wizard-hint"></div>
                 <button type="button" class="btn btn-outline-secondary d-none" id="wizard-back">上一步</button>
-                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-outline-secondary" id="wizard-cancel" data-bs-dismiss="modal">取消</button>
                 <button type="button" class="btn btn-primary" id="wizard-primary">下一步</button>
             </div>
         </div>

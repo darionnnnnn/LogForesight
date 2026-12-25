@@ -1175,6 +1175,7 @@ async function loadSchedule() {
     if (lastAiScheduleStatus) applyAiScheduleStatus(lastAiScheduleStatus);
 
     applyScheduleOptions(options);
+    document.getElementById('schedule-form').classList.remove('d-none');
     if (settings) {
         // 啟用開關在 PRTG 維護頁「擷取參數」的「啟用 PRTG 擷取」勾選框，本頁只顯示狀態。
         prtgFetchStrategy = settings.prtgFetchStrategy ?? null;
@@ -2209,16 +2210,16 @@ const RERUN_MODE_CONFIG = {
     Unhandled: {
         label: '重新分析未處理的日子',
         rebuilds: '未處理日的分析、AI 判讀與深度分析',
-        keeps: '已指派、已完成的日子',
+        keeps: '有問題已指派或處理過的日子',
         variant: 'warning',
-        consequence: '將刪除選定日子中「沒有人處理過」的既有分析結果（含 AI 判讀與深度分析）並以目前的規則重新產生。來源已無資料的日子會保留原結果。'
+        consequence: '將刪除選定日子中「沒有問題被指派或處理過」的既有分析結果（含 AI 判讀與深度分析）並以目前的規則重新產生。來源已無資料的日子會保留原結果。'
     },
     UnhandledAndAssigned: {
         label: '重新分析未處理與處理中的日子',
         rebuilds: '未處理與處理中日的分析結果',
-        keeps: '已完成的日子與處理結論',
+        keeps: '有問題已結案的日子與處理結論',
         variant: 'warning',
-        consequence: '除了未處理的日子，已指派但尚未完成處理的日子也會被刪除並重新分析。處理結論本身不會被刪除，同一個問題會自動接回。'
+        consequence: '除了未處理的日子，處理中、且當天還沒有問題結案的日子也會被刪除並重新分析。處理結論本身不會被刪除，同一個問題會自動接回。'
     },
     All: {
         label: '全部重新分析（含已處理完的）',
@@ -2633,7 +2634,12 @@ bindTabs(document.getElementById('runs-tabs'), {
 });
 
 // 讀不到時寫明，不讓狀態格一直顯示「載入中…」；之後的輪詢讀到了會換上
-loadSchedule().finally(() => {
+const scheduleLoadState = document.getElementById('schedule-load-state');
+renderLoading(scheduleLoadState);
+guardLoad(scheduleLoadState, async () => {
+    await loadSchedule();
+    scheduleLoadState.replaceChildren();
+}).finally(() => {
     for (const el of document.querySelectorAll('#schedule-run-state, #schedule-ai-run-state, #prtg-module-state')) {
         if (!el.textContent) el.textContent = '讀取失敗';
     }

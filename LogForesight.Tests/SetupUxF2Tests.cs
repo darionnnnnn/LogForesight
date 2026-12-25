@@ -275,6 +275,40 @@ public class SetupUxF2Tests : IDisposable
         Assert.True(stamp.Current > before);
     }
 
+    /// <summary>已停用的人只擋「這次新加入」；原本就掛著的照送要留著，否則改別的欄位等於替人換負責人。</summary>
+    [Fact]
+    public void 單台設定負責人_原本掛著的停用者照送_保留()
+    {
+        var (h1, _, u1, u2, _) = SeedOwners();
+        Deactivate(u1);
+        var (svc, _) = CreateHostAdmin();
+
+        svc.SetHostOwners(h1, new[] { u1, u2 });
+
+        Assert.Equal(new[] { u1, u2 }, _hosts.Get(h1)!.OwnerUserIds);
+    }
+
+    [Fact]
+    public void 單台設定負責人_新加入停用者_拒絕且零寫入()
+    {
+        var (h1, _, u1, u2, _) = SeedOwners();
+        Deactivate(u2);
+        var (svc, _) = CreateHostAdmin();
+
+        var ex = Assert.Throws<DomainException>(() => svc.SetHostOwners(h1, new[] { u1, u2 }));
+
+        Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
+        Assert.Equal(new[] { u1 }, _hosts.Get(h1)!.OwnerUserIds);
+        Assert.Empty(_audit.Entries);
+    }
+
+    private void Deactivate(long userId)
+    {
+        var user = _users.Get(userId)!;
+        user.Active = false;
+        _users.Upsert(user);
+    }
+
     [Fact]
     public void 批次負責人端點_與批次改群組同一個授權掛載()
     {
@@ -486,8 +520,10 @@ public class SetupUxF2Tests : IDisposable
         Assert.Contains("result.importedCount", done);
         Assert.Contains("result.groupCount", done);
         Assert.Contains("result.ungroupedCount", done);
-        Assert.Contains("appUrl('/admin/groups')", done);
-        Assert.Contains("設定群組授權", done);
+        Assert.Contains("nextStepLink(result)", done);
+        var link = FunctionBody(js, "nextStepLink");
+        Assert.Contains("appUrl('/admin/groups')", link);
+        Assert.Contains("設定群組授權", link);
     }
 
     [Fact]

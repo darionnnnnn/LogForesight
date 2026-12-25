@@ -139,6 +139,10 @@ public class IssueOwnerAdminService
         NameFormat.EnsureAllKnown(requestedOwners, usersById, "使用者");
 
         var before = _issueOwners.Get(sourceName, request.EventId);
+        // 清單上已有這一筆就不是新增（只有結論或靜音的也算）：前端以同一份清單判斷，兩邊說法才一致
+        if (request.IsNew && before != null)
+            throw DomainException.Validation("這個問題已有設定；請從清單開啟修改。");
+        NameFormat.EnsureNoNewInactive(requestedOwners, before?.OwnerUserIds ?? new List<long>(), usersById);
         var beforeOwners = before?.OwnerUserIds.Select(id => usersById.TryGetValue(id, out var u) ? u.Account : id.ToString()).ToList()
                             ?? new List<string>();
         var afterOwners = requestedOwners.Select(id => usersById[id].Account).ToList();

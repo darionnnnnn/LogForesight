@@ -12,6 +12,7 @@ public class ModalGuardUiTests
     private static readonly Dictionary<string, string> Exempt = new()
     {
         ["runs.js"] = "PRTG 回望範圍確認框：只有一個執行選項，沒有要保存的內容",
+        ["netiq-import-wizard.js"] = "只在匯入送出後到有結果前不問：內容已經送出，問「要放棄嗎」會讓人以為關掉就能收回",
     };
 
     private static string WebRoot()
@@ -44,6 +45,8 @@ public class ModalGuardUiTests
     [InlineData("exemptModalIsNotGuarded")]
     [InlineData("noteIsShownUnderQuestion")]
     [InlineData("modalWithoutFooterStillAsks")]
+    [InlineData("promptIsItsOwnRowAndLeavesFootersAlone")]
+    [InlineData("secondCloseOnlyRefocusesKeep")]
     public void 彈窗關閉保護行為(string caseName)
     {
         var scriptDir = Path.GetFullPath(Path.Combine(WebRoot(), "..", "LogForesight.Tests", "JsBehavior"));

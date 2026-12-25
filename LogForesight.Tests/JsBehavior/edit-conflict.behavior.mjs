@@ -17,6 +17,8 @@ const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot'
 const dom = installDom();
 const { statusNote } = loadElements(dom);
 const realButton = loadButton(dom);
+const uiSource = fs.readFileSync(path.join(jsRoot, 'core', 'ui.js'), 'utf8').replaceAll('\r\n', '\n');
+const withBusy = new Function(`${/^export (function withBusy\([\s\S]*?^\})/m.exec(uiSource)[1]}\nreturn withBusy;`)();
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
@@ -63,7 +65,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
         querySelectorAll: sel => (sel === '#user-groups input:checked' ? checked : []),
         createElement: tag => document.createElement(tag)
     };
-    const spy = { calls: [], toasts: [], hides: 0, shows: 0, confirms: 0 };
+    const spy = { calls: [], toasts: [], hides: 0, shows: 0, confirms: 0, guardCleared: [], scrolledTo: [] };
     const respond = async (method, url, bodyArg) => {
         spy.calls.push({ method, url, body: bodyArg });
         const handler = apiHandlers[`${method} ${url}`];
@@ -74,14 +76,16 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
     const stubs = Object.fromEntries(names.map(n => [n, () => ({})]));
     Object.assign(stubs, {
         attachRuleDraft: () => ({ open() { }, close() { } }),
+        clearModalGuard: modal => spy.guardCleared.push(modal),
+        scrollToElement: target => spy.scrolledTo.push(target),
         api: {
             get: (url) => respond('GET', url),
             post: (url, bodyArg) => respond('POST', url, bodyArg),
             put: (url, bodyArg) => respond('PUT', url, bodyArg)
         },
         toast: (message, type) => spy.toasts.push({ message, type }),
-        withBusy: () => () => { },
-        guardLoad: async (_container, fn) => fn(),
+        withBusy,
+        guardLoad: async (_container, fn) => { try { return await fn(); } catch { return undefined; } },   // 同正式版：失敗寫在清單上，不往外丟
         confirmAction: async () => { spy.confirms++; return true; },
         statusNote,
         button: (text, opts = {}) => realButton(text, opts),
@@ -117,6 +121,38 @@ function loadUsers(extra = {}) {
 
 const submit = page => page.el('#user-form').listeners.submit[0]({ preventDefault() { } });
 const isHidden = node => node.classList.contains('d-none');
+/** 按衝突提示裡的「重新載入」。同瀏覽器：停用的按鈕按不動；按鈕收掉了、或視窗關掉（page.closed）時 offsetParent 是 null */
+const pressReload = (page, notice) => {
+    const box = page.el(notice);
+    const btn = box.find(n => n.tagName === 'BUTTON');
+    Object.defineProperty(btn, 'offsetParent', { configurable: true, get: () => (!page.closed && box.find(n => n === btn) ? box : null) });
+    if (btn.disabled) return undefined;
+    btn.focus();   // 同瀏覽器：按下去的按鈕取得焦點
+    return btn.listeners.click[0]({ currentTarget: btn });
+};
+/** 兩個有衝突提示的編輯視窗：怎麼載入、清單端點、清單那一列、開視窗（不給就是新增）、送出、一個欄位與它的伺服器值、提示的容器、視窗 */
+const conflictPages = () => [
+    { load: apiHandlers => loadUsers({ apiHandlers }), list: 'GET /api/admin/users', save: 'POST /api/admin/users', row: user, open: (p, row) => p.openModal(row),
+        send: submit, field: '#user-display-name', value: user.displayName, notice: '#user-conflict', modal: '#user-modal' },
+    { load: loadRules, list: 'GET /api/rules', save: 'POST /api/rules', row: ruleFixture(), open: (p, row) => p.openRuleModal(row),
+        send: submit2, field: '#rule-description', value: ruleFixture().description, notice: '#rule-conflict', modal: '#rule-modal' }
+];
+const refuse = () => { throw new ApiErrorStub(409, '衝突'); };
+/** 走到「衝突提示出現、按了重新載入、還在讀」；release() 之後伺服器才回 */
+const reloadPending = async ({ load, list, save, row, open, send, field, notice }) => {
+    let gate = null, release;
+    const page = load({ [list]: async () => { await gate; return [row]; }, [save]: refuse });
+    await settle();
+    open(page, row);
+    page.el(field).value = '我剛填的';
+    await send(page);
+    await settle();
+    gate = new Promise(resolve => { release = resolve; });
+    const readsBefore = page.spy.calls.length;
+    const pending = pressReload(page, notice);
+    await settle();
+    return { page, release, pending, reads: () => page.spy.calls.slice(readsBefore).filter(c => `GET ${c.url}` === list).length };
+};
 
 const cases = {
     // 編輯視窗一次送出：只有一個寫入請求，帶版本與所選群組；不再另打 /groups 端點
@@ -205,14 +241,95 @@ const cases = {
         page.el('#user-account').value = 'DOMAIN\\u1';
         await submit(page);
         await settle();
-        const reload = page.el('#user-conflict').find(n => n.tagName === 'BUTTON');
 
         version = 'v-user-2';
-        await reload.listeners.click[0]();
+        await pressReload(page, '#user-conflict');
         await settle();
 
         assert.ok(isHidden(page.el('#user-conflict')), '重新載入後收起訊息');
         assert.equal(page.el('#user-display-name').value, '別人改的名稱');
+    },
+
+    // 提示都在視窗內文最上方，按的時候多半已經往下捲：不捲過去，按了像是沒有反應
+    async resultNoticeIsScrolledIntoView() {
+        for (const { load, list, save, row, open, send, notice } of conflictPages()) {
+            const page = load({ [list]: [row], [save]: refuse });
+            await settle();
+            open(page, row);
+            await send(page);
+            await settle();
+            assert.deepEqual(page.spy.scrolledTo, [page.el(notice)], notice);
+        }
+        const trial = { supported: false, unsupportedReason: '這條規則無法試算。' };
+        for (const [press, box] of [['#rule-validate', '#rule-validation'], ['#rule-trial-run', '#rule-trial']]) {
+            const page = loadRules({ 'POST /api/rules/trial': trial });
+            await settle();
+            page.openRuleModal(ruleFixture());
+            await page.el(press).listeners.click[0]();
+            assert.deepEqual(page.spy.scrolledTo, [page.el(box)], box);
+        }
+    },
+
+    // 按「重新載入」卻讀不到：不能拿舊資料蓋掉剛填的內容，提示留著才能再按一次
+    async failedReloadKeepsInputAndNotice() {
+        for (const { load, list, save, row, open, send, field, value, notice } of conflictPages()) {
+            let down = false;
+            const page = load({ [list]: () => { if (down) throw new ApiErrorStub(500, '讀不到'); return [row]; }, [save]: refuse });
+            await settle();
+            open(page, row);
+            page.el(field).value = '我剛填的';
+            await send(page);
+            await settle();
+
+            down = true;
+            await pressReload(page, notice);
+            await settle();
+            assert.equal(page.el(field).value, '我剛填的', `${notice} 填的內容要保留`);
+            assert.ok(!isHidden(page.el(notice)), `${notice} 提示要留著`);
+            assert.equal(page.spy.hides, 0, `${notice} 視窗不關`);
+            assert.equal(document.activeElement.textContent, '重新載入', `${notice} 焦點還給按鈕，可以再按一次`);
+
+            down = false;
+            await pressReload(page, notice);
+            await settle();
+            assert.equal(page.el(field).value, value, `${notice} 再按一次讀到了就換成最新值`);
+        }
+    },
+
+    // 讀得慢時畫面沒有變化，使用者會再按一次：只能讀一次，晚到的第二份會蓋掉剛改的內容
+    async reloadReadsOnceWhilePending() {
+        for (const p of conflictPages()) {
+            const { page, release, pending, reads } = await reloadPending(p);
+            assert.equal(document.activeElement, page.el(p.modal), `${p.notice} 讀取途中焦點在視窗，按 Esc 才有反應`);
+            const again = pressReload(page, p.notice);
+            await settle();
+            assert.equal(reads(), 1, `${p.notice} 讀取途中再按不重讀`);
+            release();
+            await Promise.all([pending, again]);
+            assert.equal(page.el(p.field).value, p.value, `${p.notice} 換成最新值`);
+            assert.ok(isHidden(page.el(p.notice)), `${p.notice} 提示收起`);
+            assert.deepEqual(page.spy.guardCleared, [page.el(p.modal)], `${p.notice} 已經沒有未儲存的輸入，關閉時不再問`);
+            assert.equal(document.activeElement, page.el(p.modal), `${p.notice} 按鈕收掉了，焦點留在視窗裡`);
+        }
+    },
+
+    // 讀取途中關掉視窗、或改開別筆：晚到的結果不再打開視窗，也不蓋掉後來填的內容
+    async reloadAnswerIsDroppedOnceNoticeIsGone() {
+        for (const p of conflictPages()) {
+            const closed = await reloadPending(p);
+            const shows = closed.page.spy.shows;
+            closed.page.closed = true;
+            closed.release();
+            await closed.pending;
+            assert.equal(closed.page.spy.shows, shows, `${p.notice} 關掉的視窗不再打開`);
+
+            const other = await reloadPending(p);
+            p.open(other.page, null);
+            other.page.el(p.field).value = '新增的內容';
+            other.release();
+            await other.pending;
+            assert.equal(other.page.el(p.field).value, '新增的內容', `${p.notice} 後來填的內容不被蓋掉`);
+        }
     },
 
     // 規則視窗：編輯既有規則送出時帶版本；新增沒有
@@ -262,10 +379,9 @@ const cases = {
         page.openRuleModal(ruleFixture());
         await submit2(page);
         await settle();
-        const reload = page.el('#rule-conflict').find(n => n.tagName === 'BUTTON');
 
         deleted = true;
-        await reload.listeners.click[0]();
+        await pressReload(page, '#rule-conflict');
         await settle();
 
         assert.ok(page.spy.toasts.some(t => t.message === '這條規則已被刪除'), JSON.stringify(page.spy.toasts));
@@ -285,10 +401,9 @@ const cases = {
         page.openRuleModal(ruleFixture());
         await submit2(page);
         await settle();
-        const reload = page.el('#rule-conflict').find(n => n.tagName === 'BUTTON');
 
         description = '別人改的說明'; version = 'v-rule-2';
-        await reload.listeners.click[0]();
+        await pressReload(page, '#rule-conflict');
         await settle();
 
         assert.ok(isHidden(page.el('#rule-conflict')));

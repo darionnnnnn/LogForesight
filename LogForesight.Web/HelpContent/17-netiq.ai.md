@@ -5,16 +5,16 @@
 - **頁面路徑**：`/admin/netiq`。
 - **存取權限**：需要 `Maintain` 能力（`Capability.Maintain`，admin 角色具備）。
 - **後端端點**：
-  - Sentinel 列表：`GET /api/admin/sentinels`，對應 `SentinelAdminController.List`。
-  - Sentinel 儲存：`POST /api/admin/sentinels`，對應 `SentinelAdminController.Save`。
-  - Sentinel 啟用切換：`PUT /api/admin/sentinels/{id}/active`，對應 `SentinelAdminController.SetActive`。
-  - Sentinel 刪除：`DELETE /api/admin/sentinels/{id}`，對應 `SentinelAdminController.Delete`。
-  - Sentinel 測試連線：`POST /api/admin/sentinels/test-connection`，對應 `SentinelAdminController.TestConnection`；結果與缺欄位提示顯示在編輯視窗內。
-  - 節流參數讀取與儲存：`GET /api/admin/netiq/options`、`PUT /api/admin/netiq/options`，對應 `NetiqOptionsController` 與 `NetiqOptionsService`。
-  - 網段掃描：`POST /api/admin/netiq/scan`，對應 `NetiqImportController.Scan`。
-  - 匯入提交：`POST /api/admin/netiq/import`，對應 `NetiqImportController.Apply`。
+  - Sentinel 列表：`GET /api/admin/sentinels`。
+  - Sentinel 儲存：`POST /api/admin/sentinels`。
+  - Sentinel 啟用切換：`PUT /api/admin/sentinels/{id}/active`。
+  - Sentinel 刪除：`DELETE /api/admin/sentinels/{id}`。
+  - Sentinel 測試連線：`POST /api/admin/sentinels/test-connection`；結果與缺欄位提示顯示在編輯視窗內。
+  - 節流參數讀取與儲存：`GET /api/admin/netiq/options`、`PUT /api/admin/netiq/options`（`NetiqOptionsService`）。
+  - 網段掃描：`POST /api/admin/netiq/scan`。
+  - 匯入提交：`POST /api/admin/netiq/import`。
   - 匯入日誌：`GET /api/imports/logs`。
-  - 診斷啟動與狀態輪詢：`POST /api/admin/netiq/probe/start`、`GET /api/admin/netiq/probe/status`，對應 `NetiqProbeController` 與 `NetiqProbeService`。
+  - 診斷啟動與狀態輪詢：`POST /api/admin/netiq/probe/start`、`GET /api/admin/netiq/probe/status`（`NetiqProbeService`）。
 
 ## 頁籤一【設定（config）】詳細規範
 
@@ -49,7 +49,7 @@
 - `#sentinel-save`：儲存按鈕。
 
 ### 3. 連線與節流參數表單（`#netiq-options-form`）
-對應 `NetiqOptions` 模型。節流間隔到單台查詢平行度八個欄位收在「進階」揭露（預設收合，欄位驗證失敗或網址錨點指向其中欄位時自動展開）：
+對應 `NetiqOptions` 模型。讀到目前的設定之前「儲存」不能按；讀取失敗時欄位上方顯示「載入失敗」與「重試」（空白的欄位存下去會清掉信任的憑證指紋）。節流間隔到單台查詢平行度八個欄位收在「進階」揭露（預設收合，欄位驗證失敗或網址錨點指向其中欄位時自動展開）：
 - `#opt-query-delay`（`queryDelayMs`）：節流間隔（0~60000 毫秒），每次 REST API 呼叫之間的等待時間。
 - `#opt-page-size`（`pageSize`）：單頁筆數（1~5000）。
 - `#opt-max-results`（`maxResultsPerJob`）：單一查詢最多筆數（1~10000000），超過時截斷防爆量。
@@ -82,21 +82,31 @@
   - `#wizard-select-new`：「全選新主機」按鈕（重設勾選：新主機與可復活主機設為 checked，既有使用中主機設為 unchecked）。
   - `#wizard-select-none`：「全不選」按鈕。
   - 網段摺疊清單（`<details>`，若單一網段主機數超過 20 台預設摺疊）：
-    - Summary 標題顯示 CIDR、總台數、已登錄數、可復活數，並具備網段全選核取方塊。
+    - Summary 標題顯示 CIDR、總台數、已登錄數（其中幾台停用中）、可復活數、已併入數，並具備網段全選核取方塊。
     - 主機方格（Grid 排版）：顯示 `IP 主機名稱`，並依狀態附上徽章：
       - `已登錄`（`host.exists`）：既有主機，預設不勾選。
+      - `停用中`（`host.inactive`，取代「已登錄」徽章）：既有主機目前停用，預設不勾選；勾選匯入會重新啟用，頁尾提示會寫出台數。
       - `可復活`（`host.orphanOverlap`）：原屬其他 Sentinel 因刪除/移除而停用之主機，預設勾選。
+      - `已併入`（`host.merged`）：已併入別台主機，不能勾選，「全選新主機」也不會勾到；要分開使用請先到「系統管理 > 主機」解除合併。
 - **步驟二：群組指派（`#wizard-pane-groups`）**：
   - `#wizard-os`：作業系統下拉選單（`windows` / `linux`，預設為該 Sentinel 之 OS，僅影響本次新增主機）。
   - `#wizard-tier`：分級下拉選單（`core` / `standard` / `test`，預設為 `standard`，僅影響本次新增主機）。
+  - 作業系統、分級、群組與授權都只作用在本次新增主機：一台新主機都沒勾時，作業系統、分級與授權不顯示；沒有勾到新主機的網段寫「只有既有主機，群組不變」、沒有下拉。
+  - 群組清單載入完成前「完成匯入」停用；讀取失敗時顯示「載入失敗」與「重試」。按「上一步」再回來，已選的群組、名稱與授權勾選都保留；重新掃描才清空。
   - 網段群組對應清單（`#wizard-group-assign`）：
     - 下拉選項包含「既有群組」（`existing:{groupId}`）、「＋ 建立新群組…」（`new`）與「未分組（僅 admin 可見）」（`skip`）。
     - 沒有任何主機群組時預設 `new`；已有群組時不預選，沒選就不能完成。
     - 選擇建立新群組時展開名稱輸入框，先帶入網段（可改）；同名群組會沿用既有的。
-  - 使用者群組勾選（`#wizard-access-checks`，選填）：匯入成功後以 `PUT /api/admin/access/{userGroupId}` 授權勾選的群組檢視這次選的主機群組，只增不減。
+  - 使用者群組勾選（`#wizard-access-checks`，選填）：匯入成功後以 `PUT /api/admin/access/{userGroupId}` 授權勾選的群組檢視本次新增主機所在的主機群組，只增不減。
 - **提交匯入（`wizardSubmitImport`）**：
-  - 呼叫 `POST /api/admin/netiq/import`，送出 Token、選取之 IP 清單、網段群組指派、OS 與 Tier。
-  - 匯入成功後顯示完成畫面（匯入台數、分組與授權結果），並自動重載 Sentinel 清單與掃描日誌。授權失敗時寫「已匯入，但授權未完成」並附群組授權連結。
+  - 呼叫 `POST /api/admin/netiq/import`，送出 Token、選取之 IP 清單、網段群組指派、OS 與 Tier。每個有勾選主機的網段都要有一筆指派（不分組送 `skip`），少一筆就回 400、什麼都不寫入。
+  - 送出中「上一步」停用、「取消」改寫「關閉」；關閉視窗不會取消匯入，請留在這一頁，完成後會跳出通知（勾選的授權由這一頁接著送出，離開就不會送）。這時另開掃描會提示「上一批匯入還在進行，完成後再掃描」。
+  - 匯入成功後顯示完成畫面（匯入台數、分組與授權了哪些主機群組），並自動重載 Sentinel 清單與掃描日誌。
+  - 伺服器明確拒絕（HTTP 4xx）時通知寫「這次沒有匯入：原因」，視窗還開著就能再送一次。這句只說這一次：先前那一次沒收到結果時，那一次可能已經匯入，有勾使用者群組就另寫「勾選的使用者群組還沒有授權。」；先確認主機已經匯入，再到「群組與授權」授權。
+  - 原因是「掃描結果已逾期或不存在，請重新掃描。」時：掃描結果保留 30 分鐘（匯入成功後從匯入那一刻重新起算），站台重新啟動也會清掉。重新掃描就看得到哪些已經登錄。
+  - 沒有收到完整的結果（斷線、代理逾時、HTTP 5xx、回應傳到一半）時不說失敗，因為主機可能已經匯入。視窗還開著，通知寫「沒有收到匯入結果，主機可能已經匯入。請再按一次「完成匯入」確認，不會重複匯入；持續失敗請聯絡系統管理員。」：同樣的內容再送一次會得到上一次的結果，勾選的授權也會接著送。視窗已經關掉時改寫「重新掃描就看得到哪些已經登錄。」，有勾使用者群組時另寫「勾選的使用者群組還沒有授權。」。
+  - 一批掃描結果只能匯入一次。匯入過之後改了內容再送，會回「這批掃描結果已經匯入過，這次的修改沒有套用。要匯入其他主機，請重新掃描。」（HTTP 409）。已匯入主機的群組到主機頁改。
+  - 勾了授權卻沒做到時通知寫「已匯入，但授權未完成」並附連結：授權失敗連到「授權矩陣」頁籤；新增的主機都沒有分組時連到「主機群組」頁籤（沒有分組的主機在授權矩陣裡找不到，要先加進主機群組）。
 
 ### 3. 最近的掃描匯入紀錄（`#netiq-import-logs`）
 - 列出 `kind === 'Netiq'` 的匯入紀錄。
@@ -129,4 +139,8 @@
 - **Q: 連線與節流參數中的平行度設定可以調到多大？**
   - **A**: 「同時處理幾台 Sentinel」上限為 3，「單台內查詢平行度」上限為 4。由於分析排程與網站前端 UI 在架構上運行於同一伺服器行程內，若平行度設得過高會耗盡行程執行緒資源，導致前端網頁操作卡頓，因此系統設有硬性上限。
 - **Q: 什麼是「可復活」主機？**
-  - **A**: 當某台主機過去曾隸屬於某台 Sentinel，後來因該 Sentinel 被刪除或主機被移除而處於停用孤兒狀態時，在後續網段掃描中若再次掃描到該 IP，系統會為其標註「可復活」徽章，並預設勾選。匯入時會自動將其恢復啟用並綁定至當前 Sentinel。
+  - **A**: 當某台主機過去曾隸屬於某台 Sentinel，後來因該 Sentinel 被刪除或主機被移除而處於停用孤兒狀態時，在後續網段掃描中若再次掃描到該 IP，系統會為其標註「可復活」徽章，並預設勾選。匯入時會自動將其恢復啟用並綁定至當前 Sentinel；原有的群組、作業系統與分級都不變。
+- **Q: 掃描結果裡的「停用中」和「可復活」有什麼不同？**
+  - **A**: 兩者匯入後都會重新啟用。「停用中」是管理員自己停用的主機，預設不勾；「可復活」是因為原本的 Sentinel 被刪除而停用的主機，預設勾選。
+- **Q: 為什麼有主機標「已併入」而且不能勾？**
+  - **A**: 它已經併入別台主機，紀錄歸在那一台名下，也不會被輪巡。要分開使用，請先到「系統管理 > 主機」解除合併，再重新掃描。

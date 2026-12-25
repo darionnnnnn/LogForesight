@@ -93,6 +93,7 @@ class FakeNode {
         return index > 0 ? siblings[index - 1] : null;
     }
     get parentNode() { return this._parent ?? null; }
+    contains(node) { for (let n = node; n; n = n._parent) if (n === this) return true; return false; }
     get previousSibling() { return this.previousElementSibling; }
     insertAdjacentElement(position, el) {
         if (position === 'afterend') this.after(el);
@@ -125,6 +126,15 @@ class FakeNode {
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
     dispatch(type) { (this.listeners[type] || []).forEach(h => h()); }
 
+    /** 只支援單一屬性選擇器（如 [data-panel]），夠頁面找「所在的頁籤」；其他寫法直接擲例外，不要靜默找不到 */
+    closest(selector) {
+        const name = /^\[([\w-]+)\]$/.exec(selector)?.[1];
+        if (!name) throw new Error(`mini-dom：closest 只支援單一屬性選擇器：${selector}`);
+        for (let node = this; node; node = node._parent) {
+            if (node.getAttribute?.(name) != null) return node;
+        }
+        return null;
+    }
     querySelector(selector) {
         // 支援 class 選擇器（toast() 的 .toast-body、renderLoading 的 .lf-skeleton）
         // 與單一屬性等值選擇器 [name="value"]（AI 歸納提示的去重）

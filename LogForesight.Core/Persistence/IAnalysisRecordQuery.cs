@@ -92,7 +92,7 @@ public interface IAnalysisRecordQuery
 
     /// <summary>
     /// <see cref="QueryLightweight"/> 的「只要日層級狀態」版本：篩選與排序完全相同，但只投影
-    /// 主機、日期、風險等級、AI 狀態與資料來源這幾個欄位，**不讀問題子表**（<see cref="DailyAnalysisRecord.TopIssues"/> 為空）。
+    /// 主機、日期、風險等級、AI 狀態、資料來源與 Security 記錄檔讀取狀況這幾個欄位，**不讀問題子表**（<see cref="DailyAnalysisRecord.TopIssues"/> 為空）。
     /// 供只看「這一天有沒有紀錄、要不要補跑」的呼叫端使用（例如執行前預覽）。
     /// 帶問題層級條件（類別／最低嚴重度／事件／來源）時需要問題列才能覆核，退回 <see cref="QueryLightweight"/>。
     /// 預設實作直接呼叫 <see cref="QueryLightweight"/>。

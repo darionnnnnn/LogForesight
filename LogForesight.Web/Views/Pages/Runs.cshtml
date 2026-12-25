@@ -265,7 +265,10 @@
         僅具「維護」權限者可修改排程設定，這裡以唯讀方式呈現目前的設定值。
     </div>
 
-    <form id="schedule-form" novalidate>
+    @* 設定讀到之後才顯示表單：空白表單看起來像「全部關閉」，補上窗口再儲存就會把排程寫成停用 *@
+    <div id="schedule-load-state"></div>
+
+    <form id="schedule-form" class="d-none" novalidate>
         <section class="lf-card mb-3">
             <div class="lf-card__header">
                 <h2 class="lf-card__title">取數排程</h2>

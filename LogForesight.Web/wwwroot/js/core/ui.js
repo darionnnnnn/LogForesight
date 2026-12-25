@@ -684,14 +684,17 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
         document.body.appendChild(el);
         const modal = new bootstrap.Modal(el);
 
-        let confirmed = false;
+        // true＝按確定、false＝按取消鈕、null＝其他方式關掉（Esc、右上角 X）。多數呼叫端只分「有沒有確定」，
+        // 「取消」另有意義的呼叫端（兩個選項都會做事）要把 null 當成整個動作不做
+        let answer = null;
         el.querySelector('[data-lf-confirm]').addEventListener('click', () => {
-            confirmed = true;
+            answer = true;
             modal.hide();
         });
+        el.querySelector('[data-lf-cancel]').addEventListener('click', () => { answer = false; });
         el.addEventListener('hidden.bs.modal', () => {
             el.remove();
-            resolve(confirmed);
+            resolve(answer);
         });
 
         modal.show();
@@ -1413,6 +1416,7 @@ export function renderEmpty(container, { title, hint = '', icon: iconName = 'inb
     }
 
     container.replaceChildren(el);
+    return el;   // 下一步的按鈕放進這一塊裡，才會和說明一起置中
 }
 
 /** 載入失敗與真正沒有資料分開呈現；重試保持在原位置，不丟失使用者所在的視角。 */
@@ -1494,18 +1498,21 @@ export async function guardLoad(containers, fn, { backLink, page } = {}) {
             };
 
         // 一次載入失敗只呈現一塊訊息（體檢 M1 後半）：三個區塊各喊一次「載入失敗」
-        // 會讓人以為壞了三個地方，其餘容器清空即可
-        const targets = [containers].flat().filter(Boolean);
-        targets.forEach((container, index) => {
-            if (index === 0) {
-                renderEmpty(container, state);
-                if (notFound && backLink) container.appendChild(backLinkNode(backLink));
-                // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
-                // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-                if (!notFound) container.appendChild(retryNode(containers, fn, { backLink, page }));
-            } else {
+        // 會讓人以為壞了三個地方，其餘容器清空即可。分在不同頁籤（data-panel）的容器同時只看得到一塊，
+        // 每個頁籤各畫一塊，切過去才不會只剩空白
+        const shownPanels = new Set();
+        [containers].flat().filter(Boolean).forEach(container => {
+            const panel = container.closest('[data-panel]');
+            if (shownPanels.has(panel)) {
                 container.replaceChildren();
+                return;
             }
+            shownPanels.add(panel);
+            const block = renderEmpty(container, state);
+            if (notFound && backLink) block.appendChild(backLinkNode(backLink));
+            // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
+            // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
+            if (!notFound) block.appendChild(retryNode(containers, fn, { backLink, page }));
         });
 
         // 不吞掉：錯誤細節仍要進 console 供排查（api.js 已負責顯示給使用者看的 toast）
@@ -2080,8 +2087,9 @@ export function kpiStrip(groups, { singleRow = false } = {}) {
 /**
  * 送出中的按鈕狀態：disable 防連點（§8.6-6）。寬度維持不變，旁邊的東西不會跟著跳：
  * 忙碌文字放不下時畫面上只留轉圈，文字仍在（報讀得到）。
+ * holder：按鈕所在的視窗，等待中也可以關掉時才傳。停用的按鈕留不住焦點，掉到頁面上的話按 Esc 沒有反應，所以先放在視窗本身。
  */
-export function withBusy(button, busyText) {
+export function withBusy(button, busyText, holder = null) {
     // 已在忙碌中再呼叫：不重複保存（否則保存到的是 spinner，還原後按鈕文字就不見了）
     if (button.dataset.lfBusy === '1') return () => {};
     button.dataset.lfBusy = '1';
@@ -2089,6 +2097,7 @@ export function withBusy(button, busyText) {
     // 保存原本的子節點（含文字節點）而不是 innerHTML 字串：還原時放回同一批節點，不經 HTML 解析
     const original = Array.from(button.childNodes);
     button.disabled = true;
+    if (hadFocus) holder?.focus({ preventScroll: true });
     if (busyText) {
         // DOM 組裝：busyText 走文字節點，不當 HTML 解析
         const spinner = document.createElement('span');
@@ -2109,9 +2118,9 @@ export function withBusy(button, busyText) {
         if (busyText) {
             button.replaceChildren(...original);
         }
-        // 停用的按鈕留不住焦點：使用者沒有移到別處就還給它，否則在視窗裡按 Esc 沒有反應。
+        // 使用者沒有移到別處就把焦點還給它，否則在視窗裡按 Esc 沒有反應。
         // 只還焦點、不捲動：等待中往下讀的人不能被拉回按鈕那裡
-        if (hadFocus && document.activeElement === document.body) button.focus({ preventScroll: true });
+        if (hadFocus && [document.body, holder].includes(document.activeElement)) button.focus({ preventScroll: true });
     };
 }
 

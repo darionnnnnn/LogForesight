@@ -26,7 +26,50 @@ function open(options) {
 
 const named = (make, text) => { const b = make('button'); b.textContent = text; return b; };
 
+/** 執行 layout.js 的全站視窗焦點處理，回傳發送事件的函式 */
+function focusHandling() {
+    const dom = installDom();
+    const listeners = {};
+    const fakeDocument = { body: dom.newElement('body'), activeElement: null, addEventListener: (type, fn) => { listeners[type] = fn; } };
+    new Function('document', `${extract(read('core', 'layout.js'), 'function initModalFocusReturn(')}\ninitModalFocusReturn();`)(fakeDocument);
+    const node = (...inside) => {
+        const n = { isConnected: true, focusCount: 0, contains: x => x === n || inside.includes(x), blur() { fakeDocument.activeElement = fakeDocument.body; } };
+        n.focus = () => { n.focusCount += 1; fakeDocument.activeElement = n; };
+        return n;
+    };
+    return { fakeDocument, node, fire: (type, target) => listeners[type]({ target }) };
+}
+
 const cases = {
+    // 下層的焦點鎖在上層開啟的瞬間把焦點拉回下層的 X：上層開好後要拿回來，否則 Esc 與 Enter 打到下層
+    stackedDialogTakesFocusOnceShown() {
+        const { fakeDocument, node, fire } = focusHandling();
+        const closeOfForm = node();
+        const dialog = node();
+        fakeDocument.activeElement = closeOfForm;
+        fire('shown.bs.modal', dialog);
+        assert.equal(fakeDocument.activeElement, dialog);
+    },
+    focusAlreadyInsideIsLeftAlone() {
+        const { fakeDocument, node, fire } = focusHandling();
+        const field = node();
+        const dialog = node(field);
+        fakeDocument.activeElement = field;
+        fire('shown.bs.modal', dialog);
+        assert.equal(fakeDocument.activeElement, field);
+        assert.equal(dialog.focusCount, 0);
+    },
+    // 詢問關掉後焦點回到開啟它的按鈕（還在下層表單裡），Esc 才會接著作用在表單上
+    focusReturnsToTheFormAfterTheDialogCloses() {
+        const { fakeDocument, node, fire } = focusHandling();
+        const save = node();
+        const dialog = node();
+        fakeDocument.activeElement = save;
+        fire('show.bs.modal', dialog);
+        fire('shown.bs.modal', dialog);
+        fire('hidden.bs.modal', dialog);
+        assert.equal(fakeDocument.activeElement, save);
+    },
     actionsFollowCloseInGivenOrder() {
         assert.deepEqual(open(make => ({ actions: [named(make, '次要'), named(make, '主要')] })), ['關閉', '次要', '主要']);
     },

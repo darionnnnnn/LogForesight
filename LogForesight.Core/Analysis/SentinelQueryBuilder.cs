@@ -41,7 +41,7 @@ public static class SentinelQueryBuilder
 
     /// <summary>
     /// 單獨曝露 IP 批次子句，供 Q3（風險主機原始 log，單台小查詢）等其他查詢重用同一組寫法。
-    /// 只放行合法 IPv4（見 <see cref="IpSyntax.IsStrictIpv4"/>）：IP 會原樣插進 Lucene，一個壞值
+    /// 只放行合法 IPv4（見 <see cref="IpSyntax.IsStrictIpv4"/>）：IP 去掉前導零後直接插進 Lucene，一個壞值
     /// （IPv6、短格式、亂字串）會讓同批所有主機被 Sentinel 以 400 整批拒絕。
     /// </summary>
     /// <exception cref="ArgumentException">沒有任何合法 IPv4——不建只剩空括號的子句。</exception>

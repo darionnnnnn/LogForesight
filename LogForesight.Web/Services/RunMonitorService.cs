@@ -22,6 +22,10 @@ public class RunMonitorService
     private readonly HostDayWorkflowService? _workflow;
     private readonly StorageBackend? _backend;
     private readonly Func<BatchRun, bool> _isHeld;
+    private readonly LocalSecurityLogCheck? _securityLog;
+
+    /// <summary>本機格因 Security 記錄檔讀不到而列警告時，明細格的說明</summary>
+    internal const string SecurityLogNote = "讀不到 Security 記錄檔，登入與權限類事件沒有分析";
 
     /// <summary>執行超過這個時數仍未回報結束，視為異常中斷（而不是還在跑）</summary>
     internal static readonly TimeSpan StuckThreshold = TimeSpan.FromHours(6);
@@ -32,7 +36,8 @@ public class RunMonitorService
     public RunMonitorService(BatchRunStore runs, IHostStore hosts, IAnalysisRecordQuery records, IUserStore users,
         ScheduleOptionsStore scheduleOptions, IUserDisplayNameService displayNameService,
         HostDayWorkflowService? workflow = null, StorageBackend? backend = null,
-        SchedulerRunState? schedulerState = null, AiAnalysisRunState? aiState = null)
+        SchedulerRunState? schedulerState = null, AiAnalysisRunState? aiState = null,
+        LocalSecurityLogCheck? securityLog = null)
     {
         _isHeld = run => (schedulerState?.HoldsRun(run) ?? false) || (aiState?.HoldsRun(run) ?? false);
         _runs = runs;
@@ -43,6 +48,7 @@ public class RunMonitorService
         _displayNameService = displayNameService;
         _workflow = workflow;
         _backend = backend;
+        _securityLog = securityLog;
     }
 
     /// <summary>主機清單以「有回報過的主機」與「已登記的主機」聯集為準：
@@ -53,13 +59,13 @@ public class RunMonitorService
     private List<HostRef> AllHosts(List<BatchRun> runs)
     {
         var allHosts = _hosts.GetAll().ToList();
-        var activeHosts = allHosts.Where(h => h.Active).ToList();
+        var activeHosts = allHosts.Where(h => h.Active && h.MergedInto == null).ToList();
         var byName = activeHosts
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        // 停用的主機：每趟 BatchRun 都以站台機器名登記，只靠聯集會讓它一直回到總表、還被算成失敗。
+        // 停用或已併入別台的主機：每趟 BatchRun 都以站台機器名登記，只靠聯集會讓它一直回到總表、還被算成失敗。
         // 留下參照，只在它當天真的跑過本機分析時才算入（見 CountsOnDate）。
-        var disabledByName = allHosts.Where(h => !h.Active)
+        var disabledByName = allHosts.Where(h => !h.Active || h.MergedInto != null)
             .GroupBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
@@ -123,6 +129,7 @@ public class RunMonitorService
         var hosts = AllHosts(runs);
         var scheduleOptions = _scheduleOptions.Get();
         var localEnabled = scheduleOptions.LocalAnalysisEnabled;
+        var security = _securityLog?.Read(recordFrom, recordTo) ?? SiteSecurityLogState.None;
 
         var summaries = new List<RunDaySummaryDto>();
         for (var date = pageFrom; date <= lastDate; date = date.AddDays(1))
@@ -185,6 +192,7 @@ public class RunMonitorService
                 if (!CountsOnDate(host, dayRuns)) continue;
                 summary.TotalHosts++;
                 var status = StatusOf(host, dayRuns, date, recordDates, localEnabled, attempts, attemptsAvailable, runsById);
+                if (MissingSecurityLog(host, status, dataDate, security)) status = BatchRunStatus.Warning;
 
                 switch (status)
                 {
@@ -329,6 +337,7 @@ public class RunMonitorService
         var runsById = runs.ToDictionary(run => run.RunId);
         var runsIndex = new RunsByHostDay(runs);
         var histories = ReadHistories(recordDate);
+        var security = _securityLog?.Read(recordDate, recordDate) ?? SiteSecurityLogState.None;
         var scheduleOptions = _scheduleOptions.Get();
         // 複查時刻只對「還在進行的那一天」的格子有意義（過去的格子留著待複查，代表當天沒排進窗口）；
         // 那一天由 LiveRunDay 判定（跨午夜窗口過了午夜仍是開跑日那一列）
@@ -363,6 +372,11 @@ public class RunMonitorService
                 Legacy = cell.Legacy,
                 StatusNote = NetiqStatusNote(host, recordDate, histories, recheckNote)
             };
+            if (MissingSecurityLog(host, dto.Status, recordDate, security))
+            {
+                dto.Status = BatchRunStatus.Warning;
+                dto.StatusNote = SecurityLogNote;
+            }
             if (workflows != null && host.HostId > 0)
                 ApplyWorkflow(dto, workflows.TryGetValue((host.HostId, recordDate.Date), out var workflow) ? workflow : null);
             return (host, dto);
@@ -435,6 +449,10 @@ public class RunMonitorService
     /// <summary>逐主機明細的狀態說明：「空資料，」＋<see cref="RecheckTiming"/>。</summary>
     internal static string EmptyRecheckNote(bool scheduleEnabled, DateTime? recheckAt) =>
         "空資料，" + RecheckTiming(scheduleEnabled, recheckAt);
+
+    /// <summary>本機格是成功、已回補或警告，而該資料日讀不到 Security 記錄檔：列警告並寫出原因。失敗、停止、執行中、未執行、已停用不動。</summary>
+    private static bool MissingSecurityLog(HostRef host, string status, DateTime dataDate, SiteSecurityLogState security) =>
+        host.Source != "netiq" && status is BatchRunStatus.Success or BatchRunStatus.Warning or "backfilled" && security.IsUnreadable(host.HostId, dataDate);
 
     private string StatusOf(HostRef host, List<BatchRun> dayRuns, DateTime date,
         HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled,

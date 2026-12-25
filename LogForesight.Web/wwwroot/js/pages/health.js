@@ -57,7 +57,7 @@ async function loadHealth() {
     renderHealthOverall(detail);
     renderBuildInfo(detail);
     renderDispatchReadiness(detail.dispatchReadiness);
-    renderFreshness(detail.scheduleFreshness);
+    renderFreshness(detail.scheduleFreshness, detail.statusReasons);
     renderPrtgSnapshotHealth(detail.prtgSnapshot);
     renderSiteContinuity(detail.siteContinuity, detail.statusReasons);
     renderSlowQueries(detail.topSlowOperations);
@@ -101,7 +101,7 @@ function renderHealthOverall(detail) {
 
 /**
  * 派工就緒卡（第 81 輪批次 U）：八種「派工靜默失效」的狀況逐項列出，每項通過／不通過、影響數量、修正連結。
- * 判定全在後端（detail.dispatchReadiness），這裡只顯示；不通過的項目同時出現在上方的整體狀態原因。
+ * 判定全在後端（detail.dispatchReadiness），這裡只顯示；併入整體狀態的項目（affectsHealth）同時出現在上方的原因清單。
  * 郵件通知沒開時兩個 email 項不在清單內，補一行說明。外部字串（主機名、帳號）一律走 textContent。
  */
 function renderDispatchReadiness(readiness) {
@@ -112,10 +112,10 @@ function renderDispatchReadiness(readiness) {
         return;
     }
     const items = readiness.items ?? [];
-    // 排程未啟用、自動派工關閉不併入整體狀態，但卡內有不通過的項目就要看得到
+    // 有些項目不併入整體狀態，但卡內有不通過的項目就要看得到
     if (readiness.failedCount > 0) host.closest('details').open = true;
     const summary = readiness.failedCount > 0
-        ? statusNote('warning', `有 ${formatNumber(readiness.failedCount)} 項會讓派工靜默失效，請逐項處理`)
+        ? statusNote('warning', dispatchReadinessSummary(items, readiness.failedCount))
         : statusNote('success', '派工所需的設定都已就緒');
     const table = document.createElement('div');
     renderTable(table, {
@@ -149,6 +149,16 @@ function renderDispatchReadiness(readiness) {
         children.push(note);
     }
     host.replaceChildren(...children);
+}
+
+/** 卡片摘要（有不通過項目時）：自動派工沒開時沒有東西會「靜默失效」，改說沒開，以及另外還有幾項沒通過 */
+function dispatchReadinessSummary(items, failedCount) {
+    if (!items.some(i => i.id === 'auto-dispatch-off' && !i.passed)) {
+        return `有 ${formatNumber(failedCount)} 項會讓派工靜默失效，請逐項處理`;
+    }
+    return failedCount > 1
+        ? `自動派工沒有開；下面另外還有 ${formatNumber(failedCount - 1)} 項未通過`
+        : '自動派工沒有開，夜間不會自動派單';
 }
 
 /** 說明文字，不通過且有受影響對象時附上名稱（最多後端給的 5 個，其餘以「等 N 項」收尾） */
@@ -197,7 +207,8 @@ function renderPrtgSnapshotHealth(snapshot) {
         const data = document.createElement('span');
         data.textContent = snapshot.state === 'low-sampling'
             ? (hour.recorded === false ? '站台未執行' : `快照成功 ${hour.successes ?? 0} 批／嘗試 ${hour.attempts ?? 0} 批`)
-            : `${hour.availableValues ?? 0} / ${hour.targets < 0 ? '未知' : (hour.targets ?? 0)} 個目標有可用值${hour.writeFailures ? `，寫入失敗 ${hour.writeFailures} 次` : ''}`;
+            // 寫入筆數可能含重試，也不代表品質達標：不能說成「有可用值」，資料不足時會和上面的結論打架
+            : `快照寫入 ${hour.availableValues ?? 0} 筆，目標${hour.targets < 0 ? '數未知' : ` ${hour.targets ?? 0} 個`}${hour.writeFailures ? `，寫入失敗 ${hour.writeFailures} 次` : ''}`;
         line.append(date, data);
         children.push(line);
     }
@@ -329,7 +340,7 @@ function loginThrottleClearButton(key) {
 }
 
 /** 排程資料新鮮度：啟用狀態、最近一次成功、狀態徽章；過期且未確認時露出確認靜音列 */
-function renderFreshness(freshness) {
+function renderFreshness(freshness, reasons) {
     const host = document.getElementById('health-freshness');
     const ackRow = document.getElementById('health-ack-row');
     if (!host) return;
@@ -354,6 +365,13 @@ function renderFreshness(freshness) {
         line('最近一次成功更新', f.lastSuccessAt ? formatDateTime(f.lastSuccessAt) : '近 14 天沒有成功紀錄'),
         line('狀態', badge)
     );
+    // 排程照跑、但站台主機的 Security 記錄檔讀不到：判定在後端，這裡只顯示那一句
+    const unreadable = (reasons ?? []).find(r => r.key === 'securityLog');
+    if (unreadable) {
+        const note = statusNote('warning', unreadable.text);
+        note.classList.add('mb-2');
+        host.prepend(note);
+    }
 
     const needAck = !!f.stale && !f.acked;
     ackRow?.classList.toggle('d-none', !needAck);

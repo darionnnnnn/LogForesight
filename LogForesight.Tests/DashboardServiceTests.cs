@@ -609,6 +609,20 @@ public class DashboardServiceTests : IDisposable
         Assert.DoesNotContain("Z-OTHER-DEPT", summary.SilentHostNames);
     }
 
+    [Fact]
+    public void GetSummary_已併入卻仍啟用的主機_不算未回報()
+    {
+        var keep = AddSilentHost("KEEP");
+        var merged = AddSilentHost("MERGED");
+        merged.MergedInto = keep.HostId;
+        _hosts.Upsert(merged);
+
+        var summary = _service.GetSummary(7);
+
+        Assert.Equal(1, summary.SilentHostsCount);
+        Assert.Equal(new[] { "KEEP" }, summary.SilentHostNames);
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(3, 3)]

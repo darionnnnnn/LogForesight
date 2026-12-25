@@ -1,10 +1,6 @@
 /**
- * NetIQ 掃描匯入（docs/WEB-SPEC.md §9.9a「匯入」分頁）。
- *
- * §1（回饋第十一輪）自 `imports.js` 整段搬來並抽成獨立模組：Sentinel 的設定與掃描是
- * 同一件事的兩半，本來分在兩頁；搬過來後若直接併進 `netiq.js`（原本已 400 行）
- * 會變成一支千行檔案，所以精靈自成一個模組，由 `netiq.js` 呼叫 `initNetiqImportTab()` 掛載。
- * 行為與搬遷前逐字相同（掃描 → 網段勾選 → 群組指派 → 匯入），API 零改動。
+ * NetIQ 掃描匯入（docs/WEB-SPEC.md §9.9a「匯入」分頁）：掃描 → 網段勾選 → 群組指派 → 匯入。
+ * Sentinel 的設定與掃描是同一件事的兩半，所以在同一頁；精靈自成一個模組，由 `netiq.js` 呼叫 `initNetiqImportTab()` 掛載。
  */
 
 import { api } from '../core/api.js';
@@ -65,7 +61,7 @@ function renderScanPicker(allSentinels) {
     }
 
     const row = document.createElement('div');
-    row.className = 'd-flex align-items-center gap-2';
+    row.className = 'd-flex flex-wrap align-items-center gap-2';
 
     const select = document.createElement('select');
     select.className = 'form-select lf-maxw-md';
@@ -200,6 +196,7 @@ function bindWizardControls() {
     modalEl.addEventListener('hidden.bs.modal', () => {
         // 保留 jobId：背景工作沒有因為關掉畫面而停止，重開精靈要能續看
         stopPolling(false);
+        if (importing) toast('匯入已送出，關閉視窗不會取消；請留在這一頁，完成後會通知。');
     });
     wizardTitle = document.getElementById('wizard-title');
     wizardHint = document.getElementById('wizard-hint');
@@ -219,7 +216,8 @@ function bindWizardControls() {
         renderWizardPane();
     });
 
-    wizardPrimaryButton.addEventListener('click', () => {
+    wizardPrimaryButton.addEventListener('click', event => {
+        if (event.detail > 1) return;   // 連按兩下的第二下：同一顆按鈕這時已經是下一步的動作
         if (wizardPane === 'subnets') {
             wizardAdvanceToGroups();
         } else if (wizardPane === 'done') {
@@ -253,36 +251,37 @@ function bindWizardControls() {
     });
 }
 
-function renderScanProgress(jobId, stage, hostsFound) {
-    const container = document.getElementById('wizard-scan-result');
-    container.replaceChildren();
+/** 有焦點的按鈕要停用、換掉或藏起來時，焦點先放在視窗本身：掉到頁面上的話按 Esc 沒有反應 */
+function focusWizard() {
+    document.getElementById('netiq-wizard-modal').focus({ preventScroll: true });
+}
 
+/** 掃描中那一列只畫一次，回傳更新狀態文字的函式：每次輪詢都整列重畫，「取消中…」與鍵盤焦點會跟著不見 */
+function renderScanProgress(jobId) {
     const row = document.createElement('div');
     row.className = 'd-flex align-items-center justify-content-between p-3 border rounded bg-light';
 
     const statusWrap = document.createElement('div');
-    const stageText = stage || '掃描中';
-    renderSpinner(statusWrap, `${stageText}（已發現 ${hostsFound} 台）…`);
-
     const cancelBtn = button('取消掃描', { variant: 'outline-danger' });
     cancelBtn.addEventListener('click', async () => {
-        cancelBtn.disabled = true;
-        cancelBtn.textContent = '取消中…';
+        const done = withBusy(cancelBtn, '取消中…', document.getElementById('netiq-wizard-modal'));
         try {
             await api.post(`/api/admin/netiq/scan/${jobId}/cancel`);
         } catch {
-            // ApiError 由 api.js 顯示
+            done();   // 沒有取消成（原因由 api.js 顯示）：按鈕復原，可以再按
         }
     });
 
     row.append(statusWrap, cancelBtn);
-    container.appendChild(row);
+    document.getElementById('wizard-scan-result').replaceChildren(row);
+    return (stage, hostsFound) => renderSpinner(statusWrap, `${stage || '掃描中'}（已發現 ${hostsFound} 台）…`);
 }
 
 function startPolling(jobId, { resume = false } = {}) {
     stopPolling(false);
     currentJobId = jobId;
-    renderScanProgress(jobId, resume ? '接續先前的掃描…' : '主掃描中', 0);
+    const showProgress = renderScanProgress(jobId);
+    showProgress(resume ? '接續先前的掃描…' : '主掃描中', 0);
 
     // 連續失敗計數：單次暫時性錯誤（網路、5xx、逾時）不放棄，後端掃描仍在跑，丟掉 jobId 會讓使用者被鎖到工作結束
     let consecutiveFailures = 0;
@@ -295,7 +294,7 @@ function startPolling(jobId, { resume = false } = {}) {
             consecutiveFailures = 0;
 
             if (job.status === 'running') {
-                renderScanProgress(jobId, job.stage, job.hostsFound);
+                showProgress(job.stage, job.hostsFound);
                 return true;
             }
             if (job.status === 'completed') {
@@ -343,11 +342,33 @@ function startPolling(jobId, { resume = false } = {}) {
     pollHandle = pollWhile(poll, 2000);
 }
 
+let importing = false;   // 送出中關掉精靈，匯入仍在跑
+
+/** 匯入已經送出：不能回上一步；關閉不會取消它，所以不問要不要放棄，按鈕也不寫「取消」 */
+function setImporting(on) {
+    importing = on;
+    wizardBackButton.disabled = on;
+    document.getElementById('wizard-cancel').textContent = on ? '關閉' : '取消';
+    const modalEl = document.getElementById('netiq-wizard-modal');
+    if (on) modalEl.dataset.lfGuard = 'off';
+    else delete modalEl.dataset.lfGuard;
+}
+
 async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrency = 1) {
+    if (importing) {
+        toast('上一批匯入還在進行，完成後再掃描', 'warning');
+        return;
+    }
     stopPolling(false);
     wizardPane = 'subnets';
     wizardScan = null;
     wizardServer = sentinel.name;
+    accessRequest = null;
+    assignRows.clear();
+    accessRendered = false;
+    // 上一輪的指派列與授權勾選連畫面一起清掉：這次清單讀不到時不能還看得到舊的勾選
+    document.getElementById('wizard-group-assign').replaceChildren();
+    document.getElementById('wizard-access-checks').replaceChildren();
     // 每次開精靈都依「這台 Sentinel」的 Os 重設，不沿用上一次開精靈時的選擇——
     // OS 是「這一批」的屬性，此環境 Windows／Linux 的 NetIQ 本來就拆成不同 Sentinel（各自單一 OS），
     // 沿用上一台的選擇會讓人不知不覺把 Linux 主機匯成 Windows（規則面整個錯配，畫面上還看不出來）。
@@ -355,13 +376,14 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
     document.getElementById('wizard-os').value = sentinel.os === 'linux' ? 'linux' : 'windows';
     document.getElementById('wizard-tier').value = 'standard';
 
-    renderWizardPane();
-    wizardModal.show();
-
+    // 先清掉上一輪的主機列再畫：頁尾的「已選 N 台」數的是畫面上的勾選框
     document.getElementById('wizard-coverage-note').replaceChildren();
     document.getElementById('wizard-warnings').replaceChildren();
     renderSpinner(document.getElementById('wizard-scan-result'), '掃描中…');
+    renderWizardPane();
     wizardPrimaryButton.disabled = true;
+    wizardModal.show();
+
     // 上一次掃描還在背景跑（精靈被關掉但工作沒停）→ 只有「同一台 Sentinel 且仍在進行中」
     // 才續看：不同台不能接手——舊結果會配上這裡剛依新選 Sentinel 重設的 OS 預設值匯入，
     // 正是上面那段註解要防的錯配；已結束的舊工作則放掉識別、照常啟動這次要求的新掃描。
@@ -421,6 +443,8 @@ function renderWizardPane() {
     reveal(wizardDonePane, wizardPane === 'done');
 
     wizardBackButton.classList.toggle('d-none', wizardPane !== 'groups');
+    document.getElementById('wizard-cancel').classList.toggle('d-none', wizardPane === 'done');
+    wizardPrimaryButton.disabled = wizardPane === 'groups' && !assignReady;
     wizardHint.textContent = '';
 
     if (wizardPane === 'subnets') {
@@ -434,6 +458,19 @@ function renderWizardPane() {
         wizardTitle.textContent = '匯入完成';
         wizardPrimaryButton.textContent = '關閉';
     }
+
+    if (document.activeElement?.closest('.d-none')) focusWizard();   // 這一步用不到的按鈕與欄位藏起來了（例如「上一步」）
+}
+
+/** 這次新增的主機全部沒有分組：只有 admin 看得到，要先加進主機群組，授權才有對象 */
+function addedButUngrouped(result) {
+    return result.added > 0 && result.assignedGroupIds.length === 0;
+}
+
+/** 讓部門使用者看得到這些主機的下一步：完成畫面與完成通知用同一個連結 */
+function nextStepLink(result) {
+    const [hash, text] = addedButUngrouped(result) ? ['#host-groups', '把主機加進主機群組'] : ['#access', '設定群組授權'];
+    return { href: appUrl('/admin/groups') + hash, text };
 }
 
 /** grants：匯入後的授權結果（grantImportedGroups 的回傳） */
@@ -446,16 +483,18 @@ function renderImportDone(result, { granted, failed, noTarget, failReason }) {
         (result.revived > 0 ? `、復活 ${result.revived}` : '') + '。既有主機的群組維持原樣。');
 
     const access = [];
-    if (granted.length > 0) access.push(statusNote('success', `已授權使用者群組「${granted.join('、')}」檢視這次選的主機群組。`));
+    if (granted.length > 0) access.push(statusNote('success', `已授權使用者群組「${granted.join('、')}」檢視主機群組「${result.assignedGroupNames.join('、')}」。`));
     if (failed.length > 0) access.push(statusNote('error', `已匯入，但授權未完成：使用者群組「${failed.join('、')}」還看不到這些主機。${failReason ? `原因：${failReason}` : ''}`));
 
-    if (noTarget.length > 0) access.push(statusNote('warning', `沒有授權使用者群組「${noTarget.join('、')}」：這批主機都沒有分組，只有 admin 看得到。`));
+    if (noTarget.length > 0) access.push(statusNote('warning', `沒有授權使用者群組「${noTarget.join('、')}」：` +
+        (addedButUngrouped(result) ? '這次新增的主機都沒有分組，只有 admin 看得到。' : '這次沒有新增主機，既有主機的群組與授權都不變。')));
 
     const next = document.createElement('p');
     next.className = 'mb-0 mt-2';
     const link = document.createElement('a');
-    link.href = appUrl('/admin/groups') + '#access';
-    link.textContent = '設定群組授權';
+    const { href, text } = nextStepLink(result);
+    link.href = href;
+    link.textContent = text;
     if (granted.length > 0 && failed.length === 0) next.append('要調整請到「', link, '」。');
     else next.append('下一步：', link, '——讓部門使用者看得到這些主機。');
 
@@ -468,27 +507,55 @@ function wizardAdvanceToGroups() {
         return;
     }
     wizardPane = 'groups';
+    assignReady = false;
     renderWizardPane();
-    renderGroupAssignment();
+    guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment);
 }
 
 async function wizardSubmitImport() {
     const selectedIps = selectedWizardIps();
-    const groupAssignments = collectGroupAssignments();
+    const groupAssignments = assignReady ? collectGroupAssignments() : null;   // 清單沒畫好就沒有東西可送
     if (!groupAssignments) return;
     const userGroups = selectedAccessGroups();
 
-    const restore = withBusy(wizardPrimaryButton, '匯入中');
+    const restore = withBusy(wizardPrimaryButton, '匯入中', document.getElementById('netiq-wizard-modal'));
+    setImporting(true);
+    let result, access;
     try {
-        const result = await api.post('/api/admin/netiq/import', {
+        result = await api.post('/api/admin/netiq/import', {
             token: wizardScan.token,
             selectedIps,
             groupAssignments,
             os: document.getElementById('wizard-os').value,
             tier: document.getElementById('wizard-tier').value
-        });
-        const access = await grantImportedGroups(userGroups, result.assignedGroupIds);
-        if (access.failed.length > 0) toast('已匯入，但授權未完成', 'warning');
+        }, { silent: true });
+        access = await grantImportedGroups(userGroups, result.assignedGroupIds);
+    } catch (error) {
+        const ungranted = userGroups.length > 0 ? '勾選的使用者群組還沒有授權。' : '';
+        if (error.status >= 400 && error.status < 500) {
+            // 視窗可能已經關掉：通知要說得出是匯入，不能只有原因。只說「這次」：這一批先前有一次沒收到結果時，
+            // 那一次可能已經匯完（改過內容再送、掃描結果已清掉都會被拒絕），而授權確定還沒做
+            toast(`這次沒有匯入：${error.message}${wizardScan.answerLost ? ungranted : ''}`, 'danger', 12000);
+        } else {
+            // 只有 4xx 是伺服器明確拒絕。斷線、5xx、回應傳到一半，主機都可能已經匯完。
+            // 同樣的內容再送一次，伺服器回上一次的結果，授權也接著做；視窗已經關掉就沒有東西可以再送
+            wizardScan.answerLost = true;
+            const open = document.getElementById('netiq-wizard-modal').classList.contains('show');
+            toast('沒有收到匯入結果，主機可能已經匯入。' + (open
+                ? '請再按一次「完成匯入」確認，不會重複匯入；持續失敗請聯絡系統管理員。'
+                : `重新掃描就看得到哪些已經登錄。${ungranted}`), 'warning', 12000);
+            guardLoad(document.getElementById('netiq-import-logs'), loadImportLogs);
+        }
+        return;
+    } finally {
+        restore();
+        setImporting(false);
+    }
+    try {
+        // 視窗可能已經關掉、看不到完成畫面：勾了授權卻沒做到，通知裡也要講。
+        // 沒有新主機時本來就不動授權，不算沒做到
+        const grantMissed = access.failed.length > 0 || (access.noTarget.length > 0 && addedButUngrouped(result));
+        if (grantMissed) toast('已匯入，但授權未完成', 'warning', 12000, { link: nextStepLink(result) });
         else toast(`已匯入 ${result.importedCount} 台`, 'success');
         renderImportDone(result, access);
         wizardPane = 'done';
@@ -500,8 +567,6 @@ async function wizardSubmitImport() {
         await loadImportLogs();
     } catch {
         // 錯誤已由 api.js 顯示
-    } finally {
-        restore();
     }
 }
 
@@ -539,8 +604,12 @@ async function grantImportedGroups(userGroups, assignedGroupIds) {
 // summary 上已有的計數（已登錄／可復活）維持可判斷，收合不影響資訊完整性
 const WIZARD_SUBNET_COLLAPSE_THRESHOLD = 20;
 
+/** 這次匯入會新建的主機；群組、作業系統與分級都只作用在它們身上 */
+const isNewHost = host => !host.exists && !host.orphanOverlap && !host.merged;
+
 function renderSubnetSelection() {
     const container = document.getElementById('wizard-scan-result');
+    if (container.contains(document.activeElement)) focusWizard();   // 「取消掃描」接著被主機清單換掉
     container.replaceChildren();
 
     const total = document.createElement('div');
@@ -568,9 +637,13 @@ function renderSubnetSelection() {
         summary.appendChild(segBox);
 
         const label = document.createElement('span');
+        const inactiveCount = subnet.hosts.filter(h => h.inactive).length;
+        const mergedCount = subnet.hosts.filter(h => h.merged).length;
         label.textContent = `${subnet.cidr}（${subnet.totalCount} 台` +
             (subnet.existingCount > 0 ? `，${subnet.existingCount} 台已登錄` : '') +
-            (subnet.orphanOverlapCount > 0 ? `，${subnet.orphanOverlapCount} 台可復活` : '') + '）';
+            (inactiveCount > 0 ? `（其中 ${inactiveCount} 台停用中）` : '') +
+            (subnet.orphanOverlapCount > 0 ? `，${subnet.orphanOverlapCount} 台可復活` : '') +
+            (mergedCount > 0 ? `，${mergedCount} 台已併入` : '') + '）';
         summary.appendChild(label);
         details.appendChild(summary);
 
@@ -587,7 +660,7 @@ function renderSubnetSelection() {
 }
 
 function wizardHostRow(host) {
-    const row = document.createElement('div');
+    const row = document.createElement('label');   // 整列都是勾選框的標籤：點名稱也能勾
     row.className = 'd-flex align-items-center gap-1 py-1 text-truncate';
     // title 掛在整列而非只掛名稱 span：名稱常被截斷但可視寬度只佔一小塊，
     // 掛在單一 span 上要滑鼠精準停在文字正上方才會出現，掛整列讓滑到 checkbox 旁邊
@@ -599,8 +672,9 @@ function wizardHostRow(host) {
     box.className = 'form-check-input lf-wizard-host flex-shrink-0';
     box.dataset.ip = host.ipAddress;
     box.setAttribute('aria-label', `選取 ${host.ipAddress} ${host.hostName}`);
-    // 新主機與可復活的預設勾選；使用中的既有主機預設不勾（再勾＝更新歸屬）
-    box.checked = host.orphanOverlap || (!host.exists);
+    // 新主機與可復活的預設勾選；使用中的既有主機預設不勾（再勾＝更新歸屬）；已併入別台的不能匯入
+    box.disabled = host.merged;
+    box.checked = !host.merged && (host.orphanOverlap || !host.exists);
     box.addEventListener('change', updateSubnetSelectionHint);
     row.appendChild(box);
 
@@ -609,19 +683,17 @@ function wizardHostRow(host) {
     name.textContent = `${host.ipAddress}　${host.hostName}`;
     row.appendChild(name);
 
-    if (host.exists) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary flex-shrink-0';
-        badge.textContent = '已登錄';
-        row.appendChild(badge);
-    }
-    if (host.orphanOverlap) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--primary flex-shrink-0';
-        badge.textContent = '可復活';
-        badge.title = `原屬 ${host.orphanedFrom}，因移除而停用`;
-        row.appendChild(badge);
-    }
+    const badge = (text, kind, title = '') => {
+        const el = document.createElement('span');
+        el.className = `lf-badge lf-badge--${kind} flex-shrink-0`;
+        el.textContent = text;
+        if (title) el.title = title;   // 空字串會蓋掉整列的「IP＋主機名稱」提示
+        row.appendChild(el);
+    };
+    if (host.exists && !host.inactive) badge('已登錄', 'secondary');
+    if (host.inactive) badge('停用中', 'secondary', '已登錄，目前停用；勾選匯入會重新啟用');
+    if (host.orphanOverlap) badge('可復活', 'primary', `原屬 ${host.orphanedFrom}，因移除而停用`);
+    if (host.merged) badge('已併入', 'secondary', '已併入別台主機；要分開使用請先到主機清單解除合併');
     return row;
 }
 
@@ -632,27 +704,60 @@ function selectedWizardIps() {
 
 function updateSubnetSelectionHint() {
     if (wizardPane !== 'subnets') return;
-    const count = selectedWizardIps().length;
-    wizardHint.textContent = count > 0 ? `已選 ${count} 台` : '';
+    const selected = new Set(selectedWizardIps());
+    const reactivated = (wizardScan?.subnets ?? []).flatMap(s => s.hosts).filter(h => h.inactive && selected.has(h.ipAddress)).length;
+    wizardHint.textContent = selected.size === 0 ? ''
+        : `已選 ${selected.size} 台` + (reactivated > 0 ? `，其中 ${reactivated} 台目前停用，匯入後會重新啟用` : '');
 }
 
 // ── 精靈步驟 3：網段群組指派（只影響本次新增的主機，定案 8） ─────────────────
 
+let accessRequest = null;   // 這次精靈的授權矩陣：同一次只問一次，失敗才重問
+let assignReady = false;    // 網段列都畫好了才能送出
+const assignRows = new Map();   // cidr → 列節點：同一次掃描內重用，已選的群組與已填的名稱不會不見
+let accessRendered = false;
 let accessGroupNames = new Map();   // 使用者群組 id（字串）→ 名稱
 
+function loadAccess() {
+    if (accessRequest) return accessRequest;
+    const request = api.get('/api/admin/access').catch(error => {
+        if (accessRequest === request) accessRequest = null;   // 精靈重開後，這裡可能已經是新一輪的請求
+        throw error;
+    });
+    return accessRequest = request;
+}
+
 async function renderGroupAssignment() {
+    focusWizard();   // 剛按的「下一步」接著停用、「重試」接著被換掉
     const container = document.getElementById('wizard-group-assign');
     container.replaceChildren(wizardNote('載入群組清單中…'));
 
-    // 授權矩陣一次帶回主機群組與「要靠授權才看得到主機」的使用者群組
-    const { hostGroups, userGroups } = await api.get('/api/admin/access');
-    renderAccessChecks(userGroups);
+    const scan = wizardScan;
     const selected = new Set(selectedWizardIps());
+    // 作業系統、分級與授權也只作用在新主機：這次一台新主機都沒勾，就不給填
+    const hasNew = scan.subnets.some(s => s.hosts.some(h => selected.has(h.ipAddress) && isNewHost(h)));
+    for (const id of ['wizard-new-host-options', 'wizard-access']) document.getElementById(id).classList.toggle('d-none', !hasNew);
+
+    // 授權矩陣一次帶回主機群組與「要靠授權才看得到主機」的使用者群組
+    const access = await loadAccess().catch(error => { if (scan === wizardScan) throw error; });
+    if (scan !== wizardScan) return;   // 等待期間精靈已重開或重新掃描：不論成敗，這份結果都不屬於現在的畫面
+    const { hostGroups, userGroups } = access;
+    if (!accessRendered) renderAccessChecks(userGroups);
+    accessRendered = true;
     container.replaceChildren();
 
     for (const subnet of wizardScan.subnets) {
-        const selectedInSubnet = subnet.hosts.filter(h => selected.has(h.ipAddress)).length;
-        if (selectedInSubnet === 0) continue;
+        const chosen = subnet.hosts.filter(h => selected.has(h.ipAddress));
+        if (chosen.length === 0) continue;
+        const caption = `${subnet.cidr}（${chosen.length} 台）`;
+        // 群組只作用在新主機：沒有勾到新主機的網段不給選，免得選了卻沒有作用
+        const keepsGroups = !chosen.some(isNewHost);
+        const known = keepsGroups ? null : assignRows.get(subnet.cidr);
+        if (known) {
+            known.firstChild.textContent = caption;
+            container.appendChild(known);
+            continue;
+        }
 
         const row = document.createElement('div');
         row.className = 'row g-2 align-items-center mb-2';
@@ -660,8 +765,17 @@ async function renderGroupAssignment() {
 
         const labelCol = document.createElement('div');
         labelCol.className = 'col-4 lf-text-label';
-        labelCol.textContent = `${subnet.cidr}（${selectedInSubnet} 台）`;
+        labelCol.textContent = caption;
         row.appendChild(labelCol);
+        container.appendChild(row);
+
+        if (keepsGroups) {
+            const note = document.createElement('div');
+            note.className = 'col-8 lf-text-meta';
+            note.textContent = '只有既有主機，群組不變';
+            row.appendChild(note);
+            continue;
+        }
 
         const selectCol = document.createElement('div');
         selectCol.className = 'col-4';
@@ -698,12 +812,14 @@ async function renderGroupAssignment() {
         });
         newNameInput.addEventListener('input', () => clearAssignmentError(row));
 
-        container.appendChild(row);
+        assignRows.set(subnet.cidr, row);
     }
 
     if (container.childElementCount === 0) {
         container.appendChild(wizardNote('沒有需要指派的網段。'));
     }
+    assignReady = true;
+    renderWizardPane();
 }
 
 function renderAccessChecks(userGroups) {
@@ -732,7 +848,7 @@ function collectGroupAssignments() {
     for (const row of document.querySelectorAll('#wizard-group-assign > .row[data-cidr]')) {
         clearAssignmentError(row);
         const select = row.querySelector('.lf-wizard-group-mode');
-        const mode = select.value;
+        const mode = select ? select.value : 'skip';   // 只有既有主機的網段沒有選單
         const assignment = { cidr: row.dataset.cidr, mode: 'skip' };
 
         if (mode === '') {

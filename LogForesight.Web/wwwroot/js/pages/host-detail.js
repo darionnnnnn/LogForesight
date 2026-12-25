@@ -10,7 +10,7 @@ import { appUrl } from '../core/paths.js';
 import { renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
 import { metaLine, roleText, statusNote, fact } from '../core/elements.js';
 import { categoryName, formatDateTime, formatNumber, severityBadge, riskBadge, statusBadge, SEVERITY_ORDER } from '../core/format.js';
-import { renderAiInline } from '../core/markdown-lite.js';
+import { renderAiInline, aiPlainText } from '../core/markdown-lite.js';
 import { createHostOrders } from './host-orders.js';
 
 const root = document.getElementById('host-detail');
@@ -244,7 +244,7 @@ function renderTimeline(detail) {
 
             if (day.hasRecord) {
                 cell.href = appUrl(`/records/${hostId}/${day.date}`);
-                cell.title = `${day.date}｜${day.riskLevel}風險${day.headline ? '｜' + day.headline : ''}${day.riskReportPending === true ? '｜風險報告待補，背景自動重試' : ''}`;
+                cell.title = `${day.date}｜${day.riskLevel}風險${day.headline ? '｜' + aiPlainText(day.headline) : ''}${day.riskReportPending === true ? '｜風險報告待補，背景自動重試' : ''}`;
             } else {
                 // 這天沒有分析紀錄——可能是排程沒跑、機器關機，不是「沒問題」
                 cell.title = `${day.date}｜無分析紀錄`;
@@ -455,7 +455,6 @@ function lastSeenLink(signature) {
  */
 function occurrenceDetailPanel(signature) {
     const container = document.createElement('div');
-    container.className = 'p-3';
 
     container.appendChild(roleText('lf-text-meta', '展開檢視發生明細…'));
 

@@ -20,7 +20,7 @@ public class EventLogScanResult
     /// </summary>
     public bool Complete { get; init; } = true;
 
-    /// <summary>讀取失敗（如 Security 無系統管理員權限、存取被拒）時 true，Entries 為空清單。偵測盲區。</summary>
+    /// <summary>讀取失敗（如執行站台的帳號不在「Event Log Readers」群組、存取被拒）時 true，Entries 為空清單。偵測盲區。</summary>
     public bool ReadFailed { get; init; }
 
     /// <summary>
@@ -89,7 +89,7 @@ public class EventLogService
     /// </summary>
     internal static string ReadFailureTemplate(Exception ex) =>
         ex is System.Security.SecurityException or UnauthorizedAccessException
-            ? "讀取 {LogName} 記錄檔被拒：執行站台的帳號需加入本機「Event Log Readers」群組，或改以系統管理員身分執行"
+            ? "讀取 {LogName} 記錄檔被拒：執行站台的帳號需加入本機「Event Log Readers」群組，加入後重新啟動站台服務（IIS 為應用程式集區）"
             : "讀取 {LogName} Event Log 失敗";
 
     /// <summary>非 Windows 平台讀取 Event Log 時回報的固定原因字串。</summary>
@@ -103,19 +103,29 @@ public class EventLogService
         _isWindows = isWindows ?? OperatingSystem.IsWindows;
     }
 
-    /// <summary>預設分析的日誌來源。Security 需要系統管理員權限，讀不到時會略過並提示</summary>
+    /// <summary>預設分析的日誌來源。Security 需要執行站台的帳號在「Event Log Readers」群組，讀不到時會略過並提示</summary>
     public static readonly string[] DefaultLogNames = { "System", "Application", "Security" };
 
     /// <summary>
-    /// 用 classic <see cref="EventLog"/> API 讀取的傳統日誌——**這三個有遷移前就存在的 history.txt**，
-    /// 必須維持 classic API 的識別鍵（尤其 <c>Source</c> 為註冊的短來源名，如 "DCOM"、"Wlclntfy"，
-    /// 而 <see cref="EventRecord.ProviderName"/> 是完整 manifest 名 "Microsoft-Windows-DistributedCOM"，
-    /// 兩者不同）。若改用 EventLogReader，聚合鍵 (LogName, Source, EventId, EntryType) 會全面漂移、
-    /// 舊歷史趨勢比對斷裂。新式 Operational 頻道（Defender/RDP，classic API 讀不到）才用 EventLogReader，
-    /// 那些頻道沒有遷移前的歷史，不存在漂移問題。這道分流是遷移期以兩套 API 實測比對發現漂移後的定案。
+    /// 先用 classic <see cref="EventLog"/> API 讀取的傳統日誌。
+    /// System／Application 必須維持 classic：<c>Source</c> 是註冊的短來源名（如 "DCOM"、"Wlclntfy"），而
+    /// <see cref="EventRecord.ProviderName"/> 是完整 manifest 名（"Microsoft-Windows-DistributedCOM"），
+    /// 改用 EventLogReader 會讓聚合鍵 (LogName, Source, EventId, EntryType) 全面漂移、舊歷史趨勢比對斷裂。
+    /// Security 的來源名稱、編號與類型在兩套 API 相同，先用 classic 只因為取訊息快得多；
+    /// 被登錄權限擋下時改用 EventLogReader（見 <see cref="ShouldRetryWithReader"/>）。
+    /// 新式 Operational 頻道（Defender/RDP）classic API 讀不到，只能用 EventLogReader。
     /// </summary>
     private static readonly HashSet<string> ClassicApiLogs =
         new(StringComparer.OrdinalIgnoreCase) { "System", "Application", "Security" };
+
+    /// <summary>
+    /// Security 以傳統 API 讀取被登錄權限擋下時，改用 <see cref="EventLogReader"/> 再讀一次。傳統 API 開檔前要讀
+    /// HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Security，那個機碼預設只有系統管理員讀得到；
+    /// EventLogReader 只看頻道權限，「Event Log Readers」群組就夠。Security 的來源名稱、編號與類型在兩套 API 相同，
+    /// 識別鍵不會漂移；System／Application 不同，所以只限 Security。
+    /// </summary>
+    internal static bool ShouldRetryWithReader(string logName, Exception ex) =>
+        ex is System.Security.SecurityException && logName.Equals(ChannelCatalog.SecurityChannel, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 與 <see cref="GetEventLogsRange"/> 相同的掃描邏輯，額外回傳資料完整性中繼資料
@@ -123,7 +133,7 @@ public class EventLogService
     ///
     /// 依頻道分流讀取 API（見 <see cref="ClassicApiLogs"/> 的說明）：傳統三個日誌走 classic
     /// <see cref="EventLog"/>（維持既有識別鍵、不斷舊歷史趨勢），Defender/RDP 等 Operational 頻道
-    /// 走 <see cref="EventLogReader"/>（classic API 讀不到的新式頻道）。
+    /// 走 <see cref="EventLogReader"/>（classic API 讀不到的新式頻道）；Security 被登錄權限擋下時也改走它。
     /// </summary>
     /// <param name="keep">可選的事件過濾：通過 <see cref="ShouldInclude"/> 的事件建成物件後再問一次，
     /// 回 false 的不進結果清單（暫時物件立即可回收）。供只需要一小部分事件的補掃避免整天事件常駐記憶體；
@@ -152,11 +162,12 @@ public class EventLogService
             : ScanRangeModern(startDate, endDateExclusive, logName, securityExtraEventIds, keep, ct);
 
     /// <summary>
-    /// 新式 Operational 頻道（Defender/RDP）的 EventLogReader 掃描。這些頻道沒有遷移前的歷史，
-    /// <c>Source</c> 用 <see cref="EventRecord.ProviderName"/>（完整 manifest 名）不影響任何舊資料。
+    /// 新式 Operational 頻道（Defender/RDP）的 EventLogReader 掃描，以及 Security 被登錄權限擋下時的備援。
+    /// <c>Source</c> 用 <see cref="EventRecord.ProviderName"/>（完整 manifest 名）：新式頻道沒有遷移前的歷史，
+    /// Security 的來源名稱兩套 API 相同，都不影響舊資料。
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private EventLogScanResult ScanRangeModern(DateTime startDate, DateTime endDateExclusive, string logName,
+    internal EventLogScanResult ScanRangeModern(DateTime startDate, DateTime endDateExclusive, string logName,
         int[]? securityExtraEventIds = null, Func<EventLogEntryData, bool>? keep = null, CancellationToken ct = default)
     {
         var logs = new List<EventLogEntryData>();
@@ -262,7 +273,7 @@ public class EventLogService
     /// 見 <see cref="ClassicApiLogs"/> 的說明。
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private EventLogScanResult ScanRangeClassic(DateTime startDate, DateTime endDateExclusive, string logName,
+    internal EventLogScanResult ScanRangeClassic(DateTime startDate, DateTime endDateExclusive, string logName,
         int[]? securityExtraEventIds = null, Func<EventLogEntryData, bool>? keep = null, CancellationToken ct = default)
     {
         var logs = new List<EventLogEntryData>();
@@ -350,6 +361,11 @@ public class EventLogService
         {
             // 使用者取消不是讀取故障：往上傳，由呼叫端標為已停止
             throw;
+        }
+        catch (Exception ex) when (ShouldRetryWithReader(logName, ex))
+        {
+            Log.Info("{LogName} 以傳統 API 讀取被拒，改用 EventLogReader 讀取", logName);
+            return ScanRangeModern(startDate, endDateExclusive, logName, securityExtraEventIds, keep, ct);
         }
         catch (Exception ex)
         {

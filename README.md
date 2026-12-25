@@ -199,7 +199,17 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control" /v ServicesPipeTimeout /t REG_DW
 
 ### Security log 讀取權限
 
-讀取 **Security log 需要系統管理員權限**（或以 SYSTEM 身分執行）。權限不足時該來源會略過並提示，System／Application 仍正常分析，但入侵偵測會大幅失效：暴力破解、帳號與權限異動、稽核清除、跨日入侵鏈等關聯模式都建立在 Security log 上。部署前務必確認執行帳號讀得到 Security log。
+讀不到 **Security log** 時該來源會略過並提示，System／Application 仍正常分析，但入侵偵測會大幅失效：暴力破解、帳號與權限異動、稽核清除、跨日入侵鏈等關聯模式都建立在 Security log 上。部署前務必確認執行帳號讀得到 Security log。
+
+以 SYSTEM（上面的 `sc create` 沒有指定帳號時就是）或系統管理員帳號執行時，本來就讀得到。其他帳號做這三件事，不必改用系統管理員執行，也不必改登錄機碼的權限：
+
+1. **把執行站台的帳號加入本機「Event Log Readers」群組**（用系統管理員身分開啟命令提示字元執行）：
+   - Windows 服務：`net localgroup "Event Log Readers" "<網域或電腦名稱>\<帳號>" /add`
+   - IIS，集區身分是預設的 ApplicationPoolIdentity：`net localgroup "Event Log Readers" "IIS AppPool\<集區名稱>" /add`，集區叫 `LogForesight` 就填 `IIS AppPool\LogForesight`。集區改用指定帳號時，加入的是那個帳號。
+2. **重新啟動站台服務**（IIS 為應用程式集區）。沒有重新啟動，加了群組也不會生效；IIS 仍讀不到時再執行一次 `iisreset`（同一台 IIS 上的網站都會短暫中斷）。
+3. **讓 Security log 保留至少兩天**：夜間分析的是昨天一整天。保留不到一天時，站台主機每天都標成「涵蓋不完整」、不當趨勢基準，System 與 Application 的趨勢告警也會一起停。加大上限用 `wevtutil sl Security /ms:1073741824`（1 GB，單位是位元組）。
+
+系統健康的提醒要等下次分析讀得到後才會消失；先前讀不到的日子不會自動補回來，要用「立即執行」重新分析。不分析站台自己這台時，到「系統 > 排程作業」的「排程設定」頁籤關掉「分析本機主機」，提醒就會消失。
 
 ### HTTPS（Kestrel）
 
@@ -277,9 +287,9 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control" /v ServicesPipeTimeout /t REG_DW
 站台可以掛在 IIS 網站底下的 Application，網址帶前綴（`http://host/LogForesight/...`）：
 
 1. **安裝 ASP.NET Core 10 Hosting Bundle**，裝完執行 `iisreset`。沒裝就部署會看到「HTTP Error 500.31 - Failed to load ASP.NET Core runtime」。主機不能安裝執行階段時，改用自帶執行階段的發行方式：`dotnet publish LogForesight.Web -c Release -r win-x64 --self-contained true`（IIS 仍需 ASP.NET Core Module）。.NET 8 與 .NET 10 的 Hosting Bundle 可以並存。
-2. **`dotnet publish -c Release`**：輸出會自動含 `web.config`。在 git 工作目錄內建置會自動帶 commit；從壓縮檔或複製的資料夾建置（沒有 `.git`）時，加上 `-p:SourceRevisionId=<commit>`（取自 `git rev-parse --short HEAD`），例如 `dotnet publish LogForesight.Web -c Release -p:SourceRevisionId=1de4ef36`。部署後到「設定 > 系統健康」核對版本（顯示「建置時未取得版本識別」就分不出部署了哪一版）。
+2. **`dotnet publish -c Release`**：輸出會自動含 `web.config`。版本識別（commit）依序取自建置參數 `-p:SourceRevisionId=<commit>`、匯出的壓縮檔（`git archive` 或 GitHub 的「Download ZIP」）、git 工作目錄，後兩種會自動帶。三種都沒有時（例如不含 `.git` 的資料夾複本），Release 發行會失敗；加上參數就能發行，例如 `dotnet publish LogForesight.Web -c Release -p:SourceRevisionId=<commit>`，`<commit>` 到這份原始碼原本的 git 工作目錄執行 `git rev-parse --short HEAD` 取得。確定要在沒有版本識別的情況下發行，加 `-p:AllowUnknownRevision=true`。部署後到「系統 > 系統健康」核對版本（顯示「建置時未取得版本識別」就分不出部署了哪一版）。
 3. **IIS 管理員**：在網站底下「新增應用程式」，別名填 `LogForesight`、實體路徑指向發行目錄。
-4. **應用程式集區**設為「無受控程式碼」，身分要能讀寫 `Storage:DataRoot`（含 `keys\`）與 `logs\`。
+4. **應用程式集區**設為「無受控程式碼」，身分要能讀寫 `Storage:DataRoot`（含 `keys\`）與 `logs\`。要分析這台主機的 Security log，另外把 `IIS AppPool\<集區名稱>` 加入「Event Log Readers」群組，見「[Security log 讀取權限](#security-log-讀取權限)」。
 5. **應用程式集區必須常駐**：排程、AI 分析、PRTG 快照都跑在站台行程裡，IIS 預設閒置 20 分鐘就回收，夜間沒人開頁面時排程窗口會整段錯過。
    - 應用程式集區「進階設定」：**啟動模式＝AlwaysRunning**、**閒置逾時（分鐘）＝0**、**定期回收的固定時間間隔＝0**（需要回收時改設白天的特定時間）。
    - 應用程式「進階設定」：**預先載入已啟用＝True**（需安裝「應用程式初始化」IIS 功能）。
@@ -374,6 +384,8 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 - **到「規則維護」套用內建規則更新**：頁頂會出現升級橫幅（目前種子版本 v15，含稽核記錄清除 1102 的 `Eventlog` 來源規則與記憶體、CPU、Ping 趨勢規則）。手動改過的內建規則要勾選「覆蓋已修改的內建規則」才會更新。
 - **確認 AI 是否要啟用**：AI 服務只要設定好就一律啟用，排程作業頁的「啟用 AI 分析排程」勾選已移除。原本刻意關著的站台升級後 AI 會開始運作，不希望如此請到「系統管理 > 設定 > AI 服務」清空設定。存量校正回填未完成前不會搶跑。
 - **SQLite 資料庫位置**：舊版把 `logforesight.db` 放在 `Storage:DataRoot` 直下，現在預設落點是底下的 `Db\`。站台會在新位置建立空資料庫、舊檔留在原地；要沿用既有資料，請在啟動前把 `logforesight.db`（連同 `-wal`／`-shm`）搬進 `Db\`，或在 `Storage:ConnectionString` 明寫舊路徑。
+- **站台主機讀不到 Security 記錄檔時，把執行站台的帳號加入本機「Event Log Readers」群組，再重新啟動站台服務**：讀不到的站台，登入與權限類事件不會分析，系統健康會列為原因，執行總表那幾天是「有警告」。已經加過的站台不必再做，但先確認 Security 記錄檔能保留兩天以上，太小就加大。
+  指令、IIS 要加入哪個帳號、提醒什麼時候消失、不分析站台主機時怎麼關，見「[Security log 讀取權限](#security-log-讀取權限)」。
 - **部署完成後**：到「系統健康」確認新鮮度；到「稽核紀錄」查詢時指定起日，避免把預設範圍外的舊紀錄誤當成不存在。
 
 ### 登入與帳號
@@ -448,6 +460,11 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 - **API 錯誤碼調整**：登入帳密錯誤回 `auth_failed`、太頻繁回 `rate_limited`（429，帶 `Retry-After`）、升級遷移中回 `service_unavailable`（503）、外部服務逾時回 `upstream_timeout`（503）、用戶端中斷回 499。外部監控若依錯誤碼字串告警請一併調整。AI 功能另有每人每分鐘上限。
 - **補跑預覽遇到 NetIQ 執行狀態帳本不完整時回 HTTP 409**（`netiq_attempt_ledger_invalid`）；自行呼叫 `/api/admin/schedule/run-preview` 的外部腳本若以 HTTP 200 判斷成功，需改看狀態碼。
 - **日誌 logger 名稱變更**：`SettingsController` 拆成 `SettingsController`、`PrtgBackfillAdminController`、`PrtgScopeEstimateController`、`PrtgHostMappingAdminController`、`PrtgTransferController`。部署端若自訂了依 logger 名稱過濾的規則請一併更新，URL 不變。
+- **NetIQ 匯入 API 要帶完整的群組指派**：`POST /api/admin/netiq/import` 的 `groupAssignments` 要為每個有勾選主機的網段各帶一筆，`mode` 必填（`skip` 不分組、`existing` 既有群組、`new` 新群組）。少一個網段或 `mode` 不合法都回 400，整批不寫入。自己寫腳本呼叫的請先調整；畫面上的匯入精靈不受影響。
+- **登錄 NetIQ 主機不再改既有主機的作業系統與分級**：主機頁的「批次登錄 NetIQ 主機」、`POST /api/admin/netiq/hosts/bulk` 與 `POST /api/admin/netiq/hosts`，作業系統與分級都只套用在新增的主機；既有主機要改請到主機清單逐台按「編輯」。已併入別台的主機不登錄：批次列入略過，單筆回 400。
+- **已併入別台的主機不再算進未回報與未執行**：以前被重新啟用過的已併入主機（例如匯入或批次登錄造成的），不再出現在執行總表，儀表板與主機頁的「未回報」台數可能變少。資料不變，不必處理。
+- **Release 發行要有版本識別**：取不到 commit 時 `dotnet publish -c Release` 會失敗，請加 `-p:SourceRevisionId=<commit>`；確定要在沒有識別的情況下發行，加 `-p:AllowUnknownRevision=true`。Debug 發行與一般建置不受影響，取得順序見「[以 IIS 子 Application 部署](#以-iis-子-application-部署)」。
+- **診斷匯出的結構版本是 4**：排程作業「匯出分析資料」的每日列（`dailyHealth`）只含處理日在匯出期間內的日子，比先前少一列；列數等於匯出天數，今天還沒有取數趟時少一列。訊號組的 `stages` 會出現 `netiq+prtg` 這種並行寫法。自己寫程式讀匯出檔的請一併調整。
 - **導覽名稱**：處理人側欄與通知回入口使用「我的交辦」；管理者是「交辦總覽」。
 - **排程補跑**：錯過窗口只在結束後 4 小時內自動補跑一次；首次啟動精靈會要求確認儲存、認證、排程與外部取數前提。
 
@@ -455,7 +472,7 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 
 ### 排程與立即執行
 
-分析由 Web 觸發，兩種方式擇一或並用（「系統管理 > 排程作業」）：
+分析由 Web 觸發，兩種方式擇一或並用（「系統 > 排程作業」）：
 
 - **排程**：設定每日執行窗口（最多 4 組，支援跨午夜）。Start 到點觸發一次完整執行，End 到點對進行中的執行發出優雅停止。勾選「啟用排程」並儲存。
 - **立即執行**：手動觸發，不受時間窗限制；範圍可選全部主機、網段範圍（僅 NetIQ 主機），或到主機詳情頁針對單台主機觸發。
@@ -519,7 +536,7 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 
 ### NetIQ 主機清單
 
-要處理哪些主機由「系統管理 > 主機」維護（新增、停用、批次貼上）。實際會被查詢的清單與排除原因（尚未確定所屬 Sentinel、IP 與其他主機衝突）都顯示在主機頁，沒查到不等於沒事，畫面上看得出來。IP 衝突時只查最早建立的那一台。每台主機標出作業系統（`[Windows]`／`[Linux]`），作業系統決定套哪個平台的規則。
+要處理哪些主機由「系統管理 > 主機」維護（新增、停用、批次登錄）。實際會被查詢的清單與排除原因（尚未確定所屬 Sentinel、IP 與其他主機衝突）都顯示在主機頁，沒查到不等於沒事，畫面上看得出來。IP 衝突時只查最早建立的那一台。每台主機標出作業系統（`[Windows]`／`[Linux]`），作業系統決定套哪個平台的規則。
 
 **主動探索匯入**（「NetIQ 維護 > 匯入」）：
 
@@ -555,7 +572,7 @@ SQLite 使用 WAL 日誌模式（`Storage:SqliteWal`，預設 true），資料�
 
 除了 Security log 事件規則，`PermissionMonitorService` 另外**直接比對當前狀態與上次的快照**來監控權限異動。每次執行都做一次，反映執行當下的狀態，與歷史回補無關。
 
-**為什麼不能只靠 Security log**：權限與角色事件需要「物件存取稽核」原則正確配置，讀取 Security log 本身也需要系統管理員權限。直接比對快照不依賴稽核原則，讀取資料夾 ACL 與群組成員也只需要該資料夾的讀取權限。兩者互補：都可用時雙重確認，只有一者可用時仍有基本防護。
+**為什麼不能只靠 Security log**：權限與角色事件需要「物件存取稽核」原則正確配置，讀取 Security log 本身也要先給執行帳號讀取權（見「[Security log 讀取權限](#security-log-讀取權限)」）。直接比對快照不依賴稽核原則，讀取資料夾 ACL 與群組成員也只需要該資料夾的讀取權限。兩者互補：都可用時雙重確認，只有一者可用時仍有基本防護。
 
 **監控範圍**：
 

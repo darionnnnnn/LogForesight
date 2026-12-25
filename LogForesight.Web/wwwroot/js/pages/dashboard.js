@@ -13,7 +13,7 @@ import { roleText } from '../core/elements.js';
 import { revealFirstRow } from '../core/reveal.js';
 import { categoryName, statusBadge, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell } from '../core/format.js';
 import { categoryColors } from '../core/charts.js';
-import { renderAiInline } from '../core/markdown-lite.js';
+import { renderAiInline, aiPlainText } from '../core/markdown-lite.js';
 import { bindRangeChips, setActiveChip } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { safeStorage } from '../core/storage.js';
@@ -883,7 +883,7 @@ function renderHosts(data) {
             { title: '中風險', className: 'text-end', render: h => String(h.mediumRiskDays) },
             { title: '關聯訊號', className: 'text-end', render: h => correlationCell(h) },
             // 單行省略、完整文字在 title：並排的半寬面板裡不必左右捲動（DESIGN-SYSTEM §8.4）
-            { title: '最新狀況', truncate: true, render: h => latestStatusCell(h, h.latestHeadline) }
+            { title: '最新狀況', truncate: true, render: h => latestStatusCell(h, aiPlainText(h.latestHeadline)) }
         ],
         rows: data.hostRanking,
         empty: { title: '本期沒有風險主機', hint: EMPTY_SCOPE_HINT }

@@ -23,6 +23,9 @@ public class ModalShellUiTests
     [InlineData("actionsFollowCloseInGivenOrder")]
     [InlineData("withoutActionsOnlyClose")]
     [InlineData("missingActionIsSkipped")]
+    [InlineData("stackedDialogTakesFocusOnceShown")]
+    [InlineData("focusAlreadyInsideIsLeftAlone")]
+    [InlineData("focusReturnsToTheFormAfterTheDialogCloses")]
     public void 彈窗頁尾行為(string caseName)
     {
         var scriptDir = Path.GetFullPath(Path.Combine(JsRoot(), "..", "..", "..", "LogForesight.Tests", "JsBehavior"));

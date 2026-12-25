@@ -567,7 +567,8 @@ function renderOrders(data) {
     columns.push(
         {
             title: '單號',
-            className: 'text-nowrap d-none d-sm-table-cell',
+            // 不能回覆時首欄是這一欄，展開箭頭在這裡，窄螢幕也要留著
+            className: canReply ? 'text-nowrap d-none d-sm-table-cell' : 'text-nowrap',
             render: row => workOrderLink(row)
         },
         {
@@ -1048,7 +1049,7 @@ function dueDateCell(row) {
  */
 function buildMemberPanel(row, cell) {
     const box = document.createElement('div');
-    box.className = 'p-2 handler-wo-member-panel';
+    box.className = 'py-2 handler-wo-member-panel';
     box.tabIndex = -1;
 
     // 佐證層：這張單的來源與最近新增時間（判斷「要不要處理」用不到，放展開列）
@@ -1439,7 +1440,8 @@ function orderHostsCell(row, status) {
 
 /**
  * 「問題」欄：標題為主體，白話說明收成次要文字。
- * 窄螢幕（< 576px）隱藏單號／主機／逾期／未回覆／期限五欄，把判斷「要不要處理」的數字收成這欄底下的一行，
+ * 窄螢幕（< 576px）隱藏嚴重度／主機／逾期／未回覆／期限五欄（可以回覆時首欄是勾選框，單號欄也隱藏），
+ * 把判斷「要不要處理」的數字收成這欄底下的一行，
  * 讓手機上「看單 → 回覆」不必橫捲；寬螢幕這一行不顯示（d-sm-none），欄位照常各自一欄。
  * 被隱藏的欄裡有操作的（單號連結、設定／修改期限）在這一行保留同一個操作，不能只剩文字。
  */
@@ -1457,7 +1459,7 @@ function orderIssueCell(row) {
     const counts = row.counts || {};
     const overdue = counts.overdue ?? 0;
     const narrow = metaLine([
-        workOrderLink(row),
+        canReply ? workOrderLink(row) : null,
         row.severity ? `嚴重度 ${severityName(row.severity)}${row.critical ? '（重大）' : ''}` : null,
         orderHostsHeadline(row, statusSelect.value),
         row.recurrenceHosts > 0 ? `復發 ${row.recurrenceHosts}` : null,

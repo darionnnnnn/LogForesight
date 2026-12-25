@@ -28,10 +28,10 @@
 
 沿用前期規劃已定案的決策（不再重述理由）：群組制授權（使用者群組↔主機群組多對多）、
 角色四種（user/dev/manager/admin，能力聯集）、負責人與處理人分離（僅 admin 可指派）、
-規則四層保護（builtin 可改可停可回復不可刪）、CSV 三檔匯入（預覽後 all-or-nothing 套用）、
+規則四層保護（builtin 可改可停可回復不可刪）、負責人 CSV 匯入（預覽後 all-or-nothing 套用）、
 全系統操作稽核（含登入登出）、儲存層單一介面（webdata 各 store 業務邏輯與後端無關，透過
-`EfJsonBlobStore`/`EfJsonLogStore` 走 SQL；**Jsonl 檔案後端已全面退役**，
-`Storage.Type` 收斂為 Sqlite／SqlServer 二選一，見 §10.4、§10.5）、不做自由文字搜尋。
+`EfJsonBlobStore`/`EfJsonLogStore` 走 SQL；`Storage.Type` 為 Sqlite／SqlServer 二選一，見 §10.5）、
+不做自由文字搜尋。
 
 ## 2. 系統全貌
 
@@ -64,8 +64,8 @@ flowchart LR
 |---|---|
 | **S** 單一職責 | Controller 只做「HTTP ↔ DTO 轉換與呼叫 Service」，不含業務邏輯；Service 只做業務規則，不碰 HttpContext；Repository 只做資料存取，不做授權判斷。稽核、授權、例外處理各自是獨立的 Filter/Middleware，不散落在各 Action 內 |
 | **O** 開放封閉 | 儲存後端以 `Storage.Type` 切換實作、不改呼叫端（Strategy + Factory）；驗證方式以 `IAuthenticationProvider` 抽換（Stub → AD/Windows）；新增角色能力只改 `RoleCapabilityMap` 一處 |
-| **L** 里氏替換 | Sqlite 與 SqlServer 實作必須通過**同一組合約測試**（DB-SPEC 一致性機制 #3），語意寫在介面註解，實作不得偏離——替換 provider 不允許行為差異（JSONL 曾是第三個受此規則約束的後端，已退役，見 §10.4） |
-| **I** 介面隔離 | 有測試假件依賴的儲存介面按聚合根拆分（`IUserStore`、`IKnownIssueRuleStore`…），不做一個巨型 `IRepository`；讀寫需求差異大的（分析紀錄）維持既有的 Reader/Writer 分離；單一實作且測試零引用的介面（如原 `IAuditLogStore`、`IBatchRunStore`）已於簡化重構移除，改直接依賴具體類別，不留只有一個實作的抽象層 |
+| **L** 里氏替換 | Sqlite 與 SqlServer 實作必須通過**同一組合約測試**（DB-SPEC 一致性機制 #3），語意寫在介面註解，實作不得偏離——替換 provider 不允許行為差異 |
+| **I** 介面隔離 | 有測試假件依賴的儲存介面按聚合根拆分（`IUserStore`、`IKnownIssueRuleStore`…），不做一個巨型 `IRepository`；讀寫需求差異大的（分析紀錄）維持既有的 Reader/Writer 分離；單一實作且測試不需要假件的（`AuditLogStore`、`BatchRunStore`…）直接依賴具體類別，不留只有一個實作的抽象層 |
 | **D** 依賴反轉 | Service 依賴抽象（保留下來的介面，或本身就穩定的具體類別）而非拼裝細節；`EfJsonBlobStore`/`EfJsonLogStore` 是儲存層唯一的底層實作，定義與實作都在 Core，依賴方向永遠指向抽象。Controller 與 Service 全部建構式注入 |
 
 **審查基準**：PR 審查時對照此表；違反任一條需在 PR 說明中給出理由。
@@ -144,7 +144,7 @@ LogForesight.Web/
 
 ```json
 {
-  "Storage": { "Type": "Sqlite", "DataRoot": "", "ConnectionString": "", "SqliteWal": true },  // Type: Sqlite | SqlServer（§10.5；Jsonl 已退役）；DataRoot 空＝Web 執行檔目錄
+  "Storage": { "Type": "Sqlite", "DataRoot": "", "ConnectionString": "", "SqliteWal": true },  // Type: Sqlite | SqlServer（§10.5）；DataRoot 空＝Web 執行檔目錄
   // PathBase 必須以單一 / 開頭且不含空白、?、#，或留空（IIS 子 Application 不要設）；TrustedProxies 每個元素只接受單一 IP（反向代理叢集逐台列出，不支援 CIDR）；
   // FrameOptions 空字串＝不送 X-Frame-Options；Csp 為 Off | ReportOnly | Enforce（不分大小寫），留空＝Development 用 ReportOnly、其餘環境用 Enforce（§6.5）
   "Server": { "PathBase": "", "TrustedProxies": [], "FrameOptions": "DENY", "Csp": "" },
@@ -190,9 +190,8 @@ LogForesight.Web/
   不合格直接 fail fast 拋例外，不讓站台帶病啟動——設定錯誤要顯性化。
 - **新增設定必須有消費端**：「有設定無行為」是本專案紅線（無消費端的 `Ui:DefaultPageSize` 即屬此類）。
   新增可調整項目時預設放 DB 設定頁，只有啟動前提才進 appsettings。
-- **`Storage.Type` 二選一**（`Sqlite` 為預設與主要測試方式，`Jsonl` 檔案後端已
-  全面退役、設成 `Jsonl` 啟動即報錯）：`Sqlite`（測試/開發用的單一 `.db` 檔真資料庫，不寫任何
-  JSON 檔，預設）／`SqlServer`（正式環境，2000 台量級）。**全部資料**（分析紀錄＋webdata）
+- **`Storage.Type` 二選一**（設成其他值啟動即報錯）：`Sqlite`（預設，測試/開發用的單一 `.db` 檔
+  真資料庫）／`SqlServer`（正式環境，2000 台量級）。**全部資料**（分析紀錄＋webdata）
   走資料庫。Web 的 `appsettings.Development.json` 同樣預設 `Type=Sqlite`（驗證與正式相同的
   SQL 語意）；正式部署改 `SqlServer`。
 - `ServerAdmin.PasswordHash`：**基礎 `appsettings.json` 內含「公開已知」的測試值**
@@ -449,6 +448,8 @@ GET `recent-issues`（近 30 天出現過的問題選擇器，依主機數排序
 PUT、DELETE `{source}/{eventId}/conclusion`（機房結論）／PUT、DELETE `{source}/{eventId}/mute`（靜音），
 寫入走稽核（`IssueOwnerAdminService`）；新增時可從近期問題挑選或手動輸入
 (Source, EventId)，編輯時鍵鎖定只能改負責人與備註。
+**新增不覆蓋既有設定**：新增時 `PUT` 帶 `isNew: true`，清單上已有這一筆（只有機房結論或靜音的也算）就回 400、什麼都不寫；省略時照舊覆寫。
+畫面先擋：下拉標「（已有設定）」，選到或輸入到已有設定的問題時主按鈕停用，並給「開啟現有設定」；已打了備註或勾了負責人時先就地確認「剛輸入的內容不會保留。」。
 頁面分兩個分頁（`bindTabs`，hash 同步）：「問題負責」（`#owners`，預設）放負責人清單，「不顯示設定」（`#hidden`）放四種設定的總覽；
 總覽打開分頁時才請求 `GET api/admin/issue-owners/hide-summary`，每次打開都重抓。
 
@@ -549,10 +550,8 @@ ViewAll 角色不列——放進去只會讓人以為那些勾選有意義）。
 
 - 路由：`api/{resource}`，資源複數、動作用 HTTP 動詞表達；非 CRUD 動作用子路徑
   （`POST api/rules/{id}/restore`）。
-- **風險日的資源識別＝`{hostId}/{date}` 複合鍵**（如 `api/records/17/2026-07-19`）——
-  JSONL 後端的紀錄天然以（主機,日期）為鍵、**沒有代理數字 id**；SQL 的 `record_id`
-  只是內部主鍵，不暴露到 API。兩後端因此共用同一套路由與處理狀態關連鍵，
-  切換後端不改 URL（處理狀態/歷程在 JSONL 端同樣以 host+date 為鍵儲存）。
+- **風險日的資源識別＝`{hostId}/{date}` 複合鍵**（如 `api/records/17/2026-07-19`）：處理狀態與歷程
+  也以 host+date 為鍵；SQL 的 `record_id` 只是內部主鍵，不暴露到 API。
 - **回應信封**（所有 API 一致，前端只寫一次解析邏輯）：
 
 ```json
@@ -574,7 +573,7 @@ ViewAll 角色不列——放進去只會讓人以為那些勾選有意義）。
   | `method_not_allowed` | 405 | 該路由不支援這個 HTTP 方法 |
   | `payload_too_large` | 413 | 請求本文超過上限 |
   | `unsupported_media_type` | 415 | 請求的內容格式不受支援 |
-  | `conflict` | 409 | 樂觀鎖衝突（系統設定、規則與使用者的 `version` 比對，`ConcurrentUpdateException`）、執行互斥、PRTG 範圍外清除作業佔用範圍寫入 |
+  | `conflict` | 409 | 樂觀鎖衝突（系統設定、規則與使用者的 `version` 比對，`ConcurrentUpdateException`）、執行互斥、PRTG 範圍外清除作業佔用範圍寫入、同一批 NetIQ 掃描結果已匯入過而內容不同 |
   | `rate_limited` | 429 | 登入嘗試或 AI 使用太頻繁，回應帶 `Retry-After` |
   | `server_error` | 500 | 未預期例外 |
   | `service_unavailable` | 503 | 升級遷移進行中，寫入暫停 |
@@ -652,7 +651,7 @@ ViewAll 角色不列——放進去只會讓人以為那些勾選有意義）。
   | `format.js` | 風險／狀態／日期等顯示格式化；類別與嚴重度名稱取自 `window.LF_LABELS` |
   | `handling-statuses.js` | 處理狀態目錄（名稱、顏色、是否結案、說明欄規則）與預計完成日上限 `MAX_DUE_DATE_DAYS`（90） |
   | `layout.js` | 側欄選單、目前使用者、登出、執行中告示、字級 |
-  | `markdown-lite.js` | AI 文字唯一渲染出口（安全子集，絕不 innerHTML） |
+  | `markdown-lite.js` | AI 文字唯一出口（安全子集，絕不 innerHTML；LaTeX 換成一般文字，§9.9c）；只放得下純文字的地方用 `aiPlainText()` |
   | `note-editor.js` | 說明輸入的字數計數與本機草稿（鍵 `lf-draft:{userId}:{draftKey}`，登出時清除） |
   | `paths.js` | 站台掛載前綴：`appUrl()`／`appPath()`（§8.1a） |
   | `prtg-acceptance.js` | PRTG 維護頁「最近一次排程驗收」三項判定（純函式） |
@@ -841,8 +840,8 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
    同一類別在所有圖表中同色。
 4. 可及性配套：折線/長條圖卡右上角提供「表格」切換鈕，以資料表格呈現同一份數據
    （色弱/精確讀值/複製需求一次滿足——資料本來就在前端，零後端成本）。占比類的資訊不用圓餅圖：
-   以橫向堆疊條加常駐的數字呈現（報表「處理進度」卡），不需要表格切換。**PNG 下載已移除**：需要圖檔的情境走既有
-   「列印 / 存成 PDF」，`attachToolbar` 不再提供 `toBase64Image()` 下載鈕。
+   以橫向堆疊條加常駐的數字呈現（報表「處理進度」卡），不需要表格切換。沒有 PNG 下載：需要圖檔時走
+   「列印 / 存成 PDF」。
    **重繪不得殘留**：`attachToolbar` 對同一容器重複呼叫時，先清除自己上次
    產生的按鈕與隱藏表格再建新的——不清的話每點一次期間快捷就多一顆「表格」鈕與一份表格。
    主機排行與問題排行**共用同一個工具列容器**，切換視角同樣不得殘留另一模式的產物。
@@ -884,12 +883,12 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
    排序下推 API（`sort`/`dir` 查詢參數）；本地清單頁（`users`／`rules`／`suppressions`／執行監控
    單日明細與異常彙總）用共用的 `sortRows()` 在瀏覽器內排序。與篩選同步 URL 查詢字串
    （篩選結果可以複製網址給同事）——彙總視角切換時排序重設，因為欄位命名空間不同（見 records.js）。
-3. 破壞性操作（刪除規則、套用匯入、合併主機）一律二次確認，確認框內**具體描述影響**
+3. 破壞性操作（刪除規則、套用匯入、解除合併）一律二次確認，確認框內**具體描述影響**
    （「將刪除規則 custom-xxx 及其 3 筆抑制設定」，不是「確定嗎？」）
 4. 表單錯誤顯示在欄位旁（Bootstrap validation style），API 錯誤 message 直接顯示，不轉譯。
    問題處理狀態的名稱、顏色、是否結案與說明欄規則只在 `core/handling-statuses.js` 定義一次，
    各頁的狀態清單由它衍生（`HandlingStatusCatalogUiTests` 守門值域與後端 `IssueHandlingStatuses` 一致）
-5. 空狀態要有指引（「尚無資料。請先於『CSV 匯入』建立使用者與主機」），不留白畫面
+5. 空狀態要有指引（主機頁：「尚無主機」加上怎麼建立的說明），不留白畫面
 6. 載入中一律有視覺回饋（表格 skeleton 列或 spinner），按鈕送出後 disable 防連點。
    **等待動畫只有三種出口，不要再長出第四種寫法**：
    整塊清單載入 → `ui.js renderLoading()`（骨架列）；按鈕忙碌 → `withBusy()`（按鈕內
@@ -973,9 +972,17 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
   「等一下就會有東西」的承諾；各頁的 `load()`／`init()` 若沒有頂層 catch，中途任何一支 API
   失敗或前端例外，骨架列就**永遠**留在畫面上（錯誤 toast 幾秒後消失，使用者看到的是「一直載入」）。
   `ui.js` 的 `guardLoad(containers, fn)` 包住各頁載入流程，失敗時把骨架列換成「載入失敗」空狀態；
+  同一頁的幾個容器只在第一個畫一塊說明，分在不同頁籤（`data-panel`）的容器每個頁籤各畫一塊（群組頁三個頁籤）；
   全部頁面的進入點皆已套用。實際踩到的案例：主機維護頁在**沒有任何 Sentinel 的全新環境**下，
   `fillSentinelOptions` 寫一個不存在節點的 textContent 而丟 TypeError，整頁清單就此卡住
   （根因是 `host-netiq-hint` 節點被漏在 view 之外，已補回並讓提示文字在有無 Sentinel 時都正確切換）。
+- **選項載好才能新增**：主機（含「批次登錄 NetIQ 主機」）、使用者、群組、問題負責與靜音四頁的新增按鈕起始停用
+  （寫在 View 的 `disabled`；問題負責與靜音的按鈕由程式建立，寫在程式裡），表單要用的選項讀到之後才啟用，沒讀到就維持停用。
+  空的勾選清單寫「尚無…」，分不出是沒載好還是真的沒有，存下去就是一筆沒有群組的資料。真的沒有選項時表單照常開。
+  使用者與規則維護在清單讀到之前，搜尋與篩選不重畫——重畫會把「載入失敗」與「重試」換成空清單；存檔後重新載入失敗也一樣，不畫存檔前的清單。
+  規則頁的「規則」與「告警抑制」兩個頁籤各有說明與「重試」。編輯衝突時按「重新載入」，讀取途中按鈕停用、只讀一次；讀不到時剛填的內容與衝突提示都留著，可以再按一次。
+  換成最新內容後算沒有改過，焦點回到視窗（按 Esc 直接關）；讀取途中關掉視窗或改開別筆，晚到的結果不打開視窗、也不蓋掉後來填的內容。
+  主機頁在選項沒載好時，搜尋與篩選走完整的頁面載入，不畫出能編輯的清單——用空選項存檔會清掉群組、負責人與 Sentinel。
 
 - **清單查詢與狀態輪詢的唯一寫法**（`core/async-guards.js`，無 DOM 相依）：
   - 會被連按篩選、換頁、切換範圍打斷的查詢一律用 `createSeqGuard()`：發出前 `next()` 取序號，回應或失敗回來先 `isCurrent(seq)`，
@@ -1059,6 +1066,9 @@ channel 標記殘留（`<|channel|>`／`<|message|>` 等），再以 NuGet `Open
 「用户」→「使用者」）——本專案要的是台灣用詞而非單純繁體字形轉換，故採 `twp`（相當
 OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典載入，不逐次建）且已
 驗證併發安全，快取（`AiCacheStore`）存清洗後內容。
+
+**快取鍵含系統提示的雜湊**（`WebAiService.GenerateAsync` 一處併入，呼叫端不必各自處理）：提示改了就重新問，不沿用舊回答。
+查詢歸納與「產生判讀」的鍵用包進資料界線之前的內容計算——界線帶每次不同的隨機值，混進鍵就永遠不會命中。
 
 **空結果也是答案的回應型別**（`IAiEmptyResultAllowed`，目前只有儀表板「AI 今日焦點」）：模型回空形狀（`[]`、`{}`）時，`AIService` 照常判為失敗（多數情境的空回覆代表模型沒給出內容），
 `WebAiService.GenerateAsync` 對這類型別改視為空結果並寫入快取，同一組輸入不再每次開頁都重打 AI。提示詞明確要求「沒有值得優先處理的事時輸出 `{"items":[]}`」（這是合法回應，不會有警告）。其他型別與真正的格式錯誤維持失敗、不快取。
@@ -1444,7 +1454,8 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
      「不處理（預設）」不落盤，提供「確認不處理」（落盤 wont_fix）與「調回未處理」（落盤明確 `open`）兩個動作。
   3. **已知雜訊記憶**：`NoiseMark`／`INoiseMarkStore`（webdata blob，主機＋簽章為鍵、不含日期）。
      標「已知雜訊」時寫記憶；之後同主機同簽章的新問題自動顯示「已知雜訊（自動）」。
-     「調回未處理」用兩個誠實的循序對話框（是否繼續／是否順便刪記憶），不把「取消」誤讀成「確定」。
+     「調回未處理」用兩個誠實的循序對話框：先問是否繼續，再問是否同時刪除記憶。
+     第二題的兩顆鈕是「刪除記憶」「不刪除記憶」，選哪一顆都會調回；按 Esc 或關掉視窗就整個不做。
      與規則抑制並存：有 `RuleId` 走抑制（治本）、無 `RuleId` 靠記憶（治標，供未命中規則的 Other 類別）。
   4. **類別標題列依最高嚴重度加淡色底**（danger/warning/neutral soft），一眼區分分節輕重。
   5. **趨勢欄與原始訊息**：`BuildTrendText` 首次出現時不再輸出「前一日 0 次」（贅述）；前端 `trendCell` 把狀態詞（頻率上升與首次出現加重）獨立一行、數字收成一行 `metaLine`。
@@ -1498,8 +1509,8 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
        一般文字色，不上紅字）→「原始訊息 N」。詳情已清除的日子以一行說明取代帳號與原始訊息。
      - 佐證層（`evidencePanel`，`renderTable` 的 `rowDetail`）依序為處置參考（無知識庫但 AI 可用時為「AI 判讀」，區內按鈕寫「產生判讀」、結果徽章寫「AI 判讀」）、登入失敗明細、
        數值趨勢、殘留憑證判定、來源觀測；一區都沒有時不掛展開列。**來源觀測用白話與當地時間**：摘要一行說「N 筆事件：01:00、01:02、01:04」「N 筆時間區間：…」「N 筆沒有時間資訊」
-       「N 筆缺少時間依據，看不出是否連續發生」（同一當地日省略日期、跨日每個時間帶月-日；時間點最多列 8 個、區間最多 4 個，超過以「…」收尾；清單本身 64 筆上限），
-       逐筆的來源、範圍、主機、資源、UTC 時間與來源事件編號等原始欄位收進可展開的「技術細節」，每筆只印有值的行。文字分三層（區標題眉標＋分隔線、小標正文色粗體、處置參考內文一般字級，處置步驟用編號清單；規格見 DESIGN-SYSTEM §8.5），來源觀測的欄位名淡化、值用正文色。面板有其他區但沒有來源觀測時，來源觀測區寫「未保存可核對的來源觀測」（清單被截斷時加註），讓人分得出「沒有」與「漏顯示」。詳情已清除的日子只剩處置參考。內容 eager 建好，列印全顯示。
+       （同一當地日省略日期、跨日每個時間帶月-日；時間點最多列 8 個、區間最多 4 個，超過以「…」收尾；清單本身 64 筆上限），
+       逐筆的來源、範圍、主機、資源、UTC 時間與來源事件編號等原始欄位收進可展開的「技術細節」，每筆只印有值的行。文字分三層（區標題眉標＋分隔線、小標正文色粗體、處置參考內文一般字級，處置步驟用編號清單；規格見 DESIGN-SYSTEM §8.5），來源觀測的欄位名淡化、值用正文色。面板有其他區但沒有來源觀測時，來源觀測區寫「未儲存可核對的來源觀測」（清單被截斷時加註），讓人分得出「沒有」與「漏顯示」。詳情已清除的日子只剩處置參考。內容 eager 建好，列印全顯示。
      - 分節標頭右側「全部展開／全部收合」（沒有可展開列的分節不出現）；使用者展開過的列以 issueKey 記在頁面（`renderTable` 的
        `rowKey`／`expandedKeys`），批次套用或改狀態後就地重繪仍維持展開；重載時不先換成骨架列，捲動位置不跳。
      - 長文字一律走 `ui.js` 的 `collapsibleText`：容器文字超過 300 字（`COLLAPSE_LIMIT`）才收合，
@@ -1782,8 +1793,9 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **三個頁籤**：
   - **交辦單**（預設）：一列一張交辦單——單號｜問題（主體，白話說明為次要文字；其下標記「新 N」「退回 N」「觀察到期 N」，0 不顯示）｜嚴重度（含「重大」，推導不到顯示「—」）｜主機（台數口徑「進行中 N 台；歷來 M 台、K 件」，復發的標「復發 N」，其下是各狀態件數）｜逾期｜未回覆天數｜期限
     （有期限時日期旁一顆鉛筆鈕就地修改，沒有期限時是「設定期限」鈕）｜「回覆」鈕在列尾。來源與最近新增屬佐證，放在展開列頂端的一行次要資訊。
-    **窄螢幕（< 576px）**隱藏單號、成員、逾期、未回覆、期限五欄，把這些數字收成「問題」欄底下一行（單號仍是到交辦單詳情的連結、期限仍可設定或修改；同一張單的兩處期限存檔後一起更新），
-    只留勾選框、問題與「回覆」鈕，手機上不必橫捲就能看單、回覆（送出彈窗在單一台時附「送出並回覆下一張」）。篩選「狀態」（**待我處理**〔預設〕／進行中／上報中／
+    **窄螢幕（< 576px）**隱藏嚴重度、主機、逾期、未回覆、期限五欄，把這些數字收成「問題」欄底下一行（期限仍可設定或修改；同一張單的兩處期限存檔後一起更新）。
+    到交辦單詳情的單號連結只出現一處：可以回覆（看自己的頁）時單號欄也隱藏，連結收進那一行；看別人的頁時單號欄留著，展開箭頭在這一欄。
+    自己的頁只留勾選框、問題與「回覆」鈕，手機上不必橫捲就能看單、回覆（送出彈窗在單一台時附「送出並回覆下一張」）。篩選「狀態」（**待我處理**〔預設〕／進行中／上報中／
     有逾期／未回覆／已結案／全部；「待我處理」排除只剩觀察期內或上報中成員的單）與「排序」（**處理優先序**〔預設〕／期限最近／嚴重度／最新建立／成員最多／最久未回覆），勾「只看暫停的單」。
     處理優先序依序比：有被退回的、有逾期的（含觀察到期）、嚴重度高到低、期限近到遠（無期限最後），其餘依建立時間；期限以日曆日計、不扣假日。
     清單與單頭顯示的期限是單的期限；單的期限已過、而進行中成員都帶著更晚的期限時（續掛、觀察中），顯示成員最早的期限，與逾期件數一致。
@@ -2082,9 +2094,13 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   解除或到期後以「只看自靜音恢復」找得到（當天設定當天解除的例外：區間整段刪除，不留恢復紀錄）。靜音 modal 顯示該問題進行中的單數與件數，二選一「暫停，到期自動恢復」
   （預設）或「代為結案為不處理」。代為結案逐張寫入與稽核；中途失敗時回傳已完成、失敗及未處理單號，
   畫面保留輸入並要求先核對失敗單（該單可能已部分更新），再決定是否重試。
-- 入口：依問題視角「靜音」、問題負責與靜音頁（靜音／延長／解除）、總覽「靜音中」頁籤（延長／解除）。
+- 入口：依問題視角「靜音」、交辦單頁「靜音這個問題」、問題負責與靜音頁（靜音／延長／解除）、總覽「靜音中」頁籤（延長／解除）。
   modal 三句常駐提示：新資料不進待辦與告警、到期自動恢復；靜音前未處理的日子到期後會回來，永久結案用統一標記；
   只想對某些主機或群組噤聲用抑制。
+- **視窗先說目前是否已靜音**（`pages/issue-mute-modal.js`）：已靜音時標題與按鈕是「延長靜音」，並寫「目前靜音至 {日期}｜原因：{原因}｜設定者：{帳號}」；
+  選的迄日比目前早時，期間說明加「，比目前的靜音短」（同一天不算）——送出是重設迄日，預設的 1 週會把剩一個月的靜音縮短。
+  呼叫端知道目前區間就傳 `currentMute`、確定沒有就傳 `null`；不知道的（依問題視角、交辦單頁）不傳，由視窗查 `GET api/admin/issue-owners`。
+  查不到照常開窗，並警示「無法確認目前是否已靜音；若已靜音，送出後會以這次的期間取代。」
 - 註腳：依問題視角（§9.2）、儀表板重點問題卡（§9.1）、報表問題排行（§9.6）、我的交辦（§9.4a）。
 
 **通知**（`MailEnabled` 且 `MailNotifyWorkOrders`，預設關）：交辦類通知（建單、新增成員、移交、取消、退回、代為結案、靜音暫停、靜音恢復，含夜間派工）一律寫入 outbox（`WorkOrderOutboxStore`，blob `work_order_outbox`，只存識別與該次操作資訊，單的內容在寄送當下才讀）；每天在「交辦摘要時刻」（`MailWorkOrderDigestTimes`，預設 08:00、12:00）各寄一封摘要給每位處理人，上午派的工 12:00 寄、之後派的工隔天 08:00 寄；站台停機跨過多個時刻時合併成一封（`WorkOrderDigestLastSentSlots` 記各時刻最後寄出日）；寄送失敗保留到下一個時刻重寄；處理人沒有 email 時項目保留並標記，派工畫面（建單、改派、拆出、日層級指派的成功提示）註明「處理人未設定 email，不會收到通知」，超過 7 天仍無 email 的項目清除。信件分「新交辦／新增成員／移交／取消／退回／代為結案／靜音暫停／靜音恢復」八段（退回段每張單一行：單號 N：{問題}，由 {操作者} 退回：{說明}；後三段空段不輸出、標題只在有時才列）。管理者代為結案通知該單處理人，內容帶結案狀態、原因與「問題再出現時會不會重新派工」（勾選之後不再自動派工＝不會；未勾選或已處理＝會）；靜音造成的暫停通知處理人，帶靜音迄日與「到期自動恢復」，靜音連同代為結案時只發結案那一則（帶靜音迄日，靜音期間不派工、迄日後再出現會重新派工）；管理者提前解除靜音通知處理人已恢復，靜音自然到期不通知。改派或拆出併入目標處理人既有的單時，目標處理人收到的是「新增成員」（帶移入件數），不是「新交辦」。通知原因寫入佇列前截到 500 字。移交、取消、退回、代為結案、靜音暫停、靜音恢復各段每張單只列單號、問題與該次操作（操作者、原因；代為結案另寫結案狀態與會不會重新派工，靜音暫停另寫迄日）；件數與主機名單排除停用主機，與畫面同口徑。只含不需動作的種類（代為結案、取消、移交、靜音暫停）時結尾寫「這些單不需要你再回覆」，靜音暫停另附「只看暫停的單」的查看方式；含新交辦、新增成員、退回、靜音恢復時才寫「請至「我的交辦」檢視上列單號」。退回段另寫「這些主機已改回處理中，請重新處理並回覆」，取消段另寫「問題若仍出現，夜間派工可能重新派工」。靜音連同代為結案中途失敗時，仍進行中的單發靜音暫停。同一收件人同一時段的多筆管理者提醒合併成一段：明細以成員為鍵去重（上報為案件、沒有收件人為單號、派不出去為問題＋原因），同鍵留最新一筆，計數取去重後的數量。新交辦或新增成員的單在寄出時已沒有進行中成員的，改註「成員已結案、移出或主機已停用」。新交辦與新增成員兩段每張單列問題、件數、前 20 台主機名（超過寫「…（共 N 件）」）、白話說明、交辦說明與期限；自動派工以延續性偏好派回給上次修好的人時，該單註明「其中 N 件是復發」（`DispatchDecision.Recurrence` → `NightlyDispatchOrderLine.RecurrenceMembers`）。交辦與改派可勾「立即通知處理人」（`notifyNow`），該次項目不等摘要時刻，輪詢時（約每分鐘）單獨寄出。上報信（無法處理）維持即時；上報時沒有任何收件人（admin 群組成員都沒有 email）時，當下寫一筆系統稽核 `escalation_no_recipient`（含交辦單號），並把單記進「沒有收件人」清單（`MailNotifyState.NoRecipientEscalations`，單結案或不再有上報成員後不再計入）。**管理者提醒**：每趟夜間派工結束後（排程與情境驅動器同一個入口 `AdminReminderService.RunAfterNightly`），彙整四類（今天新上報只在站內提醒區顯示、不寄信）——上報超過 `EscalationReminderDays` 天沒人處理的成員（依案件的上報時間 `EscalatedAt` 起算（狀態轉進 escalated 時寫入、轉出清空、夜間掛接不動；升級前舊資料退回最後更新日），大於 N 天才算）、本趟派不出去的問題（夜間派工結果的 `no_candidate`，依問題＋原因彙整台數，存 `LastUnassignable`：每趟把本趟觀察到的項目合併進清單，連續兩個日曆日的執行都沒再觀察到才移除——任何範圍的趟都只會新增或更新，不會清掉沒處理到的項目）、上報時沒有任何收件人的單、反覆結案又復發的進行中成員（同主機同問題復發次數達 3 次，`AdminReminderService.RecurrenceReminderThreshold`；靜音中的問題與停用主機不列；結案為不處理類後不再列；與上報類同樣每 N 天至多提醒一次，去重鍵 `recurrence:{案件編號}`）；任一類不是 0 就為每位有 email 的 admin 群組成員各入列一筆 `admin_reminder`（不屬於任何單，帶各類筆數與明細文字，明細寫入前截到 4000 字），進同一套每人摘要，信分一段「【管理者提醒】」並指向「交辦總覽」。同一個成員（案件）每 N 天至多提醒一次，上次提醒日記在 `MailNotifyState.AdminReminderLastSent`（沒入列任何收件人時不記，不再逾期的鍵每趟清掉）；派不出去的問題每天至多入列一次。`MailEnabled`、`MailNotifyWorkOrders` 任一關閉、N＝0 或沒有任何有 email 的管理者時不入列；收件人停用或不存在時項目移除。（「收件人是目前操作者時不入列」只適用於交辦類通知；管理者提醒由夜間排程產生，沒有操作者。）信末寫「請至站台的「我的交辦」檢視上列單號」；有新交辦時另寫「新交辦請回覆處理狀態」。**站台網址與信件連結**：設定 `SiteBaseUrl`（含子應用程式路徑，例 `https://srv.example.com/lf`，可空；只取自這個設定、不取自請求標頭；儲存時必須是 http／https 完整絕對網址，含空白、ftp、只有主機名、帶查詢字串或片段、內嵌帳密（`https://user@host`）都拒絕）。連結只由 `MailLinks.Build` 組出（去結尾斜線、不出現雙斜線、保留子路徑），沒填時信件不含任何連結。交辦類各種通知（含取消）連到 `/handlers/{收件人編號}`「我的交辦」，不連到已收回授與的單或主機；只有退回段附「只看被退回的單」連結（`?flag=returned`；新交辦、新增成員不帶篩選，因這類信常在隔天 08:00 才寄，成員建立日已不是寄信當天），落點清單套用該篩選並顯示可清除的橫幅（連結只由 `MailLinks.MyWorkOrdersPath` 組出，未知的標記不進連結）；管理者提醒連到「交辦總覽」；問題上報信連到該交辦單（無單時連「問題查詢」）；高風險信、執行摘要、每日／每週摘要連到「問題查詢」。信件內的頁面名稱與導覽文字（`layout.js`）一致。診斷匯出把站台網址去識別化。
@@ -2475,9 +2491,9 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   停用帳號是歷史事實、只在查舊帳號時才需要；chip 仍可切「全部／停用」，不是藏起來。
   **一次新增多筆**：新增 modal 單筆／多筆切換——多筆模式
   只填帳號 textarea（一行一個，也接受逗號分隔）＋所屬群組，顯示名稱預設＝帳號、Email 留空
-  （之後 AD 登入時自動補上，見 #8）；送出前比對既存帳號，衝突時由使用者選「跳過」或「以此批群組
-  整組覆蓋」（`POST api/admin/users/batch`，覆蓋走既有 `SetUserGroups` 保留 Before/After 稽核，
-  上限 100 筆）。**AD 登入自動補資料（#8）**：只填帳號的使用者首次以 AD 登入時，用同一次驗證取得的
+  （之後 AD 登入時自動補上，見 #8）；送出前比對既存帳號，有帳號已存在就先問：「覆蓋權限」用這批勾選的群組
+  取代它們原有的群組，「只新增其餘」保留它們原樣、只新增尚未存在的；按 Esc 或關掉視窗就整批不做，視窗與輸入保留
+  （`POST api/admin/users/batch`，覆蓋走既有 `SetUserGroups` 保留 Before/After 稽核，上限 100 筆）。**AD 登入自動補資料（#8）**：只填帳號的使用者首次以 AD 登入時，用同一次驗證取得的
   AD 屬性補齊顯示名稱與 Email（只補「視同未填」的欄位——DisplayName 為空或等於帳號、Email 為 null；
   手動填過的值不覆寫），寫一筆「AD 登入自動同步」稽核。
 - **編輯一次送出與版本衝突**（M，CU-12）：使用者編輯視窗的基本資料與群組在**同一個請求**（`POST api/admin/users`）送出、同一個版本比對：`UserDto.Version`（內容雜湊，不新增欄位）開窗時讀到、`SaveUserRequest.Version` 帶回，
@@ -2494,14 +2510,21 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   「尚未於 NetIQ 維護頁新增任何 Sentinel」提示、批次登錄結果與批次取代群組警告走 `statusNote`。
   主機頁的狀態／群組／OS／PRTG 四組 chip 在窄螢幕換行，不撐出水平捲軸。
 - 主機：清單（名稱/IP/**OS**/Sentinel/負責人/群組/last_report_at/active）、編輯（role_desc/**os**/群組/負責人）、
-  新舊主機合併（自停用清單選取→確認→`merged_into` 墓碑）。
+  解除合併；新舊主機合併只有 `POST api/admin/hosts/merge`（寫 `merged_into` 墓碑），畫面上沒有入口。
   **快速篩選 toolbar**：狀態單選 chip（本機/NetIQ/待歸屬/IP衝突/未回報/未分組/已停用）＋群組多選 chip，
   排序改表頭點擊（名稱/來源/IP/OS/角色描述/最後回報，見 §8.6-2）。
+- **新增主機不覆蓋既有主機**：表單新增時 `POST api/admin/hosts` 帶 `isNew: true`，名稱（不分大小寫）已存在就回 400（`validation_failed`）、什麼都不寫；
+  訊息依主機狀態說下一步：已併入別台→先解除合併，停用中→按「編輯」重新啟用，其他→按「編輯」修改。省略 `isNew` 時同名即更新。
+  被拒絕時視窗與輸入保留，並重載清單（訊息叫人到清單找它）；儲存鈕不等重載完成就恢復。
+- **主機表單只送有改的部分**：群組與負責人各走自己的端點，跟開視窗當下不同才送，只改描述的人不會把別人剛設的群組或負責人蓋回去。
+  主機已建立、群組或負責人沒存成功時，同一個視窗轉成編輯這一台並常駐說明，再按一次儲存就補存；那時視窗已改開別台，則以通知說明是哪一台要補。
+- **已停用的負責人**：編輯主機與編輯問題設定都列出原本就掛著的停用者，標「（已停用）」、預設勾選，取消勾選才移除；新增時與其他停用者都不列。
+  後端只擋「這次新加入」的停用者（`NameFormat.EnsureNoNewInactive`，單台主機與問題設定共用）；批次指派負責人則一律擋。
 - **作業系統欄位**（詳見 [LINUX-RULES.md](LINUX-RULES.md)「主機 OS 標記」段）：`WebHost.Os`（`windows` 預設／`linux`）
-  決定這台主機套用哪個平台的規則面。四條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、CSV `os` 欄、
+  決定這台主機套用哪個平台的規則面。三條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、
   掃描精靈）一律經 `WebHost.NormalizeOs` 正規化（大小寫與空白不拘、不合法值擋下），儲存值恆為小寫。
   清單加 OS 欄與單選 chip 篩選（`GET api/admin/hosts?os=`）。
-  **掃描精靈與 CSV 的 OS 只套用在本次新增的主機**——既有主機（含復活的孤兒）的 OS 一律不動，
+  **NetIQ 單筆／批次登錄與掃描精靈的 OS 只套用在本次新增的主機**——既有主機（含復活的孤兒）的 OS 一律不動，
   與群組指派同一原則：匯入不是隱性改設定，而改 OS 等於把既有主機的偵測面整個換掉。
 - **主機分級**：`WebHost.Tier`（`core`／`standard`（預設）／`test`，經
   `WebHost.NormalizeTier` 正規化，同 `NormalizeOs` 慣例）純人工分類，不影響規則面或批次
@@ -2513,7 +2536,7 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - 主機清單**為伺服器端分頁＋搜尋＋篩選**：`GET api/admin/hosts` 改參數化
   （`HostSearchRequest`：query/status/sentinel/groupIds/**os**/prtgMap/sort/**dir**/page/pageSize；`prtgMap` 為 mapped／conflict／unmatched）回傳 `PagedResult<HostDto>`；
   chip/搜尋/排序/分頁全部觸發伺服器查詢，不再一次載入全部主機到瀏覽器二次篩選。搜尋輸入 300ms 防抖。
-  IP 衝突偵測沿用 `INetiqHostService.GetOverview()`。「未回報」定義與儀表板計數卡同一套（兩天，唯一判定 `HostAdminService.IsSilent`）。
+  IP 衝突偵測沿用 `INetiqHostService.GetOverview()`。「未回報」定義與儀表板計數卡同一套（啟用中、沒有併入別台、兩天沒回報，唯一判定 `HostAdminService.IsSilent`）。
   未回報主機的狀態徽章另加一顆 PRTG 現況（`HostDto.PrtgHint`／`PrtgHintStale`：主機失聯／主機在線，問題在日誌取數端／無資料／無 PRTG 對應，過期加註），只算本頁，語意見 docs/PRTG-SPEC.md §9。
   「無 PRTG 對應」徽章只有具 `ViewAll` 的使用者才是連結（`/admin/prtg?focus=unmatched&hostId=N#mirror`，主機頁以 `getCurrentUser` 判斷）；其他人看到純文字徽章，因為未對應清單端點要 `ViewAll`。PRTG 維護頁讀到參數後，第一頁載入未對應清單時帶一次性的 `pinHostId`（`GET prtg-unmapped-hosts`，選用；該台在未對應集合內就排在整份清單最前面，其餘順序與總數不變，不在集合內當沒給），並把參數從網址移除（`replaceState`、保留 `#mirror`）。**初次載入的所有區塊都結束後**才展開並捲到未對應區塊，並在該台確實排第一筆時高亮那一列 1.5 秒（`lf-focus-flash`，使用者要求減少動態時不淡出）；清單載入失敗（含 403）不捲動，顯示既有錯誤態。
 - **批次改群組**：清單首欄勾選＋表頭全選，勾選跨頁／跨篩選保留
@@ -2526,8 +2549,17 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
 - **NetIQ 匯入即時落盤**：掃描/勾選精靈送出後經 `POST api/admin/netiq/import`
   即時落盤，精靈在 §9.9a「匯入」分頁。落盤邏輯為
   Core 純函數 `NetiqImportApplier`（新增/更新/孤兒復活三態），供 Web 與批次共用同一份規則。
+  **群組指派必填**：勾選主機所在的每個 /24 網段都要有一筆 `groupAssignments`，`mode` 只接受 `skip`（未分組）／`existing`／`new`；
+  少一筆、省略或亂填 `mode` 都回 400（`validation_failed`）。先驗完全部才寫入：被拒絕時不寫主機、不建群組，同一個掃描結果補齊後可以再送。
+  **一批掃描結果只套用一次**：匯入過之後重送相同內容，回上一次的結果、不再寫入（回應在半路遺失時瀏覽器會自動重送，使用者也會再按一次）；
+  內容不同回 409「這批掃描結果已經匯入過，這次的修改沒有套用。要匯入其他主機，請重新掃描。」。匯入結果保留 30 分鐘，從匯入那一刻起算；先記住結果再寫匯入紀錄與稽核，紀錄寫不進去時重送仍拿得到原本的結果。
+  群組、作業系統與分級只作用在本次新增的主機；`assignedGroupIds`／`assignedGroupNames` 也只含新增主機被放進的群組（既有與復活主機原有的群組不在內，精靈據此授權）。
+  掃描結果的主機帶兩個狀態：`merged`（已併入別台，不能匯入；匯入時忽略，全部勾選都是它時回「請至少勾選一台主機。」）、
+  `inactive`（已登錄但目前停用，同時仍是 `exists`；匯入會重新啟用它）。
 - **NetIQ 單筆登錄與啟停**：單筆登錄（`NetiqHostService.AddHost`）對**既有主機**，Sentinel 與角色描述省略（未選／空白）時沿用既有值，明確提供才覆寫
-  （與批次登錄 `BulkAddHosts` 同一判定）；群組與負責人不動。主機啟停（`SetActive`）以既有主機的複本只改 `Active`：**停用時保留孤兒標記**
+  （與批次登錄 `BulkAddHosts` 同一判定）；作業系統、分級、群組與負責人不動。原本停用的會重新啟用，批次結果以 `reactivated` 列出是哪幾台。
+  已併入別台的主機不登錄：單筆回 400、批次列入 `skipped`，兩者同一句原因（併入哪一台、要先解除合併）；批次一台都沒登錄時，畫面用警告說明而不是「已新增 0 台」。
+  主機啟停（`SetActive`）以既有主機的複本只改 `Active`：**停用時保留孤兒標記**
   （仍是原屬某台已移除 Sentinel 的孤兒，掃描精靈據此認出），**人工重新啟用才清除**孤兒標記。
 - **群組頁畫面層級（設計系統 v3）**：群組名稱是列的主體（`lf-text-title`）；主機群組列尾的「成員」按鈕（`opens: 'dialog'`）開成員視窗（群組名稱本身不可點）；
   群組編輯視窗的名稱未填、成員查找未填、移出後將未分組的提醒都用 `statusNote`（警告型），授權矩陣標題列不再重複「勾選＝…」（本文已有）。
@@ -2641,6 +2673,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   設計與退路詳見 docs/NETIQ-API-REFERENCE.md §3.5。
 - **節流參數收合**：`/admin/netiq` 的節流間隔、筆數、逾時、重試、回望天數與兩個平行度收在「進階」揭露（預設收合）；憑證設定與其下的勾選項在收合區外。
   網址錨點指向收合區欄位（如 `#opt-page-size`）或該區欄位驗證失敗時自動展開並聚焦。
+- **連線與節流參數讀到才能儲存**：「儲存」起始停用，讀到目前的設定才啟用；讀取失敗時欄位上方顯示「載入失敗」與「重試」。空白的表單存下去會清掉信任的憑證指紋。
 - **連線與節流參數**：`QueryDelayMs`／`PageSize`／`MaxResultsPerJob`／`TimeoutSeconds`／
   `RetryCount`／`AllowInvalidCertificates`，套用於全部 Sentinel（`SentinelClient` 查詢行為），
   另有「每台主機每次執行最多回補幾天」（`BackfillDays`，預設 1＝只查前一天，範圍 1–365，實際上限夾在歷史資料保留天數；首次與非首次一律套用同一值，缺漏日不自動自癒）、
@@ -2651,10 +2684,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   `[Range(1, NetiqOptions.MaxParallelServersLimit)]` 雙重把關，避免無上限地並行對多台
   Sentinel 開查詢造成 server 端負擔失控；既有存值超過上限時讀取自動夾住（不擋存檔，
   只在下次讀取時靜默收斂並記錄），不需要遷移。
-  批次 appsettings.json 不再有 `NetIq` 區段（已整段移除，含 `Servers` 種子——全新環境
-  直接在本頁新增 Sentinel，`SentinelSeeder` 已退役）。`SampleFetchMode`（範例訊息 Q2
-  查詢範圍），隨 Q2 取消一併退役（msg 已直接投影在 Q1 內，設定失去所有行為消費端，
-  「有設定無行為」紅線）。
+  appsettings.json 沒有 `NetIq` 區段：全新環境直接在本頁新增 Sentinel。
 - **詢問 AI 現場取數開關**（`ChatLiveFetchEnabled`，
   **預設關閉**）：與其餘節流參數同一個表單區塊，form-text 說明開啟後風險日詳情頁「詢問 AI」
   首輪會對 Sentinel 發即時查詢，請評估白天查詢負載（行為詳見 §9.3 詢問 AI 對話區塊一節）。
@@ -2671,21 +2701,39 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
 - **頁面分頁化**：
   現為 **「設定｜匯入｜診斷」三分頁**（沿用 `bindTabs` 頁籤模式）——Sentinel 清單與連線
   節流參數在「設定」。
-- **「匯入」分頁**：掃描匯入自「資料匯入」頁整批搬來
-  ——Sentinel 的設定與掃描是同一件事的兩半，分在兩頁會讓「補完探索帳密之後要去哪裡掃」
-  變成一段要記住的路徑。內容：選一台已設定探索帳密的 Sentinel ＋輸入網段 → 掃描精靈
-  （行為與 API 零改動）；下方另有只列 `Netiq` 來源的匯入紀錄（完整紀錄仍在 §9.9）。
-  前端拆成獨立模組 `pages/netiq-import-wizard.js`（`netiq.js` 本就 400 行，整段併入會變千行檔），
+- **「匯入」分頁**：掃描匯入和 Sentinel 設定放在同一頁
+  ——兩者是同一件事的兩半，分在兩頁會讓「補完探索帳密之後要去哪裡掃」
+  變成一段要記住的路徑。內容：選一台已設定探索帳密的 Sentinel ＋輸入網段 → 掃描精靈；
+  下方另有只列 `Netiq` 來源的匯入紀錄（完整紀錄仍在 §9.9）。
+  前端是獨立模組 `pages/netiq-import-wizard.js`，
   由 `netiq.js` 呼叫 `initNetiqImportTab()` 掛載；掃描下拉的資料**由 `netiq.js` 已取回的
   Sentinel 清單傳入**（`refreshScanPicker(sentinels)`），不各自再查一次——同頁兩個分頁
   各打一次同一支 API 是白費往返，而剛補完帳密的 Sentinel 也必須立刻出現在下拉裡。
 - **精靈主機清單排版**：modal 改 `modal-xl`＋`modal-dialog-scrollable`；每個網段內的
   主機改多欄 CSS grid（避免一台一列直排，網段常有數十台要捲很久）；單一網段主機數超過 20 台
   預設收合（summary 上的計數維持可判斷）；加「全選新主機／全不選」快捷（前者＝恢復預設勾選狀態：
-  新主機與可復活的勾、既有使用中主機不勾，不是無條件全選）。
+  新主機與可復活的勾、既有使用中主機不勾，不是無條件全選）。整列是勾選框的標籤，點名稱也能勾。
+  已併入別台的主機標「已併入」、不能勾，要分開使用先到主機清單解除合併；停用中的既有主機標「停用中」、預設不勾，
+  勾到時頁尾提示寫出有幾台匯入後會重新啟用。兩者的台數都寫在網段摘要。
 - **精靈群組步驟**：沒有任何主機群組時預設「建立新群組」並帶入網段（同名群組沿用既有的）；已有群組時不預選、每個網段必須選一個，「未分組」仍可選。
-  同一步可勾選哪些使用者群組看得到（只列啟用中、靠授權才看得到主機的群組，不預先勾選）；匯入成功後對每個勾選的群組送 `PUT api/admin/access/{userGroupId}`，
-  只帶 `grant`（匯入結果的 `assignedGroupIds`），既有授權不變。任一群組失敗時完成畫面寫「已匯入，但授權未完成」並附群組授權連結，匯入本身不受影響。
+  同一步可勾選哪些使用者群組看得到（只列啟用中、靠授權才看得到主機的群組，不預先勾選）。
+  - 只作用在新主機：沒有勾到新主機的網段寫「只有既有主機，群組不變」、不放選單，送出時帶 `skip`；一台新主機都沒勾時，作業系統、分級與授權都不顯示。
+  - 授權矩陣（`GET api/admin/access`）同一次精靈只讀一次。網段列畫好之前主按鈕停用；讀取失敗顯示「載入失敗」與「重試」，主按鈕維持停用。
+    來回切步驟保留已選的群組、已填的名稱與授權勾選，重新開精靈才清空；上一輪晚到的結果（不論成敗）不畫進重開的精靈。
+  - 「下一步」與「完成匯入」是同一顆按鈕，連按兩下只算一下。按鈕停用、換掉或藏起來時焦點放到視窗本身，按 Esc 才有反應。
+- **精靈送出與完成**：
+  - 送出中「上一步」停用、「取消」改寫「關閉」。關閉不取消匯入，所以不問要不要放棄（這段時間視窗標 `data-lf-guard="off"`），
+    關掉時以通知說明匯入還在進行；這時另開掃描會被擋下。
+  - 伺服器明確拒絕（4xx）時寫「這次沒有匯入：原因」、停留 12 秒；視窗還開著時輸入都在，可以再送一次。
+    只說「這次」：同一批先前有一次沒收到結果時，那一次可能已經匯完（改過內容再送回 409、掃描結果已清掉回 400），授權則確定還沒做，有勾使用者群組就另寫還沒有授權。
+    其他情形（斷線、5xx、回應傳到一半）主機可能已經匯完，不說失敗，改寫「沒有收到匯入結果，主機可能已經匯入。」並重新載入匯入紀錄：
+    視窗還開著就請使用者再按一次「完成匯入」（重送相同內容拿到上一次的結果，授權接著送），持續失敗請聯絡系統管理員；已經關掉就請他重新掃描確認，有勾使用者群組時另寫還沒有授權。
+  - 匯入成功後對每個勾選的使用者群組送 `PUT api/admin/access/{userGroupId}`，只帶 `grant`（匯入結果的 `assignedGroupIds`），既有授權不變。
+    授權由這一頁接著送出，中途離開頁面就不會送。
+  - 完成畫面只留「關閉」，照實際結果寫授權了哪些主機群組（`assignedGroupNames`）、哪些使用者群組沒有授權與原因。
+    下一步的連結：新增的主機都沒有分組時開群組頁的「主機群組」頁籤（`#host-groups`），其他情形開授權矩陣（`#access`）。
+  - 勾了授權卻沒做到（授權失敗，或新增的主機都沒有分組）時，通知寫「已匯入，但授權未完成」、附同一個連結、停留 12 秒，匯入本身不受影響；
+    沒有新增主機不算沒做到，通知是一般的「已匯入 N 台」。
 - **網段範圍掃描**：掃描前必須輸入要掃描的網段前綴（如 `192.168.0`）或
   CIDR（`/16`／`/24`），前端在呼叫 API 前先擋空白輸入（掃描列下方就地 `statusNote` 警告）；後端
   `SentinelQueryBuilder.NormalizeSubnetPrefix` 再次驗證（拒絕單段「等同全站」與完整 4 段單一 IP）。
@@ -2776,13 +2824,16 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   來源是 `SiteContinuityHostedService`：每 5 分鐘與站台停止時各寫一次心跳（blob `site_continuity`，DB-SPEC），兩次心跳間隔超過 15 分鐘記一筆停機（第一次啟用不記、時鐘倒退不記，間隔以 UTC 計算、日光節約時間切換不誤判）；主機名稱或時區與上次不同記一筆環境變更（同一時區的 Windows 與 IANA 識別碼視為相同）。
   主機名稱改變（資料庫搬到另一台）時兩台之間的空白不記停機，只在環境變更的說明附上前一台的最後心跳——那是搬移空窗，不是這個站台停機；事件保留 30 天、至多 200 筆。寫入失敗只記錄。
   近 24 小時停機合計達 30 分鐘（`SiteContinuity.AlertMinutes`）併入整體狀態原因 `siteDowntime`，文字說明停了多久、PRTG 資料會在之後的取數自動補齊、非預期時檢查應用程式集區常駐設定與主機睡眠設定；超過 24 小時自然消失，不提供手動關閉。
+  **站台主機讀不到 Security 記錄檔**（原因 `securityLog`）：判定只在 `LocalSecurityLogCheck`，健康頁與執行總表（§9.10）共用，依據是分析紀錄的 `SecurityLogAvailable`。只算站台是 Windows、紀錄屬於站台自己這台主機、來源是本機直讀的主機日；NetIQ 與只有 PRTG 結果的主機日不算。
+  健康頁只看近 30 天內（`LookbackDays`）最新的一個本機資料日，那天讀得到就沒有這一項；關掉「分析本機主機」或停用站台主機後就消失。說明放在「排程資料新鮮度」卡最上面，不另立卡片；文字寫出要做的事（把執行站台的帳號加入「Event Log Readers」群組、重新啟動站台服務，IIS 為應用程式集區），也寫出下次分析讀得到後提醒才會消失。
   **派工就緒卡**（`DispatchReadinessService`，`data-health-alert`，頂端整體狀態之下）：逐項列出八種「靜默失效」的狀態——通過／不通過、影響的數量與名單、修正連結：主機都有群組（`/admin/hosts`）、主機群組都有派工池看得到（`/admin/groups`；派工池沒有可接單成員時這項標為略過並說明先處理下一項）、
   有可接單的派工池、自動派工已開啟（`/admin/settings#dispatch`）、AI 執行窗口已設定（`/runs#settings`）、排程已啟用（`/runs#settings`）、管理員有可用的 email、派工池成員都有可用的 email（後兩項只在郵件通知開啟時列入）。
   每一項重用既有判定：派工池與可見範圍用派工候選人快照、派不出去的原因碼與待派試跑同一份、AI 窗口與排程用排程同一份；不寫第二份可見範圍或派工資格規則。「主機群組沒授權給派工池」以啟用且有啟用主機的群組計，空群組不算。
-  任一項不通過就併入整體狀態原因（`dispatchReadiness`，每項一句「派工就緒：…」）；全新站台一開始會列出未完成的設定。初始設定精靈最後有一張「確認派工就緒」導向卡連到這裡（不計入精靈進度）。
+  不通過的項目要不要併入整體狀態原因（`dispatchReadiness`，每項一句「派工就緒：…」），由 `DispatchReadinessService` 逐項標明（`AffectsHealth`），`HealthService` 只讀這個旗標：主機都有群組、主機群組都有派工池看得到、有可接單的派工池、派工池成員都有可用的 email 四項在自動派工開啟時才併入（關閉時夜間派工用不到派工池）；自動派工已開啟、排程已啟用不併入（可能是刻意關掉的）；AI 執行窗口已設定、管理員有可用的 email 一律併入。
+  卡片照列全部項目與修正連結，有不通過的項目就自動展開。摘要有三種：自動派工開著時「有 N 項會讓派工靜默失效，請逐項處理」；沒開、另有不通過的項目時「自動派工沒有開；下面另外還有 N 項未通過」；沒開、只有這一項不通過時「自動派工沒有開，夜間不會自動派單」。自動派工預設關閉，所以全新站台不會因為派工池還沒設好就顯示需要注意，還沒設好的項目由這張卡與初始設定精靈提示。初始設定精靈最後有一張「確認派工就緒」導向卡連到這裡（不計入精靈進度）。
   **AI 連線失敗**也是一個原因（`aiUnreachable`）：AI 已設定、上次探測連不上或回應格式不相容才算（沒設定是合法的統計模式，沒探測過也不算），文字指向「設定 > AI 服務」確認位址後測試連線。
   **整體狀態只有一份判定**：`HealthAttention.Evaluate`（`Services/HealthAttention.cs`）收 `HealthService.GetDetail` 已讀到的事實，回傳原因清單（每項 `key` 加一句中文 `text`）；清單為空＝`ok`，否則 `degraded`（資料庫連不上時最小 DTO 為 `down`，原因 `storage`）。
-  `GET api/health/detail` 的 `status` 與 `statusReasons` 都來自這裡，不另算。原因種類（`HealthAttentionKeys`）：`storage` 資料庫連不上、`slowQueries` 慢操作占比過高、`firstSeen` 首見日合併連續失敗、`freshness` 排程資料過期且未確認靜音、`prtgSnapshot` PRTG 快照警示（停止、超過 6 小時沒有成功取樣、取樣不足，docs/PRTG-SPEC.md §3b）、`siteDowntime` 站台近 24 小時停機合計達 30 分鐘、`memory` 記憶體接近上限、
+  `GET api/health/detail` 的 `status` 與 `statusReasons` 都來自這裡，不另算。原因種類（`HealthAttentionKeys`）：`storage` 資料庫連不上、`slowQueries` 慢操作占比過高、`firstSeen` 首見日合併連續失敗、`freshness` 排程資料過期且未確認靜音、`prtgSnapshot` PRTG 快照警示（停止、超過 6 小時沒有成功取樣、取樣不足，docs/PRTG-SPEC.md §3b）、`siteDowntime` 站台近 24 小時停機合計達 30 分鐘、`securityLog` 站台主機最近一個本機資料日讀不到 Security 記錄檔、`memory` 記憶體接近上限、
   `crypto` 金鑰不符或有密文解不開、`migration` 遷移卡死（處理狀態或權限異動遷移尚未完成，且有失敗訊息或開始後超過 30 分鐘）、`prtgFreshness` PRTG 擷取新鮮度可疑（`PrtgFreshnessStore.IsSuspicious`，狀態變更不參與，docs/PRTG-SPEC.md §3）、`hostDayRecovery` 主機日恢復有需要人看的列、`lastRun` 最近一趟分析失敗（站台啟動後的最近一趟，行程記憶）、
   `mailSuspended` 郵件收件人因連續寄送失敗被暫停、`retention` 最近一次保留清除有段失敗（`retention_state` blob 的 `lastFailedSegments`，一趟全部成功才清掉）、`prtgSensorsEmpty`／`prtgDevicesPurged` 最近一次 PRTG 同步結果的兩種警告（PRTG-SPEC §3c；PRTG 未啟用時不計）、`certificateTrust` PRTG 或 Sentinel 開了忽略憑證錯誤卻沒填信任指紋（PRTG 未啟用時不計）、`outboxDropped` 交辦通知佇列超過 2 萬筆而丟棄了最舊的待寄項目（`WorkOrderOutboxDropStore` 記錄近期丟棄筆數與最近一次時間，最近一次距今超過 7 天就消失；佇列未滿時不出現，丟棄當下另記一筆警告）。
   頂端顯示：正常時只有一則「系統狀態正常」（`statusNote` success），不顯示原因清單；需要注意時一則 warning `statusNote`「系統需要注意（N 項）」加每項一行（`lf-list-row`，`data-reason-key`，文字走 `textContent`）；`down` 為 error 型。
@@ -2818,7 +2869,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   1b. **日風險等級顯示**：
       高／中／低三顆按鈕，「高」鎖定恆選（`SystemSettingsService.Update` 驗證，全隱藏會讓
       儀表板永遠空白）。未勾選等級的風險日**整筆**從查詢/統計消失——記錄層走
-      `RecordRepository` 的單一咽喉（`ApplyDayRiskVisibility`/`GetVisibleDayRiskLevels`）；
+      `RecordRepository` 的單一咽喉（`TryApplyDayRiskVisibility`/`GetVisibleDayRiskLevels`）；
       依問題視角繞過咽喉直接下推聚合，改由 `RecordListQueryService.ResolveVisibleDayRiskLevels()`
       把同一組值傳給 `Aggregate`／`LatestOccurrences` 當母體（§10），兩條路徑同一份設定，
       套用於 `Query`/`QueryPage`（即儀表板 KPI／主機排行／群組概況、報表 KPI／趨勢／排行、
@@ -2835,10 +2886,10 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
      `api-key` 標頭且主體不送 `model`（由 deployment 決定）。「算不算已設定」的必填欄位
      依提供者而異，`AiSettings.IsConfigured` 與 `WebAiService` 共用同一份判定
      （分開寫會漂移成「首頁說可用、實際建不出客戶端」）。**本頁是 AI
-     全部參數的唯一事實來源**——原 appsettings 的 `Ai` 區段整段退役，`TimeoutSeconds`/`RetryCount`/
+     全部參數的唯一事實來源**：`TimeoutSeconds`/`RetryCount`/
      `RetryDelaySeconds`/`JsonRetryCount`/`MaxTokens`/`DeepDiveMaxTokens`/兩個 penalty/
-     `AiExtraRequestFieldsJson`（JSON 物件文字，存檔驗證格式）移入本分頁的**進階參數折疊區**
-     （`<details>`，出廠值＝原 appsettings 值）。生效路徑：批次經 `RuntimeSettingsResolver.
+     `AiExtraRequestFieldsJson`（JSON 物件文字，存檔驗證格式）在本分頁的**進階參數折疊區**
+     （`<details>`）。生效路徑：批次經 `RuntimeSettingsResolver.
      ApplyAiAdvanced`（每次執行重讀）；Web 互動情境把進階參數指紋納入 `SettingsBoundClient`
      快照，存檔即重建客戶端。位址留空＝刻意停用 AI（無任何退路悄悄接手）。
   2b. **分析參數**：伺服器角色描述（`ServerDescription`，帶入 prompt）、
@@ -3077,6 +3128,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   - `aiFile`：**只餵給 AI 問答當知識庫**，不會出現在畫面上，也因此不經渲染器——
     可自由使用巢狀清單、多層標題與表格，內容可以寫得比使用者版詳細得多
     （欄位定義、門檻數字、狀態流轉、權限差異、常見誤解）。
+    寫法限制（例如不寫 LaTeX）見 [HELP-WRITING-GUIDE.md](HELP-WRITING-GUIDE.md) §5。
   - 兩者的單一匯合點在 `HelpChapter.ContentForAi`（`HelpContentService`）：
     有 `aiFile` 就用詳細版，沒有則 fallback 回使用者版。
     `GetManual()` 只塞 `Content`，**AI 版不會外洩到前端**；
@@ -3127,6 +3179,16 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   可信，仍照這個既有的 XSS 紀律走，不為單一頁面開一個新的渲染路徑。這是全站 AI 文字的
   單一渲染入口，表格支援對聊天面板／風險日詳情／儀表板／問題查詢等所有 AI 輸出面同時生效，
   不只限於本頁。
+- **AI 回答裡的 LaTeX 換成一般文字**（同一支 `markdown-lite.js`，經它呈現的文字都生效）：問這頁、問交辦單與問風險日的提示詞要求不用（`AiPromptParts.PlainFormatRule`），模型仍會寫，每日判讀則沒有要求，所以在顯示端處理；不引入數學式套件。
+  - 只放得下純文字的地方（清單的 AI 標題、滑過提示、匯出的 CSV）用 `aiPlainText()`，規則是同一份、粗體與行內代碼只留文字。AI 標題不直接指派 `textContent`（`AiStateUiTests` 守門）。
+  - 只轉同一行、成對的 `$…$` 或 `$$…$$`，裡面要有反斜線指令，而且每個指令都認得；有一個不認得就整段原樣。例：`$01:02\text{:}09$` → `01:02:09`、`$\ge 90\%$` → `≥ 90%`。
+  - 認得的符號：`\rightarrow`、`\to`（→）、`\leftarrow`、`\gets`（←）、`\Rightarrow`（⇒）、`\Leftarrow`（⇐）、`\leftrightarrow`（↔）、`\uparrow`（↑）、`\downarrow`（↓）、
+    `\leq`、`\le`（≤）、`\geq`、`\ge`（≥）、`\neq`、`\ne`（≠）、`\approx`（≈）、`\times`（×）、`\pm`（±）、`\cdot`（·）。
+    `\text{…}` 與 `\mathrm{…}` 留下括號裡的字；`\%`、`\_` 去掉反斜線；`\,` 與反斜線加空白換成一個空白。
+  - 錢號裡只有一個符號時（`$\to$`、`$ \to $`）直接換。其餘寫法另看前後文：開頭的錢號前面不能是英數字或反斜線，結尾的錢號後面不能是英數字或底線，
+    錢號內側不貼空白，`\text{…}` 與 `\mathrm{…}` 以外不能有中文等非 ASCII 字元。錢號在這個系統常有別的意思（電腦帳號 `SRV01$`、管理共用 `C$`、PowerShell 變數、金額），轉錯比不轉更糟。
+  - 行內代碼不轉；分數、上下標等其他寫法原樣顯示；兩段公式緊貼在一起時，第二段可能保留原樣。
+  - 不用「往回看」的正規式：Safari 16.4 之前的版本不認得，整支模組會載不起來。
 - **問操作**（`mode=manual`，`ManualQuestionBriefer`；入口是全站的浮動對話，見 §9.12，說明書頁沒有另外的問答區塊）：任何登入者可用，不標實驗性。能問到什麼由章節決定——先依提問者的能力過濾章節
   （`HelpContentService.GetVisibleChapters`），看不到的章節不進選段，也就不進提示。
   1. **選小節**（`HelpSectionSelector`，純靜態）：AI 版內容依 `##`／`###` 標題切成小節，以 BM25 排序，標題、章名與 manifest `keywords` 各有加權；目前頁面對應的章節（manifest `pages`）優先，「這頁怎麼用」這種沒有關鍵字的問題也拿得到該頁的說明。
@@ -3252,7 +3314,7 @@ API：`PUT api/admin/settings/prtg`（PRTG 專屬更新）、
 ### 9.9e-1 PRTG 快照診斷、趨勢規則試算與使用效果（`Maintain`）
 
 - **快照診斷**：鏡像狀態頁以持久嘗試／寫入計數加上 `PeriodStart` 索引的 SQL 聚合，診斷最近 24 個完整小時已落盤的 quality 與 coverage；不呼叫 PRTG。一輪快照的嘗試與成功批數在記憶體累計、輪末（含取消）一次寫入診斷 blob，輪中途查看時本輪的計數尚未出現。
-  聚合沒有逐 sensor 識別，不能證實每顆 sensor 100% coverage。系統健康 `GET api/health/detail` 另呈現最近兩小時摘要（資料庫探測失敗時回最小 Down DTO）。
+  「可用」（狀態 `healthy`）＝快照回報的寫入列數與資料庫該小時的可用列數都達到目標數，且有成功批、沒有寫入失敗或略過；依兩個計數判定，不逐顆核對。兩個計數互相把關：資料庫以感測器加小時為唯一鍵，不會重複計數；快照只收本批要求的感測器，不會算進無關的列。系統健康 `GET api/health/detail` 另呈現最近兩小時摘要（資料庫探測失敗時回最小 Down DTO）。
   待寫檔無法使用時小時狀態為 `stopped`（名稱「已停止：待寫檔無法使用」，目標數顯示「未知」），不顯示「無目標」；系統健康 PRTG 快照卡在保守策略下 `stopped`、`no-recent-success`（目標非空卻超過 6 小時沒有成功取樣）或 `low-sampling`（「取樣不足」：近 24 小時成功輪數不足或站台未執行累計達 6 小時，docs/PRTG-SPEC.md §3b）時警示並併入整體狀態，判定單一入口 `PrtgSnapshotAlert.Evaluate`；徽章文字與原因一併顯示。
 - **指定主機回填**：可選主機與日期區間，先預覽資料量與估計請求數，再開始、查詢或停止；只補數值，不追溯建立舊日 finding 或交辦。
 - **數值趨勢規則試算與啟用**（規則頁 §9.7）：四條趨勢規則（磁碟、記憶體、CPU、Ping）共用停用草稿唯讀試算，窗口 1–730 個已完成日，每頁列「完成日 × sensor」配對，
@@ -3313,7 +3375,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
     （否則每次輪詢都被拒並各寫一筆被拒稽核），對應欄位改顯示「需要維護權限才能檢視」，PRTG 模組狀態沿用排程狀態的精簡投影（有資料才顯示）。
     `runs.js` 內所有 `/api/admin/` 呼叫都在能力判斷內，由守門測試依路由快照檢查。
 - **結果語意**：主程序與 AI 各自顯示「正常結束」或「已停止」；缺省／null 結果顯示「結果未知」。正常結束不表示 PRTG／AI 待補皆完成，需同時查看來源欄與待補數。AI 取消後拒絕 provider 晚到結果，保留完成紀錄及待補；目前版本的 Running workflow 在取消／例外時收尾，版本已更新者不覆寫。
-- **停用主機與本機格**：總表主機＝啟用主機 ∪ 趟次回報的未登記主機；已停用的主機只有當天真的跑過本機分析才算入（`TotalHosts` 逐日計）。本機格狀態看本機階段（`Phases.local`），不看整趟：整趟含 NetIQ 與 PRTG 的錯誤，拿來當本機狀態會把沒出問題的本機算成失敗；該日只有不含本機階段的趟時視同沒跑本機；執行中與異常中斷以整趟為準；舊紀錄無階段資料時以整趟代表並標 `Legacy`。站台主機在主機清單停用時略過本機日誌分析（權限檢查、保留清除與派工照跑；體檢以本機主機與本機分析紀錄為對象，同樣略過，體檢階段記為跳過並附原因，不寫警告；本趟沒有執行本機分析、或基準日沒有本機分析紀錄時也略過——體檢結果要掛在基準日紀錄上，掛不上「上次體檢日」就不更新，下一趟又整段重跑。判定唯一在 `AnalysisOrchestrator.LocalCheckupSkipReason`），判定收斂在 `LocalHostPolicy`，「全部」範圍預覽不含本機，指定它回驗證錯誤。
+- **停用主機與本機格**：總表主機＝啟用主機 ∪ 趟次回報的未登記主機；已停用的主機只有當天真的跑過本機分析才算入（`TotalHosts` 逐日計）。本機格狀態看本機階段（`Phases.local`），不看整趟：整趟含 NetIQ 與 PRTG 的錯誤，拿來當本機狀態會把沒出問題的本機算成失敗；該日只有不含本機階段的趟時視同沒跑本機；執行中與異常中斷以整趟為準；舊紀錄無階段資料時以整趟代表並標 `Legacy`。本機格是成功、有警告或已回補，而該資料日讀不到 Security 記錄檔（`LocalSecurityLogCheck`，§9.9b）時列「有警告」，`statusNote` 寫「讀不到 Security 記錄檔，登入與權限類事件沒有分析」（滑鼠移到狀態上看得到）；只看那一天的紀錄，過去的列不隨現在的設定變動；失敗、停止、執行中、未執行與已停用不動。站台主機在主機清單停用時略過本機日誌分析（權限檢查、保留清除與派工照跑；體檢以本機主機與本機分析紀錄為對象，同樣略過，體檢階段記為跳過並附原因，不寫警告；本趟沒有執行本機分析、或基準日沒有本機分析紀錄時也略過——體檢結果要掛在基準日紀錄上，掛不上「上次體檢日」就不更新，下一趟又整段重跑。判定唯一在 `AnalysisOrchestrator.LocalCheckupSkipReason`），判定收斂在 `LocalHostPolicy`，「全部」範圍預覽不含本機，指定它回驗證錯誤。
 - **多窗口續跑**：排程趟的停止點是自己所屬窗口實例的 End（`RunRequest.WindowEnd`，相鄰窗口在交界處停，下一個窗口正常觸發；補跑趟維持 `CatchUpDeadline`）。**同一窗口續跑**（`ScheduleCalculator.RunToContinue`）：上一趟在窗口內提早結束且留下失敗或待補（`RunResume.Of`，直接從該趟結果算，含 NetIQ 失敗主機日、PRTG 待補裝置與失敗數值），距上一趟開跑與距窗口結束都滿 10 分時再跑一趟，同一實例最多 2 趟（計數讀執行紀錄 `WindowInstanceStart`，重啟不歸零）；留有 PRTG 待補裝置或失敗數值的趟另從結束時刻起算 10 分。上一趟**只留空資料待複查**（`RunResume.OnlyEmptyPending`）時改走複查規則：距上一趟**結束**滿 `EmptyRecheckGap`（60 分）、且距窗口結束仍有 10 分以上時再跑一趟（從結束起算：那一趟的空資料嘗試都發生在結束之前，此時一定全部滿間隔；從開跑起算的話，跑數小時的第一趟一結束就排複查、管線卻全部延後，白跑一趟）（時刻由 `ScheduleCalculator.NextEmptyRecheckAt` 唯一判定），這一趟可以是同一實例的第 3 趟（`MaxRunsWithEmptyRecheck`），里程碑寫「本趟為窗口內空資料複查」，NetIQ 計畫只涵蓋帳本有待重查的主機（`RunRequest.NetiqLedgerRetryOnly`；帳本讀不到時退回全部主機）——3000 台逐台掃缺漏日約 3 分鐘，複查趟不重掃。複查趟自己又留下失敗不再續跑。停止點在觸發當下決定，執行中修改窗口不影響本趟；PRTG 的同日沿用以日曆日為界，跨午夜窗口午夜後開跑的趟整段重做。被窗口結束或手動停掉、異常中斷、補跑與手動趟都不續跑；續跑趟走 `WindowNote`，不放大回望也不算補跑。趟首里程碑寫上一趟留下什麼（「續跑：上一趟 #N 留下 NetIQ 4 主機日／PRTG 30 裝置」）。每個窗口實例觸發一次，不看前一趟成敗；同日每趟的目標日都是昨天。本機與 NetIQ 依缺漏日只補未完成的主機日；PRTG 在同日最新統計的來源同步完整時沿用，不重打外部系統（PRTG-SPEC §3）；權限檢查、保留清除與派工每趟照常（體檢的略過規則見「停用主機與本機格」）。趟首里程碑寫「本趟為今日第 n 個執行窗口」，各路結束里程碑寫結果與數量；一趟的目標日在開跑時固定，跨午夜不變——跨午夜窗口（如 22:00→06:00）午夜後處理到的主機仍以開跑日的昨天為目標，隔晚才分析新的一天；要讓資料日當晚完成，窗口開始時間設在午夜後。
 - **錯過窗口自動補跑（`AutoCatchUp`）**：站台停機錯過窗口時，窗口結束後 4 小時內補跑最近一個已結束的窗口一次，`Trigger` 仍是 `schedule`、算該窗口已觸發。補跑在窗口外開跑，不受窗口結束停止；它的停止點＝開跑時刻＋錯過窗口的長度（狀態卡與里程碑都寫出來）。本機與 NetIQ 的回望取缺口天數與常態值較大者。站台重啟造成的異常中斷，在窗口內由正常觸發補一次，仍受窗口結束停止。
 - **異常中斷（重啟時關閉）**：站台啟動時取得執行鎖後，把本行程啟動之前開始、仍未結束的執行（取數與 AI 皆是）補一列結束紀錄並標 `Interrupted`，狀態顯示「異常中斷」（與「本行程沒有持有、卻逾 6 小時未結束」的異常中斷同一狀態；本行程仍持有的執行不論跑多久都顯示執行中，`BatchRunStatus.Compute` 的 `heldByThisProcess`），詳情多一則「站台重啟時發現此執行未正常結束」。拿不到執行鎖（另一個行程仍在跑）時整段略過。同一個排程窗口群組（`ScheduleCalculator.MostRecentWindowStart`）內第一筆中斷的排程執行不計入「已觸發」，因此窗口內或窗口結束 4 小時內會自動補跑一次；第二次中斷不再補，避免反覆崩潰時無限重跑。
@@ -3414,8 +3476,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
 - **執行詳情的記憶體標記**：每趟開始與結束各記一次記憶體（`RunDetailDto.memoryStart`／`memoryEnd`，`RunMemoryMarkDto`：`at`、工作集、工作集峰值、.NET 堆、GC 已提交、LOH、硬上限、SQLite 峰值、NLog 規則數，單位 bytes，可為 null；舊紀錄為 null），同時寫一行「里程碑」診斷；開始標記寫入時立刻落地一列，行程中途被殺、站台重啟補成「異常中斷」的那趟仍有開始標記、沒有結束標記。工作集峰值與 SQLite 峰值是行程啟動以來的累計值。因記憶體不足中止的趟，失敗原因（排程狀態卡、`ai-status`）與執行詳情的 Fatal／Error 診斷行都帶固定字樣「記憶體上限」（`RunFailureReasons.MemoryLimit`，內層或彙總例外裡的 `OutOfMemoryException` 也算）。執行詳情在時間軸之後、「PRTG 逐日」之前顯示一行「記憶體」摘要（開始：工作集、.NET 堆；結束：工作集、.NET 堆、峰值、SQLite 峰值；MB 整數，null 項目省略，只有一邊有值就只顯示那一邊）。
 - **診斷資料匯出**（`GET /api/runs/export?days=N`，工具列「匯出分析資料」）：給 AI 分析用的單一 JSON，只有一種格式。
   - **權限與資源**：類別層 `DevMonitor|Maintain` 加 `[RequireViewAll]`，serverAdmin 回 403。單一併發（搶不到回 503 `capture_busy`）；檔案上限 16 MiB，超過回 413 `capacity_exceeded`，不截斷。寫稽核 `run_diagnostics_export`，只記天數、組數、趟數、位元組數與代號數，不記內容。沒有設定鍵，上限是 `RunExportLimits` 常數。
-  - **內容**：`meta`（期間、省略項目 `omitted`、去識別化摘要）、`guide`（給 AI 的名詞解釋）、`context`（排程與模組設定白名單）、`dailyHealth`（每個資料日的狀態台數，`date` 資料日、`runDate` 處理日，今天有取數趟時多一列 `isToday`、不含主機名單；`meta.schemaVersion` 3）、`runStats`（依作業與觸發類別、階段耗時、版本）、`signalGroups`＋`stacks`、`slowSql`、`abnormalRuns`、`aiFormatAnomalies`、`runMemory`、`upgradeMechanisms`（升級期一次性機制每組一列：`completed`／`pending`／`undeterminable`／`no-flag` 與依據值，讀不到依據一律 `undeterminable`、沒有完成旗標的那組 `no-flag` 附版本標籤；`UpgradeMechanismRegistry`，對應 BACKLOG「升級期一次性機制與退場條件」）、`dashboardBodyTimings`（`DashboardService.BuildBody` 整體與 11 段的次數、平均、最大、最近一次毫秒數，整體另有最大那次的可見主機數與天數；行程內統計、重啟歸零，一次都沒有未命中時次數 0、耗時為 null）、`prtgValueGapFill`（與 PRTG 維護頁「數值缺口補抓」同一個組裝點 `PrtgValueGapFillStatusProvider`，docs/PRTG-SPEC.md §3d）、`siteContinuity`（行程啟動時刻、最近心跳、近 7 天停機時段與分鐘合計，與健康頁站台連續性卡同一份 blob）、`prtgSnapshotHours`（PRTG 數值快照近 24 個完整小時，與健康頁快照卡同一個讀取點 `PrtgSnapshotDiagnosticsService.ReadRecent`；每小時目標數、查詢與成功批數、跳過輪數、是否預期暫停、原因碼與次數，沒有紀錄的小時 `recorded` 為 false；PRTG 擷取未啟用時 `attached` 為 false，docs/PRTG-SPEC.md §3b）；這幾節沒有接上來源時 `attached` 為 false（`upgradeMechanisms` 為空陣列）。`meta.memory` 帶匯出當下的記憶體快照與 GC 生效設定（`isServerGc`、`gcConserveMemory`、`gcHeapHardLimitPercent`、`gen2Collections`，bytes）；`runMemory[]` 是期間內有記憶體標記的趟（`runId`、`jobType`、`startedAt`、`start`、`end`），由舊到新、最多 200 筆（超過取最新並記入 `omitted`）。
-  - **訊號組**：Warn 以上的診斷行，加上 `Output` 中去空白後行首為 `⚠`／`✗` 的行（只影響匯出多寡，不影響任何判定；分析結果類輸出排除）。先遮罩、再以 `RunMessageNormalizer` 正規化，組鍵含 logger，所以組數可能少於畫面；`source=log` 的 Error＋Fatal 次數總和必須等於同期異常彙總的次數總和。
+  - **內容**：`meta`（期間、省略項目 `omitted`、去識別化摘要）、`guide`（給 AI 的名詞解釋）、`context`（排程與模組設定白名單）、`dailyHealth`（每個資料日的狀態台數，`date` 資料日、`runDate` 處理日，不含主機名單；只收處理日在匯出期間內的列——執行總表最舊那一列的處理日早於期間起日，它的趟在檔案其他區塊找不到；列數等於匯出天數，最後一列是今天（`isToday`），今天還沒有取數趟時少這一列；`meta.schemaVersion` 4）、`runStats`（依作業與觸發類別、階段耗時、版本）、`signalGroups`＋`stacks`、`slowSql`、`abnormalRuns`、`aiFormatAnomalies`、`runMemory`、`upgradeMechanisms`（升級期一次性機制每組一列：`completed`／`pending`／`undeterminable`／`no-flag` 與依據值，讀不到依據一律 `undeterminable`、沒有完成旗標的那組 `no-flag` 附版本標籤；`UpgradeMechanismRegistry`，對應 BACKLOG「升級期一次性機制與退場條件」）、`dashboardBodyTimings`（`DashboardService.BuildBody` 整體與 11 段的次數、平均、最大、最近一次毫秒數，整體另有最大那次的可見主機數與天數；行程內統計、重啟歸零，一次都沒有未命中時次數 0、耗時為 null）、`prtgValueGapFill`（與 PRTG 維護頁「數值缺口補抓」同一個組裝點 `PrtgValueGapFillStatusProvider`，docs/PRTG-SPEC.md §3d）、`siteContinuity`（行程啟動時刻、最近心跳、近 7 天停機時段與分鐘合計，與健康頁站台連續性卡同一份 blob）、`prtgSnapshotHours`（PRTG 數值快照近 24 個完整小時，與健康頁快照卡同一個讀取點 `PrtgSnapshotDiagnosticsService.ReadRecent`；每小時目標數、查詢與成功批數、跳過輪數、是否預期暫停、原因碼與次數，沒有紀錄的小時 `recorded` 為 false；PRTG 擷取未啟用時 `attached` 為 false，docs/PRTG-SPEC.md §3b）；這幾節沒有接上來源時 `attached` 為 false（`upgradeMechanisms` 為空陣列）。`meta.memory` 帶匯出當下的記憶體快照與 GC 生效設定（`isServerGc`、`gcConserveMemory`、`gcHeapHardLimitPercent`、`gen2Collections`，bytes）；`runMemory[]` 是期間內有記憶體標記的趟（`runId`、`jobType`、`startedAt`、`start`、`end`），由舊到新、最多 200 筆（超過取最新並記入 `omitted`）。
+  - **訊號組**：Warn 以上的診斷行，加上 `Output` 中去空白後行首為 `⚠`／`✗` 的行（只影響匯出多寡，不影響任何判定；分析結果類輸出排除）。先遮罩、再以 `RunMessageNormalizer` 正規化，組鍵含 logger，所以組數可能少於畫面；`source=log` 的 Error＋Fatal 次數總和必須等於同期異常彙總的次數總和。`stages` 依每行的時間推回階段；同時落在兩個以上頂層階段（本機、NetIQ、PRTG 並行）時分不出是哪一個寫的，依 `RunTimingPhases.TopLevelKeys` 的固定順序以 `+` 相接全部列出（如 `netiq+prtg`），判讀時看同一組的 logger。
   - **不匯出**：正常趟次逐筆、一般輸出與里程碑、帳號與主機名單、訊號組內的 AI 回覆片段、prompt 全文。
   - **去識別化**（`RunExportDeidentifier`，一律套用，無開關）：順序固定為密鑰 → URL → 已知字典（長字串優先）→ 樣式。代號依首次出現配發、只在單一檔案內穩定、不用雜湊，檔案內沒有對照表；主機 IP 對應到同一個主機代號。字典來源讀取失敗，或序列化後掃描仍有字典原值、IPv4、Email、密鑰，一律中止並回 500 `export_deidentification_failed`，不給檔案。憑證用目前金鑰解不開（搬站或換金鑰後的舊值）不中止：略過實際值比對，改靠 `password=`、`passhash=`、`Bearer` 等樣式遮罩，名稱寫進 `meta.deidentification.undecryptableSecrets`；已不是目前認證方式的舊密文解不開時，名稱改寫進 `retiredUndecryptableSecrets`（目前沒有使用，不代表要重新設定，空也輸出空陣列）。`guide` 不進掃描；封閉集合的值整串放行；只掃值不掃欄位名（匯出沒有動態欄位名），避免帳號 `status` 這類常見詞讓匯出永遠失敗。標籤後的值只取單一詞，含空白的人名若不在字典內，後半可能漏遮；檔案 `meta` 寫明自由文字無法保證完全遮除。
   - **AI 回覆格式異常**（`aiFormatAnomalies`）：案例由降級欄位判定（`IAnalysisRecordQuery.QueryAiDegradedCases`，不比對標題）：`ai_degraded_attempts > 0` 且（仍待補，或已達 3 次上限），或存量資料中標題精確等於 `LogAnalysisService.AiFormatAnomalyHeadline` 的舊紀錄；涵蓋解析失敗與內容檢查失敗兩種。降級過但之後 AI 摘要補成功的主機日不是案例，也不會被選為對照組。每案帶 `degradedAttempts`（AI 排程對這個主機日降級的次數，舊標題資料為 0）與 `abandoned`；`attempts` 仍是摘要前綴寫的單次呼叫內嘗試次數，摘要解析不出前綴時 `attempts`、`reply`、`replyShape` 為 null。每案附遮罩後的回覆前 600 字、回覆類別、輸入特徵（`AiInputFeatures`）、同主機前後 7 天最接近、從未降級過的正常日作對照；最新 50 案另附遮罩後的問題清單。
@@ -3431,7 +3493,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   閒置說明寫「請到『AI 分析』設定背景補跑窗口，或按『立即補跑』」。沒有 `Maintain` 的人兩處都改寫「請管理員…」、不給連結也不提「立即補跑」（`disabled`、`backoff` 兩種閒置說明同樣處理）。沒帶旗標的舊回應照「有窗口」處理，不誤報。
 - **AI 互動入口冷卻**：AI 網路層失敗（連線失敗、逾時、5xx、408、429）後，互動與對話車道在 `IAiRequestGate` 進入 60 秒冷卻（`AiRequestGate.NetworkFailureCooldown`，程式常數）：今日焦點、查詢歸納、判讀、整理說明、規則草擬、詢問 AI 不送請求、直接以失敗處理（今日焦點不出現、整理說明顯示一般失敗文字；「AI 暫時無法連線，請稍後再試。」是服務層的 `AiRequestGate.CooldownMessage`，只有 `api/ai/questions` 的回應會帶給使用者）；
   排隊中的請求在別人失敗後也走冷卻，不各等一次逾時；背景排程（自己有重試）不受影響；成功即解除（含設定頁／精靈的明確探測成功：`AiProbeService.ProbeNowAsync` 對全站閘道回報成功；背景探測成功不解除，探測失敗不開冷卻）；使用者取消（OCE 且 ct 已取消）不算失敗。冷卻狀態在全站閘道，不另 new 服務。
-- **執行總表每日結論與補跑**（F21-2、F21-3）：每個資料日一句結論（`RunDayConclusion`，唯一產生點），欄位「結論」：取數進行中／「N 台失敗、N 台異常中斷、N 台未執行（今天那列寫尚未處理）」（失敗最多點名 3 台，有可補跑的主機時結尾「，可補跑」）／「N 台回空資料，待複查」／「全部成功」（有警告註明台數）／「這天沒有需要處理的主機」；
+- **執行總表每日結論與補跑**（F21-2、F21-3）：每個資料日一句結論（`RunDayConclusion`，唯一產生點），欄位「結論」：取數進行中／「N 台失敗、N 台異常中斷、N 台未執行（今天那列寫尚未處理）」（失敗最多點名 3 台，有可補跑的主機時結尾「，可補跑」）／「N 台回空資料，待複查」／「全部成功」（有警告註明台數，含站台主機讀不到 Security 記錄檔的日子）／「這天沒有需要處理的主機」；
   十多欄計數收進展開（只列不為 0 的狀態，另有失敗主機完整名單）。失敗或未執行的列有「補跑這些主機」（`Maintain`，`data-maintain-only`；沒有可補跑的主機不出現）：把參數帶進既有的「立即執行」彈窗，預覽與確認流程不變——模式固定「只補跑失敗或未執行」、
   資料日換成回望天數（立即執行以回望天數涵蓋日子，沒有指定單一資料日的參數）、主機是後端算好的可補跑名單（`scope=hosts`＋`hostNames`，`RunPreview`／`POST schedule/run` 都收；一次最多 `RunMonitorService.MaxRerunHostNames` 台，名單超過時退回全部主機；
   名單裡已不會被查詢的主機明說並要求重新整理，不靜默少幾台）。
@@ -3472,7 +3534,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   `GET ai-status` 因此帶 `idleReason`（執行中為 null；字面值見 `AiIdleReasons`：
   `disabled`＝AI 服務未設定／`backfill-pending`／`outside-window`／`no-pending`／`waiting-fetch`／`backoff`＝無進度退避），
   判定只有一份：`AiAnalysisHostedService.BlockingIdleReason`，輪詢、跟隨取數的即時觸發（不看窗口）與 `GET ai-status`（`CurrentIdleReason`，**讀取時即時判定**，不用上一輪輪詢留下的值）共用；AI 卡的「AI 服務未設定」判斷跟著 `idleReason` 走；
-  `waiting-fetch` 不擋開跑，只在其他條件都成立時才報。閒置時 `progressPhase` 為 null。
+  `waiting-fetch` 只在其他條件都成立時才報。取數正在等 PRTG 結果（`SchedulerRunState.IsWaitingForFindings`）時，輪詢開跑前先以 `SelectNextBatch` 試選一批，選不到就不開跑、記 `waiting-fetch`，不建執行紀錄也不進退避——待補全被完整性閘門擋住時，開了也是 0 件的空趟；有更早的待補照樣開跑，只處理那些。
+  這道檢查只掛在輪詢：即時觸發（finding 就緒、取數結束）發出時都已不在等待中，手動觸發不經此檢查。閒置時 `progressPhase` 為 null。
   `backoff`：自動觸發（排程、跟隨取數）的一輪沒有任何進度（完成加降級為 0，停止的一輪不算）就暫停自動重試，
   間隔依連續次數 5→10→15 分（上限 15 分），跟隨取數期間上限 5 分；判定排在窗口檢查之後、待補件數查詢之前，退避中不查待補。
   儲存排程設定或系統設定、取數完成（`OnFetchFollowUp`）、任一輪有進度即解除；手動觸發（立即補跑、強制重新分析）不經此判定、不受退避影響，
@@ -3492,6 +3555,8 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
 - **頁名與權限**：側欄名稱為「排程作業」；權限為 **DevMonitor 或 Maintain 任一**（OR 語意，
   `PermissionAttribute` 接受 `params Capability[]`）——serverAdmin 只有 Maintain 也要能進排程設定所在頁面。dev 進得來但只能看；排程設定／立即執行／停止等會動到系統的操作
   僅 `Maintain`（前端以 `data-maintain-only` 整批隱藏，後端各 API 逐一標註）。
+- **設定讀到之後才顯示表單**：「排程設定」頁籤先顯示載入動畫，設定讀到並填好之後才顯示表單；讀取失敗顯示「載入失敗」與「重試」。
+  空白表單看起來像「全部關閉」，補上執行窗口再儲存就會把排程停用。
 - **排程設定卡**：頁頂新增——
   Enabled 開關（預設關，升級後零行為變化）、執行窗口清單編輯（最多 4 組 Start→End，支援
   跨午夜，儲存時後端 `ScheduleCalculator.Validate` 強制驗證格式/重疊）、AI 診斷傾印開關
@@ -3516,11 +3581,9 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   設定覆寫，同 DebugDump 慣例）、「全部主機」範圍與 run-preview 不含本機、主機詳情頁對本機
   隱藏「指定主機更新」、指定本機主機更新回 400、執行總表本機空白日顯示「本機分析已停用」
   而非「未執行」（`RunMonitorService`＋`RunDaySummaryDto.LocalDisabledCount`）。出廠值是分析本機；設定從未存過（`updatedAt` 為空）且已有啟用中的 NetIQ 主機（`hasNetiqHosts`）時，
-  有維護權限的人看到的表單預設不勾並說明原因，存檔才生效。**Linux 主機比照 Windows
-  正式支援**：run-preview
-  台數為單一總數，不再拆分 `LinuxCount`／附加「暫不查詢」提示——Sentinel 搜尋已有 Linux
-  取數分支（依 `Os` 分流查詢與映射），Linux 主機和 Windows 主機走同一條
-  `pollableIds.Contains(id)` 判斷，範圍與立即執行皆不再排除 Linux。窗口 End 到點時排程引擎
+  有維護權限的人看到的表單預設不勾並說明原因，存檔才生效。**Linux 主機與 Windows 主機同樣取數**：
+  Sentinel 搜尋依 `Os` 分流查詢與映射，兩者走同一條 `pollableIds.Contains(id)` 判斷，
+  執行範圍、立即執行與 run-preview 的台數都含 Linux。窗口 End 到點時排程引擎
   對「排程觸發」的進行中執行發優雅停止（停在主機日邊界；手動觸發不受窗限不在此停）。
 - **手動執行佔用排程窗口時說出來**：手動觸發不受窗口 End 停止（§1.4.4），一趟大回填可以吃掉
   整段窗口，而排程輪詢遇到 `IsRunning` 就直接略過；少了這個訊號，畫面上只看得到「排程設了卻沒跑」。
@@ -3567,9 +3630,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   結束後被停止的顯示「■ 已停止」。
   進度欄位加在 `PrtgBackfillRunState` 自己身上，**不動它繼承的 `PrtgProbeRunState`**
   ——環境探測沒有自然分母，刻意不加進度。
-  **AI 補寫進度**：AI 判讀已與取數脫鉤（見 docs/DETECTION-SPEC.md「取數排程與 AI 服務」），
-  取數執行不再含 AI 段——原 `netiq-ai`／`netiq-backpressure` 子進度軌與 AI 統計欄位
-  （`AiQueued`/`AiCompleted`/`AiAbandoned`）已隨之移除。AI 補寫的進度改在排程作業頁的
+  **AI 補寫進度**：取數執行不含 AI（見 docs/DETECTION-SPEC.md「取數排程與 AI 服務」），補寫的進度在排程作業頁的
   「AI 分析狀態」卡（`/api/admin/schedule/ai-status`：執行狀態、已處理／目標件數、
   **待補積壓總數**、最後訊息），執行歷程以 `JobType=ai` 的 BatchRun 進執行紀錄逐筆視角。
   只有一行可顯示的讀取端（`/api/run-activity` 執行中告示、健康診斷 `AnalysisPhase`）：
@@ -3588,15 +3649,10 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   鎖擋撞號）因此不受影響——兩路共用同一個 `AnalysisRunContext` 執行個體是這裡安全的前提，
   不是巧合，未來異動不能讓任一路各自另建一份。連線池上限 `AnalysisMaxPoolSize` 再 +1，
   覆蓋本機迴圈現在會與 NetIQ 峰值並行度同時競爭連線的情境。
-  **NetIQ 完工訊號**：NetIQ 可能比本機早跑完（主機少、本機在
-  回補多天缺漏），而 `ProgressPhase` 只在整趟執行的 `TryBeginRun`/`EndRun` 清空——若 NetIQ
-  不主動清掉自己的欄位，單一告示讀取端（`/api/run-activity`、健康診斷）的
-  `LatestActivity()` 會一路顯示 netiq 跑完當下凍結的舊值，外觀上與「卡住」無法區分。
-  `RunNetiqAnalysisAsync` 收尾（`finally`，成功／失敗／取消皆會送）送一個特殊 phase
-  （`RunPhases.NetiqDone`）通知 `SchedulerRunState` 清空
-  netiq 的主／子進度欄位，讓 `LatestActivity()` 的優先序自然落回還在推進的本機；狀態卡的
-  NetIQ 雙進度條（依 `progressPhase`/`subProgressPhase` 是否為 truthy 決定顯示）也會正確地
-  一併消失，不是副作用。
+  **NetIQ 完工訊號**：NetIQ 可能比本機早跑完（主機少、本機在回補多天缺漏）。`RunNetiqAnalysisAsync` 收尾
+  （`finally`，成功／失敗／取消皆會送）送 `RunPhases.NetiqDone`，`SchedulerRunState` 把這一軌標成完成、
+  保留最後的數字：`LatestActivity()` 跳過已完成的軌，單一告示讀取端（`/api/run-activity`、健康診斷）
+  接著顯示還在推進的本機，不會停在 NetIQ 跑完當下的舊值；狀態卡的 NetIQ 進度條顯示「已完成」。
   **Pipeline 警告上收**：NetIQ 各 Sentinel 掃描
   過程累積的警告（涵蓋範圍不完整、頻道疑慮等）執行完成後彙整成一則里程碑，取前 2 則＋
   「…（完整清單見執行詳情）」，不必到單次執行詳情逐條翻找。
@@ -3608,6 +3664,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   - **執行總表**（**每個資料日一列彙總**：成功/**已回補**/有警告/失敗/**已停止**/異常中斷/執行中/
     未執行計數、空資料待複查計數＋失敗主機清單）＋單日主機明細（**點列就地展開**該資料日逐主機狀態，§2——懶載入 `onRowExpand`，`GET api/runs/day/{資料日}?page=&pageSize=&sort=&dir=&status=`，排序、狀態篩選與分頁在後端（`RunMonitorService.GetDayDetailPage`；排序鍵 hostName／status／workflowComplete／daysAnalyzed／errorCount，沒跑過的值排最前、降冪為整體反轉；`status` 只列該狀態、總數跟著篩選，展開區上方的「狀態」下拉選單帶入，換狀態回到第 1 頁），工作流各腿狀態只讀當頁主機，以「整體工作流」排序時才讀全部；PRTG 腿不適用於該主機日（本機來源、詳情已清除）時顯示「不適用」，與全站未啟用 PRTG 的「停用」分開（PRTG-SPEC「PRTG 腿適用性」）；各列排序／篩選／分頁狀態獨立、可同時展開多天）。
     **列是資料日**（`Date`，表頭「資料日」）：主機狀態、PRTG 都是這一天的資料，之後任何一趟補跑都歸在同一列。
+    **列哪些主機**：啟用中的登記主機，加上有執行紀錄的站台機器名；停用或已併入別台的主機只在當天真的跑過本機分析時才算入。
     排程處理日是資料日的隔天（`RunDate`），「執行日與時間」欄以它開頭；`RunMonitorService` 內部仍以處理日 D 計算（NetIQ／本機核對 D-1），輸出時標成資料日，換算只在 `GetDaySummaries` 與 `GetDayDetailPage`。
     **今天處理的那一列**：今天已有取數趟時，第 1 頁多一列（資料日＝昨天，`IsToday`，執行中再帶 `InProgress`），日期旁標「今日處理」（執行中為「今日處理・執行中」），不佔 `days`、`TotalDays` 不含它；今天還沒處理到的主機是「尚未處理」，不是漏跑。今天沒有趟就不出現。
     **空資料待複查**：NetIQ 帳本最新狀態為 `EmptyOnce` 的主機日，主機狀態值是 `recheck`（畫面「空資料待複查」），
@@ -3628,7 +3685,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
     **補跑行**：這個資料日的 NetIQ 主機日回執或 PRTG 逐日統計指向處理日以外開跑的趟時，多一行「另於 MM-DD HH:mm 補跑」（`CatchUpStartedAt` 新到舊最多兩趟，其餘「等 N 趟」＝`CatchUpMore`）；
     趟屬於哪一天以所屬排程窗口的開始日為準（`BatchRun.WindowInstanceStart`，沒有才用開跑日），跨午夜窗口過了午夜的續跑與空資料複查不算補跑；
     補跑趟的耗時不併入這一列（一趟補跑同時處理多個資料日），本機分析沒有「哪一趟處理了哪天」的紀錄，不列；回執指向的趟已不在讀取範圍時略過。
-    `dailyHealth.date`（診斷匯出）是資料日、`runDate` 是處理日；`recheckCount`／`pendingSummary` 同上；`notRun` 不含空資料待複查。`dailyHealth.totalSeconds` 即第一行的總耗時，含跟隨取數 AI 趟。
+    `dailyHealth.date`（診斷匯出）是資料日、`runDate` 是處理日，只收處理日在匯出期間內的列；`recheckCount`／`pendingSummary` 同上；`notRun` 不含空資料待複查。`dailyHealth.totalSeconds` 即第一行的總耗時，含跟隨取數 AI 趟，不含排程補跑與手動的 AI 趟、異常中斷的趟。
     展開列列本機／NetIQ／PRTG／AI 各路區間與耗時，最後一列「總計」（`RunDayTimingBuilder`）；AI 路在趟沒有階段資料時用整趟起訖。
     異常中斷的趟不計入聯集（結束時刻是站台重啟時刻），只寫趟數與最後活動；
     當天已完成的取數趟全部沒有階段資料（升級前紀錄，`FetchRunsWithoutPhases` 等於 `FetchRuns`）時，本機／NetIQ／PRTG 顯示「無階段資料（升級前紀錄）」，新舊混合時只用有階段資料的趟計算；當天完全沒有趟次才是「—」。AI 趟不進主機×日。
@@ -3640,8 +3697,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
     多次手動重跑各自一列。AI 分析排程的每次執行也寫一筆（`JobType=ai`，AiCalls/AiFailures
     為該輪完成／失敗件數）；主機×日視角的執行總表**排除** `JobType=ai`（那不是
     「哪台主機哪天跑了沒」的語意，混入會把執行主機當成幽靈主機列進總表）。狀態判定（success/failed/stopped/
-    running/stuck/warning）抽出 `ComputeStatus(BatchRun)` 供這裡與既有的 `BuildCell`
-    （總表逐主機明細用）共用，避免兩處各自維護一份判定邏輯。「檢視執行」按鈕重用既有的
+    running/stuck/warning）只在 `BatchRunStatus.Compute`，這裡與 `BuildCell`（總表逐主機明細）共用。「檢視執行」按鈕重用既有的
     執行詳情 modal。
   - 單次執行詳情（改 `showDetailModal`，統計＋逐條 log，等級篩選、exception 展開）。
 - **本機主機的「已回補」狀態**（§3）：立即執行回補會把缺漏日的分析紀錄補到
@@ -3713,7 +3769,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
 - **開合**：桌面是面板，開著仍可操作頁面；寬度小於 768px 是全螢幕，背景設 `inert`。Esc 收起並把焦點還給圖示；選字中的 Enter 不送出，Shift+Enter 換行。彈出視窗開啟時面板暫時收起，關閉後還原。提示訊息的容器避開圖示與面板（`layout.css` 的 `body:has(> .lf-ai)`）。
 - **等待**：依序顯示「送出中」「排在第 N 位」「AI 回答中」與已等秒數，可取消；收起或換頁都接著等，回覆到了圖示出現提示點。失敗的題目留在原處附「重送」，文字放回輸入框。沒有題目在等時不發查進度的請求。
 - **保留**（`sessionStorage`，不進資料庫）：鍵含使用者 Id 與站台版本，登入頁載入時整批清空，所以登出、逾時、換帳號都看不到前一人的內容；分頁開著跨過升級時從頭開始，因為上一版存的訊息新版不一定畫得出來。「問這頁」的一串綁頁面代號加條件的查詢字串（`page`、`pageSize` 不算條件），條件改變後舊的一串標「依先前的條件」且不能續問；「問操作」跨頁共用一串。最多 5 串，超過丟最久沒問的，「問操作」不丟。每串 10 輪，「清除重來」重新開始。
-- **回答**一律經 `markdown-lite.js` 呈現（DOM 組裝、不用 `innerHTML`）。碰到長度上限時說明內容可能不完整。
+- **回答**一律經 `markdown-lite.js` 呈現（DOM 組裝、不用 `innerHTML`；LaTeX 換成一般文字，§9.9c）。碰到長度上限時說明內容可能不完整。
 - **閱讀位置**：三個分頁各記一份，切到別的分頁再回來停在原處。畫面上的對話沒有變時（重畫、收起再打開、換條件、別的分頁有回覆）停在讀到的地方；有新的一則或多出另一串時，從剛到或還沒看的那則看起，沒有就從最後一則，回答比面板長時從它的開頭讀。由 `render` 一處判斷，呼叫端不指定。
 - **問這頁**的備料（`IAiQuestionBriefer`，`page` 是頁面模組檔名）：
 
@@ -3783,8 +3839,8 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 
 ### 10.2 儲存介面（Core）
 
-**Jsonl 檔案後端已退役**，下表的「儲存 key」一律指 `lf_blobs`（整份 JSON
-文件，一列一 key）或 `lf_log_lines`（append-only，同 key 多列）裡的 `BlobKey`，不再有實體檔案；
+下表的「儲存 key」指 `lf_blobs`（整份 JSON 文件，一列一 key）或 `lf_log_lines`（append-only，
+同 key 多列）裡的 key；
 `StorageBackend` 是唯一路由點（key 名稱與寫入者見程式碼註解，本表為對照速查）。
 
 **處理狀態三份為真表**：
@@ -3804,7 +3860,7 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 | `IHostGroupStore` | blob `host_groups` | Web |
 | `IGroupAccessStore` | blob `group_access` | Web |
 | `ISentinelStore` | blob `sentinels`（NetIQ Sentinel 連線設定，密碼欄位存密文；CRUD UI 在 `/admin/netiq`） | Web |
-| `NetiqOptionsStore`（介面已於簡化重構移除，直接注入具體類別） | blob `netiq_options`（單一物件：Sentinel 查詢節流參數，`/admin/netiq` 維護，appsettings.json 不再提供） | Web |
+| `NetiqOptionsStore` | blob `netiq_options`（單一物件：Sentinel 查詢節流參數，`/admin/netiq` 維護） | Web |
 | `ISystemSettingsStore` | blob `system_settings`（單一物件：未處理計算等級／AI 位址＋金鑰／補充與留存天數／郵件通知 SMTP 設定＋密碼，`/admin/settings` 維護） | Web＋批次讀 |
 | `WorkOrderOutboxStore` | blob `work_order_outbox`（單一物件：交辦通知待寄項目，key 由種類、單號、收件人、入列時間 ticks 組成；入列時間為本地時間，上限 2 萬筆，超過時丟棄最舊的並記警告與健康狀態；寄送規則見 §9.4b「通知」） | Web＋批次（夜間派工入列） |
 | `MailNotifyStateStore` | blob `mail_notify_state`（單一物件：每日／每週摘要上次寄送日、高風險即時通知與執行摘要各自的已寄 host+date 去重集合（`UrgentSentKeys`／`SummarySentKeys`，皆隨 `RetentionDays` 清理）、收件人跨輪連續失敗次數（`RecipientFailureStreaks`，儲存郵件設定時整份清空）、管理者提醒的上次提醒日（`AdminReminderLastSent`）、上報信沒有收件人的單（`NoRecipientEscalations`，最多 200 筆）與最近一趟派不出去的問題（`LastUnassignable`）、先落庫再寄的即時通知意圖 `UrgentOutbox`、郵件貢獻帳本（已寄 `AcceptedMailContributionReceipts`、舊格式保留 `HeldLegacyMailContributionReceipts`，皆 45 天清理；寄送中預約 `MailContributionReservations`，`reserved` 逾 5 分鐘釋放、`attempted`／`unknown` 不自動釋放；三者合計上限 12,000 鍵，預約失敗時鍵已被佔用記 Info、滿載記 Warn）、交辦摘要各時刻最後寄出日 `WorkOrderDigestLastSentSlots`、資料過期警示旗標與日期） | Web |
@@ -3816,15 +3872,13 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 | `INoiseMarkStore` | blob `noise_marks`（已知雜訊記憶，主機＋簽章為鍵） | Web |
 | `IIssueOwnerStore` | blob `issue_owners`（`IssueProfile`：問題負責人＋機房結論＋靜音區間 `Mutes`，(Source,EventId) 為鍵、OrdinalIgnoreCase 去重；`/admin/issue-owners`「問題負責與靜音」頁維護；負責人、結論、靜音各入口以 `Update` 在同一互斥區塊內只改自己的欄位，`Upsert` 只用於整列覆寫） | Web |
 | `SetupWizardStateStore` | blob `setup_wizard_state`（單一物件：跳過的步驟 id 集合＋精靈入口隱藏旗標） | Web |
-| `PermissionChangeStore`（介面已於簡化重構移除） | **表 `lf_permission_changes`**（異動與確認狀態同一列，見 docs/DB-SPEC.md）。舊 log `perm_changes`／blob `perm_confirms` 僅為升級遷移來源，保留不刪 | 分析寫異動、Web 寫確認狀態（條件式原子更新） |
-| `PermissionSnapshotStore`（介面已於簡化重構移除） | blob `permission_snapshot` | 批次寫、批次讀，Web 不碰 |
+| `PermissionChangeStore` | **表 `lf_permission_changes`**（異動與確認狀態同一列，見 docs/DB-SPEC.md）。舊 log `perm_changes`／blob `perm_confirms` 僅為升級遷移來源，保留不刪 | 分析寫異動、Web 寫確認狀態（條件式原子更新） |
+| `PermissionSnapshotStore` | blob `permission_snapshot` | 批次寫、批次讀，Web 不碰 |
 | `IKnownIssueRuleStore` / `IRuleSeedStore` / `ISuppressionStore` | blob `rules`／`rule_seeds`／`suppressions` | Web＋批次 |
-| `BatchRunStore`（介面已於簡化重構移除） | log `batch_runs`、`batch_run_logs` | 批次 |
+| `BatchRunStore` | log `batch_runs`、`batch_run_logs` | 批次 |
 | `IImportLogStore` | log `import_logs`（CSV 與 NetIQ 掃描匯入共用同一份紀錄） | Web |
-| `AuditLogStore`（介面已於簡化重構移除） | log `audit` | Web |
-| `AiCacheStore`（介面已於簡化重構移除） | blob `ai_cache`（Web AI 加值輸出快取） | Web |
-
-已退役：`INetiqImportQueueStore`（匯入改即時落盤，不再有排入佇列的中間狀態）。
+| `AuditLogStore` | log `audit` | Web |
+| `AiCacheStore` | blob `ai_cache`（Web AI 加值輸出快取） | Web |
 
 ### 10.3 資料庫影響檢查
 
@@ -3846,56 +3900,49 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 （對照 `lf_record_handling.due_date` 與問題層級處理狀態判定；只在明細視角生效，見 §9.2 篩選支援矩陣），
 §8.4 下鑽表格的目標 URL 全部由既有參數加此二參數覆蓋。
 
-### 10.4 Jsonl 檔案後端退役與 blob 併發防線
+### 10.4 blob 併發防線
 
-**Jsonl 檔案後端已全面退役**：`Storage.Type` 收斂為
-Sqlite／SqlServer 二選一，設成 `Jsonl` 啟動即報錯；沒有服役中的 Jsonl 正式資料需要遷移，
-`--import-history` 匯入器確定不做。Jsonl 的「每個檔案單一主要寫入者＋`File.Replace` 原子替換」
-併發保護不再適用，改由下述樂觀鎖承擔：`EfJsonBlobStore.Mutate` 在
-SqlServer 預設隔離等級下「讀→改→寫」本身擋不住更新遺失（兩行程同讀舊值、後寫蓋先寫），
-SQLite 因資料庫級寫入鎖＋busy 重試無此問題，但正式環境走的正是 SqlServer。
+`EfJsonBlobStore.Mutate` 的「讀→改→寫」在 SqlServer 預設隔離等級下，本身擋不住更新遺失
+（兩行程同讀舊值、後寫蓋先寫）；SQLite 因資料庫級寫入鎖＋busy 重試沒有這個問題，但正式環境走的是 SqlServer。
 
 **對策**：`lf_blobs.UpdatedAt` 設為 EF `ConcurrencyToken`。帶著過期內容寫入的一方會被
 資料庫拒絕（`DbUpdateConcurrencyException`，屬 `DbUpdateException`）並交由 `EfJsonBlobStore.Mutate`
 既有的重試迴圈（最多 5 次、遞增退避）重新開交易讀最新值、重算、再寫一次——批次與 Web
 併發寫入同一份 webdata 文件時，不會有一方的變更被靜默蓋掉。CSV 匯入的 all-or-nothing
-現由 `Mutate` 的單一交易（`BeginTransaction`/`SaveChanges`/`Commit`）保證（不使用 temp 檔＋`File.Replace` 手法）。
+由 `Mutate` 的單一交易（`BeginTransaction`/`SaveChanges`/`Commit`）保證。
 
 （SqlServer provider 啟用 `EnableRetryOnFailure` 後，execution strategy
 與使用者自開交易不相容，`Mutate` 的交易段已包進 `CreateExecutionStrategy().Execute(...)`，
 且每次執行策略重試都用全新 `DbContext`——Sqlite 上是 no-op（`NonRetryingExecutionStrategy`），
 上述樂觀鎖重試語意不變。）
 
-### 10.5 SQL 後端（全資料走 SQL；Sqlite 為預設、Jsonl 已退役）
+### 10.5 SQL 後端（全資料走 SQL；Sqlite 為預設）
 
 `Storage.Type` **二選一**，`StorageBackend` 是唯一路由點，呼叫端（Program.cs／LogAnalysisService／Web DI）不需修改：
 
-- **`Sqlite`**（預設）：測試/開發用的單一 `.db` 檔真資料庫，不寫任何 JSON 檔——現為主要測試方式，
-  批次與 Web 的 `appsettings.json` 皆預設此值。
+- **`Sqlite`**（預設）：測試/開發用的單一 `.db` 檔真資料庫。
 - **`SqlServer`**：正式環境（2000 台量級）。
 
-（`Jsonl` 已全面退役，見 §10.4；`Storage.Type` 設成非 Sqlite/SqlServer 的值
-一律於啟動時報錯，不會靜默退回舊行為。）
+設成其他值一律於啟動時報錯，不會靜默退回預設。
 
 **全部資料走資料庫**：
 
 - **分析紀錄**：`lf_daily_records`（正規化列＋full-record JSON）＋`lf_top_issues`（跨主機篩選子列）。
-- **webdata 各 store** 透過兩個共用類別改走 DB，store 業務邏輯（續號、回填、查詢）**完全沒改**：
+- **webdata 各 store** 透過兩個共用類別走 DB，store 的業務邏輯（續號、回填、查詢）與後端無關：
   - `EfJsonBlobStore`（整份型 store → `lf_blobs`，一列一 key）
   - `EfJsonLogStore`（append-only store → `lf_log_lines`）
 - **provider 中立 LINQ**：SQLite in-memory 上跑同一組合約測試驗證兩後端語意逐位一致——正式是
   SQL Server、測試是 SQLite，同一份測試護航。合約基底：
   `AnalysisRecordStoreContractTests`（批次讀寫）、`AnalysisRecordQueryContractTests`（Web 查詢）、
   `AnalysisRecordStoreHostScopeContractTests`（ownerHost 歸戶）、`HostStoreContractTests`／
-  `UserStoreContractTests`（webdata）、`KnownIssueRuleStoreContractTests`／
+  `UserStoreContractTests`（webdata）、`KnownIssueRuleStoreTests`／
   `SuppressionStoreContractTests`／`RuleBootstrapperContractTests`
   （規則與抑制），另有 `EfWebdataStoreTests` 驗 blob/log 代表型往返。**新增 store 時，
-  SQLite 合約子類為必要項**（Jsonl 合約實作已隨檔案後端一併退役，見 §10.4）。
+  SQLite 合約測試為必要項**。
 - 表由程式首次啟動時 `EnsureCreated` 自動建立；對**既有** DB 的欄位/索引增補由 `SchemaUpgrader`
   （自製冪等 DDL，見 [DB-SPEC.md](DB-SPEC.md)「Schema 升級機制」）在 EnsureCreated
-  之後接手——不用 EF Migrations。批次與 Web 須設**相同的 `Storage.Type`**；
-  SQLite 模式共用 `{DataRoot}\Db\logforesight.db`（`ConnectionString` 留空時的預設落點，
-  子資料夾由 `StorageBackend` 自動建立），批次寫入的分析紀錄 Web 立刻讀得到。
+  之後接手——不用 EF Migrations。SQLite 的資料庫在 `{DataRoot}\Db\logforesight.db`
+  （`ConnectionString` 留空時的預設落點，子資料夾由 `StorageBackend` 自動建立）。
 - 每個 SQL 操作落 `[SQL]` NLog（條件/筆數/時間），供在可執行環境中透過 log 診斷。
 
 ### 10.9 執行模式與舊日重新分析
@@ -3913,7 +3960,7 @@ SQLite 因資料庫級寫入鎖＋busy 重試無此問題，但正式環境走�
 
 - **判準是「有無列／有無結案類列」**，不走日層級狀態推導：確定性高，且不依賴 `DayHandlingDerivation`
   的推導細節。結案類的定義單一來源是 `IssueHandlingStatuses.IsClosed`（`RerunDateFinder` 不得自列狀態字串）。
-  混合日（同日有結案也有未處理）只有 `All` 會重跑。
+  混合日（同日有結案也有未處理）只有 `All` 會重跑；只改整天狀態、沒有問題列的日子視為沒有處理過，三種重新分析都會重跑。
 - **候選日挑選**：`RerunDateFinder.Find` 只回傳窗口內**已有紀錄**的日子（沒有紀錄的屬缺漏日，
   仍由 `MissingDateFinder` 負責），處理狀態以 `IIssueHandlingStore.GetMany` 一次批次取回、不逐日查。
   兩者聯集去重後由舊到新逐日分析。
@@ -3994,7 +4041,7 @@ target 的 `Write` 依 scope 識別碼分派給對應的 recorder，**沒有識�
 之後附上最後回覆的前 300 字（換行與連續空白摺成單一空白、超長截斷加「…」、空回覆寫「（空回覆）」）。
 沒有這段，異常彙總裡幾百筆同樣的一句話無從判斷是模型能力還是 prompt 問題。**不附 prompt**。
 
-**警告等級**：「模型回了但格式不合格」是 Warn（`ChatJsonAsync` 最終失敗，主機日降級完成），「AI 服務不通」是 Error（傳輸層失敗、`LogAnalysisService` 主分析完全失敗）。PRTG 與 Sentinel 的「略過憑證驗證」提醒是 Info（刻意設定，不讓每趟都變「有警告」）；Security 記錄檔讀不到是真的偵測盲區，維持 Warn，服務帳號取得讀取權後才會消失。結束代碼非 0 的取數趟次至少有一行 Error 說明原因（`UnsuccessfulRunError`，僅在本趟非成功且沒有任何 Error 行時寫入）。
+**警告等級**：「模型回了但格式不合格」是 Warn（`ChatJsonAsync` 最終失敗，主機日降級完成），「AI 服務不通」是 Error（傳輸層失敗、`LogAnalysisService` 主分析完全失敗）。PRTG 與 Sentinel 的「略過憑證驗證」提醒是 Info（刻意設定，不讓每趟都變「有警告」）；Security 記錄檔讀不到是真的偵測盲區，維持 Warn，執行站台的帳號加入「Event Log Readers」群組並重新啟動站台服務後才會消失。結束代碼非 0 的取數趟次至少有一行 Error 說明原因（`UnsuccessfulRunError`，僅在本趟非成功且沒有任何 Error 行時寫入）。
 
 **取數前憑證前置檢查**（`CredentialPreflight`，logger 名稱 `CredentialPreflight`）：`AnalysisOrchestrator.RunAsync` 在三路分析之前，對 `SecretInventory` 中「這趟用得到」的密文逐筆試解（`CryptoHelper.TryDecrypt`），解不開的寫一行 Warn「取數前憑證檢查：下列憑證無法用目前金鑰解密，本趟略過：…」並在執行輸出留一行 ⚠。**只寫 Warn、不寫 Error**：Error 會讓只跑本機分析的趟也被判 failed；失敗的那一路由該路表達（NetIQ：不建 client、不送請求，這一趟對該 Sentinel 轄下主機原本會排進計畫的主機日（缺漏日經續跑規則、聯集重跑日，與正常路徑同一份算法）計為失敗並標未完成；沒有這種主機日時只有這行警告、不計失敗；PRTG：`disabled` 加原因）。檢查本身擲例外只記 Warn，不中斷分析。此 logger 計入 `WarnCount`。啟動時 `CryptoKeyBootstrapper.ProbeSecrets` 對同一份清單逐筆試解一次，使健康頁在第一個夜間取數之前就顯示降級，不改任何資料。
 
@@ -4015,9 +4062,8 @@ target 的 `Write` 依 scope 識別碼分派給對應的 recorder，**沒有識�
 
 ## 12. 測試策略
 
-- **合約測試**：每個新儲存介面一組合約測試基底（`AnalysisRecordStoreContractTests` 等），
-  各後端實作跑同一組案例確保語意逐位一致；Jsonl 檔案後端已退役，
-  SQL（`EfAnalysisRecordStoreContractTests`，SQLite 上跑）現為唯一且預設路線。
+- **合約測試**：每個新儲存介面一組合約測試（`AnalysisRecordStoreContractTests` 等），在 SQLite 上跑；
+  SQL Server 以 `ToQueryString` 驗證 provider 翻譯，不連線實機。
 - **Service 單元測試**：注入 in-memory store 假實作，覆蓋授權範圍過濾（user 看不到未授權主機——
   **每個查詢型 Service 至少一條此測試**）、指派/狀態變更的能力規則、CSV 預覽的錯誤判定、
   規則儲存驗證、稽核有寫入。

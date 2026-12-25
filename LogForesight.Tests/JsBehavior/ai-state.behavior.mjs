@@ -52,10 +52,10 @@ const { aiStateOf, aiDegradedBadge, latestStatusCell, maxAttempts } = new Functi
     return { aiStateOf, aiDegradedBadge, latestStatusCell, maxAttempts: AI_DEGRADED_MAX_ATTEMPTS };
 `)();
 
-const { headlineCell } = new Function('aiStateOf', 'aiDegradedBadge', 'statusBadge', `
+const { headlineCell } = new Function('aiStateOf', 'aiDegradedBadge', 'aiPlainText', 'statusBadge', `
     ${extractFunction(sourceOf('pages', 'records.js'), 'function headlineCell(')}
     return { headlineCell };
-`)(aiStateOf, aiDegradedBadge, (text) => {
+`)(aiStateOf, aiDegradedBadge, String, (text) => {
     const node = document.createElement('span');
     node.className = 'lf-badge';
     node.textContent = text;

@@ -39,8 +39,8 @@ internal class PermissionCheckResult
 /// <summary>
 /// 權限/角色異動監控：直接讀取本機 Administrators 群組成員與指定資料夾的 ACL，
 /// 與上次執行時存下的快照比對，任何新增或移除都告警（不判斷好壞，一律回報讓人工確認）。
-/// 刻意不依賴 Windows Security 稽核記錄——稽核政策若沒配置好、或程式沒有系統管理員權限
-/// （目前執行環境即是如此），Security log 就讀不到對應事件；直接讀 ACL/群組成員
+/// 刻意不依賴 Windows Security 稽核記錄——稽核政策若沒配置好、或執行站台的帳號不在
+/// 「Event Log Readers」群組，Security log 就讀不到對應事件；直接讀 ACL/群組成員
 /// 不需要額外的稽核原則設定，是更可靠的最後一道防線。
 /// 與 Security log 事件規則（KnownIssueCatalog 的 4670/4907/4717 等）互為備援：
 /// 有 Security log 權限時兩者都會觸發，形成雙重確認。

@@ -178,6 +178,73 @@ public class NetiqHostServiceTests
         Assert.Empty(_hosts.GetAll());
     }
 
+    // ── 批次貼上：不蓋掉既有資料 ──────────────────────────────────────────────
+
+    private BulkAddResultDto Paste(string lines, string os = "windows", string? tier = null) =>
+        Create().BulkAddHosts(new BulkAddNetiqHostsRequest { NetiqServer = "SENTINEL-A", Os = os, Tier = tier, Lines = lines });
+
+    private WebHost Seed(string ip, bool active = true, string os = "windows", long? mergedInto = null) =>
+        _hosts.Upsert(new WebHost { HostName = ip, IpAddress = ip, Source = "netiq", Os = os, Active = active, MergedInto = mergedInto });
+
+    [Fact]
+    public void BulkAdd_既有主機的作業系統與分級沿用原值()
+    {
+        var seeded = Seed("10.1.2.12", os: "linux");
+        seeded.Tier = WebHost.TierCore;
+        _hosts.Upsert(seeded);
+
+        Paste("10.1.2.12", os: "windows", tier: WebHost.TierTest);
+
+        var host = _hosts.FindByName("10.1.2.12")!;
+        Assert.Equal("linux", host.Os);
+        Assert.Equal(WebHost.TierCore, host.Tier);
+    }
+
+    [Fact]
+    public void BulkAdd_新主機照下拉的作業系統與分級()
+    {
+        Paste("10.1.2.13", os: "linux", tier: WebHost.TierTest);
+
+        var host = _hosts.FindByName("10.1.2.13")!;
+        Assert.Equal("linux", host.Os);
+        Assert.Equal(WebHost.TierTest, host.Tier);
+    }
+
+    [Fact]
+    public void BulkAdd_停用主機重貼_啟用並列入Reactivated()
+    {
+        Seed("10.1.2.12", active: false);
+
+        var result = Paste("10.1.2.12\n10.1.2.13");
+
+        Assert.True(_hosts.FindByName("10.1.2.12")!.Active);
+        Assert.Equal(new[] { "10.1.2.12" }, result.Reactivated);
+    }
+
+    [Fact]
+    public void BulkAdd_啟用中的主機重貼_Reactivated為空()
+    {
+        Seed("10.1.2.12");
+
+        Assert.Empty(Paste("10.1.2.12").Reactivated);
+    }
+
+    [Fact]
+    public void BulkAdd_已併入的主機_略過並說出存活主機_不啟用()
+    {
+        var last = _hosts.Upsert(new WebHost { HostName = "SRV-KEEP", Active = true });
+        var middle = _hosts.Upsert(new WebHost { HostName = "SRV-MID", Active = false, MergedInto = last.HostId });
+        Seed("10.1.2.12", active: false, mergedInto: middle.HostId);
+
+        var result = Paste("10.1.2.12");
+
+        var skipped = Assert.Single(result.Skipped);
+        Assert.Equal("這台已併入「SRV-KEEP」；要分開使用請先在主機清單解除合併", skipped.Reason);
+        Assert.Equal(0, result.UpdatedCount);
+        Assert.Empty(result.Reactivated);
+        Assert.False(_hosts.FindByName("10.1.2.12")!.Active);
+    }
+
     // ── 停用／啟用與佇列 ─────────────────────────────────────────────────────
 
     [Fact]
@@ -278,6 +345,45 @@ public class NetiqHostServiceTests
         Assert.Equal(_servers.GetServer("SENTINEL-B")!.Id, host.SentinelId);
         Assert.Equal("SENTINEL-B", host.NetiqServer);
         Assert.Equal("FS", host.RoleDesc);
+    }
+
+    /// <summary>作業系統與分級只給新主機，與批次登錄同一原則。</summary>
+    [Fact]
+    public void AddHost_既有主機的作業系統與分級沿用原值_停用的重新啟用()
+    {
+        _hosts.Upsert(new WebHost
+        {
+            HostName = "10.1.2.12", IpAddress = "10.1.2.12", Source = "netiq", Os = "linux", Tier = WebHost.TierCore, Active = false
+        });
+
+        Create().AddHost(new AddNetiqHostRequest { IpAddress = "10.1.2.12", Os = "windows", Tier = WebHost.TierStandard });
+
+        var host = _hosts.FindByName("10.1.2.12")!;
+        Assert.Equal("linux", host.Os);
+        Assert.Equal(WebHost.TierCore, host.Tier);
+        Assert.True(host.Active);
+    }
+
+    [Fact]
+    public void AddHost_新主機照送來的作業系統與分級()
+    {
+        Create().AddHost(new AddNetiqHostRequest { IpAddress = "10.1.2.13", Os = "linux", Tier = WebHost.TierCore });
+
+        var host = _hosts.FindByName("10.1.2.13")!;
+        Assert.Equal("linux", host.Os);
+        Assert.Equal(WebHost.TierCore, host.Tier);
+    }
+
+    [Fact]
+    public void AddHost_已併入的主機_擋下並說出存活主機()
+    {
+        var keep = _hosts.Upsert(new WebHost { HostName = "SRV-KEEP", Active = true });
+        Seed("10.1.2.12", active: false, mergedInto: keep.HostId);
+
+        var ex = Assert.Throws<DomainException>(() => Create().AddHost(new AddNetiqHostRequest { IpAddress = "10.1.2.12" }));
+
+        Assert.Equal("這台已併入「SRV-KEEP」；要分開使用請先在主機清單解除合併。", ex.Message);
+        Assert.False(_hosts.FindByName("10.1.2.12")!.Active);
     }
 
     /// <summary>停用不得清掉孤兒標記（SetActive 只複製既有物件、不重建）。</summary>

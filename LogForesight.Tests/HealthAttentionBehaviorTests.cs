@@ -21,6 +21,7 @@ public sealed class HealthAttentionBehaviorTests
     [InlineData("health-attention.behavior.mjs", "healthCardsStayCollapsedWhenNormalAndKeepUserChoice")]
     [InlineData("health-attention.behavior.mjs", "healthDispatchReadinessHashOpensCard")]
     [InlineData("health-attention.behavior.mjs", "healthLoadFailureShowsErrorOnTop")]
+    [InlineData("health-attention.behavior.mjs", "snapshotHourLineSaysWrittenNotUsable")]
     [InlineData("health-attention.behavior.mjs", "oldHealthHashRedirects")]
     [InlineData("health-attention.behavior.mjs", "retentionShowsBackfill")]
     [InlineData("health-attention.behavior.mjs", "overallShowsStatusAndReasons")]

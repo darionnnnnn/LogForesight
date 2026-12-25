@@ -164,6 +164,7 @@ async function launchBrowser() {
         setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch { /* Edge 還鎖著檔，留在暫存區 */ } }, 1500);
     };
     await Promise.all(['Page.enable', 'Runtime.enable', 'Network.enable', 'Log.enable'].map(m => send(m)));
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });   // 使用者看的頁面一定有焦點；不模擬的話 focusin 不觸發，焦點類情境時好時壞
     if (args['font-default']) await send('Page.setFontSizes', { fontSizes: { standard: Number(args['font-default']) } });
     return { send, on: fn => listeners.add(fn), off: fn => listeners.delete(fn), close };
 }

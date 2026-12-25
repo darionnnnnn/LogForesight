@@ -71,6 +71,7 @@ public class ApiTimeoutBehaviorTests
     [InlineData("側欄載入失敗顯示重試且重試後出現選單")]
     [InlineData("側欄遇到401不顯示重試")]
     [InlineData("載入失敗的說明指向重試")]
+    [InlineData("載入失敗時每個頁籤各有一塊說明")]
     [InlineData("整頁找不到資料只留一塊說明")]
     [InlineData("整頁容器遇到其他錯誤仍可重試且保留其他卡片")]
     public void 前端等待體驗的行為案例(string caseName)

@@ -856,6 +856,15 @@ public class RunsPageUiTests
         }
     }
 
+    /// <summary>設定讀到之後才由 runs.js 顯示表單：起始就看得到的話，讀取失敗時會露出一張全部未勾、仍可送出的表單。</summary>
+    [Fact]
+    public void 排程設定表單起始隱藏_載入狀態另有位置()
+    {
+        var html = ReadRunsCshtml();
+        Assert.Contains("d-none", FindElementById(html, "schedule-form"));
+        Assert.Contains("id=\"schedule-load-state\"", html);
+    }
+
     private static string FindOpeningTagContaining(string html, int contentIndex)
     {
         var start = html.LastIndexOf('<', contentIndex);

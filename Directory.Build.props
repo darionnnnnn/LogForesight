@@ -12,9 +12,21 @@
     判斷站台部署了哪個 commit 一律看 BuildVersion.Current.Label（版號＋短 sha）。
   -->
   <PropertyGroup>
-    <Version>1.0.88.5</Version>
+    <Version>1.0.89.1</Version>
     <!-- 平台專屬 API 呼叫一律視為錯誤：不得用 NoWarn／#pragma 壓制 -->
     <WarningsAsErrors>$(WarningsAsErrors);CA1416</WarningsAsErrors>
+  </PropertyGroup>
+  <!--
+    版本識別（commit）依序取自：建置參數 -p:SourceRevisionId、匯出壓縮檔時展開的 build-revision.txt、git 工作目錄（SDK 自動帶）。
+    三個都沒有時，Release 發行會被 LogForesight.Web.csproj 的 RequireSourceRevision 擋下。
+  -->
+  <PropertyGroup Condition="'$(SourceRevisionId)' == '' and !Exists('$(MSBuildThisFileDirectory).git') and Exists('$(MSBuildThisFileDirectory)build-revision.txt')">
+    <_ArchiveRevision>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)build-revision.txt').Trim())</_ArchiveRevision>
+    <SourceRevisionId Condition="!$(_ArchiveRevision.StartsWith('$'))">$(_ArchiveRevision)</SourceRevisionId>
+  </PropertyGroup>
+  <!-- 這個目錄沒有 .git 時不讓 SDK 往上層找：複本放在別的 git 庫底下，會帶到那個庫的 commit -->
+  <PropertyGroup Condition="'$(SourceRevisionId)' == '' and !Exists('$(MSBuildThisFileDirectory).git')">
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
   <!--
     分析規則升為建置錯誤的清單在根目錄 .editorconfig（正式碼；測試專案另行放寬）：CA2100／EF1002／EF1003（SQL 指令字串串接，

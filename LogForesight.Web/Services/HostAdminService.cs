@@ -64,11 +64,11 @@ public class HostAdminService
 
     /// <summary>
     /// 「未回報」全站唯一判定（主機頁 silent 篩選與儀表板計數卡共用）：
-    /// 啟用中的主機，從未回報者建立超過 <see cref="NewHostGracePeriod"/>、
+    /// 啟用中、沒有併入別台的主機，從未回報者建立超過 <see cref="NewHostGracePeriod"/>、
     /// 回報過者最後回報超過 <see cref="SilentCutoff"/>。
     /// </summary>
     public static bool IsSilent(WebHost h, DateTime now) =>
-        h.Active && (h.LastReportAt == null
+        h.Active && h.MergedInto == null && (h.LastReportAt == null
             ? now - h.CreatedAt > NewHostGracePeriod
             : now - h.LastReportAt.Value > SilentCutoff);
 
@@ -370,6 +370,17 @@ public class HostAdminService
                    ?? throw DomainException.Validation($"主機分級「{request.Tier}」不合法，僅接受「核心」、「一般」或「測試」。");
 
         var existing = _hosts.FindByName(hostName);
+        // 畫面送的是「新增」、名稱卻已存在：照舊更新會蓋掉舊主機，前端接著再覆寫群組與負責人。
+        // 併入的主機同時是停用，所以先判斷併入
+        if (request.IsNew && existing != null)
+        {
+            if (existing.MergedInto != null)
+                throw DomainException.Validation(
+                    $"「{existing.HostName}」已併入「{HostIdentityResolver.Surviving(_hosts.GetAll(), existing).HostName}」，不能重新新增；要分開使用請先在主機清單解除合併。");
+            throw DomainException.Validation(existing.Active
+                ? $"「{existing.HostName}」已存在；請在主機清單按「編輯」修改。"
+                : $"「{existing.HostName}」已存在但目前停用；請在主機清單按「編輯」重新啟用。");
+        }
         var isNew = existing == null;
 
         var ipChanged = existing?.IpAddress != request.IpAddress;
@@ -571,12 +582,7 @@ public class HostAdminService
         var requested = userIds.Distinct().ToList();
 
         NameFormat.EnsureAllKnown(requested, allUsers, "使用者");
-        // 與批次指派同一標準擋停用使用者，但只擋「這次新加入」的：主機原本掛著的已停用負責人
-        // 若也擋，改其他負責人時整筆會被拒，使用者無從下手
-        var newlyInactive = requested.Except(host.OwnerUserIds).Where(id => !allUsers[id].Active)
-            .Select(id => allUsers[id].Account).ToList();
-        if (newlyInactive.Count > 0)
-            throw DomainException.Validation($"指定的使用者已停用：{NameFormat.Join(newlyInactive)}。");
+        NameFormat.EnsureNoNewInactive(requested, host.OwnerUserIds, allUsers);
 
         var before = host.OwnerUserIds.Select(id => allUsers.TryGetValue(id, out var u) ? u.Account : id.ToString()).ToList();
         var after = requested.Select(id => allUsers[id].Account).ToList();

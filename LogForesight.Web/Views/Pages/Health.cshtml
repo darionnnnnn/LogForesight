@@ -9,7 +9,7 @@
    HealthAttentionGuardTests 比對這份宣告與 HealthAttentionKeys，新增會亮警示的卡片必須併進清單 *@
 <div class="mb-3" id="health-overall" role="status"></div>
 <p class="lf-text-meta mb-3" id="health-build" role="status"></p>
-@* 派工就緒（第 81 輪批次 U）：八種「派工靜默失效」的狀況逐項列出；不通過的項目併入整體狀態原因（HealthAttention） *@
+@* 派工就緒（第 81 輪批次 U）：八種「派工靜默失效」的狀況逐項列出；哪些不通過的項目併入整體狀態原因由後端逐項標明（AffectsHealth） *@
 <details class="lf-card mb-3" data-health-alert="dispatchReadiness" id="health-dispatch-readiness-card">
     <summary class="lf-card__header"><h2 class="lf-card__title">派工就緒</h2></summary>
     <div class="lf-card__body">
@@ -31,7 +31,7 @@
         <div id="health-site-continuity-events" class="mt-3"></div>
     </div>
 </details>
-<details class="lf-card mb-3" data-health-alert="freshness">
+<details class="lf-card mb-3" data-health-alert="freshness,securityLog">
     <summary class="lf-card__header">
         <h2 class="lf-card__title">排程資料新鮮度</h2>
     </summary>

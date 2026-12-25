@@ -42,10 +42,12 @@ function muteEndDate(days) {
 /**
  * 時長與迄日的關係，寫在按鈕下方：區間含今天，所以「1 週」＝今天起共 7 天、迄日是第 7 天（不是第 8 天）。
  * 天數不合法（自訂欄空白、超出範圍）時回提示範圍，不顯示迄日。
+ * currentEnd＝目前靜音的迄日：送出是「取代」，選的期間比它早結束時要寫出來，否則按「延長靜音」會不知不覺縮短。
  */
-function muteRangeText(days) {
+function muteRangeText(days, currentEnd = null) {
     if (!Number.isInteger(days) || days < MIN_DAYS || days > MAX_DAYS) return `請輸入 ${MIN_DAYS}～${MAX_DAYS} 的天數`;
-    return `靜音至 ${muteEndDate(days)}（含今天共 ${days} 天）`;
+    const end = muteEndDate(days);
+    return `靜音至 ${end}（含今天共 ${days} 天${currentEnd && end < currentEnd ? '，比目前的靜音短' : ''}）`;
 }
 
 function dateOnly(value) {
@@ -79,11 +81,26 @@ export async function loadActiveOrders(source, eventId) {
 }
 
 /**
+ * 這個問題目前進行中的靜音（沒有為 null）。查不到回 failed：照常開窗，但要讓使用者知道送出可能是取代。
+ */
+async function loadCurrentMute(source, eventId) {
+    try {
+        const rules = await api.get('/api/admin/issue-owners', { silent: true });
+        const key = String(source ?? '').toUpperCase();
+        const rule = rules.find(r => r.eventId === eventId && r.sourceName.toUpperCase() === key);
+        return { mute: rule?.currentMute ?? null, failed: false };
+    } catch {
+        return { mute: null, failed: true };
+    }
+}
+
+/**
  * @param {object} options
  * @param {string} options.source 問題來源
  * @param {number} options.eventId 事件 ID
  * @param {string} options.issueLabel 顯示用的問題標籤
- * @param {{to: string, reason: string, byAccount: string}|null} [options.currentMute] 目前靜音區間；有值＝這次是延長
+ * @param {{to: string, reason: string, byAccount: string}|null} [options.currentMute] 目前靜音區間；有值＝這次是延長，
+ *   null＝呼叫端確定目前沒有靜音，不傳＝呼叫端不知道，由本視窗自己查
  * @param {() => void} [options.onApplied] 套用成功後的重新載入
  */
 async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, onApplied }) {
@@ -96,9 +113,13 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
         return;
     }
     const canClose = hasCapability(user, 'Assign') && hasCapability(user, 'Handle');
-    const activeOrders = await loadActiveOrders(source, eventId);
     // 結案通知要不要寄取決於交辦單通知開關：依設定說明，不承諾不一定寄出的信
-    const mailSettings = await getDisplaySettings();
+    const [activeOrders, mailSettings, lookup] = await Promise.all([
+        loadActiveOrders(source, eventId),
+        getDisplaySettings(),
+        currentMute === undefined ? loadCurrentMute(source, eventId) : { mute: currentMute, failed: false }
+    ]);
+    currentMute = lookup.mute;
 
     const isExtend = !!currentMute;
     const actionText = isExtend ? '延長靜音' : '靜音問題';
@@ -119,6 +140,11 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
     }
 
     // ── 2. 目前靜音資訊（延長情境）────────────────────────────────────────
+    if (lookup.failed) {
+        const unknown = statusNote('warning', '無法確認目前是否已靜音；若已靜音，送出後會以這次的期間取代。');
+        unknown.classList.add('mb-2');
+        form.appendChild(unknown);
+    }
     if (isExtend) {
         const current = document.createElement('div');
         current.className = 'alert alert-secondary py-2';
@@ -176,7 +202,8 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
             entry.btn.setAttribute('aria-pressed', String(entry.option === selected));
         }
         reveal(customWrap, selected.days === null);
-        rangeHint.textContent = muteRangeText(selected.days === null ? Number(customInput.value) : selected.days);
+        rangeHint.textContent = muteRangeText(selected.days === null ? Number(customInput.value) : selected.days,
+            isExtend ? dateOnly(currentMute.to) : null);
     }
     customInput.addEventListener('input', syncDuration);
     syncDuration();

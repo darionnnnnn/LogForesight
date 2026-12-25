@@ -1,9 +1,8 @@
 namespace LogForesight.Web.Services;
 
-// Healthy is retained for API/health compatibility, but this service never emits it:
-// persisted aggregate write counts do not retain sensor identity.
+// Healthy：快照回報的寫入列數與資料庫可用列數都達目標數（依計數判定，不逐顆核對）。
 // Stopped：待寫檔無法使用而停止採集（目標數可能未知，不得當成無目標）。
-public enum PrtgSnapshotHourState { NoTargets, Healthy, OkCovered, Insufficient, Unknown, ReportedWriteCountMetTarget, Stopped }
+public enum PrtgSnapshotHourState { NoTargets, Healthy, OkCovered, Insufficient, Unknown, Stopped }
 
 public static class PrtgSnapshotSkipReasonCodes
 {
@@ -107,7 +106,7 @@ public sealed class PrtgSnapshotDiagnosticsService
             var available = s?.Sampled ?? 0;
             coverage.TryGetValue(hour, out var db);
             var usable = db?.Usable ?? 0;
-            var reportedComplete = s is not null && targetCount > 0 && available >= targetCount && usable >= targetCount
+            var countsMet = s is not null && targetCount > 0 && available >= targetCount && usable >= targetCount
                 && s.Attempts > 0 && s.Successes > 0 && s.Skips == 0 && s.WriteFailures == 0;
             var journalStopped = s is { JournalStops: > 0 };
             var state = s == null ? PrtgSnapshotHourState.Unknown
@@ -116,7 +115,7 @@ public sealed class PrtgSnapshotDiagnosticsService
                 : targetCount == 0 ? PrtgSnapshotHourState.NoTargets
                 : s.WriteFailures > 0 || s.Skips > 0 || db?.SampledLowCoverage > 0 || usable < targetCount ? PrtgSnapshotHourState.Insufficient
                 : db?.Ok >= targetCount ? PrtgSnapshotHourState.OkCovered
-                : reportedComplete ? PrtgSnapshotHourState.ReportedWriteCountMetTarget
+                : countsMet ? PrtgSnapshotHourState.Healthy
                 : PrtgSnapshotHourState.Unknown;
             // 停止且沒有任何已知目標數：回 -1（未知），不是 0。
             var reportedTargets = journalStopped && targetCount == 0 ? -1 : targetCount;

@@ -32,6 +32,74 @@ public class IssueOwnerAdminServiceTests
     private WebUser AddUser(string account, string displayName) =>
         _users.Upsert(new WebUser { Account = account, DisplayName = displayName, Active = true });
 
+    // ── 新增（IsNew）與停用負責人 ─────────────────────────────────────────────
+
+    private static SaveIssueOwnerRequest Request(bool isNew, string? note, params long[] owners) =>
+        new() { SourceName = "disk", EventId = 153, OwnerUserIds = owners.ToList(), Note = note, IsNew = isNew };
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, "既有備註")]
+    public void Upsert_IsNew且已有負責人或備註_拒絕且零寫入(bool withOwner, string? note)
+    {
+        var owner = AddUser("DOMAIN\\a", "AAA");
+        var owners = withOwner ? new[] { owner.UserId } : Array.Empty<long>();
+        Create().Upsert(Request(false, note, owners));
+        var audits = _audit.Entries.Count;
+
+        var ex = Assert.Throws<DomainException>(() => Create().Upsert(Request(true, "新備註")));
+
+        Assert.Equal("這個問題已有設定；請從清單開啟修改。", ex.Message);
+        var stored = _issueOwners.Get("disk", 153)!;
+        Assert.Equal(owners, stored.OwnerUserIds);
+        Assert.Equal(note, stored.Note);
+        Assert.Equal(audits, _audit.Entries.Count);
+    }
+
+    [Fact]
+    public void Upsert_IsNew而清單上只有結論_也拒絕且零寫入()
+    {
+        _issueOwners.Update("disk", 153, p => p.ConclusionStatus = "known_noise");
+        var owner = AddUser("DOMAIN\\a", "AAA");
+
+        Assert.Throws<DomainException>(() => Create().Upsert(Request(true, null, owner.UserId)));
+
+        var stored = _issueOwners.Get("disk", 153)!;
+        Assert.Empty(stored.OwnerUserIds);
+        Assert.Equal("known_noise", stored.ConclusionStatus);
+    }
+
+    [Fact]
+    public void Upsert_原有的停用負責人照送_保留()
+    {
+        var a = AddUser("DOMAIN\\a", "AAA");
+        var b = AddUser("DOMAIN\\b", "BBB");
+        Create().Upsert(Request(false, null, a.UserId));
+        a.Active = false;
+        _users.Upsert(a);
+
+        Create().Upsert(Request(false, "改備註", a.UserId, b.UserId));
+
+        Assert.Equal(new[] { a.UserId, b.UserId }, _issueOwners.Get("disk", 153)!.OwnerUserIds);
+    }
+
+    [Fact]
+    public void Upsert_新加入停用的負責人_拒絕且零寫入()
+    {
+        var a = AddUser("DOMAIN\\a", "AAA");
+        var b = AddUser("DOMAIN\\b", "BBB");
+        Create().Upsert(Request(false, null, a.UserId));
+        b.Active = false;
+        _users.Upsert(b);
+        var audits = _audit.Entries.Count;
+
+        var ex = Assert.Throws<DomainException>(() => Create().Upsert(Request(false, null, a.UserId, b.UserId)));
+
+        Assert.Equal("指定的使用者已停用：DOMAIN\\b。", ex.Message);
+        Assert.Equal(new[] { a.UserId }, _issueOwners.Get("disk", 153)!.OwnerUserIds);
+        Assert.Equal(audits, _audit.Entries.Count);
+    }
+
     [Fact]
     public void Upsert_來源留空時擋下()
     {

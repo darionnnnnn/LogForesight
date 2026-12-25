@@ -12,7 +12,8 @@ import { formatDateTime } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { askWorkOrderChoice } from './availability-choice.js';
 import { createUserGroupSummary } from '../core/user-group-summary.js';
-import { reveal } from '../core/motion.js';
+import { reveal, scrollToElement } from '../core/motion.js';
+import { clearModalGuard } from '../core/modal-guard.js';
 
 const listContainer = document.getElementById('user-list');
 const searchInput = document.getElementById('user-search');
@@ -58,7 +59,12 @@ let statusFilter = 'active';
 let roleFilter = '';
 const groupFilter = new Set();
 
+const newUserButton = document.getElementById('btn-new-user');
+
+let loaded = false;   // 載入中或載入失敗：搜尋與篩選先不畫清單
+
 async function load() {
+    loaded = false;
     renderLoading(listContainer, 5);
 
     [users, groups] = await Promise.all([
@@ -66,6 +72,8 @@ async function load() {
         api.get('/api/admin/groups')
     ]);
 
+    loaded = true;
+    newUserButton.disabled = false;
     setupToolbar();
     render();
 }
@@ -131,6 +139,7 @@ const USER_COLUMNS = [
 ];
 
 function render() {
+    if (!loaded) return;   // 留著載入中或「重試」，不能換成空的或存檔前的清單；載好時 load 會照目前的條件畫
     const keyword = searchInput.value.trim().toLowerCase();
     const groupRoleOf = new Map(groups.map(g => [g.groupId, g.role]));
 
@@ -374,16 +383,28 @@ function showConflict() {
         statusNote('warning', CONFLICT_TEXT),
         button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterConflict }));
     conflictBox.classList.remove('d-none');
+    scrollToElement(conflictBox, { block: 'center' });
 }
 
 /** 使用者按「重新載入」才換成伺服器的最新值（這時才會丟掉自己填的內容） */
-async function reloadAfterConflict() {
+async function reloadAfterConflict(event) {
+    const pressed = event.currentTarget;
     const userId = editingUser?.userId;
-    clearConflict();
+    const restore = withBusy(pressed, '載入中', modalElement);   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
     await guardLoad(listContainer, load);
+    restore();
+    // 沒讀到最新值：填的內容與這則提示都留著，可以再按一次。
+    // 按鈕已經不在畫面上（視窗關掉或改開別筆）：不再打開視窗，也不蓋掉後來填的內容
+    if (!loaded || !pressed.offsetParent) return;
+    clearConflict();
     const fresh = users.find(u => u.userId === userId);
-    if (fresh) openModal(fresh);
-    else modal.hide();
+    if (!fresh) {
+        modal.hide();
+        return;
+    }
+    openModal(fresh);
+    clearModalGuard(modalElement);   // 內容換成最新值：此刻沒有未儲存的輸入
+    modalElement.focus({ preventScroll: true });   // 「重新載入」已收掉：焦點留在視窗裡，Esc 才有作用
 }
 
 function openModal(user) {
@@ -503,7 +524,7 @@ form.addEventListener('submit', async event => {
 
 /**
  * 多筆新增（docs/archive/HISTORY.md #7）：送出前先比對頁面已載入的使用者清單，
- * 發現已存在帳號時跳確認，讓使用者決定「跳過已存在」或「以這次勾選的群組覆蓋其權限」；
+ * 發現已存在帳號時跳確認，讓使用者決定「只新增其餘」或「以這次勾選的群組覆蓋其權限」；按 Esc 或關掉視窗＝什麼都不做。
  * 前端這一步只是 UX 提示，後端仍以自己當下的查詢結果為準（避免兩人同時操作的競態）。
  */
 async function submitBatch(groupIds, active, saveButton) {
@@ -520,11 +541,13 @@ async function submitBatch(groupIds, active, saveButton) {
     if (conflicts.length > 0) {
         overwriteExisting = await confirmAction({
             title: '部分帳號已存在',
-            message: `以下帳號已存在：${conflicts.join('、')}。點「覆蓋權限」會用這次勾選的群組取代這些帳號原有的群組；` +
-                '點「取消」則保留原樣，只新增其餘尚未存在的帳號。',
+            message: `以下帳號已存在：${conflicts.join('、')}。「覆蓋權限」會用這次勾選的群組取代這些帳號原有的群組；` +
+                '「只新增其餘」則保留它們原樣，只新增尚未存在的帳號。',
             confirmText: '覆蓋權限',
+            cancelText: '只新增其餘',
             confirmVariant: 'primary'
         });
+        if (overwriteExisting === null) return;   // Esc 或右上角關閉：什麼都不做，視窗與輸入保留
     }
 
     const restore = withBusy(saveButton, '儲存中');
@@ -551,7 +574,7 @@ async function submitBatch(groupIds, active, saveButton) {
     }
 }
 
-document.getElementById('btn-new-user').addEventListener('click', () => openModal(null));
+newUserButton.addEventListener('click', () => openModal(null));
 searchInput.addEventListener('input', () => { page = 1; render(); });
 
 guardLoad(listContainer, load);

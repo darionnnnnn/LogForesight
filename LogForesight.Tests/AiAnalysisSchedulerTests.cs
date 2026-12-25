@@ -1150,7 +1150,7 @@ public class AiAnalysisSchedulerTests : IDisposable
         Assert.Equal(AiIdleReasons.NoPending, service.CurrentIdleReason(() => 0));
         Assert.Null(service.CurrentIdleReason(pendingOne));
 
-        // 取數執行中、PRTG finding 未到齊：不擋開跑，但畫面要說得出最近的待補在等什麼
+        // 取數執行中、PRTG finding 未到齊：較舊的待補仍可開跑，畫面要說得出最近的待補在等什麼
         schedulerState.TryBeginRun("schedule", out _);
         Assert.Equal(AiIdleReasons.WaitingFetch, service.CurrentIdleReason(pendingOne));
 
@@ -1749,6 +1749,69 @@ public class AiAnalysisSchedulerTests : IDisposable
         var aiRun = BatchRuns().GetRecentRuns(7, null).First(r => r.JobType == BatchRun.JobTypeAi);
         Assert.Equal(2, aiRun.AiCalls);
         Assert.Equal(1, aiRun.AiFailures);
+    }
+
+    // ── 沒有東西可做就不開 AI 趟 ────────────────────────────────
+
+    private int AiRunCount() => BatchRuns().GetRecentRuns(7, null).Count(r => r.JobType == BatchRun.JobTypeAi);
+
+    [Fact]
+    public async Task 等待取數_只有當日與昨日待補_連續五次輪詢不開趟_finding就緒後立即開跑()
+    {
+        var counting = DispatchProxy.Create<IAnalysisRecordQuery, CountingPendingRecordQuery>();
+        var proxy = (CountingPendingRecordQuery)counting;
+        proxy.Target = _backend.RecordStore();
+        var (service, runState, _, schedulerState) = CreateTestHarness(AllDay(), recordQuery: counting);
+        _backend.RecordStore().Append(CreateRecord(1, "HOST-A", DateTime.Today, pending: true));
+        _backend.RecordStore().Append(CreateRecord(1, "HOST-A", DateTime.Today.AddDays(-1), pending: true));
+        schedulerState.TryBeginRun("schedule", out _);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await service.TickAsync();
+            await runState.WaitForCompletionAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.Equal(0, AiRunCount());
+        Assert.Equal(AiIdleReasons.WaitingFetch, runState.Snapshot().IdleReason);
+        Assert.Null(runState.BackoffUntil);
+        Assert.True(proxy.CountPendingCalls <= 5, $"CountPendingAi 呼叫 {proxy.CountPendingCalls} 次，應不多於輪詢 5 次");
+
+        schedulerState.ReportProgress(RunPhases.PrtgFindingsReady, 0, 0);
+        await WaitUntilAsync(() => AiRunCount() == 1 && !runState.IsRunning, TimeSpan.FromSeconds(10));
+        Assert.Equal(1, AiRunCount());
+        Assert.Equal(0, _backend.RecordStore().CountPendingAi());
+    }
+
+    [Fact]
+    public async Task 等待取數_有較舊待補_照樣開趟且只處理較舊那筆()
+    {
+        var (service, runState, _, schedulerState) = CreateTestHarness(AllDay());
+        _backend.RecordStore().Append(CreateRecord(1, "HOST-A", DateTime.Today, pending: true));
+        _backend.RecordStore().Append(CreateRecord(1, "HOST-A", DateTime.Today.AddDays(-3), pending: true));
+        schedulerState.TryBeginRun("schedule", out _);
+
+        await service.TickAsync();
+        await runState.WaitForCompletionAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, AiRunCount());
+        Assert.Equal(1, _ai.Calls);
+        Assert.Equal(1, _backend.RecordStore().CountPendingAi());
+    }
+
+    [Fact]
+    public async Task 等待取數_手動觸發照樣開趟()
+    {
+        var (service, runState, _, schedulerState) = CreateTestHarness(AllDay());
+        _backend.RecordStore().Append(CreateRecord(1, "HOST-A", DateTime.Today, pending: true));
+        schedulerState.TryBeginRun("schedule", out _);
+
+        Assert.True(await service.TriggerRunAsync(trigger: "manual:admin"));
+        await runState.WaitForCompletionAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, AiRunCount());
+        Assert.Equal(0, _ai.Calls);
+        Assert.Equal(AiIdleReasons.WaitingFetch, runState.Snapshot().IdleReason);
     }
 
     private sealed class ResolveCountingService : AiAnalysisHostedService

@@ -185,6 +185,22 @@ public class HelpContentServiceTests
         Assert.Contains("AI 跟隨取數", scheduler.Content);
     }
 
+    /// <summary>AI 版是詢問 AI 的依據：裡面寫 LaTeX，等於示範模型這樣回答。說明書沒有要用成對錢號的內容，成對出現就算。</summary>
+    [Fact]
+    public void 說明書不含LaTeX寫法()
+    {
+        var latex = new System.Text.RegularExpressions.Regex(@"(?<![A-Za-z0-9\\])\$[^$\n]+\$(?![A-Za-z0-9_])");
+        foreach (var sample in new[] { @"單日次數 $\ge 5$ 次", "$> 30$ 天", "倍數 $d$" }) Assert.Matches(latex, sample);
+        foreach (var sample in new[] { "帳號 SRV01$ 與 SRV02$", @"管理共用 \\FS01\C$" }) Assert.DoesNotMatch(latex, sample);
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var offenders = Directory.EnumerateFiles(Path.Combine(dir!.FullName, "LogForesight.Web", "HelpContent"), "*.md")
+            .SelectMany(f => File.ReadAllLines(f).Where(l => latex.IsMatch(l)).Select(l => $"{Path.GetFileName(f)}: {l.Trim()}"))
+            .ToList();
+        Assert.Empty(offenders);
+    }
+
     /// <summary>
     /// 使用者版與 AI 版是同一章的兩種寫法，章名必須一致：只改一邊會讓 AI 檢索到的章名與使用者畫面對不上。
     /// 只比 H1（H2 兩版刻意不同結構）；AI 版 H1 結尾的「（AI 參考指引）」「（AI 檢索版）」標註先去掉再比。

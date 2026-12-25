@@ -7,7 +7,8 @@ namespace LogForesight.Core;
 /// </summary>
 public static class NetiqImportApplier
 {
-    public readonly record struct ApplyOutcome(int Added, int Updated, int Revived, bool PermissionChanged);
+    public readonly record struct ApplyOutcome(
+        int Added, int Updated, int Revived, bool PermissionChanged, IReadOnlyList<string> AddedHostNames);
 
     /// <param name="serverName">要寫入的 Sentinel 名稱(顯示快照)。</param>
     /// <param name="selectedIps">使用者勾選的 IP(＝HostName)。</param>
@@ -80,7 +81,8 @@ public static class NetiqImportApplier
         IReadOnlyDictionary<string, long?>? groupByIp, IReadOnlyDictionary<string, string>? displayNameByIp,
         string newHostTier = WebHost.TierStandard)
     {
-        int added = 0, updated = 0, revived = 0;
+        int updated = 0, revived = 0;
+        var added = new List<string>();
         var permissionChanged = false;
         var nextId = hosts.Count == 0 ? 1 : hosts.Max(h => h.HostId) + 1;
 
@@ -125,13 +127,14 @@ public static class NetiqImportApplier
                     Tier = newHostTier,
                     DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName,
                     Active = true,
+                    CreatedAt = DateTime.Now,
                     GroupIds = groupId.HasValue ? new List<long> { groupId.Value } : new List<long>(),
                     OwnerUserIds = new List<long>()
                 });
-                added++;
+                added.Add(ip);
             }
         }
 
-        return new ApplyOutcome(added, updated, revived, permissionChanged);
+        return new ApplyOutcome(added.Count, updated, revived, permissionChanged, added);
     }
 }

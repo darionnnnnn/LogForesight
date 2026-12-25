@@ -106,7 +106,7 @@ public sealed class PageQuestionBrieferTests : IDisposable
 
         var brief = Brief(new StubBriefer(data), Ask(""));
 
-        Assert.Contains(PromptGuidelines.Language, brief.SystemPrompt);
+        Assert.Contains(PromptGuidelines.Narrative, brief.SystemPrompt);
         Assert.Contains(PromptDataFence.SystemNotice, brief.SystemPrompt);
         Assert.Contains("這頁沒有這項資料", brief.SystemPrompt);
         Assert.Contains("不要自行加總", brief.SystemPrompt);

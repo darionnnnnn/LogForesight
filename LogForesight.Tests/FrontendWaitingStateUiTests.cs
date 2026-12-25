@@ -198,7 +198,10 @@ public class FrontendWaitingStateUiTests
     public void 錯誤態入口_users_rules_prtg_value_readiness包guardLoad()
     {
         Assert.Contains("guardLoad(listContainer, load)", ReadJs("pages", "users.js"));
-        Assert.Contains("guardLoad(document.getElementById('rule-list'), load)", ReadJs("pages", "rules.js"));
+        Assert.Contains("guardLoad([ruleList, suppressionList], load)", ReadJs("pages", "rules.js"));
+        // 存檔後的重新載入也要有失敗出口：直接等 load() 的話，讀不到時畫面停在載入中
+        foreach (var page in new[] { "users.js", "rules.js" })
+            Assert.DoesNotContain("await load()", ReadJs("pages", page));
         // prtg-guard 的預覽是動作按鈕、不是頁面載入：失敗要顯示 PRTG 回的實際原因（連線、認證），不走 guardLoad 的通用文案
         Assert.DoesNotContain("guardLoad(", ReadJs("pages", "prtg-guard.js"));
         var readiness = ReadJs("pages", "prtg-value-readiness.js");

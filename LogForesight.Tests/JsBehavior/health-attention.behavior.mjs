@@ -45,6 +45,18 @@ function overallEnv() {
 
 const reasonRows = host => find(host, n => n.tagName === 'LI');
 
+/** PRTG 快照卡：回傳畫面上每一行文字 */
+function snapshotLines(snapshot) {
+    const dom = installDom();
+    const host = document.createElement('div');
+    const docStub = { getElementById: id => (id === 'health-prtg-snapshot' ? host : null), createElement: t => document.createElement(t) };
+    const statusBadge = text => { const badge = dom.newElement('span'); badge.textContent = text; return badge; };
+    new Function('document', 'statusBadge', 'formatDateTime',
+        `${extractFunction(read('pages/health.js'), 'function renderPrtgSnapshotHealth(')}\nreturn renderPrtgSnapshotHealth;`)(
+        docStub, statusBadge, v => String(v))(snapshot);
+    return host.children.map(child => child.textContent);
+}
+
 // ── 導覽告示 ───────────────────────────────────────────────
 
 function bannerEnv({ capabilities, freshness = { stale: false }, attention = { status: 'ok', reasons: [] }, attentionFails = false }) {
@@ -143,6 +155,21 @@ const cases = {
         };
         assert.equal(run('#dispatch-readiness'), true);
         assert.equal(run(''), false);
+    },
+
+    // 逐小時明細是寫入筆數：資料不足時不能寫「58 / 58 個目標有可用值」，和上面的結論打架
+    snapshotHourLineSaysWrittenNotUsable() {
+        const hour = { hour: '01:00', targets: 58, availableValues: 58, writeFailures: 0 };
+        const lines = snapshotLines({
+            state: 'insufficient', warning: true, message: '連續兩個完整小時快照資料不足或寫入失敗。',
+            recentHours: [hour, { ...hour, hour: '02:00', availableValues: 116, writeFailures: 2 }, { ...hour, hour: '03:00', targets: -1, availableValues: 0 }]
+        });
+        assert.deepEqual(lines.slice(2), [
+            '01:00：快照寫入 58 筆，目標 58 個',
+            '02:00：快照寫入 116 筆，目標 58 個，寫入失敗 2 次',
+            '03:00：快照寫入 0 筆，目標數未知'
+        ]);
+        assert.ok(!lines.join('').includes('可用值'), lines.join('／'));
     },
 
     // 讀取失敗：頂端顯示錯誤（不在收合的卡片裡），不顯示正常、不展開任何卡片

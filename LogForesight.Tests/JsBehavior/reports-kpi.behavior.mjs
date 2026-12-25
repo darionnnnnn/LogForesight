@@ -141,7 +141,7 @@ function makeRank({ hosts = [], others = null, issues = [], issueOthers = null }
         const clearToolbar = () => { };
     `, '{ renderHostChart, renderIssueRankChart }', {
         data: { from: '2026-10-12', to: '2026-11-10', hostRanking: hosts, others, issueRanking: issues, issueOthers },
-        calls, charts, formatNumber, recordsUrl, categoryName: x => x, severityName: x => x, issueBaselineText: () => ''
+        calls, charts, formatNumber, recordsUrl, aiPlainText: String, categoryName: x => x, severityName: x => x, issueBaselineText: () => ''
     });
     inst.calls = calls;
     inst.line = id => dom.byId.get(id);

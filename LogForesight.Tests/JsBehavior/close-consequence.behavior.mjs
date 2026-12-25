@@ -454,6 +454,9 @@ const cases = {
         assert.equal(text(366), '請輸入 1～365 的天數', '上限外');
         assert.equal(text(Number('')), '請輸入 1～365 的天數', '自訂欄空白（Number("") 是 0）');
         assert.equal(text(2.5), '請輸入 1～365 的天數', '非整數');
+        assert.equal(text(7, addDays(7)), `靜音至 ${addDays(6)}（含今天共 7 天，比目前的靜音短）`, '目前靜音晚一天結束');
+        assert.equal(text(7, addDays(6)), `靜音至 ${addDays(6)}（含今天共 7 天）`, '同一天結束');
+        assert.equal(text(0, addDays(30)), '請輸入 1～365 的天數', '天數不合法時不談長短');
         assert.ok(/rangeHint\.textContent = muteRangeText\(/.test(source), '畫面要顯示它');
     },
     // 靜音對話框：代為結案附註的三態，以及設定請求回來前重複觸發只開一個
@@ -463,10 +466,10 @@ const cases = {
             const source = read('pages', 'issue-mute-modal.js');
             const fn = [
                 extract(source, 'function muteEndDate('), extract(source, 'function muteRangeText('), extract(source, 'function dateOnly('), extract(source, 'async function loadActiveOrders('),
-                extract(source, 'async function buildIssueMuteModal('),
+                extract(source, 'async function loadCurrentMute('), extract(source, 'async function buildIssueMuteModal('),
                 extractLine(source, 'export const openIssueMuteModal = ').replace(/^export /, '')
             ].join('\n');
-            const api = { get: async () => ({ total: 1, items: [{ counts: { active: 2 } }] }), put: async () => ({}) };
+            const api = { get: async url => (url === '/api/admin/issue-owners' ? [] : { total: 1, items: [{ counts: { active: 2 } }] }), put: async () => ({}) };
             const user = { capabilities: ['Assign', 'Handle'] };
             const run = new Function('api', 'getCurrentUser', 'hasCapability', 'getDisplaySettings', 'button', 'statusNote', 'showDetailModal', 'toast', 'withBusy',
                 'formatDateTime', 'toLocalDateString', 'mailNotifyText', 'exclusive', 'DURATION_OPTIONS', 'MIN_DAYS', 'MAX_DAYS', 'DEFAULT_CUSTOM_DAYS', 'reveal',

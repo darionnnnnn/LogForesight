@@ -35,6 +35,19 @@ internal static class NameFormat
         ids.Select(id => byId.TryGetValue(id, out var entity) ? nameSelector(entity) : $"(已刪除:{id})").ToList();
 
     /// <summary>
+    /// 負責人清單只擋「這次新加入」的停用使用者（主機負責人與問題負責人共用）：原本掛著的已停用者
+    /// 若也擋，改其他人時整筆會被拒，使用者無從下手。呼叫前要先以 <see cref="EnsureAllKnown{T}"/> 確認都存在。
+    /// </summary>
+    public static void EnsureNoNewInactive(
+        List<long> requestedIds, IEnumerable<long> currentIds, IReadOnlyDictionary<long, WebUser> users)
+    {
+        var newlyInactive = requestedIds.Except(currentIds).Where(id => !users[id].Active)
+            .Select(id => users[id].Account).ToList();
+        if (newlyInactive.Count > 0)
+            throw DomainException.Validation($"指定的使用者已停用：{Join(newlyInactive)}。");
+    }
+
+    /// <summary>
     /// 驗證 id 清單全部存在於 known 中，否則丟出驗證例外列出不存在的 id
     /// （4 處「SetXxx」寫入方法逐字相同的前置檢查：UserAdminService.SetUserGroups／
     /// HostAdminService.SetHostGroups／SetHostOwners／GroupAdminService.SetAccess）。

@@ -33,12 +33,13 @@ public static class HealthAttentionKeys
     public const string AiUnreachable = "aiUnreachable";
     public const string DispatchReadiness = "dispatchReadiness";
     public const string SiteDowntime = "siteDowntime";
+    public const string SecurityLog = "securityLog";
 
     public static readonly IReadOnlyList<string> All = new[]
     {
         Storage, SlowQueries, FirstSeen, Freshness, PrtgSnapshot, Memory, Crypto,
         Migration, PrtgFreshness, HostDayRecovery, LastRun, MailSuspended, Retention, PrtgSensorsEmpty, PrtgDevicesPurged,
-        CertificateTrust, OutboxDropped, AiUnreachable, DispatchReadiness, SiteDowntime
+        CertificateTrust, OutboxDropped, AiUnreachable, DispatchReadiness, SiteDowntime, SecurityLog
     };
 }
 
@@ -92,7 +93,7 @@ public sealed class HealthAttentionInput
 
     /// <summary>
     /// 派工就緒檢查不通過的項目說明（每項一句，來自 <see cref="DispatchReadinessService.Evaluate"/>）；
-    /// 全部通過、略過或沒有派工就緒服務（測試組裝）時為空。判定在就緒服務，這裡只負責併入整體狀態。
+    /// 全部通過、略過、該項不併入整體狀態（<c>AffectsHealth</c> 為 false）或沒有派工就緒服務（測試組裝）時為空。判定在就緒服務，這裡只負責併入整體狀態。
     /// </summary>
     public IReadOnlyList<string> DispatchReadinessFailures { get; init; } = Array.Empty<string>();
 
@@ -101,6 +102,9 @@ public sealed class HealthAttentionInput
 
     /// <summary>近 24 小時站台停機合計分鐘數（<see cref="SiteContinuity.DowntimeMinutes"/>）；沒有紀錄為 0</summary>
     public int SiteDowntimeMinutes24h { get; init; }
+
+    /// <summary>站台主機最近一個本機資料日讀不到 Security 記錄檔時的該日（<see cref="LocalSecurityLogCheck"/>）；讀得到或不適用為 null</summary>
+    public DateTime? SecurityLogUnreadableDate { get; init; }
 }
 
 /// <summary>
@@ -179,8 +183,8 @@ public static class HealthAttention
         }
         if (input.UnpinnedCertificateBypass.Count > 0)
             Add(HealthAttentionKeys.CertificateTrust,
-                $"{string.Join("、", input.UnpinnedCertificateBypass)}開了「忽略憑證錯誤」且沒有填信任的憑證指紋，任何憑證都會被接受；" +
-                $"請到{string.Join("、", input.UnpinnedCertificateBypass.Select(CertificateSettingLocation))}填入伺服器的憑證指紋。");
+                $"{string.Join("、", input.UnpinnedCertificateBypass)} 開了「忽略憑證錯誤」且沒有填信任的憑證指紋，任何憑證都會被接受；" +
+                $"請到 {string.Join("、", input.UnpinnedCertificateBypass.Select(CertificateSettingLocation))}填入伺服器的憑證指紋。");
         if (input.InvalidMailSchedules.Count > 0)
             Add(HealthAttentionKeys.MailSuspended, $"郵件設定的{string.Join("、", input.InvalidMailSchedules)}格式不合法，這些摘要不會寄出；請到郵件設定修正為 HH:mm。");
         if (input.RetentionFailure is { } retention)
@@ -209,6 +213,12 @@ public static class HealthAttention
 
         if (input.SiteDowntimeMinutes24h >= SiteContinuity.AlertMinutes)
             Add(HealthAttentionKeys.SiteDowntime, SiteContinuity.AlertText(input.SiteDowntimeMinutes24h));
+
+        if (input.SecurityLogUnreadableDate is { } unreadable)
+            Add(HealthAttentionKeys.SecurityLog,
+                $"站台主機讀不到 Security 記錄檔，登入與權限類事件沒有分析（最近一次 {unreadable.ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture)}）；" +
+                "請把執行站台的帳號加入「Event Log Readers」群組，並重新啟動站台服務（IIS 為應用程式集區）；下次分析讀得到後，這則提醒才會消失。" +
+                "不分析這台時，到排程設定關掉「分析本機主機」。");
 
         return reasons;
     }

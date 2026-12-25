@@ -78,6 +78,20 @@ public sealed class HealthPrtgSnapshotTests
         { ReasonCodes = reasonCodes ?? new Dictionary<string, int>() };
 
     [Fact]
+    public void F89_可用時健康卡文字帶出目標數與嘗試成功批數()
+    {
+        var result = HealthService.BuildPrtgSnapshotHealth(true, new[]
+        {
+            Hour(DateTime.Today.AddHours(-1), PrtgSnapshotHourState.Healthy,
+                targets: 58, availableValues: 58, attempts: 4, successes: 3)
+        });
+
+        Assert.Equal("healthy", result.State);
+        Assert.False(result.Warning);
+        Assert.Equal("最近完整小時 58 個目標都有可用值；快照嘗試 4 批、成功 3 批。", result.Message);
+    }
+
+    [Fact]
     public void 停用與無目標不形成系統警告()
     {
         var disabled = HealthService.BuildPrtgSnapshotHealth(false, Array.Empty<PrtgSnapshotHourDiagnostic>());
@@ -209,20 +223,19 @@ public sealed class HealthPrtgSnapshotTests
     }
 
     [Fact]
-    public void 寫入回報達標顯示未逐顆核實且不警告()
+    public void 寫入回報達標顯示可用且不警告()
     {
         var result = HealthService.BuildPrtgSnapshotHealth(true, new[]
         {
-            Hour(DateTime.Today.AddHours(-2), PrtgSnapshotHourState.ReportedWriteCountMetTarget,
+            Hour(DateTime.Today.AddHours(-2), PrtgSnapshotHourState.Healthy,
                 availableValues: 4),
-            Hour(DateTime.Today.AddHours(-1), PrtgSnapshotHourState.ReportedWriteCountMetTarget,
+            Hour(DateTime.Today.AddHours(-1), PrtgSnapshotHourState.Healthy,
                 availableValues: 5, targets: 4)
         });
 
-        Assert.Equal("reported-write-count-met-target", result.State);
+        Assert.Equal("healthy", result.State);
         Assert.False(result.Warning);
         Assert.Equal(0, result.ConsecutiveAnomalousHours);
-        Assert.Contains("回報寫入量達目標，逐顆覆蓋未證明", result.Message);
-        Assert.Contains("重試或覆寫", result.Message);
+        Assert.Contains("4 個目標都有可用值", result.Message);
     }
 }

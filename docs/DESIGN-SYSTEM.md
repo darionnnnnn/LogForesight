@@ -146,7 +146,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 |---|---|---|---|
 | 頁標題 | 2xl | 24 | `lf-topbar__title`、登入頁標題 |
 | 實體標題、結論標題 | xl | 20 | `lf-entity-head__title`、`lf-briefing__headline`、`.fs-4`、`.lead` |
-| 卡片標題 | lg | 18 | `lf-card__title`、`modal-title`、`lf-entity-head__title--context`、說明書章內小節（`lf-doc__heading`，不大於所在卡片的章名）、`.fs-5`、`h5` |
+| 卡片標題 | lg | 18 | `lf-card__title`、`modal-title`、`lf-entity-head__title--context`、說明書章內小節（`lf-doc__heading`，不大於所在卡片的章名）、風險日詳情的問題名稱（`lf-issue-cell__title`）、`.fs-5`、`h5` |
 | 內文、表格內容、控制項 | base | 16 | `body`、`td`、`.btn`、`.form-control`／`.form-select`（含 `-sm`）、`h6` |
 | 標籤、說明、表頭、膠囊、徽章、小按鈕 | sm | 14 | `lf-text-label`、`lf-text-meta`、`.form-label`、`.form-text`、`th`、`lf-chip`、`lf-badge`、`.btn-sm`、分段控制、側欄分組標題、`small` |
 | 最小字 | xs | 12 | 圖表座標與圖例、側欄計數徽章、月曆、舊 `.badge`；其他地方不用 |
@@ -252,15 +252,20 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   `role="alert"` 或 `aria-live`。紅框單獨出現不算完成。
 - modal 的送出類按鈕一律在頁尾、與「關閉」同列，順序為「關閉、次要、主要」，內文捲動時仍看得到；
   經 `showDetailModal` 的 `actions` 帶入（預設尺寸），送出表單的按鈕以 `form` 屬性關聯表單，Enter 送出照常。表單要先載入資料的彈窗，按鈕先以停用狀態放進頁尾。
+- 結果提示寫在 modal 內文最上方時（驗證、試算、版本衝突、只存成一部分），畫出來就用 `scrollToElement(提示, { block: 'center' })` 捲到看得見：按鈕在頁尾、內文多半已經往下捲，不捲的話按了像是沒有反應。
 - 有未送出內容的 modal，Esc／點遮罩／關閉鈕都要先確認；長文字輸入自動保留草稿（見 `core/note-editor.js`）。
   確認由 `core/modal-guard.js` 全站處理（`core/layout.js` 裝一次），頁面不自己接 `hide.bs.modal`：使用者在彈窗內輸入過才問，
-  在同一個視窗的頁尾問「尚未儲存，要放棄嗎？」並把焦點移到「繼續編輯」；程式呼叫 `hide()`（儲存成功）不攔。
+  在同一個視窗最下方問「尚未儲存，要放棄嗎？」並把焦點移到「繼續編輯」；程式呼叫 `hide()`（儲存成功）不攔。
+  詢問是自己的一列（`.modal-footer.lf-modal-guard`），這段期間頁面的頁尾只由樣式藏起來（`.lf-modal-asking`）、節點不動：視窗可以有好幾個頁尾，頁面在這段期間切換頁尾或按鈕也不受影響。
   按鈕式的選擇也算輸入：切換鈕帶 `aria-pressed`，按一下就改掉欄位內容的快捷鈕（或外層）標 `data-lf-edits`。
-  只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步時呼叫 `clearModalGuard(element)` 重新起算。
+  只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步，或整份換成伺服器的最新內容時，呼叫 `clearModalGuard(element)` 重新起算。
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
 - 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。
-- 按下後會消失的按鈕（「覆蓋」「捨棄」「復原」「放棄」），處理完把焦點移到還在的元素；等待中停用按鈕一律用 `withBusy`，要接著開視窗就先還原再開。少了這步，焦點掉到頁首，視窗裡按 Esc 沒有反應。
+  疊在另一個視窗上的視窗（例：確認框）開好之後，焦點不在裡面就放進去一次（同在 `core/layout.js`）：下層的焦點鎖會把焦點拉回下層的關閉鈕，Esc 與 Enter 就打到下層。
+- `confirmAction` 有三種答案：按確定是 `true`、按取消鈕是 `false`、其他方式關掉（Esc、點遮罩、右上角關閉鈕）是 `null`。
+  兩個選項都會做事的詢問（多筆新增遇到已存在的帳號、調回未處理時要不要刪除記憶），兩顆鈕都寫出會做什麼（`confirmText`、`cancelText`），收到 `null` 就整個不做、輸入保留。
+- 按下後會消失的按鈕（「覆蓋」「捨棄」「復原」「放棄」），處理完把焦點移到還在的元素；等待中停用按鈕一律用 `withBusy`（等待中也可以關掉的視窗，把視窗元素傳給第三個參數），要接著開視窗就先還原再開。少了這步，焦點掉到頁首，視窗裡按 Esc 沒有反應。
 - 網址 hash 對應頁籤（`bindTabs(..., { hash: true })`），深連結必須落在正確頁籤。
 
 **窄螢幕（處理人會在機房用手機看單）**
@@ -352,7 +357,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 ### 8.4 寬度策略與中斷點
 
 - **中斷點**只用 576／768／992／1200／1600，寫法 `min-width: N`、`max-width: N−0.02`。唯一例外 `max-width: 1799.98px`
-  是 KPI 收合時「全部卡片放得下」的內容寬度，不是版面級中斷點。`core/side-rail.js` 的 992（並排模式）與 CSS 同值；1600（預設展開）只在 `side-rail.js` 使用，樣式表沒有對應的 `@media`。卡片內頂層表格容器是尺寸容器（`container-type`），展開列內容依它限制在可視寬度內。
+  是 KPI 收合時「全部卡片放得下」的內容寬度，不是版面級中斷點。`core/side-rail.js` 的 992（並排模式）與 CSS 同值；1600（預設展開）只在 `side-rail.js` 使用，樣式表沒有對應的 `@media`。卡片內頂層表格容器（含 `lf-table-aligned` 裡的）是尺寸容器（`container-type`），展開列內容依它限制在可視寬度內（§8.4a）。
 - `--lf-content-max: 120rem`：單欄頁（設定、初始設定、系統健康）在 View 設 `ViewData["ContentWidth"] = "bounded"`，內容區不超過它、靠左；
   其餘頁面（清單、儀表板、報表、維護頁與詳情頁）隨視窗滿版（`ContentWidthGuardUiTests` 守門）。
 - `--lf-measure: 64em`：格線欄或表格欄內成段文字的行寬上限（風險日頁首四段、問題的白話說明與帳號摘要）。這些文字填滿所在欄，欄寬本身已限制行長，上限只防超寬螢幕；在欄內再套更窄的上限會出現「文字只占左邊一截、旁邊整片空白」。窄於 992px 的單欄版面，文字同樣填滿欄寬（平板約 700～900px 行寬）。量測情境「版面-詳情頁滿版-風險日」守住「填滿所在欄或到達上限」。說明書內文（`.lf-doc`）是單欄閱讀頁，另以 46em 限行寬。表格與技術值不套用。
@@ -370,7 +375,14 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - 表格內的單行省略說明（`.lf-issue-explanation`，限問題查詢的「問題」欄 `td.lf-issue-col`）寬度 0、至少撐滿儲存格，不參與欄寬計算——否則它的整段文字寬會成為欄的最小寬度，整張表縮不進來。
 - 同一列的欄位上緣對齊：欄位標籤旁的說明鈕以上下負邊距抵銷多出的高度（可點範圍仍 24px）；揭露鈕與按鈕、輸入框並排時取 `--lf-control-height-sm`。
 - 表格末列不畫底線（分界由卡片邊框提供）。「末列」是看得到的最後一列：選擇器用 `tr:nth-last-child(1 of :not(.d-none))`，`tr:last-child` 會命中收合中的明細列而留下兩條相鄰的線；列印時展開明細列的表格另外補回主列與明細的分界。卡片內容收合、只剩標頭時，標頭同樣不畫底線。
-- 表格寬到要橫向捲動時，容器右緣的內容以遮罩淡出（捲到底消失），文字提示只給輔助技術；不用畫在容器上的內陰影——儲存格有不透明底色，會把它整個蓋住。有固定末欄的表格不另加，固定欄左側的陰影就是分界。
+- 表格寬到要橫向捲動時，容器右緣的內容以遮罩淡出（捲到底消失），文字提示只給輔助技術；不用畫在容器上的內陰影——儲存格有不透明底色，會把它整個蓋住。有固定末欄的表格不另加，固定欄左側的陰影就是分界。淡出寬度是 `--lf-table-fade`（2rem）。
+- **展開列**（`tr.lf-row-detail`）的縮排、底色與分界寫在 `components.css` 一處，全站可展開的表格共用；頁面放進去的內容不自己加水平內距、底色或外框，左緣才會一致。
+  - 左緣對齊主列的文字：縮排是 `--lf-row-indent`＝首欄內距 `--lf-space-3`＋展開箭頭與間隔（`--lf-font-size-base` 的 1.4 倍）。
+  - 主列與它的展開區是一組，中間不畫線；展開區下緣畫 2px `--lf-gray-300`，和下一列分開（末列照例不畫）。底色 `--lf-gray-50`，上內距 `--lf-space-3`、下內距 `--lf-space-5`。
+  - 內容固定在可視寬度內，右側讓出 `--lf-table-fade`，不落在淡出裡。
+  - 展開區的小標比主列的名稱小（名稱 `lf-text-title`，小標 `lf-text-label`）：一樣大時分不出哪個是這一列、哪個是它底下的段落。
+  - 列印時主列與展開區之間保留 1px 細線（紙上沒有底色可以分辨），組與組之間同樣是 2px。
+- **技術值晶片**（`lf-chip lf-mono`，例如出現日）不在字中斷行，放不下就整顆換到下一列。
 
 **鍵值列**（`.lf-kv`，排程作業狀態卡）：標籤固定 6.5rem、值緊跟其後靠左，長值自然換行並以 `text-wrap: pretty` 避免最後一行只剩一個字；一個值由兩段組成時（時間＋對應數）每段包成 `.lf-kv__part`，換行時整段換。不用兩端對齊——寬螢幕上短值會離標籤好幾百 px。
 
@@ -389,6 +401,10 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 內文 | 處置參考的說明與清單 | 一般字級（base）、正文色；處置步驟有先後，用編號清單 |
 
 表格（登入失敗明細）與來源觀測維持 sm 的資料密度；來源觀測的欄位名用 `--lf-text-muted`、值用正文色，時間值用 `lf-text-data`。
+各區排在自動分欄的格線（`.lf-evidence`，每欄至少 25rem）：1280 寬、中字級要維持兩欄，下限設成 26rem 就只剩一欄。
+
+判斷層的問題名稱比小標大一級：`lf-text-title` 加 `lf-issue-cell__title`（`--lf-font-size-lg`、600）。同字級同粗細時，分不出哪一行是問題、哪一行是小標。
+要調就調這個類別，不改 `lf-text-title` 與 `.lf-guidance__label`，它們在別處也用。
 
 ### 8.5a Bootstrap 元件的外觀
 
@@ -439,6 +455,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 網址 hash 或資料字串進 CSS 選擇器 | `selectors.js` `currentHashId()`、`findByData(名稱, 值, root)`、`escapeSelectorValue(值)`：值經跳脫、找不到回 `null`、不擲例外 |
 | 文字排序 | `collation.js` `compareText(a, b)`（`Intl.Collator('zh-Hant', { numeric: true })`：中文依語系、"9" 排在 "10" 前）；`sortRows` 的字串欄位已使用 |
 | 狀態輪詢 | `async-guards.js` `pollWhile(fn, 間隔或 (ctx) => 間隔, { pauseWhenHidden, backoffMaxMs })`：間隔可依上一輪結果（`ctx.lastResult`、`ctx.failures`）重算；`pauseWhenHidden` 在背景分頁暫停、回前景立即補一次；`backoffMaxMs` 讓連續失敗時退避。導覽列的徽章、執行中告示、排程狀態、已耗時計時與精靈掃描進度都走它；頁面不手寫遞迴 `setTimeout` 或 `setInterval` 輪詢 |
+| 二次確認 | `ui.js` `confirmAction({ title, message, confirmText, cancelText, confirmVariant })` 回 `true`／`false`／`null`（確定／取消鈕／其他方式關掉），用法見 §6b |
 | 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
 | 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
@@ -457,7 +474,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 含不定長文字、需換行的標記 | `lf-badge--wrap`（`components.css`）：可換行、不超出儲存格，例：風險日詳情處理狀態欄的案件徽章 |
 
 表格內的勾選框（含可展開列第一欄）、換頁連結（滑過才有底線）、分頁鈕、排序表頭、關閉鈕、說明圖示鈕、`summary` 的點擊區都已在共用樣式處理。
-表格寬到要橫向捲動時，卡片內頂層表格的展開列內容固定在可視寬度內（尺寸容器＋sticky）。
+表格寬到要橫向捲動時，卡片內頂層表格的展開列內容固定在可視寬度內、不落在右緣淡出裡（尺寸容器＋sticky，§8.4a）。
 
 ### 8.8 標記與顏色訊號
 
@@ -485,7 +502,9 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   `ui-shots.mjs` 被逾時或中斷時會留下無頭 Edge 程序，累積後同樣讓行為案例在約 5 秒處逾時：跑測試前清掉命令列含 `--headless` 的 `msedge`（不要動使用者自己開的瀏覽器）。
   情境步驟 `evalAssert`（函式本體，回傳 null 通過、字串為失敗訊息）用來量六項指標以外的東西：圖示外框是否落在按鈕內、字高下限、欄數、是否需捲動。
   `hover`（選擇器或 null）以真實滑鼠事件移入，量滑過樣式；`key`（Enter、Escape、方向鍵、Tab、空白）對目前焦點送真實按鍵，量鍵盤操作；`type`（選擇器、文字）與 `select`（選擇器、值或顯示文字）填表，送出用 `click`，找不到元素或選項一律失敗；`tools/ui-global-asserts.json` 是每個情境都跑的全域斷言（載入後與步驟後各一次，失敗計入 assert 項），`--global`／`--no-global` 切換。
-  `click` 是程式觸發，不移動焦點也不算「使用者操作過」；要量焦點歸還，先送一次 `key` 再聚焦。量動態的情境標 `"motion": true`（不模擬減少動態、先當作操作過頁面），量進頁當下另加 `"untouched": true`；`media` 步驟切成列印樣式。
+  其中兩條守頁面高度：「文件不高過版面外框」（比 `.lf-layout` 高超過 1px 就紅，並指出最低的元素）與「絕對定位元素留在自己的捲動容器裡」。
+  `visually-hidden` 這類絕對定位的元素放進沒有定位的捲動容器，會照內容的位置把整份文件撐高，頁面下方多出一片空白；捲動容器要有定位（例：`.lf-table-wrap` 是 `position: relative`）。
+  `click` 是程式觸發，不移動焦點也不算「使用者操作過」；要量焦點歸還，先送一次 `key` 再聚焦。`type` 與在 `evalAssert` 裡填值也不算使用者輸入；要量關閉前的詢問（§6b），先聚焦欄位、再以 `key` 送一個空白。工具固定模擬「頁面有焦點」（`Emulation.setFocusEmulationEnabled`）：無頭瀏覽器的焦點狀態不固定，`focusin` 不觸發時焦點類情境會時好時壞。量動態的情境標 `"motion": true`（不模擬減少動態、先當作操作過頁面），量進頁當下另加 `"untouched": true`；`media` 步驟切成列印樣式。
   修畫面缺陷時先寫會紅的斷言、在未修正的建置上確認它紅，再修——六項量測抓不到「欄位起點不一致」「孤立元素」這類版面關係。
 - **截圖與量測** `tools/ui-shots.mjs --base <網址> --fixture <目錄>/ai [--matrix full|widths|quick|screens] [--height] [--only]`：
   溢出量測（`overflow`）除了比元素方框，也抓「方框在格子內、文字越過格子」——格線欄 `minmax(0, 1fr)` 內不斷行的長值屬於這一型。

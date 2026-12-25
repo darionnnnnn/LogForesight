@@ -96,6 +96,9 @@ public class SaveIssueOwnerRequest
     public int EventId { get; set; }
     public List<long> OwnerUserIds { get; set; } = new();
     public string? Note { get; set; }
+
+    /// <summary>true＝這次是「新增設定」：清單上已有這一筆（只有結論或靜音的也算）就拒絕。省略＝false（直接覆寫）</summary>
+    public bool IsNew { get; set; }
 }
 
 /// <summary>

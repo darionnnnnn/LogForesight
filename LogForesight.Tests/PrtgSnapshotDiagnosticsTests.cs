@@ -78,7 +78,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
         var rows = NewReader().ReadRecent(nextHour.AddHours(1), 2);
         Assert.Equal(4, rows[0].Attempts);
         Assert.Equal(4, rows[0].Successes);
-        Assert.Equal(PrtgSnapshotHourState.ReportedWriteCountMetTarget, rows[0].State);
+        Assert.Equal(PrtgSnapshotHourState.Healthy, rows[0].State);
         Assert.Equal(4, rows[0].AvailableValues);
         Assert.Equal(1, rows[1].Attempts);
         Assert.Equal(1, rows[1].Successes);
@@ -169,7 +169,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
     }
 
     [Fact]
-    public void 持久化計數達標且執行成功時回報未逐顆核實()
+    public void 持久化計數達標且執行成功時回報可用()
     {
         var hour = new DateTime(2026, 9, 23, 10, 0, 0);
         var store = NewStore();
@@ -181,7 +181,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
 
         var row = NewReader().ReadRecent(hour.AddHours(1), 1).Single();
         Assert.Equal(3, row.AvailableValues);
-        Assert.Equal(PrtgSnapshotHourState.ReportedWriteCountMetTarget, row.State);
+        Assert.Equal(PrtgSnapshotHourState.Healthy, row.State);
     }
 
     [Fact]
@@ -230,7 +230,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
     }
 
     [Fact]
-    public void 一百個目標的計數足量仍不證明逐顆覆蓋()
+    public void 一百個目標的計數足量即可用()
     {
         var hour = new DateTime(2026, 9, 23, 10, 0, 0);
         var store = NewStore();
@@ -247,7 +247,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
         Assert.Equal(4, row.Successes);
         Assert.Equal(100, row.Targets);
         Assert.Equal(100, row.AvailableValues);
-        Assert.Equal(PrtgSnapshotHourState.ReportedWriteCountMetTarget, row.State);
+        Assert.Equal(PrtgSnapshotHourState.Healthy, row.State);
     }
 
     [Fact]
@@ -263,7 +263,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
     }
 
     [Fact]
-    public void 大量無關感測器值不影響持久快照計數或宣稱健康()
+    public void 大量無關感測器值不影響持久快照計數()
     {
         var hour = new DateTime(2026, 9, 23, 10, 0, 0);
         var store = NewStore();
@@ -278,7 +278,7 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
 
         var row = NewReader().ReadRecent(hour.AddHours(1), 1).Single();
         Assert.Equal(1, row.AvailableValues);
-        Assert.Equal(PrtgSnapshotHourState.ReportedWriteCountMetTarget, row.State);
+        Assert.Equal(PrtgSnapshotHourState.Healthy, row.State);
     }
 
     [Fact]
@@ -401,8 +401,33 @@ public sealed class PrtgSnapshotDiagnosticsTests : IDisposable
 
         var diagnostics = service.Diagnostics.ReadRecent(hour.AddHours(2), 2);
         Assert.Equal(1, diagnostics.Single(row => row.Hour == hour).AvailableValues);
-        Assert.Equal(PrtgSnapshotHourState.ReportedWriteCountMetTarget, diagnostics.Single(row => row.Hour == hour).State);
+        Assert.Equal(PrtgSnapshotHourState.Healthy, diagnostics.Single(row => row.Hour == hour).State);
         Assert.Equal(PrtgSnapshotHourState.Unknown, diagnostics.Single(row => row.Hour == hour.AddHours(1)).State);
+    }
+
+    [Theory]
+    [InlineData(58, 58, 4, PrtgSnapshotHourState.Healthy)]
+    [InlineData(58, 58, 3, PrtgSnapshotHourState.Healthy)]
+    [InlineData(58, 58, 0, PrtgSnapshotHourState.Unknown)]
+    [InlineData(58, 57, 4, PrtgSnapshotHourState.Insufficient)]
+    [InlineData(57, 58, 4, PrtgSnapshotHourState.Unknown)]
+    public void F89_計數達標即可用_兩側各差一顆不是(int reported, int inDatabase, int successes, PrtgSnapshotHourState expected)
+    {
+        var hour = new DateTime(2026, 9, 23, 10, 0, 0);
+        var store = NewStore();
+        for (var i = 0; i < 4; i++)
+        {
+            store.Record(hour.AddMinutes(i * 15), "attempt", targets: 58);
+            if (i < successes) store.Record(hour.AddMinutes(i * 15), "success", targets: 58);
+        }
+        store.Record(hour.AddMinutes(59), "persisted", sampled: reported);
+        _backend.PrtgStore().MergeSampledValues(Enumerable.Range(1, inDatabase).Select(id =>
+            new PrtgValueRow { SensorObjid = id, PeriodStart = hour, Quality = "sampled", Coverage = 100 }).ToArray());
+
+        var row = NewReader().ReadRecent(hour.AddHours(1), 1).Single();
+
+        Assert.Equal(successes, row.Successes);
+        Assert.Equal(expected, row.State);
     }
 
     private PrtgSnapshotHostedService CreateSnapshotService()

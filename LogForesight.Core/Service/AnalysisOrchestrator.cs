@@ -1127,7 +1127,7 @@ public class AnalysisOrchestrator
                     }
                     else if (scanResult.SecurityAvailable == false)
                     {
-                        console.WriteLine("  ⚠ Security log 本次無法讀取（需系統管理員權限），入侵跡象相關偵測將標記為未檢查。");
+                        console.WriteLine("  ⚠ Security log 本次無法讀取（執行站台的帳號需加入「Event Log Readers」群組，並重新啟動站台服務，IIS 為應用程式集區），入侵跡象相關偵測將標記為未檢查。");
                     }
 
                     var missingChannels = scanResult.ChannelsMissing.Where(c => !c.Equals("Security", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1138,7 +1138,7 @@ public class AnalysisOrchestrator
                     var deniedChannels = scanResult.PlatformUnsupported ? new List<string>() : scanResult.ChannelsDenied.Where(c => !c.Equals("Security", StringComparison.OrdinalIgnoreCase)).ToList();
                     if (deniedChannels.Count > 0)
                     {
-                        console.WriteLine($"  ⚠ 下列頻道存取被拒（需系統管理員權限，屬偵測盲區）：{string.Join("、", deniedChannels)}");
+                        console.WriteLine($"  ⚠ 下列頻道存取被拒（執行站台的帳號需加入「Event Log Readers」群組，並重新啟動站台服務，IIS 為應用程式集區；屬偵測盲區）：{string.Join("、", deniedChannels)}");
                     }
                 }
 
@@ -1394,8 +1394,8 @@ public class AnalysisOrchestrator
             // ——單一告示讀取端（/api/run-activity、健診）的 LatestActivity() 因此會一路顯示
             // 這個凍結的舊值，外觀上與「卡住」無法區分。"netiq-done" 是 SchedulerRunState 認得
             // 的特殊 phase 字面值（與 "local" 一樣是兩邊約定的字串慣例，見 WebRunProgress／
-            // SchedulerRunState.ReportProgress），收到後會清空 netiq 的主／子進度欄位，讓
-            // LatestActivity() 的優先序自然落回還在推進的本機。
+            // SchedulerRunState.ReportProgress），收到後把 netiq 這一軌標成完成（保留最後的數字），
+            // LatestActivity() 跳過已完成的軌，接著顯示還在推進的本機。
             progress?.Report(RunPhases.NetiqDone, 0, 0);
         }
     }

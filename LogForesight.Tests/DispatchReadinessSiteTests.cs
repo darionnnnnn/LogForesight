@@ -45,13 +45,10 @@ public class DispatchReadinessSiteTests
         Assert.False(wizard["groups"].Done);
         Assert.False(wizard["dept-groups"].Done);
 
-        // 健康整體狀態：自動派工開關與排程啟用是可以刻意關閉的營運選擇，卡片照列不通過但不併入整體狀態；
-        // 只有「沒有可接單的派工池」併入，整體為 degraded
+        // 健康整體狀態：自動派工沒開時，開關本身、排程啟用與派工池相關項目都只在卡片上列出，不併入整體狀態
         var detail = site.Get<HealthService>().GetDetail();
-        Assert.Equal("degraded", detail.Status);
-        var reasons = detail.StatusReasons.Where(r => r.Key == HealthAttentionKeys.DispatchReadiness).ToList();
-        Assert.Single(reasons);
-        Assert.All(reasons, r => Assert.StartsWith("派工就緒：", r.Text));
+        Assert.Equal("ok", detail.Status);
+        Assert.DoesNotContain(detail.StatusReasons, r => r.Key == HealthAttentionKeys.DispatchReadiness);
         Assert.Equal(3, detail.DispatchReadiness!.FailedCount);
     }
 
@@ -85,6 +82,77 @@ public class DispatchReadinessSiteTests
         Assert.Equal(0, ready.FailedCount);
         Assert.False(ready.Items.Single(i => i.Id == "host-group-no-pool").Skipped);
         Assert.DoesNotContain(site.Get<HealthService>().GetDetail().StatusReasons, r => r.Key == HealthAttentionKeys.DispatchReadiness);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void F89_派工池相關項目只在自動派工開啟時進健康原因(bool autoDispatch)
+    {
+        using var site = new ScenarioSite();
+        site.Get<ISystemSettingsStore>().Update(s => s.AutoDispatchEnabled = autoDispatch);
+        var room = site.Get<IHostGroupStore>().Upsert(new HostGroup { GroupName = "機房" });
+        site.Get<IHostStore>().Upsert(new WebHost { HostName = "HOST-1", GroupIds = new List<long> { room.GroupId } });
+        site.Get<IHostStore>().Upsert(new WebHost { HostName = "HOST-LOOSE" });
+
+        var detail = site.Get<HealthService>().GetDetail();
+        var reasons = detail.StatusReasons.Where(r => r.Key == HealthAttentionKeys.DispatchReadiness).Select(r => r.Text).ToList();
+
+        var failed = detail.DispatchReadiness!.Items.Where(i => !i.Passed).Select(i => i.Id).ToList();
+        Assert.Contains("host-no-group", failed);
+        Assert.Contains("no-pool", failed);
+        Assert.True(reasons.Count == (autoDispatch ? 2 : 0), string.Join("｜", reasons) + "／不通過：" + string.Join(",", failed));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void F89_四個派工池項目跟著自動派工開關_管理員email不受影響(bool autoDispatch)
+    {
+        using var site = new ScenarioSite();
+        site.Get<ISystemSettingsStore>().Update(s => { s.AutoDispatchEnabled = autoDispatch; s.MailEnabled = true; });
+        // 派工池有人（沒有 email），機房群組有主機但沒授權給派工池：這兩項才會真的判定，不是略過
+        var pool = site.Get<IUserGroupStore>().Upsert(new UserGroup { GroupName = "維運池", Role = UserRole.User, Active = true, DispatchPool = true });
+        site.Get<IUserStore>().Upsert(new WebUser { Account = "handler", GroupIds = new List<long> { pool.GroupId } });
+        var room = site.Get<IHostGroupStore>().Upsert(new HostGroup { GroupName = "機房" });
+        site.Get<IHostStore>().Upsert(new WebHost { HostName = "HOST-1", GroupIds = new List<long> { room.GroupId } });
+
+        var items = site.Get<DispatchReadinessService>().Evaluate().Items.ToDictionary(i => i.Id);
+
+        foreach (var id in new[] { "host-no-group", "host-group-no-pool", "no-pool", "pool-no-email" })
+            Assert.True(items[id].AffectsHealth == autoDispatch, id);
+        foreach (var id in new[] { "host-group-no-pool", "pool-no-email" })
+            Assert.True(!items[id].Passed && !items[id].Skipped, id);
+        Assert.True(items["admin-no-email"].AffectsHealth);
+    }
+
+    [Fact]
+    public void F89_自動派工關閉但管理員沒有email_仍進健康原因()
+    {
+        using var site = new ScenarioSite();
+        site.Get<ISystemSettingsStore>().Update(s => { s.AutoDispatchEnabled = false; s.MailEnabled = true; });
+        var admin = site.Get<IUserGroupStore>().Upsert(new UserGroup { GroupName = "管理員", Role = UserRole.Admin, Active = true });
+        site.Get<IUserStore>().Upsert(new WebUser { Account = "boss", GroupIds = new List<long> { admin.GroupId } });
+
+        var reasons = site.Get<HealthService>().GetDetail().StatusReasons
+            .Where(r => r.Key == HealthAttentionKeys.DispatchReadiness).Select(r => r.Text).ToList();
+
+        var reason = Assert.Single(reasons);
+        Assert.Contains("email", reason);
+    }
+
+    [Fact]
+    public void F89_健康服務與執行總表都接上Security判定()
+    {
+        using var site = new ScenarioSite();
+        using var scope = site.Services.CreateScope();
+        static object? Field(object target) => target.GetType()
+            .GetField("_securityLog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(target);
+
+        var check = site.Get<LocalSecurityLogCheck>();
+
+        Assert.Same(check, Field(site.Get<HealthService>()));
+        Assert.Same(check, Field(scope.ServiceProvider.GetRequiredService<RunMonitorService>()));
     }
 
     [Fact]

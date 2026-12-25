@@ -7,7 +7,7 @@ namespace LogForesight.Core.Service;
 
 /// <summary>
 /// 把新式 <see cref="EventRecord"/>（EventLogReader）映射成 <see cref="EventLogEntryData"/>，
-/// **供新式 Operational 頻道（Defender/RDP）使用**——傳統三個日誌仍走 classic <see cref="System.Diagnostics.EventLog"/>
+/// **供新式 Operational 頻道（Defender/RDP）與 Security 的備援讀取使用**——傳統三個日誌平常走 classic <see cref="System.Diagnostics.EventLog"/>
 /// 以維持既有識別鍵（見 EventLogService.ClassicApiLogs）。純函數、無 I/O 副作用（<see cref="Map"/>
 /// 讀取 record 屬性但不觸碰外部狀態），拆出來是為了讓 Level/Keywords → EntryType 的對應能被單元測試
 /// 直接鎖住——這個對應決定 Operational 頻道事件在聚合鍵 (LogName, Source, EventId, EntryType) 與

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using LogForesight.Core.Analysis;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Models;
@@ -294,14 +295,17 @@ public class NetiqDiscoveryService
                 var hosts = g.Select(h =>
                 {
                     byName.TryGetValue(h.IpAddress, out var existing);
-                    var orphan = existing?.OrphanedFromSentinel;
+                    var merged = existing?.MergedInto != null;
+                    var orphan = merged ? null : existing?.OrphanedFromSentinel;
                     return new NetiqScanHostDto
                     {
                         HostName = h.HostName,
                         IpAddress = h.IpAddress,
-                        Exists = existing != null && orphan == null && existing.MergedInto == null,
+                        Exists = existing != null && orphan == null && !merged,
+                        Inactive = existing is { Active: false } && orphan == null && !merged,
                         OrphanOverlap = orphan != null,
-                        OrphanedFrom = orphan
+                        OrphanedFrom = orphan,
+                        Merged = merged
                     };
                 }).OrderBy(h => h.IpAddress, StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -333,17 +337,43 @@ public class NetiqDiscoveryService
         if (!_registry.Pending.TryGetValue(request.Token, out var scan))
             throw DomainException.Validation("掃描結果已逾期或不存在，請重新掃描。");
 
+        // 一批掃描結果只套用一次。回應在半路遺失時，瀏覽器會自動重送、使用者也會再按一次：
+        // 內容相同就回上一次的結果，畫面才接得下去（尤其是還沒送出的授權）；內容不同是想匯入別的，請他重新掃描
+        var body = JsonSerializer.Serialize(request);
+        lock (scan)
+        {
+            if (scan.Imported is { } done)
+            {
+                return done.Body == body
+                    ? done.Result
+                    : throw DomainException.Conflict("這批掃描結果已經匯入過，這次的修改沒有套用。要匯入其他主機，請重新掃描。");
+            }
+            var result = ApplyImport(request, scan);
+            // 先記住結果再寫紀錄：紀錄寫不進去時使用者會再按一次，要拿得到這次的結果；
+            // 重新套用的話剛新增的主機會變成既有主機，勾選的授權就沒有對象
+            scan.Imported = (body, result, DateTime.Now);
+            RecordImport(result);
+            return result;
+        }
+    }
+
+    private NetiqImportResultDto ApplyImport(NetiqImportRequest request, PendingScan scan)
+    {
         // 只接受掃描過的 IP（前端不能硬塞任意主機）
         var scannedIps = scan.Hosts.ToDictionary(h => h.IpAddress, StringComparer.OrdinalIgnoreCase);
+        // 已併入別台的主機一律忽略：它的紀錄歸在存活主機名下、不會被輪巡，重新啟用只會多一台顯示啟用卻沒有資料的主機
+        var mergedNames = _hosts.GetAll().Where(h => h.MergedInto != null)
+            .Select(h => h.HostName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var wanted = request.SelectedIps
-            .Where(ip => scannedIps.ContainsKey(ip))
+            .Where(ip => scannedIps.ContainsKey(ip) && !mergedNames.Contains(ip))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         if (wanted.Count == 0)
             throw DomainException.Validation("請至少勾選一台主機。");
 
-        var groupByIp = ResolveGroupAssignments(scan, request.GroupAssignments);
+        var groupByIp = ResolveGroupAssignments(wanted, request.GroupAssignments);
         // 探索掃描已經拿到真實機器名（docs/NETIQ-API-REFERENCE.md §3.4：網段範圍掃描投影 sn 欄位）——
         // 新主機匯入當下就能有名字，不用等夜間批次的 TouchNetiq 才回填。
         //
@@ -370,29 +400,10 @@ public class NetiqDiscoveryService
         var importedHosts = _hosts.GetAll().Where(h => wantedSet.Contains(h.HostName)).ToList();
         var groupCount = importedHosts.SelectMany(h => h.GroupIds).Distinct().Count();
         var ungroupedCount = importedHosts.Count(h => h.GroupIds.Count == 0);
-
-        // 用過即丟：token 對應的掃描快照已經落盤，同一個 token 不該被重複套用第二次
-        _registry.Pending.TryRemove(request.Token, out _);
-
-        _importLogs.Append(new ImportLogEntry
-        {
-            UserId = _currentUser.UserId > 0 ? _currentUser.UserId : null,
-            Account = _currentUser.Account,
-            Kind = "Netiq",
-            FileName = scan.ServerName,
-            AddedCount = outcome.Added,
-            UpdatedCount = outcome.Updated,
-            RevivedCount = outcome.Revived,
-            CreatedAt = DateTime.Now
-        });
-
-        _audit.Record(
-            action: AuditActions.NetiqImportApplied,
-            summary: $"從 NetIQ 匯入（Sentinel：{scan.ServerName}）：新增 {outcome.Added}、更新 {outcome.Updated}" +
-                     (outcome.Revived > 0 ? $"、復活 {outcome.Revived}" : ""),
-            targetKind: "netiq_import",
-            targetId: scan.ServerName,
-            detail: new { scan.ServerName, outcome.Added, outcome.Updated, outcome.Revived, HostCount = wanted.Count });
+        // 只含本次新增主機被放進的群組：復活與既有主機原有的群組不是這次指定的，不能拿去授權
+        var addedSet = new HashSet<string>(outcome.AddedHostNames, StringComparer.OrdinalIgnoreCase);
+        var assignedGroupIds = importedHosts.Where(h => addedSet.Contains(h.HostName))
+            .SelectMany(h => h.GroupIds).Distinct().ToList();
 
         return new NetiqImportResultDto
         {
@@ -403,31 +414,59 @@ public class NetiqDiscoveryService
             ImportedCount = importedHosts.Count,
             GroupCount = groupCount,
             UngroupedCount = ungroupedCount,
-            // 取落盤後這批主機實際所在的群組：復活與既有主機的群組不動，依請求推算會授權到它們不在的群組
-            AssignedGroupIds = importedHosts.SelectMany(h => h.GroupIds).Distinct().ToList()
+            AssignedGroupIds = assignedGroupIds,
+            AssignedGroupNames = assignedGroupIds.Select(id => _hostGroups.Get(id)?.GroupName).OfType<string>().ToList()
         };
+    }
+
+    private void RecordImport(NetiqImportResultDto result)
+    {
+        _importLogs.Append(new ImportLogEntry
+        {
+            UserId = _currentUser.UserId > 0 ? _currentUser.UserId : null,
+            Account = _currentUser.Account,
+            Kind = "Netiq",
+            FileName = result.ServerName,
+            AddedCount = result.Added,
+            UpdatedCount = result.Updated,
+            RevivedCount = result.Revived,
+            CreatedAt = DateTime.Now
+        });
+
+        _audit.Record(
+            action: AuditActions.NetiqImportApplied,
+            summary: $"從 NetIQ 匯入（Sentinel：{result.ServerName}）：新增 {result.Added}、更新 {result.Updated}" +
+                     (result.Revived > 0 ? $"、復活 {result.Revived}" : ""),
+            targetKind: "netiq_import",
+            targetId: result.ServerName,
+            detail: new { result.ServerName, result.Added, result.Updated, result.Revived, HostCount = result.ImportedCount });
     }
 
     /// <summary>
     /// 依網段指派解析出 IP → 群組 id（定案 8）。新群組在這裡就地建立（送出當下即建，
     /// 即使匯入本身之後失敗，空群組也無害，可於群組頁直接看到並沿用或刪除）。
-    /// 沒有指派清單時回傳空字典——Apply 端沒對到的 IP 視為未分組，維持 Phase 3 行為。
+    /// 勾選主機所在的每個網段都必須有一筆指派（不分組要明確送 skip）。
     /// </summary>
-    private Dictionary<string, long?> ResolveGroupAssignments(PendingScan scan, List<NetiqSubnetGroupAssignment> assignments)
+    private Dictionary<string, long?> ResolveGroupAssignments(List<string> wanted, List<NetiqSubnetGroupAssignment> assignments)
     {
         var result = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
-        if (assignments.Count == 0) return result;
-
-        var cidrByIp = scan.Hosts.ToDictionary(h => h.IpAddress, h => Slash24(h.IpAddress), StringComparer.OrdinalIgnoreCase);
+        var cidrByIp = wanted.ToDictionary(ip => ip, Slash24, StringComparer.OrdinalIgnoreCase);
 
         // 先驗全部再建立：任一網段指派不合整批拒絕，不留下半套新群組、也不讓主機靜默落成未分組
         foreach (var assignment in assignments)
         {
+            if (assignment.Mode is not ("skip" or "existing" or "new"))
+                throw DomainException.Validation($"網段 {assignment.Cidr} 的群組指派方式不合法。");
             if (assignment.Mode == "new" && string.IsNullOrWhiteSpace(assignment.NewGroupName))
                 throw DomainException.Validation($"網段 {assignment.Cidr} 選了「建立新群組」但沒有填群組名稱。");
             if (assignment.Mode == "existing" && (assignment.HostGroupId is not { } gid || _hostGroups.Get(gid) == null))
                 throw DomainException.Validation($"網段 {assignment.Cidr} 指定的既有群組不存在，請重新選擇。");
         }
+
+        var assigned = assignments.Select(a => a.Cidr).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = cidrByIp.Values.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).FirstOrDefault(c => !assigned.Contains(c));
+        if (missing != null)
+            throw DomainException.Validation($"網段 {missing} 沒有指定群組；不想分組請選「未分組」。");
 
         var groupIdByCidr = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
         foreach (var assignment in assignments)
@@ -477,7 +516,7 @@ public class NetiqDiscoveryService
     private void CleanupExpired()
     {
         var cutoff = DateTime.Now - ScanLifetime;
-        foreach (var entry in _registry.Pending.Where(p => p.Value.CreatedAt < cutoff).ToList())
+        foreach (var entry in _registry.Pending.Where(p => (p.Value.Imported?.At ?? p.Value.CreatedAt) < cutoff).ToList())
             _registry.Pending.TryRemove(entry.Key, out _);
 
         foreach (var entry in _registry.Jobs.Where(j => j.Value.Status != "running" && (j.Value.FinishedAt ?? j.Value.CreatedAt) < cutoff).ToList())
@@ -492,7 +531,11 @@ public class NetiqDiscoveryService
         public object JobsLock { get; } = new();
     }
 
-    internal record PendingScan(string ServerName, List<NetiqDiscoveredHost> Hosts, DateTime CreatedAt);
+    internal record PendingScan(string ServerName, List<NetiqDiscoveredHost> Hosts, DateTime CreatedAt)
+    {
+        /// <summary>匯入過的請求內容、結果與時間；重送相同內容時回同一份。期限改從匯入那一刻起算，挑主機花掉的時間不吃掉它</summary>
+        public (string Body, NetiqImportResultDto Result, DateTime At)? Imported { get; set; }
+    }
 
     /// <summary>
     /// NetIQ 背景掃描工作狀態。
