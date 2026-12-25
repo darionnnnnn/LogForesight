@@ -85,10 +85,9 @@ Builtin Linux 規則 Id：`builtin-linux-{類別}-{代表}`（如 `builtin-linux
 - **NetIQ 匯入精靈**：OS 預填來源是 **Sentinel 層級**（`Sentinel.Os`）——本環境 Windows／Linux
   的 NetIQ 已完全拆分成不同 Sentinel，同一台不混平台，因此判別的正確層級是 Sentinel 而非
   逐事件猜測；精靈依所選 Sentinel 的 Os 預填整批（可改，當混合環境的逃生門）。
-- **CSV 匯入**：選填 `os` 欄，缺值＝windows（相容既有檔）。
-- 四條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、CSV `os` 欄、掃描精靈）一律經
+- 三條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、掃描精靈）一律經
   `WebHost.NormalizeOs` 正規化（大小寫與空白不拘、不合法值擋下），儲存值恆為小寫。
-- NetIQ 單筆／批次登錄、掃描精靈與 CSV 的 OS 只套用在**本次新增**的主機——既有主機（含復活的孤兒）的 OS 一律不動，
+- NetIQ 單筆／批次登錄與掃描精靈的 OS 只套用在**本次新增**的主機——既有主機（含復活的孤兒）的 OS 一律不動，
   要改請到主機頁編輯。
 
 ## Web UI

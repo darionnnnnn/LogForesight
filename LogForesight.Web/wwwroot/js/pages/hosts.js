@@ -14,6 +14,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
+import { scrollToElement } from '../core/motion.js';
 import { clearModalGuard } from '../core/modal-guard.js';
 import { compareText } from '../core/collation.js';
 
@@ -710,6 +711,7 @@ form.addEventListener('submit', async event => {
                 const note = statusNote('warning', '主機已建立，但群組或負責人沒有存成功；請確認後再按一次儲存。');
                 note.classList.add('mb-3');
                 document.getElementById('host-save-note').replaceChildren(note);
+                scrollToElement(note, { block: 'center' });
             } else {
                 toast(`主機「${saved.hostName}」已建立，但群組或負責人沒有存成功；請從清單按「編輯」補上。`, 'warning');
             }

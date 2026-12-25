@@ -198,6 +198,18 @@ const cases = {
         assert.deepEqual(ctx.spy.puts[0].body, { grant: [20], revoke: [18] });
     },
 
+    // 沒填名稱：說明在內文最上方，焦點移到名稱欄，畫面才會捲過去
+    async missingNameFocusesTheField() {
+        const ctx = load({});
+        await ctx.load();
+        ctx.openModal('user', null);
+        ctx.el('#group-name').value = '';
+        await ctx.el('#group-form').listeners.submit[0]({ preventDefault() { } });
+        assert.equal(ctx.el('#group-form-status').textContent, '請輸入群組名稱');
+        assert.equal(document.activeElement, ctx.el('#group-name'));
+        assert.equal(ctx.spy.posts.length, 0);
+    },
+
     // 彈窗沒有差異：不送授權請求
     async modalWithoutDifferenceSendsNoAccessRequest() {
         const ctx = load({ granted: [18, 19], put: () => ({ grantedHostGroupIds: [] }) });

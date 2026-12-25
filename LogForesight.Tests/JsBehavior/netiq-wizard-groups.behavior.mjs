@@ -49,6 +49,7 @@ class El {
     get textContent() { return this._text + this.children.map(c => (typeof c === 'string' ? c : c.textContent)).join(''); }
     set textContent(v) { this._text = v; this.children = []; }
     get childElementCount() { return this.children.length; }
+    get childNodes() { return this._text ? [this._text] : [...this.children]; }
     get value() { return this._value; }
     set value(v) { this._value = String(v); }
     append(...n) { this.children.push(...n); }
@@ -60,7 +61,8 @@ class El {
     }
     replaceChildren(...n) { this._text = ''; this.children = n; }
     after() { }
-    closest() { return null; }   // 精靈裡沒有頁籤
+    /** 精靈裡沒有頁籤；換步驟時會問有焦點的東西是不是被藏起來了 */
+    closest(sel) { return sel === '.d-none' && this.classList.contains('d-none') ? this : null; }
     setAttribute() { }
     addEventListener(t, h) { (this.listeners[t] ??= []).push(h); }
     fire(t) { for (const h of this.listeners[t] ?? []) h(); }
@@ -112,7 +114,6 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         statusNote: (tone, text) => Object.assign(new El('div'), { tone, _text: text }),
         appUrl: p => `/sub${p}`,
         toast: (text, tone, _delay, options) => spy.toasts.push({ text, tone, ...(options?.link && { link: options.link.href }) }),
-        withBusy: () => () => { },
         reveal: motion.reveal,
         selectedWizardIps: () => selected,
         wizardScan: { token: 't', subnets: [subnet] },
@@ -130,15 +131,16 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         "const PREFILL_NOTE = '';", extract(assist, 'export function clearPrefill'), extract(assist, 'export function prefill'),
         'let accessGroupNames = new Map(); let wizardPane, wizardServer, currentJobId = null;',
         line('let importing'), line('const isNewHost'), line('let accessRequest'), line('let assignReady'), line('const assignRows'), line('let accessRendered'),
-        extract(ui, 'export async function guardLoad'), extract(ui, 'function retryNode'),
+        extract(ui, 'export async function guardLoad'), extract(ui, 'function retryNode'), extract(ui, 'export function withBusy('),
         ...['function setImporting', 'async function openWizard', 'function renderWizardPane', 'function wizardAdvanceToGroups',
-            'function wizardNote', 'function addedButUngrouped', 'function nextStepLink', 'function renderImportDone', 'async function wizardSubmitImport', 'function selectedAccessGroups',
+            'function focusWizard', 'function wizardNote', 'function addedButUngrouped', 'function nextStepLink', 'function renderImportDone', 'async function wizardSubmitImport', 'function selectedAccessGroups',
             'async function grantImportedGroups', 'function loadAccess', 'async function renderGroupAssignment', 'function renderAccessChecks',
             'function clearAssignmentError', 'function markAssignmentError', 'function collectGroupAssignments', 'function wizardHostRow', 'function updateSubnetSelectionHint'].map(d => extract(src, d)),
         `const onPrimary = ${between("wizardPrimaryButton.addEventListener('click', ", '\n    });')}\n};`,
         `const onHidden = ${between("modalEl.addEventListener('hidden.bs.modal', ", '\n    });')}\n};`,
         `return {
-            render: renderGroupAssignment, collect: collectGroupAssignments, submit: wizardSubmitImport,
+            render: renderGroupAssignment, collect: collectGroupAssignments,
+            submit: () => { wizardPrimaryButton.focus(); return wizardSubmitImport(); },   // 同瀏覽器：按下去的按鈕取得焦點
             open: openWizard, next: wizardAdvanceToGroups, setScan: scan => { wizardScan = scan; },
             back: () => { wizardPane = 'subnets'; renderWizardPane(); }, pane: () => wizardPane,
             press: detail => onPrimary({ detail }), closed: () => onHidden(), start: () => { wizardPane = 'subnets'; renderWizardPane(); }, hostRow: wizardHostRow
@@ -258,7 +260,9 @@ const cases = {
         page.select().value = 'new';
         page.nameInput().value = '我的群組';
         page.access()[1].checked = true;
+        page.backButton.focus();
         page.back();
+        assert.equal(El.active, page.modal, '「上一步」按了就藏起來，焦點留在視窗，按 Esc 才有反應');
         page.next();
         await settle();
         assert.equal(page.select().value, 'new');
@@ -309,6 +313,7 @@ const cases = {
         assert.equal(page.backButton.disabled, false);
         await page.submit();
         assert.equal(page.pane(), 'done');
+        assert.equal(El.active, page.primary, '沒有藏起來的按鈕不搶走焦點');
     },
     async lostAnswerDoesNotClaimFailure() {
         // 斷線、5xx、回應傳到一半（狀態碼 200）：伺服器可能已經匯完。同樣的內容再送一次，伺服器回上一次的結果，授權也接著做
@@ -372,11 +377,16 @@ const cases = {
         }
     },
     async doneLeavesOnlyOneCloseButton() {
-        const page = load();
+        const gate = deferred();
+        const page = load({ post: () => gate.promise });
         page.next();
         await settle();
-        await page.submit();
+        const sending = page.submit();
+        page.cancel.focus();   // 送出中用鍵盤走到「關閉」
+        gate.resolve();
+        await sending;
         assert.equal(page.pane(), 'done');
+        assert.equal(El.active, page.modal, '有焦點的「關閉」藏起來，焦點留在視窗');
         assert.equal(page.primary.textContent, '關閉');
         assert.equal(page.primary.disabled, false);
         assert.ok(page.cancel.classList.contains('d-none'), '「取消」藏起來');

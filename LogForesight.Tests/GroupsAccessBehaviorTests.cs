@@ -19,6 +19,7 @@ public class GroupsAccessBehaviorTests
     [InlineData("failureReloadsMatrixAndWarns")]
     [InlineData("columnHeaderShowsHostCountAndTitle")]
     [InlineData("modalSavesOnlyTheDifference")]
+    [InlineData("missingNameFocusesTheField")]
     [InlineData("modalWithoutDifferenceSendsNoAccessRequest")]
     [InlineData("modalUncheckAllRevokesWhatWasThere")]
     [InlineData("outOfOrderResponseDoesNotOverwriteNewerResult")]

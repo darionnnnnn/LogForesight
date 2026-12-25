@@ -127,6 +127,7 @@ public static class NetiqImportApplier
                     Tier = newHostTier,
                     DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName,
                     Active = true,
+                    CreatedAt = DateTime.Now,
                     GroupIds = groupId.HasValue ? new List<long> { groupId.Value } : new List<long>(),
                     OwnerUserIds = new List<long>()
                 });

@@ -12,7 +12,7 @@ import { formatDateTime } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { askWorkOrderChoice } from './availability-choice.js';
 import { createUserGroupSummary } from '../core/user-group-summary.js';
-import { reveal } from '../core/motion.js';
+import { reveal, scrollToElement } from '../core/motion.js';
 import { clearModalGuard } from '../core/modal-guard.js';
 
 const listContainer = document.getElementById('user-list');
@@ -383,13 +383,14 @@ function showConflict() {
         statusNote('warning', CONFLICT_TEXT),
         button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterConflict }));
     conflictBox.classList.remove('d-none');
+    scrollToElement(conflictBox, { block: 'center' });
 }
 
 /** 使用者按「重新載入」才換成伺服器的最新值（這時才會丟掉自己填的內容） */
 async function reloadAfterConflict(event) {
     const pressed = event.currentTarget;
     const userId = editingUser?.userId;
-    const restore = withBusy(pressed, '載入中');   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
+    const restore = withBusy(pressed, '載入中', modalElement);   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
     await guardLoad(listContainer, load);
     restore();
     // 沒讀到最新值：填的內容與這則提示都留著，可以再按一次。

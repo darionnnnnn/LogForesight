@@ -19,7 +19,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { reveal } from '../core/motion.js';
+import { reveal, scrollToElement } from '../core/motion.js';
 import { clearModalGuard } from '../core/modal-guard.js';
 import { attachRuleDraft } from './rule-draft.js';
 
@@ -1147,6 +1147,7 @@ function showRuleTrial(result) {
     }
     box.appendChild(list);
     container.appendChild(box);
+    scrollToElement(container, { block: 'center' });
 }
 
 const ruleTrialGuard = createSeqGuard();
@@ -1178,13 +1179,14 @@ function showRuleConflict() {
         statusNote('warning', RULE_CONFLICT_TEXT),
         button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterRuleConflict }));
     ruleConflictBox.classList.remove('d-none');
+    scrollToElement(ruleConflictBox, { block: 'center' });
 }
 
 /** 使用者按「重新載入」才換成伺服器的最新內容（這時才會丟掉自己填的內容） */
 async function reloadAfterRuleConflict(event) {
     const pressed = event.currentTarget;
     const ruleId = editingRule?.id;
-    const restore = withBusy(pressed, '載入中');   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
+    const restore = withBusy(pressed, '載入中', ruleModalElement);   // 再按一次會多讀一份，晚到的那份蓋掉剛改的內容
     await reload();
     restore();
     // 沒讀到最新內容：填的內容與這則提示都留著，可以再按一次。
@@ -1215,6 +1217,7 @@ function showValidation(result) {
     if (result.isValid && result.warnings.length === 0) {
         container.appendChild(validationNote('success', '通過驗證', []));
     }
+    scrollToElement(container, { block: 'center' });
 }
 
 /** 驗證結果：標題走 statusNote（語意色與 role 由共用元件決定），逐項說明列在下方 */

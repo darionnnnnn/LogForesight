@@ -213,6 +213,21 @@ public sealed class LocalSecurityLogCheckTests : IDisposable
         Assert.Equal(0, Summary(Day(2)).WarningCount);
     }
 
+    /// <summary>站台主機登錄為 NetIQ 來源時，總表那一格說的是 Sentinel 的取數結果，本機讀不讀得到不改它</summary>
+    [Fact]
+    public void 總表_站台主機登錄為NetIQ來源時不動()
+    {
+        var host = AddSite();
+        host.Source = "netiq";
+        _hosts.Upsert(host);
+        AddRecord(host, Day(2), available: false);
+
+        var cell = Cell(Day(2));
+        Assert.Equal("success", cell.Status);
+        Assert.Null(cell.StatusNote);
+        Assert.Equal(0, Summary(Day(2)).WarningCount);
+    }
+
     [Theory]
     [InlineData("本機分析停用")]
     [InlineData("主機停用")]

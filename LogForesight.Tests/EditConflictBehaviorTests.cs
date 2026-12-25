@@ -19,6 +19,7 @@ public class EditConflictBehaviorTests
     [InlineData("userConflictKeepsInputAndShowsPersistentNotice")]
     [InlineData("userOtherErrorToastsWithoutConflictNotice")]
     [InlineData("userReloadButtonRefreshesVersionAndClearsNotice")]
+    [InlineData("resultNoticeIsScrolledIntoView")]
     [InlineData("failedReloadKeepsInputAndNotice")]
     [InlineData("reloadReadsOnceWhilePending")]
     [InlineData("reloadAnswerIsDroppedOnceNoticeIsGone")]

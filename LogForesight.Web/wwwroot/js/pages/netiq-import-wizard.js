@@ -251,36 +251,37 @@ function bindWizardControls() {
     });
 }
 
-function renderScanProgress(jobId, stage, hostsFound) {
-    const container = document.getElementById('wizard-scan-result');
-    container.replaceChildren();
+/** 有焦點的按鈕要停用、換掉或藏起來時，焦點先放在視窗本身：掉到頁面上的話按 Esc 沒有反應 */
+function focusWizard() {
+    document.getElementById('netiq-wizard-modal').focus({ preventScroll: true });
+}
 
+/** 掃描中那一列只畫一次，回傳更新狀態文字的函式：每次輪詢都整列重畫，「取消中…」與鍵盤焦點會跟著不見 */
+function renderScanProgress(jobId) {
     const row = document.createElement('div');
     row.className = 'd-flex align-items-center justify-content-between p-3 border rounded bg-light';
 
     const statusWrap = document.createElement('div');
-    const stageText = stage || '掃描中';
-    renderSpinner(statusWrap, `${stageText}（已發現 ${hostsFound} 台）…`);
-
     const cancelBtn = button('取消掃描', { variant: 'outline-danger' });
     cancelBtn.addEventListener('click', async () => {
-        cancelBtn.disabled = true;
-        cancelBtn.textContent = '取消中…';
+        const done = withBusy(cancelBtn, '取消中…', document.getElementById('netiq-wizard-modal'));
         try {
             await api.post(`/api/admin/netiq/scan/${jobId}/cancel`);
         } catch {
-            // ApiError 由 api.js 顯示
+            done();   // 沒有取消成（原因由 api.js 顯示）：按鈕復原，可以再按
         }
     });
 
     row.append(statusWrap, cancelBtn);
-    container.appendChild(row);
+    document.getElementById('wizard-scan-result').replaceChildren(row);
+    return (stage, hostsFound) => renderSpinner(statusWrap, `${stage || '掃描中'}（已發現 ${hostsFound} 台）…`);
 }
 
 function startPolling(jobId, { resume = false } = {}) {
     stopPolling(false);
     currentJobId = jobId;
-    renderScanProgress(jobId, resume ? '接續先前的掃描…' : '主掃描中', 0);
+    const showProgress = renderScanProgress(jobId);
+    showProgress(resume ? '接續先前的掃描…' : '主掃描中', 0);
 
     // 連續失敗計數：單次暫時性錯誤（網路、5xx、逾時）不放棄，後端掃描仍在跑，丟掉 jobId 會讓使用者被鎖到工作結束
     let consecutiveFailures = 0;
@@ -293,7 +294,7 @@ function startPolling(jobId, { resume = false } = {}) {
             consecutiveFailures = 0;
 
             if (job.status === 'running') {
-                renderScanProgress(jobId, job.stage, job.hostsFound);
+                showProgress(job.stage, job.hostsFound);
                 return true;
             }
             if (job.status === 'completed') {
@@ -351,9 +352,6 @@ function setImporting(on) {
     const modalEl = document.getElementById('netiq-wizard-modal');
     if (on) modalEl.dataset.lfGuard = 'off';
     else delete modalEl.dataset.lfGuard;
-    // 停用的主按鈕留不住焦點：掉到頁面上的話按 Esc 沒有反應，先放在視窗本身；有結果時沒有移到別處就還給它
-    if (on) modalEl.focus({ preventScroll: true });
-    else if (document.activeElement === modalEl) wizardPrimaryButton.focus({ preventScroll: true });
 }
 
 async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrency = 1) {
@@ -460,6 +458,8 @@ function renderWizardPane() {
         wizardTitle.textContent = '匯入完成';
         wizardPrimaryButton.textContent = '關閉';
     }
+
+    if (document.activeElement?.closest('.d-none')) focusWizard();   // 這一步用不到的按鈕與欄位藏起來了（例如「上一步」）
 }
 
 /** 這次新增的主機全部沒有分組：只有 admin 看得到，要先加進主機群組，授權才有對象 */
@@ -518,7 +518,7 @@ async function wizardSubmitImport() {
     if (!groupAssignments) return;
     const userGroups = selectedAccessGroups();
 
-    const restore = withBusy(wizardPrimaryButton, '匯入中');
+    const restore = withBusy(wizardPrimaryButton, '匯入中', document.getElementById('netiq-wizard-modal'));
     setImporting(true);
     let result, access;
     try {
@@ -609,6 +609,7 @@ const isNewHost = host => !host.exists && !host.orphanOverlap && !host.merged;
 
 function renderSubnetSelection() {
     const container = document.getElementById('wizard-scan-result');
+    if (container.contains(document.activeElement)) focusWizard();   // 「取消掃描」接著被主機清單換掉
     container.replaceChildren();
 
     const total = document.createElement('div');
@@ -727,8 +728,7 @@ function loadAccess() {
 }
 
 async function renderGroupAssignment() {
-    // 剛按的「下一步」接著停用、「重試」接著被換掉：焦點先放在視窗本身，掉到頁面上的話按 Esc 沒有反應
-    document.getElementById('netiq-wizard-modal').focus({ preventScroll: true });
+    focusWizard();   // 剛按的「下一步」接著停用、「重試」接著被換掉
     const container = document.getElementById('wizard-group-assign');
     container.replaceChildren(wizardNote('載入群組清單中…'));
 

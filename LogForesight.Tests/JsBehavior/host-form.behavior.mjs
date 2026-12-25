@@ -18,6 +18,7 @@ const HOST = {
 const apiError = status => Object.assign(new Error('x'), { name: 'ApiError', status });
 
 async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {} } = {}) {
+    const scrolledTo = [];
     let gate = null;   // 懸著清單的讀取，由案例決定何時回來
     const env = loadPage('hosts.js', {
         get: async url => {
@@ -35,8 +36,10 @@ async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {} } = {}) 
             const wait = hold[kind];   // 懸著這一支（一次），由案例決定何時回來
             delete hold[kind];
             return wait ? wait.then(() => reply) : reply;
-        }
+        },
+        stubs: { scrollToElement: target => scrolledTo.push(target) }
     });
+    env.scrolledTo = scrolledTo;
     await settle();
     env.holdLoads = promise => { gate = promise; };
     env.loads = () => env.gets.filter(url => url === '/api/admin/host-groups').length;
@@ -128,6 +131,7 @@ const cases = {
         assert.equal(env.el('host-name').disabled, true, '名稱欄鎖住');
         assert.equal(env.el('host-modal-title').textContent, '編輯 NEW1');
         assert.ok(textOf(env.el('host-save-note')).includes('主機已建立，但群組或負責人沒有存成功；請確認後再按一次儲存。'));
+        assert.deepEqual(env.scrolledTo, env.el('host-save-note').children, '說明在內文最上方，要捲到看得見');
 
         env.sends.length = 0;
         await env.submit();

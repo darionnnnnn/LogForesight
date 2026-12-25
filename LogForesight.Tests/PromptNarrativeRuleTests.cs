@@ -103,6 +103,20 @@ public class PromptNarrativeRuleTests
         AssertFenced(ai.LastSystemPrompt!, ai.LastUserPrompt!, "evil");
     }
 
+    private static DashboardDto Dashboard(string hostName) => new()
+    {
+        From = "2026-07-01", To = "2026-07-02", HighRiskDays = 1,
+        HostRanking = new() { new DashboardHostDto { HostName = hostName, HighRiskDays = 1 } }
+    };
+
+    [Fact]
+    public async Task 今日焦點_主機名稱包在界線內_偽造界線不會逃出()
+    {
+        var ai = new FakeWebAi { Response = null };
+        await new AiInsightService(ai).TodayFocusAsync(Dashboard("evil" + Forged));
+        AssertFenced(ai.LastSystemPrompt!, ai.LastUserPrompt!, "evil");
+    }
+
     [Fact]
     public async Task 單點判讀_事件原文包在界線內_偽造界線不會逃出()
     {
@@ -122,10 +136,11 @@ public class PromptNarrativeRuleTests
         {
             await svc.SummarizeQueryAsync(Clusters("disk"), "salt");
             await svc.InterpretIssueAsync(Issue("x"), "SRV-A", "2026-07-27");
+            await svc.TodayFocusAsync(Dashboard("SRV-A"));
         }
 
-        Assert.Equal(keys[0], keys[2]);
-        Assert.Equal(keys[1], keys[3]);
+        Assert.Equal(6, keys.Count);
+        Assert.Equal(keys.Take(3), keys.Skip(3));
     }
 
     private sealed class PlainResult

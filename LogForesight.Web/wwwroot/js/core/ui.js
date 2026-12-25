@@ -2087,8 +2087,9 @@ export function kpiStrip(groups, { singleRow = false } = {}) {
 /**
  * 送出中的按鈕狀態：disable 防連點（§8.6-6）。寬度維持不變，旁邊的東西不會跟著跳：
  * 忙碌文字放不下時畫面上只留轉圈，文字仍在（報讀得到）。
+ * holder：按鈕所在的視窗，等待中也可以關掉時才傳。停用的按鈕留不住焦點，掉到頁面上的話按 Esc 沒有反應，所以先放在視窗本身。
  */
-export function withBusy(button, busyText) {
+export function withBusy(button, busyText, holder = null) {
     // 已在忙碌中再呼叫：不重複保存（否則保存到的是 spinner，還原後按鈕文字就不見了）
     if (button.dataset.lfBusy === '1') return () => {};
     button.dataset.lfBusy = '1';
@@ -2096,6 +2097,7 @@ export function withBusy(button, busyText) {
     // 保存原本的子節點（含文字節點）而不是 innerHTML 字串：還原時放回同一批節點，不經 HTML 解析
     const original = Array.from(button.childNodes);
     button.disabled = true;
+    if (hadFocus) holder?.focus({ preventScroll: true });
     if (busyText) {
         // DOM 組裝：busyText 走文字節點，不當 HTML 解析
         const spinner = document.createElement('span');
@@ -2116,9 +2118,9 @@ export function withBusy(button, busyText) {
         if (busyText) {
             button.replaceChildren(...original);
         }
-        // 停用的按鈕留不住焦點：使用者沒有移到別處就還給它，否則在視窗裡按 Esc 沒有反應。
+        // 使用者沒有移到別處就把焦點還給它，否則在視窗裡按 Esc 沒有反應。
         // 只還焦點、不捲動：等待中往下讀的人不能被拉回按鈕那裡
-        if (hadFocus && document.activeElement === document.body) button.focus({ preventScroll: true });
+        if (hadFocus && [document.body, holder].includes(document.activeElement)) button.focus({ preventScroll: true });
     };
 }
 

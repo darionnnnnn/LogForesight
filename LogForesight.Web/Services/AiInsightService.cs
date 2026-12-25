@@ -62,11 +62,11 @@ public class AiInsightService
         const string system =
             "你是資深維運分析師。以下是一段期間的風險彙總統計。請挑出最值得優先處理的最多三件事，" +
             "每件用一句不超過 40 字的白話說明，並可附一個下鑽篩選（categories 用英文類別、riskLevels 用 高/中/低）。" +
-            "只根據提供的統計，不要臆測。" + PromptGuidelines.Narrative +
+            "只根據提供的統計，不要臆測。" + PromptDataFence.SystemNotice + PromptGuidelines.Narrative +
             "只輸出 JSON：{\"items\":[{\"text\":\"...\",\"categories\":\"Storage\",\"riskLevels\":\"高,中\"}]}，" +
             "categories/riskLevels 可省略。沒有值得優先處理的事時輸出 {\"items\":[]}。第一個字元必須是 {。";
 
-        var result = await GenerateAsync<FocusResult>(cacheKey, system, input, beforeCall);
+        var result = await GenerateAsync<FocusResult>(cacheKey, system, FencedPrompt(string.Empty, input), beforeCall);
         if (result?.Items == null || result.Items.Count == 0) return null;
 
         var dto = new AiFocusDto();
@@ -102,7 +102,6 @@ public class AiInsightService
             foreach (var h in d.HostRanking.Take(5))
                 sb.AppendLine($"  - {h.HostName}：高風險 {h.HighRiskDays} 日、關聯訊號 {h.CorrelationDays} 日");
         }
-        sb.AppendLine(PromptGuidelines.LanguageReminder);
         return sb.ToString();
     }
 

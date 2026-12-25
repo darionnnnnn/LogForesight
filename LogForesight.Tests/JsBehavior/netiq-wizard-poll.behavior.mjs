@@ -11,19 +11,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pollWhile } from '../../LogForesight.Web/wwwroot/js/core/async-guards.js';
 import { installDom } from './mini-dom.mjs';
+import { loadButton } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const wizardPath = path.join(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'pages', 'netiq-import-wizard.js');
 const source = fs.readFileSync(wizardPath, 'utf8').replaceAll('\r\n', '\n');
 
-function extractFunction(declaration) {
-    const start = source.indexOf(declaration);
+function extractFunction(declaration, text = source) {
+    const start = text.indexOf(declaration);
     assert(start >= 0, `找不到 production 函式：${declaration}`);
-    const open = source.indexOf('{', source.indexOf(')', start));
+    const open = text.indexOf('{', text.indexOf(')', start));
     let depth = 0;
-    for (let i = open; i < source.length; i++) {
-        if (source[i] === '{') depth++;
-        else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+    for (let i = open; i < text.length; i++) {
+        if (text[i] === '{') depth++;
+        else if (text[i] === '}' && --depth === 0) return text.slice(start, i + 1);
     }
     throw new Error(`production 函式未閉合：${declaration}`);
 }
@@ -47,6 +48,22 @@ function makePicker() {
         picker, all
     };
 }
+/** 掃描中那一列與接著換上的主機清單：正式的函式與 withBusy，只換 api、狀態文字與清單下方的說明 */
+function makeProgressRow(post) {
+    const dom = installDom();
+    const [modal, area] = ['netiq-wizard-modal', 'wizard-scan-result'].map(id => dom.byId.set(id, dom.newElement('div')).get(id));
+    const ui = fs.readFileSync(path.join(path.dirname(wizardPath), '..', 'core', 'ui.js'), 'utf8').replaceAll('\r\n', '\n');
+    const page = new Function('api', 'button', 'renderSpinner',
+        `const wizardScan = { totalCount: 0, subnets: [] }, updateSubnetSelectionHint = () => {};
+        ${extractFunction('export function withBusy(', ui).replace(/^export /, '')}
+        ${extractFunction('function focusWizard')}
+        ${extractFunction('function renderScanProgress')}
+        ${extractFunction('function renderSubnetSelection')}
+        return { renderScanProgress, renderSubnetSelection };`)({ post }, loadButton(dom), (container, text) => { container.textContent = text; });
+    const show = page.renderScanProgress('job1');
+    const row = area.children[0];
+    return { modal, area, show, showHosts: page.renderSubnetSelection, row, status: row.children[0], cancel: row.children[1] };
+}
 const sentinel = (name, extra = {}) => ({ name, active: true, canDiscover: true, credentialState: 'ok', ...extra });
 
 class FakeApiError extends Error {
@@ -56,7 +73,7 @@ class FakeApiError extends Error {
 /** responses：依序回應；Error 實例代表擲出，物件代表回傳的工作 */
 function makeContext(responses) {
     const timers = [];
-    const state = { toasts: [], hidden: 0, rendered: 0, calls: 0, completed: 0 };
+    const state = { toasts: [], hidden: 0, rows: 0, calls: 0, completed: 0 };
     const api = {
         get: async () => {
             const next = responses[Math.min(state.calls++, responses.length - 1)];
@@ -84,13 +101,15 @@ function makeContext(responses) {
         (message, kind) => state.toasts.push({ message, kind }),
         pollWhile,
         { hide: () => { state.hidden++; } },
-        () => { state.rendered++; },
+        () => { state.rows++; return () => {}; },
         () => { state.completed++; });
     return { ...exported, state, timers, tick: async () => { const fn = timers.shift(); assert(fn, '沒有排定的下一次輪詢'); await fn(); } };
 }
 
 const running = { status: 'running', stage: '主掃描中', hostsFound: 1 };
 const transient = () => new FakeApiError('server_error', '系統發生未預期的錯誤', 502);
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
 
 const cases = {
     async 一次502後繼續輪詢() {
@@ -121,6 +140,36 @@ const cases = {
         for (let i = 0; i < 6; i++) await ctx.tick();
         assert.equal(ctx.state.hidden, 0, '失敗不連續達三次，不可關精靈');
         assert.equal(ctx.getJobId(), 'job1');
+        assert.equal(ctx.state.rows, 1, '掃描中那一列只畫一次，之後的輪詢只更新狀態文字');
+    },
+    // 每兩秒一次的狀態更新不換掉按鈕：換掉的話，鍵盤焦點掉到頁面上（按 Esc 沒有反應），「取消中…」也跟著不見
+    async progressKeepsTheCancelButton() {
+        const posts = [];
+        const p = makeProgressRow(async url => { posts.push(url); });
+        p.show('主掃描中', 0);
+        p.cancel.focus();
+        p.show('逐段掃描', 12);
+        assert.equal(p.status.textContent, '逐段掃描（已發現 12 台）…');
+        assert.equal(p.area.children[0].children[1], p.cancel, '更新進度不換按鈕');
+        assert.equal(document.activeElement, p.cancel);
+        p.cancel.click();
+        await settle();
+        assert.deepEqual(posts, ['/api/admin/netiq/scan/job1/cancel']);
+        assert.equal(document.activeElement, p.modal, '停用的按鈕留不住焦點，先放在視窗');
+        p.show('逐段掃描', 13);
+        assert.equal(p.cancel.disabled, true, '已經要求取消，等結果時不能再按');
+        assert.match(p.cancel.textContent, /取消中…/);
+    },
+    async failedCancelCanBePressedAgain() {
+        const p = makeProgressRow(async () => { throw new Error('x'); });
+        p.cancel.focus();
+        p.cancel.click();
+        await settle();
+        assert.equal(p.cancel.disabled, false);
+        assert.equal(p.cancel.textContent, '取消掃描');
+        assert.equal(document.activeElement, p.cancel, '沒有取消成，焦點還給按鈕');
+        p.showHosts();
+        assert.equal(document.activeElement, p.modal, '掃描完成換成主機清單，焦點留在視窗');
     },
     // 一個正常加一個解不開：下拉只有正常那個
     undecryptableSentinelIsNotListed() {

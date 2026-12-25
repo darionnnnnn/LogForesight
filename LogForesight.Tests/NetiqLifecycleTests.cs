@@ -506,6 +506,19 @@ public class NetiqDiscoveryServiceTests
         Assert.Equal(1, bumps);
     }
 
+    /// <summary>剛匯入、還沒分析過的主機有 24 小時寬限，不能一匯入就算「未回報」</summary>
+    [Fact]
+    public void 套用_新主機有建立時間_剛匯入不算未回報()
+    {
+        var sentinels = new FakeSentinelStore();
+        sentinels.Upsert(new Sentinel { Name = "S1" });
+        NetiqImportApplier.Apply("S1", new[] { "10.1.2.70" }, _hosts, sentinels);
+
+        var host = _hosts.FindByName("10.1.2.70")!;
+        Assert.False(HostAdminService.IsSilent(host, DateTime.Now));
+        Assert.True(HostAdminService.IsSilent(host, DateTime.Now.AddHours(25)));
+    }
+
     // ── 掃描匯入的 OS（docs/LINUX-RULES.md §3：只套用在本次新增的主機）──────
 
     [Fact]

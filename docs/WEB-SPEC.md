@@ -2513,7 +2513,9 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   「尚未於 NetIQ 維護頁新增任何 Sentinel」提示、批次登錄結果與批次取代群組警告走 `statusNote`。
   主機頁的狀態／群組／OS／PRTG 四組 chip 在窄螢幕換行，不撐出水平捲軸。
 - 主機：清單（名稱/IP/**OS**/Sentinel/負責人/群組/last_report_at/active）、編輯（role_desc/**os**/群組/負責人）、
-  新舊主機合併（自停用清單選取→確認→`merged_into` 墓碑）。
+  解除合併；新舊主機合併只有 `POST api/admin/hosts/merge`（寫 `merged_into` 墓碑），畫面上沒有入口。
+  **快速篩選 toolbar**：狀態單選 chip（本機/NetIQ/待歸屬/IP衝突/未回報/未分組/已停用）＋群組多選 chip，
+  排序改表頭點擊（名稱/來源/IP/OS/角色描述/最後回報，見 §8.6-2）。
 - **新增主機不覆蓋既有主機**：表單新增時 `POST api/admin/hosts` 帶 `isNew: true`，名稱（不分大小寫）已存在就回 400（`validation_failed`）、什麼都不寫；
   訊息依主機狀態說下一步：已併入別台→先解除合併，停用中→按「編輯」重新啟用，其他→按「編輯」修改。省略 `isNew` 時同名即更新。
   被拒絕時視窗與輸入保留，並重載清單（訊息叫人到清單找它）；儲存鈕不等重載完成就恢復。
@@ -2521,13 +2523,11 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   主機已建立、群組或負責人沒存成功時，同一個視窗轉成編輯這一台並常駐說明，再按一次儲存就補存；那時視窗已改開別台，則以通知說明是哪一台要補。
 - **已停用的負責人**：編輯主機與編輯問題設定都列出原本就掛著的停用者，標「（已停用）」、預設勾選，取消勾選才移除；新增時與其他停用者都不列。
   後端只擋「這次新加入」的停用者（`NameFormat.EnsureNoNewInactive`，單台主機與問題設定共用）；批次指派負責人則一律擋。
-  **快速篩選 toolbar**：狀態單選 chip（本機/NetIQ/待歸屬/IP衝突/未回報/未分組/已停用）＋群組多選 chip，
-  排序改表頭點擊（名稱/來源/IP/OS/角色描述/最後回報，見 §8.6-2）。
 - **作業系統欄位**（詳見 [LINUX-RULES.md](LINUX-RULES.md)「主機 OS 標記」段）：`WebHost.Os`（`windows` 預設／`linux`）
-  決定這台主機套用哪個平台的規則面。四條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、CSV `os` 欄、
+  決定這台主機套用哪個平台的規則面。三條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、
   掃描精靈）一律經 `WebHost.NormalizeOs` 正規化（大小寫與空白不拘、不合法值擋下），儲存值恆為小寫。
   清單加 OS 欄與單選 chip 篩選（`GET api/admin/hosts?os=`）。
-  **NetIQ 單筆／批次登錄、掃描精靈與 CSV 的 OS 只套用在本次新增的主機**——既有主機（含復活的孤兒）的 OS 一律不動，
+  **NetIQ 單筆／批次登錄與掃描精靈的 OS 只套用在本次新增的主機**——既有主機（含復活的孤兒）的 OS 一律不動，
   與群組指派同一原則：匯入不是隱性改設定，而改 OS 等於把既有主機的偵測面整個換掉。
 - **主機分級**：`WebHost.Tier`（`core`／`standard`（預設）／`test`，經
   `WebHost.NormalizeTier` 正規化，同 `NormalizeOs` 慣例）純人工分類，不影響規則面或批次
@@ -3134,7 +3134,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   - `aiFile`：**只餵給 AI 問答當知識庫**，不會出現在畫面上，也因此不經渲染器——
     可自由使用巢狀清單、多層標題與表格，內容可以寫得比使用者版詳細得多
     （欄位定義、門檻數字、狀態流轉、權限差異、常見誤解）。
-    不寫 LaTeX（`$\ge 5$` 這類），用 ≥、≤、× 等一般字元：問操作拿它當依據，等於示範模型這樣回答（`HelpContentServiceTests` 守門）。
+    寫法限制（例如不寫 LaTeX）見 [HELP-WRITING-GUIDE.md](HELP-WRITING-GUIDE.md) §5。
   - 兩者的單一匯合點在 `HelpChapter.ContentForAi`（`HelpContentService`）：
     有 `aiFile` 就用詳細版，沒有則 fallback 回使用者版。
     `GetManual()` 只塞 `Content`，**AI 版不會外洩到前端**；

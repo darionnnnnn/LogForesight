@@ -469,6 +469,7 @@ form.addEventListener('submit', async event => {
     formStatus.replaceChildren();
     if (!name) {
         formStatus.appendChild(statusNote('warning', '請輸入群組名稱'));
+        document.getElementById('group-name').focus();
         return;
     }
 
