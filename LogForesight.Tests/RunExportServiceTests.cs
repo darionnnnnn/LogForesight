@@ -189,7 +189,7 @@ public class RunExportServiceTests
             Assert.Equal(DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), rows[^1].G("date").GetString());
             Assert.Equal(DateTime.Today.ToString("yyyy-MM-dd"), rows[^1].G("runDate").GetString());
             Assert.Equal(BatchRun.PrtgOutcomePartial, rows[^1].G("prtgOutcome").GetString());
-            Assert.Equal(3, root.G("meta").G("schemaVersion").GetInt32());
+            Assert.Equal(4, root.G("meta").G("schemaVersion").GetInt32());
             var guideText = string.Join('\n', root.G("guide").L().Select(x => x.GetString()));
             Assert.Contains("dailyHealth 的 date 是「資料日」", guideText);
             Assert.DoesNotContain("D 對應 D-1", guideText);
@@ -391,6 +391,103 @@ public class RunExportServiceTests
         Assert.Equal("unknown", RunExportService.StageOf(null, y));
     }
 
+    // ===== 並行階段不猜歸屬 =====
+
+    private static BatchRun ParallelPhasesRun()
+    {
+        var y = RunExportHarness.Y;
+        RunPhaseRecord Phase(string key, int from, int to) =>
+            new(key, y.AddMinutes(from)) { FinishedAt = y.AddMinutes(to), Outcome = "success" };
+        return new BatchRun
+        {
+            StartedAt = y,
+            FinishedAt = y.AddMinutes(200),
+            // 刻意不照固定順序排列：輸出順序不得跟著寫入順序或開始時間走
+            Phases = new List<RunPhaseRecord>
+            {
+                Phase(RunTimingPhases.Prtg, 10, 100),
+                Phase(RunTimingPhases.Netiq, 20, 60),
+                Phase(RunTimingPhases.Local, 30, 40),
+                Phase(RunTimingPhases.PrtgSync, 25, 35)
+            }
+        };
+    }
+
+    [Theory]
+    [InlineData(22, "netiq+prtg")]          // 兩個頂層階段重疊
+    [InlineData(27, "netiq+prtg")]          // 重疊區間裡另有子階段，仍寫重疊的頂層階段
+    [InlineData(32, "local+netiq+prtg")]    // 三個重疊
+    [InlineData(15, "prtg")]                // 只落在一個
+    [InlineData(80, "prtg")]
+    [InlineData(20, "netiq+prtg")]          // 邊界：另一階段開始的那一刻
+    [InlineData(60, "netiq+prtg")]          // 邊界：另一階段結束的那一刻
+    [InlineData(61, "prtg")]
+    [InlineData(150, "unknown")]            // 都不在
+    public void 階段判定_多個頂層階段重疊時依固定順序相接(int minute, string expected)
+    {
+        Assert.Equal(expected, RunExportService.StageOf(ParallelPhasesRun(), RunExportHarness.Y.AddMinutes(minute)));
+    }
+
+    // ===== 每日列落在匯出期間內 =====
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(14)]
+    public void 每日列_處理日都在期間內_最舊一天有列_今天有趟時最後一列是今天(int days)
+    {
+        using var h = new RunExportHarness();
+        var oldest = DateTime.Today.AddDays(-days + 1);
+        h.AddRun("SRV-TODAY", DateTime.Today.AddMinutes(1));
+        if (days > 1) h.AddRun("SRV-OLD", oldest.AddHours(1));
+
+        var (root, _, doc) = h.Export(days);
+        using (doc)
+        {
+            var runDates = root.G("dailyHealth").L().Select(r => r.S("runDate")).ToList();
+            var from = root.G("meta").G("period").S("from");
+            Assert.Equal(oldest.ToString("yyyy-MM-dd"), from);
+            Assert.All(runDates, d => Assert.True(string.CompareOrdinal(d, from) >= 0, $"runDate {d} 早於期間起日 {from}"));
+            Assert.Equal(days, runDates.Count);
+            Assert.Equal(from, runDates[0]);
+            Assert.True(root.G("dailyHealth").L()[^1].G("isToday").GetBoolean());
+            Assert.Equal(4, root.G("meta").G("schemaVersion").GetInt32());
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(14)]
+    public void 每日列_今天沒有趟時少一列(int days)
+    {
+        using var h = new RunExportHarness();
+
+        var (root, _, doc) = h.Export(days);
+        using (doc)
+        {
+            var rows = root.G("dailyHealth").L();
+            Assert.Equal(days - 1, rows.Count);
+            var from = root.G("meta").G("period").S("from");
+            Assert.All(rows, r => Assert.True(string.CompareOrdinal(r.S("runDate"), from) >= 0));
+        }
+    }
+
+    /// <summary>判讀這份匯出的是人或 AI：結構變了，說明要跟著說清楚，也不能叫人去找不存在的按鈕</summary>
+    [Fact]
+    public void 匯出說明_寫出並行階段與執行秒數的讀法_不叫人到設定頁清空()
+    {
+        using var h = new RunExportHarness();
+        var (root, _, doc) = h.Export(1);
+        using (doc)
+        {
+            var guide = string.Join('\n', root.G("guide").L().Select(x => x.GetString()));
+            Assert.Contains("以 + 相接", guide);
+            Assert.Contains("重疊只算一次", guide);
+            Assert.DoesNotContain("設定頁清空", guide);
+        }
+    }
+
     // ===== C-4 不變式 / C-2 上限 =====
 
     [Fact]
@@ -499,7 +596,7 @@ public class RunExportServiceTests
             Assert.Empty(root.G("runStats").G("byJob").L());
             Assert.Empty(root.G("runStats").G("phases").L());
             Assert.Equal(0, root.G("runStats").G("totalRuns").GetInt32());
-            Assert.Equal(7, root.G("dailyHealth").L().Count);
+            Assert.Equal(6, root.G("dailyHealth").L().Count);   // 今天沒有趟：期間內只有 6 個處理日
             Assert.Equal(0, root.G("aiFormatAnomalies").G("caseCount").GetInt32());
             Assert.Empty(root.G("aiFormatAnomalies").G("cases").L());
             Assert.Equal(JsonValueKind.Null, root.G("aiFormatAnomalies").G("comparison").ValueKind);
@@ -1791,12 +1888,12 @@ public class RunExportServiceTests
     }
 
     [Fact]
-    public void B2_3_結構版本為3_guide有快照段落_新節不經遮罩也沒有代號()
+    public void B2_3_結構版本為4_guide有快照段落_新節不經遮罩也沒有代號()
     {
         using var h = new RunExportHarness();
         var (service, _) = SnapshotExport(h, prtgEnabled: true);
         using var doc = JsonDocument.Parse(service.Build(14, CancellationToken.None).Bytes);
-        Assert.Equal(3, doc.RootElement.G("meta").G("schemaVersion").GetInt32());
+        Assert.Equal(4, doc.RootElement.G("meta").G("schemaVersion").GetInt32());
         Assert.Contains(doc.RootElement.G("guide").L(), g => g.GetString()!.StartsWith("【PRTG 數值快照】prtgSnapshotHours"));
         var raw = doc.RootElement.G("prtgSnapshotHours").GetRawText();
         Assert.DoesNotMatch(new Regex(@"(host|user|ip|secret|domain|sentinel)-\d{3}"), raw);

@@ -45,6 +45,9 @@ public static class RunTimingPhases
     public static IReadOnlyDictionary<string, string> Labels { get; } =
         TopLevelLabels.Concat(SubLabels).ToDictionary(pair => pair.Key, pair => pair.Value);
 
+    /// <summary>頂層階段的固定順序（並行階段的診斷匯出依此相接）</summary>
+    public static IReadOnlyList<string> TopLevelKeys { get; } = TopLevelLabels.Keys.ToArray();
+
     public static bool IsTopLevel(string key) => TopLevelLabels.ContainsKey(key);
 
     public static string Label(string key) => Labels.TryGetValue(key, out var label) ? label : key;
