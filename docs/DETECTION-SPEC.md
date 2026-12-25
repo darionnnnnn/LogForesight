@@ -125,10 +125,10 @@ RDP 事件規則一律 Low（不參與風險判定、不觸發「首次出現」
 - **不作為關聯層的暴力破解錨點**（`CorrelationAnalyzer.IsBruteForceAnchor`）——
   【入侵鏈】【跨日入侵鏈】【破解得手】【暴力破解→RDP 得手】四個模式都排除它。
 - **趨勢層不重新升級**：Rising／Surge 分支不執行 `Escalate`、不設「重大」旗標，
-  告警文字改進 `SuppressedAlerts` 並加註「（疑似殘留憑證重試，不列入風險判定）」
+  告警文字寫進 `SuppressedTrendAlerts` 並加註「（疑似殘留憑證重試，不列入風險判定）」
   ——不這樣做的話，降級後的 Medium 簽章會被 Rising 升回 High 並產生告警，
   而 `ComputeRuleBasedRisk` 只要有任何趨勢告警就判中風險，降噪等於白做。
-- **慢速趨勢同樣降噪**：`SlowTrendAnalyzer` 對這類簽章的「慢速惡化」也改進 `SuppressedAlerts` 並加同一段註記。
+- **慢速趨勢同樣降噪**：`SlowTrendAnalyzer` 對這類簽章的「慢速惡化」也寫進 `SuppressedTrendAlerts` 並加同一段註記。
 - **安全稽核事件量突增排除殘留量**：分子扣掉已標殘留簽章的稽核筆數，
   **基準維持原始筆數不扣**（刻意的保守不對稱，只會少報不會多報）；
   有扣除時告警文字附註「（已排除疑似殘留憑證重試 N 筆）」。
@@ -184,7 +184,7 @@ classic API 讀得到時不走備援，因為 `EventLogReader` 取訊息文字�
 新頻道有 **3 天暖身期**（`ChannelCoverage.WarmupDays`）：上線首日所有簽章都是「首次出現」，暖身
 期內不產生 New/Rising 告警、不升級嚴重度，避免切換日的告警風暴；規則層與關聯層不受影響（Defender
 真驗出病毒照樣拉高風險）。掃描頻道可在 Web「系統管理 > 設定 > 分析參數」頁調整，以資料庫
-為唯一事實來源（`appsettings.json` 的 `Analysis.Channels` 已退役）。
+為唯一事實來源。
 
 ### 頻率趨勢比對的判定規則（`TrendAnalyzer`）
 

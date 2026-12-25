@@ -28,10 +28,10 @@
 
 沿用前期規劃已定案的決策（不再重述理由）：群組制授權（使用者群組↔主機群組多對多）、
 角色四種（user/dev/manager/admin，能力聯集）、負責人與處理人分離（僅 admin 可指派）、
-規則四層保護（builtin 可改可停可回復不可刪）、CSV 三檔匯入（預覽後 all-or-nothing 套用）、
+規則四層保護（builtin 可改可停可回復不可刪）、負責人 CSV 匯入（預覽後 all-or-nothing 套用）、
 全系統操作稽核（含登入登出）、儲存層單一介面（webdata 各 store 業務邏輯與後端無關，透過
-`EfJsonBlobStore`/`EfJsonLogStore` 走 SQL；**Jsonl 檔案後端已全面退役**，
-`Storage.Type` 收斂為 Sqlite／SqlServer 二選一，見 §10.4、§10.5）、不做自由文字搜尋。
+`EfJsonBlobStore`/`EfJsonLogStore` 走 SQL；`Storage.Type` 為 Sqlite／SqlServer 二選一，見 §10.5）、
+不做自由文字搜尋。
 
 ## 2. 系統全貌
 
@@ -64,8 +64,8 @@ flowchart LR
 |---|---|
 | **S** 單一職責 | Controller 只做「HTTP ↔ DTO 轉換與呼叫 Service」，不含業務邏輯；Service 只做業務規則，不碰 HttpContext；Repository 只做資料存取，不做授權判斷。稽核、授權、例外處理各自是獨立的 Filter/Middleware，不散落在各 Action 內 |
 | **O** 開放封閉 | 儲存後端以 `Storage.Type` 切換實作、不改呼叫端（Strategy + Factory）；驗證方式以 `IAuthenticationProvider` 抽換（Stub → AD/Windows）；新增角色能力只改 `RoleCapabilityMap` 一處 |
-| **L** 里氏替換 | Sqlite 與 SqlServer 實作必須通過**同一組合約測試**（DB-SPEC 一致性機制 #3），語意寫在介面註解，實作不得偏離——替換 provider 不允許行為差異（JSONL 曾是第三個受此規則約束的後端，已退役，見 §10.4） |
-| **I** 介面隔離 | 有測試假件依賴的儲存介面按聚合根拆分（`IUserStore`、`IKnownIssueRuleStore`…），不做一個巨型 `IRepository`；讀寫需求差異大的（分析紀錄）維持既有的 Reader/Writer 分離；單一實作且測試零引用的介面（如原 `IAuditLogStore`、`IBatchRunStore`）已於簡化重構移除，改直接依賴具體類別，不留只有一個實作的抽象層 |
+| **L** 里氏替換 | Sqlite 與 SqlServer 實作必須通過**同一組合約測試**（DB-SPEC 一致性機制 #3），語意寫在介面註解，實作不得偏離——替換 provider 不允許行為差異 |
+| **I** 介面隔離 | 有測試假件依賴的儲存介面按聚合根拆分（`IUserStore`、`IKnownIssueRuleStore`…），不做一個巨型 `IRepository`；讀寫需求差異大的（分析紀錄）維持既有的 Reader/Writer 分離；單一實作且測試不需要假件的（`AuditLogStore`、`BatchRunStore`…）直接依賴具體類別，不留只有一個實作的抽象層 |
 | **D** 依賴反轉 | Service 依賴抽象（保留下來的介面，或本身就穩定的具體類別）而非拼裝細節；`EfJsonBlobStore`/`EfJsonLogStore` 是儲存層唯一的底層實作，定義與實作都在 Core，依賴方向永遠指向抽象。Controller 與 Service 全部建構式注入 |
 
 **審查基準**：PR 審查時對照此表；違反任一條需在 PR 說明中給出理由。
@@ -144,7 +144,7 @@ LogForesight.Web/
 
 ```json
 {
-  "Storage": { "Type": "Sqlite", "DataRoot": "", "ConnectionString": "", "SqliteWal": true },  // Type: Sqlite | SqlServer（§10.5；Jsonl 已退役）；DataRoot 空＝Web 執行檔目錄
+  "Storage": { "Type": "Sqlite", "DataRoot": "", "ConnectionString": "", "SqliteWal": true },  // Type: Sqlite | SqlServer（§10.5）；DataRoot 空＝Web 執行檔目錄
   // PathBase 必須以單一 / 開頭且不含空白、?、#，或留空（IIS 子 Application 不要設）；TrustedProxies 每個元素只接受單一 IP（反向代理叢集逐台列出，不支援 CIDR）；
   // FrameOptions 空字串＝不送 X-Frame-Options；Csp 為 Off | ReportOnly | Enforce（不分大小寫），留空＝Development 用 ReportOnly、其餘環境用 Enforce（§6.5）
   "Server": { "PathBase": "", "TrustedProxies": [], "FrameOptions": "DENY", "Csp": "" },
@@ -190,9 +190,8 @@ LogForesight.Web/
   不合格直接 fail fast 拋例外，不讓站台帶病啟動——設定錯誤要顯性化。
 - **新增設定必須有消費端**：「有設定無行為」是本專案紅線（無消費端的 `Ui:DefaultPageSize` 即屬此類）。
   新增可調整項目時預設放 DB 設定頁，只有啟動前提才進 appsettings。
-- **`Storage.Type` 二選一**（`Sqlite` 為預設與主要測試方式，`Jsonl` 檔案後端已
-  全面退役、設成 `Jsonl` 啟動即報錯）：`Sqlite`（測試/開發用的單一 `.db` 檔真資料庫，不寫任何
-  JSON 檔，預設）／`SqlServer`（正式環境，2000 台量級）。**全部資料**（分析紀錄＋webdata）
+- **`Storage.Type` 二選一**（設成其他值啟動即報錯）：`Sqlite`（預設，測試/開發用的單一 `.db` 檔
+  真資料庫）／`SqlServer`（正式環境，2000 台量級）。**全部資料**（分析紀錄＋webdata）
   走資料庫。Web 的 `appsettings.Development.json` 同樣預設 `Type=Sqlite`（驗證與正式相同的
   SQL 語意）；正式部署改 `SqlServer`。
 - `ServerAdmin.PasswordHash`：**基礎 `appsettings.json` 內含「公開已知」的測試值**
@@ -551,10 +550,8 @@ ViewAll 角色不列——放進去只會讓人以為那些勾選有意義）。
 
 - 路由：`api/{resource}`，資源複數、動作用 HTTP 動詞表達；非 CRUD 動作用子路徑
   （`POST api/rules/{id}/restore`）。
-- **風險日的資源識別＝`{hostId}/{date}` 複合鍵**（如 `api/records/17/2026-07-19`）——
-  JSONL 後端的紀錄天然以（主機,日期）為鍵、**沒有代理數字 id**；SQL 的 `record_id`
-  只是內部主鍵，不暴露到 API。兩後端因此共用同一套路由與處理狀態關連鍵，
-  切換後端不改 URL（處理狀態/歷程在 JSONL 端同樣以 host+date 為鍵儲存）。
+- **風險日的資源識別＝`{hostId}/{date}` 複合鍵**（如 `api/records/17/2026-07-19`）：處理狀態與歷程
+  也以 host+date 為鍵；SQL 的 `record_id` 只是內部主鍵，不暴露到 API。
 - **回應信封**（所有 API 一致，前端只寫一次解析邏輯）：
 
 ```json
@@ -843,8 +840,8 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
    同一類別在所有圖表中同色。
 4. 可及性配套：折線/長條圖卡右上角提供「表格」切換鈕，以資料表格呈現同一份數據
    （色弱/精確讀值/複製需求一次滿足——資料本來就在前端，零後端成本）。占比類的資訊不用圓餅圖：
-   以橫向堆疊條加常駐的數字呈現（報表「處理進度」卡），不需要表格切換。**PNG 下載已移除**：需要圖檔的情境走既有
-   「列印 / 存成 PDF」，`attachToolbar` 不再提供 `toBase64Image()` 下載鈕。
+   以橫向堆疊條加常駐的數字呈現（報表「處理進度」卡），不需要表格切換。沒有 PNG 下載：需要圖檔時走
+   「列印 / 存成 PDF」。
    **重繪不得殘留**：`attachToolbar` 對同一容器重複呼叫時，先清除自己上次
    產生的按鈕與隱藏表格再建新的——不清的話每點一次期間快捷就多一顆「表格」鈕與一份表格。
    主機排行與問題排行**共用同一個工具列容器**，切換視角同樣不得殘留另一模式的產物。
@@ -886,12 +883,12 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
    排序下推 API（`sort`/`dir` 查詢參數）；本地清單頁（`users`／`rules`／`suppressions`／執行監控
    單日明細與異常彙總）用共用的 `sortRows()` 在瀏覽器內排序。與篩選同步 URL 查詢字串
    （篩選結果可以複製網址給同事）——彙總視角切換時排序重設，因為欄位命名空間不同（見 records.js）。
-3. 破壞性操作（刪除規則、套用匯入、合併主機）一律二次確認，確認框內**具體描述影響**
+3. 破壞性操作（刪除規則、套用匯入、解除合併）一律二次確認，確認框內**具體描述影響**
    （「將刪除規則 custom-xxx 及其 3 筆抑制設定」，不是「確定嗎？」）
 4. 表單錯誤顯示在欄位旁（Bootstrap validation style），API 錯誤 message 直接顯示，不轉譯。
    問題處理狀態的名稱、顏色、是否結案與說明欄規則只在 `core/handling-statuses.js` 定義一次，
    各頁的狀態清單由它衍生（`HandlingStatusCatalogUiTests` 守門值域與後端 `IssueHandlingStatuses` 一致）
-5. 空狀態要有指引（「尚無資料。請先於『CSV 匯入』建立使用者與主機」），不留白畫面
+5. 空狀態要有指引（主機頁：「尚無主機」加上怎麼建立的說明），不留白畫面
 6. 載入中一律有視覺回饋（表格 skeleton 列或 spinner），按鈕送出後 disable 防連點。
    **等待動畫只有三種出口，不要再長出第四種寫法**：
    整塊清單載入 → `ui.js renderLoading()`（骨架列）；按鈕忙碌 → `withBusy()`（按鈕內
@@ -2687,10 +2684,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   `[Range(1, NetiqOptions.MaxParallelServersLimit)]` 雙重把關，避免無上限地並行對多台
   Sentinel 開查詢造成 server 端負擔失控；既有存值超過上限時讀取自動夾住（不擋存檔，
   只在下次讀取時靜默收斂並記錄），不需要遷移。
-  批次 appsettings.json 不再有 `NetIq` 區段（已整段移除，含 `Servers` 種子——全新環境
-  直接在本頁新增 Sentinel，`SentinelSeeder` 已退役）。`SampleFetchMode`（範例訊息 Q2
-  查詢範圍），隨 Q2 取消一併退役（msg 已直接投影在 Q1 內，設定失去所有行為消費端，
-  「有設定無行為」紅線）。
+  appsettings.json 沒有 `NetIq` 區段：全新環境直接在本頁新增 Sentinel。
 - **詢問 AI 現場取數開關**（`ChatLiveFetchEnabled`，
   **預設關閉**）：與其餘節流參數同一個表單區塊，form-text 說明開啟後風險日詳情頁「詢問 AI」
   首輪會對 Sentinel 發即時查詢，請評估白天查詢負載（行為詳見 §9.3 詢問 AI 對話區塊一節）。
@@ -2726,7 +2720,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   - 只作用在新主機：沒有勾到新主機的網段寫「只有既有主機，群組不變」、不放選單，送出時帶 `skip`；一台新主機都沒勾時，作業系統、分級與授權都不顯示。
   - 授權矩陣（`GET api/admin/access`）同一次精靈只讀一次。網段列畫好之前主按鈕停用；讀取失敗顯示「載入失敗」與「重試」，主按鈕維持停用。
     來回切步驟保留已選的群組、已填的名稱與授權勾選，重新開精靈才清空；上一輪晚到的結果（不論成敗）不畫進重開的精靈。
-  - 「下一步」與「完成匯入」是同一顆按鈕，連按兩下只算一下。按鈕停用或被換掉時焦點放到視窗本身，按 Esc 才有反應。
+  - 「下一步」與「完成匯入」是同一顆按鈕，連按兩下只算一下。按鈕停用、換掉或藏起來時焦點放到視窗本身，按 Esc 才有反應。
 - **精靈送出與完成**：
   - 送出中「上一步」停用、「取消」改寫「關閉」。關閉不取消匯入，所以不問要不要放棄（這段時間視窗標 `data-lf-guard="off"`），
     關掉時以通知說明匯入還在進行；這時另開掃描會被擋下。
@@ -2875,7 +2869,7 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
   1b. **日風險等級顯示**：
       高／中／低三顆按鈕，「高」鎖定恆選（`SystemSettingsService.Update` 驗證，全隱藏會讓
       儀表板永遠空白）。未勾選等級的風險日**整筆**從查詢/統計消失——記錄層走
-      `RecordRepository` 的單一咽喉（`ApplyDayRiskVisibility`/`GetVisibleDayRiskLevels`）；
+      `RecordRepository` 的單一咽喉（`TryApplyDayRiskVisibility`/`GetVisibleDayRiskLevels`）；
       依問題視角繞過咽喉直接下推聚合，改由 `RecordListQueryService.ResolveVisibleDayRiskLevels()`
       把同一組值傳給 `Aggregate`／`LatestOccurrences` 當母體（§10），兩條路徑同一份設定，
       套用於 `Query`/`QueryPage`（即儀表板 KPI／主機排行／群組概況、報表 KPI／趨勢／排行、
@@ -2892,10 +2886,10 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
      `api-key` 標頭且主體不送 `model`（由 deployment 決定）。「算不算已設定」的必填欄位
      依提供者而異，`AiSettings.IsConfigured` 與 `WebAiService` 共用同一份判定
      （分開寫會漂移成「首頁說可用、實際建不出客戶端」）。**本頁是 AI
-     全部參數的唯一事實來源**——原 appsettings 的 `Ai` 區段整段退役，`TimeoutSeconds`/`RetryCount`/
+     全部參數的唯一事實來源**：`TimeoutSeconds`/`RetryCount`/
      `RetryDelaySeconds`/`JsonRetryCount`/`MaxTokens`/`DeepDiveMaxTokens`/兩個 penalty/
-     `AiExtraRequestFieldsJson`（JSON 物件文字，存檔驗證格式）移入本分頁的**進階參數折疊區**
-     （`<details>`，出廠值＝原 appsettings 值）。生效路徑：批次經 `RuntimeSettingsResolver.
+     `AiExtraRequestFieldsJson`（JSON 物件文字，存檔驗證格式）在本分頁的**進階參數折疊區**
+     （`<details>`）。生效路徑：批次經 `RuntimeSettingsResolver.
      ApplyAiAdvanced`（每次執行重讀）；Web 互動情境把進階參數指紋納入 `SettingsBoundClient`
      快照，存檔即重建客戶端。位址留空＝刻意停用 AI（無任何退路悄悄接手）。
   2b. **分析參數**：伺服器角色描述（`ServerDescription`，帶入 prompt）、
@@ -3587,11 +3581,9 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   設定覆寫，同 DebugDump 慣例）、「全部主機」範圍與 run-preview 不含本機、主機詳情頁對本機
   隱藏「指定主機更新」、指定本機主機更新回 400、執行總表本機空白日顯示「本機分析已停用」
   而非「未執行」（`RunMonitorService`＋`RunDaySummaryDto.LocalDisabledCount`）。出廠值是分析本機；設定從未存過（`updatedAt` 為空）且已有啟用中的 NetIQ 主機（`hasNetiqHosts`）時，
-  有維護權限的人看到的表單預設不勾並說明原因，存檔才生效。**Linux 主機比照 Windows
-  正式支援**：run-preview
-  台數為單一總數，不再拆分 `LinuxCount`／附加「暫不查詢」提示——Sentinel 搜尋已有 Linux
-  取數分支（依 `Os` 分流查詢與映射），Linux 主機和 Windows 主機走同一條
-  `pollableIds.Contains(id)` 判斷，範圍與立即執行皆不再排除 Linux。窗口 End 到點時排程引擎
+  有維護權限的人看到的表單預設不勾並說明原因，存檔才生效。**Linux 主機與 Windows 主機同樣取數**：
+  Sentinel 搜尋依 `Os` 分流查詢與映射，兩者走同一條 `pollableIds.Contains(id)` 判斷，
+  執行範圍、立即執行與 run-preview 的台數都含 Linux。窗口 End 到點時排程引擎
   對「排程觸發」的進行中執行發優雅停止（停在主機日邊界；手動觸發不受窗限不在此停）。
 - **手動執行佔用排程窗口時說出來**：手動觸發不受窗口 End 停止（§1.4.4），一趟大回填可以吃掉
   整段窗口，而排程輪詢遇到 `IsRunning` 就直接略過；少了這個訊號，畫面上只看得到「排程設了卻沒跑」。
@@ -3638,9 +3630,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   結束後被停止的顯示「■ 已停止」。
   進度欄位加在 `PrtgBackfillRunState` 自己身上，**不動它繼承的 `PrtgProbeRunState`**
   ——環境探測沒有自然分母，刻意不加進度。
-  **AI 補寫進度**：AI 判讀已與取數脫鉤（見 docs/DETECTION-SPEC.md「取數排程與 AI 服務」），
-  取數執行不再含 AI 段——原 `netiq-ai`／`netiq-backpressure` 子進度軌與 AI 統計欄位
-  （`AiQueued`/`AiCompleted`/`AiAbandoned`）已隨之移除。AI 補寫的進度改在排程作業頁的
+  **AI 補寫進度**：取數執行不含 AI（見 docs/DETECTION-SPEC.md「取數排程與 AI 服務」），補寫的進度在排程作業頁的
   「AI 分析狀態」卡（`/api/admin/schedule/ai-status`：執行狀態、已處理／目標件數、
   **待補積壓總數**、最後訊息），執行歷程以 `JobType=ai` 的 BatchRun 進執行紀錄逐筆視角。
   只有一行可顯示的讀取端（`/api/run-activity` 執行中告示、健康診斷 `AnalysisPhase`）：
@@ -3659,15 +3649,10 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   鎖擋撞號）因此不受影響——兩路共用同一個 `AnalysisRunContext` 執行個體是這裡安全的前提，
   不是巧合，未來異動不能讓任一路各自另建一份。連線池上限 `AnalysisMaxPoolSize` 再 +1，
   覆蓋本機迴圈現在會與 NetIQ 峰值並行度同時競爭連線的情境。
-  **NetIQ 完工訊號**：NetIQ 可能比本機早跑完（主機少、本機在
-  回補多天缺漏），而 `ProgressPhase` 只在整趟執行的 `TryBeginRun`/`EndRun` 清空——若 NetIQ
-  不主動清掉自己的欄位，單一告示讀取端（`/api/run-activity`、健康診斷）的
-  `LatestActivity()` 會一路顯示 netiq 跑完當下凍結的舊值，外觀上與「卡住」無法區分。
-  `RunNetiqAnalysisAsync` 收尾（`finally`，成功／失敗／取消皆會送）送一個特殊 phase
-  （`RunPhases.NetiqDone`）通知 `SchedulerRunState` 清空
-  netiq 的主／子進度欄位，讓 `LatestActivity()` 的優先序自然落回還在推進的本機；狀態卡的
-  NetIQ 雙進度條（依 `progressPhase`/`subProgressPhase` 是否為 truthy 決定顯示）也會正確地
-  一併消失，不是副作用。
+  **NetIQ 完工訊號**：NetIQ 可能比本機早跑完（主機少、本機在回補多天缺漏）。`RunNetiqAnalysisAsync` 收尾
+  （`finally`，成功／失敗／取消皆會送）送 `RunPhases.NetiqDone`，`SchedulerRunState` 把這一軌標成完成、
+  保留最後的數字：`LatestActivity()` 跳過已完成的軌，單一告示讀取端（`/api/run-activity`、健康診斷）
+  接著顯示還在推進的本機，不會停在 NetIQ 跑完當下的舊值；狀態卡的 NetIQ 進度條顯示「已完成」。
   **Pipeline 警告上收**：NetIQ 各 Sentinel 掃描
   過程累積的警告（涵蓋範圍不完整、頻道疑慮等）執行完成後彙整成一則里程碑，取前 2 則＋
   「…（完整清單見執行詳情）」，不必到單次執行詳情逐條翻找。
@@ -3712,8 +3697,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
     多次手動重跑各自一列。AI 分析排程的每次執行也寫一筆（`JobType=ai`，AiCalls/AiFailures
     為該輪完成／失敗件數）；主機×日視角的執行總表**排除** `JobType=ai`（那不是
     「哪台主機哪天跑了沒」的語意，混入會把執行主機當成幽靈主機列進總表）。狀態判定（success/failed/stopped/
-    running/stuck/warning）抽出 `ComputeStatus(BatchRun)` 供這裡與既有的 `BuildCell`
-    （總表逐主機明細用）共用，避免兩處各自維護一份判定邏輯。「檢視執行」按鈕重用既有的
+    running/stuck/warning）只在 `BatchRunStatus.Compute`，這裡與 `BuildCell`（總表逐主機明細）共用。「檢視執行」按鈕重用既有的
     執行詳情 modal。
   - 單次執行詳情（改 `showDetailModal`，統計＋逐條 log，等級篩選、exception 展開）。
 - **本機主機的「已回補」狀態**（§3）：立即執行回補會把缺漏日的分析紀錄補到
@@ -3855,8 +3839,8 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 
 ### 10.2 儲存介面（Core）
 
-**Jsonl 檔案後端已退役**，下表的「儲存 key」一律指 `lf_blobs`（整份 JSON
-文件，一列一 key）或 `lf_log_lines`（append-only，同 key 多列）裡的 `BlobKey`，不再有實體檔案；
+下表的「儲存 key」指 `lf_blobs`（整份 JSON 文件，一列一 key）或 `lf_log_lines`（append-only，
+同 key 多列）裡的 key；
 `StorageBackend` 是唯一路由點（key 名稱與寫入者見程式碼註解，本表為對照速查）。
 
 **處理狀態三份為真表**：
@@ -3876,7 +3860,7 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 | `IHostGroupStore` | blob `host_groups` | Web |
 | `IGroupAccessStore` | blob `group_access` | Web |
 | `ISentinelStore` | blob `sentinels`（NetIQ Sentinel 連線設定，密碼欄位存密文；CRUD UI 在 `/admin/netiq`） | Web |
-| `NetiqOptionsStore`（介面已於簡化重構移除，直接注入具體類別） | blob `netiq_options`（單一物件：Sentinel 查詢節流參數，`/admin/netiq` 維護，appsettings.json 不再提供） | Web |
+| `NetiqOptionsStore` | blob `netiq_options`（單一物件：Sentinel 查詢節流參數，`/admin/netiq` 維護） | Web |
 | `ISystemSettingsStore` | blob `system_settings`（單一物件：未處理計算等級／AI 位址＋金鑰／補充與留存天數／郵件通知 SMTP 設定＋密碼，`/admin/settings` 維護） | Web＋批次讀 |
 | `WorkOrderOutboxStore` | blob `work_order_outbox`（單一物件：交辦通知待寄項目，key 由種類、單號、收件人、入列時間 ticks 組成；入列時間為本地時間，上限 2 萬筆，超過時丟棄最舊的並記警告與健康狀態；寄送規則見 §9.4b「通知」） | Web＋批次（夜間派工入列） |
 | `MailNotifyStateStore` | blob `mail_notify_state`（單一物件：每日／每週摘要上次寄送日、高風險即時通知與執行摘要各自的已寄 host+date 去重集合（`UrgentSentKeys`／`SummarySentKeys`，皆隨 `RetentionDays` 清理）、收件人跨輪連續失敗次數（`RecipientFailureStreaks`，儲存郵件設定時整份清空）、管理者提醒的上次提醒日（`AdminReminderLastSent`）、上報信沒有收件人的單（`NoRecipientEscalations`，最多 200 筆）與最近一趟派不出去的問題（`LastUnassignable`）、先落庫再寄的即時通知意圖 `UrgentOutbox`、郵件貢獻帳本（已寄 `AcceptedMailContributionReceipts`、舊格式保留 `HeldLegacyMailContributionReceipts`，皆 45 天清理；寄送中預約 `MailContributionReservations`，`reserved` 逾 5 分鐘釋放、`attempted`／`unknown` 不自動釋放；三者合計上限 12,000 鍵，預約失敗時鍵已被佔用記 Info、滿載記 Warn）、交辦摘要各時刻最後寄出日 `WorkOrderDigestLastSentSlots`、資料過期警示旗標與日期） | Web |
@@ -3888,15 +3872,13 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 | `INoiseMarkStore` | blob `noise_marks`（已知雜訊記憶，主機＋簽章為鍵） | Web |
 | `IIssueOwnerStore` | blob `issue_owners`（`IssueProfile`：問題負責人＋機房結論＋靜音區間 `Mutes`，(Source,EventId) 為鍵、OrdinalIgnoreCase 去重；`/admin/issue-owners`「問題負責與靜音」頁維護；負責人、結論、靜音各入口以 `Update` 在同一互斥區塊內只改自己的欄位，`Upsert` 只用於整列覆寫） | Web |
 | `SetupWizardStateStore` | blob `setup_wizard_state`（單一物件：跳過的步驟 id 集合＋精靈入口隱藏旗標） | Web |
-| `PermissionChangeStore`（介面已於簡化重構移除） | **表 `lf_permission_changes`**（異動與確認狀態同一列，見 docs/DB-SPEC.md）。舊 log `perm_changes`／blob `perm_confirms` 僅為升級遷移來源，保留不刪 | 分析寫異動、Web 寫確認狀態（條件式原子更新） |
-| `PermissionSnapshotStore`（介面已於簡化重構移除） | blob `permission_snapshot` | 批次寫、批次讀，Web 不碰 |
+| `PermissionChangeStore` | **表 `lf_permission_changes`**（異動與確認狀態同一列，見 docs/DB-SPEC.md）。舊 log `perm_changes`／blob `perm_confirms` 僅為升級遷移來源，保留不刪 | 分析寫異動、Web 寫確認狀態（條件式原子更新） |
+| `PermissionSnapshotStore` | blob `permission_snapshot` | 批次寫、批次讀，Web 不碰 |
 | `IKnownIssueRuleStore` / `IRuleSeedStore` / `ISuppressionStore` | blob `rules`／`rule_seeds`／`suppressions` | Web＋批次 |
-| `BatchRunStore`（介面已於簡化重構移除） | log `batch_runs`、`batch_run_logs` | 批次 |
+| `BatchRunStore` | log `batch_runs`、`batch_run_logs` | 批次 |
 | `IImportLogStore` | log `import_logs`（CSV 與 NetIQ 掃描匯入共用同一份紀錄） | Web |
-| `AuditLogStore`（介面已於簡化重構移除） | log `audit` | Web |
-| `AiCacheStore`（介面已於簡化重構移除） | blob `ai_cache`（Web AI 加值輸出快取） | Web |
-
-已退役：`INetiqImportQueueStore`（匯入改即時落盤，不再有排入佇列的中間狀態）。
+| `AuditLogStore` | log `audit` | Web |
+| `AiCacheStore` | blob `ai_cache`（Web AI 加值輸出快取） | Web |
 
 ### 10.3 資料庫影響檢查
 
@@ -3918,56 +3900,49 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 （對照 `lf_record_handling.due_date` 與問題層級處理狀態判定；只在明細視角生效，見 §9.2 篩選支援矩陣），
 §8.4 下鑽表格的目標 URL 全部由既有參數加此二參數覆蓋。
 
-### 10.4 Jsonl 檔案後端退役與 blob 併發防線
+### 10.4 blob 併發防線
 
-**Jsonl 檔案後端已全面退役**：`Storage.Type` 收斂為
-Sqlite／SqlServer 二選一，設成 `Jsonl` 啟動即報錯；沒有服役中的 Jsonl 正式資料需要遷移，
-`--import-history` 匯入器確定不做。Jsonl 的「每個檔案單一主要寫入者＋`File.Replace` 原子替換」
-併發保護不再適用，改由下述樂觀鎖承擔：`EfJsonBlobStore.Mutate` 在
-SqlServer 預設隔離等級下「讀→改→寫」本身擋不住更新遺失（兩行程同讀舊值、後寫蓋先寫），
-SQLite 因資料庫級寫入鎖＋busy 重試無此問題，但正式環境走的正是 SqlServer。
+`EfJsonBlobStore.Mutate` 的「讀→改→寫」在 SqlServer 預設隔離等級下，本身擋不住更新遺失
+（兩行程同讀舊值、後寫蓋先寫）；SQLite 因資料庫級寫入鎖＋busy 重試沒有這個問題，但正式環境走的是 SqlServer。
 
 **對策**：`lf_blobs.UpdatedAt` 設為 EF `ConcurrencyToken`。帶著過期內容寫入的一方會被
 資料庫拒絕（`DbUpdateConcurrencyException`，屬 `DbUpdateException`）並交由 `EfJsonBlobStore.Mutate`
 既有的重試迴圈（最多 5 次、遞增退避）重新開交易讀最新值、重算、再寫一次——批次與 Web
 併發寫入同一份 webdata 文件時，不會有一方的變更被靜默蓋掉。CSV 匯入的 all-or-nothing
-現由 `Mutate` 的單一交易（`BeginTransaction`/`SaveChanges`/`Commit`）保證（不使用 temp 檔＋`File.Replace` 手法）。
+由 `Mutate` 的單一交易（`BeginTransaction`/`SaveChanges`/`Commit`）保證。
 
 （SqlServer provider 啟用 `EnableRetryOnFailure` 後，execution strategy
 與使用者自開交易不相容，`Mutate` 的交易段已包進 `CreateExecutionStrategy().Execute(...)`，
 且每次執行策略重試都用全新 `DbContext`——Sqlite 上是 no-op（`NonRetryingExecutionStrategy`），
 上述樂觀鎖重試語意不變。）
 
-### 10.5 SQL 後端（全資料走 SQL；Sqlite 為預設、Jsonl 已退役）
+### 10.5 SQL 後端（全資料走 SQL；Sqlite 為預設）
 
 `Storage.Type` **二選一**，`StorageBackend` 是唯一路由點，呼叫端（Program.cs／LogAnalysisService／Web DI）不需修改：
 
-- **`Sqlite`**（預設）：測試/開發用的單一 `.db` 檔真資料庫，不寫任何 JSON 檔——現為主要測試方式，
-  批次與 Web 的 `appsettings.json` 皆預設此值。
+- **`Sqlite`**（預設）：測試/開發用的單一 `.db` 檔真資料庫。
 - **`SqlServer`**：正式環境（2000 台量級）。
 
-（`Jsonl` 已全面退役，見 §10.4；`Storage.Type` 設成非 Sqlite/SqlServer 的值
-一律於啟動時報錯，不會靜默退回舊行為。）
+設成其他值一律於啟動時報錯，不會靜默退回預設。
 
 **全部資料走資料庫**：
 
 - **分析紀錄**：`lf_daily_records`（正規化列＋full-record JSON）＋`lf_top_issues`（跨主機篩選子列）。
-- **webdata 各 store** 透過兩個共用類別改走 DB，store 業務邏輯（續號、回填、查詢）**完全沒改**：
+- **webdata 各 store** 透過兩個共用類別走 DB，store 的業務邏輯（續號、回填、查詢）與後端無關：
   - `EfJsonBlobStore`（整份型 store → `lf_blobs`，一列一 key）
   - `EfJsonLogStore`（append-only store → `lf_log_lines`）
 - **provider 中立 LINQ**：SQLite in-memory 上跑同一組合約測試驗證兩後端語意逐位一致——正式是
   SQL Server、測試是 SQLite，同一份測試護航。合約基底：
   `AnalysisRecordStoreContractTests`（批次讀寫）、`AnalysisRecordQueryContractTests`（Web 查詢）、
   `AnalysisRecordStoreHostScopeContractTests`（ownerHost 歸戶）、`HostStoreContractTests`／
-  `UserStoreContractTests`（webdata）、`KnownIssueRuleStoreContractTests`／
+  `UserStoreContractTests`（webdata）、`KnownIssueRuleStoreTests`／
   `SuppressionStoreContractTests`／`RuleBootstrapperContractTests`
   （規則與抑制），另有 `EfWebdataStoreTests` 驗 blob/log 代表型往返。**新增 store 時，
-  SQLite 合約子類為必要項**（Jsonl 合約實作已隨檔案後端一併退役，見 §10.4）。
+  SQLite 合約測試為必要項**。
 - 表由程式首次啟動時 `EnsureCreated` 自動建立；對**既有** DB 的欄位/索引增補由 `SchemaUpgrader`
   （自製冪等 DDL，見 [DB-SPEC.md](DB-SPEC.md)「Schema 升級機制」）在 EnsureCreated
-  之後接手——不用 EF Migrations。批次與 Web 須設**相同的 `Storage.Type`**；
-  SQLite 模式共用 `{DataRoot}\Db\logforesight.db`（`ConnectionString` 留空時的預設落點，
-  子資料夾由 `StorageBackend` 自動建立），批次寫入的分析紀錄 Web 立刻讀得到。
+  之後接手——不用 EF Migrations。SQLite 的資料庫在 `{DataRoot}\Db\logforesight.db`
+  （`ConnectionString` 留空時的預設落點，子資料夾由 `StorageBackend` 自動建立）。
 - 每個 SQL 操作落 `[SQL]` NLog（條件/筆數/時間），供在可執行環境中透過 log 診斷。
 
 ### 10.9 執行模式與舊日重新分析
@@ -4087,9 +4062,8 @@ target 的 `Write` 依 scope 識別碼分派給對應的 recorder，**沒有識�
 
 ## 12. 測試策略
 
-- **合約測試**：每個新儲存介面一組合約測試基底（`AnalysisRecordStoreContractTests` 等），
-  各後端實作跑同一組案例確保語意逐位一致；Jsonl 檔案後端已退役，
-  SQL（`EfAnalysisRecordStoreContractTests`，SQLite 上跑）現為唯一且預設路線。
+- **合約測試**：每個新儲存介面一組合約測試（`AnalysisRecordStoreContractTests` 等），在 SQLite 上跑；
+  SQL Server 以 `ToQueryString` 驗證 provider 翻譯，不連線實機。
 - **Service 單元測試**：注入 in-memory store 假實作，覆蓋授權範圍過濾（user 看不到未授權主機——
   **每個查詢型 Service 至少一條此測試**）、指派/狀態變更的能力規則、CSV 預覽的錯誤判定、
   規則儲存驗證、稽核有寫入。

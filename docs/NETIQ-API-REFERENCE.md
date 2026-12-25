@@ -297,7 +297,7 @@ filter 內容子句／`sev` 門檻皆已定案並實作**（`SentinelFieldMap`�
   `RunSentinelQueryChecks` 測試）。
 - IP 篩選以批次子句組成（`repip:ip1 OR repip:ip2 OR …`）；10/50/100 個 IP 子句皆可正常查詢
   （耗時與子句數無明顯相關），批次大小為 `IpBatchSize`（50，Windows／Linux 共用）。
-- **只放行合法 IPv4**（`SentinelQueryBuilder.IsValidIpv4`：四段、每段 1–3 位數字且 0–255）：位址會原樣插進 Lucene，一個壞值（IPv6、簡寫、亂字串）會讓同批所有主機被 Sentinel 以 400 整批拒絕。
+- **只放行合法 IPv4**（`IpSyntax.IsStrictIpv4`：四段、每段 1–3 位數字且 0–255）：位址去掉前導零（`IpSyntax.CanonicalIpv4`）後直接插進 Lucene，一個壞值（IPv6、簡寫、亂字串）會讓同批所有主機被 Sentinel 以 400 整批拒絕。
   `BuildIpClause` 濾掉不合法者、全部不合法時擲 `ArgumentException`；pipeline 在計畫階段就把位址不是 IPv4 的主機排除，逐台警告「位址 X 不是 IPv4，未查詢」並標記未完整；
   作業系統標記不是 `windows`／`linux` 的主機同樣逐台警告、不查詢。這些主機不進進度分母，也不計入「已完成跳過」（那個計數的語意是已有分析紀錄）。
   Web 現場取數（詢問 AI）對單台查詢位址不是 IPv4 時回空查詢（視為查不到），不擲例外。

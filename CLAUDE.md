@@ -43,7 +43,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   GitHub CI 只在推送 `dev` 時跑（`.github/workflows/ci.yml`），開發分支沒有 CI 可看，以本機測試為準。
   併入順序：併 `dev` 並推送 → 看這次 CI 的結論 → 通過才刪除該 `feature/*` 分支；測試紅就在該分支修好再併一次。
   被取消且沒有執行任何步驟是 GitHub 配不到執行機，不是測試紅：重跑該工作，仍配不到時 macOS 以本機全量為準。
-- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **14,627 通過／19 略過**、macOS **14,611 通過／35 略過**，全量 Windows 約 14 分鐘、macOS 約 3～5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
+- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **14,634 通過／19 略過**、macOS **14,618 通過／35 略過**，全量 Windows 約 14 分鐘、macOS 約 3～5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
   歷次基線見 `docs/archive/README.md`。Windows 略過的 19 筆是 18 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
   `dotnet test --filter "FullyQualifiedName~HelpContentServiceTests|FullyQualifiedName~HelpWritingGuide"`（後者是說明書句長守門，名稱不含 HelpContent，漏掉就是超長句一路帶到全量）與 JSON／Markdown 結構校驗；
   不把定向結果當成整合基線。**改前端的段落**定向篩選至少要含 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`——

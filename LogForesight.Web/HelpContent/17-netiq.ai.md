@@ -5,16 +5,16 @@
 - **頁面路徑**：`/admin/netiq`。
 - **存取權限**：需要 `Maintain` 能力（`Capability.Maintain`，admin 角色具備）。
 - **後端端點**：
-  - Sentinel 列表：`GET /api/admin/sentinels`，對應 `SentinelAdminController.List`。
-  - Sentinel 儲存：`POST /api/admin/sentinels`，對應 `SentinelAdminController.Save`。
-  - Sentinel 啟用切換：`PUT /api/admin/sentinels/{id}/active`，對應 `SentinelAdminController.SetActive`。
-  - Sentinel 刪除：`DELETE /api/admin/sentinels/{id}`，對應 `SentinelAdminController.Delete`。
-  - Sentinel 測試連線：`POST /api/admin/sentinels/test-connection`，對應 `SentinelAdminController.TestConnection`；結果與缺欄位提示顯示在編輯視窗內。
-  - 節流參數讀取與儲存：`GET /api/admin/netiq/options`、`PUT /api/admin/netiq/options`，對應 `NetiqOptionsController` 與 `NetiqOptionsService`。
-  - 網段掃描：`POST /api/admin/netiq/scan`，對應 `NetiqImportController.Scan`。
-  - 匯入提交：`POST /api/admin/netiq/import`，對應 `NetiqImportController.Apply`。
+  - Sentinel 列表：`GET /api/admin/sentinels`。
+  - Sentinel 儲存：`POST /api/admin/sentinels`。
+  - Sentinel 啟用切換：`PUT /api/admin/sentinels/{id}/active`。
+  - Sentinel 刪除：`DELETE /api/admin/sentinels/{id}`。
+  - Sentinel 測試連線：`POST /api/admin/sentinels/test-connection`；結果與缺欄位提示顯示在編輯視窗內。
+  - 節流參數讀取與儲存：`GET /api/admin/netiq/options`、`PUT /api/admin/netiq/options`（`NetiqOptionsService`）。
+  - 網段掃描：`POST /api/admin/netiq/scan`。
+  - 匯入提交：`POST /api/admin/netiq/import`。
   - 匯入日誌：`GET /api/imports/logs`。
-  - 診斷啟動與狀態輪詢：`POST /api/admin/netiq/probe/start`、`GET /api/admin/netiq/probe/status`，對應 `NetiqProbeController` 與 `NetiqProbeService`。
+  - 診斷啟動與狀態輪詢：`POST /api/admin/netiq/probe/start`、`GET /api/admin/netiq/probe/status`（`NetiqProbeService`）。
 
 ## 頁籤一【設定（config）】詳細規範
 

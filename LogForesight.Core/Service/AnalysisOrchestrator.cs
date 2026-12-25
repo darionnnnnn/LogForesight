@@ -1394,8 +1394,8 @@ public class AnalysisOrchestrator
             // ——單一告示讀取端（/api/run-activity、健診）的 LatestActivity() 因此會一路顯示
             // 這個凍結的舊值，外觀上與「卡住」無法區分。"netiq-done" 是 SchedulerRunState 認得
             // 的特殊 phase 字面值（與 "local" 一樣是兩邊約定的字串慣例，見 WebRunProgress／
-            // SchedulerRunState.ReportProgress），收到後會清空 netiq 的主／子進度欄位，讓
-            // LatestActivity() 的優先序自然落回還在推進的本機。
+            // SchedulerRunState.ReportProgress），收到後把 netiq 這一軌標成完成（保留最後的數字），
+            // LatestActivity() 跳過已完成的軌，接著顯示還在推進的本機。
             progress?.Report(RunPhases.NetiqDone, 0, 0);
         }
     }

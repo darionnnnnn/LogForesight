@@ -24,7 +24,7 @@
 - **實體模型**：`IssueProfile`（由 `IIssueOwnerStore` 持久化儲存）。
 - **唯一複合鍵**：`(SourceName, EventId)`。
   - **Windows 問題**：`SourceName` ＋ 正整數 `EventId`。顯示格式為 `{SourceName} ({EventId})`，例如 `disk (7)`、`DCOM (10016)`。
-  - **Linux 問題**：`EventId` 恆為 `0`。顯示格式由 `FormatDisplayLabel` 格式化為純來源名稱 `{SourceName}`，絕不顯示無意義的 `(0)`。
+  - **Linux 問題**：`EventId` 恆為 `0`。顯示來源名稱，有對應規則時加規則名稱（`IssueNames.ForRules`），絕不顯示無意義的 `(0)`。
 - **儲存欄位**：
   - `SourceName`（字串，必填，忽略大小寫）。
   - `EventId`（整數，≥ 0）。

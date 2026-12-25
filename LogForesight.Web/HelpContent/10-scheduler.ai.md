@@ -7,7 +7,7 @@
 - **存取權限**：`DevMonitor` 或 `Maintain` 任一即可進入。排程設定與手動觸發屬 `Maintain`，執行紀錄唯讀屬 `DevMonitor`；僅 `DevMonitor` 者在「排程設定」頁籤看得到目前設定，欄位唯讀（按鈕隱藏），頁籤上有說明列。
 - **後端端點**：
   - 狀態輪詢：`GET /api/admin/schedule/status`，回傳當前執行狀態（`SchedulerRunState`）。
-  - 手動觸發：`POST /api/admin/schedule/run`，觸發立即執行（`SchedulerService.TriggerNow`）。
+  - 手動觸發：`POST /api/admin/schedule/run`，觸發立即執行（`ScheduleController.Run`）。
   - 中止執行：`POST /api/admin/schedule/cancel`，發出取消訊號中斷進行中的執行。
   - 執行紀錄：`GET /api/runs/list`（清單）、`GET /api/runs/summary`（執行總表）、`GET /api/runs/errors`（異常彙總，`minLevel=error|warn`）、`GET /api/runs/export`（診斷匯出）、`GET /api/runs/{runId}`（單筆明細）。
   - 診斷匯出：只有具 `ViewAll` 的角色可用（Dev、Admin），serverAdmin 看不到按鈕且 API 回 403。內容是收斂後的訊號組、異常趟、階段統計、每日狀態、設定背景與 AI 回覆格式異常案例，一律去識別化；代號只在單一檔案內有效，沒有對照表，可用保留的 `runId` 與時間回頁面核對。遮不乾淨時回 `export_deidentification_failed`，不給檔案。事件文字無法保證完全遮除。訊號組的 `stages` 出現 `netiq+prtg` 這種寫法時，代表那幾個階段當時同時在跑、分不出是哪一個寫的，請看同一組的 logger。
@@ -104,7 +104,7 @@ AI 補寫進度顯示在「AI 分析狀態」卡自己那條進度條（單位�
 - 本機主機與機房主機一樣先寫統計、AI 由 AI 分析排程事後補寫；所有 AI 呼叫經全站 `IAiRequestGate`：互動查詢優先（同時 2 條、排隊逾 5 秒降級），背景判讀上限＝「併發數」（`AiConcurrency`，1～8，地端建議 1）。
 - 本機分析不等待 AI：AI 分析排程正在消化待補時，本機分析照常推進，不會因此停住。
 
-## 分析本機主機開關（`AnalyzeLocalHost`）
+## 分析本機主機開關（`LocalAnalysisEnabled`）
 
 - **開關位置**：排程作業頁面「分析本機主機」核取方塊（預設為勾選開啟）。排程設定從未存過且已有 NetIQ 主機時，表單先不勾；存檔前實際仍會分析本機。
 - **停用後的行為**：
