@@ -52,6 +52,7 @@
 //   在同一個 evalAssert 內觸發並取樣（可回傳 Promise），例如點擊後立刻讀 document.getAnimations()。
 //   "untouched": true                                量「還沒操作過」的頁面（進頁時不該自己動）
 //   { media: "print" }                               中途切成列印樣式：量開著的頁面拿去印時的樣子
+//   { resize: { width: 900, height: 900 } }          中途改視窗大小：量開著的面板或視窗遇到縮放時的樣子（height 可省略；下一個情境會重設）
 //   { steady: { click: "選擇器", keep: ["選擇器"], sideways: 0, jump: 0 } }
 //                                                    按下去，把過程停在幾個時間點逐一比對畫面上原有的元素：
 //                                                    開頭、途中與最後一格不得跳動、不得橫移、不得超出起點與終點、內容不得晚到再推一次；
@@ -590,6 +591,9 @@ async function runSteps(browser, scenario, inflight, width, patchScripts) {
             if (prevented !== step.beforeUnload) failures.push(`${width}px：離開頁面提醒預期${step.beforeUnload ? '啟動' : '不啟動'}，實際${prevented ? '啟動' : '未啟動'}`);
         } else if (step.media !== undefined) {
             await browser.send('Emulation.setEmulatedMedia', { media: step.media, features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }] });
+        } else if (step.resize) {
+            await browser.send('Emulation.setDeviceMetricsOverride', { width: Number(step.resize.width), height: Number(step.resize.height) || 900, deviceScaleFactor: 1, mobile: false });
+            await settle(browser, inflight);
         } else if (step.wait) {
             await sleep(Number(step.wait));
         } else if (step.faultApi) {
