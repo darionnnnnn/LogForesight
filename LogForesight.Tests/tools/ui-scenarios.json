@@ -12519,5 +12519,1760 @@
         "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
       }
     ]
+  },
+  {
+    "name": "動態版面-問題查詢的更多條件開合都不跳",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440,
+      1280,
+      768,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "waitFor": "[aria-controls=\"filter-more\"]"
+      },
+      {
+        "steady": {
+          "click": "[aria-controls=\"filter-more\"]",
+          "keep": [
+            "#filter-form button[type=\"submit\"]"
+          ]
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "[aria-controls=\"filter-more\"]",
+          "keep": [
+            "#filter-form button[type=\"submit\"]"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-交辦總覽的更多條件開合都不跳",
+    "role": "ui-admin",
+    "path": "fixture:page.work-orders",
+    "widths": [
+      1440,
+      768
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#wo-list tbody tr"
+      },
+      {
+        "waitFor": "[aria-controls=\"wo-more\"]"
+      },
+      {
+        "steady": {
+          "click": "[aria-controls=\"wo-more\"]"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "[aria-controls=\"wo-more\"]"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-問題查詢的列展開與收合都不跳",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      1440,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "steady": {
+          "click": "#record-list tbody tr.lf-row-expandable"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "#record-list tbody tr.lf-row-expandable"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-初始設定的步驟展開不跳",
+    "role": "ui-admin",
+    "path": "/setup",
+    "widths": [
+      1440,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#setup-progress-bar"
+      },
+      {
+        "waitFor": "main .lf-disclosure[aria-expanded=\"false\"]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": "main .lf-disclosure[aria-expanded=\"false\"]"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-儀表板顯示其餘時卡片不換位置",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1440,
+      1280
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": ".lf-reveal-toggle"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": ".lf-reveal-toggle",
+          "follow": true
+        }
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const b = $('.lf-reveal-toggle[aria-expanded=\"true\"]'); if (!b) return '找不到展開後的按鈕'; if (!/^收起其餘 \\d+ 項/.test(b.textContent.trim())) return '展開後按鈕寫「' + b.textContent.trim() + '」，看不出收起什麼'; const left = Math.round(b.getBoundingClientRect().left - b.parentElement.getBoundingClientRect().left); return left > 24 ? '按鈕離左邊 ' + left + 'px，沒有靠左' : null; })();"
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": ".lf-reveal-toggle",
+          "follow": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-主機勾選後表格不往下跳",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      1440,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "steady": {
+          "click": "main tbody .form-check-input"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "main tbody .form-check-input"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-交辦總覽勾選後表格不往下跳",
+    "role": "ui-admin",
+    "path": "fixture:page.work-orders",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#wo-list tbody .form-check-input"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "steady": {
+          "click": "#wo-list tbody .form-check-input"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-交辦單勾選後篩選列不橫移",
+    "role": "ui-admin",
+    "path": "/work-orders/1",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": "main tbody .form-check-input"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-新增使用者切換單筆與多筆時視窗不跳",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#btn-new-user"
+      },
+      {
+        "click": "#btn-new-user"
+      },
+      {
+        "waitFor": "#user-modal.show"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "steady": {
+          "click": "#user-mode-toggle [data-mode=\"batch\"]",
+          "keep": [
+            "#user-modal .modal-title"
+          ]
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "#user-mode-toggle [data-mode=\"single\"]",
+          "keep": [
+            "#user-modal .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-群組成員切頁籤時視窗不跳",
+    "role": "ui-admin",
+    "path": "fixture:admin.groups",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "click": "#group-tabs [data-tab=\"host-groups\"]"
+      },
+      {
+        "waitFor": "#host-group-list tbody tr"
+      },
+      {
+        "click": "#host-group-list tbody tr button[aria-haspopup=\"dialog\"]"
+      },
+      {
+        "waitFor": "#members-modal.show"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "steady": {
+          "click": "#members-tabs [data-tab=add]",
+          "keep": [
+            "#members-modal .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-新增群組換角色時視窗不跳",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "[data-new-user-group], #btn-new-group"
+      },
+      {
+        "click": "[data-new-user-group], #btn-new-group"
+      },
+      {
+        "waitFor": "#group-modal.show"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "steady": {
+          "select": [
+            "#group-role",
+            "Dev"
+          ],
+          "keep": [
+            "#group-modal .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-PRTG換認證方式時下面不跳",
+    "role": "ui-admin",
+    "path": "/admin/prtg",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#prtg-auth-mode"
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "steady": {
+          "select": [
+            "#prtg-auth-mode",
+            "password"
+          ]
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "select": [
+            "#prtg-auth-mode",
+            "passhash"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-NetIQ進階展開不跳",
+    "role": "ui-admin",
+    "path": "/admin/netiq",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "[aria-controls=\"netiq-advanced\"]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": "[aria-controls=\"netiq-advanced\"]"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "[aria-controls=\"netiq-advanced\"]"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-設定換AI服務時欄位不跳（說明鈕跟著標籤長短走）",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "click": "[data-tab=ai]"
+      },
+      {
+        "waitFor": "#ai-provider"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "select": [
+            "#ai-provider",
+            "AzureOpenAi"
+          ],
+          "sideways": 140
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-風險日勾選問題時勾選框不移走",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1440,
+      1024
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "steady": {
+          "click": "#detail-issues tbody input[type=\"checkbox\"]",
+          "sideways": 320
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-回覆交辦單換結論時按鈕不上下跳",
+    "role": "ui-handler",
+    "path": "/work-orders/1",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "click": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "waitFor": ".modal.show form"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "steady": {
+          "click": "#wo-reply-status [data-status=\"in_progress\"]",
+          "keep": [
+            ".modal.show .modal-footer",
+            ".modal.show .modal-title"
+          ]
+        }
+      },
+      {
+        "steady": {
+          "click": "#wo-reply-status [data-status=\"observing\"]",
+          "keep": [
+            ".modal.show .modal-footer",
+            ".modal.show .modal-title"
+          ]
+        }
+      },
+      {
+        "steady": {
+          "click": "#wo-reply-status [data-status=\"resolved\"]",
+          "keep": [
+            ".modal.show .modal-footer",
+            ".modal.show .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-處理面板換狀態時儲存鈕不上下跳",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": ".lf-side-rail__btn"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "click": ".lf-side-rail__btn"
+      },
+      {
+        "waitFor": "#handling-panel button[type=\"submit\"]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": "#handling-panel [data-status=\"in_progress\"]",
+          "keep": [
+            "#handling-panel button[type=\"submit\"]"
+          ]
+        }
+      },
+      {
+        "steady": {
+          "click": "#handling-panel [data-status=\"false_positive\"]",
+          "keep": [
+            "#handling-panel button[type=\"submit\"]"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-規則視窗展開處置說明時標題不動",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#btn-new-rule"
+      },
+      {
+        "click": "#btn-new-rule"
+      },
+      {
+        "waitFor": "#rule-modal.show"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "steady": {
+          "click": "[data-bs-target=\"#rule-kb\"]",
+          "keep": [
+            "#rule-modal .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-問題查詢換檢視方式等資料時頁面不塌",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "faultApi": {
+          "delay": {
+            "/api/records": 700
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const b = $$('main button').find(x => x.textContent.trim() === '近 30 天' && x.checkVisibility()); if (!b) return '找不到「近 30 天」'; const main = $('main'), box = () => main.scrollHeight; const before = box(); let low = before; b.click(); const end = performance.now() + 900; while (performance.now() < end) { low = Math.min(low, box()); await wait(30); } for (let i = 0; i < 60 && $('main [aria-busy=true], main .lf-skeleton'); i++) await wait(50); await wait(200); const after = box(); return low < Math.min(before, after) * 0.8 ? '等資料時頁面從 ' + before + ' 塌到 ' + low + '，載完又變回 ' + after + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-儀表板換期間等資料時頁面不塌",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": ".lf-reveal-toggle"
+      },
+      {
+        "faultApi": {
+          "delay": {
+            "/api/dashboard": 700
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-reveal-toggle"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const b = $$('main button, main a.btn').find(x => x.textContent.trim() === '近 7 天' && x.checkVisibility()); if (!b) return '找不到「近 7 天」'; const main = $('main'), box = () => main.scrollHeight; const before = box(); let low = before; b.click(); const end = performance.now() + 900; while (performance.now() < end) { low = Math.min(low, box()); await wait(30); } for (let i = 0; i < 60 && $('main [aria-busy=true], main .lf-skeleton'); i++) await wait(50); await wait(200); const after = box(); return low < Math.min(before, after) * 0.8 ? '等資料時頁面從 ' + before + ' 塌到 ' + low + '，載完又變回 ' + after + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-手機打開選單後系統管理不會自己收起",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const b = $$('header button, .lf-topbar button, button[data-bs-toggle=offcanvas], button[aria-controls]').find(x => /選單/.test((x.getAttribute('aria-label') || '') + x.textContent) && x.checkVisibility()); if (!b) return '找不到選單鈕'; b.click(); const link = () => $$('nav a, .offcanvas a').filter(a => a.checkVisibility({ visibilityProperty: true }) && a.getBoundingClientRect().height > 4).length; let top = 0; for (let i = 0; i < 40; i++) { top = Math.max(top, link()); await wait(30); } const last = link(); if (top < 5) return '選單沒有打開，只看得到 ' + top + ' 個項目'; return last < top ? '選單打開後項目從 ' + top + ' 個自己變成 ' + last + ' 個' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-手機字級最大時問題查詢不用左右捲",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      },
+      {
+        "width": 768,
+        "scale": "xxlarge"
+      }
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const wide = document.documentElement.scrollWidth - innerWidth; if (wide > 1) return '頁面比螢幕寬 ' + Math.round(wide) + 'px'; $('.lf-ai__toggle')?.click(); await wait(700); const p = $('.lf-ai__panel')?.getBoundingClientRect(); return p && p.width > innerWidth + 1 ? '詢問 AI 面板比螢幕寬 ' + Math.round(p.width - innerWidth) + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-報表圖切成表格時旁邊的卡不變形",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1440,
+      375
+    ],
+    "steps": [
+      {
+        "waitFor": "[aria-label^=\"以表格檢視\"]"
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const bad = []; for (const b of $$('[aria-label^=\"以表格檢視\"]').filter(x => x.checkVisibility())) { const own = b.closest('.lf-card'); const others = $$('main .lf-card').filter(c => c !== own && !c.contains(own) && c.checkVisibility()); const size = c => Math.round(c.getBoundingClientRect().height); const before = others.map(size), mine = size(own); b.click(); await wait(400); others.forEach((c, i) => { if (Math.abs(size(c) - before[i]) > 4) bad.push('旁邊的「' + (c.querySelector('h2, h3')?.textContent.trim() || '') + '」從 ' + before[i] + ' 變 ' + size(c) + 'px'); }); if (Math.abs(size(own) - mine) > 4) bad.push('「' + (own.querySelector('h2, h3')?.textContent.trim() || '') + '」從 ' + mine + ' 變 ' + size(own) + 'px'); b.click(); await wait(200); } return bad.length ? bad.slice(0, 3).join('；') : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-減少動態時圖表直接到位",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1440
+    ],
+    "steps": [
+      {
+        "waitFor": "main canvas"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const charts = Object.values(Chart.instances); if (!charts.length) return '頁面上沒有圖表'; const moving = charts.filter(c => c.options.animation !== false && (c.options.animation?.duration ?? 1000) > 0); return moving.length ? moving.length + ' 張圖仍播 ' + (moving[0].options.animation?.duration ?? 1000) + ' 毫秒的動畫' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-圖表動畫不比其他動畫慢",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main canvas"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const charts = Object.values(Chart.instances); if (!charts.length) return '頁面上沒有圖表'; const slow = Math.max(...charts.map(c => c.options.animation === false ? 0 : c.options.animation?.duration ?? 1000)); return slow > 300 ? '圖表動畫 ' + slow + ' 毫秒，其他動畫最長 240 毫秒' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-主機詳情顯示全部問題時欄位不換位置",
+    "role": "ui-admin",
+    "path": "/hosts/1",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody tr"
+      },
+      {
+        "wait": 1000
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const b = $$('main button').find(x => /^顯示全部 \\d+/.test(x.textContent.trim()) && x.checkVisibility()); if (!b) return '找不到「顯示全部 N 個問題」'; const table = b.closest('.lf-card').querySelector('table'); const cols = () => [...table.querySelectorAll('thead th')].map(h => Math.round(h.getBoundingClientRect().left)); const before = cols(); b.click(); await wait(500); const after = cols(); const far = Math.max(...before.map((x, i) => Math.abs(x - after[i]))); return far > 4 ? '欄位左右移了 ' + far + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-篩選列的三顆按鈕排成一組",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440,
+      1280,
+      768,
+      375
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "click": "[aria-controls=\"filter-more\"]"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const b = [$('[aria-controls=\"filter-more\"]'), $('#btn-reset'), $('#filter-form button[type=\"submit\"]')]; const c = b.map(x => { const r = x.getBoundingClientRect(); return (r.top + r.bottom) / 2; }); const gap = Math.round(Math.max(...c) - Math.min(...c)); if (gap > 2) return '「更多條件」「清除條件」「套用」沒有排在同一列，上下差 ' + gap + 'px'; const tall = $$('#filter-group-chips .lf-chip').filter(x => x.offsetHeight > $('#btn-reset').offsetHeight + 4).length; return tall ? '主機群組有 ' + tall + ' 顆標籤折成兩行以上' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-展開列等資料時再按一次就取消",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr[aria-expanded]"
+      },
+      {
+        "wait": 300
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const row = $('#record-list tbody tr[aria-expanded]'), real = window.fetch; window.fetch = async (...a) => { await wait(700); return real(...a); }; try { row.click(); await wait(100); row.click(); await wait(1300); if (row.getAttribute('aria-expanded') !== 'false' || row.nextElementSibling.offsetHeight > 0) return '等資料時再按一次沒有取消，資料到了又展開 ' + row.nextElementSibling.offsetHeight + 'px'; row.click(); await wait(1300); return row.nextElementSibling.offsetHeight > 100 ? null : '取消後第三次按下沒有展開'; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-很高的內容展開與收合時一格不移太多",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#run-summary tbody tr[aria-expanded]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const row = $('#run-summary tbody tr[aria-expanded]'); row.scrollIntoView({ block: 'start', behavior: 'instant' }); scrollBy({ top: -120, behavior: 'instant' }); const detail = row.nextElementSibling; const watch = async () => { const h = [detail.offsetHeight]; row.click(); const end = performance.now() + 700; while (performance.now() < end) { await new Promise(r => requestAnimationFrame(r)); h.push(detail.offsetHeight); } return h; }; const opening = await watch(); await wait(600); const full = detail.offsetHeight; if (full < innerHeight) return '這一天的內容只有 ' + full + 'px，量不到'; const seen = Math.max(160, innerHeight - row.getBoundingClientRect().bottom); const biggest = list => { const h = list.map(v => Math.min(v, seen)); return Math.max(...h.slice(1).map((v, i) => Math.abs(v - h[i]))); }; const found = [['展開', biggest(opening)], ['收合', biggest(await watch())]].filter(([, step]) => step > innerHeight / 4); return found.length ? found.map(([name, step]) => name + '時單格移動 ' + step + 'px').join('、') + '，超過畫面高度的四分之一' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-長表單視窗打開就看得到主要按鈕",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      {
+        "width": 1280,
+        "height": 800
+      },
+      {
+        "width": 1366,
+        "height": 768
+      }
+    ],
+    "steps": [
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { $$('main button').find(b => b.textContent.trim() === '新增使用者').click(); await wait(700); const m = $('.modal.show'); if (!m) return '視窗沒有打開'; const c = m.querySelector('.modal-content').getBoundingClientRect(); const b = m.querySelector('.modal-footer .btn-primary').getBoundingClientRect(); return b.top < 0 || b.bottom > innerHeight ? '主要按鈕的下緣在 ' + Math.round(b.bottom) + 'px，畫面只有 ' + innerHeight + 'px 高' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-只問一句話的確認框在畫面中間",
+    "role": "ui-admin",
+    "path": "/admin/groups",
+    "widths": [
+      1440
+    ],
+    "steps": [
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const del = $$('main button').find(b => b.textContent.trim() === '刪除' && b.checkVisibility()); if (!del) return '找不到「刪除」'; del.click(); await wait(700); const m = $('.modal.show'); if (!m) return '視窗沒有打開'; const c = m.querySelector('.modal-content').getBoundingClientRect(); const off = Math.round(Math.abs(c.top - (innerHeight - c.bottom))); return off > 2 ? '確認框上下留白差 ' + off + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-等資料時舊內容按不到且焦點不掉",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const real = window.fetch; window.fetch = async (...a) => { await wait(900); return real(...a); }; try { const list = $('#record-list'); const old = list.querySelector('tbody button, tbody a'); old.focus(); $('.pagination .page-item:nth-child(3) .page-link').click(); await wait(600); if (old.isConnected) { old.focus(); if (document.activeElement === old) return '等資料時舊清單的按鈕仍然可以用鍵盤按'; } await wait(1100); return document.activeElement === document.body ? '資料到了，焦點掉到頁面最上層' : null; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-風險日的清單放得下，不用左右捲",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1440,
+      1366,
+      1280,
+      1263,
+      1200,
+      1024
+    ],
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "click": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const t = $('#detail-issues table'), box = t.parentElement; const need = t.scrollWidth - box.clientWidth; if (need > 1) return '重點問題的表格要左右捲 ' + need + 'px'; const head = $('#detail-issues thead input[type=\"checkbox\"]').getBoundingClientRect().left, row = $('#detail-issues tbody input[type=\"checkbox\"]').getBoundingClientRect().left; const cell = $('#detail-issues tbody input[type=\"checkbox\"]').closest('td'); if (cell.cellIndex !== 0) return '勾選框在第 ' + (cell.cellIndex + 1) + ' 欄，不在最左邊'; const side = $('.lf-detail-side').getBoundingClientRect(), right = side.left >= box.getBoundingClientRect().right - 1; if (right !== innerWidth >= 1263) return '面板在清單' + (right ? '右邊' : '下面') + '，這個寬度應該在' + (right ? '下面' : '右邊'); return Math.abs(head - row) > 1 ? '表頭和列的勾選框差 ' + Math.round(Math.abs(head - row)) + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-只回覆部分主機時換結論按鈕不跳",
+    "role": "ui-handler",
+    "path": "/work-orders/11",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "click": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "waitFor": ".modal.show form"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const t = $('#wo-reply-pick-toggle'); if (!t || t.classList.contains('d-none')) return '找不到「只回覆部分主機」'; t.click(); await wait(1200); const box = $$('.modal.show tbody input[type=checkbox]').find(b => b.checkVisibility()); if (!box) return '沒有可以勾的主機'; box.click(); await wait(400); const chip = v => $('#wo-reply-status [data-status=\"' + v + '\"]'), out = []; chip('in_progress').click(); await wait(500); for (const v of ['resolved', 'in_progress', 'false_positive', 'escalated', 'in_progress']) { chip(v).scrollIntoView({ block: 'center', behavior: 'instant' }); await wait(120); const before = chip(v).getBoundingClientRect().top; chip(v).click(); await wait(500); const moved = Math.round(Math.abs(chip(v).getBoundingClientRect().top - before)); if (moved > 2) out.push(chip(v).textContent.trim() + ' ' + moved + 'px'); } return out.length ? '剛按的結論鈕自己移動：' + out.join('、') : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-逐一換過全部結論按鈕都不跳",
+    "role": "ui-handler",
+    "path": "/work-orders/1",
+    "widths": [
+      1440,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "click": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "waitFor": ".modal.show form"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const foot = () => Math.round($('.modal.show .modal-footer .btn-primary, .modal.show .modal-footer button:last-child').getBoundingClientRect().top); const all = $$('#wo-reply-status button').map(b => b.dataset.status); if (all.length < 4) return '結論只有 ' + all.length + ' 個'; $('#wo-reply-status button').click(); await wait(500); const at = {}; for (const v of all) { const b = $('#wo-reply-status [data-status=\"' + v + '\"]'); b.click(); await wait(450); at[b.textContent.trim()] = foot(); } const y = Object.values(at), gap = Math.max(...y) - Math.min(...y); return gap > 2 ? '主要按鈕上下跳 ' + gap + 'px：' + JSON.stringify(at) : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-資料慢時列展開也不跳",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; window.fetch = async (...a) => { await wait(180); return real(...a); }; return null; })();"
+      },
+      {
+        "steady": {
+          "click": "#record-list tbody tr.lf-row-expandable"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "#record-list tbody tr.lf-row-expandable"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-展開更多條件後按Tab到第一個新欄位",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const t = $('[aria-controls=\"filter-more\"]'); t.focus(); t.click(); await wait(500); return document.activeElement === t ? null : '展開後焦點離開了「更多條件」'; })();"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const a = document.activeElement; return a.closest('#filter-more') ? null : '按一次 Tab 到了「' + (a.innerText || a.getAttribute('aria-label') || a.tagName).trim().slice(0, 12) + '」，不是展開的第一個欄位'; })();"
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const a = $('#filter-more input'); a.focus(); a.value = '153'; a.dispatchEvent(new Event('input', { bubbles: true })); return null; })();"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { return /153/.test(location.search) ? null : '在新欄位按 Enter 沒有套用，網址是 ' + location.search; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-問題負責打字篩選時輸入框不跑",
+    "role": "ui-admin",
+    "path": "/admin/issue-owners",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#issue-owner-new"
+      },
+      {
+        "click": "#issue-owner-new"
+      },
+      {
+        "waitFor": "#issue-owner-modal.show"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const i = $$('#issue-owner-modal input[aria-label=\"篩選清單\"]').find(x => x.checkVisibility()); if (!i) return '找不到篩選框'; i.focus(); const at = i.getBoundingClientRect().top; let far = 0; for (const v of ['d', 'disk', 'zzzz', '']) { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); await wait(500); far = Math.max(far, Math.abs(i.getBoundingClientRect().top - at)); } return far > 2 ? '打字時輸入框上下跑 ' + Math.round(far) + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-問題負責的全文不把那一列撐高",
+    "role": "ui-admin",
+    "path": "/admin/issue-owners",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#issue-owner-list tbody tr"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const b = $$('#issue-owner-list button').find(x => /全文/.test(x.textContent) && x.checkVisibility()); if (!b) return '找不到「全文」'; const row = b.closest('tr'), before = row.offsetHeight; b.click(); await wait(600); const more = row.offsetHeight - before; return more > 4 ? '那一列從 ' + before + ' 變 ' + row.offsetHeight + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-問題負責改手動輸入時視窗不跳",
+    "role": "ui-admin",
+    "path": "/admin/issue-owners",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#issue-owner-new"
+      },
+      {
+        "click": "#issue-owner-new"
+      },
+      {
+        "waitFor": "#issue-owner-modal.show"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "steady": {
+          "click": "#issue-owner-manual-toggle",
+          "follow": true,
+          "keep": [
+            "#issue-owner-modal .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-抑制告警換範圍時視窗不跳",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const more = $$('#rule-list tbody button').find(x => /更多/.test(x.textContent + (x.getAttribute('aria-label') || '')) && x.checkVisibility()); if (!more) return '找不到「更多」'; more.click(); await wait(300); const go = $$('.dropdown-menu.show .dropdown-item').find(x => x.textContent.trim() === '抑制告警'); if (!go) return '找不到「抑制告警」'; go.click(); return (await until(() => $('#suppress-modal.show'))) ? null : '視窗沒有打開'; })();"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "steady": {
+          "select": [
+            "#suppress-scope",
+            "Group"
+          ],
+          "keep": [
+            "#suppress-modal .modal-title"
+          ]
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "select": [
+            "#suppress-scope",
+            "Site"
+          ],
+          "keep": [
+            "#suppress-modal .modal-title"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-權限異動展開原文不跳",
+    "role": "ui-admin",
+    "path": "/permission-changes",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "[data-raw-toggle]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": "[data-raw-toggle]"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "[data-raw-toggle]"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-我的交辦改期限時那一列不左右移",
+    "role": "ui-handler",
+    "path": "/handlers/3",
+    "widths": [
+      1440,
+      768
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main button[title=\"修改這張單的期限\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const b = $$('main button[title=\"修改這張單的期限\"]').find(x => x.checkVisibility()); const row = b.closest('tr'); const rest = [...row.querySelectorAll('button, a, input')].filter(x => x !== b && x.checkVisibility() && !b.closest('td').contains(x)); if (!rest.length) return '那一列沒有別的按鈕可以比對'; const at = rest.map(x => x.getBoundingClientRect()); b.click(); await wait(600); const far = Math.max(...rest.map((x, i) => Math.abs(x.getBoundingClientRect().left - at[i].left))); return far > 4 ? '那一列的按鈕左右移 ' + Math.round(far) + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-我的交辦勾選後清單不往下跳",
+    "role": "ui-handler",
+    "path": "/handlers/3",
+    "widths": [
+      1440,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#handler-orders tbody .form-check-input, main tbody .form-check-input"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "steady": {
+          "click": "main tbody .form-check-input"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-交辦視窗取消勾選主機時焦點不掉",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const b = await until(() => $$('#record-list tbody tr').find(r => /disk EventId 153/.test(r.innerText))?.querySelectorAll('button') ); const go = [...(b || [])].find(x => x.textContent.trim() === '交辦'); if (!go) return '找不到「交辦」'; go.click(); const box = await until(() => $('.modal.show [id^=\"wo-host-\"]')); if (!box) return '視窗裡沒有主機'; for (const d of $$('.modal.show details:not([open]) > summary, .modal.show button[aria-expanded=\"false\"]')) if (!box.checkVisibility()) { d.click(); await wait(500); } await wait(600); const live = $('.modal.show [id^=\"wo-host-\"]'); if (!live.checkVisibility()) return '主機清單沒有打開'; live.focus(); live.click(); await wait(900); return document.activeElement === document.body || document.activeElement?.matches('.modal') ? '取消勾選後焦點掉到 ' + document.activeElement.tagName : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-交辦視窗在慢網路下只長高一次",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; let n = 0; const b = await until(() => $$('#record-list tbody tr').find(r => /disk EventId 153/.test(r.innerText))?.querySelectorAll('button') ); const go = [...(b || [])].find(x => x.textContent.trim() === '交辦'); if (!go) return '找不到「交辦」'; window.fetch = async (...a) => { await wait(500 + 500 * n++); return real(...a); }; try { go.click(); await until(() => $('.modal.show')); await wait(350); const c = $('.modal.show .modal-content'); const h = [c.offsetHeight]; const end = performance.now() + 4500; while (performance.now() < end) { await wait(200); const v = c.offsetHeight; if (Math.abs(v - h.at(-1)) > 40) h.push(v); } return h.length > 2 ? '視窗分 ' + (h.length - 1) + ' 次變高：' + h.join('、') + 'px' : null; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-在視窗裡按Esc先關說明氣泡",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#btn-new-user"
+      },
+      {
+        "click": "#btn-new-user"
+      },
+      {
+        "waitFor": "#user-modal.show"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const h = $$('#user-modal .lf-help').find(x => x.checkVisibility()); h.focus(); return (await until(() => $('.popover.show'), 40)) ? null : '說明氣泡沒有打開'; })();"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { if (!$('#user-modal.show')) return '按一次 Esc 就把視窗關掉了'; if ($('.popover.show')) return '按 Esc 後說明氣泡還開著'; return document.activeElement?.matches('.lf-help') ? null : '焦點沒有留在說明鈕'; })();"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { return $('#user-modal.show') || $('.lf-modal-asking') ? '第二次 Esc 沒有關掉視窗' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-看不到的條件欄位不會被選到",
+    "role": "ui-handler",
+    "path": "/work-orders/1",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "click": "main button.btn-primary:not(.modal *)"
+      },
+      {
+        "waitFor": ".modal.show form"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { for (const b of $$('#wo-reply-status button')) { b.click(); await wait(500); const ghost = $$('.modal.show input, .modal.show select, .modal.show textarea, .modal.show button').filter(x => !x.disabled && x.checkVisibility({ visibilityProperty: true }) && !x.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !x.closest('[inert]')); if (ghost.length) return '選「' + b.textContent.trim() + '」時，有 ' + ghost.length + ' 個看不到的欄位仍然可以用 Tab 走到'; } return null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-清單窄的時候批次動作都還在",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      1440,
+      1024,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "click": "main tbody .form-check-input"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const seen = new Set($$('main button').filter(x => x.checkVisibility()).map(x => x.textContent.trim())); const menu = $$('main button').find(x => x.textContent.trim() === '批次操作' && x.checkVisibility()); if (menu) { menu.click(); await wait(400); $$('.dropdown-menu.show .dropdown-item').filter(x => x.checkVisibility()).forEach(x => seen.add(x.textContent.trim())); } const gone = ['批次設定群組', '批次設定分級', '指派負責人', '清除選取', '全選符合目前篩選的主機'].filter(x => !seen.has(x)); return gone.length ? '找不到：' + gone.join('、') : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-較早的回應先到時舊內容仍按不到",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; let n = 0; window.fetch = async (...a) => { const mine = n++; await wait(mine ? 1600 : 500); return real(...a); }; try { const list = $('#record-list'), old = list.querySelector('tbody button, tbody a'); $('.pagination .page-item:nth-child(3) .page-link').click(); await wait(100); $$('main button').find(x => x.textContent.trim() === '近 30 天' && x.checkVisibility()).click(); await wait(900); if (!old.isConnected) return null; old.focus(); return document.activeElement === old ? '較早的查詢先回來，舊清單又可以按了，新的結果還沒到' : null; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-重查失敗時不留舊的筆數與頁碼",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; const was = $('#result-count').textContent.trim(); if (!was) return '一開始就沒有筆數'; window.fetch = async (...a) => String(a[0]?.url ?? a[0]).includes('/api/records') ? new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }) : real(...a); try { $$('main button').find(x => x.textContent.trim() === '近 30 天' && x.checkVisibility()).click(); await wait(900); const left = []; if ($('#record-list tbody tr')) left.push('舊的清單'); if ($('#result-count').textContent.trim() === was) left.push('舊的筆數「' + was + '」'); if ($('#pager .page-link')) left.push('舊的頁碼'); $('#btn-copy-csv')?.click(); await wait(400); if ($('#btn-copy-csv')?.checkVisibility() && !/沒有可複製/.test($('#lf-toast-container')?.innerText || '')) left.push('舊的資料（複製為 CSV 仍複製得到）'); window.fetch = real; $('#record-list button')?.click(); await wait(900); return left.length ? '查詢失敗後還留著' + left.join('、') : null; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-我的交辦換篩選等資料時清單還在",
+    "role": "ui-handler",
+    "path": "/handlers/3",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody tr"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; window.fetch = async (...a) => { await wait(900); return real(...a); }; try { const s = $('#handler-wo-status'); const o = [...s.options].find(x => x.value !== s.value); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); await wait(450); return $('main tbody tr') ? null : '等資料時清單整個換成骨架'; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-主機詳情換天數等資料時頁面不塌",
+    "role": "ui-admin",
+    "path": "/hosts/1",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody tr"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; const box = () => $('main').scrollHeight; const before = box(); let low = before; window.fetch = async (...a) => { await wait(700); return real(...a); }; try { $('[data-days=\"14\"]').click(); const end = performance.now() + 650; while (performance.now() < end) { low = Math.min(low, box()); await wait(30); } return low < before * 0.8 ? '等資料時頁面從 ' + before + ' 塌到 ' + low + 'px' : null; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-上下排時勾選後找得到去處理的入口",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1024,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "click": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const b = $$('main button, main a').find(x => /去處理/.test(x.textContent) && x.checkVisibility()); if (!b) return '勾選後畫面上沒有「去處理」'; const r = b.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) return '「去處理」在畫面外'; const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); if (!b.contains(hit)) return '「去處理」被「' + (hit?.className || hit?.tagName) + '」蓋住'; let bar = b; while (bar && !/fixed|sticky/.test(getComputedStyle(bar).position)) bar = bar.parentElement; if (bar) { const h = bar.getBoundingClientRect().height; if (h > innerHeight / 3) return '「去處理」那一列高 ' + Math.round(h) + 'px，超過畫面的三分之一'; for (const c of $$('#detail-issues tbody input[type=\"checkbox\"]')) { c.focus(); await wait(30); if (c.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 1) return '用鍵盤走到的勾選框被「去處理」那一列蓋住'; } } b.click(); await wait(900); return document.activeElement?.closest('#handling-panel, .lf-detail-side') ? null : '按了「去處理」，焦點沒有到處理面板'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-手機加最大字級時看得到問題名稱與動作",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      }
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const row = $('#record-list tbody tr.lf-row-expandable'), wrap = row.closest('.lf-table-wrap'), box = wrap.getBoundingClientRect(); const last = row.lastElementChild, fixed = getComputedStyle(last).position === 'sticky'; const edge = fixed ? last.getBoundingClientRect().left : box.right; const seen = Math.round(Math.min(edge, box.right) - Math.max(row.cells[0].getBoundingClientRect().left, box.left)); if (seen < box.width / 2) return '問題名稱只看得到 ' + seen + 'px，表格可視寬 ' + Math.round(box.width) + 'px'; const hint = getComputedStyle(wrap).maskImage + getComputedStyle(wrap).webkitMaskImage; return !fixed && wrap.scrollWidth > wrap.clientWidth + 1 && !/gradient/.test(hint) ? '動作欄在畫面外，表格右邊卻沒有還能捲動的提示' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-處理面板的儲存鈕不被圓鈕蓋住",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1366,
+      1024,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "click": "#detail-issues tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const b = $('#handling-panel button[type=\"submit\"]'); if (!b?.checkVisibility()) return '看不到「儲存」'; b.scrollIntoView({ block: 'end', behavior: 'instant' }); await wait(300); for (const y of [0, 200, 9999]) { scrollBy({ top: y, behavior: 'instant' }); await wait(150); } const r = b.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) { b.scrollIntoView({ block: 'center', behavior: 'instant' }); await wait(200); } const at = b.getBoundingClientRect(); const x = at.right - 4, y = (at.top + at.bottom) / 2; const hit = document.elementFromPoint(x, y); return b.contains(hit) ? null : '「儲存」被「' + (hit?.className || hit?.tagName) + '」蓋住'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-權限異動勾選後表格不往下跳",
+    "role": "ui-admin",
+    "path": "/permission-changes",
+    "widths": [
+      1440,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "steady": {
+          "click": "main tbody .form-check-input"
+        }
+      },
+      {
+        "wait": 200
+      },
+      {
+        "steady": {
+          "click": "main tbody .form-check-input"
+        }
+      }
+    ]
+  },
+  {
+    "name": "動態版面-較早的查詢晚一步失敗時不蓋掉新的結果",
+    "role": "ui-admin",
+    "path": "fixture:page.work-orders",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#wo-list tbody tr"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; let n = 0; window.fetch = async (...a) => { if (!/\\/api\\/work-orders\\?/.test(String(a[0]?.url ?? a[0]))) return real(...a); if (n++) { await wait(300); return real(...a); } await wait(1200); return new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }); }; try { const s = $('#wo-list-sort') || $$('main select').find(x => /排序/.test(x.labels?.[0]?.textContent || '')); if (!s) return '找不到排序'; const other = [...s.options].filter(o => o.value !== s.value); for (const o of [other[0], other[1] || s.options[0]]) { s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); await wait(120); } if (n < 2) return '沒有連續送出兩次查詢（' + n + '）'; await wait(700); const got = !!$('#wo-list tbody tr'); await wait(900); const now = !!$('#wo-list tbody tr'); window.fetch = real; if (!now) { $$('#wo-list button').find(x => /重試/.test(x.textContent))?.click(); await wait(900); } return got && !now ? '較新的結果已經出來，較早那一次失敗後把它換成錯誤訊息' : null; } finally { window.fetch = real; } })();"
+      }
+    ],
+    "allowConsole": [
+      "[load]"
+    ],
+    "allowStatus": [
+      500
+    ]
+  },
+  {
+    "name": "動態版面-等資料時改成不合法的日期不會卡住",
+    "role": "ui-admin",
+    "path": "/audit",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#audit-list tbody tr"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; window.fetch = async (...a) => { await wait(900); return real(...a); }; try { const from = $('#audit-from'), to = $('#audit-to'), go = $$('main button[type=submit], main button').find(x => /查詢|套用/.test(x.textContent) && x.checkVisibility()); if (!go) return '找不到查詢鈕'; const old = from.value; go.click(); await wait(200); from.value = '2099-01-01'; from.dispatchEvent(new Event('change', { bubbles: true })); go.click(); await wait(1500); const box = $('#audit-list'); if (box.closest('[inert]')) return '清單停在不能按的狀態'; if (box.getAttribute('aria-busy') === 'true') return '清單一直標成忙碌'; if (+getComputedStyle(box).opacity < 1) return '清單一直是淡的'; return $('#audit-list tbody tr') ? '日期不合法，還看得到舊的清單' : null; } finally { window.fetch = real; } })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-表格左右捲動時展開的內容留在原位",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      {
+        "width": 768,
+        "scale": "medium"
+      },
+      {
+        "width": 375,
+        "scale": "medium"
+      }
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "click": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const row = $('#record-list tbody tr.lf-row-detail:not(.d-none)'), wrap = row.closest('.lf-table-wrap'); const text = () => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.textContent.trim() && n.parentElement.checkVisibility()) { const r = document.createRange(); r.selectNodeContents(n); return Math.round(r.getBoundingClientRect().left - wrap.getBoundingClientRect().left); } }; wrap.scrollLeft = 0; await wait(150); const a = text(); wrap.scrollLeft = 9999; await wait(250); if (wrap.scrollLeft < 20) return '表格沒有左右捲動，量不到'; const b = text(); if (a < 16 || a > 64) return '展開內容離左邊 ' + a + 'px，縮排不對'; return Math.abs(a - b) > 1 ? '捲到最右邊，展開內容從離左 ' + a + 'px 變 ' + b + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-沒有處理權限的人看風險日沒有空的勾選欄",
+    "role": "ui-manager",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody tr"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { if ($('#detail-issues input[type=checkbox]')) return '唯讀的人看得到勾選框'; const t = $('#detail-issues table'); const blank = [...t.tHead.rows[0].cells].findIndex(c => !c.innerText.trim()); return blank === 0 ? '第一欄是空的，沒有標題也沒有勾選框' : null; })();"
+      },
+      {
+        "click": "#detail-issues tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { return $('#detail-issues tr.lf-row-detail:not(.d-none)') ? null : '點列之後沒有展開'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-報表查詢失敗時不留舊的數字",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#view-overview canvas"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const real = window.fetch; window.fetch = async (...a) => String(a[0]?.url ?? a[0]).includes('/api/reports/summary') ? new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }) : real(...a); try { $$('main button').find(x => x.textContent.trim() === '近 7 天' && x.checkVisibility()).click(); await wait(300); $$('main button').find(x => /^(查詢|套用)$/.test(x.textContent.trim()) && x.checkVisibility())?.click(); await wait(1200); const v = $('#view-overview'); const left = [...v.querySelectorAll('canvas')].filter(x => x.checkVisibility()).length; const links = [...v.querySelectorAll('a[href], table tbody tr')].filter(x => x.checkVisibility()).length; if (!/失敗|未能載入/.test(v.innerText)) return '查詢失敗，總覽沒有說明'; window.fetch = real; const again = [...v.querySelectorAll('button')].find(x => /重試/.test(x.textContent) && x.checkVisibility()); if (!again) return '查詢失敗後沒有「重試」'; again.click(); await wait(1500); const back = [...v.querySelectorAll('canvas')].some(x => x.checkVisibility()); if (left || links) return '查詢失敗後還留著舊的 ' + left + ' 張圖、' + links + ' 個連結'; return back ? null : '按「重試」之後圖沒有回來'; } finally { window.fetch = real; } })();"
+      }
+    ],
+    "allowConsole": [
+      "[load]"
+    ],
+    "allowStatus": [
+      500
+    ]
+  },
+  {
+    "name": "動態版面-手機一般字級時動作欄仍固定在右邊",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, n = 120) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const c = $('#record-list tbody tr.lf-row-expandable').lastElementChild, w = c.closest('.lf-table-wrap').getBoundingClientRect(), r = c.getBoundingClientRect(); return r.right <= w.right + 1 && r.left >= w.left ? null : '動作欄在畫面外，要往右捲才按得到'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-我的交辦手機字級最大時不用左右捲",
+    "role": "ui-handler",
+    "path": "/handlers/3",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      }
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody tr"
+      },
+      {
+        "wait": 700
+      }
+    ]
   }
 ]
