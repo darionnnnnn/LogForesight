@@ -11951,5 +11951,573 @@
         "evalAssert": "const sleep = ms => new Promise(r => setTimeout(r, ms));\nconst until = async test => { for (let i = 0; i < 60; i++) { const v = test(); if (v) return v; await sleep(50); } return null; };\nconst $ = q => document.querySelector(q);\nconst toBottom = modal => { modal.scrollTop = 99999; modal.querySelector('.modal-body').scrollTop = 99999; };\nconst seen = (box, modal) => { const r = box.getBoundingClientRect(), b = modal.querySelector('.modal-body').getBoundingClientRect(); return r.height > 0 && r.top >= Math.max(0, b.top) - 1 && r.bottom <= Math.min(innerHeight, b.bottom) + 1; };\nconst answer = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });\nconst conflict = () => answer(409, { success: false, error: { code: 'conflict', message: '衝突' } });\nconst fake = replies => { const real = window.fetch; window.fetch = (url, init) => { const reply = (init?.method ?? 'GET') === 'GET' ? null : replies[new URL(url, location).pathname.replace(/^.*(?=\\/api\\/)/, '')]; return reply ? Promise.resolve(reply()) : real(url, init); }; };\nconst edit = list => [...$(list + ' tbody tr').querySelectorAll('button')].find(b => b.textContent.trim() === '編輯').click();\nreturn (async () => {\n  if (!await until(() => !$('[data-new-user-group]').disabled)) return '「新增群組」一直不能按';\n  $('[data-new-user-group]').click();\n  const modal = $('#group-modal');\n  if (!await until(() => modal.classList.contains('show'))) return '視窗沒有打開';\n  await sleep(400);\n  toBottom(modal);\n  $('#group-save').click();\n  if (!await until(() => seen($('#group-form-status'), modal))) return '說明不在畫面內';\n  return document.activeElement === $('#group-name') ? null : '焦點沒有移到名稱欄';\n})();"
       }
     ]
+  },
+  {
+    "name": "主機-別人剛改過的主機不會被蓋掉",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const n = 'RV90-EDIT-' + innerWidth + '-' + RUN; const c = await api('POST', '/api/admin/hosts', { hostName: n, os: 'windows', tier: 'standard', active: true, isNew: true, roleDesc: '原本的描述' }); if (c.status !== 200) return '前提不成立：建主機失敗 ' + c.message; sessionStorage.rvHost = n; return null; })();"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const get = async n => (await api('GET', '/api/admin/hosts?pageSize=200&search=' + encodeURIComponent(n))).data.items.find(h => h.hostName === n);const n = sessionStorage.rvHost; set('#host-search', n); await wait(900);\n const row = await until(() => $$('#host-list tbody tr').find(r => txt(r).includes(n))); if (!row) return '前提不成立：清單沒有這台';\n btnBy(row, '編輯').click(); if (!await until(() => $('#host-modal.show'))) return '前提不成立：編輯視窗沒開'; await wait(500);\n const h = await get(n); const other = await api('POST', '/api/admin/hosts', { ...h, roleDesc: '別人剛改的描述', netiqServer: h.netiqServer ?? null, isNew: false });\n if (other.status !== 200) return '前提不成立：另一人存不進去 ' + other.status + other.message;\n set('#host-tier', 'core'); $('#host-save').click(); await wait(1500);\n const after = await get(n); if (after.roleDesc !== '別人剛改的描述') return '別人剛改的描述被蓋掉了：現在是「' + after.roleDesc + '」，通知「' + toasts() + '」';\n const m = $('#host-modal.show'); if (!m) return '沒存成功卻把視窗關了';\n return btnBy(m, '重新載入') ? null : '沒有「重新載入」可以按：' + txt(m).slice(0, 80); })();"
+      }
+    ],
+    "allowStatus": [
+      409
+    ],
+    "allowConsole": [
+      "409"
+    ]
+  },
+  {
+    "name": "主機-同時新增同名只有一個人成功",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { let both = 0; for (let i = 0; i < 20; i++) { const b = { hostName: 'RV90-RACE-' + RUN + '-' + i, os: 'windows', tier: 'standard', active: true, isNew: true };\n const r = await Promise.all([api('POST', '/api/admin/hosts', { ...b, roleDesc: '甲' }), api('POST', '/api/admin/hosts', { ...b, roleDesc: '乙' })]); if (r.every(x => x.status === 200)) both++; }\n return both ? '同時送出 20 次，有 ' + both + ' 次兩個人都收到「成功」' : null; })();"
+      }
+    ],
+    "allowStatus": [
+      400,
+      409
+    ],
+    "allowConsole": [
+      "400",
+      "409"
+    ]
+  },
+  {
+    "name": "主機-批次移除負責人列得出停用的人",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const n = 'RV90-OWN-' + innerWidth + '-' + RUN; const us = async () => (await api('GET', '/api/admin/users')).data; const u = (await us()).find(x => x.account === 'ui-disabled');\n const save = async active => { const x = (await us()).find(y => y.userId === u.userId); return api('POST', '/api/admin/users', { account: x.account, displayName: x.displayName, email: x.email, active, groupIds: x.groupIds, version: x.version }); };\n if ((await save(true)).status !== 200) return '前提不成立：啟用使用者失敗';\n const c = await api('POST', '/api/admin/hosts', { hostName: n, os: 'windows', tier: 'standard', active: true, isNew: true, ownerUserIds: [u.userId] }); if (c.status !== 200) return '前提不成立：' + c.message;\n if (!(c.data.ownerUserIds ?? []).length) { const p = await api('PUT', '/api/admin/hosts/' + c.data.hostId + '/owners', { ids: [u.userId] }); if (p.status !== 200) return '前提不成立：' + p.message; }\n if ((await save(false)).status !== 200) return '前提不成立：停用使用者失敗'; sessionStorage.rvOwn = n; sessionStorage.rvOwnName = u.displayName || u.account; return null; })();"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const get = async n => (await api('GET', '/api/admin/hosts?pageSize=200&search=' + encodeURIComponent(n))).data.items.find(h => h.hostName === n);const n = sessionStorage.rvOwn; set('#host-search', n); await wait(900); const row = await until(() => $$('#host-list tbody tr').find(r => txt(r).includes(n))); row.querySelector('input[type=checkbox]').click(); await wait(200);\n $('#btn-batch-owners').click(); if (!await until(() => $('#batch-owners-modal.show'))) return '前提不成立：視窗沒開'; await wait(400);\n $('#batch-owners-mode-remove').click(); await wait(300); const opt = $$('#batch-owners-checks .form-check').find(d => txt(d).includes(sessionStorage.rvOwnName));\n if (!opt) return '選「移除」時清單裡沒有已停用的「' + sessionStorage.rvOwnName + '」'; if (!txt(opt).includes('已停用')) return '沒有標示已停用';\n opt.querySelector('input').click(); $('#batch-owners-save').click(); await wait(1200); const h = await get(n); return (h.ownerUserIds ?? []).length ? '沒有移除成功：' + toasts() : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "規則維護-同一個抑制再建一次會先給看舊的",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const rule = (await api('GET', '/api/rules')).data; const list = rule.items ?? rule.rules ?? rule; const pick = list.filter(r => r.enabled !== false)[innerWidth === 375 ? 3 : 4]; const id = pick.ruleId ?? pick.id; sessionStorage.rvRule = id;\n for (const s of (await api('GET', '/api/rules/suppressions')).data.items ?? []) if (s.ruleId === id && s.scope === 'Site') return '前提不成立：這條規則已經有全站抑制';\n const a = await api('POST', '/api/rules/' + encodeURIComponent(id) + '/suppressions', { scope: 'Site', host: null, hostGroupId: null, reason: '廠商確認為已知雜訊', days: 90, isNew: true }); if (a.status !== 200) return '前提不成立：' + a.message;\n const row = await until(() => $$('#rule-list tbody tr').find(r => r.textContent.includes(id))); if (!row) return '前提不成立：清單沒有 ' + id;\n [...row.querySelectorAll('button')].find(b => b.textContent.includes('抑制告警')).click(); await until(() => $('#suppress-modal.show')); await wait(500); set('#suppress-scope', 'Site'); await wait(900);\n const m = $('#suppress-modal'); if (!txt(m).includes('廠商確認為已知雜訊')) return '選了同一個範圍，視窗沒有說已經有一筆抑制、原因與期限是什麼';\n const d = new Date(); d.setDate(d.getDate() + 89); const last = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(x => String(x).padStart(2, '0')).join('-'); if (!txt(m).replaceAll('/', '-').includes('有效到 ' + last) && !txt(m).replaceAll('/', '-').includes('有效到' + last)) return '沒有寫出最後一個有效的日子 ' + last;\n return btnBy(m, '取代') ? null : '會取代舊的，送出鈕卻不是「取代」'; })();"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-不再顯示時會說出目前靜音到哪一天",
+    "role": "ui-admin",
+    "path": "/work-orders",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "main"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const o = (await api('GET', '/api/work-orders?status=active&page=1&pageSize=50')).data.items[innerWidth === 375 ? 2 : 3]; if (!o) return '前提不成立：沒有進行中的交辦單';\n const m = await api('PUT', '/api/admin/issue-owners/' + encodeURIComponent(o.source) + '/' + o.eventId + '/mute', { days: 90, reason: '測試靜音', existingOrders: 'pause' }); if (m.status !== 200) return '前提不成立：' + m.message;\n setTimeout(() => location.href = '/work-orders/' + o.workOrderId, 50); return null; })();"
+      },
+      {
+        "wait": 1800
+      },
+      {
+        "waitFor": "main .lf-card"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { await wait(600); const b = $$('main button').find(x => x.textContent.includes('不再顯示這個問題')); if (!b) return '前提不成立：沒有「不再顯示這個問題」'; b.click(); if (!await until(top)) return '前提不成立：面板沒開'; await wait(900);\n const t = txt(top()); return /目前已靜音到\\s*[\\d/-]+/.test(t) && /提早到\\s*[\\d/-]+/.test(t) ? null : '這個問題已靜音 90 天，面板預設 7 天，卻沒說目前到哪一天、也沒說會提早結束'; })();"
+      }
+    ]
+  },
+  {
+    "name": "PRTG維護-指派裝置前看得到目前對到哪台",
+    "role": "ui-admin",
+    "path": "/admin/prtg#mirror",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-host-assign-modal"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const b = await until(() => $$('main button').find(x => txt(x) === '指派 PRTG 裝置' && vis(x))); if (!b) return '前提不成立：沒有未對應主機'; b.click(); await until(() => $('#prtg-host-assign-modal.show')); await wait(500);\n set('#prtg-host-assign-query', 'UI-MANUAL'); $('#prtg-host-assign-search').click(); const r = await until(() => $('#prtg-host-assign-modal input[type=radio]')); if (!r) return '前提不成立：搜尋不到裝置'; await wait(300);\n const t = txt($('#prtg-host-assign-modal')); return /目前(對到|對應)/.test(t) ? null : '搜尋結果沒寫這台裝置目前對到哪台主機：' + t.slice(0, 160); })();"
+      }
+    ],
+    "allowConsole": [
+      "connect-src"
+    ]
+  },
+  {
+    "name": "使用者-存檔途中改開另一個視窗不會被關掉",
+    "role": "ui-admin",
+    "path": "/admin/users",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#user-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const real = window.fetch.bind(window); window.fetch = async (u, i) => { const r = await real(u, i); if (i?.method === 'POST' && /\\/api\\/admin\\/users$/.test(String(u))) await wait(1500); return r; };\n const row = a => $$('#user-list tbody tr').find(r => txt(r).includes(a)); if (!await until(() => row('ui-owner') && row('ui-paused'))) return '前提不成立：清單沒有這兩個人'; btnBy(row('ui-owner'), '編輯').click(); await until(() => $('#user-modal.show')); await wait(500);\n $('#user-modal button[type=submit]').click(); await wait(150); $('#user-modal .btn-close').click(); await until(() => !$('#user-modal.show')); await wait(400);\n btnBy(row('ui-paused'), '編輯').click(); await until(() => $('#user-modal.show')); await wait(2600);\n return $('#user-modal.show') ? null : '前一個人存完，把後來打開的「編輯 ui-paused」關掉了；通知「' + toasts() + '」'; })();"
+      }
+    ]
+  },
+  {
+    "name": "主機-疊開的確認關掉後Tab留在視窗內",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { $('#host-list tbody tr input[type=checkbox]').click(); await wait(200); $('#btn-batch-owners').click(); await until(() => $('#batch-owners-modal.show')); await wait(500); $('#batch-owners-mode-replace').click(); await wait(200); $('#batch-owners-save').focus(); $('#batch-owners-save').click();\n if (!await until(() => $$('.modal.show').length === 2)) return '前提不成立：沒有第二層確認'; await wait(500); btnBy(top(), '取消').click(); await until(() => $$('.modal.show').length === 1); await wait(500); return null; })();"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { return $('#batch-owners-modal').contains(document.activeElement) ? null : '按 Tab 跑到視窗後面：' + document.activeElement.tagName + '「' + (txt(document.activeElement) || document.activeElement.id || document.activeElement.placeholder || '').slice(0, 30) + '」'; })();"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { return await until(() => !$('#batch-owners-modal.show'), 30) ? null : '按 Esc 關不掉視窗'; })();"
+      }
+    ]
+  },
+  {
+    "name": "報表-總覽-一打開就是結論",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      375,
+      {
+        "width": 1536,
+        "height": 864
+      },
+      {
+        "width": 1920,
+        "height": 1080
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": "#report-kpi .lf-kpi-card"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const v = $('#report-verdict'); if (!vis(v)) return '沒有結論句，第一眼是四張一樣重的卡'; const first = $('#report-kpi .lf-kpi-card'); if (v.getBoundingClientRect().top > first.getBoundingClientRect().top) return '結論句不在數字上面';\n const n = txt(first.querySelector('.lf-stat__value')).match(/[\\d,]+/)[0]; return txt(v).includes(n) || n === '0' ? null : '結論句的數字和第一張卡對不起來：' + txt(v) + ' / ' + n; })();"
+      }
+    ]
+  },
+  {
+    "name": "報表-總覽-紅橘色只佔一點點",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      {
+        "width": 1536,
+        "height": 864
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": "#report-kpi .lf-kpi-card"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { let warm = 0; for (const c of $$('#view-overview canvas').filter(vis)) { const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); const k = c.getBoundingClientRect().width / c.width; let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 40 && data[i] - data[i + 1] > 10 && data[i] - data[i + 2] > 10) n++; warm += n * k * k; }\n for (const e of $$('#view-overview .lf-stack-bar__seg').filter(vis)) { const m = getComputedStyle(e).backgroundColor.match(/\\d+/g).map(Number); const r = e.getBoundingClientRect(); if (m[0] - m[1] > 10 && m[0] - m[2] > 10) warm += r.width * r.height; }\n const hot = c => { const m = (c.match(/[\\d.]+/g) || []).map(Number); return m.length >= 3 && (m[3] ?? 1) > 0.1 && m[0] - m[1] > 25 && m[0] - m[2] > 25; };\n const ok = e => e.closest('#report-verdict') && (e.closest('.lf-text-alert') || e.matches('.lf-progress-dot'));\n const red = [...$$('#view-overview *'), ...$$('#report-verdict *')].filter(e => vis(e) && !ok(e) && (() => { const c = getComputedStyle(e); return (hot(c.color) && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) || hot(c.backgroundColor) || (parseFloat(c.borderTopWidth) > 0 && hot(c.borderTopColor)) || (parseFloat(c.borderLeftWidth) > 0 && hot(c.borderLeftColor)); })());\n const share = warm / innerWidth / innerHeight * 100; if (share <= 0.6 && red.length) return '圖表以外還有紅橘色：' + txt(red[0]).slice(0, 30); return share > 0.6 ? '紅橘色佔整個畫面 ' + share.toFixed(1) + '%' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "報表-總覽-問題與主機是看得懂的清單",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      375,
+      1280,
+      {
+        "width": 1536,
+        "height": 864
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": "#report-kpi .lf-kpi-card"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { for (const id of ['host-wrapper', 'issue-wrapper']) { const rows = $$('#' + id + ' ol li a[href]').filter(vis); if (!rows.length || rows.length > 5) return id + '：應該是 1～5 列可以點的清單，實際 ' + rows.length + ' 列'; }\n const bad = $$('#issue-wrapper ol li a').map(a => txt(a.firstElementChild.firstElementChild)).filter(t => /^(Microsoft-|Service Control)|EventId/.test(t)); return bad.length ? '問題標題還是技術名稱：' + bad[0] : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "報表-一打開就標出目前的期間",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#report-kpi .lf-kpi-card"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const on = $$('[data-range]').filter(b => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true'); return on.length === 1 ? null : '打開報表時四顆期間鈕有 ' + on.length + ' 顆是選取狀態'; })();"
+      }
+    ]
+  },
+  {
+    "name": "報表-列印時每張圖都已經畫好",
+    "role": "ui-admin",
+    "path": "/reports",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#report-kpi .lf-kpi-card"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { window.__p = null; window.print = () => { window.__p = $$('.lf-report-page canvas').map(c => { const r = c.getBoundingClientRect(); return { id: c.id, w: Math.round(r.width), h: Math.round(r.height), busy: !!Chart.getChart(c) && Chart.instances && Object.values(Chart.instances).some(x => x.canvas === c && x.animating) }; }); }; $('#btn-print-report').click();\n const p = await until(() => window.__p, 200); if (!p) return '按列印後沒有呼叫列印'; const bad = p.filter(c => c.w === 0 || c.h === 0); return bad.length ? '列印當下還沒畫好：' + bad.map(c => c.id + ' ' + c.w + '×' + c.h).join('、') : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "主機-通知不蓋住視窗的按鈕",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      375,
+      768,
+      1280,
+      1536
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-list tbody tr"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const name = txt($('#host-list tbody tr a')) ; const h = (await api('GET', '/api/admin/hosts?pageSize=1')).data.items[0].hostName; $('#btn-new-host, #btn-add-host, [data-action=new-host]')?.click(); if (!$('#host-modal.show')) $$('main button').find(b => /新增主機/.test(txt(b)))?.click(); if (!await until(() => $('#host-modal.show'))) return '前提不成立：新增視窗沒開'; await wait(500);\n const nameInput = $$('#host-modal input[type=text]').find(vis); set(nameInput, h); $('#host-save').click(); const t = await until(() => $('.toast')); if (!t) return '前提不成立：沒有出現擋下的通知'; await wait(500);\n const a = t.getBoundingClientRect(), hit = $$('#host-modal .modal-header button, #host-modal .modal-footer button').filter(vis).find(b => { const r = b.getBoundingClientRect(); return a.left < r.right && r.left < a.right && a.top < r.bottom && r.top < a.bottom; }); return hit ? '通知蓋住視窗的「' + (txt(hit) || '關閉') + '」' : null; })();"
+      }
+    ],
+    "allowStatus": [
+      400,
+      409
+    ],
+    "allowConsole": [
+      "400",
+      "409"
+    ]
+  },
+  {
+    "name": "報表-不足一週的欄會標出天數",
+    "role": "ui-admin",
+    "path": "/reports?view=effectiveness",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#eff-buckets-chart"
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "const d = new Date(); d.setDate(d.getDate() - 1); while (d.getDay() !== 3) d.setDate(d.getDate() - 1); const f = x => [x.getFullYear(), x.getMonth() + 1, x.getDate()].map(v => String(v).padStart(2, '0')).join('-'); const to = f(d); d.setDate(d.getDate() - 26); const a = document.querySelector('#report-from'), b = document.querySelector('#report-to'); a.value = f(d); b.value = to; for (const e of [a, b]) e.dispatchEvent(new Event('change', { bubbles: true })); b.form.requestSubmit(); return null;"
+      },
+      {
+        "wait": 2500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { await wait(600); const c = Chart.getChart($('#eff-buckets-chart')); if (!c) return '前提不成立：沒有圖表'; const L = c.data.labels.map(String); if (L.length !== 5) return '前提不成立：應該是 5 欄，實際 ' + L.join('、'); const end = [L[0], L.at(-1)];\n if (end.some(x => !/3 天/.test(x))) return '頭尾各只有 3 天，標籤只寫「' + end.join('」「') + '」，看起來像突然變少'; const mid = L.slice(1, -1).find(x => /天/.test(x)); return mid ? '完整的一週不用標天數：' + mid : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "報表-說明範圍時結論句也跟著換",
+    "role": "ui-admin",
+    "path": "/reports?handlingScope=unassigned",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#report-kpi .lf-kpi-card"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const v = $('#report-verdict'); if (!v) return '沒有結論句'; return /未指派/.test(txt(v)) ? null : '篩選成「未指派」後，結論沒說是哪個範圍：' + txt(v); })();"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-可以放大而且記得大小",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1280,
+      1920
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { $('.lf-ai__toggle').click(); await wait(500);const b = $$('.lf-ai button').find(x => txt(x) === '放大' && vis(x)); if (!b) return '沒有「放大」'; const p0 = $('.lf-ai__panel').getBoundingClientRect(); b.click(); await wait(500); const p = $('.lf-ai__panel').getBoundingClientRect();\n if (p.width < 640) return '放大後只有 ' + Math.round(p.width) + 'px 寬'; if (p.height < innerHeight - 2) return '放大後沒有用滿高度：' + Math.round(p.height) + '/' + innerHeight; if (p.width <= p0.width) return '沒有變寬'; if (!$$('.lf-ai button').some(x => txt(x) === '縮小' && vis(x))) return '沒有「縮小」'; return null; })();"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__panel"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { await wait(600); const w = $('.lf-ai__panel').getBoundingClientRect().width; return w >= 640 ? null : '換頁後又變回小的：' + Math.round(w) + 'px'; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-三個分頁各自說明現在問什麼",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody tr"
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { $('.lf-ai__toggle').click(); await wait(500);const seen = []; for (const t of ['問這頁', '問操作', '找資料']) { btnBy($('.lf-ai'), t).click(); await wait(150); const p = $('#lf-ai-input').placeholder; if (/例如|[？?]/.test(p)) return '「' + t + '」的輸入框還是寫例題：' + p; const c = document.createElement('canvas').getContext('2d'), i = $('#lf-ai-input'), cs = getComputedStyle(i); c.font = cs.font; if (c.measureText(p).width > i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) return '「' + t + '」的提示字被切掉：' + p; const intro = txt($('.lf-ai__intro')); if (!intro.includes('AI') || seen.includes(intro)) return '「' + t + '」沒有自己的說明：' + intro; seen.push(p, intro); }\n if (new Set(seen).size < 6) return '三個分頁的提示一樣：' + seen.join('、'); return null; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-輸入框和送出是一個整體",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { $('.lf-ai__toggle').click(); await wait(500);const f = $('.lf-ai__form').getBoundingClientRect(), i = $('#lf-ai-input'), b = $('.lf-ai__form .btn-primary'); const ir = i.getBoundingClientRect(), br = b.getBoundingClientRect(); if (Math.abs(ir.height - br.height) > 4) return '輸入框高 ' + Math.round(ir.height) + '、送出高 ' + Math.round(br.height) + '，看起來沒對齊';\n if (parseFloat(getComputedStyle(i).borderTopWidth) > 0 || parseFloat(getComputedStyle($('.lf-ai__form')).borderTopWidth) === 0) return '外框不是包住輸入框和送出'; if (!b.disabled) return '沒有打字時送出還可以按';\n set(i, '一\\n二\\n三\\n四'); await wait(100); if (i.getBoundingClientRect().height < ir.height + 20) return '打了四行，輸入框沒有變高'; return b.disabled ? '打了字送出還是不能按' : null; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-編號接續而且指令看得清楚",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "const real = window.fetch.bind(window); window.fetch = (url, init) => { if (!String(url).includes('/api/ai/questions')) return real(url, init); return Promise.resolve(new Response(JSON.stringify({ success: true, data: { id: 'q1', state: 'done', position: 0, answer: { text: \"關於你問的問題，回答如下。\\n\\n1. **甲問題**\\n   - 甲的說明一\\n   - 甲的說明二\\n\\n2. **乙問題**\\n   - 乙的說明\\n\\n3. **丙問題**\\n\\n可以先執行 `whoami` 確認，再執行：\\n\\n```powershell\\nGet-WinEvent -FilterHashtable @{LogName='Security';Id=4625} -MaxEvents 50 | Format-List TimeCreated,Message\\n```\\n\", truncated: false, basis: [], chapters: [] } } }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; return null;"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { $('.lf-ai__toggle').click(); await wait(500);const inp = $('#lf-ai-input'); set(inp, '測試'); await wait(50); $('.lf-ai__form .btn-primary').click(); await until(() => $('.lf-ai__answer')); await wait(700);const a = $('.lf-ai__answer'); const nums = [...a.querySelectorAll('ol')].flatMap(o => [...o.children].map((li, k) => (o.start || 1) + k)); if (nums.join() !== '1,2,3') return '三個編號顯示成 ' + nums.join('、'); if (a.textContent.includes('```')) return '畫面上看得到三個反引號'; if (!a.querySelector('pre code')) return '指令沒有獨立成一塊';\n const c = getComputedStyle([...a.querySelectorAll('code')].find(x => !x.closest('pre'))).color; const m = c.match(/\\d+/g).map(Number); return m[0] - m[1] > 60 ? '行內代碼是桃紅色 ' + c : null; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
+  },
+  {
+    "name": "說明書-步驟編號不會從頭算",
+    "role": "ui-admin",
+    "path": "/help/manual#rules",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#help-chapter-content"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const li = $$('#help-chapter-content ol > li').find(x => txt(x).startsWith('填「說明」')); if (!li) return '前提不成立：找不到第 6 步'; const o = li.parentElement; const n = (o.start || 1) + [...o.children].indexOf(li); return n === 6 ? null : '第 6 步顯示成 ' + n; })();"
+      }
+    ]
+  },
+  {
+    "name": "詢問AI-字級最大時放大也看得到左邊的頁面",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      {
+        "width": 1280,
+        "scale": "xxlarge"
+      },
+      {
+        "width": 1920,
+        "scale": "xxlarge"
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { $('.lf-ai__toggle').click(); await wait(500); const b = $$('.lf-ai button').find(x => txt(x) === '放大' && vis(x)); if (!b) return '沒有「放大」'; b.click(); await wait(500); const p = $('.lf-ai__panel').getBoundingClientRect(); const left = p.left / innerWidth; if (left < 0.35) return '字級最大時放大，左邊的頁面只剩 ' + Math.round(left * 100) + '%'; const c = $('.lf-ai__close'); return vis(c) ? null : '放大後看不到關閉鈕'; })();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.')).forEach(k => sessionStorage.removeItem(k)); return null;"
+      }
+    ]
   }
 ]
