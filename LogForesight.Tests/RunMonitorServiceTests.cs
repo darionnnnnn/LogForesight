@@ -1202,7 +1202,7 @@ public class RunMonitorServiceTests : IDisposable
         var some = Summary(WithSentinels(), day);
         Assert.Equal((4, 1), (some.NotRunCount, some.RerunHostCount));
         Assert.Equal(new[] { "POLLED" }, some.RerunHostNames);
-        Assert.EndsWith("，可補跑", some.Conclusion);
+        Assert.EndsWith("4 台未執行，其中 1 台可補跑", some.Conclusion);
     }
 
     [Theory]

@@ -96,7 +96,7 @@ function makeLists(overrides = {}, { scope = 'all', wall = false, days = 30 } = 
     }
     const data = baseData({ trend: Array.from({ length: days }, () => ({ highRisk: 0, mediumRisk: 0 })), ...overrides });
     const empty = [];
-    const inst = build(['const LIST_ROWS', 'function hostRankLabel(', 'function listRow(', 'function emptyText(', 'function renderList(', 'function hostDaysText(',
+    const inst = build(['const LIST_ROWS', 'const SCOPE_LABEL', 'function hostRankLabel(', 'function listRow(', 'function emptyText(', 'function renderList(', 'function hostDaysText(',
         'function issueTitle(', 'function renderLists(', 'function renderHostList(', 'function renderIssueList(', 'function renderListActions(',
         'function renderIssueRankMeta(', 'function hostListUrl(', 'function scopeDrillParams(', 'function reportCsvHref('], `
         const currentData = data;
@@ -146,7 +146,7 @@ function makeTrend(points, { visibleRisk = ['高', '中', '低'], scope = 'all',
         attachToolbar: (_c, spec) => { calls.toolbar.push(spec); }
     };
     const cssVar = name => `var(${name})`;
-    const inst = build(['function renderTrendChart(', 'function emptyText(', 'function mountToolbar(', 'function clearToolbar(', 'function scopeDrillParams(', 'function reportCsvHref('], `
+    const inst = build(['const SCOPE_LABEL', 'function renderTrendChart(', 'function emptyText(', 'function mountToolbar(', 'function clearToolbar(', 'function scopeDrillParams(', 'function reportCsvHref('], `
         const currentData = { from: '2026-10-12', to: '2026-11-10', handlingScope: 'all', comparisonMode: 'previous', trend: points, previousTrend, coverage: { noData }, handling: { totalCount: total } };
         const currentScope = ${JSON.stringify(scope)};
         const visibleDayRisk = new Set(visibleRisk);
@@ -339,6 +339,14 @@ const cases = {
         // 資料還沒收齊、但已經收到風險：結論句照算，清單也不能說沒有資料
         const partly = makeLists({ handling: { totalCount: 3 }, coverage: { noData: true }, hostRanking: [hostRow('H1', 3, 0)] });
         assert.equal(partly.el('issue-wrapper').children[0].textContent, '沒有需要注意的問題');
+
+        // 選了顯示範圍：空的只代表沒有符合的；問題清單不吃顯示範圍，不改
+        const scoped = makeLists({ handling: { totalCount: 0 }, coverage: { noData: false } }, { scope: 'open' });
+        assert.equal(scoped.el('host-wrapper').children[0].textContent, '沒有符合「未處理」的主機');
+        assert.equal(scoped.el('issue-wrapper').children[0].textContent, '沒有需要注意的問題');
+        const scopedTrend = makeTrend(zero, { scope: 'open' });
+        scopedTrend.renderTrendChart();
+        assert.deepEqual(scopedTrend.calls.noData, ['沒有符合「未處理」的主機']);
     },
     清單_大螢幕不輸出連結() {
         const r = makeLists({ hostRanking: [hostRow('H1', 2, 0)], issueRanking: [issueRow()] }, { wall: true });

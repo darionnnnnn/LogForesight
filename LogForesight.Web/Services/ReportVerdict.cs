@@ -69,9 +69,10 @@ public static class ReportVerdict
         {
             if (i.DailyHighRiskHosts > 0) verdict.Notes.Add($"{i.DailyHighRiskHosts:N0} 台主機幾乎天天高風險");
             if (i.OutOfRetention) verdict.Notes.Add(OutOfRetentionText);
+            // 一筆都沒有時沒有「對比數字會偏低」可言，排在「一部分早於保留期」前面
+            else if (i.ComparisonNoData) verdict.Notes.Add(NoComparisonDataText);
             else if (i.PartiallyOutOfRetention) verdict.Notes.Add(PartialRetentionText);
             else if (i.PartiallyNoData) verdict.Notes.Add(PartialDataText);
-            else if (i.ComparisonNoData) verdict.Notes.Add(NoComparisonDataText);
             else if (i.HighRiskDaysDelta is { } delta) verdict.Notes.Add(Comparison(delta, i.ComparisonLabel!));
         }
 

@@ -1303,7 +1303,7 @@ function renderSnapshotArchive(journal, user) {
             } catch {
                 // 錯誤訊息已由 api.js 以 toast 顯示
             }
-            refreshPrtgMirror();
+            refreshMirrorViews({ preserveSelection: true });
             loadSnapshotDiagnostics();
         }
     });
@@ -2076,12 +2076,15 @@ async function searchPrtgDevicesForHost() {
         return;
     }
     const seq = hostAssignSearchGuard.next();
-    hostAssignRevision = scopeRevision;
     hostAssignSelectedObjid = null;
     document.getElementById('prtg-host-assign-submit').disabled = true;
     moreEl.classList.add('d-none');
     renderSpinner(box);
     try {
+        // 先問版本再搜尋：頁面上的版本可能還沒跟上自己剛送出的那一筆
+        const revision = await api.get('/api/admin/settings/prtg-scope-revision', { silent: true }).catch(() => scopeRevision);
+        if (!hostAssignSearchGuard.isCurrent(seq)) return;
+        hostAssignRevision = revision;
         const res = await api.get(`/api/admin/settings/prtg-devices/search?q=${encodeURIComponent(q)}`, { silent: true });
         if (!hostAssignSearchGuard.isCurrent(seq)) return;
         const items = ((res && res.items) ? res.items : []).slice(0, 20);
@@ -2311,6 +2314,7 @@ function bindConflictBatchControls() {
                 return;
             }
             if (!requireScopeRevision()) return;
+            const seenRevision = scopeRevision;   // 確認框開著時版本可能更新
             const targetHostId = Number(hostIdVal);
             const selectedHostText = hostSelect.options[hostSelect.selectedIndex]?.textContent || `主機 #${targetHostId}`;
 
@@ -2329,7 +2333,7 @@ function bindConflictBatchControls() {
                 const res = await api.put('/api/admin/settings/prtg-manual-map/batch', {
                     hostId: targetHostId,
                     deviceObjids: selectedIds,
-                    expectedScopeRevision: scopeRevision,
+                    expectedScopeRevision: seenRevision,
                     note
                 }, { silent: true });
 
@@ -2359,7 +2363,7 @@ function bindConflictBatchControls() {
 
                 await refreshMirrorViews({ preserveSelection: true });
             } catch (error) {
-                if (await recoverFromStaleMapping(error)) {
+                if (await recoverFromStaleMapping(error, seenRevision)) {
                     toast(STALE_MAPPING_TEXT, 'warning');
                 } else {
                     toast(error && error.message ? error.message : '批次指派失敗', 'danger');
@@ -3150,7 +3154,8 @@ async function refreshStructureSyncStatus(options) {
         } else if (structureSyncTimer) {
             structureSyncTimer.stop();
             structureSyncTimer = null;
-            await refreshPrtgMirror();
+            // 版本與清單一起換：只更新版本的話，照舊清單指派會蓋掉別人剛做的指派
+            await refreshMirrorViews({ preserveSelection: true });
         }
     } catch {
         setupState.sync = null;

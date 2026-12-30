@@ -470,7 +470,7 @@ function rerunCell(s) {
     if (!s.canRerun) return document.createTextNode('');
     const btn = button('補跑這些主機', {
         variant: 'outline-primary', opens: 'dialog',
-        title: `只補跑 ${s.date} 失敗或未執行的 ${s.rerunHostCount} 台`,
+        title: `只補跑 ${s.date} 失敗或未執行、而且目前會被查詢的 ${s.rerunHostCount} 台`,
         onClick: event => { event.stopPropagation(); openRunNowForDay(s); }
     });
     btn.dataset.maintainOnly = '';

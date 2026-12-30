@@ -1273,6 +1273,14 @@ function dispatchResultNote(res, scope) {
     return { message: msg, kind: 'success' };
 }
 
+/** 有人派了單：待派三段與上方提醒重讀，進行中清單與負載看板下次切過去時重讀 */
+function reloadAfterDispatch() {
+    loadedTabs.delete('active');
+    loadedTabs.delete('load');
+    remindersReady = loadReminders();
+    return guardLoad(gapsContainer, loadGaps);
+}
+
 /** scope 為 null＝整頁立即派工；{ source, eventId, label }＝只派這個問題 */
 async function runDispatch(scope) {
     if (showRangeProblem(gapsFromInput, gapsToInput)) return;
@@ -1295,7 +1303,7 @@ async function runDispatch(scope) {
 
     if (preview.nothingToDispatch) {
         toast(preview.message || '沒有需要派的項目（可能剛由其他人派出）', 'info');
-        await guardLoad(gapsContainer, loadGaps);
+        await reloadAfterDispatch();   // 多半是別人剛派完
         return;
     }
 
@@ -1312,10 +1320,7 @@ async function runDispatch(scope) {
         const res = await api.post('/api/work-orders/auto-dispatch', body);
         const note = dispatchResultNote(res, scope);
         toast(note.message, note.kind);
-        loadedTabs.delete('active');
-        loadedTabs.delete('load');
-        remindersReady = loadReminders();
-        await guardLoad(gapsContainer, loadGaps);
+        await reloadAfterDispatch();
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
     } finally {

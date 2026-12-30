@@ -26,7 +26,7 @@ function extractConst(name) {
 const FUNCTIONS = [
     'function gapSectionText(', 'function renderUnassignableSummary(', 'function renderUnseenGroups(', 'function renderGrantControl(',
     'async function grantHostGroup(', 'function renderGapSectionBody(', 'function renderGapSectionRows(', 'function gapColumns(',
-    'function dispatchPreviewText(', 'function dispatchResultNote(', 'async function runDispatch(',
+    'function dispatchPreviewText(', 'function dispatchResultNote(', 'function reloadAfterDispatch(', 'async function runDispatch(',
     'async function loadDismissedCount(', 'function openDismissed(', 'function setupDismissedToggle(',
     'async function loadMutedCount(', 'function updateMutedTabTitle(', 'async function fetchMutedIssues(', 'function loadTab(',
     'function buildGapSection(', 'function gapLandingTarget(', 'function consumeGapLanding(', 'async function landOnGapSection(',
@@ -219,6 +219,7 @@ const cases = {
         assert.equal(e.log.confirms[0].confirmVariant, 'primary');
         assert.deepEqual(e.log.puts, [{ url: '/api/admin/access/12', body: { grant: [5], revoke: [] } }]);
         assert.equal(e.log.gapReloads, 1, '授權後整頁重算');
+        assert.equal(e.log.reminderLoads, 1, '上方提醒跟著更新');
         assert.equal(e.log.toasts[0].kind, 'success');
     },
 
@@ -348,6 +349,7 @@ const cases = {
         assert.deepEqual(e.log.posts.map(p => p.url), ['/api/work-orders/auto-dispatch/preview']);
         assert.deepEqual(e.log.toasts, [{ message: '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' }]);
         assert.equal(e.log.gapReloads, 1);
+        assert.equal(e.log.reminderLoads, 1, '別人剛派完：上方提醒跟著更新');
     },
 
     // CU-6：預覽有、落盤時被別人先派完＝結果零成員，訊息是同一句、不是「已建立 0 張」

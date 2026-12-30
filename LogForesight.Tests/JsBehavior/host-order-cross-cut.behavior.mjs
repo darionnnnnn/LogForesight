@@ -82,6 +82,7 @@ function setupHostOrders({ rows, user = { userId: 7 }, caps = ['Handle'], post, 
     const posts = [];
     const tables = [];
     const modals = [];
+    const loadings = [];
     const uiSource = readJs('core/ui.js');
     const createPageSelection = new Function('reveal', `${extractFunction(uiSource, 'export function createPageSelection(')}\nreturn createPageSelection;`)(motion.reveal);
     const reply = loadReplyModule();
@@ -92,6 +93,8 @@ function setupHostOrders({ rows, user = { userId: 7 }, caps = ['Handle'], post, 
         },
         appUrl,
         renderTable: (container, options) => { tables.push(options); container.replaceChildren(); },
+        renderLoading: (container, rows, options) => loadings.push(options),
+        guardLoad: async (container, fn) => fn(),
         button,
         toast: (message, type) => toasts.push({ message, type }),
         createPageSelection,
@@ -112,7 +115,7 @@ function setupHostOrders({ rows, user = { userId: 7 }, caps = ['Handle'], post, 
         hostId: 3, hostName: 'SRV-3', container, currentUser: user,
         can: (_u, cap) => caps.includes(cap), replyButtonHost: replyHost, selectedCountEl: selected
     });
-    return { module, orders, container, replyHost, toasts, posts, tables, modals, selected };
+    return { module, orders, container, replyHost, toasts, posts, tables, modals, loadings, selected };
 }
 
 const orderRow = (caseId, workOrderId, extra = {}) => ({

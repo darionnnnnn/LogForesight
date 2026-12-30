@@ -91,7 +91,7 @@ public sealed class RecordDetailRailBehaviorTests
     public void 列印不印風險日的勾選欄()
     {
         var css = SiteCss.Read().Replace("\r\n", "\n");
-        Assert.Contains("    #detail-issues .lf-pick-cell { width: 0; min-width: 0; padding: 0; }\n    #detail-issues .lf-pick-cell > * { display: none; }", css);
+        Assert.Contains("@media print {\n    /* 只收寬度、不拿掉整格：展開列跨的欄數不變，拿掉一格會空出一欄的寬度 */\n    #detail-issues .lf-pick-cell { width: 0; min-width: 0; padding: 0; }\n    #detail-issues .lf-pick-cell > * { display: none; }", css);
         // 沒有那一欄的紙上，展開內容的縮排也不加寬
         Assert.Contains("@media screen {\n    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent:", css);
     }

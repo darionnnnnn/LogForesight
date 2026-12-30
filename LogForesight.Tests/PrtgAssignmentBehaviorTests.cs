@@ -26,6 +26,9 @@ public sealed class PrtgAssignmentBehaviorTests
     [InlineData("hostAssignRecoversFromStaleRevision")]
     [InlineData("conflictAssignRecoversFromStaleRevision")]
     [InlineData("syncWhileOpenStillSendsTheSeenRevision")]
+    [InlineData("batchSendsTheRevisionSeenBeforeConfirming")]
+    [InlineData("searchAsksForTheLatestRevisionFirst")]
+    [InlineData("syncEndReloadsConflictsWithTheRevision")]
     [InlineData("otherConflictReasonsStayOrdinaryFailures")]
     [InlineData("batchAndRemovalRefreshOnStaleRevision")]
     public void 前端行為(string caseName)

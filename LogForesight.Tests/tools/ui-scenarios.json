@@ -16247,6 +16247,35 @@
     ]
   },
   {
+    "name": "動態版面-主機詳情回覆送出後焦點回到交辦清單",
+    "role": "ui-handler",
+    "path": "/hosts/1",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#host-orders tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const box = $$('#host-orders tbody input[type=\"checkbox\"]').find(b => !b.disabled && vis(b)); if (!box) return '前提不成立：沒有可勾選的問題'; box.click(); await wait(300); btnBy($('.lf-content'), '回覆選取的問題').click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const go = $('.modal.show .modal-footer button[type=\"submit\"]'); if (go.disabled) return '前提不成立：送出鈕按不下去'; go.focus(); return null; })();"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 2500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { if ($('.modal.show')) return '前提不成立：送出後視窗還開著' + toasts(); const a = document.activeElement; if (!$('#host-orders').contains(a)) return '焦點沒有回到清單，停在 ' + a.tagName + '.' + a.className; return $('#host-orders .lf-refreshing, #host-orders.lf-refreshing') ? '清單停在重新整理中' : null; })();"
+      }
+    ]
+  },
+  {
     "name": "視窗-標題放得下沒有斷點的長代號",
     "role": "ui-admin",
     "path": "/admin/rules",

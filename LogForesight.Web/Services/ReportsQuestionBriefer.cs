@@ -103,14 +103,15 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
 
     /// <summary>
     /// 「前期」欄要寫的原因，能比時 null。能不能比由 <see cref="ReportService"/> 決定，這裡只說明是哪一種。
-    /// 保留期排在「沒有資料」前面：每日清除跑過後，超出保留期的前期同時也沒有紀錄。
+    /// 順序與結論句下的說明相同：整段超過保留期、完全沒有資料、一部分早於保留期、只有一部分有資料。
+    /// 整段超過保留期排最前面：每日清除跑過後，那段同時也沒有紀錄。
     /// </summary>
     private static string? IncomparableReason(ReportSummaryDto dto)
     {
         if (dto.ComparisonLabel != null) return null;
         if (dto.ComparisonOutOfRetention) return Because(ReportVerdict.OutOfRetentionText);
-        if (dto.ComparisonPartiallyOutOfRetention) return Because(ReportVerdict.PartialRetentionText);
         if (dto.ComparisonNoData) return Because(ReportVerdict.NoComparisonDataText);
+        if (dto.ComparisonPartiallyOutOfRetention) return Because(ReportVerdict.PartialRetentionText);
         if (dto.ComparisonPartiallyNoData) return Because(ReportVerdict.PartialDataText);
         // 剩下的兩種（本期沒有資料、風險等級全部隱藏）就是結論句說的那一句
         return Because(string.Concat(dto.Verdict.Lead.Select(p => p.Text)).TrimEnd('。'));

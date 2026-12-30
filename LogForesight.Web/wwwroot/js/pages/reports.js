@@ -530,7 +530,7 @@ function renderTrendChart() {
         chartInstances.trend?.destroy();
         chartInstances.trend = null;
         clearToolbar(toolbar, wrapper);
-        charts.renderNoData(wrapper, emptyText('這段期間每天都是 0 台'));
+        charts.renderNoData(wrapper, emptyText('這段期間每天都是 0 台', { scoped: true }));
         return;
     }
 
@@ -679,9 +679,13 @@ function listRow({ href, name, detail, figure, official }) {
     return item;
 }
 
-/** 沒收到資料不能寫成沒有風險：與結論句同一個判斷 */
-function emptyText(whenQuiet) {
-    return currentData.coverage?.noData && !currentData.handling?.totalCount ? '這段期間還沒有資料' : whenQuiet;
+/**
+ * 沒收到資料不能寫成沒有風險：與結論句同一個判斷。
+ * scoped＝這一塊吃顯示範圍（走勢、主機清單）：選了範圍時空的只代表沒有符合的，不代表沒有風險。
+ */
+function emptyText(whenQuiet, { scoped = false } = {}) {
+    if (currentData.coverage?.noData && !currentData.handling?.totalCount) return '這段期間還沒有資料';
+    return scoped && currentScope !== 'all' ? `沒有符合「${SCOPE_LABEL[currentScope]}」的主機` : whenQuiet;
 }
 
 function renderList(wrapper, rows, whenEmpty) {
@@ -725,7 +729,7 @@ function renderHostList(limit) {
         detail: aiPlainText(host.latestHeadline ?? ''),
         figure: hostDaysText(host, days)
     }));
-    renderList(document.getElementById('host-wrapper'), rows, emptyText('沒有主機出現風險'));
+    renderList(document.getElementById('host-wrapper'), rows, emptyText('沒有主機出現風險', { scoped: true }));
     renderListActions('host', currentData.rankedHostCount, hostListUrl(),
         currentScope === 'all' ? `看全部 ${formatNumber(currentData.rankedHostCount)} 台` : '看全部');
 }

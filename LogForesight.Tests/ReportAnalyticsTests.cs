@@ -878,9 +878,10 @@ public class ReportAnalyticsTests : IDisposable
     [InlineData("partial", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
     [InlineData("partialData", "比較期間有一部分還沒有資料，先不比較增減")]
     [InlineData("comparisonNoData", "比較期間沒有資料，先不比較增減")]
-    // 每日清除跑過之後，超出保留期的前期同時也沒有紀錄：原因仍是保留期
+    // 每日清除跑過之後，超出保留期的前期同時也沒有紀錄：整段都超過時原因是保留期；只有一部分超過、但整段都沒有紀錄時，
+    // 分不出是清掉還是從來沒有，寫兩種情況都成立的「沒有資料」
     [InlineData("outOfRetentionPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
-    [InlineData("partialPurged", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
+    [InlineData("partialPurged", "比較期間沒有資料，先不比較增減")]
     [InlineData("hiddenPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     public void 不能比時回應與備料都不給增減(string situation, string? reason)
     {
