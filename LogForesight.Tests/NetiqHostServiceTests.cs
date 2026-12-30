@@ -437,4 +437,30 @@ public class NetiqHostServiceTests
         Assert.Equal("別人剛改", host.RoleDesc);
         Assert.False(host.Active);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 登錄撞到別人剛建立的主機_算更新_群組負責人描述與OS分級留著(bool bulk)
+    {
+        _hosts.BeforeNextMutate = list => list.Add(new WebHost
+        {
+            HostId = 50, HostName = "10.0.0.1", IpAddress = "10.0.0.1", RoleDesc = "先到",
+            GroupIds = new() { 7 }, OwnerUserIds = new() { 3 }, Os = "linux", Tier = "core"
+        });
+
+        if (bulk)
+        {
+            var result = Create().BulkAddHosts(new BulkAddNetiqHostsRequest { Lines = "10.0.0.1", Os = "windows" });
+            Assert.Equal((0, 1), (result.AddedCount, result.UpdatedCount));
+        }
+        else Create().AddHost(new AddNetiqHostRequest { IpAddress = "10.0.0.1", Os = "windows" });
+
+        Assert.Null(_hosts.BeforeNextMutate);
+        var kept = Assert.Single(_hosts.GetAll());
+        Assert.Equal("先到", kept.RoleDesc);
+        Assert.Equal(new long[] { 7 }, kept.GroupIds);
+        Assert.Equal(new long[] { 3 }, kept.OwnerUserIds);
+        Assert.Equal(("linux", "core"), (kept.Os, kept.Tier));
+    }
 }

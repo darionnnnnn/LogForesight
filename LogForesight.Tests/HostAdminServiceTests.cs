@@ -1309,4 +1309,23 @@ public class HostAdminServiceTests : IDisposable
         if (reassignTo == null) Assert.Equal(9, host.SentinelId);
         else Assert.NotEqual(9, host.SentinelId);
     }
+
+    [Fact]
+    public void 新增主機_寫入前一刻別人建了同名主機_擋下且原主機不動()
+    {
+        _hosts.BeforeNextMutate = list => list.Add(new WebHost
+        {
+            HostId = 50, HostName = "NEW1", RoleDesc = "先到", GroupIds = new() { 7 }, OwnerUserIds = new() { 3 }
+        });
+
+        var ex = Assert.Throws<DomainException>(() => Create().SaveHost(new SaveHostRequest { HostName = "NEW1", RoleDesc = "後到", IsNew = true }));
+
+        Assert.Null(_hosts.BeforeNextMutate);   // 對方真的插進來了
+        Assert.Equal(ApiErrorCodes.NameTaken, ex.Code);
+        var kept = Assert.Single(_hosts.GetAll());
+        Assert.Equal("先到", kept.RoleDesc);
+        Assert.Equal(new long[] { 7 }, kept.GroupIds);
+        Assert.Equal(new long[] { 3 }, kept.OwnerUserIds);
+        Assert.Empty(_audit.Entries);
+    }
 }

@@ -152,6 +152,9 @@ public class IssueOwnerAdminService
         var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
         var saved = _issueOwners.Update(sourceName, request.EventId, p =>
         {
+            // 查詢之後別人剛建立（全新的列 UpdatedAt 還是預設值）：擲例外＝整筆不寫
+            if (request.IsNew && p.UpdatedAt != default)
+                throw DomainException.Validation("這個問題已有設定；請從清單開啟修改。");
             p.OwnerUserIds = requestedOwners;
             p.Note = note;
             p.UpdatedByAccount = _currentUser.Account;

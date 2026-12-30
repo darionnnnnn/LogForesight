@@ -105,36 +105,25 @@ public class NetiqHostService : INetiqHostService
         // IP 重複刻意**不擋**：改用衝突佇列處理（決策：軟處理）。
         // 擋下來的話，汰換交接期間「新舊兩台短暫共用同一個 IP 紀錄」就無法登錄，
         // 反而逼使用者先破壞既有資料才能繼續。
-        var existing = _hosts.FindByName(ip);
-        if (MergedReason(existing) is { } merged) throw DomainException.Validation($"{merged}。");
-        var permissionChanged = existing != null && !existing.Active && existing.OwnerUserIds.Count > 0;
-
         // 省略（null 或空白）＝沿用既有值，與 BulkAddHosts 同一判定（F4 契約 1）；明確提供才覆寫
         var roleDesc = request.RoleDesc?.Trim() ?? "";
 
-        var saved = _hosts.Upsert(new WebHost
+        // 是否已存在在臨界區內判斷：同時送出的兩筆，後到的以先到的最新值合併
+        var result = _hosts.SaveByName(ip, (existing, all) =>
         {
-            HostName = ip,
-            IpAddress = ip,
-            IpUpdatedAt = existing?.IpAddress == ip ? existing.IpUpdatedAt : DateTime.Now,
-            SentinelId = sentinelId ?? existing?.SentinelId,
-            NetiqServer = sentinel ?? existing?.NetiqServer,
-            RoleDesc = string.IsNullOrWhiteSpace(roleDesc) ? existing?.RoleDesc ?? "" : roleDesc,
-            Source = NetiqHostList.NetiqSource,
-            // 作業系統與分級只給新主機，與批次登錄同一原則
-            Os = existing?.Os ?? os,
-            Tier = existing?.Tier ?? tier ?? WebHost.TierStandard,
-            Active = true,
-            GroupIds = existing?.GroupIds ?? new List<long>(),
-            OwnerUserIds = existing?.OwnerUserIds ?? new List<long>()
+            if (MergedReason(existing, all) is { } merged) throw DomainException.Validation($"{merged}。");
+            return Registered(existing, ip, sentinelId, sentinel, roleDesc, os, tier);
         });
+        var saved = result.After;
+        var before = result.Before;
+        var permissionChanged = before != null && !before.Active && before.OwnerUserIds.Count > 0;
 
         if (permissionChanged)
             _permissionVersion.Bump();
 
         _audit.Record(
             action: AuditActions.HostUpdate,
-            summary: existing == null
+            summary: before == null
                 ? $"新增 NetIQ 主機 {ip}（Sentinel：{saved.NetiqServer ?? "待歸屬"}、OS：{saved.Os}）"
                 : $"更新 NetIQ 主機 {ip}（Sentinel：{saved.NetiqServer ?? "待歸屬"}、OS：{saved.Os}）",
             targetKind: "host",
@@ -181,38 +170,27 @@ public class NetiqHostService : INetiqHostService
                 continue;
             }
 
-            var existing = _hosts.FindByName(parsed.IpAddress);
-            if (MergedReason(existing) is { } merged)
+            string? mergedReason = null;
+            HostSaveResult saved;
+            try
             {
-                result.Skipped.Add(Skip(parsed, merged));
+                saved = _hosts.SaveByName(parsed.IpAddress, (existing, all) =>
+                {
+                    mergedReason = MergedReason(existing, all);
+                    if (mergedReason != null) throw new MergedHostSkip();
+                    return Registered(existing, parsed.IpAddress, sentinelId, sentinel, parsed.RoleDesc, os, tier);
+                });
+            }
+            catch (MergedHostSkip)
+            {
+                result.Skipped.Add(Skip(parsed, mergedReason!));
                 continue;
             }
-            permissionChanged |= existing != null && !existing.Active && existing.OwnerUserIds.Count > 0;
-            if (existing is { Active: false }) result.Reactivated.Add(existing.HostName);
 
-            _hosts.Upsert(new WebHost
-            {
-                HostName = parsed.IpAddress,
-                IpAddress = parsed.IpAddress,
-                IpUpdatedAt = existing?.IpAddress == parsed.IpAddress ? existing.IpUpdatedAt : DateTime.Now,
-                SentinelId = sentinelId ?? existing?.SentinelId,
-                NetiqServer = sentinel ?? existing?.NetiqServer,
-                // 角色描述留空時保留既有值：重貼一次清單不該把已經填好的描述洗掉
-                RoleDesc = parsed.RoleDesc.Length > 0 ? parsed.RoleDesc : existing?.RoleDesc ?? "",
-                Source = NetiqHostList.NetiqSource,
-                // 作業系統與分級同一原則：下拉值只給新主機，改既有主機的 OS 等於換掉整套偵測規則
-                Os = existing?.Os ?? os,
-                // 分級只套用在**新增**的主機（回饋十九輪批次I 體檢修正，與掃描精靈
-                // NetiqImportApplier 同一原則、也是 bulk modal 說明文字的承諾）：前端下拉
-                // 恆送具體值，寫成 tier ?? existing 的話「重貼一次清單」就會把既有主機
-                // 已設好的分級靜默洗成這次下拉選的值
-                Tier = existing?.Tier ?? tier ?? WebHost.TierStandard,
-                Active = true,
-                GroupIds = existing?.GroupIds ?? new List<long>(),
-                OwnerUserIds = existing?.OwnerUserIds ?? new List<long>()
-            });
-
-            if (existing == null) result.AddedCount++;
+            var before = saved.Before;
+            permissionChanged |= before != null && !before.Active && before.OwnerUserIds.Count > 0;
+            if (before is { Active: false }) result.Reactivated.Add(before.HostName);
+            if (before == null) result.AddedCount++;
             else result.UpdatedCount++;
         }
 
@@ -275,10 +253,32 @@ public class NetiqHostService : INetiqHostService
         return dto;
     }
 
+    /// <summary>
+    /// 登錄要寫入的內容（單筆與批次同一份）：群組、負責人沿用既有值；角色描述、Sentinel 留空時也沿用——
+    /// 重貼一次清單不該把已經填好的內容洗掉。作業系統與分級只給新主機：改既有主機的 OS 等於換掉整套偵測規則，
+    /// 分級下拉恆送具體值，寫成「送來的優先」會把已設好的分級靜默洗掉。
+    /// </summary>
+    private static WebHost Registered(WebHost? existing, string ip, long? sentinelId, string? sentinel,
+        string roleDesc, string os, string? tier) => new()
+    {
+        HostName = ip,
+        IpAddress = ip,
+        IpUpdatedAt = existing?.IpAddress == ip ? existing.IpUpdatedAt : DateTime.Now,
+        SentinelId = sentinelId ?? existing?.SentinelId,
+        NetiqServer = sentinel ?? existing?.NetiqServer,
+        RoleDesc = string.IsNullOrWhiteSpace(roleDesc) ? existing?.RoleDesc ?? "" : roleDesc,
+        Source = NetiqHostList.NetiqSource,
+        Os = existing?.Os ?? os,
+        Tier = existing?.Tier ?? tier ?? WebHost.TierStandard,
+        Active = true,
+        GroupIds = existing?.GroupIds ?? new List<long>(),
+        OwnerUserIds = existing?.OwnerUserIds ?? new List<long>()
+    };
+
     /// <summary>已併入別台的主機不能再登錄（啟用它只會多出一台不會被輪巡的主機）；單筆與批次同一句</summary>
-    private string? MergedReason(WebHost? existing) => existing?.MergedInto == null
+    private static string? MergedReason(WebHost? existing, IReadOnlyList<WebHost> all) => existing?.MergedInto == null
         ? null
-        : $"這台已併入「{HostIdentityResolver.Surviving(_hosts.GetAll(), existing).HostName}」；要分開使用請先在主機清單解除合併";
+        : $"這台已併入「{HostIdentityResolver.Surviving(all, existing).HostName}」；要分開使用請先在主機清單解除合併";
 
     /// <summary>
     /// 解析 Sentinel 名稱成 (SentinelId, 正規化名稱)：空白＝待歸屬（允許），有填則必須是
@@ -303,6 +303,9 @@ public class NetiqHostService : INetiqHostService
 
         return (server.Id, server.Name);
     }
+
+    /// <summary>批次登錄在臨界區內發現該列已併入別台：中止這一筆、不寫入</summary>
+    private sealed class MergedHostSkip : Exception;
 
     private static BulkAddLineDto Skip(NetiqHostLine line, string reason) => new()
     {

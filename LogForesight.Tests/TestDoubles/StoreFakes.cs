@@ -316,8 +316,19 @@ internal class FakeUserStore : IUserStore
 
     public WebUser? Get(long userId) => _users.FirstOrDefault(u => u.UserId == userId);
 
-    public WebUser? FindByAccount(string account) =>
-        _users.FirstOrDefault(u => string.Equals(u.Account, account, StringComparison.OrdinalIgnoreCase));
+    /// <summary>下一次查不到帳號之後做的事＝「別人在查詢之後剛建立」，只做一次</summary>
+    public Action? AfterMissedLookup { get; set; }
+
+    public WebUser? FindByAccount(string account)
+    {
+        var found = _users.FirstOrDefault(u => string.Equals(u.Account, account, StringComparison.OrdinalIgnoreCase));
+        if (found == null && AfterMissedLookup is { } competing)
+        {
+            AfterMissedLookup = null;
+            competing();
+        }
+        return found;
+    }
 
     public WebUser Upsert(WebUser user)
     {
@@ -633,7 +644,19 @@ internal class FakeIssueOwnerStore : IIssueOwnerStore
 
     public List<IssueProfile> GetAll() => _rules.ToList();
 
-    public IssueProfile? Get(string source, int eventId) => _rules.FirstOrDefault(r => Matches(r, source, eventId));
+    /// <summary>下一次查不到設定之後做的事＝「別人在查詢之後剛建立」，只做一次</summary>
+    public Action? AfterMissedLookup { get; set; }
+
+    public IssueProfile? Get(string source, int eventId)
+    {
+        var found = _rules.FirstOrDefault(r => Matches(r, source, eventId));
+        if (found == null && AfterMissedLookup is { } competing)
+        {
+            AfterMissedLookup = null;
+            competing();
+        }
+        return found;
+    }
 
     public IssueProfile Upsert(IssueProfile rule)
     {

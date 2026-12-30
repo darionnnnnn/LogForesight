@@ -401,5 +401,20 @@ public class IssueOwnerAdminServiceTests
         Assert.Equal(7, dto.RecentHostCount);
         Assert.Equal(new DateTime(2026, 8, 5), dto.RecentLastSeen);
     }
-}
 
+    [Fact]
+    public void 新增問題設定撞到別人剛建立的_擋下且不覆寫()
+    {
+        var a = _users.Upsert(new WebUser { Account = "a", DisplayName = "a", Active = true }).UserId;
+        var b = _users.Upsert(new WebUser { Account = "b", DisplayName = "b", Active = true }).UserId;
+        _issueOwners.AfterMissedLookup = () => _issueOwners.Update("disk", 7, p => p.OwnerUserIds = new() { a });
+
+        Assert.Throws<DomainException>(() => Create().Upsert(new SaveIssueOwnerRequest
+        {
+            SourceName = "disk", EventId = 7, OwnerUserIds = new() { b }, IsNew = true
+        }));
+
+        Assert.Equal(new[] { a }, _issueOwners.Get("disk", 7)!.OwnerUserIds);
+        Assert.Empty(_audit.Entries);
+    }
+}
