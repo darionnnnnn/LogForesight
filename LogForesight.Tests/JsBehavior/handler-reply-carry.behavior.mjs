@@ -425,6 +425,7 @@ const handledOrderIds = new Set(${JSON.stringify(handled)});
 const selectedOrderMeta = new Map();
 const opened = [], requests = [], toasts = [];
 const ordersEl = null;
+const ordersPagerEl = null;
 const replyOrder = row => { opened.push(row.workOrderId); };
 const toast = message => { toasts.push(message); };
 const guardLoad = (_element, load) => load();

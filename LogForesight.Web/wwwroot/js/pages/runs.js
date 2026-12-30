@@ -190,9 +190,9 @@ async function load() {
     const summarySeq = summaryGuard.next();
     const errorsSeq = errorsGuard.next();
     hideErrorsNotice();
-    renderLoading(document.getElementById('run-summary'), 4);
-    renderLoading(document.getElementById('run-errors'), 3);
-    renderLoading(document.getElementById('run-list'), 4);
+    renderLoading(document.getElementById('run-summary'), 4, { refresh: true });
+    renderLoading(document.getElementById('run-errors'), 3, { refresh: true });
+    renderLoading(document.getElementById('run-list'), 4, { refresh: true });
 
     let summaryPage, errors, runList;
     try {
@@ -227,7 +227,7 @@ function reloadErrors() {
 async function loadErrors() {
     const seq = errorsGuard.next();
     hideErrorsNotice();
-    renderLoading(document.getElementById('run-errors'), 3);
+    renderLoading(document.getElementById('run-errors'), 3, { refresh: true });
     let errors;
     try {
         errors = await api.get(`/api/runs/errors?days=${currentDays}&minLevel=${errorsMinLevel}`);
@@ -244,7 +244,8 @@ function runLoadContainers() {
     return [
         document.getElementById('run-summary'),
         document.getElementById('run-errors'),
-        document.getElementById('run-list')
+        document.getElementById('run-list'),
+        document.getElementById('run-summary-pager')
     ];
 }
 
@@ -257,12 +258,15 @@ function reloadRuns() {
 async function loadSummary() {
     const seq = summaryGuard.next();
     const summaryEl = document.getElementById('run-summary');
-    renderLoading(summaryEl, 4);
+    renderLoading(summaryEl, 4, { refresh: true });
     let summaryPage;
     try {
         summaryPage = await api.get(`/api/runs/summary?days=${currentDays}&page=${currentSummaryPage}`);
     } catch {
-        if (summaryGuard.isCurrent(seq)) renderError(summaryEl, { onRetry: loadSummary });
+        if (summaryGuard.isCurrent(seq)) {
+            document.getElementById('run-summary-pager').replaceChildren();
+            renderError(summaryEl, { onRetry: loadSummary });
+        }
         return;
     }
     // 連續換頁時舊回應晚到不得蓋掉新頁
@@ -550,7 +554,7 @@ async function renderDayDetailInto(cell, date) {
 
     async function loadDayPage() {
         const mine = dayPageGuard.next();
-        renderLoading(listEl, 6);
+        renderLoading(listEl, 6, { refresh: true });
         const params = new URLSearchParams({
             page: String(state.page), pageSize: String(state.pageSize), sort: state.sort.key, dir: state.sort.dir
         });
@@ -559,7 +563,10 @@ async function renderDayDetailInto(cell, date) {
         try {
             result = await api.get(`/api/runs/day/${date}?${params}`);
         } catch {
-            if (dayPageGuard.isCurrent(mine)) renderError(listEl, { message: '載入當日明細失敗', onRetry: () => loadDayPage() });
+            if (dayPageGuard.isCurrent(mine)) {
+                pagerEl.replaceChildren();
+                renderError(listEl, { message: '載入當日明細失敗', onRetry: () => loadDayPage() });
+            }
             return;
         }
         if (!dayPageGuard.isCurrent(mine)) return;   // 連點排序或換頁時，只畫最後一次的結果

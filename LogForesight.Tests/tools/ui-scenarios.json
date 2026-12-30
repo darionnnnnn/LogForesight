@@ -6540,7 +6540,7 @@
     ]
   },
   {
-    "name": "動態-骨架-慢的時候出現且換上內容淡入",
+    "name": "動態-骨架-第一次載入出現骨架，重查留著舊清單且換上內容淡入",
     "role": "ui-admin",
     "motion": true,
     "path": "/records",
@@ -6554,7 +6554,7 @@
       {
         "faultApi": {
           "delay": {
-            "/api/records/by-issue": 1000
+            "/api/records/by-issue": 1500
           }
         }
       },
@@ -6565,7 +6565,7 @@
         "waitFor": "#record-list tbody tr"
       },
       {
-        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const list = document.getElementById('record-list'); document.querySelector('.pagination .page-item:nth-child(3) .page-link').click(); await wait(700); const s = list.querySelector('.lf-loading'); if (!s || Number(getComputedStyle(s).opacity) < .9) return '等了 0.7 秒應該看得到骨架'; let faded = false; for (let i = 0; i < 60 && !faded; i++) { await wait(20); if (!list.querySelector('.lf-loading') && list.getAnimations().length) faded = true; } if (!faded) return '內容換上時沒有淡入'; await wait(500); if (list.classList.contains('lf-enter')) return '淡入後類別沒拿掉'; return null; })();"
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const probe = async (name, act, get) => { act(); await wait(60); const t = typeof get === 'string' ? document.querySelector(get) : get(); if (!t) return name + '：找不到目標'; const n = t.getAnimations({ subtree: true }).length; if (!n) return name + '：出現時沒有過程'; await wait(450); if (!t.checkVisibility()) return name + '：完成後看不到'; const cs = getComputedStyle(t); if (cs.opacity !== '1' || cs.overflow === 'clip') return name + '：完成後仍被裁切'; return null; }; return (async () => { const list = document.getElementById('record-list'); document.querySelector('.pagination .page-item:nth-child(3) .page-link').click(); await wait(700); if (list.querySelector('.lf-loading') || !list.querySelector('tbody tr')) return '重查要留著舊清單，不換成骨架'; if (list.getAttribute('aria-busy') !== 'true') return '重查中舊清單沒有標成忙碌'; let faded = false; for (let i = 0; i < 100 && !faded; i++) { await wait(20); if (list.getAttribute('aria-busy') !== 'true' && list.getAnimations().length) faded = true; } if (!faded) return '內容換上時沒有淡入'; await wait(500); if (list.classList.contains('lf-enter')) return '淡入後類別沒拿掉'; list.replaceChildren(); document.querySelector('.pagination .page-item:nth-child(2) .page-link').click(); await wait(700); const s = list.querySelector('.lf-loading'); if (!s || +getComputedStyle(s).opacity < .9) return '沒有舊內容可留時，等了 0.7 秒應該看得到骨架'; return null; })();"
       }
     ]
   },

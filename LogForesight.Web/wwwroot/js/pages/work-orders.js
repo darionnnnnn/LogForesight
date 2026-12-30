@@ -264,7 +264,7 @@ const bulkPanel = createBulkReassignPanel({
     onApplied: () => {
         selection.clear();
         loadedTabs.delete('load');
-        guardLoad(activeListContainer, loadActive);
+        guardLoad([activeListContainer, activePagerContainer], loadActive);
     }
 });
 
@@ -319,7 +319,7 @@ function applyHandlerFilter(userId, { name, autoSelect = false } = {}) {
     pendingAutoSelect = autoSelect;
     loadedTabs.add('active'); // 避免頁籤切換回呼再重查一次；下面明確載入
     showTab('wo-tabs', 'active');
-    guardLoad(activeListContainer, loadActive);
+    guardLoad([activeListContainer, activePagerContainer], loadActive);
 }
 
 /** 清單載入後的「預先全選」：只在全部放得進本頁、且不超過批次上限時做，否則交給使用者用表頭全選或調整每頁筆數 */
@@ -361,7 +361,7 @@ const activeGuard = createSeqGuard();
 
 async function loadActive() {
     const seq = activeGuard.next();
-    renderLoading(activeListContainer, 5);
+    renderLoading(activeListContainer, 5, { refresh: true });
 
     const status = activeStatusSelect.value;
     applyDefaultSort();
@@ -586,12 +586,12 @@ function renderActiveRows(data = lastActiveData) {
         pageSize: data.pageSize,
         onPage: newPage => {
             activePage = newPage;
-            guardLoad(activeListContainer, loadActive);
+            guardLoad([activeListContainer, activePagerContainer], loadActive);
         },
         onPageSize: newSize => {
             savePageSize('work-orders', newSize);
             activePage = 1;
-            guardLoad(activeListContainer, loadActive);
+            guardLoad([activeListContainer, activePagerContainer], loadActive);
         }
     });
 }
@@ -1341,7 +1341,7 @@ function setupDismissedToggle() {
             dismissedOpen = open;
             if (open && !dismissedLoaded) {
                 dismissedPage = 1;
-                guardLoad(dismissedContainer, loadDismissed);
+                guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
             }
         }
     });
@@ -1350,7 +1350,7 @@ function setupDismissedToggle() {
 
 async function loadDismissed() {
     dismissedLoaded = true;
-    renderLoading(dismissedContainer, 3);
+    renderLoading(dismissedContainer, 3, { refresh: true });
     let data = await api.get(`/api/work-orders/dismissed?page=${dismissedPage}`);
     // 恢復後最後一頁清空：退回新的最後一頁
     if ((data.groups || []).length === 0 && data.total > 0 && dismissedPage > 1) {
@@ -1362,7 +1362,7 @@ async function loadDismissed() {
 
 /** 就地重載這一區 */
 async function reloadDismissed() {
-    await guardLoad(dismissedContainer, loadDismissed);
+    await guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
 }
 
 function renderDismissed(data, canRestore) {
@@ -1460,7 +1460,7 @@ function renderDismissed(data, canRestore) {
         totalPages: Math.ceil(data.total / (data.pageSize || 1)),
         onPage: newPage => {
             dismissedPage = newPage;
-            guardLoad(dismissedContainer, loadDismissed);
+            guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
         }
     });
 }
@@ -1796,7 +1796,7 @@ async function loadReminders() {
 
 function loadTab(tabName) {
     if (tabName === 'active') {
-        guardLoad(activeListContainer, loadActive);
+        guardLoad([activeListContainer, activePagerContainer], loadActive);
     } else if (tabName === 'load') {
         guardLoad(loadContainer, loadLoadBoard);
     } else if (tabName === 'gaps') {
@@ -1807,7 +1807,7 @@ function loadTab(tabName) {
         dismissedPagerContainer.replaceChildren();
         loadDismissedCount();
         // 清單先前已展開：維持展開並重新載入；收合時只更新計數
-        if (dismissedOpen) guardLoad(dismissedContainer, loadDismissed);
+        if (dismissedOpen) guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
     } else if (tabName === 'muted') {
         guardLoad(mutedContainer, loadMuted);
     }
@@ -1827,7 +1827,7 @@ const onActiveFilterChange = () => {
     selection.clear();   // 篩選變了，先前勾的單不一定還在這份清單裡
     bulkPanel.close();
     if (bulkHintEl) bulkHintEl.textContent = '';
-    guardLoad(activeListContainer, loadActive);
+    guardLoad([activeListContainer, activePagerContainer], loadActive);
 };
 activeStatusSelect.addEventListener('change', onActiveFilterChange);
 activeSortSelect.addEventListener('change', () => { sortChosen = true; });
@@ -1849,7 +1849,7 @@ window.addEventListener('lf:badges', event => {
     lastUnreadCount = unread;
     if (previous === undefined || previous === unread) return;
     const activeTab = tabsEl?.querySelector('[data-tab].active')?.dataset.tab;
-    if (activeTab === 'active') guardLoad(activeListContainer, loadActive);
+    if (activeTab === 'active') guardLoad([activeListContainer, activePagerContainer], loadActive);
     else loadedTabs.delete('active'); // 切回進行中時重查
 });
 

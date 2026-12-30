@@ -404,7 +404,7 @@ function ordersUrl() {
 
 async function loadOrders() {
     const seq = ordersGuard.next();
-    renderLoading(ordersEl, 5);
+    renderLoading(ordersEl, 5, { refresh: true });
 
     const data = await api.get(ordersUrl());
     if (!ordersGuard.isCurrent(seq)) return;
@@ -413,7 +413,7 @@ async function loadOrders() {
 }
 
 /**
- * 回覆成功後的就地更新：只重打摘要與目前這一頁，不呼叫 workload、不顯示骨架列；
+ * 回覆成功後的就地更新：只重打摘要與目前這一頁，不呼叫 workload、不顯示骨架列（舊清單留著、等待中不能按）；
  * 重繪後恢復勾選（扣掉已結案的單）、先前展開的列與視窗捲動位置。
  * 進階檢視若已展開順便重載；收合中則標記過期，下次展開才重載。
  */
@@ -423,6 +423,7 @@ async function refreshAfterReply({ keepExpandedId = null } = {}) {
     const scrollY = window.scrollY;
 
     const seq = ordersGuard.next();
+    renderLoading(ordersEl, 5, { refresh: true });
     let [summaryData, data] = await Promise.all([
         api.get(`/api/handlers/${userId}/work-orders/summary`),
         api.get(ordersUrl())
@@ -453,7 +454,7 @@ async function refreshAfterReply({ keepExpandedId = null } = {}) {
 
 /** 回覆成功後排程就地更新；單因此結案且目前看的是「進行中」時，先淡化該列再重繪（不阻塞） */
 function scheduleRefresh(workOrderId, closed, keepExpandedId = null) {
-    const refresh = () => guardLoad(ordersEl, () => refreshAfterReply({ keepExpandedId }));
+    const refresh = () => guardLoad([ordersEl, ordersPagerEl], () => refreshAfterReply({ keepExpandedId }));
     if (!(closed && (statusSelect.value === 'active' || statusSelect.value === 'todo'))) return refresh();
 
     const tr = orderRowEl(workOrderId);
@@ -639,13 +640,13 @@ function renderOrders(data) {
         onPage: newPage => {
             nextOrderGuard.next();
             orderPage = newPage;
-            guardLoad(ordersEl, loadOrders);
+            guardLoad([ordersEl, ordersPagerEl], loadOrders);
         },
         onPageSize: newSize => {
             nextOrderGuard.next();
             savePageSize('handler-work-orders', newSize);
             orderPage = 1;
-            guardLoad(ordersEl, loadOrders);
+            guardLoad([ordersEl, ordersPagerEl], loadOrders);
         }
     });
 
@@ -952,7 +953,7 @@ async function openNextOrder(fromId, carry) {
         if (page !== orderPage) {
             orderPage = page;
             let loaded = false;
-            await guardLoad(ordersEl, async () => { await loadOrders(); loaded = true; });
+            await guardLoad([ordersEl, ordersPagerEl], async () => { await loadOrders(); loaded = true; });
             if (!loaded || !nextOrderGuard.isCurrent(turn)) return;
         }
         const found = currentRows.find(r => isNextCandidate(r, fromId));
@@ -1481,7 +1482,7 @@ const onOrderFilterChange = () => {
     selectedOrderIds.clear();
     selectedOrderMeta.clear();
     if (hadSelection) toast('篩選條件已變更，已清除勾選', 'info');
-    guardLoad(ordersEl, loadOrders);
+    guardLoad([ordersEl, ordersPagerEl], loadOrders);
 };
 statusSelect.addEventListener('change', onOrderFilterChange);
 sortSelect.addEventListener('change', onOrderFilterChange);
@@ -1528,4 +1529,4 @@ if (sortFromUrl) sortSelect.value = sortFromUrl;
 renderFlagBanner();
 const statusFromUrl = urlOrderStatus(location.search, Array.from(statusSelect.options).map(option => option.value));
 if (statusFromUrl) statusSelect.value = statusFromUrl;
-guardLoad([kpiEl, ordersEl], load);
+guardLoad([kpiEl, ordersEl, ordersPagerEl], load);

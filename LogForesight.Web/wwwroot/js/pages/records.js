@@ -554,7 +554,7 @@ async function search() {
 
     renderActiveConditions(filters);
     document.getElementById('ai-summary').replaceChildren();   // 篩選變了，舊的 AI 歸納作廢
-    renderLoading(listContainer, 6);
+    renderLoading(listContainer, 6, { refresh: true });
     // 帶處理狀態篩選時是整個保留期的記憶體推導，大站台會超過預設 60 秒
     let result;
     try {
@@ -562,6 +562,9 @@ async function search() {
     } catch {
         // 過期請求的失敗不用理；目前這一次失敗才顯示失敗態（骨架列不可永留）
         if (searchGuard.isCurrent(seq) && view === currentView) {
+            // 清單外的筆數、頁碼與「複製為 CSV」用的結果一起清掉，不留上一次的
+            lastResult = null;
+            for (const id of ['result-count', 'pager']) document.getElementById(id).replaceChildren();
             renderError(listContainer, { onRetry: search });
         }
         return;

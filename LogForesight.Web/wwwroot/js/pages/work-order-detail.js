@@ -1083,7 +1083,7 @@ function renderMembers(data) {
         pageSize: data.pageSize,
         onPage: newPage => {
             memberPage = newPage;   // 勾選跨頁保留
-            guardLoad(membersContainer, loadMembersOnly);
+            guardLoad([membersContainer, memberPagerContainer], loadMembersOnly);
         }
     });
 
@@ -1180,14 +1180,14 @@ function renderTimeline(timeline) {
 memberStatusSelect.addEventListener('change', () => {
     memberPage = 1;
     selection.clear();   // 勾選是對「這個狀態篩選下的清單」做的
-    guardLoad(membersContainer, loadMembersOnly);
+    guardLoad([membersContainer, memberPagerContainer], loadMembersOnly);
 });
 
 /** 主機名搜尋（完全相符、不分大小寫）：回第一頁，勾選保留 */
 memberSearchInput.addEventListener('change', () => {
     memberHostName = memberSearchInput.value.trim();
     memberPage = 1;
-    guardLoad(membersContainer, loadMembersOnly);
+    guardLoad([membersContainer, memberPagerContainer], loadMembersOnly);
 });
 
 memberSplitBtn.addEventListener('click', () => {
@@ -1298,7 +1298,7 @@ function memberListUrl() {
 
 async function loadMembersOnly() {
     const seq = membersGuard.next();
-    renderLoading(membersContainer, 5);
+    renderLoading(membersContainer, 5, { refresh: true });
     const members = await api.get(memberListUrl());
     if (!membersGuard.isCurrent(seq)) return;
     renderMembers(members);
@@ -1437,7 +1437,7 @@ function backLinkFor(user) {
 
 async function guardedLoadAll() {
     const user = await getCurrentUser().catch(() => null);
-    await guardLoad([headerContainer, membersContainer, timelineContainer], loadAll, { page: rootEl, backLink: backLinkFor(user) });
+    await guardLoad([headerContainer, membersContainer, timelineContainer, memberPagerContainer], loadAll, { page: rootEl, backLink: backLinkFor(user) });
 }
 
 function init() {

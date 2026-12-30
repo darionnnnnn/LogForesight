@@ -48,10 +48,11 @@ async function load() {
     const seq = loadGuard.next();
     // 風險類型的揭露鈕在卡片標頭（不在會被換成骨架列的格線容器裡）：載入中先收掉，失敗時才不會留著一顆沒有對象的按鈕
     mountReveal('categories', null);
-    renderLoading(document.getElementById('dashboard-categories'), 3);
-    renderLoading(document.getElementById('dashboard-issues'), 3);
-    renderLoading(document.getElementById('dashboard-hosts'), 4);
-    renderLoading(document.getElementById('dashboard-group-risk'), 3);
+    renderLoading(document.getElementById('dashboard-kpi'), 2, { refresh: true });
+    renderLoading(document.getElementById('dashboard-categories'), 3, { refresh: true });
+    renderLoading(document.getElementById('dashboard-issues'), 3, { refresh: true });
+    renderLoading(document.getElementById('dashboard-hosts'), 4, { refresh: true });
+    renderLoading(document.getElementById('dashboard-group-risk'), 3, { refresh: true });
 
     let data, user, displaySettings, myBadge;
     try {
@@ -967,7 +968,10 @@ function dashboardLoadContainers() {
         document.getElementById('dashboard-issues'),
         document.getElementById('dashboard-hosts'),
         document.getElementById('dashboard-group-risk'),
-        document.getElementById('dashboard-kpi')
+        document.getElementById('dashboard-kpi'),
+        // 清單以外、跟著期間變的說明：失敗時一起清掉
+        document.getElementById('dashboard-range'),
+        document.getElementById('dashboard-issues-concluded')
     ];
 }
 

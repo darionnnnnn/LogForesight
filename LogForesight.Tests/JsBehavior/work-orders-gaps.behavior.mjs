@@ -39,7 +39,7 @@ const NAMES = [
     'renderLoading', 'renderIssueCell', 'confirmAction', 'api', 'toast', 'withBusy', 'loadGaps', 'loadGapSectionRows', 'createSeqGuard', 'runDispatchStub',
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
-    'activeListContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
+    'activeListContainer', 'activePagerContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
     'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem'
 ];
 
@@ -96,7 +96,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         confirmAction: async opts => { log.confirms.push(opts); return confirm; }, api, toast: (message, kind) => log.toasts.push({ message, kind }),
         withBusy: () => () => { }, loadGaps, loadGapSectionRows, createSeqGuard, runDispatchStub: null, guardLoad, loadActive, loadLoadBoard, loadMuted,
         gapsContainer: el('div'), gapsFromInput: inputs.from, gapsToInput: inputs.to, gapsAutoDispatchBtn, dismissedCountEl, dismissedBody, dismissedToggleSlot,
-        dismissedCard, dismissedContainer: el('div'), dismissedPagerContainer: el('div'), loadDismissed, mutedTabItem, activeListContainer: el('div'),
+        dismissedCard, dismissedContainer: el('div'), dismissedPagerContainer: el('div'), loadDismissed, mutedTabItem, activeListContainer: el('div'), activePagerContainer: el('nav'),
         loadContainer: el('div'), mutedContainer: el('div'), loadedTabs, currentUserRef: currentUser, hasCapability, formatDate: v => String(v).slice(0, 10),
         urlParamChoice: (search, name, valid) => { const v = new URLSearchParams(search).get(name); return v && valid.includes(v) ? v : null; },
         windowRef: { matchMedia: () => ({ matches: reduceMotion }) },

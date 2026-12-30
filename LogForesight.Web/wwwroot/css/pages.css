@@ -542,6 +542,7 @@ a.lf-report-list__row:hover {
 }
 
 /* 視角載入中或載入失敗：收起圖表區，不讓上一個期間的數字留在骨架列或「重試」下面 */
+.lf-report-view--pending > .lf-report-verdict,
 .lf-report-view--pending > .lf-report-page__charts {
     display: none;
 }

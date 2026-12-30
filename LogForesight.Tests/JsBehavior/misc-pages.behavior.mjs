@@ -404,14 +404,14 @@ const cases = {
     async reports載入失敗時範圍chip與currentScope不變() {
         const synced = [];
         const api = { get: () => Promise.reject(new Error('boom')) };
-        const inst = build('reports.js', ['async function load(', 'async function loadReport('], `
+        const inst = build('reports.js', ['async function load(', 'async function loadReportOrClear(', 'async function loadReport('], `
             let activePresetDays = null;
             let appliedView = null;
             let currentScope = 'all';
             let requestedScope = 'unresolved';   // 使用者剛點了「未結案」chip
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
-            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01' }) };
+            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} } }) };
             const syncScopeChips = () => synced.push(currentScope);
         `, '{ load, scope: () => currentScope }', {
             api,
@@ -432,7 +432,7 @@ const cases = {
         const synced = [];
         const urls = [];
         const api = { get: async (url) => { urls.push(url); return { handlingScope: 'unresolved', from: 'a', to: 'b' }; } };
-        const inst = build('reports.js', ['async function load(', 'async function loadReport('], `
+        const inst = build('reports.js', ['async function load(', 'async function loadReportOrClear(', 'async function loadReport('], `
             let activePresetDays = null;
             let appliedView = null;
             let currentData = null;
@@ -443,7 +443,7 @@ const cases = {
             const SCOPE_LABEL = { unresolved: '未結案' };
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
-            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', set textContent(v) {} }) };
+            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} }, set textContent(v) {} }) };
             const location = { search: '', pathname: '/reports' };
             const history = { replaceState() {} };
             const updateYoyOptionLabel = () => {};
@@ -480,14 +480,14 @@ const cases = {
     },
     async reports載入失敗後清掉待生效範圍() {
         const api = { get: () => Promise.reject(new Error('boom')) };
-        const inst = build('reports.js', ['async function load(', 'async function loadReport('], `
+        const inst = build('reports.js', ['async function load(', 'async function loadReportOrClear(', 'async function loadReport('], `
             let activePresetDays = null;
             let appliedView = null;
             let currentScope = 'all';
             let requestedScope = 'unresolved';
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
-            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01' }) };
+            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} } }) };
             const syncScopeChips = () => {};
         `, '{ load, requested: () => requestedScope, scope: () => currentScope }', {
             api,

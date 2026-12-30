@@ -61,12 +61,12 @@ function listEnv({ canAssign = true, selected = [] } = {}) {
         extractFunction(listSource, 'function syncBulkSlot(')
     ].join('\n');
     const api = new Function('activeHandlerSelect', 'activeStatusSelect', 'selection', 'bulkPanel', 'bulkHintEl', 'bulkBarActions',
-        'loadedTabs', 'showTab', 'guardLoad', 'activeListContainer', 'loadActive', 'appUrl', 'button', 'roleText', 'document', 'BULK_REASSIGN_MAX',
+        'loadedTabs', 'showTab', 'guardLoad', 'activeListContainer', 'activePagerContainer', 'loadActive', 'appUrl', 'button', 'roleText', 'document', 'BULK_REASSIGN_MAX',
         `let activePage = 4; let pendingAutoSelect = false; let canAssign = ${canAssign};\n${body}\n` +
         'return { applyHandlerFilter, consumeAutoSelect, handlerFilterLink, loadBoardActions, updateBulkBar, syncBulkSlot, setHandlerFilterValue,' +
         ' get activePage() { return activePage; }, get pendingAutoSelect() { return pendingAutoSelect; } };')(
         activeHandlerSelect, activeStatusSelect, selection, bulkPanel, bulkHintEl, bulkBarActions,
-        loadedTabs, (id, name) => log.showTab.push([id, name]), () => { log.loads++; }, {}, () => { }, appUrl, button, roleText, document, 100);
+        loadedTabs, (id, name) => log.showTab.push([id, name]), () => { log.loads++; }, {}, {}, () => { }, appUrl, button, roleText, document, 100);
     // 不能用展開：activePage 等是 getter，展開會在這裡凍結成當下的值
     return Object.assign(api, { log, activeHandlerSelect, activeStatusSelect, selection, selectedMap, bulkHintEl, bulkBarActions, loadedTabs });
 }

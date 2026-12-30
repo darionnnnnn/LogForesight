@@ -56,7 +56,7 @@ renderPageHeader(document.getElementById('page-header'), {
 });
 
 async function load() {
-    renderLoading(listContainer, 4);
+    renderLoading(listContainer, 4, { refresh: true });
 
     const [ruleList, recent, userList] = await Promise.all([
         api.get('/api/admin/issue-owners'),

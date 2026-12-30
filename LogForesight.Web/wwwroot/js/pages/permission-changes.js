@@ -282,7 +282,7 @@ async function load() {
     }
     saveStoredFilters();
 
-    renderLoading(container, 5);
+    renderLoading(container, 5, { refresh: true });
 
     const params = buildQueryParams(true);
     history.replaceState(null, '', `?${params.toString()}`);
@@ -303,6 +303,7 @@ async function load() {
         }
         // 一般失敗不可回填空清單：安全檢核頁把「查詢失敗」畫成「沒有待確認的權限異動」會靜默吞資料。
         // 交給外層 guardLoad 顯示可重試的失敗態。
+        lastResult = null;
         throw err;
     }
     // 回應回來時已有更新的查詢就整份丟掉，不得寫入頁面狀態
@@ -321,9 +322,14 @@ async function load() {
     render();
 }
 
+/** 清單與它外面的筆數、頁碼：失敗時一起清 */
+function loadContainers() {
+    return ['perm-list', 'perm-count', 'perm-pager'].map(id => document.getElementById(id));
+}
+
 /** 篩選、換頁、排序、儲存後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架 */
 function reload() {
-    return guardLoad(document.getElementById('perm-list'), load);
+    return guardLoad(loadContainers(), load);
 }
 
 /**
@@ -1340,4 +1346,4 @@ renderPageHeader(document.getElementById('page-header'), {
 initFiltersFromUrlOrStorage();
 // 先取類別清單再渲染篩選晶片，避免第一次畫面上的類別篩選是空的
 loadCategories().then(renderCategoryChips);
-guardLoad(document.getElementById('perm-list'), load);
+guardLoad(loadContainers(), load);

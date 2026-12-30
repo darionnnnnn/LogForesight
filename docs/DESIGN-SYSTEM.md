@@ -176,6 +176,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   - 表格展開列（`renderTable`）：儲存格不留內距，`.lf-row-detail__fold` 做高度的過程，`.lf-row-detail__body` 放內距與底線。內容要另外查的 `onRowExpand` 回傳 Promise，等它完成才展開、最多等 0.3 秒（超過先展開載入中的樣子，資料到了用高度的過程換上）；箭頭與 `aria-expanded` 在按下時就改，等待中再按一次即取消。程式自己打開的列（重畫後恢復、網址定位、全部展開）傳 `instant`，不等也不過渡。
   - 列印沒有過程：`@media print` 關掉全部動畫與轉場，途中按列印也印得完整。
   - 載入：骨架與轉圈（`renderLoading`／`renderSpinner`）等 `--lf-motion-wait` 0.3 秒才現身，回得快就看不到；經過骨架換上的內容淡入一次，輪詢重畫不動。檢視頁裡等資料的格子留空並掛 `lf-pending`，「載入中…」由樣式表補上，頁面與模組不自行寫這幾個字（`FrontendConsistencyUiTests` 守門）。
+  - 重查：第一次載入才出骨架；同一份清單換條件時呼叫端寫 `renderLoading(容器, 列數, { refresh: true })`，舊內容留著、標成忙碌（`inert`、`aria-busy`），0.3 秒後淡化（`.lf-refreshing`），容器內容一換掉就由共用層解除並淡入。會一起變的內容超出容器時以 `busy` 指定停用範圍（報表總覽是整個視角）。換成另一個人、另一台主機的頁面不寫 `refresh`（`RefreshLoadingBehaviorTests` 以檔案清單守門）。解除時焦點落在頁面最上層（原本聚焦的列內按鈕、頁碼已換掉）就放到清單容器、不捲動；焦點還在正要關掉的視窗裡，等視窗關完再看一次。
   - 忙碌中的按鈕（`withBusy`）維持原寬度，忙碌文字放不下時只留轉圈，文字仍給報讀軟體。
   - 捲到定點用 `scrollToElement`／`scrollToTop`，指出剛定位到或剛被改動的那一塊用 `flash`；頁面不自行寫平滑捲動。
   - 減少動態：全站規則關掉轉場、動畫一格到底，捲動出口改為直接到位，功能與版面不變。轉場不可只縮短：每個樣式變化會多停一格，看起來是閃一下。

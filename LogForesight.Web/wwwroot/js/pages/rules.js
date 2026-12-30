@@ -98,15 +98,16 @@ const ruleList = document.getElementById('rule-list');
 const suppressionList = document.getElementById('suppression-list');
 
 /** 初次載入與存檔後的重新載入都經這裡：失敗時「規則」與「告警抑制」兩邊都看得到說明與「重試」 */
-const reload = () => guardLoad([ruleList, suppressionList], load);
+const reload = () => guardLoad([ruleList, suppressionList,
+    ...['rule-count', 'rule-pager', 'suppression-pager'].map(id => document.getElementById(id))], load);
 
 async function load() {
     // 套用內建規則升級後的驗證警告只在「那一次套用」有意義：規則清單重新載入（儲存、刪除…）就清掉，不整頁常駐
     clearRuleImportWarnings();
-    // 已經有抑制清單就留到新的畫好才換：先換成三列的載入中，長清單會縮短、捲動位置跟著跑掉
-    if (!rulesLoaded) renderLoading(suppressionList, 3);
     rulesLoaded = false;
-    renderLoading(ruleList, 8);
+    // 重新載入時留著舊清單：換成幾列的載入中，長清單會縮短、捲動位置跟著跑掉
+    renderLoading(suppressionList, 3, { refresh: true });
+    renderLoading(ruleList, 8, { refresh: true });
 
     [rules, suppressions] = await Promise.all([
         api.get('/api/rules'),

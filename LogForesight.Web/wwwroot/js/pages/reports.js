@@ -107,9 +107,27 @@ async function load() {
     }
 
     const kpiContainer = document.getElementById('report-kpi');
-    renderLoading(kpiContainer, 4);
+    // 整個視角都跟著條件變：重查中一起停用
+    renderLoading(kpiContainer, 4, { refresh: true, busy: document.getElementById('view-overview') });
     // loadReport 成功渲染才回傳 true；失敗或被新查詢取代時 chip 不動，維持上一次成功的範圍
-    if (await guardLoad(kpiContainer, loadReport)) syncScopeChips();
+    if (await guardLoad(kpiContainer, loadReportOrClear)) syncScopeChips();
+}
+
+/**
+ * 使用者查詢失敗時，上一次的結論、期間、清單與圖表一起收掉：只換三個數字的位置，主管會照著舊數字講。
+ * 大螢幕自動更新直接呼叫 loadReport，失敗時照舊保留畫面（標頭列另有提示）。
+ */
+async function loadReportOrClear() {
+    try {
+        return await loadReport();
+    } catch (err) {
+        currentData = null;
+        document.getElementById('view-overview').classList.add('lf-report-view--pending');
+        for (const id of ['report-period-title', 'report-period-meta', 'wall-period-title', 'wall-period-meta']) {
+            document.getElementById(id).textContent = '';
+        }
+        throw err;
+    }
 }
 
 const reportGuard = createSeqGuard();   // 連按查詢或切換範圍時，慢的舊回應不得蓋掉新結果
@@ -149,6 +167,8 @@ async function loadReport() {
     currentScope = data.handlingScope || 'all';
     requestedScope = null;
     visibleDayRisk = new Set(displaySettings?.visibleDayRiskLevels ?? ['高', '中', '低']);
+    // 要在重畫前拿掉：清單與圖表依看得到的高度排版
+    document.getElementById('view-overview').classList.remove('lf-report-view--pending');
 
     // 同步 URL（可複製分享）：scope=all 時不留參數，保持網址乾淨
     const params = new URLSearchParams(location.search);

@@ -53,8 +53,8 @@ const loadSeq = createSeqGuard();
 
 async function load() {
     const seq = loadSeq.next();
-    renderLoading(document.getElementById('host-timeline'), 2);
-    renderLoading(document.getElementById('host-issues'), 3);
+    renderLoading(document.getElementById('host-timeline'), 2, { refresh: true });
+    renderLoading(document.getElementById('host-issues'), 3, { refresh: true });
 
     const [detail, user] = await Promise.all([
         api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
@@ -733,7 +733,7 @@ document.getElementById('host-update-form').addEventListener('submit', async eve
 async function loadPrtgMapping() {
     const container = document.getElementById('host-prtg');
     if (!container) return;
-    renderLoading(container, 2);
+    renderLoading(container, 2, { refresh: true });
 
     try {
         const data = await api.get(`/api/host-detail/${hostId}/prtg`, { silent: true });

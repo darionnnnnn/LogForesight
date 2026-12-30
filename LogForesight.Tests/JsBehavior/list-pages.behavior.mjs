@@ -173,7 +173,7 @@ function makeReports() {
         const SCOPE_LABEL = {};
         const reportGuard = createSeqGuard();
         const views = { overview: { dirty: true } };
-        const document = { getElementById: () => ({ value: '', set textContent(v) { onWrite('title'); } }) };
+        const document = { getElementById: () => ({ value: '', classList: { remove() {} }, set textContent(v) { onWrite('title'); } }) };
         const location = { search: '', pathname: '/reports' };
         const history = { replaceState() { onWrite('url'); } };
         const updateYoyOptionLabel = () => onWrite('yoy');

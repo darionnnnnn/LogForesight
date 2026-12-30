@@ -210,9 +210,9 @@ public class FrontendGuardUiTests
     }
 
     [Theory]
-    [InlineData("hosts.js", "optionsReady ? guardLoad(listContainer, search) : guardLoad(listContainer, load)")]
-    [InlineData("audit.js", "guardLoad(document.getElementById('audit-list'), search)")]
-    [InlineData("permission-changes.js", "guardLoad(document.getElementById('perm-list'), load)")]
+    [InlineData("hosts.js", "optionsReady ? guardLoad(LOAD_CONTAINERS, search) : guardLoad(LOAD_CONTAINERS, load)")]
+    [InlineData("audit.js", "guardLoad(loadContainers(), search)")]
+    [InlineData("permission-changes.js", "guardLoad(loadContainers(), load)")]
     public void 篩選換頁重載經過guardLoad(string file, string expected)
     {
         var js = ReadPage(file);

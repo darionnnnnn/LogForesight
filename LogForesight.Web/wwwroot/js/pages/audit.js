@@ -208,7 +208,7 @@ async function search() {
         renderEmpty(container, RANGE_BLOCKED);
         return;
     }
-    renderLoading(container, 8);
+    renderLoading(container, 8, { refresh: true });
 
     const params = conditionParams();
     // 條件寫回網址：重新整理、複製網址都回到同一份結果
@@ -229,6 +229,7 @@ async function search() {
     } catch (err) {
         // 過期請求的失敗不處理：使用者此刻在等的是新請求
         if (!searchGuard.isCurrent(seq)) return;
+        lastResult = null;
         throw err;
     }
     if (!searchGuard.isCurrent(seq)) return;
@@ -236,9 +237,14 @@ async function search() {
     render();
 }
 
+/** 清單與它外面的筆數、頁碼：失敗時一起清 */
+function loadContainers() {
+    return ['audit-list', 'audit-count', 'audit-pager'].map(id => document.getElementById(id));
+}
+
 /** 篩選、換頁、排序後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架 */
 function reload() {
-    return guardLoad(document.getElementById('audit-list'), search);
+    return guardLoad(loadContainers(), search);
 }
 
 function render() {
@@ -360,4 +366,4 @@ function updateDeniedButtonState() {
 }
 
 // 失敗收斂（docs/archive/FEEDBACK-10-PLAN.md §4）：載入中途出錯時把骨架列換成失敗狀態，不留無限載入
-guardLoad(document.getElementById('audit-list'), init);
+guardLoad(loadContainers(), init);

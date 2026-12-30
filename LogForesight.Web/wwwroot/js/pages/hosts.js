@@ -90,8 +90,11 @@ const batchGroupsModal = new bootstrap.Modal(document.getElementById('batch-grou
 const batchTierModal = new bootstrap.Modal(document.getElementById('batch-tier-modal'));
 const batchOwnersModal = new bootstrap.Modal(document.getElementById('batch-owners-modal'));
 
+/** 清單與它外面的筆數、頁碼：失敗時一起清 */
+const LOAD_CONTAINERS = [listContainer, document.getElementById('host-count'), document.getElementById('host-pager')];
+
 async function load() {
-    renderLoading(listContainer, 5);
+    renderLoading(listContainer, 5, { refresh: true });
 
     let currentUser;
     [hostGroups, users, overview, currentUser] = await Promise.all([
@@ -313,7 +316,7 @@ async function search() {
     params.set('page', String(currentPage));
     params.set('pageSize', String(pageSize));
 
-    renderLoading(listContainer, 5);
+    renderLoading(listContainer, 5, { refresh: true });
     const seq = searchGuard.next();
     let result;
     try {
@@ -321,6 +324,8 @@ async function search() {
     } catch (err) {
         // 過期請求的失敗不處理：使用者此刻在等的是新請求
         if (!searchGuard.isCurrent(seq)) return;
+        lastResult = null;
+        currentPageHosts = [];
         throw err;
     }
     // 回應回來時已有更新的查詢（連打關鍵字、連點篩選）就整份丟掉，不得寫入頁面狀態
@@ -335,7 +340,7 @@ async function search() {
  * 選項還沒載好時改走完整載入：清單上有「編輯」，用空選項開表單再儲存會清掉既有設定。
  */
 function reload() {
-    return optionsReady ? guardLoad(listContainer, search) : guardLoad(listContainer, load);
+    return optionsReady ? guardLoad(LOAD_CONTAINERS, search) : guardLoad(LOAD_CONTAINERS, load);
 }
 
 /**
@@ -593,7 +598,7 @@ async function setActive(host, active) {
         const saved = await api.put(`/api/admin/hosts/${host.hostId}/active`, { active });
         toast(active ? '已啟用主機' : '已停用主機', 'success');
         if (saved?.remapWarning) toast(saved.remapWarning, 'warning');
-        await guardLoad(listContainer, load);
+        await guardLoad(LOAD_CONTAINERS, load);
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -612,7 +617,7 @@ async function unmerge(host) {
     try {
         await api.post(`/api/admin/hosts/${host.hostId}/unmerge`, {});
         toast('已解除合併', 'success');
-        await guardLoad(listContainer, load);
+        await guardLoad(LOAD_CONTAINERS, load);
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -648,7 +653,7 @@ async function reloadAfterConflict(event) {
     if (!fresh) return;
     // 清單與勾選也換成最新：否則關窗後再按「編輯」拿到的還是舊版本
     if (selectedHosts.has(hostId)) selectedHosts.set(hostId, fresh);
-    guardLoad(listContainer, load);
+    guardLoad(LOAD_CONTAINERS, load);
     // 按鈕已經不在畫面上（視窗關掉或改開別台）：不蓋掉後來的內容
     if (!pressed.offsetParent) return;
     openModal(fresh);
@@ -756,7 +761,7 @@ form.addEventListener('submit', async event => {
         // 否則使用者看到 PRTG 區塊還是舊的，會以為存檔沒生效（docs/PRTG-SPEC.md §4）
         if (saved.remapWarning) toast(saved.remapWarning, 'warning');
         if (sameOpening()) modal.hide();
-        await guardLoad(listContainer, load);
+        await guardLoad(LOAD_CONTAINERS, load);
     } catch (error) {
         // 視窗與輸入保留。撞名寫在名稱欄位下面、版本衝突寫在視窗內，都不另外跳通知
         if (error?.code === 'name_taken' && sameOpening()) {
@@ -770,7 +775,7 @@ form.addEventListener('submit', async event => {
         else reportSaveFailure(error, sameOpening, hostName);
         // 新增被 400 擋下多半是名稱已被別人建立：訊息叫人到清單找它，清單上要有它。
         // 重載不等它回來：儲存鈕要先恢復，才能接著改
-        if (isNew && error?.status === 400) guardLoad(listContainer, load);
+        if (isNew && error?.status === 400) guardLoad(LOAD_CONTAINERS, load);
     } finally {
         sameOpening.done();
         restore();
@@ -805,7 +810,7 @@ bulkForm.addEventListener('submit', async event => {
         }
         if (result.addedCount + result.updatedCount > 0) toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
         else toast('沒有登錄任何主機，請看略過的原因', 'warning');
-        await guardLoad(listContainer, load);
+        await guardLoad(LOAD_CONTAINERS, load);
     } catch (error) {
         reportSaveFailure(error, sameOpening, '批次登錄');
     } finally {
@@ -1039,7 +1044,7 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
 
         selection.clear();
         if (sameOpening()) batchGroupsModal.hide();
-        await guardLoad(listContainer, load);
+        await guardLoad(LOAD_CONTAINERS, load);
     } catch (error) {
         reportSaveFailure(error, sameOpening, label);
     } finally {
@@ -1072,7 +1077,7 @@ document.getElementById('batch-tier-form').addEventListener('submit', async even
 
         selection.clear();
         if (sameOpening()) batchTierModal.hide();
-        await guardLoad(listContainer, load);
+        await guardLoad(LOAD_CONTAINERS, load);
     } catch (error) {
         reportSaveFailure(error, sameOpening, label);
     } finally {
@@ -1142,4 +1147,4 @@ searchInput.addEventListener('input', () => {
 sentinelFilter.addEventListener('change', () => { currentPage = 1; reload(); });
 setupStatusChips();
 
-guardLoad(listContainer, load);
+guardLoad(LOAD_CONTAINERS, load);

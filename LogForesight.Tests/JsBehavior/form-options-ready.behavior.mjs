@@ -132,7 +132,7 @@ cases.rulesSearchKeepsRetryUntilLoaded = async () => {
         stubs: {
             bindTabs: (tabs, options) => { if (tabs.id === 'rule-tabs') platform = name => options.onChange('rules', { dataset: { platform: name } }); },
             renderChips: (container, { onToggle }) => { chips[container.id] = onToggle; },
-            renderLoading: container => loading.push(container.id),
+            renderLoading: (container, rows, options) => loading.push(options?.refresh ? `${container.id}:refresh` : container.id),
             CATEGORY_NAMES: {}, SEVERITY_ORDER: []
         }
     });
@@ -147,7 +147,7 @@ cases.rulesSearchKeepsRetryUntilLoaded = async () => {
     };
     const retries = () => ['rule-list', 'suppression-list'].map(id => env.buttonIn(id, '重試'));
 
-    assert.deepEqual(loading.sort(), ['rule-list', 'suppression-list'], '第一次載入兩邊都看得到載入中');
+    assert.deepEqual(loading.sort(), ['rule-list:refresh', 'suppression-list:refresh'], '第一次載入兩邊都看得到載入中');
     await settle();
     touchEverything();
     assert.equal(env.rows.length, 0, '還沒載好不畫清單');
@@ -160,14 +160,17 @@ cases.rulesSearchKeepsRetryUntilLoaded = async () => {
     assert.ok(env.rows.some(t => t.empty.title === '目前沒有抑制設定'), '載好之後才說沒有抑制設定');
 
     const drawn = env.rows.length;
+    const outside = ['rule-count', 'rule-pager', 'suppression-pager'];
+    outside.forEach(id => { env.el(id).textContent = '上一次的筆數或頁碼'; });
     fail = true;
     loading.length = 0;
     env.click('restore-confirm');   // 任何一種存檔都會重新載入
     await settle();
     touchEverything();
-    assert.deepEqual(loading, ['rule-list'], '重新載入時，抑制清單留到新的畫好才換');
+    assert.deepEqual(loading.sort(), ['rule-list:refresh', 'suppression-list:refresh'], '重新載入時兩份清單都留到新的畫好才換');
     assert.equal(env.rows.length, drawn, '存檔後讀不到，不畫存檔前的清單');
     assert.ok(retries().every(Boolean), '存檔後讀不到也要能重試');
+    assert.deepEqual(outside.filter(id => env.el(id).textContent !== ''), [], '存檔後讀不到，清單外的筆數與頁碼一起清掉');
 };
 
 /** NetIQ 的連線參數：空白表單存下去會清掉信任的憑證指紋 */
