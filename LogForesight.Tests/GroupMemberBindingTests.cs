@@ -225,7 +225,6 @@ public class GroupMemberBindingTests
         });
 
         Assert.Equal(1, _hosts.MutateBatchAttempts - before);
-        Assert.Equal(0, _hosts.SetGroupsCalls);
         // removeFromOthers：h3 原本就只在目標群組、沒有變動，不計；墓碑與查無略過
         Assert.Equal(2, added.AddedCount);
         Assert.Equal(0, added.MovedFromOthersCount);
@@ -237,7 +236,6 @@ public class GroupMemberBindingTests
         Create().RemoveMembers(target, new[] { h1.HostId, h2.HostId, 9999 });
 
         Assert.Equal(1, _hosts.MutateBatchAttempts - before);
-        Assert.Equal(0, _hosts.SetGroupsCalls);
         Assert.Empty(_hosts.Get(h1.HostId)!.GroupIds);
         Assert.Empty(_hosts.Get(h2.HostId)!.GroupIds);
         Assert.Contains(target, _hosts.Get(h3.HostId)!.GroupIds);

@@ -423,6 +423,10 @@ public class HostDto
     public List<string> GroupNames { get; set; } = new();
     public List<long> OwnerUserIds { get; set; } = new();
     public List<string> OwnerNames { get; set; } = new();
+
+    /// <summary>可編輯欄位的內容版本（HostVersion），儲存時送回</summary>
+    public string Version { get; set; } = string.Empty;
+
     /// <summary>
     /// 重算今日 PRTG 對應的警告（null＝正常或不需要重算）。主機已經存好了，
     /// 重算失敗只代表「對應要等下次夜間批次才會跟上」——把它說出來，
@@ -464,8 +468,17 @@ public class SaveHostRequest
 
     public bool Active { get; set; } = true;
 
-    /// <summary>true＝這次是「新增主機」：名稱已存在就拒絕。省略＝false（同名即更新）</summary>
+    /// <summary>true＝這次是「新增主機」：名稱已存在就拒絕。省略＝false（編輯既有主機要帶 Version）</summary>
     public bool IsNew { get; set; }
+
+    /// <summary>開啟編輯時讀到的版本；編輯既有主機必填</summary>
+    public string? Version { get; set; }
+
+    /// <summary>null＝不動群組；空清單＝全部拿掉</summary>
+    public List<long>? GroupIds { get; set; }
+
+    /// <summary>null＝不動負責人；空清單＝全部拿掉</summary>
+    public List<long>? OwnerUserIds { get; set; }
 }
 
 /// <summary>批次設定分級（回饋十九輪批次G，同 SetGroupsBatchRequest 一次 Mutate 完成整批的理由）</summary>

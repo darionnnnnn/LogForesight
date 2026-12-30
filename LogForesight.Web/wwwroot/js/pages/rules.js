@@ -15,6 +15,7 @@ import {
     renderTable, renderLoading, renderSpinner, guardLoad, toast, confirmAction, withBusy, button, bindTabs, renderChips, renderPageHeader,
     renderPagination, sortRows, loadPageSize, savePageSize, searchableHostSelect
 } from '../core/ui.js';
+import { conflictNotice } from '../core/conflict-notice.js';
 import { statusNote, roleText } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
@@ -1168,16 +1169,13 @@ document.getElementById('rule-trial-run')?.addEventListener('click', async () =>
 });
 
 /** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗，只提供重新載入 */
-const RULE_CONFLICT_TEXT = '這筆資料剛被其他人修改，請重新載入後再改。';
 function clearRuleConflict() {
     ruleConflictBox.replaceChildren();
     ruleConflictBox.classList.add('d-none');
 }
 
 function showRuleConflict() {
-    ruleConflictBox.replaceChildren(
-        statusNote('warning', RULE_CONFLICT_TEXT),
-        button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterRuleConflict }));
+    ruleConflictBox.replaceChildren(...conflictNotice(reloadAfterRuleConflict));
     ruleConflictBox.classList.remove('d-none');
     scrollToElement(ruleConflictBox, { block: 'center' });
 }

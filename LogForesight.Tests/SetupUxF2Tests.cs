@@ -269,7 +269,7 @@ public class SetupUxF2Tests : IDisposable
         var (svc, stamp) = CreateHostAdmin();
         var before = stamp.Current;
 
-        svc.SetHostOwners(h1, new[] { u2 });
+        SaveOwners(svc, h1, new[] { u2 });
 
         Assert.Equal(new[] { u2 }, _hosts.Get(h1)!.OwnerUserIds);
         Assert.True(stamp.Current > before);
@@ -283,7 +283,7 @@ public class SetupUxF2Tests : IDisposable
         Deactivate(u1);
         var (svc, _) = CreateHostAdmin();
 
-        svc.SetHostOwners(h1, new[] { u1, u2 });
+        SaveOwners(svc, h1, new[] { u1, u2 });
 
         Assert.Equal(new[] { u1, u2 }, _hosts.Get(h1)!.OwnerUserIds);
     }
@@ -295,11 +295,22 @@ public class SetupUxF2Tests : IDisposable
         Deactivate(u2);
         var (svc, _) = CreateHostAdmin();
 
-        var ex = Assert.Throws<DomainException>(() => svc.SetHostOwners(h1, new[] { u1, u2 }));
+        var ex = Assert.Throws<DomainException>(() => SaveOwners(svc, h1, new[] { u1, u2 }));
 
         Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
         Assert.Equal(new[] { u1 }, _hosts.Get(h1)!.OwnerUserIds);
         Assert.Empty(_audit.Entries);
+    }
+
+    /// <summary>同畫面：整筆主機帶版本與負責人清單儲存</summary>
+    private void SaveOwners(HostAdminService svc, long hostId, long[] ids)
+    {
+        var h = _hosts.Get(hostId)!;
+        svc.SaveHost(new SaveHostRequest
+        {
+            HostName = h.HostName, IpAddress = h.IpAddress, RoleDesc = h.RoleDesc, Os = h.Os, Tier = h.Tier, Active = h.Active,
+            Version = LogForesight.Core.Persistence.HostVersion.Of(h), OwnerUserIds = ids.ToList()
+        });
     }
 
     private void Deactivate(long userId)

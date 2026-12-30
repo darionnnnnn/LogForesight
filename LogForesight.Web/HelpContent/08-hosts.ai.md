@@ -10,10 +10,11 @@
 - **後端端點**：
   - 主機清單分頁查詢：`GET /api/admin/hosts`（支援 `query`, `status`, `sentinel`, `groupIds`, `os`, `sort`, `dir`, `page`, `pageSize` 伺服器端分頁與過濾）。
   - 全選符合條件主機 ID：`GET /api/admin/hosts/ids`。
-  - 主機儲存／單台編輯：`POST /api/admin/hosts`（新增時帶 `isNew: true`，名稱已存在就拒絕；省略時同名即更新）。
+  - 主機儲存／單台編輯：`POST /api/admin/hosts`，基本欄位、群組、負責人一次送出（新增時帶 `isNew: true`，名稱已存在就拒絕；編輯既有主機要帶 `version`）。
+  - 單台讀取：`GET /api/admin/hosts/{hostId:long}`。
   - 批次變更主機群組：`PUT /api/admin/hosts/groups/batch`。
   - 批次設定主機分級：`PUT /api/admin/hosts/tier/batch`。
-  - 設定主機負責人：`PUT /api/admin/hosts/{hostId:long}/owners`。
+  - 批次設定主機負責人：`PUT /api/admin/hosts/owners/batch`。
   - 主機合併／解除合併：`POST /api/admin/hosts/merge`、`POST /api/admin/hosts/{hostId:long}/unmerge`。
   - 主機群組 CRUD：`GET/POST/DELETE /api/admin/host-groups*`。
   - 授權矩陣查詢與更新：`GET /api/admin/access`、`PUT /api/admin/access/{userGroupId:long}`。
@@ -51,8 +52,8 @@
   - 已併入別台：「「X」已併入「存活主機」，不能重新新增；要分開使用請先在主機清單解除合併。」
   - 停用中：「「X」已存在但目前停用；請在主機清單按「編輯」重新啟用。」
   - 其他：「「X」已存在；請在主機清單按「編輯」修改。」
-- **編輯主機**：群組與負責人有改才送出，只改角色描述時不會重寫。其他欄位（IP、所屬 Sentinel、角色描述、作業系統、分級、啟用狀態）每次整份寫入：兩個人同時編輯同一台時，後存的會蓋掉先存的。
-- **主機已建立、群組或負責人沒存成功**：視窗留著並顯示「主機已建立，但群組或負責人沒有存成功；請確認後再按一次儲存。」，再按一次「儲存」就會補存。
+- **編輯主機**：整台一次儲存；群組與負責人有改才送出。別人在你開著視窗時改過同一台，存檔會被擋下，視窗顯示「這筆資料剛被其他人修改，請重新載入後再改。」；已填的內容留著，按「重新載入」才換成最新內容。
+- **整筆成敗**：新增時群組或負責人不合法（不存在或已停用），整台都不會建立。
 - **批次登錄**（「批次登錄 NetIQ 主機」）：已登錄的主機只更新所屬 Sentinel 與角色描述，作業系統與分級不變；原本停用的會重新啟用，結果寫「原本停用、這次重新啟用：…」；已併入別台的列入略過並寫明併入哪一台。
 - 批次登錄一台都沒登錄時，通知是「沒有登錄任何主機，請看略過的原因」。
 

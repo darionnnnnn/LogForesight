@@ -103,6 +103,7 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         getCurrentUser: async () => ({ userId: 1, capabilities: [] }),
         hasCapability: () => false,
         statusNote, roleText, button, guardLoad, toast, renderEmpty, renderLoading,
+        conflictNotice: fn(read('core', 'conflict-notice.js'), 'export function conflictNotice', { statusNote, button, document }),
         checkboxList: fn(ui, 'export function checkboxList', { document }),
         withBusy: fn(ui, 'export function withBusy', { document }),
         formatUserName: fn(format, 'export function formatUserName'),

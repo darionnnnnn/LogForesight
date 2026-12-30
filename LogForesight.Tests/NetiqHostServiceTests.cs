@@ -421,4 +421,20 @@ public class NetiqHostServiceTests
         Assert.True(host.Active);
         Assert.Null(host.OrphanedFromSentinel);
     }
+
+    // ── 與別人同時寫入 ────────────────────────────────────────────────────────
+
+    [Fact]
+    public void SetActive_只改啟用狀態_寫入前一刻別人改的內容留著()
+    {
+        var id = _hosts.Upsert(new WebHost { HostName = "10.0.0.1", RoleDesc = "原", Active = true }).HostId;
+        _hosts.ReadsReturnCopies = true;
+        _hosts.BeforeNextMutate = list => list[0].RoleDesc = "別人剛改";
+
+        Create().SetActive(id, active: false);
+
+        var host = Assert.Single(_hosts.GetAll());
+        Assert.Equal("別人剛改", host.RoleDesc);
+        Assert.False(host.Active);
+    }
 }

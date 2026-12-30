@@ -16,6 +16,7 @@ internal static class HostDtoMapper
         IUserDisplayNameService userDisplayNames) => new()
     {
         HostId = host.HostId,
+        Version = LogForesight.Core.Persistence.HostVersion.Of(host),
         HostName = host.HostName,
         DisplayName = host.DisplayName,
         IpAddress = host.IpAddress,

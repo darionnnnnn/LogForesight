@@ -315,8 +315,22 @@ public static class ScenarioActions
     {
         public override string Describe() => $"主機 {host} 負責人改為：{(owners.Length == 0 ? "（無）" : string.Join("、", owners))}";
         internal override Task<ActionHttpResult> ExecuteAsync(ScenarioActionContext ctx) =>
-            ctx.Site.SendAsync(Actor, HttpMethod.Put, $"api/admin/hosts/{ctx.HostId(host)}/owners",
-                new SetIdsRequest { Ids = owners.Select(ctx.UserId).ToList() });
+            SaveHostLists(ctx, Actor, ctx.HostId(host), r => r.OwnerUserIds = owners.Select(ctx.UserId).ToList());
+    }
+
+    /// <summary>同畫面做法：讀回主機與版本，帶著改過的清單整筆儲存</summary>
+    private static async Task<ActionHttpResult> SaveHostLists(ScenarioActionContext ctx, string actor, long hostId, Action<SaveHostRequest> change)
+    {
+        var got = await ctx.Site.SendAsync(actor, HttpMethod.Get, $"api/admin/hosts/{hostId}");
+        if (got.StatusCode != 200 || got.Body == null) return got;
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        using var doc = System.Text.Json.JsonDocument.Parse(got.Body);
+        // HostDto 與 SaveHostRequest 同名欄位直接帶過去（version、ipAddress、os…）
+        var request = System.Text.Json.JsonSerializer.Deserialize<SaveHostRequest>(doc.RootElement.GetProperty("data").GetRawText(), web)!;
+        request.GroupIds = null;
+        request.OwnerUserIds = null;
+        change(request);
+        return await ctx.Site.SendAsync(actor, HttpMethod.Post, "api/admin/hosts", request);
     }
 
     private sealed class SetHostActiveAction(string actor, string host, bool active) : ScenarioAction(actor)
@@ -439,8 +453,7 @@ public static class ScenarioActions
     {
         public override string Describe() => $"主機 {host} 改屬群組：{(groups.Length == 0 ? "（無）" : string.Join("、", groups))}";
         internal override Task<ActionHttpResult> ExecuteAsync(ScenarioActionContext ctx) =>
-            ctx.Site.SendAsync(Actor, HttpMethod.Put, $"api/admin/hosts/{ctx.HostId(host)}/groups",
-                new SetIdsRequest { Ids = groups.Select(ctx.HostGroupId).ToList() });
+            SaveHostLists(ctx, Actor, ctx.HostId(host), r => r.GroupIds = groups.Select(ctx.HostGroupId).ToList());
     }
 
     /// <summary>管理者在設定頁改「管理者提醒間隔天數」：讀目前設定、只改這一欄、整份存回（與設定頁同一支 API）</summary>

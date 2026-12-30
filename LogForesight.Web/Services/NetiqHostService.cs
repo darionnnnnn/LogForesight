@@ -240,14 +240,19 @@ public class NetiqHostService : INetiqHostService
     /// </summary>
     public HostDto SetActive(long hostId, bool active)
     {
-        var host = _hosts.Get(hostId) ?? throw DomainException.NotFound("找不到這台主機。");
-        var permissionChanged = host.Active != active && host.OwnerUserIds.Count > 0;
+        var name = (_hosts.Get(hostId) ?? throw DomainException.NotFound("找不到這台主機。")).HostName;
 
-        var copy = CopyHost(host);
-        copy.Active = active;
-        // 停用保留孤兒標記；人工重新啟用才清除（見上方 XML 註解）
-        if (active) copy.OrphanedFromSentinel = null;
-        _hosts.Upsert(copy);
+        // 只改啟用狀態：其餘欄位取臨界區內的最新值，不把別人剛改的內容寫回舊的
+        var result = _hosts.SaveByName(name, (existing, _) =>
+        {
+            var copy = (existing ?? throw DomainException.NotFound("找不到這台主機。")).Copy();
+            copy.Active = active;
+            // 停用保留孤兒標記；人工重新啟用才清除（見上方 XML 註解）
+            if (active) copy.OrphanedFromSentinel = null;
+            return copy;
+        });
+        var host = result.Before!;
+        var permissionChanged = host.Active != active && host.OwnerUserIds.Count > 0;
 
         if (permissionChanged)
             _permissionVersion.Bump();
@@ -298,34 +303,6 @@ public class NetiqHostService : INetiqHostService
 
         return (server.Id, server.Name);
     }
-
-    /// <summary>
-    /// 主機複本：<c>IHostStore.Get</c> 回傳的是共用快照，不可原地修改，且 <c>Upsert</c> 逐欄覆寫，
-    /// 所以寫回前一律先複製。欄位在這裡列全，避免像手刻 <c>WebHost</c> 那樣漏抄
-    /// （<c>OrphanedFromSentinel</c> 即曾因此被靜默清掉）；新增模型欄位時記得同步加一行。
-    /// </summary>
-    private static WebHost CopyHost(WebHost h) => new()
-    {
-        HostId = h.HostId,
-        HostName = h.HostName,
-        DisplayName = h.DisplayName,
-        IpAddress = h.IpAddress,
-        IpUpdatedAt = h.IpUpdatedAt,
-        SentinelId = h.SentinelId,
-        NetiqServer = h.NetiqServer,
-        RoleDesc = h.RoleDesc,
-        Source = h.Source,
-        Os = h.Os,
-        Active = h.Active,
-        MergedInto = h.MergedInto,
-        LastReportAt = h.LastReportAt,
-        CreatedAt = h.CreatedAt,
-        GroupIds = new List<long>(h.GroupIds),
-        OwnerUserIds = new List<long>(h.OwnerUserIds),
-        OrphanedFromSentinel = h.OrphanedFromSentinel,
-        IsHighVolume = h.IsHighVolume,
-        Tier = h.Tier
-    };
 
     private static BulkAddLineDto Skip(NetiqHostLine line, string reason) => new()
     {

@@ -107,40 +107,8 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
         return IndexFor(snapshot).ByName.GetValueOrDefault(hostName);
     }
 
-    public WebHost Upsert(WebHost host)
-    {
-        return MutateWithResourceFence(hosts =>
-        {
-            var existing = hosts.FirstOrDefault(h =>
-                string.Equals(h.HostName, host.HostName, StringComparison.OrdinalIgnoreCase));
-
-            if (existing == null)
-            {
-                host.HostId = NextId(hosts.Select(h => h.HostId));
-                if (host.CreatedAt == default) host.CreatedAt = DateTime.Now;
-                hosts.Add(host);
-                return host;
-            }
-
-            existing.HostName = host.HostName;
-            existing.IpAddress = host.IpAddress;
-            existing.IpUpdatedAt = host.IpUpdatedAt;
-            existing.SentinelId = host.SentinelId;
-            existing.NetiqServer = host.NetiqServer;
-            existing.RoleDesc = host.RoleDesc;
-            existing.Source = host.Source;
-            existing.Os = host.Os;
-            existing.Tier = host.Tier;
-            existing.Active = host.Active;
-            existing.GroupIds = host.GroupIds;
-            existing.OwnerUserIds = host.OwnerUserIds;
-            existing.OrphanedFromSentinel = host.OrphanedFromSentinel;
-            // LastReportAt、DisplayName 與 MergedInto 刻意不由此路徑覆寫：
-            // 前兩者是批次的職責（Web 不知道 Sentinel 回報了什麼名字），
-            // 後者只能經 Merge/Unmerge 設定
-            return existing;
-        });
-    }
+    public WebHost Upsert(WebHost host) =>
+        ((IHostStore)this).SaveByName(host.HostName, (_, _) => host).After;
 
     public WebHost Touch(string hostName, DateTime reportedAt, string source = "local")
     {
@@ -182,16 +150,6 @@ public class HostStore : JsonBlobCollection<WebHost>, IHostStore
             if (!string.IsNullOrWhiteSpace(displayName)) existing.DisplayName = displayName;
 
             return existing;
-        });
-    }
-
-    public void SetGroups(long hostId, IEnumerable<long> groupIds)
-    {
-        MutateWithResourceFence(hosts =>
-        {
-            var host = hosts.FirstOrDefault(h => h.HostId == hostId);
-            if (host == null) return;
-            host.GroupIds = groupIds.Distinct().ToList();
         });
     }
 

@@ -2,6 +2,7 @@
  * 使用者維護（docs/WEB-SPEC.md §9.8）。
  */
 
+import { conflictNotice } from '../core/conflict-notice.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import {
@@ -369,8 +370,7 @@ function renderEditButton(user) {
     return button('編輯', { variant: 'outline-primary', onClick: () => openModal(user) });
 }
 
-/** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗，只提供重新載入 */
-const CONFLICT_TEXT = '這筆資料剛被其他人修改，請重新載入後再改。';
+/** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗 */
 const conflictBox = document.getElementById('user-conflict');
 
 function clearConflict() {
@@ -379,9 +379,10 @@ function clearConflict() {
 }
 
 function showConflict() {
-    conflictBox.replaceChildren(
-        statusNote('warning', CONFLICT_TEXT),
-        button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterConflict }));
+    // 新增撞號：重新載入會關掉視窗、丟掉已填內容，只說明帳號已存在
+    conflictBox.replaceChildren(...(editingUser
+        ? conflictNotice(reloadAfterConflict)
+        : [statusNote('warning', '已經有這個帳號；要修改請從清單按「編輯」。')]));
     conflictBox.classList.remove('d-none');
     scrollToElement(conflictBox, { block: 'center' });
 }

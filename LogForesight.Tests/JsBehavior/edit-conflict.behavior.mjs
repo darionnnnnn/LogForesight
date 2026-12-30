@@ -87,6 +87,10 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
         return {};
     };
     const stubs = Object.fromEntries(names.map(n => [n, () => ({})]));
+    const noticeSource = fs.readFileSync(path.join(jsRoot, 'core', 'conflict-notice.js'), 'utf8').replaceAll('\r\n', '\n')
+        .replace(IMPORT_RE, '').replace('export ', '');
+    stubs.conflictNotice = new Function('statusNote', 'button', 'document', `${noticeSource}\nreturn conflictNotice;`)(
+        statusNote, realButton, fakeDocument);
     Object.assign(stubs, {
         attachRuleDraft: () => ({ open() { }, close() { } }),
         clearModalGuard: modal => spy.guardCleared.push(modal),
@@ -179,6 +183,22 @@ const reloadPending = async ({ load, list, save, row, open, send, field, notice 
 };
 
 const cases = {
+    // 新增撞到別人剛建立的帳號：重新載入會關掉視窗、丟掉已填內容，所以只說明帳號已存在
+    async duplicateNewUserKeepsInputWithoutReload() {
+        const page = loadUsers({ apiHandlers: { 'POST /api/admin/users': refuse } });
+        await settle();
+        page.openModal(null);
+        page.el('#user-account').value = 'DOMAIN\\u1';
+        page.el('#user-display-name').value = '我剛填的';
+        await submit(page);
+        await settle();
+        const box = page.el('#user-conflict');
+        assert.ok(box.textContent.includes('已經有這個帳號'), box.textContent);
+        assert.ok(!box.find(n => n.tagName === 'BUTTON'), '新增模式不給重新載入');
+        assert.equal(page.el('#user-display-name').value, '我剛填的');
+        assert.equal(page.spy.hides, 0);
+    },
+
     // 編輯視窗一次送出：只有一個寫入請求，帶版本與所選群組；不再另打 /groups 端點
     async userSaveIsOneRequestWithVersionAndGroups() {
         const page = loadUsers({ checked: [{ value: '2' }, { value: '3' }] });
@@ -229,6 +249,7 @@ const cases = {
         const notice = page.el('#user-conflict');
         assert.ok(!isHidden(notice), '要顯示常駐訊息');
         assert.ok(notice.textContent.includes('這筆資料剛被其他人修改，請重新載入後再改'), notice.textContent);
+        assert.ok(notice.textContent.includes('重新載入會換成最新內容，剛才填的不會保留。'), notice.textContent);
         assert.ok(notice.find(n => n.tagName === 'BUTTON' && n.textContent.includes('重新載入')), '要有重新載入鈕');
         assert.equal(page.el('#user-display-name').value, '我剛填的名稱', '輸入要保留');
         assert.equal(page.spy.hides, 0, '不得自動關視窗');
@@ -386,6 +407,7 @@ const cases = {
         const notice = page.el('#rule-conflict');
         assert.ok(!isHidden(notice), '要顯示常駐訊息');
         assert.ok(notice.textContent.includes('這筆資料剛被其他人修改，請重新載入後再改'), notice.textContent);
+        assert.ok(notice.textContent.includes('重新載入會換成最新內容，剛才填的不會保留。'), notice.textContent);
         assert.ok(notice.find(n => n.tagName === 'BUTTON' && n.textContent.includes('重新載入')));
         assert.equal(page.el('#rule-description').value, '我剛改的說明', '輸入要保留');
         assert.equal(page.spy.hides, 0, '不得自動關視窗');

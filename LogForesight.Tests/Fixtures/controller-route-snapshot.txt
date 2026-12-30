@@ -34,9 +34,8 @@ GET	/api/admin/hosts/ids	C=Maintain;A=-	-	-	-	AdminController
 POST	/api/admin/hosts/merge	C=Maintain;A=-	-	-	-	AdminController
 PUT	/api/admin/hosts/owners/batch	C=Maintain;A=-	-	-	-	AdminController
 PUT	/api/admin/hosts/tier/batch	C=Maintain;A=-	-	-	-	AdminController
+GET	/api/admin/hosts/{hostId:long}	C=Maintain;A=-	-	-	-	AdminController
 PUT	/api/admin/hosts/{hostId:long}/active	C=Maintain;A=-	-	-	-	AdminController
-PUT	/api/admin/hosts/{hostId:long}/groups	C=Maintain;A=-	-	-	-	AdminController
-PUT	/api/admin/hosts/{hostId:long}/owners	C=Maintain;A=-	-	-	-	AdminController
 POST	/api/admin/hosts/{hostId:long}/unmerge	C=Maintain;A=-	-	-	-	AdminController
 GET	/api/admin/issue-owners	C=Maintain;A=-	-	-	-	IssueOwnersController
 PUT	/api/admin/issue-owners	C=Maintain;A=-	-	-	-	IssueOwnersController

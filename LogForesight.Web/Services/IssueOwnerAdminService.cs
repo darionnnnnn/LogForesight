@@ -8,7 +8,7 @@ namespace LogForesight.Web.Services;
 
 /// <summary>
 /// 問題負責人管理（回饋十八輪批次F，「問題負責人」頁）：以 (Source,EventId) 為鍵指派跨主機的
-/// 負責人。與主機負責人（HostAdminService.SetHostOwners）是相同概念、相同管理模式，
+/// 負責人。與主機負責人（HostAdminService.SaveHost）是相同概念、相同管理模式，
 /// 唯一差別是鍵從「主機」換成「問題」。
 /// </summary>
 public class IssueOwnerAdminService

@@ -16,6 +16,7 @@ public class EditConflictBehaviorTests
     [NodeTheory]
     [InlineData("userSaveIsOneRequestWithVersionAndGroups")]
     [InlineData("userCreateSendsNullVersion")]
+    [InlineData("duplicateNewUserKeepsInputWithoutReload")]
     [InlineData("userConflictKeepsInputAndShowsPersistentNotice")]
     [InlineData("userOtherErrorToastsWithoutConflictNotice")]
     [InlineData("userReloadButtonRefreshesVersionAndClearsNotice")]

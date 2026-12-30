@@ -11,6 +11,7 @@ import {
     renderTable, renderLoading, toast, withBusy, confirmAction, renderChips, renderPager,
     checkboxList, button, loadPageSize, guardLoad, createPageSelection
 } from '../core/ui.js';
+import { conflictNotice } from '../core/conflict-notice.js';
 import { statusNote, roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
@@ -47,9 +48,7 @@ let users = [];
 let canViewAll = false;
 let overview = { sentinelNames: [], ipConflicts: [] };
 let editingHost = null;
-// 開視窗當下勾選的群組與負責人（新增＝空）：儲存時只送跟它不同的那一項，
-// 只改角色描述的人不會把別人剛設的群組或負責人蓋回去。
-// 每開一次換一個新物件：儲存中關掉視窗、改開別台時，前一次的儲存仍跟自己那一份比，也認得出視窗已經換人
+// 開視窗當下勾選的群組與負責人（新增＝空）：儲存時只送跟它不同的那一項，沒改的送 null（不動）
 let opened = { groupIds: [], ownerIds: [] };
 // 群組、負責人、Sentinel 的選項都載好才能開表單：用空選項存檔會把既有設定清空
 let optionsReady = false;
@@ -615,39 +614,90 @@ async function unmerge(host) {
     }
 }
 
-/** 視窗是「新增」還是「編輯某一台」：標題與名稱欄（建立後不可改）跟著走 */
-function setModalHost(host) {
-    editingHost = host;
-    document.getElementById('host-modal-title').textContent = host ? `編輯 ${host.hostName}` : '新增主機';
-    document.getElementById('host-name').value = host?.hostName ?? '';
-    document.getElementById('host-name').disabled = !!host;
+const conflictBox = document.getElementById('host-conflict');
+
+function clearConflict() {
+    conflictBox.replaceChildren();
+    conflictBox.classList.add('d-none');
+}
+
+function showConflict() {
+    conflictBox.replaceChildren(...conflictNotice(reloadAfterConflict));
+    conflictBox.classList.remove('d-none');
+    scrollToElement(conflictBox, { block: 'center' });
+}
+
+/** 使用者按「重新載入」才換成伺服器的最新值（這時才會丟掉自己填的內容） */
+async function reloadAfterConflict(event) {
+    const pressed = event.currentTarget;
+    const hostId = editingHost?.hostId;
+    const modalElement = document.getElementById('host-modal');
+    const restore = withBusy(pressed, '載入中', modalElement);
+    let fresh = null;
+    try {
+        fresh = await api.get(`/api/admin/hosts/${hostId}`);
+    } catch {
+        // 錯誤已由 api.js 顯示；填的內容與提示留著，可以再按一次
+    } finally {
+        restore();
+    }
+    // 按鈕已經不在畫面上（視窗關掉或改開別台）：不蓋掉後來的內容
+    if (!fresh || !pressed.offsetParent) return;
+    openModal(fresh);
+    clearModalGuard(modalElement);   // 內容換成最新值：此刻沒有未儲存的輸入
+    modalElement.focus({ preventScroll: true });   // 「重新載入」已收掉：焦點留在視窗裡，Esc 才有作用
+}
+
+/** 主機身上有、選項清單沒有的值：保留成勾選中的選項，才不會因清單過舊被當成取消 */
+function withKept(options, ids, names) {
+    const listed = new Set(options.map(o => o.id));
+    const kept = (ids ?? []).map((id, i) => ({ id, label: names?.[i] ?? String(id), checked: true }))
+        .filter(o => !listed.has(o.id));
+    return options.concat(kept);
+}
+
+/** Sentinel 下拉同理：選不到的值瀏覽器會顯示成空白，送出就變成沒有歸屬 */
+function setSentinel(name) {
+    const select = document.getElementById('host-netiq');
+    [...select.options].filter(o => o.dataset.kept).forEach(o => o.remove());
+    if (name && ![...select.options].some(o => o.value === name)) {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        option.dataset.kept = '1';
+        select.appendChild(option);
+    }
+    select.value = name ?? '';
 }
 
 function openModal(host) {
-    setModalHost(host);
+    editingHost = host;
+    clearConflict();
     clearFieldError(document.getElementById('host-name'));
-    document.getElementById('host-save-note').replaceChildren();
+    document.getElementById('host-modal-title').textContent = host ? `編輯 ${host.hostName}` : '新增主機';
+    document.getElementById('host-name').value = host?.hostName ?? '';
+    document.getElementById('host-name').disabled = !!host;   // 建立後不可改
 
     document.getElementById('host-ip').value = host?.ipAddress ?? '';
-    document.getElementById('host-netiq').value = host?.netiqServer ?? '';
+    setSentinel(host?.netiqServer);
     document.getElementById('host-role-desc').value = host?.roleDesc ?? '';
     document.getElementById('host-os').value = host?.os ?? 'windows';
     document.getElementById('host-tier').value = host?.tier ?? 'standard';
     document.getElementById('host-active').checked = host?.active ?? true;
 
-    checkboxList(document.getElementById('host-groups'), hostGroups.map(g => ({
+    checkboxList(document.getElementById('host-groups'), withKept(hostGroups.map(g => ({
         id: g.groupId,
         label: g.groupName,
         checked: host?.groupIds?.includes(g.groupId) ?? false
-    })), '尚無主機群組，請先於「群組與授權」建立。');
+    })), host?.groupIds, host?.groupNames), '尚無主機群組，請先於「群組與授權」建立。');
 
     // 已停用的人只在「這台原本就掛著他」時列出：不列出來，儲存時就等於替使用者拿掉
     const owned = new Set(host?.ownerUserIds ?? []);
-    checkboxList(document.getElementById('host-owners'), users.filter(u => u.active || owned.has(u.userId)).map(u => ({
+    checkboxList(document.getElementById('host-owners'), withKept(users.filter(u => u.active || owned.has(u.userId)).map(u => ({
         id: u.userId,
         label: formatUserName(u.displayName, u.account) + (u.active ? '' : '（已停用）'),
         checked: owned.has(u.userId)
-    })), '尚無使用者，請先建立或匯入使用者。', { filterable: true });
+    })), host?.ownerUserIds, host?.ownerNames), '尚無使用者，請先建立或匯入使用者。', { filterable: true });
 
     opened = { groupIds: selectedIds('host-groups'), ownerIds: selectedIds('host-owners') };
     modal.show();
@@ -675,10 +725,11 @@ form.addEventListener('submit', async event => {
     const sameOpening = holdOpening(hostModal);
     const isNew = !editingHost;
     const mine = opened;
-    let saved = null;
+    clearConflict();
 
     try {
-        saved = await api.post('/api/admin/hosts', {
+        // 基本欄位、群組、負責人一次送出、比對同一個版本；沒改的清單送 null（不動）
+        const saved = await api.post('/api/admin/hosts', {
             hostName,
             ipAddress: document.getElementById('host-ip').value.trim() || null,
             netiqServer: document.getElementById('host-netiq').value.trim() || null,
@@ -686,19 +737,11 @@ form.addEventListener('submit', async event => {
             os: document.getElementById('host-os').value,
             tier: document.getElementById('host-tier').value,
             active: document.getElementById('host-active').checked,
-            isNew
+            isNew,
+            version: editingHost?.version ?? null,
+            groupIds: sameIds(groupIds, mine.groupIds) ? null : groupIds,
+            ownerUserIds: sameIds(ownerIds, mine.ownerIds) ? null : ownerIds
         }, { silent: true });
-
-        // 群組與負責人走獨立端點：兩者各自留下自己的稽核紀錄
-        // （群組異動會改變可見範圍，是需要事後查得到的事）
-        if (!sameIds(groupIds, mine.groupIds)) {
-            await api.put(`/api/admin/hosts/${saved.hostId}/groups`, { ids: groupIds }, { silent: true });
-            mine.groupIds = groupIds;
-        }
-        if (!sameIds(ownerIds, mine.ownerIds)) {
-            await api.put(`/api/admin/hosts/${saved.hostId}/owners`, { ids: ownerIds }, { silent: true });
-            mine.ownerIds = ownerIds;
-        }
 
         toast(`${isNew ? '已新增主機' : '已更新主機'} ${hostName}`, 'success');
         // 改了 IP／啟用狀態會重算今天的 PRTG 對應；重算失敗不影響儲存，但要說出來，
@@ -707,33 +750,19 @@ form.addEventListener('submit', async event => {
         if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        // 視窗與輸入保留。撞名寫在名稱欄位下面，不另外跳通知
+        // 視窗與輸入保留。撞名寫在名稱欄位下面、版本衝突寫在視窗內，都不另外跳通知
         if (error?.code === 'name_taken' && sameOpening()) {
             const nameInput = document.getElementById('host-name');
             setFieldError(nameInput, error.message);
             nameInput.addEventListener('input', () => clearFieldError(nameInput), { once: true });
             nameInput.focus();
-        } else if (!(isNew && saved)) reportSaveFailure(error, sameOpening, hostName);
-        else if (sameOpening()) toast(error.message, 'danger');
-        // 清單重載不等它回來：儲存鈕要先恢復，才能接著改或再按一次
-        if (isNew && saved) {
-            if (sameOpening()) {
-                // 主機已經建立：同一個視窗改成編輯它，再按一次儲存走更新
-                setModalHost(saved);
-                const note = statusNote('warning', '主機已建立，但群組或負責人沒有存成功；請確認後再按一次儲存。');
-                note.classList.add('mb-3');
-                document.getElementById('host-save-note').replaceChildren(note);
-                scrollToElement(note, { block: 'center' });
-            } else {
-                toast(`主機「${saved.hostName}」已建立，但群組或負責人沒有存成功；請從清單按「編輯」補上。`, 'warning');
-            }
-            if (saved.remapWarning) toast(saved.remapWarning, 'warning');
-            guardLoad(listContainer, load);
-        } else if (isNew && error?.status === 400) {
-            // 多半是名稱已被別人建立：訊息叫人到清單找它，清單上要有它
-            guardLoad(listContainer, load);
-        }
+        } else if (error?.status === 409 && sameOpening()) showConflict();
+        else reportSaveFailure(error, sameOpening, hostName);
+        // 新增被 400 擋下多半是名稱已被別人建立：訊息叫人到清單找它，清單上要有它。
+        // 重載不等它回來：儲存鈕要先恢復，才能接著改
+        if (isNew && error?.status === 400) guardLoad(listContainer, load);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
