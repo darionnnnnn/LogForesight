@@ -26,6 +26,9 @@ public class PageSelectionBehaviorTests
     [InlineData("selectionKeptAcrossPages")]
     [InlineData("headerTriState")]
     [InlineData("clearEmptiesAndResyncs")]
+    [InlineData("countIsAnnouncedAndReplacesIdleText")]
+    [InlineData("clearFromTheBarReturnsFocusToHeader")]
+    [InlineData("clearFromElsewhereDoesNotStealFocus")]
     public void 勾選工廠行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

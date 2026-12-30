@@ -64,11 +64,13 @@ const selection = createPageSelection({
     isSelectable: change => change.status === 'pending',
     getPageItems: () => lastResult?.items || [],
     labels: { row: '選取此項目', all: '全選本頁待確認項目' },
-    bar: { barId: 'perm-selection-bar', countId: 'perm-selection-count', unit: '筆' },
+    bar: { barId: 'perm-selection-bar', countId: 'perm-selection-count', unit: '筆', idleId: 'perm-selection-idle' },
     onSelectAll: () => render()
 });
 const selectedChanges = selection.selected; // changeId -> change object
 let batchTargetStatus = 'authorized';
+/** 批次視窗開啟當下勾選的列：送出以它為準，途中前一次送出回來清掉勾選也不影響 */
+let batchChanges = [];
 
 /**
  * 載入可用的類別清單。刻意向後端要，而不是從當頁資料收集——
@@ -1096,18 +1098,19 @@ function openBatchConfirmModal(targetStatus) {
     }
 
     batchTargetStatus = targetStatus;
+    batchChanges = [...selectedChanges.values()];
     const isSuspicious = targetStatus === 'suspicious';
     const actionText = isSuspicious ? '標記為可疑' : '標記為授權操作';
     const statusText = isSuspicious ? '可疑' : '授權操作';
 
     document.getElementById('batch-confirm-modal-title').textContent = `批次${actionText}`;
     document.getElementById('batch-confirm-summary-text').textContent =
-        `將把 ${selectedChanges.size} 筆標記為${statusText}`;
+        `將把 ${batchChanges.length} 筆標記為${statusText}`;
 
     // 依類別與主機分組摘要
     const categoryCounts = new Map();
     const hostCounts = new Map();
-    for (const change of selectedChanges.values()) {
+    for (const change of batchChanges) {
         const cat = change.categoryLabel || change.category || '其他';
         categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
 
@@ -1199,11 +1202,6 @@ if (batchConfirmForm) {
     batchConfirmForm.addEventListener('submit', async event => {
         event.preventDefault();
 
-        if (selectedChanges.size === 0) {
-            toast('請至少勾選一筆權限異動', 'warning');
-            return;
-        }
-
         const note = document.getElementById('batch-confirm-note').value.trim();
         if (batchTargetStatus === 'suspicious' && !note) {
             toast('標記為可疑時請填寫說明', 'warning');
@@ -1214,11 +1212,12 @@ if (batchConfirmForm) {
         const batchElement = document.getElementById('batch-confirm-modal');
         const restore = withBusy(submitBtn, '處理中', batchElement);
         const sameOpening = holdOpening(batchElement);
-        const label = `${selectedChanges.size} 筆權限異動`;
+        const ids = batchChanges.map(change => change.changeId);
+        const label = `${ids.length} 筆權限異動`;
 
         try {
             const result = await api.post('/api/permission-changes/confirm/batch', {
-                changeIds: [...selectedChanges.keys()],
+                changeIds: ids,
                 status: batchTargetStatus,
                 note: note || null
             }, { silent: true });
@@ -1230,7 +1229,8 @@ if (batchConfirmForm) {
                 toast(`已處理 ${result.updatedCount} 筆權限異動`, 'success');
             }
 
-            selection.clear();
+            // 只取消送出的那幾筆：途中另外勾的要留著
+            for (const id of ids) selectedChanges.delete(id);
             if (sameOpening()) batchConfirmModal.hide();
             await reload();
         } catch (error) {

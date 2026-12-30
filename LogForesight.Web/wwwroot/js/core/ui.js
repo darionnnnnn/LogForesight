@@ -2228,6 +2228,8 @@ export async function confirmAndClearMute(rule) {
  * - keyOf(item)：選取鍵；isSelectable(item)：該列能不能勾；getPageItems()：目前這一頁的列
  *   （全選與表頭三態只看本頁可勾選的列）。
  * - labels：{ row, all } 為列／表頭勾選框的 title；bar：{ barId, countId, unit } 為選取列與計數文字（「已選 N {unit}」）。
+ *   bar.idleId（選用）：清單標題列上的選取列。它和平常那句說明（idleId）疊在同一格（cshtml 的 .lf-stack），
+ *   勾選前後高度相同、表格不動；清單窄時收起的批次動作由選單項目 data-batch-for 代按原本那顆鈕。
  * - onSelectAll()：全選／取消全選後的重繪（頁面通常傳自己的 render）。
  * - onChange()：勾選集合有變（逐列、全選、清除）時呼叫，供頁面同步按鈕狀態（選用）。
  * 回傳的 selected 是 key → 列物件的 Map，由頁面持有並直接讀取（批次動作取 keys()／values()）；
@@ -2237,12 +2239,26 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
     const selected = new Map();
     let headerCheckboxEl = null;
 
+    if (bar.idleId) {
+        document.getElementById(bar.barId)?.addEventListener('click', event => {
+            const item = event.target.closest?.('[data-batch-for]');
+            if (!item) return;
+            // 開出的視窗關閉後焦點要回到看得到的地方：選單項目隨選單收起，先移到選單鈕
+            item.closest('.dropdown')?.querySelector('[data-bs-toggle="dropdown"]')?.focus();
+            document.getElementById(item.dataset.batchFor)?.click();
+        });
+    }
+
     function renderBar() {
         const barEl = document.getElementById(bar.barId);
         if (barEl) {
             reveal(barEl, selected.size > 0);
+            if (bar.idleId) reveal(document.getElementById(bar.idleId), selected.size === 0);
             const countEl = document.getElementById(bar.countId);
-            if (countEl) countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
+            if (countEl) {
+                countEl.setAttribute('aria-live', 'polite');
+                countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
+            }
         }
         onChange?.();
     }
@@ -2300,9 +2316,12 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
     }
 
     function clear() {
+        // 按「清除選取」後那顆鈕跟著收起，焦點交給全選框；篩選改變時的清除焦點在別處，不搶
+        const inBar = !!document.getElementById(bar.barId)?.contains?.(document.activeElement);
         selected.clear();
         renderBar();
         sync();
+        if (inBar) headerCheckboxEl?.focus();
     }
 
     return { selected, rowCheckboxCell, selectAllHeaderCheckbox, sync, renderBar, clear };

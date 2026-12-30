@@ -57,12 +57,13 @@ function listEnv({ canAssign = true, selected = [] } = {}) {
         extractFunction(listSource, 'function consumeAutoSelect('),
         extractFunction(listSource, 'function handlerFilterLink('),
         extractFunction(listSource, 'function loadBoardActions('),
-        extractFunction(listSource, 'function updateBulkBar(')
+        extractFunction(listSource, 'function updateBulkBar('),
+        extractFunction(listSource, 'function syncBulkSlot(')
     ].join('\n');
     const api = new Function('activeHandlerSelect', 'activeStatusSelect', 'selection', 'bulkPanel', 'bulkHintEl', 'bulkBarActions',
         'loadedTabs', 'showTab', 'guardLoad', 'activeListContainer', 'loadActive', 'appUrl', 'button', 'roleText', 'document', 'BULK_REASSIGN_MAX',
         `let activePage = 4; let pendingAutoSelect = false; let canAssign = ${canAssign};\n${body}\n` +
-        'return { applyHandlerFilter, consumeAutoSelect, handlerFilterLink, loadBoardActions, updateBulkBar, setHandlerFilterValue,' +
+        'return { applyHandlerFilter, consumeAutoSelect, handlerFilterLink, loadBoardActions, updateBulkBar, syncBulkSlot, setHandlerFilterValue,' +
         ' get activePage() { return activePage; }, get pendingAutoSelect() { return pendingAutoSelect; } };')(
         activeHandlerSelect, activeStatusSelect, selection, bulkPanel, bulkHintEl, bulkBarActions,
         loadedTabs, (id, name) => log.showTab.push([id, name]), () => { log.loads++; }, {}, () => { }, appUrl, button, roleText, document, 100);
@@ -73,7 +74,35 @@ function listEnv({ canAssign = true, selected = [] } = {}) {
 const clickWith = (node) => node.listeners.click[0]({ preventDefault() { node.prevented = true; } });
 const items = n => Array.from({ length: n }, (_, i) => ({ workOrderId: i + 1, closedAt: null }));
 
+const view = fs.readFileSync(path.resolve(jsRoot, '..', '..', '..', 'Views', 'Pages', 'WorkOrders.cshtml'), 'utf8').replaceAll('\r\n', '\n');
+
 const cases = {
+    // 從負載看板按「改派」帶過來：自動勾選的說明和選取列要同時看得到，說明不能疊進選取列那一格
+    autoSelectHintStaysBesideTheSelectionBar() {
+        const e = listEnv();
+        e.applyHandlerFilter(7, { name: '王小明', autoSelect: true });
+        e.consumeAutoSelect({ total: 2, items: items(2) });
+        e.updateBulkBar();
+        assert.ok(e.bulkHintEl.textContent.includes('改派給'));
+        assert.ok(e.bulkBarActions.children.length > 0);
+        const slot = view.slice(view.indexOf('id="wo-bulk-slot"'), view.indexOf('id="wo-bulk-hint"'));
+        const opened = (slot.match(/<div\b/g) || []).length;
+        const closed = (slot.match(/<\/div>/g) || []).length;
+        assert.ok(slot.includes('id="wo-bulk-bar"'));
+        assert.equal(closed, opened + 1, '說明要在選取列那一格之外');
+    },
+
+    bulkSlotOnlyForAssigners() {
+        for (const canAssign of [true, false]) {
+            const e = listEnv({ canAssign });
+            const slot = document.createElement('div');
+            slot.classList.add('d-none');
+            document.getElementById = id => (id === 'wo-bulk-slot' ? slot : null);
+            e.syncBulkSlot();
+            assert.equal(slot.classList.contains('d-none'), !canAssign, '沒有改派權限的人看不到那一行');
+        }
+    },
+
     // F14-1：負載看板點人名＝處理人下拉帶入該人、回第 1 頁、清勾選、切到進行中並重查，且不跟連結跳頁
     loadBoardNameAppliesHandlerFilter() {
         const e = listEnv({ selected: items(2) });

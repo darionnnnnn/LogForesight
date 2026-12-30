@@ -79,7 +79,7 @@ const selection = createPageSelection({
     isSelectable: host => !host.mergedInto,
     getPageItems: () => currentPageHosts,
     labels: { row: '批次改群組', all: '全選本頁' },
-    bar: { barId: 'host-selection-bar', countId: 'host-selection-count', unit: '台' },
+    bar: { barId: 'host-selection-bar', countId: 'host-selection-count', unit: '台', idleId: 'host-selection-idle' },
     onSelectAll: () => render()
 });
 const selectedHosts = selection.selected;

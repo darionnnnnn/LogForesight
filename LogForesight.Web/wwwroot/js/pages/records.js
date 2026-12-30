@@ -1747,6 +1747,7 @@ export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, re
                 const all = document.createElement('input');
                 all.type = 'checkbox';
                 all.className = 'form-check-input mt-0';
+                all.id = 'wo-hosts-all';
                 all.setAttribute('aria-label', '全選或全不選本頁的一般主機');
                 all.disabled = ordinary.length === 0;
                 all.checked = ordinary.length > 0 && selectedCount === ordinary.length;
@@ -1803,12 +1804,15 @@ export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, re
             }
         }
     ];
+    // 勾選後重新預覽會重畫整張表：焦點原本在表裡的勾選框上，畫完放回同一顆
+    const focusedId = container.contains(document.activeElement) ? document.activeElement.id : '';
     renderTable(container, { columns, rows: hosts, caption: '受影響主機' });
     // 說明放在表格上方而不是狀態欄標頭：窄螢幕下欄標頭寬度只剩一兩個字，說明會被截斷看不到
     const hint = document.createElement('div');
     hint.className = 'lf-text-meta mb-1';
     hint.textContent = '已處理的主機要逐台勾選才會重新交辦';
     container.prepend(hint);
+    if (focusedId) [...container.querySelectorAll('input')].find(input => input.id === focusedId)?.focus({ preventScroll: true });
 }
 
 /** 交辦預覽摘要（台數、排除說明、可見範圍提示、分配）；寫進 summaryWrap，供行為測試單獨載入 */
@@ -2206,8 +2210,6 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
 
         // 主機清單
         hostSummary.textContent = `檢視受影響主機（${formatNumber(preview.totalHosts ?? 0)} 台）`;
-        hostList.replaceChildren();
-
         if (preview.hosts && preview.hosts.length > 0) {
             renderWorkOrderHostTable(hostList, preview.hosts, { excludedHostIds, reopenHostIds }, () => {
                 updateAutoAttachState();

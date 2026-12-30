@@ -28,6 +28,7 @@ public class EditConflictBehaviorTests
     [InlineData("ruleConflictKeepsInputAndShowsPersistentNotice")]
     [InlineData("ruleReloadButtonRefreshesAndClearsNotice")]
     [InlineData("permissionConfirmSwitchedLeavesLaterWindowAlone")]
+    [InlineData("permissionBatchReopenedKeepsItsOwnSelection")]
     [InlineData("userConflictAfterCloseShowsPersistentNamedToast")]
     [InlineData("userConflictAfterSwitchDoesNotDrawOnLaterWindow")]
     [InlineData("ruleConflictAfterCloseShowsPersistentNamedToast")]

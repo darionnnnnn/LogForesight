@@ -27,6 +27,8 @@ public sealed class WorkOrdersBulkReassignBehaviorTests
     [InlineData("work-orders-bulk.behavior.mjs", "autoSelectDoesNothingWhenNotRequested")]
     [InlineData("work-orders-bulk.behavior.mjs", "bulkBarActionsFollowTheSelection")]
     [InlineData("work-orders-bulk.behavior.mjs", "previewLinesCarryEveryFlag")]
+    [InlineData("work-orders-bulk.behavior.mjs", "autoSelectHintStaysBesideTheSelectionBar")]
+    [InlineData("work-orders-bulk.behavior.mjs", "bulkSlotOnlyForAssigners")]
     [InlineData("work-orders-bulk.behavior.mjs", "resultSummaryReportsFailures")]
     [InlineData("work-orders-bulk.behavior.mjs", "panelPreviewThenApply")]
     [InlineData("work-orders-bulk.behavior.mjs", "panelApplyStaleStillNotifiesPage")]

@@ -55,19 +55,27 @@
     </div>
 </div>
 
-<div class="lf-toolbar mb-3 d-none" id="perm-selection-bar">
-    <span class="lf-text-title" id="perm-selection-count"></span>
-    <button type="button" class="btn btn-sm btn-primary" id="btn-batch-authorize">標記為授權操作</button>
-    <button type="button" class="btn btn-sm btn-outline-danger" id="btn-batch-suspicious">標記為可疑</button>
-    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-clear-selection">清除選取</button>
-</div>
-
-<div class="lf-card">
-    <div class="lf-card__header d-flex align-items-center justify-content-between flex-wrap gap-2">
+<div class="lf-card lf-list-frame">
+    <div class="lf-card__header">
         <h2 class="lf-card__title mb-0">權限異動 <span class="lf-text-meta" id="perm-count"></span></h2>
         @* 全選符合篩選：常駐在清單卡標頭（開始批次操作的入口），不放進「選了東西才出現」的選取列 *@
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <span class="lf-text-meta">只會選取待確認的項目</span>
+        <div class="lf-selection-row">
+            <div class="lf-stack lf-selection-slot">
+                <span class="lf-text-meta" id="perm-selection-idle">只會選取待確認的項目</span>
+                <div class="lf-selection-bar d-none" id="perm-selection-bar">
+                    <span class="lf-text-title text-nowrap" id="perm-selection-count" aria-live="polite"></span>
+                    <button type="button" class="btn btn-sm btn-primary" id="btn-batch-authorize" data-batch>標記為授權操作</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="btn-batch-suspicious" data-batch>標記為可疑</button>
+                    <div class="dropdown lf-selection-menu">
+                        <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-strategy="fixed" aria-expanded="false">批次操作</button>
+                        <ul class="dropdown-menu">
+                            <li><button type="button" class="dropdown-item" data-batch-for="btn-batch-authorize">標記為授權操作</button></li>
+                            <li><button type="button" class="dropdown-item" data-batch-for="btn-batch-suspicious">標記為可疑</button></li>
+                        </ul>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-clear-selection">清除選取</button>
+                </div>
+            </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-select-all-matching">
                 全選符合目前篩選的權限異動
             </button>

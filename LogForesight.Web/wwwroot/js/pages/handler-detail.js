@@ -601,7 +601,7 @@ function renderOrders(data) {
         },
         {
             title: '期限',
-            className: 'text-nowrap d-none d-sm-table-cell',
+            className: 'text-nowrap d-none d-sm-table-cell lf-col-due',
             render: row => dueDateCell(row)
         }
     );

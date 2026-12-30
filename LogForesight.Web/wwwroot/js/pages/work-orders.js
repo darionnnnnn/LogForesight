@@ -253,7 +253,7 @@ const selection = createPageSelection({
     isSelectable: item => !item.closedAt,
     getPageItems: () => activeItems,
     labels: { row: '選取這張交辦單', all: '全選本頁進行中的交辦單' },
-    bar: { barId: 'wo-bulk-bar', countId: 'wo-bulk-count', unit: '張' },
+    bar: { barId: 'wo-bulk-bar', countId: 'wo-bulk-count', unit: '張', idleId: 'wo-bulk-idle' },
     onSelectAll: () => renderActiveRows(),
     onChange: () => updateBulkBar()
 });
@@ -267,6 +267,11 @@ const bulkPanel = createBulkReassignPanel({
         guardLoad(activeListContainer, loadActive);
     }
 });
+
+/** 選取列那一格只給有改派權限的人：其他人沒有勾選框，不必看到「可以一次改派」 */
+function syncBulkSlot() {
+    document.getElementById('wo-bulk-slot')?.classList.toggle('d-none', !canAssign);
+}
 
 /** 勾選列上的動作：「改派給…」（超過上限停用並說明）與「清除選取」 */
 function updateBulkBar() {
@@ -411,6 +416,7 @@ function exceptionalStateBadges(r) {
 
 function renderActiveTable(data) {
     activeItems = data.items || [];
+    syncBulkSlot();
     consumeAutoSelect(data);
     selection.renderBar();
     renderActiveRows(data);

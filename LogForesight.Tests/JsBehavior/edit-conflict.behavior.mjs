@@ -588,6 +588,36 @@ const cases = {
         assert.ok(page.spy.calls.some(c => c.url === '/api/permission-changes/2/confirm'), '乙沒有被當成已送出');
     },
 
+    async permissionBatchReopenedKeepsItsOwnSelection() {
+        const gate = deferred();
+        const checked = new Map([[1, { changeId: 1, hostName: '甲主機' }], [2, { changeId: 2, hostName: '乙主機' }]]);
+        let first = true;
+        const page = loadPage('permission-changes.js', 'return { openBatchConfirmModal };', {
+            apiHandlers: {
+                'POST /api/permission-changes/confirm/batch': () => {
+                    if (!first) return { updatedCount: 2 };
+                    first = false;
+                    return gate.promise;
+                }
+            },
+            overrides: { ...PERMISSION_OVERRIDES(), createPageSelection: () => ({ selected: checked, renderBar() { }, sync() { }, clear() { checked.clear(); } }) }
+        });
+        await settle();
+        const submit = () => page.el('#batch-confirm-form').listeners.submit[0]({ preventDefault() { } });
+        page.openBatchConfirmModal('authorized');
+        const sending = submit();
+        await settle();
+        page.spy.closeByUser('batch-confirm-modal');
+        page.openBatchConfirmModal('authorized');
+        gate.resolve({ updatedCount: 2 });
+        await sending;
+        await settle();
+        await submit();
+
+        const sent = page.spy.calls.filter(c => c.url === '/api/permission-changes/confirm/batch').map(c => c.body.changeIds);
+        assert.deepEqual(sent, [[1, 2], [1, 2]], '後開的視窗要送出它開啟當下勾選的那幾筆，不是空清單');
+    },
+
     async userConflictAfterCloseShowsPersistentNamedToast() {
         await staleConflict(userCase(), 'close');
     },

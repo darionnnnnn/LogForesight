@@ -84,6 +84,12 @@ export function reveal(target, show, { ready = null, instant = false } = {}) {
     }
     if (target.classList.contains('d-none') === !show) return;
     const container = target.parentElement;
+    // 疊在同一格的幾塊（.lf-stack）高度由最高的那一塊決定，換哪一塊外框都不變：只淡入，不做高度過程
+    if (container?.classList?.contains('lf-stack')) {
+        target.classList.toggle('d-none', !show);
+        if (show && userHasActed()) fadeIn(target);
+        return;
+    }
     const moves = userHasActed() && container && container.checkVisibility?.() !== false;
     if (!moves) target.classList.toggle('d-none', !show);
     else if (show && ready) animateWhenReady(target, ready);

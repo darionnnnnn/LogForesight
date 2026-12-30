@@ -1510,3 +1510,8 @@ a.lf-calendar__cell:focus-visible {
 
 /* 交辦總覽的處理人下拉：名稱長時不把整列撐寬 */
 #wo-handler { max-width: 20rem; }
+
+/* 我的交辦「期限」欄：固定放得下日期框與兩顆按鈕，按鉛筆換成編輯時其他欄不左右移 */
+@media (min-width: 576px) {
+    .lf-col-due > div { min-width: 17rem; }
+}

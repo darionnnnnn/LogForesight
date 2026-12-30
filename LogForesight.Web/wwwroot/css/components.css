@@ -2118,3 +2118,26 @@ div:where(.lf-disclosure-target) { display: flow-root; }
 
 /* 關閉前詢問期間只留詢問那一列（modal-guard.js）；頁面自己的頁尾不動，結束後原樣出現 */
 .lf-modal-asking .modal-footer:not(.lf-modal-guard) { display: none !important; }
+
+/* ── 疊在同一格（docs/DESIGN-SYSTEM.md §4）────────────────────────────────
+   幾塊內容輪流出現時放在同一格，高度取最高的那一塊，換哪一塊下面都不動。
+   看不到的那幾塊仍佔位置，但 Tab 走不到、報讀也讀不到（visibility）。 */
+.lf-stack { display: grid; }
+.lf-stack > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.lf-stack > .d-none { display: block !important; visibility: hidden; }
+.lf-stack > .lf-selection-bar.d-none { display: flex !important; }
+
+/* ── 清單標題列上的選取列 ────────────────────────────────────────────────── */
+.lf-list-frame { container: lf-list / inline-size; }
+.lf-selection-row { display: flex; flex: 1 1 20rem; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--lf-space-2); }
+.lf-selection-slot { flex: 1 1 20rem; align-items: center; justify-items: end; min-height: var(--lf-control-height-sm); }
+.lf-selection-slot > * { align-self: center; margin: 0; }
+.lf-selection-slot--start { justify-items: start; }
+.lf-selection-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--lf-space-2); }
+.lf-selection-menu { display: none; }
+
+/* 清單自己的寬度放不下一排批次動作時收進選單（元件寬度，不是視窗中斷點） */
+@container lf-list (width < 56rem) {
+    .lf-selection-bar [data-batch] { display: none; }
+    .lf-selection-menu { display: block; }
+}
