@@ -366,7 +366,7 @@ function renderKpi(data, user, displaySettings, myBadge) {
             label: '涵蓋率缺口天數',
             value: data.coverageGapDays,
             variant: data.coverageGapDays > 0 ? 'warning' : 'secondary',
-            title: '資料不完整或 Security log 未讀取的日子',
+            title: '資料不完整或 Security log 未讀取的日子；整天沒收到的不算在內',
             url: null
         }
     );

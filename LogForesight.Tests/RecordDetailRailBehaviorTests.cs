@@ -83,12 +83,15 @@ public sealed class RecordDetailRailBehaviorTests
         Assert.Contains("@media (min-width: 768px) {\n    .lf-pick-bar { left: var(--lf-sidebar-width); }\n}", css);
     }
 
-    /// <summary>紙上勾不了東西：列印不帶勾選欄。</summary>
+    /// <summary>
+    /// 紙上勾不了東西：列印不帶勾選欄。欄位要留著、寬度歸零——整欄 display: none 時展開列仍跨原來的欄數，
+    /// 固定版面多出的那一欄會讓表格右邊空一塊。
+    /// </summary>
     [Fact]
     public void 列印不印風險日的勾選欄()
     {
         var css = SiteCss.Read().Replace("\r\n", "\n");
-        Assert.Contains("@media print {\n    #detail-issues .lf-pick-cell { display: none; }", css);
+        Assert.Contains("    #detail-issues .lf-pick-cell { width: 0; min-width: 0; padding: 0; }\n    #detail-issues .lf-pick-cell > * { display: none; }", css);
         // 沒有那一欄的紙上，展開內容的縮排也不加寬
         Assert.Contains("@media screen {\n    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent:", css);
     }

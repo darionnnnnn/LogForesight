@@ -56,6 +56,7 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("scopePurgeBusyShowsServerMessage")]
     [InlineData("selectAllThenRemoveListsInactiveOwnersFromOtherPages")]
     [InlineData("replaceWithNoGroupSendsOnlyAfterConfirm")]
+    [InlineData("addWithNoGroupIsNotSent")]
     public void 主機表單送出的內容(string caseName) => Run("host-form.behavior.mjs", caseName);
 
     [NodeTheory]

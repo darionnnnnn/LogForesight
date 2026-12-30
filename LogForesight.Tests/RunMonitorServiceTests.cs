@@ -1178,6 +1178,33 @@ public class RunMonitorServiceTests : IDisposable
         Assert.Equal(2, Summary(Create(), joined.AddDays(1)).TotalHosts);
     }
 
+    /// <summary>
+    /// 「補跑這些主機」只帶得動目前會被查詢的 NetIQ 主機（與 run-preview 同一份清單）：
+    /// 帶進一台沒歸屬 Sentinel 的，整批都會被擋下，其餘能補跑的也跟著不能用。
+    /// </summary>
+    [Fact]
+    public void 補跑名單只列目前會被查詢的主機_台數與結論照同一份()
+    {
+        var sentinels = new FakeSentinelStore();
+        var active = sentinels.Upsert(new Sentinel { Name = "S1", Active = true }).SentinelId;
+        var paused = sentinels.Upsert(new Sentinel { Name = "S2", Active = false }).SentinelId;
+        RunMonitorService WithSentinels() => new(Runs(), _hosts, Records(), new FakeUserStore(), Options(), _displayNames, sentinels: sentinels);
+        var day = DateTime.Today.AddDays(-2);
+
+        _hosts.Upsert(new WebHost { HostName = "UNASSIGNED", Source = "netiq", IpAddress = "10.0.0.2" });
+        _hosts.Upsert(new WebHost { HostName = "PAUSED", Source = "netiq", IpAddress = "10.0.0.3", SentinelId = paused });
+        _hosts.Upsert(new WebHost { HostName = "LOCAL", Source = "local" });
+        var none = Summary(WithSentinels(), day);
+        Assert.Equal((3, 0, false), (none.NotRunCount, none.RerunHostCount, none.CanRerun));
+        Assert.DoesNotContain("可補跑", none.Conclusion);
+
+        _hosts.Upsert(new WebHost { HostName = "POLLED", Source = "netiq", IpAddress = "10.0.0.1", SentinelId = active });
+        var some = Summary(WithSentinels(), day);
+        Assert.Equal((4, 1), (some.NotRunCount, some.RerunHostCount));
+        Assert.Equal(new[] { "POLLED" }, some.RerunHostNames);
+        Assert.EndsWith("，可補跑", some.Conclusion);
+    }
+
     [Theory]
     [InlineData("record")]
     [InlineData("receipt")]

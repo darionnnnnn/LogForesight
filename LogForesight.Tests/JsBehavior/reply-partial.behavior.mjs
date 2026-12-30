@@ -154,6 +154,7 @@ const cases = {
         assert.equal(hidden(m.toggle), true, '續問時不再提供切換部分主機');
         assert.equal(m.submitBtn.disabled, true);
         assert.equal(loaded.env.cleared, 1, '上一步已寫入、這一步還沒填：關閉保護重新起算');
+        assert.equal(m.chips[0].focused, true, '送出鈕停用後焦點要留在視窗裡，否則 Esc 沒有作用');
 
         m.pick('resolved');
         await m.send();
@@ -503,7 +504,8 @@ const cases = {
             submit: async () => ({ hosts: 1, cases: 1 }),
             followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) }
         });
-        const slot = () => byId(m.body, 'wo-reply-status-required-slot');
+        // 放在頁尾：矮視窗只有內容區會捲，提示要一直看得到
+        const slot = () => byId(m.entry.element, 'wo-reply-status-required-slot');
         const check = label => {
             assert.ok(slot(), `${label}：槽存在`);
             assert.ok(slot().classList.contains('lf-hint-slot'), `${label}：槽帶佔位類別`);

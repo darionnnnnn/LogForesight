@@ -160,6 +160,8 @@
     .lf-report-page__row--lists { flex: 0 0 auto; }
     .lf-report-page__row--trend { flex: 1 0 auto; }
     .lf-report-page .lf-report-page__row--trend .lf-chart { min-height: 215px; }
+    /* 大螢幕沒有人捲動：清單已少列成 3 列仍放不下時，圖才跟著縮 */
+    .lf-wall .lf-report-page:not(:has(.lf-report-list > :nth-child(4))) .lf-report-page__row--trend .lf-chart { min-height: 130px; }
 }
 
 .lf-report-page__charts .lf-card {
@@ -1054,7 +1056,9 @@ a.lf-calendar__cell:focus-visible {
 
 /* 列印：紙上沒有「點了展開」，佐證層一律印出（內容一字不減）；收合區見 layout.css 的 .lf-disclosure-target */
 @media print {
-    #detail-issues .lf-pick-cell { display: none; }
+    /* 只收寬度、不拿掉整格：展開列跨的欄數不變，拿掉一格會空出一欄的寬度 */
+    #detail-issues .lf-pick-cell { width: 0; min-width: 0; padding: 0; }
+    #detail-issues .lf-pick-cell > * { display: none; }
     #detail-issues tr.lf-row-detail.d-none { display: table-row !important; }
     /* 印出末列明細後，「看得到的末列」是它而不是主列：主列補回分界、末列明細不留底線 */
     #detail-issues .table > tbody > tr:has(+ tr.lf-row-detail.d-none:last-child) > :is(td, th) {
@@ -1532,9 +1536,13 @@ a.lf-calendar__cell:focus-visible {
 /* 交辦總覽的處理人下拉：名稱長時不把整列撐寬 */
 #wo-handler { max-width: 20rem; }
 
-/* 我的交辦「期限」欄：固定放得下日期框與兩顆按鈕，按鉛筆換成編輯時其他欄不左右移 */
+/* 我的交辦「期限」欄：看日期與改日期同寬，按鉛筆換成編輯時其他欄不左右移。
+   較窄時日期框和按鈕折成兩行，把寬度留給問題與主機 */
 @media (min-width: 576px) {
-    .lf-col-due > div { min-width: 17rem; }
+    .lf-col-due > div { width: 11rem; }
+}
+@media (min-width: 1600px) {
+    .lf-col-due > div { width: 17rem; }
 }
 
 /* 風險日「證據」：左欄沒有看得到的內容（沒有報告）時收掉，右欄用滿整行。

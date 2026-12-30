@@ -302,7 +302,7 @@ public class ReportSummaryDto
     /// <summary>KPI 卡：本期數字＋與前一個等長期間的對比</summary>
     public ReportKpiDto Kpi { get; set; } = new();
 
-    /// <summary>比較期間沒有任何分析紀錄：畫面寫「前期沒有資料」，不把前期數字當成 0</summary>
+    /// <summary>比較期間沒有任何分析紀錄：結論下方寫「比較期間沒有資料」，不把前期數字當成 0</summary>
     public bool ComparisonNoData { get; set; }
 
     /// <summary>比較期間從中間才開始有分析紀錄（剛上線的站台）：前期數字只有幾天份，不拿來算增減</summary>

@@ -25,6 +25,7 @@ public sealed class PrtgAssignmentBehaviorTests
     [InlineData("otherEntriesConfirmAndCancel")]
     [InlineData("hostAssignRecoversFromStaleRevision")]
     [InlineData("conflictAssignRecoversFromStaleRevision")]
+    [InlineData("syncWhileOpenStillSendsTheSeenRevision")]
     [InlineData("otherConflictReasonsStayOrdinaryFailures")]
     [InlineData("batchAndRemovalRefreshOnStaleRevision")]
     public void 前端行為(string caseName)
@@ -47,7 +48,7 @@ public sealed class PrtgAssignmentBehaviorTests
         {
             // 送出點之後最近的 catch 區塊要呼叫共用處理
             var handler = js.IndexOf("catch (error)", send.Index, StringComparison.Ordinal);
-            Assert.Matches(@"recoverFromStaleMapping\(error\)|reportMappingFailure\(error,",
+            Assert.Matches(@"recoverFromStaleMapping\(error[,)]|reportMappingFailure\(error,",
                 js.Substring(handler, 200));
         }
     }

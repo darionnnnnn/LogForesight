@@ -209,7 +209,7 @@ public class NetiqHostService : INetiqHostService
     }
 
     /// <summary>
-    /// 人工啟用／停用主機。以既有主機的複本改 <c>Active</c> 後 Upsert，其餘欄位（含
+    /// 人工啟用／停用主機。以既有主機的複本改 <c>Active</c> 後走 <c>SaveByName</c>，其餘欄位（含
     /// <c>OrphanedFromSentinel</c>）原樣保留（F4 契約 2）。
     ///
     /// **孤兒標記只在人工重新啟用時清除**：停用時保留（仍是原屬某台已移除 Sentinel 的孤兒），

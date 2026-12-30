@@ -6,7 +6,7 @@ namespace LogForesight.Core.Persistence;
 /// **這是唯一由批次與 Web 共同寫入的 store**（docs/WEB-SPEC.md §10.2），
 /// 因此職責切得很清楚：
 /// - 批次只呼叫 <see cref="Touch"/>（登記主機存在、更新最近回報時間）
-/// - Web 呼叫 <see cref="SaveByName"/>／<see cref="Upsert"/>／<see cref="SetOwners"/> 維護其餘欄位
+/// - Web 呼叫 <see cref="SaveByName"/>／<see cref="SetOwners"/> 維護其餘欄位
 ///
 /// 分開的理由：批次每晚執行，如果它走一般的 Upsert，就會用自己不知道的空值
 /// 蓋掉 Web 維護的角色描述、群組與負責人。
@@ -47,7 +47,10 @@ public interface IHostStore
     /// <summary>依主機名稱查詢（不分大小寫）</summary>
     WebHost? FindByName(string hostName);
 
-    /// <summary>依 HostName 自然鍵新增或更新（Web 維護用，會覆寫描述性欄位）</summary>
+    /// <summary>
+    /// 依 HostName 自然鍵新增或更新，會覆寫描述性欄位、不比對版本，只供測試準備資料；
+    /// 正式碼走 <see cref="SaveByName"/>（臨界區內取最新值再改，不會蓋掉別人剛存的）。
+    /// </summary>
     WebHost Upsert(WebHost host);
 
     /// <summary>

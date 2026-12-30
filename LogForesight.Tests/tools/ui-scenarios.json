@@ -3219,6 +3219,28 @@
     ]
   },
   {
+    "name": "列印-橫式風險日的問題表格用滿整行",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "media": "print",
+    "widths": [
+      718,
+      1047,
+      1500
+    ],
+    "steps": [
+      {
+        "waitFor": "#detail-issues tbody tr"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const table = document.querySelector('#detail-issues table'); const t = table.getBoundingClientRect(); const cells = [...table.querySelector('tbody tr').children].map(c => c.getBoundingClientRect()).filter(r => r.width > 0); const gap = Math.round(t.right - cells.at(-1).right); if (Math.abs(gap) > 1) return '表格右側空白 ' + gap + 'px'; const box = document.querySelector('#detail-issues .lf-pick-cell input'); if (!box) return '前提不成立：這個帳號沒有勾選欄'; return box.checkVisibility() ? '列印時勾選框仍顯示' : null;"
+      }
+    ]
+  },
+  {
     "name": "狀態-錯誤頁",
     "role": "ui-admin",
     "path": "/error",
@@ -9203,6 +9225,32 @@
     ]
   },
   {
+    "name": "交辦單回覆-不能送出的原因一打開就看得到",
+    "role": "ui-handler",
+    "path": "fixture:work-order.ui-handler",
+    "widths": [
+      {
+        "width": 375,
+        "height": 667
+      },
+      {
+        "width": 1280,
+        "height": 720
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-content .btn-primary"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { btnBy($('.lf-content'), '回覆這張單').click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(700); const hint = $('#wo-reply-status-required'); if (!vis(hint)) return '沒有「請選擇這次的結論」'; const r = hint.getBoundingClientRect(); const seen = document.elementFromPoint(r.left + 4, r.top + r.height / 2); if (!seen || !(hint.contains(seen) || seen.contains(hint) && seen !== document.body && !seen.matches('.modal-body'))) return '提示被擋住或在畫面外：' + Math.round(r.top) + '～' + Math.round(r.bottom); const go = $('.modal.show .modal-footer button[type=\"submit\"]').getBoundingClientRect(); if (r.bottom > go.top + 1) return '提示要在送出鈕上方'; const before = go.top; $('.modal.show [data-status=\"resolved\"]').click(); await wait(500); const after = $('.modal.show .modal-footer button[type=\"submit\"]').getBoundingClientRect().top; return Math.abs(after - before) > 1 ? '選了結論後送出鈕移動 ' + Math.round(after - before) + 'px' : null; })();"
+      }
+    ]
+  },
+  {
     "name": "視窗焦點-確認框-打開後在視窗內且Esc關得掉",
     "role": "ui-admin",
     "path": "/admin/groups",
@@ -15055,6 +15103,10 @@
       {
         "width": 2560,
         "height": 1440
+      },
+      {
+        "width": 1536,
+        "height": 864
       }
     ],
     "steps": [
@@ -15068,7 +15120,7 @@
         "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { const over = document.documentElement.scrollHeight - innerHeight; if (over > 1) return '大螢幕要捲動，超出 ' + over + 'px'; const box = $$('main, .lf-report-page, #view-overview').find(e => e.scrollHeight - e.clientHeight > 2 && /auto|scroll/.test(getComputedStyle(e).overflowY)); if (box) return '大螢幕裡面還要捲動：' + (box.id || box.className); const v = $('#report-verdict'); if (!vis(v)) return '沒有結論句'; return parseFloat(getComputedStyle(v.firstElementChild ?? v).fontSize) >= 40 ? null : '結論句只有 ' + getComputedStyle(v.firstElementChild ?? v).fontSize; })();"
       },
       {
-        "evalAssert": "const n = ['#host-wrapper', '#issue-wrapper'].map(q => document.querySelectorAll(q + ' li').length); return n.every(x => x === 5) ? null : '還有空間卻少列了：主機 ' + n[0] + ' 列、問題 ' + n[1] + ' 列';"
+        "evalAssert": "const n = ['#host-wrapper', '#issue-wrapper'].map(q => document.querySelectorAll(q + ' li').length); const want = innerHeight >= 1080 ? 5 : 3; return n.every(x => x === want) ? null : '應該各列 ' + want + ' 列：主機 ' + n[0] + ' 列、問題 ' + n[1] + ' 列';"
       }
     ]
   },
@@ -16165,6 +16217,35 @@
   {"name": "動態版面-我的交辦回覆送出後停在原位", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const before = { y: scrollY, top: row().getBoundingClientRect().top, row: row() }; const first = new Promise(resolve => { const seen = new MutationObserver(() => { if (!row() || row() === before.row) return; seen.disconnect(); resolve({ y: scrollY, top: row().getBoundingClientRect().top }); }); seen.observe($('main'), { childList: true, subtree: true }); setTimeout(() => resolve(null), 6000); }); $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); const now = await first; if (!now) return '前提不成立：清單沒有重畫'; await wait(1500); const late = { y: scrollY, top: row().getBoundingClientRect().top }; if (Math.abs(late.y - before.y) > 2 || Math.abs(late.top - before.top) > 2) return '清單載完後：捲動 ' + Math.round(before.y) + '→' + Math.round(late.y) + '、那一列頂端 ' + Math.round(before.top) + '→' + Math.round(late.top); return Math.abs(now.y - before.y) > 2 || Math.abs(now.top - before.top) > 2 ? '重畫後第一格：捲動 ' + Math.round(before.y) + '→' + Math.round(now.y) + '、那一列頂端 ' + Math.round(before.top) + '→' + Math.round(now.top) : null; })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}]},
   {"name": "動態版面-我的交辦回覆後等清單時自己捲動不被拉回", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const old = row(); const real = window.fetch; window.fetch = async (u, o) => { if ((o?.method ?? 'GET') === 'GET' && String(u).includes('/work-orders')) await wait(2500); return real(u, o); }; try { $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); if (!await until(() => !$('.modal.show'))) return '前提不成立：視窗沒關'; await wait(300); if (row() !== old) return '前提不成立：清單已經重畫'; scrollTo({ top: scrollY - 400, behavior: 'instant' }); const mine = scrollY; if (!await until(() => row() && row() !== old)) return '前提不成立：清單沒有重畫'; await wait(1500); return Math.abs(scrollY - mine) > 2 ? '自己捲到 ' + Math.round(mine) + '，清單到了被拉到 ' + Math.round(scrollY) : null; } finally { window.fetch = real; } })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}]},
   {"name": "動態版面-我的交辦回覆後成員清單讀不到不留空白", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const old = row(); const real = window.fetch; window.fetch = async (u, o) => String(u).includes('/members') ? new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }) : real(u, o); try { $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); if (!await until(() => row() && row() !== old)) return '前提不成立：清單沒有重畫'; await wait(1500); const panels = $$('.handler-wo-member-panel'); if (panels.length < 2 || panels.some(x => !x.querySelector('button'))) return '前提不成立：沒有顯示讀取失敗'; const blank = panels.map(x => Math.round(x.offsetHeight - [...x.children].reduce((h, c) => h + c.offsetHeight, 0))); if (blank.some(h => h > 80)) return '讀取失敗後展開區留白 ' + blank.join('、') + 'px'; const r = row().getBoundingClientRect(); return r.bottom <= 0 || r.top >= innerHeight ? '剛回覆的那一列看不到了（頂端 ' + Math.round(r.top) + '）' : null; } finally { window.fetch = real; } })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}], "allowConsole": ["[load]", "500"]},
+  {
+    "name": "動態版面-交辦單詳情回覆送出後焦點回到主機清單",
+    "role": "ui-handler",
+    "path": "fixture:work-order.ui-handler",
+    "widths": [
+      1280
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#wo-members tbody input[type=\"checkbox\"]"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { btnBy($('.lf-content'), '回覆這張單').click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"observing\"]').click(); await wait(400); const t = $$('.modal.show textarea').find(vis); if (t) set(t, '先觀察一週'); await wait(200); const go = $('.modal.show .modal-footer button[type=\"submit\"]'); if (go.disabled) return '前提不成立：送出鈕按不下去'; go.focus(); return null; })();"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 2500
+      },
+      {
+        "evalAssert": "\nconst until = async (f, n = 160) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst api = async (m, u, b) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'LogForesight' }, body: b === undefined ? undefined : JSON.stringify(b) }); const j = await r.json().catch(() => null); return { status: r.status, data: j && j.data, message: j && j.error && j.error.message }; };\nconst set = (q, v) => { const e = typeof q === 'string' ? $(q) : q; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };\nconst toasts = () => $$('.toast').map(txt).join('｜');\nconst btnBy = (root, t) => [...root.querySelectorAll('button, a')].find(b => txt(b) === t && vis(b));\nconst top = () => $$('.modal.show').at(-1);\nconst RUN = sessionStorage.lfRun ??= Date.now().toString(36);\n return (async () => { if ($('.modal.show')) return '前提不成立：送出後視窗還開著' + toasts(); const a = document.activeElement; return $('#wo-members').contains(a) ? null : '焦點沒有回到主機清單，停在 ' + a.tagName + '.' + a.className; })();"
+      }
+    ]
+  },
   {
     "name": "視窗-標題放得下沒有斷點的長代號",
     "role": "ui-admin",

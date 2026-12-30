@@ -75,7 +75,7 @@ function build(e, names, stubs, prefix = '') {
     const all_names = ['recoverFromStaleMapping', 'showStaleNote', 'reportMappingFailure', ...names];
     return new Function(...Object.keys(all),
         `let scopeRevision = 1;\nconst refreshMirrorViews = async () => { e.refreshes++; scopeRevision = e.revision; };\n` +
-        `${staleText}\n${prefix}\n${all_names.map(slice).join('\n')}\nreturn { ${names.join(', ')} };`)(...Object.values(all));
+        `${staleText}\n${prefix}\n${all_names.map(slice).join('\n')}\nreturn { ${names.join(', ')}, syncDone: () => { scopeRevision = e.revision; } };`)(...Object.values(all));
 }
 
 const current = (source, hostId = null, hostName = null, sharedHostCount = 0) => ({ source, hostId, hostName, sharedHostCount });
@@ -93,11 +93,12 @@ async function hostAssign(e, item, targetHostId) {
     const page = build(e, ['searchPrtgDevicesForHost', 'bindHostAssignModal'], {
         hostAssignSearchGuard: guards.createSeqGuard(), renderSpinner: () => { }, renderError: (_b, o) => { throw new Error(o.message); },
         hostAssignModal: { hide: () => e.hidden++ }, target: { hostId: targetHostId, hostName: 'TARGET' }
-    }, 'let hostAssignTarget = target, hostAssignSelectedObjid = null, hostAssignSelectedDevice = null;');
+    }, 'let hostAssignTarget = target, hostAssignSelectedObjid = null, hostAssignSelectedDevice = null, hostAssignRevision = null;');
     page.bindHostAssignModal();
     await page.searchPrtgDevicesForHost();
     const box = e.dom.byId.get('prtg-host-assign-results');
     return {
+        syncDone: page.syncDone,
         resultText: () => visibleText(box),
         pick: () => box.find(n => n.tagName === 'INPUT').dispatch('change'),
         submit: async () => { await form.listeners.submit[0]({ preventDefault() { } }); await settle(); }
@@ -116,12 +117,14 @@ function singleAssign(e, item) {
     globalThis.Option = function (text, value) {
         return Object.assign(e.dom.newElement('option'), { textContent: text, value });
     };
-    build(e, ['openAssignModal', 'bindAssignForm', 'reopenStaleAssign'], {
-        currentAssignItem: item, currentFixedHostId: null, assignHostWidget: null,
+    const page = build(e, ['openAssignModal', 'bindAssignForm', 'reopenStaleAssign'], {
+        currentAssignItem: item, currentAssignRevision: null, currentFixedHostId: null, assignHostWidget: null,
         assignModal: { hide: () => e.hidden++, show: () => e.reopened.push(item) },
         currentConflictItems: e.conflicts, searchableHostSelect: () => { throw new Error('有候選主機不該開搜尋下拉'); }
-    }).bindAssignForm();
-    return async () => { await form.listeners.submit[0]({ preventDefault() { } }); await settle(); };
+    });
+    page.bindAssignForm();
+    const submit = async () => { await form.listeners.submit[0]({ preventDefault() { } }); await settle(); };
+    return Object.assign(submit, { open: () => page.openAssignModal(item), syncDone: page.syncDone });
 }
 
 async function batchAssign(e, items) {
@@ -315,6 +318,36 @@ const cases = {
         await singleAssign(gone, item)();
         assert.equal(gone.hidden, 1, '裝置已經不在清單上，視窗要關掉');
         assert.match(gone.toasts[0].message, /不在目前的衝突清單/);
+    },
+    // 視窗開著時背景同步結束、頁面的版本變新：仍要送使用者看到資料當時的版本，否則會蓋掉別人剛做的指派
+    async syncWhileOpenStillSendsTheSeenRevision() {
+        const e = env({ fail: n => n === 1 ? '已被修改' : null });
+        const page = await hostAssign(e, device(1, current('none')), 9);
+        page.pick();
+        e.revision = 2;
+        page.syncDone();
+        await page.submit();
+        assert.equal(e.writes[0].body.expectedScopeRevision, 1);
+        assert.match(visibleText(e.dom.byId.get('prtg-host-assign-stale')), /請重新選一次/);
+        page.pick();
+        await page.submit();
+        assert.equal(e.writes[1].body.expectedScopeRevision, 2, '重新搜尋後送新的版本');
+        assert.equal(e.hidden, 1);
+
+        const item = { ...device(1, current('none')), hostName: 'SRV-A', candidateHosts: [{ hostId: 8, hostName: 'SRV-A' }, { hostId: 9, hostName: 'TARGET' }] };
+        const single = env({ fail: n => n === 1 ? '已被修改' : null });
+        single.conflicts = [item];
+        const submit = singleAssign(single, item);
+        await submit.open();
+        single.dom.byId.get('prtg-assign-host').value = '9';
+        single.revision = 2;
+        submit.syncDone();
+        await submit();
+        assert.equal(single.writes[0].body.expectedScopeRevision, 1);
+        assert.match(visibleText(single.dom.byId.get('prtg-assign-stale')), /請重新選一次/);
+        single.dom.byId.get('prtg-assign-host').value = '9';
+        await submit();
+        assert.equal(single.writes[1].body.expectedScopeRevision, 2);
     },
     async otherConflictReasonsStayOrdinaryFailures() {
         // 清除作業執行中同樣回 409，版本沒變就照一般失敗

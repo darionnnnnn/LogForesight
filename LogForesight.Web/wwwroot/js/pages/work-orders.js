@@ -265,6 +265,7 @@ const bulkPanel = createBulkReassignPanel({
     onApplied: () => {
         selection.clear();
         loadedTabs.delete('load');
+        remindersReady = loadReminders();
         guardLoad([activeListContainer, activePagerContainer], loadActive);
     }
 });
@@ -828,7 +829,7 @@ async function loadGaps() {
 
     gapsMeta = data;
     gapsCanAssign = hasCapability(currentUser, 'Assign');
-    gapsNoteEl.textContent = `期間 ${formatDate(data.from)} ~ ${formatDate(data.to)}，共 ${formatNumber(data.total)} 個問題待派`;
+    gapsNoteEl.textContent = `期間 ${formatDate(data.from)} ~ ${formatDate(data.to)}`;
     gapsContainer.replaceChildren();
     for (const name of Object.keys(SECTION_META)) {
         const { section, state } = buildGapSection(name, data);
@@ -1078,6 +1079,7 @@ async function grantHostGroup(group, pool, grantButton) {
         await api.put(`/api/admin/access/${pool.userGroupId}`, { grant: [group.groupId], revoke: [] });
         toast(`已把「${group.groupName}」授權給「${pool.groupName}」`, 'success');
         loadedTabs.delete('load');
+        remindersReady = loadReminders();
         // 授權後三段統計與原因分組都變了：整頁重算，維持各段展開狀態
         await guardLoad(gapsContainer, loadGaps);
     } catch {
@@ -1257,10 +1259,14 @@ function dispatchPreviewText(preview, scope) {
     return lines.join('\n');
 }
 
-/** 派工結果的提示文字（成功、部分失敗與零成員三種）；回傳 { message, kind } */
-function dispatchResultNote(res) {
+/**
+ * 派工結果的提示文字（成功、部分失敗與零成員三種）；回傳 { message, kind }。
+ * 數量用逐人明細加總、單位同確認框：assignedMembers 是成員數，同一台主機有兩顆感測器就會比確認框多。
+ */
+function dispatchResultNote(res, scope) {
     if (res.nothingToDispatch) return { message: res.message || '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' };
-    let msg = `已建立 ${res.createdOrders} 張、併入 ${res.mergedOrders} 張，共 ${res.assignedMembers} 件`;
+    const hosts = (res.perHandler ?? []).reduce((sum, p) => sum + p.hosts, 0);
+    let msg = `已建立 ${formatNumber(res.createdOrders)} 張、併入 ${formatNumber(res.mergedOrders)} 張，共 ${formatNumber(hosts)} ${scope ? '台' : '件'}`;
     if (res.daySyncPendingCases > 0) msg += '，逐日同步在背景完成';
     const failed = res.failedGroups ?? [];
     if (failed.length > 0) return { message: `${msg}，${failed.length} 組失敗`, kind: 'warning' };
@@ -1304,10 +1310,11 @@ async function runDispatch(scope) {
     const restoreRun = busyTarget ? withBusy(busyTarget, '派工中…') : () => {};
     try {
         const res = await api.post('/api/work-orders/auto-dispatch', body);
-        const note = dispatchResultNote(res);
+        const note = dispatchResultNote(res, scope);
         toast(note.message, note.kind);
         loadedTabs.delete('active');
         loadedTabs.delete('load');
+        remindersReady = loadReminders();
         await guardLoad(gapsContainer, loadGaps);
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast

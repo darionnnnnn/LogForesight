@@ -467,17 +467,16 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     // 沒選結論不能送出：按鈕停用並說明原因；處理中不結案，按鈕文字直說
-    // 提示行放在固定一行高的槽裡：選了結論、提示收起後槽仍佔一行，底部按鈕不會往上位移（快速點「送出」不落空）
+    // 提示行放在頁尾、按鈕上方，內文再長也看得到；槽固定一行高，選了結論、提示收起後按鈕不位移（快速點「送出」不落空）
     const statusRequiredHint = document.createElement('div');
     statusRequiredHint.className = 'lf-hint';
     statusRequiredHint.id = 'wo-reply-status-required';
     statusRequiredHint.setAttribute('aria-live', 'polite');
     statusRequiredHint.textContent = '請選擇這次的結論';
     const statusRequiredSlot = document.createElement('div');
-    statusRequiredSlot.className = 'lf-hint-slot mb-2';
+    statusRequiredSlot.className = 'lf-hint-slot';
     statusRequiredSlot.id = 'wo-reply-status-required-slot';
     statusRequiredSlot.appendChild(statusRequiredHint);
-    form.appendChild(statusRequiredSlot);
 
     // 送出類按鈕放在彈窗頁尾（showDetailModal 的 actions），以 form 屬性關聯表單
     const formId = `wo-reply-form-${Math.random().toString(36).slice(2, 10)}`;
@@ -692,6 +691,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         if (!preset) clearModalGuard(modal.element);
         syncHint();
         onStatusChanged();
+        // 剛按的送出鈕在上一行停用，焦點會掉出視窗、Esc 沒反應：放到這一步要選的結論上
+        (statusGroup.querySelector('.lf-chip.active') ?? statusGroup.querySelector('.lf-chip'))?.focus();
     }
 
     /** 驗證→送出→關閉；goNext＝成功後接著開下一張（失敗或必填沒過都停在原彈窗） */
@@ -827,7 +828,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     body.appendChild(form);
-    modal = showDetailModal({ title, body, actions: [nextBtn, submitBtn] });
+    modal = showDetailModal({ title, body, actions: [statusRequiredSlot, nextBtn, submitBtn] });
 
     // 關閉保護由 core/modal-guard.js 全站處理；草稿一律保留
     modal.element.dataset.lfGuardNote = '說明的草稿已自動保留，下次打開同一張單會還原；結論要重選。';

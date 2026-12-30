@@ -2181,11 +2181,17 @@ div:where(.lf-disclosure-target) { display: flow-root; }
 /* 主要按鈕的文字跟著結論變，固定最小寬度才不會推開旁邊的「關閉」 */
 .lf-reply-submit { min-width: min(13em, 100%); }
 
+/* 還不能送出的原因：獨佔頁尾第一行，靠近送出鈕 */
+.modal-footer > .lf-hint-slot { flex: 0 0 100%; order: -1; }
+.modal-footer > .lf-hint-slot > .lf-hint { justify-content: flex-end; }
+
 /* 只回覆部分主機的清單自己捲：幾十台不限高的話，要捲過上千像素才看得到結論 */
 .lf-pick-scroll { max-height: 40vh; overflow: auto; }
 
 @media (max-width: 575.98px) {
     .modal-footer:has(.lf-reply-submit) { flex-direction: column-reverse; align-items: stretch; }
+    .modal-footer > .lf-hint-slot { flex-basis: auto; order: 1; }
+    .modal-footer > .lf-hint-slot > .lf-hint { justify-content: flex-start; }
 }
 
 /* ── 手機與大字級：放不下就換行 ──────────────────────────────────────────

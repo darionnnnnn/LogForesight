@@ -214,7 +214,7 @@ export function openReply(loaded, options = {}) {
         note: byId(body, 'wo-reply-note'),
         due: byId(body, 'wo-reply-due'),
         quick: byId(body, 'wo-reply-due-quick'),
-        required: byId(body, 'wo-reply-status-required'),
+        required: byId(entry.element, 'wo-reply-status-required'),
         rejected: byId(body, 'wo-reply-rejected'),
         copyBtn: byId(body, 'wo-reply-copy-note'),
         toggle: byId(body, 'wo-reply-pick-toggle'),

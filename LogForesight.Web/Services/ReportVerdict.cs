@@ -6,7 +6,7 @@ namespace LogForesight.Web.Services;
 public sealed record ReportVerdictInput(
     string Scope, bool CoverageNoData, bool NothingVisible, HandlingTodoDto Handling,
     int Days, int DailyHighRiskHosts, int? HighRiskDaysDelta, string? ComparisonLabel,
-    bool OutOfRetention, bool PartiallyOutOfRetention, bool PartiallyNoData, int MissingHostDays, bool Lagging, string? DataThrough);
+    bool OutOfRetention, bool PartiallyOutOfRetention, bool PartiallyNoData, bool ComparisonNoData, int MissingHostDays, bool Lagging, string? DataThrough);
 
 /// <summary>報表總覽的結論句（docs/WEB-SPEC.md §9.6）。畫面與「問這頁」共用，固定規則組句、不呼叫 AI</summary>
 public static class ReportVerdict
@@ -14,6 +14,7 @@ public static class ReportVerdict
     public const string OutOfRetentionText = "比較期間的資料已超過保留期，對比數字不具參考價值";
     public const string PartialRetentionText = "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低";
     public const string PartialDataText = "比較期間有一部分還沒有資料，先不比較增減";
+    public const string NoComparisonDataText = "比較期間沒有資料，先不比較增減";
 
     /// <summary>比較期間的叫法：卡片與小字共用</summary>
     public static string PeriodLabel(string comparisonMode, int days) =>
@@ -70,6 +71,7 @@ public static class ReportVerdict
             if (i.OutOfRetention) verdict.Notes.Add(OutOfRetentionText);
             else if (i.PartiallyOutOfRetention) verdict.Notes.Add(PartialRetentionText);
             else if (i.PartiallyNoData) verdict.Notes.Add(PartialDataText);
+            else if (i.ComparisonNoData) verdict.Notes.Add(NoComparisonDataText);
             else if (i.HighRiskDaysDelta is { } delta) verdict.Notes.Add(Comparison(delta, i.ComparisonLabel!));
         }
 

@@ -853,7 +853,7 @@ public class ReportAnalyticsTests : IDisposable
     [InlineData(3, 2, "2", "增加 1（50%）")]
     [InlineData(1, 8, "8", "減少 7（87%）")]   // -87.5% 照 JS Math.round 是 -87
     [InlineData(2, 2, "2", "持平")]
-    [InlineData(2, 0, "前期沒有資料", null)]
+    [InlineData(2, 0, "不能比較：比較期間沒有資料，先不比較增減", null)]
     public void 問報表_前期與增減由伺服器算好(int current, int previous, string expectedPrevious, string? expectedDelta)
     {
         var host = AddHost("HOST-A");
@@ -877,6 +877,7 @@ public class ReportAnalyticsTests : IDisposable
     [InlineData("outOfRetention", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     [InlineData("partial", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
     [InlineData("partialData", "比較期間有一部分還沒有資料，先不比較增減")]
+    [InlineData("comparisonNoData", "比較期間沒有資料，先不比較增減")]
     // 每日清除跑過之後，超出保留期的前期同時也沒有紀錄：原因仍是保留期
     [InlineData("outOfRetentionPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     [InlineData("partialPurged", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
@@ -885,7 +886,7 @@ public class ReportAnalyticsTests : IDisposable
     {
         var host = AddHost("HOST-A");
         var purged = situation.EndsWith("Purged");
-        if (!purged)
+        if (!purged && situation != "comparisonNoData")
             for (var i = situation == "partialData" ? 1 : 0; i < 8; i++) Rec(host, D0.AddDays(i), "高", Issue("disk", 1));   // 前期第一天就有資料才能比
         if (situation != "noData") Rec(host, D0.AddDays(10), "高", Issue("disk", 1), Issue("net", 2));
         if (situation.StartsWith("hidden")) _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
@@ -915,6 +916,8 @@ public class ReportAnalyticsTests : IDisposable
         Assert.Equal(issuesComparable, summary.PreviousIssuesComparable);
         Assert.Equal(issuesComparable, brief.UserPrompt.Contains("本期新出現"));
         Assert.Equal(issuesComparable, brief.UserPrompt.Contains("前期主機"));
+        if (situation != "hiddenPurged")   // 結論句先說「等級全部隱藏」，保留期不再寫
+            Assert.Contains(reason, summary.Verdict.Notes.Append(string.Concat(summary.Verdict.Lead.Select(p => p.Text)).TrimEnd('。')));
         Assert.Null(summary.ComparisonLabel);
         Assert.Null(summary.HighRiskDaysDelta);
         Assert.Null(summary.AffectedHostsDelta);

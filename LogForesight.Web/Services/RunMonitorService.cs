@@ -23,6 +23,7 @@ public class RunMonitorService
     private readonly StorageBackend? _backend;
     private readonly Func<BatchRun, bool> _isHeld;
     private readonly LocalSecurityLogCheck? _securityLog;
+    private readonly ISentinelStore? _sentinels;
 
     /// <summary>本機格因 Security 記錄檔讀不到而列警告時，明細格的說明</summary>
     internal const string SecurityLogNote = "讀不到 Security 記錄檔，登入與權限類事件沒有分析";
@@ -37,7 +38,7 @@ public class RunMonitorService
         ScheduleOptionsStore scheduleOptions, IUserDisplayNameService displayNameService,
         HostDayWorkflowService? workflow = null, StorageBackend? backend = null,
         SchedulerRunState? schedulerState = null, AiAnalysisRunState? aiState = null,
-        LocalSecurityLogCheck? securityLog = null)
+        LocalSecurityLogCheck? securityLog = null, ISentinelStore? sentinels = null)
     {
         _isHeld = run => (schedulerState?.HoldsRun(run) ?? false) || (aiState?.HoldsRun(run) ?? false);
         _runs = runs;
@@ -49,6 +50,7 @@ public class RunMonitorService
         _workflow = workflow;
         _backend = backend;
         _securityLog = securityLog;
+        _sentinels = sentinels;
     }
 
     /// <summary>主機清單以「有回報過的主機」與「已登記的主機」聯集為準：
@@ -127,6 +129,9 @@ public class RunMonitorService
         var runsIndex = new RunsByHostDay(runs);   // 天數 × 主機數的查找一次建好
 
         var hosts = AllHosts(runs);
+        // 補跑只能跑目前會被查詢的 NetIQ 主機（與 run-preview 同一份清單）：帶進一台不會被查詢的，整批都會被擋下
+        var pollable = _sentinels == null ? null : HostListSelection.FromStore(_hosts, _sentinels)
+            .ByServer.Values.SelectMany(v => v).Select(t => t.HostId).ToHashSet();
         var scheduleOptions = _scheduleOptions.Get();
         var localEnabled = scheduleOptions.LocalAnalysisEnabled;
         var security = _securityLog?.Read(recordFrom, recordTo) ?? SiteSecurityLogState.None;
@@ -147,7 +152,7 @@ public class RunMonitorService
                 Timing = RunDayTimingBuilder.Build(allRuns.Where(r => r.StartedAt.Date == date.Date).ToList())
             };
             var failedHosts = new List<string>();
-            var rerunHosts = new List<string>();
+            var rerunHosts = new List<HostRef>();
 
             // PRTG 欄取這一列的資料日 R（＝D-1）：一趟取數處理的是前一天的資料，多日回望則記在 PrtgDays 的各個資料日。
             // 規則（在取數類執行中，依 StartedAt 由新到舊找第一個符合者）：
@@ -199,8 +204,8 @@ public class RunMonitorService
                     case BatchRunStatus.Success: summary.SuccessCount++; break;
                     case "backfilled": summary.BackfilledCount++; break;
                     case BatchRunStatus.Warning: summary.WarningCount++; break;
-                    case BatchRunStatus.Failed: summary.FailedCount++; failedHosts.Add(host.HostName); rerunHosts.Add(host.HostName); break;
-                    case BatchRunStatus.Stuck: summary.StuckCount++; failedHosts.Add(host.HostName); rerunHosts.Add(host.HostName); break;
+                    case BatchRunStatus.Failed: summary.FailedCount++; failedHosts.Add(host.HostName); rerunHosts.Add(host); break;
+                    case BatchRunStatus.Stuck: summary.StuckCount++; failedHosts.Add(host.HostName); rerunHosts.Add(host); break;
                     case BatchRunStatus.Running: summary.RunningCount++; break;
                     // 已停止不列失敗主機清單——那是使用者的明確操作，缺漏日下次執行自動回補
                     case BatchRunStatus.Stopped: summary.StoppedCount++; break;
@@ -210,7 +215,7 @@ public class RunMonitorService
                     default:
                         summary.NotRunCount++;
                         // 今天那一列的未執行是「尚未處理」，不是漏跑，不列入補跑
-                        if (!isToday) rerunHosts.Add(host.HostName);
+                        if (!isToday) rerunHosts.Add(host);
                         break;
                 }
             }
@@ -225,8 +230,9 @@ public class RunMonitorService
             summary.CatchUpMore = Math.Max(0, catchUp.Count - MaxCatchUpRuns);
             summary.FailedHostNames = failedHosts.Take(MaxFailedHostNames).ToList();
             summary.OtherFailedCount = Math.Max(0, failedHosts.Count - MaxFailedHostNames);
+            if (pollable != null) rerunHosts.RemoveAll(h => !pollable.Contains(h.HostId));
             summary.RerunHostCount = rerunHosts.Count;
-            summary.RerunHostNames = rerunHosts.Count <= MaxRerunHostNames ? rerunHosts : new List<string>();
+            summary.RerunHostNames = rerunHosts.Count <= MaxRerunHostNames ? rerunHosts.Select(h => h.HostName).ToList() : new List<string>();
             summary.Conclusion = RunDayConclusion.Build(summary);
             summaries.Add(summary);
         }

@@ -245,6 +245,20 @@ const cases = {
             assert.deepEqual([env.sends.length, asked], [sends, asks], `回答 ${answer}、有勾群組 ${ticked}`);
         }
     },
+    // 「加入」「移除」沒有勾任何群組：什麼都不會改，不送出也不報成功
+    async addWithNoGroupIsNotSent() {
+        for (const mode of ['add', 'remove']) {
+            const { selected, createPageSelection } = selectionStub();
+            const env = await page({ stubs: { createPageSelection } });
+            selected.set(7, HOST);
+            document.querySelector = () => ({ value: mode });
+            env.click('btn-batch-groups');
+            await fire(env.el('batch-groups-form'), 'submit');
+            await settle();
+            assert.equal(env.sends.length, 0, mode);
+            assert.deepEqual(env.hidden, [], '視窗留著');
+        }
+    },
     async rejectedNewOwnerKeepsInput() {
         const env = await page({ fail: { host: [coded('validation_failed', '指定的使用者已停用：bob。')] } });
         env.click('btn-new-host');
@@ -283,8 +297,10 @@ const cases = {
             const send = name => { fire(env.el(`batch-${name}-form`), 'submit'); return settle(); };
             const tickOne = () => env.checkboxes('batch-owners-checks').forEach(b => { b.checked = Number(b.value) === 1; });
             env.click(`btn-batch-${first}`);
+            if (first === 'groups') pick(env, 'batch-groups-checks', 4);
             await send(first);
             env.click(`btn-batch-${then}`);
+            if (then === 'groups') pick(env, 'batch-groups-checks', 4);
             tickOne();
             release();
             await settle();

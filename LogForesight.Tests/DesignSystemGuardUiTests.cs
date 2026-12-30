@@ -356,10 +356,6 @@ public sealed class DesignSystemGuardUiTests
         Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child \.lf-row-detail__body \{ border-bottom: none; \}", css);
     }
 
-    /// <summary>
-    /// 同一列的欄位對齊（DESIGN-SYSTEM §8.4a）：說明鈕固定高 24px、比標籤行高高，以負邊距抵銷、可點範圍不縮；
-    /// 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致。
-    /// </summary>
     /// <summary>疊在同一格、看不到的那幾塊仍佔位置，但 Tab 走不到、報讀讀不到。</summary>
     [Fact]
     public void 疊在同一格的隱藏內容用visibility藏起()
@@ -382,6 +378,10 @@ public sealed class DesignSystemGuardUiTests
         Assert.Empty(hits);
     }
 
+    /// <summary>
+    /// 同一列的欄位對齊（DESIGN-SYSTEM §8.4a）：說明鈕固定高 24px、比標籤行高高，以負邊距抵銷、可點範圍不縮；
+    /// 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致。
+    /// </summary>
     [Fact]
     public void 標籤旁說明鈕不撐高欄位_並排揭露鈕與控制項同高()
     {

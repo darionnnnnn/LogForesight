@@ -10,10 +10,10 @@ public class ReportVerdictTests
 {
     private static ReportVerdictInput In(int open = 0, int progress = 0, int resolved = 0, int overdue = 0, string scope = "all",
         bool noData = false, bool hidden = false, int days = 30, int daily = 0, int high = 0, int previous = 0, string? label = "前 30 天",
-        bool outOf = false, bool partial = false, bool partialData = false, int missing = 0, bool lagging = false) =>
+        bool outOf = false, bool partial = false, bool partialData = false, bool comparisonNoData = false, int missing = 0, bool lagging = false) =>
         new(scope, noData, hidden,
             new HandlingTodoDto { OpenCount = open, InProgressCount = progress, ResolvedCount = resolved, OverdueCount = overdue, TotalCount = open + progress + resolved },
-            days, daily, label == null ? null : high - previous, label, outOf, partial, partialData, missing, lagging, "2026-12-27");
+            days, daily, label == null ? null : high - previous, label, outOf, partial, partialData, comparisonNoData, missing, lagging, "2026-12-27");
 
     private static string Lead(ReportVerdictInput i) => string.Concat(ReportVerdict.Build(i).Lead.Select(p => p.Text));
 
@@ -99,6 +99,9 @@ public class ReportVerdictTests
         Assert.Equal(new[] { ReportVerdict.OutOfRetentionText }, Notes(In(open: 1, label: null, outOf: true)));
         Assert.Equal(new[] { ReportVerdict.PartialRetentionText }, Notes(In(open: 1, label: null, partial: true)));
         Assert.Equal(new[] { ReportVerdict.PartialDataText }, Notes(In(open: 1, label: null, partialData: true)));
+        Assert.Equal(new[] { ReportVerdict.NoComparisonDataText }, Notes(In(open: 1, label: null, comparisonNoData: true)));
+        // 整段早於保留期而且已清除：原因是保留期
+        Assert.Equal(new[] { ReportVerdict.OutOfRetentionText }, Notes(In(open: 1, label: null, outOf: true, comparisonNoData: true)));
         Assert.Empty(Notes(In(open: 1, label: null)));
         Assert.Equal(new[] { "2 台主機幾乎天天高風險", "高風險和前 30 天一樣多" }, Notes(In(open: 1, daily: 2)));
     }

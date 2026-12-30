@@ -1617,7 +1617,8 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
             return;
         }
 
-        toast(`${replacesCreatedAt ? '已取代' : '已建立'}抑制設定 ${ruleId}`, 'success');
+        // 不寫「已取代」：按下前那一筆可能剛被別人解除，實際上是新建一筆
+        toast(`${ruleId} 的抑制設定已生效`, 'success');
         closedOnSuccess = sameOpening();   // 要在 hide() 之前問，關掉就算下一次開啟了
         if (sameOpening()) suppressModal.hide();
         await reload();

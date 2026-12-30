@@ -43,7 +43,7 @@ const NAMES = [
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
     'activeListContainer', 'activePagerContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
     'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem',
-    'gapsGuard', 'gapsNoteEl', 'RANGE_BLOCKED', 'fetchSectionPage'
+    'gapsGuard', 'gapsNoteEl', 'RANGE_BLOCKED', 'fetchSectionPage', 'loadReminders'
 ];
 
 function env({ confirm = true, preview = null, result = null, canAssign = true, reduceMotion = false, activeTab = 'gaps' } = {}) {
@@ -108,6 +108,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         tabsRef: { show: name => { log.shown = name; return true; } },
         showRangeProblem: () => null,
         gapsGuard: createSeqGuard(), gapsNoteEl: el('p'), RANGE_BLOCKED: { title: '期間不正確' }, fetchSectionPage: () => log.gapsResponse,
+        loadReminders: async () => { log.reminderLoads = (log.reminderLoads ?? 0) + 1; },
         locationRef: { href: 'http://lf.local/lf/work-orders#gaps', pathname: '/lf/work-orders', search: '', hash: '#gaps' }
     };
     const factory = new Function(...NAMES, `
@@ -308,7 +309,7 @@ const cases = {
     // F12-3：單題派工＝先預覽（帶來源與事件編號）→ 確認框列出「將建立／併入 N 張單、每人 M 台」→ 確認後同一個請求本體落盤
     async singleIssueDispatchPreviewsThenConfirmsThenPosts() {
         const preview = { createOrders: 2, mergeOrders: 1, hosts: 12, perHandler: [{ handlerId: 1, name: '王小明', hosts: 5 }, { handlerId: 2, name: '李小華', hosts: 7 }], unassigned: [], nothingToDispatch: false };
-        const result = { createdOrders: 2, mergedOrders: 1, assignedMembers: 12, failedGroups: [], nothingToDispatch: false };
+        const result = { createdOrders: 2, mergedOrders: 1, assignedMembers: 13, perHandler: preview.perHandler, failedGroups: [], nothingToDispatch: false };   // 同一台有兩顆感測器：成員比台數多
         const e = env({ preview, result });
         await e.runDispatch({ source: 'disk', eventId: 153, label: 'disk 153' });
         assert.deepEqual(e.log.posts.map(p => p.url), ['/api/work-orders/auto-dispatch/preview', '/api/work-orders/auto-dispatch']);
@@ -320,20 +321,22 @@ const cases = {
         assert.ok(message.includes('王小明　5 台') && message.includes('李小華　7 台'), message);
         assert.ok(message.includes('disk 153'));
         assert.equal(e.log.confirms[0].confirmVariant, 'primary');
-        assert.equal(e.log.toasts[0].message, '已建立 2 張、併入 1 張，共 12 件');
+        assert.equal(e.log.toasts[0].message, '已建立 2 張、併入 1 張，共 12 台', '與確認框同一個數字與單位');
         assert.equal(e.log.gapReloads, 1);
+        assert.equal(e.log.reminderLoads, 1, '上方提醒的「可派未派」跟著更新');
     },
 
     // 整頁立即派工：請求本體不帶問題；確認框同樣列摘要
     async wholePageDispatchOmitsIssueAndShowsSummary() {
         const preview = { createOrders: 5, mergeOrders: 0, hosts: 9, perHandler: [{ handlerId: 1, name: '王小明', hosts: 9 }], unassigned: [{ reason: 'no_visibility', hosts: 4 }], nothingToDispatch: false };
-        const e = env({ preview, result: { createdOrders: 5, mergedOrders: 0, assignedMembers: 9, failedGroups: [] } });
+        const e = env({ preview, result: { createdOrders: 5, mergedOrders: 0, assignedMembers: 10, perHandler: preview.perHandler, failedGroups: [] } });
         await e.runDispatch(null);
         assert.deepEqual(e.log.posts[0].body, { from: '2026-11-18', to: '2026-11-24' });
         const message = e.log.confirms[0].message;
         assert.ok(message.includes('將建立 5 張單、併入 0 張單，共 9 件'));
         assert.ok(message.includes('另有派不出去的：派工池成員都看不到這些主機 4 件'), message);
         assert.equal(e.log.confirms[0].title, '立即派工');
+        assert.equal(e.log.toasts[0].message, '已建立 5 張、併入 0 張，共 9 件');
     },
 
     // CU-6：預覽就沒有可派項目＝不開確認框、不落盤，直接提示訊息並重算
@@ -372,7 +375,7 @@ const cases = {
     // 部分失敗：warning 並寫出失敗組數
     resultNoteReportsFailedGroups() {
         const e = env();
-        const note = e.dispatchResultNote({ createdOrders: 1, mergedOrders: 0, assignedMembers: 4, daySyncPendingCases: 2, failedGroups: [{}, {}], nothingToDispatch: false });
+        const note = e.dispatchResultNote({ createdOrders: 1, mergedOrders: 0, assignedMembers: 5, perHandler: [{ hosts: 4 }], daySyncPendingCases: 2, failedGroups: [{}, {}], nothingToDispatch: false }, null);
         assert.equal(note.kind, 'warning');
         assert.equal(note.message, '已建立 1 張、併入 0 張，共 4 件，逐日同步在背景完成，2 組失敗');
     },

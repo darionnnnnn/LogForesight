@@ -56,6 +56,7 @@ public class ReportsKpiBehaviorTests
     [InlineData("趨勢圖_期間全為0顯示無資料")]
     [InlineData("條件文字只讀已套用的快照_不讀還沒套用的輸入")]
     [InlineData("工具列條件文字")]
+    [InlineData("沒有資料的期間_走勢與清單都寫還沒有資料")]
     public void 報表頁行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

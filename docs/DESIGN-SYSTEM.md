@@ -381,7 +381,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 ### 8.4 寬度策略與中斷點
 
 - **中斷點**只用 576／768／992／1200／1600，寫法 `min-width: N`、`max-width: N−0.02`。唯一例外 `max-width: 1799.98px`
-  是 KPI 收合時「全部卡片放得下」的內容寬度，不是版面級中斷點。1600（右欄預設展開）只在 `side-rail.js` 使用，樣式表沒有對應的 `@media`。卡片內頂層表格容器（含 `lf-table-aligned` 裡的）是尺寸容器（`container-type`），展開列內容依它限制在可視寬度內（§8.4a）。
+  是 KPI 收合時「全部卡片放得下」的內容寬度，不是版面級中斷點。1600 有三處：右欄預設展開（`side-rail.js`）、月曆放大（`.lf-calendar__month`）與我的交辦的期限欄加寬（`.lf-col-due`，後兩處在 `pages.css`）。卡片內頂層表格容器（含 `lf-table-aligned` 裡的）是尺寸容器（`container-type`），展開列內容依它限制在可視寬度內（§8.4a）。
 - **元件自己的寬度**（container query，不是版面中斷點）只用兩個值：清單 `lf-list` < 56rem 時選取列的批次動作收進「批次操作」；風險日內容區 `lf-detail` ≥ 60.5rem 才兩欄（清單至少留 640px）。樣式設 `--lf-side-mode: rail`，`side-rail.js` 讀這個變數判斷是不是兩欄，不另寫寬度（`DesignSystemGuardUiTests` 守門）。
 - **疊在同一格**（`.lf-stack`）：同一處互換的幾塊（選取列與說明文字、互斥的條件欄位）疊在同一格，看不到的帶 `d-none`、仍佔位置但 Tab 走不到，格高取最高者，切換時下面的東西不動。
 - **視窗對齊**：置中樣式的視窗實際靠上（`--lf-modal-top`），內容變高只往下長、按鈕與輸入框不往回跑；一句話的確認框（帶 `lf-modal-confirm`）維持置中。

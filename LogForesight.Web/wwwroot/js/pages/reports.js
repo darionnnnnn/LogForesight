@@ -530,7 +530,7 @@ function renderTrendChart() {
         chartInstances.trend?.destroy();
         chartInstances.trend = null;
         clearToolbar(toolbar, wrapper);
-        charts.renderNoData(wrapper);
+        charts.renderNoData(wrapper, emptyText('這段期間每天都是 0 台'));
         return;
     }
 
@@ -538,7 +538,7 @@ function renderTrendChart() {
 
     // 前期以「期間第幾天」與本期對齊：前期比本期短（資料被保留期截掉一部分）時，對不到的天留空
     const previous = new Map((currentData.previousTrend ?? []).map(p => [p.dayIndex, p]));
-    // 前期沒有資料時不畫前期線：一條貼在 0 的線會被讀成「前期零風險」，與 KPI 的「前期沒有資料」矛盾
+    // 前期沒有資料時不畫前期線：一條貼在 0 的線會被讀成「前期零風險」，與結論下方的「比較期間沒有資料」矛盾
     const showPrevious = previous.size > 0 && !currentData.comparisonNoData;
     const showMedium = visibleDayRisk.has('中');   // 中風險被顯示設定藏起來時整條不畫（後端母體已過濾，恆為 0）
 
@@ -679,12 +679,17 @@ function listRow({ href, name, detail, figure, official }) {
     return item;
 }
 
-function renderList(wrapper, rows, emptyText) {
+/** 沒收到資料不能寫成沒有風險：與結論句同一個判斷 */
+function emptyText(whenQuiet) {
+    return currentData.coverage?.noData && !currentData.handling?.totalCount ? '這段期間還沒有資料' : whenQuiet;
+}
+
+function renderList(wrapper, rows, whenEmpty) {
     if (rows.length === 0) {
         // 清單容器沒有定位，不能用圖表那種絕對定位的空狀態
         const line = document.createElement('p');
         line.className = 'lf-text-meta mb-0';
-        line.textContent = emptyText;
+        line.textContent = whenEmpty;
         wrapper.replaceChildren(line);
         return;
     }
@@ -720,7 +725,7 @@ function renderHostList(limit) {
         detail: aiPlainText(host.latestHeadline ?? ''),
         figure: hostDaysText(host, days)
     }));
-    renderList(document.getElementById('host-wrapper'), rows, '沒有主機出現風險');
+    renderList(document.getElementById('host-wrapper'), rows, emptyText('沒有主機出現風險'));
     renderListActions('host', currentData.rankedHostCount, hostListUrl(),
         currentScope === 'all' ? `看全部 ${formatNumber(currentData.rankedHostCount)} 台` : '看全部');
 }
@@ -748,7 +753,7 @@ function renderIssueList(limit) {
             official: issue.issueLabel
         });
     });
-    renderList(document.getElementById('issue-wrapper'), rows, '沒有需要注意的問題');
+    renderList(document.getElementById('issue-wrapper'), rows, emptyText('沒有需要注意的問題'));
     renderListActions('issue', currentData.rankedIssueCount,
         recordsUrl({ view: 'issue', riskLevels: '高,中,低', from: currentData.from, to: currentData.to }), '看全部問題');
 }

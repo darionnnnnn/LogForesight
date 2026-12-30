@@ -1029,6 +1029,10 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
 
     const groupIds = selectedIds('batch-groups-checks');
     const mode = document.querySelector('input[name="batch-groups-mode"]:checked').value;
+    if (groupIds.length === 0 && mode !== 'replace') {
+        toast('請至少勾選一個群組', 'warning');
+        return;
+    }
     const hostIds = batchTargets;
     if (mode === 'replace' && groupIds.length === 0 &&
         !await confirmAction({ message: `${hostIds.length} 台將變成未分組，一般使用者會看不到。確定取代？` })) return;

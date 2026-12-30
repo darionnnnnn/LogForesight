@@ -1447,8 +1447,9 @@ const STALE_MAPPING_TEXT = '對應剛被別人改過，已經換成最新的，�
 /**
  * 對應版本是整頁共用的一個：別人改過之後不重讀就永遠被擋。版本過期的 409 在這裡重讀對應與版本（不自動重送）。
  * 回 false＝不是這種情形（例如清除作業執行中同樣回 409），照一般失敗處理。
+ * @param {*} [sent] 這次送出的版本：指派視窗送的是使用者看到資料當時的版本，不一定是頁面目前的
  */
-async function recoverFromStaleMapping(error) {
+async function recoverFromStaleMapping(error, sent = scopeRevision) {
     if (error?.status !== 409) return false;
     let latest;
     try {
@@ -1456,7 +1457,7 @@ async function recoverFromStaleMapping(error) {
     } catch {
         return false;
     }
-    if (latest === scopeRevision) return false;
+    if (latest === sent) return false;
     await refreshMirrorViews({ silentClear: true });
     return true;
 }
@@ -1963,6 +1964,7 @@ function renderManualMaps(items) {
 let assignModal = null;
 let assignHostWidget = null; // 無候選主機時的搜尋式主機下拉（有候選主機時為 null，走固定的候選 select）
 let currentAssignItem = null;
+let currentAssignRevision = null;   // 視窗打開當時的對應版本，理由同 hostAssignRevision
 let currentFixedHostId = null;
 
 async function openAssignModal(item) {
@@ -1973,6 +1975,7 @@ async function openAssignModal(item) {
     }
 
     currentAssignItem = item;
+    currentAssignRevision = scopeRevision;
     currentFixedHostId = null;
 
     const titleEl = document.getElementById('prtg-assign-modal-title');
@@ -2037,6 +2040,8 @@ let hostAssignModal = null;
 let hostAssignTarget = null;
 let hostAssignSelectedObjid = null;
 let hostAssignSelectedDevice = null;
+// 搜尋當時的對應版本：視窗開著時背景同步會更新頁面的版本，拿新版本送出就會蓋掉使用者沒看到的指派
+let hostAssignRevision = null;
 const hostAssignSearchGuard = createSeqGuard();
 
 function openHostAssignModal(host) {
@@ -2071,6 +2076,7 @@ async function searchPrtgDevicesForHost() {
         return;
     }
     const seq = hostAssignSearchGuard.next();
+    hostAssignRevision = scopeRevision;
     hostAssignSelectedObjid = null;
     document.getElementById('prtg-host-assign-submit').disabled = true;
     moreEl.classList.add('d-none');
@@ -2161,10 +2167,11 @@ function bindHostAssignModal() {
         const assignElement = document.getElementById('prtg-host-assign-modal');
         const restore = withBusy(submitBtn, '指派中', assignElement);
         const sameOpening = holdOpening(assignElement);
+        const seenRevision = hostAssignRevision ?? scopeRevision;
         let stale = false;
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
-                expectedScopeRevision: scopeRevision,
+                expectedScopeRevision: seenRevision,
                 deviceObjid: hostAssignSelectedObjid,
                 hostId: hostAssignTarget.hostId,
                 note
@@ -2174,7 +2181,7 @@ function bindHostAssignModal() {
             if (sameOpening()) hostAssignModal.hide();
             await Promise.all([refreshMirrorViews(), refreshScopePurge()]);
         } catch (error) {
-            stale = await recoverFromStaleMapping(error) && sameOpening();
+            stale = await recoverFromStaleMapping(error, seenRevision) && sameOpening();
             if (!stale) reportSaveFailure(error, sameOpening, label);
         } finally {
             sameOpening.done();
@@ -2223,9 +2230,10 @@ function bindAssignForm() {
         const assignElement = document.getElementById('prtg-assign-modal');
         const restore = withBusy(submitBtn, '指派中', assignElement);
         const sameOpening = holdOpening(assignElement);
+        const seenRevision = currentAssignRevision ?? scopeRevision;
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
-                expectedScopeRevision: scopeRevision,
+                expectedScopeRevision: seenRevision,
                 deviceObjid: targetDeviceObjid,
                 hostId: targetHostId,
                 note
@@ -2241,7 +2249,7 @@ function bindAssignForm() {
                 refreshScopePurge()
             ]);
         } catch (error) {
-            if (await recoverFromStaleMapping(error) && sameOpening()) {
+            if (await recoverFromStaleMapping(error, seenRevision) && sameOpening()) {
                 const latest = currentConflictItems.find(i => i.deviceObjid === targetDeviceObjid);
                 if (latest) {
                     await reopenStaleAssign(latest);

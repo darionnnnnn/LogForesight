@@ -1436,6 +1436,8 @@ const reloadHooks = [];
 
 async function reloadAll() {
     selection.clear();
+    // 舊清單留著、標成忙碌；換上新的之後由共用層把焦點接回清單（按鈕隨視窗關掉或被重畫，焦點會掉到頁首）
+    renderLoading(membersContainer, 5, { refresh: true });
     await guardedLoadAll();
     for (const hook of reloadHooks) hook();
 }

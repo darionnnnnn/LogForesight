@@ -96,7 +96,7 @@ function makeLists(overrides = {}, { scope = 'all', wall = false, days = 30 } = 
     }
     const data = baseData({ trend: Array.from({ length: days }, () => ({ highRisk: 0, mediumRisk: 0 })), ...overrides });
     const empty = [];
-    const inst = build(['const LIST_ROWS', 'function hostRankLabel(', 'function listRow(', 'function renderList(', 'function hostDaysText(',
+    const inst = build(['const LIST_ROWS', 'function hostRankLabel(', 'function listRow(', 'function emptyText(', 'function renderList(', 'function hostDaysText(',
         'function issueTitle(', 'function renderLists(', 'function renderHostList(', 'function renderIssueList(', 'function renderListActions(',
         'function renderIssueRankMeta(', 'function hostListUrl(', 'function scopeDrillParams(', 'function reportCsvHref('], `
         const currentData = data;
@@ -135,23 +135,23 @@ function makeVerdict(verdict, { scope = 'all', wall = false } = {}) {
     return { el: dom.byId.get('report-verdict'), help };
 }
 
-function makeTrend(points, { visibleRisk = ['高', '中', '低'], scope = 'all', previousTrend = [] } = {}) {
+function makeTrend(points, { visibleRisk = ['高', '中', '低'], scope = 'all', previousTrend = [], noData = false, total = 0 } = {}) {
     for (const id of ['trend-wrapper', 'trend-toolbar', 'trend-chart']) dom.byId.set(id, dom.newElement(id === 'trend-chart' ? 'canvas' : 'div'));
-    const calls = { bar: 0, line: [], noData: 0, toolbar: [] };
+    const calls = { bar: 0, line: [], noData: [], toolbar: [] };
     const charts = {
         riskColors: () => ({ 高: 'c-high', 中: 'c-mid', 低: 'c-low' }),
         bar: () => { calls.bar++; return { destroy() { } }; },
         line: (canvas, spec) => { calls.line.push(spec); return { destroy() { } }; },
-        renderNoData: () => { calls.noData++; },
+        renderNoData: (_w, message) => { calls.noData.push(message); },
         attachToolbar: (_c, spec) => { calls.toolbar.push(spec); }
     };
     const cssVar = name => `var(${name})`;
-    const inst = build(['function renderTrendChart(', 'function mountToolbar(', 'function clearToolbar(', 'function scopeDrillParams(', 'function reportCsvHref('], `
-        const currentData = { from: '2026-10-12', to: '2026-11-10', handlingScope: 'all', comparisonMode: 'previous', trend: points, previousTrend };
+    const inst = build(['function renderTrendChart(', 'function emptyText(', 'function mountToolbar(', 'function clearToolbar(', 'function scopeDrillParams(', 'function reportCsvHref('], `
+        const currentData = { from: '2026-10-12', to: '2026-11-10', handlingScope: 'all', comparisonMode: 'previous', trend: points, previousTrend, coverage: { noData }, handling: { totalCount: total } };
         const currentScope = ${JSON.stringify(scope)};
         const visibleDayRisk = new Set(visibleRisk);
         const chartInstances = {};
-    `, '{ renderTrendChart }', { points, previousTrend, visibleRisk, charts, recordsUrl, cssVar, appUrl: p => p });
+    `, '{ renderTrendChart }', { points, previousTrend, noData, total, visibleRisk, charts, recordsUrl, cssVar, appUrl: p => p });
     inst.calls = calls;
     return inst;
 }
@@ -326,6 +326,20 @@ const cases = {
         assert.deepEqual(r.empty, []);
         assert.equal(r.rows('host-wrapper').length, 0);
     },
+    // 沒收到資料不能寫成沒有風險：與結論句「這段期間還沒有資料」同一個判斷
+    沒有資料的期間_走勢與清單都寫還沒有資料() {
+        const zero = [{ date: '2026-11-08', highRisk: 0, mediumRisk: 0, errorCount: 0 }];
+        const empty = { handling: { totalCount: 0 }, coverage: { noData: true } };
+        const lists = makeLists(empty);
+        for (const id of ['host-wrapper', 'issue-wrapper']) assert.equal(lists.el(id).children[0].textContent, '這段期間還沒有資料');
+        const trend = makeTrend(zero, { noData: true });
+        trend.renderTrendChart();
+        assert.deepEqual(trend.calls.noData, ['這段期間還沒有資料']);
+
+        // 資料還沒收齊、但已經收到風險：結論句照算，清單也不能說沒有資料
+        const partly = makeLists({ handling: { totalCount: 3 }, coverage: { noData: true }, hostRanking: [hostRow('H1', 3, 0)] });
+        assert.equal(partly.el('issue-wrapper').children[0].textContent, '沒有需要注意的問題');
+    },
     清單_大螢幕不輸出連結() {
         const r = makeLists({ hostRanking: [hostRow('H1', 2, 0)], issueRanking: [issueRow()] }, { wall: true });
         for (const id of ['host-wrapper', 'issue-wrapper']) {
@@ -476,7 +490,7 @@ const cases = {
         ]);
         t.renderTrendChart();
         assert.equal(t.calls.line.length, 0, '全為 0 不畫圖');
-        assert.equal(t.calls.noData, 1);
+        assert.deepEqual(t.calls.noData, ['這段期間每天都是 0 台']);
     },
 
     // ── 工具列條件文字 ────────────────────────────────────────────────────

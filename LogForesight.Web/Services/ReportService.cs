@@ -288,7 +288,7 @@ public class ReportService
         dto.Verdict = ReportVerdict.Build(new ReportVerdictInput(
             scope, dto.Coverage.NoData, nothingVisible, dto.Handling, days,
             ReportVerdict.DailyHighRiskHosts(ranked, days), dto.HighRiskDaysDelta, dto.ComparisonLabel,
-            outOfRetention, partiallyOutOfRetention, partiallyNoData, dto.Coverage.MissingHostDays, dto.Coverage.Lagging, dto.Coverage.DataThrough));
+            outOfRetention, partiallyOutOfRetention, partiallyNoData, comparisonNoData, dto.Coverage.MissingHostDays, dto.Coverage.Lagging, dto.Coverage.DataThrough));
 
         return dto;
     }
