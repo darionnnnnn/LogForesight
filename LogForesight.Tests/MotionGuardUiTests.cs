@@ -122,6 +122,7 @@ public sealed partial class MotionGuardUiTests
     [InlineData("motion.behavior.mjs", "swapRepeatedlyKeepsLastState")]
     [InlineData("motion.behavior.mjs", "prtgRuleConditionSwapsAtOnce")]
     [InlineData("motion.behavior.mjs", "swapSkipsBeforeUserActsOrWhileHidden")]
+    [InlineData("motion.behavior.mjs", "hintKeepsTextWhileHiding")]
     [InlineData("motion.behavior.mjs", "rowWithoutFoldStillOpens")]
     [InlineData("motion.behavior.mjs", "tallContentIsCappedOnlyDuringTransition")]
     [InlineData("motion.behavior.mjs", "fastContentGrowsOnce")]

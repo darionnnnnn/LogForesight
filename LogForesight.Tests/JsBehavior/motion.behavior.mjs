@@ -221,6 +221,18 @@ const cases = {
         assert.equal(box.classList.contains('lf-resize'), false);
     },
 
+    // 常駐說明收起時字要留著：先清掉的話沒有東西可以收，下面會直接跳上來
+    async hintKeepsTextWhileHiding() {
+        const { el } = folded();
+        const { setHint } = await load();
+        setHint(el, '要先填位址');
+        assert.equal(el.textContent, '要先填位址');
+        assert.equal(el.classList.contains('d-none'), false);
+        setHint(el, '');
+        assert.equal(el.textContent, '要先填位址', '收起中字還在');
+        assert.equal(el.classList.contains('d-none'), true);
+    },
+
     // 連續切換：最後一次說了算；上一段高度過程晚到的 cancel 不得拿掉新的那一段
     async swapRepeatedlyKeepsLastState() {
         const { box, first, second, show, height, swap, reveal } = await swapBox();
