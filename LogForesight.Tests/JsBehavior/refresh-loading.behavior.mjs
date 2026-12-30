@@ -317,6 +317,22 @@ const cases = {
         assert(env.cell('主機').textContent.includes('PRTG'), `PRTG 提示要留著：${env.cell('主機').textContent}`);
         assert(env.cell('主機').textContent.includes('（鏡像過期）'), `鏡像過期的標記要留著：${env.cell('主機').textContent}`);
     },
+    // 全選選到別頁時手上只有編號：名單不得寫成「#2 未分組」，只報台數；三個批次視窗同一套
+    async hostsBatchListCountsOtherPages() {
+        const env = hostsPage({ items: [{ hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: ['Bob'], ownerUserIds: [2] }] });
+        await env.ready;
+        press(env, 'btn-select-all-matching');
+        await settle();
+        document.querySelector = () => ({ value: 'add' });
+        for (const [kind, info] of [['groups', '甲群組'], ['tier', '一般'], ['owners', 'Bob']]) {
+            env.click(`btn-batch-${kind}`);
+            const text = env.el(`batch-${kind}-hosts`).textContent;
+            assert.equal(env.el(`batch-${kind}-hosts-label`).textContent, '已勾選主機（2 台）');
+            assert(text.includes('甲') && text.includes(info), `${kind}：看得到的主機要列出現況：${text}`);
+            assert(text.includes('另外 1 台在清單的其他頁'), `${kind}：其他頁的只報台數：${text}`);
+            assert(!text.includes('#2'), `${kind}：不得拿編號當主機名：${text}`);
+        }
+    },
     async permissionSelectAllWorksAfterFailedQuery() {
         let failing = false;
         const env = loadPage('permission-changes.js', {

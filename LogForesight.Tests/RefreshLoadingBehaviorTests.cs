@@ -51,6 +51,7 @@ public class RefreshLoadingBehaviorTests
     [InlineData("hostsSaveReloadQueryFailureShows")]
     [InlineData("hostsSelectionStillWorksAfterFailedQuery")]
     [InlineData("hostsBatchOwnersKeepsSilentMark")]
+    [InlineData("hostsBatchListCountsOtherPages")]
     [InlineData("permissionSelectAllWorksAfterFailedQuery")]
     [InlineData("auditInitQueryFailureShows")]
     [InlineData("auditFailureHidesDefaultRangeNotice")]

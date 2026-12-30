@@ -1828,7 +1828,7 @@ a.lf-badge:hover { text-decoration: underline; }
 .lf-minw-xl { min-width: 15rem; }
 /* 只有工具列欄位能跟著容器縮：表格儲存格的 min-width 帶百分比時瀏覽器不套用，欄寬下限等於沒有 */
 .lf-toolbar__field.lf-minw-xl { min-width: min(15rem, 100%); }
-.lf-minw-xxl { min-width: 16.25rem; }
+.lf-minw-xxl { min-width: min(16.25rem, 100%); }
 
 /* 最大寬度（.lf-input-narrow 為 7.5rem 的數字輸入） */
 .lf-maxw-sm { max-width: 12rem; }

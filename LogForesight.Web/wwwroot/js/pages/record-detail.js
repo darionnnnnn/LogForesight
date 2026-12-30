@@ -1968,8 +1968,8 @@ function caseBadge(issue) {
     // 只有本人或具 Assign／ViewAll 才開得了處理人頁，其餘只輸出徽章文字
     const linkable = issue.caseHandlerId && canViewHandlerPage(currentUser, issue.caseHandlerId);
     const badge = document.createElement(linkable ? 'a' : 'span');
-    // d-inline-block + mt-1：徽章現在接在狀態文字／預計完成日之下，需要自己撐開行距
-    badge.className = 'lf-badge lf-badge--primary lf-badge--wrap d-inline-block mt-1';
+    // mt-1：徽章接在狀態文字／預計完成日之下，需要自己撐開行距
+    badge.className = 'lf-badge lf-badge--primary lf-badge--wrap mt-1';
     if (linkable) {
         badge.href = appUrl(`/handlers/${issue.caseHandlerId}`);
         badge.addEventListener('click', event => event.stopPropagation());
@@ -1985,7 +1985,7 @@ function caseBadge(issue) {
  */
 function workOrderBadge(workOrderId) {
     const link = document.createElement('a');
-    link.className = 'lf-badge lf-badge--secondary d-inline-block mt-1';
+    link.className = 'lf-badge lf-badge--secondary mt-1';
     link.href = appUrl(`/work-orders/${workOrderId}`);
     link.title = '檢視交辦單';
     link.textContent = `#${workOrderId}`;

@@ -209,6 +209,12 @@ const cases = {
         assert.equal(sub.textContent, '符合「未指派」的 55 筆（含已結案）：高風險 40、中風險 15');
         assert.equal(byClass(sub, 'lf-stack-bar').length, 0);
     },
+    第一張卡_未結案與未處理的範圍本來就沒有已結案() {
+        const data = baseData({ trend: [{ highRisk: 40, mediumRisk: 15 }], handling: { openCount: 55, inProgressCount: 0, resolvedCount: 0, overdueCount: 0, totalCount: 55 } });
+        for (const [scope, label] of [['unresolved', '未結案'], ['open', '未處理']]) {
+            assert.equal(makeKpi(data, scope).buildKpiCards()[0].sub.textContent, `符合「${label}」的 55 筆：高風險 40、中風險 15`);
+        }
+    },
     三張卡的下鑽網址_全部與未指派() {
         const all = makeKpi(baseData()).buildKpiCards().map(c => c.url);
         assert.equal(params(all[0]).get('statuses'), 'open,in_progress');

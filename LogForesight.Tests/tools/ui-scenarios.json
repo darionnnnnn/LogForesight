@@ -15104,6 +15104,40 @@
     ]
   },
   {
+    "name": "報表-列印-熱度表每一段期間都印得出來",
+    "role": "ui-admin",
+    "path": "/reports?view=category",
+    "widths": [
+      794
+    ],
+    "steps": [
+      {
+        "waitFor": "#cat-heat-body table"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nreturn (async () => {\nconst day = n => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };\ndocument.getElementById('report-from').value = day(120);\ndocument.getElementById('report-to').value = day(1);\ndocument.getElementById('report-form').requestSubmit();\nfor (let i = 0; i < 160 && document.querySelectorAll('#cat-heat-body thead th').length < 18; i++) await wait(50);\nconst n = document.querySelectorAll('#cat-heat-body thead th').length;\nreturn n >= 18 ? null : '前提不成立：120 天要有 17 週以上，實際 ' + (n - 2) + ' 欄';\n})();"
+      },
+      {
+        "media": "print"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const table = document.querySelector('#cat-heat-body table');\nconst bad = [];\nfor (const cell of table.querySelectorAll('th, td')) {\n  let left = 0, right = innerWidth;\n  for (let box = cell.parentElement; box && box !== document.body; box = box.parentElement) {\n    if (getComputedStyle(box).overflowX === 'visible') continue;\n    const r = box.getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right);\n  }\n  const range = document.createRange(); range.selectNodeContents(cell);\n  const t = range.getBoundingClientRect();\n  if (t.width && (t.right > right + 1 || t.left < left - 1)) bad.push(cell.textContent.trim());\n}\nreturn bad.length ? bad.length + ' 格印不出來：' + bad.slice(0, 4).join('、') : null;"
+      },
+      {
+        "media": "screen"
+      },
+      {
+        "wait": 200
+      }
+    ]
+  },
+  {
     "name": "詢問AI-放大後讀的段落還在",
     "role": "ui-admin",
     "path": "/records",

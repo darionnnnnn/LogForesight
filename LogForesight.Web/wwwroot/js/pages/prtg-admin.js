@@ -2183,6 +2183,8 @@ function bindHostAssignModal() {
         // 按鈕還原後才重搜：搜尋會清掉已選的裝置並停用送出鈕
         if (stale) {
             showStaleNote('prtg-host-assign-stale');
+            // 送出鈕接著會停用、留不住焦點：先移到搜尋欄，Esc 與 Tab 才還在視窗裡
+            document.getElementById('prtg-host-assign-query').focus();
             await searchPrtgDevicesForHost();
         }
     });

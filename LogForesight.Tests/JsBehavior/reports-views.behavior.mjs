@@ -693,6 +693,20 @@ const cases = {
         await inst.printReport();
         assert(page.nodes.get('view-category').classList.contains('lf-report-view--failed'), '被取代的補載入標成「此部分未能載入」');
     },
+    async 總覽載入失敗_列印標題換成這次查的期間() {
+        for (const [view, expected] of [['overview', /2026-10-01 ～ 2026-12-29/], ['category', /^別的視角的標題$/]]) {
+            const nodes = { 'report-from': { value: '2026-10-01' }, 'report-to': { value: '2026-12-29' }, 'report-compare': { value: 'previous' }, 'print-title': { textContent: '別的視角的標題' } };
+            const page = build(['const SCOPE_LABEL', 'function printTitle(', 'async function loadReport('], `
+                let requestedScope = null, currentScope = 'all', currentData = null;
+                const activePresetDays = 90, views = { overview: {} };
+                const reportGuard = { next: () => 1, isCurrent: () => true };
+                const api = { get: async () => { throw new Error('504'); } }, getDisplaySettings = async () => ({});
+                const document = { getElementById: id => nodes[id] };
+            `, '{ loadReport }', { nodes, currentView: view });
+            await assert.rejects(page.loadReport());
+            assert.match(nodes['print-title'].textContent, expected, view);
+        }
+    },
     列印頁首寫出產製時間_資料日期_範圍與比較方式() {
         const meta = { textContent: '' };
         const run = (data, { scope = 'all', failed = false, compare = 'previous' } = {}) => {
@@ -708,8 +722,9 @@ const cases = {
         const data = { coverage: { dataThrough: '2026-12-28' }, comparisonMode: 'previous' };
         assert.match(run(data), /^產製時間 2026\/12\/30 \d\d:\d\d　資料最後更新 2026\/12\/28　顯示範圍 全部　比較方式 對比前一期$/);
         assert(run({ ...data, comparisonMode: 'yoy' }, { scope: 'open' }).endsWith('顯示範圍 未處理　比較方式 對比去年同期'));
-        assert(run(null).includes('資料最後更新 無資料'));
-        assert(run(data, { failed: true }).includes('資料最後更新 無資料'), '總覽沒載成功時不拿上一期的日期充數');
+        assert(run({ coverage: {} }).includes('資料最後更新 無資料'));
+        assert(run(null).includes('資料最後更新 未能載入'), '沒載成功和「那段期間沒有資料」要分得出來');
+        assert(run(data, { failed: true }).includes('資料最後更新 未能載入'), '總覽沒載成功時不拿上一期的日期充數');
     },
     手動改日期後沒有任何快捷期間是選中的() {
         const chips = [1, 7, 30, 90].map(days => {

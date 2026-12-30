@@ -277,6 +277,7 @@ const cases = {
             let activePresetDays = null;
             let appliedView = null;
             let retentionDays = 90;
+            const currentView = 'overview', printTitle = (from, to) => from + to;
             let currentScope = 'all';
             let requestedScope = null;
             let visibleDayRisk = null;

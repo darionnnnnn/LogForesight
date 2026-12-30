@@ -1099,8 +1099,11 @@ document.getElementById('rule-validate').addEventListener('click', async () => {
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     // 驗證要打後端，慢的時候可以連點送出多次請求（同檔其他長時間動作都有 withBusy，這裡原本漏了）
     const restore = withBusy(document.getElementById('rule-validate'), '驗證中', ruleModalElement);
+    const sameOpening = holdOpening(ruleModalElement);
+    sameOpening.done();   // 只是驗證，還沒送出：關閉要照常詢問
     try {
         const result = await api.post('/api/rules/validate', collectRule());
+        if (!sameOpening()) return;   // 已改開別條規則：這條的結果不能寫進去
         showValidation(result);
 
         if (result.isValid && result.warnings.length === 0) toast('這條規則通過驗證', 'success');
@@ -1162,9 +1165,12 @@ document.getElementById('rule-trial-run')?.addEventListener('click', async () =>
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     const seq = ruleTrialGuard.next();
     const restore = withBusy(document.getElementById('rule-trial-run'), '試算中', ruleModalElement);
+    const sameOpening = holdOpening(ruleModalElement);
+    sameOpening.done();   // 只是試算，還沒送出：關閉要照常詢問
     try {
         const result = await api.post('/api/rules/trial', collectRule());
-        if (!ruleTrialGuard.isCurrent(seq)) return;   // 慢的舊回應不得蓋掉較新的試算
+        // 慢的舊回應不得蓋掉較新的試算，也不能寫進後來改開的規則
+        if (!ruleTrialGuard.isCurrent(seq) || !sameOpening()) return;
         showRuleTrial(result);
     } catch {
         // 錯誤已由 api.js 顯示
@@ -1428,6 +1434,7 @@ document.getElementById('restore-confirm').addEventListener('click', async () =>
 
 async function openSuppressModal(rule) {
     suppressingRuleId = rule.id;
+    document.getElementById('suppress-modal-title').textContent = `抑制告警：${rule.id}`;
     document.getElementById('suppress-reason').value = '';
     document.getElementById('suppress-days').value = '';
     document.getElementById('suppress-scope').value = 'Host';
@@ -1613,7 +1620,7 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
             return;
         }
 
-        toast(`已建立抑制設定 ${ruleId}`, 'success');
+        toast(`${replacesCreatedAt ? '已取代' : '已建立'}抑制設定 ${ruleId}`, 'success');
         closedOnSuccess = sameOpening();   // 要在 hide() 之前問，關掉就算下一次開啟了
         if (sameOpening()) suppressModal.hide();
         await reload();

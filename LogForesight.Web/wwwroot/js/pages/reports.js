@@ -159,6 +159,8 @@ async function loadReport() {
         if (!reportGuard.isCurrent(seq)) return;
         requestedScope = null;   // 失敗時 chip 與資料都停在上次成功的範圍，不留下沒生效的選擇
         views.overview.dirty = true;   // 畫面上仍是舊條件的資料，切回總覽要再載入
+        // 紙上的標題要跟著這次查的期間：另外兩個視角印出來的就是這一期
+        if (currentView === 'overview') document.getElementById('print-title').textContent = printTitle(from, to);
         throw err;
     }
     // 回應回來時已有更新的查詢就整份丟掉，不得寫入任何頁面狀態
@@ -200,7 +202,7 @@ function writePrintMeta() {
     const slashed = date => date.replaceAll('-', '/');
     document.getElementById('print-meta').textContent = [
         `產製時間 ${slashed(toLocalDateString(now))} ${time}`,
-        `資料最後更新 ${data?.coverage?.dataThrough ? slashed(data.coverage.dataThrough) : '無資料'}`,
+        `資料最後更新 ${!data ? '未能載入' : data.coverage?.dataThrough ? slashed(data.coverage.dataThrough) : '無資料'}`,
         `顯示範圍 ${SCOPE_LABEL[currentScope] ?? '全部'}`,
         `比較方式 ${(data?.comparisonMode ?? appliedView.compare) === 'yoy' ? '對比去年同期' : '對比前一期'}`
     ].join('　');
@@ -347,7 +349,9 @@ function handlingSub(handling) {
     };
 
     if (currentScope !== 'all') {
-        line(`符合「${SCOPE_LABEL[currentScope]}」的 ${formatNumber(total)} 筆（含已結案）：${levels}`);
+        // 只有「未指派」含已結案的；不寫出來，和上面沒結案的大數字會對不起來
+        const includesClosed = currentScope === 'unassigned' ? '（含已結案）' : '';
+        line(`符合「${SCOPE_LABEL[currentScope]}」的 ${formatNumber(total)} 筆${includesClosed}：${levels}`);
         return box;
     }
     line(`這段期間共 ${formatNumber(total)} 筆：${levels}`);

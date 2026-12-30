@@ -268,7 +268,10 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         const key = issueKey();
         if (!key) return;
         hint.textContent = '';
-        const restore = withBusy(link, undefined, link.closest('.modal'));
+        const modal = link.closest('.modal');
+        const restore = withBusy(link, undefined, modal);
+        const sameOpening = modal ? holdOpening(modal) : null;
+        sameOpening?.done();   // 只是查上次的說明，還沒送出
         let found = null;
         try {
             found = await api.get(`/api/handling/last-note?${new URLSearchParams({ issueKey: key })}`);
@@ -277,6 +280,7 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         } finally {
             restore();
         }
+        if (sameOpening && !sameOpening()) return;   // 視窗已經關掉：不跳確認，也不改內容
         if (!found || !found.note) {
             hint.textContent = '此問題還沒有其他人寫過說明';
             return;

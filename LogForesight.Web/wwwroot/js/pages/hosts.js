@@ -370,8 +370,8 @@ async function selectAllMatching(button) {
     try {
         const result = await api.get(`/api/admin/hosts/ids?${currentFilterParams().toString()}`);
 
-        // 只知道 id 還不夠：選取列要顯示主機名。已在本頁載入過的用現成物件，
-        // 其餘先以 id 佔位；佔位也要帶負責人，批次「移除」才列得出別頁主機上的停用者
+        // 已在本頁載入過的用現成物件，其餘先以 id 佔位（批次視窗只報台數，見 renderBatchHosts）；
+        // 佔位也要帶負責人，批次「移除」才列得出別頁主機上的停用者
         for (const hostId of result.hostIds) {
             if (selectedHosts.has(hostId)) continue;
             const known = currentPageHosts.find(h => h.hostId === hostId);
@@ -895,6 +895,31 @@ function selectedIds(containerId) {
 }
 
 /**
+ * 三個批次視窗上方的名單，回傳全部勾選的主機。
+ * 「全選符合條件的」選到別頁時手上只有編號，寫成「#36 未分組」是錯的：只報台數。
+ */
+function renderBatchHosts(kind, infoOf) {
+    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
+    batchTargets = [...selectedHosts.keys()];
+    document.getElementById(`batch-${kind}-hosts-label`).textContent = `已勾選主機（${hosts.length} 台）`;
+    const seen = hosts.filter(host => host.groupNames);
+    const list = document.getElementById(`batch-${kind}-hosts`);
+    list.replaceChildren(...seen.map(host => {
+        const row = document.createElement('div');
+        row.className = 'mb-1';
+        const name = document.createElement('span');
+        name.className = 'me-2';
+        name.textContent = host.hostName;
+        row.append(name, infoOf(host));
+        return row;
+    }));
+    if (seen.length < hosts.length) {
+        list.appendChild(roleText('lf-text-meta', `${seen.length > 0 ? '另外 ' : ''}${hosts.length - seen.length} 台在清單的其他頁，沒有逐台列出，一樣會套用。`));
+    }
+    return hosts;
+}
+
+/**
  * 批次設定群組 modal（docs/archive/FEEDBACK-5-PLAN.md §8）：頂部列出已勾選主機（沿用
  * .lf-bulk-assign-hosts 限高捲動樣式）＋現有群組徽章，套用前先看得到「會動到誰」。
  * 主機物件全部來自逐列勾選當下存下的 selectedHosts，不重新打 API——
@@ -902,21 +927,7 @@ function selectedIds(containerId) {
  * 不是即時最新值，但這裡的視窗極短（勾完就套用），可接受。
  */
 function openBatchGroupsModal() {
-    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
-
-    batchTargets = [...selectedHosts.keys()];
-    document.getElementById('batch-groups-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
-    const list = document.getElementById('batch-groups-hosts');
-    list.replaceChildren();
-    for (const host of hosts) {
-        const row = document.createElement('div');
-        row.className = 'mb-1';
-        const name = document.createElement('span');
-        name.className = 'me-2';
-        name.textContent = host.hostName;
-        row.append(name, badges(host.groupNames, '未分組'));
-        list.appendChild(row);
-    }
+    renderBatchHosts('groups', host => badges(host.groupNames, '未分組'));
 
     document.getElementById('batch-groups-mode-add').checked = true;
     checkboxList(document.getElementById('batch-groups-checks'), hostGroups.map(g => ({
@@ -934,21 +945,7 @@ function openBatchGroupsModal() {
  * 與現有分級徽章，套用前先看得到「會動到誰」。
  */
 function openBatchTierModal() {
-    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
-
-    batchTargets = [...selectedHosts.keys()];
-    document.getElementById('batch-tier-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
-    const list = document.getElementById('batch-tier-hosts');
-    list.replaceChildren();
-    for (const host of hosts) {
-        const row = document.createElement('div');
-        row.className = 'mb-1';
-        const name = document.createElement('span');
-        name.className = 'me-2';
-        name.textContent = host.hostName;
-        row.append(name, badge(host.tierText ?? '一般', 'light border'));
-        list.appendChild(row);
-    }
+    renderBatchHosts('tier', host => badge(host.tierText ?? '一般', 'light border'));
 
     document.getElementById('batch-tier-select').value = 'standard';
     batchTierModal.show();
@@ -959,21 +956,7 @@ function openBatchTierModal() {
  * 頂部列出已勾選主機與現有負責人，使用者多選沿用編輯主機的 checkboxList（可篩選）。
  */
 function openBatchOwnersModal() {
-    const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
-
-    batchTargets = [...selectedHosts.keys()];
-    document.getElementById('batch-owners-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
-    const list = document.getElementById('batch-owners-hosts');
-    list.replaceChildren();
-    for (const host of hosts) {
-        const row = document.createElement('div');
-        row.className = 'mb-1';
-        const name = document.createElement('span');
-        name.className = 'me-2';
-        name.textContent = host.hostName;
-        row.append(name, badges(host.ownerNames, '未指定'));
-        list.appendChild(row);
-    }
+    const hosts = renderBatchHosts('owners', host => badges(host.ownerNames, '未指定'));
 
     document.getElementById('batch-owners-mode-add').checked = true;
     batchTargetOwners = new Set(hosts.flatMap(h => h.ownerUserIds ?? []));

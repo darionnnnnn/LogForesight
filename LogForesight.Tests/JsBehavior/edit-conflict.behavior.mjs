@@ -80,6 +80,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
             node.checked = false;
             node.disabled = false;
             if (key === '#handling-panel') node.closest = () => dom.newElement('section');
+            if (key === '#netiq-advanced') dom.newElement('div').appendChild(node);   // 頁面要在它前面插入開關
             els.set(key, node);
         }
         return els.get(key);
@@ -1149,6 +1150,52 @@ const cases = {
         await page.el('#run-now-form').listeners.submit[0]({ preventDefault() { } });
         await settle();
         assert.deepEqual(page.spy.toasts.map(t => t.message), ['立即執行沒有成功：已有執行進行中。']);
+    },
+
+    // 先驗證、試算影響、測試連線：不等結果就改開另一筆，前一筆的結果不能寫進去
+    async lateCheckResultsLeaveReopenedWindowAlone() {
+        const checks = [
+            ['rules.js', 'POST /api/rules/validate', '#rule-validate', '#rule-validation', { isValid: false, errors: ['甲的錯誤'], warnings: [] }],
+            ['rules.js', 'POST /api/rules/trial', '#rule-trial-run', '#rule-trial', { supported: false, unsupportedReason: '甲的結果' }],
+            ['netiq.js', 'POST /api/admin/sentinels/test-connection', '#sentinel-test-connection', '#sentinel-test-result', { success: false, message: '甲的結果' }]
+        ];
+        globalThis.location = { ...globalThis.location, hash: '', search: '' };
+        window.addEventListener ??= () => { };
+        for (const [file, url, press, box, result] of checks) {
+            for (const switched of [true, false]) {
+                const gate = deferred();
+                const page = file === 'rules.js'
+                    ? loadRules({ [url]: () => gate.promise })
+                    : loadPage(file, '', { apiHandlers: { [url]: () => gate.promise } });
+                await settle();
+                if (file === 'rules.js') page.openRuleModal(ruleFixture());
+                else for (const id of ['base-url', 'username', 'password']) page.el(`#sentinel-${id}`).value = 'x';
+                const pressed = page.el(press).listeners.click[0]();
+                await settle();
+                const modal = file === 'rules.js' ? 'rule-modal' : 'sentinel-modal';
+                assert.equal(page.spy.escapeAsks(modal), true, `${press} 還沒送出：關閉要照常詢問`);
+                if (switched) page.spy.closeByUser(modal);
+                page.spy.toasts.length = 0;
+                gate.resolve(result);
+                await pressed;
+                assert.equal(page.el(box).textContent.includes('甲的'), !switched, `${press} ${switched ? '寫進後開的視窗' : '沒有寫出結果'}`);
+                assert.deepEqual(page.spy.toasts, []);
+            }
+        }
+    },
+
+    async runNowSegmentMissingStopsBeforeConfirm() {
+        for (const mode of ['None', 'All']) {
+            const run = await runNowPage({});
+            run.mode(mode);
+            run.page.el('input[name="run-now-scope"]:checked').value = 'segment';
+            run.page.el('#run-now-segment').value = ' ';
+            await run.submit();
+            assert.equal(run.page.spy.confirms, 0, '沒填網段不該先問要不要刪除');
+            assert.ok(!run.page.spy.calls.some(c => c.method === 'POST'));
+            assert.equal(run.page.el('#run-now-segment').focused, true);
+            assert.ok(run.page.el('#run-now-preview').textContent.includes('請輸入要執行的網段'));
+        }
     },
 
     async bulkHostsLateResultLeavesReopenedWindowAlone() {

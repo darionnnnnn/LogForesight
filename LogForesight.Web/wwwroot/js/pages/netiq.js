@@ -179,7 +179,10 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
     if (missing) { flagMissingField(...missing); return; }
 
     const testButton = document.getElementById('sentinel-test-connection');
-    const restore = withBusy(testButton, '測試中', document.getElementById('sentinel-modal'));
+    const sentinelElement = document.getElementById('sentinel-modal');
+    const restore = withBusy(testButton, '測試中', sentinelElement);
+    const sameOpening = holdOpening(sentinelElement);
+    sameOpening.done();   // 只是測試，還沒送出：關閉要照常詢問
     resultEl.replaceChildren();
 
     try {
@@ -191,6 +194,7 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
             password: password || null
         });
 
+        if (!sameOpening()) return;   // 已改開別台：這台的結果與憑證指紋不能寫進去
         resultEl.replaceChildren(...[result.success
             ? statusNote('success', `${result.message}（耗時 ${result.elapsedMs}ms）`)
             : statusNote('error', result.message), presentedFingerprint(result.presentedCertificateSha256)].filter(Boolean));

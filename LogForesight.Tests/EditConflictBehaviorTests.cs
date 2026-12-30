@@ -61,6 +61,8 @@ public class EditConflictBehaviorTests
     [InlineData("membersRemoveLateLeavesLaterGroupAlone")]
     [InlineData("batchOwnersToastNamesWhatWasSaved")]
     [InlineData("runNowFailureNamesTheAction")]
+    [InlineData("runNowSegmentMissingStopsBeforeConfirm")]
+    [InlineData("lateCheckResultsLeaveReopenedWindowAlone")]
     [InlineData("withBusyRestoresUntouchedContent")]
     [InlineData("withBusyKeepsContentChangedWhileBusy")]
     [InlineData("permissionBatchReopenedWithOtherActionKeepsButtonText")]

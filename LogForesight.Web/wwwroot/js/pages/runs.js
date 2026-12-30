@@ -2397,6 +2397,11 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         toast('回望天數必須是大於等於 1 的整數。', 'warning');
         return;
     }
+    if (scope === 'segment' && !segment) {
+        updateRunNowPreview();   // 預覽列寫著要輸入什麼
+        document.getElementById('run-now-segment').focus();
+        return;
+    }
 
     // 還沒送出：等待中關掉要照常詢問，回來後視窗已經不是這一次就不再往下做
     const runNowElement = document.getElementById('run-now-modal');

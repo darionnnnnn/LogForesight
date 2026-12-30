@@ -658,6 +658,18 @@ a.lf-heat__cell--5 {
     color: var(--lf-card-bg);
 }
 
+/* 紙上不能橫向捲動：120 天按週有 18 段，欄頭轉直排、格子縮窄，全部排進紙寬 */
+@media print {
+    .lf-report-heat .table { font-size: var(--lf-font-size-xs); }
+    .lf-report-heat .table > :not(caption) > * > * { padding-inline: 1px; }
+    .lf-report-heat .table > thead > tr > th.lf-heat__col {
+        writing-mode: vertical-rl;
+        text-align: right;   /* 直排時是靠下：貼著自己那一欄的數字 */
+    }
+    .lf-heat__cell,
+    .lf-heat__zero { min-width: 0; padding-inline: 0; }
+}
+
 /* ── 窄螢幕與列印：解除視窗高度綁定 ─────────────────────────────────────────
    ≤ 991px 單欄、自然捲動——窄螢幕本來就是捲動閱讀，硬塞進一屏只會每張都小到看不懂；
    紙張是分頁的，綁死視窗高度會讓內容被裁在第一頁，列印時整組解除，圖固定高度才有足夠的絕對尺寸。

@@ -193,6 +193,40 @@ async function freshPanel(selection) {
 }
 
 const cases = {
+    // 查詢途中視窗關掉再打開：晚到的「上次的說明」不得跳確認，也不得改內容
+    async 沿用上次說明_視窗關掉後不跳確認也不改內容() {
+        const { installModalGuard } = await import(pathToFileURL(path.join(jsRoot, 'core', 'modal-guard.js')).href);
+        const listeners = {};
+        installModalGuard({ addEventListener: (type, handler) => { listeners[type] = handler; } });
+        const realFetch = globalThis.fetch;
+        try {
+            for (const closed of [true, false]) {
+                let release;
+                const gate = new Promise(resolve => { release = resolve; });
+                globalThis.fetch = async url => {
+                    if (!String(url).includes('/api/handling/last-note')) return realFetch(url);
+                    await gate;
+                    return respond({ hostName: 'SRV-A', date: '2026-10-01', note: '上次的說明' });
+                };
+                const modal = document.createElement('div');
+                modal.className = 'modal';
+                const textarea = document.createElement('textarea');
+                textarea.value = '';
+                modal.appendChild(textarea);
+                dom.body.appendChild(modal);
+                attachNoteEditor(textarea, { reuse: { issueKey: () => 'k1' } });
+                modal.find(n => n.tagName === 'BUTTON' && n.textContent === '沿用此問題上次的說明').dispatch('click');
+                await wait();
+                if (closed) for (const type of ['hide.bs.modal', 'show.bs.modal']) listeners[type]?.({ target: modal, preventDefault() { } });
+                release();
+                await wait();
+                assert.equal(textarea.value, closed ? '' : '上次的說明');
+                modal.remove();
+            }
+        } finally {
+            globalThis.fetch = realFetch;
+        }
+    },
     // 編輯器自動還原草稿會觸發表單 input（暫存寫入）：日層級推導出的預選不得因此被帶進批次
     async 暫存_自動還原後進批次不預選() {
         const selection = new Set();

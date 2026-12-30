@@ -282,6 +282,7 @@ const cases = {
         assert.equal(e.refreshes, 1);
         assert.equal(e.searches, 2, '沒有重跑目前的搜尋');
         assert.equal(e.dom.byId.get('prtg-host-assign-submit').disabled, true, '已選的裝置沒有清掉');
+        assert.equal(e.dom.byId.get('prtg-host-assign-query').focused, true, '送出鈕停用後焦點掉出視窗，Esc 沒有作用');
         assert.equal(visibleText(e.dom.byId.get('prtg-host-assign-stale')), '對應剛被別人改過，已經換成最新的，請重新選一次。');
         assert.equal(e.toasts.length, 0, '視窗裡已經寫了，不另外跳通知');
         assert.equal(e.hidden, 0);

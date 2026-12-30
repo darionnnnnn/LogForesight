@@ -28,6 +28,7 @@ public class ReportsKpiBehaviorTests
     [InlineData("第一張卡_全部未處理不畫進度條")]
     [InlineData("第一張卡_中風險被藏起來只寫高風險")]
     [InlineData("第一張卡_縮小顯示範圍時不說成整體")]
+    [InlineData("第一張卡_未結案與未處理的範圍本來就沒有已結案")]
     [InlineData("三張卡的下鑽網址_全部與未指派")]
     [InlineData("結論句_逾期是連結_其他照文字")]
     [InlineData("結論句_沒有缺資料時問號仍在_沒有圓點")]
