@@ -566,6 +566,7 @@ async function search() {
             // 清單外的筆數、頁碼與「複製為 CSV」用的結果一起清掉，不留上一次的
             lastResult = null;
             for (const id of ['result-count', 'pager']) document.getElementById(id).replaceChildren();
+            renderHideGuide(false);
             renderError(listContainer, { onRetry: search });
         }
         return;

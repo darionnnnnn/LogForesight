@@ -30,11 +30,11 @@ function extractFunction(declaration) {
 
 function makeContext() {
     const pending = [];
-    const state = { rendered: [], errors: [], loading: 0 };
+    const state = { rendered: [], errors: [], loading: 0, hideGuide: [] };
     const api = {
         get: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject }))
     };
-    const factory = new Function('api', 'createSeqGuard', 'renderError', 'renderLoading', 'onRender', `
+    const factory = new Function('api', 'createSeqGuard', 'renderError', 'renderLoading', 'onRender', 'renderHideGuide', `
         let currentView = 'detail';
         let currentPage = 1;
         let lastResult = null;
@@ -57,7 +57,8 @@ function makeContext() {
     const exported = factory(api, createSeqGuard,
         (container, opts) => state.errors.push(opts),
         () => { state.loading++; },
-        (view, result) => state.rendered.push({ view, result }));
+        (view, result) => state.rendered.push({ view, result }),
+        visible => state.hideGuide.push(visible));
     return { ...exported, state, pending };
 }
 
@@ -176,6 +177,7 @@ const cases = {
         await tick();
         assert.equal(ctx.state.errors.length, 1, '失敗必須顯示失敗態');
         assert.equal(typeof ctx.state.errors[0].onRetry, 'function', '失敗態必須提供重試');
+        assert.equal(ctx.state.hideGuide.at(-1), false, '「不再顯示這個問題」的說明要收起來');
         assert.equal(ctx.state.rendered.length, 0);
     },
     async 舊請求失敗不蓋掉新結果() {

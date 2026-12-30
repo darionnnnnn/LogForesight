@@ -101,7 +101,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
         'const SCOPE_LABEL', 'const VIEW_CONTAINER', 'const SUBVIEW_ENDPOINT',
         'function needsLoad(', 'function markOtherViewsDirty(', 'function syncViewNotes(', 'function applyView(',
         'function setView(', 'function loadCurrentView(', 'function reload(', 'async function loadOtherView(', 'async function loadSubView(',
-        'function noteAppliedRange(', 'function syncAiPage(', 'function printTitle('
+        'function noteAppliedRange(', 'function syncAiPage(', 'function askBlocked(', 'function printTitle('
     ], `
         const registerAiPage = options => { calls.ai = options.getQuery(); };
         const views = { overview: createViewState(), effectiveness: createViewState(), category: createViewState() };
@@ -111,6 +111,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
         let activePresetDays = 30;
         let appliedView = null;
         let appliedRange = null;
+        let aiPage;
         const SUBVIEW_RENDER = {
             effectiveness: data => calls.rendered.push(['effectiveness', data]),
             category: data => calls.rendered.push(['category', data])
@@ -756,6 +757,7 @@ const cases = {
             let appliedRange = shared.range;
             const wall = { isActive: () => false, status: () => ({ loads: 0 }), dataLoaded() { } };
             const syncAiPage = () => { };
+            const isRefreshing = () => false;
             const renderToolbarSummary = () => { }, renderKpi = () => { }, renderCharts = () => { };
             const document = { getElementById: id => pageNodes(id) };
         `, '{ renderAll, range: () => appliedRange }', { pageViews: page.views, pageNodes: id => page.nodes.get(id), currentView: view, currentData: data, shared });

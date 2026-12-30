@@ -60,6 +60,14 @@ public class RefreshLoadingBehaviorTests
     [InlineData("rapidDayChangesDrawOnlyLatest")]
     [InlineData("localHostSlowOptionsDoNotOverwrite")]
     [InlineData("staleHostDetailFailureIsSwallowed")]
+    [InlineData("hostsSelectAllDuringRefreshKeepsList")]
+    [InlineData("hostsBatchOwnersDuringRefreshKeepsList")]
+    [InlineData("hostsOptionsFailureDropsOldResult")]
+    [InlineData("permissionSelectAllDuringRefreshKeepsList")]
+    [InlineData("reportsRedrawDuringRefreshKeepsList")]
+    [InlineData("reportsFailureBlocksAskUntilLoaded")]
+    [InlineData("dashboardFailureBlocksAskUntilLoaded")]
+    [InlineData("retryFromKeyboardKeepsFocusOnList")]
     public void 重查與失敗的畫面行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

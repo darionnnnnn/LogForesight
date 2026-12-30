@@ -9,7 +9,7 @@ import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import {
     renderTable, renderLoading, toast, withBusy, confirmAction, renderChips, renderPager,
-    checkboxList, button, loadPageSize, guardLoad, createPageSelection
+    checkboxList, button, loadPageSize, guardLoad, createPageSelection, isRefreshing
 } from '../core/ui.js';
 import { conflictNotice } from '../core/conflict-notice.js';
 import { statusNote, roleText } from '../core/elements.js';
@@ -80,7 +80,7 @@ const selection = createPageSelection({
     getPageItems: () => currentPageHosts,
     labels: { row: '批次改群組', all: '全選本頁' },
     bar: { barId: 'host-selection-bar', countId: 'host-selection-count', unit: '台', idleId: 'host-selection-idle' },
-    onSelectAll: () => render()
+    onSelectAll: () => redraw()
 });
 const selectedHosts = selection.selected;
 // 批次視窗開啟當下勾選的主機：送出的對象以它為準——前一次送出成功回來會清掉勾選，後開的視窗不能跟著變空
@@ -96,13 +96,20 @@ const LOAD_CONTAINERS = [listContainer, document.getElementById('host-count'), d
 async function load() {
     renderLoading(listContainer, 5, { refresh: true });
 
+    const seq = searchGuard.next();
     let currentUser;
-    [hostGroups, users, overview, currentUser] = await Promise.all([
-        api.get('/api/admin/host-groups'),
-        api.get('/api/admin/users'),
-        api.get('/api/admin/netiq/overview'),
-        getCurrentUser()
-    ]);
+    try {
+        [hostGroups, users, overview, currentUser] = await Promise.all([
+            api.get('/api/admin/host-groups'),
+            api.get('/api/admin/users'),
+            api.get('/api/admin/netiq/overview'),
+            getCurrentUser()
+        ]);
+    } catch (err) {
+        // 期間已送出新的查詢：清單歸它管
+        if (searchGuard.isCurrent(seq)) forgetResult();
+        throw err;
+    }
     canViewAll = hasCapability(currentUser, 'ViewAll');
 
     conflictIds = new Set(overview.ipConflicts.flatMap(group => group.hosts.map(h => h.hostId)));
@@ -327,8 +334,7 @@ async function search() {
     } catch (err) {
         // 過期請求的失敗不處理：使用者此刻在等的是新請求
         if (!searchGuard.isCurrent(seq)) return;
-        lastResult = null;
-        currentPageHosts = [];
+        forgetResult();
         throw err;
     }
     // 回應回來時已有更新的查詢（連打關鍵字、連點篩選）就整份丟掉，不得寫入頁面狀態
@@ -336,6 +342,12 @@ async function search() {
     lastResult = result;
     currentPageHosts = lastResult.items;
     render();
+}
+
+/** 查詢失敗時丟掉上一次的結果，否則之後的重畫會把舊清單蓋回失敗說明與「重試」上 */
+function forgetResult() {
+    lastResult = null;
+    currentPageHosts = [];
 }
 
 /**
@@ -373,12 +385,18 @@ async function selectAllMatching(button) {
         } else {
             toast(`已選取符合目前篩選的 ${result.hostIds.length} 台主機。`, 'success');
         }
-        render();
+        redraw();
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
         restore();
     }
+}
+
+/** 頁面自己發起的重畫（全選、批次改完）：清單重查中只更新選取列，新結果到了自然照選取集合畫 */
+function redraw() {
+    if (isRefreshing(listContainer)) selection.renderBar();
+    else render();
 }
 
 function render() {
@@ -1129,7 +1147,7 @@ document.getElementById('batch-owners-form').addEventListener('submit', async ev
         };
         currentPageHosts = currentPageHosts.map(merge);
         for (const [id, host] of selectedHosts) selectedHosts.set(id, merge(host));
-        render();
+        redraw();
 
         toast(`已更新 ${result.updatedCount} 台主機的負責人`, 'success');
         if (sameOpening()) batchOwnersModal.hide();

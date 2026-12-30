@@ -20,7 +20,7 @@
 
 import { api as baseApi, getDisplaySettings, clearDisplaySettingsCache } from '../core/api.js';
 import { appUrl, recordsUrl } from '../core/paths.js';
-import { kpiStrip, toast, guardLoad, renderLoading, button, cssVar, helpIcon } from '../core/ui.js';
+import { kpiStrip, toast, guardLoad, renderLoading, button, cssVar, helpIcon, isRefreshing } from '../core/ui.js';
 import { formatNumber, categoryName, toLocalDateString } from '../core/format.js';
 import * as chartLib from '../core/charts.js';
 import { bindRangeChips, rangeFromDays, rangeProblem, setActiveChip } from '../core/date-range.js';
@@ -122,6 +122,7 @@ async function loadReportOrClear() {
         return await loadReport();
     } catch (err) {
         currentData = null;
+        aiPage?.refresh();
         document.getElementById('view-overview').classList.add('lf-report-view--pending');
         // 期間文字是三個視角共用的：已切到別的視角時，上面寫的是那個視角的期間
         if (currentView === 'overview') {
@@ -219,6 +220,8 @@ function scopeDrillParams() {
  * loaded：這次重繪來自一次成功載入（而非縮放或切換模式），完成後通知大螢幕記下更新時間。
  */
 function renderAll(loaded = false) {
+    // 重查中進出大螢幕、縮放視窗：不把上一期的數字畫回去，那會提早解除停用
+    if (!loaded && isRefreshing(document.getElementById('view-overview'))) return;
     // 大螢幕模式下，首次成功載入之後的重繪（自動更新、視窗縮放）只換數字與圖，不做進場動畫
     chartAnimate = !(wall.isActive() && wall.status().loads > 0);
     renderToolbarSummary();
@@ -813,6 +816,7 @@ function markOtherViewsDirty() {
  * 輸入欄改了日期、沒按「查詢」就切視角時，新視角會用新日期載入，其他視角不重載的話工具列與各視角的數字會對不起來。
  */
 let appliedRange = null;
+let aiPage;
 function noteAppliedRange(from, to) {
     const range = `${from}|${to}`;
     if (appliedRange !== null && appliedRange !== range) markOtherViewsDirty();
@@ -824,10 +828,17 @@ function noteAppliedRange(from, to) {
 function syncAiPage() {
     if (appliedRange === null) return;
     const [from, to] = appliedRange.split('|');
-    registerAiPage({
+    aiPage = registerAiPage({
         getQuery: () => new URLSearchParams({ from, to, handlingScope: currentScope, compare: appliedView.compare, view: currentView }).toString(),
-        askPage: true, experimental: true
+        askPage: true, experimental: true, getBlocked: askBlocked
     });
+}
+
+/** 總覽載入失敗時畫面上沒有這段期間的資料，不能拿上一次成功的期間去回答；其他視角有自己的資料 */
+function askBlocked() {
+    return currentView === 'overview' && !currentData
+        ? { message: '這段期間的報表還沒載入成功，按「重試」載入後才能問這一頁。' }
+        : null;
 }
 
 /** 「此視角不套用顯示範圍」：在處理成效與問題類型，且顯示範圍不是「全部」時才出現（總覽套用範圍，沒有這個誤會） */

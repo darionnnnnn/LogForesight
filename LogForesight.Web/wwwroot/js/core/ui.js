@@ -1628,6 +1628,8 @@ export function renderLoading(container, rows = 4, { refresh = false, busy = con
         holdWhileRefreshing(container, busy);
         return;
     }
+    // 焦點所在的東西（例如「重試」）要被骨架換掉時，先記下來
+    const heldFocus = !!container.contains?.(document.activeElement);
     const el = document.createElement('div');
     el.className = 'p-3 lf-loading';
     for (let i = 0; i < rows; i++) {
@@ -1637,8 +1639,17 @@ export function renderLoading(container, rows = 4, { refresh = false, busy = con
         el.appendChild(bar);
     }
     container.replaceChildren(el);
+    if (heldFocus) focusList(container);
     // 換上骨架以外的內容時淡入一次（樣式表的 .lf-enter 排除骨架本身）；沒有經過骨架的輪詢重畫不受影響
     fadeIn(container);
+}
+
+/**
+ * 清單是否正在重查（舊內容停用、等新結果）。頁面自己發起的重畫（全選、批次改完、視窗縮放）這時不可動清單：
+ * 內容一換停用就解除，使用者會操作到不符合新條件的舊清單。查詢回來的那一次畫不經過這個判定。
+ */
+export function isRefreshing(busy) {
+    return !!busy?.classList.contains('lf-refreshing');
 }
 
 function hasContentToKeep(container) {
@@ -1677,6 +1688,10 @@ function catchLostFocus(target) {
         return;
     }
     if (active && active !== document.body && !modal) return;
+    focusList(target);
+}
+
+function focusList(target) {
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
 }

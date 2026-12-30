@@ -411,6 +411,7 @@ const cases = {
             let requestedScope = 'unresolved';   // 使用者剛點了「未結案」chip
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
+            let currentData = null, currentView = 'overview', aiPage;
             const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} } }) };
             const syncScopeChips = () => synced.push(currentScope);
         `, '{ load, scope: () => currentScope }', {
@@ -487,6 +488,7 @@ const cases = {
             let requestedScope = 'unresolved';
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
+            let currentData = null, currentView = 'overview', aiPage;
             const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} } }) };
             const syncScopeChips = () => {};
         `, '{ load, requested: () => requestedScope, scope: () => currentScope }', {

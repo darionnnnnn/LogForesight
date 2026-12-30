@@ -11,7 +11,7 @@ import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api } from '../core/api.js';
 import {
     renderTable, buildKeyValueTable, renderLoading, renderEmpty, renderPager, loadPageSize,
-    guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button
+    guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button, isRefreshing
 } from '../core/ui.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openReportModal } from '../core/report-view.js';
@@ -65,7 +65,7 @@ const selection = createPageSelection({
     getPageItems: () => lastResult?.items || [],
     labels: { row: '選取此項目', all: '全選本頁待確認項目' },
     bar: { barId: 'perm-selection-bar', countId: 'perm-selection-count', unit: '筆', idleId: 'perm-selection-idle' },
-    onSelectAll: () => render()
+    onSelectAll: () => redraw()
 });
 const selectedChanges = selection.selected; // changeId -> change object
 let batchTargetStatus = 'authorized';
@@ -359,12 +359,18 @@ async function selectAllMatching(button) {
         } else {
             toast(`已選取符合目前篩選的 ${result.changeIds.length} 筆權限異動。`, 'success');
         }
-        render();
+        redraw();
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
         restore();
     }
+}
+
+/** 頁面自己發起的重畫（全選）：清單重查中只更新選取列，新結果到了自然照選取集合畫 */
+function redraw() {
+    if (isRefreshing(document.getElementById('perm-list'))) selection.renderBar();
+    else render();
 }
 
 function render() {

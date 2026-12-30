@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(here, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
 let dom = installDom();
 window.addEventListener ??= () => { };
-const { renderLoading, guardLoad, renderEmpty, createPageSelection } = await import(pathToFileURL(path.join(jsRoot, 'core', 'ui.js')).href);
+const { renderLoading, guardLoad, renderEmpty, renderError, isRefreshing, createPageSelection } = await import(pathToFileURL(path.join(jsRoot, 'core', 'ui.js')).href);
 const { createSeqGuard } = await import(pathToFileURL(path.join(jsRoot, 'core', 'async-guards.js')).href);
 console.error = () => { };
 
@@ -43,7 +43,7 @@ function cut(page, declaration) {
     return source.slice(from, source.indexOf('\n}\n', from) + 3);
 }
 /** 整頁模組案例：載入流程用 production 版本。loadPage 會換一份全域 DOM，之後新增的節點跟著它 */
-const shared = () => ({ renderLoading, guardLoad, renderEmpty });
+const shared = () => ({ renderLoading, guardLoad, renderEmpty, isRefreshing });
 /** 頁面以 event.currentTarget 取按鈕（替身的 click() 不帶） */
 const press = (env, id) => env.el(id).listeners.click.forEach(h => h({ currentTarget: env.el(id) }));
 /** 稽核頁整頁：多選清單的 selectedOptions 替身不會自己算 */
@@ -61,15 +61,20 @@ const assertFailed = box => {
 };
 
 function hostsPage({ items = [], saved = [] } = {}) {
-    let gate = null, failing = false, table;
+    let gate = null, listGate = null, failing = false, optionsFailing = false, table;
     const env = loadPage('hosts.js', {
-        stubs: { ...shared(), createPageSelection, renderTable: (_, drawn) => { table = drawn; },
+        stubs: { ...shared(), createPageSelection, renderTable: (container, drawn) => { table = drawn; container.replaceChildren(document.createElement('table')); },
             badge: text => { const el = document.createElement('span'); el.textContent = text; return el; } },
         get: async url => {
-            if (url === '/api/admin/host-groups') { await gate?.promise; return []; }
+            if (url === '/api/admin/host-groups') {
+                await gate?.promise;
+                if (optionsFailing) throw new Error('x');
+                return [];
+            }
             if (url === '/api/admin/users') return [{ userId: 2, account: 'bob', displayName: 'Bob', active: true }];
             if (url === '/api/admin/netiq/overview') return { sentinelNames: [], ipConflicts: [], pendingAssignmentCount: 0, ipConflictCount: 0, ungroupedCount: 0 };
             if (url.startsWith('/api/admin/hosts/ids?')) return { hostIds: [1, 2], total: 2, ownerUserIds: {} };
+            await listGate?.promise;
             if (failing) throw new Error('x');
             return { items, total: items.length, page: 1, pageSize: 25 };
         },
@@ -79,6 +84,10 @@ function hostsPage({ items = [], saved = [] } = {}) {
     env.holdOptions = () => { gate = deferred(); };
     env.releaseOptions = () => gate.resolve();
     env.failList = () => { failing = true; };
+    env.failOptions = () => { optionsFailing = true; };
+    env.holdList = () => { listGate = deferred(); };
+    env.releaseList = () => listGate.resolve();
+    env.rowChecked = () => table.columns[0].render(table.rows[0]).checked;
     env.cell = title => table.columns.find(c => c.title === title).render(table.rows[0]);
     return env;
 }
@@ -118,6 +127,8 @@ function hostDetailLoad({ canMaintain = false, options = [] } = {}) {
 }
 
 const released = box => !box.inert && box.getAttribute('aria-busy') === null && !box.classList.contains('lf-refreshing');
+
+const oneHost = { hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: [], ownerUserIds: [] };
 
 const cases = {
     async refreshKeepsOldContentAndBlocksIt() {
@@ -385,7 +396,7 @@ const cases = {
                 return nodes.get(id);
             };
             const run = new Function('loadReport', 'document', 'currentView',
-                `let currentData = {};\n${cut('reports.js', 'async function loadReportOrClear(')}\nreturn loadReportOrClear;`)(
+                `let currentData = {}, aiPage;\n${cut('reports.js', 'async function loadReportOrClear(')}\nreturn loadReportOrClear;`)(
                 fail, { getElementById: byId }, view);
             await assert.rejects(run());
             assert.equal(byId('report-period-title').textContent, expected, view);
@@ -442,6 +453,172 @@ const cases = {
         await first;   // 外擲的話，首次載入的 guardLoad 會把 PRTG 對應換成「載入失敗」
     }
 };
+
+// 重查途中的全選、批次套用只更新選取：清單仍是舊的、仍不能按；新結果到了照新的畫
+Object.assign(cases, {
+    async hostsSelectAllDuringRefreshKeepsList() {
+        const env = hostsPage({ items: [oneHost] });
+        await env.ready;
+        const box = env.el('host-list'), old = box.firstElementChild;
+        env.holdList();
+        env.el('sentinel-filter').dispatch('change');
+        await settle();
+        press(env, 'btn-select-all-matching');
+        await settle();
+        assert.equal(box.firstElementChild, old, '重查途中不重畫清單');
+        assert.equal(box.inert, true, '新結果還沒到，清單仍不能按');
+        assert.equal(env.el('host-selection-count').textContent, '已選 2 台');
+        env.releaseList();
+        await settle();
+        assert.notEqual(box.firstElementChild, old);
+        assert(released(box));
+        assert.equal(env.rowChecked(), true, '選取的列要打勾');
+    },
+    async hostsBatchOwnersDuringRefreshKeepsList() {
+        const env = hostsPage({ items: [oneHost], saved: [oneHost] });
+        await env.ready;
+        press(env, 'btn-select-all-matching');
+        await settle();
+        document.querySelector = () => ({ value: 'add' });
+        env.click('btn-batch-owners');
+        env.checkboxes('batch-owners-checks')[0].checked = true;
+        const box = env.el('host-list'), old = box.firstElementChild;
+        env.holdList();
+        env.el('sentinel-filter').dispatch('change');
+        await settle();
+        await fire(env.el('batch-owners-form'), 'submit');
+        await settle();
+        assert.equal(box.firstElementChild, old);
+        assert.equal(box.inert, true);
+        env.releaseList();
+        await settle();
+        assert(released(box));
+    },
+    async hostsOptionsFailureDropsOldResult() {
+        const env = hostsPage({ items: [oneHost], saved: [oneHost] });
+        await env.ready;
+        env.failOptions();
+        await fire(env.el('batch-tier-form'), 'submit');   // 存檔後整個重載
+        await settle();
+        assertFailed(env.el('host-list'));
+        press(env, 'btn-select-all-matching');
+        await settle();
+        assertFailed(env.el('host-list'));
+    },
+    async permissionSelectAllDuringRefreshKeepsList() {
+        let gate = null, table;
+        globalThis.history = { replaceState() { } };
+        const env = loadPage('permission-changes.js', {
+            stubs: { ...shared(), createPageSelection,
+                renderTable: (container, drawn) => { table = drawn; container.replaceChildren(document.createElement('table')); } },
+            get: async url => {
+                if (url.startsWith('/api/permission-changes/ids?')) return { changeIds: [1, 2], total: 2 };
+                if (url.startsWith('/api/permission-changes?')) {
+                    await gate?.promise;
+                    return { items: [{ changeId: 1, status: 'pending' }], total: 1, page: 1, pageSize: 25 };
+                }
+                return [];
+            }
+        });
+        await settle();
+        const box = env.el('perm-list'), old = box.firstElementChild;
+        gate = deferred();
+        env.click('btn-reset-filters');
+        await settle();
+        press(env, 'btn-select-all-matching');
+        await settle();
+        assert.equal(box.firstElementChild, old);
+        assert.equal(box.inert, true);
+        assert.equal(env.el('perm-selection-count').textContent, '已選 2 筆');
+        gate.resolve();
+        await settle();
+        assert(released(box));
+        const column = table.columns.find(c => c.className === 'lf-checkbox-cell');
+        assert.equal(column.render(table.rows[0]).checked, true);
+    },
+    // 報表：重查途中進出大螢幕、視窗縮放的重畫不可把上一期的數字畫回去解除停用
+    async reportsRedrawDuringRefreshKeepsList() {
+        const view = dom.newElement('div'), kpi = dom.newElement('div'), old = dom.newElement('div');
+        view.appendChild(kpi);
+        kpi.appendChild(old);
+        const renderAll = new Function('isRefreshing', 'document', 'wall', 'renderToolbarSummary', 'renderKpi', 'renderCharts',
+            `let chartAnimate;\n${cut('reports.js', 'function renderAll(')}\nreturn renderAll;`)(
+            isRefreshing, { getElementById: () => view }, { isActive: () => false }, () => { },
+            () => kpi.replaceChildren(dom.newElement('div')), () => { });
+        renderLoading(kpi, 4, { refresh: true, busy: view });
+        renderAll();
+        await settle();
+        assert.equal(kpi.firstElementChild, old);
+        assert.equal(view.inert, true);
+    },
+    async reportsFailureBlocksAskUntilLoaded() {
+        let asked = null, refreshed = 0;
+        const page = new Function('loadReport', 'document', 'registerAiPage', `
+            let currentData = null, currentView = 'overview', currentScope = 'all', aiPage;
+            const appliedRange = '2026-01-01|2026-01-07', appliedView = { compare: 'previous' };
+            ${cut('reports.js', 'async function loadReportOrClear(')}
+            ${cut('reports.js', 'function syncAiPage(')}
+            ${cut('reports.js', 'function askBlocked(')}
+            return { syncAiPage, loadReportOrClear, succeed: () => { currentData = {}; }, view: v => { currentView = v; } };`)(
+            fail, { getElementById: () => dom.newElement('div') },
+            options => { asked = options; return { refresh: () => { refreshed++; } }; });
+        page.succeed();
+        page.syncAiPage();
+        assert.equal(asked.getBlocked(), null);
+        await assert.rejects(page.loadReportOrClear());
+        assert.equal(refreshed, 1, '失敗時要讓面板重看能不能問');
+        assert.match(asked.getBlocked().message, /報表還沒載入成功/);
+        page.view('effectiveness');   // 其他視角有自己的資料，不受總覽失敗影響
+        assert.equal(asked.getBlocked(), null);
+        page.view('overview');
+        page.succeed();
+        assert.equal(asked.getBlocked(), null);
+    },
+    async dashboardFailureBlocksAskUntilLoaded() {
+        let failing = false, asked = null, refreshed = 0, revealCleared = 0;
+        const deps = {
+            api: { get: async url => { if (failing && url.includes('/summary')) throw new Error('x'); return { days: 7 }; } },
+            getCurrentUser: async () => ({}), getDisplaySettings: async () => ({}),
+            document: { getElementById: () => dom.newElement('div') }, loadGuard: createSeqGuard(), renderLoading: () => { },
+            mountReveal: () => { revealCleared++; }, loadAiFocus: () => { },
+            registerAiPage: options => { asked = options; return { refresh: () => { refreshed++; } }; }
+        };
+        const renders = ['renderServerAdminGuide', 'renderAdminTodo', 'renderBanner', 'renderKpi', 'renderCategories',
+            'renderTopIssues', 'renderHosts', 'renderGroupRisk'];
+        const load = new Function(...Object.keys(deps), ...renders,
+            `let currentDays = 7, aiPage, loadFailed = false;\n${cut('dashboard.js', 'async function load()')}\nreturn load;`)(
+            ...Object.values(deps), ...renders.map(() => () => { }));
+        await load();
+        assert.equal(asked.getBlocked(), null);
+        assert.equal(revealCleared, 0, '重查中不收風險類型的揭露鈕：收掉標題列會變矮');
+        failing = true;
+        await assert.rejects(load());
+        assert.equal(revealCleared, 1, '失敗時才收');
+        assert.equal(refreshed, 1);
+        assert.match(asked.getBlocked().message, /還沒載入成功/);
+        failing = false;
+        await load();
+        assert.equal(asked.getBlocked(), null);
+    },
+    // 鍵盤按「重試」：按鈕被骨架換掉，焦點要留在清單上，不掉到頁面最上層
+    async retryFromKeyboardKeepsFocusOnList() {
+        for (const fill of [
+            box => guardLoad(box, fail),
+            box => renderError(box, { onRetry: () => renderLoading(box, 3, { refresh: true }) })
+        ]) {
+            const { box } = list();
+            await fill(box);
+            const retry = box.find(n => n.tagName === 'BUTTON');
+            retry.focus();
+            retry.click();
+            assert.equal(document.activeElement, box);
+            await settle();
+            box.replaceChildren(dom.newElement('table'));
+            await settle();
+            assert.equal(document.activeElement, box);
+        }
+    }
+});
 
 const name = process.argv[2];
 if (!name) { console.log(Object.keys(cases).join('\n')); process.exit(0); }
