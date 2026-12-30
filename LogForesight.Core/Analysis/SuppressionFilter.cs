@@ -177,6 +177,5 @@ public static class SuppressionFilter
     private static bool MuteCoversDate(RuleSuppression s, DateTime recordDate) =>
         s.MuteFrom.HasValue && s.MuteTo.HasValue && MuteInterval.Covers(s.MuteFrom.Value, s.MuteTo.Value, recordDate);
 
-    private static bool IsExpired(RuleSuppression s, DateTime now) =>
-        s.ExpiresAt != null && s.ExpiresAt.Value <= now;
+    private static bool IsExpired(RuleSuppression s, DateTime now) => s.IsExpiredAt(now);
 }

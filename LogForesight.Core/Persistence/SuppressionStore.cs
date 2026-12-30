@@ -30,9 +30,18 @@ public class SuppressionStore : ISuppressionStore
 
     public string Location => _blob.Location;
 
-    public List<RuleSuppression> LoadAll()
+    public List<RuleSuppression> LoadAll() => Parse(_blob.Read());
+
+    public T Update<T>(Func<List<RuleSuppression>, T> mutate) =>
+        _blob.Mutate(text =>
+        {
+            var all = Parse(text);
+            var result = mutate(all);
+            return (JsonSerializer.Serialize(all, _options), result);
+        });
+
+    private List<RuleSuppression> Parse(string? text)
     {
-        var text = _blob.Read();
         if (string.IsNullOrWhiteSpace(text))
         {
             return new List<RuleSuppression>();

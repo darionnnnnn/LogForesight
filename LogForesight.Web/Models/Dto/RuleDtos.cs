@@ -334,6 +334,13 @@ public class RuleSuppressionDto
 
     public string Reason { get; set; } = string.Empty;
     public DateTime? ExpiresAt { get; set; }
+    /// <summary>最後一個仍有效的日子。畫面寫期限用它，前端不自己由 <see cref="ExpiresAt"/> 換算</summary>
+    public DateTime? LastValidDate { get; set; }
+    /// <summary>建立人帳號</summary>
+    public string SuppressedBy { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+    /// <summary>「原因，有效到日期（建立人 建立）」。清單、視窗、確認框與衝突訊息共用這一句</summary>
+    public string Summary { get; set; } = string.Empty;
     public bool IsExpired { get; set; }
 
     /// <summary>平台（'windows'/'linux'）：TargetType=Rule 時由 RuleId 反查帶出；Signature／
@@ -385,6 +392,10 @@ public class AddSuppressionRequest
 
     /// <summary>null = 永久生效直到手動解除</summary>
     public int? Days { get; set; }
+
+    /// <summary>要取代的那一筆的 <see cref="RuleSuppressionDto.CreatedAt"/>；沒帶就是新增。
+    /// 同一目標與範圍現有未到期的一筆和它不同時回 409，不覆蓋沒看過的內容</summary>
+    public DateTime? ReplacesCreatedAt { get; set; }
 }
 
 /// <summary>

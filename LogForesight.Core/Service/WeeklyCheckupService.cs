@@ -367,7 +367,7 @@ internal class WeeklyCheckupService
             sb.AppendLine("■ 生效中的抑制設定（提醒：暫時關閉通知的告警，本期仍照常偵測與記錄）");
             foreach (var s in activeSuppressions)
             {
-                var expiry = s.ExpiresAt == null ? "永久" : $"至 {s.ExpiresAt:yyyy-MM-dd}";
+                var expiry = s.ExpiresAt == null ? "永久" : $"至 {s.LastValidDay():yyyy-MM-dd}";
                 string label = s.TargetType switch
                 {
                     SuppressionTargetTypes.Signature => s.TargetLabel ?? s.SignatureKey ?? "(簽章)",

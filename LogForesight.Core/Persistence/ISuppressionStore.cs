@@ -15,4 +15,8 @@ public interface ISuppressionStore
 
     /// <summary>覆寫整份抑制清單（原子寫入）</summary>
     void SaveAll(List<RuleSuppression> suppressions);
+
+    /// <summary>在臨界區內讀最新內容、就地修改、寫回。可能因並發重試，<paramref name="mutate"/> 要能重跑；
+    /// 它擲例外時不寫入。</summary>
+    T Update<T>(Func<List<RuleSuppression>, T> mutate);
 }

@@ -52,4 +52,7 @@ public sealed class MuteAwareSuppressionStore : ISuppressionStore
 
     public void SaveAll(List<RuleSuppression> suppressions) =>
         _inner.SaveAll(suppressions.Where(s => s.TargetType != SuppressionTargetTypes.IssueMute).ToList());
+
+    /// <summary>直接交給內層：就地修改的清單不含合成的靜音，不會被寫回抑制 blob。</summary>
+    public T Update<T>(Func<List<RuleSuppression>, T> mutate) => _inner.Update(mutate);
 }

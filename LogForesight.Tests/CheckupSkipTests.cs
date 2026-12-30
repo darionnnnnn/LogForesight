@@ -69,7 +69,7 @@ public class CheckupSkipTests
     /// 再跑一趟真的 Orchestrator（AI 未設定）。回傳體檢階段、該趟 Warn 訊息、基準日紀錄與全部執行紀錄行。
     /// </summary>
     private static async Task<(RunPhaseRecord? Checkup, List<string> Warns, DailyAnalysisRecord? Baseline, List<BatchRunLog> Logs)> RunAsync(
-        RunRequest request, int? seedDaysAgo)
+        RunRequest request, int? seedDaysAgo, Action<StorageBackend>? seed = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "lf-test-checkup-skip-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -84,6 +84,7 @@ public class CheckupSkipTests
             var host = new HostStore(backend.Blob("hosts")).Touch(Environment.MachineName, DateTime.Now);
             var owner = new HostKey { HostId = host.HostId, HostName = Environment.MachineName };
             var yesterday = DateTime.Today.AddDays(-1);
+            seed?.Invoke(backend);
             if (seedDaysAgo is { } ago)
             {
                 backend.RecordStore(owner).Append(new DailyAnalysisRecord
@@ -163,6 +164,19 @@ public class CheckupSkipTests
         Assert.Null(Line("執行體檢").Route);
         Assert.Null(Line("體檢耗時").Route);
         Assert.Null(Line("執行結束").Route);
+    }
+
+    [Fact]
+    public async Task 到期抑制的執行輸出寫最後一個有效的日子()
+    {
+        var (_, _, _, logs) = await RunAsync(
+            new RunRequest { Scope = RunScope.Full, IncludeLocal = true, BackfillOverride = 1 }, seedDaysAgo: 1,
+            seed: backend => new SuppressionStore(backend.Blob("suppressions")).SaveAll(
+            [
+                new RuleSuppression { RuleId = "r-expired", Scope = SuppressionScopes.Site, Reason = "r", ExpiresAt = DateTime.Today.AddDays(-2) }
+            ]));
+
+        Assert.Contains(logs, l => l.Message.Contains("r-expired") && l.Message.Contains($"原訂有效到 {DateTime.Today.AddDays(-3):yyyy-MM-dd}"));
     }
 
     // ── J9：取消權杖傳到週體檢，協調器把該階段標為已停止、整趟交回「使用者取消」──────────

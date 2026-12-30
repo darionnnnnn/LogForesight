@@ -454,7 +454,7 @@ public class AnalysisOrchestrator
                             ? expired.RuleId
                             : expired.TargetLabel ?? expired.TargetType;
 
-                        runConsole.WriteLine($"  ℹ 抑制已到期，恢復告警：{label}（原訂於 {expired.ExpiresAt:yyyy-MM-dd} 到期，" +
+                        runConsole.WriteLine($"  ℹ 抑制已到期，恢復告警：{label}（原訂有效到 {expired.LastValidDay():yyyy-MM-dd}，" +
                                           $"原因：{expired.Reason}；未自動清理，可於「規則維護」頁的「告警抑制」分頁解除）" +
                                           (stillSuppressedTargets.Contains(SuppressionFilter.TargetIdentity(expired))
                                               ? "（此設定仍受其他範圍的抑制生效中，解除這筆不會恢復告警）"
