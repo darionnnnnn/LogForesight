@@ -48,7 +48,7 @@ const cases = {
         assert.equal(page.input.disabled, false, '初始化後輸入框應可用');
         assert.equal(page.send.disabled, false, '初始化後送出鈕應可用');
         assert.equal(page.panel.find(n => n.tagName === 'SELECT'), null, '沒有必選下拉');
-        assert.ok(textOf(bar()).includes('未指定，系統會依提問判斷'), '應顯示未指定提示');
+        assert.ok(textOf(bar()).includes('不指定也可以直接問'), '應顯示未指定提示');
         assert.equal(chips().length, 0);
         assert.equal(bar().getAttribute('role'), 'group');
         assert.equal(bar().getAttribute('aria-label'), '焦點問題');
@@ -63,7 +63,7 @@ const cases = {
         await tick();
         assert.equal(chips().length, 2, '回覆後應有兩個焦點 chip');
         assert.ok(bubbleTexts().some(t => t.includes('已判定針對：問題甲、問題乙')), 'AI 泡泡上方應有判定提示');
-        assert.equal(textOf(bar()).includes('未指定'), false, '有焦點時不顯示未指定提示');
+        assert.equal(textOf(bar()).includes('不指定也可以'), false, '有焦點時不顯示未指定提示');
         await send('再問');
         assert.deepEqual(ctx.calls[1].body.focusKeys, ['A', 'B']);
         assert.equal(ctx.calls[1].body.messages.length, 3, '歷史應含前一輪兩則加新問題');
@@ -236,16 +236,30 @@ const cases = {
         await send();
         ctx.calls[0].resolve({ text: '回覆一', focus: FOCUS2, focusSource: 'default' });
         await tick();
-        assert.ok(bubbleTexts().some(t => t.includes('未偵測到指定問題')), 'default 應顯示提示');
+        assert.ok(bubbleTexts().some(t => t.includes('這次先看最嚴重的幾項')), 'default 應顯示提示');
         await send('再問');
         assert.deepEqual(ctx.calls[1].body.focusKeys, [], '預設焦點只用於該輪，下一輪不得當成指定送出');
         ctx.calls[1].resolve({ text: '回覆二', focus: FOCUS2, focusSource: 'manual' });
         await tick();
         const last = bubbleTexts().at(-1);
-        assert.equal(last.includes('未偵測到指定問題'), false, 'manual 不顯示提示');
+        assert.equal(last.includes('這次先看最嚴重的幾項'), false, 'manual 不顯示提示');
         assert.equal(last.includes('已判定針對'), false, 'manual 不顯示提示');
         // 重畫後第一則回覆的提示仍在
-        assert.ok(bubbleTexts().some(t => t.includes('未偵測到指定問題')), '重畫後提示維持');
+        assert.ok(bubbleTexts().some(t => t.includes('這次先看最嚴重的幾項')), '重畫後提示維持');
+    },
+
+    // 寫了這一頁沒有的事件編號、與完全沒寫編號，看到的是同一句：畫面不猜使用者寫的數字是什麼
+    async defaultHintSameWithOrWithoutEventId() {
+        const ctx = await setup();
+        const hints = [];
+        for (const [i, question] of ['4735 是什麼', '今天要注意什麼'].entries()) {
+            await send(question);
+            ctx.calls[i].resolve({ text: `回覆${i}`, focus: FOCUS2, focusSource: 'default' });
+            await tick();
+            hints.push(bubbleTexts().at(-1).replace(`回覆${i}`, ''));
+        }
+        assert.ok(hints[0].includes('這次先看最嚴重的幾項'));
+        assert.equal(hints[0], hints[1]);
     }
 };
 

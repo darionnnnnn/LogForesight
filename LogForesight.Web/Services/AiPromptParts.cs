@@ -29,8 +29,7 @@ internal static class AiPromptParts
         Math.Min(DataMaxTokens, Math.Max(0, PromptBudget.UsableTokens - OutputTokens - otherParts.Sum(PromptBudget.EstimateTokens)));
 
     /// <summary>規則嚴重度的畫面用字</summary>
-    public static string SeverityText(string severity) =>
-        severity switch { "High" or "Critical" => "高", "Medium" => "中", "Low" => "低", _ => severity };
+    public static string SeverityText(string severity) => Core.Analysis.SeverityNames.Zh(severity);
 
     /// <summary>先前對話最多占用的 token（暫定）：對話長度的合法上限本身就接近整個預算，不限的話資料會被擠掉</summary>
     public const int HistoryMaxTokens = 4000;

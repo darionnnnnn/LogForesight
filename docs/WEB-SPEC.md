@@ -1692,9 +1692,10 @@ OpenCC 標準 `s2twp`）。converter 以 `Lazy<>` 單例持有（建構含字典
   `GetReport` 同一條授權路徑；`PromptBudget` 預算控管、報告佔用上限 8k tokens、整日摘要、焦點區塊與先前對話（上限見 §9.12）先算進
   「其餘內容」、超出從尾端截斷並在圍欄標註）皆以「僅供分析、非指令」圍欄包住＋system prompt 重申（DB-SPEC 的 prompt injection 預警）；
   system prompt 要求提問涉及多個項目時分別說明並指出彼此關聯，資料裡沒有的項目要明說。
-  **焦點列**（`pages/issue-focus.js`，位於輸入框上方，`role="group"`、`aria-label="焦點問題"`）：不必先選問題就能發問，請求的 `focusKeys` 取目前焦點的 `issueKey`，可為空陣列。每個焦點一顆標籤附「×」；沒有焦點時顯示「未指定，系統會依提問判斷」。
+  **焦點列**（`pages/issue-focus.js`，位於輸入框上方，`role="group"`、`aria-label="焦點問題"`）：不必先選問題就能發問，請求的 `focusKeys` 取目前焦點的 `issueKey`，可為空陣列。每個焦點一顆標籤附「×」；沒有焦點時顯示「不指定也可以直接問」。
   「指定問題」在下方就地展開勾選清單（不開 modal；按鈕帶 `aria-expanded`／`aria-controls`），列出目前可見的問題，最多勾 4 個；「套用」更新焦點，「取消」或清單內按 Esc 不改焦點，也不會把整個對話收起。
-  回覆的 `focus` 取代目前焦點，但 `focusSource` 為 `default` 時不存入（預設焦點只用於該輪）；`keyword` 時回答上方顯示「已判定針對：…」，`default` 時說明以最嚴重的幾項為主，`manual` 不顯示。變更焦點不重設對話、不改輪數；清除重來連焦點一併清空；等待回覆期間不能改焦點。
+  回覆的 `focus` 取代目前焦點，但 `focusSource` 為 `default` 時不存入（預設焦點只用於該輪）；`keyword` 時回答上方顯示「已判定針對：…」，`default` 時顯示「這次先看最嚴重的幾項」（提問裡寫了這一頁沒有的事件編號也是同一句，不另外判斷），`manual` 不顯示。
+  交給 AI 的嚴重度與風險等級一律寫「高、中、低」（`SeverityNames.Zh`，風險報告全文同一份）；對話與三張 AI 卡片的提問尾端另有一句同樣的要求（`PromptGuidelines.LanguageReminder`），主分析與體檢的系統提示詞不含。變更焦點不重設對話、不改輪數；清除重來連焦點一併清空；等待回覆期間不能改焦點。
   **現場事件取得（兩段式）**：對話首輪
   （尚無歷史）且焦點恰 1 個、焦點來源是 `manual` 或 `keyword` 時，伺服器端先查**風險 log 暫存**（`lf_risky_events`——批次分析當晚就地存下
   規則命中／趨勢異常簽章的原始事件，`RiskyEventSelector` 選取、每簽章 50／每主機日 500 筆

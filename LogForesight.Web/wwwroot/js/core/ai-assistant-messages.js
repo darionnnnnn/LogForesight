@@ -25,7 +25,7 @@ export function focusHint({ focus, focusSource }) {
     if (focusSource === 'keyword' && Array.isArray(focus) && focus.length > 0) {
         return `已判定針對：${focus.map(f => f.label).join('、')}`;
     }
-    return focusSource === 'default' ? '未偵測到指定問題，以最嚴重的幾項為主' : '';
+    return focusSource === 'default' ? '這次先看最嚴重的幾項' : '';
 }
 
 /** 交給 AI 的資料，由伺服器列出；是查證用的佐證，預設收合 */

@@ -204,5 +204,6 @@ public class AiAssistantFocusBehaviorTests
     [InlineData("pendingLocksFocusControls")]
     [InlineData("clearWhilePendingDropsStaleReply")]
     [InlineData("defaultAndManualHints")]
+    [InlineData("defaultHintSameWithOrWithoutEventId")]
     public void 詢問AI焦點行為案例(string caseName) => AiAssistantUiTests.RunCase("ai-assistant-focus.behavior.mjs", caseName);
 }

@@ -84,7 +84,7 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
     {
         var sb = new StringBuilder();
         sb.AppendLine($"【主機】{hostName}　【日期】{date}");
-        sb.AppendLine($"【問題】{issue.Source} (EventId {issue.EventId})，記錄檔 {issue.LogName}，嚴重度 {issue.Severity}，今日 {issue.Count} 次。");
+        sb.AppendLine($"【問題】{issue.Source} (EventId {issue.EventId})，記錄檔 {issue.LogName}，嚴重度 {AiPromptParts.SeverityText(issue.Severity)}，今日 {issue.Count} 次。");
         if (!string.IsNullOrWhiteSpace(issue.TrendText)) sb.AppendLine($"【趨勢】{issue.TrendText.Replace('\n', '、')}");
         if (!string.IsNullOrWhiteSpace(issue.KeyDetails)) sb.AppendLine($"【關鍵細節】{issue.KeyDetails}");
         if (!string.IsNullOrWhiteSpace(issue.KnownIssue)) sb.AppendLine($"【已知問題說明】{issue.KnownIssue}");
@@ -131,7 +131,7 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
         {
             var firstSentence = FirstSentence(i.TrendText);
             var explain = (i.Guidance?.Explanation ?? i.KnownIssue ?? string.Empty).Replace('\n', ' ').Trim().Truncate(40);
-            var line = $"- {i.SourceEventLabel}｜{i.Severity}｜今日 {i.Count} 次";
+            var line = $"- {i.SourceEventLabel}｜{AiPromptParts.SeverityText(i.Severity)}｜今日 {i.Count} 次";
             if (firstSentence.Length > 0) line += $"｜{firstSentence}";
             if (explain.Length > 0) line += $"｜{explain}";
             lines.Add(line);

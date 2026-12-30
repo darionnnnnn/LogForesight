@@ -41,6 +41,20 @@ public class RecordDetailChatPromptTests
         RecordDetailAiBriefer.Compose(detail, focus, ChatFocusResolver.SourceManual, messages, reportText, liveEvents);
 
     [Fact]
+    public void 對話_嚴重度一律中文()
+    {
+        var a = NamedIssue("srcA", 1, "Critical");
+        var b = NamedIssue("srcB", 2, "Medium");
+        var c = NamedIssue("srcC", 3, "Low");
+
+        var p = Compose(Detail(a, b, c), Focus(a, b, c), Messages("整天？"), null).UserPrompt;
+
+        Assert.DoesNotMatch(@"\b(High|Medium|Low|Critical)\b", p);
+        Assert.Contains("嚴重度 高", p);
+        Assert.Contains("｜中｜", p);
+    }
+
+    [Fact]
     public void 對話_整日摘要在prompt且不超過1500字_問題一覽至多15行()
     {
         var issues = Enumerable.Range(1, 20).Select(n => NamedIssue("src" + n, 1000 + n)).ToArray();

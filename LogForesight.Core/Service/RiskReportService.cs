@@ -516,7 +516,7 @@ public class RiskReportService
                 if (mute != null)
                     reason = $"靜音至 {mute.MuteTo!.Value:yyyy-MM-dd}：{mute.Reason}";
             }
-            sb.AppendLine($"  - [{issue.Severity}] {issue.LogName}/{issue.SourceEventLabel} x{issue.Count}" +
+            sb.AppendLine($"  - [{SeverityNames.Zh(issue.Severity.ToString())}] {issue.LogName}/{issue.SourceEventLabel} x{issue.Count}" +
                           $"：{issue.KnownIssue}");
             sb.AppendLine($"    抑制原因：{reason ?? "（原因未知，可能是設定檔異動或匯入時未帶入）"}");
         }
@@ -542,7 +542,7 @@ public class RiskReportService
     private static string FormatIssue(LogIssueSignature i)
     {
         var sb = new StringBuilder();
-        sb.Append($"- [{i.Severity}] {i.LogName}/{i.SourceEventLabel} x{i.Count}（{i.FirstSeen}~{i.LastSeen}）");
+        sb.Append($"- [{SeverityNames.Zh(i.Severity.ToString())}] {i.LogName}/{i.SourceEventLabel} x{i.Count}（{i.FirstSeen}~{i.LastSeen}）");
         if (i.KnownIssue != null)
         {
             sb.Append($"：{i.KnownIssue}");

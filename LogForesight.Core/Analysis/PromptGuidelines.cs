@@ -31,9 +31,10 @@ public static class PromptGuidelines
     /// 不是 system prompt。小模型對長 context／多輪攤平後的 prompt，對 system prompt 尾端規範的
     /// 遵循度會下降，仍可能漏出簡體字；模型對 prompt **最尾端**的指令遵循度最高，
     /// 所以在 user prompt 末尾重申一次，作為 <see cref="Language"/> 的第二道防線，不是取代它。
+    /// 等級用字也放在這裡而不是 <see cref="Judgement"/>：只管互動入口，夜間主分析與體檢的系統提示詞不跟著變。
     /// </summary>
     public const string LanguageReminder =
-        "（請全程以台灣繁體中文與台灣資訊業界慣用術語回答，不要使用簡體字或中國大陸用語。）";
+        "（請全程以台灣繁體中文與台灣資訊業界慣用術語回答，不要使用簡體字或中國大陸用語。嚴重度與風險等級一律寫高、中、低。）";
 
     /// <summary>
     /// 主機種類的稱呼，給 prompt 句首（「以下是 X 在 … 的事件日誌摘要」）與系統提示角色用。

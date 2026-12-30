@@ -28,7 +28,7 @@ internal class WeeklyCheckupService
     private const int MaxLastConclusionChars = 300;
     private const int MaxOutputTokens = 1536;
 
-    private const string SystemPrompt =
+    internal const string SystemPrompt =
         "你是資深 Windows Server 維運與資安分析師，同時也是把技術判讀翻譯成白話的溝通者。" +
         "程式已確定這段期間內有值得回顧的訊號（風險日、趨勢異常或關聯訊號），你的工作是把它們" +
         "接續上次體檢的結論，寫成一段給不懂 Event Log 的人也能看懂的回顧文字——不要引用 Event ID 或" +
