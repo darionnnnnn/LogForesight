@@ -694,6 +694,11 @@
         font-size: var(--lf-font-size-base);
     }
 
+    /* 清單變長時圖框先縮小，畫布要等下一格才重排：不裁掉就會撐出捲動高度，被誤判成一屏放不下 */
+    .lf-wall #trend-wrapper {
+        overflow: hidden;
+    }
+
     /* 離開鈕：滑鼠移動時出現、3 秒沒動作後淡出；鍵盤聚焦時一直看得到。動效偏好為減少時直接顯示／隱藏 */
     .lf-wall .lf-wall-exit {
         display: block;

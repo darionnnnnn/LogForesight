@@ -1247,6 +1247,8 @@ public class ReportServiceTests : IDisposable
         var old = AddMergedHost("OLD", keep);
         AddRecord(keep, DateTime.Today, "高");
         AddRecord(old, DateTime.Today.AddDays(-1), "高");
+        AddRecord(keep, DateTime.Today.AddDays(-8), "高");    // 前期也是兩台各一筆
+        AddRecord(old, DateTime.Today.AddDays(-9), "高");
         var service = ServiceWithVisibility(new HostScopedVisibility(_hosts, keep.HostId));
 
         var all = service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today);
@@ -1254,6 +1256,8 @@ public class ReportServiceTests : IDisposable
 
         Assert.Equal(1, all.Kpi.AffectedHosts);
         Assert.Equal(1, open.Kpi.AffectedHosts);
+        Assert.Equal(1, all.Kpi.AffectedHostsPrevious);
+        Assert.Equal(1, open.Kpi.AffectedHostsPrevious);
         Assert.Equal(1, open.RankedHostCount);
         Assert.Equal(keep.HostId, Assert.Single(open.HostRanking).HostId);
     }
