@@ -229,18 +229,36 @@ public class SetupUxF2Tests : IDisposable
         Assert.Empty(_audit.Entries);
     }
 
-    [Fact]
-    public void 批次負責人_含停用使用者_400()
+    [Theory]
+    [InlineData("add", true)]
+    [InlineData("replace", true)]
+    [InlineData("remove", false)]
+    public void 批次負責人_停用帳號只擋加入與取代_不存在的一律擋(string mode, bool disabledUser)
     {
         var (h1, _, u1, _, _) = SeedOwners();
-        var disabled = _users.Upsert(new WebUser { Account = "gone", DisplayName = "離職", Active = false }).UserId;
+        var bad = disabledUser
+            ? _users.Upsert(new WebUser { Account = "gone", DisplayName = "離職", Active = false }).UserId
+            : 9999;
         var (svc, _) = CreateHostAdmin();
 
-        var ex = Assert.Throws<DomainException>(() => svc.SetOwnersBatch(new[] { h1 }, new[] { disabled }, "add"));
+        var ex = Assert.Throws<DomainException>(() => svc.SetOwnersBatch(new[] { h1 }, new[] { bad }, mode));
 
         Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
         Assert.Equal(new[] { u1 }, _hosts.Get(h1)!.OwnerUserIds);
         Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public void 批次負責人_移除已停用的人_真的移除()
+    {
+        var (h1, _, u1, u2, _) = SeedOwners();
+        _hosts.SetOwners(h1, new[] { u1, u2 });
+        Deactivate(u2);
+        var (svc, _) = CreateHostAdmin();
+
+        svc.SetOwnersBatch(new[] { h1 }, new[] { u2 }, "remove");
+
+        Assert.Equal(new[] { u1 }, _hosts.Get(h1)!.OwnerUserIds);
     }
 
     [Fact]

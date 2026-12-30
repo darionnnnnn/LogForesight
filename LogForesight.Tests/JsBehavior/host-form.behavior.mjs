@@ -162,6 +162,36 @@ const cases = {
         assert.equal(done, 1);
     },
 
+    // 送出途中關掉、重開批次視窗，前一次成功會清掉勾選：後開的那次仍送開窗當下勾的主機
+    async batchTargetsAreTheOnesTickedWhenOpened() {
+        const second = { ...HOST, hostId: 8, hostName: 'SRV02' };
+        for (const [button, form] of [['btn-batch-groups', 'batch-groups-form'], ['btn-batch-tier', 'batch-tier-form'], ['btn-batch-owners', 'batch-owners-form']]) {
+            let release;
+            const selected = new Map();
+            const createPageSelection = () => ({
+                selected, clear: () => selected.clear(), renderBar: () => { },
+                selectAllHeaderCheckbox: () => document.createElement('input'), rowCheckboxCell: () => document.createElement('input')
+            });
+            const env = await page({
+                hosts: [HOST, second], hold: { batch: new Promise(resolve => { release = resolve; }) }, stubs: { createPageSelection }
+            });
+            selected.set(7, HOST).set(8, second);
+            const mode = { value: 'add' };
+            document.querySelector = () => mode;
+            const send = () => { fire(env.el(form), 'submit'); return settle(); };
+            const tickOne = () => env.checkboxes('batch-owners-checks').forEach(b => { b.checked = Number(b.value) === 1; });
+            env.click(button);
+            tickOne();
+            await send();
+            env.click(button);
+            tickOne();
+            release();
+            await settle();
+            if (form !== 'batch-owners-form') assert.equal(selected.size, 0, `${form}：前一次成功清掉勾選`);
+            await send();
+            assert.deepEqual(env.sends.map(s => s.body.hostIds), [[7, 8], [7, 8]], form);
+        }
+    },
     async bulkNamesReactivatedHosts() {
         const env = await page({ bulk: bulkResult({ updatedCount: 2, reactivated: ['10.0.0.8', '10.0.0.9'] }) });
         env.click('btn-bulk-hosts');

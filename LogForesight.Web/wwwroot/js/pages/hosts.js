@@ -83,6 +83,9 @@ const selection = createPageSelection({
     onSelectAll: () => render()
 });
 const selectedHosts = selection.selected;
+// 批次視窗開啟當下勾選的主機：送出的對象以它為準——前一次送出成功回來會清掉勾選，後開的視窗不能跟著變空
+let batchTargets = [];
+let batchTargetOwners = new Set();
 const batchGroupsModal = new bootstrap.Modal(document.getElementById('batch-groups-modal'));
 const batchTierModal = new bootstrap.Modal(document.getElementById('batch-tier-modal'));
 const batchOwnersModal = new bootstrap.Modal(document.getElementById('batch-owners-modal'));
@@ -862,6 +865,7 @@ function selectedIds(containerId) {
 function openBatchGroupsModal() {
     const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
 
+    batchTargets = [...selectedHosts.keys()];
     document.getElementById('batch-groups-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
     const list = document.getElementById('batch-groups-hosts');
     list.replaceChildren();
@@ -893,6 +897,7 @@ function openBatchGroupsModal() {
 function openBatchTierModal() {
     const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
 
+    batchTargets = [...selectedHosts.keys()];
     document.getElementById('batch-tier-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
     const list = document.getElementById('batch-tier-hosts');
     list.replaceChildren();
@@ -912,11 +917,12 @@ function openBatchTierModal() {
 
 /**
  * 批次指派負責人 modal（回饋第 50 輪批次F-2，形狀同 openBatchGroupsModal）：
- * 頂部列出已勾選主機與現有負責人，使用者多選沿用編輯主機的 checkboxList（可篩選、只列啟用中）。
+ * 頂部列出已勾選主機與現有負責人，使用者多選沿用編輯主機的 checkboxList（可篩選）。
  */
 function openBatchOwnersModal() {
     const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
 
+    batchTargets = [...selectedHosts.keys()];
     document.getElementById('batch-owners-hosts-label').textContent = `已勾選主機（${hosts.length} 台）`;
     const list = document.getElementById('batch-owners-hosts');
     list.replaceChildren();
@@ -931,13 +937,26 @@ function openBatchOwnersModal() {
     }
 
     document.getElementById('batch-owners-mode-add').checked = true;
-    checkboxList(document.getElementById('batch-owners-checks'), users.filter(u => u.active).map(u => ({
-        id: u.userId,
-        label: formatUserName(u.displayName, u.account),
-        checked: false
-    })), '尚無使用者，請先建立或匯入使用者。', { filterable: true });
+    batchTargetOwners = new Set(hosts.flatMap(h => h.ownerUserIds ?? []));
+    document.getElementById('batch-owners-checks').replaceChildren();
+    renderBatchOwnerChecks();
 
     batchOwnersModal.show();
+}
+
+/**
+ * 「移除」要拿得掉已停用的人，所以只有這個模式另外列出掛在勾選主機上的停用者；
+ * 切換模式時，還在清單上的勾選保留
+ */
+function renderBatchOwnerChecks() {
+    const mode = document.querySelector('input[name="batch-owners-mode"]:checked')?.value;
+    const kept = new Set(selectedIds('batch-owners-checks'));
+    const listed = users.filter(u => u.active || (mode === 'remove' && batchTargetOwners.has(u.userId)));
+    checkboxList(document.getElementById('batch-owners-checks'), listed.map(u => ({
+        id: u.userId,
+        label: formatUserName(u.displayName, u.account) + (u.active ? '' : '（已停用）'),
+        checked: kept.has(u.userId)
+    })), '尚無使用者，請先建立或匯入使用者。', { filterable: true });
 }
 
 /** 「取代」模式下若沒勾任何群組，套用後這些主機會全部變成未分組——先警告 */
@@ -951,13 +970,15 @@ function updateReplaceWarning() {
         return;
     }
 
-    warning.replaceChildren(statusNote('error', `${selectedHosts.size} 台將變成未分組，一般使用者會看不到。`));
+    warning.replaceChildren(statusNote('error', `${batchTargets.length} 台將變成未分組，一般使用者會看不到。`));
     warning.classList.remove('d-none');
 }
 
 document.querySelectorAll('input[name="batch-groups-mode"]').forEach(el =>
     el.addEventListener('change', updateReplaceWarning));
 document.getElementById('batch-groups-checks').addEventListener('change', updateReplaceWarning);
+document.querySelectorAll('input[name="batch-owners-mode"]').forEach(el =>
+    el.addEventListener('change', renderBatchOwnerChecks));
 
 document.getElementById('btn-batch-groups').addEventListener('click', openBatchGroupsModal);
 document.getElementById('btn-batch-tier').addEventListener('click', openBatchTierModal);
@@ -988,16 +1009,19 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
 
     const groupIds = selectedIds('batch-groups-checks');
     const mode = document.querySelector('input[name="batch-groups-mode"]:checked').value;
+    const hostIds = batchTargets;
+    if (mode === 'replace' && groupIds.length === 0 &&
+        !await confirmAction({ message: `${hostIds.length} 台將變成未分組，一般使用者會看不到。確定取代？` })) return;
 
     const saveButton = document.getElementById('batch-groups-save');
     const modalElement = document.getElementById('batch-groups-modal');
     const restore = withBusy(saveButton, '套用中', modalElement);
     const sameOpening = holdOpening(modalElement);
-    const label = `${selectedHosts.size} 台主機的主機群組`;
+    const label = `${hostIds.length} 台主機的主機群組`;
 
     try {
         const result = await api.put('/api/admin/hosts/groups/batch', {
-            hostIds: [...selectedHosts.keys()],
+            hostIds,
             groupIds,
             mode
         }, { silent: true });
@@ -1025,16 +1049,17 @@ document.getElementById('batch-tier-form').addEventListener('submit', async even
     event.preventDefault();
 
     const tier = document.getElementById('batch-tier-select').value;
+    const hostIds = batchTargets;
 
     const saveButton = document.getElementById('batch-tier-save');
     const modalElement = document.getElementById('batch-tier-modal');
     const restore = withBusy(saveButton, '套用中', modalElement);
     const sameOpening = holdOpening(modalElement);
-    const label = `${selectedHosts.size} 台主機的主機分級`;
+    const label = `${hostIds.length} 台主機的主機分級`;
 
     try {
         const result = await api.put('/api/admin/hosts/tier/batch', {
-            hostIds: [...selectedHosts.keys()],
+            hostIds,
             tier
         }, { silent: true });
 
@@ -1058,21 +1083,22 @@ document.getElementById('batch-owners-form').addEventListener('submit', async ev
 
     const ownerUserIds = selectedIds('batch-owners-checks');
     const mode = document.querySelector('input[name="batch-owners-mode"]:checked').value;
+    const hostIds = batchTargets;
     if (ownerUserIds.length === 0 && mode !== 'replace') {
         toast('請至少勾選一位使用者', 'warning');
         return;
     }
-    if (ownerUserIds.length === 0 && !await confirmAction({ message: `${selectedHosts.size} 台將變成沒有負責人，確定取代？` })) return;
+    if (ownerUserIds.length === 0 && !await confirmAction({ message: `${hostIds.length} 台將變成沒有負責人，確定取代？` })) return;
 
     const saveButton = document.getElementById('batch-owners-save');
     const modalElement = document.getElementById('batch-owners-modal');
     const restore = withBusy(saveButton, '套用中', modalElement);
     const sameOpening = holdOpening(modalElement);
-    const label = `${selectedHosts.size} 台主機的負責人`;
+    const label = `${hostIds.length} 台主機的負責人`;
 
     try {
         const result = await api.put('/api/admin/hosts/owners/batch', {
-            hostIds: [...selectedHosts.keys()],
+            hostIds,
             ownerUserIds,
             mode
         }, { silent: true });

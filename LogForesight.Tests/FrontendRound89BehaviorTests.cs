@@ -44,6 +44,7 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("conflictKeepsInputAndReloadShowsLatest")]
     [InlineData("rejectedNewOwnerKeepsInput")]
     [InlineData("failedSaveEndsTheSendingState")]
+    [InlineData("batchTargetsAreTheOnesTickedWhenOpened")]
     [InlineData("earlierSaveLeavesLaterWindowAlone")]
     [InlineData("inactiveOwnerStaysUnlessUnchecked")]
     [InlineData("bulkNamesReactivatedHosts")]

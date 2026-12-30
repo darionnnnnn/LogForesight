@@ -606,7 +606,7 @@ public class HostAdminService
 
     /// <summary>
     /// 批次指派負責人（回饋第 50 輪批次F-2）：驗證同 <see cref="SetGroupsBatch"/>——模式不合、
-    /// 使用者不存在或已停用 → 400；主機任一台不存在或已併入其他主機 → 整批拒絕、零寫入。
+    /// 使用者不存在 → 400；加入與取代帶已停用的使用者 → 400（移除不擋，停用的人正是要拿掉的對象）；主機任一台不存在或已併入其他主機 → 整批拒絕、零寫入。
     /// 寫入後推進權限版本，稽核整批一筆。
     /// </summary>
     public HostOwnersBatchResultDto SetOwnersBatch(IEnumerable<long> hostIds, IEnumerable<long> ownerUserIds, string mode)
@@ -622,7 +622,7 @@ public class HostAdminService
         var requestedUserIds = ownerUserIds.Distinct().ToList();
         NameFormat.EnsureAllKnown(requestedUserIds, allUsers, "使用者");
         var inactive = requestedUserIds.Where(id => !allUsers[id].Active).Select(id => allUsers[id].Account).ToList();
-        if (inactive.Count > 0)
+        if (mode != "remove" && inactive.Count > 0)
             throw DomainException.Validation($"指定的使用者已停用：{NameFormat.Join(inactive)}。");
         if (mode != "replace" && requestedUserIds.Count == 0)
             throw DomainException.Validation("請至少選擇一位使用者。");
