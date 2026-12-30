@@ -99,7 +99,8 @@ async function runNow(mode, sides = BOTH, { previewFails = false } = {}) {
         if (!nodes.has(id)) nodes.set(id, Object.assign(dom.newElement(id === 'run-now-form' ? 'form' : 'div'), { value: '' }));
         return nodes.get(id);
     };
-    const fakeDocument = { ...document, getElementById: node, querySelector: () => ({ value: 'all' }), createTextNode: t => document.createTextNode(t) };
+    e.scope = 'all';
+    const fakeDocument = { ...document, getElementById: node, querySelector: () => ({ value: e.scope }), createTextNode: t => document.createTextNode(t) };
     node('run-now-rerun-mode').value = mode;
     node('run-now-submit').textContent = '開始執行';
     node('run-now-submit').className = 'btn btn-primary';
@@ -112,6 +113,7 @@ async function runNow(mode, sides = BOTH, { previewFails = false } = {}) {
         confirmAction: async options => { e.confirms.push(options); return true; },
         api: {
             get: async () => {
+                if (e.nextGet) return e.nextGet();
                 if (previewFails) throw new Error('預覽失敗');
                 return { hostCount: 3, aiDisabled: false, rerunTo: '2026-12-28', ...e.sides };
             },
@@ -124,6 +126,7 @@ async function runNow(mode, sides = BOTH, { previewFails = false } = {}) {
         block)(...Object.values(stubs));
     node('run-now-rerun-mode').dispatch('change');
     await settle();
+    e.node = node;
     e.button = node('run-now-submit');
     e.warning = () => textOf(node('run-now-rerun-warning'));
     e.keeps = () => node('run-now-rerun-keeps').textContent;
@@ -171,6 +174,27 @@ Object.assign(cases, {
         const e = await runNow('All', { rerunFrom: null, localRerunFrom: '2026-12-15', localRerunDays: 14 });
         assert.match(e.warning(), /本機：12\/15～12\/28（14 天）/);
         assert.doesNotMatch(e.warning(), /NetIQ 主機：/);
+    },
+    async lateOlderPreviewIsIgnored() {
+        const e = await runNow('All');
+        const pending = [];
+        e.nextGet = () => new Promise(resolve => pending.push(resolve));
+        e.node('run-now-rerun-mode').dispatch('change');
+        e.node('run-now-rerun-mode').dispatch('change');
+        pending[1]({ hostCount: 3, rerunTo: '2026-12-28', rerunFrom: '2026-12-22', rerunDays: 7 });
+        await settle();
+        pending[0]({ hostCount: 9, rerunTo: '2026-12-28', rerunFrom: '2026-12-01', rerunDays: 28 });
+        await settle();
+        assert.match(e.warning(), /12\/22～12\/28（7 天）/, '晚到的舊預覽蓋掉了日期');
+        assert.match(e.node('run-now-preview').textContent, /3 台/);
+    },
+    async emptySegmentDropsPreviousDates() {
+        const e = await runNow('All');
+        assert.match(e.warning(), /本機：/);
+        e.scope = 'segment';
+        e.node('run-now-rerun-mode').dispatch('change');
+        await settle();
+        assert.doesNotMatch(e.warning(), /本機：|NetIQ 主機：/, '還沒輸入網段時留著上一個範圍的日期');
     },
     async rerunSubmitReadsDatesAgain() {
         const e = await runNow('All');

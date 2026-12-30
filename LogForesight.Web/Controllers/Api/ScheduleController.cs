@@ -229,7 +229,9 @@ public class ScheduleController : ControllerBase
             // 重新分析會刪資料，視窗要寫出起訖日。天數留空時兩路預設不同（NetIQ 用維護頁的回望天數、本機用趨勢窗口），
             // 取法與分析流程共用 EffectiveLookback
             var limit = NetiqOptions.GetEffectiveBackfillDaysLimit(_settingsStore.Get().RetentionDays);
-            int Days(int fallback) => AnalysisOrchestrator.EffectiveLookback(backfillDays, fallback, isCatchUp: false, limit);
+            // 小於 1 的天數送不出去，預覽照補跑分支當 1 天，不寫出起日晚於迄日的範圍
+            int? requested = backfillDays is { } asked ? Math.Max(asked, 1) : null;
+            int Days(int fallback) => AnalysisOrchestrator.EffectiveLookback(requested, fallback, isCatchUp: false, limit);
             string From(int days) => DateTime.Today.AddDays(-days).ToString("yyyy-MM-dd");
             int? netiqDays = hostIds is { Count: > 0 } ? Math.Min(Days(_netiqStore?.Get().BackfillDays ?? 1), limit) : null;
             int? localDays = includesLocal ? Days(AnalysisOrchestrator.TrendWindowDays) : null;

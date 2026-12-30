@@ -189,6 +189,8 @@ public sealed class ScheduleRunPreviewNetiqAttemptTests : IDisposable
     [InlineData("local", null, 14, null)]       // 只有本機：天數留空用趨勢窗口
     [InlineData("both", 1, 14, null)]
     [InlineData("both", 5, 5, 5)]               // 填了天數，兩邊相同
+    [InlineData("both", 1, 1, 0)]               // 小於 1 當 1 天，起日不晚於迄日
+    [InlineData("both", 1, 1, -3)]
     public void 重新分析預覽_兩邊各自的起訖日與天數(string scope, int? netiqDays, int? localDays, int? typed)
     {
         var site = new WebHost { HostId = 90, HostName = Environment.MachineName, Source = "local", Active = scope != "netiq" };

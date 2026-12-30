@@ -24,6 +24,8 @@ public class RunsRerunBehaviorTests
     [InlineData("missingOnlyKeepsPlainButton")]
     [InlineData("rerunOneSideWritesOneLine")]
     [InlineData("rerunSubmitReadsDatesAgain")]
+    [InlineData("lateOlderPreviewIsIgnored")]
+    [InlineData("emptySegmentDropsPreviousDates")]
     [InlineData("rerunWithoutDatesDoesNotSend")]
     public void 立即執行彈窗的行為(string caseName)
     {

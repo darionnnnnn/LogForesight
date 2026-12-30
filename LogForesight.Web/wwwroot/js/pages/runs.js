@@ -2335,6 +2335,9 @@ async function updateRunNowPreview() {
     if (scope === 'segment' && !segment) {
         previewEl.textContent = '請輸入要執行的網段（如 192.168.0 或 192.168.0.0/24）。';
         previewEl.className = 'alert alert-secondary py-2 px-3 mb-0';
+        // 上一個範圍的起訖日不能留著
+        runNowRerunRange = [];
+        updateRerunModeUI();
         return [];
     }
 
