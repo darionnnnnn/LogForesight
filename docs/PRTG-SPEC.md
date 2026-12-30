@@ -221,7 +221,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 - 範圍外數值與狀態變更：`PrtgScopePurge.RunAfterStructureSync` 只在結構同步與對應全部成功、`CheckScope`（範圍非 null、非部分處理、監看裝置非空、裝置鏡像本趟更新）
   、`CheckMapping`（本趟主機對應成功的裝置數 > 0；為 0 時把原因寫進擋下原因，鏡像頁顯示）與 `CheckShrink`（已有基準且減少量不超過 `max(基準 × 30%, 50 台)`）都通過時才清。首次無基準等情況不自動清，由維護頁「監看範圍外資料」預覽後人工確認。
   資源守門所需的裝置與 sensor 不因數值範圍變小而被清。
-  清除作業進行中，任何範圍寫入（來源、對應、排除、主機範圍）由 `PrtgScopePurgeBusyException` 擋下，API 回 409／`conflict`。
+  清除作業進行中，任何範圍寫入（來源、對應、排除、主機範圍）由 `PrtgScopePurgeBusyException` 擋下，API 回 409／`scope_purge_busy`。
 
 **同步警告**（`PrtgSyncWarning`，同步仍算完成、只出聲，不改任何清除條件）：
 - `sensors-all-empty`：範圍非空，感測器階段查詢全部成功（逐台模式無失敗裝置、全站分頁模式已收斂），卻沒有寫入任何感測器。感測器鏡像照舊不清除。

@@ -2536,7 +2536,7 @@ function bindScopePurge() {
                 toast(`清除已暫停（${job.stopReason || job.status}）；確認目前權限與範圍後，再明確選擇繼續。`, 'warning');
             }
         } catch (error) {
-            if (error?.name === 'ApiError' && ['validation_failed', 'conflict'].includes(error.code)) {
+            if (error?.name === 'ApiError' && ['validation_failed', 'conflict', 'scope_purge_busy'].includes(error.code)) {
                 // These business responses mean the server rejected this operation. Auth/read
                 // failures and transport errors keep the durable preview key for safe recovery.
                 safeSession.remove(previewStorageKey);

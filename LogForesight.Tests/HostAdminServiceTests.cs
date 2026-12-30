@@ -153,6 +153,19 @@ public class HostAdminServiceTests : IDisposable
 
     private readonly FakeUserStore _users = new();
 
+    [Fact]
+    public void 全選附上每台的負責人_沒有負責人的不列()
+    {
+        var owned = _hosts.Upsert(new WebHost { HostName = "SRV-01", OwnerUserIds = new() { 3, 4 } }).HostId;
+        var bare = _hosts.Upsert(new WebHost { HostName = "SRV-02" }).HostId;
+
+        var result = Create().MatchingHostIds(new HostSearchRequest());
+
+        Assert.Equal(new[] { owned, bare }, result.HostIds);
+        Assert.Equal(new[] { owned }, result.OwnerUserIds.Keys);
+        Assert.Equal(new long[] { 3, 4 }, result.OwnerUserIds[owned]);
+    }
+
     private HostAdminService Create(PermissionVersionStamp? permissionVersion = null) => new(
         _hosts,
         _groups,
@@ -1308,6 +1321,35 @@ public class HostAdminServiceTests : IDisposable
         Assert.Equal(reassignTo == null ? "SENTINEL-GONE" : null, host.OrphanedFromSentinel);
         if (reassignTo == null) Assert.Equal(9, host.SentinelId);
         else Assert.NotEqual(9, host.SentinelId);
+    }
+
+    [Fact]
+    public void Sentinel改名後_舊畫面送回舊名稱回衝突而不是名單錯誤()
+    {
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", SentinelId = 9, NetiqServer = "SENTINEL-OLD" }).HostId;
+        var service = Create();
+        _hosts.ReadsReturnCopies = true;
+        var seen = service.GetHost(id);
+        _hosts.MutateBatch(list => { list[0].NetiqServer = "SENTINEL-A"; return 0; });
+
+        Assert.Throws<ConcurrentUpdateException>(() => service.SaveHost(Resend(seen, roleDesc: "新")));
+    }
+
+    [Fact]
+    public void Sentinel改名落在讀名單與寫入之間_不把舊名稱寫回去()
+    {
+        var sentinelId = new FakeNetiqServerCatalog("SENTINEL-A").GetServer("SENTINEL-A")!.Id;
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", SentinelId = sentinelId, NetiqServer = "SENTINEL-A" }).HostId;
+        var service = Create();
+        _hosts.ReadsReturnCopies = true;
+        var seen = service.GetHost(id);
+        _hosts.BeforeNextMutate = list => list[0].NetiqServer = "SENTINEL-RENAMED";
+
+        service.SaveHost(Resend(seen, roleDesc: "新"));
+
+        var host = _hosts.Get(id)!;
+        Assert.Equal("新", host.RoleDesc);
+        Assert.Equal("SENTINEL-RENAMED", host.NetiqServer);
     }
 
     [Fact]

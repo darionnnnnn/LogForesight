@@ -51,6 +51,10 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("bulkAllSkippedIsNotSuccess")]
     [InlineData("nameTakenMarksNameField")]
     [InlineData("ipErrorDoesNotMarkNameField")]
+    [InlineData("reloadAlsoRefreshesTheList")]
+    [InlineData("scopePurgeBusyShowsServerMessage")]
+    [InlineData("selectAllThenRemoveListsInactiveOwnersFromOtherPages")]
+    [InlineData("replaceWithNoGroupSendsOnlyAfterConfirm")]
     public void 主機表單送出的內容(string caseName) => Run("host-form.behavior.mjs", caseName);
 
     [NodeTheory]

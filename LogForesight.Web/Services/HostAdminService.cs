@@ -212,11 +212,13 @@ public class HostAdminService
         // 全選時就先排除——讓「選了 N 台」與「實際會改 N 台」對得起來
         var matched = FilterHosts(request).Where(h => h.MergedInto == null).ToList();
 
+        var selected = SortHosts(matched, request).Take(MaxSelectAllHosts).ToList();
         return new HostIdListDto
         {
             Total = matched.Count,
             Truncated = matched.Count > MaxSelectAllHosts,
-            HostIds = SortHosts(matched, request).Take(MaxSelectAllHosts).Select(h => h.HostId).ToList()
+            HostIds = selected.Select(h => h.HostId).ToList(),
+            OwnerUserIds = selected.Where(h => h.OwnerUserIds.Count > 0).ToDictionary(h => h.HostId, h => h.OwnerUserIds)
         };
     }
 
@@ -399,7 +401,14 @@ public class HostAdminService
             // 原值送回、但這台 Sentinel 已被刪除：保留原歸屬與孤兒標記，否則這種主機連描述都改不了
             var keepSentinel = sentinelError != null &&
                 string.Equals(existing?.NetiqServer, request.NetiqServer!.Trim(), StringComparison.OrdinalIgnoreCase);
-            if (sentinelError != null && !keepSentinel) throw DomainException.Validation(sentinelError);
+            if (sentinelError != null && !keepSentinel)
+            {
+                // 本來就掛著 Sentinel 的主機送回查不到的名稱：多半是表單開著時那台改了名，讓使用者重新載入
+                if (existing?.SentinelId != null) throw ConcurrentUpdateException.StaleVersion();
+                throw DomainException.Validation(sentinelError);
+            }
+            // 名稱不列入版本（Sentinel 改名時同步寫入）：沒換 Sentinel 就沿用臨界區內的現有名稱
+            var sameSentinel = sentinel != null && existing?.SentinelId == sentinel.Id;
 
             return new WebHost
             {
@@ -407,7 +416,7 @@ public class HostAdminService
                 IpAddress = string.IsNullOrWhiteSpace(request.IpAddress) ? null : request.IpAddress.Trim(),
                 IpUpdatedAt = existing?.IpAddress != request.IpAddress ? DateTime.Now : existing?.IpUpdatedAt,
                 SentinelId = keepSentinel ? existing!.SentinelId : sentinel?.Id,
-                NetiqServer = keepSentinel ? existing!.NetiqServer : sentinel?.Name,
+                NetiqServer = keepSentinel || sameSentinel ? existing!.NetiqServer : sentinel?.Name,
                 RoleDesc = request.RoleDesc?.Trim() ?? "",
                 Source = existing?.Source ?? "local",
                 Os = os,

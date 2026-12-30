@@ -574,7 +574,8 @@ ViewAll 角色不列——放進去只會讓人以為那些勾選有意義）。
   | `method_not_allowed` | 405 | 該路由不支援這個 HTTP 方法 |
   | `payload_too_large` | 413 | 請求本文超過上限 |
   | `unsupported_media_type` | 415 | 請求的內容格式不受支援 |
-  | `conflict` | 409 | 樂觀鎖衝突（系統設定、規則、使用者與主機的 `version` 比對，`ConcurrentUpdateException`）、執行互斥、PRTG 範圍外清除作業佔用範圍寫入、同一批 NetIQ 掃描結果已匯入過而內容不同 |
+  | `conflict` | 409 | 樂觀鎖衝突（系統設定、規則、使用者與主機的 `version` 比對，`ConcurrentUpdateException`）、執行互斥、同一批 NetIQ 掃描結果已匯入過而內容不同 |
+  | `scope_purge_busy` | 409 | PRTG 範圍外清除作業佔用範圍寫入（`PrtgScopePurgeBusyException`）；與版本衝突分開，畫面照後端訊息顯示、不叫人重新載入 |
   | `rate_limited` | 429 | 登入嘗試或 AI 使用太頻繁，回應帶 `Retry-After` |
   | `server_error` | 500 | 未預期例外 |
   | `service_unavailable` | 503 | 升級遷移進行中，寫入暫停 |
@@ -2553,12 +2554,13 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   名稱已存在又沒帶 `isNew` 時版本必填，空白或不同＝409、整筆不寫。版本涵蓋 IP、所屬 Sentinel、角色描述、作業系統、分級、啟用、併入哪一台、群組與負責人；
   最後回報時間、顯示名稱、是否大量、IP 更新時間、Sentinel 名稱由批次或改名同步寫入，不參與，寫入時沿用現有值。撞名檢查、版本比對與寫入在同一個臨界區（`IHostStore.SaveByName`）。
   `groupIds`、`ownerUserIds` 省略（null）＝不動，空清單＝全部拿掉；表單跟開視窗當下不同才送。負責人有變、或啟用狀態有變而新舊任一方有負責人時推進權限版本。
-  稽核分基本欄位（每次都記）、群組、負責人（有改才記）三筆。409 時視窗內顯示常駐訊息與「重新載入」（`GET api/admin/hosts/{id}`），已填的內容留著，按了才換掉。
+  稽核分基本欄位（每次都記）、群組、負責人（有改才記）三筆。409 時視窗內顯示常駐訊息與「重新載入」（`GET api/admin/hosts/{id}`），已填的內容留著，按了才換掉（清單與勾選中的同一台也一併更新）。監看範圍清除中是 `scope_purge_busy`，照後端訊息顯示、不給「重新載入」。
 - **選項清單沒有的現值**：主機身上的 Sentinel、群組、負責人若不在表單的選項清單裡，保留成一個選項，不會因清單過舊被當成取消。
   送回的 Sentinel 名稱等於現有名稱、但那台 Sentinel 已刪除時，保留原歸屬與孤兒標記；換成別的 Sentinel 或改成沒有歸屬才清掉標記。
+  沒換 Sentinel 時寫入沿用現有名稱；本來掛著 Sentinel 的主機送回查不到的名稱（開著表單時那台改了名）回 409，讓使用者重新載入。
 - **已停用的負責人**：編輯主機與編輯問題設定都列出原本就掛著的停用者，標「（已停用）」、預設勾選，取消勾選才移除；新增時與其他停用者都不列。
   後端只擋「這次新加入」的停用者（`NameFormat.EnsureNoNewInactive`，單台主機與問題設定共用）；批次指派負責人的「加入」與「取代」帶停用者一律擋，
-  「移除」不擋。批次視窗只有選「移除」時另外列出掛在勾選主機上的停用者（標「（已停用）」），切換模式時還在清單上的勾選保留。
+  「移除」不擋。批次視窗只有選「移除」時另外列出掛在勾選主機上的停用者（標「（已停用）」），切換模式時還在清單上的勾選保留。「全選符合目前篩選」的 `GET api/admin/hosts/ids` 一併回傳各台的負責人編號（`ownerUserIds`），別頁主機上的停用者同樣列得出。
 - **作業系統欄位**（詳見 [LINUX-RULES.md](LINUX-RULES.md)「主機 OS 標記」段）：`WebHost.Os`（`windows` 預設／`linux`）
   決定這台主機套用哪個平台的規則面。三條寫入路徑（主機頁編輯、NetIQ 單筆／批次登錄、
   掃描精靈）一律經 `WebHost.NormalizeOs` 正規化（大小寫與空白不拘、不合法值擋下），儲存值恆為小寫。
@@ -2583,7 +2585,7 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   不給勾選。工具列「批次設定群組」開 modal：列出已勾主機＋現有群組徽章、模式單選（加入＝聯集、
   取代＝僅勾選的群組，取代且未勾任何群組時警告會變成未分組，套用前再確認一次）。三個批次視窗送出的對象都是開窗當下勾選的主機。
   `PUT api/admin/hosts/groups/batch`（`{hostIds, groupIds, mode}`）→ `HostAdminService.SetGroupsBatch`
-  → `IHostStore.SetGroupsBatch` 一次 `Mutate` 完成整批（不逐台呼叫既有 `SetGroups`），略過已併入的
+  → `IHostStore.SetGroupsBatch` 一次 `Mutate` 完成整批（不逐台儲存），略過已併入的
   主機並回報；寫入單筆彙總 audit（不是逐台散列）。
 - **NetIQ 匯入即時落盤**：掃描/勾選精靈送出後經 `POST api/admin/netiq/import`
   即時落盤，精靈在 §9.9a「匯入」分頁。落盤邏輯為
@@ -3912,7 +3914,7 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 | `IReportSink` / `IReportReader`（批次寫、Web 讀全文） | `lf_reports`（正規化表；一主機日一種報告一列，同日重跑就地取代。讀取以「主機×日期×種類」自然鍵反查，不依賴紀錄存下的參照） | 批次 |
 | `IUserStore` | blob `users`（`DispatchPaused` 只經 `SetDispatchPaused` 寫入） | Web |
 | `IUserGroupStore` | blob `user_groups`（`DispatchPool` 只經 `SetDispatchPool` 寫入） | Web |
-| `IHostStore` | blob `hosts`（含群組/負責人參照，`SetGroups`/`SetOwners` 直接改本文件內的清單） | Web＋批次（批次僅 upsert host_name/last_report_at） |
+| `IHostStore` | blob `hosts`（含群組/負責人參照，`SaveByName`／`SetGroupsBatch`／`SetOwners` 直接改本文件內的清單） | Web＋批次（批次僅 upsert host_name/last_report_at） |
 | `IHostGroupStore` | blob `host_groups` | Web |
 | `IGroupAccessStore` | blob `group_access` | Web |
 | `ISentinelStore` | blob `sentinels`（NetIQ Sentinel 連線設定，密碼欄位存密文；CRUD UI 在 `/admin/netiq`） | Web |

@@ -351,11 +351,12 @@ async function selectAllMatching(button) {
         const result = await api.get(`/api/admin/hosts/ids?${currentFilterParams().toString()}`);
 
         // 只知道 id 還不夠：選取列要顯示主機名。已在本頁載入過的用現成物件，
-        // 其餘先以 id 佔位，送出時只會用到 id
+        // 其餘先以 id 佔位；佔位也要帶負責人，批次「移除」才列得出別頁主機上的停用者
         for (const hostId of result.hostIds) {
             if (selectedHosts.has(hostId)) continue;
             const known = currentPageHosts.find(h => h.hostId === hostId);
-            selectedHosts.set(hostId, known ?? { hostId, hostName: `#${hostId}` });
+            selectedHosts.set(hostId, known ??
+                { hostId, hostName: `#${hostId}`, ownerUserIds: result.ownerUserIds[hostId] ?? [] });
         }
 
         if (result.truncated) {
@@ -644,8 +645,12 @@ async function reloadAfterConflict(event) {
     } finally {
         restore();
     }
+    if (!fresh) return;
+    // 清單與勾選也換成最新：否則關窗後再按「編輯」拿到的還是舊版本
+    if (selectedHosts.has(hostId)) selectedHosts.set(hostId, fresh);
+    guardLoad(listContainer, load);
     // 按鈕已經不在畫面上（視窗關掉或改開別台）：不蓋掉後來的內容
-    if (!fresh || !pressed.offsetParent) return;
+    if (!pressed.offsetParent) return;
     openModal(fresh);
     clearModalGuard(modalElement);   // 內容換成最新值：此刻沒有未儲存的輸入
     modalElement.focus({ preventScroll: true });   // 「重新載入」已收掉：焦點留在視窗裡，Esc 才有作用
@@ -759,7 +764,9 @@ form.addEventListener('submit', async event => {
             setFieldError(nameInput, error.message);
             nameInput.addEventListener('input', () => clearFieldError(nameInput), { once: true });
             nameInput.focus();
-        } else if (error?.status === 409 && sameOpening()) showConflict();
+        }
+        // 只有版本衝突才叫人重新載入；其他 409（例如監看範圍清除中）照後端訊息說
+        else if (error?.code === 'conflict' && !isNew && sameOpening()) showConflict();
         else reportSaveFailure(error, sameOpening, hostName);
         // 新增被 400 擋下多半是名稱已被別人建立：訊息叫人到清單找它，清單上要有它。
         // 重載不等它回來：儲存鈕要先恢復，才能接著改

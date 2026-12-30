@@ -589,6 +589,9 @@ public class HostIdListDto
 {
     public List<long> HostIds { get; set; } = new();
 
+    /// <summary>主機編號 → 負責人編號（沒有負責人的主機不列）：批次「移除」要知道別頁主機掛著誰</summary>
+    public Dictionary<long, List<long>> OwnerUserIds { get; set; } = new();
+
     /// <summary>符合篩選的主機總數（截斷前）</summary>
     public int Total { get; set; }
 

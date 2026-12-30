@@ -47,6 +47,8 @@ public static class ApiErrorCodes
     public const string ValidationFailed = "validation_failed";
     public const string Conflict = "conflict";
     public const string NameTaken = "name_taken";
+    // 監看範圍清除佔用寫入槽：和版本衝突同是 409，前端要分得出來（這種重新載入也存不進去）
+    public const string ScopePurgeBusy = "scope_purge_busy";
     public const string ServerError = "server_error";
     public const string UpstreamTimeout = "upstream_timeout";
     public const string RateLimited = "rate_limited";
@@ -137,6 +139,7 @@ public static class ApiErrorCodes
         [UnsupportedMediaType] = 415,
         [Forbidden] = 403,
         [Conflict] = 409,
+        [ScopePurgeBusy] = 409,
         [AuthExpired] = 401,
         [ServerError] = 500,
         [UpstreamTimeout] = 503,

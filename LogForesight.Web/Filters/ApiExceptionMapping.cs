@@ -32,8 +32,8 @@ public static class ApiExceptionMapping
             // PRTG 範圍外清除作業佔用範圍寫入槽：多人／背景同時操作的正常結果，不是故障，回 409。
             // 型別繼承 InvalidOperationException，所以必須排在任何會先吃掉 InvalidOperationException 的 arm 之前
             LogForesight.Core.Persistence.PrtgScopePurgeBusyException busy => (
-                StatusCodes.Status409Conflict,
-                ApiErrorCodes.Conflict,
+                ApiErrorCodes.StatusOf(ApiErrorCodes.ScopePurgeBusy),
+                ApiErrorCodes.ScopePurgeBusy,
                 busy.Message),
 
             // 站台金鑰無法使用：不是使用者輸入的錯，是站台環境問題，回 503 並原樣顯示處理方式

@@ -15,10 +15,10 @@ const HOST = {
     hostId: 7, hostName: 'SRV01', ipAddress: '10.0.0.7', netiqServer: '', roleDesc: '舊描述', os: 'windows', tier: 'standard', active: true,
     groupIds: [3], ownerUserIds: [1, 2], groupNames: ['機房'], ownerNames: ['Amy', 'Bob'], source: 'netiq'
 };
-const apiError = status => Object.assign(new Error('x'), { name: 'ApiError', status });
+const apiError = (status, code = 'conflict', message = 'x') => Object.assign(new Error(message), { name: 'ApiError', status, code });
 const coded = (code, message) => Object.assign(new Error(message), { name: 'ApiError', status: 400, code });
 
-async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {}, one = null, stubs = {} } = {}) {
+async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {}, one = null, ids = null, stubs = {} } = {}) {
     const scrolledTo = [];
     let gate = null;   // 懸著清單的讀取，由案例決定何時回來
     const env = loadPage('hosts.js', {
@@ -28,6 +28,7 @@ async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {}, one = n
             if (url === '/api/admin/users') return USERS;
             if (url === '/api/admin/netiq/overview') return { sentinelNames: [], ipConflicts: [], pendingAssignmentCount: 0, ipConflictCount: 0, ungroupedCount: 0 };
             if (url === '/api/admin/hosts/7') return one;
+            if (url.startsWith('/api/admin/hosts/ids?')) return ids;
             return { items: hosts, total: hosts.length, page: 1, pageSize: 25 };
         },
         send: (method, url, body) => {
@@ -70,6 +71,16 @@ function asSelect(el) {
 }
 
 const VERSIONED = { ...HOST, version: 'v1' };
+
+/** 勾選狀態的替身：案例直接讀寫 selected */
+function selectionStub() {
+    const selected = new Map();
+    const createPageSelection = () => ({
+        selected, clear: () => selected.clear(), renderBar: () => { },
+        selectAllHeaderCheckbox: () => document.createElement('input'), rowCheckboxCell: () => document.createElement('input')
+    });
+    return { selected, createPageSelection };
+}
 
 const cases = {
     async listsGoInTheSameRequestAsTheFields() {
@@ -120,7 +131,8 @@ const cases = {
     },
     async conflictKeepsInputAndReloadShowsLatest() {
         const latest = { ...HOST, roleDesc: '別人改的', version: 'v2' };
-        const env = await page({ hosts: [VERSIONED], fail: { host: [409] }, one: latest });
+        const hosts = [VERSIONED];
+        const env = await page({ hosts, fail: { host: [409] }, one: latest });
         env.edit();
         env.el('host-role-desc').value = '我填的';
         await env.submit();
@@ -132,6 +144,7 @@ const cases = {
         assert.ok(note.includes('重新載入會換成最新內容，剛才填的不會保留。'), note);
         const reload = env.buttonIn('host-conflict', '重新載入');
         reload.offsetParent = env.el('host-conflict');
+        hosts[0] = latest;
         reload.listeners.click[0]({ currentTarget: reload });
         await settle();
         assert.equal(env.el('host-role-desc').value, '別人改的');
@@ -139,6 +152,73 @@ const cases = {
         await env.submit();
         assert.equal(env.sends.at(-1).body.version, 'v2');
         assert.deepEqual(env.hidden, ['host-modal']);
+    },
+    // 重新載入後不存就關窗：清單也要是新版本，再按「編輯」不可以又拿到舊的
+    async reloadAlsoRefreshesTheList() {
+        const latest = { ...HOST, roleDesc: '別人改的', version: 'v2' };
+        const hosts = [VERSIONED];
+        const { selected, createPageSelection } = selectionStub();
+        const env = await page({ hosts, fail: { host: [409] }, one: latest, stubs: { createPageSelection } });
+        selected.set(7, VERSIONED);
+        env.edit();
+        await env.submit();
+        const reload = env.buttonIn('host-conflict', '重新載入');
+        reload.offsetParent = env.el('host-conflict');
+        hosts[0] = latest;
+        reload.listeners.click[0]({ currentTarget: reload });
+        await settle();
+        assert.equal(selected.get(7).version, 'v2', '勾選中的同一台也換新');
+        env.edit();
+        assert.equal(env.el('host-role-desc').value, '別人改的');
+        await env.submit();
+        assert.equal(env.sends.at(-1).body.version, 'v2');
+    },
+    // 監看範圍清除中也是 409：新增與編輯都照後端訊息說，不叫人重新載入
+    async scopePurgeBusyShowsServerMessage() {
+        const busy = () => apiError(409, 'scope_purge_busy', '監看範圍正在清除中');
+        const env = await page({ hosts: [VERSIONED], fail: { host: [busy(), busy()] } });
+        for (const open of [() => env.click('btn-new-host'), env.edit]) {
+            open();
+            fill(env, 'NEW1');
+            env.toasts.length = 0;
+            await env.submit();
+            assert.equal(textOf(env.el('host-conflict')), '');
+            assert.deepEqual(env.toasts, [{ message: '監看範圍正在清除中', type: 'danger' }]);
+            assert.deepEqual(env.hidden, [], '視窗留著');
+        }
+    },
+    // 全選的主機多半不在本頁：它們掛著的停用者也要能在「移除」清單上
+    async selectAllThenRemoveListsInactiveOwnersFromOtherPages() {
+        const { createPageSelection } = selectionStub();
+        const env = await page({
+            hosts: [{ ...HOST, ownerUserIds: [1] }],   // 本頁這台只掛啟用中的人，停用的 Bob 只在別頁那台
+            ids: { hostIds: [7, 9], total: 2, truncated: false, ownerUserIds: { 7: [1], 9: [2] } },
+            stubs: { createPageSelection }
+        });
+        const mode = { value: 'add' };
+        document.querySelector = () => mode;
+        const selectAll = env.el('btn-select-all-matching');
+        selectAll.listeners.click[0]({ currentTarget: selectAll });
+        await settle();
+        env.click('btn-batch-owners');
+        mode.value = 'remove';
+        env.click('btn-batch-owners');
+        assert.deepEqual(env.labels('batch-owners-checks'), ['Amy(amy)', 'Bob(bob)（已停用）'], '沒掛在勾選主機上的停用者 Zed 不列');
+    },
+    // 批次群組「取代」成空的：Esc、點背景回 null，取消回 false，兩者都不可以送出
+    async replaceWithNoGroupSendsOnlyAfterConfirm() {
+        for (const [answer, ticked, sends, asks] of [[null, false, 0, 1], [false, false, 0, 1], [true, false, 1, 1], [null, true, 1, 0]]) {
+            const { selected, createPageSelection } = selectionStub();
+            let asked = 0;
+            const env = await page({ stubs: { createPageSelection, confirmAction: async () => { asked++; return answer; } } });
+            selected.set(7, HOST);
+            document.querySelector = () => ({ value: 'replace' });
+            env.click('btn-batch-groups');
+            if (ticked) pick(env, 'batch-groups-checks', 4);
+            await fire(env.el('batch-groups-form'), 'submit');
+            await settle();
+            assert.deepEqual([env.sends.length, asked], [sends, asks], `回答 ${answer}、有勾群組 ${ticked}`);
+        }
     },
     async rejectedNewOwnerKeepsInput() {
         const env = await page({ fail: { host: [coded('validation_failed', '指定的使用者已停用：bob。')] } });
@@ -167,11 +247,7 @@ const cases = {
         const second = { ...HOST, hostId: 8, hostName: 'SRV02' };
         for (const [button, form] of [['btn-batch-groups', 'batch-groups-form'], ['btn-batch-tier', 'batch-tier-form'], ['btn-batch-owners', 'batch-owners-form']]) {
             let release;
-            const selected = new Map();
-            const createPageSelection = () => ({
-                selected, clear: () => selected.clear(), renderBar: () => { },
-                selectAllHeaderCheckbox: () => document.createElement('input'), rowCheckboxCell: () => document.createElement('input')
-            });
+            const { selected, createPageSelection } = selectionStub();
             const env = await page({
                 hosts: [HOST, second], hold: { batch: new Promise(resolve => { release = resolve; }) }, stubs: { createPageSelection }
             });
