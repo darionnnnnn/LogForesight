@@ -923,6 +923,26 @@ public class ReportAnalyticsTests : IDisposable
             Assert.Equal($"不能比較：{reason}", basis[$"{label}（前期）"]);
     }
 
+    /// <summary>日誌整段沒收到、只有 PRTG 告警時，一直都在的日誌問題不能說成新的</summary>
+    [Fact]
+    public void 前期只有PRTG主機日時不標本期新出現()
+    {
+        var host = AddHost("HOST-A");
+        var rule = KnownIssueSeed.CreateRules().Single(r => r.Id == "builtin-prtg-down-availability");
+        LogIssueSignature Down(DateTime day) => PrtgFindingMapper.ToSignature(new PrtgFinding(10, 2001, "down", "Ping down", 90, rule), day);
+        Rec(host, D0, "高", Issue("disk", 1));
+        for (var i = 10; i < 20; i++)
+            Assert.True(_recordStore.AppendPrtgOnlyIfAbsent(host.HostId, host.HostName, D0.AddDays(i), [Down(D0.AddDays(i))], aiConfigured: false));
+        Rec(host, D0.AddDays(20), "高", Issue("disk", 1), Down(D0.AddDays(20)));
+
+        var summary = MakeRig().Summary.GetSummary(D0.AddDays(20), D0.AddDays(29), "all", "previous");
+        var brief = AskReports($"from={F(D0.AddDays(20))}&to={F(D0.AddDays(29))}&handlingScope=all&compare=previous");
+
+        Assert.Contains(summary.IssueRanking, i => !i.IsNew);   // 前提：PRTG 問題前期也在
+        Assert.False(summary.PreviousIssuesComparable);
+        Assert.DoesNotContain("本期新出現", brief.UserPrompt);
+    }
+
     [Fact]
     public void 問報表_隱藏的風險等級要說明0不代表沒有發生()
     {

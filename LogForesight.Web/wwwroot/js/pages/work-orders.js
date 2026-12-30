@@ -803,6 +803,7 @@ async function loadGaps() {
         return;
     }
     renderLoading(gapsContainer, 5, { refresh: true });
+    for (const state of Object.values(gapSections)) state.outdated = true;   // 舊清單留在畫面上，但馬上會被換掉
 
     let data;
     try {
@@ -859,10 +860,10 @@ function gapLandingTarget(search) {
     return urlParamChoice(search, 'section', Object.keys(SECTION_META));
 }
 
-/** 有待處理的落點且待派段已建好時做一次，做完清掉（只生效一次） */
+/** 有待處理的落點且待派段已建好時做一次，做完清掉（只生效一次）；重查途中先留著，等新的段建好 */
 function consumeGapLanding() {
-    const target = pendingGapLanding;
-    if (!target || !gapSections[target]?.section?.isConnected) return;
+    const target = pendingGapLanding, state = gapSections[target];
+    if (!state?.section.isConnected || state.outdated) return;
     pendingGapLanding = null;
     landOnGapSection(target);
 }

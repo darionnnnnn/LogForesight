@@ -39,6 +39,7 @@ public sealed class WorkOrdersGapsBehaviorTests
     [InlineData("work-orders-gaps.behavior.mjs", "landingTargetOnlyAcceptsSectionNames")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingOnUnassignableExpandsLoadsScrollsAndFocuses")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingOnDispatchableScrollsOnlyThere")]
+    [InlineData("work-orders-gaps.behavior.mjs", "landingDuringReloadWaitsForNewList")]
     [InlineData("work-orders-gaps.behavior.mjs", "noLandingWithoutTarget")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingHappensOnlyOnce")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingWaitsForReminders")]

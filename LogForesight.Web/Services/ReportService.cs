@@ -274,9 +274,9 @@ public class ReportService
         var days = (to.Date - from.Date).Days + 1;
         // 「本期新出現」比的是前面等長的那一段（與比較模式無關）；那一段不完整或沒資料時，每個問題都會像新的
         var equalFrom = from.Date.AddDays(-days);
+        // 不能以「有問題前期也在」代替查資料：那一段可能只有 PRTG 告警、日誌整段沒收到
         dto.PreviousIssuesComparable = equalFrom >= retentionThreshold && !(firstData > equalFrom) && dto.IssueRanking.Count > 0
-            // 有問題在那一段出現過就一定有資料，不必再查
-            && (dto.IssueRanking.Any(issue => !issue.IsNew) || !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData);
+            && !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData;
         var comparable = !dto.ComparisonNoData && !outOfRetention && !partiallyOutOfRetention && !partiallyNoData
             && !nothingVisible && !ReportVerdict.NoData(dto.Coverage.NoData, dto.Handling.TotalCount);
         if (comparable)

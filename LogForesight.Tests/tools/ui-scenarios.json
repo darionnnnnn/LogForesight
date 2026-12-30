@@ -16203,7 +16203,8 @@
         "scale": "xxlarge"
       },
       375,
-      1280
+      1280,
+      1920
     ],
     "steps": [
       {
@@ -16213,7 +16214,7 @@
         "wait": 400
       },
       {
-        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst bad = [];\nfor (const id of ['filter-from', 'filter-to']) {\n  const input = document.getElementById(id), probe = input.cloneNode();\n  probe.removeAttribute('id'); probe.style.setProperty('width', 'auto'); probe.style.setProperty('min-width', '0'); probe.style.setProperty('position', 'absolute');\n  document.body.append(probe); const need = probe.offsetWidth; probe.remove();\n  if (input.offsetWidth < need - 4) bad.push(`${id} 寬 ${input.offsetWidth}，完整日期要 ${need}`);\n}\nreturn bad.length ? bad.join('；') : null;"
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst bad = []; let total = 0;\nfor (const id of ['filter-from', 'filter-to']) {\n  const input = document.getElementById(id), probe = input.cloneNode();\n  probe.removeAttribute('id'); probe.style.setProperty('width', 'auto'); probe.style.setProperty('min-width', '0'); probe.style.setProperty('position', 'absolute');\n  document.body.append(probe); const need = probe.offsetWidth; probe.remove();\n  if (input.offsetWidth < need - 4) bad.push(`${id} 寬 ${input.offsetWidth}，完整日期要 ${need}`);\n  total += need;\n}\nconst from = $('#filter-from'), to = $('#filter-to'), row = from.parentElement, gap = parseFloat(getComputedStyle(row).columnGap) || 0;\nconst between = [...row.children].filter(n => n !== from && n !== to).reduce((sum, n) => sum + n.offsetWidth, 0) + gap * (row.children.length - 1);\nif (row.clientWidth >= total + between && from.offsetTop !== to.offsetTop) bad.push(`一行放得下（要 ${total + between}，有 ${row.clientWidth}）卻折成兩行`);\nreturn bad.length ? bad.join('；') : null;"
       }
     ]
   },

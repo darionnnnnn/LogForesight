@@ -1220,8 +1220,8 @@ a.lf-badge:hover { text-decoration: underline; }
 
 /* 同一格裡並排的起訖日期：兩個日期框平分剩餘寬度；放不下完整日期時折成兩行，不壓到看不見「日」 */
 .lf-toolbar__field > .form-control[type="date"] {
-    flex: 1 1 0;
-    min-width: min(9em, 100%);
+    flex: 1 1 max-content;
+    min-width: 0;
 }
 
 .lf-toolbar__group {

@@ -30,8 +30,10 @@ const FUNCTIONS = [
     'async function loadDismissedCount(', 'function openDismissed(', 'function setupDismissedToggle(',
     'async function loadMutedCount(', 'function updateMutedTabTitle(', 'async function fetchMutedIssues(', 'function loadTab(',
     'function buildGapSection(', 'function gapLandingTarget(', 'function consumeGapLanding(', 'async function landOnGapSection(',
-    'function requestGapLanding(', 'function initialGapLanding(', 'function handleReminderLinkClick('
-].map(d => extract(source, d)).join('\n');
+    'function requestGapLanding(', 'function initialGapLanding(', 'function handleReminderLinkClick(', 'function ensureGapSectionLoaded('
+].map(d => extract(source, d)).join('\n')
+    // 替身的 loadGaps 只記次數；要驗重查本身的案例用這一份真的
+    + '\n' + extract(source, 'async function loadGaps(').replace('loadGaps(', 'reloadGaps(');
 const CONSTS = ['SECTION_META', 'UNASSIGNABLE_HINTS', 'UNASSIGNABLE_HINTS_NO_MAINTAIN', 'UNASSIGNABLE_LABELS', 'EXCLUDED_LABELS'].map(extractConst).join('\n');
 
 const NAMES = [
@@ -40,7 +42,8 @@ const NAMES = [
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
     'activeListContainer', 'activePagerContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
-    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem'
+    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem',
+    'gapsGuard', 'gapsNoteEl', 'RANGE_BLOCKED', 'fetchSectionPage'
 ];
 
 function env({ confirm = true, preview = null, result = null, canAssign = true, reduceMotion = false, activeTab = 'gaps' } = {}) {
@@ -104,6 +107,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         tabsEl: { querySelector: () => ({ dataset: { tab: activeTab } }) },
         tabsRef: { show: name => { log.shown = name; return true; } },
         showRangeProblem: () => null,
+        gapsGuard: createSeqGuard(), gapsNoteEl: el('p'), RANGE_BLOCKED: { title: '期間不正確' }, fetchSectionPage: () => log.gapsResponse,
         locationRef: { href: 'http://lf.local/lf/work-orders#gaps', pathname: '/lf/work-orders', search: '', hash: '#gaps' }
     };
     const factory = new Function(...NAMES, `
@@ -127,7 +131,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
             renderUnassignableSummary, renderUnseenGroups, renderGapSectionBody, gapColumns, dispatchPreviewText, dispatchResultNote, runDispatch,
             loadDismissedCount, setupDismissedToggle, openDismissed, loadMutedCount, fetchMutedIssues, loadTab, buildGapSection, grantHostGroup,
             setCanAssign: v => { gapsCanAssign = v; }, getDismissedOpen: () => dismissedOpen, getDismissedLoaded: () => dismissedLoaded,
-            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding, initialGapLanding, handleReminderLinkClick,
+            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding, initialGapLanding, handleReminderLinkClick, reloadGaps,
             setPendingLanding: v => { pendingGapLanding = v; }, getPendingLanding: () => pendingGapLanding,
             setRemindersReady: p => { remindersReady = p; },
             sections: gapSections
@@ -461,6 +465,31 @@ const cases = {
         await flush();
         assert.equal(built.dispatchable.section.scrolledWith.block, 'start');
         assert.deepEqual(e.log.rowLoads, []);
+    },
+
+    // 重查途中舊清單還在畫面上：這時點「看待派」要等新清單到了才落點，落在舊的上面，新清單一到就白做了
+    async landingDuringReloadWaitsForNewList() {
+        const e = env();
+        document.body.appendChild(e.args.gapsContainer);
+        e.log.gapsResponse = Promise.resolve(NO_VIS);
+        await e.reloadGaps();
+        const old = e.sections.unassignable;
+        let respond;
+        e.log.gapsResponse = new Promise(resolve => { respond = resolve; });
+        const reloading = e.reloadGaps();
+        e.requestGapLanding('unassignable', '/lf/work-orders?section=unassignable#gaps');
+        await flush();
+        assert.equal(old.section.scrolledWith, undefined, '不能落在即將被換掉的清單上');
+        assert.equal(e.getPendingLanding(), 'unassignable');
+        respond(NO_VIS);
+        await reloading;
+        await flush();
+        const fresh = e.sections.unassignable;
+        assert.notEqual(fresh, old);
+        assert.equal(fresh.rowsToggle.getAttribute('aria-expanded'), 'true');
+        assert.equal(fresh.section.scrolledWith.block, 'start');
+        assert.equal(fresh.title.focused, true);
+        assert.equal(e.getPendingLanding(), null);
     },
 
     // C-v3：沒有待處理的落點時什麼都不做
