@@ -1919,16 +1919,16 @@ node LogForesight.Tests/tools/ui-shots.mjs --base http://localhost:5097 --scenar
 
 1. **接手方式**：不需要再換模型體檢。併 `dev` 後由使用者實測。
 2. **範圍**：`dev`（f2ddcd4d）到 `feature/feedback-90-impl`；沒有未提交的改動。
-3. **全量測試**（`dotnet test`；macOS 在併入前的最終內容上跑，Windows 在 1adab1ef 上跑）：
+3. **全量測試**（`dotnet test`；兩個平台都在併入 `dev` 的最終內容上跑）：
 
    | 平台 | 通過 | 略過 | 失敗 | 與基線的差 |
    |---|---|---|---|---|
    | macOS | 15,076 | 35 | 0 | 多 458 筆 |
-   | Windows 11（本機虛擬機） | 15,072 | 19 | 10 | 總數多 448 筆 |
+   | Windows 11（本機虛擬機） | 15,082 | 19 | 10 | 總數多 458 筆 |
 
    Windows 失敗的 10 筆全是 `CertificatePinningTests`，訊息都是 `CryptographicException：拒絕存取`。虛擬機沒有人登入桌面時，測試憑證匯入不了；這一輪沒有改到憑證的程式，同一組測試在 macOS 全過。要在 Windows 上全綠，得先登入桌面再跑，或以併 `dev` 後的 CI 為準。
 
-   分支沒有 CI，以本機全量為準。
+   併入 `dev` 後的 CI：macOS 通過，數字與本機相同；Windows 第一次跑到 60 分鐘的時間上限被切斷，切斷前沒有失敗。同一個上限在近 118 次裡切斷過 11 次，慢在配到的執行機，上限放寬成 90 分鐘。
 4. **沒有驗到的**：
    - 畫面只在 macOS 的 Chrome 量過。Windows、Edge、Firefox、Safari、遠端桌面與實際的報讀軟體都沒有。
    - 列印只看列印版面與輸出的 PDF，沒有真的印到紙上。

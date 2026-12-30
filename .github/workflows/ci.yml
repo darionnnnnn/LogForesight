@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   build-and-test:
-    timeout-minutes: 60
+    # 上限只用來擋卡死的工作：Windows 正常要 35～60 分鐘，看配到的執行機快慢，要留足餘裕
+    timeout-minutes: 90
     # 正式環境是 Windows（讀 Event Log、AD 驗證），這裡跑得到那些 Windows 專屬路徑；
     # macOS 守 Unix 語意差異（檔案鎖、路徑、時區），Windows 專屬案例在那邊顯示為略過
     strategy:
