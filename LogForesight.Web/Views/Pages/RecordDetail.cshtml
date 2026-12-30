@@ -18,8 +18,17 @@
 
     @* 兩欄版面（第 66 輪 D2）：≥ lg 時右欄預設收成直式側軌、點了才展開；< lg 與列印恢復上下堆疊。
        側軌由 record-detail.js 的 createSideRail 動態建立（案件授與檢視不建立，右欄直接展開） *@
+    @* 外層是量寬度的容器：放不放得下兩欄看內容區寬度，不看視窗寬度 *@
+    <div class="lf-detail-frame">
     <div class="lf-detail-layout mt-1" id="record-layout">
         <div class="lf-detail-main">
+            @* 放在問題表格前面：鍵盤勾完一個，往回走幾步就到得了。外層常駐，出現時報讀才聽得到 *@
+            <div aria-live="polite">
+                <div class="lf-pick-bar lf-no-print d-none" id="record-pick-bar">
+                    <span id="record-pick-count"></span>
+                    <button type="button" class="btn btn-sm btn-primary" id="record-pick-go">去處理</button>
+                </div>
+            </div>
             <section class="lf-card mb-3">
                 <div class="lf-card__header">
                     <div class="d-flex align-items-center gap-2">
@@ -81,6 +90,7 @@
             </section>
           </div>
         </aside>
+    </div>
     </div>
 
     <details class="lf-card mb-3 mt-3" id="record-evidence">

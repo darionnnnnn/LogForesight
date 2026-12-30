@@ -42,10 +42,10 @@ function pageEnv({ rail, hash, wide = true }) {
     const derivedStatusLabel = h => h.label;
     const derivedStatusShortLabel = h => h.short ?? h.label;
     const selectedIssueKeys = new Set();
-    const factory = new Function('history', 'location', 'derivedStatusLabel', 'derivedStatusShortLabel', 'initialRail', 'initialHash', 'selectedIssueKeys',
+    const factory = new Function('history', 'location', 'derivedStatusLabel', 'derivedStatusShortLabel', 'initialRail', 'initialHash', 'selectedIssueKeys', 'refreshPickBar',
         `let sideRail = initialRail; let pendingHandlingHash = initialHash; let railHandlingSummary = ''; let railHandlingShort = '';\n${updateSideRailSrc}\n${expandForSelectionSrc}\n${refreshRailSelectionSummarySrc}\n` +
         'return { updateSideRail, expandSideRailForSelection, refreshRailSelectionSummary, pending: () => pendingHandlingHash };');
-    const env = factory(history, location, derivedStatusLabel, derivedStatusShortLabel, rail, hash === '#handling', selectedIssueKeys);
+    const env = factory(history, location, derivedStatusLabel, derivedStatusShortLabel, rail, hash === '#handling', selectedIssueKeys, () => {});
     return { ...env, calls, selectedIssueKeys };
 }
 
@@ -284,6 +284,48 @@ const cases = {
             globalThis.window = savedWindow;
             globalThis.requestAnimationFrame = savedRaf;
         }
+    },
+
+    // 欄寬過程比固定格數久（高更新率的螢幕）：過程還沒完就繼續補
+    expandForSelectionFollowsTheWholeTransition() {
+        const scrolls = [];
+        const frames = [];
+        const savedWindow = globalThis.window;
+        const savedRaf = globalThis.requestAnimationFrame;
+        globalThis.window = { scrollBy: (x, y) => scrolls.push([x, y]) };
+        globalThis.requestAnimationFrame = fn => frames.push(fn);
+        try {
+            let top = 300;
+            let moving = true;
+            const rail = fakeRail();
+            rail.isMoving = () => moving;
+            pageEnv({ rail, hash: '' }).expandSideRailForSelection({ getBoundingClientRect: () => ({ top }) });
+            for (let i = 0; i < 40; i++) frames.shift()();
+            top = 338;
+            frames.shift()();
+            assert.deepEqual(scrolls, [[0, 38]]);
+            top = 300;
+            moving = false;
+            let guard = 100;
+            while (frames.length && guard-- > 0) frames.shift()();
+            assert.equal(frames.length, 0, '過程結束就停');
+        } finally {
+            globalThis.window = savedWindow;
+            globalThis.requestAnimationFrame = savedRaf;
+        }
+    },
+
+    // 頁面層問側軌、側軌讀樣式變數：三邊用同一個判準，樣式表只在兩欄的 container query 裡設它
+    async railModeComesFromTheStylesheetVariable() {
+        const css = fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'css', 'layout.css'), 'utf8').replaceAll('\r\n', '\n');
+        const start = css.indexOf('@container lf-detail (width >= 60.5rem)');
+        assert(start >= 0);
+        assert.equal(css.split('--lf-side-mode: rail').length, 2, '只設一次');
+        assert(css.indexOf('--lf-side-mode: rail') > start);
+        const rail = read('core', 'side-rail.js');
+        assert(rail.includes("getPropertyValue('--lf-side-mode')"));
+        assert(!/min-width:\s*\d+px/.test(rail.replace('(min-width: 1600px)', '')), '側軌不另寫一份兩欄的寬度');
+        assert(!recordDetail.includes('matchMedia('), '頁面層不自己判斷寬度');
     },
 
     // 收合鈕掛在「處理狀態」卡的 header（靠右），不再佔右欄 body 最上方

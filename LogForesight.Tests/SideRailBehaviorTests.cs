@@ -23,7 +23,7 @@ public sealed class SideRailBehaviorTests
     [InlineData("side-rail.behavior.mjs", "expandWithoutFocusDoesNotFocus")]
     [InlineData("side-rail.behavior.mjs", "expandWithoutScrollDoesNotScroll")]
     [InlineData("side-rail.behavior.mjs", "recordDetailUrlHandle")]
-    [InlineData("side-rail.behavior.mjs", "isRailModeFollowsLgBreakpoint")]
+    [InlineData("side-rail.behavior.mjs", "isRailModeFollowsTheStylesheet")]
     [InlineData("side-rail.behavior.mjs", "wideViewportOpensByDefault")]
     [InlineData("side-rail.behavior.mjs", "belowWideKeepsCollapsed")]
     [InlineData("side-rail.behavior.mjs", "wideDefaultThenUserCollapseStaysCollapsed")]

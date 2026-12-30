@@ -898,7 +898,7 @@ export function trackUnsaved(form, { excludeSelector } = {}) {
  * footer（選填）：頁尾合計列，儲存格內容陣列（字串或 Node），數量對齊 columns。
  * 全站表格密度統一 table-sm（列高目標 36px），自建表格一律改走這裡或 buildKeyValueTable。
  */
-export function renderTable(container, { columns, rows, empty, rowHref, rowDetail, onRowExpand, onRowToggle, sort, onSort, stickyLastColumn, caption, footer, rowKey, expandedKeys }) {
+export function renderTable(container, { columns, rows, empty, rowHref, rowDetail, onRowExpand, onRowToggle, sort, onSort, stickyLastColumn, caption, footer, rowKey, expandedKeys, caretColumn = 0 }) {
     if (!rows || rows.length === 0) {
         renderEmpty(container, empty);
         return;
@@ -971,10 +971,10 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
                 if (fullText && !href) td.title = fullText;
             }
 
-            // 展開箭頭放在首欄最前面，作為「這列可展開」的視覺提示。
+            // 展開箭頭放在首欄（caretColumn 指定時放那一欄，例如前面另有勾選欄）最前面，作為「這列可展開」的視覺提示。
             // 以 flex 排版包裹箭頭與內容，確保箭頭與第一行內容同列、對齊頂端——
             // 內容是 block 元素（如 issueCell／issueGroupCell）時，箭頭原本會被擠成獨佔一行
-            if (expandable && index === 0) {
+            if (expandable && index === caretColumn) {
                 const wrap = document.createElement('div');
                 wrap.className = 'lf-row-expand-cell';
 

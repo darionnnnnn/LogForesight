@@ -27,6 +27,8 @@ public sealed class RecordDetailRailBehaviorTests
     [InlineData("record-detail-rail.behavior.mjs", "summaryShowsOverdueSuffixAndLogCount")]
     [InlineData("record-detail-rail.behavior.mjs", "expandForSelectionRules")]
     [InlineData("record-detail-rail.behavior.mjs", "expandForSelectionKeepsAnchorInView")]
+    [InlineData("record-detail-rail.behavior.mjs", "expandForSelectionFollowsTheWholeTransition")]
+    [InlineData("record-detail-rail.behavior.mjs", "railModeComesFromTheStylesheetVariable")]
     [InlineData("record-detail-rail.behavior.mjs", "selectionCountShownInSummary")]
     [InlineData("record-detail-rail.behavior.mjs", "selectionPathsBothRefreshSummary")]
     [InlineData("record-detail-rail.behavior.mjs", "briefCopyUsesRenderedText")]
@@ -54,10 +56,18 @@ public sealed class RecordDetailRailBehaviorTests
         var css = SiteCss.Read().Replace("\r\n", "\n");
         Assert.Contains(".lf-side-rail,\n.lf-side-rail__collapse {\n    display: none;\n}", css);
         Assert.Contains("@media print {\n    .lf-side-rail,\n    .lf-side-rail__collapse {\n        display: none !important;\n    }", css);
-        // 展開才顯示收合鈕，且只在 >= lg 的區塊內
-        var wide = css.IndexOf("@media (min-width: 992px)", StringComparison.Ordinal);
+        // 展開才顯示收合鈕，且只在放得下兩欄的區塊內
+        var wide = css.IndexOf("@container lf-detail (width >= 60.5rem)", StringComparison.Ordinal);
         var shown = css.IndexOf(".lf-detail-layout--side-open .lf-side-rail__collapse {", StringComparison.Ordinal);
-        Assert.True(wide >= 0 && shown > wide, "收合鈕的顯示規則必須在 >= lg 媒體查詢之內");
+        Assert.True(wide >= 0 && shown > wide, "收合鈕的顯示規則必須在兩欄的 container query 之內");
+    }
+
+    /// <summary>紙上勾不了東西：列印不帶勾選欄。</summary>
+    [Fact]
+    public void 列印不印風險日的勾選欄()
+    {
+        var css = SiteCss.Read().Replace("\r\n", "\n");
+        Assert.Contains("@media print {\n    #detail-issues .lf-pick-cell { display: none; }", css);
     }
 
     [Fact]
@@ -79,6 +89,7 @@ public sealed class RecordDetailRailBehaviorTests
         Assert.Contains("else document.getElementById('record-layout')?.classList.add('lf-detail-layout--side-open');", js);
         // 單列與表頭全選兩條勾選路徑都要自動展開並更新摘要；傳入剛勾的勾選框，展開後捲回它原本的視窗位置
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(js, @"if \(check\.checked\) expandSideRailForSelection\(check\);").Count);
+        Assert.Contains("setupPickBar();\n", js.Replace("\r\n", "\n"));
         // 單選、全選、updateSideRail、篩選修剪四處
         Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(js, @"^\s+refreshRailSelectionSummary\(\);", System.Text.RegularExpressions.RegexOptions.Multiline).Count);
     }

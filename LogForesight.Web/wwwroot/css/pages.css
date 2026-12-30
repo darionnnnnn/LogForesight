@@ -914,25 +914,13 @@ a.lf-calendar__cell:focus-visible {
     min-width: 8rem;
 }
 
-/* 勾選併入「處理狀態」欄右上角（docs/FEEDBACK-4-PLAN.md §1）：取代原本獨立、
-   偏窄不好點的「選取」欄。checkbox 絕對定位在右上角，內容（statusControl 的
-   輸出）保留原本的排版流；右側留白避免文字被壓到 checkbox 底下。 */
-.lf-status-cell__wrap {
-    position: relative;
-    padding-right: 1.75rem;
+/* 風險日的勾選欄：最左邊固定寬，和標題第一行對齊；展開內容的縮排跟著多一欄，和問題名稱對齊 */
+.table > :not(caption) > * > .lf-pick-cell {
+    width: 3rem;
+    vertical-align: top;
 }
 
-/* 加大點擊範圍：預設 checkbox 尺寸太小，2000 台規模下逐列勾選是高頻操作，
-   ~1.75rem 見方的可點區域比預設瀏覽器尺寸（約 1rem）好點得多 */
-.lf-status-cell__checkbox {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: max(1.25rem, 24px);
-    height: max(1.25rem, 24px);
-    margin: 0;
-    cursor: pointer;
-}
+.lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent: calc(3rem + var(--lf-space-3) + 1.4 * var(--lf-font-size-base)); }
 
 /* ── 「問題」欄的判斷層（docs/DESIGN-SYSTEM.md §8.5，record-detail.js issueCell）──────
    嚴重度＋標題 → 白話說明 → 一行次要資訊 → 狀態徽章 → 帳號／來源摘要 → 原始訊息；
@@ -1022,15 +1010,17 @@ a.lf-calendar__cell:focus-visible {
 .lf-source-obs__list > li + li { margin-top: var(--lf-space-2); }
 
 
-/* 處理狀態欄表頭的全選：與逐列勾選同尺寸，點擊區至少 24×24 */
-.lf-status-cell .form-check-input {
+/* 勾選欄的方框（表頭全選與逐列同尺寸，點擊區至少 24×24） */
+.lf-pick-cell .form-check-input {
     width: max(1.25rem, 24px);
     height: max(1.25rem, 24px);
     margin: 0;
+    cursor: pointer;
 }
 
 /* 列印：紙上沒有「點了展開」，佐證層一律印出（內容一字不減）；收合區見 layout.css 的 .lf-disclosure-target */
 @media print {
+    #detail-issues .lf-pick-cell { display: none; }
     #detail-issues tr.lf-row-detail.d-none { display: table-row !important; }
     /* 印出末列明細後，「看得到的末列」是它而不是主列：主列補回分界、末列明細不留底線 */
     #detail-issues .table > tbody > tr:has(+ tr.lf-row-detail.d-none:last-child) > :is(td, th) {

@@ -138,22 +138,25 @@ const cases = {
         rail.expand('handling', { focus: false, scroll: false });
         assert.equal(scrolled.length, 0);
     },
-    // 斷點只在側軌模組一處：與樣式表的 lg 斷點同值（992px），頁面層一律問 rail.isRailMode()
-    isRailModeFollowsLgBreakpoint() {
-        const queries = [];
-        const original = globalThis.window.matchMedia;
+    // 「是不是兩欄」的寬度只寫在樣式表：側軌讀它設的 --lf-side-mode，不問視窗寬度
+    isRailModeFollowsTheStylesheet() {
+        const original = globalThis.getComputedStyle;
         try {
-            globalThis.window.matchMedia = q => { queries.push(q); return { matches: true }; };
-            const { rail } = build();
-            queries.length = 0;   // 建立時另會問一次寬螢幕預設展開，這裡只驗 isRailMode 問的斷點
+            let mode = 'rail';
+            const asked = [];
+            globalThis.getComputedStyle = el => ({ getPropertyValue: name => { asked.push([el, name]); return mode; } });
+            const { layout, rail } = build();
+            asked.length = 0;
             assert.equal(rail.isRailMode(), true);
-            assert.deepEqual(queries, ['(min-width: 992px)']);
-            globalThis.window.matchMedia = () => ({ matches: false });
+            assert.deepEqual(asked, [[layout, '--lf-side-mode']]);
+            mode = ' rail ';
+            assert.equal(rail.isRailMode(), true);
+            mode = '';
             assert.equal(rail.isRailMode(), false);
-            globalThis.window.matchMedia = undefined;
+            globalThis.getComputedStyle = undefined;
             assert.equal(rail.isRailMode(), false);
         } finally {
-            globalThis.window.matchMedia = original;
+            globalThis.getComputedStyle = original;
         }
     },
     wideViewportOpensByDefault() {
