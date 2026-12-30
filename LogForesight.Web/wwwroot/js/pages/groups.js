@@ -10,7 +10,7 @@ import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-g
 import { formatNumber, statusBadge } from '../core/format.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { compareText } from '../core/collation.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 const modal = new bootstrap.Modal(document.getElementById('group-modal'));
 const form = document.getElementById('group-form');
@@ -435,8 +435,10 @@ function updateHostAccessVisibility() {
 }
 
 document.getElementById('group-role').addEventListener('change', event => {
-    updateHostAccessVisibility();
-    syncDispatchPoolField(editing.kind, editing.group, event.target.value);
+    swap(document.getElementById('group-role-fields'), () => {
+        updateHostAccessVisibility();
+        syncDispatchPoolField(editing.kind, editing.group, event.target.value);
+    });
 });
 
 /** 「加入派工池」只出現在新增處理人（User 角色）群組時；既有群組在清單的「派工池」欄切換 */
@@ -564,8 +566,9 @@ document.querySelector('[data-new-host-group]').addEventListener('click', () => 
 
 const membersTabs = bindTabs(document.getElementById('members-tabs'), {
     onChange: name => {
-        reveal(document.getElementById('members-footer-current'), name === 'current');
-        reveal(document.getElementById('members-footer-add'), name === 'add');
+        // 兩組頁尾按鈕跟頁籤同時換，不各自淡入
+        document.getElementById('members-footer-current').classList.toggle('d-none', name !== 'current');
+        document.getElementById('members-footer-add').classList.toggle('d-none', name !== 'add');
     }
 });
 

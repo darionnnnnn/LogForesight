@@ -14,7 +14,7 @@ import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton, setProg
 import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
-import { reveal, scrollToElement } from '../core/motion.js';
+import { reveal, scrollToElement, swap } from '../core/motion.js';
 
 const stepsContainer = document.getElementById('setup-steps');
 let status = null;
@@ -98,39 +98,45 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
 
     const textDeclaration = declaration || CLOUD_AI_DECLARATION;
 
+    // 模型名稱與 Azure 兩欄互換，同一次換完
+    const showModelFields = model => swap(form.querySelector('#setup-ai-model-fields'), () => {
+        reveal(modelWrap, model);
+        reveal(azureDepWrap, !model);
+        reveal(azureVerWrap, !model);
+    });
+    const setHint = (el, text) => {
+        if (!el) return;
+        if (text) el.textContent = text;   // 收起時留著字：先清掉的話沒有東西可以收
+        reveal(el, Boolean(text));
+    };
+
     if (provider === 'OpenAi') {
-        if (providerHint) providerHint.textContent = textDeclaration;
+        setHint(providerHint, textDeclaration);
         reveal(baseUrlWrap, true);
         if (baseUrlLabel) baseUrlLabel.textContent = 'API 位址（選填）';
         if (baseUrlInput) baseUrlInput.placeholder = 'https://api.openai.com';
-        if (baseUrlHint) baseUrlHint.textContent = '留空使用官方端點，要走 proxy 才填。';
-        reveal(modelWrap, true);
+        setHint(baseUrlHint, '留空使用官方端點，要走 proxy 才填。');
         if (modelLabel) modelLabel.textContent = '模型名稱（必填）';
         if (modelInput) modelInput.placeholder = '例如 gpt-4o、gpt-4o-mini';
-        reveal(azureDepWrap, false);
-        reveal(azureVerWrap, false);
+        showModelFields(true);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（必填）';
     } else if (provider === 'AzureOpenAi') {
-        if (providerHint) providerHint.textContent = textDeclaration;
+        setHint(providerHint, textDeclaration);
         reveal(baseUrlWrap, true);
         if (baseUrlLabel) baseUrlLabel.textContent = '端點位址（Endpoint，必填）';
         if (baseUrlInput) baseUrlInput.placeholder = 'https://your-resource.openai.azure.com/';
-        if (baseUrlHint) baseUrlHint.textContent = '';
-        reveal(modelWrap, false);
-        reveal(azureDepWrap, true);
-        reveal(azureVerWrap, true);
+        setHint(baseUrlHint, '');
+        showModelFields(false);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（必填）';
     } else {
-        if (providerHint) providerHint.textContent = '';
+        setHint(providerHint, '');
         reveal(baseUrlWrap, true);
         if (baseUrlLabel) baseUrlLabel.textContent = 'API 位址';
         if (baseUrlInput) baseUrlInput.placeholder = '例如 http://localhost:8080';
-        if (baseUrlHint) baseUrlHint.textContent = '';
-        reveal(modelWrap, true);
+        setHint(baseUrlHint, '');
         if (modelLabel) modelLabel.textContent = '模型名稱';
         if (modelInput) modelInput.placeholder = 'local-model';
-        reveal(azureDepWrap, false);
-        reveal(azureVerWrap, false);
+        showModelFields(true);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（選填）';
     }
 

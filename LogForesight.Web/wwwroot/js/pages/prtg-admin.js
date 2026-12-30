@@ -8,7 +8,7 @@ import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { safeSession } from '../core/storage.js';
-import { fadeIn, flash, reveal, scrollToElement } from '../core/motion.js';
+import { fadeIn, flash, reveal, scrollToElement, swap } from '../core/motion.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 import { rangeProblem } from '../core/date-range.js';
 import {
@@ -662,18 +662,20 @@ function syncPrtgAuthFields() {
     const passwordFields = document.getElementById('prtg-auth-password-fields');
     const passhashFields = document.getElementById('prtg-auth-passhash-fields');
 
-    if (usernameField) {
-        reveal(usernameField, authMode !== 'token');
-    }
-    if (tokenFields) {
-        reveal(tokenFields, authMode === 'token');
-    }
-    if (passwordFields) {
-        reveal(passwordFields, authMode === 'password');
-    }
-    if (passhashFields) {
-        reveal(passhashFields, authMode === 'passhash');
-    }
+    swap(document.getElementById('prtg-auth-fields'), () => {
+        if (usernameField) {
+            reveal(usernameField, authMode !== 'token');
+        }
+        if (tokenFields) {
+            reveal(tokenFields, authMode === 'token');
+        }
+        if (passwordFields) {
+            reveal(passwordFields, authMode === 'password');
+        }
+        if (passhashFields) {
+            reveal(passhashFields, authMode === 'passhash');
+        }
+    });
 
     const clearHidden = (inputId, checkboxId) => {
         const input = document.getElementById(inputId);

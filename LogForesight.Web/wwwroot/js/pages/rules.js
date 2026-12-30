@@ -20,7 +20,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { reveal, scrollToElement } from '../core/motion.js';
+import { reveal, scrollToElement, swap } from '../core/motion.js';
 import { submitSuppression, findActive, existingSuppressionText } from '../core/suppression-post.js';
 import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { attachRuleDraft } from './rule-draft.js';
@@ -437,10 +437,12 @@ function applyPrtgSensorCategoryLock() {
     select.disabled = isSilent || isDiskTrend;
     if (isTrend) select.disabled = true;
 
-    reveal(document.getElementById('rule-prtg-disk-trend-fields'), isDiskTrend);
-    reveal(document.getElementById('rule-prtg-value-trend-fields'), isTrend);
-    reveal(document.getElementById('rule-prtg-trend-preview-container'), isAnyTrend);
-    reveal(document.getElementById('rule-match-prtg-threshold'), !isAnyTrend);
+    swap(document.getElementById('rule-prtg-condition-box'), () => {
+        reveal(document.getElementById('rule-prtg-disk-trend-fields'), isDiskTrend);
+        reveal(document.getElementById('rule-prtg-value-trend-fields'), isTrend);
+        reveal(document.getElementById('rule-prtg-trend-preview-container'), isAnyTrend);
+        reveal(document.getElementById('rule-match-prtg-threshold'), !isAnyTrend);
+    });
 
     const targetUnit = document.getElementById('rule-prtg-vtrend-target-unit');
     if (targetUnit) {
@@ -1511,9 +1513,11 @@ const DEFAULT_SITE_SUPPRESSION_DAYS = 30;
 /** 範圍下拉切換時，只顯示對應的目標欄位——三選一，其餘兩個連同其必填語意一起隱藏 */
 function updateSuppressScopeVisibility() {
     const scope = document.getElementById('suppress-scope').value;
-    reveal(document.getElementById('suppress-host-wrap'), scope === 'Host');
-    reveal(document.getElementById('suppress-group-wrap'), scope === 'Group');
-    reveal(document.getElementById('suppress-site-wrap'), scope === 'Site');
+    swap(document.getElementById('suppress-target'), () => {
+        reveal(document.getElementById('suppress-host-wrap'), scope === 'Host');
+        reveal(document.getElementById('suppress-group-wrap'), scope === 'Group');
+        reveal(document.getElementById('suppress-site-wrap'), scope === 'Site');
+    });
 
     const daysInput = document.getElementById('suppress-days');
     if (scope === 'Site' && !daysInput.value) {

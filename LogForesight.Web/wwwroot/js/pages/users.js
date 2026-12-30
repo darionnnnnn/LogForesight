@@ -13,7 +13,7 @@ import { formatDateTime } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { askWorkOrderChoice } from './availability-choice.js';
 import { createUserGroupSummary } from '../core/user-group-summary.js';
-import { reveal, scrollToElement } from '../core/motion.js';
+import { reveal, scrollToElement, swap } from '../core/motion.js';
 import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 
 const listContainer = document.getElementById('user-list');
@@ -439,10 +439,12 @@ function setCreateMode(mode) {
     }
 
     const isBatch = mode === 'batch';
-    reveal(document.getElementById('user-account-single-group'), !isBatch);
-    reveal(document.getElementById('user-account-batch-group'), isBatch);
-    reveal(document.getElementById('user-display-name-group'), !isBatch);
-    reveal(document.getElementById('user-email-group'), !isBatch);
+    swap(document.getElementById('user-mode-fields'), () => {
+        reveal(document.getElementById('user-account-single-group'), !isBatch);
+        reveal(document.getElementById('user-account-batch-group'), isBatch);
+        reveal(document.getElementById('user-display-name-group'), !isBatch);
+        reveal(document.getElementById('user-email-group'), !isBatch);
+    });
 }
 
 for (const button of document.querySelectorAll('#user-mode-toggle button')) {

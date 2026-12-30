@@ -12,7 +12,7 @@ import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 let scanPicker = null;
 let discoverableSentinels = [];
@@ -442,9 +442,11 @@ function wizardNote(text) {
 }
 
 function renderWizardPane() {
-    reveal(document.getElementById('wizard-pane-subnets'), wizardPane === 'subnets');
-    reveal(document.getElementById('wizard-pane-groups'), wizardPane === 'groups');
-    reveal(wizardDonePane, wizardPane === 'done');
+    swap(document.getElementById('wizard-panes'), () => {
+        reveal(document.getElementById('wizard-pane-subnets'), wizardPane === 'subnets');
+        reveal(document.getElementById('wizard-pane-groups'), wizardPane === 'groups');
+        reveal(wizardDonePane, wizardPane === 'done');
+    });
 
     wizardBackButton.classList.toggle('d-none', wizardPane !== 'groups');
     document.getElementById('wizard-cancel').classList.toggle('d-none', wizardPane === 'done');
@@ -512,8 +514,11 @@ function wizardAdvanceToGroups() {
     }
     wizardPane = 'groups';
     assignReady = false;
-    renderWizardPane();
-    guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment);
+    // 換步驟和換上「載入中」要在同一次量高度裡，否則量到的是還沒換完的樣子
+    swap(document.getElementById('wizard-panes'), () => {
+        renderWizardPane();
+        guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment);
+    });
 }
 
 async function wizardSubmitImport() {
@@ -745,7 +750,12 @@ async function renderGroupAssignment() {
     // 授權矩陣一次帶回主機群組與「要靠授權才看得到主機」的使用者群組
     const access = await loadAccess().catch(error => { if (scan === wizardScan) throw error; });
     if (scan !== wizardScan) return;   // 等待期間精靈已重開或重新掃描：不論成敗，這份結果都不屬於現在的畫面
-    const { hostGroups, userGroups } = access;
+    // 清單晚到：外框跟著平順長高
+    swap(document.getElementById('wizard-panes'), () => fillGroupAssignment(access, selected));
+}
+
+function fillGroupAssignment({ hostGroups, userGroups }, selected) {
+    const container = document.getElementById('wizard-group-assign');
     if (!accessRendered) renderAccessChecks(userGroups);
     accessRendered = true;
     container.replaceChildren();

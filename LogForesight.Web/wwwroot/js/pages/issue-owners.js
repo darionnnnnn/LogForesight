@@ -17,7 +17,7 @@ import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-g
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { guardHideSummary } from './issue-hide-summary.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 const listContainer = document.getElementById('issue-owner-list');
 const hideSummaryContainer = document.getElementById('issue-hide-summary');
@@ -378,7 +378,7 @@ function renderConclusionSection(rule) {
 }
 
 function syncConclusionFieldsVisibility() {
-    reveal(conclusionFields, conclusionStatus.value);
+    swap(document.getElementById('issue-owner-conclusion-box'), () => reveal(conclusionFields, conclusionStatus.value));
 }
 
 conclusionStatus.addEventListener('change', syncConclusionFieldsVisibility);
@@ -507,8 +507,10 @@ function renderPicker(rule) {
 manualToggle.addEventListener('click', () => setManualMode(true));
 
 function setManualMode(manual) {
-    reveal(pickerField, !manual);
-    reveal(manualField, manual);
+    swap(document.getElementById('issue-owner-issue-fields'), () => {
+        reveal(pickerField, !manual);
+        reveal(manualField, manual);
+    });
     if (manual) {
         document.getElementById('issue-owner-source').focus();
     }

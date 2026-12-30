@@ -69,7 +69,7 @@ function load({ pages, previewResult = null, failPages = new Set(), delays = {} 
         renderPagination: (container, opts) => spy.pagers.set(container, opts),
         formatNumber: n => String(n),
         statusBadge: (text) => { const n = dom.newElement('span'); n.textContent = text; return n; },
-        reveal: motion.reveal,
+        reveal: motion.reveal, swap: motion.swap,
         compareText: (a, b) => String(a).localeCompare(String(b)),
         roleText: (cls, text) => { const n = dom.newElement('span'); n.textContent = text; return n; },
         statusNote: (type, text) => { const n = dom.newElement('div'); n.textContent = text; return n; }

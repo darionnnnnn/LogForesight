@@ -16,7 +16,7 @@ import { statusNote, roleText } from '../core/elements.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { scrollToElement } from '../core/motion.js';
+import { scrollToElement, reveal } from '../core/motion.js';
 import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { compareText } from '../core/collation.js';
 
@@ -972,13 +972,12 @@ function updateReplaceWarning() {
     const warning = document.getElementById('batch-groups-replace-warning');
 
     if (mode !== 'replace' || selectedIds('batch-groups-checks').length > 0) {
-        warning.classList.add('d-none');
-        warning.replaceChildren();
+        reveal(warning, false);   // 字留著才有東西可以收，下次出現時會換掉
         return;
     }
 
     warning.replaceChildren(statusNote('error', `${batchTargets.length} 台將變成未分組，一般使用者會看不到。`));
-    warning.classList.remove('d-none');
+    reveal(warning, true);
 }
 
 document.querySelectorAll('input[name="batch-groups-mode"]').forEach(el =>

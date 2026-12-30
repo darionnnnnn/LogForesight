@@ -69,6 +69,21 @@ function setup({ reduce = false } = {}) {
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+/** 一個外框裡兩組互換的欄位；外框高度依目前看得到哪一組而定 */
+async function swapBox(options) {
+    const { el: box } = setup(options);
+    const { reveal, swap } = await load();
+    globalThis.innerHeight = 900;
+    const first = document.createElement('div'), second = document.createElement('div');
+    second.className = 'd-none';
+    box.append(first, second);
+    box.checkVisibility = () => true;
+    box.getBoundingClientRect = () => ({ top: 0, height: second.classList.contains('d-none') ? 100 : 300 });
+    const show = which => swap(box, () => { reveal(first, which === first); reveal(second, which === second); });
+    const height = () => [box.style.getPropertyValue('--lf-resize-from'), box.style.getPropertyValue('--lf-resize-to')];
+    return { box, first, second, show, height, swap, reveal };
+}
+
 const cases = {
     async scrollFollowsMotionPreference() {
         const { scrollToElement, scrollToTop } = await load();
@@ -166,6 +181,81 @@ const cases = {
         runs.forEach(done => done());
         await tick();
         assert.equal(el.className, 'd-none');
+    },
+
+    // 換一組欄位：兩組一次到位、不各自收放，新出現的淡入，只有外框的高度有過程
+    async swapRevealsAtOnce() {
+        const { box, first, second, show, height } = await swapBox();
+        act();
+        show(second);
+        assert.equal(first.className, 'd-none', '舊的直接收掉，沒有過程');
+        assert.equal(second.classList.contains('d-none'), false);
+        assert.equal(second.classList.contains('lf-reveal'), false, '新的一次到位');
+        assert.equal(second.classList.contains('lf-enter'), true, '新的淡入');
+        assert.equal(box.classList.contains('lf-resize'), true);
+        assert.deepEqual(height(), ['100px', '300px']);
+    },
+
+    async swapHasNoTransitionWithReducedMotion() {
+        const { box, first, second, show } = await swapBox({ reduce: true });
+        act();
+        show(second);
+        assert.equal(first.className, 'd-none');
+        assert.equal(second.className, '', '不淡入、不掛過渡');
+        assert.equal(box.classList.contains('lf-resize'), false);
+    },
+
+    // 連續切換：最後一次說了算；上一段高度過程晚到的 cancel 不得拿掉新的那一段
+    async swapRepeatedlyKeepsLastState() {
+        const { box, first, second, show, height, swap, reveal } = await swapBox();
+        act();
+        show(second);
+        show(first);
+        assert.deepEqual(height(), ['300px', '100px']);
+        show(second);
+        assert.equal(first.classList.contains('d-none'), true);
+        assert.equal(second.classList.contains('d-none'), false);
+        box.getAnimations = () => [{ animationName: 'lf-resize', playState: 'running' }];
+        box.onanimationcancel({ target: box });
+        assert.equal(box.classList.contains('lf-resize'), true);
+        box.getAnimations = () => [];
+        box.onanimationend({ target: box });
+        assert.equal(box.classList.contains('lf-resize'), false);
+        // 包在另一次 swap 裡：併進外層，只做一段高度過程
+        swap(box, () => { show(first); assert.equal(box.classList.contains('lf-resize'), false, '裡層不自己做過程'); });
+        assert.equal(box.classList.contains('lf-resize'), true);
+        // swap 結束後的 reveal 照常有過程
+        reveal(first, false);
+        assert.equal(first.classList.contains('lf-reveal'), true);
+    },
+
+    // 規則視窗換監看條件：三組門檻欄位與預覽、旁邊的門檻值一次換完
+    async prtgRuleConditionSwapsAtOnce() {
+        const { el: box } = setup();
+        const { reveal, swap } = await load();
+        act();
+        globalThis.innerHeight = 900;
+        const nodes = {};
+        for (const id of ['rule-prtg-sensor-category', 'rule-prtg-code', 'rule-prtg-disk-trend-fields', 'rule-prtg-value-trend-fields',
+            'rule-prtg-trend-preview-container', 'rule-match-prtg-threshold']) {
+            const node = nodes[id] = document.createElement('div');
+            if (id.endsWith('-fields') || id.endsWith('-container')) node.className = 'd-none';
+            Object.defineProperty(node, 'parentElement', { configurable: true, value: { checkVisibility: () => true } });
+        }
+        nodes['rule-prtg-condition-box'] = box;
+        box.checkVisibility = () => true;
+        box.getBoundingClientRect = () => ({ top: 0, height: nodes['rule-prtg-disk-trend-fields'].classList.contains('d-none') ? 0 : 400 });
+        const apply = new Function('document', 'reveal', 'swap',
+            `${cut(['pages', 'rules.js'], 'function isTrendRuleCode(')}\n${cut(['pages', 'rules.js'], 'function applyPrtgSensorCategoryLock(')}\nreturn applyPrtgSensorCategoryLock;`)(
+            { getElementById: id => nodes[id] ?? null }, reveal, swap);
+        nodes['rule-prtg-code'].value = 'disk_free_trend';
+        apply();
+        for (const [id, hidden] of [['rule-prtg-disk-trend-fields', false], ['rule-prtg-value-trend-fields', true],
+            ['rule-prtg-trend-preview-container', false], ['rule-match-prtg-threshold', true]]) {
+            assert.equal(nodes[id].classList.contains('d-none'), hidden, id);
+            assert.equal(nodes[id].classList.contains('lf-reveal'), false, `${id} 不各自收放`);
+        }
+        assert.equal(box.classList.contains('lf-resize'), true, '只有外框做高度過程');
     },
 
     // 表格列沒有負責高度的那一層（不是 renderTable 建的）也要能展開

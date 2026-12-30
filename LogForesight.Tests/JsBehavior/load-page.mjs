@@ -109,7 +109,7 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         formatUserName: fn(format, 'export function formatUserName'),
         formatDateTime: value => String(value),
         createSeqGuard: fn(read('core', 'async-guards.js'), 'export function createSeqGuard'),
-        reveal: motion.reveal,
+        reveal: motion.reveal, swap: motion.swap,
         appUrl: path => path,
         compareText: (a, b) => String(a).localeCompare(String(b)),
         clearModalGuard: () => { env.cleared++; },

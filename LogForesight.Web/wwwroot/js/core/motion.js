@@ -4,6 +4,7 @@
  * 節奏與緩動只寫在 base.css 的 --lf-motion-*；這裡只負責「什麼時候動」：
  *   - scrollToElement／scrollToTop：捲到定點，減少動態時直接到位
  *   - reveal：使用者操作讓某一塊出現或消失；transitionsDone：等它的過程跑完
+ *   - swap：同一個位置換一組內容，一次換完、只有外框的高度有過程
  *   - fadeIn：剛換上的內容淡入
  *   - flash：指出剛才定位到、或剛被改動的那一塊
  */
@@ -64,7 +65,8 @@ const turns = new WeakMap();
  */
 export function reveal(target, show, { ready = null, instant = false } = {}) {
     if (!target) return;
-    if (instant) {
+    if (swapping && show && target.classList.contains('d-none')) swapping.push(target);
+    if (instant || swapping) {
         waiting.delete(target);
         turns.set(target, {});
         target.classList.remove(REVEAL_CLASS, CAPPED_CLASS);
@@ -86,6 +88,33 @@ export function reveal(target, show, { ready = null, instant = false } = {}) {
     if (!moves) target.classList.toggle('d-none', !show);
     else if (show && ready) animateWhenReady(target, ready);
     else animate(target, show);
+}
+
+/** 進行中的 swap 裡新出現的區塊；不在 swap 裡是 null */
+let swapping = null;
+
+/**
+ * 同一處換一組內容（切模式、切頁籤、換步驟）：change 裡的 reveal 一次到位，新出現的淡入，
+ * 外框的高度從原本的平順變到新的。舊的慢慢收、新的慢慢長會讓兩組同時出現在畫面上，下面的欄位先撐開再彈回。
+ * container 是只包住會換的內容的一般區塊（class="lf-swap"）：過程要改它的高度，拿 flex、grid、.row 來當欄位會散開。
+ * 巢狀呼叫併進外層那一次——裡層自己做過程的話，外層量到的是還沒長完的高度。
+ */
+export function swap(container, change) {
+    if (swapping) return change();
+    const moves = userHasActed() && !prefersReducedMotion() && !!container && container.checkVisibility?.() !== false;
+    // 上一次的過程還沒跑完就又換：從畫面上現在的高度接著走；量完拿掉類別，change 之後量到的才是新內容的高度
+    const before = moves ? container.getBoundingClientRect().height : 0;
+    if (moves) container.classList.remove(RESIZE_CLASS);
+    const shown = swapping = [];
+    try {
+        return change();
+    } finally {
+        swapping = null;
+        if (moves) {
+            grow(container, before);
+            shown.forEach(fadeIn);
+        }
+    }
 }
 
 /** 內容還在路上的區塊：畫面上還藏著，開合狀態以呼叫端的 aria-expanded 為準 */
@@ -129,7 +158,11 @@ function grow(box, from) {
     box.style.setProperty('--lf-resize-from', `${start}px`);
     box.style.setProperty('--lf-resize-to', `${end}px`);
     box.classList.add(RESIZE_CLASS);
-    box.onanimationend = box.onanimationcancel = event => { if (event.target === box) box.classList.remove(RESIZE_CLASS); };
+    box.onanimationend = box.onanimationcancel = event => {
+        // 上一段被取代時的 cancel 事件晚一格才到：新的一段還在跑就不能把類別拿掉
+        if (event.target !== box || box.getAnimations?.().some(a => a.animationName === 'lf-resize' && a.playState !== 'finished')) return;
+        box.classList.remove(RESIZE_CLASS);
+    };
 }
 
 /** 實際做過程的那一塊：表格列本身不能過渡高度，展開列動的是儲存格裡負責高度的那一層 */

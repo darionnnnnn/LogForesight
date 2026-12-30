@@ -23,7 +23,7 @@ import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
 import { safeStorage } from './storage.js';
 import { createSeqGuard } from './async-guards.js';
-import { fadeIn, reveal, scrollToTop, userHasActed } from './motion.js';
+import { fadeIn, reveal, scrollToTop, swap, userHasActed } from './motion.js';
 import { compareText } from './collation.js';
 import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
 import { setFieldError, clearFieldError } from './field-errors.js';
@@ -309,6 +309,9 @@ export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
         if (btn.getAttribute('data-bs-target')) bootstrap.Tab.getOrCreateInstance(btn);
     }
 
+    // 視窗裡的頁籤換內容時視窗跟著變高：面板的外框做高度的過程。頁面上的頁籤直接換
+    const swapBox = tabsEl.closest?.('.modal') ? panels[0]?.parentElement : null;
+
     // 頁籤顯示後同步：面板顯示、面板的標籤指向目前頁籤、hash、頁面回呼
     const apply = (btn, { updateHash }) => {
         const name = btn.dataset.tab;
@@ -332,7 +335,8 @@ export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
     tabsEl.addEventListener('shown.bs.tab', event => {
         const btn = event.target;
         if (!btn?.dataset?.tab) return;
-        apply(btn, { updateHash: true });
+        if (swapBox) swap(swapBox, () => apply(btn, { updateHash: true }));
+        else apply(btn, { updateHash: true });
         if (userHasActed()) fadeIn(panelFor(btn.dataset.tab));
     });
 

@@ -1785,6 +1785,10 @@ summary > .form-check-input,
     column-gap: .75rem;
 }
 
+/* 匯入精靈換步驟時頁尾不動：「下一步」換成「完成匯入」不改寬，提示清掉時那一格不塌 */
+#wizard-primary { min-width: 7em; }
+#wizard-hint { min-height: 1.5em; }
+
 /* 提示框（淡底色＋語意文字色） */
 .lf-callout-warning {
     background-color: var(--lf-warning-soft);
@@ -2016,6 +2020,9 @@ summary > .form-check-input,
     .lf-reveal-hold > td > * {
         transition: none !important;
     }
+
+    /* swap 的外框：子元素的外距留在框內，高度過程的頭尾才和平常一樣高 */
+    .lf-swap { display: flow-root; }
 
     /* 展開後內容才到：高度由舊的平順長到新的 */
     .lf-resize { animation: lf-resize var(--lf-motion-mid) var(--lf-ease-move); }

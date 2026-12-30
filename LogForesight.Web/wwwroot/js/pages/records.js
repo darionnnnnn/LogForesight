@@ -33,7 +33,7 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { fadeIn, reveal, watchChanges } from '../core/motion.js';
+import { fadeIn, reveal, watchChanges, swap } from '../core/motion.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
@@ -1940,7 +1940,11 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         }
     });
     handlerSelectWrap.classList.add('mb-3');
-    form.appendChild(handlerSelectWrap);
+    // 兩種對象的欄位換在同一格
+    const targetWrap = document.createElement('div');
+    targetWrap.className = 'lf-swap';
+    targetWrap.appendChild(handlerSelectWrap);
+    form.appendChild(targetWrap);
 
     // 使用者群組：群組下拉＋分攤方式
     const groupWrap = document.createElement('div');
@@ -1983,7 +1987,7 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
     });
     splitWrap.append(splitLabel, splitSelect);
     groupWrap.append(groupSelect, splitWrap);
-    form.appendChild(groupWrap);
+    targetWrap.appendChild(groupWrap);
 
     function setMode(next) {
         if (assignMode === next) return;
@@ -1992,8 +1996,10 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         modeGroupBtn.classList.toggle('active', assignMode === 'group');
         modeUserBtn.setAttribute('aria-pressed', String(assignMode === 'single'));
         modeGroupBtn.setAttribute('aria-pressed', String(assignMode === 'group'));
-        reveal(handlerSelectWrap, assignMode === 'single');
-        reveal(groupWrap, assignMode === 'group');
+        swap(targetWrap, () => {
+            reveal(handlerSelectWrap, assignMode === 'single');
+            reveal(groupWrap, assignMode === 'group');
+        });
         currentPage = 1;
         requestPreview(1);
     }

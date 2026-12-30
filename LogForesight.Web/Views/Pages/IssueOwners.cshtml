@@ -36,6 +36,7 @@
             </div>
             <form id="issue-owner-form" novalidate>
                 <div class="modal-body">
+                    <div class="lf-swap" id="issue-owner-issue-fields">
                     <div class="mb-3" id="issue-owner-picker-field">
                         <label for="issue-owner-picker" class="form-label">問題</label>
                         <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
@@ -56,6 +57,7 @@
                             <label for="issue-owner-event-id" class="form-label">Event ID <span class="lf-required-mark" aria-hidden="true">*</span></label>
                             <input type="number" class="form-control" id="issue-owner-event-id" min="0" />
                         </div>
+                    </div>
                     </div>
                     <div class="mb-3" id="issue-owner-selected-summary"></div>
                     <div class="mb-3 d-none" id="issue-owner-existing" aria-live="polite"></div>
@@ -85,6 +87,7 @@
                                 <option value="false_positive">誤報</option>
                                 <option value="known_noise">已知雜訊</option>
                             </select>
+                            <div class="lf-swap" id="issue-owner-conclusion-box">
                             <div id="issue-owner-conclusion-fields" class="d-none">
                                 <textarea class="form-control form-control-sm mb-2" id="issue-owner-conclusion-note" aria-label="結論說明" rows="2"
                                           placeholder="原因（必填）——這是代全體下結論的操作，理由要留在紀錄裡。"></textarea>
@@ -94,6 +97,7 @@
                                         之後新出現的主機日也自動套用這個結論
                                     </label>
                                 </div>
+                            </div>
                             </div>
                         </div>
                     </div>

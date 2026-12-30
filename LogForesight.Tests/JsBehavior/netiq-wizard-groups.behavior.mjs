@@ -43,7 +43,8 @@ class El {
         const names = () => this.className.split(' ').filter(Boolean);
         return {
             contains: c => names().includes(c),
-            toggle: (c, on) => { this.className = [...names().filter(n => n !== c), ...(on ? [c] : [])].join(' '); }
+            toggle: (c, on) => { this.className = [...names().filter(n => n !== c), ...(on ? [c] : [])].join(' '); },
+            remove: (...gone) => { this.className = names().filter(n => !gone.includes(n)).join(' '); }
         };
     }
     get textContent() { return this._text + this.children.map(c => (typeof c === 'string' ? c : c.textContent)).join(''); }
@@ -114,7 +115,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         statusNote: (tone, text) => Object.assign(new El('div'), { tone, _text: text }),
         appUrl: p => `/sub${p}`,
         toast: (text, tone, _delay, options) => spy.toasts.push({ text, tone, ...(options?.link && { link: options.link.href }) }),
-        reveal: motion.reveal,
+        reveal: motion.reveal, swap: motion.swap,
         selectedWizardIps: () => selected,
         wizardScan: { token: 't', subnets: [subnet] },
         wizardPrimaryButton: primary, wizardBackButton: back, wizardTitle: new El('h5'), wizardHint: hint, wizardDonePane: el('done'),
@@ -133,7 +134,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         'let accessGroupNames = new Map(); let wizardPane, wizardServer, currentJobId = null;',
         line('let importing'), line('const isNewHost'), line('let accessRequest'), line('let assignReady'), line('const assignRows'), line('let accessRendered'),
         extract(ui, 'export async function guardLoad'), extract(ui, 'function retryNode'), extract(ui, 'export function withBusy('),
-        ...['function setImporting', 'async function openWizard', 'function renderWizardPane', 'function wizardAdvanceToGroups',
+        ...['function setImporting', 'async function openWizard', 'function renderWizardPane', 'function wizardAdvanceToGroups', 'function fillGroupAssignment',
             'function focusWizard', 'function wizardNote', 'function addedButUngrouped', 'function nextStepLink', 'function renderImportDone', 'async function wizardSubmitImport', 'function selectedAccessGroups',
             'async function grantImportedGroups', 'function loadAccess', 'async function renderGroupAssignment', 'function renderAccessChecks',
             'function clearAssignmentError', 'function markAssignmentError', 'function collectGroupAssignments', 'function wizardHostRow', 'function updateSubnetSelectionHint'].map(d => extract(src, d)),
