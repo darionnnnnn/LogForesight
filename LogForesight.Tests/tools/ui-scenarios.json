@@ -1015,6 +1015,26 @@
     ]
   },
   {
+    "name": "版面-展開區層次-處理人自己的頁",
+    "role": "ui-handler",
+    "path": "/handlers/3",
+    "widths": [
+      375,
+      768,
+      1280,
+      1920,
+      2560
+    ],
+    "steps": [
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst x = v => Math.round(v * 10) / 10;\nreturn (async () => {\n  let rows = [];\n  for (let i = 0; i < 80 && !rows.length; i++) { rows = [...document.querySelectorAll('.lf-content tbody tr.lf-row-expandable')].filter(vis); if (!rows.length) await wait(100); }\n  if (!rows.length) return '前提不成立：沒有可展開的列';\n  const row = rows.find(r => r.nextElementSibling?.nextElementSibling && r.nextElementSibling.querySelector('.lf-guidance__label')) || rows[0];\n  if (row.getAttribute('aria-expanded') !== 'true') row.click();\n  await wait(900);\n  for (let i = 0; i < 100 && row.nextElementSibling.querySelector('.lf-loading'); i++) await wait(50);\n  const bad = [];\n  const cell = row.querySelector('.lf-row-expand-cell__body');\n  const td = row.nextElementSibling.querySelector('.lf-row-detail__body');\n  if (!vis(cell)) bad.push('看不到展開箭頭與首欄內容');\n  const want = cell.getBoundingClientRect().left;\n  const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);\n  let n, first = null;\n  while ((n = walker.nextNode()) && !first) {\n    if (!n.textContent.trim() || !vis(n.parentElement) || n.parentElement.closest('.visually-hidden')) continue;\n    const r = document.createRange(); r.selectNodeContents(n); first = r.getClientRects()[0] || null;\n  }\n  if (!first) return '前提不成立：展開區沒有文字';\n  if (vis(cell) && Math.abs(first.left - want) > 1) bad.push('展開區第一段文字左緣 ' + x(first.left) + '，應為 ' + x(want));\n  // 每一塊內容的左緣都要對齊：頁面自己多加的內距在這裡抓\n  for (const kid of vis(cell) ? [...td.children].filter(vis) : []) {\n    const ks = getComputedStyle(kid), at = kid.getBoundingClientRect().left + parseFloat(ks.borderLeftWidth) + parseFloat(ks.paddingLeft);\n    if (Math.abs(at - want) > 1) bad.push('「' + kid.textContent.trim().replace(/\\s+/g, ' ').slice(0, 8) + '」那一塊左緣 ' + x(at) + '，應為 ' + x(want));\n  }\n  const wrap = row.closest('.lf-table-wrap'), w = wrap.getBoundingClientRect(), right = w.left + wrap.clientWidth;\n  for (const kid of [...td.children].filter(vis)) {\n    const over = kid.getBoundingClientRect().right - right;\n    // 右邊還有內容時容器右緣淡出 2rem，展開區的文字不得落在淡出範圍內\n    const fade = wrap.matches('.lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action)') ? 2 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0;\n    if (over + fade > 0.5) bad.push(fade ? '展開內容被右緣淡出蓋到 ' + x(over + fade) + 'px' : '展開內容超出可視右緣 ' + x(over) + 'px');\n  }\n  const cs = getComputedStyle(row.cells[0]);\n  const lineInside = parseFloat(cs.borderBottomWidth) > 0 && !/, 0\\)$|transparent/.test(cs.borderBottomColor);\n  if (lineInside) bad.push('問題列與它的展開區之間有線');\n  const pair = [row, ...rows].find(r => r.nextElementSibling?.nextElementSibling);\n  if (!pair) return '前提不成立：只有一列，量不到組與組之間的線';\n  if (parseFloat(getComputedStyle(pair.nextElementSibling.querySelector('.lf-row-detail__body')).borderBottomWidth) < 2) bad.push('組與組之間的線不夠重');\n  // 展開區自己的小標（巢狀表格裡的不算）要比主列名稱小；每一張表都量，不綁特定類別\n  const size = e => parseFloat(getComputedStyle(e).fontSize);\n  const name = cell.querySelector('.lf-issue-cell__title, .lf-text-title') || cell;\n  for (const label of [...td.querySelectorAll('.lf-guidance__label, .lf-text-label, .lf-text-title')].filter(e => vis(e) && e.closest('td') === td)) {\n    if (size(name) <= size(label)) bad.push('主列名稱 ' + size(name) + 'px，沒有大於展開區小標「' + label.textContent.trim().slice(0, 8) + '」' + size(label) + 'px');\n  }\n  return bad.length ? bad.join('；') : null;\n})();"
+      }
+    ]
+  },
+  {
     "name": "互動-處理人-回覆視窗",
     "role": "ui-handler",
     "path": "/work-orders/1",
@@ -11427,26 +11447,6 @@
         "width": 1280,
         "scale": "xxlarge"
       }
-    ],
-    "steps": [
-      {
-        "wait": 800
-      },
-      {
-        "evalAssert": "\nconst wait = ms => new Promise(r => setTimeout(r, ms));\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst x = v => Math.round(v * 10) / 10;\nreturn (async () => {\n  let rows = [];\n  for (let i = 0; i < 80 && !rows.length; i++) { rows = [...document.querySelectorAll('.lf-content tbody tr.lf-row-expandable')].filter(vis); if (!rows.length) await wait(100); }\n  if (!rows.length) return '前提不成立：沒有可展開的列';\n  const row = rows.find(r => r.nextElementSibling?.nextElementSibling && r.nextElementSibling.querySelector('.lf-guidance__label')) || rows[0];\n  if (row.getAttribute('aria-expanded') !== 'true') row.click();\n  await wait(900);\n  for (let i = 0; i < 100 && row.nextElementSibling.querySelector('.lf-loading'); i++) await wait(50);\n  const bad = [];\n  const cell = row.querySelector('.lf-row-expand-cell__body');\n  const td = row.nextElementSibling.querySelector('.lf-row-detail__body');\n  if (!vis(cell)) bad.push('看不到展開箭頭與首欄內容');\n  const want = cell.getBoundingClientRect().left;\n  const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);\n  let n, first = null;\n  while ((n = walker.nextNode()) && !first) {\n    if (!n.textContent.trim() || !vis(n.parentElement) || n.parentElement.closest('.visually-hidden')) continue;\n    const r = document.createRange(); r.selectNodeContents(n); first = r.getClientRects()[0] || null;\n  }\n  if (!first) return '前提不成立：展開區沒有文字';\n  if (vis(cell) && Math.abs(first.left - want) > 1) bad.push('展開區第一段文字左緣 ' + x(first.left) + '，應為 ' + x(want));\n  // 每一塊內容的左緣都要對齊：頁面自己多加的內距在這裡抓\n  for (const kid of vis(cell) ? [...td.children].filter(vis) : []) {\n    const ks = getComputedStyle(kid), at = kid.getBoundingClientRect().left + parseFloat(ks.borderLeftWidth) + parseFloat(ks.paddingLeft);\n    if (Math.abs(at - want) > 1) bad.push('「' + kid.textContent.trim().replace(/\\s+/g, ' ').slice(0, 8) + '」那一塊左緣 ' + x(at) + '，應為 ' + x(want));\n  }\n  const wrap = row.closest('.lf-table-wrap'), w = wrap.getBoundingClientRect(), right = w.left + wrap.clientWidth;\n  for (const kid of [...td.children].filter(vis)) {\n    const over = kid.getBoundingClientRect().right - right;\n    // 右邊還有內容時容器右緣淡出 2rem，展開區的文字不得落在淡出範圍內\n    const fade = wrap.matches('.lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action)') ? 2 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0;\n    if (over + fade > 0.5) bad.push(fade ? '展開內容被右緣淡出蓋到 ' + x(over + fade) + 'px' : '展開內容超出可視右緣 ' + x(over) + 'px');\n  }\n  const cs = getComputedStyle(row.cells[0]);\n  const lineInside = parseFloat(cs.borderBottomWidth) > 0 && !/, 0\\)$|transparent/.test(cs.borderBottomColor);\n  if (lineInside) bad.push('問題列與它的展開區之間有線');\n  const pair = [row, ...rows].find(r => r.nextElementSibling?.nextElementSibling);\n  if (!pair) return '前提不成立：只有一列，量不到組與組之間的線';\n  if (parseFloat(getComputedStyle(pair.nextElementSibling.querySelector('.lf-row-detail__body')).borderBottomWidth) < 2) bad.push('組與組之間的線不夠重');\n  // 展開區自己的小標（巢狀表格裡的不算）要比主列名稱小；每一張表都量，不綁特定類別\n  const size = e => parseFloat(getComputedStyle(e).fontSize);\n  const name = cell.querySelector('.lf-issue-cell__title, .lf-text-title') || cell;\n  for (const label of [...td.querySelectorAll('.lf-guidance__label, .lf-text-label, .lf-text-title')].filter(e => vis(e) && e.closest('td') === td)) {\n    if (size(name) <= size(label)) bad.push('主列名稱 ' + size(name) + 'px，沒有大於展開區小標「' + label.textContent.trim().slice(0, 8) + '」' + size(label) + 'px');\n  }\n  return bad.length ? bad.join('；') : null;\n})();"
-      }
-    ]
-  },
-  {
-    "name": "版面-展開區層次-處理人自己的頁",
-    "role": "ui-handler",
-    "path": "/handlers/3",
-    "widths": [
-      375,
-      768,
-      1280,
-      1920,
-      2560
     ],
     "steps": [
       {
