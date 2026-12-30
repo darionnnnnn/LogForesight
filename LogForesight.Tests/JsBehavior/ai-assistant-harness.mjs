@@ -195,6 +195,7 @@ export async function openPage({ script = 'records', capabilities = [], title = 
         messageButton(text) { return buttonIn('lf-ai__messages', text); },
         button(text) { return find(n => n.tagName === 'BUTTON' && textOf(n).trim() === text); },
         open() { if (!this.isOpen) this.toggle.click(); },
+        resizeWindow() { for (const h of windowListeners.resize ?? []) h(); },
         /** 按「上一頁」回到這一頁：瀏覽器原樣放回，記憶體裡還是離開當時的狀態 */
         async back() {
             timers = [];

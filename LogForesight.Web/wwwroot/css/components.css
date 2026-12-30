@@ -989,6 +989,8 @@ a.lf-badge:hover { text-decoration: underline; }
     resize: none;
 }
 
+.lf-ai__form > textarea.form-control.is-measuring { overflow-y: hidden; }
+
 .lf-ai__form > .btn { flex-shrink: 0; }
 
 /* 放大：靠右滿高、不加遮罩。寬度最多 48rem 且不超過畫面六成（字級調大時 rem 會跟著變大），窄於預設寬度時照預設。

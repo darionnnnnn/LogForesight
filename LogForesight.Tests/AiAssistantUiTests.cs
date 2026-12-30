@@ -101,6 +101,19 @@ public class AiAssistantUiTests
         Assert.DoesNotContain(pages.Concat(prompts), text => text.Contains("例如", StringComparison.Ordinal));
     }
 
+    /// <summary>頁面補的說明只有風險日詳情與交辦單有；沒有 placeholder 這個參數，寫了會被默默忽略</summary>
+    [Fact]
+    public void 只有風險日詳情與交辦單補一句說明()
+    {
+        var pages = Directory.GetFiles(Path.Combine(Root(), "LogForesight.Web", "wwwroot", "js", "pages"), "*.js")
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"registerAiPage\(\{.*?\}\);", RegexOptions.Singleline)
+                .Select(m => (Page: Path.GetFileName(file), Text: m.Value)))
+            .ToList();
+        Assert.Equal(new[] { "record-detail.js", "work-order-detail.js" },
+            pages.Where(p => p.Text.Contains("intro:", StringComparison.Ordinal)).Select(p => p.Page).Distinct().Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(pages, p => p.Text.Contains("placeholder:", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void 全螢幕斷點在程式與樣式一致()
     {
@@ -186,6 +199,10 @@ public class AiAssistantBehaviorTests
     [InlineData("findNothingUsableExplains")]
     [InlineData("wideSurvivesNavigationAndCloseBringsIconBack")]
     [InlineData("linkLeavingPageShrinks")]
+    [InlineData("backButtonShowsCurrentSize")]
+    [InlineData("linkOpenedElsewhereKeepsPanel")]
+    [InlineData("inputHeightFollowsWindowWidth")]
+    [InlineData("inputHeightIsMeasuredWithoutScrollbar")]
     [InlineData("keyboardFocusUnderWidePanelShrinks")]
     [InlineData("eachTabExplainsItself")]
     [InlineData("blankInputCannotSend")]

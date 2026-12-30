@@ -1152,6 +1152,33 @@ const cases = {
         assert.equal(wide(), false, '鍵盤走到面板底下就縮回');
     },
 
+    // 「上一頁」原樣放回舊頁：大小照後一頁最後的選擇，按鈕的字要跟著換
+    async backButtonShowsCurrentSize() {
+        const first = await openPage({ register: recordsPage() });
+        first.open();
+        for (const [press, wide, label] of [['放大', true, '縮小'], ['縮小', false, '放大']]) {
+            const second = await openPage({ register: recordsPage() });
+            second.button(press).click();
+            await first.back();
+            assert.equal(first.root.classList.contains('is-wide'), wide, `後一頁按了「${press}」`);
+            assert(first.button(label), `後一頁按了「${press}」，回來的按鈕要寫「${label}」`);
+        }
+    },
+
+    async linkOpenedElsewhereKeepsPanel() {
+        for (const narrow of [false, true]) {
+            const page = await openPage({ narrow, userId: narrow ? 8 : 7, register: recordsPage() });
+            page.open();
+            await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapters: [{ id: '05-handling', title: '處理' }] });
+            if (!narrow) page.button('放大').click();
+            for (const key of ['ctrlKey', 'metaKey', 'shiftKey']) {
+                page.links()[0].fire('click', { [key]: true });
+                assert.equal(page.isOpen, true, `${key}：這一頁沒有離開，不收起`);
+                assert.equal(page.root.classList.contains('is-wide'), !narrow, `${key}：也不縮回`);
+            }
+        }
+    },
+
     // ── 說明與輸入區 ─────────────────────────────────────────────────────
 
     async eachTabExplainsItself() {
@@ -1191,6 +1218,27 @@ const cases = {
         assert.equal(height(), '90px', '打字會長高');
         await page.ask('一\n二\n三');
         assert.equal(height(), '30px', '送出後恢復一行');
+    },
+
+    async inputHeightFollowsWindowWidth() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        let lines = 90;
+        Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get: () => lines });
+        type(page, '很長的一句');
+        lines = 150;   // 視窗縮窄，同樣的字多折了幾行
+        page.resizeWindow();
+        assert.equal(page.input.style['--lf-ai-input-height'], '150px');
+    },
+
+    // 佔寬度的捲軸：高度還是一行時量，多行內容會因捲軸變窄而多折一行
+    async inputHeightIsMeasuredWithoutScrollbar() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get() { return this.classList.contains('is-measuring') ? 58 : 82; } });
+        type(page, '剛好兩行的字');
+        assert.equal(page.input.style['--lf-ai-input-height'], '58px');
+        assert.equal(page.input.classList.contains('is-measuring'), false, '量完要拿掉，超過上限才捲得動');
     },
 
     async failedQuestionPutBackCanBeSentAgain() {

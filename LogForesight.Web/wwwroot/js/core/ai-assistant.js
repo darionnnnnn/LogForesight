@@ -151,6 +151,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.root.classList.toggle('is-open', shown);
         // 只記使用者的選擇；要不要照著顯示由樣式依寬度與開合決定，視窗縮窄不清掉它
         ui.root.classList.toggle('is-wide', !!state.wide);
+        drawWideButton();
         ui.root.classList.toggle('is-suspended', suspended);
         ui.panel.inert = !shown;
         ui.panel.setAttribute('aria-modal', String(covering));
@@ -172,7 +173,6 @@ function createShell(store, pageCode, capabilities, canFind) {
     /** 放大或縮小；閱讀位置交給瀏覽器的捲動錨定，這裡不捲動 */
     function setWide(wide) {
         state.wide = wide;
-        drawWideButton();
         applyVisibility();
         syncInput();   // 寬度變了，同樣的字佔的行數不同
         store.save();
@@ -180,9 +180,12 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     /** 輸入框的高度與「送出」能不能按都跟著內容走 */
     function syncInput() {
+        // 高度還是一行時，多行內容會長出捲軸；佔寬度的捲軸讓字多折一行，量到的高度就偏高
+        ui.input.classList.add('is-measuring');
         ui.input.style.setProperty('--lf-ai-input-height', 'auto');
         // 沒有版面時量到 0，留給樣式的一行高
         if (ui.input.scrollHeight) ui.input.style.setProperty('--lf-ai-input-height', `${ui.input.scrollHeight}px`);
+        ui.input.classList.remove('is-measuring');
         ui.send.disabled = !!state.pending || !ui.input.value.trim();
     }
 
@@ -539,7 +542,9 @@ function createShell(store, pageCode, capabilities, canFind) {
         const nodes = [];
         latestNode = null;
         // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到；放大的面板同樣要縮回
-        const onNavigate = () => {
+        const onNavigate = event => {
+            // 按著修飾鍵是開在新分頁或新視窗，這一頁沒有離開，面板不會擋到要看的結果
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (state.wide) setWide(false);
             if (media.matches) setOpen(false);
         };
@@ -633,6 +638,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         if (rect?.width && rect.left + rect.width / 2 > ui.panel.getBoundingClientRect().left) setWide(false);
     });
     media.addEventListener('change', applyVisibility);
+    window.addEventListener('resize', syncInput);   // 面板寬度跟著視窗變，同樣的字佔的行數不同
 
     // 彈出視窗會把焦點鎖在自己裡面，面板開著就搶焦點：視窗開著時收起，全部關掉後還原
     document.addEventListener('show.bs.modal', event => {
@@ -674,7 +680,6 @@ function createShell(store, pageCode, capabilities, canFind) {
         render();
     }
 
-    drawWideButton();
     resume();
     document.body.appendChild(ui.root);   // 狀態套好才掛上：原本開著就直接開著，不播動畫、不搶焦點
     scrollToLatest();                     // 掛上之後才有版面可以算位置
