@@ -4589,7 +4589,7 @@
         "wait": 600
       },
       {
-        "evalAssert": "const tables = [...document.querySelectorAll('#detail-issues .lf-table-aligned > .lf-table-wrap > table')].filter(t => t.getBoundingClientRect().width > 0);\nif (!tables.length) return innerWidth < 992 ? null : '找不到類別表';\nconst rem = parseFloat(getComputedStyle(document.documentElement).fontSize);\nfor (const t of tables) { const w = t.querySelector('thead th').getBoundingClientRect().width; if (innerWidth >= 992 && w < 16 * rem) return '問題欄只剩 ' + Math.round(w) + 'px'; }\nreturn null;"
+        "evalAssert": "const tables = [...document.querySelectorAll('#detail-issues .lf-table-aligned > .lf-table-wrap > table')].filter(t => t.getBoundingClientRect().width > 0);\nif (!tables.length) return innerWidth < 992 ? null : '找不到類別表';\nconst rem = parseFloat(getComputedStyle(document.documentElement).fontSize);\nfor (const t of tables) { const w = t.querySelector('thead th:not(.lf-pick-cell)').getBoundingClientRect().width; if (innerWidth >= 992 && w < 16 * rem) return '問題欄只剩 ' + Math.round(w) + 'px'; }\nreturn null;"
       }
     ]
   },
@@ -15650,6 +15650,140 @@
       },
       {
         "wait": 300
+      }
+    ]
+  },
+  {
+    "name": "動態版面-主機清除選取後焦點回到全選框",
+    "role": "ui-admin",
+    "path": "/admin/hosts",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "click": "main tbody .form-check-input"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const b = [...document.querySelectorAll('#btn-clear-selection')].find(x => x.checkVisibility() && x.textContent.trim() === '清除選取'); if (!b) return '沒有清除選取鈕'; b.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const a = document.activeElement; if (!a?.matches('main thead input[type=checkbox]')) return '清除後焦點不在全選框：' + (a?.tagName + '.' + a?.className); const n = document.querySelectorAll('main tbody input[type=checkbox]:checked').length; return n ? '清除後仍打勾的列：' + n : null;"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-權限異動清除選取後焦點回到全選框",
+    "role": "ui-admin",
+    "path": "/permission-changes",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "main tbody .form-check-input"
+      },
+      {
+        "click": "main tbody .form-check-input"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const b = [...document.querySelectorAll('#btn-clear-selection')].find(x => x.checkVisibility() && x.textContent.trim() === '清除選取'); if (!b) return '沒有清除選取鈕'; b.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const a = document.activeElement; if (!a?.matches('main thead input[type=checkbox]')) return '清除後焦點不在全選框：' + (a?.tagName + '.' + a?.className); const n = document.querySelectorAll('main tbody input[type=checkbox]:checked').length; return n ? '清除後仍打勾的列：' + n : null;"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-交辦總覽清除選取後焦點回到全選框",
+    "role": "ui-admin",
+    "path": "fixture:page.work-orders",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#wo-list tbody .form-check-input"
+      },
+      {
+        "click": "main tbody .form-check-input"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const b = [...document.querySelectorAll('#wo-bulk-bar button')].find(x => x.checkVisibility() && x.textContent.trim() === '清除選取'); if (!b) return '沒有清除選取鈕'; b.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const a = document.activeElement; if (!a?.matches('main thead input[type=checkbox]')) return '清除後焦點不在全選框：' + (a?.tagName + '.' + a?.className); const n = document.querySelectorAll('main tbody input[type=checkbox]:checked').length; return n ? '清除後仍打勾的列：' + n : null;"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-風險日用鍵盤收合面板後焦點回到側軌",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      1440
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": ".lf-side-rail__btn"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "document.querySelector('.lf-side-rail__btn').focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const b = document.querySelector('.lf-side-rail__collapse'); if (!b?.checkVisibility()) return '面板沒有展開'; b.focus(); return null;"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const a = document.activeElement; return a?.matches('.lf-side-rail__btn') ? null : '收合後焦點不在側軌按鈕：' + (a?.tagName + '.' + a?.className);"
       }
     ]
   }

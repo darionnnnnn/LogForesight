@@ -2237,6 +2237,8 @@ export async function confirmAndClearMute(rule) {
  */
 export function createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange }) {
     const selected = new Map();
+    /** key → 畫面上那一列的勾選框：清除時就地取消打勾，不必整張表重畫 */
+    const rowChecks = new Map();
     let headerCheckboxEl = null;
 
     if (bar.idleId) {
@@ -2279,6 +2281,7 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
         check.className = 'form-check-input';
         check.checked = selected.has(keyOf(item));
         check.title = labels.row;
+        rowChecks.set(keyOf(item), check);
 
         check.addEventListener('click', event => event.stopPropagation());
         check.addEventListener('change', () => {
@@ -2318,6 +2321,10 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
     function clear() {
         // 按「清除選取」後那顆鈕跟著收起，焦點交給全選框；篩選改變時的清除焦點在別處，不搶
         const inBar = !!document.getElementById(bar.barId)?.contains?.(document.activeElement);
+        for (const key of selected.keys()) {
+            const check = rowChecks.get(key);
+            if (check) check.checked = false;
+        }
         selected.clear();
         renderBar();
         sync();

@@ -1992,6 +1992,8 @@ summary > .form-check-input,
     justify-content: center;
     white-space: normal;
     text-align: center;
+    /* 左右內距收窄：最小格寬要放得下四個字的短標籤 */
+    padding-inline: .55rem;
 }
 
 .lf-form-actions {
@@ -2119,7 +2121,7 @@ div:where(.lf-disclosure-target) { display: flow-root; }
 /* 關閉前詢問期間只留詢問那一列（modal-guard.js）；頁面自己的頁尾不動，結束後原樣出現 */
 .lf-modal-asking .modal-footer:not(.lf-modal-guard) { display: none !important; }
 
-/* ── 疊在同一格（docs/DESIGN-SYSTEM.md §4）────────────────────────────────
+/* ── 疊在同一格（docs/DESIGN-SYSTEM.md §8.4）────────────────────────────────
    幾塊內容輪流出現時放在同一格，高度取最高的那一塊，換哪一塊下面都不動。
    看不到的那幾塊仍佔位置，但 Tab 走不到、報讀也讀不到（visibility）。 */
 .lf-stack { display: grid; }

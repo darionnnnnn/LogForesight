@@ -303,7 +303,7 @@ function updateSideRail(panelInfo) {
     // hash 的讀取與清除不看側軌在不在：案件授與檢視沒有側軌，#handling 一樣要清掉
     if (pendingHandlingHash) {
         pendingHandlingHash = false;
-        // < lg 右欄本來就展開，什麼都不做；只清 hash
+        // 放不下兩欄時右欄本來就展開，什麼都不做；只清 hash
         if (sideRail && sideRail.isRailMode()) {
             sideRail.expand('handling', { focus: false, scroll: true });
         }
@@ -670,7 +670,7 @@ function issueColumns(sectionIssues) {
     const statusColumn = {
         title: '處理狀態',
         className: 'lf-status-cell lf-col-w-md',
-        render: i => statusCell(i, sectionIssues)
+        render: i => statusCell(i)
     };
     const pickColumns = currentDetail.canHandle
         ? [{
@@ -694,7 +694,7 @@ function issueColumns(sectionIssues) {
  * 批次套用允許覆蓋任何問題的狀態（後端 SetIssueStatusBatch 不區分），
  * 前端沒理由把「不處理（預設）」「已知雜訊（自動）」擋在批次選取之外。
  */
-function statusCell(issue, sectionIssues) {
+function statusCell(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-status-cell__wrap';
 

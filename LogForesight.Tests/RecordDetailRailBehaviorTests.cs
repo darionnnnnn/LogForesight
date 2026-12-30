@@ -62,12 +62,25 @@ public sealed class RecordDetailRailBehaviorTests
         Assert.True(wide >= 0 && shown > wide, "收合鈕的顯示規則必須在兩欄的 container query 之內");
     }
 
+    /// <summary>按「收合」後焦點立刻交給直條：欄寬過程中藏它不能用會讓它失去焦點能力的寫法。</summary>
+    [Fact]
+    public void 欄寬過程中的直條仍能接焦點()
+    {
+        var rule = System.Text.RegularExpressions.Regex.Match(
+            SiteCss.Read(), @"\.lf-side-moving \.lf-side-rail \{([^}]*)\}");
+        Assert.True(rule.Success, "找不到欄寬過程中的直條規則");
+        Assert.DoesNotContain("display", rule.Groups[1].Value);
+        Assert.DoesNotContain("visibility", rule.Groups[1].Value);
+    }
+
     /// <summary>紙上勾不了東西：列印不帶勾選欄。</summary>
     [Fact]
     public void 列印不印風險日的勾選欄()
     {
         var css = SiteCss.Read().Replace("\r\n", "\n");
         Assert.Contains("@media print {\n    #detail-issues .lf-pick-cell { display: none; }", css);
+        // 沒有那一欄的紙上，展開內容的縮排也不加寬
+        Assert.Contains("@media screen {\n    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent:", css);
     }
 
     [Fact]

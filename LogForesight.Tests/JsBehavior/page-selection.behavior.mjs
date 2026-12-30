@@ -171,6 +171,18 @@ const cases = {
         selection.clear();
         assert.equal(focused, header);
     },
+    // 清除不重畫整張表：同一批勾選框就地取消打勾，表頭的全選框（焦點所在）留在原位
+    clearUnchecksRenderedRows() {
+        const { selection, setPage, selectAllCalls } = load();
+        setPage(items);
+        selection.selectAllHeaderCheckbox();
+        const row = selection.rowCheckboxCell(items[0]);
+        fire(row, 'change', true);
+        row.checked = true;
+        selection.clear();
+        assert.equal(row.checked, false);
+        assert.equal(selectAllCalls(), 0);
+    },
     clearFromElsewhereDoesNotStealFocus() {
         const { dom, selection, setPage } = load();
         setPage(items);

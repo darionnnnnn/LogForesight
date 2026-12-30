@@ -123,6 +123,15 @@ const cases = {
         assert.equal(checkOf(back, 2).checked, true);
         assert.equal(checkOf(back, 1).checked, false);
     },
+    redrawWithoutHostsLeavesOnlyTheNotice() {
+        const state = { excludedHostIds: new Set(), reopenHostIds: new Set() };
+        const container = dom.newElement('div');
+        renderWorkOrderHostTable(container, [host(1), host(2)], state, () => { });
+        renderWorkOrderHostTable(container, [], state, () => { });
+        renderWorkOrderHostTable(container, [], state, () => { });
+        assert.equal(container.children.length, 1);
+        assert.equal(container.textContent, '沒有受影響的主機');
+    },
     redrawKeepsFocusOnTheSameCheckbox() {
         const state = { excludedHostIds: new Set(), reopenHostIds: new Set() };
         const container = dom.newElement('div');

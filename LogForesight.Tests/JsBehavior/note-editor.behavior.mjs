@@ -202,19 +202,30 @@ const cases = {
         panelModule.refreshSelection();
         assert.deepEqual(activeTitles(panel), []);
     },
-    // 互斥欄位疊在同一格：任何狀態都只有一塊看得到，其餘帶 d-none（樣式讓它佔位置但 Tab 走不到）
+    // 互斥欄位疊在同一格：每個狀態看得到的正好是它自己那一塊，其餘帶 d-none（樣式讓它佔位置但 Tab 走不到）
     async 條件欄位疊在同一格且一次只有一塊看得到() {
         const selection = new Set(['issue-1']);
         const { panel } = await freshPanel(selection);
         const stack = panel.find(n => n.classList?.contains('lf-stack'));
         assert(stack, '找不到疊放的那一格');
-        const visible = () => stack.children.filter(c => !c.classList.contains('d-none'));
+        const hidden = n => n.classList.contains('d-none');
+        const nameOf = block => {
+            if (block.find(n => n.id === 'due-date')) return 'due-date';
+            if (block.find(n => n.id === 'observe-days')) return 'observe-days';
+            if (block.find(n => n.id === 'forget-noise')) return 'forget-noise';
+            const notes = block.children.filter(x => x.classList.contains('lf-hint') || x.dataset?.role === 'no-fix-note');
+            if (notes.length === 0) return 'empty-text';
+            // 後果說明與規則提示包在同一塊裡，那一塊本身不帶 d-none
+            return notes.some(x => x.dataset?.role === 'no-fix-note' && !hidden(x)) ? 'no-fix-note' : null;
+        };
+        const expected = {
+            open: 'forget-noise', in_progress: 'due-date', observing: 'observe-days', escalated: 'empty-text',
+            resolved: 'empty-text', wont_fix: 'no-fix-note', false_positive: 'no-fix-note', known_noise: 'no-fix-note'
+        };
         for (const chip of BATCH_CHIPS) {
             chipByTitle(panel, chip.text).dispatch('click');
-            const shown = visible();
-            // 誤報、不處理這類的後果說明包在同一塊裡，那一塊本身不帶 d-none
-            const fields = shown.filter(c => c.children.every(x => !x.classList?.contains('lf-hint') && x.dataset?.role !== 'no-fix-note'));
-            assert(fields.length <= 1, `${chip.value} 同時看得到 ${fields.length} 塊欄位`);
+            const shown = stack.children.filter(c => !hidden(c)).map(nameOf).filter(Boolean);
+            assert.deepEqual(shown, [expected[chip.value]], `${chip.value} 看得到的欄位`);
             assert(panel.find(n => n.id === 'due-date'), '欄位只是藏起來，不從面板拿掉');
         }
     },

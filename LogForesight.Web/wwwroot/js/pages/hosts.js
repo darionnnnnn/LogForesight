@@ -992,10 +992,7 @@ document.getElementById('btn-batch-owners').addEventListener('click', openBatchO
 document.getElementById('link-owner-csv').href = appUrl('/admin/imports');
 document.getElementById('btn-select-all-matching')
     .addEventListener('click', event => selectAllMatching(event.currentTarget));
-document.getElementById('btn-clear-selection').addEventListener('click', () => {
-    selection.clear();
-    render();
-});
+document.getElementById('btn-clear-selection').addEventListener('click', () => selection.clear());
 
 /**
  * 批次設定群組後的提示（第 81 輪批次 U，F17-3）：設定的目標群組裡，沒有任何派工池群組看得到的那幾個。

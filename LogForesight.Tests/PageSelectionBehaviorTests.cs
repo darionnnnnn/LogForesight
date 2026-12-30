@@ -29,6 +29,7 @@ public class PageSelectionBehaviorTests
     [InlineData("countIsAnnouncedAndReplacesIdleText")]
     [InlineData("clearFromTheBarReturnsFocusToHeader")]
     [InlineData("clearFromElsewhereDoesNotStealFocus")]
+    [InlineData("clearUnchecksRenderedRows")]
     public void 勾選工廠行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");
@@ -43,5 +44,19 @@ public class PageSelectionBehaviorTests
 
         Assert.True(r.ExitCode == 0, $"行為案例失敗：{caseName}{Environment.NewLine}{stdout}{stderr}");
         Assert.Contains($"PASS {caseName}", stdout);
+    }
+
+    /// <summary>清除選取後頁面不得再整張重畫：焦點剛放到表頭的全選框，重畫會把它移除。</summary>
+    [Fact]
+    public void 頁面清除選取後不重畫整張表()
+    {
+        var pages = Path.Combine(FindRepoRoot(), "LogForesight.Web", "wwwroot", "js", "pages");
+        var offenders = Directory.GetFiles(pages, "*.js")
+            .Where(f => System.Text.RegularExpressions.Regex.IsMatch(
+                File.ReadAllText(f), @"selection\.clear\(\);\s*render\w*\(\)"))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Assert.Empty(offenders);
     }
 }

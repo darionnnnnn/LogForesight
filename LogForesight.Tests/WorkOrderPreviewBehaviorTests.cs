@@ -22,6 +22,7 @@ public sealed class WorkOrderPreviewBehaviorTests
     [InlineData("work-order-preview.behavior.mjs", "selectionSurvivesPaging")]
     [InlineData("work-order-preview.behavior.mjs", "checkboxHasLabelAndAriaLabel")]
     [InlineData("work-order-preview.behavior.mjs", "redrawKeepsFocusOnTheSameCheckbox")]
+    [InlineData("work-order-preview.behavior.mjs", "redrawWithoutHostsLeavesOnlyTheNotice")]
     [InlineData("work-order-preview.behavior.mjs", "summaryShowsNoAccessWarning")]
     [InlineData("work-order-preview.behavior.mjs", "summaryShowsClosedSkips")]
     [InlineData("work-order-preview.behavior.mjs", "candidateBadgesAndOrder")]

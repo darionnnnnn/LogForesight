@@ -1326,10 +1326,7 @@ document.getElementById('btn-batch-authorize')
 document.getElementById('btn-batch-suspicious')
     ?.addEventListener('click', () => openBatchConfirmModal('suspicious'));
 document.getElementById('btn-clear-selection')
-    ?.addEventListener('click', () => {
-        selection.clear();
-        render();
-    });
+    ?.addEventListener('click', () => selection.clear());
 
 // 頁首：一句用途副標＋「為什麼要逐筆確認」說明（原 .lf-hint）
 renderPageHeader(document.getElementById('page-header'), {

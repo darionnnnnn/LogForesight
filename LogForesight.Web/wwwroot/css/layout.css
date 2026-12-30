@@ -1047,7 +1047,9 @@ body:has(> .lf-ai.is-wide.is-open) #lf-toast-container {
     .lf-detail-layout.lf-side-moving { transition: grid-template-columns var(--lf-motion-mid) var(--lf-ease-move); }
     .lf-detail-layout.lf-side-moving > .lf-detail-side { overflow-x: clip; }
     .lf-detail-layout.lf-side-moving .lf-detail-side .lf-detail-side__body { display: block; width: var(--lf-side-width); }
-    .lf-detail-layout.lf-side-moving .lf-side-rail { display: none; }
+    /* 直條在過程中看不見但不能 display:none：按「收合」後焦點立刻交給它。
+       高度 0 且不捲動，不推動下面固定寬的內容，聚焦也不會捲動頁面 */
+    .lf-detail-layout.lf-side-moving .lf-side-rail { height: 0; overflow: clip; }
 }
 
 /* ── 風險日「已勾選 N 個／去處理」──────────────────────────────────────────── */
@@ -1066,13 +1068,18 @@ body:has(> .lf-ai.is-wide.is-open) #lf-toast-container {
     border-top: 1px solid var(--lf-border);
 }
 
+/* 左側選單是直欄時只蓋內容區，不蓋住版本號與「登出」 */
+@media (min-width: 768px) {
+    .lf-pick-bar { left: var(--lf-sidebar-width); }
+}
+
 /* 用 Tab 往下走時，焦點不被底部這一列蓋住 */
 html.lf-has-pick-bar { scroll-padding-bottom: 4rem; }
 
 @media screen {
-    /* 右邊讓出詢問 AI 圓鈕；通知移到這一列上方 */
     /* 面板捲到底時，詢問 AI 圓鈕不蓋住「儲存」與「套用」 */
     body:has(> .lf-ai) .lf-detail-side__body { padding-bottom: calc(var(--lf-ai-size) + var(--lf-space-4)); }
+    /* 右邊讓出詢問 AI 圓鈕；通知移到這一列上方 */
     body:has(> .lf-ai) .lf-pick-bar { padding-right: calc(var(--lf-ai-size) + 2 * var(--lf-space-4)); }
     html.lf-has-pick-bar #lf-toast-container { margin-bottom: 4rem; }
     html.lf-has-pick-bar body:has(> .lf-ai) #lf-toast-container { margin-bottom: calc(var(--lf-ai-size) + 4rem); }

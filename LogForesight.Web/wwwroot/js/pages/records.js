@@ -1736,6 +1736,13 @@ export function workOrderHostStatusText(host) {
  * state 的兩個 Set 跨頁保存；任何勾選變動後呼叫 onChange（重新預覽）。
  */
 export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, reopenHostIds }, onChange) {
+    if (hosts.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'lf-text-meta py-2';
+        empty.textContent = '沒有受影響的主機';
+        container.replaceChildren(empty);
+        return;
+    }
     const isClosedRow = host => Boolean(host.closedReason);
     const ordinary = hosts.filter(h => !isClosedRow(h));
     const selectedCount = ordinary.filter(h => !excludedHostIds.has(h.hostId)).length;
@@ -2210,17 +2217,10 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
 
         // 主機清單
         hostSummary.textContent = `檢視受影響主機（${formatNumber(preview.totalHosts ?? 0)} 台）`;
-        if (preview.hosts && preview.hosts.length > 0) {
-            renderWorkOrderHostTable(hostList, preview.hosts, { excludedHostIds, reopenHostIds }, () => {
-                updateAutoAttachState();
-                requestPreview(currentPage);
-            });
-        } else {
-            const empty = document.createElement('div');
-            empty.className = 'lf-text-meta py-2';
-            empty.textContent = '沒有受影響的主機';
-            hostList.appendChild(empty);
-        }
+        renderWorkOrderHostTable(hostList, preview.hosts ?? [], { excludedHostIds, reopenHostIds }, () => {
+            updateAutoAttachState();
+            requestPreview(currentPage);
+        });
 
         const pageSize = preview.pageSize || 100;
         const totalPages = Math.ceil((preview.totalHosts || 0) / pageSize);

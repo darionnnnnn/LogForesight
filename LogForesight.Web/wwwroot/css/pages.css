@@ -916,11 +916,14 @@ a.lf-calendar__cell:focus-visible {
 
 /* 風險日的勾選欄：最左邊固定寬，和標題第一行對齊；展開內容的縮排跟著多一欄，和問題名稱對齊 */
 .table > :not(caption) > * > .lf-pick-cell {
-    width: 3rem;
+    width: 2.75rem;
     vertical-align: top;
 }
 
-.lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent: calc(3rem + var(--lf-space-3) + 1.4 * var(--lf-font-size-base)); }
+/* 紙上沒有勾選欄（見下方列印規則），縮排也不加寬 */
+@media screen {
+    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent: calc(2.75rem + var(--lf-space-3) + 1.4 * var(--lf-font-size-base)); }
+}
 
 /* ── 「問題」欄的判斷層（docs/DESIGN-SYSTEM.md §8.5，record-detail.js issueCell）──────
    嚴重度＋標題 → 白話說明 → 一行次要資訊 → 狀態徽章 → 帳號／來源摘要 → 原始訊息；

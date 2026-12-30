@@ -1,10 +1,10 @@
-/** 問題處理狀態目錄：值域對齊後端 IssueHandlingStatuses.All，畫面名稱、顏色、是否結案、說明欄規則只在這裡定義一次。 */
 /** 「無法處理」說明欄下面的那一行：標籤放不下這句話（會換行） */
 export const ESCALATED_NOTE_HINT = '管理者會看這段決定結案或改派。';
 
 /** 條件欄位那一格在沒有欄位可填時寫的字，不留一塊空白 */
 export const NO_CONDITION_FIELDS_TEXT = '需要日期或天數的狀態，欄位會出現在這裡。';
 
+/** 問題處理狀態目錄：值域對齊後端 IssueHandlingStatuses.All，畫面名稱、顏色、是否結案、說明欄規則只在這裡定義一次。 */
 export const HANDLING_STATUSES = [
     { value: 'open',           label: '未處理',               shortLabel: '未處理',   variant: 'danger',    closed: false, replyable: false, noteRequired: false, noteLabel: '說明（選填）' },
     { value: 'in_progress',    label: '處理中',               shortLabel: '處理中',   variant: 'primary',   closed: false, replyable: true,  noteRequired: false, noteLabel: '處理說明（選填）' },
