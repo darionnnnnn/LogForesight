@@ -890,6 +890,8 @@ function selectCheckbox(issue, sectionIssues) {
 
     // 底部那一列在 HTML 裡隔著整張表：鍵盤勾完按一次 Tab 就要到得了面板。樣式表只在這一列有勾選時才放進 Tab 順序
     const go = button('去處理', { variant: 'outline-primary', className: 'lf-pick-cell__go visually-hidden-focusable lf-no-print', onClick: goToHandling });
+    go.setAttribute('aria-label', '去處理已勾選的問題');
+    go.dataset.lfRowName = 'off';
     const cell = document.createDocumentFragment();
     cell.append(check, go);
     return cell;

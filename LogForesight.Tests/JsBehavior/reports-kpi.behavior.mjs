@@ -69,7 +69,7 @@ function baseData(overrides = {}) {
         comparisonLabel: '前 30 天',
         highRiskDaysDelta: -3,
         affectedHostsDelta: 1,
-        newIssueComparable: true,
+        previousIssuesComparable: true,
         kpi: { highRiskDays: 150, highRiskDaysPrevious: 153, affectedHosts: 12, affectedHostsPrevious: 11 },
         handling: { openCount: 17, inProgressCount: 38, resolvedCount: 143, overdueCount: 6, totalCount: 198 },
         trend: [{ highRisk: 150, mediumRisk: 48 }],
@@ -277,7 +277,7 @@ const cases = {
         assert.equal(r.text(rows[2], 'lf-report-list__name'), 'Security類問題（還沒有白話說明）');
     },
     問題清單_前面那段不可比時不標新出現() {
-        const r = makeLists({ issueRanking: [issueRow({ isNew: true })], rankedIssueCount: 1, newIssueComparable: false });
+        const r = makeLists({ issueRanking: [issueRow({ isNew: true })], rankedIssueCount: 1, previousIssuesComparable: false });
         assert.equal(r.text(r.rows('issue-wrapper')[0], 'lf-report-list__detail'), '');
     },
     清單_各最多五列_超過五筆才有看全部() {

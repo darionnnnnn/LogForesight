@@ -502,8 +502,7 @@ form.addEventListener('submit', async event => {
 
     const restore = withBusy(saveButton, '儲存中', modalElement);
     // 查詢期間還沒送出：關閉照常詢問，關掉就不送
-    const opened = holdOpening(modalElement);
-    opened.done();
+    const opened = holdOpening(modalElement, { sending: false });
     // 停用前先看名下進行中的交辦單（L12）：取消＝這次儲存不做
     const availabilityChoice = before?.active && !active
         ? await confirmBeforeAvailabilityChange(before, '停用', opened)

@@ -195,17 +195,18 @@ function printTitle(from, to) {
 
 /** 列印頁首的第二行：紙離開畫面後，要看得出這份報表是什麼時候、用什麼條件產生的 */
 function writePrintMeta() {
-    // 總覽沒載成功時手上可能是上一期的資料，不能拿它的日期充數
-    const data = views.overview.failed ? null : currentData;
+    // 總覽沒載成功時手上可能是上一期的資料，不能拿它的日期充數；還沒查過就不寫這一項
+    const { failed } = views.overview;
+    const data = failed ? null : currentData;
     const now = new Date();
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const slashed = date => date.replaceAll('-', '/');
     document.getElementById('print-meta').textContent = [
         `產製時間 ${slashed(toLocalDateString(now))} ${time}`,
-        `資料最後更新 ${!data ? '未能載入' : data.coverage?.dataThrough ? slashed(data.coverage.dataThrough) : '無資料'}`,
+        (failed || data) && `資料最後更新 ${!data ? '未能載入' : data.coverage?.dataThrough ? slashed(data.coverage.dataThrough) : '無資料'}`,
         `顯示範圍 ${SCOPE_LABEL[currentScope] ?? '全部'}`,
         `比較方式 ${(data?.comparisonMode ?? appliedView.compare) === 'yoy' ? '對比去年同期' : '對比前一期'}`
-    ].join('　');
+    ].filter(Boolean).join('　');
 }
 
 /** 依 scope 附加到下鑽 URL 的處理狀態條件——點進去的清單筆數與卡片數字對得上（§5） */
@@ -735,7 +736,7 @@ function renderIssueList(limit) {
     const rows = issues.map((issue, i) => {
         const title = titles[i];
         const needOfficial = !title || titles.filter(t => t === title).length > 1;
-        const isNew = issue.isNew && currentData.newIssueComparable;
+        const isNew = issue.isNew && currentData.previousIssuesComparable;
         return listRow({
             href: recordsUrl({
                 view: 'issue', source: issue.source, eventId: issue.eventId,

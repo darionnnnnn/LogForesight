@@ -61,7 +61,7 @@ public sealed class DashboardQuestionBriefer : PageQuestionBriefer
         NoteHiddenRisks(data, _settings);
 
         // 重點問題與主機排行的總數服務沒有提供，只寫「前 N 筆」
-        data.List("重點問題（分數高的在前）", dto.TopIssues.Select(IssueRow), null);
+        data.List("重點問題（分數高的在前）", dto.TopIssues.Select(i => IssueRow(i, previousComparable: true)), null);
         data.List("主機排行（高風險日多的在前）", dto.HostRanking.Select(HostRow), null);
         data.List("風險類型", dto.Categories.Select(c =>
             $"{IssueCategoryNames.Zh(c.Category)}：問題 {PageBriefData.Number(c.IssueTypeCount)} 種" +

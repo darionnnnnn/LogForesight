@@ -270,8 +270,7 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         hint.textContent = '';
         const modal = link.closest('.modal');
         const restore = withBusy(link, undefined, modal);
-        const sameOpening = modal ? holdOpening(modal) : null;
-        sameOpening?.done();   // 只是查上次的說明，還沒送出
+        const sameOpening = modal ? holdOpening(modal, { sending: false }) : null;
         let found = null;
         try {
             found = await api.get(`/api/handling/last-note?${new URLSearchParams({ issueKey: key })}`);

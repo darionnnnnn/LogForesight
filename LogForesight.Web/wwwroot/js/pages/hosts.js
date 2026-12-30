@@ -341,6 +341,8 @@ async function search() {
     if (!searchGuard.isCurrent(seq)) return;
     lastResult = result;
     currentPageHosts = lastResult.items;
+    // 「全選符合目前篩選」選到的只有編號：翻到那一頁就換成完整的主機，批次視窗才列得出來
+    for (const host of currentPageHosts) if (selectedHosts.has(host.hostId)) selectedHosts.set(host.hostId, host);
     render();
 }
 
@@ -896,7 +898,7 @@ function selectedIds(containerId) {
 
 /**
  * 三個批次視窗上方的名單，回傳全部勾選的主機。
- * 「全選符合條件的」選到別頁時手上只有編號，寫成「#36 未分組」是錯的：只報台數。
+ * 「全選符合條件的」選到別頁時手上只有編號，寫成「#36 未分組」是錯的：只報台數，寫在最上面（名單長的時候要捲到底才看得到最後一行）。
  */
 function renderBatchHosts(kind, infoOf) {
     const hosts = [...selectedHosts.values()].sort((a, b) => compareText(a.hostName, b.hostName));
@@ -914,7 +916,7 @@ function renderBatchHosts(kind, infoOf) {
         return row;
     }));
     if (seen.length < hosts.length) {
-        list.appendChild(roleText('lf-text-meta', `${seen.length > 0 ? '另外 ' : ''}${hosts.length - seen.length} 台在清單的其他頁，沒有逐台列出，一樣會套用。`));
+        list.prepend(roleText('lf-text-meta', `${seen.length > 0 ? `其中 ${hosts.length - seen.length} 台` : '這些主機'}沒有逐台列出，一樣會套用。`));
     }
     return hosts;
 }

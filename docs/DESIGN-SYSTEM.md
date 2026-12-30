@@ -204,7 +204,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - [ ] 1280 與 1920 截圖：畫面上最醒目的是風險訊號，不是按鈕或裝飾；寬螢幕沒有大片無意義空白
 - [ ] hover 只變色與陰影、不位移；prefers-reduced-motion 生效；列印樣式存活（佐證層與收合區印出）
 
-- 每個控制項都有可及名稱：說明鈕由 `helpIcon`／`initHelpPopovers` 補「說明：{標題或旁邊的欄位名}」，不逐一標記；輸入欄有可見標籤或 `aria-label`（placeholder 不算）；`renderTable` 列內的按鈕與勾選框名稱自動帶該列名稱，畫面文字不變（`ui-global-asserts.json` 每個情境檢查）。
+- 每個控制項都有可及名稱：說明鈕由 `helpIcon`／`initHelpPopovers` 補「說明：{標題或旁邊的欄位名}」，不逐一標記；輸入欄有可見標籤或 `aria-label`（placeholder 不算）；`renderTable` 列內的按鈕與勾選框名稱自動帶該列名稱，畫面文字不變；動作不是只針對那一列時（例：處理已勾選的全部）標 `data-lf-row-name="off"` 並自己寫好名稱（`ui-global-asserts.json` 每個情境檢查）。
 - 版面第一個可聚焦元素是「跳到主要內容」（取得焦點才出現），只移焦點、不改網址；未勾選的核取框／單選框框線用 `--lf-gray-500`（對白底 ≥3:1）。
 
 ## 6a. 視窗高度驅動的版面（詳見 docs/archive/FEEDBACK-10-PLAN.md §5）
@@ -276,7 +276,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   送出中（`holdOpening` 到 `done()` 之間）關閉不詢問、直接關，結果由通知告訴使用者；回應回來後照舊詢問。
 - 視窗的送出（靜態視窗與 `showDetailModal` 開的都是）要認得是哪一次開啟：送出前呼叫 `core/modal-guard.js` `holdOpening(視窗)` 取得 `same`，回應回來後（成功、失敗、斷線）呼叫 `same.done()`。
   要關視窗、把訊息寫進視窗、清掉「改過」之前先問 `same()`；視窗已經關掉或改開別的，就只更新清單與發通知，不改視窗內容、不換頁、不跳確認框。
-  回應之後才用到的值（目前這一筆、勾選、開啟時的原值）送出前先存成區域變數。只想記住是哪一次開啟、沒有送出時，取得後立刻 `done()`；
+  回應之後才用到的值（目前這一筆、勾選、開啟時的原值）送出前先存成區域變數。只想記住是哪一次開啟、沒有送出時（驗證、試算、載入）傳 `{ sending: false }`，不影響同一個視窗在途的儲存；
   送出前還要先查詢的也是這樣，每次查詢回來 `same()` 不成立就不送出，並以不自動消失的通知說明沒有送。
   `withBusy` 一律把視窗傳給第三個參數。掃描守門：`ModalGuardUiTests`。
 - 視窗裡的送出通知：成功一律寫出是哪一筆；失敗走 `reportSaveFailure(錯誤, same, 名稱)`（請求帶 `silent: true`，沒有填表單、或內容另有草稿保留的動作加 `{ form: false }`）。

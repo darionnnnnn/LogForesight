@@ -779,7 +779,8 @@ select[multiple] option:checked {
     padding: var(--lf-space-4) var(--lf-space-5);
 }
 
-.modal-title { font-size: var(--lf-font-size-lg); font-weight: 600; }
+/* 規則代號這類沒有斷點的長字也要能換行，不把關閉鈕推出畫面 */
+.modal-title { font-size: var(--lf-font-size-lg); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .modal-body { padding: var(--lf-space-5); }
 .modal-footer { border-top-color: var(--lf-border); padding: var(--lf-space-3) var(--lf-space-5); }
 

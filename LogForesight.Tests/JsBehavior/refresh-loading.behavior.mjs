@@ -319,7 +319,8 @@ const cases = {
     },
     // 全選選到別頁時手上只有編號：名單不得寫成「#2 未分組」，只報台數；三個批次視窗同一套
     async hostsBatchListCountsOtherPages() {
-        const env = hostsPage({ items: [{ hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: ['Bob'], ownerUserIds: [2] }] });
+        const items = [{ hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: ['Bob'], ownerUserIds: [2] }];
+        const env = hostsPage({ items });
         await env.ready;
         press(env, 'btn-select-all-matching');
         await settle();
@@ -329,9 +330,17 @@ const cases = {
             const text = env.el(`batch-${kind}-hosts`).textContent;
             assert.equal(env.el(`batch-${kind}-hosts-label`).textContent, '已勾選主機（2 台）');
             assert(text.includes('甲') && text.includes(info), `${kind}：看得到的主機要列出現況：${text}`);
-            assert(text.includes('另外 1 台在清單的其他頁'), `${kind}：其他頁的只報台數：${text}`);
+            assert(text.startsWith('其中 1 台沒有逐台列出'), `${kind}：只有編號的只報台數，寫在最上面：${text}`);
             assert(!text.includes('#2'), `${kind}：不得拿編號當主機名：${text}`);
         }
+        // 翻到那一台所在的頁：手上已經有完整資料，就要列出來
+        items.splice(0, 1, { hostId: 2, hostName: '乙', active: true, groupIds: [], groupNames: [], ownerNames: [], ownerUserIds: [] });
+        env.el('sentinel-filter').dispatch('change');
+        await settle();
+        env.click('btn-batch-groups');
+        const text = env.el('batch-groups-hosts').textContent;
+        assert(text.includes('甲') && text.includes('乙'), `翻過的頁都要列出：${text}`);
+        assert(!text.includes('沒有逐台列出'), text);
     },
     async permissionSelectAllWorksAfterFailedQuery() {
         let failing = false;

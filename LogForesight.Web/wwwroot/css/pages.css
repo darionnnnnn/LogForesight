@@ -660,11 +660,14 @@ a.lf-heat__cell--5 {
 
 /* 紙上不能橫向捲動：120 天按週有 18 段，欄頭轉直排、格子縮窄，全部排進紙寬 */
 @media print {
-    .lf-report-heat .table { font-size: var(--lf-font-size-xs); }
+    .lf-report-heat .table { font-size: min(var(--lf-font-size-xs), 15px); }   /* 紙寬固定：字級「最大」時再放大，最近幾天與合計就印不出來 */
     .lf-report-heat .table > :not(caption) > * > * { padding-inline: 1px; }
     .lf-report-heat .table > thead > tr > th.lf-heat__col {
+        font-size: inherit;
+        line-height: var(--lf-line-tight);   /* 直排時行高就是欄寬 */
         writing-mode: vertical-rl;
         text-align: right;   /* 直排時是靠下：貼著自己那一欄的數字 */
+        vertical-align: middle;   /* 直排時決定左右位置：對準數字的中心 */
     }
     .lf-heat__cell,
     .lf-heat__zero { min-width: 0; padding-inline: 0; }

@@ -93,6 +93,7 @@ function shortName(text) {
 /**
  * 表格列內的按鈕與勾選框每列同名，報讀分不出是哪一列：可及名稱補上該列名稱（畫面文字不變）。
  * 列名稱取前兩個有文字的格子（格內有 lf-text-title 就取它）；仍同名時再加列序。
+ * 動作不是只針對這一列的（例如處理已勾選的全部），標 `data-lf-row-name="off"` 並自己寫好名稱。
  */
 function nameRowControls(tbody) {
     const used = new Set();
@@ -103,6 +104,7 @@ function nameRowControls(tbody) {
         const parts = [...tr.children].map(cellName).filter(Boolean).slice(0, 2);
         const rowName = parts.join(' ');
         for (const control of rowControls(tr)) {
+            if (control.dataset?.lfRowName === 'off') continue;
             const base = control.getAttribute('aria-label') || shortName(control.textContent) || control.title || '選取';
             let name = !rowName || base.includes(parts[0]) ? base : `${base}（${rowName}）`;
             if (used.has(name)) name = `${base}（${rowName ? `${rowName}，` : ''}第 ${rowNumber} 列）`;

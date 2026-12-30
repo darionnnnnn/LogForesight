@@ -181,8 +181,7 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
     const testButton = document.getElementById('sentinel-test-connection');
     const sentinelElement = document.getElementById('sentinel-modal');
     const restore = withBusy(testButton, '測試中', sentinelElement);
-    const sameOpening = holdOpening(sentinelElement);
-    sameOpening.done();   // 只是測試，還沒送出：關閉要照常詢問
+    const sameOpening = holdOpening(sentinelElement, { sending: false });
     resultEl.replaceChildren();
 
     try {

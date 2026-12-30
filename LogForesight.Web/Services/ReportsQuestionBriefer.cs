@@ -94,7 +94,7 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         if (dto.IssueStatsPending) data.Note(dto.IssueStatsPendingHint ?? "問題統計整理中，數字可能不完整。");
         NoteHiddenRisks(data, _settings);
 
-        data.List("問題排行（分數高的在前）", dto.IssueRanking.Select(IssueRow), dto.RankedIssueCount);
+        data.List("問題排行（分數高的在前）", dto.IssueRanking.Select(i => IssueRow(i, dto.PreviousIssuesComparable)), dto.RankedIssueCount);
         data.List("主機排行（高風險日多的在前）", dto.HostRanking.Select(HostRow), dto.RankedHostCount);
         data.List("每日風險（新的在前）", dto.Trend.AsEnumerable().Reverse().Select(d =>
             $"{d.Date}：高風險 {PageBriefData.Number(d.HighRisk)}、中風險 {PageBriefData.Number(d.MediumRisk)}"), dto.Trend.Count, "天");

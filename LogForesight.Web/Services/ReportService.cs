@@ -274,9 +274,9 @@ public class ReportService
         var days = (to.Date - from.Date).Days + 1;
         // 「本期新出現」比的是前面等長的那一段（與比較模式無關）；那一段不完整或沒資料時，每個問題都會像新的
         var equalFrom = from.Date.AddDays(-days);
-        dto.NewIssueComparable = equalFrom >= retentionThreshold && !(firstData > equalFrom)
-            && dto.IssueRanking.Any(issue => issue.IsNew)
-            && !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData;
+        dto.PreviousIssuesComparable = equalFrom >= retentionThreshold && !(firstData > equalFrom) && dto.IssueRanking.Count > 0
+            // 有問題在那一段出現過就一定有資料，不必再查
+            && (dto.IssueRanking.Any(issue => !issue.IsNew) || !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData);
         var comparable = !dto.ComparisonNoData && !outOfRetention && !partiallyOutOfRetention && !partiallyNoData
             && !nothingVisible && !ReportVerdict.NoData(dto.Coverage.NoData, dto.Handling.TotalCount);
         if (comparable)
@@ -329,10 +329,12 @@ public class ReportService
         var schedule = _scheduleOptions?.Get();
         var expectedDay = ScheduleCalculator.ExpectedLastDataDay(DateTime.Now, schedule?.Enabled == true, schedule?.Windows ?? new List<ScheduleWindow>());
         var expectedLast = to.Date < expectedDay ? to.Date : expectedDay;
-        if (expectedLast < from.Date) return new ReportCoverageDto { NoData = true };   // 期間內還沒有任何一天應該有資料
+        var nothingDue = expectedLast < from.Date;   // 期間內還沒有任何一天應該有資料
 
-        var agg = _aggregates.AggregateReportCoverage(exclusion, from, expectedLast, activeIds);
+        // 最早一筆的日期不受期間限制，就算期間內還不該有資料也要知道：前期能不能比看的是它
+        var agg = _aggregates.AggregateReportCoverage(exclusion, from, nothingDue ? from.Date : expectedLast, activeIds);
         firstData = agg.FirstData?.Date;
+        if (nothingDue) return new ReportCoverageDto { NoData = true };
 
         return new ReportCoverageDto
         {

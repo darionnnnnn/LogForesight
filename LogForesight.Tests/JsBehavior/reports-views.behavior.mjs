@@ -723,7 +723,8 @@ const cases = {
         assert.match(run(data), /^產製時間 2026\/12\/30 \d\d:\d\d　資料最後更新 2026\/12\/28　顯示範圍 全部　比較方式 對比前一期$/);
         assert(run({ ...data, comparisonMode: 'yoy' }, { scope: 'open' }).endsWith('顯示範圍 未處理　比較方式 對比去年同期'));
         assert(run({ coverage: {} }).includes('資料最後更新 無資料'));
-        assert(run(null).includes('資料最後更新 未能載入'), '沒載成功和「那段期間沒有資料」要分得出來');
+        assert(run(null, { failed: true }).includes('資料最後更新 未能載入'), '沒載成功和「那段期間沒有資料」要分得出來');
+        assert.match(run(null), /^產製時間 \S+ \S+　顯示範圍 全部　比較方式 對比前一期$/, '總覽還沒查過（直接開別的視角列印）：不寫這一項，也不說成失敗');
         assert(run(data, { failed: true }).includes('資料最後更新 未能載入'), '總覽沒載成功時不拿上一期的日期充數');
     },
     手動改日期後沒有任何快捷期間是選中的() {

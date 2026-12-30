@@ -359,8 +359,8 @@ public class ReportSummaryDto
     /// <summary>出現過風險的主機台數的本期減前期；null 的意思同 <see cref="HighRiskDaysDelta"/></summary>
     public int? AffectedHostsDelta { get; set; }
 
-    /// <summary>前面等長的那一段資料可比（在保留期內、整段都已開始收資料），問題清單才能標「本期新出現」</summary>
-    public bool NewIssueComparable { get; set; }
+    /// <summary>前面等長的那一段資料可比（在保留期內、整段都已開始收資料），問題清單才能標「本期新出現」、備料才能寫前期台數</summary>
+    public bool PreviousIssuesComparable { get; set; }
 
     /// <summary>期間內高＋中風險日的處理彙總（docs/archive/HISTORY.md #6）——與儀表板待辦
     /// 同一套 HandlingHistoryQueryService.GetTodo 規則，供結論句與「還沒結案」卡（含處理進度條）</summary>

@@ -1099,8 +1099,7 @@ document.getElementById('rule-validate').addEventListener('click', async () => {
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     // 驗證要打後端，慢的時候可以連點送出多次請求（同檔其他長時間動作都有 withBusy，這裡原本漏了）
     const restore = withBusy(document.getElementById('rule-validate'), '驗證中', ruleModalElement);
-    const sameOpening = holdOpening(ruleModalElement);
-    sameOpening.done();   // 只是驗證，還沒送出：關閉要照常詢問
+    const sameOpening = holdOpening(ruleModalElement, { sending: false });
     try {
         const result = await api.post('/api/rules/validate', collectRule());
         if (!sameOpening()) return;   // 已改開別條規則：這條的結果不能寫進去
@@ -1165,8 +1164,7 @@ document.getElementById('rule-trial-run')?.addEventListener('click', async () =>
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     const seq = ruleTrialGuard.next();
     const restore = withBusy(document.getElementById('rule-trial-run'), '試算中', ruleModalElement);
-    const sameOpening = holdOpening(ruleModalElement);
-    sameOpening.done();   // 只是試算，還沒送出：關閉要照常詢問
+    const sameOpening = holdOpening(ruleModalElement, { sending: false });
     try {
         const result = await api.post('/api/rules/trial', collectRule());
         // 慢的舊回應不得蓋掉較新的試算，也不能寫進後來改開的規則
@@ -1380,8 +1378,7 @@ async function openRestoreModal(rule) {
     const body = document.getElementById('restore-body');
     renderLoading(body, 3);
     restoreModal.show();
-    const sameOpening = holdOpening(document.getElementById('restore-modal'));
-    sameOpening.done();   // 只是讀取，不算送出中
+    const sameOpening = holdOpening(document.getElementById('restore-modal'), { sending: false });
 
     const preview = await api.get(`/api/rules/${encodeURIComponent(rule.id)}/restore-preview`);
     if (!sameOpening()) return;   // 晚到的差異不畫進後開的視窗

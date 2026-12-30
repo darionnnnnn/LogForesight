@@ -1338,17 +1338,17 @@ public class ReportServiceTests : IDisposable
         AddRecord(host, DateTime.Today, "高", Issue("disk", 153, IssueSeverity.High, 1));
         var from = DateTime.Today.AddDays(-6);
 
-        Assert.False(_service.GetSummary(from, DateTime.Today).NewIssueComparable);   // 前一段沒有任何紀錄
+        Assert.False(_service.GetSummary(from, DateTime.Today).PreviousIssuesComparable);   // 前一段沒有任何紀錄
 
         // 前一段從中間才開始有資料：剛上線的站台，不然每個問題都會標成新的
         AddRecord(host, DateTime.Today.AddDays(-12), "低");
-        Assert.False(ServiceWithVisibility(new AlwaysVisibleService(_hosts)).GetSummary(from, DateTime.Today).NewIssueComparable);
+        Assert.False(ServiceWithVisibility(new AlwaysVisibleService(_hosts)).GetSummary(from, DateTime.Today).PreviousIssuesComparable);
 
         AddRecord(host, DateTime.Today.AddDays(-13), "低");   // 前一段的第一天
         var fresh = ServiceWithVisibility(new AlwaysVisibleService(_hosts));
-        Assert.True(fresh.GetSummary(from, DateTime.Today).NewIssueComparable);
+        Assert.True(fresh.GetSummary(from, DateTime.Today).PreviousIssuesComparable);
         // 選「去年同期」比的仍是前面等長的那一段
-        Assert.True(fresh.GetSummary(from, DateTime.Today, compare: "yoy").NewIssueComparable);
+        Assert.True(fresh.GetSummary(from, DateTime.Today, compare: "yoy").PreviousIssuesComparable);
     }
 
     /// <summary>畫面上寫數字的入口：用點進去那組條件查到的總數要等於畫面上的數字</summary>

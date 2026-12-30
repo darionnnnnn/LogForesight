@@ -886,8 +886,8 @@ public class ReportAnalyticsTests : IDisposable
         var host = AddHost("HOST-A");
         var purged = situation.EndsWith("Purged");
         if (!purged)
-            for (var i = situation == "partialData" ? 1 : 0; i < 8; i++) Rec(host, D0.AddDays(i), "高");   // 前期第一天就有資料才能比
-        if (situation != "noData") Rec(host, D0.AddDays(10), "高");
+            for (var i = situation == "partialData" ? 1 : 0; i < 8; i++) Rec(host, D0.AddDays(i), "高", Issue("disk", 1));   // 前期第一天就有資料才能比
+        if (situation != "noData") Rec(host, D0.AddDays(10), "高", Issue("disk", 1), Issue("net", 2));
         if (situation.StartsWith("hidden")) _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
         // 本期 T-50～T-41、前期 T-60～T-51
         if (situation is "outOfRetention" or "outOfRetentionPurged" or "hiddenPurged") _settingsStore.Update(s => s.RetentionDays = 45);
@@ -904,8 +904,17 @@ public class ReportAnalyticsTests : IDisposable
             Assert.Equal(0, summary.AffectedHostsDelta);
             Assert.Contains("高風險比前 10 天少 7 筆", summary.Verdict.Notes);
             Assert.Equal("減少 7（87%）", basis["高風險日與前期相比"]);
+            Assert.True(summary.PreviousIssuesComparable);
+            Assert.Contains("本期新出現", brief.UserPrompt);      // net 是新的
+            Assert.Contains("前期主機 1 台", brief.UserPrompt);   // disk 前期也有
             return;
         }
+        // 問題清單同一個道理：畫面不標「本期新出現」時，備料也不能寫，前期台數同樣不給。
+        // 只有「風險等級全部隱藏」例外：問題清單不看風險等級，前期資料也收齊了，照樣可比
+        var issuesComparable = situation == "hidden";
+        Assert.Equal(issuesComparable, summary.PreviousIssuesComparable);
+        Assert.Equal(issuesComparable, brief.UserPrompt.Contains("本期新出現"));
+        Assert.Equal(issuesComparable, brief.UserPrompt.Contains("前期主機"));
         Assert.Null(summary.ComparisonLabel);
         Assert.Null(summary.HighRiskDaysDelta);
         Assert.Null(summary.AffectedHostsDelta);

@@ -29,13 +29,14 @@ function openingOf(modal) {
 /**
  * 送出前呼叫。回傳的函式回答「畫面上還是同一次開啟嗎」；回應回來（成功、失敗、斷線）後呼叫它的 done()。
  * done() 之前使用者關視窗不詢問（內容已經送出）。
+ * 驗證、試算、載入這類沒有送出的動作傳 sending: false：只記住是哪一次開啟，同一個視窗另有儲存在途時也不影響它。
  */
-export function holdOpening(modal) {
+export function holdOpening(modal, { sending = true } = {}) {
     const opening = openingOf(modal);
     const mine = opening.count;
-    opening.sending = mine;
+    if (sending) opening.sending = mine;
     const same = () => opening.count === mine;
-    same.done = () => { if (opening.sending === mine) opening.sending = null; };
+    same.done = () => { if (sending && opening.sending === mine) opening.sending = null; };
     return same;
 }
 

@@ -46,6 +46,7 @@ public class ModalGuardUiTests
     [InlineData("noteIsShownUnderQuestion")]
     [InlineData("sendingClosesWithoutAsking")]
     [InlineData("finishedSendingAsksAgain")]
+    [InlineData("checkingWhileSavingStillClosesWithoutAsking")]
     [InlineData("closedOrReopenedIsNotTheSameOpening")]
     [InlineData("askingKeepsTheSameOpening")]
     [InlineData("modalWithoutFooterStillAsks")]
@@ -139,6 +140,20 @@ public class ModalGuardUiTests
             .Concat(UnaskedHides.Keys.Where(k => !found.ContainsKey(k)).Select(k => $"清單過期 {k.File}: {k.Line}"))
             .ToList();
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    /// <summary>
+    /// 只想記住是哪一次開啟時用 <c>sending: false</c>。先標成送出中再立刻 <c>done()</c>，
+    /// 會把同一個視窗在途的儲存一起當成沒送出，關閉時問「要放棄嗎」而內容其實已經送出。
+    /// </summary>
+    [Fact]
+    public void 沒有送出的動作不先標成送出中()
+    {
+        var bad = Directory.GetFiles(Path.Combine(WebRoot(), "wwwroot", "js"), "*.js", SearchOption.AllDirectories)
+            .SelectMany(p => Regex.Matches(File.ReadAllText(p), @"(\w+) = [^;\n]*holdOpening\([^;]*;\s*\1\??\.done\(\)")
+                .Select(m => $"{Path.GetFileName(p)}：{m.Groups[1].Value}"))
+            .ToList();
+        Assert.True(bad.Count == 0, string.Join(Environment.NewLine, bad));
     }
 
     /// <summary>掃到了但按鈕不在視窗裡的 <c>withBusy</c>：鍵是（檔名, 去空白的整行），值是出現次數與理由。</summary>

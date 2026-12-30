@@ -15,6 +15,7 @@ public sealed class WorkOrderPreviewBehaviorTests
 
     [NodeTheory]
     [InlineData("work-order-preview.behavior.mjs", "statusTextFourKinds")]
+    [InlineData("work-order-preview.behavior.mjs", "rowNameSkipsControlsThatActOnTheWholeSelection")]
     [InlineData("work-order-preview.behavior.mjs", "statusTextOmitsMissingParts")]
     [InlineData("work-order-preview.behavior.mjs", "selectAllOnlyOrdinaryHosts")]
     [InlineData("work-order-preview.behavior.mjs", "headerIndeterminateWhenPartial")]

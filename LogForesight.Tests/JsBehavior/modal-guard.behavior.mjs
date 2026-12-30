@@ -337,6 +337,21 @@ const cases = {
             assert.equal(env.prompt(m), null);
         }
     },
+    checkingWhileSavingStillClosesWithoutAsking() {
+        const env = setup();
+        const m = env.modal();
+        env.type(m);
+        const saving = env.guard.holdOpening(m.root);
+        const checking = env.guard.holdOpening(m.root, { sending: false });   // 儲存還沒回來時按了「先驗證」
+        assert.equal(checking(), true);
+        checking.done();
+        assert.equal(env.userClose(m), false, '內容已經送出：檢查不能讓它變成「還沒送出」');
+        saving.done();
+        const env2 = setup(), m2 = env2.modal();
+        env2.type(m2);
+        env2.guard.holdOpening(m2.root, { sending: false });
+        assert.equal(env2.userClose(m2), true, '只是檢查、沒有送出：照常詢問');
+    },
     finishedSendingAsksAgain() {
         const env = setup();
         const m = env.modal();

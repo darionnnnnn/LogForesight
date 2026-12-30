@@ -53,6 +53,16 @@ const headCheck = table => table.find(n => n.tagName === 'INPUT');
 const change = (el, checked) => { el.checked = checked; el.dispatch('change'); };
 
 const cases = {
+    rowNameSkipsControlsThatActOnTheWholeSelection() {
+        const container = dom.newElement('div');
+        const make = (text, off) => { const b = dom.newElement('button'); b.textContent = text; if (off) { b.setAttribute('aria-label', '去處理已勾選的問題'); b.dataset.lfRowName = 'off'; } return b; };
+        renderTable(container, {
+            rows: [{ name: '甲' }, { name: '乙' }],
+            columns: [{ title: '', render: () => { const cell = dom.newElement('div'); cell.append(make('去處理', true), make('編輯')); return cell; } }, { title: '名稱', render: r => r.name }]
+        });
+        const names = container.querySelectorAll('button').map(b => b.getAttribute('aria-label'));
+        assert.deepEqual(names, ['去處理已勾選的問題', '編輯（甲）', '去處理已勾選的問題', '編輯（乙）']);
+    },
     statusTextFourKinds() {
         assert.equal(workOrderHostStatusText(host(1)), '未處理');
         assert.equal(workOrderHostStatusText(host(1, { existingHandlerName: '小明' })), '處理中（目前：小明）');

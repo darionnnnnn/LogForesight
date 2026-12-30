@@ -2405,8 +2405,7 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
 
     // 還沒送出：等待中關掉要照常詢問，回來後視窗已經不是這一次就不再往下做
     const runNowElement = document.getElementById('run-now-modal');
-    const opened = holdOpening(runNowElement);
-    opened.done();
+    const opened = holdOpening(runNowElement, { sending: false });
     const abandoned = () => {
         if (opened()) return false;
         toast('沒有立即執行：還沒送出，視窗就關掉了', 'warning', 0);

@@ -802,9 +802,15 @@ async function loadGaps() {
         renderEmpty(gapsContainer, RANGE_BLOCKED);
         return;
     }
-    renderLoading(gapsContainer, 5);
+    renderLoading(gapsContainer, 5, { refresh: true });
 
-    const data = await fetchSectionPage('dispatchable');
+    let data;
+    try {
+        data = await fetchSectionPage('dispatchable');
+    } catch (error) {
+        if (gapsGuard.isCurrent(seq)) gapsNoteEl.textContent = '';   // 清單換成失敗說明，上一次的筆數不留著
+        throw error;
+    }
     if (!gapsGuard.isCurrent(seq)) return;
 
     if (data.from) gapsFromInput.value = formatDate(data.from);
@@ -1072,7 +1078,7 @@ async function grantHostGroup(group, pool, grantButton) {
         toast(`已把「${group.groupName}」授權給「${pool.groupName}」`, 'success');
         loadedTabs.delete('load');
         // 授權後三段統計與原因分組都變了：整頁重算，維持各段展開狀態
-        await loadGaps();
+        await guardLoad(gapsContainer, loadGaps);
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
     } finally {
@@ -1282,7 +1288,7 @@ async function runDispatch(scope) {
 
     if (preview.nothingToDispatch) {
         toast(preview.message || '沒有需要派的項目（可能剛由其他人派出）', 'info');
-        await loadGaps();
+        await guardLoad(gapsContainer, loadGaps);
         return;
     }
 
@@ -1301,7 +1307,7 @@ async function runDispatch(scope) {
         toast(note.message, note.kind);
         loadedTabs.delete('active');
         loadedTabs.delete('load');
-        await loadGaps();
+        await guardLoad(gapsContainer, loadGaps);
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
     } finally {

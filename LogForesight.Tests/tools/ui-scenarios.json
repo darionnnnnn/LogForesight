@@ -14457,6 +14457,9 @@
       },
       {
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q);\nconst $$ = q => [...document.querySelectorAll(q)];\nconst vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0;\nconst txt = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';\nconst until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; };\nreturn (async () => {\nconst title = $('#handling-panel').closest('section').querySelector('.lf-card__title');\nif (document.activeElement !== title) return '按 Enter 後焦點不在處理面板標題';\nif (window.__pick.row.getAttribute('aria-expanded') !== window.__pick.open) return '按「去處理」把那一列也展開了';\nconst other = $$('#detail-issues tbody input[type=checkbox]').find(c => vis(c) && !c.checked && !c.disabled);\nreturn other && vis(other.nextElementSibling) ? '沒勾選的列也有「去處理」，用 Tab 會多停一次' : null;\n})();"
+      },
+      {
+        "evalAssert": "const names = [...new Set([...document.querySelectorAll('.lf-pick-cell__go')].map(b => b.getAttribute('aria-label')))];\nreturn names.join() === '去處理已勾選的問題' ? null : '鍵盤入口作用於全部已勾選的問題，名稱卻是「' + names.join('｜') + '」';"
       }
     ]
   },
@@ -15108,7 +15111,11 @@
     "role": "ui-admin",
     "path": "/reports?view=category",
     "widths": [
-      794
+      718,
+      {
+        "width": 718,
+        "scale": "xxlarge"
+      }
     ],
     "steps": [
       {
@@ -15118,16 +15125,13 @@
         "wait": 600
       },
       {
-        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nreturn (async () => {\nconst day = n => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };\ndocument.getElementById('report-from').value = day(120);\ndocument.getElementById('report-to').value = day(1);\ndocument.getElementById('report-form').requestSubmit();\nfor (let i = 0; i < 160 && document.querySelectorAll('#cat-heat-body thead th').length < 18; i++) await wait(50);\nconst n = document.querySelectorAll('#cat-heat-body thead th').length;\nreturn n >= 18 ? null : '前提不成立：120 天要有 17 週以上，實際 ' + (n - 2) + ' 欄';\n})();"
-      },
-      {
         "media": "print"
       },
       {
-        "wait": 400
+        "wait": 300
       },
       {
-        "evalAssert": "const table = document.querySelector('#cat-heat-body table');\nconst bad = [];\nfor (const cell of table.querySelectorAll('th, td')) {\n  let left = 0, right = innerWidth;\n  for (let box = cell.parentElement; box && box !== document.body; box = box.parentElement) {\n    if (getComputedStyle(box).overflowX === 'visible') continue;\n    const r = box.getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right);\n  }\n  const range = document.createRange(); range.selectNodeContents(cell);\n  const t = range.getBoundingClientRect();\n  if (t.width && (t.right > right + 1 || t.left < left - 1)) bad.push(cell.textContent.trim());\n}\nreturn bad.length ? bad.length + ' 格印不出來：' + bad.slice(0, 4).join('、') : null;"
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nreturn (async () => {\nconst day = n => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };\nconst bad = [];\nconst box = el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };\nfor (const days of [120, 110, 30, 7]) {\n  const old = $('#cat-heat-body table');\n  $('#report-from').value = day(days); $('#report-to').value = day(1);\n  $('#report-form').requestSubmit();\n  for (let i = 0; i < 160 && ($('#cat-heat-body table') === old || !$('#cat-heat-body table')); i++) await wait(50);\n  await wait(150);\n  const table = $('#cat-heat-body table'), heads = [...table.querySelectorAll('thead th')];\n  if (days >= 110 && heads.length < 17) return `前提不成立：${days} 天要有 16 段以上，實際 ${heads.length - 2} 段`;\n  const cut = [];\n  for (const cell of table.querySelectorAll('th, td')) {\n    let left = 0, right = innerWidth;\n    for (let up = cell.parentElement; up && up !== document.body; up = up.parentElement) {\n      if (getComputedStyle(up).overflowX === 'visible') continue;\n      const r = up.getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right);\n    }\n    const t = box(cell);\n    if (t.width && (t.right > right + 1 || t.left < left - 1)) cut.push(cell.textContent.trim());\n  }\n  if (cut.length) bad.push(`${days} 天有 ${cut.length} 格印不出來：${cut.slice(0, 3).join('、')}`);\n  const row = table.querySelector('tbody tr'), mid = r => (r.left + r.right) / 2;\n  const off = heads.map((h, i) => h.classList.contains('lf-heat__col') && row.children[i] ? Math.abs(mid(box(h)) - mid(box(row.children[i]))) : 0);\n  if (Math.max(...off) > 2) bad.push(`${days} 天的欄頭和數字差 ${Math.max(...off).toFixed(0)}px`);\n}\nconst wrap = $('#cat-heat-body .lf-table-wrap') || $('#cat-heat-body');\nwrap.classList.add('lf-table-wrap--scrollable');\nconst mask = getComputedStyle(wrap).maskImage;\nwrap.classList.remove('lf-table-wrap--scrollable');\nif (mask !== 'none') bad.push('紙上還有「往右捲」的淡出：' + mask);\nreturn bad.length ? bad.join('；') : null;\n})();"
       },
       {
         "media": "screen"
@@ -16160,5 +16164,82 @@
   {"name": "動態版面-NetIQ精靈群組清單讀取失敗時不跳", "role": "ui-admin", "path": "/admin/netiq", "widths": [1440], "motion": true, "allowConsole": ["[load]"], "steps": [{"waitFor": "main form, main .lf-card"}, {"patchApi": {"/api/admin/sentinels": {"data": [{"id": "s1", "name": "S", "url": "https://192.0.2.10", "active": true, "canDiscover": true, "hasPassword": true, "credentialState": "ok", "os": "Windows"}]}}}, {"reload": true}, {"wait": 1200}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; const real = window.fetch.bind(window); const json = (data, status = 200) => new Response(JSON.stringify(status < 400 ? { success: true, data } : { success: false, error: { code: 'x', message: '模擬失敗' } }), { status, headers: { 'Content-Type': 'application/json' } }); window.fetch = async (u, o) => { const t = String(u && u.url || u); if (/netiq\\/scan$/.test(t)) return json({ jobId: 'probe' }); if (t.includes('netiq/scan/probe')) return json({ status: 'completed', result: { token: 't', server: 'S', coverageNote: '', warnings: [], totalCount: 1, subnets: [{ cidr: '10.9.9.0/24', totalCount: 1, existingCount: 0, orphanOverlapCount: 0, hosts: [{ ipAddress: '10.9.9.9', hostName: 'NEW-9', exists: false }] }] } }); if (/admin\\/access$/.test(t)) { await wait(700); return json(null, 500); } return real(u, o); }; return (async () => { const btn = text => $$('button, label, a').find(b => b.textContent.trim() === text && b.checkVisibility()); btn('匯入').click(); await wait(500); const scan = $$('main button').find(b => b.checkVisibility() && /掃描/.test(b.textContent) && !b.disabled); if (!scan) return '前提不成立：找不到掃描鈕'; $('#scan-subnet-input').value = '10.9.9'; scan.click(); if (!await until(() => $('#netiq-wizard-modal.show') && $('#wizard-scan-result input.lf-wizard-host'))) return '前提不成立：精靈沒走到選主機'; await wait(500); const host = $('#wizard-scan-result input.lf-wizard-host'); if (!host.checked) host.click(); const foot = () => $('#netiq-wizard-modal .modal-footer').getBoundingClientRect().top; const jump = (name, act, done) => new Promise(resolve => { const from = foot(); const seen = new MutationObserver(() => { if (!done()) return; seen.disconnect(); const d = Math.round(foot() - from); resolve(Math.abs(d) > 2 ? name + '：頁尾瞬間跳 ' + d + 'px' : null); }); seen.observe($('#wizard-group-assign'), { childList: true, subtree: true }); act(); setTimeout(() => resolve(name + '：前提不成立，畫面沒有換'), 4000); }); $('#wizard-primary').click(); await wait(400); const failed = await jump('清單讀取失敗', () => {}, () => btn('重試')); if (failed) return failed; await wait(500); const from = foot(); btn('重試').click(); if (Math.abs(foot() - from) > 2) return '按下重試：頁尾瞬間跳 ' + Math.round(foot() - from) + 'px'; await wait(450); return await jump('重試再失敗', () => {}, () => btn('重試')); })();"}]},
   {"name": "動態版面-我的交辦回覆送出後停在原位", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const before = { y: scrollY, top: row().getBoundingClientRect().top, row: row() }; const first = new Promise(resolve => { const seen = new MutationObserver(() => { if (!row() || row() === before.row) return; seen.disconnect(); resolve({ y: scrollY, top: row().getBoundingClientRect().top }); }); seen.observe($('main'), { childList: true, subtree: true }); setTimeout(() => resolve(null), 6000); }); $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); const now = await first; if (!now) return '前提不成立：清單沒有重畫'; await wait(1500); const late = { y: scrollY, top: row().getBoundingClientRect().top }; if (Math.abs(late.y - before.y) > 2 || Math.abs(late.top - before.top) > 2) return '清單載完後：捲動 ' + Math.round(before.y) + '→' + Math.round(late.y) + '、那一列頂端 ' + Math.round(before.top) + '→' + Math.round(late.top); return Math.abs(now.y - before.y) > 2 || Math.abs(now.top - before.top) > 2 ? '重畫後第一格：捲動 ' + Math.round(before.y) + '→' + Math.round(now.y) + '、那一列頂端 ' + Math.round(before.top) + '→' + Math.round(now.top) : null; })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}]},
   {"name": "動態版面-我的交辦回覆後等清單時自己捲動不被拉回", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const old = row(); const real = window.fetch; window.fetch = async (u, o) => { if ((o?.method ?? 'GET') === 'GET' && String(u).includes('/work-orders')) await wait(2500); return real(u, o); }; try { $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); if (!await until(() => !$('.modal.show'))) return '前提不成立：視窗沒關'; await wait(300); if (row() !== old) return '前提不成立：清單已經重畫'; scrollTo({ top: scrollY - 400, behavior: 'instant' }); const mine = scrollY; if (!await until(() => row() && row() !== old)) return '前提不成立：清單沒有重畫'; await wait(1500); return Math.abs(scrollY - mine) > 2 ? '自己捲到 ' + Math.round(mine) + '，清單到了被拉到 ' + Math.round(scrollY) : null; } finally { window.fetch = real; } })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}]},
-  {"name": "動態版面-我的交辦回覆後成員清單讀不到不留空白", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const old = row(); const real = window.fetch; window.fetch = async (u, o) => String(u).includes('/members') ? new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }) : real(u, o); try { $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); if (!await until(() => row() && row() !== old)) return '前提不成立：清單沒有重畫'; await wait(1500); const panels = $$('.handler-wo-member-panel'); if (panels.length < 2 || panels.some(x => !x.querySelector('button'))) return '前提不成立：沒有顯示讀取失敗'; const blank = panels.map(x => Math.round(x.offsetHeight - [...x.children].reduce((h, c) => h + c.offsetHeight, 0))); if (blank.some(h => h > 80)) return '讀取失敗後展開區留白 ' + blank.join('、') + 'px'; const r = row().getBoundingClientRect(); return r.bottom <= 0 || r.top >= innerHeight ? '剛回覆的那一列看不到了（頂端 ' + Math.round(r.top) + '）' : null; } finally { window.fetch = real; } })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}], "allowConsole": ["[load]", "500"]}
+  {"name": "動態版面-我的交辦回覆後成員清單讀不到不留空白", "role": "ui-handler", "path": "/handlers/3", "widths": [1440], "motion": true, "steps": [{"resize": {"width": 1440, "height": 500}}, {"waitFor": "main table tbody tr"}, {"wait": 800}, {"evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const until = async (f, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { const v = f(); if (v) return v; await wait(50); } return null; }; return (async () => { const reply = () => $$('main table tbody > tr > td button').filter(x => x.textContent.trim() === '回覆' && x.checkVisibility()); const rows = $$('main table tbody tr.lf-row-expandable'); if (rows.length < 2) return '前提不成立：可展開的單不足兩張'; rows.forEach(r => r.click()); if (!await until(() => $$('.handler-wo-member-panel table').length === rows.length)) return '前提不成立：成員清單沒出來'; await wait(600); const all = reply(); if (all.length < 2) return '前提不成立：回覆鈕不足'; const b = all.at(-1); const tr = b.closest('tr'); const id = tr.querySelector('a[data-wo-id]').dataset.woId; scrollTo({ top: scrollY + tr.getBoundingClientRect().top - 200, behavior: 'instant' }); await wait(200); if (scrollY < 100) return '前提不成立：頁面捲不動'; b.click(); if (!await until(() => $('.modal.show form'))) return '前提不成立：視窗沒開'; await wait(500); $('.modal.show [data-status=\"in_progress\"]').click(); await wait(400); const row = () => $('main a[data-wo-id=\"' + id + '\"]')?.closest('tr'); const old = row(); const real = window.fetch; window.fetch = async (u, o) => String(u).includes('/members') ? new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }) : real(u, o); try { $$('.modal.show .modal-footer .btn-primary').find(x => x.checkVisibility()).click(); if (!await until(() => row() && row() !== old)) return '前提不成立：清單沒有重畫'; await wait(1500); const panels = $$('.handler-wo-member-panel'); if (panels.length < 2 || panels.some(x => !x.querySelector('button'))) return '前提不成立：沒有顯示讀取失敗'; const blank = panels.map(x => Math.round(x.offsetHeight - [...x.children].reduce((h, c) => h + c.offsetHeight, 0))); if (blank.some(h => h > 80)) return '讀取失敗後展開區留白 ' + blank.join('、') + 'px'; const r = row().getBoundingClientRect(); return r.bottom <= 0 || r.top >= innerHeight ? '剛回覆的那一列看不到了（頂端 ' + Math.round(r.top) + '）' : null; } finally { window.fetch = real; } })();"}, {"evalAssert": "document.querySelectorAll('main tr.lf-row-expandable[aria-expanded=\"true\"]').forEach(r => r.click()); return null;"}, {"wait": 600}], "allowConsole": ["[load]", "500"]},
+  {
+    "name": "視窗-標題放得下沒有斷點的長代號",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#rule-list tbody tr"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nreturn (async () => {\n$('#btn-new-rule').click();\nfor (let i = 0; i < 80 && !$('.modal.show'); i++) await wait(50);\nawait wait(500);\nconst modal = $('.modal.show'); if (!modal) return '前提不成立：視窗沒有打開';\nmodal.querySelector('.modal-title').textContent = '抑制告警：custom-' + 'storage_disk_io_error_threshold_'.repeat(3);\nconst content = modal.querySelector('.modal-content'), close = modal.querySelector('.btn-close').getBoundingClientRect(), r = content.getBoundingClientRect();\nreturn close.right > r.right + 1 || close.right > innerWidth || content.scrollWidth > content.clientWidth + 1 ? `標題把關閉鈕推出視窗：關閉鈕 ${Math.round(close.right)}、視窗右緣 ${Math.round(r.right)}` : null;\n})();"
+      }
+    ]
+  },
+  {
+    "name": "版面-權限異動-日期框看得到完整的日期",
+    "role": "ui-admin",
+    "path": "/permission-changes",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xlarge"
+      },
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      },
+      {
+        "width": 768,
+        "scale": "xxlarge"
+      },
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#filter-from"
+      },
+      {
+        "wait": 400
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nconst bad = [];\nfor (const id of ['filter-from', 'filter-to']) {\n  const input = document.getElementById(id), probe = input.cloneNode();\n  probe.removeAttribute('id'); probe.style.setProperty('width', 'auto'); probe.style.setProperty('min-width', '0'); probe.style.setProperty('position', 'absolute');\n  document.body.append(probe); const need = probe.offsetWidth; probe.remove();\n  if (input.offsetWidth < need - 4) bad.push(`${id} 寬 ${input.offsetWidth}，完整日期要 ${need}`);\n}\nreturn bad.length ? bad.join('；') : null;"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-待派按查詢時留著舊清單",
+    "role": "ui-admin",
+    "path": "/work-orders#gaps",
+    "widths": [
+      1280,
+      375
+    ],
+    "motion": true,
+    "allowConsole": [
+      "量測工具模擬的失敗"
+    ],
+    "allowStuck": true,
+    "steps": [
+      {
+        "waitFor": "#wo-gaps [data-gap-section=\"notDispatched\"]"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms));\nconst $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)];\nreturn (async () => {\nconst real = window.fetch; let mode = 'slow', hit = 0;\nwindow.fetch = async (...a) => {\n  if (!/\\/api\\/work-orders\\/gaps\\?/.test(String(a[0]?.url ?? a[0]))) return real(...a);\n  hit++; await wait(500);\n  return mode === 'slow' ? real(...a) : new Response(JSON.stringify({ success: false, error: { code: 'UI_FAULT', message: '量測工具模擬的失敗' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });\n};\ntry {\n  const box = $('#wo-gaps'), go = [...document.querySelectorAll('button')].find(b => b.id === 'wo-gaps-query' || (b.textContent.trim() === '查詢' && b.checkVisibility()));\n  const was = box.offsetHeight; let least = was, bones = 0;\n  go.focus(); go.click();\n  for (let i = 0; i < 24; i++) { await wait(20); least = Math.min(least, box.offsetHeight); if (box.querySelector('.lf-loading')) bones++; }\n  if (!hit) return '前提不成立：沒有送出查詢';\n  if (bones || least < was * .9) return `重查時整塊換成骨架：看到 ${bones} 次，高度 ${was} → ${least}`;\n  if (!box.inert) return '舊清單還按得到';\n  for (let i = 0; i < 100 && box.inert; i++) await wait(50);\n  if (box.inert) return '查完後清單仍不能按';\n  mode = 'fail'; go.click(); await wait(1200);\n  if (box.inert) return '查詢失敗後清單仍不能按';\n  if (!/載入失敗/.test(box.textContent)) return '查詢失敗沒有說明';\n  return $('#wo-gaps-note').textContent.trim() ? '查詢失敗後還留著舊的筆數：' + $('#wo-gaps-note').textContent.trim() : null;\n} finally { window.fetch = real; }\n})();"
+      }
+    ]
+  }
 ]

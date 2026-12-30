@@ -1218,10 +1218,10 @@ a.lf-badge:hover { text-decoration: underline; }
     min-width: 140px;
 }
 
-/* 同一格裡並排的起訖日期：讓兩個日期框平分剩餘寬度，不以內容寬度撐出格子（窄螢幕＋大字級時會超出版面） */
+/* 同一格裡並排的起訖日期：兩個日期框平分剩餘寬度；放不下完整日期時折成兩行，不壓到看不見「日」 */
 .lf-toolbar__field > .form-control[type="date"] {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: min(9em, 100%);
 }
 
 .lf-toolbar__group {
@@ -1722,7 +1722,8 @@ a.lf-badge:hover { text-decoration: underline; }
 
 /* 列印是分頁的紙張，sticky 與捲動提示都沒有意義 */
 @media print {
-    .lf-table-wrap--scrollable { -webkit-mask-image: none; mask-image: none; }
+    /* 選擇器要和上面加遮罩的那條一樣，否則權重較低、蓋不過去 */
+    .lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action):not(:has(.dropdown-menu.show)) { -webkit-mask-image: none; mask-image: none; }
     .lf-table-wrap--sticky-action > table > :where(thead, tbody) > :where(tr:not(.lf-row-detail)) > :where(th, td):last-child { position: static; box-shadow: none; }
 }
 
