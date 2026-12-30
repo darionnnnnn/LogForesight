@@ -179,6 +179,8 @@ function appendList(container, lines, start, asDocument) {
     let sub = null;       // 它底下的子清單
     let subItem = null;
     let subIndent = 0;
+    let numberedSub = null;   // 這一項底下最後一份編號子清單，與寫在原文裡的最大編號
+    let subHighest = 0;
     let highest = 0;      // 寫在原文裡的最大編號
 
     let i = start;
@@ -214,7 +216,14 @@ function appendList(container, lines, start, asDocument) {
         if (m && indented && item && m[1].length > first[1].length) {
             if (!sub || (sub.tagName === 'OL') !== Boolean(m[2])) {
                 sub = newList(m, true);
+                // 被指令或說明隔開、原文編號又沒有比前一份大（每項都寫「1.」）：接著前一份數
+                if (m[2] && numberedSub && Number(m[2]) <= subHighest)
+                    sub.start = (numberedSub.start || 1) + numberedSub.children.length;
                 item.appendChild(sub);
+            }
+            if (m[2]) {
+                numberedSub = sub;
+                subHighest = Math.max(subHighest, Number(m[2]));
             }
             ({ li: subItem, next: i } = addItem(sub, m, i));
             subIndent = m[1].length;
@@ -226,7 +235,8 @@ function appendList(container, lines, start, asDocument) {
             if (item && number === 1 && highest >= 2) break;
             highest = Math.max(highest, number);
             ({ li: item, next: i } = addItem(list, m, i));
-            sub = subItem = null;
+            sub = subItem = numberedSub = null;
+            subHighest = 0;
             continue;
         } else if (item && isContinuation(lines, i)) {
             const target = owner();

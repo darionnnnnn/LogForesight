@@ -37,7 +37,7 @@ public static class ReportCsv
     /// <summary>「vs 基準」欄：措辭與捨入同前端的 <c>issueBaselineText</c>（共用案例 JsBehavior/baseline-text-cases.json）</summary>
     public static string BaselineText(IssueRankingDto issue)
     {
-        if (issue.BaselineOccurrenceDays < 3 || issue.BaselineMedianHostCount is not { } median) return "新問題，無基準";
+        if (issue.BaselineOccurrenceDays < IssueBaselineCalculator.MinOccurrenceDays || issue.BaselineMedianHostCount is not { } median) return "新問題，無基準";
 
         // JS 的 toFixed 遇到剛好一半（只可能是 .25／.75）往上進，.NET 取偶數
         static string One(double value) =>

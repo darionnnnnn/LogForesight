@@ -861,15 +861,21 @@ public class ReportAnalyticsTests : IDisposable
     [InlineData("hidden", "目前的顯示設定沒有列出任何風險等級")]
     [InlineData("outOfRetention", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     [InlineData("partial", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
+    // 每日清除跑過之後，超出保留期的前期同時也沒有紀錄：原因仍是保留期
+    [InlineData("outOfRetentionPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
+    [InlineData("partialPurged", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
+    [InlineData("hiddenPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     public void 不能比時回應與備料都不給增減(string situation, string? reason)
     {
         var host = AddHost("HOST-A");
-        for (var i = 0; i < 8; i++) Rec(host, D0.AddDays(i), "高");
+        var purged = situation.EndsWith("Purged");
+        if (!purged)
+            for (var i = 0; i < 8; i++) Rec(host, D0.AddDays(i), "高");
         if (situation != "noData") Rec(host, D0.AddDays(10), "高");
-        if (situation == "hidden") _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
+        if (situation.StartsWith("hidden")) _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
         // 本期 T-50～T-41、前期 T-60～T-51
-        if (situation == "outOfRetention") _settingsStore.Update(s => s.RetentionDays = 45);
-        if (situation == "partial") _settingsStore.Update(s => s.RetentionDays = 55);
+        if (situation is "outOfRetention" or "outOfRetentionPurged" or "hiddenPurged") _settingsStore.Update(s => s.RetentionDays = 45);
+        if (situation is "partial" or "partialPurged") _settingsStore.Update(s => s.RetentionDays = 55);
 
         var summary = MakeRig().Summary.GetSummary(D0.AddDays(10), D0.AddDays(19), "all", "previous");
         var brief = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope=all&compare=previous");

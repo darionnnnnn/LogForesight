@@ -222,6 +222,11 @@ const cases = {
             'ol1[li(甲 ul[li(子一)] pre(a) ul[li(子二)] pre(b))]', '和子項同層的指令照原文順序');
         assert.equal(shape('1. 甲\n    - 子一\n  說明\n    - 子二'),
             'ol1[li(甲 ul[li(子一)] br() 說明 ul[li(子二)])]', '子項之間的淺縮排說明');
+        // 子項每一項都寫「1.」又被同層的指令隔開：後面那一份接著前一份數
+        assert.equal(shape('1. 甲\n   1. 子一\n   ```\n   a\n   ```\n   1. 子二\n   ```\n   b\n   ```\n   1. 子三'),
+            'ol1[li(甲 ol1[li(子一)] pre(a) ol2[li(子二)] pre(b) ol3[li(子三)])]', '每項都寫 1 的子清單');
+        assert.equal(shape('1. 甲\n   1. 子一\n   2. 子二\n  說明\n   5. 子五\n2. 乙\n   1. 子一'),
+            'ol1[li(甲 ol1[li(子一)|li(子二)] br() 說明 ol5[li(子五)])|li(乙 ol1[li(子一)])]', '原文編號較大時照原文，換步驟重新算');
     },
     // 編號後面直接接三個反引號：這一項的內容就是指令區塊，不能把後面的步驟吞進去
     itemStartsWithFence() {

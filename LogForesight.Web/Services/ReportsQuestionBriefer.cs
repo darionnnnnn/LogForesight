@@ -101,15 +101,20 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         return data;
     }
 
-    /// <summary>不能比的原因，能比時 null。能不能比由 <see cref="ReportService"/> 決定，這裡只說明是哪一種</summary>
+    /// <summary>
+    /// 「前期」欄要寫的原因，能比時 null。能不能比由 <see cref="ReportService"/> 決定，這裡只說明是哪一種。
+    /// 保留期排在「沒有資料」前面：每日清除跑過後，超出保留期的前期同時也沒有紀錄。
+    /// </summary>
     private static string? IncomparableReason(ReportSummaryDto dto)
     {
         if (dto.ComparisonLabel != null) return null;
+        if (dto.ComparisonOutOfRetention) return Because(ReportVerdict.OutOfRetentionText);
+        if (dto.ComparisonPartiallyOutOfRetention) return Because(ReportVerdict.PartialRetentionText);
         if (dto.ComparisonNoData) return "前期沒有資料";
-        if (dto.ComparisonOutOfRetention) return ReportVerdict.OutOfRetentionText;
-        if (dto.ComparisonPartiallyOutOfRetention) return ReportVerdict.PartialRetentionText;
         // 剩下的兩種（本期沒有資料、風險等級全部隱藏）就是結論句說的那一句
-        return string.Concat(dto.Verdict.Lead.Select(p => p.Text)).TrimEnd('。');
+        return Because(string.Concat(dto.Verdict.Lead.Select(p => p.Text)).TrimEnd('。'));
+
+        static string Because(string reason) => $"不能比較：{reason}";
     }
 
     /// <summary>本期、前期與增減；模型不必自己算。不能比時只給本期與原因，前期數字不給，免得模型自己相減</summary>
@@ -118,7 +123,7 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         data.Fact(label, current);
         if (delta is not { } diff)
         {
-            data.Fact($"{label}（前期）", incomparable == "前期沒有資料" ? incomparable : $"不能比較：{incomparable}");
+            data.Fact($"{label}（前期）", incomparable!);
             return;
         }
         var previous = current - diff;
