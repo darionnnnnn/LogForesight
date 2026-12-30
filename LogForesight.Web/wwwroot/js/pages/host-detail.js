@@ -8,6 +8,7 @@
 import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
+import { createSeqGuard } from '../core/async-guards.js';
 import { renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
 import { metaLine, roleText, statusNote, fact } from '../core/elements.js';
 import { categoryName, formatDateTime, formatNumber, severityBadge, riskBadge, statusBadge, SEVERITY_ORDER } from '../core/format.js';
@@ -47,7 +48,11 @@ const RUN_ACTIVITY_EVENT = 'lf:run-activity';
  *  狀態靠下方的事件監聽補上；只有本模組比第一次輪詢回應更晚才載入時，這個初值才派得上用場） */
 let schedulerRunning = window.lfRunActivity?.isFetchRun === true;
 
+/** 連按天數時只畫最後一次按的那一份 */
+const loadSeq = createSeqGuard();
+
 async function load() {
+    const seq = loadSeq.next();
     renderLoading(document.getElementById('host-timeline'), 2);
     renderLoading(document.getElementById('host-issues'), 3);
 
@@ -55,6 +60,7 @@ async function load() {
         api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
         getCurrentUser()
     ]);
+    if (!loadSeq.isCurrent(seq)) return;
     currentUser = user;
     canMaintainHost = hasCapability(user, 'Maintain');
 

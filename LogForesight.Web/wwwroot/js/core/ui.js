@@ -1419,12 +1419,14 @@ export function renderChips(container, { items, attr, activeValues, multi = true
 }
 
 /** 空狀態（§8.6-5）：不留白畫面，要說明「接下來該做什麼」 */
-export function renderEmpty(container, { title, hint = '', icon: iconName = 'inbox' } = {}) {
+export function renderEmpty(container, { title, hint = '', icon: iconName = 'inbox', failed = false } = {}) {
     // 標題必填：全站規定空狀態要寫明「是什麼資料」為空（沒有篩選寫「尚無＿＿」、篩選後寫「沒有符合條件的＿＿」），
     // 不提供泛用預設值；漏給的呼叫端在主控台出聲，畫面退回不指名的說法
     if (!title) console.warn('renderEmpty：未提供 title，請寫明是什麼資料為空');
     const el = document.createElement('div');
     el.className = 'lf-empty';
+    // 載入失敗的說明：重查時不當成舊內容留著（見 hasContentToKeep）
+    if (failed) el.classList.add('lf-load-failed');
 
     if (iconName) {
         const iconWrap = document.createElement('div');
@@ -1452,6 +1454,7 @@ export function renderEmpty(container, { title, hint = '', icon: iconName = 'inb
 export function renderError(container, { message = '載入失敗，請再試一次。', onRetry } = {}) {
     const el = document.createElement('div');
     el.className = 'lf-error';
+    el.classList.add('lf-load-failed');
     el.setAttribute('role', 'alert');
 
     const title = document.createElement('div');
@@ -1490,11 +1493,20 @@ export function renderError(container, { message = '載入失敗，請再試一�
  * page（詳情頁的整頁容器）：404 或 403 代表整頁沒有東西可看，整頁只留一塊說明與返回出口。
  * 原內容收進隱藏的容器而不是移除，晚到的請求寫得進去、畫面不會再出現；主要請求要帶 silent，
  * 404／403 才不會另跳提示，其他錯誤的提示由這裡補上。
+ *
+ * 失敗時第一個容器畫說明、其餘清空，清單以外的筆數與頁碼接在清單後面一起交進來。
+ * 同一個容器已經有較新的載入時，較早那一次的失敗不畫也不清。
  */
 export async function guardLoad(containers, fn, { backLink, page } = {}) {
+    const all = [containers].flat().filter(Boolean);
+    const turn = {};
+    // 記在容器節點上：同一頁的幾份清單各算各的
+    for (const container of all) container.lfLoadTurn = turn;
     try {
         return await fn();
     } catch (error) {
+        const current = all.filter(container => container.lfLoadTurn === turn);
+        if (all.length > 0 && current.length === 0) return undefined;
         if (page) {
             if (error?.status === 404 || error?.status === 403) {
                 renderPageUnavailable(page, error, backLink);
@@ -1530,18 +1542,18 @@ export async function guardLoad(containers, fn, { backLink, page } = {}) {
         // 會讓人以為壞了三個地方，其餘容器清空即可。分在不同頁籤（data-panel）的容器同時只看得到一塊，
         // 每個頁籤各畫一塊，切過去才不會只剩空白
         const shownPanels = new Set();
-        [containers].flat().filter(Boolean).forEach(container => {
+        current.forEach(container => {
             const panel = container.closest('[data-panel]');
             if (shownPanels.has(panel)) {
                 container.replaceChildren();
                 return;
             }
             shownPanels.add(panel);
-            const block = renderEmpty(container, state);
+            const block = renderEmpty(container, { ...state, failed: true });
             if (notFound && backLink) block.appendChild(backLinkNode(backLink));
             // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
             // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-            if (!notFound) block.appendChild(retryNode(containers, fn, { backLink, page }));
+            if (!notFound) block.appendChild(retryNode(current, fn, { backLink, page }));
         });
 
         // 不吞掉：錯誤細節仍要進 console 供排查（api.js 已負責顯示給使用者看的 toast）
@@ -1575,7 +1587,9 @@ function retryNode(containers, fn, options) {
     wrap.appendChild(button('重試', {
         icon: 'arrow-counterclockwise',
         onClick: () => {
-            [containers].flat().filter(Boolean).forEach(container => renderLoading(container));
+            // span／nav 是清單外的筆數與頁碼，不放骨架
+            containers.filter(container => !/^(SPAN|NAV)$/.test(container.tagName))
+                .forEach(container => renderLoading(container));
             guardLoad(containers, fn, options);
         }
     }));
@@ -1603,8 +1617,17 @@ export function cssVar(name, fallback = '') {
     return value || fallback;
 }
 
-/** 載入中的骨架列（§8.6-6）。空間立刻留好，骨架本身延遲出現：很快就回來的請求不閃一下 */
-export function renderLoading(container, rows = 4) {
+/**
+ * 載入中的骨架列（§8.6-6）。空間立刻留好，骨架本身延遲出現：很快就回來的請求不閃一下。
+ *
+ * refresh：同一份清單換條件重查時由呼叫端指定，有舊內容就留著（頁面高度不塌）。換成另一台主機、另一個人
+ * 不可指定——會把別人的資料留在畫面上。busy 是重查時要停用的範圍，會一起變的內容超出容器時才需要指定。
+ */
+export function renderLoading(container, rows = 4, { refresh = false, busy = container } = {}) {
+    if (refresh && hasContentToKeep(container)) {
+        holdWhileRefreshing(container, busy);
+        return;
+    }
     const el = document.createElement('div');
     el.className = 'p-3 lf-loading';
     for (let i = 0; i < rows; i++) {
@@ -1616,6 +1639,45 @@ export function renderLoading(container, rows = 4) {
     container.replaceChildren(el);
     // 換上骨架以外的內容時淡入一次（樣式表的 .lf-enter 排除骨架本身）；沒有經過骨架的輪詢重畫不受影響
     fadeIn(container);
+}
+
+function hasContentToKeep(container) {
+    const first = container.firstElementChild;
+    return !!first && !first.classList.contains('lf-loading') && !first.classList.contains('lf-load-failed');
+}
+
+/**
+ * 舊內容留在原位但滑鼠、鍵盤都不能按。解除寫在這裡、不由呼叫端負責：容器的內容一被換掉
+ * （結果、空狀態、錯誤訊息都算）就解除，漏一處呼叫端那份清單就永遠不能按。
+ */
+function holdWhileRefreshing(container, busy) {
+    // 連續重查只看著一次；較早的回應本來就不重畫，不會提早解除
+    if (busy.classList.contains('lf-refreshing')) return;
+    busy.classList.add('lf-refreshing');
+    busy.setAttribute('aria-busy', 'true');
+    busy.inert = true;
+    new MutationObserver((_, watch) => {
+        watch.disconnect();
+        busy.classList.remove('lf-refreshing');
+        busy.removeAttribute('aria-busy');
+        busy.inert = false;
+        fadeIn(container);
+        catchLostFocus(busy);
+    }).observe(container, { childList: true });
+}
+
+/** 重查後原本聚焦的元素（清單裡的按鈕、頁碼）已被換掉，焦點落在頁面最上層時放回清單，不必從頭 Tab */
+function catchLostFocus(target) {
+    const active = document.activeElement;
+    const modal = active?.closest?.('.modal');
+    // 焦點還在正要關掉的視窗裡：關完它才會掉，那時再看一次
+    if (modal && modal.style.display !== 'none') {
+        modal.addEventListener('hidden.bs.modal', () => catchLostFocus(target), { once: true });
+        return;
+    }
+    if (active && active !== document.body && !modal) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
 }
 
 /**

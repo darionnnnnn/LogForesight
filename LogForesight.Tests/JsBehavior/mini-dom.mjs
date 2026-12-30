@@ -27,6 +27,19 @@ class FakeClassList {
     }
 }
 
+/** 只認 childList：被觀察的節點換了子節點時，以 microtask 通知（與瀏覽器相同的時序） */
+class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; this.targets = []; this.queued = false; }
+    observe(target) { (target._observers ||= new Set()).add(this); this.targets.push(target); }
+    disconnect() { this.targets.forEach(t => t._observers.delete(this)); this.targets = []; }
+    queue() {
+        if (this.queued) return;
+        this.queued = true;
+        queueMicrotask(() => { this.queued = false; this.callback([], this); });
+    }
+}
+const notify = node => node._observers?.forEach(o => o.queue());
+
 class FakeNode {
     constructor(tag) {
         this.tagName = String(tag).toUpperCase();
@@ -53,19 +66,20 @@ class FakeNode {
     get textContent() {
         return this._text || this.children.map(c => c.textContent).join('');
     }
-    set textContent(value) { this._text = String(value); this.children = []; }
+    set textContent(value) { this._text = String(value); this.children = []; notify(this); }
 
     set innerHTML(value) { this._html = String(value); this.children = []; this._text = ''; }
     get innerHTML() { return this._html || ''; }
     get childNodes() { return this.children; }
+    get firstElementChild() { return this.children[0] ?? null; }
 
     // 真瀏覽器的 appendChild／append 是「搬移」：節點已在別的父節點下時先移除，否則同一節點會在兩處出現
-    appendChild(child) { this._detach(child); this.children.push(child); if (child) child._parent = this; return child; }
+    appendChild(child) { this._detach(child); this.children.push(child); if (child) child._parent = this; notify(this); return child; }
     prepend(...nodes) { nodes = nodes.map(n => this._asNode(n)); nodes.forEach(n => this._detach(n)); this.children.unshift(...nodes); nodes.forEach(n => { if (n) n._parent = this; }); }
     // append／prepend 收到字串時，真瀏覽器會轉成文字節點（runs.js 的 notRunCell 以 append(span, '＋…') 組字）
     _asNode(n) { if (typeof n !== 'string') return n; const t = new FakeNode('#text'); t.textContent = n; return t; }
-    append(...nodes) { nodes.map(n => this._asNode(n)).forEach(n => { this._detach(n); this.children.push(n); if (n) n._parent = this; }); }
-    replaceChildren(...nodes) { nodes = nodes.map(n => this._asNode(n)); this.children = [...nodes]; this._text = ''; nodes.forEach(n => { if (n) n._parent = this; }); }
+    append(...nodes) { nodes.map(n => this._asNode(n)).forEach(n => { this._detach(n); this.children.push(n); if (n) n._parent = this; }); notify(this); }
+    replaceChildren(...nodes) { nodes = nodes.map(n => this._asNode(n)); this.children = [...nodes]; this._text = ''; nodes.forEach(n => { if (n) n._parent = this; }); notify(this); }
     remove() { if (this._parent) this._parent.children = this._parent.children.filter(c => c !== this); this._parent = null; }
     // 兄弟節點操作（D2／E 段的就地重繪與插入會用到）：依 _parent.children 順序定位
     _detach(node) { if (node && node._parent && node._parent !== undefined) node._parent.children = node._parent.children.filter(c => c !== node); }
@@ -186,6 +200,7 @@ export function installDom() {
     const byId = new Map();
 
     globalThis.Node = FakeNode;
+    globalThis.MutationObserver = FakeMutationObserver;
     globalThis.window = globalThis.window || {};
     globalThis.location = globalThis.location || { pathname: '/', search: '', href: '' };
     globalThis.document = {

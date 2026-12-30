@@ -1760,6 +1760,14 @@ a.lf-badge:hover { text-decoration: underline; }
     text-align: center;
 }
 
+/* 重查中留著的舊內容：很快就回來的請求不閃一下，等久了才淡化 */
+@media screen {
+    .lf-refreshing {
+        opacity: .55;
+        transition: opacity var(--lf-motion-fast) linear var(--lf-motion-wait);
+    }
+}
+
 .lf-skeleton {
     width: var(--lf-skeleton-width, auto);
     height: 1rem;
