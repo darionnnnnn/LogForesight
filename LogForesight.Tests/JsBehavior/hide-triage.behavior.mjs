@@ -54,7 +54,114 @@ const EXPECTED = {
 
 const answersOf = key => { const [duration, scope, orders] = key.split('|'); return { duration, scope, orders }; };
 
+/** 整檔載入：拿掉 import，相依由 stubs 提供；回傳匯出的函式與常數 */
+function loadModule(parts, stubs) {
+    const source = read(...parts).replace(/^import[\s\S]*?from '[^']+';$/gm, '');
+    const names = [...source.matchAll(/^export (?:async )?(?:function|const) (\w+)/gm)].map(m => m[1]);
+    return new Function(...Object.keys(stubs), `${source.replace(/^export /gm, '')}\nreturn { ${names.join(', ')} };`)(...Object.values(stubs));
+}
+
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+const shownText = node => node.classList?.contains('d-none') ? ''
+    : (node._text ? node._text : node.children.map(shownText).join(''));
+
+/**
+ * 整支分流面板（含 production 的建立抑制送出）。old＝已經存在的抑制；沒帶對它的建立時間就回 409。
+ */
+async function openPanel({ old = null } = {}) {
+    const dom = installDom();
+    const env = { posts: [], toasts: [], modals: 0, confirms: 0, closed: 0 };
+    const api = {
+        get: async url => {
+            if (url.startsWith('/api/work-orders')) return { total: 0, items: [] };
+            if (url === '/api/rules/suppressions') return old ? [old] : [];
+            return [];
+        },
+        post: async (url, body) => {
+            env.posts.push({ url, body });
+            if (old && body.replacesCreatedAt !== old.createdAt) throw Object.assign(new Error('衝突'), { status: 409 });
+            return {};
+        },
+        put: async () => ({})
+    };
+    const { statusNote, roleText } = loadElements(dom);
+    const button = loadButton(dom);
+    const toast = (message, type) => env.toasts.push({ message, type });
+    const confirmAction = async () => { env.confirms++; return true; };
+    const format = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')).href);
+    const guards = await import(pathToFileURL(path.join(jsRoot, 'core', 'async-guards.js')).href);
+    const base = {
+        api, getCurrentUser: async () => ({}), hasCapability: () => true, toast, button, statusNote, roleText,
+        withBusy: (btn) => { const text = btn.textContent; btn.disabled = true; return () => { btn.disabled = false; btn.textContent = text; }; },
+        reveal: (el, show) => el.classList.toggle('d-none', !show),
+        formatDateTime: format.formatDateTime, toLocalDateString: format.toLocalDateString
+    };
+    const muteModal = loadModule(['pages', 'issue-mute-modal.js'], {
+        ...base, getDisplaySettings: async () => ({}), showDetailModal: () => ({}), mailNotifyText: () => '', exclusive: guards.exclusive
+    });
+    const suppression = loadModule(['core', 'suppression-post.js'], { api, confirmAction });
+    let body = null, submit = null;
+    const panel = loadModule(['pages', 'hide-triage-panel.js'], {
+        ...base, ...muteModal, ...triage, ...guards, ...suppression, confirmAction,
+        searchableHostSelect: ({ onChange }) => { env.pickHost = onChange; return { element: dom.newElement('div') }; },
+        showDetailModal: options => { env.modals++; body = options.body; submit = options.actions[0]; return { close: () => env.closed++ }; }
+    });
+    await panel.openHideTriage({ source: 'disk', eventId: 153, issueLabel: '磁碟', ruleId: 'r1' });
+    await settle();
+    const form = () => body.find(n => n.tagName === 'FORM');
+    return {
+        env,
+        text: () => shownText(body),
+        submitText: () => submit.textContent,
+        click: label => body.find(n => n.tagName === 'BUTTON' && n.textContent === label).click(),
+        days(value) { const select = body.find(n => n.tagName === 'SELECT' && n.listeners.change); select.value = String(value); select.dispatch('change'); },
+        /** 暫時＋單一主機＝抑制 */
+        async chooseHost() { this.click('單一主機'); env.pickHost('SRV-A'); await settle(); },
+        async submit() {
+            const reason = body.find(n => n.tagName === 'TEXTAREA');
+            reason.value ||= '原因';
+            if (!env.reasonTyped) { env.reasonTyped = true; reason.dispatch('input'); }
+            await form().listeners.submit[0]({ preventDefault() { } });
+            await settle();
+        }
+    };
+}
+
+const hostSuppression = {
+    targetType: 'Rule', ruleId: 'r1', scope: 'Host', host: 'SRV-A', isExpired: false,
+    createdAt: '2026-04-01T08:00:00+08:00', summary: '廠商確認，有效到 2027-03-28（王小明 建立）'
+};
+
 const cases = {
+    // 被擋後就地寫出舊筆，按鈕變「取代」，再按一次才取代；不疊第二個視窗
+    async panelShowsExistingSuppressionAndReplacesOnSecondPress() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        await panel.submit();
+        assert.ok(panel.text().includes(hostSuppression.summary), panel.text());
+        assert.equal(panel.submitText(), '取代');
+        assert.deepEqual(panel.env.toasts, []);
+        assert.equal(panel.env.closed, 0);
+        assert.equal(panel.env.posts.length, 1);
+        await panel.submit();
+        assert.equal(panel.env.posts.at(-1).body.replacesCreatedAt, hostSuppression.createdAt);
+        assert.equal(panel.env.closed, 1);
+        assert.match(panel.env.toasts.at(-1).message, /不再顯示/);
+        assert.deepEqual([panel.env.modals, panel.env.confirms], [1, 0]);
+    },
+
+    async panelChangedAnswerGoesBackToApply() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        await panel.submit();
+        panel.days(30);
+        assert.equal(panel.submitText(), '套用');
+        assert.ok(!panel.text().includes(hostSuppression.summary), panel.text());
+        await panel.submit();
+        assert.equal(panel.env.posts.at(-1).body.replacesCreatedAt, undefined, '改過答案就不能直接取代');
+        assert.equal(panel.submitText(), '取代');
+    },
+
     // 18 格一格不少、不多
     tableHasExactlyEighteenCells() {
         assert.deepEqual(Object.keys(TRIAGE_TABLE).sort(), [...ALL_KEYS].sort());

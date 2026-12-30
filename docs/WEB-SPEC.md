@@ -2437,7 +2437,7 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   是批次分析時才用得到的，Web 不需要）。初始化失敗只記警告、不擋站台啟動。
 - 清單（Id/類別/嚴重度/Origin/Enabled/已修改徽章/種子有新版標示）；
   列上只有「編輯」，停用／啟用、抑制、以此為範本建立自訂規則、回復預設、刪除收在「更多」選單並寫出文字（`core/row-menu.js`，與問題查詢依問題視角同一份）；
-  編輯表單（builtin 無刪除鈕、有「回復預設」含前後對照確認）；抑制管理頁籤（規則/範圍/事由/到期；
+  編輯表單（builtin 無刪除鈕、有「回復預設」含前後對照確認）；抑制管理頁籤（規則/範圍/事由/到期/建立人與時間；
   頁籤頂端一段收合式「什麼情況用哪個工具？」決策表——靜音／抑制／統一標記／不再打擾各一列，
   畫面文字只寫在 `core/alert-tools-table.js` 一處，設定頁「自動派工」段共用，連到說明書 `#alert-tools`；
   完整對照見 [RULES-SPEC.md](RULES-SPEC.md)「讓告警安靜的工具」）；
@@ -2478,6 +2478,15 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   以確認對話框顯示「此抑制將影響 N 台主機；過去 14 天該規則在這些主機上共命中 M 次」
   （Linux 規則附「同來源程式合計」註記；PRTG 規則依 EventKey 前綴計數，分類規則為同代碼上限值，見 docs/PRTG-SPEC.md §9）再送出；預覽呼叫失敗不擋抑制流程（api.js 已 toast
   顯示錯誤，只是少了規模資訊）。範圍切到 Site 時「生效天數」欄空白會自動帶 30（可清空改回永久）。
+- **同一個目標與範圍已經有抑制**：同鍵只留一筆。
+  - `POST` 的 `replacesCreatedAt` 是要取代那一筆的建立時間，沒帶就是新增。現有未到期的一筆和它不同時回 409（`conflict`，訊息寫出舊筆），不覆蓋；那一筆已解除或已到期時直接建立。
+  - 建立、解除、刪除規則三處寫入都經 `ISuppressionStore.Update`，在臨界區內讀改寫。
+  - 前端的送出與舊筆比對只在 `core/suppression-post.js`：收到 409 就重讀清單找出那一筆，找不到代表已解除，當新增再送。
+  - 規則頁視窗開啟時重讀清單，換範圍、主機、群組時重新比對；有舊筆就寫出它的 `summary`，送出鈕改為「取代」（含送出後才收到 409 的情形）。
+  - 風險日詳情的「抑制此關聯模式」與總量抑制用確認框問「取代」或「保留原本的」，以其他方式關掉視為整個不做。
+    「不再顯示」面板就地寫出舊筆，「套用」改為「取代」，改任何答案就恢復。「已知雜訊」後的抑制不取代、不詢問，照常標記並說出原本的期限。
+  - 期限一律寫最後一個有效的日子（`lastValidDate`，換算在 `RuleSuppression.LastValidDay`），清單、體檢報告、執行輸出同一個算法。
+  - 取代時稽核摘要寫「取代」，內容帶舊的原因、期限與建立人。
 - **內建規則升級**：
   庫內種子版本落後內建種子時頁頂顯示橫幅「內建規則有更新 vX→vY」→「預覽差異」modal 逐條列
   新增／更新／略過／衝突（衝突＝使用者改過的 builtin）→「套用」（附 checkbox「連同已修改的
@@ -2489,6 +2498,7 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   `GET api/rules/{id}/restore-preview`、`POST api/rules/{id}/restore`、`PUT api/rules/{id}/enabled`、
   `GET api/rules/suppressions`（全部抑制清單）、`POST/DELETE api/rules/{id}/suppressions`、
   `GET api/rules/{id}/suppression-preview`。
+  `RuleSuppressionDto` 帶 `lastValidDate`、`suppressedBy`、`createdAt` 與說明句 `summary`（原因、期限、建立人，後端組好）。
   `RuleDto`／`SaveRuleRequest` 帶 `Platform`＋三個 Linux 比對欄位；`RuleSuppressionDto` 的 `Platform`
   由 RuleId 反查帶出（非新儲存欄位）。維持單一端點回全量、前端分平台呈現（規則量級小，不需分頁端點）。
   規則升級另有 `GET api/rules/import-status`、`GET api/rules/import-preview?overwriteBuiltin=`、

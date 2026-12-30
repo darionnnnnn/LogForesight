@@ -16,6 +16,7 @@ import {
 } from '../core/hide-triage.js';
 import { loadActiveOrders } from './issue-mute-modal.js';
 import { reveal } from '../core/motion.js';
+import { submitSuppression, existingSuppressionText } from '../core/suppression-post.js';
 
 /** 暫時的天數選項（預設 7 天）；後端上限 365 */
 const DAY_CHOICES = [1, 7, 30, 90, 180, 365];
@@ -201,7 +202,12 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     summaryBox.setAttribute('role', 'status');
     summaryBox.setAttribute('aria-live', 'polite');
     const errorSlot = document.createElement('div');
-    form.append(summaryBox, errorSlot);
+    // 同一範圍已經有一筆抑制：就地寫出來，按「取代」才取代（面板本身就是視窗，不再疊確認框）
+    const existingSlot = document.createElement('div');
+    existingSlot.setAttribute('role', 'alert');
+    form.append(summaryBox, existingSlot, errorSlot);
+    let replacing = null;
+    let answerVersion = 0;
 
     form.id = 'hide-triage-form';
     const submitBtn = button('套用', { variant: 'primary', size: null, type: 'submit' });
@@ -280,7 +286,16 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         }
     }
 
+    function showExisting(old) {
+        replacing = old;
+        existingSlot.replaceChildren(...(old ? [statusNote('warning', `${existingSuppressionText(old)}按「取代」會換成這次的設定。`)] : []));
+        submitBtn.textContent = old ? '取代' : '套用';
+    }
+
     function refresh() {
+        answerVersion++;
+        // 改了任何答案，剛才看到的舊筆就不一定是同一個範圍
+        if (replacing) showExisting(null);
         // 範圍沒有可用規則時，群組與單一主機不能選；已選的要退回全站
         if (!scopeAvailability(answers.scope, ctx).available) answers.scope = 'site';
         answers.orders = coerceOrders(answers, ctx);
@@ -316,6 +331,10 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         }
         const plan = currentPlan();
         const restore = withBusy(submitBtn, '套用中');
+        if (plan.mechanism === 'suppression') {
+            await applySuppression(plan.requests[0], restore);
+            return;
+        }
         const outcome = await applyTriage(plan, api);
         if (outcome.failed) {
             // 錯誤訊息已由 api.js 出 toast；做到一半的要誠實說，已完成的步驟不回滾
@@ -335,6 +354,27 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         modal?.close();
         onApplied?.();
     });
+
+    /** 抑制只有一個請求；同一範圍已經有一筆時寫在面板裡，什麼都沒改 */
+    async function applySuppression(request, restore) {
+        const version = answerVersion;
+        let blocked;
+        try {
+            blocked = await submitSuppression(request.path, { ...request.body, replacesCreatedAt: replacing?.createdAt });
+        } catch (error) {
+            toast(error.message, 'danger');
+            restore();
+            return;
+        }
+        if (blocked !== null) {
+            restore();   // 先還原再改字，否則「取代」會被還原掉
+            if (version === answerVersion) showExisting(blocked.old);
+            return;
+        }
+        toast(`已用「${TRIAGE_MECHANISM_NAMES.suppression}」不再顯示『${issueLabel}』`, 'success');
+        modal?.close();
+        onApplied?.();
+    }
 
     modal = showDetailModal({ title: `不再顯示這個問題：${issueLabel}`, body, size: 'modal-lg', actions: [submitBtn] });
 }

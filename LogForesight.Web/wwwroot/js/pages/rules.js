@@ -21,6 +21,7 @@ import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { reveal, scrollToElement } from '../core/motion.js';
+import { submitSuppression, findActive, existingSuppressionText } from '../core/suppression-post.js';
 import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { attachRuleDraft } from './rule-draft.js';
 
@@ -1427,10 +1428,39 @@ async function openSuppressModal(rule) {
     document.getElementById('suppress-days').value = '';
     document.getElementById('suppress-scope').value = 'Host';
     ensureHostSelectWidget(rule.platform);
-    await ensureGroupOptions();
+    await Promise.all([ensureGroupOptions(), refreshSuppressionsForModal()]);
     populateGroupOptions();
     updateSuppressScopeVisibility();
+    updateExistingSuppression();
     suppressModal.show();
+}
+
+/** 別人可能剛建立或解除，開窗時重讀一次；讀不到就用手上的，後端仍會以 409 擋下覆蓋 */
+async function refreshSuppressionsForModal() {
+    try {
+        suppressions = await api.get('/api/rules/suppressions');
+    } catch {
+        // api.js 已以 toast 顯示錯誤
+    }
+}
+
+/** 視窗目前寫出的舊筆：按「取代」取代的就是它 */
+let shownSuppression = null;
+
+/** 依目前選的範圍與目標重新比對，有未到期的舊筆就寫出來、送出鈕改成「取代」 */
+function updateExistingSuppression() {
+    shownSuppression = findActive(suppressions, {
+        ruleId: suppressingRuleId,
+        scope: document.getElementById('suppress-scope').value,
+        host: (hostSelectWidget?.getValue() ?? '').trim(),
+        hostGroupId: document.getElementById('suppress-group').value
+    });
+    const box = document.getElementById('suppress-existing');
+    if (shownSuppression) {
+        box.replaceChildren(statusNote('warning', `${existingSuppressionText(shownSuppression)}建立後會取代它。`));
+    }
+    reveal(box, shownSuppression !== null);
+    document.getElementById('suppress-submit').textContent = shownSuppression ? '取代' : '建立抑制';
 }
 
 /** 主機搜尋型選取器（回饋十五輪 B-2）：首次開啟時建立掛載，之後每次開 modal 只需 reset
@@ -1438,7 +1468,7 @@ async function openSuppressModal(rule) {
  * 主機清單改伺服器端搜尋，見 searchableHostSelect 的文件說明。 */
 function ensureHostSelectWidget(platform) {
     if (!hostSelectWidget) {
-        hostSelectWidget = searchableHostSelect({ platform });
+        hostSelectWidget = searchableHostSelect({ platform, onChange: () => updateExistingSuppression() });
         document.getElementById('suppress-host-select').appendChild(hostSelectWidget.element);
     } else {
         hostSelectWidget.reset(platform);
@@ -1491,6 +1521,8 @@ function updateSuppressScopeVisibility() {
     }
 }
 document.getElementById('suppress-scope').addEventListener('change', updateSuppressScopeVisibility);
+document.getElementById('suppress-scope').addEventListener('change', updateExistingSuppression);
+document.getElementById('suppress-group').addEventListener('change', updateExistingSuppression);
 
 /** 送出前的影響面預覽（回饋十四輪 C1）：Group／Site 一鍵就能讓一條規則在大量主機上噤聲，
  * 畫面上原本沒有任何規模提示——送出前先讓人看到「會影響幾台主機、過去這條規則在這些
@@ -1550,6 +1582,9 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
     const sameOpening = holdOpening(suppressElement);
     const ruleId = suppressingRuleId;
     const days = document.getElementById('suppress-days').value;
+    // 視窗寫出舊筆、按的是「取代」才帶那一筆的建立時間
+    const replacesCreatedAt = shownSuppression?.createdAt;
+    let rewrite = false;
     try {
         if (!await confirmSuppressionScope(scope, hostGroupId, sameOpening)) return;
         if (!sameOpening()) {
@@ -1557,13 +1592,21 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
             return;
         }
 
-        await api.post(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
+        const blocked = await submitSuppression(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
             scope,
             host: scope === 'Host' ? host : null,
             hostGroupId: scope === 'Group' ? Number(hostGroupId) : null,
             reason,
-            days: days ? Number(days) : null
-        }, { silent: true });
+            days: days ? Number(days) : null,
+            replacesCreatedAt
+        });
+        if (blocked !== null) {
+            // 別人剛建立或換掉的：讓視窗寫出那一筆，使用者看過再按「取代」
+            suppressions = blocked.list;
+            rewrite = sameOpening();
+            if (!rewrite) toast(`沒有建立 ${ruleId} 的抑制。${existingSuppressionText(blocked.old)}`, 'warning', 0);
+            return;
+        }
 
         toast(`已建立抑制設定 ${ruleId}`, 'success');
         if (sameOpening()) suppressModal.hide();
@@ -1573,6 +1616,8 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
     } finally {
         sameOpening.done();
         restore();
+        // 按鈕還原之後才改字，否則「取代」會被還原成原本的字
+        if (rewrite) updateExistingSuppression();
     }
 });
 
@@ -1597,7 +1642,11 @@ const SUPPRESSION_COLUMNS = [
     },
     { title: '範圍', sortKey: 'scope', sortValue: s => s.scope, render: s => roleText('lf-text-meta', suppressionTargetText(s)) },
     { title: '原因', render: s => roleText('lf-text-meta', s.reason ?? '') },
-    { title: '到期', sortKey: 'expiresAt', sortValue: s => s.expiresAt ? new Date(s.expiresAt).getTime() : Infinity, render: s => expiryCell(s) },
+    { title: '到期', className: 'lf-col-nowrap', sortKey: 'expiresAt', sortValue: s => s.expiresAt ? new Date(s.expiresAt).getTime() : Infinity, render: s => expiryCell(s) },
+    {
+        title: '建立人與時間', className: 'lf-col-nowrap', sortKey: 'createdAt', sortValue: s => new Date(s.createdAt).getTime(),
+        render: s => creatorCell(s)
+    },
     { title: '', className: 'text-end', render: s => removeSuppressionButton(s) }
 ];
 
@@ -1656,6 +1705,16 @@ function renderSuppressions() {
     });
 }
 
+function creatorCell(suppression) {
+    const cell = document.createElement('div');
+    for (const text of [suppression.suppressedBy || '—', formatDateTime(suppression.createdAt)]) {
+        const line = roleText('lf-text-meta', text);
+        line.classList.add('d-block');
+        cell.appendChild(line);
+    }
+    return cell;
+}
+
 function expiryCell(suppression) {
     const span = document.createElement('span');
 
@@ -1664,7 +1723,7 @@ function expiryCell(suppression) {
         return span;
     }
 
-    span.textContent = formatDate(suppression.expiresAt);
+    span.textContent = formatDate(suppression.lastValidDate);
     if (suppression.isExpired) {
         // 到期後不自動清理、只是恢復告警——這裡標示出來讓人知道可以清掉了
         span.className = 'lf-text-meta';

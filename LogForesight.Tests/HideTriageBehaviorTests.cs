@@ -28,6 +28,8 @@ public sealed class HideTriageBehaviorTests
     [InlineData("hide-triage.behavior.mjs", "hideSummaryCellTexts")]
     [InlineData("hide-triage.behavior.mjs", "shortcutAppearsOnlyForMaintainOnOpenOrder")]
     [InlineData("hide-triage.behavior.mjs", "recordsIssueActionRequiresMaintain")]
+    [InlineData("hide-triage.behavior.mjs", "panelShowsExistingSuppressionAndReplacesOnSecondPress")]
+    [InlineData("hide-triage.behavior.mjs", "panelChangedAnswerGoesBackToApply")]
     public void 分流入口的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

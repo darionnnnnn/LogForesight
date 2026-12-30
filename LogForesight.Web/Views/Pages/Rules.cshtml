@@ -449,10 +449,11 @@
                         </button>
                         <textarea class="form-control" id="suppress-reason" rows="2" required></textarea>
                     </div>
+                    <div class="d-none" id="suppress-existing" role="status"></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">建立抑制</button>
+                    <button type="submit" class="btn btn-primary" id="suppress-submit">建立抑制</button>
                 </div>
             </form>
         </div>

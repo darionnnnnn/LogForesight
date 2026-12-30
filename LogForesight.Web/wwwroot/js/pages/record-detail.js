@@ -22,6 +22,7 @@ import { copyText } from '../core/clipboard.js';
 import { scrollToElement, flash } from '../core/motion.js';
 import { escapeSelectorValue } from '../core/selectors.js';
 import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
+import { submitSuppression, createSuppressionAsking, existingSuppressionText } from '../core/suppression-post.js';
 
 const root = document.getElementById('record-detail');
 const hostId = Number(root.dataset.hostId);
@@ -1101,9 +1102,11 @@ async function offerBatchSuppression(issueKeys) {
         });
         if (!ok) return;
 
-        const failed = await createSignatureSuppressions(signatureIssues);
-        if (failed === 0) toast(`已建立 ${signatureIssues.length} 條簽章抑制`, 'success');
-        else toast(`部分簽章抑制建立失敗（${failed}/${signatureIssues.length}），可到「規則維護」手動設定`, 'warning');
+        const { failed, existing } = await createSignatureSuppressions(signatureIssues);
+        const created = signatureIssues.length - failed - existing.length;
+        if (failed > 0) toast(`部分簽章抑制建立失敗（${failed}/${signatureIssues.length}），可到「規則維護」手動設定`, 'warning');
+        else if (created > 0) toast(`已建立 ${created} 條簽章抑制`, 'success');
+        toastUnchangedSuppressions(existing);
         return;
     }
 
@@ -1123,33 +1126,46 @@ async function offerBatchSuppression(issueKeys) {
     if (!ok) return;
 
     let failed = 0;
+    // 已經有抑制的不取代、不詢問：這裡固定建立沒有期限的，覆蓋就把有期限的變成永久
+    const existing = [];
     for (const ruleId of ruleIds) {
         try {
-            await api.post(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
+            const blocked = await submitSuppression(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
                 host: currentDetail.hostName,
                 reason: '詳情頁批次標記已知雜訊',
                 days: null
-            }, { silent: true });
+            });
+            if (blocked !== null) existing.push({ label: ruleId, old: blocked.old });
         } catch {
             failed++;
         }
     }
     if (signatureIssues.length > 0) {
-        failed += await createSignatureSuppressions(signatureIssues);
+        const signatures = await createSignatureSuppressions(signatureIssues);
+        failed += signatures.failed;
+        existing.push(...signatures.existing);
     }
 
     const total = ruleIds.length + signatureIssues.length;
-    if (failed === 0) toast(`已建立 ${total} 條抑制設定`, 'success');
-    else toast(`部分抑制設定建立失敗（${failed}/${total}），可到「規則維護」手動設定`, 'warning');
+    const created = total - failed - existing.length;
+    if (failed > 0) toast(`部分抑制設定建立失敗（${failed}/${total}），可到「規則維護」手動設定`, 'warning');
+    else if (created > 0) toast(`已建立 ${created} 條抑制設定`, 'success');
+    toastUnchangedSuppressions(existing);
+}
+
+/** 捷徑遇到已經有的抑制：逐筆說出原因與期限，沒有更動 */
+function toastUnchangedSuppressions(existing) {
+    for (const { label, old } of existing) toast(`${label}：${existingSuppressionText(old)}沒有更動。`, 'info');
 }
 
 /** 對未命中規則的問題建立簽章抑制：issue.issueKey 與後端 IssueSignatureKey.For 同一套算法，
- * 直接送出即可，不需要前端自己組鍵。回傳失敗筆數，供呼叫端彙整 toast。 */
+ * 直接送出即可，不需要前端自己組鍵。回傳失敗筆數與已經有抑制的項目，供呼叫端彙整 toast。 */
 async function createSignatureSuppressions(issues) {
     let failed = 0;
+    const existing = [];
     for (const issue of issues) {
         try {
-            await api.post('/api/suppressions', {
+            const blocked = await submitSuppression('/api/suppressions', {
                 targetType: 'Signature',
                 signatureKey: issue.issueKey,
                 targetLabel: issue.sourceEventLabel,
@@ -1157,12 +1173,13 @@ async function createSignatureSuppressions(issues) {
                 host: currentDetail.hostName,
                 reason: '詳情頁批次標記已知雜訊',
                 days: null
-            }, { silent: true });
+            });
+            if (blocked !== null) existing.push({ label: issue.sourceEventLabel, old: blocked.old });
         } catch {
             failed++;
         }
     }
-    return failed;
+    return { failed, existing };
 }
 
 /**
@@ -2270,7 +2287,7 @@ async function suppressCorrelationPattern(ref) {
     if (!reason) return;
 
     try {
-        await api.post('/api/suppressions', {
+        const { outcome, existing } = await createSuppressionAsking('/api/suppressions', {
             targetType: 'Correlation',
             correlationPatternId: ref.patternId,
             targetLabel: ref.text,
@@ -2278,10 +2295,15 @@ async function suppressCorrelationPattern(ref) {
             host: currentDetail.hostName,
             reason
         });
+        if (outcome === 'aborted') return;
+        if (outcome === 'kept') {
+            toast(`沿用原本的抑制，沒有更動。${existing}`, 'info');
+            return;
+        }
         toast('已抑制此關聯模式', 'success');
         await loadPage();
-    } catch {
-        // api.js 已以 toast 顯示錯誤
+    } catch (error) {
+        toast(error.message, 'danger');
     }
 }
 
@@ -2296,7 +2318,7 @@ async function suppressVolumeAlert(volumeKind) {
     if (!reason) return;
 
     try {
-        await api.post('/api/suppressions', {
+        const { outcome, existing } = await createSuppressionAsking('/api/suppressions', {
             targetType: 'Volume',
             volumeKind,
             targetLabel: label,
@@ -2304,10 +2326,15 @@ async function suppressVolumeAlert(volumeKind) {
             host: currentDetail.hostName,
             reason
         });
+        if (outcome === 'aborted') return;
+        if (outcome === 'kept') {
+            toast(`沿用原本的抑制，沒有更動。${existing}`, 'info');
+            return;
+        }
         toast(`已抑制${label}`, 'success');
         await loadPage();
-    } catch {
-        // api.js 已以 toast 顯示錯誤
+    } catch (error) {
+        toast(error.message, 'danger');
     }
 }
 

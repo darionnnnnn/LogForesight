@@ -54,6 +54,13 @@ function loadGuard(toastStub) {
     return { api, fire };
 }
 
+function loadSuppressionPost(api, confirmAction) {
+    const source = fs.readFileSync(path.join(jsRoot, 'core', 'suppression-post.js'), 'utf8').replaceAll('\r\n', '\n')
+        .replace(IMPORT_RE, '').replace(/^export /gm, '');
+    return new Function('api', 'confirmAction',
+        `${source}\nreturn { findActive, submitSuppression, existingSuppressionText, createSuppressionAsking };`)(api, confirmAction);
+}
+
 /** 載入頁面模組；apiHandlers 以 `METHOD url` 為鍵（可為函式）；tail 是附加在模組尾端、回傳測試要用的內部函式 */
 function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, overrides = {} } = {}) {
     const src = fs.readFileSync(path.join(jsRoot, 'pages', file), 'utf8').replaceAll('\r\n', '\n');
@@ -61,7 +68,9 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
     const body = src.replace(IMPORT_RE, '').replace(/^export /gm, '');   // hosts.js 有匯出函式
 
     const els = new Map();
-    const el = key => {
+    const el = selector => {
+        // 同一顆按鈕的兩種找法（View 裡是同一個元素）
+        const key = selector === '#suppress-form button[type="submit"]' ? '#suppress-submit' : selector;
         if (!els.has(key)) {
             const node = dom.newElement('div');
             node.value = '';
@@ -130,6 +139,9 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
     };
     spy.closeByUser = id => guard.fire('hide.bs.modal', el(`#${id}`));
     Object.assign(stubs, overrides);
+    // 建立抑制的送出與比對用 production 版本，接到同一份 api／確認框替身
+    const suppression = loadSuppressionPost(stubs.api, stubs.confirmAction);
+    for (const name of Object.keys(suppression)) if (name in stubs && !(name in overrides)) stubs[name] = suppression[name];
     const all = [...Object.keys(stubs), 'document', 'bootstrap'];
     const module = new Function(...all, `${body}\n${tail}`)(
         ...Object.keys(stubs).map(n => stubs[n]), fakeDocument,
@@ -181,6 +193,94 @@ const reloadPending = async ({ load, list, save, row, open, send, field, notice 
     await settle();
     return { page, release, pending, reads: () => page.spy.calls.slice(readsBefore).filter(c => `GET ${c.url}` === list).length };
 };
+
+const siteSuppression = (reason, createdAt) => ({
+    targetType: 'Rule', ruleId: 'custom-a', scope: 'Host', host: 'SRV01', isExpired: false, createdAt,
+    summary: `${reason}，有效到 2027-03-28（boss 建立）`
+});
+
+/** 開規則頁的建立抑制視窗（主機範圍、SRV01）；list()＝伺服器目前的抑制清單 */
+async function openSiteSuppression(list, onPost) {
+    const url = '/api/rules/custom-a/suppressions';
+    const page = loadPage('rules.js', 'return { openSuppressModal };', {
+        apiHandlers: { 'GET /api/rules/suppressions': () => list(), [`POST ${url}`]: onPost, 'GET /api/admin/host-groups': [] },
+        overrides: { searchableHostSelect: () => ({ element: document.createElement('div'), getValue: () => 'SRV01', reset() { } }) }
+    });
+    await settle();
+    page.el('#suppress-scope').value = 'Host';
+    await page.openSuppressModal(ruleFixture());
+    page.el('#suppress-reason').value = '維護中';
+    return {
+        page,
+        posts: () => page.spy.calls.filter(c => c.method === 'POST' && c.url === url),
+        press: async () => { await page.el('#suppress-form').listeners.submit[0]({ preventDefault() { } }); await settle(); },
+        notice: () => { const read = n => (n.textContent || '') + n.children.map(read).join(''); return read(page.el('#suppress-existing')); }
+    };
+}
+
+const correlationRef = { patternId: 'p1', text: '關聯甲' };
+const detailOld = target => ({
+    ...target, scope: 'Host', host: 'srv-a', isExpired: false, createdAt: '2026-04-01T08:00:00+08:00',
+    summary: '廠商確認，有效到 2027-03-28（王小明 建立）'
+});
+
+/** 整支風險日詳情頁；沒帶對建立時間的建立請求一律回 409 */
+async function detailPage(old, answer) {
+    const asked = [];
+    const post = body => {
+        if (body.replacesCreatedAt !== old.createdAt) throw new ApiErrorStub(409, '衝突');
+        return {};
+    };
+    window.addEventListener ??= () => { };
+    const page = loadPage('record-detail.js',
+        'return { offerBatchSuppression, suppressCorrelationPattern, suppressVolumeAlert, use: d => { currentDetail = d; canMaintainRules = true; } };', {
+            apiHandlers: {
+                'GET /api/rules/suppressions': [old],
+                'POST /api/suppressions': post,
+                'POST /api/rules/r1/suppressions': post
+            },
+            overrides: {
+                // 模組載入當下就會用到的元素工廠
+                linkButton: () => dom.newElement('a'),
+                reportCard: () => ({ el: dom.newElement('div') }),
+                statusesWhere: () => [],
+                confirmAction: async options => { asked.push(options); return answer; },
+                confirmActionWithReason: async () => '誤報'
+            }
+        });
+    await settle();
+    const posts = () => page.spy.calls.filter(c => c.method === 'POST' && c.url.endsWith('/suppressions'));
+    return { page, asked, posts, toasts: () => page.spy.toasts.map(t => t.message).join('\n') };
+}
+
+async function detailAsk(call, arg, answer) {
+    const old = detailOld(call === 'suppressVolumeAlert'
+        ? { targetType: 'Volume', volumeKind: 'audit' } : { targetType: 'Correlation', correlationPatternId: 'p1' });
+    const { page, asked, posts, toasts } = await detailPage(old, answer);
+    page.use({ hostName: 'SRV-A', hostOs: 'Windows', topIssues: [] });
+    await page[call](arg);
+    await settle();
+    assert.equal(asked.length, 1, '沒有用確認框寫出舊筆');
+    assert.ok(asked[0].message.includes(old.summary), asked[0].message);
+    assert.equal(asked[0].confirmText, '取代');
+    assert.equal(asked[0].cancelText, '保留原本的');
+    assert.deepEqual(posts().map(c => c.body.replacesCreatedAt), answer === true ? [undefined, old.createdAt] : [undefined]);
+    if (answer === true) assert.match(toasts(), /已抑制/);
+    else if (answer === false) assert.ok(toasts().includes('沿用原本的抑制') && toasts().includes(old.summary), toasts());
+    else assert.equal(toasts(), '', 'Esc 是整個不做');
+}
+
+async function detailShortcut(issue, target, label) {
+    const old = detailOld(target);
+    const { page, asked, posts, toasts } = await detailPage(old, true);
+    page.use({ hostName: 'SRV-A', hostOs: 'Windows', topIssues: [{ suppressed: false, ...issue }] });
+    await page.offerBatchSuppression([issue.issueKey]);
+    await settle();
+    assert.equal(asked.length, 1, '只問「要不要一併建立抑制」那一次，不問要不要取代');
+    assert.deepEqual(posts().map(c => c.body.replacesCreatedAt), [undefined], '不得取代（會把有期限的變成永久）');
+    assert.ok(toasts().includes(`${label}：`) && toasts().includes(old.summary) && toasts().includes('沒有更動'), toasts());
+    assert.doesNotMatch(toasts(), /失敗|已建立/);
+}
 
 const cases = {
     // 新增撞到別人剛建立的帳號：重新載入會關掉視窗、丟掉已填內容，所以只說明帳號已存在
@@ -551,6 +651,76 @@ const cases = {
         await Promise.all([first, second]);
         await settle();
         assert.ok(page.spy.toasts.some(t => t.message.includes('抑制失敗')), JSON.stringify(page.spy.toasts));
+    },
+
+    // ── 同一個範圍已經有抑制：視窗寫出舊筆、按「取代」才取代 ────────────────
+    async suppressAddedByAnotherIsShownAndReplacedOnSecondPress() {
+        const theirs = siteSuppression('別人剛建的', '2026-05-01T10:00:00.1234567+08:00');
+        let list = [];
+        const { page, posts, press, notice } = await openSiteSuppression(() => list, body => {
+            if (body.replacesCreatedAt !== theirs.createdAt) { list = [theirs]; throw new ApiErrorStub(409, '衝突'); }
+            return {};
+        });
+        assert.equal(page.el('#suppress-submit').textContent, '建立抑制');
+        await press();
+        assert.equal(posts().length, 1);
+        assert.equal(posts()[0].body.replacesCreatedAt, undefined);
+        assert.ok(notice().includes(theirs.summary), notice());
+        assert.equal(page.el('#suppress-submit').textContent, '取代');
+        assert.deepEqual(page.spy.toasts, [], '視窗已經寫出舊筆，不另外跳通知');
+        assert.equal(page.spy.hides, 0);
+        await press();
+        assert.equal(posts().at(-1).body.replacesCreatedAt, theirs.createdAt);
+        assert.equal(page.spy.hides, 1);
+    },
+
+    async suppressReplacedByAnotherIsShownAgainBeforeReplacing() {
+        const seen = siteSuppression('原本看到的', '2026-04-01T08:00:00+08:00');
+        const newer = siteSuppression('別人換上的', '2026-05-01T10:00:00+08:00');
+        let list = [seen];
+        const { page, posts, press, notice } = await openSiteSuppression(() => list, body => {
+            if (body.replacesCreatedAt !== newer.createdAt) { list = [newer]; throw new ApiErrorStub(409, '衝突'); }
+            return {};
+        });
+        assert.ok(notice().includes(seen.summary), notice());
+        assert.equal(page.el('#suppress-submit').textContent, '取代');
+        await press();
+        assert.equal(posts()[0].body.replacesCreatedAt, seen.createdAt);
+        assert.ok(notice().includes(newer.summary), notice());
+        assert.equal(page.el('#suppress-submit').textContent, '取代');
+        assert.equal(page.spy.hides, 0);
+        await press();
+        assert.equal(posts().at(-1).body.replacesCreatedAt, newer.createdAt);
+        assert.equal(page.spy.hides, 1);
+    },
+
+    // ── 詳情頁：關聯模式與總量抑制先問、「已知雜訊」捷徑不取代 ──────────────
+    async detailCorrelationReplaceResendsWithCreatedAt() {
+        await detailAsk('suppressCorrelationPattern', correlationRef, true);
+    },
+    async detailCorrelationKeepLeavesOldOne() {
+        await detailAsk('suppressCorrelationPattern', correlationRef, false);
+    },
+    async detailCorrelationEscDoesNothing() {
+        await detailAsk('suppressCorrelationPattern', correlationRef, null);
+    },
+    async detailVolumeReplaceResendsWithCreatedAt() {
+        await detailAsk('suppressVolumeAlert', 'audit', true);
+    },
+    async detailVolumeKeepLeavesOldOne() {
+        await detailAsk('suppressVolumeAlert', 'audit', false);
+    },
+    async detailVolumeEscDoesNothing() {
+        await detailAsk('suppressVolumeAlert', 'audit', null);
+    },
+
+    async detailKnownNoiseRuleShortcutKeepsDatedSuppression() {
+        await detailShortcut({ issueKey: 'k1', ruleId: 'r1', sourceEventLabel: 'disk 7' },
+            { targetType: 'Rule', ruleId: 'r1' }, 'r1');
+    },
+    async detailKnownNoiseSignatureShortcutKeepsDatedSuppression() {
+        await detailShortcut({ issueKey: 'k2', sourceEventLabel: 'app 9' },
+            { targetType: 'Signature', signatureKey: 'k2' }, 'app 9');
     },
 
     // 群組存檔途中改開另一個群組：授權差異不能拿後開視窗的勾選去算
