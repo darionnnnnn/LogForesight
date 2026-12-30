@@ -994,6 +994,7 @@ public class AnalysisOrchestrator
         var (request, settings, retention, console, ct, eventLogService, caseCoordinator, riskyEventStore,
             runRecorder, result, useAi, progress, prtgFindings, dispatch, workflow, prtgEnabled) = ctx;
 
+        using var route = RunLogCapture.PushRoute(RunTimingPhases.Local);
         using var localPhase = runRecorder.Phase(RunTimingPhases.Local);
 
         // 回望天數（回饋三十四輪 C）：立即執行的「回望天數」是單一欄位，缺漏日與重跑日
@@ -1273,6 +1274,7 @@ public class AnalysisOrchestrator
         var (request, settings, retention, console, ct, eventLogService, caseCoordinator, riskyEventStore,
             runRecorder, result, useAi, progress, prtgFindings, dispatch, workflow, prtgEnabled) = ctx;
 
+        using var route = RunLogCapture.PushRoute(RunTimingPhases.Netiq);
         using var netiqPhase = runRecorder.Phase(RunTimingPhases.Netiq);
 
         var netiqHostList = HostListSelection.FromStore(hostStore, sentinelStore);

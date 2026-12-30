@@ -391,6 +391,40 @@ public class RunExportServiceTests
         Assert.Equal("unknown", RunExportService.StageOf(null, y));
     }
 
+    [Fact]
+    public void 有路線的紀錄在兩路重疊時各自歸位()
+    {
+        using var h = new RunExportHarness();
+        var y = RunExportHarness.Y;
+        var run = h.AddRun("SRV-P", y, r =>
+        {
+            r.FinishedAt = y.AddHours(3);
+            r.Phases = new List<RunPhaseRecord>
+            {
+                new(RunTimingPhases.Netiq, y) { FinishedAt = y.AddHours(2), Outcome = "success" },
+                new(RunTimingPhases.Prtg, y) { FinishedAt = y.AddHours(2), Outcome = "success" },
+                new(RunTimingPhases.PrtgSync, y.AddMinutes(30)) { FinishedAt = y.AddMinutes(90), Outcome = "success" }
+            };
+        });
+        void Add(string route, string message) => h.Runs.AppendLog(new BatchRunLog
+        {
+            RunId = run.RunId, LoggedAt = y.AddHours(1), Level = "Error", Logger = "A", Message = message, Route = route
+        });
+        Add(RunTimingPhases.Netiq, "機房那一路失敗");
+        Add(RunTimingPhases.Prtg, "監控那一路失敗");
+
+        var (root, _, doc) = h.Export();
+        using (doc)
+        {
+            string StageOf(string sample) => root.G("signalGroups").L()
+                .Single(g => g.G("samples").L().Any(s => s.GetString()!.Contains(sample)))
+                .G("stages").L().Single().S("stage");
+
+            Assert.Equal("netiq", StageOf("機房那一路"));
+            Assert.Equal("prtg-sync", StageOf("監控那一路"));
+        }
+    }
+
     // ===== 並行階段不猜歸屬 =====
 
     private static BatchRun ParallelPhasesRun()

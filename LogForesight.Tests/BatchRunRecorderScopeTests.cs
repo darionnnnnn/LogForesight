@@ -39,6 +39,70 @@ public class BatchRunRecorderScopeTests
     }
 
     [Fact]
+    public async Task 三路同時記錄_各行帶自己那一路_超過上限的尾段也保留()
+    {
+        using var fixture = new EfSqliteFixture();
+        var store = new BatchRunStore(fixture.LogStore("runs"), fixture.LogStore("run_logs"));
+        var logger = LogManager.GetLogger("RouteTestLogger");
+        var routes = new[] { RunTimingPhases.Local, RunTimingPhases.Netiq, RunTimingPhases.Prtg };
+
+        long runId;
+        using (var recorder = new BatchRunRecorder(store, "test-host", Array.Empty<string>()))
+        {
+            runId = recorder.RunId;
+            recorder.Milestone("開始前");
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var waiting = 0;
+            async Task RunRoute(string route)
+            {
+                using var scope = RunLogCapture.PushRoute(route);
+                if (Interlocked.Increment(ref waiting) == routes.Length) entered.SetResult();
+                await entered.Task;   // 三路都進了自己的範圍才開始記，確定是重疊的
+                recorder.Message($"output-{route}");
+                await Task.Run(() => logger.Warn($"warn-{route}"));
+            }
+            await Task.WhenAll(routes.Select(RunRoute));
+            recorder.Milestone("匯合後");
+
+            for (var i = 0; i < 1500; i++) recorder.Message($"填滿 {i}");
+            foreach (var route in routes.Skip(1))
+            {
+                using var scope = RunLogCapture.PushRoute(route);
+                recorder.Message($"tail-{route}");
+            }
+            recorder.Finish(0);
+        }
+
+        var logs = store.GetLogs(runId).ToDictionary(l => l.Message);
+        foreach (var route in routes)
+        {
+            Assert.Equal(route, logs[$"warn-{route}"].Route);
+            Assert.Equal(route, logs[$"output-{route}"].Route);
+        }
+        foreach (var route in routes.Skip(1)) Assert.Equal(route, logs[$"tail-{route}"].Route);
+        Assert.Null(logs["開始前"].Route);
+        Assert.Null(logs["匯合後"].Route);
+    }
+
+    [Fact]
+    public void 標路線的呼叫只有三處_本機NetIQ與PRTG的起點各一處()
+    {
+        // 後兩路要接外部系統才跑得起來，起點有沒有接上只能掃原始碼
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "LogForesight.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var call = new System.Text.RegularExpressions.Regex(@"RunLogCapture\.PushRoute\(RunTimingPhases\.(\w+)\)|\bPushRoute\(");
+
+        var calls = new[] { "LogForesight.Core", "LogForesight.Web" }
+            .SelectMany(dir => Directory.EnumerateFiles(Path.Combine(root!.FullName, dir), "*.cs", SearchOption.AllDirectories))
+            .Where(path => Path.GetFileName(path) != "RunLogCapture.cs")
+            .SelectMany(path => call.Matches(File.ReadAllText(path)).Select(m => $"{Path.GetFileName(path)}:{m.Groups[1].Value}"))
+            .OrderBy(x => x, StringComparer.Ordinal);
+
+        Assert.Equal(new[] { "AnalysisOrchestrator.cs:Local", "AnalysisOrchestrator.cs:Netiq", "PrtgDailyPipeline.cs:Prtg" }, calls);
+    }
+
+    [Fact]
     public void Scope內的Warn會被記錄且Dispose後不再記錄()
     {
         using var fixture = new EfSqliteFixture();

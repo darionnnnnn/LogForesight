@@ -278,7 +278,7 @@ public class BatchRunRecorder : IDisposable
     private readonly object _outputLock = new();
     private int _outputWritten;
     private int _outputSkipped;
-    private readonly Queue<(DateTime LoggedAt, string Message)> _outputTail = new();
+    private readonly Queue<(DateTime LoggedAt, string Message, string? Route)> _outputTail = new();
     private bool _outputFlushed;
 
     /// <summary>
@@ -300,7 +300,7 @@ public class BatchRunRecorder : IDisposable
                 return;
             }
 
-            _outputTail.Enqueue((DateTime.Now, message));
+            _outputTail.Enqueue((DateTime.Now, message, RunLogCapture.CurrentRoute()));
             if (_outputTail.Count > OutputTailCapacity)
             {
                 _outputTail.Dequeue();
@@ -371,11 +371,11 @@ public class BatchRunRecorder : IDisposable
             _outputFlushed = true;
             if (_outputSkipped > 0)
                 Append("Info", OutputLogger, $"（中間略過 {_outputSkipped} 行輸出）", null);
-            // 保留行的時間是當下記的：尾段才寫入不代表它們都發生在結束時刻
+            // 保留行的時間與路線是當下記的：尾段才寫入不代表它們都發生在結束時刻，寫出時也已不在任何一路裡
             while (_outputTail.Count > 0)
             {
-                var (loggedAt, message) = _outputTail.Dequeue();
-                Append("Info", OutputLogger, message, null, loggedAt);
+                var (loggedAt, message, route) = _outputTail.Dequeue();
+                Append("Info", OutputLogger, message, null, (loggedAt, route));
             }
         }
     }
@@ -515,7 +515,8 @@ public class BatchRunRecorder : IDisposable
             Level = level,
             Logger = shortLogger,
             Message = logEvent.FormattedMessage,
-            ExceptionText = logEvent.Exception?.ToString()
+            ExceptionText = logEvent.Exception?.ToString(),
+            Route = RunLogCapture.CurrentRoute()
         });
     }
 
@@ -569,18 +570,21 @@ public class BatchRunRecorder : IDisposable
         }
     }
 
-    private void Append(string level, string logger, string message, string? exceptionText, DateTime? loggedAt = null)
+    /// <param name="retained">尾段保留行當下的時間與路線；null＝現在寫的行</param>
+    private void Append(string level, string logger, string message, string? exceptionText,
+        (DateTime LoggedAt, string? Route)? retained = null)
     {
         if (_store == null) return;
 
         var row = new BatchRunLog
         {
             RunId = _run.RunId,
-            LoggedAt = loggedAt ?? DateTime.Now,
+            LoggedAt = retained?.LoggedAt ?? DateTime.Now,
             Level = level,
             Logger = logger,
             Message = message,
-            ExceptionText = exceptionText
+            ExceptionText = exceptionText,
+            Route = retained is { } kept ? kept.Route : RunLogCapture.CurrentRoute()
         };
         // 與擷取事件同一條佇列才保有先後順序；佇列已結束（結束後才補寫的行）直接寫
         if (_queue is { } queue && queue.TryEnqueueForced(row)) return;
