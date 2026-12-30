@@ -321,6 +321,28 @@ small, .small { font-size: var(--lf-font-size-sm); }
 /* 舊的 Bootstrap .badge（不再新增，見 §8.8）字級是 .75em，放在小字裡會小於 12px：對到 xs（有 12px 下限） */
 .badge { --bs-badge-font-size: var(--lf-font-size-xs); }
 
+/* 行內代碼：一般文字色加淡灰底（框架預設是桃紅色）。指令區塊只有外框有底色，捲動在區塊內 */
+code {
+    color: inherit;
+    background: var(--lf-neutral-soft);
+    padding: 0 var(--lf-space-1);
+    border-radius: var(--lf-radius-sm);
+}
+
+.lf-code-block {
+    max-width: 100%;
+    margin: var(--lf-space-1) 0 var(--lf-space-2);
+    padding: var(--lf-space-2) var(--lf-space-3);
+    overflow-x: auto;
+    background: var(--lf-neutral-soft);
+    border-radius: var(--lf-radius-sm);
+}
+
+.lf-code-block code {
+    padding: 0;
+    background: none;
+}
+
 /* 技術值（事件 ID、主機名、路徑等）用等寬字，data-dense 的「精確感」來源
    （DESIGN-SYSTEM.md §3）。Bootstrap 的 .font-monospace 已改吃 --lf-font-mono，
    此別名供 cshtml 靜態骨架語意標示用。 */

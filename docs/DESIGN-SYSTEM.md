@@ -323,6 +323,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 變化與持續不是風險狀態：「本期新增」「昨日仍在發生」「↑ N%」「↑ 前期為 0」、未處理台數用一般文字，靠文字與箭頭辨識——每列都紅就分不出輕重。
 `lf-text-alert` 的使用處逐檔登錄在 `DesignSystemGuardUiTests`（「紅字只出現在登錄的風險狀態用途」），新增用法先確認是風險狀態再更新登錄。表單必填星號用 `lf-required-mark`（同色、`aria-hidden`）；需要使用者處理才能繼續、或選了會有明顯後果的提示用 `statusNote` 的 warning 型，不降成次要文字。
 一行次要資訊用 `metaLine(items)`：空值自動略過，沒有任何有效項目時回傳 null；間隔由 gap 提供，窄寬度整項換行。
+行內代碼（`<code>`）是一般文字色加淡灰底（`--lf-neutral-soft`），只在 `base.css` 定一次；指令區塊（`lf-code-block`）用同一個底色，太長時在區塊內左右捲動。
 表格裡的帳號、主機名、Sentinel 名稱、來源這類識別值加 `text-nowrap`，不在連字號處斷行；名稱欄給 `lf-minw-md` 讓超長名稱折行不超過四行。
 
 ### 8.2 揭露與動作：三種語意三種外觀

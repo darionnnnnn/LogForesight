@@ -124,6 +124,23 @@ public sealed class DesignSystemGuardUiTests
     public void 頁面模組不得手寫按鈕類別() =>
         AssertNone(Files("wwwroot/js/pages", "*.js"), HandwrittenButton, "手寫按鈕類別");
 
+    // ── 行內代碼的顏色只在 base.css 定一次（DESIGN-SYSTEM §8.1） ──
+
+    /// <summary>選擇器含 code 元素、宣告區塊裡有 color（不含 background-color 之類）</summary>
+    private static readonly Regex CodeColorRule = new(
+        @"(?<=^|[{}])[^{}]*(?<![\w-])code(?![\w-])[^{}]*\{[^{}]*?(?<![\w-])color\s*:", RegexOptions.Compiled);
+
+    [Fact]
+    public void 行內代碼的顏色只在base_css定一次()
+    {
+        var hits = SiteCss.Files.ToDictionary(
+            f => f,
+            f => CodeColorRule.Matches(Regex.Replace(
+                File.ReadAllText(Path.Combine(SiteCss.CssDir(), f)), @"/\*[\s\S]*?\*/", "")).Count);
+        Assert.Equal(1, hits["base.css"]);
+        Assert.All(hits.Where(h => h.Key != "base.css"), h => Assert.Equal(0, h.Value));
+    }
+
     // ── A-1 樣式表唯一引用點：頁面殼一律 <partial name="_Styles" />，四檔載入順序只寫一次 ──
 
     [Fact]
