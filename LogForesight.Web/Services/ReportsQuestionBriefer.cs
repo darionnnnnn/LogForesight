@@ -65,6 +65,9 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
             _ => "全部"
         });
         data.Fact("比較對象", dto.ComparisonMode == "yoy" ? "去年同期" : "前一期（往前同樣長的期間）");
+        data.Fact("畫面上的結論", string.Concat(dto.Verdict.Lead.Select(p => p.Text)));
+        if (dto.Verdict.Notes.Count > 0) data.Fact("結論下的說明", string.Join("；", dto.Verdict.Notes));
+        if (dto.Verdict.DataNotes.Count > 0) data.Fact("資料狀況（缺資料含「沒收到」與「不完整」兩種）", string.Join("；", dto.Verdict.DataNotes));
         data.Fact("監控主機數", dto.TotalHosts);
         Compared(data, "高風險日", dto.Kpi.HighRiskDays, dto.Kpi.HighRiskDaysPrevious, dto.ComparisonNoData);
         Compared(data, "受影響主機", dto.Kpi.AffectedHosts, dto.Kpi.AffectedHostsPrevious, dto.ComparisonNoData);

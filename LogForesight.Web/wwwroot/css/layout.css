@@ -601,11 +601,9 @@
     .lf-wall #lf-top-alerts,
     .lf-wall #report-toolbar,
     .lf-wall #trend-toolbar,
-    .lf-wall #host-toolbar,
-    .lf-wall #issue-toolbar,
     .lf-wall #report-view-tabs,
-    .lf-wall #host-view-all,
-    .lf-wall #issue-view-all,
+    .lf-wall .lf-report-list__actions,
+    .lf-wall .lf-report-page .lf-help,
     .lf-wall #report-kpi .btn {
         display: none !important;
     }
@@ -675,6 +673,24 @@
     }
 
     .lf-wall .lf-report-page .lf-text-meta {
+        font-size: var(--lf-font-size-base);
+    }
+
+    /* 結論句遠看時和數字一樣重要；清單字級放大一級 */
+    .lf-wall .lf-report-verdict__lead {
+        font-size: calc(40px * var(--lf-wall-scale, 1));
+    }
+
+    .lf-wall .lf-report-verdict__sub {
+        font-size: var(--lf-font-size-lg);
+    }
+
+    .lf-wall .lf-report-list__name {
+        font-size: var(--lf-font-size-lg);
+    }
+
+    .lf-wall .lf-report-list__detail,
+    .lf-wall .lf-report-list__figure {
         font-size: var(--lf-font-size-base);
     }
 

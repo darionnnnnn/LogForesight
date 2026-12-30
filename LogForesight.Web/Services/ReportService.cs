@@ -193,24 +193,22 @@ public class ReportService
             using var scopeFilterTiming = _performance.Measure("report:scope-filter");
             // 兩期相鄰（預設的「前一段等長期間」）時合併成一次查詢再依日期切開，處理表也只載入一次、兩期共用；
             // 兩期之間有空隔（「去年同期」）時合併會把中間整年一起撈回，反而更慢，維持兩期各查各的。
-            List<DailyAnalysisRecord> records, previousRecords;
+            List<DailyAnalysisRecord> current, previous;
             if (previousTo.Date >= from.Date.AddDays(-1))
             {
                 var minFrom = previousFrom < from ? previousFrom : from;
-                var all = _repository.QueryLightweight(new RecordQueryFilter { From = minFrom, To = to, RiskLevels = actionableLevels });
-                var current = all.Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date).ToList();
-                var previous = all.Where(r => r.Date.Date >= previousFrom.Date && r.Date.Date <= previousTo.Date).ToList();
-                var ctx = _handling.LoadScopeContext(all);   // all 已只含高／中風險
-                records = _handling.FilterByScope(exclusion, current, scope, ctx);
-                previousRecords = _handling.FilterByScope(exclusion, previous, scope, ctx);
+                var merged = _repository.QueryLightweight(new RecordQueryFilter { From = minFrom, To = to, RiskLevels = actionableLevels });
+                current = merged.Where(r => r.Date.Date >= from.Date && r.Date.Date <= to.Date).ToList();
+                previous = merged.Where(r => r.Date.Date >= previousFrom.Date && r.Date.Date <= previousTo.Date).ToList();
             }
             else
             {
-                records = _handling.FilterByScope(
-                    exclusion, _repository.QueryLightweight(new RecordQueryFilter { From = from, To = to, RiskLevels = actionableLevels }), scope);
-                previousRecords = _handling.FilterByScope(
-                    exclusion, _repository.QueryLightweight(new RecordQueryFilter { From = previousFrom, To = previousTo, RiskLevels = actionableLevels }), scope);
+                current = _repository.QueryLightweight(new RecordQueryFilter { From = from, To = to, RiskLevels = actionableLevels });
+                previous = _repository.QueryLightweight(new RecordQueryFilter { From = previousFrom, To = previousTo, RiskLevels = actionableLevels });
             }
+            var ctx = _handling.LoadScopeContext(current.Concat(previous).ToList());   // 只含高／中風險
+            var records = MergeByHost(_handling.FilterByScope(exclusion, current, scope, ctx), ctx.Lookup);
+            var previousRecords = MergeByHost(_handling.FilterByScope(exclusion, previous, scope, ctx), ctx.Lookup);
             recordsForTodo = records;
 
             // 同上：QueryLightweight 已套可見範圍（RecordRepository.ApplyVisibility），
@@ -253,7 +251,6 @@ public class ReportService
             // 兩頁的數字因此必然一致。上限與主機排行同 10 筆＋「其他」彙總
             IssueRanking = issueRanked.Take(HostRankingLimit).ToList(),
             RankedIssueCount = issueRanked.Count,
-            IssueOthers = BuildIssueOthers(issueRanked),
             ConcludedIssueCount = concludedIssueCount,
             // 「N 個靜音中的問題未列出」：與問題排行同一段期間與可見主機
             MutedIssueCount = _aggregates.CountCurrentlyMutedIssues(exclusion, from, to, hostIds, null, null),
@@ -270,7 +267,35 @@ public class ReportService
             Coverage = BuildCoverage(exclusion, from, to, visibleHosts)
         };
 
+        var days = (to.Date - from.Date).Days + 1;
+        // 「本期新出現」比的是前面等長的那一段（與比較模式無關）；那一段不完整或沒資料時，每個問題都會像新的
+        var equalFrom = from.Date.AddDays(-days);
+        dto.NewIssueComparable = equalFrom >= retentionThreshold
+            && dto.IssueRanking.Any(issue => issue.IsNew)
+            && !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData;
+        dto.ComparisonLabel = dto.ComparisonNoData || outOfRetention || partiallyOutOfRetention
+            ? null : ReportVerdict.PeriodLabel(actualComparisonMode, days);
+        dto.Verdict = ReportVerdict.Build(new ReportVerdictInput(
+            scope, dto.Coverage.NoData, nothingVisible, dto.Handling, days,
+            ReportVerdict.DailyHighRiskHosts(ranked, days), kpi.HighRiskDays, kpi.HighRiskDaysPrevious, dto.ComparisonLabel,
+            outOfRetention, partiallyOutOfRetention, dto.Coverage.MissingHostDays, dto.Coverage.Lagging, dto.Coverage.DataThrough));
+
         return dto;
+    }
+
+    /// <summary>
+    /// 合併過的主機併回存活的那一台（紀錄帶的是舊名稱），排行與台數才不會把同一台算兩次。
+    /// 同一天兩筆照算兩筆：明細清單與「全部」範圍都不去重。紀錄是本次請求自己讀出來的，直接改寫主機識別。
+    /// </summary>
+    private static List<DailyAnalysisRecord> MergeByHost(List<DailyAnalysisRecord> records, HostLookup lookup)
+    {
+        foreach (var record in records)
+        {
+            if (lookup.For(record) is not { } host) continue;
+            record.HostId = host.HostId;
+            record.Host = host.HostName;
+        }
+        return records;
     }
 
     private static List<long> ActiveHostIds(List<WebHost> visibleHosts) =>
@@ -370,20 +395,6 @@ public class ReportService
             HostCount = others.Count,
             HighRiskDays = others.Sum(h => h.HighRiskDays),
             MediumRiskDays = others.Sum(h => h.MediumRiskDays)
-        };
-    }
-
-    /// <summary>問題排行的「其他 N 個問題」彙總（§8-2）：尾端問題不隱形，同主機排行的作法</summary>
-    private static IssueRankingOthersDto? BuildIssueOthers(IReadOnlyList<IssueRankingDto> ranked)
-    {
-        var others = ranked.Skip(HostRankingLimit).ToList();
-        if (others.Count == 0) return null;
-
-        return new IssueRankingOthersDto
-        {
-            IssueCount = others.Count,
-            TotalCount = others.Sum(i => i.TotalCount),
-            HostCount = others.Sum(i => i.HostCount)
         };
     }
 

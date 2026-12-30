@@ -522,33 +522,17 @@ const cases = {
         const container = dom.newElement('div');
         dom.byId.set('report-kpi', container);
         const captured = [];
-        const formatNumber = n => String(n);
-        const make = active => build(reports, [
-            'function laggingText(', 'function coverageCard(', 'function openRiskCard(', 'function comparisonBadge(',
-            'function compareSub(', 'function scopeDrillParams(', 'function buildKpiCards(', 'function renderKpi('
-        ], `
-            const currentData = data;
-            let currentScope = 'all';
+        const make = active => build(reports, ['function renderKpi('], `
             const wall = { isActive: () => active };
         `, '{ renderKpi }', {
-            data: {
-                from: '2026-10-12', to: '2026-11-10', totalHosts: 12,
-                kpi: { highRiskDays: 5, highRiskDaysPrevious: 2, affectedHosts: 3, affectedHostsPrevious: 3 },
-                handling: { openCount: 4, inProgressCount: 1, resolvedCount: 0, overdueCount: 0 },
-                coverage: { missingHostDays: 0, lagging: false, noData: false }
-            },
             active,
-            formatNumber,
-            recordsUrl: (o) => `/records?riskLevels=${o.riskLevels ?? ''}`,
-            roleText: (_r, t) => t,
+            buildKpiCards: () => [{ label: '甲', url: '/records' }, { label: '乙', url: '/records?view=host' }],
             kpiStrip: groups => { captured.push(groups[0].cards); return dom.newElement('div'); }
         });
         make(false).renderKpi();
-        assert(captured.at(-1).filter(c => c.url).length >= 3, '一般模式的下鑽卡片照舊帶連結');
+        assert(captured.at(-1).every(c => c.url), '一般模式的下鑽卡片照舊帶連結');
         make(true).renderKpi();
-        assert.equal(captured.at(-1).length, 4);
         assert(captured.at(-1).every(c => !c.url), '大螢幕模式所有卡片都不帶連結（kpiStrip 不會輸出 <a>）');
-        assert.deepEqual(captured.at(-1).map(c => c.label), ['高風險日', '受影響主機', '未結案風險日', '資料完整度']);
     },
     圖表轉接_大螢幕不掛下鑽_重繪不做進場動畫() {
         const reports = read('pages', 'reports.js');

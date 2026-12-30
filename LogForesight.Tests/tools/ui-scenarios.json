@@ -2915,7 +2915,7 @@
       },
       {
         "assert": {
-          "sel": "#handling-body",
+          "sel": "#trend-section",
           "visible": true
         }
       }
@@ -4807,7 +4807,7 @@
         "wait": 800
       },
       {
-        "evalAssert": "if (innerWidth < 992) return null; const c = document.querySelector('.lf-content'); const over = Math.max(c.scrollHeight - c.clientHeight, document.documentElement.scrollHeight - innerHeight); return over > 1 ? ('出現垂直捲軸，超出 ' + over + 'px（' + innerWidth + '×' + innerHeight + '）') : null;"
+        "evalAssert": "if (innerWidth < 992) return null; if (innerHeight < 1080) { const cut = ['#report-verdict', '#report-kpi', '#host-section', '#issue-section'].filter(sel => { const el = document.querySelector(sel); return !el || el.getBoundingClientRect().bottom > innerHeight + 1; }); return cut.length ? ('第一屏看不完：' + cut.join('、') + '（' + innerWidth + '×' + innerHeight + '）') : null; } const c = document.querySelector('.lf-content'); const over = Math.max(c.scrollHeight - c.clientHeight, document.documentElement.scrollHeight - innerHeight); return over > 1 ? ('出現垂直捲軸，超出 ' + over + 'px（' + innerWidth + '×' + innerHeight + '）') : null;"
       }
     ]
   },
@@ -5126,7 +5126,7 @@
         "waitFor": "#report-kpi .lf-kpi-card"
       },
       {
-        "evalAssert": "const card = [...document.querySelectorAll('#report-kpi .lf-kpi-card')].find(c => c.textContent.includes('未結案風險日')); if (!card) return '找不到未結案風險日卡'; window.__lfOpenKpi = Number(card.querySelector('.lf-stat__value').textContent.replace(/[^0-9]/g, '')); return null;"
+        "evalAssert": "const card = [...document.querySelectorAll('#report-kpi .lf-kpi-card')].find(c => c.textContent.includes('還沒結案')); if (!card) return '找不到還沒結案卡'; window.__lfOpenKpi = Number(card.querySelector('.lf-stat__value').textContent.replace(/[^0-9]/g, '')); return null;"
       },
       {
         "click": "#report-view-switch [data-view=\"effectiveness\"]"
@@ -5135,7 +5135,7 @@
         "waitFor": "#eff-aging-body .lf-report-progress__block"
       },
       {
-        "evalAssert": "const m = /未結案\\s*([\\d,]+)/.exec(document.querySelector('#eff-aging-body .lf-text-label').textContent); if (!m) return '帳齡標題沒有「未結案 N」'; const aging = Number(m[1].replace(/,/g, '')); return aging === window.__lfOpenKpi ? null : ('帳齡合計 ' + aging + ' 與總覽「未結案風險日」' + window.__lfOpenKpi + ' 不一致');"
+        "evalAssert": "const m = /未結案\\s*([\\d,]+)/.exec(document.querySelector('#eff-aging-body .lf-text-label').textContent); if (!m) return '帳齡標題沒有「未結案 N」'; const aging = Number(m[1].replace(/,/g, '')); return aging === window.__lfOpenKpi ? null : ('帳齡合計 ' + aging + ' 與總覽「還沒結案」' + window.__lfOpenKpi + ' 不一致');"
       }
     ]
   },

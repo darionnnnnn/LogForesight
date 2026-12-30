@@ -326,9 +326,6 @@ public class ReportSummaryDto
     /// <summary>本期出現過的相異問題總數——Top 10 之外還有多少個，畫面要說得出來</summary>
     public int RankedIssueCount { get; set; }
 
-    /// <summary>Top 10 以外問題的合計；無其他問題時為 null</summary>
-    public IssueRankingOthersDto? IssueOthers { get; set; }
-
     /// <summary>本期問題排行中「全部主機都已有結論」而未列入 <see cref="IssueRanking"/> 的筆數
     /// （§10.6，與 <see cref="DashboardDto.ConcludedTopIssueCount"/> 同一件事）</summary>
     public int ConcludedIssueCount { get; set; }
@@ -344,8 +341,15 @@ public class ReportSummaryDto
     /// <summary>可見且啟用的主機總數（docs/archive/HISTORY.md #6）——與儀表板 TotalHosts 同一來源，
     /// 供「受影響主機占比」圖表當分母（Kpi.AffectedHosts / TotalHosts）</summary>
     public int TotalHosts { get; set; }
-    public int AnalyzedHostDays { get; set; }
-    public int PendingRiskReviewDays { get; set; }
+
+    /// <summary>結論句（畫面與「問這頁」讀同一份）</summary>
+    public ReportVerdictDto Verdict { get; set; } = new();
+
+    /// <summary>比較期間的叫法（「前 30 天」等）；null＝前期沒有資料或超出保留期，不寫增減</summary>
+    public string? ComparisonLabel { get; set; }
+
+    /// <summary>前面等長的那一段資料可比（在保留期內且有資料），問題清單才能標「本期新出現」</summary>
+    public bool NewIssueComparable { get; set; }
 
     /// <summary>期間內高＋中風險日的處理彙總（docs/archive/HISTORY.md #6）——與儀表板待辦
     /// 同一套 HandlingHistoryQueryService.GetTodo 規則，供「處理進度」圖表（ResolvedCount / TotalCount）</summary>
@@ -378,6 +382,21 @@ public class ReportSummaryDto
     public ReportCoverageDto Coverage { get; set; } = new();
 }
 
+/// <summary>報表結論句：一句大字（分段標出要標紅的部分）＋小字</summary>
+public class ReportVerdictDto
+{
+    public List<ReportVerdictPartDto> Lead { get; set; } = new();
+    public List<string> Notes { get; set; } = new();
+    /// <summary>資料狀況（畫面上前面有琥珀色圓點）</summary>
+    public List<string> DataNotes { get; set; } = new();
+}
+
+public class ReportVerdictPartDto
+{
+    public string Text { get; set; } = string.Empty;
+    public bool Alert { get; set; }
+}
+
 /// <summary>
 /// 報表「資料完整度」。與 <see cref="ReportKpiDto.CoverageGapDays"/> 不同：後者只數「有紀錄且標了缺口」的主機日，
 /// 整晚取數失敗、完全沒有紀錄的主機日不在內；這裡把那種主機日也算進 <see cref="MissingHostDays"/>。
@@ -403,14 +422,6 @@ public class HostRankingOthersDto
     public int HostCount { get; set; }
     public int HighRiskDays { get; set; }
     public int MediumRiskDays { get; set; }
-}
-
-/// <summary>問題排行 Top 10 之外的彙總（§8-2，同主機排行的理由：尾端不隱形）</summary>
-public class IssueRankingOthersDto
-{
-    public int IssueCount { get; set; }
-    public int TotalCount { get; set; }
-    public int HostCount { get; set; }
 }
 
 public class ReportKpiDto

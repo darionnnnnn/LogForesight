@@ -1,5 +1,5 @@
 ﻿/**
- * 報表頁（pages/reports.js）第一排四格、處理進度條、排行標籤與風險趨勢圖的行為測試。
+ * 報表頁（pages/reports.js）總覽的三個數字、結論句、兩份清單與走勢圖的行為測試。
  *
  * 從 production 原始碼切出函式並執行，只替換 DOM、Chart 包裝層與 api 邊界；
  * 文字角色與 metaLine／fact 載入 production 的 core/elements.js，下鑽網址用 production 的 recordsUrl。
@@ -48,56 +48,88 @@ function build(declarations, prelude, exportsExpr, args = {}) {
 
 const formatNumber = n => (n === null || n === undefined ? '' : Number(n).toLocaleString('zh-TW'));
 
-const KPI_FUNCTIONS = [
-    'function laggingText(', 'function coverageCard(', 'function openRiskCard(',
-    'function comparisonBadge(', 'function compareSub(', 'function scopeDrillParams(', 'function buildKpiCards('
-];
+const STATUS_COLORS = { success: 'c-done', inProgress: 'c-progress', unhandled: 'c-open' };
 
-/** 第一排四格：以指定的資料與顯示範圍建出卡片陣列 */
-function makeKpi(data, scope = 'all') {
-    return build(KPI_FUNCTIONS, `
+/** 三個數字：以指定的資料、顯示範圍與可見風險等級建出卡片陣列 */
+function makeKpi(data, scope = 'all', visibleRisk = ['高', '中', '低']) {
+    return build(['const SCOPE_LABEL', 'function compareSub(', 'function scopeDrillParams(', 'function hostListUrl(',
+        'function handlingSub(', 'function buildKpiCards('], `
         const currentData = data;
-        let currentScope = scope;
-    `, '{ buildKpiCards, coverageCard, openRiskCard, comparisonBadge, setScope: s => { currentScope = s; } }',
-        { data, scope, formatNumber, recordsUrl, roleText });
+        const currentScope = scope;
+        const visibleDayRisk = new Set(visibleRisk);
+    `, '{ buildKpiCards }', { data, scope, visibleRisk, formatNumber, recordsUrl, charts: { statusColors: () => STATUS_COLORS } });
 }
 
 function baseData(overrides = {}) {
     return {
         from: '2026-10-12',
         to: '2026-11-10',
-        totalHosts: 12,
-        kpi: {
-            highRiskDays: 134, highRiskDaysPrevious: 56,
-            affectedHosts: 11, affectedHostsPrevious: 9,
-            totalIssues: 655
-        },
-        handling: { openCount: 200, inProgressCount: 10, resolvedCount: 0, overdueCount: 3, totalCount: 210 },
-        coverage: { missingHostDays: 0, dataThrough: '2026-11-10', lagging: false, noData: false },
+        totalHosts: 14,
+        comparisonLabel: '前 30 天',
+        newIssueComparable: true,
+        kpi: { highRiskDays: 150, highRiskDaysPrevious: 153, affectedHosts: 12, affectedHostsPrevious: 11 },
+        handling: { openCount: 17, inProgressCount: 38, resolvedCount: 143, overdueCount: 6, totalCount: 198 },
+        trend: [{ highRisk: 150, mediumRisk: 48 }],
+        verdict: { lead: [], notes: [], dataNotes: [] },
+        hostRanking: [], rankedHostCount: 0, issueRanking: [], rankedIssueCount: 0,
+        concludedIssueCount: 0, mutedIssueCount: 0, issueStatsPending: false,
         ...overrides
     };
 }
 
-const coverageOf = (data, over) => makeKpi(baseData({ coverage: { missingHostDays: 0, dataThrough: '2026-11-10', lagging: false, noData: false, ...over } }))
-    .coverageCard({ missingHostDays: 0, dataThrough: '2026-11-10', lagging: false, noData: false, ...over });
-
 const has = (node, cls) => node.classList.contains(cls);
-const walk = (node, visit) => { visit(node); node.children.forEach(c => walk(c, visit)); };
+const walk = (node, visit) => { visit(node); (node.children ?? []).forEach(c => walk(c, visit)); };
 const collect = (root, predicate) => { const found = []; walk(root, n => { if (predicate(n)) found.push(n); }); return found; };
+const byClass = (root, cls) => collect(root, n => n.classList?.contains(cls));
+const params = url => new URL(url, 'http://x').searchParams;
 
-function makeHandling(data, visibleRisk = ['高', '中', '低']) {
-    const body = dom.newElement('div');
-    dom.byId.set('handling-body', body);
-    const charts = {
-        statusColors: () => ({ success: '#16a34a', inProgress: '#0284c7', unhandled: '#94a3b8', neutral: '#cbd5e1' }),
-        riskColors: () => ({ 高: '#dc2626', 中: '#d97706', 低: '#64748b' })
-    };
-    const inst = build(['function progressBlock(', 'function renderHandlingProgress('], `
+/** 兩份清單：以 production 的繪製函式填進兩個容器 */
+function makeLists(overrides = {}, { scope = 'all', wall = false, days = 30 } = {}) {
+    for (const id of ['host-wrapper', 'issue-wrapper', 'issue-rank-subtitle']) dom.byId.set(id, dom.newElement('div'));
+    for (const id of ['host-view-all', 'host-csv', 'issue-view-all', 'issue-csv']) {
+        const link = dom.newElement('a');
+        link.classList.add('d-none');
+        dom.byId.set(id, link);
+    }
+    const data = baseData({ trend: Array.from({ length: days }, () => ({ highRisk: 0, mediumRisk: 0 })), ...overrides });
+    const empty = [];
+    const inst = build(['const LIST_ROWS', 'function hostRankLabel(', 'function listRow(', 'function renderList(', 'function hostDaysText(',
+        'function issueTitle(', 'function renderLists(', 'function renderHostList(', 'function renderIssueList(', 'function renderListActions(',
+        'function renderIssueRankMeta(', 'function hostListUrl(', 'function scopeDrillParams(', 'function reportCsvHref('], `
         const currentData = data;
-        const visibleDayRisk = new Set(visibleRisk);
-    `, '{ renderHandlingProgress }', { data, visibleRisk, charts, formatNumber, fact, metaLine });
-    inst.body = body;
-    return inst;
+        const currentScope = scope;
+        const wall = { isActive: () => isWall };
+    `, '{ renderLists, hostDaysText }', {
+        data, scope, isWall: wall, formatNumber, recordsUrl, roleText, appUrl: p => p, aiPlainText: String,
+        categoryName: c => `${c}類`, charts: { renderNoData: (_w, message) => empty.push(message) }
+    });
+    inst.renderLists(5);
+    const el = id => dom.byId.get(id);
+    const rows = id => byClass(el(id), 'lf-report-list__row');
+    const text = (row, cls) => byClass(row, cls)[0]?.textContent ?? '';
+    return { ...inst, el, rows, text, empty, data };
+}
+
+const issueRow = (over = {}) => ({
+    source: 'disk', eventId: 153, issueLabel: '磁碟重試', category: 'Storage', plainExplanation: '磁碟讀寫變慢，可能快壞了。',
+    hostCount: 7, dayCount: 210, activeDays: 30, isNew: false, ...over
+});
+const hostRow = (hostName, highRiskDays, mediumRiskDays, over = {}) =>
+    ({ hostId: 3, hostName, displayName: null, highRiskDays, mediumRiskDays, latestHeadline: '每天重複失敗登入', ...over });
+
+function makeVerdict(verdict, { scope = 'all', wall = false } = {}) {
+    dom.byId.set('report-verdict', dom.newElement('div'));
+    const help = [];
+    const inst = build(['const VERDICT_HELP', 'function renderVerdict(', 'function scopeDrillParams('], `
+        const currentData = data;
+        const currentScope = scope;
+        const wall = { isActive: () => isWall };
+    `, '{ renderVerdict }', {
+        data: baseData({ verdict }), scope, isWall: wall, recordsUrl, appUrl: p => p,
+        helpIcon: text => { help.push(text); const b = dom.newElement('button'); b.className = 'lf-help'; return b; }
+    });
+    inst.renderVerdict();
+    return { el: dom.byId.get('report-verdict'), help };
 }
 
 function makeTrend(points, { visibleRisk = ['高', '中', '低'], scope = 'all', previousTrend = [] } = {}) {
@@ -121,265 +153,174 @@ function makeTrend(points, { visibleRisk = ['高', '中', '低'], scope = 'all',
     return inst;
 }
 
-/** 主機排行與問題排行：回傳圖表設定、表格內容與圖下那行 */
-function makeRank({ hosts = [], others = null, issues = [], issueOthers = null } = {}) {
-    for (const id of ['host-wrapper', 'host-toolbar', 'host-chart', 'host-others', 'issue-wrapper', 'issue-toolbar', 'issue-chart', 'issue-others'])
-        dom.byId.set(id, dom.newElement(id.endsWith('chart') ? 'canvas' : 'div'));
-    const calls = { bar: [], toolbar: [] };
-    const charts = {
-        riskColors: () => ({ 高: 'c-high', 中: 'c-mid' }),
-        bar: (_canvas, spec) => { calls.bar.push(spec); return { destroy() { } }; },
-        renderNoData: () => { }
-    };
-    const inst = build(['const RANK_BAR', 'const rankScales', 'const MAX_TICK_CHARS', 'const NARROW_TICK_CHARS', 'function rankTickLabel(', 'function truncateLabel(',
-        'function renderRankOthers(', 'function hostRankLabel(', 'function hostAxisLabel(', 'function renderHostChart(', 'function renderIssueRankChart('], `
-        const currentData = data;
-        const chartInstances = {};
-        const renderHostRankMeta = () => { };
-        const renderIssueRankMeta = () => { };
-        const mountToolbar = (_t, _w, spec) => { calls.toolbar.push(spec); };
-        const clearToolbar = () => { };
-    `, '{ renderHostChart, renderIssueRankChart }', {
-        data: { from: '2026-10-12', to: '2026-11-10', hostRanking: hosts, others, issueRanking: issues, issueOthers },
-        calls, charts, formatNumber, recordsUrl, aiPlainText: String, categoryName: x => x, severityName: x => x, issueBaselineText: () => ''
-    });
-    inst.calls = calls;
-    inst.line = id => dom.byId.get(id);
-    return inst;
-}
-
-const tickLabels = (spec, width) => spec.data.labels.map((_, i) =>
-    spec.options.scales.y.ticks.callback.call({ getLabelForValue: v => spec.data.labels[v], chart: { width } }, i));
-
-const issueRow = (issueLabel, totalCount) => ({ issueLabel, totalCount, priorityScore: 1, category: 'Storage', maxSeverity: 'High', hostCount: 1, dayCount: 1, firstSeen: '2026-11-01', source: 's', eventId: 1 });
-const hostRow = (hostName, highRiskDays, mediumRiskDays, displayName = null) => ({ hostId: 1, hostName, displayName, highRiskDays, mediumRiskDays, correlationDays: 0, latestHeadline: '' });
-
 const cases = {
-    排行_其他不進圖表_改成圖下一行_表格仍列彙總() {
-        const r = makeRank({
-            hosts: [hostRow('SRV-01', 3, 1)], others: { hostCount: 5, highRiskDays: 1200, mediumRiskDays: 8 },
-            issues: [issueRow('磁碟錯誤', 9)], issueOthers: { issueCount: 4, totalCount: 1234, hostCount: 2 }
-        });
-        r.renderHostChart();
-        r.renderIssueRankChart();
-        const [host, issue] = r.calls.bar;
-        assert.deepEqual(host.data.labels, ['SRV-01']);
-        assert.deepEqual(host.data.datasets.map(d => d.data), [[3], [1]]);
-        assert.deepEqual(issue.data.labels, ['磁碟錯誤']);
-        assert.deepEqual(issue.data.datasets[0].data, [9]);
-        assert.equal(r.line('host-others').hidden, false);
-        assert.equal(r.line('host-others').textContent, '其他 5 台：高風險日 1,200、中風險日 8');
-        assert.equal(r.line('issue-others').hidden, false);
-        assert.equal(r.line('issue-others').textContent, '其他 4 個問題：事件 1,234 次');
-        assert.deepEqual(r.calls.toolbar[0].tableRows.at(-1), ['其他 5 台（彙總）', 1200, 8, '', '']);
-        assert.deepEqual(r.calls.toolbar[1].tableRows.at(-1), ['其他 4 個問題（彙總）', '', '', '', 2, '', 1234, '', '']);
-    },
-    排行_沒有其他時不顯示那行() {
-        const r = makeRank({ hosts: [hostRow('SRV-01', 1, 0)], issues: [issueRow('磁碟錯誤', 9)] });
-        r.renderHostChart();
-        r.renderIssueRankChart();
-        assert.equal(r.line('host-others').hidden, true);
-        assert.equal(r.line('issue-others').hidden, true);
-    },
-    排行_沒有資料時收掉上一次的其他那行() {
-        const r = makeRank();
-        r.line('host-others').hidden = false;
-        r.line('issue-others').hidden = false;
-        r.renderHostChart();
-        r.renderIssueRankChart();
-        assert.equal(r.line('host-others').hidden, true);
-        assert.equal(r.line('issue-others').hidden, true);
-    },
-    排行_座標軸名稱後接完整數值_截斷只截名稱() {
-        const longName = 'very-long-host-name-in-the-datacenter.example.internal';
-        const r = makeRank({
-            hosts: [hostRow(longName, 1200000, 0), hostRow('10.0.0.2', 60, 3, '檔案伺服器')],
-            issues: [issueRow('很長的問題名稱'.repeat(5), 1200000), issueRow('小問題', 7)]
-        });
-        r.renderHostChart();
-        r.renderIssueRankChart();
-        const [host, issue] = r.calls.bar;
-        for (const spec of [host, issue]) assert.equal(spec.options.scales.y.ticks.autoSkip, false, '每一項的名稱與數值都要畫出來');
-        for (const width of [900, 320]) {
-            const hostTicks = tickLabels(host, width);
-            assert(hostTicks[0].startsWith('very') && hostTicks[0].includes('…') && hostTicks[0].endsWith('　1,200,000'), `${width}：${hostTicks[0]}`);
-            assert.equal(hostTicks[1], '檔案伺服器　63', '高＋中＝長條長度');
-            const issueTicks = tickLabels(issue, width);
-            assert(issueTicks[0].includes('…') && issueTicks[0].endsWith('　1,200,000'), `${width}：${issueTicks[0]}`);
-            assert.equal(issueTicks[1], '小問題　7');
-        }
-    },
-
-    // ── 資料完整度（第一排第四格）──────────────────────────────────────────
-    資料完整度_無資料() {
-        const card = coverageOf(null, { noData: true });
-        assert.equal(card.value, '無資料');
-        assert.equal(card.variant, 'secondary');
-        assert.equal(card.sub, '');
-        assert.equal(card.url, null, '資料完整度不可下鑽');
-    },
-    資料完整度_完整() {
-        const card = coverageOf(null, {});
-        assert.equal(card.value, '完整');
-        assert.equal(card.variant, undefined, '正常狀態不上語意色');
-        assert.equal(card.sub, '');
-        assert.equal(card.url, null);
-    },
-    資料完整度_缺漏() {
-        const card = coverageOf(null, { missingHostDays: 5 });
-        assert.equal(card.value, '缺 5');
-        assert.equal(card.variant, 'warning');
-        assert.equal(card.sub.textContent, '主機日沒有分析資料', '單位放副標，數字保持短');
-        assert(!has(card.sub, 'lf-text-alert'), '沒落後時副標不是風險文字');
-    },
-    資料完整度_落後() {
-        const card = coverageOf(null, { lagging: true, dataThrough: '2026-11-08' });
-        assert.equal(card.value, '完整', '沒有缺漏時值仍是完整');
-        assert.equal(card.variant, 'warning');
-        assert.equal(card.sub.textContent, '資料至 11/08');
-        assert(has(card.sub, 'lf-text-alert'), '落後用風險狀態文字');
-    },
-    資料完整度_缺漏且落後() {
-        const card = coverageOf(null, { missingHostDays: 3, lagging: true, dataThrough: '2026-11-08' });
-        assert.equal(card.value, '缺 3');
-        assert.equal(card.variant, 'warning');
-        assert.equal(card.sub.textContent, '主機日沒有分析資料・資料至 11/08');
-        assert(card.sub.children.some(c => has(c, 'lf-text-alert') && c.textContent === '資料至 11/08'), '落後那段用風險狀態文字');
-    },
-
-    // ── 未結案風險日 ──────────────────────────────────────────────────────
-    未結案_有逾期副標寫逾期() {
-        const card = makeKpi(baseData()).openRiskCard();
-        assert.equal(card.value, '210', '值＝未處理＋處理中');
-        assert.equal(card.sub.textContent, '逾期 3');
-        assert(has(card.sub, 'lf-text-alert'));
-    },
-    未結案_無逾期不出現逾期字樣() {
-        const data = baseData({ handling: { openCount: 5, inProgressCount: 2, resolvedCount: 1, overdueCount: 0, totalCount: 8 } });
-        const card = makeKpi(data).openRiskCard();
-        assert.equal(card.value, '7');
-        assert.equal(card.sub, '', '沒有逾期時副標是空的');
-        assert(!String(card.sub?.textContent ?? card.sub).includes('逾期'));
-    },
-    未結案_四種顯示範圍的下鑽網址() {
-        const expected = {
-            all: { statuses: 'open,in_progress', unassigned: null },
-            unresolved: { statuses: 'open,in_progress', unassigned: null },
-            open: { statuses: 'open', unassigned: null },
-            unassigned: { statuses: 'open,in_progress', unassigned: 'true' }
-        };
-        for (const [scope, want] of Object.entries(expected)) {
-            const card = makeKpi(baseData(), scope).openRiskCard();
-            const url = new URL(card.url, 'http://x');
-            assert.equal(url.pathname, '/records', scope);
-            assert.equal(url.searchParams.get('statuses'), want.statuses, `${scope} 的 statuses`);
-            assert.equal(url.searchParams.get('unassigned'), want.unassigned, `${scope} 的 unassigned`);
-            assert.equal(url.searchParams.get('riskLevels'), '高,中', scope);
-            assert.equal(url.searchParams.get('from'), '2026-10-12', scope);
-            assert.equal(url.searchParams.get('to'), '2026-11-10', scope);
-            assert.equal(url.searchParams.getAll('statuses').length, 1, `${scope} 不得重複帶 statuses`);
-        }
-    },
-
-    // ── 受影響主機與前期對比 ──────────────────────────────────────────────
-    受影響主機寫成N除以M台() {
+    // ── 三個數字 ──────────────────────────────────────────────────────────
+    三張卡的標籤數值與增減() {
         const cards = makeKpi(baseData()).buildKpiCards();
-        assert.deepEqual(cards.map(c => c.label), ['高風險日', '受影響主機', '未結案風險日', '資料完整度']);
-        assert.equal(cards[1].value, '11 / 12 台');
-        assert.equal(cards[0].value, '134');
+        assert.deepEqual(cards.map(c => c.label), ['還沒結案（一台主機一天算一筆）', '高風險', '出現過風險的主機'], '沒有資料完整度卡');
+        assert.deepEqual(cards.map(c => c.value), ['55 筆', '150 筆', '12 / 14 台']);
+        assert.equal(cards[1].sub, '比前 30 天少 3 筆');
+        assert.equal(cards[2].sub, '比前 30 天多 1 台');
+        const same = makeKpi(baseData({ kpi: { highRiskDays: 5, highRiskDaysPrevious: 5, affectedHosts: 2, affectedHostsPrevious: 2 } })).buildKpiCards();
+        assert.equal(same[1].sub, '和前 30 天一樣多');
+        const none = makeKpi(baseData({ comparisonLabel: null })).buildKpiCards();
+        assert.deepEqual([none[1].sub, none[2].sub], [undefined, undefined], '沒有可比的前期就不寫增減');
     },
-    對比_分母為0寫前期0不畫箭頭() {
-        const badge = makeKpi(baseData()).comparisonBadge(0, 0);
-        assert.equal(badge.textContent, '前期 0');
-        assert(has(badge, 'lf-text-meta'), '沒變化不上警示色');
+    第一張卡_有進展時畫三段進度條() {
+        const sub = makeKpi(baseData()).buildKpiCards()[0].sub;
+        assert(sub.textContent.includes('這段期間共 198 筆：高風險 150、中風險 48'), sub.textContent);
+        const bar = byClass(sub, 'lf-stack-bar')[0];
+        assert.deepEqual(bar.children.map(seg => seg.style['--lf-swatch']), ['c-done', 'c-progress', 'c-open']);
+        assert(Math.abs(bar.children.reduce((sum, seg) => sum + Number(seg.style['--lf-share']), 0) - 100) < 1e-9);
+        for (const t of ['已處理 143', '處理中 38', '未處理 17']) assert(sub.textContent.includes(t), t);
     },
-    對比_前期為0寫前期0不畫箭頭() {
-        const badge = makeKpi(baseData()).comparisonBadge(5, 0);
-        assert.equal(badge.textContent, '前期 0');
-        assert(!has(badge, 'lf-text-alert'));
+    第一張卡_全部未處理不畫進度條() {
+        const data = baseData({ handling: { openCount: 198, inProgressCount: 0, resolvedCount: 0, overdueCount: 0, totalCount: 198 } });
+        const sub = makeKpi(data).buildKpiCards()[0].sub;
+        assert(sub.textContent.includes('還沒有任何一筆開始處理'), sub.textContent);
+        assert.equal(byClass(sub, 'lf-stack-bar').length, 0);
     },
-    對比_前期沒有資料() {
-        const cards = makeKpi(baseData({ comparisonNoData: true, kpi: { highRiskDays: 5, highRiskDaysPrevious: 0, affectedHosts: 2, affectedHostsPrevious: 0 } })).buildKpiCards();
-        assert.equal(cards[0].sub.textContent, '前期沒有資料');
-        assert.equal(cards[1].sub.textContent, '前期沒有資料');
-        assert(has(cards[0].sub, 'lf-text-meta'));
+    第一張卡_中風險被藏起來只寫高風險() {
+        const sub = makeKpi(baseData(), 'all', ['高']).buildKpiCards()[0].sub;
+        assert(sub.textContent.includes('高風險 150'));
+        assert(!sub.textContent.includes('中風險'), sub.textContent);
     },
-    對比_正常時寫出分子與分母() {
-        const { comparisonBadge } = makeKpi(baseData());
-        // 變化不是風險狀態：紅色只給逾期、失敗這類要處理的事（DESIGN-SYSTEM §8.1），上升靠箭頭與文字辨識
-        assert(!has(comparisonBadge(10, 5), 'lf-text-alert'), '上升不上紅色');
-        assert.equal(comparisonBadge(10, 5).textContent, '↑ 100%（增 5／前期 5）');
-        assert.equal(comparisonBadge(3, 6).textContent, '↓ 50%（減 3／前期 6）');
-        assert.equal(comparisonBadge(2200, 1000).textContent, '↑ 120%（增 1,200／前期 1,000）');
-        assert.equal(comparisonBadge(4, 4).textContent, '與前期持平');
+    第一張卡_縮小顯示範圍時不說成整體() {
+        const data = baseData({ trend: [{ highRisk: 40, mediumRisk: 15 }], handling: { openCount: 55, inProgressCount: 0, resolvedCount: 0, overdueCount: 0, totalCount: 55 } });
+        const sub = makeKpi(data, 'unassigned').buildKpiCards()[0].sub;
+        assert.equal(sub.textContent, '符合「未指派」的 55 筆（含已結案）：高風險 40、中風險 15');
+        assert.equal(byClass(sub, 'lf-stack-bar').length, 0);
     },
-    前期為空時對比副標留空() {
-        const data = baseData();
-        data.kpi.highRiskDaysPrevious = null;
-        const cards = makeKpi(data).buildKpiCards();
-        assert.equal(cards[0].sub, undefined);
+    三張卡的下鑽網址_全部與未指派() {
+        const all = makeKpi(baseData()).buildKpiCards().map(c => c.url);
+        assert.equal(params(all[0]).get('statuses'), 'open,in_progress');
+        assert.equal(params(all[0]).get('riskLevels'), '高,中');
+        assert.equal(params(all[1]).get('riskLevels'), '高');
+        assert.equal(params(all[2]).get('view'), 'host', '主機卡點進依主機的視角，台數才對得上');
+        for (const url of all) assert.deepEqual([params(url).get('from'), params(url).get('to')], ['2026-10-12', '2026-11-10']);
+
+        const mine = makeKpi(baseData(), 'unassigned').buildKpiCards().map(c => c.url);
+        for (const url of mine) assert.equal(params(url).get('unassigned'), 'true', url);
+        assert.equal(params(mine[2]).get('view'), null, '依主機的視角不支援處理狀態條件，改連明細清單');
+        assert.equal(params(makeKpi(baseData(), 'open').buildKpiCards()[0].url).getAll('statuses').join(), 'open', '不得重複帶 statuses');
     },
 
-    // ── 處理進度條 ────────────────────────────────────────────────────────
-    處理進度_總數為0顯示空狀態且沒有條() {
-        const data = baseData({ handling: { openCount: 0, inProgressCount: 0, resolvedCount: 0, overdueCount: 0, totalCount: 0 }, trend: [] });
-        const h = makeHandling(data);
-        h.renderHandlingProgress();
-        assert.equal(h.body.textContent, '此期間沒有風險日');
-        assert.equal(collect(h.body, n => has(n, 'lf-stack-bar')).length, 0, '總數為 0 不畫條');
+    // ── 結論句 ────────────────────────────────────────────────────────────
+    結論句_逾期是連結_其他照文字() {
+        const verdict = { lead: [{ text: '還有 55 筆風險沒結案，其中 ', alert: false }, { text: '6 筆逾期', alert: true }, { text: '。', alert: false }],
+            notes: ['5 台主機幾乎天天高風險', '高風險和前 30 天一樣多'], dataNotes: ['資料只到 12/27'] };
+        const { el, help } = makeVerdict(verdict);
+        const alerts = byClass(el, 'lf-text-alert');
+        assert.equal(alerts.length, 1);
+        assert.equal(alerts[0].tagName, 'A');
+        assert.equal(alerts[0].textContent, '6 筆逾期');
+        const q = params(alerts[0].href);
+        assert.deepEqual([q.get('overdue'), q.get('from'), q.get('to'), q.get('riskLevels'), q.get('unassigned')], ['true', '2026-10-12', '2026-11-10', '高,中', null]);
+        assert(el.textContent.includes('5 台主機幾乎天天高風險；高風險和前 30 天一樣多。'));
+        assert.equal(byClass(el, 'lf-progress-dot').length, 1, '資料狀況前面有圓點');
+        assert.equal(help.length, 1);
+        assert.equal(params(byClass(makeVerdict(verdict, { scope: 'unassigned' }).el, 'lf-text-alert')[0].href).get('unassigned'), 'true');
     },
-    處理進度_三段相加等於總數且替代文字含三段數字() {
-        const data = baseData({
-            handling: { openCount: 130, inProgressCount: 30, resolvedCount: 50, overdueCount: 0, totalCount: 210 },
-            trend: [{ highRisk: 134, mediumRisk: 76 }]
+    結論句_沒有缺資料時問號仍在_沒有圓點() {
+        const { el, help } = makeVerdict({ lead: [{ text: '這段期間沒有主機出現風險。', alert: false }], notes: [], dataNotes: [] });
+        assert.equal(help.length, 1);
+        assert.equal(byClass(el, 'lf-help').length, 1);
+        assert.equal(byClass(el, 'lf-progress-dot').length, 0);
+    },
+    結論句_大螢幕不輸出連結() {
+        const { el } = makeVerdict({ lead: [{ text: '6 筆逾期', alert: true }], notes: [], dataNotes: [] }, { wall: true });
+        assert.equal(collect(el, n => n.tagName === 'A').length, 0);
+        assert.equal(byClass(el, 'lf-text-alert')[0].tagName, 'SPAN');
+    },
+
+    // ── 兩份清單 ──────────────────────────────────────────────────────────
+    問題清單_天數用不重複的日子() {
+        const r = makeLists({ issueRanking: [issueRow()], rankedIssueCount: 1 });
+        const [row] = r.rows('issue-wrapper');
+        assert.equal(r.text(row, 'lf-report-list__figure'), '7 台，出現 30 天', '用 activeDays，不是每台各算一次的 dayCount');
+        assert.equal(r.text(row, 'lf-report-list__name'), '磁碟讀寫變慢');
+        assert.equal(r.text(row, 'lf-report-list__detail'), '', '沒有第二行');
+        assert.equal(row.title, '磁碟重試');
+        assert(row.textContent.includes('磁碟重試'), '正式名稱讀得到');
+    },
+    問題清單_標題重複或沒有白話說明時寫正式名稱() {
+        const r = makeLists({ issueRanking: [
+            issueRow({ issueLabel: '規則甲' }), issueRow({ issueLabel: '規則乙', eventId: 2, isNew: true }),
+            issueRow({ issueLabel: 'Auditing EventId 4672', eventId: 3, plainExplanation: null, category: 'Security' })
+        ], rankedIssueCount: 3 });
+        const rows = r.rows('issue-wrapper');
+        assert.deepEqual(rows.map(row => r.text(row, 'lf-report-list__detail')), ['規則甲', '規則乙・本期新出現', 'Auditing EventId 4672']);
+        assert.equal(r.text(rows[2], 'lf-report-list__name'), 'Security類問題（還沒有白話說明）');
+    },
+    問題清單_前面那段不可比時不標新出現() {
+        const r = makeLists({ issueRanking: [issueRow({ isNew: true })], rankedIssueCount: 1, newIssueComparable: false });
+        assert.equal(r.text(r.rows('issue-wrapper')[0], 'lf-report-list__detail'), '');
+    },
+    清單_各最多五列_超過五筆才有看全部() {
+        const many = n => ({
+            hostRanking: Array.from({ length: n }, (_, i) => hostRow(`H${i}`, 1, 0)), rankedHostCount: n,
+            issueRanking: Array.from({ length: n }, (_, i) => issueRow({ eventId: i })), rankedIssueCount: n
         });
-        const h = makeHandling(data);
-        h.renderHandlingProgress();
-
-        const bars = collect(h.body, n => has(n, 'lf-stack-bar'));
-        assert.equal(bars.length, 2, '處理狀態一條、風險層級一條');
-        const status = bars[0];
-        assert.equal(status.getAttribute('role'), 'img');
-        const label = status.getAttribute('aria-label');
-        const m = /已處理 (\d+)、處理中 (\d+)、未處理 (\d+)，共 (\d+)/.exec(label);
-        assert(m, `aria-label 要寫出三段數字與總數：${label}`);
-        assert.equal(Number(m[1]) + Number(m[2]) + Number(m[3]), Number(m[4]), '三段相加等於總數');
-        assert.equal(Number(m[4]), 210);
-
-        // 數字本身也在畫面上（不只靠顏色與替代文字）
-        const text = h.body.textContent;
-        for (const s of ['已處理 50', '處理中 30', '未處理 130', '高 134', '中 76']) assert(text.includes(s), `畫面上要有「${s}」：${text}`);
-
-        // 寬度以 CSS 變數設定，三段合計 100%
-        const shares = status.children.map(seg => Number(seg.style['--lf-share']));
-        assert.equal(shares.length, 3);
-        assert(Math.abs(shares.reduce((a, b) => a + b, 0) - 100) < 1e-9);
-        assert(status.children.every(seg => seg.style['--lf-swatch']), '顏色以 --lf-swatch 傳入');
-        assert.equal(status.children[0].getAttribute('style'), null, '不得用 style 屬性');
+        const five = makeLists(many(5));
+        assert.equal(five.rows('host-wrapper').length, 5);
+        assert(has(five.el('host-view-all'), 'd-none') && has(five.el('issue-view-all'), 'd-none'), '5 筆全看得到，不用看全部');
+        const six = makeLists(many(6));
+        assert.equal(six.rows('host-wrapper').length, 5);
+        assert.equal(six.rows('issue-wrapper').length, 5);
+        assert(!has(six.el('host-view-all'), 'd-none') && !has(six.el('issue-view-all'), 'd-none'));
+        assert.equal(six.el('host-view-all').textContent, '看全部 6 台');
+        assert.equal(six.el('issue-view-all').textContent, '看全部問題');
     },
-    處理進度_零值段不畫但數字仍列出() {
-        const data = baseData({
-            handling: { openCount: 210, inProgressCount: 0, resolvedCount: 0, overdueCount: 0, totalCount: 210 },
-            trend: [{ highRisk: 134, mediumRisk: 76 }]
-        });
-        const h = makeHandling(data);
-        h.renderHandlingProgress();
-        const status = collect(h.body, n => has(n, 'lf-stack-bar'))[0];
-        assert.equal(status.children.length, 1, '只有未處理一段');
-        assert(h.body.textContent.includes('已處理 0') && h.body.textContent.includes('處理中 0'));
-        assert.match(status.getAttribute('aria-label'), /已處理 0、處理中 0、未處理 210/);
+    清單_下鑽網址_全部與未指派() {
+        const over = { hostRanking: [hostRow('H1', 2, 0)], rankedHostCount: 12, issueRanking: [issueRow()], rankedIssueCount: 9 };
+        const all = makeLists(over);
+        assert.equal(all.rows('host-wrapper')[0].href, '/hosts/3');
+        const issue = params(all.rows('issue-wrapper')[0].href);
+        assert.deepEqual([issue.get('view'), issue.get('source'), issue.get('eventId'), issue.get('riskLevels'), issue.get('from')],
+            ['issue', 'disk', '153', '高,中,低', '2026-10-12']);
+        assert.equal(params(all.el('host-view-all').href).get('view'), 'host');
+        assert.equal(params(all.el('issue-view-all').href).get('view'), 'issue');
+
+        const mine = makeLists(over, { scope: 'unassigned' });
+        assert.equal(params(mine.el('host-view-all').href).get('view'), null);
+        assert.equal(params(mine.el('host-view-all').href).get('unassigned'), 'true');
+        assert.equal(mine.el('host-view-all').textContent, '看全部', '另一份清單的筆數不是台數');
+        assert.equal(params(mine.rows('issue-wrapper')[0].href).get('unassigned'), null, '問題清單不帶顯示範圍');
     },
-    處理進度_中風險被隱藏時風險層級只列高() {
-        const data = baseData({
-            handling: { openCount: 5, inProgressCount: 0, resolvedCount: 0, overdueCount: 0, totalCount: 5 },
-            trend: [{ highRisk: 5, mediumRisk: 0 }]
-        });
-        const h = makeHandling(data, ['高']);
-        h.renderHandlingProgress();
-        const risk = collect(h.body, n => has(n, 'lf-stack-bar'))[1];
-        assert.equal(risk.getAttribute('aria-label'), '風險層級：高 5');
-        assert(!risk._parent.textContent.includes('中 '), '中風險被隱藏時風險層級那一塊不列中');
-        assert.equal(risk.children.length, 1);
+    清單_下載CSV不管幾筆都在() {
+        const r = makeLists();
+        assert(r.el('host-csv').href.startsWith('/api/reports/export/hosts?from=2026-10-12'), r.el('host-csv').href);
+        assert(r.el('issue-csv').href.startsWith('/api/reports/export/issues?from=2026-10-12'));
+    },
+    清單_沒有資料時各寫一句() {
+        const r = makeLists();
+        assert.deepEqual(r.empty, ['沒有主機出現風險', '沒有需要注意的問題']);
+        assert.equal(r.rows('host-wrapper').length, 0);
+    },
+    清單_大螢幕不輸出連結() {
+        const r = makeLists({ hostRanking: [hostRow('H1', 2, 0)], issueRanking: [issueRow()] }, { wall: true });
+        for (const id of ['host-wrapper', 'issue-wrapper']) {
+            assert.equal(collect(r.el(id), n => n.tagName === 'A').length, 0);
+            assert.equal(byClass(r.el(id), 'lf-report-list__go').length, 0);
+        }
+    },
+    主機天數的寫法() {
+        const { hostDaysText } = makeLists();
+        assert.equal(hostDaysText(hostRow('a', 30, 0), 30), '30 天都高風險');
+        assert.equal(hostDaysText(hostRow('a', 25, 3), 30), '30 天中 25 天高風險');
+        assert.equal(hostDaysText(hostRow('a', 0, 9), 30), '中風險 9 天');
+        assert.equal(hostDaysText(hostRow('a', 34, 0), 30), '30 天都高風險', '合併過的主機同一天兩筆，不寫超過期間天數');
+        assert.equal(hostDaysText(hostRow('a', 0, 34), 30), '中風險 30 天');
+        assert.equal(hostDaysText(hostRow('a', 1, 0), 1), '高風險');
+        assert.equal(hostDaysText(hostRow('a', 0, 1), 1), '中風險');
+    },
+    問題清單的四種說明() {
+        const note = over => makeLists(over.data ?? over, over.options).el('issue-rank-subtitle');
+        assert.equal(note({}).hidden, true);
+        assert.equal(note({ data: {}, options: { scope: 'open' } }).textContent, '不受「顯示範圍」影響');
+        assert.equal(note({ issueStatsPending: true, issueStatsPendingHint: '回填中' }).textContent, '回填中');
+        assert.equal(note({ concludedIssueCount: 61 }).textContent, '另有 61 個已有結論（未列入）');
+        assert.equal(note({ concludedIssueCount: 2, mutedIssueCount: 3 }).textContent, '另有 2 個已有結論（未列入）・3 個靜音中（未列入）');
     },
 
     // ── 排行標籤 ──────────────────────────────────────────────────────────
@@ -395,7 +336,7 @@ const cases = {
     },
 
     // ── 風險趨勢（折線）───────────────────────────────────────────────────
-    趨勢圖是折線_高實線淡面積_中實線_前期虛線() {
+    走勢是折線_不填色_高中實線_前期灰虛線() {
         const points = [
             { date: '2026-11-08', highRisk: 3, mediumRisk: 1, errorCount: 0 },
             { date: '2026-11-09', highRisk: 0, mediumRisk: 2, errorCount: 1 }
@@ -411,22 +352,27 @@ const cases = {
         const spec = t.calls.line[0];
         const [high, medium, previous] = spec.data.datasets;
         assert.deepEqual(spec.data.datasets.map(d => d.label), ['高風險', '中風險', '前期高風險'], '最多三條');
-        assert.equal(high.fill, true, '高風險有面積');
-        assert.equal(high.backgroundColor, 'var(--lf-risk-high-soft)', '面積用淡階 token，不用實色');
-        assert.equal(high.borderColor, 'c-high');
-        assert.equal(medium.fill, false, '中風險只有線');
-        assert.equal(medium.borderColor, 'c-mid');
+        for (const ds of spec.data.datasets) assert.equal(ds.fill, false, '三條都不填色');
+        assert.deepEqual([high.borderColor, high.borderWidth], ['c-high', 2.5]);
+        assert.deepEqual([medium.borderColor, medium.borderWidth], ['c-mid', 1.5]);
+        assert.equal(previous.borderColor, 'var(--lf-gray-400)', '前期用灰色，紅橘只給本期兩條');
+        assert.equal(high.pointRadius, 0, '兩天以上不畫點');
         assert(!('borderDash' in high) && !('borderDash' in medium), '本期兩條都是實線');
         assert.deepEqual(previous.borderDash, [6, 4], '前期高風險是虛線（線型不同，不只靠顏色）');
-        assert.equal(previous.fill, false);
         assert.deepEqual(previous.data, [5, 2], '前期依期間第幾天對齊');
         assert.deepEqual(spec.data.labels, ['11-08', '11-09']);
         for (const ds of spec.data.datasets) assert(!('kind' in ds), '內部標記不得傳給圖表庫');
         assert.equal(spec.options.interaction.intersect, true, '點資料點才下鑽');
         assert.equal(spec.options.scales.x.ticks.autoSkip, true, '長期間靠 autoSkip 省略刻度');
         assert.equal(t.calls.toolbar.length, 1, '保留表格切換');
+        assert.equal(t.calls.toolbar[0].title, '每天有幾台主機有風險');
         assert.deepEqual(t.calls.toolbar[0].tableColumns, ['日期', '高風險', '中風險', '錯誤數', '前期高風險']);
         assert.deepEqual(t.calls.toolbar[0].tableRows[0], ['2026-11-08', 3, 1, 0, 5]);
+    },
+    走勢_只有一天時畫出資料點() {
+        const t = makeTrend([{ date: '2026-11-08', highRisk: 3, mediumRisk: 1, errorCount: 0 }], { previousTrend: [] });
+        t.renderTrendChart();
+        for (const ds of t.calls.line[0].data.datasets) assert(ds.pointRadius > 0, '一個點連不成線，不畫點整張圖是空的');
     },
     趨勢圖_工具列帶完整CSV下載連結() {
         const t = makeTrend([{ date: '2026-11-08', highRisk: 3, mediumRisk: 1, errorCount: 0 }], { previousTrend: [] });

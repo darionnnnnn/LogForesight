@@ -863,5 +863,19 @@ public class ReportAnalyticsTests : IDisposable
         Assert.Contains("系統設定不顯示高風險日", AskReports($"from={F(D0)}&to={F(PeriodTo)}").UserPrompt);
     }
 
+    [Fact]
+    public void 問報表_備料的結論與畫面的回應逐字相同()
+    {
+        Rec(AddHost("HOST-A"), D0.AddDays(10), "高");
+
+        var verdict = MakeRig().Summary.GetSummary(D0.AddDays(10), D0.AddDays(19), "all", "previous").Verdict;
+        var prompt = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope=all&compare=previous").UserPrompt;
+
+        Assert.Contains("畫面上的結論：" + string.Concat(verdict.Lead.Select(p => p.Text)), prompt);
+        Assert.NotEmpty(verdict.DataNotes);
+        Assert.Contains(string.Join("；", verdict.DataNotes), prompt);
+        Assert.Contains("「沒收到」與「不完整」", prompt);
+    }
+
     private static string F(DateTime date) => date.ToString("yyyy-MM-dd");
 }

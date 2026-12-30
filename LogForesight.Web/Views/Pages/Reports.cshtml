@@ -10,7 +10,7 @@
 }
 
 @* 版面依 docs/WEB-SPEC.md §9.6：工具列一列 → 視角切換 → 目前視角（總覽／處理成效／問題類型，同一頁切換，各自一屏看完）。
-   總覽由上而下、由左而右就是主管的閱讀順序：現在要不要擔心 → 變好還是變壞 → 風險集中在哪 → 有沒有人在處理 → 數字可不可信。
+   總覽由上而下就是主管的閱讀順序：現在是什麼情況（結論句、三個數字）→ 該注意誰（兩份清單）→ 有沒有在變好（走勢）。
    外層 .lf-report-page 佔滿可用高度，視角面板分配剩餘空間，不靠寫死的圖表像素高度（docs/DESIGN-SYSTEM.md §6a）。
    處理成效與問題類型延後載入：切過去才打各自的端點（reports.js）。 *@
 
@@ -40,6 +40,16 @@
                         <span class="lf-text-title" id="report-period-title"></span>
                         <span class="lf-text-meta" id="report-period-meta"></span>
                     </p>
+
+                    @* 視角切換（分段控制）：網址 view= 同步；處理成效與問題類型不套用「顯示範圍」，範圍不是「全部」時在這裡說明（reports.js syncViewNotes） *@
+                    <div id="report-view-tabs">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="報表視角" id="report-view-switch">
+                            <button type="button" class="btn btn-outline-secondary active" data-view="overview" aria-pressed="true">總覽</button>
+                            <button type="button" class="btn btn-outline-secondary" data-view="effectiveness" aria-pressed="false">處理成效</button>
+                            <button type="button" class="btn btn-outline-secondary" data-view="category" aria-pressed="false">問題類型</button>
+                        </div>
+                        <span class="lf-text-meta" id="report-view-note" hidden>此視角不套用顯示範圍</span>
+                    </div>
 
                     @* 右側：快捷期間、更多條件、大螢幕、列印。沒有主要動作，所以沒有 primary 按鈕 *@
                     <div class="lf-report-toolbar__actions">
@@ -81,24 +91,12 @@
                             <button type="button" class="lf-chip" data-scope="open">未處理</button>
                             <button type="button" class="lf-chip" data-scope="unassigned">未指派</button>
                         </div>
-                    </div>
-                    <div>
+                        @* 和顯示範圍放在同一組：換行時一起走，不會單獨掉一行 *@
                         <button type="submit" class="btn btn-sm btn-primary">套用</button>
                     </div>
                 </div>
             </form>
         </div>
-    </div>
-
-    @* 視角切換（分段控制）：網址 view= 同步；大螢幕與列印不顯示 *@
-    <div class="lf-report-page__fixed lf-no-print" id="report-view-tabs">
-        <div class="btn-group btn-group-sm" role="group" aria-label="報表視角" id="report-view-switch">
-            <button type="button" class="btn btn-outline-secondary active" data-view="overview" aria-pressed="true">總覽</button>
-            <button type="button" class="btn btn-outline-secondary" data-view="effectiveness" aria-pressed="false">處理成效</button>
-            <button type="button" class="btn btn-outline-secondary" data-view="category" aria-pressed="false">問題類型</button>
-        </div>
-        @* 處理成效與問題類型不套用「顯示範圍」：範圍不是「全部」時在這裡說明（reports.js syncViewNotes） *@
-        <span class="lf-text-meta" id="report-view-note" hidden>此視角不套用顯示範圍</span>
     </div>
 
     <p class="h5 d-none d-print-block" id="print-title"></p>
@@ -107,67 +105,58 @@
     <div class="lf-report-view" id="view-overview" data-view="overview">
         <p class="lf-report-view__unavailable lf-text-meta">此部分未能載入</p>
 
-        @* 第一排四格外面多包一層普通 div：Bootstrap 的 .row 帶負的 margin-top，
+        @* 結論句：內容由伺服器組好（ReportVerdict），reports.js 只照著畫 *@
+        <div class="lf-report-verdict lf-report-page__fixed" id="report-verdict"></div>
+
+        @* 三個數字外面多包一層普通 div：Bootstrap 的 .row 帶負的 margin-top，
            直接當 flex 子項時會讓高度計算多出十幾像素、逼出一條只捲得動幾像素的捲軸 *@
         <div class="lf-report-page__fixed" id="report-kpi-area">
             <div class="row g-3" id="report-kpi"></div>
         </div>
 
-        @* 圖表區：兩列分配剩餘高度（見樣式表 .lf-report-page__charts）。
-           每列用 CSS grid 而不是 Bootstrap .row，高度由容器決定，Chart.js 的 responsive 天然跟著縮放 *@
+        @* 兩份清單在上、走勢在下。每列用 CSS grid 而不是 Bootstrap .row，高度由容器決定 *@
         <div class="lf-report-page__charts" id="report-charts">
-            <div class="lf-report-page__row lf-report-page__row--top" id="report-row-top">
-                <section class="lf-card" id="trend-section">
-                    <div class="lf-card__header">
-                        <h2 class="lf-card__title">風險趨勢</h2>
-                        <div id="trend-toolbar"></div>
+            <div class="lf-report-page__row lf-report-page__row--lists">
+                <section class="lf-card" id="host-section">
+                    <div class="lf-card__header lf-report-list__header">
+                        <h2 class="lf-card__title mb-0">風險最多的主機</h2>
+                        <div class="d-flex align-items-center gap-2 lf-report-list__actions lf-no-print">
+                            <a class="btn btn-sm btn-outline-secondary d-none" id="host-view-all"></a>
+                            <a class="btn btn-sm btn-outline-secondary" id="host-csv" download aria-label="下載 CSV：主機清單">下載 CSV</a>
+                        </div>
                     </div>
                     <div class="lf-card__body">
-                        <div class="lf-chart" id="trend-wrapper"><canvas id="trend-chart"></canvas></div>
-                    </div>
-                </section>
-
-                <section class="lf-card" id="handling-section">
-                    <div class="lf-card__header">
-                        <h2 class="lf-card__title">處理進度</h2>
-                    </div>
-                    <div class="lf-card__body lf-report-progress" id="handling-body"></div>
-                </section>
-            </div>
-
-            @* 主機排行與問題排行並排兩張卡：排名比較用橫條；兩張各自有「檢視全部」與「表格」切換 *@
-            <div class="lf-report-page__row lf-report-page__row--bottom">
-                <section class="lf-card" id="host-section">
-                    <div class="lf-card__header">
-                        <div class="lf-report-rank-head">
-                            <h2 class="lf-card__title mb-0">主機排行</h2>
-                            <span class="lf-text-meta" id="host-rank-subtitle"></span>
-                        </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <a class="btn btn-sm btn-outline-secondary lf-no-print d-none" id="host-view-all">檢視全部</a>
-                            <div id="host-toolbar"></div>
-                        </div>
-                    </div>
-                    <div class="lf-card__body lf-report-rank-body">
-                        <div class="lf-chart" id="host-wrapper"><canvas id="host-chart"></canvas></div>
-                        <p class="lf-text-meta mb-0" id="host-others" hidden></p>
+                        <div id="host-wrapper"></div>
                     </div>
                 </section>
 
                 <section class="lf-card" id="issue-section">
-                    <div class="lf-card__header">
-                        <div class="lf-report-rank-head">
-                            <h2 class="lf-card__title mb-0">問題排行</h2>
-                            <span class="lf-text-meta" id="issue-rank-subtitle"></span>
-                        </div>
+                    <div class="lf-card__header lf-report-list__header">
                         <div class="d-flex align-items-center gap-2">
-                            <a class="btn btn-sm btn-outline-secondary lf-no-print d-none" id="issue-view-all">檢視全部</a>
-                            <div id="issue-toolbar"></div>
+                            <h2 class="lf-card__title mb-0">最需要注意的問題</h2>
+                            <span id="issue-rank-help"></span>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 lf-report-list__actions lf-no-print">
+                            <a class="btn btn-sm btn-outline-secondary d-none" id="issue-view-all">看全部問題</a>
+                            <a class="btn btn-sm btn-outline-secondary" id="issue-csv" download aria-label="下載 CSV：問題清單">下載 CSV</a>
                         </div>
                     </div>
-                    <div class="lf-card__body lf-report-rank-body">
-                        <div class="lf-chart" id="issue-wrapper"><canvas id="issue-chart"></canvas></div>
-                        <p class="lf-text-meta mb-0" id="issue-others" hidden></p>
+                    <div class="lf-card__body">
+                        @* 說明獨立一行：放在標題旁會被截掉 *@
+                        <p class="lf-text-meta mb-0" id="issue-rank-subtitle"></p>
+                        <div id="issue-wrapper"></div>
+                    </div>
+                </section>
+            </div>
+
+            <div class="lf-report-page__row lf-report-page__row--trend">
+                <section class="lf-card" id="trend-section">
+                    <div class="lf-card__header">
+                        <h2 class="lf-card__title">每天有幾台主機有風險</h2>
+                        <div id="trend-toolbar"></div>
+                    </div>
+                    <div class="lf-card__body">
+                        <div class="lf-chart" id="trend-wrapper"><canvas id="trend-chart"></canvas></div>
                     </div>
                 </section>
             </div>

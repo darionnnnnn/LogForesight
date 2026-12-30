@@ -175,7 +175,7 @@ public sealed class DesignSystemGuardUiTests
         ["pages/prtg-guard.js"] = 1,       // PRTG 未啟用時的守門提示
         ["pages/record-detail.js"] = 2,    // 逾期、觀察到期
         ["pages/records.js"] = 1,          // 關聯訊號
-        ["pages/reports.js"] = 2,          // 逾期、資料落後
+        ["pages/reports.js"] = 1,          // 逾期
         ["pages/runs.js"] = 1,             // 執行失敗訊息
         ["pages/work-order-detail.js"] = 1 // 逾期
     };

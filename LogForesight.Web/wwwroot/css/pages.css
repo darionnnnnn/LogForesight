@@ -137,10 +137,9 @@
     gap: var(--lf-space-2);
 }
 
-/* 圖表區兩列：上列「趨勢（約 2/3）＋處理進度（約 1/3）」、下列「排行（1/2）＋類型分布（1/2）」。
+/* 總覽是「兩份清單＋走勢」兩列；處理成效、問題類型各自的列見下方。
    每列是普通 div 的 CSS grid，不用 Bootstrap .row——.row 的負 margin-top 直接當 flex 子項時
-   會讓高度算錯，多出一條只捲得動幾像素的捲軸。minmax(0, …) 讓欄寬不被內容撐開。
-   下列要放排行的十多條長條，分到的高度比上列多一些。 */
+   會讓高度算錯，多出一條只捲得動幾像素的捲軸。minmax(0, …) 讓欄寬不被內容撐開。 */
 .lf-report-page__row {
     /* 列高下限＝卡片內容的最小高度（標頭＋圖表下限）：空間不夠時讓內容區捲動，
        不能把卡片壓到比內容矮——那會讓圖例溢出、疊到下一張卡上 */
@@ -151,18 +150,16 @@
     gap: var(--lf-space-3);
 }
 
-.lf-report-page__row--top {
-    flex: 5 1 0;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-}
-
-/* 顯示範圍非「全部」時處理進度卡隱藏，趨勢卡補滿整列 */
-.lf-report-page__row--top.lf-report-page__row--solo {
+.lf-report-page__row--trend {
     grid-template-columns: minmax(0, 1fr);
 }
 
-.lf-report-page__row--bottom {
-    flex: 6 1 0;
+/* 清單列的高度跟著內容；走勢吃剩下的高度，放不下就由內容區捲動，不壓扁。
+   寫在窄螢幕與列印的區段之前，才不會蓋掉它們的固定高度 */
+@media screen and (min-width: 992px) {
+    .lf-report-page__row--lists { flex: 0 0 auto; }
+    .lf-report-page__row--trend { flex: 1 0 auto; }
+    .lf-report-page .lf-report-page__row--trend .lf-chart { min-height: 215px; }
 }
 
 .lf-report-page__charts .lf-card {
@@ -192,17 +189,6 @@
 .lf-report-page .lf-chart {
     height: 100%;
     min-height: 130px;
-}
-
-/* 排行卡圖下還有一行「其他」彙總：卡身直向排列，圖表讓出那一行的高度 */
-.lf-report-page .lf-report-rank-body {
-    display: flex;
-    flex-direction: column;
-}
-
-/* 排行最多十項，每項的名稱與數值都要看得到：下限是十行圖表文字加圖例，跟著字級走；排不下時由內容區捲動 */
-.lf-report-page .lf-report-rank-body .lf-chart {
-    min-height: calc(var(--lf-chart-text-size) * 15);
 }
 
 /* 「此期間沒有資料」的替代文字（charts.js renderNoData）：.lf-empty 帶的是給整頁空狀態
@@ -277,7 +263,7 @@
     border-top: 1px solid var(--lf-border);
 }
 
-/* ── 處理進度卡：兩條橫向堆疊條（純 HTML，不用 Chart.js）──────────────────
+/* ── 堆疊條與圖例色點（帳齡卡、總覽第一張卡；純 HTML，不用 Chart.js）──────
    寬度由 JS 以 --lf-share（百分比數字）傳入、顏色以 --lf-swatch 傳入，不寫 style 屬性。
    內容多到放不下時卡內捲動（auto 不是 hidden：矮視窗仍看得到全部）。 */
 .lf-report-progress {
@@ -319,7 +305,7 @@
     background: var(--lf-swatch);
 }
 
-/* 處理進度的條與色點全靠背景色：瀏覽器列印預設不印背景，不指定的話「列印 / 存成 PDF」整張卡只剩數字 */
+/* 條與色點全靠背景色：瀏覽器列印預設不印背景，不指定的話「列印 / 存成 PDF」只剩數字 */
 .lf-stack-bar,
 .lf-stack-bar__seg,
 .lf-progress-dot {
@@ -338,34 +324,216 @@
     gap: var(--lf-space-2);
 }
 
-/* 視角切換列：分段控制＋「此視角不套用顯示範圍」 */
+/* 視角切換：在工具列裡，分段控制＋「此視角不套用顯示範圍」 */
 #report-view-tabs {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--lf-space-1) var(--lf-space-3);
+    margin-right: auto;
 }
 
-/* 排行卡標頭左側：標題不換行；副標很長（「共 N 個問題；另有…」）時單行省略，完整文字在 title 屬性 */
-.lf-report-rank-head {
-    display: flex;
-    align-items: center;
-    gap: var(--lf-space-2);
-    flex: 1 1 0;
-    min-width: 0;
+/* ── 總覽：結論句 ─────────────────────────────────────────────────────────── */
+.lf-report-verdict {
+    padding: var(--lf-space-1) var(--lf-space-1) 0;
 }
 
-.lf-report-rank-head .lf-card__title {
-    flex: 0 0 auto;
+.lf-report-verdict__lead {
+    font-size: var(--lf-font-size-2xl);
+    font-weight: 700;
+    line-height: var(--lf-line-tight);
+}
+
+.lf-report-verdict__lead .lf-text-alert {
+    font-weight: inherit;
+}
+
+.lf-report-verdict__sub {
+    color: var(--lf-text-muted);
+    margin-top: var(--lf-space-1);
+}
+
+.lf-report-verdict__data {
+    display: inline-block;
+    margin-right: var(--lf-space-3);
+}
+
+/* ── 總覽：三個數字 ──「還沒結案」兩倍寬 */
+.lf-report-kpi .lf-kpi-grid {
+    grid-template-columns: 2fr 1fr 1fr;
+}
+
+.lf-report-kpi .lf-stat__value {
     white-space: nowrap;
 }
 
-.lf-report-rank-head .lf-text-meta {
+/* 第一張卡的副標是總數、進度條與圖例三行，不套兩行截斷 */
+.lf-report-kpi .lf-kpi-card__sub {
+    display: block;
+    min-height: 1.25em;
+}
+
+.lf-report-hand {
+    display: flex;
+    flex-direction: column;
+    gap: var(--lf-space-1);
+    padding-top: var(--lf-space-1);
+}
+
+.lf-report-hand .lf-stack-bar {
+    height: var(--lf-space-2);
+}
+
+.lf-report-hand__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--lf-space-3);
+}
+
+/* ── 總覽：兩份清單 ── 列高跟著內容，整列可點 */
+.lf-report-page__charts .lf-report-list__header {
+    flex-wrap: wrap;
+    gap: var(--lf-space-1) var(--lf-space-2);
+}
+
+.lf-report-list__actions {
+    margin-left: auto;
+}
+
+.lf-report-page__charts .lf-report-page__row--lists .lf-card__body {
+    padding-block: var(--lf-space-1);
+}
+
+.lf-report-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.lf-report-list > li + li {
+    border-top: 1px solid var(--lf-border);
+}
+
+.lf-report-list__row {
+    /* 報讀用的隱藏文字是絕對定位，要留在自己這一列 */
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-3);
     min-width: 0;
+    padding: var(--lf-space-1) 0;
+    color: var(--lf-text);
+    text-decoration: none;
+    line-height: var(--lf-line-tight);
+}
+
+a.lf-report-list__row:hover {
+    color: var(--lf-text);
+    background: var(--lf-gray-50);
+}
+
+.lf-report-list__main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.lf-report-list__name,
+.lf-report-list__detail {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.lf-report-list__name {
+    font-weight: 600;
+}
+
+.lf-report-list__detail,
+.lf-report-list__figure {
+    font-size: var(--lf-font-size-sm);
+}
+
+.lf-report-list__detail,
+.lf-report-list__go {
+    color: var(--lf-text-muted);
+}
+
+.lf-report-list__figure {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+/* 側欄還在的中寬度也放不下三欄：第一張卡佔整列，另兩張並排 */
+@media (max-width: 991.98px) {
+    .lf-report-kpi .lf-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lf-report-kpi .lf-kpi-grid > :first-child {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 575.98px) {
+    /* 欄寬下限跟著字級走：大字級放不下兩張並排時各自一列，數字再長就換行 */
+    .lf-report-kpi .lf-kpi-grid {
+        grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    }
+
+    .lf-report-kpi .lf-stat__value {
+        white-space: normal;
+    }
+
+    /* 大字級的手機上分段控制比卡片寬：讓按鈕換行，不橫向溢出 */
+    .lf-report-toolbar .btn-group {
+        flex-wrap: wrap;
+    }
+
+    .lf-report-toolbar__actions {
+        min-width: 0;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .lf-report-verdict__lead {
+        font-size: var(--lf-font-size-xl);
+    }
+
+    .lf-report-verdict__data {
+        display: block;
+    }
+
+    .lf-report-kpi .lf-stat__value {
+        font-size: var(--lf-font-size-2xl);
+    }
+
+    /* 手機：名稱可換兩行，右側數字移到下一行 */
+    .lf-report-list__row {
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
+    .lf-report-list__main {
+        flex-basis: calc(100% - 2rem);
+    }
+
+    .lf-report-list__name {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+    }
+
+    .lf-report-list__figure {
+        order: 1;
+        flex-basis: 100%;
+        color: var(--lf-text-muted);
+    }
+}
+
 
 /* 「此部分未能載入」只在列印時、且該視角載入失敗才出現 */
 .lf-report-view__unavailable {
@@ -494,8 +662,6 @@ a.lf-heat__cell--5 {
    這組規則必須寫在畫面規則之後（同一個檔案、同樣的選擇器權重，後者勝出）。 */
 @media (max-width: 991.98px) {
     .lf-report-page__row,
-    .lf-report-page__row--top,
-    .lf-report-page__row--top.lf-report-page__row--solo,
     .lf-report-page__row--eff-top {
         grid-template-columns: minmax(0, 1fr);
     }
