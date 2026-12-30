@@ -718,6 +718,26 @@ public sealed class IssueMuteTests : IDisposable
         }).WorkOrderId;
     }
 
+    // ── 再次靜音的稽核依實際情形寫，並帶舊期限 ────────────────────────────
+
+    [Theory]
+    [InlineData(7, "縮短", false)]
+    [InlineData(120, "延長", true)]
+    [InlineData(90, "期限不變", false)]
+    public void 靜音中再次靜音_稽核寫出期限怎麼變並帶舊期限(int days, string word, bool extended)
+    {
+        var admin = Admin(Maintainer());
+        admin.SetMute(Source, EventId, new SetIssueMuteRequest { Days = 90, Reason = "第一次", ExistingOrders = "pause" });
+        admin.SetMute(Source, EventId, new SetIssueMuteRequest { Days = days, Reason = "再一次", ExistingOrders = "pause" });
+
+        var entry = _audit.Entries.Last(e => e.Action == AuditActions.IssueMute);
+        var oldTo = Today.AddDays(89).ToString("yyyy-MM-dd");
+        Assert.Contains($"（{word}進行中的靜音，原到 {oldTo}）", entry.Summary);
+        var detail = System.Text.Json.JsonDocument.Parse(entry.DetailJson!).RootElement;
+        Assert.Equal(oldTo, detail.GetProperty("PreviousTo").GetString());
+        Assert.Equal(extended, detail.GetProperty("Extended").GetBoolean());
+    }
+
     // ── 第 81 輪批次 F（CU-9）：靜音中計數端點 ─────────────────────────────
 
     [Fact]

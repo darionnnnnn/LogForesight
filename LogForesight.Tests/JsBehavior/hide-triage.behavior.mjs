@@ -68,13 +68,17 @@ const shownText = node => node.classList?.contains('d-none') ? ''
 /**
  * 整支分流面板（含 production 的建立抑制送出）。old＝已經存在的抑制；沒帶對它的建立時間就回 409。
  */
-async function openPanel({ old = null } = {}) {
+async function openPanel({ old = null, mute = null, muteFails = false } = {}) {
     const dom = installDom();
     const env = { posts: [], toasts: [], modals: 0, confirms: 0, closed: 0 };
     const api = {
         get: async url => {
             if (url.startsWith('/api/work-orders')) return { total: 0, items: [] };
             if (url === '/api/rules/suppressions') return old ? [old] : [];
+            if (url === '/api/admin/issue-owners') {
+                if (muteFails) throw new Error('查詢失敗');
+                return mute ? [{ sourceName: 'disk', eventId: 153, currentMute: mute }] : [];
+            }
             return [];
         },
         post: async (url, body) => {
@@ -132,7 +136,51 @@ const hostSuppression = {
     createdAt: '2026-04-01T08:00:00+08:00', summary: '廠商確認，有效到 2027-03-28（王小明 建立）'
 };
 
+const dayFromToday = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    const two = value => String(value).padStart(2, '0');
+    return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+};
+/** 靜音中、還剩含今天 90 天 */
+const mutedFor90Days = () => ({ to: `${dayFromToday(89)}T00:00:00`, reason: 'r', byAccount: 'a' });
+
 const cases = {
+    // 面板預設 7 天：比目前短，要寫出目前到哪一天、套用後提早到哪一天，改天數跟著更新
+    async panelShorterMuteSaysItEndsEarlier() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        assert.ok(panel.text().includes(`目前已靜音到 ${dayFromToday(89)}`), panel.text());
+        assert.ok(panel.text().includes(`套用後會提早到 ${dayFromToday(6)} 結束`), panel.text());
+        panel.days(1);
+        assert.ok(panel.text().includes(`套用後會提早到 ${dayFromToday(0)} 結束`), panel.text());
+    },
+    async panelSameEndDateOnlySaysCurrentMute() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        panel.days(90);
+        assert.ok(panel.text().includes(`目前已靜音到 ${dayFromToday(89)}`), panel.text());
+        assert.ok(!panel.text().includes('提早到'), panel.text());
+    },
+    async panelLongerMuteOnlySaysCurrentMute() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        panel.days(180);
+        assert.ok(panel.text().includes(`目前已靜音到 ${dayFromToday(89)}`), panel.text());
+        assert.ok(!panel.text().includes('提早到'), panel.text());
+    },
+    // 只有暫時＋全站是靜音
+    async panelMuteNoteHidesForPermanentOrSingleHost() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        for (const [away, back] of [['長期', '暫時'], ['單一主機', '全站']]) {
+            panel.click(away);
+            assert.ok(!panel.text().includes('目前已靜音到'), away);
+            panel.click(back);
+            assert.ok(panel.text().includes('目前已靜音到'), back);
+        }
+    },
+    async panelMuteQueryFailureWarns() {
+        const panel = await openPanel({ muteFails: true });
+        assert.ok(panel.text().includes('無法確認目前是否已靜音；若已靜音，送出後會以這次的期間取代。'), panel.text());
+    },
+
     // 被擋後就地寫出舊筆，按鈕變「取代」，再按一次才取代；不疊第二個視窗
     async panelShowsExistingSuppressionAndReplacesOnSecondPress() {
         const panel = await openPanel({ old: hostSuppression });

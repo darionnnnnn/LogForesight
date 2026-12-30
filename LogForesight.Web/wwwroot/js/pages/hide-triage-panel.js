@@ -14,7 +14,7 @@ import {
     TRIAGE_DURATIONS, TRIAGE_SCOPES, TRIAGE_ORDERS, TRIAGE_CONCLUSIONS, TRIAGE_MECHANISM_NAMES,
     scopeAvailability, ordersAvailability, coerceOrders, validateTriage, buildTriagePlan, triageSummary, applyTriage
 } from '../core/hide-triage.js';
-import { loadActiveOrders } from './issue-mute-modal.js';
+import { loadActiveOrders, loadCurrentMute, muteEndDate, dateOnly, MUTE_UNKNOWN_TEXT } from './issue-mute-modal.js';
 import { reveal } from '../core/motion.js';
 import { submitSuppression, existingSuppressionText } from '../core/suppression-post.js';
 
@@ -78,7 +78,10 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     }
     if (!hasCapability(user, 'Maintain')) return;
 
-    const active = await loadActiveOrders(source, eventId);
+    const [active, currentMute] = await Promise.all([
+        loadActiveOrders(source, eventId),
+        loadCurrentMute(source, eventId)
+    ]);
     const canClose = hasCapability(user, 'Assign') && hasCapability(user, 'Handle');
     // 進行中的單超過一頁（100 張）時逐張代為結案會漏掉；寧可不提供也不做一半
     const ordersTruncated = active.orders > active.ids.length;
@@ -125,6 +128,30 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     daysSelect.addEventListener('change', () => { params.days = Number(daysSelect.value) || DEFAULT_DAYS; refresh(); });
     daysWrap.append(daysLabel, daysSelect);
     form.append(duration.element, daysWrap);
+
+    // 暫時＋全站就是靜音：已經靜音中的話，送出是以新期間取代，可能提早結束——要先說
+    const muteNote = document.createElement('div');
+    muteNote.className = 'mb-3 d-none';
+    form.appendChild(muteNote);
+    function syncMuteNote() {
+        const show = answers.duration === 'temporary' && answers.scope === 'site' &&
+            (currentMute.failed || currentMute.mute !== null);
+        if (show) {
+            let note;
+            if (currentMute.failed) {
+                note = statusNote('warning', MUTE_UNKNOWN_TEXT);
+            } else {
+                const until = dateOnly(currentMute.mute.to);
+                const end = muteEndDate(params.days);
+                note = statusNote(end < until ? 'warning' : 'info',
+                    `目前已靜音到 ${until}` + (end < until ? `，套用後會提早到 ${end} 結束` : ''));
+            }
+            // 面板的後果摘要已經是 status 區塊，這裡再掛一個兩塊會搶著報讀
+            note.removeAttribute('role');
+            muteNote.replaceChildren(note);
+        }
+        reveal(muteNote, show);
+    }
 
     // ── 2. 範圍 ───────────────────────────────────────────────────────────
     const scope = segmented('範圍', TRIAGE_SCOPES, {
@@ -317,6 +344,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         }
         reveal(conclusion.element, answers.scope === 'site' && answers.duration === 'permanent');
         conclusion.sync(params.conclusion);
+        syncMuteNote();
         renderSummary();
     }
     refresh();

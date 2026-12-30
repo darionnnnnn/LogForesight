@@ -465,6 +465,7 @@ const cases = {
             const env = makeEnv();
             const source = read('pages', 'issue-mute-modal.js');
             const fn = [
+                extractLine(source, 'export const MUTE_UNKNOWN_TEXT = ').replace(/^export /, ''),
                 extract(source, 'function muteEndDate('), extract(source, 'function muteRangeText('), extract(source, 'function dateOnly('), extract(source, 'async function loadActiveOrders('),
                 extract(source, 'async function loadCurrentMute('), extract(source, 'async function buildIssueMuteModal('),
                 extractLine(source, 'export const openIssueMuteModal = ').replace(/^export /, '')

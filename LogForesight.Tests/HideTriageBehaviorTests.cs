@@ -30,6 +30,11 @@ public sealed class HideTriageBehaviorTests
     [InlineData("hide-triage.behavior.mjs", "recordsIssueActionRequiresMaintain")]
     [InlineData("hide-triage.behavior.mjs", "panelShowsExistingSuppressionAndReplacesOnSecondPress")]
     [InlineData("hide-triage.behavior.mjs", "panelChangedAnswerGoesBackToApply")]
+    [InlineData("hide-triage.behavior.mjs", "panelShorterMuteSaysItEndsEarlier")]
+    [InlineData("hide-triage.behavior.mjs", "panelSameEndDateOnlySaysCurrentMute")]
+    [InlineData("hide-triage.behavior.mjs", "panelLongerMuteOnlySaysCurrentMute")]
+    [InlineData("hide-triage.behavior.mjs", "panelMuteNoteHidesForPermanentOrSingleHost")]
+    [InlineData("hide-triage.behavior.mjs", "panelMuteQueryFailureWarns")]
     public void 分流入口的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");
