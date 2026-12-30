@@ -108,6 +108,56 @@ const cases = {
         assert.equal(el.classList.contains('lf-reveal'), false);
     },
 
+    // 連按三次、前兩次的過程被取代：最後的狀態與類別要一致，過程用的類別不能殘留
+    async tripleClickLeavesNoStaleClass() {
+        const { el } = setup();
+        const { reveal } = await load();
+        act();
+        const runs = [];
+        el.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise(done => runs.push(done)) }];
+        reveal(el, false);
+        reveal(el, true);
+        reveal(el, false);
+        runs.forEach(done => done());
+        await tick();
+        assert.equal(el.className, 'd-none');
+    },
+
+    // 表格列沒有負責高度的那一層（不是 renderTable 建的）也要能展開
+    async rowWithoutFoldStillOpens() {
+        setup();
+        const { reveal } = await load();
+        act();
+        const row = document.createElement('tr');
+        document.createElement('tbody').appendChild(row);
+        row.className = 'd-none';
+        reveal(row, true);
+        await tick();
+        assert.equal(row.className, '');
+    },
+
+    // 內容遠高於畫面：過程只做到看得到的高度，做完拿掉上限換成完整高度
+    async tallContentIsCappedOnlyDuringTransition() {
+        const { el } = setup();
+        const { reveal } = await load();
+        act();
+        globalThis.innerHeight = 900;
+        el.scrollHeight = 2000;
+        el.getBoundingClientRect = () => ({ top: 200 });
+        const runs = [];
+        el.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise(done => runs.push(done)) }];
+        for (const show of [false, true]) {
+            reveal(el, show);
+            assert.equal(el.classList.contains('lf-reveal--capped'), true, show ? '展開' : '收合');
+            assert.equal(el.style.getPropertyValue('--lf-reveal-cap'), '780px');
+            assert.equal(el.classList.contains('d-none'), !show, '狀態當下就切換');
+            assert.equal(el.classList.contains('lf-reveal-hold'), false, '暫停過渡只在縮到上限的那一下');
+            runs.at(-1)();
+            await tick();
+            assert.equal(el.classList.contains('lf-reveal--capped'), false);
+        }
+    },
+
     async enterPlaysOnce() {
         const { fadeIn } = await load();
         const { el } = setup();

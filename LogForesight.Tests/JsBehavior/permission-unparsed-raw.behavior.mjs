@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
-import { loadButton } from './load-elements.mjs';
+import { loadButton, loadElements } from './load-elements.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..', '..');
@@ -30,8 +30,9 @@ const SOURCES = [extract('function summaryCell'), extract('function rawEventText
 function summary(row) {
     const dom = installDom();
     const button = loadButton(dom);
-    const factory = new Function('document', 'button', `${SOURCES}\nreturn summaryCell;`);
-    return factory(document, button)(row);
+    const { disclosure } = loadElements(dom);
+    const factory = new Function('document', 'button', 'disclosure', `${SOURCES}\nreturn summaryCell;`);
+    return factory(document, button, disclosure)(row);
 }
 const toggleOf = cell => cell.find?.(n => n.tagName === 'BUTTON') ?? null;
 const rawBoxOf = cell => cell.find?.(n => n.classList?.contains('lf-pre-wrap')) ?? null;
@@ -94,16 +95,20 @@ const cases = {
         const cell = summary({ isUnparsed: true, summaryText: '偵測到權限異動，但無法解析細節。', rawText: 'Security-Auditing 4670 :: <b>x</b>' });
         const toggle = toggleOf(cell);
         assert(toggle, '無法解析的列要有展開鈕');
-        assert.equal(toggle.textContent, '展開原文');
+        assert.equal(toggle.textContent, '原文');
+        assert.equal(toggle.getAttribute('aria-expanded'), 'false');
         const box = rawBoxOf(cell);
         assert(box.classList.contains('d-none'), '預設收合');
         assert.equal(box.textContent, 'Security-Auditing 4670 :: <b>x</b>', '原文照實顯示（textContent，不解析 HTML）');
-        toggle.dispatch('click');
+        toggle.click();
         assert(!box.classList.contains('d-none'));
         assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-        assert.equal(toggle.textContent, '收合原文');
-        toggle.dispatch('click');
+        assert.equal(toggle.textContent, '原文', '開合看箭頭與 aria-expanded，名稱不變');
+        assert.equal(toggle.dataset.rawToggle, 'true');
+        assert(!box.classList.contains('lf-disclosure-target'), '沒打開的原文列印時不印');
+        toggle.click();
         assert(box.classList.contains('d-none'));
+        assert.equal(toggle.getAttribute('aria-expanded'), 'false');
     },
     unparsedRowFallsBackToAlertTextThenNote() {
         const a = summary({ isUnparsed: true, summaryText: 's', rawText: null, alertText: '舊資料的截斷文字' });

@@ -44,6 +44,8 @@ public class InlineStyleUiTests
             "--lf-brand-spacing", "--lf-brand-offset",
             "--lf-probe-font-family", "--lf-probe-font-size", "--lf-probe-font-weight", "--lf-probe-font-style"
         },
+        // 展開與收合過程量出來的高度
+        ["core/motion.js"] = new[] { "--lf-reveal-cap" },
         // 圖例色塊顏色、甜甜圈中央文字依容器短邊縮放的字級
         // 載入骨架列的隨機寬度、忙碌中按鈕維持的原寬度
         ["core/ui.js"] = new[] { "--lf-progress", "--lf-skeleton-width", "--lf-busy-width" },

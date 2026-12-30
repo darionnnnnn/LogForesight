@@ -912,14 +912,14 @@ const cases = {
             return bar;
         };
         const stale = { stale: true, acked: false, lastSuccessAt: 'x', credentialIssue: true, adminContacts: ['甲', '乙'] };
-        const hrefs = (bar) => bar.children.filter((c) => c.tag === 'a').map((c) => c.href);
+        const hrefs = (bar) => bar.children[0].children.filter((c) => c.tag === 'a').map((c) => c.href);
 
         const maintainer = await render({ ...stale, adminContacts: [] }, ['Maintain']);
         assert.deepEqual(hrefs(maintainer), ['/runs', '/admin/netiq', '/admin/prtg#connection', '/admin/health']);
 
         const devMonitor = await render(stale, ['DevMonitor']);
         assert.deepEqual(hrefs(devMonitor), ['/runs'], '進不去的維護頁不給連結');
-        assert(devMonitor.children[0].textContent.includes('請聯絡：甲、乙'), devMonitor.children[0].textContent);
+        assert(devMonitor.children[0].children[0].textContent.includes('請聯絡：甲、乙'), devMonitor.children[0].children[0].textContent);
 
         const noCredential = await render({ ...stale, credentialIssue: false, lastRunStatus: 'failed', adminContacts: [] }, ['Maintain']);
         assert.deepEqual(hrefs(noCredential), ['/runs', '/admin/health']);

@@ -805,13 +805,15 @@ async function renderGroupAssignment() {
         newNameInput.setAttribute('aria-label', `${subnet.cidr} 的新群組名稱`);
         newNameInput.className = 'form-control form-control-sm lf-wizard-group-new';
         newNameInput.placeholder = '新群組名稱';
-        inputCol.appendChild(newNameInput);
+        const newNameBox = document.createElement('div');
+        newNameBox.appendChild(newNameInput);
+        inputCol.appendChild(newNameBox);
         prefill(newNameInput, subnet.cidr);
-        reveal(inputCol, select.value === 'new');
+        reveal(newNameBox, select.value === 'new');
         row.appendChild(inputCol);
 
         select.addEventListener('change', () => {
-            reveal(inputCol, select.value === 'new');
+            reveal(newNameBox, select.value === 'new');
             clearAssignmentError(row);
         });
         newNameInput.addEventListener('input', () => clearAssignmentError(row));

@@ -310,7 +310,8 @@ function renderSteps() {
         row.id = `step-${step.id}`;
 
         const top = document.createElement('div');
-        top.className = 'd-flex align-items-start gap-3';
+        // 步驟內容有會展開的表單：用 grid 兩欄，不用有間隔的 flex
+        top.className = 'lf-setup-step';
 
         const meta = STEP_STATE_META[stepState(step)];
 
@@ -319,7 +320,6 @@ function renderSteps() {
         dot.style.setProperty('--lf-swatch', meta.dot);
 
         const body = document.createElement('div');
-        body.className = 'flex-grow-1';
 
         const titleRow = document.createElement('div');
         titleRow.className = 'd-flex align-items-center gap-2 flex-wrap';

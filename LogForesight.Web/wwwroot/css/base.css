@@ -177,6 +177,8 @@
     --lf-motion-exit: .18s;
     --lf-ease-enter: cubic-bezier(.2, 0, 0, 1);
     --lf-ease-exit: cubic-bezier(.4, 0, 1, 1);
+    /* 版面尺寸（高度、間距、欄寬）的過程：起步與收尾都緩，單格移動的距離才平均 */
+    --lf-ease-move: cubic-bezier(.4, 0, .2, 1);
     --lf-transition: var(--lf-motion-fast) ease;
     /* 循環（骨架、三點跳動）與定位提示 */
     --lf-motion-wait: .3s;
@@ -789,7 +791,7 @@ select[multiple] option:checked {
 }
 
 /* Bootstrap 收合區 */
-.collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-enter); }
+.collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-move); }
 
 /* 下拉/提示氣泡 */
 .dropdown-menu {

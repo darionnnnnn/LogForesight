@@ -1697,26 +1697,30 @@ function renderReminders(data) {
     // 每類一行（說明＋連結）；有明細就多一顆預設收合的揭露鈕，明細只列前幾筆（筆數是全部）
     const addRow = (text, linkText, href, detailLabel, detailItems, total) => {
         const item = document.createElement('li');
-        item.className = 'd-flex flex-wrap align-items-center gap-2 mb-1 lf-list-row';
+        item.className = 'mb-1 lf-list-row';
+        // 展開區塊要放在一般區塊裡：排成一列的內容自成一層，清單放在它下面
+        const line = document.createElement('div');
+        line.className = 'd-flex flex-wrap align-items-center gap-2 lf-list-row';
+        item.appendChild(line);
         const label = document.createElement('span');
         label.textContent = text;
-        item.appendChild(label);
-        item.appendChild(linkButton(linkText, href));
+        line.appendChild(label);
+        line.appendChild(linkButton(linkText, href));
         if (detailItems && detailItems.length > 0) {
             const detail = document.createElement('ul');
-            detail.className = 'list-unstyled w-100 mb-1 ms-3';
+            detail.className = 'list-unstyled mt-2 mb-1 ms-3';
             for (const entry of detailItems) {
-                const line = document.createElement('li');
-                line.className = 'd-flex flex-wrap align-items-center gap-2';
-                for (const node of entry) line.appendChild(node);
-                detail.appendChild(line);
+                const entryLine = document.createElement('li');
+                entryLine.className = 'd-flex flex-wrap align-items-center gap-2';
+                for (const node of entry) entryLine.appendChild(node);
+                detail.appendChild(entryLine);
             }
             if (total > detailItems.length) {
                 const more = document.createElement('li');
                 more.textContent = `只列前 ${formatNumber(detailItems.length)} 筆，共 ${formatNumber(total)} 筆`;
                 detail.appendChild(more);
             }
-            item.appendChild(disclosure(detailLabel, detail));
+            line.appendChild(disclosure(detailLabel, detail));
             item.appendChild(detail);
         }
         list.appendChild(item);

@@ -9,6 +9,8 @@
  */
 
 const REVEAL_CLASS = 'lf-reveal';
+const CAPPED_CLASS = 'lf-reveal--capped';
+const HOLD_CLASS = 'lf-reveal-hold';
 const ENTER_CLASS = 'lf-enter';
 const ENTER_ANIMATION = 'lf-fade-in';
 const FLASH_CLASS = 'lf-focus-flash';
@@ -59,12 +61,54 @@ export function reveal(target, show) {
     if (!target || target.classList.contains('d-none') === !show) return;
     const container = target.parentElement;
     const moves = userHasActed() && container && container.checkVisibility?.() !== false;
-    if (moves) target.classList.add(REVEAL_CLASS);
-    target.classList.toggle('d-none', !show);
-    if (!moves) return;
+    if (!moves) target.classList.toggle('d-none', !show);
+    else animate(target, show);
+}
+
+/** 實際做過程的那一塊：表格列本身不能過渡高度，展開列動的是儲存格裡負責高度的那一層 */
+const foldOf = target => (target.tagName === 'TR' && target.querySelector('.lf-row-detail__fold')) || target;
+
+/** 看得到的高度之外多留的部分，免得過程剛好切在畫面下緣；畫面下方所剩不多時至少動這麼高 */
+const CAP_MARGIN = 80;
+const CAP_MIN = 160;
+
+const visibleRoom = box => Math.max(CAP_MIN, innerHeight - box.getBoundingClientRect().top) + CAP_MARGIN;
+
+/**
+ * 內容比看得到的範圍高很多時，只對看得到的高度做過程：整段高度一起動，單格移動太遠，看起來是一下子冒出來。
+ * 回傳是否設了上限。
+ */
+function capHeight(target, fold) {
+    if (!(fold.scrollHeight > CAP_MIN + CAP_MARGIN)) return false;
+    const room = visibleRoom(fold);
+    if (fold.scrollHeight <= room) return false;
+    target.style.setProperty('--lf-reveal-cap', `${Math.round(room)}px`);
+    target.classList.add(CAPPED_CLASS);
+    return true;
+}
+
+function animate(target, show) {
     const turn = {};
+    // 前一次還沒跑完就反向：沿用它的高度上限。重量一次要先切換顯示，會把過程打回端點
+    const reversing = target.classList.contains(REVEAL_CLASS);
     turns.set(target, turn);
-    transitionsDone(target).then(() => { if (turns.get(target) === turn) target.classList.remove(REVEAL_CLASS); });
+    let snap = false;
+    if (!reversing) {
+        if (show) target.classList.remove('d-none');   // 要顯示著才量得到高度
+        const capped = capHeight(target, foldOf(target));
+        if (show) {
+            target.classList.add('d-none');
+            void target.offsetWidth;
+        } else snap = capped;
+    }
+    if (snap) {
+        // 收合前先瞬間縮到看得到的高度，過程才不會從完整高度起跑
+        target.classList.add(HOLD_CLASS, REVEAL_CLASS);
+        void target.offsetWidth;
+        target.classList.remove(HOLD_CLASS);
+    } else target.classList.add(REVEAL_CLASS);
+    target.classList.toggle('d-none', !show);
+    transitionsDone(target).then(() => { if (turns.get(target) === turn) target.classList.remove(REVEAL_CLASS, CAPPED_CLASS); });
 }
 
 /** 讓剛換上的內容淡入一次；動畫結束就拿掉類別，之後的輪詢重畫不會再動 */

@@ -1007,7 +1007,8 @@ a.lf-badge:hover { text-decoration: underline; }
         border-radius: 0;
     }
 
-    .lf-ai:not(.is-open) .lf-ai__panel { transform: translateY(100%); }
+    /* 整片蓋住頁面：途中變透明的話，面板的字會和底下的字疊在一起，只做從下往上移動 */
+    .lf-ai:not(.is-open) .lf-ai__panel { transform: translateY(100%); opacity: 1; }
     .lf-ai__close { display: inline-flex; }
 }
 
@@ -1935,10 +1936,10 @@ summary > .form-check-input,
     .lf-reveal,
     .lf-reveal > td > * {
         interpolate-size: allow-keywords;
-        transition-property: opacity, height, padding-block, margin-block, display, overflow;
+        transition-property: opacity, height, padding-block, margin-block, display, overflow, border-block-width;
         transition-duration: var(--lf-motion-mid);
         /* overflow 只有裁與不裁，照一般緩動會在途中翻轉：展開到底才放開、收合一開始就裁，內容不會疊到下面的文字 */
-        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), step-end;
+        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-end, var(--lf-ease-move);
         transition-behavior: allow-discrete;
     }
 
@@ -1947,25 +1948,53 @@ summary > .form-check-input,
         height: 0;
         padding-block: 0 !important;
         margin-block: 0 !important;
+        border-block-width: 0 !important;
         overflow: clip;
         opacity: 0;
         /* 內容淡出比出現快；佔的位置（高度與間距）進出同一個時間、同一條曲線——
            同一處一塊收起、一塊出現時兩邊的變化剛好互補，版面不會先被撐開或先縮一下再到位 */
-        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
-        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), step-start;
+        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-start, var(--lf-ease-move);
     }
 
     @starting-style {
         .lf-reveal:not(.d-none),
         .lf-reveal:not(.d-none) > td > * {
             height: 0;
-            padding-block: 0;
-            margin-block: 0;
+            /* 要壓過 .mb-3 這類 !important 的間距工具類別，否則第一格就帶著完整的間距 */
+            padding-block: 0 !important;
+            margin-block: 0 !important;
+            border-block-width: 0 !important;
             overflow: clip;
             opacity: 0;
         }
     }
+
+    /* 內容遠高於看得到的範圍（motion.js 量出上限）：只過渡到上限，做完拿掉類別換成完整高度 */
+    .lf-reveal.lf-reveal--capped:not(.d-none),
+    .lf-reveal.lf-reveal--capped:not(.d-none) > td > * {
+        height: var(--lf-reveal-cap);
+        overflow: clip;
+    }
+
+    @starting-style {
+        .lf-reveal.lf-reveal--capped:not(.d-none),
+        .lf-reveal.lf-reveal--capped:not(.d-none) > td > * {
+            height: 0;
+        }
+    }
+
+    .lf-reveal-hold,
+    .lf-reveal-hold > td > * {
+        transition: none !important;
+    }
 }
+
+/* 勾選框是浮動的：收合途中高度變成 0 又裁切時，浮動會跑出來推擠下面的欄位，所以讓每個選項自己包住它 */
+.form-check:not(.form-check-inline) { display: flow-root; }
+/* 會展開的區塊要包住子元素的外距：裡面是 .row 時負外距會穿出去，展開的第一格整段往上跳。
+   權重只到標籤選擇器，讓 .d-flex 與各元件自己的 display 照舊生效 */
+div:where(.lf-disclosure-target) { display: flow-root; }
 
 /* 原生 <details>：瀏覽器自己管狀態，只補過程。焦點在標題上才是使用者按的，
    由資料或記住的偏好展開的一步到位。減少動態的通則（base.css）選不到 ::details-content，所以在這裡就不給過渡 */
@@ -1981,13 +2010,13 @@ summary > .form-check-input,
     }
 
     details:where(:has(> summary:focus))::details-content {
-        transition: height var(--lf-motion-mid) var(--lf-ease-enter), opacity var(--lf-motion-mid) var(--lf-ease-enter),
+        transition: height var(--lf-motion-mid) var(--lf-ease-move), opacity var(--lf-motion-mid) var(--lf-ease-enter),
             content-visibility var(--lf-motion-mid) allow-discrete, overflow var(--lf-motion-mid) step-end allow-discrete;
     }
 
     details:where(:not([open]):has(> summary:focus))::details-content {
-        transition-duration: var(--lf-motion-exit);
-        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
+        transition-duration: var(--lf-motion-mid), var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-move), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
     }
 }
 

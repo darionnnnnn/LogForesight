@@ -2253,7 +2253,7 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   - `GET api/permission-changes/categories` → 類別 key 與中文標籤（篩選下拉的來源；
     **不可改成從當頁資料收集**，那樣沒出現在當頁的類別就選不到）
   - `GET api/permission-changes/ids` → `{ changeIds, total, truncated }`（僅待確認；與清單共用同一份篩選組裝）
-  - 無法解析的列（`isUnparsed`，說明欄只有「無法解析細節」）在說明欄多一顆「展開原文」（展開後「收合原文」，`aria-expanded`）：就地顯示原始事件摘要，優先未截斷的 `rawText`，舊資料退回 `alertText`，都沒有寫「（沒有可顯示的原始事件內容）」；
+  - 無法解析的列（`isUnparsed`，說明欄只有「無法解析細節」）在說明欄多一顆「原文」（共用的 `disclosure`，開合看箭頭與 `aria-expanded`；沒打開的原文列印時不印）：就地顯示原始事件摘要，優先未截斷的 `rawText`，舊資料退回 `alertText`，都沒有寫「（沒有可顯示的原始事件內容）」；
     可解析的列沒有這顆鈕（改看列展開明細）；原文是外部字串，一律 `textContent`。
   - `GET api/permission-changes/report?host=&date=` → 該主機該日的權限異動報告全文（`ReportViewDto`，查無回 null）
   - `PUT api/permission-changes/{id}/confirm`（單筆；已被他人處理時回 Conflict）

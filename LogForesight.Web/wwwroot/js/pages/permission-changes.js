@@ -18,7 +18,7 @@ import { openReportModal } from '../core/report-view.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
-import { roleText } from '../core/elements.js';
+import { roleText, disclosure } from '../core/elements.js';
 
 const STORAGE_KEY = 'lf.permissionChanges.filters';
 
@@ -531,16 +531,11 @@ function summaryCell(row) {
     // 可解析的列沒有這個按鈕（改看列展開明細）。原文是外部事件字串，一律 textContent。
     const wrap = document.createElement('div');
     const raw = document.createElement('div');
-    raw.className = 'lf-text-data border rounded bg-white p-2 mt-1 lf-scroll-xl lf-pre-wrap lf-break-word d-none';
+    raw.className = 'lf-text-data border rounded bg-white p-2 mt-1 lf-scroll-xl lf-pre-wrap lf-break-word';
     raw.textContent = rawEventText(row);
-    const toggle = button('展開原文', { variant: 'outline-secondary', className: 'mt-1' });
-    toggle.setAttribute('aria-expanded', 'false');
+    const toggle = disclosure('原文', raw, { className: 'mt-1' });
+    raw.classList.remove('lf-disclosure-target');   // 沒打開的原文列印時不印
     toggle.dataset.rawToggle = 'true';
-    toggle.addEventListener('click', () => {
-        const open = raw.classList.toggle('d-none') === false;
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        toggle.children[toggle.children.length - 1].textContent = open ? '收合原文' : '展開原文';
-    });
     wrap.append(div, toggle, raw);
     return wrap;
 }

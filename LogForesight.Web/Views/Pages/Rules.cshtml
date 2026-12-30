@@ -195,49 +195,52 @@
                                 <option value="ping_latency_trend">Ping 延遲趨勢 (ping_latency_trend)</option>
                             </select>
                         </div>
-                        <div class="col-12 d-none" id="rule-prtg-disk-trend-fields" data-platform-block="prtg">
-                            <div class="lf-text-title mb-2" id="rule-prtg-disk-trend-info">磁碟趨勢門檻<button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="此規則預設停用，只評估語意已確認且資料品質足夠的磁碟 sensor。資料不足會明確標示，不視為正常，也不產生告警。門檻目前均為暫定值，尚待實機資料校準。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
-                            <div class="row g-3">
-                                <div class="col-md-4"><label for="rule-prtg-trend-low-water" class="form-label">低水位（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="0–100%；預估降到此低水位或低水位後耗盡時使用。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-low-water" min="0" max="100" step="0.1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-trend-decline" class="form-label">最低下降速度（百分點／日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0，最多 100 百分點／日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-decline" min="0.01" max="100" step="0.01" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-trend-depletion" class="form-label">最大預估耗盡時間（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0，最多 3650 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-depletion" min="0.1" max="3650" step="0.1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-trend-low-water-days" class="form-label">提前到達低水位時間（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="預設 7 日；至少 28 個有效日及可信下降趨勢才能預警。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-low-water-days" min="0.1" max="3650" step="0.1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-trend-min-days" class="form-label">最低有效資料天數（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="2–365 日；資料不足時不會判為正常。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-min-days" min="2" max="365" step="1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-trend-window" class="form-label">近期分析視窗（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="不得小於最低有效資料天數，最多 730 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-window" min="2" max="730" step="1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-trend-ratio" class="form-label">最低下降日比例（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0 且不超過 100%；暫定 70%。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-ratio" min="0.01" max="100" step="0.1" /></div>
-                            </div>
-                        </div>
-                        <div class="col-12 d-none" id="rule-prtg-value-trend-fields" data-platform-block="prtg">
-                            <div class="lf-text-title mb-2" id="rule-prtg-value-trend-info">趨勢門檻<button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="此規則預設停用；只評估對應有效、單位可判且資料足夠的 sensor。趨勢規則只抓慢性惡化，一夜之間的突發由 PRTG 告警經狀態規則處理。門檻暫定，尚待實機校準。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
-                            <div class="row g-3">
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-window" class="form-label">觀察窗（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="最少有效日至 400 日；預設 35 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-window" min="2" max="400" step="1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-min-days" class="form-label">最少有效日（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於等於 2 日；預設 28 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-min-days" min="2" max="400" step="1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-slope" class="form-label">最小穩健斜率（每日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 0；百分點／日（記憶體、CPU）或 ms／日（Ping 設 0）。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-slope" min="0" step="0.01" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-ratio" class="form-label">惡化日比例（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0 且不超過 100%；以 % 輸入。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-ratio" min="0.01" max="100" step="0.1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-target" class="form-label">目標值（<span id="rule-prtg-vtrend-target-unit">%</span>）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 0；單位依代碼為 % 或 ms。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-target" min="0" step="0.1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-horizon" class="form-label">預測期（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="1–365 日；記憶體規則預測達到目標天數。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-horizon" min="1" max="365" step="1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-recent" class="form-label">近期天數（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="1 至最少有效日；CPU 平均與 Ping 中位數使用。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-recent" min="1" max="400" step="1" /></div>
-                                <div class="col-md-4"><label for="rule-prtg-vtrend-multiplier" class="form-label">基準倍數</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 1；Ping 近期中位數需達基準期之倍數。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-multiplier" min="1" step="0.1" /></div>
-                            </div>
-                        </div>
-                        <div class="col-12 d-none" id="rule-prtg-trend-preview-container" data-platform-block="prtg">
-                            <section class="border rounded p-3 mt-3" aria-labelledby="rule-disk-preview-title" data-lf-view>
-                                <h3 class="h6" id="rule-disk-preview-title">未儲存門檻預覽</h3>
-                                <p class="lf-text-meta mb-2" id="rule-disk-preview-description">預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。</p>
-                                <div class="row g-2 align-items-end">
-                                    <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-days">日期範圍（日）</label><input class="form-control" type="number" id="rule-disk-preview-days" min="1" max="730" value="6" /></div>
-                                    <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-limit">每頁配對數</label><input class="form-control" type="number" id="rule-disk-preview-limit" min="1" max="100" value="25" /></div>
-                                    <div class="col-12 col-sm-6 d-flex gap-2">
-                                        <button type="button" class="btn btn-outline-secondary flex-fill" id="rule-disk-preview-previous" disabled>上一頁</button>
-                                        <span class="lf-text-meta text-center align-self-center flex-fill" id="rule-disk-preview-page" aria-live="polite">尚未試算</span>
-                                        <button type="button" class="btn btn-outline-secondary flex-fill" id="rule-disk-preview-next" disabled>下一頁</button>
-                                    </div>
-                                    <div class="col-12 col-sm-3"><button type="button" class="btn btn-primary w-100" id="rule-disk-preview-run">試算草稿</button></div>
+                        @* 會展開的區塊放在一般區塊裡，間距寫在各自身上；全部收起時這一格不佔高度 *@
+                        <div class="col-12 mt-0" id="rule-prtg-condition-box">
+                            <div class="mt-3 d-none" id="rule-prtg-disk-trend-fields" data-platform-block="prtg">
+                                <div class="lf-text-title mb-2" id="rule-prtg-disk-trend-info">磁碟趨勢門檻<button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="此規則預設停用，只評估語意已確認且資料品質足夠的磁碟 sensor。資料不足會明確標示，不視為正常，也不產生告警。門檻目前均為暫定值，尚待實機資料校準。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
+                                <div class="row g-3">
+                                    <div class="col-md-4"><label for="rule-prtg-trend-low-water" class="form-label">低水位（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="0–100%；預估降到此低水位或低水位後耗盡時使用。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-low-water" min="0" max="100" step="0.1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-trend-decline" class="form-label">最低下降速度（百分點／日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0，最多 100 百分點／日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-decline" min="0.01" max="100" step="0.01" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-trend-depletion" class="form-label">最大預估耗盡時間（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0，最多 3650 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-depletion" min="0.1" max="3650" step="0.1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-trend-low-water-days" class="form-label">提前到達低水位時間（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="預設 7 日；至少 28 個有效日及可信下降趨勢才能預警。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-low-water-days" min="0.1" max="3650" step="0.1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-trend-min-days" class="form-label">最低有效資料天數（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="2–365 日；資料不足時不會判為正常。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-min-days" min="2" max="365" step="1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-trend-window" class="form-label">近期分析視窗（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="不得小於最低有效資料天數，最多 730 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-window" min="2" max="730" step="1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-trend-ratio" class="form-label">最低下降日比例（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0 且不超過 100%；暫定 70%。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-trend-ratio" min="0.01" max="100" step="0.1" /></div>
                                 </div>
-                                <div class="lf-text-meta mt-2" id="rule-disk-preview-summary" role="status" aria-live="polite"></div>
-                                <div class="mt-2" id="rule-disk-preview-results"></div>
-                                <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="rule-prtg-trend-clear">清除預覽結果</button>
-                            </section>
+                            </div>
+                            <div class="mt-3 d-none" id="rule-prtg-value-trend-fields" data-platform-block="prtg">
+                                <div class="lf-text-title mb-2" id="rule-prtg-value-trend-info">趨勢門檻<button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="此規則預設停用；只評估對應有效、單位可判且資料足夠的 sensor。趨勢規則只抓慢性惡化，一夜之間的突發由 PRTG 告警經狀態規則處理。門檻暫定，尚待實機校準。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button></div>
+                                <div class="row g-3">
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-window" class="form-label">觀察窗（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="最少有效日至 400 日；預設 35 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-window" min="2" max="400" step="1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-min-days" class="form-label">最少有效日（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於等於 2 日；預設 28 日。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-min-days" min="2" max="400" step="1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-slope" class="form-label">最小穩健斜率（每日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 0；百分點／日（記憶體、CPU）或 ms／日（Ping 設 0）。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-slope" min="0" step="0.01" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-ratio" class="form-label">惡化日比例（%）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="大於 0 且不超過 100%；以 % 輸入。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-ratio" min="0.01" max="100" step="0.1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-target" class="form-label">目標值（<span id="rule-prtg-vtrend-target-unit">%</span>）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 0；單位依代碼為 % 或 ms。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-target" min="0" step="0.1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-horizon" class="form-label">預測期（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="1–365 日；記憶體規則預測達到目標天數。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-horizon" min="1" max="365" step="1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-recent" class="form-label">近期天數（日）</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="1 至最少有效日；CPU 平均與 Ping 中位數使用。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-recent" min="1" max="400" step="1" /></div>
+                                    <div class="col-md-4"><label for="rule-prtg-vtrend-multiplier" class="form-label">基準倍數</label><button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-content="≥ 1；Ping 近期中位數需達基準期之倍數。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button><input type="number" class="form-control" id="rule-prtg-vtrend-multiplier" min="1" step="0.1" /></div>
+                                </div>
+                            </div>
+                            <div class="mt-3 d-none" id="rule-prtg-trend-preview-container" data-platform-block="prtg">
+                                <section class="border rounded p-3 mt-3" aria-labelledby="rule-disk-preview-title" data-lf-view>
+                                    <h3 class="h6" id="rule-disk-preview-title">未儲存門檻預覽</h3>
+                                    <p class="lf-text-meta mb-2" id="rule-disk-preview-description">預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。</p>
+                                    <div class="row g-2 align-items-end">
+                                        <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-days">日期範圍（日）</label><input class="form-control" type="number" id="rule-disk-preview-days" min="1" max="730" value="6" /></div>
+                                        <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-limit">每頁配對數</label><input class="form-control" type="number" id="rule-disk-preview-limit" min="1" max="100" value="25" /></div>
+                                        <div class="col-12 col-sm-6 d-flex gap-2">
+                                            <button type="button" class="btn btn-outline-secondary flex-fill" id="rule-disk-preview-previous" disabled>上一頁</button>
+                                            <span class="lf-text-meta text-center align-self-center flex-fill" id="rule-disk-preview-page" aria-live="polite">尚未試算</span>
+                                            <button type="button" class="btn btn-outline-secondary flex-fill" id="rule-disk-preview-next" disabled>下一頁</button>
+                                        </div>
+                                        <div class="col-12 col-sm-3"><button type="button" class="btn btn-primary w-100" id="rule-disk-preview-run">試算草稿</button></div>
+                                    </div>
+                                    <div class="lf-text-meta mt-2" id="rule-disk-preview-summary" role="status" aria-live="polite"></div>
+                                    <div class="mt-2" id="rule-disk-preview-results"></div>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="rule-prtg-trend-clear">清除預覽結果</button>
+                                </section>
+                            </div>
                         </div>
                         <div class="col-md-6" id="rule-match-prtg-threshold" data-platform-block="prtg">
                             <label for="rule-prtg-threshold" class="form-label">門檻值</label>
@@ -326,25 +329,26 @@
                             @* AI 未設定時不出現（由 rule-draft.js 依 /api/ai/status 顯示） *@
                             <button type="button" class="btn btn-sm btn-outline-secondary ms-2 d-none" id="rule-draft-run">AI 草擬說明</button>
                             <div class="mt-2" id="rule-draft-panel" aria-live="polite"></div>
-                        </div>
-
-                        <div class="col-12 collapse" id="rule-kb">
-                            <div class="row g-3">
-                                <div class="col-12">
-                                    <label for="rule-plain" class="form-label">白話說明</label>
-                                    <textarea class="form-control" id="rule-plain" rows="2"></textarea>
-                                </div>
-                                <div class="col-12">
-                                    <label for="rule-impact" class="form-label">不處理的影響</label>
-                                    <textarea class="form-control" id="rule-impact" rows="2"></textarea>
-                                </div>
-                                <div class="col-md-6">
-                                    <label for="rule-causes" class="form-label">常見原因（一行一項）</label>
-                                    <textarea class="form-control" id="rule-causes" rows="4"></textarea>
-                                </div>
-                                <div class="col-md-6">
-                                    <label for="rule-steps" class="form-label">處置步驟（一行一項）</label>
-                                    <textarea class="form-control" id="rule-steps" rows="4"></textarea>
+                            <div class="collapse" id="rule-kb">
+                                <div class="pt-3">
+                                    <div class="row g-3">
+                                        <div class="col-12">
+                                            <label for="rule-plain" class="form-label">白話說明</label>
+                                            <textarea class="form-control" id="rule-plain" rows="2"></textarea>
+                                        </div>
+                                        <div class="col-12">
+                                            <label for="rule-impact" class="form-label">不處理的影響</label>
+                                            <textarea class="form-control" id="rule-impact" rows="2"></textarea>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label for="rule-causes" class="form-label">常見原因（一行一項）</label>
+                                            <textarea class="form-control" id="rule-causes" rows="4"></textarea>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label for="rule-steps" class="form-label">處置步驟（一行一項）</label>
+                                            <textarea class="form-control" id="rule-steps" rows="4"></textarea>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>

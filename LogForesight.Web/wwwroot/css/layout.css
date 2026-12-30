@@ -475,6 +475,9 @@
     border-radius: 0;
 }
 
+/* 告示那一列裡的連結不是句子中的字，點擊區同樣至少 24px */
+.lf-alert-line > a { display: inline-flex; align-items: center; min-height: 24px; }
+
 /* 初始設定提醒（layout.js）：面板色的一行＋品牌藍進度細條，不用 Bootstrap 的青色警示底；
    仍保留實心「繼續設定」當這一列的主要動作——未完成設定是需要處理的事 */
 .lf-setup-bar {

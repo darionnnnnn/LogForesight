@@ -1328,3 +1328,9 @@ a.lf-calendar__cell:focus-visible {
 
 /* 還沒有 AI 歸納時不留空白 */
 #ai-summary:empty { display: none; }
+
+/* 初始設定的步驟列：狀態圓點一欄、內容一欄 */
+.lf-setup-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--lf-space-4); align-items: start; }
+
+/* 規則視窗內容高：置中時展開「處置知識庫」標題會往上移，改由上緣起排 */
+#rule-modal .modal-dialog-centered { align-items: flex-start; }
