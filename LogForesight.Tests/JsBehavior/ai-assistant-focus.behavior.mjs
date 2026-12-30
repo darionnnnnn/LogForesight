@@ -46,7 +46,10 @@ const cases = {
     async initialState() {
         await setup();
         assert.equal(page.input.disabled, false, '初始化後輸入框應可用');
-        assert.equal(page.send.disabled, false, '初始化後送出鈕應可用');
+        assert.equal(page.send.disabled, true, '還沒打字時送出鈕停用');
+        page.input.value = '甲';
+        page.input.fire('input');
+        assert.equal(page.send.disabled, false, '打了字就可以送');
         assert.equal(page.panel.find(n => n.tagName === 'SELECT'), null, '沒有必選下拉');
         assert.ok(textOf(bar()).includes('不指定也可以直接問'), '應顯示未指定提示');
         assert.equal(chips().length, 0);

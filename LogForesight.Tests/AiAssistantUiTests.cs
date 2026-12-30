@@ -188,6 +188,11 @@ public class AiAssistantBehaviorTests
     [InlineData("linkLeavingPageShrinks")]
     [InlineData("keyboardFocusUnderWidePanelShrinks")]
     [InlineData("eachTabExplainsItself")]
+    [InlineData("blankInputCannotSend")]
+    [InlineData("inputHeightFollowsContentAndResetsAfterSend")]
+    [InlineData("failedQuestionPutBackCanBeSentAgain")]
+    [InlineData("clearingDisablesSend")]
+    [InlineData("waitingBlocksSendEvenWithText")]
     public void 詢問AI行為案例(string caseName) => AiAssistantUiTests.RunCase("ai-assistant.behavior.mjs", caseName);
 }
 

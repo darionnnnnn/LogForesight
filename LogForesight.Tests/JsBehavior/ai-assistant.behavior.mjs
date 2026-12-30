@@ -14,6 +14,11 @@ const buttonsOf = node => { const found = []; const walk = n => { if (n.tagName 
 /** 找資料的回答，補齊後端 AiFindDto 的欄位 */
 const found = find => ({ text: '', find: { page: 'records', query: null, applied: [], notes: [], choiceLabel: null, choiceNote: null, choices: [], ...find } });
 
+/** 使用者打字 */
+const type = (page, value) => { page.input.value = value; page.input.fire('input'); };
+/** 替身沒有版面：有內容量到 90、空的量到 30 */
+const fakeHeight = page => Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get() { return this.value ? 90 : 30; } });
+
 /** 問一題並立刻得到回答 */
 async function askAndAnswer(page, text, answer = { text: `回答：${text}` }) {
     const question = await page.ask(text);
@@ -1167,6 +1172,56 @@ const cases = {
         assert.equal(textOf(plain.byClass('lf-ai__intro')), 'AI 會看這一頁現在顯示的資料來回答。');
     },
 
+    async blankInputCannotSend() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        assert.equal(page.send.disabled, true, '空白時停用');
+        type(page, '   \n ');
+        assert.equal(page.send.disabled, true, '只有空白字元也停用');
+        type(page, '甲');
+        assert.equal(page.send.disabled, false);
+    },
+
+    async inputHeightFollowsContentAndResetsAfterSend() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        const height = () => page.input.style['--lf-ai-input-height'];
+        type(page, '一\n二\n三');
+        assert.equal(height(), '90px', '打字會長高');
+        await page.ask('一\n二\n三');
+        assert.equal(height(), '30px', '送出後恢復一行');
+    },
+
+    async failedQuestionPutBackCanBeSentAgain() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        const question = await page.ask('甲\n乙');
+        question.reject('壞了');
+        await tick();
+        assert.equal(page.input.value, '甲\n乙', '前提：問題放回輸入框');
+        assert.equal(page.send.disabled, false, '放回來的問題可以直接再送');
+        assert.equal(page.input.style['--lf-ai-input-height'], '90px', '高度跟著內容');
+    },
+
+    async clearingDisablesSend() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        type(page, '甲');
+        page.clear.click();
+        assert.equal(page.send.disabled, true);
+        assert.equal(page.input.style['--lf-ai-input-height'], '30px');
+    },
+
+    async waitingBlocksSendEvenWithText() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await page.ask('甲');
+        type(page, '乙');
+        assert.equal(page.send.disabled, true);
+    }
 };
 
 await run(cases);

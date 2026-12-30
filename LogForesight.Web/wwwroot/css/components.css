@@ -958,13 +958,36 @@ a.lf-badge:hover { text-decoration: underline; }
 
 .lf-ai__status > .btn { margin-left: auto; }
 
+/* 輸入框和「送出」是一個整體：框畫在外層，取得焦點時也只亮外層這一圈 */
 .lf-ai__form {
     display: flex;
     align-items: flex-end;
     gap: var(--lf-space-2);
+    padding: var(--lf-space-1);
+    border: 1px solid var(--lf-border-strong);
+    border-radius: var(--lf-radius);
 }
 
-.lf-ai__form > textarea { resize: none; }
+.lf-ai__form:has(> textarea:focus) {
+    border-color: var(--lf-primary-hover);
+    box-shadow: var(--lf-focus-ring);
+}
+
+/* 高度由程式依內容給（--lf-ai-input-height），超過上限在框內捲動；上限也看畫面高度，手機橫放時才不會蓋住收起面板的按鈕。
+   一行時和「送出」一樣高 */
+.lf-ai__form > textarea.form-control {
+    flex: 1;
+    min-width: 0;
+    height: var(--lf-ai-input-height, auto);
+    min-height: var(--lf-control-height-sm);
+    max-height: min(8.5rem, 25dvh);
+    padding: calc((var(--lf-control-height-sm) - 1.5em) / 2) var(--lf-space-2);
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow-y: auto;
+    resize: none;
+}
 
 .lf-ai__form > .btn { flex-shrink: 0; }
 

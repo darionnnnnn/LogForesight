@@ -174,7 +174,22 @@ function createShell(store, pageCode, capabilities, canFind) {
         state.wide = wide;
         drawWideButton();
         applyVisibility();
+        syncInput();   // 寬度變了，同樣的字佔的行數不同
         store.save();
+    }
+
+    /** 輸入框的高度與「送出」能不能按都跟著內容走 */
+    function syncInput() {
+        ui.input.style.setProperty('--lf-ai-input-height', 'auto');
+        // 沒有版面時量到 0，留給樣式的一行高
+        if (ui.input.scrollHeight) ui.input.style.setProperty('--lf-ai-input-height', `${ui.input.scrollHeight}px`);
+        ui.send.disabled = !!state.pending || !ui.input.value.trim();
+    }
+
+    /** 程式改輸入框內容的唯一寫法：瀏覽器不會為此發 input 事件 */
+    function setInput(value) {
+        ui.input.value = value;
+        syncInput();
     }
 
     function setOpen(open) {
@@ -280,7 +295,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     function resend(thread, message) {
         if (state.pending) return;
         thread.messages = thread.messages.filter(m => m !== message);
-        if (ui.input.value.trim() === message.content) ui.input.value = '';
+        if (ui.input.value.trim() === message.content) setInput('');
         submit(thread, message.content);
     }
 
@@ -313,7 +328,10 @@ function createShell(store, pageCode, capabilities, canFind) {
         message.failed = reason;
         settle(thread, null);
         // 失敗的問題放回輸入框，改幾個字就能再送
-        if (thread === currentThread() && !ui.input.value) ui.input.value = message.content;
+        if (thread === currentThread() && !ui.input.value) {
+            setInput(message.content);
+            scrollToLatest();   // 輸入框長高後訊息區變矮，「重送」仍要看得到
+        }
     }
 
     /** 一題結束（回答或失敗）：看得到就直接呈現，看不到就在圖示與分頁上留提示 */
@@ -346,7 +364,7 @@ function createShell(store, pageCode, capabilities, canFind) {
             earlierKeys.delete(key);
         }
         looseFocus = [];
-        ui.input.value = '';
+        setInput('');
         render();
         store.save();
         focusInput();
@@ -473,7 +491,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.form.classList.toggle('d-none', !!block || readOnly);
         ui.input.placeholder = MODES[active].placeholder;
         ui.input.disabled = !!state.pending;
-        ui.send.disabled = !!state.pending;
+        syncInput();
         // 切到別的分頁看一眼再回來也算沒有變
         if (shownMode) shownViews.get(shownMode).top = reading;
         const view = JSON.stringify([!!block, waitingHere, shown.map(t => [t.key, t.messages.length])]);
@@ -590,7 +608,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     });
     ui.form.addEventListener('submit', event => {
         event.preventDefault();
-        if (ask(ui.input.value.trim())) ui.input.value = '';
+        if (ask(ui.input.value.trim())) setInput('');
     });
     ui.input.addEventListener('keydown', event => {
         // 中文輸入法選字中的 Enter 是在選字；Safari 選完字那一下 isComposing 已是 false，要另看 keyCode 229
@@ -599,7 +617,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.form.requestSubmit();
     });
     // 開始打字就固定在這個分頁：頁面晚一步登記時，不把使用者正在打的字換到另一個分頁去
-    ui.input.addEventListener('input', () => { mode ??= activeMode(); });
+    ui.input.addEventListener('input', () => { mode ??= activeMode(); syncInput(); });
     ui.panel.addEventListener('focusin', () => refresh());
 
     // 放大時用鍵盤走到被面板蓋住的按鈕或連結就縮回預設大小：不然按 Enter 會打開看不到的東西。
@@ -713,7 +731,7 @@ function buildDom() {
     label.setAttribute('for', 'lf-ai-input');
     const input = make('textarea', 'form-control');
     input.id = 'lf-ai-input';
-    input.rows = 2;
+    input.rows = 1;
     input.maxLength = 500;
     const send = button('送出', { variant: 'primary', type: 'submit' });
     const form = make('form', 'lf-ai__form', label, input, send);

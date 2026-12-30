@@ -107,8 +107,10 @@ const cases = {
 
         ctx.calls[1].resolve({ text: '新回覆' });
         await tick();
-        assert.equal(page.send.disabled, false, '新請求自己收尾後送出鈕才恢復');
         assert.equal(page.input.disabled, false, '新請求自己收尾後輸入框才恢復');
+        page.input.value = '下一題';
+        page.input.fire('input');
+        assert.equal(page.send.disabled, false, '新請求自己收尾後送出鈕才恢復');
     }
 };
 
