@@ -1161,7 +1161,7 @@
         }
       },
       {
-        "evalAssert": "const f = document.querySelector('.modal.show .modal-footer'); const submit = f.querySelector('button[type=\"submit\"]'); const close = [...f.querySelectorAll('button')].find(b => b.textContent.trim() === '關閉'); if (!close) return '頁尾找不到關閉鈕'; const a = submit.getBoundingClientRect(), b = close.getBoundingClientRect(); if (Math.abs(a.top - b.top) > 40) return '送出與關閉不在同一列'; const r = f.getBoundingClientRect(); if (a.right > r.right + 1 || a.left < r.left - 1) return '送出鈕超出頁尾'; if (document.querySelector('.modal.show form button[type=\"submit\"]')) return '送出鈕還留在表單內'; return null;"
+        "evalAssert": "const f = document.querySelector('.modal.show .modal-footer'); const submit = f.querySelector('button[type=\"submit\"]'); const close = [...f.querySelectorAll('button')].find(b => b.textContent.trim() === '關閉'); if (!close) return '頁尾找不到關閉鈕'; const a = submit.getBoundingClientRect(), b = close.getBoundingClientRect(); if (a.bottom > b.top) return '送出鈕要在關閉鈕上面，各佔一行'; const r = f.getBoundingClientRect(); if (a.right > r.right + 1 || a.left < r.left - 1) return '送出鈕超出頁尾'; if (document.querySelector('.modal.show form button[type=\"submit\"]')) return '送出鈕還留在表單內'; return null;"
       }
     ]
   },
@@ -12622,6 +12622,9 @@
     "steps": [
       {
         "waitFor": ".lf-reveal-toggle"
+      },
+      {
+        "clickIf": ".lf-reveal-toggle[aria-expanded=\"true\"]"
       },
       {
         "wait": 600
