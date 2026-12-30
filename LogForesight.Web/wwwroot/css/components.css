@@ -321,6 +321,7 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 .lf-kpi-strip {
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;   /* 高度過程中多出的空間不分給各列，卡片不會先被拉高 */
     gap: var(--lf-space-4) var(--lf-space-5);
     min-width: 0;
 }
@@ -385,10 +386,11 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
     }
 }
 
-/* 收合（只顯示第一排）且放不下全部卡片的寬度：三組等寬，不然只剩一張卡的組會寬窄不一。
-   更寬的畫面全部卡片都放得下，維持依卡數分寬；等寬反而會讓卡多的組藏卡。展開移除類別後同樣回到依卡數分寬。 */
+/* 放不下全部卡片的寬度（會只顯示第一排）：三組等寬，不然只剩一張卡的組會寬窄不一。
+   收合與展開用同一組寬度，按下去卡片才不會換位置。
+   更寬的畫面全部卡片都放得下，維持依卡數分寬；等寬反而會讓卡多的組藏卡。 */
 @media (min-width: 576px) and (max-width: 1799.98px) {
-    .lf-kpi-strip--row.lf-kpi-strip--collapsed .lf-kpi-group {
+    .lf-kpi-strip--row .lf-kpi-group.lf-kpi-group {
         flex: 1 1 0;
     }
 }
@@ -455,6 +457,7 @@ a.lf-kpi-card--link:focus-visible {
    （資訊密度低本來就該讓卡片大）。 */
 .lf-category-grid {
     display: grid;
+    align-content: start;
     grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
     gap: 1px;
     overflow: hidden;
@@ -476,7 +479,7 @@ a.lf-kpi-card--link:focus-visible {
 /* 第一排以外收合時的揭露鈕（core/reveal.js）。列印時紙上沒有按鈕可點，一律全部顯示 */
 .lf-reveal-bar {
     display: flex;
-    justify-content: flex-end;
+    justify-content: flex-start;
     margin-top: var(--lf-space-2);
 }
 
@@ -1611,6 +1614,19 @@ a.lf-badge:hover { text-decoration: underline; }
     margin-bottom: 0;
 }
 
+/* 圖表切成表格：高度等於原本的圖表（charts.js 量好寫進變數），內容自己捲；紙上要整張印出來 */
+.lf-chart-table {
+    height: var(--lf-chart-table-height);
+    overflow: auto;
+}
+
+@media print {
+    .lf-chart-table {
+        height: auto;
+        overflow: visible;
+    }
+}
+
 /* 表格欄寬規則（DESIGN-SYSTEM §8.4a）：瀏覽器預設把多餘寬度均攤到每一欄，寬螢幕上欄與欄之間空出一大段。
    - lf-col-nowrap：短值欄（日期、數字、狀態、分類、嚴重度）不在字中斷行、寬度依內容收緊。
    - 沒有標 lf-col-nowrap 的欄就是吸收欄，拿走多餘寬度；一張表只留一欄（最多兩欄）不標。
@@ -1627,6 +1643,8 @@ a.lf-badge:hover { text-decoration: underline; }
     .table > :is(thead, tbody) > tr > :is(th, td).lf-col-w-sm { width: 6rem; }
     .table > :is(thead, tbody) > tr > :is(th, td).lf-col-w-md { width: 10rem; }
     .table > :is(thead, tbody) > tr > :is(th, td).lf-col-w-lg { width: 12rem; }
+    /* 一張表有兩個吸收欄時各給比例：不給的話怎麼分要看內容，多幾列欄位就左右移 */
+    .table > :is(thead, tbody) > tr > :is(th, td).lf-col-share { width: 35%; }
 
     /* 最小寬度 40rem：容器窄時（側軌展開、992～1200px）表格在容器內捲動，吸收欄至少保留約 18rem；
        不設的話固定版面會把吸收欄壓到一百多 px、內容溢出儲存格 */

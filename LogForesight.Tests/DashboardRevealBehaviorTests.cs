@@ -57,13 +57,14 @@ public class DashboardRevealBehaviorTests
     }
 
     [Fact]
-    public void 收合時三組等寬的CSS規則只在放不下全部卡片的寬度_更寬維持依卡數分寬()
+    public void 三組等寬的CSS規則只在放不下全部卡片的寬度_收合展開同一條_更寬依卡數分寬()
     {
         var css = ReadSiteCss();
         var start = css.IndexOf("@media (min-width: 576px) and (max-width: 1799.98px) {", StringComparison.Ordinal);
         Assert.True(start >= 0, "收合等寬要有寬度上限：更寬的畫面全部卡片放得下，等寬會讓卡多的組藏卡");
         var end = css.IndexOf("\n}\n", start, StringComparison.Ordinal);
-        Assert.Contains(".lf-kpi-strip--row.lf-kpi-strip--collapsed .lf-kpi-group {\n        flex: 1 1 0;", css[start..end]);
+        // 收合與展開共用同一條（不掛在收合類別上），按下去卡片才不會換位置
+        Assert.Contains(".lf-kpi-strip--row .lf-kpi-group.lf-kpi-group {\n        flex: 1 1 0;", css[start..end]);
         // 依卡數分寬的規則仍在，且收合規則排在它之後才能蓋過
         var perCount = css.IndexOf(".lf-kpi-strip--row .lf-kpi-group {\n        flex: var(--lf-kpi-count, 1) 1 0;", StringComparison.Ordinal);
         Assert.True(perCount >= 0 && start > perCount, "收合規則要在依卡數分寬規則之後");

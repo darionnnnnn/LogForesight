@@ -44,6 +44,8 @@ public class InlineStyleUiTests
             "--lf-brand-spacing", "--lf-brand-offset",
             "--lf-probe-font-family", "--lf-probe-font-size", "--lf-probe-font-weight", "--lf-probe-font-style"
         },
+        // 圖表切成表格時沿用量到的圖表高度
+        ["core/charts.js"] = new[] { "--lf-chart-table-height" },
         // 右側面板欄寬過程中，內容固定成量到的展開寬度
         ["core/side-rail.js"] = new[] { "--lf-side-width" },
         // 展開與收合過程量出來的高度

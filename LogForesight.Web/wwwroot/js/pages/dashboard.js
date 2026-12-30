@@ -527,6 +527,7 @@ function mountKpiReveal(strip, container, alertLabels) {
     mountReveal('kpi', {
         grids: [...strip.querySelectorAll('.lf-kpi-grid')],
         host: container,
+        frame: strip,
         noun: '項指標',
         isAlert: card => alertLabels.has(card.querySelector('.lf-stat__label')?.textContent),
         // 收合時三組等寬（只看展開狀態，不看量測結果，沒有量測→寬度→量測的回授）
@@ -606,6 +607,7 @@ function renderCategories(data) {
     mountReveal('categories', {
         grids: [grid],
         host: container.closest('.lf-card').querySelector(':scope > .lf-card__header'),
+        frame: container,
         noun: '類',
         isAlert: link => link.querySelector('.lf-card--critical') !== null
     });

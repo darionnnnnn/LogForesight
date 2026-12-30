@@ -13234,13 +13234,22 @@
     ],
     "steps": [
       {
-        "waitFor": "[aria-label^=\"以表格檢視\"]"
+        "waitFor": "[data-view=\"effectiveness\"]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "click": "[data-view=\"effectiveness\"]"
+      },
+      {
+        "waitFor": "#view-effectiveness [aria-label^=\"以表格檢視\"]"
       },
       {
         "wait": 1200
       },
       {
-        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const bad = []; for (const b of $$('[aria-label^=\"以表格檢視\"]').filter(x => x.checkVisibility())) { const own = b.closest('.lf-card'); const others = $$('main .lf-card').filter(c => c !== own && !c.contains(own) && c.checkVisibility()); const size = c => Math.round(c.getBoundingClientRect().height); const before = others.map(size), mine = size(own); b.click(); await wait(400); others.forEach((c, i) => { if (Math.abs(size(c) - before[i]) > 4) bad.push('旁邊的「' + (c.querySelector('h2, h3')?.textContent.trim() || '') + '」從 ' + before[i] + ' 變 ' + size(c) + 'px'); }); if (Math.abs(size(own) - mine) > 4) bad.push('「' + (own.querySelector('h2, h3')?.textContent.trim() || '') + '」從 ' + mine + ' 變 ' + size(own) + 'px'); b.click(); await wait(200); } return bad.length ? bad.slice(0, 3).join('；') : null; })();"
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const bad = []; const toggles = $$('#view-effectiveness [aria-label^=\"以表格檢視\"]').filter(x => x.checkVisibility()); if (!toggles.length) return '處理成效看不到「表格」鈕'; for (const b of toggles) { const own = b.closest('.lf-card'); const others = $$('main .lf-card').filter(c => c !== own && !c.contains(own) && c.checkVisibility()); const size = c => Math.round(c.getBoundingClientRect().height); const before = others.map(size), mine = size(own); b.click(); await wait(400); others.forEach((c, i) => { if (Math.abs(size(c) - before[i]) > 4) bad.push('旁邊的「' + (c.querySelector('h2, h3')?.textContent.trim() || '') + '」從 ' + before[i] + ' 變 ' + size(c) + 'px'); }); if (Math.abs(size(own) - mine) > 4) bad.push('「' + (own.querySelector('h2, h3')?.textContent.trim() || '') + '」從 ' + mine + ' 變 ' + size(own) + 'px'); b.click(); await wait(200); } return bad.length ? bad.slice(0, 3).join('；') : null; })();"
       }
     ]
   },

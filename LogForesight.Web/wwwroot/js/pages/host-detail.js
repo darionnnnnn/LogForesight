@@ -292,7 +292,7 @@ const ISSUE_COLUMNS = [
     {
         // 來源名可能是不含空白的長字串（同說明欄），任意斷行才不會把整張表撐出畫面
         title: '來源 / Event',
-        className: 'lf-break-anywhere',
+        className: 'lf-col-share lf-break-anywhere',
         sortKey: 'source',
         sortValue: s => s.issueLabel,
         render: s => roleText('lf-text-title', s.issueLabel)
@@ -339,7 +339,7 @@ const ISSUE_COLUMNS = [
     {
         // 說明是規則描述，可能是不含空白的長字串：任意斷行，否則這一欄會撐到上萬 px、把其他欄推出畫面
         title: '說明',
-        className: 'lf-break-anywhere',
+        className: 'lf-col-share lf-break-anywhere',
         sortKey: 'knownIssue',
         sortValue: s => s.knownIssue || '',
         render: s => roleText('lf-text-meta', s.knownIssue || '')

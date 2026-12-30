@@ -670,9 +670,9 @@ function chartsEnv({ root, withChart = true }) {
     };
     const source = read('core', 'charts.js');
     const body = source.replace(/^import .*$/gm, '').replace(/^export /gm, '');
-    const api = new Function('Chart', 'appUrl', 'formatNumber', 'cssVar', 'document', 'getComputedStyle', 'window', 'FONT_SCALE_EVENT',
+    const api = new Function('Chart', 'appUrl', 'formatNumber', 'cssVar', 'document', 'getComputedStyle', 'window', 'FONT_SCALE_EVENT', 'prefersReducedMotion',
         `${body}\nreturn { bar };`)(withChart ? FakeChart : undefined, x => x, n => n, (name, fallback) => name === '--lf-font-family' ? 'Fira Test' : fallback,
-        doc, getComputedStyle, win, 'lf:font-scale');
+        doc, getComputedStyle, win, 'lf:font-scale', () => false);
     return {
         api, created, FakeChart,
         probesLeft: () => probes,

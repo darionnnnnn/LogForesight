@@ -20,7 +20,7 @@ const ENTER_ANIMATION = 'lf-fade-in';
 const FLASH_CLASS = 'lf-focus-flash';
 const FLASH_MS = 1500;
 
-function prefersReducedMotion() {
+export function prefersReducedMotion() {
     try { return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
 }
 

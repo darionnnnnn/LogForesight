@@ -14,6 +14,7 @@ import { appUrl } from './paths.js';
 import { formatNumber } from './format.js';
 import { cssVar, linkButton } from './ui.js';
 import { FONT_SCALE_EVENT } from './reveal.js';
+import { prefersReducedMotion } from './motion.js';
 
 /** 8 類風險類型的固定色盤：同一類別在所有圖表中同色 */
 export function categoryColors() {
@@ -116,8 +117,14 @@ if (typeof window !== 'undefined') {
     window.matchMedia('print').addEventListener('change', settleCharts);
 }
 
+/** 圖表的過程和其他動畫同一個節奏（base.css 的 token，以秒寫）；減少動態時直接到位 */
+function chartAnimation() {
+    return prefersReducedMotion() ? false : { duration: parseFloat(cssVar('--lf-motion-mid', '.24s')) * 1000 };
+}
+
 function baseOptions({ drillTo, onDrill }) {
     const options = {
+        animation: chartAnimation(),
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
@@ -231,7 +238,8 @@ export function attachToolbar(container, { canvasWrapper, tableColumns, tableRow
     _toolbarTableMap.get(container)?.remove();
 
     const tableWrapper = document.createElement('div');
-    tableWrapper.className = 'lf-table-wrap d-none';
+    tableWrapper.className = 'lf-table-wrap lf-chart-table d-none';
+    tableWrapper.tabIndex = 0;   // 表格在原本圖表的高度裡捲動，鍵盤也要捲得到
     tableWrapper.appendChild(buildTable(tableColumns, tableRows));
     canvasWrapper.after(tableWrapper);
     _toolbarTableMap.set(container, tableWrapper);
@@ -247,6 +255,8 @@ export function attachToolbar(container, { canvasWrapper, tableColumns, tableRow
     toggleButton.setAttribute('aria-label', `以表格檢視「${title}」的資料`);
     toggleButton.addEventListener('click', () => {
         const showingTable = !tableWrapper.classList.contains('d-none');
+        // 趁圖表還看得到時量它的高度：表格沿用同一個高度，這張卡與旁邊的卡才不會變形
+        if (!showingTable) tableWrapper.style.setProperty('--lf-chart-table-height', `${canvasWrapper.offsetHeight}px`);
 
         tableWrapper.classList.toggle('d-none', showingTable);
         canvasWrapper.classList.toggle('d-none', !showingTable);

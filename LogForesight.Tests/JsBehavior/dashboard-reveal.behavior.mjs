@@ -111,7 +111,7 @@ const cases = {
         const { toggle, data } = setup({ grids: [grid], columns: new Map([[grid, 2]]) });
         toggle.dispatch('click');
         assert.deepEqual(hiddenFlags(grid), [false, false, false, false]);
-        assert.equal(toggle.textContent, '收合');
+        assert.equal(toggle.textContent, '收起其餘 2 項指標');
         assert.equal(toggle.getAttribute('aria-expanded'), 'true');
         assert.equal(data['lf.collapse.k'], 'open');
         toggle.dispatch('click');
@@ -123,7 +123,7 @@ const cases = {
         const grid = makeGrid(4);
         const { toggle } = setup({ grids: [grid], columns: new Map([[grid, 2]]), stored: 'open' });
         assert.deepEqual(hiddenFlags(grid), [false, false, false, false]);
-        assert.equal(toggle.textContent, '收合');
+        assert.equal(toggle.textContent, '收起其餘 2 項指標');
     },
 
     storageFailureStillToggles() {

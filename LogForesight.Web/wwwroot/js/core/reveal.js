@@ -12,7 +12,7 @@
  * 記憶鍵與 bindRememberedCollapse 同一個前綴與 open／closed 值，讀寫各一行不另抽共用函式。
  */
 import { safeStorage } from './storage.js';
-import { fadeIn } from './motion.js';
+import { fadeIn, swap } from './motion.js';
 
 /** layout.js 切換字級時派發：rem 變了但格線寬度沒變，ResizeObserver 不會觸發 */
 export const FONT_SCALE_EVENT = 'lf:font-scale';
@@ -30,6 +30,7 @@ export function countGridColumns(grid) {
  * @param {Element} options.host 揭露鈕插入的容器（放在格線之後）
  * @param {string} options.key 展開狀態的記憶鍵（lf.collapse.{key}）
  * @param {string} options.noun 按鈕文字的量詞與名詞，例如「項指標」「類」
+ * @param {Element} [options.frame] 展開與收合時高度要平順變化的外框：只包住格線的一般區塊
  * @param {(child: Element) => boolean} [options.isAlert] 判斷被藏的卡是否帶告警
  * @param {(expanded: boolean) => void} [options.onCollapsedChange] 初始與每次切換展開／收合時呼叫；
  *        只傳展開狀態、不傳量測結果，呼叫端據此切換版面類別（本函式不認得 KPI 群組）
@@ -42,6 +43,7 @@ export function revealFirstRow({
     noun,
     isAlert = () => false,
     onCollapsedChange = null,
+    frame = null,
     measure = countGridColumns,
     // 延到下一格畫面：callback 內改 hidden 會讓被觀察的格線變高，同一輪內就會觸發瀏覽器的 ResizeObserver 迴圈錯誤
     createObserver = callback => new ResizeObserver(() => requestAnimationFrame(callback)),
@@ -82,7 +84,7 @@ export function revealFirstRow({
         bar.hidden = overflow.size === 0;
         toggle.setAttribute('aria-expanded', String(expanded));
         if (expanded) {
-            toggle.textContent = '收合';
+            toggle.textContent = `收起其餘 ${overflow.size} ${noun}`;
         } else {
             const alerts = [...overflow].filter(isAlert).length;
             toggle.textContent = `顯示其餘 ${overflow.size} ${noun}${alerts > 0 ? `（${alerts} 項告警）` : ''}`;
@@ -102,7 +104,7 @@ export function revealFirstRow({
         storage.set(storageKey, expanded ? 'open' : 'closed');
         notifyState();
         const wasHidden = grids.flatMap(grid => [...grid.children].filter(child => child.hidden));
-        render();
+        swap(frame, render);
         if (expanded) wasHidden.forEach(fadeIn);
     });
 

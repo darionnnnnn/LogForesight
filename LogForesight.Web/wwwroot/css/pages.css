@@ -1505,3 +1505,18 @@ a.lf-calendar__cell:focus-visible {
 @media (min-width: 576px) {
     .lf-col-due > div { min-width: 17rem; }
 }
+
+/* 風險日「證據」：左欄沒有看得到的內容（沒有報告）時收掉，右欄用滿整行。
+   左欄裡固定有 #report-cards 這個容器，要看裡面的卡片，不能看左欄是不是空的 */
+#record-evidence-main:not(:has(> :not(#report-cards, .d-none, [hidden]), > #report-cards > :not(.d-none))) {
+    display: none;
+}
+
+#record-evidence-main:not(:has(> :not(#report-cards, .d-none, [hidden]), > #report-cards > :not(.d-none))) + #record-evidence-side {
+    width: 100%;
+}
+
+/* 稽核紀錄展開「詳細」後那一列很高：各欄靠上，時間與操作者才對得起來 */
+#audit-list tbody tr:has(.lf-disclosure[aria-expanded="true"]) > td {
+    vertical-align: top;
+}

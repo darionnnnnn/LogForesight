@@ -11,7 +11,7 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, collapsibleText, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
+import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
@@ -111,7 +111,7 @@ function renderList() {
                     ? renderMuted('尚未出現')
                     : roleText('lf-text-data', `${r.recentHostCount} 台主機，最近 ${formatDateTime(r.recentLastSeen).slice(0, 10)}`)
             },
-            { title: '備註', className: 'lf-minw-lg', render: r => collapsibleText(roleText('lf-text-meta', r.note || ''), { limit: 60 }) },
+            { title: '備註', className: 'lf-minw-lg', render: r => clippedText(r.note) },
             {
                 title: '機房結論',
                 className: 'lf-minw-md',
@@ -120,10 +120,7 @@ function renderList() {
                     const wrap = document.createElement('div');
                     const status = document.createElement('div');
                     status.textContent = r.conclusionStatusText + (r.autoApply ? '（自動套用中）' : '');
-                    const note = document.createElement('div');
-                    note.className = 'lf-text-meta';
-                    note.textContent = r.conclusionNote || '';
-                    wrap.append(status, collapsibleText(note, { limit: 60 }));
+                    wrap.append(status, clippedText(r.conclusionNote));
                     // 代全體下結論的留痕（批次I 體檢補上，與「更新」欄同一慣例）：
                     // 這個結論會自動套用到未來的主機日，之後有人問「這是誰決定的」要答得出來
                     if (r.concludedAt) {
@@ -169,11 +166,44 @@ function renderList() {
         stickyLastColumn: true,
         onRowExpand: (rule, cell) => {
             const actions = document.createElement('div');
+            // 清單裡只放開頭的備註與結論原因，全文在這裡寬寬地顯示
+            for (const [label, value] of [['備註', rule.note], ['結論原因', rule.conclusionNote]]) {
+                if (!isClipped(value)) continue;
+                // 展開列內容的限寬要作用在區塊元素上，行內元素會一路排出可視範圍
+                const full = document.createElement('div');
+                full.className = 'lf-text-meta mb-2 lf-break-anywhere';
+                full.textContent = `${label}：${value}`;
+                cell.appendChild(full);
+            }
             cell.appendChild(actions);
             cell.appendChild(renderMuteHistoryDetail(rule));
             return loadMuteActions(rule, actions);
         }
     });
+}
+
+const CLIP_LENGTH = 60;
+const isClipped = value => [...(value || '')].length > CLIP_LENGTH;
+
+/** 窄欄只放開頭，「全文」打開那一列的展開列；紙上沒有按鈕可按，列印時這一格直接印全文 */
+function clippedText(value) {
+    const box = document.createElement('div');
+    if (!isClipped(value)) {
+        box.appendChild(roleText('lf-text-meta', value || ''));
+        return box;
+    }
+    const open = button('全文', {
+        onClick: () => {
+            const row = box.closest('tr');
+            if (row.getAttribute('aria-expanded') !== 'true') row.click();
+        }
+    });
+    open.classList.add('lf-no-print');
+    box.append(
+        roleText('lf-text-meta d-print-none', `${[...value].slice(0, CLIP_LENGTH).join('')}…`),
+        roleText('lf-text-meta d-none d-print-block', value),
+        open);
+    return box;
 }
 
 async function loadMuteActions(rule, container) {

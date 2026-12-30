@@ -136,6 +136,15 @@ public class TableConsistencyUiTests
     }
 
     [Fact]
+    public void 圖表切成的表格在列印時解除高度()
+    {
+        var css = SiteCss.Read().Replace("\r\n", "\n");
+        Assert.Matches(@"\.lf-chart-table\s*\{\s*height:\s*var\(--lf-chart-table-height\)", css);
+        // 紙上沒有捲軸：高度不解除，表格只印得出前幾列
+        Assert.Matches(@"@media print\s*\{\s*\.lf-chart-table\s*\{\s*height:\s*auto;\s*overflow:\s*visible;", css);
+    }
+
+    [Fact]
     public void 單行純文字的主機與問題欄都設truncate()
     {
         // 主機名、問題標籤是全站最長的字串；只顯示純文字（或主機連結）的欄位一律截斷並以 title 看全文。
