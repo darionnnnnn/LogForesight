@@ -1,3 +1,4 @@
+using LogForesight.Core.Analysis;
 using LogForesight.Core.Models;
 using LogForesight.Core.Persistence;
 using LogForesight.Core.Persistence.Sql;
@@ -88,7 +89,7 @@ public class ReportService
                 result = new ReportCsvTable(
                     new[] { "主機", "顯示名稱", "高風險日", "中風險日", "關聯訊號日", "最新風險等級", "最新狀況" },
                     fullHosts.Select(h => (IReadOnlyList<object?>)new object?[]
-                        { h.HostName, h.DisplayName, h.HighRiskDays, h.MediumRiskDays, h.CorrelationDays, h.LatestRiskLevel, h.LatestHeadline }).ToList());
+                        { h.HostName, h.DisplayName, h.HighRiskDays, h.MediumRiskDays, h.CorrelationDays, h.LatestRiskLevel, AiOutputSanitizer.ReplaceLatex(h.LatestHeadline) }).ToList());
                 break;
             case ReportCsv.TableIssues:
                 result = new ReportCsvTable(

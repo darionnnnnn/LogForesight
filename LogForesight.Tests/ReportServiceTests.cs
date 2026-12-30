@@ -161,6 +161,20 @@ public class ReportServiceTests : IDisposable
     }
 
     [Fact]
+    public void CSV_舊紀錄摘要的LaTeX輸出時轉好()
+    {
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = AddHost("H1").HostId, Host = "H1", Date = DateTime.Today, RiskLevel = "高",
+            Headline = @"登入 $\rightarrow$ 鎖定"
+        });
+
+        var table = _service.GetCsvTable(ReportCsv.TableHosts, DateTime.Today.AddDays(-6), DateTime.Today);
+
+        Assert.Equal("登入 → 鎖定", Assert.Single(table.Rows)[6]);
+    }
+
+    [Fact]
     public void CSV_未知的表名擲驗證錯誤()
     {
         Assert.Throws<LogForesight.Web.Models.DomainException>(() =>

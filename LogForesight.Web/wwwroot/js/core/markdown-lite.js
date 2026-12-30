@@ -60,16 +60,17 @@ function hasPipeOutsideCode(line) {
 /**
  * AI 偶爾仍會輸出 LaTeX 數學式（$\rightarrow$、$01:02\text{:}09$ 之類）。同一行成對的 $…$ 內有反斜線指令、
  * 且每個指令都認得時，解開包裹、換成對應字元、拿掉 $；認不得的指令、金額（$100）、電腦帳號與管理共用
- * （結尾的 $）一律整段原樣。行內代碼裡的內容不轉（見 appendInline）。
+ * （結尾的 $）一律整段原樣。行內代碼與指令區塊裡的內容不轉。
+ * 伺服器端同一套規則在 AiOutputSanitizer（共用案例與對照表：LogForesight.Tests/JsBehavior/latex-cases.json）。
  */
-const LATEX_SYMBOLS = {
+export const LATEX_SYMBOLS = {
     rightarrow: '→', to: '→', leftarrow: '←', gets: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔',
     uparrow: '↑', downarrow: '↓', leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠',
     approx: '≈', times: '×', pm: '±', cdot: '·'
 };
 const LATEX_INLINE = /(\$\$?)\s*\\([A-Za-z]+)\s*\1/g;
 
-const LATEX_ESCAPES = { '%': '%', '_': '_', ',': ' ', ' ': ' ' };
+export const LATEX_ESCAPES = { '%': '%', '_': '_', ',': ' ', ' ': ' ' };
 const LATEX_WRAP = /\\(?:text|mathrm)\{([^{}]*)\}/g;
 const LATEX_TOKEN = /\\(?:text|mathrm)\{([^{}]*)\}|\\([A-Za-z]+|.)/g;
 // 開頭 $ 前不是英數字或反斜線（電腦帳號、管理共用以 $ 結尾），內側不貼空白，結尾 $ 後不是英數字或底線（$LASTEXITCODE）。

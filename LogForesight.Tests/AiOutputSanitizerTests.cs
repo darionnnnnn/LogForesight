@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LogForesight.Core.Analysis;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -99,4 +100,92 @@ public class AiOutputSanitizerTests
     {
         Assert.Null(AiOutputSanitizer.Sanitize(content));
     }
+
+    // ── LaTeX 與指令區塊 ─────────────────────────────────────────────────
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        return dir!.FullName;
+    }
+
+    private static JsonDocument SharedLatexCases() => JsonDocument.Parse(File.ReadAllText(
+        Path.Combine(RepoRoot(), "LogForesight.Tests", "JsBehavior", "latex-cases.json")));
+
+    private static Dictionary<string, string> Table(JsonDocument doc, string name) =>
+        doc.RootElement.GetProperty(name).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
+
+    [Fact]
+    public void 符號對照表與前端共用的那一份相同()
+    {
+        using var doc = SharedLatexCases();
+        Assert.Equal(Table(doc, "symbols").OrderBy(p => p.Key), LatexSymbols.Symbols.OrderBy(p => p.Key));
+        Assert.Equal(Table(doc, "escapes").OrderBy(p => p.Key), LatexSymbols.Escapes.OrderBy(p => p.Key));
+    }
+
+    [Fact]
+    public void LaTeX共用案例逐字相同()
+    {
+        using var doc = SharedLatexCases();
+        var convert = doc.RootElement.GetProperty("convert").EnumerateArray()
+            .Select(c => (Input: c.GetProperty("input").GetString()!, Want: c.GetProperty("want").GetString()!));
+        var keep = doc.RootElement.GetProperty("keep").EnumerateArray().Select(c => (Input: c.GetString()!, Want: c.GetString()!));
+        var cases = convert.Concat(keep).ToList();
+        Assert.Equal(32, cases.Count);
+
+        var wrong = cases.Select(c => (c.Input, c.Want, Got: AiOutputSanitizer.Sanitize(c.Input)))
+            .Where(c => c.Got != c.Want).Select(c => $"{c.Input} => {c.Got}").ToList();
+        Assert.True(wrong.Count == 0, $"{wrong.Count} 例不符\n" + string.Join("\n", wrong));
+    }
+
+    [Fact]
+    public void 回顯欄位與行內代碼裡的錢號原樣()
+    {
+        const string content = """{"account":"a$\\to$","raw_message":"cost $\\rightarrow$","summary":"`$\\to$` 與 $\\to$"}""";
+        using var doc = JsonDocument.Parse(AiOutputSanitizer.Sanitize(content)!);
+        Assert.Equal("a$\\to$", doc.RootElement.GetProperty("account").GetString());
+        Assert.Equal("cost $\\rightarrow$", doc.RootElement.GetProperty("raw_message").GetString());
+        Assert.Equal("`$\\to$` 與 →", doc.RootElement.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public void 回顯欄位的反斜線只寫一個時保留模型打的字()
+    {
+        const string content = """{"message":"$\to$","summary":"好"}""";
+        using var doc = JsonDocument.Parse(AiOutputSanitizer.Sanitize(content)!);
+        Assert.Equal("$\\to$", doc.RootElement.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void 指令區塊裡的簡體字與LaTeX都不轉()
+    {
+        const string content = "执行：\n```\necho 内存 $\\to$\n```\n完成 $\\to$ 结束";
+        Assert.Equal("執行：\n```\necho 内存 $\\to$\n```\n完成 → 結束", AiOutputSanitizer.Sanitize(content));
+    }
+
+    [Fact]
+    public void 不同行的錢號不配成一對()
+    {
+        const string content = "帳號 $\\to 開頭\n結尾 x$";
+        Assert.Equal(content, AiOutputSanitizer.Sanitize(content));
+    }
+
+    [Theory]
+    [InlineData("```json")]
+    [InlineData("```")]
+    public void 反引號包住的JSON後面還有文字_照樣轉換(string fence)
+    {
+        var content = fence + "\n" + """{"summary":"网络异常 $\rightarrow$ 中断"}""" + "\n```\n以上是结果";
+        var sanitized = AiOutputSanitizer.Sanitize(content)!;
+
+        Assert.Contains("網路異常 → 中斷", sanitized);
+        Assert.EndsWith("```\n以上是結果", sanitized);
+    }
+
+    [Theory]
+    [InlineData("```json\n{\"summary\":\"网络异常")]
+    [InlineData("```\n[\"网络异常\",]\n```")]
+    public void 反引號包住的JSON解析失敗時_整份仍要轉換(string content) =>
+        Assert.Contains("網路異常", AiOutputSanitizer.Sanitize(content));
 }

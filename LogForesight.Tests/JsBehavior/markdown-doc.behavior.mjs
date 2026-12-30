@@ -28,7 +28,7 @@ globalThis.document = {
     createTextNode: text => ({ tagName: '#text', textContent: String(text) })
 };
 
-const { renderAiText, aiPlainText } = await import('../../LogForesight.Web/wwwroot/js/core/markdown-lite.js');
+const { renderAiText, aiPlainText, LATEX_SYMBOLS, LATEX_ESCAPES } = await import('../../LogForesight.Web/wwwroot/js/core/markdown-lite.js');
 
 const sample = ['## 常用操作', '1. 第一步', '2. 第二步', '', '**注意：**刪除後無法復原。', '', '一般段落。', '- 甲', '- 乙'].join('\n');
 const blocks = container => container.children.map(c => `${c.tagName}.${c.className}`);
@@ -132,6 +132,23 @@ const cases = {
         // 雙錢號 $$\to$$ 整組換掉，不留前後各一個錢號；錢號數不成對的不算一組
         assert.equal(flatText(render('結果 $$\\to$$ 下一步')), '結果 → 下一步');
         assert.equal(flatText(render('結果 $$\\to$ 下一步')), '結果 $→ 下一步');
+    },
+    // 前後端共用的案例與對照表（後端在 AiOutputSanitizerTests 讀同一份）
+    latexSharedCases() {
+        const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'latex-cases.json');
+        const { symbols, escapes, convert, keep } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.deepEqual(LATEX_SYMBOLS, symbols);
+        assert.deepEqual(LATEX_ESCAPES, escapes);
+        assert.equal(convert.length + keep.length, 32);
+        for (const { input, want } of convert) assert.equal(flatText(render(input)), want, input);
+        for (const input of keep) {
+            const fence = input.match(/^([ \t]*)```[^\n]*\n([\s\S]*?)\n[ \t]*```/m);
+            if (!fence) { assert.equal(flatText(render(input)), input, input); continue; }
+            // 指令區塊：顯示出來的區塊內容要和原文一字不差（扣掉開頭那一行的縮排）
+            const blocks = [];
+            (function walk(n) { if (n.tagName === 'PRE') blocks.push(n.textContent); n.children?.forEach(walk); })(render(input));
+            assert.deepEqual(blocks, [fence[2].split('\n').map(l => l.slice(fence[1].length)).join('\n')], input);
+        }
     },
     // 整份說明書逐章比對號碼，且原文頂格的「-」不在編號項目裡
     helpChapterNumbersMatchSource() {

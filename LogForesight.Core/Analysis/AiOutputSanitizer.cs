@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -56,9 +57,11 @@ internal static class AiOutputSanitizer
     // 行內程式碼（`...`）：自由文字回覆裡模型慣用它標出帳號、主機名與指令，整段原樣保留
     private static readonly Regex CodeSpan = new(@"`[^`\r\n]+`", RegexOptions.Compiled);
 
+    private const string JsonPlaceholder = "{\u0001}";
+
     /// <summary>
-    /// 簡轉繁只作用於敘述文字：JSON 回覆逐欄走訪，字串值轉換，<see cref="VerbatimKeys"/> 下的值（含巢狀）原樣保留；
-    /// 非 JSON 的自由文字整段轉換，但 `行內程式碼` 原樣保留。JSON 前後夾帶的前言／結語視為敘述一併轉換。
+    /// 簡轉繁與 LaTeX 只作用於敘述文字：JSON 回覆逐欄走訪，字串值轉換，<see cref="VerbatimKeys"/> 下的值（含巢狀）原樣保留；
+    /// 非 JSON 的自由文字逐行轉換，但 `行內程式碼` 與三個反引號包住的指令區塊原樣保留。JSON 前後夾帶的前言／結語視為敘述一併轉換。
     /// 轉換只改字，不產生 JSON 結構字元，所以走訪後重新序列化的結果仍是合法 JSON。
     /// </summary>
     internal static string ConvertNarrative(string cleaned)
@@ -69,11 +72,12 @@ internal static class AiOutputSanitizer
         {
             try
             {
-                var node = JsonNode.Parse(cleaned[start..(end + 1)]);
+                var node = JsonNode.Parse(LatexSymbols.EscapeInJson(cleaned[start..(end + 1)]));
                 if (node != null)
                 {
-                    var converted = ConvertNode(node, verbatim: false);
-                    return ConvertText(cleaned[..start]) + converted.ToJsonString(JsonOut) + ConvertText(cleaned[(end + 1)..]);
+                    // JSON 先換成佔位字再處理前後文：包住它的反引號要當成一對看，分成兩段轉會把收尾那一組認成開頭
+                    var around = ConvertText(cleaned[..start] + JsonPlaceholder + cleaned[(end + 1)..]);
+                    return around.Replace(JsonPlaceholder, ConvertNode(node, verbatim: false).ToJsonString(JsonOut));
                 }
             }
             catch (JsonException)
@@ -104,24 +108,64 @@ internal static class AiOutputSanitizer
                 }
                 return list;
             case JsonValue v when !verbatim && v.TryGetValue<string>(out var text):
-                return JsonValue.Create(TraditionalConverter.Value(text))!;
+                return JsonValue.Create(ConvertText(text))!;
             default:
                 return node.DeepClone();
         }
     }
 
-    private static string ConvertText(string text)
+    /// <summary>只換 LaTeX、不簡轉繁：給已經存下來的舊 AI 文字輸出用（主機排行 CSV）</summary>
+    internal static string ReplaceLatex(string text) => ConvertText(text, toTraditional: false);
+
+    /// <summary>逐行處理：指令區塊與行內代碼原樣，其餘換掉 LaTeX 並簡轉繁</summary>
+    internal static string ConvertText(string text, bool toTraditional = true)
     {
         if (text.Length == 0) return text;
-        var sb = new System.Text.StringBuilder();
-        var last = 0;
-        foreach (Match m in CodeSpan.Matches(text))
+        var lines = text.Split('\n');
+        var (inFence, inCodeBlock) = (false, false);
+        for (var i = 0; i < lines.Length; i++)
         {
-            sb.Append(TraditionalConverter.Value(text[last..m.Index])).Append(m.Value);
+            var trimmed = lines[i].TrimStart();
+            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            {
+                inFence = !inFence;
+                inCodeBlock = inFence && !WrapsReply(lines, i);
+                continue;
+            }
+            if (!inCodeBlock) lines[i] = ConvertLine(lines[i], toTraditional);
+        }
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// 模型常用三個反引號把整份 JSON 回覆包起來：那是回覆本身，不是指令區塊。
+    /// 當成指令區塊的話，解析失敗時整份都不轉，簡體字直接出現在畫面上。
+    /// </summary>
+    private static bool WrapsReply(string[] lines, int fence)
+    {
+        var info = lines[fence].TrimStart()[3..].Trim();
+        if (info.Equals("json", StringComparison.OrdinalIgnoreCase)) return true;
+        var first = info.Length > 0 ? info : lines.Skip(fence + 1).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        return first.StartsWith('{') || first.StartsWith('[');
+    }
+
+    private static string ConvertLine(string line, bool toTraditional)
+    {
+        string Segment(string s)
+        {
+            s = LatexSymbols.Replace(s);
+            // OpenCC 的兩個過度轉換還原
+            return toTraditional ? TraditionalConverter.Value(s).Replace("許可權", "權限").Replace("臺", "台") : s;
+        }
+
+        var sb = new StringBuilder();
+        var last = 0;
+        foreach (Match m in CodeSpan.Matches(line))
+        {
+            sb.Append(Segment(line[last..m.Index])).Append(m.Value);
             last = m.Index + m.Length;
         }
-        sb.Append(TraditionalConverter.Value(text[last..]));
-        return sb.ToString();
+        return sb.Append(Segment(line[last..])).ToString();
     }
 
     /// <summary>
