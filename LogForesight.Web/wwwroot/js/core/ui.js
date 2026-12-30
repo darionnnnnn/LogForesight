@@ -787,6 +787,7 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     // 不會唸出它是什麼對話方塊。id 必須唯一——全站 modal 共用這個工廠，同時開兩個並非不可能
     const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
     el.setAttribute('aria-labelledby', titleId);
+    el.setAttribute('tabindex', '-1');   // 上層關閉後焦點要放得回這個視窗
     el.setAttribute('tabindex', '-1');
     el.innerHTML = `
         <div class="modal-dialog modal-dialog-scrollable">

@@ -949,9 +949,16 @@ function initModalFocusReturn() {
     document.addEventListener('hidden.bs.modal', event => {
         const opener = openers.get(event.target);
         openers.delete(event.target);
+        // Bootstrap 的焦點鎖全頁只有一組，上層關閉時整組拿掉：替最上面還開著的那一個重新掛上
+        const top = [...document.querySelectorAll('.modal.show')].at(-1);
+        const trap = top && bootstrap.Modal.getInstance(top)?._focustrap;
+        if (trap) {
+            trap.deactivate();
+            trap.activate();   // 會把焦點放到下層視窗本身
+        }
         // 開啟者已被移除（例如列表重繪）就不搶焦點；焦點已被其他程式移到別處也不覆寫
         const focusLost = !document.activeElement || document.activeElement === document.body
-            || event.target.contains(document.activeElement);
+            || document.activeElement === top || event.target.contains(document.activeElement);
         if (opener && opener.isConnected && focusLost) opener.focus();
     });
 }
