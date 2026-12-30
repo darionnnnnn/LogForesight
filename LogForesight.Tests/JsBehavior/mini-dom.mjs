@@ -19,6 +19,7 @@ class FakeClassList {
         this.el.className = String(this.el.className || '').split(' ').filter(n => n && !drop.has(n)).join(' ');
     }
     contains(name) { return String(this.el.className || '').split(' ').includes(name); }
+    replace(from, to) { if (!this.contains(from)) return false; this.remove(from); this.add(to); return true; }
     toggle(name, force) {
         const on = force === undefined ? !this.contains(name) : Boolean(force);
         if (on) this.add(name); else this.remove(name);
@@ -93,6 +94,7 @@ class FakeNode {
         return index > 0 ? siblings[index - 1] : null;
     }
     get parentNode() { return this._parent ?? null; }
+    get parentElement() { return this._parent ?? null; }
     contains(node) { for (let n = node; n; n = n._parent) if (n === this) return true; return false; }
     get previousSibling() { return this.previousElementSibling; }
     insertAdjacentElement(position, el) {
@@ -122,16 +124,18 @@ class FakeNode {
     focus() { this.focused = true; if (globalThis.document) globalThis.document.activeElement = this; }
     // 真瀏覽器的 click() 會派發 click 事件；捲動只記下最後一次的參數供斷言（替身沒有版面）
     click() { (this.listeners.click || []).forEach(h => h({ preventDefault() { }, stopPropagation() { }, target: this })); }
+    // 替身沒有版面：預設回全 0，要量高度或位置的案例自己指定
+    getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
     scrollIntoView(options) { this.scrolledWith = options ?? {}; }
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
     dispatch(type) { (this.listeners[type] || []).forEach(h => h()); }
 
-    /** 只支援單一屬性選擇器（如 [data-panel]），夠頁面找「所在的頁籤」；其他寫法直接擲例外，不要靜默找不到 */
+    /** 只支援單一屬性（[data-panel]）或單一類別（.modal-body）；其他寫法直接擲例外，不要靜默找不到 */
     closest(selector) {
-        const name = /^\[([\w-]+)\]$/.exec(selector)?.[1];
-        if (!name) throw new Error(`mini-dom：closest 只支援單一屬性選擇器：${selector}`);
+        const [, attribute, className] = /^(?:\[([\w-]+)\]|\.([\w-]+))$/.exec(selector) ?? [];
+        if (!attribute && !className) throw new Error(`mini-dom：closest 只支援單一屬性或單一類別選擇器：${selector}`);
         for (let node = this; node; node = node._parent) {
-            if (node.getAttribute?.(name) != null) return node;
+            if (className ? node.classList?.contains(className) : node.getAttribute?.(attribute) != null) return node;
         }
         return null;
     }
