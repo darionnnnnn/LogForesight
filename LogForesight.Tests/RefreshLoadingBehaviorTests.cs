@@ -24,7 +24,7 @@ public class RefreshLoadingBehaviorTests
         string[] expected =
         [
             "audit.js", "dashboard.js", "groups.js", "handler-detail.js", "host-detail.js", "host-orders.js", "hosts.js",
-            "issue-owners.js", "netiq.js", "permission-changes.js", "records.js", "reports.js", "rules.js", "runs.js", "users.js", "work-order-detail.js",
+            "issue-owners.js", "netiq.js", "permission-changes.js", "prtg-admin.js", "records.js", "reports.js", "rules.js", "runs.js", "users.js", "work-order-detail.js",
             "work-orders.js"
         ];
         var js = Path.Combine(FindRepoRoot(), "LogForesight.Web", "wwwroot", "js");

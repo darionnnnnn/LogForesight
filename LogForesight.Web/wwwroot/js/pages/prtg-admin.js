@@ -12,7 +12,7 @@ import { fadeIn, flash, reveal, scrollToElement, swap } from '../core/motion.js'
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 import { rangeProblem } from '../core/date-range.js';
 import {
-    bindTabs, showTab, toast, withBusy, setSpinnerText, confirmAction, guardLoad, renderSpinner,
+    bindTabs, showTab, toast, withBusy, setSpinnerText, confirmAction, guardLoad, renderLoading, renderSpinner,
     renderPagination, loadPageSize, savePageSize, PAGE_SIZE_OPTIONS, bindRememberedCollapse,
     collectLines, renderTable, renderError, renderUpdatedAt, button as makeButton, headerWithHelp,
     createHostSearcher, searchableHostSelect
@@ -1895,6 +1895,7 @@ function renderIpExcludes(items) {
                             message: `確定要移除 IP ${item.ip} 的排除設定嗎？移除後此 IP 會恢復自動對應。`
                         });
                         if (!confirmed) return;
+                        renderLoading(container, 3, { refresh: true });   // 理由見 renderManualMaps 的移除
                         try {
                             const res = await api.delete(`/api/admin/settings/prtg-ip-excludes/${encodeURIComponent(item.ip)}?expectedScopeRevision=${seenRevision}`, { silent: true });
                             toast('已移除 IP 排除設定', 'success');
@@ -1902,6 +1903,7 @@ function renderIpExcludes(items) {
                             await refreshMirrorViews();
                         } catch (error) {
                             await reportMappingFailure(error, '移除失敗', seenRevision);
+                            await refreshPrtgMirror();   // 重畫這張表才會解除停用
                         }
                     });
                     return removeBtn;
@@ -1956,6 +1958,8 @@ function renderManualMaps(items) {
                                 '確定要移除這個人工主機對應嗎？移除後此 device 會回到自動 IP 對應判定。'
                         });
                         if (!confirmed) return;
+                        // 送出到重讀完之前，這張表的列與版本都是舊的：先停用，免得接著移除的下一筆被自己這一筆擋下
+                        renderLoading(container, 3, { refresh: true });
                         try {
                             const res = await api.delete(`/api/admin/settings/prtg-manual-map/${item.deviceObjid}?expectedScopeRevision=${seenRevision}`, { silent: true });
                             toast('已移除人工對應', 'success');
@@ -1963,6 +1967,7 @@ function renderManualMaps(items) {
                             await refreshMirrorViews();
                         } catch (error) {
                             await reportMappingFailure(error, '移除失敗', seenRevision);
+                            await refreshPrtgMirror();   // 重畫這張表才會解除停用
                         }
                     });
                     return removeBtn;

@@ -144,16 +144,27 @@ async function batchAssign(e, items, before = () => { }) {
     await settle();
 }
 
-async function removeManualMap(e) {
-    e.element('prtg-mirror-manual-maps-table');
+const REMOVALS = {
+    人工對應: { table: 'prtg-mirror-manual-maps-table', render: 'renderManualMaps', row: { deviceObjid: 1, hostId: 5, hostName: 'SRV-A' } },
+    'IP 排除': { table: 'prtg-ip-excludes-table', render: 'renderIpExcludes', row: { ip: '10.0.0.1' } }
+};
+
+/** 兩張「移除」清單：按第一列的移除。e.steps 記下停用、送出、重畫的先後 */
+async function removeRow(e, { table: id, render, row } = REMOVALS.人工對應) {
+    const table = e.element(id);
+    e.steps = [];
+    const send = e.api.delete;
+    e.api.delete = (...args) => { e.steps.push('送出'); return send(...args); };
     let remove;
-    const page = build(e, ['renderManualMaps'], {
+    const page = build(e, [render], {
         statusBadge: () => e.dom.newElement('span'),
+        renderLoading: (container, _rows, options) => { if (container === table && options.refresh) e.steps.push('停用'); },
+        refreshPrtgMirror: async () => { e.steps.push('重畫'); },
         makeButton: text => (remove = e.button(text)),
         renderTable: (_c, { columns, rows }) => rows.forEach(r => columns.forEach(c => c.render(r)))
     });
     e.syncDone = page.syncDone;
-    page.renderManualMaps([{ deviceObjid: 1, hostId: 5, hostName: 'SRV-A' }]);
+    page[render]([row]);
     await remove.listeners.click[0]();
     await settle();
 }
@@ -284,7 +295,7 @@ const cases = {
             assert.equal(batch.writes.length, 0);
 
             const removal = env({ confirm: () => answer });
-            await removeManualMap(removal);
+            await removeRow(removal);
             assert.match(removal.confirms[0].message, /目前對到 SRV-A/);
             assert.equal(removal.writes.length, 0);
         }
@@ -388,12 +399,19 @@ const cases = {
         await submit();
         assert.equal(single.writes[0].body.expectedScopeRevision, 1);
     },
-    // 移除人工對應的確認框開著時版本換新：送按下當時的那一個
+    // 移除人工對應與 IP 排除的確認框開著時版本換新：送按下當時的那一個
     async removalSendsTheRevisionSeenBeforeConfirming() {
-        const e = env({ confirm: () => { e.revision = 2; e.syncDone(); return true; }, fail: () => '已被修改' });
-        await removeManualMap(e);
-        assert.match(e.writes[0].url, /expectedScopeRevision=1$/);
-        assert.match(e.toasts[0].message, /已經換成最新的/);
+        for (const [name, list] of Object.entries(REMOVALS)) {
+            const e = env({ confirm: () => { e.revision = 2; e.syncDone(); return true; }, fail: () => '已被修改' });
+            await removeRow(e, list);
+            assert.match(e.writes[0].url, /expectedScopeRevision=1$/, name);
+            assert.match(e.toasts[0].message, /已經換成最新的/, name);
+            // 送出之前先停用整張表（列與版本都是舊的），失敗也要重畫才會解除
+            assert.deepEqual(e.steps, ['停用', '送出', '重畫'], name);
+            const cancelled = env({ confirm: () => false });
+            await removeRow(cancelled, list);
+            assert.deepEqual(cancelled.steps, [], `${name}：取消時不能把表停用`);
+        }
     },
     // 清單的版本在讀清單之前問；讀失敗就留著舊的；晚到的舊頁不蓋掉新頁
     async conflictListRemembersTheRevisionItWasReadWith() {
@@ -468,7 +486,7 @@ const cases = {
         const batch = env({ fail: () => '已被修改', revision: 2 });
         await batchAssign(batch, [device(1, current('none'))]);
         const removal = env({ fail: () => '已被修改', revision: 2 });
-        await removeManualMap(removal);
+        await removeRow(removal);
         for (const e of [batch, removal]) {
             assert.equal(e.refreshes, 1);
             assert.equal(e.writes.length, 1);
