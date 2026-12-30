@@ -110,6 +110,7 @@ public sealed partial class MotionGuardUiTests
     [InlineData("motion.behavior.mjs", "expandAllOpensImmediately")]
     [InlineData("motion.behavior.mjs", "orderLinkOpensImmediately")]
     [InlineData("motion.behavior.mjs", "redrawAfterReplyOpensImmediately")]
+    [InlineData("motion.behavior.mjs", "redrawKeepsRememberedRowsOpen")]
     [InlineData("motion.behavior.mjs", "enterPlaysOnce")]
     [InlineData("motion.behavior.mjs", "watchChangesFlashesOnlyChangedFields")]
     [InlineData("motion.behavior.mjs", "flashRemovesItself")]

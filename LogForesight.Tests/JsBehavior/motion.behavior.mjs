@@ -32,8 +32,8 @@ async function slowTable() {
         `${cut(['core', 'ui.js'], 'export function renderTable(')}\n${cut(['core', 'ui.js'], 'export function toggleAllTableDetails(')}\nreturn { renderTable, toggleAllTableDetails };`)(
         reveal, () => { }, () => document.createElement('svg'), () => { }, () => { }, (tr, activate) => tr.addEventListener('click', activate));
     const container = document.createElement('div');
-    const draw = () => {
-        renderTable(container, { columns: [{ title: 'a', key: 'a' }], rows: [{ a: 1 }], onRowExpand: () => sleep(200) });
+    const draw = (options = {}) => {
+        renderTable(container, { columns: [{ title: 'a', key: 'a' }], rows: [{ a: 1 }], onRowExpand: () => sleep(200), ...options });
         const tr = container.find(n => n.classList.contains('lf-row-expandable'));
         return { tr, detail: tr.nextElementSibling };
     };
@@ -273,6 +273,17 @@ const cases = {
         current.detail.querySelector = () => null;
         expandOrderRow(1);
         assert.equal(current.detail.classList.contains('d-none'), false);
+    },
+
+    // 帶鍵的表格重畫：記住的列直接是打開的，不重演展開，也不當成使用者這一次的操作
+    async redrawKeepsRememberedRowsOpen() {
+        const { draw } = await slowTable();
+        const toggled = [];
+        const { tr, detail } = draw({ rowKey: row => row.a, expandedKeys: new Set([1]), onRowToggle: (_row, open) => toggled.push(open) });
+        assert.equal(tr.getAttribute('aria-expanded'), 'true');
+        assert.equal(detail.classList.contains('d-none'), false);
+        assert.equal(detail.classList.contains('lf-reveal'), false);
+        assert.deepEqual(toggled, []);
     },
 
     async enterPlaysOnce() {
