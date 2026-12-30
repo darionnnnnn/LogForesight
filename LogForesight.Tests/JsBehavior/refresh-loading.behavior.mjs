@@ -550,11 +550,22 @@ Object.assign(cases, {
         await settle();
         assert.equal(kpi.firstElementChild, old);
         assert.equal(view.inert, true);
+        // 查詢回來的那一次（loaded）照畫：內容換掉、停用解除
+        const loaded = new Function('isRefreshing', 'document', 'wall', 'renderToolbarSummary', 'renderKpi', 'renderCharts',
+            'views', 'currentView',
+            `let chartAnimate;\n${cut('reports.js', 'function renderAll(')}\nreturn renderAll;`)(
+            isRefreshing, { getElementById: () => view }, { isActive: () => false, dataLoaded() { } }, () => { },
+            () => kpi.replaceChildren(dom.newElement('div')), () => { }, { overview: {} }, 'category');
+        loaded(true);
+        await settle();
+        assert.notEqual(kpi.firstElementChild, old);
+        assert.equal(view.inert, false);
     },
     async reportsFailureBlocksAskUntilLoaded() {
         let asked = null, refreshed = 0;
         const page = new Function('loadReport', 'document', 'registerAiPage', `
             let currentData = null, currentView = 'overview', currentScope = 'all', aiPage;
+            const views = { effectiveness: { failed: false } };
             const appliedRange = '2026-01-01|2026-01-07', appliedView = { compare: 'previous' };
             ${cut('reports.js', 'async function loadReportOrClear(')}
             ${cut('reports.js', 'function syncAiPage(')}
@@ -567,8 +578,8 @@ Object.assign(cases, {
         assert.equal(asked.getBlocked(), null);
         await assert.rejects(page.loadReportOrClear());
         assert.equal(refreshed, 1, '失敗時要讓面板重看能不能問');
-        assert.match(asked.getBlocked().message, /報表還沒載入成功/);
-        page.view('effectiveness');   // 其他視角有自己的資料，不受總覽失敗影響
+        assert.match(asked.getBlocked().message, /載入成功後/);
+        page.view('effectiveness');   // 其他視角看自己的狀態，不受總覽失敗影響
         assert.equal(asked.getBlocked(), null);
         page.view('overview');
         page.succeed();
@@ -595,10 +606,20 @@ Object.assign(cases, {
         await assert.rejects(load());
         assert.equal(revealCleared, 1, '失敗時才收');
         assert.equal(refreshed, 1);
-        assert.match(asked.getBlocked().message, /還沒載入成功/);
+        assert.match(asked.getBlocked().message, /載入成功後/);
         failing = false;
         await load();
         assert.equal(asked.getBlocked(), null);
+    },
+    // 首次載入：焦點本來不在容器裡，換上骨架不能把它搶走
+    async firstLoadDoesNotStealFocus() {
+        const { box } = list();
+        const elsewhere = dom.newElement('input');
+        dom.body.appendChild(elsewhere);
+        elsewhere.focus();
+        renderLoading(box, 3);
+        await settle();
+        assert.equal(document.activeElement, elsewhere);
     },
     // 鍵盤按「重試」：按鈕被骨架換掉，焦點要留在清單上，不掉到頁面最上層
     async retryFromKeyboardKeepsFocusOnList() {

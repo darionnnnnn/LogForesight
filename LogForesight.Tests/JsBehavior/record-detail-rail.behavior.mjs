@@ -60,6 +60,51 @@ function fakeRail({ userChoice = false, expanded = false } = {}) {
     };
 }
 
+/** 底部「已勾選／去處理」列：標題被放大的詢問 AI 蓋住時也要出現，按下先把它縮回 */
+function pickBarEnv() {
+    const log = [];
+    const cover = { edge: null };
+    const nodes = new Map();
+    const node = () => {
+        const classes = new Set(['d-none']);
+        const listeners = {};
+        return {
+            textContent: '',
+            classList: { toggle(n, on) { if (on) classes.add(n); else classes.delete(n); }, contains: n => classes.has(n) },
+            addEventListener: (type, handler) => { listeners[type] = handler; },
+            click: () => listeners.click()
+        };
+    };
+    const title = {
+        setAttribute() { }, focus: () => log.push('focus'),
+        getBoundingClientRect: () => ({ left: 900, right: 1000 })
+    };
+    const header = {};
+    const card = { querySelector: s => (s === '.lf-card__title' ? title : header) };
+    const document = {
+        getElementById: id => {
+            if (id === 'handling-panel') return { closest: () => card };
+            if (!nodes.has(id)) nodes.set(id, node());
+            return nodes.get(id);
+        },
+        documentElement: node()
+    };
+    const factory = new Function('document', 'window', 'IntersectionObserver', 'selectedIssueKeys', 'sideRail', 'scrollToElement', 'aiPage',
+        `let handlingHeadSeen = false;\n${extractFunction(recordDetail, 'function setupPickBar')}\n${extractFunction(recordDetail, 'function handlingHeadCovered')}\n` +
+        `${extractFunction(recordDetail, 'function refreshPickBar')}\nreturn { setupPickBar, refreshPickBar };`);
+    let intersect;
+    const env = factory(document, { addEventListener() { } }, class { constructor(cb) { intersect = cb; } observe() { } },
+        new Set(['a']), null, () => log.push('scroll'),
+        { coveredFrom: () => cover.edge, uncoverPage: () => log.push('uncover') });
+    env.setupPickBar();
+    return {
+        ...env, log, cover,
+        seen: () => intersect([{ intersectionRatio: 1 }]),
+        shown: () => !document.getElementById('record-pick-bar').classList.contains('d-none'),
+        go: () => document.getElementById('record-pick-go').click()
+    };
+}
+
 const pruneSrc = extractFunction(recordDetail, 'function pruneHiddenSelection');
 
 /** 修剪函式取自 production，外部相依（可見清單、側軌摘要、面板刷新）替換成記錄呼叫的替身 */
@@ -74,6 +119,22 @@ function pruneEnv(selected, visibleKeys) {
 }
 
 const cases = {
+    pickBarAppearsWhenWideAiCoversTheTitle() {
+        const page = pickBarEnv();
+        page.seen();
+        assert.equal(page.shown(), false, '標題看得到、沒被蓋住');
+        page.cover.edge = 672;
+        page.refreshPickBar();
+        assert.equal(page.shown(), true, '標題在視窗內但在放大面板底下');
+        page.cover.edge = 1200;
+        page.refreshPickBar();
+        assert.equal(page.shown(), false, '面板左緣在標題右邊');
+    },
+    goToHandlingShrinksAiBeforeMoving() {
+        const page = pickBarEnv();
+        page.go();
+        assert.deepEqual(page.log, ['uncover', 'scroll', 'focus']);
+    },
     // 側軌短寫法：0 個問題只有狀態；全部結案、部分結案都帶「已結／總數」
     statusShortLabelCombinations() {
         const src = extractFunction(handlingPanel, 'export function derivedStatusShortLabel').replace(/^export /, '');

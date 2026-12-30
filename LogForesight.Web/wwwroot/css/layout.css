@@ -1030,8 +1030,13 @@ body:has(> .lf-ai.is-wide.is-open) #lf-toast-container {
 /* 放大的面板左邊剩多少就用多少（992px 以下的放大不生效） */
 @media screen and (min-width: 992px) {
     body:has(> .lf-ai.is-wide.is-open) #lf-toast-container .toast { max-width: calc(100vw - var(--lf-ai-width) - var(--lf-space-4)); }
-    /* 放大的面板整條貼著右緣：「去處理」停在它左邊，不被蓋住 */
-    body:has(> .lf-ai.is-wide.is-open) .lf-pick-bar { right: var(--lf-ai-width); padding-right: var(--lf-space-4); }
+    /* 放大的面板整條貼著右緣：「去處理」停在它左邊。剩下的寬度可能比按鈕還窄，所以這時連側邊選單一起蓋、文字不折行 */
+    body:has(> .lf-ai.is-wide.is-open) .lf-pick-bar {
+        right: var(--lf-ai-width);
+        left: 0;
+        padding-right: var(--lf-space-4);
+        white-space: nowrap;
+    }
 }
 
 /* 面板左側放不下提示訊息時移到上方（蓋過 Bootstrap 定位類別的 !important） */

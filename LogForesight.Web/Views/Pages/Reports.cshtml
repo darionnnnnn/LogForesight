@@ -212,6 +212,8 @@
     @* ── 視角三：問題類型（延後載入）──────────────────────────────────────────── *@
     <div class="lf-report-view d-none" id="view-category" data-view="category">
         <p class="lf-report-view__unavailable lf-text-meta">此部分未能載入</p>
+        @* 載入中的骨架列與失敗的「重試」畫在這裡：下面的圖表區這時是收起的 *@
+        <div class="lf-report-page__fixed" id="cat-status"></div>
         <div class="lf-report-page__charts" id="cat-body">
             <div class="lf-report-page__row lf-report-page__row--cat">
                 <section class="lf-card" id="cat-section">

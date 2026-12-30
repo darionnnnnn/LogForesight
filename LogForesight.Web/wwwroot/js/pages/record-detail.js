@@ -195,7 +195,8 @@ async function load() {
     renderCoverage(currentDetail);
     // 當日沒有重點問題就沒有「問這頁」（與畫面上的篩選無關，否則篩選後重載會把問到一半的對話收走）；
     // 重載後再登記一次不影響已有的對話
-    registerAiPage({
+    aiPage = registerAiPage({
+        onCoverChange: refreshPickBar,
         getQuery: () => `hostId=${hostId}&date=${date}`,
         askPage: currentDetail.topIssues.length > 0,
         intro: '可以一次問好幾個問題，也可以寫出事件編號。',
@@ -233,11 +234,14 @@ async function load() {
 let sideRail = null;
 /** 處理面板的標題整個在畫面上嗎（IntersectionObserver 回報） */
 let handlingHeadSeen = false;
+let aiPage;
 
-/** 勾選後面板標題不在畫面上時，畫面底部出現「已勾選 N 個／去處理」；一欄與兩欄都一樣 */
+/** 勾選後面板標題不在畫面上、或被放大的詢問 AI 蓋住時，畫面底部出現「已勾選 N 個／去處理」；一欄與兩欄都一樣 */
 function setupPickBar() {
     const panelCard = document.getElementById('handling-panel').closest('section');
     document.getElementById('record-pick-go').addEventListener('click', () => {
+        // 放大的詢問 AI 佔住右側，不先縮回就看不到要去的面板
+        aiPage?.uncoverPage();
         sideRail?.expand('handling', { focus: false, scroll: false });
         const title = panelCard.querySelector('.lf-card__title');
         title.setAttribute('tabindex', '-1');
@@ -249,11 +253,20 @@ function setupPickBar() {
         handlingHeadSeen = entry.intersectionRatio >= 0.99;
         refreshPickBar();
     }, { threshold: [0, 0.99, 1] }).observe(panelCard.querySelector('.lf-card__header'));
+    window.addEventListener('resize', refreshPickBar);
+}
+
+/** IntersectionObserver 不知道有沒有東西蓋在上面，放大的詢問 AI 要另外比 */
+function handlingHeadCovered() {
+    const edge = aiPage?.coveredFrom() ?? null;
+    if (edge === null) return false;
+    const rect = document.getElementById('handling-panel').closest('section').querySelector('.lf-card__title').getBoundingClientRect();
+    return (rect.left + rect.right) / 2 >= edge;
 }
 
 function refreshPickBar() {
     const count = selectedIssueKeys.size;
-    const show = count > 0 && !handlingHeadSeen;
+    const show = count > 0 && (!handlingHeadSeen || handlingHeadCovered());
     document.getElementById('record-pick-count').textContent = `已勾選 ${count} 個`;
     document.getElementById('record-pick-bar').classList.toggle('d-none', !show);
     document.documentElement.classList.toggle('lf-has-pick-bar', show);

@@ -1192,6 +1192,25 @@ const cases = {
         assert.equal(wide(), false, '鍵盤走到面板底下就縮回');
     },
 
+    // 頁面要知道放大的面板蓋到哪裡、也要能把它縮回；面板寬窄開合一變就通知
+    async pageCanAskWhereWidePanelCoversAndShrinkIt() {
+        let changes = 0;
+        const page = await openPage({ register: { ...recordsPage(), onCoverChange: () => { changes++; } } });
+        page.open();
+        document.documentElement = { clientWidth: 1440 };
+        page.panel.offsetWidth = 768;
+        assert.equal(page.handle.coveredFrom(), null, '一般大小不算蓋住');
+        let before = changes;
+        page.button('放大').click();
+        assert(changes > before, '放大時通知');
+        assert.equal(page.handle.coveredFrom(), 672);
+        before = changes;
+        page.handle.uncoverPage();
+        assert(changes > before, '縮回時通知');
+        assert.equal(page.root.classList.contains('is-wide'), false);
+        assert.equal(page.handle.coveredFrom(), null);
+    },
+
     // 「上一頁」原樣放回舊頁：大小照後一頁最後的選擇，按鈕的字要跟著換
     async backButtonShowsCurrentSize() {
         const first = await openPage({ register: recordsPage() });

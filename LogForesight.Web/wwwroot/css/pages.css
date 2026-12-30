@@ -566,7 +566,8 @@ a.lf-report-list__row:hover {
 }
 
 /* 載入中與失敗狀態的容器：沒有內容時不佔高度，也不多出一格 flex 間距 */
-#eff-status:empty {
+#eff-status:empty,
+#cat-status:empty {
     display: none;
 }
 

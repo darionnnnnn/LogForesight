@@ -71,7 +71,8 @@ function fakeNode(id, values) {
             contains: n => classes.has(n),
             toggle(n, force) { const on = force === undefined ? !classes.has(n) : Boolean(force); if (on) classes.add(n); else classes.delete(n); return on; }
         },
-        replaceChildren() { }, setAttribute() { }
+        replaceChildren() { }, setAttribute() { },
+        contains: other => other?.id === id, focus() { this.focused = true; }
     };
 }
 
@@ -103,7 +104,12 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
         'function setView(', 'function loadCurrentView(', 'function reload(', 'async function loadOtherView(', 'async function loadSubView(',
         'function noteAppliedRange(', 'function syncAiPage(', 'function askBlocked(', 'function printTitle('
     ], `
-        const registerAiPage = options => { calls.ai = options.getQuery(); };
+        const registerAiPage = options => {
+            calls.ai = options.getQuery();
+            calls.blocked = () => options.getBlocked();
+            return { refresh: () => { calls.refreshed = (calls.refreshed ?? 0) + 1; } };
+        };
+        let currentData = {};
         const views = { overview: createViewState(), effectiveness: createViewState(), category: createViewState() };
         let currentView = viewFromSearch(location.search);
         let currentScope = scope;
@@ -138,6 +144,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
     inst.calls = calls;
     inst.location = location;
     inst.nodes = nodes;
+    inst.doc = document;
     inst.pending = pending;
     inst.values = values;
     // 進頁時總覽已載入且是最新的
@@ -798,6 +805,26 @@ const cases = {
         page.pending[1].resolve({ from: 'a', to: 'b' });
         await flush();
         assert.equal(pending(), false);
+    },
+
+    async 視角自己載入失敗時問這頁停用_成功後恢復_重試的焦點不掉() {
+        const page = makePage({ auto: false });
+        page.setView('effectiveness');
+        page.pending[0].resolve({ from: 'a', to: 'b' });
+        await flush();
+        assert.equal(page.calls.blocked(), null);
+        page.reload();
+        page.pending[1].reject(new Error('500'));
+        await flush();
+        assert.equal(page.calls.refreshed, 1, '失敗時要讓面板重看能不能問');
+        assert.match(page.calls.blocked().message, /載入成功後/);
+        // 焦點停在狀態容器（按了「重試」），成功後容器清空，焦點改放到整個視角
+        page.loadOtherView('effectiveness');
+        page.doc.activeElement = page.nodes.get('eff-status');
+        page.pending[2].resolve({ from: 'c', to: 'd' });
+        await flush();
+        assert.equal(page.calls.blocked(), null);
+        assert.equal(page.nodes.get('view-effectiveness').focused, true);
     },
 
     // ── 大螢幕 ────────────────────────────────────────────────────────────

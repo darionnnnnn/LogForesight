@@ -92,7 +92,7 @@ async function load() {
     loadFailed = false;
     aiPage = registerAiPage({
         getQuery: () => `days=${data.days}`, askPage: true, experimental: true,
-        getBlocked: () => (loadFailed ? { message: '這段期間的資料還沒載入成功，按「重試」載入後才能問這一頁。' } : null)
+        getBlocked: () => (loadFailed ? { message: '這段期間的資料載入成功後，才能問這一頁。' } : null)
     });
     loadAiFocus();   // AI 今日焦點：非同步、失敗靜默，不擋主畫面
 }

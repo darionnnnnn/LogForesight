@@ -778,7 +778,7 @@ function renderIssueRankMeta() {
 const VIEW_CONTAINER = {
     overview: 'report-kpi',
     effectiveness: 'eff-status',
-    category: 'cat-heat-body'
+    category: 'cat-status'
 };
 
 const effectivenessView = createEffectivenessView({ charts, progressBlock, readToken: cssVar });
@@ -834,11 +834,10 @@ function syncAiPage() {
     });
 }
 
-/** 總覽載入失敗時畫面上沒有這段期間的資料，不能拿上一次成功的期間去回答；其他視角有自己的資料 */
+/** 目前視角沒有這段期間的資料（載入中或失敗）時，不能拿上一次成功的期間去回答 */
 function askBlocked() {
-    return currentView === 'overview' && !currentData
-        ? { message: '這段期間的報表還沒載入成功，按「重試」載入後才能問這一頁。' }
-        : null;
+    const missing = currentView === 'overview' ? !currentData : views[currentView].failed;
+    return missing ? { message: '這段期間的報表載入成功後，才能問這一頁。' } : null;
 }
 
 /** 「此視角不套用顯示範圍」：在處理成效與問題類型，且顯示範圍不是「全部」時才出現（總覽套用範圍，沒有這個誤會） */
@@ -918,12 +917,19 @@ async function loadSubView(view) {
     } catch (err) {
         requestedScope = null;   // loadViewData 只對最新一次請求擲例外：失敗時不留下沒生效的範圍
         document.getElementById(`view-${view}`).classList.add('lf-report-view--failed');
+        aiPage?.refresh();
         throw err;
     }
     if (result.stale) return;   // 已有更新的請求：整份丟掉，不寫入任何頁面狀態
 
     const { data } = result;
-    document.getElementById(`view-${view}`).classList.remove('lf-report-view--failed', 'lf-report-view--pending');
+    const panel = document.getElementById(`view-${view}`);
+    panel.classList.remove('lf-report-view--failed', 'lf-report-view--pending');
+    // 按「重試」的焦點停在狀態容器上，容器清空後就不顯示：改放到整個視角，才不掉到頁面最上層
+    if (document.getElementById(VIEW_CONTAINER[view]).contains(document.activeElement)) {
+        panel.tabIndex = -1;
+        panel.focus({ preventScroll: true });
+    }
     if (view !== currentView) {
         // 使用者已切到別的視角（或列印補載入隱藏中的視角）：只畫這個面板，不改共用的條件、範圍、網址與工具列摘要
         document.getElementById(VIEW_CONTAINER[view]).replaceChildren();
