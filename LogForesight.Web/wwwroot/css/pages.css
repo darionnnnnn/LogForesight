@@ -1026,6 +1026,17 @@ a.lf-calendar__cell:focus-visible {
     cursor: pointer;
 }
 
+/* 鍵盤用的「去處理」：這一列勾選了才走得到，取得焦點才浮在勾選框右邊，不撐高也不推動這一列 */
+.form-check-input:not(:checked) + .lf-pick-cell__go { display: none; }
+.lf-pick-cell__go:focus {
+    position: absolute;
+    z-index: 1;
+    margin-left: var(--lf-space-2);
+    background: var(--lf-card-bg);
+    color: var(--lf-primary);
+    white-space: nowrap;
+}
+
 /* 列印：紙上沒有「點了展開」，佐證層一律印出（內容一字不減）；收合區見 layout.css 的 .lf-disclosure-target */
 @media print {
     #detail-issues .lf-pick-cell { display: none; }

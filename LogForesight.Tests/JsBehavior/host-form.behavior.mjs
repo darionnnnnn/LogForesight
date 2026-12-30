@@ -380,7 +380,7 @@ const cases = {
         await settle();
         assert.equal(env.el('host-name').value, 'SRV02');
         assert.equal(textOf(env.el('host-conflict')), '', '衝突訊息不畫到後開的視窗');
-        assert.ok(env.toasts.at(-1).message.startsWith('NEW1沒有存成功'), JSON.stringify(env.toasts));
+        assert.ok(env.toasts.at(-1).message.startsWith('NEW1 沒有存成功'), JSON.stringify(env.toasts));
     },
     // 撞名標在欄位上，其他錯誤不可以標在名稱欄位
     async nameTakenMarksNameField() {

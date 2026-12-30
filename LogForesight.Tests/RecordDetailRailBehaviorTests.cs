@@ -36,7 +36,7 @@ public sealed class RecordDetailRailBehaviorTests
     [InlineData("record-detail-rail.behavior.mjs", "panelInternalReloadsKeepOptions")]
     [InlineData("record-detail-rail.behavior.mjs", "collapseButtonLivesInHandlingHeader")]
     [InlineData("record-detail-rail.behavior.mjs", "pickBarAppearsWhenWideAiCoversTheTitle")]
-    [InlineData("record-detail-rail.behavior.mjs", "goToHandlingShrinksAiBeforeMoving")]
+    [InlineData("record-detail-rail.behavior.mjs", "goToHandlingClosesAiBeforeMoving")]
     [InlineData("report-card.behavior.mjs", "withoutStorageKeyAlwaysCollapsedAndNeverStores")]
     [InlineData("report-card.behavior.mjs", "withStorageKeyStillRemembers")]
     public void 側軌接線與報告卡的production行為(string scriptName, string caseName)

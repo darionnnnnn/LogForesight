@@ -23,8 +23,8 @@ public class RefreshLoadingBehaviorTests
         // 換成另一個人、另一台主機的頁面不可列進來：舊內容會留著別人的資料
         string[] expected =
         [
-            "audit.js", "dashboard.js", "handler-detail.js", "host-detail.js", "hosts.js", "issue-owners.js",
-            "permission-changes.js", "records.js", "reports.js", "rules.js", "runs.js", "work-order-detail.js",
+            "audit.js", "dashboard.js", "groups.js", "handler-detail.js", "host-detail.js", "hosts.js", "issue-owners.js",
+            "netiq.js", "permission-changes.js", "records.js", "reports.js", "rules.js", "runs.js", "users.js", "work-order-detail.js",
             "work-orders.js"
         ];
         var js = Path.Combine(FindRepoRoot(), "LogForesight.Web", "wwwroot", "js");

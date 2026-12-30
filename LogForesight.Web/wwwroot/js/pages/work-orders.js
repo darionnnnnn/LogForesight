@@ -16,6 +16,7 @@ import {
     renderPagination,
     renderLoading,
     renderEmpty,
+    renderError,
     bindTabs,
     button,
     linkButton,
@@ -932,14 +933,13 @@ async function loadGapSectionRows(state) {
     if (showRangeProblem(gapsFromInput, gapsToInput)) return;
     const seq = state.guard.next();
     state.rowsHost ??= document.createElement('div');
-    renderLoading(state.rowsHost, 3);
+    renderLoading(state.rowsHost, 3, { refresh: true });
     if (!state.rowsHost.isConnected) state.body.appendChild(state.rowsHost);
     let data;
     try {
         data = await fetchSectionPage(state.name);
     } catch {
-        // 錯誤訊息已由 api.js 顯示 toast
-        state.rowsHost.replaceChildren();
+        if (state.guard.isCurrent(seq)) renderError(state.rowsHost, { onRetry: () => loadGapSectionRows(state) });
         return;
     }
     if (!state.guard.isCurrent(seq)) return;
@@ -1131,11 +1131,12 @@ function renderGapSectionRows(state, data) {
 /** 可派段換頁：只重載這一段（不動另兩段與統計） */
 async function reloadDispatchable(state) {
     const seq = state.guard.next();
-    renderLoading(state.rowsHost, 3);
+    renderLoading(state.rowsHost, 3, { refresh: true });
     let data;
     try {
         data = await fetchSectionPage('dispatchable');
     } catch {
+        if (state.guard.isCurrent(seq)) renderError(state.rowsHost, { onRetry: () => reloadDispatchable(state) });
         return;
     }
     if (!state.guard.isCurrent(seq)) return;

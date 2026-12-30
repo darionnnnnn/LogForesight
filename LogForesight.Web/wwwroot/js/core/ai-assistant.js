@@ -56,8 +56,8 @@ let shell = null;    // 裝好之後才有；AI 未設定、登入頁與錯誤�
  * @param {(query: string) => void} [options.applyQuery] 找資料時當場換成整組條件並重新查詢，載入與失敗由頁面自己呈現；沒有就給前往目標頁的按鈕
  * @param {() => ({ message: string, actionText: string, onAction: Function } | null)} [options.getBlocked] 這頁暫時不能問的說明與切換
  * @param {() => void} [options.onCoverChange] 面板開合或寬窄變了：頁面要重看自己的東西有沒有被蓋住
- * @returns {{ refresh(): void, uncoverPage(): void, coveredFrom(): number | null }}
- *   條件或能不能問改變後呼叫 refresh()；uncoverPage() 把放大的面板縮回預設大小；
+ * @returns {{ refresh(): void, close(): void, coveredFrom(): number | null }}
+ *   條件或能不能問改變後呼叫 refresh()；close() 收起面板（對話與寬窄都留著），使用者要去的地方會被它蓋住時用；
  *   coveredFrom() 是放大的面板左緣（畫面座標），沒有放大時是 null
  */
 export function registerAiPage(options) {
@@ -65,7 +65,7 @@ export function registerAiPage(options) {
     shell?.refresh(true);
     return {
         refresh: () => shell?.refresh(),
-        uncoverPage: () => shell?.uncoverPage(),
+        close: () => shell?.close(),
         coveredFrom: () => shell?.coveredFrom() ?? null
     };
 }
@@ -713,7 +713,9 @@ function createShell(store, pageCode, capabilities, canFind) {
         ? document.documentElement.clientWidth - ui.panel.offsetWidth
         : null);
 
-    return { refresh, uncoverPage, coveredFrom };
+    const close = () => { if (state.open) setOpen(false); };
+
+    return { refresh, close, coveredFrom };
 }
 
 function buildDom() {

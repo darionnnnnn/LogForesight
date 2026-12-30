@@ -1192,8 +1192,8 @@ const cases = {
         assert.equal(wide(), false, '鍵盤走到面板底下就縮回');
     },
 
-    // 頁面要知道放大的面板蓋到哪裡、也要能把它縮回；面板寬窄開合一變就通知
-    async pageCanAskWhereWidePanelCoversAndShrinkIt() {
+    // 頁面要知道放大的面板蓋到哪裡、也要能把它收起來；面板寬窄開合一變就通知
+    async pageCanAskWhereWidePanelCoversAndCloseIt() {
         let changes = 0;
         const page = await openPage({ register: { ...recordsPage(), onCoverChange: () => { changes++; } } });
         page.open();
@@ -1205,9 +1205,10 @@ const cases = {
         assert(changes > before, '放大時通知');
         assert.equal(page.handle.coveredFrom(), 672);
         before = changes;
-        page.handle.uncoverPage();
-        assert(changes > before, '縮回時通知');
-        assert.equal(page.root.classList.contains('is-wide'), false);
+        page.handle.close();
+        assert(changes > before, '收起時通知');
+        assert.equal(page.root.classList.contains('is-open'), false);
+        assert.equal(page.root.classList.contains('is-wide'), true, '寬窄是使用者選的，收起不改');
         assert.equal(page.handle.coveredFrom(), null);
     },
 

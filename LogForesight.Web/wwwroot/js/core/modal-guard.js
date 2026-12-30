@@ -46,6 +46,7 @@ export function holdOpening(modal) {
 export function reportSaveFailure(error, same, label, { form = true } = {}) {
     if (error?.name !== 'ApiError') return;
     const delay = same() ? undefined : 0;
+    if (/[\w)]$/.test(label)) label += ' ';   // 名稱以英數字結尾時，和後面的中文隔開
     if (!form) toast(`${label}沒有成功：${error.message}`, 'danger', delay);
     else if (same()) toast(error.message, 'danger');
     else toast(`${label}沒有存成功：${error.message.replace(/。$/, '')}。剛才填的內容沒有保留，請重新開啟再改。`, 'danger', delay);

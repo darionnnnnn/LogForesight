@@ -207,7 +207,7 @@ public class AiAssistantBehaviorTests
     [InlineData("inputHeightFollowsWindowWidth")]
     [InlineData("inputHeightIsMeasuredWithoutScrollbar")]
     [InlineData("keyboardFocusUnderWidePanelShrinks")]
-    [InlineData("pageCanAskWhereWidePanelCoversAndShrinkIt")]
+    [InlineData("pageCanAskWhereWidePanelCoversAndCloseIt")]
     [InlineData("eachTabExplainsItself")]
     [InlineData("blankInputCannotSend")]
     [InlineData("inputHeightFollowsContentAndResetsAfterSend")]

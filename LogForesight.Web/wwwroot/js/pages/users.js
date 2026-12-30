@@ -66,7 +66,7 @@ let loaded = false;   // 載入中或載入失敗：搜尋與篩選先不畫清�
 
 async function load() {
     loaded = false;
-    renderLoading(listContainer, 5);
+    renderLoading(listContainer, 5, { refresh: true });   // 存檔後重載：清單留在原位，捲動位置與焦點不跑掉
 
     [users, groups] = await Promise.all([
         api.get('/api/admin/users'),

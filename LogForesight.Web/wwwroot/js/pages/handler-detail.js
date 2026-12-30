@@ -1157,8 +1157,11 @@ function buildMemberPanel(row, cell) {
         replyHostsBtn.disabled = selectedCases.size === 0;
     };
 
+    const memberSeq = createSeqGuard();   // 連續換狀態時，較早的回應晚到不能蓋掉較新的清單
+
     async function loadMembers() {
-        renderLoading(tableBox, 3);
+        const seq = memberSeq.next();
+        renderLoading(tableBox, 3, { refresh: true });
         let data;
         try {
             data = await api.get(orderMembersUrl(row.workOrderId, {
@@ -1166,10 +1169,10 @@ function buildMemberPanel(row, cell) {
                 hostNames: memberHostName ? [memberHostName] : null
             }));
         } catch (error) {
-            setTimeout(() => releaseHeldHeight(box));   // 等錯誤說明畫上去再放，高度才不會先塌一次
+            if (memberSeq.isCurrent(seq)) setTimeout(() => releaseHeldHeight(box));   // 等錯誤說明畫上去再放，高度才不會先塌一次
             throw error;
         }
-        renderMembers(data);
+        if (memberSeq.isCurrent(seq)) renderMembers(data);
     }
 
     function renderMembers(data) {
@@ -1340,8 +1343,8 @@ async function loadAdvanced(part) {
     advancedLoaded = true;
     const casesSeq = part !== 'days' ? workloadSeq.cases.next() : 0;
     const daysSeq = part !== 'cases' ? workloadSeq.days.next() : 0;
-    if (casesSeq) renderLoading(casesEl, 3);
-    if (daysSeq) renderLoading(daysEl, 3);
+    if (casesSeq) renderLoading(casesEl, 3, { refresh: true });
+    if (daysSeq) renderLoading(daysEl, 3, { refresh: true });
     const query = `includeResolvedDays=${includeResolvedDays}&casesPage=${casesPage}&daysPage=${daysPage}&pageSize=${WORKLOAD_PAGE_SIZE}`;
     const hostFilter = advancedHostName ? `&hostName=${encodeURIComponent(advancedHostName)}` : '';
     const stillWanted = () => (casesSeq > 0 && workloadSeq.cases.isCurrent(casesSeq)) || (daysSeq > 0 && workloadSeq.days.isCurrent(daysSeq));

@@ -288,7 +288,6 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     dueBox.append(dueLabel, dueInput, quickRow, dueError);
     const stackEmpty = document.createElement('p');
     stackEmpty.className = 'lf-text-meta mb-0';
-    stackEmpty.id = 'wo-reply-no-fields';
     stackEmpty.textContent = NO_CONDITION_FIELDS_TEXT;
     const stack = document.createElement('div');
     stack.className = 'lf-stack mb-3';
@@ -929,6 +928,9 @@ function escalationNotifyText(notifiedAdmins) {
         : '，目前沒有可通知的管理員，已列入交辦總覽提醒';
 }
 
+/** 連著回覆好幾張時通知會疊在一起，每一則都要看得出是哪一張 */
+const orderPrefix = result => result?.workOrderId ? `#${result.workOrderId}：` : '';
+
 /**
  * 同表單先回覆勾選的主機、再設定其餘（兩次請求都成功）的合併成功訊息：一則寫出兩部分各幾台與結論，
  * 逐日同步的提示只出一次。呼叫端在 { batch: true } 時不自己出訊息，交給這支。
@@ -936,7 +938,7 @@ function escalationNotifyText(notifiedAdmins) {
 export function toastReplyBoth(first, firstPayload, rest, restPayload) {
     const closed = first?.workOrderClosed || rest?.workOrderClosed ? '，整張單已結案' : '';
     const part = (result, payload) => replyOutcomeText(payload, scopeCountText(result?.hosts ?? 0, result?.cases ?? 0), result?.escalationNotifiedAdmins);
-    toast(`${part(first, firstPayload)}；${part(rest, restPayload)}${closed}`, 'success');
+    toast(`${orderPrefix(first)}${part(first, firstPayload)}；${part(rest, restPayload)}${closed}`, 'success');
     if (first?.daySyncPendingCases > 0 || rest?.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
     }
@@ -945,7 +947,7 @@ export function toastReplyBoth(first, firstPayload, rest, restPayload) {
 /** 單張交辦單回覆的成功訊息（POST /api/work-orders/{id}/reply 的回應）；payload＝這次送出的 { status, dueDate } */
 export function toastReplyResult(result, payload) {
     const closed = result.workOrderClosed ? '，整張單已結案' : '';
-    toast(`${replyOutcomeText(payload, scopeCountText(result.hosts, result.cases), result.escalationNotifiedAdmins)}${closed}`, 'success');
+    toast(`${orderPrefix(result)}${replyOutcomeText(payload, scopeCountText(result.hosts, result.cases), result.escalationNotifiedAdmins)}${closed}`, 'success');
     if (result.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
     }

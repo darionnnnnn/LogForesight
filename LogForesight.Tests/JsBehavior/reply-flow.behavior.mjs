@@ -231,10 +231,11 @@ const cases = {
         assert.equal(say({ hosts: 2, cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
         // 不論原本是處理中、混合或觀察中，回覆處理中之後都成立
         assert.equal(say({ hosts: 2, cases: 2 }, { status: 'in_progress' }), '2 台目前為處理中，說明已更新');
+        assert.equal(say({ workOrderId: 17, hosts: 2, cases: 2 }, { status: 'in_progress' }), '#17：2 台目前為處理中，說明已更新', '連著回覆時要看得出是哪一張');
         assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, closedWorkOrders: 0 }, { status: 'in_progress' }, true), '2 張單共 5 台目前為處理中，說明已更新');
         loaded.env.toasts.length = 0;
-        loaded.toastReplyBoth({ hosts: 2, cases: 2 }, { status: 'resolved' }, { hosts: 3, cases: 3 }, { status: 'in_progress' });
-        assert.equal(loaded.env.toasts[0].message, '已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
+        loaded.toastReplyBoth({ workOrderId: 17, hosts: 2, cases: 2 }, { status: 'resolved' }, { workOrderId: 17, hosts: 3, cases: 3 }, { status: 'in_progress' });
+        assert.equal(loaded.env.toasts[0].message, '#17：已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
         // 主機詳情「這台的交辦」的訊息走同一支
         const hostMessage = new Function('replyOutcomeText',
             `${extract(read('pages', 'host-orders.js'), 'export function hostRepliesMessage(')}\nreturn hostRepliesMessage;`)(loaded.replyOutcomeText);

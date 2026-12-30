@@ -60,7 +60,7 @@ function fakeRail({ userChoice = false, expanded = false } = {}) {
     };
 }
 
-/** 底部「已勾選／去處理」列：標題被放大的詢問 AI 蓋住時也要出現，按下先把它縮回 */
+/** 底部「已勾選／去處理」列：標題被放大的詢問 AI 蓋住時也要出現，按下先把它收起 */
 function pickBarEnv() {
     const log = [];
     const cover = { edge: null };
@@ -90,12 +90,12 @@ function pickBarEnv() {
         documentElement: node()
     };
     const factory = new Function('document', 'window', 'IntersectionObserver', 'selectedIssueKeys', 'sideRail', 'scrollToElement', 'aiPage',
-        `let handlingHeadSeen = false;\n${extractFunction(recordDetail, 'function setupPickBar')}\n${extractFunction(recordDetail, 'function handlingHeadCovered')}\n` +
+        `let handlingHeadSeen = false;\n${extractFunction(recordDetail, 'function setupPickBar')}\n${extractFunction(recordDetail, 'function goToHandling')}\n${extractFunction(recordDetail, 'function handlingHeadCovered')}\n` +
         `${extractFunction(recordDetail, 'function refreshPickBar')}\nreturn { setupPickBar, refreshPickBar };`);
     let intersect;
     const env = factory(document, { addEventListener() { } }, class { constructor(cb) { intersect = cb; } observe() { } },
         new Set(['a']), null, () => log.push('scroll'),
-        { coveredFrom: () => cover.edge, uncoverPage: () => log.push('uncover') });
+        { coveredFrom: () => cover.edge, close: () => log.push('close') });
     env.setupPickBar();
     return {
         ...env, log, cover,
@@ -130,10 +130,10 @@ const cases = {
         page.refreshPickBar();
         assert.equal(page.shown(), false, '面板左緣在標題右邊');
     },
-    goToHandlingShrinksAiBeforeMoving() {
+    goToHandlingClosesAiBeforeMoving() {
         const page = pickBarEnv();
         page.go();
-        assert.deepEqual(page.log, ['uncover', 'scroll', 'focus']);
+        assert.deepEqual(page.log, ['close', 'scroll', 'focus']);
     },
     // 側軌短寫法：0 個問題只有狀態；全部結案、部分結案都帶「已結／總數」
     statusShortLabelCombinations() {

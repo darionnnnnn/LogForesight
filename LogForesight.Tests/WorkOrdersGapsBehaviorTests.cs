@@ -35,6 +35,7 @@ public sealed class WorkOrdersGapsBehaviorTests
     [InlineData("work-orders-gaps.behavior.mjs", "dismissedIsCollapsedAndLoadsOnFirstExpand")]
     [InlineData("work-orders-gaps.behavior.mjs", "openDismissedExpandsAndScrolls")]
     [InlineData("work-orders-gaps.behavior.mjs", "sectionStatsText")]
+    [InlineData("work-orders-gaps.behavior.mjs", "gapSectionFailureOffersRetry")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingTargetOnlyAcceptsSectionNames")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingOnUnassignableExpandsLoadsScrollsAndFocuses")]
     [InlineData("work-orders-gaps.behavior.mjs", "landingOnDispatchableScrollsOnlyThere")]

@@ -239,21 +239,25 @@ let aiPage;
 /** 勾選後面板標題不在畫面上、或被放大的詢問 AI 蓋住時，畫面底部出現「已勾選 N 個／去處理」；一欄與兩欄都一樣 */
 function setupPickBar() {
     const panelCard = document.getElementById('handling-panel').closest('section');
-    document.getElementById('record-pick-go').addEventListener('click', () => {
-        // 放大的詢問 AI 佔住右側，不先縮回就看不到要去的面板
-        aiPage?.uncoverPage();
-        sideRail?.expand('handling', { focus: false, scroll: false });
-        const title = panelCard.querySelector('.lf-card__title');
-        title.setAttribute('tabindex', '-1');
-        // 捲到面板頂端（不用 nearest：面板比畫面高又佔滿畫面時不會捲，標題留在畫面外）
-        scrollToElement(panelCard);
-        title.focus({ preventScroll: true });
-    });
+    document.getElementById('record-pick-go').addEventListener('click', goToHandling);
     new IntersectionObserver(([entry]) => {
         handlingHeadSeen = entry.intersectionRatio >= 0.99;
         refreshPickBar();
     }, { threshold: [0, 0.99, 1] }).observe(panelCard.querySelector('.lf-card__header'));
     window.addEventListener('resize', refreshPickBar);
+}
+
+/** 「去處理」：底部那一列與勾選框旁的鍵盤入口共用 */
+function goToHandling() {
+    // 詢問 AI 就算是預設大小也蓋住狀態按鈕：收起來才選得到
+    aiPage?.close();
+    sideRail?.expand('handling', { focus: false, scroll: false });
+    const panelCard = document.getElementById('handling-panel').closest('section');
+    const title = panelCard.querySelector('.lf-card__title');
+    title.setAttribute('tabindex', '-1');
+    // 捲到面板頂端（不用 nearest：面板比畫面高又佔滿畫面時不會捲，標題留在畫面外）
+    scrollToElement(panelCard);
+    title.focus({ preventScroll: true });
 }
 
 /** IntersectionObserver 不知道有沒有東西蓋在上面，放大的詢問 AI 要另外比 */
@@ -884,7 +888,11 @@ function selectCheckbox(issue, sectionIssues) {
         if (headerCheck) syncSelectAllCheckbox(headerCheck, sectionIssues);
     });
 
-    return check;
+    // 底部那一列在 HTML 裡隔著整張表：鍵盤勾完按一次 Tab 就要到得了面板。樣式表只在這一列有勾選時才放進 Tab 順序
+    const go = button('去處理', { variant: 'outline-primary', className: 'lf-pick-cell__go visually-hidden-focusable lf-no-print', onClick: goToHandling });
+    const cell = document.createDocumentFragment();
+    cell.append(check, go);
+    return cell;
 }
 
 /** 表頭全選 checkbox：勾/取消當前這張表（分節或收合區塊）目前顯示的列——批次套用的常見手勢 */

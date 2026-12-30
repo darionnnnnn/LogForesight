@@ -48,7 +48,7 @@ function groupLoadContainers() {
 const createButtons = document.querySelectorAll('[data-new-user-group], [data-new-host-group]');
 
 async function load() {
-    groupLoadContainers().forEach(container => renderLoading(container, 3));
+    groupLoadContainers().forEach(container => renderLoading(container, 3, { refresh: true }));
 
     [userGroups, hostGroups, matrix] = await Promise.all([
         api.get('/api/admin/groups'),

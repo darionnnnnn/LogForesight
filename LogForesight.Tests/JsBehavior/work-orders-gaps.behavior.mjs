@@ -640,6 +640,36 @@ const cases = {
         assert.ok(text(body2).includes('請洽系統管理員'));
     },
 
+    // 換頁或展開讀取失敗：清單要換成說明與「重試」，不能停在舊的一頁不能按，也不能讓較早的失敗蓋掉較新的結果
+    async gapSectionFailureOffersRetry() {
+        for (const name of ['reloadDispatchable', 'loadGapSectionRows']) {
+            const gates = [], drawn = [], errors = [];
+            const guard = (() => { let n = 0; return { next: () => ++n, isCurrent: v => v === n }; })();
+            const run = new Function('showRangeProblem', 'gapsFromInput', 'gapsToInput', 'document', 'renderLoading', 'renderError', 'fetchSectionPage', 'renderGapSectionRows',
+                `${extract(source, 'async function loadGapSectionRows(')}\n${extract(source, 'async function reloadDispatchable(')}\nreturn ${name};`)(
+                () => false, {}, {}, null, () => { }, (host, options) => errors.push({ host, options }),
+                () => new Promise((resolve, reject) => gates.push({ resolve, reject })), (_, data) => drawn.push(data));
+            const target = { guard, name: 'dispatchable', rowsHost: { isConnected: true }, body: {} };
+
+            const failed = run(target);
+            gates[0].reject(new Error('x'));
+            await failed;
+            assert.equal(errors.length, 1, `${name} 失敗要有說明`);
+            assert.equal(errors[0].host, target.rowsHost);
+            const retried = errors[0].options.onRetry();
+            gates[1].resolve({ page: 2 });
+            await retried;
+            assert.deepEqual(drawn, [{ page: 2 }], `${name} 按重試要重查`);
+
+            const older = run(target), newer = run(target);
+            gates[3].resolve({ page: 3 });
+            await newer;
+            gates[2].reject(new Error('x'));
+            await older;
+            assert.equal(errors.length, 1, `${name} 較早的失敗不能蓋掉較新的結果`);
+        }
+    },
+
     // 不會派段：預設收合；各段的標題列與統計文字
     sectionStatsText() {
         const e = env();

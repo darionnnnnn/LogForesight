@@ -221,7 +221,7 @@ function pageMeasure() {
         const r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) return false;
         const cs = getComputedStyle(el);
-        return cs.visibility !== 'hidden' && cs.display !== 'none' && !el.closest('[hidden], .visually-hidden, .modal:not(.show)');
+        return cs.visibility !== 'hidden' && cs.display !== 'none' && !el.closest('[hidden], .visually-hidden, .visually-hidden-focusable:not(:focus, :focus-within), .modal:not(.show)');
     };
     const doc = document.documentElement;
     const result = { hscroll: [], overflow: [], target: [], stuck: [] };

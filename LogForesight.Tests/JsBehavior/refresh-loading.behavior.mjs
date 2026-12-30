@@ -301,8 +301,8 @@ const cases = {
     },
     // 批次端點回的主機列沒有「未回報」與 PRTG 提示（只有清單查詢才算）：就地換列時要留住
     async hostsBatchOwnersKeepsSilentMark() {
-        const host = { hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: [], ownerUserIds: [], isSilent: true, prtgHint: 'down' };
-        const env = hostsPage({ items: [host], saved: [{ ...host, ownerNames: ['Bob'], ownerUserIds: [2], isSilent: false, prtgHint: null }] });
+        const host = { hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: [], ownerUserIds: [], isSilent: true, prtgHint: 'down', prtgHintStale: true };
+        const env = hostsPage({ items: [host], saved: [{ ...host, ownerNames: ['Bob'], ownerUserIds: [2], isSilent: false, prtgHint: null, prtgHintStale: false }] });
         await env.ready;
         assert(env.cell('最近回報').classList.contains('lf-text-alert'), '前置：未回報要標紅');
         press(env, 'btn-select-all-matching');
@@ -315,6 +315,7 @@ const cases = {
         assert.equal(env.cell('負責人').textContent, 'Bob');
         assert(env.cell('最近回報').classList.contains('lf-text-alert'), '指派負責人不會讓主機變成有回報');
         assert(env.cell('主機').textContent.includes('PRTG'), `PRTG 提示要留著：${env.cell('主機').textContent}`);
+        assert(env.cell('主機').textContent.includes('（鏡像過期）'), `鏡像過期的標記要留著：${env.cell('主機').textContent}`);
     },
     async permissionSelectAllWorksAfterFailedQuery() {
         let failing = false;

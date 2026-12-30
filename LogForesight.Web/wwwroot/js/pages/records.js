@@ -942,11 +942,15 @@ const ISSUE_HOSTS_PAGE_SIZE = 20;
  * 篩選條件在展開當下讀一次（filterQuery），換頁與重試沿用——表單之後被改但沒送出時，同一列的各頁仍是同一組條件。
  */
 async function renderIssueOccurrences(cell, group, page = 1, filterQuery = buildQueryString(collectFilters(), 1)) {
-    cell.replaceChildren(issueEvidenceLine(group));
-    const wrap = document.createElement('div');
-    wrap.className = 'py-2';
-    renderLoading(wrap, 3);
-    cell.appendChild(wrap);
+    // 換頁時沿用同一個容器：清單留在原位等新的一頁，展開區不會先縮再撐開
+    let wrap = cell.lastElementChild;
+    if (!wrap?.matches('[data-issue-hosts]')) {
+        wrap = document.createElement('div');
+        wrap.className = 'py-2';
+        wrap.dataset.issueHosts = '';
+        cell.replaceChildren(issueEvidenceLine(group), wrap);
+    }
+    renderLoading(wrap, 3, { refresh: true });
 
     const params = new URLSearchParams(filterQuery);
     ['view', 'sort', 'dir', 'page'].forEach(key => params.delete(key));
