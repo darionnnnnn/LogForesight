@@ -508,10 +508,10 @@ form.addEventListener('submit', async event => {
                 const revoke = [...grantedBefore].filter(id => !selected.has(id));
                 if (grant.length > 0 || revoke.length > 0) {
                     try {
-                        await api.put(`/api/admin/access/${saved.groupId}`, { grant, revoke });
-                    } catch {
+                        await api.put(`/api/admin/access/${saved.groupId}`, { grant, revoke }, { silent: true });
+                    } catch (error) {
                         toast(
-                            `群組「${saved.groupName}」已儲存，但設定可檢視的主機群組時發生錯誤，請至「授權矩陣」頁籤手動設定。`,
+                            `群組「${saved.groupName}」已儲存，但可檢視的主機群組沒有設定成功：${error.message}請至「授權矩陣」頁籤手動設定。`,
                             'warning', 8000);
                         if (sameOpening()) modal.hide();
                         await guardLoad(groupLoadContainers(), load);

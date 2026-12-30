@@ -30,6 +30,7 @@ import {
 import { metaLine, roleText, disclosure, fact, statusNote } from '../core/elements.js';
 import { formatDate, formatDateTime, statusBadge, workOrderClosedReasonText, originBadge, hostCountText, scopeCountText } from '../core/format.js';
 import { openWorkOrderReplyModal, toastReplyResult, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, hostsPhrase, caseIdsDraftKey } from './issue-status-reply.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { copyText } from '../core/clipboard.js';
 import { registerAiPage } from '../core/ai-assistant.js';
@@ -196,11 +197,15 @@ async function openSelectHandlerModal({ title, submitText, currentHandlerId, onS
             return;
         }
         const handlerId = Number(selectedVal);
-        const restore = withBusy(submitBtn, '處理中…');
+        const restore = withBusy(submitBtn, '處理中…', modal.element);
+        const sameOpening = holdOpening(modal.element);
         try {
-            const closeModal = () => modal?.close();
-            await onSubmit(handlerId, closeModal, { notifyNow: showNotifyNow && notifyNowCheck.checked });
-        } catch {
+            const closeModal = () => { if (sameOpening()) modal.close(); };
+            await onSubmit(handlerId, closeModal, { notifyNow: showNotifyNow && notifyNowCheck.checked, sameOpening });
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `交辦單 #${workOrderId} ${title}`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });
@@ -590,7 +595,8 @@ async function buildAdminCloseModal() {
             return;
         }
 
-        const restore = withBusy(submitBtn, '處理中…');
+        const restore = withBusy(submitBtn, '處理中…', modal.element);
+        const sameOpening = holdOpening(modal.element);
         try {
             const res = await api.post(`/api/work-orders/${workOrderId}/admin-close`, {
                 status: statusSelect.value,
@@ -598,11 +604,14 @@ async function buildAdminCloseModal() {
                 blockRedispatch: isNoFixClosure(statusSelect.value) && blockInput.checked,
                 // 範圍＝全部進行中時不帶案件清單（整張單結案）；其餘只結案這些案件
                 ...(scope.caseIds ? { caseIds: scope.caseIds } : {})
-            });
-            modal.close();
+            }, { silent: true });
+            if (sameOpening()) modal.close();
             toast(`已代為結案 ${res.closedCases === scope.count ? scope.text : `${res.closedCases} 件`}`, 'success');
             await reloadAll();
-        } catch {
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `交辦單 #${workOrderId} 代為結案`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });
@@ -786,8 +795,9 @@ function renderActions(detail, user) {
             currentHandlerId: detail.handlerId,
             showNotifyNow: true,
             hostIds: [...new Set(loadedMemberHosts.values())],
-            onSubmit: async (handlerId, closeModal, { notifyNow }) => {
-                const res = await api.post(`/api/work-orders/${workOrderId}/reassign`, { handlerId, notifyNow });
+            onSubmit: async (handlerId, closeModal, { notifyNow, sameOpening }) => {
+                const res = await api.post(`/api/work-orders/${workOrderId}/reassign`, { handlerId, notifyNow }, { silent: true });
+                const stayed = sameOpening();   // 要在關閉之前問
                 closeModal();
                 const noEmailNote = res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : '';
                 if (res.mergedIntoExisting) {
@@ -800,7 +810,8 @@ function renderActions(detail, user) {
                         toast(`${item.handlerName} 沒有處理權限（${item.hostCount} 件）`, 'warning');
                     }
                 }
-                if (res.targetWorkOrderId !== workOrderId) {
+                // 視窗已經關掉就不換頁：後來開的視窗可能正填到一半
+                if (res.targetWorkOrderId !== workOrderId && stayed) {
                     location.href = appUrl('/work-orders/' + res.targetWorkOrderId);
                 } else {
                     await reloadAll();
@@ -1199,7 +1210,7 @@ memberSplitBtn.addEventListener('click', () => {
         hostIds: [...new Set([...selectedCaseIds.values()].map(item => item.hostId).filter(id => id != null))],
         onSubmit: async (handlerId, closeModal) => {
             const caseIds = [...selectedCaseIds.keys()];
-            const res = await api.post(`/api/work-orders/${workOrderId}/split`, { caseIds, handlerId });
+            const res = await api.post(`/api/work-orders/${workOrderId}/split`, { caseIds, handlerId }, { silent: true });
             closeModal();
             toast(`已拆出 ${res.movedCases} 件到單號 #${res.targetWorkOrderId}${res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : ''}`, 'success');
             if (res.assigneeCannotHandle && res.assigneeCannotHandle.length > 0) {

@@ -176,7 +176,7 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
     if (missing) { flagMissingField(...missing); return; }
 
     const testButton = document.getElementById('sentinel-test-connection');
-    const restore = withBusy(testButton, '測試中');
+    const restore = withBusy(testButton, '測試中', document.getElementById('sentinel-modal'));
     resultEl.replaceChildren();
 
     try {

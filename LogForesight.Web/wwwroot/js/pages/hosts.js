@@ -138,7 +138,9 @@ function fillSentinelOptions() {
             option.textContent = name;
             el.appendChild(option);
         }
-        el.value = current;
+        // 主機身上掛的值可能已不在清單裡（Sentinel 被刪除）：重建時照樣保留，否則下拉變空白、一存就失去歸屬
+        if (el.id === 'host-netiq') setSentinel(current);
+        else el.value = current;
     }
 
     // 有無 Sentinel 都要處理（docs/archive/FEEDBACK-10-PLAN.md §4）：原本只在「沒有」時寫入提示，

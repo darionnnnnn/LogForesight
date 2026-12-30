@@ -19,6 +19,7 @@ import {
     loadPageSize, PAGE_SIZE_OPTIONS, showDetailModal, button, searchableUserSelect, candidatesToUserOptions, guardLoad,
     headerWithHelp, icon, bindPastDateCheck, linkButton
 } from '../core/ui.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { statusNote, roleText, filterDisclosure, disclosure, metaLine, fact } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { HIDE_GUIDE_COLUMNS, HIDE_GUIDE_ROWS, HIDE_GUIDE_LEAD } from '../core/hide-guide.js';
@@ -1590,7 +1591,8 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
         }
 
         const filters = collectFilters();
-        const restore = withBusy(submit, '套用中');
+        const restore = withBusy(submit, '套用中', modal.element);
+        const sameOpening = holdOpening(modal.element);
         try {
             const result = await api.post('/api/handling/issue-cases/bulk-close', {
                 source: group.source,
@@ -1600,7 +1602,7 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
                 status: statusSelect.value,
                 note: noteInput.value.trim(),
                 autoApply: autoApplyInput.checked
-            });
+            }, { silent: true });
 
             toast(`已標記 ${formatNumber(result.updatedHostCount)} 台主機、共 ${formatNumber(result.updatedDayCount)} 天` +
                   (result.skippedHostCount > 0 ? `；${formatNumber(result.skippedHostCount)} 台略過` : '') +
@@ -1610,12 +1612,15 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
                 toast('若要根治誤報，請至「規則維護」調整對應規則的門檻或條件。', 'info', 8000);
             }
 
-            modal.close();
+            if (sameOpening()) modal.close();
             // 影響範圍的追溯出口（體檢 X6）：批次寫入沒有復原機制，至少要查得到影響了哪些。
             // 導向依問題視角並鎖定同一個問題與期間，剛寫入的結論就在那裡逐台可查
             showBulkCloseTraceLink(result);
             search();
-        } catch {
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `『${group.issueLabel}』的統一標記`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });
@@ -2256,10 +2261,11 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         }
 
         const payload = buildWorkOrderPayload(1);
-        const restore = withBusy(submitBtn, '建立中');
+        const restore = withBusy(submitBtn, '建立中', modal.element);
+        const sameOpening = holdOpening(modal.element);
 
         try {
-            const result = await api.post('/api/work-orders', payload);
+            const result = await api.post('/api/work-orders', payload, { silent: true });
 
             const orders = result.orders || [];
             const createdCount = orders.filter(o => o.createdOrder).length;
@@ -2316,10 +2322,12 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
                 toast(`${result.assigneeNoAccessTotal} 台不在對方的檢視範圍（對方仍可經由交辦看到被交辦的問題）`, 'warning');
             }
 
-            modal.close();
+            if (sameOpening()) modal.close();
             search();
-        } catch {
-            // 錯誤訊息已由 api.js 顯示
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `『${group.issueLabel}』的交辦單`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });

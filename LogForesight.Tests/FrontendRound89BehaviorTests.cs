@@ -40,6 +40,7 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("editSendsOnlyWhatChanged")]
     [InlineData("listsGoInTheSameRequestAsTheFields")]
     [InlineData("sentinelMissingFromOptionsIsKept")]
+    [InlineData("lateSentinelListKeepsTheHostsValueAfterReload")]
     [InlineData("groupAndOwnerMissingFromOptionsAreKept")]
     [InlineData("conflictKeepsInputAndReloadShowsLatest")]
     [InlineData("rejectedNewOwnerKeepsInput")]

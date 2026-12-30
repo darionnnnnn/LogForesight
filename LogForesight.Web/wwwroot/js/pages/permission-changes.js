@@ -1086,9 +1086,7 @@ confirmForm.addEventListener('submit', async event => {
         return;
     } finally {
         sameOpening.done();
-        restore();   // 下一筆用的是同一顆按鈕；等清單重載完才還原，會蓋掉下一筆已換上的文字
-        // 途中改開了別筆：還原回來的是上一筆的文字
-        if (!sameOpening() && pendingConfirm) submit.textContent = confirmText(pendingConfirm.targetStatus);
+        restore();
     }
 
     selectedChanges.delete(change.changeId);
@@ -1097,8 +1095,6 @@ confirmForm.addEventListener('submit', async event => {
     if (sameOpening()) modal.hide();
     await reload();
 });
-
-const confirmText = status => (status === 'authorized' ? '確認為授權操作' : '標記可疑');
 
 /**
  * 批次確認 modal 預覽：依類別與主機分組摘要，資料來自 selectedChanges 勾選當下已有的列物件，不重打 API。
@@ -1181,6 +1177,13 @@ function openBatchConfirmModal(targetStatus) {
     batchConfirmModal.show();
 }
 
+/** 通知裡的略過明細：最多列 10 筆，其餘只寫筆數 */
+function skippedText(skipped) {
+    const shown = skipped.slice(0, 10).map(item => `${item.hostName || '（未指定主機）'}（${item.reason}）`);
+    const rest = skipped.length - shown.length;
+    return shown.join('、') + (rest > 0 ? `，另有 ${rest} 筆` : '');
+}
+
 /**
  * 顯示批次處理中被略過的項目與原因。
  */
@@ -1235,8 +1238,14 @@ if (batchConfirmForm) {
             }, { silent: true });
 
             if (result.skipped && result.skipped.length > 0) {
-                toast(`已處理 ${result.updatedCount} 筆權限異動，略過 ${result.skipped.length} 筆`, 'warning');
-                showSkippedModal(result);
+                const summary = `已處理 ${result.updatedCount} 筆權限異動，略過 ${result.skipped.length} 筆`;
+                if (sameOpening()) {
+                    toast(summary, 'warning');
+                    showSkippedModal(result);
+                } else {
+                    // 使用者已經離開：不疊開清單視窗，略過哪些寫在通知裡
+                    toast(`${summary}：${skippedText(result.skipped)}`, 'warning', 0);
+                }
             } else {
                 toast(`已處理 ${result.updatedCount} 筆權限異動`, 'success');
             }

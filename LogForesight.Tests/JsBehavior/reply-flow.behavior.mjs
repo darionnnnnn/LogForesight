@@ -6,6 +6,7 @@
  * work-order-detail.js／badges.js／list-update-notice.js 切出函式執行，只替換 DOM 與 API 邊界。
  * 我的交辦列上「回覆」的入口案例在 handler-reply-carry.behavior.mjs（那裡已有 handler-detail.js 的切函式環境）。
  */
+import { apiError } from './sending-guard.mjs';
 import assert from 'node:assert/strict';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton } from './load-elements.mjs';
@@ -42,6 +43,27 @@ const cases = {
         // 沒有「送出並回覆下一張」時，頁尾只有關閉與送出
         const plain = openReply(loadReplyModule());
         assert.deepEqual(plain.entry.footer.children.filter(n => n.tagName === 'BUTTON').map(n => n.textContent.replace(/\s+/g, '')), ['關閉', '送出']);
+    },
+
+    async sendingClosesWithoutAskingAndNamesFailure() {
+        const loaded = loadReplyModule();
+        let reject, rejected = 0;
+        const m = openReply(loaded, {
+            title: '回覆交辦單 #7',
+            submit: () => new Promise((_, r) => { reject = r; }),
+            onRejected: () => { rejected++; return '這張單已結案。'; }
+        });
+        m.pick('in_progress');
+        const sending = m.send();
+        assert.equal(loaded.env.guard.escape(m.entry.element), false);
+        reject(apiError('被拒。', 400));
+        await sending;
+        assert.equal(rejected, 1, '清單照樣要更新');
+        assert.equal(loaded.env.toasts.length, 1, JSON.stringify(loaded.env.toasts));
+        const [toast] = loaded.env.toasts;
+        assert.ok(toast.message.includes('回覆交辦單 #7') && toast.message.includes('這張單已結案'), toast.message);
+        assert.equal(toast.delay, 0);
+        assert.equal(loaded.env.closed, 0);
     },
 
     async noConclusionDisablesSubmit() {

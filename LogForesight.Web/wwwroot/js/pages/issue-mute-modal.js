@@ -12,6 +12,7 @@
 
 import { api, getCurrentUser, hasCapability, getDisplaySettings } from '../core/api.js';
 import { toast, withBusy, showDetailModal, button } from '../core/ui.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { statusNote } from '../core/elements.js';
 import { mailNotifyText } from '../core/mail-notify.js';
 import { exclusive } from '../core/async-guards.js';
@@ -302,17 +303,17 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
             }
         }
 
-        const restore = withBusy(submitBtn, '送出中');
+        const restore = withBusy(submitBtn, '送出中', modal.element);
+        const sameOpening = holdOpening(modal.element);
         try {
             const result = await api.put(
                 `/api/admin/issue-owners/${encodeURIComponent(source)}/${eventId}/mute`,
-                { days, until: null, reason, existingOrders: existingOrdersValue });
+                { days, until: null, reason, existingOrders: existingOrdersValue }, { silent: true });
 
             const outcome = result?.muteCloseOutcome;
             if (outcome?.failedWorkOrderId != null) {
                 toast(`已靜音，${outcome.succeeded?.length ?? 0} 張交辦單已結案；#${outcome.failedWorkOrderId} 失敗，另有 ${outcome.notProcessed?.length ?? 0} 張未處理。失敗的單可能已部分更新，請先核對再重試。${outcome.failureMessage ?? ''}`, 'warning');
                 onApplied?.();
-                restore();
                 return;
             }
 
@@ -321,10 +322,13 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
                 : '';
             toast(`已靜音『${issueLabel}』至 ${muteEndDate(days)}${closedSuffix}`, 'success');
 
-            modal?.close();
+            if (sameOpening()) modal.close();
             onApplied?.();
-        } catch {
-            // 錯誤訊息已由 api.js 出 toast；modal 不關，讓使用者改完再送一次
+        } catch (error) {
+            // modal 不關，讓使用者改完再送一次
+            reportSaveFailure(error, sameOpening, `『${issueLabel}』的靜音`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });

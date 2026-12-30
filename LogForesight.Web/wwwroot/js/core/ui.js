@@ -2181,6 +2181,7 @@ export function kpiStrip(groups, { singleRow = false } = {}) {
 /**
  * 送出中的按鈕狀態：disable 防連點（§8.6-6）。寬度維持不變，旁邊的東西不會跟著跳：
  * 忙碌文字放不下時畫面上只留轉圈，文字仍在（報讀得到）。
+ * 還原只換回自己放的忙碌內容：等待中別處已經改寫按鈕（視窗改開別的動作），寫什麼就留什麼。
  * holder：按鈕所在的視窗，等待中也可以關掉時才傳。停用的按鈕留不住焦點，掉到頁面上的話按 Esc 沒有反應，所以先放在視窗本身。
  */
 export function withBusy(button, busyText, holder = null) {
@@ -2192,6 +2193,7 @@ export function withBusy(button, busyText, holder = null) {
     const original = Array.from(button.childNodes);
     button.disabled = true;
     if (hadFocus) holder?.focus({ preventScroll: true });
+    let busy = null;
     if (busyText) {
         // DOM 組裝：busyText 走文字節點，不當 HTML 解析
         const spinner = document.createElement('span');
@@ -2201,6 +2203,7 @@ export function withBusy(button, busyText, holder = null) {
         const width = button.getBoundingClientRect?.().width;
         if (width) button.style.setProperty('--lf-busy-width', `${width}px`);
         button.replaceChildren(spinner, label);
+        busy = spinner;
         if (width && button.getBoundingClientRect().width > width + 1) {
             spinner.classList.remove('me-2');
             label.className = 'visually-hidden';
@@ -2209,7 +2212,7 @@ export function withBusy(button, busyText, holder = null) {
     return () => {
         button.disabled = false;
         delete button.dataset.lfBusy;
-        if (busyText) {
+        if (busy && Array.from(button.childNodes).includes(busy)) {
             button.replaceChildren(...original);
         }
         // 使用者沒有移到別處就把焦點還給它，否則在視窗裡按 Esc 沒有反應。

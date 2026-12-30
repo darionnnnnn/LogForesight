@@ -141,37 +141,55 @@ public class ModalGuardUiTests
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
+    /// <summary>掃到了但按鈕不在視窗裡的 <c>withBusy</c>：鍵是（檔名, 去空白的整行）。</summary>
+    private static readonly Dictionary<(string File, string Line), string> BusyOutsideModal = new()
+    {
+        [("record-detail.js", "const restore = withBusy(trigger, '載入中');")] = "按鈕在頁面上，視窗是讀到資料之後才開",
+    };
+
     /// <summary>送出鈕停用後焦點會掉到頁面、Esc 沒有反應；<c>withBusy</c> 要帶視窗讓焦點留在裡面。</summary>
     [Fact]
     public void 視窗送出中的忙碌按鈕要帶視窗()
     {
+        // 共用模組只有自己開動態視窗的才看得出按鈕在不在視窗裡；ui.js 是 withBusy 與 showDetailModal 本身
+        var modules = PageModules().Concat(Directory.GetFiles(Path.Combine(WebRoot(), "wwwroot", "js", "core"), "*.js")
+            .Where(p => Path.GetFileName(p) != "ui.js")
+            .Select(p => (Path.GetFileName(p), File.ReadAllText(p).ReplaceLineEndings("\n").Split('\n'))));
+
         var problems = new List<string>();
         var checkedCalls = 0;
-        foreach (var (file, lines) in PageModules())
+        foreach (var (file, lines) in modules)
         {
             for (var i = 0; i < lines.Length; i++)
             {
-                if (!lines[i].Contains("holdOpening(") || lines[i].TrimStart().StartsWith("import ")) continue;
+                if (lines[i].TrimStart().StartsWith("import ") || lines[i].TrimStart().StartsWith("*")) continue;
+                // 視窗內容由別的函式畫時，那個函式以參數收下視窗控制代碼
+                var takesModal = Regex.IsMatch(lines[i], @"^(async )?function \w+\([^)]*\bmodal\b");
+                if (!takesModal && !lines[i].Contains("holdOpening(") && !lines[i].Contains("showDetailModal(")) continue;
 
-                // 同一個函式＝上下縮排不小於這一行的連續範圍
-                var indent = Indent(lines[i]);
+                // 同一個函式＝上下縮排不小於這一行的連續範圍（函式宣告行則取它的下一行）
+                var at = takesModal ? i + 1 : i;
+                var indent = Indent(lines[at]);
                 bool Inside(string l) => l.Trim().Length == 0 || Indent(l) >= indent;
-                var from = i;
+                var from = at;
                 while (from > 0 && Inside(lines[from - 1])) from--;
-                var to = i;
+                var to = at;
                 while (to < lines.Length - 1 && Inside(lines[to + 1])) to++;
+                if (indent == 0) continue;
 
                 var body = string.Join('\n', lines[from..(to + 1)]);
                 foreach (Match call in Regex.Matches(body, @"\bwithBusy\("))
                 {
+                    var row = from + body[..call.Index].Count(c => c == '\n');
+                    if (BusyOutsideModal.ContainsKey((file, lines[row].Trim()))) continue;
                     checkedCalls++;
                     if (ArgumentCount(body, call.Index + call.Length) < 3)
-                        problems.Add($"{file}:{from + 1 + body[..call.Index].Count(c => c == '\n')}");
+                        problems.Add($"{file}:{row + 1}");
                 }
             }
         }
 
-        Assert.True(checkedCalls >= 15, $"只掃到 {checkedCalls} 個 withBusy，掃描可能失準");
+        Assert.True(checkedCalls >= 25, $"只掃到 {checkedCalls} 個 withBusy，掃描可能失準");
         Assert.True(problems.Count == 0, "withBusy 少了第三個參數：" + string.Join("、", problems.Distinct()));
     }
 

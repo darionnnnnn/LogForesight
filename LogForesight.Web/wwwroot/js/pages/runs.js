@@ -2398,6 +2398,16 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         return;
     }
 
+    // 還沒送出：等待中關掉要照常詢問，回來後視窗已經不是這一次就不再往下做
+    const runNowElement = document.getElementById('run-now-modal');
+    const opened = holdOpening(runNowElement);
+    opened.done();
+    const abandoned = () => {
+        if (opened()) return false;
+        toast('沒有立即執行：還沒送出，視窗就關掉了', 'warning', 0);
+        return true;
+    };
+
     // 按送出之前再取一次起訖日：天數剛改完、預覽還在延遲中，畫面上的可能是舊的。讀不到就不送出（原因寫在預覽列）
     let range = [];
     if (rerunMode !== 'None') {
@@ -2408,7 +2418,7 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         } finally {
             restorePreview();
         }
-        if (range === null) return;
+        if (abandoned() || range === null) return;
     }
 
     if (rerunMode === 'UnhandledAndAssigned' || rerunMode === 'All') {
@@ -2458,8 +2468,8 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         }
     }
 
+    if (abandoned()) return;
     const submitButton = document.getElementById('run-now-submit');
-    const runNowElement = document.getElementById('run-now-modal');
     const restore = withBusy(submitButton, '送出中', runNowElement);
     const sameOpening = holdOpening(runNowElement);
     try {

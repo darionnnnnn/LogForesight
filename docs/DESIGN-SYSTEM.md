@@ -177,7 +177,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   - 列印沒有過程：`@media print` 關掉全部動畫與轉場，途中按列印也印得完整。
   - 載入：骨架與轉圈（`renderLoading`／`renderSpinner`）等 `--lf-motion-wait` 0.3 秒才現身，回得快就看不到；經過骨架換上的內容淡入一次，輪詢重畫不動。檢視頁裡等資料的格子留空並掛 `lf-pending`，「載入中…」由樣式表補上，頁面與模組不自行寫這幾個字（`FrontendConsistencyUiTests` 守門）。
   - 重查：第一次載入才出骨架；同一份清單換條件時呼叫端寫 `renderLoading(容器, 列數, { refresh: true })`，舊內容留著、標成忙碌（`inert`、`aria-busy`），0.3 秒後淡化（`.lf-refreshing`），容器內容一換掉就由共用層解除並淡入。會一起變的內容超出容器時以 `busy` 指定停用範圍（報表總覽是整個視角）。換成另一個人、另一台主機的頁面不寫 `refresh`（`RefreshLoadingBehaviorTests` 以檔案清單守門）。解除時焦點落在頁面最上層（原本聚焦的列內按鈕、頁碼已換掉）就放到清單容器、不捲動；焦點還在正要關掉的視窗裡，等視窗關完、開啟者拿回焦點之後仍落在最上層才放到清單。
-  - 忙碌中的按鈕（`withBusy`）維持原寬度，忙碌文字放不下時只留轉圈，文字仍給報讀軟體。
+  - 忙碌中的按鈕（`withBusy`）維持原寬度，忙碌文字放不下時只留轉圈，文字仍給報讀軟體。還原時只換回它自己放的忙碌內容，等待中被改寫過的按鈕文字保留。
   - 捲到定點用 `scrollToElement`／`scrollToTop`，指出剛定位到或剛被改動的那一塊用 `flash`；頁面不自行寫平滑捲動。
   - 減少動態：全站規則關掉轉場、動畫一格到底，捲動出口改為直接到位，功能與版面不變。轉場不可只縮短：每個樣式變化會多停一格，看起來是閃一下。
 - **下拉選項**：`select option／optgroup` 明確指定 `--lf-text` 與 `--lf-card-bg`、`select` 宣告 `color-scheme: light`——選項背景透明時 Windows 版 Chrome 部分寬下拉的選項文字畫不出來（`FrontendConsistencyUiTests` 守門）。
@@ -274,11 +274,12 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
   送出中（`holdOpening` 到 `done()` 之間）關閉不詢問、直接關，結果由通知告訴使用者；回應回來後照舊詢問。
-- 靜態視窗的送出要認得是哪一次開啟：送出前呼叫 `core/modal-guard.js` `holdOpening(視窗)` 取得 `same`，回應回來後（成功、失敗、斷線）呼叫 `same.done()`。
+- 視窗的送出（靜態視窗與 `showDetailModal` 開的都是）要認得是哪一次開啟：送出前呼叫 `core/modal-guard.js` `holdOpening(視窗)` 取得 `same`，回應回來後（成功、失敗、斷線）呼叫 `same.done()`。
   要關視窗、把訊息寫進視窗、清掉「改過」之前先問 `same()`；視窗已經關掉或改開別的，就只更新清單與發通知，不改視窗內容、不換頁、不跳確認框。
-  回應之後才用到的值（目前這一筆、勾選、開啟時的原值）送出前先存成區域變數。只想記住是哪一次開啟、沒有送出時，取得後立刻 `done()`。
+  回應之後才用到的值（目前這一筆、勾選、開啟時的原值）送出前先存成區域變數。只想記住是哪一次開啟、沒有送出時，取得後立刻 `done()`；
+  送出前還要先查詢的也是這樣，每次查詢回來 `same()` 不成立就不送出，並以不自動消失的通知說明沒有送。
   `withBusy` 一律把視窗傳給第三個參數。掃描守門：`ModalGuardUiTests`。
-- 視窗裡的送出通知：成功一律寫出是哪一筆；失敗走 `reportSaveFailure(錯誤, same, 名稱)`（請求帶 `silent: true`，沒有填表單的動作加 `{ form: false }`）。
+- 視窗裡的送出通知：成功一律寫出是哪一筆；失敗走 `reportSaveFailure(錯誤, same, 名稱)`（請求帶 `silent: true`，沒有填表單、或內容另有草稿保留的動作加 `{ form: false }`）。
   已經不是同一次開啟時，失敗通知寫出是哪一筆而且不自動消失（`toast` 的顯示時間給 0）。
 - 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。
   疊在另一個視窗上的視窗（例：確認框）開好之後，焦點不在裡面就放進去一次（同在 `core/layout.js`）：下層的焦點鎖會把焦點拉回下層的關閉鈕，Esc 與 Enter 就打到下層。

@@ -940,7 +940,7 @@ async function runDiskPreview(event) {
     const requestBody = { fromDate: dateText(from), throughDate: dateText(through), offset, limit, rule: collectRule() };
     const fingerprint = JSON.stringify(requestBody);
     const requestId = diskPreviewGuard.next();
-    const restore = withBusy(document.getElementById('rule-disk-preview-run'), '試算中');
+    const restore = withBusy(document.getElementById('rule-disk-preview-run'), '試算中', ruleModalElement);
     diskPreviewHasResult = false;
     diskPreviewSummary.textContent = '正在計算未儲存草稿…';
     diskPreviewResults.replaceChildren();
@@ -1098,7 +1098,7 @@ document.getElementById('rule-validate').addEventListener('click', async () => {
     const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     // 驗證要打後端，慢的時候可以連點送出多次請求（同檔其他長時間動作都有 withBusy，這裡原本漏了）
-    const restore = withBusy(document.getElementById('rule-validate'), '驗證中');
+    const restore = withBusy(document.getElementById('rule-validate'), '驗證中', ruleModalElement);
     try {
         const result = await api.post('/api/rules/validate', collectRule());
         showValidation(result);
@@ -1161,7 +1161,7 @@ document.getElementById('rule-trial-run')?.addEventListener('click', async () =>
     const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     const seq = ruleTrialGuard.next();
-    const restore = withBusy(document.getElementById('rule-trial-run'), '試算中');
+    const restore = withBusy(document.getElementById('rule-trial-run'), '試算中', ruleModalElement);
     try {
         const result = await api.post('/api/rules/trial', collectRule());
         if (!ruleTrialGuard.isCurrent(seq)) return;   // 慢的舊回應不得蓋掉較新的試算
@@ -1622,7 +1622,7 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
     } finally {
         sameOpening.done();
         restore();
-        // restore() 放回的是送出當時的字，等待中視窗可能已換範圍或換規則，依現在的內容重算。
+        // 被舊筆擋下時清單換過了，依現在的內容重算提示與按鈕字。
         // 建立成功、視窗正在收起時不算，否則淡出中會閃出剛建立的那一筆
         if (!closedOnSuccess || suppressElement.classList.contains('show')) updateExistingSuppression();
     }

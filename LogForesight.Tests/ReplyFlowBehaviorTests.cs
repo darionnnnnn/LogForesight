@@ -22,6 +22,7 @@ public class ReplyFlowBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("sendingClosesWithoutAskingAndNamesFailure")]
     [InlineData("submitButtonsLiveInFooterBesideClose")]
     [InlineData("noConclusionDisablesSubmit")]
     [InlineData("observingDefaultsToSevenDaysWithQuickButtons")]

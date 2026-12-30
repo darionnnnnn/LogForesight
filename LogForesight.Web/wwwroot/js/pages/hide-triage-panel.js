@@ -8,6 +8,7 @@
 
 import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import { toast, withBusy, showDetailModal, button, searchableHostSelect } from '../core/ui.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { statusNote, roleText } from '../core/elements.js';
 import { exclusive, createSeqGuard } from '../core/async-guards.js';
 import {
@@ -358,19 +359,30 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
             return;
         }
         const plan = currentPlan();
-        const restore = withBusy(submitBtn, '套用中');
-        if (plan.mechanism === 'suppression') {
-            await applySuppression(plan.requests[0], restore);
-            return;
+        const restore = withBusy(submitBtn, '套用中', modal.element);
+        const sameOpening = holdOpening(modal.element);
+        try {
+            if (plan.mechanism === 'suppression') await applySuppression(plan.requests[0], sameOpening, restore);
+            else await applyPlan(plan, sameOpening);
+        } finally {
+            sameOpening.done();
+            restore();
         }
+    });
+
+    const failureLabel = `『${issueLabel}』的不再顯示設定`;
+
+    async function applyPlan(plan, sameOpening) {
         const outcome = await applyTriage(plan, api);
         if (outcome.failed) {
-            // 錯誤訊息已由 api.js 出 toast；做到一半的要誠實說，已完成的步驟不回滾
-            if (outcome.done > 0) {
-                toast(`已完成 ${outcome.done} 步，第 ${outcome.done + 1} 步失敗：已完成的設定仍然有效，請核對後再處理剩下的。`, 'warning');
-                onApplied?.();
+            if (outcome.done === 0) {
+                reportSaveFailure(outcome.error, sameOpening, failureLabel);
+                return;
             }
-            restore();
+            // 做到一半的要誠實說，已完成的步驟不回滾
+            toast(`${failureLabel}已完成 ${outcome.done} 步，第 ${outcome.done + 1} 步失敗：${outcome.error.message}已完成的設定仍然有效，請核對後再處理剩下的。`,
+                'warning', sameOpening() ? undefined : 0);
+            onApplied?.();
             return;
         }
         const closeOutcome = outcome.results[0]?.muteCloseOutcome;
@@ -379,24 +391,26 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         } else {
             toast(`已用「${TRIAGE_MECHANISM_NAMES[plan.mechanism]}」不再顯示『${issueLabel}』`, 'success');
         }
-        modal?.close();
+        if (sameOpening()) modal.close();
         onApplied?.();
-    });
+    }
 
     /** 抑制只有一個請求；同一範圍已經有一筆時寫在面板裡，什麼都沒改 */
-    async function applySuppression(request, restore) {
+    async function applySuppression(request, sameOpening, restore) {
         const version = answerVersion;
         let blocked;
         try {
             blocked = await submitSuppression(request.path, { ...request.body, replacesCreatedAt: replacing?.createdAt });
         } catch (error) {
-            toast(error.message, 'danger');
-            restore();
-            showExisting(replacing);   // restore() 放回的是送出當時的字，等待中改過答案就不是「取代」了
+            reportSaveFailure(error, sameOpening, failureLabel);
             return;
         }
         if (blocked !== null) {
-            restore();   // 先還原再改字，否則「取代」會被還原掉
+            if (!sameOpening()) {
+                toast(`沒有套用：${failureLabel}。${existingSuppressionText(blocked.old)}`, 'warning', 0);
+                return;
+            }
+            restore();   // 先還原，按鈕才按得下「取代」
             if (version === answerVersion) {
                 showExisting(blocked.old);
             } else {
@@ -406,7 +420,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
             return;
         }
         toast(`已用「${TRIAGE_MECHANISM_NAMES.suppression}」不再顯示『${issueLabel}』`, 'success');
-        modal?.close();
+        if (sameOpening()) modal.close();
         onApplied?.();
     }
 

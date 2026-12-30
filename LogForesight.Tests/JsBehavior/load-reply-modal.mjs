@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton, motion } from './load-elements.mjs';
+import { sendingGuard } from './sending-guard.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 export const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -82,6 +83,7 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         dom, toasts: [], posts: [], gets: [], cleared: 0, copied: [], drafts: {}, shown: [], closed: 0, fieldErrors: []
     };
     // 彈窗尚未接上文件：依 id 在已開的彈窗本體裡找（createPageSelection 的選取列靠 getElementById 定位）
+    env.guard = sendingGuard((message, type, delay) => env.toasts.push({ message, type, delay }));
     const baseGetById = document.getElementById;
     document.getElementById = id => env.shown.map(entry => byId(entry.body, id)).find(Boolean) ?? baseGetById(id);
 
@@ -135,6 +137,8 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         setFieldError: (input, message) => { env.fieldErrors.push(message); input.invalid = true; },
         clearFieldError: input => { input.invalid = false; },
         toast: (message, type) => env.toasts.push({ message, type }),
+        holdOpening: env.guard.holdOpening,
+        reportSaveFailure: env.guard.reportSaveFailure,
         withBusy,
         reveal: motion.reveal,
         showDetailModal: ({ title, body, actions = [] }) => {

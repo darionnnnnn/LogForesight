@@ -273,14 +273,16 @@ function reassignUrl(user) {
  * 回傳 'cancel'（不做）、'reassign'（做完後進批次改派）、'informed'（看過說明、先不處理）、
  * 'silent'（沒有單，或查不到摘要——例如沒有檢視交辦的能力：沿用儲存後的提示）。
  * 張數含暫停中的單；件數取處理人摘要的進行中件數（不含暫停單）。
+ * stillOpen 回 false（查詢期間視窗已經關掉）就不再跳確認框，由呼叫端放棄這次變更。
  */
-async function confirmBeforeAvailabilityChange(user, action) {
+async function confirmBeforeAvailabilityChange(user, action, stillOpen = () => true) {
     let summary = null;
     try {
         summary = await api.get(`/api/handlers/${user.userId}/work-orders/summary`, { silent: true });
     } catch {
         return 'silent';
     }
+    if (!stillOpen()) return 'cancel';
     const paused = Number(summary?.pausedWorkOrders) || 0;
     const orders = (Number(summary?.activeWorkOrders) || 0) + paused;
     if (orders <= 0) return 'silent';
@@ -492,24 +494,34 @@ form.addEventListener('submit', async event => {
         return;
     }
 
-    // 停用前先看名下進行中的交辦單（L12）：取消＝這次儲存不做
-    const availabilityChoice = editingUser?.active && !active
-        ? await confirmBeforeAvailabilityChange(editingUser, '停用')
-        : 'silent';
-    if (availabilityChoice === 'cancel') return;
+    // 要送出的內容在查詢之前取好：回應回來時畫面上可能已經是別人
+    const before = editingUser;
+    const displayName = document.getElementById('user-display-name').value.trim();
+    const email = document.getElementById('user-email').value.trim() || null;
+    const label = displayName || account;
 
     const restore = withBusy(saveButton, '儲存中', modalElement);
+    // 查詢期間還沒送出：關閉照常詢問，關掉就不送
+    const opened = holdOpening(modalElement);
+    opened.done();
+    // 停用前先看名下進行中的交辦單（L12）：取消＝這次儲存不做
+    const availabilityChoice = before?.active && !active
+        ? await confirmBeforeAvailabilityChange(before, '停用', opened)
+        : 'silent';
+    if (availabilityChoice === 'cancel' || !opened()) {
+        if (!opened()) toast(`沒有停用 ${label}：還沒送出，視窗就關掉了`, 'warning', 0);
+        restore();
+        return;
+    }
     const sameOpening = holdOpening(modalElement);
-    const before = editingUser;   // 回應回來時畫面上可能已經是別人
-    const label = document.getElementById('user-display-name').value.trim() || account;
 
     try {
         // 基本資料與群組同一個請求、同一個版本比對：任何一部分過期都整筆拒絕，不會出現「名稱存了、群組沒存」。
         // 新增沒有舊版本；silent：409 由下面的常駐訊息處理，不再另跳 toast
         const saved = await api.post('/api/admin/users', {
             account,
-            displayName: document.getElementById('user-display-name').value.trim(),
-            email: document.getElementById('user-email').value.trim() || null,
+            displayName,
+            email,
             active,
             groupIds: selectedGroupIds,
             version: before?.version ?? null,

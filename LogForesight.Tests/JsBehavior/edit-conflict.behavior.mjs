@@ -51,7 +51,23 @@ function loadGuard(toastStub) {
     const listeners = {};
     api.installModalGuard({ addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) });
     const fire = (type, target) => (listeners[type] ?? []).forEach(fn => fn({ type, target, preventDefault() { }, defaultPrevented: false }));
-    return { api, fire };
+    /** 改過欄位之後按 Esc：回傳有沒有被攔下來詢問 */
+    const escape = target => {
+        const emit = event => (listeners[event.type] ?? []).forEach(fn => fn(event));
+        const field = { type: 'text', closest: selector => (selector === '.modal' ? target : null) };
+        emit({ type: 'input', target: field });
+        const press = { type: 'keydown', key: 'Escape', eventPhase: 2, target: field };
+        emit(press);
+        let asked = false;
+        try {
+            emit({ type: 'hide.bs.modal', target, preventDefault: () => { asked = true; } });
+        } catch {
+            // 詢問列要真的 DOM 才畫得出來；這裡只需要知道有沒有攔
+        }
+        press.eventPhase = 0;   // 按鍵派發完了：之後的程式關閉不算使用者關的
+        return asked;
+    };
+    return { api, fire, escape };
 }
 
 function loadSuppressionPost(api, confirmAction) {
@@ -76,6 +92,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
             node.value = '';
             node.checked = false;
             node.disabled = false;
+            if (key === '#handling-panel') node.closest = () => dom.newElement('section');
             els.set(key, node);
         }
         return els.get(key);
@@ -88,8 +105,8 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
         createElement: tag => document.createElement(tag)
     };
     const spy = { calls: [], toasts: [], hides: 0, shows: 0, confirms: 0, guardCleared: [], scrolledTo: [] };
-    const respond = async (method, url, bodyArg) => {
-        spy.calls.push({ method, url, body: bodyArg });
+    const respond = async (method, url, bodyArg, options) => {
+        spy.calls.push({ method, url, body: bodyArg, options });
         const handler = apiHandlers[`${method} ${url}`];
         if (handler !== undefined) return typeof handler === 'function' ? handler(bodyArg) : handler;
         if (method === 'GET') return [];
@@ -106,8 +123,8 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
         scrollToElement: target => spy.scrolledTo.push(target),
         api: {
             get: (url) => respond('GET', url),
-            post: (url, bodyArg) => respond('POST', url, bodyArg),
-            put: (url, bodyArg) => respond('PUT', url, bodyArg)
+            post: (url, bodyArg, options) => respond('POST', url, bodyArg, options),
+            put: (url, bodyArg, options) => respond('PUT', url, bodyArg, options)
         },
         toast: (message, type, delay) => spy.toasts.push({ message, type, delay }),
         withBusy,
@@ -138,6 +155,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, ov
         hide() { spy.hides++; spy.hiddenIds.push(this.target?.id); if (this.target) guard.fire('hide.bs.modal', this.target); }
     };
     spy.closeByUser = id => guard.fire('hide.bs.modal', el(`#${id}`));
+    spy.escapeAsks = id => guard.escape(el(`#${id}`));
     Object.assign(stubs, overrides);
     // 建立抑制的送出與比對用 production 版本，接到同一份 api／確認框替身
     const suppression = loadSuppressionPost(stubs.api, stubs.confirmAction);
@@ -232,6 +250,7 @@ async function detailPage(old, answer) {
         return {};
     };
     window.addEventListener ??= () => { };
+    globalThis.IntersectionObserver ??= class { observe() { } };
     const page = loadPage('record-detail.js',
         'return { offerBatchSuppression, suppressCorrelationPattern, suppressVolumeAlert, use: d => { currentDetail = d; canMaintainRules = true; } };', {
             apiHandlers: {
@@ -616,6 +635,150 @@ const cases = {
 
         const sent = page.spy.calls.filter(c => c.url === '/api/permission-changes/confirm/batch').map(c => c.body.changeIds);
         assert.deepEqual(sent, [[1, 2], [1, 2]], '後開的視窗要送出它開啟當下勾選的那幾筆，不是空清單');
+    },
+
+    // ── 忙碌按鈕的還原 ───────────────────────────────────────────
+    async withBusyRestoresUntouchedContent() {
+        const btn = dom.newElement('button');
+        btn.replaceChildren('儲存');
+        const restore = withBusy(btn, '儲存中');
+        assert.equal(btn.textContent, '儲存中');
+        restore();
+        assert.equal(btn.textContent, '儲存');
+        assert.equal(btn.disabled, false);
+    },
+    async withBusyKeepsContentChangedWhileBusy() {
+        const btn = dom.newElement('button');
+        btn.replaceChildren('授權');
+        const restore = withBusy(btn, '處理中');
+        btn.textContent = '標記可疑';
+        restore();
+        assert.equal(btn.textContent, '標記可疑');
+        assert.equal(btn.disabled, false);
+        assert.equal(btn.dataset.lfBusy, undefined);
+    },
+
+    // 送出途中改開另一種批次動作：按鈕上寫的要是按下去會做的事
+    async permissionBatchReopenedWithOtherActionKeepsButtonText() {
+        const { page, sending, release } = await permissionBatchPending();
+        page.spy.closeByUser('batch-confirm-modal');
+        page.openBatchConfirmModal('suspicious');
+        release({ updatedCount: 2 });
+        await sending;
+        await settle();
+        assert.equal(page.el('#batch-confirm-submit').textContent, '標記可疑');
+    },
+
+    async permissionBatchSkippedAfterCloseIsToastNotModal() {
+        const { page, sending, release } = await permissionBatchPending();
+        page.spy.closeByUser('batch-confirm-modal');
+        const shows = page.spy.shows;
+        release({ updatedCount: 1, skipped: [{ hostName: '乙主機', reason: '已由他人確認' }] });
+        await sending;
+        await settle();
+        assert.equal(page.spy.shows, shows, '不得在使用者已經離開後再開略過清單');
+        const toast = page.spy.toasts.find(t => t.message.includes('乙主機'));
+        assert.ok(toast && toast.message.includes('已由他人確認'), JSON.stringify(page.spy.toasts));
+        assert.equal(toast.delay, 0);
+    },
+
+    async runNowReopenedWithOtherModeKeepsButtonText() {
+        for (const [first, then, expected] of [['None', 'All', '刪除並重新分析'], ['None', 'Unhandled', '刪除並重新分析'], ['Unhandled', 'None', '開始執行']]) {
+            const gate = deferred();
+            const { page, submit, mode } = await runNowPage({ 'POST /api/admin/schedule/run': () => gate.promise });
+            const button = page.el('#run-now-submit');
+            mode(first);
+            const sending = submit();
+            await settle();
+            page.spy.closeByUser('run-now-modal');
+            mode(then);
+            gate.resolve({ started: true, message: 'ok' });
+            await sending;
+            await settle();
+            assert.equal(button.textContent, expected, `${first} → ${then}`);
+        }
+    },
+
+    async runNowClosedWhileReadingRangeSendsNothing() {
+        const gate = deferred();
+        const { page, submit, mode } = await runNowPage({ 'GET /api/admin/schedule/run-preview?scope=all': () => gate.promise });
+        mode('All');
+        const sending = submit();
+        await settle();
+        assert.equal(page.spy.escapeAsks('run-now-modal'), true, '還沒送出：關閉要照常詢問');
+        page.spy.closeByUser('run-now-modal');
+        gate.resolve({});
+        await sending;
+        await settle();
+        assert.deepEqual(page.spy.calls.filter(c => c.method === 'POST'), []);
+        assert.equal(page.spy.confirms, 0, '不能跳出「確認重新分析」');
+        const toast = page.spy.toasts.find(t => t.message.includes('沒有立即執行'));
+        assert.ok(toast, JSON.stringify(page.spy.toasts));
+        assert.equal(toast.delay, 0);
+        assert.equal(page.el('#run-now-submit').disabled, false);
+    },
+
+    async userDisableClosedWhileCheckingOrdersSendsNothing() {
+        const gate = deferred();
+        let asked = 0;
+        const page = loadPage('users.js', 'return { openModal };', {
+            apiHandlers: { 'GET /api/admin/users': [user], 'GET /api/handlers/5/work-orders/summary': () => gate.promise },
+            overrides: { askWorkOrderChoice: async () => { asked++; return 'skip'; } }
+        });
+        await settle();
+        page.openModal(user);
+        page.el('#user-account').value = user.account;
+        page.el('#user-display-name').value = '原名';
+        page.el('#user-active').checked = false;
+        const sending = submit(page);
+        await settle();
+        assert.equal(page.el('#user-save').disabled, true, '查詢期間不能再按一次');
+        assert.equal(page.spy.escapeAsks('user-modal'), true, '還沒送出：關閉要照常詢問');
+        page.spy.closeByUser('user-modal');
+        gate.resolve({ activeWorkOrders: 2, activeMembers: 3 });
+        await sending;
+        await settle();
+        assert.deepEqual(page.spy.calls.filter(c => c.method === 'POST'), []);
+        assert.equal(asked, 0, '視窗已經關掉，不再問怎麼處理交辦單');
+        const toast = page.spy.toasts.find(t => t.message.includes('沒有停用 原名'));
+        assert.ok(toast, JSON.stringify(page.spy.toasts));
+        assert.equal(toast.delay, 0);
+        assert.equal(page.el('#user-save').disabled, false);
+    },
+
+    async userDisableCancelledRestoresButton() {
+        const page = loadPage('users.js', 'return { openModal };', {
+            apiHandlers: { 'GET /api/admin/users': [user], 'GET /api/handlers/5/work-orders/summary': { activeWorkOrders: 1, activeMembers: 1 } },
+            overrides: { askWorkOrderChoice: async () => 'cancel' }
+        });
+        await settle();
+        page.openModal(user);
+        page.el('#user-account').value = user.account;
+        page.el('#user-active').checked = false;
+        await submit(page);
+        await settle();
+        assert.deepEqual(page.spy.calls.filter(c => c.method === 'POST'), []);
+        assert.equal(page.el('#user-save').disabled, false);
+        assert.equal(page.spy.escapeAsks('user-modal'), true, '沒有送出：關閉仍要詢問');
+    },
+
+    async groupAccessFailureIsOneToastWithReason() {
+        const page = loadPage('groups.js', 'return { openModal, matrix: m => { matrix = m; } };', {
+            apiHandlers: {
+                'POST /api/admin/groups': { groupId: 1, groupName: '甲群組' },
+                'PUT /api/admin/access/1': () => { throw new ApiErrorStub(400, '主機群組已刪除。'); }
+            },
+            queries: { '#group-host-access-checks input:checked': () => [{ value: '10' }] },
+            overrides: GROUP_OVERRIDES()
+        });
+        await settle();
+        page.matrix({ userGroups: [], hostGroups: [] });
+        page.openModal('user', { groupId: 1, groupName: '甲群組', active: true, role: 'User' });
+        await page.el('#group-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        assert.equal(page.spy.calls.find(c => c.url === '/api/admin/access/1').options?.silent, true, '否則 api.js 會再跳一則');
+        assert.equal(page.spy.toasts.length, 1, JSON.stringify(page.spy.toasts));
+        assert.ok(page.spy.toasts[0].message.includes('主機群組已刪除'), page.spy.toasts[0].message);
     },
 
     async userConflictAfterCloseShowsPersistentNamedToast() {
@@ -1058,6 +1221,33 @@ function deferred() {
     const promise = new Promise((a, b) => { resolve = a; reject = b; });
     return { promise, resolve, reject };
 }
+async function permissionBatchPending() {
+    const gate = deferred();
+    const checked = new Map([[1, { changeId: 1, hostName: '甲主機' }], [2, { changeId: 2, hostName: '乙主機' }]]);
+    const page = loadPage('permission-changes.js', 'return { openBatchConfirmModal };', {
+        apiHandlers: { 'POST /api/permission-changes/confirm/batch': () => gate.promise },
+        overrides: { ...PERMISSION_OVERRIDES(), createPageSelection: () => ({ selected: checked, renderBar() { }, sync() { }, clear() { checked.clear(); } }) }
+    });
+    await settle();
+    page.openBatchConfirmModal('authorized');
+    const sending = page.el('#batch-confirm-form').listeners.submit[0]({ preventDefault() { } });
+    await settle();
+    return { page, sending, release: gate.resolve };
+}
+
+/** 整支排程頁的立即執行視窗；mode() 切「重新分析」模式（送出鈕的字跟著換） */
+async function runNowPage(apiHandlers) {
+    const page = loadPage('runs.js', 'return { updateRerunModeUI };', { apiHandlers });
+    await settle();
+    page.el('input[name="run-now-scope"]:checked').value = 'all';
+    page.spy.toasts.length = 0;
+    return {
+        page,
+        submit: () => page.el('#run-now-form').listeners.submit[0]({ preventDefault() { } }),
+        mode: value => { page.el('#run-now-rerun-mode').value = value; page.updateRerunModeUI(); }
+    };
+}
+
 const PERMISSION_OVERRIDES = () => ({
     createPageSelection: () => ({ selected: new Map(), renderBar() { }, clear() { } }),
     createSeqGuard: () => ({ next: () => 1, isCurrent: () => true }),

@@ -114,6 +114,31 @@ const cases = {
         env.click('btn-new-host');
         assert.equal(env.el('host-netiq').children.length, 0, '保留的選項不留到下一次開窗');
     },
+    // 掛的 Sentinel 已刪除、又撞到別人剛改過：重新載入後清單晚到，保留的選項不能被重建清掉（清掉再存就失去歸屬）
+    async lateSentinelListKeepsTheHostsValueAfterReload() {
+        const host = { ...HOST, netiqServer: 'SENTINEL-OLD', version: 'v1' };
+        const env = await page({ hosts: [host], fail: { host: [409] }, one: { ...host, version: 'v2' } });
+        const select = env.el('host-netiq');
+        asSelect(select);
+        const pending = document.createElement('option');   // View 裡固定的第一個選項（待歸屬）
+        pending.value = '';
+        select.appendChild(pending);
+        env.edit();
+        await env.submit();
+        const reload = env.buttonIn('host-conflict', '重新載入');
+        reload.offsetParent = env.el('host-conflict');
+        const clicked = reload.listeners.click[0]({ currentTarget: reload });
+        let release;
+        env.holdLoads(new Promise(resolve => { release = resolve; }));
+        await clicked;
+        await settle();
+        assert.equal(select.value, 'SENTINEL-OLD', '重新載入後視窗帶出目前的值');
+        release();
+        await settle();
+        assert.equal(select.value, 'SENTINEL-OLD', '清單重讀完成後值還在');
+        await env.submit();
+        assert.equal(env.sends.at(-1).body.netiqServer, 'SENTINEL-OLD');
+    },
     async groupAndOwnerMissingFromOptionsAreKept() {
         const env = await page({ hosts: [{ ...HOST, groupIds: [3, 77], groupNames: ['機房', '新群組'], ownerUserIds: [1, 88], ownerNames: ['Amy', '新人'] }] });
         env.edit();

@@ -61,6 +61,15 @@ public class EditConflictBehaviorTests
     [InlineData("membersRemoveLateLeavesLaterGroupAlone")]
     [InlineData("batchOwnersToastNamesWhatWasSaved")]
     [InlineData("runNowFailureNamesTheAction")]
+    [InlineData("withBusyRestoresUntouchedContent")]
+    [InlineData("withBusyKeepsContentChangedWhileBusy")]
+    [InlineData("permissionBatchReopenedWithOtherActionKeepsButtonText")]
+    [InlineData("permissionBatchSkippedAfterCloseIsToastNotModal")]
+    [InlineData("runNowReopenedWithOtherModeKeepsButtonText")]
+    [InlineData("runNowClosedWhileReadingRangeSendsNothing")]
+    [InlineData("userDisableClosedWhileCheckingOrdersSendsNothing")]
+    [InlineData("userDisableCancelledRestoresButton")]
+    [InlineData("groupAccessFailureIsOneToastWithReason")]
     public void 編輯衝突行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

@@ -292,7 +292,10 @@ export async function applyTriage(plan, api) {
     const results = [];
     for (const request of plan.requests) {
         try {
-            results.push(request.method === 'PUT' ? await api.put(request.path, request.body) : await api.post(request.path, request.body));
+            // silent：失敗由呼叫端連同「做到第幾步」一起說
+            results.push(request.method === 'PUT'
+                ? await api.put(request.path, request.body, { silent: true })
+                : await api.post(request.path, request.body, { silent: true }));
         } catch (error) {
             return { done: results.length, results, failed: request, error };
         }

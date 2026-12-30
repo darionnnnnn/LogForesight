@@ -22,6 +22,8 @@ public class CloseConsequenceBehaviorTests
 
     [NodeTheory]
     [InlineData("adminCloseOpensWithoutPreselection")]
+    [InlineData("adminCloseSendingClosesWithoutAskingAndNamesFailure")]
+    [InlineData("muteSendingClosesWithoutAskingAndNamesFailure")]
     [InlineData("adminCloseBlockCheckboxOnlyForNoFix")]
     [InlineData("adminCloseExplainsConsequences")]
     [InlineData("adminCloseCountsMembersOnDisabledHosts")]

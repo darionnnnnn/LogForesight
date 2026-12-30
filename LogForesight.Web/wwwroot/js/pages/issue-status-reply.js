@@ -12,6 +12,7 @@ import { api, getCurrentUser } from '../core/api.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { toast, withBusy, showDetailModal, bindPastDateCheck, renderChips, button as makeButton } from '../core/ui.js';
 import { copyText } from '../core/clipboard.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { createHostPicker } from './reply-host-picker.js';
 import { attachNoteEditor } from '../core/note-editor.js';
 import { clearModalGuard } from '../core/modal-guard.js';
@@ -621,8 +622,19 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     /** 送出失敗：400／403 是「被拒」（單已結案、成員已非進行中、單已改派），常駐顯示並通知呼叫端重新載入；其餘 API 錯誤補 toast */
-    async function handleFailure(error) {
+    async function handleFailure(error, sameOpening) {
+        sameOpening.done();   // 回應已回來：之後關閉照常詢問
         const status = error?.status;
+        if (!sameOpening()) {
+            // 視窗已經關掉：清單照樣更新，訊息改用通知（說明草稿有保留，不說「內容沒有保留」）
+            let better;
+            if (status === 400 || status === 403) {
+                try { better = await onRejected?.(error); } catch { better = undefined; }
+            }
+            const shown = typeof better === 'string' && better ? { name: error.name, message: better } : error;
+            reportSaveFailure(shown, sameOpening, title, { form: false });
+            return;
+        }
         if (status === 400 || status === 403) {
             // 被拒後常要先關窗處理（取消勾選、重新整理）：一律提供複製說明
             const withCopy = true;
@@ -733,7 +745,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             ? { status: restStatus, note: payload.note, dueDate: restNeedsDue() ? (restDueInput.value || null) : null }
             : null;
         const restBeforeSubmit = restPayload ? restTarget() : null;
-        const restore = withBusy(button, '送出中');
+        const restore = withBusy(button, '送出中', modal.element);
+        const sameOpening = holdOpening(modal.element);
         submitBtn.disabled = true;
         if (nextBtn) nextBtn.disabled = true;
         // 部分主機回覆（勾選或呼叫端指定）且結論是結案類：成功後單若還有進行中主機，改問「其餘 N 台」
@@ -748,7 +761,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             restore();
             syncSubmitState();
             button.focus?.();   // 送出時按鈕被停用，焦點掉到頁面上，Esc 就沒有作用
-            await handleFailure(error);
+            await handleFailure(error, sameOpening);
             return;
         }
 
@@ -767,9 +780,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                     onApplied?.();
                     let remaining = null;
                     try { remaining = await followUp.remaining(result); } catch { /* 查不到就用送出前算的其餘 */ }
-                    enterRestMode(remaining?.cases > 0 ? remaining
-                        : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases }, { ...restPayload });
-                    await handleFailure(error);
+                    if (sameOpening()) {
+                        enterRestMode(remaining?.cases > 0 ? remaining
+                            : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases }, { ...restPayload });
+                    }
+                    await handleFailure(error, sameOpening);
                     return;
                 }
                 toastReplyBoth(result, payload, restResult, restPayload);
@@ -781,7 +796,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                 // 「送出並回覆下一張」不停下來問其餘：交代還剩幾台，並讓呼叫端知道這張單還沒處理完（不標成已處理）
                 restRemaining = remaining.cases;
                 toast(`其餘 ${scopeCountText(remaining.hosts, remaining.cases)}尚未處理，這張單之後還會再出現`, 'info');
+            } else if (remaining?.cases > 0 && !sameOpening()) {
+                restRemaining = remaining.cases;
+                toast(`其餘 ${scopeCountText(remaining.hosts, remaining.cases)}尚未處理`, 'info');
             } else if (remaining?.cases > 0) {
+                sameOpening.done();
                 restore();
                 onApplied?.();   // 剛回覆的那幾台先更新到畫面；彈窗留著等「其餘」的決定
                 enterRestMode(remaining);
@@ -789,8 +808,12 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             }
         }
         // 下一張等這個彈窗完全關閉才開：兩個 modal 的淡出／淡入交疊時，前一個收尾會拿掉頁面的捲動鎖定
-        if (goNext) modal.element.addEventListener('hidden.bs.modal', () => onNext(payload), { once: true });
-        modal?.close();
+        // 使用者已經自己關掉就不接著開下一張
+        if (sameOpening()) {
+            if (goNext) modal.element.addEventListener('hidden.bs.modal', () => onNext(payload), { once: true });
+            modal.close();
+        }
+        sameOpening.done();
         onApplied?.(restRemaining > 0 ? { restRemaining } : undefined);
     }
 

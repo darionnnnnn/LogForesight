@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton } from './load-elements.mjs';
 import { read, extract, all, jsRoot } from './load-reply-modal.mjs';
+import { sendingGuard, apiError } from './sending-guard.mjs';
 
 const triage = await import(pathToFileURL(path.join(jsRoot, 'core', 'hide-triage.js')).href);
 const summaryText = await import(pathToFileURL(path.join(jsRoot, 'core', 'hide-summary.js')).href);
@@ -91,13 +92,16 @@ async function openPanel({ old = null, mute = null, muteFails = false } = {}) {
     };
     const { statusNote, roleText } = loadElements(dom);
     const button = loadButton(dom);
-    const toast = (message, type) => env.toasts.push({ message, type });
+    const toast = (message, type, delay) => env.toasts.push({ message, type, delay });
+    env.guard = sendingGuard(toast);
+    env.element = {};
     const confirmAction = async () => { env.confirms++; return true; };
     const format = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')).href);
     const guards = await import(pathToFileURL(path.join(jsRoot, 'core', 'async-guards.js')).href);
     const base = {
         api, getCurrentUser: async () => ({}), hasCapability: () => true, toast, button, statusNote, roleText,
-        withBusy: (btn) => { const text = btn.textContent; btn.disabled = true; return () => { btn.disabled = false; btn.textContent = text; }; },
+        withBusy: new Function(`${extract(read('core', 'ui.js'), 'export function withBusy(')}\nreturn withBusy;`)(),
+        holdOpening: env.guard.holdOpening, reportSaveFailure: env.guard.reportSaveFailure,
         reveal: (el, show) => el.classList.toggle('d-none', !show),
         formatDateTime: format.formatDateTime, toLocalDateString: format.toLocalDateString
     };
@@ -109,7 +113,7 @@ async function openPanel({ old = null, mute = null, muteFails = false } = {}) {
     const panel = loadModule(['pages', 'hide-triage-panel.js'], {
         ...base, ...muteModal, ...triage, ...guards, ...suppression, confirmAction,
         searchableHostSelect: ({ onChange }) => { env.pickHost = onChange; return { element: dom.newElement('div') }; },
-        showDetailModal: options => { env.modals++; body = options.body; submit = options.actions[0]; return { close: () => env.closed++ }; }
+        showDetailModal: options => { env.modals++; body = options.body; submit = options.actions[0]; return { close: () => env.closed++, element: env.element }; }
     });
     await panel.openHideTriage({ source: 'disk', eventId: 153, issueLabel: '磁碟', ruleId: 'r1' });
     await settle();
@@ -240,11 +244,26 @@ const cases = {
         const gate = held(panel);
         const sending = panel.submit();
         panel.days(30);
-        gate.reject(new Error('伺服器忙碌'));
+        gate.reject(apiError('伺服器忙碌'));
         await sending;
         assert.equal(panel.submitText(), '套用');
         assert.ok(!panel.text().includes(hostSuppression.summary), panel.text());
         assert.equal(panel.env.toasts.at(-1).message, '伺服器忙碌');
+    },
+
+    // 送出中按 Esc 直接關；關掉後才知道被舊筆擋下，要有不自己消失的通知
+    async panelConflictAfterCloseSaysNotApplied() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        const gate = held(panel);
+        const sending = panel.submit();
+        assert.equal(panel.env.guard.escape(panel.env.element), false);
+        gate.resolve();
+        await sending;
+        assert.equal(panel.env.closed, 0);
+        const toast = panel.env.toasts.at(-1);
+        assert.ok(toast?.message.includes('沒有套用') && toast.message.includes(hostSuppression.summary), JSON.stringify(panel.env.toasts));
+        assert.equal(toast.delay, 0);
     },
 
     // 18 格一格不少、不多
