@@ -82,9 +82,11 @@ const cases = {
     async observingDefaultsToSevenDaysWithQuickButtons() {
         const loaded = loadReplyModule();
         const m = openReply(loaded);
-        assert.equal(hidden(m.quick), true, '沒選觀察中不顯示快捷');
+        // 快捷鈕只切看不看得到：佔的那一行一直在，換結論時下面不動
+        const unseen = n => n.classList.contains('invisible');
+        assert.equal(unseen(m.quick), true, '沒選觀察中不顯示快捷');
         m.pick('observing');
-        assert.equal(hidden(m.quick), false);
+        assert.equal(unseen(m.quick), false);
         assert.equal(m.due.value, expectedDate(7), '預設觀察 7 日');
         assert.deepEqual(all(m.quick).filter(n => n.tagName === 'BUTTON').map(textOf), ['3 日', '7 日', '14 日']);
 
@@ -100,7 +102,7 @@ const cases = {
         other.pick('observing');
         other.pick('in_progress');
         assert.equal(other.due.value, '', '自動填入的觀察日期換走時收回');
-        assert.equal(hidden(other.quick), true, '處理中不顯示觀察快捷');
+        assert.equal(unseen(other.quick), true, '處理中不顯示觀察快捷');
         // 使用者手動選過日期就保留
         const manual = openReply(loaded);
         manual.pick('observing');

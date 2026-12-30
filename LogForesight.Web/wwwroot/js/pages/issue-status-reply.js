@@ -15,7 +15,7 @@ import { copyText } from '../core/clipboard.js';
 import { createHostPicker } from './reply-host-picker.js';
 import { attachNoteEditor } from '../core/note-editor.js';
 import { clearModalGuard } from '../core/modal-guard.js';
-import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
+import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS, ESCALATED_NOTE_HINT, NO_CONDITION_FIELDS_TEXT } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
 import { todayLocal, toLocalDateString, dateAfterDays, scopeCountText } from '../core/format.js';
 import { reveal } from '../core/motion.js';
@@ -188,15 +188,13 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     let selectedStatus = initialStatus && STATUS_OPTIONS.some(option => option.value === initialStatus) ? initialStatus : null;
     // 選到不處理類時說明後果：這是處理人單方面的決定，之後不會再派給任何人（管理者代為結案才有「是否停派」可選）
     const noFixNote = statusNote('warning', noFixConsequenceText({ multiHosts: multiTarget, multiIssues, releases: dismissalReleases }));
-    noFixNote.classList.add('mb-3');
     reveal(noFixNote, false);
     noFixNote.id = 'wo-reply-no-fix-note';
-    form.append(statusLabel, statusGroup, noFixNote);
+    form.append(statusLabel, statusGroup);
     // 「其餘 N 台一起設為…（選填）」：部分主機＋結案類結論時才出現，內容見 syncRest 一帶
     const restBox = document.createElement('div');
     restBox.id = 'wo-reply-rest';
     restBox.className = 'mb-3 d-none';
-    form.appendChild(restBox);
 
     const noteHead = document.createElement('div');
     noteHead.className = 'd-flex align-items-end justify-content-between gap-2';
@@ -226,7 +224,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     // 必填說明欄的即時錯誤（狀態切換時一併更新標示）；aria-live 讓讀屏軟體念出錯誤。
     // 交給編輯器放在尾區之後（[說明欄, 尾區, 錯誤訊息]）
     const noteError = document.createElement('div');
-    noteError.className = 'invalid-feedback d-block mb-3';
+    noteError.className = 'invalid-feedback d-block';
     noteError.setAttribute('aria-live', 'polite');
     const noteEditor = attachNoteEditor(noteInput, {
         draftKey: `wo-reply:${draftKey}`,
@@ -238,9 +236,15 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     noteInput.addEventListener('input', () => {
         if (noteInput.value.trim()) clearFieldError(noteInput);
     });
+    // 一直佔一行（只切看不看得到），換結論時下面的內容不上下跳
+    const escalatedHint = document.createElement('div');
+    escalatedHint.className = 'form-text mb-3 invisible';
+    escalatedHint.textContent = ESCALATED_NOTE_HINT;
+    form.appendChild(escalatedHint);
     function syncNoteField() {
         const meta = statusMeta(selectedStatus);
         noteLabel.textContent = meta ? meta.noteLabel : '處理說明';
+        escalatedHint.classList.toggle('invisible', selectedStatus !== 'escalated');
         clearFieldError(noteInput);
     }
     if (previousNoteLink) {
@@ -260,7 +264,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     dueMaxDate.setDate(dueMaxDate.getDate() + MAX_DUE_DATE_DAYS);
     const dueMax = toLocalDateString(dueMaxDate);
     dueInput.max = dueMax;   // 後端最多只收今天起 90 天內；手打超過的情況在送出前擋下
-    dueInput.className = 'form-control form-control-sm mb-3';
+    dueInput.className = 'form-control form-control-sm mb-2';
     const dueError = document.createElement('div');
     dueError.className = 'invalid-feedback d-block';
     dueError.setAttribute('aria-live', 'polite');
@@ -278,7 +282,18 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             }
         }));
     }
-    form.append(dueLabel, quickRow, dueInput, dueError);
+    // 跟著結論走的互斥欄位疊在同一格：換結論時下面的內容與頁尾不動。快捷鈕放在日期欄下面，日期欄的位置固定
+    const dueBox = document.createElement('div');
+    dueBox.id = 'wo-reply-due-box';
+    dueBox.append(dueLabel, dueInput, quickRow, dueError);
+    const stackEmpty = document.createElement('p');
+    stackEmpty.className = 'lf-text-meta mb-0';
+    stackEmpty.id = 'wo-reply-no-fields';
+    stackEmpty.textContent = NO_CONDITION_FIELDS_TEXT;
+    const stack = document.createElement('div');
+    stack.className = 'lf-stack mb-3';
+    stack.append(stackEmpty, dueBox, noFixNote);
+    form.append(restBox, stack);
 
     const needsDue = () => selectedStatus === 'in_progress' || selectedStatus === 'observing';
     // 預計完成日不可早於今天：change／blur 即時檢查，送出前再檢查一次（後端另有同一條防線）
@@ -287,9 +302,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     let dueAutofilled = false;
     dueInput.addEventListener('input', () => { dueAutofilled = false; });
     function syncDueVisibility() {
-        reveal(dueLabel, needsDue());
-        reveal(dueInput, needsDue());
-        reveal(quickRow, selectedStatus === 'observing');
+        reveal(dueBox, needsDue());
+        // 還沒選結論時那一格不寫字（下面另有「請選擇這次的結論」）
+        reveal(stackEmpty, !!selectedStatus && !needsDue() && !isNoFixClosure(selectedStatus));
+        // 只切看不看得到：快捷鈕佔的那一行一直在，日期欄的那一塊高度不變
+        quickRow.classList.toggle('invisible', selectedStatus !== 'observing');
         if (selectedStatus === 'observing' && !dueInput.value) {
             dueInput.value = dateAfterDays(OBSERVE_DEFAULT_DAYS);
             dueAutofilled = true;
@@ -461,6 +478,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     const formId = `wo-reply-form-${Math.random().toString(36).slice(2, 10)}`;
     form.id = formId;
     const submitBtn = makeButton('送出', { variant: 'primary', size: null, type: 'submit' });
+    submitBtn.classList.add('lf-reply-submit');   // 固定最小寬度：文字變長不推開旁邊的「關閉」
     submitBtn.setAttribute('form', formId);
 
     let nextBtn = null;

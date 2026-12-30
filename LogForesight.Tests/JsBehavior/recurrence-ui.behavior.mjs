@@ -273,7 +273,7 @@ const cases = {
         byId(m.body, 'wo-reply-suggest-progress').click();
         assert.deepEqual(m.active(), ['in_progress']);
         assert.equal(m.due.focused, true, '焦點移到期限欄');
-        assert.equal(hidden(m.due), false);
+        assert.equal(hidden(byId(m.body, 'wo-reply-due-box')), false);
     },
 
     async replyModalSuggestionsHiddenInRestMode() {

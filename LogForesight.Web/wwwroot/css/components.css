@@ -2141,3 +2141,14 @@ div:where(.lf-disclosure-target) { display: flow-root; }
     .lf-selection-bar [data-batch] { display: none; }
     .lf-selection-menu { display: block; }
 }
+
+/* ── 回覆交辦單視窗 ─────────────────────────────────────────────────────── */
+/* 主要按鈕的文字跟著結論變，固定最小寬度才不會推開旁邊的「關閉」 */
+.lf-reply-submit { min-width: min(13em, 100%); }
+
+/* 只回覆部分主機的清單自己捲：幾十台不限高的話，要捲過上千像素才看得到結論 */
+.lf-pick-scroll { max-height: 40vh; overflow: auto; }
+
+@media (max-width: 575.98px) {
+    .modal-footer:has(.lf-reply-submit) { flex-direction: column-reverse; align-items: stretch; }
+}

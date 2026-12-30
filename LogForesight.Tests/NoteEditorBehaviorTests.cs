@@ -36,6 +36,7 @@ public sealed class NoteEditorBehaviorTests
     [InlineData("note-editor.behavior.mjs", "動作區只含送出鈕且說明欄結構正確")]
     [InlineData("note-editor.behavior.mjs", "chips公開函式只建立一次節點")]
     [InlineData("note-editor.behavior.mjs", "處理面板以renderChips單選帶短標籤與完整名稱")]
+    [InlineData("note-editor.behavior.mjs", "條件欄位疊在同一格且一次只有一塊看得到")]
     public void 說明欄編輯器與處理面板的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

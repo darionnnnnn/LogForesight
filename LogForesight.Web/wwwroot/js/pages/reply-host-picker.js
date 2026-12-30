@@ -82,6 +82,7 @@ export function createHostPicker({ load, onChange, unit }) {
     errorEl.setAttribute('aria-live', 'polite');
 
     const tableBox = document.createElement('div');
+    tableBox.className = 'lf-pick-scroll';
     const pagerBox = document.createElement('div');
     pagerBox.className = 'mt-2';
     element.append(searchLabel, search, toolbar, missingEl, errorEl, tableBox, pagerBox);

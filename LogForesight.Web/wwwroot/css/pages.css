@@ -1498,9 +1498,6 @@ a.lf-calendar__cell:focus-visible {
 /* 初始設定的步驟列：狀態圓點一欄、內容一欄 */
 .lf-setup-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--lf-space-4); align-items: start; }
 
-/* 規則視窗內容高：置中時展開「處置知識庫」標題會往上移，改由上緣起排 */
-#rule-modal .modal-dialog-centered { align-items: flex-start; }
-
 /* 交辦視窗：內容區與「將交辦 N 台」先留好高度，資料到了整個視窗只長高一次 */
 .lf-wo-body { min-height: min(60vh, 32rem); }
 .lf-wo-summary { min-height: 3.5rem; }

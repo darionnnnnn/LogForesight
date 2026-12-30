@@ -267,6 +267,17 @@ public sealed class DesignSystemGuardUiTests
     public void 中斷點守門的邊界(string sample, bool allowed) =>
         Assert.Equal(allowed, MediaWidthConditions(sample).All(AllowedBreakpoints.Contains));
 
+    /// <summary>元件自己的寬度（container query）只用兩個值：清單 56rem 收選單、風險日內容區 60.5rem 改上下排。</summary>
+    [Fact]
+    public void 元件寬度只用允許清單上的兩個值()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        var bad = Regex.Matches(css, @"@container[^{]*").Select(m => m.Value.Trim())
+            .Where(q => !Regex.IsMatch(q, @"^@container [\w-]+ \(width (< 56rem|>= 60\.5rem)\)$"))
+            .ToList();
+        Assert.Empty(bad);
+    }
+
     /// <summary>守門本身的邊界兩側：該命中的命中、相似但合法的不命中（避免 regex 寫寬或寫窄）。</summary>
     [Theory]
     [InlineData("el.className = 'text-danger small';", true)]
@@ -349,6 +360,15 @@ public sealed class DesignSystemGuardUiTests
     /// 同一列的欄位對齊（DESIGN-SYSTEM §8.4a）：說明鈕固定高 24px、比標籤行高高，以負邊距抵銷、可點範圍不縮；
     /// 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致。
     /// </summary>
+    /// <summary>疊在同一格、看不到的那幾塊仍佔位置，但 Tab 走不到、報讀讀不到。</summary>
+    [Fact]
+    public void 疊在同一格的隱藏內容用visibility藏起()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+
+        Assert.Matches(@"\.lf-stack > \.d-none \{ display: block !important; visibility: hidden; \}", css);
+    }
+
     /// <summary>篩選列的直分隔線一換行就單獨掉在行首，組與組之間只用間距分開。</summary>
     [Fact]
     public void 篩選列不用直分隔線()

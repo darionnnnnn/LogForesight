@@ -784,11 +784,26 @@ select[multiple] option:checked {
 .modal-footer { border-top-color: var(--lf-border); padding: var(--lf-space-3) var(--lf-space-5); }
 
 /* 可捲動的視窗把內容整個包在表單裡時，由表單接手分配高度：只捲中間，頁首頁尾一直看得到 */
-.modal-dialog-scrollable .modal-content > form {
+.modal-dialog-scrollable .modal-content > form,
+.modal-dialog-centered:not(.lf-modal-confirm) > .modal-content > form {
     display: flex;
     flex-direction: column;
     min-height: 0;
 }
+
+/* 內容會變高的視窗改為頂端對齊：垂直置中的話，內容一變高就往上下兩邊長，正在打字的欄位跟著跑。
+   超過一屏時頁首頁尾固定、中間自己捲。只問一句話的確認框（.lf-modal-confirm）高度不變，維持置中 */
+.modal-dialog-centered:not(.lf-modal-confirm) {
+    align-items: flex-start;
+    min-height: 0;
+    margin-top: var(--lf-modal-top);
+    margin-bottom: 1rem;
+}
+
+.modal-dialog-centered:not(.lf-modal-confirm) > .modal-content { max-height: calc(100dvh - var(--lf-modal-top) - 1rem); }
+.modal-dialog-centered:not(.lf-modal-confirm) > .modal-content .modal-body { min-height: 0; overflow-y: auto; }
+.modal-dialog-centered.modal-dialog-scrollable { height: calc(100% - var(--lf-modal-top) - 1rem); }
+:root { --lf-modal-top: clamp(.5rem, 4vh, 3rem); }
 
 /* Bootstrap 收合區 */
 .collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-move); }

@@ -202,6 +202,22 @@ const cases = {
         panelModule.refreshSelection();
         assert.deepEqual(activeTitles(panel), []);
     },
+    // 互斥欄位疊在同一格：任何狀態都只有一塊看得到，其餘帶 d-none（樣式讓它佔位置但 Tab 走不到）
+    async 條件欄位疊在同一格且一次只有一塊看得到() {
+        const selection = new Set(['issue-1']);
+        const { panel } = await freshPanel(selection);
+        const stack = panel.find(n => n.classList?.contains('lf-stack'));
+        assert(stack, '找不到疊放的那一格');
+        const visible = () => stack.children.filter(c => !c.classList.contains('d-none'));
+        for (const chip of BATCH_CHIPS) {
+            chipByTitle(panel, chip.text).dispatch('click');
+            const shown = visible();
+            // 誤報、不處理這類的後果說明包在同一塊裡，那一塊本身不帶 d-none
+            const fields = shown.filter(c => c.children.every(x => !x.classList?.contains('lf-hint') && x.dataset?.role !== 'no-fix-note'));
+            assert(fields.length <= 1, `${chip.value} 同時看得到 ${fields.length} 塊欄位`);
+            assert(panel.find(n => n.id === 'due-date'), '欄位只是藏起來，不從面板拿掉');
+        }
+    },
     async 暫存_批次選的狀態不帶回日層級() {
         const selection = new Set(['issue-1']);
         const { panel } = await freshPanel(selection);

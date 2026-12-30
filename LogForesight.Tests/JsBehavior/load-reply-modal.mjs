@@ -170,6 +170,8 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         isNoFixClosure: catalog.isNoFixClosure,
         replyableCount: catalog.replyableCount,
         MAX_DUE_DATE_DAYS: catalog.MAX_DUE_DATE_DAYS,
+        ESCALATED_NOTE_HINT: catalog.ESCALATED_NOTE_HINT,
+        NO_CONDITION_FIELDS_TEXT: catalog.NO_CONDITION_FIELDS_TEXT,
         statusNote,
         todayLocal: formatFns.todayLocal,
         toLocalDateString: formatFns.toLocalDateString,

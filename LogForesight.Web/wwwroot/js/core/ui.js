@@ -661,7 +661,7 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
         el.setAttribute('aria-labelledby', titleId);
         el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
-            <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-dialog modal-dialog-centered lf-modal-confirm">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title"></h5>
@@ -721,7 +721,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
         el.setAttribute('aria-labelledby', titleId);
         el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
-            <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-dialog modal-dialog-centered lf-modal-confirm">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title"></h5>

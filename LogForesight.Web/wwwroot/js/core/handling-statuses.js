@@ -1,9 +1,15 @@
 /** 問題處理狀態目錄：值域對齊後端 IssueHandlingStatuses.All，畫面名稱、顏色、是否結案、說明欄規則只在這裡定義一次。 */
+/** 「無法處理」說明欄下面的那一行：標籤放不下這句話（會換行） */
+export const ESCALATED_NOTE_HINT = '管理者會看這段決定結案或改派。';
+
+/** 條件欄位那一格在沒有欄位可填時寫的字，不留一塊空白 */
+export const NO_CONDITION_FIELDS_TEXT = '需要日期或天數的狀態，欄位會出現在這裡。';
+
 export const HANDLING_STATUSES = [
     { value: 'open',           label: '未處理',               shortLabel: '未處理',   variant: 'danger',    closed: false, replyable: false, noteRequired: false, noteLabel: '說明（選填）' },
     { value: 'in_progress',    label: '處理中',               shortLabel: '處理中',   variant: 'primary',   closed: false, replyable: true,  noteRequired: false, noteLabel: '處理說明（選填）' },
     { value: 'observing',      label: '觀察中',               shortLabel: '觀察中',   variant: 'info',      closed: false, replyable: true,  noteRequired: false, noteLabel: '觀察備註（選填）' },
-    { value: 'escalated',      label: '無法處理（上報管理者）', shortLabel: '無法處理', variant: 'warning',   closed: false, replyable: true,  noteRequired: true,  noteLabel: '無法處理原因（必填，管理者將據此決定結案或改派）' },
+    { value: 'escalated',      label: '無法處理（上報管理者）', shortLabel: '無法處理', variant: 'warning',   closed: false, replyable: true,  noteRequired: true,  noteLabel: '無法處理原因（必填）' },
     { value: 'resolved',       label: '已處理',               shortLabel: '已處理',   variant: 'success',   closed: true,  replyable: true,  noteRequired: false, noteLabel: '處理說明（選填）' },
     { value: 'wont_fix',       label: '不處理（評估後決定）',   shortLabel: '不處理',   variant: 'secondary', closed: true,  replyable: true,  noteRequired: true,  noteLabel: '不處理原因（必填）' },
     { value: 'false_positive', label: '誤報',                 shortLabel: '誤報',     variant: 'secondary', closed: true,  replyable: true,  noteRequired: false, noteLabel: '備註（選填）' },
