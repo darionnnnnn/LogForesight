@@ -121,6 +121,38 @@ public class ReportServiceTests : IDisposable
     // ── CSV 匯出（F20-4） ────────────────────────────────────────────────────
 
     [Fact]
+    public void CSV_問題表有vs基準欄()
+    {
+        AddRecord(AddHost("HOST-A"), DateTime.Today, "高", Issue("disk", 7, IssueSeverity.High, 1));
+
+        var table = _service.GetCsvTable(ReportCsv.TableIssues, DateTime.Today.AddDays(-6), DateTime.Today);
+
+        var column = table.Columns.ToList().IndexOf("vs 基準");
+        Assert.True(column >= 0, "缺少「vs 基準」欄");
+        Assert.Equal("新問題，無基準", table.Rows.Single()[column]);
+    }
+
+    /// <summary>措辭與四捨五入和前端 issueBaselineText 共用同一份案例</summary>
+    [Fact]
+    public void CSV_基準說明和前端共用案例()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(dir!.FullName, "LogForesight.Tests", "JsBehavior", "baseline-text-cases.json")));
+        static double? Number(System.Text.Json.JsonElement e) => e.ValueKind == System.Text.Json.JsonValueKind.Null ? null : e.GetDouble();
+
+        foreach (var c in doc.RootElement.EnumerateArray())
+            Assert.Equal(c.GetProperty("want").GetString(), ReportCsv.BaselineText(new IssueRankingDto
+            {
+                BaselineOccurrenceDays = c.GetProperty("days").GetInt32(),
+                BaselineMedianHostCount = Number(c.GetProperty("median")),
+                BaselineLatestHostCount = (int?)Number(c.GetProperty("latest")),
+                BaselineDeviationMultiplier = Number(c.GetProperty("multiplier"))
+            }));
+    }
+
+    [Fact]
     public void CSV_主機排行是整份清單_不是Top10_且與總覽同一份排序()
     {
         for (var i = 1; i <= 13; i++)

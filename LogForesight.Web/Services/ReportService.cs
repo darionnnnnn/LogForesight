@@ -93,10 +93,10 @@ public class ReportService
                 break;
             case ReportCsv.TableIssues:
                 result = new ReportCsvTable(
-                    new[] { "問題", "來源", "事件編號", "分數", "分類", "最高嚴重度", "主機數", "風險日數", "事件次數", "首見", "最近出現" },
+                    new[] { "問題", "來源", "事件編號", "分數", "分類", "最高嚴重度", "主機數", "vs 基準", "風險日數", "事件次數", "首見", "最近出現" },
                     fullIssues.Select(i => (IReadOnlyList<object?>)new object?[]
                         { i.IssueLabel, i.Source, i.EventId, Math.Round(i.PriorityScore, 0), i.Category, i.MaxSeverity,
-                          i.HostCount, i.DayCount, i.TotalCount, string.IsNullOrEmpty(i.FleetFirstSeen) ? i.FirstSeen : i.FleetFirstSeen, i.LastSeen }).ToList());
+                          i.HostCount, ReportCsv.BaselineText(i), i.DayCount, i.TotalCount, string.IsNullOrEmpty(i.FleetFirstSeen) ? i.FirstSeen : i.FleetFirstSeen, i.LastSeen }).ToList());
                 break;
             default:
                 throw DomainException.Validation($"沒有這張報表表格：{table}。可用：{ReportCsv.TableTrend}、{ReportCsv.TableHosts}、{ReportCsv.TableIssues}。");
@@ -247,8 +247,7 @@ public class ReportService
             HostRanking = ranked.Take(HostRankingLimit).ToList(),
             RankedHostCount = ranked.Count,
             Others = BuildOthers(ranked),
-            // 問題排行（§8-2）：與主機排行同一張卡的另一個模式，同一份聚合投影（儀表板也用它），
-            // 兩頁的數字因此必然一致。上限與主機排行同 10 筆＋「其他」彙總
+            // 問題排行（§8-2）：同一份聚合投影（儀表板也用它），兩頁的數字因此必然一致。上限與主機排行同 10 筆
             IssueRanking = issueRanked.Take(HostRankingLimit).ToList(),
             RankedIssueCount = issueRanked.Count,
             ConcludedIssueCount = concludedIssueCount,
@@ -273,11 +272,17 @@ public class ReportService
         dto.NewIssueComparable = equalFrom >= retentionThreshold
             && dto.IssueRanking.Any(issue => issue.IsNew)
             && !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData;
-        dto.ComparisonLabel = dto.ComparisonNoData || outOfRetention || partiallyOutOfRetention
-            ? null : ReportVerdict.PeriodLabel(actualComparisonMode, days);
+        var comparable = !dto.ComparisonNoData && !outOfRetention && !partiallyOutOfRetention
+            && !nothingVisible && !ReportVerdict.NoData(dto.Coverage.NoData, dto.Handling.TotalCount);
+        if (comparable)
+        {
+            dto.ComparisonLabel = ReportVerdict.PeriodLabel(actualComparisonMode, days);
+            dto.HighRiskDaysDelta = kpi.HighRiskDays - kpi.HighRiskDaysPrevious;
+            dto.AffectedHostsDelta = kpi.AffectedHosts - kpi.AffectedHostsPrevious;
+        }
         dto.Verdict = ReportVerdict.Build(new ReportVerdictInput(
             scope, dto.Coverage.NoData, nothingVisible, dto.Handling, days,
-            ReportVerdict.DailyHighRiskHosts(ranked, days), kpi.HighRiskDays, kpi.HighRiskDaysPrevious, dto.ComparisonLabel,
+            ReportVerdict.DailyHighRiskHosts(ranked, days), dto.HighRiskDaysDelta, dto.ComparisonLabel,
             outOfRetention, partiallyOutOfRetention, dto.Coverage.MissingHostDays, dto.Coverage.Lagging, dto.Coverage.DataThrough));
 
         return dto;
@@ -382,7 +387,7 @@ public class ReportService
         return points;
     }
 
-    /// <summary>排行榜顯示上限——超過的併入「其他 N 台」彙總條，保住圖表可讀性又不讓尾端主機隱形</summary>
+    /// <summary>回應帶出的排行上限——超過的主機另給合計（<see cref="BuildOthers"/>）</summary>
     private const int HostRankingLimit = 10;
 
     private static HostRankingOthersDto? BuildOthers(List<DashboardHostDto> ranked)

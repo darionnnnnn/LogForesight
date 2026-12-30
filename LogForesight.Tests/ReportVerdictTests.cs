@@ -13,7 +13,7 @@ public class ReportVerdictTests
         bool outOf = false, bool partial = false, int missing = 0, bool lagging = false) =>
         new(scope, noData, hidden,
             new HandlingTodoDto { OpenCount = open, InProgressCount = progress, ResolvedCount = resolved, OverdueCount = overdue, TotalCount = open + progress + resolved },
-            days, daily, high, previous, label, outOf, partial, missing, lagging, "2026-12-27");
+            days, daily, label == null ? null : high - previous, label, outOf, partial, missing, lagging, "2026-12-27");
 
     private static string Lead(ReportVerdictInput i) => string.Concat(ReportVerdict.Build(i).Lead.Select(p => p.Text));
 

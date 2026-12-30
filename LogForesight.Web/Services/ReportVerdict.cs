@@ -5,7 +5,7 @@ namespace LogForesight.Web.Services;
 /// <summary>組結論句需要的輸入；全部是已算好的數字</summary>
 public sealed record ReportVerdictInput(
     string Scope, bool CoverageNoData, bool NothingVisible, HandlingTodoDto Handling,
-    int Days, int DailyHighRiskHosts, int HighRisk, int HighRiskPrevious, string? ComparisonLabel,
+    int Days, int DailyHighRiskHosts, int? HighRiskDaysDelta, string? ComparisonLabel,
     bool OutOfRetention, bool PartiallyOutOfRetention, int MissingHostDays, bool Lagging, string? DataThrough);
 
 /// <summary>報表總覽的結論句（docs/WEB-SPEC.md §9.6）。畫面與「問這頁」共用，固定規則組句、不呼叫 AI</summary>
@@ -18,14 +18,16 @@ public static class ReportVerdict
     public static string PeriodLabel(string comparisonMode, int days) =>
         comparisonMode == "yoy" ? "去年同期" : days == 1 ? "前一天" : $"前 {days} 天";
 
+    /// <summary>「還沒有資料」要兩個條件都成立：排程還沒跑完時完整度是「沒有資料」，但已收到的風險照樣有筆數</summary>
+    public static bool NoData(bool coverageNoData, int total) => coverageNoData && total == 0;
+
     public static ReportVerdictDto Build(ReportVerdictInput i)
     {
         var verdict = new ReportVerdictDto();
         var open = i.Handling.OpenCount;
         var left = open + i.Handling.InProgressCount;
         var total = i.Handling.TotalCount;
-        // 兩個條件都要：排程還沒跑完時完整度是「沒有資料」，但已收到的風險照樣有筆數
-        var noData = i.CoverageNoData && total == 0;
+        var noData = NoData(i.CoverageNoData, total);
         var scopeName = i.Scope switch
         {
             HandlingHistoryQueryService.HandlingScopes.Unresolved => "未結案",
@@ -66,7 +68,7 @@ public static class ReportVerdict
             if (i.DailyHighRiskHosts > 0) verdict.Notes.Add($"{i.DailyHighRiskHosts:N0} 台主機幾乎天天高風險");
             if (i.OutOfRetention) verdict.Notes.Add(OutOfRetentionText);
             else if (i.PartiallyOutOfRetention) verdict.Notes.Add(PartialRetentionText);
-            else if (i.ComparisonLabel != null) verdict.Notes.Add(Comparison(i));
+            else if (i.HighRiskDaysDelta is { } delta) verdict.Notes.Add(Comparison(delta, i.ComparisonLabel!));
         }
 
         if (i.MissingHostDays > 0) verdict.DataNotes.Add($"有 {i.MissingHostDays:N0} 筆每日資料沒收到或不完整，實際可能更多");
@@ -75,12 +77,9 @@ public static class ReportVerdict
     }
 
     /// <summary>和「高風險」卡片同一個欄位、同一個數字，不另訂「差不多」的門檻</summary>
-    private static string Comparison(ReportVerdictInput i)
-    {
-        var delta = i.HighRisk - i.HighRiskPrevious;
-        return delta == 0 ? $"高風險和{i.ComparisonLabel}一樣多"
-            : $"高風險比{i.ComparisonLabel}{(delta > 0 ? "多" : "少")} {Math.Abs(delta):N0} 筆";
-    }
+    private static string Comparison(int delta, string label) =>
+        delta == 0 ? $"高風險和{label}一樣多"
+            : $"高風險比{label}{(delta > 0 ? "多" : "少")} {Math.Abs(delta):N0} 筆";
 
     /// <summary>高風險天數達期間八成（期間至少 5 天）的主機數；吃完整排行，不只前幾名</summary>
     public static int DailyHighRiskHosts(IEnumerable<DashboardHostDto> ranked, int days) =>

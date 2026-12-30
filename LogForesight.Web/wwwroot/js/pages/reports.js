@@ -312,11 +312,10 @@ function renderKpi() {
     container.appendChild(col);
 }
 
-/** 與比較期間的差；沒有 comparisonLabel（前期沒有資料或超出保留期）就不寫 */
-function compareSub(current, previous, unit) {
+/** 與比較期間的差，能不能比與差多少都由伺服器決定；null 就不寫 */
+function compareSub(delta, unit) {
     const label = currentData.comparisonLabel;
-    if (!label) return undefined;
-    const delta = current - previous;
+    if (delta === null || delta === undefined) return undefined;
     return delta === 0 ? `和${label}一樣多` : `比${label}${delta > 0 ? '多' : '少'} ${formatNumber(Math.abs(delta))} ${unit}`;
 }
 
@@ -406,14 +405,14 @@ function buildKpiCards() {
         {
             label: '高風險',
             value: `${formatNumber(kpi.highRiskDays)} 筆`,
-            sub: compareSub(kpi.highRiskDays, kpi.highRiskDaysPrevious, '筆'),
+            sub: compareSub(currentData.highRiskDaysDelta, '筆'),
             // 下鑽帶上目前顯示範圍（§5）：點進去的清單與卡片數字對得上
             url: recordsUrl({ riskLevels: '高', ...range }) + scopeDrillParams()
         },
         {
             label: '出現過風險的主機',
             value: `${formatNumber(kpi.affectedHosts)} / ${formatNumber(currentData.totalHosts)} 台`,
-            sub: compareSub(kpi.affectedHosts, kpi.affectedHostsPrevious, '台'),
+            sub: compareSub(currentData.affectedHostsDelta, '台'),
             url: hostListUrl()
         }
     ];
@@ -674,8 +673,11 @@ function listRow({ href, name, detail, figure, official }) {
 
 function renderList(wrapper, rows, emptyText) {
     if (rows.length === 0) {
-        wrapper.replaceChildren();
-        charts.renderNoData(wrapper, emptyText);
+        // 清單容器沒有定位，不能用圖表那種絕對定位的空狀態
+        const line = document.createElement('p');
+        line.className = 'lf-text-meta mb-0';
+        line.textContent = emptyText;
+        wrapper.replaceChildren(line);
         return;
     }
     const list = document.createElement('ol');

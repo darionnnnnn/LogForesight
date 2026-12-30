@@ -17,6 +17,7 @@ const jsRoot = path.join(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', '
 const source = fs.readFileSync(path.join(jsRoot, 'pages', 'reports.js'), 'utf8').replaceAll('\r\n', '\n');
 
 const dom = installDom();
+const { issueBaselineText } = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')).href);
 const { recordsUrl } = await import(pathToFileURL(path.join(jsRoot, 'core', 'paths.js')).href);
 const { roleText, fact, metaLine } = loadElements(dom);
 
@@ -66,6 +67,8 @@ function baseData(overrides = {}) {
         to: '2026-11-10',
         totalHosts: 14,
         comparisonLabel: '前 30 天',
+        highRiskDaysDelta: -3,
+        affectedHostsDelta: 1,
         newIssueComparable: true,
         kpi: { highRiskDays: 150, highRiskDaysPrevious: 153, affectedHosts: 12, affectedHostsPrevious: 11 },
         handling: { openCount: 17, inProgressCount: 38, resolvedCount: 143, overdueCount: 6, totalCount: 198 },
@@ -161,10 +164,25 @@ const cases = {
         assert.deepEqual(cards.map(c => c.value), ['55 筆', '150 筆', '12 / 14 台']);
         assert.equal(cards[1].sub, '比前 30 天少 3 筆');
         assert.equal(cards[2].sub, '比前 30 天多 1 台');
-        const same = makeKpi(baseData({ kpi: { highRiskDays: 5, highRiskDaysPrevious: 5, affectedHosts: 2, affectedHostsPrevious: 2 } })).buildKpiCards();
+        const same = makeKpi(baseData({ highRiskDaysDelta: 0 })).buildKpiCards();
         assert.equal(same[1].sub, '和前 30 天一樣多');
-        const none = makeKpi(baseData({ comparisonLabel: null })).buildKpiCards();
+        // 不能比時後端不給差；卡片不自己拿本期減前期
+        const none = makeKpi(baseData({ comparisonLabel: null, highRiskDaysDelta: null, affectedHostsDelta: null })).buildKpiCards();
         assert.deepEqual([none[1].sub, none[2].sub], [undefined, undefined], '沒有可比的前期就不寫增減');
+    },
+    結論句與高風險卡讀同一個增減() {
+        const data = baseData({ highRiskDaysDelta: -7, verdict: { lead: [], notes: ['高風險比前 30 天少 7 筆'], dataNotes: [] } });
+        const card = makeKpi(data).buildKpiCards()[1].sub;
+        assert(makeVerdict(data.verdict).el.textContent.includes(`高風險${card}`), card);
+    },
+    基準說明_和後端共用案例() {
+        const cases = JSON.parse(fs.readFileSync(path.join(scriptDir, 'baseline-text-cases.json'), 'utf8'));
+        for (const c of cases) {
+            assert.equal(issueBaselineText({
+                baselineOccurrenceDays: c.days, baselineMedianHostCount: c.median,
+                baselineLatestHostCount: c.latest, baselineDeviationMultiplier: c.multiplier
+            }), c.want);
+        }
     },
     第一張卡_有進展時畫三段進度條() {
         const sub = makeKpi(baseData()).buildKpiCards()[0].sub;
@@ -294,7 +312,12 @@ const cases = {
     },
     清單_沒有資料時各寫一句() {
         const r = makeLists();
-        assert.deepEqual(r.empty, ['沒有主機出現風險', '沒有需要注意的問題']);
+        for (const [id, text] of [['host-wrapper', '沒有主機出現風險'], ['issue-wrapper', '沒有需要注意的問題']]) {
+            // 一般文字流的一行字：圖表用的絕對定位空狀態放進沒有定位的清單容器會跑到卡片外
+            const [line] = r.el(id).children;
+            assert.deepEqual([line.tagName, line.textContent], ['P', text]);
+        }
+        assert.deepEqual(r.empty, []);
         assert.equal(r.rows('host-wrapper').length, 0);
     },
     清單_大螢幕不輸出連結() {

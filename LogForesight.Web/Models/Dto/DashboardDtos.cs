@@ -295,8 +295,8 @@ public class ReportSummaryDto
     public string From { get; set; } = string.Empty;
     public string To { get; set; } = string.Empty;
 
-    /// <summary>套用的處理狀態顯示範圍（§5）：all｜unresolved｜open｜unassigned。前端據此
-    /// 隱藏「處理進度」小圖（scope≠all 時母體已抽掉，恆 0%／100% 無資訊量）。</summary>
+    /// <summary>套用的處理狀態顯示範圍（§5）：all｜unresolved｜open｜unassigned。非 all 時資料已抽掉一部分，
+    /// 結論句與第一張卡不說成整體，也不畫處理進度（母體已抽掉，恆 0%／100% 無資訊量）。</summary>
     public string HandlingScope { get; set; } = "all";
 
     /// <summary>KPI 卡：本期數字＋與前一個等長期間的對比</summary>
@@ -311,13 +311,13 @@ public class ReportSummaryDto
     /// <summary>前一期（或去年同期）逐日高／中風險數；DayIndex 與 <see cref="Trend"/> 依期間第幾天對齊，長度相同。比較期整段超出保留期時為空陣列</summary>
     public List<ReportPreviousTrendPointDto> PreviousTrend { get; set; } = new();
 
-    /// <summary>主機排行（水平長條 Top 10）</summary>
+    /// <summary>主機排行前 10 名（畫面的清單只列前幾名，其餘給「問這頁」的備料）</summary>
     public List<DashboardHostDto> HostRanking { get; set; } = new();
 
     /// <summary>本期有風險日的主機總數——主機量大時 Top 10 之外還有多少台，畫面要說得出來</summary>
     public int RankedHostCount { get; set; }
 
-    /// <summary>Top 10 以外主機的合計（高＋中風險日），供排行圖下「其他 N 台」那一行與表格彙總列；無其他主機時為 null</summary>
+    /// <summary>Top 10 以外主機的合計（高＋中風險日）；畫面不顯示，只給「問這頁」的備料。無其他主機時為 null</summary>
     public HostRankingOthersDto? Others { get; set; }
 
     /// <summary>問題排行：報表總覽與主機排行並排的另一張卡，與儀表板「重點問題」同一份投影（IssueRankingBuilder）</summary>
@@ -339,20 +339,28 @@ public class ReportSummaryDto
     public string? IssueStatsPendingHint { get; set; }
 
     /// <summary>可見且啟用的主機總數（docs/archive/HISTORY.md #6）——與儀表板 TotalHosts 同一來源，
-    /// 供「受影響主機占比」圖表當分母（Kpi.AffectedHosts / TotalHosts）</summary>
+    /// 「出現過風險的主機」卡的分母（Kpi.AffectedHosts / TotalHosts）</summary>
     public int TotalHosts { get; set; }
 
     /// <summary>結論句（畫面與「問這頁」讀同一份）</summary>
     public ReportVerdictDto Verdict { get; set; } = new();
 
-    /// <summary>比較期間的叫法（「前 30 天」等）；null＝前期沒有資料或超出保留期，不寫增減</summary>
+    /// <summary>
+    /// 比較期間的叫法（「前 30 天」等）；null＝不能比（前期沒有資料、超出保留期、本期沒有資料或風險等級全部隱藏），不寫增減
+    /// </summary>
     public string? ComparisonLabel { get; set; }
+
+    /// <summary>高風險筆數的本期減前期；與 <see cref="ComparisonLabel"/> 同進退，null＝不能比</summary>
+    public int? HighRiskDaysDelta { get; set; }
+
+    /// <summary>出現過風險的主機台數的本期減前期；null 的意思同 <see cref="HighRiskDaysDelta"/></summary>
+    public int? AffectedHostsDelta { get; set; }
 
     /// <summary>前面等長的那一段資料可比（在保留期內且有資料），問題清單才能標「本期新出現」</summary>
     public bool NewIssueComparable { get; set; }
 
     /// <summary>期間內高＋中風險日的處理彙總（docs/archive/HISTORY.md #6）——與儀表板待辦
-    /// 同一套 HandlingHistoryQueryService.GetTodo 規則，供「處理進度」圖表（ResolvedCount / TotalCount）</summary>
+    /// 同一套 HandlingHistoryQueryService.GetTodo 規則，供結論句與「還沒結案」卡（含處理進度條）</summary>
     public HandlingTodoDto Handling { get; set; } = new();
 
     public string ComparisonMode { get; set; } = string.Empty;
@@ -416,7 +424,7 @@ public class ReportCoverageDto
     public bool NoData { get; set; }
 }
 
-/// <summary>主機排行 Top 10 之外的彙總（避免主機量大時尾端主機完全隱形）</summary>
+/// <summary>主機排行 Top 10 之外的彙總（讓「問這頁」知道尾端還有多少主機）</summary>
 public class HostRankingOthersDto
 {
     public int HostCount { get; set; }

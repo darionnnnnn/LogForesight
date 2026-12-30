@@ -22,6 +22,8 @@ public class ReportsKpiBehaviorTests
 
     [NodeTheory]
     [InlineData("三張卡的標籤數值與增減")]
+    [InlineData("結論句與高風險卡讀同一個增減")]
+    [InlineData("基準說明_和後端共用案例")]
     [InlineData("第一張卡_有進展時畫三段進度條")]
     [InlineData("第一張卡_全部未處理不畫進度條")]
     [InlineData("第一張卡_中風險被藏起來只寫高風險")]

@@ -854,6 +854,44 @@ public class ReportAnalyticsTests : IDisposable
         if (expectedDelta != null) Assert.Contains($"高風險日與前期相比：{expectedDelta}", brief.UserPrompt);
     }
 
+    /// <summary>能不能比只判一次：回應、結論小字與備料同進退</summary>
+    [Theory]
+    [InlineData("comparable", null)]
+    [InlineData("noData", "這段期間還沒有資料，看不出有沒有風險")]
+    [InlineData("hidden", "目前的顯示設定沒有列出任何風險等級")]
+    [InlineData("outOfRetention", "比較期間的資料已超過保留期，對比數字不具參考價值")]
+    [InlineData("partial", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
+    public void 不能比時回應與備料都不給增減(string situation, string? reason)
+    {
+        var host = AddHost("HOST-A");
+        for (var i = 0; i < 8; i++) Rec(host, D0.AddDays(i), "高");
+        if (situation != "noData") Rec(host, D0.AddDays(10), "高");
+        if (situation == "hidden") _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
+        // 本期 T-50～T-41、前期 T-60～T-51
+        if (situation == "outOfRetention") _settingsStore.Update(s => s.RetentionDays = 45);
+        if (situation == "partial") _settingsStore.Update(s => s.RetentionDays = 55);
+
+        var summary = MakeRig().Summary.GetSummary(D0.AddDays(10), D0.AddDays(19), "all", "previous");
+        var brief = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope=all&compare=previous");
+        var basis = brief.ToAnswer("x").Basis.ToDictionary(b => b.Label, b => b.Value);
+
+        if (reason == null)
+        {
+            Assert.Equal("前 10 天", summary.ComparisonLabel);
+            Assert.Equal(-7, summary.HighRiskDaysDelta);
+            Assert.Equal(0, summary.AffectedHostsDelta);
+            Assert.Contains("高風險比前 10 天少 7 筆", summary.Verdict.Notes);
+            Assert.Equal("減少 7（87%）", basis["高風險日與前期相比"]);
+            return;
+        }
+        Assert.Null(summary.ComparisonLabel);
+        Assert.Null(summary.HighRiskDaysDelta);
+        Assert.Null(summary.AffectedHostsDelta);
+        Assert.DoesNotContain(basis.Keys, k => k.EndsWith("與前期相比"));
+        foreach (var label in new[] { "高風險日", "受影響主機" })
+            Assert.Equal($"不能比較：{reason}", basis[$"{label}（前期）"]);
+    }
+
     [Fact]
     public void 問報表_隱藏的風險等級要說明0不代表沒有發生()
     {
