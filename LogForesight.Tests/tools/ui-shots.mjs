@@ -705,12 +705,12 @@ async function runScenario(browser, scenario, cell, state) {
             features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }]
         });
         await evaluate(browser, `localStorage.setItem('lf.fontScale', ${JSON.stringify(scale)}); true`);
-        // 網址帶 #片段且與目前頁完全相同時（同一情境換寬度），瀏覽器把導覽當成同文件內跳轉、不重新載入，
-        // 頁面的進站行為（如待派落點）就不會再跑；這種情況改成重新載入，每一格都是乾淨的進站
-        const target = `${base}${scenario.path}`;
+        // 網址帶 #片段且其餘與目前頁相同時（同一情境換寬度，或前一個情境停在同一頁），瀏覽器把導覽當成同文件內跳轉、
+        // 不重新載入：頁面的進站行為不會再跑，前一個情境的 fetch 覆蓋也還在。這種情況先經過空白頁，每一格都是乾淨的進站
+        const target = new URL(`${base}${scenario.path}`).href;
         const current = await evaluate(browser, 'location.href').catch(() => '');
-        if (target.includes('#') && current === new URL(target).href) await browser.send('Page.reload', { ignoreCache: false });
-        else await browser.send('Page.navigate', { url: target });
+        if (target.includes('#') && current.split('#')[0] === target.split('#')[0]) await browser.send('Page.navigate', { url: 'about:blank' });
+        await browser.send('Page.navigate', { url: target });
         // 滑鼠位置跨情境保留：上一個情境的 hover 步驟會讓這一個情境的元素一載入就在滑過狀態
         await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
         await settle(browser, state.inflight);
