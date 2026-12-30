@@ -61,6 +61,9 @@ internal static class AiOutputSanitizer
     // 行內程式碼（`...`）：自由文字回覆裡模型慣用它標出帳號、主機名與指令，整段原樣保留
     private static readonly Regex CodeSpan = new(@"`[^`\r\n]+`", RegexOptions.Compiled);
 
+    // 項目符號後面緊接三個反引號的那一段
+    private static readonly Regex ListMarker = new(@"^(?:[-*]|\d+[.)])\s+(?=```)", RegexOptions.Compiled);
+
     private const string JsonPlaceholder = "{\u0001}";
 
     /// <summary>
@@ -130,11 +133,13 @@ internal static class AiOutputSanitizer
         for (var i = 0; i < lines.Length; i++)
         {
             var trimmed = lines[i].TrimStart();
+            // 清單項目的內文直接是三個反引號：同樣是區塊開頭（和前端同一判斷）。區塊裡的行不剝項目符號
+            if (!inFence) trimmed = ListMarker.Replace(trimmed, "");
             // 同一行後面還有反引號的是行內代碼（整個指令寫在一行），不是區塊的開頭或結尾；和前端同一判斷
             if (trimmed.StartsWith("```", StringComparison.Ordinal) && !trimmed.TrimStart('`').Contains('`'))
             {
                 inFence = !inFence;
-                inCodeBlock = inFence && !WrapsReply(lines, i);
+                inCodeBlock = inFence && !WrapsReply(trimmed, lines, i);
                 continue;
             }
             if (!inCodeBlock) lines[i] = ConvertLine(lines[i], toTraditional);
@@ -146,9 +151,9 @@ internal static class AiOutputSanitizer
     /// 模型常用三個反引號把整份 JSON 回覆包起來：那是回覆本身，不是指令區塊。
     /// 當成指令區塊的話，解析失敗時整份都不轉，簡體字直接出現在畫面上。
     /// </summary>
-    private static bool WrapsReply(string[] lines, int fence)
+    private static bool WrapsReply(string opening, string[] lines, int fence)
     {
-        var info = lines[fence].TrimStart()[3..].Trim();
+        var info = opening[3..].Trim();
         if (info.Equals("json", StringComparison.OrdinalIgnoreCase)) return true;
         var first = info.Length > 0 ? info : lines.Skip(fence + 1).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
         return first.StartsWith('{') || first.StartsWith('[');

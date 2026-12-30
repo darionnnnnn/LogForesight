@@ -138,7 +138,7 @@ public class AiOutputSanitizerTests
             .Select(c => (Input: c.GetProperty("input").GetString()!, Want: c.GetProperty("want").GetString()!));
         var keep = doc.RootElement.GetProperty("keep").EnumerateArray().Select(c => (Input: c.GetString()!, Want: c.GetString()!));
         var cases = convert.Concat(keep).ToList();
-        Assert.Equal(32, cases.Count);
+        Assert.Equal(33, cases.Count);
 
         var wrong = cases.Select(c => (c.Input, c.Want, Got: AiOutputSanitizer.Sanitize(c.Input)))
             .Where(c => c.Got != c.Want).Select(c => $"{c.Input} => {c.Got}").ToList();
@@ -175,6 +175,15 @@ public class AiOutputSanitizerTests
     {
         const string content = "请执行：\n```echo 内存 $\\to$```\n完成 $\\to$ 结束";
         Assert.Equal("請執行：\n```echo 内存 $\\to$```\n完成 → 結束", AiOutputSanitizer.Sanitize(content));
+    }
+
+    [Theory]
+    [InlineData("1. ")]
+    [InlineData("- ")]
+    public void 直接接在項目符號後面的三個反引號是指令區塊(string marker)
+    {
+        var content = "执行：\n" + marker + "```powershell\necho 内存 $\\to$\n   ```\n完成 $\\to$ 结束";
+        Assert.Equal("執行：\n" + marker + "```powershell\necho 内存 $\\to$\n   ```\n完成 → 結束", AiOutputSanitizer.Sanitize(content));
     }
 
     [Fact]

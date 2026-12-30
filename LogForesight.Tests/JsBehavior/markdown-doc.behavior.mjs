@@ -139,10 +139,11 @@ const cases = {
         const { symbols, escapes, convert, keep } = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert.deepEqual(LATEX_SYMBOLS, symbols);
         assert.deepEqual(LATEX_ESCAPES, escapes);
-        assert.equal(convert.length + keep.length, 32);
+        assert.equal(convert.length + keep.length, 33);
         for (const { input, want } of convert) assert.equal(flatText(render(input)), want, input);
         for (const input of keep) {
-            const fence = input.match(/^([ \t]*)```[^\n]*\n([\s\S]*?)\n[ \t]*```/m);
+            // 指令區塊可能直接接在項目符號後面，縮排以內文起點計
+            const fence = input.match(/^([ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?)```[^\n]*\n([\s\S]*?)\n[ \t]*```/m);
             if (!fence) { assert.equal(flatText(render(input)), input, input); continue; }
             // 指令區塊：顯示出來的區塊內容要和原文一字不差（扣掉開頭那一行的縮排）
             const blocks = [];
@@ -211,6 +212,54 @@ const cases = {
         assert.equal(shape('1. 甲\n\n一般段落'), 'ol1[li(甲)] div(一般段落)', '清單後接段落');
         assert.equal(shape('```\n1. 不是清單\n| a |\n|---|\n# 不是標題'), 'pre(1. 不是清單\n| a |\n|---|\n# 不是標題)', '沒有結尾的反引號');
         assert.equal(shape('前言\n```sh\nls\n```\n後語'), 'div(前言) pre(ls) div(後語)', '段落遇到指令區塊要中斷');
+    },
+    // 子項各自帶指令或淺縮排說明時，畫面順序要和原文相同
+    listKeepsSourceOrder() {
+        const shape = text => describe(render(text));
+        assert.equal(shape('1. 甲\n   - 子一\n     ```\n     a\n     ```\n   - 子二\n     ```\n     b\n     ```\n2. 乙'),
+            'ol1[li(甲 ul[li(子一 pre(a))|li(子二 pre(b))])|li(乙)]', '指令留在自己的子項');
+        assert.equal(shape('1. 甲\n   - 子一\n   ```\n   a\n   ```\n   - 子二\n   ```\n   b\n   ```'),
+            'ol1[li(甲 ul[li(子一)] pre(a) ul[li(子二)] pre(b))]', '和子項同層的指令照原文順序');
+        assert.equal(shape('1. 甲\n    - 子一\n  說明\n    - 子二'),
+            'ol1[li(甲 ul[li(子一)] br() 說明 ul[li(子二)])]', '子項之間的淺縮排說明');
+    },
+    // 編號後面直接接三個反引號：這一項的內容就是指令區塊，不能把後面的步驟吞進去
+    itemStartsWithFence() {
+        const shape = text => describe(render(text));
+        assert.equal(shape('1. ```powershell\nGet-Process\n   ```\n2. 回報'), 'ol1[li(pre(Get-Process))|li(回報)]');
+        assert.equal(shape('1. ```powershell\n   dir\n     /s\n   ```\n2. 回報'), 'ol1[li(pre(dir\n  /s))|li(回報)]');
+        assert.equal(shape('1. 甲\n   - ```\n     ls\n     ```\n   - 子二'), 'ol1[li(甲 ul[li(pre(ls))|li(子二)])]');
+        assert.equal(shape('- ```\n  ls\n  ```\n- 乙'), 'ul[li(pre(ls))|li(乙)]');
+    },
+    // 固定種子產生的清單：畫面文字順序和原文相同，沒有反引號露出來
+    randomListsKeepOrder() {
+        let seed = 20261230;
+        const next = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
+        const pick = list => list[next(list.length)];
+        for (let round = 0; round < 300; round++) {
+            const lines = [], want = [];
+            const word = () => { want.push(`T${want.length}.`); return want.at(-1); };
+            const block = indent => { lines.push(`${indent}\`\`\`sh`, `${indent}${word()}`, `${indent}\`\`\``); };
+            const itemLine = (indent, marker) => {
+                if (next(5) === 0) lines.push(`${indent}${marker} \`\`\`sh`, `${indent}   ${word()}`, `${indent}   \`\`\``);
+                else lines.push(`${indent}${marker} ${word()}`);
+            };
+            const items = 1 + next(4);
+            for (let n = 1; n <= items; n++) {
+                itemLine('', pick([`${n}.`, `${n}.`, '-']));
+                for (let k = next(6); k > 0; k--) {
+                    if (next(6) === 0) lines.push('');
+                    const kind = next(4);
+                    if (kind === 0) itemLine(pick(['  ', '   ', '    ']), pick(['-', '1.']));
+                    else if (kind === 1) block(pick(['', '  ', '   ', '     ', '       ']));
+                    else lines.push(`${pick(['  ', '   ', '     ', '       '])}${word()}`);
+                }
+            }
+            const source = lines.join('\n');
+            const text = flatText(render(source));
+            assert.deepEqual(text.match(/T\d+\./g) ?? [], want, source);
+            assert(!text.includes('```'), source);
+        }
     },
     // 整個指令寫在同一行的三個反引號是行內代碼，不是區塊開頭：指令不能不見，後面的內容不能被吞掉
     sameLineFence() {

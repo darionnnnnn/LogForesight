@@ -108,6 +108,7 @@
   "$dir\\to$name",
   "$x_1 + y$",
   "```\n$\\rightarrow$\n```",
-  "1. 執行\n   ```powershell\n   echo \"$\\to$\"\n   ```"
+  "1. 執行\n   ```powershell\n   echo \"$\\to$\"\n   ```",
+  "1. ```powershell\n   echo \"$\\to$\"\n   ```\n2. 完成"
  ]
 }

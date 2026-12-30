@@ -11,6 +11,7 @@ import { getAiAvailable } from './api.js';
 import { pollWhile } from './async-guards.js';
 import { button, icon, loadRunHint, toast } from './ui.js';
 import { roleText } from './elements.js';
+import { FONT_SCALE_EVENT } from './reveal.js';
 import { createConversationStore, pageThreadKey, sameConditions, FIND_KEY, MANUAL_KEY } from './ai-assistant-store.js';
 import { createQuestionRunner, newQuestionId } from './ai-assistant-question.js';
 import { focusHint, renderMessage, renderThinking } from './ai-assistant-messages.js';
@@ -377,8 +378,14 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     const canApply = find => !!page.applyQuery && find.page === pageCode;
 
+    /** 這一頁的結果要換了：放大的面板會蓋住它。窄視窗本來就是一般大小，記住的選擇不動 */
+    function uncoverPage() {
+        if (state.wide && wideMedia.matches) setWide(false);
+    }
+
     /** 條件當場就換好，不等清單載完：等待中按取消、重新整理，都還找得到還原。choice：符合的不只一個時使用者選的那一項 */
     function applyFind(message, query, choice) {
+        uncoverPage();
         message.applied = { query, choice, before: pageQuery() };
         appliedHere.add(message);
         page.applyQuery(query);
@@ -387,6 +394,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     }
 
     function restoreFind(message) {
+        uncoverPage();
         message.applied.restored = true;
         appliedHere.add(message);
         page.applyQuery(message.applied.before);
@@ -639,6 +647,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     });
     media.addEventListener('change', applyVisibility);
     window.addEventListener('resize', syncInput);   // 面板寬度跟著視窗變，同樣的字佔的行數不同
+    window.addEventListener(FONT_SCALE_EVENT, syncInput);   // 換站台字級，行高跟著變
 
     // 彈出視窗會把焦點鎖在自己裡面，面板開著就搶焦點：視窗開著時收起，全部關掉後還原
     document.addEventListener('show.bs.modal', event => {

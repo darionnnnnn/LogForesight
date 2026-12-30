@@ -922,6 +922,46 @@ const cases = {
         assert.equal((await page.ask('昨天的')).body.messages.length, 1, '一句話就是完整條件，不帶前一句');
     },
 
+    // 放大的面板蓋住右側：條件帶進這一頁後縮回預設大小，結果才看得到
+    async findAppliedHereShrinksWidePanel() {
+        const query = { value: 'view=issues' };
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { query.value = q; } }) });
+        page.open();
+        page.button('放大').click();
+        page.tab('找資料');
+        await askAndAnswer(page, '找磁碟問題', found({ query: 'view=issues&keyword=disk' }));
+        assert.equal(page.root.classList.contains('is-wide'), false, '帶入後要縮回');
+
+        page.button('放大').click();
+        await advance(500);   // 剛出現的「還原」不接連點的第二下
+        page.messageButton('還原').click();
+        assert.equal(page.root.classList.contains('is-wide'), false, '還原也是換掉這一頁的結果');
+    },
+
+    async narrowWindowApplyKeepsWidePreference() {
+        const query = { value: 'view=issues' };
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { query.value = q; } }) });
+        page.open();
+        page.button('放大').click();
+        page.tab('找資料');
+        // 視窗縮到 992px 以下：看起來本來就是一般大小，記住的選擇不清掉
+        window.matchMedia('(min-width: 992px)').matches = false;
+        await askAndAnswer(page, '找磁碟問題', found({ query: 'view=issues&keyword=disk' }));
+        assert.equal(page.root.classList.contains('is-wide'), true);
+    },
+
+    async fontScaleChangeResizesInput() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        type(page, '很長的一句話');
+        const height = () => page.input.style['--lf-ai-input-height'];
+        assert.equal(height(), '90px');
+        Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get: () => 140 });
+        window.dispatchEvent({ type: 'lf:font-scale' });
+        assert.equal(height(), '140px');
+    },
+
     async findOptionsAskFirst() {
         const query = { value: 'risk=low' };
         const applied = [];

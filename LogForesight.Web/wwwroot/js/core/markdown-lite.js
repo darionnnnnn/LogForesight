@@ -126,9 +126,11 @@ const INDENTED = /^(?: {2,}|\t)/;
 const isTableStart = (lines, i) =>
     hasPipeOutsideCode(lines[i]) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]);
 
-/** 三個反引號之間原樣放進 pre>code（去掉和開頭那一行一樣多的縮排）；沒有結尾就到文字結束。回傳下一行索引 */
-function appendCodeBlock(target, lines, start) {
-    const indent = lines[start].match(FENCE)[1].length;
+/**
+ * 三個反引號之間原樣放進 pre>code（去掉和開頭那一行一樣多的縮排）；沒有結尾就到文字結束。回傳下一行索引。
+ * indent：開頭接在項目符號後面時，是項目內文的起點。
+ */
+function appendCodeBlock(target, lines, start, indent = lines[start].search(/\S/)) {
     const body = [];
     let i = start + 1;
     for (; i < lines.length && !FENCE.test(lines[i]); i++) {
@@ -158,11 +160,14 @@ function appendList(container, lines, start, asDocument) {
         if (match[2] && Number(match[2]) !== 1) list.start = Number(match[2]);
         return list;
     };
-    const addItem = (list, text) => {
+    // 項目內文就是三個反引號時，它是這一項指令區塊的開頭；next 是這一項用掉之後的下一行
+    const addItem = (list, match, index) => {
         const li = document.createElement('li');
-        appendInline(li, text);
         list.appendChild(li);
-        return li;
+        const text = match[3];
+        if (FENCE.test(text)) return { li, next: appendCodeBlock(li, lines, index, lines[index].length - text.length) };
+        appendInline(li, text);
+        return { li, next: index + 1 };
     };
 
     const first = lines[start].match(LIST_ITEM);
@@ -191,9 +196,16 @@ function appendList(container, lines, start, asDocument) {
             continue;
         }
 
+        // 比子項深的內容屬於子項；否則屬於這一項，之後的子項另起一份清單，畫面順序才和原文相同
+        const owner = () => {
+            if (subItem && line.search(/\S/) > subIndent) return subItem;
+            sub = subItem = null;
+            return item;
+        };
+
         if (FENCE.test(line)) {
             if (!indented || !item) break;
-            i = appendCodeBlock(item, lines, i);
+            i = appendCodeBlock(owner(), lines, i);
             continue;
         }
 
@@ -204,18 +216,20 @@ function appendList(container, lines, start, asDocument) {
                 sub = newList(m, true);
                 item.appendChild(sub);
             }
-            subItem = addItem(sub, m[3]);
+            ({ li: subItem, next: i } = addItem(sub, m, i));
             subIndent = m[1].length;
+            continue;
         } else if (m) {
             if (Boolean(m[2]) !== ordered) break;
             const number = Number(m[2] ?? 0);
             // 數到 2 以上又寫「1.」是新的一份（每項都寫 1 的清單最大值一直是 1，不受影響）
             if (item && number === 1 && highest >= 2) break;
             highest = Math.max(highest, number);
-            item = addItem(list, m[3]);
+            ({ li: item, next: i } = addItem(list, m, i));
             sub = subItem = null;
+            continue;
         } else if (item && isContinuation(lines, i)) {
-            const target = subItem && line.search(/\S/) > subIndent ? subItem : item;
+            const target = owner();
             target.appendChild(document.createElement('br'));
             appendInline(target, line.trim());
         } else {

@@ -118,11 +118,14 @@ export async function openPage({ script = 'records', capabilities = [], title = 
     const documentListeners = {};
     const windowListeners = {};
     const openModals = { count: 0 };
+    const media = {};
     globalThis.window = {
         addEventListener: (type, handler) => { (windowListeners[type] ??= []).push(handler); },
+        dispatchEvent: event => { for (const h of windowListeners[event.type] ?? []) h(event); },
         LF_BASE: base,
         LF_LABELS: { categories: {}, severities: Object.fromEntries([0, 1, 2, 3, 4].map(n => [n, `嚴重度${n}`])) },
-        matchMedia: query => ({ matches: query.includes('767.98') ? narrow : query.includes('min-width: 992') && !narrow, addEventListener() { } })
+        // 同一個查詢回同一個物件：案例改 matches 就等於視窗跨過斷點
+        matchMedia: query => media[query] ??= { matches: query.includes('767.98') ? narrow : query.includes('min-width: 992') && !narrow, addEventListener() { } }
     };
     globalThis.location = { pathname: `/${script}`, search: '', href: '', hash: '' };
     const dom = installDom();
