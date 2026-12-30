@@ -439,9 +439,7 @@ lf_rule_suppressions
   created_at    timestamp
   expires_at    timestamp      NULL
   match_filter  nvarchar(100)  NULL   -- 卡位，此版本恆 NULL
-  -- 同 (rule_id, scope, host|host_group_id) 覆寫去重是應用層 upsert 邏輯保證（現行 blob store
-  -- 的既有作法：寫入前先移除同鍵舊項），不是 DB 約束——Site 範圍沒有目標可比對，唯一性
-  -- 天然落在 (rule_id, scope='Site')，用 filtered unique index 表達比硬湊 PK 更乾淨。
+  -- 去重鍵與取代條件見下方要點
 ```
 
 要點：

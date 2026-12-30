@@ -33,12 +33,15 @@ public class SuppressionStore : ISuppressionStore
     public List<RuleSuppression> LoadAll() => Parse(_blob.Read());
 
     public T Update<T>(Func<List<RuleSuppression>, T> mutate) =>
-        _blob.Mutate(text =>
+        _blob.MutateWithContext((_, text) =>
         {
             var all = Parse(text);
+            var before = JsonSerializer.Serialize(all, _options);
             var result = mutate(all);
-            return (JsonSerializer.Serialize(all, _options), result);
-        });
+            var after = JsonSerializer.Serialize(all, _options);
+            // 清單沒變就沿用原文：Parse 會略掉損毀的內容，寫回去就救不回來
+            return (after == before ? text ?? after : after, result);
+        }, skipUnchangedContent: true);
 
     private List<RuleSuppression> Parse(string? text)
     {

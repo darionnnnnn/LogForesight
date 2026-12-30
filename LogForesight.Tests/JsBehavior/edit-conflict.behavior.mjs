@@ -694,6 +694,78 @@ const cases = {
         assert.equal(page.spy.hides, 1);
     },
 
+    async suppressConflictOldGoneIsSentAgainAsNew() {
+        const seen = siteSuppression('原本看到的', '2026-04-01T08:00:00+08:00');
+        let list = [seen];
+        const { page, posts, press } = await openSiteSuppression(() => list, body => {
+            if (body.replacesCreatedAt) { list = []; throw new ApiErrorStub(409, '衝突'); }
+            return {};
+        });
+        await press();
+        assert.equal(posts().length, 2, '找不到舊筆代表它剛被解除，要當新增再送');
+        assert.equal(posts()[1].body.replacesCreatedAt, undefined);
+        assert.equal(page.spy.hides, 1);
+        assert.ok(page.spy.toasts.some(t => t.type === 'success'), JSON.stringify(page.spy.toasts));
+    },
+
+    async suppressConflictWithUnreadableListShowsConflict() {
+        let fail = false;
+        const { page, posts, press } = await openSiteSuppression(
+            () => { if (fail) throw new ApiErrorStub(500, '讀取失敗'); return []; },
+            () => { fail = true; throw new ApiErrorStub(409, '這個範圍已經有一筆抑制'); });
+        await press();
+        assert.equal(posts().length, 1);
+        assert.deepEqual(page.spy.toasts.map(t => [t.message, t.type]), [['這個範圍已經有一筆抑制', 'danger']]);
+        assert.equal(page.spy.hides, 0);
+    },
+
+    async suppressSecondConflictWithoutOldShowsConflict() {
+        const { page, posts, press } = await openSiteSuppression(() => [],
+            () => { throw new ApiErrorStub(409, '這個範圍已經有一筆抑制'); });
+        await press();
+        assert.equal(posts().length, 2);
+        assert.deepEqual(page.spy.toasts.map(t => [t.message, t.type]), [['這個範圍已經有一筆抑制', 'danger']]);
+        assert.equal(page.spy.hides, 0);
+    },
+
+    async suppressSwitchedRuleWhileSendingKeepsButtonMatchingWindow() {
+        const gate = deferred();
+        const theirs = { ...siteSuppression('乙的舊筆', '2026-05-01T10:00:00+08:00'), ruleId: 'custom-b' };
+        const { page, notice } = await openSiteSuppression(() => [theirs], () => gate.promise);
+        const sending = page.el('#suppress-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        page.spy.closeByUser('suppress-modal');
+        await page.openSuppressModal({ ...ruleFixture(), id: 'custom-b' });
+        assert.equal(page.el('#suppress-submit').textContent, '取代');
+        gate.reject(new ApiErrorStub(500, '抑制失敗'));
+        await sending;
+        await settle();
+        assert.ok(notice().includes(theirs.summary), notice());
+        assert.equal(page.el('#suppress-submit').textContent, '取代', '按鈕要和視窗寫的舊筆對得上');
+    },
+
+    // 主機清單比抑制清單晚到時，上一次選的主機不能拿來比對
+    async suppressReopenBeforeHostListArrivesForgetsLastHost() {
+        const source = /^export (function searchableHostSelect\([\s\S]*?^\})/m.exec(uiSource)[1];
+        const arrivals = [];
+        const createHostSearcher = ({ onResult }) => ({ run: () => arrivals.push(onResult), search() { }, setPlatform() { } });
+        const real = new Function('createHostSearcher', `${source}\nreturn searchableHostSelect;`)(createHostSearcher);
+        let widget = null;
+        const old = siteSuppression('舊的', '2026-04-01T08:00:00+08:00');
+        const page = loadRules({ 'GET /api/rules/suppressions': [old], 'GET /api/admin/host-groups': [] },
+            'return { openSuppressModal };', { searchableHostSelect: options => (widget = real(options)) });
+        await settle();
+        await page.openSuppressModal(ruleFixture());
+        arrivals.shift()({ items: [{ hostName: 'SRV01' }], total: 1 });
+        widget.select.value = 'SRV01';
+        widget.select.listeners.change[0]();
+        assert.equal(page.el('#suppress-submit').textContent, '取代');
+        page.spy.closeByUser('suppress-modal');
+        await page.openSuppressModal(ruleFixture());
+        assert.equal(widget.getValue(), '');
+        assert.equal(page.el('#suppress-submit').textContent, '建立抑制');
+    },
+
     // ── 詳情頁：關聯模式與總量抑制先問、「已知雜訊」捷徑不取代 ──────────────
     async detailCorrelationReplaceResendsWithCreatedAt() {
         await detailAsk('suppressCorrelationPattern', correlationRef, true);

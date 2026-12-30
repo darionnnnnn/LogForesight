@@ -1584,7 +1584,7 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
     const days = document.getElementById('suppress-days').value;
     // 視窗寫出舊筆、按的是「取代」才帶那一筆的建立時間
     const replacesCreatedAt = shownSuppression?.createdAt;
-    let rewrite = false;
+    let closedOnSuccess = false;
     try {
         if (!await confirmSuppressionScope(scope, hostGroupId, sameOpening)) return;
         if (!sameOpening()) {
@@ -1603,12 +1603,12 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
         if (blocked !== null) {
             // 別人剛建立或換掉的：讓視窗寫出那一筆，使用者看過再按「取代」
             suppressions = blocked.list;
-            rewrite = sameOpening();
-            if (!rewrite) toast(`沒有建立 ${ruleId} 的抑制。${existingSuppressionText(blocked.old)}`, 'warning', 0);
+            if (!sameOpening()) toast(`沒有建立 ${ruleId} 的抑制。${existingSuppressionText(blocked.old)}`, 'warning', 0);
             return;
         }
 
         toast(`已建立抑制設定 ${ruleId}`, 'success');
+        closedOnSuccess = sameOpening();   // 要在 hide() 之前問，關掉就算下一次開啟了
         if (sameOpening()) suppressModal.hide();
         await reload();
     } catch (error) {
@@ -1616,8 +1616,9 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
     } finally {
         sameOpening.done();
         restore();
-        // 按鈕還原之後才改字，否則「取代」會被還原成原本的字
-        if (rewrite) updateExistingSuppression();
+        // restore() 放回的是送出當時的字，等待中視窗可能已換範圍或換規則，依現在的內容重算。
+        // 建立成功、視窗正在收起時不算，否則淡出中會閃出剛建立的那一筆
+        if (!closedOnSuccess || suppressElement.classList.contains('show')) updateExistingSuppression();
     }
 });
 

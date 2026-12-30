@@ -83,6 +83,7 @@ async function openPanel({ old = null, mute = null, muteFails = false } = {}) {
         },
         post: async (url, body) => {
             env.posts.push({ url, body });
+            if (env.hold) await env.hold();
             if (old && body.replacesCreatedAt !== old.createdAt) throw Object.assign(new Error('衝突'), { status: 409 });
             return {};
         },
@@ -144,6 +145,14 @@ const dayFromToday = offset => {
 };
 /** 靜音中、還剩含今天 90 天 */
 const mutedFor90Days = () => ({ to: `${dayFromToday(89)}T00:00:00`, reason: 'r', byAccount: 'a' });
+
+/** 讓下一次送出停在半路，由案例決定何時回來 */
+function held(panel) {
+    const gate = {};
+    const promise = new Promise((resolve, reject) => Object.assign(gate, { resolve, reject }));
+    panel.env.hold = () => { panel.env.hold = null; return promise; };
+    return gate;
+}
 
 const cases = {
     // 面板預設 7 天：比目前短，要寫出目前到哪一天、套用後提早到哪一天，改天數跟著更新
@@ -208,6 +217,34 @@ const cases = {
         await panel.submit();
         assert.equal(panel.env.posts.at(-1).body.replacesCreatedAt, undefined, '改過答案就不能直接取代');
         assert.equal(panel.submitText(), '取代');
+    },
+
+    async panelConflictAfterAnswerChangedSaysNotApplied() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        const gate = held(panel);
+        const sending = panel.submit();
+        panel.days(30);
+        gate.resolve();
+        await sending;
+        assert.equal(panel.submitText(), '套用');
+        assert.equal(panel.env.closed, 0);
+        const message = panel.env.toasts.at(-1)?.message ?? '';
+        assert.ok(message.includes('沒有套用') && message.includes(hostSuppression.summary), JSON.stringify(panel.env.toasts));
+    },
+
+    async panelFailedReplaceAfterAnswerChangedShowsApply() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        await panel.submit();
+        const gate = held(panel);
+        const sending = panel.submit();
+        panel.days(30);
+        gate.reject(new Error('伺服器忙碌'));
+        await sending;
+        assert.equal(panel.submitText(), '套用');
+        assert.ok(!panel.text().includes(hostSuppression.summary), panel.text());
+        assert.equal(panel.env.toasts.at(-1).message, '伺服器忙碌');
     },
 
     // 18 格一格不少、不多

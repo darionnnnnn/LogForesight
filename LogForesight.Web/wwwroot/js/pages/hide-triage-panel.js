@@ -392,11 +392,17 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         } catch (error) {
             toast(error.message, 'danger');
             restore();
+            showExisting(replacing);   // restore() 放回的是送出當時的字，等待中改過答案就不是「取代」了
             return;
         }
         if (blocked !== null) {
             restore();   // 先還原再改字，否則「取代」會被還原掉
-            if (version === answerVersion) showExisting(blocked.old);
+            if (version === answerVersion) {
+                showExisting(blocked.old);
+            } else {
+                showExisting(replacing);
+                toast(`沒有套用：送出後又改了答案。${existingSuppressionText(blocked.old)}`, 'warning', 0);
+            }
             return;
         }
         toast(`已用「${TRIAGE_MECHANISM_NAMES.suppression}」不再顯示『${issueLabel}』`, 'success');

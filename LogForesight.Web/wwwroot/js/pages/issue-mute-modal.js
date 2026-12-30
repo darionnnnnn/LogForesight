@@ -32,7 +32,7 @@ const MIN_DAYS = 1;
 const MAX_DAYS = 365;
 const DEFAULT_CUSTOM_DAYS = 30;
 
-/** 靜音區間含今天，所以迄日＝今天＋days−1（前端自己算，只用於成功訊息的顯示） */
+/** 靜音區間含今天，所以迄日＝今天＋days−1（前端自己算，用於成功訊息與「會不會提早結束」的提示） */
 export function muteEndDate(days) {
     const d = new Date();
     d.setDate(d.getDate() + days - 1);

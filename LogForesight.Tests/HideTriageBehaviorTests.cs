@@ -30,6 +30,8 @@ public sealed class HideTriageBehaviorTests
     [InlineData("hide-triage.behavior.mjs", "recordsIssueActionRequiresMaintain")]
     [InlineData("hide-triage.behavior.mjs", "panelShowsExistingSuppressionAndReplacesOnSecondPress")]
     [InlineData("hide-triage.behavior.mjs", "panelChangedAnswerGoesBackToApply")]
+    [InlineData("hide-triage.behavior.mjs", "panelConflictAfterAnswerChangedSaysNotApplied")]
+    [InlineData("hide-triage.behavior.mjs", "panelFailedReplaceAfterAnswerChangedShowsApply")]
     [InlineData("hide-triage.behavior.mjs", "panelShorterMuteSaysItEndsEarlier")]
     [InlineData("hide-triage.behavior.mjs", "panelSameEndDateOnlySaysCurrentMute")]
     [InlineData("hide-triage.behavior.mjs", "panelLongerMuteOnlySaysCurrentMute")]

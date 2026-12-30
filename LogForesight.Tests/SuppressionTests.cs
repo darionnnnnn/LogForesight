@@ -66,6 +66,72 @@ public class SuppressionStoreContractTests : IDisposable
 
         Assert.Empty(store.LoadAll());
     }
+
+    [Fact]
+    public void Update的變更動作擲例外時內容不變()
+    {
+        Store().SaveAll(new List<RuleSuppression> { new() { RuleId = "a", Host = "SRV-01" } });
+        var before = Blob.Read();
+
+        Assert.Throws<InvalidOperationException>(() => Store().Update<int>(all =>
+        {
+            all.Clear();
+            throw new InvalidOperationException();
+        }));
+
+        Assert.Equal(before, Blob.Read());
+    }
+
+    [Theory]
+    [InlineData("{ not a valid array ")]
+    [InlineData("[{\"RuleId\":\"a\"},{\"RuleId\":123}]")]
+    public void Update沒有改到清單時保留原文(string raw)
+    {
+        WriteRaw(Blob, raw);
+
+        Store().Update(all => all.RemoveAll(s => s.RuleId == "沒有這條"));
+
+        Assert.Equal(raw, Blob.Read());
+    }
+
+    /// <summary>兩個實例各有自己的行程內鎖，只剩資料庫交易能擋住彼此覆蓋</summary>
+    [Fact]
+    public async Task 兩個實例同時Update兩筆都留下()
+    {
+        var dir = Directory.CreateTempSubdirectory("lf-suppressions-").FullName;
+        try
+        {
+            var backend = new StorageBackend(new StorageSettings
+            {
+                Type = "Sqlite",
+                ConnectionString = $"Data Source={Path.Combine(dir, "s.db")};Pooling=False"
+            }, dir);
+            var first = new SuppressionStore(backend.Blob("suppressions"));
+            var second = new SuppressionStore(backend.Blob("suppressions"));
+            static int Add(SuppressionStore store, string ruleId, Action? inside = null) => store.Update(all =>
+            {
+                inside?.Invoke();
+                all.Add(new RuleSuppression { RuleId = ruleId, Host = "SRV-01" });
+                return all.Count;
+            });
+
+            Task<int>? other = null;
+            Add(first, "a", () =>
+            {
+                if (other != null) return;
+                other = Task.Run(() => Add(second, "b"));
+                // 有交易時對方會卡到這邊提交；沒有的話它會在這段時間寫完、隨後被蓋掉
+                other.Wait(TimeSpan.FromMilliseconds(500));
+            });
+            await other!;
+
+            Assert.Equal(new[] { "a", "b" }, first.LoadAll().Select(s => s.RuleId).Order());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }
 
 /// <summary>

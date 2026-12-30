@@ -1996,6 +1996,8 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
         // 平台切換時重置（Windows／Linux 規則各自的主機清單不同，見 rules.js 的抑制 modal）
         reset(newPlatform, newSelectedHost = null) {
             searcher.setPlatform(newPlatform);
+            // 新清單回來前 getValue() 不能還是上一次選的主機
+            select.value = '';
             currentValue = newSelectedHost ? keyOf(newSelectedHost) : '';
             pinned = newSelectedHost;
             search.value = '';
