@@ -73,7 +73,7 @@ public class RunMonitorService
             .Union(runs.Select(r => r.HostName), StringComparer.OrdinalIgnoreCase)
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .Select(name => byName.TryGetValue(name, out var host)
-                ? new HostRef(name, host.HostId, host.Source)
+                ? new HostRef(name, host.HostId, host.Source, JoinedOn: host.CreatedAt.Date)
                 : disabledByName.TryGetValue(name, out var disabled)
                     ? new HostRef(name, disabled.HostId, disabled.Source, Disabled: true)
                     : new HostRef(name, 0, "local"))
@@ -189,7 +189,7 @@ public class RunMonitorService
             foreach (var host in hosts)
             {
                 var dayRuns = RunsForHostOnDate(runsIndex, host.HostName, dateStr);
-                if (!CountsOnDate(host, dayRuns)) continue;
+                if (!CountsOnDate(host, dayRuns, dataDate, recordDates, attempts, attemptsAvailable)) continue;
                 summary.TotalHosts++;
                 var status = StatusOf(host, dayRuns, date, recordDates, localEnabled, attempts, attemptsAvailable, runsById);
                 if (MissingSecurityLog(host, status, dataDate, security)) status = BatchRunStatus.Warning;
@@ -344,7 +344,8 @@ public class RunMonitorService
         var recheckNote = EmptyRecheckNote(scheduleOptions.Enabled,
             date.Date == ScheduleCalculator.LiveRunDay(DateTime.Now, scheduleOptions.Windows) ? ScheduleCalculator.NextEmptyRecheckAt(DateTime.Now, scheduleOptions.Windows, runs) : null);
 
-        var shown = hosts.Where(host => CountsOnDate(host, RunsForHostOnDate(runsIndex, host.HostName, dateStr))).ToList();
+        var shown = hosts.Where(host => CountsOnDate(
+            host, RunsForHostOnDate(runsIndex, host.HostName, dateStr), recordDate, recordDates, attempts, attemptsAvailable)).ToList();
         // 以整體工作流排序時要每台主機的工作流：分段批次讀取（3000 台約 6 次往返），不是逐台各一次；
         // 其他排序不需要全部主機的工作流，維持只讀當頁（見 GetDayDetailPage）
         var workflows = withWorkflow && _workflow != null
@@ -531,11 +532,23 @@ public class RunMonitorService
     private static bool HasBackfilledRecord(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates) =>
         host.HostId > 0 && recordDates.Contains((host.HostId, date.AddDays(-1).Date));
 
-    private sealed record HostRef(string HostName, long HostId, string Source, bool Disabled = false);
+    /// <param name="JoinedOn">加入主機清單的日期；沒有加入日（很舊的資料、停用或未登記的主機）為預設值，當成一直都在</param>
+    private sealed record HostRef(string HostName, long HostId, string Source, bool Disabled = false, DateTime JoinedOn = default);
 
-    /// <summary>停用的主機只在當天真的跑過本機分析時才算入總表；其他主機每天都算（「從來沒跑過」正是要被看到的）。</summary>
-    private static bool CountsOnDate(HostRef host, List<BatchRun> dayRuns) =>
-        !host.Disabled || dayRuns.Any(r => !HasPhases(r) || LocalPhase(r) != null);
+    /// <summary>
+    /// 這台主機的這個資料日要不要列入總表與單日明細。停用的主機只在當天真的跑過本機分析時才算入；
+    /// 資料日早於加入日、而且那天沒有任何分析紀錄、取數回執或執行紀錄的不列（那時還不在清單上，不是漏跑），
+    /// 回執讀不到時無從確認，照算。其他主機每天都算（「從來沒跑過」正是要被看到的）。
+    /// </summary>
+    private static bool CountsOnDate(HostRef host, List<BatchRun> dayRuns, DateTime dataDate,
+        HashSet<(long HostId, DateTime Date)> recordDates,
+        IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable)
+    {
+        if (host.Disabled) return dayRuns.Any(r => !HasPhases(r) || LocalPhase(r) != null);
+        var key = (host.HostId, dataDate.Date);
+        return dataDate.Date >= host.JoinedOn || !attemptsAvailable || dayRuns.Count > 0
+               || recordDates.Contains(key) || attempts.ContainsKey(key);
+    }
 
     private static bool HasPhases(BatchRun run) => run.Phases is { Count: > 0 };
 

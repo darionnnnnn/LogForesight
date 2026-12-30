@@ -425,6 +425,28 @@ public class RunExportServiceTests
         }
     }
 
+    [Fact]
+    public void 匯出的每日未執行台數與執行總表單日明細相同_新主機加入前不算()
+    {
+        using var h = new RunExportHarness();
+        h.Hosts.Upsert(new WebHost { HostName = "SRV-NEW", Active = true, CreatedAt = DateTime.Today.AddDays(-2) });
+        h.AddRun("SRV-NEW", RunExportHarness.Y);
+
+        var summaries = h.Monitor.GetDaySummaries(14, 1, 14);
+        var (root, _, doc) = h.Export();
+        using (doc)
+        {
+            foreach (var day in root.G("dailyHealth").L())
+            {
+                var summary = summaries.Single(x => x.Date == day.S("date"));
+                Assert.Equal(summary.NotRunCount, day.G("notRun").GetInt32());
+                Assert.Equal(summary.TotalHosts, h.Monitor.GetDayDetailPage(DateTime.Parse(summary.Date), 1, 200, null, null).Total);
+            }
+            var old = root.G("dailyHealth").L().Single(d => d.S("date") == DateTime.Today.AddDays(-6).ToString("yyyy-MM-dd"));
+            Assert.Equal(0, old.G("notRun").GetInt32());
+        }
+    }
+
     // ===== 並行階段不猜歸屬 =====
 
     private static BatchRun ParallelPhasesRun()
