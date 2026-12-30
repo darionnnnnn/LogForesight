@@ -117,6 +117,7 @@ public sealed partial class MotionGuardUiTests
     [InlineData("motion.behavior.mjs", "revealSkipsWhenNothingChangesOrContainerHidden")]
     [InlineData("motion.behavior.mjs", "revealClassLeavesAfterTransition")]
     [InlineData("motion.behavior.mjs", "tripleClickLeavesNoStaleClass")]
+    [InlineData("motion.behavior.mjs", "reopenAfterFailureWaitsForRetry")]
     [InlineData("motion.behavior.mjs", "swapRevealsAtOnce")]
     [InlineData("motion.behavior.mjs", "swapHasNoTransitionWithReducedMotion")]
     [InlineData("motion.behavior.mjs", "swapRepeatedlyKeepsLastState")]

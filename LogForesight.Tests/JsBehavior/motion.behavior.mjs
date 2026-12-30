@@ -169,19 +169,39 @@ const cases = {
         assert.equal(el.classList.contains('lf-reveal'), false);
     },
 
-    // 連按三次、前兩次的過程被取代：最後的狀態與類別要一致，過程用的類別不能殘留
+    // 表格列連按三次、前兩次的過程被取代：箭頭、aria-expanded、列的狀態類別與實際展開要一致，過程用的類別不能殘留
     async tripleClickLeavesNoStaleClass() {
-        const { el } = setup();
-        const { reveal } = await load();
-        act();
+        const { draw } = await slowTable();
+        const { tr, detail } = draw({ onRowExpand: undefined, rowDetail: () => document.createElement('div') });
         const runs = [];
-        el.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise(done => runs.push(done)) }];
-        reveal(el, false);
-        reveal(el, true);
-        reveal(el, false);
+        detail.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise(done => runs.push(done)) }];
+        for (let i = 0; i < 3; i++) tr.click();
+        assert.equal(runs.length, 3, '三次都走過程');
         runs.forEach(done => done());
         await tick();
-        assert.equal(el.className, 'd-none');
+        assert.equal(tr.getAttribute('aria-expanded'), 'true');
+        assert.equal(tr.classList.contains('lf-row-open'), true, '箭頭的方向由這個類別決定');
+        assert.equal(tr.find(n => n.classList.contains('lf-row-caret')) !== null, true);
+        assert.equal(detail.className, 'lf-row-detail');
+    },
+
+    // 第一次查失敗、收起再打開：重查由 onRowToggle 發出，一樣等內容到了才展開
+    async reopenAfterFailureWaitsForRetry() {
+        const { draw } = await slowTable();
+        let attempts = 0, inFlight = null, loaded = false;
+        const load = () => inFlight ??= sleep(++attempts === 1 ? 20 : 120)
+            .then(() => { loaded = attempts > 1; })
+            .finally(() => { inFlight = null; });
+        const { tr, detail } = draw({ onRowExpand: () => load(), onRowToggle: (_row, open) => open && !loaded ? load() : null });
+        tr.click();
+        await sleep(60);
+        tr.click();
+        tr.click();
+        assert.equal(attempts, 2);
+        assert.equal(tr.getAttribute('aria-expanded'), 'true');
+        assert.equal(detail.classList.contains('d-none'), true, '重查還沒回來');
+        await sleep(160);
+        assert.equal(detail.classList.contains('d-none'), false);
     },
 
     // 換一組欄位：兩組一次到位、不各自收放，新出現的淡入，只有外框的高度有過程

@@ -888,7 +888,7 @@ export function trackUnsaved(form, { excludeSelector } = {}) {
  * 內容要另外查的 onRowExpand 一律回傳 Promise：等它完成再展開，列只長高一次。
  *
  * onRowToggle（選填）：每次展開／收合都呼叫 onRowToggle(row, expanded, cell)；onRowExpand 只在首次展開呼叫一次，
- * 需要在收合或再展開時做事（例如清掉連動高亮）就用這個；首次展開時 onRowExpand 先於它執行，內容已填好。
+ * 需要在收合或再展開時做事（例如清掉連動高亮）就用這個；首次展開時 onRowExpand 先於它執行，內容已填好。展開時它回傳的 Promise 一樣會等（第一次查失敗、在這裡重查的內容）。
  * rowKey／expandedKeys（選填，一起給）：呼叫端持有 expandedKeys（Set），表格依它決定哪些列一開始就展開，
  * 並在展開／收合（含 toggleAllTableDetails）時同步更新——同一頁就地重繪後，使用者展開的列維持展開。
  * truncate（選填，欄位選項）：該欄儲存格加 text-truncate 並以完整文字設 title，
@@ -1018,19 +1018,23 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             // 知道現在是展開還是收合——只有視覺上的箭頭對輔助技術等於沒有狀態
             tr.setAttribute('aria-expanded', 'false');
             let loading = null;   // 還在查的內容：收起再打開時照樣等它
-            const setExpanded = (open, instant = false) => {
+            const awaitContent = result => {
+                if (!result?.then) return;
+                loading = result;
+                const done = () => { loading = null; };
+                result.then(done, done);
+            };
+            const setExpanded = (open, { instant = false, notify = false } = {}) => {
                 tr.classList.toggle('lf-row-open', open);
                 tr.setAttribute('aria-expanded', String(open));
                 // 首次展開才呼叫 onRowExpand 填內容（之後展開/收合重用同一份 DOM）
                 if (open && !populated && onRowExpand) {
                     populated = true;
-                    const result = onRowExpand(row, detailBody);
-                    if (result?.then) {
-                        loading = result;
-                        const done = () => { loading = null; };
-                        result.then(done, done);
-                    }
+                    awaitContent(onRowExpand(row, detailBody));
                 }
+                // 通知要在展開之前：第一次查失敗的內容在這裡重查，回傳的 Promise 一樣要等
+                const toggled = notify ? onRowToggle?.(row, open, detailBody) : null;
+                if (open) awaitContent(toggled);
                 reveal(detailRow, open, { ready: loading, instant });
                 if (key !== null) {
                     if (open) expandedKeys.add(key);
@@ -1038,14 +1042,11 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
                 }
             };
             // 使用者操作的展開／收合（點列、全部展開）：每次都通知 onRowToggle
-            tr._lfSetExpanded = (open, { instant = false } = {}) => {
-                setExpanded(open, instant);
-                if (onRowToggle) onRowToggle(row, open, detailBody);
-            };
+            tr._lfSetExpanded = (open, { instant = false } = {}) => setExpanded(open, { instant, notify: true });
             // 等內容時列還藏著，開合只看 aria-expanded
             makeRowActivatable(tr, () => tr._lfSetExpanded(tr.getAttribute('aria-expanded') !== 'true'));
             // 重繪前已展開的列直接展開（不是使用者這一次的操作，不通知 onRowToggle）
-            if (key !== null && expandedKeys.has(key)) setExpanded(true, true);
+            if (key !== null && expandedKeys.has(key)) setExpanded(true, { instant: true });
         }
     }
     table.appendChild(tbody);
@@ -1497,7 +1498,7 @@ export function renderError(container, { message = '載入失敗，請再試一�
  * 失敗時第一個容器畫說明、其餘清空，清單以外的筆數與頁碼接在清單後面一起交進來。
  * 同一個容器已經有較新的載入時，較早那一次的失敗不畫也不清。
  */
-export async function guardLoad(containers, fn, { backLink, page } = {}) {
+export async function guardLoad(containers, fn, { backLink, page, frame } = {}) {
     const all = [containers].flat().filter(Boolean);
     const turn = {};
     // 記在容器節點上：同一頁的幾份清單各算各的
@@ -1542,7 +1543,7 @@ export async function guardLoad(containers, fn, { backLink, page } = {}) {
         // 會讓人以為壞了三個地方，其餘容器清空即可。分在不同頁籤（data-panel）的容器同時只看得到一塊，
         // 每個頁籤各畫一塊，切過去才不會只剩空白
         const shownPanels = new Set();
-        current.forEach(container => {
+        const showFailure = () => current.forEach(container => {
             const panel = container.closest('[data-panel]');
             if (shownPanels.has(panel)) {
                 container.replaceChildren();
@@ -1553,8 +1554,10 @@ export async function guardLoad(containers, fn, { backLink, page } = {}) {
             if (notFound && backLink) block.appendChild(backLinkNode(backLink));
             // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
             // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-            if (!notFound) block.appendChild(retryNode(current, fn, { backLink, page }));
+            if (!notFound) block.appendChild(retryNode(current, fn, { backLink, page, frame }));
         });
+        if (frame) swap(frame, showFailure);
+        else showFailure();
 
         // 不吞掉：錯誤細節仍要進 console 供排查（api.js 已負責顯示給使用者看的 toast）
         console.error('[load]', error);
@@ -1588,9 +1591,14 @@ function retryNode(containers, fn, options) {
         icon: 'arrow-counterclockwise',
         onClick: () => {
             // span／nav 與標了 data-clear-only 的是清單外的筆數、頁碼與說明，不放骨架
-            containers.filter(container => !/^(SPAN|NAV)$/.test(container.tagName) && container.dataset.clearOnly === undefined)
-                .forEach(container => renderLoading(container));
-            guardLoad(containers, fn, options);
+            const retry = () => {
+                containers.filter(container => !/^(SPAN|NAV)$/.test(container.tagName) && container.dataset.clearOnly === undefined)
+                    .forEach(container => renderLoading(container));
+                guardLoad(containers, fn, options);
+            };
+            // 有外框的地方：失敗說明換成載入中要在同一次量高度裡
+            if (options.frame) swap(options.frame, retry);
+            else retry();
         }
     }));
     return wrap;

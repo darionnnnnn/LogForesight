@@ -151,7 +151,8 @@ public class FrontendGuardUiTests
 
         var ui = File.ReadAllText(Path.Combine(JsRoot(), "core", "ui.js"));
         // 使用者操作的展開／收合（點列與全部展開）都經 _lfSetExpanded，每次都通知 onRowToggle
-        Assert.Contains("if (onRowToggle) onRowToggle(row, open, detailBody);", ui);
+        Assert.Contains("const toggled = notify ? onRowToggle?.(row, open, detailBody) : null;", ui);
+        Assert.Contains("setExpanded(open, { instant, notify: true })", ui);
         Assert.Contains("tr._lfSetExpanded(", ui);
     }
 

@@ -341,7 +341,7 @@ function expandSideRailForSelection(anchor) {
         const until = performance.now() + RAIL_SETTLE_LIMIT_MS;
         const settle = () => {
             const drift = anchor.getBoundingClientRect().top - before;
-            if (drift !== 0) window.scrollBy(0, drift);
+            if (drift !== 0) window.scrollBy({ top: drift, behavior: 'instant' });
             // 固定格數在高更新率的螢幕會早停：欄寬過程還沒完就繼續補，時間上限保底
             if (--frames > 0 || (sideRail.isMoving?.() && performance.now() < until)) requestAnimationFrame(settle);
         };

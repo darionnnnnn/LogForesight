@@ -16,7 +16,7 @@ import {
     scopeAvailability, ordersAvailability, coerceOrders, validateTriage, buildTriagePlan, triageSummary, applyTriage
 } from '../core/hide-triage.js';
 import { loadActiveOrders, loadCurrentMute, muteEndDate, dateOnly, MUTE_UNKNOWN_TEXT } from './issue-mute-modal.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 import { submitSuppression, existingSuppressionText } from '../core/suppression-post.js';
 
 /** 暫時的天數選項（預設 7 天）；後端上限 365 */
@@ -128,12 +128,16 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     }
     daysSelect.addEventListener('change', () => { params.days = Number(daysSelect.value) || DEFAULT_DAYS; refresh(); });
     daysWrap.append(daysLabel, daysSelect);
-    form.append(duration.element, daysWrap);
+    // 跟著答案變的欄位與後果摘要收在同一個外框，一次換完、頁尾只平順移動一次
+    const answerBox = document.createElement('div');
+    answerBox.className = 'lf-swap';
+    answerBox.appendChild(daysWrap);
+    form.append(duration.element, answerBox);
 
-    // 暫時＋全站就是靜音：已經靜音中的話，送出是以新期間取代，可能提早結束——要先說
+    // 暫時＋全站就是靜音：已經靜音中的話，送出是以新期間取代，可能提早結束——要先說。
+    // 放在範圍選項下面：換範圍時它會出現或收起，放上面就把剛按的那一顆推走
     const muteNote = document.createElement('div');
     muteNote.className = 'mb-3 d-none';
-    form.appendChild(muteNote);
     function syncMuteNote() {
         const show = answers.duration === 'temporary' && answers.scope === 'site' &&
             (currentMute.failed || currentMute.mute !== null);
@@ -182,7 +186,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     hostLabel.textContent = '主機';
     let hostWidget = null;
     hostWrap.appendChild(hostLabel);
-    form.append(scope.element, groupWrap, hostWrap);
+    answerBox.append(scope.element, groupWrap, hostWrap, muteNote);
 
     // ── 3. 已交辦的單（沒有進行中的單就不問）──────────────────────────────
     const orders = segmented('已交辦的單', TRIAGE_ORDERS, {
@@ -194,7 +198,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     ordersSummary.textContent = `這個問題目前有 ${active.orders} 張進行中交辦單、共 ${active.hosts} 件。`;
     const ordersBlock = document.createElement('div');
     ordersBlock.append(ordersSummary, orders.element);
-    if (active.orders > 0) form.appendChild(ordersBlock);
+    if (active.orders > 0) answerBox.appendChild(ordersBlock);
     if (ordersTruncated) {
         const note = document.createElement('div');
         note.className = 'lf-hint mb-3';
@@ -207,7 +211,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         value: params.conclusion,
         onChange: value => { params.conclusion = value; refresh(); }
     });
-    form.appendChild(conclusion.element);
+    answerBox.appendChild(conclusion.element);
 
     // ── 原因 ─────────────────────────────────────────────────────────────
     const reasonLabel = document.createElement('label');
@@ -222,7 +226,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     const reasonWrap = document.createElement('div');
     reasonWrap.className = 'mb-3';
     reasonWrap.append(reasonLabel, reasonInput);
-    form.appendChild(reasonWrap);
+    answerBox.appendChild(reasonWrap);
 
     // ── 後果摘要與送出 ────────────────────────────────────────────────────
     const summaryBox = document.createElement('div');
@@ -233,7 +237,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     // 同一範圍已經有一筆抑制：就地寫出來，按「取代」才取代（面板本身就是視窗，不再疊確認框）
     const existingSlot = document.createElement('div');
     existingSlot.setAttribute('role', 'alert');
-    form.append(summaryBox, existingSlot, errorSlot);
+    answerBox.append(summaryBox, existingSlot, errorSlot);
     let replacing = null;
     let answerVersion = 0;
 
@@ -269,7 +273,8 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     /** 指定群組時的影響面：與規則維護的抑制預覽同一個端點。取不到就不顯示，不擋套用 */
     async function loadGroupPreview() {
         groupPreviewText = '';
-        if (answers.scope !== 'group' || !params.hostGroupId || !ruleId) { renderSummary(); return; }
+        const show = () => swap(answerBox, renderSummary);
+        if (answers.scope !== 'group' || !params.hostGroupId || !ruleId) { show(); return; }
         const seq = groupPreviewGuard.next();
         try {
             const query = new URLSearchParams({ scope: 'Group', hostGroupId: String(params.hostGroupId) });
@@ -280,7 +285,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
             if (!groupPreviewGuard.isCurrent(seq)) return;
             groupPreviewText = '';
         }
-        renderSummary();
+        show();
     }
 
     function currentPlan() {
@@ -320,7 +325,9 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         submitBtn.textContent = old ? '取代' : '套用';
     }
 
-    function refresh() {
+    const refresh = () => swap(answerBox, applyAnswers);
+
+    function applyAnswers() {
         answerVersion++;
         // 改了任何答案，剛才看到的舊筆就不一定是同一個範圍
         if (replacing) showExisting(null);

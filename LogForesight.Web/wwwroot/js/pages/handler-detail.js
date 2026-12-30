@@ -448,13 +448,20 @@ async function refreshAfterReply({ keepExpandedId = null } = {}) {
 
     summary = summaryData;
     renderKpi(summaryData);
+    // 展開列的成員清單重畫後要再查一次：查回來之前先撐住原本的高度，剛回覆的那一列才不會移位
+    const heights = new Map([...expanded].map(id => [id, orderRowEl(id)?.nextElementSibling?.querySelector('.handler-wo-member-panel')?.offsetHeight]));
     for (const row of data.items || []) {
         if (row.closedAt) unselectOrder(row.workOrderId);   // 結案處理：已結案的單不能再回覆
     }
     renderOrders(data);
     listNotice?.rebase();
-    for (const id of expanded) expandOrderRow(id);
-    window.scrollTo(0, scrollY);
+    for (const id of expanded) {
+        const panel = expandOrderRow(id);
+        if (!panel || !heights.get(id)) continue;
+        panel.style.setProperty('--lf-held-height', `${heights.get(id)}px`);
+    }
+    // 全站的捲動是平滑的：不指定瞬間，會看到頁面從別處滑回來
+    window.scrollTo({ top: scrollY, behavior: 'instant' });
 
     if (advancedLoaded) {
         if (isAdvancedOpen()) guardLoad([casesEl, daysEl], loadAdvanced);
@@ -1150,6 +1157,7 @@ function buildMemberPanel(row, cell) {
         lastData = data;
         const items = data.items || [];
         currentItems = items;
+        box.style.removeProperty('--lf-held-height');   // 就地重畫時撐住的高度：清單到了就不需要
 
         noteEl.textContent = data.hiddenMemberCount > 0
             ? `另有 ${data.hiddenMemberCount} 件因主機不在您的檢視範圍，未列出`

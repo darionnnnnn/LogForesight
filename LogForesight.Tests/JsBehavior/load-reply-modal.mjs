@@ -141,6 +141,7 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         reportSaveFailure: env.guard.reportSaveFailure,
         withBusy,
         reveal: motion.reveal,
+        swap: motion.swap,
         showDetailModal: ({ title, body, actions = [] }) => {
             const element = dom.newElement('div');
             // 與 showDetailModal 的真實結構一致：頁尾是「關閉」鈕接呼叫端的 actions

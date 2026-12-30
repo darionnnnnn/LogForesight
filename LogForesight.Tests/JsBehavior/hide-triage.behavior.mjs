@@ -104,6 +104,7 @@ async function openPanel({ old = null, mute = null, muteFails = false, put = asy
         withBusy: new Function(`${extract(read('core', 'ui.js'), 'export function withBusy(')}\nreturn withBusy;`)(),
         holdOpening: env.guard.holdOpening, reportSaveFailure: env.guard.reportSaveFailure,
         reveal: (el, show) => el.classList.toggle('d-none', !show),
+        swap: (_frame, change) => change(),
         formatDateTime: format.formatDateTime, toLocalDateString: format.toLocalDateString
     };
     const muteModal = loadModule(['pages', 'issue-mute-modal.js'], {

@@ -59,6 +59,8 @@ public class InlineStyleUiTests
         ["core/format.js"] = new[] { "--lf-progress" },
         // 螢幕鍵盤彈出時全螢幕面板看得到的高度與位移、輸入框跟著內容的高度
         ["core/ai-assistant.js"] = new[] { "--lf-ai-viewport", "--lf-ai-offset", "--lf-ai-input-height" },
+        // 回覆後就地重畫時，撐住展開列原本的高度
+        ["pages/handler-detail.js"] = new[] { "--lf-held-height" },
         // 類別卡色點
         ["pages/dashboard.js"] = new[] { "--lf-swatch" },
         // 時間軸格子的風險色、圖例色塊

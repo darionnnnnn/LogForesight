@@ -968,8 +968,8 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
 
 13. **一鍵全部展開／收合**：可展開列（`renderTable` 的 `rowDetail`／`onRowExpand`）的表格，
     若一次要比對多列細節，表格上方給一個全展／全收控制項（`ui.js` 的 `toggleAllTableDetails`，
-    作用範圍為當頁，按鈕文字隨狀態切換）。**只適用於 `rowDetail`（eager，進頁就建好 DOM）的表格**
-    ——它直接操作 DOM，會繞過 `onRowExpand` 的 lazy 填充，lazy 模式的頁面用了會展出空白詳情列。
+    作用範圍為當頁，按鈕文字隨狀態切換）。它走各列自己的切換，`onRowExpand` 照樣呼叫；
+    **不建議用在展開內容要另外查的表格**——按一下會同時送出整頁的查詢。
 14. **固定動作欄只套直接包的那張表**：`stickyLastColumn` 的 sticky 規則以 `.lf-table-wrap--sticky-action > table > …` 子代鏈
     限定到表頭與資料列最後一欄，排除展開列 `tr.lf-row-detail` 與展開格內的巢狀表格，並以 `:where()` 把特異度壓在 (0,2,1)，
     讓 `.lf-row--highlight` 等列狀態仍蓋得過 sticky 欄白底；展開格 `.lf-row-detail > td` 拿掉 Bootstrap 列 hover 的 inset 陰影，

@@ -313,7 +313,8 @@ const cases = {
         const frames = [];
         const savedWindow = globalThis.window;
         const savedRaf = globalThis.requestAnimationFrame;
-        globalThis.window = { scrollBy: (x, y) => scrolls.push([x, y]) };
+        // 補捲必須是瞬間的：平滑捲動下逐格補捲會互相蓋掉
+        globalThis.window = { scrollBy: ({ top, behavior }) => { assert.equal(behavior, 'instant'); scrolls.push([0, top]); } };
         globalThis.requestAnimationFrame = fn => frames.push(fn);
         try {
             let top = 300;
@@ -353,7 +354,8 @@ const cases = {
         const frames = [];
         const savedWindow = globalThis.window;
         const savedRaf = globalThis.requestAnimationFrame;
-        globalThis.window = { scrollBy: (x, y) => scrolls.push([x, y]) };
+        // 補捲必須是瞬間的：平滑捲動下逐格補捲會互相蓋掉
+        globalThis.window = { scrollBy: ({ top, behavior }) => { assert.equal(behavior, 'instant'); scrolls.push([0, top]); } };
         globalThis.requestAnimationFrame = fn => frames.push(fn);
         try {
             let top = 300;

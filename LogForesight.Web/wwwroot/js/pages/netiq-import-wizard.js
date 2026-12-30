@@ -515,9 +515,11 @@ function wizardAdvanceToGroups() {
     wizardPane = 'groups';
     assignReady = false;
     // 換步驟和換上「載入中」要在同一次量高度裡，否則量到的是還沒換完的樣子
-    swap(document.getElementById('wizard-panes'), () => {
+    const panes = document.getElementById('wizard-panes');
+    swap(panes, () => {
         renderWizardPane();
-        guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment);
+        // frame：讀取失敗的說明晚到才換上，外框一樣要平順長高
+        guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment, { frame: panes });
     });
 }
 

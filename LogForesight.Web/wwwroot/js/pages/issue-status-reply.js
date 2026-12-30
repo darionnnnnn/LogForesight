@@ -18,7 +18,7 @@ import { attachNoteEditor } from '../core/note-editor.js';
 import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS, ESCALATED_NOTE_HINT, NO_CONDITION_FIELDS_TEXT } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
 import { todayLocal, toLocalDateString, dateAfterDays, scopeCountText } from '../core/format.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 /**
  * 處理人可回覆的狀態：由 core/handling-statuses.js 的 replyable 衍生（不含「未處理」——
@@ -330,7 +330,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     restGroup.setAttribute('role', 'group');
     restGroup.setAttribute('aria-labelledby', 'wo-reply-rest-label');
     const restDueLabel = document.createElement('label');
-    restDueLabel.className = 'form-label lf-text-label';
+    restDueLabel.className = 'form-label lf-text-label d-none';
     restDueLabel.textContent = '其餘的預計完成日／觀察至';
     restDueLabel.htmlFor = 'wo-reply-rest-due';
     const restDueInput = document.createElement('input');
@@ -338,12 +338,12 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     restDueInput.type = 'date';
     restDueInput.min = todayLocal();
     restDueInput.max = dueMax;
-    restDueInput.className = 'form-control form-control-sm mb-2';
+    restDueInput.className = 'form-control form-control-sm mb-2 d-none';
     const restDueError = document.createElement('div');
     restDueError.className = 'invalid-feedback d-block';
     restDueError.setAttribute('aria-live', 'polite');
     const restQuickRow = document.createElement('div');
-    restQuickRow.className = 'd-flex gap-2 mb-2';
+    restQuickRow.className = 'd-flex gap-2 mb-2 d-none';
     restQuickRow.id = 'wo-reply-rest-due-quick';
     restQuickRow.dataset.lfEdits = '';
     const restNeedsDue = () => restStatus === 'in_progress' || restStatus === 'observing';
@@ -362,7 +362,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     const restNoFixNote = statusNote('warning', noFixConsequenceText({ multiHosts: true, releases: dismissalReleases }));
     restNoFixNote.classList.add('mb-2', 'd-none');
     restNoFixNote.id = 'wo-reply-rest-no-fix-note';
-    restBox.append(restLabel, restGroup, restNoFixNote, restDueLabel, restQuickRow, restDueInput, restDueError);
+    // 跟著其餘結論走的欄位一次換完（core/motion.js 的 swap）。快捷鈕放在日期欄下面，和主結論那一組同一個順序
+    const restFields = document.createElement('div');
+    restFields.className = 'lf-swap';
+    restFields.append(restNoFixNote, restDueLabel, restDueInput, restQuickRow, restDueError);
+    restBox.append(restLabel, restGroup, restFields);
 
     function syncRestNoFix() {
         const show = isNoFixClosure(restStatus);
@@ -371,7 +375,9 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         reveal(restNoFixNote, show);
     }
 
-    function syncRestDue() {
+    const syncRestDue = () => swap(restFields, applyRestDue);
+
+    function applyRestDue() {
         reveal(restDueLabel, restNeedsDue());
         reveal(restDueInput, restNeedsDue());
         reveal(restQuickRow, restStatus === 'observing');

@@ -2056,16 +2056,18 @@ summary > .form-check-input,
     .lf-reveal,
     .lf-reveal > td > * {
         interpolate-size: allow-keywords;
-        transition-property: opacity, height, padding-block, margin-block, display, overflow, border-block-width;
+        transition-property: opacity, height, padding-block, margin-block, display, overflow, border-block-width, min-height;
         transition-duration: var(--lf-motion-mid);
         /* overflow 只有裁與不裁，照一般緩動會在途中翻轉：展開到底才放開、收合一開始就裁，內容不會疊到下面的文字 */
-        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-end, var(--lf-ease-move);
+        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-end, var(--lf-ease-move), var(--lf-ease-move);
         transition-behavior: allow-discrete;
     }
 
     .lf-reveal.d-none,
     .lf-reveal.d-none > td > * {
         height: 0;
+        /* 表單欄位自帶最小高度，不歸零的話直接展開欄位時第一格就有整個高度 */
+        min-height: 0 !important;
         padding-block: 0 !important;
         margin-block: 0 !important;
         border-block-width: 0 !important;
@@ -2073,14 +2075,15 @@ summary > .form-check-input,
         opacity: 0;
         /* 內容淡出比出現快；佔的位置（高度與間距）進出同一個時間、同一條曲線——
            同一處一塊收起、一塊出現時兩邊的變化剛好互補，版面不會先被撐開或先縮一下再到位 */
-        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
-        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-start, var(--lf-ease-move);
+        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-start, var(--lf-ease-move), var(--lf-ease-move);
     }
 
     @starting-style {
         .lf-reveal:not(.d-none),
         .lf-reveal:not(.d-none) > td > * {
             height: 0;
+            min-height: 0 !important;
             /* 要壓過 .mb-3 這類 !important 的間距工具類別，否則第一格就帶著完整的間距 */
             padding-block: 0 !important;
             margin-block: 0 !important;
@@ -2120,6 +2123,9 @@ summary > .form-check-input,
         to { height: var(--lf-resize-to); overflow: clip; }
     }
 }
+
+/* 交辦單展開的成員面板：回覆後就地重畫時，成員清單查回來之前撐住原本的高度（handler-detail.js 量出） */
+.handler-wo-member-panel { min-height: var(--lf-held-height, 0); }
 
 /* 勾選框是浮動的：收合途中高度變成 0 又裁切時，浮動會跑出來推擠下面的欄位，所以讓每個選項自己包住它 */
 .form-check:not(.form-check-inline) { display: flow-root; }
