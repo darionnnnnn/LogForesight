@@ -94,11 +94,12 @@ internal static class PrtgControllerFactory
     }
 
     public static PrtgHostMappingAdminController HostMapping(StorageBackend backend, IAuditService audit,
-        IHostStore? hosts = null, IPrtgHostMapRefresher? mapRefresher = null, PrtgConflictQueryService? conflictQuery = null)
+        IHostStore? hosts = null, IPrtgHostMapRefresher? mapRefresher = null, PrtgConflictQueryService? conflictQuery = null,
+        LogForesight.Core.Service.IPrtgAddressResolver? resolver = null)
     {
         hosts ??= Hosts(backend);
         return new PrtgHostMappingAdminController(audit, backend, hosts, mapRefresher ?? NoRefresh(),
-            conflictQuery ?? Conflict(backend, hosts), new LogForesight.Core.Service.PrtgAddressResolver());
+            conflictQuery ?? Conflict(backend, hosts), resolver ?? new LogForesight.Core.Service.PrtgAddressResolver());
     }
 
     private sealed class NoRefresher : IPrtgHostMapRefresher

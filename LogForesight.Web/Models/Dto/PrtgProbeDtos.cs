@@ -329,6 +329,10 @@ public class PrtgDeviceSearchResultDto
 
     /// <summary>符合條件的超過回傳上限，請縮小條件</summary>
     public bool HasMore { get; set; }
+
+    /// <summary>靠名稱比對對到主機的裝置（指派到那台主機時會停止對應）；沒有時不帶</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PrtgSameIpAssignmentDto>? NameMatched { get; set; }
 }
 
 public class PrtgDeviceSearchItemDto
@@ -366,6 +370,10 @@ public class PrtgHostMapPageDto
     public int Page { get; set; }
     public int PageSize { get; set; }
     public List<PrtgConflictItemDto> Items { get; set; } = new();
+
+    /// <summary>靠名稱比對對到主機的裝置（指派到那台主機時會停止對應）；沒有時不帶</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PrtgSameIpAssignmentDto>? NameMatched { get; set; }
 }
 
 /// <summary>PRTG 主機對應衝突項目</summary>

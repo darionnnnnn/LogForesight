@@ -1510,6 +1510,7 @@ async function refreshConflicts(page = conflictPage, options = {}) {
         }
 
         currentConflictItems = (res && res.items) ? res.items : [];
+        for (const item of currentConflictItems) item.nameMatched = res.nameMatched; // 整份回應一份，確認框逐裝置讀
         if (options.preserveSelection) {
             const visibleIds = new Set(currentConflictItems.map(i => i.deviceObjid));
             const hiddenCount = [...selectedConflictDeviceObjids].filter(id => !visibleIds.has(id)).length;
@@ -2088,6 +2089,7 @@ async function searchPrtgDevicesForHost() {
         const list = document.createElement('div');
         list.className = 'list-group';
         for (const dev of items) {
+            dev.nameMatched = res.nameMatched; // 整份回應一份，確認框逐裝置讀
             const label = document.createElement('label');
             label.className = 'list-group-item list-group-item-action d-flex gap-2 align-items-start small';
             const radio = document.createElement('input');
@@ -2260,6 +2262,8 @@ async function reopenStaleAssign(item) {
     const noteInput = document.getElementById('prtg-assign-note');
     const note = noteInput.value;
     await openAssignModal(item);
+    // 清單回傳的主機名稱會讓下拉預選（共用 IP 時是編號最小那台），不是使用者剛選的那台
+    document.getElementById('prtg-assign-host').value = '';
     noteInput.value = note;
     showStaleNote('prtg-assign-stale');
 }

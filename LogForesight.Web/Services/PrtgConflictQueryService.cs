@@ -26,6 +26,11 @@ public class PrtgConflictQueryService
         _deviceIndexCache = deviceIndexCache;
     }
 
+    /// <summary>衝突清單用的裝置索引（有快取就走快取）</summary>
+    public PrtgDeviceIndex DeviceIndex() => _deviceIndexCache != null
+        ? _deviceIndexCache.GetOrAdd(PrtgDeviceIndexCache.GlobalKey, () => _backend.PrtgStore().GetAllDevices())
+        : new PrtgDeviceIndex(_backend.PrtgStore().GetAllDevices());
+
     /// <summary>第 <paramref name="page"/> 頁的衝突清單；page／pageSize 須為已正規化的值</summary>
     public PrtgHostMapPageDto GetConflictPage(int page, int pageSize)
     {
@@ -51,9 +56,7 @@ public class PrtgConflictQueryService
         // （回饋四十五輪 B5）：原本每翻一頁都把裝置全表讀回來重建一次索引，
         // 而裝置表是結構鏡像、一天只在夜間同步時變一次。
         // 沒注入快取時（單元測試直接 new controller）退回「當場建一份」，行為完全相同。
-        var deviceIndex = _deviceIndexCache != null
-            ? _deviceIndexCache.GetOrAdd(PrtgDeviceIndexCache.GlobalKey, () => store.GetAllDevices())
-            : new PrtgDeviceIndex(store.GetAllDevices());
+        var deviceIndex = DeviceIndex();
 
         var activeHosts = _hosts.GetAll()
             .Where(h => h.Active && h.MergedInto == null)

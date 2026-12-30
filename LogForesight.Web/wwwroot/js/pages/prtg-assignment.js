@@ -32,7 +32,17 @@ export function reassignmentWarning(devices, targetHostId, batch = false, target
             if (other.current?.source === 'auto' && !selected.has(other.objid)) losing.set(other.objid, other);
         }
     }
-    if (moving.length === 0 && losing.size === 0) return null;
+    // 靠名稱對到目標主機的裝置：目標主機一有指定的裝置，它們就停止對應
+    const byName = new Map();
+    for (const device of devices) {
+        for (const other of device.nameMatched ?? []) {
+            if (other.current?.hostId === targetHostId && !selected.has(other.objid) && !losing.has(other.objid)) {
+                byName.set(other.objid, other);
+            }
+        }
+    }
+    if (moving.length === 0 && losing.size === 0 && byName.size === 0) return null;
+    const stopping = map => [...map.values()].map(o => `${o.name ?? o.objid}（目前對到 ${hostText(o.current)}）`).join('、');
 
     const lines = [];
     if (!batch) {
@@ -45,8 +55,10 @@ export function reassignmentWarning(devices, targetHostId, batch = false, target
         lines.push(`其中 ${moving.length} 台目前對到別的主機：${from.join('、')}。`);
     }
     if (losing.size > 0) {
-        const names = [...losing.values()].map(o => `${o.name ?? o.objid}（目前對到 ${hostText(o.current)}）`);
-        lines.push(`同一個 IP 的這些裝置會改成不自動對應，資料會停收：${names.join('、')}。`);
+        lines.push(`同一個 IP 的這些裝置會改成不自動對應，資料會停收：${stopping(losing)}。`);
+    }
+    if (byName.size > 0) {
+        lines.push(`這些裝置是靠名稱對到這台主機的，指派後會停止對應，資料會停收：${stopping(byName)}。`);
     }
     if (moving.length > 0) {
         lines.push('過去的紀錄留在原主機，不會搬。');

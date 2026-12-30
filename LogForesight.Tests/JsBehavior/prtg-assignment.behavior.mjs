@@ -40,7 +40,7 @@ function env({ confirm = () => true, fail = () => null, revision = 1 } = {}) {
         get: async url => {
             if (url.endsWith('/prtg-scope-revision')) return e.revision;
             e.searches++;
-            return { items: e.items };
+            return { items: e.items, nameMatched: e.nameMatched };
         }
     };
     e.element = (id, tag = 'div', props = {}) => {
@@ -111,11 +111,15 @@ function singleAssign(e, item) {
     e.element('prtg-assign-note', 'input', { value: '我的備註' });
     e.element('prtg-assign-host', 'select', { value: '9' });
     e.element('prtg-assign-stale').classList.add('d-none');
-    build(e, ['bindAssignForm', 'reopenStaleAssign'], {
+    for (const id of ['prtg-assign-modal', 'prtg-assign-modal-title', 'prtg-assign-device-choice',
+        'prtg-assign-host-fixed', 'prtg-assign-host-search', 'prtg-assign-host-select-group']) e.element(id);
+    globalThis.Option = function (text, value) {
+        return Object.assign(e.dom.newElement('option'), { textContent: text, value });
+    };
+    build(e, ['openAssignModal', 'bindAssignForm', 'reopenStaleAssign'], {
         currentAssignItem: item, currentFixedHostId: null, assignHostWidget: null,
-        assignModal: { hide: () => e.hidden++ },
-        currentConflictItems: e.conflicts,
-        openAssignModal: async latest => { e.reopened.push(latest); e.dom.byId.get('prtg-assign-note').value = ''; }
+        assignModal: { hide: () => e.hidden++, show: () => e.reopened.push(item) },
+        currentConflictItems: e.conflicts, searchableHostSelect: () => { throw new Error('有候選主機不該開搜尋下拉'); }
     }).bindAssignForm();
     return async () => { await form.listeners.submit[0]({ preventDefault() { } }); await settle(); };
 }
@@ -174,6 +178,49 @@ const cases = {
         const e = await assignOnce(device(1, current('auto', 9, 'TARGET')), false);
         assert.equal(e.confirms.length, 0);
         assert.equal(e.writes.length, 1);
+    },
+    async noConfirmWhenSiblingIsManual() {
+        const manualSibling = [{ objid: 2, name: 'dev-2', current: current('manual', 9, 'TARGET') }];
+        const e = await assignOnce(device(1, current('auto', 9, 'TARGET'), manualSibling), false);
+        assert.equal(e.confirms.length, 0, '人工指定的裝置不會停收');
+        assert.equal(e.writes.length, 1);
+    },
+    async confirmWhenNameMatchedDevicesStop() {
+        const named = [{ objid: 2, name: 'dev-2', current: current('auto', 9, 'TARGET') }];
+        // 整份回應一份的清單，由搜尋與衝突清單掛到每台裝置上
+        const e = env({ confirm: () => false });
+        e.nameMatched = named;
+        const page = await hostAssign(e, device(1, current('none')), 9);
+        page.pick();
+        await page.submit();
+        assert.equal(e.confirms.length, 1, '靠名稱對到目標主機的裝置會停收，沒有先確認');
+        assert.match(e.confirms[0].message, /靠名稱對到這台主機[^\n]*dev-2（目前對到 TARGET）/);
+        assert.equal(e.writes.length, 0);
+
+        const elsewhere = env({ confirm: () => false });
+        elsewhere.nameMatched = named;
+        const other = await hostAssign(elsewhere, device(1, current('none')), 7);
+        other.pick();
+        await other.submit();
+        assert.equal(elsewhere.confirms.length, 0, '指派到別台不影響它');
+
+        const batch = env({ confirm: () => false });
+        await batchAssign(batch, [{ ...device(1, current('none')), nameMatched: named }]);
+        assert.match(batch.confirms[0].message, /靠名稱對到這台主機[^\n]*dev-2/);
+    },
+    async conflictListCarriesNameMatched() {
+        const e = env();
+        const table = e.element('prtg-conflict-table');
+        const items = [device(1, current('none'))];
+        const page = build(e, ['refreshConflicts'], {
+            api: { get: async () => ({ items, total: 1, page: 1, pageSize: 20, nameMatched: ['N'] }) },
+            conflictSeqGuard: guards.createSeqGuard(), currentConflictItems: [], selectedConflictDeviceObjids: new Set(),
+            renderConflicts: () => { }, renderConflictsLoading: () => { }, renderConflictPagination: () => { },
+            conflictPageSize: 20, renderConflictsError: message => { throw new Error(message); },
+            clearConflictSelection: () => { }, conflictPage: 1
+        });
+        await page.refreshConflicts(1);
+        assert.deepEqual(items[0].nameMatched, ['N']);
     },
     async noConfirmWhenUnmappedAlone() {
         for (const cur of [current('none'), current('conflict', null, null, 3)]) {
@@ -244,7 +291,8 @@ const cases = {
         assert.equal(e.hidden, 1);
     },
     async conflictAssignRecoversFromStaleRevision() {
-        const item = device(1, current('none'));
+        // 清單帶著主機名稱（共用 IP 時是編號最小那台），重開後不可以替使用者選它
+        const item = { ...device(1, current('none')), hostName: 'SRV-A', candidateHosts: [{ hostId: 8, hostName: 'SRV-A' }, { hostId: 9, hostName: 'TARGET' }] };
         const e = env({ fail: n => n === 1 ? '已被修改' : null, revision: 2 });
         e.conflicts = [item];
         const submit = singleAssign(e, item);
@@ -253,8 +301,14 @@ const cases = {
         assert.deepEqual(e.reopened, [item]);
         assert.equal(e.dom.byId.get('prtg-assign-note').value, '我的備註');
         assert.match(visibleText(e.dom.byId.get('prtg-assign-stale')), /請重新選一次/);
+        const hostSelect = e.dom.byId.get('prtg-assign-host');
+        assert.equal(hostSelect.value, '', '重開後還選著某台主機');
         await submit();
-        assert.equal(e.writes[1].body.expectedScopeRevision, 2);
+        assert.equal(e.writes.length, 1, '沒有重新選主機就送出了');
+        assert.equal(e.toasts.at(-1).message, '請選擇目標主機');
+        hostSelect.value = '9';
+        await submit();
+        assert.deepEqual([e.writes[1].body.hostId, e.writes[1].body.expectedScopeRevision], [9, 2]);
 
         const gone = env({ fail: () => '已被修改', revision: 2 });
         await singleAssign(gone, item)();

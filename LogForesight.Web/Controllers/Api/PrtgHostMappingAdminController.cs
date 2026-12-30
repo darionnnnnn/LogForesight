@@ -132,6 +132,7 @@ public class PrtgHostMappingAdminController : ControllerBase
         return ApiResponse<PrtgDeviceSearchResultDto>.Ok(new PrtgDeviceSearchResultDto
         {
             HasMore = matches.Count > DeviceSearchLimit,
+            NameMatched = assignments.NameMatched(),
             Items = matches.Take(DeviceSearchLimit)
                 .Select(d => new PrtgDeviceSearchItemDto
                 {
@@ -161,18 +162,19 @@ public class PrtgHostMappingAdminController : ControllerBase
 
         var (normPage, normPageSize) = Paging.Normalize(page, pageSize);
         var result = _conflictQuery.GetConflictPage(normPage, normPageSize);
-        var assignments = CurrentAssignments();
+        // 裝置清單沿用衝突清單自己的跨請求快取：翻頁不重讀裝置全表
+        var assignments = CurrentAssignments(_conflictQuery.DeviceIndex().All);
         foreach (var item in result.Items)
         {
-            var current = assignments.Of(item.DeviceObjid);
-            if (current.HostId != null) item.Current = current;
-            var mapped = assignments.SameIp(item.DeviceObjid).Where(o => o.Current.HostId != null).ToList();
+            item.Current = assignments.Mapped(item.DeviceObjid);
+            var mapped = assignments.SameIp(item.DeviceObjid);
             if (mapped.Count > 0) item.SameIp = mapped;
         }
+        result.NameMatched = assignments.NameMatched();
         return ApiResponse<PrtgHostMapPageDto>.Ok(result);
     }
 
-    private PrtgCurrentAssignments CurrentAssignments(List<PrtgDeviceRow>? devices = null) =>
+    private PrtgCurrentAssignments CurrentAssignments(IReadOnlyCollection<PrtgDeviceRow>? devices = null) =>
         new(_backend.PrtgStore(), _hosts, _addressResolver, devices);
 
     // ── PRTG 人工主機對應（PRTG 第 2 輪任務E-1）──────────────────────────────────
