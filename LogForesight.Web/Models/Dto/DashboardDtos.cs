@@ -305,6 +305,9 @@ public class ReportSummaryDto
     /// <summary>比較期間沒有任何分析紀錄：畫面寫「前期沒有資料」，不把前期數字當成 0</summary>
     public bool ComparisonNoData { get; set; }
 
+    /// <summary>比較期間從中間才開始有分析紀錄（剛上線的站台）：前期數字只有幾天份，不拿來算增減</summary>
+    public bool ComparisonPartiallyNoData { get; set; }
+
     /// <summary>趨勢折線：逐日的高/中風險數</summary>
     public List<ReportTrendPointDto> Trend { get; set; } = new();
 
@@ -346,7 +349,7 @@ public class ReportSummaryDto
     public ReportVerdictDto Verdict { get; set; } = new();
 
     /// <summary>
-    /// 比較期間的叫法（「前 30 天」等）；null＝不能比（前期沒有資料、超出保留期、本期沒有資料或風險等級全部隱藏），不寫增減
+    /// 比較期間的叫法（「前 30 天」等）；null＝不能比（前期沒有資料或只有一部分日子有、超出保留期、本期沒有資料或風險等級全部隱藏），不寫增減
     /// </summary>
     public string? ComparisonLabel { get; set; }
 
@@ -356,7 +359,7 @@ public class ReportSummaryDto
     /// <summary>出現過風險的主機台數的本期減前期；null 的意思同 <see cref="HighRiskDaysDelta"/></summary>
     public int? AffectedHostsDelta { get; set; }
 
-    /// <summary>前面等長的那一段資料可比（在保留期內且有資料），問題清單才能標「本期新出現」</summary>
+    /// <summary>前面等長的那一段資料可比（在保留期內、整段都已開始收資料），問題清單才能標「本期新出現」</summary>
     public bool NewIssueComparable { get; set; }
 
     /// <summary>期間內高＋中風險日的處理彙總（docs/archive/HISTORY.md #6）——與儀表板待辦

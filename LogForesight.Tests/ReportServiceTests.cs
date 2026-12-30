@@ -1340,7 +1340,11 @@ public class ReportServiceTests : IDisposable
 
         Assert.False(_service.GetSummary(from, DateTime.Today).NewIssueComparable);   // 前一段沒有任何紀錄
 
-        AddRecord(host, DateTime.Today.AddDays(-8), "低");
+        // 前一段從中間才開始有資料：剛上線的站台，不然每個問題都會標成新的
+        AddRecord(host, DateTime.Today.AddDays(-12), "低");
+        Assert.False(ServiceWithVisibility(new AlwaysVisibleService(_hosts)).GetSummary(from, DateTime.Today).NewIssueComparable);
+
+        AddRecord(host, DateTime.Today.AddDays(-13), "低");   // 前一段的第一天
         var fresh = ServiceWithVisibility(new AlwaysVisibleService(_hosts));
         Assert.True(fresh.GetSummary(from, DateTime.Today).NewIssueComparable);
         // 選「去年同期」比的仍是前面等長的那一段

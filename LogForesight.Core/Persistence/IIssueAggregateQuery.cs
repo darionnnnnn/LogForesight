@@ -333,9 +333,10 @@ public interface IIssueAggregateQuery
 
 /// <summary>
 /// 報表資料完整度的 SQL 端聚合結果：<paramref name="MissingHostDays"/> 是沒有日誌分析紀錄的主機日，
-/// <paramref name="GapRecords"/> 是有紀錄但資料不完整或 Security log 未讀取的筆數（同一母體，呼叫端加總）。
+/// <paramref name="GapRecords"/> 是有紀錄但資料不完整或 Security log 未讀取的筆數（同一母體，呼叫端加總），
+/// <paramref name="FirstData"/> 是同一母體有史以來第一筆日誌分析紀錄的日期（不受期間限制）。
 /// </summary>
-public sealed record ReportCoverageAggregate(int MissingHostDays, DateTime? DataThrough, bool NoData, int GapRecords = 0)
+public sealed record ReportCoverageAggregate(int MissingHostDays, DateTime? DataThrough, bool NoData, int GapRecords = 0, DateTime? FirstData = null)
 {
     /// <summary>沒有可評估資料（無對象主機或期間內無任何日誌分析紀錄）</summary>
     public static readonly ReportCoverageAggregate Empty = new(0, null, true);

@@ -1544,7 +1544,8 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             f, t, missing, sw.ElapsedMilliseconds);
         _performance?.Record("issues:AggregateReportCoverage", sw.ElapsedMilliseconds);
 
-        return new ReportCoverageAggregate(missing, dataThrough, dataThrough == null, gaps);
+        return new ReportCoverageAggregate(missing, dataThrough, dataThrough == null, gaps,
+            firstByHost.Count == 0 ? null : firstByHost.Values.Min());
     }
 
     public List<TrendAggregate> AggregateReportTrend(IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlyCollection<long>? hostIds, IReadOnlySet<string>? riskLevels, IReadOnlySet<IssueSeverity>? visibleSeverities)

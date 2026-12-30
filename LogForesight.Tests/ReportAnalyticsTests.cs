@@ -702,6 +702,21 @@ public class ReportAnalyticsTests : IDisposable
         Assert.Equal(1, s.PreviousTrend[5].HighRisk);
     }
 
+    /// <summary>剛上線的站台：前期還沒開始收資料的那幾天不能畫成 0，當天起照常</summary>
+    [Fact]
+    public void 前期趨勢_還沒開始收資料的日子為null()
+    {
+        var host = AddHost("H1");
+        var from = DateTime.Today.AddDays(-20);   // 前期 T-30～T-21
+        Rec(host, from.AddDays(-6), "高", Issue("disk", 1));
+        Rec(host, from, "高", Issue("disk", 1));
+
+        var s = MakeRig().Summary.GetSummary(from, from.AddDays(9), null, "previous");
+
+        Assert.True(s.ComparisonPartiallyNoData);
+        Assert.Equal(new int?[] { null, null, null, null, 1, 0, 0, 0, 0, 0 }, s.PreviousTrend.Select(p => p.HighRisk));
+    }
+
     [Fact]
     public void 前期趨勢_完全在保留期內_沒有null()
     {
@@ -861,6 +876,7 @@ public class ReportAnalyticsTests : IDisposable
     [InlineData("hidden", "目前的顯示設定沒有列出任何風險等級")]
     [InlineData("outOfRetention", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     [InlineData("partial", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
+    [InlineData("partialData", "比較期間有一部分還沒有資料，先不比較增減")]
     // 每日清除跑過之後，超出保留期的前期同時也沒有紀錄：原因仍是保留期
     [InlineData("outOfRetentionPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
     [InlineData("partialPurged", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
@@ -870,7 +886,7 @@ public class ReportAnalyticsTests : IDisposable
         var host = AddHost("HOST-A");
         var purged = situation.EndsWith("Purged");
         if (!purged)
-            for (var i = 0; i < 8; i++) Rec(host, D0.AddDays(i), "高");
+            for (var i = situation == "partialData" ? 1 : 0; i < 8; i++) Rec(host, D0.AddDays(i), "高");   // 前期第一天就有資料才能比
         if (situation != "noData") Rec(host, D0.AddDays(10), "高");
         if (situation.StartsWith("hidden")) _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
         // 本期 T-50～T-41、前期 T-60～T-51

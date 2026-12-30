@@ -111,6 +111,7 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         if (dto.ComparisonOutOfRetention) return Because(ReportVerdict.OutOfRetentionText);
         if (dto.ComparisonPartiallyOutOfRetention) return Because(ReportVerdict.PartialRetentionText);
         if (dto.ComparisonNoData) return "前期沒有資料";
+        if (dto.ComparisonPartiallyNoData) return Because(ReportVerdict.PartialDataText);
         // 剩下的兩種（本期沒有資料、風險等級全部隱藏）就是結論句說的那一句
         return Because(string.Concat(dto.Verdict.Lead.Select(p => p.Text)).TrimEnd('。'));
 

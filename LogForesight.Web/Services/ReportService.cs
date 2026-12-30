@@ -228,6 +228,12 @@ public class ReportService
         var statsPending = _issueRanking.StatsPending();
         fullHostRanking = ranked;
         fullIssueRanking = issueRanked;
+        var coverage = BuildCoverage(exclusion, from, to, visibleHosts, out var firstData);
+        // 前期數字是 0 才需要分辨「沒有風險」與「沒有紀錄」，有數字就不多查
+        var comparisonNoData = kpi.HighRiskDaysPrevious == 0 && kpi.AffectedHostsPrevious == 0
+            && _aggregates.AggregateReportCoverage(exclusion, previousFrom, previousTo, ActiveHostIds(visibleHosts)).NoData;
+        // 前期從中間才開始有資料（剛上線的站台）：拿完整的一期去比只有幾天的前期，差額全是假的
+        var partiallyNoData = !comparisonNoData && !outOfRetention && !partiallyOutOfRetention && firstData > previousFrom.Date;
 
         var dto = new ReportSummaryDto
         {
@@ -237,13 +243,12 @@ public class ReportService
             ComparisonMode = actualComparisonMode,
             ComparisonOutOfRetention = outOfRetention,
             ComparisonPartiallyOutOfRetention = partiallyOutOfRetention,
-            // 前期數字是 0 才需要分辨「沒有風險」與「沒有紀錄」，有數字就不多查
-            ComparisonNoData = kpi.HighRiskDaysPrevious == 0 && kpi.AffectedHostsPrevious == 0
-                && _aggregates.AggregateReportCoverage(exclusion, previousFrom, previousTo, ActiveHostIds(visibleHosts)).NoData,
+            ComparisonNoData = comparisonNoData,
+            ComparisonPartiallyNoData = partiallyNoData,
             RetentionDays = retentionDays,
             Kpi = kpi,
             Trend = trend,
-            PreviousTrend = outOfRetention ? new List<ReportPreviousTrendPointDto>() : ToPreviousTrend(previousTrend, retentionThreshold),
+            PreviousTrend = outOfRetention ? new List<ReportPreviousTrendPointDto>() : ToPreviousTrend(previousTrend, firstData > retentionThreshold ? firstData.Value : retentionThreshold),
             HostRanking = ranked.Take(HostRankingLimit).ToList(),
             RankedHostCount = ranked.Count,
             Others = BuildOthers(ranked),
@@ -263,16 +268,16 @@ public class ReportService
             Handling = scope == HandlingHistoryQueryService.HandlingScopes.All
                 ? handlingDto ?? new HandlingTodoDto()
                 : _handling.GetTodo(exclusion, recordsForTodo!),
-            Coverage = BuildCoverage(exclusion, from, to, visibleHosts)
+            Coverage = coverage
         };
 
         var days = (to.Date - from.Date).Days + 1;
         // 「本期新出現」比的是前面等長的那一段（與比較模式無關）；那一段不完整或沒資料時，每個問題都會像新的
         var equalFrom = from.Date.AddDays(-days);
-        dto.NewIssueComparable = equalFrom >= retentionThreshold
+        dto.NewIssueComparable = equalFrom >= retentionThreshold && !(firstData > equalFrom)
             && dto.IssueRanking.Any(issue => issue.IsNew)
             && !_aggregates.AggregateReportCoverage(exclusion, equalFrom, from.Date.AddDays(-1), ActiveHostIds(visibleHosts)).NoData;
-        var comparable = !dto.ComparisonNoData && !outOfRetention && !partiallyOutOfRetention
+        var comparable = !dto.ComparisonNoData && !outOfRetention && !partiallyOutOfRetention && !partiallyNoData
             && !nothingVisible && !ReportVerdict.NoData(dto.Coverage.NoData, dto.Handling.TotalCount);
         if (comparable)
         {
@@ -283,7 +288,7 @@ public class ReportService
         dto.Verdict = ReportVerdict.Build(new ReportVerdictInput(
             scope, dto.Coverage.NoData, nothingVisible, dto.Handling, days,
             ReportVerdict.DailyHighRiskHosts(ranked, days), dto.HighRiskDaysDelta, dto.ComparisonLabel,
-            outOfRetention, partiallyOutOfRetention, dto.Coverage.MissingHostDays, dto.Coverage.Lagging, dto.Coverage.DataThrough));
+            outOfRetention, partiallyOutOfRetention, partiallyNoData, dto.Coverage.MissingHostDays, dto.Coverage.Lagging, dto.Coverage.DataThrough));
 
         return dto;
     }
@@ -309,10 +314,12 @@ public class ReportService
     /// <summary>
     /// 資料完整度：不論顯示範圍、風險等級篩選都算同一份（完整度與處理狀態無關）。
     /// 缺漏主機日與缺口紀錄由同一個聚合、同一個母體（啟用、未合併主機的日誌分析紀錄）一次算出。
+    /// <paramref name="firstData"/> 是這些主機最早一筆紀錄的日期，給「前期能不能比」用；沒查到時 null。
     /// </summary>
     private ReportCoverageDto BuildCoverage(
-        IssueExclusion exclusion, DateTime from, DateTime to, List<WebHost> visibleHosts)
+        IssueExclusion exclusion, DateTime from, DateTime to, List<WebHost> visibleHosts, out DateTime? firstData)
     {
+        firstData = null;
         var activeIds = ActiveHostIds(visibleHosts);
         // 不看 nothingVisible：管理者把風險等級全部隱藏時，資料有沒有收齊仍是同一個答案
         if (activeIds.Count == 0) return new ReportCoverageDto { NoData = true };
@@ -325,6 +332,7 @@ public class ReportService
         if (expectedLast < from.Date) return new ReportCoverageDto { NoData = true };   // 期間內還沒有任何一天應該有資料
 
         var agg = _aggregates.AggregateReportCoverage(exclusion, from, expectedLast, activeIds);
+        firstData = agg.FirstData?.Date;
 
         return new ReportCoverageDto
         {
@@ -337,15 +345,15 @@ public class ReportService
 
     /// <summary>前期逐日點轉成帶 DayIndex 的形狀（第 0 天＝前期起日，與本期 Trend 同索引對齊）</summary>
     /// <remarks>
-    /// 早於保留線的日子沒有資料，輸出 null 而不是 0（0 會讓前期線在保留線前畫成「沒有高風險」）；
-    /// 保留線當天算有資料。Date 為 yyyy-MM-dd，字串比較即日期比較。
+    /// 起始日之前（早於保留線，或還沒開始收資料）輸出 null 而不是 0（0 會讓前期線畫成「沒有高風險」）；
+    /// 起始日當天算有資料。Date 為 yyyy-MM-dd，字串比較即日期比較。
     /// </remarks>
-    private static List<ReportPreviousTrendPointDto> ToPreviousTrend(List<ReportTrendPointDto> points, DateTime retentionThreshold)
+    private static List<ReportPreviousTrendPointDto> ToPreviousTrend(List<ReportTrendPointDto> points, DateTime dataFrom)
     {
-        var thresholdKey = retentionThreshold.ToString("yyyy-MM-dd");
+        var dataFromKey = dataFrom.ToString("yyyy-MM-dd");
         return points.Select((p, i) =>
         {
-            var outside = string.CompareOrdinal(p.Date, thresholdKey) < 0;
+            var outside = string.CompareOrdinal(p.Date, dataFromKey) < 0;
             return new ReportPreviousTrendPointDto
             {
                 DayIndex = i, Date = p.Date,
