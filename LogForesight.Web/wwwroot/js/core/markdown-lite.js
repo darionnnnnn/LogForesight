@@ -16,9 +16,10 @@
 const HEADING_LINE = /^\s*#+\s+(.*)$/;
 /** 清單項目：第 1 組縮排、第 2 組編號（「-」項目沒有）、第 3 組內文 */
 const LIST_ITEM = /^(\s*)(?:[-*]|(\d+)[.)])\s+(.*)$/;
-/** 指令區塊的開頭與結尾（有沒有縮排都算），第 1 組是縮排 */
-const FENCE = /^(\s*)```/;
-const INLINE_TOKEN = /\*\*([^*]+)\*\*|`([^`]+)`/g;
+/** 指令區塊的開頭與結尾（有沒有縮排都算），第 1 組是縮排。同一行後面還有反引號的是行內代碼，不是區塊 */
+const FENCE = /^(\s*)```+[^`]*$/;
+/** 第 1 組粗體；行內代碼的第 2 組是定界（一個或三個反引號）、第 3 組是內容 */
+const INLINE_TOKEN = /\*\*([^*]+)\*\*|(```|`)([^`]+)\2/g;
 const TABLE_SEPARATOR_CELL = /^:?-{1,}:?$/;
 
 /** 一列表格文字拆成儲存格：容忍有無外側 `|` 的兩種寫法，兩端各自的空白格移除 */
@@ -107,7 +108,7 @@ function appendInline(target, line) {
             target.appendChild(strong);
         } else {
             const code = document.createElement('code');
-            code.textContent = match[2];
+            code.textContent = match[3];
             target.appendChild(code);
         }
 

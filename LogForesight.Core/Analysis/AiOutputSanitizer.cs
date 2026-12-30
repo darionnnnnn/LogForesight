@@ -130,7 +130,8 @@ internal static class AiOutputSanitizer
         for (var i = 0; i < lines.Length; i++)
         {
             var trimmed = lines[i].TrimStart();
-            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            // 同一行後面還有反引號的是行內代碼（整個指令寫在一行），不是區塊的開頭或結尾；和前端同一判斷
+            if (trimmed.StartsWith("```", StringComparison.Ordinal) && !trimmed.TrimStart('`').Contains('`'))
             {
                 inFence = !inFence;
                 inCodeBlock = inFence && !WrapsReply(lines, i);

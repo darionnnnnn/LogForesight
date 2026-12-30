@@ -171,6 +171,13 @@ public class AiOutputSanitizerTests
     }
 
     [Fact]
+    public void 同一行開頭又收尾的三個反引號不是指令區塊_後面的行照常轉換()
+    {
+        const string content = "请执行：\n```echo 内存 $\\to$```\n完成 $\\to$ 结束";
+        Assert.Equal("請執行：\n```echo 内存 $\\to$```\n完成 → 結束", AiOutputSanitizer.Sanitize(content));
+    }
+
+    [Fact]
     public void 不同行的錢號不配成一對()
     {
         const string content = "帳號 $\\to 開頭\n結尾 x$";

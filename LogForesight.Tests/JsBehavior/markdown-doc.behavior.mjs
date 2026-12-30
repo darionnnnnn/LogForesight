@@ -212,6 +212,21 @@ const cases = {
         assert.equal(shape('```\n1. 不是清單\n| a |\n|---|\n# 不是標題'), 'pre(1. 不是清單\n| a |\n|---|\n# 不是標題)', '沒有結尾的反引號');
         assert.equal(shape('前言\n```sh\nls\n```\n後語'), 'div(前言) pre(ls) div(後語)', '段落遇到指令區塊要中斷');
     },
+    // 整個指令寫在同一行的三個反引號是行內代碼，不是區塊開頭：指令不能不見，後面的內容不能被吞掉
+    sameLineFence() {
+        const shape = text => describe(render(text));
+        assert.equal(shape('請執行：\n```ipconfig /all```\n然後回報結果。\n- 甲'),
+            'div(請執行： br() code(ipconfig /all) br() 然後回報結果。) ul[li(甲)]');
+        assert.equal(shape('1. 執行\n   ```ipconfig /all```\n2. 乙'), 'ol1[li(執行 br() code(ipconfig /all))|li(乙)]');
+        const inline = '請執行 ```ipconfig /all``` 看結果';
+        assert.equal(shape(inline), 'div(請執行  code(ipconfig /all)  看結果)');
+        assert.equal(aiPlainText(inline), '請執行 ipconfig /all 看結果');
+        // 真正的區塊不受影響
+        assert.equal(shape('```powershell\nls\n```\n後語'), 'pre(ls) div(後語)');
+        assert.equal(shape('  ```\n  ls\n  ```'), 'pre(ls)');
+        assert.equal(shape('````\nls\n````'), 'pre(ls)');
+        assert.equal(shape('```sh\nls'), 'pre(ls)');
+    },
     htmlAsText() {
         const text = '<script>alert(1)</script>\n\n```\n<img src=x onerror=alert(1)>\n```\n- <b>粗</b>';
         assert.equal(describe(render(text)), 'div(<script>alert(1)</script>) pre(<img src=x onerror=alert(1)>) ul[li(<b>粗</b>)]');

@@ -32,6 +32,7 @@ public sealed class HelpManualLayoutTests
     [InlineData("plainTextSharesTheSameRules")]
     [InlineData("helpChapterNumbersMatchSource")]
     [InlineData("listShapes")]
+    [InlineData("sameLineFence")]
     [InlineData("htmlAsText")]
     [InlineData("latexSharedCases")]
     public void 說明書文件排版的production行為(string caseName)
