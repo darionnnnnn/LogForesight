@@ -311,7 +311,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 元件 | `wwwroot/js/core/ui.js`、`format.js`、`charts.js` + `components.css` | 列高/內距/動效/mono 套用 |
 | 頁首 | `ui.js` `renderPageHeader` + `.lf-page-header` | topbar 為唯一標題；頁首只放一句副標與頁面層級動作，每頁至多一個 `btn-primary`（§6b） |
 | 處理面板與說明欄 | `handling-panel.js`、`note-editor.js` + `.lf-handling*`／`.lf-note-editor__*`／`.lf-form-actions` | 四區上邊線分隔；chips 自動排欄（最小格寬 4.75rem；右欄 1024 寬約 231px 時兩欄）；說明欄尾區與 textarea 同一外框、`--lf-gray-50` 底；主鈕在獨立動作區 |
-| 詳情頁右欄側軌 | `core/side-rail.js` + `.lf-detail-layout`／`.lf-side-rail` | ≥ lg：grid 主欄 `minmax(0,1fr)`＋右欄收合 3rem／展開 `min(20rem, 34%)`；直式按鈕（`writing-mode: vertical-rl`）含標籤與一行摘要；無寬度動畫；< lg 與列印上下堆疊 |
+| 詳情頁右欄側軌 | `core/side-rail.js` + `.lf-detail-frame`／`.lf-detail-layout`／`.lf-side-rail` | 內容區 ≥ 60.5rem：grid 主欄 `minmax(0,1fr)`＋右欄收合 3rem／展開 `min(20rem, 32%)`；直式按鈕（`writing-mode: vertical-rl`）含標籤與一行摘要；欄寬變化有過程，右欄內容固定成展開寬度（`--lf-side-width`）；放不下兩欄與列印時上下堆疊 |
 | 長文字收合 | `ui.js` `collapsibleText` + `.lf-collapsible--clamped` | 超過 300 字才收合；純文字截到分隔符＋「…」，區塊以 9rem 高度＋底部漸層（展開格內漸變到 `--lf-gray-50`）；切換鈕是 `disclosure`（標籤「全文」）、列印全文 |
 | 風險日詳情頁首 AI 摘要 | `record-detail.js` `aiSummaryBlock`／`briefBlock` + `.lf-briefing__*`（`components.css`） | 以「AI 摘要」徽章標註，不用 `.lf-ai-block` 的左框淡底；層級由版面表達，不靠框線與徽章。結論列＝AI 標題（`--lf-font-size-xl`、600、`--lf-text`，頁首唯一的大字）＋一顆 `lf-badge--secondary`「AI 摘要」（降級／放棄／分析中／統計模式改放狀態徽章）；其下「重點速報」（`lf-text-label` 眉標列右側複製鈕、`--lf-font-size-lg`／500／行高 1.7、無底無框）與「建議處置」並排，再下一條 1px `--lf-border` 細線分隔「狀況」「趨勢」兩欄；≥ 992px 兩排同為 `repeat(2, minmax(0, 1fr))`，四段排成欄線對齊的 2×2（處置與速報等高），窄螢幕單欄直排，上排缺一則另一佔滿、下排只有一段時在左欄；建議處置是頁首唯一有底色的面（`--lf-primary-soft`、`--lf-radius`、`--lf-space-3`，左側 3px `--lf-primary` 內陰影指示條，眉標 `--lf-primary-text`），統計模式不上底色與指示條；四段共用 `lf-text-label` 眉標（`h3`）；缺值的段連眉標與細線都不渲染；速報、建議處置、狀況、趨勢的文字填滿所在欄、上限 `--lf-measure`，標題不設上限；列印時結論以下單欄、複製鈕不印 |
 | 鍵值小表 | `ui.js` `buildKeyValueTable` | 鍵值型小表的共用元件（兩欄 label／value，可選等寬），頁面不自建 `<table>` |
@@ -379,7 +379,10 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 ### 8.4 寬度策略與中斷點
 
 - **中斷點**只用 576／768／992／1200／1600，寫法 `min-width: N`、`max-width: N−0.02`。唯一例外 `max-width: 1799.98px`
-  是 KPI 收合時「全部卡片放得下」的內容寬度，不是版面級中斷點。`core/side-rail.js` 的 992（並排模式）與 CSS 同值；1600（預設展開）只在 `side-rail.js` 使用，樣式表沒有對應的 `@media`。卡片內頂層表格容器（含 `lf-table-aligned` 裡的）是尺寸容器（`container-type`），展開列內容依它限制在可視寬度內（§8.4a）。
+  是 KPI 收合時「全部卡片放得下」的內容寬度，不是版面級中斷點。1600（右欄預設展開）只在 `side-rail.js` 使用，樣式表沒有對應的 `@media`。卡片內頂層表格容器（含 `lf-table-aligned` 裡的）是尺寸容器（`container-type`），展開列內容依它限制在可視寬度內（§8.4a）。
+- **元件自己的寬度**（container query，不是版面中斷點）只用兩個值：清單 `lf-list` < 56rem 時選取列的批次動作收進「批次操作」；風險日內容區 `lf-detail` ≥ 60.5rem 才兩欄（清單至少留 640px）。樣式設 `--lf-side-mode: rail`，`side-rail.js` 讀這個變數判斷是不是兩欄，不另寫寬度（`DesignSystemGuardUiTests` 守門）。
+- **疊在同一格**（`.lf-stack`）：同一處互換的幾塊（選取列與說明文字、互斥的條件欄位）疊在同一格，看不到的帶 `d-none`、仍佔位置但 Tab 走不到，格高取最高者，切換時下面的東西不動。
+- **視窗對齊**：置中樣式的視窗實際靠上（`--lf-modal-top`），內容變高只往下長、按鈕與輸入框不往回跑；一句話的確認框（帶 `lf-modal-confirm`）維持置中。
 - `--lf-content-max: 120rem`：單欄頁（設定、初始設定、系統健康）在 View 設 `ViewData["ContentWidth"] = "bounded"`，內容區不超過它、靠左；
   其餘頁面（清單、儀表板、報表、維護頁與詳情頁）隨視窗滿版（`ContentWidthGuardUiTests` 守門）。
 - `--lf-measure: 64em`：格線欄或表格欄內成段文字的行寬上限（風險日頁首四段、問題的白話說明與帳號摘要）。這些文字填滿所在欄，欄寬本身已限制行長，上限只防超寬螢幕；在欄內再套更窄的上限會出現「文字只占左邊一截、旁邊整片空白」。窄於 992px 的單欄版面，文字同樣填滿欄寬（平板約 700～900px 行寬）。量測情境「版面-詳情頁滿版-風險日」守住「填滿所在欄或到達上限」。說明書內文（`.lf-doc`）是單欄閱讀頁，另以 46em 限行寬。表格與技術值不套用。
@@ -393,6 +396,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - **短值欄**（日期、數字、狀態、分類、嚴重度）標 `lf-col-nowrap`：不在字中斷行、寬度依內容收緊。
 - **吸收欄**：沒有標 `lf-col-nowrap` 的那一欄拿走多餘寬度，通常是名稱或說明；一張表只留一欄（最多兩欄）。吸收欄放最後一欄時，多出的寬度留在列尾，不會把後面的短值欄推到最右邊。
   資料來的長字串（規則描述、來源名）可能不含空白，吸收欄要加 `lf-break-anywhere`，否則一列就能把整張表撐到上萬 px。
+- **勾選欄**放最左邊、固定寬（風險日 `.lf-pick-cell` 3rem）：旁邊的面板打開、表格變窄時勾選框不移位。沒有勾選權限的人整欄不出現，列印不印。
 - **同一張卡片內結構相同的多張表**（群組與授權兩張、風險日詳情各類別）：容器加 `lf-table-aligned`（≥ 992px 改固定版面、最小寬 40rem——側軌展開這類窄容器下表格在容器內捲動，吸收欄不被壓到一百多 px），短值欄用 `lf-col-w-sm／md／lg`（6／10／12rem）給相同寬度，欄位起點才一致；窄螢幕維持自動版面、在容器內捲動。
 - 表格內的單行省略說明（`.lf-issue-explanation`，限問題查詢的「問題」欄 `td.lf-issue-col`）寬度 0、至少撐滿儲存格，不參與欄寬計算——否則它的整段文字寬會成為欄的最小寬度，整張表縮不進來。
 - 同一列的欄位上緣對齊：欄位標籤旁的說明鈕以上下負邊距抵銷多出的高度（可點範圍仍 24px）；揭露鈕與按鈕、輸入框並排時取 `--lf-control-height-sm`。
@@ -482,7 +486,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 二次確認 | `ui.js` `confirmAction({ title, message, confirmText, cancelText, confirmVariant })` 回 `true`／`false`／`null`（確定／取消鈕／其他方式關掉），用法見 §6b |
 | 視窗送出中改開別的、送出失敗的通知 | `modal-guard.js` `holdOpening(視窗)` 回傳 `same()`／`same.done()`；`reportSaveFailure(錯誤, same, 名稱, { form })`，用法見 §6b |
 | 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
-| 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用 |
+| 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用。`bar.idleId` 是和選取列疊在同一格的說明或空白：沒勾選時顯示它，勾選不推動清單；窄清單的批次動作用帶 `data-batch-for` 的選單項代按原按鈕 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
 | 「清單有更新」提示（我的交辦、交辦單頁） | `list-update-notice.js` `createListUpdateNotice({ anchor, onReload })` 回傳 `{ rebase }`：訂閱 `lf:badges`、不另開輪詢；頁面自己重載清單後呼叫 `rebase()` |
 | 網址參數只認限定值（排序、狀態下拉） | `paths.js` `urlParamChoice(search, 名稱, 合法值清單)`：不在清單內回 `null`，沿用頁面預設 |
