@@ -74,6 +74,7 @@ public class SharedFrontBehaviorTests
     [InlineData("hashchange時跟著切頁籤")]
     [InlineData("多顆頁籤共用同一面板時標籤跟著目前頁籤")]
     [InlineData("只認配得到按鈕的面板")]
+    [InlineData("固定動作欄在表格可視寬度不到16rem時取消")]
     public void 前端共用出口行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

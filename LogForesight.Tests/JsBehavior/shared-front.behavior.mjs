@@ -198,11 +198,36 @@ const cases = {
         help.className = 'lf-help';
         helpRow(textNode('label', '保留天數'), help);
         const other = dom.newElement('span');
-        const fakeDocument = { querySelectorAll: () => [help, other] };
+        const fakeDocument = { querySelectorAll: () => [help, other], addEventListener: () => {} };
         new Function('document', 'bootstrap', 'nameHelpButton', `${extractFunction('layout.js', 'function initHelpPopovers(')}\nreturn initHelpPopovers;`)(
             fakeDocument, globalThis.bootstrap, ui.nameHelpButton)();
         expectEqual(help.getAttribute('aria-label'), '說明：保留天數', '說明鈕');
         expectEqual(other.getAttribute('aria-label'), null, '非說明鈕的 popover 觸發點不改');
+    },
+
+    async 固定動作欄在表格可視寬度不到16rem時取消() {
+        let remeasure = null;
+        window.addEventListener = () => {};
+        window.ResizeObserver = class { constructor(callback) { remeasure = callback; } observe() {} disconnect() {} };
+        globalThis.ResizeObserver = window.ResizeObserver;
+        let rootPx = 16;
+        window.getComputedStyle = () => ({ fontSize: `${rootPx}px` });
+        const container = dom.newElement('div');
+        ui.renderTable(container, { columns: [{ title: '主機', render: r => r.host }, { title: '', render: () => ui.button('交辦') }], rows: [{ host: 'WEB01' }], stickyLastColumn: true });
+        const wrap = container.find(node => node.classList.contains('lf-table-wrap'));
+        const fixedAt = width => {
+            Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: width });
+            remeasure();
+            return wrap.classList.contains('lf-table-wrap--sticky-action');
+        };
+        expectEqual(fixedAt(16 * 16), true, '剛好 16rem');
+        expectEqual(fixedAt(16 * 16 - 1), false, '少 1px');
+        expectEqual(fixedAt(16 * 16), true, '寬度回來了就固定回去');
+        rootPx = 24;   // 同樣的寬度，字級放大後裝不下
+        expectEqual(fixedAt(16 * 16), false, '大字級');
+        delete window.ResizeObserver;
+        delete globalThis.ResizeObserver;
+        delete window.getComputedStyle;
     },
 
     async 表格列內重複按鈕的名稱帶上該列名稱且不重複() {

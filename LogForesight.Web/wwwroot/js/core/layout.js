@@ -328,6 +328,8 @@ function autoCollapseIfNeeded() {
     const nav = document.getElementById('lf-nav');
     const toggle = document.querySelector('.lf-sidebar__section--toggle');
     if (!nav || !toggle) return;
+    // 側欄沒有固定顯示時（手機）選單本來就能捲動：打開後自己收起，剛要按的項目會不見
+    if (window.matchMedia('(max-width: 767.98px)').matches) return;
 
     const label = toggle.dataset.section;
     if (safeStorage.get(sectionStorageKey(label)) !== null) return;   // 使用者已手動設定過，不介入
@@ -355,6 +357,17 @@ function debounce(fn, delayMs) {
  * 各頁只要在 cshtml 標 data-bs-toggle="popover" 即可，不需自己寫 inline script。
  */
 function initHelpPopovers() {
+    // 有開著的說明氣泡時，這一次 Esc 只關氣泡。要在擷取階段攔：冒泡階段視窗已經先關了。
+    // 掛在 document 一處，之後才建立的氣泡（ui.js、setup.js）同樣有效
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        const open = document.querySelectorAll('[aria-describedby^="popover"]');
+        if (open.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        for (const trigger of open) bootstrap.Popover.getInstance(trigger)?.hide();
+    }, true);
+
     const triggers = document.querySelectorAll('[data-bs-toggle="popover"]');
     for (const el of triggers) {
         // hover 補 focus（原本只有 focus，需要點擊/Tab 到才看得到）——docs/archive/FEEDBACK-5-PLAN.md §6：

@@ -1140,7 +1140,13 @@ function bindScrollAffordance(wrap) {
     srHint.hidden = true;
     wrap.appendChild(srHint);
 
+    const stickyAction = wrap.classList.contains('lf-table-wrap--sticky-action');
     const update = () => {
+        // 可視寬度裝不下 16rem 的字時動作欄不固定在右邊（會蓋掉名稱與編號），改成往右捲才看到
+        if (stickyAction && wrap.clientWidth) {
+            const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+            wrap.classList.toggle('lf-table-wrap--sticky-action', wrap.clientWidth >= 16 * rem);
+        }
         // 1px 容差：捲到底時 scrollLeft 可能因為小數寬度差一點點
         const more = wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 1;
         wrap.classList.toggle('lf-table-wrap--scrollable', more);

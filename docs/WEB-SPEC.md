@@ -969,7 +969,7 @@ Node 陣列（動態主體名稱以 `strong` 放在開頭，一律走 `textConte
 14. **固定動作欄只套直接包的那張表**：`stickyLastColumn` 的 sticky 規則以 `.lf-table-wrap--sticky-action > table > …` 子代鏈
     限定到表頭與資料列最後一欄，排除展開列 `tr.lf-row-detail` 與展開格內的巢狀表格，並以 `:where()` 把特異度壓在 (0,2,1)，
     讓 `.lf-row--highlight` 等列狀態仍蓋得過 sticky 欄白底；展開格 `.lf-row-detail > td` 拿掉 Bootstrap 列 hover 的 inset 陰影，
-    hover 巢狀列時只有該巢狀列變色（`TableConsistencyUiTests` 守門）。
+    hover 巢狀列時只有該巢狀列變色（`TableConsistencyUiTests` 守門）。表格可視寬度不到 16rem 時不固定（DESIGN-SYSTEM §8.4a）。
 
 - **載入失敗的收斂**：骨架列（`renderLoading`）是
   「等一下就會有東西」的承諾；各頁的 `load()`／`init()` 若沒有頂層 catch，中途任何一支 API
