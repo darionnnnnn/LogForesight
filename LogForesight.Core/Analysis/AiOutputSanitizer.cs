@@ -27,6 +27,10 @@ internal static class AiOutputSanitizer
     private static readonly Lazy<Func<string, string>> TraditionalConverter =
         new(() => OpenCC.OpenCC.Converter("cn", "twp"));
 
+    // 簡體字判定用的 Big5（代碼頁 950）；直接向 provider 取，不做全站註冊
+    private static readonly Encoding Big5 =
+        CodePagesEncodingProvider.Instance.GetEncoding(950, EncoderFallback.ExceptionFallback, DecoderFallback.ReplacementFallback)!;
+
     /// <summary>
     /// 清洗＋簡轉繁（只轉敘述文字，回顯欄位原樣，見 <see cref="ConvertNarrative"/>）。回 null＝清洗後無有效內容（例如整段皆思考、final 段被截斷）——
     /// 呼叫端據此視同空回應觸發既有重試／降級，不把半截思考當成回覆流進分析結果。
@@ -61,7 +65,7 @@ internal static class AiOutputSanitizer
 
     /// <summary>
     /// 簡轉繁與 LaTeX 只作用於敘述文字：JSON 回覆逐欄走訪，字串值轉換，<see cref="VerbatimKeys"/> 下的值（含巢狀）原樣保留；
-    /// 非 JSON 的自由文字逐行轉換，但 `行內程式碼` 與三個反引號包住的指令區塊原樣保留。JSON 前後夾帶的前言／結語視為敘述一併轉換。
+    /// 簡轉繁逐行判斷，這一行有簡體字（<see cref="IsSimplified"/>）才轉，繁體行整行原樣。非 JSON 的自由文字， `行內程式碼` 與三個反引號包住的指令區塊原樣保留。JSON 前後夾帶的前言／結語視為敘述一併轉換。
     /// 轉換只改字，不產生 JSON 結構字元，所以走訪後重新序列化的結果仍是合法 JSON。
     /// </summary>
     internal static string ConvertNarrative(string cleaned)
@@ -117,7 +121,7 @@ internal static class AiOutputSanitizer
     /// <summary>只換 LaTeX、不簡轉繁：給已經存下來的舊 AI 文字輸出用（主機排行 CSV）</summary>
     internal static string ReplaceLatex(string text) => ConvertText(text, toTraditional: false);
 
-    /// <summary>逐行處理：指令區塊與行內代碼原樣，其餘換掉 LaTeX 並簡轉繁</summary>
+    /// <summary>逐行處理：指令區塊與行內代碼原樣；其餘換掉 LaTeX，這一行有簡體字才簡轉繁</summary>
     internal static string ConvertText(string text, bool toTraditional = true)
     {
         if (text.Length == 0) return text;
@@ -151,21 +155,53 @@ internal static class AiOutputSanitizer
 
     private static string ConvertLine(string line, bool toTraditional)
     {
+        var codes = CodeSpan.Matches(line);
+        // 整段都轉會改掉正確的繁體字（項目→專案、權限→許可權），所以只轉有簡體字的行
+        var simplified = toTraditional && HasSimplified(codes.Count == 0 ? line : CodeSpan.Replace(line, " "));
+
         string Segment(string s)
         {
             s = LatexSymbols.Replace(s);
             // OpenCC 的兩個過度轉換還原
-            return toTraditional ? TraditionalConverter.Value(s).Replace("許可權", "權限").Replace("臺", "台") : s;
+            return simplified ? TraditionalConverter.Value(s).Replace("許可權", "權限").Replace("臺", "台") : s;
         }
 
         var sb = new StringBuilder();
         var last = 0;
-        foreach (Match m in CodeSpan.Matches(line))
+        foreach (Match m in codes)
         {
             sb.Append(Segment(line[last..m.Index])).Append(m.Value);
             last = m.Index + m.Length;
         }
         return sb.Append(Segment(line[last..])).ToString();
+    }
+
+    /// <summary>
+    /// 一個漢字符合任一項就算簡體，兩項都要求單獨轉換會變成別的字：Big5 沒有這個字；或在 Big5 的次常用字區（C940～F9D5）。
+    /// 常用字區的字（台、后、里…）繁體文章本來就用；轉換不會改的罕用字（人名的堃、𠮷）不能讓整行被當成簡體。符號不看。
+    /// </summary>
+    internal static bool IsSimplified(Rune rune)
+    {
+        if (rune.Value is not (>= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF or >= 0x20000)) return false;
+        var ch = rune.ToString();
+        try
+        {
+            var bytes = Big5.GetBytes(ch);
+            var code = bytes.Length == 2 ? (bytes[0] << 8) | bytes[1] : 0;
+            if (code is < 0xC940 or > 0xF9D5) return false;
+        }
+        catch (EncoderFallbackException)
+        {
+            // Big5 沒有這個字：只看下面的轉換結果
+        }
+        return TraditionalConverter.Value(ch) != ch;
+    }
+
+    private static bool HasSimplified(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+            if (IsSimplified(rune)) return true;
+        return false;
     }
 
     /// <summary>

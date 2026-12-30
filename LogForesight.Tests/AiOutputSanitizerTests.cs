@@ -1,6 +1,8 @@
+using System.Text;
 using System.Text.Json;
 using LogForesight.Core.Analysis;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace LogForesight.Tests;
 
@@ -9,6 +11,10 @@ namespace LogForesight.Tests;
 /// </summary>
 public class AiOutputSanitizerTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public AiOutputSanitizerTests(ITestOutputHelper output) => _output = output;
+
     [Fact]
     public void 整段皆思考無final段_視為空回應()
     {
@@ -188,4 +194,67 @@ public class AiOutputSanitizerTests
     [InlineData("```\n[\"网络异常\",]\n```")]
     public void 反引號包住的JSON解析失敗時_整份仍要轉換(string content) =>
         Assert.Contains("網路異常", AiOutputSanitizer.Sanitize(content));
+
+    // ── 簡轉繁只動有簡體字的行 ───────────────────────────────────────────
+
+    [Theory]
+    [InlineData("檢查這個項目的權限設定")]
+    [InlineData("① 後台程序 → 完成 ✓ 項目")]
+    [InlineData("王堃負責這個項目")]
+    [InlineData("𠮷田的後台程序與項目")]
+    [InlineData("后台")]
+    [InlineData("這台主機的失敗原因代碼是 0xC000006A，請先看文件說明的檢查項目。")]
+    public void 繁體行原樣(string input) => Assert.Equal(input, AiOutputSanitizer.Sanitize(input));
+
+    [Theory]
+    [InlineData("主机异常", "主機異常")]
+    [InlineData("磁盘", "磁碟")]
+    [InlineData("请检查这台主机的权限", "請檢查這台主機的權限")]
+    [InlineData("台账里的权限记录异常", "台賬裡的權限記錄異常")]
+    [InlineData("檢查這個項目的權限\n请检查项目", "檢查這個項目的權限\n請檢查專案")]
+    public void 簡體行轉換(string input, string want) => Assert.Equal(want, AiOutputSanitizer.Sanitize(input));
+
+    [Fact]
+    public void JSON字串值也逐行判斷()
+    {
+        const string content = """{"summary":"檢查這個項目的權限\n请检查网络"}""";
+        using var doc = JsonDocument.Parse(AiOutputSanitizer.Sanitize(content)!);
+        Assert.Equal("檢查這個項目的權限\n請檢查網路", doc.RootElement.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public void 次常用字區裡會被當成簡體的字()
+    {
+        var big5 = CodePagesEncodingProvider.Instance.GetEncoding(950)!;
+        var flagged = new List<string>();
+        for (var code = 0xC940; code <= 0xF9D5; code++)
+        {
+            var text = big5.GetString([(byte)(code >> 8), (byte)code]);
+            if (text.Length == 1 && AiOutputSanitizer.IsSimplified(new Rune(text[0]))) flagged.Add(text);
+        }
+
+        _output.WriteLine($"{flagged.Count} 個：{string.Concat(flagged)}");
+        Assert.Contains("机", flagged);
+        Assert.Contains("异", flagged);
+        // 多出一大批代表判斷放寬了（例如不再要求轉換會變），繁體罕用字會讓整行被轉
+        Assert.InRange(flagged.Count, 50, 150);
+    }
+
+    [Fact]
+    public void 說明書與規則庫逐行不變()
+    {
+        var help = Directory.EnumerateFiles(Path.Combine(RepoRoot(), "LogForesight.Web", "HelpContent"))
+            .SelectMany(File.ReadAllLines).Where(l => l.Trim().Length > 0).ToList();
+        var rules = KnownIssueCatalog.ResolveRules(null)
+            .SelectMany(r => new[] { r.PlainExplanation, r.Impact }.Concat(r.LikelyCauses).Concat(r.NextSteps))
+            .Where(t => !string.IsNullOrWhiteSpace(t)).SelectMany(t => t!.Split('\n')).ToList();
+        Assert.True(help.Count > 1000 && rules.Count > 50, $"讀到的行數不對：說明書 {help.Count}、規則庫 {rules.Count}");
+
+        // 只比簡轉繁這一步：JSON 重新排版與 channel 清洗不在這裡比
+        var changedHelp = help.Where(l => AiOutputSanitizer.ConvertText(l) != l).ToList();
+        var changedRules = rules.Where(l => AiOutputSanitizer.ConvertText(l) != l).ToList();
+        Assert.True(changedHelp.Count + changedRules.Count == 0,
+            $"說明書 {changedHelp.Count}/{help.Count} 行、規則庫 {changedRules.Count}/{rules.Count} 行被改\n" +
+            string.Join("\n", changedHelp.Concat(changedRules).Take(8).Select(l => $"{l}\n  => {AiOutputSanitizer.ConvertText(l)}")));
+    }
 }
