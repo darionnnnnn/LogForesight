@@ -1386,7 +1386,7 @@ async function loadAll() {
         renderMembers(members);
         renderTimeline(timeline);
         // 看得到這張單才能問；沒有權限的人停在上面的 403 說明
-        registerAiPage({ getQuery: () => `id=${workOrderId}`, askPage: true, placeholder: '想問某一台時，把主機名稱寫進來' });
+        registerAiPage({ getQuery: () => `id=${workOrderId}`, askPage: true, intro: '可以寫出主機名稱。' });
     } catch (error) {
         if (error?.status === 403) {
             renderError(headerContainer, { message: error.message || '您沒有權限檢視這張交辦單。' });

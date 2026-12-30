@@ -25,18 +25,18 @@ const WIDE_QUERY = '(min-width: 992px)';            // 與 components.css、layo
 const MODES = {
     page: {
         label: '問這頁',
-        intro: '針對這一頁的內容發問。',
-        placeholder: '想問這一頁的什麼？'
+        intro: 'AI 會看這一頁現在顯示的資料來回答。',
+        placeholder: '問這一頁的內容'
     },
     manual: {
         label: '問操作',
-        intro: '這套系統怎麼操作都可以問，AI 會依說明書回答。',
-        placeholder: '例如：怎麼把交辦單轉給別人？'
+        intro: 'AI 會查操作說明書來回答，不看這一頁的資料。',
+        placeholder: '問系統怎麼操作'
     },
     find: {
         label: '找資料',
-        intro: '用一句話說要找什麼，AI 會換成篩選條件。',
-        placeholder: '例如：上週高風險的主機'
+        intro: '用一句話說要找什麼，AI 會換成篩選條件，帶你到結果。',
+        placeholder: '描述要找的資料'
     }
 };
 
@@ -50,7 +50,7 @@ let shell = null;    // 裝好之後才有；AI 未設定、登入頁與錯誤�
  * @param {() => string} [options.getQuery] 目前條件的查詢字串（參數名與該頁查詢端點相同，不含問號）
  * @param {boolean} [options.askPage] 有沒有「問這頁」
  * @param {boolean} [options.experimental] 標「實驗性」並在輸入框下常駐提醒
- * @param {string} [options.placeholder] 「問這頁」輸入框的提示
+ * @param {string} [options.intro] 接在「問這頁」說明後面的一句
  * @param {{ mount: Function }} [options.focus] 指定焦點的呈現（樣板：pages/issue-focus.js）
  * @param {(query: string) => void} [options.applyQuery] 找資料時當場換成整組條件並重新查詢，載入與失敗由頁面自己呈現；沒有就給前往目標頁的按鈕
  * @param {() => ({ message: string, actionText: string, onAction: Function } | null)} [options.getBlocked] 這頁暫時不能問的說明與切換
@@ -471,7 +471,7 @@ function createShell(store, pageCode, capabilities, canFind) {
 
         ui.status.classList.toggle('d-none', !state.pending);
         ui.form.classList.toggle('d-none', !!block || readOnly);
-        ui.input.placeholder = (active === 'page' && page.placeholder) || MODES[active].placeholder;
+        ui.input.placeholder = MODES[active].placeholder;
         ui.input.disabled = !!state.pending;
         ui.send.disabled = !!state.pending;
         // 切到別的分頁看一眼再回來也算沒有變
@@ -554,7 +554,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         } else if (thread) {
             append(thread);
         } else if (!readOnly) {
-            nodes.push(roleText('lf-ai__intro', MODES[active].intro), promptList(active, greet));
+            const extra = active === 'page' ? page.intro ?? '' : '';
+            nodes.push(roleText('lf-ai__intro', MODES[active].intro + extra), promptList(active, greet));
         }
         ui.messages.replaceChildren(...nodes);
         latestNode ??= nodes.at(-1);   // 剛到的、還沒看的那則後面，可能還接著依目前條件的一串

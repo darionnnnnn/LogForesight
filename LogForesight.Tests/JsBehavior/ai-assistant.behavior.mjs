@@ -1145,7 +1145,28 @@ const cases = {
         assert(wide(), '程式聚焦用的容器不算');
         page.fireDocument('focusin', link(900));
         assert.equal(wide(), false, '鍵盤走到面板底下就縮回');
-    }
+    },
+
+    // ── 說明與輸入區 ─────────────────────────────────────────────────────
+
+    async eachTabExplainsItself() {
+        const page = await openPage({ register: recordsPage(undefined, { intro: '可以寫出主機名稱。' }) });
+        page.open();
+        const intro = () => textOf(page.byClass('lf-ai__intro'));
+        assert.equal(intro(), 'AI 會看這一頁現在顯示的資料來回答。可以寫出主機名稱。');
+        assert.equal(page.input.placeholder, '問這一頁的內容');
+        page.tab('問操作');
+        assert.equal(intro(), 'AI 會查操作說明書來回答，不看這一頁的資料。', '頁面補的那一句只接在「問這頁」');
+        assert.equal(page.input.placeholder, '問系統怎麼操作');
+        page.tab('找資料');
+        assert.equal(intro(), '用一句話說要找什麼，AI 會換成篩選條件，帶你到結果。');
+        assert.equal(page.input.placeholder, '描述要找的資料');
+
+        const plain = await openPage({ userId: 8, register: recordsPage() });
+        plain.open();
+        assert.equal(textOf(plain.byClass('lf-ai__intro')), 'AI 會看這一頁現在顯示的資料來回答。');
+    },
+
 };
 
 await run(cases);

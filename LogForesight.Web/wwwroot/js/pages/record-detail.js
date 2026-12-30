@@ -198,7 +198,7 @@ async function load() {
     registerAiPage({
         getQuery: () => `hostId=${hostId}&date=${date}`,
         askPage: currentDetail.topIssues.length > 0,
-        placeholder: '可以同時問多個問題，例如：4625 和 4735 有關聯嗎？',
+        intro: '可以一次問好幾個問題，也可以寫出事件編號。',
         focus: aiFocus
     });
 

@@ -87,6 +87,20 @@ public class AiAssistantUiTests
         Assert.Empty(moved.Except(new[] { "opacity", "transform", "visibility" }));
     }
 
+    /// <summary>例句只放在可以點的問題上；輸入框的提示字與頁面補的說明都不放</summary>
+    [Fact]
+    public void 輸入框提示字與頁面登記不放例句()
+    {
+        var pages = Directory.GetFiles(Path.Combine(Root(), "LogForesight.Web", "wwwroot", "js", "pages"), "*.js")
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"registerAiPage\(\{.*?\}\);", RegexOptions.Singleline))
+            .Select(m => m.Value).ToList();
+        Assert.True(pages.Count >= 5, $"只掃到 {pages.Count} 處 registerAiPage，比對式可能失準");
+        var prompts = Regex.Matches(Web("wwwroot", "js", "core", "ai-assistant.js"), @"(placeholder|intro): '([^']*)'")
+            .Select(m => m.Value).ToList();
+        Assert.Equal(6, prompts.Count);
+        Assert.DoesNotContain(pages.Concat(prompts), text => text.Contains("例如", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void 全螢幕斷點在程式與樣式一致()
     {
@@ -173,6 +187,7 @@ public class AiAssistantBehaviorTests
     [InlineData("wideSurvivesNavigationAndCloseBringsIconBack")]
     [InlineData("linkLeavingPageShrinks")]
     [InlineData("keyboardFocusUnderWidePanelShrinks")]
+    [InlineData("eachTabExplainsItself")]
     public void 詢問AI行為案例(string caseName) => AiAssistantUiTests.RunCase("ai-assistant.behavior.mjs", caseName);
 }
 
