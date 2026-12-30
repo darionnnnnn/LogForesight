@@ -1,10 +1,10 @@
 # FEEDBACK 第 90 輪規劃：存檔不蓋掉別人的資料、報表一眼看懂、詢問 AI 好讀好用、動態平順不亂跳
 
-> 狀態：規劃完成，等使用者定案。產品程式一行都沒有改
+> 狀態：全部項目做完，已自查與體檢；分支推送後等使用者實測與決定併入 `dev`
 > 基準：dev@f2ddcd4d（1.0.89.1）
 > 來源：使用者提供的待處理清單（16 項）、兩張截圖（詢問 AI 的輸入區、報表總覽）、14 天診斷匯出；之後追加的「全站動態與展開後的排版」。另外請不同角色逐步看操作截圖與逐格圖
-> 分支：規劃 `feature/feedback-90`；實作沿用同一分支。版號已在規劃的提交改成 1.0.90.0
-> 驗收用的畫面情境：`LogForesight.Tests/tools/ui-scenarios.json` 最後 133 個（怎麼跑見第 11 節）
+> 分支：規劃 `feature/feedback-90`；實作 `feature/feedback-90-impl`（自 `dev` 開）。版號 1.0.90.0，體檢修正後 1.0.90.1
+> 驗收用的畫面情境：`LogForesight.Tests/tools/ui-scenarios.json` 這一輪新增 163 個（規劃時寫了 133 個，其餘是實作與體檢補的；怎麼跑見第 11 節）
 > 圖片裡的主機名稱都是虛構的
 
 ## 1. 怎麼讀
@@ -604,19 +604,19 @@ UI/UX 前端設計師、平面設計師、使用者、管理者各自看完同�
 
 現在（仿正式站台的資料，1536×864）：
 
-![報表總覽現況](images/feedback-90/report-before.webp)
+![報表總覽現況](../images/feedback-90/report-before.webp)
 
 改成（同一份資料，可以操作的原型）：
 
-![報表總覽改版](images/feedback-90/report-after.webp)
+![報表總覽改版](../images/feedback-90/report-after.webp)
 
 處理有進展時：
 
-![處理有進展時](images/feedback-90/report-after-progress.webp)
+![處理有進展時](../images/feedback-90/report-after-progress.webp)
 
 手機：
 
-![手機](images/feedback-90/report-after-mobile.webp)
+![手機](../images/feedback-90/report-after-mobile.webp)
 
 試過三種版面，再請四個角色比較，四個都選這一種。另外兩種的問題：一種把結論放在很大的進度百分比旁，全部未處理時只看到「0%」；一種保留排行長條只換顏色，名稱仍然看不懂。
 
@@ -757,15 +757,15 @@ UI/UX 前端設計師、平面設計師、使用者、管理者各自看完同�
 
 現在（收到長回覆，1920 寬）：
 
-![詢問 AI 現況](images/feedback-90/ai-before.webp)
+![詢問 AI 現況](../images/feedback-90/ai-before.webp)
 
 改成：
 
-![詢問 AI 改版](images/feedback-90/ai-after.webp)
+![詢問 AI 改版](../images/feedback-90/ai-after.webp)
 
 放大後：
 
-![放大後](images/feedback-90/ai-after-wide.webp)
+![放大後](../images/feedback-90/ai-after-wide.webp)
 
 圖上的回覆是假 AI 給的固定內容，剛好照出兩個現有的問題：「風險等級維持 High」（D5 會改），以及表格第一欄的「專案」原本是「項目」，被簡轉繁改掉了（E2 會改）。
 
@@ -1080,7 +1080,7 @@ UI/UX 前端設計師、平面設計師、使用者、管理者各自看完同�
 
 使用者回報：問題查詢的「更多條件」點開後排版有點亂，動畫有頓挫感。接著要求全站的動態一起檢查，做到過程平順、展開後的版面也整齊。
 
-![更多條件：現況與改版](images/feedback-90/motion-more.webp)
+![更多條件：現況與改版](../images/feedback-90/motion-more.webp)
 
 **怎麼查的**
 
@@ -1259,7 +1259,7 @@ UI/UX 前端設計師、平面設計師、使用者、管理者各自看完同�
 - 回覆交辦單換結論，主要按鈕上下跳 119px，「關閉」橫移 144px。「只回覆部分主機」時，連剛按的那顆結論都會移 66px。
 - 風險日勾第一個問題，右側面板自動打開，勾選框往左跑 272px，要勾第二個就按空了。
 
-![風險日的勾選框](images/feedback-90/motion-pick.webp)
+![風險日的勾選框](../images/feedback-90/motion-pick.webp)
 
 **定案**
 
@@ -1531,7 +1531,7 @@ UI/UX 前端設計師、平面設計師、使用者、管理者各自看完同�
 node LogForesight.Tests/tools/ui-shots.mjs --base http://localhost:5097 --scenarios LogForesight.Tests/tools/ui-scenarios.json --fixture <資料集>/ai --only <名稱片段> --out <輸出目錄>
 ```
 
-- 新增 133 個情境，都在 `ui-scenarios.json` 的最後面，名稱以「動態版面-」開頭的是批次 F；另外加長一個既有的（D3-2）。
+- 規劃時新增 133 個情境（做完共新增 163 個），都在 `ui-scenarios.json` 的最後面，名稱以「動態版面-」開頭的是批次 F；另外加長一個既有的（D3-2）。
 - 這 134 個在現行版 1.0.89.1，其中 116 個是紅的，而且紅在要驗的那件事上。另外 18 個現在就是綠的，用來防止改壞（驗收表寫「回歸」的那幾列）。
 - 同一組情境在六份試做合併、再依本文件補齊後的版本上，134 個、199 個結果全部通過，六項量測都是 0。
 - 全域斷言多一條（F1-4），會讓現行版幾乎每一頁都紅，所以放進 `ui-global-asserts.json` 要和 F1 同一個提交。
@@ -1603,8 +1603,6 @@ node LogForesight.Tests/tools/ui-shots.mjs --base http://localhost:5097 --scenar
 | E5 | `BACKLOG.md:115、152-155` |
 | E6 | 沒有。說明書與規格本來就寫「觀察中」 |
 | 全輪 | `24-whats-changed.md` 與 AI 版；`README.md` 的升級注意事項；`CLAUDE.md` 測試基線 |
-
-收尾歸檔時，本文件移到 `docs/archive/`，九張圖的路徑要從 `images/feedback-90/` 改成 `../images/feedback-90/`。
 
 ## 13. 取捨與代價
 
@@ -1905,9 +1903,40 @@ node LogForesight.Tests/tools/ui-shots.mjs --base http://localhost:5097 --scenar
 
 五個新增或改寫的畫面情境在修正前紅 13 個結果、修正後全過；程式改壞 9 處全部變紅。
 
+這一批再請一位沒參與的審查者（Opus）看，另一位負責推翻。三條都推翻不了，都是這一批自己帶進來的，已修正：
+
+| # | 哪裡 | 症狀 | 怎麼修 | 迴歸測試 |
+|---|---|---|---|---|
+| 1 | 權限異動的日期欄（上表第 10 項） | 一般桌面寬度明明放得下，也折成兩行 | 改用內容寬度決定要不要折行 | 同一個情境加一條：一行放得下就要在同一行（1280、1920） |
+| 2 | 報表的「本期新出現」 | 前期日誌整段沒收到、只有 PRTG 告警時，一直都在的日誌問題被標成新的 | 一律查那一段有沒有日誌資料，不走捷徑 | `前期只有PRTG主機日時不標本期新出現` |
+| 3 | 交辦總覽的待派（上表第 11 項） | 重查途中點「看待派」，新清單一到又收合，要再點一次 | 等新清單到了才落點 | `landingDuringReloadWaitsForNewList` |
+
+三個測試修正前都紅、修正後全過；落點的兩處改壞都變紅。受影響的定向測試 2,041 筆與畫面情境 26 個、124 個結果全過。
+
 ### 體檢交接
 
-實作完成後填：全量測試的總數、與基線（Windows 14,634／19、macOS 14,618／35）的差、改壞測試的結果、沒有驗到的事。
+實作模型：Sonnet（各段實作與補修）。主代理（Opus）負責規劃、驗收、整合與體檢後的修正。審查、體檢與獨立檢查由沒寫過那段程式的 Opus 做；主代理自己修的部分另請沒參與的人看過兩次；最後一個提交（1adab1ef，三條小修正）只有測試與改壞驗證，沒有再請人看。
+
+1. **接手方式**：不需要再換模型體檢。併 `dev` 後由使用者實測。
+2. **範圍**：`dev`（f2ddcd4d）到 `feature/feedback-90-impl`；最後一個改到程式的提交是 1adab1ef，之後只有文件。沒有未提交的改動。
+3. **全量測試**（`dotnet test`，在 1adab1ef 的程式上跑）：
+
+   | 平台 | 通過 | 略過 | 失敗 | 與基線的差 |
+   |---|---|---|---|---|
+   | macOS | 15,066 | 35 | 0 | 多 448 筆 |
+   | Windows 11（本機虛擬機） | 15,072 | 19 | 10 | 總數多 448 筆 |
+
+   Windows 失敗的 10 筆全是 `CertificatePinningTests`，訊息都是 `CryptographicException：拒絕存取`。虛擬機沒有人登入桌面時，測試憑證匯入不了；這一輪沒有改到憑證的程式，同一組測試在 macOS 全過。要在 Windows 上全綠，得先登入桌面再跑，或以併 `dev` 後的 CI 為準。
+
+   分支沒有 CI，以本機全量為準。
+4. **沒有驗到的**：
+   - 畫面只在 macOS 的 Chrome 量過。Windows、Edge、Firefox、Safari、遠端桌面與實際的報讀軟體都沒有。
+   - 列印只看列印版面與輸出的 PDF，沒有真的印到紙上。
+   - SQL Server 只驗查詢翻譯與模擬的斷線重試，沒有連實機；真實的 PRTG、NetIQ 與郵件伺服器也沒有。
+   - DNS 查詢逾時的實際秒數沒有量；匯出標示警告來自哪一路，多半靠掃描守門。
+   - 「不再顯示」面板每次開啟多一次主機清單請求，是接受的代價。
+5. **等使用者確認**：第 17 節第 2、4 件（`CLAUDE.md` 的規則）與測試基線的更新；要不要併 `dev`。都不影響這一輪的程式。
+6. **只在對話裡的決定**：無。
 
 ## 17. 需要使用者決定
 
@@ -1925,4 +1954,4 @@ node LogForesight.Tests/tools/ui-shots.mjs --base http://localhost:5097 --scenar
    - 第 183 行「不要寫設計系統外的中斷點」補一句「元件自己的寬度用 container query，只用 DESIGN-SYSTEM §8.4 列出的值」。
    - 建議：同意。和第 2 件分開決定，互不影響。
 
-四件事都不影響其他項目開工。沒有特別指示時照建議做，`CLAUDE.md` 的兩件會等同意後才改。
+四件事都不影響其他項目開工。第 1、3 件照建議做完；`CLAUDE.md` 的兩件（第 2、4 件）還沒有改，等使用者同意。
