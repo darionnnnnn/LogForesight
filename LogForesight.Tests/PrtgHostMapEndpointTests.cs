@@ -852,6 +852,19 @@ public class PrtgHostMapEndpointTests : IDisposable
     }
 
     [Fact]
+    public void 裝置搜尋_人工指定的主機已停用時不算目前的對應()
+    {
+        var manual = SeedAssignments();
+        manual.Active = false;
+        _hosts.Upsert(manual);
+        Remap();
+
+        var current = Found(8001).Current;
+
+        Assert.Equal(("none", (string?)null), (current.Source, current.HostName));
+    }
+
+    [Fact]
     public void 裝置搜尋_附上同IP其他裝置目前的對應()
     {
         SeedAssignments();
