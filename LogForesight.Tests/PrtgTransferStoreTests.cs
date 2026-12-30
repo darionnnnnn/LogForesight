@@ -501,10 +501,22 @@ internal sealed class CommitAcknowledgementLossInterceptor : DbTransactionInterc
 {
     private int _failNextCommit;
     private Action? _afterNextCommit;
+    private Action? _insteadOfNextCommit;
 
     public void FailAfterNextCommit() => Interlocked.Exchange(ref _failNextCommit, 1);
     public void RunAfterNextCommit(Action action)
         => Interlocked.Exchange(ref _afterNextCommit, action ?? throw new ArgumentNullException(nameof(action)));
+
+    /// <summary>下一次提交根本沒寫進去就斷線；交易結束後、重試之前執行 <paramref name="meanwhile"/></summary>
+    public void LoseNextCommit(Action meanwhile) => Interlocked.Exchange(ref _insteadOfNextCommit, meanwhile);
+
+    public override InterceptionResult TransactionCommitting(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        if (Interlocked.Exchange(ref _insteadOfNextCommit, null) is not { } meanwhile) return result;
+        transaction.Rollback();
+        meanwhile();
+        throw new CommitAcknowledgementLostException();
+    }
 
     public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
     {

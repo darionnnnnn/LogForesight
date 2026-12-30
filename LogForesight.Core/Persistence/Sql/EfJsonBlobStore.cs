@@ -206,7 +206,8 @@ public sealed class EfJsonBlobStore
             const int maxAttempts = 5;
             // 上一次嘗試準備提交的內容。提交其實成功、只是回報時斷線的話，重試會讀到自己剛寫的那一列；
             // 不先認出來，帶版本或「同名就擋」的 mutation 會把自己當成別人，回報衝突而資料其實已存。
-            (string Content, long Version, TResult Result)? pending = null;
+            // 寫入時間也要相同：配號這類內容由別的寫入者先寫進同一版時，內容與版本會一模一樣，認錯就發出重複編號。
+            (string Content, long Version, DateTime UpdatedAt, TResult Result)? pending = null;
             for (var attempt = 1; ; attempt++)
             {
                 try
@@ -247,7 +248,7 @@ public sealed class EfJsonBlobStore
                             : ctx.Blobs.FirstOrDefault(b => b.BlobKey == _key);
                         if (boundedFound && row is null)
                             throw new DbUpdateConcurrencyException("Blob changed after its bounded mutation read.");
-                        if (pending is { } previous && row?.Version == previous.Version
+                        if (pending is { } previous && row?.Version == previous.Version && row.UpdatedAt == previous.UpdatedAt
                             && StringComparer.Ordinal.Equals(row.Content, previous.Content))
                             return previous.Result;   // 沒有改動，交易隨 using 結束
 
@@ -269,7 +270,7 @@ public sealed class EfJsonBlobStore
                         }
 
                         ctx.SaveChanges();
-                        pending = (content, row.Version, result);
+                        pending = (content, row.Version, row.UpdatedAt, result);
                         tx.Commit();
                         return result;
                     });

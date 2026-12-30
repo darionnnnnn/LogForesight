@@ -152,6 +152,37 @@ public sealed class SqlRetryTransactionReplayTests
         Assert.Equal("第二版", Assert.Single(hosts.GetAll()).RoleDesc);
     }
 
+    /// <summary>
+    /// 沒寫進去就斷線、重試前別人先取走同一個號：兩邊算出的內容與版本一模一樣，不能把別人那次當成自己的，
+    /// 否則兩趟執行拿到同一個編號，總表併成一列。
+    /// </summary>
+    [Fact]
+    public void 配號提交前斷線_別人先取到號_不發出重複編號()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        var commitFault = new CommitAcknowledgementLossInterceptor();
+        DbContextOptions<LfDbContext> Options() => new DbContextOptionsBuilder<LfDbContext>()
+            .UseSqlite(connection)
+            .ReplaceService<IExecutionStrategyFactory, CommitAcknowledgementRetryStrategyFactory>()
+            .AddInterceptors(commitFault)
+            .Options;
+        using (var initial = new LfDbContext(Options())) initial.Database.EnsureCreated();
+        BatchRunStore Store() => new(new EfJsonLogStore(() => new LfDbContext(Options()), "batch_runs"),
+            new EfJsonLogStore(() => new LfDbContext(Options()), "batch_run_logs"));
+        var ai = Store();
+        var fetch = Store();
+        ai.StartRun(new BatchRun { HostName = "先前", StartedAt = DateTime.Now });
+
+        long fetchId = 0;
+        commitFault.LoseNextCommit(() => fetchId = fetch.StartRun(new BatchRun { HostName = "取數", StartedAt = DateTime.Now }));
+        var aiId = ai.StartRun(new BatchRun { HostName = "AI", StartedAt = DateTime.Now });
+
+        Assert.NotEqual(0, fetchId);   // 前提：別人真的在中間取了號
+        Assert.NotEqual(fetchId, aiId);
+        Assert.Equal(new[] { "AI", "先前", "取數" }, ai.GetRecentRuns(1, null).Select(r => r.HostName).Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public void 降級寫回遇到提交確認遺失重放_次數只加一次()
     {
