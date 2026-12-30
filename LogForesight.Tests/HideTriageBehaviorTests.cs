@@ -15,6 +15,8 @@ public sealed class HideTriageBehaviorTests
 
     [NodeTheory]
     [InlineData("hide-triage.behavior.mjs", "panelConflictAfterCloseSaysNotApplied")]
+    [InlineData("hide-triage.behavior.mjs", "panelMutePartialFailureAfterCloseStays")]
+    [InlineData("hide-triage.behavior.mjs", "panelSecondStepFailureAfterCloseStays")]
     [InlineData("hide-triage.behavior.mjs", "tableHasExactlyEighteenCells")]
     [InlineData("hide-triage.behavior.mjs", "everyAnswerCombinationMapsToEndpointAndParams")]
     [InlineData("hide-triage.behavior.mjs", "unavailableReasonsAreSpecific")]

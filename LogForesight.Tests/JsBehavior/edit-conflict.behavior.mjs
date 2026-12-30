@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadButton, loadElements } from './load-elements.mjs';
+import { escapeAfterEdit } from './sending-guard.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -51,22 +52,8 @@ function loadGuard(toastStub) {
     const listeners = {};
     api.installModalGuard({ addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) });
     const fire = (type, target) => (listeners[type] ?? []).forEach(fn => fn({ type, target, preventDefault() { }, defaultPrevented: false }));
-    /** 改過欄位之後按 Esc：回傳有沒有被攔下來詢問 */
-    const escape = target => {
-        const emit = event => (listeners[event.type] ?? []).forEach(fn => fn(event));
-        const field = { type: 'text', closest: selector => (selector === '.modal' ? target : null) };
-        emit({ type: 'input', target: field });
-        const press = { type: 'keydown', key: 'Escape', eventPhase: 2, target: field };
-        emit(press);
-        let asked = false;
-        try {
-            emit({ type: 'hide.bs.modal', target, preventDefault: () => { asked = true; } });
-        } catch {
-            // 詢問列要真的 DOM 才畫得出來；這裡只需要知道有沒有攔
-        }
-        press.eventPhase = 0;   // 按鍵派發完了：之後的程式關閉不算使用者關的
-        return asked;
-    };
+    const escape = target => escapeAfterEdit(
+        event => (listeners[event.type] ?? []).forEach(fn => fn(event)), target);
     return { api, fire, escape };
 }
 
@@ -779,6 +766,27 @@ const cases = {
         assert.equal(page.spy.calls.find(c => c.url === '/api/admin/access/1').options?.silent, true, '否則 api.js 會再跳一則');
         assert.equal(page.spy.toasts.length, 1, JSON.stringify(page.spy.toasts));
         assert.ok(page.spy.toasts[0].message.includes('主機群組已刪除'), page.spy.toasts[0].message);
+    },
+
+    async groupAccessFailureAfterCloseStays() {
+        const gate = deferred();
+        const page = loadPage('groups.js', 'return { openModal, matrix: m => { matrix = m; } };', {
+            apiHandlers: {
+                'POST /api/admin/groups': () => gate.promise,
+                'PUT /api/admin/access/1': () => { throw new ApiErrorStub(400, '主機群組已刪除。'); }
+            },
+            queries: { '#group-host-access-checks input:checked': () => [{ value: '10' }] },
+            overrides: GROUP_OVERRIDES()
+        });
+        await settle();
+        page.matrix({ userGroups: [], hostGroups: [] });
+        page.openModal('user', { groupId: 1, groupName: '甲群組', active: true, role: 'User' });
+        const sending = page.el('#group-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        page.spy.closeByUser('group-modal');
+        gate.resolve({ groupId: 1, groupName: '甲群組' });
+        await sending;
+        assert.equal(page.spy.toasts.at(-1).delay, 0, JSON.stringify(page.spy.toasts));
     },
 
     async userConflictAfterCloseShowsPersistentNamedToast() {

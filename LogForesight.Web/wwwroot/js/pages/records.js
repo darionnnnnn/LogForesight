@@ -1566,7 +1566,8 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
     // 上限用總數判斷，不是本頁列出的筆數——列表被截斷不代表可以送出更多
     const overLimit = preview.totalDayCount > BULK_CLOSE_DAY_LIMIT;
     // 還沒選結論時不能套用；選了才啟用（對象為 0 或超過上限時一律停用）
-    const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value; };
+    // 送出中改選結論不能放開按鈕；回應回來後由送出端重跑一次
+    const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value || submit.dataset.lfBusy === '1'; };
     statusSelect.addEventListener('change', syncSubmit);
     syncSubmit();
 
@@ -1622,6 +1623,7 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
         } finally {
             sameOpening.done();
             restore();
+            syncSubmit();
         }
     });
 

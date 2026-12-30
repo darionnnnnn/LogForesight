@@ -567,11 +567,13 @@ async function buildAdminCloseModal() {
     function syncState() {
         targetText = blockTargetText(scope.count, !!currentDetail?.source, scope.hosts);
         blockLabel.textContent = `${targetText}之後不再自動派工（勾選＝永久，不會因時間自動恢復）`;
-        submitBtn.children[submitBtn.children.length - 1].textContent = `代為結案 ${scope.text}`;   // button() 的文字在最後一個子節點
         const noFix = isNoFixClosure(statusSelect.value);
         blockWrap.classList.toggle('d-none', !noFix);
         if (!noFix) blockInput.checked = false;
         renderConsequence();
+        // 送出中不動按鈕（改字會蓋掉忙碌文字、改 disabled 會放開再送一次）；回應回來後由送出端重跑一次
+        if (submitBtn.dataset.lfBusy === '1') return;
+        submitBtn.children[submitBtn.children.length - 1].textContent = `代為結案 ${scope.text}`;   // button() 的文字在最後一個子節點
         submitBtn.disabled = !statusSelect.value || !reasonInput.value.trim();
     }
     statusSelect.addEventListener('change', syncState);
@@ -597,6 +599,7 @@ async function buildAdminCloseModal() {
 
         const restore = withBusy(submitBtn, '處理中…', modal.element);
         const sameOpening = holdOpening(modal.element);
+        const sent = scope;   // 等待中可以改選範圍，成功訊息要講送出的那一個
         try {
             const res = await api.post(`/api/work-orders/${workOrderId}/admin-close`, {
                 status: statusSelect.value,
@@ -606,13 +609,14 @@ async function buildAdminCloseModal() {
                 ...(scope.caseIds ? { caseIds: scope.caseIds } : {})
             }, { silent: true });
             if (sameOpening()) modal.close();
-            toast(`已代為結案 ${res.closedCases === scope.count ? scope.text : `${res.closedCases} 件`}`, 'success');
+            toast(`已代為結案 ${res.closedCases === sent.count ? sent.text : `${res.closedCases} 件`}`, 'success');
             await reloadAll();
         } catch (error) {
             reportSaveFailure(error, sameOpening, `交辦單 #${workOrderId} 代為結案`);
         } finally {
             sameOpening.done();
             restore();
+            syncState();
         }
     });
 
@@ -1203,13 +1207,13 @@ memberSearchInput.addEventListener('change', () => {
 
 memberSplitBtn.addEventListener('click', () => {
     if (selectedCaseIds.size === 0) return;
+    const caseIds = [...selectedCaseIds.keys()];   // 開啟當下勾選的那幾件：等待中清單的勾選會變
     openSelectHandlerModal({
         title: '拆出選取的主機',
         submitText: '確定拆出',
         currentHandlerId: currentDetail?.handlerId,
         hostIds: [...new Set([...selectedCaseIds.values()].map(item => item.hostId).filter(id => id != null))],
         onSubmit: async (handlerId, closeModal) => {
-            const caseIds = [...selectedCaseIds.keys()];
             const res = await api.post(`/api/work-orders/${workOrderId}/split`, { caseIds, handlerId }, { silent: true });
             closeModal();
             toast(`已拆出 ${res.movedCases} 件到單號 #${res.targetWorkOrderId}${res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : ''}`, 'success');

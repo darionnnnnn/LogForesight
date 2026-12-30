@@ -512,7 +512,7 @@ form.addEventListener('submit', async event => {
                     } catch (error) {
                         toast(
                             `群組「${saved.groupName}」已儲存，但可檢視的主機群組沒有設定成功：${error.message}請至「授權矩陣」頁籤手動設定。`,
-                            'warning', 8000);
+                            'warning', sameOpening() ? 8000 : 0);
                         if (sameOpening()) modal.hide();
                         await guardLoad(groupLoadContainers(), load);
                         return;

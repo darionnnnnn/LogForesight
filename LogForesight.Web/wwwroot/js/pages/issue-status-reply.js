@@ -12,10 +12,9 @@ import { api, getCurrentUser } from '../core/api.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { toast, withBusy, showDetailModal, bindPastDateCheck, renderChips, button as makeButton } from '../core/ui.js';
 import { copyText } from '../core/clipboard.js';
-import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { createHostPicker } from './reply-host-picker.js';
 import { attachNoteEditor } from '../core/note-editor.js';
-import { clearModalGuard } from '../core/modal-guard.js';
 import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS, ESCALATED_NOTE_HINT, NO_CONDITION_FIELDS_TEXT } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
 import { todayLocal, toLocalDateString, dateAfterDays, scopeCountText } from '../core/format.js';
@@ -489,6 +488,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     function syncSubmitState() {
+        // 送出中不動按鈕（改字會蓋掉忙碌文字、改 disabled 會放開再送一次）；回應回來時各出口會重新同步
+        if ([submitBtn, nextBtn].some(btn => btn?.dataset.lfBusy === '1')) return;
         const noStatus = !selectedStatus;
         const noHosts = !noStatus && picking && picker.selected.size === 0;
         const missing = noStatus || noHosts;
@@ -622,7 +623,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     /** 送出失敗：400／403 是「被拒」（單已結案、成員已非進行中、單已改派），常駐顯示並通知呼叫端重新載入；其餘 API 錯誤補 toast */
-    async function handleFailure(error, sameOpening) {
+    async function handleFailure(error, sameOpening, failedLabel = title) {
         sameOpening.done();   // 回應已回來：之後關閉照常詢問
         const status = error?.status;
         if (!sameOpening()) {
@@ -632,7 +633,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                 try { better = await onRejected?.(error); } catch { better = undefined; }
             }
             const shown = typeof better === 'string' && better ? { name: error.name, message: better } : error;
-            reportSaveFailure(shown, sameOpening, title, { form: false });
+            reportSaveFailure(shown, sameOpening, failedLabel, { form: false });
             return;
         }
         if (status === 400 || status === 403) {
@@ -765,9 +766,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             return;
         }
 
-        noteEditor.clearDraft();
+        // 其餘那一段還沒送成之前草稿先留著：視窗已關又失敗時，重開要拿得回說明
+        if (!restPayload) noteEditor.clearDraft();
         if (restPayload) {
             if (result?.workOrderClosed) {
+                noteEditor.clearDraft();
                 toastReplyResult(result, payload);   // 勾選的這批已讓整張單結案，沒有其餘可送
             } else {
                 let restResult;
@@ -780,13 +783,14 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                     onApplied?.();
                     let remaining = null;
                     try { remaining = await followUp.remaining(result); } catch { /* 查不到就用送出前算的其餘 */ }
-                    if (sameOpening()) {
-                        enterRestMode(remaining?.cases > 0 ? remaining
-                            : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases }, { ...restPayload });
-                    }
-                    await handleFailure(error, sameOpening);
+                    const rest = remaining?.cases > 0 ? remaining
+                        : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases };
+                    if (sameOpening()) enterRestMode(rest, { ...restPayload });
+                    // 第一部分已經說過成功：視窗關掉時，失敗通知要講明是其餘那幾台
+                    await handleFailure(error, sameOpening, `${title}：其餘 ${scopeCountText(rest.hosts, rest.cases)}設定`);
                     return;
                 }
+                noteEditor.clearDraft();
                 toastReplyBoth(result, payload, restResult, restPayload);
             }
         } else if (partial && followUp && statusMeta(payload.status)?.closed && !result?.workOrderClosed) {

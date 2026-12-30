@@ -66,6 +66,22 @@ const cases = {
         assert.equal(loaded.env.closed, 0);
     },
 
+    // 送出中改選結論：按鈕不放開、不能再送一次
+    async changingConclusionWhileSendingKeepsButtonLocked() {
+        const loaded = loadReplyModule();
+        let resolve, sends = 0;
+        const m = openReply(loaded, { submit: () => { sends++; return new Promise(r => { resolve = r; }); } });
+        m.pick('in_progress');
+        const sending = m.send();
+        m.pick('resolved');
+        assert.equal(m.submitBtn.disabled, true);
+        assert.ok(m.submitBtn.textContent.includes('送出中'), m.submitBtn.textContent);
+        await m.send();
+        assert.equal(sends, 1);
+        resolve({});
+        await sending;
+    },
+
     async noConclusionDisablesSubmit() {
         const loaded = loadReplyModule();
         const m = openReply(loaded);

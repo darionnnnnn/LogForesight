@@ -35,6 +35,8 @@ public class ReplyPartialBehaviorTests
     [InlineData("restChosenSendsBothRequestsThenCloses")]
     [InlineData("restChoiceCanBeToggledOffAndFallsBackToSecondStep")]
     [InlineData("restRequestFailureKeepsModalInRestModeWithChoice")]
+    [InlineData("restFailureAfterCloseNamesRestAndKeepsDraft")]
+    [InlineData("partialCloseAfterWindowClosedOnlyReportsRest")]
     [InlineData("statusHintSlotKeepsItsLine")]
     [InlineData("orderMembersUrlRepeatsHostNameParam")]
     [InlineData("memberEmptyStateTexts")]

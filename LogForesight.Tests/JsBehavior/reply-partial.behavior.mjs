@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { installDom } from './mini-dom.mjs';
 import { loadReplyModule, openReply, read, extract, fire, all, byId, textOf, hidden, catalog } from './load-reply-modal.mjs';
+import { apiError } from './sending-guard.mjs';
 import { motion } from './load-elements.mjs';
 
 /** 假的成員端點：total 台進行中成員 SRV-001…，依 hostNames 完全相符（不分大小寫）篩選並分頁 */
@@ -437,6 +438,60 @@ const cases = {
         assert.equal(hidden(byId(m.body, 'wo-reply-rest')), true, '舊的其餘區收起');
         // 直接再送一次：走既有 rest 模式的送出
         assert.equal(m.submitBtn.disabled, false);
+    },
+
+    // 勾選的那批寫入後、送其餘途中關掉視窗又失敗：講明是其餘幾台沒成功，說明草稿還在
+    async restFailureAfterCloseNamesRestAndKeepsDraft() {
+        const loaded = loadReplyModule();
+        let reject;
+        const m = openReply(loaded, {
+            title: '回覆交辦單 #7',
+            picker: { load: memberSource(5).load },
+            submit: async () => ({ hosts: 2, cases: 2 }),
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: () => new Promise((_, r) => { reject = r; }) }
+        });
+        m.toggle.click();
+        await settle();
+        await tick(rowChecks(m.body)[0]);
+        m.pick('resolved');
+        m.write('這三台要等廠商');
+        all(byId(m.body, 'wo-reply-rest-status')).find(n => n.dataset.restStatus === 'observing').click();
+        m.buttonByText('14 日').click();
+        const sending = m.send();
+        await settle();
+        loaded.env.guard.escape(m.entry.element);
+        reject(apiError('伺服器忙碌。'));
+        await sending;
+        await settle();
+        const toast = loaded.env.toasts.at(-1);
+        assert.ok(toast.message.includes('回覆交辦單 #7') && toast.message.includes('其餘 3 台') && toast.message.includes('伺服器忙碌'), toast.message);
+        assert.equal(toast.delay, 0);
+        assert.equal(loaded.env.drafts['wo-reply:order:7:all'], '這三台要等廠商');
+    },
+
+    // 部分結案途中關掉視窗：只通知還有幾台，不切到「其餘」第二步
+    async partialCloseAfterWindowClosedOnlyReportsRest() {
+        const loaded = loadReplyModule();
+        let resolve, applied;
+        const m = openReply(loaded, {
+            picker: { load: memberSource(5).load },
+            submit: () => new Promise(r => { resolve = r; }),
+            followUp: { remaining: async () => ({ hosts: 3, cases: 3 }), submitRest: async () => ({}) },
+            onApplied: info => { applied = info; }
+        });
+        m.toggle.click();
+        await settle();
+        await tick(rowChecks(m.body)[0]);
+        m.pick('resolved');
+        const label = textOf(m.statusLabel);
+        const sending = m.send();
+        loaded.env.guard.escape(m.entry.element);
+        resolve({ hosts: 1, cases: 1 });
+        await sending;
+        await settle();
+        assert.equal(textOf(m.statusLabel), label, '不切到第二步');
+        assert.ok(loaded.env.toasts.some(t => t.message === '其餘 3 台尚未處理'), JSON.stringify(loaded.env.toasts));
+        assert.deepEqual(applied, { restRemaining: 3 });
     },
 
     // 提示行（請選擇這次的結論）的槽在選結論前後、整單／部分／其餘三種模式都保留，底部按鈕不位移

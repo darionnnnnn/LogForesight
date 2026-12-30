@@ -312,7 +312,8 @@ async function buildIssueMuteModal({ source, eventId, issueLabel, currentMute, o
 
             const outcome = result?.muteCloseOutcome;
             if (outcome?.failedWorkOrderId != null) {
-                toast(`已靜音，${outcome.succeeded?.length ?? 0} 張交辦單已結案；#${outcome.failedWorkOrderId} 失敗，另有 ${outcome.notProcessed?.length ?? 0} 張未處理。失敗的單可能已部分更新，請先核對再重試。${outcome.failureMessage ?? ''}`, 'warning');
+                toast(`『${issueLabel}』已靜音，${outcome.succeeded?.length ?? 0} 張交辦單已結案；#${outcome.failedWorkOrderId} 失敗，另有 ${outcome.notProcessed?.length ?? 0} 張未處理。失敗的單可能已部分更新，請先核對再重試。${outcome.failureMessage ?? ''}`,
+                    'warning', sameOpening() ? undefined : 0);
                 onApplied?.();
                 return;
             }

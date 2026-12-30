@@ -70,6 +70,7 @@ public class EditConflictBehaviorTests
     [InlineData("userDisableClosedWhileCheckingOrdersSendsNothing")]
     [InlineData("userDisableCancelledRestoresButton")]
     [InlineData("groupAccessFailureIsOneToastWithReason")]
+    [InlineData("groupAccessFailureAfterCloseStays")]
     public void 編輯衝突行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

@@ -617,7 +617,7 @@ function bindFullBackfill() {
         const preview = fullBackfillPreview;
         if (!preview?.previewId) { toast('請先取得有效的全量成本預覽。', 'warning'); return; }
         startButton.dataset.pending = 'true';
-        const restore = withBusy(button, '等待確認');
+        let restore = withBusy(button, '等待確認');
         const redo = fullBackfillRedoChecked();
         const skipText = preview.completedDays > 0
             ? (redo ? `已勾選全部重做：先前完成的 ${formatNumber(preview.completedDays)} 天也會重新取數。`
@@ -632,8 +632,9 @@ function bindFullBackfill() {
                 confirmText: '確認並開始', confirmVariant: 'danger'
             });
             if (!confirmed) return;
-            button.querySelector('span')?.remove();
-            button.replaceChildren(document.createTextNode('啟動中'));
+            // 換忙碌文字要先還原：直接改寫按鈕內容的話，withBusy 不會再換回原字
+            restore();
+            restore = withBusy(button, '啟動中');
             await api.post('/api/admin/settings/prtg-backfill/start', { previewId: preview.previewId, confirmed: true, resume: !redo }, { silent: true });
             fullBackfillPreview = null;
             result.replaceChildren(document.createTextNode('已啟動全量歷史回填。執行進度與停止控制位於 Runs 頁的 PRTG 狀態卡：'));

@@ -69,12 +69,12 @@ const shownText = node => node.classList?.contains('d-none') ? ''
 /**
  * 整支分流面板（含 production 的建立抑制送出）。old＝已經存在的抑制；沒帶對它的建立時間就回 409。
  */
-async function openPanel({ old = null, mute = null, muteFails = false } = {}) {
+async function openPanel({ old = null, mute = null, muteFails = false, put = async () => ({}), orderIds = [] } = {}) {
     const dom = installDom();
     const env = { posts: [], toasts: [], modals: 0, confirms: 0, closed: 0 };
     const api = {
         get: async url => {
-            if (url.startsWith('/api/work-orders')) return { total: 0, items: [] };
+            if (url.startsWith('/api/work-orders')) return { total: orderIds.length, items: orderIds.map(workOrderId => ({ workOrderId, counts: { active: 1 } })) };
             if (url === '/api/rules/suppressions') return old ? [old] : [];
             if (url === '/api/admin/issue-owners') {
                 if (muteFails) throw new Error('查詢失敗');
@@ -84,17 +84,18 @@ async function openPanel({ old = null, mute = null, muteFails = false } = {}) {
         },
         post: async (url, body) => {
             env.posts.push({ url, body });
+            if (env.fail && url.endsWith('/admin-close')) await env.fail();
             if (env.hold) await env.hold();
             if (old && body.replacesCreatedAt !== old.createdAt) throw Object.assign(new Error('衝突'), { status: 409 });
             return {};
         },
-        put: async () => ({})
+        put
     };
     const { statusNote, roleText } = loadElements(dom);
     const button = loadButton(dom);
     const toast = (message, type, delay) => env.toasts.push({ message, type, delay });
     env.guard = sendingGuard(toast);
-    env.element = {};
+    env.element = { dataset: {} };
     const confirmAction = async () => { env.confirms++; return true; };
     const format = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')).href);
     const guards = await import(pathToFileURL(path.join(jsRoot, 'core', 'async-guards.js')).href);
@@ -255,6 +256,7 @@ const cases = {
     async panelConflictAfterCloseSaysNotApplied() {
         const panel = await openPanel({ old: hostSuppression });
         await panel.chooseHost();
+        assert.equal(panel.env.guard.escape(panel.env.element), true, '對照：還沒送出時關閉要詢問');
         const gate = held(panel);
         const sending = panel.submit();
         assert.equal(panel.env.guard.escape(panel.env.element), false);
@@ -263,6 +265,35 @@ const cases = {
         assert.equal(panel.env.closed, 0);
         const toast = panel.env.toasts.at(-1);
         assert.ok(toast?.message.includes('沒有套用') && toast.message.includes(hostSuppression.summary), JSON.stringify(panel.env.toasts));
+        assert.equal(toast.delay, 0);
+    },
+
+    // 預設做法是靜音：單一請求回報部分失敗、視窗已關
+    async panelMutePartialFailureAfterCloseStays() {
+        let resolve;
+        const panel = await openPanel({ put: () => new Promise(r => { resolve = r; }) });
+        const sending = panel.submit();
+        panel.env.guard.escape(panel.env.element);
+        resolve({ muteCloseOutcome: { failedWorkOrderId: 12, succeeded: [11], notProcessed: [] } });
+        await sending;
+        const toast = panel.env.toasts.at(-1);
+        assert.ok(toast?.message.includes('『磁碟』') && toast.message.includes('#12'), JSON.stringify(panel.env.toasts));
+        assert.equal(toast.delay, 0);
+    },
+
+    // 做到一半（結論已寫入、結案失敗）且視窗已關：通知不自己消失
+    async panelSecondStepFailureAfterCloseStays() {
+        let resolve;
+        const panel = await openPanel({ orderIds: [11], put: () => new Promise(r => { resolve = r; }) });
+        panel.env.fail = async () => { throw apiError('伺服器忙碌'); };
+        panel.click('長期');
+        panel.click('代為結案');
+        const sending = panel.submit();
+        panel.env.guard.escape(panel.env.element);
+        resolve({});
+        await sending;
+        const toast = panel.env.toasts.at(-1);
+        assert.ok(toast?.message.includes('第 2 步失敗'), JSON.stringify(panel.env.toasts));
         assert.equal(toast.delay, 0);
     },
 

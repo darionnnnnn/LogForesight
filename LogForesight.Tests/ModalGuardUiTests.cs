@@ -141,10 +141,10 @@ public class ModalGuardUiTests
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
-    /// <summary>掃到了但按鈕不在視窗裡的 <c>withBusy</c>：鍵是（檔名, 去空白的整行）。</summary>
-    private static readonly Dictionary<(string File, string Line), string> BusyOutsideModal = new()
+    /// <summary>掃到了但按鈕不在視窗裡的 <c>withBusy</c>：鍵是（檔名, 去空白的整行），值是出現次數與理由。</summary>
+    private static readonly Dictionary<(string File, string Line), (int Count, string Why)> BusyOutsideModal = new()
     {
-        [("record-detail.js", "const restore = withBusy(trigger, '載入中');")] = "按鈕在頁面上，視窗是讀到資料之後才開",
+        [("record-detail.js", "const restore = withBusy(trigger, '載入中');")] = (1, "按鈕在頁面上，視窗是讀到資料之後才開"),
     };
 
     /// <summary>送出鈕停用後焦點會掉到頁面、Esc 沒有反應；<c>withBusy</c> 要帶視窗讓焦點留在裡面。</summary>
@@ -158,6 +158,7 @@ public class ModalGuardUiTests
 
         var problems = new List<string>();
         var checkedCalls = 0;
+        var exempted = new HashSet<(string File, int Row, string Line)>();
         foreach (var (file, lines) in modules)
         {
             for (var i = 0; i < lines.Length; i++)
@@ -181,7 +182,11 @@ public class ModalGuardUiTests
                 foreach (Match call in Regex.Matches(body, @"\bwithBusy\("))
                 {
                     var row = from + body[..call.Index].Count(c => c == '\n');
-                    if (BusyOutsideModal.ContainsKey((file, lines[row].Trim()))) continue;
+                    if (BusyOutsideModal.ContainsKey((file, lines[row].Trim())))
+                    {
+                        exempted.Add((file, row, lines[row].Trim()));
+                        continue;
+                    }
                     checkedCalls++;
                     if (ArgumentCount(body, call.Index + call.Length) < 3)
                         problems.Add($"{file}:{row + 1}");
@@ -189,8 +194,14 @@ public class ModalGuardUiTests
             }
         }
 
+        foreach (var (key, listed) in BusyOutsideModal)
+        {
+            var seen = exempted.Count(e => e.File == key.File && e.Line == key.Line);
+            if (seen != listed.Count) problems.Add($"例外清單過期 {key.File} ×{seen}: {key.Line}");
+        }
+
         Assert.True(checkedCalls >= 25, $"只掃到 {checkedCalls} 個 withBusy，掃描可能失準");
-        Assert.True(problems.Count == 0, "withBusy 少了第三個參數：" + string.Join("、", problems.Distinct()));
+        Assert.True(problems.Count == 0, "withBusy 少了第三個參數或例外清單過期：" + string.Join("、", problems.Distinct()));
     }
 
     private static int Indent(string line) => line.Length - line.TrimStart().Length;

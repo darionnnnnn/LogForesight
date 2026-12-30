@@ -14,21 +14,24 @@ export function sendingGuard(toast) {
     return {
         holdOpening: guard.holdOpening,
         reportSaveFailure: guard.reportSaveFailure,
-        escape(element) {
-            const field = { type: 'text', closest: selector => (selector === '.modal' ? element : null) };
-            fire({ type: 'input', target: field });
-            const press = { type: 'keydown', key: 'Escape', eventPhase: 2, target: field };
-            fire(press);
-            let asked = false;
-            try {
-                fire({ type: 'hide.bs.modal', target: element, preventDefault: () => { asked = true; } });
-            } catch {
-                // 詢問列要真的 DOM 才畫得出來；這裡只需要知道有沒有攔
-            }
-            press.eventPhase = 0;   // 按鍵派發完了：之後的程式關閉不算使用者關的
-            return asked;
-        }
+        escape: element => escapeAfterEdit(fire, element)
     };
+}
+
+/** 改過欄位之後按 Esc：回傳有沒有被攔下來詢問。element 要有 dataset（modal-guard 會讀） */
+export function escapeAfterEdit(fire, element) {
+    const field = { type: 'text', closest: selector => (selector === '.modal' ? element : null) };
+    fire({ type: 'input', target: field });
+    const press = { type: 'keydown', key: 'Escape', eventPhase: 2, target: field };
+    fire(press);
+    let asked = false;
+    try {
+        fire({ type: 'hide.bs.modal', target: element, preventDefault: () => { asked = true; } });
+    } catch {
+        // 詢問列要真的 DOM 才畫得出來；這裡只需要知道有沒有攔
+    }
+    press.eventPhase = 0;   // 按鍵派發完了：之後的程式關閉不算使用者關的
+    return asked;
 }
 
 export const apiError = (message, status = 500) => Object.assign(new Error(message), { name: 'ApiError', status });

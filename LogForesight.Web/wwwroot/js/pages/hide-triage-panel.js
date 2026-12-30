@@ -362,7 +362,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         const restore = withBusy(submitBtn, '套用中', modal.element);
         const sameOpening = holdOpening(modal.element);
         try {
-            if (plan.mechanism === 'suppression') await applySuppression(plan.requests[0], sameOpening, restore);
+            if (plan.mechanism === 'suppression') await applySuppression(plan.requests[0], sameOpening);
             else await applyPlan(plan, sameOpening);
         } finally {
             sameOpening.done();
@@ -387,7 +387,8 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         }
         const closeOutcome = outcome.results[0]?.muteCloseOutcome;
         if (closeOutcome?.failedWorkOrderId != null) {
-            toast(`已靜音，${closeOutcome.succeeded?.length ?? 0} 張交辦單已結案；#${closeOutcome.failedWorkOrderId} 失敗，另有 ${closeOutcome.notProcessed?.length ?? 0} 張未處理。請先核對再重試。`, 'warning');
+            toast(`『${issueLabel}』已靜音，${closeOutcome.succeeded?.length ?? 0} 張交辦單已結案；#${closeOutcome.failedWorkOrderId} 失敗，另有 ${closeOutcome.notProcessed?.length ?? 0} 張未處理。請先核對再重試。`,
+                'warning', sameOpening() ? undefined : 0);
         } else {
             toast(`已用「${TRIAGE_MECHANISM_NAMES[plan.mechanism]}」不再顯示『${issueLabel}』`, 'success');
         }
@@ -396,7 +397,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     }
 
     /** 抑制只有一個請求；同一範圍已經有一筆時寫在面板裡，什麼都沒改 */
-    async function applySuppression(request, sameOpening, restore) {
+    async function applySuppression(request, sameOpening) {
         const version = answerVersion;
         let blocked;
         try {
@@ -410,7 +411,6 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
                 toast(`沒有套用：${failureLabel}。${existingSuppressionText(blocked.old)}`, 'warning', 0);
                 return;
             }
-            restore();   // 先還原，按鈕才按得下「取代」
             if (version === answerVersion) {
                 showExisting(blocked.old);
             } else {

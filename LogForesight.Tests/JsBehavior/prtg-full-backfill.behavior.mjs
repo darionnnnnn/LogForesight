@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installDom } from './mini-dom.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..', '..');
@@ -28,7 +29,41 @@ return { syncFullBackfillStart };`);
     return factory(document);
 }
 
+const ui = fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'js', 'core', 'ui.js'), 'utf8').replaceAll('\r\n', '\n');
+
+/** 整段 bindFullBackfill 接 production withBusy，回傳「啟動」按鈕與按下它的函式 */
+async function launch(post) {
+    const dom = installDom();
+    const withBusy = new Function(`${/^export (function withBusy\([\s\S]*?^\})/m.exec(ui)[1]}\nreturn withBusy;`)();
+    const elements = {
+        'prtg-full-backfill-preview': dom.newElement('button'),
+        'prtg-full-backfill-start': dom.newElement('button'),
+        'prtg-full-backfill-preview-result': dom.newElement('div')
+    };
+    const start = elements['prtg-full-backfill-start'];
+    start.appendChild(document.createTextNode('確認並開始全量回填'));   // 同瀏覽器：按鈕字是子節點，withBusy 才換得回
+    const getById = document.getElementById;
+    document.getElementById = id => elements[id] ?? getById(id);
+    const preview = { previewId: 'p', completedDays: 0, dayCount: 1, fromDate: '2026-01-01', toDate: '2026-01-02', estimatedHistoricRequests: 1, historicQuotaLowerBoundSeconds: 1, stateChangeObjects: 0 };
+    const seen = [];
+    new Function('document', 'withBusy', 'api', 'toast', 'confirmAction', 'formatNumber', 'renderFullBackfillPreview',
+        `let fullBackfillPreview = null;\n${extractFunction('function fullBackfillRedoChecked()')}\n${extractFunction('function syncFullBackfillStart(preview)')}\n${extractFunction('function bindFullBackfill()')}\nbindFullBackfill();`)(
+        document, withBusy, { get: async () => preview, post: async () => { seen.push(start.textContent); return post(); } },
+        () => { }, async () => true, String, () => { });
+    await elements['prtg-full-backfill-preview'].listeners.click[0]({ currentTarget: elements['prtg-full-backfill-preview'] });
+    start.disabled = false;
+    await start.listeners.click[0]({ currentTarget: start });
+    return { start, seen };
+}
+
 const cases = {
+    async startButtonTextReturnsAfterLaunch() {
+        for (const post of [async () => ({}), async () => { throw new Error('伺服器忙碌'); }]) {
+            const { start, seen } = await launch(post);
+            assert.deepEqual(seen, ['啟動中']);
+            assert.equal(start.textContent, '確認並開始全量回填');
+        }
+    },
     startButtonFollowsCompletionAndRedo() {
         const start = { disabled: false };
         const hint = { hidden: true };
@@ -69,5 +104,5 @@ if (!name) {
     process.exit(0);
 }
 assert(cases[name], `未知的案例：${name}`);
-cases[name]();
+await cases[name]();
 console.log(`PASS ${name}`);
