@@ -279,6 +279,13 @@ public class RunPreviewDto
     /// <summary>AI 未設定時為 true（統計模式）。前端可據此在「只補跑失敗或未執行的主機」
     /// 選項旁顯示提示文字，說明此選項在 AI 未設定時的實際語意。</summary>
     public bool AiDisabled { get; set; }
+
+    /// <summary>重新分析會刪除重建的起訖日（yyyy-MM-dd）與天數，NetIQ 與本機分開；那一邊不會跑時為 null</summary>
+    public string? RerunFrom { get; set; }
+    public int? RerunDays { get; set; }
+    public string? LocalRerunFrom { get; set; }
+    public int? LocalRerunDays { get; set; }
+    public string? RerunTo { get; set; }
 }
 
 /// <summary>Scope：all（全部主機）｜segment（網段範圍，NetIQ 主機）｜host（單一主機）｜hosts（指定主機名單，NetIQ 主機）</summary>

@@ -11,6 +11,7 @@ internal static class RerunDateFinder
     public static List<DateTime> Find(
         IAnalysisRecordReader store, DateTime today,
         IIssueHandlingStore handlingStore,
+        IRecordHandlingStore dayHandlingStore,
         string hostName,
         int lookbackDays,
         RerunMode mode)
@@ -38,14 +39,23 @@ internal static class RerunDateFinder
             .Where(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase))
             .ToLookup(h => h.Date.Date);
 
+        // 沒勾問題、只改整天狀態的日子只在日層級有紀錄；不讀它會被當成沒人處理過
+        var dayStatuses = dayHandlingStore.GetMany(new[] { hostName }, from, to)
+            .Where(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase))
+            .ToLookup(h => h.Date.Date, h => h.Status);
+
         return candidateDates
             .Where(date =>
             {
                 var dayHandlings = matchingHandlings[date.Date];
                 return mode switch
                 {
-                    RerunMode.Unhandled => !dayHandlings.Any(),
-                    RerunMode.UnhandledAndAssigned => !dayHandlings.Any(h => IssueHandlingStatuses.IsClosed(h.Status)),
+                    RerunMode.Unhandled => !dayHandlings.Any() &&
+                        dayStatuses[date].All(s => s == HandlingStatuses.Open),
+                    // 有處理中（含觀察中、已升級）的問題時以問題為準；沒有的話看整天是不是已結案
+                    RerunMode.UnhandledAndAssigned => !dayHandlings.Any(h => IssueHandlingStatuses.IsClosed(h.Status)) &&
+                        (dayHandlings.Any(h => h.Status != IssueHandlingStatuses.Open) ||
+                         dayStatuses[date].All(s => HandlingStatuses.Unresolved.Contains(s))),
                     _ => true
                 };
             })

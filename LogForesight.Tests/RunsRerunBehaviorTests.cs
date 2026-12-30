@@ -18,7 +18,14 @@ public class RunsRerunBehaviorTests
     [InlineData("yesterdayIsOneDayBack")]
     [InlineData("overCapListFallsBackToAllHosts")]
     [InlineData("buttonOnlyForMaintainAndOnlyWhenRerunnable")]
-    public void 補跑參數帶入立即執行彈窗(string caseName)
+    [InlineData("rerunUnhandledShowsDatesAndDanger")]
+    [InlineData("rerunUnhandledAndAssignedShowsDatesAndDanger")]
+    [InlineData("rerunAllShowsDatesAndDanger")]
+    [InlineData("missingOnlyKeepsPlainButton")]
+    [InlineData("rerunOneSideWritesOneLine")]
+    [InlineData("rerunSubmitReadsDatesAgain")]
+    [InlineData("rerunWithoutDatesDoesNotSend")]
+    public void 立即執行彈窗的行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");
         var script = Path.Combine(scriptDir, "runs-rerun.behavior.mjs");

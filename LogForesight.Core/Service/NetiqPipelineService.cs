@@ -371,7 +371,7 @@ public class NetiqPipelineService
         // 缺漏日與重跑日共用同一個回望窗口（回饋三十四輪 C）：兩者找的是同一條時間軸上
         // 互斥的兩半（沒紀錄的補、有紀錄的依模式重跑），沒有任何模式需要兩個不同的天數。
         var rerunDates = _rerunMode != RerunMode.None
-            ? RerunDateFinder.Find(store, _today, _backend.IssueHandlingStore(), target.HostName, lookback, _rerunMode)
+            ? RerunDateFinder.Find(store, _today, _backend.IssueHandlingStore(), _backend.RecordHandlingStore(), target.HostName, lookback, _rerunMode)
             : new List<DateTime>();
         return (missingDates.Union(rerunDates).OrderBy(d => d).ToList(), rerunDates, missingScan);
     }

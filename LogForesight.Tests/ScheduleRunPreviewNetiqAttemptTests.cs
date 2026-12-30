@@ -184,6 +184,24 @@ public sealed class ScheduleRunPreviewNetiqAttemptTests : IDisposable
         Assert.Contains("停用", ex.Message);
     }
 
+    [Theory]
+    [InlineData("netiq", 1, null, null)]        // 只有 NetIQ：天數留空用維護頁的回望天數
+    [InlineData("local", null, 14, null)]       // 只有本機：天數留空用趨勢窗口
+    [InlineData("both", 1, 14, null)]
+    [InlineData("both", 5, 5, 5)]               // 填了天數，兩邊相同
+    public void 重新分析預覽_兩邊各自的起訖日與天數(string scope, int? netiqDays, int? localDays, int? typed)
+    {
+        var site = new WebHost { HostId = 90, HostName = Environment.MachineName, Source = "local", Active = scope != "netiq" };
+        var controller = Controller(scope == "local" ? Array.Empty<long>() : new long[] { 1 }, site);
+
+        var data = controller.RunPreview("all", null, null, onlyMissingOrFailed: false, backfillDays: typed).Data!;
+
+        string? From(int? days) => days is { } d ? DateTime.Today.AddDays(-d).ToString("yyyy-MM-dd") : null;
+        Assert.Equal(DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), data.RerunTo);
+        Assert.Equal((From(netiqDays), netiqDays), (data.RerunFrom, data.RerunDays));
+        Assert.Equal((From(localDays), localDays), (data.LocalRerunFrom, data.LocalRerunDays));
+    }
+
     private FakeHostStore? _lastHosts;
 
     private ScheduleController Controller(IEnumerable<long> ids, WebHost? extra = null)

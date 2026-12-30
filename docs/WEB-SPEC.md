@@ -4024,15 +4024,19 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
 | 值 | 選項文字 | 重跑哪些既有主機日 | 畫面 |
 |---|---|---|---|
 | `None` | 只補跑失敗或未執行（預設） | 補缺日／失敗日；既有不完整 NetIQ 父日重新取數，資料不足保留原判定 | 無破壞性警示 |
-| `Unhandled` | 重新分析未處理的日子 | 該主機日在 `lf_issue_handling` **無任何列** | `alert-warning` |
-| `UnhandledAndAssigned` | 重新分析未處理與處理中的日子 | 該主機日**無結案類列**（可有 in_progress／observing／escalated／open） | `alert-warning`＋送出前 `confirmAction` |
+| `Unhandled` | 重新分析未處理的日子 | 該主機日在 `lf_issue_handling` **無任何列**，且整天的紀錄沒有或是 `open` | `alert-warning` |
+| `UnhandledAndAssigned` | 重新分析未處理與處理中的日子 | 該主機日**無結案類的問題列**，且有進行中的問題（in_progress／observing／escalated）或整天不是結案類 | `alert-warning`＋送出前 `confirmAction` |
 | `All` | 全部重新分析（含已處理完的） | 窗口內全部既有日，不過濾 | `alert-danger`＋送出前 `confirmAction` |
 
-- **判準是「有無列／有無結案類列」**，不走日層級狀態推導：確定性高，且不依賴 `DayHandlingDerivation`
-  的推導細節。結案類的定義單一來源是 `IssueHandlingStatuses.IsClosed`（`RerunDateFinder` 不得自列狀態字串）。
-  混合日（同日有結案也有未處理）只有 `All` 會重跑；只改整天狀態、沒有問題列的日子視為沒有處理過，三種重新分析都會重跑。
+- **判準是有人留下的紀錄**：問題層級（`IIssueHandlingStore`）加整天的（`IRecordHandlingStore`），不走日層級狀態推導
+  （`DayHandlingDerivation`）。結案類的定義單一來源是 `IssueHandlingStatuses.IsClosed` 與 `HandlingStatuses.Unresolved`
+  （`RerunDateFinder` 不得自列狀態字串）。混合日（同日有結案也有未處理）只有 `All` 會重跑；曾經指派又取消、整天仍是處理中的日子
+  `Unhandled` 不重跑；整天的問題全部靜音而沒有任何紀錄的日子，兩種模式都重跑。
+- **送出鈕與日期**：三種重新分析模式的送出鈕是危險樣式、文字為「刪除並重新分析」；警示與確認框寫出起訖日與天數，NetIQ 主機、本機各一行
+  （只有一邊會跑時只寫一行）。日期由 `run-preview` 回傳（`rerunFrom`／`rerunDays`、`localRerunFrom`／`localRerunDays`、`rerunTo`），
+  瀏覽器不自己算；送出前再取一次，讀不到就不送出。
 - **候選日挑選**：`RerunDateFinder.Find` 只回傳窗口內**已有紀錄**的日子（沒有紀錄的屬缺漏日，
-  仍由 `MissingDateFinder` 負責），處理狀態以 `IIssueHandlingStore.GetMany` 一次批次取回、不逐日查。
+  仍由 `MissingDateFinder` 負責），處理狀態以兩個 store 的 `GetMany` 各一次批次取回、不逐日查。
   兩者聯集去重後由舊到新逐日分析。
 - **回望天數是單一欄位**：`TriggerRunRequest.BackfillDays`（`#run-now-backfill`，選填）同時決定
   缺漏補跑與重新分析的窗口——兩者找的是同一條時間軸上互斥的兩半（沒紀錄的補、有紀錄的依模式重跑），
@@ -4066,7 +4070,7 @@ DB-SPEC 沒有 `lf_user_host_map` 與 `lf_users.is_admin`（可見範圍與管�
   後者也計入進度條分子）。
 - **自動排程永遠不進入重跑模式**：排程輪詢自組的 `RunRequest` 不帶重跑欄位（預設 `None`），
   由測試鎖住——破壞性行為只在有人看著的手動觸發發生。
-- **run-preview 不涵蓋重跑模式**：預覽只回報符合範圍的主機台數，重跑模式下**不預估**「將重跑幾個
+- **run-preview 不預估重跑量**：重跑模式下預覽回報符合範圍的主機台數與起訖日期，重跑模式下**不預估**「將重跑幾個
   主機日」——那需要逐主機掃描既有紀錄與處理狀態，3000 台規模下的預覽查詢成本不成比例。實際影響數
   在執行後由申報給出。
 - **接線注意**：`RerunMode` 在 DTO 上必須標 `[JsonConverter(typeof(JsonStringEnumConverter))]`：
