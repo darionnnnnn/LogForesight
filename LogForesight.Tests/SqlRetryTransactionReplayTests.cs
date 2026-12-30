@@ -89,6 +89,69 @@ public sealed class SqlRetryTransactionReplayTests
         Assert.False(Assert.Single(store.ReadRecent(lowDay, 1)).RiskReportPending);
     }
 
+    /// <summary>
+    /// 提交成功、回報時斷線：重試會讀到自己剛寫的那一列。「同名就擋」「版本不符就擋」的寫入不能把自己當成別人，
+    /// 否則畫面說衝突、資料其實已存，後面的稽核與權限更新也不會做。
+    /// </summary>
+    [Theory]
+    [InlineData("沒有別人")]
+    [InlineData("別人接著改")]        // 照樣要回報衝突
+    [InlineData("別人寫了同一版")]    // 版本號相同、內容不同：自己那次沒寫進去，要再寫一次
+    public void 設定類寫入遇到提交確認遺失_認得自己剛寫的內容(string other)
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        var commitFault = new CommitAcknowledgementLossInterceptor();
+        DbContextOptions<LfDbContext> Options() => new DbContextOptionsBuilder<LfDbContext>()
+            .UseSqlite(connection)
+            .ReplaceService<IExecutionStrategyFactory, CommitAcknowledgementRetryStrategyFactory>()
+            .AddInterceptors(commitFault)
+            .Options;
+        using (var initial = new LfDbContext(Options())) initial.Database.EnsureCreated();
+        IHostStore hosts = new HostStore(new EfJsonBlobStore(() => new LfDbContext(Options()), "hosts"));
+        IHostStore others = new HostStore(new EfJsonBlobStore(() => new LfDbContext(Options()), "hosts"));
+        HostSaveResult Create(string name) => hosts.SaveByName(name, (existing, _) =>
+            existing is null ? new WebHost { HostName = name } : throw new InvalidOperationException("已存在"));
+        HostSaveResult Describe(string expected, string next) => hosts.SaveByName("NEW", (existing, _) =>
+            existing?.RoleDesc == expected
+                ? new WebHost { HostName = "NEW", RoleDesc = next }
+                : throw new InvalidOperationException("剛被改過"));
+
+        if (other == "別人接著改")
+        {
+            commitFault.RunAfterNextCommit(() => others.Upsert(new WebHost { HostName = "OTHER" }));
+            commitFault.FailAfterNextCommit();
+            Assert.Equal("已存在", Assert.Throws<InvalidOperationException>(() => Create("NEW")).Message);
+            Assert.Equal(new[] { "NEW", "OTHER" }, hosts.GetAll().Select(h => h.HostName).Order());
+            return;
+        }
+        if (other == "別人寫了同一版")
+        {
+            commitFault.RunAfterNextCommit(() =>
+            {
+                using var ctx = new LfDbContext(Options());
+                ctx.Blobs.Where(b => b.BlobKey == "hosts")
+                    .ExecuteUpdate(set => set.SetProperty(b => b.Content, b => b.Content.Replace("NEW", "OTHER")));
+            });
+            commitFault.FailAfterNextCommit();
+            Create("NEW");
+            Assert.Equal(new[] { "NEW", "OTHER" }, hosts.GetAll().Select(h => h.HostName).Order());
+            return;
+        }
+        commitFault.FailAfterNextCommit();
+        Assert.Null(Create("NEW").Before);
+
+        commitFault.FailAfterNextCommit();
+        Assert.Equal("第一版", Describe(string.Empty, "第一版").After.RoleDesc);
+        commitFault.FailAfterNextCommit();
+        Assert.Equal("第二版", Describe("第一版", "第二版").After.RoleDesc);
+
+        // 只寫了三次：重試沒有多寫一版
+        using var verify = new LfDbContext(Options());
+        Assert.Equal(3, verify.Blobs.AsNoTracking().Single(b => b.BlobKey == "hosts").Version);
+        Assert.Equal("第二版", Assert.Single(hosts.GetAll()).RoleDesc);
+    }
+
     [Fact]
     public void 降級寫回遇到提交確認遺失重放_次數只加一次()
     {
