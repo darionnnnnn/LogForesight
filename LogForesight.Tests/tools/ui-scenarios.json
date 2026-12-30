@@ -13066,6 +13066,12 @@
         "wait": 600
       },
       {
+        "click": "#handling-panel [data-status=\"resolved\"]"
+      },
+      {
+        "wait": 600
+      },
+      {
         "steady": {
           "click": "#handling-panel [data-status=\"in_progress\"]",
           "keep": [
