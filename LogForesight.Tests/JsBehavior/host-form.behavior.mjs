@@ -242,10 +242,11 @@ const cases = {
         assert.equal(done, 1);
     },
 
-    // 送出途中關掉、重開批次視窗，前一次成功會清掉勾選：後開的那次仍送開窗當下勾的主機
+    // 送出途中關掉、再開批次視窗，前一次成功會清掉勾選：後開的那次仍送開窗當下勾的主機。
+    // 指派負責人成功時不清勾選，所以它要接在「改群組」後面才驗得到
     async batchTargetsAreTheOnesTickedWhenOpened() {
         const second = { ...HOST, hostId: 8, hostName: 'SRV02' };
-        for (const [button, form] of [['btn-batch-groups', 'batch-groups-form'], ['btn-batch-tier', 'batch-tier-form'], ['btn-batch-owners', 'batch-owners-form']]) {
+        for (const [first, then] of [['groups', 'groups'], ['tier', 'tier'], ['groups', 'owners']]) {
             let release;
             const { selected, createPageSelection } = selectionStub();
             const env = await page({
@@ -254,18 +255,17 @@ const cases = {
             selected.set(7, HOST).set(8, second);
             const mode = { value: 'add' };
             document.querySelector = () => mode;
-            const send = () => { fire(env.el(form), 'submit'); return settle(); };
+            const send = name => { fire(env.el(`batch-${name}-form`), 'submit'); return settle(); };
             const tickOne = () => env.checkboxes('batch-owners-checks').forEach(b => { b.checked = Number(b.value) === 1; });
-            env.click(button);
-            tickOne();
-            await send();
-            env.click(button);
+            env.click(`btn-batch-${first}`);
+            await send(first);
+            env.click(`btn-batch-${then}`);
             tickOne();
             release();
             await settle();
-            if (form !== 'batch-owners-form') assert.equal(selected.size, 0, `${form}：前一次成功清掉勾選`);
-            await send();
-            assert.deepEqual(env.sends.map(s => s.body.hostIds), [[7, 8], [7, 8]], form);
+            assert.equal(selected.size, 0, `${first}：前一次成功清掉勾選`);
+            await send(then);
+            assert.deepEqual(env.sends.map(s => s.body.hostIds), [[7, 8], [7, 8]], `${first} → ${then}`);
         }
     },
     async bulkNamesReactivatedHosts() {
