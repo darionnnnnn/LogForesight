@@ -50,6 +50,7 @@ public class RefreshLoadingBehaviorTests
     [InlineData("openerKeepsFocusAfterModalCloses")]
     [InlineData("hostsSaveReloadQueryFailureShows")]
     [InlineData("hostsSelectionStillWorksAfterFailedQuery")]
+    [InlineData("hostsBatchOwnersKeepsSilentMark")]
     [InlineData("permissionSelectAllWorksAfterFailedQuery")]
     [InlineData("auditInitQueryFailureShows")]
     [InlineData("auditFailureHidesDefaultRangeNotice")]

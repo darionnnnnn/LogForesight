@@ -63,6 +63,7 @@ class FakeNode {
     }
     set isConnected(value) { this._connected = value; }
 
+    get childElementCount() { return this.children.filter(c => c.tagName !== '#TEXT' && c.tagName !== '#text').length; }
     get textContent() {
         return this._text || this.children.map(c => c.textContent).join('');
     }

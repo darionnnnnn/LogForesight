@@ -1122,10 +1122,13 @@ document.getElementById('batch-owners-form').addEventListener('submit', async ev
 
         // 就地更新：以回傳的主機列替換本頁與勾選中的同一台，保留勾選、頁碼與捲動位置
         const updated = new Map(result.hosts.map(h => [h.hostId, h]));
-        currentPageHosts = currentPageHosts.map(h => updated.get(h.hostId) ?? h);
-        for (const id of selectedHosts.keys()) {
-            if (updated.has(id)) selectedHosts.set(id, updated.get(id));
-        }
+        // 未回報與 PRTG 提示只有清單查詢才算，回傳的列沒有：沿用畫面上原有的
+        const merge = old => {
+            const fresh = updated.get(old.hostId);
+            return fresh ? { ...fresh, isSilent: old.isSilent, prtgHint: old.prtgHint, prtgHintStale: old.prtgHintStale } : old;
+        };
+        currentPageHosts = currentPageHosts.map(merge);
+        for (const [id, host] of selectedHosts) selectedHosts.set(id, merge(host));
         render();
 
         toast(`已更新 ${result.updatedCount} 台主機的負責人`, 'success');

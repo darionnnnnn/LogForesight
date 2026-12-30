@@ -60,24 +60,26 @@ const assertFailed = box => {
     assert(!box.inert, '清單不可停在不能按');
 };
 
-function hostsPage() {
-    let gate = null, failing = false;
+function hostsPage({ items = [], saved = [] } = {}) {
+    let gate = null, failing = false, table;
     const env = loadPage('hosts.js', {
-        stubs: { ...shared(), createPageSelection },
+        stubs: { ...shared(), createPageSelection, renderTable: (_, drawn) => { table = drawn; },
+            badge: text => { const el = document.createElement('span'); el.textContent = text; return el; } },
         get: async url => {
             if (url === '/api/admin/host-groups') { await gate?.promise; return []; }
             if (url === '/api/admin/users') return [{ userId: 2, account: 'bob', displayName: 'Bob', active: true }];
             if (url === '/api/admin/netiq/overview') return { sentinelNames: [], ipConflicts: [], pendingAssignmentCount: 0, ipConflictCount: 0, ungroupedCount: 0 };
             if (url.startsWith('/api/admin/hosts/ids?')) return { hostIds: [1, 2], total: 2, ownerUserIds: {} };
             if (failing) throw new Error('x');
-            return { items: [], total: 0, page: 1, pageSize: 25 };
+            return { items, total: items.length, page: 1, pageSize: 25 };
         },
-        send: (_method, _url, body) => ({ updatedCount: body.hostIds.length, skipped: [], hosts: [] })
+        send: (_method, _url, body) => ({ updatedCount: body.hostIds.length, skipped: [], hosts: saved })
     });
     env.ready = settle().then(settle);
     env.holdOptions = () => { gate = deferred(); };
     env.releaseOptions = () => gate.resolve();
     env.failList = () => { failing = true; };
+    env.cell = title => table.columns.find(c => c.title === title).render(table.rows[0]);
     return env;
 }
 
@@ -285,6 +287,23 @@ const cases = {
         await settle();
         assert(env.hidden.includes('batch-owners-modal'), '存成功要關窗');
         assert.deepEqual(env.toasts.slice(toasts).map(t => t.message), ['已更新 2 台主機的負責人']);
+    },
+    // 批次端點回的主機列沒有「未回報」與 PRTG 提示（只有清單查詢才算）：就地換列時要留住
+    async hostsBatchOwnersKeepsSilentMark() {
+        const host = { hostId: 1, hostName: '甲', active: true, groupIds: [1], groupNames: ['甲群組'], ownerNames: [], ownerUserIds: [], isSilent: true, prtgHint: 'down' };
+        const env = hostsPage({ items: [host], saved: [{ ...host, ownerNames: ['Bob'], ownerUserIds: [2], isSilent: false, prtgHint: null }] });
+        await env.ready;
+        assert(env.cell('最近回報').classList.contains('lf-text-alert'), '前置：未回報要標紅');
+        press(env, 'btn-select-all-matching');
+        await settle();
+        document.querySelector = () => ({ value: 'add' });
+        env.click('btn-batch-owners');
+        env.checkboxes('batch-owners-checks')[0].checked = true;
+        await fire(env.el('batch-owners-form'), 'submit');
+        await settle();
+        assert.equal(env.cell('負責人').textContent, 'Bob');
+        assert(env.cell('最近回報').classList.contains('lf-text-alert'), '指派負責人不會讓主機變成有回報');
+        assert(env.cell('主機').textContent.includes('PRTG'), `PRTG 提示要留著：${env.cell('主機').textContent}`);
     },
     async permissionSelectAllWorksAfterFailedQuery() {
         let failing = false;
