@@ -915,15 +915,18 @@ a.lf-calendar__cell:focus-visible {
     min-width: 8rem;
 }
 
-/* 風險日的勾選欄：最左邊固定寬，和標題第一行對齊；展開內容的縮排跟著多一欄，和問題名稱對齊 */
+/* 風險日的勾選欄：最左邊固定寬，和標題第一行對齊；展開內容的縮排跟著多一欄，和問題名稱對齊。
+   欄寬＝左內距＋方框＋右內距：寫死成比方框加內距還小的數字，窄表格會把欄撐開，縮排就對不上 */
+.lf-table-wrap:has(.lf-pick-cell) { --lf-pick-col: calc(var(--lf-space-3) + max(1.25rem, 24px) + var(--lf-space-2)); }
 .table > :not(caption) > * > .lf-pick-cell {
-    width: 2.75rem;
+    width: var(--lf-pick-col);
+    padding-right: var(--lf-space-2);
     vertical-align: top;
 }
 
 /* 紙上沒有勾選欄（見下方列印規則），縮排也不加寬 */
 @media screen {
-    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent: calc(2.75rem + var(--lf-space-3) + 1.4 * var(--lf-font-size-base)); }
+    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent: calc(var(--lf-pick-col) + var(--lf-space-3) + 1.4 * var(--lf-font-size-base)); }
 }
 
 /* ── 「問題」欄的判斷層（docs/DESIGN-SYSTEM.md §8.5，record-detail.js issueCell）──────
@@ -986,7 +989,7 @@ a.lf-calendar__cell:focus-visible {
 /* ── 佐證層（列展開，record-detail.js evidencePanel）：各區眉標＋內容，寬螢幕兩欄並排 ── */
 .lf-evidence {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
     gap: var(--lf-space-4) var(--lf-space-5);
     font-size: var(--lf-font-size-sm);
 }
