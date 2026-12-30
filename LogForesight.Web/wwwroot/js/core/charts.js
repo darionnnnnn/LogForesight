@@ -98,18 +98,22 @@ export function refreshFonts() {
 }
 if (typeof window !== 'undefined') window.addEventListener(FONT_SCALE_EVENT, refreshFonts);
 
-/** 列印版面的寬度與畫面不同，Chart.js 不會自己察覺：進入與離開列印各重新量一次尺寸（沒載入 Chart.js 的頁面沒有圖表可量） */
-function resizeCharts() {
+/**
+ * 讓現存圖表立刻依目前尺寸畫到完成的狀態。列印版面的寬度與畫面不同，Chart.js 不會自己察覺：
+ * 進入與離開列印各跑一次，開列印視窗前也跑一次（沒載入 Chart.js 的頁面沒有圖表可量）。
+ */
+export function settleCharts() {
     if (typeof Chart === 'undefined') return;
     for (const chart of Object.values(Chart.instances ?? {})) {
         chart.stop();    // 動畫進行中的圖會把調整延到動畫結束，趕不上列印（一次印全部視角時，剛載入的圖就是這樣）
         chart.resize();
+        chart.update('none');   // 停掉的動畫停在半途：直接畫到最後的樣子
     }
 }
 if (typeof window !== 'undefined') {
-    window.addEventListener('beforeprint', resizeCharts);
-    window.addEventListener('afterprint', resizeCharts);
-    window.matchMedia('print').addEventListener('change', resizeCharts);
+    window.addEventListener('beforeprint', settleCharts);
+    window.addEventListener('afterprint', settleCharts);
+    window.matchMedia('print').addEventListener('change', settleCharts);
 }
 
 function baseOptions({ drillTo, onDrill }) {

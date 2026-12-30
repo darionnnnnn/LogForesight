@@ -138,7 +138,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 6 圖表 | `--lf-chart-text-size`（座標、圖例，指向 xs）、`--lf-chart-tooltip-size`（提示框，指向 sm）；`core/charts.js` 以離屏探針 `.lf-chart-probe__*` 讀實際 px，收到 `lf:font-scale` 時重畫現存圖表 | 圖表封裝層 | 跟著第 1～3 層變化 |
 
 大螢幕：一般頁面不隨視窗寬度放大字，寬螢幕交給作業系統縮放、瀏覽器縮放與版面格線。報表的大螢幕模式另有規則（WEB-SPEC §9.6）：
-根字級 `18px × 倍率`、KPI 數字 `64px × 倍率`，不受偏好影響；兩個圖表 token 在該模式改指 sm／base。
+根字級 `18px × 倍率`、KPI 數字 `64px × 倍率`、結論句 `40px × 倍率`，不受偏好影響；兩個圖表 token 在該模式改指 sm／base。
 
 **文字角色對應**（中檔、瀏覽器預設 16px 時的 px）：
 
@@ -508,6 +508,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 - **「重大」旗標**由 `elevatesBadge` 加 `lf-badge--flag`，保留淡底——這兩個是全站僅有的有底色標記。
 - **標籤外觀的例外**：內含移除鈕的條件標籤（`:has(> button)`，例：問題查詢已選主機）與明確加 `border` 的歸屬標籤（群組、負責人），維持細框標籤、無圓點。
 - **KPI 數字**：見 §8.6；最嚴重的類別卡（`lf-card--critical`，`dashboard.js` 以這個類別判斷告警）不加色條，數字轉危險色。
+- **報表總覽**：紅橘只出現在走勢的高、中兩條線、結論句的逾期字樣與資料提醒的圓點；清單列不加嚴重度標記。
 - **主機風險月曆**：只有高風險用實色；中風險淡琥珀加 3px 底線（灰階下與低風險分得出）、低風險近中性、無紀錄空框。圖例的色塊用同一組 token 與線索（`data-legend`）。
 - 不使用 Bootstrap 的實心徽章（`badge bg-*`、`text-bg-<語意色>`、以對照表欄位組出的 `bg-*`）：頁面建立的標記一律走 `statusBadge`，頁面固定元素（有 id、由程式換狀態）直接寫 `lf-badge lf-badge--<變體>` 類別；`DesignSystemGuardUiTests` 掃 `wwwroot/js` 與 `Views` 守門。計數不是狀態，寫成純數字（`lf-text-data`），只在需要處理時才加標記。
 

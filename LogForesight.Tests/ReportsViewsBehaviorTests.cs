@@ -55,6 +55,8 @@ public class ReportsViewsBehaviorTests
     [InlineData("列印時某視角載入失敗仍會印_並標記失敗")]
     [InlineData("列印整合_頁面的printReport補載入待重載的視角")]
     [InlineData("大螢幕視角保存_進入切回總覽_離開還原")]
+    [InlineData("列印頁首寫出產製時間_資料日期_範圍與比較方式")]
+    [InlineData("手動改日期後沒有任何快捷期間是選中的")]
     [InlineData("改了日期沒按查詢就切視角_其他視角標成待重載")]
     [InlineData("總覽成功載入_清掉列印失敗標記_期間變了其他視角待重載_隱藏中不動共用標題")]
     [InlineData("視角重載中與失敗時收起舊期間的圖表_成功後還原")]

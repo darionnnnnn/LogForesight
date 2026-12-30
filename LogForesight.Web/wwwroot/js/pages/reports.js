@@ -23,7 +23,7 @@ import { appUrl, recordsUrl } from '../core/paths.js';
 import { kpiStrip, toast, guardLoad, renderLoading, button, cssVar, helpIcon } from '../core/ui.js';
 import { formatNumber, categoryName, toLocalDateString } from '../core/format.js';
 import * as chartLib from '../core/charts.js';
-import { bindRangeChips, rangeFromDays, rangeProblem } from '../core/date-range.js';
+import { bindRangeChips, rangeFromDays, rangeProblem, setActiveChip } from '../core/date-range.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { aiPlainText } from '../core/markdown-lite.js';
 import { createSeqGuard } from '../core/async-guards.js';
@@ -165,6 +165,21 @@ const SCOPE_LABEL = { unresolved: '未結案', open: '未處理', unassigned: '�
 function printTitle(from, to) {
     return `LogForesight 風險報表　${from} ～ ${to}` +
         (currentScope !== 'all' ? `（總覽：${SCOPE_LABEL[currentScope]}；處理成效與問題類型不套用顯示範圍）` : '');
+}
+
+/** 列印頁首的第二行：紙離開畫面後，要看得出這份報表是什麼時候、用什麼條件產生的 */
+function writePrintMeta() {
+    // 總覽沒載成功時手上可能是上一期的資料，不能拿它的日期充數
+    const data = views.overview.failed ? null : currentData;
+    const now = new Date();
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const slashed = date => date.replaceAll('-', '/');
+    document.getElementById('print-meta').textContent = [
+        `產製時間 ${slashed(toLocalDateString(now))} ${time}`,
+        `資料最後更新 ${data?.coverage?.dataThrough ? slashed(data.coverage.dataThrough) : '無資料'}`,
+        `顯示範圍 ${SCOPE_LABEL[currentScope] ?? '全部'}`,
+        `比較方式 ${(data?.comparisonMode ?? appliedView.compare) === 'yoy' ? '對比去年同期' : '對比前一期'}`
+    ].join('　');
 }
 
 /** 依 scope 附加到下鑽 URL 的處理狀態條件——點進去的清單筆數與卡片數字對得上（§5） */
@@ -934,11 +949,13 @@ function printReport() {
             if (!ok) views[view].failed = true;
         },
         // 三個視角都要在輸出裡：列印用的類別讓隱藏中的視角也顯示；印完（或取消）還原。
-        // 原本隱藏的視角裡的圖表是在 0 寬度下畫的，顯示後要等版面穩定、讓圖表（responsive）依新尺寸重排才印
+        // 原本隱藏的視角裡的圖表是在 0 寬度下畫的：顯示後等版面穩定，再讓每張圖依新尺寸畫完才印
         beforePrint: async () => {
             page.classList.add(PRINT_ALL_CLASS);
             window.addEventListener('afterprint', cleanup, { once: true });
             await nextFrames();
+            charts.settleCharts();
+            writePrintMeta();
         },
         print: () => window.print()
     }).finally(() => { printInFlight = null; });
@@ -952,7 +969,7 @@ document.getElementById('report-form').addEventListener('submit', event => {
     reload();
 });
 
-bindRangeChips({ onApply: ({ days }) => { setRange(days); reload(); } });
+const rangeChips = bindRangeChips({ onApply: ({ days }) => { setRange(days); reload(); } });
 
 document.getElementById('report-view-switch').addEventListener('click', event => {
     const btn = event.target.closest('button[data-view]');
@@ -960,6 +977,7 @@ document.getElementById('report-view-switch').addEventListener('click', event =>
 });
 
 document.getElementById('btn-print-report').addEventListener('click', printReport);
+window.addEventListener('beforeprint', writePrintMeta);   // 從瀏覽器選單列印時也要有頁首
 document.getElementById('btn-report-fullscreen').addEventListener('click', () => wall.enter());
 document.getElementById('wall-exit').appendChild(button('離開大螢幕', { onClick: () => wall.exit() }));
 
@@ -1046,6 +1064,7 @@ function updateDefaultCompare() {
 // 手動改日期＝自訂期間：快捷期間不再成立，「更多條件」的已套用數要跟著變
 function onDateEdited() {
     activePresetDays = null;
+    setActiveChip(rangeChips, activePresetDays);
     updateDefaultCompare();
     filterMore?.refresh();
 }
@@ -1059,6 +1078,7 @@ function setRange(days) {
     document.getElementById('report-from').value = from;
     document.getElementById('report-to').value = to;
     activePresetDays = days;
+    setActiveChip(rangeChips, days);
 
     if (!userSelectedCompare) {
         document.getElementById('report-compare').value = defaultCompareFor(days);

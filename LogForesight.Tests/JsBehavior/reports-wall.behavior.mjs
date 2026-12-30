@@ -218,6 +218,8 @@ const cases = {
         const make = presetDays => build(reports, ['async function wallRefresh(', 'function setRange('], `
             let activePresetDays = presetDays;
             let userSelectedCompare = false;
+            const rangeChips = [];
+            const setActiveChip = () => {};
             const filterMore = { refresh: () => {} };
             const document = { getElementById: id => inputs[id] };
             const defaultCompareFor = () => 'previous';
@@ -607,13 +609,24 @@ const cases = {
     charts報表頁進入與離開列印時現存圖表都重新量尺寸() {
         const env = chartsEnv({ root: 16 });
         const resized = [];
-        // 動畫中的圖會延後調整尺寸：必須先停動畫
-        const chartOf = id => { let running = true; return { stop: () => { running = false; }, resize: () => { if (!running) resized.push(id); running = true; } }; };
+        const drawn = [];
+        // 動畫中的圖會延後調整尺寸：必須先停動畫；停在半途的圖要直接畫到最後的樣子
+        const chartOf = id => {
+            let running = true;
+            return {
+                stop: () => { running = false; },
+                resize: () => { if (!running) resized.push(id); running = true; },
+                update: mode => { drawn.push(`${id}:${mode}`); running = false; }
+            };
+        };
         env.FakeChart.instances = { 1: chartOf('a'), 2: chartOf('b') };
         for (const type of ['beforeprint', 'afterprint', 'print-change']) {
             resized.length = 0;
+            drawn.length = 0;
+            env.FakeChart.instances = { 1: chartOf('a'), 2: chartOf('b') };
             env.dispatch(type);
             assert.deepEqual(resized, ['a', 'b'], type);
+            assert.deepEqual(drawn, ['a:none', 'b:none'], type);
         }
     },
     charts儀表板沒有載入Chartjs時觸發列印不擲錯() {
