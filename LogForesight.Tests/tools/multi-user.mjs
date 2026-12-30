@@ -122,9 +122,9 @@ const IN_PAGE = `(() => {
       if (!chip) throw new Error('找不到結論：' + text);
       chip.click(); return true;
     },
-    /** 回覆彈窗的送出鈕：一般結論是「送出」，處理中是「更新說明（不結案）」 */
+    /** 回覆彈窗的送出鈕：字會隨結論與台數變（送出、結案 2 台、更新說明…），依角色找 */
     submitReply(scope) {
-      const el = m.find('送出', scope) || m.find('更新說明', scope);
+      const el = [...scopeOf(scope).querySelectorAll('button[type=submit]')].find(vis);
       if (!el) throw new Error('找不到送出鈕');
       if (el.disabled) throw new Error('元素停用中：' + norm(el.innerText));
       el.click(); return true;

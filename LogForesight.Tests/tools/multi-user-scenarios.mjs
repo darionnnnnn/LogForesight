@@ -86,6 +86,8 @@ async function findHostDayForIssue(admin, handler, source, eventId) {
         for (const date of (row.dates || []).slice(0, 3)) {
             const det = await get(handler, `/api/records/${row.hostId}/${date}`);
             const it = det?.topIssues?.find(i => i.source === source && i.eventId === eventId);
+            // 低嚴重度在風險日預設不列出，勾不到
+            if (it?.severity === 'Low') continue;
             // 只挑「真的待處理」的：沒有標記時，嚴重度預設已處理的問題（isDefaultUnhandled 為 false）面板上已是已結案，標不了
             if (det?.canHandle && it && !it.caseStatus && it.isDefaultUnhandled && (!it.handlingStatus || it.handlingStatus === 'open'))
                 return { hostId: row.hostId, hostName: row.hostName, date, dates: row.dates || [date], issueKey: it.issueKey };
@@ -543,7 +545,7 @@ export const scenarios = [
             await u.inPage(`await __mu.waitFor(() => document.getElementById('rule-search'));
                 __mu.setValue(document.getElementById('rule-search'), ${J(pick.id)});
                 const row = await __mu.waitFor(() => [...document.querySelectorAll('#rule-list tbody tr')].filter(r => r.offsetParent).find(r => [...r.querySelectorAll('.lf-text-data')].some(e => e.innerText.trim() === ${J(pick.id)})));
-                const btn = row.querySelector('button[title="編輯"]'); if (!btn) throw new Error('找不到編輯鈕'); btn.click();
+                __mu.click('編輯', row);
                 await __mu.waitFor(() => __mu.modal() && document.getElementById('rule-id').value === ${J(pick.id)});`);
         }, `return __mu.modalText();`);
         await run.together(() => open(a), () => open(b));
