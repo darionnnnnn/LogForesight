@@ -5,7 +5,7 @@
 
 import { api } from '../core/api.js';
 import { pollWhile } from '../core/async-guards.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening } from '../core/modal-guard.js';
 import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad, button, checkboxList } from '../core/ui.js';
 import { prefill } from '../core/form-assist.js';
 import { statusNote } from '../core/elements.js';
@@ -281,6 +281,8 @@ function startPolling(jobId, { resume = false } = {}) {
     stopPolling(false);
     currentJobId = jobId;
     const showProgress = renderScanProgress(jobId);
+    const sameWizard = holdOpening(document.getElementById('netiq-wizard-modal'));
+    sameWizard.done();   // 只是記住這一次開啟，不是送出
     showProgress(resume ? '接續先前的掃描…' : '主掃描中', 0);
 
     // 連續失敗計數：單次暫時性錯誤（網路、5xx、逾時）不放棄，後端掃描仍在跑，丟掉 jobId 會讓使用者被鎖到工作結束
@@ -310,10 +312,10 @@ function startPolling(jobId, { resume = false } = {}) {
                 if (job.error) {
                     toast(job.error, 'danger');
                 }
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
             } else if (job.status === 'canceled') {
                 stopPolling();
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
             }
             return false;   // 其餘（含未知）狀態不續排
         } catch (error) {
@@ -325,14 +327,14 @@ function startPolling(jobId, { resume = false } = {}) {
             if (jobGone) {
                 if (error.message) toast(error.message, 'danger');
                 stopPolling();
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
                 return false;
             }
             consecutiveFailures += 1;
             if (consecutiveFailures >= 3) {
                 toast('暫時無法取得掃描進度，請稍後重新開啟精靈', 'danger');
                 stopPolling(false);
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
                 return false;
             }
             return true;
@@ -383,6 +385,8 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
     renderWizardPane();
     wizardPrimaryButton.disabled = true;
     wizardModal.show();
+    const sameWizard = holdOpening(document.getElementById('netiq-wizard-modal'));
+    sameWizard.done();   // 只是記住這一次開啟，不是送出
 
     // 上一次掃描還在背景跑（精靈被關掉但工作沒停）→ 只有「同一台 Sentinel 且仍在進行中」
     // 才續看：不同台不能接手——舊結果會配上這裡剛依新選 Sentinel 重設的 OS 預設值匯入，
@@ -400,7 +404,7 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
                 return;
             }
             toast(`「${job.serverName}」的掃描仍在進行中（${job.subnetPrefix}），請先等它完成或取消後再掃描其他 Sentinel`, 'warning');
-            wizardModal.hide();
+            if (sameWizard()) wizardModal.hide();
             return;
         }
         currentJobId = null;
@@ -412,7 +416,7 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
         });
         startPolling(job.jobId);
     } catch {
-        wizardModal.hide();
+        if (sameWizard()) wizardModal.hide();
     }
 }
 

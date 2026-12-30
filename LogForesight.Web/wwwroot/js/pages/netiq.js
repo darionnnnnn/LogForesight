@@ -6,6 +6,7 @@
  * 會變成千行檔案，而精靈本身是完整獨立的一段流程（掃描→勾選→分組→匯入）。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getAiAvailable } from '../core/api.js';
 import { renderTable, renderLoading, renderSpinner, toast, confirmAction, withBusy, bindTabs, guardLoad, applyBackfillDaysLimit, renderUpdatedAt, button } from '../core/ui.js';
 import { roleText, statusNote, disclosure } from '../core/elements.js';
@@ -207,7 +208,10 @@ sentinelForm.addEventListener('submit', async event => {
     }
 
     const saveButton = document.getElementById('sentinel-save');
-    const restore = withBusy(saveButton, '儲存中');
+    const sentinelElement = document.getElementById('sentinel-modal');
+    const restore = withBusy(saveButton, '儲存中', sentinelElement);
+    const sameOpening = holdOpening(sentinelElement);
+    const before = editingSentinel;
 
     try {
         await api.post('/api/admin/sentinels', {
@@ -220,17 +224,18 @@ sentinelForm.addEventListener('submit', async event => {
             // 留空字串＝不變更（後端 write-only 語意）；沒有勾選清除密碼的介面，
             // 需要清空密碼的情境（例如帳密停用）改用「停用」而非清空密碼
             password: document.getElementById('sentinel-password').value || null
-        });
+        }, { silent: true });
 
         // 第一台剛加好時還沒有任何主機，下一步只有匯入：直接切過去
-        const isFirst = !editingSentinel && sentinels.length === 0;
-        toast(editingSentinel ? '已更新 Sentinel' : isFirst ? '已新增 Sentinel，接著匯入主機' : '已新增 Sentinel', 'success');
-        sentinelModal.hide();
+        const isFirst = !before && sentinels.length === 0;
+        toast(`${before ? '已更新 Sentinel' : '已新增 Sentinel'} ${name}${isFirst ? '，接著匯入主機' : ''}`, 'success');
+        if (sameOpening()) sentinelModal.hide();
         await loadSentinels();
         if (isFirst) tabs.show('import');
-    } catch {
-        // 錯誤訊息已由 api.js 以 toast 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, name);
     } finally {
+        sameOpening.done();
         restore();
     }
 });

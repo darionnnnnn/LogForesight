@@ -7,6 +7,7 @@
  * 篩選條件記憶於 localStorage 並同步至網址 query string。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api } from '../core/api.js';
 import {
     renderTable, buildKeyValueTable, renderLoading, renderEmpty, renderPager, loadPageSize,
@@ -1060,25 +1061,35 @@ confirmForm.addEventListener('submit', async event => {
     }
 
     const submit = document.getElementById('confirm-submit');
-    const restore = withBusy(submit, '處理中');
+    const confirmModal = document.getElementById('confirm-modal');
+    const restore = withBusy(submit, '處理中', confirmModal);
+    const sameOpening = holdOpening(confirmModal);
+    const { change, targetStatus } = pendingConfirm;   // 回應回來時可能已經換成別筆
+    const label = [change.hostName, change.target].filter(Boolean).join(' ');
 
     try {
-        await api.put(`/api/permission-changes/${pendingConfirm.change.changeId}/confirm`, {
-            status: pendingConfirm.targetStatus,
+        await api.put(`/api/permission-changes/${change.changeId}/confirm`, {
+            status: targetStatus,
             note: note || null
-        });
-    } catch {
-        return;   // 錯誤已由 api.js 顯示
+        }, { silent: true });
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, label);
+        return;
     } finally {
+        sameOpening.done();
         restore();   // 下一筆用的是同一顆按鈕；等清單重載完才還原，會蓋掉下一筆已換上的文字
+        // 途中改開了別筆：還原回來的是上一筆的文字
+        if (!sameOpening() && pendingConfirm) submit.textContent = confirmText(pendingConfirm.targetStatus);
     }
 
-    selectedChanges.delete(pendingConfirm.change.changeId);
-    toast(pendingConfirm.targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑', 'success');
-    pendingConfirm = null;
-    modal.hide();
+    selectedChanges.delete(change.changeId);
+    toast(`${targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑'} ${label}`, 'success');
+    if (sameOpening()) pendingConfirm = null;
+    if (sameOpening()) modal.hide();
     await reload();
 });
+
+const confirmText = status => (status === 'authorized' ? '確認為授權操作' : '標記可疑');
 
 /**
  * 批次確認 modal 預覽：依類別與主機分組摘要，資料來自 selectedChanges 勾選當下已有的列物件，不重打 API。
@@ -1205,28 +1216,32 @@ if (batchConfirmForm) {
         }
 
         const submitBtn = document.getElementById('batch-confirm-submit');
-        const restore = withBusy(submitBtn, '處理中');
+        const batchElement = document.getElementById('batch-confirm-modal');
+        const restore = withBusy(submitBtn, '處理中', batchElement);
+        const sameOpening = holdOpening(batchElement);
+        const label = `${selectedChanges.size} 筆權限異動`;
 
         try {
             const result = await api.post('/api/permission-changes/confirm/batch', {
                 changeIds: [...selectedChanges.keys()],
                 status: batchTargetStatus,
                 note: note || null
-            });
+            }, { silent: true });
 
             if (result.skipped && result.skipped.length > 0) {
-                toast(`已處理 ${result.updatedCount} 筆，略過 ${result.skipped.length} 筆`, 'warning');
+                toast(`已處理 ${result.updatedCount} 筆權限異動，略過 ${result.skipped.length} 筆`, 'warning');
                 showSkippedModal(result);
             } else {
-                toast(`已處理 ${result.updatedCount} 筆`, 'success');
+                toast(`已處理 ${result.updatedCount} 筆權限異動`, 'success');
             }
 
             selection.clear();
-            batchConfirmModal.hide();
+            if (sameOpening()) batchConfirmModal.hide();
             await reload();
-        } catch {
-            // 錯誤已由 api.js 顯示
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, label);
         } finally {
+            sameOpening.done();
             restore();
         }
     });

@@ -80,7 +80,7 @@ function groupsPage(put) {
     const spy = { puts: [], toasts: [] };
     const api = { put: async (url, body) => { spy.puts.push({ url, body }); return put?.(); } };
     const src = read('pages/groups.js');
-    const fns = run(src, ['function syncDispatchPoolField', 'async function joinDispatchPool'], {
+    const fns = run(src, ['function syncDispatchPoolField', 'function wantsDispatchPool', 'async function joinDispatchPool'], {
         document: dom.document, api, toast: (text, tone) => spy.toasts.push({ text, tone }),
         reveal: (target, show) => { target.classList.toggle('d-none', !show); }
     }, '({ sync: syncDispatchPoolField, join: joinDispatchPool })');

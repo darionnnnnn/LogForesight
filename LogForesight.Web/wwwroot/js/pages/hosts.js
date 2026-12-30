@@ -15,7 +15,7 @@ import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { scrollToElement } from '../core/motion.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { compareText } from '../core/collation.js';
 
 const listContainer = document.getElementById('host-list');
@@ -668,7 +668,9 @@ form.addEventListener('submit', async event => {
     const ownerIds = selectedIds('host-owners');
 
     const saveButton = document.getElementById('host-save');
-    const restore = withBusy(saveButton, '儲存中');
+    const hostModal = document.getElementById('host-modal');
+    const restore = withBusy(saveButton, '儲存中', hostModal);
+    const sameOpening = holdOpening(hostModal);
     const isNew = !editingHost;
     const mine = opened;
     let saved = null;
@@ -683,29 +685,32 @@ form.addEventListener('submit', async event => {
             tier: document.getElementById('host-tier').value,
             active: document.getElementById('host-active').checked,
             isNew
-        });
+        }, { silent: true });
 
         // 群組與負責人走獨立端點：兩者各自留下自己的稽核紀錄
         // （群組異動會改變可見範圍，是需要事後查得到的事）
         if (!sameIds(groupIds, mine.groupIds)) {
-            await api.put(`/api/admin/hosts/${saved.hostId}/groups`, { ids: groupIds });
+            await api.put(`/api/admin/hosts/${saved.hostId}/groups`, { ids: groupIds }, { silent: true });
             mine.groupIds = groupIds;
         }
         if (!sameIds(ownerIds, mine.ownerIds)) {
-            await api.put(`/api/admin/hosts/${saved.hostId}/owners`, { ids: ownerIds });
+            await api.put(`/api/admin/hosts/${saved.hostId}/owners`, { ids: ownerIds }, { silent: true });
             mine.ownerIds = ownerIds;
         }
 
-        toast(isNew ? '已新增主機' : '已更新主機', 'success');
+        toast(`${isNew ? '已新增主機' : '已更新主機'} ${hostName}`, 'success');
         // 改了 IP／啟用狀態會重算今天的 PRTG 對應；重算失敗不影響儲存，但要說出來，
         // 否則使用者看到 PRTG 區塊還是舊的，會以為存檔沒生效（docs/PRTG-SPEC.md §4）
         if (saved.remapWarning) toast(saved.remapWarning, 'warning');
-        if (mine === opened) modal.hide();
+        if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        // 錯誤已由 api.js 顯示；視窗與輸入保留。清單重載不等它回來：儲存鈕要先恢復，才能接著改或再按一次
+        // 視窗與輸入保留
+        if (!(isNew && saved)) reportSaveFailure(error, sameOpening, hostName);
+        else if (sameOpening()) toast(error.message, 'danger');
+        // 清單重載不等它回來：儲存鈕要先恢復，才能接著改或再按一次
         if (isNew && saved) {
-            if (mine === opened) {
+            if (sameOpening()) {
                 // 主機已經建立：同一個視窗改成編輯它，再按一次儲存走更新
                 setModalHost(saved);
                 const note = statusNote('warning', '主機已建立，但群組或負責人沒有存成功；請確認後再按一次儲存。');
@@ -736,7 +741,9 @@ bulkForm.addEventListener('submit', async event => {
     }
 
     const saveButton = document.getElementById('bulk-save');
-    const restore = withBusy(saveButton, '登錄中');
+    const bulkElement = document.getElementById('bulk-modal');
+    const restore = withBusy(saveButton, '登錄中', bulkElement);
+    const sameOpening = holdOpening(bulkElement);
 
     try {
         const result = await api.post('/api/admin/netiq/hosts/bulk', {
@@ -744,16 +751,19 @@ bulkForm.addEventListener('submit', async event => {
             os: document.getElementById('bulk-os').value,
             tier: document.getElementById('bulk-tier').value,
             lines
-        });
+        }, { silent: true });
 
-        renderBulkResult(result);
-        clearModalGuard(document.getElementById('bulk-modal'));   // 已登錄、視窗還開著看略過的行：關閉時不再問要不要放棄
+        if (sameOpening()) {
+            renderBulkResult(result);
+            clearModalGuard(document.getElementById('bulk-modal'));   // 已登錄、視窗還開著看略過的行：關閉時不再問要不要放棄
+        }
         if (result.addedCount + result.updatedCount > 0) toast(`已新增 ${result.addedCount} 台、更新 ${result.updatedCount} 台`, 'success');
         else toast('沒有登錄任何主機，請看略過的原因', 'warning');
         await guardLoad(listContainer, load);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '批次登錄');
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -944,29 +954,33 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
     const mode = document.querySelector('input[name="batch-groups-mode"]:checked').value;
 
     const saveButton = document.getElementById('batch-groups-save');
-    const restore = withBusy(saveButton, '套用中');
+    const modalElement = document.getElementById('batch-groups-modal');
+    const restore = withBusy(saveButton, '套用中', modalElement);
+    const sameOpening = holdOpening(modalElement);
+    const label = `${selectedHosts.size} 台主機的主機群組`;
 
     try {
         const result = await api.put('/api/admin/hosts/groups/batch', {
             hostIds: [...selectedHosts.keys()],
             groupIds,
             mode
-        });
+        }, { silent: true });
 
         toast(result.skipped.length > 0
-            ? `已更新 ${result.updatedCount} 台，略過 ${result.skipped.length} 台（已併入其他主機）`
-            : `已更新 ${result.updatedCount} 台`, 'success');
+            ? `已更新 ${result.updatedCount} 台主機的主機群組，略過 ${result.skipped.length} 台（已併入其他主機）`
+            : `已更新 ${result.updatedCount} 台主機的主機群組`, 'success');
 
         // F17-3：目標群組沒有任何派工池群組看得到時，當場提醒並附「去授權」
         const notice = noPoolGroupsNotice(result.noPoolGroups);
         if (notice) toast(notice.message, 'warning', 12000, { link: notice.link });
 
         selection.clear();
-        batchGroupsModal.hide();
+        if (sameOpening()) batchGroupsModal.hide();
         await guardLoad(listContainer, load);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, label);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -977,24 +991,28 @@ document.getElementById('batch-tier-form').addEventListener('submit', async even
     const tier = document.getElementById('batch-tier-select').value;
 
     const saveButton = document.getElementById('batch-tier-save');
-    const restore = withBusy(saveButton, '套用中');
+    const modalElement = document.getElementById('batch-tier-modal');
+    const restore = withBusy(saveButton, '套用中', modalElement);
+    const sameOpening = holdOpening(modalElement);
+    const label = `${selectedHosts.size} 台主機的主機分級`;
 
     try {
         const result = await api.put('/api/admin/hosts/tier/batch', {
             hostIds: [...selectedHosts.keys()],
             tier
-        });
+        }, { silent: true });
 
         toast(result.skipped.length > 0
-            ? `已更新 ${result.updatedCount} 台，略過 ${result.skipped.length} 台（已併入其他主機）`
-            : `已更新 ${result.updatedCount} 台`, 'success');
+            ? `已更新 ${result.updatedCount} 台主機的主機分級，略過 ${result.skipped.length} 台（已併入其他主機）`
+            : `已更新 ${result.updatedCount} 台主機的主機分級`, 'success');
 
         selection.clear();
-        batchTierModal.hide();
+        if (sameOpening()) batchTierModal.hide();
         await guardLoad(listContainer, load);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, label);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -1011,14 +1029,17 @@ document.getElementById('batch-owners-form').addEventListener('submit', async ev
     if (ownerUserIds.length === 0 && !await confirmAction({ message: `${selectedHosts.size} 台將變成沒有負責人，確定取代？` })) return;
 
     const saveButton = document.getElementById('batch-owners-save');
-    const restore = withBusy(saveButton, '套用中');
+    const modalElement = document.getElementById('batch-owners-modal');
+    const restore = withBusy(saveButton, '套用中', modalElement);
+    const sameOpening = holdOpening(modalElement);
+    const label = `${selectedHosts.size} 台主機的負責人`;
 
     try {
         const result = await api.put('/api/admin/hosts/owners/batch', {
             hostIds: [...selectedHosts.keys()],
             ownerUserIds,
             mode
-        });
+        }, { silent: true });
 
         // 就地更新：以回傳的主機列替換本頁與勾選中的同一台，保留勾選、頁碼與捲動位置
         const updated = new Map(result.hosts.map(h => [h.hostId, h]));
@@ -1028,11 +1049,12 @@ document.getElementById('batch-owners-form').addEventListener('submit', async ev
         }
         render();
 
-        toast(`已更新 ${result.updatedCount} 台的負責人`, 'success');
-        batchOwnersModal.hide();
-    } catch {
-        // 錯誤已由 api.js 顯示
+        toast(`已更新 ${result.updatedCount} 台主機的負責人`, 'success');
+        if (sameOpening()) batchOwnersModal.hide();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, label);
     } finally {
+        sameOpening.done();
         restore();
     }
 });

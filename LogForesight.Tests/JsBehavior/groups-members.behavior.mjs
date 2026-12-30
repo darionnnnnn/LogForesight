@@ -60,6 +60,7 @@ function load({ pages, previewResult = null, failPages = new Set(), delays = {} 
         renderTable: () => { }, renderLoading: () => { }, renderEmpty: () => { }, toast: () => { },
         renderError: (container, opts) => spy.errors.push(opts),
         clearModalGuard: () => { spy.guardCleared++; },
+        holdOpening: () => Object.assign(() => true, { done() { } }), reportSaveFailure: () => { },
         createSeqGuard: () => { let latest = 0; return { next: () => ++latest, isCurrent: seq => seq === latest }; },
         confirmAction: async () => { spy.confirms++; return true; },
         withBusy: () => () => { },

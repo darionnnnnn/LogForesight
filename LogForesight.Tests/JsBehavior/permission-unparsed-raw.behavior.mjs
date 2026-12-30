@@ -50,6 +50,7 @@ function confirmDialog(reload = async () => { }) {
     const withBusy = new Function('document', `${extract('function withBusy(', read('core', 'ui.js'))}\nreturn withBusy;`)(document);
     const openConfirm = new Function('document', 'withBusy', 'confirmForm', 'api', 'modal', 'toast', 'reload', 'selectedChanges', `
         let pendingConfirm = null;
+        const holdOpening = () => Object.assign(() => true, { done() {} }), reportSaveFailure = () => {};
         ${extract('function openConfirm(')}
         ${submitHandler}
         return openConfirm;`)(document, withBusy, get('confirm-form'), { put: async url => { sent.push(url); } },

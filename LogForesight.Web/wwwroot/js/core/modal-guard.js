@@ -13,10 +13,43 @@
  *
  * 監聽一律掛 window 的捕獲階段：Bootstrap 的關閉鈕處理掛在 document 的捕獲階段，掛在 document 會比它晚。
  */
-import { button } from './ui.js';
+import { button, toast } from './ui.js';
 
 /** 每個彈窗：field＝最後一次被使用者改過的欄位（有值就是「改過」）；dismissPrompt＝詢問顯示中的收合函式 */
 const states = new WeakMap();
+
+/** 每個彈窗：count 每開、每關各加一；sending＝送出中的那一次開啟的 count */
+const openings = new WeakMap();
+
+function openingOf(modal) {
+    if (!openings.has(modal)) openings.set(modal, { count: 0, sending: null });
+    return openings.get(modal);
+}
+
+/**
+ * 送出前呼叫。回傳的函式回答「畫面上還是同一次開啟嗎」；回應回來（成功、失敗、斷線）後呼叫它的 done()。
+ * done() 之前使用者關視窗不詢問（內容已經送出）。
+ */
+export function holdOpening(modal) {
+    const opening = openingOf(modal);
+    const mine = opening.count;
+    opening.sending = mine;
+    const same = () => opening.count === mine;
+    same.done = () => { if (opening.sending === mine) opening.sending = null; };
+    return same;
+}
+
+/**
+ * 送出失敗的通知唯一出口（api 呼叫要帶 silent）。還是同一次開啟照舊提示；否則寫出是哪一筆，而且不自己消失。
+ * 沒有填表單的動作（form: false）沒有內容會遺失，一律寫出是哪個動作。
+ */
+export function reportSaveFailure(error, same, label, { form = true } = {}) {
+    if (error?.name !== 'ApiError') return;
+    const delay = same() ? undefined : 0;
+    if (!form) toast(`${label}沒有成功：${error.message}`, 'danger', delay);
+    else if (same()) toast(error.message, 'danger');
+    else toast(`${label}沒有存成功：${error.message.replace(/。$/, '')}。剛才填的內容沒有保留，請重新開啟再改。`, 'danger', delay);
+}
 
 const EDIT_BUTTONS = '[aria-pressed], button[data-lf-edits], [data-lf-edits] button';
 
@@ -65,11 +98,18 @@ export function installModalGuard(target = window) {
         if (el?.closest?.('[data-bs-dismiss="modal"]') || el?.classList?.contains('modal')) closeEvent = event;
     });
 
-    listen('show.bs.modal', event => clearModalGuard(event.target));
+    listen('show.bs.modal', event => {
+        openingOf(event.target).count++;
+        clearModalGuard(event.target);
+    });
     listen('hide.bs.modal', event => {
         const modal = event.target;
         const state = states.get(modal);
-        if (!state?.field || modal.dataset.lfGuard === 'off' || !closeEvent?.eventPhase) return;
+        const opening = openingOf(modal);
+        if (!state?.field || opening.sending === opening.count || modal.dataset.lfGuard === 'off' || !closeEvent?.eventPhase) {
+            opening.count++;
+            return;
+        }
         event.preventDefault();
         ask(modal, state);
     });

@@ -49,6 +49,7 @@ async function batch(answer) {
         toast: () => { },
         confirmAction: async options => { env.options = options; return answer; },
         withBusy: () => () => { },
+        modalElement: {}, holdOpening: () => Object.assign(() => true, { done() { } }), reportSaveFailure: () => { },
         api: { post: async (url, body) => { env.posts.push(body); return { created: ['new1'], overwritten: [], skipped: [], invalidCount: 0 }; } },
         modal: { hide: () => env.hidden++ },
         guardLoad: async () => { }, listContainer: {}, load: () => { }

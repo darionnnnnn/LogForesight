@@ -637,7 +637,7 @@ export function toast(message, type = 'info', delay = 4000, options = {}) {
     el.appendChild(row);
     container.appendChild(el);
 
-    const toastInstance = new bootstrap.Toast(el, { delay });
+    const toastInstance = new bootstrap.Toast(el, delay ? { delay } : { autohide: false });   // delay 0：要按關閉才收
     el.addEventListener('hide.bs.toast', () => el.classList.add('is-leaving'));
     el.addEventListener('hidden.bs.toast', () => el.remove());
     toastInstance.show();
@@ -787,6 +787,7 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     // 不會唸出它是什麼對話方塊。id 必須唯一——全站 modal 共用這個工廠，同時開兩個並非不可能
     const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
     el.setAttribute('aria-labelledby', titleId);
+    el.setAttribute('tabindex', '-1');
     el.innerHTML = `
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content" tabindex="-1">

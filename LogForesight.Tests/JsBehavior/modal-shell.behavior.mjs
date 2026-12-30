@@ -30,7 +30,7 @@ const named = (make, text) => { const b = make('button'); b.textContent = text; 
 function focusHandling() {
     const dom = installDom();
     const listeners = {};
-    const fakeDocument = { body: dom.newElement('body'), activeElement: null, addEventListener: (type, fn) => { listeners[type] = fn; } };
+    const fakeDocument = { body: dom.newElement('body'), activeElement: null, addEventListener: (type, fn) => { listeners[type] = fn; }, querySelectorAll: () => [] };
     new Function('document', `${extract(read('core', 'layout.js'), 'function initModalFocusReturn(')}\ninitModalFocusReturn();`)(fakeDocument);
     const node = (...inside) => {
         const n = { isConnected: true, focusCount: 0, contains: x => x === n || inside.includes(x), blur() { fakeDocument.activeElement = fakeDocument.body; } };

@@ -2,6 +2,7 @@
  * PRTG 維護（「系統管理 > PRTG 維護」頁）：連線設定、擷取參數、鏡像狀態與環境探測。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { syncSecretClear } from '../core/form-assist.js';
 import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
@@ -2103,21 +2104,25 @@ function bindHostAssignModal() {
         }
         if (!requireScopeRevision()) return;
         const note = document.getElementById('prtg-host-assign-note').value.trim() || null;
-        const restore = withBusy(submitBtn, '指派中');
+        const label = `device ${hostAssignSelectedObjid} 指派給 ${hostAssignTarget.hostName || `主機 #${hostAssignTarget.hostId}`}`;
+        const assignElement = document.getElementById('prtg-host-assign-modal');
+        const restore = withBusy(submitBtn, '指派中', assignElement);
+        const sameOpening = holdOpening(assignElement);
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
                 expectedScopeRevision: scopeRevision,
                 deviceObjid: hostAssignSelectedObjid,
                 hostId: hostAssignTarget.hostId,
                 note
-            });
-            toast('已指派', 'success');
+            }, { silent: true });
+            toast(`已把 ${label}`, 'success');
             notifyRemapWarning(res);
-            if (hostAssignModal) hostAssignModal.hide();
+            if (sameOpening()) hostAssignModal.hide();
             await Promise.all([refreshMirrorViews(), refreshScopePurge()]);
         } catch (error) {
-            toast(error && error.message ? error.message : '指派失敗', 'danger');
+            reportSaveFailure(error, sameOpening, label);
         } finally {
+            sameOpening.done();
             restore();
         }
     });
@@ -2147,18 +2152,21 @@ function bindAssignForm() {
 
         if (!requireScopeRevision()) return;
         const note = document.getElementById('prtg-assign-note').value.trim() || null;
+        const label = `device ${targetDeviceObjid} 的指派`;
 
-        const restore = withBusy(submitBtn, '指派中');
+        const assignElement = document.getElementById('prtg-assign-modal');
+        const restore = withBusy(submitBtn, '指派中', assignElement);
+        const sameOpening = holdOpening(assignElement);
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
                 expectedScopeRevision: scopeRevision,
                 deviceObjid: targetDeviceObjid,
                 hostId: targetHostId,
                 note
-            });
-            toast('已指派', 'success');
+            }, { silent: true });
+            toast(`已指派 device ${targetDeviceObjid}`, 'success');
             notifyRemapWarning(res);
-            if (assignModal) assignModal.hide();
+            if (sameOpening()) assignModal.hide();
             await Promise.all([
                 refreshPrtgMirror(),
                 refreshConflicts(conflictPage),
@@ -2167,8 +2175,9 @@ function bindAssignForm() {
                 refreshScopePurge()
             ]);
         } catch (error) {
-            toast(error && error.message ? error.message : '指派失敗', 'danger');
+            reportSaveFailure(error, sameOpening, label);
         } finally {
+            sameOpening.done();
             restore();
         }
     });

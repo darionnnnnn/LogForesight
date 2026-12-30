@@ -69,6 +69,7 @@ function load({ granted = [19], put, matrixAfter = null, hostGroupsAfter = null 
         renderLoading: () => { }, renderEmpty: () => { }, renderError: () => { },
         toast: (message, type) => spy.toasts.push({ message, type }),
         clearModalGuard: () => { },
+        holdOpening: () => Object.assign(() => true, { done() { } }), reportSaveFailure: () => { },
         createSeqGuard: () => { let latest = 0; return { next: () => ++latest, isCurrent: seq => seq === latest }; },
         confirmAction: async () => true,
         withBusy: () => () => { },

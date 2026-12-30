@@ -6,7 +6,7 @@
 import { api } from '../core/api.js';
 import { renderTable, renderLoading, renderEmpty, renderError, toast, confirmAction, withBusy, bindTabs, checkboxList, button, guardLoad, renderPagination } from '../core/ui.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { formatNumber, statusBadge } from '../core/format.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { compareText } from '../core/collation.js';
@@ -445,10 +445,14 @@ function syncDispatchPoolField(kind, group, role) {
     reveal(document.getElementById('group-dispatch-pool-field'), visible);
 }
 
+function wantsDispatchPool() {
+    return !document.getElementById('group-dispatch-pool-field').classList.contains('d-none')
+        && document.getElementById('group-dispatch-pool').checked;
+}
+
 /** 群組存檔後寫派工池開關；失敗時群組保留，告訴使用者去哪裡補 */
-async function joinDispatchPool(group) {
-    if (document.getElementById('group-dispatch-pool-field').classList.contains('d-none')
-        || !document.getElementById('group-dispatch-pool').checked) return;
+async function joinDispatchPool(group, wanted = wantsDispatchPool()) {
+    if (!wanted) return;
     try {
         await api.put(`/api/admin/groups/${group.groupId}/dispatch-pool`, { inPool: true }, { silent: true });
     } catch {
@@ -474,7 +478,14 @@ form.addEventListener('submit', async event => {
     }
 
     const saveButton = document.getElementById('group-save');
-    const restore = withBusy(saveButton, '儲存中');
+    const groupModal = document.getElementById('group-modal');
+    const restore = withBusy(saveButton, '儲存中', groupModal);
+    const sameOpening = holdOpening(groupModal);
+    // 表單與開啟時的授權一律在送出前取好：回應回來時畫面上可能已經是另一個群組
+    const kind = editing.kind;
+    const grantedBefore = editingGrantedBefore;
+    const selected = new Set(selectedHostAccessIds());
+    const joinPool = wantsDispatchPool();
 
     try {
         const payload = {
@@ -483,17 +494,16 @@ form.addEventListener('submit', async event => {
             active: document.getElementById('group-active').checked
         };
 
-        if (editing.kind === 'user') {
+        if (kind === 'user') {
             payload.role = document.getElementById('group-role').value;
-            const saved = await api.post('/api/admin/groups', payload);
-            await joinDispatchPool(saved);
+            const saved = await api.post('/api/admin/groups', payload, { silent: true });
+            await joinDispatchPool(saved, joinPool);
 
             // 兩段式：群組本身已存檔，主機可見範圍走既有 access API 另外送出。
             if (payload.role === 'User') {
                 // 只送與開啟時的差異：沒有差異就不送，也不會蓋掉別人在這段時間做的授權變更
-                const selected = new Set(selectedHostAccessIds());
-                const grant = [...selected].filter(id => !editingGrantedBefore.has(id));
-                const revoke = [...editingGrantedBefore].filter(id => !selected.has(id));
+                const grant = [...selected].filter(id => !grantedBefore.has(id));
+                const revoke = [...grantedBefore].filter(id => !selected.has(id));
                 if (grant.length > 0 || revoke.length > 0) {
                     try {
                         await api.put(`/api/admin/access/${saved.groupId}`, { grant, revoke });
@@ -501,22 +511,23 @@ form.addEventListener('submit', async event => {
                         toast(
                             `群組「${saved.groupName}」已儲存，但設定可檢視的主機群組時發生錯誤，請至「授權矩陣」頁籤手動設定。`,
                             'warning', 8000);
-                        modal.hide();
+                        if (sameOpening()) modal.hide();
                         await guardLoad(groupLoadContainers(), load);
                         return;
                     }
                 }
             }
         } else {
-            await api.post('/api/admin/host-groups', payload);
+            await api.post('/api/admin/host-groups', payload, { silent: true });
         }
 
-        toast('已儲存群組', 'success');
-        modal.hide();
+        toast(`已儲存群組 ${name}`, 'success');
+        if (sameOpening()) modal.hide();
         await guardLoad(groupLoadContainers(), load);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, name);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -725,17 +736,23 @@ document.getElementById('current-members-remove').addEventListener('click', asyn
     if (!confirmed) return;
 
     const button = document.getElementById('current-members-remove');
-    const restore = withBusy(button, '移出中');
+    const membersElement = document.getElementById('members-modal');
+    const restore = withBusy(button, '移出中', membersElement);
+    const sameOpening = holdOpening(membersElement);
+    const { groupId, groupName } = membersState;
     try {
-        await api.post(`/api/admin/host-groups/${membersState.groupId}/members/remove`, { hostIds });
-        toast(`已移出 ${formatNumber(hostIds.length)} 台主機`, 'success');
-        selectedCurrent.clear();
-        clearModalGuard(document.getElementById('members-modal'));   // 已存檔、視窗還開著：關閉時不再問要不要放棄
-        await loadCurrentMembers(membersState.groupId, currentMembers.page);
+        await api.post(`/api/admin/host-groups/${groupId}/members/remove`, { hostIds }, { silent: true });
+        toast(`已從「${groupName}」移出 ${formatNumber(hostIds.length)} 台主機`, 'success');
+        if (sameOpening()) {
+            selectedCurrent.clear();
+            clearModalGuard(document.getElementById('members-modal'));   // 已存檔、視窗還開著：關閉時不再問要不要放棄
+            await loadCurrentMembers(groupId, currentMembers.page);
+        }
         await guardLoad(groupLoadContainers(), load);   // 群組清單的主機數要跟著更新
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `「${groupName}」移出成員`);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -914,16 +931,20 @@ async function submitAddMembers(button, busyText, body, confirmMessage) {
     }
 
     const removeFromOthers = document.getElementById('members-remove-others').checked;
-    const restore = withBusy(button, busyText);
+    const membersElement = document.getElementById('members-modal');
+    const restore = withBusy(button, busyText, membersElement);
+    const sameOpening = holdOpening(membersElement);
+    const { groupId, groupName } = membersState;
     try {
-        const result = await api.post(`/api/admin/host-groups/${membersState.groupId}/members`, { ...body, removeFromOthers });
+        const result = await api.post(`/api/admin/host-groups/${groupId}/members`, { ...body, removeFromOthers }, { silent: true });
         const moved = result.movedFromOthersCount > 0 ? `；另有 ${formatNumber(result.movedFromOthersCount)} 台原已在本群組，已移出其他群組` : '';
-        toast(`已將 ${formatNumber(result.addedCount)} 台主機加入群組${moved}`, 'success');
-        membersModal.hide();
+        toast(`已將 ${formatNumber(result.addedCount)} 台主機加入「${groupName}」${moved}`, 'success');
+        if (sameOpening()) membersModal.hide();
         await guardLoad(groupLoadContainers(), load);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `「${groupName}」加入成員`);
     } finally {
+        sameOpening.done();
         restore();
     }
 }

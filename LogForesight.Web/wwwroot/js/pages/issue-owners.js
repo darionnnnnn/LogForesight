@@ -13,7 +13,7 @@
 import { api } from '../core/api.js';
 import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, collapsibleText, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
 import { roleText, statusNote } from '../core/elements.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { guardHideSummary } from './issue-hide-summary.js';
@@ -394,14 +394,16 @@ conclusionClearButton.addEventListener('click', async () => {
     });
     if (!confirmed) return;
 
-    const mine = opened;
+    const sameOpening = holdOpening(document.getElementById('issue-owner-modal'));
     try {
-        await api.delete(`/api/admin/issue-owners/${encodeURIComponent(editingRule.sourceName)}/${editingRule.eventId}/conclusion`);
-        toast('已解除機房結論', 'success');
+        await api.delete(`/api/admin/issue-owners/${encodeURIComponent(editingRule.sourceName)}/${editingRule.eventId}/conclusion`, { silent: true });
+        toast(`已解除機房結論 ${targetLabel}`, 'success');
         await guardLoad(listContainer, load);
-        if (opened === mine) modal.hide();
-    } catch {
-        // 錯誤已由 api.js 顯示
+        if (sameOpening()) modal.hide();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `解除「${targetLabel}」的機房結論`, { form: false });
+    } finally {
+        sameOpening.done();
     }
 });
 
@@ -536,31 +538,36 @@ form.addEventListener('submit', async event => {
     const ownerUserIds = checkedOwnerIds();
 
     const saveButton = document.getElementById('issue-owner-save');
-    const restore = withBusy(saveButton, '儲存中');
-    const mine = opened;
+    const ownerModal = document.getElementById('issue-owner-modal');
+    const restore = withBusy(saveButton, '儲存中', ownerModal);
+    const sameOpening = holdOpening(ownerModal);
+    // 通知用後端給的 displayLabel；手動輸入、還沒出現過的問題才沒有
+    const label = issueLabel(editingRule ?? [...rules, ...recentIssues].find(o => matchesIssue(o, { sourceName, eventId }))) || '這個問題';
     const isNew = !editingRule;
     let saved = false;
     try {
-        await api.put('/api/admin/issue-owners', {
+        const stored = await api.put('/api/admin/issue-owners', {
             sourceName,
             eventId,
             ownerUserIds,
             note: noteInput.value.trim() || null,
             isNew
-        });
-        if (conclusion) await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, conclusion);
+        }, { silent: true });
+        if (conclusion) await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, conclusion, { silent: true });
         saved = true;
-        toast('已儲存問題設定', 'success');
-        if (opened === mine) modal.hide();
+        toast(`已儲存問題設定 ${issueLabel(stored) || label}`, 'success');
+        if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        // 錯誤已由 api.js 顯示。多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
+        reportSaveFailure(error, sameOpening, label);
+        // 多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
         if (isNew && error?.status === 400) await guardLoad(listContainer, load);
     } finally {
+        sameOpening.done();
         restore();
     }
     // restore 會把儲存鈕重新啟用：視窗還留著（沒存成功，或已改開別的）時，要重新判斷目前選的問題能不能存
-    if (!saved || opened !== mine) renderExistingNotice();
+    if (!saved || !sameOpening()) renderExistingNotice();
 });
 
 async function removeRule(rule) {

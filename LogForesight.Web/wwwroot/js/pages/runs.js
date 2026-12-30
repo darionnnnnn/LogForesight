@@ -5,6 +5,7 @@
  * 而「沒有紀錄」看起來跟「一切正常」一模一樣。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getAiAvailable, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.js';
 import { PROGRESS_PHASE_LABEL, PROGRESS_PHASE_UNIT } from '../core/run-phases.js';
 import {
@@ -2179,15 +2180,18 @@ document.getElementById('schedule-ai-force-rerun')?.addEventListener('click', ()
 
 document.getElementById('schedule-ai-rerun-confirm')?.addEventListener('click', async () => {
     const confirmBtn = document.getElementById('schedule-ai-rerun-confirm');
-    const restore = withBusy(confirmBtn, '啟動中');
+    const rerunElement = document.getElementById('schedule-ai-rerun-modal');
+    const restore = withBusy(confirmBtn, '啟動中', rerunElement);
+    const sameOpening = holdOpening(rerunElement);
     try {
-        const result = await api.post('/api/admin/schedule/ai-run', { forceRerun: true });
+        const result = await api.post('/api/admin/schedule/ai-run', { forceRerun: true }, { silent: true });
         toast(result.message, result.started ? 'success' : 'warning');
-        aiRerunModal?.hide();
+        if (sameOpening()) aiRerunModal.hide();
         await refreshScheduleStatus();
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, 'AI 重新分析', { form: false });
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -2396,7 +2400,9 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
     }
 
     const submitButton = document.getElementById('run-now-submit');
-    const restore = withBusy(submitButton, '送出中');
+    const runNowElement = document.getElementById('run-now-modal');
+    const restore = withBusy(submitButton, '送出中', runNowElement);
+    const sameOpening = holdOpening(runNowElement);
     try {
         const result = await api.post('/api/admin/schedule/run', {
             scope,
@@ -2406,15 +2412,16 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
             onlyMissingOrFailed,
             rerunMode,
             includePrtgValues
-        });
+        }, { silent: true });
         toast(result.message, result.started ? 'success' : 'warning');
         if (result.started) {
-            runNowModal.hide();
+            if (sameOpening()) runNowModal.hide();
             await refreshScheduleStatus();
         }
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '立即執行', { form: false });
     } finally {
+        sameOpening.done();
         restore();
     }
 });

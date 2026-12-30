@@ -20,7 +20,7 @@ import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { reveal, scrollToElement } from '../core/motion.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { attachRuleDraft } from './rule-draft.js';
 
 // chip 篩選狀態（§5.1 D-2）：狀態/來源/抑制/重大為單選（含「全部」＝空字串），嚴重度/類別為多選（空集合＝不限）
@@ -1246,8 +1246,9 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
 
     const saveButton = document.getElementById('rule-save');
-    const restore = withBusy(saveButton, '儲存中');
+    const restore = withBusy(saveButton, '儲存中', ruleModalElement);
     const draft = collectRule();
+    const isEdit = !!editingRule;
     if (draft.platform === 'prtg' && draft.prtgRuleCode === 'disk_free_trend' && draft.enabled) {
         const days = readNumberField('rule-disk-preview-days', { required: true, integer: true });
         const limit = readNumberField('rule-disk-preview-limit', { required: true, integer: true });
@@ -1297,6 +1298,7 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
     const shouldDisableTemplateSource = templateSourceRuleId &&
         document.getElementById('rule-template-disable-original').checked;
     const sourceRuleId = templateSourceRuleId;
+    const sameOpening = holdOpening(ruleModalElement);
 
     try {
         // silent：409 由常駐訊息處理（保留輸入），其他錯誤在下面補 toast
@@ -1307,23 +1309,24 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
         if (shouldDisableTemplateSource) {
             try {
                 await api.put(`/api/rules/${encodeURIComponent(sourceRuleId)}/enabled`, { enabled: false }, { silent: true });
-                toast('已新增規則，並停用原規則', 'success');
+                toast(`已新增規則 ${draft.id}，並停用原規則`, 'success');
             } catch {
                 toast(`新規則已建立，但停用原規則「${sourceRuleId}」失敗——原規則仍啟用，` +
                     '新規則會被遮蔽，請到清單手動停用', 'warning');
             }
         } else {
-            toast(editingRule ? '已更新規則' : '已新增規則', 'success');
+            toast(`${isEdit ? '已更新規則' : '已新增規則'} ${draft.id}`, 'success');
         }
 
         toast('規則變更只影響之後的分析；如需回溯套用到過去的日子，請至「排程作業」頁使用「立即執行」的重新分析模式。', 'info');
 
-        ruleModal.hide();
+        if (sameOpening()) ruleModal.hide();
         await reload();
     } catch (error) {
-        if (error?.status === 409) showRuleConflict();
-        else if (error?.name === 'ApiError') toast(error.message, 'danger');
+        if (error?.status === 409 && sameOpening()) showRuleConflict();
+        else reportSaveFailure(error, sameOpening, draft.id);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -1368,8 +1371,11 @@ async function openRestoreModal(rule) {
     const body = document.getElementById('restore-body');
     renderLoading(body, 3);
     restoreModal.show();
+    const sameOpening = holdOpening(document.getElementById('restore-modal'));
+    sameOpening.done();   // 只是讀取，不算送出中
 
     const preview = await api.get(`/api/rules/${encodeURIComponent(rule.id)}/restore-preview`);
+    if (!sameOpening()) return;   // 晚到的差異不畫進後開的視窗
     body.replaceChildren();
 
     if (preview.differences.length === 0) {
@@ -1398,10 +1404,21 @@ async function openRestoreModal(rule) {
 }
 
 document.getElementById('restore-confirm').addEventListener('click', async () => {
-    await api.post(`/api/rules/${encodeURIComponent(restoringRuleId)}/restore`);
-    toast(`已將 ${restoringRuleId} 回復為內建預設`, 'success');
-    restoreModal.hide();
-    await reload();
+    const restoreElement = document.getElementById('restore-modal');
+    const restore = withBusy(document.getElementById('restore-confirm'), '回復中', restoreElement);
+    const sameOpening = holdOpening(restoreElement);
+    const ruleId = restoringRuleId;
+    try {
+        await api.post(`/api/rules/${encodeURIComponent(ruleId)}/restore`, undefined, { silent: true });
+        toast(`已將 ${ruleId} 回復為內建預設`, 'success');
+        if (sameOpening()) restoreModal.hide();
+        await reload();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `回復 ${ruleId} 為預設`, { form: false });
+    } finally {
+        sameOpening.done();
+        restore();
+    }
 });
 
 // ── 抑制 ─────────────────────────────────────────────────────────────────────
@@ -1482,7 +1499,7 @@ document.getElementById('suppress-scope').addEventListener('change', updateSuppr
  * 主機上命中過幾次」再確認。Host 範圍本來就只影響單台主機，不需要這道關卡。
  * 預覽本身失敗（如網路問題）不擋抑制流程——api.js 已經以 toast 顯示過錯誤，這裡只是
  * 少了規模資訊可看，不代表抑制設定本身不能送出。 */
-async function confirmSuppressionScope(scope, hostGroupId) {
+async function confirmSuppressionScope(scope, hostGroupId, sameOpening) {
     if (scope !== 'Group' && scope !== 'Site') return true;
 
     const params = new URLSearchParams({ scope });
@@ -1494,6 +1511,7 @@ async function confirmSuppressionScope(scope, hostGroupId) {
     } catch {
         return true;
     }
+    if (!sameOpening()) return true;   // 視窗已經換人：不問，由送出前那一關擋下
 
     const approxNote = preview.approximateForLinux
         ? '（Linux 規則以同來源程式合計，實際命中此規則的次數可能略低）'
@@ -1529,20 +1547,35 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
         return;
     }
 
-    if (!await confirmSuppressionScope(scope, hostGroupId)) return;
-
+    const suppressElement = document.getElementById('suppress-modal');
+    const restore = withBusy(document.querySelector('#suppress-form button[type="submit"]'), '建立中', suppressElement);
+    const sameOpening = holdOpening(suppressElement);
+    const ruleId = suppressingRuleId;
     const days = document.getElementById('suppress-days').value;
-    await api.post(`/api/rules/${encodeURIComponent(suppressingRuleId)}/suppressions`, {
-        scope,
-        host: scope === 'Host' ? host : null,
-        hostGroupId: scope === 'Group' ? Number(hostGroupId) : null,
-        reason,
-        days: days ? Number(days) : null
-    });
+    try {
+        if (!await confirmSuppressionScope(scope, hostGroupId, sameOpening)) return;
+        if (!sameOpening()) {
+            toast(`沒有建立 ${ruleId} 的抑制：還沒送出，視窗就關掉了`, 'warning', 0);
+            return;
+        }
 
-    toast('已建立抑制設定', 'success');
-    suppressModal.hide();
-    await reload();
+        await api.post(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
+            scope,
+            host: scope === 'Host' ? host : null,
+            hostGroupId: scope === 'Group' ? Number(hostGroupId) : null,
+            reason,
+            days: days ? Number(days) : null
+        }, { silent: true });
+
+        toast(`已建立抑制設定 ${ruleId}`, 'success');
+        if (sameOpening()) suppressModal.hide();
+        await reload();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, ruleId);
+    } finally {
+        sameOpening.done();
+        restore();
+    }
 });
 
 /** 目標欄的顯示文字（回饋十五輪 A）：Rule 顯示規則 Id，其餘三型顯示建立時記錄的人話標籤 */
@@ -1787,26 +1820,29 @@ function renderRuleImportWarnings(warnings) {
 async function applyRuleImport() {
     const overwrite = document.getElementById('rule-import-overwrite').checked;
     const applyButton = document.getElementById('rule-import-apply-btn');
-    const restore = withBusy(applyButton, '套用中');
+    const importElement = document.getElementById('rule-import-modal');
+    const restore = withBusy(applyButton, '套用中', importElement);
+    const sameOpening = holdOpening(importElement);
     try {
-        const result = await api.post('/api/rules/import-apply', { overwriteBuiltin: overwrite });
+        const result = await api.post('/api/rules/import-apply', { overwriteBuiltin: overwrite }, { silent: true });
         toast(
-            `已套用：新增 ${result.added}、更新 ${result.updated}` +
+            `已套用內建規則升級：新增 ${result.added}、更新 ${result.updated}` +
             (result.warnings.length > 0 ? `（另有 ${result.warnings.length} 項驗證警告，見頁面上方）` : ''),
             'success'
         );
         toast('規則變更只影響之後的分析；如需回溯套用到過去的日子，請至「排程作業」頁使用「立即執行」的重新分析模式。', 'info');
 
-        ruleImportModal.hide();
+        if (sameOpening()) ruleImportModal.hide();
         await checkRuleImportStatus();
         await reload();
         // 警告是非阻斷性資訊（遮蔽偵測／規則不合格被跳過），不塞進 toast 洗版：
         // 留在頁面上方的說明區（純文字），管理者不必打開瀏覽器主控台就能看；
         // 要在套用後那次重新載入之後才畫（load 會清掉舊警告），下一次重新載入再清掉
         renderRuleImportWarnings(result.warnings);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '內建規則升級');
     } finally {
+        sameOpening.done();
         restore();
     }
 }

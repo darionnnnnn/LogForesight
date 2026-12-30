@@ -120,6 +120,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
         wizardPrimaryButton: primary, wizardBackButton: back, wizardTitle: new El('h5'), wizardHint: hint, wizardDonePane: el('done'),
         onSentinelsChanged: null, loadImportLogs: async () => loadLogs(),
         clearModalGuard: () => { spy.cleared++; },
+        holdOpening: () => Object.assign(() => true, { done() { } }), reportSaveFailure: () => { },
         stopPolling: () => { }, startPolling: () => { }, renderSpinner: () => { }, wizardModal: { show: () => spy.shown++, hide: () => { } },
         renderEmpty: (container, { title }) => { const box = Object.assign(new El('div'), { _text: title }); container.replaceChildren(box); return box; },
         renderLoading: () => { },

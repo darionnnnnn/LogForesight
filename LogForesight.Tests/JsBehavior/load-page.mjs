@@ -83,7 +83,15 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         return send(method, url, body);
     };
 
+    // production 的 holdOpening／reportSaveFailure：替身 Modal 的開關發事件給它
+    const listeners = {};
+    const guardSource = read('core', 'modal-guard.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+    const guard = new Function('button', 'toast', `${guardSource}\nreturn { installModalGuard, holdOpening, reportSaveFailure };`)(button, toast);
+    guard.installModalGuard({ addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) });
+    const fireModal = (type, target) => (listeners[type] ?? []).forEach(fn => fn({ type, target, preventDefault() { } }));
+
     const defaults = {
+        holdOpening: guard.holdOpening, reportSaveFailure: guard.reportSaveFailure,
         api: {
             get: async url => { env.gets.push(url); return get(url); },
             post: request('post'), put: request('put'), delete: request('delete')
@@ -133,8 +141,8 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
 
     class Modal {
         constructor(el) { this.el = el; }
-        show() { env.shown.push(this.el.id); }
-        hide() { env.hidden.push(this.el.id); }
+        show() { env.shown.push(this.el.id); fireModal('show.bs.modal', this.el); }
+        hide() { env.hidden.push(this.el.id); fireModal('hide.bs.modal', this.el); }
     }
     const names = imported.map(([name, alias = name]) => alias);
     new Function(...names, 'document', 'window', 'location', 'bootstrap', source)(

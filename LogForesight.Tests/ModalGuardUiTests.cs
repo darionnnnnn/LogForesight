@@ -44,6 +44,10 @@ public class ModalGuardUiTests
     [InlineData("plainButtonsDoNotCount")]
     [InlineData("exemptModalIsNotGuarded")]
     [InlineData("noteIsShownUnderQuestion")]
+    [InlineData("sendingClosesWithoutAsking")]
+    [InlineData("finishedSendingAsksAgain")]
+    [InlineData("closedOrReopenedIsNotTheSameOpening")]
+    [InlineData("askingKeepsTheSameOpening")]
     [InlineData("modalWithoutFooterStillAsks")]
     [InlineData("promptIsItsOwnRowAndLeavesFootersAlone")]
     [InlineData("secondCloseOnlyRefocusesKeep")]
@@ -94,5 +98,108 @@ public class ModalGuardUiTests
         var reply = Js("pages", "issue-status-reply.js");
         Assert.DoesNotContain("hide.bs.modal", reply);
         Assert.Contains("dataset.lfGuardNote = '說明的草稿已自動保留", reply);
+    }
+
+    /// <summary>
+    /// 不必問 <c>holdOpening</c> 的 <c>.hide()</c>：鍵是（檔名, 去空白的整行），值是出現次數與理由。
+    /// 不分析是不是在 await 之後，同步的也列出來，清單本身就是全部。
+    /// </summary>
+    private static readonly Dictionary<(string File, string Line), (int Count, string Why)> UnaskedHides = new()
+    {
+        [("netiq-import-wizard.js", "wizardModal.hide();")] = (1, "完成畫面的按鈕，同步"),
+        [("availability-choice.js", "const choose = value => () => { choice = value; modal.instance.hide(); };")] = (1, "動態視窗，同步"),
+        [("rules.js", "if (kbFilled > 0) kbCollapse.show(); else kbCollapse.hide();")] = (1, "Collapse，不是視窗"),
+        [("rules.js", "ruleModal.hide();")] = (1, "重新載入：按鈕還看得見才走到"),
+        [("users.js", "modal.hide();")] = (1, "重新載入：按鈕還看得見才走到"),
+    };
+
+    private static IEnumerable<(string File, string[] Lines)> PageModules() =>
+        Directory.GetFiles(Path.Combine(WebRoot(), "wwwroot", "js", "pages"), "*.js")
+            .Select(p => (Path.GetFileName(p), File.ReadAllText(p).ReplaceLineEndings("\n").Split('\n')));
+
+    /// <summary>等回應的期間使用者可能已經改開別的；關視窗前沒問，關掉的是後開的那一個。</summary>
+    [Fact]
+    public void 頁面關視窗前要問是不是同一次開啟()
+    {
+        var found = new Dictionary<(string, string), int>();
+        foreach (var (file, lines) in PageModules())
+        {
+            var text = string.Join('\n', lines);
+            foreach (var line in lines.Select(l => l.Trim()))
+            {
+                if (!Regex.IsMatch(line, @"\??\.hide\??\.?\(\)")) continue;
+                var guarded = Regex.Match(line, @"^if \((\w+)\(\)\) [\w.]+\??\.hide\(\);");
+                if (guarded.Success && Regex.IsMatch(text, $@"const {guarded.Groups[1].Value} = holdOpening\(")) continue;
+                found[(file, line)] = found.GetValueOrDefault((file, line)) + 1;
+            }
+        }
+
+        var problems = found.Where(f => !UnaskedHides.TryGetValue(f.Key, out var listed) || listed.Count != f.Value)
+            .Select(f => $"{f.Key.Item1} ×{f.Value}: {f.Key.Item2}")
+            .Concat(UnaskedHides.Keys.Where(k => !found.ContainsKey(k)).Select(k => $"清單過期 {k.File}: {k.Line}"))
+            .ToList();
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    /// <summary>送出鈕停用後焦點會掉到頁面、Esc 沒有反應；<c>withBusy</c> 要帶視窗讓焦點留在裡面。</summary>
+    [Fact]
+    public void 視窗送出中的忙碌按鈕要帶視窗()
+    {
+        var problems = new List<string>();
+        var checkedCalls = 0;
+        foreach (var (file, lines) in PageModules())
+        {
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (!lines[i].Contains("holdOpening(") || lines[i].TrimStart().StartsWith("import ")) continue;
+
+                // 同一個函式＝上下縮排不小於這一行的連續範圍
+                var indent = Indent(lines[i]);
+                bool Inside(string l) => l.Trim().Length == 0 || Indent(l) >= indent;
+                var from = i;
+                while (from > 0 && Inside(lines[from - 1])) from--;
+                var to = i;
+                while (to < lines.Length - 1 && Inside(lines[to + 1])) to++;
+
+                var body = string.Join('\n', lines[from..(to + 1)]);
+                foreach (Match call in Regex.Matches(body, @"\bwithBusy\("))
+                {
+                    checkedCalls++;
+                    if (ArgumentCount(body, call.Index + call.Length) < 3)
+                        problems.Add($"{file}:{from + 1 + body[..call.Index].Count(c => c == '\n')}");
+                }
+            }
+        }
+
+        Assert.True(checkedCalls >= 15, $"只掃到 {checkedCalls} 個 withBusy，掃描可能失準");
+        Assert.True(problems.Count == 0, "withBusy 少了第三個參數：" + string.Join("、", problems.Distinct()));
+    }
+
+    private static int Indent(string line) => line.Length - line.TrimStart().Length;
+
+    /// <summary>從左括號之後數最外層的引數個數（引號與巢狀括號內的逗號不算）。</summary>
+    private static int ArgumentCount(string text, int start)
+    {
+        var depth = 0;
+        var count = 1;
+        var quote = '\0';
+        for (var i = start; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote != '\0')
+            {
+                if (c == '\\') i++;
+                else if (c == quote) quote = '\0';
+            }
+            else if (c is '\'' or '"' or '`') quote = c;
+            else if (c is '(' or '[' or '{') depth++;
+            else if (c is ')' or ']' or '}')
+            {
+                if (depth-- == 0) return count;
+            }
+            else if (c == ',' && depth == 0) count++;
+        }
+
+        return count;
     }
 }

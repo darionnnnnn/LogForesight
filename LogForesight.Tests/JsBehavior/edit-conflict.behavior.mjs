@@ -41,11 +41,24 @@ class ApiErrorStub extends Error {
     constructor(status, message) { super(message); this.name = 'ApiError'; this.status = status; this.code = status === 409 ? 'conflict' : 'validation_failed'; }
 }
 
+/** production 的 modal-guard：替身 Modal 的 show／hide 發 show.bs.modal／hide.bs.modal 給它 */
+function loadGuard(toastStub) {
+    const source = fs.readFileSync(path.join(jsRoot, 'core', 'modal-guard.js'), 'utf8').replaceAll('\r\n', '\n')
+        .replace(IMPORT_RE, '').replace(/^export /gm, '');
+    const exported = [...source.matchAll(/^function (\w+)|^async function (\w+)/gm)].map(m => m[1] ?? m[2]);
+    const api = new Function('button', 'toast', 'document', 'bootstrap', `${source}\nreturn { ${exported.join(', ')} };`)(
+        () => dom.newElement('button'), toastStub, document, { Modal: { getInstance: () => ({ hide() { } }) } });
+    const listeners = {};
+    api.installModalGuard({ addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) });
+    const fire = (type, target) => (listeners[type] ?? []).forEach(fn => fn({ type, target, preventDefault() { }, defaultPrevented: false }));
+    return { api, fire };
+}
+
 /** 載入頁面模組；apiHandlers 以 `METHOD url` 為鍵（可為函式）；tail 是附加在模組尾端、回傳測試要用的內部函式 */
-function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
+function loadPage(file, tail, { apiHandlers = {}, checked = [], queries = {}, overrides = {} } = {}) {
     const src = fs.readFileSync(path.join(jsRoot, 'pages', file), 'utf8').replaceAll('\r\n', '\n');
     const names = [...new Set(importedNames(src))];
-    const body = src.replace(IMPORT_RE, '');
+    const body = src.replace(IMPORT_RE, '').replace(/^export /gm, '');   // hosts.js 有匯出函式
 
     const els = new Map();
     const el = key => {
@@ -62,7 +75,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
         ...document,
         getElementById: id => el(`#${id}`),
         querySelector: sel => el(sel),
-        querySelectorAll: sel => (sel === '#user-groups input:checked' ? checked : []),
+        querySelectorAll: sel => (queries[sel] ? queries[sel]() : sel === '#user-groups input:checked' ? checked : []),
         createElement: tag => document.createElement(tag)
     };
     const spy = { calls: [], toasts: [], hides: 0, shows: 0, confirms: 0, guardCleared: [], scrolledTo: [] };
@@ -83,7 +96,7 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
             post: (url, bodyArg) => respond('POST', url, bodyArg),
             put: (url, bodyArg) => respond('PUT', url, bodyArg)
         },
-        toast: (message, type) => spy.toasts.push({ message, type }),
+        toast: (message, type, delay) => spy.toasts.push({ message, type, delay }),
         withBusy,
         guardLoad: async (_container, fn) => { try { return await fn(); } catch { return undefined; } },   // 同正式版：失敗寫在清單上，不往外丟
         confirmAction: async () => { spy.confirms++; return true; },
@@ -101,7 +114,18 @@ function loadPage(file, tail, { apiHandlers = {}, checked = [] } = {}) {
         // 群組即時摘要（批次 U）：與本檔的儲存／衝突行為無關，換成不發請求的替身
         createUserGroupSummary: () => ({ refresh() { }, clear() { } })
     });
-    const modalClass = class { show() { spy.shows++; } hide() { spy.hides++; } };
+    const guard = loadGuard(stubs.toast);
+    for (const name of Object.keys(guard.api)) {
+        if (name in stubs && name !== 'clearModalGuard') stubs[name] = guard.api[name];
+    }
+    spy.hiddenIds = [];
+    const modalClass = class {
+        constructor(target) { this.target = target; }
+        show() { spy.shows++; if (this.target) guard.fire('show.bs.modal', this.target); }
+        hide() { spy.hides++; spy.hiddenIds.push(this.target?.id); if (this.target) guard.fire('hide.bs.modal', this.target); }
+    };
+    spy.closeByUser = id => guard.fire('hide.bs.modal', el(`#${id}`));
+    Object.assign(stubs, overrides);
     const all = [...Object.keys(stubs), 'document', 'bootstrap'];
     const module = new Function(...all, `${body}\n${tail}`)(
         ...Object.keys(stubs).map(n => stubs[n]), fakeDocument,
@@ -408,8 +432,368 @@ const cases = {
 
         assert.ok(isHidden(page.el('#rule-conflict')));
         assert.equal(page.el('#rule-description').value, '別人改的說明');
+    },
+
+    // ── 第 90 輪 A1：存檔途中改開別的視窗 ─────────────────────────────────────
+    async permissionConfirmSwitchedLeavesLaterWindowAlone() {
+        const gate = deferred();
+        const checked = new Map([[1, {}], [2, {}]]);
+        const page = loadPage('permission-changes.js', 'return { openConfirm };', {
+            apiHandlers: { 'PUT /api/permission-changes/1/confirm': () => gate.promise },
+            overrides: { ...PERMISSION_OVERRIDES(), createPageSelection: () => ({ selected: checked, renderBar() { }, clear() { } }) }
+        });
+        await settle();
+        const a = { changeId: 1, hostName: '甲主機', changeType: '新增', target: 'u1' };
+        const b = { changeId: 2, hostName: '乙主機', changeType: '移除', target: 'u2' };
+        page.openConfirm(a, 'authorized');
+        const sending = page.el('#confirm-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        page.spy.closeByUser('confirm-modal');
+        page.openConfirm(b, 'suspicious');
+        const hides = page.spy.hides;
+        gate.resolve({});
+        await sending;
+        await settle();
+
+        assert.equal(page.spy.hides, hides, '不得關掉後開的視窗');
+        assert.deepEqual([...checked.keys()], [2], '只取消甲的勾選');
+        assert.ok(page.spy.toasts.some(t => t.message.includes('甲主機') && t.message.includes('授權')), JSON.stringify(page.spy.toasts));
+        assert.equal(page.el('#confirm-submit').textContent, '標記可疑', '後開視窗的按鈕文字不能被蓋掉');
+        // 後開的那一筆還能送出
+        page.el('#confirm-note').value = '可疑';
+        const later = page.el('#confirm-form').listeners.submit[0]({ preventDefault() { } });
+        await later;
+        assert.ok(page.spy.calls.some(c => c.url === '/api/permission-changes/2/confirm'), '乙沒有被當成已送出');
+    },
+
+    async userConflictAfterCloseShowsPersistentNamedToast() {
+        await staleConflict(userCase(), 'close');
+    },
+    async userConflictAfterSwitchDoesNotDrawOnLaterWindow() {
+        await staleConflict(userCase(), 'switch');
+    },
+    async ruleConflictAfterCloseShowsPersistentNamedToast() {
+        await staleConflict(ruleCase(), 'close');
+    },
+    async ruleConflictAfterSwitchDoesNotDrawOnLaterWindow() {
+        await staleConflict(ruleCase(), 'switch');
+    },
+
+    // 沒有改開別的視窗：存完照常關閉
+    async saveWithoutSwitchStillCloses() {
+        for (const c of [userCase(), ruleCase()]) {
+            const page = c.load({ [c.save]: {} });
+            await settle();
+            c.open(page, c.row);
+            await c.send(page);
+            await settle();
+            assert.equal(page.spy.hides, 1, c.save);
+        }
+    },
+
+    async restoreDefaultDoublePressSendsOnceAndShowsFailure() {
+        const gate = deferred();
+        const page = loadRules({
+            'GET /api/rules/custom-a/restore-preview': { differences: [] },
+            'POST /api/rules/custom-a/restore': () => gate.promise
+        }, 'return { openRestoreModal };');
+        await settle();
+        await page.openRestoreModal(ruleFixture());
+        const press = () => page.el('#restore-confirm').disabled ? undefined : page.el('#restore-confirm').listeners.click[0]();
+        const first = Promise.resolve(press()).catch(() => { });
+        const second = Promise.resolve(press()).catch(() => { });
+        await settle();
+        assert.equal(page.spy.calls.filter(c => c.url.endsWith('/restore')).length, 1, '只送一次');
+        gate.reject(new ApiErrorStub(500, '回復失敗'));
+        await Promise.all([first, second]);
+        await settle();
+        assert.ok(page.spy.toasts.some(t => t.message.includes('回復失敗')), JSON.stringify(page.spy.toasts));
+        assert.equal(page.spy.hides, 0);
+    },
+
+    async suppressDoublePressSendsOnceAndShowsFailure() {
+        const gate = deferred();
+        const url = 'POST /api/rules/custom-a/suppressions';
+        const page = loadRules({ [url]: () => gate.promise, 'GET /api/admin/host-groups': [] }, 'return { openSuppressModal };',
+            { searchableHostSelect: () => ({ element: document.createElement('div'), getValue: () => 'SRV01', reset() { } }) });
+        await settle();
+        await page.openSuppressModal(ruleFixture());
+        page.el('#suppress-reason').value = '維護中';
+        const save = page.el('#suppress-form button[type="submit"]');
+        const press = () => save.disabled ? undefined : page.el('#suppress-form').listeners.submit[0]({ preventDefault() { }, submitter: save });
+        const first = Promise.resolve(press()).catch(() => { });
+        const second = Promise.resolve(press()).catch(() => { });
+        await settle();
+        assert.equal(page.spy.calls.filter(c => c.method === 'POST' && c.url.endsWith('/suppressions')).length, 1, '只送一次');
+        gate.reject(new ApiErrorStub(500, '抑制失敗'));
+        await Promise.all([first, second]);
+        await settle();
+        assert.ok(page.spy.toasts.some(t => t.message.includes('抑制失敗')), JSON.stringify(page.spy.toasts));
+    },
+
+    // 群組存檔途中改開另一個群組：授權差異不能拿後開視窗的勾選去算
+    async groupSaveAfterSwitchDoesNotWriteLaterGroupsAccess() {
+        const gate = deferred();
+        let boxes = [{ value: '10' }];
+        const page = loadPage('groups.js', 'return { openModal, matrix: m => { matrix = m; } };', {
+            apiHandlers: { 'POST /api/admin/groups': () => gate.promise },
+            queries: { '#group-host-access-checks input:checked': () => boxes },
+            overrides: GROUP_OVERRIDES()
+        });
+        await settle();
+        page.matrix({ userGroups: [{ userGroupId: 1, grantedHostGroupIds: [10] }, { userGroupId: 2, grantedHostGroupIds: [20] }], hostGroups: [] });
+        page.openModal('user', { groupId: 1, groupName: '甲群組', active: true, role: 'User' });
+        const sending = page.el('#group-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        page.spy.closeByUser('group-modal');
+        page.openModal('user', { groupId: 2, groupName: '乙群組', active: true, role: 'User' });
+        boxes = [{ value: '20' }, { value: '30' }];   // 使用者在乙多勾了一個
+        gate.resolve({ groupId: 1, groupName: '甲群組' });
+        await sending;
+        await settle();
+        const access = page.spy.calls.filter(c => c.url.startsWith('/api/admin/access/'));
+        assert.deepEqual(access.map(c => c.body), [], '甲沒改授權就不該送；送出的內容：' + JSON.stringify(access));
+    },
+
+    // 規則儲存前先鎖鈕再跳確認：取消後焦點回到「儲存」
+    async ruleTrendConfirmCancelReturnsFocusToSave() {
+        let asked = 0;
+        const page = loadRules({ 'POST /api/rules/disk-trend-preview': {} },
+            'diskTrendThresholdError = () => null; valueTrendThresholdError = () => null; return { openRuleModal };', {
+                readNumberField: () => 10,
+                dateText: () => 'd',
+                formatDateTime: () => 't',
+                confirmAction: async () => { asked++; document.body.focus(); return false; }
+            });
+        await settle();
+        const save = page.el('#rule-save');
+        const focus = save.focus.bind(save);
+        save.focus = () => { if (!save.disabled) focus(); };   // 停用的按鈕不能取得焦點
+        page.openRuleModal({ ...ruleFixture(), platform: 'prtg', prtgRuleCode: 'disk_free_trend' });
+        page.el('#rule-prtg-code').value = 'disk_free_trend';
+        page.el('#rule-enabled').checked = true;
+        await page.el('#rule-disk-preview-run').listeners.click[0]();
+        save.focus();
+        await submit2(page);
+        await settle();
+        assert.deepEqual(page.spy.toasts, [], '要走到確認框，不是被前置檢查擋掉');
+        assert.equal(page.spy.confirms + asked, 1, '要跳過確認框');
+        assert.equal(page.spy.calls.filter(c => c.url === '/api/rules' && c.method === 'POST').length, 0, '取消就不送');
+        assert.equal(document.activeElement, save, '焦點要回到「儲存」');
+    },
+    // ── A1-9：回應之後（或確認之後）才用到的東西，認的是原本那一次開啟 ──────────
+    async userDisableThenSwitchRemindsAboutFirstUser() {
+        const gate = deferred();
+        const later = { ...user, userId: 6, account: 'DOMAIN\\u2', displayName: '乙', active: false };
+        const location = { href: '' };
+        const page = loadPage('users.js', 'return { openModal };', {
+            apiHandlers: {
+                'GET /api/admin/users': [user, later],
+                'GET /api/handlers/5/work-orders/summary': { activeWorkOrders: 2, activeMembers: 3 },
+                'POST /api/admin/users': () => gate.promise
+            },
+            overrides: { askWorkOrderChoice: async () => 'reassign', location }
+        });
+        await settle();
+        page.openModal(user);
+        page.el('#user-account').value = user.account;
+        page.el('#user-active').checked = false;
+        const sending = submit(page);
+        await settle();
+        assert.ok(page.spy.calls.some(c => c.method === 'POST'), '甲要已經送出');
+        page.spy.closeByUser('user-modal');
+        page.openModal(later);
+        gate.resolve({ ...user, active: false, activeWorkOrders: 2 });
+        await sending;
+        await settle();
+        assert.equal(location.href, '', '後開的視窗還在填，不能換頁');
+        assert.ok(page.spy.toasts.some(x => JSON.stringify(x).includes('張進行中')), '要提醒甲名下還有進行中的單：' + JSON.stringify(page.spy.toasts));
+    },
+
+    async suppressSwitchedDuringScopePreviewSendsNothing() {
+        const gate = deferred();
+        const page = loadRules({
+            'GET /api/admin/host-groups': [{ groupId: 3, groupName: 'G', active: true }],
+            'GET /api/rules/custom-a/suppression-preview?scope=Group&hostGroupId=3': () => gate.promise
+        }, 'return { openSuppressModal };',
+        { searchableHostSelect: () => ({ element: document.createElement('div'), getValue: () => '', reset() { } }) });
+        await settle();
+        const fill = (reason, days) => {
+            page.el('#suppress-scope').value = 'Group';
+            page.el('#suppress-group').value = '3';
+            page.el('#suppress-reason').value = reason;
+            page.el('#suppress-days').value = days;
+        };
+        await page.openSuppressModal(ruleFixture());
+        fill('甲的原因', '7');
+        const sending = page.el('#suppress-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        page.spy.closeByUser('suppress-modal');
+        await page.openSuppressModal({ ...ruleFixture(), id: 'custom-b' });
+        fill('乙的原因', '90');
+        gate.resolve({ affectedHostCount: 2, windowDays: 30, recentHitCount: 1 });
+        await sending;
+        await settle();
+        const posts = page.spy.calls.filter(c => c.method === 'POST' && c.url.endsWith('/suppressions'));
+        assert.deepEqual(posts.map(c => c.url), [], '視窗已經換成別條規則，什麼都不該送出');
+        assert.equal(page.spy.confirms, 0, '不能在後開的視窗上跳出前一條的確認框');
+        assert.ok(page.spy.toasts.some(x => JSON.stringify(x).includes('custom-a')), '要說出哪一條沒有建立：' + JSON.stringify(page.spy.toasts));
+    },
+
+    async restorePreviewLateDoesNotDrawOnLaterWindow() {
+        const gate = deferred();
+        const diff = text => ({ differences: [{ field: '說明', current: text, seed: text }] });
+        const page = loadRules({
+            'GET /api/rules/custom-a/restore-preview': () => gate.promise,
+            'GET /api/rules/custom-b/restore-preview': diff('乙的差異')
+        }, 'return { openRestoreModal };', {
+            renderTable: (container, { rows }) => {
+                const row = document.createElement('div');
+                row.textContent = rows.map(r => r.current).join();
+                container.replaceChildren(row);
+            }
+        });
+        await settle();
+        const first = page.openRestoreModal(ruleFixture());
+        await settle();
+        page.spy.closeByUser('restore-modal');
+        await page.openRestoreModal({ ...ruleFixture(), id: 'custom-b' });
+        assert.ok(page.el('#restore-body').textContent.includes('乙的差異'), '乙的差異要先畫出來');
+        gate.resolve(diff('甲的差異'));
+        await first;
+        await settle();
+        const shown = page.el('#restore-body').textContent;
+        assert.ok(!shown.includes('甲的差異') && shown.includes('乙的差異'), `乙的視窗被畫成：「${shown}」`);
+    },
+
+    async batchOwnersToastNamesWhatWasSaved() {
+        const page = loadPage('hosts.js', 'lastResult = { total: 0 };', { apiHandlers: { 'PUT /api/admin/hosts/owners/batch': { updatedCount: 12, hosts: [] } },
+            queries: { '#batch-owners-checks input:checked': () => [{ value: '2' }], 'input[name="batch-owners-mode"]:checked': () => [] },
+            overrides: { createPageSelection: () => ({ selected: new Map(), clear() { }, sync() { }, renderBar() { } }) } });
+        page.el('input[name="batch-owners-mode"]:checked').value = 'add';
+        await settle();
+        await page.el('#batch-owners-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        assert.deepEqual(page.spy.toasts.map(t => t.message), ['已更新 12 台主機的負責人']);
+    },
+
+    async runNowFailureNamesTheAction() {
+        const page = loadPage('runs.js', '', { apiHandlers: { 'POST /api/admin/schedule/run': () => { throw new ApiErrorStub(409, '已有執行進行中。'); } } });
+        await settle();
+        page.spy.toasts.length = 0;
+        await page.el('#run-now-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        assert.deepEqual(page.spy.toasts.map(t => t.message), ['立即執行沒有成功：已有執行進行中。']);
+    },
+
+    async bulkHostsLateResultLeavesReopenedWindowAlone() {
+        const gate = deferred();
+        const page = loadPage('hosts.js', '', { apiHandlers: { 'POST /api/admin/netiq/hosts/bulk': () => gate.promise } });
+        await settle();
+        const reopen = () => page.el('#btn-bulk-hosts').listeners.click[0]();
+        reopen();
+        page.el('#bulk-lines').value = '10.0.0.1 甲';
+        const sending = page.el('#bulk-form').listeners.submit[0]({ preventDefault() { } });
+        await settle();
+        page.spy.closeByUser('bulk-modal');
+        reopen();
+        page.el('#bulk-lines').value = '10.0.0.2 乙';
+        gate.resolve({ addedCount: 1, updatedCount: 0, skipped: [], reactivated: [] });
+        await sending;
+        await settle();
+        assert.ok(page.spy.toasts.some(t => t.message.includes('已新增 1 台')), JSON.stringify(page.spy.toasts));
+        assert.equal(page.el('#bulk-result').textContent, '', '前一次的結果不能寫進後開的視窗');
+        assert.ok(!page.spy.guardCleared.includes(page.el('#bulk-modal')), '不能清掉後開視窗「改過沒存」的記錄');
+    },
+
+    async membersRemoveLateLeavesLaterGroupAlone() {
+        const gate = deferred();
+        const members = (hostId, hostName) => ({ items: [{ hostId, hostName, ipAddress: null, otherGroupCount: 1 }], page: 1, pageSize: 50, total: 1 });
+        const lists = { 1: members(11, 'HOST-A'), 2: members(22, 'HOST-B') };
+        const gets = [];
+        const page = loadPage('groups.js', 'return { openMembersModal };', {
+            overrides: {
+                ...GROUP_OVERRIDES(),
+                bindTabs: () => ({ show() { } }),
+                api: {
+                    get: async url => {
+                        const id = /host-groups\/(\d+)\/members\?/.exec(url)?.[1];
+                        if (!id) return [];
+                        gets.push(id);
+                        return lists[id];
+                    },
+                    post: () => gate.promise
+                }
+            }
+        });
+        await settle();
+        const tickFirst = () => {
+            const box = page.el('#current-members-list').find(n => n.tagName === 'INPUT');
+            box.checked = true;
+            box.listeners.change[0]();
+        };
+        page.openMembersModal({ groupId: 1, groupName: '甲群組' });
+        await settle();
+        tickFirst();
+        const sending = page.el('#current-members-remove').listeners.click[0]();
+        await settle();
+        page.spy.closeByUser('members-modal');
+        page.openMembersModal({ groupId: 2, groupName: '乙群組' });
+        await settle();
+        tickFirst();
+        const readsBefore = gets.length;
+        gate.resolve({});
+        await sending;
+        await settle();
+        assert.ok(page.spy.toasts.some(t => t.message.includes('移出 1 台')), JSON.stringify(page.spy.toasts));
+        assert.ok(!gets.slice(readsBefore).includes('1'), '不能重載成前一個群組的成員');
+        assert.ok(page.el('#current-members-list').textContent.includes('HOST-B'), '清單要還是乙的');
+        assert.ok(!page.spy.guardCleared.includes(page.el('#members-modal')), '不能清掉後開視窗「改過沒存」的記錄');
+        // 勾選存在頁面記憶體，畫面上看不出來：再按一次「移出」，有跳確認框才代表乙的勾選還在
+        page.el('#current-members-remove').disabled = false;
+        const before = page.spy.confirms;
+        page.el('#current-members-remove').listeners.click[0]();
+        await settle();
+        assert.equal(page.spy.confirms, before + 1, '乙的勾選被清掉了（再按「移出」沒有任何反應）');
     }
 };
+
+
+function deferred() {
+    let resolve, reject;
+    const promise = new Promise((a, b) => { resolve = a; reject = b; });
+    return { promise, resolve, reject };
+}
+const PERMISSION_OVERRIDES = () => ({
+    createPageSelection: () => ({ selected: new Map(), renderBar() { }, clear() { } }),
+    createSeqGuard: () => ({ next: () => 1, isCurrent: () => true }),
+    loadPageSize: () => 20
+});
+const GROUP_OVERRIDES = () => ({ formatNumber: String, reveal() { } });
+const userCase = () => ({ load: h => loadUsers({ apiHandlers: h }), save: 'POST /api/admin/users', row: user,
+    other: { ...user, userId: 6, account: 'DOMAIN\\u2' }, name: '原名', notice: '#user-conflict', modal: 'user-modal',
+    open: (p, r) => p.openModal(r), send: p => submit(p) });
+const ruleCase = () => ({ load: h => loadRules(h), save: 'POST /api/rules', row: ruleFixture(),
+    other: { ...ruleFixture(), id: 'custom-b' }, name: 'custom-a', notice: '#rule-conflict', modal: 'rule-modal',
+    open: (p, r) => p.openRuleModal(r), send: p => submit2(p) });
+
+async function staleConflict(c, how) {
+    const gate = deferred();
+    const page = c.load({ [c.save]: () => gate.promise });
+    await settle();
+    c.open(page, c.row);
+    const sending = c.send(page);
+    await settle();
+    page.spy.closeByUser(c.modal);
+    if (how === 'switch') c.open(page, c.other);
+    gate.reject(new ApiErrorStub(409, '這筆資料剛被其他人修改。'));
+    await sending;
+    await settle();
+    const toast = page.spy.toasts.find(t => t.message.includes(c.name) && t.message.includes('沒有存成功'));
+    assert.ok(toast, '要有寫出是哪一筆的通知：' + JSON.stringify(page.spy.toasts));
+    assert.equal(toast.delay, 0, '通知不能自己消失');
+    assert.ok(!page.el(c.notice).textContent.includes('重新載入'), '衝突訊息不能畫到視窗裡：' + page.el(c.notice).textContent);
+}
 
 function ruleFixture() {
     return {
@@ -420,8 +804,9 @@ function ruleFixture() {
     };
 }
 
-function loadRules(apiHandlers = {}) {
-    return loadPage('rules.js', 'return { openRuleModal };', {
+function loadRules(apiHandlers = {}, tail = 'return { openRuleModal };', overrides = {}) {
+    return loadPage('rules.js', tail, {
+        overrides,
         apiHandlers: { 'GET /api/rules': [ruleFixture()], 'POST /api/rules/validate': { isValid: true, errors: [], warnings: [] }, ...apiHandlers }
     });
 }

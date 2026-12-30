@@ -261,6 +261,13 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
   只供檢視的控制項不算輸入：搜尋欄設 `type="search"`，其他篩選與試算條件在欄位或外層標 `data-lf-view`。存檔後視窗不關、內容換成下一步，或整份換成伺服器的最新內容時，呼叫 `clearModalGuard(element)` 重新起算。
   不需要保護的彈窗在 modal 元素設 `data-lf-guard="off"` 並在 `ModalGuardUiTests` 的清單寫明理由；
   `data-lf-guard-note` 在詢問下方加一句補充。
+  送出中（`holdOpening` 到 `done()` 之間）關閉不詢問、直接關，結果由通知告訴使用者；回應回來後照舊詢問。
+- 靜態視窗的送出要認得是哪一次開啟：送出前呼叫 `core/modal-guard.js` `holdOpening(視窗)` 取得 `same`，回應回來後（成功、失敗、斷線）呼叫 `same.done()`。
+  要關視窗、把訊息寫進視窗、清掉「改過」之前先問 `same()`；視窗已經關掉或改開別的，就只更新清單與發通知，不改視窗內容、不換頁、不跳確認框。
+  回應之後才用到的值（目前這一筆、勾選、開啟時的原值）送出前先存成區域變數。只想記住是哪一次開啟、沒有送出時，取得後立刻 `done()`。
+  `withBusy` 一律把視窗傳給第三個參數。掃描守門：`ModalGuardUiTests`。
+- 視窗裡的送出通知：成功一律寫出是哪一筆；失敗走 `reportSaveFailure(錯誤, same, 名稱)`（請求帶 `silent: true`，沒有填表單的動作加 `{ form: false }`）。
+  已經不是同一次開啟時，失敗通知寫出是哪一筆而且不自動消失（`toast` 的顯示時間給 0）。
 - 每個 `.modal` 都要 `tabindex="-1"`：沒有的話焦點留在背景頁面，Esc 關不掉、Tab 走到視窗後面。關閉後焦點回到打開它的按鈕，由 `core/layout.js` 全站處理；開啟的當下先讓那顆按鈕失焦，淡入期間再按 Enter 不會開出第二個。
   疊在另一個視窗上的視窗（例：確認框）開好之後，焦點不在裡面就放進去一次（同在 `core/layout.js`）：下層的焦點鎖會把焦點拉回下層的關閉鈕，Esc 與 Enter 就打到下層。
 - `confirmAction` 有三種答案：按確定是 `true`、按取消鈕是 `false`、其他方式關掉（Esc、點遮罩、右上角關閉鈕）是 `null`。
@@ -457,6 +464,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 文字排序 | `collation.js` `compareText(a, b)`（`Intl.Collator('zh-Hant', { numeric: true })`：中文依語系、"9" 排在 "10" 前）；`sortRows` 的字串欄位已使用 |
 | 狀態輪詢 | `async-guards.js` `pollWhile(fn, 間隔或 (ctx) => 間隔, { pauseWhenHidden, backoffMaxMs })`：間隔可依上一輪結果（`ctx.lastResult`、`ctx.failures`）重算；`pauseWhenHidden` 在背景分頁暫停、回前景立即補一次；`backoffMaxMs` 讓連續失敗時退避。導覽列的徽章、執行中告示、排程狀態、已耗時計時與精靈掃描進度都走它；頁面不手寫遞迴 `setTimeout` 或 `setInterval` 輪詢 |
 | 二次確認 | `ui.js` `confirmAction({ title, message, confirmText, cancelText, confirmVariant })` 回 `true`／`false`／`null`（確定／取消鈕／其他方式關掉），用法見 §6b |
+| 視窗送出中改開別的、送出失敗的通知 | `modal-guard.js` `holdOpening(視窗)` 回傳 `same()`／`same.done()`；`reportSaveFailure(錯誤, same, 名稱, { form })`，用法見 §6b |
 | 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
 | 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |

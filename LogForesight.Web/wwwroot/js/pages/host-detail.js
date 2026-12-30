@@ -5,6 +5,7 @@
  * 沒有紀錄的日子刻意用不同顏色：「這天沒分析」與「這天沒風險」是完全不同的意思。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
@@ -698,18 +699,23 @@ document.getElementById('host-update-form').addEventListener('submit', async eve
 
     const backfillDays = document.getElementById('host-update-backfill').value;
     const submitButton = document.getElementById('host-update-submit');
-    const restore = withBusy(submitButton, '送出中');
+    const updateElement = document.getElementById('host-update-modal');
+    const restore = withBusy(submitButton, '送出中', updateElement);
+    const sameOpening = holdOpening(updateElement);
     try {
         const result = await api.post('/api/admin/schedule/run', {
             scope: 'host',
             hostId,
             backfillDays: backfillDays ? Number(backfillDays) : null
-        });
+        }, { silent: true });
         toast(result.message, result.started ? 'success' : 'warning');
-        if (result.started) hostUpdateModal.hide();
-    } catch {
-        // 錯誤已由 api.js 顯示（含「此主機目前不會被查詢」等驗證訊息）
+        if (result.started) {
+            if (sameOpening()) hostUpdateModal.hide();
+        }
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '主機更新', { form: false });
     } finally {
+        sameOpening.done();
         restore();
     }
 });

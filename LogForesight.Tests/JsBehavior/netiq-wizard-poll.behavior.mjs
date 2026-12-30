@@ -86,6 +86,8 @@ function makeContext(responses) {
     globalThis.clearTimeout = fn => { const index = timers.indexOf(fn); if (index >= 0) timers.splice(index, 1); };
     const factory = new Function('api', 'toast', 'pollWhile', 'wizardModal', 'renderScanProgress',
         'onCompleted', `
+        const document = { getElementById: () => ({}) };
+        const holdOpening = () => Object.assign(() => true, { done() {} });
         let currentJobId = null;
         let pollHandle = null;
         let wizardScan = null, wizardServer = null;

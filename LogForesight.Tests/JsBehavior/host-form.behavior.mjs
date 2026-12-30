@@ -162,7 +162,7 @@ const cases = {
         await settle();
         assert.deepEqual(env.puts(), [['groups', [4]], ['owners', [1]]]);
         assert.deepEqual(env.hidden, [], '後來開的視窗留著');
-        assert.equal(env.toasts.at(-1).message, '已新增主機');
+        assert.equal(env.toasts.at(-1).message, '已新增主機 NEW1');
 
         env = await start({ owners: new Promise((_, reject) => { release = () => reject(apiError(500)); }) });
         release();

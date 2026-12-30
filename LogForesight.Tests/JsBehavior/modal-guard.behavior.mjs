@@ -20,7 +20,7 @@ function setup() {
     const hidden = [];
     const bootstrap = { Modal: { getInstance: modal => ({ hide: () => hidden.push(modal) }) } };
     const source = read('core', 'modal-guard.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
-    const guard = new Function('button', 'document', 'bootstrap', `${source}\nreturn { installModalGuard, clearModalGuard, markModalEdited };`)(
+    const guard = new Function('button', 'document', 'bootstrap', `${source}\nreturn { installModalGuard, clearModalGuard, markModalEdited, holdOpening: typeof holdOpening === 'function' ? holdOpening : undefined };`)(
         loadButton(dom), document, bootstrap);
 
     const listeners = {};
@@ -326,6 +326,47 @@ const cases = {
         assert.equal(env.userClose(m), true);
         assert.equal(env.focused(), keep);
         assert.equal(m.content.querySelectorAll('.lf-modal-guard').length, 1);
+    },
+    // 第 90 輪 A1-6
+    sendingClosesWithoutAsking() {
+        for (const how of ways) {
+            const env = setup();
+            const m = env.modal();
+            env.type(m);
+            env.guard.holdOpening(m.root);
+            assert.equal(env.userClose(m, how), false, how);
+            assert.equal(env.prompt(m), null);
+        }
+    },
+    finishedSendingAsksAgain() {
+        const env = setup();
+        const m = env.modal();
+        env.type(m);
+        const opening = env.guard.holdOpening(m.root);
+        opening.done();
+        assert.equal(opening(), true, '視窗沒關過：仍是同一次');
+        assert.equal(env.userClose(m), true);
+    },
+    closedOrReopenedIsNotTheSameOpening() {
+        const env = setup();
+        const m = env.modal();
+        const first = env.guard.holdOpening(m.root);
+        env.fire('hide.bs.modal', m.root);
+        assert.equal(first(), false, '關掉了');
+        env.fire('show.bs.modal', m.root);
+        assert.equal(first(), false, '改開別的');
+        env.type(m);
+        first.done();
+        assert.equal(env.userClose(m), true, '前一次的結束不影響這一次');
+    },
+    askingKeepsTheSameOpening() {
+        const env = setup();
+        const m = env.modal();
+        const opening = env.guard.holdOpening(m.root);
+        opening.done();
+        env.type(m);
+        env.userClose(m);   // 被攔下：視窗沒關
+        assert.equal(opening(), true);
     },
     modalWithoutFooterStillAsks() {
         const env = setup();

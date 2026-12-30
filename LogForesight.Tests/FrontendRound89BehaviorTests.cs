@@ -47,6 +47,7 @@ public sealed class FrontendRound89BehaviorTests
 
     [NodeTheory]
     [InlineData("newRuleSendsIsNewAndEditDoesNot")]
+    [InlineData("savedToastNamesTheIssue")]
     [InlineData("configuredIssueDisablesSaveAndOffersToOpen")]
     [InlineData("openExistingLoadsRuleAndClearsGuard")]
     [InlineData("typedNoteIsConfirmedBeforeItIsDropped")]
