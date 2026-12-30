@@ -337,6 +337,25 @@ public class PrtgDeviceSearchItemDto
     public string? Name { get; set; }
     public string? GroupPath { get; set; }
     public string? Ip { get; set; }
+    public PrtgCurrentAssignmentDto Current { get; set; } = new();
+    public List<PrtgSameIpAssignmentDto> SameIp { get; set; } = new();
+}
+
+/// <summary>裝置目前的主機對應；Source 為 manual／auto／conflict／none</summary>
+public class PrtgCurrentAssignmentDto
+{
+    public string Source { get; set; } = "none";
+    public long? HostId { get; set; }
+    public string? HostName { get; set; }
+    /// <summary>只有 conflict 會填：幾台主機共用這個 IP</summary>
+    public int SharedHostCount { get; set; }
+}
+
+public class PrtgSameIpAssignmentDto
+{
+    public long Objid { get; set; }
+    public string? Name { get; set; }
+    public PrtgCurrentAssignmentDto Current { get; set; } = new();
 }
 
 /// <summary>PRTG 主機對應衝突清單分頁回應</summary>
@@ -360,6 +379,12 @@ public class PrtgConflictItemDto
     public string? Note { get; set; }
     public string MapStatus { get; set; } = string.Empty;
     public string ConflictKind { get; set; } = string.Empty;
+    /// <summary>只有裝置原本有對應時才帶：平常的回應不多欄位</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PrtgCurrentAssignmentDto? Current { get; set; }
+    /// <summary>只有同 IP 有對得到主機的其他裝置時才帶</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PrtgSameIpAssignmentDto>? SameIp { get; set; }
     public List<PrtgConflictDeviceDto> SameIpDevices { get; set; } = new();
     public List<PrtgCandidateHostDto> CandidateHosts { get; set; } = new();
 }

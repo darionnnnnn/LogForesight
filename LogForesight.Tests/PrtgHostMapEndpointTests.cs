@@ -810,4 +810,92 @@ public class PrtgHostMapEndpointTests : IDisposable
         var controller = BuildControllerWithInactiveAndMergedHosts();
         ViewAllGuard.AssertForbidden(controller, nameof(controller.GetPrtgManualMaps), user);
     }
+
+    // ── 裝置目前對到哪台（指派前的畫面與稽核共用）──────────────────────────────
+
+    private WebHost SeedAssignments()
+    {
+        var store = _backend.PrtgStore();
+        var manual = _hosts.Upsert(new WebHost { HostName = "srv-manual", IpAddress = "10.80.0.1", Active = true });
+        _hosts.Upsert(new WebHost { HostName = "srv-auto", IpAddress = "10.80.0.2", Active = true });
+        _hosts.Upsert(new WebHost { HostName = "srv-share-1", IpAddress = "10.80.0.3", Active = true });
+        _hosts.Upsert(new WebHost { HostName = "srv-share-2", IpAddress = "10.80.0.3", Active = true });
+        store.UpsertDevices(new PrtgDeviceRow[]
+        {
+            new() { Objid = 8001, Name = "dev-manual", Ip = "10.80.0.1" },
+            new() { Objid = 8002, Name = "dev-auto", Ip = "10.80.0.2" },
+            new() { Objid = 8012, Name = "dev-auto-sibling", Ip = "10.80.0.2" },
+            new() { Objid = 8003, Name = "dev-conflict", Ip = "10.80.0.3" },
+            new() { Objid = 8004, Name = "dev-none", Ip = "10.80.0.9" }
+        }, DateTime.Now);
+        store.UpsertManualMap(new() { DeviceObjid = 8001, HostId = manual.HostId, CreatedAt = DateTime.Now });
+        new PrtgHostMapper(store, _hosts, new NoOpRunConsole(), new PrtgAddressResolver()).MapForDate(DateTime.Today);
+        return manual;
+    }
+
+    private PrtgDeviceSearchItemDto Found(long objid) =>
+        _controller.SearchPrtgDevices("dev-").Data!.Items.Single(i => i.Objid == objid);
+
+    [Theory]
+    [InlineData(8001, "manual", "srv-manual", 0)]
+    [InlineData(8002, "auto", "srv-auto", 0)]
+    [InlineData(8003, "conflict", null, 2)]
+    [InlineData(8004, "none", null, 0)]
+    public void 裝置搜尋_帶出目前對到的主機與來源(long objid, string source, string? hostName, int shared)
+    {
+        SeedAssignments();
+
+        var current = Found(objid).Current;
+
+        Assert.Equal((source, hostName, shared), (current.Source, current.HostName, current.SharedHostCount));
+        Assert.Equal(hostName == null, current.HostId == null);
+    }
+
+    [Fact]
+    public void 裝置搜尋_附上同IP其他裝置目前的對應()
+    {
+        SeedAssignments();
+
+        var other = Assert.Single(Found(8002).SameIp);
+
+        Assert.Equal((8012L, "dev-auto-sibling", "auto", "srv-auto"), (other.Objid, other.Name, other.Current.Source, other.Current.HostName));
+        Assert.Empty(Found(8004).SameIp);
+    }
+
+    [Fact]
+    public void 衝突清單_沒有原對應的裝置不多帶欄位()
+    {
+        SeedAssignments();
+
+        var item = Assert.Single(_controller.GetPrtgHostMap("conflict").Data!.Items);
+
+        Assert.Null(item.Current);
+        Assert.Null(item.SameIp);
+    }
+
+    [Fact]
+    public void 指派_批次_移除的稽核都帶原主機()
+    {
+        var manual = SeedAssignments();
+        var auto = _hosts.GetAll().Single(h => h.HostName == "srv-auto");
+        var target = _hosts.Upsert(new WebHost { HostName = "srv-target", IpAddress = "10.80.0.100", Active = true });
+        long Revision() => _backend.Blob(EfPrtgStore.ScopeRevisionBlobKey).ReadVersion();
+        (long?, string?) Previous(string action, long objid)
+        {
+            using var detail = System.Text.Json.JsonDocument.Parse(
+                _audit.Entries.Last(e => e.Action == action && e.TargetId == objid.ToString()).DetailJson!);
+            var root = detail.RootElement;
+            return (root.GetProperty("PreviousHostId").GetInt64(), root.GetProperty("PreviousHostName").GetString());
+        }
+
+        _controller.SetPrtgManualMapBatch(new() { DeviceObjids = new() { 8001, 8002 }, HostId = target.HostId, ExpectedScopeRevision = Revision() });
+        Assert.Equal((manual.HostId, "srv-manual"), Previous(AuditActions.PrtgManualMapSet, 8001));
+        Assert.Equal((auto.HostId, "srv-auto"), Previous(AuditActions.PrtgManualMapSet, 8002));
+
+        _controller.SetPrtgManualMap(new() { DeviceObjid = 8001, HostId = auto.HostId, ExpectedScopeRevision = Revision() });
+        Assert.Equal((target.HostId, "srv-target"), Previous(AuditActions.PrtgManualMapSet, 8001));
+
+        _controller.DeletePrtgManualMap(8001, Revision());
+        Assert.Equal((auto.HostId, "srv-auto"), Previous(AuditActions.PrtgManualMapDelete, 8001));
+    }
 }
