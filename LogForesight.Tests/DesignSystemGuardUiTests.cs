@@ -349,13 +349,26 @@ public sealed class DesignSystemGuardUiTests
     /// 同一列的欄位對齊（DESIGN-SYSTEM §8.4a）：說明鈕固定高 24px、比標籤行高高，以負邊距抵銷、可點範圍不縮；
     /// 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致。
     /// </summary>
+    /// <summary>篩選列的直分隔線一換行就單獨掉在行首，組與組之間只用間距分開。</summary>
+    [Fact]
+    public void 篩選列不用直分隔線()
+    {
+        var web = WebRoot();
+        var hits = new[] { "Views", "wwwroot" }
+            .SelectMany(dir => Directory.GetFiles(Path.Combine(web, dir), "*", SearchOption.AllDirectories))
+            .Where(f => f.EndsWith(".cshtml") || f.EndsWith(".css") || f.EndsWith(".js"))
+            .Where(f => File.ReadAllText(f).Contains("lf-toolbar__divider"))
+            .ToList();
+        Assert.Empty(hits);
+    }
+
     [Fact]
     public void 標籤旁說明鈕不撐高欄位_並排揭露鈕與控制項同高()
     {
         var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
 
         Assert.Matches(@"\.form-label \+ \.lf-help,\s*\.form-label \.lf-help \{ margin-block: -4px; vertical-align: middle; \}", css);
-        Assert.Matches(@"\.lf-toolbar__row > \.lf-disclosure,\s*\.lf-list-row > \.lf-disclosure \{ min-height: var\(--lf-control-height-sm\); \}", css);
+        Assert.Matches(@"\.lf-toolbar__row > \.lf-disclosure,\s*\.lf-toolbar__actions > \.lf-disclosure,\s*\.lf-list-row > \.lf-disclosure \{ min-height: var\(--lf-control-height-sm\); \}", css);
         Assert.Matches(@"(?s)\.lf-help \{.*?min-height: 24px;", css);
     }
 }

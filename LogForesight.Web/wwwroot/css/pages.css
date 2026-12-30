@@ -1338,3 +1338,9 @@ a.lf-calendar__cell:focus-visible {
 /* 交辦視窗：內容區與「將交辦 N 台」先留好高度，資料到了整個視窗只長高一次 */
 .lf-wo-body { min-height: min(60vh, 32rem); }
 .lf-wo-summary { min-height: 3.5rem; }
+
+/* 問題查詢「更多條件」：主機群組和旁邊的欄位一樣是標籤在上 */
+#filter-group-row { flex: 1 1 22rem; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--lf-space-1); }
+
+/* 交辦總覽的處理人下拉：名稱長時不把整列撐寬 */
+#wo-handler { max-width: 20rem; }

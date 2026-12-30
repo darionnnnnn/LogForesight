@@ -347,9 +347,8 @@ function setupMoreFilters() {
     const more = document.getElementById('filter-more');
     const inputs = [document.getElementById('filter-event-id'), document.getElementById('filter-source')];
     const { button, refresh } = filterDisclosure(more,
-        () => inputs.filter(input => input.value.trim() !== '').length + (activeGroupIds.size > 0 ? 1 : 0),
-        { className: 'align-self-end' });
-    more.before(button);
+        () => inputs.filter(input => input.value.trim() !== '').length + (activeGroupIds.size > 0 ? 1 : 0));
+    document.getElementById('filter-actions').append(button);
     inputs.forEach(input => input.addEventListener('input', refresh));
     return refresh;
 }

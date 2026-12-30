@@ -199,7 +199,7 @@ function setupMoreFilters() {
     if (!more) return;
     const boxes = [activeResumedCheckbox, activeHandlerInactiveCheckbox, activeUnreadOnlyCheckbox].filter(Boolean);
     const { button, refresh } = filterDisclosure(more, () => boxes.filter(box => box.checked).length);
-    more.before(button);
+    document.getElementById('wo-filter-row').append(button);
     boxes.forEach(box => box.addEventListener('change', refresh));
 }
 

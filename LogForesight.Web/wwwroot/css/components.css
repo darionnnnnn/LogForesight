@@ -129,6 +129,7 @@
 .lf-disclosure[aria-expanded="true"] .lf-disclosure__icon { transform: none; }
 /* 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致 */
 .lf-toolbar__row > .lf-disclosure,
+.lf-toolbar__actions > .lf-disclosure,
 .lf-list-row > .lf-disclosure { min-height: var(--lf-control-height-sm); }
 
 .lf-icon-link {
@@ -1142,7 +1143,8 @@ a.lf-badge:hover { text-decoration: underline; }
     min-height: 36px; /* 固定 36px：根字級隨「小／中／大」切換，rem 在小字級會低於設計規範的觸控下限 */
 }
 
-.lf-toolbar__row + .lf-toolbar__row {
+.lf-toolbar__row + .lf-toolbar__row,
+.lf-toolbar__form + .lf-toolbar__row {
     padding-top: var(--lf-space-3);
     border-top: 1px solid var(--lf-border);
 }
@@ -1186,18 +1188,39 @@ a.lf-badge:hover { text-decoration: underline; }
     display: flex;
     flex-wrap: wrap;
     gap: var(--lf-space-1);
+    min-width: 0;
+    max-width: 100%;
 }
 /* 篩選列一次並排十幾個短選項：左右留白收窄，1440 寬時整列排得下，不會剩一個掉到第二行 */
 .lf-toolbar__chips > .lf-chip { padding-inline: .55rem; }
+/* 名稱來自資料（主機群組名可能很長）：限一行、最寬約 20 個字，完整名稱在提示與報讀名稱裡 */
+.lf-toolbar__chips > .lf-chip {
+    max-width: min(20em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.lf-toolbar__chips > .lf-chip > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .lf-toolbar__spacer { flex: 1 1 auto; }
 
-.lf-toolbar__divider {
-    width: 1px;
-    align-self: stretch;
-    background: var(--lf-border-strong);
-    margin: 0 var(--lf-space-1);
+/* 組與組之間只靠間距分開。用右外距：整組換到下一行時行首不會縮排 */
+.lf-toolbar__row > .lf-toolbar__group { margin-right: var(--lf-space-3); }
+
+/* 有「更多條件」的表單：主列自成一列，展開的欄位在它下面、同一個表單裡（按 Enter 一樣套用） */
+.lf-toolbar__form { width: 100%; }
+
+/* 「清除條件」「套用」「更多條件」一組靠右，寬度不夠時整組換行 */
+.lf-toolbar__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: flex-end;
+    justify-content: flex-end;
+    gap: var(--lf-space-2);
+    margin-left: auto;
 }
+.lf-toolbar__actions > * { white-space: nowrap; }
 
 /* chip：取代裸 btn-group 的篩選鈕，藥丸狀＋淡底，比按鈕更輕、比純文字更可點 */
 .lf-chip {

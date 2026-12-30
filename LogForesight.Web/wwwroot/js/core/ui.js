@@ -1374,7 +1374,8 @@ export function renderChips(container, { items, attr, activeValues, multi = true
         btn.setAttribute('aria-pressed', active.has(item.value) ? 'true' : 'false');
         if (item.ariaLabel) btn.setAttribute('aria-label', item.ariaLabel);
         if (item.disabled) btn.disabled = true;
-        if (item.title) btn.title = item.title;
+        // 標籤限一行，截掉的部分靠提示看全文
+        btn.title = item.title || item.label;
 
         const text = document.createElement('span');
         text.textContent = item.label;
