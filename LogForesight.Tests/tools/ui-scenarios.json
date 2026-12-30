@@ -15560,5 +15560,97 @@
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; const vis = e => !!e && e.checkVisibility(); return (async () => { const c = $$('[data-panel=\"selected-backfill\"] > section.lf-card').filter(vis); if (c.length < 2) return '找不到兩張卡'; const g = c[1].getBoundingClientRect().top - c[0].getBoundingClientRect().bottom; return g >= 8 ? null : '兩張卡間距 ' + Math.round(g) + 'px'; })();"
       }
     ]
+  },
+  {
+    "name": "動態版面-規則視窗換監看條件時不跳",
+    "role": "ui-admin",
+    "path": "/admin/rules",
+    "widths": [
+      1440,
+      1280,
+      768,
+      375
+    ],
+    "motion": true,
+    "steps": [
+      {
+        "waitFor": "#btn-new-rule"
+      },
+      {
+        "click": "[data-platform=\"prtg\"]"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "click": "#btn-new-rule"
+      },
+      {
+        "waitFor": "#rule-modal.show"
+      },
+      {
+        "wait": 900
+      },
+      {
+        "steady": {
+          "select": [
+            "#rule-prtg-code",
+            "disk_free_trend"
+          ],
+          "keep": [
+            "#rule-modal .modal-title",
+            "#rule-prtg-code"
+          ]
+        }
+      },
+      {
+        "wait": 300
+      },
+      {
+        "steady": {
+          "select": [
+            "#rule-prtg-code",
+            "down"
+          ],
+          "keep": [
+            "#rule-modal .modal-title",
+            "#rule-prtg-code"
+          ]
+        }
+      },
+      {
+        "wait": 300
+      },
+      {
+        "steady": {
+          "select": [
+            "#rule-prtg-code",
+            "memory_used_trend"
+          ],
+          "keep": [
+            "#rule-modal .modal-title",
+            "#rule-prtg-code"
+          ]
+        }
+      },
+      {
+        "wait": 300
+      },
+      {
+        "steady": {
+          "select": [
+            "#rule-prtg-code",
+            "down"
+          ],
+          "keep": [
+            "#rule-modal .modal-title",
+            "#rule-prtg-code"
+          ]
+        }
+      },
+      {
+        "wait": 300
+      }
+    ]
   }
 ]

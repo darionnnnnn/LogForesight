@@ -78,7 +78,8 @@ async function swapBox(options) {
     second.className = 'd-none';
     box.append(first, second);
     box.checkVisibility = () => true;
-    box.getBoundingClientRect = () => ({ top: 0, height: second.classList.contains('d-none') ? 100 : 300 });
+    // 高度過程還掛著時，量到的是畫面上走到一半的高度
+    box.getBoundingClientRect = () => ({ top: 0, height: box.classList.contains('lf-resize') ? 200 : second.classList.contains('d-none') ? 100 : 300 });
     const show = which => swap(box, () => { reveal(first, which === first); reveal(second, which === second); });
     const height = () => [box.style.getPropertyValue('--lf-resize-from'), box.style.getPropertyValue('--lf-resize-to')];
     return { box, first, second, show, height, swap, reveal };
@@ -205,13 +206,28 @@ const cases = {
         assert.equal(box.classList.contains('lf-resize'), false);
     },
 
+    // 進頁套用現值、開視窗前先擺好欄位：直接到位
+    async swapSkipsBeforeUserActsOrWhileHidden() {
+        const { box, first, second, show } = await swapBox();
+        show(second);
+        assert.equal(first.className, 'd-none');
+        assert.equal(second.className, '', '使用者還沒操作過');
+        assert.equal(box.classList.contains('lf-resize'), false);
+        act();
+        box.checkVisibility = () => false;
+        show(first);
+        assert.equal(first.className, '', '外框沒顯示');
+        assert.equal(second.className, 'd-none');
+        assert.equal(box.classList.contains('lf-resize'), false);
+    },
+
     // 連續切換：最後一次說了算；上一段高度過程晚到的 cancel 不得拿掉新的那一段
     async swapRepeatedlyKeepsLastState() {
         const { box, first, second, show, height, swap, reveal } = await swapBox();
         act();
         show(second);
         show(first);
-        assert.deepEqual(height(), ['300px', '100px']);
+        assert.deepEqual(height(), ['200px', '100px'], '從畫面上走到一半的高度接著走到新內容的高度');
         show(second);
         assert.equal(first.classList.contains('d-none'), true);
         assert.equal(second.classList.contains('d-none'), false);
@@ -237,14 +253,16 @@ const cases = {
         globalThis.innerHeight = 900;
         const nodes = {};
         for (const id of ['rule-prtg-sensor-category', 'rule-prtg-code', 'rule-prtg-disk-trend-fields', 'rule-prtg-value-trend-fields',
-            'rule-prtg-trend-preview-container', 'rule-match-prtg-threshold']) {
+            'rule-prtg-trend-preview-container', 'rule-match-prtg-threshold', 'rule-disk-preview-description', 'rule-prtg-vtrend-target-unit']) {
             const node = nodes[id] = document.createElement('div');
             if (id.endsWith('-fields') || id.endsWith('-container')) node.className = 'd-none';
             Object.defineProperty(node, 'parentElement', { configurable: true, value: { checkVisibility: () => true } });
         }
         nodes['rule-prtg-condition-box'] = box;
         box.checkVisibility = () => true;
-        box.getBoundingClientRect = () => ({ top: 0, height: nodes['rule-prtg-disk-trend-fields'].classList.contains('d-none') ? 0 : 400 });
+        // 磁碟趨勢的預覽說明多一行：換之前量的要是舊文字、換之後量的要是新文字
+        box.getBoundingClientRect = () => ({ top: 0, height: nodes['rule-prtg-trend-preview-container'].classList.contains('d-none') ? 0
+            : nodes['rule-disk-preview-description'].textContent.includes('6 日資料') ? 422 : 400 });
         const apply = new Function('document', 'reveal', 'swap',
             `${cut(['pages', 'rules.js'], 'function isTrendRuleCode(')}\n${cut(['pages', 'rules.js'], 'function applyPrtgSensorCategoryLock(')}\nreturn applyPrtgSensorCategoryLock;`)(
             { getElementById: id => nodes[id] ?? null }, reveal, swap);
@@ -256,6 +274,10 @@ const cases = {
             assert.equal(nodes[id].classList.contains('lf-reveal'), false, `${id} 不各自收放`);
         }
         assert.equal(box.classList.contains('lf-resize'), true, '只有外框做高度過程');
+        assert.equal(box.style.getPropertyValue('--lf-resize-to'), '422px', '終點含新的說明文字');
+        nodes['rule-prtg-code'].value = 'memory_used_trend';
+        apply();
+        assert.deepEqual([box.style.getPropertyValue('--lf-resize-from'), box.style.getPropertyValue('--lf-resize-to')], ['422px', '400px'], '起點是舊文字的高度');
     },
 
     // 表格列沒有負責高度的那一層（不是 renderTable 建的）也要能展開

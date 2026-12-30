@@ -437,26 +437,27 @@ function applyPrtgSensorCategoryLock() {
     select.disabled = isSilent || isDiskTrend;
     if (isTrend) select.disabled = true;
 
+    // 會影響高度的文字也在 swap 裡換：原本的高度要量舊文字、新高度要量新文字
     swap(document.getElementById('rule-prtg-condition-box'), () => {
         reveal(document.getElementById('rule-prtg-disk-trend-fields'), isDiskTrend);
         reveal(document.getElementById('rule-prtg-value-trend-fields'), isTrend);
         reveal(document.getElementById('rule-prtg-trend-preview-container'), isAnyTrend);
         reveal(document.getElementById('rule-match-prtg-threshold'), !isAnyTrend);
-    });
 
-    const targetUnit = document.getElementById('rule-prtg-vtrend-target-unit');
-    if (targetUnit) {
-        targetUnit.textContent = code === 'ping_latency_trend' ? 'ms' : '%';
-    }
-
-    const descEl = document.getElementById('rule-disk-preview-description');
-    if (descEl) {
-        if (code === 'disk_free_trend') {
-            descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。';
-        } else {
-            descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。有效日數不足或語意未確認時不評估。啟用時後端會再次檢查就緒證據。';
+        const targetUnit = document.getElementById('rule-prtg-vtrend-target-unit');
+        if (targetUnit) {
+            targetUnit.textContent = code === 'ping_latency_trend' ? 'ms' : '%';
         }
-    }
+
+        const descEl = document.getElementById('rule-disk-preview-description');
+        if (descEl) {
+            if (code === 'disk_free_trend') {
+                descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。';
+            } else {
+                descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。有效日數不足或語意未確認時不評估。啟用時後端會再次檢查就緒證據。';
+            }
+        }
+    });
 }
 
 function matchCell(rule) {

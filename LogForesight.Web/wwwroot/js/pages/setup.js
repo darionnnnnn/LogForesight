@@ -14,7 +14,7 @@ import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton, setProg
 import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
-import { reveal, scrollToElement, swap } from '../core/motion.js';
+import { reveal, scrollToElement, setHint, swap } from '../core/motion.js';
 
 const stepsContainer = document.getElementById('setup-steps');
 let status = null;
@@ -104,11 +104,6 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
         reveal(azureDepWrap, !model);
         reveal(azureVerWrap, !model);
     });
-    const setHint = (el, text) => {
-        if (!el) return;
-        if (text) el.textContent = text;   // 收起時留著字：先清掉的話沒有東西可以收
-        reveal(el, Boolean(text));
-    };
 
     if (provider === 'OpenAi') {
         setHint(providerHint, textDeclaration);

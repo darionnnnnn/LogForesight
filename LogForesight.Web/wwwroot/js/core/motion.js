@@ -90,6 +90,13 @@ export function reveal(target, show, { ready = null, instant = false } = {}) {
     else animate(target, show);
 }
 
+/** 換常駐說明的文字，沒有內容就收起。收起時留著字：先清掉的話沒有東西可以收，下面會直接跳上來 */
+export function setHint(el, text) {
+    if (!el) return;
+    if (text) el.textContent = text;
+    reveal(el, Boolean(text));
+}
+
 /** 進行中的 swap 裡新出現的區塊；不在 swap 裡是 null */
 let swapping = null;
 

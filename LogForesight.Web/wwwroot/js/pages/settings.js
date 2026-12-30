@@ -18,7 +18,7 @@ import { alignBrandSubtitles } from '../core/brand-align.js';
 import { readNumberField } from '../core/number-field.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { loadGuardFields, collectGuardPayload, bindGuardPreview } from './prtg-guard.js';
-import { reveal, swap } from '../core/motion.js';
+import { reveal, setHint, swap } from '../core/motion.js';
 
 // 外觀／品牌（docs/archive/FEEDBACK-10-PLAN.md §1）：目前選定的圖示 data URI。
 // 不放在表單欄位裡——<input type="file"> 的值無法用程式設定，載入既有圖示時填不回去
@@ -241,13 +241,6 @@ function collectDayRiskLevels() {
 
 /** 已設定金鑰／密碼時，欄位 placeholder 才講「留空＝沿用」；尚未設定就只標選填（狀態句不再重複這件事） */
 const KEEP_EXISTING_PLACEHOLDER = '留空＝沿用既有';
-
-/** 設定常駐說明；沒有內容時整個容器隱藏，避免留下空的 form-text */
-function setHint(el, text) {
-    if (!el) return;
-    if (text) el.textContent = text;   // 收起時留著字：先清掉的話沒有東西可以收，下面會直接跳上來
-    reveal(el, Boolean(text));
-}
 
 function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiKey)) {
     const baseUrlWrap = document.getElementById('ai-base-url-wrap');

@@ -454,6 +454,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 表單必填星號 | `lf-required-mark` |
 | 就地展開／收合 | `elements.js` `disclosure(標籤, 目標, opts)` |
 | 同一處換一組內容（高度平順、新的淡入） | `motion.js` `swap(外框, 換的動作)`，外框是 `class="lf-swap"` 的一般區塊（§4） |
+| 常駐說明的文字，沒有內容就收起（收起時留著字） | `motion.js` `setHint(元素, 文字)` |
 | 工具列的次要條件（「更多條件 2」） | `elements.js` `filterDisclosure(目標, 已套用數, opts)`，回傳 `{ button, refresh }`；條件由程式帶入（找資料、還原）時用 `refresh({ expand: true })`，收著的條件被改到才看得見 |
 | 操作結果與驗證訊息 | `elements.js` `statusNote(error／warning／success／info, 文字)` |
 | 按鈕 | `ui.js` `button(文字, { variant, size, icon, title, opens, className, disabled, onClick })` |
