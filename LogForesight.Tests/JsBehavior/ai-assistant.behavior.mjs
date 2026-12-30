@@ -856,13 +856,13 @@ const cases = {
         const page = await openPage();
         page.open();
         for (let n = 1; n <= 10; n++) await askAndAnswer(page, `第 ${n} 題`);
-        assert.equal(page.turns, '10/10');
+        assert.equal(page.turns, '已問 10／10 題');
         await page.ask('第 11 題');
         assert.equal(server.questions.length, 10, '不送出');
         assert.equal(page.input.value, '第 11 題', '打好的字還在');
         assert(page.dom.toasts.some(t => textOf(t).includes('10 輪上限')));
         page.clear.click();
-        assert.equal(page.turns, '0/10');
+        assert.equal(page.turns, '已問 0／10 題');
         await page.ask('重新開始');
         assert.equal(server.questions.length, 11);
     },
@@ -1093,6 +1093,58 @@ const cases = {
         await askAndAnswer(page, '天氣如何', found({ notes: ['看不出要找什麼'] }));
         assert(textOf(page.messages).includes('看不出要找什麼'));
         assert.equal(page.links().length, 0);
+    },
+
+    // ── 放大 ─────────────────────────────────────────────────────────────
+
+    async wideSurvivesNavigationAndCloseBringsIconBack() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.button('放大').click();
+        assert(page.root.classList.contains('is-wide'));
+        assert.equal(page.button('放大'), null, '按了變「縮小」');
+        const next = await openPage({ register: recordsPage() });
+        assert(next.root.classList.contains('is-wide'), '換頁保留');
+        assert(next.button('縮小'));
+        next.byClass('lf-ai__close').click();
+        assert.equal(next.isOpen, false, '藏圓形圖示的樣式要 is-wide 加 is-open，收起後圖示就回來');
+        next.toggle.click();
+        assert.equal(next.isOpen, true, '按圖示打得開');
+        next.button('縮小').click();
+        assert.equal(next.root.classList.contains('is-wide'), false);
+    },
+
+    async linkLeavingPageShrinks() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapters: [{ id: '05-handling', title: '處理' }] });
+        page.button('放大').click();
+        page.links()[0].click();
+        assert.equal(page.root.classList.contains('is-wide'), false, '點連結離開時縮回');
+        const next = await openPage({ register: recordsPage() });
+        assert.equal(next.root.classList.contains('is-wide'), false, '下一頁是預設大小');
+    },
+
+    async keyboardFocusUnderWidePanelShrinks() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.button('放大').click();
+        page.panel.getBoundingClientRect = () => ({ left: 600, width: 700 });
+        const link = left => Object.assign(document.createElement('a'), { getBoundingClientRect: () => ({ left, width: 80 }) });
+        const wide = () => page.root.classList.contains('is-wide');
+
+        page.fireDocument('focusin', link(100));
+        assert(wide(), '沒被蓋住的不受影響');
+        page.fireDocument('pointerdown');
+        page.fireDocument('focusin', link(900));
+        assert(wide(), '滑鼠點出來的焦點不算');
+        page.fireDocument('keydown');
+        const container = link(900);
+        container.setAttribute('tabindex', '-1');
+        page.fireDocument('focusin', container);
+        assert(wide(), '程式聚焦用的容器不算');
+        page.fireDocument('focusin', link(900));
+        assert.equal(wide(), false, '鍵盤走到面板底下就縮回');
     }
 };
 

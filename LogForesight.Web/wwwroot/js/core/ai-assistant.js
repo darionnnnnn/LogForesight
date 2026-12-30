@@ -20,6 +20,7 @@ import { promptsFor } from './ai-prompts.js';
 const MAX_TURNS = 10;             // 與後端 AiConversationRules 一致；真正的防線在後端
 const MAX_ANSWER_CHARS = 1500;    // 送回歷史時一則 AI 回答的上限，同上
 const FULLSCREEN_QUERY = '(max-width: 767.98px)';   // 與 components.css 詢問 AI 的全螢幕斷點一致
+const WIDE_QUERY = '(min-width: 992px)';            // 與 components.css、layout.css 詢問 AI 放大的斷點一致
 
 const MODES = {
     page: {
@@ -79,6 +80,7 @@ export async function initAiAssistant(user) {
 function createShell(store, pageCode, capabilities, canFind) {
     const { state } = store;
     const media = window.matchMedia(FULLSCREEN_QUERY);
+    const wideMedia = window.matchMedia(WIDE_QUERY);
     const ui = buildDom();
 
     let mode = null;                            // 使用者選的分頁；沒選過就用這頁的預設
@@ -147,6 +149,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         const shown = isShown();
         const covering = shown && media.matches;
         ui.root.classList.toggle('is-open', shown);
+        // 只記使用者的選擇；要不要照著顯示由樣式依寬度與開合決定，視窗縮窄不清掉它
+        ui.root.classList.toggle('is-wide', !!state.wide);
         ui.root.classList.toggle('is-suspended', suspended);
         ui.panel.inert = !shown;
         ui.panel.setAttribute('aria-modal', String(covering));
@@ -157,6 +161,20 @@ function createShell(store, pageCode, capabilities, canFind) {
             const node = document.getElementById(id);
             if (node) (node.closest('.lf-layout') ?? node).inert = covering;
         }
+    }
+
+    function drawWideButton() {
+        const label = document.createElement('span');
+        label.textContent = state.wide ? '縮小' : '放大';
+        ui.wide.replaceChildren(icon(state.wide ? 'arrows-angle-contract' : 'arrows-angle-expand'), label);
+    }
+
+    /** 放大或縮小；閱讀位置交給瀏覽器的捲動錨定，這裡不捲動 */
+    function setWide(wide) {
+        state.wide = wide;
+        drawWideButton();
+        applyVisibility();
+        store.save();
     }
 
     function setOpen(open) {
@@ -445,7 +463,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         const experimental = active === 'page' && !readOnly && page.experimental === true;
         ui.experimental.classList.toggle('d-none', !experimental);
         ui.caution.classList.toggle('d-none', !experimental);
-        ui.turns.textContent = active === 'find' || readOnly ? '' : `${turnsOf(thread)}/${MAX_TURNS}`;
+        renderTurns(active === 'find' || readOnly ? null : turnsOf(thread));
         ui.clear.disabled = waitingHere;
 
         renderFocusView(active === 'page' && !readOnly && !block, waitingHere, thread);
@@ -464,6 +482,16 @@ function createShell(store, pageCode, capabilities, canFind) {
         else scrollToLatest();
         shownViews.set(active, { view, top: ui.messages.scrollTop });
         shownMode = active;
+    }
+
+    /** 窄螢幕（< 768px）由樣式藏掉前後的字、只留「1／10」：寫長的會把標題列擠成兩行 */
+    function renderTurns(count) {
+        if (count === null) {
+            ui.turns.replaceChildren();
+            return;
+        }
+        const part = (className, text) => Object.assign(document.createElement('span'), { className, textContent: text });
+        ui.turns.replaceChildren(part('lf-ai__turns-word', '已問 '), part('', `${count}／${MAX_TURNS}`), part('lf-ai__turns-word', ' 題'));
     }
 
     /** 回答比面板長時從開頭讀起；自己問的看最下面，等待與沒有回覆的說明在那裡 */
@@ -492,8 +520,11 @@ function createShell(store, pageCode, capabilities, canFind) {
     function renderMessages({ thread, earlier, active, fresh, newest, greet, block, readOnly }) {
         const nodes = [];
         latestNode = null;
-        // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到
-        const onNavigate = () => { if (media.matches) setOpen(false); };
+        // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到；放大的面板同樣要縮回
+        const onNavigate = () => {
+            if (state.wide) setWide(false);
+            if (media.matches) setOpen(false);
+        };
         const append = source => {
             for (const message of source.messages) {
                 const node = renderMessage(message, {
@@ -548,6 +579,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     ui.toggle.addEventListener('click', () => setOpen(!state.open));
     ui.toggle.addEventListener('animationend', () => ui.toggle.classList.remove('is-nudged'));
     ui.close.addEventListener('click', () => setOpen(false));
+    ui.wide.addEventListener('click', () => setWide(!state.wide));
     ui.clear.addEventListener('click', clear);
     ui.cancel.addEventListener('click', cancel);
     ui.root.addEventListener('keydown', event => {
@@ -568,6 +600,19 @@ function createShell(store, pageCode, capabilities, canFind) {
     // 開始打字就固定在這個分頁：頁面晚一步登記時，不把使用者正在打的字換到另一個分頁去
     ui.input.addEventListener('input', () => { mode ??= activeMode(); });
     ui.panel.addEventListener('focusin', () => refresh());
+
+    // 放大時用鍵盤走到被面板蓋住的按鈕或連結就縮回預設大小：不然按 Enter 會打開看不到的東西。
+    // 滑鼠只點得到沒被蓋住的地方，點了不算
+    let pointing = false;
+    document.addEventListener('pointerdown', () => { pointing = true; });
+    document.addEventListener('keydown', () => { pointing = false; });
+    document.addEventListener('focusin', event => {
+        if (pointing || !state.wide || !isShown() || !wideMedia.matches || ui.root.contains(event.target)) return;
+        // tabindex="-1" 是程式聚焦用的容器（整個主內容區之類），鍵盤走不到
+        if (event.target.getAttribute?.('tabindex') === '-1') return;
+        const rect = event.target.getBoundingClientRect?.();
+        if (rect?.width && rect.left + rect.width / 2 > ui.panel.getBoundingClientRect().left) setWide(false);
+    });
     media.addEventListener('change', applyVisibility);
 
     // 彈出視窗會把焦點鎖在自己裡面，面板開著就搶焦點：視窗開著時收起，全部關掉後還原
@@ -610,6 +655,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         render();
     }
 
+    drawWideButton();
     resume();
     document.body.appendChild(ui.root);   // 狀態套好才掛上：原本開著就直接開著，不播動畫、不搶焦點
     scrollToLatest();                     // 掛上之後才有版面可以算位置
@@ -643,7 +689,8 @@ function buildDom() {
     const turns = make('span', 'lf-ai__turns lf-text-meta');
     const clear = button('清除重來', { icon: 'arrow-counterclockwise' });
     const close = button('', { icon: 'x-lg', title: '收起', className: 'lf-ai__close' });
-    const header = make('div', 'lf-ai__header', title, experimental, turns, clear, close);
+    const wide = button('', { className: 'lf-ai__wide' });   // 文字與圖示由 drawWideButton 畫
+    const header = make('div', 'lf-ai__header', title, experimental, turns, clear, wide, close);
 
     const tabButtons = new Map(Object.entries(MODES).map(([m, { label }]) => [m, button(label)]));
     const tabs = make('div', 'lf-ai__tabs', ...tabButtons.values());
@@ -679,5 +726,5 @@ function buildDom() {
     panel.setAttribute('aria-labelledby', title.id);
 
     const root = make('div', 'lf-ai lf-no-print', toggle, panel, live);
-    return { root, toggle, panel, title, experimental, turns, clear, close, tabButtons, focus, messages, runHint, status, stage, elapsed, cancel, form, input, send, caution, live };
+    return { root, toggle, panel, title, experimental, turns, clear, wide, close, tabButtons, focus, messages, runHint, status, stage, elapsed, cancel, form, input, send, caution, live };
 }

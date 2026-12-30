@@ -44,7 +44,7 @@ function read(storageKey) {
         const saved = JSON.parse(safeSession.get(storageKey) ?? 'null');
         if (Array.isArray(saved?.threads)) return saved;
     } catch { /* 內容壞了就當作沒有 */ }
-    return { threads: [], pending: null, open: false, tab: null };
+    return { threads: [], pending: null, open: false, wide: false, tab: null };
 }
 
 /**

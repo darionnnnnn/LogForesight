@@ -170,6 +170,9 @@ public class AiAssistantBehaviorTests
     [InlineData("findElsewhereGivesLink")]
     [InlineData("findCarriedOverCountsAsApplied")]
     [InlineData("findNothingUsableExplains")]
+    [InlineData("wideSurvivesNavigationAndCloseBringsIconBack")]
+    [InlineData("linkLeavingPageShrinks")]
+    [InlineData("keyboardFocusUnderWidePanelShrinks")]
     public void 詢問AI行為案例(string caseName) => AiAssistantUiTests.RunCase("ai-assistant.behavior.mjs", caseName);
 }
 

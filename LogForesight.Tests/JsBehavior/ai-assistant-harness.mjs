@@ -122,7 +122,7 @@ export async function openPage({ script = 'records', capabilities = [], title = 
         addEventListener: (type, handler) => { (windowListeners[type] ??= []).push(handler); },
         LF_BASE: base,
         LF_LABELS: { categories: {}, severities: Object.fromEntries([0, 1, 2, 3, 4].map(n => [n, `嚴重度${n}`])) },
-        matchMedia: query => ({ matches: query.includes('767.98') ? narrow : false, addEventListener() { } })
+        matchMedia: query => ({ matches: query.includes('767.98') ? narrow : query.includes('min-width: 992') && !narrow, addEventListener() { } })
     };
     globalThis.location = { pathname: `/${script}`, search: '', href: '', hash: '' };
     const dom = installDom();
@@ -209,6 +209,8 @@ export async function openPage({ script = 'records', capabilities = [], title = 
             return server.questions.at(-1);
         },
         showModal(event = {}) { if (!event.defaultPrevented) openModals.count++; for (const h of documentListeners['show.bs.modal']) h(event); },
+        /** 文件層級的事件（焦點、滑鼠、鍵盤），target 由案例給 */
+        fireDocument(type, target) { for (const h of documentListeners[type] ?? []) h({ type, target }); },
         hideModal() { openModals.count--; for (const h of documentListeners['hidden.bs.modal']) h({}); }
     };
 }

@@ -194,7 +194,7 @@ const cases = {
         ctx.listed = [ctx.issues[1]];
         assert.equal(chips().length, 2, '焦點不變');
         assert.equal(page.bubbles.length, before, '訊息不變');
-        assert.equal(page.turns, '1/10');
+        assert.equal(page.turns, '已問 1／10 題');
         pickButton().click();
         assert.equal(pickerBoxes().length, 1, '指定清單改為新清單');
     },

@@ -968,6 +968,34 @@ a.lf-badge:hover { text-decoration: underline; }
 
 .lf-ai__form > .btn { flex-shrink: 0; }
 
+/* 放大：靠右滿高、不加遮罩。寬度最多 48rem 且不超過畫面六成（字級調大時 rem 會跟著變大），窄於預設寬度時照預設。
+   992px 以下放大後左邊剩不到一半，不提供 */
+@media (min-width: 992px) {
+    /* 面板用自己身上的值：收合的過程中沒有 is-open，仍是放大的寬度。body 那一份給提示訊息讓位 */
+    body:has(> .lf-ai.is-wide.is-open),
+    .lf-ai.is-wide { --lf-ai-width: max(26rem, min(48rem, 60vw)); }
+
+    .lf-ai.is-wide .lf-ai__panel {
+        top: 0;
+        right: 0;
+        bottom: 0;
+        height: auto;
+        border-radius: 0;
+    }
+
+    /* 圓形圖示會壓到輸入區：收起面板改用標題列的關閉鈕，收起後圖示回來 */
+    .lf-ai.is-wide.is-open .lf-ai__toggle { display: none; }
+    .lf-ai.is-wide .lf-ai__close { display: inline-flex; }
+}
+
+@media (max-width: 991.98px) {
+    .lf-ai__header > .lf-ai__wide { display: none; }
+}
+
+@media (max-width: 767.98px) {
+    .lf-ai__turns-word { display: none; }
+}
+
 /* 剛發生的那一則：自己的訊息輕輕滑入；回答依段落先後浮現，最後一段在 0.6 秒內到位（0.35 秒延遲＋0.24 秒） */
 .lf-ai__message--mine.is-fresh,
 .lf-ai__message.is-fresh .lf-ai__bubble > :not(.lf-ai__answer),
