@@ -84,7 +84,8 @@ public class HandlingHistoryQueryService
                 Action = log.Action,
                 ActionText = HandlingTextHelpers.ActionText(log.Action),
                 Status = log.Status,
-                StatusText = HandlingTextHelpers.StatusText(log.Status),
+                // 歷程列同時有整天狀態與問題狀態（含「觀察中」）：問題狀態的對照表涵蓋兩者
+                StatusText = HandlingTextHelpers.IssueStatusText(log.Status),
                 // 純顯示字串（歷程列的「處理人：X」），走全站統一的「顯示名稱(帳號)」
                 // ——docs/archive/FEEDBACK-10-PLAN.md §6
                 HandlerName = log.HandlerId.HasValue ? ResolveHandlerName(log.HandlerId.Value) : null,

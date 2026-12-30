@@ -398,6 +398,27 @@ public class HandlingServiceTests : IDisposable
         Assert.Equal("測試操作者", log.ActorDisplayName);
     }
 
+    [Fact]
+    public void 問題狀態的每一個值寫進歷程後讀回來都是中文()
+    {
+        // 逐一列舉常數，不手寫清單：新增狀態漏了中文會在這裡紅
+        var statuses = typeof(IssueHandlingStatuses)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
+        Assert.Contains(IssueHandlingStatuses.Observing, statuses);
+        foreach (var status in statuses)
+            ((IRecordHandlingStore)_handlings).AppendLog(new RecordHandlingLog
+            {
+                HostName = _host.HostName, Date = Today, Status = status, IssueLabel = "disk 153",
+                ActorAccount = "test-user", CreatedAt = Today
+            });
+
+        var logs = Create(Capability.Handle).GetLogs(_host.HostId, Today);
+
+        Assert.Equal(statuses.Count, logs.Count);
+        Assert.Empty(logs.Where(l => !l.StatusText.Any(c => c is >= '\u4E00' and <= '\u9FFF')).Select(l => l.Status));
+    }
+
     /// <summary>歷程是 append-only：後續更新不會蓋掉先前的說明，完整敘事才留得下來</summary>
     [Fact]
     public void 多次更新_歷程保留完整敘事()
