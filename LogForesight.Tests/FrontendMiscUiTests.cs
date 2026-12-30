@@ -102,7 +102,7 @@ public class FrontendMiscUiTests
         Assert.DoesNotContain("'/runs'", admin);
         FunctionBody(admin, "function requireScopeRevision(");
 
-        var sites = Regex.Matches(admin, @"expectedScopeRevision(:\s*|=\$\{)(scopeRevision|seenRevision)").Select(m => m.Index).ToList();
+        var sites = Regex.Matches(admin, @"expectedScopeRevision(:\s*|=\$\{)seenRevision").Select(m => m.Index).ToList();
         Assert.Equal(6, sites.Count);
         foreach (var site in sites)
         {

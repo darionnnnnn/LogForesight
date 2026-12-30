@@ -1303,7 +1303,7 @@ function renderSnapshotArchive(journal, user) {
             } catch {
                 // 錯誤訊息已由 api.js 以 toast 顯示
             }
-            refreshMirrorViews({ preserveSelection: true });
+            refreshPrtgMirror();
             loadSnapshotDiagnostics();
         }
     });
@@ -1377,6 +1377,10 @@ let conflictPage = 1;
 let conflictPageSize = loadPageSize('prtg-conflicts');
 const selectedConflictDeviceObjids = new Set();
 let currentConflictItems = [];
+// 讀衝突清單當時的對應版本，清單上的動作都送這一個：背景同步或「重試」會先換掉頁面的版本，
+// 拿新版本配舊清單送出，會蓋掉使用者沒看到的指派
+let conflictsRevision = null;
+const conflictsGuard = createSeqGuard();
 
 function clearConflictSelection(silent = false) {
     const hadSelection = selectedConflictDeviceObjids.size > 0;
@@ -1471,8 +1475,8 @@ function showStaleNote(id, text = STALE_MAPPING_TEXT) {
 }
 
 /** 沒有指派視窗的送出點（批次、移除、排除）的失敗出口 */
-async function reportMappingFailure(error, fallback) {
-    if (await recoverFromStaleMapping(error)) toast(STALE_MAPPING_TEXT, 'warning');
+async function reportMappingFailure(error, fallback, sent) {
+    if (await recoverFromStaleMapping(error, sent)) toast(STALE_MAPPING_TEXT, 'warning');
     else toast(error && error.message ? error.message : fallback, 'danger');
 }
 
@@ -1502,8 +1506,12 @@ async function refreshConflicts(page = conflictPage, options = {}) {
         clearConflictSelection(!pageChanged && options.silentClear === true);
     }
     renderConflictsLoading();
+    const seq = conflictsGuard.next();
     try {
-        const res = await api.get(`/api/admin/settings/prtg-host-map?status=conflict&page=${conflictPage}&pageSize=${conflictPageSize}`, { silent: true });
+        // 先問版本再讀清單：反過來的話，兩次讀取之間別人的改動會配上新版本
+        const revision = await api.get('/api/admin/settings/prtg-scope-revision', { silent: true });
+        const res = await api.get(`/api/admin/settings/prtg-host-map?status=conflict&page=${page}&pageSize=${conflictPageSize}`, { silent: true });
+        if (!conflictsGuard.isCurrent(seq)) return;
         const total = (res && res.total) ? res.total : 0;
         const totalPages = Math.ceil(total / conflictPageSize);
 
@@ -1511,6 +1519,7 @@ async function refreshConflicts(page = conflictPage, options = {}) {
             return refreshConflicts(totalPages, options);
         }
 
+        conflictsRevision = revision;
         currentConflictItems = (res && res.items) ? res.items : [];
         for (const item of currentConflictItems) item.nameMatched = res.nameMatched; // 整份回應一份，確認框逐裝置讀
         if (options.preserveSelection) {
@@ -1525,6 +1534,7 @@ async function refreshConflicts(page = conflictPage, options = {}) {
         renderConflictPagination(totalPages);
         updateConflictBatchBar();
     } catch (error) {
+        if (!conflictsGuard.isCurrent(seq)) return;
         // 全站對應清單只開放可檢視全部主機的角色；受限角色看到的是權限說明，不是「載入失敗」——不走 renderListError 的失敗前綴
         if (error && error.status === 403) {
             renderError(document.getElementById('prtg-mirror-conflicts-table'), { message: '需要可檢視全部主機的權限才能查看衝突清單' });
@@ -1708,18 +1718,19 @@ function mirrorAssignExcludeActions(item) {
     } else {
         excludeBtn.addEventListener('click', async () => {
             if (!requireScopeRevision()) return;
+            const seenRevision = conflictsRevision;
             const sameIpDeviceTotal = (item.sameIpDevices && item.sameIpDevices.length > 0) ? item.sameIpDevices.length : 1;
             const confirmed = await confirmAction({
                 message: `將排除 IP ${item.ip}：此 IP 底下的 ${sameIpDeviceTotal} 台 PRTG device 都不會再進行主機對應與取數。`
             });
             if (!confirmed) return;
             try {
-                const res = await api.put('/api/admin/settings/prtg-ip-excludes', { ip: item.ip, note: null, expectedScopeRevision: scopeRevision }, { silent: true });
+                const res = await api.put('/api/admin/settings/prtg-ip-excludes', { ip: item.ip, note: null, expectedScopeRevision: seenRevision }, { silent: true });
                 toast('已排除此 IP', 'success');
                 notifyRemapWarning(res);
                 await refreshMirrorViews();
             } catch (error) {
-                await reportMappingFailure(error, '排除失敗');
+                await reportMappingFailure(error, '排除失敗', seenRevision);
             }
         });
     }
@@ -1879,17 +1890,18 @@ function renderIpExcludes(items) {
                     removeBtn.classList.add('text-nowrap');
                     removeBtn.addEventListener('click', async () => {
                         if (!requireScopeRevision()) return;
+                        const seenRevision = scopeRevision;   // 確認框開著時版本可能更新
                         const confirmed = await confirmAction({
                             message: `確定要移除 IP ${item.ip} 的排除設定嗎？移除後此 IP 會恢復自動對應。`
                         });
                         if (!confirmed) return;
                         try {
-                            const res = await api.delete(`/api/admin/settings/prtg-ip-excludes/${encodeURIComponent(item.ip)}?expectedScopeRevision=${scopeRevision}`, { silent: true });
+                            const res = await api.delete(`/api/admin/settings/prtg-ip-excludes/${encodeURIComponent(item.ip)}?expectedScopeRevision=${seenRevision}`, { silent: true });
                             toast('已移除 IP 排除設定', 'success');
                             notifyRemapWarning(res);
                             await refreshMirrorViews();
                         } catch (error) {
-                            await reportMappingFailure(error, '移除失敗');
+                            await reportMappingFailure(error, '移除失敗', seenRevision);
                         }
                     });
                     return removeBtn;
@@ -1938,18 +1950,19 @@ function renderManualMaps(items) {
                     removeBtn.classList.add('text-nowrap');
                     removeBtn.addEventListener('click', async () => {
                         if (!requireScopeRevision()) return;
+                        const seenRevision = scopeRevision;   // 確認框開著時版本可能更新
                         const confirmed = await confirmAction({
                             message: `PRTG device ${item.deviceObjid} 目前對到 ${item.hostName || `Host ID: ${item.hostId}`}（人工指定）。` +
                                 '確定要移除這個人工主機對應嗎？移除後此 device 會回到自動 IP 對應判定。'
                         });
                         if (!confirmed) return;
                         try {
-                            const res = await api.delete(`/api/admin/settings/prtg-manual-map/${item.deviceObjid}?expectedScopeRevision=${scopeRevision}`, { silent: true });
+                            const res = await api.delete(`/api/admin/settings/prtg-manual-map/${item.deviceObjid}?expectedScopeRevision=${seenRevision}`, { silent: true });
                             toast('已移除人工對應', 'success');
                             notifyRemapWarning(res);
                             await refreshMirrorViews();
                         } catch (error) {
-                            await reportMappingFailure(error, '移除失敗');
+                            await reportMappingFailure(error, '移除失敗', seenRevision);
                         }
                     });
                     return removeBtn;
@@ -1964,7 +1977,7 @@ function renderManualMaps(items) {
 let assignModal = null;
 let assignHostWidget = null; // 無候選主機時的搜尋式主機下拉（有候選主機時為 null，走固定的候選 select）
 let currentAssignItem = null;
-let currentAssignRevision = null;   // 視窗打開當時的對應版本，理由同 hostAssignRevision
+let currentAssignRevision = null;   // 視窗打開當時衝突清單的版本
 let currentFixedHostId = null;
 
 async function openAssignModal(item) {
@@ -1975,7 +1988,7 @@ async function openAssignModal(item) {
     }
 
     currentAssignItem = item;
-    currentAssignRevision = scopeRevision;
+    currentAssignRevision = conflictsRevision;
     currentFixedHostId = null;
 
     const titleEl = document.getElementById('prtg-assign-modal-title');
@@ -2233,7 +2246,7 @@ function bindAssignForm() {
         const assignElement = document.getElementById('prtg-assign-modal');
         const restore = withBusy(submitBtn, '指派中', assignElement);
         const sameOpening = holdOpening(assignElement);
-        const seenRevision = currentAssignRevision ?? scopeRevision;
+        const seenRevision = currentAssignRevision;
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
                 expectedScopeRevision: seenRevision,
@@ -2314,7 +2327,7 @@ function bindConflictBatchControls() {
                 return;
             }
             if (!requireScopeRevision()) return;
-            const seenRevision = scopeRevision;   // 確認框開著時版本可能更新
+            const seenRevision = conflictsRevision;
             const targetHostId = Number(hostIdVal);
             const selectedHostText = hostSelect.options[hostSelect.selectedIndex]?.textContent || `主機 #${targetHostId}`;
 
@@ -3154,8 +3167,7 @@ async function refreshStructureSyncStatus(options) {
         } else if (structureSyncTimer) {
             structureSyncTimer.stop();
             structureSyncTimer = null;
-            // 版本與清單一起換：只更新版本的話，照舊清單指派會蓋掉別人剛做的指派
-            await refreshMirrorViews({ preserveSelection: true });
+            await refreshPrtgMirror();
         }
     } catch {
         setupState.sync = null;

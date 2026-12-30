@@ -49,8 +49,7 @@ function makeArchiveHarness({ confirm = true, postFails = false } = {}) {
         confirmAction: async options => { log.confirms.push(options); return confirm; },
         api: { post: async (url, body) => { log.posts.push([url, body]); if (postFails) throw new Error('409'); return { rows: 3 }; } },
         toast: (message, kind) => log.toasts.push([message, kind]),
-        // 版本與衝突清單要一起換，批次勾選留著
-        refreshMirrorViews: options => { assert.deepEqual(options, { preserveSelection: true }); log.refreshes += 1; },
+        refreshPrtgMirror: () => { log.refreshes += 1; },
         loadSnapshotDiagnostics: () => { log.diagnostics += 1; }
     };
     const body = ['canShowSnapshotArchive', 'snapshotArchiveConfirmMessage', 'renderSnapshotArchive'].map(n => extractFunction(`function ${n}(`)).join('\n');

@@ -63,7 +63,7 @@ const shared = e => {
         `${source}\nreturn { currentAssignmentText, reassignmentWarning, confirmReassignment };`)(e.confirmAction);
 };
 
-/** 把頁面的函式連同共用的失敗處理一起組起來；scopeRevision 由重讀改成伺服器目前的版本 */
+/** 把頁面的函式連同共用的失敗處理一起組起來；重讀後兩個版本都換成伺服器目前的，syncDone 只換頁面的（背景同步結束、按重試） */
 function build(e, names, stubs, prefix = '') {
     const all = {
         ...shared(e), e, api: e.api, toast: e.toast, confirmAction: e.confirmAction, withBusy: () => () => { },
@@ -74,8 +74,8 @@ function build(e, names, stubs, prefix = '') {
     };
     const all_names = ['recoverFromStaleMapping', 'showStaleNote', 'reportMappingFailure', ...names];
     return new Function(...Object.keys(all),
-        `let scopeRevision = 1;\nconst refreshMirrorViews = async () => { e.refreshes++; scopeRevision = e.revision; };\n` +
-        `${staleText}\n${prefix}\n${all_names.map(slice).join('\n')}\nreturn { ${names.join(', ')}, syncDone: () => { scopeRevision = e.revision; } };`)(...Object.values(all));
+        `let scopeRevision = 1, conflictsRevision = 1;\nconst refreshMirrorViews = async () => { e.refreshes++; scopeRevision = conflictsRevision = e.revision; };\n` +
+        `${staleText}\n${prefix}\n${all_names.map(slice).join('\n')}\nreturn { ${names.join(', ')}, syncDone: () => { scopeRevision = e.revision; }, listRevision: () => conflictsRevision };`)(...Object.values(all));
 }
 
 const current = (source, hostId = null, hostName = null, sharedHostCount = 0) => ({ source, hostId, hostName, sharedHostCount });
@@ -127,8 +127,8 @@ function singleAssign(e, item) {
     return Object.assign(submit, { open: () => page.openAssignModal(item), syncDone: page.syncDone });
 }
 
-/** 批次指派；confirming：確認框開著時發生的事 */
-async function batchAssign(e, items) {
+/** 批次指派；before：按下去之前發生的事 */
+async function batchAssign(e, items, before = () => { }) {
     const button = e.element('prtg-conflict-batch-submit', 'button');
     e.element('prtg-conflict-batch-note', 'input', { value: '' });
     e.element('prtg-conflict-batch-host', 'select').replaceWith = () => { };
@@ -139,6 +139,7 @@ async function batchAssign(e, items) {
     });
     e.syncDone = page.syncDone;
     page.bindConflictBatchControls();
+    before();
     await button.listeners.click[0]();
     await settle();
 }
@@ -146,12 +147,25 @@ async function batchAssign(e, items) {
 async function removeManualMap(e) {
     e.element('prtg-mirror-manual-maps-table');
     let remove;
-    build(e, ['renderManualMaps'], {
+    const page = build(e, ['renderManualMaps'], {
         statusBadge: () => e.dom.newElement('span'),
         makeButton: text => (remove = e.button(text)),
         renderTable: (_c, { columns, rows }) => rows.forEach(r => columns.forEach(c => c.render(r)))
-    }).renderManualMaps([{ deviceObjid: 1, hostId: 5, hostName: 'SRV-A' }]);
+    });
+    e.syncDone = page.syncDone;
+    page.renderManualMaps([{ deviceObjid: 1, hostId: 5, hostName: 'SRV-A' }]);
     await remove.listeners.click[0]();
+    await settle();
+}
+
+/** 衝突清單的「排除此 IP」；before：按下去之前發生的事 */
+async function excludeIp(e, before = () => { }) {
+    const made = [];
+    const page = build(e, ['mirrorAssignExcludeActions'], { openAssignModal: () => { }, makeButton: text => (made.push(e.button(text)), made.at(-1)) });
+    e.syncDone = page.syncDone;
+    page.mirrorAssignExcludeActions({ deviceObjid: 1, ip: '10.0.0.1' });
+    before();
+    await made[1].listeners.click[0]();
     await settle();
 }
 
@@ -220,7 +234,7 @@ const cases = {
         const items = [device(1, current('none'))];
         const page = build(e, ['refreshConflicts'], {
             api: { get: async () => ({ items, total: 1, page: 1, pageSize: 20, nameMatched: ['N'] }) },
-            conflictSeqGuard: guards.createSeqGuard(), currentConflictItems: [], selectedConflictDeviceObjids: new Set(),
+            conflictsGuard: guards.createSeqGuard(), currentConflictItems: [], selectedConflictDeviceObjids: new Set(),
             renderConflicts: () => { }, renderConflictsLoading: () => { }, renderConflictPagination: () => { },
             conflictPageSize: 20, renderConflictsError: message => { throw new Error(message); },
             clearConflictSelection: () => { }, conflictPage: 1
@@ -353,11 +367,76 @@ const cases = {
         await submit();
         assert.equal(single.writes[1].body.expectedScopeRevision, 2);
     },
-    // 批次：確認框開著時背景同步更新了版本，送的仍是確認當時看到的那一個
-    async batchSendsTheRevisionSeenBeforeConfirming() {
-        const e = env({ confirm: () => { e.revision = 2; e.syncDone(); return true; } });
-        await batchAssign(e, [device(1, current('none'))]);
-        assert.equal(e.writes[0].body.expectedScopeRevision, 1);
+    // 頁面的版本先換新（背景同步結束、按「重試」）、衝突清單還是舊的：清單上的動作送清單自己的版本，才會被擋下
+    async conflictListActionsSendTheListRevision() {
+        const items = [device(1, current('none'))];
+        const changed = e => () => { e.revision = 2; e.syncDone(); };
+        const batch = env({ fail: () => '已被修改' });
+        await batchAssign(batch, items, changed(batch));
+        const exclude = env({ fail: () => '已被修改' });
+        await excludeIp(exclude, changed(exclude));
+        for (const e of [batch, exclude]) {
+            assert.equal(e.writes[0].body.expectedScopeRevision, 1);
+            assert.match(e.toasts[0].message, /已經換成最新的/, '被擋時沒有說明是別人改過');
+        }
+        const item = { ...items[0], hostName: 'SRV-A', candidateHosts: [{ hostId: 9, hostName: 'TARGET' }] };
+        const single = env();
+        const submit = singleAssign(single, item);
+        changed(Object.assign(single, { syncDone: submit.syncDone }))();
+        await submit.open();
+        single.dom.byId.get('prtg-assign-host').value = '9';
+        await submit();
+        assert.equal(single.writes[0].body.expectedScopeRevision, 1);
+    },
+    // 移除人工對應的確認框開著時版本換新：送按下當時的那一個
+    async removalSendsTheRevisionSeenBeforeConfirming() {
+        const e = env({ confirm: () => { e.revision = 2; e.syncDone(); return true; }, fail: () => '已被修改' });
+        await removeManualMap(e);
+        assert.match(e.writes[0].url, /expectedScopeRevision=1$/);
+        assert.match(e.toasts[0].message, /已經換成最新的/);
+    },
+    // 清單的版本在讀清單之前問；讀失敗就留著舊的；晚到的舊頁不蓋掉新頁
+    async conflictListRemembersTheRevisionItWasReadWith() {
+        const e = env();
+        const calls = [];
+        const drawn = [];
+        const waiting = {};
+        let failList = false;
+        const page = build(e, ['refreshConflicts'], {
+            api: {
+                get: async url => {
+                    if (url.endsWith('/prtg-scope-revision')) { calls.push('revision'); return e.revision; }
+                    const n = Number(/&page=(\d+)/.exec(url)[1]);
+                    calls.push(`page${n}`);
+                    if (failList) throw new Error('500');
+                    if (waiting[n]) await waiting[n];
+                    return { items: [device(n, current('none'))], total: 60 };
+                }
+            },
+            conflictsGuard: guards.createSeqGuard(), currentConflictItems: [], selectedConflictDeviceObjids: new Set(),
+            renderConflicts: items => drawn.push(items[0].objid), renderConflictsLoading: () => { }, renderConflictPagination: () => { },
+            conflictPageSize: 20, renderConflictsError: () => drawn.push('error'), clearConflictSelection: () => { }
+        });
+        e.revision = 5;
+        await page.refreshConflicts(1);
+        assert.deepEqual(calls, ['revision', 'page1']);
+        assert.equal(page.listRevision(), 5);
+
+        e.revision = 6;
+        failList = true;
+        await page.refreshConflicts(1);
+        assert.equal(page.listRevision(), 5, '清單沒換，版本不能換');
+        failList = false;
+
+        let release;
+        waiting[1] = new Promise(r => { release = r; });
+        const slow = page.refreshConflicts(1);
+        await settle();
+        await page.refreshConflicts(3);
+        release();
+        await slow;
+        assert.deepEqual(drawn, [1, 'error', 3], '晚到的第 1 頁蓋掉了第 3 頁');
+        assert.equal(page.listRevision(), 6);
     },
     // 自己剛送出一筆、頁面的版本還沒跟上時就搜尋下一台：搜尋前先問一次版本，不會被自己擋下
     async searchAsksForTheLatestRevisionFirst() {
@@ -375,18 +454,6 @@ const cases = {
         second.pick();
         await second.submit();
         assert.equal(offline.writes[0].body.expectedScopeRevision, 1);
-    },
-    // 背景同步結束：版本與衝突清單一起換，批次勾選留著；只換版本的話，照舊清單指派會蓋掉別人的
-    async syncEndReloadsConflictsWithTheRevision() {
-        const calls = [];
-        let stopped = 0;
-        const run = new Function('api', 'renderStructureSyncStatus', 'pollWhile', 'refreshMirrorViews', 'refreshPrtgMirror', 'setupState', 'renderSetupSummary', 'timer',
-            `let structureSyncTimer = timer;\n${slice('refreshStructureSyncStatus')}\nreturn refreshStructureSyncStatus;`)(
-            { get: async () => ({ isRunning: false }) }, () => { }, () => { throw new Error('不該再輪詢'); },
-            async options => { calls.push(options); }, () => { throw new Error('只更新版本、沒有重讀清單'); }, {}, () => { }, { stop: () => stopped++ });
-        await run({ background: true });
-        assert.deepEqual(calls, [{ preserveSelection: true }]);
-        assert.equal(stopped, 1);
     },
     async otherConflictReasonsStayOrdinaryFailures() {
         // 清除作業執行中同樣回 409，版本沒變就照一般失敗

@@ -344,7 +344,9 @@ const cases = {
     async previewNothingToDispatchShowsMessageWithoutConfirm() {
         const preview = { createOrders: 0, mergeOrders: 0, hosts: 0, perHandler: [], unassigned: [], nothingToDispatch: true, message: '沒有需要派的項目（可能剛由其他人派出）' };
         const e = env({ preview });
+        for (const tab of ['active', 'load', 'muted']) e.loadedTabs.add(tab);
         await e.runDispatch(null);
+        assert.deepEqual([...e.loadedTabs], ['muted'], '進行中清單與負載看板下次切過去要重讀');
         assert.equal(e.log.confirms.length, 0);
         assert.deepEqual(e.log.posts.map(p => p.url), ['/api/work-orders/auto-dispatch/preview']);
         assert.deepEqual(e.log.toasts, [{ message: '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' }]);
