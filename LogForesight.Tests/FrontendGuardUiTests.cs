@@ -108,6 +108,35 @@ public class FrontendGuardUiTests
         }
     }
 
+    /// <summary>
+    /// 內容要另外查的 onRowExpand 要把查詢的 Promise 交回 renderTable，列才等得到內容、只長高一次。
+    /// 只看箭頭函式不夠：它呼叫的函式最後沒有 return，交出去的一樣是空的。
+    /// </summary>
+    [Fact]
+    public void 內容要另外查的展開列都回傳查詢的Promise()
+    {
+        var sites = new (string File, string[] Returns)[]
+        {
+            ("records.js", [@"onRowExpand: \(group, cell\) => renderIssueOccurrences\(cell, group\)", @"async function renderIssueOccurrences\("]),
+            ("runs.js", [@"return renderDayDetailInto\(hosts, summary\.date\);", @"async function renderDayDetailInto\("]),
+            ("issue-owners.js", [@"return loadMuteActions\(rule, actions\);", @"async function loadMuteActions\("]),
+            ("handler-detail.js", [@"onRowExpand: \(row, cell\) => buildMemberPanel\(row, cell\)", @"return guardLoad\(tableBox, loadMembers\);\s*\}"]),
+            ("host-detail.js", [@"return panel\.setOpen\(true\);", @"return load\(\);"]),
+        };
+        // 不用另外查內容的展開列
+        var local = new[] { @"onRowExpand: \(run, cell\) => cell\.replaceChildren\(renderPhaseTimeline\(run\)\)" };
+
+        var pages = Path.Combine(JsRoot(), "pages");
+        var uses = Directory.GetFiles(pages, "*.js").Sum(f => Regex.Matches(File.ReadAllText(f), @"\bonRowExpand:").Count);
+        Assert.True(uses == sites.Length + local.Length, $"onRowExpand 使用處有 {uses} 個，新增的要列進清單並標明要不要另外查內容");
+        foreach (var (file, returns) in sites)
+        {
+            var js = File.ReadAllText(Path.Combine(pages, file));
+            Assert.All(returns, pattern => Assert.Matches(pattern, js));
+        }
+        Assert.Matches(local[0], File.ReadAllText(Path.Combine(pages, "runs.js")));
+    }
+
     [Fact]
     public void 主機詳情的問題明細展開走onRowExpand與onRowToggle且不再手掛click()
     {
@@ -122,7 +151,8 @@ public class FrontendGuardUiTests
 
         var ui = File.ReadAllText(Path.Combine(JsRoot(), "core", "ui.js"));
         // 使用者操作的展開／收合（點列與全部展開）都經 _lfSetExpanded，每次都通知 onRowToggle
-        Assert.Contains("if (onRowToggle) onRowToggle(row, open, cell);", ui);
+        Assert.Contains("const toggled = notify ? onRowToggle?.(row, open, detailBody) : null;", ui);
+        Assert.Contains("setExpanded(open, { instant, notify: true })", ui);
         Assert.Contains("tr._lfSetExpanded(", ui);
     }
 
@@ -181,9 +211,9 @@ public class FrontendGuardUiTests
     }
 
     [Theory]
-    [InlineData("hosts.js", "optionsReady ? guardLoad(listContainer, search) : guardLoad(listContainer, load)")]
-    [InlineData("audit.js", "guardLoad(document.getElementById('audit-list'), search)")]
-    [InlineData("permission-changes.js", "guardLoad(document.getElementById('perm-list'), load)")]
+    [InlineData("hosts.js", "optionsReady ? guardLoad(LOAD_CONTAINERS, search) : guardLoad(LOAD_CONTAINERS, load)")]
+    [InlineData("audit.js", "guardLoad(loadContainers(), search)")]
+    [InlineData("permission-changes.js", "guardLoad(loadContainers(), load)")]
     public void 篩選換頁重載經過guardLoad(string file, string expected)
     {
         var js = ReadPage(file);

@@ -55,14 +55,22 @@ internal class FakeHostStore : IHostStore
         }
     }
 
+    /// <summary>讀取回複本（同正式 store 的快照）：併發案例要靠它，否則拿舊物件寫回的寫法看起來也是對的</summary>
+    public bool ReadsReturnCopies { get; set; }
+
+    /// <summary>下一次 MutateBatch 進臨界區之前先做的事＝「別人在查詢之後、寫入之前改了資料」，只做一次</summary>
+    public Action<List<WebHost>>? BeforeNextMutate { get; set; }
+
+    private WebHost? Read(WebHost? host) => ReadsReturnCopies ? host?.Copy() : host;
+
     public WebHost? Get(long hostId)
     {
         GetCallCount++;
-        return _hosts.FirstOrDefault(h => h.HostId == hostId);
+        return Read(_hosts.FirstOrDefault(h => h.HostId == hostId));
     }
 
     public WebHost? FindByName(string hostName) =>
-        _hosts.FirstOrDefault(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase));
+        Read(_hosts.FirstOrDefault(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase)));
 
     public WebHost Upsert(WebHost host)
     {
@@ -107,16 +115,6 @@ internal class FakeHostStore : IHostStore
 
         existing.LastReportAt = reportedAt;
         return existing;
-    }
-
-    /// <summary>SetGroups 被呼叫的次數（真實 store 每次都是一次整份 blob 讀改寫）</summary>
-    public int SetGroupsCalls { get; private set; }
-
-    public void SetGroups(long hostId, IEnumerable<long> groupIds)
-    {
-        SetGroupsCalls++;
-        var host = Get(hostId);
-        if (host != null) host.GroupIds = groupIds.Distinct().ToList();
     }
 
     public void SetHighVolume(long hostId, bool isHighVolume)
@@ -195,6 +193,9 @@ internal class FakeHostStore : IHostStore
     public TResult MutateBatch<TResult>(Func<List<WebHost>, TResult> mutation)
     {
         MutateBatchAttempts++;
+        var competing = BeforeNextMutate;
+        BeforeNextMutate = null;
+        competing?.Invoke(_hosts);
         if (ThrowOnMutateBatch) throw new InvalidOperationException("模擬 blob 寫入重試耗盡");
 
         var result = mutation(_hosts);
@@ -315,8 +316,19 @@ internal class FakeUserStore : IUserStore
 
     public WebUser? Get(long userId) => _users.FirstOrDefault(u => u.UserId == userId);
 
-    public WebUser? FindByAccount(string account) =>
-        _users.FirstOrDefault(u => string.Equals(u.Account, account, StringComparison.OrdinalIgnoreCase));
+    /// <summary>下一次查不到帳號之後做的事＝「別人在查詢之後剛建立」，只做一次</summary>
+    public Action? AfterMissedLookup { get; set; }
+
+    public WebUser? FindByAccount(string account)
+    {
+        var found = _users.FirstOrDefault(u => string.Equals(u.Account, account, StringComparison.OrdinalIgnoreCase));
+        if (found == null && AfterMissedLookup is { } competing)
+        {
+            AfterMissedLookup = null;
+            competing();
+        }
+        return found;
+    }
 
     public WebUser Upsert(WebUser user)
     {
@@ -632,7 +644,19 @@ internal class FakeIssueOwnerStore : IIssueOwnerStore
 
     public List<IssueProfile> GetAll() => _rules.ToList();
 
-    public IssueProfile? Get(string source, int eventId) => _rules.FirstOrDefault(r => Matches(r, source, eventId));
+    /// <summary>下一次查不到設定之後做的事＝「別人在查詢之後剛建立」，只做一次</summary>
+    public Action? AfterMissedLookup { get; set; }
+
+    public IssueProfile? Get(string source, int eventId)
+    {
+        var found = _rules.FirstOrDefault(r => Matches(r, source, eventId));
+        if (found == null && AfterMissedLookup is { } competing)
+        {
+            AfterMissedLookup = null;
+            competing();
+        }
+        return found;
+    }
 
     public IssueProfile Upsert(IssueProfile rule)
     {

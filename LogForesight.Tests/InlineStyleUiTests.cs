@@ -44,6 +44,12 @@ public class InlineStyleUiTests
             "--lf-brand-spacing", "--lf-brand-offset",
             "--lf-probe-font-family", "--lf-probe-font-size", "--lf-probe-font-weight", "--lf-probe-font-style"
         },
+        // 圖表切成表格時沿用量到的圖表高度
+        ["core/charts.js"] = new[] { "--lf-chart-table-height" },
+        // 右側面板欄寬過程中，內容固定成量到的展開寬度
+        ["core/side-rail.js"] = new[] { "--lf-side-width" },
+        // 展開與收合過程量出來的高度
+        ["core/motion.js"] = new[] { "--lf-reveal-cap", "--lf-resize-from", "--lf-resize-to" },
         // 圖例色塊顏色、甜甜圈中央文字依容器短邊縮放的字級
         // 載入骨架列的隨機寬度、忙碌中按鈕維持的原寬度
         ["core/ui.js"] = new[] { "--lf-progress", "--lf-skeleton-width", "--lf-busy-width" },
@@ -51,8 +57,10 @@ public class InlineStyleUiTests
         ["core/layout.js"] = new[] { "--lf-progress" },
         // 問題密度條寬度（issueDensityCell）
         ["core/format.js"] = new[] { "--lf-progress" },
-        // 螢幕鍵盤彈出時全螢幕面板看得到的高度與位移
-        ["core/ai-assistant.js"] = new[] { "--lf-ai-viewport", "--lf-ai-offset" },
+        // 螢幕鍵盤彈出時全螢幕面板看得到的高度與位移、輸入框跟著內容的高度
+        ["core/ai-assistant.js"] = new[] { "--lf-ai-viewport", "--lf-ai-offset", "--lf-ai-input-height" },
+        // 回覆後就地重畫時，撐住展開列原本的高度
+        ["pages/handler-detail.js"] = new[] { "--lf-held-height" },
         // 類別卡色點
         ["pages/dashboard.js"] = new[] { "--lf-swatch" },
         // 時間軸格子的風險色、圖例色塊

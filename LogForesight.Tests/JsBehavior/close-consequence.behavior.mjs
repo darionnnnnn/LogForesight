@@ -11,7 +11,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton, motion } from './load-elements.mjs';
-import { loadReplyModule, openReply } from './load-reply-modal.mjs';
+import { loadReplyModule, openReply, fire } from './load-reply-modal.mjs';
+import { sendingGuard, apiError } from './sending-guard.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -56,10 +57,13 @@ function makeEnv() {
     const { statusNote } = loadElements(dom);
     const button = loadButton(dom);
     const shown = [];
-    const showDetailModal = ({ title, body, actions = [] }) => { shown.push({ title, body, actions }); return { close() { }, element: null }; };
+    const element = { dataset: {} };
+    const closed = { count: 0 };
+    const showDetailModal = ({ title, body, actions = [] }) => { shown.push({ title, body, actions }); return { close() { closed.count++; }, element }; };
     const posts = [];
     const toasts = [];
-    return { dom, statusNote, button, shown, showDetailModal, posts, toasts };
+    const guard = sendingGuard((m, t, delay) => toasts.push({ m, t, delay }));
+    return { dom, statusNote, button, shown, showDetailModal, posts, toasts, element, closed, guard };
 }
 
 const all = node => { const out = []; const walk = n => { out.push(n); n.children.forEach(walk); }; walk(node); return out; };
@@ -68,7 +72,45 @@ const hidden = n => n.classList.contains('d-none');
 const textOf = node => node.textContent;
 const notes = root => all(root).filter(n => n.classList?.contains('lf-status-note'));
 
+function buildMuteModal(settings, gate) {
+    const env = makeEnv();
+    const source = read('pages', 'issue-mute-modal.js');
+    const fn = [
+        extractLine(source, 'export const MUTE_UNKNOWN_TEXT = ').replace(/^export /, ''),
+        extract(source, 'function muteEndDate('), extract(source, 'function muteRangeText('), extract(source, 'function dateOnly('), extract(source, 'async function loadActiveOrders('),
+        extract(source, 'async function loadCurrentMute('), extract(source, 'async function buildIssueMuteModal('),
+        extractLine(source, 'export const openIssueMuteModal = ').replace(/^export /, '')
+    ].join('\n');
+    const api = { get: async url => (url === '/api/admin/issue-owners' ? [] : { total: 1, items: [{ counts: { active: 2 } }] }), put: async (url, body, options) => { env.posts.push({ url, body, options }); return env.send ? env.send() : {}; } };
+    const user = { capabilities: ['Assign', 'Handle'] };
+    const run = new Function('api', 'getCurrentUser', 'hasCapability', 'getDisplaySettings', 'button', 'statusNote', 'showDetailModal', 'toast', 'withBusy',
+        'formatDateTime', 'toLocalDateString', 'mailNotifyText', 'exclusive', 'DURATION_OPTIONS', 'MIN_DAYS', 'MAX_DAYS', 'DEFAULT_CUSTOM_DAYS', 'reveal', 'holdOpening', 'reportSaveFailure',
+        `${fn}\nreturn openIssueMuteModal;`)(
+        api, async () => user, () => true,
+        async () => { if (gate) await gate.promise; return settings; },
+        env.button, env.statusNote, env.showDetailModal, (...args) => env.toast?.(...args), () => () => { },
+        v => String(v), () => '2026-01-01', mailNotifyText, exclusive,
+        [{ label: '1 天', days: 1 }, { label: '1 週', days: 7 }, { label: '自訂', days: null }], 1, 365, 30, motion.reveal,
+        env.guard.holdOpening, env.guard.reportSaveFailure);
+    return { env, run };
+}
+
+/** 送出後由案例決定何時失敗 */
+function rejectable() {
+    let reject;
+    const promise = new Promise((_, r) => { reject = r; });
+    return { promise, reject };
+}
+function assertNamedFailure(env, name) {
+    assert.equal(env.posts.at(-1).options?.silent, true, '否則同一次失敗跳兩則');
+    assert.equal(env.closed.count, 0, '使用者已經關掉，不能再關一次');
+    const toast = env.toasts.at(-1);
+    assert.ok(toast?.m.includes(name) && toast.m.includes('伺服器忙碌'), JSON.stringify(env.toasts));
+    assert.equal(toast.delay, 0);
+}
+
 // ── 代為結案對話框 ───────────────────────────────────────────────
+const realWithBusy = new Function(`${extract(read('core', 'ui.js'), 'export function withBusy(').replace(/^export /, '')}\nreturn withBusy;`)();
 const scopeCountText = new Function(`${extract(read('core', 'format.js'), 'export function scopeCountText(').replace(/^export /, '')}\nreturn scopeCountText;`)();
 function loadAdminClose(env, { settings, currentDetail, getDisplaySettings, selectedCaseIds }) {
     const source = read('pages', 'work-order-detail.js');
@@ -78,14 +120,15 @@ function loadAdminClose(env, { settings, currentDetail, getDisplaySettings, sele
     // 範圍選項的組法在 work-order-reference.js（production 版）；勾選的案件由呼叫端以 selectedCaseIds（Map）帶入
     const reference = read('pages', 'work-order-reference.js');
     const scopeFns = `${extract(reference, 'export function adminCloseScopeOptions(').replace(/^export /, '')}\n${extract(reference, 'export function defaultAdminCloseScope(').replace(/^export /, '')}`;
-    const api = { post: async (url, payload) => { env.posts.push({ url, payload }); return { closedCases: 1 }; } };
+    const api = { post: async (url, payload, options) => { env.posts.push({ url, payload, options }); return env.send ? env.send() : { closedCases: 1 }; } };
     return new Function('button', 'statusNote', 'statusesWhere', 'isNoFixClosure', 'showDetailModal', 'api', 'toast', 'withBusy',
-        'currentDetail', 'workOrderId', 'reloadAll', 'getDisplaySettings', 'mailNotifyText', 'exclusive', 'selectedCaseIds', 'scopeCountText', 'distinctHosts',
+        'currentDetail', 'workOrderId', 'reloadAll', 'getDisplaySettings', 'mailNotifyText', 'exclusive', 'selectedCaseIds', 'scopeCountText', 'distinctHosts', 'holdOpening', 'reportSaveFailure',
         `${scopeFns}\n${blockTargetText}\n${fn}\n${wiring}\nreturn openAdminCloseModal;`)(
         env.button, env.statusNote, catalog.statusesWhere, catalog.isNoFixClosure, env.showDetailModal, api,
-        (m, t) => env.toasts.push({ m, t }), () => () => { }, currentDetail, 7, async () => { },
+        (m, t) => env.toasts.push({ m, t }), realWithBusy, currentDetail, 7, async () => { },
         getDisplaySettings ?? (async () => settings), mailNotifyText, exclusive, selectedCaseIds ?? new Map(), scopeCountText,
-        members => new Set(members.map(m => m?.hostName)).size);
+        members => new Set(members.map(m => m?.hostName)).size,
+        env.guard.holdOpening, env.guard.reportSaveFailure);
 }
 
 async function openAdminClose(activeCount = 3, onDisabled = 0, { mail = true, issueSource = 'Security', settings, escalatedCaseIds, selectedCaseIds } = {}) {
@@ -461,28 +504,8 @@ const cases = {
     },
     // 靜音對話框：代為結案附註的三態，以及設定請求回來前重複觸發只開一個
     async muteModalNotifyTextThreeStatesAndRepeatTrigger() {
-        const build = (settings, gate) => {
-            const env = makeEnv();
-            const source = read('pages', 'issue-mute-modal.js');
-            const fn = [
-                extract(source, 'function muteEndDate('), extract(source, 'function muteRangeText('), extract(source, 'function dateOnly('), extract(source, 'async function loadActiveOrders('),
-                extract(source, 'async function loadCurrentMute('), extract(source, 'async function buildIssueMuteModal('),
-                extractLine(source, 'export const openIssueMuteModal = ').replace(/^export /, '')
-            ].join('\n');
-            const api = { get: async url => (url === '/api/admin/issue-owners' ? [] : { total: 1, items: [{ counts: { active: 2 } }] }), put: async () => ({}) };
-            const user = { capabilities: ['Assign', 'Handle'] };
-            const run = new Function('api', 'getCurrentUser', 'hasCapability', 'getDisplaySettings', 'button', 'statusNote', 'showDetailModal', 'toast', 'withBusy',
-                'formatDateTime', 'toLocalDateString', 'mailNotifyText', 'exclusive', 'DURATION_OPTIONS', 'MIN_DAYS', 'MAX_DAYS', 'DEFAULT_CUSTOM_DAYS', 'reveal',
-                `${fn}\nreturn openIssueMuteModal;`)(
-                api, async () => user, () => true,
-                async () => { if (gate) await gate.promise; return settings; },
-                env.button, env.statusNote, env.showDetailModal, () => { }, () => () => { },
-                v => String(v), () => '2026-01-01', mailNotifyText, exclusive,
-                [{ label: '1 天', days: 1 }, { label: '1 週', days: 7 }, { label: '自訂', days: null }], 1, 365, 30, motion.reveal);
-            return { env, run };
-        };
         const noteOf = async settings => {
-            const { env, run } = build(settings);
+            const { env, run } = buildMuteModal(settings);
             await run({ source: 'Security', eventId: 1, issueLabel: 'L' });
             return all(env.shown[0].body).filter(n => n.classList?.contains('form-text')).map(textOf).join('｜');
         };
@@ -490,19 +513,134 @@ const cases = {
         assert.ok((await noteOf({ mailWorkOrdersEnabled: false })).includes('目前未啟用交辦單通知，請自行告知處理人'));
         const unknown = await noteOf({});
         // 原因實際必填：標籤要先講，不是送出後才跳錯誤
-        const labelled = build({});
+        const labelled = buildMuteModal({});
         await labelled.run({ source: 'Security', eventId: 1, issueLabel: 'L' });
         assert.ok(all(labelled.env.shown[0].body).some(n => n.tagName === 'LABEL' && textOf(n) === '原因（必填）'), '靜音原因欄標示必填');
         assert.ok(unknown.includes(NEUTRAL), unknown);
         assert.ok(!unknown.includes('未啟用') && !unknown.includes('下一封'), unknown);
 
         const gate = deferred();
-        const { env, run } = build({ mailWorkOrdersEnabled: true }, gate);
+        const { env, run } = buildMuteModal({ mailWorkOrdersEnabled: true }, gate);
         const a = run({ source: 'Security', eventId: 1, issueLabel: 'L' });
         const b = run({ source: 'Security', eventId: 1, issueLabel: 'L' });
         gate.resolve();
         await Promise.all([a, b]);
         assert.equal(env.shown.length, 1, '等待期間的重複觸發要被忽略');
+    },
+
+    // 送出中按 Esc 直接關（內容已經送出）；關掉後失敗要有不自己消失、寫出哪一筆的通知
+    async adminCloseSendingClosesWithoutAskingAndNamesFailure() {
+        const m = await openAdminClose();
+        const gate = rejectable();
+        m.env.send = () => gate.promise;
+        m.select.value = 'resolved';
+        m.reason.value = '已處理';
+        assert.equal(m.env.guard.escape(m.env.element), true, '對照：還沒送出時關閉要詢問');
+        const sending = fire(m.form, 'submit');
+        assert.equal(m.env.guard.escape(m.env.element), false);
+        gate.reject(apiError('伺服器忙碌。'));
+        await sending;
+        assertNamedFailure(m.env, '交辦單 #7 代為結案');
+    },
+    async muteSendingClosesWithoutAskingAndNamesFailure() {
+        const source = read('pages', 'issue-mute-modal.js');
+        assert.ok(source.includes('holdOpening(modal.element)'));
+        const { env, run } = buildMuteModal({ mailWorkOrdersEnabled: true });
+        await run({ source: 'Security', eventId: 1, issueLabel: '磁碟' });
+        const form = env.shown[0].body.children[0];
+        all(form).find(n => n.tagName === 'TEXTAREA').value = '維護';
+        const gate = rejectable();
+        env.send = () => gate.promise;
+        assert.equal(env.guard.escape(env.element), true, '對照：還沒送出時關閉要詢問');
+        const sending = fire(form, 'submit');
+        assert.equal(env.guard.escape(env.element), false);
+        gate.reject(apiError('伺服器忙碌。'));
+        await sending;
+        assertNamedFailure(env, '磁碟');
+    },
+    async adminCloseSuccessClosesOnce() {
+        const m = await openAdminClose();
+        m.select.value = 'resolved';
+        m.reason.value = '已處理';
+        await m.send();
+        assert.equal(m.env.closed.count, 1);
+    },
+    async muteSuccessClosesOnce() {
+        const { env, run } = buildMuteModal({ mailWorkOrdersEnabled: true });
+        await run({ source: 'Security', eventId: 1, issueLabel: '磁碟' });
+        const form = env.shown[0].body.children[0];
+        all(form).find(n => n.tagName === 'TEXTAREA').value = '維護';
+        await fire(form, 'submit');
+        assert.equal(env.closed.count, 1);
+    },
+    async mutePartialFailureAfterCloseStaysAndNamesIssue() {
+        const { env, run } = buildMuteModal({ mailWorkOrdersEnabled: true });
+        const toasts = [];
+        env.toast = (m, t, delay) => toasts.push({ m, t, delay });
+        await run({ source: 'Security', eventId: 1, issueLabel: '磁碟' });
+        const form = env.shown[0].body.children[0];
+        all(form).find(n => n.tagName === 'TEXTAREA').value = '維護';
+        let resolve;
+        env.send = () => new Promise(r => { resolve = r; });
+        const sending = fire(form, 'submit');
+        env.guard.escape(env.element);
+        resolve({ muteCloseOutcome: { failedWorkOrderId: 12, succeeded: [11], notProcessed: [] } });
+        await sending;
+        assert.ok(toasts.at(-1)?.m.includes('『磁碟』') && toasts.at(-1).m.includes('#12'), JSON.stringify(toasts));
+        assert.equal(toasts.at(-1).delay, 0);
+    },
+    // 送出中改選範圍：按鈕不放開、失敗後寫的是目前範圍、成功訊息講送出的範圍
+    async adminCloseScopeChangeWhileSendingKeepsButtonTruthful() {
+        const open = async () => {
+            const m = await openAdminClose(5, 0, { selectedCaseIds: new Map([[1, { hostName: 'A' }], [2, { hostName: 'B' }]]) });
+            m.pick('resolved');
+            m.write('原因');
+            const radio = byId(m.body, 'wo-close-scope-all');
+            const selectedRadio = byId(m.body, 'wo-close-scope-selected');
+            selectedRadio.checked = true;
+            selectedRadio.dispatch('change');
+            return { ...m, chooseAll() { radio.checked = true; radio.dispatch('change'); } };
+        };
+        const failed = await open();
+        assert.ok(textOf(failed.submit).includes('2 台'), textOf(failed.submit));
+        const gate = rejectable();
+        failed.env.send = () => gate.promise;
+        const sending = fire(failed.form, 'submit');
+        failed.chooseAll();
+        assert.equal(failed.submit.disabled, true, '送出中不能再送一次');
+        assert.ok(textOf(failed.submit).includes('處理中'), textOf(failed.submit));
+        gate.reject(apiError('伺服器忙碌。'));
+        await sending;
+        assert.ok(textOf(failed.submit).includes('代為結案 5 台'), textOf(failed.submit));
+        assert.equal(failed.submit.disabled, false);
+
+        const done = await open();
+        let resolve;
+        done.env.send = () => new Promise(r => { resolve = r; });
+        const ok = fire(done.form, 'submit');
+        done.chooseAll();
+        resolve({ closedCases: 2 });
+        await ok;
+        assert.ok(done.env.toasts.at(-1).m.includes('2 台'), JSON.stringify(done.env.toasts));
+    },
+    // 拆出：送出的是開啟視窗當下勾選的那幾件，清單之後的勾選變動不影響
+    async splitSendsSelectionTakenWhenOpened() {
+        const source = read('pages', 'work-order-detail.js');
+        const start = source.indexOf("memberSplitBtn.addEventListener('click'");
+        const end = source.indexOf("memberReplyBtn.addEventListener('click'");
+        assert.ok(start >= 0 && end > start);
+        const selected = new Map([[1, { hostId: 10 }]]);
+        const posts = [];
+        let click, onSubmit;
+        new Function('memberSplitBtn', 'selectedCaseIds', 'openSelectHandlerModal', 'currentDetail', 'api', 'workOrderId', 'toast', 'selection', 'reloadAll',
+            source.slice(start, end))(
+            { addEventListener: (_, fn) => { click = fn; } }, selected, options => { onSubmit = options.onSubmit; },
+            { handlerId: 1 }, { post: async (url, body) => { posts.push(body); return { movedCases: 1 }; } }, 7,
+            () => { }, { clear: () => selected.clear() }, async () => { });
+        click();
+        selected.clear();
+        await onSubmit(2, () => { });
+        assert.deepEqual(posts[0].caseIds, [1]);
     },
 
     // B5-b：回覆表單的不處理類說明行（結論改成一排按鈕後，以 production 整份模組執行）

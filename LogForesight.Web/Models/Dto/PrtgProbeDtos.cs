@@ -329,6 +329,10 @@ public class PrtgDeviceSearchResultDto
 
     /// <summary>符合條件的超過回傳上限，請縮小條件</summary>
     public bool HasMore { get; set; }
+
+    /// <summary>靠名稱比對對到主機的裝置（指派到那台主機時會停止對應）；沒有時不帶</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PrtgSameIpAssignmentDto>? NameMatched { get; set; }
 }
 
 public class PrtgDeviceSearchItemDto
@@ -337,6 +341,25 @@ public class PrtgDeviceSearchItemDto
     public string? Name { get; set; }
     public string? GroupPath { get; set; }
     public string? Ip { get; set; }
+    public PrtgCurrentAssignmentDto Current { get; set; } = new();
+    public List<PrtgSameIpAssignmentDto> SameIp { get; set; } = new();
+}
+
+/// <summary>裝置目前的主機對應；Source 為 manual／auto／conflict／none</summary>
+public class PrtgCurrentAssignmentDto
+{
+    public string Source { get; set; } = "none";
+    public long? HostId { get; set; }
+    public string? HostName { get; set; }
+    /// <summary>只有 conflict 會填：幾台主機共用這個 IP</summary>
+    public int SharedHostCount { get; set; }
+}
+
+public class PrtgSameIpAssignmentDto
+{
+    public long Objid { get; set; }
+    public string? Name { get; set; }
+    public PrtgCurrentAssignmentDto Current { get; set; } = new();
 }
 
 /// <summary>PRTG 主機對應衝突清單分頁回應</summary>
@@ -347,6 +370,10 @@ public class PrtgHostMapPageDto
     public int Page { get; set; }
     public int PageSize { get; set; }
     public List<PrtgConflictItemDto> Items { get; set; } = new();
+
+    /// <summary>靠名稱比對對到主機的裝置（指派到那台主機時會停止對應）；沒有時不帶</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PrtgSameIpAssignmentDto>? NameMatched { get; set; }
 }
 
 /// <summary>PRTG 主機對應衝突項目</summary>
@@ -360,6 +387,12 @@ public class PrtgConflictItemDto
     public string? Note { get; set; }
     public string MapStatus { get; set; } = string.Empty;
     public string ConflictKind { get; set; } = string.Empty;
+    /// <summary>只有裝置原本有對應時才帶：平常的回應不多欄位</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PrtgCurrentAssignmentDto? Current { get; set; }
+    /// <summary>只有同 IP 有對得到主機的其他裝置時才帶</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PrtgSameIpAssignmentDto>? SameIp { get; set; }
     public List<PrtgConflictDeviceDto> SameIpDevices { get; set; } = new();
     public List<PrtgCandidateHostDto> CandidateHosts { get; set; } = new();
 }

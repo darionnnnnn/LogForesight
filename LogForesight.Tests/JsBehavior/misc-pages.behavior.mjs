@@ -404,14 +404,15 @@ const cases = {
     async reports載入失敗時範圍chip與currentScope不變() {
         const synced = [];
         const api = { get: () => Promise.reject(new Error('boom')) };
-        const inst = build('reports.js', ['async function load(', 'async function loadReport('], `
+        const inst = build('reports.js', ['async function load(', 'async function loadReportOrClear(', 'async function loadReport('], `
             let activePresetDays = null;
             let appliedView = null;
             let currentScope = 'all';
             let requestedScope = 'unresolved';   // 使用者剛點了「未結案」chip
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
-            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01' }) };
+            let currentData = null, currentView = 'overview', aiPage;
+            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} } }) };
             const syncScopeChips = () => synced.push(currentScope);
         `, '{ load, scope: () => currentScope }', {
             api,
@@ -432,7 +433,7 @@ const cases = {
         const synced = [];
         const urls = [];
         const api = { get: async (url) => { urls.push(url); return { handlingScope: 'unresolved', from: 'a', to: 'b' }; } };
-        const inst = build('reports.js', ['async function load(', 'async function loadReport('], `
+        const inst = build('reports.js', ['async function load(', 'async function loadReportOrClear(', 'async function loadReport('], `
             let activePresetDays = null;
             let appliedView = null;
             let currentData = null;
@@ -443,7 +444,7 @@ const cases = {
             const SCOPE_LABEL = { unresolved: '未結案' };
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
-            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', set textContent(v) {} }) };
+            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} }, set textContent(v) {} }) };
             const location = { search: '', pathname: '/reports' };
             const history = { replaceState() {} };
             const updateYoyOptionLabel = () => {};
@@ -480,14 +481,15 @@ const cases = {
     },
     async reports載入失敗後清掉待生效範圍() {
         const api = { get: () => Promise.reject(new Error('boom')) };
-        const inst = build('reports.js', ['async function load(', 'async function loadReport('], `
+        const inst = build('reports.js', ['async function load(', 'async function loadReportOrClear(', 'async function loadReport('], `
             let activePresetDays = null;
             let appliedView = null;
             let currentScope = 'all';
             let requestedScope = 'unresolved';
             const reportGuard = createSeqGuard();
             const views = { overview: { dirty: true } };
-            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01' }) };
+            let currentData = null, currentView = 'overview', aiPage;
+            const document = { getElementById: (id) => ({ value: id === 'report-compare' ? 'prev' : '2026-10-01', classList: { add() {}, remove() {} } }) };
             const syncScopeChips = () => {};
         `, '{ load, requested: () => requestedScope, scope: () => currentScope }', {
             api,
@@ -912,14 +914,14 @@ const cases = {
             return bar;
         };
         const stale = { stale: true, acked: false, lastSuccessAt: 'x', credentialIssue: true, adminContacts: ['甲', '乙'] };
-        const hrefs = (bar) => bar.children.filter((c) => c.tag === 'a').map((c) => c.href);
+        const hrefs = (bar) => bar.children[0].children.filter((c) => c.tag === 'a').map((c) => c.href);
 
         const maintainer = await render({ ...stale, adminContacts: [] }, ['Maintain']);
         assert.deepEqual(hrefs(maintainer), ['/runs', '/admin/netiq', '/admin/prtg#connection', '/admin/health']);
 
         const devMonitor = await render(stale, ['DevMonitor']);
         assert.deepEqual(hrefs(devMonitor), ['/runs'], '進不去的維護頁不給連結');
-        assert(devMonitor.children[0].textContent.includes('請聯絡：甲、乙'), devMonitor.children[0].textContent);
+        assert(devMonitor.children[0].children[0].textContent.includes('請聯絡：甲、乙'), devMonitor.children[0].children[0].textContent);
 
         const noCredential = await render({ ...stale, credentialIssue: false, lastRunStatus: 'failed', adminContacts: [] }, ['Maintain']);
         assert.deepEqual(hrefs(noCredential), ['/runs', '/admin/health']);

@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton } from './load-elements.mjs';
 import { read, extract, all, jsRoot } from './load-reply-modal.mjs';
+import { sendingGuard, apiError } from './sending-guard.mjs';
 
 const triage = await import(pathToFileURL(path.join(jsRoot, 'core', 'hide-triage.js')).href);
 const summaryText = await import(pathToFileURL(path.join(jsRoot, 'core', 'hide-summary.js')).href);
@@ -54,7 +55,249 @@ const EXPECTED = {
 
 const answersOf = key => { const [duration, scope, orders] = key.split('|'); return { duration, scope, orders }; };
 
+/** 整檔載入：拿掉 import，相依由 stubs 提供；回傳匯出的函式與常數 */
+function loadModule(parts, stubs) {
+    const source = read(...parts).replace(/^import[\s\S]*?from '[^']+';$/gm, '');
+    const names = [...source.matchAll(/^export (?:async )?(?:function|const) (\w+)/gm)].map(m => m[1]);
+    return new Function(...Object.keys(stubs), `${source.replace(/^export /gm, '')}\nreturn { ${names.join(', ')} };`)(...Object.values(stubs));
+}
+
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+const shownText = node => node.classList?.contains('d-none') ? ''
+    : (node._text ? node._text : node.children.map(shownText).join(''));
+
+/**
+ * 整支分流面板（含 production 的建立抑制送出）。old＝已經存在的抑制；沒帶對它的建立時間就回 409。
+ */
+async function openPanel({ old = null, mute = null, muteFails = false, put = async () => ({}), orderIds = [] } = {}) {
+    const dom = installDom();
+    const env = { posts: [], toasts: [], modals: 0, confirms: 0, closed: 0 };
+    const api = {
+        get: async url => {
+            if (url.startsWith('/api/work-orders')) return { total: orderIds.length, items: orderIds.map(workOrderId => ({ workOrderId, counts: { active: 1 } })) };
+            if (url === '/api/rules/suppressions') return old ? [old] : [];
+            if (url === '/api/admin/issue-owners') {
+                if (muteFails) throw new Error('查詢失敗');
+                return mute ? [{ sourceName: 'disk', eventId: 153, currentMute: mute }] : [];
+            }
+            return [];
+        },
+        post: async (url, body) => {
+            env.posts.push({ url, body });
+            if (env.fail && url.endsWith('/admin-close')) await env.fail();
+            if (env.hold) await env.hold();
+            if (old && body.replacesCreatedAt !== old.createdAt) throw Object.assign(new Error('衝突'), { status: 409 });
+            return {};
+        },
+        put
+    };
+    const { statusNote, roleText } = loadElements(dom);
+    const button = loadButton(dom);
+    const toast = (message, type, delay) => env.toasts.push({ message, type, delay });
+    env.guard = sendingGuard(toast);
+    env.element = { dataset: {} };
+    const confirmAction = async () => { env.confirms++; return true; };
+    const format = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')).href);
+    const guards = await import(pathToFileURL(path.join(jsRoot, 'core', 'async-guards.js')).href);
+    const base = {
+        api, getCurrentUser: async () => ({}), hasCapability: () => true, toast, button, statusNote, roleText,
+        withBusy: new Function(`${extract(read('core', 'ui.js'), 'export function withBusy(')}\nreturn withBusy;`)(),
+        holdOpening: env.guard.holdOpening, reportSaveFailure: env.guard.reportSaveFailure,
+        reveal: (el, show) => el.classList.toggle('d-none', !show),
+        swap: (_frame, change) => change(),
+        formatDateTime: format.formatDateTime, toLocalDateString: format.toLocalDateString
+    };
+    const muteModal = loadModule(['pages', 'issue-mute-modal.js'], {
+        ...base, getDisplaySettings: async () => ({}), showDetailModal: () => ({}), mailNotifyText: () => '', exclusive: guards.exclusive
+    });
+    const suppression = loadModule(['core', 'suppression-post.js'], { api, confirmAction });
+    let body = null, submit = null;
+    const panel = loadModule(['pages', 'hide-triage-panel.js'], {
+        ...base, ...muteModal, ...triage, ...guards, ...suppression, confirmAction,
+        searchableHostSelect: ({ onChange }) => { env.pickHost = onChange; return { element: dom.newElement('div') }; },
+        showDetailModal: options => { env.modals++; body = options.body; submit = options.actions[0]; return { close: () => env.closed++, element: env.element }; }
+    });
+    await panel.openHideTriage({ source: 'disk', eventId: 153, issueLabel: '磁碟', ruleId: 'r1' });
+    await settle();
+    const form = () => body.find(n => n.tagName === 'FORM');
+    return {
+        env,
+        text: () => shownText(body),
+        submitText: () => submit.textContent,
+        click: label => body.find(n => n.tagName === 'BUTTON' && n.textContent === label).click(),
+        days(value) { const select = body.find(n => n.tagName === 'SELECT' && n.listeners.change); select.value = String(value); select.dispatch('change'); },
+        /** 暫時＋單一主機＝抑制 */
+        async chooseHost() { this.click('單一主機'); env.pickHost('SRV-A'); await settle(); },
+        async submit() {
+            const reason = body.find(n => n.tagName === 'TEXTAREA');
+            reason.value ||= '原因';
+            if (!env.reasonTyped) { env.reasonTyped = true; reason.dispatch('input'); }
+            await form().listeners.submit[0]({ preventDefault() { } });
+            await settle();
+        }
+    };
+}
+
+const hostSuppression = {
+    targetType: 'Rule', ruleId: 'r1', scope: 'Host', host: 'SRV-A', isExpired: false,
+    createdAt: '2026-04-01T08:00:00+08:00', summary: '廠商確認，有效到 2027-03-28（王小明 建立）'
+};
+
+const dayFromToday = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    const two = value => String(value).padStart(2, '0');
+    return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+};
+/** 靜音中、還剩含今天 90 天 */
+const mutedFor90Days = () => ({ to: `${dayFromToday(89)}T00:00:00`, reason: 'r', byAccount: 'a' });
+
+/** 讓下一次送出停在半路，由案例決定何時回來 */
+function held(panel) {
+    const gate = {};
+    const promise = new Promise((resolve, reject) => Object.assign(gate, { resolve, reject }));
+    panel.env.hold = () => { panel.env.hold = null; return promise; };
+    return gate;
+}
+
 const cases = {
+    // 面板預設 7 天：比目前短，要寫出目前到哪一天、套用後提早到哪一天，改天數跟著更新
+    async panelShorterMuteSaysItEndsEarlier() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        assert.ok(panel.text().includes(`目前已靜音到 ${dayFromToday(89)}`), panel.text());
+        assert.ok(panel.text().includes(`套用後會提早到 ${dayFromToday(6)} 結束`), panel.text());
+        panel.days(1);
+        assert.ok(panel.text().includes(`套用後會提早到 ${dayFromToday(0)} 結束`), panel.text());
+    },
+    async panelSameEndDateOnlySaysCurrentMute() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        panel.days(90);
+        assert.ok(panel.text().includes(`目前已靜音到 ${dayFromToday(89)}`), panel.text());
+        assert.ok(!panel.text().includes('提早到'), panel.text());
+    },
+    async panelLongerMuteOnlySaysCurrentMute() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        panel.days(180);
+        assert.ok(panel.text().includes(`目前已靜音到 ${dayFromToday(89)}`), panel.text());
+        assert.ok(!panel.text().includes('提早到'), panel.text());
+    },
+    // 只有暫時＋全站是靜音
+    async panelMuteNoteHidesForPermanentOrSingleHost() {
+        const panel = await openPanel({ mute: mutedFor90Days() });
+        for (const [away, back] of [['長期', '暫時'], ['單一主機', '全站']]) {
+            panel.click(away);
+            assert.ok(!panel.text().includes('目前已靜音到'), away);
+            panel.click(back);
+            assert.ok(panel.text().includes('目前已靜音到'), back);
+        }
+    },
+    async panelMuteQueryFailureWarns() {
+        const panel = await openPanel({ muteFails: true });
+        assert.ok(panel.text().includes('無法確認目前是否已靜音；若已靜音，送出後會以這次的期間取代。'), panel.text());
+    },
+
+    // 被擋後就地寫出舊筆，按鈕變「取代」，再按一次才取代；不疊第二個視窗
+    async panelShowsExistingSuppressionAndReplacesOnSecondPress() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        await panel.submit();
+        assert.ok(panel.text().includes(hostSuppression.summary), panel.text());
+        assert.equal(panel.submitText(), '取代');
+        assert.deepEqual(panel.env.toasts, []);
+        assert.equal(panel.env.closed, 0);
+        assert.equal(panel.env.posts.length, 1);
+        await panel.submit();
+        assert.equal(panel.env.posts.at(-1).body.replacesCreatedAt, hostSuppression.createdAt);
+        assert.equal(panel.env.closed, 1);
+        assert.match(panel.env.toasts.at(-1).message, /不再顯示/);
+        assert.deepEqual([panel.env.modals, panel.env.confirms], [1, 0]);
+    },
+
+    async panelChangedAnswerGoesBackToApply() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        await panel.submit();
+        panel.days(30);
+        assert.equal(panel.submitText(), '套用');
+        assert.ok(!panel.text().includes(hostSuppression.summary), panel.text());
+        await panel.submit();
+        assert.equal(panel.env.posts.at(-1).body.replacesCreatedAt, undefined, '改過答案就不能直接取代');
+        assert.equal(panel.submitText(), '取代');
+    },
+
+    async panelConflictAfterAnswerChangedSaysNotApplied() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        const gate = held(panel);
+        const sending = panel.submit();
+        panel.days(30);
+        gate.resolve();
+        await sending;
+        assert.equal(panel.submitText(), '套用');
+        assert.equal(panel.env.closed, 0);
+        const message = panel.env.toasts.at(-1)?.message ?? '';
+        assert.ok(message.includes('沒有套用') && message.includes(hostSuppression.summary), JSON.stringify(panel.env.toasts));
+    },
+
+    async panelFailedReplaceAfterAnswerChangedShowsApply() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        await panel.submit();
+        const gate = held(panel);
+        const sending = panel.submit();
+        panel.days(30);
+        gate.reject(apiError('伺服器忙碌'));
+        await sending;
+        assert.equal(panel.submitText(), '套用');
+        assert.ok(!panel.text().includes(hostSuppression.summary), panel.text());
+        assert.equal(panel.env.toasts.at(-1).message, '伺服器忙碌');
+    },
+
+    // 送出中按 Esc 直接關；關掉後才知道被舊筆擋下，要有不自己消失的通知
+    async panelConflictAfterCloseSaysNotApplied() {
+        const panel = await openPanel({ old: hostSuppression });
+        await panel.chooseHost();
+        assert.equal(panel.env.guard.escape(panel.env.element), true, '對照：還沒送出時關閉要詢問');
+        const gate = held(panel);
+        const sending = panel.submit();
+        assert.equal(panel.env.guard.escape(panel.env.element), false);
+        gate.resolve();
+        await sending;
+        assert.equal(panel.env.closed, 0);
+        const toast = panel.env.toasts.at(-1);
+        assert.ok(toast?.message.includes('沒有套用') && toast.message.includes(hostSuppression.summary), JSON.stringify(panel.env.toasts));
+        assert.equal(toast.delay, 0);
+    },
+
+    // 預設做法是靜音：單一請求回報部分失敗、視窗已關
+    async panelMutePartialFailureAfterCloseStays() {
+        let resolve;
+        const panel = await openPanel({ put: () => new Promise(r => { resolve = r; }) });
+        const sending = panel.submit();
+        panel.env.guard.escape(panel.env.element);
+        resolve({ muteCloseOutcome: { failedWorkOrderId: 12, succeeded: [11], notProcessed: [] } });
+        await sending;
+        const toast = panel.env.toasts.at(-1);
+        assert.ok(toast?.message.includes('『磁碟』') && toast.message.includes('#12'), JSON.stringify(panel.env.toasts));
+        assert.equal(toast.delay, 0);
+    },
+
+    // 做到一半（結論已寫入、結案失敗）且視窗已關：通知不自己消失
+    async panelSecondStepFailureAfterCloseStays() {
+        let resolve;
+        const panel = await openPanel({ orderIds: [11], put: () => new Promise(r => { resolve = r; }) });
+        panel.env.fail = async () => { throw apiError('伺服器忙碌'); };
+        panel.click('長期');
+        panel.click('代為結案');
+        const sending = panel.submit();
+        panel.env.guard.escape(panel.env.element);
+        resolve({});
+        await sending;
+        const toast = panel.env.toasts.at(-1);
+        assert.ok(toast?.message.includes('第 2 步失敗'), JSON.stringify(panel.env.toasts));
+        assert.equal(toast.delay, 0);
+    },
+
     // 18 格一格不少、不多
     tableHasExactlyEighteenCells() {
         assert.deepEqual(Object.keys(TRIAGE_TABLE).sort(), [...ALL_KEYS].sort());

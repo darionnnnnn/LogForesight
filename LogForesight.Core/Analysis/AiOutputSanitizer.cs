@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -25,6 +26,10 @@ internal static class AiOutputSanitizer
 
     private static readonly Lazy<Func<string, string>> TraditionalConverter =
         new(() => OpenCC.OpenCC.Converter("cn", "twp"));
+
+    // 簡體字判定用的 Big5（代碼頁 950）；直接向 provider 取，不做全站註冊
+    private static readonly Encoding Big5 =
+        CodePagesEncodingProvider.Instance.GetEncoding(950, EncoderFallback.ExceptionFallback, DecoderFallback.ReplacementFallback)!;
 
     /// <summary>
     /// 清洗＋簡轉繁（只轉敘述文字，回顯欄位原樣，見 <see cref="ConvertNarrative"/>）。回 null＝清洗後無有效內容（例如整段皆思考、final 段被截斷）——
@@ -56,9 +61,14 @@ internal static class AiOutputSanitizer
     // 行內程式碼（`...`）：自由文字回覆裡模型慣用它標出帳號、主機名與指令，整段原樣保留
     private static readonly Regex CodeSpan = new(@"`[^`\r\n]+`", RegexOptions.Compiled);
 
+    // 項目符號後面緊接三個反引號的那一段
+    private static readonly Regex ListMarker = new(@"^(?:[-*]|\d+[.)])\s+(?=```)", RegexOptions.Compiled);
+
+    private const string JsonPlaceholder = "{\u0001}";
+
     /// <summary>
-    /// 簡轉繁只作用於敘述文字：JSON 回覆逐欄走訪，字串值轉換，<see cref="VerbatimKeys"/> 下的值（含巢狀）原樣保留；
-    /// 非 JSON 的自由文字整段轉換，但 `行內程式碼` 原樣保留。JSON 前後夾帶的前言／結語視為敘述一併轉換。
+    /// 簡轉繁與 LaTeX 只作用於敘述文字：JSON 回覆逐欄走訪，字串值轉換，<see cref="VerbatimKeys"/> 下的值（含巢狀）原樣保留；
+    /// 簡轉繁逐行判斷，這一行有簡體字（<see cref="IsSimplified"/>）才轉，繁體行整行原樣。非 JSON 的自由文字， `行內程式碼` 與三個反引號包住的指令區塊原樣保留。JSON 前後夾帶的前言／結語視為敘述一併轉換。
     /// 轉換只改字，不產生 JSON 結構字元，所以走訪後重新序列化的結果仍是合法 JSON。
     /// </summary>
     internal static string ConvertNarrative(string cleaned)
@@ -69,11 +79,12 @@ internal static class AiOutputSanitizer
         {
             try
             {
-                var node = JsonNode.Parse(cleaned[start..(end + 1)]);
+                var node = JsonNode.Parse(LatexSymbols.EscapeInJson(cleaned[start..(end + 1)]));
                 if (node != null)
                 {
-                    var converted = ConvertNode(node, verbatim: false);
-                    return ConvertText(cleaned[..start]) + converted.ToJsonString(JsonOut) + ConvertText(cleaned[(end + 1)..]);
+                    // JSON 先換成佔位字再處理前後文：包住它的反引號要當成一對看，分成兩段轉會把收尾那一組認成開頭
+                    var around = ConvertText(cleaned[..start] + JsonPlaceholder + cleaned[(end + 1)..]);
+                    return around.Replace(JsonPlaceholder, ConvertNode(node, verbatim: false).ToJsonString(JsonOut));
                 }
             }
             catch (JsonException)
@@ -104,24 +115,99 @@ internal static class AiOutputSanitizer
                 }
                 return list;
             case JsonValue v when !verbatim && v.TryGetValue<string>(out var text):
-                return JsonValue.Create(TraditionalConverter.Value(text))!;
+                return JsonValue.Create(ConvertText(text))!;
             default:
                 return node.DeepClone();
         }
     }
 
-    private static string ConvertText(string text)
+    /// <summary>只換 LaTeX、不簡轉繁：給已經存下來的舊 AI 文字輸出用（主機排行 CSV）</summary>
+    internal static string ReplaceLatex(string text) => ConvertText(text, toTraditional: false);
+
+    /// <summary>逐行處理：指令區塊與行內代碼原樣；其餘換掉 LaTeX，這一行有簡體字才簡轉繁</summary>
+    internal static string ConvertText(string text, bool toTraditional = true)
     {
         if (text.Length == 0) return text;
-        var sb = new System.Text.StringBuilder();
-        var last = 0;
-        foreach (Match m in CodeSpan.Matches(text))
+        var lines = text.Split('\n');
+        var (inFence, inCodeBlock) = (false, false);
+        for (var i = 0; i < lines.Length; i++)
         {
-            sb.Append(TraditionalConverter.Value(text[last..m.Index])).Append(m.Value);
+            var trimmed = lines[i].TrimStart();
+            // 清單項目的內文直接是三個反引號：同樣是區塊開頭（和前端同一判斷）。區塊裡的行不剝項目符號
+            if (!inFence) trimmed = ListMarker.Replace(trimmed, "");
+            // 同一行後面還有反引號的是行內代碼（整個指令寫在一行），不是區塊的開頭或結尾；和前端同一判斷
+            if (trimmed.StartsWith("```", StringComparison.Ordinal) && !trimmed.TrimStart('`').Contains('`'))
+            {
+                inFence = !inFence;
+                inCodeBlock = inFence && !WrapsReply(trimmed, lines, i);
+                continue;
+            }
+            if (!inCodeBlock) lines[i] = ConvertLine(lines[i], toTraditional);
+        }
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// 模型常用三個反引號把整份 JSON 回覆包起來：那是回覆本身，不是指令區塊。
+    /// 當成指令區塊的話，解析失敗時整份都不轉，簡體字直接出現在畫面上。
+    /// </summary>
+    private static bool WrapsReply(string opening, string[] lines, int fence)
+    {
+        var info = opening[3..].Trim();
+        if (info.Equals("json", StringComparison.OrdinalIgnoreCase)) return true;
+        var first = info.Length > 0 ? info : lines.Skip(fence + 1).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        return first.StartsWith('{') || first.StartsWith('[');
+    }
+
+    private static string ConvertLine(string line, bool toTraditional)
+    {
+        var codes = CodeSpan.Matches(line);
+        // 整段都轉會改掉正確的繁體字（項目→專案、權限→許可權），所以只轉有簡體字的行
+        var simplified = toTraditional && HasSimplified(codes.Count == 0 ? line : CodeSpan.Replace(line, " "));
+
+        string Segment(string s)
+        {
+            s = LatexSymbols.Replace(s);
+            // OpenCC 的兩個過度轉換還原
+            return simplified ? TraditionalConverter.Value(s).Replace("許可權", "權限").Replace("臺", "台") : s;
+        }
+
+        var sb = new StringBuilder();
+        var last = 0;
+        foreach (Match m in codes)
+        {
+            sb.Append(Segment(line[last..m.Index])).Append(m.Value);
             last = m.Index + m.Length;
         }
-        sb.Append(TraditionalConverter.Value(text[last..]));
-        return sb.ToString();
+        return sb.Append(Segment(line[last..])).ToString();
+    }
+
+    /// <summary>
+    /// 一個漢字符合任一項就算簡體，兩項都要求單獨轉換會變成別的字：Big5 沒有這個字；或在 Big5 的次常用字區（C940～F9D5）。
+    /// 常用字區的字（台、后、里…）繁體文章本來就用；轉換不會改的罕用字（人名的堃、𠮷）不能讓整行被當成簡體。符號不看。
+    /// </summary>
+    internal static bool IsSimplified(Rune rune)
+    {
+        if (rune.Value is not (>= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF or >= 0x20000)) return false;
+        var ch = rune.ToString();
+        try
+        {
+            var bytes = Big5.GetBytes(ch);
+            var code = bytes.Length == 2 ? (bytes[0] << 8) | bytes[1] : 0;
+            if (code is < 0xC940 or > 0xF9D5) return false;
+        }
+        catch (EncoderFallbackException)
+        {
+            // Big5 沒有這個字：只看下面的轉換結果
+        }
+        return TraditionalConverter.Value(ch) != ch;
+    }
+
+    private static bool HasSimplified(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+            if (IsSimplified(rune)) return true;
+        return false;
     }
 
     /// <summary>

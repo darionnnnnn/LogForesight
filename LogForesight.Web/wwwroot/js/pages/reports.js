@@ -5,8 +5,8 @@
  * 問題類型（reports-category.js）。處理成效與問題類型延後載入——切過去才打各自的端點；期間條件改變時
  * 只重載目前的視角，其他視角標記為待重載。各視角的載入序號守門與列印補載入在 reports-common.js。
  *
- * 總覽的版面由上而下、由左而右就是閱讀順序：現在要不要擔心（第一排四格）→ 變好還是變壞（前期對比、風險趨勢）
- * → 風險集中在哪（主機排行、問題排行）→ 有沒有人在處理（處理進度）→ 這些數字可不可信（資料完整度）。
+ * 總覽的版面由上而下就是閱讀順序：現在是什麼情況（結論句、三個數字）→ 該注意誰（主機、問題兩份清單）
+ * → 有沒有在變好（走勢）。
  *
  * §8.4 的驗收標準在這頁兌現：**任何一個數字，最多兩次點擊就能看到組成它的風險日清單**。
  * 實作方式是「組出帶篩選條件的網址再導頁」——問題查詢頁已支援 URL 同步，
@@ -14,19 +14,16 @@
  *
  * 結構約定（大螢幕模式與重新整理依賴它）：
  *   - 資料只經 loadReport() 載入（序號守門），載入成功後呼叫 renderAll()；
- *   - 所有圖表的建立集中在 renderCharts()，要重畫整頁只呼叫 renderAll()；
- *   - 工具列（#report-toolbar）、第一排（#report-kpi-area）、圖表區（#report-charts）各自可單獨隱藏。
+ *   - 結論句、清單與圖表的建立集中在 renderCharts()，要重畫整頁只呼叫 renderAll()；
+ *   - 工具列（#report-toolbar）、三個數字（#report-kpi-area）、清單與走勢（#report-charts）各自可單獨隱藏。
  */
 
 import { api as baseApi, getDisplaySettings, clearDisplaySettingsCache } from '../core/api.js';
 import { appUrl, recordsUrl } from '../core/paths.js';
-import { kpiStrip, toast, guardLoad, renderLoading, button, cssVar } from '../core/ui.js';
-import {
-    formatNumber, categoryName, severityName,
-    issueBaselineText, toLocalDateString
-} from '../core/format.js';
+import { kpiStrip, toast, guardLoad, renderLoading, button, cssVar, helpIcon, isRefreshing } from '../core/ui.js';
+import { formatNumber, categoryName, toLocalDateString } from '../core/format.js';
 import * as chartLib from '../core/charts.js';
-import { bindRangeChips, rangeFromDays, rangeProblem } from '../core/date-range.js';
+import { bindRangeChips, rangeFromDays, rangeProblem, setActiveChip } from '../core/date-range.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { aiPlainText } from '../core/markdown-lite.js';
 import { createSeqGuard } from '../core/async-guards.js';
@@ -110,9 +107,31 @@ async function load() {
     }
 
     const kpiContainer = document.getElementById('report-kpi');
-    renderLoading(kpiContainer, 4);
+    // 整個視角都跟著條件變：重查中一起停用
+    renderLoading(kpiContainer, 4, { refresh: true, busy: document.getElementById('view-overview') });
     // loadReport 成功渲染才回傳 true；失敗或被新查詢取代時 chip 不動，維持上一次成功的範圍
-    if (await guardLoad(kpiContainer, loadReport)) syncScopeChips();
+    if (await guardLoad(kpiContainer, loadReportOrClear)) syncScopeChips();
+}
+
+/**
+ * 使用者查詢失敗時，上一次的結論、期間、清單與圖表一起收掉：只換三個數字的位置，主管會照著舊數字講。
+ * 大螢幕自動更新直接呼叫 loadReport，失敗時照舊保留畫面（標頭列另有提示）。
+ */
+async function loadReportOrClear() {
+    try {
+        return await loadReport();
+    } catch (err) {
+        currentData = null;
+        aiPage?.refresh();
+        document.getElementById('view-overview').classList.add('lf-report-view--pending');
+        // 期間文字是三個視角共用的：已切到別的視角時，上面寫的是那個視角的期間
+        if (currentView === 'overview') {
+            for (const id of ['report-period-title', 'report-period-meta', 'wall-period-title', 'wall-period-meta']) {
+                document.getElementById(id).textContent = '';
+            }
+        }
+        throw err;
+    }
 }
 
 const reportGuard = createSeqGuard();   // 連按查詢或切換範圍時，慢的舊回應不得蓋掉新結果
@@ -140,6 +159,8 @@ async function loadReport() {
         if (!reportGuard.isCurrent(seq)) return;
         requestedScope = null;   // 失敗時 chip 與資料都停在上次成功的範圍，不留下沒生效的選擇
         views.overview.dirty = true;   // 畫面上仍是舊條件的資料，切回總覽要再載入
+        // 紙上的標題要跟著這次查的期間：另外兩個視角印出來的就是這一期
+        if (currentView === 'overview') document.getElementById('print-title').textContent = printTitle(from, to);
         throw err;
     }
     // 回應回來時已有更新的查詢就整份丟掉，不得寫入任何頁面狀態
@@ -152,6 +173,8 @@ async function loadReport() {
     currentScope = data.handlingScope || 'all';
     requestedScope = null;
     visibleDayRisk = new Set(displaySettings?.visibleDayRiskLevels ?? ['高', '中', '低']);
+    // 要在重畫前拿掉：清單與圖表依看得到的高度排版
+    document.getElementById('view-overview').classList.remove('lf-report-view--pending');
 
     // 同步 URL（可複製分享）：scope=all 時不留參數，保持網址乾淨
     const params = new URLSearchParams(location.search);
@@ -170,6 +193,22 @@ function printTitle(from, to) {
         (currentScope !== 'all' ? `（總覽：${SCOPE_LABEL[currentScope]}；處理成效與問題類型不套用顯示範圍）` : '');
 }
 
+/** 列印頁首的第二行：紙離開畫面後，要看得出這份報表是什麼時候、用什麼條件產生的 */
+function writePrintMeta() {
+    // 總覽沒載成功時手上可能是上一期的資料，不能拿它的日期充數；還沒查過就不寫這一項
+    const { failed } = views.overview;
+    const data = failed ? null : currentData;
+    const now = new Date();
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const slashed = date => date.replaceAll('-', '/');
+    document.getElementById('print-meta').textContent = [
+        `產製時間 ${slashed(toLocalDateString(now))} ${time}`,
+        (failed || data) && `資料最後更新 ${!data ? '未能載入' : data.coverage?.dataThrough ? slashed(data.coverage.dataThrough) : '無資料'}`,
+        `顯示範圍 ${SCOPE_LABEL[currentScope] ?? '全部'}`,
+        `比較方式 ${(data?.comparisonMode ?? appliedView.compare) === 'yoy' ? '對比去年同期' : '對比前一期'}`
+    ].filter(Boolean).join('　');
+}
+
 /** 依 scope 附加到下鑽 URL 的處理狀態條件——點進去的清單筆數與卡片數字對得上（§5） */
 function scopeDrillParams() {
     if (currentScope === 'unresolved') return '&statuses=open,in_progress';
@@ -179,11 +218,13 @@ function scopeDrillParams() {
 }
 
 /**
- * 重畫整頁的唯一入口（依 currentData）：工具列的條件文字、第一排四格、所有圖表。
+ * 重畫整頁的唯一入口（依 currentData）：工具列的條件文字、三個數字、結論句、清單與圖表。
  * 重新整理或切換大螢幕模式時只呼叫它，不必各自記得要重畫哪些區塊。
  * loaded：這次重繪來自一次成功載入（而非縮放或切換模式），完成後通知大螢幕記下更新時間。
  */
 function renderAll(loaded = false) {
+    // 重查中進出大螢幕、縮放視窗：不把上一期的數字畫回去，那會提早解除停用
+    if (!loaded && isRefreshing(document.getElementById('view-overview'))) return;
     // 大螢幕模式下，首次成功載入之後的重繪（自動更新、視窗縮放）只換數字與圖，不做進場動畫
     chartAnimate = !(wall.isActive() && wall.status().loads > 0);
     renderToolbarSummary();
@@ -260,169 +301,192 @@ function setupMoreFilters() {
     document.getElementById('report-more-slot').replaceWith(filterMore.button);
 }
 
-// ── 第一排四格 ────────────────────────────────────────────────────────────────
+// ── 三個數字 ──────────────────────────────────────────────────────────────────
 
-/**
- * 第一排：高風險日／受影響主機／未結案風險日／資料完整度。
- * 語意色只用在需要注意的狀態（上升、逾期、缺漏、落後），正常狀態一律一般文字色。
- */
+/** 還沒結案（兩倍寬）／高風險／出現過風險的主機 */
 function renderKpi() {
     const container = document.getElementById('report-kpi');
     container.replaceChildren();
 
-    // 兩種超出互斥（後端保證）：全部超出→數字不具參考價值；部分超出→數字偏低
-    const retentionWarning = currentData.comparisonOutOfRetention
-        ? '比較期間的資料已超過保留期，對比數字不具參考價值。'
-        : currentData.comparisonPartiallyOutOfRetention
-            ? '比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低。'
-            : null;
-
-    if (retentionWarning) {
-        const warning = document.createElement('div');
-        warning.className = 'col-12';
-        const msg = document.createElement('div');
-        msg.className = 'small px-3 py-2 rounded lf-callout-warning';
-        msg.textContent = retentionWarning;
-        warning.appendChild(msg);
-        container.appendChild(warning);
-    }
-
     const col = document.createElement('div');
     col.className = 'col-12';
-    // 一屏化：四張卡排同一排，不佔兩排高度（卡不夠寬時才自動換行）
     // 大螢幕上的數字不可點：卡片不帶下鑽網址，kpiStrip 就不會輸出連結
     const cards = buildKpiCards().map(card => (wall.isActive() ? { ...card, url: null } : card));
-    col.appendChild(kpiStrip([{ cards }], { singleRow: true }));
+    const strip = kpiStrip([{ cards }], { singleRow: true });
+    strip.classList.add('lf-report-kpi');
+    col.appendChild(strip);
     container.appendChild(col);
 }
 
-/** 與前期對比的副標；沒有前期資料時回 undefined（kpiStrip 保留空副標列） */
-function compareSub(current, previous) {
-    return (previous !== null && previous !== undefined) ? comparisonBadge(current, previous) : undefined;
+/** 與比較期間的差，能不能比與差多少都由伺服器決定；null 就不寫 */
+function compareSub(delta, unit) {
+    const label = currentData.comparisonLabel;
+    if (delta === null || delta === undefined) return undefined;
+    return delta === 0 ? `和${label}一樣多` : `比${label}${delta > 0 ? '多' : '少'} ${formatNumber(Math.abs(delta))} ${unit}`;
 }
 
+/** 依主機的清單；那個視角不支援處理狀態條件，縮小顯示範圍時改連明細清單 */
+function hostListUrl() {
+    const range = { from: currentData.from, to: currentData.to };
+    return currentScope === 'all'
+        ? recordsUrl({ view: 'host', riskLevels: '高,中', ...range })
+        : recordsUrl({ riskLevels: '高,中', ...range }) + scopeDrillParams();
+}
+
+/**
+ * 「還沒結案」卡的副標：期間總數與高、中各幾筆（中風險被藏起來時只寫高）；顯示範圍是「全部」時再加處理進度。
+ * 縮小範圍時資料已抽掉一部分，不能說成整體，也沒有進度可畫。
+ */
+function handlingSub(handling) {
+    const box = document.createElement('div');
+    box.className = 'lf-report-hand';
+    const sum = field => currentData.trend.reduce((total, point) => total + point[field], 0);
+    const levels = `高風險 ${formatNumber(sum('highRisk'))}${visibleDayRisk.has('中') ? `、中風險 ${formatNumber(sum('mediumRisk'))}` : ''}`;
+    const total = handling.totalCount;
+    const line = text => {
+        const el = document.createElement('div');
+        el.textContent = text;
+        box.appendChild(el);
+    };
+
+    if (currentScope !== 'all') {
+        // 只有「未指派」含已結案的；不寫出來，和上面沒結案的大數字會對不起來
+        const includesClosed = currentScope === 'unassigned' ? '（含已結案）' : '';
+        line(`符合「${SCOPE_LABEL[currentScope]}」的 ${formatNumber(total)} 筆${includesClosed}：${levels}`);
+        return box;
+    }
+    line(`這段期間共 ${formatNumber(total)} 筆：${levels}`);
+    if (total === 0) return box;
+
+    const open = Math.max(total - handling.resolvedCount - handling.inProgressCount, 0);
+    if (open === total) {
+        line('還沒有任何一筆開始處理');
+        return box;
+    }
+
+    const status = charts.statusColors();
+    const bar = document.createElement('span');
+    bar.className = 'lf-stack-bar';
+    const legend = document.createElement('span');
+    legend.className = 'lf-report-hand__legend';
+    for (const [label, value, color] of [
+        ['已處理', handling.resolvedCount, status.success],
+        ['處理中', handling.inProgressCount, status.inProgress],
+        ['未處理', open, status.unhandled]
+    ]) {
+        if (value > 0) {
+            const segment = document.createElement('span');
+            segment.className = 'lf-stack-bar__seg';
+            segment.style.setProperty('--lf-share', String((value / total) * 100));
+            segment.style.setProperty('--lf-swatch', color);
+            bar.appendChild(segment);
+        }
+        const item = document.createElement('span');
+        const dot = document.createElement('span');
+        dot.className = 'lf-progress-dot';
+        dot.style.setProperty('--lf-swatch', color);
+        item.append(dot, document.createTextNode(`${label} ${formatNumber(value)}`));
+        legend.appendChild(item);
+    }
+    box.append(bar, legend);
+    return box;
+}
+
+/** 有寫數字的卡片，點進去那組條件查到的總數要等於卡上的數字 */
 function buildKpiCards() {
     const kpi = currentData.kpi;
+    const handling = currentData.handling;
     const range = { from: currentData.from, to: currentData.to };
     return [
         {
-            label: '高風險日',
-            value: formatNumber(kpi.highRiskDays),
-            sub: compareSub(kpi.highRiskDays, kpi.highRiskDaysPrevious),
+            label: '還沒結案（一台主機一天算一筆）',
+            value: `${formatNumber(handling.openCount + handling.inProgressCount)} 筆`,
+            sub: handlingSub(handling),
+            // 網址自帶處理狀態條件，不能再附加 scopeDrillParams（會重複帶 statuses）
+            url: recordsUrl({
+                statuses: currentScope === 'open' ? 'open' : 'open,in_progress',
+                riskLevels: '高,中',
+                ...range,
+                unassigned: currentScope === 'unassigned' ? 'true' : null
+            })
+        },
+        {
+            label: '高風險',
+            value: `${formatNumber(kpi.highRiskDays)} 筆`,
+            sub: compareSub(currentData.highRiskDaysDelta, '筆'),
             // 下鑽帶上目前顯示範圍（§5）：點進去的清單與卡片數字對得上
             url: recordsUrl({ riskLevels: '高', ...range }) + scopeDrillParams()
         },
         {
-            label: '受影響主機',
+            label: '出現過風險的主機',
             value: `${formatNumber(kpi.affectedHosts)} / ${formatNumber(currentData.totalHosts)} 台`,
-            sub: compareSub(kpi.affectedHosts, kpi.affectedHostsPrevious),
-            url: recordsUrl({ riskLevels: '高,中', ...range }) + scopeDrillParams()
-        },
-        openRiskCard(),
-        coverageCard(currentData.coverage)
+            sub: compareSub(currentData.affectedHostsDelta, '台'),
+            url: hostListUrl()
+        }
     ];
 }
 
-/**
- * 未結案風險日＝處理中＋未處理（逾期是其中一部分，只在有逾期時才在副標提醒）。
- * 下鑽網址自帶處理狀態條件，並隨顯示範圍調整，所以不再附加 scopeDrillParams（會重複帶 statuses）。
- */
-function openRiskCard() {
-    const handling = currentData.handling;
-    const overdue = handling.overdueCount;
-    return {
-        label: '未結案風險日',
-        value: formatNumber(handling.openCount + handling.inProgressCount),
-        sub: overdue > 0 ? roleText('lf-text-alert', `逾期 ${formatNumber(overdue)}`) : '',
-        url: recordsUrl({
-            statuses: currentScope === 'open' ? 'open' : 'open,in_progress',
-            riskLevels: '高,中',
-            from: currentData.from,
-            to: currentData.to,
-            unassigned: currentScope === 'unassigned' ? 'true' : null
-        })
-    };
-}
+// ── 結論句 ───────────────────────────────────────────────────────────────────
 
-/** 「資料至 MM/DD」：dataThrough 是 yyyy-MM-dd；沒有值（整段期間都沒資料）時只說落後 */
-function laggingText(dataThrough) {
-    return dataThrough ? `資料至 ${dataThrough.slice(5).replace('-', '/')}` : '資料落後';
-}
+const VERDICT_HELP = '一筆＝一台主機一天。還沒結案＝未處理加上處理中。' +
+    '沒收到或不完整：期間內某台主機某天沒有分析資料，或資料有缺口。資料只到某一天：最新資料早於應有的最後一天。沒告警不等於沒問題。';
 
 /**
- * 資料完整度（純函式，回傳 kpiStrip 的一張卡）。「可不可信」是主管最後一個問題：
- *   - 整段期間都沒資料 → 「無資料」（次要灰）；
- *   - 缺漏主機日（期間內某台主機某天沒有分析紀錄）→ 「缺 N 主機日」（警示琥珀）；
- *   - 資料落後（最新資料早於應有的最後一天）→ 副標「資料至 MM/DD」（風險狀態文字），
- *     沒缺漏但落後時值仍是「完整」、卡片轉警示色，提醒「完整」只到那一天；
- *   - 其餘 → 「完整」，一般文字色。
- * 不可下鑽：它回答的是「這份報表可不可信」，不是一份清單。
+ * 結論句：內容與要標紅的片段都由伺服器組好（畫面與「問這頁」同一份），這裡只照著畫。
+ * 逾期那幾個字是連到明細的連結；大螢幕沒有人操作，不輸出連結。
  */
-function coverageCard(coverage) {
-    const card = {
-        label: '資料完整度',
-        title: '缺漏主機日：期間內某台主機某天沒有分析資料。資料落後：最新資料早於應有的最後一天。沒告警不等於沒問題。',
-        url: null,
-        sub: ''
-    };
+function renderVerdict() {
+    const { lead, notes, dataNotes } = currentData.verdict;
 
-    if (coverage.noData) {
-        return { ...card, value: '無資料', variant: 'secondary' };
+    const first = document.createElement('p');
+    first.className = 'lf-report-verdict__lead mb-0';
+    for (const part of lead) {
+        if (!part.alert) {
+            first.appendChild(document.createTextNode(part.text));
+            continue;
+        }
+        const alert = document.createElement(wall.isActive() ? 'span' : 'a');
+        alert.className = 'lf-text-alert';
+        alert.textContent = part.text;
+        if (!wall.isActive()) {
+            alert.href = appUrl(recordsUrl({ riskLevels: '高,中', from: currentData.from, to: currentData.to, overdue: 'true' }) + scopeDrillParams());
+        }
+        first.appendChild(alert);
     }
+    first.appendChild(helpIcon(VERDICT_HELP, '這些數字怎麼算'));
 
-    const missing = coverage.missingHostDays > 0;
-    // 數字要短（KPI 卡的大字折成兩行會把整排撐高）：單位與落後說明放副標
-    const parts = [];
-    if (missing) parts.push(roleText('lf-text-meta', '主機日沒有分析資料'));
-    if (coverage.lagging) parts.push(roleText('lf-text-alert', laggingText(coverage.dataThrough)));
-    let sub = '';
-    if (parts.length === 1) sub = parts[0];
-    else if (parts.length > 1) { sub = document.createElement('div'); sub.append(...parts.flatMap((p, i) => (i ? [document.createTextNode('・'), p] : [p]))); }
-    return {
-        ...card,
-        value: missing ? `缺 ${formatNumber(coverage.missingHostDays)}` : '完整',
-        variant: (missing || coverage.lagging) ? 'warning' : undefined,
-        sub
-    };
-}
-
-/**
- * 與前期對比。百分比後面寫出分子（增減多少）與分母（前期值）。前期是 0 算不出百分比，也不畫箭頭；
- * 前期沒有分析紀錄時不能當成 0（沒有資料不等於沒有風險）。
- * 上升不上紅色（變化不是風險狀態，DESIGN-SYSTEM §8.1），靠箭頭辨識。
- */
-function comparisonBadge(current, previous) {
-    const wrap = document.createElement('div');
-    const delta = current - previous;
-    const percent = Math.abs(Math.round((delta / previous) * 100));
-
-    if (delta <= 0 || previous === 0 || currentData.comparisonNoData) wrap.className = 'lf-text-meta';
-
-    if (currentData.comparisonNoData) wrap.textContent = '前期沒有資料';
-    else if (previous === 0) wrap.textContent = '前期 0';
-    else if (delta === 0) wrap.textContent = '與前期持平';
-    else {
-        const [arrow, verb] = delta > 0 ? ['↑', '增'] : ['↓', '減'];
-        wrap.textContent = `${arrow} ${percent}%（${verb} ${formatNumber(Math.abs(delta))}／前期 ${formatNumber(previous)}）`;
+    const second = document.createElement('p');
+    second.className = 'lf-report-verdict__sub mb-0';
+    if (notes.length > 0) {
+        const note = document.createElement('span');
+        note.className = 'lf-report-verdict__data';
+        note.textContent = `${notes.join('；')}。`;
+        second.appendChild(note);
     }
-    return wrap;
+    if (dataNotes.length > 0) {
+        const note = document.createElement('span');
+        note.className = 'lf-report-verdict__data';
+        const dot = document.createElement('span');
+        dot.className = 'lf-progress-dot';
+        dot.style.setProperty('--lf-swatch', 'var(--lf-warning)');
+        note.append(dot, document.createTextNode(dataNotes.join('；')));
+        second.appendChild(note);
+    }
+    document.getElementById('report-verdict').replaceChildren(first, second);
 }
 
 // ── 圖表區 ───────────────────────────────────────────────────────────────────
 
-/**
- * 圖表區的所有繪製集中在這裡。顯示範圍非「全部」時處理進度卡整張隱藏
- * （母體已抽掉已處理，進度恆為 0%／100%，無資訊量），趨勢卡補滿該列。
- */
+/** 結論句、走勢與兩份清單的所有繪製集中在這裡 */
 function renderCharts() {
-    const showHandling = currentScope === 'all';
-    document.getElementById('handling-section').classList.toggle('d-none', !showHandling);
-    document.getElementById('report-row-top').classList.toggle('lf-report-page__row--solo', !showHandling);
-
+    renderVerdict();
     renderTrendChart();
-    if (showHandling) renderHandlingProgress();
-    renderHostChart();
-    renderIssueRankChart();
+    renderLists(LIST_ROWS);
+    // 大螢幕沒有人捲動：一屏放不下時清單少列兩筆
+    if (wall.isActive()) {
+        const content = document.querySelector('.lf-report-page')?.parentElement;
+        if (content && content.scrollHeight > content.clientHeight + 1) renderLists(WALL_LIST_ROWS);
+    }
 }
 
 /**
@@ -450,37 +514,10 @@ function clearToolbar(container, wrapper) {
     container.replaceChildren();
 }
 
-/** 長標籤在座標軸上截斷（完整文字仍在提示與表格）；量測不得出現溢出卡片 */
-const MAX_TICK_CHARS = 18;
-const NARROW_TICK_CHARS = 9;
-
 /**
- * 排行的座標軸標籤：名稱後面接數值。排名靠長條比長度，差距懸殊時短的那幾條看不出差別，數值要直接看得到。
- * 只截名稱、不截數值；數字約為中文字的一半寬，名稱讓出對應字數（至少留 6 字），整個標籤不致被畫布左緣裁掉。
- */
-function rankTickLabel(name, value, chart) {
-    const figure = formatNumber(value);
-    return `${truncateLabel(name, chart, Math.ceil(figure.length / 2))}　${figure}`;
-}
-
-/** 窄畫布（手機單欄）放不下完整長度的標籤，會被畫布左緣裁掉：依畫布寬度收短 */
-function truncateLabel(text, chart, reserved) {
-    const label = String(text);
-    const max = Math.max(((chart?.width ?? Infinity) < 480 ? NARROW_TICK_CHARS : MAX_TICK_CHARS) - reserved, 6);
-    return label.length > max ? `${label.slice(0, max - 1)}…` : label;
-}
-
-/** 排行 Top 10 以外的彙總寫成圖下一行文字：放進圖裡會與單一項目共用刻度，把前幾名壓成看不出差別 */
-function renderRankOthers(id, text) {
-    const line = document.getElementById(id);
-    line.hidden = !text;
-    line.textContent = text ?? '';
-}
-
-/**
- * 風險趨勢：逐日折線，最多三條——高風險實線＋淡面積、中風險實線、前期高風險虛線。
+ * 走勢（每天有幾台主機有風險）：逐日折線，最多三條——高風險紅線、中風險橘線、前期高風險灰色虛線，都不填色。
  * 線型不同，不只靠顏色區分（色盲安全）。中風險被顯示設定隱藏時不畫；前期超出保留期（previousTrend 為空）時
- * 不畫前期線，保留期提示仍由第一排上方的警示顯示。期間很長時不另做彙總，交給座標軸 autoSkip 省略刻度。
+ * 不畫前期線，保留期提示寫在結論句下面。期間很長時不另做彙總，交給座標軸 autoSkip 省略刻度。
  * 點資料點下鑽：某天、某風險層級的清單；前期線的點下鑽到前期那一天。
  */
 function renderTrendChart() {
@@ -493,36 +530,36 @@ function renderTrendChart() {
         chartInstances.trend?.destroy();
         chartInstances.trend = null;
         clearToolbar(toolbar, wrapper);
-        charts.renderNoData(wrapper);
+        charts.renderNoData(wrapper, emptyText('這段期間每天都是 0 台', { scoped: true }));
         return;
     }
 
     const risk = charts.riskColors();
-    const highSoft = cssVar('--lf-risk-high-soft');
 
     // 前期以「期間第幾天」與本期對齊：前期比本期短（資料被保留期截掉一部分）時，對不到的天留空
     const previous = new Map((currentData.previousTrend ?? []).map(p => [p.dayIndex, p]));
-    // 前期沒有資料時不畫前期線：一條貼在 0 的線會被讀成「前期零風險」，與 KPI 的「前期沒有資料」矛盾
+    // 前期沒有資料時不畫前期線：一條貼在 0 的線會被讀成「前期零風險」，與結論下方的「比較期間沒有資料」矛盾
     const showPrevious = previous.size > 0 && !currentData.comparisonNoData;
     const showMedium = visibleDayRisk.has('中');   // 中風險被顯示設定藏起來時整條不畫（後端母體已過濾，恆為 0）
 
     // 資料點小而可點：游標靠近就算命中（pointHitRadius），不必精準對準那個點
-    const line = { tension: 0, pointRadius: 2, pointHoverRadius: 5, pointHitRadius: 8 };
+    // 期間只有一天時一個點連不成線，不畫點整張圖就是空的
+    const line = { tension: 0, pointRadius: points.length === 1 ? 3 : 0, pointHoverRadius: 5, pointHitRadius: 8, fill: false };
     const datasets = [{
         ...line, label: '高風險', kind: 'high', data: points.map(p => p.highRisk),
-        borderColor: risk['高'], backgroundColor: highSoft, fill: true, borderWidth: 2
+        borderColor: risk['高'], backgroundColor: risk['高'], borderWidth: 2.5
     }];
     if (showMedium) {
         datasets.push({
             ...line, label: '中風險', kind: 'medium', data: points.map(p => p.mediumRisk),
-            borderColor: risk['中'], backgroundColor: risk['中'], fill: false, borderWidth: 2
+            borderColor: risk['中'], backgroundColor: risk['中'], borderWidth: 1.5
         });
     }
     if (showPrevious) {
         datasets.push({
-            ...line, label: '前期高風險', kind: 'previous', pointRadius: 0,
+            ...line, label: '前期高風險', kind: 'previous',
             data: points.map((_, i) => previous.get(i)?.highRisk ?? null),
-            borderColor: risk['高'], backgroundColor: risk['高'], fill: false, borderWidth: 1.5, borderDash: [6, 4]
+            borderColor: cssVar('--lf-gray-400'), backgroundColor: cssVar('--lf-gray-400'), borderWidth: 1.5, borderDash: [6, 4]
         });
     }
     const kinds = datasets.map(d => d.kind);
@@ -554,7 +591,7 @@ function renderTrendChart() {
     });
 
     mountToolbar(toolbar, wrapper, {
-        title: '風險趨勢',
+        title: '每天有幾台主機有風險',
         csvTable: 'trend',
         tableColumns: showPrevious ? ['日期', '高風險', '中風險', '錯誤數', '前期高風險'] : ['日期', '高風險', '中風險', '錯誤數'],
         tableRows: points.map((p, i) => showPrevious
@@ -563,7 +600,7 @@ function renderTrendChart() {
     });
 }
 
-// ── 處理進度 ─────────────────────────────────────────────────────────────────
+// ── 堆疊條（處理成效的帳齡卡共用）─────────────────────────────────────────────────────────────────
 
 /**
  * 一條橫向堆疊條＋條下方的「標籤 數字」。純 HTML：寬度以 CSS 變數 --lf-share（百分比）傳入，
@@ -607,266 +644,146 @@ function progressBlock(title, ariaLabel, segments) {
     return block;
 }
 
-/**
- * 處理進度：兩條堆疊條。
- *   - 第一條：已處理／處理中／未處理（三段相加＝期間內高＋中風險日總數；母體與儀表板待辦同一套規則）。
- *   - 第二條：風險層級（高、中；中風險被顯示設定隱藏時只列高）。
- * 總數為 0 時只寫一句「此期間沒有風險日」，不畫 0% 的條。
- */
-function renderHandlingProgress() {
-    const body = document.getElementById('handling-body');
-    const handling = currentData.handling;
-    const total = handling.totalCount;
-    body.replaceChildren();
+// ── 兩份清單（風險最多的主機、最需要注意的問題）─────────────────────────────────
 
-    if (!(total > 0)) {
-        const empty = document.createElement('p');
-        empty.className = 'mb-0';
-        empty.textContent = '此期間沒有風險日';
-        body.appendChild(empty);
-        return;
-    }
+const LIST_ROWS = 5;
+const WALL_LIST_ROWS = 3;
 
-    const status = charts.statusColors();
-    const risk = charts.riskColors();
-    const resolved = handling.resolvedCount;
-    const inProgress = handling.inProgressCount;
-    const open = Math.max(total - resolved - inProgress, 0);
-
-    body.appendChild(progressBlock(
-        '處理狀態',
-        `處理狀態：已處理 ${resolved}、處理中 ${inProgress}、未處理 ${open}，共 ${total} 個風險日`,
-        [
-            { label: '已處理', value: resolved, color: status.success },
-            { label: '處理中', value: inProgress, color: status.inProgress },
-            { label: '未處理', value: open, color: status.unhandled }
-        ]));
-
-    const high = currentData.trend.reduce((sum, p) => sum + p.highRisk, 0);
-    const medium = visibleDayRisk.has('中') ? currentData.trend.reduce((sum, p) => sum + p.mediumRisk, 0) : null;
-    if (high + (medium ?? 0) > 0) {
-        const levels = [{ label: '高', value: high, color: risk['高'] }];
-        if (medium !== null) levels.push({ label: '中', value: medium, color: risk['中'] });
-        body.appendChild(progressBlock(
-            '風險層級',
-            `風險層級：${levels.map(l => `${l.label} ${l.value}`).join('、')}`,
-            levels));
-    }
-}
-
-// ── 排行（主機排行、問題排行並排兩張卡）────────────────────────────────────────
-
-/** 排行條收窄、留白加大：排名比較靠長度，不靠一整片實心色塊 */
-/** 排行的座標軸：每一項的數值已接在名稱後面，下方刻度不必再畫；名稱一項都不能省略，否則那幾項看不到數值 */
-const rankScales = (tick, stacked) => ({
-    x: { display: false, stacked, beginAtZero: true },
-    y: { stacked, grid: { display: false }, ticks: { autoSkip: false, callback: tick } }
-});
-
-const RANK_BAR = { barPercentage: 0.62, categoryPercentage: 0.8, maxBarThickness: 28 };
-
-/**
- * 主機在排行上的標籤：有顯示名時為「顯示名（主機名）」，沒有時只寫主機名。
- * NetIQ 主機的主機名是 IP，單看 IP 認不出是哪一台，顯示名補上辨識，主機名留著對得上其他畫面。
- */
+/** 主機在清單上的名稱：有顯示名時為「顯示名（主機名）」——NetIQ 主機的主機名是 IP，單看認不出是哪一台 */
 function hostRankLabel(host) {
     return host.displayName ? `${host.displayName}（${host.hostName}）` : host.hostName;
 }
 
-/** 座標軸上只寫顯示名（有的話），完整的「顯示名（主機名）」留在提示框與表格：括號裡的主機名讓軸標籤長到被截斷 */
-function hostAxisLabel(host) {
-    return host.displayName || host.hostName;
-}
+/** 清單的一列：整列可點；大螢幕不輸出連結與箭頭。official：畫面上沒寫出來的正式名稱，留給滑鼠提示與報讀 */
+function listRow({ href, name, detail, figure, official }) {
+    const linked = !wall.isActive() && !!href;
+    const row = document.createElement(linked ? 'a' : 'span');
+    row.className = 'lf-report-list__row';
+    if (linked) row.href = appUrl(href);
+    if (official) row.title = official;
 
-/** 主機排行卡 */
-function renderHostChart() {
-    const hosts = currentData.hostRanking;
-    const others = currentData.others;
-    const wrapper = document.getElementById('host-wrapper');
-    const toolbar = document.getElementById('host-toolbar');
-
-    renderHostRankMeta();
-
-    if (hosts.length === 0) {
-        // 沒資料也要收掉上一次的 Chart 實例：canvas 只是藏起來，舊實例不收會一直活著
-        chartInstances.host?.destroy();
-        chartInstances.host = null;
-        clearToolbar(toolbar, wrapper);
-        renderRankOthers('host-others', null);
-        charts.renderNoData(wrapper, '此期間沒有風險主機');
-        return;
+    const main = document.createElement('span');
+    main.className = 'lf-report-list__main';
+    main.appendChild(roleText('lf-report-list__name', name));
+    if (detail) main.appendChild(roleText('lf-report-list__detail', detail));
+    if (official && !detail?.includes(official)) main.appendChild(roleText('visually-hidden', official));
+    row.append(main, roleText('lf-report-list__figure', figure));
+    if (linked) {
+        const go = roleText('lf-report-list__go', '›');
+        go.setAttribute('aria-hidden', 'true');
+        row.appendChild(go);
     }
 
-    renderRankOthers('host-others', others
-        ? `其他 ${others.hostCount} 台：高風險日 ${formatNumber(others.highRiskDays)}、中風險日 ${formatNumber(others.mediumRiskDays)}`
-        : null);
-
-    const labels = hosts.map(hostRankLabel);
-    const axisLabels = hosts.map(hostAxisLabel);
-    const high = hosts.map(h => h.highRiskDays);
-    const medium = hosts.map(h => h.mediumRiskDays);
-
-    const risk = charts.riskColors();
-    chartInstances.host?.destroy();
-    chartInstances.host = charts.bar(document.getElementById('host-chart'), {
-        data: {
-            labels,
-            datasets: [
-                { label: '高風險日', data: high, backgroundColor: risk['高'], ...RANK_BAR },
-                { label: '中風險日', data: medium, backgroundColor: risk['中'], ...RANK_BAR }
-            ]
-        },
-        options: {
-            indexAxis: 'y',
-            scales: rankScales(function (value) { return rankTickLabel(axisLabels[value], high[value] + medium[value], this.chart); }, true)
-        },
-        drillTo: point => {
-            const host = hosts[point.index];
-            return host && host.hostId > 0 ? `/hosts/${host.hostId}` : null;
-        }
-    });
-
-    // 表格模式（工具列切換）：Top 10 逐台＋「其他」彙總列；完整逐台清單走「查看全部」
-    // 連到問題查詢的依主機視角（伺服器端排行只回 Top 10＋彙總，不整包搬運）
-    const tableRows = hosts.map(h => [hostRankLabel(h), h.highRiskDays, h.mediumRiskDays, h.correlationDays, aiPlainText(h.latestHeadline)]);
-    if (others) {
-        tableRows.push([`其他 ${others.hostCount} 台（彙總）`, others.highRiskDays, others.mediumRiskDays, '', '']);
-    }
-
-    mountToolbar(toolbar, wrapper, {
-        title: '主機排行',
-        csvTable: 'hosts',
-        tableColumns: ['主機', '高風險日', '中風險日', '關聯訊號日', '最新狀況'],
-        tableRows
-    });
+    const item = document.createElement('li');
+    item.appendChild(row);
+    return item;
 }
 
 /**
- * 問題排行卡（§8-2）：一條長條＝一個問題（Source＋EventId，與依問題視角同一把分組鍵），
- * 長度＝期間內的事件總次數，下鑽到問題查詢的依問題視角。
+ * 沒收到資料不能寫成沒有風險：與結論句同一個判斷。
+ * scoped＝這一塊吃顯示範圍（走勢、主機清單）：選了範圍時空的只代表沒有符合的，不代表沒有風險。
  */
-function renderIssueRankChart() {
-    const issues = currentData.issueRanking ?? [];
-    const others = currentData.issueOthers;
-    const wrapper = document.getElementById('issue-wrapper');
-    const toolbar = document.getElementById('issue-toolbar');
+function emptyText(whenQuiet, { scoped = false } = {}) {
+    if (currentData.coverage?.noData && !currentData.handling?.totalCount) return '這段期間還沒有資料';
+    return scoped && currentScope !== 'all' ? `沒有符合「${SCOPE_LABEL[currentScope]}」的主機` : whenQuiet;
+}
 
-    renderIssueRankMeta();
-
-    if (issues.length === 0) {
-        // 沒資料也要收掉上一次的 Chart 實例：canvas 只是藏起來，舊實例不收會一直活著
-        chartInstances.issue?.destroy();
-        chartInstances.issue = null;
-        clearToolbar(toolbar, wrapper);
-        renderRankOthers('issue-others', null);
-        charts.renderNoData(wrapper, '此期間沒有問題事件');
+function renderList(wrapper, rows, whenEmpty) {
+    if (rows.length === 0) {
+        // 清單容器沒有定位，不能用圖表那種絕對定位的空狀態
+        const line = document.createElement('p');
+        line.className = 'lf-text-meta mb-0';
+        line.textContent = whenEmpty;
+        wrapper.replaceChildren(line);
         return;
     }
-
-    renderRankOthers('issue-others', others
-        ? `其他 ${others.issueCount} 個問題：事件 ${formatNumber(others.totalCount)} 次`
-        : null);
-
-    const labels = issues.map(i => i.issueLabel);
-    const counts = issues.map(i => i.totalCount);
-
-    chartInstances.issue?.destroy();
-    chartInstances.issue = charts.bar(document.getElementById('issue-chart'), {
-        data: {
-            labels,
-            datasets: [{ label: '事件次數', data: counts, backgroundColor: charts.riskColors()['高'], ...RANK_BAR }]
-        },
-        options: {
-            indexAxis: 'y',
-            // 只有一種數列，標題與圖下的文字已說明是事件次數
-            plugins: { legend: { display: false } },
-            scales: rankScales(function (value) { return rankTickLabel(labels[value], counts[value], this.chart); }, false)
-        },
-        drillTo: point => {
-            const issue = issues[point.index];
-            return issue
-                ? recordsUrl({ view: 'issue', source: issue.source, eventId: issue.eventId,
-                               riskLevels: '高,中,低', from: currentData.from, to: currentData.to })
-                : null;
-        }
-    });
-
-    const tableRows = issues.map(i => [
-        i.issueLabel, i.priorityScore.toFixed(0), categoryName(i.category),
-        severityName(i.maxSeverity), i.hostCount, i.dayCount, i.totalCount,
-        issueBaselineText(i), i.fleetFirstSeen || i.firstSeen
-    ]);
-    if (others) {
-        tableRows.push([`其他 ${others.issueCount} 個問題（彙總）`, '', '', '', others.hostCount, '', others.totalCount, '', '']);
-    }
-
-    mountToolbar(toolbar, wrapper, {
-        title: '問題排行',
-        csvTable: 'issues',
-        // 排序已改依分數（§G3，見 IssueRankingBuilder.Build），這裡只是把數字亮出來讓人看得懂
-        // 為什麼是這個順序——不重算，直接顯示後端算好的分數
-        tableColumns: ['問題', '分數', '分類', '最高嚴重度', '主機數', '風險日數', '事件次數', 'vs 基準', '首見（機房）'],
-        tableRows
-    });
+    const list = document.createElement('ol');
+    list.className = 'lf-report-list';
+    list.append(...rows);
+    wrapper.replaceChildren(list);
 }
 
+/** 天數不寫超過期間天數：合併過的主機同一天可能有兩筆。期間只有一天時「1 天都高風險」看不懂，只寫等級 */
+function hostDaysText(host, days) {
+    const high = Math.min(host.highRiskDays, days);
+    if (days === 1) return high > 0 ? '高風險' : '中風險';
+    if (high === 0) return `中風險 ${Math.min(host.mediumRiskDays, days)} 天`;
+    return high === days ? `${days} 天都高風險` : `${days} 天中 ${high} 天高風險`;
+}
+
+/** 白話說明的第一句；沒有時回空字串 */
+function issueTitle(issue) {
+    return (issue.plainExplanation ?? '').split(/[，。]/)[0];
+}
+
+function renderLists(limit) {
+    renderHostList(limit);
+    renderIssueList(limit);
+}
+
+function renderHostList(limit) {
+    const days = currentData.trend.length;
+    const rows = currentData.hostRanking.slice(0, limit).map(host => listRow({
+        href: host.hostId > 0 ? `/hosts/${host.hostId}` : null,
+        name: hostRankLabel(host),
+        detail: aiPlainText(host.latestHeadline ?? ''),
+        figure: hostDaysText(host, days)
+    }));
+    renderList(document.getElementById('host-wrapper'), rows, emptyText('沒有主機出現風險', { scoped: true }));
+    renderListActions('host', currentData.rankedHostCount, hostListUrl(),
+        currentScope === 'all' ? `看全部 ${formatNumber(currentData.rankedHostCount)} 台` : '看全部');
+}
+
+/**
+ * 問題清單：標題用規則的白話說明；正式名稱只在沒有白話說明或標題重複時寫在第二行。
+ * 「本期新出現」比的是前面等長的那一段（與比較模式無關），那一段不可比時不標。
+ */
+function renderIssueList(limit) {
+    renderIssueRankMeta();
+    const issues = currentData.issueRanking.slice(0, limit);
+    const titles = issues.map(issueTitle);
+    const rows = issues.map((issue, i) => {
+        const title = titles[i];
+        const needOfficial = !title || titles.filter(t => t === title).length > 1;
+        const isNew = issue.isNew && currentData.previousIssuesComparable;
+        return listRow({
+            href: recordsUrl({
+                view: 'issue', source: issue.source, eventId: issue.eventId,
+                riskLevels: '高,中,低', from: currentData.from, to: currentData.to
+            }),
+            name: title || `${categoryName(issue.category)}問題（還沒有白話說明）`,
+            detail: [needOfficial ? issue.issueLabel : '', isNew ? '本期新出現' : ''].filter(Boolean).join('・'),
+            figure: `${formatNumber(issue.hostCount)} 台，出現 ${formatNumber(issue.activeDays)} 天`,
+            official: issue.issueLabel
+        });
+    });
+    renderList(document.getElementById('issue-wrapper'), rows, emptyText('沒有需要注意的問題'));
+    renderListActions('issue', currentData.rankedIssueCount,
+        recordsUrl({ view: 'issue', riskLevels: '高,中,低', from: currentData.from, to: currentData.to }), '看全部問題');
+}
+
+/** 「看全部」只在超過清單列數上限時出現；下載 CSV 是完整清單，幾筆都在。大螢幕兩顆都由樣式表藏起來 */
+function renderListActions(prefix, total, url, text) {
+    const viewAll = document.getElementById(`${prefix}-view-all`);
+    viewAll.classList.toggle('d-none', !(total > LIST_ROWS));
+    viewAll.href = appUrl(url);
+    viewAll.textContent = text;
+    document.getElementById(`${prefix}-csv`).href = reportCsvHref(`${prefix}s`);
+}
+
+/**
+ * 問題清單標題下的說明，有才寫。**清單不受「顯示範圍」影響必須講出來**：範圍是日層級的過濾，
+ * 問題聚合是跨主機跨日的投影，母體不同；背景整理中時數字偏低但看起來正常，也要說。
+ */
 function renderIssueRankMeta() {
+    const notes = [];
+    if (currentScope !== 'all') notes.push('不受「顯示範圍」影響');
+    if (currentData.issueStatsPending) notes.push(currentData.issueStatsPendingHint ?? '統計整理中，數字可能不完整');
+    if (currentData.concludedIssueCount > 0) notes.push(`另有 ${currentData.concludedIssueCount} 個已有結論（未列入）`);
+    if (currentData.mutedIssueCount > 0) notes.push(`${currentData.mutedIssueCount} 個靜音中（未列入）`);
     const subtitle = document.getElementById('issue-rank-subtitle');
-    const viewAll = document.getElementById('issue-view-all');
-
-    const count = currentData.rankedIssueCount ?? 0;
-
-    // **問題排行不受上方「顯示範圍」影響，必須講出來**（體檢 D6）：
-    // scope 是**日層級**的過濾（「這一天處理完了沒」），而問題聚合是跨主機跨日的投影；
-    // 兩者母體不同，套用 scope 會把「這個問題影響幾台」變成「符合這個處理狀態的日子裡影響幾台」，
-    // 那是另一個問題的答案。但頁面上只有一個範圍選擇器，使用者的心智模型是「它管整頁」——
-    // 選了「未處理」看到 KPI 歸零、問題排行卻仍是全部時，畫面等於在說謊。
-    // 在能以「未處理主機數」正確套用之前（§10.6），至少要誠實說明。
-    const scopeNote = currentScope !== 'all' ? '；不受「顯示範圍」篩選影響' : '';
-
-    // 背景整理中時數字偏低但看起來正常（G2）——與 scope 說明合併在同一行副標題，
-    // 不另外插入節點（這張卡的容器由圖表渲染接管，多插的節點會被蓋掉）
-    const pendingNote = currentData.issueStatsPending
-        ? `；${currentData.issueStatsPendingHint ?? '統計整理中，數字可能不完整'}`
-        : '';
-
-    // §10.6：全部主機都已有結論的問題不佔用排行版面，卡底同一行誠實說出排除了幾筆
-    // 靜音中的問題同樣不列入排行（docs/archive/FEEDBACK-47-PLAN.md 15.3 (2)），同一行續接
-    const concludedCount = currentData.concludedIssueCount > 0 ? currentData.concludedIssueCount : 0;
-    const mutedCount = currentData.mutedIssueCount > 0 ? currentData.mutedIssueCount : 0;
-    const concludedNote = concludedCount && mutedCount
-        ? `；另有 ${concludedCount} 個問題已有結論、${mutedCount} 個靜音中（未列入）`
-        : concludedCount
-            ? `；另有 ${concludedCount} 個問題已有結論（未列入）`
-            : mutedCount
-                ? `；另有 ${mutedCount} 個問題靜音中（未列入）`
-                : '';
-
-    subtitle.textContent = count > 0 ? `共 ${count} 個問題${scopeNote}${pendingNote}${concludedNote}` : '';
-    subtitle.title = subtitle.textContent;   // 版面窄時單行省略，完整文字在提示
-
-    if (currentData.issueOthers) {
-        viewAll.href = appUrl(recordsUrl({ view: 'issue', riskLevels: '高,中,低', from: currentData.from, to: currentData.to }));
-        viewAll.classList.remove('d-none');
-    } else {
-        viewAll.classList.add('d-none');
-    }
-}
-
-/** 主機排行的「查看全部」連結（連到問題查詢的依主機視角，同一段期間）；副標清空 */
-function renderHostRankMeta() {
-    const subtitle = document.getElementById('host-rank-subtitle');
-    const viewAll = document.getElementById('host-view-all');
-    // 主機排行不寫「共 N 台」：第一排「受影響主機」已經是這個數字，重複只會把標頭擠成兩列
-    subtitle.textContent = '';
-
-    // 有主機被 Top 10 擋在外面時才顯示「查看全部」，沒有就別給多餘的出口
-    if (currentData.others) {
-        viewAll.href = appUrl(recordsUrl({ view: 'host', riskLevels: '高,中', from: currentData.from, to: currentData.to }));
-        viewAll.classList.remove('d-none');
-    } else {
-        viewAll.classList.add('d-none');
-    }
+    subtitle.textContent = notes.join('・');
+    subtitle.hidden = notes.length === 0;
 }
 
 // ── 視角（總覽／處理成效／問題類型）──────────────────────────────────────────────
@@ -875,7 +792,7 @@ function renderHostRankMeta() {
 const VIEW_CONTAINER = {
     overview: 'report-kpi',
     effectiveness: 'eff-status',
-    category: 'cat-heat-body'
+    category: 'cat-status'
 };
 
 const effectivenessView = createEffectivenessView({ charts, progressBlock, readToken: cssVar });
@@ -913,6 +830,7 @@ function markOtherViewsDirty() {
  * 輸入欄改了日期、沒按「查詢」就切視角時，新視角會用新日期載入，其他視角不重載的話工具列與各視角的數字會對不起來。
  */
 let appliedRange = null;
+let aiPage;
 function noteAppliedRange(from, to) {
     const range = `${from}|${to}`;
     if (appliedRange !== null && appliedRange !== range) markOtherViewsDirty();
@@ -924,10 +842,16 @@ function noteAppliedRange(from, to) {
 function syncAiPage() {
     if (appliedRange === null) return;
     const [from, to] = appliedRange.split('|');
-    registerAiPage({
+    aiPage = registerAiPage({
         getQuery: () => new URLSearchParams({ from, to, handlingScope: currentScope, compare: appliedView.compare, view: currentView }).toString(),
-        askPage: true, experimental: true
+        askPage: true, experimental: true, getBlocked: askBlocked
     });
+}
+
+/** 目前視角沒有這段期間的資料（載入中或失敗）時，不能拿上一次成功的期間去回答 */
+function askBlocked() {
+    const missing = currentView === 'overview' ? !currentData : views[currentView].failed;
+    return missing ? { message: '這段期間的報表載入成功後，才能問這一頁。' } : null;
 }
 
 /** 「此視角不套用顯示範圍」：在處理成效與問題類型，且顯示範圍不是「全部」時才出現（總覽套用範圍，沒有這個誤會） */
@@ -1007,12 +931,19 @@ async function loadSubView(view) {
     } catch (err) {
         requestedScope = null;   // loadViewData 只對最新一次請求擲例外：失敗時不留下沒生效的範圍
         document.getElementById(`view-${view}`).classList.add('lf-report-view--failed');
+        aiPage?.refresh();
         throw err;
     }
     if (result.stale) return;   // 已有更新的請求：整份丟掉，不寫入任何頁面狀態
 
     const { data } = result;
-    document.getElementById(`view-${view}`).classList.remove('lf-report-view--failed', 'lf-report-view--pending');
+    const panel = document.getElementById(`view-${view}`);
+    panel.classList.remove('lf-report-view--failed', 'lf-report-view--pending');
+    // 按「重試」的焦點停在狀態容器上，容器清空後就不顯示：改放到整個視角，才不掉到頁面最上層
+    if (document.getElementById(VIEW_CONTAINER[view]).contains(document.activeElement)) {
+        panel.tabIndex = -1;
+        panel.focus({ preventScroll: true });
+    }
     if (view !== currentView) {
         // 使用者已切到別的視角（或列印補載入隱藏中的視角）：只畫這個面板，不改共用的條件、範圍、網址與工具列摘要
         document.getElementById(VIEW_CONTAINER[view]).replaceChildren();
@@ -1074,11 +1005,13 @@ function printReport() {
             if (!ok) views[view].failed = true;
         },
         // 三個視角都要在輸出裡：列印用的類別讓隱藏中的視角也顯示；印完（或取消）還原。
-        // 原本隱藏的視角裡的圖表是在 0 寬度下畫的，顯示後要等版面穩定、讓圖表（responsive）依新尺寸重排才印
+        // 原本隱藏的視角裡的圖表是在 0 寬度下畫的：顯示後等版面穩定，再讓每張圖依新尺寸畫完才印
         beforePrint: async () => {
             page.classList.add(PRINT_ALL_CLASS);
             window.addEventListener('afterprint', cleanup, { once: true });
             await nextFrames();
+            charts.settleCharts();
+            writePrintMeta();
         },
         print: () => window.print()
     }).finally(() => { printInFlight = null; });
@@ -1092,7 +1025,7 @@ document.getElementById('report-form').addEventListener('submit', event => {
     reload();
 });
 
-bindRangeChips({ onApply: ({ days }) => { setRange(days); reload(); } });
+const rangeChips = bindRangeChips({ onApply: ({ days }) => { setRange(days); reload(); } });
 
 document.getElementById('report-view-switch').addEventListener('click', event => {
     const btn = event.target.closest('button[data-view]');
@@ -1100,6 +1033,7 @@ document.getElementById('report-view-switch').addEventListener('click', event =>
 });
 
 document.getElementById('btn-print-report').addEventListener('click', printReport);
+window.addEventListener('beforeprint', writePrintMeta);   // 從瀏覽器選單列印時也要有頁首
 document.getElementById('btn-report-fullscreen').addEventListener('click', () => wall.enter());
 document.getElementById('wall-exit').appendChild(button('離開大螢幕', { onClick: () => wall.exit() }));
 
@@ -1186,6 +1120,7 @@ function updateDefaultCompare() {
 // 手動改日期＝自訂期間：快捷期間不再成立，「更多條件」的已套用數要跟著變
 function onDateEdited() {
     activePresetDays = null;
+    setActiveChip(rangeChips, activePresetDays);
     updateDefaultCompare();
     filterMore?.refresh();
 }
@@ -1199,6 +1134,7 @@ function setRange(days) {
     document.getElementById('report-from').value = from;
     document.getElementById('report-to').value = to;
     activePresetDays = days;
+    setActiveChip(rangeChips, days);
 
     if (!userSelectedCompare) {
         document.getElementById('report-compare').value = defaultCompareFor(days);
@@ -1285,5 +1221,7 @@ let initialStarted = false;
 applyView(currentView);
 setRange(30);
 setupMoreFilters();
+document.getElementById('issue-rank-help').appendChild(helpIcon(
+    '依嚴重度、影響範圍、是否新出現排序。問題查詢的排法不同，點進去第一名可能不一樣。', '排序依據'));
 wall.init();   // 網址帶 display=wall 且寬度足夠時，這裡會先把視角切回總覽
 initialLoad();

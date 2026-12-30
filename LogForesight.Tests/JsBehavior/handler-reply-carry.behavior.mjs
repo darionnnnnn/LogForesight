@@ -100,6 +100,7 @@ ${createPageSelectionSource}
 ${caseIdsDraftKeySource}
 ${scopeSources}
 let lastMembersUrl = null;
+let slowMembers = null;
 const pendingReplyCarry = new Map();
 const rows = new Map();
 let loadPromise = Promise.resolve();
@@ -119,7 +120,7 @@ const MEMBER_STATUS_META = { active: { label: '進行中', variant: 'success' } 
 const statusBadgeMeta = status => MEMBER_STATUS_META[status] ?? null;
 const memberItems = ${JSON.stringify(members ?? [{ caseId: 501, issueKey: 'issue-a', hostName: 'SRV-A', status: 'active', closedAt: null }])};
 const api = {
-    get: async url => ({
+    get: async url => slowMembers ? slowMembers(url) : ({
         items: (lastMembersUrl = url, memberItems),
         page: 1,
         pageSize: 20,
@@ -150,6 +151,7 @@ const button = (text, { onClick } = {}) => {
     return el;
 };
 const renderLoading = () => { };
+const createSeqGuard = () => { let n = 0; return { next: () => ++n, isCurrent: v => v === n }; };
 const renderPagination = () => { };
 const toastReplyResult = (result, payload) => { replyToasts.push({ result, payload }); };
 const scheduleRefresh = () => { refreshCalls++; return Promise.resolve(); };
@@ -220,7 +222,7 @@ function getPanel(row) { return rows.get(row.workOrderId).cell.querySelector('.h
 function getLastModal() { return lastModal; }
 function clearLastModal() { lastModal = null; }
 function getMembersUrl() { return lastMembersUrl; }
-return { handled: () => [...handledOrderIds], posts, toasts, replyToasts, refreshCalls: () => refreshCalls, rejectedReply, getMembersUrl, expandOrderRow, replyOrder, pendingReplyCarry, register, waitForLoad, getPanel, getLastModal, clearLastModal };
+return { slowMembers: get => { slowMembers = get; }, handled: () => [...handledOrderIds], posts, toasts, replyToasts, refreshCalls: () => refreshCalls, rejectedReply, getMembersUrl, expandOrderRow, replyOrder, pendingReplyCarry, register, waitForLoad, getPanel, getLastModal, clearLastModal };
 `;
 
     return new Function('document', 'Node', 'path', code)(document, Node, path);
@@ -390,6 +392,31 @@ async function memberReplyUsesActiveCountAndSortedDraftKey() {
     assert.equal(modal.draftKey, 'order:90:cases:a-guid,b-guid', 'GUID 字串以字串排序');
 }
 
+// 成員清單連續換狀態：較早的回應晚到，不能蓋掉較新的清單
+async function memberListIgnoresOlderResponse() {
+    const context = makeContext();
+    const row = { workOrderId: 92, counts: { active: 1, total: 1 }, replyableHosts: 1, issueLabel: '問題' };
+    const { tr } = context.register(row);
+    tr.click();
+    await context.waitForLoad();
+    const walk = node => [node, ...node.children.flatMap(walk)];
+    const panel = context.getPanel(row);
+    const gates = [];
+    context.slowMembers(() => new Promise(resolve => gates.push(resolve)));
+    const status = walk(panel).find(n => n.tagName === 'SELECT');
+    const pick = () => { status.listeners.change[0]({}); return context.waitForLoad(); };
+    const older = pick();
+    const newer = pick();
+    const page = hostName => ({ items: [{ caseId: hostName, issueKey: 'k', hostName, status: 'active', closedAt: null }], page: 1, pageSize: 20, total: 1, hiddenMemberCount: 0 });
+    gates[1](page('SRV-NEW'));
+    await newer;
+    gates[0](page('SRV-OLD'));
+    await older;
+    const shown = walk(panel).map(n => n.textContent).join(' ');
+    assert.ok(shown.includes('SRV-NEW'), '要留最後選的那一次');
+    assert.ok(!shown.includes('SRV-OLD'), '較早的回應不能蓋上去');
+}
+
 // 整單彈窗：部分主機結案後直接接下一張、單仍有進行中主機時不標成已處理（「下一張」之後仍能回到這張）
 async function wholeOrderNextWithRemainderStaysUnhandled() {
     const context = makeContext();
@@ -425,6 +452,7 @@ const handledOrderIds = new Set(${JSON.stringify(handled)});
 const selectedOrderMeta = new Map();
 const opened = [], requests = [], toasts = [];
 const ordersEl = null;
+const ordersPagerEl = null;
 const replyOrder = row => { opened.push(row.workOrderId); };
 const toast = message => { toasts.push(message); };
 const guardLoad = (_element, load) => load();
@@ -435,6 +463,7 @@ const loadOrders = async () => {
     await null;
     currentRows = rowsOf(page);
 };
+${extractFunction('async function loadOrdersGuarded(')}
 ${/const nextOrderGuard = createSeqGuard\(\);/.exec(handlerSource)?.[0] ?? ''}
 ${extractFunction('const onOrderFilterChange = () =>')};
 ${extractFunction('function isNextCandidate(')}
@@ -529,6 +558,7 @@ const cases = {
     nextStopsWhenFilterChangesWhileSearching,
     wholeOrderNextWithRemainderStaysUnhandled,
     memberReplyUsesActiveCountAndSortedDraftKey,
+    memberListIgnoresOlderResponse,
     singleActiveOnDisabledHostOpensSingleReply,
     oneActivePlusOneDisabledOpensWholeOrderModal,
     nextMultiHostReplyCarriesStatusAndNote,

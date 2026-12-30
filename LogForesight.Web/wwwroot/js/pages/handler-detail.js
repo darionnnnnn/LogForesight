@@ -161,7 +161,7 @@ async function load() {
     renderHeader(summary);
     renderKpi(summary);
 
-    await loadOrders();
+    if (!await loadOrdersGuarded()) return;
 
     const orderParam = new URLSearchParams(location.search).get('order');
     const targetOrderId = orderParam ? parseInt(orderParam, 10) : null;
@@ -219,7 +219,7 @@ async function locateOrder(targetOrderId) {
     if (detail && detail.viewerCanReply) {
         statusSelect.value = 'all';
         orderPage = 1;
-        await loadOrders();
+        if (!await loadOrdersGuarded()) return;
         if (!highlightOrderRow(targetOrderId)) {
             location.href = appUrl(`/work-orders/${targetOrderId}`);
             return;
@@ -402,9 +402,19 @@ function ordersUrl() {
     return `/api/handlers/${userId}/work-orders?${params}`;
 }
 
+/**
+ * 清單自己記一次 guardLoad：在別的載入流程後段查清單時，使用者可能已換過篩選，「最新一次」以查詢送出的先後為準。
+ * 回傳是否載完（失敗已畫在清單上）。
+ */
+async function loadOrdersGuarded() {
+    let loaded = false;
+    await guardLoad([ordersEl, ordersPagerEl], async () => { await loadOrders(); loaded = true; });
+    return loaded;
+}
+
 async function loadOrders() {
     const seq = ordersGuard.next();
-    renderLoading(ordersEl, 5);
+    renderLoading(ordersEl, 5, { refresh: true });
 
     const data = await api.get(ordersUrl());
     if (!ordersGuard.isCurrent(seq)) return;
@@ -413,16 +423,16 @@ async function loadOrders() {
 }
 
 /**
- * 回覆成功後的就地更新：只重打摘要與目前這一頁，不呼叫 workload、不顯示骨架列；
+ * 回覆成功後的就地更新：只重打摘要與目前這一頁，不呼叫 workload、不顯示骨架列（舊清單留著、等待中不能按）；
  * 重繪後恢復勾選（扣掉已結案的單）、先前展開的列與視窗捲動位置。
  * 進階檢視若已展開順便重載；收合中則標記過期，下次展開才重載。
  */
 async function refreshAfterReply({ keepExpandedId = null } = {}) {
     const expanded = expandedOrderIds();
     if (keepExpandedId != null) expanded.add(keepExpandedId);
-    const scrollY = window.scrollY;
 
     const seq = ordersGuard.next();
+    renderLoading(ordersEl, 5, { refresh: true });
     let [summaryData, data] = await Promise.all([
         api.get(`/api/handlers/${userId}/work-orders/summary`),
         api.get(ordersUrl())
@@ -435,15 +445,24 @@ async function refreshAfterReply({ keepExpandedId = null } = {}) {
         if (!ordersGuard.isCurrent(seq)) return;
     }
 
+    // 重畫前一刻才記：等回應的期間使用者自己捲動了，不能再拉回去
+    const scrollY = window.scrollY;
     summary = summaryData;
     renderKpi(summaryData);
+    // 展開列的成員清單重畫後要再查一次：查回來之前先撐住原本的高度，剛回覆的那一列才不會移位
+    const heights = new Map([...expanded].map(id => [id, orderRowEl(id)?.nextElementSibling?.querySelector('.handler-wo-member-panel')?.offsetHeight]));
     for (const row of data.items || []) {
         if (row.closedAt) unselectOrder(row.workOrderId);   // 結案處理：已結案的單不能再回覆
     }
     renderOrders(data);
     listNotice?.rebase();
-    for (const id of expanded) expandOrderRow(id);
-    window.scrollTo(0, scrollY);
+    for (const id of expanded) {
+        const panel = expandOrderRow(id);
+        if (!panel || !heights.get(id)) continue;
+        panel.style.setProperty('--lf-held-height', `${heights.get(id)}px`);
+    }
+    // 全站的捲動是平滑的：不指定瞬間，會看到頁面從別處滑回來
+    window.scrollTo({ top: scrollY, behavior: 'instant' });
 
     if (advancedLoaded) {
         if (isAdvancedOpen()) guardLoad([casesEl, daysEl], loadAdvanced);
@@ -453,7 +472,7 @@ async function refreshAfterReply({ keepExpandedId = null } = {}) {
 
 /** 回覆成功後排程就地更新；單因此結案且目前看的是「進行中」時，先淡化該列再重繪（不阻塞） */
 function scheduleRefresh(workOrderId, closed, keepExpandedId = null) {
-    const refresh = () => guardLoad(ordersEl, () => refreshAfterReply({ keepExpandedId }));
+    const refresh = () => guardLoad([ordersEl, ordersPagerEl], () => refreshAfterReply({ keepExpandedId }));
     if (!(closed && (statusSelect.value === 'active' || statusSelect.value === 'todo'))) return refresh();
 
     const tr = orderRowEl(workOrderId);
@@ -461,6 +480,18 @@ function scheduleRefresh(workOrderId, closed, keepExpandedId = null) {
     return new Promise(resolve => {
         setTimeout(() => resolve(refresh()), DONE_ROW_DELAY_MS);
     });
+}
+
+/**
+ * 成員清單讀不到時放掉撐住的高度（撐著只會在錯誤說明下面留一大片空白）。
+ * 上面的展開區一起變短，畫面上第一張單的那一列要留在原位。
+ */
+function releaseHeldHeight(box) {
+    const inView = [...ordersEl.querySelectorAll('tr.lf-row-expandable')]
+        .find(tr => { const { top } = tr.getBoundingClientRect(); return top >= 0 && top < window.innerHeight; });
+    const top = inView?.getBoundingClientRect().top;
+    box.style.removeProperty('--lf-held-height');
+    if (inView) window.scrollBy({ top: inView.getBoundingClientRect().top - top, behavior: 'instant' });
 }
 
 /** 列的 tr：單號連結帶 data-wo-id */
@@ -481,7 +512,7 @@ function expandedOrderIds() {
 function expandOrderRow(workOrderId) {
     const tr = orderRowEl(workOrderId);
     if (!tr) return null;
-    if (tr.getAttribute('aria-expanded') !== 'true') tr.click();
+    if (tr.getAttribute('aria-expanded') !== 'true') tr._lfSetExpanded(true, { instant: true });
     return tr.nextElementSibling.querySelector('.handler-wo-member-panel');
 }
 
@@ -601,7 +632,7 @@ function renderOrders(data) {
         },
         {
             title: '期限',
-            className: 'text-nowrap d-none d-sm-table-cell',
+            className: 'text-nowrap d-none d-sm-table-cell lf-col-due',
             render: row => dueDateCell(row)
         }
     );
@@ -639,13 +670,13 @@ function renderOrders(data) {
         onPage: newPage => {
             nextOrderGuard.next();
             orderPage = newPage;
-            guardLoad(ordersEl, loadOrders);
+            guardLoad([ordersEl, ordersPagerEl], loadOrders);
         },
         onPageSize: newSize => {
             nextOrderGuard.next();
             savePageSize('handler-work-orders', newSize);
             orderPage = 1;
-            guardLoad(ordersEl, loadOrders);
+            guardLoad([ordersEl, ordersPagerEl], loadOrders);
         }
     });
 
@@ -951,9 +982,7 @@ async function openNextOrder(fromId, carry) {
     for (const page of pages) {
         if (page !== orderPage) {
             orderPage = page;
-            let loaded = false;
-            await guardLoad(ordersEl, async () => { await loadOrders(); loaded = true; });
-            if (!loaded || !nextOrderGuard.isCurrent(turn)) return;
+            if (!await loadOrdersGuarded() || !nextOrderGuard.isCurrent(turn)) return;
         }
         const found = currentRows.find(r => isNextCandidate(r, fromId));
         if (found) {
@@ -1128,19 +1157,29 @@ function buildMemberPanel(row, cell) {
         replyHostsBtn.disabled = selectedCases.size === 0;
     };
 
+    const memberSeq = createSeqGuard();   // 連續換狀態時，較早的回應晚到不能蓋掉較新的清單
+
     async function loadMembers() {
-        renderLoading(tableBox, 3);
-        const data = await api.get(orderMembersUrl(row.workOrderId, {
-            status: memberStatus.value, page: memberPage, pageSize: MEMBER_PAGE_SIZE,
-            hostNames: memberHostName ? [memberHostName] : null
-        }));
-        renderMembers(data);
+        const seq = memberSeq.next();
+        renderLoading(tableBox, 3, { refresh: true });
+        let data;
+        try {
+            data = await api.get(orderMembersUrl(row.workOrderId, {
+                status: memberStatus.value, page: memberPage, pageSize: MEMBER_PAGE_SIZE,
+                hostNames: memberHostName ? [memberHostName] : null
+            }));
+        } catch (error) {
+            if (memberSeq.isCurrent(seq)) setTimeout(() => releaseHeldHeight(box));   // 等錯誤說明畫上去再放，高度才不會先塌一次
+            throw error;
+        }
+        if (memberSeq.isCurrent(seq)) renderMembers(data);
     }
 
     function renderMembers(data) {
         lastData = data;
         const items = data.items || [];
         currentItems = items;
+        box.style.removeProperty('--lf-held-height');   // 就地重畫時撐住的高度：清單到了就不需要
 
         noteEl.textContent = data.hiddenMemberCount > 0
             ? `另有 ${data.hiddenMemberCount} 件因主機不在您的檢視範圍，未列出`
@@ -1278,7 +1317,7 @@ function buildMemberPanel(row, cell) {
         });
     });
 
-    guardLoad(tableBox, loadMembers);
+    return guardLoad(tableBox, loadMembers);
 }
 
 // ── 進階檢視：依主機、被指派的風險日（第一次展開才載入）──────────────────
@@ -1304,8 +1343,8 @@ async function loadAdvanced(part) {
     advancedLoaded = true;
     const casesSeq = part !== 'days' ? workloadSeq.cases.next() : 0;
     const daysSeq = part !== 'cases' ? workloadSeq.days.next() : 0;
-    if (casesSeq) renderLoading(casesEl, 3);
-    if (daysSeq) renderLoading(daysEl, 3);
+    if (casesSeq) renderLoading(casesEl, 3, { refresh: true });
+    if (daysSeq) renderLoading(daysEl, 3, { refresh: true });
     const query = `includeResolvedDays=${includeResolvedDays}&casesPage=${casesPage}&daysPage=${daysPage}&pageSize=${WORKLOAD_PAGE_SIZE}`;
     const hostFilter = advancedHostName ? `&hostName=${encodeURIComponent(advancedHostName)}` : '';
     const stillWanted = () => (casesSeq > 0 && workloadSeq.cases.isCurrent(casesSeq)) || (daysSeq > 0 && workloadSeq.days.isCurrent(daysSeq));
@@ -1481,7 +1520,7 @@ const onOrderFilterChange = () => {
     selectedOrderIds.clear();
     selectedOrderMeta.clear();
     if (hadSelection) toast('篩選條件已變更，已清除勾選', 'info');
-    guardLoad(ordersEl, loadOrders);
+    guardLoad([ordersEl, ordersPagerEl], loadOrders);
 };
 statusSelect.addEventListener('change', onOrderFilterChange);
 sortSelect.addEventListener('change', onOrderFilterChange);
@@ -1528,4 +1567,4 @@ if (sortFromUrl) sortSelect.value = sortFromUrl;
 renderFlagBanner();
 const statusFromUrl = urlOrderStatus(location.search, Array.from(statusSelect.options).map(option => option.value));
 if (statusFromUrl) statusSelect.value = statusFromUrl;
-guardLoad([kpiEl, ordersEl], load);
+guardLoad([kpiEl, ordersEl, ordersPagerEl], load);

@@ -20,6 +20,17 @@ public static class RunLogCapture
     /// </summary>
     internal const string ScopeKey = "lf_run_scope";
 
+    private const string RouteKey = "lf_run_route";
+
+    /// <summary>
+    /// 標記本段非同步流程屬於哪一路（local／netiq／prtg，同頂層階段鍵），這段期間寫進執行紀錄的行會帶著它。
+    /// 三路並行時只看時間分不出警告是誰寫的。
+    /// </summary>
+    public static IDisposable PushRoute(string route) => ScopeContext.PushProperty(RouteKey, route);
+
+    internal static string? CurrentRoute() =>
+        ScopeContext.TryGetProperty(RouteKey, out var value) ? value as string : null;
+
     /// <summary>常駐 target 在 NLog 設定內的名稱</summary>
     public const string TargetName = "lf_run_log";
 

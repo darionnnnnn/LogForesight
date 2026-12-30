@@ -83,7 +83,19 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         return send(method, url, body);
     };
 
+    // production 的 holdOpening／reportSaveFailure：替身 Modal 的開關發事件給它
+    const listeners = {};
+    const guardSource = read('core', 'modal-guard.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+    const guard = new Function('button', 'toast', `${guardSource}\nreturn { installModalGuard, holdOpening, reportSaveFailure };`)(button, toast);
+    guard.installModalGuard({ addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) });
+    const fireModal = (type, target) => (listeners[type] ?? []).forEach(fn => fn({ type, target, preventDefault() { } }));
+
+    const fieldErrors = read('core', 'field-errors.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+    const { setFieldError, clearFieldError } = new Function('document', `${fieldErrors}\nreturn { setFieldError, clearFieldError };`)(document);
+
     const defaults = {
+        setFieldError, clearFieldError,
+        holdOpening: guard.holdOpening, reportSaveFailure: guard.reportSaveFailure,
         api: {
             get: async url => { env.gets.push(url); return get(url); },
             post: request('post'), put: request('put'), delete: request('delete')
@@ -91,12 +103,13 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
         getCurrentUser: async () => ({ userId: 1, capabilities: [] }),
         hasCapability: () => false,
         statusNote, roleText, button, guardLoad, toast, renderEmpty, renderLoading,
+        conflictNotice: fn(read('core', 'conflict-notice.js'), 'export function conflictNotice', { statusNote, button, document }),
         checkboxList: fn(ui, 'export function checkboxList', { document }),
         withBusy: fn(ui, 'export function withBusy', { document }),
         formatUserName: fn(format, 'export function formatUserName'),
         formatDateTime: value => String(value),
         createSeqGuard: fn(read('core', 'async-guards.js'), 'export function createSeqGuard'),
-        reveal: motion.reveal,
+        reveal: motion.reveal, swap: motion.swap,
         appUrl: path => path,
         compareText: (a, b) => String(a).localeCompare(String(b)),
         clearModalGuard: () => { env.cleared++; },
@@ -133,8 +146,8 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
 
     class Modal {
         constructor(el) { this.el = el; }
-        show() { env.shown.push(this.el.id); }
-        hide() { env.hidden.push(this.el.id); }
+        show() { env.shown.push(this.el.id); fireModal('show.bs.modal', this.el); }
+        hide() { env.hidden.push(this.el.id); fireModal('hide.bs.modal', this.el); }
     }
     const names = imported.map(([name, alias = name]) => alias);
     new Function(...names, 'document', 'window', 'location', 'bootstrap', source)(

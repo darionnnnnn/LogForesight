@@ -293,4 +293,34 @@ public class HelpContentServiceTests
         Assert.DoesNotContain(_service.GetManual(Caps(LogForesight.Web.Auth.Capability.Maintain)).Chapters, c => c.Id == "audit");
         Assert.Contains(_service.GetManual(LogForesight.Web.Auth.RoleCapabilityMap.ForServerAdmin()).Chapters, c => c.Id == "audit");
     }
+
+    /// <summary>報表總覽拿掉的東西，說明書與導覽不能還在教人去看</summary>
+    [Theory]
+    [InlineData("處理進度」卡")]
+    [InlineData("處理進度卡")]
+    [InlineData("資料完整度")]
+    [InlineData("主機排行")]
+    [InlineData("問題排行")]
+    [InlineData("風險趨勢")]
+    [InlineData("第一排四格")]
+    [InlineData("受影響主機")]
+    [InlineData("未結案風險日")]
+    public void 報表說明與導覽不再提到拿掉的名稱(string removed)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        var helpDir = Path.Combine(dir!.FullName, "LogForesight.Web", "HelpContent");
+        var manifestLines = File.ReadAllLines(Path.Combine(helpDir, "manifest.json"));
+        var start = Array.FindIndex(manifestLines, l => l.Contains("\"id\": \"reports\""));
+        Assert.True(start >= 0, "manifest 找不到報表章");
+        var sources = new Dictionary<string, string>
+        {
+            ["15-reports.md"] = File.ReadAllText(Path.Combine(helpDir, "15-reports.md")),
+            ["15-reports.ai.md"] = File.ReadAllText(Path.Combine(helpDir, "15-reports.ai.md")),
+            ["manifest.json 報表章"] = string.Join('\n', manifestLines.Skip(start).Take(3))
+        };
+
+        Assert.All(sources, source => Assert.False(source.Value.Contains(removed, StringComparison.Ordinal),
+            $"{source.Key} 還寫著「{removed}」"));
+    }
 }

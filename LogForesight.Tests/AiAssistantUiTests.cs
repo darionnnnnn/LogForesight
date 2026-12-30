@@ -87,6 +87,33 @@ public class AiAssistantUiTests
         Assert.Empty(moved.Except(new[] { "opacity", "transform", "visibility" }));
     }
 
+    /// <summary>例句只放在可以點的問題上；輸入框的提示字與頁面補的說明都不放</summary>
+    [Fact]
+    public void 輸入框提示字與頁面登記不放例句()
+    {
+        var pages = Directory.GetFiles(Path.Combine(Root(), "LogForesight.Web", "wwwroot", "js", "pages"), "*.js")
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"registerAiPage\(\{.*?\}\);", RegexOptions.Singleline))
+            .Select(m => m.Value).ToList();
+        Assert.True(pages.Count >= 5, $"只掃到 {pages.Count} 處 registerAiPage，比對式可能失準");
+        var prompts = Regex.Matches(Web("wwwroot", "js", "core", "ai-assistant.js"), @"(placeholder|intro): '([^']*)'")
+            .Select(m => m.Value).ToList();
+        Assert.Equal(6, prompts.Count);
+        Assert.DoesNotContain(pages.Concat(prompts), text => text.Contains("例如", StringComparison.Ordinal));
+    }
+
+    /// <summary>頁面補的說明只有風險日詳情與交辦單有；沒有 placeholder 這個參數，寫了會被默默忽略</summary>
+    [Fact]
+    public void 只有風險日詳情與交辦單補一句說明()
+    {
+        var pages = Directory.GetFiles(Path.Combine(Root(), "LogForesight.Web", "wwwroot", "js", "pages"), "*.js")
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"registerAiPage\(\{.*?\}\);", RegexOptions.Singleline)
+                .Select(m => (Page: Path.GetFileName(file), Text: m.Value)))
+            .ToList();
+        Assert.Equal(new[] { "record-detail.js", "work-order-detail.js" },
+            pages.Where(p => p.Text.Contains("intro:", StringComparison.Ordinal)).Select(p => p.Page).Distinct().Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(pages, p => p.Text.Contains("placeholder:", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void 全螢幕斷點在程式與樣式一致()
     {
@@ -159,6 +186,9 @@ public class AiAssistantBehaviorTests
     [InlineData("cancelOnNextPageKeepsFocusInside")]
     [InlineData("lostResponseDoesNotBlockResend")]
     [InlineData("findAppliesOnThisPageAndRestores")]
+    [InlineData("findAppliedHereShrinksWidePanel")]
+    [InlineData("narrowWindowApplyKeepsWidePreference")]
+    [InlineData("fontScaleChangeResizesInput")]
     [InlineData("findOptionsAskFirst")]
     [InlineData("findRestoreSurvivesNextFailure")]
     [InlineData("findRestoreSurvivesReload")]
@@ -170,6 +200,20 @@ public class AiAssistantBehaviorTests
     [InlineData("findElsewhereGivesLink")]
     [InlineData("findCarriedOverCountsAsApplied")]
     [InlineData("findNothingUsableExplains")]
+    [InlineData("wideSurvivesNavigationAndCloseBringsIconBack")]
+    [InlineData("linkLeavingPageShrinks")]
+    [InlineData("backButtonShowsCurrentSize")]
+    [InlineData("linkOpenedElsewhereKeepsPanel")]
+    [InlineData("inputHeightFollowsWindowWidth")]
+    [InlineData("inputHeightIsMeasuredWithoutScrollbar")]
+    [InlineData("keyboardFocusUnderWidePanelShrinks")]
+    [InlineData("pageCanAskWhereWidePanelCoversAndCloseIt")]
+    [InlineData("eachTabExplainsItself")]
+    [InlineData("blankInputCannotSend")]
+    [InlineData("inputHeightFollowsContentAndResetsAfterSend")]
+    [InlineData("failedQuestionPutBackCanBeSentAgain")]
+    [InlineData("clearingDisablesSend")]
+    [InlineData("waitingBlocksSendEvenWithText")]
     public void 詢問AI行為案例(string caseName) => AiAssistantUiTests.RunCase("ai-assistant.behavior.mjs", caseName);
 }
 
@@ -204,5 +248,6 @@ public class AiAssistantFocusBehaviorTests
     [InlineData("pendingLocksFocusControls")]
     [InlineData("clearWhilePendingDropsStaleReply")]
     [InlineData("defaultAndManualHints")]
+    [InlineData("defaultHintSameWithOrWithoutEventId")]
     public void 詢問AI焦點行為案例(string caseName) => AiAssistantUiTests.RunCase("ai-assistant-focus.behavior.mjs", caseName);
 }

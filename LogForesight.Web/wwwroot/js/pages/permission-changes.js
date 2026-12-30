@@ -7,17 +7,18 @@
  * 篩選條件記憶於 localStorage 並同步至網址 query string。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api } from '../core/api.js';
 import {
     renderTable, buildKeyValueTable, renderLoading, renderEmpty, renderPager, loadPageSize,
-    guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button
+    guardLoad, toast, withBusy, headerWithHelp, toggleAllTableDetails, renderChips, renderPageHeader, createPageSelection, button, isRefreshing
 } from '../core/ui.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openReportModal } from '../core/report-view.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
-import { roleText } from '../core/elements.js';
+import { roleText, disclosure } from '../core/elements.js';
 
 const STORAGE_KEY = 'lf.permissionChanges.filters';
 
@@ -63,11 +64,13 @@ const selection = createPageSelection({
     isSelectable: change => change.status === 'pending',
     getPageItems: () => lastResult?.items || [],
     labels: { row: '選取此項目', all: '全選本頁待確認項目' },
-    bar: { barId: 'perm-selection-bar', countId: 'perm-selection-count', unit: '筆' },
-    onSelectAll: () => render()
+    bar: { barId: 'perm-selection-bar', countId: 'perm-selection-count', unit: '筆', idleId: 'perm-selection-idle' },
+    onSelectAll: () => redraw()
 });
 const selectedChanges = selection.selected; // changeId -> change object
 let batchTargetStatus = 'authorized';
+/** 批次視窗開啟當下勾選的列：送出以它為準，途中前一次送出回來清掉勾選也不影響 */
+let batchChanges = [];
 
 /**
  * 載入可用的類別清單。刻意向後端要，而不是從當頁資料收集——
@@ -279,7 +282,7 @@ async function load() {
     }
     saveStoredFilters();
 
-    renderLoading(container, 5);
+    renderLoading(container, 5, { refresh: true });
 
     const params = buildQueryParams(true);
     history.replaceState(null, '', `?${params.toString()}`);
@@ -300,6 +303,7 @@ async function load() {
         }
         // 一般失敗不可回填空清單：安全檢核頁把「查詢失敗」畫成「沒有待確認的權限異動」會靜默吞資料。
         // 交給外層 guardLoad 顯示可重試的失敗態。
+        lastResult = null;
         throw err;
     }
     // 回應回來時已有更新的查詢就整份丟掉，不得寫入頁面狀態
@@ -318,9 +322,14 @@ async function load() {
     render();
 }
 
+/** 清單與它外面的筆數、頁碼：失敗時一起清 */
+function loadContainers() {
+    return ['perm-list', 'perm-count', 'perm-pager'].map(id => document.getElementById(id));
+}
+
 /** 篩選、換頁、排序、儲存後的重載：失敗時換成可重試的失敗態，不留永遠轉圈的骨架 */
 function reload() {
-    return guardLoad(document.getElementById('perm-list'), load);
+    return guardLoad(loadContainers(), load);
 }
 
 /**
@@ -350,7 +359,7 @@ async function selectAllMatching(button) {
         } else {
             toast(`已選取符合目前篩選的 ${result.changeIds.length} 筆權限異動。`, 'success');
         }
-        render();
+        redraw();
     } catch {
         // 錯誤已由 api.js 顯示
     } finally {
@@ -358,7 +367,19 @@ async function selectAllMatching(button) {
     }
 }
 
+/** 頁面自己發起的重畫（全選）：清單重查中只更新選取列，新結果到了自然照選取集合畫 */
+function redraw() {
+    if (isRefreshing(document.getElementById('perm-list'))) selection.renderBar();
+    else render();
+}
+
 function render() {
+    // 查詢失敗後清單上是失敗說明，但選取列的動作仍會呼叫這裡：只更新選取列
+    if (!lastResult) {
+        selection.renderBar();
+        return;
+    }
+
     const total = lastResult.total;
     const countEl = document.getElementById('perm-count');
     if (countEl) {
@@ -530,16 +551,11 @@ function summaryCell(row) {
     // 可解析的列沒有這個按鈕（改看列展開明細）。原文是外部事件字串，一律 textContent。
     const wrap = document.createElement('div');
     const raw = document.createElement('div');
-    raw.className = 'lf-text-data border rounded bg-white p-2 mt-1 lf-scroll-xl lf-pre-wrap lf-break-word d-none';
+    raw.className = 'lf-text-data border rounded bg-white p-2 mt-1 lf-scroll-xl lf-pre-wrap lf-break-word';
     raw.textContent = rawEventText(row);
-    const toggle = button('展開原文', { variant: 'outline-secondary', className: 'mt-1' });
-    toggle.setAttribute('aria-expanded', 'false');
+    const toggle = disclosure('原文', raw, { className: 'mt-1' });
+    raw.classList.remove('lf-disclosure-target');   // 沒打開的原文列印時不印
     toggle.dataset.rawToggle = 'true';
-    toggle.addEventListener('click', () => {
-        const open = raw.classList.toggle('d-none') === false;
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        toggle.children[toggle.children.length - 1].textContent = open ? '收合原文' : '展開原文';
-    });
     wrap.append(div, toggle, raw);
     return wrap;
 }
@@ -1060,23 +1076,29 @@ confirmForm.addEventListener('submit', async event => {
     }
 
     const submit = document.getElementById('confirm-submit');
-    const restore = withBusy(submit, '處理中');
+    const confirmModal = document.getElementById('confirm-modal');
+    const restore = withBusy(submit, '處理中', confirmModal);
+    const sameOpening = holdOpening(confirmModal);
+    const { change, targetStatus } = pendingConfirm;   // 回應回來時可能已經換成別筆
+    const label = [change.hostName, change.target].filter(Boolean).join(' ');
 
     try {
-        await api.put(`/api/permission-changes/${pendingConfirm.change.changeId}/confirm`, {
-            status: pendingConfirm.targetStatus,
+        await api.put(`/api/permission-changes/${change.changeId}/confirm`, {
+            status: targetStatus,
             note: note || null
-        });
-    } catch {
-        return;   // 錯誤已由 api.js 顯示
+        }, { silent: true });
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, label);
+        return;
     } finally {
-        restore();   // 下一筆用的是同一顆按鈕；等清單重載完才還原，會蓋掉下一筆已換上的文字
+        sameOpening.done();
+        restore();
     }
 
-    selectedChanges.delete(pendingConfirm.change.changeId);
-    toast(pendingConfirm.targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑', 'success');
-    pendingConfirm = null;
-    modal.hide();
+    selectedChanges.delete(change.changeId);
+    toast(`${targetStatus === 'authorized' ? '已確認為授權操作' : '已標記為可疑'} ${label}`, 'success');
+    if (sameOpening()) pendingConfirm = null;
+    if (sameOpening()) modal.hide();
     await reload();
 });
 
@@ -1090,18 +1112,19 @@ function openBatchConfirmModal(targetStatus) {
     }
 
     batchTargetStatus = targetStatus;
+    batchChanges = [...selectedChanges.values()];
     const isSuspicious = targetStatus === 'suspicious';
     const actionText = isSuspicious ? '標記為可疑' : '標記為授權操作';
     const statusText = isSuspicious ? '可疑' : '授權操作';
 
     document.getElementById('batch-confirm-modal-title').textContent = `批次${actionText}`;
     document.getElementById('batch-confirm-summary-text').textContent =
-        `將把 ${selectedChanges.size} 筆標記為${statusText}`;
+        `將把 ${batchChanges.length} 筆標記為${statusText}`;
 
     // 依類別與主機分組摘要
     const categoryCounts = new Map();
     const hostCounts = new Map();
-    for (const change of selectedChanges.values()) {
+    for (const change of batchChanges) {
         const cat = change.categoryLabel || change.category || '其他';
         categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
 
@@ -1160,6 +1183,13 @@ function openBatchConfirmModal(targetStatus) {
     batchConfirmModal.show();
 }
 
+/** 通知裡的略過明細：最多列 10 筆，其餘只寫筆數 */
+function skippedText(skipped) {
+    const shown = skipped.slice(0, 10).map(item => `${item.hostName || '（未指定主機）'}（${item.reason}）`);
+    const rest = skipped.length - shown.length;
+    return shown.join('、') + (rest > 0 ? `，另有 ${rest} 筆` : '');
+}
+
 /**
  * 顯示批次處理中被略過的項目與原因。
  */
@@ -1193,11 +1223,6 @@ if (batchConfirmForm) {
     batchConfirmForm.addEventListener('submit', async event => {
         event.preventDefault();
 
-        if (selectedChanges.size === 0) {
-            toast('請至少勾選一筆權限異動', 'warning');
-            return;
-        }
-
         const note = document.getElementById('batch-confirm-note').value.trim();
         if (batchTargetStatus === 'suspicious' && !note) {
             toast('標記為可疑時請填寫說明', 'warning');
@@ -1205,28 +1230,40 @@ if (batchConfirmForm) {
         }
 
         const submitBtn = document.getElementById('batch-confirm-submit');
-        const restore = withBusy(submitBtn, '處理中');
+        const batchElement = document.getElementById('batch-confirm-modal');
+        const restore = withBusy(submitBtn, '處理中', batchElement);
+        const sameOpening = holdOpening(batchElement);
+        const ids = batchChanges.map(change => change.changeId);
+        const label = `${ids.length} 筆權限異動`;
 
         try {
             const result = await api.post('/api/permission-changes/confirm/batch', {
-                changeIds: [...selectedChanges.keys()],
+                changeIds: ids,
                 status: batchTargetStatus,
                 note: note || null
-            });
+            }, { silent: true });
 
             if (result.skipped && result.skipped.length > 0) {
-                toast(`已處理 ${result.updatedCount} 筆，略過 ${result.skipped.length} 筆`, 'warning');
-                showSkippedModal(result);
+                const summary = `已處理 ${result.updatedCount} 筆權限異動，略過 ${result.skipped.length} 筆`;
+                if (sameOpening()) {
+                    toast(summary, 'warning');
+                    showSkippedModal(result);
+                } else {
+                    // 使用者已經離開：不疊開清單視窗，略過哪些寫在通知裡
+                    toast(`${summary}：${skippedText(result.skipped)}`, 'warning', 0);
+                }
             } else {
-                toast(`已處理 ${result.updatedCount} 筆`, 'success');
+                toast(`已處理 ${result.updatedCount} 筆權限異動`, 'success');
             }
 
-            selection.clear();
-            batchConfirmModal.hide();
+            // 只取消送出的那幾筆：途中另外勾的要留著
+            for (const id of ids) selectedChanges.delete(id);
+            if (sameOpening()) batchConfirmModal.hide();
             await reload();
-        } catch {
-            // 錯誤已由 api.js 顯示
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, label);
         } finally {
+            sameOpening.done();
             restore();
         }
     });
@@ -1316,10 +1353,7 @@ document.getElementById('btn-batch-authorize')
 document.getElementById('btn-batch-suspicious')
     ?.addEventListener('click', () => openBatchConfirmModal('suspicious'));
 document.getElementById('btn-clear-selection')
-    ?.addEventListener('click', () => {
-        selection.clear();
-        render();
-    });
+    ?.addEventListener('click', () => selection.clear());
 
 // 頁首：一句用途副標＋「為什麼要逐筆確認」說明（原 .lf-hint）
 renderPageHeader(document.getElementById('page-header'), {
@@ -1333,4 +1367,4 @@ renderPageHeader(document.getElementById('page-header'), {
 initFiltersFromUrlOrStorage();
 // 先取類別清單再渲染篩選晶片，避免第一次畫面上的類別篩選是空的
 loadCategories().then(renderCategoryChips);
-guardLoad(document.getElementById('perm-list'), load);
+guardLoad(loadContainers(), load);

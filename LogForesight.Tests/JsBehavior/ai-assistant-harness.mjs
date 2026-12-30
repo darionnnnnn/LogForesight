@@ -118,11 +118,14 @@ export async function openPage({ script = 'records', capabilities = [], title = 
     const documentListeners = {};
     const windowListeners = {};
     const openModals = { count: 0 };
+    const media = {};
     globalThis.window = {
         addEventListener: (type, handler) => { (windowListeners[type] ??= []).push(handler); },
+        dispatchEvent: event => { for (const h of windowListeners[event.type] ?? []) h(event); },
         LF_BASE: base,
         LF_LABELS: { categories: {}, severities: Object.fromEntries([0, 1, 2, 3, 4].map(n => [n, `嚴重度${n}`])) },
-        matchMedia: query => ({ matches: query.includes('767.98') ? narrow : false, addEventListener() { } })
+        // 同一個查詢回同一個物件：案例改 matches 就等於視窗跨過斷點
+        matchMedia: query => media[query] ??= { matches: query.includes('767.98') ? narrow : query.includes('min-width: 992') && !narrow, addEventListener() { } }
     };
     globalThis.location = { pathname: `/${script}`, search: '', href: '', hash: '' };
     const dom = installDom();
@@ -195,6 +198,7 @@ export async function openPage({ script = 'records', capabilities = [], title = 
         messageButton(text) { return buttonIn('lf-ai__messages', text); },
         button(text) { return find(n => n.tagName === 'BUTTON' && textOf(n).trim() === text); },
         open() { if (!this.isOpen) this.toggle.click(); },
+        resizeWindow() { for (const h of windowListeners.resize ?? []) h(); },
         /** 按「上一頁」回到這一頁：瀏覽器原樣放回，記憶體裡還是離開當時的狀態 */
         async back() {
             timers = [];
@@ -209,6 +213,8 @@ export async function openPage({ script = 'records', capabilities = [], title = 
             return server.questions.at(-1);
         },
         showModal(event = {}) { if (!event.defaultPrevented) openModals.count++; for (const h of documentListeners['show.bs.modal']) h(event); },
+        /** 文件層級的事件（焦點、滑鼠、鍵盤），target 由案例給 */
+        fireDocument(type, target) { for (const h of documentListeners[type] ?? []) h({ type, target }); },
         hideModal() { openModals.count--; for (const h of documentListeners['hidden.bs.modal']) h({}); }
     };
 }

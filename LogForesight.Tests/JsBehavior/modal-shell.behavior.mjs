@@ -30,7 +30,7 @@ const named = (make, text) => { const b = make('button'); b.textContent = text; 
 function focusHandling() {
     const dom = installDom();
     const listeners = {};
-    const fakeDocument = { body: dom.newElement('body'), activeElement: null, addEventListener: (type, fn) => { listeners[type] = fn; } };
+    const fakeDocument = { body: dom.newElement('body'), activeElement: null, addEventListener: (type, fn) => { listeners[type] = fn; }, querySelectorAll: () => [] };
     new Function('document', `${extract(read('core', 'layout.js'), 'function initModalFocusReturn(')}\ninitModalFocusReturn();`)(fakeDocument);
     const node = (...inside) => {
         const n = { isConnected: true, focusCount: 0, contains: x => x === n || inside.includes(x), blur() { fakeDocument.activeElement = fakeDocument.body; } };
@@ -41,6 +41,27 @@ function focusHandling() {
 }
 
 const cases = {
+    // 上層關閉後，下面還開著的最上層視窗重新掛上焦點鎖，焦點回到開啟上層的按鈕
+    stackedCloseRearmsLowerFocusTrap() {
+        const dom = installDom();
+        const listeners = {};
+        const log = [];
+        const lower = { contains: x => x === lower || x === opener, focus: () => log.push('lower.focus'), isConnected: true };
+        const opener = { isConnected: true, contains: () => false, blur() { fakeDocument.activeElement = fakeDocument.body; }, focus() { log.push('opener.focus'); fakeDocument.activeElement = opener; } };
+        const upper = { contains: () => false, focus() { } };
+        const fakeDocument = {
+            body: dom.newElement('body'), activeElement: null,
+            addEventListener: (type, fn) => { listeners[type] = fn; },
+            querySelectorAll: selector => (selector === '.modal.show' ? [lower] : [])
+        };
+        const bootstrap = { Modal: { getInstance: el => (el === lower ? { _focustrap: { activate: () => { log.push('activate'); fakeDocument.activeElement = lower; /* 同 Bootstrap：焦點放到下層視窗 */ }, deactivate: () => log.push('deactivate') } } : null) } };
+        new Function('document', 'bootstrap', `${extract(read('core', 'layout.js'), 'function initModalFocusReturn(')}\ninitModalFocusReturn();`)(fakeDocument, bootstrap);
+        fakeDocument.activeElement = opener;
+        listeners['show.bs.modal']({ target: upper });
+        listeners['hidden.bs.modal']({ target: upper });
+        assert.ok(log.includes('activate'), '下層要重新掛焦點鎖：' + log);
+        assert.equal(fakeDocument.activeElement, opener, '焦點回到開啟上層的按鈕：' + log);
+    },
     // 下層的焦點鎖在上層開啟的瞬間把焦點拉回下層的 X：上層開好後要拿回來，否則 Esc 與 Enter 打到下層
     stackedDialogTakesFocusOnceShown() {
         const { fakeDocument, node, fire } = focusHandling();

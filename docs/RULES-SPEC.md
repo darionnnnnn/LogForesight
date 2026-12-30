@@ -439,9 +439,7 @@ lf_rule_suppressions
   created_at    timestamp
   expires_at    timestamp      NULL
   match_filter  nvarchar(100)  NULL   -- 卡位，此版本恆 NULL
-  -- 同 (rule_id, scope, host|host_group_id) 覆寫去重是應用層 upsert 邏輯保證（現行 blob store
-  -- 的既有作法：寫入前先移除同鍵舊項），不是 DB 約束——Site 範圍沒有目標可比對，唯一性
-  -- 天然落在 (rule_id, scope='Site')，用 filtered unique index 表達比硬湊 PK 更乾淨。
+  -- 去重鍵與取代條件見下方要點
 ```
 
 要點：
@@ -461,6 +459,7 @@ lf_rule_suppressions
 - Builtin 覆寫（`--overwrite-builtin` 對應的 DB 版本）：一個交易內 upsert `lf_rules` 主表列 →
   刪除 `lf_rule_event_ids`/`lf_rule_causes`/`lf_rule_steps` 的舊列 → 重插新列。子表全刪全插
   而非逐列 diff——builtin 內容以程式內建種子為準，diff 沒有意義，全換最不容易出錯。
-- `lf_rule_suppressions` 的 `(rule_id, host)` 複合主鍵天然去重，新增抑制對同一鍵覆寫即可。
+- 抑制的鍵是（目標型別, 目標欄位, `scope`, `host` 或 `host_group_id`），同鍵只留一筆，由應用層在臨界區內比對（現行儲存是 blob `suppressions`）；
+  未到期的舊筆要帶對它的建立時間（`replacesCreatedAt`）才取代，已到期的直接換掉。
 - 欄位長度全部對齊 `RuleSchemaLimits`（`Analysis/RuleSchemaLimits.cs`）——JSON 階段與 DB 階段
   用同一組數字，換後端時不會出現「JSON 階段能存、DB 階段塞不進欄位」的落差。

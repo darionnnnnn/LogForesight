@@ -14,7 +14,7 @@ import { appUrl } from '../core/paths.js';
 import { renderLoading, renderEmpty, renderChips, toast, withBusy, showDetailModal, button, helpIcon, searchableUserSelect, candidatesToUserOptions, confirmAction } from '../core/ui.js';
 import { formatDateTime, formatUserName, dateAfterDays } from '../core/format.js';
 import { attachNoteEditor } from '../core/note-editor.js';
-import { statusMeta, statusesWhere, statusVariant, isNoFixClosure } from '../core/handling-statuses.js';
+import { statusMeta, statusesWhere, statusVariant, isNoFixClosure, ESCALATED_NOTE_HINT, NO_CONDITION_FIELDS_TEXT } from '../core/handling-statuses.js';
 import { noFixConsequenceText } from './issue-status-reply.js';
 import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
@@ -552,10 +552,18 @@ function handlingForm() {
     chipGroup.setAttribute('aria-labelledby', 'handling-status-label');
     form.appendChild(chipGroup);
 
+    // 跟著狀態走的互斥欄位疊在同一格：換狀態時下面的說明欄與「儲存」不動
+    const stack = document.createElement('div');
+    stack.className = 'lf-stack mb-3';
+    const stackEmpty = document.createElement('p');
+    stackEmpty.className = 'lf-text-meta mb-0 d-none';
+    stackEmpty.textContent = NO_CONDITION_FIELDS_TEXT;
+    stack.appendChild(stackEmpty);
+    form.appendChild(stack);
+
     // 預計完成日（只有「處理中」才顯示，§6）
     const dueWrap = document.createElement('div');
-    dueWrap.className = 'mb-3';
-    form.appendChild(dueWrap);
+    stack.appendChild(dueWrap);
 
     const quickRow = document.createElement('div');
     quickRow.className = 'd-flex gap-2 mb-2';
@@ -572,10 +580,14 @@ function handlingForm() {
     dueInput.type = 'date';
     dueInput.className = 'form-control form-control-sm';
     dueInput.id = 'due-date';
-    dueInput.setAttribute('aria-label', '預計完成日');
     dueInput.value = sameModeDraft ? sameModeDraft.dueDate : (batchMode ? '' : (handling.dueDate ?? ''));
 
-    dueWrap.append(quickRow, dueInput);
+    const dueLabel = document.createElement('label');
+    dueLabel.className = 'form-label lf-text-label mb-1';
+    dueLabel.htmlFor = 'due-date';
+    dueLabel.textContent = '預計完成日';
+
+    dueWrap.append(dueLabel, quickRow, dueInput);
 
     if (!batchMode && handling.isOverdue) {
         const overdue = document.createElement('div');
@@ -587,7 +599,7 @@ function handlingForm() {
     // 觀察天數（只有「觀察中」才顯示，批次模式限定，docs/archive/FEEDBACK-8-PLAN.md #4）：輸入天數而非
     // 直接選日期——「觀察 N 天」是使用者的心智模型，換算成日期送給後端（沿用 DueDate 欄位）
     const observeWrap = document.createElement('div');
-    observeWrap.className = 'mb-3 d-none';
+    observeWrap.className = 'd-none';
     const observeLabel = document.createElement('label');
     observeLabel.className = 'form-label lf-text-label mb-1';
     observeLabel.htmlFor = 'observe-days';
@@ -603,7 +615,7 @@ function handlingForm() {
     observeHint.className = 'form-text';
     observeHint.textContent = '觀察期間這個問題不再進入待辦，觀察到期後若仍在發生，會回到「處理中逾期」提醒。';
     observeWrap.append(observeLabel, observeInput, observeHint);
-    form.appendChild(observeWrap);
+    stack.appendChild(observeWrap);
 
     function observeUntilDate() {
         // 刻意用 `Number(x) || 預設`：空欄位（Number('') 為 0）與 0 都不是合法觀察天數，一律沿用預設 7 天，
@@ -621,7 +633,7 @@ function handlingForm() {
 
     // 調回未處理時，批次模式下可選是否一併清除已知雜訊記憶（同主機同簽章之後不再自動判讀成雜訊）
     const forgetNoiseWrap = document.createElement('div');
-    forgetNoiseWrap.className = 'form-check mb-3';
+    forgetNoiseWrap.className = 'form-check';
     const forgetNoiseCheck = document.createElement('input');
     forgetNoiseCheck.type = 'checkbox';
     forgetNoiseCheck.className = 'form-check-input';
@@ -632,27 +644,29 @@ function handlingForm() {
     forgetNoiseLabel.htmlFor = 'forget-noise';
     forgetNoiseLabel.textContent = '同時清除已知雜訊記憶（若先前標記過，之後不再自動判讀）';
     forgetNoiseWrap.append(forgetNoiseCheck, forgetNoiseLabel);
-    if (batchMode) form.appendChild(forgetNoiseWrap);
+    if (batchMode) stack.appendChild(forgetNoiseWrap);
 
     // 誤報且能維護規則時，提議調整規則（治本：規則本身可能過嚴）——
     // 沿用舊逐列面板的提示，批次模式下無法指向單一規則，改連到規則維護頁
     const ruleHint = document.createElement('div');
-    ruleHint.className = 'lf-hint mb-3 d-none';
+    ruleHint.className = 'lf-hint d-none';
     const ruleLink = document.createElement('a');
     ruleLink.href = appUrl('/admin/rules');
     ruleLink.target = '_blank';
     ruleLink.textContent = '如果規則常常誤判，可以到規則維護調整判定條件';
     ruleHint.appendChild(ruleLink);
-    form.appendChild(ruleHint);
 
     // 不處理類的後果（與處理人回覆表單同一句）：選到才顯示，免得人以為只是換個標籤
     const noFixNote = statusNote('warning', noFixConsequenceText({
         multiIssues: batchMode && selection.size > 1,
         releases: batchMode && state.options.dismissalReleases?.(selection) === true
     }));
-    noFixNote.classList.add('mb-3', 'd-none');
+    noFixNote.classList.add('mb-0', 'd-none');
     noFixNote.dataset.role = 'no-fix-note';
-    form.appendChild(noFixNote);
+    // 誤報時後果與規則提示同時出現，兩者疊在一起是一格裡的一塊
+    const closureNotes = document.createElement('div');
+    closureNotes.append(noFixNote, ruleHint);
+    stack.appendChild(closureNotes);
 
     // 說明：label 單獨一列（updateFieldsForStatus 會改它的文字，工具列不可放進 label 節點）
     const noteLabel = document.createElement('label');
@@ -671,6 +685,11 @@ function handlingForm() {
     noteInput.value = carriedNote ?? (sameModeDraft ? sameModeDraft.note : defaultNote);
     noteInput.placeholder = '例如：已確認為每週維護重開機，屬正常現象';
     form.appendChild(noteInput);
+    // 一直佔一行（只切看不看得到），換狀態時下面的「儲存」不上下跳
+    const escalatedHint = document.createElement('div');
+    escalatedHint.className = 'form-text invisible';
+    escalatedHint.textContent = ESCALATED_NOTE_HINT;
+    form.appendChild(escalatedHint);
 
     // 錯誤訊息交給編輯器放在尾區之後（[說明欄, 尾區, 錯誤訊息]，維持 .is-invalid ~ .invalid-feedback 的兄弟關係）
     const noteFeedback = document.createElement('div');
@@ -726,9 +745,13 @@ function handlingForm() {
         reveal(forgetNoiseWrap, selectedStatus === 'open');
         reveal(ruleHint, selectedStatus === 'false_positive' && state.options.canMaintainRules);
         reveal(noFixNote, isNoFixClosure(selectedStatus));
+        // 還沒選狀態時不寫字
+        reveal(stackEmpty, !!selectedStatus && !['in_progress', 'observing'].includes(selectedStatus)
+            && !(selectedStatus === 'open' && batchMode) && !isNoFixClosure(selectedStatus));
 
         const field = noteFieldOf(selectedStatus);
         noteLabel.textContent = field.label;
+        escalatedHint.classList.toggle('invisible', selectedStatus !== 'escalated');
         clearFieldError(noteInput);
     }
 

@@ -6,7 +6,7 @@ namespace LogForesight.Core.Persistence;
 /// **這是唯一由批次與 Web 共同寫入的 store**（docs/WEB-SPEC.md §10.2），
 /// 因此職責切得很清楚：
 /// - 批次只呼叫 <see cref="Touch"/>（登記主機存在、更新最近回報時間）
-/// - Web 呼叫 <see cref="Upsert"/>／<see cref="SetGroups"/>／<see cref="SetOwners"/> 維護其餘欄位
+/// - Web 呼叫 <see cref="SaveByName"/>／<see cref="SetOwners"/> 維護其餘欄位
 ///
 /// 分開的理由：批次每晚執行，如果它走一般的 Upsert，就會用自己不知道的空值
 /// 蓋掉 Web 維護的角色描述、群組與負責人。
@@ -47,8 +47,33 @@ public interface IHostStore
     /// <summary>依主機名稱查詢（不分大小寫）</summary>
     WebHost? FindByName(string hostName);
 
-    /// <summary>依 HostName 自然鍵新增或更新（Web 維護用，會覆寫描述性欄位）</summary>
+    /// <summary>
+    /// 依 HostName 自然鍵新增或更新，會覆寫描述性欄位、不比對版本，只供測試準備資料；
+    /// 正式碼走 <see cref="SaveByName"/>（臨界區內取最新值再改，不會蓋掉別人剛存的）。
+    /// </summary>
     WebHost Upsert(WebHost host);
+
+    /// <summary>
+    /// 「查同名、判斷、寫入」在同一個臨界區內完成。<paramref name="build"/> 收到同名的現有列（沒有為 null）
+    /// 與整份清單，回傳要寫入的內容；擲例外＝什麼都不寫。臨界區內不得再讀任何 store。
+    /// 寫入欄位的保留規則同 <see cref="WebHost.CopyEditableFrom"/>。
+    /// </summary>
+    HostSaveResult SaveByName(string hostName, Func<WebHost?, IReadOnlyList<WebHost>, WebHost> build) =>
+        MutateBatch(hosts =>
+        {
+            var existing = hosts.FirstOrDefault(h => string.Equals(h.HostName, hostName, StringComparison.OrdinalIgnoreCase));
+            var before = existing?.Copy();
+            var host = build(existing, hosts);
+            if (existing == null)
+            {
+                host.HostId = hosts.Count == 0 ? 1 : hosts.Max(h => h.HostId) + 1;
+                if (host.CreatedAt == default) host.CreatedAt = DateTime.Now;
+                hosts.Add(host);
+                return new HostSaveResult(null, host);
+            }
+            existing.CopyEditableFrom(host);
+            return new HostSaveResult(before, existing);
+        });
 
     /// <summary>
     /// 批次專用：登記主機存在並更新最近回報時間。
@@ -68,8 +93,6 @@ public interface IHostStore
     /// </summary>
     WebHost? TouchNetiq(long hostId, string? displayName, DateTime reportedAt);
 
-    void SetGroups(long hostId, IEnumerable<long> groupIds);
-
     /// <summary>
     /// 批次專用（回饋十四輪 B1）：更新 <see cref="WebHost.IsHighVolume"/> 跨日記憶旗標。
     /// 主機不存在時安靜略過——旗標本來就是最佳化提示，不是必須成立的不變量。
@@ -82,7 +105,7 @@ public interface IHostStore
     /// false 時與既有群組取聯集（加入）。已併入其他主機（MergedInto 非 null）的
     /// 主機略過（群組對墓碑紀錄無意義），回傳於結果的 Skipped。
     ///
-    /// 不是逐台呼叫 <see cref="SetGroups"/> 的原因：那是 N 次獨立的 blob 讀改寫，
+    /// 不是逐台儲存的原因：那是 N 次獨立的 blob 讀改寫，
     /// 批次端點要的是勾選 50 台時只有一次寫入。
     /// </summary>
     HostGroupsBatchResult SetGroupsBatch(IEnumerable<long> hostIds, IEnumerable<long> groupIds, bool replace);
@@ -166,3 +189,25 @@ public interface IGroupAccessStore
 
 /// <summary><see cref="IGroupAccessStore.ApplyChange"/> 的結果：實際增加、實際收回與套用後的完整清單</summary>
 public sealed record GroupAccessChange(List<long> Added, List<long> Removed, List<long> Final);
+
+/// <summary><see cref="IHostStore.SaveByName"/> 的結果：寫入前的快照（新增時為 null）與寫入後的物件。</summary>
+public sealed record HostSaveResult(WebHost? Before, WebHost After);
+
+/// <summary>
+/// 單一主機的版本：使用者改得到的欄位的雜湊，不新增欄位。
+/// 回報時間、顯示名稱、是否大量由批次改動，IP 更新時間跟著 IP 走，Sentinel 名稱隨 Sentinel 改名同步，都不參與。
+/// </summary>
+public static class HostVersion
+{
+    public static string Of(WebHost host)
+    {
+        static string Ids(IEnumerable<long> ids) => string.Join(',', ids.Distinct().OrderBy(id => id));
+        var text = string.Join('\n',
+            host.IpAddress ?? "", host.SentinelId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
+            host.RoleDesc ?? "", host.Os ?? "", host.Tier ?? "", host.Active ? "1" : "0",
+            host.MergedInto?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
+            Ids(host.GroupIds), Ids(host.OwnerUserIds));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(text)), 0, 8);
+    }
+}

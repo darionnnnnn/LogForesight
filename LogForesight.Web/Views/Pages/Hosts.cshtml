@@ -26,17 +26,14 @@
             <span class="lf-toolbar__group-label">狀態</span>
             <div class="lf-toolbar__chips" id="host-status-chips"></div>
         </div>
-        <div class="lf-toolbar__divider"></div>
         <div class="lf-toolbar__group">
             <span class="lf-toolbar__group-label">主機群組</span>
             <div class="lf-toolbar__chips" id="host-group-chips"></div>
         </div>
-        <div class="lf-toolbar__divider"></div>
         <div class="lf-toolbar__group">
             <span class="lf-toolbar__group-label">作業系統</span>
             <div class="lf-toolbar__chips" id="host-os-chips"></div>
         </div>
-        <div class="lf-toolbar__divider"></div>
         <div class="lf-toolbar__group">
             <span class="lf-toolbar__group-label">PRTG 對應</span>
             <div class="lf-toolbar__chips" id="host-prtg-chips"></div>
@@ -44,23 +41,33 @@
     </div>
 </div>
 
-@* 批次改群組（docs/archive/FEEDBACK-5-PLAN.md §8）：勾選跨頁／篩選保留，這條列只在有勾選時出現 *@
-<div class="lf-toolbar mb-3 d-none" id="host-selection-bar">
-    <span class="lf-text-title" id="host-selection-count"></span>
-    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-batch-groups">批次設定群組</button>
-    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-batch-tier">批次設定分級</button>
-    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-batch-owners">指派負責人</button>
-    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-clear-selection">清除選取</button>
-    <span class="lf-text-meta"><a id="link-owner-csv" href="#">用 CSV 大量指派</a></span>
-</div>
-
-<div class="lf-card">
+@* 批次改群組（docs/archive/FEEDBACK-5-PLAN.md §8）：勾選跨頁／篩選保留，這條列在清單標題列上，有勾選時取代平常那句說明 *@
+<div class="lf-card lf-list-frame">
     <div class="lf-card__header">
         <h2 class="lf-card__title">主機 <span class="lf-text-meta" id="host-count"></span></h2>
         @* 全選符合篩選（體檢 X3）：常駐在清單卡標頭而非隨選取狀態出現——它是**開始**批次操作的入口，
-           放進「只有選了東西才顯示」的工具列就永遠按不到 *@
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <span class="lf-text-meta">已併入其他主機的列不會被選到</span>
+           放進「只有選了東西才顯示」的選取列就永遠按不到 *@
+        <div class="lf-selection-row">
+            <div class="lf-stack lf-selection-slot">
+                <span class="lf-text-meta" id="host-selection-idle">已併入其他主機的列不會被選到</span>
+                <div class="lf-selection-bar d-none" id="host-selection-bar">
+                    <span class="lf-text-title text-nowrap" id="host-selection-count" aria-live="polite"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-batch-groups" data-batch>批次設定群組</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-batch-tier" data-batch>批次設定分級</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-batch-owners" data-batch>指派負責人</button>
+                    <div class="dropdown lf-selection-menu">
+                        <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-strategy="fixed" aria-expanded="false">批次操作</button>
+                        <ul class="dropdown-menu">
+                            <li><button type="button" class="dropdown-item" data-batch-for="btn-batch-groups">批次設定群組</button></li>
+                            <li><button type="button" class="dropdown-item" data-batch-for="btn-batch-tier">批次設定分級</button></li>
+                            <li><button type="button" class="dropdown-item" data-batch-for="btn-batch-owners">指派負責人</button></li>
+                            <li><button type="button" class="dropdown-item" data-batch-for="link-owner-csv">用 CSV 大量指派</button></li>
+                        </ul>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-clear-selection">清除選取</button>
+                    <span class="lf-text-meta" data-batch><a id="link-owner-csv" href="#">用 CSV 大量指派</a></span>
+                </div>
+            </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-select-all-matching">
                 全選符合目前篩選的主機
             </button>
@@ -80,7 +87,7 @@
             </div>
             <form id="host-form" novalidate>
                 <div class="modal-body">
-                    <div id="host-save-note" aria-live="polite"></div>
+                    <div class="mb-3 d-none" id="host-conflict" aria-live="polite"></div>
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label for="host-name" class="form-label">主機名稱 <span class="lf-required-mark" aria-hidden="true">*</span></label>

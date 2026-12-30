@@ -157,7 +157,7 @@ public class ApiExceptionFilterTests
     }
 
     [Fact]
-    public void PrtgScopePurgeBusyException_回409_conflict_與原訊息()
+    public void PrtgScopePurgeBusyException_回409_scope_purge_busy_與原訊息()
     {
         var ctx = NewContext(new LogForesight.Core.Persistence.PrtgScopePurgeBusyException("x"), aborted: false);
         RunFilter(ctx);
@@ -165,7 +165,7 @@ public class ApiExceptionFilterTests
         var result = Assert.IsType<ObjectResult>(ctx.Result);
         Assert.Equal(409, result.StatusCode);
         var error = Assert.IsType<ApiResponse<object>>(result.Value).Error!;
-        Assert.Equal("conflict", error.Code);
+        Assert.Equal("scope_purge_busy", error.Code);
         Assert.Equal("x", error.Message);
     }
 

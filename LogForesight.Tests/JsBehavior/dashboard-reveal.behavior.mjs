@@ -25,7 +25,7 @@ function makeGrid(count, alertAt = []) {
     return grid;
 }
 
-function setup({ grids, columns, stored = null, failOnSet = false, onCollapsedChange }) {
+function setup({ grids, columns, stored = null, failOnSet = false }) {
     const state = { columns, disconnected: 0 };
     const data = { 'lf.collapse.k': stored };
     const storage = {
@@ -45,7 +45,6 @@ function setup({ grids, columns, stored = null, failOnSet = false, onCollapsedCh
         key: 'k',
         noun: '項指標',
         isAlert: child => child.alert,
-        onCollapsedChange,
         measure: grid => state.columns.get(grid),
         createObserver: callback => {
             observerCallback = callback;
@@ -111,7 +110,7 @@ const cases = {
         const { toggle, data } = setup({ grids: [grid], columns: new Map([[grid, 2]]) });
         toggle.dispatch('click');
         assert.deepEqual(hiddenFlags(grid), [false, false, false, false]);
-        assert.equal(toggle.textContent, '收合');
+        assert.equal(toggle.textContent, '收起其餘 2 項指標');
         assert.equal(toggle.getAttribute('aria-expanded'), 'true');
         assert.equal(data['lf.collapse.k'], 'open');
         toggle.dispatch('click');
@@ -123,7 +122,7 @@ const cases = {
         const grid = makeGrid(4);
         const { toggle } = setup({ grids: [grid], columns: new Map([[grid, 2]]), stored: 'open' });
         assert.deepEqual(hiddenFlags(grid), [false, false, false, false]);
-        assert.equal(toggle.textContent, '收合');
+        assert.equal(toggle.textContent, '收起其餘 2 項指標');
     },
 
     storageFailureStillToggles() {
@@ -173,44 +172,7 @@ const cases = {
         assert.equal(countGridColumns({}), 4);
     },
 
-    onCollapsedChange初始與切換都呼叫且只傳展開狀態() {
-        const grid = makeGrid(4);
-        const seen = [];
-        const { toggle } = setup({ grids: [grid], columns: new Map([[grid, 2]]), onCollapsedChange: expanded => seen.push(expanded) });
-        assert.deepEqual(seen, [false], '初始（記憶為收合）要呼叫一次');
-        toggle.dispatch('click');
-        toggle.dispatch('click');
-        assert.deepEqual(seen, [false, true, false]);
-    },
-
-    onCollapsedChange記憶為展開時初始傳true() {
-        const grid = makeGrid(4);
-        const seen = [];
-        setup({ grids: [grid], columns: new Map([[grid, 2]]), stored: 'open', onCollapsedChange: expanded => seen.push(expanded) });
-        assert.deepEqual(seen, [true]);
-    },
-
-    onCollapsedChange不受量測與字級事件影響() {
-        const grid = makeGrid(4);
-        const seen = [];
-        const ctx = setup({ grids: [grid], columns: new Map([[grid, 2]]), onCollapsedChange: expanded => seen.push(expanded) });
-        ctx.state.columns.set(grid, 1);
-        ctx.resize();
-        ctx.fontScale();
-        ctx.state.columns.set(grid, 4);
-        ctx.resize();
-        ctx.fontScale();
-        assert.deepEqual(seen, [false], '量測／字級事件只決定藏哪些卡，不通知收合狀態');
-    },
-
-    沒給onCollapsedChange照常運作() {
-        const grid = makeGrid(4);
-        const { toggle } = setup({ grids: [grid], columns: new Map([[grid, 2]]) });
-        toggle.dispatch('click');
-        assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-    },
-
-    dashboard收合時strip有collapsed類別且展開移除() {
+    dashboard收合鈕寫出被藏的告警數() {
         const source = fs.readFileSync(path.join(jsRoot, 'pages', 'dashboard.js'), 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
         const body = source.slice(source.indexOf('function mountKpiReveal('), source.indexOf('function renderCategories('));
         // 卡片帶 .lf-stat__label（kpiStrip 的標籤節點）：告警判定以建卡時 variant 為 danger 的標籤集合為準，不看樣式類別
@@ -223,45 +185,23 @@ const cases = {
         });
         const columns = new Map([[grid, 2]]);
         const data = {};
-        const classes = new Set();
-        const strip = {
-            querySelectorAll: selector => { assert.equal(selector, '.lf-kpi-grid'); return [grid]; },
-            classList: {
-                toggle(name, force) { if (force) classes.add(name); else classes.delete(name); return force; },
-                contains: name => classes.has(name)
-            }
-        };
-        let observerCallback = null;
-        const handlers = new Set();
+        const strip = { querySelectorAll: selector => { assert.equal(selector, '.lf-kpi-grid'); return [grid]; } };
         const mountReveal = (name, options) => {
             assert.equal(name, 'kpi');
             return revealFirstRow({
                 key: 'k', ...options,
                 measure: g => columns.get(g),
-                createObserver: callback => { observerCallback = callback; return { observe() {}, disconnect() {} }; },
+                createObserver: () => ({ observe() {}, disconnect() {} }),
                 storage: { get: key => data[key] ?? null, set: (key, value) => { data[key] = value; } },
-                eventTarget: { addEventListener: (_t, h) => handlers.add(h), removeEventListener: (_t, h) => handlers.delete(h) }
+                eventTarget: { addEventListener() {}, removeEventListener() {} }
             });
         };
         const host = dom.newElement('div');
         new Function('mountReveal', `${body}\nmountKpiReveal(strip, host);`.replace('strip, host', 'arguments[1], arguments[2], arguments[3]'))(
             mountReveal, strip, host, new Set(['指標3']));
-        assert.equal(classes.has('lf-kpi-strip--collapsed'), true, '預設收合');
         const toggle = host.find(node => node.tagName === 'BUTTON');
-        // 被收起的是第 3、4 張卡；只有「指標3」是告警卡，收合鈕要寫出 1 項告警（原本以 .text-danger 樣式判斷，現在以標籤集合判斷）
+        // 被收起的是第 3、4 張卡；只有「指標3」是告警卡，收合鈕要寫出 1 項告警（以標籤集合判斷，不看樣式類別）
         assert.match(toggle.textContent, /顯示其餘 2 項指標（1 項告警）/);
-        toggle.dispatch('click');
-        assert.equal(classes.has('lf-kpi-strip--collapsed'), false, '展開要移除');
-        // 字級／量測改變不動它
-        columns.set(grid, 1);
-        observerCallback();
-        [...handlers].forEach(handler => handler());
-        assert.equal(classes.has('lf-kpi-strip--collapsed'), false);
-        toggle.dispatch('click');
-        assert.equal(classes.has('lf-kpi-strip--collapsed'), true);
-        columns.set(grid, 3);
-        [...handlers].forEach(handler => handler());
-        assert.equal(classes.has('lf-kpi-strip--collapsed'), true);
     },
 
     todoGroupOrder() {

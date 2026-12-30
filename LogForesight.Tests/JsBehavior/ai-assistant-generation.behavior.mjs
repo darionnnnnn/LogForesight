@@ -63,7 +63,7 @@ const cases = {
         ctx.calls[0].resolve({ text: '舊問題的回覆' });
         await tick();
         assert.equal(bubbles().length, 0, '舊對話的回覆不得出現在新對話裡');
-        assert.equal(page.turns, '0/10', '新對話的回合數不得被舊回覆改動');
+        assert.equal(page.turns, '已問 0／10 題', '新對話的回合數不得被舊回覆改動');
         assert.equal(page.input.disabled, false, '輸入框應可用');
         // 新對話接著送出時，帶給後端的歷史只能有新對話自己的訊息（舊回覆不得混進 messages）
         await send('新問題');
@@ -107,8 +107,10 @@ const cases = {
 
         ctx.calls[1].resolve({ text: '新回覆' });
         await tick();
-        assert.equal(page.send.disabled, false, '新請求自己收尾後送出鈕才恢復');
         assert.equal(page.input.disabled, false, '新請求自己收尾後輸入框才恢復');
+        page.input.value = '下一題';
+        page.input.fire('input');
+        assert.equal(page.send.disabled, false, '新請求自己收尾後送出鈕才恢復');
     }
 };
 

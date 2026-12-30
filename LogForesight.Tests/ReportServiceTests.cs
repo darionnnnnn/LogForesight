@@ -1,5 +1,6 @@
 using LogForesight.Web.Auth;
 using LogForesight.Web.Repositories;
+using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Services;
 using Xunit;
 
@@ -120,6 +121,38 @@ public class ReportServiceTests : IDisposable
     // ── CSV 匯出（F20-4） ────────────────────────────────────────────────────
 
     [Fact]
+    public void CSV_問題表有vs基準欄()
+    {
+        AddRecord(AddHost("HOST-A"), DateTime.Today, "高", Issue("disk", 7, IssueSeverity.High, 1));
+
+        var table = _service.GetCsvTable(ReportCsv.TableIssues, DateTime.Today.AddDays(-6), DateTime.Today);
+
+        var column = table.Columns.ToList().IndexOf("vs 基準");
+        Assert.True(column >= 0, "缺少「vs 基準」欄");
+        Assert.Equal("新問題，無基準", table.Rows.Single()[column]);
+    }
+
+    /// <summary>措辭與四捨五入和前端 issueBaselineText 共用同一份案例</summary>
+    [Fact]
+    public void CSV_基準說明和前端共用案例()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LogForesight.sln"))) dir = dir.Parent;
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(dir!.FullName, "LogForesight.Tests", "JsBehavior", "baseline-text-cases.json")));
+        static double? Number(System.Text.Json.JsonElement e) => e.ValueKind == System.Text.Json.JsonValueKind.Null ? null : e.GetDouble();
+
+        foreach (var c in doc.RootElement.EnumerateArray())
+            Assert.Equal(c.GetProperty("want").GetString(), ReportCsv.BaselineText(new IssueRankingDto
+            {
+                BaselineOccurrenceDays = c.GetProperty("days").GetInt32(),
+                BaselineMedianHostCount = Number(c.GetProperty("median")),
+                BaselineLatestHostCount = (int?)Number(c.GetProperty("latest")),
+                BaselineDeviationMultiplier = Number(c.GetProperty("multiplier"))
+            }));
+    }
+
+    [Fact]
     public void CSV_主機排行是整份清單_不是Top10_且與總覽同一份排序()
     {
         for (var i = 1; i <= 13; i++)
@@ -158,6 +191,20 @@ public class ReportServiceTests : IDisposable
 
         // 對照組：不限範圍時兩台都在（證明資料與判準比得到東西）
         Assert.Equal(2, _service.GetCsvTable(ReportCsv.TableHosts, from, DateTime.Today).Rows.Count);
+    }
+
+    [Fact]
+    public void CSV_舊紀錄摘要的LaTeX輸出時轉好()
+    {
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = AddHost("H1").HostId, Host = "H1", Date = DateTime.Today, RiskLevel = "高",
+            Headline = @"登入 $\rightarrow$ 鎖定"
+        });
+
+        var table = _service.GetCsvTable(ReportCsv.TableHosts, DateTime.Today.AddDays(-6), DateTime.Today);
+
+        Assert.Equal("登入 → 鎖定", Assert.Single(table.Rows)[6]);
     }
 
     [Fact]
@@ -435,7 +482,6 @@ public class ReportServiceTests : IDisposable
         Assert.Equal(3, top.DayCount);           // 主機日：A 兩天＋B 一天
         Assert.Equal(10, top.TotalCount);
         Assert.Equal(2, result.RankedIssueCount);
-        Assert.Null(result.IssueOthers);         // 只有兩個問題，沒有 Top 10 之外的
     }
 
     /// <summary>可見範圍過濾天生繼承自 repository——排行不是另一條繞過授權的查詢路徑</summary>
@@ -1202,5 +1248,153 @@ public class ReportServiceTests : IDisposable
         Assert.Equal(2, issueCount.Calls.GetValueOrDefault("GetMany"));
         Assert.Equal(1, caseCount.Calls.GetValueOrDefault("GetOpenMany"));
         Assert.Equal(0, caseCount.Calls.GetValueOrDefault("GetMany"));
+    }
+
+    // ── 總覽的結論與數字（WEB-SPEC §9.6）─────────────────────────────────────
+
+    private WebHost AddMergedHost(string name, WebHost into)
+    {
+        var old = AddHost(name);
+        old.Active = false;
+        old.MergedInto = into.HostId;
+        _hosts.Upsert(old);
+        return old;
+    }
+
+    private RecordQueryServiceFacade RecordQueryFor(IVisibilityService visibility)
+    {
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        return new RecordQueryServiceFacade(
+            repository, new NullReportReader(), _hosts, _users, new FakeHostGroupStore(), visibility,
+            _handlingStore, _issueHandlingStore, _caseStore, new FakeNoiseMarkStore(), new FakeRuleStore(),
+            FakeCurrentUser.WithCapabilities(), _settingsStore, new EfIssueAggregateQuery(_fixture.NewContext, _hosts),
+            new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore),
+            settingsService: _severityVisibility);
+    }
+
+    [Fact]
+    public void GetSummary_合併主機在縮小顯示範圍時不另算一台_排行帶存活主機的編號()
+    {
+        var keep = AddHost("KEEP");
+        var old = AddMergedHost("OLD", keep);
+        AddRecord(keep, DateTime.Today, "高");
+        AddRecord(old, DateTime.Today.AddDays(-1), "高");
+        AddRecord(keep, DateTime.Today.AddDays(-8), "高");    // 前期也是兩台各一筆
+        AddRecord(old, DateTime.Today.AddDays(-9), "高");
+        var service = ServiceWithVisibility(new HostScopedVisibility(_hosts, keep.HostId));
+
+        var all = service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today);
+        var open = service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today, "open");
+
+        Assert.Equal(1, all.Kpi.AffectedHosts);
+        Assert.Equal(1, open.Kpi.AffectedHosts);
+        Assert.Equal(1, all.Kpi.AffectedHostsPrevious);
+        Assert.Equal(1, open.Kpi.AffectedHostsPrevious);
+        Assert.Equal(1, open.RankedHostCount);
+        Assert.Equal(keep.HostId, Assert.Single(open.HostRanking).HostId);
+    }
+
+    [Fact]
+    public void GetSummary_幾乎天天高風險數完整排行_不只前十名()
+    {
+        for (var h = 0; h < 12; h++)
+        {
+            var host = AddHost($"D{h:D2}");
+            for (var d = 0; d < 7; d++) AddRecord(host, DateTime.Today.AddDays(-d), "高");
+        }
+
+        var summary = _service.GetSummary(DateTime.Today.AddDays(-6), DateTime.Today);
+
+        Assert.Contains("12 台主機幾乎天天高風險", summary.Verdict.Notes);
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(30)]
+    [InlineData(90)]
+    public void GetSummary_高加中等於總數_各期間各範圍_含合併過的主機(int days)
+    {
+        var keep = AddHost("KEEP");
+        var old = AddMergedHost("OLD", keep);
+        for (var d = 0; d < 100; d += 3)
+        {
+            AddRecord(keep, DateTime.Today.AddDays(-d), d % 2 == 0 ? "高" : "中");
+            AddRecord(old, DateTime.Today.AddDays(-d - 1), "中");
+        }
+        var service = ServiceWithVisibility(new HostScopedVisibility(_hosts, keep.HostId));
+
+        foreach (var scope in new[] { "all", "unresolved", "open", "unassigned" })
+        {
+            var s = service.GetSummary(DateTime.Today.AddDays(1 - days), DateTime.Today, scope);
+            Assert.True(s.Handling.TotalCount > 0);
+            Assert.Equal(s.Handling.TotalCount, s.Trend.Sum(t => t.HighRisk + t.MediumRisk));
+        }
+    }
+
+    [Fact]
+    public void GetSummary_前一段有資料且在保留期內才能標本期新出現()
+    {
+        var host = AddHost("H1");
+        AddRecord(host, DateTime.Today, "高", Issue("disk", 153, IssueSeverity.High, 1));
+        var from = DateTime.Today.AddDays(-6);
+
+        Assert.False(_service.GetSummary(from, DateTime.Today).PreviousIssuesComparable);   // 前一段沒有任何紀錄
+
+        // 前一段從中間才開始有資料：剛上線的站台，不然每個問題都會標成新的
+        AddRecord(host, DateTime.Today.AddDays(-12), "低");
+        Assert.False(ServiceWithVisibility(new AlwaysVisibleService(_hosts)).GetSummary(from, DateTime.Today).PreviousIssuesComparable);
+
+        AddRecord(host, DateTime.Today.AddDays(-13), "低");   // 前一段的第一天
+        var fresh = ServiceWithVisibility(new AlwaysVisibleService(_hosts));
+        Assert.True(fresh.GetSummary(from, DateTime.Today).PreviousIssuesComparable);
+        // 選「去年同期」比的仍是前面等長的那一段
+        Assert.True(fresh.GetSummary(from, DateTime.Today, compare: "yoy").PreviousIssuesComparable);
+    }
+
+    /// <summary>畫面上寫數字的入口：用點進去那組條件查到的總數要等於畫面上的數字</summary>
+    [Theory]
+    [InlineData("all")]
+    [InlineData("unassigned")]
+    public void GetSummary_寫數字的入口_點進去的清單總數相同(string scope)
+    {
+        var keep = AddHost("KEEP");
+        var old = AddMergedHost("OLD", keep);
+        var other = AddHost("OTHER");
+        AddRecord(keep, DateTime.Today.AddDays(-1), "高");
+        AddRecord(old, DateTime.Today.AddDays(-1), "高");    // 同一天兩筆
+        AddRecord(other, DateTime.Today.AddDays(-2), "中");
+        _handlingStore.Save(new RecordHandling
+        {
+            HostName = other.HostName, Date = DateTime.Today.AddDays(-2), Status = HandlingStatuses.InProgress,
+            DueDate = DateTime.Today.AddDays(-1), UpdatedAt = DateTime.Now
+        });
+        var visibility = new HostScopedVisibility(_hosts, keep.HostId, other.HostId);
+        var summary = ServiceWithVisibility(visibility).GetSummary(DateTime.Today.AddDays(-6), DateTime.Today, scope);
+        var query = RecordQueryFor(visibility);
+
+        RecordSearchRequest Ask(string risk, bool openOnly = false, bool overdue = false) => new()
+        {
+            From = DateTime.Today.AddDays(-6), To = DateTime.Today,
+            RiskLevels = risk.Split(',').ToList(),
+            Statuses = openOnly ? new() { HandlingStatuses.Open, HandlingStatuses.InProgress } : null,
+            Overdue = overdue ? true : null,
+            Unassigned = scope == "unassigned"
+        };
+
+        var left = summary.Handling.OpenCount + summary.Handling.InProgressCount;
+        Assert.Equal(left, query.Search(Ask("高,中", openOnly: true)).Total);
+        Assert.Equal(summary.Kpi.HighRiskDays, query.Search(Ask("高")).Total);
+        Assert.Equal(1, summary.Handling.OverdueCount);
+        Assert.Equal(summary.Handling.OverdueCount, query.Search(Ask("高,中", overdue: true)).Total);
+        if (scope == "all")
+        {
+            Assert.Equal(summary.Kpi.AffectedHosts, query.SearchByHost(Ask("高,中")).Total);
+            Assert.Equal(summary.RankedHostCount, query.SearchByHost(Ask("高,中")).Total);
+        }
+        else
+        {
+            // 依主機的視角不支援處理狀態條件，縮小範圍時第三張卡連到明細清單
+            Assert.Equal(summary.Handling.TotalCount, query.Search(Ask("高,中")).Total);
+        }
     }
 }

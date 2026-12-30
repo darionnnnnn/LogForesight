@@ -641,11 +641,191 @@ public class RuleAdminServiceTests
     {
         var service = Create();
         service.AddSuppression(BuiltinId, new AddSuppressionRequest { Host = "SRV-01", Reason = "第一次" });
-        service.AddSuppression(BuiltinId, new AddSuppressionRequest { Host = "SRV-01", Reason = "第二次" });
+        var first = Assert.Single(service.GetSuppressions()).CreatedAt;
+        service.AddSuppression(BuiltinId, new AddSuppressionRequest { Host = "SRV-01", Reason = "第二次", ReplacesCreatedAt = first });
 
         var all = _suppressions.LoadAll();
         Assert.Single(all);
         Assert.Equal("第二次", all[0].Reason);
+    }
+
+    // ── 重新建立同一個抑制：舊筆要帶對建立時間才取代 ─────────────────────────
+
+    private static AddSuppressionRequest SiteRequest(string reason, int? days = null, DateTime? replaces = null) =>
+        new() { Scope = SuppressionScopes.Site, Reason = reason, Days = days, ReplacesCreatedAt = replaces };
+
+    private static RuleSuppression SiteSuppression(string reason, DateTime? expiresAt = null, string ruleId = BuiltinId) =>
+        new() { RuleId = ruleId, Scope = SuppressionScopes.Site, Reason = reason, SuppressedBy = "old-user", CreatedAt = new DateTime(2026, 1, 2, 3, 4, 5), ExpiresAt = expiresAt };
+
+    private RuleAdminService CreateAt(DateTime localNow, ISuppressionStore? suppressions = null) =>
+        new(_rules, _seeds, suppressions ?? _suppressions, _users, FakeCurrentUser.WithCapabilities(Capability.Maintain), _audit, _hostGroups,
+            _hosts, _issueAggregateQuery, visibility: new FixedVisibilityService(Array.Empty<long>()), clock: new LocalClock(localNow));
+
+    private sealed class LocalClock(DateTime localNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(localNow, DateTimeKind.Unspecified), TimeSpan.Zero);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    [Fact]
+    public void 新增撞到未到期的舊抑制_回衝突並寫出原因期限建立人_舊筆不變()
+    {
+        _suppressions.SaveAll([SiteSuppression("舊原因", DateTime.Today.AddDays(90))]);
+
+        var ex = Assert.Throws<DomainException>(() => Create().AddSuppression(BuiltinId, SiteRequest("新原因", 3)));
+
+        Assert.Equal(ApiErrorCodes.Conflict, ex.Code);
+        Assert.Contains($"舊原因，有效到 {DateTime.Today.AddDays(89):yyyy-MM-dd}（old-user 建立）", ex.Message);
+        Assert.Equal("舊原因", Assert.Single(_suppressions.LoadAll()).Reason);
+        Assert.DoesNotContain(_audit.Entries, e => e.Action == AuditActions.SuppressAdd);
+    }
+
+    [Fact]
+    public void 帶現有那筆的建立時間_取代成新的()
+    {
+        var old = SiteSuppression("舊原因", DateTime.Today.AddDays(90));
+        _suppressions.SaveAll([old]);
+
+        Create().AddSuppression(BuiltinId, SiteRequest("新原因", 3, old.CreatedAt));
+
+        Assert.Equal("新原因", Assert.Single(_suppressions.LoadAll()).Reason);
+    }
+
+    [Fact]
+    public void 看到的那筆已被換掉_回衝突_現有那筆不變()
+    {
+        _suppressions.SaveAll([SiteSuppression("別人換上的")]);
+
+        var ex = Assert.Throws<DomainException>(() =>
+            Create().AddSuppression(BuiltinId, SiteRequest("新原因", 3, new DateTime(2025, 12, 31))));
+
+        Assert.Equal(ApiErrorCodes.Conflict, ex.Code);
+        Assert.Contains("別人換上的，沒有到期日", ex.Message);
+        Assert.Equal("別人換上的", Assert.Single(_suppressions.LoadAll()).Reason);
+    }
+
+    [Fact]
+    public void 要取代的那筆已被解除_直接建立()
+    {
+        Create().AddSuppression(BuiltinId, SiteRequest("新原因", 3, new DateTime(2026, 1, 2)));
+
+        Assert.Equal("新原因", Assert.Single(_suppressions.LoadAll()).Reason);
+    }
+
+    [Fact]
+    public void 舊筆已到期_不帶建立時間也直接換掉()
+    {
+        _suppressions.SaveAll([SiteSuppression("舊", DateTime.Today)]);
+
+        Create().AddSuppression(BuiltinId, SiteRequest("新原因", 3));
+
+        Assert.Equal("新原因", Assert.Single(_suppressions.LoadAll()).Reason);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    public void 抑制期限寫最後一個仍被抑制的日子_隔天標成已到期(int days)
+    {
+        var today = new DateTime(2026, 3, 10);
+        CreateAt(today.AddHours(9)).AddSuppression(BuiltinId, SiteRequest("r", days));
+        var last = today.AddDays(days - 1);
+
+        var onLastDay = Assert.Single(CreateAt(last.AddHours(23).AddMinutes(59)).GetSuppressions());
+        Assert.False(onLastDay.IsExpired);
+        Assert.Equal(last, onLastDay.LastValidDate);
+        Assert.Contains($"有效到 {last:yyyy-MM-dd}", onLastDay.Summary);
+        Assert.Empty(SuppressionFilter.ExpiredForHost(_suppressions.LoadAll(), "SRV-01", new HashSet<long>(), last.AddHours(23)));
+
+        Assert.True(Assert.Single(CreateAt(last.AddDays(1)).GetSuppressions()).IsExpired);
+        Assert.Single(SuppressionFilter.ExpiredForHost(_suppressions.LoadAll(), "SRV-01", new HashSet<long>(), last.AddDays(1)));
+    }
+
+    [Fact]
+    public void 取代抑制_稽核寫取代並帶舊原因期限建立人()
+    {
+        var old = SiteSuppression("舊原因XYZ", DateTime.Today.AddDays(90));
+        _suppressions.SaveAll([old]);
+
+        Create().AddSuppression(BuiltinId, SiteRequest("新原因", 3, old.CreatedAt));
+
+        var entry = _audit.Entries.Single(e => e.Action == AuditActions.SuppressAdd);
+        Assert.StartsWith("取代抑制", entry.Summary);
+        var previous = System.Text.Json.JsonDocument.Parse(entry.DetailJson!).RootElement.GetProperty("Previous");
+        Assert.Equal("舊原因XYZ", previous.GetProperty("Reason").GetString());
+        Assert.Equal("old-user", previous.GetProperty("SuppressedBy").GetString());
+        Assert.Equal(DateTime.Today.AddDays(89).ToString("yyyy-MM-dd"), previous.GetProperty("LastValidDay").GetString());
+    }
+
+    [Fact]
+    public void 建立抑制途中別人解除了另一筆_兩個動作都生效()
+    {
+        var store = new InterleavingSuppressionStore();
+        store.Inner.SaveAll([SiteSuppression("r", ruleId: "other")]);
+        store.OtherWriter = inner => inner.SaveAll([]);
+
+        CreateAt(DateTime.Now, store).AddSuppression(BuiltinId, SiteRequest("新"));
+
+        Assert.Equal(BuiltinId, Assert.Single(store.Inner.LoadAll()).RuleId);
+    }
+
+    [Fact]
+    public void 解除抑制途中別人建立了另一筆_兩個動作都生效()
+    {
+        var store = new InterleavingSuppressionStore();
+        store.Inner.SaveAll([SiteSuppression("r")]);
+        store.OtherWriter = inner => inner.SaveAll([.. inner.LoadAll(), SiteSuppression("別人的", ruleId: "other")]);
+
+        CreateAt(DateTime.Now, store).RemoveSuppression(BuiltinId, SuppressionScopes.Site, null, null);
+
+        Assert.Equal("other", Assert.Single(store.Inner.LoadAll()).RuleId);
+    }
+
+    [Fact]
+    public void 包了靜音合成的抑制來源就地更新_合成的靜音不會寫進清單()
+    {
+        var owners = new FakeIssueOwnerStore();
+        owners.Upsert(new IssueProfile
+        {
+            SourceName = "disk", EventId = 7,
+            Mutes = [new MuteInterval { From = DateTime.Today, To = DateTime.Today.AddDays(1), Reason = "靜音", ByAccount = "a" }]
+        });
+        var store = new MuteAwareSuppressionStore(_suppressions, owners);
+        Assert.Single(store.LoadAll());
+
+        CreateAt(DateTime.Now, store).AddSuppression(BuiltinId, SiteRequest("新"));
+
+        Assert.Equal(SuppressionTargetTypes.Rule, Assert.Single(_suppressions.LoadAll()).TargetType);
+    }
+
+    /// <summary>在「讀」與「寫」之間插入另一個人的動作：整份讀出再整份寫回會蓋掉它。</summary>
+    private sealed class InterleavingSuppressionStore : ISuppressionStore
+    {
+        public readonly FakeSuppressionStore Inner = new();
+        public Action<FakeSuppressionStore>? OtherWriter;
+        public string Location => "x";
+
+        private void Fire()
+        {
+            var writer = OtherWriter;
+            OtherWriter = null;
+            writer?.Invoke(Inner);
+        }
+
+        public List<RuleSuppression> LoadAll()
+        {
+            var snapshot = Inner.LoadAll();
+            Fire();
+            return snapshot;
+        }
+
+        public void SaveAll(List<RuleSuppression> suppressions) => Inner.SaveAll(suppressions);
+
+        public T Update<T>(Func<List<RuleSuppression>, T> mutate)
+        {
+            Fire();
+            return Inner.Update(mutate);
+        }
     }
 
     [Fact]
@@ -733,7 +913,8 @@ public class RuleAdminServiceTests
         var group = _hostGroups.Upsert(new HostGroup { GroupName = "DB 伺服器" });
         var service = Create();
         service.AddSuppression(BuiltinId, new AddSuppressionRequest { Scope = SuppressionScopes.Group, HostGroupId = group.GroupId, Reason = "第一次" });
-        service.AddSuppression(BuiltinId, new AddSuppressionRequest { Scope = SuppressionScopes.Group, HostGroupId = group.GroupId, Reason = "第二次" });
+        var first = Assert.Single(service.GetSuppressions()).CreatedAt;
+        service.AddSuppression(BuiltinId, new AddSuppressionRequest { Scope = SuppressionScopes.Group, HostGroupId = group.GroupId, Reason = "第二次", ReplacesCreatedAt = first });
 
         var dto = Assert.Single(service.GetSuppressions());
         Assert.Equal("第二次", dto.Reason);

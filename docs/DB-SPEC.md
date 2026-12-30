@@ -877,8 +877,10 @@ lf_blobs                                             -- 整份 JSON 型 store，
 單一物件型的 `JsonBlobSingleton` 家族（`system_settings`、`schedule_options`、`netiq_options`、
 `prtg_sync_status` 等）不走快取——每份都小，且讀取端不在請求熱路徑上。
 
-`version` 是 `bigint`，`EfJsonBlobStore.Mutate` 每次寫入遞增 1，唯一用途是讓快取判斷
+`version` 是 `bigint`，`EfJsonBlobStore.Mutate` 每次寫入遞增 1，讓快取判斷
 「內容有沒有變過」——`ReadVersion()` 只讀這一個整數欄，不拉整份內容。
+提交成功、只是回報時斷線的重試，以 `content`、`version`、`updated_at` 三者都相同認出「這是自己剛寫的」；
+少比 `updated_at` 就會把別人寫的同一版同內容（配號）當成自己的，發出重複編號。
 
 | 欄位 | 用途 | 誰維護 |
 |---|---|---|

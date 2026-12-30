@@ -124,6 +124,23 @@ public sealed class DesignSystemGuardUiTests
     public void 頁面模組不得手寫按鈕類別() =>
         AssertNone(Files("wwwroot/js/pages", "*.js"), HandwrittenButton, "手寫按鈕類別");
 
+    // ── 行內代碼的顏色只在 base.css 定一次（DESIGN-SYSTEM §8.1） ──
+
+    /// <summary>選擇器含 code 元素、宣告區塊裡有 color（不含 background-color 之類）</summary>
+    private static readonly Regex CodeColorRule = new(
+        @"(?<=^|[{}])[^{}]*(?<![\w-])code(?![\w-])[^{}]*\{[^{}]*?(?<![\w-])color\s*:", RegexOptions.Compiled);
+
+    [Fact]
+    public void 行內代碼的顏色只在base_css定一次()
+    {
+        var hits = SiteCss.Files.ToDictionary(
+            f => f,
+            f => CodeColorRule.Matches(Regex.Replace(
+                File.ReadAllText(Path.Combine(SiteCss.CssDir(), f)), @"/\*[\s\S]*?\*/", "")).Count);
+        Assert.Equal(1, hits["base.css"]);
+        Assert.All(hits.Where(h => h.Key != "base.css"), h => Assert.Equal(0, h.Value));
+    }
+
     // ── A-1 樣式表唯一引用點：頁面殼一律 <partial name="_Styles" />，四檔載入順序只寫一次 ──
 
     [Fact]
@@ -158,7 +175,7 @@ public sealed class DesignSystemGuardUiTests
         ["pages/prtg-guard.js"] = 1,       // PRTG 未啟用時的守門提示
         ["pages/record-detail.js"] = 2,    // 逾期、觀察到期
         ["pages/records.js"] = 1,          // 關聯訊號
-        ["pages/reports.js"] = 2,          // 逾期、資料落後
+        ["pages/reports.js"] = 1,          // 逾期
         ["pages/runs.js"] = 1,             // 執行失敗訊息
         ["pages/work-order-detail.js"] = 1 // 逾期
     };
@@ -250,6 +267,17 @@ public sealed class DesignSystemGuardUiTests
     public void 中斷點守門的邊界(string sample, bool allowed) =>
         Assert.Equal(allowed, MediaWidthConditions(sample).All(AllowedBreakpoints.Contains));
 
+    /// <summary>元件自己的寬度（container query）只用兩個值：清單 56rem 收選單、風險日內容區 60.5rem 改上下排。</summary>
+    [Fact]
+    public void 元件寬度只用允許清單上的兩個值()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        var bad = Regex.Matches(css, @"@container[^{]*").Select(m => m.Value.Trim())
+            .Where(q => !Regex.IsMatch(q, @"^@container [\w-]+ \(width (< 56rem|>= 60\.5rem)\)$"))
+            .ToList();
+        Assert.Empty(bad);
+    }
+
     /// <summary>守門本身的邊界兩側：該命中的命中、相似但合法的不命中（避免 regex 寫寬或寫窄）。</summary>
     [Theory]
     [InlineData("el.className = 'text-danger small';", true)]
@@ -325,7 +353,29 @@ public sealed class DesignSystemGuardUiTests
 
         // 列印時風險日詳情的收合明細列照樣印出，主列與末列明細之間要保留分界、末列明細不留底線
         Assert.Matches(@"#detail-issues \.table > tbody > tr:has\(\+ tr\.lf-row-detail\.d-none:last-child\) > :is\(td, th\) \{\s*border-bottom: var\(--bs-border-width\) solid var\(--lf-border\);", css);
-        Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child > :is\(td, th\) \{ border-bottom: none; \}", css);
+        Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child \.lf-row-detail__body \{ border-bottom: none; \}", css);
+    }
+
+    /// <summary>疊在同一格、看不到的那幾塊仍佔位置，但 Tab 走不到、報讀讀不到。</summary>
+    [Fact]
+    public void 疊在同一格的隱藏內容用visibility藏起()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+
+        Assert.Matches(@"\.lf-stack > \.d-none \{ display: block !important; visibility: hidden; \}", css);
+    }
+
+    /// <summary>篩選列的直分隔線一換行就單獨掉在行首，組與組之間只用間距分開。</summary>
+    [Fact]
+    public void 篩選列不用直分隔線()
+    {
+        var web = WebRoot();
+        var hits = new[] { "Views", "wwwroot" }
+            .SelectMany(dir => Directory.GetFiles(Path.Combine(web, dir), "*", SearchOption.AllDirectories))
+            .Where(f => f.EndsWith(".cshtml") || f.EndsWith(".css") || f.EndsWith(".js"))
+            .Where(f => File.ReadAllText(f).Contains("lf-toolbar__divider"))
+            .ToList();
+        Assert.Empty(hits);
     }
 
     /// <summary>
@@ -338,7 +388,7 @@ public sealed class DesignSystemGuardUiTests
         var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
 
         Assert.Matches(@"\.form-label \+ \.lf-help,\s*\.form-label \.lf-help \{ margin-block: -4px; vertical-align: middle; \}", css);
-        Assert.Matches(@"\.lf-toolbar__row > \.lf-disclosure,\s*\.lf-list-row > \.lf-disclosure \{ min-height: var\(--lf-control-height-sm\); \}", css);
+        Assert.Matches(@"\.lf-toolbar__row > \.lf-disclosure,\s*\.lf-toolbar__actions > \.lf-disclosure,\s*\.lf-list-row > \.lf-disclosure \{ min-height: var\(--lf-control-height-sm\); \}", css);
         Assert.Matches(@"(?s)\.lf-help \{.*?min-height: 24px;", css);
     }
 }

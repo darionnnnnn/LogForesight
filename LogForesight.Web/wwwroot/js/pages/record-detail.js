@@ -22,6 +22,7 @@ import { copyText } from '../core/clipboard.js';
 import { scrollToElement, flash } from '../core/motion.js';
 import { escapeSelectorValue } from '../core/selectors.js';
 import { closedOrderNotice, CLOSED_ORDER_NOTICE_DELAY } from '../core/closed-order-notice.js';
+import { submitSuppression, createSuppressionAsking, existingSuppressionText } from '../core/suppression-post.js';
 
 const root = document.getElementById('record-detail');
 const hostId = Number(root.dataset.hostId);
@@ -194,10 +195,11 @@ async function load() {
     renderCoverage(currentDetail);
     // 當日沒有重點問題就沒有「問這頁」（與畫面上的篩選無關，否則篩選後重載會把問到一半的對話收走）；
     // 重載後再登記一次不影響已有的對話
-    registerAiPage({
+    aiPage = registerAiPage({
+        onCoverChange: refreshPickBar,
         getQuery: () => `hostId=${hostId}&date=${date}`,
         askPage: currentDetail.topIssues.length > 0,
-        placeholder: '可以同時問多個問題，例如：4625 和 4735 有關聯嗎？',
+        intro: '可以一次問好幾個問題，也可以寫出事件編號。',
         focus: aiFocus
     });
 
@@ -230,6 +232,49 @@ async function load() {
 
 /** 側軌（第 66 輪 D2）：由 load() 建立一次；案件授與檢視不建立 */
 let sideRail = null;
+/** 處理面板的標題整個在畫面上嗎（IntersectionObserver 回報） */
+let handlingHeadSeen = false;
+let aiPage;
+
+/** 勾選後面板標題不在畫面上、或被放大的詢問 AI 蓋住時，畫面底部出現「已勾選 N 個／去處理」；一欄與兩欄都一樣 */
+function setupPickBar() {
+    const panelCard = document.getElementById('handling-panel').closest('section');
+    document.getElementById('record-pick-go').addEventListener('click', goToHandling);
+    new IntersectionObserver(([entry]) => {
+        handlingHeadSeen = entry.intersectionRatio >= 0.99;
+        refreshPickBar();
+    }, { threshold: [0, 0.99, 1] }).observe(panelCard.querySelector('.lf-card__header'));
+    window.addEventListener('resize', refreshPickBar);
+}
+
+/** 「去處理」：底部那一列與勾選框旁的鍵盤入口共用 */
+function goToHandling() {
+    // 詢問 AI 就算是預設大小也蓋住狀態按鈕：收起來才選得到
+    aiPage?.close();
+    sideRail?.expand('handling', { focus: false, scroll: false });
+    const panelCard = document.getElementById('handling-panel').closest('section');
+    const title = panelCard.querySelector('.lf-card__title');
+    title.setAttribute('tabindex', '-1');
+    // 捲到面板頂端（不用 nearest：面板比畫面高又佔滿畫面時不會捲，標題留在畫面外）
+    scrollToElement(panelCard);
+    title.focus({ preventScroll: true });
+}
+
+/** IntersectionObserver 不知道有沒有東西蓋在上面，放大的詢問 AI 要另外比 */
+function handlingHeadCovered() {
+    const edge = aiPage?.coveredFrom() ?? null;
+    if (edge === null) return false;
+    const rect = document.getElementById('handling-panel').closest('section').querySelector('.lf-card__title').getBoundingClientRect();
+    return (rect.left + rect.right) / 2 >= edge;
+}
+
+function refreshPickBar() {
+    const count = selectedIssueKeys.size;
+    const show = count > 0 && (!handlingHeadSeen || handlingHeadCovered());
+    document.getElementById('record-pick-count').textContent = `已勾選 ${count} 個`;
+    document.getElementById('record-pick-bar').classList.toggle('d-none', !show);
+    document.documentElement.classList.toggle('lf-has-pick-bar', show);
+}
 // 進頁面時讀一次 hash：「去處理」連結帶 #handling，處理面板載入完成後展開一次、用完即清
 let pendingHandlingHash = location.hash === '#handling';
 
@@ -254,6 +299,7 @@ let railHandlingShort = '';
  * （右欄收合時勾選也有回饋），沒有勾選時是短狀態（逾期在最前面）；完整文字一律放提示文字
  */
 function refreshRailSelectionSummary() {
+    refreshPickBar();
     if (!sideRail) return;
     const count = selectedIssueKeys.size;
     const full = count > 0 ? `已勾選 ${count} 個・${railHandlingSummary}` : railHandlingSummary;
@@ -274,7 +320,7 @@ function updateSideRail(panelInfo) {
     // hash 的讀取與清除不看側軌在不在：案件授與檢視沒有側軌，#handling 一樣要清掉
     if (pendingHandlingHash) {
         pendingHandlingHash = false;
-        // < lg 右欄本來就展開，什麼都不做；只清 hash
+        // 放不下兩欄時右欄本來就展開，什麼都不做；只清 hash
         if (sideRail && sideRail.isRailMode()) {
             sideRail.expand('handling', { focus: false, scroll: true });
         }
@@ -290,15 +336,18 @@ function updateSideRail(panelInfo) {
  */
 function expandSideRailForSelection(anchor) {
     const RAIL_SETTLE_FRAMES = 20;
+    const RAIL_SETTLE_LIMIT_MS = 600;
     if (sideRail && !sideRail.hasUserChoice() && !sideRail.isExpanded()) {
         const before = anchor?.getBoundingClientRect().top;
         sideRail.expand('handling', { focus: false, scroll: false });
         if (before === undefined) return;
         let frames = RAIL_SETTLE_FRAMES;
+        const until = performance.now() + RAIL_SETTLE_LIMIT_MS;
         const settle = () => {
             const drift = anchor.getBoundingClientRect().top - before;
-            if (drift !== 0) window.scrollBy(0, drift);
-            if (--frames > 0) requestAnimationFrame(settle);
+            if (drift !== 0) window.scrollBy({ top: drift, behavior: 'instant' });
+            // 固定格數在高更新率的螢幕會早停：欄寬過程還沒完就繼續補，時間上限保底
+            if (--frames > 0 || (sideRail.isMoving?.() && performance.now() < until)) requestAnimationFrame(settle);
         };
         requestAnimationFrame(settle);
     }
@@ -317,9 +366,24 @@ function loadPage() {
 /** 批次套用成功後：重載頁面，已知雜訊另接治本提議（建立抑制規則） */
 async function onBatchSaved(result) {
     await loadPage();
+    focusHandledRow(result?.issueKeys);
     if (result?.status === 'known_noise') await offerBatchSuppression(result.issueKeys);
 }
 
+
+/** 套用後整頁重載，焦點回到剛才處理的那一列的勾選框；那一列不在了就放到問題清單 */
+function focusHandledRow(issueKeys) {
+    const list = document.getElementById('detail-issues');
+    const keys = new Set(issueKeys ?? []);
+    const check = [...list.querySelectorAll('input[type="checkbox"][data-issue-key]')]
+        .find(c => keys.has(c.dataset.issueKey) && !c.disabled);
+    if (check) {
+        check.focus();
+        return;
+    }
+    list.setAttribute('tabindex', '-1');
+    list.focus();
+}
 
 /**
  * 「下一筆未處理」捷徑：處理完一天後不必手動返回清單再自己找下一筆。
@@ -615,56 +679,42 @@ function renderHeader(detail) {
  * （4703 這類事件動輒數百字的帳號/IP 彙總）把其餘欄壓成逐字直排。合併為單一
  * 「問題」欄（issueCell），趨勢與處理狀態維持獨立欄——使用者要看得到「這個問題
  * 正在惡化」與「誰在處理」，這兩者不適合塞進合併欄。
- * 「選取」不再獨立佔欄（原本欄寬窄、checkbox 不好點）：全選移到「處理狀態」表頭
- * 右側，逐列 checkbox 移到「處理狀態」欄內容右上角、加大點擊範圍（見 statusCell／
- * 樣式表 .lf-status-cell__checkbox）。sectionIssues 是這張表要渲染的那批問題
- * （全選 checkbox 的作用範圍）。
+ * 勾選框是最左邊獨立的一欄：右側面板打開時表格變窄，靠右的勾選框會跟著左移，要勾第二個就按空了。
+ * 沒有處理權限的人整欄不出現。sectionIssues 是這張表要渲染的那批問題（全選 checkbox 的作用範圍）。
  */
 function issueColumns(sectionIssues) {
     // 同一張卡片內的各類別表共用欄寬（容器帶 lf-table-aligned）：「問題」是吸收欄，趨勢與處理狀態固定寬
     const statusColumn = {
         title: '處理狀態',
         className: 'lf-status-cell lf-col-w-md',
-        render: i => statusCell(i, sectionIssues)
+        render: i => statusCell(i)
     };
-    if (currentDetail.canHandle) {
-        statusColumn.renderHeader = () => statusHeader(sectionIssues);
-    }
+    const pickColumns = currentDetail.canHandle
+        ? [{
+            title: '選取', className: 'lf-pick-cell',
+            renderHeader: () => selectAllCheckbox(sectionIssues),
+            render: i => selectCheckbox(i, sectionIssues)
+        }]
+        : [];
 
     return [
-        // 「問題」合併欄留在第一欄：renderTable 的展開箭頭（guidancePanel）固定插在第一欄最前面
+        ...pickColumns,
+        // 展開箭頭放在「問題」欄最前面（renderTable 的 caretColumn）
         { title: '問題', render: i => issueCell(i) },
         { title: '趨勢', className: 'lf-trend-cell lf-col-w-lg', render: i => trendCell(i.trendText) },
         statusColumn
     ];
 }
 
-/** 「處理狀態」表頭：欄名文字＋右側全選 checkbox（取代原獨立「選取」欄的表頭） */
-function statusHeader(sectionIssues) {
-    const wrap = document.createElement('div');
-    wrap.className = 'd-flex align-items-center justify-content-between gap-2';
-
-    const label = document.createElement('span');
-    label.textContent = '處理狀態';
-    wrap.appendChild(label);
-    wrap.appendChild(selectAllCheckbox(sectionIssues));
-
-    return wrap;
-}
-
 /**
- * 「處理狀態」欄內容：canHandle 時右上角疊一顆勾選 checkbox（絕對定位，見
- * 樣式表 .lf-status-cell__wrap），下方是既有的 statusControl 內容（狀態文字／
- * 快速動作）。批次套用允許覆蓋任何問題的狀態（後端 SetIssueStatusBatch 不區分），
+ * 「處理狀態」欄內容：statusControl 的狀態文字／快速動作，加上案件與單號。
+ * 批次套用允許覆蓋任何問題的狀態（後端 SetIssueStatusBatch 不區分），
  * 前端沒理由把「不處理（預設）」「已知雜訊（自動）」擋在批次選取之外。
  */
-function statusCell(issue, sectionIssues) {
+function statusCell(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-status-cell__wrap';
 
-    if (currentDetail.canHandle) {
-        wrap.appendChild(selectCheckbox(issue, sectionIssues));
-    }
     wrap.appendChild(statusControl(issue));
     // 案件徽章（docs/archive/FEEDBACK-10-PLAN.md §6）：「誰在處理」是處理狀態資訊，放這一欄
     // 才和狀態文字、預計完成日在一起——原本掛在「問題」欄，跟問題本身的識別資訊混雜
@@ -798,7 +848,7 @@ function issueHistoryEntryItem(entry) {
 function selectCheckbox(issue, sectionIssues) {
     const check = document.createElement('input');
     check.type = 'checkbox';
-    check.className = 'form-check-input lf-status-cell__checkbox lf-no-print';
+    check.className = 'form-check-input lf-no-print';
     check.dataset.issueKey = issue.issueKey;
     check.checked = selectedIssueKeys.has(issue.issueKey);
 
@@ -813,17 +863,18 @@ function selectCheckbox(issue, sectionIssues) {
         // 也沒有解釋的 checkbox。文案本身沒問題，問題只在掛載點。
         const reason = `此問題已在 ${formatUserName(issue.caseHandlerName, issue.caseHandlerAccount)} 的交辦單處理中，如需接手請由管理者改派`;
         const lock = document.createElement('span');
-        lock.className = 'lf-status-cell__checkbox lf-no-print';
+        lock.className = 'lf-no-print';
         lock.title = reason;
         // 螢幕閱讀器讀不到 title 以外的線索——disabled checkbox 只會被唸成「已停用」，
         // 不會說明為什麼
         lock.setAttribute('aria-label', reason);
-        check.classList.remove('lf-status-cell__checkbox');
         lock.appendChild(check);
         return lock;
     }
 
-    check.title = '勾選後於右側「處理狀態」區塊填寫，可一次套用到所有勾選的問題';
+    // 名稱帶問題：上下排時右側沒有面板，報讀也不必每一列先聽完同一句說明
+    check.title = `勾選 ${issue.sourceEventLabel}`;
+    check.setAttribute('aria-label', check.title);
 
     check.addEventListener('click', event => event.stopPropagation());
     check.addEventListener('change', () => {
@@ -837,7 +888,13 @@ function selectCheckbox(issue, sectionIssues) {
         if (headerCheck) syncSelectAllCheckbox(headerCheck, sectionIssues);
     });
 
-    return check;
+    // 底部那一列在 HTML 裡隔著整張表：鍵盤勾完按一次 Tab 就要到得了面板。樣式表只在這一列有勾選時才放進 Tab 順序
+    const go = button('去處理', { variant: 'outline-primary', className: 'lf-pick-cell__go visually-hidden-focusable lf-no-print', onClick: goToHandling });
+    go.setAttribute('aria-label', '去處理已勾選的問題');
+    go.dataset.lfRowName = 'off';
+    const cell = document.createDocumentFragment();
+    cell.append(check, go);
+    return cell;
 }
 
 /** 表頭全選 checkbox：勾/取消當前這張表（分節或收合區塊）目前顯示的列——批次套用的常見手勢 */
@@ -1101,9 +1158,11 @@ async function offerBatchSuppression(issueKeys) {
         });
         if (!ok) return;
 
-        const failed = await createSignatureSuppressions(signatureIssues);
-        if (failed === 0) toast(`已建立 ${signatureIssues.length} 條簽章抑制`, 'success');
-        else toast(`部分簽章抑制建立失敗（${failed}/${signatureIssues.length}），可到「規則維護」手動設定`, 'warning');
+        const { failed, existing } = await createSignatureSuppressions(signatureIssues);
+        const created = signatureIssues.length - failed - existing.length;
+        if (failed > 0) toast(`部分簽章抑制建立失敗（${failed}/${signatureIssues.length}），可到「規則維護」手動設定`, 'warning');
+        else if (created > 0) toast(`已建立 ${created} 條簽章抑制`, 'success');
+        toastUnchangedSuppressions(existing);
         return;
     }
 
@@ -1123,33 +1182,46 @@ async function offerBatchSuppression(issueKeys) {
     if (!ok) return;
 
     let failed = 0;
+    // 已經有抑制的不取代、不詢問：這裡固定建立沒有期限的，覆蓋就把有期限的變成永久
+    const existing = [];
     for (const ruleId of ruleIds) {
         try {
-            await api.post(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
+            const blocked = await submitSuppression(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
                 host: currentDetail.hostName,
                 reason: '詳情頁批次標記已知雜訊',
                 days: null
-            }, { silent: true });
+            });
+            if (blocked !== null) existing.push({ label: ruleId, old: blocked.old });
         } catch {
             failed++;
         }
     }
     if (signatureIssues.length > 0) {
-        failed += await createSignatureSuppressions(signatureIssues);
+        const signatures = await createSignatureSuppressions(signatureIssues);
+        failed += signatures.failed;
+        existing.push(...signatures.existing);
     }
 
     const total = ruleIds.length + signatureIssues.length;
-    if (failed === 0) toast(`已建立 ${total} 條抑制設定`, 'success');
-    else toast(`部分抑制設定建立失敗（${failed}/${total}），可到「規則維護」手動設定`, 'warning');
+    const created = total - failed - existing.length;
+    if (failed > 0) toast(`部分抑制設定建立失敗（${failed}/${total}），可到「規則維護」手動設定`, 'warning');
+    else if (created > 0) toast(`已建立 ${created} 條抑制設定`, 'success');
+    toastUnchangedSuppressions(existing);
+}
+
+/** 捷徑遇到已經有的抑制：逐筆說出原因與期限，沒有更動 */
+function toastUnchangedSuppressions(existing) {
+    for (const { label, old } of existing) toast(`${label}：${existingSuppressionText(old)}沒有更動。`, 'info');
 }
 
 /** 對未命中規則的問題建立簽章抑制：issue.issueKey 與後端 IssueSignatureKey.For 同一套算法，
- * 直接送出即可，不需要前端自己組鍵。回傳失敗筆數，供呼叫端彙整 toast。 */
+ * 直接送出即可，不需要前端自己組鍵。回傳失敗筆數與已經有抑制的項目，供呼叫端彙整 toast。 */
 async function createSignatureSuppressions(issues) {
     let failed = 0;
+    const existing = [];
     for (const issue of issues) {
         try {
-            await api.post('/api/suppressions', {
+            const blocked = await submitSuppression('/api/suppressions', {
                 targetType: 'Signature',
                 signatureKey: issue.issueKey,
                 targetLabel: issue.sourceEventLabel,
@@ -1157,12 +1229,13 @@ async function createSignatureSuppressions(issues) {
                 host: currentDetail.hostName,
                 reason: '詳情頁批次標記已知雜訊',
                 days: null
-            }, { silent: true });
+            });
+            if (blocked !== null) existing.push({ label: issue.sourceEventLabel, old: blocked.old });
         } catch {
             failed++;
         }
     }
-    return failed;
+    return { failed, existing };
 }
 
 /**
@@ -1470,7 +1543,7 @@ function renderIssues(detail) {
         const body = document.createElement('div');
         body.className = 'lf-table-aligned';
         // 規則命中問題掛「處置參考」可展開列，讓「這問題怎麼辦」與問題本身直接對齊
-        renderTable(body, { columns: issueColumns(rows), rows, rowDetail: evidencePanel, rowKey: i => i.issueKey, expandedKeys: expandedIssueKeys });
+        renderTable(body, { columns: issueColumns(rows), rows, rowDetail: evidencePanel, rowKey: i => i.issueKey, expandedKeys: expandedIssueKeys, caretColumn: currentDetail.canHandle ? 1 : 0 });
         const expandAll = expandAllToggle(body);
         if (expandAll) header.appendChild(expandAll);
         section.appendChild(body);
@@ -1897,8 +1970,8 @@ function caseBadge(issue) {
     // 只有本人或具 Assign／ViewAll 才開得了處理人頁，其餘只輸出徽章文字
     const linkable = issue.caseHandlerId && canViewHandlerPage(currentUser, issue.caseHandlerId);
     const badge = document.createElement(linkable ? 'a' : 'span');
-    // d-inline-block + mt-1：徽章現在接在狀態文字／預計完成日之下，需要自己撐開行距
-    badge.className = 'lf-badge lf-badge--primary lf-badge--wrap d-inline-block mt-1';
+    // mt-1：徽章接在狀態文字／預計完成日之下，需要自己撐開行距
+    badge.className = 'lf-badge lf-badge--primary lf-badge--wrap mt-1';
     if (linkable) {
         badge.href = appUrl(`/handlers/${issue.caseHandlerId}`);
         badge.addEventListener('click', event => event.stopPropagation());
@@ -1914,7 +1987,7 @@ function caseBadge(issue) {
  */
 function workOrderBadge(workOrderId) {
     const link = document.createElement('a');
-    link.className = 'lf-badge lf-badge--secondary d-inline-block mt-1';
+    link.className = 'lf-badge lf-badge--secondary mt-1';
     link.href = appUrl(`/work-orders/${workOrderId}`);
     link.title = '檢視交辦單';
     link.textContent = `#${workOrderId}`;
@@ -2270,7 +2343,7 @@ async function suppressCorrelationPattern(ref) {
     if (!reason) return;
 
     try {
-        await api.post('/api/suppressions', {
+        const { outcome, existing } = await createSuppressionAsking('/api/suppressions', {
             targetType: 'Correlation',
             correlationPatternId: ref.patternId,
             targetLabel: ref.text,
@@ -2278,10 +2351,15 @@ async function suppressCorrelationPattern(ref) {
             host: currentDetail.hostName,
             reason
         });
+        if (outcome === 'aborted') return;
+        if (outcome === 'kept') {
+            toast(`沿用原本的抑制，沒有更動。${existing}`, 'info');
+            return;
+        }
         toast('已抑制此關聯模式', 'success');
         await loadPage();
-    } catch {
-        // api.js 已以 toast 顯示錯誤
+    } catch (error) {
+        toast(error.message, 'danger');
     }
 }
 
@@ -2296,7 +2374,7 @@ async function suppressVolumeAlert(volumeKind) {
     if (!reason) return;
 
     try {
-        await api.post('/api/suppressions', {
+        const { outcome, existing } = await createSuppressionAsking('/api/suppressions', {
             targetType: 'Volume',
             volumeKind,
             targetLabel: label,
@@ -2304,10 +2382,15 @@ async function suppressVolumeAlert(volumeKind) {
             host: currentDetail.hostName,
             reason
         });
+        if (outcome === 'aborted') return;
+        if (outcome === 'kept') {
+            toast(`沿用原本的抑制，沒有更動。${existing}`, 'info');
+            return;
+        }
         toast(`已抑制${label}`, 'success');
         await loadPage();
-    } catch {
-        // api.js 已以 toast 顯示錯誤
+    } catch (error) {
+        toast(error.message, 'danger');
     }
 }
 
@@ -2599,4 +2682,5 @@ async function loadReports() {
     checkupReportCard.setReport(checkup);
 }
 
+setupPickBar();
 loadPage();

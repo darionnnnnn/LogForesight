@@ -30,6 +30,7 @@ public class HandlerReplyCarryBehaviorTests
     [InlineData("rejectedReplyRefreshesListAndNamesHandler")]
     [InlineData("wholeOrderModalOffersPartialPickAndRest")]
     [InlineData("memberReplyUsesActiveCountAndSortedDraftKey")]
+    [InlineData("memberListIgnoresOlderResponse")]
     [InlineData("wholeOrderNextWithRemainderStaysUnhandled")]
     [InlineData("nextWrapsToEarlierOnSamePage")]
     [InlineData("nextFindsEarlierPageAfterLaterPages")]

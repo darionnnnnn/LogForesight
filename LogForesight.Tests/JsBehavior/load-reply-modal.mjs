@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton, motion } from './load-elements.mjs';
+import { sendingGuard } from './sending-guard.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 export const jsRoot = path.resolve(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
@@ -82,6 +83,7 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         dom, toasts: [], posts: [], gets: [], cleared: 0, copied: [], drafts: {}, shown: [], closed: 0, fieldErrors: []
     };
     // 彈窗尚未接上文件：依 id 在已開的彈窗本體裡找（createPageSelection 的選取列靠 getElementById 定位）
+    env.guard = sendingGuard((message, type, delay) => env.toasts.push({ message, type, delay }));
     const baseGetById = document.getElementById;
     document.getElementById = id => env.shown.map(entry => byId(entry.body, id)).find(Boolean) ?? baseGetById(id);
 
@@ -135,8 +137,11 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         setFieldError: (input, message) => { env.fieldErrors.push(message); input.invalid = true; },
         clearFieldError: input => { input.invalid = false; },
         toast: (message, type) => env.toasts.push({ message, type }),
+        holdOpening: env.guard.holdOpening,
+        reportSaveFailure: env.guard.reportSaveFailure,
         withBusy,
         reveal: motion.reveal,
+        swap: motion.swap,
         showDetailModal: ({ title, body, actions = [] }) => {
             const element = dom.newElement('div');
             // 與 showDetailModal 的真實結構一致：頁尾是「關閉」鈕接呼叫端的 actions
@@ -170,6 +175,8 @@ return { toLocalDateString, todayLocal, dateAfterDays, scopeCountText };`)();
         isNoFixClosure: catalog.isNoFixClosure,
         replyableCount: catalog.replyableCount,
         MAX_DUE_DATE_DAYS: catalog.MAX_DUE_DATE_DAYS,
+        ESCALATED_NOTE_HINT: catalog.ESCALATED_NOTE_HINT,
+        NO_CONDITION_FIELDS_TEXT: catalog.NO_CONDITION_FIELDS_TEXT,
         statusNote,
         todayLocal: formatFns.todayLocal,
         toLocalDateString: formatFns.toLocalDateString,
@@ -207,7 +214,7 @@ export function openReply(loaded, options = {}) {
         note: byId(body, 'wo-reply-note'),
         due: byId(body, 'wo-reply-due'),
         quick: byId(body, 'wo-reply-due-quick'),
-        required: byId(body, 'wo-reply-status-required'),
+        required: byId(entry.element, 'wo-reply-status-required'),
         rejected: byId(body, 'wo-reply-rejected'),
         copyBtn: byId(body, 'wo-reply-copy-note'),
         toggle: byId(body, 'wo-reply-pick-toggle'),

@@ -64,6 +64,7 @@ internal static class PrtgDailyPipeline
         string? prtgOutcome = null;
         // 趟次層原因（只有 disabled 早退才有）；不進 PrtgDays，見 BatchRun.PrtgOutcomeNote
         string? prtgOutcomeNote = null;
+        using var route = RunLogCapture.PushRoute(RunTimingPhases.Prtg);
         var prtgPhase = runRecorder.Phase(RunTimingPhases.Prtg);
         var totalTriggerHosts = 0;
         var totalTargetSensors = 0;

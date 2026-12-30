@@ -22,39 +22,41 @@
         </ul>
 
         <div data-panel="active">
-            <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
-                <div class="d-flex align-items-center gap-2">
-                    <label for="wo-status" class="form-label mb-0 lf-text-label text-nowrap">狀態</label>
-                    <select id="wo-status" class="form-select form-select-sm w-auto">
-                        <option value="active" selected>進行中</option>
-                        <option value="escalated">上報中</option>
-                        <option value="overdue">有逾期</option>
-                        <option value="unreplied">未回覆</option>
-                        <option value="closed">已結案</option>
-                        <option value="all">全部</option>
-                    </select>
-                </div>
-                <div class="d-flex align-items-center gap-2">
-                    <label for="wo-sort" class="form-label mb-0 lf-text-label text-nowrap">排序</label>
-                    <select id="wo-sort" class="form-select form-select-sm w-auto">
-                        <option value="created_desc" selected>最新建立</option>
-                        <option value="priority">處理優先序</option>
-                        <option value="dueSoon">期限最近</option>
-                        <option value="severity">嚴重度</option>
-                        <option value="members_desc">成員最多</option>
-                        <option value="unreplied_oldest">最久未回覆</option>
-                    </select>
-                </div>
-                <div class="d-flex align-items-center gap-2 mw-100">
-                    <label for="wo-group" class="form-label mb-0 lf-text-label text-nowrap">群組</label>
-                    <select id="wo-group" class="form-select form-select-sm w-auto lf-shrink"><option value="">全部</option></select>
-                </div>
-                <div class="d-flex align-items-center gap-2 mw-100">
-                    <label for="wo-handler" class="form-label mb-0 lf-text-label text-nowrap">處理人</label>
-                    <select id="wo-handler" class="form-select form-select-sm w-auto lf-shrink"><option value="">全部</option></select>
+            <div class="mb-3">
+                <div class="d-flex flex-wrap align-items-center gap-3" id="wo-filter-row">
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="wo-status" class="form-label mb-0 lf-text-label text-nowrap">狀態</label>
+                        <select id="wo-status" class="form-select form-select-sm w-auto">
+                            <option value="active" selected>進行中</option>
+                            <option value="escalated">上報中</option>
+                            <option value="overdue">有逾期</option>
+                            <option value="unreplied">未回覆</option>
+                            <option value="closed">已結案</option>
+                            <option value="all">全部</option>
+                        </select>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="wo-sort" class="form-label mb-0 lf-text-label text-nowrap">排序</label>
+                        <select id="wo-sort" class="form-select form-select-sm w-auto">
+                            <option value="created_desc" selected>最新建立</option>
+                            <option value="priority">處理優先序</option>
+                            <option value="dueSoon">期限最近</option>
+                            <option value="severity">嚴重度</option>
+                            <option value="members_desc">成員最多</option>
+                            <option value="unreplied_oldest">最久未回覆</option>
+                        </select>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 mw-100">
+                        <label for="wo-group" class="form-label mb-0 lf-text-label text-nowrap">群組</label>
+                        <select id="wo-group" class="form-select form-select-sm w-auto lf-shrink"><option value="">全部</option></select>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 mw-100">
+                        <label for="wo-handler" class="form-label mb-0 lf-text-label text-nowrap">處理人</label>
+                        <select id="wo-handler" class="form-select form-select-sm w-auto lf-shrink"><option value="">全部</option></select>
+                    </div>
                 </div>
                 @* 次要條件：work-orders.js 以 filterDisclosure 收合，按鈕標籤帶已勾選數 *@
-                <div class="d-flex flex-wrap align-items-center gap-3" id="wo-more">
+                <div class="d-flex flex-wrap align-items-center gap-3 pt-2" id="wo-more">
                     <div class="form-check mb-0">
                         <input class="form-check-input" type="checkbox" id="wo-resumed">
                         <label class="form-check-label lf-text-meta" for="wo-resumed">只看自靜音恢復</label>
@@ -66,8 +68,10 @@
                 </div>
             </div>
             @* 批次改派（work-orders-bulk.js）：勾選列＋就地面板，不開 modal *@
-            <div id="wo-bulk-bar" class="d-none mb-2">
-                <div class="d-flex flex-wrap align-items-center gap-2">
+            @* 平常那句和選取列疊在同一格，勾選前後清單不動；整格只給有改派權限的人 *@
+            <div id="wo-bulk-slot" class="lf-stack lf-selection-slot lf-selection-slot--start mb-2 d-none">
+                <p id="wo-bulk-idle" class="lf-text-meta mb-0">勾選交辦單可以一次改派</p>
+                <div id="wo-bulk-bar" class="lf-selection-bar d-none">
                     <span id="wo-bulk-count" class="lf-text-meta text-nowrap"></span>
                     <span id="wo-bulk-actions" class="d-flex flex-wrap align-items-center gap-2"></span>
                 </div>

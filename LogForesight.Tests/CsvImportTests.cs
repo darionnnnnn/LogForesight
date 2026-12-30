@@ -143,6 +143,24 @@ public class OwnerCsvImporterTests
         _hosts.Upsert(new WebHost { HostName = name, IpAddress = ip });
 
     [Fact]
+    public void 匯入撞到別人剛建立的帳號_沿用它不覆寫群組()
+    {
+        AddHost("SRV01");
+        var table = Parse("host_name,owner_account\r\nSRV01,DOMAIN\\new\r\n");
+        var plan = Importer.BuildPlan(table, "owners.csv");
+        _users.AfterMissedLookup = () => _users.Upsert(new WebUser { Account = "DOMAIN\\new", DisplayName = "先到", GroupIds = new() { 5 } });
+
+        var result = Importer.Apply(plan, table);
+
+        Assert.Null(_users.AfterMissedLookup);
+        var user = _users.FindByAccount("DOMAIN\\new")!;
+        Assert.Equal("先到", user.DisplayName);
+        Assert.Equal(new long[] { 5 }, user.GroupIds);
+        Assert.Empty(result.CreatedUsers);
+        Assert.Equal(new[] { user.UserId }, _hosts.FindByName("SRV01")!.OwnerUserIds);
+    }
+
+    [Fact]
     public void 同主機多列_彙總為多位負責人並取代()
     {
         AddHost("SRV01");

@@ -221,7 +221,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 - 範圍外數值與狀態變更：`PrtgScopePurge.RunAfterStructureSync` 只在結構同步與對應全部成功、`CheckScope`（範圍非 null、非部分處理、監看裝置非空、裝置鏡像本趟更新）
   、`CheckMapping`（本趟主機對應成功的裝置數 > 0；為 0 時把原因寫進擋下原因，鏡像頁顯示）與 `CheckShrink`（已有基準且減少量不超過 `max(基準 × 30%, 50 台)`）都通過時才清。首次無基準等情況不自動清，由維護頁「監看範圍外資料」預覽後人工確認。
   資源守門所需的裝置與 sensor 不因數值範圍變小而被清。
-  清除作業進行中，任何範圍寫入（來源、對應、排除、主機範圍）由 `PrtgScopePurgeBusyException` 擋下，API 回 409／`conflict`。
+  清除作業進行中，任何範圍寫入（來源、對應、排除、主機範圍）由 `PrtgScopePurgeBusyException` 擋下，API 回 409／`scope_purge_busy`。
 
 **同步警告**（`PrtgSyncWarning`，同步仍算完成、只出聲，不改任何清除條件）：
 - `sensors-all-empty`：範圍非空，感測器階段查詢全部成功（逐台模式無失敗裝置、全站分頁模式已收斂），卻沒有寫入任何感測器。感測器鏡像照舊不清除。
@@ -320,7 +320,14 @@ device 分組鍵用解析層結果。IP 排除清單的儲存鍵是純語法值�
 衝突清單則在候選主機中挑一台。長期有效、不按日，每日自動對應優先採用它。
 「未對應主機」（`GET prtg-unmapped-hosts`）＝啟用、未合併、最新對應中沒有 `ok` 的清單主機，附原因：衝突（一 IP 多主機）→ 沒有 IP → IP 已排除 → PRTG 查無；
 與主機頁「PRTG 對應：未對應」篩選同一份判定。名稱不一致提醒另列（`GET prtg-name-mismatch`）。
-有人工對應的 device 跳出 IP 分組；指定的主機已停用或不存在時回到自動判定並警告；刪除即恢復自動判定。新增、刪除、批次對應都寫稽核並帶 `expectedScopeRevision`。
+有人工對應的 device 跳出 IP 分組；指定的主機已停用或不存在時回到自動判定並警告；刪除即恢復自動判定。新增、刪除、批次對應都寫稽核並帶 `expectedScopeRevision`，稽核記原主機的編號與名稱。
+
+「目前對到哪台」＝人工對應（主機仍啟用才算）優先，其次最近一次對應。裝置搜尋的每一筆帶目前對應（`manual`／`auto`／`conflict`／`none`，衝突另帶共用該 IP 的主機台數）與同 IP、對得到主機的其他裝置；
+衝突清單只在原本有對應時才多帶這兩項。兩個回應另帶一份靠名稱比對對到主機的裝置（`nameMatched`，沒有時不帶）。同 IP 以 `IPrtgAddressResolver` 判斷，只解析對得到主機的裝置與被查的裝置。
+三個指派入口（依主機、衝突清單單筆、批次）在原本對得到主機的裝置會換主機或停止自動對應時先確認（`pages/prtg-assignment.js`）：指派到同一台也可能讓同 IP 的其他裝置停收；目標主機上靠名稱對到的裝置，即使 IP 不同也會停收。
+對應版本整頁共用：指派、批次、移除與 IP 排除收到版本過期的 409 時重讀對應與版本，請使用者重新選，不自動重送。
+送出的是使用者看到資料當時的版本：背景同步結束或按「重試」會先換掉頁面的版本，拿新版本送出就會蓋掉使用者沒看到的指派。
+衝突清單在讀取前先問一次版本、和清單一起記下（`conflictsRevision`），清單上的單筆、批次與排除 IP 都送它；依主機指派在搜尋前先問一次；移除人工對應與 IP 排除送按下當時的版本，送出後到重讀完之前整張表停用，接著移除下一筆才會用到新版本。
 
 ### 4b. IP 排除（`lf_prtg_ip_excludes`）
 
@@ -473,7 +480,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 | `GET prtg-host-map?status=conflict&page=&pageSize=` | 衝突清單分頁（只接受 `conflict`）；衝突列帶 `conflictKind`（`multi-host`／`hostname-multi`） |
 | `GET prtg-unmapped-hosts?page=&pageSize=&pinHostId=` | 未對應到 PRTG 的清單主機與原因（`no-ip`／`ip-excluded`／`conflict`／`not-in-prtg`，§4a）；全站可見者限定。`pinHostId`（選用）：該台在未對應集合內就排在整份清單最前面（第一頁第一筆），其餘順序與總數不變，不在集合內當沒給；主機頁「無 PRTG 對應」徽章的跳轉用 |
 | `GET prtg-name-mismatch` | IP 已對上但 PRTG 名稱與主機清單不同的主機（§4）；全站可見者限定 |
-| `GET prtg-devices/search?q=` | 人工指派用的裝置搜尋（至少 2 字、最多 20 筆＋`hasMore`，§4a）；全站可見者限定 |
+| `GET prtg-devices/search?q=` | 人工指派用的裝置搜尋（至少 2 字、最多 20 筆＋`hasMore`，每筆帶目前對應與同 IP 裝置，§4a）；全站可見者限定 |
 | `GET prtg-estimate?days=&segment=` | 立即執行「一併補齊」的估算：`hosts`／`sensors`／`queries`／`minutes`／`large`／`blockedReason`（§5） |
 | `GET prtg-resource-guard/preview[?forceAuto=]` | 守門 sensor 與當下值；`source`＝`override`／`live`／`mirror-fallback`／`auto`；帶 `autoDetectedAt` |
 | `GET prtg-fetch-scope/estimate?scope=` | 取數範圍規模估算 |

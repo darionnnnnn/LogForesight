@@ -2,16 +2,17 @@
  * PRTG 維護（「系統管理 > PRTG 維護」頁）：連線設定、擷取參數、鏡像狀態與環境探測。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { syncSecretClear } from '../core/form-assist.js';
 import { api, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
 import { safeSession } from '../core/storage.js';
-import { fadeIn, flash, reveal, scrollToElement } from '../core/motion.js';
+import { fadeIn, flash, reveal, scrollToElement, swap } from '../core/motion.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 import { rangeProblem } from '../core/date-range.js';
 import {
-    bindTabs, showTab, toast, withBusy, setSpinnerText, confirmAction, guardLoad, renderSpinner,
+    bindTabs, showTab, toast, withBusy, setSpinnerText, confirmAction, guardLoad, renderLoading, renderSpinner,
     renderPagination, loadPageSize, savePageSize, PAGE_SIZE_OPTIONS, bindRememberedCollapse,
     collectLines, renderTable, renderError, renderUpdatedAt, button as makeButton, headerWithHelp,
     createHostSearcher, searchableHostSelect
@@ -26,6 +27,7 @@ import { uploadDiagnosticFile, getDiagnosticTransfer, abandonDiagnosticTransfer 
 import { evaluateScheduledAcceptance } from '../core/prtg-acceptance.js';
 import { copyText } from '../core/clipboard.js';
 import { renderGapFill } from '../core/prtg-gap-fill.js';
+import { currentAssignmentText, reassignmentWarning, confirmReassignment } from './prtg-assignment.js';
 
 bindTabs(document.getElementById('prtg-tabs'), { hash: true });
 
@@ -615,7 +617,7 @@ function bindFullBackfill() {
         const preview = fullBackfillPreview;
         if (!preview?.previewId) { toast('請先取得有效的全量成本預覽。', 'warning'); return; }
         startButton.dataset.pending = 'true';
-        const restore = withBusy(button, '等待確認');
+        let restore = withBusy(button, '等待確認');
         const redo = fullBackfillRedoChecked();
         const skipText = preview.completedDays > 0
             ? (redo ? `已勾選全部重做：先前完成的 ${formatNumber(preview.completedDays)} 天也會重新取數。`
@@ -630,8 +632,9 @@ function bindFullBackfill() {
                 confirmText: '確認並開始', confirmVariant: 'danger'
             });
             if (!confirmed) return;
-            button.querySelector('span')?.remove();
-            button.replaceChildren(document.createTextNode('啟動中'));
+            // 換忙碌文字要先還原：直接改寫按鈕內容的話，withBusy 不會再換回原字
+            restore();
+            restore = withBusy(button, '啟動中');
             await api.post('/api/admin/settings/prtg-backfill/start', { previewId: preview.previewId, confirmed: true, resume: !redo }, { silent: true });
             fullBackfillPreview = null;
             result.replaceChildren(document.createTextNode('已啟動全量歷史回填。執行進度與停止控制位於 Runs 頁的 PRTG 狀態卡：'));
@@ -661,18 +664,20 @@ function syncPrtgAuthFields() {
     const passwordFields = document.getElementById('prtg-auth-password-fields');
     const passhashFields = document.getElementById('prtg-auth-passhash-fields');
 
-    if (usernameField) {
-        reveal(usernameField, authMode !== 'token');
-    }
-    if (tokenFields) {
-        reveal(tokenFields, authMode === 'token');
-    }
-    if (passwordFields) {
-        reveal(passwordFields, authMode === 'password');
-    }
-    if (passhashFields) {
-        reveal(passhashFields, authMode === 'passhash');
-    }
+    swap(document.getElementById('prtg-auth-fields'), () => {
+        if (usernameField) {
+            reveal(usernameField, authMode !== 'token');
+        }
+        if (tokenFields) {
+            reveal(tokenFields, authMode === 'token');
+        }
+        if (passwordFields) {
+            reveal(passwordFields, authMode === 'password');
+        }
+        if (passhashFields) {
+            reveal(passhashFields, authMode === 'passhash');
+        }
+    });
 
     const clearHidden = (inputId, checkboxId) => {
         const input = document.getElementById(inputId);
@@ -1372,6 +1377,10 @@ let conflictPage = 1;
 let conflictPageSize = loadPageSize('prtg-conflicts');
 const selectedConflictDeviceObjids = new Set();
 let currentConflictItems = [];
+// 讀衝突清單當時的對應版本，清單上的動作都送這一個：背景同步或「重試」會先換掉頁面的版本，
+// 拿新版本配舊清單送出，會蓋掉使用者沒看到的指派
+let conflictsRevision = null;
+const conflictsGuard = createSeqGuard();
 
 function clearConflictSelection(silent = false) {
     const hadSelection = selectedConflictDeviceObjids.size > 0;
@@ -1437,6 +1446,40 @@ function refreshMirrorViews(conflictOptions) {
 }
 
 
+const STALE_MAPPING_TEXT = '對應剛被別人改過，已經換成最新的，請重新選一次。';
+
+/**
+ * 對應版本是整頁共用的一個：別人改過之後不重讀就永遠被擋。版本過期的 409 在這裡重讀對應與版本（不自動重送）。
+ * 回 false＝不是這種情形（例如清除作業執行中同樣回 409），照一般失敗處理。
+ * @param {*} [sent] 這次送出的版本：指派視窗送的是使用者看到資料當時的版本，不一定是頁面目前的
+ */
+async function recoverFromStaleMapping(error, sent = scopeRevision) {
+    if (error?.status !== 409) return false;
+    let latest;
+    try {
+        latest = await api.get('/api/admin/settings/prtg-scope-revision', { silent: true });
+    } catch {
+        return false;
+    }
+    if (latest === sent) return false;
+    await refreshMirrorViews({ silentClear: true });
+    return true;
+}
+
+/** 指派視窗裡的常駐訊息；空字串＝收起 */
+function showStaleNote(id, text = STALE_MAPPING_TEXT) {
+    const note = document.getElementById(id);
+    if (!note) return;
+    note.textContent = text;
+    note.classList.toggle('d-none', !text);
+}
+
+/** 沒有指派視窗的送出點（批次、移除、排除）的失敗出口 */
+async function reportMappingFailure(error, fallback, sent) {
+    if (await recoverFromStaleMapping(error, sent)) toast(STALE_MAPPING_TEXT, 'warning');
+    else toast(error && error.message ? error.message : fallback, 'danger');
+}
+
 // 三張清單（衝突／未對應／IP 排除）載入失敗的共用呈現：只差標籤、重試動作與是否有分頁區
 function renderListError(containerId, label, errorMessage, retry, paginationId) {
     const container = document.getElementById(containerId);
@@ -1463,8 +1506,12 @@ async function refreshConflicts(page = conflictPage, options = {}) {
         clearConflictSelection(!pageChanged && options.silentClear === true);
     }
     renderConflictsLoading();
+    const seq = conflictsGuard.next();
     try {
-        const res = await api.get(`/api/admin/settings/prtg-host-map?status=conflict&page=${conflictPage}&pageSize=${conflictPageSize}`, { silent: true });
+        // 先問版本再讀清單：反過來的話，兩次讀取之間別人的改動會配上新版本
+        const revision = await api.get('/api/admin/settings/prtg-scope-revision', { silent: true });
+        const res = await api.get(`/api/admin/settings/prtg-host-map?status=conflict&page=${page}&pageSize=${conflictPageSize}`, { silent: true });
+        if (!conflictsGuard.isCurrent(seq)) return;
         const total = (res && res.total) ? res.total : 0;
         const totalPages = Math.ceil(total / conflictPageSize);
 
@@ -1472,7 +1519,9 @@ async function refreshConflicts(page = conflictPage, options = {}) {
             return refreshConflicts(totalPages, options);
         }
 
+        conflictsRevision = revision;
         currentConflictItems = (res && res.items) ? res.items : [];
+        for (const item of currentConflictItems) item.nameMatched = res.nameMatched; // 整份回應一份，確認框逐裝置讀
         if (options.preserveSelection) {
             const visibleIds = new Set(currentConflictItems.map(i => i.deviceObjid));
             const hiddenCount = [...selectedConflictDeviceObjids].filter(id => !visibleIds.has(id)).length;
@@ -1485,6 +1534,7 @@ async function refreshConflicts(page = conflictPage, options = {}) {
         renderConflictPagination(totalPages);
         updateConflictBatchBar();
     } catch (error) {
+        if (!conflictsGuard.isCurrent(seq)) return;
         // 全站對應清單只開放可檢視全部主機的角色；受限角色看到的是權限說明，不是「載入失敗」——不走 renderListError 的失敗前綴
         if (error && error.status === 403) {
             renderError(document.getElementById('prtg-mirror-conflicts-table'), { message: '需要可檢視全部主機的權限才能查看衝突清單' });
@@ -1668,18 +1718,19 @@ function mirrorAssignExcludeActions(item) {
     } else {
         excludeBtn.addEventListener('click', async () => {
             if (!requireScopeRevision()) return;
+            const seenRevision = conflictsRevision;
             const sameIpDeviceTotal = (item.sameIpDevices && item.sameIpDevices.length > 0) ? item.sameIpDevices.length : 1;
             const confirmed = await confirmAction({
                 message: `將排除 IP ${item.ip}：此 IP 底下的 ${sameIpDeviceTotal} 台 PRTG device 都不會再進行主機對應與取數。`
             });
             if (!confirmed) return;
             try {
-                const res = await api.put('/api/admin/settings/prtg-ip-excludes', { ip: item.ip, note: null, expectedScopeRevision: scopeRevision });
+                const res = await api.put('/api/admin/settings/prtg-ip-excludes', { ip: item.ip, note: null, expectedScopeRevision: seenRevision }, { silent: true });
                 toast('已排除此 IP', 'success');
                 notifyRemapWarning(res);
                 await refreshMirrorViews();
             } catch (error) {
-                toast(error && error.message ? error.message : '排除失敗', 'danger');
+                await reportMappingFailure(error, '排除失敗', seenRevision);
             }
         });
     }
@@ -1839,17 +1890,20 @@ function renderIpExcludes(items) {
                     removeBtn.classList.add('text-nowrap');
                     removeBtn.addEventListener('click', async () => {
                         if (!requireScopeRevision()) return;
+                        const seenRevision = scopeRevision;   // 確認框開著時版本可能更新
                         const confirmed = await confirmAction({
                             message: `確定要移除 IP ${item.ip} 的排除設定嗎？移除後此 IP 會恢復自動對應。`
                         });
                         if (!confirmed) return;
+                        renderLoading(container, 3, { refresh: true });   // 理由見 renderManualMaps 的移除
                         try {
-                            const res = await api.delete(`/api/admin/settings/prtg-ip-excludes/${encodeURIComponent(item.ip)}?expectedScopeRevision=${scopeRevision}`);
+                            const res = await api.delete(`/api/admin/settings/prtg-ip-excludes/${encodeURIComponent(item.ip)}?expectedScopeRevision=${seenRevision}`, { silent: true });
                             toast('已移除 IP 排除設定', 'success');
                             notifyRemapWarning(res);
                             await refreshMirrorViews();
                         } catch (error) {
-                            toast(error && error.message ? error.message : '移除失敗', 'danger');
+                            await reportMappingFailure(error, '移除失敗', seenRevision);
+                            await refreshPrtgMirror();   // 重畫這張表才會解除停用
                         }
                     });
                     return removeBtn;
@@ -1898,17 +1952,22 @@ function renderManualMaps(items) {
                     removeBtn.classList.add('text-nowrap');
                     removeBtn.addEventListener('click', async () => {
                         if (!requireScopeRevision()) return;
+                        const seenRevision = scopeRevision;   // 確認框開著時版本可能更新
                         const confirmed = await confirmAction({
-                            message: `確定要移除 PRTG device ${item.deviceObjid} 的人工主機對應嗎？移除後此 device 會回到自動 IP 對應判定。`
+                            message: `PRTG device ${item.deviceObjid} 目前對到 ${item.hostName || `Host ID: ${item.hostId}`}（人工指定）。` +
+                                '確定要移除這個人工主機對應嗎？移除後此 device 會回到自動 IP 對應判定。'
                         });
                         if (!confirmed) return;
+                        // 送出到重讀完之前，這張表的列與版本都是舊的：先停用，免得接著移除的下一筆被自己這一筆擋下
+                        renderLoading(container, 3, { refresh: true });
                         try {
-                            const res = await api.delete(`/api/admin/settings/prtg-manual-map/${item.deviceObjid}?expectedScopeRevision=${scopeRevision}`);
+                            const res = await api.delete(`/api/admin/settings/prtg-manual-map/${item.deviceObjid}?expectedScopeRevision=${seenRevision}`, { silent: true });
                             toast('已移除人工對應', 'success');
                             notifyRemapWarning(res);
                             await refreshMirrorViews();
                         } catch (error) {
-                            toast(error && error.message ? error.message : '移除失敗', 'danger');
+                            await reportMappingFailure(error, '移除失敗', seenRevision);
+                            await refreshPrtgMirror();   // 重畫這張表才會解除停用
                         }
                     });
                     return removeBtn;
@@ -1923,6 +1982,7 @@ function renderManualMaps(items) {
 let assignModal = null;
 let assignHostWidget = null; // 無候選主機時的搜尋式主機下拉（有候選主機時為 null，走固定的候選 select）
 let currentAssignItem = null;
+let currentAssignRevision = null;   // 視窗打開當時衝突清單的版本
 let currentFixedHostId = null;
 
 async function openAssignModal(item) {
@@ -1933,6 +1993,7 @@ async function openAssignModal(item) {
     }
 
     currentAssignItem = item;
+    currentAssignRevision = conflictsRevision;
     currentFixedHostId = null;
 
     const titleEl = document.getElementById('prtg-assign-modal-title');
@@ -1942,6 +2003,7 @@ async function openAssignModal(item) {
     }
 
     document.getElementById('prtg-assign-note').value = '';
+    showStaleNote('prtg-assign-stale', '');
 
     const deviceChoiceEl = document.getElementById('prtg-assign-device-choice');
     const hostFixedEl = document.getElementById('prtg-assign-host-fixed');
@@ -1995,6 +2057,9 @@ async function openAssignModal(item) {
 let hostAssignModal = null;
 let hostAssignTarget = null;
 let hostAssignSelectedObjid = null;
+let hostAssignSelectedDevice = null;
+// 搜尋當時的對應版本：視窗開著時背景同步會更新頁面的版本，拿新版本送出就會蓋掉使用者沒看到的指派
+let hostAssignRevision = null;
 const hostAssignSearchGuard = createSeqGuard();
 
 function openHostAssignModal(host) {
@@ -2010,6 +2075,7 @@ function openHostAssignModal(host) {
     // 使用者最常照 IP 找，預設帶入主機 IP
     document.getElementById('prtg-host-assign-query').value = host.ipAddress || '';
     document.getElementById('prtg-host-assign-note').value = '';
+    showStaleNote('prtg-host-assign-stale', '');
     document.getElementById('prtg-host-assign-results').replaceChildren();
     document.getElementById('prtg-host-assign-more').classList.add('d-none');
     document.getElementById('prtg-host-assign-submit').disabled = true;
@@ -2033,6 +2099,10 @@ async function searchPrtgDevicesForHost() {
     moreEl.classList.add('d-none');
     renderSpinner(box);
     try {
+        // 先問版本再搜尋：頁面上的版本可能還沒跟上自己剛送出的那一筆
+        const revision = await api.get('/api/admin/settings/prtg-scope-revision', { silent: true }).catch(() => scopeRevision);
+        if (!hostAssignSearchGuard.isCurrent(seq)) return;
+        hostAssignRevision = revision;
         const res = await api.get(`/api/admin/settings/prtg-devices/search?q=${encodeURIComponent(q)}`, { silent: true });
         if (!hostAssignSearchGuard.isCurrent(seq)) return;
         const items = ((res && res.items) ? res.items : []).slice(0, 20);
@@ -2047,6 +2117,7 @@ async function searchPrtgDevicesForHost() {
         const list = document.createElement('div');
         list.className = 'list-group';
         for (const dev of items) {
+            dev.nameMatched = res.nameMatched; // 整份回應一份，確認框逐裝置讀
             const label = document.createElement('label');
             label.className = 'list-group-item list-group-item-action d-flex gap-2 align-items-start small';
             const radio = document.createElement('input');
@@ -2056,6 +2127,7 @@ async function searchPrtgDevicesForHost() {
             radio.value = String(dev.objid);
             radio.addEventListener('change', () => {
                 hostAssignSelectedObjid = Number(dev.objid);
+                hostAssignSelectedDevice = dev;
                 document.getElementById('prtg-host-assign-submit').disabled = false;
             });
             const text = document.createElement('span');
@@ -2066,6 +2138,13 @@ async function searchPrtgDevicesForHost() {
             detail.className = 'text-muted ms-2';
             detail.textContent = `${dev.groupPath || '-'}　${dev.ip || '無 IP'}`;
             text.append(name, detail);
+            const current = currentAssignmentText(dev.current);
+            if (current) {
+                const line = document.createElement('span');
+                line.className = 'd-block lf-text-meta';
+                line.textContent = current;
+                text.appendChild(line);
+            }
             label.append(radio, text);
             list.appendChild(label);
         }
@@ -2102,23 +2181,39 @@ function bindHostAssignModal() {
             return;
         }
         if (!requireScopeRevision()) return;
+        if (!await confirmReassignment([hostAssignSelectedDevice], hostAssignTarget.hostId, hostAssignTarget.hostName)) return;
+        showStaleNote('prtg-host-assign-stale', '');
         const note = document.getElementById('prtg-host-assign-note').value.trim() || null;
-        const restore = withBusy(submitBtn, '指派中');
+        const label = `device ${hostAssignSelectedObjid} 指派給 ${hostAssignTarget.hostName || `主機 #${hostAssignTarget.hostId}`}`;
+        const assignElement = document.getElementById('prtg-host-assign-modal');
+        const restore = withBusy(submitBtn, '指派中', assignElement);
+        const sameOpening = holdOpening(assignElement);
+        const seenRevision = hostAssignRevision ?? scopeRevision;
+        let stale = false;
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
-                expectedScopeRevision: scopeRevision,
+                expectedScopeRevision: seenRevision,
                 deviceObjid: hostAssignSelectedObjid,
                 hostId: hostAssignTarget.hostId,
                 note
-            });
-            toast('已指派', 'success');
+            }, { silent: true });
+            toast(`已把 ${label}`, 'success');
             notifyRemapWarning(res);
-            if (hostAssignModal) hostAssignModal.hide();
+            if (sameOpening()) hostAssignModal.hide();
             await Promise.all([refreshMirrorViews(), refreshScopePurge()]);
         } catch (error) {
-            toast(error && error.message ? error.message : '指派失敗', 'danger');
+            stale = await recoverFromStaleMapping(error, seenRevision) && sameOpening();
+            if (!stale) reportSaveFailure(error, sameOpening, label);
         } finally {
+            sameOpening.done();
             restore();
+        }
+        // 按鈕還原後才重搜：搜尋會清掉已選的裝置並停用送出鈕
+        if (stale) {
+            showStaleNote('prtg-host-assign-stale');
+            // 送出鈕接著會停用、留不住焦點：先移到搜尋欄，Esc 與 Tab 才還在視窗裡
+            document.getElementById('prtg-host-assign-query').focus();
+            await searchPrtgDevicesForHost();
         }
     });
 }
@@ -2146,19 +2241,27 @@ function bindAssignForm() {
         }
 
         if (!requireScopeRevision()) return;
+        const targetName = currentAssignItem.candidateHosts?.find(h => h.hostId === targetHostId)?.hostName ??
+            assignHostWidget?.select.options[assignHostWidget.select.selectedIndex]?.textContent;
+        if (!await confirmReassignment([currentAssignItem], targetHostId, targetName)) return;
+        showStaleNote('prtg-assign-stale', '');
         const note = document.getElementById('prtg-assign-note').value.trim() || null;
+        const label = `device ${targetDeviceObjid} 的指派`;
 
-        const restore = withBusy(submitBtn, '指派中');
+        const assignElement = document.getElementById('prtg-assign-modal');
+        const restore = withBusy(submitBtn, '指派中', assignElement);
+        const sameOpening = holdOpening(assignElement);
+        const seenRevision = currentAssignRevision;
         try {
             const res = await api.put('/api/admin/settings/prtg-manual-map', {
-                expectedScopeRevision: scopeRevision,
+                expectedScopeRevision: seenRevision,
                 deviceObjid: targetDeviceObjid,
                 hostId: targetHostId,
                 note
-            });
-            toast('已指派', 'success');
+            }, { silent: true });
+            toast(`已指派 device ${targetDeviceObjid}`, 'success');
             notifyRemapWarning(res);
-            if (assignModal) assignModal.hide();
+            if (sameOpening()) assignModal.hide();
             await Promise.all([
                 refreshPrtgMirror(),
                 refreshConflicts(conflictPage),
@@ -2167,11 +2270,34 @@ function bindAssignForm() {
                 refreshScopePurge()
             ]);
         } catch (error) {
-            toast(error && error.message ? error.message : '指派失敗', 'danger');
+            if (await recoverFromStaleMapping(error, seenRevision) && sameOpening()) {
+                const latest = currentConflictItems.find(i => i.deviceObjid === targetDeviceObjid);
+                if (latest) {
+                    await reopenStaleAssign(latest);
+                } else {
+                    // 那一筆已經不在清單上：拿舊資料再送，確認框會漏掉別人剛指派的對象
+                    if (sameOpening()) assignModal.hide();
+                    toast(`對應剛被別人改過，device ${targetDeviceObjid} 已經不在目前的衝突清單。`, 'warning');
+                }
+            } else {
+                reportSaveFailure(error, sameOpening, label);
+            }
         } finally {
+            sameOpening.done();
             restore();
         }
     });
+}
+
+/** 衝突清單指派被擋之後：視窗換成最新清單裡的那一筆（目標主機回到未選、備註保留） */
+async function reopenStaleAssign(item) {
+    const noteInput = document.getElementById('prtg-assign-note');
+    const note = noteInput.value;
+    await openAssignModal(item);
+    // 清單回傳的主機名稱會讓下拉預選（共用 IP 時是編號最小那台），不是使用者剛選的那台
+    document.getElementById('prtg-assign-host').value = '';
+    noteInput.value = note;
+    showStaleNote('prtg-assign-stale');
 }
 
 function bindConflictBatchControls() {
@@ -2206,11 +2332,15 @@ function bindConflictBatchControls() {
                 return;
             }
             if (!requireScopeRevision()) return;
+            const seenRevision = conflictsRevision;
             const targetHostId = Number(hostIdVal);
             const selectedHostText = hostSelect.options[hostSelect.selectedIndex]?.textContent || `主機 #${targetHostId}`;
 
+            const warning = reassignmentWarning(
+                currentConflictItems.filter(i => selectedConflictDeviceObjids.has(i.deviceObjid)), targetHostId, true);
             const confirmed = await confirmAction({
-                message: `確認將已選取的 ${selectedIds.length} 台 PRTG 裝置指派給主機「${selectedHostText}」？`
+                message: `確認將已選取的 ${selectedIds.length} 台 PRTG 裝置指派給主機「${selectedHostText}」？` +
+                    (warning ? `\n${warning}` : '')
             });
             if (!confirmed) return;
 
@@ -2221,9 +2351,9 @@ function bindConflictBatchControls() {
                 const res = await api.put('/api/admin/settings/prtg-manual-map/batch', {
                     hostId: targetHostId,
                     deviceObjids: selectedIds,
-                    expectedScopeRevision: scopeRevision,
+                    expectedScopeRevision: seenRevision,
                     note
-                });
+                }, { silent: true });
 
                 const succeeded = res?.succeededIds || [];
                 const failedDeviceObjid = res?.failedDeviceObjid;
@@ -2251,8 +2381,12 @@ function bindConflictBatchControls() {
 
                 await refreshMirrorViews({ preserveSelection: true });
             } catch (error) {
-                toast(error && error.message ? error.message : '批次指派失敗', 'danger');
-                await refreshConflicts(conflictPage, { preserveSelection: true });
+                if (await recoverFromStaleMapping(error, seenRevision)) {
+                    toast(STALE_MAPPING_TEXT, 'warning');
+                } else {
+                    toast(error && error.message ? error.message : '批次指派失敗', 'danger');
+                    await refreshConflicts(conflictPage, { preserveSelection: true });
+                }
             } finally {
                 restore();
                 updateConflictBatchBar();
@@ -2527,7 +2661,7 @@ function bindScopePurge() {
                 toast(`清除已暫停（${job.stopReason || job.status}）；確認目前權限與範圍後，再明確選擇繼續。`, 'warning');
             }
         } catch (error) {
-            if (error?.name === 'ApiError' && ['validation_failed', 'conflict'].includes(error.code)) {
+            if (error?.name === 'ApiError' && ['validation_failed', 'conflict', 'scope_purge_busy'].includes(error.code)) {
                 // These business responses mean the server rejected this operation. Auth/read
                 // failures and transport errors keep the durable preview key for safe recovery.
                 safeSession.remove(previewStorageKey);

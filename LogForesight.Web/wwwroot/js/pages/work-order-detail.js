@@ -30,6 +30,7 @@ import {
 import { metaLine, roleText, disclosure, fact, statusNote } from '../core/elements.js';
 import { formatDate, formatDateTime, statusBadge, workOrderClosedReasonText, originBadge, hostCountText, scopeCountText } from '../core/format.js';
 import { openWorkOrderReplyModal, toastReplyResult, describeReplyRejection, orderMembersUrl, remainingActiveScope, replyScope, distinctHosts, hostsPhrase, caseIdsDraftKey } from './issue-status-reply.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { createListUpdateNotice } from '../core/list-update-notice.js';
 import { copyText } from '../core/clipboard.js';
 import { registerAiPage } from '../core/ai-assistant.js';
@@ -196,11 +197,15 @@ async function openSelectHandlerModal({ title, submitText, currentHandlerId, onS
             return;
         }
         const handlerId = Number(selectedVal);
-        const restore = withBusy(submitBtn, '處理中…');
+        const restore = withBusy(submitBtn, '處理中…', modal.element);
+        const sameOpening = holdOpening(modal.element);
         try {
-            const closeModal = () => modal?.close();
-            await onSubmit(handlerId, closeModal, { notifyNow: showNotifyNow && notifyNowCheck.checked });
-        } catch {
+            const closeModal = () => { if (sameOpening()) modal.close(); };
+            await onSubmit(handlerId, closeModal, { notifyNow: showNotifyNow && notifyNowCheck.checked, sameOpening });
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `交辦單 #${workOrderId} ${title}`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });
@@ -562,11 +567,13 @@ async function buildAdminCloseModal() {
     function syncState() {
         targetText = blockTargetText(scope.count, !!currentDetail?.source, scope.hosts);
         blockLabel.textContent = `${targetText}之後不再自動派工（勾選＝永久，不會因時間自動恢復）`;
-        submitBtn.children[submitBtn.children.length - 1].textContent = `代為結案 ${scope.text}`;   // button() 的文字在最後一個子節點
         const noFix = isNoFixClosure(statusSelect.value);
         blockWrap.classList.toggle('d-none', !noFix);
         if (!noFix) blockInput.checked = false;
         renderConsequence();
+        // 送出中不動按鈕（改字會蓋掉忙碌文字、改 disabled 會放開再送一次）；回應回來後由送出端重跑一次
+        if (submitBtn.dataset.lfBusy === '1') return;
+        submitBtn.children[submitBtn.children.length - 1].textContent = `代為結案 ${scope.text}`;   // button() 的文字在最後一個子節點
         submitBtn.disabled = !statusSelect.value || !reasonInput.value.trim();
     }
     statusSelect.addEventListener('change', syncState);
@@ -590,7 +597,9 @@ async function buildAdminCloseModal() {
             return;
         }
 
-        const restore = withBusy(submitBtn, '處理中…');
+        const restore = withBusy(submitBtn, '處理中…', modal.element);
+        const sameOpening = holdOpening(modal.element);
+        const sent = scope;   // 等待中可以改選範圍，成功訊息要講送出的那一個
         try {
             const res = await api.post(`/api/work-orders/${workOrderId}/admin-close`, {
                 status: statusSelect.value,
@@ -598,12 +607,16 @@ async function buildAdminCloseModal() {
                 blockRedispatch: isNoFixClosure(statusSelect.value) && blockInput.checked,
                 // 範圍＝全部進行中時不帶案件清單（整張單結案）；其餘只結案這些案件
                 ...(scope.caseIds ? { caseIds: scope.caseIds } : {})
-            });
-            modal.close();
-            toast(`已代為結案 ${res.closedCases === scope.count ? scope.text : `${res.closedCases} 件`}`, 'success');
+            }, { silent: true });
+            if (sameOpening()) modal.close();
+            toast(`已代為結案 ${res.closedCases === sent.count ? sent.text : `${res.closedCases} 件`}`, 'success');
             await reloadAll();
-        } catch {
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `交辦單 #${workOrderId} 代為結案`);
+        } finally {
+            sameOpening.done();
             restore();
+            syncState();
         }
     });
 
@@ -786,8 +799,9 @@ function renderActions(detail, user) {
             currentHandlerId: detail.handlerId,
             showNotifyNow: true,
             hostIds: [...new Set(loadedMemberHosts.values())],
-            onSubmit: async (handlerId, closeModal, { notifyNow }) => {
-                const res = await api.post(`/api/work-orders/${workOrderId}/reassign`, { handlerId, notifyNow });
+            onSubmit: async (handlerId, closeModal, { notifyNow, sameOpening }) => {
+                const res = await api.post(`/api/work-orders/${workOrderId}/reassign`, { handlerId, notifyNow }, { silent: true });
+                const stayed = sameOpening();   // 要在關閉之前問
                 closeModal();
                 const noEmailNote = res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : '';
                 if (res.mergedIntoExisting) {
@@ -800,7 +814,8 @@ function renderActions(detail, user) {
                         toast(`${item.handlerName} 沒有處理權限（${item.hostCount} 件）`, 'warning');
                     }
                 }
-                if (res.targetWorkOrderId !== workOrderId) {
+                // 視窗已經關掉就不換頁：後來開的視窗可能正填到一半
+                if (res.targetWorkOrderId !== workOrderId && stayed) {
                     location.href = appUrl('/work-orders/' + res.targetWorkOrderId);
                 } else {
                     await reloadAll();
@@ -1083,7 +1098,7 @@ function renderMembers(data) {
         pageSize: data.pageSize,
         onPage: newPage => {
             memberPage = newPage;   // 勾選跨頁保留
-            guardLoad(membersContainer, loadMembersOnly);
+            guardLoad([membersContainer, memberPagerContainer], loadMembersOnly);
         }
     });
 
@@ -1180,26 +1195,26 @@ function renderTimeline(timeline) {
 memberStatusSelect.addEventListener('change', () => {
     memberPage = 1;
     selection.clear();   // 勾選是對「這個狀態篩選下的清單」做的
-    guardLoad(membersContainer, loadMembersOnly);
+    guardLoad([membersContainer, memberPagerContainer], loadMembersOnly);
 });
 
 /** 主機名搜尋（完全相符、不分大小寫）：回第一頁，勾選保留 */
 memberSearchInput.addEventListener('change', () => {
     memberHostName = memberSearchInput.value.trim();
     memberPage = 1;
-    guardLoad(membersContainer, loadMembersOnly);
+    guardLoad([membersContainer, memberPagerContainer], loadMembersOnly);
 });
 
 memberSplitBtn.addEventListener('click', () => {
     if (selectedCaseIds.size === 0) return;
+    const caseIds = [...selectedCaseIds.keys()];   // 開啟當下勾選的那幾件：等待中清單的勾選會變
     openSelectHandlerModal({
         title: '拆出選取的主機',
         submitText: '確定拆出',
         currentHandlerId: currentDetail?.handlerId,
         hostIds: [...new Set([...selectedCaseIds.values()].map(item => item.hostId).filter(id => id != null))],
         onSubmit: async (handlerId, closeModal) => {
-            const caseIds = [...selectedCaseIds.keys()];
-            const res = await api.post(`/api/work-orders/${workOrderId}/split`, { caseIds, handlerId });
+            const res = await api.post(`/api/work-orders/${workOrderId}/split`, { caseIds, handlerId }, { silent: true });
             closeModal();
             toast(`已拆出 ${res.movedCases} 件到單號 #${res.targetWorkOrderId}${res.handlerHasNoEmail ? '（處理人未設定 email，不會收到通知）' : ''}`, 'success');
             if (res.assigneeCannotHandle && res.assigneeCannotHandle.length > 0) {
@@ -1298,7 +1313,7 @@ function memberListUrl() {
 
 async function loadMembersOnly() {
     const seq = membersGuard.next();
-    renderLoading(membersContainer, 5);
+    renderLoading(membersContainer, 5, { refresh: true });
     const members = await api.get(memberListUrl());
     if (!membersGuard.isCurrent(seq)) return;
     renderMembers(members);
@@ -1386,7 +1401,7 @@ async function loadAll() {
         renderMembers(members);
         renderTimeline(timeline);
         // 看得到這張單才能問；沒有權限的人停在上面的 403 說明
-        registerAiPage({ getQuery: () => `id=${workOrderId}`, askPage: true, placeholder: '想問某一台時，把主機名稱寫進來' });
+        registerAiPage({ getQuery: () => `id=${workOrderId}`, askPage: true, intro: '可以寫出主機名稱。' });
     } catch (error) {
         if (error?.status === 403) {
             renderError(headerContainer, { message: error.message || '您沒有權限檢視這張交辦單。' });
@@ -1421,6 +1436,8 @@ const reloadHooks = [];
 
 async function reloadAll() {
     selection.clear();
+    // 舊清單留著、標成忙碌；換上新的之後由共用層把焦點接回清單（按鈕隨視窗關掉或被重畫，焦點會掉到頁首）
+    renderLoading(membersContainer, 5, { refresh: true });
     await guardedLoadAll();
     for (const hook of reloadHooks) hook();
 }
@@ -1437,7 +1454,7 @@ function backLinkFor(user) {
 
 async function guardedLoadAll() {
     const user = await getCurrentUser().catch(() => null);
-    await guardLoad([headerContainer, membersContainer, timelineContainer], loadAll, { page: rootEl, backLink: backLinkFor(user) });
+    await guardLoad([headerContainer, membersContainer, timelineContainer, memberPagerContainer], loadAll, { page: rootEl, backLink: backLinkFor(user) });
 }
 
 function init() {

@@ -37,6 +37,29 @@ public class RunsPageUiTests
     }
 
     [Fact]
+    public void 重新分析的說明不再說只改整天狀態的日子會重算()
+    {
+        var root = FindRepoRoot();
+        var files = Directory.EnumerateFiles(Path.Combine(root, "LogForesight.Web"), "*", SearchOption.AllDirectories)
+            .Where(f => Path.GetExtension(f) is ".md" or ".js" or ".cshtml" or ".cs" or ".json")
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "lib"))
+            .Append(Path.Combine(root, "docs", "WEB-SPEC.md"));
+        var stale = new[]
+        {
+            "只改整天狀態的日子，仍會重算",
+            "只改整天狀態的日子視為沒有處理過",
+            "只改整天狀態、沒有問題列的日子視為沒有處理過",
+            "只改整天狀態仍會重算",
+            "有沒有處理過只看問題的處理紀錄",
+            "有沒有處理過，看的是問題的處理狀態"
+        };
+
+        var hits = files.SelectMany(f => stale.Where(File.ReadAllText(f).Contains).Select(s => $"{Path.GetFileName(f)}：{s}"));
+
+        Assert.Empty(hits);
+    }
+
+    [Fact]
     public void RunsJs包含三軌完成旗標與文案()
     {
         var root = FindRepoRoot();

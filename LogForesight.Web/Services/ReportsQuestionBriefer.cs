@@ -65,9 +65,13 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
             _ => "全部"
         });
         data.Fact("比較對象", dto.ComparisonMode == "yoy" ? "去年同期" : "前一期（往前同樣長的期間）");
+        data.Fact("畫面上的結論", string.Concat(dto.Verdict.Lead.Select(p => p.Text)));
+        if (dto.Verdict.Notes.Count > 0) data.Fact("結論下的說明", string.Join("；", dto.Verdict.Notes));
+        if (dto.Verdict.DataNotes.Count > 0) data.Fact("資料狀況（缺資料含「沒收到」與「不完整」兩種）", string.Join("；", dto.Verdict.DataNotes));
         data.Fact("監控主機數", dto.TotalHosts);
-        Compared(data, "高風險日", dto.Kpi.HighRiskDays, dto.Kpi.HighRiskDaysPrevious, dto.ComparisonNoData);
-        Compared(data, "受影響主機", dto.Kpi.AffectedHosts, dto.Kpi.AffectedHostsPrevious, dto.ComparisonNoData);
+        var incomparable = IncomparableReason(dto);
+        Compared(data, "高風險日", dto.Kpi.HighRiskDays, dto.HighRiskDaysDelta, incomparable);
+        Compared(data, "受影響主機", dto.Kpi.AffectedHosts, dto.AffectedHostsDelta, incomparable);
         data.Fact("未結案風險日", dto.Handling.OpenCount + dto.Handling.InProgressCount);
         data.Fact("未處理的風險日", dto.Handling.OpenCount);
         data.Fact("處理中的風險日", dto.Handling.InProgressCount);
@@ -87,32 +91,48 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         if (dto.Others is { } hosts)
             data.Fact("主機排行沒有列出的主機", $"{PageBriefData.Number(hosts.HostCount)} 台，合計高風險日 {PageBriefData.Number(hosts.HighRiskDays)}、中風險日 {PageBriefData.Number(hosts.MediumRiskDays)}");
         if (dto.Coverage.Lagging) data.Note($"資料落後，最新只到 {dto.Coverage.DataThrough}。");
-        if (dto.ComparisonOutOfRetention) data.Note("比較期間的資料已超過保留期，前期數字不具參考價值。");
-        if (dto.ComparisonPartiallyOutOfRetention) data.Note("比較期間有一部分的資料已超過保留期被清除，前期數字會偏低。");
         if (dto.IssueStatsPending) data.Note(dto.IssueStatsPendingHint ?? "問題統計整理中，數字可能不完整。");
         NoteHiddenRisks(data, _settings);
 
-        data.List("問題排行（分數高的在前）", dto.IssueRanking.Select(IssueRow), dto.RankedIssueCount);
+        data.List("問題排行（分數高的在前）", dto.IssueRanking.Select(i => IssueRow(i, dto.PreviousIssuesComparable)), dto.RankedIssueCount);
         data.List("主機排行（高風險日多的在前）", dto.HostRanking.Select(HostRow), dto.RankedHostCount);
         data.List("每日風險（新的在前）", dto.Trend.AsEnumerable().Reverse().Select(d =>
             $"{d.Date}：高風險 {PageBriefData.Number(d.HighRisk)}、中風險 {PageBriefData.Number(d.MediumRisk)}"), dto.Trend.Count, "天");
         return data;
     }
 
-    /// <summary>本期、前期與增減；增減的寫法與捨入同畫面的比較徽章（reports.js 的 comparisonBadge），模型不必自己算</summary>
-    private static void Compared(PageBriefData data, string label, int current, int previous, bool noPreviousData)
+    /// <summary>
+    /// 「前期」欄要寫的原因，能比時 null。能不能比由 <see cref="ReportService"/> 決定，這裡只說明是哪一種。
+    /// 順序與結論句下的說明相同：整段超過保留期、完全沒有資料、一部分早於保留期、只有一部分有資料。
+    /// 整段超過保留期排最前面：每日清除跑過後，那段同時也沒有紀錄。
+    /// </summary>
+    private static string? IncomparableReason(ReportSummaryDto dto)
+    {
+        if (dto.ComparisonLabel != null) return null;
+        if (dto.ComparisonOutOfRetention) return Because(ReportVerdict.OutOfRetentionText);
+        if (dto.ComparisonNoData) return Because(ReportVerdict.NoComparisonDataText);
+        if (dto.ComparisonPartiallyOutOfRetention) return Because(ReportVerdict.PartialRetentionText);
+        if (dto.ComparisonPartiallyNoData) return Because(ReportVerdict.PartialDataText);
+        // 剩下的兩種（本期沒有資料、風險等級全部隱藏）就是結論句說的那一句
+        return Because(string.Concat(dto.Verdict.Lead.Select(p => p.Text)).TrimEnd('。'));
+
+        static string Because(string reason) => $"不能比較：{reason}";
+    }
+
+    /// <summary>本期、前期與增減；模型不必自己算。不能比時只給本期與原因，前期數字不給，免得模型自己相減</summary>
+    private static void Compared(PageBriefData data, string label, int current, int? delta, string? incomparable)
     {
         data.Fact(label, current);
-        if (noPreviousData)
+        if (delta is not { } diff)
         {
-            data.Fact($"{label}（前期）", "前期沒有資料");
+            data.Fact($"{label}（前期）", incomparable!);
             return;
         }
+        var previous = current - diff;
         data.Fact($"{label}（前期）", previous);
-        var delta = current - previous;
         if (previous == 0) return;
-        data.Fact($"{label}與前期相比", delta == 0 ? "持平"
-            : $"{(delta > 0 ? "增加" : "減少")} {PageBriefData.Number(Math.Abs(delta))}（{Percent((double)delta / previous)}%）");
+        data.Fact($"{label}與前期相比", diff == 0 ? "持平"
+            : $"{(diff > 0 ? "增加" : "減少")} {PageBriefData.Number(Math.Abs(diff))}（{Percent((double)diff / previous)}%）");
     }
 
     // ── 處理成效 ──────────────────────────────────────────────────────

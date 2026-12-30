@@ -93,7 +93,7 @@ public class AiInsightService
             foreach (var c in d.Categories.Take(8))
             {
                 var maxSeverity = c.HighCount > 0 ? "High" : c.MediumCount > 0 ? "Medium" : "Low";
-                sb.AppendLine($"  - {c.Category}：{c.RiskItemCount} 項、{c.AffectedHosts} 台，最高嚴重度 {maxSeverity}");
+                sb.AppendLine($"  - {c.Category}：{c.RiskItemCount} 項、{c.AffectedHosts} 台，最高嚴重度 {AiPromptParts.SeverityText(maxSeverity)}");
             }
         }
         if (d.HostRanking.Count > 0)
@@ -164,7 +164,7 @@ public class AiInsightService
     {
         var sb = new StringBuilder();
         sb.AppendLine($"主機 {hostName}，日期 {date}。");
-        sb.AppendLine($"事件：{issue.Source} (EventId {issue.EventId})，記錄檔 {issue.LogName}，嚴重度 {issue.Severity}，今日 {issue.Count} 次。");
+        sb.AppendLine($"事件：{issue.Source} (EventId {issue.EventId})，記錄檔 {issue.LogName}，嚴重度 {AiPromptParts.SeverityText(issue.Severity)}，今日 {issue.Count} 次。");
         if (!string.IsNullOrWhiteSpace(issue.TrendText)) sb.AppendLine($"趨勢：{issue.TrendText.Replace('\n', '、')}");
         if (!string.IsNullOrWhiteSpace(issue.KeyDetails)) sb.AppendLine($"關鍵細節：{issue.KeyDetails}");
         if (issue.SampleMessages?.Count > 0)

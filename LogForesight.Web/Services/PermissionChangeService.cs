@@ -543,7 +543,7 @@ public class PermissionChangeService
 
     /// <summary>
     /// 無法解析細節的列：類別其他、對象解析不出（空白或舊壞值）、無操作者與目標帳號、異動前後皆空、非彙總列。
-    /// 清單據此在說明欄提供就地「展開原文」。
+    /// 清單據此在說明欄提供就地「原文」。
     /// </summary>
     public static bool IsUnparsed(PermissionChangeRecord change)
     {

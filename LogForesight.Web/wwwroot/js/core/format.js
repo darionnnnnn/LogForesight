@@ -451,7 +451,8 @@ export function issueBaselineBadge(group) {
 }
 
 /**
- * 基準比較的單行文字：報表表格與 CSV、問題查詢展開列、儀表板提示共用同一份措辭與四捨五入規則。
+ * 基準比較的單行文字：問題查詢展開列與儀表板提示用這一份，問題 CSV 由 ReportCsv.BaselineText 產生，
+ * 措辭與四捨五入相同（共用案例 JsBehavior/baseline-text-cases.json）。
  * 過去 30 天出現不足 3 天視為新問題，沒有「平常長什麼樣」可比。
  */
 export function issueBaselineText(issue) {

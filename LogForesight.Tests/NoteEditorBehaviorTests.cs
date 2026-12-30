@@ -26,6 +26,7 @@ public sealed class NoteEditorBehaviorTests
     [InlineData("note-editor.behavior.mjs", "暫存_批次的輸入不蓋掉日層級親自點的狀態與日期")]
     [InlineData("note-editor.behavior.mjs", "暫存_已存的整天說明不帶進批次")]
     [InlineData("note-editor.behavior.mjs", "篩選取消勾選的提示只出現一次")]
+    [InlineData("note-editor.behavior.mjs", "沿用上次說明_視窗關掉後不跳確認也不改內容")]
     [InlineData("note-editor.behavior.mjs", "AI整理回應到達時欄位已卸下就丟棄")]
     [InlineData("note-editor.behavior.mjs", "AI整理沒有重建時照常填入")]
     [InlineData("note-editor.behavior.mjs", "有errorEl時順序為說明欄_尾區_錯誤")]
@@ -36,6 +37,7 @@ public sealed class NoteEditorBehaviorTests
     [InlineData("note-editor.behavior.mjs", "動作區只含送出鈕且說明欄結構正確")]
     [InlineData("note-editor.behavior.mjs", "chips公開函式只建立一次節點")]
     [InlineData("note-editor.behavior.mjs", "處理面板以renderChips單選帶短標籤與完整名稱")]
+    [InlineData("note-editor.behavior.mjs", "條件欄位疊在同一格且一次只有一塊看得到")]
     public void 說明欄編輯器與處理面板的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

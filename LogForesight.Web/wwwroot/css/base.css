@@ -177,6 +177,8 @@
     --lf-motion-exit: .18s;
     --lf-ease-enter: cubic-bezier(.2, 0, 0, 1);
     --lf-ease-exit: cubic-bezier(.4, 0, 1, 1);
+    /* 版面尺寸（高度、間距、欄寬）的過程：起步與收尾都緩，單格移動的距離才平均 */
+    --lf-ease-move: cubic-bezier(.4, 0, .2, 1);
     --lf-transition: var(--lf-motion-fast) ease;
     /* 循環（骨架、三點跳動）與定位提示 */
     --lf-motion-wait: .3s;
@@ -320,6 +322,28 @@ small, .small { font-size: var(--lf-font-size-sm); }
 .lead { font-size: var(--lf-font-size-xl); }
 /* 舊的 Bootstrap .badge（不再新增，見 §8.8）字級是 .75em，放在小字裡會小於 12px：對到 xs（有 12px 下限） */
 .badge { --bs-badge-font-size: var(--lf-font-size-xs); }
+
+/* 行內代碼：一般文字色加淡灰底（框架預設是桃紅色）。指令區塊只有外框有底色，捲動在區塊內 */
+code {
+    color: inherit;
+    background: var(--lf-neutral-soft);
+    padding: 0 var(--lf-space-1);
+    border-radius: var(--lf-radius-sm);
+}
+
+.lf-code-block {
+    max-width: 100%;
+    margin: var(--lf-space-1) 0 var(--lf-space-2);
+    padding: var(--lf-space-2) var(--lf-space-3);
+    overflow-x: auto;
+    background: var(--lf-neutral-soft);
+    border-radius: var(--lf-radius-sm);
+}
+
+.lf-code-block code {
+    padding: 0;
+    background: none;
+}
 
 /* 技術值（事件 ID、主機名、路徑等）用等寬字，data-dense 的「精確感」來源
    （DESIGN-SYSTEM.md §3）。Bootstrap 的 .font-monospace 已改吃 --lf-font-mono，
@@ -755,19 +779,35 @@ select[multiple] option:checked {
     padding: var(--lf-space-4) var(--lf-space-5);
 }
 
-.modal-title { font-size: var(--lf-font-size-lg); font-weight: 600; }
+/* 規則代號這類沒有斷點的長字也要能換行，不把關閉鈕推出畫面 */
+.modal-title { font-size: var(--lf-font-size-lg); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .modal-body { padding: var(--lf-space-5); }
 .modal-footer { border-top-color: var(--lf-border); padding: var(--lf-space-3) var(--lf-space-5); }
 
 /* 可捲動的視窗把內容整個包在表單裡時，由表單接手分配高度：只捲中間，頁首頁尾一直看得到 */
-.modal-dialog-scrollable .modal-content > form {
+.modal-dialog-scrollable .modal-content > form,
+.modal-dialog-centered:not(.lf-modal-confirm) > .modal-content > form {
     display: flex;
     flex-direction: column;
     min-height: 0;
 }
 
+/* 內容會變高的視窗改為頂端對齊：垂直置中的話，內容一變高就往上下兩邊長，正在打字的欄位跟著跑。
+   超過一屏時頁首頁尾固定、中間自己捲。只問一句話的確認框（.lf-modal-confirm）高度不變，維持置中 */
+.modal-dialog-centered:not(.lf-modal-confirm) {
+    align-items: flex-start;
+    min-height: 0;
+    margin-top: var(--lf-modal-top);
+    margin-bottom: 1rem;
+}
+
+.modal-dialog-centered:not(.lf-modal-confirm) > .modal-content { max-height: calc(100dvh - var(--lf-modal-top) - 1rem); }
+.modal-dialog-centered:not(.lf-modal-confirm) > .modal-content .modal-body { min-height: 0; overflow-y: auto; }
+.modal-dialog-centered.modal-dialog-scrollable { height: calc(100% - var(--lf-modal-top) - 1rem); }
+:root { --lf-modal-top: clamp(.5rem, 4vh, 3rem); }
+
 /* Bootstrap 收合區 */
-.collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-enter); }
+.collapsing { transition: height var(--lf-motion-mid) var(--lf-ease-move); }
 
 /* 下拉/提示氣泡 */
 .dropdown-menu {

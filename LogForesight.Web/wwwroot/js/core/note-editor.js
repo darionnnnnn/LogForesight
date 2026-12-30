@@ -13,6 +13,7 @@
 import { api, getCurrentUser } from './api.js';
 import { createSeqGuard } from './async-guards.js';
 import { button, confirmAction, renderSpinner, showDetailModal, toast, withBusy } from './ui.js';
+import { holdOpening, reportSaveFailure } from './modal-guard.js';
 
 const KEY_PREFIX = 'lf-draft:';
 const SAVE_DELAY_MS = 500;
@@ -267,7 +268,9 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         const key = issueKey();
         if (!key) return;
         hint.textContent = '';
-        const restore = withBusy(link);
+        const modal = link.closest('.modal');
+        const restore = withBusy(link, undefined, modal);
+        const sameOpening = modal ? holdOpening(modal, { sending: false }) : null;
         let found = null;
         try {
             found = await api.get(`/api/handling/last-note?${new URLSearchParams({ issueKey: key })}`);
@@ -276,6 +279,7 @@ function attachReuseLink(textarea, leftTools, issueKey, setValue) {
         } finally {
             restore();
         }
+        if (sameOpening && !sameOpening()) return;   // 視窗已經關掉：不跳確認，也不改內容
         if (!found || !found.note) {
             hint.textContent = '此問題還沒有其他人寫過說明';
             return;
@@ -434,15 +438,18 @@ function openPhraseManager(data) {
     body.append(label, input);
 
     async function submit(list) {
-        const restores = [save, reset].map(b => withBusy(b));
+        const restores = [save, reset].map(b => withBusy(b, undefined, modal.element));
+        const sameOpening = holdOpening(modal.element);
         try {
-            const result = await api.put('/api/me/note-phrases', { phrases: list });
+            const result = await api.put('/api/me/note-phrases', { phrases: list }, { silent: true });
             phrasesPromise = Promise.resolve(result);
             toast(result.isDefault ? '已恢復為全站預設常用語' : '已儲存常用語', 'success');
-            bootstrap.Modal.getInstance(body.closest('.modal')).hide();
-        } catch {
-            // 驗證失敗（超過條數或字數）的訊息已由 api.js 顯示，留在 modal 讓使用者修改
+            if (sameOpening()) modal.close();
+        } catch (error) {
+            // 驗證失敗（超過條數或字數）時留在 modal 讓使用者修改
+            reportSaveFailure(error, sameOpening, '常用語');
         } finally {
+            sameOpening.done();
             for (const restore of restores) restore();
         }
     }
@@ -450,7 +457,7 @@ function openPhraseManager(data) {
     save.addEventListener('click', () => submit(input.value.split('\n')));
     reset.addEventListener('click', () => submit([]));
 
-    showDetailModal({ title: '管理常用語', body, actions: [reset, save] });
+    const modal = showDetailModal({ title: '管理常用語', body, actions: [reset, save] });
 }
 
 /**
@@ -523,7 +530,7 @@ function attachAiTidy(textarea, tail, mainRow, status, context, setValue) {
         showMessage();
 
         const seq = requestGuard.next();
-        restore = withBusy(button, '整理中…');
+        restore = withBusy(button, '整理中…', button.closest('.modal'));
         abandon.classList.remove('d-none');
         abandon.focus();   // 按鈕等待中停用：焦點留在視窗裡，Esc 才有作用
 

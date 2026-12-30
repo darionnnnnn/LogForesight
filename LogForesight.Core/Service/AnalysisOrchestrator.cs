@@ -231,7 +231,7 @@ public class AnalysisOrchestrator
     public const string PrtgFindingsReadyPhase = "prtg-findings-ready";
 
     // 趨勢比對窗口天數（涵蓋兩個完整週期，能分辨每週固定雜訊與異常趨勢）——分析語意常數，不開放設定
-    private const int TrendWindowDays = 14;
+    internal const int TrendWindowDays = 14;
 
     /// <summary>
     /// 夜間分析自己那個連線池的上限（docs/archive/SCALE-FIX-PLAN-2026-08-06.md S-3；回饋十三輪 D 擴充公式；
@@ -454,7 +454,7 @@ public class AnalysisOrchestrator
                             ? expired.RuleId
                             : expired.TargetLabel ?? expired.TargetType;
 
-                        runConsole.WriteLine($"  ℹ 抑制已到期，恢復告警：{label}（原訂於 {expired.ExpiresAt:yyyy-MM-dd} 到期，" +
+                        runConsole.WriteLine($"  ℹ 抑制已到期，恢復告警：{label}（原訂有效到 {expired.LastValidDay():yyyy-MM-dd}，" +
                                           $"原因：{expired.Reason}；未自動清理，可於「規則維護」頁的「告警抑制」分頁解除）" +
                                           (stillSuppressedTargets.Contains(SuppressionFilter.TargetIdentity(expired))
                                               ? "（此設定仍受其他範圍的抑制生效中，解除這筆不會恢復告警）"
@@ -712,7 +712,7 @@ public class AnalysisOrchestrator
                 else
                 {
                     localAnalysisRan = true;
-                    localTask = RunLocalAnalysisAsync(localCtx, analysisService, historyService, backend.IssueHandlingStore(), currentHost, currentHostId, yesterday);
+                    localTask = RunLocalAnalysisAsync(localCtx, analysisService, historyService, backend.IssueHandlingStore(), backend.RecordHandlingStore(), currentHost, currentHostId, yesterday);
                 }
 
                 // 資源守門（docs/PRTG-SPEC.md §12）：建構走 TryCreate 這個唯一入口——守門自己的建構失敗
@@ -989,11 +989,12 @@ public class AnalysisOrchestrator
 
     private async Task RunLocalAnalysisAsync(
         AnalysisRunContext ctx, LogAnalysisService analysisService, IAnalysisRecordStore historyService,
-        IIssueHandlingStore handlingStore, string currentHost, long currentHostId, DateTime yesterday)
+        IIssueHandlingStore handlingStore, IRecordHandlingStore dayHandlingStore, string currentHost, long currentHostId, DateTime yesterday)
     {
         var (request, settings, retention, console, ct, eventLogService, caseCoordinator, riskyEventStore,
             runRecorder, result, useAi, progress, prtgFindings, dispatch, workflow, prtgEnabled) = ctx;
 
+        using var route = RunLogCapture.PushRoute(RunTimingPhases.Local);
         using var localPhase = runRecorder.Phase(RunTimingPhases.Local);
 
         // 回望天數（回饋三十四輪 C）：立即執行的「回望天數」是單一欄位，缺漏日與重跑日
@@ -1015,7 +1016,7 @@ public class AnalysisOrchestrator
         var missingDates = MissingDateFinder.Find(historyService, ctx.Today, lookbackDays, requireAi: request.OnlyMissingOrFailed, useAi: useAi);
 
         var rerunDates = request.RerunMode != RerunMode.None
-            ? RerunDateFinder.Find(historyService, ctx.Today, handlingStore, currentHost, lookbackDays, request.RerunMode)
+            ? RerunDateFinder.Find(historyService, ctx.Today, handlingStore, dayHandlingStore, currentHost, lookbackDays, request.RerunMode)
             : new List<DateTime>();
         var rerunDateSet = rerunDates.ToHashSet();
 
@@ -1273,6 +1274,7 @@ public class AnalysisOrchestrator
         var (request, settings, retention, console, ct, eventLogService, caseCoordinator, riskyEventStore,
             runRecorder, result, useAi, progress, prtgFindings, dispatch, workflow, prtgEnabled) = ctx;
 
+        using var route = RunLogCapture.PushRoute(RunTimingPhases.Netiq);
         using var netiqPhase = runRecorder.Phase(RunTimingPhases.Netiq);
 
         var netiqHostList = HostListSelection.FromStore(hostStore, sentinelStore);

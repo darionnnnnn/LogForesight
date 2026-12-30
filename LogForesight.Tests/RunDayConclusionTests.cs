@@ -53,6 +53,13 @@ public class RunDayConclusionTests
     {
         Assert.Equal("56 台未執行，可補跑", RunDayConclusion.Build(Day(s => { s.NotRunCount = 56; s.RerunHostCount = 56; })));
         Assert.Equal("56 台尚未處理", RunDayConclusion.Build(Day(s => { s.IsToday = true; s.NotRunCount = 56; })));
+        // 有些主機目前不會被查詢：寫出實際補得了幾台，差一台也算
+        Assert.Equal("56 台未執行，其中 55 台可補跑", RunDayConclusion.Build(Day(s => { s.NotRunCount = 56; s.RerunHostCount = 55; })));
+        // 今天那列的「尚未處理」還沒輪到，不拿來比
+        Assert.Equal("1 台失敗、56 台尚未處理：A，可補跑", RunDayConclusion.Build(Day(s =>
+        {
+            s.IsToday = true; s.FailedCount = 1; s.FailedHostNames = new List<string> { "A" }; s.NotRunCount = 56; s.RerunHostCount = 1;
+        })));
     }
 
     [Fact]

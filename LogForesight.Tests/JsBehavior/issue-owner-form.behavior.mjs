@@ -66,6 +66,14 @@ const cases = {
         await env.submit();
         assert.equal(env.sends[1].body.isNew, false);
     },
+    async savedToastNamesTheIssue() {
+        const toasts = [];
+        const env = await page({ stubs: { toast: message => toasts.push(message) } });
+        env.open();
+        env.pick('DCOM|10016');
+        await env.submit();
+        assert.deepEqual(toasts, ['已儲存問題設定 DCOM 10016']);
+    },
     async configuredIssueDisablesSaveAndOffersToOpen() {
         const env = await page();
         env.open();

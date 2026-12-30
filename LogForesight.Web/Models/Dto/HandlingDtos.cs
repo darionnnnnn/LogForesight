@@ -278,7 +278,7 @@ public class HandlingTodoDto
 
     /// <summary>
     /// 已處理的風險日數——docs/archive/HISTORY.md #6、docs/archive/HISTORY.md #12
-    /// 報表「處理進度」用。對外三態（<see cref="HandlingStatuses.ExternalOf"/>）：
+    /// 「還沒結案」卡的處理進度用。對外三態（<see cref="HandlingStatuses.ExternalOf"/>）：
     /// 日層級 fallback 若為 wont_fix／false_positive／known_noise 也算已處理——這三態是
     /// 「這天已有結論」，對外部檢視（report/dashboard 只看還有沒有事要做）而言等同已處理，
     /// 不再像舊版那樣落在 Open/InProgress/Resolved 三個桶都數不到、讓「未完成」把已結案的
@@ -287,14 +287,14 @@ public class HandlingTodoDto
     /// 那是「這件事的處理方式」的細節，只在單筆問題層級才有意義。</summary>
     public int ResolvedCount { get; set; }
 
-    /// <summary>母體：期間內高＋中風險日總數（分母）——docs/archive/HISTORY.md #6 報表「處理進度」用</summary>
+    /// <summary>母體：期間內高＋中風險日總數（分母）——docs/archive/HISTORY.md #6「還沒結案」卡的處理進度用</summary>
     public int TotalCount { get; set; }
 }
 
 /// <summary>
 /// 待辦的問題口徑（回饋十九輪批次D2）：儀表板 KPI 卡的主要數字，答的是「有幾個不同的問題
 /// 要處理」而不是「有幾個主機日還沒結案」——後者仍看 <see cref="HandlingTodoDto"/>
-/// （供「未處理風險日 M」副標與報表「處理進度」圖表用，兩者角色不同、不互相取代）。
+/// （供「未處理風險日 M」副標與「還沒結案」卡的處理進度用，兩者角色不同、不互相取代）。
 /// </summary>
 public class IssueTodoDto
 {
@@ -492,7 +492,7 @@ public class PermissionChangeDto
 
     /// <summary>
     /// 「無法解析」的列：類別為其他、沒有可用的對象（空白或舊壞值）、沒有操作者與目標帳號、異動前後皆空，
-    /// 且不是彙總列。清單上只有這種列在說明欄提供「展開原文」（可解析的列沒有，改看列展開明細）。
+    /// 且不是彙總列。清單上只有這種列在說明欄提供「原文」（可解析的列沒有，改看列展開明細）。
     /// 判定只在 <c>PermissionChangeService.IsUnparsed</c>。
     /// </summary>
     public bool IsUnparsed { get; set; }

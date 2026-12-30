@@ -72,7 +72,7 @@
         </div>
     </section>
 
-    <section class="lf-card" aria-labelledby="prtg-selected-backfill-title">
+    <section class="lf-card mt-3" aria-labelledby="prtg-selected-backfill-title">
         <div class="lf-card__header"><h2 class="lf-card__title" id="prtg-selected-backfill-title">指定主機歷史數值補值</h2></div>
         <div class="lf-card__body">
             <p class="lf-text-meta">只補指定主機與日期的 PRTG 歷史數值，不會重跑歷史問題評估，也不會建立或派送案件／交辦。最多選 5 台主機、最多 7 天。</p>
@@ -123,6 +123,7 @@
                     </div>
                 </div>
 
+                <div class="lf-swap" id="prtg-auth-fields">
                 <div id="prtg-auth-username-field" class="d-none">
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
@@ -181,6 +182,7 @@
                             <div class="form-text">LogForesight 不會儲存密碼，也不會替你換取 passhash。</div>
                         </div>
                     </div>
+                </div>
                 </div>
 
                 <hr />
@@ -827,6 +829,7 @@
             </div>
             <form id="prtg-assign-form" novalidate>
                 <div class="modal-body">
+                    <div id="prtg-assign-stale" class="lf-text-alert mb-2 d-none" role="alert"></div>
                     <div id="prtg-assign-device-choice" class="mb-3 d-none"></div>
                     <div id="prtg-assign-host-fixed" class="mb-3 d-none"></div>
                     <div class="mb-3" id="prtg-assign-host-select-group">
@@ -859,6 +862,7 @@
             </div>
             <form id="prtg-host-assign-form" novalidate>
                 <div class="modal-body">
+                    <div id="prtg-host-assign-stale" class="lf-text-alert mb-2 d-none" role="alert"></div>
                     <div class="mb-3">
                         <div class="lf-text-meta">目標主機</div>
                         <div><span class="fw-semibold" id="prtg-host-assign-host">-</span>

@@ -18,7 +18,7 @@ import { alignBrandSubtitles } from '../core/brand-align.js';
 import { readNumberField } from '../core/number-field.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { loadGuardFields, collectGuardPayload, bindGuardPreview } from './prtg-guard.js';
-import { reveal } from '../core/motion.js';
+import { reveal, setHint, swap } from '../core/motion.js';
 
 // 外觀／品牌（docs/archive/FEEDBACK-10-PLAN.md §1）：目前選定的圖示 data URI。
 // 不放在表單欄位裡——<input type="file"> 的值無法用程式設定，載入既有圖示時填不回去
@@ -242,13 +242,6 @@ function collectDayRiskLevels() {
 /** 已設定金鑰／密碼時，欄位 placeholder 才講「留空＝沿用」；尚未設定就只標選填（狀態句不再重複這件事） */
 const KEEP_EXISTING_PLACEHOLDER = '留空＝沿用既有';
 
-/** 設定常駐說明；沒有內容時整個容器隱藏，避免留下空的 form-text */
-function setHint(el, text) {
-    if (!el) return;
-    el.textContent = text;
-    el.classList.toggle('d-none', !text);
-}
-
 function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiKey)) {
     const baseUrlWrap = document.getElementById('ai-base-url-wrap');
     const baseUrlLabel = document.getElementById('ai-base-url-label');
@@ -262,17 +255,22 @@ function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiK
     const apiKeyLabel = document.getElementById('ai-api-key-label');
     const providerHint = document.getElementById('ai-provider-hint');
 
+    // 模型名稱與 Azure 兩欄互換，同一次換完
+    const showModelFields = model => swap(document.getElementById('ai-model-fields'), () => {
+        reveal(modelWrap, model);
+        reveal(azureDepWrap, !model);
+        reveal(azureVerWrap, !model);
+    });
+
     if (provider === 'OpenAi') {
         setHint(providerHint, CLOUD_AI_DECLARATION);
         reveal(baseUrlWrap, true);
         baseUrlLabel.textContent = 'API 位址（選填）';
         baseUrlInput.placeholder = 'https://api.openai.com';
         setHint(baseUrlHint, '留空使用官方端點，要走 proxy 才填。');
-        reveal(modelWrap, true);
         modelLabel.textContent = '模型名稱（必填）';
         modelInput.placeholder = '例如 gpt-4o、gpt-4o-mini';
-        reveal(azureDepWrap, false);
-        reveal(azureVerWrap, false);
+        showModelFields(true);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（必填）';
     } else if (provider === 'AzureOpenAi') {
         setHint(providerHint, CLOUD_AI_DECLARATION);
@@ -280,9 +278,7 @@ function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiK
         baseUrlLabel.textContent = '端點位址（Endpoint，必填）';
         baseUrlInput.placeholder = 'https://your-resource.openai.azure.com/';
         setHint(baseUrlHint, '');
-        reveal(modelWrap, false);
-        reveal(azureDepWrap, true);
-        reveal(azureVerWrap, true);
+        showModelFields(false);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（必填）';
     } else {
         setHint(providerHint, '');
@@ -290,11 +286,9 @@ function updateAiProviderFields(provider, hasApiKey = Boolean(current?.aiHasApiK
         baseUrlLabel.textContent = 'API 位址';
         baseUrlInput.placeholder = '例如 http://localhost:8080';
         setHint(baseUrlHint, '留空會停用 AI 分析與加值功能。');
-        reveal(modelWrap, true);
         modelLabel.textContent = '模型名稱';
         modelInput.placeholder = 'local-model';
-        reveal(azureDepWrap, false);
-        reveal(azureVerWrap, false);
+        showModelFields(true);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（選填）';
     }
 

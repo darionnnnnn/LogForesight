@@ -66,10 +66,10 @@ public class CheckupSkipTests
 
     /// <summary>
     /// 本機主機已登記且啟用、近期有一筆分析紀錄（<paramref name="seedDaysAgo"/> 天前；null＝不寫），
-    /// 再跑一趟真的 Orchestrator（AI 未設定）。回傳體檢階段、該趟 Warn 訊息與基準日紀錄。
+    /// 再跑一趟真的 Orchestrator（AI 未設定）。回傳體檢階段、該趟 Warn 訊息、基準日紀錄與全部執行紀錄行。
     /// </summary>
-    private static async Task<(RunPhaseRecord? Checkup, List<string> Warns, DailyAnalysisRecord? Baseline)> RunAsync(
-        RunRequest request, int? seedDaysAgo)
+    private static async Task<(RunPhaseRecord? Checkup, List<string> Warns, DailyAnalysisRecord? Baseline, List<BatchRunLog> Logs)> RunAsync(
+        RunRequest request, int? seedDaysAgo, Action<StorageBackend>? seed = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "lf-test-checkup-skip-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -84,6 +84,7 @@ public class CheckupSkipTests
             var host = new HostStore(backend.Blob("hosts")).Touch(Environment.MachineName, DateTime.Now);
             var owner = new HostKey { HostId = host.HostId, HostName = Environment.MachineName };
             var yesterday = DateTime.Today.AddDays(-1);
+            seed?.Invoke(backend);
             if (seedDaysAgo is { } ago)
             {
                 backend.RecordStore(owner).Append(new DailyAnalysisRecord
@@ -100,9 +101,10 @@ public class CheckupSkipTests
 
             var store = new BatchRunStore(backend.LogStore("batch_runs"), backend.LogStore("batch_run_logs"));
             var run = store.GetRun(result.BatchRunId!.Value)!;
-            var warns = store.GetLogs(run.RunId).Where(l => l.Level == "Warn").Select(l => l.Message).ToList();
+            var logs = store.GetLogs(run.RunId).ToList();
+            var warns = logs.Where(l => l.Level == "Warn").Select(l => l.Message).ToList();
             var baseline = backend.RecordStore(owner).ReadRecent(yesterday, 1).FirstOrDefault(r => r.Date.Date == yesterday);
-            return (run.Phases!.FirstOrDefault(p => p.Key == RunTimingPhases.Checkup), warns, baseline);
+            return (run.Phases!.FirstOrDefault(p => p.Key == RunTimingPhases.Checkup), warns, baseline, logs);
         }
         finally
         {
@@ -115,7 +117,7 @@ public class CheckupSkipTests
     public async Task 重現_本機分析沒跑_體檢整段略過且不記Warn()
     {
         // 近期有紀錄（HasAnyRecord 為真、從未體檢過，舊行為 ShouldRun 為真），但本趟不分析本機、基準日沒有紀錄
-        var (checkup, warns, baseline) = await RunAsync(
+        var (checkup, warns, baseline, _) = await RunAsync(
             new RunRequest { Scope = RunScope.Full, IncludeLocal = false }, seedDaysAgo: 3);
 
         Assert.Null(baseline);
@@ -127,7 +129,7 @@ public class CheckupSkipTests
     [Fact]
     public async Task 指定NetIQ主機範圍_不動本機_體檢略過且不記Warn()
     {
-        var (checkup, warns, _) = await RunAsync(
+        var (checkup, warns, _, _) = await RunAsync(
             new RunRequest { Scope = RunScope.NetiqHosts, IncludeLocal = true }, seedDaysAgo: 3);
 
         Assert.NotNull(checkup);
@@ -139,13 +141,42 @@ public class CheckupSkipTests
     public async Task 本機分析有跑且基準日有紀錄_體檢照跑並掛上()
     {
         // 昨天已有紀錄、回望 1 天 → 本機「無需回補」但這趟確實執行了本機分析
-        var (checkup, warns, baseline) = await RunAsync(
+        var (checkup, warns, baseline, _) = await RunAsync(
             new RunRequest { Scope = RunScope.Full, IncludeLocal = true, BackfillOverride = 1 }, seedDaysAgo: 1);
 
         Assert.NotNull(checkup);
         Assert.NotEqual(RunPhaseOutcomes.Skipped, checkup!.Outcome);
         Assert.DoesNotContain(warns, w => w.Contains("AttachWeeklyCheckup"));
         Assert.NotNull(baseline?.WeeklyCheckup);
+    }
+
+    [Fact]
+    public async Task 整趟本機分析_只有本機那一段的行帶路線_開始派工體檢結束都沒有()
+    {
+        var (_, _, _, logs) = await RunAsync(
+            new RunRequest { Scope = RunScope.Full, IncludeLocal = true, BackfillOverride = 1 }, seedDaysAgo: 1);
+
+        BatchRunLog Line(string fragment) => logs.First(l => l.Message.Contains(fragment));
+
+        Assert.Equal(RunTimingPhases.Local, Line("本次無需回補").Route);
+        Assert.Null(logs[0].Route);                       // 開始前
+        Assert.Null(Line("夜間派工").Route);
+        Assert.Null(Line("執行體檢").Route);
+        Assert.Null(Line("體檢耗時").Route);
+        Assert.Null(Line("執行結束").Route);
+    }
+
+    [Fact]
+    public async Task 到期抑制的執行輸出寫最後一個有效的日子()
+    {
+        var (_, _, _, logs) = await RunAsync(
+            new RunRequest { Scope = RunScope.Full, IncludeLocal = true, BackfillOverride = 1 }, seedDaysAgo: 1,
+            seed: backend => new SuppressionStore(backend.Blob("suppressions")).SaveAll(
+            [
+                new RuleSuppression { RuleId = "r-expired", Scope = SuppressionScopes.Site, Reason = "r", ExpiresAt = DateTime.Today.AddDays(-2) }
+            ]));
+
+        Assert.Contains(logs, l => l.Message.Contains("r-expired") && l.Message.Contains($"原訂有效到 {DateTime.Today.AddDays(-3):yyyy-MM-dd}"));
     }
 
     // ── J9：取消權杖傳到週體檢，協調器把該階段標為已停止、整趟交回「使用者取消」──────────

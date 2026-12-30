@@ -660,10 +660,8 @@ public class RuleAdminService
         });
 
         // 連同該規則的抑制設定一併清除，否則會留下指向不存在規則的孤兒設定
-        var allSuppressions = _suppressions.LoadAll();
-        var removedSuppressions = allSuppressions
-            .RemoveAll(s => string.Equals(s.RuleId, ruleId, StringComparison.OrdinalIgnoreCase));
-        if (removedSuppressions > 0) _suppressions.SaveAll(allSuppressions);
+        var removedSuppressions = _suppressions.Update(all =>
+            all.RemoveAll(s => string.Equals(s.RuleId, ruleId, StringComparison.OrdinalIgnoreCase)));
 
         _audit.Record(
             action: AuditActions.RuleDelete,
@@ -1042,40 +1040,49 @@ public class RuleAdminService
                 break;
         }
 
-        // ISuppressionStore 的介面是整份載入/寫回（見其註解），這裡沿用同一慣例做 upsert：
         // (TargetType, 目標欄位, Scope, 範圍目標) 是天然的複合鍵，同一組覆寫而不是累積多筆——
         // Site 範圍沒有「目標」可比對，同目標同 Scope=Site 已經是唯一鍵。
-        var all = _suppressions.LoadAll();
-        all.RemoveAll(s =>
-            s.TargetType == request.TargetType &&
-            TargetMatches(s, request.TargetType, ruleId, signatureKey, correlationPatternId, volumeKind) &&
-            string.Equals(s.Scope, request.Scope, StringComparison.OrdinalIgnoreCase) &&
-            (request.Scope switch
-            {
-                SuppressionScopes.Host => string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase),
-                SuppressionScopes.Group => s.HostGroupId == hostGroupId,
-                _ => true
-            }));
-
-        all.Add(new RuleSuppression
+        // 比對舊筆與寫入在同一個臨界區內：分兩步會讓別人剛建立或剛解除的那一筆被整份蓋回去。
+        var now = _clock.LocalNow();
+        var previous = _suppressions.Update(all =>
         {
-            TargetType = request.TargetType,
-            RuleId = ruleId,
-            SignatureKey = signatureKey,
-            CorrelationPatternId = correlationPatternId,
-            VolumeKind = volumeKind,
-            TargetLabel = targetLabel,
-            Platform = platform,
-            Scope = request.Scope,
-            Host = host,
-            HostGroupId = hostGroupId,
-            Reason = request.Reason.Trim(),
-            SuppressedBy = _currentUser.Account,
-            CreatedAt = DateTime.Now,
-            ExpiresAt = request.Days.HasValue ? DateTime.Today.AddDays(request.Days.Value) : null
-        });
+            var sameKey = all.Where(s =>
+                s.TargetType == request.TargetType &&
+                TargetMatches(s, request.TargetType, ruleId, signatureKey, correlationPatternId, volumeKind) &&
+                string.Equals(s.Scope, request.Scope, StringComparison.OrdinalIgnoreCase) &&
+                (request.Scope switch
+                {
+                    SuppressionScopes.Host => string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase),
+                    SuppressionScopes.Group => s.HostGroupId == hostGroupId,
+                    _ => true
+                })).ToList();
 
-        _suppressions.SaveAll(all);
+            // 已到期的舊筆直接換掉；未到期的要帶對它的建立時間才取代
+            var active = sameKey.FirstOrDefault(s => !s.IsExpiredAt(now));
+            if (active != null && active.CreatedAt != request.ReplacesCreatedAt)
+                throw DomainException.Conflict($"這個範圍已經有一筆抑制：{SuppressionSummary(active)}。");
+
+            all.RemoveAll(sameKey.Contains);
+            all.Add(new RuleSuppression
+            {
+                TargetType = request.TargetType,
+                RuleId = ruleId,
+                SignatureKey = signatureKey,
+                CorrelationPatternId = correlationPatternId,
+                VolumeKind = volumeKind,
+                TargetLabel = targetLabel,
+                Platform = platform,
+                Scope = request.Scope,
+                Host = host,
+                HostGroupId = hostGroupId,
+                Reason = request.Reason.Trim(),
+                SuppressedBy = _currentUser.Account,
+                CreatedAt = now,
+                ExpiresAt = request.Days.HasValue ? now.Date.AddDays(request.Days.Value) : null
+            });
+            return active ?? sameKey.FirstOrDefault();
+        });
+        var replaced = previous != null && !previous.IsExpiredAt(now);
 
         var targetDescription = request.TargetType switch
         {
@@ -1086,12 +1093,21 @@ public class RuleAdminService
         };
         _audit.Record(
             action: AuditActions.SuppressAdd,
-            summary: $"抑制{targetDescription}於{scopeText}的告警" +
+            summary: $"{(replaced ? "取代" : "")}抑制{targetDescription}於{scopeText}的告警" +
                      (request.Days.HasValue ? $"（{request.Days} 天後到期）" : "（永久，直到手動解除）") +
                      $"：{request.Reason}。抑制只關掉通知與風險升級，事件仍照常聚合與紀錄",
             targetKind: request.TargetType.ToLowerInvariant(),
             targetId: ruleId.Length > 0 ? ruleId : (signatureKey ?? correlationPatternId ?? volumeKind ?? ""),
-            detail: new { request.TargetType, ruleId, signatureKey, correlationPatternId, volumeKind, request.Scope, host, hostGroupId, request.Reason, request.Days });
+            detail: new
+            {
+                request.TargetType, ruleId, signatureKey, correlationPatternId, volumeKind, request.Scope, host, hostGroupId, request.Reason, request.Days,
+                Previous = previous == null ? null : new
+                {
+                    previous.Reason,
+                    LastValidDay = previous.LastValidDay()?.ToString("yyyy-MM-dd"),
+                    previous.SuppressedBy
+                }
+            });
     }
 
     /// <summary>既有進入點（DELETE /api/rules/{ruleId}/suppressions）：內部委派到統一的
@@ -1109,21 +1125,22 @@ public class RuleAdminService
         if (!SuppressionScopes.IsValid(scope))
             throw DomainException.Validation($"不合法的抑制範圍「{scope}」。");
 
-        var all = _suppressions.LoadAll();
-        var removed = all.RemoveAll(s =>
-            s.TargetType == targetType &&
-            TargetMatches(s, targetType, ruleId ?? "", signatureKey, correlationPatternId, volumeKind) &&
-            string.Equals(s.Scope, scope, StringComparison.OrdinalIgnoreCase) &&
-            (scope switch
-            {
-                SuppressionScopes.Host => string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase),
-                SuppressionScopes.Group => s.HostGroupId == hostGroupId,
-                _ => true
-            }));
+        _suppressions.Update(all =>
+        {
+            var removed = all.RemoveAll(s =>
+                s.TargetType == targetType &&
+                TargetMatches(s, targetType, ruleId ?? "", signatureKey, correlationPatternId, volumeKind) &&
+                string.Equals(s.Scope, scope, StringComparison.OrdinalIgnoreCase) &&
+                (scope switch
+                {
+                    SuppressionScopes.Host => string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase),
+                    SuppressionScopes.Group => s.HostGroupId == hostGroupId,
+                    _ => true
+                }));
 
-        if (removed == 0) throw DomainException.NotFound("找不到這筆抑制設定。");
-
-        _suppressions.SaveAll(all);
+            if (removed == 0) throw DomainException.NotFound("找不到這筆抑制設定。");
+            return removed;
+        });
 
         var scopeText = scope switch
         {
@@ -1155,6 +1172,12 @@ public class RuleAdminService
         SuppressionTargetTypes.Correlation => string.Equals(s.CorrelationPatternId, correlationPatternId, StringComparison.OrdinalIgnoreCase),
         _ => string.Equals(s.VolumeKind, volumeKind, StringComparison.OrdinalIgnoreCase)
     };
+
+    /// <summary>一筆抑制給人看的說明句（<see cref="RuleSuppressionDto.Summary"/>）。</summary>
+    private static string SuppressionSummary(RuleSuppression s) =>
+        s.Reason + "，" +
+        (s.LastValidDay() is { } day ? $"有效到 {day:yyyy-MM-dd}" : "沒有到期日") +
+        (s.SuppressedBy.Length > 0 ? $"（{s.SuppressedBy} 建立）" : "");
 
     /// <summary>範圍寬度排序權重（回饋十五輪 R3）：數字越小越寬——Site 影響全站、Group 影響一批
     /// 主機、Host 只影響單台。規則列的抑制徽章代表筆用這個排序挑「最該讓人注意」的那一筆。</summary>
@@ -1387,7 +1410,7 @@ public class RuleAdminService
         };
     }
 
-    private static RuleSuppressionDto ToSuppressionDto(
+    private RuleSuppressionDto ToSuppressionDto(
         RuleSuppression suppression, string fallbackRulePlatform, IReadOnlyDictionary<long, string> groupNames) => new()
     {
         RuleId = suppression.RuleId,
@@ -1406,7 +1429,11 @@ public class RuleAdminService
             : null,
         Reason = suppression.Reason,
         ExpiresAt = suppression.ExpiresAt,
-        IsExpired = suppression.ExpiresAt.HasValue && suppression.ExpiresAt.Value.Date < DateTime.Today,
+        LastValidDate = suppression.LastValidDay(),
+        SuppressedBy = suppression.SuppressedBy,
+        CreatedAt = suppression.CreatedAt,
+        Summary = SuppressionSummary(suppression),
+        IsExpired = suppression.IsExpiredAt(_clock.LocalNow()),
         // Rule 目標由呼叫端傳入規則反查到的平台；其餘三型的平台在建立時就記錄在 suppression 本身
         // （見 AddSuppression），這裡直接讀，不需要（也讀不到）規則表反查
         Platform = suppression.TargetType == SuppressionTargetTypes.Rule ? fallbackRulePlatform : suppression.Platform

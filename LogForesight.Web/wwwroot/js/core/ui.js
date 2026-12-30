@@ -23,7 +23,7 @@ import { disclosure } from './elements.js';
 import { appUrl } from './paths.js';
 import { safeStorage } from './storage.js';
 import { createSeqGuard } from './async-guards.js';
-import { fadeIn, reveal, scrollToTop, userHasActed } from './motion.js';
+import { fadeIn, reveal, scrollToTop, swap, userHasActed } from './motion.js';
 import { compareText } from './collation.js';
 import { escapeSelectorValue, currentHashId, findByData } from './selectors.js';
 import { setFieldError, clearFieldError } from './field-errors.js';
@@ -93,6 +93,7 @@ function shortName(text) {
 /**
  * 表格列內的按鈕與勾選框每列同名，報讀分不出是哪一列：可及名稱補上該列名稱（畫面文字不變）。
  * 列名稱取前兩個有文字的格子（格內有 lf-text-title 就取它）；仍同名時再加列序。
+ * 動作不是只針對這一列的（例如處理已勾選的全部），標 `data-lf-row-name="off"` 並自己寫好名稱。
  */
 function nameRowControls(tbody) {
     const used = new Set();
@@ -103,6 +104,7 @@ function nameRowControls(tbody) {
         const parts = [...tr.children].map(cellName).filter(Boolean).slice(0, 2);
         const rowName = parts.join(' ');
         for (const control of rowControls(tr)) {
+            if (control.dataset?.lfRowName === 'off') continue;
             const base = control.getAttribute('aria-label') || shortName(control.textContent) || control.title || '選取';
             let name = !rowName || base.includes(parts[0]) ? base : `${base}（${rowName}）`;
             if (used.has(name)) name = `${base}（${rowName ? `${rowName}，` : ''}第 ${rowNumber} 列）`;
@@ -309,6 +311,9 @@ export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
         if (btn.getAttribute('data-bs-target')) bootstrap.Tab.getOrCreateInstance(btn);
     }
 
+    // 視窗裡的頁籤換內容時視窗跟著變高：面板的外框做高度的過程。頁面上的頁籤直接換
+    const swapBox = tabsEl.closest?.('.modal') ? panels[0]?.parentElement : null;
+
     // 頁籤顯示後同步：面板顯示、面板的標籤指向目前頁籤、hash、頁面回呼
     const apply = (btn, { updateHash }) => {
         const name = btn.dataset.tab;
@@ -332,7 +337,8 @@ export function bindTabs(tabsEl, { onChange, hash = false } = {}) {
     tabsEl.addEventListener('shown.bs.tab', event => {
         const btn = event.target;
         if (!btn?.dataset?.tab) return;
-        apply(btn, { updateHash: true });
+        if (swapBox) swap(swapBox, () => apply(btn, { updateHash: true }));
+        else apply(btn, { updateHash: true });
         if (userHasActed()) fadeIn(panelFor(btn.dataset.tab));
     });
 
@@ -637,7 +643,7 @@ export function toast(message, type = 'info', delay = 4000, options = {}) {
     el.appendChild(row);
     container.appendChild(el);
 
-    const toastInstance = new bootstrap.Toast(el, { delay });
+    const toastInstance = new bootstrap.Toast(el, delay ? { delay } : { autohide: false });   // delay 0：要按關閉才收
     el.addEventListener('hide.bs.toast', () => el.classList.add('is-leaving'));
     el.addEventListener('hidden.bs.toast', () => el.remove());
     toastInstance.show();
@@ -657,7 +663,7 @@ export function confirmAction({ title = '請確認', message, confirmText = '確
         el.setAttribute('aria-labelledby', titleId);
         el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
-            <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-dialog modal-dialog-centered lf-modal-confirm">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title"></h5>
@@ -717,7 +723,7 @@ export function confirmActionWithReason({ title = '請確認', message, reasonLa
         el.setAttribute('aria-labelledby', titleId);
         el.setAttribute('tabindex', '-1');   // 沒有就聚焦不到：焦點留在背景，Esc 沒反應、Enter 會再按一次背景的按鈕
         el.innerHTML = `
-            <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-dialog modal-dialog-centered lf-modal-confirm">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title"></h5>
@@ -787,6 +793,7 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     // 不會唸出它是什麼對話方塊。id 必須唯一——全站 modal 共用這個工廠，同時開兩個並非不可能
     const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
     el.setAttribute('aria-labelledby', titleId);
+    el.setAttribute('tabindex', '-1');   // 上層關閉後焦點要放得回這個視窗
     el.innerHTML = `
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content" tabindex="-1">
@@ -878,8 +885,12 @@ export function trackUnsaved(form, { excludeSelector } = {}) {
  * sort（{key, dir}）算出下一個排序狀態（同欄切換 asc/desc，換欄回到 sortDefaultDir
  * ／預設 asc）並呼叫 onSort(key, dir)——切換邏輯集中在這裡，呼叫端只需套用收到的狀態，
  * 不論是重打 API（伺服器分頁頁）還是本地重排（見 sortRows）。
+ * 展開列分三層：儲存格不留內距、`.lf-row-detail__fold` 負責高度的過程、`.lf-row-detail__body` 放內距與內容；
+ * rowDetail 放進、onRowExpand 與 onRowToggle 收到的都是最裡面那一層。
+ * 內容要另外查的 onRowExpand 一律回傳 Promise：等它完成再展開，列只長高一次。
+ *
  * onRowToggle（選填）：每次展開／收合都呼叫 onRowToggle(row, expanded, cell)；onRowExpand 只在首次展開呼叫一次，
- * 需要在收合或再展開時做事（例如清掉連動高亮）就用這個；首次展開時 onRowExpand 先於它執行，內容已填好。
+ * 需要在收合或再展開時做事（例如清掉連動高亮）就用這個；首次展開時 onRowExpand 先於它執行，內容已填好。展開時它回傳的 Promise 一樣會等（第一次查失敗、在這裡重查的內容）。
  * rowKey／expandedKeys（選填，一起給）：呼叫端持有 expandedKeys（Set），表格依它決定哪些列一開始就展開，
  * 並在展開／收合（含 toggleAllTableDetails）時同步更新——同一頁就地重繪後，使用者展開的列維持展開。
  * truncate（選填，欄位選項）：該欄儲存格加 text-truncate 並以完整文字設 title，
@@ -889,7 +900,7 @@ export function trackUnsaved(form, { excludeSelector } = {}) {
  * footer（選填）：頁尾合計列，儲存格內容陣列（字串或 Node），數量對齊 columns。
  * 全站表格密度統一 table-sm（列高目標 36px），自建表格一律改走這裡或 buildKeyValueTable。
  */
-export function renderTable(container, { columns, rows, empty, rowHref, rowDetail, onRowExpand, onRowToggle, sort, onSort, stickyLastColumn, caption, footer, rowKey, expandedKeys }) {
+export function renderTable(container, { columns, rows, empty, rowHref, rowDetail, onRowExpand, onRowToggle, sort, onSort, stickyLastColumn, caption, footer, rowKey, expandedKeys, caretColumn = 0 }) {
     if (!rows || rows.length === 0) {
         renderEmpty(container, empty);
         return;
@@ -962,10 +973,10 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
                 if (fullText && !href) td.title = fullText;
             }
 
-            // 展開箭頭放在首欄最前面，作為「這列可展開」的視覺提示。
+            // 展開箭頭放在首欄（caretColumn 指定時放那一欄，例如前面另有勾選欄）最前面，作為「這列可展開」的視覺提示。
             // 以 flex 排版包裹箭頭與內容，確保箭頭與第一行內容同列、對齊頂端——
             // 內容是 block 元素（如 issueCell／issueGroupCell）時，箭頭原本會被擠成獨佔一行
-            if (expandable && index === 0) {
+            if (expandable && index === caretColumn) {
                 const wrap = document.createElement('div');
                 wrap.className = 'lf-row-expand-cell';
 
@@ -992,7 +1003,13 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             detailRow.className = 'lf-row-detail d-none';
             const cell = document.createElement('td');
             cell.colSpan = columns.length;
-            if (detail) cell.appendChild(detail);
+            const fold = document.createElement('div');
+            fold.className = 'lf-row-detail__fold';
+            const detailBody = document.createElement('div');
+            detailBody.className = 'lf-row-detail__body';
+            if (detail) detailBody.appendChild(detail);
+            fold.appendChild(detailBody);
+            cell.appendChild(fold);
             detailRow.appendChild(cell);
             tbody.appendChild(detailRow);
 
@@ -1002,28 +1019,36 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             // 展開列同樣要鍵盤可達（體檢 H5），另外補 aria-expanded 讓螢幕閱讀器
             // 知道現在是展開還是收合——只有視覺上的箭頭對輔助技術等於沒有狀態
             tr.setAttribute('aria-expanded', 'false');
-            const setExpanded = open => {
-                reveal(detailRow, open);
+            let loading = null;   // 還在查的內容：收起再打開時照樣等它
+            const awaitContent = result => {
+                if (!result?.then) return;
+                loading = result;
+                const done = () => { loading = null; };
+                result.then(done, done);
+            };
+            const setExpanded = (open, { instant = false, notify = false } = {}) => {
                 tr.classList.toggle('lf-row-open', open);
                 tr.setAttribute('aria-expanded', String(open));
                 // 首次展開才呼叫 onRowExpand 填內容（之後展開/收合重用同一份 DOM）
                 if (open && !populated && onRowExpand) {
                     populated = true;
-                    onRowExpand(row, cell);
+                    awaitContent(onRowExpand(row, detailBody));
                 }
+                // 通知要在展開之前：第一次查失敗的內容在這裡重查，回傳的 Promise 一樣要等
+                const toggled = notify ? onRowToggle?.(row, open, detailBody) : null;
+                if (open) awaitContent(toggled);
+                reveal(detailRow, open, { ready: loading, instant });
                 if (key !== null) {
                     if (open) expandedKeys.add(key);
                     else expandedKeys.delete(key);
                 }
             };
             // 使用者操作的展開／收合（點列、全部展開）：每次都通知 onRowToggle
-            tr._lfSetExpanded = open => {
-                setExpanded(open);
-                if (onRowToggle) onRowToggle(row, open, cell);
-            };
-            makeRowActivatable(tr, () => tr._lfSetExpanded(detailRow.classList.contains('d-none')));
+            tr._lfSetExpanded = (open, { instant = false } = {}) => setExpanded(open, { instant, notify: true });
+            // 等內容時列還藏著，開合只看 aria-expanded
+            makeRowActivatable(tr, () => tr._lfSetExpanded(tr.getAttribute('aria-expanded') !== 'true'));
             // 重繪前已展開的列直接展開（不是使用者這一次的操作，不通知 onRowToggle）
-            if (key !== null && expandedKeys.has(key)) setExpanded(true);
+            if (key !== null && expandedKeys.has(key)) setExpanded(true, { instant: true });
         }
     }
     table.appendChild(tbody);
@@ -1118,7 +1143,13 @@ function bindScrollAffordance(wrap) {
     srHint.hidden = true;
     wrap.appendChild(srHint);
 
+    const stickyAction = wrap.classList.contains('lf-table-wrap--sticky-action');
     const update = () => {
+        // 可視寬度裝不下 16rem 的字時動作欄不固定在右邊（會蓋掉名稱與編號），改成往右捲才看到
+        if (stickyAction && wrap.clientWidth) {
+            const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+            wrap.classList.toggle('lf-table-wrap--sticky-action', wrap.clientWidth >= 16 * rem);
+        }
         // 1px 容差：捲到底時 scrollLeft 可能因為小數寬度差一點點
         const more = wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 1;
         wrap.classList.toggle('lf-table-wrap--scrollable', more);
@@ -1295,7 +1326,7 @@ export function toggleAllTableDetails(container, expand) {
         if (detailRow?.classList.contains('lf-row-detail')) detailRow.classList.toggle('d-none', !shouldExpand);
         // renderTable 建的列走它自己的切換（同步 expandedKeys、lazy 內容、onRowToggle）
         if (tr._lfSetExpanded) {
-            if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand);
+            if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand, { instant: true });
             continue;
         }
         if (!detailRow || !detailRow.classList.contains('lf-row-detail')) continue;
@@ -1355,7 +1386,8 @@ export function renderChips(container, { items, attr, activeValues, multi = true
         btn.setAttribute('aria-pressed', active.has(item.value) ? 'true' : 'false');
         if (item.ariaLabel) btn.setAttribute('aria-label', item.ariaLabel);
         if (item.disabled) btn.disabled = true;
-        if (item.title) btn.title = item.title;
+        // 標籤限一行，截掉的部分靠提示看全文
+        btn.title = item.title || item.label;
 
         const text = document.createElement('span');
         text.textContent = item.label;
@@ -1390,12 +1422,14 @@ export function renderChips(container, { items, attr, activeValues, multi = true
 }
 
 /** 空狀態（§8.6-5）：不留白畫面，要說明「接下來該做什麼」 */
-export function renderEmpty(container, { title, hint = '', icon: iconName = 'inbox' } = {}) {
+export function renderEmpty(container, { title, hint = '', icon: iconName = 'inbox', failed = false } = {}) {
     // 標題必填：全站規定空狀態要寫明「是什麼資料」為空（沒有篩選寫「尚無＿＿」、篩選後寫「沒有符合條件的＿＿」），
     // 不提供泛用預設值；漏給的呼叫端在主控台出聲，畫面退回不指名的說法
     if (!title) console.warn('renderEmpty：未提供 title，請寫明是什麼資料為空');
     const el = document.createElement('div');
     el.className = 'lf-empty';
+    // 載入失敗的說明：重查時不當成舊內容留著（見 hasContentToKeep）
+    if (failed) el.classList.add('lf-load-failed');
 
     if (iconName) {
         const iconWrap = document.createElement('div');
@@ -1423,6 +1457,7 @@ export function renderEmpty(container, { title, hint = '', icon: iconName = 'inb
 export function renderError(container, { message = '載入失敗，請再試一次。', onRetry } = {}) {
     const el = document.createElement('div');
     el.className = 'lf-error';
+    el.classList.add('lf-load-failed');
     el.setAttribute('role', 'alert');
 
     const title = document.createElement('div');
@@ -1461,11 +1496,20 @@ export function renderError(container, { message = '載入失敗，請再試一�
  * page（詳情頁的整頁容器）：404 或 403 代表整頁沒有東西可看，整頁只留一塊說明與返回出口。
  * 原內容收進隱藏的容器而不是移除，晚到的請求寫得進去、畫面不會再出現；主要請求要帶 silent，
  * 404／403 才不會另跳提示，其他錯誤的提示由這裡補上。
+ *
+ * 失敗時第一個容器畫說明、其餘清空，清單以外的筆數與頁碼接在清單後面一起交進來。
+ * 同一個容器已經有較新的載入時，較早那一次的失敗不畫也不清。
  */
-export async function guardLoad(containers, fn, { backLink, page } = {}) {
+export async function guardLoad(containers, fn, { backLink, page, frame } = {}) {
+    const all = [containers].flat().filter(Boolean);
+    const turn = {};
+    // 記在容器節點上：同一頁的幾份清單各算各的
+    for (const container of all) container.lfLoadTurn = turn;
     try {
         return await fn();
     } catch (error) {
+        const current = all.filter(container => container.lfLoadTurn === turn);
+        if (all.length > 0 && current.length === 0) return undefined;
         if (page) {
             if (error?.status === 404 || error?.status === 403) {
                 renderPageUnavailable(page, error, backLink);
@@ -1501,19 +1545,21 @@ export async function guardLoad(containers, fn, { backLink, page } = {}) {
         // 會讓人以為壞了三個地方，其餘容器清空即可。分在不同頁籤（data-panel）的容器同時只看得到一塊，
         // 每個頁籤各畫一塊，切過去才不會只剩空白
         const shownPanels = new Set();
-        [containers].flat().filter(Boolean).forEach(container => {
+        const showFailure = () => current.forEach(container => {
             const panel = container.closest('[data-panel]');
             if (shownPanels.has(panel)) {
                 container.replaceChildren();
                 return;
             }
             shownPanels.add(panel);
-            const block = renderEmpty(container, state);
+            const block = renderEmpty(container, { ...state, failed: true });
             if (notFound && backLink) block.appendChild(backLinkNode(backLink));
             // 404 不給重試鈕：這筆資料不存在，重試永遠不會成功，只會讓人按第二次才死心。
             // 逾時與一般失敗則相反——那多半是暫時的，重試是最合理的下一步。
-            if (!notFound) block.appendChild(retryNode(containers, fn, { backLink, page }));
+            if (!notFound) block.appendChild(retryNode(current, fn, { backLink, page, frame }));
         });
+        if (frame) swap(frame, showFailure);
+        else showFailure();
 
         // 不吞掉：錯誤細節仍要進 console 供排查（api.js 已負責顯示給使用者看的 toast）
         console.error('[load]', error);
@@ -1546,8 +1592,15 @@ function retryNode(containers, fn, options) {
     wrap.appendChild(button('重試', {
         icon: 'arrow-counterclockwise',
         onClick: () => {
-            [containers].flat().filter(Boolean).forEach(container => renderLoading(container));
-            guardLoad(containers, fn, options);
+            // span／nav 與標了 data-clear-only 的是清單外的筆數、頁碼與說明，不放骨架
+            const retry = () => {
+                containers.filter(container => !/^(SPAN|NAV)$/.test(container.tagName) && container.dataset.clearOnly === undefined)
+                    .forEach(container => renderLoading(container));
+                guardLoad(containers, fn, options);
+            };
+            // 有外框的地方：失敗說明換成載入中要在同一次量高度裡
+            if (options.frame) swap(options.frame, retry);
+            else retry();
         }
     }));
     return wrap;
@@ -1574,8 +1627,19 @@ export function cssVar(name, fallback = '') {
     return value || fallback;
 }
 
-/** 載入中的骨架列（§8.6-6）。空間立刻留好，骨架本身延遲出現：很快就回來的請求不閃一下 */
-export function renderLoading(container, rows = 4) {
+/**
+ * 載入中的骨架列（§8.6-6）。空間立刻留好，骨架本身延遲出現：很快就回來的請求不閃一下。
+ *
+ * refresh：同一份清單換條件重查時由呼叫端指定，有舊內容就留著（頁面高度不塌）。換成另一台主機、另一個人
+ * 不可指定——會把別人的資料留在畫面上。busy 是重查時要停用的範圍，會一起變的內容超出容器時才需要指定。
+ */
+export function renderLoading(container, rows = 4, { refresh = false, busy = container } = {}) {
+    if (refresh && hasContentToKeep(container)) {
+        holdWhileRefreshing(container, busy);
+        return;
+    }
+    // 焦點所在的東西（例如「重試」）要被骨架換掉時，先記下來
+    const heldFocus = !!container.contains?.(document.activeElement);
     const el = document.createElement('div');
     el.className = 'p-3 lf-loading';
     for (let i = 0; i < rows; i++) {
@@ -1585,8 +1649,61 @@ export function renderLoading(container, rows = 4) {
         el.appendChild(bar);
     }
     container.replaceChildren(el);
+    if (heldFocus) focusList(container);
     // 換上骨架以外的內容時淡入一次（樣式表的 .lf-enter 排除骨架本身）；沒有經過骨架的輪詢重畫不受影響
     fadeIn(container);
+}
+
+/**
+ * 清單是否正在重查（舊內容停用、等新結果）。頁面自己發起的重畫（全選、批次改完、視窗縮放）這時不可動清單：
+ * 內容一換停用就解除，使用者會操作到不符合新條件的舊清單。查詢回來的那一次畫不經過這個判定。
+ */
+export function isRefreshing(busy) {
+    return !!busy?.classList.contains('lf-refreshing');
+}
+
+function hasContentToKeep(container) {
+    const first = container.firstElementChild;
+    return !!first && !first.classList.contains('lf-loading') && !first.classList.contains('lf-load-failed');
+}
+
+/**
+ * 舊內容留在原位但滑鼠、鍵盤都不能按。解除寫在這裡、不由呼叫端負責：容器的內容一被換掉
+ * （結果、空狀態、錯誤訊息都算）就解除，漏一處呼叫端那份清單就永遠不能按。
+ */
+function holdWhileRefreshing(container, busy) {
+    // 連續重查只看著一次；較早的回應本來就不重畫，不會提早解除
+    if (busy.classList.contains('lf-refreshing')) return;
+    busy.classList.add('lf-refreshing');
+    busy.setAttribute('aria-busy', 'true');
+    busy.inert = true;
+    new MutationObserver((_, watch) => {
+        watch.disconnect();
+        busy.classList.remove('lf-refreshing');
+        busy.removeAttribute('aria-busy');
+        busy.inert = false;
+        fadeIn(container);
+        catchLostFocus(busy);
+    }).observe(container, { childList: true });
+}
+
+/** 重查後原本聚焦的元素（清單裡的按鈕、頁碼）已被換掉，焦點落在頁面最上層時放回清單，不必從頭 Tab */
+function catchLostFocus(target) {
+    const active = document.activeElement;
+    const modal = active?.closest?.('.modal');
+    // 焦點還在正要關掉的視窗裡：關完它才會掉，那時再看一次
+    if (modal && modal.style.display !== 'none') {
+        // 延後一拍：關窗的共用處理（layout.js，掛在 document）要先把焦點還給開啟者，還不回去才輪到清單
+        modal.addEventListener('hidden.bs.modal', () => setTimeout(() => catchLostFocus(target)), { once: true });
+        return;
+    }
+    if (active && active !== document.body && !modal) return;
+    focusList(target);
+}
+
+function focusList(target) {
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
 }
 
 /**
@@ -1977,6 +2094,8 @@ export function searchableHostSelect({ platform = 'windows', selectedHost = null
         // 平台切換時重置（Windows／Linux 規則各自的主機清單不同，見 rules.js 的抑制 modal）
         reset(newPlatform, newSelectedHost = null) {
             searcher.setPlatform(newPlatform);
+            // 新清單回來前 getValue() 不能還是上一次選的主機
+            select.value = '';
             currentValue = newSelectedHost ? keyOf(newSelectedHost) : '';
             pinned = newSelectedHost;
             search.value = '';
@@ -2087,6 +2206,7 @@ export function kpiStrip(groups, { singleRow = false } = {}) {
 /**
  * 送出中的按鈕狀態：disable 防連點（§8.6-6）。寬度維持不變，旁邊的東西不會跟著跳：
  * 忙碌文字放不下時畫面上只留轉圈，文字仍在（報讀得到）。
+ * 還原只換回自己放的忙碌內容：等待中別處已經改寫按鈕（視窗改開別的動作），寫什麼就留什麼。
  * holder：按鈕所在的視窗，等待中也可以關掉時才傳。停用的按鈕留不住焦點，掉到頁面上的話按 Esc 沒有反應，所以先放在視窗本身。
  */
 export function withBusy(button, busyText, holder = null) {
@@ -2098,6 +2218,7 @@ export function withBusy(button, busyText, holder = null) {
     const original = Array.from(button.childNodes);
     button.disabled = true;
     if (hadFocus) holder?.focus({ preventScroll: true });
+    let busy = null;
     if (busyText) {
         // DOM 組裝：busyText 走文字節點，不當 HTML 解析
         const spinner = document.createElement('span');
@@ -2107,6 +2228,7 @@ export function withBusy(button, busyText, holder = null) {
         const width = button.getBoundingClientRect?.().width;
         if (width) button.style.setProperty('--lf-busy-width', `${width}px`);
         button.replaceChildren(spinner, label);
+        busy = spinner;
         if (width && button.getBoundingClientRect().width > width + 1) {
             spinner.classList.remove('me-2');
             label.className = 'visually-hidden';
@@ -2115,7 +2237,7 @@ export function withBusy(button, busyText, holder = null) {
     return () => {
         button.disabled = false;
         delete button.dataset.lfBusy;
-        if (busyText) {
+        if (busy && Array.from(button.childNodes).includes(busy)) {
             button.replaceChildren(...original);
         }
         // 使用者沒有移到別處就把焦點還給它，否則在視窗裡按 Esc 沒有反應。
@@ -2203,6 +2325,8 @@ export async function confirmAndClearMute(rule) {
  * - keyOf(item)：選取鍵；isSelectable(item)：該列能不能勾；getPageItems()：目前這一頁的列
  *   （全選與表頭三態只看本頁可勾選的列）。
  * - labels：{ row, all } 為列／表頭勾選框的 title；bar：{ barId, countId, unit } 為選取列與計數文字（「已選 N {unit}」）。
+ *   bar.idleId（選用）：清單標題列上的選取列。它和平常那句說明（idleId）疊在同一格（cshtml 的 .lf-stack），
+ *   勾選前後高度相同、表格不動；清單窄時收起的批次動作由選單項目 data-batch-for 代按原本那顆鈕。
  * - onSelectAll()：全選／取消全選後的重繪（頁面通常傳自己的 render）。
  * - onChange()：勾選集合有變（逐列、全選、清除）時呼叫，供頁面同步按鈕狀態（選用）。
  * 回傳的 selected 是 key → 列物件的 Map，由頁面持有並直接讀取（批次動作取 keys()／values()）；
@@ -2210,14 +2334,30 @@ export async function confirmAndClearMute(rule) {
  */
 export function createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange }) {
     const selected = new Map();
+    /** key → 畫面上那一列的勾選框：清除時就地取消打勾，不必整張表重畫 */
+    const rowChecks = new Map();
     let headerCheckboxEl = null;
+
+    if (bar.idleId) {
+        document.getElementById(bar.barId)?.addEventListener('click', event => {
+            const item = event.target.closest?.('[data-batch-for]');
+            if (!item) return;
+            // 開出的視窗關閉後焦點要回到看得到的地方：選單項目隨選單收起，先移到選單鈕
+            item.closest('.dropdown')?.querySelector('[data-bs-toggle="dropdown"]')?.focus();
+            document.getElementById(item.dataset.batchFor)?.click();
+        });
+    }
 
     function renderBar() {
         const barEl = document.getElementById(bar.barId);
         if (barEl) {
             reveal(barEl, selected.size > 0);
+            if (bar.idleId) reveal(document.getElementById(bar.idleId), selected.size === 0);
             const countEl = document.getElementById(bar.countId);
-            if (countEl) countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
+            if (countEl) {
+                countEl.setAttribute('aria-live', 'polite');
+                countEl.textContent = `已選 ${selected.size} ${bar.unit}`;
+            }
         }
         onChange?.();
     }
@@ -2238,6 +2378,7 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
         check.className = 'form-check-input';
         check.checked = selected.has(keyOf(item));
         check.title = labels.row;
+        rowChecks.set(keyOf(item), check);
 
         check.addEventListener('click', event => event.stopPropagation());
         check.addEventListener('change', () => {
@@ -2275,9 +2416,16 @@ export function createPageSelection({ keyOf, isSelectable, getPageItems, labels,
     }
 
     function clear() {
+        // 按「清除選取」後那顆鈕跟著收起，焦點交給全選框；篩選改變時的清除焦點在別處，不搶
+        const inBar = !!document.getElementById(bar.barId)?.contains?.(document.activeElement);
+        for (const key of selected.keys()) {
+            const check = rowChecks.get(key);
+            if (check) check.checked = false;
+        }
         selected.clear();
         renderBar();
         sync();
+        if (inBar) headerCheckboxEl?.focus();
     }
 
     return { selected, rowCheckboxCell, selectAllHeaderCheckbox, sync, renderBar, clear };

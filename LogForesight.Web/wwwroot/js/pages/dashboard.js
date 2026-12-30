@@ -22,6 +22,9 @@ import { registerAiPage } from '../core/ai-assistant.js';
 let currentDays = Number(safeStorage.get('lf.dashboard.days')) || 7;
 const loadGuard = createSeqGuard();      // 連點期間切換時，慢的舊回應不得蓋掉新結果
 const aiFocusGuard = createSeqGuard();
+let aiPage;
+// 最新一次載入失敗：畫面上沒有這段期間的資料，詢問 AI 不能拿上一次成功的期間去回答
+let loadFailed = false;
 
 // 兩個區域各一顆揭露鈕；重新渲染前要釋放舊格線上的 observer
 const reveals = {};
@@ -46,12 +49,11 @@ async function load() {
     }
 
     const seq = loadGuard.next();
-    // 風險類型的揭露鈕在卡片標頭（不在會被換成骨架列的格線容器裡）：載入中先收掉，失敗時才不會留著一顆沒有對象的按鈕
-    mountReveal('categories', null);
-    renderLoading(document.getElementById('dashboard-categories'), 3);
-    renderLoading(document.getElementById('dashboard-issues'), 3);
-    renderLoading(document.getElementById('dashboard-hosts'), 4);
-    renderLoading(document.getElementById('dashboard-group-risk'), 3);
+    renderLoading(document.getElementById('dashboard-kpi'), 2, { refresh: true });
+    renderLoading(document.getElementById('dashboard-categories'), 3, { refresh: true });
+    renderLoading(document.getElementById('dashboard-issues'), 3, { refresh: true });
+    renderLoading(document.getElementById('dashboard-hosts'), 4, { refresh: true });
+    renderLoading(document.getElementById('dashboard-group-risk'), 3, { refresh: true });
 
     let data, user, displaySettings, myBadge;
     try {
@@ -65,6 +67,11 @@ async function load() {
     } catch (err) {
         // 過期請求的失敗不處理：失敗態只該屬於最新一次載入，否則會把新結果換成「載入失敗」
         if (!loadGuard.isCurrent(seq)) return;
+        // 風險類型的揭露鈕在卡片標頭、不在清單容器裡：失敗時自己收掉，才不會留著一顆沒有對象的按鈕。
+        // 載入中不收：標題列會先變矮、下面的內容跟著上移
+        mountReveal('categories', null);
+        loadFailed = true;
+        aiPage?.refresh();
         throw err;
     }
 
@@ -82,7 +89,11 @@ async function load() {
     renderGroupRisk(data, user);
 
     // 條件取自畫面上這份資料；換期間重新載入後再登記一次
-    registerAiPage({ getQuery: () => `days=${data.days}`, askPage: true, experimental: true });
+    loadFailed = false;
+    aiPage = registerAiPage({
+        getQuery: () => `days=${data.days}`, askPage: true, experimental: true,
+        getBlocked: () => (loadFailed ? { message: '這段期間的資料載入成功後，才能問這一頁。' } : null)
+    });
     loadAiFocus();   // AI 今日焦點：非同步、失敗靜默，不擋主畫面
 }
 
@@ -355,7 +366,7 @@ function renderKpi(data, user, displaySettings, myBadge) {
             label: '涵蓋率缺口天數',
             value: data.coverageGapDays,
             variant: data.coverageGapDays > 0 ? 'warning' : 'secondary',
-            title: '資料不完整或 Security log 未讀取的日子',
+            title: '資料不完整或 Security log 未讀取的日子；整天沒收到的不算在內',
             url: null
         }
     );
@@ -527,10 +538,9 @@ function mountKpiReveal(strip, container, alertLabels) {
     mountReveal('kpi', {
         grids: [...strip.querySelectorAll('.lf-kpi-grid')],
         host: container,
+        frame: strip,
         noun: '項指標',
-        isAlert: card => alertLabels.has(card.querySelector('.lf-stat__label')?.textContent),
-        // 收合時三組等寬（只看展開狀態，不看量測結果，沒有量測→寬度→量測的回授）
-        onCollapsedChange: expanded => strip.classList.toggle('lf-kpi-strip--collapsed', !expanded)
+        isAlert: card => alertLabels.has(card.querySelector('.lf-stat__label')?.textContent)
     });
 }
 
@@ -606,6 +616,7 @@ function renderCategories(data) {
     mountReveal('categories', {
         grids: [grid],
         host: container.closest('.lf-card').querySelector(':scope > .lf-card__header'),
+        frame: container,
         noun: '類',
         isAlert: link => link.querySelector('.lf-card--critical') !== null
     });
@@ -967,7 +978,10 @@ function dashboardLoadContainers() {
         document.getElementById('dashboard-issues'),
         document.getElementById('dashboard-hosts'),
         document.getElementById('dashboard-group-risk'),
-        document.getElementById('dashboard-kpi')
+        document.getElementById('dashboard-kpi'),
+        // 清單以外、跟著期間變的說明：失敗時一起清掉
+        document.getElementById('dashboard-range'),
+        document.getElementById('dashboard-issues-concluded')
     ];
 }
 

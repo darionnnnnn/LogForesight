@@ -19,6 +19,7 @@ import {
     loadPageSize, PAGE_SIZE_OPTIONS, showDetailModal, button, searchableUserSelect, candidatesToUserOptions, guardLoad,
     headerWithHelp, icon, bindPastDateCheck, linkButton
 } from '../core/ui.js';
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { statusNote, roleText, filterDisclosure, disclosure, metaLine, fact } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { HIDE_GUIDE_COLUMNS, HIDE_GUIDE_ROWS, HIDE_GUIDE_LEAD } from '../core/hide-guide.js';
@@ -33,7 +34,7 @@ import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { fadeIn, reveal, watchChanges } from '../core/motion.js';
+import { fadeIn, reveal, watchChanges, swap } from '../core/motion.js';
 import { registerAiPage } from '../core/ai-assistant.js';
 import { copyText } from '../core/clipboard.js';
 import { compareText } from '../core/collation.js';
@@ -347,9 +348,8 @@ function setupMoreFilters() {
     const more = document.getElementById('filter-more');
     const inputs = [document.getElementById('filter-event-id'), document.getElementById('filter-source')];
     const { button, refresh } = filterDisclosure(more,
-        () => inputs.filter(input => input.value.trim() !== '').length + (activeGroupIds.size > 0 ? 1 : 0),
-        { className: 'align-self-end' });
-    more.before(button);
+        () => inputs.filter(input => input.value.trim() !== '').length + (activeGroupIds.size > 0 ? 1 : 0));
+    document.getElementById('filter-actions').append(button);
     inputs.forEach(input => input.addEventListener('input', refresh));
     return refresh;
 }
@@ -555,7 +555,7 @@ async function search() {
 
     renderActiveConditions(filters);
     document.getElementById('ai-summary').replaceChildren();   // 篩選變了，舊的 AI 歸納作廢
-    renderLoading(listContainer, 6);
+    renderLoading(listContainer, 6, { refresh: true });
     // 帶處理狀態篩選時是整個保留期的記憶體推導，大站台會超過預設 60 秒
     let result;
     try {
@@ -563,6 +563,10 @@ async function search() {
     } catch {
         // 過期請求的失敗不用理；目前這一次失敗才顯示失敗態（骨架列不可永留）
         if (searchGuard.isCurrent(seq) && view === currentView) {
+            // 清單外的筆數、頁碼與「複製為 CSV」用的結果一起清掉，不留上一次的
+            lastResult = null;
+            for (const id of ['result-count', 'pager']) document.getElementById(id).replaceChildren();
+            renderHideGuide(false);
             renderError(listContainer, { onRetry: search });
         }
         return;
@@ -938,11 +942,15 @@ const ISSUE_HOSTS_PAGE_SIZE = 20;
  * 篩選條件在展開當下讀一次（filterQuery），換頁與重試沿用——表單之後被改但沒送出時，同一列的各頁仍是同一組條件。
  */
 async function renderIssueOccurrences(cell, group, page = 1, filterQuery = buildQueryString(collectFilters(), 1)) {
-    cell.replaceChildren(issueEvidenceLine(group));
-    const wrap = document.createElement('div');
-    wrap.className = 'py-2';
-    renderLoading(wrap, 3);
-    cell.appendChild(wrap);
+    // 換頁時沿用同一個容器：清單留在原位等新的一頁，展開區不會先縮再撐開
+    let wrap = cell.lastElementChild;
+    if (!wrap?.matches('[data-issue-hosts]')) {
+        wrap = document.createElement('div');
+        wrap.className = 'py-2';
+        wrap.dataset.issueHosts = '';
+        cell.replaceChildren(issueEvidenceLine(group), wrap);
+    }
+    renderLoading(wrap, 3, { refresh: true });
 
     const params = new URLSearchParams(filterQuery);
     ['view', 'sort', 'dir', 'page'].forEach(key => params.delete(key));
@@ -1563,7 +1571,8 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
     // 上限用總數判斷，不是本頁列出的筆數——列表被截斷不代表可以送出更多
     const overLimit = preview.totalDayCount > BULK_CLOSE_DAY_LIMIT;
     // 還沒選結論時不能套用；選了才啟用（對象為 0 或超過上限時一律停用）
-    const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value; };
+    // 送出中改選結論不能放開按鈕；回應回來後由送出端重跑一次
+    const syncSubmit = () => { submit.disabled = targets.length === 0 || overLimit || !statusSelect.value || submit.dataset.lfBusy === '1'; };
     statusSelect.addEventListener('change', syncSubmit);
     syncSubmit();
 
@@ -1588,7 +1597,8 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
         }
 
         const filters = collectFilters();
-        const restore = withBusy(submit, '套用中');
+        const restore = withBusy(submit, '套用中', modal.element);
+        const sameOpening = holdOpening(modal.element);
         try {
             const result = await api.post('/api/handling/issue-cases/bulk-close', {
                 source: group.source,
@@ -1598,7 +1608,7 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
                 status: statusSelect.value,
                 note: noteInput.value.trim(),
                 autoApply: autoApplyInput.checked
-            });
+            }, { silent: true });
 
             toast(`已標記 ${formatNumber(result.updatedHostCount)} 台主機、共 ${formatNumber(result.updatedDayCount)} 天` +
                   (result.skippedHostCount > 0 ? `；${formatNumber(result.skippedHostCount)} 台略過` : '') +
@@ -1608,13 +1618,17 @@ function renderBulkCloseForm(body, group, preview, modal, submit) {
                 toast('若要根治誤報，請至「規則維護」調整對應規則的門檻或條件。', 'info', 8000);
             }
 
-            modal.close();
+            if (sameOpening()) modal.close();
             // 影響範圍的追溯出口（體檢 X6）：批次寫入沒有復原機制，至少要查得到影響了哪些。
             // 導向依問題視角並鎖定同一個問題與期間，剛寫入的結論就在那裡逐台可查
             showBulkCloseTraceLink(result);
             search();
-        } catch {
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `『${group.issueLabel}』的統一標記`);
+        } finally {
+            sameOpening.done();
             restore();
+            syncSubmit();
         }
     });
 
@@ -1660,6 +1674,7 @@ function bulkCloseStatusCell(host) {
  */
 function openWorkOrderModal(group) {
     const body = document.createElement('div');
+    body.className = 'lf-wo-body';
     const loadingWrap = document.createElement('div');
     loadingWrap.className = 'd-flex justify-content-center py-3';
     body.appendChild(loadingWrap);
@@ -1736,6 +1751,13 @@ export function workOrderHostStatusText(host) {
  * state 的兩個 Set 跨頁保存；任何勾選變動後呼叫 onChange（重新預覽）。
  */
 export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, reopenHostIds }, onChange) {
+    if (hosts.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'lf-text-meta py-2';
+        empty.textContent = '沒有受影響的主機';
+        container.replaceChildren(empty);
+        return;
+    }
     const isClosedRow = host => Boolean(host.closedReason);
     const ordinary = hosts.filter(h => !isClosedRow(h));
     const selectedCount = ordinary.filter(h => !excludedHostIds.has(h.hostId)).length;
@@ -1747,6 +1769,7 @@ export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, re
                 const all = document.createElement('input');
                 all.type = 'checkbox';
                 all.className = 'form-check-input mt-0';
+                all.id = 'wo-hosts-all';
                 all.setAttribute('aria-label', '全選或全不選本頁的一般主機');
                 all.disabled = ordinary.length === 0;
                 all.checked = ordinary.length > 0 && selectedCount === ordinary.length;
@@ -1803,12 +1826,15 @@ export function renderWorkOrderHostTable(container, hosts, { excludedHostIds, re
             }
         }
     ];
+    // 勾選後重新預覽會重畫整張表：焦點原本在表裡的勾選框上，畫完放回同一顆
+    const focusedId = container.contains(document.activeElement) ? document.activeElement.id : '';
     renderTable(container, { columns, rows: hosts, caption: '受影響主機' });
     // 說明放在表格上方而不是狀態欄標頭：窄螢幕下欄標頭寬度只剩一兩個字，說明會被截斷看不到
     const hint = document.createElement('div');
     hint.className = 'lf-text-meta mb-1';
     hint.textContent = '已處理的主機要逐台勾選才會重新交辦';
     container.prepend(hint);
+    if (focusedId) [...container.querySelectorAll('input')].find(input => input.id === focusedId)?.focus({ preventScroll: true });
 }
 
 /** 交辦預覽摘要（台數、排除說明、可見範圍提示、分配）；寫進 summaryWrap，供行為測試單獨載入 */
@@ -1940,7 +1966,11 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         }
     });
     handlerSelectWrap.classList.add('mb-3');
-    form.appendChild(handlerSelectWrap);
+    // 兩種對象的欄位換在同一格
+    const targetWrap = document.createElement('div');
+    targetWrap.className = 'lf-swap';
+    targetWrap.appendChild(handlerSelectWrap);
+    form.appendChild(targetWrap);
 
     // 使用者群組：群組下拉＋分攤方式
     const groupWrap = document.createElement('div');
@@ -1983,7 +2013,7 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
     });
     splitWrap.append(splitLabel, splitSelect);
     groupWrap.append(groupSelect, splitWrap);
-    form.appendChild(groupWrap);
+    targetWrap.appendChild(groupWrap);
 
     function setMode(next) {
         if (assignMode === next) return;
@@ -1992,8 +2022,10 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         modeGroupBtn.classList.toggle('active', assignMode === 'group');
         modeUserBtn.setAttribute('aria-pressed', String(assignMode === 'single'));
         modeGroupBtn.setAttribute('aria-pressed', String(assignMode === 'group'));
-        reveal(handlerSelectWrap, assignMode === 'single');
-        reveal(groupWrap, assignMode === 'group');
+        swap(targetWrap, () => {
+            reveal(handlerSelectWrap, assignMode === 'single');
+            reveal(groupWrap, assignMode === 'group');
+        });
         currentPage = 1;
         requestPreview(1);
     }
@@ -2088,7 +2120,7 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
 
     // 5. 預覽摘要（每次預覽回來就重畫）
     const summaryWrap = document.createElement('div');
-    summaryWrap.className = 'mb-3';
+    summaryWrap.className = 'mb-3 lf-wo-summary';
     form.appendChild(summaryWrap);
 
     // 6. 主機清單（可展開／收合，預設收合，標題「檢視受影響主機（{totalHosts} 台）」）
@@ -2200,19 +2232,10 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
 
         // 主機清單
         hostSummary.textContent = `檢視受影響主機（${formatNumber(preview.totalHosts ?? 0)} 台）`;
-        hostList.replaceChildren();
-
-        if (preview.hosts && preview.hosts.length > 0) {
-            renderWorkOrderHostTable(hostList, preview.hosts, { excludedHostIds, reopenHostIds }, () => {
-                updateAutoAttachState();
-                requestPreview(currentPage);
-            });
-        } else {
-            const empty = document.createElement('div');
-            empty.className = 'lf-text-meta py-2';
-            empty.textContent = '沒有受影響的主機';
-            hostList.appendChild(empty);
-        }
+        renderWorkOrderHostTable(hostList, preview.hosts ?? [], { excludedHostIds, reopenHostIds }, () => {
+            updateAutoAttachState();
+            requestPreview(currentPage);
+        });
 
         const pageSize = preview.pageSize || 100;
         const totalPages = Math.ceil((preview.totalHosts || 0) / pageSize);
@@ -2245,10 +2268,11 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
         }
 
         const payload = buildWorkOrderPayload(1);
-        const restore = withBusy(submitBtn, '建立中');
+        const restore = withBusy(submitBtn, '建立中', modal.element);
+        const sameOpening = holdOpening(modal.element);
 
         try {
-            const result = await api.post('/api/work-orders', payload);
+            const result = await api.post('/api/work-orders', payload, { silent: true });
 
             const orders = result.orders || [];
             const createdCount = orders.filter(o => o.createdOrder).length;
@@ -2305,10 +2329,12 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
                 toast(`${result.assigneeNoAccessTotal} 台不在對方的檢視範圍（對方仍可經由交辦看到被交辦的問題）`, 'warning');
             }
 
-            modal.close();
+            if (sameOpening()) modal.close();
             search();
-        } catch {
-            // 錯誤訊息已由 api.js 顯示
+        } catch (error) {
+            reportSaveFailure(error, sameOpening, `『${group.issueLabel}』的交辦單`);
+        } finally {
+            sameOpening.done();
             restore();
         }
     });

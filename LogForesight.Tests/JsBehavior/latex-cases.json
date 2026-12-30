@@ -1,0 +1,114 @@
+{
+ "symbols": {
+  "rightarrow": "→",
+  "to": "→",
+  "leftarrow": "←",
+  "gets": "←",
+  "Rightarrow": "⇒",
+  "Leftarrow": "⇐",
+  "leftrightarrow": "↔",
+  "uparrow": "↑",
+  "downarrow": "↓",
+  "leq": "≤",
+  "le": "≤",
+  "geq": "≥",
+  "ge": "≥",
+  "neq": "≠",
+  "ne": "≠",
+  "approx": "≈",
+  "times": "×",
+  "pm": "±",
+  "cdot": "·"
+ },
+ "escapes": {
+  "%": "%",
+  "_": "_",
+  ",": " ",
+  " ": " "
+ },
+ "convert": [
+  {
+   "input": "嘗試登入 $\\rightarrow$ 修改權限 $\\Rightarrow$ 抹除痕跡",
+   "want": "嘗試登入 → 修改權限 ⇒ 抹除痕跡"
+  },
+  {
+   "input": "$\\leq$ 3 次",
+   "want": "≤ 3 次"
+  },
+  {
+   "input": "結果 $$\\to$$ 下一步",
+   "want": "結果 → 下一步"
+  },
+  {
+   "input": "結果 $$\\to$ 下一步",
+   "want": "結果 $→ 下一步"
+  },
+  {
+   "input": "內側有空白 $ \\rightarrow $ 也轉",
+   "want": "內側有空白 → 也轉"
+  },
+  {
+   "input": "$01:02\\text{:}09$",
+   "want": "01:02:09"
+  },
+  {
+   "input": "於$01:02\\text{:}09$被鎖定",
+   "want": "於01:02:09被鎖定"
+  },
+  {
+   "input": "$\\mathrm{CPU} \\geq 90\\%$",
+   "want": "CPU ≥ 90%"
+  },
+  {
+   "input": "$\\text{CPU}\\ 90\\%$",
+   "want": "CPU 90%"
+  },
+  {
+   "input": "$\\text{登入失敗} \\rightarrow \\text{帳號鎖定}$",
+   "want": "登入失敗 → 帳號鎖定"
+  },
+  {
+   "input": "$$\\text{A} \\to \\text{B}$$",
+   "want": "A → B"
+  },
+  {
+   "input": "$90\\%$ 以上",
+   "want": "90% 以上"
+  },
+  {
+   "input": "WEB01$ 於 $01:02\\text{:}09$ 被鎖定",
+   "want": "WEB01$ 於 01:02:09 被鎖定"
+  },
+  {
+   "input": "花了 $100，狀態 $\\rightarrow$ 恢復",
+   "want": "花了 $100，狀態 → 恢復"
+  },
+  {
+   "input": "花了$100，狀態$\\text{A}\\to\\text{B}$恢復",
+   "want": "花了$100，狀態A→B恢復"
+  },
+  {
+   "input": "$\\text{90\\%}$",
+   "want": "90%"
+  }
+ ],
+ "keep": [
+  "授權費 $100",
+  "花了 $5 和 $10",
+  "未知 $\\foo$ 指令",
+  "帳號 SRV01$ 以 CORP\\ne 登入 SRV02$ 之後停止",
+  "$env:TEMP\\to 與 $LASTEXITCODE",
+  "把 $TEMP\\ne 的內容給 SRV01$",
+  "由 \\\\FS01\\C$\\to\\ 複製到 \\\\FS01\\ADMIN$",
+  "$\\text{CORP\\admin}$",
+  "$\\text{CPU}_{max}$",
+  "$\\frac{1}{2}$",
+  "$C:\\Windows\\to$",
+  "\\\\FS01\\C$\\to, D$",
+  "$dir\\to$name",
+  "$x_1 + y$",
+  "```\n$\\rightarrow$\n```",
+  "1. 執行\n   ```powershell\n   echo \"$\\to$\"\n   ```",
+  "1. ```powershell\n   echo \"$\\to$\"\n   ```\n2. 完成"
+ ]
+}

@@ -8,7 +8,7 @@ namespace LogForesight.Web.Services;
 
 /// <summary>
 /// 問題負責人管理（回饋十八輪批次F，「問題負責人」頁）：以 (Source,EventId) 為鍵指派跨主機的
-/// 負責人。與主機負責人（HostAdminService.SetHostOwners）是相同概念、相同管理模式，
+/// 負責人。與主機負責人（HostAdminService.SaveHost）是相同概念、相同管理模式，
 /// 唯一差別是鍵從「主機」換成「問題」。
 /// </summary>
 public class IssueOwnerAdminService
@@ -152,6 +152,9 @@ public class IssueOwnerAdminService
         var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
         var saved = _issueOwners.Update(sourceName, request.EventId, p =>
         {
+            // 查詢之後別人剛建立（全新的列 UpdatedAt 還是預設值）：擲例外＝整筆不寫
+            if (request.IsNew && p.UpdatedAt != default)
+                throw DomainException.Validation("這個問題已有設定；請從清單開啟修改。");
             p.OwnerUserIds = requestedOwners;
             p.Note = note;
             p.UpdatedByAccount = _currentUser.Account;
@@ -297,7 +300,7 @@ public class IssueOwnerAdminService
 
         var now = _clock.LocalNow();
         var actorId = _currentUser.UserId > 0 ? (long?)_currentUser.UserId : null;
-        var extended = false;
+        DateTime? previousTo = null;
         MuteInterval interval = null!;
 
         // 在靜音寫入前固定本次對象；權限與請求驗證失敗時仍維持零寫入。
@@ -308,7 +311,7 @@ public class IssueOwnerAdminService
         var saved = _issueOwners.Update(sourceName, eventId, p =>
         {
             var current = IssueProfile.CurrentMute(p, today);
-            extended = current != null;
+            previousTo = current?.To.Date;
             interval = new MuteInterval
             {
                 From = current?.From.Date ?? today, To = to, Reason = reason,
@@ -363,17 +366,23 @@ public class IssueOwnerAdminService
                 Reason: reason, Until: interval.To));
         _mail?.EnqueueWorkOrderNotices(notices.ToList(), _currentUser.UserId, _currentUser.Account);
 
+        // 原本就在靜音中的話，寫出這次是把期限往後、往前，還是沒變
+        var change = previousTo is not { } old ? null
+            : interval.To > old ? "延長"
+            : interval.To < old ? "縮短"
+            : "期限不變";
+
         _audit.Record(
             action: AuditActions.IssueMute,
             summary: $"靜音問題「{IssueNames.For(sourceName, eventId)}」：{interval.From:yyyy-MM-dd}～{interval.To:yyyy-MM-dd}" +
-                     (extended ? "（延長進行中的靜音）" : "") + $"，原因：{reason}" +
+                     (change == null ? "" : $"（{change}進行中的靜音，原到 {previousTo:yyyy-MM-dd}）") + $"，原因：{reason}" +
                      (closeOrders ? $"，代為結案進行中交辦單 {closedCount} 張" : "，進行中交辦單不代為結案（暫停）"),
             targetKind: "issue_owner",
             targetId: $"{sourceName}/{eventId}",
             detail: new
             {
                 SourceName = sourceName, EventId = eventId, interval.From, interval.To, Reason = reason,
-                Extended = extended, request.ExistingOrders, ClosedWorkOrders = closedCount,
+                Extended = change == "延長", PreviousTo = previousTo?.ToString("yyyy-MM-dd"), request.ExistingOrders, ClosedWorkOrders = closedCount,
                 closeOutcome?.FailedWorkOrderId, closeOutcome?.NotProcessed
             });
 

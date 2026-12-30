@@ -137,10 +137,9 @@
     gap: var(--lf-space-2);
 }
 
-/* 圖表區兩列：上列「趨勢（約 2/3）＋處理進度（約 1/3）」、下列「排行（1/2）＋類型分布（1/2）」。
+/* 總覽是「兩份清單＋走勢」兩列；處理成效、問題類型各自的列見下方。
    每列是普通 div 的 CSS grid，不用 Bootstrap .row——.row 的負 margin-top 直接當 flex 子項時
-   會讓高度算錯，多出一條只捲得動幾像素的捲軸。minmax(0, …) 讓欄寬不被內容撐開。
-   下列要放排行的十多條長條，分到的高度比上列多一些。 */
+   會讓高度算錯，多出一條只捲得動幾像素的捲軸。minmax(0, …) 讓欄寬不被內容撐開。 */
 .lf-report-page__row {
     /* 列高下限＝卡片內容的最小高度（標頭＋圖表下限）：空間不夠時讓內容區捲動，
        不能把卡片壓到比內容矮——那會讓圖例溢出、疊到下一張卡上 */
@@ -151,18 +150,18 @@
     gap: var(--lf-space-3);
 }
 
-.lf-report-page__row--top {
-    flex: 5 1 0;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-}
-
-/* 顯示範圍非「全部」時處理進度卡隱藏，趨勢卡補滿整列 */
-.lf-report-page__row--top.lf-report-page__row--solo {
+.lf-report-page__row--trend {
     grid-template-columns: minmax(0, 1fr);
 }
 
-.lf-report-page__row--bottom {
-    flex: 6 1 0;
+/* 清單列的高度跟著內容；走勢吃剩下的高度，放不下就由內容區捲動，不壓扁。
+   寫在窄螢幕與列印的區段之前，才不會蓋掉它們的固定高度 */
+@media screen and (min-width: 992px) {
+    .lf-report-page__row--lists { flex: 0 0 auto; }
+    .lf-report-page__row--trend { flex: 1 0 auto; }
+    .lf-report-page .lf-report-page__row--trend .lf-chart { min-height: 215px; }
+    /* 大螢幕沒有人捲動：清單已少列成 3 列仍放不下時，圖才跟著縮 */
+    .lf-wall .lf-report-page:not(:has(.lf-report-list > :nth-child(4))) .lf-report-page__row--trend .lf-chart { min-height: 130px; }
 }
 
 .lf-report-page__charts .lf-card {
@@ -192,17 +191,6 @@
 .lf-report-page .lf-chart {
     height: 100%;
     min-height: 130px;
-}
-
-/* 排行卡圖下還有一行「其他」彙總：卡身直向排列，圖表讓出那一行的高度 */
-.lf-report-page .lf-report-rank-body {
-    display: flex;
-    flex-direction: column;
-}
-
-/* 排行最多十項，每項的名稱與數值都要看得到：下限是十行圖表文字加圖例，跟著字級走；排不下時由內容區捲動 */
-.lf-report-page .lf-report-rank-body .lf-chart {
-    min-height: calc(var(--lf-chart-text-size) * 15);
 }
 
 /* 「此期間沒有資料」的替代文字（charts.js renderNoData）：.lf-empty 帶的是給整頁空狀態
@@ -277,7 +265,7 @@
     border-top: 1px solid var(--lf-border);
 }
 
-/* ── 處理進度卡：兩條橫向堆疊條（純 HTML，不用 Chart.js）──────────────────
+/* ── 堆疊條與圖例色點（帳齡卡、總覽第一張卡；純 HTML，不用 Chart.js）──────
    寬度由 JS 以 --lf-share（百分比數字）傳入、顏色以 --lf-swatch 傳入，不寫 style 屬性。
    內容多到放不下時卡內捲動（auto 不是 hidden：矮視窗仍看得到全部）。 */
 .lf-report-progress {
@@ -319,7 +307,7 @@
     background: var(--lf-swatch);
 }
 
-/* 處理進度的條與色點全靠背景色：瀏覽器列印預設不印背景，不指定的話「列印 / 存成 PDF」整張卡只剩數字 */
+/* 條與色點全靠背景色：瀏覽器列印預設不印背景，不指定的話「列印 / 存成 PDF」只剩數字 */
 .lf-stack-bar,
 .lf-stack-bar__seg,
 .lf-progress-dot {
@@ -338,34 +326,216 @@
     gap: var(--lf-space-2);
 }
 
-/* 視角切換列：分段控制＋「此視角不套用顯示範圍」 */
+/* 視角切換：在工具列裡，分段控制＋「此視角不套用顯示範圍」 */
 #report-view-tabs {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--lf-space-1) var(--lf-space-3);
+    margin-right: auto;
 }
 
-/* 排行卡標頭左側：標題不換行；副標很長（「共 N 個問題；另有…」）時單行省略，完整文字在 title 屬性 */
-.lf-report-rank-head {
-    display: flex;
-    align-items: center;
-    gap: var(--lf-space-2);
-    flex: 1 1 0;
-    min-width: 0;
+/* ── 總覽：結論句 ─────────────────────────────────────────────────────────── */
+.lf-report-verdict {
+    padding: var(--lf-space-1) var(--lf-space-1) 0;
 }
 
-.lf-report-rank-head .lf-card__title {
-    flex: 0 0 auto;
+.lf-report-verdict__lead {
+    font-size: var(--lf-font-size-2xl);
+    font-weight: 700;
+    line-height: var(--lf-line-tight);
+}
+
+.lf-report-verdict__lead .lf-text-alert {
+    font-weight: inherit;
+}
+
+.lf-report-verdict__sub {
+    color: var(--lf-text-muted);
+    margin-top: var(--lf-space-1);
+}
+
+.lf-report-verdict__data {
+    display: inline-block;
+    margin-right: var(--lf-space-3);
+}
+
+/* ── 總覽：三個數字 ──「還沒結案」兩倍寬 */
+.lf-report-kpi .lf-kpi-grid {
+    grid-template-columns: 2fr 1fr 1fr;
+}
+
+.lf-report-kpi .lf-stat__value {
     white-space: nowrap;
 }
 
-.lf-report-rank-head .lf-text-meta {
+/* 第一張卡的副標是總數、進度條與圖例三行，不套兩行截斷 */
+.lf-report-kpi .lf-kpi-card__sub {
+    display: block;
+    min-height: 1.25em;
+}
+
+.lf-report-hand {
+    display: flex;
+    flex-direction: column;
+    gap: var(--lf-space-1);
+    padding-top: var(--lf-space-1);
+}
+
+.lf-report-hand .lf-stack-bar {
+    height: var(--lf-space-2);
+}
+
+.lf-report-hand__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--lf-space-3);
+}
+
+/* ── 總覽：兩份清單 ── 列高跟著內容，整列可點 */
+.lf-report-page__charts .lf-report-list__header {
+    flex-wrap: wrap;
+    gap: var(--lf-space-1) var(--lf-space-2);
+}
+
+.lf-report-list__actions {
+    margin-left: auto;
+}
+
+.lf-report-page__charts .lf-report-page__row--lists .lf-card__body {
+    padding-block: var(--lf-space-1);
+}
+
+.lf-report-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.lf-report-list > li + li {
+    border-top: 1px solid var(--lf-border);
+}
+
+.lf-report-list__row {
+    /* 報讀用的隱藏文字是絕對定位，要留在自己這一列 */
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-3);
     min-width: 0;
+    padding: var(--lf-space-1) 0;
+    color: var(--lf-text);
+    text-decoration: none;
+    line-height: var(--lf-line-tight);
+}
+
+a.lf-report-list__row:hover {
+    color: var(--lf-text);
+    background: var(--lf-gray-50);
+}
+
+.lf-report-list__main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.lf-report-list__name,
+.lf-report-list__detail {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.lf-report-list__name {
+    font-weight: 600;
+}
+
+.lf-report-list__detail,
+.lf-report-list__figure {
+    font-size: var(--lf-font-size-sm);
+}
+
+.lf-report-list__detail,
+.lf-report-list__go {
+    color: var(--lf-text-muted);
+}
+
+.lf-report-list__figure {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+/* 側欄還在的中寬度也放不下三欄：第一張卡佔整列，另兩張並排 */
+@media (max-width: 991.98px) {
+    .lf-report-kpi .lf-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lf-report-kpi .lf-kpi-grid > :first-child {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 575.98px) {
+    /* 欄寬下限跟著字級走：大字級放不下兩張並排時各自一列，數字再長就換行 */
+    .lf-report-kpi .lf-kpi-grid {
+        grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    }
+
+    .lf-report-kpi .lf-stat__value {
+        white-space: normal;
+    }
+
+    /* 大字級的手機上分段控制比卡片寬：讓按鈕換行，不橫向溢出 */
+    .lf-report-toolbar .btn-group {
+        flex-wrap: wrap;
+    }
+
+    .lf-report-toolbar__actions {
+        min-width: 0;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .lf-report-verdict__lead {
+        font-size: var(--lf-font-size-xl);
+    }
+
+    .lf-report-verdict__data {
+        display: block;
+    }
+
+    .lf-report-kpi .lf-stat__value {
+        font-size: var(--lf-font-size-2xl);
+    }
+
+    /* 手機：名稱可換兩行，右側數字移到下一行 */
+    .lf-report-list__row {
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
+    .lf-report-list__main {
+        flex-basis: calc(100% - 2rem);
+    }
+
+    .lf-report-list__name {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+    }
+
+    .lf-report-list__figure {
+        order: 1;
+        flex-basis: 100%;
+        color: var(--lf-text-muted);
+    }
+}
+
 
 /* 「此部分未能載入」只在列印時、且該視角載入失敗才出現 */
 .lf-report-view__unavailable {
@@ -374,6 +544,7 @@
 }
 
 /* 視角載入中或載入失敗：收起圖表區，不讓上一個期間的數字留在骨架列或「重試」下面 */
+.lf-report-view--pending > .lf-report-verdict,
 .lf-report-view--pending > .lf-report-page__charts {
     display: none;
 }
@@ -397,7 +568,8 @@
 }
 
 /* 載入中與失敗狀態的容器：沒有內容時不佔高度，也不多出一格 flex 間距 */
-#eff-status:empty {
+#eff-status:empty,
+#cat-status:empty {
     display: none;
 }
 
@@ -488,14 +660,27 @@ a.lf-heat__cell--5 {
     color: var(--lf-card-bg);
 }
 
+/* 紙上不能橫向捲動：120 天按週有 18 段，欄頭轉直排、格子縮窄，全部排進紙寬 */
+@media print {
+    .lf-report-heat .table { font-size: min(var(--lf-font-size-xs), 15px); }   /* 紙寬固定：字級「最大」時再放大，最近幾天與合計就印不出來 */
+    .lf-report-heat .table > :not(caption) > * > * { padding-inline: 1px; }
+    .lf-report-heat .table > thead > tr > th.lf-heat__col {
+        font-size: inherit;
+        line-height: var(--lf-line-tight);   /* 直排時行高就是欄寬 */
+        writing-mode: vertical-rl;
+        text-align: right;   /* 直排時是靠下：貼著自己那一欄的數字 */
+        vertical-align: middle;   /* 直排時決定左右位置：對準數字的中心 */
+    }
+    .lf-heat__cell,
+    .lf-heat__zero { min-width: 0; padding-inline: 0; }
+}
+
 /* ── 窄螢幕與列印：解除視窗高度綁定 ─────────────────────────────────────────
    ≤ 991px 單欄、自然捲動——窄螢幕本來就是捲動閱讀，硬塞進一屏只會每張都小到看不懂；
    紙張是分頁的，綁死視窗高度會讓內容被裁在第一頁，列印時整組解除，圖固定高度才有足夠的絕對尺寸。
    這組規則必須寫在畫面規則之後（同一個檔案、同樣的選擇器權重，後者勝出）。 */
 @media (max-width: 991.98px) {
     .lf-report-page__row,
-    .lf-report-page__row--top,
-    .lf-report-page__row--top.lf-report-page__row--solo,
     .lf-report-page__row--eff-top {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -748,24 +933,18 @@ a.lf-calendar__cell:focus-visible {
     min-width: 8rem;
 }
 
-/* 勾選併入「處理狀態」欄右上角（docs/FEEDBACK-4-PLAN.md §1）：取代原本獨立、
-   偏窄不好點的「選取」欄。checkbox 絕對定位在右上角，內容（statusControl 的
-   輸出）保留原本的排版流；右側留白避免文字被壓到 checkbox 底下。 */
-.lf-status-cell__wrap {
-    position: relative;
-    padding-right: 1.75rem;
+/* 風險日的勾選欄：最左邊固定寬，和標題第一行對齊；展開內容的縮排跟著多一欄，和問題名稱對齊。
+   欄寬＝左內距＋方框＋右內距：寫死成比方框加內距還小的數字，窄表格會把欄撐開，縮排就對不上 */
+.lf-table-wrap:has(.lf-pick-cell) { --lf-pick-col: calc(var(--lf-space-3) + max(1.25rem, 24px) + var(--lf-space-2)); }
+.table > :not(caption) > * > .lf-pick-cell {
+    width: var(--lf-pick-col);
+    padding-right: var(--lf-space-2);
+    vertical-align: top;
 }
 
-/* 加大點擊範圍：預設 checkbox 尺寸太小，2000 台規模下逐列勾選是高頻操作，
-   ~1.75rem 見方的可點區域比預設瀏覽器尺寸（約 1rem）好點得多 */
-.lf-status-cell__checkbox {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: max(1.25rem, 24px);
-    height: max(1.25rem, 24px);
-    margin: 0;
-    cursor: pointer;
+/* 紙上沒有勾選欄（見下方列印規則），縮排也不加寬 */
+@media screen {
+    .lf-table-wrap:has(.lf-pick-cell) { --lf-row-indent: calc(var(--lf-pick-col) + var(--lf-space-3) + 1.4 * var(--lf-font-size-base)); }
 }
 
 /* ── 「問題」欄的判斷層（docs/DESIGN-SYSTEM.md §8.5，record-detail.js issueCell）──────
@@ -828,7 +1007,7 @@ a.lf-calendar__cell:focus-visible {
 /* ── 佐證層（列展開，record-detail.js evidencePanel）：各區眉標＋內容，寬螢幕兩欄並排 ── */
 .lf-evidence {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
     gap: var(--lf-space-4) var(--lf-space-5);
     font-size: var(--lf-font-size-sm);
 }
@@ -856,21 +1035,36 @@ a.lf-calendar__cell:focus-visible {
 .lf-source-obs__list > li + li { margin-top: var(--lf-space-2); }
 
 
-/* 處理狀態欄表頭的全選：與逐列勾選同尺寸，點擊區至少 24×24 */
-.lf-status-cell .form-check-input {
+/* 勾選欄的方框（表頭全選與逐列同尺寸，點擊區至少 24×24） */
+.lf-pick-cell .form-check-input {
     width: max(1.25rem, 24px);
     height: max(1.25rem, 24px);
     margin: 0;
+    cursor: pointer;
+}
+
+/* 鍵盤用的「去處理」：這一列勾選了才走得到，取得焦點才浮在勾選框右邊，不撐高也不推動這一列 */
+.form-check-input:not(:checked) + .lf-pick-cell__go { display: none; }
+.lf-pick-cell__go:focus {
+    position: absolute;
+    z-index: 1;
+    margin-left: var(--lf-space-2);
+    background: var(--lf-card-bg);
+    color: var(--lf-primary);
+    white-space: nowrap;
 }
 
 /* 列印：紙上沒有「點了展開」，佐證層一律印出（內容一字不減）；收合區見 layout.css 的 .lf-disclosure-target */
 @media print {
+    /* 只收寬度、不拿掉整格：展開列跨的欄數不變，拿掉一格會空出一欄的寬度 */
+    #detail-issues .lf-pick-cell { width: 0; min-width: 0; padding: 0; }
+    #detail-issues .lf-pick-cell > * { display: none; }
     #detail-issues tr.lf-row-detail.d-none { display: table-row !important; }
     /* 印出末列明細後，「看得到的末列」是它而不是主列：主列補回分界、末列明細不留底線 */
     #detail-issues .table > tbody > tr:has(+ tr.lf-row-detail.d-none:last-child) > :is(td, th) {
         border-bottom: var(--bs-border-width) solid var(--lf-border);
     }
-    #detail-issues .table > tbody > tr.lf-row-detail.d-none:last-child > :is(td, th) { border-bottom: none; }
+    #detail-issues .table > tbody > tr.lf-row-detail.d-none:last-child .lf-row-detail__body { border-bottom: none; }
 }
 
 /* 分節標頭的「全部展開」靠右 */
@@ -1328,3 +1522,40 @@ a.lf-calendar__cell:focus-visible {
 
 /* 還沒有 AI 歸納時不留空白 */
 #ai-summary:empty { display: none; }
+
+/* 初始設定的步驟列：狀態圓點一欄、內容一欄 */
+.lf-setup-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--lf-space-4); align-items: start; }
+
+/* 交辦視窗：內容區與「將交辦 N 台」先留好高度，資料到了整個視窗只長高一次 */
+.lf-wo-body { min-height: min(60vh, 32rem); }
+.lf-wo-summary { min-height: 3.5rem; }
+
+/* 問題查詢「更多條件」：主機群組和旁邊的欄位一樣是標籤在上 */
+#filter-group-row { flex: 1 1 22rem; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--lf-space-1); }
+
+/* 交辦總覽的處理人下拉：名稱長時不把整列撐寬 */
+#wo-handler { max-width: 20rem; }
+
+/* 我的交辦「期限」欄：看日期與改日期同寬，按鉛筆換成編輯時其他欄不左右移。
+   較窄時日期框和按鈕折成兩行，把寬度留給問題與主機 */
+@media (min-width: 576px) {
+    .lf-col-due > div { width: 11rem; }
+}
+@media (min-width: 1600px) {
+    .lf-col-due > div { width: 17rem; }
+}
+
+/* 風險日「證據」：左欄沒有看得到的內容（沒有報告）時收掉，右欄用滿整行。
+   左欄裡固定有 #report-cards 這個容器，要看裡面的卡片，不能看左欄是不是空的 */
+#record-evidence-main:not(:has(> :not(#report-cards, .d-none, [hidden]), > #report-cards > :not(.d-none))) {
+    display: none;
+}
+
+#record-evidence-main:not(:has(> :not(#report-cards, .d-none, [hidden]), > #report-cards > :not(.d-none))) + #record-evidence-side {
+    width: 100%;
+}
+
+/* 稽核紀錄展開「詳細」後那一列很高：各欄靠上，時間與操作者才對得起來 */
+#audit-list tbody tr:has(.lf-disclosure[aria-expanded="true"]) > td {
+    vertical-align: top;
+}

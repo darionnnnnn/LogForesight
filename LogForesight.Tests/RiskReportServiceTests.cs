@@ -49,6 +49,23 @@ public class RiskReportServiceTests
     };
 
     [Fact]
+    public async Task 風險報告的嚴重度寫中文()
+    {
+        var sink = new FakeReportSink();
+        var suppressed = MakeStorageIssue();
+        suppressed.Suppressed = true;
+        suppressed.Severity = IssueSeverity.Low;
+        var record = MakeRecord(MakeStorageIssue());
+        record.TopIssues.Add(suppressed);
+
+        var draft = await MakeService(sink).PrepareAsync(record, new List<EventLogEntryData>());
+
+        Assert.DoesNotMatch(@"\[(Critical|High|Medium|Low)\]", draft.Content);
+        Assert.Contains("- [高] System/", draft.Content);
+        Assert.Contains("- [低] System/", draft.Content);
+    }
+
+    [Fact]
     public async Task 殘留憑證判定依據要寫進風險報告()
     {
         // 殘留判定會把嚴重度調降，報告不寫出理由的話，讀者只會看到一個沒來由變成

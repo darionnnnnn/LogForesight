@@ -97,7 +97,6 @@ public sealed class HostSnapshotTests : IDisposable
         public WebHost Upsert(WebHost host) => throw new NotSupportedException();
         public WebHost Touch(string hostName, DateTime reportedAt, string source = "local") => throw new NotSupportedException();
         public WebHost? TouchNetiq(long hostId, string? displayName, DateTime reportedAt) => throw new NotSupportedException();
-        public void SetGroups(long hostId, IEnumerable<long> groupIds) => throw new NotSupportedException();
         public void SetHighVolume(long hostId, bool isHighVolume) => throw new NotSupportedException();
         public HostGroupsBatchResult SetGroupsBatch(IEnumerable<long> hostIds, IEnumerable<long> groupIds, bool replace) => throw new NotSupportedException();
         public void SetOwners(long hostId, IEnumerable<long> userIds) => throw new NotSupportedException();

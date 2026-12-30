@@ -286,13 +286,16 @@ export function triageSummary(answers, params, ctx, plan) {
 
 /**
  * 依序發出 plan.requests。api 由呼叫端注入（{ put, post }），失敗即停——已完成的步驟不回滾（各步驟都是獨立、可個別解除的既有設定）。
- * 回傳 { done: 已成功的請求數, results: 各請求的回應, failed: 失敗的請求或 null, error }；不吞例外訊息的顯示，錯誤提示由 api 層負責。
+ * 回傳 { done: 已成功的請求數, results: 各請求的回應, failed: 失敗的請求或 null, error }；請求帶 silent，失敗由呼叫端提示。
  */
 export async function applyTriage(plan, api) {
     const results = [];
     for (const request of plan.requests) {
         try {
-            results.push(request.method === 'PUT' ? await api.put(request.path, request.body) : await api.post(request.path, request.body));
+            // silent：失敗由呼叫端連同「做到第幾步」一起說
+            results.push(request.method === 'PUT'
+                ? await api.put(request.path, request.body, { silent: true })
+                : await api.post(request.path, request.body, { silent: true }));
         } catch (error) {
             return { done: results.length, results, failed: request, error };
         }

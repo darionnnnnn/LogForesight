@@ -14,6 +14,7 @@ public sealed class WorkOrdersDismissedBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("work-orders-dismissed.behavior.mjs", "lateOldPageDoesNotOverwrite")]
     [InlineData("work-orders-dismissed.behavior.mjs", "emptyShowsExplanation")]
     [InlineData("work-orders-dismissed.behavior.mjs", "groupsRenderOneTablePerIssue")]
     [InlineData("work-orders-dismissed.behavior.mjs", "releaseColumnShowsDaysPreLaunchOrPermanent")]

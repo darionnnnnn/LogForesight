@@ -198,9 +198,9 @@ public class AdminController : ControllerBase
     public ApiResponse<HostDto> SaveHost([FromBody] SaveHostRequest request) =>
         ApiResponse<HostDto>.Ok(_hosts.SaveHost(request));
 
-    [HttpPut("hosts/{hostId:long}/groups")]
-    public ApiResponse<HostDto> SetHostGroups(long hostId, [FromBody] SetIdsRequest request) =>
-        ApiResponse<HostDto>.Ok(_hosts.SetHostGroups(hostId, request.Ids));
+    [HttpGet("hosts/{hostId:long}")]
+    public ApiResponse<HostDto> GetHost(long hostId) =>
+        ApiResponse<HostDto>.Ok(_hosts.GetHost(hostId));
 
     /// <summary>批次改群組（docs/archive/FEEDBACK-5-PLAN.md §8）</summary>
     [HttpPut("hosts/groups/batch")]
@@ -216,10 +216,6 @@ public class AdminController : ControllerBase
     [HttpPut("hosts/owners/batch")]
     public ApiResponse<HostOwnersBatchResultDto> SetOwnersBatch([FromBody] SetOwnersBatchRequest request) =>
         ApiResponse<HostOwnersBatchResultDto>.Ok(_hosts.SetOwnersBatch(request.HostIds, request.OwnerUserIds, request.Mode));
-
-    [HttpPut("hosts/{hostId:long}/owners")]
-    public ApiResponse<HostDto> SetHostOwners(long hostId, [FromBody] SetIdsRequest request) =>
-        ApiResponse<HostDto>.Ok(_hosts.SetHostOwners(hostId, request.Ids));
 
     [HttpPost("hosts/merge")]
     public ApiResponse MergeHost([FromBody] MergeHostRequest request)

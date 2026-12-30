@@ -52,6 +52,15 @@
 //   在同一個 evalAssert 內觸發並取樣（可回傳 Promise），例如點擊後立刻讀 document.getAnimations()。
 //   "untouched": true                                量「還沒操作過」的頁面（進頁時不該自己動）
 //   { media: "print" }                               中途切成列印樣式：量開著的頁面拿去印時的樣子
+//   { resize: { width: 900, height: 900 } }          中途改視窗大小：量開著的面板或視窗遇到縮放時的樣子（height 可省略；下一個情境會重設）
+//   { steady: { click: "選擇器", keep: ["選擇器"], sideways: 0, jump: 0 } }
+//                                                    按下去，把過程停在幾個時間點逐一比對畫面上原有的元素：
+//                                                    開頭、途中與最後一格不得跳動、不得橫移、不得超出起點與終點、內容不得晚到再推一次；
+//                                                    等資料回來才開始的動畫，從它自己的第一格量起。
+//                                                    按的那一顆與 keep 列的元素（例：主要按鈕）前後位置不變。容許值預設 2px（橫移與晚到 4px），
+//                                                    sideways／jump 放寬橫移與垂直跳動（要在情境名稱說明為什麼）。畫面沒有任何變化算失敗，避免沒點到卻恆綠。
+//                                                    follow: true：按的是清單尾端的「顯示其餘」，跟著內容往下走，不比對它自己的位置。
+//                                                    視窗內的操作只比對視窗內的元素；select: ["選擇器", "值"] 可取代 click
 //
 // 全域斷言（每個情境都跑）：tools/ui-global-asserts.json（[{ name, body }]，body 同 evalAssert 的函式本體），
 //   在頁面載入完成後與情境步驟跑完後各執行一次，失敗計入 assert 項（不另增量測項）。
@@ -212,7 +221,7 @@ function pageMeasure() {
         const r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) return false;
         const cs = getComputedStyle(el);
-        return cs.visibility !== 'hidden' && cs.display !== 'none' && !el.closest('[hidden], .visually-hidden, .modal:not(.show)');
+        return cs.visibility !== 'hidden' && cs.display !== 'none' && !el.closest('[hidden], .visually-hidden, .visually-hidden-focusable:not(:focus, :focus-within), .modal:not(.show)');
     };
     const doc = document.documentElement;
     const result = { hscroll: [], overflow: [], target: [], stuck: [] };
@@ -365,6 +374,136 @@ function marksSelectors(steps, current) {
     return list[list.length - 1].markRect;
 }
 
+/** steady 的取樣器：裝在頁面上，動畫一出現就停住，由 at(毫秒) 逐點前進。顏色類過渡不影響版面，不管 */
+function installSteadyProbe(spec) {
+    const target = document.querySelector(spec.click || spec.select[0]);
+    if (!target) return `找不到要操作的元素：${spec.click || spec.select[0]}`;
+    const inModal = document.querySelector('.modal.show');
+    const host = target.closest('.modal.show, .offcanvas.show') || inModal || document.querySelector('main') || document.body;
+    const kinds = 'button,input,select,textarea,label,a.btn,h1,h2,h3,h4,h5,h6,p,summary,li,td,tr,canvas,legend,nav,.lf-card,.lf-card__header,.modal-content,.modal-footer,.alert,.lf-badge,.form-text,.lf-text-meta';
+    const keep = (spec.keep || []).map(sel => [sel, document.querySelector(sel)]);
+    const lost = keep.find(([, el]) => !el);
+    if (lost) return `keep 找不到元素：${lost[0]}`;
+    const els = [...new Set([target, ...keep.map(k => k[1]), host, ...host.querySelectorAll(kinds)])].slice(0, 1500);
+    const page = target.closest('.modal') ? () => 0 : () => window.scrollY;
+    const snap = () => els.map(el => {
+        if (!el.isConnected || !el.checkVisibility({ visibilityProperty: true })) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left, y: r.top + page(), h: r.height };
+    });
+    const probe = window.__steady = { target, keep, els, snap, frames: [], slips: [], starts: new WeakMap(), now: 0, top: 0 };
+    const still = /^(offset|computedOffset|easing|composite|opacity|transform|rotate|scale|translate|visibility|display)$/;
+    // 每段動畫從自己開始的那一刻算起：等資料才展開的那一段比別人晚，用同一個時間點會跳過它的第一格。
+    // 回傳還沒跑完的有幾段；moving 另記其中會推動版面的（箭頭轉向、淡入不算）
+    probe.hold = () => {
+        let running = 0;
+        probe.moving = 0;
+        for (const a of document.getAnimations()) {
+            const timing = a.effect?.getTiming();
+            if (!timing || timing.iterations === Infinity || /^(color|background|border-(?:\w+-)*color|box-shadow|outline)/.test(a.transitionProperty || '')) continue;
+            if (!probe.starts.has(a)) probe.starts.set(a, probe.now);
+            const last = timing.delay + timing.duration - 1;
+            const at = probe.now - probe.starts.get(a);
+            if (at < last) {
+                running++;
+                if (a.effect.getKeyframes().some(k => Object.keys(k).some(name => !still.test(name)))) probe.moving++;
+            }
+            a.pause();
+            a.currentTime = Math.min(at, last);
+        }
+        return running;
+    };
+    // 按的那一顆太靠近上下緣就捲到中間：在最下緣時，被推走的東西都在畫面外，等於沒量到。
+    // 全站有平滑捲動，不指定 instant 會在還沒捲到位時就開始比對
+    const spot = target.getBoundingClientRect();
+    if (spot.top < innerHeight * 0.1 || spot.bottom > innerHeight * 0.75) target.scrollIntoView({ block: 'center', behavior: 'instant' });
+    probe.top = page();
+    const at = target.getBoundingClientRect();
+    if (at.bottom <= 0 || at.top >= innerHeight) return '要按的那一顆捲不進畫面，等於沒量到';
+    probe.before = snap();
+    probe.timer = setInterval(probe.hold, 0);
+    if (spec.select) {
+        const option = [...target.options].find(o => o.value === spec.select[1] || o.text.trim() === spec.select[1]);
+        if (!option) return `下拉沒有這個選項：${spec.select[1]}`;
+        target.value = option.value;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+    } else target.click();
+    return null;
+}
+
+/**
+ * 前進到 ms 並記一格，回傳還有沒有沒跑完的動畫；ms 為 null 時把過程跑完、量最後的位置。
+ * 前進之前先量一次：時間沒走而位置變了，就是有東西瞬間換掉（記在 slips）
+ */
+async function sampleSteady(ms) {
+    const probe = window.__steady;
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+    if (ms === null) {
+        clearInterval(probe.timer);
+        for (let i = 0; i < 3; i++) {
+            document.getAnimations().forEach(a => { if (a.effect?.getTiming().iterations !== Infinity) { a.play(); a.finish(); } });
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        await frame();
+        probe.end = probe.snap();
+        return;
+    }
+    let held = null;
+    if (probe.frames.length) {
+        probe.hold();
+        await frame();
+        if (!probe.moving) held = probe.snap();
+        probe.slips.push([probe.frames.at(-1), held ?? probe.snap()]);
+    }
+    probe.now = ms;
+    const running = probe.hold();
+    await frame();
+    probe.frames.push(probe.snap());
+    // 前進前沒有東西在推動版面，前進後位置卻變了：剛好在這一格開始的動畫，第一格就跳
+    if (held) probe.slips.push([held, probe.frames.at(-1)]);
+    return running > 0;
+}
+
+/** 比對各格，回傳失敗訊息陣列。late＝過程跑完之後又等到頁面靜止的位置（內容晚到會再推一次） */
+function reportSteady(spec) {
+    const { target, keep, els, before, frames, slips, end, top, snap } = window.__steady;
+    const late = snap();
+    const jump = 2 + (spec.jump || 0);
+    const sideways = 4 + (spec.sideways || 0);
+    const inView = r => r && r.y - top < innerHeight && r.y + r.h - top > 0;
+    const name = el => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}「${(el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 14)}」`;
+    const worst = {};
+    const note = (kind, px, el, limit) => { if (Math.abs(px) > limit && Math.abs(px) > Math.abs(worst[kind]?.px || 0)) worst[kind] = { px, el }; };
+    let changed = els.some((_, i) => !before[i] !== !late[i]);
+    els.forEach((el, i) => {
+        const from = before[i];
+        const to = end[i];
+        if (!from || !to || !(inView(from) || inView(to))) return;
+        const seq = [from, ...frames.map(f => f[i]).filter(Boolean), to];
+        const ys = seq.map(r => r.y);
+        const xs = seq.map(r => r.x);
+        if (['x', 'y', 'h'].some(k => Math.abs(to[k] - from[k]) >= 1)) changed = true;
+        if (frames[0][i] && (inView(from) || inView(frames[0][i]))) note('開頭跳動', frames[0][i].y - from.y, el, jump);
+        const last = frames.at(-1)[i];
+        if (last && (inView(last) || inView(to))) note('結尾跳動', to.y - last.y, el, jump + 1);
+        note('橫移', Math.max(...xs) - Math.min(...xs), el, sideways);
+        note('超出起訖', Math.max(Math.max(...ys) - Math.max(from.y, to.y), Math.min(from.y, to.y) - Math.min(...ys)), el, jump + 2);
+        for (const [was, still] of slips)
+            if (was[i] && still[i] && (inView(was[i]) || inView(still[i]))) note('途中跳動', still[i].y - was[i].y, el, jump);
+        if (late[i]) note('內容晚到再推', late[i].y - to.y, el, 4 + (spec.jump || 0));
+    });
+    const failures = Object.entries(worst).map(([kind, { px, el }]) => `${kind} ${Math.round(px)}px：${name(el)}`);
+    for (const [label, el] of [...(spec.follow ? [] : [['按的那一顆', target]]), ...keep]) {
+        const i = els.indexOf(el);
+        const spots = [before[i], ...frames.map(f => f[i]), late[i]];
+        if (spots.some(r => !r)) { if (label !== '按的那一顆') failures.push(`${label} 中途不見了`); continue; }
+        const far = Math.max(...spots.map(r => Math.max(Math.abs(r.x - before[i].x), Math.abs(r.y - before[i].y))));
+        if (far > 2) failures.push(`${label} 移動 ${Math.round(far)}px`);
+    }
+    if (!changed) failures.push('按下去畫面沒有變化，等於沒量到');
+    return failures;
+}
+
 /** 按一下不影響內容的鍵：頁面在使用者操作過之後才加過渡（core/motion.js），元素的 click() 不算操作 */
 async function touchPage(browser) {
     for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
@@ -452,6 +591,9 @@ async function runSteps(browser, scenario, inflight, width, patchScripts) {
             if (prevented !== step.beforeUnload) failures.push(`${width}px：離開頁面提醒預期${step.beforeUnload ? '啟動' : '不啟動'}，實際${prevented ? '啟動' : '未啟動'}`);
         } else if (step.media !== undefined) {
             await browser.send('Emulation.setEmulatedMedia', { media: step.media, features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }] });
+        } else if (step.resize) {
+            await browser.send('Emulation.setDeviceMetricsOverride', { width: Number(step.resize.width), height: Number(step.resize.height) || 900, deviceScaleFactor: 1, mobile: false });
+            await settle(browser, inflight);
         } else if (step.wait) {
             await sleep(Number(step.wait));
         } else if (step.faultApi) {
@@ -469,6 +611,23 @@ async function runSteps(browser, scenario, inflight, width, patchScripts) {
             await sleep(300);
             await settle(browser, inflight);
             if (acts) await touchPage(browser);
+        } else if (step.steady) {
+            const error = await evaluate(browser, `(${installSteadyProbe.toString()})(${JSON.stringify(step.steady)})`);
+            if (error) { failures.push(error); continue; }
+            await sleep(60);
+            // 至少走完一輪；資料還沒回來、或晚開始的那一段還沒跑完就繼續，最多 3 秒
+            const until = Date.now() + 3000;
+            for (let ms = 0, running = true; ms < 240 || ((running || inflight.size > 0) && Date.now() < until); ms += 40) {
+                running = await evaluate(browser, `(${sampleSteady.toString()})(${ms})`);
+                if (ms >= 200 && !running) {
+                    await sleep(60);   // 資料剛到，動畫可能下一刻才開始
+                    running = await evaluate(browser, 'window.__steady.hold() > 0');
+                }
+            }
+            await evaluate(browser, `(${sampleSteady.toString()})(null)`);
+            await settle(browser, inflight);
+            const found = await evaluate(browser, `(${reportSteady.toString()})(${JSON.stringify(step.steady)})`);
+            failures.push(...found.map(f => `${width}px：${step.steady.click || step.steady.select[0]} ${f}`));
         } else if (step.markRect) {
             marks = await evaluate(browser, `(${measureRects.toString()})(${JSON.stringify(step.markRect)})`);
             const missing = step.markRect.filter((sel, i) => marks[i] === null);
@@ -546,12 +705,12 @@ async function runScenario(browser, scenario, cell, state) {
             features: [{ name: 'prefers-reduced-motion', value: scenario.motion ? 'no-preference' : 'reduce' }]
         });
         await evaluate(browser, `localStorage.setItem('lf.fontScale', ${JSON.stringify(scale)}); true`);
-        // 網址帶 #片段且與目前頁完全相同時（同一情境換寬度），瀏覽器把導覽當成同文件內跳轉、不重新載入，
-        // 頁面的進站行為（如待派落點）就不會再跑；這種情況改成重新載入，每一格都是乾淨的進站
-        const target = `${base}${scenario.path}`;
+        // 網址帶 #片段且其餘與目前頁相同時（同一情境換寬度，或前一個情境停在同一頁），瀏覽器把導覽當成同文件內跳轉、
+        // 不重新載入：頁面的進站行為不會再跑，前一個情境的 fetch 覆蓋也還在。這種情況先經過空白頁，每一格都是乾淨的進站
+        const target = new URL(`${base}${scenario.path}`).href;
         const current = await evaluate(browser, 'location.href').catch(() => '');
-        if (target.includes('#') && current === new URL(target).href) await browser.send('Page.reload', { ignoreCache: false });
-        else await browser.send('Page.navigate', { url: target });
+        if (target.includes('#') && current.split('#')[0] === target.split('#')[0]) await browser.send('Page.navigate', { url: 'about:blank' });
+        await browser.send('Page.navigate', { url: target });
         // 滑鼠位置跨情境保留：上一個情境的 hover 步驟會讓這一個情境的元素一載入就在滑過狀態
         await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
         await settle(browser, state.inflight);

@@ -344,13 +344,32 @@ public class UserAdminService
         foreach (var account in accounts)
         {
             var existing = _users.FindByAccount(account);
-            if (existing != null)
+            WebUser? user = null;
+            if (existing == null)
+            {
+                try
+                {
+                    // 版本給 null：帳號已存在就擲衝突、什麼都不寫（查詢之後別人剛建立的也算既有）
+                    user = _users.SaveIfUnchanged(new WebUser
+                    {
+                        Account = account,
+                        DisplayName = account,   // 批次新增只填帳號，顯示名稱預設＝帳號（AD 登入時可能補上真正的顯示名稱，見 #8）
+                        Email = null,
+                        Active = request.Active
+                    }, expectedVersion: null, requestedGroupIds).After;
+                }
+                catch (ConcurrentUpdateException)
+                {
+                    existing = _users.FindByAccount(account);
+                }
+            }
+            if (user == null)
             {
                 if (request.OverwriteExisting)
                 {
                     // 既有帳號的群組覆蓋走既有 SetUserGroups：同一套驗證＋Before/After 稽核，
                     // 與手動編輯使用者的群組是同一條稽核軌跡，不另外自訂一套
-                    SetUserGroups(existing.UserId, requestedGroupIds);
+                    SetUserGroups(existing!.UserId, requestedGroupIds);
                     result.Overwritten.Add(account);
                 }
                 else
@@ -359,16 +378,6 @@ public class UserAdminService
                 }
                 continue;
             }
-
-            var user = _users.Upsert(new WebUser
-            {
-                Account = account,
-                DisplayName = account,   // 批次新增只填帳號，顯示名稱預設＝帳號（AD 登入時可能補上真正的顯示名稱，見 #8）
-                Email = null,
-                Active = request.Active,
-                GroupIds = new List<long>()
-            });
-            _users.SetGroups(user.UserId, requestedGroupIds);
 
             _audit.Record(
                 action: AuditActions.UserCreate,

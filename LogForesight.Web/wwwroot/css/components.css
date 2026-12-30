@@ -129,6 +129,7 @@
 .lf-disclosure[aria-expanded="true"] .lf-disclosure__icon { transform: none; }
 /* 揭露鈕與按鈕、輸入框並排時取同一控制項高度，上緣才一致 */
 .lf-toolbar__row > .lf-disclosure,
+.lf-toolbar__actions > .lf-disclosure,
 .lf-list-row > .lf-disclosure { min-height: var(--lf-control-height-sm); }
 
 .lf-icon-link {
@@ -310,7 +311,7 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 
 /*
   KPI 卡列（core/ui.js kpiStrip，docs/DESIGN-SYSTEM.md §6b）：分組、等高、限寬。
-  - singleRow（--row）：三組排同一排、依卡數分寬，每組放得下幾張就顯示幾張，其餘由 core/reveal.js 收合；
+  - singleRow（--row）：三組排同一排（576～1799px 等寬，更寬依卡數分寬），每組放得下幾張就顯示幾張，其餘由 core/reveal.js 收合；
     不換列也不留組間空白。575px 以下回到每組佔滿一列、每列兩張。
   - 組內 CSS grid：同一列的卡片天生等高（每張卡都有一行副標佔位，結構上就同高，不靠 min-height）。
   - 卡寬下限 11rem、不設上限：下限讓標籤不逐字換行，4 張卡在 1280 寬同一列。
@@ -320,6 +321,7 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 .lf-kpi-strip {
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;   /* 高度過程中多出的空間不分給各列，卡片不會先被拉高 */
     gap: var(--lf-space-4) var(--lf-space-5);
     min-width: 0;
 }
@@ -384,10 +386,11 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
     }
 }
 
-/* 收合（只顯示第一排）且放不下全部卡片的寬度：三組等寬，不然只剩一張卡的組會寬窄不一。
-   更寬的畫面全部卡片都放得下，維持依卡數分寬；等寬反而會讓卡多的組藏卡。展開移除類別後同樣回到依卡數分寬。 */
+/* 放不下全部卡片的寬度（會只顯示第一排）：三組等寬，不然只剩一張卡的組會寬窄不一。
+   收合與展開用同一組寬度，按下去卡片才不會換位置。
+   更寬的畫面全部卡片都放得下，維持依卡數分寬；等寬反而會讓卡多的組藏卡。 */
 @media (min-width: 576px) and (max-width: 1799.98px) {
-    .lf-kpi-strip--row.lf-kpi-strip--collapsed .lf-kpi-group {
+    .lf-kpi-strip--row .lf-kpi-group.lf-kpi-group {
         flex: 1 1 0;
     }
 }
@@ -454,6 +457,7 @@ a.lf-kpi-card--link:focus-visible {
    （資訊密度低本來就該讓卡片大）。 */
 .lf-category-grid {
     display: grid;
+    align-content: start;
     grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
     gap: 1px;
     overflow: hidden;
@@ -475,7 +479,7 @@ a.lf-kpi-card--link:focus-visible {
 /* 第一排以外收合時的揭露鈕（core/reveal.js）。列印時紙上沒有按鈕可點，一律全部顯示 */
 .lf-reveal-bar {
     display: flex;
-    justify-content: flex-end;
+    justify-content: flex-start;
     margin-top: var(--lf-space-2);
 }
 
@@ -957,15 +961,68 @@ a.lf-badge:hover { text-decoration: underline; }
 
 .lf-ai__status > .btn { margin-left: auto; }
 
+/* 輸入框和「送出」是一個整體：框畫在外層，取得焦點時也只亮外層這一圈 */
 .lf-ai__form {
     display: flex;
     align-items: flex-end;
     gap: var(--lf-space-2);
+    padding: var(--lf-space-1);
+    border: 1px solid var(--lf-border-strong);
+    border-radius: var(--lf-radius);
 }
 
-.lf-ai__form > textarea { resize: none; }
+.lf-ai__form:has(> textarea:focus) {
+    border-color: var(--lf-primary-hover);
+    box-shadow: var(--lf-focus-ring);
+}
+
+/* 高度由程式依內容給（--lf-ai-input-height），超過上限在框內捲動；上限也看畫面高度，手機橫放時才不會蓋住收起面板的按鈕。
+   一行時和「送出」一樣高 */
+.lf-ai__form > textarea.form-control {
+    flex: 1;
+    min-width: 0;
+    height: var(--lf-ai-input-height, auto);
+    min-height: var(--lf-control-height-sm);
+    max-height: min(8.5rem, 25dvh);
+    padding: calc((var(--lf-control-height-sm) - 1.5em) / 2) var(--lf-space-2);
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow-y: auto;
+    resize: none;
+}
+
+.lf-ai__form > textarea.form-control.is-measuring { overflow-y: hidden; }
 
 .lf-ai__form > .btn { flex-shrink: 0; }
+
+/* 放大：靠右滿高、不加遮罩。寬度最多 48rem 且不超過畫面六成（字級調大時 rem 會跟著變大），窄於預設寬度時照預設。
+   992px 以下放大後左邊剩不到一半，不提供 */
+@media (min-width: 992px) {
+    /* 面板用自己身上的值：收合的過程中沒有 is-open，仍是放大的寬度。body 那一份給提示訊息讓位 */
+    body:has(> .lf-ai.is-wide.is-open),
+    .lf-ai.is-wide { --lf-ai-width: max(26rem, min(48rem, 60vw)); }
+
+    .lf-ai.is-wide .lf-ai__panel {
+        top: 0;
+        right: 0;
+        bottom: 0;
+        height: auto;
+        border-radius: 0;
+    }
+
+    /* 圓形圖示會壓到輸入區：收起面板改用標題列的關閉鈕，收起後圖示回來 */
+    .lf-ai.is-wide.is-open .lf-ai__toggle { display: none; }
+    .lf-ai.is-wide .lf-ai__close { display: inline-flex; }
+}
+
+@media (max-width: 991.98px) {
+    .lf-ai__header > .lf-ai__wide { display: none; }
+}
+
+@media (max-width: 767.98px) {
+    .lf-ai__turns-word { display: none; }
+}
 
 /* 剛發生的那一則：自己的訊息輕輕滑入；回答依段落先後浮現，最後一段在 0.6 秒內到位（0.35 秒延遲＋0.24 秒） */
 .lf-ai__message--mine.is-fresh,
@@ -1007,7 +1064,8 @@ a.lf-badge:hover { text-decoration: underline; }
         border-radius: 0;
     }
 
-    .lf-ai:not(.is-open) .lf-ai__panel { transform: translateY(100%); }
+    /* 整片蓋住頁面：途中變透明的話，面板的字會和底下的字疊在一起，只做從下往上移動 */
+    .lf-ai:not(.is-open) .lf-ai__panel { transform: translateY(100%); opacity: 1; }
     .lf-ai__close { display: inline-flex; }
 }
 
@@ -1141,7 +1199,8 @@ a.lf-badge:hover { text-decoration: underline; }
     min-height: 36px; /* 固定 36px：根字級隨「小／中／大」切換，rem 在小字級會低於設計規範的觸控下限 */
 }
 
-.lf-toolbar__row + .lf-toolbar__row {
+.lf-toolbar__row + .lf-toolbar__row,
+.lf-toolbar__form + .lf-toolbar__row {
     padding-top: var(--lf-space-3);
     border-top: 1px solid var(--lf-border);
 }
@@ -1159,9 +1218,9 @@ a.lf-badge:hover { text-decoration: underline; }
     min-width: 140px;
 }
 
-/* 同一格裡並排的起訖日期：讓兩個日期框平分剩餘寬度，不以內容寬度撐出格子（窄螢幕＋大字級時會超出版面） */
+/* 同一格裡並排的起訖日期：兩個日期框平分剩餘寬度；放不下完整日期時折成兩行，不壓到看不見「日」 */
 .lf-toolbar__field > .form-control[type="date"] {
-    flex: 1 1 0;
+    flex: 1 1 max-content;
     min-width: 0;
 }
 
@@ -1185,18 +1244,39 @@ a.lf-badge:hover { text-decoration: underline; }
     display: flex;
     flex-wrap: wrap;
     gap: var(--lf-space-1);
+    min-width: 0;
+    max-width: 100%;
 }
 /* 篩選列一次並排十幾個短選項：左右留白收窄，1440 寬時整列排得下，不會剩一個掉到第二行 */
 .lf-toolbar__chips > .lf-chip { padding-inline: .55rem; }
+/* 名稱來自資料（主機群組名可能很長）：限一行、最寬約 20 個字，完整名稱在提示與報讀名稱裡 */
+.lf-toolbar__chips > .lf-chip {
+    max-width: min(20em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.lf-toolbar__chips > .lf-chip > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .lf-toolbar__spacer { flex: 1 1 auto; }
 
-.lf-toolbar__divider {
-    width: 1px;
-    align-self: stretch;
-    background: var(--lf-border-strong);
-    margin: 0 var(--lf-space-1);
+/* 組與組之間只靠間距分開。用右外距：整組換到下一行時行首不會縮排 */
+.lf-toolbar__row > .lf-toolbar__group { margin-right: var(--lf-space-3); }
+
+/* 有「更多條件」的表單：主列自成一列，展開的欄位在它下面、同一個表單裡（按 Enter 一樣套用） */
+.lf-toolbar__form { width: 100%; }
+
+/* 「清除條件」「套用」「更多條件」一組靠右，寬度不夠時整組換行 */
+.lf-toolbar__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: flex-end;
+    justify-content: flex-end;
+    gap: var(--lf-space-2);
+    margin-left: auto;
 }
+.lf-toolbar__actions > * { white-space: nowrap; }
 
 /* chip：取代裸 btn-group 的篩選鈕，藥丸狀＋淡底，比按鈕更輕、比純文字更可點 */
 .lf-chip {
@@ -1480,6 +1560,11 @@ a.lf-badge:hover { text-decoration: underline; }
     /* 展開格不參與列 hover：Bootstrap 的 hover 色是 .table > :not(caption) > * > * 的 inset 陰影，
        本檔後載入即可拿掉；只重設 --bs-table-bg-state 會輸給 .table-hover 的 (0,2,2) */
     box-shadow: none;
+    padding: 0;
+    border-bottom: 0;
+}
+/* 內距與分界放在最裡面這一層：留在儲存格上就不在高度的過程裡，展開的頭尾各跳一次 */
+.lf-row-detail__body {
     padding: var(--lf-space-3) var(--lf-space-4) var(--lf-space-5) var(--lf-row-indent);
     border-bottom: 2px solid var(--lf-gray-300);
 }
@@ -1497,7 +1582,7 @@ a.lf-badge:hover { text-decoration: underline; }
     container-type: inline-size;
 }
 
-.lf-row-detail > td > * {
+.lf-row-detail__body > * {
     position: sticky;
     left: var(--lf-row-indent);
     max-width: calc(100cqw - var(--lf-row-indent) - var(--lf-table-fade));
@@ -1529,6 +1614,19 @@ a.lf-badge:hover { text-decoration: underline; }
     margin-bottom: 0;
 }
 
+/* 圖表切成表格：高度等於原本的圖表（charts.js 量好寫進變數），內容自己捲；紙上要整張印出來 */
+.lf-chart-table {
+    height: var(--lf-chart-table-height);
+    overflow: auto;
+}
+
+@media print {
+    .lf-chart-table {
+        height: auto;
+        overflow: visible;
+    }
+}
+
 /* 表格欄寬規則（DESIGN-SYSTEM §8.4a）：瀏覽器預設把多餘寬度均攤到每一欄，寬螢幕上欄與欄之間空出一大段。
    - lf-col-nowrap：短值欄（日期、數字、狀態、分類、嚴重度）不在字中斷行、寬度依內容收緊。
    - 沒有標 lf-col-nowrap 的欄就是吸收欄，拿走多餘寬度；一張表只留一欄（最多兩欄）不標。
@@ -1545,6 +1643,8 @@ a.lf-badge:hover { text-decoration: underline; }
     .table > :is(thead, tbody) > tr > :is(th, td).lf-col-w-sm { width: 6rem; }
     .table > :is(thead, tbody) > tr > :is(th, td).lf-col-w-md { width: 10rem; }
     .table > :is(thead, tbody) > tr > :is(th, td).lf-col-w-lg { width: 12rem; }
+    /* 一張表有兩個吸收欄時各給比例：不給的話怎麼分要看內容，多幾列欄位就左右移 */
+    .table > :is(thead, tbody) > tr > :is(th, td).lf-col-share { width: 35%; }
 
     /* 最小寬度 40rem：容器窄時（側軌展開、992～1200px）表格在容器內捲動，吸收欄至少保留約 18rem；
        不設的話固定版面會把吸收欄壓到一百多 px、內容溢出儲存格 */
@@ -1581,8 +1681,9 @@ a.lf-badge:hover { text-decoration: underline; }
    沒有線索的話，第一次使用的人會認定「這個視角沒有指派功能」。
    用遮罩讓容器右緣的內容淡出（遮罩作用在捲動容器的可視框、不隨內容捲動，也不占版面）；
    不用內陰影：表格儲存格有不透明底色，畫在容器上的陰影會被整個蓋住。文字提示只給輔助技術（ui.js 的 visually-hidden 節點）。
-   有固定末欄的表格不加：固定欄左側本來就有一條陰影當分界。 */
-.lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action) {
+   有固定末欄的表格不加：固定欄左側本來就有一條陰影當分界。
+   列內選單開著時不加：遮罩連 position: fixed 的下拉選單一起裁到表格範圍內，超出表格的選項會看不見。 */
+.lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action):not(:has(.dropdown-menu.show)) {
     -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--lf-table-fade));
     mask-image: linear-gradient(to left, transparent, #000 var(--lf-table-fade));
 }
@@ -1621,7 +1722,8 @@ a.lf-badge:hover { text-decoration: underline; }
 
 /* 列印是分頁的紙張，sticky 與捲動提示都沒有意義 */
 @media print {
-    .lf-table-wrap--scrollable { -webkit-mask-image: none; mask-image: none; }
+    /* 選擇器要和上面加遮罩的那條一樣，否則權重較低、蓋不過去 */
+    .lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action):not(:has(.dropdown-menu.show)) { -webkit-mask-image: none; mask-image: none; }
     .lf-table-wrap--sticky-action > table > :where(thead, tbody) > :where(tr:not(.lf-row-detail)) > :where(th, td):last-child { position: static; box-shadow: none; }
 }
 
@@ -1686,6 +1788,18 @@ a.lf-badge:hover { text-decoration: underline; }
 .lf-fade-in,
 .lf-enter:not(:has(> .lf-loading)) { animation: lf-fade-in var(--lf-motion-mid) var(--lf-ease-enter); }
 
+/* 重查中留著的舊內容：很快就回來的請求不閃一下，等久了才淡化。
+   用 animation 加延遲：減少動態的全站規則會關掉 transition，延遲跟著失效。
+   排在淡入之後並多寫 .lf-enter：上一次淡入的類別還在時，仍以這一條為準 */
+@media screen {
+    .lf-refreshing,
+    .lf-refreshing.lf-enter { animation: lf-refresh-dim var(--lf-motion-fast) linear var(--lf-motion-wait) forwards; }
+}
+
+@keyframes lf-refresh-dim {
+    to { opacity: .55; }
+}
+
 
 @keyframes lf-skeleton-shimmer {
     0% { background-position: 100% 50%; }
@@ -1713,7 +1827,9 @@ a.lf-badge:hover { text-decoration: underline; }
 .lf-minw-md { min-width: 11.25rem; }
 .lf-minw-lg { min-width: 12.5rem; }
 .lf-minw-xl { min-width: 15rem; }
-.lf-minw-xxl { min-width: 16.25rem; }
+/* 只有工具列欄位能跟著容器縮：表格儲存格的 min-width 帶百分比時瀏覽器不套用，欄寬下限等於沒有 */
+.lf-toolbar__field.lf-minw-xl { min-width: min(15rem, 100%); }
+.lf-minw-xxl { min-width: min(16.25rem, 100%); }
 
 /* 最大寬度（.lf-input-narrow 為 7.5rem 的數字輸入） */
 .lf-maxw-sm { max-width: 12rem; }
@@ -1756,12 +1872,9 @@ summary > .form-check-input,
     column-gap: .75rem;
 }
 
-/* 提示框（淡底色＋語意文字色） */
-.lf-callout-warning {
-    background-color: var(--lf-warning-soft);
-    color: var(--lf-warning-text);
-    box-shadow: inset 0 0 0 1px var(--lf-warning-line);
-}
+/* 匯入精靈換步驟時頁尾不動：「下一步」換成「完成匯入」不改寬，提示清掉時那一格不塌 */
+#wizard-primary { min-width: 7em; }
+#wizard-hint { min-height: 1.5em; }
 
 /* 表格內的技術值（lf-text-data：時間、IP、規則代號、連線位址）整段不斷行（DESIGN-SYSTEM §8.1）：
    窄欄會在連字號與空白處把「2026-11-12 09:52」拆成三行；欄寬讓給技術值，折行留給成段文字欄。
@@ -1906,6 +2019,8 @@ summary > .form-check-input,
     justify-content: center;
     white-space: normal;
     text-align: center;
+    /* 左右內距收窄：最小格寬要放得下四個字的短標籤 */
+    padding-inline: .55rem;
 }
 
 .lf-form-actions {
@@ -1935,37 +2050,82 @@ summary > .form-check-input,
     .lf-reveal,
     .lf-reveal > td > * {
         interpolate-size: allow-keywords;
-        transition-property: opacity, height, padding-block, margin-block, display, overflow;
+        transition-property: opacity, height, padding-block, margin-block, display, overflow, border-block-width, min-height;
         transition-duration: var(--lf-motion-mid);
         /* overflow 只有裁與不裁，照一般緩動會在途中翻轉：展開到底才放開、收合一開始就裁，內容不會疊到下面的文字 */
-        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), step-end;
+        transition-timing-function: var(--lf-ease-enter), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-end, var(--lf-ease-move), var(--lf-ease-move);
         transition-behavior: allow-discrete;
     }
 
     .lf-reveal.d-none,
     .lf-reveal.d-none > td > * {
         height: 0;
+        /* 表單欄位自帶最小高度，不歸零的話直接展開欄位時第一格就有整個高度 */
+        min-height: 0 !important;
         padding-block: 0 !important;
         margin-block: 0 !important;
+        border-block-width: 0 !important;
         overflow: clip;
         opacity: 0;
         /* 內容淡出比出現快；佔的位置（高度與間距）進出同一個時間、同一條曲線——
            同一處一塊收起、一塊出現時兩邊的變化剛好互補，版面不會先被撐開或先縮一下再到位 */
-        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
-        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), var(--lf-ease-enter), step-start;
+        transition-duration: var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid), var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), var(--lf-ease-move), step-start, var(--lf-ease-move), var(--lf-ease-move);
     }
 
     @starting-style {
         .lf-reveal:not(.d-none),
         .lf-reveal:not(.d-none) > td > * {
             height: 0;
-            padding-block: 0;
-            margin-block: 0;
+            min-height: 0 !important;
+            /* 要壓過 .mb-3 這類 !important 的間距工具類別，否則第一格就帶著完整的間距 */
+            padding-block: 0 !important;
+            margin-block: 0 !important;
+            border-block-width: 0 !important;
             overflow: clip;
             opacity: 0;
         }
     }
+
+    /* 內容遠高於看得到的範圍（motion.js 量出上限）：只過渡到上限，做完拿掉類別換成完整高度 */
+    .lf-reveal.lf-reveal--capped:not(.d-none),
+    .lf-reveal.lf-reveal--capped:not(.d-none) > td > * {
+        height: var(--lf-reveal-cap);
+        overflow: clip;
+    }
+
+    @starting-style {
+        .lf-reveal.lf-reveal--capped:not(.d-none),
+        .lf-reveal.lf-reveal--capped:not(.d-none) > td > * {
+            height: 0;
+        }
+    }
+
+    .lf-reveal-hold,
+    .lf-reveal-hold > td > * {
+        transition: none !important;
+    }
+
+    /* swap 的外框：子元素的外距留在框內，高度過程的頭尾才和平常一樣高 */
+    .lf-swap { display: flow-root; }
+
+    /* 展開後內容才到：高度由舊的平順長到新的 */
+    .lf-resize { animation: lf-resize var(--lf-motion-mid) var(--lf-ease-move); }
+
+    @keyframes lf-resize {
+        from { height: var(--lf-resize-from); overflow: clip; }
+        to { height: var(--lf-resize-to); overflow: clip; }
+    }
 }
+
+/* 交辦單展開的成員面板：回覆後就地重畫時，成員清單查回來之前撐住原本的高度（handler-detail.js 量出） */
+.handler-wo-member-panel { min-height: var(--lf-held-height, 0); }
+
+/* 勾選框是浮動的：收合途中高度變成 0 又裁切時，浮動會跑出來推擠下面的欄位，所以讓每個選項自己包住它 */
+.form-check:not(.form-check-inline) { display: flow-root; }
+/* 會展開的區塊要包住子元素的外距：裡面是 .row 時負外距會穿出去，展開的第一格整段往上跳。
+   權重只到標籤選擇器，讓 .d-flex 與各元件自己的 display 照舊生效 */
+div:where(.lf-disclosure-target) { display: flow-root; }
 
 /* 原生 <details>：瀏覽器自己管狀態，只補過程。焦點在標題上才是使用者按的，
    由資料或記住的偏好展開的一步到位。減少動態的通則（base.css）選不到 ::details-content，所以在這裡就不給過渡 */
@@ -1981,15 +2141,85 @@ summary > .form-check-input,
     }
 
     details:where(:has(> summary:focus))::details-content {
-        transition: height var(--lf-motion-mid) var(--lf-ease-enter), opacity var(--lf-motion-mid) var(--lf-ease-enter),
+        transition: height var(--lf-motion-mid) var(--lf-ease-move), opacity var(--lf-motion-mid) var(--lf-ease-enter),
             content-visibility var(--lf-motion-mid) allow-discrete, overflow var(--lf-motion-mid) step-end allow-discrete;
     }
 
     details:where(:not([open]):has(> summary:focus))::details-content {
-        transition-duration: var(--lf-motion-exit);
-        transition-timing-function: var(--lf-ease-exit), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
+        transition-duration: var(--lf-motion-mid), var(--lf-motion-exit), var(--lf-motion-mid), var(--lf-motion-mid);
+        transition-timing-function: var(--lf-ease-move), var(--lf-ease-exit), var(--lf-ease-exit), step-start;
     }
 }
 
 /* 關閉前詢問期間只留詢問那一列（modal-guard.js）；頁面自己的頁尾不動，結束後原樣出現 */
 .lf-modal-asking .modal-footer:not(.lf-modal-guard) { display: none !important; }
+
+/* ── 疊在同一格（docs/DESIGN-SYSTEM.md §8.4）────────────────────────────────
+   幾塊內容輪流出現時放在同一格，高度取最高的那一塊，換哪一塊下面都不動。
+   看不到的那幾塊仍佔位置，但 Tab 走不到、報讀也讀不到（visibility）。 */
+.lf-stack { display: grid; }
+.lf-stack > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.lf-stack > .d-none { display: block !important; visibility: hidden; }
+.lf-stack > .lf-selection-bar.d-none { display: flex !important; }
+
+/* ── 清單標題列上的選取列 ────────────────────────────────────────────────── */
+.lf-list-frame { container: lf-list / inline-size; }
+.lf-selection-row { display: flex; flex: 1 1 20rem; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--lf-space-2); }
+.lf-selection-slot { flex: 1 1 20rem; align-items: center; justify-items: end; min-height: var(--lf-control-height-sm); }
+.lf-selection-slot > * { align-self: center; margin: 0; }
+.lf-selection-slot--start { justify-items: start; }
+.lf-selection-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--lf-space-2); }
+.lf-selection-menu { display: none; }
+
+/* 清單自己的寬度放不下一排批次動作時收進選單（元件寬度，不是視窗中斷點） */
+@container lf-list (width < 56rem) {
+    .lf-selection-bar [data-batch] { display: none; }
+    .lf-selection-menu { display: block; }
+}
+
+/* ── 回覆交辦單視窗 ─────────────────────────────────────────────────────── */
+/* 主要按鈕的文字跟著結論變，固定最小寬度才不會推開旁邊的「關閉」 */
+.lf-reply-submit { min-width: min(13em, 100%); }
+
+/* 還不能送出的原因：獨佔頁尾第一行，靠近送出鈕 */
+.modal-footer > .lf-hint-slot { flex: 0 0 100%; order: -1; }
+.modal-footer > .lf-hint-slot > .lf-hint { justify-content: flex-end; }
+
+/* 只回覆部分主機的清單自己捲：幾十台不限高的話，要捲過上千像素才看得到結論 */
+.lf-pick-scroll { max-height: 40vh; overflow: auto; }
+
+@media (max-width: 575.98px) {
+    .modal-footer:has(.lf-reply-submit) { flex-direction: column-reverse; align-items: stretch; }
+    .modal-footer > .lf-hint-slot { flex-basis: auto; order: 1; }
+    .modal-footer > .lf-hint-slot > .lf-hint { justify-content: flex-start; }
+}
+
+/* ── 手機與大字級：放不下就換行 ──────────────────────────────────────────
+   放寬最小寬度用 :where() 不加特異度，欄位自己的 lf-minw-* 照樣有效；說明鈕要維持 24px，不在其中。 */
+@media (max-width: 991.98px) {
+    .lf-card__header,
+    #handler-wo-filters > *,
+    .lf-main .btn-group,
+    .modal .btn-group {
+        flex-wrap: wrap;
+        max-width: 100%;
+    }
+
+    .lf-main .btn-group > .btn,
+    .modal .btn-group > .btn {
+        white-space: nowrap;
+    }
+
+    .lf-main .form-select {
+        max-width: 100%;
+    }
+
+    :where(.lf-toolbar__row, .lf-card__header, #handler-wo-filters) > :where(:not(.lf-help)) {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    #handler-wo-reply {
+        white-space: normal;
+    }
+}

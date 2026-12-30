@@ -218,6 +218,19 @@ const cases = {
         assert.equal(find(remindersContainer, n => n.tagName === 'LI').length, 1);
     },
 
+    // 批次改派套用後：勾選清掉、負載看板作廢、提醒區與進行中清單一起重載
+    async bulkReassignAppliedReloadsReminders() {
+        const block = /^const bulkPanel = createBulkReassignPanel\(\{[\s\S]*?^\}\);/m.exec(source)[0];
+        const log = [];
+        let options;
+        new Function('createBulkReassignPanel', 'bulkPanelContainer', 'selection', 'loadedTabs', 'loadReminders', 'guardLoad', 'activeListContainer', 'activePagerContainer', 'loadActive', 'log',
+            `let remindersReady = null;\n${block}`)(
+            o => { options = o; }, null, { selected: new Map(), clear: () => log.push('clear') }, { delete: name => log.push(`stale:${name}`) },
+            async () => log.push('reminders'), async () => log.push('active'), null, null, null, log);
+        options.onApplied();
+        assert.deepEqual(log, ['clear', 'stale:load', 'reminders', 'active']);
+    },
+
     async loadFailureLeavesAreaEmpty() {
         const { loadReminders, remindersContainer } = env({ fail: true });
         await loadReminders();

@@ -162,12 +162,12 @@ public class HostStoreContractTests : IDisposable
     }
 
     [Fact]
-    public void SetGroups_與SetOwners_各自獨立不互相影響()
+    public void SetGroupsBatch_與SetOwners_各自獨立不互相影響()
     {
         var store = CreateStore();
         var host = store.Upsert(new WebHost { HostName = "SRV-01" });
 
-        store.SetGroups(host.HostId, new long[] { 1, 2 });
+        store.SetGroupsBatch(new[] { host.HostId }, new long[] { 1, 2 }, replace: true);
         store.SetOwners(host.HostId, new long[] { 5 });
 
         var after = store.Get(host.HostId)!;
@@ -372,5 +372,24 @@ public class HostStoreContractTests : IDisposable
         Assert.Null(after.MergedInto);
         Assert.True(after.Active);
         Assert.Equal("舊的描述", after.RoleDesc);
+    }
+
+    [Fact]
+    public void SaveByName_回傳寫入前快照_build擲例外就什麼都不寫()
+    {
+        var store = CreateStore();
+        var hosts = (IHostStore)store;
+
+        var created = hosts.SaveByName("SRV-01", (_, _) => new WebHost { HostName = "SRV-01", RoleDesc = "原" });
+        Assert.Null(created.Before);
+        Assert.True(created.After.HostId > 0);
+
+        var updated = hosts.SaveByName("srv-01", (existing, all) => new WebHost { HostName = existing!.HostName, RoleDesc = "新" });
+        Assert.Equal("原", updated.Before!.RoleDesc);
+        Assert.Equal("新", store.Get(created.After.HostId)!.RoleDesc);
+
+        Assert.Throws<InvalidOperationException>(() => hosts.SaveByName("SRV-01", (_, _) => throw new InvalidOperationException("擋下")));
+        Assert.Throws<InvalidOperationException>(() => hosts.SaveByName("SRV-02", (_, _) => throw new InvalidOperationException("擋下")));
+        Assert.Equal("新", Assert.Single(store.GetAll()).RoleDesc);
     }
 }

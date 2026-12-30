@@ -159,18 +159,17 @@ const cases = {
 
     groupFilterCountsInMoreFilters() {
         for (const [ids, label, expanded] of [[['3', '4'], '更多條件 1', 'true'], [[], '更多條件', 'false']]) {
-            const parent = document.createElement('div');
+            const actions = document.createElement('div');
             const more = document.createElement('div');
             more.id = 'filter-more';
-            parent.appendChild(more);
             const input = () => Object.assign(document.createElement('input'), { value: '' });
-            const nodes = { 'filter-more': more, 'filter-event-id': input(), 'filter-source': input() };
+            const nodes = { 'filter-more': more, 'filter-actions': actions, 'filter-event-id': input(), 'filter-source': input() };
             const { setupMoreFilters } = load(['function setupMoreFilters'], {
                 document: { getElementById: id => nodes[id] }, filterDisclosure: elements.filterDisclosure,
                 activeGroupIds: new Set(ids)
             }, ['setupMoreFilters']);
             const refresh = setupMoreFilters();
-            const button = parent.children[0];
+            const button = actions.children[0];
             assert.equal(button.textContent, label);
             assert.equal(button.getAttribute('aria-expanded'), expanded);
             assert.equal(typeof refresh, 'function');
@@ -179,7 +178,11 @@ const cases = {
         const view = read('Views', 'Pages', 'Records.cshtml');
         const more = view.indexOf('id="filter-more"');
         const group = view.indexOf('id="filter-group-row"');
-        assert.ok(more > 0 && group > more && group < view.indexOf('type="submit"'));
+        const form = view.slice(view.indexOf('id="filter-form"'), view.indexOf('</form>'));
+        // 畫面順序與 Tab 順序一致：按鈕那一組在前，展開的欄位在它下面、仍在表單裡
+        assert.ok(more > 0 && group > more);
+        assert.ok(form.indexOf('type="submit"') > 0 && form.indexOf('type="submit"') < form.indexOf('id="filter-more"'));
+        assert.ok(form.includes('id="filter-group-row"'));
     }
 };
 

@@ -3,24 +3,41 @@
 }
 
 <div class="lf-toolbar lf-no-print">
-    <form id="filter-form" class="lf-toolbar__row">
-        <div class="lf-toolbar__field position-relative lf-minw-xl">
-            <label for="filter-host-search" class="form-label lf-text-label mb-1">主機</label>
-            <input type="text" class="form-control form-control-sm" id="filter-host-search"
-                   placeholder="輸入主機名稱搜尋…" autocomplete="off" />
-            <div id="filter-host-suggestions" class="dropdown-menu p-0 lf-scroll-lg"></div>
-            <div id="filter-host-chips" class="d-flex flex-wrap gap-1 mt-1"></div>
+    <form id="filter-form" class="lf-toolbar__form">
+        <div class="lf-toolbar__row">
+            <div class="lf-toolbar__field position-relative lf-minw-xl">
+                <label for="filter-host-search" class="form-label lf-text-label mb-1">主機</label>
+                <input type="text" class="form-control form-control-sm" id="filter-host-search"
+                       placeholder="輸入主機名稱搜尋…" autocomplete="off" />
+                <div id="filter-host-suggestions" class="dropdown-menu p-0 lf-scroll-lg"></div>
+                <div id="filter-host-chips" class="d-flex flex-wrap gap-1 mt-1"></div>
+            </div>
+            <div class="lf-toolbar__field lf-minw-sm">
+                <label for="filter-from" class="form-label lf-text-label mb-1">起始日期</label>
+                <input type="date" class="form-control form-control-sm" id="filter-from" />
+            </div>
+            <div class="lf-toolbar__field lf-minw-sm">
+                <label for="filter-to" class="form-label lf-text-label mb-1">結束日期</label>
+                <input type="date" class="form-control form-control-sm" id="filter-to" />
+            </div>
+            <div class="align-self-end">
+                <div class="btn-group btn-group-sm">
+                    <button type="button" class="btn btn-outline-secondary" data-range="1">昨日</button>
+                    <button type="button" class="btn btn-outline-secondary" data-range="7">近 7 天</button>
+                    <button type="button" class="btn btn-outline-secondary" data-range="30">近 30 天</button>
+                    <button type="button" class="btn btn-outline-secondary" data-range="90">近 90 天</button>
+                </div>
+            </div>
+
+            @* 三顆一組靠右：「更多條件」由 records.js 加在最後，展開的欄位緊接在下面，Tab 一次就到 *@
+            <div class="lf-toolbar__actions" id="filter-actions">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-reset">清除條件</button>
+                <button type="submit" class="btn btn-sm btn-primary">套用</button>
+            </div>
         </div>
-        <div class="lf-toolbar__field lf-minw-sm">
-            <label for="filter-from" class="form-label lf-text-label mb-1">起始日期</label>
-            <input type="date" class="form-control form-control-sm" id="filter-from" />
-        </div>
-        <div class="lf-toolbar__field lf-minw-sm">
-            <label for="filter-to" class="form-label lf-text-label mb-1">結束日期</label>
-            <input type="date" class="form-control form-control-sm" id="filter-to" />
-        </div>
+
         @* 次要條件：records.js 以 filterDisclosure 收合，按鈕標籤帶已套用數 *@
-        <div class="d-flex flex-wrap align-items-center gap-3" id="filter-more">
+        <div class="d-flex flex-wrap align-items-start gap-3 pt-3" id="filter-more">
             <div class="lf-toolbar__field lf-minw-xs">
                 <label for="filter-event-id" class="form-label lf-text-label mb-1">Event ID</label>
                 <input type="number" class="form-control form-control-sm" id="filter-event-id" />
@@ -29,24 +46,9 @@
                 <label for="filter-source" class="form-label lf-text-label mb-1">來源</label>
                 <input type="text" class="form-control form-control-sm" id="filter-source" placeholder="如 disk" autocomplete="off" />
             </div>
-            <div class="lf-toolbar__group w-100" id="filter-group-row">
+            <div class="lf-toolbar__group" id="filter-group-row">
                 <span class="lf-toolbar__group-label">主機群組</span>
                 <div class="lf-toolbar__chips" id="filter-group-chips"></div>
-            </div>
-        </div>
-        <div class="d-flex gap-2 align-self-end">
-            <button type="submit" class="btn btn-sm btn-primary">套用</button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-reset">清除條件</button>
-        </div>
-
-        <div class="lf-toolbar__spacer"></div>
-
-        <div class="align-self-end">
-            <div class="btn-group btn-group-sm">
-                <button type="button" class="btn btn-outline-secondary" data-range="1">昨日</button>
-                <button type="button" class="btn btn-outline-secondary" data-range="7">近 7 天</button>
-                <button type="button" class="btn btn-outline-secondary" data-range="30">近 30 天</button>
-                <button type="button" class="btn btn-outline-secondary" data-range="90">近 90 天</button>
             </div>
         </div>
     </form>
@@ -60,7 +62,6 @@
                 <button type="button" class="lf-chip" data-risk="低">低</button>
             </div>
         </div>
-        <div class="lf-toolbar__divider"></div>
         <div class="lf-toolbar__group">
             <span class="lf-toolbar__group-label">風險類型</span>
             <div class="lf-toolbar__chips" id="filter-category-chips">
@@ -74,7 +75,6 @@
                 <button type="button" class="lf-chip" data-category="Other">其他</button>
             </div>
         </div>
-        <div class="lf-toolbar__divider"></div>
         <div class="lf-toolbar__group">
             <span class="lf-toolbar__group-label">處理狀態</span>
             <div class="lf-toolbar__chips" id="filter-status-chips">

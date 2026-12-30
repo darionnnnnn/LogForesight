@@ -98,7 +98,7 @@ public sealed class IssueHideSummaryService
         // 3. 抑制：生效中的規則型與簽章型
         var active = _suppressions.LoadAll()
             .Where(s => (s.TargetType == SuppressionTargetTypes.Rule || s.TargetType == SuppressionTargetTypes.Signature)
-                        && (s.ExpiresAt == null || s.ExpiresAt.Value > now))
+                        && !s.IsExpiredAt(now))
             .ToList();
         var ruleSuppressions = active.Where(s => s.TargetType == SuppressionTargetTypes.Rule)
             .GroupBy(s => s.RuleId, StringComparer.OrdinalIgnoreCase)

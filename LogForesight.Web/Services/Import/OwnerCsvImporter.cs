@@ -1,3 +1,4 @@
+using LogForesight.Core.Persistence;
 using LogForesight.Web.Auth;
 
 namespace LogForesight.Web.Services.Import;
@@ -136,13 +137,20 @@ public class OwnerCsvImporter : ICsvImporter
         foreach (var account in plan.NewUsers)
         {
             if (_users.FindByAccount(account) != null) continue;
-            _users.Upsert(new WebUser
+            try
             {
-                Account = account,
-                DisplayName = account,
-                Active = true,
-                GroupIds = new List<long>()
-            });
+                // 版本給 null：查詢之後別人剛建立的同名帳號就沿用，不覆寫它
+                _users.SaveIfUnchanged(new WebUser
+                {
+                    Account = account,
+                    DisplayName = account,
+                    Active = true
+                }, expectedVersion: null, groupIds: null);
+            }
+            catch (ConcurrentUpdateException)
+            {
+                continue;
+            }
             result.CreatedUsers.Add(account);
         }
 

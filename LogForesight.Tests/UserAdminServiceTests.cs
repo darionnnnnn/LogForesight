@@ -655,4 +655,29 @@ public class UserAdminServiceTests
         Assert.Equal("找不到這個使用者，可能已被刪除。", ex.Message);
         Assert.DoesNotContain(_audit.Entries, e => e.Action == AuditActions.UserDispatchPaused);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 批次新增撞到別人剛建立的帳號_照覆蓋選項處理_其他筆照常(bool overwrite)
+    {
+        var mine = _groups.Upsert(new UserGroup { GroupName = "甲", Role = UserRole.User, Active = true }).GroupId;
+        var theirs = _groups.Upsert(new UserGroup { GroupName = "乙", Role = UserRole.User, Active = true }).GroupId;
+        _users.AfterMissedLookup = () => _users.Upsert(new WebUser
+        {
+            Account = "D\\u1", DisplayName = "先到", Email = "a@x.com", Active = true, GroupIds = new() { theirs }
+        });
+
+        var result = Create().BatchCreateUsers(new BatchCreateUsersRequest
+        {
+            Accounts = new() { "D\\u1", "D\\u2" }, GroupIds = new() { mine }, OverwriteExisting = overwrite
+        });
+
+        var user = _users.FindByAccount("D\\u1")!;
+        Assert.Equal(("先到", "a@x.com"), (user.DisplayName, user.Email));
+        Assert.Equal(overwrite ? new[] { mine } : new[] { theirs }, user.GroupIds);
+        Assert.Equal(new[] { "D\\u2" }, result.Created);
+        Assert.Equal(overwrite ? new[] { "D\\u1" } : Array.Empty<string>(), result.Overwritten);
+        Assert.Equal(overwrite ? Array.Empty<string>() : new[] { "D\\u1" }, result.Skipped);
+    }
 }

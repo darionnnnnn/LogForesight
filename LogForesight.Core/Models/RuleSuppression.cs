@@ -126,6 +126,12 @@ public class RuleSuppression
     /// <summary>null = 永久抑制；有值時到期後自動失效（見 docs/RULES-SPEC.md 陷阱 4 的「暫時關掉不能變永久盲區」）</summary>
     public DateTime? ExpiresAt { get; set; }
 
+    /// <summary>到期判定：<see cref="ExpiresAt"/> 是失效的那一刻。抑制判定與畫面的「已到期」共用。</summary>
+    public bool IsExpiredAt(DateTime now) => ExpiresAt != null && ExpiresAt.Value <= now;
+
+    /// <summary>最後一個仍有效的日子（沒有期限為 null）。給人看的期限一律用它，不直接印 <see cref="ExpiresAt"/>。</summary>
+    public DateTime? LastValidDay() => ExpiresAt?.AddTicks(-1).Date;
+
     /// <summary>為未來「同規則同範圍下，只關閉部分比對範圍」的抑制粒度卡位，此版本必須為 null。</summary>
     public string? MatchFilter { get; set; }
 

@@ -60,6 +60,7 @@ function load({ pages, previewResult = null, failPages = new Set(), delays = {} 
         renderTable: () => { }, renderLoading: () => { }, renderEmpty: () => { }, toast: () => { },
         renderError: (container, opts) => spy.errors.push(opts),
         clearModalGuard: () => { spy.guardCleared++; },
+        holdOpening: () => Object.assign(() => true, { done() { } }), reportSaveFailure: () => { },
         createSeqGuard: () => { let latest = 0; return { next: () => ++latest, isCurrent: seq => seq === latest }; },
         confirmAction: async () => { spy.confirms++; return true; },
         withBusy: () => () => { },
@@ -68,7 +69,7 @@ function load({ pages, previewResult = null, failPages = new Set(), delays = {} 
         renderPagination: (container, opts) => spy.pagers.set(container, opts),
         formatNumber: n => String(n),
         statusBadge: (text) => { const n = dom.newElement('span'); n.textContent = text; return n; },
-        reveal: motion.reveal,
+        reveal: motion.reveal, swap: motion.swap,
         compareText: (a, b) => String(a).localeCompare(String(b)),
         roleText: (cls, text) => { const n = dom.newElement('span'); n.textContent = text; return n; },
         statusNote: (type, text) => { const n = dom.newElement('div'); n.textContent = text; return n; }

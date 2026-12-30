@@ -227,7 +227,7 @@ public class PrtgRunsCardAndProbeTests : IDisposable
         snapshotService.Reset();
         service.SaveHost(new SaveHostRequest
         {
-            HostName = "SRV-IP-1",
+            HostName = "SRV-IP-1", Version = Ver("SRV-IP-1"),
             IpAddress = "192.168.1.100",
             RoleDesc = "全新角色描述",
             Active = true,
@@ -240,7 +240,7 @@ public class PrtgRunsCardAndProbeTests : IDisposable
         snapshotService.Reset();
         service.SaveHost(new SaveHostRequest
         {
-            HostName = "SRV-IP-1",
+            HostName = "SRV-IP-1", Version = Ver("SRV-IP-1"),
             IpAddress = "192.168.1.101",
             Active = true,
             Os = "windows",
@@ -272,7 +272,7 @@ public class PrtgRunsCardAndProbeTests : IDisposable
         snapshotService.Reset();
         service.SaveHost(new SaveHostRequest
         {
-            HostName = "SRV-INACTIVE",
+            HostName = "SRV-INACTIVE", Version = Ver("SRV-INACTIVE"),
             IpAddress = null,
             Active = true,
             Os = "windows",
@@ -379,4 +379,6 @@ public class PrtgRunsCardAndProbeTests : IDisposable
         var js = RepoFile("LogForesight.Web", "wwwroot", "js", "core", "prtg-scope-labels.js");
         Assert.Contains("已啟用（憑證無法解密）", js);
     }
+
+    private string Ver(string hostName) => LogForesight.Core.Persistence.HostVersion.Of(_hosts.FindByName(hostName)!);
 }

@@ -14,6 +14,11 @@ const buttonsOf = node => { const found = []; const walk = n => { if (n.tagName 
 /** 找資料的回答，補齊後端 AiFindDto 的欄位 */
 const found = find => ({ text: '', find: { page: 'records', query: null, applied: [], notes: [], choiceLabel: null, choiceNote: null, choices: [], ...find } });
 
+/** 使用者打字 */
+const type = (page, value) => { page.input.value = value; page.input.fire('input'); };
+/** 替身沒有版面：有內容量到 90、空的量到 30 */
+const fakeHeight = page => Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get() { return this.value ? 90 : 30; } });
+
 /** 問一題並立刻得到回答 */
 async function askAndAnswer(page, text, answer = { text: `回答：${text}` }) {
     const question = await page.ask(text);
@@ -856,13 +861,13 @@ const cases = {
         const page = await openPage();
         page.open();
         for (let n = 1; n <= 10; n++) await askAndAnswer(page, `第 ${n} 題`);
-        assert.equal(page.turns, '10/10');
+        assert.equal(page.turns, '已問 10／10 題');
         await page.ask('第 11 題');
         assert.equal(server.questions.length, 10, '不送出');
         assert.equal(page.input.value, '第 11 題', '打好的字還在');
         assert(page.dom.toasts.some(t => textOf(t).includes('10 輪上限')));
         page.clear.click();
-        assert.equal(page.turns, '0/10');
+        assert.equal(page.turns, '已問 0／10 題');
         await page.ask('重新開始');
         assert.equal(server.questions.length, 11);
     },
@@ -915,6 +920,46 @@ const cases = {
         assert(textOf(page.messages).includes('已還原'));
         assert.equal(page.messageButton('還原'), null);
         assert.equal((await page.ask('昨天的')).body.messages.length, 1, '一句話就是完整條件，不帶前一句');
+    },
+
+    // 放大的面板蓋住右側：條件帶進這一頁後縮回預設大小，結果才看得到
+    async findAppliedHereShrinksWidePanel() {
+        const query = { value: 'view=issues' };
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { query.value = q; } }) });
+        page.open();
+        page.button('放大').click();
+        page.tab('找資料');
+        await askAndAnswer(page, '找磁碟問題', found({ query: 'view=issues&keyword=disk' }));
+        assert.equal(page.root.classList.contains('is-wide'), false, '帶入後要縮回');
+
+        page.button('放大').click();
+        await advance(500);   // 剛出現的「還原」不接連點的第二下
+        page.messageButton('還原').click();
+        assert.equal(page.root.classList.contains('is-wide'), false, '還原也是換掉這一頁的結果');
+    },
+
+    async narrowWindowApplyKeepsWidePreference() {
+        const query = { value: 'view=issues' };
+        const page = await openPage({ register: recordsPage(query, { applyQuery: q => { query.value = q; } }) });
+        page.open();
+        page.button('放大').click();
+        page.tab('找資料');
+        // 視窗縮到 992px 以下：看起來本來就是一般大小，記住的選擇不清掉
+        window.matchMedia('(min-width: 992px)').matches = false;
+        await askAndAnswer(page, '找磁碟問題', found({ query: 'view=issues&keyword=disk' }));
+        assert.equal(page.root.classList.contains('is-wide'), true);
+    },
+
+    async fontScaleChangeResizesInput() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        type(page, '很長的一句話');
+        const height = () => page.input.style['--lf-ai-input-height'];
+        assert.equal(height(), '90px');
+        Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get: () => 140 });
+        window.dispatchEvent({ type: 'lf:font-scale' });
+        assert.equal(height(), '140px');
     },
 
     async findOptionsAskFirst() {
@@ -1093,6 +1138,197 @@ const cases = {
         await askAndAnswer(page, '天氣如何', found({ notes: ['看不出要找什麼'] }));
         assert(textOf(page.messages).includes('看不出要找什麼'));
         assert.equal(page.links().length, 0);
+    },
+
+    // ── 放大 ─────────────────────────────────────────────────────────────
+
+    async wideSurvivesNavigationAndCloseBringsIconBack() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.button('放大').click();
+        assert(page.root.classList.contains('is-wide'));
+        assert.equal(page.button('放大'), null, '按了變「縮小」');
+        const next = await openPage({ register: recordsPage() });
+        assert(next.root.classList.contains('is-wide'), '換頁保留');
+        assert(next.button('縮小'));
+        next.byClass('lf-ai__close').click();
+        assert.equal(next.isOpen, false, '藏圓形圖示的樣式要 is-wide 加 is-open，收起後圖示就回來');
+        next.toggle.click();
+        assert.equal(next.isOpen, true, '按圖示打得開');
+        next.button('縮小').click();
+        assert.equal(next.root.classList.contains('is-wide'), false);
+    },
+
+    async linkLeavingPageShrinks() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapters: [{ id: '05-handling', title: '處理' }] });
+        page.button('放大').click();
+        page.links()[0].click();
+        assert.equal(page.root.classList.contains('is-wide'), false, '點連結離開時縮回');
+        const next = await openPage({ register: recordsPage() });
+        assert.equal(next.root.classList.contains('is-wide'), false, '下一頁是預設大小');
+    },
+
+    async keyboardFocusUnderWidePanelShrinks() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        page.button('放大').click();
+        page.panel.getBoundingClientRect = () => ({ left: 600, width: 700 });
+        const link = left => Object.assign(document.createElement('a'), { getBoundingClientRect: () => ({ left, width: 80 }) });
+        const wide = () => page.root.classList.contains('is-wide');
+
+        page.fireDocument('focusin', link(100));
+        assert(wide(), '沒被蓋住的不受影響');
+        page.fireDocument('pointerdown');
+        page.fireDocument('focusin', link(900));
+        assert(wide(), '滑鼠點出來的焦點不算');
+        page.fireDocument('keydown');
+        const container = link(900);
+        container.setAttribute('tabindex', '-1');
+        page.fireDocument('focusin', container);
+        assert(wide(), '程式聚焦用的容器不算');
+        page.fireDocument('focusin', link(900));
+        assert.equal(wide(), false, '鍵盤走到面板底下就縮回');
+    },
+
+    // 頁面要知道放大的面板蓋到哪裡、也要能把它收起來；面板寬窄開合一變就通知
+    async pageCanAskWhereWidePanelCoversAndCloseIt() {
+        let changes = 0;
+        const page = await openPage({ register: { ...recordsPage(), onCoverChange: () => { changes++; } } });
+        page.open();
+        document.documentElement = { clientWidth: 1440 };
+        page.panel.offsetWidth = 768;
+        assert.equal(page.handle.coveredFrom(), null, '一般大小不算蓋住');
+        let before = changes;
+        page.button('放大').click();
+        assert(changes > before, '放大時通知');
+        assert.equal(page.handle.coveredFrom(), 672);
+        before = changes;
+        page.handle.close();
+        assert(changes > before, '收起時通知');
+        assert.equal(page.root.classList.contains('is-open'), false);
+        assert.equal(page.root.classList.contains('is-wide'), true, '寬窄是使用者選的，收起不改');
+        assert.equal(page.handle.coveredFrom(), null);
+    },
+
+    // 「上一頁」原樣放回舊頁：大小照後一頁最後的選擇，按鈕的字要跟著換
+    async backButtonShowsCurrentSize() {
+        const first = await openPage({ register: recordsPage() });
+        first.open();
+        for (const [press, wide, label] of [['放大', true, '縮小'], ['縮小', false, '放大']]) {
+            const second = await openPage({ register: recordsPage() });
+            second.button(press).click();
+            await first.back();
+            assert.equal(first.root.classList.contains('is-wide'), wide, `後一頁按了「${press}」`);
+            assert(first.button(label), `後一頁按了「${press}」，回來的按鈕要寫「${label}」`);
+        }
+    },
+
+    async linkOpenedElsewhereKeepsPanel() {
+        for (const narrow of [false, true]) {
+            const page = await openPage({ narrow, userId: narrow ? 8 : 7, register: recordsPage() });
+            page.open();
+            await askAndAnswer(page, '怎麼轉派', { text: '這樣做', chapters: [{ id: '05-handling', title: '處理' }] });
+            if (!narrow) page.button('放大').click();
+            for (const key of ['ctrlKey', 'metaKey', 'shiftKey']) {
+                page.links()[0].fire('click', { [key]: true });
+                assert.equal(page.isOpen, true, `${key}：這一頁沒有離開，不收起`);
+                assert.equal(page.root.classList.contains('is-wide'), !narrow, `${key}：也不縮回`);
+            }
+        }
+    },
+
+    // ── 說明與輸入區 ─────────────────────────────────────────────────────
+
+    async eachTabExplainsItself() {
+        const page = await openPage({ register: recordsPage(undefined, { intro: '可以寫出主機名稱。' }) });
+        page.open();
+        const intro = () => textOf(page.byClass('lf-ai__intro'));
+        assert.equal(intro(), 'AI 會看這一頁現在顯示的資料來回答。可以寫出主機名稱。');
+        assert.equal(page.input.placeholder, '問這一頁的內容');
+        page.tab('問操作');
+        assert.equal(intro(), 'AI 會查操作說明書來回答，不看這一頁的資料。', '頁面補的那一句只接在「問這頁」');
+        assert.equal(page.input.placeholder, '問系統怎麼操作');
+        page.tab('找資料');
+        assert.equal(intro(), '用一句話說要找什麼，AI 會換成篩選條件，帶你到結果。');
+        assert.equal(page.input.placeholder, '描述要找的資料');
+
+        const plain = await openPage({ userId: 8, register: recordsPage() });
+        plain.open();
+        assert.equal(textOf(plain.byClass('lf-ai__intro')), 'AI 會看這一頁現在顯示的資料來回答。');
+    },
+
+    async blankInputCannotSend() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        assert.equal(page.send.disabled, true, '空白時停用');
+        type(page, '   \n ');
+        assert.equal(page.send.disabled, true, '只有空白字元也停用');
+        type(page, '甲');
+        assert.equal(page.send.disabled, false);
+    },
+
+    async inputHeightFollowsContentAndResetsAfterSend() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        const height = () => page.input.style['--lf-ai-input-height'];
+        type(page, '一\n二\n三');
+        assert.equal(height(), '90px', '打字會長高');
+        await page.ask('一\n二\n三');
+        assert.equal(height(), '30px', '送出後恢復一行');
+    },
+
+    async inputHeightFollowsWindowWidth() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        let lines = 90;
+        Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get: () => lines });
+        type(page, '很長的一句');
+        lines = 150;   // 視窗縮窄，同樣的字多折了幾行
+        page.resizeWindow();
+        assert.equal(page.input.style['--lf-ai-input-height'], '150px');
+    },
+
+    // 佔寬度的捲軸：高度還是一行時量，多行內容會因捲軸變窄而多折一行
+    async inputHeightIsMeasuredWithoutScrollbar() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        Object.defineProperty(page.input, 'scrollHeight', { configurable: true, get() { return this.classList.contains('is-measuring') ? 58 : 82; } });
+        type(page, '剛好兩行的字');
+        assert.equal(page.input.style['--lf-ai-input-height'], '58px');
+        assert.equal(page.input.classList.contains('is-measuring'), false, '量完要拿掉，超過上限才捲得動');
+    },
+
+    async failedQuestionPutBackCanBeSentAgain() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        const question = await page.ask('甲\n乙');
+        question.reject('壞了');
+        await tick();
+        assert.equal(page.input.value, '甲\n乙', '前提：問題放回輸入框');
+        assert.equal(page.send.disabled, false, '放回來的問題可以直接再送');
+        assert.equal(page.input.style['--lf-ai-input-height'], '90px', '高度跟著內容');
+    },
+
+    async clearingDisablesSend() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        fakeHeight(page);
+        type(page, '甲');
+        page.clear.click();
+        assert.equal(page.send.disabled, true);
+        assert.equal(page.input.style['--lf-ai-input-height'], '30px');
+    },
+
+    async waitingBlocksSendEvenWithText() {
+        const page = await openPage({ register: recordsPage() });
+        page.open();
+        await page.ask('甲');
+        type(page, '乙');
+        assert.equal(page.send.disabled, true);
     }
 };
 

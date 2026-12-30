@@ -440,15 +440,24 @@
     padding: var(--lf-space-2) var(--lf-space-3);
 }
 
-@media (max-width: 767.98px) {
+/* 頁首放不下才換行（大字級的平板寬度也會超出）：搜尋欄先縮，一般字級維持一排 */
+@media (max-width: 991.98px) {
     .lf-topbar {
         flex-wrap: wrap;
         gap: var(--lf-space-2);
     }
 
     .lf-host-search {
+        flex: 1 1 8rem;
+        max-width: 20rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .lf-host-search {
         order: 3;
         flex: 1 1 100%;
+        max-width: none;
         margin-inline: 0;
     }
 }
@@ -474,6 +483,9 @@
     border-width: 0 0 1px;
     border-radius: 0;
 }
+
+/* 告示那一列裡的連結不是句子中的字，點擊區同樣至少 24px */
+.lf-alert-line > a { display: inline-flex; align-items: center; min-height: 24px; }
 
 /* 初始設定提醒（layout.js）：面板色的一行＋品牌藍進度細條，不用 Bootstrap 的青色警示底；
    仍保留實心「繼續設定」當這一列的主要動作——未完成設定是需要處理的事 */
@@ -598,11 +610,9 @@
     .lf-wall #lf-top-alerts,
     .lf-wall #report-toolbar,
     .lf-wall #trend-toolbar,
-    .lf-wall #host-toolbar,
-    .lf-wall #issue-toolbar,
     .lf-wall #report-view-tabs,
-    .lf-wall #host-view-all,
-    .lf-wall #issue-view-all,
+    .lf-wall .lf-report-list__actions,
+    .lf-wall .lf-report-page .lf-help,
     .lf-wall #report-kpi .btn {
         display: none !important;
     }
@@ -673,6 +683,29 @@
 
     .lf-wall .lf-report-page .lf-text-meta {
         font-size: var(--lf-font-size-base);
+    }
+
+    /* 結論句遠看時和數字一樣重要；清單字級放大一級 */
+    .lf-wall .lf-report-verdict__lead {
+        font-size: calc(40px * var(--lf-wall-scale, 1));
+    }
+
+    .lf-wall .lf-report-verdict__sub {
+        font-size: var(--lf-font-size-lg);
+    }
+
+    .lf-wall .lf-report-list__name {
+        font-size: var(--lf-font-size-lg);
+    }
+
+    .lf-wall .lf-report-list__detail,
+    .lf-wall .lf-report-list__figure {
+        font-size: var(--lf-font-size-base);
+    }
+
+    /* 清單變長時圖框先縮小，畫布要等下一格才重排：不裁掉就會撐出捲動高度，被誤判成一屏放不下 */
+    .lf-wall #trend-wrapper {
+        overflow: hidden;
     }
 
     /* 離開鈕：滑鼠移動時出現、3 秒沒動作後淡出；鍵盤聚焦時一直看得到。動效偏好為減少時直接顯示／隱藏 */
@@ -788,9 +821,9 @@
 }
 
 /* ── 風險日詳情兩欄版面與右側側軌（第 66 輪 D2）───────────────────────────
-   < lg：左右欄上下堆疊、側軌不顯示、右欄內容一律展開（等同改版前）。
-   ≥ lg：grid 兩欄；右欄收合時是 3rem 的直式側軌，展開（layout 加 --side-open）時取 20rem 與內容區 34% 的較小者。
-   不做寬度動畫，因此天然符合 prefers-reduced-motion。 */
+   內容區放不下（< 60.5rem，清單至少要留 640px）：左右欄上下堆疊、側軌不顯示、右欄內容一律展開。
+   放得下：grid 兩欄；右欄收合時是 3rem 的直式側軌，展開（layout 加 --side-open）時取 20rem 與內容區 32% 的較小者，
+   欄寬有過程（core/side-rail.js 加 lf-side-moving；減少動態由 base.css 的通則關掉）。 */
 .lf-detail-layout {
     display: flex;
     flex-direction: column;
@@ -807,13 +840,15 @@
     display: none;
 }
 
-/* 992px 與 core/side-rail.js 的 RAIL_MEDIA_QUERY 是同一個斷點，兩處要一起改 */
-@media (min-width: 992px) {
+/* 元件自己的寬度：用 rem，字級調大時提早改成上下排。core/side-rail.js 讀 --lf-side-mode 判斷現在是不是兩欄 */
+.lf-detail-frame { container: lf-detail / inline-size; }
+
+@container lf-detail (width >= 60.5rem) {
     .lf-detail-layout {
+        --lf-side-mode: rail;
         display: grid;
-        /* 展開寬度取 20rem 與內容區 34% 的較小者：rem 會隨使用者字級放大，1024 寬時只給 20rem 會把主欄擠到 300px 上下；
-           34% 約等於改版前 col-lg-4 的寬度 */
-        grid-template-columns: minmax(0, 1fr) min(20rem, 34%);
+        /* 展開寬度取 20rem 與內容區 32% 的較小者：rem 會隨使用者字級放大，只給 20rem 會把主欄擠得太窄 */
+        grid-template-columns: minmax(0, 1fr) min(20rem, 32%);
         align-items: start;
     }
 
@@ -978,6 +1013,32 @@
     }
 }
 
+/* 有視窗開著時提示訊息移到左上，不蓋住頁尾按鈕；詢問 AI 放大時面板佔住整個右側，同樣移到左上。
+   用 :has 而不是 body.modal-open：疊開的上層關閉時 Bootstrap 會拿掉它 */
+body:has(.modal.show) #lf-toast-container,
+body:has(> .lf-ai.is-wide.is-open) #lf-toast-container {
+    top: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+    left: 0 !important;
+    margin: 0;
+}
+
+/* 不蓋到視窗右上角的關閉鈕 */
+#lf-toast-container .toast { max-width: calc(100vw - 5rem); }
+
+/* 放大的面板左邊剩多少就用多少（992px 以下的放大不生效） */
+@media screen and (min-width: 992px) {
+    body:has(> .lf-ai.is-wide.is-open) #lf-toast-container .toast { max-width: calc(100vw - var(--lf-ai-width) - var(--lf-space-4)); }
+    /* 放大的面板整條貼著右緣：「去處理」停在它左邊。剩下的寬度可能比按鈕還窄，所以這時連側邊選單一起蓋、文字不折行 */
+    body:has(> .lf-ai.is-wide.is-open) .lf-pick-bar {
+        right: var(--lf-ai-width);
+        left: 0;
+        padding-right: var(--lf-space-4);
+        white-space: nowrap;
+    }
+}
+
 /* 面板左側放不下提示訊息時移到上方（蓋過 Bootstrap 定位類別的 !important） */
 @media screen and (max-width: 991.98px) {
     body:has(> .lf-ai.is-open) #lf-toast-container {
@@ -995,4 +1056,47 @@
         position: relative;
         z-index: 1035;
     }
+}
+
+/* 欄寬過程中：清單欄平順變寬窄，右欄內容維持展開後的寬度、超出的部分裁掉 */
+@media screen {
+    .lf-detail-layout.lf-side-moving { transition: grid-template-columns var(--lf-motion-mid) var(--lf-ease-move); }
+    .lf-detail-layout.lf-side-moving > .lf-detail-side { overflow-x: clip; }
+    .lf-detail-layout.lf-side-moving .lf-detail-side .lf-detail-side__body { display: block; width: var(--lf-side-width); }
+    /* 直條在過程中看不見但不能 display:none：按「收合」後焦點立刻交給它。
+       高度 0 且不捲動，不推動下面固定寬的內容，聚焦也不會捲動頁面 */
+    .lf-detail-layout.lf-side-moving .lf-side-rail { height: 0; overflow: clip; }
+}
+
+/* ── 風險日「已勾選 N 個／去處理」──────────────────────────────────────────── */
+.lf-pick-bar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1030;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--lf-space-3);
+    padding: var(--lf-space-2) var(--lf-space-3);
+    background: var(--lf-card-bg);
+    border-top: 1px solid var(--lf-border);
+}
+
+/* 左側選單是直欄時只蓋內容區，不蓋住版本號與「登出」 */
+@media (min-width: 768px) {
+    .lf-pick-bar { left: var(--lf-sidebar-width); }
+}
+
+/* 用 Tab 往下走時，焦點不被底部這一列蓋住 */
+html.lf-has-pick-bar { scroll-padding-bottom: 4rem; }
+
+@media screen {
+    /* 面板捲到底時，詢問 AI 圓鈕不蓋住「儲存」與「套用」 */
+    body:has(> .lf-ai) .lf-detail-side__body { padding-bottom: calc(var(--lf-ai-size) + var(--lf-space-4)); }
+    /* 右邊讓出詢問 AI 圓鈕；通知移到這一列上方 */
+    body:has(> .lf-ai) .lf-pick-bar { padding-right: calc(var(--lf-ai-size) + 2 * var(--lf-space-4)); }
+    html.lf-has-pick-bar #lf-toast-container { margin-bottom: 4rem; }
+    html.lf-has-pick-bar body:has(> .lf-ai) #lf-toast-container { margin-bottom: calc(var(--lf-ai-size) + 4rem); }
 }

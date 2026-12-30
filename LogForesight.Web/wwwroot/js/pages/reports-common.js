@@ -43,11 +43,19 @@ export function bucketMode(buckets) {
     return longest <= 7 ? 'week' : 'month';
 }
 
-/** 日桶 MM/DD、週桶 MM/DD–MM/DD、月桶 YYYY/MM；週桶只剩一天時寫成單日 */
+/**
+ * 日桶 MM/DD、週桶 MM/DD–MM/DD、月桶 YYYY/MM；週桶只剩一天時寫成單日。
+ * 頭尾不足整週、整月的桶加上天數，否則數字偏小看起來像突然變少。
+ */
 export function bucketLabel(bucket, mode) {
-    if (mode === 'month') return bucket.from.slice(0, 7).replace('-', '/');
-    if (mode === 'day' || bucket.from === bucket.to) return mmdd(bucket.from);
-    return `${mmdd(bucket.from)}–${mmdd(bucket.to)}`;
+    if (mode === 'day') return mmdd(bucket.from);
+    const partial = full => (bucket.days < full ? `（${bucket.days} 天）` : '');
+    if (mode === 'month') {
+        const [year, month] = bucket.from.split('-').map(Number);
+        return bucket.from.slice(0, 7).replace('-', '/') + partial(new Date(year, month, 0).getDate());
+    }
+    const range = bucket.from === bucket.to ? mmdd(bucket.from) : `${mmdd(bucket.from)}–${mmdd(bucket.to)}`;
+    return range + partial(7);
 }
 
 // ── 熱度色階 ──────────────────────────────────────────────────────────────────

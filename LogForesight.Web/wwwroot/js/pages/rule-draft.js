@@ -160,7 +160,7 @@ export function attachRuleDraft({ trigger, panel, fields, collect, onDraft }) {
     trigger.addEventListener('click', async () => {
         clearResult();
         const controller = new AbortController();
-        running = { controller, restore: withBusy(trigger, '草擬中…') };
+        running = { controller, restore: withBusy(trigger, '草擬中…', trigger.closest('.modal')) };
         abandon.classList.remove('d-none');
         abandon.focus();   // 按鈕等待中停用：焦點留在視窗裡，Esc 才有作用
 

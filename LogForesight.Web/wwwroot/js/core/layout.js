@@ -328,6 +328,8 @@ function autoCollapseIfNeeded() {
     const nav = document.getElementById('lf-nav');
     const toggle = document.querySelector('.lf-sidebar__section--toggle');
     if (!nav || !toggle) return;
+    // 側欄沒有固定顯示時（手機）選單本來就能捲動：打開後自己收起，剛要按的項目會不見
+    if (window.matchMedia('(max-width: 767.98px)').matches) return;
 
     const label = toggle.dataset.section;
     if (safeStorage.get(sectionStorageKey(label)) !== null) return;   // 使用者已手動設定過，不介入
@@ -355,6 +357,17 @@ function debounce(fn, delayMs) {
  * 各頁只要在 cshtml 標 data-bs-toggle="popover" 即可，不需自己寫 inline script。
  */
 function initHelpPopovers() {
+    // 有開著的說明氣泡時，這一次 Esc 只關氣泡。要在擷取階段攔：冒泡階段視窗已經先關了。
+    // 掛在 document 一處，之後才建立的氣泡（ui.js、setup.js）同樣有效
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        const open = document.querySelectorAll('[aria-describedby^="popover"]');
+        if (open.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        for (const trigger of open) bootstrap.Popover.getInstance(trigger)?.hide();
+    }, true);
+
     const triggers = document.querySelectorAll('[data-bs-toggle="popover"]');
     for (const el of triggers) {
         // hover 補 focus（原本只有 focus，需要點擊/Tab 到才看得到）——docs/archive/FEEDBACK-5-PLAN.md §6：
@@ -575,7 +588,7 @@ function renderAlertsSummary(leadNode, hiddenCount) {
     }
     alertsToggle.querySelector('.lf-disclosure__label').textContent = `另有 ${hiddenCount} 則提醒`;
     alertsSummary.className = 'ms-auto lf-no-print';
-    leadNode.appendChild(alertsSummary);
+    (leadNode.querySelector('.lf-alert-line') ?? leadNode).appendChild(alertsSummary);
 }
 
 // ── 初始設定引導（回饋五十輪批次F-1c）────────────────────────────────────────
@@ -861,8 +874,12 @@ async function loadHealthBanner(user) {
     }
 
     const bar = document.createElement('div');
-    bar.className = 'alert alert-warning d-flex flex-wrap align-items-center gap-2 py-2';
+    bar.className = 'alert alert-warning py-2';
     bar.setAttribute('role', 'status');
+    // 訊息與連結排成一列；原因清單會展開，要放在這一列外面的一般區塊裡
+    const line = document.createElement('div');
+    line.className = 'lf-alert-line d-flex flex-wrap align-items-center gap-2';
+    bar.appendChild(line);
 
     const text = document.createElement('span');
     const reason = stale ? freshnessReason(freshness, hasCapability(user, 'Maintain')) : { text: '', credential: false };
@@ -877,13 +894,13 @@ async function loadHealthBanner(user) {
     } else {
         text.textContent = `系統狀態需要注意（${reasons.length} 項）。`;
     }
-    bar.appendChild(text);
+    line.appendChild(text);
 
     if (stale) {
         const runsLink = document.createElement('a');
         runsLink.href = appUrl('/runs');
         runsLink.textContent = '查看排程作業';
-        bar.appendChild(runsLink);
+        line.appendChild(runsLink);
     }
 
     // 憑證要到各自的維護頁重新輸入；那兩頁需要 Maintain，只有 DevMonitor 的人改看聯絡人
@@ -892,7 +909,7 @@ async function loadHealthBanner(user) {
             const link = document.createElement('a');
             link.href = appUrl(path);
             link.textContent = label;
-            bar.appendChild(link);
+            line.appendChild(link);
         }
     }
 
@@ -901,12 +918,12 @@ async function loadHealthBanner(user) {
         const healthLink = document.createElement('a');
         healthLink.href = appUrl('/admin/health');
         healthLink.textContent = stale ? '確認並靜音' : '查看系統健康';
-        bar.appendChild(healthLink);
+        line.appendChild(healthLink);
     }
 
     if (reasons.length > 0) {
         const list = document.createElement('ul');
-        list.className = 'w-100 mb-0 ps-3';
+        list.className = 'mt-2 mb-0 ps-3';
         list.setAttribute('data-health-reasons', '1');
         for (const r of reasons) {
             const item = document.createElement('li');
@@ -914,14 +931,14 @@ async function loadHealthBanner(user) {
             list.appendChild(item);
         }
         // 原因一律收進揭露：告示在每一頁頂端，常駐清單會把版面頂掉；按鈕寫明項數
-        bar.appendChild(disclosure(`看 ${reasons.length} 項原因`, list));
+        line.appendChild(disclosure(`看 ${reasons.length} 項原因`, list));
         bar.appendChild(list);
         // 沒有 Maintain 的人（開發人員）進不了系統健康頁，只看得到原因：補上下一步，免得看完不知道找誰；主文已列出聯絡人就不重複
         if (!hasCapability(user, 'Maintain') && !mainTextHasContacts) {
             const contact = document.createElement('span');
             contact.setAttribute('data-health-contact', '1');
             contact.textContent = '請聯絡系統管理員。';
-            bar.appendChild(contact);
+            line.appendChild(contact);
         }
     }
     registerAlert('health', bar);
@@ -949,9 +966,16 @@ function initModalFocusReturn() {
     document.addEventListener('hidden.bs.modal', event => {
         const opener = openers.get(event.target);
         openers.delete(event.target);
+        // Bootstrap 的焦點鎖全頁只有一組，上層關閉時整組拿掉：替最上面還開著的那一個重新掛上
+        const top = [...document.querySelectorAll('.modal.show')].at(-1);
+        const trap = top && bootstrap.Modal.getInstance(top)?._focustrap;
+        if (trap) {
+            trap.deactivate();
+            trap.activate();   // 會把焦點放到下層視窗本身
+        }
         // 開啟者已被移除（例如列表重繪）就不搶焦點；焦點已被其他程式移到別處也不覆寫
         const focusLost = !document.activeElement || document.activeElement === document.body
-            || event.target.contains(document.activeElement);
+            || document.activeElement === top || event.target.contains(document.activeElement);
         if (opener && opener.isConnected && focusLost) opener.focus();
     });
 }

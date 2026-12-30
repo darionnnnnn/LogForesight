@@ -5,8 +5,10 @@
  * 沒有紀錄的日子刻意用不同顏色：「這天沒分析」與「這天沒風險」是完全不同的意思。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
+import { createSeqGuard } from '../core/async-guards.js';
 import { renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
 import { metaLine, roleText, statusNote, fact } from '../core/elements.js';
 import { categoryName, formatDateTime, formatNumber, severityBadge, riskBadge, statusBadge, SEVERITY_ORDER } from '../core/format.js';
@@ -46,19 +48,32 @@ const RUN_ACTIVITY_EVENT = 'lf:run-activity';
  *  狀態靠下方的事件監聽補上；只有本模組比第一次輪詢回應更晚才載入時，這個初值才派得上用場） */
 let schedulerRunning = window.lfRunActivity?.isFetchRun === true;
 
-async function load() {
-    renderLoading(document.getElementById('host-timeline'), 2);
-    renderLoading(document.getElementById('host-issues'), 3);
+/** 連按天數時只畫最後一次按的那一份 */
+const loadSeq = createSeqGuard();
 
-    const [detail, user] = await Promise.all([
-        api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
-        getCurrentUser()
-    ]);
+async function load() {
+    const seq = loadSeq.next();
+    renderLoading(document.getElementById('host-timeline'), 2, { refresh: true });
+    renderLoading(document.getElementById('host-issues'), 3, { refresh: true });
+
+    let detail, user;
+    try {
+        [detail, user] = await Promise.all([
+            api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
+            getCurrentUser()
+        ]);
+    } catch (err) {
+        // 過期請求的失敗不處理：首次載入交出的容器比換天數多，晚到的失敗會把已載好的 PRTG 對應換掉
+        if (!loadSeq.isCurrent(seq)) return;
+        throw err;
+    }
+    if (!loadSeq.isCurrent(seq)) return;
     currentUser = user;
     canMaintainHost = hasCapability(user, 'Maintain');
 
     if (canMaintainHost && detail.source === 'local') {
         const options = await api.get('/api/admin/schedule/options', { silent: true }).catch(() => null);
+        if (!loadSeq.isCurrent(seq)) return;
         localAnalysisEnabled = options?.localAnalysisEnabled ?? true;
     }
 
@@ -291,7 +306,7 @@ const ISSUE_COLUMNS = [
     {
         // 來源名可能是不含空白的長字串（同說明欄），任意斷行才不會把整張表撐出畫面
         title: '來源 / Event',
-        className: 'lf-break-anywhere',
+        className: 'lf-col-share lf-break-anywhere',
         sortKey: 'source',
         sortValue: s => s.issueLabel,
         render: s => roleText('lf-text-title', s.issueLabel)
@@ -338,7 +353,7 @@ const ISSUE_COLUMNS = [
     {
         // 說明是規則描述，可能是不含空白的長字串：任意斷行，否則這一欄會撐到上萬 px、把其他欄推出畫面
         title: '說明',
-        className: 'lf-break-anywhere',
+        className: 'lf-col-share lf-break-anywhere',
         sortKey: 'knownIssue',
         sortValue: s => s.knownIssue || '',
         render: s => roleText('lf-text-meta', s.knownIssue || '')
@@ -383,6 +398,7 @@ function renderIssues(detail) {
             const panel = occurrenceDetailPanels.get(s) || occurrenceDetailPanel(s);
             occurrenceDetailPanels.set(s, panel);
             cell.appendChild(panel.element);
+            return panel.setOpen(true);
         },
         onRowToggle: (s, expanded) => occurrenceDetailPanels.get(s)?.setOpen(expanded),
         // 時間軸的灰格＝「這天沒分析」，不是「沒問題」；空狀態的 hint 呼應同一個原則，
@@ -494,11 +510,12 @@ function occurrenceDetailPanel(signature) {
         if (open) {
             openPanels.add(panel);
             lastOpenedPanel = panel;
-            load();
+            return load();
         } else {
             openPanels.delete(panel);
             releaseHighlight(panel);
         }
+        return null;
     }
 
     /** 表格重建、列已收合但沒有經過 onRowToggle：只收旗標，高亮由呼叫端統一清 */
@@ -698,18 +715,23 @@ document.getElementById('host-update-form').addEventListener('submit', async eve
 
     const backfillDays = document.getElementById('host-update-backfill').value;
     const submitButton = document.getElementById('host-update-submit');
-    const restore = withBusy(submitButton, '送出中');
+    const updateElement = document.getElementById('host-update-modal');
+    const restore = withBusy(submitButton, '送出中', updateElement);
+    const sameOpening = holdOpening(updateElement);
     try {
         const result = await api.post('/api/admin/schedule/run', {
             scope: 'host',
             hostId,
             backfillDays: backfillDays ? Number(backfillDays) : null
-        });
+        }, { silent: true });
         toast(result.message, result.started ? 'success' : 'warning');
-        if (result.started) hostUpdateModal.hide();
-    } catch {
-        // 錯誤已由 api.js 顯示（含「此主機目前不會被查詢」等驗證訊息）
+        if (result.started) {
+            if (sameOpening()) hostUpdateModal.hide();
+        }
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '主機更新', { form: false });
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -719,7 +741,7 @@ document.getElementById('host-update-form').addEventListener('submit', async eve
 async function loadPrtgMapping() {
     const container = document.getElementById('host-prtg');
     if (!container) return;
-    renderLoading(container, 2);
+    renderLoading(container, 2, { refresh: true });
 
     try {
         const data = await api.get(`/api/host-detail/${hostId}/prtg`, { silent: true });

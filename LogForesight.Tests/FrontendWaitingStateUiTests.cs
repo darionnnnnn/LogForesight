@@ -198,7 +198,7 @@ public class FrontendWaitingStateUiTests
     public void 錯誤態入口_users_rules_prtg_value_readiness包guardLoad()
     {
         Assert.Contains("guardLoad(listContainer, load)", ReadJs("pages", "users.js"));
-        Assert.Contains("guardLoad([ruleList, suppressionList], load)", ReadJs("pages", "rules.js"));
+        Assert.Contains("guardLoad([ruleList, suppressionList,", ReadJs("pages", "rules.js"));
         // 存檔後的重新載入也要有失敗出口：直接等 load() 的話，讀不到時畫面停在載入中
         foreach (var page in new[] { "users.js", "rules.js" })
             Assert.DoesNotContain("await load()", ReadJs("pages", page));

@@ -41,6 +41,8 @@ function load() {
 
     const body = extractFunction('export function createPageSelection').replace(/^export /, '');
     const createPageSelection = new Function('document', 'reveal', `${body}\nreturn createPageSelection;`)(globalThis.document, motion.reveal);
+    const idle = dom.newElement('span');
+    dom.byId.set('sel-idle', idle);
 
     let page = [];
     let selectAllCalls = 0;
@@ -49,11 +51,11 @@ function load() {
         isSelectable: item => item.ok,
         getPageItems: () => page,
         labels: { row: '選此列', all: '全選本頁' },
-        bar: { barId: 'sel-bar', countId: 'sel-count', unit: '台' },
+        bar: { barId: 'sel-bar', countId: 'sel-count', unit: '台', idleId: 'sel-idle' },
         onSelectAll: () => { selectAllCalls++; }
     });
     const setPage = items => { page = items; };
-    return { selection, bar, count, setPage, selectAllCalls: () => selectAllCalls };
+    return { dom, selection, bar, idle, count, setPage, selectAllCalls: () => selectAllCalls };
 }
 
 /** 手動觸發事件；click 帶 stopPropagation 替身，勾選框不得讓點擊冒泡到整列 */
@@ -145,6 +147,52 @@ const cases = {
         assert.equal(count.textContent, '已選 0 台');
         assert.equal(header.checked, false);
         assert.equal(header.indeterminate, false);
+    },
+    countIsAnnouncedAndReplacesIdleText() {
+        const { selection, setPage, bar, idle, count } = load();
+        setPage(items);
+        fire(selection.rowCheckboxCell(items[0]), 'change', true);
+        assert.equal(count.getAttribute('aria-live'), 'polite', '已選數量要告知');
+        assert.equal(idle.classList.contains('d-none'), true, '平常那句讓給選取列');
+        assert.equal(bar.classList.contains('d-none'), false);
+        selection.clear();
+        assert.equal(idle.classList.contains('d-none'), false);
+    },
+    clearFromTheBarReturnsFocusToHeader() {
+        const { dom, selection, setPage, bar } = load();
+        setPage(items);
+        const header = selection.selectAllHeaderCheckbox();
+        let focused = null;
+        header.focus = () => { focused = header; };
+        const clearButton = dom.newElement('button');
+        bar.appendChild(clearButton);
+        fire(selection.rowCheckboxCell(items[0]), 'change', true);
+        globalThis.document.activeElement = clearButton;
+        selection.clear();
+        assert.equal(focused, header);
+    },
+    // 清除不重畫整張表：同一批勾選框就地取消打勾，表頭的全選框（焦點所在）留在原位
+    clearUnchecksRenderedRows() {
+        const { selection, setPage, selectAllCalls } = load();
+        setPage(items);
+        selection.selectAllHeaderCheckbox();
+        const row = selection.rowCheckboxCell(items[0]);
+        fire(row, 'change', true);
+        row.checked = true;
+        selection.clear();
+        assert.equal(row.checked, false);
+        assert.equal(selectAllCalls(), 0);
+    },
+    clearFromElsewhereDoesNotStealFocus() {
+        const { dom, selection, setPage } = load();
+        setPage(items);
+        const header = selection.selectAllHeaderCheckbox();
+        let focused = false;
+        header.focus = () => { focused = true; };
+        fire(selection.rowCheckboxCell(items[0]), 'change', true);
+        globalThis.document.activeElement = dom.newElement('select');   // 篩選欄位
+        selection.clear();
+        assert.equal(focused, false, '篩選改變時的清除不得把焦點搶走');
     }
 };
 

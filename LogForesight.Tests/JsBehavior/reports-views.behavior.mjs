@@ -23,7 +23,7 @@ globalThis.window.addEventListener = () => { };
 globalThis.bootstrap.Popover = class { constructor(el) { this.el = el; } };   // helpIcon 建立說明氣泡用   // renderTable 的橫向捲動提示在沒有 ResizeObserver 時綁 resize
 const load = file => import(pathToFileURL(path.join(jsRoot, ...file.split('/'))).href);
 const common = await load('pages/reports-common.js');
-const { rangeProblem } = await load('core/date-range.js');
+const { rangeProblem, setActiveChip } = await load('core/date-range.js');
 const { recordsUrl } = await load('core/paths.js');
 const { createEffectivenessView, bucketDrillUrl, recurrenceSummary, agingSwatches, unresolvedBreakdownLines } = await load('pages/reports-effectiveness.js');
 const { createCategoryView, cellDrillUrl, cellAriaLabel } = await load('pages/reports-category.js');
@@ -71,7 +71,8 @@ function fakeNode(id, values) {
             contains: n => classes.has(n),
             toggle(n, force) { const on = force === undefined ? !classes.has(n) : Boolean(force); if (on) classes.add(n); else classes.delete(n); return on; }
         },
-        replaceChildren() { }, setAttribute() { }
+        replaceChildren() { }, setAttribute() { },
+        contains: other => other?.id === id, focus() { this.focused = true; }
     };
 }
 
@@ -101,9 +102,14 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
         'const SCOPE_LABEL', 'const VIEW_CONTAINER', 'const SUBVIEW_ENDPOINT',
         'function needsLoad(', 'function markOtherViewsDirty(', 'function syncViewNotes(', 'function applyView(',
         'function setView(', 'function loadCurrentView(', 'function reload(', 'async function loadOtherView(', 'async function loadSubView(',
-        'function noteAppliedRange(', 'function syncAiPage(', 'function printTitle('
+        'function noteAppliedRange(', 'function syncAiPage(', 'function askBlocked(', 'function printTitle('
     ], `
-        const registerAiPage = options => { calls.ai = options.getQuery(); };
+        const registerAiPage = options => {
+            calls.ai = options.getQuery();
+            calls.blocked = () => options.getBlocked();
+            return { refresh: () => { calls.refreshed = (calls.refreshed ?? 0) + 1; } };
+        };
+        let currentData = {};
         const views = { overview: createViewState(), effectiveness: createViewState(), category: createViewState() };
         let currentView = viewFromSearch(location.search);
         let currentScope = scope;
@@ -111,6 +117,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
         let activePresetDays = 30;
         let appliedView = null;
         let appliedRange = null;
+        let aiPage;
         const SUBVIEW_RENDER = {
             effectiveness: data => calls.rendered.push(['effectiveness', data]),
             category: data => calls.rendered.push(['category', data])
@@ -137,6 +144,7 @@ function makePage({ search = '', auto = true, from = '2026-10-01', to = '2026-10
     inst.calls = calls;
     inst.location = location;
     inst.nodes = nodes;
+    inst.doc = document;
     inst.pending = pending;
     inst.values = values;
     // 進頁時總覽已載入且是最新的
@@ -403,7 +411,11 @@ const cases = {
         assert.equal(common.bucketMode([{ days: 12 }, { days: 30 }, { days: 31 }]), 'month');
         const week = { from: '2026-11-03', to: '2026-11-09', days: 7 };
         assert.equal(common.bucketLabel(week, 'week'), '11/03–11/09');
-        assert.equal(common.bucketLabel({ from: '2026-11-09', to: '2026-11-09', days: 1 }, 'week'), '11/09', '只剩一天的週桶寫單日');
+        assert.equal(common.bucketLabel({ from: '2026-11-09', to: '2026-11-09', days: 1 }, 'week'), '11/09（1 天）', '只剩一天的週桶寫單日並標天數');
+        assert.equal(common.bucketLabel({ from: '2026-11-03', to: '2026-11-08', days: 6 }, 'week'), '11/03–11/08（6 天）');
+        assert.equal(common.bucketLabel({ from: '2026-11-03', to: '2026-11-09', days: 7 }, 'week'), '11/03–11/09', '整週不標');
+        assert.equal(common.bucketLabel({ from: '2026-11-20', to: '2026-11-30', days: 11 }, 'month'), '2026/11（11 天）');
+        assert.equal(common.bucketLabel({ from: '2028-02-01', to: '2028-02-28', days: 28 }, 'month'), '2028/02（28 天）', '閏年二月整月是 29 天');
         assert.equal(common.bucketLabel({ from: '2026-11-01', to: '2026-11-30', days: 30 }, 'month'), '2026/11');
         assert.equal(common.bucketLabel({ from: '2026-11-01', to: '2026-11-01', days: 1 }, 'day'), '11/01');
     },
@@ -541,7 +553,7 @@ const cases = {
         assert.equal(zeros.length, 2);
         assert(zeros.every(z => z.tagName !== 'A' && !z.href && !String(z.className).includes('lf-heat__cell--')), '0 的格不上色、不可點');
         const headers = collect(body, n => n.tagName === 'TH').map(n => n.textContent);
-        assert.deepEqual(headers, ['類型', '11/03–11/09', '11/10–11/14', '合計'], '最右一欄是合計');
+        assert.deepEqual(headers, ['類型', '11/03–11/09', '11/10–11/14（5 天）', '合計'], '最右一欄是合計');
         const helpButton = dom.byId.get('cat-help').children[0];
         assert(helpButton && helpButton.getAttribute('data-bs-content').includes('問題日'), '有定義說明');
     },
@@ -639,8 +651,11 @@ const cases = {
         const superseded = [];
         const classes = new Set();
         const listeners = [];
+        const order = [];
         const inst = build(['const PRINT_ALL_CLASS', 'async function loadForPrint(', 'function nextFrames(', 'function printReport('], `
             const requestAnimationFrame = fn => setTimeout(fn, 0);
+            const charts = { settleCharts: () => order.push('settle') };
+            const writePrintMeta = () => order.push('meta');
             let printInFlight = null;
             const VIEWS = ['overview', 'effectiveness', 'category'];
             const views = pageViews;
@@ -656,9 +671,9 @@ const cases = {
                 querySelector: () => ({ classList: { add: n => classes.add(n), remove: n => classes.delete(n) } }),
                 getElementById: id => pageNodes(id)
             };
-            const window = { print: () => printed.push([...classes]), addEventListener: (t, fn) => listeners.push([t, fn]) };
+            const window = { print: () => { order.push('print'); printed.push([...classes]); }, addEventListener: (t, fn) => listeners.push([t, fn]) };
         `, '{ printReport }', {
-            pageViews: page.views, loadedSub, classes, printed, listeners, superseded,
+            order, pageViews: page.views, loadedSub, classes, printed, listeners, superseded,
             pageNodes: id => { if (!page.nodes.has(id)) page.nodes.set(id, fakeNode(id, {})); return page.nodes.get(id); },
             printAllViews: common.printAllViews
         });
@@ -667,6 +682,7 @@ const cases = {
         assert.equal(second, first, '列印進行中再按沿用同一次');
         await first;
         assert.equal(printed.length, 1, '只開一次列印視窗');
+        assert.deepEqual(order, ['settle', 'meta', 'print'], '圖畫完、頁首寫好才開列印視窗');
         assert.deepEqual(loadedSub, ['category'], '只補載入還沒載入的視角（問題類型）');
         assert.deepEqual(printed, [['lf-report-print-all']], '列印時三個視角都顯示（列印用類別已加上）');
         assert.equal(listeners[0][0], 'afterprint', '印完還原');
@@ -676,6 +692,61 @@ const cases = {
         superseded.push('category');
         await inst.printReport();
         assert(page.nodes.get('view-category').classList.contains('lf-report-view--failed'), '被取代的補載入標成「此部分未能載入」');
+    },
+    async 總覽載入失敗_列印標題換成這次查的期間() {
+        for (const [view, expected] of [['overview', /2026-10-01 ～ 2026-12-29/], ['category', /^別的視角的標題$/]]) {
+            const nodes = { 'report-from': { value: '2026-10-01' }, 'report-to': { value: '2026-12-29' }, 'report-compare': { value: 'previous' }, 'print-title': { textContent: '別的視角的標題' } };
+            const page = build(['const SCOPE_LABEL', 'function printTitle(', 'async function loadReport('], `
+                let requestedScope = null, currentScope = 'all', currentData = null;
+                const activePresetDays = 90, views = { overview: {} };
+                const reportGuard = { next: () => 1, isCurrent: () => true };
+                const api = { get: async () => { throw new Error('504'); } }, getDisplaySettings = async () => ({});
+                const document = { getElementById: id => nodes[id] };
+            `, '{ loadReport }', { nodes, currentView: view });
+            await assert.rejects(page.loadReport());
+            assert.match(nodes['print-title'].textContent, expected, view);
+        }
+    },
+    列印頁首寫出產製時間_資料日期_範圍與比較方式() {
+        const meta = { textContent: '' };
+        const run = (data, { scope = 'all', failed = false, compare = 'previous' } = {}) => {
+            build(['const SCOPE_LABEL', 'function writePrintMeta('], `
+                const views = { overview: { failed } };
+                const document = { getElementById: () => meta };
+            `, '{ writePrintMeta }', {
+                meta, failed, currentData: data, currentScope: scope, appliedView: { compare },
+                toLocalDateString: () => '2026-12-30'
+            }).writePrintMeta();
+            return meta.textContent;
+        };
+        const data = { coverage: { dataThrough: '2026-12-28' }, comparisonMode: 'previous' };
+        assert.match(run(data), /^產製時間 2026\/12\/30 \d\d:\d\d　資料最後更新 2026\/12\/28　顯示範圍 全部　比較方式 對比前一期$/);
+        assert(run({ ...data, comparisonMode: 'yoy' }, { scope: 'open' }).endsWith('顯示範圍 未處理　比較方式 對比去年同期'));
+        assert(run({ coverage: {} }).includes('資料最後更新 無資料'));
+        assert(run(null, { failed: true }).includes('資料最後更新 未能載入'), '沒載成功和「那段期間沒有資料」要分得出來');
+        assert.match(run(null), /^產製時間 \S+ \S+　顯示範圍 全部　比較方式 對比前一期$/, '總覽還沒查過（直接開別的視角列印）：不寫這一項，也不說成失敗');
+        assert(run(data, { failed: true }).includes('資料最後更新 未能載入'), '總覽沒載成功時不拿上一期的日期充數');
+    },
+    手動改日期後沒有任何快捷期間是選中的() {
+        const chips = [1, 7, 30, 90].map(days => {
+            const classes = new Set();
+            return { dataset: { range: String(days) }, classes, classList: { toggle: (n, on) => (on ? classes.add(n) : classes.delete(n)) } };
+        });
+        const inst = build(['function onDateEdited(', 'function setRange('], `
+            let activePresetDays = null;
+            const userSelectedCompare = true;
+            const inputs = {};
+            const document = { getElementById: id => (inputs[id] ??= {}) };
+            const rangeFromDays = () => ({ from: '2026-12-01', to: '2026-12-30' });
+            const updateDefaultCompare = () => {};
+            const updateYoyOptionLabel = () => {};
+            const filterMore = null;
+        `, '{ setRange, onDateEdited }', { rangeChips: chips, setActiveChip });
+        const active = () => chips.filter(c => c.classes.has('active')).map(c => c.dataset.range);
+        inst.setRange(30);
+        assert.deepEqual(active(), ['30']);
+        inst.onDateEdited();
+        assert.deepEqual(active(), []);
     },
     async 改了日期沒按查詢就切視角_其他視角標成待重載() {
         const page = makePage({ auto: false });
@@ -709,6 +780,7 @@ const cases = {
             let appliedRange = shared.range;
             const wall = { isActive: () => false, status: () => ({ loads: 0 }), dataLoaded() { } };
             const syncAiPage = () => { };
+            const isRefreshing = () => false;
             const renderToolbarSummary = () => { }, renderKpi = () => { }, renderCharts = () => { };
             const document = { getElementById: id => pageNodes(id) };
         `, '{ renderAll, range: () => appliedRange }', { pageViews: page.views, pageNodes: id => page.nodes.get(id), currentView: view, currentData: data, shared });
@@ -749,6 +821,26 @@ const cases = {
         page.pending[1].resolve({ from: 'a', to: 'b' });
         await flush();
         assert.equal(pending(), false);
+    },
+
+    async 視角自己載入失敗時問這頁停用_成功後恢復_重試的焦點不掉() {
+        const page = makePage({ auto: false });
+        page.setView('effectiveness');
+        page.pending[0].resolve({ from: 'a', to: 'b' });
+        await flush();
+        assert.equal(page.calls.blocked(), null);
+        page.reload();
+        page.pending[1].reject(new Error('500'));
+        await flush();
+        assert.equal(page.calls.refreshed, 1, '失敗時要讓面板重看能不能問');
+        assert.match(page.calls.blocked().message, /載入成功後/);
+        // 焦點停在狀態容器（按了「重試」），成功後容器清空，焦點改放到整個視角
+        page.loadOtherView('effectiveness');
+        page.doc.activeElement = page.nodes.get('eff-status');
+        page.pending[2].resolve({ from: 'c', to: 'd' });
+        await flush();
+        assert.equal(page.calls.blocked(), null);
+        assert.equal(page.nodes.get('view-effectiveness').focused, true);
     },
 
     // ── 大螢幕 ────────────────────────────────────────────────────────────

@@ -5,14 +5,14 @@
 
 import { api } from '../core/api.js';
 import { pollWhile } from '../core/async-guards.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening } from '../core/modal-guard.js';
 import { renderTable, renderLoading, renderSpinner, toast, withBusy, guardLoad, button, checkboxList } from '../core/ui.js';
 import { prefill } from '../core/form-assist.js';
 import { statusNote } from '../core/elements.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 let scanPicker = null;
 let discoverableSentinels = [];
@@ -281,6 +281,7 @@ function startPolling(jobId, { resume = false } = {}) {
     stopPolling(false);
     currentJobId = jobId;
     const showProgress = renderScanProgress(jobId);
+    const sameWizard = holdOpening(document.getElementById('netiq-wizard-modal'), { sending: false });
     showProgress(resume ? '接續先前的掃描…' : '主掃描中', 0);
 
     // 連續失敗計數：單次暫時性錯誤（網路、5xx、逾時）不放棄，後端掃描仍在跑，丟掉 jobId 會讓使用者被鎖到工作結束
@@ -310,10 +311,10 @@ function startPolling(jobId, { resume = false } = {}) {
                 if (job.error) {
                     toast(job.error, 'danger');
                 }
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
             } else if (job.status === 'canceled') {
                 stopPolling();
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
             }
             return false;   // 其餘（含未知）狀態不續排
         } catch (error) {
@@ -325,14 +326,14 @@ function startPolling(jobId, { resume = false } = {}) {
             if (jobGone) {
                 if (error.message) toast(error.message, 'danger');
                 stopPolling();
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
                 return false;
             }
             consecutiveFailures += 1;
             if (consecutiveFailures >= 3) {
                 toast('暫時無法取得掃描進度，請稍後重新開啟精靈', 'danger');
                 stopPolling(false);
-                wizardModal.hide();
+                if (sameWizard()) wizardModal.hide();
                 return false;
             }
             return true;
@@ -383,6 +384,7 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
     renderWizardPane();
     wizardPrimaryButton.disabled = true;
     wizardModal.show();
+    const sameWizard = holdOpening(document.getElementById('netiq-wizard-modal'), { sending: false });
 
     // 上一次掃描還在背景跑（精靈被關掉但工作沒停）→ 只有「同一台 Sentinel 且仍在進行中」
     // 才續看：不同台不能接手——舊結果會配上這裡剛依新選 Sentinel 重設的 OS 預設值匯入，
@@ -400,7 +402,7 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
                 return;
             }
             toast(`「${job.serverName}」的掃描仍在進行中（${job.subnetPrefix}），請先等它完成或取消後再掃描其他 Sentinel`, 'warning');
-            wizardModal.hide();
+            if (sameWizard()) wizardModal.hide();
             return;
         }
         currentJobId = null;
@@ -412,7 +414,7 @@ async function openWizard(sentinel, subnetPrefix, granularity = '24', concurrenc
         });
         startPolling(job.jobId);
     } catch {
-        wizardModal.hide();
+        if (sameWizard()) wizardModal.hide();
     }
 }
 
@@ -438,9 +440,11 @@ function wizardNote(text) {
 }
 
 function renderWizardPane() {
-    reveal(document.getElementById('wizard-pane-subnets'), wizardPane === 'subnets');
-    reveal(document.getElementById('wizard-pane-groups'), wizardPane === 'groups');
-    reveal(wizardDonePane, wizardPane === 'done');
+    swap(document.getElementById('wizard-panes'), () => {
+        reveal(document.getElementById('wizard-pane-subnets'), wizardPane === 'subnets');
+        reveal(document.getElementById('wizard-pane-groups'), wizardPane === 'groups');
+        reveal(wizardDonePane, wizardPane === 'done');
+    });
 
     wizardBackButton.classList.toggle('d-none', wizardPane !== 'groups');
     document.getElementById('wizard-cancel').classList.toggle('d-none', wizardPane === 'done');
@@ -508,8 +512,13 @@ function wizardAdvanceToGroups() {
     }
     wizardPane = 'groups';
     assignReady = false;
-    renderWizardPane();
-    guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment);
+    // 換步驟和換上「載入中」要在同一次量高度裡，否則量到的是還沒換完的樣子
+    const panes = document.getElementById('wizard-panes');
+    swap(panes, () => {
+        renderWizardPane();
+        // frame：讀取失敗的說明晚到才換上，外框一樣要平順長高
+        guardLoad(document.getElementById('wizard-group-assign'), renderGroupAssignment, { frame: panes });
+    });
 }
 
 async function wizardSubmitImport() {
@@ -741,7 +750,12 @@ async function renderGroupAssignment() {
     // 授權矩陣一次帶回主機群組與「要靠授權才看得到主機」的使用者群組
     const access = await loadAccess().catch(error => { if (scan === wizardScan) throw error; });
     if (scan !== wizardScan) return;   // 等待期間精靈已重開或重新掃描：不論成敗，這份結果都不屬於現在的畫面
-    const { hostGroups, userGroups } = access;
+    // 清單晚到：外框跟著平順長高
+    swap(document.getElementById('wizard-panes'), () => fillGroupAssignment(access, selected));
+}
+
+function fillGroupAssignment({ hostGroups, userGroups }, selected) {
+    const container = document.getElementById('wizard-group-assign');
     if (!accessRendered) renderAccessChecks(userGroups);
     accessRendered = true;
     container.replaceChildren();
@@ -801,13 +815,15 @@ async function renderGroupAssignment() {
         newNameInput.setAttribute('aria-label', `${subnet.cidr} 的新群組名稱`);
         newNameInput.className = 'form-control form-control-sm lf-wizard-group-new';
         newNameInput.placeholder = '新群組名稱';
-        inputCol.appendChild(newNameInput);
+        const newNameBox = document.createElement('div');
+        newNameBox.appendChild(newNameInput);
+        inputCol.appendChild(newNameBox);
         prefill(newNameInput, subnet.cidr);
-        reveal(inputCol, select.value === 'new');
+        reveal(newNameBox, select.value === 'new');
         row.appendChild(inputCol);
 
         select.addEventListener('change', () => {
-            reveal(inputCol, select.value === 'new');
+            reveal(newNameBox, select.value === 'new');
             clearAssignmentError(row);
         });
         newNameInput.addEventListener('input', () => clearAssignmentError(row));

@@ -49,6 +49,7 @@ async function batch(answer) {
         toast: () => { },
         confirmAction: async options => { env.options = options; return answer; },
         withBusy: () => () => { },
+        modalElement: {}, holdOpening: () => Object.assign(() => true, { done() { } }), reportSaveFailure: () => { },
         api: { post: async (url, body) => { env.posts.push(body); return { created: ['new1'], overwritten: [], skipped: [], invalidCount: 0 }; } },
         modal: { hide: () => env.hidden++ },
         guardLoad: async () => { }, listContainer: {}, load: () => { }
@@ -94,7 +95,8 @@ async function muteModal(args, { rules = () => RULES } = {}) {
         getCurrentUser: async () => ({}), hasCapability: () => true, getDisplaySettings: async () => ({}),
         button: loadButton(dom), statusNote, showDetailModal: modal => env.shown.push(modal), toast: () => { }, withBusy: () => () => { },
         formatDateTime: v => String(v), toLocalDateString: () => '2026-01-01', mailNotifyText: () => '', reveal: motion.reveal,
-        DURATION_OPTIONS: [{ label: '1 天', days: 1 }, { label: '1 週', days: 7 }], MIN_DAYS: 1, MAX_DAYS: 365, DEFAULT_CUSTOM_DAYS: 30
+        DURATION_OPTIONS: [{ label: '1 天', days: 1 }, { label: '1 週', days: 7 }], MIN_DAYS: 1, MAX_DAYS: 365, DEFAULT_CUSTOM_DAYS: 30,
+        MUTE_UNKNOWN_TEXT: UNKNOWN
     };
     const build = new Function(...Object.keys(stubs), `${code}\nreturn buildIssueMuteModal;`)(...Object.values(stubs));
     await build({ source: 'disk', eventId: 7, issueLabel: 'L', ...args });

@@ -20,6 +20,25 @@ public class AiInsightServiceTests
     };
 
     [Fact]
+    public async Task 今日焦點_嚴重度寫中文()
+    {
+        var ai = new FakeWebAi { Response = "{\"items\":[]}" };
+        await new AiInsightService(ai).TodayFocusAsync(Dashboard(4, 2));
+        Assert.DoesNotMatch(@"\b(High|Medium|Low)\b", ai.LastUserPrompt!);
+        Assert.Contains("最高嚴重度 高", ai.LastUserPrompt);
+    }
+
+    [Fact]
+    public async Task 快速判讀_嚴重度寫中文()
+    {
+        var ai = new FakeWebAi { Response = "{\"text\":\"x\"}" };
+        await new AiInsightService(ai).InterpretIssueAsync(
+            new IssueDto { Source = "disk", EventId = 7, LogName = "System", Severity = "Medium", Count = 1 }, "SRV", "2026-07-20");
+        Assert.DoesNotMatch(@"\b(High|Medium|Low)\b", ai.LastUserPrompt!);
+        Assert.Contains("嚴重度 中", ai.LastUserPrompt);
+    }
+
+    [Fact]
     public async Task 今日焦點_合法下鑽參數_組出連結()
     {
         var ai = new FakeWebAi { Response = "{\"items\":[{\"text\":\"磁碟問題集中在三台\",\"categories\":\"Storage\",\"riskLevels\":\"高,中\"}]}" };

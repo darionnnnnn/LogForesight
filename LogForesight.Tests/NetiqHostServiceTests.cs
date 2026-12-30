@@ -421,4 +421,46 @@ public class NetiqHostServiceTests
         Assert.True(host.Active);
         Assert.Null(host.OrphanedFromSentinel);
     }
+
+    // ── 與別人同時寫入 ────────────────────────────────────────────────────────
+
+    [Fact]
+    public void SetActive_只改啟用狀態_寫入前一刻別人改的內容留著()
+    {
+        var id = _hosts.Upsert(new WebHost { HostName = "10.0.0.1", RoleDesc = "原", Active = true }).HostId;
+        _hosts.ReadsReturnCopies = true;
+        _hosts.BeforeNextMutate = list => list[0].RoleDesc = "別人剛改";
+
+        Create().SetActive(id, active: false);
+
+        var host = Assert.Single(_hosts.GetAll());
+        Assert.Equal("別人剛改", host.RoleDesc);
+        Assert.False(host.Active);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 登錄撞到別人剛建立的主機_算更新_群組負責人描述與OS分級留著(bool bulk)
+    {
+        _hosts.BeforeNextMutate = list => list.Add(new WebHost
+        {
+            HostId = 50, HostName = "10.0.0.1", IpAddress = "10.0.0.1", RoleDesc = "先到",
+            GroupIds = new() { 7 }, OwnerUserIds = new() { 3 }, Os = "linux", Tier = "core"
+        });
+
+        if (bulk)
+        {
+            var result = Create().BulkAddHosts(new BulkAddNetiqHostsRequest { Lines = "10.0.0.1", Os = "windows" });
+            Assert.Equal((0, 1), (result.AddedCount, result.UpdatedCount));
+        }
+        else Create().AddHost(new AddNetiqHostRequest { IpAddress = "10.0.0.1", Os = "windows" });
+
+        Assert.Null(_hosts.BeforeNextMutate);
+        var kept = Assert.Single(_hosts.GetAll());
+        Assert.Equal("先到", kept.RoleDesc);
+        Assert.Equal(new long[] { 7 }, kept.GroupIds);
+        Assert.Equal(new long[] { 3 }, kept.OwnerUserIds);
+        Assert.Equal(("linux", "core"), (kept.Os, kept.Tier));
+    }
 }

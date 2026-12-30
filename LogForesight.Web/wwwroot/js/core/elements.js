@@ -119,7 +119,7 @@ const STATUS_NOTE = {
 
 /**
  * 操作結果與驗證訊息（連線測試結果、儲存失敗…）。類型 error／warning／success／info；
- * 失敗用 role="alert" 讓螢幕閱讀器立即唸出，其餘 role="status"。text 走 textContent。
+ * 失敗用 role="alert" 讓螢幕閱讀器立即唸出，其餘 role="status"。text 走 textContent；給陣列時一項一行。
  */
 export function statusNote(type, text) {
     const spec = STATUS_NOTE[type] || STATUS_NOTE.info;
@@ -128,7 +128,16 @@ export function statusNote(type, text) {
     note.setAttribute('role', spec.role);
     note.appendChild(icon(spec.icon));
     const span = document.createElement('span');
-    span.textContent = text;
+    if (Array.isArray(text)) {
+        // 日期這類要分開看的內容各自一行，不能擠在同一段文字裡
+        span.append(...text.map(line => {
+            const row = document.createElement('div');
+            row.textContent = line;
+            return row;
+        }));
+    } else {
+        span.textContent = text;
+    }
     note.appendChild(span);
     return note;
 }

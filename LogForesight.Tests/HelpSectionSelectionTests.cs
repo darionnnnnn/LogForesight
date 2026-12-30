@@ -38,7 +38,7 @@ public class HelpSectionSelectionTests
         // 檢視者
         new("首頁那個分數是怎麼算出來的", "dashboard", UserRole.Manager, false, "dashboard#1. 優先度分數"),
         new("要怎麼印出來給長官看", "reports", UserRole.Manager, false, "reports#工具列"),
-        new("跟上一期比是變多還是變少", "reports", UserRole.Manager, true, "reports#第一排四格", "reports#工具列"),
+        new("跟上一期比是變多還是變少", "reports", UserRole.Manager, true, "reports#三個數字", "reports#工具列"),
         new("卡片寫三台，點進去每列加起來怎麼不一樣", "dashboard", UserRole.Manager, true,
             "dashboard#下鑽對齊", "dashboard#常見問答", "issues#主機數口徑"),
         // 維護者

@@ -218,6 +218,8 @@ const cases = {
         const make = presetDays => build(reports, ['async function wallRefresh(', 'function setRange('], `
             let activePresetDays = presetDays;
             let userSelectedCompare = false;
+            const rangeChips = [];
+            const setActiveChip = () => {};
             const filterMore = { refresh: () => {} };
             const document = { getElementById: id => inputs[id] };
             const defaultCompareFor = () => 'previous';
@@ -275,6 +277,7 @@ const cases = {
             let activePresetDays = null;
             let appliedView = null;
             let retentionDays = 90;
+            const currentView = 'overview', printTitle = (from, to) => from + to;
             let currentScope = 'all';
             let requestedScope = null;
             let visibleDayRisk = null;
@@ -522,33 +525,17 @@ const cases = {
         const container = dom.newElement('div');
         dom.byId.set('report-kpi', container);
         const captured = [];
-        const formatNumber = n => String(n);
-        const make = active => build(reports, [
-            'function laggingText(', 'function coverageCard(', 'function openRiskCard(', 'function comparisonBadge(',
-            'function compareSub(', 'function scopeDrillParams(', 'function buildKpiCards(', 'function renderKpi('
-        ], `
-            const currentData = data;
-            let currentScope = 'all';
+        const make = active => build(reports, ['function renderKpi('], `
             const wall = { isActive: () => active };
         `, '{ renderKpi }', {
-            data: {
-                from: '2026-10-12', to: '2026-11-10', totalHosts: 12,
-                kpi: { highRiskDays: 5, highRiskDaysPrevious: 2, affectedHosts: 3, affectedHostsPrevious: 3 },
-                handling: { openCount: 4, inProgressCount: 1, resolvedCount: 0, overdueCount: 0 },
-                coverage: { missingHostDays: 0, lagging: false, noData: false }
-            },
             active,
-            formatNumber,
-            recordsUrl: (o) => `/records?riskLevels=${o.riskLevels ?? ''}`,
-            roleText: (_r, t) => t,
+            buildKpiCards: () => [{ label: '甲', url: '/records' }, { label: '乙', url: '/records?view=host' }],
             kpiStrip: groups => { captured.push(groups[0].cards); return dom.newElement('div'); }
         });
         make(false).renderKpi();
-        assert(captured.at(-1).filter(c => c.url).length >= 3, '一般模式的下鑽卡片照舊帶連結');
+        assert(captured.at(-1).every(c => c.url), '一般模式的下鑽卡片照舊帶連結');
         make(true).renderKpi();
-        assert.equal(captured.at(-1).length, 4);
         assert(captured.at(-1).every(c => !c.url), '大螢幕模式所有卡片都不帶連結（kpiStrip 不會輸出 <a>）');
-        assert.deepEqual(captured.at(-1).map(c => c.label), ['高風險日', '受影響主機', '未結案風險日', '資料完整度']);
     },
     圖表轉接_大螢幕不掛下鑽_重繪不做進場動畫() {
         const reports = read('pages', 'reports.js');
@@ -623,13 +610,24 @@ const cases = {
     charts報表頁進入與離開列印時現存圖表都重新量尺寸() {
         const env = chartsEnv({ root: 16 });
         const resized = [];
-        // 動畫中的圖會延後調整尺寸：必須先停動畫
-        const chartOf = id => { let running = true; return { stop: () => { running = false; }, resize: () => { if (!running) resized.push(id); running = true; } }; };
+        const drawn = [];
+        // 動畫中的圖會延後調整尺寸：必須先停動畫；停在半途的圖要直接畫到最後的樣子
+        const chartOf = id => {
+            let running = true;
+            return {
+                stop: () => { running = false; },
+                resize: () => { if (!running) resized.push(id); running = true; },
+                update: mode => { drawn.push(`${id}:${mode}`); running = false; }
+            };
+        };
         env.FakeChart.instances = { 1: chartOf('a'), 2: chartOf('b') };
         for (const type of ['beforeprint', 'afterprint', 'print-change']) {
             resized.length = 0;
+            drawn.length = 0;
+            env.FakeChart.instances = { 1: chartOf('a'), 2: chartOf('b') };
             env.dispatch(type);
             assert.deepEqual(resized, ['a', 'b'], type);
+            assert.deepEqual(drawn, ['a:none', 'b:none'], type);
         }
     },
     charts儀表板沒有載入Chartjs時觸發列印不擲錯() {
@@ -673,9 +671,9 @@ function chartsEnv({ root, withChart = true }) {
     };
     const source = read('core', 'charts.js');
     const body = source.replace(/^import .*$/gm, '').replace(/^export /gm, '');
-    const api = new Function('Chart', 'appUrl', 'formatNumber', 'cssVar', 'document', 'getComputedStyle', 'window', 'FONT_SCALE_EVENT',
+    const api = new Function('Chart', 'appUrl', 'formatNumber', 'cssVar', 'document', 'getComputedStyle', 'window', 'FONT_SCALE_EVENT', 'prefersReducedMotion',
         `${body}\nreturn { bar };`)(withChart ? FakeChart : undefined, x => x, n => n, (name, fallback) => name === '--lf-font-family' ? 'Fira Test' : fallback,
-        doc, getComputedStyle, win, 'lf:font-scale');
+        doc, getComputedStyle, win, 'lf:font-scale', () => false);
     return {
         api, created, FakeChart,
         probesLeft: () => probes,

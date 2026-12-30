@@ -49,8 +49,8 @@ internal static class NameFormat
 
     /// <summary>
     /// 驗證 id 清單全部存在於 known 中，否則丟出驗證例外列出不存在的 id
-    /// （4 處「SetXxx」寫入方法逐字相同的前置檢查：UserAdminService.SetUserGroups／
-    /// HostAdminService.SetHostGroups／SetHostOwners／GroupAdminService.SetAccess）。
+    /// （寫入方法共用的前置檢查：UserAdminService.SetUserGroups／
+    /// HostAdminService.SaveHost／SetGroupsBatch／GroupAdminService.SetAccess）。
     /// </summary>
     public static void EnsureAllKnown<T>(List<long> requestedIds, IReadOnlyDictionary<long, T> known, string label)
     {

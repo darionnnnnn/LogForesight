@@ -15,12 +15,14 @@ import {
     renderTable, renderLoading, renderSpinner, guardLoad, toast, confirmAction, withBusy, button, bindTabs, renderChips, renderPageHeader,
     renderPagination, sortRows, loadPageSize, savePageSize, searchableHostSelect
 } from '../core/ui.js';
+import { conflictNotice } from '../core/conflict-notice.js';
 import { statusNote, roleText } from '../core/elements.js';
 import { moreMenu } from '../core/row-menu.js';
 import { categoryName, severityBadge, elevatesBadge, statusBadge, formatDate, formatDateTime, severityName, toLocalDateString as dateText, CATEGORY_NAMES, SEVERITY_ORDER, severityCell } from '../core/format.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { reveal, scrollToElement } from '../core/motion.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { reveal, scrollToElement, swap } from '../core/motion.js';
+import { submitSuppression, findActive, existingSuppressionText } from '../core/suppression-post.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { attachRuleDraft } from './rule-draft.js';
 
 // chip 篩選狀態（§5.1 D-2）：狀態/來源/抑制/重大為單選（含「全部」＝空字串），嚴重度/類別為多選（空集合＝不限）
@@ -96,15 +98,16 @@ const ruleList = document.getElementById('rule-list');
 const suppressionList = document.getElementById('suppression-list');
 
 /** 初次載入與存檔後的重新載入都經這裡：失敗時「規則」與「告警抑制」兩邊都看得到說明與「重試」 */
-const reload = () => guardLoad([ruleList, suppressionList], load);
+const reload = () => guardLoad([ruleList, suppressionList,
+    ...['rule-count', 'rule-pager', 'suppression-pager'].map(id => document.getElementById(id))], load);
 
 async function load() {
     // 套用內建規則升級後的驗證警告只在「那一次套用」有意義：規則清單重新載入（儲存、刪除…）就清掉，不整頁常駐
     clearRuleImportWarnings();
-    // 已經有抑制清單就留到新的畫好才換：先換成三列的載入中，長清單會縮短、捲動位置跟著跑掉
-    if (!rulesLoaded) renderLoading(suppressionList, 3);
     rulesLoaded = false;
-    renderLoading(ruleList, 8);
+    // 重新載入時留著舊清單：換成幾列的載入中，長清單會縮短、捲動位置跟著跑掉
+    renderLoading(suppressionList, 3, { refresh: true });
+    renderLoading(ruleList, 8, { refresh: true });
 
     [rules, suppressions] = await Promise.all([
         api.get('/api/rules'),
@@ -435,24 +438,27 @@ function applyPrtgSensorCategoryLock() {
     select.disabled = isSilent || isDiskTrend;
     if (isTrend) select.disabled = true;
 
-    reveal(document.getElementById('rule-prtg-disk-trend-fields'), isDiskTrend);
-    reveal(document.getElementById('rule-prtg-value-trend-fields'), isTrend);
-    reveal(document.getElementById('rule-prtg-trend-preview-container'), isAnyTrend);
-    reveal(document.getElementById('rule-match-prtg-threshold'), !isAnyTrend);
+    // 會影響高度的文字也在 swap 裡換：原本的高度要量舊文字、新高度要量新文字
+    swap(document.getElementById('rule-prtg-condition-box'), () => {
+        reveal(document.getElementById('rule-prtg-disk-trend-fields'), isDiskTrend);
+        reveal(document.getElementById('rule-prtg-value-trend-fields'), isTrend);
+        reveal(document.getElementById('rule-prtg-trend-preview-container'), isAnyTrend);
+        reveal(document.getElementById('rule-match-prtg-threshold'), !isAnyTrend);
 
-    const targetUnit = document.getElementById('rule-prtg-vtrend-target-unit');
-    if (targetUnit) {
-        targetUnit.textContent = code === 'ping_latency_trend' ? 'ms' : '%';
-    }
-
-    const descEl = document.getElementById('rule-disk-preview-description');
-    if (descEl) {
-        if (code === 'disk_free_trend') {
-            descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。';
-        } else {
-            descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。有效日數不足或語意未確認時不評估。啟用時後端會再次檢查就緒證據。';
+        const targetUnit = document.getElementById('rule-prtg-vtrend-target-unit');
+        if (targetUnit) {
+            targetUnit.textContent = code === 'ping_latency_trend' ? 'ms' : '%';
         }
-    }
+
+        const descEl = document.getElementById('rule-disk-preview-description');
+        if (descEl) {
+            if (code === 'disk_free_trend') {
+                descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。';
+            } else {
+                descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。有效日數不足或語意未確認時不評估。啟用時後端會再次檢查就緒證據。';
+            }
+        }
+    });
 }
 
 function matchCell(rule) {
@@ -934,7 +940,7 @@ async function runDiskPreview(event) {
     const requestBody = { fromDate: dateText(from), throughDate: dateText(through), offset, limit, rule: collectRule() };
     const fingerprint = JSON.stringify(requestBody);
     const requestId = diskPreviewGuard.next();
-    const restore = withBusy(document.getElementById('rule-disk-preview-run'), '試算中');
+    const restore = withBusy(document.getElementById('rule-disk-preview-run'), '試算中', ruleModalElement);
     diskPreviewHasResult = false;
     diskPreviewSummary.textContent = '正在計算未儲存草稿…';
     diskPreviewResults.replaceChildren();
@@ -1092,9 +1098,11 @@ document.getElementById('rule-validate').addEventListener('click', async () => {
     const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     // 驗證要打後端，慢的時候可以連點送出多次請求（同檔其他長時間動作都有 withBusy，這裡原本漏了）
-    const restore = withBusy(document.getElementById('rule-validate'), '驗證中');
+    const restore = withBusy(document.getElementById('rule-validate'), '驗證中', ruleModalElement);
+    const sameOpening = holdOpening(ruleModalElement, { sending: false });
     try {
         const result = await api.post('/api/rules/validate', collectRule());
+        if (!sameOpening()) return;   // 已改開別條規則：這條的結果不能寫進去
         showValidation(result);
 
         if (result.isValid && result.warnings.length === 0) toast('這條規則通過驗證', 'success');
@@ -1155,10 +1163,12 @@ document.getElementById('rule-trial-run')?.addEventListener('click', async () =>
     const thresholdError = diskTrendThresholdError() || valueTrendThresholdError();
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
     const seq = ruleTrialGuard.next();
-    const restore = withBusy(document.getElementById('rule-trial-run'), '試算中');
+    const restore = withBusy(document.getElementById('rule-trial-run'), '試算中', ruleModalElement);
+    const sameOpening = holdOpening(ruleModalElement, { sending: false });
     try {
         const result = await api.post('/api/rules/trial', collectRule());
-        if (!ruleTrialGuard.isCurrent(seq)) return;   // 慢的舊回應不得蓋掉較新的試算
+        // 慢的舊回應不得蓋掉較新的試算，也不能寫進後來改開的規則
+        if (!ruleTrialGuard.isCurrent(seq) || !sameOpening()) return;
         showRuleTrial(result);
     } catch {
         // 錯誤已由 api.js 顯示
@@ -1168,16 +1178,13 @@ document.getElementById('rule-trial-run')?.addEventListener('click', async () =>
 });
 
 /** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗，只提供重新載入 */
-const RULE_CONFLICT_TEXT = '這筆資料剛被其他人修改，請重新載入後再改。';
 function clearRuleConflict() {
     ruleConflictBox.replaceChildren();
     ruleConflictBox.classList.add('d-none');
 }
 
 function showRuleConflict() {
-    ruleConflictBox.replaceChildren(
-        statusNote('warning', RULE_CONFLICT_TEXT),
-        button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterRuleConflict }));
+    ruleConflictBox.replaceChildren(...conflictNotice(reloadAfterRuleConflict));
     ruleConflictBox.classList.remove('d-none');
     scrollToElement(ruleConflictBox, { block: 'center' });
 }
@@ -1246,8 +1253,9 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
     if (thresholdError) { toast(thresholdError, 'warning'); return; }
 
     const saveButton = document.getElementById('rule-save');
-    const restore = withBusy(saveButton, '儲存中');
+    const restore = withBusy(saveButton, '儲存中', ruleModalElement);
     const draft = collectRule();
+    const isEdit = !!editingRule;
     if (draft.platform === 'prtg' && draft.prtgRuleCode === 'disk_free_trend' && draft.enabled) {
         const days = readNumberField('rule-disk-preview-days', { required: true, integer: true });
         const limit = readNumberField('rule-disk-preview-limit', { required: true, integer: true });
@@ -1297,6 +1305,7 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
     const shouldDisableTemplateSource = templateSourceRuleId &&
         document.getElementById('rule-template-disable-original').checked;
     const sourceRuleId = templateSourceRuleId;
+    const sameOpening = holdOpening(ruleModalElement);
 
     try {
         // silent：409 由常駐訊息處理（保留輸入），其他錯誤在下面補 toast
@@ -1307,23 +1316,24 @@ document.getElementById('rule-form').addEventListener('submit', async event => {
         if (shouldDisableTemplateSource) {
             try {
                 await api.put(`/api/rules/${encodeURIComponent(sourceRuleId)}/enabled`, { enabled: false }, { silent: true });
-                toast('已新增規則，並停用原規則', 'success');
+                toast(`已新增規則 ${draft.id}，並停用原規則`, 'success');
             } catch {
                 toast(`新規則已建立，但停用原規則「${sourceRuleId}」失敗——原規則仍啟用，` +
                     '新規則會被遮蔽，請到清單手動停用', 'warning');
             }
         } else {
-            toast(editingRule ? '已更新規則' : '已新增規則', 'success');
+            toast(`${isEdit ? '已更新規則' : '已新增規則'} ${draft.id}`, 'success');
         }
 
         toast('規則變更只影響之後的分析；如需回溯套用到過去的日子，請至「排程作業」頁使用「立即執行」的重新分析模式。', 'info');
 
-        ruleModal.hide();
+        if (sameOpening()) ruleModal.hide();
         await reload();
     } catch (error) {
-        if (error?.status === 409) showRuleConflict();
-        else if (error?.name === 'ApiError') toast(error.message, 'danger');
+        if (error?.status === 409 && sameOpening()) showRuleConflict();
+        else reportSaveFailure(error, sameOpening, draft.id);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -1368,8 +1378,10 @@ async function openRestoreModal(rule) {
     const body = document.getElementById('restore-body');
     renderLoading(body, 3);
     restoreModal.show();
+    const sameOpening = holdOpening(document.getElementById('restore-modal'), { sending: false });
 
     const preview = await api.get(`/api/rules/${encodeURIComponent(rule.id)}/restore-preview`);
+    if (!sameOpening()) return;   // 晚到的差異不畫進後開的視窗
     body.replaceChildren();
 
     if (preview.differences.length === 0) {
@@ -1398,24 +1410,65 @@ async function openRestoreModal(rule) {
 }
 
 document.getElementById('restore-confirm').addEventListener('click', async () => {
-    await api.post(`/api/rules/${encodeURIComponent(restoringRuleId)}/restore`);
-    toast(`已將 ${restoringRuleId} 回復為內建預設`, 'success');
-    restoreModal.hide();
-    await reload();
+    const restoreElement = document.getElementById('restore-modal');
+    const restore = withBusy(document.getElementById('restore-confirm'), '回復中', restoreElement);
+    const sameOpening = holdOpening(restoreElement);
+    const ruleId = restoringRuleId;
+    try {
+        await api.post(`/api/rules/${encodeURIComponent(ruleId)}/restore`, undefined, { silent: true });
+        toast(`已將 ${ruleId} 回復為內建預設`, 'success');
+        if (sameOpening()) restoreModal.hide();
+        await reload();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `回復 ${ruleId} 為預設`, { form: false });
+    } finally {
+        sameOpening.done();
+        restore();
+    }
 });
 
 // ── 抑制 ─────────────────────────────────────────────────────────────────────
 
 async function openSuppressModal(rule) {
     suppressingRuleId = rule.id;
+    document.getElementById('suppress-modal-title').textContent = `抑制告警：${rule.id}`;
     document.getElementById('suppress-reason').value = '';
     document.getElementById('suppress-days').value = '';
     document.getElementById('suppress-scope').value = 'Host';
     ensureHostSelectWidget(rule.platform);
-    await ensureGroupOptions();
+    await Promise.all([ensureGroupOptions(), refreshSuppressionsForModal()]);
     populateGroupOptions();
     updateSuppressScopeVisibility();
+    updateExistingSuppression();
     suppressModal.show();
+}
+
+/** 別人可能剛建立或解除，開窗時重讀一次；讀不到就用手上的，後端仍會以 409 擋下覆蓋 */
+async function refreshSuppressionsForModal() {
+    try {
+        suppressions = await api.get('/api/rules/suppressions');
+    } catch {
+        // api.js 已以 toast 顯示錯誤
+    }
+}
+
+/** 視窗目前寫出的舊筆：按「取代」取代的就是它 */
+let shownSuppression = null;
+
+/** 依目前選的範圍與目標重新比對，有未到期的舊筆就寫出來、送出鈕改成「取代」 */
+function updateExistingSuppression() {
+    shownSuppression = findActive(suppressions, {
+        ruleId: suppressingRuleId,
+        scope: document.getElementById('suppress-scope').value,
+        host: (hostSelectWidget?.getValue() ?? '').trim(),
+        hostGroupId: document.getElementById('suppress-group').value
+    });
+    const box = document.getElementById('suppress-existing');
+    if (shownSuppression) {
+        box.replaceChildren(statusNote('warning', `${existingSuppressionText(shownSuppression)}建立後會取代它。`));
+    }
+    reveal(box, shownSuppression !== null);
+    document.getElementById('suppress-submit').textContent = shownSuppression ? '取代' : '建立抑制';
 }
 
 /** 主機搜尋型選取器（回饋十五輪 B-2）：首次開啟時建立掛載，之後每次開 modal 只需 reset
@@ -1423,7 +1476,7 @@ async function openSuppressModal(rule) {
  * 主機清單改伺服器端搜尋，見 searchableHostSelect 的文件說明。 */
 function ensureHostSelectWidget(platform) {
     if (!hostSelectWidget) {
-        hostSelectWidget = searchableHostSelect({ platform });
+        hostSelectWidget = searchableHostSelect({ platform, onChange: () => updateExistingSuppression() });
         document.getElementById('suppress-host-select').appendChild(hostSelectWidget.element);
     } else {
         hostSelectWidget.reset(platform);
@@ -1466,9 +1519,11 @@ const DEFAULT_SITE_SUPPRESSION_DAYS = 30;
 /** 範圍下拉切換時，只顯示對應的目標欄位——三選一，其餘兩個連同其必填語意一起隱藏 */
 function updateSuppressScopeVisibility() {
     const scope = document.getElementById('suppress-scope').value;
-    reveal(document.getElementById('suppress-host-wrap'), scope === 'Host');
-    reveal(document.getElementById('suppress-group-wrap'), scope === 'Group');
-    reveal(document.getElementById('suppress-site-wrap'), scope === 'Site');
+    swap(document.getElementById('suppress-target'), () => {
+        reveal(document.getElementById('suppress-host-wrap'), scope === 'Host');
+        reveal(document.getElementById('suppress-group-wrap'), scope === 'Group');
+        reveal(document.getElementById('suppress-site-wrap'), scope === 'Site');
+    });
 
     const daysInput = document.getElementById('suppress-days');
     if (scope === 'Site' && !daysInput.value) {
@@ -1476,13 +1531,15 @@ function updateSuppressScopeVisibility() {
     }
 }
 document.getElementById('suppress-scope').addEventListener('change', updateSuppressScopeVisibility);
+document.getElementById('suppress-scope').addEventListener('change', updateExistingSuppression);
+document.getElementById('suppress-group').addEventListener('change', updateExistingSuppression);
 
 /** 送出前的影響面預覽（回饋十四輪 C1）：Group／Site 一鍵就能讓一條規則在大量主機上噤聲，
  * 畫面上原本沒有任何規模提示——送出前先讓人看到「會影響幾台主機、過去這條規則在這些
  * 主機上命中過幾次」再確認。Host 範圍本來就只影響單台主機，不需要這道關卡。
  * 預覽本身失敗（如網路問題）不擋抑制流程——api.js 已經以 toast 顯示過錯誤，這裡只是
  * 少了規模資訊可看，不代表抑制設定本身不能送出。 */
-async function confirmSuppressionScope(scope, hostGroupId) {
+async function confirmSuppressionScope(scope, hostGroupId, sameOpening) {
     if (scope !== 'Group' && scope !== 'Site') return true;
 
     const params = new URLSearchParams({ scope });
@@ -1494,6 +1551,7 @@ async function confirmSuppressionScope(scope, hostGroupId) {
     } catch {
         return true;
     }
+    if (!sameOpening()) return true;   // 視窗已經換人：不問，由送出前那一關擋下
 
     const approxNote = preview.approximateForLinux
         ? '（Linux 規則以同來源程式合計，實際命中此規則的次數可能略低）'
@@ -1529,20 +1587,50 @@ document.getElementById('suppress-form').addEventListener('submit', async event 
         return;
     }
 
-    if (!await confirmSuppressionScope(scope, hostGroupId)) return;
-
+    const suppressElement = document.getElementById('suppress-modal');
+    const restore = withBusy(document.querySelector('#suppress-form button[type="submit"]'), '建立中', suppressElement);
+    const sameOpening = holdOpening(suppressElement);
+    const ruleId = suppressingRuleId;
     const days = document.getElementById('suppress-days').value;
-    await api.post(`/api/rules/${encodeURIComponent(suppressingRuleId)}/suppressions`, {
-        scope,
-        host: scope === 'Host' ? host : null,
-        hostGroupId: scope === 'Group' ? Number(hostGroupId) : null,
-        reason,
-        days: days ? Number(days) : null
-    });
+    // 視窗寫出舊筆、按的是「取代」才帶那一筆的建立時間
+    const replacesCreatedAt = shownSuppression?.createdAt;
+    let closedOnSuccess = false;
+    try {
+        if (!await confirmSuppressionScope(scope, hostGroupId, sameOpening)) return;
+        if (!sameOpening()) {
+            toast(`沒有建立 ${ruleId} 的抑制：還沒送出，視窗就關掉了`, 'warning', 0);
+            return;
+        }
 
-    toast('已建立抑制設定', 'success');
-    suppressModal.hide();
-    await reload();
+        const blocked = await submitSuppression(`/api/rules/${encodeURIComponent(ruleId)}/suppressions`, {
+            scope,
+            host: scope === 'Host' ? host : null,
+            hostGroupId: scope === 'Group' ? Number(hostGroupId) : null,
+            reason,
+            days: days ? Number(days) : null,
+            replacesCreatedAt
+        });
+        if (blocked !== null) {
+            // 別人剛建立或換掉的：讓視窗寫出那一筆，使用者看過再按「取代」
+            suppressions = blocked.list;
+            if (!sameOpening()) toast(`沒有建立 ${ruleId} 的抑制。${existingSuppressionText(blocked.old)}`, 'warning', 0);
+            return;
+        }
+
+        // 不寫「已取代」：按下前那一筆可能剛被別人解除，實際上是新建一筆
+        toast(`${ruleId} 的抑制設定已生效`, 'success');
+        closedOnSuccess = sameOpening();   // 要在 hide() 之前問，關掉就算下一次開啟了
+        if (sameOpening()) suppressModal.hide();
+        await reload();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, ruleId);
+    } finally {
+        sameOpening.done();
+        restore();
+        // 被舊筆擋下時清單換過了，依現在的內容重算提示與按鈕字。
+        // 建立成功、視窗正在收起時不算，否則淡出中會閃出剛建立的那一筆
+        if (!closedOnSuccess || suppressElement.classList.contains('show')) updateExistingSuppression();
+    }
 });
 
 /** 目標欄的顯示文字（回饋十五輪 A）：Rule 顯示規則 Id，其餘三型顯示建立時記錄的人話標籤 */
@@ -1566,7 +1654,11 @@ const SUPPRESSION_COLUMNS = [
     },
     { title: '範圍', sortKey: 'scope', sortValue: s => s.scope, render: s => roleText('lf-text-meta', suppressionTargetText(s)) },
     { title: '原因', render: s => roleText('lf-text-meta', s.reason ?? '') },
-    { title: '到期', sortKey: 'expiresAt', sortValue: s => s.expiresAt ? new Date(s.expiresAt).getTime() : Infinity, render: s => expiryCell(s) },
+    { title: '到期', className: 'lf-col-nowrap', sortKey: 'expiresAt', sortValue: s => s.expiresAt ? new Date(s.expiresAt).getTime() : Infinity, render: s => expiryCell(s) },
+    {
+        title: '建立人與時間', className: 'lf-col-nowrap', sortKey: 'createdAt', sortValue: s => new Date(s.createdAt).getTime(),
+        render: s => creatorCell(s)
+    },
     { title: '', className: 'text-end', render: s => removeSuppressionButton(s) }
 ];
 
@@ -1625,6 +1717,16 @@ function renderSuppressions() {
     });
 }
 
+function creatorCell(suppression) {
+    const cell = document.createElement('div');
+    for (const text of [suppression.suppressedBy || '—', formatDateTime(suppression.createdAt)]) {
+        const line = roleText('lf-text-meta', text);
+        line.classList.add('d-block');
+        cell.appendChild(line);
+    }
+    return cell;
+}
+
 function expiryCell(suppression) {
     const span = document.createElement('span');
 
@@ -1633,7 +1735,7 @@ function expiryCell(suppression) {
         return span;
     }
 
-    span.textContent = formatDate(suppression.expiresAt);
+    span.textContent = formatDate(suppression.lastValidDate);
     if (suppression.isExpired) {
         // 到期後不自動清理、只是恢復告警——這裡標示出來讓人知道可以清掉了
         span.className = 'lf-text-meta';
@@ -1787,26 +1889,29 @@ function renderRuleImportWarnings(warnings) {
 async function applyRuleImport() {
     const overwrite = document.getElementById('rule-import-overwrite').checked;
     const applyButton = document.getElementById('rule-import-apply-btn');
-    const restore = withBusy(applyButton, '套用中');
+    const importElement = document.getElementById('rule-import-modal');
+    const restore = withBusy(applyButton, '套用中', importElement);
+    const sameOpening = holdOpening(importElement);
     try {
-        const result = await api.post('/api/rules/import-apply', { overwriteBuiltin: overwrite });
+        const result = await api.post('/api/rules/import-apply', { overwriteBuiltin: overwrite }, { silent: true });
         toast(
-            `已套用：新增 ${result.added}、更新 ${result.updated}` +
+            `已套用內建規則升級：新增 ${result.added}、更新 ${result.updated}` +
             (result.warnings.length > 0 ? `（另有 ${result.warnings.length} 項驗證警告，見頁面上方）` : ''),
             'success'
         );
         toast('規則變更只影響之後的分析；如需回溯套用到過去的日子，請至「排程作業」頁使用「立即執行」的重新分析模式。', 'info');
 
-        ruleImportModal.hide();
+        if (sameOpening()) ruleImportModal.hide();
         await checkRuleImportStatus();
         await reload();
         // 警告是非阻斷性資訊（遮蔽偵測／規則不合格被跳過），不塞進 toast 洗版：
         // 留在頁面上方的說明區（純文字），管理者不必打開瀏覽器主控台就能看；
         // 要在套用後那次重新載入之後才畫（load 會清掉舊警告），下一次重新載入再清掉
         renderRuleImportWarnings(result.warnings);
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '內建規則升級');
     } finally {
+        sameOpening.done();
         restore();
     }
 }

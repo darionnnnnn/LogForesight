@@ -183,8 +183,7 @@ public sealed class GroupAccessChangeTests : IDisposable
     {
         void AddHost(string name, bool active, long? mergedInto, params long[] groups)
         {
-            var h = _hosts.Upsert(new WebHost { HostName = name, Active = active, MergedInto = mergedInto });
-            _hosts.SetGroups(h.HostId, groups);
+            _hosts.Upsert(new WebHost { HostName = name, Active = active, MergedInto = mergedInto, GroupIds = groups.ToList() });
         }
 
         AddHost("a", true, null, _hg[17], _hg[18]);

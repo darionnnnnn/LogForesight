@@ -5,6 +5,7 @@
  * 而「沒有紀錄」看起來跟「一切正常」一模一樣。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getAiAvailable, getCurrentUser, hasCapability, saveBlobAsFile } from '../core/api.js';
 import { PROGRESS_PHASE_LABEL, PROGRESS_PHASE_UNIT } from '../core/run-phases.js';
 import {
@@ -189,9 +190,9 @@ async function load() {
     const summarySeq = summaryGuard.next();
     const errorsSeq = errorsGuard.next();
     hideErrorsNotice();
-    renderLoading(document.getElementById('run-summary'), 4);
-    renderLoading(document.getElementById('run-errors'), 3);
-    renderLoading(document.getElementById('run-list'), 4);
+    renderLoading(document.getElementById('run-summary'), 4, { refresh: true });
+    renderLoading(document.getElementById('run-errors'), 3, { refresh: true });
+    renderLoading(document.getElementById('run-list'), 4, { refresh: true });
 
     let summaryPage, errors, runList;
     try {
@@ -226,7 +227,7 @@ function reloadErrors() {
 async function loadErrors() {
     const seq = errorsGuard.next();
     hideErrorsNotice();
-    renderLoading(document.getElementById('run-errors'), 3);
+    renderLoading(document.getElementById('run-errors'), 3, { refresh: true });
     let errors;
     try {
         errors = await api.get(`/api/runs/errors?days=${currentDays}&minLevel=${errorsMinLevel}`);
@@ -243,7 +244,8 @@ function runLoadContainers() {
     return [
         document.getElementById('run-summary'),
         document.getElementById('run-errors'),
-        document.getElementById('run-list')
+        document.getElementById('run-list'),
+        document.getElementById('run-summary-pager')
     ];
 }
 
@@ -256,12 +258,15 @@ function reloadRuns() {
 async function loadSummary() {
     const seq = summaryGuard.next();
     const summaryEl = document.getElementById('run-summary');
-    renderLoading(summaryEl, 4);
+    renderLoading(summaryEl, 4, { refresh: true });
     let summaryPage;
     try {
         summaryPage = await api.get(`/api/runs/summary?days=${currentDays}&page=${currentSummaryPage}`);
     } catch {
-        if (summaryGuard.isCurrent(seq)) renderError(summaryEl, { onRetry: loadSummary });
+        if (summaryGuard.isCurrent(seq)) {
+            document.getElementById('run-summary-pager').replaceChildren();
+            renderError(summaryEl, { onRetry: loadSummary });
+        }
         return;
     }
     // 連續換頁時舊回應晚到不得蓋掉新頁
@@ -324,7 +329,7 @@ function renderSummary(summaryPage) {
         onRowExpand: (summary, cell) => {
             const hosts = document.createElement('div');
             cell.replaceChildren(renderDayCounts(summary), renderDayTiming(summary.timing), hosts);
-            renderDayDetailInto(hosts, summary.date);
+            return renderDayDetailInto(hosts, summary.date);
         },
         empty: { title: '尚無執行紀錄', hint: '分析執行後會自動登記；請至上方「排程設定」啟用排程，或按「立即執行」手動觸發。' }
     });
@@ -465,7 +470,7 @@ function rerunCell(s) {
     if (!s.canRerun) return document.createTextNode('');
     const btn = button('補跑這些主機', {
         variant: 'outline-primary', opens: 'dialog',
-        title: `只補跑 ${s.date} 失敗或未執行的 ${s.rerunHostCount} 台`,
+        title: `只補跑 ${s.date} 失敗或未執行、而且目前會被查詢的 ${s.rerunHostCount} 台`,
         onClick: event => { event.stopPropagation(); openRunNowForDay(s); }
     });
     btn.dataset.maintainOnly = '';
@@ -549,7 +554,7 @@ async function renderDayDetailInto(cell, date) {
 
     async function loadDayPage() {
         const mine = dayPageGuard.next();
-        renderLoading(listEl, 6);
+        renderLoading(listEl, 6, { refresh: true });
         const params = new URLSearchParams({
             page: String(state.page), pageSize: String(state.pageSize), sort: state.sort.key, dir: state.sort.dir
         });
@@ -558,7 +563,10 @@ async function renderDayDetailInto(cell, date) {
         try {
             result = await api.get(`/api/runs/day/${date}?${params}`);
         } catch {
-            if (dayPageGuard.isCurrent(mine)) renderError(listEl, { message: '載入當日明細失敗', onRetry: () => loadDayPage() });
+            if (dayPageGuard.isCurrent(mine)) {
+                pagerEl.replaceChildren();
+                renderError(listEl, { message: '載入當日明細失敗', onRetry: () => loadDayPage() });
+            }
             return;
         }
         if (!dayPageGuard.isCurrent(mine)) return;   // 連點排序或換頁時，只畫最後一次的結果
@@ -2179,15 +2187,18 @@ document.getElementById('schedule-ai-force-rerun')?.addEventListener('click', ()
 
 document.getElementById('schedule-ai-rerun-confirm')?.addEventListener('click', async () => {
     const confirmBtn = document.getElementById('schedule-ai-rerun-confirm');
-    const restore = withBusy(confirmBtn, '啟動中');
+    const rerunElement = document.getElementById('schedule-ai-rerun-modal');
+    const restore = withBusy(confirmBtn, '啟動中', rerunElement);
+    const sameOpening = holdOpening(rerunElement);
     try {
-        const result = await api.post('/api/admin/schedule/ai-run', { forceRerun: true });
+        const result = await api.post('/api/admin/schedule/ai-run', { forceRerun: true }, { silent: true });
         toast(result.message, result.started ? 'success' : 'warning');
-        aiRerunModal?.hide();
+        if (sameOpening()) aiRerunModal.hide();
         await refreshScheduleStatus();
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, 'AI 重新分析', { form: false });
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -2210,14 +2221,14 @@ const RERUN_MODE_CONFIG = {
     Unhandled: {
         label: '重新分析未處理的日子',
         rebuilds: '未處理日的分析、AI 判讀與深度分析',
-        keeps: '有問題已指派或處理過的日子',
+        keeps: '指派、處理過或改過整天狀態的日子。只因靜音而顯示已處理的日子，仍會重算。',
         variant: 'warning',
-        consequence: '將刪除選定日子中「沒有問題被指派或處理過」的既有分析結果（含 AI 判讀與深度分析）並以目前的規則重新產生。來源已無資料的日子會保留原結果。'
+        consequence: '將刪除選定日子中「沒有指派、處理或改過整天狀態」的既有分析結果（含 AI 判讀與深度分析）並以目前的規則重新產生。來源已無資料的日子會保留原結果。'
     },
     UnhandledAndAssigned: {
         label: '重新分析未處理與處理中的日子',
         rebuilds: '未處理與處理中日的分析結果',
-        keeps: '有問題已結案的日子與處理結論',
+        keeps: '有問題或整天已結案的日子、處理結論。只因靜音而顯示已處理的日子，仍會重算。',
         variant: 'warning',
         consequence: '除了未處理的日子，處理中、且當天還沒有問題結案的日子也會被刪除並重新分析。處理結論本身不會被刪除，同一個問題會自動接回。'
     },
@@ -2230,6 +2241,19 @@ const RERUN_MODE_CONFIG = {
     }
 };
 
+/** 重新分析會刪除重建的起訖日（來自預覽），一邊一行；還沒讀到為空陣列 */
+let runNowRerunRange = [];
+const runNowPreviewGuard = createSeqGuard();
+
+function rerunRangeLines(result) {
+    const short = date => date.slice(5).replace('-', '/');
+    const line = (name, from, days) => from
+        ? `${name}：${from === result.rerunTo ? short(from) : `${short(from)}～${short(result.rerunTo)}`}（${days} 天）`
+        : null;
+    return [line('NetIQ 主機', result.rerunFrom, result.rerunDays), line('本機', result.localRerunFrom, result.localRerunDays)]
+        .filter(Boolean);
+}
+
 function updateRerunModeUI() {
     const rerunMode = document.getElementById('run-now-rerun-mode')?.value || 'None';
     const warningEl = document.getElementById('run-now-rerun-warning');
@@ -2239,11 +2263,21 @@ function updateRerunModeUI() {
     if (rebuildsEl) rebuildsEl.textContent = config?.rebuilds ?? '';
     if (keepsEl) keepsEl.textContent = config?.keeps ?? '';
 
+    // 重新分析會刪資料：送出鈕換成危險樣式並寫明動作
+    const submit = document.getElementById('run-now-submit');
+    const deletes = rerunMode !== 'None';
+    if (submit) {
+        submit.textContent = deletes ? '刪除並重新分析' : '開始執行';
+        submit.classList.toggle('btn-danger', deletes);
+        submit.classList.toggle('btn-primary', !deletes);
+    }
+
     if (!config || rerunMode === 'None') {
         reveal(warningEl, false);
     } else {
         if (warningEl) {
-            warningEl.replaceChildren(statusNote(config.variant === 'danger' ? 'error' : 'warning', config.consequence));
+            const range = runNowRerunRange.length ? ['會刪除並重新分析：', ...runNowRerunRange] : [];
+            warningEl.replaceChildren(statusNote(config.variant === 'danger' ? 'error' : 'warning', [...range, config.consequence]));
             reveal(warningEl, true);
         }
     }
@@ -2261,6 +2295,7 @@ function updateRunNowAiDisabledHint() {
 document.getElementById('schedule-run-now')?.addEventListener('click', () => {
     document.getElementById('run-now-form').reset();
     runNowHostNames = [];
+    runNowRerunRange = [];
     document.getElementById('run-now-scope-hosts-row').classList.add('d-none');
     document.getElementById('run-now-scope-all').checked = true;
     reveal(document.getElementById('run-now-segment-field'), false);
@@ -2292,7 +2327,9 @@ document.getElementById('run-now-rerun-mode')?.addEventListener('change', () => 
     updateRunNowPreview();
 });
 
+/** 回傳這次讀到的起訖日（送出前以它為準）；讀取失敗回 null */
 async function updateRunNowPreview() {
+    const seq = runNowPreviewGuard.next();
     const scope = document.querySelector('input[name="run-now-scope"]:checked').value;
     const segment = document.getElementById('run-now-segment').value.trim();
     const rerunMode = document.getElementById('run-now-rerun-mode')?.value || 'None';
@@ -2305,7 +2342,10 @@ async function updateRunNowPreview() {
     if (scope === 'segment' && !segment) {
         previewEl.textContent = '請輸入要執行的網段（如 192.168.0 或 192.168.0.0/24）。';
         previewEl.className = 'alert alert-secondary py-2 px-3 mb-0';
-        return;
+        // 上一個範圍的起訖日不能留著
+        runNowRerunRange = [];
+        updateRerunModeUI();
+        return [];
     }
 
     const params = new URLSearchParams({ scope });
@@ -2316,6 +2356,9 @@ async function updateRunNowPreview() {
 
     try {
         const result = await api.get(`/api/admin/schedule/run-preview?${params}`, { silent: true });
+        const range = rerunRangeLines(result);
+        // 較早送出的預覽晚到：不能蓋掉目前選項的台數與日期
+        if (!runNowPreviewGuard.isCurrent(seq)) return range;
         const heavy = result.hostCount >= 50;
         const suffix = onlyMissingOrFailed ? '待補跑或未執行。' : '符合條件。';
         const text = heavy
@@ -2327,9 +2370,16 @@ async function updateRunNowPreview() {
 
         runNowAiDisabled = result.aiDisabled === true;
         updateRunNowAiDisabledHint();
+        runNowRerunRange = range;
+        updateRerunModeUI();
+        return range;
     } catch (err) {
+        if (!runNowPreviewGuard.isCurrent(seq)) return null;
+        runNowRerunRange = [];
+        updateRerunModeUI();
         previewEl.textContent = err?.message || '無法預覽，請確認網段格式。';
         previewEl.className = 'alert alert-danger py-2 px-3 mb-0';
+        return null;
     }
 }
 
@@ -2347,13 +2397,40 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         toast('回望天數必須是大於等於 1 的整數。', 'warning');
         return;
     }
+    if (scope === 'segment' && !segment) {
+        updateRunNowPreview();   // 預覽列寫著要輸入什麼
+        document.getElementById('run-now-segment').focus();
+        return;
+    }
+
+    // 還沒送出：等待中關掉要照常詢問，回來後視窗已經不是這一次就不再往下做
+    const runNowElement = document.getElementById('run-now-modal');
+    const opened = holdOpening(runNowElement, { sending: false });
+    const abandoned = () => {
+        if (opened()) return false;
+        toast('沒有立即執行：還沒送出，視窗就關掉了', 'warning', 0);
+        return true;
+    };
+
+    // 按送出之前再取一次起訖日：天數剛改完、預覽還在延遲中，畫面上的可能是舊的。讀不到就不送出（原因寫在預覽列）
+    let range = [];
+    if (rerunMode !== 'None') {
+        clearTimeout(runNowPreviewDebounce);
+        const restorePreview = withBusy(document.getElementById('run-now-submit'), '讀取中', document.getElementById('run-now-modal'));
+        try {
+            range = await updateRunNowPreview();
+        } finally {
+            restorePreview();
+        }
+        if (abandoned() || range === null) return;
+    }
 
     if (rerunMode === 'UnhandledAndAssigned' || rerunMode === 'All') {
         const config = RERUN_MODE_CONFIG[rerunMode];
         const daysText = days !== null ? `${days} 天` : '沿用設定天數';
         const confirmed = await confirmAction({
             title: '確認重新分析',
-            message: `模式：${config.label}\n回望天數：${daysText}\n\n${config.consequence}`,
+            message: [`模式：${config.label}`, `回望天數：${daysText}`, ...range, '', config.consequence].join('\n'),
             confirmText: '確定重新分析',
             // 三種範圍都會刪除既有分析結果：確認鈕一律是危險樣式，輕重差別由上方提示框的顏色表達
             confirmVariant: 'danger'
@@ -2395,8 +2472,10 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
         }
     }
 
+    if (abandoned()) return;
     const submitButton = document.getElementById('run-now-submit');
-    const restore = withBusy(submitButton, '送出中');
+    const restore = withBusy(submitButton, '送出中', runNowElement);
+    const sameOpening = holdOpening(runNowElement);
     try {
         const result = await api.post('/api/admin/schedule/run', {
             scope,
@@ -2406,15 +2485,16 @@ document.getElementById('run-now-form').addEventListener('submit', async event =
             onlyMissingOrFailed,
             rerunMode,
             includePrtgValues
-        });
+        }, { silent: true });
         toast(result.message, result.started ? 'success' : 'warning');
         if (result.started) {
-            runNowModal.hide();
+            if (sameOpening()) runNowModal.hide();
             await refreshScheduleStatus();
         }
-    } catch {
-        // 錯誤已由 api.js 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, '立即執行', { form: false });
     } finally {
+        sameOpening.done();
         restore();
     }
 });

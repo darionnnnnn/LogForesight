@@ -11,13 +11,13 @@
  */
 
 import { api } from '../core/api.js';
-import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, collapsibleText, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
+import { renderTable, renderEmpty, renderLoading, toast, withBusy, confirmAction, checkboxList, button, guardLoad, renderPageHeader, confirmAndClearMute, bindTabs } from '../core/ui.js';
 import { roleText, statusNote } from '../core/elements.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { formatDateTime, formatUserName } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { guardHideSummary } from './issue-hide-summary.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 const listContainer = document.getElementById('issue-owner-list');
 const hideSummaryContainer = document.getElementById('issue-hide-summary');
@@ -56,7 +56,7 @@ renderPageHeader(document.getElementById('page-header'), {
 });
 
 async function load() {
-    renderLoading(listContainer, 4);
+    renderLoading(listContainer, 4, { refresh: true });
 
     const [ruleList, recent, userList] = await Promise.all([
         api.get('/api/admin/issue-owners'),
@@ -111,7 +111,7 @@ function renderList() {
                     ? renderMuted('尚未出現')
                     : roleText('lf-text-data', `${r.recentHostCount} 台主機，最近 ${formatDateTime(r.recentLastSeen).slice(0, 10)}`)
             },
-            { title: '備註', className: 'lf-minw-lg', render: r => collapsibleText(roleText('lf-text-meta', r.note || ''), { limit: 60 }) },
+            { title: '備註', className: 'lf-minw-lg', render: r => clippedText(r.note) },
             {
                 title: '機房結論',
                 className: 'lf-minw-md',
@@ -120,10 +120,7 @@ function renderList() {
                     const wrap = document.createElement('div');
                     const status = document.createElement('div');
                     status.textContent = r.conclusionStatusText + (r.autoApply ? '（自動套用中）' : '');
-                    const note = document.createElement('div');
-                    note.className = 'lf-text-meta';
-                    note.textContent = r.conclusionNote || '';
-                    wrap.append(status, collapsibleText(note, { limit: 60 }));
+                    wrap.append(status, clippedText(r.conclusionNote));
                     // 代全體下結論的留痕（批次I 體檢補上，與「更新」欄同一慣例）：
                     // 這個結論會自動套用到未來的主機日，之後有人問「這是誰決定的」要答得出來
                     if (r.concludedAt) {
@@ -169,11 +166,44 @@ function renderList() {
         stickyLastColumn: true,
         onRowExpand: (rule, cell) => {
             const actions = document.createElement('div');
+            // 清單裡只放開頭的備註與結論原因，全文在這裡寬寬地顯示
+            for (const [label, value] of [['備註', rule.note], ['結論原因', rule.conclusionNote]]) {
+                if (!isClipped(value)) continue;
+                // 展開列內容的限寬要作用在區塊元素上，行內元素會一路排出可視範圍
+                const full = document.createElement('div');
+                full.className = 'lf-text-meta mb-2 lf-break-anywhere';
+                full.textContent = `${label}：${value}`;
+                cell.appendChild(full);
+            }
             cell.appendChild(actions);
             cell.appendChild(renderMuteHistoryDetail(rule));
-            loadMuteActions(rule, actions);
+            return loadMuteActions(rule, actions);
         }
     });
+}
+
+const CLIP_LENGTH = 60;
+const isClipped = value => [...(value || '')].length > CLIP_LENGTH;
+
+/** 窄欄只放開頭，「全文」打開那一列的展開列；紙上沒有按鈕可按，列印時這一格直接印全文 */
+function clippedText(value) {
+    const box = document.createElement('div');
+    if (!isClipped(value)) {
+        box.appendChild(roleText('lf-text-meta', value || ''));
+        return box;
+    }
+    const open = button('全文', {
+        onClick: () => {
+            const row = box.closest('tr');
+            if (row.getAttribute('aria-expanded') !== 'true') row.click();
+        }
+    });
+    open.classList.add('lf-no-print');
+    box.append(
+        roleText('lf-text-meta d-print-none', `${[...value].slice(0, CLIP_LENGTH).join('')}…`),
+        roleText('lf-text-meta d-none d-print-block', value),
+        open);
+    return box;
 }
 
 async function loadMuteActions(rule, container) {
@@ -295,7 +325,7 @@ function openMute(rule) {
         eventId: rule.eventId,
         issueLabel: issueLabel(rule),
         currentMute: rule.currentMute ?? null,
-        onApplied: load
+        onApplied: () => guardLoad(listContainer, load)
     });
 }
 
@@ -378,7 +408,7 @@ function renderConclusionSection(rule) {
 }
 
 function syncConclusionFieldsVisibility() {
-    reveal(conclusionFields, conclusionStatus.value);
+    swap(document.getElementById('issue-owner-conclusion-box'), () => reveal(conclusionFields, conclusionStatus.value));
 }
 
 conclusionStatus.addEventListener('change', syncConclusionFieldsVisibility);
@@ -394,14 +424,16 @@ conclusionClearButton.addEventListener('click', async () => {
     });
     if (!confirmed) return;
 
-    const mine = opened;
+    const sameOpening = holdOpening(document.getElementById('issue-owner-modal'));
     try {
-        await api.delete(`/api/admin/issue-owners/${encodeURIComponent(editingRule.sourceName)}/${editingRule.eventId}/conclusion`);
-        toast('已解除機房結論', 'success');
+        await api.delete(`/api/admin/issue-owners/${encodeURIComponent(editingRule.sourceName)}/${editingRule.eventId}/conclusion`, { silent: true });
+        toast(`已解除機房結論 ${targetLabel}`, 'success');
         await guardLoad(listContainer, load);
-        if (opened === mine) modal.hide();
-    } catch {
-        // 錯誤已由 api.js 顯示
+        if (sameOpening()) modal.hide();
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `解除「${targetLabel}」的機房結論`, { form: false });
+    } finally {
+        sameOpening.done();
     }
 });
 
@@ -505,8 +537,10 @@ function renderPicker(rule) {
 manualToggle.addEventListener('click', () => setManualMode(true));
 
 function setManualMode(manual) {
-    reveal(pickerField, !manual);
-    reveal(manualField, manual);
+    swap(document.getElementById('issue-owner-issue-fields'), () => {
+        reveal(pickerField, !manual);
+        reveal(manualField, manual);
+    });
     if (manual) {
         document.getElementById('issue-owner-source').focus();
     }
@@ -536,31 +570,36 @@ form.addEventListener('submit', async event => {
     const ownerUserIds = checkedOwnerIds();
 
     const saveButton = document.getElementById('issue-owner-save');
-    const restore = withBusy(saveButton, '儲存中');
-    const mine = opened;
+    const ownerModal = document.getElementById('issue-owner-modal');
+    const restore = withBusy(saveButton, '儲存中', ownerModal);
+    const sameOpening = holdOpening(ownerModal);
+    // 通知用後端給的 displayLabel；手動輸入、還沒出現過的問題才沒有
+    const label = issueLabel(editingRule ?? [...rules, ...recentIssues].find(o => matchesIssue(o, { sourceName, eventId }))) || '這個問題';
     const isNew = !editingRule;
     let saved = false;
     try {
-        await api.put('/api/admin/issue-owners', {
+        const stored = await api.put('/api/admin/issue-owners', {
             sourceName,
             eventId,
             ownerUserIds,
             note: noteInput.value.trim() || null,
             isNew
-        });
-        if (conclusion) await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, conclusion);
+        }, { silent: true });
+        if (conclusion) await api.put(`/api/admin/issue-owners/${encodeURIComponent(sourceName)}/${eventId}/conclusion`, conclusion, { silent: true });
         saved = true;
-        toast('已儲存問題設定', 'success');
-        if (opened === mine) modal.hide();
+        toast(`已儲存問題設定 ${issueLabel(stored) || label}`, 'success');
+        if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        // 錯誤已由 api.js 顯示。多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
+        reportSaveFailure(error, sameOpening, label);
+        // 多半是別人剛建立了這一筆：清單要有它，表單才給得出「開啟現有設定」
         if (isNew && error?.status === 400) await guardLoad(listContainer, load);
     } finally {
+        sameOpening.done();
         restore();
     }
     // restore 會把儲存鈕重新啟用：視窗還留著（沒存成功，或已改開別的）時，要重新判斷目前選的問題能不能存
-    if (!saved || opened !== mine) renderExistingNotice();
+    if (!saved || !sameOpening()) renderExistingNotice();
 });
 
 async function removeRule(rule) {

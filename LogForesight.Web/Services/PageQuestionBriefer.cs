@@ -68,13 +68,14 @@ public abstract class PageQuestionBriefer : IAiQuestionBriefer
     // ── 各頁共用的寫法 ──────────────────────────────────────────────
 
     /// <summary>問題排行的一列；儀表板的重點問題與報表的問題排行是同一份投影</summary>
-    protected static string IssueRow(IssueRankingDto issue)
+    /// <param name="previousComparable">前面等長的那一段可不可比；不可比時不寫「本期新出現」與前期台數，和畫面一致</param>
+    protected static string IssueRow(IssueRankingDto issue, bool previousComparable)
     {
         var row = $"{PageBriefData.Clean(issue.IssueLabel, 120)}：分數 {issue.PriorityScore.ToString("F0", CultureInfo.InvariantCulture)}" +
                   $"、{IssueCategoryNames.Zh(issue.Category)}、嚴重度{AiPromptParts.SeverityText(issue.MaxSeverity)}{(issue.ElevatesDayRisk ? "（重大）" : "")}" +
                   $"、主機 {PageBriefData.Number(issue.HostCount)} 台（未處理 {PageBriefData.Number(issue.OpenHostCount)} 台）" +
                   $"、總次數 {PageBriefData.Number(issue.TotalCount)}、出現 {issue.ActiveDays}/{issue.PeriodDays} 天、最近出現 {issue.LastSeen}" +
-                  (issue.IsNew ? "、本期新出現" : $"、前期主機 {PageBriefData.Number(issue.PreviousHostCount)} 台");
+                  (!previousComparable ? "" : issue.IsNew ? "、本期新出現" : $"、前期主機 {PageBriefData.Number(issue.PreviousHostCount)} 台");
         return Explained(row, issue.PlainExplanation);
     }
 

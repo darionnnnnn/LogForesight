@@ -75,6 +75,21 @@ public sealed partial class MotionGuardUiTests
     private static bool BypassesMotionModule(string js) =>
         Regex.IsMatch(js, @"behavior:[^,}]*smooth") || js.Contains("lf-focus-flash", StringComparison.Ordinal);
 
+    // 門檻值收掉時，排在它右邊的欄位會橫移、下面整段會瞬間跳：分類要排在前面，兩欄都要在 swap 的外框裡
+    [Fact]
+    public void 規則視窗的分類與門檻在換欄位的外框裡且分類在前()
+    {
+        var view = File.ReadAllText(Path.Combine(WebRoot(), "..", "Views", "Pages", "Rules.cshtml"));
+        int At(string id) => view.IndexOf($"id=\"{id}\"", StringComparison.Ordinal);
+        var order = new[]
+        {
+            At("rule-prtg-condition-box"), At("rule-match-prtg-sensor-category"),
+            At("rule-match-prtg-threshold"), At("rule-prtg-disk-trend-fields")
+        };
+        Assert.DoesNotContain(-1, order);
+        Assert.Equal(order.Order(), order);
+    }
+
     [Theory]
     [InlineData("card.scrollIntoView({ behavior: 'smooth', block: 'start' });", true)]
     [InlineData("card.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });", true)]
@@ -101,6 +116,23 @@ public sealed partial class MotionGuardUiTests
     [InlineData("motion.behavior.mjs", "revealHasNoTransitionBeforeUserActs")]
     [InlineData("motion.behavior.mjs", "revealSkipsWhenNothingChangesOrContainerHidden")]
     [InlineData("motion.behavior.mjs", "revealClassLeavesAfterTransition")]
+    [InlineData("motion.behavior.mjs", "tripleClickLeavesNoStaleClass")]
+    [InlineData("motion.behavior.mjs", "reopenAfterFailureWaitsForRetry")]
+    [InlineData("motion.behavior.mjs", "swapRevealsAtOnce")]
+    [InlineData("motion.behavior.mjs", "swapHasNoTransitionWithReducedMotion")]
+    [InlineData("motion.behavior.mjs", "swapRepeatedlyKeepsLastState")]
+    [InlineData("motion.behavior.mjs", "prtgRuleConditionSwapsAtOnce")]
+    [InlineData("motion.behavior.mjs", "swapSkipsBeforeUserActsOrWhileHidden")]
+    [InlineData("motion.behavior.mjs", "hintKeepsTextWhileHiding")]
+    [InlineData("motion.behavior.mjs", "rowWithoutFoldStillOpens")]
+    [InlineData("motion.behavior.mjs", "tallContentIsCappedOnlyDuringTransition")]
+    [InlineData("motion.behavior.mjs", "fastContentGrowsOnce")]
+    [InlineData("motion.behavior.mjs", "slowContentShowsLoadingThenGrows")]
+    [InlineData("motion.behavior.mjs", "pressAgainWhileWaitingCancels")]
+    [InlineData("motion.behavior.mjs", "expandAllOpensImmediately")]
+    [InlineData("motion.behavior.mjs", "orderLinkOpensImmediately")]
+    [InlineData("motion.behavior.mjs", "redrawAfterReplyOpensImmediately")]
+    [InlineData("motion.behavior.mjs", "redrawKeepsRememberedRowsOpen")]
     [InlineData("motion.behavior.mjs", "enterPlaysOnce")]
     [InlineData("motion.behavior.mjs", "watchChangesFlashesOnlyChangedFields")]
     [InlineData("motion.behavior.mjs", "flashRemovesItself")]

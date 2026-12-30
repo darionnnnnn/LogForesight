@@ -28,7 +28,7 @@ globalThis.document = {
     createTextNode: text => ({ tagName: '#text', textContent: String(text) })
 };
 
-const { renderAiText, aiPlainText } = await import('../../LogForesight.Web/wwwroot/js/core/markdown-lite.js');
+const { renderAiText, aiPlainText, LATEX_SYMBOLS, LATEX_ESCAPES } = await import('../../LogForesight.Web/wwwroot/js/core/markdown-lite.js');
 
 const sample = ['## 常用操作', '1. 第一步', '2. 第二步', '', '**注意：**刪除後無法復原。', '', '一般段落。', '- 甲', '- 乙'].join('\n');
 const blocks = container => container.children.map(c => `${c.tagName}.${c.className}`);
@@ -132,9 +132,173 @@ const cases = {
         // 雙錢號 $$\to$$ 整組換掉，不留前後各一個錢號；錢號數不成對的不算一組
         assert.equal(flatText(render('結果 $$\\to$$ 下一步')), '結果 → 下一步');
         assert.equal(flatText(render('結果 $$\\to$ 下一步')), '結果 $→ 下一步');
+    },
+    // 前後端共用的案例與對照表（後端在 AiOutputSanitizerTests 讀同一份）
+    latexSharedCases() {
+        const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'latex-cases.json');
+        const { symbols, escapes, convert, keep } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.deepEqual(LATEX_SYMBOLS, symbols);
+        assert.deepEqual(LATEX_ESCAPES, escapes);
+        assert.equal(convert.length + keep.length, 33);
+        for (const { input, want } of convert) assert.equal(flatText(render(input)), want, input);
+        for (const input of keep) {
+            // 指令區塊可能直接接在項目符號後面，縮排以內文起點計
+            const fence = input.match(/^([ \t]*(?:(?:[-*]|\d+[.)])[ \t]+)?)```[^\n]*\n([\s\S]*?)\n[ \t]*```/m);
+            if (!fence) { assert.equal(flatText(render(input)), input, input); continue; }
+            // 指令區塊：顯示出來的區塊內容要和原文一字不差（扣掉開頭那一行的縮排）
+            const blocks = [];
+            (function walk(n) { if (n.tagName === 'PRE') blocks.push(n.textContent); n.children?.forEach(walk); })(render(input));
+            assert.deepEqual(blocks, [fence[2].split('\n').map(l => l.slice(fence[1].length)).join('\n')], input);
+        }
+    },
+    // 整份說明書逐章比對號碼，且原文頂格的「-」不在編號項目裡
+    helpChapterNumbersMatchSource() {
+        const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../LogForesight.Web/HelpContent');
+        const problems = [];
+        for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.md')).sort()) {
+            const source = fs.readFileSync(path.join(dir, file), 'utf8').replaceAll('\r\n', '\n').split('\n');
+            let fenced = false;
+            const want = [], wantLines = [], topBullets = [];
+            source.forEach((line, i) => {
+                if (/^\s*```/.test(line)) { fenced = !fenced; return; }
+                if (fenced) return;
+                const n = line.match(/^\s*(\d+)[.)]\s+/);
+                if (n) { want.push(Number(n[1])); wantLines.push(i + 1); }
+                const b = line.match(/^[-*]\s+(.*)$/);
+                if (b) topBullets.push(aiPlainText(b[1]));
+            });
+            const container = new Node('div');
+            renderAiText(container, source.join('\n'), { asDocument: true });
+            const got = [], nested = [];
+            (function walk(node, inOrdered) {
+                if (node.tagName === 'OL') {
+                    node.children.forEach((li, k) => { got.push((node.start || 1) + k); li.children?.forEach(c => walk(c, true)); });
+                    return;
+                }
+                if (node.tagName === 'UL' && inOrdered) node.children.forEach(li => nested.push(li.textContent));
+                node.children?.forEach(c => walk(c, inOrdered));
+            })(container, false);
+            want.forEach((n, k) => { if (got[k] !== n) problems.push(`${file}:${wantLines[k]} 原文 ${n}、畫面 ${got[k]}`); });
+            if (got.length !== want.length) problems.push(`${file} 編號數 原文 ${want.length}、畫面 ${got.length}`);
+            for (const t of nested) if (topBullets.includes(t)) problems.push(`${file} 頂格項目併進了編號：${t}`);
+        }
+        assert.equal(problems.length, 0, `${problems.length} 處不同\n${problems.join('\n')}`);
+    },
+    listShapes() {
+        const shape = text => describe(render(text));
+        for (const indent of ['', ' ', '  ']) {
+            const want = indent.length >= 2 ? 'ol1[li(甲 ul[li(子)])|li(乙)]' : 'ol1[li(甲)] ul[li(子)] ol2[li(乙)]';
+            assert.equal(shape(`1. 甲\n${indent}- 子\n2. 乙`), want, `縮排 ${indent.length} 格`);
+        }
+        assert.equal(shape('- 甲\n      - 深\n        - 更深'), 'ul[li(甲 ul[li(深)|li(更深)])]', '只做一層');
+        assert.equal(shape('1. 甲\n   ```\n   dir\n     /s\n   ```\n2. 乙'), 'ol1[li(甲 pre(dir\n  /s))|li(乙)]', '步驟底下的指令區塊');
+        assert.equal(shape('1. 甲\n  1. 子一\n  2. 子二\n2. 乙'), 'ol1[li(甲 ol1[li(子一)|li(子二)])|li(乙)]', '縮排的編號');
+        assert.equal(shape('1. 甲\n\n2. 乙'), 'ol1[li(甲)|li(乙)]', '隔空行');
+        assert.equal(shape('1. 甲\n  續一\n2. 乙'), 'ol1[li(甲 br() 續一)|li(乙)]', '續行');
+        assert.equal(shape('1. 甲\n\n1. 乙\n\n1. 丙'), 'ol1[li(甲)|li(乙)|li(丙)]', '每項都寫 1');
+        assert.equal(shape('3. 丙\n4. 丁'), 'ol3[li(丙)|li(丁)]', '從 3 開始');
+        assert.equal(shape('1. 甲\n2. 乙\n3. 丙\n\n1. 新'), 'ol1[li(甲)|li(乙)|li(丙)] ol1[li(新)]', '數到 3 之後又從 1 開始');
+        assert.equal(shape('1. 甲\n\n  - 子\n2. 乙'), 'ol1[li(甲 ul[li(子)])|li(乙)]', '空行後接縮排的子項');
+        assert.equal(shape('1. 甲\n\n  續一\n2. 乙'), 'ol1[li(甲 br() 續一)|li(乙)]', '空行後接續行');
+        assert.equal(shape('1. 甲\n\n   ```\n   dir\n   ```\n\n2. 乙'), 'ol1[li(甲 pre(dir))|li(乙)]', '空行後接指令區塊');
+        assert.equal(shape('- 甲\n\n  - 子'), 'ul[li(甲 ul[li(子)])]', '項目清單隔空行接子項');
+        assert.equal(shape('1. 甲\n  - 子\n     深續\n2. 乙'), 'ol1[li(甲 ul[li(子 br() 深續)])|li(乙)]', '縮得比子項深的續行併進子項');
+        assert.equal(shape('1. 甲\n    - 子\n  淺續\n2. 乙'), 'ol1[li(甲 ul[li(子)] br() 淺續)|li(乙)]', '沒有比子項深的續行併進上一層');
+        assert.equal(shape('  - 甲\n  - 乙'), 'ul[li(甲)|li(乙)]', '整份清單一起內縮');
+        assert.equal(shape('1. 甲\n- 注意\n2. 乙'), 'ol1[li(甲)] ul[li(注意)] ol2[li(乙)]', '頂格的「-」不併進步驟');
+        const table = describe(render('1. 甲\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n2. 乙'));
+        assert.match(table, /^ol1\[li\(甲\)\] div\(table\(.*\)\) ol2\[li\(乙\)\]$/, '縮排的表格不算續行');
+        assert.match(describe(render('1. 甲\n  ## 標題')), /^ol1\[li\(甲\)\] div\(標題\)$/, '縮排的標題不算續行');
+        assert.equal(shape('1. 甲\n\n一般段落'), 'ol1[li(甲)] div(一般段落)', '清單後接段落');
+        assert.equal(shape('```\n1. 不是清單\n| a |\n|---|\n# 不是標題'), 'pre(1. 不是清單\n| a |\n|---|\n# 不是標題)', '沒有結尾的反引號');
+        assert.equal(shape('前言\n```sh\nls\n```\n後語'), 'div(前言) pre(ls) div(後語)', '段落遇到指令區塊要中斷');
+    },
+    // 子項各自帶指令或淺縮排說明時，畫面順序要和原文相同
+    listKeepsSourceOrder() {
+        const shape = text => describe(render(text));
+        assert.equal(shape('1. 甲\n   - 子一\n     ```\n     a\n     ```\n   - 子二\n     ```\n     b\n     ```\n2. 乙'),
+            'ol1[li(甲 ul[li(子一 pre(a))|li(子二 pre(b))])|li(乙)]', '指令留在自己的子項');
+        assert.equal(shape('1. 甲\n   - 子一\n   ```\n   a\n   ```\n   - 子二\n   ```\n   b\n   ```'),
+            'ol1[li(甲 ul[li(子一)] pre(a) ul[li(子二)] pre(b))]', '和子項同層的指令照原文順序');
+        assert.equal(shape('1. 甲\n    - 子一\n  說明\n    - 子二'),
+            'ol1[li(甲 ul[li(子一)] br() 說明 ul[li(子二)])]', '子項之間的淺縮排說明');
+        // 子項每一項都寫「1.」又被同層的指令隔開：後面那一份接著前一份數
+        assert.equal(shape('1. 甲\n   1. 子一\n   ```\n   a\n   ```\n   1. 子二\n   ```\n   b\n   ```\n   1. 子三'),
+            'ol1[li(甲 ol1[li(子一)] pre(a) ol2[li(子二)] pre(b) ol3[li(子三)])]', '每項都寫 1 的子清單');
+        assert.equal(shape('1. 甲\n   1. 子一\n   2. 子二\n  說明\n   5. 子五\n2. 乙\n   1. 子一'),
+            'ol1[li(甲 ol1[li(子一)|li(子二)] br() 說明 ol5[li(子五)])|li(乙 ol1[li(子一)])]', '原文編號較大時照原文，換步驟重新算');
+    },
+    // 編號後面直接接三個反引號：這一項的內容就是指令區塊，不能把後面的步驟吞進去
+    itemStartsWithFence() {
+        const shape = text => describe(render(text));
+        assert.equal(shape('1. ```powershell\nGet-Process\n   ```\n2. 回報'), 'ol1[li(pre(Get-Process))|li(回報)]');
+        assert.equal(shape('1. ```powershell\n   dir\n     /s\n   ```\n2. 回報'), 'ol1[li(pre(dir\n  /s))|li(回報)]');
+        assert.equal(shape('1. 甲\n   - ```\n     ls\n     ```\n   - 子二'), 'ol1[li(甲 ul[li(pre(ls))|li(子二)])]');
+        assert.equal(shape('- ```\n  ls\n  ```\n- 乙'), 'ul[li(pre(ls))|li(乙)]');
+    },
+    // 固定種子產生的清單：畫面文字順序和原文相同，沒有反引號露出來
+    randomListsKeepOrder() {
+        let seed = 20261230;
+        const next = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
+        const pick = list => list[next(list.length)];
+        for (let round = 0; round < 300; round++) {
+            const lines = [], want = [];
+            const word = () => { want.push(`T${want.length}.`); return want.at(-1); };
+            const block = indent => { lines.push(`${indent}\`\`\`sh`, `${indent}${word()}`, `${indent}\`\`\``); };
+            const itemLine = (indent, marker) => {
+                if (next(5) === 0) lines.push(`${indent}${marker} \`\`\`sh`, `${indent}   ${word()}`, `${indent}   \`\`\``);
+                else lines.push(`${indent}${marker} ${word()}`);
+            };
+            const items = 1 + next(4);
+            for (let n = 1; n <= items; n++) {
+                itemLine('', pick([`${n}.`, `${n}.`, '-']));
+                for (let k = next(6); k > 0; k--) {
+                    if (next(6) === 0) lines.push('');
+                    const kind = next(4);
+                    if (kind === 0) itemLine(pick(['  ', '   ', '    ']), pick(['-', '1.']));
+                    else if (kind === 1) block(pick(['', '  ', '   ', '     ', '       ']));
+                    else lines.push(`${pick(['  ', '   ', '     ', '       '])}${word()}`);
+                }
+            }
+            const source = lines.join('\n');
+            const text = flatText(render(source));
+            assert.deepEqual(text.match(/T\d+\./g) ?? [], want, source);
+            assert(!text.includes('```'), source);
+        }
+    },
+    // 整個指令寫在同一行的三個反引號是行內代碼，不是區塊開頭：指令不能不見，後面的內容不能被吞掉
+    sameLineFence() {
+        const shape = text => describe(render(text));
+        assert.equal(shape('請執行：\n```ipconfig /all```\n然後回報結果。\n- 甲'),
+            'div(請執行： br() code(ipconfig /all) br() 然後回報結果。) ul[li(甲)]');
+        assert.equal(shape('1. 執行\n   ```ipconfig /all```\n2. 乙'), 'ol1[li(執行 br() code(ipconfig /all))|li(乙)]');
+        const inline = '請執行 ```ipconfig /all``` 看結果';
+        assert.equal(shape(inline), 'div(請執行  code(ipconfig /all)  看結果)');
+        assert.equal(aiPlainText(inline), '請執行 ipconfig /all 看結果');
+        // 真正的區塊不受影響
+        assert.equal(shape('```powershell\nls\n```\n後語'), 'pre(ls) div(後語)');
+        assert.equal(shape('  ```\n  ls\n  ```'), 'pre(ls)');
+        assert.equal(shape('````\nls\n````'), 'pre(ls)');
+        assert.equal(shape('```sh\nls'), 'pre(ls)');
+    },
+    htmlAsText() {
+        const text = '<script>alert(1)</script>\n\n```\n<img src=x onerror=alert(1)>\n```\n- <b>粗</b>';
+        assert.equal(describe(render(text)), 'div(<script>alert(1)</script>) pre(<img src=x onerror=alert(1)>) ul[li(<b>粗</b>)]');
     }
 };
 
+// 只看結構與文字：ol<起點>[li|li]、ul[…]、pre(…)、其餘 tag(…)
+function describe(node) {
+    const one = n => {
+        if (n.tagName === '#text') return n.textContent;
+        if (n.tagName === 'OL' || n.tagName === 'UL') return `${n.tagName.toLowerCase()}${n.tagName === 'OL' ? n.start || 1 : ''}[${n.children.map(li => `li(${join(li)})`).join('|')}]`;
+        if (n.tagName === 'PRE') return `pre(${n.textContent})`;
+        if (n.tagName === 'BR') return 'br()';
+        return `${n.tagName.toLowerCase()}(${join(n)})`;
+    };
+    const join = n => n.children.length ? n.children.map(one).join(' ') : n.textContent;
+    return node.children.map(one).join(' ');
+}
 function render(text) {
     const container = new Node('div');
     renderAiText(container, text);

@@ -42,10 +42,10 @@ function pageEnv({ rail, hash, wide = true }) {
     const derivedStatusLabel = h => h.label;
     const derivedStatusShortLabel = h => h.short ?? h.label;
     const selectedIssueKeys = new Set();
-    const factory = new Function('history', 'location', 'derivedStatusLabel', 'derivedStatusShortLabel', 'initialRail', 'initialHash', 'selectedIssueKeys',
+    const factory = new Function('history', 'location', 'derivedStatusLabel', 'derivedStatusShortLabel', 'initialRail', 'initialHash', 'selectedIssueKeys', 'refreshPickBar',
         `let sideRail = initialRail; let pendingHandlingHash = initialHash; let railHandlingSummary = ''; let railHandlingShort = '';\n${updateSideRailSrc}\n${expandForSelectionSrc}\n${refreshRailSelectionSummarySrc}\n` +
         'return { updateSideRail, expandSideRailForSelection, refreshRailSelectionSummary, pending: () => pendingHandlingHash };');
-    const env = factory(history, location, derivedStatusLabel, derivedStatusShortLabel, rail, hash === '#handling', selectedIssueKeys);
+    const env = factory(history, location, derivedStatusLabel, derivedStatusShortLabel, rail, hash === '#handling', selectedIssueKeys, () => {});
     return { ...env, calls, selectedIssueKeys };
 }
 
@@ -57,6 +57,51 @@ function fakeRail({ userChoice = false, expanded = false } = {}) {
         setSummary(key, text, full = text) { this.summaries.push({ key, text, full }); },
         hasUserChoice() { return this.userChoice; },
         isExpanded() { return this.expanded; }
+    };
+}
+
+/** 底部「已勾選／去處理」列：標題被放大的詢問 AI 蓋住時也要出現，按下先把它收起 */
+function pickBarEnv() {
+    const log = [];
+    const cover = { edge: null };
+    const nodes = new Map();
+    const node = () => {
+        const classes = new Set(['d-none']);
+        const listeners = {};
+        return {
+            textContent: '',
+            classList: { toggle(n, on) { if (on) classes.add(n); else classes.delete(n); }, contains: n => classes.has(n) },
+            addEventListener: (type, handler) => { listeners[type] = handler; },
+            click: () => listeners.click()
+        };
+    };
+    const title = {
+        setAttribute() { }, focus: () => log.push('focus'),
+        getBoundingClientRect: () => ({ left: 900, right: 1000 })
+    };
+    const header = {};
+    const card = { querySelector: s => (s === '.lf-card__title' ? title : header) };
+    const document = {
+        getElementById: id => {
+            if (id === 'handling-panel') return { closest: () => card };
+            if (!nodes.has(id)) nodes.set(id, node());
+            return nodes.get(id);
+        },
+        documentElement: node()
+    };
+    const factory = new Function('document', 'window', 'IntersectionObserver', 'selectedIssueKeys', 'sideRail', 'scrollToElement', 'aiPage',
+        `let handlingHeadSeen = false;\n${extractFunction(recordDetail, 'function setupPickBar')}\n${extractFunction(recordDetail, 'function goToHandling')}\n${extractFunction(recordDetail, 'function handlingHeadCovered')}\n` +
+        `${extractFunction(recordDetail, 'function refreshPickBar')}\nreturn { setupPickBar, refreshPickBar };`);
+    let intersect;
+    const env = factory(document, { addEventListener() { } }, class { constructor(cb) { intersect = cb; } observe() { } },
+        new Set(['a']), null, () => log.push('scroll'),
+        { coveredFrom: () => cover.edge, close: () => log.push('close') });
+    env.setupPickBar();
+    return {
+        ...env, log, cover,
+        seen: () => intersect([{ intersectionRatio: 1 }]),
+        shown: () => !document.getElementById('record-pick-bar').classList.contains('d-none'),
+        go: () => document.getElementById('record-pick-go').click()
     };
 }
 
@@ -74,6 +119,22 @@ function pruneEnv(selected, visibleKeys) {
 }
 
 const cases = {
+    pickBarAppearsWhenWideAiCoversTheTitle() {
+        const page = pickBarEnv();
+        page.seen();
+        assert.equal(page.shown(), false, '標題看得到、沒被蓋住');
+        page.cover.edge = 672;
+        page.refreshPickBar();
+        assert.equal(page.shown(), true, '標題在視窗內但在放大面板底下');
+        page.cover.edge = 1200;
+        page.refreshPickBar();
+        assert.equal(page.shown(), false, '面板左緣在標題右邊');
+    },
+    goToHandlingClosesAiBeforeMoving() {
+        const page = pickBarEnv();
+        page.go();
+        assert.deepEqual(page.log, ['close', 'scroll', 'focus']);
+    },
     // 側軌短寫法：0 個問題只有狀態；全部結案、部分結案都帶「已結／總數」
     statusShortLabelCombinations() {
         const src = extractFunction(handlingPanel, 'export function derivedStatusShortLabel').replace(/^export /, '');
@@ -252,7 +313,8 @@ const cases = {
         const frames = [];
         const savedWindow = globalThis.window;
         const savedRaf = globalThis.requestAnimationFrame;
-        globalThis.window = { scrollBy: (x, y) => scrolls.push([x, y]) };
+        // 補捲必須是瞬間的：平滑捲動下逐格補捲會互相蓋掉
+        globalThis.window = { scrollBy: ({ top, behavior }) => { assert.equal(behavior, 'instant'); scrolls.push([0, top]); } };
         globalThis.requestAnimationFrame = fn => frames.push(fn);
         try {
             let top = 300;
@@ -284,6 +346,49 @@ const cases = {
             globalThis.window = savedWindow;
             globalThis.requestAnimationFrame = savedRaf;
         }
+    },
+
+    // 欄寬過程比固定格數久（高更新率的螢幕）：過程還沒完就繼續補
+    expandForSelectionFollowsTheWholeTransition() {
+        const scrolls = [];
+        const frames = [];
+        const savedWindow = globalThis.window;
+        const savedRaf = globalThis.requestAnimationFrame;
+        // 補捲必須是瞬間的：平滑捲動下逐格補捲會互相蓋掉
+        globalThis.window = { scrollBy: ({ top, behavior }) => { assert.equal(behavior, 'instant'); scrolls.push([0, top]); } };
+        globalThis.requestAnimationFrame = fn => frames.push(fn);
+        try {
+            let top = 300;
+            let moving = true;
+            const rail = fakeRail();
+            rail.isMoving = () => moving;
+            pageEnv({ rail, hash: '' }).expandSideRailForSelection({ getBoundingClientRect: () => ({ top }) });
+            for (let i = 0; i < 40; i++) frames.shift()();
+            top = 338;
+            frames.shift()();
+            assert.deepEqual(scrolls, [[0, 38]]);
+            top = 300;
+            moving = false;
+            let guard = 100;
+            while (frames.length && guard-- > 0) frames.shift()();
+            assert.equal(frames.length, 0, '過程結束就停');
+        } finally {
+            globalThis.window = savedWindow;
+            globalThis.requestAnimationFrame = savedRaf;
+        }
+    },
+
+    // 頁面層問側軌、側軌讀樣式變數：三邊用同一個判準，樣式表只在兩欄的 container query 裡設它
+    async railModeComesFromTheStylesheetVariable() {
+        const css = fs.readFileSync(path.join(repoRoot, 'LogForesight.Web', 'wwwroot', 'css', 'layout.css'), 'utf8').replaceAll('\r\n', '\n');
+        const start = css.indexOf('@container lf-detail (width >= 60.5rem)');
+        assert(start >= 0);
+        assert.equal(css.split('--lf-side-mode: rail').length, 2, '只設一次');
+        assert(css.indexOf('--lf-side-mode: rail') > start);
+        const rail = read('core', 'side-rail.js');
+        assert(rail.includes("getPropertyValue('--lf-side-mode')"));
+        assert(!/min-width:\s*\d+px/.test(rail.replace('(min-width: 1600px)', '')), '側軌不另寫一份兩欄的寬度');
+        assert(!recordDetail.includes('matchMedia('), '頁面層不自己判斷寬度');
     },
 
     // 收合鈕掛在「處理狀態」卡的 header（靠右），不再佔右欄 body 最上方

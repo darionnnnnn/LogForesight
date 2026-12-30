@@ -212,11 +212,13 @@ public class HostAdminService
         // 全選時就先排除——讓「選了 N 台」與「實際會改 N 台」對得起來
         var matched = FilterHosts(request).Where(h => h.MergedInto == null).ToList();
 
+        var selected = SortHosts(matched, request).Take(MaxSelectAllHosts).ToList();
         return new HostIdListDto
         {
             Total = matched.Count,
             Truncated = matched.Count > MaxSelectAllHosts,
-            HostIds = SortHosts(matched, request).Take(MaxSelectAllHosts).Select(h => h.HostId).ToList()
+            HostIds = selected.Select(h => h.HostId).ToList(),
+            OwnerUserIds = selected.Where(h => h.OwnerUserIds.Count > 0).ToDictionary(h => h.HostId, h => h.OwnerUserIds)
         };
     }
 
@@ -348,18 +350,20 @@ public class HostAdminService
         if (!string.IsNullOrWhiteSpace(request.IpAddress) && !NetiqHostList.IsValidIp(request.IpAddress))
             throw DomainException.Validation($"「{request.IpAddress.Trim()}」不是有效的 IP 位址。");
 
+        // 查不到時先不擋：原值送回要看現有主機（在臨界區內判斷）
         SentinelServer? sentinel = null;
+        string? sentinelError = null;
         if (!string.IsNullOrWhiteSpace(request.NetiqServer))
         {
             sentinel = _servers.GetServer(request.NetiqServer);
             if (sentinel == null)
             {
                 var known = _servers.GetServerNames();
-                throw DomainException.Validation(
+                sentinelError =
                     $"「{request.NetiqServer.Trim()}」不在已設定的 Sentinel 名單中" +
                     (known.Count == 0
                         ? "（尚未於 Sentinel 管理頁新增任何 Sentinel）。"
-                        : $"，可選：{string.Join("、", known)}。"));
+                        : $"，可選：{string.Join("、", known)}。");
             }
         }
 
@@ -369,50 +373,79 @@ public class HostAdminService
         var tier = WebHost.NormalizeTier(request.Tier)
                    ?? throw DomainException.Validation($"主機分級「{request.Tier}」不合法，僅接受「核心」、「一般」或「測試」。");
 
-        var existing = _hosts.FindByName(hostName);
-        // 畫面送的是「新增」、名稱卻已存在：照舊更新會蓋掉舊主機，前端接著再覆寫群組與負責人。
-        // 併入的主機同時是停用，所以先判斷併入
-        if (request.IsNew && existing != null)
-        {
-            if (existing.MergedInto != null)
-                throw DomainException.Validation(
-                    $"「{existing.HostName}」已併入「{HostIdentityResolver.Surviving(_hosts.GetAll(), existing).HostName}」，不能重新新增；要分開使用請先在主機清單解除合併。");
-            throw DomainException.Validation(existing.Active
-                ? $"「{existing.HostName}」已存在；請在主機清單按「編輯」修改。"
-                : $"「{existing.HostName}」已存在但目前停用；請在主機清單按「編輯」重新啟用。");
-        }
-        var isNew = existing == null;
+        var allGroups = _hostGroups.GetAll().ToDictionary(g => g.GroupId);
+        var allUsers = _users.GetAll().ToDictionary(u => u.UserId);
+        var requestedGroups = request.GroupIds?.Distinct().ToList();
+        var requestedOwners = request.OwnerUserIds?.Distinct().ToList();
+        if (requestedGroups != null) NameFormat.EnsureAllKnown(requestedGroups, allGroups, "主機群組");
+        if (requestedOwners != null) NameFormat.EnsureAllKnown(requestedOwners, allUsers, "使用者");
 
-        var ipChanged = existing?.IpAddress != request.IpAddress;
+        // 撞名、版本比對與寫入在同一個臨界區：先讀再寫的話，兩個人同時送出會互相蓋掉
+        var result = _hosts.SaveByName(hostName, (existing, all) =>
+        {
+            // 畫面送的是「新增」、名稱卻已存在：照舊更新會蓋掉舊主機。併入的主機同時是停用，所以先判斷併入
+            if (request.IsNew && existing != null)
+            {
+                if (existing.MergedInto != null)
+                    throw new DomainException(ApiErrorCodes.NameTaken,
+                        $"「{existing.HostName}」已併入「{HostIdentityResolver.Surviving(all, existing).HostName}」，不能重新新增；要分開使用請先在主機清單解除合併。");
+                throw new DomainException(ApiErrorCodes.NameTaken, existing.Active
+                    ? $"「{existing.HostName}」已存在；請在主機清單按「編輯」修改。"
+                    : $"「{existing.HostName}」已存在但目前停用；請在主機清單按「編輯」重新啟用。");
+            }
+            if (existing != null && !string.Equals(request.Version, HostVersion.Of(existing), StringComparison.Ordinal))
+                throw ConcurrentUpdateException.StaleVersion();
+            if (requestedOwners != null)
+                NameFormat.EnsureNoNewInactive(requestedOwners, existing?.OwnerUserIds ?? new List<long>(), allUsers);
+
+            // 原值送回、但這台 Sentinel 已被刪除：保留原歸屬與孤兒標記，否則這種主機連描述都改不了
+            var keepSentinel = sentinelError != null &&
+                string.Equals(existing?.NetiqServer, request.NetiqServer!.Trim(), StringComparison.OrdinalIgnoreCase);
+            if (sentinelError != null && !keepSentinel)
+            {
+                // 本來就掛著 Sentinel 的主機送回查不到的名稱：多半是表單開著時那台改了名，讓使用者重新載入
+                if (existing?.SentinelId != null) throw ConcurrentUpdateException.StaleVersion();
+                throw DomainException.Validation(sentinelError);
+            }
+            // 名稱不列入版本（Sentinel 改名時同步寫入）：沒換 Sentinel 就沿用臨界區內的現有名稱
+            var sameSentinel = sentinel != null && existing?.SentinelId == sentinel.Id;
+
+            return new WebHost
+            {
+                HostName = existing?.HostName ?? hostName,
+                IpAddress = string.IsNullOrWhiteSpace(request.IpAddress) ? null : request.IpAddress.Trim(),
+                IpUpdatedAt = existing?.IpAddress != request.IpAddress ? DateTime.Now : existing?.IpUpdatedAt,
+                SentinelId = keepSentinel ? existing!.SentinelId : sentinel?.Id,
+                NetiqServer = keepSentinel || sameSentinel ? existing!.NetiqServer : sentinel?.Name,
+                RoleDesc = request.RoleDesc?.Trim() ?? "",
+                Source = existing?.Source ?? "local",
+                Os = os,
+                Tier = tier,
+                Active = request.Active,
+                GroupIds = requestedGroups ?? existing?.GroupIds ?? new List<long>(),
+                OwnerUserIds = requestedOwners ?? existing?.OwnerUserIds ?? new List<long>(),
+                // 換了 Sentinel 或改成沒有歸屬＝人已表態，孤兒標記的使命結束
+                OrphanedFromSentinel = keepSentinel ? existing!.OrphanedFromSentinel : null
+            };
+        });
+
+        var before = result.Before;
+        var saved = result.After;
+        var isNew = before == null;
+
+        var ipChanged = before?.IpAddress != request.IpAddress;
         // PRTG 對應的另一半來自主機主檔：IP 或啟用狀態一改，今天的對應就過期了
         // （docs/PRTG-SPEC.md §4）。新增有 IP 的主機同理。
-        var activeChanged = existing != null && existing.Active != request.Active;
+        var activeChanged = before != null && before.Active != request.Active;
         var needsRemap = ipChanged || activeChanged ||
                          (isNew && !string.IsNullOrWhiteSpace(request.IpAddress));
 
-        var saved = _hosts.Upsert(new WebHost
-        {
-            HostName = hostName,
-            IpAddress = string.IsNullOrWhiteSpace(request.IpAddress) ? null : request.IpAddress.Trim(),
-            IpUpdatedAt = ipChanged ? DateTime.Now : existing?.IpUpdatedAt,
-            SentinelId = sentinel?.Id,
-            NetiqServer = sentinel?.Name,
-            RoleDesc = request.RoleDesc?.Trim() ?? "",
-            Source = existing?.Source ?? "local",
-            Os = os,
-            Tier = tier,
-            Active = request.Active,
-            // 群組與負責人由專屬端點維護，避免「更新角色描述」意外清掉它們
-            GroupIds = existing?.GroupIds ?? new List<long>(),
-            OwnerUserIds = existing?.OwnerUserIds ?? new List<long>()
-            // **刻意不傳 OrphanedFromSentinel（不是漏抄）**：Upsert 的既存分支會用傳入物件
-            // 覆寫該欄位，不填＝標記被清除，而這正是要的行為——admin 在這裡明確編輯過這台
-            // 主機（含重新指定所屬 Sentinel），人已表態，孤兒標記的使命就結束了。
-            // 語意與 NetiqHostService.SetActive 同源（見該處長註解），與 OwnerCsvImporter
-            // 「不該覆寫」的情況相反；做逐欄比對體檢時別把這裡一併「修」掉。
-        });
-
-        if (activeChanged && existing!.OwnerUserIds.Count > 0)
+        var beforeGroups = before?.GroupIds ?? new List<long>();
+        var beforeOwners = before?.OwnerUserIds ?? new List<long>();
+        var groupsChanged = !beforeGroups.ToHashSet().SetEquals(saved.GroupIds);
+        var ownersChanged = !beforeOwners.ToHashSet().SetEquals(saved.OwnerUserIds);
+        // 主機負責人隱含 User 角色能力（UserCapabilityResolver）：負責人一變，或啟用狀態變了而新舊任一方有負責人
+        if (ownersChanged || (activeChanged && (beforeOwners.Count > 0 || saved.OwnerUserIds.Count > 0)))
             _permissionVersion.Bump();
 
         _audit.Record(
@@ -423,6 +456,30 @@ public class HostAdminService
             targetKind: "host",
             targetId: saved.HostId.ToString(),
             detail: new { saved.HostName, saved.IpAddress, saved.NetiqServer, saved.RoleDesc, saved.Os, saved.Tier, saved.Active });
+
+        if (groupsChanged)
+        {
+            var from = beforeGroups.Select(id => allGroups.TryGetValue(id, out var g) ? g.GroupName : id.ToString()).ToList();
+            var to = saved.GroupIds.Select(id => allGroups.TryGetValue(id, out var g) ? g.GroupName : id.ToString()).ToList();
+            _audit.Record(
+                action: AuditActions.HostUpdate,
+                summary: $"變更主機 {saved.HostName} 的群組：由「{NameFormat.Join(from)}」改為「{NameFormat.Join(to)}」" +
+                         "（會影響哪些使用者看得到這台主機）",
+                targetKind: "host",
+                targetId: saved.HostId.ToString(),
+                detail: new { Before = from, After = to });
+        }
+        if (ownersChanged)
+        {
+            var from = beforeOwners.Select(id => allUsers.TryGetValue(id, out var u) ? u.Account : id.ToString()).ToList();
+            var to = saved.OwnerUserIds.Select(id => allUsers.TryGetValue(id, out var u) ? u.Account : id.ToString()).ToList();
+            _audit.Record(
+                action: AuditActions.HostUpdate,
+                summary: $"變更主機 {saved.HostName} 的負責人：由「{NameFormat.Join(from)}」改為「{NameFormat.Join(to)}」",
+                targetKind: "host",
+                targetId: saved.HostId.ToString(),
+                detail: new { Before = from, After = to });
+        }
 
         // 在主機寫入**之後**才重算，且失敗不影響儲存結果——只把警告帶進回應
         // （比照人工對應端點的 RemapWarning，見 PrtgHostMapRefresher 的說明）
@@ -439,39 +496,21 @@ public class HostAdminService
             }
         }
 
-        var dto = HostDtoMapper.ToDto(saved, _hostGroups.GetAll().ToDictionary(g => g.GroupId), _users.GetAll().ToDictionary(u => u.UserId), _userDisplayNames);
+        var dto = HostDtoMapper.ToDto(saved, allGroups, allUsers, _userDisplayNames);
         dto.RemapWarning = remapWarning;
         return dto;
     }
 
-    public HostDto SetHostGroups(long hostId, IEnumerable<long> groupIds)
+    /// <summary>單台讀取（編輯視窗「重新載入」用）</summary>
+    public HostDto GetHost(long hostId)
     {
         var host = _hosts.Get(hostId) ?? throw DomainException.NotFound("找不到這台主機。");
-
-        var allGroups = _hostGroups.GetAll().ToDictionary(g => g.GroupId);
-        var requested = groupIds.Distinct().ToList();
-
-        NameFormat.EnsureAllKnown(requested, allGroups, "主機群組");
-
-        var before = host.GroupIds.Select(id => allGroups.TryGetValue(id, out var g) ? g.GroupName : id.ToString()).ToList();
-        var after = requested.Select(id => allGroups[id].GroupName).ToList();
-
-        _hosts.SetGroups(hostId, requested);
-
-        _audit.Record(
-            action: AuditActions.HostUpdate,
-            summary: $"變更主機 {host.HostName} 的群組：由「{NameFormat.Join(before)}」改為「{NameFormat.Join(after)}」" +
-                     "（會影響哪些使用者看得到這台主機）",
-            targetKind: "host",
-            targetId: hostId.ToString(),
-            detail: new { Before = before, After = after });
-
-        return HostDtoMapper.ToDto(_hosts.Get(hostId)!, allGroups, _users.GetAll().ToDictionary(u => u.UserId), _userDisplayNames);
+        return HostDtoMapper.ToDto(host, _hostGroups.GetAll().ToDictionary(g => g.GroupId), _users.GetAll().ToDictionary(u => u.UserId), _userDisplayNames);
     }
 
     /// <summary>
     /// 批次改群組（docs/archive/FEEDBACK-5-PLAN.md §8）：一次 Mutate 完成，不逐台呼叫
-    /// <see cref="SetHostGroups"/>——50 台就是 50 個請求＋50 次 blob 讀改寫。
+    /// 單台儲存——50 台就是 50 個請求＋50 次 blob 讀改寫。
     /// 已併入其他主機的主機由 <see cref="IHostStore.SetGroupsBatch"/> 略過並回報。
     /// </summary>
     public HostGroupsBatchResultDto SetGroupsBatch(IEnumerable<long> hostIds, IEnumerable<long> groupIds, string mode)
@@ -574,35 +613,10 @@ public class HostAdminService
         };
     }
 
-    public HostDto SetHostOwners(long hostId, IEnumerable<long> userIds)
-    {
-        var host = _hosts.Get(hostId) ?? throw DomainException.NotFound("找不到這台主機。");
-
-        var allUsers = _users.GetAll().ToDictionary(u => u.UserId);
-        var requested = userIds.Distinct().ToList();
-
-        NameFormat.EnsureAllKnown(requested, allUsers, "使用者");
-        NameFormat.EnsureNoNewInactive(requested, host.OwnerUserIds, allUsers);
-
-        var before = host.OwnerUserIds.Select(id => allUsers.TryGetValue(id, out var u) ? u.Account : id.ToString()).ToList();
-        var after = requested.Select(id => allUsers[id].Account).ToList();
-
-        WriteOwners(new Dictionary<long, List<long>> { [hostId] = requested });
-
-        _audit.Record(
-            action: AuditActions.HostUpdate,
-            summary: $"變更主機 {host.HostName} 的負責人：由「{NameFormat.Join(before)}」改為「{NameFormat.Join(after)}」",
-            targetKind: "host",
-            targetId: hostId.ToString(),
-            detail: new { Before = before, After = after });
-
-        return HostDtoMapper.ToDto(_hosts.Get(hostId)!, _hostGroups.GetAll().ToDictionary(g => g.GroupId), allUsers, _userDisplayNames);
-    }
-
     /// <summary>
     /// 批次指派負責人（回饋第 50 輪批次F-2）：驗證同 <see cref="SetGroupsBatch"/>——模式不合、
-    /// 使用者不存在或已停用 → 400；主機任一台不存在或已併入其他主機 → 整批拒絕、零寫入。
-    /// 寫入與單台設定走同一支 <see cref="WriteOwners"/>（含權限版本推進），稽核整批一筆。
+    /// 使用者不存在 → 400；加入與取代帶已停用的使用者 → 400（移除不擋，停用的人正是要拿掉的對象）；主機任一台不存在或已併入其他主機 → 整批拒絕、零寫入。
+    /// 寫入後推進權限版本，稽核整批一筆。
     /// </summary>
     public HostOwnersBatchResultDto SetOwnersBatch(IEnumerable<long> hostIds, IEnumerable<long> ownerUserIds, string mode)
     {
@@ -617,7 +631,7 @@ public class HostAdminService
         var requestedUserIds = ownerUserIds.Distinct().ToList();
         NameFormat.EnsureAllKnown(requestedUserIds, allUsers, "使用者");
         var inactive = requestedUserIds.Where(id => !allUsers[id].Active).Select(id => allUsers[id].Account).ToList();
-        if (inactive.Count > 0)
+        if (mode != "remove" && inactive.Count > 0)
             throw DomainException.Validation($"指定的使用者已停用：{NameFormat.Join(inactive)}。");
         if (mode != "replace" && requestedUserIds.Count == 0)
             throw DomainException.Validation("請至少選擇一位使用者。");
@@ -630,13 +644,20 @@ public class HostAdminService
         if (merged.Count > 0)
             throw DomainException.Validation($"已併入其他主機，不能指派負責人：{NameFormat.Join(merged)}，整批未套用。");
 
-        var ownersByHost = hosts.ToDictionary(h => h.Id, h => mode switch
+        // 加入／移除依臨界區內的最新清單計算，別人剛加的負責人才不會被蓋掉
+        var targets = requestedHostIds.ToHashSet();
+        _hosts.MutateBatch(list =>
         {
-            "replace" => requestedUserIds,
-            "add" => h.Host!.OwnerUserIds.Union(requestedUserIds).ToList(),
-            _ => h.Host!.OwnerUserIds.Except(requestedUserIds).ToList()
+            foreach (var host in list.Where(h => targets.Contains(h.HostId)))
+                host.OwnerUserIds = (mode switch
+                {
+                    "replace" => requestedUserIds,
+                    "add" => host.OwnerUserIds.Union(requestedUserIds),
+                    _ => host.OwnerUserIds.Except(requestedUserIds)
+                }).Distinct().ToList();
         });
-        WriteOwners(ownersByHost);
+        // 主機負責人隱含 User 角色能力：負責人一變，相關的人能力就變
+        _permissionVersion.Bump();
 
         var userNames = requestedUserIds.Select(id => allUsers[id].Account).ToList();
         var hostNames = hosts.Select(h => h.Host!.HostName).ToList();
@@ -661,20 +682,6 @@ public class HostAdminService
             UpdatedCount = hosts.Count,
             Hosts = requestedHostIds.Select(id => HostDtoMapper.ToDto(_hosts.Get(id)!, groups, allUsers, _userDisplayNames)).ToList()
         };
-    }
-
-    /// <summary>
-    /// 設定負責人的唯一寫入點（單台與批次共用）：一次 MutateBatch 寫完，再推進權限版本——
-    /// 主機負責人隱含 User 角色能力（UserCapabilityResolver）：負責人一變，相關的人能力就變。
-    /// </summary>
-    private void WriteOwners(IReadOnlyDictionary<long, List<long>> ownersByHost)
-    {
-        _hosts.MutateBatch(list =>
-        {
-            foreach (var host in list.Where(h => ownersByHost.ContainsKey(h.HostId)))
-                host.OwnerUserIds = ownersByHost[host.HostId].Distinct().ToList();
-        });
-        _permissionVersion.Bump();
     }
 
     public void MergeHost(long sourceHostId, long targetHostId)

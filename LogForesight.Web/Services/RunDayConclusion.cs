@@ -8,7 +8,7 @@ namespace LogForesight.Web.Services;
 /// 規則（一個資料日只會有一句，依序累加）：
 /// 1. 取數進行中 → 「取數進行中」；
 /// 2. 有問題 → 「N 台失敗、N 台異常中斷、N 台未執行」（今天那一列的未執行寫「尚未處理」），
-///    失敗主機有名單時接「：A、B、C」（最多 3 台），有可補跑的主機時結尾「，可補跑」；
+///    失敗主機有名單時接「：A、B、C」（最多 3 台），全部可補跑時結尾「，可補跑」、只有一部分時「，其中 N 台可補跑」；
 /// 3. 有空資料待複查 → 另接「N 台回空資料，待複查」（還在進行的那一天附何時再查）；
 /// 4. 都沒有 → 「全部成功」（有警告再註明台數），沒有任何主機 → 「這天沒有需要處理的主機」。
 /// </summary>
@@ -39,7 +39,12 @@ public static class RunDayConclusion
                 var more = s.FailedHostNames.Count + s.OtherFailedCount - named.Count;
                 text += "：" + string.Join("、", named) + (more > 0 ? $" 等 {named.Count + more} 台" : "");
             }
-            if (s.CanRerun) text += "，可補跑";
+            if (s.CanRerun)
+            {
+                // 目前不會被查詢的主機補跑不了；今天那一列的「尚未處理」還沒輪到，不算在內
+                var wanted = s.FailedCount + s.StuckCount + (s.IsToday ? 0 : s.NotRunCount);
+                text += s.RerunHostCount < wanted ? $"，其中 {s.RerunHostCount} 台可補跑" : "，可補跑";
+            }
             parts.Add(text);
         }
 

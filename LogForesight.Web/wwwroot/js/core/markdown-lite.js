@@ -14,9 +14,12 @@
  */
 
 const HEADING_LINE = /^\s*#+\s+(.*)$/;
-const UNORDERED_ITEM = /^\s*[-*]\s+(.*)$/;
-const ORDERED_ITEM = /^\s*\d+[.)]\s+(.*)$/;
-const INLINE_TOKEN = /\*\*([^*]+)\*\*|`([^`]+)`/g;
+/** 清單項目：第 1 組縮排、第 2 組編號（「-」項目沒有）、第 3 組內文 */
+const LIST_ITEM = /^(\s*)(?:[-*]|(\d+)[.)])\s+(.*)$/;
+/** 指令區塊的開頭與結尾（有沒有縮排都算），第 1 組是縮排。同一行後面還有反引號的是行內代碼，不是區塊 */
+const FENCE = /^(\s*)```+[^`]*$/;
+/** 第 1 組粗體；行內代碼的第 2 組是定界（一個或三個反引號）、第 3 組是內容 */
+const INLINE_TOKEN = /\*\*([^*]+)\*\*|(```|`)([^`]+)\2/g;
 const TABLE_SEPARATOR_CELL = /^:?-{1,}:?$/;
 
 /** 一列表格文字拆成儲存格：容忍有無外側 `|` 的兩種寫法，兩端各自的空白格移除 */
@@ -58,16 +61,17 @@ function hasPipeOutsideCode(line) {
 /**
  * AI 偶爾仍會輸出 LaTeX 數學式（$\rightarrow$、$01:02\text{:}09$ 之類）。同一行成對的 $…$ 內有反斜線指令、
  * 且每個指令都認得時，解開包裹、換成對應字元、拿掉 $；認不得的指令、金額（$100）、電腦帳號與管理共用
- * （結尾的 $）一律整段原樣。行內代碼裡的內容不轉（見 appendInline）。
+ * （結尾的 $）一律整段原樣。行內代碼與指令區塊裡的內容不轉。
+ * 伺服器端同一套規則在 AiOutputSanitizer（共用案例與對照表：LogForesight.Tests/JsBehavior/latex-cases.json）。
  */
-const LATEX_SYMBOLS = {
+export const LATEX_SYMBOLS = {
     rightarrow: '→', to: '→', leftarrow: '←', gets: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔',
     uparrow: '↑', downarrow: '↓', leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠',
     approx: '≈', times: '×', pm: '±', cdot: '·'
 };
 const LATEX_INLINE = /(\$\$?)\s*\\([A-Za-z]+)\s*\1/g;
 
-const LATEX_ESCAPES = { '%': '%', '_': '_', ',': ' ', ' ': ' ' };
+export const LATEX_ESCAPES = { '%': '%', '_': '_', ',': ' ', ' ': ' ' };
 const LATEX_WRAP = /\\(?:text|mathrm)\{([^{}]*)\}/g;
 const LATEX_TOKEN = /\\(?:text|mathrm)\{([^{}]*)\}|\\([A-Za-z]+|.)/g;
 // 開頭 $ 前不是英數字或反斜線（電腦帳號、管理共用以 $ 結尾），內側不貼空白，結尾 $ 後不是英數字或底線（$LASTEXITCODE）。
@@ -104,7 +108,7 @@ function appendInline(target, line) {
             target.appendChild(strong);
         } else {
             const code = document.createElement('code');
-            code.textContent = match[2];
+            code.textContent = match[3];
             target.appendChild(code);
         }
 
@@ -114,6 +118,136 @@ function appendInline(target, line) {
     if (lastIndex < line.length) {
         target.appendChild(document.createTextNode(replaceLatexSymbols(line.slice(lastIndex))));
     }
+}
+
+/** 縮排兩格以上（或 Tab）：清單項目底下的內容 */
+const INDENTED = /^(?: {2,}|\t)/;
+
+const isTableStart = (lines, i) =>
+    hasPipeOutsideCode(lines[i]) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]);
+
+/**
+ * 三個反引號之間原樣放進 pre>code（去掉和開頭那一行一樣多的縮排）；沒有結尾就到文字結束。回傳下一行索引。
+ * indent：開頭接在項目符號後面時，是項目內文的起點。
+ */
+function appendCodeBlock(target, lines, start, indent = lines[start].search(/\S/)) {
+    const body = [];
+    let i = start + 1;
+    for (; i < lines.length && !FENCE.test(lines[i]); i++) {
+        body.push(lines[i].slice(Math.min(indent, lines[i].search(/\S|$/))));
+    }
+    const pre = document.createElement('pre');
+    pre.className = 'lf-code-block';
+    const code = document.createElement('code');
+    code.textContent = body.join('\n');
+    pre.appendChild(code);
+    target.appendChild(pre);
+    return i + 1;
+}
+
+/** 併進上一項的續行：縮排的一般文字。縮排的表格與標題照區塊處理，否則會被吞成一段文字 */
+const isContinuation = (lines, i) =>
+    INDENTED.test(lines[i]) && !HEADING_LINE.test(lines[i]) && !isTableStart(lines, i);
+
+/**
+ * 一份清單（含最多一層子清單、指令區塊與續行），回傳下一行索引。判斷順序見 docs/WEB-SPEC.md §9.9c。
+ * 編號清單以第一項的數字為起點；頂格「-」與編號各自成一份。
+ */
+function appendList(container, lines, start, asDocument) {
+    const newList = (match, compact) => {
+        const list = document.createElement(match[2] ? 'ol' : 'ul');
+        if (!asDocument) list.className = `${compact ? 'mb-0' : 'mb-2'} ps-3`;
+        if (match[2] && Number(match[2]) !== 1) list.start = Number(match[2]);
+        return list;
+    };
+    // 項目內文就是三個反引號時，它是這一項指令區塊的開頭；next 是這一項用掉之後的下一行
+    const addItem = (list, match, index) => {
+        const li = document.createElement('li');
+        list.appendChild(li);
+        const text = match[3];
+        if (FENCE.test(text)) return { li, next: appendCodeBlock(li, lines, index, lines[index].length - text.length) };
+        appendInline(li, text);
+        return { li, next: index + 1 };
+    };
+
+    const first = lines[start].match(LIST_ITEM);
+    const ordered = Boolean(first[2]);
+    const list = newList(first, false);
+    container.appendChild(list);
+
+    let item = null;      // 目前這一個頂層項目
+    let sub = null;       // 它底下的子清單
+    let subItem = null;
+    let subIndent = 0;
+    let numberedSub = null;   // 這一項底下最後一份編號子清單，與寫在原文裡的最大編號
+    let subHighest = 0;
+    let highest = 0;      // 寫在原文裡的最大編號
+
+    let i = start;
+    while (i < lines.length) {
+        const line = lines[i];
+        const indented = INDENTED.test(line);
+
+        if (line.trim() === '') {
+            const next = lines[i + 1] ?? '';
+            const m = next.match(LIST_ITEM);
+            // 隔一個空行：後面還是編號、或是縮排在這一項底下的內容（子項、指令區塊、續行），視為同一份
+            const same = (ordered && m?.[2]) || (next.trim() !== '' && isContinuation(lines, i + 1));
+            if (!same) break;
+            i++;
+            continue;
+        }
+
+        // 比子項深的內容屬於子項；否則屬於這一項，之後的子項另起一份清單，畫面順序才和原文相同
+        const owner = () => {
+            if (subItem && line.search(/\S/) > subIndent) return subItem;
+            sub = subItem = null;
+            return item;
+        };
+
+        if (FENCE.test(line)) {
+            if (!indented || !item) break;
+            i = appendCodeBlock(owner(), lines, i);
+            continue;
+        }
+
+        const m = line.match(LIST_ITEM);
+        // 要比第一項深才是子項：整份清單一起內縮時，同一層的下一項仍是同一層
+        if (m && indented && item && m[1].length > first[1].length) {
+            if (!sub || (sub.tagName === 'OL') !== Boolean(m[2])) {
+                sub = newList(m, true);
+                // 被指令或說明隔開、原文編號又沒有比前一份大（每項都寫「1.」）：接著前一份數
+                if (m[2] && numberedSub && Number(m[2]) <= subHighest)
+                    sub.start = (numberedSub.start || 1) + numberedSub.children.length;
+                item.appendChild(sub);
+            }
+            if (m[2]) {
+                numberedSub = sub;
+                subHighest = Math.max(subHighest, Number(m[2]));
+            }
+            ({ li: subItem, next: i } = addItem(sub, m, i));
+            subIndent = m[1].length;
+            continue;
+        } else if (m) {
+            if (Boolean(m[2]) !== ordered) break;
+            const number = Number(m[2] ?? 0);
+            // 數到 2 以上又寫「1.」是新的一份（每項都寫 1 的清單最大值一直是 1，不受影響）
+            if (item && number === 1 && highest >= 2) break;
+            highest = Math.max(highest, number);
+            ({ li: item, next: i } = addItem(list, m, i));
+            sub = subItem = numberedSub = null;
+            subHighest = 0;
+            continue;
+        } else if (item && isContinuation(lines, i)) {
+            const target = owner();
+            target.appendChild(document.createElement('br'));
+            appendInline(target, line.trim());
+        } else {
+            break;
+        }
+        i++;
+    }
+    return i;
 }
 
 /** 文件模式下以「注意：」開頭的段落（含粗體寫法）改成提示框，讓非 IT 讀者一眼看到要小心的事 */
@@ -135,7 +269,7 @@ function renderBlocks(container, text, asDocument = false) {
 
         // 表格：目前行含 `|` 且下一行是分隔列（--- 之類）才判定為表格開頭——單純一行含 `|`
         // 的散文（如路徑、管線指令）不會有這種分隔列跟著，不會被誤判
-        if (hasPipeOutsideCode(line) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+        if (isTableStart(lines, i)) {
             const headerCells = splitTableRow(line);
             i += 2;
             const bodyRows = [];
@@ -194,33 +328,13 @@ function renderBlocks(container, text, asDocument = false) {
             continue;
         }
 
-        if (UNORDERED_ITEM.test(line)) {
-            const ul = document.createElement('ul');
-            if (!asDocument) ul.className = 'mb-2 ps-3';
-            while (i < lines.length) {
-                const m = lines[i].match(UNORDERED_ITEM);
-                if (!m) break;
-                const li = document.createElement('li');
-                appendInline(li, m[1]);
-                ul.appendChild(li);
-                i++;
-            }
-            container.appendChild(ul);
+        if (FENCE.test(line)) {
+            i = appendCodeBlock(container, lines, i);
             continue;
         }
 
-        if (ORDERED_ITEM.test(line)) {
-            const ol = document.createElement('ol');
-            if (!asDocument) ol.className = 'mb-2 ps-3';
-            while (i < lines.length) {
-                const m = lines[i].match(ORDERED_ITEM);
-                if (!m) break;
-                const li = document.createElement('li');
-                appendInline(li, m[1]);
-                ol.appendChild(li);
-                i++;
-            }
-            container.appendChild(ol);
+        if (LIST_ITEM.test(line)) {
+            i = appendList(container, lines, i, asDocument);
             continue;
         }
 
@@ -232,8 +346,7 @@ function renderBlocks(container, text, asDocument = false) {
             // 表格開頭也要中斷段落（同上方表格判定的條件）——不然「前情提要」這種散文開頭
             // 後面接的表格會被吞進同一個段落當純文字印出，永遠走不到表格解析
             if (current.trim() === '' || HEADING_LINE.test(current) ||
-                UNORDERED_ITEM.test(current) || ORDERED_ITEM.test(current) ||
-                (hasPipeOutsideCode(current) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))) break;
+                LIST_ITEM.test(current) || FENCE.test(current) || isTableStart(lines, i)) break;
             if (!first) para.appendChild(document.createElement('br'));
             appendInline(para, current);
             first = false;

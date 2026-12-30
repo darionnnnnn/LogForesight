@@ -19,6 +19,7 @@ public sealed class PrtgAcceptanceBehaviorTests
     [InlineData("prtg-acceptance.behavior.mjs", "ai")]
     [InlineData("prtg-acceptance.behavior.mjs", "snapshot")]
     [InlineData("prtg-full-backfill.behavior.mjs", "startButtonFollowsCompletionAndRedo")]
+    [InlineData("prtg-full-backfill.behavior.mjs", "startButtonTextReturnsAfterLaunch")]
     [InlineData("prtg-full-backfill.behavior.mjs", "noCompletedDaysHasNoRedoCheckbox")]
     [InlineData("prtg-snapshot-stop.behavior.mjs", "archiveButtonShownForMaintainAndViewAll")]
     [InlineData("prtg-snapshot-stop.behavior.mjs", "archiveButtonHiddenWithoutEnoughCapability")]

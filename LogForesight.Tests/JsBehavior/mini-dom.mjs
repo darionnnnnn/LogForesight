@@ -19,6 +19,7 @@ class FakeClassList {
         this.el.className = String(this.el.className || '').split(' ').filter(n => n && !drop.has(n)).join(' ');
     }
     contains(name) { return String(this.el.className || '').split(' ').includes(name); }
+    replace(from, to) { if (!this.contains(from)) return false; this.remove(from); this.add(to); return true; }
     toggle(name, force) {
         const on = force === undefined ? !this.contains(name) : Boolean(force);
         if (on) this.add(name); else this.remove(name);
@@ -26,13 +27,26 @@ class FakeClassList {
     }
 }
 
+/** 只認 childList：被觀察的節點換了子節點時，以 microtask 通知（與瀏覽器相同的時序） */
+class FakeMutationObserver {
+    constructor(callback) { this.callback = callback; this.targets = []; this.queued = false; }
+    observe(target) { (target._observers ||= new Set()).add(this); this.targets.push(target); }
+    disconnect() { this.targets.forEach(t => t._observers.delete(this)); this.targets = []; }
+    queue() {
+        if (this.queued) return;
+        this.queued = true;
+        queueMicrotask(() => { this.queued = false; this.callback([], this); });
+    }
+}
+const notify = node => node._observers?.forEach(o => o.queue());
+
 class FakeNode {
     constructor(tag) {
         this.tagName = String(tag).toUpperCase();
         this.children = [];
         this.attributes = {};
         // style.setProperty 供 CSS 變數（--lf-*）使用：ui.js 以 token 傳動態值而不寫 inline 屬性
-        this.style = { setProperty(name, value) { this[name] = String(value); }, getPropertyValue(name) { return this[name] ?? ''; } };
+        this.style = { setProperty(name, value) { this[name] = String(value); }, getPropertyValue(name) { return this[name] ?? ''; }, removeProperty(name) { delete this[name]; } };
         this.className = '';
         this._text = '';
         this.listeners = {};
@@ -49,22 +63,24 @@ class FakeNode {
     }
     set isConnected(value) { this._connected = value; }
 
+    get childElementCount() { return this.children.filter(c => c.tagName !== '#TEXT' && c.tagName !== '#text').length; }
     get textContent() {
         return this._text || this.children.map(c => c.textContent).join('');
     }
-    set textContent(value) { this._text = String(value); this.children = []; }
+    set textContent(value) { this._text = String(value); this.children = []; notify(this); }
 
     set innerHTML(value) { this._html = String(value); this.children = []; this._text = ''; }
     get innerHTML() { return this._html || ''; }
     get childNodes() { return this.children; }
+    get firstElementChild() { return this.children[0] ?? null; }
 
     // 真瀏覽器的 appendChild／append 是「搬移」：節點已在別的父節點下時先移除，否則同一節點會在兩處出現
-    appendChild(child) { this._detach(child); this.children.push(child); if (child) child._parent = this; return child; }
+    appendChild(child) { this._detach(child); this.children.push(child); if (child) child._parent = this; notify(this); return child; }
     prepend(...nodes) { nodes = nodes.map(n => this._asNode(n)); nodes.forEach(n => this._detach(n)); this.children.unshift(...nodes); nodes.forEach(n => { if (n) n._parent = this; }); }
     // append／prepend 收到字串時，真瀏覽器會轉成文字節點（runs.js 的 notRunCell 以 append(span, '＋…') 組字）
     _asNode(n) { if (typeof n !== 'string') return n; const t = new FakeNode('#text'); t.textContent = n; return t; }
-    append(...nodes) { nodes.map(n => this._asNode(n)).forEach(n => { this._detach(n); this.children.push(n); if (n) n._parent = this; }); }
-    replaceChildren(...nodes) { nodes = nodes.map(n => this._asNode(n)); this.children = [...nodes]; this._text = ''; nodes.forEach(n => { if (n) n._parent = this; }); }
+    append(...nodes) { nodes.map(n => this._asNode(n)).forEach(n => { this._detach(n); this.children.push(n); if (n) n._parent = this; }); notify(this); }
+    replaceChildren(...nodes) { nodes = nodes.map(n => this._asNode(n)); this.children = [...nodes]; this._text = ''; nodes.forEach(n => { if (n) n._parent = this; }); notify(this); }
     remove() { if (this._parent) this._parent.children = this._parent.children.filter(c => c !== this); this._parent = null; }
     // 兄弟節點操作（D2／E 段的就地重繪與插入會用到）：依 _parent.children 順序定位
     _detach(node) { if (node && node._parent && node._parent !== undefined) node._parent.children = node._parent.children.filter(c => c !== node); }
@@ -93,6 +109,7 @@ class FakeNode {
         return index > 0 ? siblings[index - 1] : null;
     }
     get parentNode() { return this._parent ?? null; }
+    get parentElement() { return this._parent ?? null; }
     contains(node) { for (let n = node; n; n = n._parent) if (n === this) return true; return false; }
     get previousSibling() { return this.previousElementSibling; }
     insertAdjacentElement(position, el) {
@@ -122,16 +139,18 @@ class FakeNode {
     focus() { this.focused = true; if (globalThis.document) globalThis.document.activeElement = this; }
     // 真瀏覽器的 click() 會派發 click 事件；捲動只記下最後一次的參數供斷言（替身沒有版面）
     click() { (this.listeners.click || []).forEach(h => h({ preventDefault() { }, stopPropagation() { }, target: this })); }
+    // 替身沒有版面：預設回全 0，要量高度或位置的案例自己指定
+    getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
     scrollIntoView(options) { this.scrolledWith = options ?? {}; }
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
     dispatch(type) { (this.listeners[type] || []).forEach(h => h()); }
 
-    /** 只支援單一屬性選擇器（如 [data-panel]），夠頁面找「所在的頁籤」；其他寫法直接擲例外，不要靜默找不到 */
+    /** 只支援單一屬性（[data-panel]）或單一類別（.modal-body）；其他寫法直接擲例外，不要靜默找不到 */
     closest(selector) {
-        const name = /^\[([\w-]+)\]$/.exec(selector)?.[1];
-        if (!name) throw new Error(`mini-dom：closest 只支援單一屬性選擇器：${selector}`);
+        const [, attribute, className] = /^(?:\[([\w-]+)\]|\.([\w-]+))$/.exec(selector) ?? [];
+        if (!attribute && !className) throw new Error(`mini-dom：closest 只支援單一屬性或單一類別選擇器：${selector}`);
         for (let node = this; node; node = node._parent) {
-            if (node.getAttribute?.(name) != null) return node;
+            if (className ? node.classList?.contains(className) : node.getAttribute?.(attribute) != null) return node;
         }
         return null;
     }
@@ -182,6 +201,7 @@ export function installDom() {
     const byId = new Map();
 
     globalThis.Node = FakeNode;
+    globalThis.MutationObserver = FakeMutationObserver;
     globalThis.window = globalThis.window || {};
     globalThis.location = globalThis.location || { pathname: '/', search: '', href: '' };
     globalThis.document = {

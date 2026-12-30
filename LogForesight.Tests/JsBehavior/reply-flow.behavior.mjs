@@ -6,6 +6,7 @@
  * work-order-detail.js／badges.js／list-update-notice.js 切出函式執行，只替換 DOM 與 API 邊界。
  * 我的交辦列上「回覆」的入口案例在 handler-reply-carry.behavior.mjs（那裡已有 handler-detail.js 的切函式環境）。
  */
+import { apiError } from './sending-guard.mjs';
 import assert from 'node:assert/strict';
 import { installDom } from './mini-dom.mjs';
 import { loadElements, loadButton } from './load-elements.mjs';
@@ -42,6 +43,43 @@ const cases = {
         // 沒有「送出並回覆下一張」時，頁尾只有關閉與送出
         const plain = openReply(loadReplyModule());
         assert.deepEqual(plain.entry.footer.children.filter(n => n.tagName === 'BUTTON').map(n => n.textContent.replace(/\s+/g, '')), ['關閉', '送出']);
+    },
+
+    async sendingClosesWithoutAskingAndNamesFailure() {
+        const loaded = loadReplyModule();
+        let reject, rejected = 0;
+        const m = openReply(loaded, {
+            title: '回覆交辦單 #7',
+            submit: () => new Promise((_, r) => { reject = r; }),
+            onRejected: () => { rejected++; return '這張單已結案。'; }
+        });
+        m.pick('in_progress');
+        const sending = m.send();
+        assert.equal(loaded.env.guard.escape(m.entry.element), false);
+        reject(apiError('被拒。', 400));
+        await sending;
+        assert.equal(rejected, 1, '清單照樣要更新');
+        assert.equal(loaded.env.toasts.length, 1, JSON.stringify(loaded.env.toasts));
+        const [toast] = loaded.env.toasts;
+        assert.ok(toast.message.includes('回覆交辦單 #7') && toast.message.includes('這張單已結案'), toast.message);
+        assert.equal(toast.delay, 0);
+        assert.equal(loaded.env.closed, 0);
+    },
+
+    // 送出中改選結論：按鈕不放開、不能再送一次
+    async changingConclusionWhileSendingKeepsButtonLocked() {
+        const loaded = loadReplyModule();
+        let resolve, sends = 0;
+        const m = openReply(loaded, { submit: () => { sends++; return new Promise(r => { resolve = r; }); } });
+        m.pick('in_progress');
+        const sending = m.send();
+        m.pick('resolved');
+        assert.equal(m.submitBtn.disabled, true);
+        assert.ok(m.submitBtn.textContent.includes('送出中'), m.submitBtn.textContent);
+        await m.send();
+        assert.equal(sends, 1);
+        resolve({});
+        await sending;
     },
 
     async noConclusionDisablesSubmit() {
@@ -82,9 +120,11 @@ const cases = {
     async observingDefaultsToSevenDaysWithQuickButtons() {
         const loaded = loadReplyModule();
         const m = openReply(loaded);
-        assert.equal(hidden(m.quick), true, '沒選觀察中不顯示快捷');
+        // 快捷鈕只切看不看得到：佔的那一行一直在，換結論時下面不動
+        const unseen = n => n.classList.contains('invisible');
+        assert.equal(unseen(m.quick), true, '沒選觀察中不顯示快捷');
         m.pick('observing');
-        assert.equal(hidden(m.quick), false);
+        assert.equal(unseen(m.quick), false);
         assert.equal(m.due.value, expectedDate(7), '預設觀察 7 日');
         assert.deepEqual(all(m.quick).filter(n => n.tagName === 'BUTTON').map(textOf), ['3 日', '7 日', '14 日']);
 
@@ -100,7 +140,7 @@ const cases = {
         other.pick('observing');
         other.pick('in_progress');
         assert.equal(other.due.value, '', '自動填入的觀察日期換走時收回');
-        assert.equal(hidden(other.quick), true, '處理中不顯示觀察快捷');
+        assert.equal(unseen(other.quick), true, '處理中不顯示觀察快捷');
         // 使用者手動選過日期就保留
         const manual = openReply(loaded);
         manual.pick('observing');
@@ -191,10 +231,11 @@ const cases = {
         assert.equal(say({ hosts: 2, cases: 2 }, { status: 'observing', dueDate: '2026-12-01' }), '2 台改為觀察中，至 12-01');
         // 不論原本是處理中、混合或觀察中，回覆處理中之後都成立
         assert.equal(say({ hosts: 2, cases: 2 }, { status: 'in_progress' }), '2 台目前為處理中，說明已更新');
+        assert.equal(say({ workOrderId: 17, hosts: 2, cases: 2 }, { status: 'in_progress' }), '#17：2 台目前為處理中，說明已更新', '連著回覆時要看得出是哪一張');
         assert.equal(say({ workOrders: 2, hosts: 5, cases: 5, closedWorkOrders: 0 }, { status: 'in_progress' }, true), '2 張單共 5 台目前為處理中，說明已更新');
         loaded.env.toasts.length = 0;
-        loaded.toastReplyBoth({ hosts: 2, cases: 2 }, { status: 'resolved' }, { hosts: 3, cases: 3 }, { status: 'in_progress' });
-        assert.equal(loaded.env.toasts[0].message, '已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
+        loaded.toastReplyBoth({ workOrderId: 17, hosts: 2, cases: 2 }, { status: 'resolved' }, { workOrderId: 17, hosts: 3, cases: 3 }, { status: 'in_progress' });
+        assert.equal(loaded.env.toasts[0].message, '#17：已回覆 2 台為已處理；3 台目前為處理中，說明已更新');
         // 主機詳情「這台的交辦」的訊息走同一支
         const hostMessage = new Function('replyOutcomeText',
             `${extract(read('pages', 'host-orders.js'), 'export function hostRepliesMessage(')}\nreturn hostRepliesMessage;`)(loaded.replyOutcomeText);

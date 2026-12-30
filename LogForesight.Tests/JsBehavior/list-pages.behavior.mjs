@@ -71,6 +71,7 @@ function makeAudit() {
         const history = { replaceState() {} };
         const conditionParams = () => new URLSearchParams();
         const render = () => onRender(lastResult);
+        const renderDefaultRangeNotice = () => {};
     `, { api, createSeqGuard, renderLoading: () => {}, showRangeProblem: () => null, onRender: (r) => rendered.push(r) });
     return { run: inst.search, api, rendered };
 }
@@ -99,6 +100,7 @@ async function openAudit(query) {
         ${extractFunction(source, 'function applyUrlToForm(')}
         ${extractFunction(source, 'function conditionParams(')}
         ${extractFunction(source, 'async function search(')}
+        const reload = () => search();
         return init;
     `)({ get: async url => { urls.push(url); return {}; } }, { getElementById: node }, { search: query }, createSeqGuard,
         () => null, () => {}, () => {}, async () => {}, () => {}, date => date.toISOString().slice(0, 10));
@@ -125,6 +127,7 @@ function makeHosts() {
         const currentFilterParams = () => new URLSearchParams();
         const searchGuard = createSeqGuard();
         const render = () => onRender(lastResult);
+        const forgetResult = () => { lastResult = null; currentPageHosts = []; };
     `, { api, createSeqGuard, renderLoading: () => {}, onRender: (r) => rendered.push(r) });
     return { run: inst.search, api, rendered };
 }
@@ -173,7 +176,7 @@ function makeReports() {
         const SCOPE_LABEL = {};
         const reportGuard = createSeqGuard();
         const views = { overview: { dirty: true } };
-        const document = { getElementById: () => ({ value: '', set textContent(v) { onWrite('title'); } }) };
+        const document = { getElementById: () => ({ value: '', classList: { remove() {} }, set textContent(v) { onWrite('title'); } }) };
         const location = { search: '', pathname: '/reports' };
         const history = { replaceState() { onWrite('url'); } };
         const updateYoyOptionLabel = () => onWrite('yoy');
@@ -201,6 +204,7 @@ function makeDashboard() {
         const renderServerAdminGuide = () => onWrite('guide');
         const loadAiFocus = () => onWrite('ai');
         const registerAiPage = () => { };
+        let aiPage, loadFailed = false;
         const mountReveal = (key, bar) => onReveal([key, bar]);
     `, {
         api, createSeqGuard, renderLoading: () => {},
@@ -424,16 +428,17 @@ const cases = {
         await first;   // 外擲會讓 guardLoad 把新結果換成「載入失敗」，本案例就會失敗
         assert.equal(c.writes.length, afterNew, '舊請求失敗不得改動頁面');
     },
-    // 風險類型的揭露鈕掛在卡片標頭、不會跟著格線被換成骨架：載入一開始就要收掉，
-    // 否則載入中與載入失敗時還留著上一次的「顯示其餘 N 類」
-    async dashboard載入中先收掉風險類型揭露鈕() {
+    // 風險類型的揭露鈕掛在卡片標頭、不在清單容器裡：載入中不收（收掉標題列會變矮），
+    // 載入失敗才收，不留一顆沒有對象的「顯示其餘 N 類」
+    async dashboard失敗時才收掉風險類型揭露鈕() {
         const c = makeDashboard();
         const first = c.run();
         await tick();
-        assert.deepEqual(c.reveals, [['categories', null]]);
+        assert.deepEqual(c.reveals, [], '載入中不收');
         assert.equal(c.writes.length, 0, '資料還沒回來，不得已有渲染');
         c.api.pending[0].reject(new Error('boom'));
         await assert.rejects(first, /boom/);
+        assert.deepEqual(c.reveals, [['categories', null]]);
     },
     async dashboard最新請求失敗要外擲() {
         const c = makeDashboard();

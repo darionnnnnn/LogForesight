@@ -14,7 +14,7 @@ import { toast, withBusy, guardLoad, button, linkButton, nameHelpButton, setProg
 import { roleText, statusNote, disclosure } from '../core/elements.js';
 import { statusBadge } from '../core/format.js';
 import { currentHashId, findByData } from '../core/selectors.js';
-import { reveal, scrollToElement } from '../core/motion.js';
+import { reveal, scrollToElement, setHint, swap } from '../core/motion.js';
 
 const stepsContainer = document.getElementById('setup-steps');
 let status = null;
@@ -98,39 +98,40 @@ export function updateAiProviderView(form, provider, { hasApiKey = false, declar
 
     const textDeclaration = declaration || CLOUD_AI_DECLARATION;
 
+    // 模型名稱與 Azure 兩欄互換，同一次換完
+    const showModelFields = model => swap(form.querySelector('#setup-ai-model-fields'), () => {
+        reveal(modelWrap, model);
+        reveal(azureDepWrap, !model);
+        reveal(azureVerWrap, !model);
+    });
+
     if (provider === 'OpenAi') {
-        if (providerHint) providerHint.textContent = textDeclaration;
+        setHint(providerHint, textDeclaration);
         reveal(baseUrlWrap, true);
         if (baseUrlLabel) baseUrlLabel.textContent = 'API 位址（選填）';
         if (baseUrlInput) baseUrlInput.placeholder = 'https://api.openai.com';
-        if (baseUrlHint) baseUrlHint.textContent = '留空使用官方端點，要走 proxy 才填。';
-        reveal(modelWrap, true);
+        setHint(baseUrlHint, '留空使用官方端點，要走 proxy 才填。');
         if (modelLabel) modelLabel.textContent = '模型名稱（必填）';
         if (modelInput) modelInput.placeholder = '例如 gpt-4o、gpt-4o-mini';
-        reveal(azureDepWrap, false);
-        reveal(azureVerWrap, false);
+        showModelFields(true);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（必填）';
     } else if (provider === 'AzureOpenAi') {
-        if (providerHint) providerHint.textContent = textDeclaration;
+        setHint(providerHint, textDeclaration);
         reveal(baseUrlWrap, true);
         if (baseUrlLabel) baseUrlLabel.textContent = '端點位址（Endpoint，必填）';
         if (baseUrlInput) baseUrlInput.placeholder = 'https://your-resource.openai.azure.com/';
-        if (baseUrlHint) baseUrlHint.textContent = '';
-        reveal(modelWrap, false);
-        reveal(azureDepWrap, true);
-        reveal(azureVerWrap, true);
+        setHint(baseUrlHint, '');
+        showModelFields(false);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（必填）';
     } else {
-        if (providerHint) providerHint.textContent = '';
+        setHint(providerHint, '');
         reveal(baseUrlWrap, true);
         if (baseUrlLabel) baseUrlLabel.textContent = 'API 位址';
         if (baseUrlInput) baseUrlInput.placeholder = '例如 http://localhost:8080';
-        if (baseUrlHint) baseUrlHint.textContent = '';
-        reveal(modelWrap, true);
+        setHint(baseUrlHint, '');
         if (modelLabel) modelLabel.textContent = '模型名稱';
         if (modelInput) modelInput.placeholder = 'local-model';
-        reveal(azureDepWrap, false);
-        reveal(azureVerWrap, false);
+        showModelFields(true);
         if (apiKeyLabel) apiKeyLabel.textContent = 'API 金鑰（選填）';
     }
 
@@ -310,7 +311,8 @@ function renderSteps() {
         row.id = `step-${step.id}`;
 
         const top = document.createElement('div');
-        top.className = 'd-flex align-items-start gap-3';
+        // 步驟內容有會展開的表單：用 grid 兩欄，不用有間隔的 flex
+        top.className = 'lf-setup-step';
 
         const meta = STEP_STATE_META[stepState(step)];
 
@@ -319,7 +321,6 @@ function renderSteps() {
         dot.style.setProperty('--lf-swatch', meta.dot);
 
         const body = document.createElement('div');
-        body.className = 'flex-grow-1';
 
         const titleRow = document.createElement('div');
         titleRow.className = 'd-flex align-items-center gap-2 flex-wrap';

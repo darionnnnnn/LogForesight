@@ -193,6 +193,40 @@ async function freshPanel(selection) {
 }
 
 const cases = {
+    // 查詢途中視窗關掉再打開：晚到的「上次的說明」不得跳確認，也不得改內容
+    async 沿用上次說明_視窗關掉後不跳確認也不改內容() {
+        const { installModalGuard } = await import(pathToFileURL(path.join(jsRoot, 'core', 'modal-guard.js')).href);
+        const listeners = {};
+        installModalGuard({ addEventListener: (type, handler) => { listeners[type] = handler; } });
+        const realFetch = globalThis.fetch;
+        try {
+            for (const closed of [true, false]) {
+                let release;
+                const gate = new Promise(resolve => { release = resolve; });
+                globalThis.fetch = async url => {
+                    if (!String(url).includes('/api/handling/last-note')) return realFetch(url);
+                    await gate;
+                    return respond({ hostName: 'SRV-A', date: '2026-10-01', note: '上次的說明' });
+                };
+                const modal = document.createElement('div');
+                modal.className = 'modal';
+                const textarea = document.createElement('textarea');
+                textarea.value = '';
+                modal.appendChild(textarea);
+                dom.body.appendChild(modal);
+                attachNoteEditor(textarea, { reuse: { issueKey: () => 'k1' } });
+                modal.find(n => n.tagName === 'BUTTON' && n.textContent === '沿用此問題上次的說明').dispatch('click');
+                await wait();
+                if (closed) for (const type of ['hide.bs.modal', 'show.bs.modal']) listeners[type]?.({ target: modal, preventDefault() { } });
+                release();
+                await wait();
+                assert.equal(textarea.value, closed ? '' : '上次的說明');
+                modal.remove();
+            }
+        } finally {
+            globalThis.fetch = realFetch;
+        }
+    },
     // 編輯器自動還原草稿會觸發表單 input（暫存寫入）：日層級推導出的預選不得因此被帶進批次
     async 暫存_自動還原後進批次不預選() {
         const selection = new Set();
@@ -201,6 +235,33 @@ const cases = {
         selection.add('issue-1');
         panelModule.refreshSelection();
         assert.deepEqual(activeTitles(panel), []);
+    },
+    // 互斥欄位疊在同一格：每個狀態看得到的正好是它自己那一塊，其餘帶 d-none（樣式讓它佔位置但 Tab 走不到）
+    async 條件欄位疊在同一格且一次只有一塊看得到() {
+        const selection = new Set(['issue-1']);
+        const { panel } = await freshPanel(selection);
+        const stack = panel.find(n => n.classList?.contains('lf-stack'));
+        assert(stack, '找不到疊放的那一格');
+        const hidden = n => n.classList.contains('d-none');
+        const nameOf = block => {
+            if (block.find(n => n.id === 'due-date')) return 'due-date';
+            if (block.find(n => n.id === 'observe-days')) return 'observe-days';
+            if (block.find(n => n.id === 'forget-noise')) return 'forget-noise';
+            const notes = block.children.filter(x => x.classList.contains('lf-hint') || x.dataset?.role === 'no-fix-note');
+            if (notes.length === 0) return 'empty-text';
+            // 後果說明與規則提示包在同一塊裡，那一塊本身不帶 d-none
+            return notes.some(x => x.dataset?.role === 'no-fix-note' && !hidden(x)) ? 'no-fix-note' : null;
+        };
+        const expected = {
+            open: 'forget-noise', in_progress: 'due-date', observing: 'observe-days', escalated: 'empty-text',
+            resolved: 'empty-text', wont_fix: 'no-fix-note', false_positive: 'no-fix-note', known_noise: 'no-fix-note'
+        };
+        for (const chip of BATCH_CHIPS) {
+            chipByTitle(panel, chip.text).dispatch('click');
+            const shown = stack.children.filter(c => !hidden(c)).map(nameOf).filter(Boolean);
+            assert.deepEqual(shown, [expected[chip.value]], `${chip.value} 看得到的欄位`);
+            assert(panel.find(n => n.id === 'due-date'), '欄位只是藏起來，不從面板拿掉');
+        }
     },
     async 暫存_批次選的狀態不帶回日層級() {
         const selection = new Set(['issue-1']);

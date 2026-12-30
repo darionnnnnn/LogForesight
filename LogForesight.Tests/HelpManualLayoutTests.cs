@@ -30,6 +30,14 @@ public sealed class HelpManualLayoutTests
     [InlineData("latexPairsConverted")]
     [InlineData("latexPairsUntouched")]
     [InlineData("plainTextSharesTheSameRules")]
+    [InlineData("helpChapterNumbersMatchSource")]
+    [InlineData("listShapes")]
+    [InlineData("listKeepsSourceOrder")]
+    [InlineData("itemStartsWithFence")]
+    [InlineData("randomListsKeepOrder")]
+    [InlineData("sameLineFence")]
+    [InlineData("htmlAsText")]
+    [InlineData("latexSharedCases")]
     public void 說明書文件排版的production行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

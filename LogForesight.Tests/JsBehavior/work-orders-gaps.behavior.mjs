@@ -26,12 +26,14 @@ function extractConst(name) {
 const FUNCTIONS = [
     'function gapSectionText(', 'function renderUnassignableSummary(', 'function renderUnseenGroups(', 'function renderGrantControl(',
     'async function grantHostGroup(', 'function renderGapSectionBody(', 'function renderGapSectionRows(', 'function gapColumns(',
-    'function dispatchPreviewText(', 'function dispatchResultNote(', 'async function runDispatch(',
+    'function dispatchPreviewText(', 'function dispatchResultNote(', 'function reloadAfterDispatch(', 'async function runDispatch(',
     'async function loadDismissedCount(', 'function openDismissed(', 'function setupDismissedToggle(',
     'async function loadMutedCount(', 'function updateMutedTabTitle(', 'async function fetchMutedIssues(', 'function loadTab(',
     'function buildGapSection(', 'function gapLandingTarget(', 'function consumeGapLanding(', 'async function landOnGapSection(',
-    'function requestGapLanding(', 'function initialGapLanding(', 'function handleReminderLinkClick('
-].map(d => extract(source, d)).join('\n');
+    'function requestGapLanding(', 'function initialGapLanding(', 'function handleReminderLinkClick(', 'function ensureGapSectionLoaded('
+].map(d => extract(source, d)).join('\n')
+    // 替身的 loadGaps 只記次數；要驗重查本身的案例用這一份真的
+    + '\n' + extract(source, 'async function loadGaps(').replace('loadGaps(', 'reloadGaps(');
 const CONSTS = ['SECTION_META', 'UNASSIGNABLE_HINTS', 'UNASSIGNABLE_HINTS_NO_MAINTAIN', 'UNASSIGNABLE_LABELS', 'EXCLUDED_LABELS'].map(extractConst).join('\n');
 
 const NAMES = [
@@ -39,8 +41,9 @@ const NAMES = [
     'renderLoading', 'renderIssueCell', 'confirmAction', 'api', 'toast', 'withBusy', 'loadGaps', 'loadGapSectionRows', 'createSeqGuard', 'runDispatchStub',
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
-    'activeListContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
-    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem'
+    'activeListContainer', 'activePagerContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
+    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem',
+    'gapsGuard', 'gapsNoteEl', 'RANGE_BLOCKED', 'fetchSectionPage', 'loadReminders'
 ];
 
 function env({ confirm = true, preview = null, result = null, canAssign = true, reduceMotion = false, activeTab = 'gaps' } = {}) {
@@ -96,7 +99,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         confirmAction: async opts => { log.confirms.push(opts); return confirm; }, api, toast: (message, kind) => log.toasts.push({ message, kind }),
         withBusy: () => () => { }, loadGaps, loadGapSectionRows, createSeqGuard, runDispatchStub: null, guardLoad, loadActive, loadLoadBoard, loadMuted,
         gapsContainer: el('div'), gapsFromInput: inputs.from, gapsToInput: inputs.to, gapsAutoDispatchBtn, dismissedCountEl, dismissedBody, dismissedToggleSlot,
-        dismissedCard, dismissedContainer: el('div'), dismissedPagerContainer: el('div'), loadDismissed, mutedTabItem, activeListContainer: el('div'),
+        dismissedCard, dismissedContainer: el('div'), dismissedPagerContainer: el('div'), loadDismissed, mutedTabItem, activeListContainer: el('div'), activePagerContainer: el('nav'),
         loadContainer: el('div'), mutedContainer: el('div'), loadedTabs, currentUserRef: currentUser, hasCapability, formatDate: v => String(v).slice(0, 10),
         urlParamChoice: (search, name, valid) => { const v = new URLSearchParams(search).get(name); return v && valid.includes(v) ? v : null; },
         windowRef: { matchMedia: () => ({ matches: reduceMotion }) },
@@ -104,6 +107,8 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
         tabsEl: { querySelector: () => ({ dataset: { tab: activeTab } }) },
         tabsRef: { show: name => { log.shown = name; return true; } },
         showRangeProblem: () => null,
+        gapsGuard: createSeqGuard(), gapsNoteEl: el('p'), RANGE_BLOCKED: { title: '期間不正確' }, fetchSectionPage: () => log.gapsResponse,
+        loadReminders: async () => { log.reminderLoads = (log.reminderLoads ?? 0) + 1; },
         locationRef: { href: 'http://lf.local/lf/work-orders#gaps', pathname: '/lf/work-orders', search: '', hash: '#gaps' }
     };
     const factory = new Function(...NAMES, `
@@ -127,7 +132,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
             renderUnassignableSummary, renderUnseenGroups, renderGapSectionBody, gapColumns, dispatchPreviewText, dispatchResultNote, runDispatch,
             loadDismissedCount, setupDismissedToggle, openDismissed, loadMutedCount, fetchMutedIssues, loadTab, buildGapSection, grantHostGroup,
             setCanAssign: v => { gapsCanAssign = v; }, getDismissedOpen: () => dismissedOpen, getDismissedLoaded: () => dismissedLoaded,
-            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding, initialGapLanding, handleReminderLinkClick,
+            gapLandingTarget, consumeGapLanding, landOnGapSection, requestGapLanding, initialGapLanding, handleReminderLinkClick, reloadGaps,
             setPendingLanding: v => { pendingGapLanding = v; }, getPendingLanding: () => pendingGapLanding,
             setRemindersReady: p => { remindersReady = p; },
             sections: gapSections
@@ -214,6 +219,7 @@ const cases = {
         assert.equal(e.log.confirms[0].confirmVariant, 'primary');
         assert.deepEqual(e.log.puts, [{ url: '/api/admin/access/12', body: { grant: [5], revoke: [] } }]);
         assert.equal(e.log.gapReloads, 1, '授權後整頁重算');
+        assert.equal(e.log.reminderLoads, 1, '上方提醒跟著更新');
         assert.equal(e.log.toasts[0].kind, 'success');
     },
 
@@ -304,7 +310,7 @@ const cases = {
     // F12-3：單題派工＝先預覽（帶來源與事件編號）→ 確認框列出「將建立／併入 N 張單、每人 M 台」→ 確認後同一個請求本體落盤
     async singleIssueDispatchPreviewsThenConfirmsThenPosts() {
         const preview = { createOrders: 2, mergeOrders: 1, hosts: 12, perHandler: [{ handlerId: 1, name: '王小明', hosts: 5 }, { handlerId: 2, name: '李小華', hosts: 7 }], unassigned: [], nothingToDispatch: false };
-        const result = { createdOrders: 2, mergedOrders: 1, assignedMembers: 12, failedGroups: [], nothingToDispatch: false };
+        const result = { createdOrders: 2, mergedOrders: 1, assignedMembers: 13, perHandler: preview.perHandler, failedGroups: [], nothingToDispatch: false };   // 同一台有兩顆感測器：成員比台數多
         const e = env({ preview, result });
         await e.runDispatch({ source: 'disk', eventId: 153, label: 'disk 153' });
         assert.deepEqual(e.log.posts.map(p => p.url), ['/api/work-orders/auto-dispatch/preview', '/api/work-orders/auto-dispatch']);
@@ -316,31 +322,36 @@ const cases = {
         assert.ok(message.includes('王小明　5 台') && message.includes('李小華　7 台'), message);
         assert.ok(message.includes('disk 153'));
         assert.equal(e.log.confirms[0].confirmVariant, 'primary');
-        assert.equal(e.log.toasts[0].message, '已建立 2 張、併入 1 張，共 12 件');
+        assert.equal(e.log.toasts[0].message, '已建立 2 張、併入 1 張，共 12 台', '與確認框同一個數字與單位');
         assert.equal(e.log.gapReloads, 1);
+        assert.equal(e.log.reminderLoads, 1, '上方提醒的「可派未派」跟著更新');
     },
 
     // 整頁立即派工：請求本體不帶問題；確認框同樣列摘要
     async wholePageDispatchOmitsIssueAndShowsSummary() {
         const preview = { createOrders: 5, mergeOrders: 0, hosts: 9, perHandler: [{ handlerId: 1, name: '王小明', hosts: 9 }], unassigned: [{ reason: 'no_visibility', hosts: 4 }], nothingToDispatch: false };
-        const e = env({ preview, result: { createdOrders: 5, mergedOrders: 0, assignedMembers: 9, failedGroups: [] } });
+        const e = env({ preview, result: { createdOrders: 5, mergedOrders: 0, assignedMembers: 10, perHandler: preview.perHandler, failedGroups: [] } });
         await e.runDispatch(null);
         assert.deepEqual(e.log.posts[0].body, { from: '2026-11-18', to: '2026-11-24' });
         const message = e.log.confirms[0].message;
         assert.ok(message.includes('將建立 5 張單、併入 0 張單，共 9 件'));
         assert.ok(message.includes('另有派不出去的：派工池成員都看不到這些主機 4 件'), message);
         assert.equal(e.log.confirms[0].title, '立即派工');
+        assert.equal(e.log.toasts[0].message, '已建立 5 張、併入 0 張，共 9 件');
     },
 
     // CU-6：預覽就沒有可派項目＝不開確認框、不落盤，直接提示訊息並重算
     async previewNothingToDispatchShowsMessageWithoutConfirm() {
         const preview = { createOrders: 0, mergeOrders: 0, hosts: 0, perHandler: [], unassigned: [], nothingToDispatch: true, message: '沒有需要派的項目（可能剛由其他人派出）' };
         const e = env({ preview });
+        for (const tab of ['active', 'load', 'muted']) e.loadedTabs.add(tab);
         await e.runDispatch(null);
+        assert.deepEqual([...e.loadedTabs], ['muted'], '進行中清單與負載看板下次切過去要重讀');
         assert.equal(e.log.confirms.length, 0);
         assert.deepEqual(e.log.posts.map(p => p.url), ['/api/work-orders/auto-dispatch/preview']);
         assert.deepEqual(e.log.toasts, [{ message: '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' }]);
         assert.equal(e.log.gapReloads, 1);
+        assert.equal(e.log.reminderLoads, 1, '別人剛派完：上方提醒跟著更新');
     },
 
     // CU-6：預覽有、落盤時被別人先派完＝結果零成員，訊息是同一句、不是「已建立 0 張」
@@ -368,7 +379,7 @@ const cases = {
     // 部分失敗：warning 並寫出失敗組數
     resultNoteReportsFailedGroups() {
         const e = env();
-        const note = e.dispatchResultNote({ createdOrders: 1, mergedOrders: 0, assignedMembers: 4, daySyncPendingCases: 2, failedGroups: [{}, {}], nothingToDispatch: false });
+        const note = e.dispatchResultNote({ createdOrders: 1, mergedOrders: 0, assignedMembers: 5, perHandler: [{ hosts: 4 }], daySyncPendingCases: 2, failedGroups: [{}, {}], nothingToDispatch: false }, null);
         assert.equal(note.kind, 'warning');
         assert.equal(note.message, '已建立 1 張、併入 0 張，共 4 件，逐日同步在背景完成，2 組失敗');
     },
@@ -461,6 +472,31 @@ const cases = {
         await flush();
         assert.equal(built.dispatchable.section.scrolledWith.block, 'start');
         assert.deepEqual(e.log.rowLoads, []);
+    },
+
+    // 重查途中舊清單還在畫面上：這時點「看待派」要等新清單到了才落點，落在舊的上面，新清單一到就白做了
+    async landingDuringReloadWaitsForNewList() {
+        const e = env();
+        document.body.appendChild(e.args.gapsContainer);
+        e.log.gapsResponse = Promise.resolve(NO_VIS);
+        await e.reloadGaps();
+        const old = e.sections.unassignable;
+        let respond;
+        e.log.gapsResponse = new Promise(resolve => { respond = resolve; });
+        const reloading = e.reloadGaps();
+        e.requestGapLanding('unassignable', '/lf/work-orders?section=unassignable#gaps');
+        await flush();
+        assert.equal(old.section.scrolledWith, undefined, '不能落在即將被換掉的清單上');
+        assert.equal(e.getPendingLanding(), 'unassignable');
+        respond(NO_VIS);
+        await reloading;
+        await flush();
+        const fresh = e.sections.unassignable;
+        assert.notEqual(fresh, old);
+        assert.equal(fresh.rowsToggle.getAttribute('aria-expanded'), 'true');
+        assert.equal(fresh.section.scrolledWith.block, 'start');
+        assert.equal(fresh.title.focused, true);
+        assert.equal(e.getPendingLanding(), null);
     },
 
     // C-v3：沒有待處理的落點時什麼都不做
@@ -638,6 +674,36 @@ const cases = {
         viewer.renderUnassignableSummary(state('unassignable', body2), { ...data, canGrantAccess: false });
         assert.ok(!flat(body2).some(n => n.tagName === 'A'));
         assert.ok(text(body2).includes('請洽系統管理員'));
+    },
+
+    // 換頁或展開讀取失敗：清單要換成說明與「重試」，不能停在舊的一頁不能按，也不能讓較早的失敗蓋掉較新的結果
+    async gapSectionFailureOffersRetry() {
+        for (const name of ['reloadDispatchable', 'loadGapSectionRows']) {
+            const gates = [], drawn = [], errors = [];
+            const guard = (() => { let n = 0; return { next: () => ++n, isCurrent: v => v === n }; })();
+            const run = new Function('showRangeProblem', 'gapsFromInput', 'gapsToInput', 'document', 'renderLoading', 'renderError', 'fetchSectionPage', 'renderGapSectionRows',
+                `${extract(source, 'async function loadGapSectionRows(')}\n${extract(source, 'async function reloadDispatchable(')}\nreturn ${name};`)(
+                () => false, {}, {}, null, () => { }, (host, options) => errors.push({ host, options }),
+                () => new Promise((resolve, reject) => gates.push({ resolve, reject })), (_, data) => drawn.push(data));
+            const target = { guard, name: 'dispatchable', rowsHost: { isConnected: true }, body: {} };
+
+            const failed = run(target);
+            gates[0].reject(new Error('x'));
+            await failed;
+            assert.equal(errors.length, 1, `${name} 失敗要有說明`);
+            assert.equal(errors[0].host, target.rowsHost);
+            const retried = errors[0].options.onRetry();
+            gates[1].resolve({ page: 2 });
+            await retried;
+            assert.deepEqual(drawn, [{ page: 2 }], `${name} 按重試要重查`);
+
+            const older = run(target), newer = run(target);
+            gates[3].resolve({ page: 3 });
+            await newer;
+            gates[2].reject(new Error('x'));
+            await older;
+            assert.equal(errors.length, 1, `${name} 較早的失敗不能蓋掉較新的結果`);
+        }
     },
 
     // 不會派段：預設收合；各段的標題列與統計文字

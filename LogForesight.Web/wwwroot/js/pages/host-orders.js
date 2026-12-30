@@ -8,7 +8,7 @@
 
 import { api } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
-import { renderTable, button, toast, createPageSelection } from '../core/ui.js';
+import { renderTable, renderLoading, guardLoad, button, toast, createPageSelection } from '../core/ui.js';
 import { roleText } from '../core/elements.js';
 import { statusBadge, severityBadge } from '../core/format.js';
 import { statusBadgeMeta } from '../core/handling-statuses.js';
@@ -209,7 +209,8 @@ export function createHostOrders({ hostId, hostName, container, currentUser, can
 
     async function reload() {
         selection.clear();
-        await load();
+        renderLoading(container, 2, { refresh: true });
+        await guardLoad(container, load);
     }
 
     async function load() {

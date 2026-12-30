@@ -355,6 +355,21 @@ public class WeeklyCheckupServiceTests
         Assert.Contains($"  - disk/7：靜音至 {today:yyyy-MM-dd}，本期仍發生 5 次｜原因：當天到期", report);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    public async Task 抑制段的期限寫最後一個有效的日子(int days)
+    {
+        var suppression = new RuleSuppression
+        {
+            RuleId = "r1", Scope = SuppressionScopes.Site, Reason = "r", ExpiresAt = DateTime.Today.AddDays(days)
+        };
+
+        var report = await CaptureReport(DiskWindow(), suppression);
+
+        Assert.Contains($"至 {DateTime.Today.AddDays(days - 1):yyyy-MM-dd}", report);
+    }
+
     [Fact]
     public async Task 靜音到期段_到期日在8天後不列()
     {

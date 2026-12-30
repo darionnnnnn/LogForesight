@@ -80,7 +80,7 @@ public class RunDaySummaryDto
 
     /// <summary>
     /// 可「補跑這些主機」的主機名：失敗、異常中斷、未執行（今天那一列不含「尚未處理」的未執行，也不含空資料待複查——
-    /// 複查會自動進行）。超過 <see cref="LogForesight.Web.Services.RunMonitorService.MaxRerunHostNames"/> 台時為空清單，
+    /// 複查會自動進行），只列目前會被查詢的 NetIQ 主機。超過 <see cref="LogForesight.Web.Services.RunMonitorService.MaxRerunHostNames"/> 台時為空清單，
     /// 前端改以「全部主機＋只補跑失敗或未執行」帶入，結果相同。
     /// </summary>
     public List<string> RerunHostNames { get; set; } = new();

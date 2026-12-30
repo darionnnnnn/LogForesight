@@ -106,4 +106,18 @@ public class ReportsWallLayoutUiTests
         // 失敗提示用風險狀態文字角色
         Assert.Matches(@"class=""lf-text-alert"" id=""wall-stale""", reports);
     }
+
+    [Fact]
+    public void 總覽由結論數字清單走勢組成_被換掉的卡片不留()
+    {
+        var reports = Web("Views", "Pages", "Reports.cshtml");
+        var order = new[] { "report-verdict", "report-kpi", "host-section", "issue-section", "trend-section" }
+            .Select(id => reports.IndexOf($"id=\"{id}\"", StringComparison.Ordinal)).ToList();
+
+        Assert.All(order, i => Assert.True(i > 0));
+        Assert.Equal(order.OrderBy(i => i), order);
+        Assert.Contains("每天有幾台主機有風險", reports);
+        Assert.DoesNotContain("handling-section", reports);
+        Assert.DoesNotContain("資料完整度", reports + Web("wwwroot", "js", "pages", "reports.js"));
+    }
 }

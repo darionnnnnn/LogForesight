@@ -702,6 +702,21 @@ public class ReportAnalyticsTests : IDisposable
         Assert.Equal(1, s.PreviousTrend[5].HighRisk);
     }
 
+    /// <summary>剛上線的站台：前期還沒開始收資料的那幾天不能畫成 0，當天起照常</summary>
+    [Fact]
+    public void 前期趨勢_還沒開始收資料的日子為null()
+    {
+        var host = AddHost("H1");
+        var from = DateTime.Today.AddDays(-20);   // 前期 T-30～T-21
+        Rec(host, from.AddDays(-6), "高", Issue("disk", 1));
+        Rec(host, from, "高", Issue("disk", 1));
+
+        var s = MakeRig().Summary.GetSummary(from, from.AddDays(9), null, "previous");
+
+        Assert.True(s.ComparisonPartiallyNoData);
+        Assert.Equal(new int?[] { null, null, null, null, 1, 0, 0, 0, 0, 0 }, s.PreviousTrend.Select(p => p.HighRisk));
+    }
+
     [Fact]
     public void 前期趨勢_完全在保留期內_沒有null()
     {
@@ -838,7 +853,7 @@ public class ReportAnalyticsTests : IDisposable
     [InlineData(3, 2, "2", "增加 1（50%）")]
     [InlineData(1, 8, "8", "減少 7（87%）")]   // -87.5% 照 JS Math.round 是 -87
     [InlineData(2, 2, "2", "持平")]
-    [InlineData(2, 0, "前期沒有資料", null)]
+    [InlineData(2, 0, "不能比較：比較期間沒有資料，先不比較增減", null)]
     public void 問報表_前期與增減由伺服器算好(int current, int previous, string expectedPrevious, string? expectedDelta)
     {
         var host = AddHost("HOST-A");
@@ -854,6 +869,84 @@ public class ReportAnalyticsTests : IDisposable
         if (expectedDelta != null) Assert.Contains($"高風險日與前期相比：{expectedDelta}", brief.UserPrompt);
     }
 
+    /// <summary>能不能比只判一次：回應、結論小字與備料同進退</summary>
+    [Theory]
+    [InlineData("comparable", null)]
+    [InlineData("noData", "這段期間還沒有資料，看不出有沒有風險")]
+    [InlineData("hidden", "目前的顯示設定沒有列出任何風險等級")]
+    [InlineData("outOfRetention", "比較期間的資料已超過保留期，對比數字不具參考價值")]
+    [InlineData("partial", "比較期間有一部分早於保留期，那段的資料已被清除，對比數字會偏低")]
+    [InlineData("partialData", "比較期間有一部分還沒有資料，先不比較增減")]
+    [InlineData("comparisonNoData", "比較期間沒有資料，先不比較增減")]
+    // 每日清除跑過之後，超出保留期的前期同時也沒有紀錄：整段都超過時原因是保留期；只有一部分超過、但整段都沒有紀錄時，
+    // 分不出是清掉還是從來沒有，寫兩種情況都成立的「沒有資料」
+    [InlineData("outOfRetentionPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
+    [InlineData("partialPurged", "比較期間沒有資料，先不比較增減")]
+    [InlineData("hiddenPurged", "比較期間的資料已超過保留期，對比數字不具參考價值")]
+    public void 不能比時回應與備料都不給增減(string situation, string? reason)
+    {
+        var host = AddHost("HOST-A");
+        var purged = situation.EndsWith("Purged");
+        if (!purged && situation != "comparisonNoData")
+            for (var i = situation == "partialData" ? 1 : 0; i < 8; i++) Rec(host, D0.AddDays(i), "高", Issue("disk", 1));   // 前期第一天就有資料才能比
+        if (situation != "noData") Rec(host, D0.AddDays(10), "高", Issue("disk", 1), Issue("net", 2));
+        if (situation.StartsWith("hidden")) _visibleSettings.VisibleDayRiskLevels = new HashSet<string>();
+        // 本期 T-50～T-41、前期 T-60～T-51
+        if (situation is "outOfRetention" or "outOfRetentionPurged" or "hiddenPurged") _settingsStore.Update(s => s.RetentionDays = 45);
+        if (situation is "partial" or "partialPurged") _settingsStore.Update(s => s.RetentionDays = 55);
+
+        var summary = MakeRig().Summary.GetSummary(D0.AddDays(10), D0.AddDays(19), "all", "previous");
+        var brief = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope=all&compare=previous");
+        var basis = brief.ToAnswer("x").Basis.ToDictionary(b => b.Label, b => b.Value);
+
+        if (reason == null)
+        {
+            Assert.Equal("前 10 天", summary.ComparisonLabel);
+            Assert.Equal(-7, summary.HighRiskDaysDelta);
+            Assert.Equal(0, summary.AffectedHostsDelta);
+            Assert.Contains("高風險比前 10 天少 7 筆", summary.Verdict.Notes);
+            Assert.Equal("減少 7（87%）", basis["高風險日與前期相比"]);
+            Assert.True(summary.PreviousIssuesComparable);
+            Assert.Contains("本期新出現", brief.UserPrompt);      // net 是新的
+            Assert.Contains("前期主機 1 台", brief.UserPrompt);   // disk 前期也有
+            return;
+        }
+        // 問題清單同一個道理：畫面不標「本期新出現」時，備料也不能寫，前期台數同樣不給。
+        // 只有「風險等級全部隱藏」例外：問題清單不看風險等級，前期資料也收齊了，照樣可比
+        var issuesComparable = situation == "hidden";
+        Assert.Equal(issuesComparable, summary.PreviousIssuesComparable);
+        Assert.Equal(issuesComparable, brief.UserPrompt.Contains("本期新出現"));
+        Assert.Equal(issuesComparable, brief.UserPrompt.Contains("前期主機"));
+        if (situation != "hiddenPurged")   // 結論句先說「等級全部隱藏」，保留期不再寫
+            Assert.Contains(reason, summary.Verdict.Notes.Append(string.Concat(summary.Verdict.Lead.Select(p => p.Text)).TrimEnd('。')));
+        Assert.Null(summary.ComparisonLabel);
+        Assert.Null(summary.HighRiskDaysDelta);
+        Assert.Null(summary.AffectedHostsDelta);
+        Assert.DoesNotContain(basis.Keys, k => k.EndsWith("與前期相比"));
+        foreach (var label in new[] { "高風險日", "受影響主機" })
+            Assert.Equal($"不能比較：{reason}", basis[$"{label}（前期）"]);
+    }
+
+    /// <summary>日誌整段沒收到、只有 PRTG 告警時，一直都在的日誌問題不能說成新的</summary>
+    [Fact]
+    public void 前期只有PRTG主機日時不標本期新出現()
+    {
+        var host = AddHost("HOST-A");
+        var rule = KnownIssueSeed.CreateRules().Single(r => r.Id == "builtin-prtg-down-availability");
+        LogIssueSignature Down(DateTime day) => PrtgFindingMapper.ToSignature(new PrtgFinding(10, 2001, "down", "Ping down", 90, rule), day);
+        Rec(host, D0, "高", Issue("disk", 1));
+        for (var i = 10; i < 20; i++)
+            Assert.True(_recordStore.AppendPrtgOnlyIfAbsent(host.HostId, host.HostName, D0.AddDays(i), [Down(D0.AddDays(i))], aiConfigured: false));
+        Rec(host, D0.AddDays(20), "高", Issue("disk", 1), Down(D0.AddDays(20)));
+
+        var summary = MakeRig().Summary.GetSummary(D0.AddDays(20), D0.AddDays(29), "all", "previous");
+        var brief = AskReports($"from={F(D0.AddDays(20))}&to={F(D0.AddDays(29))}&handlingScope=all&compare=previous");
+
+        Assert.Contains(summary.IssueRanking, i => !i.IsNew);   // 前提：PRTG 問題前期也在
+        Assert.False(summary.PreviousIssuesComparable);
+        Assert.DoesNotContain("本期新出現", brief.UserPrompt);
+    }
+
     [Fact]
     public void 問報表_隱藏的風險等級要說明0不代表沒有發生()
     {
@@ -861,6 +954,20 @@ public class ReportAnalyticsTests : IDisposable
         _visibleSettings.VisibleDayRiskLevels = new HashSet<string> { "中", "低" };
 
         Assert.Contains("系統設定不顯示高風險日", AskReports($"from={F(D0)}&to={F(PeriodTo)}").UserPrompt);
+    }
+
+    [Fact]
+    public void 問報表_備料的結論與畫面的回應逐字相同()
+    {
+        Rec(AddHost("HOST-A"), D0.AddDays(10), "高");
+
+        var verdict = MakeRig().Summary.GetSummary(D0.AddDays(10), D0.AddDays(19), "all", "previous").Verdict;
+        var prompt = AskReports($"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}&handlingScope=all&compare=previous").UserPrompt;
+
+        Assert.Contains("畫面上的結論：" + string.Concat(verdict.Lead.Select(p => p.Text)), prompt);
+        Assert.NotEmpty(verdict.DataNotes);
+        Assert.Contains(string.Join("；", verdict.DataNotes), prompt);
+        Assert.Contains("「沒收到」與「不完整」", prompt);
     }
 
     private static string F(DateTime date) => date.ToString("yyyy-MM-dd");

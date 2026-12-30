@@ -119,7 +119,8 @@ public class PrtgHostMappingAdminController : ControllerBase
         var needle = q?.Trim() ?? "";
         if (needle.Length < 2)
             throw DomainException.Validation("請輸入至少 2 個字（裝置名稱或 IP）。");
-        var matches = _backend.PrtgStore().GetAllDevices()
+        var devices = _backend.PrtgStore().GetAllDevices();
+        var matches = devices
             .Where(d => (d.Name ?? "").Contains(needle, StringComparison.OrdinalIgnoreCase) ||
                         (d.Ip ?? "").Contains(needle, StringComparison.OrdinalIgnoreCase))
             // IP 完全相同的排最前：使用者照主機 IP 搜尋時，那一台一定看得到
@@ -127,11 +128,21 @@ public class PrtgHostMappingAdminController : ControllerBase
             .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .Take(DeviceSearchLimit + 1)
             .ToList();
+        var assignments = CurrentAssignments(devices);
         return ApiResponse<PrtgDeviceSearchResultDto>.Ok(new PrtgDeviceSearchResultDto
         {
             HasMore = matches.Count > DeviceSearchLimit,
+            NameMatched = assignments.NameMatched(),
             Items = matches.Take(DeviceSearchLimit)
-                .Select(d => new PrtgDeviceSearchItemDto { Objid = d.Objid, Name = d.Name, GroupPath = d.GroupPath, Ip = d.Ip })
+                .Select(d => new PrtgDeviceSearchItemDto
+                {
+                    Objid = d.Objid,
+                    Name = d.Name,
+                    GroupPath = d.GroupPath,
+                    Ip = d.Ip,
+                    Current = assignments.Of(d.Objid),
+                    SameIp = assignments.SameIp(d.Objid)
+                })
                 .ToList()
         });
     }
@@ -150,8 +161,21 @@ public class PrtgHostMappingAdminController : ControllerBase
             throw DomainException.Validation("status 僅支援 conflict 查詢；未對應的主機請改用 prtg-unmapped-hosts。");
 
         var (normPage, normPageSize) = Paging.Normalize(page, pageSize);
-        return ApiResponse<PrtgHostMapPageDto>.Ok(_conflictQuery.GetConflictPage(normPage, normPageSize));
+        var result = _conflictQuery.GetConflictPage(normPage, normPageSize);
+        // 裝置清單沿用衝突清單自己的跨請求快取：翻頁不重讀裝置全表
+        var assignments = CurrentAssignments(_conflictQuery.DeviceIndex().All);
+        foreach (var item in result.Items)
+        {
+            item.Current = assignments.Mapped(item.DeviceObjid);
+            var mapped = assignments.SameIp(item.DeviceObjid);
+            if (mapped.Count > 0) item.SameIp = mapped;
+        }
+        result.NameMatched = assignments.NameMatched();
+        return ApiResponse<PrtgHostMapPageDto>.Ok(result);
     }
+
+    private PrtgCurrentAssignments CurrentAssignments(IReadOnlyCollection<PrtgDeviceRow>? devices = null) =>
+        new(_backend.PrtgStore(), _hosts, _addressResolver, devices);
 
     // ── PRTG 人工主機對應（PRTG 第 2 輪任務E-1）──────────────────────────────────
 
@@ -247,6 +271,8 @@ public class PrtgHostMappingAdminController : ControllerBase
             CreatedBy = createdBy,
             CreatedAt = DateTime.Now
         };
+        // 稽核要記原主機，寫入之後就查不到了
+        var previous = CurrentAssignments().Of(request.DeviceObjid);
         SavePrtgScope(() => { store.UpsertManualMap(row, RequireScopeRevision(request.ExpectedScopeRevision)); return 0; });
 
         _audit.Record(
@@ -259,7 +285,9 @@ public class PrtgHostMappingAdminController : ControllerBase
                 request.DeviceObjid,
                 request.HostId,
                 host.HostName,
-                request.Note
+                request.Note,
+                PreviousHostId = previous.HostId,
+                PreviousHostName = previous.HostName
             });
 
         var remapWarning = _mapRefresher.TryRefreshToday();
@@ -324,6 +352,8 @@ public class PrtgHostMappingAdminController : ControllerBase
         var notProcessedIds = new List<long>();
         string? failureMessage = null;
         var auditFailures = 0;
+        var assignments = CurrentAssignments(allDevices);
+        var previousById = request.DeviceObjids.ToDictionary(id => id, assignments.Of);
 
         for (int i = 0; i < request.DeviceObjids.Count; i++)
         {
@@ -365,7 +395,9 @@ public class PrtgHostMappingAdminController : ControllerBase
                         DeviceObjid = deviceObjid,
                         request.HostId,
                         host.HostName,
-                        request.Note
+                        request.Note,
+                        PreviousHostId = previousById[deviceObjid].HostId,
+                        PreviousHostName = previousById[deviceObjid].HostName
                     });
 
             }
@@ -399,6 +431,8 @@ public class PrtgHostMappingAdminController : ControllerBase
     public ApiResponse<PrtgDeleteResultDto> DeletePrtgManualMap(long deviceObjid, [FromQuery] long? expectedScopeRevision = null)
     {
         var store = _backend.PrtgStore();
+        var previousHostId = store.GetManualMaps().FirstOrDefault(m => m.DeviceObjid == deviceObjid)?.HostId;
+        var previousHostName = previousHostId is { } hostId ? _hosts.Get(hostId)?.HostName : null;
         var deleted = SavePrtgScope(() => store.DeleteManualMap(deviceObjid, RequireScopeRevision(expectedScopeRevision)));
 
         _audit.Record(
@@ -406,7 +440,7 @@ public class PrtgHostMappingAdminController : ControllerBase
             summary: $"刪除 PRTG device {deviceObjid} 的人工主機對應",
             targetKind: "prtg_manual_map",
             targetId: deviceObjid.ToString(),
-            detail: new { DeviceObjid = deviceObjid, Deleted = deleted });
+            detail: new { DeviceObjid = deviceObjid, Deleted = deleted, PreviousHostId = previousHostId, PreviousHostName = previousHostName });
 
         var remapWarning = _mapRefresher.TryRefreshToday();
 

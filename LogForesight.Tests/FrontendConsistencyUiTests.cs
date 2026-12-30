@@ -30,6 +30,21 @@ public class FrontendConsistencyUiTests
         return Path.Combine(segments.ToArray());
     }
 
+    /// <summary>建立抑制的舊筆比對與 409 處理只有一份：其他模組直接送出就會漏掉。</summary>
+    [Fact]
+    public void 建立抑制的請求只從一個模組送出()
+    {
+        var offenders = Directory.GetFiles(JsDir(), "*.js", SearchOption.AllDirectories)
+            .Where(path => Path.GetFileName(path) != "suppression-post.js")
+            .Where(path => System.Text.RegularExpressions.Regex.IsMatch(
+                File.ReadAllText(path), @"api\.post\(\s*[`'""][^`'""]*suppressions"))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Assert.Empty(offenders);
+        Assert.Contains("api.post(path, body", File.ReadAllText(JsDir("core", "suppression-post.js")));
+    }
+
     [Fact]
     public void 下拉選項明確指定前景與背景色_避免Chrome選項文字空白()
     {

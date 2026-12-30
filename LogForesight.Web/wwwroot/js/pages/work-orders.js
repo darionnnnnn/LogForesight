@@ -16,6 +16,7 @@ import {
     renderPagination,
     renderLoading,
     renderEmpty,
+    renderError,
     bindTabs,
     button,
     linkButton,
@@ -199,7 +200,7 @@ function setupMoreFilters() {
     if (!more) return;
     const boxes = [activeResumedCheckbox, activeHandlerInactiveCheckbox, activeUnreadOnlyCheckbox].filter(Boolean);
     const { button, refresh } = filterDisclosure(more, () => boxes.filter(box => box.checked).length);
-    more.before(button);
+    document.getElementById('wo-filter-row').append(button);
     boxes.forEach(box => box.addEventListener('change', refresh));
 }
 
@@ -253,7 +254,7 @@ const selection = createPageSelection({
     isSelectable: item => !item.closedAt,
     getPageItems: () => activeItems,
     labels: { row: '選取這張交辦單', all: '全選本頁進行中的交辦單' },
-    bar: { barId: 'wo-bulk-bar', countId: 'wo-bulk-count', unit: '張' },
+    bar: { barId: 'wo-bulk-bar', countId: 'wo-bulk-count', unit: '張', idleId: 'wo-bulk-idle' },
     onSelectAll: () => renderActiveRows(),
     onChange: () => updateBulkBar()
 });
@@ -264,9 +265,15 @@ const bulkPanel = createBulkReassignPanel({
     onApplied: () => {
         selection.clear();
         loadedTabs.delete('load');
-        guardLoad(activeListContainer, loadActive);
+        remindersReady = loadReminders();
+        guardLoad([activeListContainer, activePagerContainer], loadActive);
     }
 });
+
+/** 選取列那一格只給有改派權限的人：其他人沒有勾選框，不必看到「可以一次改派」 */
+function syncBulkSlot() {
+    document.getElementById('wo-bulk-slot')?.classList.toggle('d-none', !canAssign);
+}
 
 /** 勾選列上的動作：「改派給…」（超過上限停用並說明）與「清除選取」 */
 function updateBulkBar() {
@@ -314,7 +321,7 @@ function applyHandlerFilter(userId, { name, autoSelect = false } = {}) {
     pendingAutoSelect = autoSelect;
     loadedTabs.add('active'); // 避免頁籤切換回呼再重查一次；下面明確載入
     showTab('wo-tabs', 'active');
-    guardLoad(activeListContainer, loadActive);
+    guardLoad([activeListContainer, activePagerContainer], loadActive);
 }
 
 /** 清單載入後的「預先全選」：只在全部放得進本頁、且不超過批次上限時做，否則交給使用者用表頭全選或調整每頁筆數 */
@@ -356,7 +363,7 @@ const activeGuard = createSeqGuard();
 
 async function loadActive() {
     const seq = activeGuard.next();
-    renderLoading(activeListContainer, 5);
+    renderLoading(activeListContainer, 5, { refresh: true });
 
     const status = activeStatusSelect.value;
     applyDefaultSort();
@@ -411,6 +418,7 @@ function exceptionalStateBadges(r) {
 
 function renderActiveTable(data) {
     activeItems = data.items || [];
+    syncBulkSlot();
     consumeAutoSelect(data);
     selection.renderBar();
     renderActiveRows(data);
@@ -580,12 +588,12 @@ function renderActiveRows(data = lastActiveData) {
         pageSize: data.pageSize,
         onPage: newPage => {
             activePage = newPage;
-            guardLoad(activeListContainer, loadActive);
+            guardLoad([activeListContainer, activePagerContainer], loadActive);
         },
         onPageSize: newSize => {
             savePageSize('work-orders', newSize);
             activePage = 1;
-            guardLoad(activeListContainer, loadActive);
+            guardLoad([activeListContainer, activePagerContainer], loadActive);
         }
     });
 }
@@ -795,9 +803,16 @@ async function loadGaps() {
         renderEmpty(gapsContainer, RANGE_BLOCKED);
         return;
     }
-    renderLoading(gapsContainer, 5);
+    renderLoading(gapsContainer, 5, { refresh: true });
+    for (const state of Object.values(gapSections)) state.outdated = true;   // 舊清單留在畫面上，但馬上會被換掉
 
-    const data = await fetchSectionPage('dispatchable');
+    let data;
+    try {
+        data = await fetchSectionPage('dispatchable');
+    } catch (error) {
+        if (gapsGuard.isCurrent(seq)) gapsNoteEl.textContent = '';   // 清單換成失敗說明，上一次的筆數不留著
+        throw error;
+    }
     if (!gapsGuard.isCurrent(seq)) return;
 
     if (data.from) gapsFromInput.value = formatDate(data.from);
@@ -814,7 +829,7 @@ async function loadGaps() {
 
     gapsMeta = data;
     gapsCanAssign = hasCapability(currentUser, 'Assign');
-    gapsNoteEl.textContent = `期間 ${formatDate(data.from)} ~ ${formatDate(data.to)}，共 ${formatNumber(data.total)} 個問題待派`;
+    gapsNoteEl.textContent = `期間 ${formatDate(data.from)} ~ ${formatDate(data.to)}`;
     gapsContainer.replaceChildren();
     for (const name of Object.keys(SECTION_META)) {
         const { section, state } = buildGapSection(name, data);
@@ -846,10 +861,10 @@ function gapLandingTarget(search) {
     return urlParamChoice(search, 'section', Object.keys(SECTION_META));
 }
 
-/** 有待處理的落點且待派段已建好時做一次，做完清掉（只生效一次） */
+/** 有待處理的落點且待派段已建好時做一次，做完清掉（只生效一次）；重查途中先留著，等新的段建好 */
 function consumeGapLanding() {
-    const target = pendingGapLanding;
-    if (!target || !gapSections[target]?.section?.isConnected) return;
+    const target = pendingGapLanding, state = gapSections[target];
+    if (!state?.section.isConnected || state.outdated) return;
     pendingGapLanding = null;
     landOnGapSection(target);
 }
@@ -926,14 +941,13 @@ async function loadGapSectionRows(state) {
     if (showRangeProblem(gapsFromInput, gapsToInput)) return;
     const seq = state.guard.next();
     state.rowsHost ??= document.createElement('div');
-    renderLoading(state.rowsHost, 3);
+    renderLoading(state.rowsHost, 3, { refresh: true });
     if (!state.rowsHost.isConnected) state.body.appendChild(state.rowsHost);
     let data;
     try {
         data = await fetchSectionPage(state.name);
     } catch {
-        // 錯誤訊息已由 api.js 顯示 toast
-        state.rowsHost.replaceChildren();
+        if (state.guard.isCurrent(seq)) renderError(state.rowsHost, { onRetry: () => loadGapSectionRows(state) });
         return;
     }
     if (!state.guard.isCurrent(seq)) return;
@@ -1065,8 +1079,9 @@ async function grantHostGroup(group, pool, grantButton) {
         await api.put(`/api/admin/access/${pool.userGroupId}`, { grant: [group.groupId], revoke: [] });
         toast(`已把「${group.groupName}」授權給「${pool.groupName}」`, 'success');
         loadedTabs.delete('load');
+        remindersReady = loadReminders();
         // 授權後三段統計與原因分組都變了：整頁重算，維持各段展開狀態
-        await loadGaps();
+        await guardLoad(gapsContainer, loadGaps);
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
     } finally {
@@ -1125,11 +1140,12 @@ function renderGapSectionRows(state, data) {
 /** 可派段換頁：只重載這一段（不動另兩段與統計） */
 async function reloadDispatchable(state) {
     const seq = state.guard.next();
-    renderLoading(state.rowsHost, 3);
+    renderLoading(state.rowsHost, 3, { refresh: true });
     let data;
     try {
         data = await fetchSectionPage('dispatchable');
     } catch {
+        if (state.guard.isCurrent(seq)) renderError(state.rowsHost, { onRetry: () => reloadDispatchable(state) });
         return;
     }
     if (!state.guard.isCurrent(seq)) return;
@@ -1243,14 +1259,26 @@ function dispatchPreviewText(preview, scope) {
     return lines.join('\n');
 }
 
-/** 派工結果的提示文字（成功、部分失敗與零成員三種）；回傳 { message, kind } */
-function dispatchResultNote(res) {
+/**
+ * 派工結果的提示文字（成功、部分失敗與零成員三種）；回傳 { message, kind }。
+ * 數量用逐人明細加總、單位同確認框：assignedMembers 是成員數，同一台主機有兩顆感測器就會比確認框多。
+ */
+function dispatchResultNote(res, scope) {
     if (res.nothingToDispatch) return { message: res.message || '沒有需要派的項目（可能剛由其他人派出）', kind: 'info' };
-    let msg = `已建立 ${res.createdOrders} 張、併入 ${res.mergedOrders} 張，共 ${res.assignedMembers} 件`;
+    const hosts = (res.perHandler ?? []).reduce((sum, p) => sum + p.hosts, 0);
+    let msg = `已建立 ${formatNumber(res.createdOrders)} 張、併入 ${formatNumber(res.mergedOrders)} 張，共 ${formatNumber(hosts)} ${scope ? '台' : '件'}`;
     if (res.daySyncPendingCases > 0) msg += '，逐日同步在背景完成';
     const failed = res.failedGroups ?? [];
     if (failed.length > 0) return { message: `${msg}，${failed.length} 組失敗`, kind: 'warning' };
     return { message: msg, kind: 'success' };
+}
+
+/** 有人派了單：待派三段與上方提醒重讀，進行中清單與負載看板下次切過去時重讀 */
+function reloadAfterDispatch() {
+    loadedTabs.delete('active');
+    loadedTabs.delete('load');
+    remindersReady = loadReminders();
+    return guardLoad(gapsContainer, loadGaps);
 }
 
 /** scope 為 null＝整頁立即派工；{ source, eventId, label }＝只派這個問題 */
@@ -1275,7 +1303,7 @@ async function runDispatch(scope) {
 
     if (preview.nothingToDispatch) {
         toast(preview.message || '沒有需要派的項目（可能剛由其他人派出）', 'info');
-        await loadGaps();
+        await reloadAfterDispatch();   // 多半是別人剛派完
         return;
     }
 
@@ -1290,11 +1318,9 @@ async function runDispatch(scope) {
     const restoreRun = busyTarget ? withBusy(busyTarget, '派工中…') : () => {};
     try {
         const res = await api.post('/api/work-orders/auto-dispatch', body);
-        const note = dispatchResultNote(res);
+        const note = dispatchResultNote(res, scope);
         toast(note.message, note.kind);
-        loadedTabs.delete('active');
-        loadedTabs.delete('load');
-        await loadGaps();
+        await reloadAfterDispatch();
     } catch {
         // 錯誤訊息已由 api.js 顯示 toast
     } finally {
@@ -1335,28 +1361,34 @@ function setupDismissedToggle() {
             dismissedOpen = open;
             if (open && !dismissedLoaded) {
                 dismissedPage = 1;
-                guardLoad(dismissedContainer, loadDismissed);
+                guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
             }
         }
     });
     dismissedToggleSlot.replaceChildren(dismissedToggleBtn);
 }
 
+/** 「不再自動派工」的請求序號：連按頁碼時，慢回來的舊頁不可蓋掉新頁 */
+const dismissedGuard = createSeqGuard();
+
 async function loadDismissed() {
+    const seq = dismissedGuard.next();
     dismissedLoaded = true;
-    renderLoading(dismissedContainer, 3);
+    renderLoading(dismissedContainer, 3, { refresh: true });
     let data = await api.get(`/api/work-orders/dismissed?page=${dismissedPage}`);
+    if (!dismissedGuard.isCurrent(seq)) return;
     // 恢復後最後一頁清空：退回新的最後一頁
     if ((data.groups || []).length === 0 && data.total > 0 && dismissedPage > 1) {
         dismissedPage = Math.ceil(data.total / (data.pageSize || 1));
         data = await api.get(`/api/work-orders/dismissed?page=${dismissedPage}`);
+        if (!dismissedGuard.isCurrent(seq)) return;
     }
     renderDismissed(data, hasCapability(currentUser, 'Assign'));
 }
 
 /** 就地重載這一區 */
 async function reloadDismissed() {
-    await guardLoad(dismissedContainer, loadDismissed);
+    await guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
 }
 
 function renderDismissed(data, canRestore) {
@@ -1454,7 +1486,7 @@ function renderDismissed(data, canRestore) {
         totalPages: Math.ceil(data.total / (data.pageSize || 1)),
         onPage: newPage => {
             dismissedPage = newPage;
-            guardLoad(dismissedContainer, loadDismissed);
+            guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
         }
     });
 }
@@ -1697,26 +1729,30 @@ function renderReminders(data) {
     // 每類一行（說明＋連結）；有明細就多一顆預設收合的揭露鈕，明細只列前幾筆（筆數是全部）
     const addRow = (text, linkText, href, detailLabel, detailItems, total) => {
         const item = document.createElement('li');
-        item.className = 'd-flex flex-wrap align-items-center gap-2 mb-1 lf-list-row';
+        item.className = 'mb-1 lf-list-row';
+        // 展開區塊要放在一般區塊裡：排成一列的內容自成一層，清單放在它下面
+        const line = document.createElement('div');
+        line.className = 'd-flex flex-wrap align-items-center gap-2 lf-list-row';
+        item.appendChild(line);
         const label = document.createElement('span');
         label.textContent = text;
-        item.appendChild(label);
-        item.appendChild(linkButton(linkText, href));
+        line.appendChild(label);
+        line.appendChild(linkButton(linkText, href));
         if (detailItems && detailItems.length > 0) {
             const detail = document.createElement('ul');
-            detail.className = 'list-unstyled w-100 mb-1 ms-3';
+            detail.className = 'list-unstyled mt-2 mb-1 ms-3';
             for (const entry of detailItems) {
-                const line = document.createElement('li');
-                line.className = 'd-flex flex-wrap align-items-center gap-2';
-                for (const node of entry) line.appendChild(node);
-                detail.appendChild(line);
+                const entryLine = document.createElement('li');
+                entryLine.className = 'd-flex flex-wrap align-items-center gap-2';
+                for (const node of entry) entryLine.appendChild(node);
+                detail.appendChild(entryLine);
             }
             if (total > detailItems.length) {
                 const more = document.createElement('li');
                 more.textContent = `只列前 ${formatNumber(detailItems.length)} 筆，共 ${formatNumber(total)} 筆`;
                 detail.appendChild(more);
             }
-            item.appendChild(disclosure(detailLabel, detail));
+            line.appendChild(disclosure(detailLabel, detail));
             item.appendChild(detail);
         }
         list.appendChild(item);
@@ -1786,7 +1822,7 @@ async function loadReminders() {
 
 function loadTab(tabName) {
     if (tabName === 'active') {
-        guardLoad(activeListContainer, loadActive);
+        guardLoad([activeListContainer, activePagerContainer], loadActive);
     } else if (tabName === 'load') {
         guardLoad(loadContainer, loadLoadBoard);
     } else if (tabName === 'gaps') {
@@ -1797,7 +1833,7 @@ function loadTab(tabName) {
         dismissedPagerContainer.replaceChildren();
         loadDismissedCount();
         // 清單先前已展開：維持展開並重新載入；收合時只更新計數
-        if (dismissedOpen) guardLoad(dismissedContainer, loadDismissed);
+        if (dismissedOpen) guardLoad([dismissedContainer, dismissedCountEl, dismissedPagerContainer], loadDismissed);
     } else if (tabName === 'muted') {
         guardLoad(mutedContainer, loadMuted);
     }
@@ -1817,7 +1853,7 @@ const onActiveFilterChange = () => {
     selection.clear();   // 篩選變了，先前勾的單不一定還在這份清單裡
     bulkPanel.close();
     if (bulkHintEl) bulkHintEl.textContent = '';
-    guardLoad(activeListContainer, loadActive);
+    guardLoad([activeListContainer, activePagerContainer], loadActive);
 };
 activeStatusSelect.addEventListener('change', onActiveFilterChange);
 activeSortSelect.addEventListener('change', () => { sortChosen = true; });
@@ -1839,7 +1875,7 @@ window.addEventListener('lf:badges', event => {
     lastUnreadCount = unread;
     if (previous === undefined || previous === unread) return;
     const activeTab = tabsEl?.querySelector('[data-tab].active')?.dataset.tab;
-    if (activeTab === 'active') guardLoad(activeListContainer, loadActive);
+    if (activeTab === 'active') guardLoad([activeListContainer, activePagerContainer], loadActive);
     else loadedTabs.delete('active'); // 切回進行中時重查
 });
 

@@ -7,23 +7,17 @@
  * 每次進頁面都從同一個預設開始，避免「上次展開、這次忘了」造成左欄寬度忽大忽小。
  * 預設：視窗 >= 1600px 時展開（寬螢幕把多的寬度用在並排，不是拉長左欄行寬），其餘收合；
  * 使用者在本頁按過收合／展開之後就照使用者的。
- * 視窗 < lg 時 CSS 讓兩欄上下堆疊、側軌不顯示、右欄內容一律展開（見 layout.css）。
+ * 內容區放不下兩欄時 CSS 讓兩欄上下堆疊、側軌不顯示、右欄內容一律展開（見 layout.css）。
  */
 
-import { fadeIn, scrollToElement } from './motion.js';
+import { fadeIn, scrollToElement, transitionsDone, userHasActed } from './motion.js';
 
 const OPEN_CLASS = 'lf-detail-layout--side-open';
-
-/** 側軌模式的斷點（>= lg）。與 layout.css 的 `@media (min-width: 992px)` 側軌規則是同一個值，兩處要一起改。 */
-const RAIL_MEDIA_QUERY = '(min-width: 992px)';
+/** 欄寬過程進行中 */
+const MOVING_CLASS = 'lf-side-moving';
 
 /** 預設展開的寬度（設計系統中斷點 1600，docs/DESIGN-SYSTEM.md §8.4） */
 const WIDE_MEDIA_QUERY = '(min-width: 1600px)';
-
-/** 目前視窗是否在側軌模式（寬螢幕）；< lg 時右欄堆疊在下、內容一律展開，側軌不顯示。 */
-function isRailMode() {
-    try { return !!window.matchMedia?.(RAIL_MEDIA_QUERY).matches; } catch { return false; }
-}
 
 function isWideMode() {
     try { return !!window.matchMedia?.(WIDE_MEDIA_QUERY).matches; } catch { return false; }
@@ -41,6 +35,10 @@ export function createSideRail({ layout, side, items, collapseHost = null }) {
     let open = false;
     let userChoice = false;
     let lastTrigger = null;
+    let moveTurn = 0;
+
+    /** 現在是不是兩欄：寬度判準只寫在樣式表（container query 設 --lf-side-mode），這裡讀它，不另寫一份寬度 */
+    const isRailMode = () => globalThis.getComputedStyle?.(layout).getPropertyValue('--lf-side-mode').trim() === 'rail';
 
     const nav = document.createElement('nav');
     nav.className = 'lf-side-rail lf-no-print';
@@ -92,10 +90,28 @@ export function createSideRail({ layout, side, items, collapseHost = null }) {
 
     function setOpen(value) {
         open = value;
-        if (value) layout.classList.add(OPEN_CLASS);
-        else layout.classList.remove(OPEN_CLASS);
+        const apply = () => {
+            if (value) layout.classList.add(OPEN_CLASS);
+            else layout.classList.remove(OPEN_CLASS);
+        };
+        if (userHasActed() && layout.classList.contains(OPEN_CLASS) !== value && isRailMode()) moveColumns(value, apply);
+        else apply();
         for (const { button } of buttons.values()) button.setAttribute('aria-expanded', String(value));
         collapseButton.setAttribute('aria-expanded', String(value));
+    }
+
+    /** 欄寬平順變化；內容先固定成展開後的寬度，途中才不會逐字換行 */
+    function moveColumns(value, apply) {
+        const turn = ++moveTurn;
+        layout.classList.add(OPEN_CLASS);
+        layout.classList.remove(MOVING_CLASS);
+        layout.style.setProperty('--lf-side-width', `${side.getBoundingClientRect().width}px`);
+        if (value) layout.classList.remove(OPEN_CLASS);
+        void layout.offsetWidth;
+        layout.classList.add(MOVING_CLASS);
+        void layout.offsetWidth;
+        apply();
+        transitionsDone(layout).then(() => { if (turn === moveTurn) layout.classList.remove(MOVING_CLASS); });
     }
 
     function expand(key, { focus = true, scroll = true } = {}) {
@@ -140,6 +156,7 @@ export function createSideRail({ layout, side, items, collapseHost = null }) {
         isExpanded: () => open,
         setSummary,
         hasUserChoice: () => userChoice,
-        isRailMode
+        isRailMode,
+        isMoving: () => layout.classList.contains(MOVING_CLASS)
     };
 }

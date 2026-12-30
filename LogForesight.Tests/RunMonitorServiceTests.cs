@@ -1152,6 +1152,116 @@ public class RunMonitorServiceTests : IDisposable
         Assert.Equal("success", row.Status);
     }
 
+    // ── 加入前的日子不算「未執行」 ────────────────────────────────────
+
+    private RunDaySummaryDto Summary(RunMonitorService service, DateTime dataDate) =>
+        service.GetDaySummaries(10, 1, 10).Single(s => s.Date == dataDate.ToString("yyyy-MM-dd"));
+
+    [Theory]
+    [InlineData("netiq")]
+    [InlineData("local")]
+    public void 加入日之前不列入_當天與之後照算_沒有加入日的照算(string source)
+    {
+        var joined = DateTime.Today.AddDays(-3);
+        _hosts.Upsert(new WebHost { HostName = "NEW", Source = source, CreatedAt = joined.AddHours(15) });
+        _hosts.Upsert(new WebHost { HostName = "OLD", Source = source });
+
+        var before = Summary(Create(), joined.AddDays(-1));
+        Assert.Equal((1, 1), (before.TotalHosts, before.NotRunCount));
+        Assert.Equal(new[] { "OLD" }, before.RerunHostNames);
+        Assert.Equal("OLD", Assert.Single(Create().AllDayRows(joined.AddDays(-1))).HostName);
+
+        var onDay = Summary(Create(), joined);
+        Assert.Equal((2, 2), (onDay.TotalHosts, onDay.NotRunCount));
+        Assert.Equal(new[] { "NEW", "OLD" }, onDay.RerunHostNames);
+        Assert.Equal(2, Create().AllDayRows(joined).Count);
+        Assert.Equal(2, Summary(Create(), joined.AddDays(1)).TotalHosts);
+    }
+
+    /// <summary>
+    /// 「補跑這些主機」只帶得動目前會被查詢的 NetIQ 主機（與 run-preview 同一份清單）：
+    /// 帶進一台沒歸屬 Sentinel 的，整批都會被擋下，其餘能補跑的也跟著不能用。
+    /// </summary>
+    [Fact]
+    public void 補跑名單只列目前會被查詢的主機_台數與結論照同一份()
+    {
+        var sentinels = new FakeSentinelStore();
+        var active = sentinels.Upsert(new Sentinel { Name = "S1", Active = true }).SentinelId;
+        var paused = sentinels.Upsert(new Sentinel { Name = "S2", Active = false }).SentinelId;
+        RunMonitorService WithSentinels() => new(Runs(), _hosts, Records(), new FakeUserStore(), Options(), _displayNames, sentinels: sentinels);
+        var day = DateTime.Today.AddDays(-2);
+
+        _hosts.Upsert(new WebHost { HostName = "UNASSIGNED", Source = "netiq", IpAddress = "10.0.0.2" });
+        _hosts.Upsert(new WebHost { HostName = "PAUSED", Source = "netiq", IpAddress = "10.0.0.3", SentinelId = paused });
+        _hosts.Upsert(new WebHost { HostName = "LOCAL", Source = "local" });
+        var none = Summary(WithSentinels(), day);
+        Assert.Equal((3, 0, false), (none.NotRunCount, none.RerunHostCount, none.CanRerun));
+        Assert.DoesNotContain("可補跑", none.Conclusion);
+
+        _hosts.Upsert(new WebHost { HostName = "POLLED", Source = "netiq", IpAddress = "10.0.0.1", SentinelId = active });
+        var some = Summary(WithSentinels(), day);
+        Assert.Equal((4, 1), (some.NotRunCount, some.RerunHostCount));
+        Assert.Equal(new[] { "POLLED" }, some.RerunHostNames);
+        Assert.EndsWith("4 台未執行，其中 1 台可補跑", some.Conclusion);
+    }
+
+    [Theory]
+    [InlineData("record")]
+    [InlineData("receipt")]
+    [InlineData("unreadable-receipts")]
+    public void 加入前的日子有回補紀錄或取數回執_或回執讀不到_照算(string kind)
+    {
+        var joined = DateTime.Today.AddDays(-2);
+        var host = _hosts.Upsert(new WebHost { HostName = "NEW", Source = "netiq", CreatedAt = joined });
+        var earlier = joined.AddDays(-2);
+        if (kind == "record") Records().Append(Rec(host.HostId, host.HostName, earlier));
+        else NetiqSourceAttempt.RecordBatch(_attemptBackend, new[] { host.HostId }, earlier, 9001, "failed");
+        if (kind == "unreadable-receipts")
+        {
+            // 超過回執行長上限的一列：整段回執讀取判為損壞
+            using var ctx = _attemptBackend.CreateContext();
+            ctx.LogLines.Add(new LogForesight.Core.Persistence.Sql.LogLineRow
+            {
+                LogKey = NetiqSourceAttempt.LogKey(earlier, host.HostId), Line = new string('x', 4097), CreatedAt = DateTime.Now
+            });
+            ctx.SaveChanges();
+        }
+        var service = new RunMonitorService(Runs(), _hosts, Records(), new FakeUserStore(), Options(), _displayNames,
+            backend: kind == "record" ? null : _attemptBackend);
+
+        Assert.Single(service.AllDayRows(earlier));
+        Assert.Equal(1, Summary(service, earlier).TotalHosts);
+    }
+
+    [Fact]
+    public void 加入前的日子只有PRTG紀錄_不算()
+    {
+        var joined = DateTime.Today.AddDays(-2);
+        var host = _hosts.Upsert(new WebHost { HostName = "NEW", Source = "netiq", CreatedAt = joined });
+        var earlier = joined.AddDays(-2);
+        var record = Rec(host.HostId, host.HostName, earlier);
+        record.LogSource = AnalysisLogSource.Prtg;
+        Records().Append(record);
+
+        Assert.Empty(Create().AllDayRows(earlier));
+        Assert.Equal(0, Summary(Create(), earlier).TotalHosts);
+    }
+
+    [Fact]
+    public void 加入前的日子有執行紀錄_照算()
+    {
+        var joined = DateTime.Today.AddDays(-2);
+        _hosts.Upsert(new WebHost { HostName = "SITE", Source = "local", CreatedAt = joined });
+        var dataDate = joined.AddDays(-3);
+        var at = dataDate.AddDays(1).AddHours(2);
+        var store = Runs();
+        var run = new BatchRun { HostName = "SITE", StartedAt = at, FinishedAt = at.AddMinutes(5), ExitCode = 1 };
+        run.RunId = store.StartRun(run);
+        store.FinishRun(run);
+
+        Assert.Equal("SITE", Assert.Single(Create().AllDayRows(dataDate)).HostName);
+    }
+
     // ── 本行程持有中的執行不判異常中斷 ────────────────────────────────
 
     private long StartOpenRun(string? jobType, string trigger, TimeSpan age)

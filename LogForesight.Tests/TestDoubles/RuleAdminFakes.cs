@@ -220,4 +220,12 @@ internal class FakeSuppressionStore : ISuppressionStore
     }
 
     public void SaveAll(List<RuleSuppression> suppressions) => _suppressions = suppressions.ToList();
+
+    public T Update<T>(Func<List<RuleSuppression>, T> mutate)
+    {
+        var all = _suppressions.ToList();
+        var result = mutate(all);
+        _suppressions = all;
+        return result;
+    }
 }

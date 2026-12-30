@@ -49,7 +49,7 @@ export function issueFocus(getIssues) {
                 if (items.length === 0) {
                     const empty = document.createElement('span');
                     empty.className = 'lf-text-meta';
-                    empty.textContent = '未指定，系統會依提問判斷';
+                    empty.textContent = '不指定也可以直接問';
                     bar.appendChild(empty);
                 }
                 pickButton = button('指定問題', { className: 'lf-focus-pick', disabled: locked, onClick: openPicker });

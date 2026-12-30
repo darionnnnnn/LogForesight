@@ -19,7 +19,7 @@ export function askWorkOrderChoice({ title, message }) {
         el.setAttribute('tabindex', '-1');
 
         const dialog = document.createElement('div');
-        dialog.className = 'modal-dialog modal-dialog-centered';
+        dialog.className = 'modal-dialog modal-dialog-centered lf-modal-confirm';
         const content = document.createElement('div');
         content.className = 'modal-content';
         const header = document.createElement('div');

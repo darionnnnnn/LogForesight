@@ -143,6 +143,36 @@ public class WebHost
         var normalized = value?.Trim().ToLowerInvariant();
         return normalized is TierCore or TierStandard or TierTest ? normalized : null;
     }
+
+    /// <summary>完整複本（清單另建）：store 回傳的是共用快照，不可原地修改</summary>
+    public WebHost Copy()
+    {
+        var copy = (WebHost)MemberwiseClone();
+        copy.GroupIds = new List<long>(GroupIds);
+        copy.OwnerUserIds = new List<long>(OwnerUserIds);
+        return copy;
+    }
+
+    /// <summary>
+    /// 把維護端寫得到的欄位套到既有列。LastReportAt、DisplayName 與 MergedInto 刻意不覆寫：
+    /// 前兩者是批次的職責（Web 不知道 Sentinel 回報了什麼名字），後者只能經 Merge/Unmerge 設定。
+    /// </summary>
+    public void CopyEditableFrom(WebHost source)
+    {
+        HostName = source.HostName;
+        IpAddress = source.IpAddress;
+        IpUpdatedAt = source.IpUpdatedAt;
+        SentinelId = source.SentinelId;
+        NetiqServer = source.NetiqServer;
+        RoleDesc = source.RoleDesc;
+        Source = source.Source;
+        Os = source.Os;
+        Tier = source.Tier;
+        Active = source.Active;
+        GroupIds = source.GroupIds;
+        OwnerUserIds = source.OwnerUserIds;
+        OrphanedFromSentinel = source.OrphanedFromSentinel;
+    }
 }
 
 /// <summary>主機群組（↔ lf_host_groups）。維度不限於部門，也可以是 DMZ、DB 伺服器等分類</summary>

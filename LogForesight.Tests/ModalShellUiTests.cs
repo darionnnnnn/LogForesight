@@ -19,6 +19,21 @@ public class ModalShellUiTests
 
     private static string Js(params string[] parts) => File.ReadAllText(Path.Combine(new[] { JsRoot() }.Concat(parts).ToArray()));
 
+    /// <summary>疊開視窗關閉後重新上焦點鎖用到 Bootstrap 的私有欄位 <c>_focustrap</c>，換版要先看過。</summary>
+    [Fact]
+    public void Bootstrap版本與焦點鎖欄位()
+    {
+        var dist = Path.GetFullPath(Path.Combine(JsRoot(), "..", "lib", "bootstrap", "dist", "js"));
+        var bundles = Directory.GetFiles(dist, "bootstrap.bundle*.js");
+        Assert.NotEmpty(bundles);
+        foreach (var file in bundles)
+        {
+            var text = File.ReadAllText(file);
+            Assert.Contains("Bootstrap v5.3.8", text);
+            Assert.Contains("_focustrap", text);
+        }
+    }
+
     [NodeTheory]
     [InlineData("actionsFollowCloseInGivenOrder")]
     [InlineData("withoutActionsOnlyClose")]
@@ -26,6 +41,7 @@ public class ModalShellUiTests
     [InlineData("stackedDialogTakesFocusOnceShown")]
     [InlineData("focusAlreadyInsideIsLeftAlone")]
     [InlineData("focusReturnsToTheFormAfterTheDialogCloses")]
+    [InlineData("stackedCloseRearmsLowerFocusTrap")]
     public void 彈窗頁尾行為(string caseName)
     {
         var scriptDir = Path.GetFullPath(Path.Combine(JsRoot(), "..", "..", "..", "LogForesight.Tests", "JsBehavior"));

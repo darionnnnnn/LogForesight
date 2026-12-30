@@ -53,6 +53,16 @@ const headCheck = table => table.find(n => n.tagName === 'INPUT');
 const change = (el, checked) => { el.checked = checked; el.dispatch('change'); };
 
 const cases = {
+    rowNameSkipsControlsThatActOnTheWholeSelection() {
+        const container = dom.newElement('div');
+        const make = (text, off) => { const b = dom.newElement('button'); b.textContent = text; if (off) { b.setAttribute('aria-label', '去處理已勾選的問題'); b.dataset.lfRowName = 'off'; } return b; };
+        renderTable(container, {
+            rows: [{ name: '甲' }, { name: '乙' }],
+            columns: [{ title: '', render: () => { const cell = dom.newElement('div'); cell.append(make('去處理', true), make('編輯')); return cell; } }, { title: '名稱', render: r => r.name }]
+        });
+        const names = container.querySelectorAll('button').map(b => b.getAttribute('aria-label'));
+        assert.deepEqual(names, ['去處理已勾選的問題', '編輯（甲）', '去處理已勾選的問題', '編輯（乙）']);
+    },
     statusTextFourKinds() {
         assert.equal(workOrderHostStatusText(host(1)), '未處理');
         assert.equal(workOrderHostStatusText(host(1, { existingHandlerName: '小明' })), '處理中（目前：小明）');
@@ -122,6 +132,26 @@ const cases = {
         const back = build(page1, state, () => { });
         assert.equal(checkOf(back, 2).checked, true);
         assert.equal(checkOf(back, 1).checked, false);
+    },
+    redrawWithoutHostsLeavesOnlyTheNotice() {
+        const state = { excludedHostIds: new Set(), reopenHostIds: new Set() };
+        const container = dom.newElement('div');
+        renderWorkOrderHostTable(container, [host(1), host(2)], state, () => { });
+        renderWorkOrderHostTable(container, [], state, () => { });
+        renderWorkOrderHostTable(container, [], state, () => { });
+        assert.equal(container.children.length, 1);
+        assert.equal(container.textContent, '沒有受影響的主機');
+    },
+    redrawKeepsFocusOnTheSameCheckbox() {
+        const state = { excludedHostIds: new Set(), reopenHostIds: new Set() };
+        const container = dom.newElement('div');
+        const hosts = [host(1), host(2)];
+        renderWorkOrderHostTable(container, hosts, state, () => { });
+        const before = checkOf(container, 2);
+        before.focus();
+        renderWorkOrderHostTable(container, hosts, state, () => { });
+        assert.notEqual(document.activeElement, before);
+        assert.equal(document.activeElement, checkOf(container, 2), '重新預覽重畫後焦點留在同一台');
     },
     checkboxHasLabelAndAriaLabel() {
         const table = build([host(1)], { excludedHostIds: new Set(), reopenHostIds: new Set() }, () => { });

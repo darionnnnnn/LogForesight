@@ -14,6 +14,9 @@ public sealed class HideTriageBehaviorTests
     }
 
     [NodeTheory]
+    [InlineData("hide-triage.behavior.mjs", "panelConflictAfterCloseSaysNotApplied")]
+    [InlineData("hide-triage.behavior.mjs", "panelMutePartialFailureAfterCloseStays")]
+    [InlineData("hide-triage.behavior.mjs", "panelSecondStepFailureAfterCloseStays")]
     [InlineData("hide-triage.behavior.mjs", "tableHasExactlyEighteenCells")]
     [InlineData("hide-triage.behavior.mjs", "everyAnswerCombinationMapsToEndpointAndParams")]
     [InlineData("hide-triage.behavior.mjs", "unavailableReasonsAreSpecific")]
@@ -28,6 +31,15 @@ public sealed class HideTriageBehaviorTests
     [InlineData("hide-triage.behavior.mjs", "hideSummaryCellTexts")]
     [InlineData("hide-triage.behavior.mjs", "shortcutAppearsOnlyForMaintainOnOpenOrder")]
     [InlineData("hide-triage.behavior.mjs", "recordsIssueActionRequiresMaintain")]
+    [InlineData("hide-triage.behavior.mjs", "panelShowsExistingSuppressionAndReplacesOnSecondPress")]
+    [InlineData("hide-triage.behavior.mjs", "panelChangedAnswerGoesBackToApply")]
+    [InlineData("hide-triage.behavior.mjs", "panelConflictAfterAnswerChangedSaysNotApplied")]
+    [InlineData("hide-triage.behavior.mjs", "panelFailedReplaceAfterAnswerChangedShowsApply")]
+    [InlineData("hide-triage.behavior.mjs", "panelShorterMuteSaysItEndsEarlier")]
+    [InlineData("hide-triage.behavior.mjs", "panelSameEndDateOnlySaysCurrentMute")]
+    [InlineData("hide-triage.behavior.mjs", "panelLongerMuteOnlySaysCurrentMute")]
+    [InlineData("hide-triage.behavior.mjs", "panelMuteNoteHidesForPermanentOrSingleHost")]
+    [InlineData("hide-triage.behavior.mjs", "panelMuteQueryFailureWarns")]
     public void 分流入口的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

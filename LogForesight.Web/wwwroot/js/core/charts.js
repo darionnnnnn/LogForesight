@@ -14,6 +14,7 @@ import { appUrl } from './paths.js';
 import { formatNumber } from './format.js';
 import { cssVar, linkButton } from './ui.js';
 import { FONT_SCALE_EVENT } from './reveal.js';
+import { prefersReducedMotion } from './motion.js';
 
 /** 8 類風險類型的固定色盤：同一類別在所有圖表中同色 */
 export function categoryColors() {
@@ -98,22 +99,32 @@ export function refreshFonts() {
 }
 if (typeof window !== 'undefined') window.addEventListener(FONT_SCALE_EVENT, refreshFonts);
 
-/** 列印版面的寬度與畫面不同，Chart.js 不會自己察覺：進入與離開列印各重新量一次尺寸（沒載入 Chart.js 的頁面沒有圖表可量） */
-function resizeCharts() {
+/**
+ * 讓現存圖表立刻依目前尺寸畫到完成的狀態。列印版面的寬度與畫面不同，Chart.js 不會自己察覺：
+ * 進入與離開列印各跑一次，開列印視窗前也跑一次（沒載入 Chart.js 的頁面沒有圖表可量）。
+ */
+export function settleCharts() {
     if (typeof Chart === 'undefined') return;
     for (const chart of Object.values(Chart.instances ?? {})) {
         chart.stop();    // 動畫進行中的圖會把調整延到動畫結束，趕不上列印（一次印全部視角時，剛載入的圖就是這樣）
         chart.resize();
+        chart.update('none');   // 停掉的動畫停在半途：直接畫到最後的樣子
     }
 }
 if (typeof window !== 'undefined') {
-    window.addEventListener('beforeprint', resizeCharts);
-    window.addEventListener('afterprint', resizeCharts);
-    window.matchMedia('print').addEventListener('change', resizeCharts);
+    window.addEventListener('beforeprint', settleCharts);
+    window.addEventListener('afterprint', settleCharts);
+    window.matchMedia('print').addEventListener('change', settleCharts);
+}
+
+/** 圖表的過程和其他動畫同一個節奏（base.css 的 token，以秒寫）；減少動態時直接到位 */
+function chartAnimation() {
+    return prefersReducedMotion() ? false : { duration: parseFloat(cssVar('--lf-motion-mid', '.24s')) * 1000 };
 }
 
 function baseOptions({ drillTo, onDrill }) {
     const options = {
+        animation: chartAnimation(),
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
@@ -227,7 +238,11 @@ export function attachToolbar(container, { canvasWrapper, tableColumns, tableRow
     _toolbarTableMap.get(container)?.remove();
 
     const tableWrapper = document.createElement('div');
-    tableWrapper.className = 'lf-table-wrap d-none';
+    tableWrapper.className = 'lf-table-wrap lf-chart-table d-none';
+    tableWrapper.tabIndex = 0;   // 表格在原本圖表的高度裡捲動，鍵盤也要捲得到
+    // 停在這個捲動區時，報讀要聽得出是哪張圖的表格
+    tableWrapper.setAttribute('role', 'region');
+    tableWrapper.setAttribute('aria-label', `「${title}」的表格，可捲動`);
     tableWrapper.appendChild(buildTable(tableColumns, tableRows));
     canvasWrapper.after(tableWrapper);
     _toolbarTableMap.set(container, tableWrapper);
@@ -243,6 +258,8 @@ export function attachToolbar(container, { canvasWrapper, tableColumns, tableRow
     toggleButton.setAttribute('aria-label', `以表格檢視「${title}」的資料`);
     toggleButton.addEventListener('click', () => {
         const showingTable = !tableWrapper.classList.contains('d-none');
+        // 趁圖表還看得到時量它的高度：表格沿用同一個高度，這張卡與旁邊的卡才不會變形
+        if (!showingTable) tableWrapper.style.setProperty('--lf-chart-table-height', `${canvasWrapper.offsetHeight}px`);
 
         tableWrapper.classList.toggle('d-none', showingTable);
         canvasWrapper.classList.toggle('d-none', !showingTable);

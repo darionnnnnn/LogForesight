@@ -11,6 +11,7 @@ import { getAiAvailable } from './api.js';
 import { pollWhile } from './async-guards.js';
 import { button, icon, loadRunHint, toast } from './ui.js';
 import { roleText } from './elements.js';
+import { FONT_SCALE_EVENT } from './reveal.js';
 import { createConversationStore, pageThreadKey, sameConditions, FIND_KEY, MANUAL_KEY } from './ai-assistant-store.js';
 import { createQuestionRunner, newQuestionId } from './ai-assistant-question.js';
 import { focusHint, renderMessage, renderThinking } from './ai-assistant-messages.js';
@@ -20,22 +21,23 @@ import { promptsFor } from './ai-prompts.js';
 const MAX_TURNS = 10;             // 與後端 AiConversationRules 一致；真正的防線在後端
 const MAX_ANSWER_CHARS = 1500;    // 送回歷史時一則 AI 回答的上限，同上
 const FULLSCREEN_QUERY = '(max-width: 767.98px)';   // 與 components.css 詢問 AI 的全螢幕斷點一致
+const WIDE_QUERY = '(min-width: 992px)';            // 與 components.css、layout.css 詢問 AI 放大的斷點一致
 
 const MODES = {
     page: {
         label: '問這頁',
-        intro: '針對這一頁的內容發問。',
-        placeholder: '想問這一頁的什麼？'
+        intro: 'AI 會看這一頁現在顯示的資料來回答。',
+        placeholder: '問這一頁的內容'
     },
     manual: {
         label: '問操作',
-        intro: '這套系統怎麼操作都可以問，AI 會依說明書回答。',
-        placeholder: '例如：怎麼把交辦單轉給別人？'
+        intro: 'AI 會查操作說明書來回答，不看這一頁的資料。',
+        placeholder: '問系統怎麼操作'
     },
     find: {
         label: '找資料',
-        intro: '用一句話說要找什麼，AI 會換成篩選條件。',
-        placeholder: '例如：上週高風險的主機'
+        intro: '用一句話說要找什麼，AI 會換成篩選條件，帶你到結果。',
+        placeholder: '描述要找的資料'
     }
 };
 
@@ -49,16 +51,23 @@ let shell = null;    // 裝好之後才有；AI 未設定、登入頁與錯誤�
  * @param {() => string} [options.getQuery] 目前條件的查詢字串（參數名與該頁查詢端點相同，不含問號）
  * @param {boolean} [options.askPage] 有沒有「問這頁」
  * @param {boolean} [options.experimental] 標「實驗性」並在輸入框下常駐提醒
- * @param {string} [options.placeholder] 「問這頁」輸入框的提示
+ * @param {string} [options.intro] 接在「問這頁」說明後面的一句
  * @param {{ mount: Function }} [options.focus] 指定焦點的呈現（樣板：pages/issue-focus.js）
  * @param {(query: string) => void} [options.applyQuery] 找資料時當場換成整組條件並重新查詢，載入與失敗由頁面自己呈現；沒有就給前往目標頁的按鈕
  * @param {() => ({ message: string, actionText: string, onAction: Function } | null)} [options.getBlocked] 這頁暫時不能問的說明與切換
- * @returns {{ refresh(): void }} 條件或能不能問改變後呼叫 refresh()
+ * @param {() => void} [options.onCoverChange] 面板開合或寬窄變了：頁面要重看自己的東西有沒有被蓋住
+ * @returns {{ refresh(): void, close(): void, coveredFrom(): number | null }}
+ *   條件或能不能問改變後呼叫 refresh()；close() 收起面板（對話與寬窄都留著），使用者要去的地方會被它蓋住時用；
+ *   coveredFrom() 是放大的面板左緣（畫面座標），沒有放大時是 null
  */
 export function registerAiPage(options) {
     page = options;
     shell?.refresh(true);
-    return { refresh: () => shell?.refresh() };
+    return {
+        refresh: () => shell?.refresh(),
+        close: () => shell?.close(),
+        coveredFrom: () => shell?.coveredFrom() ?? null
+    };
 }
 
 /** 頁面代號＝頁面模組的檔名；沒有頁面模組的（找不到頁面、沒有權限）是 null */
@@ -79,6 +88,7 @@ export async function initAiAssistant(user) {
 function createShell(store, pageCode, capabilities, canFind) {
     const { state } = store;
     const media = window.matchMedia(FULLSCREEN_QUERY);
+    const wideMedia = window.matchMedia(WIDE_QUERY);
     const ui = buildDom();
 
     let mode = null;                            // 使用者選的分頁；沒選過就用這頁的預設
@@ -147,6 +157,9 @@ function createShell(store, pageCode, capabilities, canFind) {
         const shown = isShown();
         const covering = shown && media.matches;
         ui.root.classList.toggle('is-open', shown);
+        // 只記使用者的選擇；要不要照著顯示由樣式依寬度與開合決定，視窗縮窄不清掉它
+        ui.root.classList.toggle('is-wide', !!state.wide);
+        drawWideButton();
         ui.root.classList.toggle('is-suspended', suspended);
         ui.panel.inert = !shown;
         ui.panel.setAttribute('aria-modal', String(covering));
@@ -157,6 +170,38 @@ function createShell(store, pageCode, capabilities, canFind) {
             const node = document.getElementById(id);
             if (node) (node.closest('.lf-layout') ?? node).inert = covering;
         }
+        page.onCoverChange?.();
+    }
+
+    function drawWideButton() {
+        const label = document.createElement('span');
+        label.textContent = state.wide ? '縮小' : '放大';
+        ui.wide.replaceChildren(icon(state.wide ? 'arrows-angle-contract' : 'arrows-angle-expand'), label);
+    }
+
+    /** 放大或縮小；閱讀位置交給瀏覽器的捲動錨定，這裡不捲動 */
+    function setWide(wide) {
+        state.wide = wide;
+        applyVisibility();
+        syncInput();   // 寬度變了，同樣的字佔的行數不同
+        store.save();
+    }
+
+    /** 輸入框的高度與「送出」能不能按都跟著內容走 */
+    function syncInput() {
+        // 高度還是一行時，多行內容會長出捲軸；佔寬度的捲軸讓字多折一行，量到的高度就偏高
+        ui.input.classList.add('is-measuring');
+        ui.input.style.setProperty('--lf-ai-input-height', 'auto');
+        // 沒有版面時量到 0，留給樣式的一行高
+        if (ui.input.scrollHeight) ui.input.style.setProperty('--lf-ai-input-height', `${ui.input.scrollHeight}px`);
+        ui.input.classList.remove('is-measuring');
+        ui.send.disabled = !!state.pending || !ui.input.value.trim();
+    }
+
+    /** 程式改輸入框內容的唯一寫法：瀏覽器不會為此發 input 事件 */
+    function setInput(value) {
+        ui.input.value = value;
+        syncInput();
     }
 
     function setOpen(open) {
@@ -262,7 +307,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     function resend(thread, message) {
         if (state.pending) return;
         thread.messages = thread.messages.filter(m => m !== message);
-        if (ui.input.value.trim() === message.content) ui.input.value = '';
+        if (ui.input.value.trim() === message.content) setInput('');
         submit(thread, message.content);
     }
 
@@ -295,7 +340,10 @@ function createShell(store, pageCode, capabilities, canFind) {
         message.failed = reason;
         settle(thread, null);
         // 失敗的問題放回輸入框，改幾個字就能再送
-        if (thread === currentThread() && !ui.input.value) ui.input.value = message.content;
+        if (thread === currentThread() && !ui.input.value) {
+            setInput(message.content);
+            scrollToLatest();   // 輸入框長高後訊息區變矮，「重送」仍要看得到
+        }
     }
 
     /** 一題結束（回答或失敗）：看得到就直接呈現，看不到就在圖示與分頁上留提示 */
@@ -328,7 +376,7 @@ function createShell(store, pageCode, capabilities, canFind) {
             earlierKeys.delete(key);
         }
         looseFocus = [];
-        ui.input.value = '';
+        setInput('');
         render();
         store.save();
         focusInput();
@@ -338,8 +386,14 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     const canApply = find => !!page.applyQuery && find.page === pageCode;
 
+    /** 這一頁的結果要換了：放大的面板會蓋住它。窄視窗本來就是一般大小，記住的選擇不動 */
+    function uncoverPage() {
+        if (state.wide && wideMedia.matches) setWide(false);
+    }
+
     /** 條件當場就換好，不等清單載完：等待中按取消、重新整理，都還找得到還原。choice：符合的不只一個時使用者選的那一項 */
     function applyFind(message, query, choice) {
+        uncoverPage();
         message.applied = { query, choice, before: pageQuery() };
         appliedHere.add(message);
         page.applyQuery(query);
@@ -348,6 +402,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     }
 
     function restoreFind(message) {
+        uncoverPage();
         message.applied.restored = true;
         appliedHere.add(message);
         page.applyQuery(message.applied.before);
@@ -445,7 +500,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         const experimental = active === 'page' && !readOnly && page.experimental === true;
         ui.experimental.classList.toggle('d-none', !experimental);
         ui.caution.classList.toggle('d-none', !experimental);
-        ui.turns.textContent = active === 'find' || readOnly ? '' : `${turnsOf(thread)}/${MAX_TURNS}`;
+        renderTurns(active === 'find' || readOnly ? null : turnsOf(thread));
         ui.clear.disabled = waitingHere;
 
         renderFocusView(active === 'page' && !readOnly && !block, waitingHere, thread);
@@ -453,9 +508,9 @@ function createShell(store, pageCode, capabilities, canFind) {
 
         ui.status.classList.toggle('d-none', !state.pending);
         ui.form.classList.toggle('d-none', !!block || readOnly);
-        ui.input.placeholder = (active === 'page' && page.placeholder) || MODES[active].placeholder;
+        ui.input.placeholder = MODES[active].placeholder;
         ui.input.disabled = !!state.pending;
-        ui.send.disabled = !!state.pending;
+        syncInput();
         // 切到別的分頁看一眼再回來也算沒有變
         if (shownMode) shownViews.get(shownMode).top = reading;
         const view = JSON.stringify([!!block, waitingHere, shown.map(t => [t.key, t.messages.length])]);
@@ -464,6 +519,16 @@ function createShell(store, pageCode, capabilities, canFind) {
         else scrollToLatest();
         shownViews.set(active, { view, top: ui.messages.scrollTop });
         shownMode = active;
+    }
+
+    /** 窄螢幕（< 768px）由樣式藏掉前後的字、只留「1／10」：寫長的會把標題列擠成兩行 */
+    function renderTurns(count) {
+        if (count === null) {
+            ui.turns.replaceChildren();
+            return;
+        }
+        const part = (className, text) => Object.assign(document.createElement('span'), { className, textContent: text });
+        ui.turns.replaceChildren(part('lf-ai__turns-word', '已問 '), part('', `${count}／${MAX_TURNS}`), part('lf-ai__turns-word', ' 題'));
     }
 
     /** 回答比面板長時從開頭讀起；自己問的看最下面，等待與沒有回覆的說明在那裡 */
@@ -492,8 +557,13 @@ function createShell(store, pageCode, capabilities, canFind) {
     function renderMessages({ thread, earlier, active, fresh, newest, greet, block, readOnly }) {
         const nodes = [];
         latestNode = null;
-        // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到
-        const onNavigate = () => { if (media.matches) setOpen(false); };
+        // 手機的面板蓋住整頁：點連結離開前先收起，新的一頁才看得到；放大的面板同樣要縮回
+        const onNavigate = event => {
+            // 按著修飾鍵是開在新分頁或新視窗，這一頁沒有離開，面板不會擋到要看的結果
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (state.wide) setWide(false);
+            if (media.matches) setOpen(false);
+        };
         const append = source => {
             for (const message of source.messages) {
                 const node = renderMessage(message, {
@@ -523,7 +593,8 @@ function createShell(store, pageCode, capabilities, canFind) {
         } else if (thread) {
             append(thread);
         } else if (!readOnly) {
-            nodes.push(roleText('lf-ai__intro', MODES[active].intro), promptList(active, greet));
+            const extra = active === 'page' ? page.intro ?? '' : '';
+            nodes.push(roleText('lf-ai__intro', MODES[active].intro + extra), promptList(active, greet));
         }
         ui.messages.replaceChildren(...nodes);
         latestNode ??= nodes.at(-1);   // 剛到的、還沒看的那則後面，可能還接著依目前條件的一串
@@ -548,6 +619,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     ui.toggle.addEventListener('click', () => setOpen(!state.open));
     ui.toggle.addEventListener('animationend', () => ui.toggle.classList.remove('is-nudged'));
     ui.close.addEventListener('click', () => setOpen(false));
+    ui.wide.addEventListener('click', () => setWide(!state.wide));
     ui.clear.addEventListener('click', clear);
     ui.cancel.addEventListener('click', cancel);
     ui.root.addEventListener('keydown', event => {
@@ -557,7 +629,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     });
     ui.form.addEventListener('submit', event => {
         event.preventDefault();
-        if (ask(ui.input.value.trim())) ui.input.value = '';
+        if (ask(ui.input.value.trim())) setInput('');
     });
     ui.input.addEventListener('keydown', event => {
         // 中文輸入法選字中的 Enter 是在選字；Safari 選完字那一下 isComposing 已是 false，要另看 keyCode 229
@@ -566,9 +638,24 @@ function createShell(store, pageCode, capabilities, canFind) {
         ui.form.requestSubmit();
     });
     // 開始打字就固定在這個分頁：頁面晚一步登記時，不把使用者正在打的字換到另一個分頁去
-    ui.input.addEventListener('input', () => { mode ??= activeMode(); });
+    ui.input.addEventListener('input', () => { mode ??= activeMode(); syncInput(); });
     ui.panel.addEventListener('focusin', () => refresh());
+
+    // 放大時用鍵盤走到被面板蓋住的按鈕或連結就縮回預設大小：不然按 Enter 會打開看不到的東西。
+    // 滑鼠只點得到沒被蓋住的地方，點了不算
+    let pointing = false;
+    document.addEventListener('pointerdown', () => { pointing = true; });
+    document.addEventListener('keydown', () => { pointing = false; });
+    document.addEventListener('focusin', event => {
+        if (pointing || !state.wide || !isShown() || !wideMedia.matches || ui.root.contains(event.target)) return;
+        // tabindex="-1" 是程式聚焦用的容器（整個主內容區之類），鍵盤走不到
+        if (event.target.getAttribute?.('tabindex') === '-1') return;
+        const rect = event.target.getBoundingClientRect?.();
+        if (rect?.width && rect.left + rect.width / 2 > ui.panel.getBoundingClientRect().left) setWide(false);
+    });
     media.addEventListener('change', applyVisibility);
+    window.addEventListener('resize', syncInput);   // 面板寬度跟著視窗變，同樣的字佔的行數不同
+    window.addEventListener(FONT_SCALE_EVENT, syncInput);   // 換站台字級，行高跟著變
 
     // 彈出視窗會把焦點鎖在自己裡面，面板開著就搶焦點：視窗開著時收起，全部關掉後還原
     document.addEventListener('show.bs.modal', event => {
@@ -621,7 +708,14 @@ function createShell(store, pageCode, capabilities, canFind) {
         resume();
     });
 
-    return { refresh };
+    /** 放大的面板整條貼著右緣；用版面寬度算，不受開合動畫影響 */
+    const coveredFrom = () => (state.wide && wideMedia.matches && isShown()
+        ? document.documentElement.clientWidth - ui.panel.offsetWidth
+        : null);
+
+    const close = () => { if (state.open) setOpen(false); };
+
+    return { refresh, close, coveredFrom };
 }
 
 function buildDom() {
@@ -643,7 +737,8 @@ function buildDom() {
     const turns = make('span', 'lf-ai__turns lf-text-meta');
     const clear = button('清除重來', { icon: 'arrow-counterclockwise' });
     const close = button('', { icon: 'x-lg', title: '收起', className: 'lf-ai__close' });
-    const header = make('div', 'lf-ai__header', title, experimental, turns, clear, close);
+    const wide = button('', { className: 'lf-ai__wide' });   // 文字與圖示由 drawWideButton 畫
+    const header = make('div', 'lf-ai__header', title, experimental, turns, clear, wide, close);
 
     const tabButtons = new Map(Object.entries(MODES).map(([m, { label }]) => [m, button(label)]));
     const tabs = make('div', 'lf-ai__tabs', ...tabButtons.values());
@@ -665,7 +760,7 @@ function buildDom() {
     label.setAttribute('for', 'lf-ai-input');
     const input = make('textarea', 'form-control');
     input.id = 'lf-ai-input';
-    input.rows = 2;
+    input.rows = 1;
     input.maxLength = 500;
     const send = button('送出', { variant: 'primary', type: 'submit' });
     const form = make('form', 'lf-ai__form', label, input, send);
@@ -679,5 +774,5 @@ function buildDom() {
     panel.setAttribute('aria-labelledby', title.id);
 
     const root = make('div', 'lf-ai lf-no-print', toggle, panel, live);
-    return { root, toggle, panel, title, experimental, turns, clear, close, tabButtons, focus, messages, runHint, status, stage, elapsed, cancel, form, input, send, caution, live };
+    return { root, toggle, panel, title, experimental, turns, clear, wide, close, tabButtons, focus, messages, runHint, status, stage, elapsed, cancel, form, input, send, caution, live };
 }

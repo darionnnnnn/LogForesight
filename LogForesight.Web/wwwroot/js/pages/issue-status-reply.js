@@ -12,13 +12,13 @@ import { api, getCurrentUser } from '../core/api.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { toast, withBusy, showDetailModal, bindPastDateCheck, renderChips, button as makeButton } from '../core/ui.js';
 import { copyText } from '../core/clipboard.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { createHostPicker } from './reply-host-picker.js';
 import { attachNoteEditor } from '../core/note-editor.js';
-import { clearModalGuard } from '../core/modal-guard.js';
-import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS } from '../core/handling-statuses.js';
+import { statusMeta, statusesWhere, isNoFixClosure, replyableCount, MAX_DUE_DATE_DAYS, ESCALATED_NOTE_HINT, NO_CONDITION_FIELDS_TEXT } from '../core/handling-statuses.js';
 import { statusNote } from '../core/elements.js';
 import { todayLocal, toLocalDateString, dateAfterDays, scopeCountText } from '../core/format.js';
-import { reveal } from '../core/motion.js';
+import { reveal, swap } from '../core/motion.js';
 
 /**
  * 處理人可回覆的狀態：由 core/handling-statuses.js 的 replyable 衍生（不含「未處理」——
@@ -188,15 +188,13 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     let selectedStatus = initialStatus && STATUS_OPTIONS.some(option => option.value === initialStatus) ? initialStatus : null;
     // 選到不處理類時說明後果：這是處理人單方面的決定，之後不會再派給任何人（管理者代為結案才有「是否停派」可選）
     const noFixNote = statusNote('warning', noFixConsequenceText({ multiHosts: multiTarget, multiIssues, releases: dismissalReleases }));
-    noFixNote.classList.add('mb-3');
     reveal(noFixNote, false);
     noFixNote.id = 'wo-reply-no-fix-note';
-    form.append(statusLabel, statusGroup, noFixNote);
+    form.append(statusLabel, statusGroup);
     // 「其餘 N 台一起設為…（選填）」：部分主機＋結案類結論時才出現，內容見 syncRest 一帶
     const restBox = document.createElement('div');
     restBox.id = 'wo-reply-rest';
     restBox.className = 'mb-3 d-none';
-    form.appendChild(restBox);
 
     const noteHead = document.createElement('div');
     noteHead.className = 'd-flex align-items-end justify-content-between gap-2';
@@ -226,7 +224,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     // 必填說明欄的即時錯誤（狀態切換時一併更新標示）；aria-live 讓讀屏軟體念出錯誤。
     // 交給編輯器放在尾區之後（[說明欄, 尾區, 錯誤訊息]）
     const noteError = document.createElement('div');
-    noteError.className = 'invalid-feedback d-block mb-3';
+    noteError.className = 'invalid-feedback d-block';
     noteError.setAttribute('aria-live', 'polite');
     const noteEditor = attachNoteEditor(noteInput, {
         draftKey: `wo-reply:${draftKey}`,
@@ -238,9 +236,15 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     noteInput.addEventListener('input', () => {
         if (noteInput.value.trim()) clearFieldError(noteInput);
     });
+    // 一直佔一行（只切看不看得到），換結論時下面的內容不上下跳
+    const escalatedHint = document.createElement('div');
+    escalatedHint.className = 'form-text mb-3 invisible';
+    escalatedHint.textContent = ESCALATED_NOTE_HINT;
+    form.appendChild(escalatedHint);
     function syncNoteField() {
         const meta = statusMeta(selectedStatus);
         noteLabel.textContent = meta ? meta.noteLabel : '處理說明';
+        escalatedHint.classList.toggle('invisible', selectedStatus !== 'escalated');
         clearFieldError(noteInput);
     }
     if (previousNoteLink) {
@@ -260,7 +264,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     dueMaxDate.setDate(dueMaxDate.getDate() + MAX_DUE_DATE_DAYS);
     const dueMax = toLocalDateString(dueMaxDate);
     dueInput.max = dueMax;   // 後端最多只收今天起 90 天內；手打超過的情況在送出前擋下
-    dueInput.className = 'form-control form-control-sm mb-3';
+    dueInput.className = 'form-control form-control-sm mb-2';
     const dueError = document.createElement('div');
     dueError.className = 'invalid-feedback d-block';
     dueError.setAttribute('aria-live', 'polite');
@@ -278,7 +282,17 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             }
         }));
     }
-    form.append(dueLabel, quickRow, dueInput, dueError);
+    // 跟著結論走的互斥欄位疊在同一格：換結論時下面的內容與頁尾不動。快捷鈕放在日期欄下面，日期欄的位置固定
+    const dueBox = document.createElement('div');
+    dueBox.id = 'wo-reply-due-box';
+    dueBox.append(dueLabel, dueInput, quickRow, dueError);
+    const stackEmpty = document.createElement('p');
+    stackEmpty.className = 'lf-text-meta mb-0';
+    stackEmpty.textContent = NO_CONDITION_FIELDS_TEXT;
+    const stack = document.createElement('div');
+    stack.className = 'lf-stack mb-3';
+    stack.append(stackEmpty, dueBox, noFixNote);
+    form.append(restBox, stack);
 
     const needsDue = () => selectedStatus === 'in_progress' || selectedStatus === 'observing';
     // 預計完成日不可早於今天：change／blur 即時檢查，送出前再檢查一次（後端另有同一條防線）
@@ -287,9 +301,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     let dueAutofilled = false;
     dueInput.addEventListener('input', () => { dueAutofilled = false; });
     function syncDueVisibility() {
-        reveal(dueLabel, needsDue());
-        reveal(dueInput, needsDue());
-        reveal(quickRow, selectedStatus === 'observing');
+        reveal(dueBox, needsDue());
+        // 還沒選結論時那一格不寫字（下面另有「請選擇這次的結論」）
+        reveal(stackEmpty, !!selectedStatus && !needsDue() && !isNoFixClosure(selectedStatus));
+        // 只切看不看得到：快捷鈕佔的那一行一直在，日期欄的那一塊高度不變
+        quickRow.classList.toggle('invisible', selectedStatus !== 'observing');
         if (selectedStatus === 'observing' && !dueInput.value) {
             dueInput.value = dateAfterDays(OBSERVE_DEFAULT_DAYS);
             dueAutofilled = true;
@@ -313,7 +329,7 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     restGroup.setAttribute('role', 'group');
     restGroup.setAttribute('aria-labelledby', 'wo-reply-rest-label');
     const restDueLabel = document.createElement('label');
-    restDueLabel.className = 'form-label lf-text-label';
+    restDueLabel.className = 'form-label lf-text-label d-none';
     restDueLabel.textContent = '其餘的預計完成日／觀察至';
     restDueLabel.htmlFor = 'wo-reply-rest-due';
     const restDueInput = document.createElement('input');
@@ -321,12 +337,12 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     restDueInput.type = 'date';
     restDueInput.min = todayLocal();
     restDueInput.max = dueMax;
-    restDueInput.className = 'form-control form-control-sm mb-2';
+    restDueInput.className = 'form-control form-control-sm mb-2 d-none';
     const restDueError = document.createElement('div');
     restDueError.className = 'invalid-feedback d-block';
     restDueError.setAttribute('aria-live', 'polite');
     const restQuickRow = document.createElement('div');
-    restQuickRow.className = 'd-flex gap-2 mb-2';
+    restQuickRow.className = 'd-flex gap-2 mb-2 d-none';
     restQuickRow.id = 'wo-reply-rest-due-quick';
     restQuickRow.dataset.lfEdits = '';
     const restNeedsDue = () => restStatus === 'in_progress' || restStatus === 'observing';
@@ -345,7 +361,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     const restNoFixNote = statusNote('warning', noFixConsequenceText({ multiHosts: true, releases: dismissalReleases }));
     restNoFixNote.classList.add('mb-2', 'd-none');
     restNoFixNote.id = 'wo-reply-rest-no-fix-note';
-    restBox.append(restLabel, restGroup, restNoFixNote, restDueLabel, restQuickRow, restDueInput, restDueError);
+    // 跟著其餘結論走的欄位一次換完（core/motion.js 的 swap）。快捷鈕放在日期欄下面，和主結論那一組同一個順序
+    const restFields = document.createElement('div');
+    restFields.className = 'lf-swap';
+    restFields.append(restNoFixNote, restDueLabel, restDueInput, restQuickRow, restDueError);
+    restBox.append(restLabel, restGroup, restFields);
 
     function syncRestNoFix() {
         const show = isNoFixClosure(restStatus);
@@ -354,7 +374,9 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         reveal(restNoFixNote, show);
     }
 
-    function syncRestDue() {
+    const syncRestDue = () => swap(restFields, applyRestDue);
+
+    function applyRestDue() {
         reveal(restDueLabel, restNeedsDue());
         reveal(restDueInput, restNeedsDue());
         reveal(restQuickRow, restStatus === 'observing');
@@ -445,22 +467,22 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     // 沒選結論不能送出：按鈕停用並說明原因；處理中不結案，按鈕文字直說
-    // 提示行放在固定一行高的槽裡：選了結論、提示收起後槽仍佔一行，底部按鈕不會往上位移（快速點「送出」不落空）
+    // 提示行放在頁尾、按鈕上方，內文再長也看得到；槽固定一行高，選了結論、提示收起後按鈕不位移（快速點「送出」不落空）
     const statusRequiredHint = document.createElement('div');
     statusRequiredHint.className = 'lf-hint';
     statusRequiredHint.id = 'wo-reply-status-required';
     statusRequiredHint.setAttribute('aria-live', 'polite');
     statusRequiredHint.textContent = '請選擇這次的結論';
     const statusRequiredSlot = document.createElement('div');
-    statusRequiredSlot.className = 'lf-hint-slot mb-2';
+    statusRequiredSlot.className = 'lf-hint-slot';
     statusRequiredSlot.id = 'wo-reply-status-required-slot';
     statusRequiredSlot.appendChild(statusRequiredHint);
-    form.appendChild(statusRequiredSlot);
 
     // 送出類按鈕放在彈窗頁尾（showDetailModal 的 actions），以 form 屬性關聯表單
     const formId = `wo-reply-form-${Math.random().toString(36).slice(2, 10)}`;
     form.id = formId;
     const submitBtn = makeButton('送出', { variant: 'primary', size: null, type: 'submit' });
+    submitBtn.classList.add('lf-reply-submit');   // 固定最小寬度：文字變長不推開旁邊的「關閉」
     submitBtn.setAttribute('form', formId);
 
     let nextBtn = null;
@@ -470,6 +492,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     function syncSubmitState() {
+        // 送出中不動按鈕（改字會蓋掉忙碌文字、改 disabled 會放開再送一次）；回應回來時各出口會重新同步
+        if ([submitBtn, nextBtn].some(btn => btn?.dataset.lfBusy === '1')) return;
         const noStatus = !selectedStatus;
         const noHosts = !noStatus && picking && picker.selected.size === 0;
         const missing = noStatus || noHosts;
@@ -603,8 +627,19 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
     }
 
     /** 送出失敗：400／403 是「被拒」（單已結案、成員已非進行中、單已改派），常駐顯示並通知呼叫端重新載入；其餘 API 錯誤補 toast */
-    async function handleFailure(error) {
+    async function handleFailure(error, sameOpening, failedLabel = title) {
+        sameOpening.done();   // 回應已回來：之後關閉照常詢問
         const status = error?.status;
+        if (!sameOpening()) {
+            // 視窗已經關掉：清單照樣更新，訊息改用通知（說明草稿有保留，不說「內容沒有保留」）
+            let better;
+            if (status === 400 || status === 403) {
+                try { better = await onRejected?.(error); } catch { better = undefined; }
+            }
+            const shown = typeof better === 'string' && better ? { name: error.name, message: better } : error;
+            reportSaveFailure(shown, sameOpening, failedLabel, { form: false });
+            return;
+        }
         if (status === 400 || status === 403) {
             // 被拒後常要先關窗處理（取消勾選、重新整理）：一律提供複製說明
             const withCopy = true;
@@ -656,6 +691,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
         if (!preset) clearModalGuard(modal.element);
         syncHint();
         onStatusChanged();
+        // 剛按的送出鈕在上一行停用，焦點會掉出視窗、Esc 沒反應：放到這一步要選的結論上
+        (statusGroup.querySelector('.lf-chip.active') ?? statusGroup.querySelector('.lf-chip'))?.focus();
     }
 
     /** 驗證→送出→關閉；goNext＝成功後接著開下一張（失敗或必填沒過都停在原彈窗） */
@@ -715,7 +752,8 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             ? { status: restStatus, note: payload.note, dueDate: restNeedsDue() ? (restDueInput.value || null) : null }
             : null;
         const restBeforeSubmit = restPayload ? restTarget() : null;
-        const restore = withBusy(button, '送出中');
+        const restore = withBusy(button, '送出中', modal.element);
+        const sameOpening = holdOpening(modal.element);
         submitBtn.disabled = true;
         if (nextBtn) nextBtn.disabled = true;
         // 部分主機回覆（勾選或呼叫端指定）且結論是結案類：成功後單若還有進行中主機，改問「其餘 N 台」
@@ -730,13 +768,15 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             restore();
             syncSubmitState();
             button.focus?.();   // 送出時按鈕被停用，焦點掉到頁面上，Esc 就沒有作用
-            await handleFailure(error);
+            await handleFailure(error, sameOpening);
             return;
         }
 
-        noteEditor.clearDraft();
+        // 其餘那一段還沒送成之前草稿先留著：視窗已關又失敗時，重開要拿得回說明
+        if (!restPayload) noteEditor.clearDraft();
         if (restPayload) {
             if (result?.workOrderClosed) {
+                noteEditor.clearDraft();
                 toastReplyResult(result, payload);   // 勾選的這批已讓整張單結案，沒有其餘可送
             } else {
                 let restResult;
@@ -749,11 +789,14 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                     onApplied?.();
                     let remaining = null;
                     try { remaining = await followUp.remaining(result); } catch { /* 查不到就用送出前算的其餘 */ }
-                    enterRestMode(remaining?.cases > 0 ? remaining
-                        : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases }, { ...restPayload });
-                    await handleFailure(error);
+                    const rest = remaining?.cases > 0 ? remaining
+                        : { hosts: restBeforeSubmit.hosts ?? restBeforeSubmit.cases, cases: restBeforeSubmit.cases };
+                    if (sameOpening()) enterRestMode(rest, { ...restPayload });
+                    // 第一部分已經說過成功：視窗關掉時，失敗通知要講明是其餘那幾台
+                    await handleFailure(error, sameOpening, `${title}：其餘 ${scopeCountText(rest.hosts, rest.cases)}設定`);
                     return;
                 }
+                noteEditor.clearDraft();
                 toastReplyBoth(result, payload, restResult, restPayload);
             }
         } else if (partial && followUp && statusMeta(payload.status)?.closed && !result?.workOrderClosed) {
@@ -763,7 +806,11 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
                 // 「送出並回覆下一張」不停下來問其餘：交代還剩幾台，並讓呼叫端知道這張單還沒處理完（不標成已處理）
                 restRemaining = remaining.cases;
                 toast(`其餘 ${scopeCountText(remaining.hosts, remaining.cases)}尚未處理，這張單之後還會再出現`, 'info');
+            } else if (remaining?.cases > 0 && !sameOpening()) {
+                restRemaining = remaining.cases;
+                toast(`其餘 ${scopeCountText(remaining.hosts, remaining.cases)}尚未處理`, 'info');
             } else if (remaining?.cases > 0) {
+                sameOpening.done();
                 restore();
                 onApplied?.();   // 剛回覆的那幾台先更新到畫面；彈窗留著等「其餘」的決定
                 enterRestMode(remaining);
@@ -771,13 +818,17 @@ export function openWorkOrderReplyModal({ title, targetText, draftKey, submit, o
             }
         }
         // 下一張等這個彈窗完全關閉才開：兩個 modal 的淡出／淡入交疊時，前一個收尾會拿掉頁面的捲動鎖定
-        if (goNext) modal.element.addEventListener('hidden.bs.modal', () => onNext(payload), { once: true });
-        modal?.close();
+        // 使用者已經自己關掉就不接著開下一張
+        if (sameOpening()) {
+            if (goNext) modal.element.addEventListener('hidden.bs.modal', () => onNext(payload), { once: true });
+            modal.close();
+        }
+        sameOpening.done();
         onApplied?.(restRemaining > 0 ? { restRemaining } : undefined);
     }
 
     body.appendChild(form);
-    modal = showDetailModal({ title, body, actions: [nextBtn, submitBtn] });
+    modal = showDetailModal({ title, body, actions: [statusRequiredSlot, nextBtn, submitBtn] });
 
     // 關閉保護由 core/modal-guard.js 全站處理；草稿一律保留
     modal.element.dataset.lfGuardNote = '說明的草稿已自動保留，下次打開同一張單會還原；結論要重選。';
@@ -878,6 +929,9 @@ function escalationNotifyText(notifiedAdmins) {
         : '，目前沒有可通知的管理員，已列入交辦總覽提醒';
 }
 
+/** 連著回覆好幾張時通知會疊在一起，每一則都要看得出是哪一張 */
+const orderPrefix = result => result?.workOrderId ? `#${result.workOrderId}：` : '';
+
 /**
  * 同表單先回覆勾選的主機、再設定其餘（兩次請求都成功）的合併成功訊息：一則寫出兩部分各幾台與結論，
  * 逐日同步的提示只出一次。呼叫端在 { batch: true } 時不自己出訊息，交給這支。
@@ -885,7 +939,7 @@ function escalationNotifyText(notifiedAdmins) {
 export function toastReplyBoth(first, firstPayload, rest, restPayload) {
     const closed = first?.workOrderClosed || rest?.workOrderClosed ? '，整張單已結案' : '';
     const part = (result, payload) => replyOutcomeText(payload, scopeCountText(result?.hosts ?? 0, result?.cases ?? 0), result?.escalationNotifiedAdmins);
-    toast(`${part(first, firstPayload)}；${part(rest, restPayload)}${closed}`, 'success');
+    toast(`${orderPrefix(first)}${part(first, firstPayload)}；${part(rest, restPayload)}${closed}`, 'success');
     if (first?.daySyncPendingCases > 0 || rest?.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
     }
@@ -894,7 +948,7 @@ export function toastReplyBoth(first, firstPayload, rest, restPayload) {
 /** 單張交辦單回覆的成功訊息（POST /api/work-orders/{id}/reply 的回應）；payload＝這次送出的 { status, dueDate } */
 export function toastReplyResult(result, payload) {
     const closed = result.workOrderClosed ? '，整張單已結案' : '';
-    toast(`${replyOutcomeText(payload, scopeCountText(result.hosts, result.cases), result.escalationNotifiedAdmins)}${closed}`, 'success');
+    toast(`${orderPrefix(result)}${replyOutcomeText(payload, scopeCountText(result.hosts, result.cases), result.escalationNotifiedAdmins)}${closed}`, 'success');
     if (result.daySyncPendingCases > 0) {
         toast('逐日同步在背景進行', 'info');
     }

@@ -104,7 +104,7 @@ public class HostAdminServiceTests : IDisposable
         }));
 
         Assert.Equal(expected, ex.Message);
-        Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
+        Assert.Equal(ApiErrorCodes.NameTaken, ex.Code);
         var host = _hosts.FindByName("SRV-01")!;
         Assert.Equal("SRV-01", host.HostName);
         Assert.Equal("原描述", host.RoleDesc);
@@ -117,11 +117,11 @@ public class HostAdminServiceTests : IDisposable
     }
 
     [Fact]
-    public void 新增主機_省略IsNew_同名照舊更新()
+    public void 新增主機_省略IsNew_同名帶版本更新()
     {
         _hosts.Upsert(new WebHost { HostName = "SRV-01", RoleDesc = "原描述", Active = true });
 
-        Create().SaveHost(new SaveHostRequest { HostName = "srv-01", RoleDesc = "新描述" });
+        Create().SaveHost(new SaveHostRequest { HostName = "srv-01", Version = Ver("srv-01"), RoleDesc = "新描述" });
 
         Assert.Equal("新描述", Assert.Single(_hosts.GetAll()).RoleDesc);
     }
@@ -151,10 +151,25 @@ public class HostAdminServiceTests : IDisposable
         Assert.Equal(HostAdminService.MaxSelectAllHosts, LogForesight.Core.Models.ScaleLimits.MaxHosts);
     }
 
+    private readonly FakeUserStore _users = new();
+
+    [Fact]
+    public void 全選附上每台的負責人_沒有負責人的不列()
+    {
+        var owned = _hosts.Upsert(new WebHost { HostName = "SRV-01", OwnerUserIds = new() { 3, 4 } }).HostId;
+        var bare = _hosts.Upsert(new WebHost { HostName = "SRV-02" }).HostId;
+
+        var result = Create().MatchingHostIds(new HostSearchRequest());
+
+        Assert.Equal(new[] { owned, bare }, result.HostIds);
+        Assert.Equal(new[] { owned }, result.OwnerUserIds.Keys);
+        Assert.Equal(new long[] { 3, 4 }, result.OwnerUserIds[owned]);
+    }
+
     private HostAdminService Create(PermissionVersionStamp? permissionVersion = null) => new(
         _hosts,
         _groups,
-        new FakeUserStore(),
+        _users,
         new FakeNetiqServerCatalog("SENTINEL-A"),
         new FakeNetiqHostServiceForAdmin(),
         _audit,
@@ -550,7 +565,7 @@ public class HostAdminServiceTests : IDisposable
         var service = Create();
         service.SaveHost(new SaveHostRequest { HostName = "SRV-01", Tier = "standard" });
 
-        var result = service.SaveHost(new SaveHostRequest { HostName = "SRV-01", Tier = "core" });
+        var result = service.SaveHost(new SaveHostRequest { HostName = "SRV-01", Version = Ver("SRV-01"), Tier = "core" });
 
         Assert.Equal("core", result.Tier);
         Assert.Equal("core", _hosts.FindByName("SRV-01")!.Tier);
@@ -757,7 +772,7 @@ public class HostAdminServiceTests : IDisposable
 
         service.SaveHost(new SaveHostRequest
         {
-            HostName = "desc-host",
+            HostName = "desc-host", Version = Ver("desc-host"),
             IpAddress = "10.20.30.41",
             NetiqServer = "SENTINEL-A",
             RoleDesc = "改了描述",
@@ -786,7 +801,7 @@ public class HostAdminServiceTests : IDisposable
 
         service.SaveHost(new SaveHostRequest
         {
-            HostName = "ip-host",
+            HostName = "ip-host", Version = Ver("ip-host"),
             IpAddress = "10.20.30.99",
             NetiqServer = "SENTINEL-A",
             Os = "windows",
@@ -815,7 +830,7 @@ public class HostAdminServiceTests : IDisposable
 
         service.SaveHost(new SaveHostRequest
         {
-            HostName = "off-host",
+            HostName = "off-host", Version = Ver("off-host"),
             IpAddress = "10.20.30.43",
             NetiqServer = "SENTINEL-A",
             Os = "windows",
@@ -836,7 +851,7 @@ public class HostAdminServiceTests : IDisposable
         });
 
         var before = stamp.Current;
-        Create(stamp).SaveHost(new SaveHostRequest { HostName = "owned-host", Active = false });
+        Create(stamp).SaveHost(new SaveHostRequest { HostName = "owned-host", Version = Ver("owned-host"), Active = false });
 
         Assert.True(stamp.Current > before);
     }
@@ -919,7 +934,7 @@ public class HostAdminServiceTests : IDisposable
         // 第二次只改描述——不重算，也就不該冒出警告
         var dto = service.SaveHost(new SaveHostRequest
         {
-            HostName = "nowarn-host", IpAddress = "10.40.1.2", NetiqServer = "SENTINEL-A",
+            HostName = "nowarn-host", Version = Ver("nowarn-host"), IpAddress = "10.40.1.2", NetiqServer = "SENTINEL-A",
             RoleDesc = "只改描述", Os = "windows", Tier = "standard", Active = true
         });
 
@@ -1086,5 +1101,273 @@ public class HostAdminServiceTests : IDisposable
         Assert.Single(rows);
         Assert.Equal(2, store.GetLatestHostMapForHosts(new[] { up.HostId, noMap.HostId }).Count);
         Assert.Empty(store.GetLatestHostMapForHosts(Array.Empty<long>()));
+    }
+
+    private string Ver(string hostName) => LogForesight.Core.Persistence.HostVersion.Of(_hosts.FindByName(hostName)!);
+
+    // ── 版本比對與一次儲存 ────────────────────────────────────────────────────
+
+    /// <summary>同畫面：拿讀到的那一份整筆送回；群組與負責人沒給＝沒改</summary>
+    private static SaveHostRequest Resend(HostDto seen, string? roleDesc = null, string? tier = null, bool? active = null,
+        List<long>? groupIds = null, List<long>? ownerUserIds = null, string? netiqServer = null) => new()
+    {
+        HostName = seen.HostName, IpAddress = seen.IpAddress, NetiqServer = netiqServer ?? seen.NetiqServer,
+        RoleDesc = roleDesc ?? seen.RoleDesc, Os = seen.Os, Tier = tier ?? seen.Tier, Active = active ?? seen.Active,
+        Version = seen.Version, GroupIds = groupIds, OwnerUserIds = ownerUserIds
+    };
+
+    private long User(string account, bool active = true) =>
+        _users.Upsert(new WebUser { Account = account, DisplayName = account, Active = active }).UserId;
+
+    private long Group(string name) => _groups.Upsert(new HostGroup { GroupName = name }).GroupId;
+
+    [Fact]
+    public void 只改群組的人存完後_只改分級的舊畫面被擋()
+    {
+        var group = Group("機房");
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01" }).HostId;
+        var service = Create();
+        var seen = service.GetHost(id);
+        service.SaveHost(Resend(seen, groupIds: new() { group }));
+
+        Assert.Throws<ConcurrentUpdateException>(() => service.SaveHost(Resend(seen, tier: "core")));
+
+        Assert.Equal("standard", _hosts.Get(id)!.Tier);
+        Assert.Equal(new[] { group }, _hosts.Get(id)!.GroupIds);
+    }
+
+    [Fact]
+    public void 版本在臨界區內比對_寫入前一刻被改掉的主機不覆寫()
+    {
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", RoleDesc = "原" }).HostId;
+        var service = Create();
+        _hosts.ReadsReturnCopies = true;
+        var seen = service.GetHost(id);
+        _hosts.BeforeNextMutate = list => list[0].RoleDesc = "別人剛改";
+
+        Assert.Throws<ConcurrentUpdateException>(() => service.SaveHost(Resend(seen, tier: "core")));
+
+        Assert.Equal("別人剛改", _hosts.Get(id)!.RoleDesc);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Theory]
+    [InlineData("ip", true)]
+    [InlineData("sentinel", true)]
+    [InlineData("roleDesc", true)]
+    [InlineData("os", true)]
+    [InlineData("tier", true)]
+    [InlineData("active", true)]
+    [InlineData("mergedInto", true)]
+    [InlineData("groups", true)]
+    [InlineData("owners", true)]
+    [InlineData("lastReport", false)]
+    [InlineData("displayName", false)]
+    [InlineData("highVolume", false)]
+    [InlineData("ipUpdatedAt", false)]
+    [InlineData("sentinelName", false)]
+    [InlineData("groupOrder", false)]
+    public void 版本只跟著使用者改得到的欄位變(string field, bool changes)
+    {
+        var id = _hosts.Upsert(new WebHost
+        {
+            HostName = "SRV-01", GroupIds = new() { 1, 2 }, OwnerUserIds = new() { 1 }, SentinelId = 1, NetiqServer = "SENTINEL-A"
+        }).HostId;
+        var service = Create();
+        var before = service.GetHost(id).Version;
+
+        var host = _hosts.Get(id)!;
+        switch (field)
+        {
+            case "ip": host.IpAddress = "10.0.0.9"; break;
+            case "sentinel": host.SentinelId = 2; break;
+            case "roleDesc": host.RoleDesc = "x"; break;
+            case "os": host.Os = "linux"; break;
+            case "tier": host.Tier = "core"; break;
+            case "active": host.Active = false; break;
+            case "mergedInto": host.MergedInto = 99; break;
+            case "groups": host.GroupIds = new() { 1 }; break;
+            case "owners": host.OwnerUserIds = new() { 2 }; break;
+            case "lastReport": host.LastReportAt = DateTime.Now; break;
+            case "displayName": host.DisplayName = "REAL-NAME"; break;
+            case "highVolume": host.IsHighVolume = true; break;
+            case "ipUpdatedAt": host.IpUpdatedAt = DateTime.Now; break;
+            case "sentinelName": host.NetiqServer = "RENAMED"; break;
+            case "groupOrder": host.GroupIds = new() { 2, 1 }; break;
+            default: Assert.Fail(field); break;
+        }
+
+        var after = service.GetHost(id).Version;
+        Assert.NotEmpty(before);
+        Assert.Equal(changes, before != after);
+    }
+
+    [Fact]
+    public void 沒改群組與負責人就存檔_兩者不變_只記一筆稽核()
+    {
+        var group = Group("機房");
+        var owner = User("amy");
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", GroupIds = new() { group }, OwnerUserIds = new() { owner } }).HostId;
+        var service = Create();
+
+        service.SaveHost(Resend(service.GetHost(id), roleDesc: "新"));
+
+        Assert.Equal(new[] { group }, _hosts.Get(id)!.GroupIds);
+        Assert.Equal(new[] { owner }, _hosts.Get(id)!.OwnerUserIds);
+        Assert.Single(_audit.Entries);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 欄位群組負責人一起改_稽核三筆_空清單代表全部拿掉(bool clear)
+    {
+        var (group, other) = (Group("機房"), Group("辦公室"));
+        var (owner, next) = (User("amy"), User("bob"));
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", GroupIds = new() { group }, OwnerUserIds = new() { owner } }).HostId;
+        var service = Create();
+
+        service.SaveHost(Resend(service.GetHost(id), roleDesc: "新",
+            groupIds: clear ? new() : new() { other }, ownerUserIds: clear ? new() : new() { next }));
+
+        Assert.Equal(clear ? Array.Empty<long>() : new[] { other }, _hosts.Get(id)!.GroupIds);
+        Assert.Equal(clear ? Array.Empty<long>() : new[] { next }, _hosts.Get(id)!.OwnerUserIds);
+        Assert.Equal(3, _audit.Entries.Count);
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("remove")]
+    public void 批次負責人依寫入當下的清單計算_別人剛加的人留著(string mode)
+    {
+        var (a, b, c) = (User("a"), User("b"), User("c"));
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", OwnerUserIds = new() { a } }).HostId;
+        _hosts.ReadsReturnCopies = true;
+        _hosts.BeforeNextMutate = list => list[0].OwnerUserIds = new() { a, b };
+
+        Create().SetOwnersBatch(new[] { id }, new[] { mode == "add" ? c : a }, mode);
+
+        Assert.Equal(mode == "add" ? new[] { a, b, c } : new[] { b }, _hosts.Get(id)!.OwnerUserIds.OrderBy(x => x));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 新增主機時負責人不合法_整筆都沒有建立(bool exists)
+    {
+        var bad = exists ? User("gone", active: false) : 999;
+
+        Assert.Throws<DomainException>(() => Create().SaveHost(new SaveHostRequest
+        {
+            HostName = "NEW1", IsNew = true, OwnerUserIds = new() { bad }
+        }));
+
+        Assert.Empty(_hosts.GetAll());
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Theory]
+    [InlineData("owners", true)]
+    [InlineData("newWithOwner", true)]
+    [InlineData("deactivate", true)]
+    [InlineData("roleDesc", false)]
+    public void 儲存主機_負責人相關的改動才推進權限版本(string change, bool bumps)
+    {
+        var (a, b) = (User("a"), User("b"));
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", OwnerUserIds = new() { a } }).HostId;
+        var stamp = TestPermissionStamps.Create();
+        var service = Create(stamp);
+        var seen = service.GetHost(id);
+        var before = stamp.Current;
+
+        service.SaveHost(change switch
+        {
+            "owners" => Resend(seen, ownerUserIds: new() { b }),
+            "newWithOwner" => new SaveHostRequest { HostName = "NEW1", IsNew = true, OwnerUserIds = new() { a } },
+            "deactivate" => Resend(seen, active: false),
+            _ => Resend(seen, roleDesc: "新")
+        });
+
+        Assert.Equal(bumps, stamp.Current > before);
+    }
+
+    [Fact]
+    public void 編輯既有主機沒帶版本_衝突()
+    {
+        _hosts.Upsert(new WebHost { HostName = "SRV-01", RoleDesc = "原" });
+
+        Assert.Throws<ConcurrentUpdateException>(() => Create().SaveHost(new SaveHostRequest { HostName = "SRV-01", RoleDesc = "新" }));
+
+        Assert.Equal("原", Assert.Single(_hosts.GetAll()).RoleDesc);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("SENTINEL-A")]
+    public void Sentinel已刪除的主機_原值送回保留歸屬與孤兒標記_換掉才清除(string? reassignTo)
+    {
+        var id = _hosts.Upsert(new WebHost
+        {
+            HostName = "SRV-01", Source = "netiq", SentinelId = 9, NetiqServer = "SENTINEL-GONE",
+            OrphanedFromSentinel = "SENTINEL-GONE", Active = false
+        }).HostId;
+        var service = Create();
+
+        service.SaveHost(Resend(service.GetHost(id), roleDesc: "新", netiqServer: reassignTo));
+
+        var host = _hosts.Get(id)!;
+        Assert.Equal("新", host.RoleDesc);
+        Assert.Equal(reassignTo ?? "SENTINEL-GONE", host.NetiqServer);
+        Assert.Equal(reassignTo == null ? "SENTINEL-GONE" : null, host.OrphanedFromSentinel);
+        if (reassignTo == null) Assert.Equal(9, host.SentinelId);
+        else Assert.NotEqual(9, host.SentinelId);
+    }
+
+    [Fact]
+    public void Sentinel改名後_舊畫面送回舊名稱回衝突而不是名單錯誤()
+    {
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", SentinelId = 9, NetiqServer = "SENTINEL-OLD" }).HostId;
+        var service = Create();
+        _hosts.ReadsReturnCopies = true;
+        var seen = service.GetHost(id);
+        _hosts.MutateBatch(list => { list[0].NetiqServer = "SENTINEL-A"; return 0; });
+
+        Assert.Throws<ConcurrentUpdateException>(() => service.SaveHost(Resend(seen, roleDesc: "新")));
+    }
+
+    [Fact]
+    public void Sentinel改名落在讀名單與寫入之間_不把舊名稱寫回去()
+    {
+        var sentinelId = new FakeNetiqServerCatalog("SENTINEL-A").GetServer("SENTINEL-A")!.Id;
+        var id = _hosts.Upsert(new WebHost { HostName = "SRV-01", SentinelId = sentinelId, NetiqServer = "SENTINEL-A" }).HostId;
+        var service = Create();
+        _hosts.ReadsReturnCopies = true;
+        var seen = service.GetHost(id);
+        _hosts.BeforeNextMutate = list => list[0].NetiqServer = "SENTINEL-RENAMED";
+
+        service.SaveHost(Resend(seen, roleDesc: "新"));
+
+        var host = _hosts.Get(id)!;
+        Assert.Equal("新", host.RoleDesc);
+        Assert.Equal("SENTINEL-RENAMED", host.NetiqServer);
+    }
+
+    [Fact]
+    public void 新增主機_寫入前一刻別人建了同名主機_擋下且原主機不動()
+    {
+        _hosts.BeforeNextMutate = list => list.Add(new WebHost
+        {
+            HostId = 50, HostName = "NEW1", RoleDesc = "先到", GroupIds = new() { 7 }, OwnerUserIds = new() { 3 }
+        });
+
+        var ex = Assert.Throws<DomainException>(() => Create().SaveHost(new SaveHostRequest { HostName = "NEW1", RoleDesc = "後到", IsNew = true }));
+
+        Assert.Null(_hosts.BeforeNextMutate);   // 對方真的插進來了
+        Assert.Equal(ApiErrorCodes.NameTaken, ex.Code);
+        var kept = Assert.Single(_hosts.GetAll());
+        Assert.Equal("先到", kept.RoleDesc);
+        Assert.Equal(new long[] { 7 }, kept.GroupIds);
+        Assert.Equal(new long[] { 3 }, kept.OwnerUserIds);
+        Assert.Empty(_audit.Entries);
     }
 }

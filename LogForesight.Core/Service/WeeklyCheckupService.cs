@@ -28,7 +28,7 @@ internal class WeeklyCheckupService
     private const int MaxLastConclusionChars = 300;
     private const int MaxOutputTokens = 1536;
 
-    private const string SystemPrompt =
+    internal const string SystemPrompt =
         "你是資深 Windows Server 維運與資安分析師，同時也是把技術判讀翻譯成白話的溝通者。" +
         "程式已確定這段期間內有值得回顧的訊號（風險日、趨勢異常或關聯訊號），你的工作是把它們" +
         "接續上次體檢的結論，寫成一段給不懂 Event Log 的人也能看懂的回顧文字——不要引用 Event ID 或" +
@@ -367,7 +367,7 @@ internal class WeeklyCheckupService
             sb.AppendLine("■ 生效中的抑制設定（提醒：暫時關閉通知的告警，本期仍照常偵測與記錄）");
             foreach (var s in activeSuppressions)
             {
-                var expiry = s.ExpiresAt == null ? "永久" : $"至 {s.ExpiresAt:yyyy-MM-dd}";
+                var expiry = s.ExpiresAt == null ? "永久" : $"至 {s.LastValidDay():yyyy-MM-dd}";
                 string label = s.TargetType switch
                 {
                     SuppressionTargetTypes.Signature => s.TargetLabel ?? s.SignatureKey ?? "(簽章)",

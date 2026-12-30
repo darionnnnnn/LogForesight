@@ -391,6 +391,62 @@ public class RunExportServiceTests
         Assert.Equal("unknown", RunExportService.StageOf(null, y));
     }
 
+    [Fact]
+    public void 有路線的紀錄在兩路重疊時各自歸位()
+    {
+        using var h = new RunExportHarness();
+        var y = RunExportHarness.Y;
+        var run = h.AddRun("SRV-P", y, r =>
+        {
+            r.FinishedAt = y.AddHours(3);
+            r.Phases = new List<RunPhaseRecord>
+            {
+                new(RunTimingPhases.Netiq, y) { FinishedAt = y.AddHours(2), Outcome = "success" },
+                new(RunTimingPhases.Prtg, y) { FinishedAt = y.AddHours(2), Outcome = "success" },
+                new(RunTimingPhases.PrtgSync, y.AddMinutes(30)) { FinishedAt = y.AddMinutes(90), Outcome = "success" }
+            };
+        });
+        void Add(string route, string message) => h.Runs.AppendLog(new BatchRunLog
+        {
+            RunId = run.RunId, LoggedAt = y.AddHours(1), Level = "Error", Logger = "A", Message = message, Route = route
+        });
+        Add(RunTimingPhases.Netiq, "機房那一路失敗");
+        Add(RunTimingPhases.Prtg, "監控那一路失敗");
+
+        var (root, _, doc) = h.Export();
+        using (doc)
+        {
+            string StageOf(string sample) => root.G("signalGroups").L()
+                .Single(g => g.G("samples").L().Any(s => s.GetString()!.Contains(sample)))
+                .G("stages").L().Single().S("stage");
+
+            Assert.Equal("netiq", StageOf("機房那一路"));
+            Assert.Equal("prtg-sync", StageOf("監控那一路"));
+        }
+    }
+
+    [Fact]
+    public void 匯出的每日未執行台數與執行總表單日明細相同_新主機加入前不算()
+    {
+        using var h = new RunExportHarness();
+        h.Hosts.Upsert(new WebHost { HostName = "SRV-NEW", Active = true, CreatedAt = DateTime.Today.AddDays(-2) });
+        h.AddRun("SRV-NEW", RunExportHarness.Y);
+
+        var summaries = h.Monitor.GetDaySummaries(14, 1, 14);
+        var (root, _, doc) = h.Export();
+        using (doc)
+        {
+            foreach (var day in root.G("dailyHealth").L())
+            {
+                var summary = summaries.Single(x => x.Date == day.S("date"));
+                Assert.Equal(summary.NotRunCount, day.G("notRun").GetInt32());
+                Assert.Equal(summary.TotalHosts, h.Monitor.GetDayDetailPage(DateTime.Parse(summary.Date), 1, 200, null, null).Total);
+            }
+            var old = root.G("dailyHealth").L().Single(d => d.S("date") == DateTime.Today.AddDays(-6).ToString("yyyy-MM-dd"));
+            Assert.Equal(0, old.G("notRun").GetInt32());
+        }
+    }
+
     // ===== 並行階段不猜歸屬 =====
 
     private static BatchRun ParallelPhasesRun()

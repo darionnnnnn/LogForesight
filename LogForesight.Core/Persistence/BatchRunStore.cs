@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using NLog;
 
 namespace LogForesight.Core.Persistence;
@@ -289,6 +290,10 @@ public class BatchRunLog
 
     /// <summary>完整堆疊（只有 Error/Fatal 有）</summary>
     public string? ExceptionText { get; set; }
+
+    /// <summary>寫這一行的路線（local／netiq／prtg）；不屬於任何一路、或舊紀錄為 null 且不寫出</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Route { get; set; }
 }
 
 /// <summary>

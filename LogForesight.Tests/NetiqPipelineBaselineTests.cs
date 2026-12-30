@@ -1312,6 +1312,34 @@ public sealed class NetiqPipelineBaselineTests : IDisposable
         Assert.Equal(1, result.HostsFailed);
     }
 
+    /// <summary>只把整天標成已處理的日子，兩種重新分析模式都不重查。</summary>
+    [Theory]
+    [InlineData(RerunMode.Unhandled)]
+    [InlineData(RerunMode.UnhandledAndAssigned)]
+    public async Task 整天已處理的日子_重新分析不重查(RerunMode mode)
+    {
+        var sentinel = AddSentinel();
+        AddWindowsHost(sentinel, "10.0.0.1", "HOST-A");
+        // 要回事件：回空的話那一天會走「空資料複查」，與重新分析無關也會再查
+        _client.Responder = _ => new SentinelSearchResult
+        { Events = new[] { HighRiskEvent("10.0.0.1") }, Found = 1, State = SentinelJobState.Completed };
+        await MakePipeline().RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        // 前提：沒有任何紀錄時會重查
+        var before = _client.Requests.Count;
+        await MakePipeline(rerunMode: mode).RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+        Assert.True(_client.Requests.Count > before, "前提不成立：沒有處理紀錄時應該重查");
+
+        _backend.RecordHandlingStore().Save(new RecordHandling
+        {
+            HostName = "HOST-A", Date = DateTime.Today.AddDays(-1), Status = HandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+        });
+        before = _client.Requests.Count;
+        await MakePipeline(rerunMode: mode).RunAsync(HostListSelection.FromStore(_hosts, _sentinels), trendWindowDays: 14);
+
+        Assert.Equal(before, _client.Requests.Count);
+    }
+
     /// <summary>B-v4b：位址不是 IPv4 的主機正常路徑不排計畫，整台不查時也不算進失敗數。</summary>
     [Fact]
     public async Task 整台不查_無法查詢的主機不計失敗()

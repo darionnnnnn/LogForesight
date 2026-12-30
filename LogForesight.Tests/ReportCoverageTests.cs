@@ -111,6 +111,20 @@ public class ReportCoverageTests : IDisposable
         Assert.True(Service(WindowCoveringNow()).GetSummary(D(5), D(5)).Coverage.NoData);
     }
 
+    /// <summary>昨天的窗口還在跑、查昨天到今天：期間內還沒有應有資料的日子，仍要認得出前期只有一部分日子有資料</summary>
+    [Fact]
+    public void 窗口還沒跑完_前期從中間才開始有資料_照樣不比()
+    {
+        if (DateTime.Now.AddMinutes(-30).Date != DateTime.Today) return;
+        var a = AddHost("A");
+        foreach (var ago in new[] { 2, 1 }) Add(a, DateTime.Today.AddDays(-ago), risk: "高");   // 前期是大前天與前天，只有前天有
+
+        var summary = Service(WindowCoveringNow()).GetSummary(DateTime.Today.AddDays(-1), DateTime.Today);
+        Assert.True(summary.Coverage.NoData);
+        Assert.True(summary.ComparisonPartiallyNoData);
+        Assert.Null(summary.HighRiskDaysDelta);
+    }
+
     [Fact]
     public void 同主機同日兩列_只算一天_缺漏不會被算少()
     {

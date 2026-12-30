@@ -2,6 +2,7 @@
  * 使用者維護（docs/WEB-SPEC.md §9.8）。
  */
 
+import { conflictNotice } from '../core/conflict-notice.js';
 import { roleText, statusNote } from '../core/elements.js';
 import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import {
@@ -12,8 +13,8 @@ import { formatDateTime } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { askWorkOrderChoice } from './availability-choice.js';
 import { createUserGroupSummary } from '../core/user-group-summary.js';
-import { reveal, scrollToElement } from '../core/motion.js';
-import { clearModalGuard } from '../core/modal-guard.js';
+import { reveal, scrollToElement, swap } from '../core/motion.js';
+import { clearModalGuard, holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 
 const listContainer = document.getElementById('user-list');
 const searchInput = document.getElementById('user-search');
@@ -65,7 +66,7 @@ let loaded = false;   // 載入中或載入失敗：搜尋與篩選先不畫清�
 
 async function load() {
     loaded = false;
-    renderLoading(listContainer, 5);
+    renderLoading(listContainer, 5, { refresh: true });   // 存檔後重載：清單留在原位，捲動位置與焦點不跑掉
 
     [users, groups] = await Promise.all([
         api.get('/api/admin/users'),
@@ -272,14 +273,16 @@ function reassignUrl(user) {
  * 回傳 'cancel'（不做）、'reassign'（做完後進批次改派）、'informed'（看過說明、先不處理）、
  * 'silent'（沒有單，或查不到摘要——例如沒有檢視交辦的能力：沿用儲存後的提示）。
  * 張數含暫停中的單；件數取處理人摘要的進行中件數（不含暫停單）。
+ * stillOpen 回 false（查詢期間視窗已經關掉）就不再跳確認框，由呼叫端放棄這次變更。
  */
-async function confirmBeforeAvailabilityChange(user, action) {
+async function confirmBeforeAvailabilityChange(user, action, stillOpen = () => true) {
     let summary = null;
     try {
         summary = await api.get(`/api/handlers/${user.userId}/work-orders/summary`, { silent: true });
     } catch {
         return 'silent';
     }
+    if (!stillOpen()) return 'cancel';
     const paused = Number(summary?.pausedWorkOrders) || 0;
     const orders = (Number(summary?.activeWorkOrders) || 0) + paused;
     if (orders <= 0) return 'silent';
@@ -369,8 +372,7 @@ function renderEditButton(user) {
     return button('編輯', { variant: 'outline-primary', onClick: () => openModal(user) });
 }
 
-/** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗，只提供重新載入 */
-const CONFLICT_TEXT = '這筆資料剛被其他人修改，請重新載入後再改。';
+/** 版本衝突（409）的常駐訊息：保留使用者剛填的內容，不自動覆蓋、不自動關視窗 */
 const conflictBox = document.getElementById('user-conflict');
 
 function clearConflict() {
@@ -379,9 +381,10 @@ function clearConflict() {
 }
 
 function showConflict() {
-    conflictBox.replaceChildren(
-        statusNote('warning', CONFLICT_TEXT),
-        button('重新載入', { variant: 'outline-secondary', onClick: reloadAfterConflict }));
+    // 新增撞號：重新載入會關掉視窗、丟掉已填內容，只說明帳號已存在
+    conflictBox.replaceChildren(...(editingUser
+        ? conflictNotice(reloadAfterConflict)
+        : [statusNote('warning', '已經有這個帳號；要修改請從清單按「編輯」。')]));
     conflictBox.classList.remove('d-none');
     scrollToElement(conflictBox, { block: 'center' });
 }
@@ -438,10 +441,12 @@ function setCreateMode(mode) {
     }
 
     const isBatch = mode === 'batch';
-    reveal(document.getElementById('user-account-single-group'), !isBatch);
-    reveal(document.getElementById('user-account-batch-group'), isBatch);
-    reveal(document.getElementById('user-display-name-group'), !isBatch);
-    reveal(document.getElementById('user-email-group'), !isBatch);
+    swap(document.getElementById('user-mode-fields'), () => {
+        reveal(document.getElementById('user-account-single-group'), !isBatch);
+        reveal(document.getElementById('user-account-batch-group'), isBatch);
+        reveal(document.getElementById('user-display-name-group'), !isBatch);
+        reveal(document.getElementById('user-email-group'), !isBatch);
+    });
 }
 
 for (const button of document.querySelectorAll('#user-mode-toggle button')) {
@@ -489,35 +494,51 @@ form.addEventListener('submit', async event => {
         return;
     }
 
-    // 停用前先看名下進行中的交辦單（L12）：取消＝這次儲存不做
-    const availabilityChoice = editingUser?.active && !active
-        ? await confirmBeforeAvailabilityChange(editingUser, '停用')
-        : 'silent';
-    if (availabilityChoice === 'cancel') return;
+    // 要送出的內容在查詢之前取好：回應回來時畫面上可能已經是別人
+    const before = editingUser;
+    const displayName = document.getElementById('user-display-name').value.trim();
+    const email = document.getElementById('user-email').value.trim() || null;
+    const label = displayName || account;
 
-    const restore = withBusy(saveButton, '儲存中');
+    const restore = withBusy(saveButton, '儲存中', modalElement);
+    // 查詢期間還沒送出：關閉照常詢問，關掉就不送
+    const opened = holdOpening(modalElement, { sending: false });
+    // 停用前先看名下進行中的交辦單（L12）：取消＝這次儲存不做
+    const availabilityChoice = before?.active && !active
+        ? await confirmBeforeAvailabilityChange(before, '停用', opened)
+        : 'silent';
+    if (availabilityChoice === 'cancel' || !opened()) {
+        if (!opened()) toast(`沒有停用 ${label}：還沒送出，視窗就關掉了`, 'warning', 0);
+        restore();
+        return;
+    }
+    const sameOpening = holdOpening(modalElement);
 
     try {
         // 基本資料與群組同一個請求、同一個版本比對：任何一部分過期都整筆拒絕，不會出現「名稱存了、群組沒存」。
         // 新增沒有舊版本；silent：409 由下面的常駐訊息處理，不再另跳 toast
         const saved = await api.post('/api/admin/users', {
             account,
-            displayName: document.getElementById('user-display-name').value.trim(),
-            email: document.getElementById('user-email').value.trim() || null,
+            displayName,
+            email,
             active,
             groupIds: selectedGroupIds,
-            version: editingUser?.version ?? null,
-            isNew: !editingUser
+            version: before?.version ?? null,
+            isNew: !before
         }, { silent: true });
 
-        toast(editingUser ? '已更新使用者' : '已新增使用者', 'success');
-        if (editingUser?.active && !active) continueAfterAvailabilityChange(availabilityChoice, saved, saved.activeWorkOrders, '停用');
-        modal.hide();
+        toast(`${before ? '已更新使用者' : '已新增使用者'} ${label}`, 'success');
+        if (before?.active && !active) continueAfterAvailabilityChange(
+            // 已經改開別的：不換頁（那邊可能正填到一半），改用提醒
+            availabilityChoice === 'reassign' && !sameOpening() ? 'silent' : availabilityChoice,
+            saved, saved.activeWorkOrders, '停用');
+        if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        if (error?.status === 409) showConflict();
-        else if (error?.name === 'ApiError') toast(error.message, 'danger');
+        if (error?.status === 409 && sameOpening()) showConflict();
+        else reportSaveFailure(error, sameOpening, label);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -550,26 +571,28 @@ async function submitBatch(groupIds, active, saveButton) {
         if (overwriteExisting === null) return;   // Esc 或右上角關閉：什麼都不做，視窗與輸入保留
     }
 
-    const restore = withBusy(saveButton, '儲存中');
+    const restore = withBusy(saveButton, '儲存中', modalElement);
+    const sameOpening = holdOpening(modalElement);
     try {
         const result = await api.post('/api/admin/users/batch', {
             accounts,
             groupIds,
             active,
             overwriteExisting
-        });
+        }, { silent: true });
 
-        const parts = [`新增 ${result.created.length} 筆`];
+        const parts = [`新增 ${result.created.length} 個帳號`];
         if (result.overwritten.length > 0) parts.push(`覆蓋 ${result.overwritten.length} 筆（${result.overwritten.join('、')}）`);
         if (result.skipped.length > 0) parts.push(`跳過 ${result.skipped.length} 筆（${result.skipped.join('、')}）`);
         if (result.invalidCount > 0) parts.push(`格式不合 ${result.invalidCount} 筆`);
 
         toast(parts.join('、'), 'success');
-        modal.hide();
+        if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
-    } catch {
-        // 錯誤訊息已由 api.js 以 toast 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, `${accounts.length} 個帳號`);
     } finally {
+        sameOpening.done();
         restore();
     }
 }

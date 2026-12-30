@@ -30,6 +30,7 @@ public sealed class WorkOrdersRemindersBehaviorTests
     [InlineData("work-orders-reminders.behavior.mjs", "reminderDaysZeroShowsPersistentNote")]
     [InlineData("work-orders-reminders.behavior.mjs", "loadFetchesEndpointAndRenders")]
     [InlineData("work-orders-reminders.behavior.mjs", "loadFailureLeavesAreaEmpty")]
+    [InlineData("work-orders-reminders.behavior.mjs", "bulkReassignAppliedReloadsReminders")]
     [InlineData("work-orders-reminders.behavior.mjs", "todoCategoriesShowRowsWithLinks")]
     [InlineData("work-orders-reminders.behavior.mjs", "onlyNewCategoryShowsRegionAndZeroOrMissingDoesNot")]
     [InlineData("work-orders-reminders.behavior.mjs", "fetchFailedWithoutTimeStillListed")]

@@ -210,6 +210,10 @@ const cases = {
         select.value = '';
         select.dispatch('change');
         assert.equal(submit.disabled, true, '改回未選：再停用');
+        submit.dataset.lfBusy = '1';
+        select.value = 'resolved';
+        select.dispatch('change');
+        assert.equal(submit.disabled, true, '送出中改選結論：不能放開');
     },
     noActionReturnsEmpty() {
         const { result } = env({ caps: [] });

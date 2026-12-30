@@ -6,6 +6,7 @@
  * 會變成千行檔案，而精靈本身是完整獨立的一段流程（掃描→勾選→分組→匯入）。
  */
 
+import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getAiAvailable } from '../core/api.js';
 import { renderTable, renderLoading, renderSpinner, toast, confirmAction, withBusy, bindTabs, guardLoad, applyBackfillDaysLimit, renderUpdatedAt, button } from '../core/ui.js';
 import { roleText, statusNote, disclosure } from '../core/elements.js';
@@ -17,7 +18,7 @@ import { readNumberFields } from '../core/number-field.js';
 import { setFieldError, clearFieldError } from '../core/field-errors.js';
 
 const tabs = bindTabs(document.getElementById('netiq-tabs'), { hash: true });
-initNetiqImportTab({ reloadSentinels: () => loadSentinels() });
+initNetiqImportTab({ reloadSentinels: () => reloadSentinels() });
 
 // ── Sentinel 清單與編輯 ──────────────────────────────────────────────────────
 
@@ -28,8 +29,11 @@ const sentinelModal = new bootstrap.Modal(document.getElementById('sentinel-moda
 let sentinels = [];
 let editingSentinel = null;
 
+/** 初次載入與存檔後的重新載入都經這裡：清單讀不到要在清單上說明，不能算成存檔失敗 */
+const reloadSentinels = () => guardLoad(sentinelListContainer, loadSentinels);
+
 async function loadSentinels() {
-    renderLoading(sentinelListContainer, 3);
+    renderLoading(sentinelListContainer, 3, { refresh: true });
     sentinels = await api.get('/api/admin/sentinels');
     renderSentinels();
 
@@ -96,7 +100,7 @@ async function onToggleSentinelActive(sentinel) {
     try {
         await api.put(`/api/admin/sentinels/${sentinel.sentinelId}/active`, { active: !sentinel.active });
         toast(sentinel.active ? `已停用「${sentinel.name}」（暫停輪巡）` : `已啟用「${sentinel.name}」`, 'success');
-        await loadSentinels();
+        await reloadSentinels();
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -115,7 +119,7 @@ async function onDeleteSentinel(sentinel) {
     try {
         await api.delete(`/api/admin/sentinels/${sentinel.sentinelId}`);
         toast(`已刪除 Sentinel「${sentinel.name}」`, 'success');
-        await loadSentinels();
+        await reloadSentinels();
     } catch {
         // 錯誤已由 api.js 顯示
     }
@@ -175,7 +179,9 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
     if (missing) { flagMissingField(...missing); return; }
 
     const testButton = document.getElementById('sentinel-test-connection');
-    const restore = withBusy(testButton, '測試中');
+    const sentinelElement = document.getElementById('sentinel-modal');
+    const restore = withBusy(testButton, '測試中', sentinelElement);
+    const sameOpening = holdOpening(sentinelElement, { sending: false });
     resultEl.replaceChildren();
 
     try {
@@ -187,6 +193,7 @@ document.getElementById('sentinel-test-connection').addEventListener('click', as
             password: password || null
         });
 
+        if (!sameOpening()) return;   // 已改開別台：這台的結果與憑證指紋不能寫進去
         resultEl.replaceChildren(...[result.success
             ? statusNote('success', `${result.message}（耗時 ${result.elapsedMs}ms）`)
             : statusNote('error', result.message), presentedFingerprint(result.presentedCertificateSha256)].filter(Boolean));
@@ -207,7 +214,10 @@ sentinelForm.addEventListener('submit', async event => {
     }
 
     const saveButton = document.getElementById('sentinel-save');
-    const restore = withBusy(saveButton, '儲存中');
+    const sentinelElement = document.getElementById('sentinel-modal');
+    const restore = withBusy(saveButton, '儲存中', sentinelElement);
+    const sameOpening = holdOpening(sentinelElement);
+    const before = editingSentinel;
 
     try {
         await api.post('/api/admin/sentinels', {
@@ -220,17 +230,18 @@ sentinelForm.addEventListener('submit', async event => {
             // 留空字串＝不變更（後端 write-only 語意）；沒有勾選清除密碼的介面，
             // 需要清空密碼的情境（例如帳密停用）改用「停用」而非清空密碼
             password: document.getElementById('sentinel-password').value || null
-        });
+        }, { silent: true });
 
         // 第一台剛加好時還沒有任何主機，下一步只有匯入：直接切過去
-        const isFirst = !editingSentinel && sentinels.length === 0;
-        toast(editingSentinel ? '已更新 Sentinel' : isFirst ? '已新增 Sentinel，接著匯入主機' : '已新增 Sentinel', 'success');
-        sentinelModal.hide();
-        await loadSentinels();
+        const isFirst = !before && sentinels.length === 0;
+        toast(`${before ? '已更新 Sentinel' : '已新增 Sentinel'} ${name}${isFirst ? '，接著匯入主機' : ''}`, 'success');
+        if (sameOpening()) sentinelModal.hide();
+        await reloadSentinels();
         if (isFirst) tabs.show('import');
-    } catch {
-        // 錯誤訊息已由 api.js 以 toast 顯示
+    } catch (error) {
+        reportSaveFailure(error, sameOpening, name);
     } finally {
+        sameOpening.done();
         restore();
     }
 });
@@ -522,7 +533,7 @@ metadataProbeCopyButton.addEventListener('click', async () => {
     else metadataProbeStateEl.replaceChildren(statusNote('error', `複製失敗：${copied.reason}`));
 });
 
-guardLoad(sentinelListContainer, loadSentinels);
+reloadSentinels();
 // 讀到之後才能儲存：讀不到時欄位是空的，存下去會清掉信任的憑證指紋
 const optionsLoadState = document.getElementById('netiq-options-state');
 guardLoad(optionsLoadState, async () => {
