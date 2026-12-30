@@ -430,7 +430,6 @@ async function loadOrders() {
 async function refreshAfterReply({ keepExpandedId = null } = {}) {
     const expanded = expandedOrderIds();
     if (keepExpandedId != null) expanded.add(keepExpandedId);
-    const scrollY = window.scrollY;
 
     const seq = ordersGuard.next();
     renderLoading(ordersEl, 5, { refresh: true });
@@ -446,6 +445,8 @@ async function refreshAfterReply({ keepExpandedId = null } = {}) {
         if (!ordersGuard.isCurrent(seq)) return;
     }
 
+    // 重畫前一刻才記：等回應的期間使用者自己捲動了，不能再拉回去
+    const scrollY = window.scrollY;
     summary = summaryData;
     renderKpi(summaryData);
     // 展開列的成員清單重畫後要再查一次：查回來之前先撐住原本的高度，剛回覆的那一列才不會移位
@@ -479,6 +480,18 @@ function scheduleRefresh(workOrderId, closed, keepExpandedId = null) {
     return new Promise(resolve => {
         setTimeout(() => resolve(refresh()), DONE_ROW_DELAY_MS);
     });
+}
+
+/**
+ * 成員清單讀不到時放掉撐住的高度（撐著只會在錯誤說明下面留一大片空白）。
+ * 上面的展開區一起變短，畫面上第一張單的那一列要留在原位。
+ */
+function releaseHeldHeight(box) {
+    const inView = [...ordersEl.querySelectorAll('tr.lf-row-expandable')]
+        .find(tr => { const { top } = tr.getBoundingClientRect(); return top >= 0 && top < window.innerHeight; });
+    const top = inView?.getBoundingClientRect().top;
+    box.style.removeProperty('--lf-held-height');
+    if (inView) window.scrollBy({ top: inView.getBoundingClientRect().top - top, behavior: 'instant' });
 }
 
 /** 列的 tr：單號連結帶 data-wo-id */
@@ -1146,10 +1159,16 @@ function buildMemberPanel(row, cell) {
 
     async function loadMembers() {
         renderLoading(tableBox, 3);
-        const data = await api.get(orderMembersUrl(row.workOrderId, {
-            status: memberStatus.value, page: memberPage, pageSize: MEMBER_PAGE_SIZE,
-            hostNames: memberHostName ? [memberHostName] : null
-        }));
+        let data;
+        try {
+            data = await api.get(orderMembersUrl(row.workOrderId, {
+                status: memberStatus.value, page: memberPage, pageSize: MEMBER_PAGE_SIZE,
+                hostNames: memberHostName ? [memberHostName] : null
+            }));
+        } catch (error) {
+            setTimeout(() => releaseHeldHeight(box));   // 等錯誤說明畫上去再放，高度才不會先塌一次
+            throw error;
+        }
         renderMembers(data);
     }
 

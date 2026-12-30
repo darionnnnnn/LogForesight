@@ -175,7 +175,13 @@ const cases = {
         const { tr, detail } = draw({ onRowExpand: undefined, rowDetail: () => document.createElement('div') });
         const runs = [];
         detail.getAnimations = () => [{ transitionProperty: 'height', finished: new Promise(done => runs.push(done)) }];
-        for (let i = 0; i < 3; i++) tr.click();
+        for (let i = 0; i < 3; i++) {
+            tr.click();
+            const open = i % 2 === 0;
+            assert.equal(tr.getAttribute('aria-expanded'), String(open));
+            assert.equal(tr.classList.contains('lf-row-open'), open, '箭頭的方向由這個類別決定，收合時要拿掉');
+            assert.equal(detail.classList.contains('d-none'), !open);
+        }
         assert.equal(runs.length, 3, '三次都走過程');
         runs.forEach(done => done());
         await tick();

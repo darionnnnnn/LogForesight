@@ -26,7 +26,7 @@ const DEFAULT_DAYS = 7;
 /** 分段控制：互斥單選，選項可個別停用（停用的選項不能點，理由由呼叫端另行顯示） */
 function segmented(label, options, { value, onChange }) {
     const wrap = document.createElement('div');
-    wrap.className = 'mb-3';
+    wrap.className = 'mb-3 lf-swap';
     const title = document.createElement('div');
     title.className = 'form-label lf-text-label';
     title.textContent = label;
@@ -44,7 +44,12 @@ function segmented(label, options, { value, onChange }) {
     note.className = 'lf-hint mt-1';
     wrap.append(title, group, note);
 
-    function sync(current, availability = () => ({ available: true })) {
+    // 按鈕下面的說明行數會跟著答案變：自己是一個外框，下面的欄位才不會瞬間移位
+    function sync(current, availability) {
+        swap(wrap, () => apply(current, availability));
+    }
+
+    function apply(current, availability = () => ({ available: true })) {
         const reasons = [];
         for (const option of options) {
             const btn = buttons.get(option.value);
@@ -128,11 +133,15 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     }
     daysSelect.addEventListener('change', () => { params.days = Number(daysSelect.value) || DEFAULT_DAYS; refresh(); });
     daysWrap.append(daysLabel, daysSelect);
-    // 跟著答案變的欄位與後果摘要收在同一個外框，一次換完、頁尾只平順移動一次
-    const answerBox = document.createElement('div');
-    answerBox.className = 'lf-swap';
-    answerBox.appendChild(daysWrap);
-    form.append(duration.element, answerBox);
+    // 外框各只包一段會換的內容：包進不換的按鈕組或原因欄，它們第一格就瞬間移位
+    const swapBox = (...children) => {
+        const box = document.createElement('div');
+        box.className = 'lf-swap';
+        box.append(...children);
+        return box;
+    };
+    const daysBox = swapBox(daysWrap);
+    form.append(duration.element, daysBox);
 
     // 暫時＋全站就是靜音：已經靜音中的話，送出是以新期間取代，可能提早結束——要先說。
     // 放在範圍選項下面：換範圍時它會出現或收起，放上面就把剛按的那一顆推走
@@ -184,9 +193,16 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     const hostLabel = document.createElement('div');
     hostLabel.className = 'form-label lf-text-label';
     hostLabel.textContent = '主機';
-    let hostWidget = null;
     hostWrap.appendChild(hostLabel);
-    answerBox.append(scope.element, groupWrap, hostWrap, muteNote);
+    // 開面板就先查主機清單：切過去才查的話，清單回來時欄位長高，下面的原因欄跟著瞬間下移
+    if (scopeAvailability('host', ctx).available) {
+        hostWrap.appendChild(searchableHostSelect({
+            platform: null,
+            onChange: value => { params.host = value; refresh(); }
+        }).element);
+    }
+    const scopeBox = swapBox(groupWrap, hostWrap, muteNote);
+    form.append(scope.element, scopeBox);
 
     // ── 3. 已交辦的單（沒有進行中的單就不問）──────────────────────────────
     const orders = segmented('已交辦的單', TRIAGE_ORDERS, {
@@ -198,7 +214,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     ordersSummary.textContent = `這個問題目前有 ${active.orders} 張進行中交辦單、共 ${active.hosts} 件。`;
     const ordersBlock = document.createElement('div');
     ordersBlock.append(ordersSummary, orders.element);
-    if (active.orders > 0) answerBox.appendChild(ordersBlock);
+    if (active.orders > 0) form.appendChild(ordersBlock);
     if (ordersTruncated) {
         const note = document.createElement('div');
         note.className = 'lf-hint mb-3';
@@ -211,7 +227,8 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         value: params.conclusion,
         onChange: value => { params.conclusion = value; refresh(); }
     });
-    answerBox.appendChild(conclusion.element);
+    const conclusionBox = swapBox(conclusion.element);
+    form.appendChild(conclusionBox);
 
     // ── 原因 ─────────────────────────────────────────────────────────────
     const reasonLabel = document.createElement('label');
@@ -226,7 +243,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     const reasonWrap = document.createElement('div');
     reasonWrap.className = 'mb-3';
     reasonWrap.append(reasonLabel, reasonInput);
-    answerBox.appendChild(reasonWrap);
+    form.appendChild(reasonWrap);
 
     // ── 後果摘要與送出 ────────────────────────────────────────────────────
     const summaryBox = document.createElement('div');
@@ -237,7 +254,8 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     // 同一範圍已經有一筆抑制：就地寫出來，按「取代」才取代（面板本身就是視窗，不再疊確認框）
     const existingSlot = document.createElement('div');
     existingSlot.setAttribute('role', 'alert');
-    answerBox.append(summaryBox, existingSlot, errorSlot);
+    const summaryFrame = swapBox(summaryBox, existingSlot, errorSlot);
+    form.appendChild(summaryFrame);
     let replacing = null;
     let answerVersion = 0;
 
@@ -273,7 +291,7 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
     /** 指定群組時的影響面：與規則維護的抑制預覽同一個端點。取不到就不顯示，不擋套用 */
     async function loadGroupPreview() {
         groupPreviewText = '';
-        const show = () => swap(answerBox, renderSummary);
+        const show = () => swap(summaryFrame, renderSummary);
         if (answers.scope !== 'group' || !params.hostGroupId || !ruleId) { show(); return; }
         const seq = groupPreviewGuard.next();
         try {
@@ -325,35 +343,32 @@ async function buildHideTriagePanel({ source, eventId, issueLabel, ruleId = null
         submitBtn.textContent = old ? '取代' : '套用';
     }
 
-    const refresh = () => swap(answerBox, applyAnswers);
-
-    function applyAnswers() {
+    function refresh() {
         answerVersion++;
-        // 改了任何答案，剛才看到的舊筆就不一定是同一個範圍
-        if (replacing) showExisting(null);
         // 範圍沒有可用規則時，群組與單一主機不能選；已選的要退回全站
         if (!scopeAvailability(answers.scope, ctx).available) answers.scope = 'site';
         answers.orders = coerceOrders(answers, ctx);
         duration.sync(answers.duration);
-        reveal(daysWrap, answers.duration === 'temporary');
+        swap(daysBox, () => reveal(daysWrap, answers.duration === 'temporary'));
         scope.sync(answers.scope, value => scopeAvailability(value, ctx));
-        reveal(groupWrap, answers.scope === 'group');
-        reveal(hostWrap, answers.scope === 'host');
+        swap(scopeBox, () => {
+            reveal(groupWrap, answers.scope === 'group');
+            reveal(hostWrap, answers.scope === 'host');
+            syncMuteNote();
+        });
         if (answers.scope === 'group') ensureGroups();
-        if (answers.scope === 'host' && !hostWidget) {
-            hostWidget = searchableHostSelect({
-                platform: null,
-                onChange: value => { params.host = value; refresh(); }
-            });
-            hostWrap.appendChild(hostWidget.element);
-        }
         if (active.orders > 0) {
             orders.sync(answers.orders, value => ordersAvailability(value, answers, ctx));
         }
-        reveal(conclusion.element, answers.scope === 'site' && answers.duration === 'permanent');
-        conclusion.sync(params.conclusion);
-        syncMuteNote();
-        renderSummary();
+        swap(conclusionBox, () => {
+            reveal(conclusion.element, answers.scope === 'site' && answers.duration === 'permanent');
+            conclusion.sync(params.conclusion);
+        });
+        swap(summaryFrame, () => {
+            // 改了任何答案，剛才看到的舊筆就不一定是同一個範圍
+            if (replacing) showExisting(null);
+            renderSummary();
+        });
     }
     refresh();
 
