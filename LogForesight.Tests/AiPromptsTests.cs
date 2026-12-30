@@ -90,6 +90,30 @@ public sealed class AiPromptsTests
         Assert.True(misses.Count == 0, string.Join("\n", misses));
     }
 
+    [Fact]
+    public void 主機頁改名重灌的預設問題選得到講清楚的段落()
+    {
+        var chapters = Content.GetVisibleChapters(RoleCapabilityMap.For(UserRole.Admin));
+        var question = Shown.Value["hosts|Admin"]["manual"].Single(q => q.Contains("改名"));
+        var selected = HelpSectionSelector.Select(question, null, "hosts", chapters, Content.SectionsOf);
+        Assert.True(selected.Any(s => s.ChapterId == "hosts" && s.Text.Contains("改名") && s.Text.Contains("重灌") && s.Text.Contains("不會跟過去")),
+            string.Join("、", selected.Select(s => $"{s.ChapterId}#{s.Heading}")));
+    }
+
+    [Fact]
+    public void 主機合併的文字只說做得到的事()
+    {
+        var web = Path.Combine(Root(), "LogForesight.Web");
+        var scripts = Directory.GetFiles(Path.Combine(web, "wwwroot", "js"), "*.js", SearchOption.AllDirectories);
+        Assert.DoesNotContain(scripts, f => File.ReadAllText(f).Contains("怎麼合併"));
+
+        var manual = File.ReadAllText(Path.Combine(web, "HelpContent", "08-hosts.ai.md"));
+        Assert.DoesNotContain("關聯案件一併呈現", manual);
+        const string lost = "處理狀態、案件、抑制、已知雜訊記憶、權限異動";
+        Assert.Contains(lost, manual);
+        Assert.Contains(lost, File.ReadAllText(Path.Combine(Root(), "docs", "BACKLOG.md")));
+    }
+
     private static List<string> PageModules()
     {
         var views = Directory.GetFiles(Path.Combine(Root(), "LogForesight.Web", "Views"), "*.cshtml", SearchOption.AllDirectories);

@@ -31,7 +31,7 @@
       "keywords": ["靜音", "問題靜音", "暫時不看", "到期恢復", "延長靜音", "解除靜音", "抑制", "統一標記", "不再打擾", "決策表", "哪個工具", "盲區", "靜音中", "不再顯示", "比較表", "已知雜訊", "不處理", "誤報"],
       "related": ["suppression", "issue-owners", "handling"] },
     { "id": "hosts", "pages": ["hosts", "host-detail"], "title": "主機（含主機群組）", "file": "08-hosts.md", "aiFile": "08-hosts.ai.md", "icon": "hdd-network", "requires": "Maintain",
-      "keywords": ["主機", "主機群組", "群組", "負責人", "NetIQ", "Sentinel", "掃描", "作業系統", "Windows", "Linux", "主機分級", "核心主機", "主機合併", "授權矩陣", "主動探索"],
+      "keywords": ["主機", "主機群組", "群組", "負責人", "NetIQ", "Sentinel", "掃描", "作業系統", "Windows", "Linux", "主機分級", "核心主機", "主機合併", "改名", "重灌", "授權矩陣", "主動探索"],
       "related": ["permissions", "imports"] },
     { "id": "permissions", "pages": ["groups", "users", "user-detail"], "title": "群組與授權", "file": "09-permissions.md", "aiFile": "09-permissions.ai.md", "icon": "diagram-3", "requires": "Maintain",
       "keywords": ["授權", "角色", "能力", "User", "Dev", "Manager", "Admin", "群組授權", "授權矩陣", "可見範圍", "主機負責人", "問題負責人"],
