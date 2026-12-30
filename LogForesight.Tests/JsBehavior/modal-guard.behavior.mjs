@@ -327,7 +327,6 @@ const cases = {
         assert.equal(env.focused(), keep);
         assert.equal(m.content.querySelectorAll('.lf-modal-guard').length, 1);
     },
-    // 第 90 輪 A1-6
     sendingClosesWithoutAsking() {
         for (const how of ways) {
             const env = setup();

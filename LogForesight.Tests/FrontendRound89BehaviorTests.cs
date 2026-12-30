@@ -43,6 +43,8 @@ public sealed class FrontendRound89BehaviorTests
     [InlineData("inactiveOwnerStaysUnlessUnchecked")]
     [InlineData("bulkNamesReactivatedHosts")]
     [InlineData("bulkAllSkippedIsNotSuccess")]
+    [InlineData("nameTakenMarksNameField")]
+    [InlineData("ipErrorDoesNotMarkNameField")]
     public void 主機表單送出的內容(string caseName) => Run("host-form.behavior.mjs", caseName);
 
     [NodeTheory]

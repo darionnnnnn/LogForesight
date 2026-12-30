@@ -46,6 +46,7 @@ public static class ApiErrorCodes
     public const string UnsupportedMediaType = "unsupported_media_type";
     public const string ValidationFailed = "validation_failed";
     public const string Conflict = "conflict";
+    public const string NameTaken = "name_taken";
     public const string ServerError = "server_error";
     public const string UpstreamTimeout = "upstream_timeout";
     public const string RateLimited = "rate_limited";
@@ -130,6 +131,7 @@ public static class ApiErrorCodes
     public static readonly IReadOnlyDictionary<string, int> Table = new Dictionary<string, int>
     {
         [NotFound] = 404,
+        [NameTaken] = 400,
         [MethodNotAllowed] = 405,
         [PayloadTooLarge] = 413,
         [UnsupportedMediaType] = 415,

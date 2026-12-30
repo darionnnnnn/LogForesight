@@ -41,7 +41,7 @@ function focusHandling() {
 }
 
 const cases = {
-    // 第 90 輪 A2-2：上層關閉後，下面還開著的最上層視窗重新掛上焦點鎖，焦點回到開啟上層的按鈕
+    // 上層關閉後，下面還開著的最上層視窗重新掛上焦點鎖，焦點回到開啟上層的按鈕
     stackedCloseRearmsLowerFocusTrap() {
         const dom = installDom();
         const listeners = {};

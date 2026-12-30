@@ -16,6 +16,7 @@ const HOST = {
     groupIds: [3], ownerUserIds: [1, 2], groupNames: ['機房'], ownerNames: ['Amy', 'Bob'], source: 'netiq'
 };
 const apiError = status => Object.assign(new Error('x'), { name: 'ApiError', status });
+const coded = (code, message) => Object.assign(new Error(message), { name: 'ApiError', status: 400, code });
 
 async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {} } = {}) {
     const scrolledTo = [];
@@ -31,7 +32,7 @@ async function page({ fail = {}, hosts = [HOST], bulk = null, hold = {} } = {}) 
         send: (method, url, body) => {
             if (url === '/api/admin/netiq/hosts/bulk') return bulk;
             const kind = url.endsWith('/groups') ? 'groups' : url.endsWith('/owners') ? 'owners' : 'host';
-            if (fail[kind]?.length) { const status = fail[kind].shift(); if (status) throw apiError(status); }
+            if (fail[kind]?.length) { const status = fail[kind].shift(); if (status) throw (typeof status === 'object' ? status : apiError(status)); }
             const reply = kind === 'host' ? { hostId: 7, hostName: body.hostName, groupIds: [], ownerUserIds: [] } : {};
             const wait = hold[kind];   // 懸著這一支（一次），由案例決定何時回來
             delete hold[kind];
@@ -171,6 +172,26 @@ const cases = {
         assert.equal(env.el('host-name').value, 'SRV02');
         assert.equal(textOf(env.el('host-save-note')), '');
         assert.ok(env.toasts.at(-1).message.includes('主機「NEW1」已建立，但群組或負責人沒有存成功'), JSON.stringify(env.toasts));
+    },
+    // 撞名標在欄位上，其他錯誤不可以標在名稱欄位
+    async nameTakenMarksNameField() {
+        const env = await page({ fail: { host: [coded('name_taken', '「SRV01」已存在')] } });
+        env.click('btn-new-host');
+        fill(env, 'SRV01');
+        await env.submit();
+        const input = env.el('host-name');
+        assert.ok(input.classList.contains('is-invalid'), '名稱欄要標成有錯');
+        assert.equal(document.activeElement, input, '焦點在名稱欄');
+        assert.ok(textOf(input.parentNode).includes('「SRV01」已存在'), '說明寫在欄位下面');
+        assert.deepEqual(env.toasts, [], '不另外跳通知');
+    },
+    async ipErrorDoesNotMarkNameField() {
+        const env = await page({ fail: { host: [coded('validation_failed', 'IP 格式不合法')] } });
+        env.click('btn-new-host');
+        fill(env, 'NEW1');
+        await env.submit();
+        assert.ok(!env.el('host-name').classList.contains('is-invalid'));
+        assert.deepEqual(env.toasts, [{ message: 'IP 格式不合法', type: 'danger' }]);
     },
     async inactiveOwnerStaysUnlessUnchecked() {
         const env = await page();

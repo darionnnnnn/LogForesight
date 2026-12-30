@@ -5,6 +5,7 @@
  * 待歸屬、IP 衝突、未分組各自代表一種靜默的失效，藏起來就會變成沒人記得的盲區。
  */
 
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
 import { api, getCurrentUser, hasCapability } from '../core/api.js';
 import {
     renderTable, renderLoading, toast, withBusy, confirmAction, renderChips, renderPager,
@@ -624,6 +625,7 @@ function setModalHost(host) {
 
 function openModal(host) {
     setModalHost(host);
+    clearFieldError(document.getElementById('host-name'));
     document.getElementById('host-save-note').replaceChildren();
 
     document.getElementById('host-ip').value = host?.ipAddress ?? '';
@@ -705,8 +707,13 @@ form.addEventListener('submit', async event => {
         if (sameOpening()) modal.hide();
         await guardLoad(listContainer, load);
     } catch (error) {
-        // 視窗與輸入保留
-        if (!(isNew && saved)) reportSaveFailure(error, sameOpening, hostName);
+        // 視窗與輸入保留。撞名寫在名稱欄位下面，不另外跳通知
+        if (error?.code === 'name_taken' && sameOpening()) {
+            const nameInput = document.getElementById('host-name');
+            setFieldError(nameInput, error.message);
+            nameInput.addEventListener('input', () => clearFieldError(nameInput), { once: true });
+            nameInput.focus();
+        } else if (!(isNew && saved)) reportSaveFailure(error, sameOpening, hostName);
         else if (sameOpening()) toast(error.message, 'danger');
         // 清單重載不等它回來：儲存鈕要先恢復，才能接著改或再按一次
         if (isNew && saved) {

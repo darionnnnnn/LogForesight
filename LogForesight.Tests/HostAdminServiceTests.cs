@@ -104,7 +104,7 @@ public class HostAdminServiceTests : IDisposable
         }));
 
         Assert.Equal(expected, ex.Message);
-        Assert.Equal(ApiErrorCodes.ValidationFailed, ex.Code);
+        Assert.Equal(ApiErrorCodes.NameTaken, ex.Code);
         var host = _hosts.FindByName("SRV-01")!;
         Assert.Equal("SRV-01", host.HostName);
         Assert.Equal("原描述", host.RoleDesc);

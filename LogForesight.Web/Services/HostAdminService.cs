@@ -375,9 +375,9 @@ public class HostAdminService
         if (request.IsNew && existing != null)
         {
             if (existing.MergedInto != null)
-                throw DomainException.Validation(
+                throw new DomainException(ApiErrorCodes.NameTaken,
                     $"「{existing.HostName}」已併入「{HostIdentityResolver.Surviving(_hosts.GetAll(), existing).HostName}」，不能重新新增；要分開使用請先在主機清單解除合併。");
-            throw DomainException.Validation(existing.Active
+            throw new DomainException(ApiErrorCodes.NameTaken, existing.Active
                 ? $"「{existing.HostName}」已存在；請在主機清單按「編輯」修改。"
                 : $"「{existing.HostName}」已存在但目前停用；請在主機清單按「編輯」重新啟用。");
         }

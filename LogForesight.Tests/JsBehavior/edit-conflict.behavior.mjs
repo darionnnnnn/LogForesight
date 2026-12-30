@@ -434,7 +434,7 @@ const cases = {
         assert.equal(page.el('#rule-description').value, '別人改的說明');
     },
 
-    // ── 第 90 輪 A1：存檔途中改開別的視窗 ─────────────────────────────────────
+    // ── 存檔途中改開別的視窗 ─────────────────────────────────────
     async permissionConfirmSwitchedLeavesLaterWindowAlone() {
         const gate = deferred();
         const checked = new Map([[1, {}], [2, {}]]);

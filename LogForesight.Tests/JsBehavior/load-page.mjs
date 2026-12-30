@@ -90,7 +90,11 @@ export function loadPage(file, { get, send = () => ({}), stubs = {}, disabled = 
     guard.installModalGuard({ addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) });
     const fireModal = (type, target) => (listeners[type] ?? []).forEach(fn => fn({ type, target, preventDefault() { } }));
 
+    const fieldErrors = read('core', 'field-errors.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+    const { setFieldError, clearFieldError } = new Function('document', `${fieldErrors}\nreturn { setFieldError, clearFieldError };`)(document);
+
     const defaults = {
+        setFieldError, clearFieldError,
         holdOpening: guard.holdOpening, reportSaveFailure: guard.reportSaveFailure,
         api: {
             get: async url => { env.gets.push(url); return get(url); },

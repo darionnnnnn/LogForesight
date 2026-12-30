@@ -788,7 +788,6 @@ export function showDetailModal({ title = '', body, size, fullscreen = false, on
     const titleId = `lf-modal-title-${Math.random().toString(36).slice(2, 10)}`;
     el.setAttribute('aria-labelledby', titleId);
     el.setAttribute('tabindex', '-1');   // 上層關閉後焦點要放得回這個視窗
-    el.setAttribute('tabindex', '-1');
     el.innerHTML = `
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content" tabindex="-1">

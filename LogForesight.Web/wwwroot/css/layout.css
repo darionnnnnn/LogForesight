@@ -981,6 +981,18 @@
     }
 }
 
+/* 有視窗開著時提示訊息移到左上，不蓋住頁尾按鈕。用 :has 而不是 body.modal-open：疊開的上層關閉時 Bootstrap 會拿掉它 */
+body:has(.modal.show) #lf-toast-container {
+    top: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+    left: 0 !important;
+    margin: 0;
+}
+
+/* 不蓋到視窗右上角的關閉鈕 */
+#lf-toast-container .toast { max-width: calc(100vw - 5rem); }
+
 /* 面板左側放不下提示訊息時移到上方（蓋過 Bootstrap 定位類別的 !important） */
 @media screen and (max-width: 991.98px) {
     body:has(> .lf-ai.is-open) #lf-toast-container {
