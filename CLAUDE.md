@@ -43,8 +43,8 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   GitHub CI 只在推送 `dev` 時跑（`.github/workflows/ci.yml`），開發分支沒有 CI 可看，以本機測試為準。
   併入順序：併 `dev` 並推送 → 看這次 CI 的結論 → 通過才刪除該 `feature/*` 分支；測試紅就在該分支修好再併一次。
   被取消且沒有執行任何步驟是 GitHub 配不到執行機，不是測試紅：重跑該工作，仍配不到時 macOS 以本機全量為準。
-- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **14,634 通過／19 略過**、macOS **14,618 通過／35 略過**，全量 Windows 約 14 分鐘、macOS 約 3～5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
-  歷次基線見 `docs/archive/README.md`。Windows 略過的 19 筆是 18 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
+- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **15,092 通過／19 略過**、macOS **15,076 通過／35 略過**，全量 Windows 約 14 分鐘、macOS 約 5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
+  Windows 沒有人登入桌面時 `CertificatePinningTests` 10 筆會紅（匯入測試憑證被拒），登入後再跑。Windows 略過的 19 筆是 18 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
   `dotnet test --filter "FullyQualifiedName~HelpContentServiceTests|FullyQualifiedName~HelpWritingGuide"`（後者是說明書句長守門，名稱不含 HelpContent，漏掉就是超長句一路帶到全量）與 JSON／Markdown 結構校驗；
   不把定向結果當成整合基線。**改前端的段落**定向篩選至少要含 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`——
   後三類名稱不含 UiTests，漏掉就是漏 import、`mini-dom` 缺方法這種整頁掛掉的退化一路帶到輪末全量才紅；改詢問 AI 或說明書的 AI 版加 `HelpSectionSelection|HelpAiOpenChapter|AiPrompts`，改篩選列的 markup 或選項加 `FindCatalog`；改 view markup 前先 `grep` 測試專案找被斷言的字串（斷言 markup 的測試不一定叫 UiTests），改 view（含註解）加跑 `HelpChapterPage`，新增或改 `*.behavior.mjs` 加跑 `NodeRuntimeTests`，改現行文件加跑 `DocNarrativeGuardTests`；新增或搬動端點、在 `IIssueAggregateQuery` 加方法時加跑 `Authorization|ControllerRouteSnapshot|IssueExclusionTests`（授權涵蓋清單與介面反射守門，名稱與被改的服務無關，定向篩選掃不到）；
@@ -178,10 +178,10 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 不要對測試的 `HttpListener` 呼叫 `Stop`：Unix 上 `Dispose` 會重新綁 port，被平行測試占走就擲例外，Windows 測不出來；一律用 `Close`（`LogForesight.Tests/BannedSymbols.txt` 禁用）。
 - 不要在測試傳 node 實驗旗標：會隨大版本移除，一移除就是整批行為測試同時紅（`NodeRuntimeTests` 守門）。版本下限只在 `NodeRuntime.MinimumVersion` 判定。
 - 不要在正式碼用 `System.Diagnostics.EventLogEntryType`：它的組件標 Windows 專屬，一律用 `LogEntryType`，只有 `EventRecordMapper.FromClassic` 是轉換點（`BannedSymbols.txt` 禁用）。呼叫 Windows 專屬 API 要有平台守門；`CA1416` 在 `Directory.Build.props` 是建置錯誤，不得用 `NoWarn`／`#pragma` 壓掉。
-- 不要在 `showDetailModal` 開著時再開一個：Bootstrap 5.3 不支援疊開，內層關閉後背景可捲動、外層焦點鎖定失效。已在 modal 內的次要選擇用就地面板（樣板：`issue-focus.js` 的「指定問題」）。
+- 不要在 `showDetailModal` 開著時再開一個：兩層疊著看不出哪一層是目前的。焦點由 `core/layout.js` 統一處理，各頁不必自己補。例外只有請使用者確認的小視窗與「管理常用語」。已在 modal 內的次要選擇用就地面板（樣板：`issue-focus.js` 的「指定問題」）。
 - 詢問 AI 的焦點只由 `ChatFocusResolver` 決定（確定性規則、整詞比對、不呼叫 AI 做路由），整日摘要只取自 `GetDetail` 回傳的 DTO——另讀紀錄會把案件授與檢視範圍外的整日敘事帶進 prompt。
 - 不要在頁面現場拼文字樣式、按鈕類別，也不要寫設計系統外的中斷點與按鈕變體：`text-danger|text-warning|text-success`、`small text-muted`、`btn-link`、
-  頁面模組手寫 `'btn btn-…'` 全站禁止（`DesignSystemGuardUiTests`）。規則在 DESIGN-SYSTEM §8.1～§8.4、共用出口在 §8.6；
+  頁面模組手寫 `'btn btn-…'` 全站禁止（`DesignSystemGuardUiTests`）。規則在 DESIGN-SYSTEM §8.1～§8.4、共用出口在 §8.6；元件自己的寬度用 container query，只用 §8.4 列出的值；
   同一結構在三個以上頁面出現才抽進 `core/`，抽了就刪掉各頁那份。
 - 不要讓 `lf-text-data` 之類的短值在字中斷行：`overflow-wrap: anywhere` 會把表格欄最小寬度算成一個字（IP、日期逐字直排）；需要任意斷行的容器才用 `lf-break-anywhere`。
 - 改 markup 的類別名之前，grep 全前端的 `querySelector`／`closest`：別的模組用舊類別找元素時不會報錯，只會靜默找不到
@@ -199,7 +199,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   快取鍵用包裝前的內容算——界線帶隨機值，混進鍵就永遠不命中。
 - 不要讓表單在「還沒讀到」時就能送出，也不要讓「新增」走到更新：選項或現值沒載好時送出鈕停用（空白會被當成全部取消寫回去），新增類請求帶 `IsNew`、已存在就擋下並說明去哪裡改。
 - 不要把 `confirmAction` 的 `null` 當成「取消」那一邊：`null` 是 Esc、點遮罩或右上角關閉；兩顆鈕都會做事的視窗，拿到 `null` 要整個不做。
-- 不要在樣式表寫動畫秒數或另訂節奏：一律引用 `base.css` 的 `--lf-motion-*`（`MotionGuardUiTests`）。`reveal` 只用在使用者剛做的動作，資料決定的顯示與輪詢重畫維持瞬間；同一處互換的兩塊在標記裡要相鄰，中間夾別的欄位就會先撐開再彈回。
+- 不要在樣式表寫動畫秒數或另訂節奏：一律引用 `base.css` 的 `--lf-motion-*`（`MotionGuardUiTests`）。`reveal` 只用在使用者剛做的動作，資料決定的顯示與輪詢重畫維持瞬間；同一處換內容用 `swap` 一次換完；展開的區塊不直接放在有間隔（gap）或會換行的容器裡，否則第一格先跳一段、旁邊的按鈕被擠走（DESIGN-SYSTEM §4）。
 - 會真的呼叫 AI 的真路由測試不要共用帳號連打：每人每分鐘 6 次（`ManualAiThrottle`）是行程內共用的，全量並行時互相占用次數就是偶發 429；畫面量測情境同理，一批裡放多個會問 AI 的情境要分開跑。
 - 新增 `*.behavior.mjs` 案例要同時在 C# `InlineData` 登錄，前端行為測試一律經 `NodeRuntime.RunOrFail` 執行（`NodeRuntimeTests` 守門兩件事）。
 - K 的來源鍵就緒閘門必須分開：`IIssueAggregateQuery` 等 `lf_top_issues.source_key` 回填與
