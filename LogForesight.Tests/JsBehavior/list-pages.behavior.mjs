@@ -71,6 +71,7 @@ function makeAudit() {
         const history = { replaceState() {} };
         const conditionParams = () => new URLSearchParams();
         const render = () => onRender(lastResult);
+        const renderDefaultRangeNotice = () => {};
     `, { api, createSeqGuard, renderLoading: () => {}, showRangeProblem: () => null, onRender: (r) => rendered.push(r) });
     return { run: inst.search, api, rendered };
 }
@@ -99,6 +100,7 @@ async function openAudit(query) {
         ${extractFunction(source, 'function applyUrlToForm(')}
         ${extractFunction(source, 'function conditionParams(')}
         ${extractFunction(source, 'async function search(')}
+        const reload = () => search();
         return init;
     `)({ get: async url => { urls.push(url); return {}; } }, { getElementById: node }, { search: query }, createSeqGuard,
         () => null, () => {}, () => {}, async () => {}, () => {}, date => date.toISOString().slice(0, 10));

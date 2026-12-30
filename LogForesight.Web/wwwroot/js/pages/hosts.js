@@ -116,7 +116,8 @@ async function load() {
     setupOsChips();
     setupPrtgMapChips();
     renderQueues();
-    await search();
+    // 清單查詢另記一次 guardLoad：選項載入中使用者已換過篩選時，「最新一次」以查詢送出的先後為準
+    await reload();
 }
 
 function fillSentinelOptions() {
@@ -379,6 +380,12 @@ async function selectAllMatching(button) {
 }
 
 function render() {
+    // 查詢失敗後清單上是失敗說明，但選取列的動作仍會呼叫這裡：只更新選取列
+    if (!lastResult) {
+        selection.renderBar();
+        return;
+    }
+
     document.getElementById('host-count').textContent = `共 ${lastResult.total} 台`;
 
     const hasFilter = hasActiveFilter();

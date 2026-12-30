@@ -34,7 +34,8 @@ async function init() {
     applyUrlToForm();
     // 條件的選項到齊才開放由對話帶入
     aiPage = registerAiPage({ getQuery: () => location.search, applyQuery });
-    await search();
+    // 清單查詢另記一次 guardLoad：選項載入中使用者已按過「套用」時，「最新一次」以查詢送出的先後為準
+    await reload();
 }
 
 /** 「隱藏登入成功與登出」送出的排除動作；同時指定了動作時，後端以指定的動作為準 */
@@ -230,6 +231,7 @@ async function search() {
         // 過期請求的失敗不處理：使用者此刻在等的是新請求
         if (!searchGuard.isCurrent(seq)) return;
         lastResult = null;
+        renderDefaultRangeNotice(false);
         throw err;
     }
     if (!searchGuard.isCurrent(seq)) return;

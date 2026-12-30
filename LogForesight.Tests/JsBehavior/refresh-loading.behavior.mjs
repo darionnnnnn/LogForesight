@@ -7,12 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
+import { loadPage, fire } from './load-page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const jsRoot = path.resolve(here, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
-const dom = installDom();
+let dom = installDom();
 window.addEventListener ??= () => { };
-const { renderLoading, guardLoad, renderEmpty } = await import(pathToFileURL(path.join(jsRoot, 'core', 'ui.js')).href);
+const { renderLoading, guardLoad, renderEmpty, createPageSelection } = await import(pathToFileURL(path.join(jsRoot, 'core', 'ui.js')).href);
 const { createSeqGuard } = await import(pathToFileURL(path.join(jsRoot, 'core', 'async-guards.js')).href);
 console.error = () => { };
 
@@ -28,6 +29,92 @@ function list() {
     return { box, old };
 }
 const skeleton = box => box.querySelector('.lf-loading');
+const later = () => new Promise(r => setTimeout(r, 0));
+const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((a, b) => { resolve = a; reject = b; });
+    return { promise, resolve, reject };
+};
+/** 切出頁面模組的一個頂層函式 */
+function cut(page, declaration) {
+    const source = fs.readFileSync(path.join(jsRoot, 'pages', page), 'utf8').replaceAll('\r\n', '\n').replace(/^\uFEFF/, '');
+    const from = source.indexOf(declaration);
+    assert(from >= 0, `找不到 production 函式：${declaration}`);
+    return source.slice(from, source.indexOf('\n}\n', from) + 3);
+}
+/** 整頁模組案例：載入流程用 production 版本。loadPage 會換一份全域 DOM，之後新增的節點跟著它 */
+const shared = () => ({ renderLoading, guardLoad, renderEmpty });
+/** 頁面以 event.currentTarget 取按鈕（替身的 click() 不帶） */
+const press = (env, id) => env.el(id).listeners.click.forEach(h => h({ currentTarget: env.el(id) }));
+/** 稽核頁整頁：多選清單的 selectedOptions 替身不會自己算 */
+function auditPage(get) {
+    globalThis.history = { replaceState() { } };
+    const searchableUserSelect = () => ({ element: document.createElement('div'), select: document.createElement('select') });
+    const env = loadPage('audit.js', { stubs: { ...shared(), searchableUserSelect, toLocalDateString: () => '' }, get });
+    env.el('audit-actions').selectedOptions = [];
+    env.queries = () => env.gets.filter(url => url.startsWith('/api/audit?')).length;
+    return env;
+}
+const assertFailed = box => {
+    assert(box.textContent.includes('載入失敗'), '要畫出失敗說明');
+    assert(!box.inert, '清單不可停在不能按');
+};
+
+function hostsPage() {
+    let gate = null, failing = false;
+    const env = loadPage('hosts.js', {
+        stubs: { ...shared(), createPageSelection },
+        get: async url => {
+            if (url === '/api/admin/host-groups') { await gate?.promise; return []; }
+            if (url === '/api/admin/users') return [{ userId: 2, account: 'bob', displayName: 'Bob', active: true }];
+            if (url === '/api/admin/netiq/overview') return { sentinelNames: [], ipConflicts: [], pendingAssignmentCount: 0, ipConflictCount: 0, ungroupedCount: 0 };
+            if (url.startsWith('/api/admin/hosts/ids?')) return { hostIds: [1, 2], total: 2, ownerUserIds: {} };
+            if (failing) throw new Error('x');
+            return { items: [], total: 0, page: 1, pageSize: 25 };
+        },
+        send: (_method, _url, body) => ({ updatedCount: body.hostIds.length, skipped: [], hosts: [] })
+    });
+    env.ready = settle().then(settle);
+    env.holdOptions = () => { gate = deferred(); };
+    env.releaseOptions = () => gate.resolve();
+    env.failList = () => { failing = true; };
+    return env;
+}
+
+/** 我的交辦的首次載入（load＋清單查詢），期間插入一次換篩選的查詢 */
+function handlerLoad(summary, pending) {
+    const ordersEl = dom.newElement('div'), pagerEl = dom.newElement('nav'), kpiEl = dom.newElement('div');
+    const source = ['async function load(', 'async function loadOrdersGuarded(', 'async function loadOrders(']
+        .map(d => cut('handler-detail.js', d)).join('\n');
+    const api = { get: url => url.endsWith('/summary') ? summary.promise : new Promise((resolve, reject) => pending.push({ resolve, reject })) };
+    const page = new Function('api', 'guardLoad', 'renderLoading', 'ordersGuard', 'kpiEl', 'ordersEl', 'ordersPagerEl', `
+        const userId = 1, location = { search: '' };
+        let currentUser = { userId: 1 }, isSelf, canReply, summary, listNotice = true, advancedAllowed, advancedPending;
+        const hasCapability = () => true, canViewHandlerPage = () => true, getCurrentUser = async () => currentUser;
+        const renderHeader = () => {}, renderKpi = () => {}, renderOrders = () => {}, ordersUrl = () => '/orders';
+        ${source}
+        return { load, loadOrders };`)(api, guardLoad, renderLoading, createSeqGuard(), kpiEl, ordersEl, pagerEl);
+    const loadOrdersPage = async () => {
+        const first = guardLoad([kpiEl, ordersEl, pagerEl], page.load);
+        guardLoad([ordersEl, pagerEl], page.loadOrders);   // 摘要還沒回來時換篩選
+        await first;
+    };
+    return { loadOrdersPage, ordersEl, kpiEl };
+}
+
+function hostDetailLoad({ canMaintain = false, options = [] } = {}) {
+    const pending = [], drawn = [];
+    const next = list => () => { const d = deferred(); list.push(d); return d.promise; };
+    const detail = next(pending), option = next(options);
+    const load = new Function('document', 'loadSeq', 'renderLoading', 'api', 'getCurrentUser', 'hasCapability',
+        'renderHeader', 'loadHostOrders', 'renderTimeline', 'renderIssues', 'renderCheckup', 'loadPrtgMapping',
+        `const hostId = 1; let currentDays = 30, currentUser, canMaintainHost, localAnalysisEnabled;\n${cut('host-detail.js', 'async function load()')}\nreturn load;`)(
+        { getElementById: () => dom.newElement('div') }, createSeqGuard(), () => { },
+        { get: url => url.includes('schedule') ? option() : detail() }, async () => ({}), () => canMaintain,
+        () => { }, () => { }, () => { }, d => drawn.push(d.days), () => { }, () => { });
+    return { load, pending, drawn };
+}
+
 const released = box => !box.inert && box.getAttribute('aria-busy') === null && !box.classList.contains('lf-refreshing');
 
 const cases = {
@@ -103,6 +190,7 @@ const cases = {
         modal.style.display = 'none';
         document.activeElement = document.body;
         modal.dispatch('hidden.bs.modal');
+        await later();
         assert.equal(document.activeElement, box);
     },
     async staleFailureKeepsNewResult() {
@@ -134,23 +222,205 @@ const cases = {
         assert.equal(count.children.length + pager.children.length, 0);
         await settle();
     },
+    async failedRetryLeavesNotesWithoutSkeleton() {
+        const { box } = list();
+        const note = dom.newElement('div');
+        note.dataset.clearOnly = '';
+        await guardLoad([box, note], fail);
+        box.find(n => n.tagName === 'BUTTON').click();
+        assert(skeleton(box));
+        assert.equal(note.children.length, 0, '清單外的說明不放骨架');
+        await settle();
+    },
+    async openerKeepsFocusAfterModalCloses() {
+        const { box } = list();
+        const modal = dom.newElement('div'), submit = dom.newElement('button'), opener = dom.newElement('button');
+        modal.className = 'modal';
+        modal.appendChild(submit);
+        dom.body.append(modal, opener);
+        renderLoading(box, 3, { refresh: true });
+        submit.focus();
+        box.replaceChildren(dom.newElement('table'));
+        await settle();
+        modal.style.display = 'none';
+        document.activeElement = document.body;
+        // 順序同瀏覽器：視窗上的監聽先跑，掛在 document 的歸還焦點後跑
+        modal.dispatch('hidden.bs.modal');
+        // 同 layout.js：焦點掉了才還給開啟者
+        if (document.activeElement === document.body) opener.focus();
+        await later();
+        assert.equal(document.activeElement, opener, '開啟者還在就不搶焦點');
+    },
+    // 主機維護：存檔後的完整重載還在等選項，使用者換了篩選；之後才送出的查詢失敗時要看得到
+    async hostsSaveReloadQueryFailureShows() {
+        const env = hostsPage();
+        await env.ready;
+        env.holdOptions();
+        const saving = fire(env.el('batch-tier-form'), 'submit');
+        await settle();
+        env.el('sentinel-filter').dispatch('change');
+        await settle();
+        env.failList();
+        env.releaseOptions();
+        await saving;
+        await settle();
+        assertFailed(env.el('host-list'));
+    },
+    async hostsSelectionStillWorksAfterFailedQuery() {
+        const env = hostsPage();
+        await env.ready;
+        env.failList();
+        env.el('sentinel-filter').dispatch('change');
+        await settle();
+        assertFailed(env.el('host-list'));
+        env.el('host-selection-bar').classList.add('d-none');
+        press(env, 'btn-select-all-matching');
+        await settle();
+        assert(!env.el('host-selection-bar').classList.contains('d-none'), '全選後選取列要出現');
+        const toasts = env.toasts.length;
+        document.querySelector = () => ({ value: 'add' });
+        env.click('btn-batch-owners');
+        env.checkboxes('batch-owners-checks')[0].checked = true;
+        await fire(env.el('batch-owners-form'), 'submit');
+        await settle();
+        assert(env.hidden.includes('batch-owners-modal'), '存成功要關窗');
+        assert.deepEqual(env.toasts.slice(toasts).map(t => t.message), ['已更新 2 台主機的負責人']);
+    },
+    async permissionSelectAllWorksAfterFailedQuery() {
+        let failing = false;
+        const env = loadPage('permission-changes.js', {
+            stubs: { ...shared(), createPageSelection },
+            get: async url => {
+                if (url.startsWith('/api/permission-changes/ids?')) return { changeIds: [1, 2], total: 2 };
+                if (url.startsWith('/api/permission-changes?')) {
+                    if (failing) throw new Error('x');
+                    return { items: [], total: 0, page: 1, pageSize: 25 };
+                }
+                return [];
+            }
+        });
+        await settle();
+        failing = true;
+        env.click('btn-reset-filters');
+        await settle();
+        assertFailed(env.el('perm-list'));
+        env.el('perm-selection-bar').classList.add('d-none');
+        press(env, 'btn-select-all-matching');
+        await settle();
+        assert(!env.el('perm-selection-bar').classList.contains('d-none'), '全選後選取列要出現');
+    },
+    // 稽核：動作選項還在載入時按「套用」，之後送出的查詢失敗時要看得到
+    async auditInitQueryFailureShows() {
+        const gate = deferred();
+        let failing = false;
+        const env = auditPage(async url => {
+            if (url === '/api/audit/actions') { await gate.promise; return {}; }
+            if (url.startsWith('/api/audit?') && failing) throw new Error('x');
+            return { items: [], total: 0 };
+        });
+        await settle();
+        fire(env.el('audit-filter'), 'submit');
+        await settle();
+        failing = true;
+        gate.resolve();
+        await settle();
+        assert.equal(env.queries(), 2);
+        assertFailed(env.el('audit-list'));
+    },
+    async auditFailureHidesDefaultRangeNotice() {
+        let failing = false;
+        const env = auditPage(async url => {
+            if (!url.startsWith('/api/audit?')) return {};
+            if (failing) throw new Error('x');
+            return { items: [], total: 0, defaultRangeApplied: true };
+        });
+        const notice = env.el('audit-default-range');
+        await settle();
+        assert.equal(notice.hidden, false);
+        failing = true;
+        fire(env.el('audit-filter'), 'submit');
+        await settle();
+        assert.equal(env.queries(), 2);
+        assert.equal(notice.hidden, true, '查詢失敗後「未指定起日」要收掉');
+    },
+    // 我的交辦：摘要還在載入時換了篩選，之後送出的清單查詢失敗時要畫在清單上
+    async handlerFirstLoadQueryFailureShowsOnList() {
+        const summary = deferred();
+        const pending = [];
+        const { loadOrdersPage, ordersEl, kpiEl } = handlerLoad(summary, pending);
+        const loading = loadOrdersPage();
+        await settle();
+        pending.splice(0).forEach(p => p.reject(new Error('x')));
+        summary.resolve({});
+        await settle();
+        pending.splice(0).forEach(p => p.reject(new Error('x')));
+        await loading;
+        assertFailed(ordersEl);
+        assert(!kpiEl.textContent.includes('載入失敗'));
+    },
+    async reportsFailureKeepsOtherViewPeriod() {
+        for (const [view, expected] of [['effectiveness', '近 7 天'], ['overview', '']]) {
+            const nodes = new Map();
+            const byId = id => {
+                if (!nodes.has(id)) { const n = dom.newElement('span'); n.textContent = '近 7 天'; nodes.set(id, n); }
+                return nodes.get(id);
+            };
+            const run = new Function('loadReport', 'document', 'currentView',
+                `let currentData = {};\n${cut('reports.js', 'async function loadReportOrClear(')}\nreturn loadReportOrClear;`)(
+                fail, { getElementById: byId }, view);
+            await assert.rejects(run());
+            assert.equal(byId('report-period-title').textContent, expected, view);
+            assert.equal(byId('wall-period-meta').textContent, expected, view);
+        }
+    },
+    async issueOwnerMuteReloadFailureShows() {
+        let failing = false, apply;
+        const env = loadPage('issue-owners.js', {
+            stubs: { ...shared(), openIssueMuteModal: options => { apply = options.onApplied; } },
+            get: async url => {
+                if (failing) throw new Error('x');
+                return url === '/api/admin/issue-owners' ? [{ sourceName: 'Disk', eventId: 7, displayLabel: 'Disk 7', ownerUserIds: [], ownerNames: [], muteHistory: [] }] : [];
+            }
+        });
+        await settle();
+        const mute = env.el('issue-owner-list').find(n => n.tagName === 'BUTTON' && n.textContent.includes('靜音'));
+        mute.click();
+        failing = true;
+        await apply();
+        await settle();
+        assertFailed(env.el('issue-owner-list'));
+    },
     async rapidDayChangesDrawOnlyLatest() {
-        const source = fs.readFileSync(path.join(jsRoot, 'pages', 'host-detail.js'), 'utf8').replaceAll('\r\n', '\n').replace(/^\uFEFF/, '');
-        const from = source.indexOf('async function load()');
-        const body = source.slice(from, source.indexOf('\n}\n', from) + 3);
-        const pending = [], drawn = [];
-        const load = new Function('document', 'loadSeq', 'renderLoading', 'api', 'getCurrentUser', 'hasCapability',
-            'renderHeader', 'loadHostOrders', 'renderTimeline', 'renderIssues', 'renderCheckup', 'loadPrtgMapping',
-            `const hostId = 1; let currentDays = 30, currentUser, canMaintainHost, localAnalysisEnabled;\n${body}\nreturn load;`)(
-            { getElementById: () => dom.newElement('div') }, createSeqGuard(), () => { },
-            { get: () => new Promise(resolve => pending.push(resolve)) }, async () => ({}), () => false,
-            () => { }, () => { }, () => { }, detail => drawn.push(detail.days), () => { }, () => { });
+        const { load, pending, drawn } = hostDetailLoad();
         const first = load(), second = load();
-        pending[1]({ days: 14 });
+        pending[1].resolve({ days: 14 });
         await second;
-        pending[0]({ days: 7 });
+        pending[0].resolve({ days: 7 });
         await first;
         assert.deepEqual(drawn, [14], '較早按的那一次晚到，不可蓋掉新的');
+    },
+    async localHostSlowOptionsDoNotOverwrite() {
+        const options = [];
+        const { load, pending, drawn } = hostDetailLoad({ canMaintain: true, options });
+        const first = load();
+        pending[0].resolve({ days: 7, source: 'local' });
+        await settle();
+        const second = load();
+        pending[1].resolve({ days: 14, source: 'local' });
+        await settle();
+        options[1].resolve({});
+        await second;
+        options[0].resolve({});
+        await first;
+        assert.deepEqual(drawn, [14]);
+    },
+    async staleHostDetailFailureIsSwallowed() {
+        const { load, pending } = hostDetailLoad();
+        const first = load(), second = load();
+        pending[1].resolve({ days: 14 });
+        await second;
+        pending[0].reject(new Error('x'));
+        await first;   // 外擲的話，首次載入的 guardLoad 會把 PRTG 對應換成「載入失敗」
     }
 };
 

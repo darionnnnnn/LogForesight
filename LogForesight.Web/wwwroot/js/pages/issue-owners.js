@@ -325,7 +325,7 @@ function openMute(rule) {
         eventId: rule.eventId,
         issueLabel: issueLabel(rule),
         currentMute: rule.currentMute ?? null,
-        onApplied: load
+        onApplied: () => guardLoad(listContainer, load)
     });
 }
 

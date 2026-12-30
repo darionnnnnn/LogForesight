@@ -46,7 +46,19 @@ public class RefreshLoadingBehaviorTests
     [InlineData("focusInClosingModalIsCheckedAfterItCloses")]
     [InlineData("staleFailureKeepsNewResult")]
     [InlineData("latestFailureClearsCountAndPager")]
+    [InlineData("failedRetryLeavesNotesWithoutSkeleton")]
+    [InlineData("openerKeepsFocusAfterModalCloses")]
+    [InlineData("hostsSaveReloadQueryFailureShows")]
+    [InlineData("hostsSelectionStillWorksAfterFailedQuery")]
+    [InlineData("permissionSelectAllWorksAfterFailedQuery")]
+    [InlineData("auditInitQueryFailureShows")]
+    [InlineData("auditFailureHidesDefaultRangeNotice")]
+    [InlineData("handlerFirstLoadQueryFailureShowsOnList")]
+    [InlineData("reportsFailureKeepsOtherViewPeriod")]
+    [InlineData("issueOwnerMuteReloadFailureShows")]
     [InlineData("rapidDayChangesDrawOnlyLatest")]
+    [InlineData("localHostSlowOptionsDoNotOverwrite")]
+    [InlineData("staleHostDetailFailureIsSwallowed")]
     public void 重查與失敗的畫面行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

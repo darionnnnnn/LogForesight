@@ -56,16 +56,24 @@ async function load() {
     renderLoading(document.getElementById('host-timeline'), 2, { refresh: true });
     renderLoading(document.getElementById('host-issues'), 3, { refresh: true });
 
-    const [detail, user] = await Promise.all([
-        api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
-        getCurrentUser()
-    ]);
+    let detail, user;
+    try {
+        [detail, user] = await Promise.all([
+            api.get(`/api/host-detail/${hostId}?days=${currentDays}`, { silent: true }),
+            getCurrentUser()
+        ]);
+    } catch (err) {
+        // 過期請求的失敗不處理：首次載入交出的容器比換天數多，晚到的失敗會把已載好的 PRTG 對應換掉
+        if (!loadSeq.isCurrent(seq)) return;
+        throw err;
+    }
     if (!loadSeq.isCurrent(seq)) return;
     currentUser = user;
     canMaintainHost = hasCapability(user, 'Maintain');
 
     if (canMaintainHost && detail.source === 'local') {
         const options = await api.get('/api/admin/schedule/options', { silent: true }).catch(() => null);
+        if (!loadSeq.isCurrent(seq)) return;
         localAnalysisEnabled = options?.localAnalysisEnabled ?? true;
     }
 

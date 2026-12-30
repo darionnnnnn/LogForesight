@@ -15877,5 +15877,24 @@
         "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const mid = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }; const t = mid($('.lf-topbar__title')); const off = ['#lf-host-search', '#lf-font-scale'].filter(q => Math.abs(mid($(q)) - t) > 6); return off.length ? '頁首換成兩排：' + off.join('、') + ' 不在標題那一排' : null; })();"
       }
     ]
+  },
+  {
+    "name": "動態版面-減少動態時很快回來的重查不閃",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      1440
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr"
+      },
+      {
+        "wait": 500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); return (async () => { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) return '前提不成立：要在減少動態下量'; const real = window.fetch; let delay = 900; window.fetch = async (...a) => { await wait(delay); return real(...a); }; try { const list = $('#record-list'), shade = () => +getComputedStyle(list).opacity; $('.pagination .page-item:nth-child(3) .page-link').click(); await wait(60); if (list.getAttribute('aria-busy') !== 'true') return '前提不成立：重查沒有標成忙碌'; if (shade() < .99) return '才等 0.06 秒舊清單就變淡了（' + shade().toFixed(2) + '）'; await wait(550); if (shade() > .85) return '等了 0.6 秒，舊清單沒有變淡（' + shade().toFixed(2) + '）'; return null; } finally { window.fetch = real; } })();"
+      }
+    ]
   }
 ]

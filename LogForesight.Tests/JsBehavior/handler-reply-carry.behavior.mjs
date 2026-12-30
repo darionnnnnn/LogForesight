@@ -436,6 +436,7 @@ const loadOrders = async () => {
     await null;
     currentRows = rowsOf(page);
 };
+${extractFunction('async function loadOrdersGuarded(')}
 ${/const nextOrderGuard = createSeqGuard\(\);/.exec(handlerSource)?.[0] ?? ''}
 ${extractFunction('const onOrderFilterChange = () =>')};
 ${extractFunction('function isNextCandidate(')}

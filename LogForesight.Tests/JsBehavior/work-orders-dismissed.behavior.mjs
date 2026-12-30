@@ -100,6 +100,24 @@ const textsOf = (node, predicate) => { const out = []; node.find(n => { if (pred
 const buttonsOf = node => textsOf(node, n => n.tagName === 'BUTTON');
 
 const cases = {
+    // 連按頁碼：舊頁晚到不可蓋掉新頁
+    async lateOldPageDoesNotOverwrite() {
+        const pending = [], drawn = [];
+        const run = new Function('api', 'createSeqGuard', 'renderLoading', 'renderDismissed', 'hasCapability', `
+            let dismissedLoaded, dismissedPage = 2, currentUser, dismissedContainer;
+            const dismissedGuard = createSeqGuard();
+            ${extractFunction('async function loadDismissed(')}
+            return loadDismissed;`)(
+            { get: () => new Promise(resolve => pending.push(resolve)) },
+            () => { let n = 0; return { next: () => ++n, isCurrent: v => v === n }; },
+            () => { }, data => drawn.push(data.page), () => true);
+        const first = run(), second = run();
+        pending[1]({ page: 3, total: 1, groups: [{}] });
+        await second;
+        pending[0]({ page: 2, total: 1, groups: [{}] });
+        await first;
+        assert.deepEqual(drawn, [3]);
+    },
     // 0 筆：顯示說明文字（標題寫明是什麼資料），沒有表格、沒有按鈕
     emptyShowsExplanation() {
         const { renderDismissed, dismissedContainer, dismissedCountEl, log } = env();

@@ -1760,14 +1760,6 @@ a.lf-badge:hover { text-decoration: underline; }
     text-align: center;
 }
 
-/* 重查中留著的舊內容：很快就回來的請求不閃一下，等久了才淡化 */
-@media screen {
-    .lf-refreshing {
-        opacity: .55;
-        transition: opacity var(--lf-motion-fast) linear var(--lf-motion-wait);
-    }
-}
-
 .lf-skeleton {
     width: var(--lf-skeleton-width, auto);
     height: 1rem;
@@ -1794,6 +1786,18 @@ a.lf-badge:hover { text-decoration: underline; }
 
 .lf-fade-in,
 .lf-enter:not(:has(> .lf-loading)) { animation: lf-fade-in var(--lf-motion-mid) var(--lf-ease-enter); }
+
+/* 重查中留著的舊內容：很快就回來的請求不閃一下，等久了才淡化。
+   用 animation 加延遲：減少動態的全站規則會關掉 transition，延遲跟著失效。
+   排在淡入之後並多寫 .lf-enter：上一次淡入的類別還在時，仍以這一條為準 */
+@media screen {
+    .lf-refreshing,
+    .lf-refreshing.lf-enter { animation: lf-refresh-dim var(--lf-motion-fast) linear var(--lf-motion-wait) forwards; }
+}
+
+@keyframes lf-refresh-dim {
+    to { opacity: .55; }
+}
 
 
 @keyframes lf-skeleton-shimmer {

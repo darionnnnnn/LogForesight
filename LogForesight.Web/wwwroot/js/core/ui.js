@@ -1587,8 +1587,8 @@ function retryNode(containers, fn, options) {
     wrap.appendChild(button('重試', {
         icon: 'arrow-counterclockwise',
         onClick: () => {
-            // span／nav 是清單外的筆數與頁碼，不放骨架
-            containers.filter(container => !/^(SPAN|NAV)$/.test(container.tagName))
+            // span／nav 與標了 data-clear-only 的是清單外的筆數、頁碼與說明，不放骨架
+            containers.filter(container => !/^(SPAN|NAV)$/.test(container.tagName) && container.dataset.clearOnly === undefined)
                 .forEach(container => renderLoading(container));
             guardLoad(containers, fn, options);
         }
@@ -1672,7 +1672,8 @@ function catchLostFocus(target) {
     const modal = active?.closest?.('.modal');
     // 焦點還在正要關掉的視窗裡：關完它才會掉，那時再看一次
     if (modal && modal.style.display !== 'none') {
-        modal.addEventListener('hidden.bs.modal', () => catchLostFocus(target), { once: true });
+        // 延後一拍：關窗的共用處理（layout.js，掛在 document）要先把焦點還給開啟者，還不回去才輪到清單
+        modal.addEventListener('hidden.bs.modal', () => setTimeout(() => catchLostFocus(target)), { once: true });
         return;
     }
     if (active && active !== document.body && !modal) return;

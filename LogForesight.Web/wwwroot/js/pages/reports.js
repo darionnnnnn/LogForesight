@@ -123,8 +123,11 @@ async function loadReportOrClear() {
     } catch (err) {
         currentData = null;
         document.getElementById('view-overview').classList.add('lf-report-view--pending');
-        for (const id of ['report-period-title', 'report-period-meta', 'wall-period-title', 'wall-period-meta']) {
-            document.getElementById(id).textContent = '';
+        // 期間文字是三個視角共用的：已切到別的視角時，上面寫的是那個視角的期間
+        if (currentView === 'overview') {
+            for (const id of ['report-period-title', 'report-period-meta', 'wall-period-title', 'wall-period-meta']) {
+                document.getElementById(id).textContent = '';
+            }
         }
         throw err;
     }

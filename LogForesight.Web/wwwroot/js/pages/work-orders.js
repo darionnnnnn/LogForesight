@@ -1348,14 +1348,20 @@ function setupDismissedToggle() {
     dismissedToggleSlot.replaceChildren(dismissedToggleBtn);
 }
 
+/** 「不再自動派工」的請求序號：連按頁碼時，慢回來的舊頁不可蓋掉新頁 */
+const dismissedGuard = createSeqGuard();
+
 async function loadDismissed() {
+    const seq = dismissedGuard.next();
     dismissedLoaded = true;
     renderLoading(dismissedContainer, 3, { refresh: true });
     let data = await api.get(`/api/work-orders/dismissed?page=${dismissedPage}`);
+    if (!dismissedGuard.isCurrent(seq)) return;
     // 恢復後最後一頁清空：退回新的最後一頁
     if ((data.groups || []).length === 0 && data.total > 0 && dismissedPage > 1) {
         dismissedPage = Math.ceil(data.total / (data.pageSize || 1));
         data = await api.get(`/api/work-orders/dismissed?page=${dismissedPage}`);
+        if (!dismissedGuard.isCurrent(seq)) return;
     }
     renderDismissed(data, hasCapability(currentUser, 'Assign'));
 }

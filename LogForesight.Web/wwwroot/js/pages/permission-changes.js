@@ -368,6 +368,12 @@ async function selectAllMatching(button) {
 }
 
 function render() {
+    // 查詢失敗後清單上是失敗說明，但選取列的動作仍會呼叫這裡：只更新選取列
+    if (!lastResult) {
+        selection.renderBar();
+        return;
+    }
+
     const total = lastResult.total;
     const countEl = document.getElementById('perm-count');
     if (countEl) {

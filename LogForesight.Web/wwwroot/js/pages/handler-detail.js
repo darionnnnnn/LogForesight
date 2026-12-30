@@ -161,7 +161,7 @@ async function load() {
     renderHeader(summary);
     renderKpi(summary);
 
-    await loadOrders();
+    if (!await loadOrdersGuarded()) return;
 
     const orderParam = new URLSearchParams(location.search).get('order');
     const targetOrderId = orderParam ? parseInt(orderParam, 10) : null;
@@ -219,7 +219,7 @@ async function locateOrder(targetOrderId) {
     if (detail && detail.viewerCanReply) {
         statusSelect.value = 'all';
         orderPage = 1;
-        await loadOrders();
+        if (!await loadOrdersGuarded()) return;
         if (!highlightOrderRow(targetOrderId)) {
             location.href = appUrl(`/work-orders/${targetOrderId}`);
             return;
@@ -400,6 +400,16 @@ function ordersUrl() {
     if (pausedCheckbox.checked) params.set('paused', 'only');
     if (activeFlag) params.set('flag', activeFlag);
     return `/api/handlers/${userId}/work-orders?${params}`;
+}
+
+/**
+ * 清單自己記一次 guardLoad：在別的載入流程後段查清單時，使用者可能已換過篩選，「最新一次」以查詢送出的先後為準。
+ * 回傳是否載完（失敗已畫在清單上）。
+ */
+async function loadOrdersGuarded() {
+    let loaded = false;
+    await guardLoad([ordersEl, ordersPagerEl], async () => { await loadOrders(); loaded = true; });
+    return loaded;
 }
 
 async function loadOrders() {
@@ -952,9 +962,7 @@ async function openNextOrder(fromId, carry) {
     for (const page of pages) {
         if (page !== orderPage) {
             orderPage = page;
-            let loaded = false;
-            await guardLoad([ordersEl, ordersPagerEl], async () => { await loadOrders(); loaded = true; });
-            if (!loaded || !nextOrderGuard.isCurrent(turn)) return;
+            if (!await loadOrdersGuarded() || !nextOrderGuard.isCurrent(turn)) return;
         }
         const found = currentRows.find(r => isNextCandidate(r, fromId));
         if (found) {
