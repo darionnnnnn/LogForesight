@@ -33,11 +33,7 @@ public class DashboardRevealBehaviorTests
     [InlineData("fontScaleEventRecomputes")]
     [InlineData("disposeReleasesObserverListenerAndBar")]
     [InlineData("countsTracksIncludingCollapsedZeroTracks")]
-    [InlineData("onCollapsedChange初始與切換都呼叫且只傳展開狀態")]
-    [InlineData("onCollapsedChange記憶為展開時初始傳true")]
-    [InlineData("onCollapsedChange不受量測與字級事件影響")]
-    [InlineData("沒給onCollapsedChange照常運作")]
-    [InlineData("dashboard收合時strip有collapsed類別且展開移除")]
+    [InlineData("dashboard收合鈕寫出被藏的告警數")]
     [InlineData("todoGroupOrder")]
     [InlineData("silentHostsCardLinkOnlyForMaintain")]
     [InlineData("myOrdersCardShowsTodoCount")]
@@ -68,6 +64,25 @@ public class DashboardRevealBehaviorTests
         // 依卡數分寬的規則仍在，且收合規則排在它之後才能蓋過
         var perCount = css.IndexOf(".lf-kpi-strip--row .lf-kpi-group {\n        flex: var(--lf-kpi-count, 1) 1 0;", StringComparison.Ordinal);
         Assert.True(perCount >= 0 && start > perCount, "收合規則要在依卡數分寬規則之後");
+    }
+
+    [Fact]
+    public void 指標卡分寬的現行說明與樣式一致()
+    {
+        // 使用者問 AI 時拿到的是說明書 AI 版，寫舊行為就會答錯
+        foreach (var path in new[] { "LogForesight.Web/HelpContent/02-dashboard.ai.md", "docs/DESIGN-SYSTEM.md" })
+        {
+            var text = File.ReadAllText(Path.Combine(FindRepoRoot(), path));
+            Assert.Contains("三組等寬，收合與展開相同", text);
+            Assert.DoesNotContain("展開後也依卡數分寬", text);
+        }
+    }
+
+    [Fact]
+    public void 指標卡外框是flex時高度過程不把多出的空間分給各列()
+    {
+        // 展開收合時外框的高度在變，少了這一行卡片會先被拉高
+        Assert.Matches(@"\.lf-kpi-strip\s*\{[^}]*align-content:\s*flex-start", ReadSiteCss());
     }
 
     [Fact]

@@ -30,10 +30,9 @@ export function countGridColumns(grid) {
  * @param {Element} options.host 揭露鈕插入的容器（放在格線之後）
  * @param {string} options.key 展開狀態的記憶鍵（lf.collapse.{key}）
  * @param {string} options.noun 按鈕文字的量詞與名詞，例如「項指標」「類」
- * @param {Element} [options.frame] 展開與收合時高度要平順變化的外框：只包住格線的一般區塊
+ * @param {Element} [options.frame] 展開與收合時高度要平順變化的外框（過程會改它的高度）：
+ *        一般區塊即可；是 flex 或 grid 的話要設 align-content: start，否則多出的高度會分給各列、內容散開
  * @param {(child: Element) => boolean} [options.isAlert] 判斷被藏的卡是否帶告警
- * @param {(expanded: boolean) => void} [options.onCollapsedChange] 初始與每次切換展開／收合時呼叫；
- *        只傳展開狀態、不傳量測結果，呼叫端據此切換版面類別（本函式不認得 KPI 群組）
  * @returns {{ dispose: () => void }} 重新渲染前要呼叫，否則舊格線上的 observer 會累積
  */
 export function revealFirstRow({
@@ -42,7 +41,6 @@ export function revealFirstRow({
     key,
     noun,
     isAlert = () => false,
-    onCollapsedChange = null,
     frame = null,
     measure = countGridColumns,
     // 延到下一格畫面：callback 內改 hidden 會讓被觀察的格線變高，同一輪內就會觸發瀏覽器的 ResizeObserver 迴圈錯誤
@@ -57,9 +55,6 @@ export function revealFirstRow({
     let expanded = storage.get(storageKey) === 'open';
     let lastColumns = null;
     let disposed = false;
-
-    const notifyState = () => { if (onCollapsedChange) onCollapsedChange(expanded); };
-    notifyState();
 
     const bar = document.createElement('div');
     bar.className = 'lf-reveal-bar';
@@ -102,7 +97,6 @@ export function revealFirstRow({
     toggle.addEventListener('click', () => {
         expanded = !expanded;
         storage.set(storageKey, expanded ? 'open' : 'closed');
-        notifyState();
         const wasHidden = grids.flatMap(grid => [...grid.children].filter(child => child.hidden));
         swap(frame, render);
         if (expanded) wasHidden.forEach(fadeIn);

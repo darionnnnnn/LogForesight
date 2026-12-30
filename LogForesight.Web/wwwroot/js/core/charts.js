@@ -240,6 +240,9 @@ export function attachToolbar(container, { canvasWrapper, tableColumns, tableRow
     const tableWrapper = document.createElement('div');
     tableWrapper.className = 'lf-table-wrap lf-chart-table d-none';
     tableWrapper.tabIndex = 0;   // 表格在原本圖表的高度裡捲動，鍵盤也要捲得到
+    // 停在這個捲動區時，報讀要聽得出是哪張圖的表格
+    tableWrapper.setAttribute('role', 'region');
+    tableWrapper.setAttribute('aria-label', `「${title}」的表格，可捲動`);
     tableWrapper.appendChild(buildTable(tableColumns, tableRows));
     canvasWrapper.after(tableWrapper);
     _toolbarTableMap.set(container, tableWrapper);

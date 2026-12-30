@@ -311,7 +311,7 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 
 /*
   KPI 卡列（core/ui.js kpiStrip，docs/DESIGN-SYSTEM.md §6b）：分組、等高、限寬。
-  - singleRow（--row）：三組排同一排、依卡數分寬，每組放得下幾張就顯示幾張，其餘由 core/reveal.js 收合；
+  - singleRow（--row）：三組排同一排（576～1799px 等寬，更寬依卡數分寬），每組放得下幾張就顯示幾張，其餘由 core/reveal.js 收合；
     不換列也不留組間空白。575px 以下回到每組佔滿一列、每列兩張。
   - 組內 CSS grid：同一列的卡片天生等高（每張卡都有一行副標佔位，結構上就同高，不靠 min-height）。
   - 卡寬下限 11rem、不設上限：下限讓標籤不逐字換行，4 張卡在 1280 寬同一列。
@@ -1681,8 +1681,9 @@ a.lf-badge:hover { text-decoration: underline; }
    沒有線索的話，第一次使用的人會認定「這個視角沒有指派功能」。
    用遮罩讓容器右緣的內容淡出（遮罩作用在捲動容器的可視框、不隨內容捲動，也不占版面）；
    不用內陰影：表格儲存格有不透明底色，畫在容器上的陰影會被整個蓋住。文字提示只給輔助技術（ui.js 的 visually-hidden 節點）。
-   有固定末欄的表格不加：固定欄左側本來就有一條陰影當分界。 */
-.lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action) {
+   有固定末欄的表格不加：固定欄左側本來就有一條陰影當分界。
+   列內選單開著時不加：遮罩連 position: fixed 的下拉選單一起裁到表格範圍內，超出表格的選項會看不見。 */
+.lf-table-wrap--scrollable:not(.lf-table-wrap--sticky-action):not(:has(.dropdown-menu.show)) {
     -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--lf-table-fade));
     mask-image: linear-gradient(to left, transparent, #000 var(--lf-table-fade));
 }
@@ -1812,7 +1813,9 @@ a.lf-badge:hover { text-decoration: underline; }
 .lf-minw-sm { min-width: 10rem; }
 .lf-minw-md { min-width: 11.25rem; }
 .lf-minw-lg { min-width: 12.5rem; }
-.lf-minw-xl { min-width: min(15rem, 100%); }
+.lf-minw-xl { min-width: 15rem; }
+/* 只有工具列欄位能跟著容器縮：表格儲存格的 min-width 帶百分比時瀏覽器不套用，欄寬下限等於沒有 */
+.lf-toolbar__field.lf-minw-xl { min-width: min(15rem, 100%); }
 .lf-minw-xxl { min-width: 16.25rem; }
 
 /* 最大寬度（.lf-input-narrow 為 7.5rem 的數字輸入） */
@@ -2176,7 +2179,6 @@ div:where(.lf-disclosure-target) { display: flow-root; }
 /* ── 手機與大字級：放不下就換行 ──────────────────────────────────────────
    放寬最小寬度用 :where() 不加特異度，欄位自己的 lf-minw-* 照樣有效；說明鈕要維持 24px，不在其中。 */
 @media (max-width: 991.98px) {
-    .lf-topbar,
     .lf-card__header,
     #handler-wo-filters > *,
     .lf-main .btn-group,

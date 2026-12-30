@@ -440,15 +440,24 @@
     padding: var(--lf-space-2) var(--lf-space-3);
 }
 
-@media (max-width: 767.98px) {
+/* 頁首放不下才換行（大字級的平板寬度也會超出）：搜尋欄先縮，一般字級維持一排 */
+@media (max-width: 991.98px) {
     .lf-topbar {
         flex-wrap: wrap;
         gap: var(--lf-space-2);
     }
 
     .lf-host-search {
+        flex: 1 1 8rem;
+        max-width: 20rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .lf-host-search {
         order: 3;
         flex: 1 1 100%;
+        max-width: none;
         margin-inline: 0;
     }
 }

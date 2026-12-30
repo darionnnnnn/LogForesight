@@ -145,6 +145,31 @@ public class TableConsistencyUiTests
     }
 
     [Fact]
+    public void 寬欄下限在表格裡不帶百分比_只有工具列欄位跟著容器縮()
+    {
+        var css = Regex.Replace(SiteCss.Read(), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        // 儲存格的 min-width 帶百分比時瀏覽器不套用，交辦總覽三個表格的「問題」欄就沒有下限
+        Assert.Matches(@"(?m)^\.lf-minw-xl\s*\{\s*min-width:\s*15rem;\s*\}", css);
+        Assert.Matches(@"\.lf-toolbar__field\.lf-minw-xl\s*\{\s*min-width:\s*min\(15rem,\s*100%\);", css);
+    }
+
+    [Fact]
+    public void 右緣淡出在列內選單開著時不套用()
+    {
+        // 遮罩會連 position: fixed 的下拉選單一起裁到表格範圍內
+        Assert.Matches(@"\.lf-table-wrap--scrollable:not\(\.lf-table-wrap--sticky-action\):not\(:has\(\.dropdown-menu\.show\)\)\s*\{\s*-webkit-mask-image:\s*linear-gradient", SiteCss.Read());
+    }
+
+    [Fact]
+    public void 頁首換行與間距在同一個中斷點一起給_搜尋欄先縮()
+    {
+        var css = Regex.Replace(SiteCss.Read().Replace("\r\n", "\n"), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        Assert.Matches(@"@media \(max-width: 991\.98px\)\s*\{\s*\.lf-topbar\s*\{\s*flex-wrap: wrap;\s*gap: var\(--lf-space-2\);\s*\}\s*\.lf-host-search\s*\{\s*flex: 1 1 8rem;", css);
+        // 換行寫在兩處就會有一段寬度只換行、沒間距
+        Assert.Single(Regex.Matches(css, @"\.lf-topbar\s*[,{][^}]*flex-wrap"));
+    }
+
+    [Fact]
     public void 單行純文字的主機與問題欄都設truncate()
     {
         // 主機名、問題標籤是全站最長的字串；只顯示純文字（或主機連結）的欄位一律截斷並以 title 看全文。

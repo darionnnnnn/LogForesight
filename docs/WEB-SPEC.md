@@ -1216,7 +1216,7 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
 - **預設只顯示第一排**（`core/reveal.js`）：KPI 卡列與風險類型各一顆揭露鈕（風險類型的放在卡片標頭右側，KPI 的放在指標列下方），依實際格線欄數藏起第一排以外的卡，
   按鈕寫出被藏幾項與其中幾項告警（KPI 以建卡時 `variant` 為 `danger` 的標籤集合判定、不看樣式類別，風險類型看重大紅邊）；全部放得下時不顯示按鈕。展開狀態記在瀏覽器
   （`lf.collapse.dashboard-kpi`、`lf.collapse.dashboard-categories`），列印時一律全部顯示。風險類型的順序由後端排定（有高 > 有中 > 問題數）。
-  KPI 三組的寬度只取決於展開與否，不量測：`revealFirstRow` 以選用回呼 `onCollapsedChange(expanded)` 通知，`dashboard.js` 據此在 strip 上切換 `lf-kpi-strip--collapsed`；CSS 在 `(min-width:576px) and (max-width:1799.98px)` 讓三組 `flex: 1 1 0` 等寬，收合與展開同一組寬度，按下去卡片不換位置。更寬的畫面全部卡片放得下，維持依卡數分寬。揭露鈕靠左，展開後寫「收起其餘 N 項指標」。
+  KPI 三組的寬度不量測、也不隨展開改變：CSS 在 `(min-width:576px) and (max-width:1799.98px)` 讓三組 `flex: 1 1 0` 等寬，收合與展開同一組寬度，按下去卡片不換位置。更寬的畫面全部卡片放得下，維持依卡數分寬。揭露鈕靠左，展開後寫「收起其餘 N 項指標」。
 - **未回報主機是頂部 KPI 卡列的一張計數卡**：兩千台規模下逐台列出可能數百筆，
   以計數（`SilentHostsCount`）＋下鑽到主機頁的 `/admin/hosts?status=silent`
   篩選（該頁本就有分頁與搜尋，且與此卡同一套「兩天未回報」定義，兩邊數字對得上）。

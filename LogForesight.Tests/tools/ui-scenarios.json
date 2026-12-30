@@ -15795,5 +15795,87 @@
         "evalAssert": "const a = document.activeElement; return a?.matches('.lf-side-rail__btn') ? null : '收合後焦點不在側軌按鈕：' + (a?.tagName + '.' + a?.className);"
       }
     ]
+  },
+  {
+    "name": "動態版面-靜音中與待派的問題欄不被擠窄",
+    "role": "ui-admin",
+    "path": "/work-orders",
+    "widths": [
+      1280,
+      1024,
+      375
+    ],
+    "steps": [
+      {
+        "waitFor": "#wo-tabs [data-tab=\"muted\"]"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "click": "#wo-tabs [data-tab=\"muted\"]"
+      },
+      {
+        "waitFor": "td.lf-minw-xl"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const cells = () => $$('td.lf-minw-xl').filter(c => c.checkVisibility()); if (!cells().length) return '看不到問題欄'; const min = 15 * parseFloat(getComputedStyle(document.documentElement).fontSize); const w = Math.min(...cells().map(c => c.getBoundingClientRect().width)); return w < min - 1 ? '問題欄只剩 ' + Math.round(w) + 'px' : null; })();"
+      },
+      {
+        "click": "#wo-tabs [data-tab=\"gaps\"]"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const cells = () => $$('td.lf-minw-xl').filter(c => c.checkVisibility()); if (!cells().length) return '看不到問題欄'; const min = 15 * parseFloat(getComputedStyle(document.documentElement).fontSize); const w = Math.min(...cells().map(c => c.getBoundingClientRect().width)); return w < min - 1 ? '問題欄只剩 ' + Math.round(w) + 'px' : null; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-手機單筆結果打開更多選單不被裁掉",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": "#record-list tbody tr.lf-row-expandable"
+      },
+      {
+        "wait": 700
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const rows = $$('#record-list tbody tr.lf-row-expandable'); $$('#record-list tbody tr').forEach(r => { if (r !== rows[0]) r.remove(); }); const wrap = rows[0].closest('.lf-table-wrap'); const b = rows[0].querySelector('[data-bs-toggle=dropdown]'); if (!b) return '找不到「更多」'; const mask = () => getComputedStyle(wrap).maskImage; const nearEnd = async () => { wrap.scrollLeft = wrap.scrollWidth - wrap.clientWidth - 16; await wait(400); return wrap.classList.contains('lf-table-wrap--scrollable'); }; b.click(); await wait(500); const menu = $('#record-list .dropdown-menu.show'); if (!menu) return '選單沒有打開'; if (!await nearEnd()) return '前提不成立：表格沒有還能往右捲'; if (mask() !== 'none') return '選單開著時表格仍套遮罩，超出表格的選項看不見'; b.click(); await wait(500); if (!await nearEnd()) return '前提不成立：收起後表格沒有還能往右捲'; return /gradient/.test(mask()) ? null : '選單收起後淡出提示沒有回來'; })();"
+      }
+    ]
+  },
+  {
+    "name": "動態版面-平板寬度一般字級頁首維持一排",
+    "role": "ui-admin",
+    "path": "/records",
+    "widths": [
+      768,
+      800,
+      900
+    ],
+    "steps": [
+      {
+        "waitFor": "#lf-host-search:not(.d-none)"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const wait = ms => new Promise(r => setTimeout(r, ms)); const $ = q => document.querySelector(q); const $$ = q => [...document.querySelectorAll(q)]; return (async () => { const mid = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }; const t = mid($('.lf-topbar__title')); const off = ['#lf-host-search', '#lf-font-scale'].filter(q => Math.abs(mid($(q)) - t) > 6); return off.length ? '頁首換成兩排：' + off.join('、') + ' 不在標題那一排' : null; })();"
+      }
+    ]
   }
 ]

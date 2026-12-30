@@ -529,9 +529,7 @@ function mountKpiReveal(strip, container, alertLabels) {
         host: container,
         frame: strip,
         noun: '項指標',
-        isAlert: card => alertLabels.has(card.querySelector('.lf-stat__label')?.textContent),
-        // 收合時三組等寬（只看展開狀態，不看量測結果，沒有量測→寬度→量測的回授）
-        onCollapsedChange: expanded => strip.classList.toggle('lf-kpi-strip--collapsed', !expanded)
+        isAlert: card => alertLabels.has(card.querySelector('.lf-stat__label')?.textContent)
     });
 }
 

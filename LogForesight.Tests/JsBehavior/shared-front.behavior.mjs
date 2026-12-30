@@ -205,6 +205,19 @@ const cases = {
         expectEqual(other.getAttribute('aria-label'), null, '非說明鈕的 popover 觸發點不改');
     },
 
+    async 圖表切成的表格捲動區有區域角色與圖名() {
+        const made = [];
+        const fakeDocument = { createElement: tag => { const node = dom.newElement(tag); node.style = { setProperty() {} }; made.push(node); return node; } };
+        const attach = new Function('document', 'buildTable', '_toolbarTableMap',
+            `${extractFunction('charts.js', 'function attachToolbar(')}\nreturn attachToolbar;`)(
+            fakeDocument, () => dom.newElement('table'), new WeakMap());
+        const container = { querySelectorAll: () => [], querySelector: () => null, prepend() {}, appendChild() {}, append() {} };
+        attach(container, { canvasWrapper: { after() {} }, tableColumns: [], tableRows: [], title: '處理分桶' });
+        const wrap = made.find(node => node.className === 'lf-table-wrap lf-chart-table d-none');
+        expectEqual(wrap.getAttribute('role'), 'region', '角色');
+        expectEqual(wrap.getAttribute('aria-label'), '「處理分桶」的表格，可捲動', '名稱');
+    },
+
     async 固定動作欄在表格可視寬度不到16rem時取消() {
         let remeasure = null;
         window.addEventListener = () => {};
