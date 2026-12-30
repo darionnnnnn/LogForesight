@@ -485,6 +485,8 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 狀態輪詢 | `async-guards.js` `pollWhile(fn, 間隔或 (ctx) => 間隔, { pauseWhenHidden, backoffMaxMs })`：間隔可依上一輪結果（`ctx.lastResult`、`ctx.failures`）重算；`pauseWhenHidden` 在背景分頁暫停、回前景立即補一次；`backoffMaxMs` 讓連續失敗時退避。導覽列的徽章、執行中告示、排程狀態、已耗時計時與精靈掃描進度都走它；頁面不手寫遞迴 `setTimeout` 或 `setInterval` 輪詢 |
 | 二次確認 | `ui.js` `confirmAction({ title, message, confirmText, cancelText, confirmVariant })` 回 `true`／`false`／`null`（確定／取消鈕／其他方式關掉），用法見 §6b |
 | 視窗送出中改開別的、送出失敗的通知 | `modal-guard.js` `holdOpening(視窗)` 回傳 `same()`／`same.done()`；`reportSaveFailure(錯誤, same, 名稱, { form })`，用法見 §6b |
+| 編輯視窗的版本衝突（別人剛改過） | `conflict-notice.js` `conflictNotice(重新載入)` 回傳要放進視窗的節點：警示、說明與「重新載入」鈕，使用者、規則、主機三個編輯視窗共用 |
+| 建立抑制 | `suppression-post.js` `submitSuppression(網址, 本文)`：同一目標與範圍已有未到期的一筆時回 `{ old, list }`、什麼都不改，否則回 `null`。本身不是視窗的入口用 `createSuppressionAsking`，它會用確認框問要不要取代 |
 | 對話框（詳情與表單） | `ui.js` `showDetailModal({ title, body, size, fullscreen, onClose, actions })` 回傳 `{ close(), element }`；會送出的彈窗把按鈕節點放進 `actions`（見 §6b），頁面以 `close()` 關閉，不模擬點擊 `data-bs-dismiss` 按鈕；送出處理在建立對話框之前就要定義時，先宣告 `let modal = null`，建立後指派、處理中呼叫 `modal?.close()` |
 | 清單頁勾選（跨頁保留、表頭全選、選取列） | `ui.js` `createPageSelection({ keyOf, isSelectable, getPageItems, labels, bar, onSelectAll, onChange })`：`onChange` 在勾選集合有變（逐列、全選、清除）時通知頁面同步按鈕狀態，選用。`bar.idleId` 是和選取列疊在同一格的說明或空白：沒勾選時顯示它，勾選不推動清單；窄清單的批次動作用帶 `data-batch-for` 的選單項代按原按鈕 |
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
