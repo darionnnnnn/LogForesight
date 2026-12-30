@@ -73,6 +73,14 @@ public sealed class RecordDetailRailBehaviorTests
         Assert.DoesNotContain("visibility", rule.Groups[1].Value);
     }
 
+    /// <summary>左側選單是直欄的寬度，「去處理」那一列從內容區起算，不蓋住版本號與「登出」。</summary>
+    [Fact]
+    public void 去處理那一列不蓋住左側選單()
+    {
+        var css = SiteCss.Read().Replace("\r\n", "\n");
+        Assert.Contains("@media (min-width: 768px) {\n    .lf-pick-bar { left: var(--lf-sidebar-width); }\n}", css);
+    }
+
     /// <summary>紙上勾不了東西：列印不帶勾選欄。</summary>
     [Fact]
     public void 列印不印風險日的勾選欄()
