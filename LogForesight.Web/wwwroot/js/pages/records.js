@@ -1660,6 +1660,7 @@ function bulkCloseStatusCell(host) {
  */
 function openWorkOrderModal(group) {
     const body = document.createElement('div');
+    body.className = 'lf-wo-body';
     const loadingWrap = document.createElement('div');
     loadingWrap.className = 'd-flex justify-content-center py-3';
     body.appendChild(loadingWrap);
@@ -2088,7 +2089,7 @@ function renderWorkOrderForm(body, group, users, groups, modal, submitBtn) {
 
     // 5. 預覽摘要（每次預覽回來就重畫）
     const summaryWrap = document.createElement('div');
-    summaryWrap.className = 'mb-3';
+    summaryWrap.className = 'mb-3 lf-wo-summary';
     form.appendChild(summaryWrap);
 
     // 6. 主機清單（可展開／收合，預設收合，標題「檢視受影響主機（{totalHosts} 台）」）

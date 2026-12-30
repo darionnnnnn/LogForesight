@@ -171,7 +171,7 @@ function renderList() {
             const actions = document.createElement('div');
             cell.appendChild(actions);
             cell.appendChild(renderMuteHistoryDetail(rule));
-            loadMuteActions(rule, actions);
+            return loadMuteActions(rule, actions);
         }
     });
 }

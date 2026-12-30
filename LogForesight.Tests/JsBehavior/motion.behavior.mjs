@@ -1,11 +1,56 @@
 /** 全站動態的程式出口（core/motion.js）：以真正的模組執行，不切函式。 */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const load = () => import(pathToFileURL(path.join(here, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'core', 'motion.js')).href);
+const jsRoot = path.join(here, '..', '..', 'LogForesight.Web', 'wwwroot', 'js');
+const load = () => import(pathToFileURL(path.join(jsRoot, 'core', 'motion.js')).href);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** 從頁面模組切出一個函式（含註解以外的完整本體） */
+function cut(file, declaration) {
+    const source = fs.readFileSync(path.join(jsRoot, ...file), 'utf8').replaceAll('\r\n', '\n');
+    const start = source.indexOf(declaration);
+    assert(start >= 0, `找不到 production 函式：${declaration}`);
+    let depth = 0;
+    for (let i = source.indexOf('{', source.indexOf(')', start)); i < source.length; i++) {
+        if (source[i] === '{') depth++;
+        else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1).replace(/^export /, '');
+    }
+    throw new Error(`未閉合 ${declaration}`);
+}
+
+/** 正式版的 renderTable 與全部展開，配上一列內容 0.2 秒後才到的資料 */
+async function slowTable() {
+    setup();
+    const { reveal } = await load();
+    act();
+    const { renderTable, toggleAllTableDetails } = new Function('reveal', 'renderEmpty', 'icon', 'nameRowControls', 'bindScrollAffordance', 'makeRowActivatable',
+        `${cut(['core', 'ui.js'], 'export function renderTable(')}\n${cut(['core', 'ui.js'], 'export function toggleAllTableDetails(')}\nreturn { renderTable, toggleAllTableDetails };`)(
+        reveal, () => { }, () => document.createElement('svg'), () => { }, () => { }, (tr, activate) => tr.addEventListener('click', activate));
+    const container = document.createElement('div');
+    const draw = () => {
+        renderTable(container, { columns: [{ title: 'a', key: 'a' }], rows: [{ a: 1 }], onRowExpand: () => sleep(200) });
+        const tr = container.find(n => n.classList.contains('lf-row-expandable'));
+        return { tr, detail: tr.nextElementSibling };
+    };
+    return { container, draw, toggleAllTableDetails };
+}
+
+/** 一塊收合中的區塊，高度由案例指定 */
+function folded() {
+    const { el } = setup();
+    el.className = 'd-none';
+    let height = 40;
+    Object.defineProperty(el, 'offsetHeight', { get: () => height });
+    el.getBoundingClientRect = () => ({ top: 0, height });
+    globalThis.innerHeight = 900;
+    globalThis.ResizeObserver = class { constructor(f) { this.f = f; } observe() { this.f(); } disconnect() { } };
+    return { el, grow: to => { height = to; } };
+}
 
 const listeners = {};
 /** 使用者在這一頁按了一下：瀏覽器帶過來的 userActivation 不算 */
@@ -156,6 +201,78 @@ const cases = {
             await tick();
             assert.equal(el.classList.contains('lf-reveal--capped'), false);
         }
+    },
+
+    // 內容很快就到：等到了才展開，只長高一次
+    async fastContentGrowsOnce() {
+        const { el, grow } = folded();
+        const { reveal } = await load();
+        act();
+        reveal(el, true, { ready: sleep(100).then(() => grow(300)) });
+        assert.equal(el.classList.contains('d-none'), true, '內容還沒到先不展開');
+        await sleep(160);
+        assert.equal(el.classList.contains('d-none'), false);
+        await sleep(200);
+        assert.equal(el.classList.contains('lf-resize'), false, '不可再長高第二次');
+    },
+
+    // 內容超過 0.3 秒：先展開載入中的樣子，到了再平順長高
+    async slowContentShowsLoadingThenGrows() {
+        const { el, grow } = folded();
+        const { reveal } = await load();
+        act();
+        reveal(el, true, { ready: sleep(600).then(() => grow(300)) });
+        await sleep(380);
+        assert.equal(el.classList.contains('d-none'), false, '超過 0.3 秒要先展開載入中的樣子');
+        await sleep(320);
+        assert.equal(el.classList.contains('lf-resize'), true);
+        assert.equal(el.style.getPropertyValue('--lf-resize-from'), '40px');
+        assert.equal(el.style.getPropertyValue('--lf-resize-to'), '300px');
+    },
+
+    // 等內容時反悔：內容到了也不展開
+    async pressAgainWhileWaitingCancels() {
+        const { el } = folded();
+        const { reveal } = await load();
+        act();
+        reveal(el, true, { ready: sleep(100) });
+        reveal(el, false);
+        await sleep(400);
+        assert.equal(el.classList.contains('d-none'), true);
+    },
+
+    // 全部展開一次到位，不等內容
+    async expandAllOpensImmediately() {
+        const { container, draw, toggleAllTableDetails } = await slowTable();
+        const { tr, detail } = draw();
+        container.querySelectorAll = () => [tr];
+        toggleAllTableDetails(container, true);
+        assert.equal(detail.classList.contains('d-none'), false);
+        assert.equal(detail.classList.contains('lf-reveal'), false);
+    },
+
+    // ?order= 定位：列立刻是打開的，接著捲過去才停得準
+    async orderLinkOpensImmediately() {
+        const { draw } = await slowTable();
+        const { tr, detail } = draw();
+        const expandOrderRow = new Function('orderRowEl', `${cut(['pages', 'handler-detail.js'], 'function expandOrderRow(')}\nreturn expandOrderRow;`)(() => tr);
+        detail.querySelector = () => null;
+        expandOrderRow(1);
+        assert.equal(tr.getAttribute('aria-expanded'), 'true');
+        assert.equal(detail.classList.contains('d-none'), false);
+    },
+
+    // 回覆後就地重畫：先前展開的列在新表格上立刻打開，捲動位置才回得去
+    async redrawAfterReplyOpensImmediately() {
+        const { draw } = await slowTable();
+        let current = draw();
+        const expandOrderRow = new Function('orderRowEl', `${cut(['pages', 'handler-detail.js'], 'function expandOrderRow(')}\nreturn expandOrderRow;`)(() => current.tr);
+        current.tr.click();
+        assert.equal(current.detail.classList.contains('d-none'), true, '使用者點的那一次要等內容');
+        current = draw();
+        current.detail.querySelector = () => null;
+        expandOrderRow(1);
+        assert.equal(current.detail.classList.contains('d-none'), false);
     },
 
     async enterPlaysOnce() {

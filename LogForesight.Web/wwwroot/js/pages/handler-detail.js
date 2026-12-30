@@ -481,7 +481,7 @@ function expandedOrderIds() {
 function expandOrderRow(workOrderId) {
     const tr = orderRowEl(workOrderId);
     if (!tr) return null;
-    if (tr.getAttribute('aria-expanded') !== 'true') tr.click();
+    if (tr.getAttribute('aria-expanded') !== 'true') tr._lfSetExpanded(true, { instant: true });
     return tr.nextElementSibling.querySelector('.handler-wo-member-panel');
 }
 
@@ -1278,7 +1278,7 @@ function buildMemberPanel(row, cell) {
         });
     });
 
-    guardLoad(tableBox, loadMembers);
+    return guardLoad(tableBox, loadMembers);
 }
 
 // ── 進階檢視：依主機、被指派的風險日（第一次展開才載入）──────────────────

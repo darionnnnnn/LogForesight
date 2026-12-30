@@ -342,7 +342,7 @@ public sealed class DesignSystemGuardUiTests
 
         // 列印時風險日詳情的收合明細列照樣印出，主列與末列明細之間要保留分界、末列明細不留底線
         Assert.Matches(@"#detail-issues \.table > tbody > tr:has\(\+ tr\.lf-row-detail\.d-none:last-child\) > :is\(td, th\) \{\s*border-bottom: var\(--bs-border-width\) solid var\(--lf-border\);", css);
-        Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child > :is\(td, th\) \{ border-bottom: none; \}", css);
+        Assert.Matches(@"#detail-issues \.table > tbody > tr\.lf-row-detail\.d-none:last-child \.lf-row-detail__body \{ border-bottom: none; \}", css);
     }
 
     /// <summary>

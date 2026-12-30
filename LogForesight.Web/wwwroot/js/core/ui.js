@@ -880,6 +880,10 @@ export function trackUnsaved(form, { excludeSelector } = {}) {
  * sort（{key, dir}）算出下一個排序狀態（同欄切換 asc/desc，換欄回到 sortDefaultDir
  * ／預設 asc）並呼叫 onSort(key, dir)——切換邏輯集中在這裡，呼叫端只需套用收到的狀態，
  * 不論是重打 API（伺服器分頁頁）還是本地重排（見 sortRows）。
+ * 展開列分三層：儲存格不留內距、`.lf-row-detail__fold` 負責高度的過程、`.lf-row-detail__body` 放內距與內容；
+ * rowDetail 放進、onRowExpand 與 onRowToggle 收到的都是最裡面那一層。
+ * 內容要另外查的 onRowExpand 一律回傳 Promise：等它完成再展開，列只長高一次。
+ *
  * onRowToggle（選填）：每次展開／收合都呼叫 onRowToggle(row, expanded, cell)；onRowExpand 只在首次展開呼叫一次，
  * 需要在收合或再展開時做事（例如清掉連動高亮）就用這個；首次展開時 onRowExpand 先於它執行，內容已填好。
  * rowKey／expandedKeys（選填，一起給）：呼叫端持有 expandedKeys（Set），表格依它決定哪些列一開始就展開，
@@ -994,7 +998,13 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             detailRow.className = 'lf-row-detail d-none';
             const cell = document.createElement('td');
             cell.colSpan = columns.length;
-            if (detail) cell.appendChild(detail);
+            const fold = document.createElement('div');
+            fold.className = 'lf-row-detail__fold';
+            const detailBody = document.createElement('div');
+            detailBody.className = 'lf-row-detail__body';
+            if (detail) detailBody.appendChild(detail);
+            fold.appendChild(detailBody);
+            cell.appendChild(fold);
             detailRow.appendChild(cell);
             tbody.appendChild(detailRow);
 
@@ -1004,28 +1014,35 @@ export function renderTable(container, { columns, rows, empty, rowHref, rowDetai
             // 展開列同樣要鍵盤可達（體檢 H5），另外補 aria-expanded 讓螢幕閱讀器
             // 知道現在是展開還是收合——只有視覺上的箭頭對輔助技術等於沒有狀態
             tr.setAttribute('aria-expanded', 'false');
-            const setExpanded = open => {
-                reveal(detailRow, open);
+            let loading = null;   // 還在查的內容：收起再打開時照樣等它
+            const setExpanded = (open, instant = false) => {
                 tr.classList.toggle('lf-row-open', open);
                 tr.setAttribute('aria-expanded', String(open));
                 // 首次展開才呼叫 onRowExpand 填內容（之後展開/收合重用同一份 DOM）
                 if (open && !populated && onRowExpand) {
                     populated = true;
-                    onRowExpand(row, cell);
+                    const result = onRowExpand(row, detailBody);
+                    if (result?.then) {
+                        loading = result;
+                        const done = () => { loading = null; };
+                        result.then(done, done);
+                    }
                 }
+                reveal(detailRow, open, { ready: loading, instant });
                 if (key !== null) {
                     if (open) expandedKeys.add(key);
                     else expandedKeys.delete(key);
                 }
             };
             // 使用者操作的展開／收合（點列、全部展開）：每次都通知 onRowToggle
-            tr._lfSetExpanded = open => {
-                setExpanded(open);
-                if (onRowToggle) onRowToggle(row, open, cell);
+            tr._lfSetExpanded = (open, { instant = false } = {}) => {
+                setExpanded(open, instant);
+                if (onRowToggle) onRowToggle(row, open, detailBody);
             };
-            makeRowActivatable(tr, () => tr._lfSetExpanded(detailRow.classList.contains('d-none')));
+            // 等內容時列還藏著，開合只看 aria-expanded
+            makeRowActivatable(tr, () => tr._lfSetExpanded(tr.getAttribute('aria-expanded') !== 'true'));
             // 重繪前已展開的列直接展開（不是使用者這一次的操作，不通知 onRowToggle）
-            if (key !== null && expandedKeys.has(key)) setExpanded(true);
+            if (key !== null && expandedKeys.has(key)) setExpanded(true, true);
         }
     }
     table.appendChild(tbody);
@@ -1297,7 +1314,7 @@ export function toggleAllTableDetails(container, expand) {
         if (detailRow?.classList.contains('lf-row-detail')) detailRow.classList.toggle('d-none', !shouldExpand);
         // renderTable 建的列走它自己的切換（同步 expandedKeys、lazy 內容、onRowToggle）
         if (tr._lfSetExpanded) {
-            if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand);
+            if ((tr.getAttribute('aria-expanded') === 'true') !== shouldExpand) tr._lfSetExpanded(shouldExpand, { instant: true });
             continue;
         }
         if (!detailRow || !detailRow.classList.contains('lf-row-detail')) continue;

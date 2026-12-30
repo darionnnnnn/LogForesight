@@ -384,6 +384,7 @@ function renderIssues(detail) {
             const panel = occurrenceDetailPanels.get(s) || occurrenceDetailPanel(s);
             occurrenceDetailPanels.set(s, panel);
             cell.appendChild(panel.element);
+            return panel.setOpen(true);
         },
         onRowToggle: (s, expanded) => occurrenceDetailPanels.get(s)?.setOpen(expanded),
         // 時間軸的灰格＝「這天沒分析」，不是「沒問題」；空狀態的 hint 呼應同一個原則，
@@ -495,11 +496,12 @@ function occurrenceDetailPanel(signature) {
         if (open) {
             openPanels.add(panel);
             lastOpenedPanel = panel;
-            load();
+            return load();
         } else {
             openPanels.delete(panel);
             releaseHighlight(panel);
         }
+        return null;
     }
 
     /** 表格重建、列已收合但沒有經過 onRowToggle：只收旗標，高亮由呼叫端統一清 */

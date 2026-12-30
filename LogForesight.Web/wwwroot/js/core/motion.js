@@ -11,6 +11,9 @@
 const REVEAL_CLASS = 'lf-reveal';
 const CAPPED_CLASS = 'lf-reveal--capped';
 const HOLD_CLASS = 'lf-reveal-hold';
+const RESIZE_CLASS = 'lf-resize';
+/** 展開前最多等內容多久：超過就先展開載入中的樣子 */
+const CONTENT_WAIT_MS = 300;
 const ENTER_CLASS = 'lf-enter';
 const ENTER_ANIMATION = 'lf-fade-in';
 const FLASH_CLASS = 'lf-focus-flash';
@@ -56,13 +59,77 @@ const turns = new WeakMap();
  * 顯示或隱藏一塊內容並帶過渡。d-none 在呼叫當下就切換，讀狀態的程式與測試不必等動畫。
  * 不加過渡的情況：使用者還沒操作過頁面（進頁套用初始狀態）、還沒掛上頁面或所在的容器
  * 本身還沒顯示（開視窗前先擺好欄位）。過渡結束就拿掉類別，否則容器下次顯示時會再演一次。
+ * ready：內容要另外查時傳入查詢的 Promise，內容到了才展開（最多等 CONTENT_WAIT_MS），只長高一次。
+ * instant：程式自己打開的（重畫後恢復、網址定位、全部展開）不等也不過渡，接著捲動才停得準。
  */
-export function reveal(target, show) {
-    if (!target || target.classList.contains('d-none') === !show) return;
+export function reveal(target, show, { ready = null, instant = false } = {}) {
+    if (!target) return;
+    if (instant) {
+        waiting.delete(target);
+        turns.set(target, {});
+        target.classList.remove(REVEAL_CLASS, CAPPED_CLASS);
+        foldOf(target).classList.remove(RESIZE_CLASS);
+        target.classList.toggle('d-none', !show);
+        return;
+    }
+    if (waiting.has(target)) {
+        // 還藏著＝內容還沒到：再按一次就是反悔。已經被別處直接打開的話照一般流程走
+        if (target.classList.contains('d-none')) {
+            if (!show) { waiting.delete(target); turns.set(target, {}); }
+            return;
+        }
+        waiting.delete(target);
+    }
+    if (target.classList.contains('d-none') === !show) return;
     const container = target.parentElement;
     const moves = userHasActed() && container && container.checkVisibility?.() !== false;
     if (!moves) target.classList.toggle('d-none', !show);
+    else if (show && ready) animateWhenReady(target, ready);
     else animate(target, show);
+}
+
+/** 內容還在路上的區塊：畫面上還藏著，開合狀態以呼叫端的 aria-expanded 為準 */
+const waiting = new WeakSet();
+
+function animateWhenReady(target, ready) {
+    const fold = foldOf(target);
+    let turn = {}, timedOut = false, shownHeight = 0, watch = null;
+    turns.set(target, turn);
+    waiting.add(target);
+    const open = () => {
+        waiting.delete(target);
+        if (target.classList.contains('d-none')) turn = animate(target, true);
+    };
+    const timer = setTimeout(() => {
+        if (turns.get(target) !== turn) return;
+        timedOut = true;
+        open();
+        // 記住內容換上之前畫面上的高度，換上時從這個高度長上去
+        watch = new ResizeObserver(() => { shownHeight = fold.offsetHeight; });
+        watch.observe(fold);
+    }, CONTENT_WAIT_MS);
+    const arrive = () => {
+        clearTimeout(timer);
+        watch?.disconnect();
+        if (turns.get(target) !== turn) return;   // 已經反悔、收起或重新開過
+        if (!timedOut) open();
+        else if (shownHeight && !target.classList.contains('d-none')) {
+            target.classList.remove(REVEAL_CLASS, CAPPED_CLASS);
+            grow(fold, shownHeight);
+        }
+    };
+    ready.then(arrive, arrive);
+}
+
+/** 內容換上後高度自己變了：從 from 平順長到現在的高度 */
+function grow(box, from) {
+    const room = visibleRoom(box);
+    const start = Math.min(from, room), end = Math.min(box.getBoundingClientRect().height, room);
+    if (Math.abs(end - start) < 2) return;
+    box.style.setProperty('--lf-resize-from', `${start}px`);
+    box.style.setProperty('--lf-resize-to', `${end}px`);
+    box.classList.add(RESIZE_CLASS);
+    box.onanimationend = box.onanimationcancel = event => { if (event.target === box) box.classList.remove(RESIZE_CLASS); };
 }
 
 /** 實際做過程的那一塊：表格列本身不能過渡高度，展開列動的是儲存格裡負責高度的那一層 */
@@ -92,6 +159,7 @@ function animate(target, show) {
     // 前一次還沒跑完就反向：沿用它的高度上限。重量一次要先切換顯示，會把過程打回端點
     const reversing = target.classList.contains(REVEAL_CLASS);
     turns.set(target, turn);
+    foldOf(target).classList.remove(RESIZE_CLASS);   // 動畫的高度蓋過過渡，留著就收不起來
     let snap = false;
     if (!reversing) {
         if (show) target.classList.remove('d-none');   // 要顯示著才量得到高度
@@ -109,6 +177,7 @@ function animate(target, show) {
     } else target.classList.add(REVEAL_CLASS);
     target.classList.toggle('d-none', !show);
     transitionsDone(target).then(() => { if (turns.get(target) === turn) target.classList.remove(REVEAL_CLASS, CAPPED_CLASS); });
+    return turn;
 }
 
 /** 讓剛換上的內容淡入一次；動畫結束就拿掉類別，之後的輪詢重畫不會再動 */

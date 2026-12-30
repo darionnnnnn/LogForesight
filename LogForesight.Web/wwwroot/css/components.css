@@ -1481,6 +1481,11 @@ a.lf-badge:hover { text-decoration: underline; }
     /* 展開格不參與列 hover：Bootstrap 的 hover 色是 .table > :not(caption) > * > * 的 inset 陰影，
        本檔後載入即可拿掉；只重設 --bs-table-bg-state 會輸給 .table-hover 的 (0,2,2) */
     box-shadow: none;
+    padding: 0;
+    border-bottom: 0;
+}
+/* 內距與分界放在最裡面這一層：留在儲存格上就不在高度的過程裡，展開的頭尾各跳一次 */
+.lf-row-detail__body {
     padding: var(--lf-space-3) var(--lf-space-4) var(--lf-space-5) var(--lf-row-indent);
     border-bottom: 2px solid var(--lf-gray-300);
 }
@@ -1498,7 +1503,7 @@ a.lf-badge:hover { text-decoration: underline; }
     container-type: inline-size;
 }
 
-.lf-row-detail > td > * {
+.lf-row-detail__body > * {
     position: sticky;
     left: var(--lf-row-indent);
     max-width: calc(100cqw - var(--lf-row-indent) - var(--lf-table-fade));
@@ -1987,6 +1992,14 @@ summary > .form-check-input,
     .lf-reveal-hold,
     .lf-reveal-hold > td > * {
         transition: none !important;
+    }
+
+    /* 展開後內容才到：高度由舊的平順長到新的 */
+    .lf-resize { animation: lf-resize var(--lf-motion-mid) var(--lf-ease-move); }
+
+    @keyframes lf-resize {
+        from { height: var(--lf-resize-from); overflow: clip; }
+        to { height: var(--lf-resize-to); overflow: clip; }
     }
 }
 

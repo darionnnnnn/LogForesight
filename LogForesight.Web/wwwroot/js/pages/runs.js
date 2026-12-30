@@ -325,7 +325,7 @@ function renderSummary(summaryPage) {
         onRowExpand: (summary, cell) => {
             const hosts = document.createElement('div');
             cell.replaceChildren(renderDayCounts(summary), renderDayTiming(summary.timing), hosts);
-            renderDayDetailInto(hosts, summary.date);
+            return renderDayDetailInto(hosts, summary.date);
         },
         empty: { title: '尚無執行紀錄', hint: '分析執行後會自動登記；請至上方「排程設定」啟用排程，或按「立即執行」手動觸發。' }
     });

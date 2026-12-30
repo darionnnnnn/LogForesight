@@ -870,7 +870,7 @@ a.lf-calendar__cell:focus-visible {
     #detail-issues .table > tbody > tr:has(+ tr.lf-row-detail.d-none:last-child) > :is(td, th) {
         border-bottom: var(--bs-border-width) solid var(--lf-border);
     }
-    #detail-issues .table > tbody > tr.lf-row-detail.d-none:last-child > :is(td, th) { border-bottom: none; }
+    #detail-issues .table > tbody > tr.lf-row-detail.d-none:last-child .lf-row-detail__body { border-bottom: none; }
 }
 
 /* 分節標頭的「全部展開」靠右 */
@@ -1334,3 +1334,7 @@ a.lf-calendar__cell:focus-visible {
 
 /* 規則視窗內容高：置中時展開「處置知識庫」標題會往上移，改由上緣起排 */
 #rule-modal .modal-dialog-centered { align-items: flex-start; }
+
+/* 交辦視窗：內容區與「將交辦 N 台」先留好高度，資料到了整個視窗只長高一次 */
+.lf-wo-body { min-height: min(60vh, 32rem); }
+.lf-wo-summary { min-height: 3.5rem; }
