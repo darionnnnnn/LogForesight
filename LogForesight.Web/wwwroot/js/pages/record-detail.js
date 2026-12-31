@@ -9,7 +9,7 @@
 import { api, getAiAvailable, getCurrentUser, hasCapability, getDisplaySettings, canViewHandlerPage } from '../core/api.js';
 import { appUrl, recordsUrl, recordDetailUrl } from '../core/paths.js';
 import { renderTable, renderLoading, renderEmpty, toast, icon, confirmAction, confirmActionWithReason, withBusy, showDetailModal, guardLoad, helpIcon, button, button as makeButton, linkButton, collapsibleText, toggleAllTableDetails } from '../core/ui.js';
-import { categoryName, riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, severityName, SEVERITY_ORDER, todayLocal, aiStateOf, aiDegradedBadge, severityCell, logSourceName, netiqAttemptStatusName } from '../core/format.js';
+import { categoryName, riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, severityName, SEVERITY_ORDER, todayLocal, aiStateText, aiStateBadge, hasNoAiSummary, severityCell, logSourceName, netiqAttemptStatusName } from '../core/format.js';
 import { initHandlingPanel, refreshSelection, derivedStatusLabel, derivedStatusShortLabel, issueOrdersOf } from './handling-panel.js';
 import { createSideRail } from '../core/side-rail.js';
 import { registerAiPage } from '../core/ai-assistant.js';
@@ -413,33 +413,9 @@ async function setupNextUnhandled() {
     button.classList.remove('d-none');
 }
 
-/**
- * 標題列的 AI 狀態徽章（沒有要顯示的回 null）。狀態一律看欄位（aiStateOf），不比對標題文字：
- * 降級待補／已放棄 → 排隊或執行中「AI 分析中」 → 未分析「統計模式」。案件授與檢視不顯示 AI 狀態。
- */
+/** 標題列的 AI 狀態徽章；完成的日子與案件授與檢視回 null（完成的「AI 摘要」跟著結論列放） */
 function aiStatusBadge(detail) {
-    if (detail.caseGrantOnly) return null;
-
-    const degradedBadge = aiDegradedBadge(detail);
-    if (degradedBadge) return degradedBadge;
-
-    if (aiStateOf(detail) === 'pending') {
-        // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
-        // 中性色，不能顯示成跟「統計模式（AI 未分析）」一樣，那看起來像失敗
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--info';
-        badge.textContent = 'AI 分析中';
-        badge.title = '統計結果已完成，AI 白話摘要正在背景處理，稍後重新整理即可看到';
-        return badge;
-    }
-    if (!detail.aiAnalyzed) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary';
-        badge.textContent = '統計模式（AI 未分析）';
-        badge.title = '這天沒有呼叫 AI，規則與趨勢告警照常運作';
-        return badge;
-    }
-    return null;
+    return detail.caseGrantOnly ? null : aiStateBadge(detail, 'detail');
 }
 
 /**
@@ -452,11 +428,13 @@ function aiSummaryBlock(detail, statusBadge = null) {
     // headline/brief/summary/trendAssessment/action 皆為 AI 產出（見 DailyAnalysisRecord）。
     // 刻意用 renderAiInline 而非區塊版：prompt 要求這幾欄是散文短句（一句話標題、白話說明），
     // 清單／表格不在預期輸出內；inline 附加而不清空。
-    // aiAnalyzed 為 false 時這些欄位其實是統計模式的替代文字，不是 AI 產出：版面相同，
-    // 但不放「AI 摘要」徽章、不顯示重點速報、建議處置不上底色。
-    const aiOn = Boolean(detail.aiAnalyzed);
+    // 沒有 AI 寫的內容時這些欄位是規則的文字：版面相同，但不放「AI 摘要」徽章、不顯示重點速報、建議處置不上底色。
+    // aiAnalyzed 只用來分辨待補的日子有沒有上一次的 AI 內容可看。
+    const aiOn = Boolean(detail.aiAnalyzed) && !hasNoAiSummary(detail.aiState);
     const brief = aiOn ? detail.brief : '';
-    if (!detail.headline && !brief && !detail.summary && !detail.trendAssessment && !detail.action) return null;
+    // 徽章的說明要滑過才看得到，要人動手的狀態另外常駐一行
+    const abandoned = !detail.caseGrantOnly && detail.aiState === 'abandoned';
+    if (!detail.headline && !brief && !detail.summary && !detail.trendAssessment && !detail.action && !abandoned) return null;
 
     const root = document.createElement('div');
     root.className = 'lf-briefing';
@@ -474,11 +452,17 @@ function aiSummaryBlock(detail, statusBadge = null) {
         if (aiOn && !statusBadge) {
             const badge = document.createElement('span');
             badge.className = 'lf-badge lf-badge--secondary';
-            badge.textContent = 'AI 摘要';
+            badge.textContent = aiStateText('done').badge;
             row.appendChild(badge);
         }
         if (statusBadge) row.appendChild(statusBadge);
         root.appendChild(row);
+    }
+    if (abandoned) {
+        const note = document.createElement('div');
+        note.className = 'lf-text-meta';
+        note.textContent = '想再試一次，請管理員到「排程作業」重新分析。';
+        root.appendChild(note);
     }
 
     // 四段共用同一種眉標（lf-text-label、h3）：重點速報、建議處置、狀況、趨勢

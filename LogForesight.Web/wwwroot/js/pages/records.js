@@ -26,7 +26,7 @@ import { HIDE_GUIDE_COLUMNS, HIDE_GUIDE_ROWS, HIDE_GUIDE_LEAD } from '../core/hi
 import { statusesWhere, statusMeta } from '../core/handling-statuses.js';
 import {
     riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_ORDER, categoryName, severityName, formatNumber,
-    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
+    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiStateBadge, hasNoAiSummary, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
 } from '../core/format.js';
 import { renderAiText, aiPlainText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
@@ -826,25 +826,8 @@ function detailQuery() {
 function headlineCell(record) {
     const wrap = document.createElement('span');
 
-    // 降級待補／已放棄（看欄位，不比對標題文字）要排在「AI」徽章前面：降級的主機日 aiAnalyzed 也是 true
-    const degradedBadge = aiDegradedBadge(record, 'me-1');
-    if (degradedBadge) {
-        wrap.appendChild(degradedBadge);
-    } else if (record.aiAnalyzed && record.headline) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary me-1';
-        badge.textContent = 'AI';
-        badge.title = 'AI 產出摘要';
-        wrap.appendChild(badge);
-    } else if (aiStateOf(record) === 'pending') {
-        // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
-        // 中性色，跟灰字的「統計模式」區分開，不能看起來像失敗
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--info me-1';
-        badge.textContent = 'AI 分析中';
-        badge.title = '統計結果已完成，AI 白話摘要正在背景處理';
-        wrap.appendChild(badge);
-    }
+    const aiBadge = aiStateBadge(record, 'list', 'me-1');
+    if (aiBadge) wrap.appendChild(aiBadge);
 
     if (record.prtgOnly) {
         const badge = document.createElement('span');
@@ -857,7 +840,7 @@ function headlineCell(record) {
     const text = document.createElement('span');
     // 沒有 AI 摘要時標題由伺服器補成當日最重的問題（NoAiSummary 唯一出口），前端不再自備佔位字
     text.textContent = aiPlainText(record.headline);
-    if (!record.aiAnalyzed && !record.aiPending) text.className = 'lf-text-meta';
+    if (hasNoAiSummary(record.aiState)) text.className = 'lf-text-meta';
     wrap.appendChild(text);
 
     if (record.hasCorrelation) {
@@ -2537,7 +2520,7 @@ document.getElementById('btn-copy-csv').addEventListener('click', async () => {
 });
 
 function csvHeader() {
-    if (currentView === 'host') return ['主機', '高風險', '中風險', '低風險', '關聯訊號', '類型', '最新日期', '最新狀況'];
+    if (currentView === 'host') return ['主機', '高風險', '中風險', '低風險', '關聯訊號', '類型', '最新日期', '最新狀況', '最新 AI 狀態'];
     if (currentView === 'date') return ['日期', '主機數', '高風險', '中風險', '低風險', '關聯訊號', '類型'];
     // 依問題視角（§10.3）：「涵蓋範圍」與「出現密度」在畫面上是合併字串（好讀），
     // 匯出時**拆成獨立欄位**——CSV 是給人貼進試算表再排序／樞紐的，
@@ -2550,14 +2533,16 @@ function csvHeader() {
             '首見（機房）', '基準台數／日', '偏離倍數',
             '總次數', '處理概況', '處理人'];
     }
-    return ['日期', '主機', '風險', '狀況', '類型', '處理狀態', '處理人'];
+    return ['日期', '主機', '風險', '狀況', '類型', '處理狀態', '處理人', 'AI 狀態'];
 }
 
 function csvRow(item) {
     const cats = c => quote((c ?? []).map(x => categoryName(x)).join(';'));
     if (currentView === 'host') {
         return [quote(item.hostName), item.highRiskDays, item.mediumRiskDays, item.lowRiskDays,
-            item.correlationDays, cats(item.categories), item.latestDate, quote(aiPlainText(item.latestHeadline))];
+            item.correlationDays, cats(item.categories), item.latestDate, quote(aiPlainText(item.latestHeadline)),
+            // 前面幾欄是整段期間的合計，這一欄只講最新那一天
+            quote(aiStateOf({ aiState: item.aiState, aiDegradedAttempts: item.latestAiDegradedAttempts })?.short ?? '未知')];
     }
     if (currentView === 'date') {
         return [item.date, item.hostCount, item.highRiskHosts, item.mediumRiskHosts, item.lowRiskHosts,
@@ -2578,7 +2563,7 @@ function csvRow(item) {
         ? formatUserName(item.handlerName, item.handlerAccount) + (item.handlerFromCase ? '（交辦）' : '')
         : '';
     return [item.date, quote(item.hostName), item.riskLevel, quote(aiPlainText(item.headline)),
-        cats(item.categories), quote(item.handlingStatusText), quote(handler)];
+        cats(item.categories), quote(item.handlingStatusText), quote(handler), quote(aiStateOf(item)?.short ?? '未知')];
 }
 
 function quote(value) {

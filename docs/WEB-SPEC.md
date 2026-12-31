@@ -1697,17 +1697,16 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
     逾期計數共用同一套規則（單點定義 `DayHandlingDerivation.HasOverdueIssue`）。
 - **AI 產出標註**：AI 生成的文字一律以 `lf-badge--secondary` 徽章＋
   `.lf-ai-block`（左邊框＋淡底）標出；詳情頁頂部的白話總覽（`aiSummaryBlock`、`.lf-briefing__*`）例外，以「AI 摘要」徽章標註、不用左框淡底：
-  結論列＝AI 標題（頁首唯一的大字）＋一顆「AI 摘要」徽章（AI 分析中、降級待補、已放棄、統計模式時改放對應狀態徽章、不放「AI 摘要」）；其下「重點速報」與「建議處置」並排，再下以細線分隔「狀況」「趨勢」兩欄；≥ 992px 四段排成欄線對齊的 2×2（兩排同為兩等欄，左欄速報／狀況、右欄處置／趨勢，處置與速報等高），窄螢幕直排（速報→處置→狀況→趨勢）；建議處置是頁首唯一有底色的面、左側加指示條（頁首卡不可點，滑過不變色），僅 `aiAnalyzed=true` 時上底色與指示條；上排只有其一時佔滿，下排只有一段時在左欄；四段共用 `lf-text-label` 眉標，缺值的段連眉標與細線都不渲染，列印時結論以下單欄；「重點速報」複製鈕在眉標列右側、列印隱藏，只在 AI 成功判讀且 `Brief` 非空時出現，案件授與檢視、統計模式與舊紀錄不出現；第一行是主機名（`lf-font-size-lg`）、日期、風險徽章與「下一筆未處理」，系統類型與 IP（僅當與主機名不同）移到次要資訊行；次要資訊行的來源句在取數成功或沒有取數紀錄時只寫「來源：NetIQ」，其他狀態寫成「來源：NetIQ（最近一次取數：失敗）」，能否再補 PRTG 資料放在旁邊的 ?，列舉值由 `core/format.js` 的 `logSourceName`／`netiqAttemptStatusName` 轉中文；
-  統計模式是替代文字非 AI 產出，不標「AI 摘要」）、清單頁 headline 前的「AI」小徽章、
+  結論列＝AI 標題（頁首唯一的大字）＋一顆 AI 狀態徽章（`aiState` 為 `done` 放「AI 摘要」，其他放 §9.10「AI 狀態代碼」的徽章字）；其下「重點速報」與「建議處置」並排，再下以細線分隔「狀況」「趨勢」兩欄；≥ 992px 四段排成欄線對齊的 2×2（兩排同為兩等欄，左欄速報／狀況、右欄處置／趨勢，處置與速報等高），窄螢幕直排（速報→處置→狀況→趨勢）；建議處置是頁首唯一有底色的面、左側加指示條（頁首卡不可點，滑過不變色），僅有 AI 內容時（`aiAnalyzed=true` 且 `aiState` 不是 `not-needed`／`none`）上底色與指示條；上排只有其一時佔滿，下排只有一段時在左欄；四段共用 `lf-text-label` 眉標，缺值的段連眉標與細線都不渲染，列印時結論以下單欄；「重點速報」複製鈕在眉標列右側、列印隱藏，只在 AI 成功判讀且 `Brief` 非空時出現，案件授與檢視、沒有 AI 摘要的日子與舊紀錄不出現；第一行是主機名（`lf-font-size-lg`）、日期、風險徽章與「下一筆未處理」，系統類型與 IP（僅當與主機名不同）移到次要資訊行；次要資訊行的來源句在取數成功或沒有取數紀錄時只寫「來源：NetIQ」，其他狀態寫成「來源：NetIQ（最近一次取數：失敗）」，能否再補 PRTG 資料放在旁邊的 ?，列舉值由 `core/format.js` 的 `logSourceName`／`netiqAttemptStatusName` 轉中文；
+  `not-needed`／`none` 的文字出自規則，不標「AI 摘要」）、清單頁 headline 前的「AI」小徽章（僅 `aiState=done`）、
   既有的 AI 歸納／AI 判讀／AI 深入分析（`.lf-issue-group__ai` 補上同組視覺）。報告 txt 由
   `RiskReportService.BuildReport` 在標題列加註（「■ 白話總覽（AI 產出）」「趨勢（AI 判讀）：」，
   依 `AiAnalyzed` 旗標；「重點速報：」只在 `Brief` 非空時印在標題之後）；**舊報告不回溯補標**——報告是逐字保存的證據層，顯示端字串比對補標既脆弱
   又違反該原則，缺標註的風險窗口隨每日批次自然消退。
-- **「AI 分析中」徽章**：取數與 AI 判讀脫鉤後
+- **「AI 待補」徽章**：取數與 AI 判讀脫鉤後
   （見 docs/DETECTION-SPEC.md「取數排程與 AI 服務」一節），統計已寫入、
-  等待 AI 分析排程撿取的紀錄（`AiPending=true`）在清單頁與詳情頁顯示 `lf-badge--info`
-  「AI 分析中」，與既有的「統計模式（AI 未分析，代表已定案不需要或已嘗試失敗）」徽章區分——
-  兩者都是 `aiAnalyzed=false`，但語意不同，不能共用同一個徽章文字。
+  等待 AI 分析排程撿取的紀錄（`aiState=pending`）在清單頁與詳情頁顯示 `lf-badge--info`
+  「AI 待補」，與「低風險，不需 AI」「沒有 AI 摘要」區分。
 - **問題列 Source/EventId 顯示**：Linux 事件沒有
   EventId（恆 0），問題列標題／原始訊息彈窗／先前處理彈窗／詢問 AI 的指定問題清單一律改顯示
   `IssueDto.SourceEventLabel`（後端算好：命中 Linux 規則時顯示「{Source}（規則Id）」，其餘
@@ -3606,12 +3605,25 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   - **狀態**：降級的主機日 `AiAnalyzed=true`、`AiPending=true`、`ai_degraded_attempts` +1（同一交易內決定，`Math.Min(…, 3)`）；達 3 次改 `AiPending=false` 放棄、次數保持 3。一次嘗試＝AI 排程對該主機日的一次處理，同趟內 `ChatJsonAsync` 的重試不另計；同輪不會再選到同一個主機日（下一輪才輪到下一次）。成功的結果不改次數；沒有每日節流，背景輪詢下三次可能在短時間內用完（BACKLOG）。
   - **歸零**：任何「重標待補」都歸零——`MarkAllForAiRerun`（同一句 UPDATE）、PRTG 證據指紋變動重標、統計段 `Append` 重寫。歷史降級日不會自動補跑，要補用「強制重新分析」。
   - **AI 服務完全失敗**（沒有拿到任何回覆）不算降級：`AiAnalyzed=false`、`AiPending=true`、次數不變；標題同用規則層結論，後綴「（AI 服務未回應，AI 待補）」，沒有問題時寫「今日分析摘要暫缺」＋同一後綴。
-  - **主機彙總的「最新狀況」**（儀表板排行、記錄頁主機檢視）：`HostRiskAggregate` 帶最新一天的 `LatestAiPending`、`LatestAiDegradedAttempts`，前端 `latestStatusCell` 只在降級或放棄時加徽章，其他狀態維持純文字。
+  - **主機彙總的「最新狀況」**（儀表板排行、記錄頁主機檢視）：`HostRiskAggregate` 帶最新一天的 `LatestAiState`、`LatestAiDegradedAttempts`，前端 `latestStatusCell` 只在 `pending`／`retry`／`abandoned` 時加徽章，其他狀態維持純文字。
   - **標題與摘要**：標題由規則層結論加後綴組成——結論取命中規則的白話說明，沒有命中規則取最嚴重問題的來源與次數，沒有問題寫「今日偵測到 0 個問題」（上限 80 字）；後綴「（AI 摘要待補，第 N 次）」，放棄後「（AI 摘要已放棄：連續 3 次格式異常）」。摘要欄為「（AI 回覆經 N 次嘗試仍未通過 JSON 檢查，保留原文供參考）」加回覆原文。風險等級維持規則層判定。降級日仍是 `AiAnalyzed=true`，所以 `RiskReportService` 的分類 AI 深析與報告照常產生。
   - **排程趟次計數**：降級計入 `aiFailures`（`aiFailures = Failed + Degraded`），`aiCalls` 照舊含降級；降級算有進度，不觸發本批全滅防線；階段結果與趟次因此為「有警告」，階段說明寫「AI 回覆格式異常 N 筆」。
   - **兩種「AI 失敗率」**：呼叫層＝`AIService` 單次呼叫最終失敗次數／呼叫次數（診斷行、`signalGroups`）；主機日層＝AI 排程 `aiFailures／aiCalls`（趟次欄位、`runStats`），一個主機日算一次、降級算一次失敗。兩個分母不同，不能相除。
   - **AI 狀態代碼**：清單、詳情、主機彙總、儀表板主機排行、執行總表主機列都帶 `aiState`，由 `HostDayAiStatus.Of` 只看分析紀錄判定，由上往下先符合先用：`retry`（待補、詳情還在、格式異常次數大於 0）、`pending`（待補、詳情還在）、`abandoned`（次數達 3）、`done`（AI 已分析且資料庫原始標題不是空白）、`not-needed`（當天低風險）、`none`（其他）。
-  - **前端**：記錄 DTO 帶 `aiDegradedAttempts`（含輕量清單列），`core/format.js` 的 `aiStateOf(record)` 是清單、詳情共用的唯一判定（`detailPruned` 的列不會是 pending／degraded：詳情已清就不再補跑），回 `pending`／`degraded`／`abandoned`／`done`，不比對標題；`degraded` 徽章「AI 摘要待補（第 N 次格式異常）」（warning）、`abandoned` 徽章「AI 摘要已放棄」（danger），`pending` 仍是「AI 分析中」。`AI_DEGRADED_MAX_ATTEMPTS` 與後端 `AiDegradation.MaxAttempts` 同為 3，`AiStateUiTests` 比對。AI 服務完全不通而標題含「AI 待補」的存量列，徽章顯示「AI 分析中」。
+  - **前端**：狀態只讀 `aiState`，不比對標題、不由其他欄位推導。短詞、徽章字、說明是 `core/format.js` 的同一張表（`aiStateText`／`aiStateOf`），`retry` 的「第 N 次」取 `aiDegradedAttempts`。`AI_DEGRADED_MAX_ATTEMPTS` 與後端 `AiDegradation.MaxAttempts` 同為 3，`AiStateUiTests` 比對。
+  - **徽章字與位置**（`aiStateBadge`）：
+
+    | `aiState` | 徽章字 | 問題查詢清單 | 風險日詳情 | 主機彙總與儀表板的「最新狀況」 |
+    |---|---|---|---|---|
+    | `done` | AI（清單）、AI 摘要（詳情） | 放 | 放 | 不放 |
+    | `pending` | AI 待補 | 放 | 放 | 放 |
+    | `retry` | AI 待補（第 N 次格式異常） | 放 | 放 | 放 |
+    | `abandoned` | AI 已放棄（格式異常） | 放 | 放 | 放 |
+    | `not-needed` | 低風險，不需 AI | 不放 | 放 | 不放 |
+    | `none` | 沒有 AI 摘要 | 不放 | 放 | 不放 |
+
+    風險日詳情在 `abandoned` 時另常駐一行「想再試一次，請管理員到「排程作業」重新分析。」；案件授與檢視不顯示 AI 狀態。
+  - **CSV**（問題查詢「複製為 CSV」）：明細最後一欄「AI 狀態」、主機彙總最後一欄「最新 AI 狀態」，內容是短詞。
   成功寫回的主機日從本輪 `attempted` 集合移除，失敗者保留到下一輪。完整性閘門（PRTG 證據指紋、事後追加 finding 重標待補、隔晚重判）見 docs/PRTG-SPEC.md §3。
 - **AI 呼叫節流**：全站單一 `IAiRequestGate`（Core `AiRequestGate`，DI 單例）——互動車道（`WebAiService` 的小卡片與長文兩個實例）
   與對話車道（詢問 AI 的佇列）合計同時 2 條、共用冷卻，只有最長等待不同：互動 5 秒、對話 30 秒，逾時視同失敗走現行降級（實例自己的佇列與閘道各以該秒數為上限——閘道在佇列之後取，只限閘道等於沒限）。

@@ -38,6 +38,7 @@ function extractBlock(source, prefix) {
 
 const { copyText } = await import('../../LogForesight.Web/wwwroot/js/core/clipboard.js');   // production 的剪貼簿出口（非替身）
 const dom = installDom();
+const { aiStateText, hasNoAiSummary } = await import('../../LogForesight.Web/wwwroot/js/core/format.js');
 const button = loadButton(dom);
 
 const formatSource = sourceOf('core', 'format.js');
@@ -49,12 +50,12 @@ const { logSourceName, netiqAttemptStatusName } = new Function(`
 `)();
 
 const detailSource = sourceOf('pages', 'record-detail.js');
-const { aiSummaryBlock, identityFacts } = new Function('renderAiInline', 'toast', 'button', 'copyText', `
+const { aiSummaryBlock, identityFacts } = new Function('renderAiInline', 'toast', 'button', 'copyText', 'aiStateText', 'hasNoAiSummary', `
     ${extractFunction(detailSource, 'function aiSummaryBlock(')}
     ${extractFunction(detailSource, 'function briefBlock(')}
     ${extractFunction(detailSource, 'function identityFacts(')}
     return { aiSummaryBlock, identityFacts };
-`)((el, text) => { el.appendChild(document.createTextNode(text)); }, () => {}, button, copyText);
+`)((el, text) => { el.appendChild(document.createTextNode(text)); }, () => {}, button, copyText, aiStateText, hasNoAiSummary);
 
 /** 說明鈕替身：只留下 popover 內容，供斷言「放進 ? 的是什麼」 */
 const helpIcon = (content) => {
@@ -99,7 +100,7 @@ const labelsOf = (block) => all(block, 'lf-text-label').map((n) => n.textContent
 const badgeTexts = (block) => all(block, 'lf-badge').map((n) => n.textContent);
 const hasClass = (n, c) => String(n.className || '').split(' ').includes(c);
 const all = (node, c) => node.querySelectorAll(`.${c}`);
-const detailOf = (over) => ({ aiAnalyzed: true, headline: 'H', brief: 'B', summary: 'S', trendAssessment: 'T', action: 'A', ...over });
+const detailOf = (over) => ({ aiAnalyzed: true, aiState: 'done', headline: 'H', brief: 'B', summary: 'S', trendAssessment: 'T', action: 'A', ...over });
 
 const cases = {
     五欄齊全版面區塊依序且各段只一份() {
@@ -127,8 +128,8 @@ const cases = {
     },
     建議處置底色只在AI完成時出現() {
         assert.equal(all(aiSummaryBlock(detailOf()), 'lf-briefing__action--tinted').length, 1);
-        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false })), 'lf-briefing__action--tinted').length, 0);
-        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false })), 'lf-briefing__action').length, 1, '統計模式建議處置仍在，只是沒有底色');
+        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false, aiState: 'none' })), 'lf-briefing__action--tinted').length, 0);
+        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false, aiState: 'none' })), 'lf-briefing__action').length, 1, '沒有 AI 摘要時建議處置仍在，只是沒有底色');
     },
     複製鈕在重點速報區塊內且複製渲染後文字() {
         const block = aiSummaryBlock(detailOf({ brief: '一台主機磁碟異常' }));
@@ -185,20 +186,20 @@ const cases = {
         assert.deepEqual(none.children.map((n) => n.className.split(' ')[0]), ['lf-briefing__conclusion', 'lf-briefing__lead']);
     },
     分析中狀態徽章進結論列且沒有AI摘要徽章() {
-        const block = aiSummaryBlock(detailOf({ aiAnalyzed: false, brief: '' }), statusBadgeOf('AI 分析中'));
-        assert.deepEqual(badgeTexts(block), ['AI 分析中']);
-        assert.equal(block.children[0].children.at(-1).textContent, 'AI 分析中');
+        const block = aiSummaryBlock(detailOf({ aiAnalyzed: false, brief: '' }), statusBadgeOf('AI 待補'));
+        assert.deepEqual(badgeTexts(block), ['AI 待補']);
+        assert.equal(block.children[0].children.at(-1).textContent, 'AI 待補');
     },
     降級待補與已放棄只放狀態徽章不放AI摘要徽章() {
-        for (const text of ['AI 摘要待補（第 2 次格式異常）', 'AI 摘要已放棄']) {
+        for (const text of ['AI 待補（第 2 次格式異常）', 'AI 已放棄（格式異常）']) {
             const block = aiSummaryBlock(detailOf(), statusBadgeOf(text));
             assert.deepEqual(badgeTexts(block), [text]);
             assert(all(block, 'lf-briefing__conclusion')[0].textContent.includes(text));
         }
     },
-    統計模式同一套版面但沒有AI摘要徽章與速報與底色() {
-        const block = aiSummaryBlock(detailOf({ aiAnalyzed: false }), statusBadgeOf('統計模式（AI 未分析）'));
-        assert.deepEqual(badgeTexts(block), ['統計模式（AI 未分析）']);
+    沒有AI摘要同一套版面但沒有AI摘要徽章與速報與底色() {
+        const block = aiSummaryBlock(detailOf({ aiState: 'none' }), statusBadgeOf('沒有 AI 摘要'));
+        assert.deepEqual(badgeTexts(block), ['沒有 AI 摘要']);
         assert.equal(all(block, 'lf-briefing__brief').length, 0);
         assert.equal(all(block, 'lf-briefing__action--tinted').length, 0);
         assert.deepEqual(labelsOf(block), ['建議處置', '狀況', '趨勢']);
@@ -207,7 +208,7 @@ const cases = {
         assert.equal(block.find((n) => n.tagName === 'BUTTON'), null);
     },
     沒有結論列時狀態徽章不被收下() {
-        const badge = statusBadgeOf('AI 分析中');
+        const badge = statusBadgeOf('AI 待補');
         const block = aiSummaryBlock(detailOf({ aiAnalyzed: false, headline: '' }), badge);
         assert.equal(block.querySelector('.lf-briefing__conclusion'), null);
         assert.equal(badgeTexts(block).length, 0, '徽章留給呼叫端放在第一行');

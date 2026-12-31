@@ -696,8 +696,8 @@ AI 寫回時附帶的報告說明（例：本日風險事件暫存沒有合格�
 
 **`AiPending` 三態**（`DailyAnalysisRecord`／`lf_daily_records.ai_pending`）：
 - `AiAnalyzed=false` 且 `AiPending=false`：AI 判定不需要（例如低風險日）或未排入待補的統計模式紀錄。需要 AI 但本次呼叫失敗者保留 `AiPending=true`，供後續補跑。
-- `AiPending=true`：統計已寫入，等待 AI 分析排程撿取——畫面顯示「AI 分析中」徽章，
-  與「統計模式（AI 未分析）」區分。
+- `AiPending=true`：統計已寫入，等待 AI 分析排程撿取——畫面顯示「AI 待補」徽章，
+  與「低風險，不需 AI」「沒有 AI 摘要」區分（代碼與徽章字見 docs/WEB-SPEC.md「AI 狀態代碼」）。
 - `AiAnalyzed=true`：AI 已完成並覆寫定案內容。
 
 **強制重新分析**（排程作業頁）：把全庫「該有 AI」的紀錄（`ai_analyzed=true` 或風險非低，

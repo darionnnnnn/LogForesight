@@ -240,7 +240,8 @@ const AI_STATE_TEXT = {
         badge: 'AI 已放棄（格式異常）',
         hint: `AI 連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次回覆格式不合格，已不再自動補跑；規則判定的結論與處置建議照常可用。想再試一次，可到排程作業頁選「重新分析」類的執行模式。`
     }),
-    done: () => ({ short: '完成', badge: 'AI 摘要', hint: null }),
+    // 清單欄位窄，完成的日子只寫「AI」
+    done: () => ({ short: '完成', badge: 'AI 摘要', hint: null, listBadge: 'AI', listHint: 'AI 產出摘要' }),
     'not-needed': () => ({ short: '不需要（當天低風險，不送 AI）', badge: '低風險，不需 AI', hint: '當天低風險，直接用規則判斷' }),
     none: () => ({
         short: '沒有摘要（分析當時沒有設定 AI，或詳細資料已清除）',
@@ -261,45 +262,44 @@ export function aiStateText(code, attempts = 0) {
  * icon（選填）為 sprite symbol id，會以 SVG 前置於文字（取代原本用 emoji 當圖示的做法）。
  */
 
-/**
- * AI 摘要的狀態（清單與詳情共用的單一判定，只看欄位、不比對標題文字）：
- * - 'degraded'：AI 回覆格式異常、目前顯示規則層結論，aiPending 仍為 true 會再補跑（aiDegradedAttempts > 0）
- * - 'abandoned'：連續格式異常達上限，不再補跑（不待補且次數達上限）
- * - 'pending'：統計已完成、AI 還在排隊或執行中（沒降級過）
- * - 'done'：其餘（含降級後已補成功的主機日——次數保留但不待補、未達上限）
- */
+/** 紀錄的 AI 狀態文字；狀態只由後端的 aiState 決定，不認得回 null */
 export function aiStateOf(record) {
-    const attempts = Number(record?.aiDegradedAttempts) || 0;
-    // 詳情已被保留期清除的列不會再補跑（AI 輸入無法重建），不論旗標怎麼留都不能再說「會再試」
-    if (record?.aiPending && !record?.detailPruned) return attempts > 0 ? 'degraded' : 'pending';
-    return attempts >= AI_DEGRADED_MAX_ATTEMPTS ? 'abandoned' : 'done';
+    return aiStateText(record?.aiState, record?.aiDegradedAttempts);
 }
 
-/**
- * 降級／放棄的徽章元素；其他狀態回 null（排隊中與完成沿用各頁既有的徽章）。
- * 顏色用既有語意色：待補＝warning、已放棄＝danger；文字一律 textContent。
- */
-export function aiDegradedBadge(record, extraClass = '') {
-    const state = aiStateOf(record);
-    if (state !== 'degraded' && state !== 'abandoned') return null;
+/** 這一天沒有 AI 寫的摘要，畫面上的文字出自規則 */
+export function hasNoAiSummary(code) {
+    return code === 'not-needed' || code === 'none';
+}
 
+const AI_STATE_VARIANT = { retry: 'warning', pending: 'info', abandoned: 'danger', done: 'secondary', 'not-needed': 'secondary', none: 'secondary' };
+
+/**
+ * 每一處放哪些狀態的徽章：list＝問題查詢清單、detail＝風險日詳情、latest＝主機彙總與儀表板的「最新狀況」。
+ * 詳情的 done 不在這裡：「AI 摘要」徽章跟著白話總覽的結論列放。
+ */
+const AI_BADGE_STATES = {
+    list: ['done', 'pending', 'retry', 'abandoned'],
+    detail: ['pending', 'retry', 'abandoned', 'not-needed', 'none'],
+    latest: ['pending', 'retry', 'abandoned']
+};
+
+/** AI 狀態徽章；這一處不放時回 null。文字一律 textContent */
+export function aiStateBadge(record, place, extraClass = '') {
+    const code = record?.aiState;
+    if (!AI_BADGE_STATES[place].includes(code)) return null;
+
+    const state = aiStateOf(record);
     const badge = document.createElement('span');
-    const extra = extraClass ? ` ${extraClass}` : '';
-    if (state === 'degraded') {
-        badge.className = `lf-badge lf-badge--warning${extra}`;
-        badge.textContent = `AI 摘要待補（第 ${Number(record.aiDegradedAttempts)} 次格式異常）`;
-        badge.title = `AI 回覆的格式不合格，目前顯示的是規則判定的結論；系統會在下一次 AI 排程自動再試，連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次不合格就會放棄。`;
-    } else {
-        badge.className = `lf-badge lf-badge--danger${extra}`;
-        badge.textContent = 'AI 摘要已放棄';
-        badge.title = `AI 連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次回覆格式不合格，已不再自動補跑；規則判定的結論與處置建議照常可用。想再試一次，可到排程作業頁選「重新分析」類的執行模式。`;
-    }
+    badge.className = `lf-badge lf-badge--${AI_STATE_VARIANT[code]}${extraClass ? ` ${extraClass}` : ''}`;
+    badge.textContent = (place === 'list' && state.listBadge) || state.badge;
+    badge.title = (place === 'list' && state.listHint) || state.hint;
     return badge;
 }
 
-/** 主機彙總表「最新狀況」一格：最新一天降級或放棄時，文字前加同一顆徽章；其他狀態只回文字 */
+/** 主機彙總與儀表板的「最新狀況」一格：最新一天 AI 待補或已放棄時文字前加徽章，其他只回文字 */
 export function latestStatusCell(host, text) {
-    const badge = aiDegradedBadge({ aiPending: host.latestAiPending, aiDegradedAttempts: host.latestAiDegradedAttempts }, 'me-1');
+    const badge = aiStateBadge({ aiState: host.aiState, aiDegradedAttempts: host.latestAiDegradedAttempts }, 'latest', 'me-1');
     if (!badge) return text;
     const wrap = document.createElement('span');
     wrap.appendChild(badge);

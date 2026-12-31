@@ -23,6 +23,7 @@ public sealed class RecordsIssueColumnsBehaviorTests
     [InlineData("evidenceLineHasMovedFields")]
     [InlineData("expandedRowStartsWithEvidenceLine")]
     [InlineData("csvKeepsMovedFields")]
+    [InlineData("csvAiStateIsLastColumn")]
     [InlineData("sortMenuListsEverySort")]
     [InlineData("sortMenuAppliesAndReflects")]
     [InlineData("groupFilterCountsInMoreFilters")]

@@ -28,7 +28,7 @@ public class AiSummaryBehaviorTests
     [InlineData("缺狀況或趨勢時只剩一段且全缺時沒有細線容器")]
     [InlineData("分析中狀態徽章進結論列且沒有AI摘要徽章")]
     [InlineData("降級待補與已放棄只放狀態徽章不放AI摘要徽章")]
-    [InlineData("統計模式同一套版面但沒有AI摘要徽章與速報與底色")]
+    [InlineData("沒有AI摘要同一套版面但沒有AI摘要徽章與速報與底色")]
     [InlineData("沒有結論列時狀態徽章不被收下")]
     [InlineData("案件授與檢視沒有白話總覽")]
     [InlineData("五欄全空回null")]
