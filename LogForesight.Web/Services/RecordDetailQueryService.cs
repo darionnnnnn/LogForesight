@@ -480,7 +480,7 @@ public class RecordDetailQueryService
                 Count = issue.Count,
                 RiskLevel = record.RiskLevel,
                 StatusText = status.Length > 0 ? IssueStatusText(status)
-                    : isDefaultUnhandled ? "不處理（預設）"
+                    : isDefaultUnhandled ? "預設不處理"
                     : noiseMark != null ? "已知雜訊（自動）"
                     : "未處理",
                 FromCase = handling?.CaseId != null
@@ -620,7 +620,7 @@ public class RecordDetailQueryService
 
     /// <summary>
     /// 問題層級狀態判定的單點邏輯（docs/archive/FEEDBACK-4-PLAN.md §3）：未標記時看已知雜訊記憶／
-    /// 未處理計算等級推導出「不處理（預設）」「已知雜訊（自動）」；明確標記過（含 open）一律
+    /// 未處理計算等級推導出「預設不處理」「已知雜訊（自動）」；明確標記過（含 open）一律
     /// 尊重使用者的判斷，不再套自動推導。ToIssueDto（詳情頁）與主機詳情問題發生明細
     /// （GetHostIssueOccurrences）共用，避免兩處各自維護一份判定條件遲早漂移不一致。
     /// </summary>
@@ -760,7 +760,7 @@ public class RecordDetailQueryService
         // 無法處理（回饋十八輪批次G，體檢輪修正）：與 HandlingTextHelpers.IssueStatusText 用字一致——
         // 這裡是獨立的一份（Open 刻意映射成空字串而非「未處理」，不與共用版合併），
         // 新增狀態時兩處都要記得加，見 HandlingTextHelpers 的對照。
-        IssueHandlingStatuses.Escalated => "無法處理（待管理員決定）",
+        IssueHandlingStatuses.Escalated => "無法處理（上報管理者）",
         IssueHandlingStatuses.Open => string.Empty,
         _ => string.Empty
     };

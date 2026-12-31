@@ -94,6 +94,31 @@ const cases = {
         assert.ok(issueGroupCell(group()).textContent.includes('分類-Storage'));
     },
 
+    issueCellWithoutExplanationSaysNone() {
+        const { issueGroupCell } = load(['function issueGroupCell'], base, ['issueGroupCell']);
+        for (const [category, sentence] of [['Other', '未命中任何規則的事件，分類為其他'], ['Storage', '這個問題的規則沒有填寫白話說明']]) {
+            const cell = issueGroupCell(group({ category, handlers: [] }));
+            const note = cell.find(n => n.classList.contains('lf-issue-explanation'));
+            assert.equal(note.textContent, '無說明');
+            assert.equal(note.title, sentence, '原句放提示');
+        }
+        const explained = issueGroupCell(group({ plainExplanation: '磁碟有壞軌' }));
+        assert.ok(explained.textContent.includes('磁碟有壞軌') && !explained.textContent.includes('無說明'));
+        assert.ok(!issueGroupCell(group({ knownIssue: '已知' })).textContent.includes('無說明'), '有規則描述就不補');
+    },
+
+    listProgressAndCoverageWording() {
+        const badge = text => elements.roleText('lf-badge', text);
+        const stubs = {
+            ...base, handlingBadge: () => badge('處理中'), statusBadge: text => badge(text),
+            aiStateOf: () => 'done', aiDegradedBadge: () => badge('x'), renderAiText() { }, aiPlainText: t => t
+        };
+        const { handlingCell, headlineCell } = load(['function handlingCell', 'function headlineCell'], stubs, ['handlingCell', 'headlineCell']);
+        assert.ok(handlingCell({ handlingStatus: 'open', totalIssues: 5, closedIssues: 2 }).textContent.includes('結案 2/5'));
+        const gap = headlineCell({ headline: 'H', hasCoverageGap: true, aiAnalyzed: true }).textContent;
+        assert.ok(gap.includes('資料不完整') && !gap.includes('涵蓋不完整'), gap);
+    },
+
     evidenceLineHasMovedFields() {
         const { issueEvidenceLine } = load(['function issueEvidenceLine'], base, ['issueEvidenceLine']);
         const text = issueEvidenceLine(group()).textContent;

@@ -170,7 +170,7 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
         var c = detail.Counts;
         Add("成員", $"進行中 {detail.ActiveHosts} 台；歷來 {detail.TotalHosts} 台、{c.Total} 件");
         Add("各狀態件數", $"處理中 {c.InProgress}、觀察中 {c.Observing}、未處理 {c.Open}、" +
-                      $"無法處理（待管理員決定） {c.Escalated}、已結案 {c.Closed}");
+                      $"無法處理（上報管理者） {c.Escalated}、已結案 {c.Closed}");
         Add("逾期", $"{c.Overdue} 件");
         if (c.ActiveOnDisabledHosts > 0) Add("停用主機上未結案", $"{c.ActiveOnDisabledHosts} 件");
         if (detail.RecurrenceHosts > 0) Add("復發", $"{detail.RecurrenceHosts} 台");

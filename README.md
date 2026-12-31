@@ -207,7 +207,7 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control" /v ServicesPipeTimeout /t REG_DW
    - Windows 服務：`net localgroup "Event Log Readers" "<網域或電腦名稱>\<帳號>" /add`
    - IIS，集區身分是預設的 ApplicationPoolIdentity：`net localgroup "Event Log Readers" "IIS AppPool\<集區名稱>" /add`，集區叫 `LogForesight` 就填 `IIS AppPool\LogForesight`。集區改用指定帳號時，加入的是那個帳號。
 2. **重新啟動站台服務**（IIS 為應用程式集區）。沒有重新啟動，加了群組也不會生效；IIS 仍讀不到時再執行一次 `iisreset`（同一台 IIS 上的網站都會短暫中斷）。
-3. **讓 Security log 保留至少兩天**：夜間分析的是昨天一整天。保留不到一天時，站台主機每天都標成「涵蓋不完整」、不當趨勢基準，System 與 Application 的趨勢告警也會一起停。加大上限用 `wevtutil sl Security /ms:1073741824`（1 GB，單位是位元組）。
+3. **讓 Security log 保留至少兩天**：夜間分析的是昨天一整天。保留不到一天時，站台主機每天都標成「資料不完整」、不當趨勢基準，System 與 Application 的趨勢告警也會一起停。加大上限用 `wevtutil sl Security /ms:1073741824`（1 GB，單位是位元組）。
 
 系統健康的提醒要等下次分析讀得到後才會消失；先前讀不到的日子不會自動補回來，要用「立即執行」重新分析。不分析站台自己這台時，到「系統 > 排程作業」的「排程設定」頁籤關掉「分析本機主機」，提醒就會消失。
 

@@ -56,10 +56,36 @@ const { aiSummaryBlock, identityFacts } = new Function('renderAiInline', 'toast'
     return { aiSummaryBlock, identityFacts };
 `)((el, text) => { el.appendChild(document.createTextNode(text)); }, () => {}, button, copyText);
 
-const { sourceLine } = new Function('logSourceName', 'netiqAttemptStatusName', `
+/** 說明鈕替身：只留下 popover 內容，供斷言「放進 ? 的是什麼」 */
+const helpIcon = (content) => {
+    const btn = document.createElement('button');
+    btn.className = 'lf-help';
+    btn.setAttribute('data-bs-content', content);
+    return btn;
+};
+const { sourceLine } = new Function('logSourceName', 'netiqAttemptStatusName', 'helpIcon', `
     ${extractFunction(detailSource, 'function sourceLine(')}
     return { sourceLine };
-`)(logSourceName, netiqAttemptStatusName);
+`)(logSourceName, netiqAttemptStatusName, helpIcon);
+
+/** 執行 production 的 renderHeader，回傳頁首容器；風險徽章、AI 區塊等與本契約無關的相依用替身 */
+function headerOf(over) {
+    const container = document.createElement('div');
+    const doc = { createElement: (tag) => document.createElement(tag), getElementById: () => container };
+    const element = (cls, text) => { const el = document.createElement('span'); el.className = cls; el.textContent = text; return el; };
+    const renderHeader = new Function('document', 'appUrl', 'riskBadge', 'aiStatusBadge', 'aiSummaryBlock', 'nextUnhandledLink',
+        'formatNumber', 'metaLine', 'identityFacts', 'sourceLine', 'aiPlainText', 'helpIcon', `
+        ${extractFunction(detailSource, 'function renderHeader(')}
+        return renderHeader;`)(doc, (u) => u,
+        (level, options) => { const badge = element('lf-badge', level); if (options?.title) badge.title = options.title; return badge; },
+        () => null, () => null, element('next', ''), String,
+        (items) => { const line = element('facts', ''); for (const item of items.filter(Boolean)) line.appendChild(typeof item === 'string' ? element('', item) : item); return line; },
+        () => [], () => null, (t) => t, helpIcon);
+    renderHeader({ hostId: 1, hostName: 'SRV', date: '2026-12-01', riskLevel: '高', hiddenIssueCount: 0, ...over });
+    return container;
+}
+const helpContents = (node) => node.querySelectorAll('.lf-help').map((b) => b.getAttribute('data-bs-content'));
+const GENERIC_BASIS = '日風險等級由規則命中／趨勢異常／關聯訊號／AI 判讀綜合判定，與單一問題嚴重度非同一套層級。';
 
 const statusBadgeOf = (label) => {
     const badge = document.createElement('span');
@@ -220,16 +246,45 @@ const cases = {
         assert.equal(netiqAttemptStatusName(null), '未知');
     },
     副標組字() {
-        assert.equal(
-            sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: 'success', prtgSupplementEligible: true }),
-            '資料來源：NetIQ（最近一次取數：成功；可再補 PRTG 資料）');
-        const saved = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: null, prtgSupplementEligible: false });
-        assert(saved.includes('已儲存的分析結果'));
-        assert(saved.includes('不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ'));
-        assert(sourceLine({ logSource: 'Prtg' }).startsWith('資料來源：PRTG（當日沒有日誌分析'), 'PRTG 當日的說明併進同一句');
-        const unknown = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: 'weird', prtgSupplementEligible: true });
-        assert(unknown.includes('未知'));
-        assert(!unknown.includes('weird'));
+        for (const latestNetiqAttemptStatus of ['success', null]) {
+            const line = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus, prtgSupplementEligible: true });
+            assert.equal(line.textContent, '來源：NetIQ');
+            assert.deepEqual(helpContents(line), ['可再補 PRTG 資料。']);
+        }
+        const closed = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: null, prtgSupplementEligible: false });
+        assert.deepEqual(helpContents(closed), ['不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ。']);
+        const prtg = sourceLine({ logSource: 'Prtg' });
+        assert.equal(prtg.textContent, '來源：PRTG（當日沒有日誌分析）');
+        assert.deepEqual(helpContents(prtg), ['之後補到日誌分析會更新為同一筆紀錄，並保留這些 PRTG 問題。']);
+    },
+    取數沒有成功時來源句保留狀態() {
+        for (const status of ['partial', 'failed', 'running', 'stopped', 'empty-once', 'weird', 'retained-incomplete']) {
+            const line = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: status, prtgSupplementEligible: true });
+            assert.equal(line.textContent, `來源：NetIQ（最近一次取數：${netiqAttemptStatusName(status)}）`, status);
+            assert(!line.textContent.includes(status), '不得露出英文代碼');
+        }
+    },
+    高中風險有依據時常駐一行() {
+        for (const riskLevel of ['高', '中']) {
+            const header = headerOf({ riskLevel, riskBasisText: '頻率異常規則命中' });
+            assert(header.textContent.includes('判定依據：頻率異常規則命中'), riskLevel);
+            assert.deepEqual(helpContents(header), [], '已經直接寫出來就不另放 ?');
+        }
+    },
+    沒有依據時只在問號放通用說明() {
+        const header = headerOf({ riskLevel: '低', riskBasisText: null });
+        assert(!header.textContent.includes('判定依據'));
+        assert.deepEqual(helpContents(header), [GENERIC_BASIS]);
+    },
+    低風險有依據時放在問號() {
+        const header = headerOf({ riskLevel: '低', riskBasisText: '問題嚴重度判定為中風險' });
+        assert(!header.textContent.includes('判定依據：'));
+        assert.deepEqual(helpContents(header), ['問題嚴重度判定為中風險']);
+    },
+    案件授與檢視沒有風險依據() {
+        const header = headerOf({ caseGrantOnly: true, riskBasisText: '頻率異常規則命中' });
+        assert(!header.textContent.includes('判定依據') && !header.textContent.includes('頻率異常'));
+        assert.deepEqual(helpContents(header), []);
     }
 };
 

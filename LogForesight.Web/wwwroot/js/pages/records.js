@@ -871,7 +871,7 @@ function headlineCell(record) {
 
     // 涵蓋率缺口要顯眼：「沒告警」可能是「沒看」而不是「沒問題」
     if (record.hasCoverageGap) {
-        const badge = statusBadge('涵蓋不完整', 'warning', {
+        const badge = statusBadge('資料不完整', 'warning', {
             icon: 'exclamation-triangle',
             title: '資料不完整或 Security log 未讀取——沒告警不等於沒問題'
         });
@@ -897,7 +897,7 @@ function handlingCell(record) {
     if (record.totalIssues > 0 && record.closedIssues < record.totalIssues) {
         const progress = document.createElement('span');
         progress.className = 'lf-text-meta ms-2';
-        progress.textContent = `${record.closedIssues}/${record.totalIssues}`;
+        progress.textContent = `結案 ${record.closedIssues}/${record.totalIssues}`;
         progress.title = '已結案問題數 / 當日問題總數';
         wrap.appendChild(progress);
     }
@@ -1316,22 +1316,16 @@ function issueGroupCell(group) {
     wrap.appendChild(head);
 
     // 白話說明：在來源(EventId)之下多一行；單行截斷、設最大寬度、hover/focus 可看完整內容。
-    // 沒有說明且分類是「其他」時改顯示固定句（回饋二十六輪 E3）——「其他」在定義上就是
-    // 沒命中任何規則的收容分類，整欄留白會讓人以為是資料漏了，而不是「本來就沒有規則」。
-    // 兩種都沒有才補固定句：knownIssue（規則描述快照）本身就是說明，兩行都補會變成廢話
-    const fallbackExplanation = group.knownIssue
-        ? null
-        : (group.category === 'Other'
-            ? '未命中任何規則的事件，分類為其他'
-            : '這個問題的規則沒有填寫白話說明');
-    const explanationText = group.plainExplanation || fallbackExplanation;
+    // 沒有說明時寫「無說明」、原因放提示：整欄留白會讓人以為是資料漏了；分類「其他」在定義上就是
+    // 沒命中任何規則。knownIssue（規則描述快照）本身就是說明，有它就不補
+    const explanationText = group.plainExplanation || (group.knownIssue ? null : '無說明');
     if (explanationText) {
         const explanation = document.createElement('div');
         explanation.className = 'lf-issue-explanation';
         explanation.textContent = explanationText;
-        explanation.title = group.plainExplanation
-            ? explanationText
-            : '沒有可顯示的白話說明。可在「規則維護」為這個事件建立規則或補上說明。';
+        explanation.title = group.plainExplanation || (group.category === 'Other'
+            ? '未命中任何規則的事件，分類為其他'
+            : '這個問題的規則沒有填寫白話說明');
         explanation.tabIndex = 0;
         wrap.appendChild(explanation);
     }

@@ -298,10 +298,12 @@ function statusSummary(handling) {
     }
     section.appendChild(row);
 
-    const hint = document.createElement('div');
-    hint.className = 'form-text';
-    hint.textContent = '依問題標記推導；未勾選問題時，下方表單改的是這一天的整體狀態';
-    section.appendChild(hint);
+    if (handling.canHandle) {
+        const hint = document.createElement('div');
+        hint.className = 'form-text';
+        hint.textContent = '沒有勾選問題時，儲存會改整天的狀態';
+        section.appendChild(hint);
+    }
 
     if (handling.openCaseCount > 0) {
         const caseHint = document.createElement('div');

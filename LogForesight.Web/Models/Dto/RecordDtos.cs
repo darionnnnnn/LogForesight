@@ -472,7 +472,7 @@ public class IssueDto
     public string HandlingStatusText { get; set; } = string.Empty;
 
     /// <summary>
-    /// true＝從未標記過且為低風險——前端顯示「不處理（預設）」而非「未處理」，
+    /// true＝從未標記過且為低風險——前端顯示「預設不處理」而非「未處理」，
     /// 並提供「確認不處理」／「調回未處理」兩個動作（§5.1 D-1 #2）。
     /// </summary>
     public bool IsDefaultUnhandled { get; set; }

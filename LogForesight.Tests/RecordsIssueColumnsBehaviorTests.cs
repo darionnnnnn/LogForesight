@@ -18,6 +18,8 @@ public sealed class RecordsIssueColumnsBehaviorTests
     [InlineData("hostCountCellKeepsSpreadWarning")]
     [InlineData("ownershipCellHasHandlersAndAssigned")]
     [InlineData("issueCellShowsCategory")]
+    [InlineData("issueCellWithoutExplanationSaysNone")]
+    [InlineData("listProgressAndCoverageWording")]
     [InlineData("evidenceLineHasMovedFields")]
     [InlineData("expandedRowStartsWithEvidenceLine")]
     [InlineData("csvKeepsMovedFields")]
