@@ -298,9 +298,9 @@ const cases = {
         }
         nodes['rule-prtg-condition-box'] = box;
         box.checkVisibility = () => true;
-        // 磁碟趨勢的預覽說明多一行：換之前量的要是舊文字、換之後量的要是新文字
+        // 磁碟趨勢的門檻欄位比較高：換之前量的要是舊內容、換之後量的要是新內容
         box.getBoundingClientRect = () => ({ top: 0, height: nodes['rule-prtg-trend-preview-container'].classList.contains('d-none') ? 0
-            : nodes['rule-disk-preview-description'].textContent.includes('6 日資料') ? 422 : 400 });
+            : nodes['rule-prtg-disk-trend-fields'].classList.contains('d-none') ? 400 : 422 });
         const apply = new Function('document', 'reveal', 'swap',
             `${cut(['pages', 'rules.js'], 'function isTrendRuleCode(')}\n${cut(['pages', 'rules.js'], 'function applyPrtgSensorCategoryLock(')}\nreturn applyPrtgSensorCategoryLock;`)(
             { getElementById: id => nodes[id] ?? null }, reveal, swap);
@@ -312,10 +312,11 @@ const cases = {
             assert.equal(nodes[id].classList.contains('lf-reveal'), false, `${id} 不各自收放`);
         }
         assert.equal(box.classList.contains('lf-resize'), true, '只有外框做高度過程');
-        assert.equal(box.style.getPropertyValue('--lf-resize-to'), '422px', '終點含新的說明文字');
+        assert.equal(box.style.getPropertyValue('--lf-resize-to'), '422px', '終點是換完的內容');
+        assert.equal(nodes['rule-disk-preview-description'].textContent, '', '預覽說明由 view 決定，不在這裡改寫');
         nodes['rule-prtg-code'].value = 'memory_used_trend';
         apply();
-        assert.deepEqual([box.style.getPropertyValue('--lf-resize-from'), box.style.getPropertyValue('--lf-resize-to')], ['422px', '400px'], '起點是舊文字的高度');
+        assert.deepEqual([box.style.getPropertyValue('--lf-resize-from'), box.style.getPropertyValue('--lf-resize-to')], ['422px', '400px'], '起點是舊內容的高度');
     },
 
     // 表格列沒有負責高度的那一層（不是 renderTable 建的）也要能展開

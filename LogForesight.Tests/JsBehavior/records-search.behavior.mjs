@@ -51,6 +51,7 @@ function makeContext() {
         const renderActiveConditions = () => {};
         const render = () => onRender(currentView, lastResult);
         const searchGuard = createSeqGuard();
+        const aiSummaryGuard = createSeqGuard();
         const aiPage = null;
         const resolveTypedHost = () => { throw new Error('主機欄空白時不得查主機'); };
         ${extractFunction('function clearResults')}
@@ -119,7 +120,8 @@ function makeAiContext() {
     const state = { restored: 0, toasts: [] };
     const api = { get: (url, options) => new Promise((resolve, reject) => pending.push({ url, options, resolve, reject })) };
     const loc = { search: '?q=1' };
-    const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', 'fadeIn', `
+    const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', 'fadeIn', 'createSeqGuard', `
+        const aiSummaryGuard = createSeqGuard();
         const showRangeProblem = () => null;
         ${extractFunction('function showAiSummaryNotice')}
         ${extractFunction('async function runAiSummary')}
@@ -129,7 +131,8 @@ function makeAiContext() {
         () => () => { state.restored++; },
         (message) => state.toasts.push(message),
         (box, text) => { box.textContent = text; },
-        () => {});
+        () => {},
+        createSeqGuard);
     const boxes = () => area.children.filter(c => c.className.includes('alert'));
     const notices = () => area.children.filter(c => c.getAttribute('data-role') === 'ai-summary-notice');
     return { runAiSummary, area, pending, state, loc, boxes, notices };
@@ -357,6 +360,7 @@ const cases = {
 const load = (...parts) => import(pathToFileURL(path.join(jsRoot, ...parts)).href);
 
 const NOT_SELECTED = '主機還沒選定';
+const HOST_UNSELECTED = '主機還沒選定，請從清單選，或清空主機欄';
 const AMBIGUOUS = '符合的主機不只一台，請從清單選';
 const NOT_FOUND = '找不到這台主機。已停用或你沒有權限的主機不會列出';
 const LOAD_FAILED = '主機清單讀取失敗，請再試一次';
@@ -409,14 +413,19 @@ async function openPage(search = '?view=detail') {
     const hostRequests = [];   // 主機清單的查詢：由案例決定何時回應
     const queries = [];        // 紀錄查詢的網址
     const summaries = [];      // AI 歸納的網址
-    const control = { holdRecords: false, held: [] };
+    const control = { holdRecords: false, held: [], holdAi: false, heldAi: [] };
+    const ai = { options: null, refreshed: [], closed: 0 };   // 詢問 AI 面板：登記的內容、每次更新時看到的擋下說明
     const api = {
         get(url) {
             if (url === '/api/hosts/groups') return Promise.resolve([]);
             if (url.startsWith('/api/hosts?query=')) {
                 return new Promise((resolve, reject) => hostRequests.push({ url, resolve, reject }));
             }
-            if (url.startsWith('/api/ai/')) { summaries.push(url); return Promise.resolve(null); }
+            if (url.startsWith('/api/ai/')) {
+                summaries.push(url);
+                if (!control.holdAi) return Promise.resolve(null);
+                return new Promise(resolve => control.heldAi.push(resolve));
+            }
             queries.push(url);
             const result = { items: [{ hostId: 1, date: '2026-12-01', hostName: 'OLD' }], total: 1 };
             if (!control.holdRecords) return Promise.resolve(result);
@@ -443,7 +452,11 @@ async function openPage(search = '?view=detail') {
         getAiAvailable: async () => true, getCurrentUser: async () => ({ capabilities: [] }),
         getDisplaySettings: async () => ({ visibleDayRiskLevels: ['高', '中', '低'] }),
         guardLoad: (_c, fn) => fn(), showHeatDrillNote() { }, hasCapability: () => false,
-        renderLoading: () => { list.kind = 'loading'; list.title = null; },
+        renderLoading: (_c, _rows, options) => { list.kind = 'loading'; list.title = null; list.refresh = options?.refresh === true; },
+        registerAiPage: options => {
+            ai.options = options;
+            return { refresh: () => ai.refreshed.push(options.getBlocked()?.message ?? null), close: () => { ai.closed++; } };
+        },
         renderTable: () => { list.kind = 'table'; list.title = null; },
         renderEmpty: (_c, state) => { list.kind = 'empty'; list.title = state.title; },
         renderPager: (_id, _result, options) => { pager.onPage = options.onPage; },
@@ -462,7 +475,8 @@ async function openPage(search = '?view=detail') {
     const click = id => Promise.all((get(id).listeners.click ?? []).map(h => h({})));
     queries.length = 0;
     return {
-        page, input, hostRequests, queries, summaries, list, toasts, pager, control,
+        page, input, hostRequests, queries, summaries, list, toasts, pager, control, ai,
+        summaryArea: () => get('ai-summary'),
         type(text) { input.value = text; input.dispatch('input'); },
         submit() { get('filter-form').listeners.submit[0]({ preventDefault() { } }); },
         week() { week.click(); },
@@ -670,6 +684,92 @@ const hostCases = {
         assertBlocked(p, NOT_FOUND);
         await p.copyCsv();
         assert.deepEqual(p.toasts, ['目前沒有可複製的資料']);
+    },
+    async 主機欄_擋下後才回來的AI歸納丟掉() {
+        const p = await openPage();
+        p.control.holdAi = true;
+        const run = p.summarize();
+        assert.equal(p.control.heldAi.length, 1, '先決條件：歸納已送出');
+        p.type('nobody');
+        p.submit();
+        await p.answer(found());
+        assertBlocked(p, NOT_FOUND);
+        p.control.heldAi[0]({ text: '舊條件的歸納' });
+        await run;
+        assert.equal(p.summaryArea().children.length, 0, '舊條件的歸納不得寫進摘要區');
+    },
+    async 主機欄_查主機期間離開明細後AI歸納丟掉() {
+        const p = await openPage();
+        p.control.holdAi = true;
+        const run = p.summarize();
+        p.type('nobody');
+        p.view('issue');
+        p.control.heldAi[0]({ text: '舊條件的歸納' });   // 主機清單還沒回來
+        await run;
+        assert.equal(p.summaryArea().children.length, 0);
+    },
+    async 主機欄_先讀取失敗再成功且全部已選時清掉錯誤() {
+        const p = await submitTyped('WEB01', found(host(7, 'WEB01')));
+        p.type('WEB02');
+        p.submit();
+        await p.answer(found(host(8, 'WEB02')));
+        p.type('web');
+        p.submit();
+        p.hostRequests.at(-1).reject(new Error('boom'));
+        await settle();
+        assert.equal(p.error(), LOAD_FAILED, '先決條件');
+        p.submit();
+        await p.answer(found(host(7, 'WEB01'), host(8, 'WEB02')));
+        assert.equal(p.input.value, '');
+        assert.equal(p.error(), null);
+        assert.equal(p.input.classList.contains('is-invalid'), false);
+    },
+    async 主機欄_換視角查主機期間顯示重查中且不能複製舊列() {
+        const p = await openPage();
+        p.submit();
+        await settle();
+        assert.equal(p.list.kind, 'table', '先決條件：畫面上有列');
+        p.type('web01');
+        p.view('host');
+        assert.equal(p.list.kind, 'loading', '查主機之前就要顯示重查中');
+        assert.equal(p.list.refresh, true, '清單已有內容時用重查樣式');
+        await p.copyCsv();
+        assert.deepEqual(p.toasts, ['目前沒有可複製的資料']);
+        await p.answer(found(host(7, 'WEB01')));
+        assert.equal(p.list.kind, 'table');
+    },
+    async 主機欄_有未選定的字時依問題不能問AI() {
+        const p = await openPage();
+        p.view('issue');
+        await settle();
+        assert.equal(p.ai.options.getBlocked(), null, '先決條件');
+        p.type('nobody');
+        assert.equal(p.ai.refreshed.at(-1), HOST_UNSELECTED, '打字就更新面板');
+        const block = p.ai.options.getBlocked();
+        assert.equal(block.message, HOST_UNSELECTED);
+        assert(block.actionText);
+        let focused = 0;
+        p.input.focus = () => { focused++; };
+        block.onAction();
+        assert.equal(focused, 0, '面板在 onAction 之後會把焦點移回自己，要等它做完');
+        await settle();
+        assert.equal(focused, 1, '焦點移到主機欄');
+        assert.equal(p.ai.closed, 1, '面板收起，才不會蓋住主機欄');
+        p.input.value = '';
+        p.submit();
+        await settle();
+        assert.equal(p.ai.options.getBlocked(), null);
+        assert.equal(p.ai.refreshed.at(-1), null, '解除時更新面板');
+    },
+    async 主機欄_查詢擋下時更新AI面板() {
+        const p = await openPage();
+        p.view('issue');
+        await settle();
+        p.ai.refreshed.length = 0;
+        p.input.value = 'nobody';   // 不經 input 事件
+        p.submit();
+        await p.answer(found());
+        assert.equal(p.ai.refreshed.at(-1), HOST_UNSELECTED);
     },
     async 主機欄_空白時不多送請求() {
         const p = await openPage();

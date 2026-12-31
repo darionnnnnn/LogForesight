@@ -281,12 +281,12 @@ public sealed class AdminReminderService
                 days > 0 && IsDue(state, key, today, days)));
         }
 
-        // ③ 未分組主機（只有管理者與負責人看得到）
+        // ③ 未分組主機（一般使用者看不到，負責人除外）
         var ungrouped = NetiqHostList.Ungrouped(_hosts.GetAll()).Count();
         dto.UngroupedHostCount = ungrouped;
         if (ungrouped > 0)
             todo.Add(new TodoEntry(ReminderDetailItem.CategoryUngroupedHosts, UngroupedKey, "【未分組主機】", "台", ungrouped,
-                $"有 {ungrouped} 台主機沒有主機群組，只有管理者與負責人看得到，請補上群組",
+                $"有 {ungrouped} 台主機沒有主機群組（一般使用者看不到，負責人除外），請補上群組",
                 days > 0 && IsDue(state, UngroupedKey, today, days)));
     }
 

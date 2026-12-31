@@ -91,10 +91,24 @@ async function init() {
 
 /** 只有「依問題」有全部結果的總數；其他檢視只交得出目前這一頁，AI 會把「這頁沒有」說成「沒有」 */
 function askBlocked() {
-    return currentView === 'issue' ? null : {
-        message: '這個檢視只看得到目前這一頁的資料。切到「依問題」，AI 才有全部結果的統計可以回答。',
-        actionText: '切到「依問題」',
-        onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
+    if (currentView !== 'issue') {
+        return {
+            message: '這個檢視只看得到目前這一頁的資料。切到「依問題」，AI 才有全部結果的統計可以回答。',
+            actionText: '切到「依問題」',
+            onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
+        };
+    }
+    // 主機欄有未選定的字時，查詢條件不含它：回答的會是另一組條件
+    const hostInput = document.getElementById('filter-host-search');
+    if (!hostInput.value.trim()) return null;
+    return {
+        message: HOST_UNSELECTED_MESSAGE,
+        actionText: '到主機欄',
+        // 面板在 onAction 之後會把焦點移回自己，所以晚一步做；收起面板，窄螢幕才看得到主機欄
+        onAction: () => setTimeout(() => {
+            aiPage.close();
+            hostInput.focus();
+        })
     };
 }
 
@@ -145,6 +159,9 @@ async function initAiSummary() {
     document.getElementById('btn-ai-summary').addEventListener('click', runAiSummary);
 }
 
+// 歸納的序號：清單重查、清空或離開明細後，晚到的歸納作廢
+const aiSummaryGuard = createSeqGuard();
+
 // 失敗提示放在摘要區內最後一列；下一次成功或篩選變更（search() 清空摘要區）時一併清掉
 function showAiSummaryNotice(area, text) {
     area.querySelector?.('[data-role="ai-summary-notice"]')?.remove();
@@ -166,9 +183,10 @@ async function runAiSummary() {
     const area = document.getElementById('ai-summary');
     const button = document.getElementById('btn-ai-summary');
     const restore = withBusy(button, '歸納中');
-    // 點擊當下的查詢字串：等回應期間使用者改了篩選，這份歸納就是別組條件的，回來時直接丟棄
+    // 等回應期間條件變了（含被擋下而網址沒變），這份歸納就是別組條件的，回來時直接丟棄
     const queryAtClick = location.search;
-    const isStale = () => location.search !== queryAtClick;
+    const seq = aiSummaryGuard.next();
+    const isStale = () => !aiSummaryGuard.isCurrent(seq) || location.search !== queryAtClick;
     try {
         const params = new URLSearchParams(queryAtClick);
         // 先彙總整批結果再等 AI，可能超過一般查詢的逾時
@@ -203,7 +221,10 @@ async function runAiSummary() {
 function updateAiSummaryButton() {
     // 只有明細視角支援歸納（彙總視角沒有逐筆問題可聚類）
     document.getElementById('btn-ai-summary').classList.toggle('d-none', !aiAvailable || currentView !== 'detail');
-    if (currentView !== 'detail') document.getElementById('ai-summary').replaceChildren();
+    if (currentView !== 'detail') {
+        aiSummaryGuard.next();
+        document.getElementById('ai-summary').replaceChildren();
+    }
 }
 
 /**
@@ -265,6 +286,7 @@ function setupHostAutocomplete() {
 
     input.addEventListener('input', () => {
         clearFieldError(input);
+        aiPage?.refresh();   // 欄位有沒有字決定能不能問 AI
         clearTimeout(hostSuggestTimer);
         const value = input.value.trim();
         if (value.length < 2) {
@@ -390,6 +412,7 @@ async function resolveTypedHost(seq) {
     // 符合的全都已經是條件：沒有東西可以再選，清空欄位照常查詢
     if (result.items.length > 0 && !result.truncated && result.items.every(h => selectedHosts.has(String(h.hostId)))) {
         input.value = '';
+        clearFieldError(input);
         return 'ready';
     }
     if (result.items.length === 0) {
@@ -627,13 +650,16 @@ function clearResults(reason) {
     for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
     renderHideGuide(false);
     renderEmpty(listContainer, reason);
+    aiPage?.refresh();
 }
 
 async function search() {
     const seq = searchGuard.next();
     const view = currentView;
+    aiSummaryGuard.next();
     const hostInput = document.getElementById('filter-host-search');
     if (hostInput.value.trim()) {
+        renderLoading(listContainer, 6, { refresh: true });
         const outcome = await resolveTypedHost(seq);
         if (outcome === 'superseded') return;
         if (outcome === 'blocked') {
@@ -2489,6 +2515,7 @@ document.getElementById('view-toggle').addEventListener('click', event => {
     const btn = event.target.closest('[data-view]');
     if (!btn || btn.dataset.view === currentView) return;
     currentView = btn.dataset.view;
+    lastResult = null;   // 舊視角的列不能用新視角的欄名複製
     setActiveView(currentView);
     updateAiSummaryButton();
     currentPage = 1;

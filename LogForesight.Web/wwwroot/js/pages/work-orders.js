@@ -738,14 +738,14 @@ const GAP_PAGE_SIZE = 50;
 /** 派不出去的原因：一組一次說明（要做什麼、去哪裡） */
 const UNASSIGNABLE_HINTS = {
     no_pool: '到「系統管理 > 群組與授權」，把使用者群組設為派工池並加入成員。',
-    all_paused: '請處理人到自己的頁面恢復接單。',
+    all_paused: '到「系統管理 > 使用者」，取消派工池成員的「暫停接單」。',
     no_visibility: '把下列主機群組授權給派工池群組，就能派出去。'
 };
 
 /** 沒有 Maintain 的檢視者（主管、開發維運）進不去「群組與授權」：只說明、請洽系統管理員，不給連結 */
 const UNASSIGNABLE_HINTS_NO_MAINTAIN = {
     no_pool: '請洽系統管理員，把使用者群組設為派工池並加入成員。',
-    all_paused: UNASSIGNABLE_HINTS.all_paused,
+    all_paused: '請洽系統管理員，到「使用者」頁取消派工池成員的「暫停接單」。',
     no_visibility: '請洽系統管理員把這些主機群組授權給派工池群組。'
 };
 
@@ -1828,7 +1828,7 @@ function renderReminders(data) {
             '看是哪些', rows, recurrence);
     }
     if (ungrouped > 0) {
-        addRow(`未分組主機：${formatNumber(ungrouped)} 台（只有管理者與負責人看得到）`, '看未分組主機', appUrl('/admin/hosts') + '?status=ungrouped');
+        addRow(`未分組主機：${formatNumber(ungrouped)} 台（一般使用者看不到，負責人除外）`, '看未分組主機', appUrl('/admin/hosts') + '?status=ungrouped');
     }
     remindersContainer.appendChild(list);
 }

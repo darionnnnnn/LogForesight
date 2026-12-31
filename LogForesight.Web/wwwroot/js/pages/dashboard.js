@@ -318,7 +318,7 @@ function renderBanner(data, user) {
     banner.innerHTML = `
         <div class="lf-card__body text-center py-4">
             <div class="fs-4 fw-semibold mb-1">已分析資料未顯示風險訊號</div>
-            <div class="lf-text-meta">僅代表目前可見的分析結果；未回報、涵蓋缺口與隱藏項目仍須檢查。</div>
+            <div class="lf-text-meta">僅代表目前可見的分析結果；未回報、資料不完整與隱藏項目仍須檢查。</div>
         </div>`;
     container.replaceChildren(banner);
 }

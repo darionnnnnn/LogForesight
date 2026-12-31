@@ -182,7 +182,7 @@ function renderQueues() {
             key: 'ungrouped',
             count: overview.ungroupedCount,
             title: '未分組',
-            hint: '未分組（只有管理者與負責人看得到），請補上主機群組'
+            hint: '未分組（一般使用者看不到，負責人除外），請補上主機群組'
         }
     ];
 
@@ -996,7 +996,7 @@ function updateReplaceWarning() {
         return;
     }
 
-    warning.replaceChildren(statusNote('error', `${batchTargets.length} 台將變成未分組，只有管理者與負責人看得到。`));
+    warning.replaceChildren(statusNote('error', `${batchTargets.length} 台將變成未分組，一般使用者看不到，負責人除外。`));
     reveal(warning, true);
 }
 
@@ -1038,7 +1038,7 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
     }
     const hostIds = batchTargets;
     if (mode === 'replace' && groupIds.length === 0 &&
-        !await confirmAction({ message: `${hostIds.length} 台將變成未分組，只有管理者與負責人看得到。確定取代？` })) return;
+        !await confirmAction({ message: `${hostIds.length} 台將變成未分組，一般使用者看不到，負責人除外。確定取代？` })) return;
 
     const saveButton = document.getElementById('batch-groups-save');
     const modalElement = document.getElementById('batch-groups-modal');

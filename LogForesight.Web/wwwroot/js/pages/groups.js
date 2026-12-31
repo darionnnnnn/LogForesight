@@ -724,7 +724,7 @@ function updateCurrentMembersState() {
 
     const ungroupCount = [...selectedCurrent.values()].filter(count => count === 0).length;
     document.getElementById('current-members-warning').replaceChildren(
-        ...(ungroupCount > 0 ? [statusNote('warning', `${formatNumber(ungroupCount)} 台將變未分組（只有管理者與負責人看得到）`)] : []));
+        ...(ungroupCount > 0 ? [statusNote('warning', `${formatNumber(ungroupCount)} 台將變未分組（一般使用者看不到，負責人除外）`)] : []));
 }
 
 document.getElementById('current-members-remove').addEventListener('click', async () => {

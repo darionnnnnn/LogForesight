@@ -56,6 +56,12 @@ public class RecordsSearchBehaviorTests
     [InlineData("主機欄_在第3頁自動加入時送出第1頁")]
     [InlineData("主機欄_擋下後換視角沒有舊的列")]
     [InlineData("主機欄_空白時不多送請求")]
+    [InlineData("主機欄_擋下後才回來的AI歸納丟掉")]
+    [InlineData("主機欄_查主機期間離開明細後AI歸納丟掉")]
+    [InlineData("主機欄_先讀取失敗再成功且全部已選時清掉錯誤")]
+    [InlineData("主機欄_換視角查主機期間顯示重查中且不能複製舊列")]
+    [InlineData("主機欄_有未選定的字時依問題不能問AI")]
+    [InlineData("主機欄_查詢擋下時更新AI面板")]
     public void 查詢頁search行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

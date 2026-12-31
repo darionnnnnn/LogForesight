@@ -282,6 +282,20 @@ const cases = {
         assert.ok(text(noPool).includes('請洽系統管理員') && !text(noPool).includes('群組與授權'));
     },
 
+    // 全部暫停接單：下一步依有沒有維護權限分兩種說法
+    allPausedHintPointsToUsersPage() {
+        for (const [canGrantAccess, expected] of [
+            [true, '到「系統管理 > 使用者」，取消派工池成員的「暫停接單」。'],
+            [false, '請洽系統管理員，到「使用者」頁取消派工池成員的「暫停接單」。']]) {
+            const e = env();
+            const body = document.createElement('div');
+            e.renderUnassignableSummary(state('unassignable', body), gapsData({
+                canGrantAccess, unassignableReasons: [{ reason: 'all_paused', issues: 1, hosts: 2 }]
+            }));
+            assert.ok(flat(body).some(n => n.textContent === expected), text(body));
+        }
+    },
+
     // F12-2 邊界：沒有任何派工池群組時，有 Maintain 也只給連結與說明
     noPoolGroupsShowsExplanationAndLink() {
         const e = env();

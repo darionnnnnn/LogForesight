@@ -53,6 +53,7 @@ public sealed class WorkOrdersGapsBehaviorTests
     [InlineData("work-orders-gaps.behavior.mjs", "noPoolOffersGroupsLinkOnlyWithMaintain")]
     [InlineData("work-orders-gaps.behavior.mjs", "excludedHelpListsEveryReason")]
     [InlineData("work-orders-gaps.behavior.mjs", "unassignableReasonAppearsOnce")]
+    [InlineData("work-orders-gaps.behavior.mjs", "allPausedHintPointsToUsersPage")]
     public void 待派頁的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

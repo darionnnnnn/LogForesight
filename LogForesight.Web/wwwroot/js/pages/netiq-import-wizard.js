@@ -466,7 +466,7 @@ function renderWizardPane() {
     if (document.activeElement?.closest('.d-none')) focusWizard();   // 這一步用不到的按鈕與欄位藏起來了（例如「上一步」）
 }
 
-/** 這次新增的主機全部沒有分組：只有管理者與負責人看得到，要先加進主機群組，授權才有對象 */
+/** 這次新增的主機全部沒有分組：一般使用者看不到，負責人除外；要先加進主機群組，授權才有對象 */
 function addedButUngrouped(result) {
     return result.added > 0 && result.assignedGroupIds.length === 0;
 }
@@ -491,7 +491,7 @@ function renderImportDone(result, { granted, failed, noTarget, failReason }) {
     if (failed.length > 0) access.push(statusNote('error', `已匯入，但授權未完成：使用者群組「${failed.join('、')}」還看不到這些主機。${failReason ? `原因：${failReason}` : ''}`));
 
     if (noTarget.length > 0) access.push(statusNote('warning', `沒有授權使用者群組「${noTarget.join('、')}」：` +
-        (addedButUngrouped(result) ? '這次新增的主機都沒有分組，只有管理者與負責人看得到。' : '這次沒有新增主機，既有主機的群組與授權都不變。')));
+        (addedButUngrouped(result) ? '這次新增的主機都沒有分組，一般使用者看不到，負責人除外。' : '這次沒有新增主機，既有主機的群組與授權都不變。')));
 
     const next = document.createElement('p');
     next.className = 'mb-0 mt-2';
@@ -804,7 +804,7 @@ function fillGroupAssignment({ hostGroups, userGroups }, selected) {
             select.appendChild(new Option(group.groupName, `existing:${group.groupId}`));
         }
         select.appendChild(new Option('＋ 建立新群組…', 'new'));
-        select.appendChild(new Option('未分組（只有管理者與負責人看得到）', 'skip'));
+        select.appendChild(new Option('未分組（一般使用者看不到，負責人除外）', 'skip'));
         selectCol.appendChild(select);
         row.appendChild(selectCol);
 

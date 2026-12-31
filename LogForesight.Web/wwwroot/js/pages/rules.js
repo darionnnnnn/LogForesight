@@ -449,15 +449,6 @@ function applyPrtgSensorCategoryLock() {
         if (targetUnit) {
             targetUnit.textContent = code === 'ping_latency_trend' ? 'ms' : '%';
         }
-
-        const descEl = document.getElementById('rule-disk-preview-description');
-        if (descEl) {
-            if (code === 'disk_free_trend') {
-                descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。';
-            } else {
-                descEl.textContent = '預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。有效日數不足或語意未確認時不評估。啟用時後端會再次檢查就緒證據。';
-            }
-        }
     });
 }
 
@@ -964,7 +955,7 @@ async function runDiskPreview(event) {
         const suppressionSummary = result.suppressionEstimateAvailable === false
             ? '符合抑制：無法計算（主機對應不可用）'
             : `符合抑制：${result.suppressedCount ?? 0}（${result.suppressionEstimateNote || '依本頁命中列、主機與完整簽章套用目前抑制；不含靜音／派工閘門。'}）`;
-        diskPreviewSummary.textContent = `整段日期範圍（${result.fromDate} 至 ${result.throughDate}）候選配對 ${candidateCount} 組（完成日 × sensor；不是唯一 sensor 數）。本頁 ${assessedCount} 組：已驗證 ${result.verifiedCandidateCount ?? 0}、資料就緒 ${result.dataReadyCount ?? 0}、語意就緒 ${result.semanticReadyCount ?? 0}、適用 ${result.applicableCount ?? 0}、可評估 ${result.eligibleCount ?? 0}、草稿條件命中 ${result.hitCount ?? 0}、唯一命中主機 ${result.uniqueHitHostCount ?? 0}、未受目前抑制的命中配對列 ${result.unsuppressedHitRowCount ?? 0}（僅本頁命中配對列數，受分頁影響；不能推算實際交辦量）、${suppressionSummary}。最近試算：${latest}。正式站真實 28 日證據仍待確認；預覽不代表已驗證或可啟用，也不代表實際交辦量。`;
+        diskPreviewSummary.textContent = `整段日期範圍（${result.fromDate} 至 ${result.throughDate}）候選配對 ${candidateCount} 組（完成日 × sensor；不是唯一 sensor 數）。本頁 ${assessedCount} 組：已驗證 ${result.verifiedCandidateCount ?? 0}、資料就緒 ${result.dataReadyCount ?? 0}、語意就緒 ${result.semanticReadyCount ?? 0}、適用 ${result.applicableCount ?? 0}、可評估 ${result.eligibleCount ?? 0}、草稿條件命中 ${result.hitCount ?? 0}、唯一命中主機 ${result.uniqueHitHostCount ?? 0}、未受目前抑制的命中配對列 ${result.unsuppressedHitRowCount ?? 0}（僅本頁命中配對列數，受分頁影響；不能推算實際交辦量）、${suppressionSummary}。最近試算：${latest}。預覽不代表已驗證或可啟用，也不代表實際交辦量。`;
         const counts = document.createElement('p');
         counts.className = 'lf-text-meta mb-2';
         const reasons = Object.entries(result.exclusionCounts ?? {}).map(([reason, count]) => `${exclusionReasonLabel(reason)}：${count}`).join('；') || '無排除項目';
