@@ -68,6 +68,29 @@ public sealed class PrtgWordingTests
         Assert.Equal(2, labels.Count);
     }
 
+    [Theory]
+    [InlineData("healthy", "healthy", "正常")]
+    [InlineData("covered", "ok-covered", "歷史值補足")]
+    [InlineData("insufficient", "insufficient", "未達標")]
+    [InlineData("unknown", "unknown", "資料未知")]
+    public void 健康頁與維護頁的快照狀態用同一組字(string healthKey, string adminKey, string word)
+    {
+        var health = Labels("health.js", "const labels = { disabled:", "}");
+        var admin = Labels("prtg-admin.js", "const snapshotStateLabels = {", "};");
+
+        Assert.Equal(word, health[healthKey]);
+        Assert.Equal(health[healthKey], admin[adminKey]);
+
+        static Dictionary<string, string> Labels(string page, string head, string tail)
+        {
+            var script = Web("wwwroot", "js", "pages", page);
+            var start = script.IndexOf(head, StringComparison.Ordinal);
+            Assert.True(start >= 0, $"{page} 找不到快照狀態對照表");
+            var block = script[start..script.IndexOf(tail, start, StringComparison.Ordinal)];
+            return Regex.Matches(block, @"'?([\w-]+)'?: '([^']*)'").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+        }
+    }
+
     [Fact]
     public void 主機詳情的數值資料說明涵蓋全部原因()
     {
