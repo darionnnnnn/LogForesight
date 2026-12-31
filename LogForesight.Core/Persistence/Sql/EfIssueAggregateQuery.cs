@@ -2072,7 +2072,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         // 2. 每台主機最新一天的風險等級與標題：以相關子查詢取 MAX(RecordDate) 那列，同樣是主機數量級
         var latestRaw = recordsQuery
             .Where(r => r.RecordDate == recordsQuery.Where(x => x.HostId == r.HostId).Max(x => x.RecordDate))
-            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts })
+            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts, r.AiAnalyzed, r.DetailPruned })
             .ToList()
             .GroupBy(r => r.HostId)
             .ToDictionary(g => g.Key, g => g.First());
@@ -2138,7 +2138,9 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                     LatestHeadline = head == null ? string.Empty
                         : noSummaryHeadlines.TryGetValue(head.RecordId, out var fallbackHeadline) ? fallbackHeadline : head.Headline,
                     LatestAiPending = head?.AiPending ?? false,
-                    LatestAiDegradedAttempts = head?.AiDegradedAttempts ?? 0
+                    LatestAiDegradedAttempts = head?.AiDegradedAttempts ?? 0,
+                    LatestAiState = head == null ? null : HostDayAiStatus.Of(head.RiskLevel, head.AiAnalyzed, head.AiPending,
+                        head.DetailPruned, head.AiDegradedAttempts, head.Headline)
                 };
             })
             .ToList();

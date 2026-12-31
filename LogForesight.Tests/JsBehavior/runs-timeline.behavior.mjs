@@ -34,7 +34,7 @@ const cases = {
         assert.equal(barOf(sub).style['--lf-phase-start'], '50.00%');
         assert.ok(barOf(netiq).classList.contains('lf-phase-bar--partial'));
         assert.equal(netiq.children[0].textContent, 'NetIQ 機房分析');
-        assert.equal(netiq.children[2].textContent, '01:00:00～05:00:00（4 時 0 分）　部分完成　分析 3 主機日');
+        assert.equal(netiq.children[2].textContent, '01:00:00～05:00:00（4 時 0 分）　部分失敗　分析 3 主機日');
         assert.ok(sub.classList.contains('lf-phase-row--sub'));
     },
 

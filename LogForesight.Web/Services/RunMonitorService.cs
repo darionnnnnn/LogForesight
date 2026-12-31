@@ -1,3 +1,4 @@
+using LogForesight.Core.Models;
 using LogForesight.Core.Persistence;
 using LogForesight.Core.Service;
 using LogForesight.Web.Models;
@@ -189,7 +190,7 @@ public class RunMonitorService
             summary.PrtgOutcome = prtgOutcome;
             summary.PrtgFindings = prtgFindings;
             summary.PrtgTargetSensors = prtgTargetSensors;
-            summary.PrtgNote = prtgNote;
+            summary.PrtgNote = WithoutRoutineNotes(prtgNote);
 
             foreach (var host in hosts)
             {
@@ -238,6 +239,19 @@ public class RunMonitorService
         }
 
         return summaries;
+    }
+
+    /// <summary>
+    /// 資料日列的 PRTG 說明拿掉兩段每天都一樣的例行句（快照供應、沿用本日結構同步），其餘原樣；
+    /// 拿掉後沒有字回 null（空字串會讓畫面多一行空白）。借用別天主機對應的那一段要保留。
+    /// </summary>
+    private static string? WithoutRoutineNotes(string? note)
+    {
+        if (note == null) return null;
+        var kept = note.Split('；').Where(part => part != PrtgDailyPipeline.NoteSnapshotValues &&
+            !(part.StartsWith(PrtgDailyPipeline.NoteReusedSyncHead, StringComparison.Ordinal) &&
+              part.EndsWith(PrtgDailyPipeline.NoteReusedSyncTail, StringComparison.Ordinal))).ToList();
+        return kept.Count == 0 ? null : string.Join("；", kept);
     }
 
     /// <summary>「補跑這些主機」最多帶入幾台主機名；超過時改以全部主機＋只補跑失敗或未執行（<see cref="RunDaySummaryDto.RerunHostNames"/>）</summary>
@@ -294,6 +308,7 @@ public class RunMonitorService
     /// 單日逐主機狀態的一頁（執行總表展開某日）：排序與分頁在伺服器端，工作流狀態只讀當頁主機——
     /// 3000 台時整份回傳約數 MB、逐台讀工作流是 3000 次往返。排序鍵與語意同前端原本的表頭排序
     /// （null／沒跑過的排最前、降冪為整體反轉）；以「整體工作流」排序時才需要讀全部主機的工作流。
+    /// 風險與 AI 欄位一頁只查一次（排序時查當天全部主機，同樣一次）。
     /// <paramref name="status"/> 只列該狀態的主機（總數跟著篩選）；不帶時列全部。
     /// 內部以排程處理日（隔天）計算、輸出標資料日，與總表同一套換算。
     /// </summary>
@@ -306,7 +321,7 @@ public class RunMonitorService
         IEnumerable<RunDayHostStatusDto> ordered = sortKey switch
         {
             "status" => rows.Select(r => r.Dto).OrderBy(d => d.Status, StringComparer.Ordinal),
-            "workflowComplete" => rows.Select(r => r.Dto).OrderBy(d => d.WorkflowComplete is { } c ? (c ? 1 : 0) : -1),
+            "workflowComplete" => rows.Select(r => r.Dto).OrderBy(d => ProgressRank(d.WorkflowOutcome)),
             "daysAnalyzed" => rows.Select(r => r.Dto).OrderBy(d => d.RunId != null ? d.DaysAnalyzed : -1),
             "errorCount" => rows.Select(r => r.Dto).OrderBy(d => d.RunId != null ? d.ErrorCount : -1),
             _ => rows.Select(r => r.Dto).OrderBy(d => d.HostName, StringComparer.Ordinal)
@@ -320,8 +335,12 @@ public class RunMonitorService
         {
             var hostIds = rows.ToDictionary(r => r.Dto, r => r.Host.HostId, ReferenceEqualityComparer.Instance);
             var recordDate = dataDate.Date;
+            var hostsOnPage = items.Where(dto => hostIds[dto] > 0)
+                .Select(dto => new HostKey { HostId = hostIds[dto], HostName = dto.HostName }).ToList();
+            var records = ReadDayRecords(recordDate, hostsOnPage);
             foreach (var dto in items)
-                if (hostIds[dto] is var hostId && hostId > 0) ApplyWorkflow(dto, _workflow?.Get(hostId, recordDate));
+                if (hostIds[dto] is var hostId && hostId > 0)
+                    ApplyDayState(dto, records.GetValueOrDefault(hostId), _workflow?.Get(hostId, recordDate));
         }
         return new PagedResult<RunDayHostStatusDto> { Items = items, Page = p, PageSize = size, Total = list.Count };
     }
@@ -357,6 +376,10 @@ public class RunMonitorService
         var workflows = withWorkflow && _workflow != null
             ? _workflow.GetMany(shown.Where(host => host.HostId > 0).Select(host => (host.HostId, recordDate)))
             : null;
+        var records = withWorkflow
+            ? ReadDayRecords(recordDate, shown.Where(host => host.HostId > 0)
+                .Select(host => new HostKey { HostId = host.HostId, HostName = host.HostName }).ToList())
+            : null;
 
         return shown.Select(host =>
         {
@@ -367,6 +390,7 @@ public class RunMonitorService
             var dto = new RunDayHostStatusDto
             {
                 HostName = host.HostName,
+                IsLocal = host.Source != "netiq",
                 Status = cell.Status,
                 RunId = cell.RunId,
                 StartedAt = cell.StartedAt,
@@ -377,22 +401,40 @@ public class RunMonitorService
                 AiFailures = cell.AiFailures,
                 RunCount = cell.RunCount,
                 Legacy = cell.Legacy,
-                StatusNote = NetiqStatusNote(host, recordDate, histories, recheckNote)
+                StatusNote = NetiqStatusNote(host, recordDate, histories, recheckNote) ?? cell.StatusNote
             };
             if (MissingSecurityLog(host, dto.Status, recordDate, security))
             {
                 dto.Status = BatchRunStatus.Warning;
                 dto.StatusNote = SecurityLogNote;
             }
-            if (workflows != null && host.HostId > 0)
-                ApplyWorkflow(dto, workflows.TryGetValue((host.HostId, recordDate.Date), out var workflow) ? workflow : null);
+            if (records != null && host.HostId > 0)
+                ApplyDayState(dto, records.GetValueOrDefault(host.HostId),
+                    workflows != null && workflows.TryGetValue((host.HostId, recordDate.Date), out var workflow) ? workflow : null);
             return (host, dto);
         }).ToList();
     }
 
-    /// <summary>主機日工作流的各腿狀態填進列（沒有工作流紀錄時維持 null）</summary>
-    private static void ApplyWorkflow(RunDayHostStatusDto dto, HostDayWorkflowState? workflow)
+    /// <summary>這一天這些主機的分析紀錄（只有風險與 AI 欄位），一次查完；沒有主機識別的舊紀錄依名稱歸戶。</summary>
+    private Dictionary<long, DailyAnalysisRecord> ReadDayRecords(DateTime date, IReadOnlyList<HostKey> hosts)
     {
+        var result = new Dictionary<long, DailyAnalysisRecord>();
+        if (hosts.Count == 0) return result;
+        var rows = _records.QueryDayStatusLightweight(new RecordQueryFilter { From = date, To = date, Hosts = hosts });
+        var byId = rows.Where(r => r.HostId != 0).ToLookup(r => r.HostId);
+        var byName = rows.Where(r => r.HostId == 0).ToLookup(r => r.Host, StringComparer.OrdinalIgnoreCase);
+        foreach (var host in hosts)
+            if ((byId[host.HostId].FirstOrDefault() ?? byName[host.HostName].FirstOrDefault()) is { } record)
+                result[host.HostId] = record;
+        return result;
+    }
+
+    /// <summary>AI 狀態與工作流的各腿狀態填進列（兩者都沒有時維持 null）</summary>
+    private static void ApplyDayState(RunDayHostStatusDto dto, DailyAnalysisRecord? record, HostDayWorkflowState? workflow)
+    {
+        dto.AiState = record != null ? HostDayAiStatus.Of(record)
+            : workflow != null ? HostDayAiStatus.FromLeg(workflow.Ai) : null;
+        dto.AiDegradedAttempts = record?.AiDegradedAttempts ?? 0;
         if (workflow == null) return;
         dto.DecisionVersion = workflow.DecisionVersion;
         dto.ParentWorkflowState = workflow.Parent.ToString().ToLowerInvariant();
@@ -404,14 +446,37 @@ public class RunMonitorService
         dto.WorkflowRecoveryState = workflow.IsRecoveryWaiting ? "waiting" : null;
         dto.WorkflowRecoveryReason = workflow.RecoveryWaitingReason;
         dto.AiWorkflowState = workflow.Ai.ToString().ToLowerInvariant();
+        // 整體是否做完、是否需注意沿用工作流的判斷，只把 AI 步驟換成分析紀錄推得的狀態（讀出來的物件，不寫回）
+        workflow.Ai = HostDayAiStatus.ToLeg(dto.AiState!);
         dto.CaseWorkflowState = workflow.CaseState.ToString().ToLowerInvariant();
         dto.MailWorkflowState = !workflow.MailPlanClosed ? "pending" :
             workflow.MailIntents.Length == 0 ? "none" :
             workflow.MailIsComplete ? "smtp-accepted" :
-            workflow.MailFailedParts.Length > 0 || workflow.MailDeliveredParts.Length > 0 ? "partial" : "pending";
+            workflow.MailFailedParts.Length > 0 ? (workflow.MailDeliveredParts.Length > 0 ? "partial" : "failed") :
+            workflow.MailDeliveredParts.Length > 0 ? "partial" : "pending";
         dto.WorkflowComplete = workflow.IsComplete;
-        dto.WorkflowOutcome = workflow.WorkflowOutcome;
+        dto.WorkflowOutcome = workflow.WorkflowOutcome != "failed" && HasProblem(workflow, dto.MailWorkflowState)
+            ? "partial" : workflow.WorkflowOutcome;
     }
+
+    /// <summary>有沒有任何一步需要人注意。工作流自己的判斷在恢復等待時一律待補，也不看分析部分失敗與郵件，這裡補上。
+    /// 恢復原因只有「內容無效、主機識別無效」要人檢查；內容過大是系統自己排隊恢復。</summary>
+    private static bool HasProblem(HostDayWorkflowState workflow, string mailState) =>
+        workflow.Parent is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
+        workflow.Prtg is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
+        workflow.Ai == WorkflowLegState.Failed ||
+        workflow.CaseState is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
+        mailState is "partial" or "failed" ||
+        workflow.IsRecoveryWaiting && workflow.RecoveryWaitingReason is "recovery-payload-invalid" or "recovery-host-id-invalid";
+
+    /// <summary>處理進度的排序層級：沒有紀錄、有問題、還沒做完、做完。</summary>
+    private static int ProgressRank(string? outcome) => outcome switch
+    {
+        "failed" or "partial" => 0,
+        "pending" => 1,
+        "complete" => 2,
+        _ => -1
+    };
 
     /// <summary>NetIQ 主機沒有個別 <see cref="BatchRun"/>（管線只登記彙總的一筆，見類別註解），
     /// 「該日是否有分析紀錄」是唯一可用的執行代理指標：分析紀錄的日期是「執行日前一天」
@@ -465,40 +530,46 @@ public class RunMonitorService
         HashSet<(long HostId, DateTime Date)> recordDates, bool localEnabled,
         IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable,
         IReadOnlyDictionary<long, BatchRun> runsById) =>
-        host.Source == "netiq" ? NetiqStatus(host, date, recordDates, attempts, attemptsAvailable, runsById) : LocalStatus(host, dayRuns, date, recordDates, localEnabled);
+        host.Source == "netiq" ? NetiqStatus(host, date, recordDates, attempts, attemptsAvailable, runsById).Status
+            : LocalStatus(host, dayRuns, date, recordDates, localEnabled);
 
-    private string NetiqStatus(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates,
+    /// <summary>NetIQ 格的狀態；「有警告」一併回原因（其他狀態原因為 null）。</summary>
+    private (string Status, string? Reason) NetiqStatus(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates,
         IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable,
         IReadOnlyDictionary<long, BatchRun> runsById)
     {
         var key = (host.HostId, date.AddDays(-1).Date);
-        if (!attemptsAvailable) return BatchRunStatus.Warning;
+        if (!attemptsAvailable) return (BatchRunStatus.Warning, "取數紀錄讀不到，無法確認這天的結果");
         if (attempts.TryGetValue(key, out var latest))
         {
             return latest.Status switch
             {
-                NetiqAttemptStatus.Failed => BatchRunStatus.Failed,
-                NetiqAttemptStatus.Stopped => BatchRunStatus.Stopped,
+                NetiqAttemptStatus.Failed => (BatchRunStatus.Failed, null),
+                NetiqAttemptStatus.Stopped => (BatchRunStatus.Stopped, null),
                 NetiqAttemptStatus.Running when runsById.TryGetValue(latest.RunId, out var run) && run.FinishedAt.HasValue =>
-                    run.Stopped ? BatchRunStatus.Stopped : run.ExitCode != 0 || run.ErrorCount > 0 ? BatchRunStatus.Failed : BatchRunStatus.Warning,
-                NetiqAttemptStatus.Running when runsById.TryGetValue(latest.RunId, out var heldRun) && _isHeld(heldRun) => BatchRunStatus.Running,
-                NetiqAttemptStatus.Running when DateTime.UtcNow - latest.AttemptAtUtc > StuckThreshold => BatchRunStatus.Stuck,
-                NetiqAttemptStatus.Running => BatchRunStatus.Running,
-                NetiqAttemptStatus.Partial or NetiqAttemptStatus.RetainedIncomplete => BatchRunStatus.Warning,
+                    run.Stopped ? (BatchRunStatus.Stopped, null) : run.ExitCode != 0 || run.ErrorCount > 0 ? (BatchRunStatus.Failed, null)
+                        : (BatchRunStatus.Warning, "執行已結束，這台沒有留下結果"),
+                NetiqAttemptStatus.Running when runsById.TryGetValue(latest.RunId, out var heldRun) && _isHeld(heldRun) => (BatchRunStatus.Running, null),
+                NetiqAttemptStatus.Running when DateTime.UtcNow - latest.AttemptAtUtc > StuckThreshold => (BatchRunStatus.Stuck, null),
+                NetiqAttemptStatus.Running => (BatchRunStatus.Running, null),
+                NetiqAttemptStatus.Partial or NetiqAttemptStatus.RetainedIncomplete => (BatchRunStatus.Warning, "只取到部分資料"),
                 // 沒有分析紀錄、等下一趟複查：還沒定案，不算失敗也不算警告（說明在 StatusNote）
-                NetiqAttemptStatus.EmptyOnce => "recheck",
-                NetiqAttemptStatus.Success when recordDates.Contains(key) => BatchRunStatus.Success,
-                NetiqAttemptStatus.Success => BatchRunStatus.Warning,
-                _ => BatchRunStatus.Warning
+                NetiqAttemptStatus.EmptyOnce => ("recheck", null),
+                NetiqAttemptStatus.Success when recordDates.Contains(key) => (BatchRunStatus.Success, null),
+                NetiqAttemptStatus.Success => (BatchRunStatus.Warning, "取數成功，但沒有分析紀錄"),
+                _ => (BatchRunStatus.Warning, "取數紀錄不完整，無法確認這天的結果")
             };
         }
-        return recordDates.Contains(key) ? BatchRunStatus.Success : "none";
+        return (recordDates.Contains(key) ? BatchRunStatus.Success : "none", null);
     }
 
     private RunDayHostStatusDto NetiqCell(HostRef host, DateTime date, HashSet<(long HostId, DateTime Date)> recordDates,
         IReadOnlyDictionary<(long HostId, DateTime Date), NetiqSourceAttempt.Receipt> attempts, bool attemptsAvailable,
-        IReadOnlyDictionary<long, BatchRun> runsById) =>
-        new() { Status = NetiqStatus(host, date, recordDates, attempts, attemptsAvailable, runsById) };
+        IReadOnlyDictionary<long, BatchRun> runsById)
+    {
+        var (status, reason) = NetiqStatus(host, date, recordDates, attempts, attemptsAvailable, runsById);
+        return new RunDayHostStatusDto { Status = status, StatusNote = reason };
+    }
 
     /// <summary>
     /// 本機主機的執行日狀態（§3）：有 BatchRun 時照原本的 exit code／錯誤計數判定；
@@ -572,18 +643,18 @@ public class RunMonitorService
     /// 本機格的狀態看本機階段，不看整趟：整趟狀態含 NetIQ 與 PRTG 的錯誤（憑證解不開、Sentinel 401），
     /// 拿它當本機狀態會把沒出問題的本機算成失敗。執行中與異常中斷仍以整趟為準；升級前沒有階段資料也是。
     /// </summary>
-    private string LocalRunStatus(BatchRun run)
+    private (string Status, string? Reason) LocalRunStatus(BatchRun run)
     {
         var whole = BatchRunStatus.Compute(run, DateTime.Now, StuckThreshold, _isHeld(run));
-        if (whole is BatchRunStatus.Running or BatchRunStatus.Stuck) return whole;
+        if (whole is BatchRunStatus.Running or BatchRunStatus.Stuck) return (whole, null);
         return LocalPhase(run)?.Outcome switch
         {
-            RunPhaseOutcomes.Success or RunPhaseOutcomes.Skipped =>
-                run.LocalDaysFailed > 0 ? BatchRunStatus.Warning : BatchRunStatus.Success,
-            RunPhaseOutcomes.Partial => BatchRunStatus.Warning,
-            RunPhaseOutcomes.Failed => BatchRunStatus.Failed,
-            RunPhaseOutcomes.Stopped => BatchRunStatus.Stopped,
-            _ => whole
+            RunPhaseOutcomes.Success or RunPhaseOutcomes.Skipped => run.LocalDaysFailed > 0
+                ? (BatchRunStatus.Warning, "本機分析有部分日子失敗") : (BatchRunStatus.Success, null),
+            RunPhaseOutcomes.Partial => (BatchRunStatus.Warning, "本機分析部分失敗"),
+            RunPhaseOutcomes.Failed => (BatchRunStatus.Failed, null),
+            RunPhaseOutcomes.Stopped => (BatchRunStatus.Stopped, null),
+            _ => (whole, whole == BatchRunStatus.Warning ? "這次執行有警告，請看「檢視執行」" : null)
         };
     }
 
@@ -641,10 +712,12 @@ public class RunMonitorService
         }
 
         var latest = dayRuns[0];
+        var (status, reason) = LocalRunStatus(latest);
 
         return new RunDayHostStatusDto
         {
-            Status = LocalRunStatus(latest),
+            Status = status,
+            StatusNote = reason,
             Legacy = !HasPhases(latest),
             RunId = latest.RunId,
             StartedAt = latest.StartedAt,

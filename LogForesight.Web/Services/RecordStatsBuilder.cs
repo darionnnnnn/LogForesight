@@ -63,7 +63,8 @@ public static class RecordStatsBuilder
                 LatestRiskLevel = group.OrderByDescending(r => r.Date).First().RiskLevel,
                 LatestHeadline = HeadlineOf(group.OrderByDescending(r => r.Date).First()),
                 LatestAiPending = group.OrderByDescending(r => r.Date).First().AiPending,
-                LatestAiDegradedAttempts = group.OrderByDescending(r => r.Date).First().AiDegradedAttempts
+                LatestAiDegradedAttempts = group.OrderByDescending(r => r.Date).First().AiDegradedAttempts,
+                AiState = LogForesight.Core.Service.HostDayAiStatus.Of(group.OrderByDescending(r => r.Date).First())
             })
             .Where(h => h.HighRiskDays > 0 || h.MediumRiskDays > 0)
             .OrderByDescending(h => h.HighRiskDays)
@@ -95,7 +96,8 @@ public static class RecordStatsBuilder
                 LatestRiskLevel = h.LatestRiskLevel,
                 LatestHeadline = h.LatestHeadline,
                 LatestAiPending = h.LatestAiPending,
-                LatestAiDegradedAttempts = h.LatestAiDegradedAttempts
+                LatestAiDegradedAttempts = h.LatestAiDegradedAttempts,
+                AiState = h.LatestAiState
             })
             .OrderByDescending(h => h.HighRiskDays)
             .ThenByDescending(h => h.CorrelationDays)

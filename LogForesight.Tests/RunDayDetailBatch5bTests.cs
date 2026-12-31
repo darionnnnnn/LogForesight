@@ -110,8 +110,8 @@ public sealed class RunDayDetailBatch5bTests : IDisposable
             if (status == null) Assert.Equal(30, result.Total);
         }
 
-        // 整體工作流：升冪依「沒有紀錄(-1)＜未完成(0)＜完成(1)」非遞減，降冪恰為升冪反轉，兩頁接續
-        int Key(RunDayHostStatusDto d) => d.WorkflowComplete is { } c ? (c ? 1 : 0) : -1;
+        // 整體工作流：升冪依「沒有紀錄(-1)＜有問題(0)＜還沒做完(1)＜做完(2)」非遞減，降冪恰為升冪反轉，兩頁接續
+        int Key(RunDayHostStatusDto d) => d.WorkflowOutcome switch { "failed" or "partial" => 0, "pending" => 1, "complete" => 2, _ => -1 };
         var asc = service.GetDayDetailPage(DataDate, 1, 200, "workflowComplete", "asc").Items;
         var desc = service.GetDayDetailPage(DataDate, 1, 200, "workflowComplete", "desc").Items;
         Assert.Equal(asc.Select(Key).OrderBy(x => x), asc.Select(Key));
@@ -122,6 +122,7 @@ public sealed class RunDayDetailBatch5bTests : IDisposable
         Assert.Contains(asc, r => Key(r) == -1);
         Assert.Contains(asc, r => Key(r) == 0);
         Assert.Contains(asc, r => Key(r) == 1);
+        Assert.Contains(asc, r => Key(r) == 2);
         _output.WriteLine("ok");
     }
 

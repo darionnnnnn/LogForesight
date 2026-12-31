@@ -101,10 +101,13 @@ public class RunDayHostStatusDto
 {
     public string HostName { get; set; } = string.Empty;
 
+    /// <summary>本機主機（不是 NetIQ 來源）</summary>
+    public bool IsLocal { get; set; }
+
     /// <summary>success | backfilled | warning | failed | stopped | running | stuck | none | local_disabled | recheck（空資料待複查）</summary>
     public string Status { get; set; } = string.Empty;
 
-    /// <summary>狀態的補充說明（等複查、已放棄自動重查、讀不到 Security 記錄檔）；null＝沒有</summary>
+    /// <summary>狀態的補充說明（等複查、已放棄自動重查、讀不到 Security 記錄檔、警告的原因）；null＝沒有</summary>
     public string? StatusNote { get; set; }
 
     /// <summary>這一格的狀態來自升級前沒有階段資料的紀錄（以整趟狀態代表）</summary>
@@ -126,11 +129,17 @@ public class RunDayHostStatusDto
     public string? PrtgReadinessState { get; set; }
     public string? WorkflowRecoveryState { get; set; }
     public string? WorkflowRecoveryReason { get; set; }
+    /// <summary>工作流的 AI 步驟原值；只用來分辨「上次沒有成功」，AI 狀態看 <see cref="AiState"/>。</summary>
     public string? AiWorkflowState { get; set; }
+    /// <summary>AI 狀態代碼（<c>HostDayAiStatus</c>）；沒有分析紀錄也沒有工作流時為 null。</summary>
+    public string? AiState { get; set; }
+    /// <summary>AI 回覆格式異常的次數</summary>
+    public int AiDegradedAttempts { get; set; }
     public string? CaseWorkflowState { get; set; }
+    /// <summary>pending | none | smtp-accepted | partial（部分寄出）| failed（有失敗而且一封都沒寄到）</summary>
     public string? MailWorkflowState { get; set; }
     public bool? WorkflowComplete { get; set; }
-    /// <summary>complete | partial | pending; distinguishes terminal degraded/failed legs from clean success.</summary>
+    /// <summary>complete | partial | pending | failed。任一步有問題（失敗、部分失敗、資料需檢查）就是 partial 或 failed。</summary>
     public string? WorkflowOutcome { get; set; }
 
     /// <summary>當日執行次數（手動重跑會 > 1）</summary>

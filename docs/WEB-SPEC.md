@@ -3552,7 +3552,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   「sensor N」是目標數扣掉失敗數，另附觸發主機數；**保守策略**（`BatchRun.PrtgStrategy`＝`conservative`）夜間不逐顆取數，改顯示「保守策略（數值由快照供應）」，
   執行詳情「PRTG 逐日」表的觸發主機／目標 sensor／失敗 sensor 顯示「—」並在表下說明；舊紀錄（null）照舊顯示數字。
   逐日「說明」欄：整趟共用階段失敗時寫出是哪個階段（`PrtgDailyPipeline.StageFailureNote`），完整訊息逐條進「重要紀錄」（「PRTG 擷取階段失敗：…」）；
-  沿用之後的主機對應時註明「沿用 YYYY-MM-DD 的主機對應」（docs/PRTG-SPEC.md §4）。資料來自 `BatchRun` 的分路結構化欄位；
+  沿用之後的主機對應時註明「沿用 YYYY-MM-DD 的主機對應」（docs/PRTG-SPEC.md §4）。執行總表資料日列的 PRTG 說明不含例行的兩句「數值由快照供應」「沿用本日 HH:mm 的結構同步」，拿掉後沒有字就不顯示。資料來自 `BatchRun` 的分路結構化欄位；
   總表每列的 PRTG 徽章是該列資料日的結果：有逐日統計（`BatchRun.PrtgDays`）的執行取該日那一筆的結局（逐日欄位全部顯示在執行詳情的「PRTG 逐日」表，表頭「資料日」）；舊紀錄取資料日隔天開跑的那一趟（一趟取數處理的是前一天）；有逐日統計但不含該日的執行不套舊規則。沒有任何趟處理過的資料日顯示「—」，提示「這個資料日沒有 PRTG 處理紀錄」。
   **舊紀錄那些欄位為 null，畫面顯示「—」**，與「數字是 0」語意分開
   （0＝跑了但沒抓到，null＝這一路沒有產出）。總表主體仍是主機×日，
@@ -3597,8 +3597,9 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   - **AI 服務完全失敗**（沒有拿到任何回覆）不算降級：`AiAnalyzed=false`、`AiPending=true`、次數不變；標題同用規則層結論，後綴「（AI 服務未回應，AI 待補）」，沒有問題時寫「今日分析摘要暫缺」＋同一後綴。
   - **主機彙總的「最新狀況」**（儀表板排行、記錄頁主機檢視）：`HostRiskAggregate` 帶最新一天的 `LatestAiPending`、`LatestAiDegradedAttempts`，前端 `latestStatusCell` 只在降級或放棄時加徽章，其他狀態維持純文字。
   - **標題與摘要**：標題由規則層結論加後綴組成——結論取命中規則的白話說明，沒有命中規則取最嚴重問題的來源與次數，沒有問題寫「今日偵測到 0 個問題」（上限 80 字）；後綴「（AI 摘要待補，第 N 次）」，放棄後「（AI 摘要已放棄：連續 3 次格式異常）」。摘要欄為「（AI 回覆經 N 次嘗試仍未通過 JSON 檢查，保留原文供參考）」加回覆原文。風險等級維持規則層判定。降級日仍是 `AiAnalyzed=true`，所以 `RiskReportService` 的分類 AI 深析與報告照常產生。
-  - **排程趟次計數**：降級計入 `aiFailures`（`aiFailures = Failed + Degraded`），`aiCalls` 照舊含降級；降級算有進度，不觸發本批全滅防線；階段結果與趟次因此為「有警告」，階段說明寫「降級 N 筆（AI 回覆格式異常）」。
+  - **排程趟次計數**：降級計入 `aiFailures`（`aiFailures = Failed + Degraded`），`aiCalls` 照舊含降級；降級算有進度，不觸發本批全滅防線；階段結果與趟次因此為「有警告」，階段說明寫「AI 回覆格式異常 N 筆」。
   - **兩種「AI 失敗率」**：呼叫層＝`AIService` 單次呼叫最終失敗次數／呼叫次數（診斷行、`signalGroups`）；主機日層＝AI 排程 `aiFailures／aiCalls`（趟次欄位、`runStats`），一個主機日算一次、降級算一次失敗。兩個分母不同，不能相除。
+  - **AI 狀態代碼**：清單、詳情、主機彙總、儀表板主機排行、執行總表主機列都帶 `aiState`，由 `HostDayAiStatus.Of` 只看分析紀錄判定，由上往下先符合先用：`retry`（待補、詳情還在、格式異常次數大於 0）、`pending`（待補、詳情還在）、`abandoned`（次數達 3）、`done`（AI 已分析且資料庫原始標題不是空白）、`not-needed`（當天低風險）、`none`（其他）。
   - **前端**：記錄 DTO 帶 `aiDegradedAttempts`（含輕量清單列），`core/format.js` 的 `aiStateOf(record)` 是清單、詳情共用的唯一判定（`detailPruned` 的列不會是 pending／degraded：詳情已清就不再補跑），回 `pending`／`degraded`／`abandoned`／`done`，不比對標題；`degraded` 徽章「AI 摘要待補（第 N 次格式異常）」（warning）、`abandoned` 徽章「AI 摘要已放棄」（danger），`pending` 仍是「AI 分析中」。`AI_DEGRADED_MAX_ATTEMPTS` 與後端 `AiDegradation.MaxAttempts` 同為 3，`AiStateUiTests` 比對。AI 服務完全不通而標題含「AI 待補」的存量列，徽章顯示「AI 分析中」。
   成功寫回的主機日從本輪 `attempted` 集合移除，失敗者保留到下一輪。完整性閘門（PRTG 證據指紋、事後追加 finding 重標待補、隔晚重判）見 docs/PRTG-SPEC.md §3。
 - **AI 呼叫節流**：全站單一 `IAiRequestGate`（Core `AiRequestGate`，DI 單例）——互動車道（`WebAiService` 的小卡片與長文兩個實例）
@@ -3751,7 +3752,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   切換面板可見度，不重打 API。頁籤 `<ul>` 與面板必須是同一層手足元素（比照 `#settings-tabs`）：
   `bindTabs` 用 `tabsEl.parentElement` 找 `[data-panel]`，頁籤若被包進日期篩選的 flex 容器就找不到面板。
   - **執行總表**（**每個資料日一列彙總**：成功/**已回補**/有警告/失敗/**已停止**/異常中斷/執行中/
-    未執行計數、空資料待複查計數＋失敗主機清單）＋單日主機明細（**點列就地展開**該資料日逐主機狀態，§2——懶載入 `onRowExpand`，`GET api/runs/day/{資料日}?page=&pageSize=&sort=&dir=&status=`，排序、狀態篩選與分頁在後端（`RunMonitorService.GetDayDetailPage`；排序鍵 hostName／status／workflowComplete／daysAnalyzed／errorCount，沒跑過的值排最前、降冪為整體反轉；`status` 只列該狀態、總數跟著篩選，展開區上方的「狀態」下拉選單帶入，換狀態回到第 1 頁），工作流各腿狀態只讀當頁主機，以「整體工作流」排序時才讀全部；PRTG 腿不適用於該主機日（本機來源、詳情已清除）時顯示「不適用」，與全站未啟用 PRTG 的「停用」分開（PRTG-SPEC「PRTG 腿適用性」）；各列排序／篩選／分頁狀態獨立、可同時展開多天）。
+    未執行計數、空資料待複查計數＋失敗主機清單）＋單日主機明細（**點列就地展開**該資料日逐主機狀態，§2——懶載入 `onRowExpand`，`GET api/runs/day/{資料日}?page=&pageSize=&sort=&dir=&status=`，排序、狀態篩選與分頁在後端（`RunMonitorService.GetDayDetailPage`；排序鍵 hostName／status／workflowComplete／daysAnalyzed／errorCount，沒跑過的值排最前、降冪為整體反轉；`status` 只列該狀態、總數跟著篩選，展開區上方的「狀態」下拉選單帶入，換狀態回到第 1 頁），工作流各腿狀態只讀當頁主機，以「整體工作流」排序時才讀全部；該日的風險與 AI 欄位一頁一次查詢。AI 步驟以 `aiState` 換算後（`HostDayAiStatus.ToLeg`，不寫回資料庫）再判定是否做完與是否需注意，查不到分析紀錄時由工作流反推。任一步有問題（分析、PRTG、案件失敗或部分失敗，AI 已放棄，郵件部分寄出或寄送失敗，恢復原因是內容無效或主機識別無效）時 `workflowOutcome` 是 `partial` 或 `failed`。郵件狀態 `failed`＝有失敗而且一封都沒寄到。`workflowComplete` 排序鍵依 `workflowOutcome` 分三級：有問題、還沒做完、做完（沒有紀錄的排最前）。「有警告」的列一律帶 `statusNote` 說明原因；PRTG 腿不適用於該主機日（本機來源、詳情已清除）時顯示「不適用」，與全站未啟用 PRTG 的「停用」分開（PRTG-SPEC「PRTG 腿適用性」）；各列排序／篩選／分頁狀態獨立、可同時展開多天）。
     **列是資料日**（`Date`，表頭「資料日」）：主機狀態、PRTG 都是這一天的資料，之後任何一趟補跑都歸在同一列。
     **列哪些主機**：啟用中的登記主機，加上有執行紀錄的站台機器名；停用或已併入別台的主機只在當天真的跑過本機分析時才算入。
     **加入前的日子不列**：資料日早於主機加入日（主機清單的建立日期），而且那天沒有任何分析紀錄（只有 PRTG 紀錄不算）、取數回執或執行紀錄的主機，不列入台數、「未執行」、單日明細，也不在「補跑這些主機」裡；有任何一種紀錄的日子照算（含事後回補），回執讀不到時照算。沒有加入日的主機與只出現在執行紀錄的名稱照算；停用後又啟用的期間沒有歷史可查，仍算「未執行」。

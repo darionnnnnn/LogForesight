@@ -143,6 +143,10 @@ public class DailyAnalysisRecord
     [JsonIgnore]
     public int AiDegradedAttempts { get; set; }
 
+    /// <summary>詳情已清除的列讀回來的物件不帶 <c>Headline</c> 與 <c>AiAnalyzed</c>；這裡帶資料列上的原值，
+    /// 只供 AI 狀態判定（<c>HostDayAiStatus.Of</c>）。其他情況為 null。不屬於紀錄內容（internal），不序列化、不寫回。</summary>
+    internal (string Headline, bool AiAnalyzed)? PrunedAiColumns { get; set; }
+
     /// <summary>前置掃描檢視的低嚴重度項目數（0 = 當日事件種類未超過主 prompt 上限，未觸發掃描）</summary>
     public int ScreenedTailCount { get; set; }
 

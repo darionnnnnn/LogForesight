@@ -1484,7 +1484,7 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
             .Select(r => new
             {
                 r.HostId, r.HostName, r.RecordDate, r.RiskLevel, r.AiAnalyzed, r.AiPending,
-                r.AiDegradedAttempts, r.DetailPruned, r.LogSource, r.SecurityLogAvailable
+                r.AiDegradedAttempts, r.DetailPruned, r.LogSource, r.SecurityLogAvailable, r.Headline
             })
             .ToList();
 
@@ -1495,6 +1495,7 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
             Date = r.RecordDate,
             RiskLevel = r.RiskLevel,
             SecurityLogAvailable = r.SecurityLogAvailable,
+            Headline = r.Headline,
             AiAnalyzed = r.AiAnalyzed,
             AiPending = r.AiPending,
             AiDegradedAttempts = r.AiDegradedAttempts,
@@ -2180,7 +2181,8 @@ public class EfAnalysisRecordStore : IAnalysisRecordStore, IAnalysisRecordQuery
                 LogSource = (AnalysisLogSource)row.LogSource,
                 RiskReview = row.RiskReviewStatus is "pending" or "unavailable" ? new HistoricalRiskReview
                 { Version = row.RiskProjectionVersion, Status = "pending", Reason = "歷史風險待重評：詳情已精簡，無法重建獨立證據。" } : null,
-                DetailPruned = true
+                DetailPruned = true,
+                PrunedAiColumns = (row.Headline, row.AiAnalyzed)
             };
         }
 

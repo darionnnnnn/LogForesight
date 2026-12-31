@@ -270,6 +270,9 @@ public class DashboardHostDto
     public bool LatestAiPending { get; set; }
     public int LatestAiDegradedAttempts { get; set; }
 
+    /// <summary>最新一天的 AI 狀態代碼（<c>HostDayAiStatus</c>）</summary>
+    public string? AiState { get; set; }
+
     /// <summary>主機顯示名（<c>WebHost.DisplayName</c>，空白視為 null）；NetIQ 主機的 <see cref="HostName"/> 是 IP，畫面靠它辨識</summary>
     public string? DisplayName { get; set; }
 }

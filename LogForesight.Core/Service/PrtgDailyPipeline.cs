@@ -1059,7 +1059,7 @@ internal static class PrtgDailyPipeline
                         if (s.MapBorrowedFrom is { } borrowedFrom)
                             note = (note is null ? "" : note + "；") + $"沿用 {borrowedFrom:yyyy-MM-dd} 的主機對應";
                         if (reuseSyncFrom is { } reused)
-                            note = (note is null ? "" : note + "；") + $"沿用本日 {reused:HH:mm} 的結構同步";
+                            note = (note is null ? "" : note + "；") + $"{NoteReusedSyncHead}{reused:HH:mm}{NoteReusedSyncTail}";
                         return new PrtgDayStat(day, outcome, s.Findings, s.AttributedHosts, s.MapAvailable,
                             s.Triggered?.TriggerHosts ?? 0, s.Triggered?.TargetSensors ?? 0, failedSensors, note,
                             // 只有影響過去日資料的失敗才重評：結構（裝置／感測器鏡像）沒取齊、狀態變更階段擲例外（下一趟成功即收斂）。
@@ -1197,6 +1197,10 @@ internal static class PrtgDailyPipeline
 
     /// <summary>保守取數策略成功時的逐日說明。</summary>
     public const string NoteSnapshotValues = "數值由快照供應";
+
+    /// <summary>沿用本日結構同步的逐日說明，前後段中間夾時刻（HH:mm）。</summary>
+    public const string NoteReusedSyncHead = "沿用本日 ";
+    public const string NoteReusedSyncTail = " 的結構同步";
 
     /// <summary>
     /// 單日 PRTG 結局與原因。失敗、部分成功照舊；原本會判成功的日子，

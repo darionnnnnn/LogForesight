@@ -65,7 +65,7 @@ public static class RunPhaseOutcomes
     public static string Label(string outcome) => outcome switch
     {
         Success => "成功",
-        Partial => "部分完成",
+        Partial => "部分失敗",
         Failed => "失敗",
         Stopped => "已停止",
         Skipped => "跳過",

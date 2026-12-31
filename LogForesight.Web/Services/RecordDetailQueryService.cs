@@ -189,6 +189,7 @@ public class RecordDetailQueryService
             AiAnalyzed = record.AiAnalyzed,
             AiPending = record.AiPending,
             AiDegradedAttempts = record.AiDegradedAttempts,
+            AiState = LogForesight.Core.Service.HostDayAiStatus.Of(record),
             DetailPruned = record.DetailPruned,
             ErrorCount = record.ErrorCount,
             WarningCount = record.WarningCount,

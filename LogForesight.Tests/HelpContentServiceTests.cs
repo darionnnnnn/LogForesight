@@ -168,11 +168,11 @@ public class HelpContentServiceTests
     }
 
     /// <summary>
-    /// 篩選矩陣、PRTG 部分完成與 AI 跟隨取數是說明書必須交代的行為：
+    /// 篩選矩陣、PRTG 部分失敗與 AI 跟隨取數是說明書必須交代的行為：
     /// 程式改了（WEB-SPEC §10、PRTG-SPEC §9b、排程觸發文字）說明書沒跟上，使用者會照舊說明操作而找不到對應畫面。
     /// </summary>
     [Fact]
-    public void 說明書交代篩選矩陣_PRTG部分完成與AI跟隨取數()
+    public void 說明書交代篩選矩陣_PRTG部分失敗與AI跟隨取數()
     {
         var issues = _service.Chapters.Single(c => c.Id == "issues");
         var prtg = _service.Chapters.Single(c => c.Id == "prtg");
@@ -180,8 +180,8 @@ public class HelpContentServiceTests
 
         Assert.Contains("不支援", issues.Content);
         Assert.Contains("不支援的角度", issues.ContentForAi);
-        Assert.Contains("部分完成", prtg.Content);
-        Assert.Contains("部分完成", prtg.ContentForAi);
+        Assert.Contains("部分失敗", prtg.Content);
+        Assert.Contains("部分失敗", prtg.ContentForAi);
         Assert.Contains("AI 跟隨取數", scheduler.Content);
     }
 

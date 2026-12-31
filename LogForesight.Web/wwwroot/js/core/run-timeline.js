@@ -7,7 +7,7 @@ import { TIMING_PHASE_LABEL, TIMING_SUB_PHASES } from './run-phases.js';
 
 const OUTCOME_TEXT = {
     success: '成功',
-    partial: '部分完成',
+    partial: '部分失敗',
     failed: '失敗',
     stopped: '已停止',
     skipped: '跳過'

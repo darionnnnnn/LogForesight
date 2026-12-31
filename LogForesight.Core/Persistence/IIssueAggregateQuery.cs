@@ -410,6 +410,8 @@ public sealed class HostRiskAggregate
     public bool LatestAiPending { get; init; }
     /// <summary>最新一天的 AI 格式異常降級次數</summary>
     public int LatestAiDegradedAttempts { get; init; }
+    /// <summary>最新一天的 AI 狀態代碼（<c>HostDayAiStatus</c>，以原始標題判定）</summary>
+    public string? LatestAiState { get; init; }
 }
 
 /// <summary>單一（存活主機, 完整簽章）在期間內最近一次出現的快照</summary>

@@ -1977,7 +1977,7 @@ public class AiAnalysisSchedulerTests : IDisposable
             Assert.Equal(BatchRunStatus.Warning, BatchRunStatus.Compute(run, DateTime.Now, TimeSpan.FromHours(6)));
             var phase = Assert.Single(run.Phases!, p => p.Key == RunTimingPhases.Ai);
             Assert.Equal(RunPhaseOutcomes.Partial, phase.Outcome);
-            Assert.Contains("降級 1 筆", phase.Note);
+            Assert.Contains("AI 回覆格式異常 1 筆", phase.Note);
         }
 
         await RunAiOnceAsync(service, runState);
