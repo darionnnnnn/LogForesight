@@ -1680,7 +1680,8 @@ a.lf-badge:hover { text-decoration: underline; }
 @media (min-width: 992px) {
     .lf-table-wrap td.lf-truncate-lg,
     .lf-table-wrap td.lf-truncate-lg .lf-row-expand-cell__body {
-        max-width: 18rem;
+        /* 字級調大時 rem 跟著變寬，以畫面比例封頂才不會把旁邊的欄擠出去 */
+        max-width: min(18rem, 24vw);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -2231,11 +2232,22 @@ div:where(.lf-disclosure-target) { display: flow-root; }
         max-width: 100%;
     }
 
+    /* 建議清單與欄位同寬、長名稱換行：手機上超出畫面的部分看不到，也分不出同名的兩台 */
+    .lf-toolbar__field > .dropdown-menu {
+        width: 100%;
+    }
+
+    .lf-toolbar__field > .dropdown-menu > .dropdown-item {
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+
     :where(.lf-toolbar__row, .lf-card__header, #handler-wo-filters) > :where(:not(.lf-help)) {
         min-width: 0;
         max-width: 100%;
     }
 
+    #severity-display-mode > .btn,
     #handler-wo-reply {
         white-space: normal;
     }

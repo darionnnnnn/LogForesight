@@ -16735,7 +16735,11 @@
       768,
       1280,
       1920,
-      2560
+      2560,
+      {
+        "width": 1280,
+        "scale": "xxlarge"
+      }
     ],
     "steps": [
       {
@@ -18094,6 +18098,70 @@
       },
       {
         "evalAssert": "return (async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const row=document.querySelector('#run-summary tbody tr.lf-row-expandable');if(!row)return '前提不成立：沒有列';if(row.getAttribute('aria-expanded')!=='true')row.click();for(let i=0;i<50&&!row.nextElementSibling?.querySelector('table');i++)await wait(100);const helps=[...(row.nextElementSibling?.querySelectorAll('thead .lf-help')??[])].filter(e=>e.getClientRects().length&&/狀態|處理進度/.test(e.closest('th').textContent));if(helps.length!==2)return '「狀態」「處理進度」欄名旁的 ? 應有 2 個，實際 '+helps.length;for(const h of helps){h.focus();await wait(400);const p=document.querySelector('.popover .popover-body');if(!p)return h.getAttribute('aria-label')+'：鍵盤移到沒有出現說明';const cs=getComputedStyle(p);const lines=Math.round((p.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom))/parseFloat(cs.lineHeight));if(lines>3)return h.getAttribute('aria-label')+'：說明有 '+lines+' 行';h.blur();await wait(300);}return null;})();"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-手機的主機建議清單看得到全文",
+    "role": "ui-admin",
+    "path": "/records?view=detail",
+    "widths": [
+      375,
+      768
+    ],
+    "steps": [
+      {
+        "type": [
+          "#filter-host-search",
+          "UI"
+        ]
+      },
+      {
+        "waitFor": "#filter-host-suggestions.show"
+      },
+      {
+        "evalAssert": "const m=document.querySelector('#filter-host-suggestions.show');const bad=[...m.children].filter(e=>e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().right>innerWidth);return bad.length?bad.length+' 項看不到全文，例如「'+bad[0].textContent.slice(0,40)+'」，右緣 '+Math.round(bad[0].getBoundingClientRect().right)+' / 畫面 '+innerWidth:null;"
+      }
+    ]
+  },
+  {
+    "name": "儀表板-手機加最大字級看得到高風險主機名稱",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": "#dashboard-hosts tbody a"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const a=[...document.querySelectorAll('#dashboard-hosts tbody a')];const bad=a.filter(e=>e.getBoundingClientRect().width<60);return bad.length?bad.length+' 台看不到名稱，例如 '+bad[0].textContent+' 只有 '+Math.round(bad[0].getBoundingClientRect().width)+'px':null;"
+      }
+    ]
+  },
+  {
+    "name": "設定-手機加最大字級按鈕不超出卡片",
+    "role": "ui-admin",
+    "path": "/admin/settings",
+    "widths": [
+      {
+        "width": 375,
+        "scale": "xxlarge"
+      }
+    ],
+    "steps": [
+      {
+        "waitFor": "#severity-display-mode .btn"
+      },
+      {
+        "wait": 600
       }
     ]
   }

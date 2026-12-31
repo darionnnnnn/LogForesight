@@ -1458,7 +1458,8 @@ a.lf-calendar__cell:focus-visible {
 .lf-rerun-summary dd { margin: 0; }
 
 /* 儀表板「高風險主機」（半寬面板）：固定欄寬，主機名與最新狀況單行省略（完整文字在 title），不必左右捲動 */
-#dashboard-hosts table { table-layout: fixed; }
+/* 最小寬度：字級調大時數字欄（rem）變寬，手機上會把主機欄擠到 0，改在容器內左右捲 */
+#dashboard-hosts table { table-layout: fixed; min-width: 20rem; }
 #dashboard-hosts th:nth-child(1) { width: 28%; }
 #dashboard-hosts th:nth-child(2),
 #dashboard-hosts th:nth-child(3) { width: 3.75rem; }
