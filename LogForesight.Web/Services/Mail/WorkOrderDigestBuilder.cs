@@ -78,7 +78,7 @@ internal static class WorkOrderDigestBuilder
                 body.AppendLine("這些單不需要你再回覆。");
             }
             if (mutePaused.Count > 0)
-                body.AppendLine($"暫停中的單可至站台的「{MailLinks.MyWorkOrdersName}」，勾選「只看暫停的單」查看。");
+                body.AppendLine($"靜音暫停的單可至站台的「{MailLinks.MyWorkOrdersName}」，勾選「只看靜音暫停的單」查看。");
             // 取消通知也連到「我的交辦」：取消後主機已調回未處理，不連到已收回授與的單或主機
             AppendLink(body, MailLinks.Build(siteBaseUrl, MailLinks.MyWorkOrdersPath(recipientUserId)));
         }
@@ -294,7 +294,7 @@ internal static class WorkOrderDigestBuilder
 
     private static void AppendOrderDetail(StringBuilder body, WorkOrderOutboxItem item, WorkOrderDigestOrder order)
     {
-        // 件數只算進行中且未停用主機上的成員：寄出前成員已全數結案、移出或主機已停用時，不寫「0 件」也不列主機行
+        // 台數只算進行中且未停用主機上的成員：寄出前成員已全數結案、移出或主機已停用時，不寫「0 台」也不列主機行
         if (order.HostCount == 0)
         {
             body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}（{NoActiveHostsText}）");
@@ -302,7 +302,7 @@ internal static class WorkOrderDigestBuilder
             return;
         }
 
-        body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}（{order.HostCount} 件）");
+        body.AppendLine($"  單號 {order.WorkOrderId}：{order.IssueLabel}（{order.HostCount} 台）");
 
         if (item.Kind == WorkOrderOutboxKinds.Appended)
         {
@@ -331,7 +331,7 @@ internal static class WorkOrderDigestBuilder
             var hostList = string.Join("、", order.HostNames.Take(HostListLimit));
             // 以總台數判定：呼叫端可能只傳部分主機名，名單比總數少就要註明總數
             body.AppendLine(order.HostCount > Math.Min(order.HostNames.Count, HostListLimit)
-                ? $"    主機：{hostList}…（共 {order.HostCount} 件）"
+                ? $"    主機：{hostList}…（共 {order.HostCount} 台）"
                 : $"    主機：{hostList}");
         }
         if (!string.IsNullOrWhiteSpace(order.PlainExplanation)) body.AppendLine($"    說明：{order.PlainExplanation}");

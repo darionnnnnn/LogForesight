@@ -150,7 +150,7 @@ internal static class Batch2cScenarios
             new ScheduleOptionsStore(fx.Blob("schedule_options")));
         var mail = new MailNotificationService(
             settings, sender, hosts, users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), new MailNotifyStateStore(fx.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(fx.Blob("mail_notify_state")),
             freshness, outbox, orders, cases, new FakeRuleStore(), new FakeIssueOwnerStore());
         settings.Update(s =>
         {

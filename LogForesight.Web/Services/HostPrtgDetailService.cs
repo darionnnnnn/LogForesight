@@ -18,13 +18,16 @@ public class HostPrtgDetailService
     private readonly IVisibilityService _visibility;
     private readonly PrtgValueAssessment _valueAssessment;
     private readonly IKnownIssueRuleStore _rules;
+    private readonly ICurrentUser _currentUser;
 
     public HostPrtgDetailService(
         EfPrtgStore store,
         IVisibilityService visibility,
         PrtgValueAssessment valueAssessment,
-        IKnownIssueRuleStore rules)
+        IKnownIssueRuleStore rules,
+        ICurrentUser currentUser)
     {
+        _currentUser = currentUser;
         _store = store;
         _visibility = visibility;
         _valueAssessment = valueAssessment;
@@ -101,7 +104,10 @@ public class HostPrtgDetailService
                 Name = deviceNames.TryGetValue(r.DeviceObjid, out var deviceName) ? deviceName : null,
                 Ip = r.Ip,
                 MapStatus = r.MapStatus,
-                Note = r.Note,
+                // 衝突備註列出共用該 IP 的其他主機名稱，沒有全站檢視的人不能看到
+                Note = r.MapStatus == PrtgMapStatus.Conflict && !_currentUser.HasViewAll()
+                    ? "這個 IP 由多台主機共用，已對應到編號最小的那台"
+                    : r.Note,
                 Sensors = sensors,
                 SensorCount = sensors.Count
             });

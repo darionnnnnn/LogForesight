@@ -38,16 +38,21 @@ function requireScopeRevision() {
     toast('取數範圍尚未載入完成，請稍候再試', 'warning');
     return false;
 }
-// 最近一次排程驗收的三個來源：undefined＝讀取中、null＝讀取失敗（見 core/prtg-acceptance.js）
+// 啟用準備與最近一次排程驗收的資料來源：undefined＝讀取中、null＝讀取失敗（同 core/prtg-acceptance.js）
 const setupState = {
-    settings: null, settingsLoading: true, probe: null, sync: null, rules: null, schedule: null,
+    settings: null, settingsLoading: true,
+    // 環境探測另分 'running'（探測中）與 'never'（站台啟動後尚未執行）；true／false 是上次結果
+    probe: undefined,
+    sync: undefined, rules: undefined, schedule: undefined,
     scheduleStatus: undefined, aiStatus: undefined, snapshotHours: undefined,
-    // 鏡像狀態回傳的快照警示：none｜stopped｜no-recent-success｜low-sampling；尚未讀到前視為不適用
-    snapshotAlert: 'none'
+    // 鏡像狀態回傳的快照警示：none｜stopped｜no-recent-success｜low-sampling
+    snapshotAlert: undefined
 };
 
+// 啟用準備只用 ok／pending／loading／error，其餘是排程驗收的結果
 const ACCEPTANCE_STATE_TEXT = {
-    ok: '已確認', pending: '待確認', na: '不適用', nodata: '無資料', loading: '讀取中', error: '無法讀取'
+    ok: '已確認', pending: '待確認', running: '進行中', backlog: '待補', failed: '未通過',
+    na: '不適用', nodata: '無資料', loading: '讀取中', error: '無法確認'
 };
 
 /** 啟用準備全部確認後才出現：用最近一趟排程的實際結果驗收，而不是只看設定齊不齊。 */
@@ -72,6 +77,11 @@ function renderAcceptance(allConfirmed) {
         link.classList.add('ms-1');
         link.textContent = item.linkText;
         li.appendChild(link);
+        if (item.state === 'error') {
+            const retry = makeButton('重試', { onClick: () => retryAcceptance(item.key) });
+            retry.classList.add('ms-2');
+            li.appendChild(retry);
+        }
         list.appendChild(li);
     }
     const refresh = makeButton('重新確認', { variant: 'outline-secondary', onClick: refreshAcceptance });
@@ -90,6 +100,18 @@ function refreshAcceptance() {
     refreshAcceptanceAi();
 }
 
+/** 只重讀讀取失敗的那一項 */
+function retryAcceptance(key) {
+    const [field, reload] = {
+        'scheduled-run': ['scheduleStatus', refreshScheduleWarning],
+        ai: ['aiStatus', refreshAcceptanceAi],
+        snapshot: ['snapshotHours', loadSnapshotDiagnostics]
+    }[key];
+    setupState[field] = undefined;
+    renderSetupSummary();
+    reload();
+}
+
 async function refreshAcceptanceAi() {
     try {
         setupState.aiStatus = await api.get('/api/admin/schedule/ai-status', { silent: true });
@@ -105,41 +127,79 @@ function renderSetupSummary() {
     if (!summary || !steps) return;
     const settings = setupState.settings;
     if (!settings) {
-        summary.textContent = setupState.settingsLoading
-            ? '正在確認已儲存設定…'
-            : '無法確認已儲存設定；請重新載入頁面。';
+        if (setupState.settingsLoading) {
+            summary.textContent = '正在確認已儲存設定…';
+        } else {
+            const retry = makeButton('重試', { onClick: loadSettings });
+            retry.classList.add('ms-2');
+            summary.replaceChildren('無法確認已儲存設定。', retry);
+        }
         steps.replaceChildren();
         renderAcceptance(false);
         return;
     }
     // 憑證狀態以後端為準：密文存在但解不開時，這裡不能寫「已確認」，告示正是把人導來這一頁重新輸入
     const undecryptable = settings.prtgCredentialState === 'undecryptable';
+    const done = ok => (ok ? 'ok' : 'pending');
+    // 有讀取的項目：undefined 與 null 不是結果，不能落到「待確認」
+    const read = (value, ok) => (value === undefined ? 'loading' : value === null ? 'error' : done(ok));
+    // 重試先回到「讀取中」，再重讀那一項
+    const reread = (field, reload) => () => {
+        setupState[field] = undefined;
+        renderSetupSummary();
+        reload();
+    };
     const checks = [
-        { ok: Boolean(settings.prtgUrl) && settings.prtgCredentialState === 'ok', label: '已儲存的連線位址與認證', next: undecryptable ? '憑證無法解密，請重新輸入並儲存' : '設定連線並儲存', tab: 'connection' },
-        { ok: Boolean(settings.prtgEnabled), label: 'PRTG 擷取', next: '到擷取參數啟用並儲存', tab: 'params' },
-        { ok: !setupState.sync?.isRunning && setupState.sync?.lastSuccess === true && Boolean(setupState.sync?.lastCompletedAt), label: '上次結構與主機對應同步', next: setupState.sync?.isRunning ? '同步進行中，稍後確認結果' : '同步結構並檢查主機對應', tab: 'mirror' },
-        { ok: setupState.rules === true, label: 'PRTG 規則', next: '檢查並啟用 PRTG 規則', href: appUrl('/admin/rules') },
-        { ok: setupState.schedule === true, label: '每日排程', next: '前往排程設定檢查', href: appUrl('/runs#settings') },
-        // 保守策略下快照停止或逾時沒有成功取樣才待確認；激進策略、未啟用、目標為空由後端判為 none
-        { ok: setupState.snapshotAlert === 'none', label: '數值快照', next: '到鏡像狀態查看', tab: 'mirror' }
+        { state: done(Boolean(settings.prtgUrl) && settings.prtgCredentialState === 'ok'), label: '已儲存的連線位址與認證', next: undecryptable ? '憑證無法解密，請重新輸入並儲存' : '設定連線並儲存', tab: 'connection' },
+        { state: done(Boolean(settings.prtgEnabled)), label: 'PRTG 擷取', next: '到擷取參數啟用並儲存', tab: 'params' },
+        {
+            state: read(setupState.sync, !setupState.sync?.isRunning && setupState.sync?.lastSuccess === true && Boolean(setupState.sync?.lastCompletedAt)),
+            label: '上次結構與主機對應同步', next: setupState.sync?.isRunning ? '同步進行中，稍後確認結果' : '同步結構並檢查主機對應', tab: 'mirror',
+            retry: reread('sync', refreshStructureSyncStatus)
+        },
+        { state: read(setupState.rules, setupState.rules === true), label: 'PRTG 規則', next: '檢查並啟用 PRTG 規則', href: appUrl('/admin/rules'), retry: reread('rules', refreshPrtgRuleBanner) },
+        { state: read(setupState.schedule, setupState.schedule === true), label: '每日排程', next: '前往排程設定檢查', href: appUrl('/runs#settings'), retry: reread('schedule', refreshScheduleWarning) },
+        // 保守策略下快照停止或逾時沒有成功取樣才待確認；激進策略與目標為空由後端判為 none。
+        // 未啟用時後端也回 none，要先以設定判定
+        {
+            label: '數值快照', tab: 'mirror',
+            ...(settings.prtgEnabled
+                ? { state: read(setupState.snapshotAlert, setupState.snapshotAlert === 'none'), next: '到鏡像狀態查看', retry: reread('snapshotAlert', refreshPrtgMirror) }
+                : { state: 'pending', next: '先啟用 PRTG 擷取', tab: 'params' })
+        }
     ];
+    const probe = setupState.probe;
     checks.splice(1, 0, {
-        ok: setupState.probe === true, label: '上次環境探測', next: setupState.probe === false ? '查看上次探測失敗原因並重試' : '執行環境探測，確認站台資料能力', tab: 'probe'
+        state: read(probe, probe === true), label: '上次環境探測', tab: 'probe',
+        detail: probe === 'running' ? '探測中。' : probe === 'never' ? '站台啟動後尚未執行。' : probe === null ? '狀態讀取失敗。' : '',
+        next: probe === false ? '查看上次探測失敗原因並重試' : probe === 'running' ? '查看探測進度' : '執行環境探測，確認站台資料能力',
+        retry: reread('probe', refreshPrtgProbeStatus)
     });
     steps.replaceChildren();
     for (const check of checks) {
         const item = document.createElement('li');
-        item.append(document.createTextNode(`${check.ok ? '已確認' : '待確認'}：${check.label}。`));
-        if (!check.ok) {
+        item.append(document.createTextNode(`${ACCEPTANCE_STATE_TEXT[check.state]}：${check.label}。${check.detail ?? ''}`));
+        if (check.state === 'pending') {
             const link = document.createElement('a');
             link.href = check.href || `#${check.tab}`;
             link.textContent = check.next;
             item.appendChild(link);
+        } else if (check.state === 'error') {
+            const retry = makeButton('重試', { onClick: check.retry });
+            retry.classList.add('ms-2');
+            item.appendChild(retry);
         }
         steps.appendChild(item);
     }
-    const pending = checks.filter(check => !check.ok).length;
-    summary.textContent = pending ? `尚有 ${pending} 項需確認；下列步驟依已儲存設定與最近一次狀態顯示。`
+    const count = state => checks.filter(check => check.state === state).length;
+    const open = [
+        [count('pending'), n => `尚有 ${n} 項需確認`],
+        [count('error'), n => `${n} 項無法確認`],
+        [count('loading'), n => `${n} 項讀取中`]
+    ].filter(([n]) => n > 0).map(([n, text]) => text(n));
+    // 排程驗收要七項都已確認才出現：讀取中與讀不到都不算
+    const pending = checks.length - count('ok');
+    summary.textContent = pending ? `${open.join('、')}；下列步驟依已儲存設定與最近一次狀態顯示。`
         : '設定與最近一次檢查均已確認；下方以最近一趟排程的實際結果驗收，資料涵蓋另見數值資料就緒度與使用效果。';
     renderAcceptance(pending === 0);
 }
@@ -152,13 +212,12 @@ function effectivenessRangeError(from, through) {
 function renderEffectiveness(summary) {
     const metrics = document.getElementById('prtg-effectiveness-metrics');
     const status = document.getElementById('prtg-effectiveness-status');
-    const semantics = document.getElementById('prtg-effectiveness-semantics');
     const limitations = document.getElementById('prtg-effectiveness-limitations');
     const ruleMarks = document.getElementById('prtg-effectiveness-rule-marks');
-    if (!metrics || !status || !semantics || !limitations) return;
+    if (!metrics || !status || !limitations) return;
     metrics.replaceChildren();
     const definitions = [
-        ['低 coverage sampled 小時', summary.lowCoverageSampledHours, '已落盤 sampled 且 coverage 低於門檻的小時列數；不包含完全缺值。此指標不涵蓋所有磁碟不就緒原因。'],
+        ['取樣不完整的小時', summary.lowCoverageSampledHours, '快照取樣涵蓋率低於門檻的小時列數；完全沒有資料的小時不算在內，也不代表全部的磁碟未就緒原因。'],
         ['問題訊號', summary.prtgFindings, 'PRTG TopIssue 列數；依主機日／特徵計數。'],
         ['僅有 PRTG 主要問題的主機日', summary.prtgOnlyHostDays, '該主機日的 TopIssue 全來自 PRTG；不表示沒有其他較低優先級日誌。'],
         ['建立案件', summary.casesCreated, '所選期間建立、來源為 PRTG 的案件列數。'],
@@ -180,12 +239,6 @@ function renderEffectiveness(summary) {
         number.className = 'fs-4 lf-text-title';
         number.textContent = value == null ? '—' : formatNumber(value);
         card.append(heading, number);
-        if (value == null) {
-            const note = document.createElement('div');
-            note.className = 'lf-text-meta mt-1';
-            note.textContent = '目前沒有可計數的資料；目前無法計算（非 0）。';
-            card.appendChild(note);
-        }
         column.appendChild(card);
         metrics.appendChild(column);
     }
@@ -222,8 +275,9 @@ function renderEffectiveness(summary) {
     }
 
     status.textContent = `${summary.from?.slice(0, 10) ?? ''} 至 ${summary.through?.slice(0, 10) ?? ''}，共 ${formatNumber(summary.windowDays)} 天。指標使用不同計算對象，請依各項說明解讀，彼此不共用分母。`;
-    semantics.textContent = summary.metricSemantics || '指標依各自的資料列與日期定義計算，彼此沒有共同分母。';
+    // 顯示「—」的格子共用這一句原因；內容都讀得到時整行不出現
     limitations.textContent = summary.limitations || '';
+    limitations.classList.toggle('d-none', !summary.limitations);
 }
 
 async function loadPrtgEffectiveness() {
@@ -258,6 +312,7 @@ async function loadPrtgEffectiveness() {
         status.className = 'lf-text-meta mb-3';
     } catch (exception) {
         metrics.classList.add('d-none');
+        document.getElementById('prtg-effectiveness-limitations')?.classList.add('d-none');
         const ruleMarks = document.getElementById('prtg-effectiveness-rule-marks');
         if (ruleMarks) ruleMarks.replaceChildren();
         status.className = 'mb-3';
@@ -1170,7 +1225,6 @@ function renderPrtgMirror(data) {
     };
 
     setTxt('prtg-mirror-mapped-hosts', formatNumber(data.mappedHosts));
-    setTxt('prtg-mirror-unmapped-sub', `未對應 ${formatNumber(data.unmappedHosts)} 台`);
     setTxt('prtg-mirror-sensor-count', formatNumber(data.sensorCount));
     setTxt('prtg-mirror-last-device-sync', `結構最後同步：${data.lastDeviceSync ? formatDateTime(data.lastDeviceSync) : '-'}`);
     setTxt('prtg-mirror-last-sensor-sync', `最後同步：${data.lastSensorSync ? formatDateTime(data.lastSensorSync) : '-'}`);
@@ -1207,7 +1261,6 @@ function renderPrtgMirror(data) {
     getCurrentUser().then(user => renderSnapshotArchive(data.snapshotJournal, user)).catch(() => renderSnapshotArchive(null, null));
 
     setTxt('prtg-mirror-map-date', `對應基準日：${data.mapDate ? formatDate(data.mapDate) : '無'}`);
-    setTxt('prtg-mirror-map-ok', formatNumber(data.mappedHosts));
     setTxt('prtg-mirror-map-conflict', formatNumber(data.conflictHosts));
     const conflictEl = document.getElementById('prtg-mirror-map-conflict');
     if (conflictEl) conflictEl.className = mirrorConflictClass(data.conflictHosts);
@@ -1314,9 +1367,9 @@ function renderSnapshotArchive(journal, user) {
 const snapshotStateLabels = {
     stopped: '已停止：待寫檔無法使用',
     'no-targets': '無目標',
-    healthy: '可用',
-    'ok-covered': '由歷史 ok 數值覆蓋；不代表快照成功',
-    insufficient: '數值不足',
+    healthy: '正常',
+    'ok-covered': '歷史值補足',
+    insufficient: '未達標',
     unknown: '資料未知'
 };
 const snapshotNextSteps = {
@@ -1636,7 +1689,7 @@ function renderConflictPagination(totalPages) {
 let unmappedPage = 1;
 let unmappedPageSize = loadPageSize('prtg-unmatched');
 
-// 主機頁「無 PRTG 對應」徽章帶來的定位（?focus=unmatched&hostId=N）。一次性：
+// 主機頁「沒有對應 PRTG」徽章帶來的定位（?focus=unmatched&hostId=N）。一次性：
 // 只有進頁後第一次載入清單會帶 pinHostId，之後翻頁、重新整理都不再釘住
 let unmatchedPinHostId = readUnmatchedFocusHostId();
 let unmatchedPinApplied = false;   // 第一頁已跳轉高亮過；之後的翻頁只帶 pin 維持順序，不再捲動
@@ -2461,7 +2514,11 @@ function renderScopeSnapshot(result) {
     if (result.mirror.ok) {
         document.getElementById('prtg-mirror-stats-error')?.replaceChildren();
         renderPrtgMirror(result.mirror.value);
-    } else renderListError('prtg-mirror-stats-error', ' PRTG 鏡像', errorText(result.mirror), retry);
+    } else {
+        renderListError('prtg-mirror-stats-error', ' PRTG 鏡像', errorText(result.mirror), retry);
+        setupState.snapshotAlert = null;
+        renderSetupSummary();
+    }
     if (result.manualMaps.ok) renderManualMaps(result.manualMaps.value);
     else renderListError('prtg-mirror-manual-maps-table', '人工對應', errorText(result.manualMaps), retry);
     if (result.ipExcludes.ok) renderIpExcludes(result.ipExcludes.value || []);
@@ -2733,7 +2790,7 @@ async function activateSelectedBackfillHost(hostName) {
 }
 
 function renderPrtgProbeStatus(status) {
-    setupState.probe = status.isRunning ? null : (status.completedAt ? status.success === true && !status.cancelled : null);
+    setupState.probe = status.isRunning ? 'running' : (status.completedAt ? status.success === true && !status.cancelled : 'never');
     renderSetupSummary();
     const outputEl = document.getElementById('prtg-probe-output');
     const copyButton = document.getElementById('prtg-probe-copy');
@@ -3161,8 +3218,10 @@ function renderStructureSyncStatus(status) {
 /** @param {{background?: boolean}} [options] background＝輪詢那一輪：帶背景標頭，不延長閒置時限；按鈕與載入觸發的不帶 */
 async function refreshStructureSyncStatus(options) {
     const background = options?.background === true;
+    let read = false;
     try {
         const status = await api.get('/api/admin/settings/prtg-structure-sync/status', { silent: true, background });
+        read = true;
         renderStructureSyncStatus(status);
 
         if (status.isRunning) {
@@ -3175,6 +3234,8 @@ async function refreshStructureSyncStatus(options) {
             await refreshPrtgMirror();
         }
     } catch {
+        // 同步結束後重讀鏡像失敗不算「同步狀態讀不到」
+        if (read) return;
         setupState.sync = null;
         renderSetupSummary();
     }
@@ -3465,7 +3526,7 @@ if (monitoringForm) {
             if (!previewGuard.isCurrent(sequence) || requestOffset !== previewOffset) return null;
             panel.replaceChildren();
             const summary = document.createElement('p');
-            summary.textContent = `${data.day.slice(0, 10)}｜設定 ${data.settingsRevision}｜試點 ${data.policyRevision}｜` +
+            summary.textContent = `${data.day.slice(0, 10)}｜設定 ${data.settingsRevision}｜監看範圍版本 ${data.policyRevision}｜` +
                 `顯示 ${data.offset + 1}–${data.offset + data.rows.length}／${data.total}。${data.limitations}`;
             panel.append(summary);
             const list = document.createElement('ul');
@@ -3886,7 +3947,8 @@ if (monitoringForm) {
         } catch (error) {
             if (!monitoringLoadGuard.isCurrent(sequence) || draftVersionAtStart !== draftVersion) return null;
             for (const input of monitoringForm.querySelectorAll('input,select,button')) input.disabled = true;
-            status.textContent = `無法載入或檢視試點範圍：${error.message}。請由至少能檢視完整既有試點的 Maintain 管理者處理。`;
+            // 原因要留著，逾時或伺服器錯誤才看得出來；原因本身帶句號時不重複
+            status.textContent = `監看範圍載入失敗：${error.message.replace(/。$/, '')}。若是權限不足，請由能檢視範圍內全部主機的管理者處理。`;
         }
     }
     document.getElementById('prtg-monitoring-host-prev').addEventListener('click', async () => {
@@ -3987,7 +4049,7 @@ const operationsStatus = document.getElementById('prtg-operations-status');
 if (operationsStatus) {
     const labels = { pending: '等待重試', applied: '已追加／案件已涵蓋', unassigned: '已追加但尚未交辦',
         'waiting-netiq': '等待 NetIQ 成功紀錄', 'scope-paused': '範圍或資源對應已變更', 'rules-changed': '規則已變更，等待重新評估', shadow: '僅診斷證據',
-        retry: '寫入或派工待重試', invalid: '證據無效', 'smtp-accepted': 'SMTP 已接受',
+        retry: '寫入或派工待重試', invalid: '證據無效', 'smtp-accepted': '已寄出',
         'no-qualified-recipient': '無合格收件人', 'sending-result-unknown': '寄送結果未知',
         'failed-or-unknown': '未收到 SMTP 確認，可能已送達；重試可能重複',
         'failed-or-not-sent': '寄送未完成（舊狀態）', 'not-sent': '本輪未送出',
@@ -4000,22 +4062,41 @@ if (operationsStatus) {
             const data = await api.get('/api/prtg/operations');
             operationsStatus.replaceChildren();
             const list = document.createElement('ul');
-            for (const operation of data.operationVersions || []) {
+            // 主列只放看得懂的三項；編號與版本是查問題時才要的，收進「診斷明細」
+            const addRow = (main, detailLines) => {
                 const row = document.createElement('li');
-                row.textContent = `${operation.kind}｜工作 ${operation.operationId}｜${operation.state}｜` +
-                    `設定採用 ${operation.adoptedSettingsRevision} → 期望 ${operation.expectedSettingsRevision}｜` +
-                    `範圍採用 ${operation.adoptedScopeRevision} → 期望 ${operation.expectedScopeRevision}｜` +
-                    `最後完成：${operation.lastCompletedStage}。`;
+                const text = document.createElement('span');
+                text.textContent = main.join('｜');
+                const details = document.createElement('details');
+                const summary = document.createElement('summary');
+                summary.textContent = '診斷明細';
+                details.appendChild(summary);
+                for (const line of detailLines) {
+                    const item = document.createElement('div');
+                    item.className = 'lf-text-meta';
+                    item.textContent = line;
+                    details.appendChild(item);
+                }
+                row.append(text, details);
                 list.append(row);
+            };
+            for (const operation of data.operationVersions || []) {
+                addRow([operation.kind, formatDateTime(operation.startedAtUtc), operation.state], [
+                    `工作編號：${operation.operationId}`,
+                    `設定版本：採用 ${operation.adoptedSettingsRevision} → 期望 ${operation.expectedSettingsRevision}`,
+                    `範圍版本：採用 ${operation.adoptedScopeRevision} → 期望 ${operation.expectedScopeRevision}`,
+                    `最後完成：${operation.lastCompletedStage}`
+                ]);
             }
             for (const intent of data.notifications) {
-                const row = document.createElement('li');
-                row.textContent = `主機 #${intent.hostId}｜${intent.recordDate.slice(0, 10)}｜${labels[intent.status] || intent.status}｜` +
-                    `通知設定採用 ${intent.adoptedSettingsRevision || '未知'} → 期望 ${intent.expectedSettingsRevision}｜` +
-                    // 已被取代的項目不再寄送，收件人當時的狀態沒有意義（避免同列出現「等待重試」）
-                    (intent.status === 'superseded' ? '不再追蹤收件人' :
-                        intent.recipients.map(r => `${labels[r.status] || r.status} ${r.count} 位`).join('、'));
-                list.append(row);
+                // 已被取代的項目不再寄送，收件人當時的狀態沒有意義（避免同列出現「等待重試」）
+                const recipients = intent.status === 'superseded' ? '不再追蹤收件人'
+                    : intent.recipients.map(r => `${labels[r.status] || r.status} ${r.count} 位`).join('、');
+                addRow([intent.hostName || `主機 #${intent.hostId}`, intent.recordDate.slice(0, 10), labels[intent.status] || intent.status], [
+                    `主機編號：${intent.hostId}`,
+                    `通知設定版本：採用 ${intent.adoptedSettingsRevision || '未知'} → 期望 ${intent.expectedSettingsRevision}`,
+                    `收件人：${recipients || '—'}`
+                ]);
             }
             if (!list.childElementCount) operationsStatus.textContent = '可見範圍內尚無通知意圖。';
             else operationsStatus.append(list);

@@ -10,22 +10,23 @@ import { api, getAiAvailable, getCurrentUser, hasCapability, saveBlobAsFile } fr
 import { PROGRESS_PHASE_LABEL, PROGRESS_PHASE_UNIT } from '../core/run-phases.js';
 import {
     renderTable, renderLoading, renderEmpty, renderError, labelValue, renderPagination, sortRows, loadPageSize, savePageSize,
-    toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, showTab, applyBackfillDaysLimit, setSpinnerText, cssVar, button, setProgress
+    toast, withBusy, confirmAction, showDetailModal, guardLoad, bindTabs, showTab, applyBackfillDaysLimit, setSpinnerText, cssVar, button, setProgress,
+    headerWithHelp, helpIcon
 } from '../core/ui.js';
-import { elapsedSinceText, formatDateTime, formatNumber, formatUserName, statusBadge } from '../core/format.js';
+import { aiStateText, elapsedSinceText, formatDateTime, formatNumber, formatUserName, recoveryReasonText, statusBadge } from '../core/format.js';
 import { formatDuration, phaseSeconds, prtgPauseLabel, renderDayTiming, renderDayTimingCell, renderPhaseTimeline } from '../core/run-timeline.js';
 import { prtgHostMapSummary, prtgModuleStateText } from '../core/prtg-scope-labels.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard, pollWhile } from '../core/async-guards.js';
-import { disclosure, statusNote } from '../core/elements.js';
+import { disclosure, fact, metaLine, statusNote } from '../core/elements.js';
 import { reveal } from '../core/motion.js';
 
-/* 色值於執行期讀樣式表語意 token（§8.2 原則 3：同一語意全站同色）——圖例色塊/狀態字
+/* 色值於執行期讀樣式表語意 token（§8.2 原則 3：同一語意全站同色）——狀態色塊/狀態字
    是 style 直塗、吃不到 CSS class，故以 cssVar 取值：success=--lf-success、
    backfilled=--lf-success-muted、warning=--lf-warning、failed=--lf-danger、
    stopped=--lf-severity-high、running=--lf-primary、stuck=--lf-cat-hardware、
    none=--lf-gray-200、local_disabled=--lf-gray-400。color 用 getter，每次取用才讀 token。
-   textToken（選填）：數字的文字色另取——淺灰色塊在圖例上分得出，當成白底上的文字卻看不見 */
+   textToken（選填）：數字的文字色另取——淺灰當色塊分得出，當成白底上的文字卻看不見 */
 function statusMeta(label, tokenName, textToken = null) {
     return {
         label,
@@ -138,13 +139,9 @@ function renderPrtgCell(outcome, fetched, failed, triggeredHosts, strategy, note
     const wrap = document.createElement('span');
     wrap.className = 'd-inline-flex align-items-center gap-1';
     wrap.appendChild(badge);
-    // 保守策略夜間不逐顆取數，sensor 數恆為 0——顯示「sensor 0」會被讀成「什麼都沒抓到」
-    if (strategy === 'conservative') {
-        const note = document.createElement('span');
-        note.textContent = '保守策略（數值由快照供應）';
-        wrap.appendChild(note);
-        return wrap;
-    }
+    // 保守策略夜間不逐顆取數，sensor 數恆為 0——顯示「sensor 0」會被讀成「什麼都沒抓到」；
+    // 清單只留狀態，原因在執行詳情「PRTG 逐日」旁的 ?
+    if (strategy === 'conservative') return wrap;
     let text = `sensor ${fetched ?? 0}`;
     if ((failed ?? 0) > 0) {
         text += `／失敗 ${failed}`;
@@ -211,7 +208,6 @@ async function load() {
     // 記住後端告知的最大天數供「全部」按鈕使用（不寫死）
     if (summaryPage.maxDays != null) summaryMaxDays = summaryPage.maxDays;
 
-    renderLegend();
     // 載入期間若使用者又換了總表頁（loadSummary 推進了序號），總表交給較新的那次，errors／list 照常渲染
     if (summaryGuard.isCurrent(summarySeq)) renderSummary(summaryPage);
     // 載入期間若使用者換了等級（loadErrors 推進了序號），異常彙總交給較新的那次
@@ -273,26 +269,6 @@ async function loadSummary() {
     if (!summaryGuard.isCurrent(seq)) return;
     if (summaryPage.maxDays != null) summaryMaxDays = summaryPage.maxDays;
     renderSummary(summaryPage);
-}
-
-function renderLegend() {
-    const legend = document.getElementById('run-legend');
-    legend.replaceChildren();
-
-    for (const [, meta] of Object.entries(STATUS_META)) {
-        const item = document.createElement('span');
-        item.className = 'd-flex align-items-center gap-1';
-
-        const swatch = document.createElement('span');
-        swatch.className = 'rounded d-inline-block lf-swatch lf-swatch--md';
-        swatch.style.setProperty('--lf-swatch', meta.color);
-
-        const label = document.createElement('span');
-        label.textContent = meta.label;
-
-        item.append(swatch, label);
-        legend.appendChild(item);
-    }
 }
 
 /**
@@ -398,7 +374,7 @@ function renderDayCounts(s) {
         ['成功', s.successCount, 'success'], ['已回補', s.backfilledCount, 'backfilled'], ['有警告', s.warningCount, 'warning'],
         ['失敗', s.failedCount, 'failed'], ['已停止', s.stoppedCount, 'stopped'], ['異常中斷', s.stuckCount, 'stuck'],
         ['執行中', s.runningCount, 'running'], ['未執行', s.notRunCount, 'none'], ['空資料待複查', s.recheckCount, 'recheck'],
-        ['本機停用', s.localDisabledCount, 'local_disabled']
+        ['本機分析已停用', s.localDisabledCount, 'local_disabled']
     ];
     for (const [label, count, status] of items) {
         if (!(count > 0)) continue;
@@ -480,43 +456,167 @@ function rerunCell(s) {
     return btn;
 }
 
-// 排序在後端（RunMonitorService.GetDayDetailPage），這裡只宣告可排序的鍵
+/* ── 單日主機明細：主機、狀態、處理進度 ─────────────────────────────── */
+
+/* 步驟的後端代碼 → [分類, 顯示字]。分類 problem＝需要注意（橘點）、wait＝系統自己會做（藍點）、
+   done＝做完或不需要做。「整天有沒有問題」以後端的 workflowOutcome 為準，這裡只決定哪一步標什麼。 */
+const LEG_TEXT = {
+    succeeded: ['done', '完成'], waiting: ['wait', '待補'], running: ['wait', '待補'], deferred: ['wait', '待補'],
+    overdue: ['wait', '待補'], disabled: ['done', '不適用'], degraded: ['problem', '部分失敗'], failed: ['problem', '失敗']
+};
+const PRTG_LEG_TEXT = {
+    ...LEG_TEXT, overdue: ['wait', '待補，已超過等待時間'], disabled: ['done', '未啟用'], 'not-required': ['done', '不適用']
+};
+const MAIL_LEG_TEXT = {
+    'smtp-accepted': ['done', '已寄出'], none: ['done', '不需通知'], pending: ['wait', '待寄'],
+    partial: ['problem', '部分寄出'], failed: ['problem', '寄送失敗']
+};
+const AI_STATE_KIND = { retry: 'wait', pending: 'wait', abandoned: 'problem', done: 'done', 'not-needed': 'done', none: 'done' };
+const UNKNOWN_STEP = ['problem', '未知'];
+// 要人檢查的恢復原因；其他（認不得的代碼）是系統排隊恢復。與後端 HasProblem 相同
+const RECOVERY_NEEDS_CHECK = ['recovery-payload-invalid', 'recovery-host-id-invalid', 'recovery-payload-over-limit'];
+
+const STATUS_HELP = '已回補：之後的執行補上了。異常中斷：跑到一半站台停了。空資料待複查：查回 0 筆，會再查一次。';
+const PROGRESS_HELP = '完成＝該做的步驟都跑完；資料有沒有收齊看「狀態」。';
+const statusHeader = () => headerWithHelp('狀態', STATUS_HELP, '狀態');
+
+// 排序在後端（RunMonitorService.GetDayDetailPage），這裡只宣告可排序的鍵。
+// 992px 以下（側欄還在，內容只剩四百多）只留主機欄，狀態與處理進度排在主機名下面
 const DAY_DETAIL_COLUMNS = [
-    { title: '主機', sortKey: 'hostName', truncate: true, render: h => h.hostName },
-    { title: '狀態', sortKey: 'status', render: h => statusBadgeCell(h.status, h.statusNote ?? (h.legacy ? '無階段資料（升級前紀錄）' : null)) },
+    { title: '主機', sortKey: 'hostName', className: 'lf-truncate-lg', render: h => dayHostCell(h) },
+    { title: '狀態', sortKey: 'status', className: 'd-none d-lg-table-cell', renderHeader: statusHeader, render: h => dayStatusCell(h) },
     {
-        title: '整體工作流', sortKey: 'workflowComplete',
-        render: h => workflowSummaryCell(h)
-    },
-    {
-        title: '分析天數', className: 'text-end', sortKey: 'daysAnalyzed', sortDefaultDir: 'desc',
-        render: h => h.runId != null ? String(h.daysAnalyzed) : ''
-    },
-    {
-        title: '警告 / 錯誤', className: 'text-end', sortKey: 'errorCount', sortDefaultDir: 'desc',
-        render: h => h.runId != null ? `${h.warnCount} / ${h.errorCount}` : ''
-    },
-    { title: '', className: 'text-end', render: h => h.runId != null ? viewRunButton(h.runId) : '' }
+        title: '處理進度', sortKey: 'workflowComplete', className: 'd-none d-lg-table-cell',
+        renderHeader: () => headerWithHelp('處理進度', PROGRESS_HELP, '處理進度'),
+        render: h => progressCell(h)
+    }
 ];
 
-function workflowSummaryCell(host) {
-    if (host.decisionVersion == null) return '尚未重建';
-    const labels = {
-        succeeded: '完成', failed: '失敗', disabled: '停用', degraded: '降級', waiting: '待補',
-        running: '進行中', deferred: '延後', overdue: '逾期', none: '不需通知', delivered: '已送交 SMTP', 'smtp-accepted': '已送交 SMTP',
-        partial: '部分失敗', pending: '待送達', ready: '已就緒', insufficient: '證據不足',
-        'not-required': '不適用', 'recovery-waiting': '原始資料待修復'
+/** 原因只寫後端給的 statusNote，放在狀態下面（觸控與鍵盤也看得到） */
+function statusNoteLine(host) {
+    if (!host.statusNote) return null;
+    const line = document.createElement('div');
+    line.className = 'lf-text-meta';
+    line.textContent = host.statusNote;
+    return line;
+}
+
+function dayStatusCell(host) {
+    const badge = statusBadgeCell(host.status);
+    const note = statusNoteLine(host);
+    if (!note) return badge;
+    const wrap = document.createElement('div');
+    wrap.append(badge, note);
+    return wrap;
+}
+
+function dayHostCell(host) {
+    const cell = document.createElement('span');
+    const name = document.createElement('span');
+    name.title = host.hostName;
+    name.textContent = host.hostName;
+
+    const narrow = document.createElement('div');
+    narrow.className = 'd-lg-none mt-1';
+    const status = document.createElement('div');
+    status.appendChild(fact('狀態', statusBadgeCell(host.status)));
+    const note = statusNoteLine(host);
+    if (note) status.appendChild(note);
+    const progress = document.createElement('div');
+    progress.appendChild(fact('進度', progressCell(host)));
+    narrow.append(status, progress);
+
+    cell.append(name, narrow);
+    return cell;
+}
+
+/** 五個步驟各自的分類與顯示字；detail 是展開區才寫的較完整說法 */
+function progressSteps(host) {
+    const step = (name, table, code) => {
+        const [kind, text] = Object.hasOwn(table, code) ? table[code] : UNKNOWN_STEP;
+        return { name, kind, text };
     };
-    const part = (name, value) => `${name} ${labels[value] ?? value ?? '未知'}`;
-    const overall = host.workflowOutcome === 'failed' ? '主流程失敗' :
-        host.workflowOutcome === 'partial' ? '已完成但部分降級／失敗' :
-        host.workflowOutcome === 'complete' ? '整體已完成' : '仍有待補';
-    return [overall,
-        part('NetIQ', host.parentWorkflowState), part('PRTG', host.prtgWorkflowState),
-        part('PRTG就緒度', host.prtgReadinessState),
-        host.workflowRecoveryState ? `資料恢復 ${labels[host.workflowRecoveryState] ?? host.workflowRecoveryState}${host.workflowRecoveryReason ? ` (${host.workflowRecoveryReason})` : ''}` : null,
-        part('AI', host.aiWorkflowState), part('案件', host.caseWorkflowState), part('郵件', host.mailWorkflowState)
-    ].filter(Boolean).join(' · ');
+    const ai = aiStateText(host.aiState, host.aiDegradedAttempts);
+    const aiStep = {
+        name: 'AI 摘要',
+        kind: ai ? AI_STATE_KIND[host.aiState] : UNKNOWN_STEP[0],
+        text: ai ? ai.short : UNKNOWN_STEP[1],
+        detail: host.aiState === 'pending' && host.aiWorkflowState === 'failed' ? '待補（上次沒有成功）' : null
+    };
+    return [
+        step(host.isLocal ? '本機分析' : 'NetIQ 分析', LEG_TEXT, host.parentWorkflowState),
+        step('PRTG', PRTG_LEG_TEXT, host.prtgWorkflowState),
+        aiStep,
+        step('案件', LEG_TEXT, host.caseWorkflowState),
+        step('郵件', MAIL_LEG_TEXT, host.mailWorkflowState)
+    ];
+}
+
+/** 不屬於任何一步的事項：資料等待恢復、整天需注意但看不出是哪一步；fact 是展開區的「標籤 值」 */
+function progressExtras(host, steps) {
+    const extras = [];
+    if (host.workflowRecoveryState === 'waiting') {
+        const reason = recoveryReasonText(host.workflowRecoveryReason);
+        const suffix = reason ? `（${reason}）` : '';
+        extras.push(RECOVERY_NEEDS_CHECK.includes(host.workflowRecoveryReason)
+            ? { kind: 'problem', text: '資料需檢查', fact: ['資料', `需檢查${suffix}`] }
+            : { kind: 'wait', text: '資料排隊恢復中', fact: ['資料', `排隊恢復中${suffix}`] });
+    }
+    const flagged = host.workflowOutcome === 'partial' || host.workflowOutcome === 'failed';
+    if (flagged && ![...steps, ...extras].some(item => item.kind === 'problem')) {
+        extras.push({ kind: 'problem', text: '需注意', fact: ['需注意', '案件或郵件的紀錄不完整'] });
+    }
+    return extras;
+}
+
+/** 「處理進度」格：都做完寫一個詞；否則只列有問題的（在前）與還沒做完的 */
+function progressCell(host) {
+    if (host.decisionVersion == null) return '—';
+    const steps = progressSteps(host);
+    const items = [
+        ...steps.filter(s => s.kind !== 'done').map(s => ({ kind: s.kind, text: `${s.name} ${s.text}` })),
+        ...progressExtras(host, steps)
+    ];
+    if (items.length === 0) {
+        // 整天還沒做完而各步驟看不出是哪一步時，不能寫「完成」
+        if (host.workflowOutcome !== 'complete') items.push({ kind: 'wait', text: '待補' });
+        else return host.aiState === 'none' ? '完成（沒有 AI 摘要）' : '完成';
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'd-inline-flex flex-column';
+    for (const item of [...items.filter(i => i.kind === 'problem'), ...items.filter(i => i.kind !== 'problem')]) {
+        const line = document.createElement('div');
+        line.className = 'd-flex align-items-center gap-2';
+        const swatch = document.createElement('span');
+        swatch.className = 'rounded d-inline-block flex-shrink-0 lf-swatch lf-swatch--sm';
+        swatch.style.setProperty('--lf-swatch', item.kind === 'problem' ? 'var(--lf-warning)' : 'var(--lf-info)');
+        const text = document.createElement('span');
+        text.textContent = item.text;
+        line.append(swatch, text);
+        wrap.appendChild(line);
+    }
+    return wrap;
+}
+
+/** 展開區：每一步的狀態詞、檢視執行、說明書連結。沒有進度紀錄也沒有執行可檢視時不能展開 */
+function progressDetail(host) {
+    if (host.decisionVersion == null && host.runId == null) return null;
+    const items = [];
+    if (host.decisionVersion != null) {
+        const steps = progressSteps(host);
+        items.push(...steps.map(s => fact(s.name, s.detail ?? s.text)));
+        items.push(...progressExtras(host, steps).map(e => fact(...e.fact)));
+    }
+    if (host.legacy) items.push('無階段資料（升級前紀錄）');
+    if (host.runId != null) items.push(viewRunButton(host.runId));
+    // 另開分頁：同一頁開的話，展開的日期、篩選與頁碼都會不見
+    const help = document.createElement('a');
+    help.href = appUrl('/help/manual') + '#scheduler/主機表的狀態與處理進度怎麼看';
+    help.target = '_blank';
+    help.rel = 'noopener';
+    help.textContent = '這些狀態與步驟是什麼？';
+    items.push(help);
+    return metaLine(items);
 }
 
 /**
@@ -574,6 +674,7 @@ async function renderDayDetailInto(cell, date) {
         renderTable(listEl, {
             columns: DAY_DETAIL_COLUMNS,
             rows: result.items,
+            rowDetail: progressDetail,
             sort: state.sort,
             onSort: (key, dir) => { state.sort = { key, dir }; state.page = 1; loadDayPage(); },
             empty: state.status
@@ -716,14 +817,26 @@ const RUN_LIST_COLUMNS = [
     { title: '主機', sortKey: 'hostName', sortValue: r => r.hostName, truncate: true, render: r => r.hostName },
     // 作業類型（批次D）：取數分析與 AI 分析的執行同列在這張表，一眼分得出來
     { title: '作業', sortKey: 'jobTypeText', sortValue: r => r.jobTypeText, render: r => r.jobTypeText },
-    { title: '狀態', sortKey: 'status', sortValue: r => r.status, render: r => statusBadgeCell(r.status) },
+    {
+        title: '狀態', sortKey: 'status', sortValue: r => r.status, renderHeader: statusHeader,
+        render: r => {
+            const badge = statusBadgeCell(r.status);
+            if (!r.resumeSummary) return badge;
+            const wrap = document.createElement('div');
+            const pending = document.createElement('div');
+            pending.className = 'lf-text-meta';
+            pending.textContent = `仍待補：${r.resumeSummary}`;
+            wrap.append(badge, pending);
+            return wrap;
+        }
+    },
     { title: '開始時間', sortKey: 'startedAt', sortDefaultDir: 'desc', sortValue: r => r.startedAt, render: r => formatDateTime(r.startedAt) },
     {
         title: '耗時', className: 'text-end', sortKey: 'durationSeconds', sortDefaultDir: 'desc',
         sortValue: r => r.durationSeconds ?? -1,
         render: r => r.interrupted ? '—（異常中斷）' : (r.durationSeconds != null ? formatDuration(r.durationSeconds) : '進行中')
     },
-    { title: '觸發來源', sortKey: 'triggerText', sortValue: r => r.triggerText, render: r => r.resumeSummary ? `${runTriggerText(r)}　仍待補：${r.resumeSummary}` : runTriggerText(r) },
+    { title: '觸發來源', sortKey: 'triggerText', sortValue: r => r.triggerText, render: r => runTriggerText(r) },
     { title: '分析天數', className: 'text-end', sortKey: 'daysAnalyzed', sortDefaultDir: 'desc', sortValue: r => r.daysAnalyzed, render: r => String(r.daysAnalyzed) },
     {
         title: '本機', className: 'text-end', sortKey: 'localDaysAnalyzed', sortDefaultDir: 'desc',
@@ -873,11 +986,14 @@ async function showDetail(runId, retryBody = null) {
         const prtgTitle = document.createElement('div');
         prtgTitle.className = 'lf-text-label d-block mb-2';
         prtgTitle.textContent = 'PRTG 逐日';
+        // 觸發主機／目標 sensor／失敗 sensor 只屬於激進策略的夜間逐顆取數；保守策略下顯示「—」並在 ? 說明
+        const conservative = detail.prtgStrategy === 'conservative';
+        if (conservative) {
+            prtgTitle.appendChild(helpIcon('保守策略：夜間不逐顆查詢數值（數值由快照供應），觸發主機、目標 sensor、失敗 sensor 不適用。', 'PRTG 逐日'));
+        }
         const prtgEl = document.createElement('div');
         prtgEl.className = 'mb-3';
         body.append(prtgTitle, prtgEl);
-        // 觸發主機／目標 sensor／失敗 sensor 只屬於激進策略的夜間逐顆取數；保守策略下顯示「—」並說明
-        const conservative = detail.prtgStrategy === 'conservative';
         const triggerCount = value => (conservative ? '—' : formatNumber(value));
         renderTable(prtgEl, {
             columns: [
@@ -893,12 +1009,6 @@ async function showDetail(runId, retryBody = null) {
             ],
             rows: detail.prtgDays
         });
-        if (conservative) {
-            const hint = document.createElement('div');
-            hint.className = 'lf-text-meta mt-1';
-            hint.textContent = '保守策略：夜間不逐顆查詢數值（數值由快照供應），觸發主機、目標 sensor、失敗 sensor 不適用。';
-            prtgEl.appendChild(hint);
-        }
     }
 
     // 等級過濾（原本在 cshtml 的 log-level-filter，改建在 modal 內）
@@ -1616,7 +1726,7 @@ function applyScheduleStatus(status) {
 
 /**
  * 「背景補跑窗口」那一列的唯一出口（設定載入與狀態輪詢共用）。四種狀態各一句：
- * AI 未設定；還不知道（—）；沒有設定任何窗口（說明不會自動執行並連到窗口設定）；有窗口（下一次時間，在窗口內時為「窗口內，隨時可跑」）。
+ * AI 未設定；還不知道（—）；沒有設定任何窗口（寫「未設定」並連到窗口設定，後果與做法由閒置原因那一列說）；有窗口（下一次時間，在窗口內時為「窗口內，隨時可跑」）。
  * 後端在「窗口內」與「沒有任何窗口」兩種情況都把下一次時間回成 null，所以要看 windowConfigured 才分得出來；
  * windowConfigured 沒帶（舊回應）時照「有窗口」處理，不誤報沒設定。
  */
@@ -1628,13 +1738,13 @@ function renderAiWindowState(el, available, nextTriggerTime, windowConfigured) {
         el.textContent = '—';   // 還不知道 AI 設定狀態，不落到最樂觀的那句
     } else if (windowConfigured === false) {
         if (canMaintainSchedule) {
-            el.append('未設定窗口，AI 不會自動執行　');
+            el.append('未設定　');
             const link = document.createElement('a');
             link.href = `${appUrl('/runs')}#settings`;   // bindTabs 只認頁籤名；窗口設定在「設定」頁籤
             link.textContent = '前往設定窗口';
             el.append(link);
         } else {
-            el.textContent = '未設定窗口，AI 不會自動執行；請管理員設定背景補跑窗口';
+            el.textContent = '未設定';
         }
     } else if (nextTriggerTime) {
         el.textContent = formatDateTime(nextTriggerTime);
@@ -1650,9 +1760,9 @@ const AI_IDLE_REASON_TEXT = {
     'disabled': 'AI 服務未設定，待補不會被處理；請到「設定 > AI 服務」完成設定。',
     'backfill-pending': '站台啟動後正在校正既有分析資料，完成前 AI 分析不會開始；稍後重新整理即可。',
     'outside-window': '目前不在 AI 執行窗口內，待補會等到下一個窗口才處理。',
-    'no-window': '未設定窗口，AI 不會自動執行；請到「AI 分析」設定背景補跑窗口，或按「立即補跑」。',
+    'no-window': '未設定窗口，AI 不會自動執行；請到「AI 分析」設定背景補跑窗口，或按「立即補跑 AI」。',
     'waiting-fetch': '取數執行中，最近兩天的待補要等當日 PRTG 訊號算完才會判讀。',
-    'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑」）'
+    'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑 AI」）'
 };
 
 /** 沒有維護權限的人看不到設定與「立即補跑」：同一原因改請管理員處理 */
@@ -2104,8 +2214,12 @@ function renderLastRunOutcome(messageEl, status, operation = '主程序') {
 
     const when = formatDateTime(endedAt);
     if (status.lastRunSuccess === true) {
-        const trigger = status.lastRunTriggerText ? `（${status.lastRunTriggerText}，${when}）` : `（${when}）`;
-        messageEl.textContent = `上次${operation}：正常結束${trigger}；各來源與待補工作請看執行總表。`;
+        const trigger = status.lastRunTriggerText ? `${status.lastRunTriggerText}，` : '';
+        const text = `上次${operation}：正常結束（${trigger}${when}）`;
+        // 輪詢每幾秒重畫一次：同一句已經在畫面上就不換掉，開著的 ? 才不會被收走
+        if (!(messageEl.querySelector('.lf-help') && messageEl.textContent === text)) {
+            messageEl.replaceChildren(text, helpIcon('正常結束不代表 PRTG 與 AI 待補都做完', '正常結束'));
+        }
         setMessageTone(messageEl, false);
     } else if (status.lastRunSuccess == null) {
         messageEl.textContent = `上次${operation}：結果未知（${when}）；請看執行總表核對。`;
@@ -2237,7 +2351,7 @@ const RERUN_MODE_CONFIG = {
         rebuilds: '所有選定日的分析結果',
         keeps: '處理結論；問題不再出現時原紀錄可能失去對應',
         variant: 'danger',
-        consequence: '已處理完成的日子也會被刪除重建：這些日子的既有分析結果（含 AI 判讀與深度分析）會被刪除，並以目前的規則重新產生。處理結論本身不會被刪除，同一個問題會自動接回；若新規則不再產生該問題，舊的處理紀錄會成為孤兒紀錄保留在歷史中。'
+        consequence: '已處理完成的日子也會被刪除重建：這些日子的既有分析結果（含 AI 判讀與深度分析）會被刪除，並以目前的規則重新產生。處理結論本身不會被刪除，同一個問題會自動接回；若新規則不再產生該問題，舊的處理紀錄會留在歷史中，不再接到問題。'
     }
 };
 

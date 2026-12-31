@@ -528,7 +528,7 @@ function categoryCell(row) {
     if (row.isPrivilegedTarget) {
         const privBadge = document.createElement('span');
         privBadge.className = 'lf-badge lf-badge--danger';
-        privBadge.textContent = '高風險';
+        privBadge.textContent = '加入特權群組';
         wrap.appendChild(privBadge);
     }
 
@@ -898,7 +898,7 @@ function detailView(change) {
         actions.className = 'd-flex gap-2';
 
         const authorized = button('確認為授權操作', { variant: 'outline-primary', opens: 'dialog', onClick: () => openConfirm(change, 'authorized') });
-        const suspicious = button('標記可疑', { variant: 'outline-danger', opens: 'dialog', onClick: () => openConfirm(change, 'suspicious') });
+        const suspicious = button('標記為可疑', { variant: 'outline-danger', opens: 'dialog', onClick: () => openConfirm(change, 'suspicious') });
 
         nameForChange(authorized, change);
         nameForChange(suspicious, change);
@@ -1037,7 +1037,7 @@ function openConfirm(change, targetStatus) {
     pendingConfirm = { change, targetStatus };
 
     document.getElementById('confirm-modal-title').textContent =
-        targetStatus === 'authorized' ? '確認為授權操作' : '標記可疑';
+        targetStatus === 'authorized' ? '確認為授權操作' : '標記為可疑';
 
     const detail = document.getElementById('confirm-detail');
     detail.replaceChildren();
@@ -1060,7 +1060,7 @@ function openConfirm(change, targetStatus) {
     const submit = document.getElementById('confirm-submit');
     submit.classList.toggle('btn-danger', targetStatus !== 'authorized');
     submit.classList.toggle('btn-primary', targetStatus === 'authorized');
-    submit.textContent = targetStatus === 'authorized' ? '確認為授權操作' : '標記可疑';
+    submit.textContent = targetStatus === 'authorized' ? '確認為授權操作' : '標記為可疑';
 
     modal.show();
 }
@@ -1178,7 +1178,7 @@ function openBatchConfirmModal(targetStatus) {
     const submitBtn = document.getElementById('batch-confirm-submit');
     submitBtn.classList.toggle('btn-danger', isSuspicious);
     submitBtn.classList.toggle('btn-primary', !isSuspicious);
-    submitBtn.textContent = isSuspicious ? '標記可疑' : '確認為授權操作';
+    submitBtn.textContent = isSuspicious ? '標記為可疑' : '確認為授權操作';
 
     batchConfirmModal.show();
 }

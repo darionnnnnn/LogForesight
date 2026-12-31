@@ -236,7 +236,7 @@ async function loadLogs() {
                 title: '結果',
                 render: l => `新增 ${l.addedCount}、更新 ${l.updatedCount}` +
                              (l.removedCount > 0 ? `、移除 ${l.removedCount}` : '') +
-                             (l.revivedCount > 0 ? `、復活 ${l.revivedCount}` : '') +
+                             (l.revivedCount > 0 ? `、來源移除後重新啟用 ${l.revivedCount}` : '') +
                              (l.createdGroups?.length ? `（新建群組：${l.createdGroups.join('、')}）` : '')
             }
         ],

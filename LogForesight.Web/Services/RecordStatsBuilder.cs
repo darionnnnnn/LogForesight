@@ -48,7 +48,7 @@ public static class RecordStatsBuilder
     /// 兩邊切分方式不同，留給呼叫端自行決定。
     /// </summary>
     public static List<DashboardHostDto> BuildHostRanking(
-        List<DailyAnalysisRecord> records, IReadOnlyDictionary<string, WebHost> hostsByName)
+        List<DailyAnalysisRecord> records, IReadOnlyDictionary<string, WebHost> hostsByName, IssueExclusion exclusion)
     {
         return records
             .GroupBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
@@ -61,9 +61,9 @@ public static class RecordStatsBuilder
                 MediumRiskDays = group.Count(r => r.RiskLevel == RiskLevels.Medium),
                 CorrelationDays = group.Count(r => r.CorrelationAlerts.Count > 0),
                 LatestRiskLevel = group.OrderByDescending(r => r.Date).First().RiskLevel,
-                LatestHeadline = HeadlineOf(group.OrderByDescending(r => r.Date).First()),
-                LatestAiPending = group.OrderByDescending(r => r.Date).First().AiPending,
-                LatestAiDegradedAttempts = group.OrderByDescending(r => r.Date).First().AiDegradedAttempts
+                LatestHeadline = HeadlineOf(group.OrderByDescending(r => r.Date).First(), exclusion),
+                LatestAiDegradedAttempts = group.OrderByDescending(r => r.Date).First().AiDegradedAttempts,
+                AiState = LogForesight.Core.Service.HostDayAiStatus.Of(group.OrderByDescending(r => r.Date).First())
             })
             .Where(h => h.HighRiskDays > 0 || h.MediumRiskDays > 0)
             .OrderByDescending(h => h.HighRiskDays)
@@ -72,9 +72,9 @@ public static class RecordStatsBuilder
             .ToList();
     }
 
-    /// <summary>沒有 AI 摘要時改顯示當日最重的問題（全站同一個出口：<see cref="LogForesight.Core.Service.NoAiSummary"/>）</summary>
-    internal static string HeadlineOf(LogForesight.Core.Models.DailyAnalysisRecord r) =>
-        LogForesight.Core.Service.NoAiSummary.ResolveHeadline(r.Headline, r.TopIssues, r.HasCoverageGap);
+    /// <summary>顯示用標題（全站同一個出口：<see cref="LogForesight.Core.Service.NoAiSummary"/>）</summary>
+    internal static string HeadlineOf(LogForesight.Core.Models.DailyAnalysisRecord r, IssueExclusion exclusion) =>
+        LogForesight.Core.Service.NoAiSummary.DisplayHeadline(r, r.TopIssues, exclusion);
 
     /// <summary>顯示名空白視為沒有（null），畫面不必再判斷空字串</summary>
     private static string? NormalizeDisplayName(string? name) => string.IsNullOrWhiteSpace(name) ? null : name;
@@ -94,8 +94,8 @@ public static class RecordStatsBuilder
                 CorrelationDays = h.CorrelationDays,
                 LatestRiskLevel = h.LatestRiskLevel,
                 LatestHeadline = h.LatestHeadline,
-                LatestAiPending = h.LatestAiPending,
-                LatestAiDegradedAttempts = h.LatestAiDegradedAttempts
+                LatestAiDegradedAttempts = h.LatestAiDegradedAttempts,
+                AiState = h.LatestAiState
             })
             .OrderByDescending(h => h.HighRiskDays)
             .ThenByDescending(h => h.CorrelationDays)

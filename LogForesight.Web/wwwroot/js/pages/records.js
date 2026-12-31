@@ -26,13 +26,15 @@ import { HIDE_GUIDE_COLUMNS, HIDE_GUIDE_ROWS, HIDE_GUIDE_LEAD } from '../core/hi
 import { statusesWhere, statusMeta } from '../core/handling-statuses.js';
 import {
     riskBadge, handlingBadge, statusBadge, severityBadge, CATEGORY_ORDER, categoryName, severityName, formatNumber,
-    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiDegradedBadge, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
+    formatUserName, toLocalDateString, analysisAnchorLocal, aiStateOf, aiStateBadge, hasNoAiSummary, latestStatusCell, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell
 } from '../core/format.js';
 import { renderAiText, aiPlainText } from '../core/markdown-lite.js';
 import { openIssueStatusReplyModal } from './issue-status-reply.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
+import { hostLabel } from '../core/host-quick-search.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { fadeIn, reveal, watchChanges, swap } from '../core/motion.js';
 import { registerAiPage } from '../core/ai-assistant.js';
@@ -66,7 +68,7 @@ let currentUser = null;
 
 // 主機篩選（§5.4 D-4）：兩千台規模下不能把全部主機灌進一個 <select>，
 // 改成搜尋式 autocomplete＋已選主機顯示為可移除 chip。key 用字串，與 URL/DOM dataset 一致
-const selectedHosts = new Map();   // hostId(string) → hostName
+const selectedHosts = new Map();   // hostId(string) → 條件標籤文字（hostLabel，與建議清單同一個寫法）
 let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
 let refreshMoreFilters;
@@ -81,17 +83,33 @@ async function init() {
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
     // 條件的選項到齊才開放由對話帶入
     aiPage = registerAiPage({ getQuery: () => location.search, applyQuery, askPage: true, experimental: true, getBlocked: askBlocked });
+    // 先掛主機欄：首次查詢要等回應，這段期間打的字也要有清單與清錯誤
+    setupHostAutocomplete();
     await search();
     initAiSummary();
-    setupHostAutocomplete();
 }
 
 /** 只有「依問題」有全部結果的總數；其他檢視只交得出目前這一頁，AI 會把「這頁沒有」說成「沒有」 */
 function askBlocked() {
-    return currentView === 'issue' ? null : {
-        message: '這個檢視只看得到目前這一頁的資料。切到「依問題」，AI 才有全部結果的統計可以回答。',
-        actionText: '切到「依問題」',
-        onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
+    if (currentView !== 'issue') {
+        return {
+            message: '這個檢視只看得到目前這一頁的資料。切到「依問題」，AI 才有全部結果的統計可以回答。',
+            actionText: '切到「依問題」',
+            onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
+        };
+    }
+    if (!blockedQuery) return null;
+    const onHost = blockedQuery === HOST_BLOCKED;
+    return {
+        message: `${blockedQuery.title}。${blockedQuery.hint}`,
+        actionText: onHost ? '到主機欄' : '到日期欄',
+        // 先收起面板：窄螢幕才看得到欄位，焦點也不會被面板拿回去
+        onAction: () => {
+            aiPage.close();
+            const field = document.getElementById(onHost ? 'filter-host-search' : 'filter-to');
+            // 這次 click 接著會冒泡到 document 把主機清單收起：聚焦延到下一個工作，清單才開得起來
+            setTimeout(() => field.focus());
+        }
     };
 }
 
@@ -142,6 +160,9 @@ async function initAiSummary() {
     document.getElementById('btn-ai-summary').addEventListener('click', runAiSummary);
 }
 
+// 歸納的序號：清單重查、清空或離開明細後，晚到的歸納作廢
+const aiSummaryGuard = createSeqGuard();
+
 // 失敗提示放在摘要區內最後一列；下一次成功或篩選變更（search() 清空摘要區）時一併清掉
 function showAiSummaryNotice(area, text) {
     area.querySelector?.('[data-role="ai-summary-notice"]')?.remove();
@@ -154,12 +175,23 @@ function showAiSummaryNotice(area, text) {
 
 async function runAiSummary() {
     if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) return;
+    // 歸納用的是網址上的條件；主機欄還有沒選定的字時，網址不含它
+    const hostInput = document.getElementById('filter-host-search');
+    if (hostInput.value.trim()) {
+        if (hostInput.getAttribute('aria-invalid') !== 'true') setFieldError(hostInput, HOST_UNSELECTED_MESSAGE);
+        return;
+    }
     const area = document.getElementById('ai-summary');
+    if (blockedQuery) {
+        showAiSummaryNotice(area, `${blockedQuery.title}。${blockedQuery.hint}`);
+        return;
+    }
     const button = document.getElementById('btn-ai-summary');
     const restore = withBusy(button, '歸納中');
-    // 點擊當下的查詢字串：等回應期間使用者改了篩選，這份歸納就是別組條件的，回來時直接丟棄
+    // 等回應期間條件變了（含被擋下而網址沒變），這份歸納就是別組條件的，回來時直接丟棄
     const queryAtClick = location.search;
-    const isStale = () => location.search !== queryAtClick;
+    const seq = aiSummaryGuard.next();
+    const isStale = () => !aiSummaryGuard.isCurrent(seq) || location.search !== queryAtClick;
     try {
         const params = new URLSearchParams(queryAtClick);
         // 先彙總整批結果再等 AI，可能超過一般查詢的逾時
@@ -194,7 +226,10 @@ async function runAiSummary() {
 function updateAiSummaryButton() {
     // 只有明細視角支援歸納（彙總視角沒有逐筆問題可聚類）
     document.getElementById('btn-ai-summary').classList.toggle('d-none', !aiAvailable || currentView !== 'detail');
-    if (currentView !== 'detail') document.getElementById('ai-summary').replaceChildren();
+    if (currentView !== 'detail') {
+        aiSummaryGuard.next();
+        document.getElementById('ai-summary').replaceChildren();
+    }
 }
 
 /**
@@ -212,7 +247,7 @@ async function resolveSelectedHostsFromUrl() {
             const { items } = await api.get(`/api/hosts?ids=${encodeURIComponent(ids.join(','))}`, { silent: true });
             for (const host of items) {
                 const id = String(host.hostId);
-                if (selectedHosts.has(id)) selectedHosts.set(id, host.hostName);   // 等的期間可能已換成別的主機
+                if (selectedHosts.has(id)) selectedHosts.set(id, hostLabel(host));   // 等的期間可能已換成別的主機
             }
         } catch { /* 留著編號 */ }
     }
@@ -225,7 +260,8 @@ function renderHostChips() {
 
     for (const [id, name] of selectedHosts) {
         const chip = document.createElement('span');
-        chip.className = 'lf-badge lf-badge--primary d-inline-flex align-items-center gap-1';
+        // 名稱加顯示名稱長度不定，窄螢幕要能換行
+        chip.className = 'lf-badge lf-badge--wrap lf-badge--primary d-inline-flex align-items-center gap-1';
 
         const text = document.createElement('span');
         text.textContent = name;
@@ -247,74 +283,202 @@ function renderHostChips() {
     }
 }
 
-/** 搜尋式主機 autocomplete：輸入 2 字元後查伺服器（防抖 250ms），點建議項加入 chip */
+let hostSuggestTimer = null;
+const hostSuggestGuard = createSeqGuard();
+
+/** 搜尋式主機 autocomplete：欄位有 2 字元以上時查伺服器（打字、點欄位或焦點回到欄位；防抖 250ms），點建議項加入 chip */
 function setupHostAutocomplete() {
     const input = document.getElementById('filter-host-search');
-    const suggestions = document.getElementById('filter-host-suggestions');
-    let debounceTimer = null;
+
+    // 打字、聚焦、點擊共用同一個防抖計時器：一次點擊同時觸發 focus 與 click，只送一個請求
+    const scheduleSuggestions = () => {
+        clearTimeout(hostSuggestTimer);
+        const value = input.value.trim();
+        if (value.length < 2) return false;
+        hostSuggestTimer = setTimeout(() => loadHostSuggestions(value), 250);
+        return true;
+    };
 
     input.addEventListener('input', () => {
-        clearTimeout(debounceTimer);
-        const value = input.value.trim();
-        if (value.length < 2) {
-            hideHostSuggestions();
-            return;
-        }
-        debounceTimer = setTimeout(() => loadHostSuggestions(value), 250);
+        clearFieldError(input);
+        if (!scheduleSuggestions()) hideHostSuggestions();
     });
+    // 回到欄位時清單要在（紅字叫人從清單選）；紅字不清掉
+    input.addEventListener('focus', scheduleSuggestions);
+    input.addEventListener('click', scheduleSuggestions);
+    // 人已經離開就不再打開清單（會蓋住後面的欄位）；已打開的留著，按清單項目時焦點會先離開主機欄
+    input.addEventListener('blur', cancelHostSuggestions);
 
     document.addEventListener('click', event => {
         if (!event.target.closest('#filter-host-search, #filter-host-suggestions')) hideHostSuggestions();
     });
+}
 
-    async function loadHostSuggestions(query) {
-        let result;
-        try {
-            result = await api.get(`/api/hosts?query=${encodeURIComponent(query)}`, { silent: true });
-        } catch {
-            return;
-        }
+/** 全文查不到而文字含「（」時，再用「（」之前的字查一次：站台顯示的「名稱（顯示名稱）」整串不是任何一個欄位 */
+async function fetchHosts(query) {
+    const get = text => api.get(`/api/hosts?query=${encodeURIComponent(text)}`, { silent: true });
+    const result = await get(query);
+    const head = query.split('（')[0].trim();
+    // head 是空字串時不查：伺服器會回全部主機
+    if (result.items.length > 0 || head === '' || head === query) return result;
+    return get(head);
+}
 
-        const candidates = result.items.filter(h => !selectedHosts.has(String(h.hostId)));
-        suggestions.replaceChildren();
-
-        if (candidates.length === 0) {
-            suggestions.classList.remove('show');
-            return;
-        }
-
-        for (const host of candidates) {
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'dropdown-item small';
-            item.textContent = host.hostName;
-            item.addEventListener('click', () => {
-                selectedHosts.set(String(host.hostId), host.hostName);
-                renderHostChips();
-                hideHostSuggestions();
-                input.value = '';
-                currentPage = 1;
-                search();
-            });
-            suggestions.appendChild(item);
-        }
-
-        // 截斷要說出來（體檢 X4）：2000 台環境輸入常見前綴可能有數百台符合，
-        // 只出現 20 筆而不說明，使用者會合理地認為「就只有這 20 台」
-        if (result.truncated) {
-            const note = document.createElement('div');
-            note.className = 'dropdown-item-text lf-text-meta border-top';
-            note.textContent = `顯示前 ${result.items.length} 筆，共 ${result.total} 筆符合，請再輸入以縮小範圍`;
-            suggestions.appendChild(note);
-        }
-
-        suggestions.classList.add('show');
+async function loadHostSuggestions(query) {
+    const seq = hostSuggestGuard.next();
+    let result;
+    try {
+        result = await fetchHosts(query);
+    } catch {
+        return;
     }
+    // 清單已收起（選了主機、點到別處）：晚到的回應不再打開它
+    if (hostSuggestGuard.isCurrent(seq)) showHostSuggestions(result);
+}
 
-    function hideHostSuggestions() {
-        suggestions.replaceChildren();
+function showHostSuggestions(result) {
+    const suggestions = document.getElementById('filter-host-suggestions');
+    const candidates = result.items.filter(h => !selectedHosts.has(String(h.hostId)));
+    suggestions.replaceChildren();
+
+    if (candidates.length === 0) {
         suggestions.classList.remove('show');
+        return;
     }
+
+    for (const host of candidates) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'dropdown-item small';
+        item.textContent = hostLabel(host);
+        item.addEventListener('click', () => {
+            selectHost(host);
+            currentPage = 1;
+            search();
+        });
+        suggestions.appendChild(item);
+    }
+
+    // 截斷要說出來（體檢 X4）：2000 台環境輸入常見前綴可能有數百台符合，
+    // 只出現 20 筆而不說明，使用者會合理地認為「就只有這 20 台」
+    if (result.truncated) {
+        const note = document.createElement('div');
+        note.className = 'dropdown-item-text lf-text-meta border-top';
+        note.textContent = `顯示前 ${result.items.length} 筆，共 ${result.total} 筆符合，請再輸入以縮小範圍`;
+        suggestions.appendChild(note);
+    }
+
+    suggestions.classList.add('show');
+}
+
+/** 取消還沒顯示的建議清單：等待中的查詢不送，已送出的回應丟掉 */
+function cancelHostSuggestions() {
+    clearTimeout(hostSuggestTimer);
+    hostSuggestGuard.next();
+}
+
+function hideHostSuggestions() {
+    cancelHostSuggestions();
+    const suggestions = document.getElementById('filter-host-suggestions');
+    suggestions.replaceChildren();
+    suggestions.classList.remove('show');
+}
+
+/** 把主機加進條件，主機欄清空 */
+function selectHost(host) {
+    selectedHosts.set(String(host.hostId), hostLabel(host));
+    renderHostChips();
+    hideHostSuggestions();
+    const input = document.getElementById('filter-host-search');
+    input.value = '';
+    clearFieldError(input);
+}
+
+const HOST_UNSELECTED_MESSAGE = '主機還沒選定，請從清單選，或清空主機欄';
+const HOST_NO_SUCH_IP_MESSAGE = '沒有這個 IP 的主機，請從清單選，或清空主機欄';
+const HOST_NO_EXACT_MESSAGE = '沒有完全相符的主機，請從清單選，或清空主機欄';
+
+/** 主機欄的字沒有選定而沒有送出查詢時，清單區顯示的說明 */
+const HOST_BLOCKED = { title: '主機還沒選定', hint: '請從清單選主機，或清空主機欄後再查詢。' };
+
+/** 完整的 IP：四段十進位，或含冒號而整串是合法的 IPv6 */
+function isFullIp(text) {
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(text)) return true;
+    if (!text.includes(':')) return false;
+    try {
+        new URL(`http://[${text}]`);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * 主機欄有字、但沒有從清單選：查詢之前先查出是哪一台。
+ * 名稱、顯示名稱、IP 或站台顯示的寫法完全相同的那一台；沒有完全相同時，唯一符合的那一台（完整的 IP 除外）。
+ * 已選的主機不算台數。
+ * @returns 'ready' 照常查詢；'superseded' 較新的查詢接手，停下；'blocked' 不能查詢
+ */
+async function resolveTypedHost(seq) {
+    const input = document.getElementById('filter-host-search');
+    const text = input.value.trim();
+    let result = null;
+    try {
+        result = await fetchHosts(text);
+    } catch { /* result 留 null */ }
+    if (!searchGuard.isCurrent(seq)) return 'superseded';
+    const current = input.value.trim();
+    // 等的期間清空了欄位：就是不限主機，這次查詢照常進行
+    if (current === '') return 'ready';
+    // 改成別的字：這次的查詢結果不再代表欄位內容，不加條件也不顯示錯誤
+    if (current !== text) return 'blocked';
+
+    if (!result) {
+        setFieldError(input, '主機清單讀取失敗，請再試一次');
+        return 'blocked';
+    }
+    if (result.items.length === 0) {
+        setFieldError(input, '找不到這台主機。已停用或你沒有權限的主機不會列出');
+        return 'blocked';
+    }
+
+    const needle = text.toLowerCase();
+    const fields = host => [host.hostName, host.displayName, host.ipAddress];
+    // 清單的寫法是 hostLabel，報表的寫法是「顯示名稱（名稱）」
+    const isExact = host => [...fields(host), hostLabel(host), host.displayName && `${host.displayName}（${host.hostName}）`]
+        .some(value => value?.toLowerCase() === needle);
+    // 打的字真的在那台的欄位裡；用「（」前段退回查到的不算
+    const contains = host => fields(host).some(value => value?.toLowerCase().includes(needle));
+
+    const unselected = result.items.filter(host => !selectedHosts.has(String(host.hostId)));
+    const exact = unselected.filter(isExact);
+    const fullIp = isFullIp(text);
+    let match = exact.length === 1 ? exact[0] : null;
+    if (exact.length === 0) {
+        // 打的就是已選的那台，或符合的全都已經是條件：沒有東西要加，清空欄位照常查詢
+        if (result.items.some(isExact)
+            || (!fullIp && !result.truncated && unselected.length === 0 && result.items.every(contains))) {
+            hideHostSuggestions();
+            input.value = '';
+            clearFieldError(input);
+            return 'ready';
+        }
+        // 完整的 IP 只認完全相同：10.1.1.1 不能自動換成 10.1.1.10
+        if (!fullIp && !result.truncated && unselected.length === 1 && contains(unselected[0])) match = unselected[0];
+    }
+    if (match) {
+        selectHost(match);
+        currentPage = 1;
+        return 'ready';
+    }
+
+    let message = '符合的主機不只一台，請從清單選';
+    if (exact.length === 0 && fullIp) message = HOST_NO_SUCH_IP_MESSAGE;
+    else if (exact.length === 0 && !result.items.some(contains)) message = HOST_NO_EXACT_MESSAGE;
+    setFieldError(input, message);
+    hideHostSuggestions();
+    showHostSuggestions(result);
+    return 'blocked';
 }
 
 /** 主機群組 chip（§5.4 D-4）：只列出目前使用者看得到主機所屬的群組，選了不限的角色不會看到空群組 */
@@ -365,7 +529,10 @@ async function applyQuery(query) {
     const flashChanges = watchChanges(document.querySelectorAll('.lf-toolbar__field, .lf-toolbar__group'));
     history.replaceState(null, '', query ? `?${query}` : location.pathname);
     arrivalSearch = location.search;
-    document.getElementById('filter-host-search').value = '';
+    const hostInput = document.getElementById('filter-host-search');
+    hostInput.value = '';
+    clearFieldError(hostInput);   // 程式改值不會觸發輸入事件
+    hideHostSuggestions();
     applyUrlToForm();
     setChips('filter-group-chips', 'group', [...activeGroupIds]);
     refreshMoreFilters({ expand: true });
@@ -534,14 +701,37 @@ const ENDPOINT = {
 // 查詢序號守門：視角切換、連續篩選都會重發查詢，舊回應晚到不得蓋掉新結果
 const searchGuard = createSeqGuard();
 
+/** 最近一次查詢被擋下的原因；查詢送出後才清掉。這段期間網址還是更早的條件，拿它問 AI 會答成另一組 */
+let blockedQuery = null;
+
+/** 條件有問題、不送查詢時：清掉上一次的結果、筆數、分頁與 AI 歸納，清單位置說明原因 */
+function clearResults(reason) {
+    blockedQuery = reason;
+    lastResult = null;
+    for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
+    renderHideGuide(false);
+    renderEmpty(listContainer, reason);
+    aiPage?.refresh();
+}
+
 async function search() {
     const seq = searchGuard.next();
     const view = currentView;
+    aiSummaryGuard.next();
+    const hostInput = document.getElementById('filter-host-search');
+    if (hostInput.value.trim()) {
+        renderLoading(listContainer, 6, { refresh: true });
+        const outcome = await resolveTypedHost(seq);
+        if (outcome === 'superseded') return;
+        if (outcome === 'blocked') {
+            clearResults(HOST_BLOCKED);
+            return;
+        }
+    } else {
+        clearFieldError(hostInput);
+    }
     if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) {
-        lastResult = null;
-        for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
-        renderHideGuide(false);
-        renderEmpty(listContainer, RANGE_BLOCKED);
+        clearResults(RANGE_BLOCKED);
         return;
     }
     const filters = collectFilters();
@@ -551,6 +741,7 @@ async function search() {
     // 目前視角不支援的條件仍保留在網址（只是不送給 API），切回支援的視角時自動恢復
     const urlQuery = buildQueryString(filters, currentPage, { keepUnsupported: true });
     history.replaceState(null, '', urlQuery ? `?${urlQuery}` : location.pathname);
+    blockedQuery = null;
     aiPage?.refresh();
 
     renderActiveConditions(filters);
@@ -723,25 +914,8 @@ function detailQuery() {
 function headlineCell(record) {
     const wrap = document.createElement('span');
 
-    // 降級待補／已放棄（看欄位，不比對標題文字）要排在「AI」徽章前面：降級的主機日 aiAnalyzed 也是 true
-    const degradedBadge = aiDegradedBadge(record, 'me-1');
-    if (degradedBadge) {
-        wrap.appendChild(degradedBadge);
-    } else if (record.aiAnalyzed && record.headline) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary me-1';
-        badge.textContent = 'AI';
-        badge.title = 'AI 產出摘要';
-        wrap.appendChild(badge);
-    } else if (aiStateOf(record) === 'pending') {
-        // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
-        // 中性色，跟灰字的「統計模式」區分開，不能看起來像失敗
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--info me-1';
-        badge.textContent = 'AI 分析中';
-        badge.title = '統計結果已完成，AI 白話摘要正在背景處理';
-        wrap.appendChild(badge);
-    }
+    const aiBadge = aiStateBadge(record, 'list', 'me-1');
+    if (aiBadge) wrap.appendChild(aiBadge);
 
     if (record.prtgOnly) {
         const badge = document.createElement('span');
@@ -754,7 +928,7 @@ function headlineCell(record) {
     const text = document.createElement('span');
     // 沒有 AI 摘要時標題由伺服器補成當日最重的問題（NoAiSummary 唯一出口），前端不再自備佔位字
     text.textContent = aiPlainText(record.headline);
-    if (!record.aiAnalyzed && !record.aiPending) text.className = 'lf-text-meta';
+    if (hasNoAiSummary(record.aiState)) text.className = 'lf-text-meta';
     wrap.appendChild(text);
 
     if (record.hasCorrelation) {
@@ -768,7 +942,7 @@ function headlineCell(record) {
 
     // 涵蓋率缺口要顯眼：「沒告警」可能是「沒看」而不是「沒問題」
     if (record.hasCoverageGap) {
-        const badge = statusBadge('涵蓋不完整', 'warning', {
+        const badge = statusBadge('資料不完整', 'warning', {
             icon: 'exclamation-triangle',
             title: '資料不完整或 Security log 未讀取——沒告警不等於沒問題'
         });
@@ -794,7 +968,7 @@ function handlingCell(record) {
     if (record.totalIssues > 0 && record.closedIssues < record.totalIssues) {
         const progress = document.createElement('span');
         progress.className = 'lf-text-meta ms-2';
-        progress.textContent = `${record.closedIssues}/${record.totalIssues}`;
+        progress.textContent = `結案 ${record.closedIssues}/${record.totalIssues}`;
         progress.title = '已結案問題數 / 當日問題總數';
         wrap.appendChild(progress);
     }
@@ -1213,22 +1387,16 @@ function issueGroupCell(group) {
     wrap.appendChild(head);
 
     // 白話說明：在來源(EventId)之下多一行；單行截斷、設最大寬度、hover/focus 可看完整內容。
-    // 沒有說明且分類是「其他」時改顯示固定句（回饋二十六輪 E3）——「其他」在定義上就是
-    // 沒命中任何規則的收容分類，整欄留白會讓人以為是資料漏了，而不是「本來就沒有規則」。
-    // 兩種都沒有才補固定句：knownIssue（規則描述快照）本身就是說明，兩行都補會變成廢話
-    const fallbackExplanation = group.knownIssue
-        ? null
-        : (group.category === 'Other'
-            ? '未命中任何規則的事件，分類為其他'
-            : '這個問題的規則沒有填寫白話說明');
-    const explanationText = group.plainExplanation || fallbackExplanation;
+    // 沒有說明時寫「無說明」、原因放提示：整欄留白會讓人以為是資料漏了；分類「其他」在定義上就是
+    // 沒命中任何規則。knownIssue（規則描述快照）本身就是說明，有它就不補
+    const explanationText = group.plainExplanation || (group.knownIssue ? null : '無說明');
     if (explanationText) {
         const explanation = document.createElement('div');
         explanation.className = 'lf-issue-explanation';
         explanation.textContent = explanationText;
-        explanation.title = group.plainExplanation
-            ? explanationText
-            : '沒有可顯示的白話說明。可在「規則維護」為這個事件建立規則或補上說明。';
+        explanation.title = group.plainExplanation || (group.category === 'Other'
+            ? '未命中任何規則的事件，分類為其他'
+            : '這個問題的規則沒有填寫白話說明');
         explanation.tabIndex = 0;
         wrap.appendChild(explanation);
     }
@@ -2409,6 +2577,7 @@ document.getElementById('view-toggle').addEventListener('click', event => {
     const btn = event.target.closest('[data-view]');
     if (!btn || btn.dataset.view === currentView) return;
     currentView = btn.dataset.view;
+    lastResult = null;   // 舊視角的列不能用新視角的欄名複製
     setActiveView(currentView);
     updateAiSummaryButton();
     currentPage = 1;
@@ -2440,7 +2609,7 @@ document.getElementById('btn-copy-csv').addEventListener('click', async () => {
 });
 
 function csvHeader() {
-    if (currentView === 'host') return ['主機', '高風險', '中風險', '低風險', '關聯訊號', '類型', '最新日期', '最新狀況'];
+    if (currentView === 'host') return ['主機', '高風險', '中風險', '低風險', '關聯訊號', '類型', '最新日期', '最新狀況', '最新 AI 狀態'];
     if (currentView === 'date') return ['日期', '主機數', '高風險', '中風險', '低風險', '關聯訊號', '類型'];
     // 依問題視角（§10.3）：「涵蓋範圍」與「出現密度」在畫面上是合併字串（好讀），
     // 匯出時**拆成獨立欄位**——CSV 是給人貼進試算表再排序／樞紐的，
@@ -2453,14 +2622,16 @@ function csvHeader() {
             '首見（機房）', '基準台數／日', '偏離倍數',
             '總次數', '處理概況', '處理人'];
     }
-    return ['日期', '主機', '風險', '狀況', '類型', '處理狀態', '處理人'];
+    return ['日期', '主機', '風險', '狀況', '類型', '處理狀態', '處理人', 'AI 狀態'];
 }
 
 function csvRow(item) {
     const cats = c => quote((c ?? []).map(x => categoryName(x)).join(';'));
     if (currentView === 'host') {
         return [quote(item.hostName), item.highRiskDays, item.mediumRiskDays, item.lowRiskDays,
-            item.correlationDays, cats(item.categories), item.latestDate, quote(aiPlainText(item.latestHeadline))];
+            item.correlationDays, cats(item.categories), item.latestDate, quote(aiPlainText(item.latestHeadline)),
+            // 前面幾欄是整段期間的合計，這一欄只講最新那一天
+            quote(aiStateOf({ aiState: item.aiState, aiDegradedAttempts: item.latestAiDegradedAttempts })?.short ?? '未知')];
     }
     if (currentView === 'date') {
         return [item.date, item.hostCount, item.highRiskHosts, item.mediumRiskHosts, item.lowRiskHosts,
@@ -2481,7 +2652,7 @@ function csvRow(item) {
         ? formatUserName(item.handlerName, item.handlerAccount) + (item.handlerFromCase ? '（交辦）' : '')
         : '';
     return [item.date, quote(item.hostName), item.riskLevel, quote(aiPlainText(item.headline)),
-        cats(item.categories), quote(item.handlingStatusText), quote(handler)];
+        cats(item.categories), quote(item.handlingStatusText), quote(handler), quote(aiStateOf(item)?.short ?? '未知')];
 }
 
 function quote(value) {

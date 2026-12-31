@@ -2,7 +2,7 @@ using Xunit;
 
 namespace LogForesight.Tests;
 
-/// <summary>執行總表展開某日（runs.js）：各日期獨立的排序與分頁狀態。</summary>
+/// <summary>執行總表展開某日（runs.js）：各日期獨立的排序與分頁狀態，以及主機表的狀態與處理進度。</summary>
 public class RunsDayDetailBehaviorTests
 {
     private static string FindRepoRoot()
@@ -16,7 +16,20 @@ public class RunsDayDetailBehaviorTests
     [NodeTheory]
     [InlineData("eachDayKeepsItsOwnSortAndPage")]
     [InlineData("statusFilterResetsPageAndStaysPerDay")]
-    [InlineData("prtgNotApplicableVersusDisabled")]
+    [InlineData("threeColumnsAndNarrowLayout")]
+    [InlineData("allDoneReadsAsComplete")]
+    [InlineData("onlyExceptionsProblemsFirst")]
+    [InlineData("aiLastFailureOnlyInDetail")]
+    [InlineData("flaggedWithoutStepSaysAttention")]
+    [InlineData("recoveryStates")]
+    [InlineData("recoveryReasonInChinese")]
+    [InlineData("resumeSummarySitsUnderStatus")]
+    [InlineData("everyStepCodeHasExactWords")]
+    [InlineData("firstStepNamedBySource")]
+    [InlineData("rowsWithoutProgress")]
+    [InlineData("statusNoteVisibleAndLegacyInDetail")]
+    [InlineData("detailEndsWithHelpLink")]
+    [InlineData("statusAndProgressHeadersHaveHelp")]
     public void 執行總表展開各日獨立狀態(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

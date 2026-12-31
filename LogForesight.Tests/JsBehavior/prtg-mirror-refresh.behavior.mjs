@@ -81,6 +81,9 @@ function makeHarness({ failures = {}, revisions = ['r1', 'r1'], riskReview, risk
             if (onClick) btn.addEventListener('click', onClick);
             return btn;
         },
+        // 鏡像讀取失敗時啟用準備的「數值快照」要跟著更新
+        setupState: {},
+        renderSetupSummary: () => { },
         renderPrtgMirror: data => log.rendered.push(['mirror', data]),
         renderManualMaps: data => log.rendered.push(['manual', data]),
         renderIpExcludes: data => log.rendered.push(['excludes', data]),

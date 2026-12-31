@@ -21,8 +21,8 @@ export function hostSearchHref(hostId) {
     return appUrl(`/hosts/${hostId}`);
 }
 
-/** 結果列的主文字：名稱，有 Sentinel 顯示名時附在括號；次要文字是 IP */
-function itemMain(host) {
+/** 主機清單一項的文字：名稱，有 Sentinel 顯示名時附在括號（問題查詢的主機清單共用） */
+export function hostLabel(host) {
     return host.displayName ? `${host.hostName}（${host.displayName}）` : host.hostName;
 }
 
@@ -92,7 +92,7 @@ export function createHostQuickSearch({ input, results, delay = HOST_SEARCH_DELA
             link.href = hostSearchHref(host.hostId);
             const main = document.createElement('span');
             main.className = 'lf-text-title';
-            main.textContent = itemMain(host);
+            main.textContent = hostLabel(host);
             link.appendChild(main);
             if (host.ipAddress) {
                 const ip = document.createElement('span');

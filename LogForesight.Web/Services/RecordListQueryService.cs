@@ -136,7 +136,7 @@ public class RecordListQueryService
             return new PagedResult<RecordListItemDto>
             {
                 Items = paged.Items
-                    .Select(r => ToListItem(r, pageLookup, FindHandling(pageHandlings, pageLookup, r), pageProgress(r), PageIsOverdue(r), pageOpenCases))
+                    .Select(r => ToListItem(r, pageLookup, FindHandling(pageHandlings, pageLookup, r), pageProgress(r), PageIsOverdue(r), exclusion, pageOpenCases))
                     .ToList(),
                 Page = page,
                 PageSize = pageSize,
@@ -170,7 +170,7 @@ public class RecordListQueryService
         return new PagedResult<RecordListItemDto>
         {
             Items = pageItems
-                .Select(r => ToListItem(r, lookup, FindHandling(handlings, lookup, r), progress(r), isOverdue(r), openCases))
+                .Select(r => ToListItem(r, lookup, FindHandling(handlings, lookup, r), progress(r), isOverdue(r), exclusion, openCases))
                 .ToList(),
             Page = page,
             PageSize = pageSize,
@@ -362,8 +362,8 @@ public class RecordListQueryService
                 LatestDate = a.LatestDate.ToString("yyyy-MM-dd"),
                 LatestRiskLevel = a.LatestRiskLevel,
                 LatestHeadline = a.LatestHeadline,
-                LatestAiPending = a.LatestAiPending,
-                LatestAiDegradedAttempts = a.LatestAiDegradedAttempts
+                LatestAiDegradedAttempts = a.LatestAiDegradedAttempts,
+                AiState = a.LatestAiState
             })
             .ToList();
 
@@ -1254,6 +1254,7 @@ public class RecordListQueryService
         RecordHandling? handling,
         DayHandlingDerivation.DayProgress progress,
         bool isOverdue,
+        IssueExclusion exclusion,
         List<IssueCase>? openCases = null)
     {
         // 顯示與連結一律指向**存活**主機：合併之後，舊識別的紀錄若還掛著舊 id，
@@ -1288,7 +1289,7 @@ public class RecordListQueryService
             HostName = hostName,
             Date = record.Date.ToString("yyyy-MM-dd"),
             RiskLevel = record.RiskLevel,
-            Headline = RecordStatsBuilder.HeadlineOf(record),
+            Headline = RecordStatsBuilder.HeadlineOf(record, exclusion),
             ErrorCount = record.ErrorCount,
             WarningCount = record.WarningCount,
             Categories = CategoryAggregator.Aggregate(record.TopIssues)
@@ -1299,6 +1300,7 @@ public class RecordListQueryService
             AiAnalyzed = record.AiAnalyzed,
             AiPending = record.AiPending,
             AiDegradedAttempts = record.AiDegradedAttempts,
+            AiState = LogForesight.Core.Service.HostDayAiStatus.Of(record),
             PrtgOnly = record.LogSource == AnalysisLogSource.Prtg,
             // 對外三態（#12）：清單頁只呈現 未處理／處理中／已處理，結案類細節留給詳情頁
             HandlingStatus = HandlingStatuses.ExternalOf(progress.DayStatus),

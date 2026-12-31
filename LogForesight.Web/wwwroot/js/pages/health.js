@@ -5,8 +5,9 @@
 import { api } from '../core/api.js';
 import { toast, withBusy, renderTable, renderError, button as uiButton } from '../core/ui.js';
 import { statusNote } from '../core/elements.js';
-import { formatDate, formatDateTime, formatNumber, prtgFreshnessLabel, statusBadge, toLocalDateString } from '../core/format.js';
+import { formatDate, formatDateTime, formatNumber, prtgFreshnessLabel, recoveryReasonText, statusBadge, toLocalDateString } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
+import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 
 /** 慢查詢清單的長度上限，與後端 SqlPerformanceMonitor.TopSlowCapacity 同值 */
 const SLOW_QUERY_TOP_N = 10;
@@ -192,8 +193,8 @@ function renderPrtgSnapshotHealth(snapshot) {
         host.replaceChildren();
         return;
     }
-    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '可用', covered: '歷史資料覆蓋', insufficient: '資料不足', unknown: '待確認', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣', 'low-sampling': '取樣不足' };
-    const badge = statusBadge(labels[snapshot.state] ?? '待確認',
+    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '正常', covered: '歷史值補足', insufficient: '未達標', unknown: '資料未知', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣', 'low-sampling': '取樣不足' };
+    const badge = statusBadge(labels[snapshot.state] ?? '資料未知',
         snapshot.warning ? 'warning' : snapshot.state === 'healthy' ? 'success' : 'neutral');
     badge.classList.add('me-2');
     const message = document.createElement('span');
@@ -256,7 +257,7 @@ function renderSiteContinuity(site, reasons) {
     });
 }
 
-/** 初始設定引導偏好：hidden 時顯示「重新顯示初始設定引導」按鈕，未 hidden 顯示提示文字 */
+/** 初始設定提示偏好：hidden 時顯示「重新顯示初始設定提示」按鈕，未 hidden 顯示提示文字 */
 async function loadSetupGuideHealth() {
     const host = document.getElementById('health-setup-guide');
     if (!host) return;
@@ -275,12 +276,12 @@ function renderSetupGuideHealth(guide) {
     const host = document.getElementById('health-setup-guide');
     if (!host) return;
     if (guide?.hidden) {
-        const btn = uiButton('重新顯示初始設定引導', { variant: 'outline-secondary' });
+        const btn = uiButton('重新顯示初始設定提示', { variant: 'outline-secondary' });
         btn.addEventListener('click', async () => {
             const restore = withBusy(btn, '更新中…');
             try {
                 await api.put('/api/me/setup-guide', { hidden: false });
-                toast('已重新顯示初始設定引導', 'success');
+                toast('已重新顯示初始設定提示', 'success');
                 await loadSetupGuideHealth();
             } catch {
                 // api.js 已顯示錯誤
@@ -292,7 +293,7 @@ function renderSetupGuideHealth(guide) {
     } else {
         const text = document.createElement('span');
         text.className = 'lf-text-meta';
-        text.textContent = '引導會在初始設定完成前顯示在儀表板';
+        text.textContent = '初始設定提示會在設定完成前顯示在儀表板';
         host.replaceChildren(text);
     }
 }
@@ -420,13 +421,8 @@ function mailLedgerNotice(ledger) {
  */
 export function hostDayRecoveryStatus(recovery) {
     if (!recovery.waiting) return '正常';
-    const reasons = {
-        'recovery-payload-over-limit': '內容過大',
-        'recovery-payload-invalid': '內容無法解析',
-        'recovery-host-id-invalid': '主機編號無效'
-    };
     const breakdown = Object.entries(recovery.byReason ?? {})
-        .map(([code, count]) => `${reasons[code] ?? code} ${formatNumber(count)}`).join('、');
+        .map(([code, count]) => `${recoveryReasonText(code) ?? code} ${formatNumber(count)}`).join('、');
     return recovery.needsAttention > 0
         ? `需要檢查 ${formatNumber(recovery.needsAttention)} 筆（共 ${formatNumber(recovery.waiting)} 筆等待：${breakdown}）`
         : `排隊處理中 ${formatNumber(recovery.waiting)} 筆（${breakdown}）`;
@@ -451,34 +447,43 @@ function cacheName(name) {
     return texts[name] ?? name ?? '';
 }
 
-/** 背景工作：分析、回填、兩項遷移、首見日合併、暫停的郵件收件人（兩欄表） */
-function renderBackgroundJobs(detail) {
+/**
+ * 升級期的六項一次性資料整理：全部完成或略過、而且沒有失敗件數時併成一列，否則只列還沒好的那幾項。
+ * 風險事件那一項在其他五項完成後才開始跑，進度整批跑完才更新，所以未完成時不附筆數。
+ */
+function upgradeRows(detail) {
+    const settled = state => state === 'completed' || state === 'skipped';
+    const progress = (done, total) => `進行中（${formatNumber(done ?? 0)} / ${formatNumber(total ?? 0)}）`;
     const withError = (state, error) => (error ? `${jobStateText(state)}（錯誤：${error}）` : jobStateText(state));
+    const failures = detail.issueFirstSeenSeedFailures ?? 0;
+    const unfinished = [];
+    const add = (pending, item, status) => { if (pending) unfinished.push({ item, status }); };
+
+    add(detail.backfillInProgress, '問題排行資料整理', progress(detail.backfillDone, detail.backfillTotal));
+    add(!detail.sourceKeyBackfillComplete, '來源名稱鍵回填', progress(detail.sourceKeyBackfillDone, detail.sourceKeyBackfillTotal));
+    add(!settled(detail.migrationState), '處理狀態遷移', withError(detail.migrationState, detail.migrationError));
+    add(!settled(detail.permissionChangeMigrationState), '權限異動遷移',
+        withError(detail.permissionChangeMigrationState, detail.permissionChangeMigrationError));
+    add(!settled(detail.issueFirstSeenSeedState) || failures > 0, '首見日合併',
+        `${withError(detail.issueFirstSeenSeedState, detail.issueFirstSeenSeedError)}，失敗 ${formatNumber(failures)} 次`);
+    add(!detail.riskySourceKeyBackfillComplete, '風險事件資料整理', '尚未完成');
+
+    return unfinished.length > 0 ? unfinished : [{ item: '升級資料整理', status: '完成' }];
+}
+
+/** 背景工作：分析、升級資料整理、暫停的郵件收件人等（兩欄表） */
+function renderBackgroundJobs(detail) {
     const suspended = detail.suspendedMailRecipients ?? [];
+    // 沒有中文對照的階段代碼不顯示，只說執行中
+    const phaseLabel = PROGRESS_PHASE_LABEL[detail.analysisPhase];
     const rows = [
         {
             item: '分析執行',
             status: detail.analysisRunning
-                ? `執行中${detail.analysisPhase ? `（${detail.analysisPhase}）` : ''}`
+                ? `執行中${phaseLabel ? `（${phaseLabel}）` : ''}`
                 : '未執行'
         },
-        {
-            item: '問題聚合欄回填',
-            status: detail.backfillInProgress
-                ? `進行中（${formatNumber(detail.backfillDone)} / ${formatNumber(detail.backfillTotal)}）`
-                : '無進行中的回填'
-        },
-        {
-            item: '來源名稱鍵回填',
-            status: detail.sourceKeyBackfillComplete ? '完成' :
-                `進行中（${formatNumber(detail.sourceKeyBackfillDone ?? 0)} / ${formatNumber(detail.sourceKeyBackfillTotal ?? 0)}）`
-        },
-        { item: '處理狀態遷移', status: withError(detail.migrationState, detail.migrationError) },
-        { item: '權限異動遷移', status: withError(detail.permissionChangeMigrationState, detail.permissionChangeMigrationError) },
-        {
-            item: '首見日合併',
-            status: `${withError(detail.issueFirstSeenSeedState, detail.issueFirstSeenSeedError)}，失敗 ${formatNumber(detail.issueFirstSeenSeedFailures ?? 0)} 次`
-        },
+        ...upgradeRows(detail),
         { item: '被暫停的郵件收件人', status: suspended.length > 0 ? suspended.join('、') : '無' },
         {
             item: '最近一趟分析',

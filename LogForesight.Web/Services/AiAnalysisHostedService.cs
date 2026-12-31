@@ -363,7 +363,7 @@ public class AiAnalysisHostedService : BackgroundService
                         : counters.Failed > 0 || counters.Degraded > 0 ? RunPhaseOutcomes.Partial
                         : RunPhaseOutcomes.Success,
                     $"完成 {counters.Done} 筆、失敗 {counters.Failed} 筆" +
-                    (counters.Degraded > 0 ? $"、降級 {counters.Degraded} 筆（AI 回覆格式異常）" : string.Empty));
+                    (counters.Degraded > 0 ? $"、AI 回覆格式異常 {counters.Degraded} 筆" : string.Empty));
                 recorder.DaysAnalyzed = counters.Done;
                 // 實際呼叫過 AI 的筆數：成功且非 Skipped（Skipped 不呼叫 AI）加上失敗者與降級者（降級有呼叫、只是回覆不合格）
                 recorder.AiCalls = counters.Done - counters.Skipped + counters.Failed + counters.Degraded;
@@ -654,7 +654,7 @@ public class AiAnalysisHostedService : BackgroundService
                                         Interlocked.Increment(ref batchSuccessCount);
                                         if (stillPending) Interlocked.Increment(ref batchDegradedStillPending);
                                         _runState.ReportProgressDone(Volatile.Read(ref totalDone),
-                                            $"主機 {record.Host} {record.Date:yyyy-MM-dd} AI 降級（第 {attemptNo} 次）");
+                                            $"主機 {record.Host} {record.Date:yyyy-MM-dd} AI 回覆格式異常（第 {attemptNo} 次）");
                                         Log.Info("主機 {Host} {Date:yyyy-MM-dd} AI 回覆格式異常，已降級為規則層結論（第 {Attempt} 次，{State}）",
                                             record.Host, record.Date, attemptNo, stillPending ? "下一輪再試" : "已放棄");
                                         continue;

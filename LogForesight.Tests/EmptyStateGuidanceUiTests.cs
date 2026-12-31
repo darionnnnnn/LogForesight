@@ -103,7 +103,7 @@ public class EmptyStateGuidanceUiTests
     {
         // 1. handler-detail.js
         var handlerJs = ReadPage("handler-detail.js");
-        Assert.Contains("請調整狀態篩選或取消勾選「只看暫停」", handlerJs);
+        Assert.Contains("請調整狀態篩選或取消勾選「只看靜音暫停的單」", handlerJs);
         Assert.Contains("前往總覽儀表板", handlerJs);
         Assert.Contains("請切換上方的處理狀態篩選條件", handlerJs);
         Assert.Contains("目前無任何指派至此處理人的風險日紀錄", handlerJs);

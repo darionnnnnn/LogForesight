@@ -5,7 +5,7 @@ namespace LogForesight.Tests;
 
 /// <summary>
 /// 第 63-2 輪 B-b-6：AI 摘要狀態（降級待補／已放棄）的前端守門。
-/// 判定改看欄位（<c>aiStateOf</c>），不再用標題文字比對；這裡的靜態斷言防止字串比對回來，
+/// 狀態只看後端的 <c>aiState</c>，不比對標題文字；這裡的靜態斷言防止字串比對回來，
 /// 也比對前端上限常數與後端 <see cref="AiDegradation.MaxAttempts"/> 同值。
 /// </summary>
 public class AiStateUiTests
@@ -44,26 +44,21 @@ public class AiStateUiTests
     }
 
     [Fact]
-    public void 清單與詳情共用format的aiStateOf()
+    public void 清單與詳情共用format的aiStateBadge()
     {
         var format = Read("core", "format.js");
         Assert.Contains("export function aiStateOf(", format);
-        Assert.Contains("export function aiDegradedBadge(", format);
+        Assert.Contains("export function aiStateBadge(", format);
 
-        var records = Read("pages", "records.js");
-        Assert.Matches(new Regex(@"import \{[^}]*\baiStateOf\b[^}]*\} from '\.\./core/format\.js'"), records);
-        Assert.Matches(new Regex(@"import \{[^}]*\baiDegradedBadge\b[^}]*\} from '\.\./core/format\.js'"), records);
-
-        var detail = Read("pages", "record-detail.js");
-        Assert.Matches(new Regex(@"import \{[^}]*\baiStateOf\b[^}]*\} from '\.\./core/format\.js'"), detail);
-        Assert.Matches(new Regex(@"import \{[^}]*\baiDegradedBadge\b[^}]*\} from '\.\./core/format\.js'"), detail);
+        foreach (var file in new[] { "records.js", "record-detail.js" })
+            Assert.Matches(new Regex(@"import \{[^}]*\baiStateBadge\b[^}]*\} from '\.\./core/format\.js'"), Read("pages", file));
     }
 
     [Fact]
     public void 徽章不用inline樣式與含插值的innerHTML()
     {
         var format = Read("core", "format.js");
-        var start = format.IndexOf("export function aiDegradedBadge(", StringComparison.Ordinal);
+        var start = format.IndexOf("export function aiStateBadge(", StringComparison.Ordinal);
         Assert.True(start >= 0);
         var end = format.IndexOf("\n}\n", start, StringComparison.Ordinal);
         var body = format.Substring(start, end - start);
@@ -136,16 +131,17 @@ public class AiStateUiTests
 public class AiStateBehaviorTests
 {
     [NodeTheory]
-    [InlineData("aiStateOf四態")]
-    [InlineData("aiStateOf完全失敗標題只看欄位不看文字")]
-    [InlineData("aiStateOf詳情已清除的列不再說會再試")]
-    [InlineData("aiStateOf歷史舊標題與缺欄位維持完成")]
+    [InlineData("aiStateOf只把後端代碼換成文字")]
     [InlineData("上限常數是3")]
-    [InlineData("降級徽章文字與用色")]
+    [InlineData("徽章用色與說明")]
     [InlineData("清單徽章文字對照")]
     [InlineData("清單降級時標題文字照常顯示")]
-    [InlineData("最新狀況一格只有降級或放棄才加徽章")]
+    [InlineData("清單沒有AI摘要的標題用淡字")]
+    [InlineData("最新狀況一格照矩陣加徽章")]
     [InlineData("詳情徽章文字對照")]
+    [InlineData("沒有AI摘要的日子沒有速報與底色")]
+    [InlineData("重新分析中仍顯示舊的AI內容")]
+    [InlineData("已放棄的詳情常駐重新分析那一行")]
     [InlineData("詳情案件授與檢視不顯示AI狀態")]
     [InlineData("摘要區塊重點速報位置與複製鈕")]
     [InlineData("摘要區塊沒有brief或未分析時不建節點")]

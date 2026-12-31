@@ -59,6 +59,8 @@ export function helpIcon(content, title) {
     btn.setAttribute('data-bs-trigger', 'hover focus');
     if (title) btn.setAttribute('data-bs-title', title);
     btn.setAttribute('data-bs-content', content);
+    // 內容分行時（一項一行）保留換行
+    if (content?.includes?.('\n')) btn.setAttribute('data-bs-custom-class', 'lf-pre-line');
     btn.appendChild(icon('question-circle'));
     new bootstrap.Popover(btn, { trigger: 'hover focus', html: false });
     // 呼叫端拿到按鈕後才掛上畫面，旁邊的欄位名要等掛好才讀得到

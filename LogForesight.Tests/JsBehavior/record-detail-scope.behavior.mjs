@@ -55,6 +55,35 @@ const issues = [
 const inScope = (option, list) => list.filter(i => option.buckets.includes(env.issueBucket(i)));
 const byValue = value => env.SCOPE_OPTIONS.find(o => o.value === value);
 
+// 下拉計數、清單、詢問 AI 範圍篩選走的 production 函式本體（嚴重度全開）
+function scopePage(topIssues, scope = 'pending') {
+    const options = [];
+    const select = { replaceChildren: () => { options.length = 0; }, appendChild: el => options.push(el) };
+    const optional = declaration => source.includes(declaration) ? extractFunction(declaration) : '';
+    const page = new Function('statusesWhere', 'currentUserId', 'document', 'detail', 'initialScope', `
+let currentScope = initialScope;
+const activeSeverities = new Set(['Medium']);
+const allowedSeverities = () => new Set(['Medium']);
+const changeScope = () => {};
+${extractBlock('const SCOPE_OPTIONS = [', '];')}
+const CLOSED_STATUSES = new Set(statusesWhere(() => true));
+${extractFunction('function issueBucket')}
+${optional('function scopeBucket')}
+${extractFunction('function isHandledByOthers')}
+${extractFunction('function currentScopeOption')}
+${extractFunction('function inCurrentScope')}
+${extractFunction('function countIssues')}
+${extractFunction('function scopeThatReveals')}
+${extractFunction('function renderScopeFilter')}
+return { inCurrentScope, isHandledByOthers, countIssues, scopeThatReveals, renderScopeFilter };`)(
+        () => closed, 7,
+        { getElementById: () => select, createElement: () => ({}) },
+        { topIssues }, scope);
+    page.renderScopeFilter({ topIssues });
+    return { ...page, labels: options.map(o => o.textContent), rows: () => topIssues.filter(page.inCurrentScope).map(i => i.issueKey) };
+}
+const muted = (key, extra) => issue(key, { isMuted: true, severity: 'Medium', ...extra });
+
 const cases = {
     // 三個選項、字面與內容一致
     optionsAreThree() {
@@ -86,6 +115,34 @@ const cases = {
         assert.equal(env.issueRank(issues.find(i => i.issueKey === 'p1')), 0);
         assert.equal(env.issueRank(issues.find(i => i.issueKey === 'm1')), 1);
         assert.equal(env.issueRank(issues.find(i => i.issueKey === 'd1')), 2);
+    },
+    // 靜音中且未結案的問題只在「全部」：下拉數字、清單列、詢問 AI 的範圍篩選說法一致；已結案的照舊算已完成
+    mutedOpenIssuesOnlyInAll() {
+        const list = [
+            issue('p1', { severity: 'Medium' }), muted('x1'), muted('x2', { handlingStatus: 'in_progress' }),
+            muted('x3', { caseHandlerId: 9 }), muted('d1', { handlingStatus: 'resolved' })
+        ];
+        const labels = ['待處理（1）', '全部（含已完成）（5）', '只看已完成（1）'];
+        const pending = scopePage(list);
+        assert.deepEqual(pending.labels, labels);
+        assert.deepEqual(pending.rows(), ['p1']);
+        assert.deepEqual(scopePage(list, 'all').rows(), ['p1', 'x1', 'x2', 'x3', 'd1']);
+        assert.deepEqual(scopePage(list, 'done-only').rows(), ['d1']);
+        assert.equal(pending.countIssues(list), 1);
+        assert.equal(pending.countIssues(list, { scopeValue: 'pending' }), 1);
+        assert.equal(pending.countIssues(list, { scopeValue: 'all' }), 5);
+    },
+    // 只有靜音問題的那天：待處理是 0，空清單的捷徑指向「全部」
+    mutedOnlyDayPointsToAll() {
+        const page = scopePage([muted('x1')]);
+        assert.deepEqual(page.labels, ['待處理（0）', '全部（含已完成）（1）', '只看已完成（0）']);
+        assert.equal(page.scopeThatReveals([muted('x1')]).value, 'all');
+    },
+    // 靜音不影響「別人在處理、不能勾選」的判斷
+    mutedIssueHandledByOthersStaysLocked() {
+        const page = scopePage([muted('x3', { caseHandlerId: 9 })]);
+        assert.equal(page.isHandledByOthers(muted('x3', { caseHandlerId: 9 })), true);
+        assert.equal(page.isHandledByOthers(muted('x1')), false);
     },
     // 不再有「已處理／已有結論」收合區（選了卻看不到的地方）
     noCollapsedRestSection() {

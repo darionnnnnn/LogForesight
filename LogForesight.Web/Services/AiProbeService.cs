@@ -64,6 +64,9 @@ public interface IAiProbeService
 /// </summary>
 public class AiProbeService : IAiProbeService
 {
+    /// <summary>AI 連不上時對分析的影響；健康頁告示與連線測試結果共用</summary>
+    internal const string FailureImpact = "規則判斷照常，AI 摘要會待補";
+
     private static readonly Logger Log = LogManager.GetCurrentClassLogger();
     private static readonly TimeSpan DefaultCacheDuration = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan MaxTimeout = TimeSpan.FromSeconds(10);
@@ -270,7 +273,7 @@ public class AiProbeService : IAiProbeService
             return new AiProbeResult(
                 false,
                 AiProbeStatus.Failed,
-                "AI 服務連線測試失敗，服務回應非成功狀態碼（分析將以統計模式執行）。",
+                $"AI 服務連線測試失敗，服務回應非成功狀態碼（{FailureImpact}）。",
                 now);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -283,7 +286,7 @@ public class AiProbeService : IAiProbeService
             return new AiProbeResult(
                 false,
                 AiProbeStatus.Failed,
-                "AI 服務連線測試逾時，請檢查服務位址與網路連線（分析將以統計模式執行）。",
+                $"AI 服務連線測試逾時，請檢查服務位址與網路連線（{FailureImpact}）。",
                 now);
         }
         catch (Exception ex)
@@ -292,7 +295,7 @@ public class AiProbeService : IAiProbeService
             return new AiProbeResult(
                 false,
                 AiProbeStatus.Failed,
-                "AI 服務連線測試失敗，請檢查服務位址與連線狀態（分析將以統計模式執行）。",
+                $"AI 服務連線測試失敗，請檢查服務位址與連線狀態（{FailureImpact}）。",
                 now);
         }
     }

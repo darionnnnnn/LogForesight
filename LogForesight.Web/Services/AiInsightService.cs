@@ -86,7 +86,7 @@ public class AiInsightService
     private static string BuildFocusInput(DashboardDto d)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"期間 {d.From}～{d.To}：高風險日 {d.HighRiskDays}、中風險日 {d.MediumRiskDays}、涵蓋率缺口 {d.CoverageGapDays} 天。");
+        sb.AppendLine($"期間 {d.From}～{d.To}：高風險日 {d.HighRiskDays}、中風險日 {d.MediumRiskDays}、收到但不完整 {d.CoverageGapDays} 主機日。");
         if (d.Categories.Count > 0)
         {
             sb.AppendLine("風險類別（風險資訊數／受影響主機）：");

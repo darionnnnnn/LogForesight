@@ -251,7 +251,7 @@ filter 內容子句／`sev` 門檻皆已定案並實作**（`SentinelFieldMap`�
 
 **診斷分頁（`NetiqProbeRunner`）Linux 深掘步驟（docs/archive/FEEDBACK-12-PLAN.md §4.1／4B.0）**：
 步驟 8 樣本數 3→10＋欄位名聯集；8b（`msg` 全文不截斷）、8c（`sp` 查詢行為）、
-8d（`sev` 分佈＋樣本全文）、8e（種子 program 量級）、8f（`sshd` 樣本全文）、
+8d（`sev` 分佈＋樣本全文）、8e（內建規則 program 量級）、8f（`sshd` 樣本全文）、
 8g（`msg` 片語查詢行為＋暴破樣本），皆掛在「有填 Linux 樣本 IP」同一個開關下，
 是上表全部實證的直接來源。
 

@@ -73,6 +73,16 @@ public sealed class TopIssueBackfiller
         return true;
     }
 
+    /// <summary>啟動快判（純讀）：風險事件來源鍵的完成標記已成立就發布進度；沒有標記則什麼都不改。</summary>
+    public bool TryRiskyFastReady()
+    {
+        if (!SchemaUpgrader.HasBlobVersion(_contextFactory,
+                SchemaUpgrader.RiskySourceKeyDoneBlobKey, SchemaUpgrader.RiskySourceKeyDoneVersion)) return false;
+
+        RiskySourceKeyProgress = new TopIssueBackfillProgress { Completed = true };
+        return true;
+    }
+
     /// <summary>
     /// 執行回填直到完成或被取消。**每批一個交易**——中途取消（站台關閉）時已完成的批次
     /// 不會回滾，下次啟動接著跑。
@@ -122,12 +132,7 @@ public sealed class TopIssueBackfiller
         ArgumentNullException.ThrowIfNull(riskyEvents);
 
         // 完成標記存在就不碰 lf_risky_events（source_key 不是該表索引前導欄，查詢等於全表掃描）
-        if (SchemaUpgrader.HasBlobVersion(_contextFactory,
-                SchemaUpgrader.RiskySourceKeyDoneBlobKey, SchemaUpgrader.RiskySourceKeyDoneVersion))
-        {
-            RiskySourceKeyProgress = new TopIssueBackfillProgress { Completed = true };
-            return;
-        }
+        if (TryRiskyFastReady()) return;
 
         bool needsBackfill;
         using (var ctx = _contextFactory())

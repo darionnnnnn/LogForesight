@@ -208,7 +208,7 @@ PRTG 是環境內既有的監控系統，提供連續的數值時序與狀態變
 **取數目標一律與當前範圍取交集**：
 - 不同步結構的路徑（回填）：sensor 清單讀鏡像，但只取所屬裝置在範圍內者（`EfPrtgStore.GetSensorTargets(scopeDeviceObjids)`，範圍參數必填）；範圍算不出來時不取任何數值。鏡像裡留著的範圍外 sensor 不發請求。
 - 同日續補（`FetchPendingDevicesAsync`）：待補清單是上一趟留下的，續補前以 `PrtgScopeDevices.Compute` 現算範圍（範圍參數必填），清單與範圍取交集；範圍外的裝置不發請求、也不列為待補。範圍算不出來時整段不補、待補清單原樣保留。
-- 續補的感測器、狀態變更兩階段各自隔離：某階段擲例外時該階段的待補裝置原樣保留、整趟標部分完成，規則評估照常執行；使用者取消（例外為 OCE 且取消訊號已觸發）照常往外拋，HttpClient 逾時不算取消。
+- 續補的感測器、狀態變更兩階段各自隔離：某階段擲例外時該階段的待補裝置原樣保留、整趟標部分失敗，規則評估照常執行；使用者取消（例外為 OCE 且取消訊號已觸發）照常往外拋，HttpClient 逾時不算取消。
 
 **人工對應的裝置不在鏡像**（PRTG 端已刪除該裝置）：不入範圍，執行輸出印「人工對應的裝置 #N 已不在 PRTG 鏡像，未納入取數範圍」，
 否則 objid 永留範圍內，每晚查詢已刪裝置失敗、範圍外清除永不執行。維護頁人工對應清單在該列標「PRTG 已無此裝置」徽章（`missingInMirror`），由管理者刪除該筆對應。
@@ -478,7 +478,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 | `POST prtg-structure-sync/start`、`POST prtg-structure-sync/cancel`、`GET prtg-structure-sync/status` | 同步結構與對應（§5a） |
 | `GET／PUT／DELETE prtg-manual-map`、`prtg-ip-excludes` | 人工對應（§4a）、IP 排除（§4b） |
 | `GET prtg-host-map?status=conflict&page=&pageSize=` | 衝突清單分頁（只接受 `conflict`）；衝突列帶 `conflictKind`（`multi-host`／`hostname-multi`） |
-| `GET prtg-unmapped-hosts?page=&pageSize=&pinHostId=` | 未對應到 PRTG 的清單主機與原因（`no-ip`／`ip-excluded`／`conflict`／`not-in-prtg`，§4a）；全站可見者限定。`pinHostId`（選用）：該台在未對應集合內就排在整份清單最前面（第一頁第一筆），其餘順序與總數不變，不在集合內當沒給；主機頁「無 PRTG 對應」徽章的跳轉用 |
+| `GET prtg-unmapped-hosts?page=&pageSize=&pinHostId=` | 未對應到 PRTG 的清單主機與原因（`no-ip`／`ip-excluded`／`conflict`／`not-in-prtg`，§4a）；全站可見者限定。`pinHostId`（選用）：該台在未對應集合內就排在整份清單最前面（第一頁第一筆），其餘順序與總數不變，不在集合內當沒給；主機頁「沒有對應 PRTG」徽章的跳轉用 |
 | `GET prtg-name-mismatch` | IP 已對上但 PRTG 名稱與主機清單不同的主機（§4）；全站可見者限定 |
 | `GET prtg-devices/search?q=` | 人工指派用的裝置搜尋（至少 2 字、最多 20 筆＋`hasMore`，每筆帶目前對應與同 IP 裝置，§4a）；全站可見者限定 |
 | `GET prtg-estimate?days=&segment=` | 立即執行「一併補齊」的估算：`hosts`／`sensors`／`queries`／`minutes`／`large`／`blockedReason`（§5） |
@@ -487,7 +487,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 
 同一前綴下另有：`POST prtg-backfill/selected/preview`、`POST prtg-backfill/selected/start`（指定主機補值，§5）、`POST prtg-scope-purge/confirm`、`GET prtg-scope-purge/jobs/{jobId}`（範圍外資料清除，§3c）、
 `GET prtg-export`、`prtg-import-transfers`（§10）。其他前綴（皆 Maintain）：`api/prtg/value-readiness`（§6）、`api/prtg/effectiveness`（§11）、`api/prtg/monitoring`（監看範圍）、
-`api/prtg/operations`（通知處理狀態：可見主機〔不含案件授與〕的緊急信通知意圖前 100 筆與各收件狀態，並附 `PrtgOperationScope` 版本號；不限 PRTG 來源）、`api/prtg/risk-review`（待重評清單）、`api/prtg-snapshot-diagnostics`（快照診斷）；
+`api/prtg/operations`（通知處理狀態：可見主機〔不含案件授與〕的緊急信通知意圖前 100 筆與各收件狀態，並附 `PrtgOperationScope` 版本號；不限 PRTG 來源；每筆通知附可見範圍內的主機名 `hostName`）、`api/prtg/risk-review`（待重評清單）、`api/prtg-snapshot-diagnostics`（快照診斷）；
 主機詳情 `GET api/host-detail/{hostId}/prtg`（device、sensor 與數值資料狀態，§9b；可見性在 controller 檢查，案件授與回 403）。
 連線失敗不是例外，回 `Success=false` 讓畫面就地顯示。
 
@@ -528,7 +528,7 @@ Warning 與 Down 的持續時間一樣截到評估時刻（`asOf`）。
 - **母體**＝鏡像中未暫停的 sensor（即取數範圍內），不受數值白名單限制（白名單預設不含 Traffic 等，拿來過濾會讓 Ping Down 永遠命中不了）。
 - **依分類挑規則**：分類相符的規則優先，沒有才用不限分類的；候選多條取 Id 字典序最小並警告一次。silent 不可指定分類（`RuleValidator` 把關）。
 - `Down (Acknowledged)` 仍算 Down，finding 標「已於 PRTG 確認」，不降低風險或重大旗標；`Down (Partial)` 不算確認（`PrtgSensorStatuses.IsAcknowledged`）。
-- 狀態字串是 PRTG 原值，一律前綴比對且不分大小寫（`PrtgSensorStatuses`）；`prev_status` 恆為 null，持續時間只靠同 sensor 依時間排序的相鄰列推導。
+- 狀態字串是 PRTG 原值，一律前綴比對且不分大小寫（`PrtgSensorStatuses`）；`prev_status` 只有現況對帳補的觀測列有值（PRTG messages 不提供），沒有判定讀它，持續時間只靠同 sensor 依時間排序的相鄰列推導。
 - 規則庫沒有啟用中的 PRTG 規則時輸出「規則庫尚無啟用中的 PRTG 規則」並跳過評估。新增或修改內建規則必須遞增 `KnownIssueSeed.Version`；
   seed 比對（`RuleImportPlanner.ContentEqualExceptEnabled`）涵蓋全部內容欄位，由反射測試守住。
 
@@ -547,7 +547,7 @@ Warning 與 Down 的持續時間一樣截到評估時刻（`asOf`）。
 
 規則型與簽章型抑制在發佈登錄簿前依主機標記 `Suppressed`（`SuppressionFilter.MarkSuppressed`）。被抑制的 finding 仍追加，不拉風險、不進 AI prompt 的 PRTG 段。
 **標記誤報**：PRTG 問題某日標為誤報後，同主機同簽章 30 日內再出現視同已處理（`PrtgFalsePositiveWindow`，狀態判定與排行共用）：
-不進日／週摘要、排行顯示「已標誤報」（每台主機的最近一次出現都在窗內才標）；finding 照常寫入主機日；改回其他狀態即解除；30 日後再出現視為新問題。
+不進日／週摘要、排行算作已有結論（全部受影響主機都已有結論的問題不列入重點清單）；finding 照常寫入主機日；改回其他狀態即解除；30 日後再出現視為新問題。
 
 ### finding 如何進入既有全鏈
 
@@ -584,8 +584,8 @@ PRTG finding 追加時判定（`PrtgCorroboration`），寫進 `CorrelationAlert
 ### 未回報主機的 PRTG 提示
 
 主機清單的「未回報」主機（`HostAdminService.IsSilent`）只讀鏡像標出 PRTG 現況（`ok` 對應的全部 device、未暫停 sensor）：
-`down`＝有 availability 時看它們、否則看全部，任一 Down（「PRTG 鏡像：監測項目異常，請查感測器」）；`unknown`＝全部 Unknown 或無狀態（「PRTG：無資料」）；
-`up`＝其餘（「有監測項目正常，未回報原因待查」）；`no-map`＝沒有 `ok` 對應。鏡像結構同步超過 2 天時加「（鏡像過期）」。
+`down`＝有 availability 時看它們、否則看全部，任一 Down（「PRTG 監測異常」）；`unknown`＝全部 Unknown 或無狀態（「PRTG 無資料」）；
+`up`＝其餘（「PRTG 有回應，原因待查」）；`no-map`＝沒有 `ok` 對應（「沒有對應 PRTG」）。鏡像結構同步超過 2 天時加「（資料較舊）」。
 
 ### finding 對日風險與 AI 的影響
 
@@ -631,7 +631,7 @@ AI prompt 的【PRTG 監控訊號】區塊只餵已判定、未抑制的 finding
 
 `PrtgValueAssessment` 是數值的唯一評估入口（每日管線、就緒度卡、規則啟用與試算、主機詳情共用）。只讀已落盤資料、每頁最多 100 顆。
 
-**最新已完成日的對應退路**（`PrtgValueAssessment.ResolveHostMapRows`，管線與就緒度、規則試算共用同一份）：最新日的對應整天沒有 `ok` 列時（主檔暫時讀不到、整天寫成 unmatched），改用前一天為錨點的最近一份對應；最新日有 `ok` 列時，就緒度仍逐 device 沿用（當天缺列的 device 用它自己較早的對應）；過去日照 §4 規則。分頁評估時，每日管線與就緒度試算在分頁迴圈外以 `ResolveNewestHostMap` 解析一次再傳給每頁（`PrtgValueAssessment` 是長壽服務，不在實例內記憶）。四類數值趨勢（磁碟、記憶體、CPU、Ping）任一類評估失敗，整趟標部分完成，當日說明寫「{類別}趨勢證據未完整；尚未完成風險判定。」——規則不存在、停用或沒有候選 sensor 不算失敗。
+**最新已完成日的對應退路**（`PrtgValueAssessment.ResolveHostMapRows`，管線與就緒度、規則試算共用同一份）：最新日的對應整天沒有 `ok` 列時（主檔暫時讀不到、整天寫成 unmatched），改用前一天為錨點的最近一份對應；最新日有 `ok` 列時，就緒度仍逐 device 沿用（當天缺列的 device 用它自己較早的對應）；過去日照 §4 規則。分頁評估時，每日管線與就緒度試算在分頁迴圈外以 `ResolveNewestHostMap` 解析一次再傳給每頁（`PrtgValueAssessment` 是長壽服務，不在實例內記憶）。四類數值趨勢（磁碟、記憶體、CPU、Ping）任一類評估失敗，整趟標部分失敗，當日說明寫「{類別}趨勢證據未完整；尚未完成風險判定。」——規則不存在、停用或沒有候選 sensor 不算失敗。
 
 **數值可信＝三條件**：(1) 該日 sensor 所在裝置有 `ok` 或人工對應，且是評估日的同一台主機（過去日依 §4「某日用哪一份對應」，含往後沿用：`PrtgValueAssessment` 逐 device 以 `PrtgHostMapLookup.Select` 選對應，讀取窗上界延到今天，
 第一份對應之前的日子沿用之後最早一份，回填的舊值因此能歸戶）；
@@ -737,5 +737,5 @@ PRTG 獨立主機日、佐證主機日（低涵蓋取樣小時只算最新對應
 | 3 | 排程作業 → 立即執行（回望 1 天） | 狀態卡 PRTG 軌、執行詳情 `[PRTG]` 行 | 三個同步階段有進度；「PRTG 規則評估完成」行存在並列出 finding 數與涉及主機數（站台正常時可為 0，不得缺行）；就緒度行有分組計數 | 「規則庫尚無啟用中的 PRTG 規則」：規則維護頁套用內建規則；「無主機對應可用」：回到第 2 步 |
 | 4 | 同一趟結束後看 AI 卡 | 排程作業 AI 分析卡 | 待補歸零、上次執行正常結束；提示列沒有「取數執行中，最近兩天的待補要等…」殘留 | 待補列寫「0 件（AI 服務未設定）」：設定 AI 服務；待補不減：看 AI 執行紀錄的失敗原因 |
 | 5 | 隔晚排程後 | 執行總表 PRTG 徽章、PRTG 卡「待補評估」 | 昨日徽章「成功」、待補評估為空 | 「部分失敗」／「失敗」：執行詳情找第一個 ✗；待補評估有日期：下一晚會自動補，連續出現就查該日原因 |
-| 6 | 快照 | 鏡像狀態 → 快照最近 24 個完整小時（表的「品質達標列／目標」欄與驗收段同一個數） | 有目標的小時中 ≥75% 品質達標、最近一小時有成功 | 原因欄是「結構同步執行中，暫停快照」／回填執行中屬正常讓路；狀態連續「數值不足」：看快照卡是否寫「已自動拉長間隔」 |
-| 7 | 回頭看維護頁 | 啟用準備與最近一次排程驗收（段內「重新確認」重抓） | 七項已確認、三項已確認（AI 未設定時第二項為「不適用」） | 哪一項待確認就回到對應的步 |
+| 6 | 快照 | 鏡像狀態 → 快照最近 24 個完整小時（表的「品質達標列／目標」欄與驗收段同一個數） | 有目標的小時中 ≥75% 品質達標、最近一小時有成功 | 原因欄是「結構同步執行中，暫停快照」／回填執行中屬正常讓路；狀態連續「未達標」：看快照卡是否寫「已自動拉長間隔」 |
+| 7 | 回頭看維護頁 | 啟用準備與最近一次排程驗收（段內「重新確認」重抓） | 七項已確認、三項已確認（AI 未設定時第二項為「不適用」） | 哪一項「待確認」就回到對應的步；「無法確認」是狀態讀取失敗，點「重試」；驗收的「進行中」等跑完，「待補」「未通過」回到對應的步 |

@@ -38,6 +38,7 @@ function extractBlock(source, prefix) {
 
 const { copyText } = await import('../../LogForesight.Web/wwwroot/js/core/clipboard.js');   // production 的剪貼簿出口（非替身）
 const dom = installDom();
+const { aiStateText, hasNoAiSummary } = await import('../../LogForesight.Web/wwwroot/js/core/format.js');
 const button = loadButton(dom);
 
 const formatSource = sourceOf('core', 'format.js');
@@ -49,17 +50,43 @@ const { logSourceName, netiqAttemptStatusName } = new Function(`
 `)();
 
 const detailSource = sourceOf('pages', 'record-detail.js');
-const { aiSummaryBlock, identityFacts } = new Function('renderAiInline', 'toast', 'button', 'copyText', `
+const { aiSummaryBlock, identityFacts } = new Function('renderAiInline', 'toast', 'button', 'copyText', 'aiStateText', 'hasNoAiSummary', `
     ${extractFunction(detailSource, 'function aiSummaryBlock(')}
     ${extractFunction(detailSource, 'function briefBlock(')}
     ${extractFunction(detailSource, 'function identityFacts(')}
     return { aiSummaryBlock, identityFacts };
-`)((el, text) => { el.appendChild(document.createTextNode(text)); }, () => {}, button, copyText);
+`)((el, text) => { el.appendChild(document.createTextNode(text)); }, () => {}, button, copyText, aiStateText, hasNoAiSummary);
 
-const { sourceLine } = new Function('logSourceName', 'netiqAttemptStatusName', `
+/** 說明鈕替身：只留下 popover 內容，供斷言「放進 ? 的是什麼」 */
+const helpIcon = (content) => {
+    const btn = document.createElement('button');
+    btn.className = 'lf-help';
+    btn.setAttribute('data-bs-content', content);
+    return btn;
+};
+const { sourceLine } = new Function('logSourceName', 'netiqAttemptStatusName', 'helpIcon', `
     ${extractFunction(detailSource, 'function sourceLine(')}
     return { sourceLine };
-`)(logSourceName, netiqAttemptStatusName);
+`)(logSourceName, netiqAttemptStatusName, helpIcon);
+
+/** 執行 production 的 renderHeader，回傳頁首容器；風險徽章、AI 區塊等與本契約無關的相依用替身 */
+function headerOf(over) {
+    const container = document.createElement('div');
+    const doc = { createElement: (tag) => document.createElement(tag), getElementById: () => container };
+    const element = (cls, text) => { const el = document.createElement('span'); el.className = cls; el.textContent = text; return el; };
+    const renderHeader = new Function('document', 'appUrl', 'riskBadge', 'aiStatusBadge', 'aiSummaryBlock', 'nextUnhandledLink',
+        'formatNumber', 'metaLine', 'identityFacts', 'sourceLine', 'aiPlainText', 'helpIcon', `
+        ${extractFunction(detailSource, 'function renderHeader(')}
+        return renderHeader;`)(doc, (u) => u,
+        (level, options) => { const badge = element('lf-badge', level); if (options?.title) badge.title = options.title; return badge; },
+        () => null, () => null, element('next', ''), String,
+        (items) => { const line = element('facts', ''); for (const item of items.filter(Boolean)) line.appendChild(typeof item === 'string' ? element('', item) : item); return line; },
+        () => [], () => null, (t) => t, helpIcon);
+    renderHeader({ hostId: 1, hostName: 'SRV', date: '2026-12-01', riskLevel: '高', hiddenIssueCount: 0, ...over });
+    return container;
+}
+const helpContents = (node) => node.querySelectorAll('.lf-help').map((b) => b.getAttribute('data-bs-content'));
+const GENERIC_BASIS = '日風險等級由規則命中／趨勢異常／關聯訊號／AI 判讀綜合判定，與單一問題嚴重度非同一套層級。';
 
 const statusBadgeOf = (label) => {
     const badge = document.createElement('span');
@@ -73,7 +100,7 @@ const labelsOf = (block) => all(block, 'lf-text-label').map((n) => n.textContent
 const badgeTexts = (block) => all(block, 'lf-badge').map((n) => n.textContent);
 const hasClass = (n, c) => String(n.className || '').split(' ').includes(c);
 const all = (node, c) => node.querySelectorAll(`.${c}`);
-const detailOf = (over) => ({ aiAnalyzed: true, headline: 'H', brief: 'B', summary: 'S', trendAssessment: 'T', action: 'A', ...over });
+const detailOf = (over) => ({ aiAnalyzed: true, aiState: 'done', headline: 'H', brief: 'B', summary: 'S', trendAssessment: 'T', action: 'A', ...over });
 
 const cases = {
     五欄齊全版面區塊依序且各段只一份() {
@@ -101,8 +128,8 @@ const cases = {
     },
     建議處置底色只在AI完成時出現() {
         assert.equal(all(aiSummaryBlock(detailOf()), 'lf-briefing__action--tinted').length, 1);
-        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false })), 'lf-briefing__action--tinted').length, 0);
-        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false })), 'lf-briefing__action').length, 1, '統計模式建議處置仍在，只是沒有底色');
+        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false, aiState: 'none' })), 'lf-briefing__action--tinted').length, 0);
+        assert.equal(all(aiSummaryBlock(detailOf({ aiAnalyzed: false, aiState: 'none' })), 'lf-briefing__action').length, 1, '沒有 AI 摘要時建議處置仍在，只是沒有底色');
     },
     複製鈕在重點速報區塊內且複製渲染後文字() {
         const block = aiSummaryBlock(detailOf({ brief: '一台主機磁碟異常' }));
@@ -159,20 +186,20 @@ const cases = {
         assert.deepEqual(none.children.map((n) => n.className.split(' ')[0]), ['lf-briefing__conclusion', 'lf-briefing__lead']);
     },
     分析中狀態徽章進結論列且沒有AI摘要徽章() {
-        const block = aiSummaryBlock(detailOf({ aiAnalyzed: false, brief: '' }), statusBadgeOf('AI 分析中'));
-        assert.deepEqual(badgeTexts(block), ['AI 分析中']);
-        assert.equal(block.children[0].children.at(-1).textContent, 'AI 分析中');
+        const block = aiSummaryBlock(detailOf({ aiAnalyzed: false, brief: '' }), statusBadgeOf('AI 待補'));
+        assert.deepEqual(badgeTexts(block), ['AI 待補']);
+        assert.equal(block.children[0].children.at(-1).textContent, 'AI 待補');
     },
     降級待補與已放棄只放狀態徽章不放AI摘要徽章() {
-        for (const text of ['AI 摘要待補（第 2 次格式異常）', 'AI 摘要已放棄']) {
+        for (const text of ['AI 待補（第 2 次格式異常）', 'AI 已放棄（格式異常）']) {
             const block = aiSummaryBlock(detailOf(), statusBadgeOf(text));
             assert.deepEqual(badgeTexts(block), [text]);
             assert(all(block, 'lf-briefing__conclusion')[0].textContent.includes(text));
         }
     },
-    統計模式同一套版面但沒有AI摘要徽章與速報與底色() {
-        const block = aiSummaryBlock(detailOf({ aiAnalyzed: false }), statusBadgeOf('統計模式（AI 未分析）'));
-        assert.deepEqual(badgeTexts(block), ['統計模式（AI 未分析）']);
+    沒有AI摘要同一套版面但沒有AI摘要徽章與速報與底色() {
+        const block = aiSummaryBlock(detailOf({ aiState: 'none' }), statusBadgeOf('沒有 AI 摘要'));
+        assert.deepEqual(badgeTexts(block), ['沒有 AI 摘要']);
         assert.equal(all(block, 'lf-briefing__brief').length, 0);
         assert.equal(all(block, 'lf-briefing__action--tinted').length, 0);
         assert.deepEqual(labelsOf(block), ['建議處置', '狀況', '趨勢']);
@@ -181,7 +208,7 @@ const cases = {
         assert.equal(block.find((n) => n.tagName === 'BUTTON'), null);
     },
     沒有結論列時狀態徽章不被收下() {
-        const badge = statusBadgeOf('AI 分析中');
+        const badge = statusBadgeOf('AI 待補');
         const block = aiSummaryBlock(detailOf({ aiAnalyzed: false, headline: '' }), badge);
         assert.equal(block.querySelector('.lf-briefing__conclusion'), null);
         assert.equal(badgeTexts(block).length, 0, '徽章留給呼叫端放在第一行');
@@ -212,7 +239,7 @@ const cases = {
     來源與狀態中文名稱() {
         assert.deepEqual(['Netiq', 'Local', 'Prtg', '', null, 'x'].map(logSourceName), ['NetIQ', '本機', 'PRTG', '未知', '未知', '未知']);
         const expected = {
-            'running': '執行中', 'success': '成功', 'partial': '部分完成', 'retained-incomplete': '保留不完整結果',
+            'running': '執行中', 'success': '成功', 'partial': '部分取得', 'retained-incomplete': '部分取得，保留上次結果',
             'failed': '失敗', 'stopped': '已停止', 'empty-once': '查無資料待複查'
         };
         for (const [k, v] of Object.entries(expected)) assert.equal(netiqAttemptStatusName(k), v);
@@ -220,16 +247,45 @@ const cases = {
         assert.equal(netiqAttemptStatusName(null), '未知');
     },
     副標組字() {
-        assert.equal(
-            sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: 'success', prtgSupplementEligible: true }),
-            '資料來源：NetIQ（最近一次取數：成功；可再補 PRTG 資料）');
-        const saved = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: null, prtgSupplementEligible: false });
-        assert(saved.includes('已儲存的分析結果'));
-        assert(saved.includes('不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ'));
-        assert(sourceLine({ logSource: 'Prtg' }).startsWith('資料來源：PRTG（當日沒有日誌分析'), 'PRTG 當日的說明併進同一句');
-        const unknown = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: 'weird', prtgSupplementEligible: true });
-        assert(unknown.includes('未知'));
-        assert(!unknown.includes('weird'));
+        for (const latestNetiqAttemptStatus of ['success', null]) {
+            const line = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus, prtgSupplementEligible: true });
+            assert.equal(line.textContent, '來源：NetIQ');
+            assert.deepEqual(helpContents(line), ['可再補 PRTG 資料。']);
+        }
+        const closed = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: null, prtgSupplementEligible: false });
+        assert.deepEqual(helpContents(closed), ['不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ。']);
+        const prtg = sourceLine({ logSource: 'Prtg' });
+        assert.equal(prtg.textContent, '來源：PRTG（當日沒有日誌分析）');
+        assert.deepEqual(helpContents(prtg), ['之後補到日誌分析會更新為同一筆紀錄，並保留這些 PRTG 問題。']);
+    },
+    取數沒有成功時來源句保留狀態() {
+        for (const status of ['partial', 'failed', 'running', 'stopped', 'empty-once', 'weird', 'retained-incomplete']) {
+            const line = sourceLine({ logSource: 'Netiq', latestNetiqAttemptStatus: status, prtgSupplementEligible: true });
+            assert.equal(line.textContent, `來源：NetIQ（最近一次取數：${netiqAttemptStatusName(status)}）`, status);
+            assert(!line.textContent.includes(status), '不得露出英文代碼');
+        }
+    },
+    高中風險有依據時常駐一行() {
+        for (const riskLevel of ['高', '中']) {
+            const header = headerOf({ riskLevel, riskBasisText: '頻率異常規則命中' });
+            assert(header.textContent.includes('判定依據：頻率異常規則命中'), riskLevel);
+            assert.deepEqual(helpContents(header), [], '已經直接寫出來就不另放 ?');
+        }
+    },
+    沒有依據時只在問號放通用說明() {
+        const header = headerOf({ riskLevel: '低', riskBasisText: null });
+        assert(!header.textContent.includes('判定依據'));
+        assert.deepEqual(helpContents(header), [GENERIC_BASIS]);
+    },
+    低風險有依據時放在問號() {
+        const header = headerOf({ riskLevel: '低', riskBasisText: '問題嚴重度判定為中風險' });
+        assert(!header.textContent.includes('判定依據：'));
+        assert.deepEqual(helpContents(header), ['問題嚴重度判定為中風險']);
+    },
+    案件授與檢視沒有風險依據() {
+        const header = headerOf({ caseGrantOnly: true, riskBasisText: '頻率異常規則命中' });
+        assert(!header.textContent.includes('判定依據') && !header.textContent.includes('頻率異常'));
+        assert.deepEqual(helpContents(header), []);
     }
 };
 

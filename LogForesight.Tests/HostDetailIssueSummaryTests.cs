@@ -298,4 +298,34 @@ public class HostDetailIssueSummaryTests : IDisposable
         Assert.Equal(rule.PlainExplanation, issue.Guidance!.Explanation);
         Assert.Equal(rule.NextSteps, issue.Guidance.NextSteps);
     }
+
+    [Fact]
+    public void 發生明細_上報中的狀態與處理表單選項同詞()
+    {
+        var host = AddHost("HOST-ESC");
+        var issue = Issue("disk", 153, IssueSeverity.High, IssueCategory.Storage, count: 1);
+        AddRecord(host, DateTime.Today, "高", issue);
+        _issueHandlingStore.Save(new IssueHandling
+        {
+            HostName = host.HostName, Date = DateTime.Today, IssueKey = IssueSignatureKey.For(issue),
+            Status = IssueHandlingStatuses.Escalated
+        });
+
+        var result = _service.GetHostIssueOccurrences(host.HostId, "disk", 153, days: 30);
+
+        Assert.Equal("無法處理（上報管理者）", Assert.Single(result.Occurrences).StatusText);
+        Assert.Equal("無法處理（上報管理者）", HandlingTextHelpers.IssueStatusText(IssueHandlingStatuses.Escalated));
+        Assert.Equal("無法處理（上報管理者）", HandlingTextHelpers.StatusText(HandlingStatuses.Escalated));
+    }
+
+    [Fact]
+    public void 發生明細_未列入未處理計算的嚴重度寫預設不處理()
+    {
+        var host = AddHost("HOST-LOW");
+        AddRecord(host, DateTime.Today, "低", Issue("app", 1000, IssueSeverity.Low, IssueCategory.Resource, count: 1));
+
+        var result = _service.GetHostIssueOccurrences(host.HostId, "app", 1000, days: 30);
+
+        Assert.Equal("預設不處理", Assert.Single(result.Occurrences).StatusText);
+    }
 }

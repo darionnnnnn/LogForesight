@@ -11,6 +11,8 @@ public class DashboardTopIssuesBehaviorTests
     [InlineData("hostCellWithoutBaseline")]
     [InlineData("firstSeenPrefersFleet")]
     [InlineData("firstSeenWithoutFleet")]
+    [InlineData("groupRiskCountsIssues")]
+    [InlineData("scoreColumnHasHelp")]
     public void 重點問題表行為(string caseName)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

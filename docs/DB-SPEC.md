@@ -531,7 +531,7 @@ lf_prtg_transfer_chunks: PK(transfer_id, ordinal)
 只回退不收斂的話，預設值本身就可能大於調短後的 `RetentionDays`，反而違反上限。
 
 **各段獨立執行**：`RetentionPruner.Run` 把清除分成歷史紀錄、紀錄詳情、執行歷程與匯入紀錄、稽核紀錄、NetIQ 最新取數狀態、權限異動紀錄、風險 log 暫存、處理狀態與處理歷程、報告全文、PRTG 鏡像資料、AI 診斷傾印檔十一段，
-每段各自包在失敗邊界內，一段擲例外只記那一段，其餘照常執行。回傳 `RetentionRunResult.FailedSegments`：分析執行的「保留期清除」階段在有段失敗時標為部分完成（階段說明列段名），全部成功才標成功。
+每段各自包在失敗邊界內，一段擲例外只記那一段，其餘照常執行。回傳 `RetentionRunResult.FailedSegments`：分析執行的「保留期清除」階段在有段失敗時標為部分失敗（階段說明列段名），全部成功才標成功。
 結果同時寫進 `retention_state` blob：`lastRunDate` 只在全部成功時更新，有段失敗時不更新。整輪分析路徑的失敗等下一趟分析重試；分析沒跑的日子由排程輪詢單獨補做，失敗後 30 分鐘再試、首次之外當天最多再試 3 次，用完等隔天（判定在 `RetentionRetryGate`）；`lastFailureAt` 與 `lastFailedSegments` 記下最近一次失敗，一趟全部成功才清空，系統健康的整體狀態（`retention`）讀這份。
 
 **清理一律涵蓋全部主機**：夜間作業用未限縮的 `RecordStore()`，不是綁定本機識別的那個實例。
@@ -913,7 +913,7 @@ lf_blobs                                             -- 整份 JSON 型 store，
 
 | blob key | 內容與用途 |
 |---|---|
-| `user_prefs` | 每位使用者的常用語及初始設定引導顯示偏好；全站預設常用語在 `system_settings` |
+| `user_prefs` | 每位使用者的常用語及初始設定提示顯示偏好；全站預設常用語在 `system_settings` |
 | `log_id_allocator:batch_runs`／`log_id_allocator:batch_run_logs` | 最高已預約的單調 RunId／LogId；19 字元上限，SQL Server transaction app lock／SQLite 寫入交易跨 store 配發。清除 log 不刪計數器；append 失敗保留間隙；損毀、過長或耗盡拒絕配發，無新 DDL。 |
 | `permission_version` | 群組、主機負責人與問題負責人能力變動後的權限版本；請求時比對並刷新權限 |
 | `server_admin_session_version` | 本地救援帳號（不在 `users`）的工作階段版號；登出時遞增，登入 cookie 內版號不同即失效。一般使用者的有效版號＝`users` blob 的 `SessionVersion` 欄位（舊資料與啟用轉停用時遞增，缺欄為 0）加上 `user_session_versions` 的登出增量 |

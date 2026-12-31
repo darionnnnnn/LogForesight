@@ -43,7 +43,7 @@ public sealed class AdminReminderRecurrenceTests : IDisposable
         _outbox = new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey));
         var mail = new MailNotificationService(
             settings, new FakeSmtpMailSender(), _hosts, users, groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), _state,
+            new FakeAnalysisRecordQuery(), _state,
             new ScheduleFreshnessService(
                 new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_fx.Blob("schedule_options"))),
@@ -279,7 +279,7 @@ public sealed class AdminReminderRecurrenceTests : IDisposable
         settings.Update(s => { s.MailEnabled = true; s.MailNotifyWorkOrders = true; s.EscalationReminderDays = 0; });
         var service = new AdminReminderService(settings, _orders, _cases, _hosts, new FakeUserStore(), new FakeUserGroupStore(), _state,
             new MailNotificationService(settings, new FakeSmtpMailSender(), _hosts, new FakeUserStore(), new FakeUserGroupStore(),
-                new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), new FakeHandlingStore(), _state,
+                new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), _state,
                 new ScheduleFreshnessService(
                     new BatchRunStore(_fx.LogStore("batch_runs2"), _fx.LogStore("batch_run_logs2")),
                     new ScheduleOptionsStore(_fx.Blob("schedule_options2"))),

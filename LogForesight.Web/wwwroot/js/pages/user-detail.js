@@ -121,10 +121,10 @@ function badge(text, variant, muted = false) {
 /**
  * 這一頁同時呈現兩種可見範圍規則的資料（體檢 H4）：
  *   - `detail`（可見主機／被指派歷程）以**被查看者**為準
- *   - `workload`（處理中案件／逾期）以**檢視者**為準（§9.4a 既有規則）
+ *   - `workload`（進行中案件／逾期）以**檢視者**為準（§9.4a 既有規則）
  *
  * ViewAll 帳號下兩者結果相同，矛盾看不出來；但 serverAdmin 依 §6.2 沒有任何業務資料範圍，
- * 於是上方 KPI 顯示「處理中案件 0」、下方歷程卻列出 2 筆處理中——畫面在說謊。
+ * 於是上方 KPI 顯示「進行中案件 0」、下方歷程卻列出 2 筆處理中——畫面在說謊。
  * serverAdmin 正好是正式部署第一天唯一能登入的帳號，也是 AD 停擺時的救援入口。
  *
  * 採體檢建議的第 2 案：**維持兩支 API 各司其職，但畫面要誠實**——標示工作負載是以
@@ -149,7 +149,7 @@ function renderKpi(detail, workload) {
     const cards = [
         { value: detail.visibleHostCount, label: '可見主機' },
         // 這兩張來自 workload（檢視者範圍），與左右兩張的母體不同，必須講出來
-        { value: workload.openCaseCount, label: '處理中案件', hint: scopeNote, viewerScoped: true },
+        { value: workload.openCaseCount, label: '進行中案件', hint: scopeNote, viewerScoped: true },
         { value: detail.assignmentHistory.filter(h => h.closed && h.status !== 'reassigned').length, label: '已結案案件' },
         {
             value: workload.overdueCount,

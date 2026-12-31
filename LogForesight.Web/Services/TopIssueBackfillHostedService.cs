@@ -38,6 +38,8 @@ public class TopIssueBackfillHostedService : BackgroundService
             () =>
             {
                 var issueReady = backfiller.TryFastReady();
+                try { backfiller.TryRiskyFastReady(); }
+                catch (Exception ex) { Log.Warn(ex, "[SQL] 風險事件來源鍵啟動快判失敗，改由背景回填處理：{Msg}", ex.Message); }
                 try { permissionDedupe?.TryFastReady(); }
                 catch (Exception ex) { Log.Warn(ex, "[SQL] 權限異動去重鍵雜湊啟動快判失敗，改由背景回填處理：{Msg}", ex.Message); }
                 return issueReady;

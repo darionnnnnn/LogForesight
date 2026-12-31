@@ -34,7 +34,7 @@ public class CryptoRecoveryTests : IDisposable
         new(_store, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(), new FakeUserStore(),
             new MailNotificationService(_store, new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+                new FakeAnalysisRecordQuery(),
                 new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
                 new ScheduleFreshnessService(new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")), new ScheduleOptionsStore(_fx.Blob("schedule_options"))),
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)),

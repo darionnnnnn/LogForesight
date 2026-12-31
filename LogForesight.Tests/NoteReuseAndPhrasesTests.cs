@@ -223,7 +223,7 @@ public class NoteReuseAndPhrasesTests : IDisposable
         var service = new SystemSettingsService(_settings, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(), new FakeUserStore(),
             new MailNotificationService(_settings, new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+                new FakeAnalysisRecordQuery(),
                 new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
                 new ScheduleFreshnessService(new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")),
                     new ScheduleOptionsStore(_fx.Blob("schedule_options"))),

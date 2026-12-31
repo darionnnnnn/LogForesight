@@ -45,7 +45,7 @@ public sealed class AdminReminderTodoTests : IDisposable
         _outbox = new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey));
         _mail = new MailNotificationService(
             _settings, new FakeSmtpMailSender(), _hosts, _users, _groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), _state,
+            new FakeAnalysisRecordQuery(), _state,
             new ScheduleFreshnessService(
                 new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_fx.Blob("schedule_options"))),
@@ -353,6 +353,7 @@ public sealed class AdminReminderTodoTests : IDisposable
         Assert.Contains("最近一趟取數失敗 1 趟", body);
         Assert.Contains("名下仍有單 1 位", body);
         Assert.Contains("未分組主機 1 台", body);
+        Assert.Contains("台主機沒有主機群組（一般使用者看不到，負責人除外），請補上群組", body);
         Assert.Contains("【處理人已停用或暫停接單、名下仍有單】共 1 位", body);
         Assert.Contains("休假者(rest)（暫停接單）名下還有 1 張單、2 件，請改派", body);
     }

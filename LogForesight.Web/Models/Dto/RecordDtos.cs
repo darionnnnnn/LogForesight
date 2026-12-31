@@ -42,12 +42,15 @@ public class RecordListItemDto
 
     /// <summary>統計已完成、AI 分析還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
     /// 與 AiAnalyzed=false 不同：那是「AI 已定案不需要或已嘗試但失敗」，這是「還沒定案」。
-    /// 前端顯示「AI 分析中」而非「統計模式」，避免看起來像失敗。</summary>
+    /// 前端的徽章是「AI 待補」，避免看起來像失敗。</summary>
     public bool AiPending { get; set; }
 
     /// <summary>AI 回覆格式異常而降級的次數（0＝沒降級過）。前端以 <c>aiStateOf</c> 搭配 <see cref="AiPending"/> 判定
     /// 「降級待補（第 N 次）」「已放棄」；已恢復成功的主機日次數仍保留，但不待補、未達上限，畫面視為一般完成。</summary>
     public int AiDegradedAttempts { get; set; }
+
+    /// <summary>AI 狀態代碼（<c>HostDayAiStatus</c>）：retry／pending／abandoned／done／not-needed／none。</summary>
+    public string? AiState { get; set; }
 
     /// <summary>處理狀態（由問題層級推導：全結案→已處理、部分→處理中、未標記→退回日層級）</summary>
     public string HandlingStatus { get; set; } = HandlingStatuses.Open;
@@ -96,8 +99,10 @@ public class RecordHostGroupDto
     public string LatestDate { get; set; } = string.Empty;
     public string LatestRiskLevel { get; set; } = string.Empty;
     public string LatestHeadline { get; set; } = string.Empty;
-    public bool LatestAiPending { get; set; }
     public int LatestAiDegradedAttempts { get; set; }
+
+    /// <summary>最新一天的 AI 狀態代碼，見 <see cref="RecordListItemDto.AiState"/>。</summary>
+    public string? AiState { get; set; }
 }
 
 /// <summary>
@@ -320,6 +325,9 @@ public class RecordDetailDto
     /// <summary>AI 回覆格式異常而降級的次數，見 <see cref="RecordListItemDto.AiDegradedAttempts"/> 的說明。</summary>
     public int AiDegradedAttempts { get; set; }
 
+    /// <summary>AI 狀態代碼，見 <see cref="RecordListItemDto.AiState"/>。</summary>
+    public string? AiState { get; set; }
+
     /// <summary>原始樣本訊息與詳情已超過保留期並清除（整列與統計欄、問題清單仍保留）</summary>
     public bool DetailPruned { get; set; }
 
@@ -463,7 +471,7 @@ public class IssueDto
     public string HandlingStatusText { get; set; } = string.Empty;
 
     /// <summary>
-    /// true＝從未標記過且為低風險——前端顯示「不處理（預設）」而非「未處理」，
+    /// true＝從未標記過且為低風險——前端顯示「預設不處理」而非「未處理」，
     /// 並提供「確認不處理」／「調回未處理」兩個動作（§5.1 D-1 #2）。
     /// </summary>
     public bool IsDefaultUnhandled { get; set; }

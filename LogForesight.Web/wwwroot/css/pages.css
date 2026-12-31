@@ -1457,8 +1457,10 @@ a.lf-calendar__cell:focus-visible {
 .lf-rerun-summary dt { margin: 0; }
 .lf-rerun-summary dd { margin: 0; }
 
-/* 儀表板「高風險主機」（半寬面板）：固定欄寬，主機名與最新狀況單行省略（完整文字在 title），不必左右捲動 */
-#dashboard-hosts table { table-layout: fixed; }
+/* 儀表板「高風險主機」（半寬面板）：固定欄寬，主機名與最新狀況單行省略（完整文字在 title） */
+/* 最小寬度讓最新狀況欄保有 7rem 以上（扣掉主機 28% 與三個數字欄）：一般字級放得下（兩個面板 1200 以上才並排），
+   手機或字級調大時在容器內左右捲 */
+#dashboard-hosts table { table-layout: fixed; min-width: 27rem; }
 #dashboard-hosts th:nth-child(1) { width: 28%; }
 #dashboard-hosts th:nth-child(2),
 #dashboard-hosts th:nth-child(3) { width: 3.75rem; }
@@ -1470,6 +1472,9 @@ a.lf-calendar__cell:focus-visible {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* 最新狀況的 AI 徽章自成一行，問題標題在下一行省略，徽章不擠掉標題 */
+#dashboard-hosts td.text-truncate .lf-badge { display: flex; width: fit-content; }
 
 /* 變成區塊後就不再適用行內連結的點擊區例外：單行高度補到 24px */
 #dashboard-hosts td.text-truncate > a { line-height: 24px; }

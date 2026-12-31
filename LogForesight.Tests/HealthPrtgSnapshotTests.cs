@@ -25,7 +25,7 @@ public sealed class HealthPrtgSnapshotTests
             var settings = new ThrowOnReadSystemSettingsStore();
             var mail = new MailNotificationService(
                 settings, new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
-                new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+                new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(),
                 new MailNotifyStateStore(backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
             var service = new HealthService(backend, new SchedulerRunState(), backend.TopIssueBackfiller(), mail, freshness);
             _ = backend.HandlingMigrator.State;

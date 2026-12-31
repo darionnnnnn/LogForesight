@@ -28,6 +28,8 @@ function extractFunction(source, declaration) {
     }
     throw new Error(`production 函式未閉合：${declaration}`);
 }
+/** 這次才有的共用小函式：沒有時回空字串，讓案例紅在行為上而不是找不到宣告 */
+const optionalFunction = (source, declaration) => source.includes(declaration) ? extractFunction(source, declaration) : '';
 function extractLine(source, prefix) {
     const start = source.indexOf(prefix);
     assert(start >= 0, `找不到 production 宣告：${prefix}`);
@@ -68,6 +70,7 @@ const names = ['issueCell', 'issueStateBadges', 'evidencePanel', 'guidancePanel'
     'residualCredentialBlock', 'loginFailureDetailsTable', 'keyDetailsBlock', 'sampleMessagesTrigger', 'trendCell'];
 const body = [
     extractLine(recordDetail, 'const TREND_WORDS'),
+    recordDetail.includes('const SUPPRESSED_NOTE') ? extractLine(recordDetail, 'const SUPPRESSED_NOTE') : '',
     ...names.map(n => extractFunction(recordDetail, `function ${n}(`))
 ].join('\n');
 const fns = new Function('document', 'collapsibleText', 'metaLine', 'disclosure', 'button', 'severityCell', 'formatNumber', 'renderTable',
@@ -390,6 +393,57 @@ const cases = {
         assert(numbersOnly.children[0].className.includes('lf-meta-line'));
         assert.equal(fns.trendCell('').textContent, '');
         assert.equal(fns.trendCell('首次出現').children.length, 1, '只有狀態詞時不留空的數字行');
+    },
+    // ── 問題狀態、計數與處理面板 ──
+    defaultUnhandledBadgeWording() {
+        for (const canHandle of [true, false]) {
+            const statusControl = new Function('document', 'currentDetail', 'smallActionButton', 'isHandledByOthers', 'severityNeutralBadge', `
+                ${optionalFunction(recordDetail, 'function defaultUnhandledBadge(')}
+                ${extractFunction(recordDetail, 'function statusControl(')}
+                ${extractFunction(recordDetail, 'function defaultUnhandledControl(')}
+                return statusControl;`)(document, { canHandle }, text => button(text), () => false,
+                new Function('document', `${extractFunction(recordDetail, 'function severityNeutralBadge(')} return severityNeutralBadge;`)(document));
+            const node = statusControl({ isDefaultUnhandled: true });
+            const badge = all(node).find(n => (n.className || '').includes('lf-badge'));
+            assert.equal(badge.textContent, '預設不處理', `canHandle=${canHandle}`);
+            assert.equal(badge.title, '依設定，這個嚴重度不列入未處理');
+        }
+    },
+    progressCountsSkipMutedAndOmitResolved() {
+        const progress = document.createElement('div');
+        const render = issues => new Function('document', 'currentDetail', `
+            ${extractFunction(recordDetail, 'function isUnresolvedIssue(')}
+            ${extractFunction(recordDetail, 'function isInProgressIssue(')}
+            ${extractFunction(recordDetail, 'function renderProgress(')}
+            renderProgress();`)({ getElementById: () => progress }, { topIssues: issues });
+        render([{ isMuted: true }, { handlingStatus: 'false_positive' }, { handlingStatus: 'in_progress' }, {}]);
+        assert.equal(progress.textContent, '處理中 1／未處理 1');
+        render([{ handlingStatus: 'resolved' }, { isMuted: true, handlingStatus: 'in_progress' }]);
+        assert.equal(progress.textContent, '', '已結案不在這裡數；靜音中的不算');
+    },
+    handlingHintOnlyWhenCanHandle() {
+        const panel = readJs('pages', 'handling-panel.js');
+        const summary = new Function('document', 'derivedStatusLabel', 'formatDateTime', `
+            ${extractFunction(panel, 'function statusSummary(')}
+            return statusSummary;`)(document, () => '未處理', v => v);
+        const HINT = '沒有勾選問題時，儲存會改整天的狀態';
+        assert(allText(summary({ canHandle: true, openCaseCount: 0 })).includes(HINT));
+        const readOnly = allText(summary({ canHandle: false, openCaseCount: 0 }));
+        assert(!readOnly.includes(HINT) && !readOnly.includes('勾選'), '唯讀的人不顯示');
+    },
+    evidencePanelShowsMuteReason() {
+        reset();
+        const panel = fns.evidencePanel(baseIssue({ isMuted: true, muteTo: '2026-12-31', muteReason: '換硬碟前先觀察', mutedByAccount: 'DOMAIN\\a' }));
+        assert.deepEqual(labelsOf(panel), ['靜音'], '不因靜音多出「來源觀測未儲存」');
+        assert(allText(panel).includes('原因：換硬碟前先觀察'));
+        assert(allText(panel).includes('設定者：DOMAIN\\a'));
+    },
+    evidencePanelShowsSuppressionNote() {
+        reset();
+        ctx.currentDetail = { detailPruned: true };
+        const panel = fns.evidencePanel(baseIssue({ suppressed: true }));
+        assert.deepEqual(labelsOf(panel), ['抑制'], '詳情清除後仍要說明');
+        assert(allText(panel).includes('此規則已被本機抑制：只關掉通知與風險升級，事件仍照常紀錄'));
     },
     // ── 先前處理 ──
     // 視窗關閉後焦點要回到這顆按鈕；停用中的按鈕留不住焦點，所以要先還原才開視窗

@@ -662,7 +662,7 @@ async function loadDispatchPoolWarning() {
 }
 
 /**
- * 問題聚合欄背景回填狀態（回饋十三輪 A6，體檢 G2 殘餘）：/api/health/detail 的
+ * 問題排行資料整理的狀態（回饋十三輪 A6，體檢 G2 殘餘）：/api/health/detail 的
  * backfillInProgress/backfillDone/backfillTotal 過去沒有任何維運端讀取點——
  * 回填未完成時問題排行的次數與影響範圍會偏低但看起來正常，這是唯一能發現「數字還不準」的地方。
  * **失敗完全靜默**：這是加值資訊，載不到就不顯示，不該擋住設定頁其餘欄位（同 layout.js 的
@@ -674,8 +674,7 @@ async function loadBackfillStatus() {
         const detail = await api.get('/api/health/detail', { silent: true });
         if (!detail.backfillInProgress) return;
 
-        el.textContent = `問題聚合欄背景回填進行中（${detail.backfillDone} / ${detail.backfillTotal}）——` +
-            '完成前，問題排行的次數與影響範圍可能偏低。';
+        el.textContent = `舊資料整理中（${detail.backfillDone} / ${detail.backfillTotal}），完成前問題排行的數字可能偏低`;
         el.classList.remove('d-none');
     } catch {
         // 靜默：見函式註解

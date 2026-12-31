@@ -7,6 +7,7 @@ using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Repositories;
 using LogForesight.Web.Services;
 using LogForesight.Web.Services.Mail;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -53,14 +54,15 @@ public class DashboardServiceTests : IDisposable
         var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, new DayTodoCalculator(_handlingStore, _issueHandlingStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
-        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
+        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None),
+            new IssueHandlingRollupQuery(aggregates, statusResolver));
         var audit = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
         var currentUser = FakeCurrentUser.WithCapabilities();
         var permStore = new PermissionChangeStore(_fixture.NewContext);
         var permissionChanges = new PermissionChangeService(permStore, _hosts, visibility, currentUser, new RecordingAuditService(), _users, new NullReportReader(), new FakeSystemSettingsStore());
-        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
         var issueTodo = new IssueTodoQuery(aggregates, statusResolver, new FixedIssueExclusionSource(IssueExclusion.None));
 
         var dashboard = new DashboardService(
@@ -474,6 +476,57 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(drill.DistinctHostCount, summary.IssueTodo.AffectedHostCount);
     }
 
+    /// <summary>Linux 與 PRTG 的處理狀態鍵帶 EventKey 第五段，儀表板重點問題與問題查詢要給出同一個未處理主機數</summary>
+    [Theory]
+    [InlineData("syslog", "sshd", "rule-open", "rule-done")]
+    [InlineData("PRTG", "PRTG:disk_free_trend", "prtg:disk_free_trend:1", "prtg:disk_free_trend:2")]
+    public void 重點問題未處理主機數與問題查詢一致_全部結案的離開清單(string logName, string source, string openKey, string doneKey)
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        LogIssueSignature Signature(int eventId, string eventKey) => new()
+        {
+            LogName = logName, Source = source, EventId = eventId, EntryType = LogForesight.Core.Models.LogEntryType.Warning,
+            Category = IssueCategory.Storage, Severity = IssueSeverity.High, EventKey = eventKey
+        };
+        var open = Signature(0, openKey);
+        var done = Signature(1, doneKey);   // 另一個問題（EventId 不同），全部主機都結案
+        foreach (var name in new[] { "HOST-A", "HOST-B", "HOST-C" })
+        {
+            var host = AddHost(name, 1);
+            _recordStore.Append(new DailyAnalysisRecord
+            {
+                HostId = host.HostId, Host = name, Date = Anchor, RiskLevel = RiskLevels.High, TopIssues = new() { open, done }
+            });
+            _issueHandlingStore.Save(new IssueHandling
+            {
+                HostName = name, Date = Anchor, IssueKey = IssueSignatureKey.For(done),
+                Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+            });
+        }
+
+        var summary = _service.GetSummary(7);
+
+        var visibility = new AlwaysVisibleService(_hosts);
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var listService = new RecordListQueryService(
+            repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
+            _severityVisibility, visibility, aggregates,
+            new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore),
+            new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
+        var listed = listService.SearchByIssue(new RecordSearchRequest
+        {
+            From = DateTime.Parse(summary.From), To = DateTime.Parse(summary.To)
+        }).Items.Single(i => i.EventId == 0);
+
+        var top = Assert.Single(summary.TopIssues);
+        Assert.Equal(0, top.EventId);
+        Assert.Equal(3, top.OpenHostCount);
+        Assert.Equal(listed.UnhandledCount, top.OpenHostCount);
+        Assert.Equal(1, summary.ConcludedTopIssueCount);
+    }
+
     [Fact]
     public void 未處理問題KPI與依問題視角下鑽筆數一致_來源名稱大小寫不同視為同一問題()
     {
@@ -651,7 +704,7 @@ public class DashboardServiceTests : IDisposable
         var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, source);
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, new DayTodoCalculator(_handlingStore, _issueHandlingStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), source);
         var issueRanking = new IssueRankingBuilder(aggregates, _hosts, source);
         var audit = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
@@ -789,6 +842,37 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(1, summary.HighRiskDays);
     }
 
+    [Theory]
+    [InlineData(true, false, 0, "AI 摘要：待補")]
+    [InlineData(true, false, 2, "AI 摘要：待補（第 2 次格式異常）")]
+    [InlineData(false, true, 3, "AI 摘要：已放棄（連續 3 次格式異常）")]
+    [InlineData(false, true, 0, null)]
+    public void 問這頁的主機列寫得出AI摘要待補或已放棄(bool pending, bool analyzed, int attempts, string? expected)
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        var host = AddHost("SRV-AIQ", 1);
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Anchor, RiskLevel = RiskLevels.High, Headline = "磁碟錯誤偏多",
+            AiPending = pending, AiAnalyzed = analyzed
+        });
+        using (var ctx = _fixture.NewContext())
+            ctx.DailyRecords.ExecuteUpdate(s => s.SetProperty(r => r.AiDegradedAttempts, attempts));
+        var user = FakeCurrentUser.WithCapabilities();
+        var briefer = new DashboardQuestionBriefer(
+            ServiceFor(user, new SummaryCache(new DataVersionStamp()), (_, _, _) => new GapsDto()), user, new FakeSystemSettingsService());
+
+        var brief = briefer.BriefAsync(new AskAiRequest
+        {
+            Mode = AiQuestionModes.Page, Page = "dashboard", Query = "days=7",
+            Messages = new List<ChatMessageDto> { new() { Role = "user", Content = "哪台要先看？" } }
+        }, CancellationToken.None).GetAwaiter().GetResult();
+
+        Assert.Contains("SRV-AIQ", brief.UserPrompt);
+        if (expected == null) Assert.DoesNotContain("AI 摘要：", brief.UserPrompt);
+        else Assert.Contains(expected, brief.UserPrompt);
+    }
+
     /// <summary>以指定使用者與共用的快取組一個儀表板服務（其餘相依同建構子）；回報每次 gaps 呼叫的參數</summary>
     private DashboardService ServiceFor(FakeCurrentUser user, SummaryCache cache, PendingDispatchGapsProvider gaps,
         Func<AdminTodoService>? adminTodo = null, AuditLogStore? auditStore = null, DashboardBodyTimings? timings = null)
@@ -798,7 +882,7 @@ public class DashboardServiceTests : IDisposable
         var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, new DayTodoCalculator(_handlingStore, _issueHandlingStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
         var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
         var permissionChanges = new PermissionChangeService(new PermissionChangeStore(_fixture.NewContext), _hosts, visibility, user,
@@ -911,7 +995,7 @@ public class DashboardServiceTests : IDisposable
     {
         var mail = new MailNotificationService(
             _settingsStore, new FakeSmtpMailSender(), _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
             new ScheduleFreshnessService(
                 new BatchRunStore(_fixture.LogStore("batch_runs"), _fixture.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_fixture.Blob("schedule_options"))),

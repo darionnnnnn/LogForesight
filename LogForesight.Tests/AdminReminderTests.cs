@@ -42,7 +42,7 @@ public sealed class AdminReminderTests
         var state = new MailNotifyStateStore(fx.Blob("mail_notify_state"));
         var mail = new MailNotificationService(
             settings, new FakeSmtpMailSender(), hosts, users, groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), state,
+            new FakeAnalysisRecordQuery(), state,
             new ScheduleFreshnessService(
                 new BatchRunStore(fx.LogStore("batch_runs"), fx.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(fx.Blob("schedule_options"))),
@@ -73,7 +73,7 @@ public sealed class AdminReminderTests
         var outbox = new WorkOrderOutboxStore(fx.Blob(WorkOrderOutboxStore.BlobKey));
         var mail = new MailNotificationService(
             settings, new FakeSmtpMailSender(), hosts, users, groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), state,
+            new FakeAnalysisRecordQuery(), state,
             new ScheduleFreshnessService(
                 new BatchRunStore(fx.LogStore("batch_runs"), fx.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(fx.Blob("schedule_options"))),

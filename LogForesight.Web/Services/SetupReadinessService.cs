@@ -143,7 +143,7 @@ public class SetupReadinessService
         new StepMetadata("netiq", "NetIQ Sentinel 與主機", "/admin/netiq",
             _ => true,
             ctx => ctx.HasNetiqHosts,
-            _ => "已有啟用中的 Sentinel 與可輪巡的 NetIQ 主機。", _ => "尚未設定 Sentinel 或沒有可輪巡的 NetIQ 主機。"),
+            _ => "已有啟用中的 Sentinel 與可取數的 NetIQ 主機。", _ => "尚未設定 Sentinel 或沒有可取數的 NetIQ 主機。"),
 
         new StepMetadata("groups", "主機群組與授權", "/admin/groups",
             _ => true,

@@ -436,7 +436,7 @@ public class NetiqDiscoveryService
         _audit.Record(
             action: AuditActions.NetiqImportApplied,
             summary: $"從 NetIQ 匯入（Sentinel：{result.ServerName}）：新增 {result.Added}、更新 {result.Updated}" +
-                     (result.Revived > 0 ? $"、復活 {result.Revived}" : ""),
+                     (result.Revived > 0 ? $"、來源移除後重新啟用 {result.Revived}" : ""),
             targetKind: "netiq_import",
             targetId: result.ServerName,
             detail: new { result.ServerName, result.Added, result.Updated, result.Revived, HostCount = result.ImportedCount });

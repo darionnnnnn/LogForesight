@@ -40,11 +40,7 @@
             <div id="prtg-effectiveness-error" class="mb-3" aria-live="polite"></div>
             <div id="prtg-effectiveness-metrics" class="row g-2 d-none" aria-label="使用效果指標"></div>
             <div id="prtg-effectiveness-rule-marks"></div>
-            <details class="small mt-3" id="prtg-effectiveness-details">
-                <summary class="py-1">指標定義與限制</summary>
-                <p class="mt-2 mb-1" id="prtg-effectiveness-semantics"></p>
-                <p class="mb-0 text-muted" id="prtg-effectiveness-limitations"></p>
-            </details>
+            <div class="lf-text-meta mt-2 d-none" id="prtg-effectiveness-limitations" role="status"></div>
         </div>
     </section>
 
@@ -462,7 +458,6 @@
                         <div class="border rounded p-2 bg-light">
                             <div class="lf-text-meta">已對應主機</div>
                             <div class="fs-5 fw-semibold" id="prtg-mirror-mapped-hosts">-</div>
-                            <div class="lf-text-meta" id="prtg-mirror-unmapped-sub">未對應 - 台</div>
                             <div class="lf-text-meta" id="prtg-mirror-last-device-sync">結構最後同步：-</div>
                         </div>
                     </div>
@@ -516,13 +511,12 @@
                         <span class="lf-text-meta" id="prtg-mirror-map-date">對應基準日：-</span>
                     </div>
                     <div class="d-flex flex-wrap gap-4 small mb-2">
-                        <div>已對應主機：<span class="lf-text-data" id="prtg-mirror-map-ok">0</span></div>
-                        <div>衝突主機：<span class="lf-text-data" id="prtg-mirror-map-conflict">0</span></div>
-                        <div>未對應主機：<button type="button" class="lf-nav-item d-inline-block w-auto m-0 lf-text-data" id="prtg-mirror-map-unmatched" aria-label="跳至未對應主機清單" title="跳至未對應主機清單">0</button></div>
-                        <div>名稱不一致：<span class="lf-text-data" id="prtg-mirror-map-name-mismatch">0</span></div>
-                        <div>已排除 IP：<span class="lf-text-data" id="prtg-mirror-ip-exclude-count">0</span></div>
-                        <div>白名單 sensor：<span class="lf-text-data" id="prtg-mirror-whitelist-count">0</span></div>
-                        <div>其中已對應主機：<span class="lf-text-data" id="prtg-mirror-whitelist-mapped">0</span></div>
+                        <div>衝突主機：<span class="lf-text-data" id="prtg-mirror-map-conflict">-</span></div>
+                        <div>未對應主機：<button type="button" class="lf-nav-item d-inline-block w-auto m-0 lf-text-data" id="prtg-mirror-map-unmatched" aria-label="跳至未對應主機清單" title="跳至未對應主機清單">-</button></div>
+                        <div>名稱不一致：<span class="lf-text-data" id="prtg-mirror-map-name-mismatch">-</span></div>
+                        <div>已排除 IP：<span class="lf-text-data" id="prtg-mirror-ip-exclude-count">-</span></div>
+                        <div>白名單 sensor：<span class="lf-text-data" id="prtg-mirror-whitelist-count">-</span></div>
+                        <div>在已對應主機上 <span class="lf-text-data" id="prtg-mirror-whitelist-mapped">-</span> 顆</div>
                     </div>
                     <div class="lf-text-meta mb-3">白名單 sensor 是每日實際會擷取數值的量級。</div>
                       <div class="small border rounded p-2 mb-3 lf-pending" id="prtg-risk-review" role="status"></div>

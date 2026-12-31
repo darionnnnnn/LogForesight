@@ -88,7 +88,7 @@ const cases = {
         openConfirm({ changeId: 2, hostName: 'B' }, 'suspicious');
         loaded();
         await sending;
-        assert.equal(button.textContent, '標記可疑');
+        assert.equal(button.textContent, '標記為可疑');
         assert(!button.disabled);
     },
     unparsedRowHasToggleThatShowsRawText() {

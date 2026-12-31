@@ -103,7 +103,7 @@ public class HealthServiceTests : IDisposable
     /// 其餘相依給最小可用的替身即可</summary>
     private MailNotificationService NewMailService() => new(
         new FakeSystemSettingsStore(), new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
-        new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+        new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(),
         new MailNotifyStateStore(_backend.Blob("mail_notify_state")), NewFreshnessService(), new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
 
     [Fact]

@@ -15,6 +15,11 @@ public sealed class RecordDetailIssueCellBehaviorTests
 
     [NodeTheory]
     [InlineData("judgmentLayerOrder")]
+    [InlineData("defaultUnhandledBadgeWording")]
+    [InlineData("progressCountsSkipMutedAndOmitResolved")]
+    [InlineData("handlingHintOnlyWhenCanHandle")]
+    [InlineData("evidencePanelShowsMuteReason")]
+    [InlineData("evidencePanelShowsSuppressionNote")]
     [InlineData("identicalTextShownOnce")]
     [InlineData("noGuidanceLeavesNoEmptyNode")]
     [InlineData("judgmentExcludesEvidence")]

@@ -79,7 +79,7 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         // 其他範圍已把結案的抽掉，畫面不顯示處理進度
         if (all)
         {
-            data.Fact("已結案的風險日", dto.Handling.ResolvedCount);
+            data.Fact("已處理的風險日（含不處理、誤報、已知雜訊）", dto.Handling.ResolvedCount);
             data.Fact("高、中風險日合計", dto.Handling.TotalCount);
         }
         else
@@ -159,7 +159,7 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         data.Fact("結案後再發生", $"{PageBriefData.Number(recurrence.Recurred)} 組");
         data.Fact("觀察期滿沒有再發生", $"{PageBriefData.Number(recurrence.NotRecurred)} 組");
         data.Fact("仍在觀察期", $"{PageBriefData.Number(recurrence.Observing)} 組");
-        data.Fact("再發生率", recurrence.Rate is { } rate ? $"{Percent(rate)}%" : "期間內沒有可評估的已處理問題");
+        data.Fact("再發生率", recurrence.Rate is { } rate ? $"{Percent(rate)}%" : "期間內沒有修好的問題可以評估");
         NoteDefinition("各時段的處理狀態", dto.Definitions.Resolution);
         NoteDefinition("未結案帳齡", dto.Definitions.Aging);
         NoteDefinition("再發生率", dto.Definitions.Recurrence);
@@ -167,9 +167,9 @@ public sealed class ReportsQuestionBriefer : PageQuestionBriefer
         data.List($"未結案帳齡（算到 {dto.AsOf}）", dto.Aging.Select(a => $"{a.Label} 天：{PageBriefData.Number(a.Count)} 個風險日"), dto.Aging.Count, "段");
         // 服務只給前 10 名，不知道總數
         data.List("結案後再發生的問題（次數多的在前）", recurrence.TopRecurring.Select(i =>
-            $"{PageBriefData.Clean(i.Label, 120)}：已處理主機 {PageBriefData.Number(i.HostCount)} 台、再發生 {PageBriefData.Number(i.RecurredCount)} 台"), null);
+            $"{PageBriefData.Clean(i.Label, 120)}：修好的主機 {PageBriefData.Number(i.HostCount)} 台、再發生 {PageBriefData.Number(i.RecurredCount)} 台"), null);
         data.List("各時段的處理狀態（新的在前）", dto.Buckets.AsEnumerable().Reverse().Select(b =>
-            $"{Period(b)}：已結案 {PageBriefData.Number(b.Resolved)}、處理中 {PageBriefData.Number(b.InProgress)}、未處理 {PageBriefData.Number(b.Open)}、合計 {PageBriefData.Number(b.Total)}"),
+            $"{Period(b)}：已處理 {PageBriefData.Number(b.Resolved)}、處理中 {PageBriefData.Number(b.InProgress)}、未處理 {PageBriefData.Number(b.Open)}、合計 {PageBriefData.Number(b.Total)}"),
             dto.Buckets.Count, "段");
         return data;
 

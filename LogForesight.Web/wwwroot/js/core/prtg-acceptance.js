@@ -19,7 +19,7 @@ const OUTCOME_TEXT = {
 };
 
 /**
- * @returns {{ key: string, label: string, state: 'ok'|'pending'|'na'|'nodata'|'loading'|'error', detail: string,
+ * @returns {{ key: string, label: string, state: 'ok'|'running'|'backlog'|'failed'|'na'|'nodata'|'loading'|'error', detail: string,
  *             path?: string, tab?: string, linkText?: string }[]}
  */
 export function evaluateScheduledAcceptance({ scheduleStatus, aiStatus, snapshotHours }) {
@@ -30,7 +30,7 @@ function scheduledRunItem(status) {
     const base = { key: 'scheduled-run', label: '最近一趟排程取數的 PRTG 結果', path: '/runs#list', linkText: '檢視執行紀錄' };
     if (status === undefined) return { ...base, state: 'loading', detail: '讀取中…' };
     if (status === null) return { ...base, state: 'error', detail: '無法讀取排程狀態。' };
-    if (status.isRunning) return { ...base, state: 'pending', detail: '取數執行中，結束後再確認。' };
+    if (status.isRunning) return { ...base, state: 'running', detail: '取數執行中，結束後再確認。' };
     const day = status.prtgLastScheduledDay;
     // 後端只看最近幾天已結束的排程執行（SchedulerHostedService.PrtgRunHealth）；天數不在這裡再寫一份
     if (!day) return { ...base, state: 'nodata', detail: '最近沒有已結束的排程執行（立即執行不計入）。' };
@@ -38,7 +38,7 @@ function scheduledRunItem(status) {
     const summary = `${day.date}：問題 ${day.findings} 筆、歸戶主機 ${day.attributedHosts} 台`;
     return day.outcome === 'success'
         ? { ...linked, state: 'ok', detail: `${summary}。` }
-        : { ...linked, state: 'pending', detail: `${summary}，結局為「${OUTCOME_TEXT[day.outcome] ?? '未知'}」。` };
+        : { ...linked, state: 'failed', detail: `${summary}，結局為「${OUTCOME_TEXT[day.outcome] ?? '未知'}」。` };
 }
 
 function aiItem(status) {
@@ -47,10 +47,10 @@ function aiItem(status) {
     if (status === null) return { ...base, state: 'error', detail: '無法讀取 AI 分析狀態。' };
     if (status.idleReason === 'disabled') return { ...base, state: 'na', detail: 'AI 未設定，不需判讀。' };
     // 與排程頁 AI 卡同一句話：站台啟動後的存量校正完成前，待補 0 件不代表判讀跟上了
-    if (status.idleReason === 'backfill-pending') return { ...base, state: 'pending', detail: '站台啟動後正在校正既有分析資料，完成後再確認。' };
-    if (status.isRunning) return { ...base, state: 'pending', detail: 'AI 判讀進行中。' };
-    if (status.pendingTotal > 0) return { ...base, state: 'pending', detail: `還有 ${status.pendingTotal} 件待判讀。` };
-    if (status.lastRunSuccess === false) return { ...base, state: 'pending', detail: '待判讀 0 件，但上一次 AI 執行沒有正常結束。' };
+    if (status.idleReason === 'backfill-pending') return { ...base, state: 'running', detail: '站台啟動後正在校正既有分析資料，完成後再確認。' };
+    if (status.isRunning) return { ...base, state: 'running', detail: 'AI 判讀進行中。' };
+    if (status.pendingTotal > 0) return { ...base, state: 'backlog', detail: `還有 ${status.pendingTotal} 件待判讀。` };
+    if (status.lastRunSuccess === false) return { ...base, state: 'failed', detail: '待判讀 0 件，但上一次 AI 執行沒有正常結束。' };
     // lastRunSuccess 是行程內狀態，站台重啟後為 null：沒有失敗證據且待補 0 件就算跟上
     return { ...base, state: 'ok', detail: '待判讀 0 件。' };
 }
@@ -65,5 +65,5 @@ function snapshotItem(hours) {
     const latest = hours[hours.length - 1];
     const alive = latest != null && latest.successes > 0;
     const detail = `${met}／${withTargets.length} 小時品質達標` + (alive ? '。' : '；最近一個完整小時沒有成功的快照。');
-    return { ...base, state: met / withTargets.length >= SNAPSHOT_HOUR_RATIO && alive ? 'ok' : 'pending', detail };
+    return { ...base, state: met / withTargets.length >= SNAPSHOT_HOUR_RATIO && alive ? 'ok' : 'failed', detail };
 }

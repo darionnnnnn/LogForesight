@@ -32,7 +32,7 @@ public sealed class PrtgSnapshotDiagnosticsController : ControllerBase
             // ok 可用值可能覆蓋 sampled；它不能證明快照成功，因此 ok-covered 與 healthy 分開回報。
             StateName(x.State),
             x.Targets, x.AvailableValues, x.Attempts, x.Successes, x.Skips, x.WriteFailures,
-            x.Reasons, x.SampledUsableValues, x.SampledLowCoverageValues, x.OkValues, x.DatabaseUsableValues,
+            ReasonCounts(x.Reasons), x.SampledUsableValues, x.SampledLowCoverageValues, x.OkValues, x.DatabaseUsableValues,
             FailureCounts(x.ReasonCodes))).ToArray();
         return ApiResponse<PrtgSnapshotDiagnosticsDto>.Ok(new PrtgSnapshotDiagnosticsDto(hours, PrtgSnapshotJournalDto.From(_snapshot.GetJournalPreview())));
     }
@@ -55,6 +55,11 @@ public sealed class PrtgSnapshotDiagnosticsController : ControllerBase
         return ApiResponse<PrtgSnapshotArchiveDto>.Ok(
             new PrtgSnapshotArchiveDto(result.Location, result.Rows, result.Earliest, result.Latest, result.StopCode));
     }
+
+    /// <summary>儲存的鍵（原因碼或說明字串）換成中文說明；換完同一句的次數合併。</summary>
+    internal static IReadOnlyDictionary<string, int> ReasonCounts(IReadOnlyDictionary<string, int> reasons) =>
+        reasons.GroupBy(r => PrtgSnapshotAlert.ReasonLabel(r.Key))
+            .ToDictionary(g => g.Key, g => g.Sum(r => r.Value));
 
     /// <summary>該小時各批查詢的失敗原因與重試成功次數（固定原因碼＋白話標籤，依 <see cref="PrtgSnapshotFailureReasons.All"/> 的順序）。</summary>
     internal static IReadOnlyList<PrtgSnapshotFailureCountDto> FailureCounts(IReadOnlyDictionary<string, int> reasonCodes) =>

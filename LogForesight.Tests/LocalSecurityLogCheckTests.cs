@@ -68,7 +68,7 @@ public sealed class LocalSecurityLogCheckTests : IDisposable
         var freshness = new ScheduleFreshnessService(Runs(), Schedule());
         var mail = new MailNotificationService(
             new FakeSystemSettingsStore(), new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
-            new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)),
             new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
         return new HealthService(_backend, new SchedulerRunState(), _backend.TopIssueBackfiller(), mail, freshness,

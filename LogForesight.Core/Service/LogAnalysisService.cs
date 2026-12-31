@@ -14,7 +14,10 @@ public class LogAnalysisService
 
     /// <summary>低風險日定案文字（統計段與 <see cref="RetryAiAsync"/> 的低風險跳過共用）</summary>
     public const string LowRiskHeadline = "今日狀況正常，無需處理";
-    private const string LowRiskSummary = "今日無異常訊號，規則/趨勢/慢速趨勢/關聯四層檢查全數通過。";
+
+    /// <summary>低風險日的標題：資料不完整時只能說尚未偵測到，不看當天有沒有低風險問題（缺資料要講清楚）。</summary>
+    private static string LowRiskDayHeadline(DailyAnalysisRecord record) =>
+        record.HasCoverageGap ? NoAiSummary.NoIssueIncompleteHeadline : LowRiskHeadline;
 
     /// <summary>敘事欄位（story/trend_story/action）的合理長度上限。這些是一到兩句話的白話敘述，
     /// 不該超過這個長度，超過視為模型異常重複輸出（JSON 語法可能仍合法，但內容不合理），觸發 JSON 重試。
@@ -238,7 +241,7 @@ public class LogAnalysisService
     /// <see cref="RetryAiAsync"/> 補完。
     ///
     /// 「需要 AI」的判準：<c>useAi &amp;&amp; !lowRisk</c>——低風險日（規則／趨勢／慢速趨勢／關聯四層皆無訊號）
-    /// 一律直接定案為「今日狀況正常，無需處理」，不排 AI。
+    /// 一律直接定案（標題見 <see cref="LowRiskDayHeadline"/>），不排 AI。
     /// </summary>
     /// <param name="hostOs">'windows'（預設）｜'linux'（docs/archive/FEEDBACK-12-PLAN.md §4.3）：Linux 主機
     /// 跳過跨 log 關聯比對（<see cref="CorrelationAnalyzer"/> 目前無 Platform 概念，Linux 事件
@@ -460,8 +463,8 @@ public class LogAnalysisService
 
         if (needsAi)
         {
-            record.Headline = "（統計已完成，AI 分析排隊中）";
-            record.Summary = "（統計已完成，AI 分析排隊中）";
+            record.Headline = NoAiSummary.QueuedText;
+            record.Summary = NoAiSummary.QueuedText;
             record.AiPending = true;
             return (record, true);
         }
@@ -470,8 +473,8 @@ public class LogAnalysisService
         // 兩者都在這裡直接定案，不進 AI 段
         bool skipAiForLowRisk = useAi && lowRisk;
         // 沒有 AI 摘要時全站同一個出口（NoAiSummary）：標題是當日最重的問題名稱與白話說明，摘要留空不重複
-        record.Headline = skipAiForLowRisk ? LowRiskHeadline : NoAiSummary.HeadlineFor(issues, record.HasCoverageGap);
-        record.Summary = skipAiForLowRisk ? LowRiskSummary : string.Empty;
+        record.Headline = skipAiForLowRisk ? LowRiskDayHeadline(record) : NoAiSummary.HeadlineFor(issues, record.HasCoverageGap);
+        record.Summary = string.Empty;
 
         // record 此時已是完整定案內容（Headline/Summary/RiskLevel/TrendAlerts/CorrelationAlerts/
         // UncoveredChecks/DataIncomplete 皆已設好），直接傳給報告產生器，PrepareAsync 會就地
@@ -589,7 +592,7 @@ public class LogAnalysisService
         // 2000 台規模下這是 AI 時間預算能否成立的關鍵。舊資料中被標待補的低風險日，補跑到這裡也一併清掉待補。
         if (pendingRecord.RiskLevel == RiskLevels.Low && pendingRecord.RiskBasis != "ai_raise")
         {
-            return new AiOutcome(LowRiskHeadline, LowRiskSummary, string.Empty, string.Empty,
+            return new AiOutcome(LowRiskDayHeadline(pendingRecord), string.Empty, string.Empty, string.Empty,
                 pendingRecord.RiskLevel, pendingRecord.RiskBasis, false,
                 pendingRecord.ScreenedTailCount, pendingRecord.ScreeningNotes,
                 null, new List<CategoryDeepDive>(),
@@ -821,8 +824,8 @@ public class LogAnalysisService
         // 偵測（規則/趨勢/關聯）與規則命中問題的處置建議（靜態知識庫）完全不受影響，
         // 只是少了白話摘要——降級語意刻意用正面表述，AI 已不是偵測的必要環節
         // headline 用規則層結論（與格式異常降級共用），並帶「AI 待補」後綴（回饋二十輪 N）：這種主機日維持
-        // AiPending 讓「只補跑失敗或未執行」撿得到，但前端對 AiPending 一律顯示「AI 分析中」——
-        // 沒有這個標記，失敗的主機日會永久顯示成「分析中」，使用者看不出它其實已經失敗
+        // AiPending 讓「只補跑失敗或未執行」撿得到，但前端對 AiPending 一律顯示「AI 待補」——
+        // 沒有這個標記，失敗的主機日會永久顯示成「待補」，使用者看不出它其實已經失敗
         Log.Error("{Date:yyyy-MM-dd} 主分析完全失敗，降級為統計模式：{Error}", date, result.Error);
         return new MainAnalysisResult(AiDegradation.BuildServiceFailedHeadline(issues),
             $"偵測與處置建議仍完整，僅白話摘要因 AI 服務未回應而從缺（{result.Error}）。可用排程頁「只補跑失敗或未執行」補回。",
@@ -1127,7 +1130,7 @@ public class LogAnalysisService
             if (trendAlerts.Count > 0) return "trend";
             if (correlations.Count > 0) return "correlation";
             var high = issues.FirstOrDefault(i => !i.Suppressed && i.Severity == IssueSeverity.High);
-            return high != null ? $"high_issue:{high.Source} EventId {high.EventId}" : "medium";
+            return high != null ? $"high_issue:{high.Source} EventId {high.EventId}" : null;
         }
 
         return null;   // 低風險：沒有明確依據可講

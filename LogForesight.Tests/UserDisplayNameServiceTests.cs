@@ -412,7 +412,7 @@ public class UserDisplayNameServiceTests
             _settingsStore,
             new FakeRecordRepository(hosts),
             new HandlingProgressCalculator(new FakeIssueHandlingStore(), new FakeHandlingStore(), new FakeIssueCaseStore(), _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None)),
-            new FakeIssueAggregateQuery(),
+            new DayTodoCalculator(new FakeHandlingStore(), new FakeIssueHandlingStore(), hosts, _settingsStore, new FakeRecordRepository(hosts), new FakeIssueAggregateQuery(), new FixedIssueExclusionSource(IssueExclusion.None)),
             displayNameService, new FixedIssueExclusionSource(IssueExclusion.None));
 
         var workload = service.GetHandlerWorkload(user.UserId, false);

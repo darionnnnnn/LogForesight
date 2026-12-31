@@ -9,7 +9,7 @@
 import { api, getAiAvailable, getCurrentUser, hasCapability, getDisplaySettings, canViewHandlerPage } from '../core/api.js';
 import { appUrl, recordsUrl, recordDetailUrl } from '../core/paths.js';
 import { renderTable, renderLoading, renderEmpty, toast, icon, confirmAction, confirmActionWithReason, withBusy, showDetailModal, guardLoad, helpIcon, button, button as makeButton, linkButton, collapsibleText, toggleAllTableDetails } from '../core/ui.js';
-import { categoryName, riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, severityName, SEVERITY_ORDER, todayLocal, aiStateOf, aiDegradedBadge, severityCell, logSourceName, netiqAttemptStatusName } from '../core/format.js';
+import { categoryName, riskBadge, severityBadge, elevatesBadge, formatNumber, formatUserName, severityName, SEVERITY_ORDER, todayLocal, aiStateText, aiStateBadge, hasNoAiSummary, severityCell, logSourceName, netiqAttemptStatusName } from '../core/format.js';
 import { initHandlingPanel, refreshSelection, derivedStatusLabel, derivedStatusShortLabel, issueOrdersOf } from './handling-panel.js';
 import { createSideRail } from '../core/side-rail.js';
 import { registerAiPage } from '../core/ai-assistant.js';
@@ -100,11 +100,13 @@ let aiAvailable = false;
  *   pending    未處理：沒有結案標記、也沒有人在處理
  *   mine       我處理中：進行中案件的處理人是我，或我把它標成處理中／觀察中
  *   others     他人處理中：進行中案件的處理人是別人
- *   done       已完成：結案四態＋「不處理（預設）」＋「已知雜訊（自動）」
+ *   done       已完成：結案四態＋「預設不處理」＋「已知雜訊（自動）」
  *
- * 三個選項是這四個桶的組合，字面與內容一致、計數＝切過去實際列出的列數：
- *   待處理              pending＋mine（不含他人處理中、不含已完成）
- *   全部（含已完成）     四個桶全列；未處理與處理中排在每個分節的最前面，已完成排在後面，不收合
+ * 顯示範圍另把靜音中且未完成的問題歸到 muted 桶（scopeBucket）。
+ *
+ * 三個選項是這些桶的組合，字面與內容一致、計數＝切過去實際列出的列數：
+ *   待處理              pending＋mine（不含他人處理中、靜音中、已完成）
+ *   全部（含已完成）     全部的桶；未處理與處理中排在每個分節的最前面，已完成排在後面，不收合
  *   只看已完成          done
  * **預設不顯示他人處理中**（只有「全部」看得到）——同一個問題同時有兩個人在動，
  * 後標的會蓋掉先標的，那是這個功能要防的事（後端另有一道拒絕，見 IssueHandlingCommandService）。
@@ -112,7 +114,7 @@ let aiAvailable = false;
  */
 const SCOPE_OPTIONS = [
     { value: 'pending', label: '待處理', buckets: ['pending', 'mine'] },
-    { value: 'all', label: '全部（含已完成）', buckets: ['pending', 'mine', 'others', 'done'] },
+    { value: 'all', label: '全部（含已完成）', buckets: ['pending', 'mine', 'others', 'muted', 'done'] },
     { value: 'done-only', label: '只看已完成', buckets: ['done'] }
 ];
 
@@ -142,13 +144,19 @@ function isHandledByOthers(issue) {
     return issueBucket(issue) === 'others';
 }
 
+/** 顯示範圍用的桶：靜音中且還沒完成的只在「全部」；能不能勾選仍看 issueBucket */
+function scopeBucket(issue) {
+    const bucket = issueBucket(issue);
+    return issue.isMuted && bucket !== 'done' ? 'muted' : bucket;
+}
+
 function currentScopeOption() {
     return SCOPE_OPTIONS.find(o => o.value === currentScope) ?? SCOPE_OPTIONS[0];
 }
 
 /** 通過顯示範圍篩選（與嚴重度篩選是 AND 關係，兩者都在 visibleTopIssues 套用） */
 function inCurrentScope(issue) {
-    return currentScopeOption().buckets.includes(issueBucket(issue));
+    return currentScopeOption().buckets.includes(scopeBucket(issue));
 }
 
 /** 詢問 AI 的「指定問題」只列目前篩選後看得到的問題 */
@@ -413,33 +421,9 @@ async function setupNextUnhandled() {
     button.classList.remove('d-none');
 }
 
-/**
- * 標題列的 AI 狀態徽章（沒有要顯示的回 null）。狀態一律看欄位（aiStateOf），不比對標題文字：
- * 降級待補／已放棄 → 排隊或執行中「AI 分析中」 → 未分析「統計模式」。案件授與檢視不顯示 AI 狀態。
- */
+/** 標題列的 AI 狀態徽章；完成的日子與案件授與檢視回 null（完成的「AI 摘要」跟著結論列放） */
 function aiStatusBadge(detail) {
-    if (detail.caseGrantOnly) return null;
-
-    const degradedBadge = aiDegradedBadge(detail);
-    if (degradedBadge) return degradedBadge;
-
-    if (aiStateOf(detail) === 'pending') {
-        // 統計段已寫入、AI 段還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
-        // 中性色，不能顯示成跟「統計模式（AI 未分析）」一樣，那看起來像失敗
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--info';
-        badge.textContent = 'AI 分析中';
-        badge.title = '統計結果已完成，AI 白話摘要正在背景處理，稍後重新整理即可看到';
-        return badge;
-    }
-    if (!detail.aiAnalyzed) {
-        const badge = document.createElement('span');
-        badge.className = 'lf-badge lf-badge--secondary';
-        badge.textContent = '統計模式（AI 未分析）';
-        badge.title = '這天沒有呼叫 AI，規則與趨勢告警照常運作';
-        return badge;
-    }
-    return null;
+    return detail.caseGrantOnly ? null : aiStateBadge(detail, 'detail');
 }
 
 /**
@@ -452,11 +436,13 @@ function aiSummaryBlock(detail, statusBadge = null) {
     // headline/brief/summary/trendAssessment/action 皆為 AI 產出（見 DailyAnalysisRecord）。
     // 刻意用 renderAiInline 而非區塊版：prompt 要求這幾欄是散文短句（一句話標題、白話說明），
     // 清單／表格不在預期輸出內；inline 附加而不清空。
-    // aiAnalyzed 為 false 時這些欄位其實是統計模式的替代文字，不是 AI 產出：版面相同，
-    // 但不放「AI 摘要」徽章、不顯示重點速報、建議處置不上底色。
-    const aiOn = Boolean(detail.aiAnalyzed);
+    // 沒有 AI 寫的內容時這些欄位是規則的文字：版面相同，但不放「AI 摘要」徽章、不顯示重點速報、建議處置不上底色。
+    // aiAnalyzed 只用來分辨待補的日子有沒有上一次的 AI 內容可看。
+    const aiOn = Boolean(detail.aiAnalyzed) && !hasNoAiSummary(detail.aiState);
     const brief = aiOn ? detail.brief : '';
-    if (!detail.headline && !brief && !detail.summary && !detail.trendAssessment && !detail.action) return null;
+    // 徽章的說明要滑過才看得到，要人動手的狀態另外常駐一行
+    const abandoned = !detail.caseGrantOnly && detail.aiState === 'abandoned';
+    if (!detail.headline && !brief && !detail.summary && !detail.trendAssessment && !detail.action && !abandoned) return null;
 
     const root = document.createElement('div');
     root.className = 'lf-briefing';
@@ -474,11 +460,17 @@ function aiSummaryBlock(detail, statusBadge = null) {
         if (aiOn && !statusBadge) {
             const badge = document.createElement('span');
             badge.className = 'lf-badge lf-badge--secondary';
-            badge.textContent = 'AI 摘要';
+            badge.textContent = aiStateText('done').badge;
             row.appendChild(badge);
         }
         if (statusBadge) row.appendChild(statusBadge);
         root.appendChild(row);
+    }
+    if (abandoned) {
+        const note = document.createElement('div');
+        note.className = 'lf-text-meta';
+        note.textContent = '想再試一次，請管理員到「排程作業」重新分析。';
+        root.appendChild(note);
     }
 
     // 四段共用同一種眉標（lf-text-label、h3）：重點速報、建議處置、狀況、趨勢
@@ -555,18 +547,27 @@ function identityFacts(detail) {
     return [os, ip];
 }
 
-/** 頁首「資料來源」：把後端列舉值轉成白話，並說明這一天還能不能補 PRTG 資料 */
+/**
+ * 頁首的來源句：取數成功或沒有取數紀錄時只寫來源，其他狀態一律寫出來；
+ * 能不能再補 PRTG 資料是規則說明，放在旁邊的 ?。
+ */
 function sourceLine(detail) {
+    let text;
+    let rule;
     if (detail.logSource === 'Prtg') {
-        return '資料來源：PRTG（當日沒有日誌分析；之後補到日誌分析會更新為同一筆紀錄並保留這些 PRTG 問題）';
+        text = '來源：PRTG（當日沒有日誌分析）';
+        rule = '之後補到日誌分析會更新為同一筆紀錄，並保留這些 PRTG 問題。';
+    } else {
+        const status = detail.latestNetiqAttemptStatus;
+        const attempt = status == null || status === 'success' ? '' : `（最近一次取數：${netiqAttemptStatusName(status)}）`;
+        text = `來源：${logSourceName(detail.logSource)}${attempt}`;
+        rule = detail.prtgSupplementEligible
+            ? '可再補 PRTG 資料。'
+            : '不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ。';
     }
-    const state = detail.latestNetiqAttemptStatus == null
-        ? '已儲存的分析結果'
-        : `最近一次取數：${netiqAttemptStatusName(detail.latestNetiqAttemptStatus)}`;
-    const supplement = detail.prtgSupplementEligible
-        ? '可再補 PRTG 資料'
-        : '不能再補 PRTG 資料，原分析保留；請核對來源或補跑 NetIQ';
-    return `資料來源：${logSourceName(detail.logSource)}（${state}；${supplement}）`;
+    const line = document.createElement('span');
+    line.append(text, helpIcon(rule, '資料來源'));
+    return line;
 }
 
 function renderHeader(detail) {
@@ -604,13 +605,19 @@ function renderHeader(detail) {
     dateSpan.className = 'lf-text-meta lf-text-data';
     dateSpan.textContent = detail.date;
 
-    // 判定依據（docs/archive/HISTORY.md #11）：日風險等級與問題嚴重度是刻意分開的兩套層級，
-    // 高風險日不保證看得到高嚴重度問題（可能是 AI 判讀上調、關聯訊號、或問題被顯示設定隱藏）——
-    // 沒有明確依據（舊紀錄／低風險日）時給通用說明，不留使用者自己猜
-    const riskBasisTitle = detail.riskBasisText ??
-        '日風險等級由規則命中／趨勢異常／關聯訊號／AI 判讀綜合判定，與單一問題嚴重度非同一套層級。';
+    // 判定依據：日風險等級與問題嚴重度是刻意分開的兩套層級，高風險日不保證看得到高嚴重度問題
+    // （可能是 AI 判讀上調、關聯訊號、或問題被顯示設定隱藏）。高、中風險有依據就直接寫在下一行，
+    // 其餘放進 ?；沒有依據時給通用說明。案件授與檢視看不到整日風險，依據也不顯示
+    const basisShown = !detail.caseGrantOnly && !!detail.riskBasisText &&
+        (detail.riskLevel === '高' || detail.riskLevel === '中');
     top.append(hostLink, dateSpan);
-    if (!detail.caseGrantOnly) top.appendChild(riskBadge(detail.riskLevel, { title: riskBasisTitle }));
+    if (!detail.caseGrantOnly) {
+        top.appendChild(riskBadge(detail.riskLevel));
+        if (!basisShown) {
+            top.appendChild(helpIcon(detail.riskBasisText ??
+                '日風險等級由規則命中／趨勢異常／關聯訊號／AI 判讀綜合判定，與單一問題嚴重度非同一套層級。', '判定依據'));
+        }
+    }
 
     // AI 狀態徽章：有結論列就放結論列（由 aiSummaryBlock 收下），沒有才留在第一行
     const aiBadge = aiStatusBadge(detail);
@@ -619,6 +626,13 @@ function renderHeader(detail) {
     top.appendChild(nextUnhandledLink);
 
     body.appendChild(top);
+
+    if (basisShown) {
+        const basis = document.createElement('div');
+        basis.className = 'lf-text-meta';
+        basis.textContent = `判定依據：${detail.riskBasisText}`;
+        body.appendChild(basis);
+    }
 
     // 一行次要資訊：系統類型與 IP（docs/LINUX-RULES.md）、資料來源、三種事件數、主機角色
     // （取代原本分散在卡片底部的統計列與單獨的角色行）
@@ -709,7 +723,7 @@ function issueColumns(sectionIssues) {
 /**
  * 「處理狀態」欄內容：statusControl 的狀態文字／快速動作，加上案件與單號。
  * 批次套用允許覆蓋任何問題的狀態（後端 SetIssueStatusBatch 不區分），
- * 前端沒理由把「不處理（預設）」「已知雜訊（自動）」擋在批次選取之外。
+ * 前端沒理由把「預設不處理」「已知雜訊（自動）」擋在批次選取之外。
  */
 function statusCell(issue) {
     const wrap = document.createElement('div');
@@ -954,7 +968,7 @@ function severityNeutralBadge(text) {
  * 問題層級處理狀態顯示（方案 B，§5.1 D-1 #2/#3；#7 拆欄後這裡只管「處理狀態」欄，
  * 勾選移到獨立的「選取」欄，見 selectCheckbox）。四條路徑：
  *   1. 無 Handle 能力 → 唯讀徽章
- *   2. 未列入未處理計算的等級且從未標記過 → 「不處理（預設）」＋確認不處理／調回未處理
+ *   2. 未列入未處理計算的等級且從未標記過 → 「預設不處理」＋確認不處理／調回未處理
  *   3. 從未標記過但同主機同簽章有已知雜訊記憶 → 「已知雜訊（自動）」＋調回未處理
  *   4. 其餘（含明確 open 與已結案）→ 狀態文字＋預計完成日
  */
@@ -968,7 +982,7 @@ function statusControl(issue) {
     if (!currentDetail.canHandle) {
         if (issue.handlingStatus === 'open' || (!issue.handlingStatus && !issue.isDefaultUnhandled && !issue.isAutoNoise))
             return document.createTextNode('未處理');
-        if (issue.isDefaultUnhandled) return severityNeutralBadge('不處理（預設）');
+        if (issue.isDefaultUnhandled) return defaultUnhandledBadge();
         if (issue.isAutoNoise) return severityNeutralBadge('已知雜訊（自動）');
         return severityNeutralBadge(issue.handlingStatusText);
     }
@@ -978,14 +992,18 @@ function statusControl(issue) {
     return statusLabel(issue);
 }
 
+function defaultUnhandledBadge() {
+    const badge = severityNeutralBadge('預設不處理');
+    badge.title = '依設定，這個嚴重度不列入未處理';
+    return badge;
+}
+
 /** 低風險預設不處理（§5.1 D-1 #2）：推導不落盤，使用者可確認或調回未處理 */
 function defaultUnhandledControl(issue) {
     const wrap = document.createElement('div');
     wrap.className = 'lf-issue-status__actions';
 
-    const badge = severityNeutralBadge('不處理（預設）');
-    badge.title = '低風險問題預設不處理；沒有實際落盤，可在此確認或調回未處理';
-    wrap.appendChild(badge);
+    wrap.appendChild(defaultUnhandledBadge());
 
     // 「不處理」一律要理由（與處理表單、交辦單回覆同一條必填規則），預設不處理的確認也不例外
     const confirmBtn = smallActionButton('確認不處理', async () => {
@@ -1258,29 +1276,22 @@ function isInProgressIssue(issue) {
 }
 
 /**
- * 重點問題旁的計數器（docs/archive/HISTORY.md #8/D3）：三段「已處理／處理中／未處理」，
- * 忽略其他標籤——這顆計數器要回答的是「還剩幾件要動手、進度到哪」，不是「標了幾件」：
- *   已處理＝真的標成 resolved 的問題數
- *   處理中＝標成 in_progress 的問題數
+ * 重點問題旁的計數器：「處理中／未處理」兩段，回答「還剩幾件要動手」。
+ *   處理中＝見 isInProgressIssue
  *   未處理＝見 isUnresolvedIssue
- * 不處理／誤報／已知雜訊／低風險預設不處理，三邊都不計——那些是「已經有結論」，
- * 不是「還沒處理」，混進未處理只會讓使用者以為還有事要做。任一段為 0 時省略，
- * 避免「已處理 0／處理中 0／未處理 12」這種噪音。
+ * 已結案幾項由右側面板寫（N/M 已結案），這裡不另算。不處理／誤報／已知雜訊／預設不處理是
+ * 「已經有結論」，兩段都不計；靜音中的問題與面板同樣不計。任一段為 0 時省略。
  * 從 currentDetail.topIssues 現算，每次任何一項狀態變動後呼叫，不依賴後端往返。
  */
 function renderProgress() {
     const el = document.getElementById('detail-progress');
     if (!el || !currentDetail) return;
 
-    const issues = currentDetail.topIssues;
-    if (issues.length === 0) { el.textContent = ''; return; }
-
-    const resolved = issues.filter(i => i.handlingStatus === 'resolved').length;
+    const issues = currentDetail.topIssues.filter(i => !i.isMuted);
     const inProgress = issues.filter(isInProgressIssue).length;
     const unhandled = issues.filter(isUnresolvedIssue).length;
 
     const parts = [];
-    if (resolved > 0) parts.push(`已處理 ${resolved}`);
     if (inProgress > 0) parts.push(`處理中 ${inProgress}`);
     if (unhandled > 0) parts.push(`未處理 ${unhandled}`);
     el.textContent = parts.join('／');
@@ -1354,7 +1365,7 @@ function countIssues(issues, { severity = null, scoped = true, scopeValue = null
     return issues.filter(i => {
         if (!allowed.has(i.severity)) return false;
         if (severity !== null ? i.severity !== severity : !activeSeverities.has(i.severity)) return false;
-        if (buckets) return buckets.includes(issueBucket(i));
+        if (buckets) return buckets.includes(scopeBucket(i));
         return !scoped || inCurrentScope(i);
     }).length;
 }
@@ -1391,8 +1402,8 @@ function renderScopeFilter(detail) {
     // 只算嚴重度篩選後的問題：下拉顯示的數字要與切過去之後真正看得到的列數一致
     const allowed = allowedSeverities();
     const bySeverity = detail.topIssues.filter(i => allowed.has(i.severity) && activeSeverities.has(i.severity));
-    const counts = { pending: 0, mine: 0, others: 0, done: 0 };
-    for (const issue of bySeverity) counts[issueBucket(issue)]++;
+    const counts = { pending: 0, mine: 0, others: 0, muted: 0, done: 0 };
+    for (const issue of bySeverity) counts[scopeBucket(issue)]++;
 
     select.replaceChildren();
     for (const option of SCOPE_OPTIONS) {
@@ -1404,7 +1415,7 @@ function renderScopeFilter(detail) {
         select.appendChild(el);
     }
 
-    // 沒有任何他人處理中或已完成的問題時，「待處理」與「全部」看到的東西完全一樣——
+    // 沒有任何他人處理中、靜音中或已完成的問題時，「待處理」與「全部」看到的東西完全一樣——
     // 下拉仍保留（選項數固定比較好預期），但預設值不需要使用者操心
     select.onchange = () => changeScope(select.value);
 }
@@ -1698,6 +1709,9 @@ function issueCell(issue) {
     return wrap;
 }
 
+/** 抑制沒有存原因，徽章提示與展開列都寫這一句 */
+const SUPPRESSED_NOTE = '此規則已被本機抑制：只關掉通知與風險升級，事件仍照常紀錄';
+
 /** 問題狀態徽章（已抑制、靜音、殘留憑證）；一個都沒有時回 null */
 function issueStateBadges(issue) {
     const items = [];
@@ -1705,7 +1719,7 @@ function issueStateBadges(issue) {
         const badge = document.createElement('span');
         badge.className = 'lf-badge lf-badge--secondary';
         badge.textContent = '已抑制';
-        badge.title = '此規則已被本機抑制：只關掉通知與風險升級，事件仍照常紀錄';
+        badge.title = SUPPRESSED_NOTE;
         items.push(badge);
     }
     // 靜音中的問題（docs/archive/FEEDBACK-47-PLAN.md 15.3 (3)）：只在「全部（含已完成）」範圍看得到，這是預期
@@ -1734,9 +1748,9 @@ function issueStateBadges(issue) {
 }
 
 /**
- * 佐證層（列展開）：回答「憑什麼」。依序為處置參考／AI 判讀、登入失敗明細、數值趨勢、殘留憑證判定、來源觀測；
+ * 佐證層（列展開）：回答「憑什麼」。依序為處置參考／AI 判讀、登入失敗明細、數值趨勢、殘留憑證判定、來源觀測、抑制、靜音；
  * 一區都沒有時回 null，renderTable 就不替該列加展開列（不出現空面板）。
- * 詳情已清除的日子只剩處置參考（知識庫內容，不屬於被清除的詳情）。
+ * 詳情已清除的日子只剩處置參考、抑制與靜音（知識庫內容與設定，不屬於被清除的詳情）。
  */
 function evidencePanel(issue) {
     const sections = [];
@@ -1753,6 +1767,14 @@ function evidencePanel(issue) {
         if (sections.length > 0 && !(issue.sourceObservations || []).length) {
             add('來源觀測', metaLine(['未儲存可核對的來源觀測', issue.sourceObservationsTruncated ? '清單已截斷' : null]));
         }
+    }
+    // 徽章的滑鼠提示在觸控與鍵盤上讀不到，原因在展開列也寫一次
+    if (issue.suppressed) add('抑制', metaLine([SUPPRESSED_NOTE]));
+    if (issue.isMuted && issue.muteTo) {
+        add('靜音', metaLine([
+            issue.muteReason ? `原因：${issue.muteReason}` : '沒有填寫原因',
+            issue.mutedByAccount ? `設定者：${issue.mutedByAccount}` : null
+        ]));
     }
     if (sections.length === 0) return null;
 

@@ -266,6 +266,78 @@ const cases = {
         assert.equal(page.messages.scrollTop, page.bubbles.at(-1).offsetTop, '又能問了，從最新一則看起');
     },
 
+    async blockedPageKeepsConversation() {
+        let blocked = false;
+        const page = await openPage({
+            register: recordsPage(undefined, {
+                getBlocked: () => (blocked ? { message: '條件還沒查詢。', actionText: '到主機欄', onAction: () => { } } : null)
+            })
+        });
+        page.open();
+        page.tab('問這頁');
+        await askAndAnswer(page, '有幾筆');
+        (await page.ask('哪一台最多')).reject('壞了');
+        await tick();
+        const before = page.bubbles.length;
+        assert(before >= 3, '先決條件：一問一答加一題失敗');
+        const sent = server.questions.length;
+        const resend = () => page.messageButton('重送');
+        assert.equal(resend().disabled, false, '先決條件：能問時可以重送');
+        blocked = true;
+        // 畫面還沒重畫就按下：不送出，並換成擋下說明
+        resend().click();
+        await tick();
+        assert.equal(server.questions.length, sent, '不能問時按「重送」不送出');
+        page.handle.refresh();
+        assert.equal(page.bubbles.length, before, '問過的留在畫面上');
+        assert(textOf(page.messages).endsWith('條件還沒查詢。到主機欄'), '說明接在後面');
+        assert(page.byClass('lf-ai__form').classList.contains('d-none'), '不能問時沒有輸入框');
+        assert.equal(resend().disabled, true, '不能問時「重送」停用');
+        assert.equal(page.messageButton('改用問操作再問一次').disabled, false, '問操作不受這頁的條件限制');
+        resend().click();
+        await tick();
+        assert.equal(server.questions.length, sent);
+        blocked = false;
+        page.handle.refresh();
+        assert.equal(resend().disabled, false, '恢復可問後可以重送');
+        resend().click();
+        await tick();
+        assert.equal(server.questions.length, sent + 1);
+    },
+
+    // 重送帶的是當初那一頁、那組條件：擋下說明講的是目前條件，管不到它們
+    async blockedPageStillResendsEarlierQuestions() {
+        const first = await openPage({ script: 'dashboard', register: recordsPage({ value: 'days=7' }) });
+        first.open();
+        await first.ask('哪一台最嚴重');   // 還沒送到伺服器就下鑽到問題查詢
+        const query = { value: 'view=issue' };
+        let blocked = false;
+        const page = await openPage({
+            register: recordsPage(query, { getBlocked: () => (blocked ? { message: '明細不能問。' } : null) })
+        });
+        await advance(1500);
+        page.tab('問這頁');
+        (await page.ask('有幾筆')).reject('壞了');
+        await tick();
+        query.value = 'view=detail';
+        blocked = true;
+        page.handle.refresh();
+        assert(textOf(page.messages).includes('明細不能問。'), '先決條件：目前條件被擋下');
+        const resends = () => buttonsOf(page.messages).filter(b => textOf(b) === '重送');
+        assert.equal(resends().length, 2, '先決條件：先前兩題都看得到');
+        assert.deepEqual(resends().map(b => b.disabled), [false, false]);
+        for (const expected of [['dashboard', 'days=7'], ['records', 'view=issue']]) {
+            const sent = server.questions.length;
+            resends()[expected[0] === 'dashboard' ? 0 : 1].click();
+            await tick();
+            assert.equal(server.questions.length, sent + 1);
+            const { body } = server.questions.at(-1);
+            assert.deepEqual([body.page, body.query], expected);
+            server.questions.at(-1).reject('壞了');
+            await tick();
+        }
+    },
+
     async closingKeepsChosenTab() {
         const page = await openPage({ register: recordsPage() });
         page.open();

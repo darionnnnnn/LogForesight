@@ -57,20 +57,20 @@ public class MailNotificationServiceTests : IDisposable
     /// ——MailIssueDigest 為 null 時該區塊靜默留空，不影響其餘欄位（見 MailNotificationService
     /// 的既有慣例，同 _issueOwners／_issueAggregates 選填）。</summary>
     private MailNotificationService Create() =>
-        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records,
             new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates);
 
     /// <summary>含問題優先摘要：串真的 OccurrenceStatusResolver（逾期判定需要），
     /// _issueAggregates 仍是 Fake——測試以 _issueAggregates.Result／AggregateOverride／
     /// ActionableOccurrencesResult 造資料，不需要真的連 SQL。</summary>
-    private MailNotificationService CreateWithIssueDigest()
+    private MailNotificationService CreateWithIssueDigest(DayTodoCalculator? dayTodo = null)
     {
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore);
         var issueDigest = new MailIssueDigest(_issueAggregates, statusResolver, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
-        return new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+        return new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records,
             new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
-            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates, issueDigest);
+            new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates, issueDigest, dayTodo: dayTodo);
     }
 
     /// <summary>主機日上的一筆問題列；問題優先區塊只統計郵件範圍內主機日真的帶有的問題。</summary>
@@ -126,7 +126,7 @@ public class MailNotificationServiceTests : IDisposable
         _records.Add(Record(host1.HostId, host1.HostName, Yesterday, RiskLevels.High));
         _records.Add(Record(host2.HostId, host2.HostName, Yesterday.AddDays(-2), RiskLevels.Low));
         var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
-        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records,
             state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates);
 
@@ -190,7 +190,7 @@ public class MailNotificationServiceTests : IDisposable
                 new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore),
                 _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
             var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups,
-                _groupAccess, _records, _handlings, state, _freshness,
+                _groupAccess, _records, state, _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates,
                 issueDigest: digest, workflow: workflow);
             Task Send() => lane == "daily" ? service.CheckAndSendDailyWeeklyAsync(DateTime.Today.AddHours(9)) : service.NotifyAfterRunAsync();
@@ -257,7 +257,7 @@ public class MailNotificationServiceTests : IDisposable
                 Yesterday, "replacement", 0, "changed", false, false, parentRecordId: 4002);
             if (scenario == "statistics-only-failed") _sender.ThrowOnSendForRecipient = "a@test.local";
             var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-                _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+                _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, workflow: workflow);
             await service.NotifyAfterRunAsync(cts.Token);
@@ -359,7 +359,7 @@ public class MailNotificationServiceTests : IDisposable
                 page.CapturedWriteRevisions![record.RecordId], DateTime.UtcNow)));
 
             var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups,
-                _groupAccess, _records, _handlings,
+                _groupAccess, _records,
                 new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, workflow: workflow);
@@ -445,8 +445,53 @@ public class MailNotificationServiceTests : IDisposable
         await Create().NotifyAfterRunAsync();
 
         var sent = Assert.Single(_sender.Sent);
-        Assert.Contains("執行摘要：1 台主機達", sent.Message.Body);
+        Assert.Contains("執行摘要：1 個主機日達", sent.Message.Body);
         Assert.DoesNotContain("如需查看逐主機逐日明細", sent.Message.Body);   // 未注入 MailIssueDigest 時問題優先區塊整段不附
+    }
+
+    [Fact]
+    public async Task 執行摘要數的是主機日_同一台五天寫五個主機日()
+    {
+        CreateViewAllAccount("ops@test.local");
+        EnableMail(s => { s.MailOnRunCompleted = true; s.MailMinRiskLevel = RiskLevels.Medium; });
+        var host1 = _hosts.Upsert(new WebHost { HostName = "host1" });
+        for (var i = 0; i < 5; i++) _records.Add(Record(host1.HostId, "host1", Yesterday.AddDays(-i), RiskLevels.High));
+
+        await Create().NotifyAfterRunAsync();
+
+        var sent = Assert.Single(_sender.Sent);
+        Assert.Contains("執行摘要：5 個主機日達", sent.Message.Body);
+        Assert.DoesNotContain("5 台", sent.Message.Body);
+    }
+
+    [Fact]
+    public async Task 高風險即時通知主旨數不重複的主機_只有一台時寫主機名()
+    {
+        CreateViewAllAccount("ops@test.local");
+        EnableMail(s => { s.MailUrgentEnabled = true; s.MailSubjectTemplate = "[{host}] {type}"; });
+        var host1 = _hosts.Upsert(new WebHost { HostName = "host1" });
+        for (var i = 0; i < 5; i++) _records.Add(Record(host1.HostId, "host1", Yesterday.AddDays(-i), RiskLevels.High));
+
+        await Create().NotifyAfterRunAsync();
+
+        var sent = Assert.Single(_sender.Sent);
+        Assert.Contains("[host1]", sent.Message.Subject);
+        Assert.DoesNotContain("台主機", sent.Message.Subject);
+    }
+
+    [Fact]
+    public async Task 高風險即時通知主旨_兩台各一天寫兩台主機()
+    {
+        CreateViewAllAccount("ops@test.local");
+        EnableMail(s => { s.MailUrgentEnabled = true; s.MailSubjectTemplate = "[{host}] {type}"; });
+        var host1 = _hosts.Upsert(new WebHost { HostName = "host1" });
+        var host2 = _hosts.Upsert(new WebHost { HostName = "host2" });
+        _records.Add(Record(host1.HostId, "host1", Yesterday, RiskLevels.High));
+        _records.Add(Record(host2.HostId, "host2", Yesterday, RiskLevels.High));
+
+        await Create().NotifyAfterRunAsync();
+
+        Assert.Contains("[2 台主機]", Assert.Single(_sender.Sent).Message.Subject);
     }
 
     /// <summary>回饋十六輪批次A-5、回饋十九輪批次H2 改版：主機日明細改為問題優先區塊，行數上限
@@ -1602,12 +1647,21 @@ public class MailNotificationServiceTests : IDisposable
             MaxSeverityRank = (int)IssueSeverity.High, HostCount = 1, FirstSeen = to, LastSeen = to
         });
 
-        await CreateWithIssueDigest().CheckAndSendDailyWeeklyAsync(now);
+        // 未結案數由資料庫聚合回答：同一批紀錄與處理列放進 SQLite
+        var recordStore = new EfAnalysisRecordStore(_fx.NewContext, "test");
+        foreach (var record in _records.Query(new RecordQueryFilter())) recordStore.Append(record);
+        var handlingStore = new EfRecordHandlingStore(_fx.NewContext, new EfJsonLogStore(_fx.NewContext, "handling"));
+        handlingStore.Save(new RecordHandling { HostName = "host1", Date = to.AddDays(-1), Status = HandlingStatuses.Open });
+        var dayTodo = new DayTodoCalculator(handlingStore, new EfIssueHandlingStore(_fx.NewContext), _hosts, _settingsStore,
+            recordStore, new EfIssueAggregateQuery(_fx.NewContext, _hosts), new FixedIssueExclusionSource(IssueExclusion.None));
+
+        await CreateWithIssueDigest(dayTodo).CheckAndSendDailyWeeklyAsync(now);
 
         var sent = Assert.Single(_sender.Sent);
         Assert.Contains("2 個主機日達", sent.Message.Body);
         Assert.Contains("disk/153", sent.Message.Body);
-        Assert.Contains("未處理（含處理中）的風險日共 1 筆", sent.Message.Body);
+        // 未結案不限週報窗口：三個主機日（含 9 天前那筆）沒有任何一筆結案
+        Assert.Contains("全站還沒結案的風險共 3 筆", sent.Message.Body);
     }
 
     [Fact]
@@ -1680,6 +1734,7 @@ public class MailNotificationServiceTests : IDisposable
         var sent = Assert.Single(_sender.Sent);
         Assert.Equal(new[] { "a1@test.local", "a2@test.local" }, sent.Message.To.OrderBy(e => e));
         Assert.Contains("disk 7", sent.Message.Body);
+        Assert.Contains("處理人回覆無法處理", sent.Message.Subject);
         Assert.Contains("無法處理", sent.Message.Body);
         Assert.Contains("換硬體超出我的權限", sent.Message.Body);
         Assert.Contains("user1", sent.Message.Body);
@@ -1998,7 +2053,7 @@ public class MailNotificationServiceTests : IDisposable
         Assert.Equal(3, state.Get().AcceptedMailContributionReceipts.Count);
 
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, state, _freshness,
+            _records, state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow, acceptedMailContributionLimit: 3);
 
@@ -2074,11 +2129,11 @@ public class MailNotificationServiceTests : IDisposable
         }
         var service = limit is { } l
             ? new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-                _records, _handlings, state, _freshness,
+                _records, state, _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow, acceptedMailContributionLimit: l)
             : new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-                _records, _handlings, state, _freshness,
+                _records, state, _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow);
         return (service, state);
@@ -2263,7 +2318,7 @@ public class MailNotificationServiceTests : IDisposable
         var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
         workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, workflow: workflow);
 
@@ -2394,7 +2449,7 @@ public class MailNotificationServiceTests : IDisposable
         _sender.OnSend = _ => workflow.ParentSucceeded(host.HostId, host.HostName, Yesterday,
             "replacement", 0, "changed", false, false, parentRecordId: record.RecordId + 1);
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, workflow: workflow);
         try
@@ -2438,7 +2493,7 @@ public class MailNotificationServiceTests : IDisposable
         workflow.RestoreFromRecord(prtgRecord, aiEnabled: false, prtgEnabled: false);
         workflow.RestoreFromRecord(netiqRecord, aiEnabled: false, prtgEnabled: false);
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, workflow: workflow);
         try
@@ -2544,6 +2599,9 @@ public class MailNotificationServiceTests : IDisposable
             Assert.Equal(visibleHost.HostId, visibleRow.GetProperty("HostId").GetInt64());
             Assert.Equal("smtp-accepted", visibleRow.GetProperty("Status").GetString());
             Assert.DoesNotContain(notifications, row => row.GetProperty("HostId").GetInt64() == privateHost.HostId);
+            // 主機名只補可見範圍內的主機：範圍外的名稱不得出現在回應任何地方
+            Assert.Equal("VISIBLE-MAIL", visibleRow.GetProperty("HostName").GetString());
+            Assert.DoesNotContain("PRIVATE-MAIL", json.RootElement.GetRawText());
 
             Assert.Equal(beforeRawState, backend.Blob("mail_notify_state").Read());
             Assert.Empty(_sender.Attempts);

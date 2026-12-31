@@ -691,7 +691,7 @@ function renderOrders(data) {
 function renderOrdersEmpty() {
     const viewingActive = statusSelect.value === 'active' || statusSelect.value === 'todo';
     if (!(isSelf && viewingActive && !pausedCheckbox.checked)) {
-        renderEmpty(ordersEl, { title: '目前沒有符合條件的交辦單', hint: '請調整狀態篩選或取消勾選「只看暫停」。' });
+        renderEmpty(ordersEl, { title: '目前沒有符合條件的交辦單', hint: '請調整狀態篩選或取消勾選「只看靜音暫停的單」。' });
         return;
     }
     // 預設的「待我處理」是空的、但還有觀察期內或上報中的單：說明它們在哪，不要讓人以為沒有工作
@@ -759,7 +759,7 @@ async function showVisibleIssuesInEmpty(seq) {
 }
 
 function renderPausedNote() {
-    // 勾「只看暫停的單」時表格列的就是那些單，再寫「另有 N 張」會自相矛盾
+    // 勾「只看靜音暫停的單」時表格列的就是那些單，再寫「另有 N 張」會自相矛盾
     const paused = pausedCheckbox.checked ? 0 : (summary?.pausedWorkOrders ?? 0);
     ordersNoteEl.textContent = paused > 0 ? `另有 ${paused} 張暫停（問題靜音中，到期自動恢復）` : '';
     ordersNoteEl.classList.toggle('d-none', paused === 0);
@@ -1466,7 +1466,7 @@ function orderHostsCell(row, status) {
     if (counts.inProgress > 0) parts.push(`處理中 ${counts.inProgress}`);
     if (counts.observing > 0) parts.push(`觀察 ${counts.observing}`);
     if (counts.open > 0) parts.push(`未處理 ${counts.open}`);
-    if (counts.escalated > 0) parts.push(`上報 ${counts.escalated}`);
+    if (counts.escalated > 0) parts.push(`上報中 ${counts.escalated}`);
     if (counts.daySyncPending > 0) parts.push(`逐日同步中 ${counts.daySyncPending}`);
 
     if (parts.length > 0) {

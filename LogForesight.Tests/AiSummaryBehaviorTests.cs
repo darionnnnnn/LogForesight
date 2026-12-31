@@ -28,7 +28,7 @@ public class AiSummaryBehaviorTests
     [InlineData("缺狀況或趨勢時只剩一段且全缺時沒有細線容器")]
     [InlineData("分析中狀態徽章進結論列且沒有AI摘要徽章")]
     [InlineData("降級待補與已放棄只放狀態徽章不放AI摘要徽章")]
-    [InlineData("統計模式同一套版面但沒有AI摘要徽章與速報與底色")]
+    [InlineData("沒有AI摘要同一套版面但沒有AI摘要徽章與速報與底色")]
     [InlineData("沒有結論列時狀態徽章不被收下")]
     [InlineData("案件授與檢視沒有白話總覽")]
     [InlineData("五欄全空回null")]
@@ -36,6 +36,11 @@ public class AiSummaryBehaviorTests
     [InlineData("第一行身分項目NetIQ主機不重複IP")]
     [InlineData("來源與狀態中文名稱")]
     [InlineData("副標組字")]
+    [InlineData("取數沒有成功時來源句保留狀態")]
+    [InlineData("高中風險有依據時常駐一行")]
+    [InlineData("沒有依據時只在問號放通用說明")]
+    [InlineData("低風險有依據時放在問號")]
+    [InlineData("案件授與檢視沒有風險依據")]
     public void AI摘要行為案例(string caseName)
     {
         var scriptDir = Path.Combine(Root(), "LogForesight.Tests", "JsBehavior");

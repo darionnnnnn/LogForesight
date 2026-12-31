@@ -83,7 +83,7 @@ public static class RuleImportPlanner
                 {
                     Id = seedRule.Id,
                     Action = RuleImportAction.SkippedUnchanged,
-                    Detail = "內容與內建種子相同，略過"
+                    Detail = "內容與內建規則相同，略過"
                 });
                 continue;
             }
@@ -99,7 +99,7 @@ public static class RuleImportPlanner
                 {
                     Id = seedRule.Id,
                     Action = RuleImportAction.SkippedModifiedBuiltin,
-                    Detail = "此規則曾被修改過，需勾選才會以原廠版本覆蓋"
+                    Detail = "此規則曾被修改過，需勾選才會以內建版本覆蓋"
                 });
                 continue;
             }
@@ -116,7 +116,7 @@ public static class RuleImportPlanner
                 Action = RuleImportAction.UpdatedBuiltin,
                 Detail = existing.ModifiedBy == null
                     ? "內建規則已由程式更新（此規則未被修改過，直接套用）"
-                    : "已用內建種子最新內容覆蓋（保留原本的 Enabled 設定）"
+                    : "已用內建規則最新內容覆蓋（保留原本的 Enabled 設定）"
             });
         }
 
@@ -156,7 +156,7 @@ public static class RuleImportPlanner
 
     /// <summary>
     /// 比對「除了 Enabled 以外的內容是否相同」——決定一條 builtin 規則要不要列入「程式已更新此規則」。
-    /// **漏掉任何一個欄位的後果是靜默的**：種子明明改了，匯入卻回報「內容與內建種子相同，略過」，
+    /// **漏掉任何一個欄位的後果是靜默的**：種子明明改了，匯入卻回報「內容與內建規則相同，略過」，
     /// 使用者照著做完匯入也拿不到修正。新增規則欄位時務必同步這裡，
     /// <c>RuleImporterTests</c> 的反射逐欄比對測試會抓到漏抄。
     /// </summary>

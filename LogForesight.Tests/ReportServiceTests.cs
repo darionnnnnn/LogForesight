@@ -41,7 +41,7 @@ public class ReportServiceTests : IDisposable
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
 
         _handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, aggregates,
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, new DayTodoCalculator(_handlingStore, _issueHandlingStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
 
         var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
@@ -58,7 +58,7 @@ public class ReportServiceTests : IDisposable
         var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, new DayTodoCalculator(_handlingStore, _issueHandlingStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
         var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
         return new ReportService(repository, _hosts, visibility, handling, issueRanking, _settingsStore, aggregates, _severityVisibility, new SummaryCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None), new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor());
@@ -752,6 +752,62 @@ public class ReportServiceTests : IDisposable
         Assert.Equal(1, todo.OpenCount);
     }
 
+    /// <summary>合併主機那一段要套用與清單查詢相同的三道過濾：風險等級、全站隱藏的嚴重度、舊資料 Critical 當 High。</summary>
+    [Fact]
+    public void GetTodoByRange_合併主機套用隱藏嚴重度與舊Critical正規化()
+    {
+        _severityVisibility.VisibleSeverities = new HashSet<string> { "High" };
+        _settingsStore.Update(s =>
+        {
+            s.SeverityDisplayMode = "SiteHidden";
+            s.UnhandledSeverities = new List<string> { "High" };
+        });
+        var hostA = AddHost("HOST-A-FILTER");
+        var hostB = AddHost("HOST-B-FILTER");
+        var day1 = DateTime.Today.AddDays(-1);
+        var day2 = DateTime.Today.AddDays(-2);
+
+        // 舊資料的 Critical 視為 High：只結掉同一天的 High，這一天仍是未處理
+        var critical = Issue("disk", 1, IssueSeverity.Critical, 1);
+        var high = Issue("cpu", 2, IssueSeverity.High, 1);
+        AddRecord(hostB, day1, "高", critical, high);
+        _issueHandlingStore.Save(new IssueHandling { HostName = hostB.HostName, Date = day1, IssueKey = IssueSignatureKey.For(high), Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now });
+
+        // 全站隱藏的嚴重度不進推導：它的「處理中」不會讓這一天變成處理中
+        var medium = Issue("net", 3, IssueSeverity.Medium, 1);
+        AddRecord(hostB, day2, "高", medium);
+        _issueHandlingStore.Save(new IssueHandling { HostName = hostB.HostName, Date = day2, IssueKey = IssueSignatureKey.For(medium), Status = IssueHandlingStatuses.InProgress, UpdatedAt = DateTime.Now });
+
+        _hosts.Merge(hostB.HostId, hostA.HostId);
+
+        var todo = _handling.GetTodoByRange(DateTime.Today.AddDays(-2), DateTime.Today);
+
+        Assert.Equal(2, todo.TotalCount);
+        Assert.Equal(2, todo.OpenCount);
+        Assert.Equal(0, todo.InProgressCount);
+        Assert.Equal(0, todo.ResolvedCount);
+    }
+
+    /// <summary>站台設成顯示高、低（隱藏中）時，低風險日不算待辦——資料庫聚合段與合併主機段一致。</summary>
+    [Fact]
+    public void GetTodoByRange_顯示高與低時低風險日不算待辦()
+    {
+        _severityVisibility.VisibleDayRiskLevels = new HashSet<string> { "高", "低" };
+        _settingsStore.Update(s => s.VisibleDayRiskLevels = new List<string> { "高", "低" });
+        var hostA = AddHost("HOST-A-RISK");
+        var hostB = AddHost("HOST-B-RISK");
+        AddRecord(hostA, DateTime.Today.AddDays(-1), "高", Issue("disk", 1, IssueSeverity.High, 1));
+        AddRecord(hostA, DateTime.Today.AddDays(-2), "低", Issue("disk", 1, IssueSeverity.High, 1));
+        AddRecord(hostB, DateTime.Today.AddDays(-1), "低", Issue("disk", 1, IssueSeverity.High, 1));
+        _hosts.Merge(hostB.HostId, hostA.HostId);
+
+        var todo = _handling.GetTodoByRange(DateTime.Today.AddDays(-2), DateTime.Today,
+            new HashSet<string> { "高", "低" });
+
+        Assert.Equal(1, todo.TotalCount);
+        Assert.Equal(1, todo.OpenCount);
+    }
+
     [Fact]
     public void GetTodoByRange_逾期規則一_日層級逾期未結案_計入OverdueCount()
     {
@@ -1192,7 +1248,7 @@ public class ReportServiceTests : IDisposable
         var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, aggregates,
+            _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, _repository, progress, new DayTodoCalculator(_handlingStore, _issueHandlingStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
         // 門檻 0：每次量測都進慢操作清單，才看得到操作名稱
         var monitor = new LogForesight.Core.Persistence.Sql.SqlPerformanceMonitor(thresholdMs: 0);
@@ -1222,7 +1278,7 @@ public class ReportServiceTests : IDisposable
         var progress = new HandlingProgressCalculator(_issueHandlingStore, _handlingStore, _caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            handlingStore, issueStore, caseStore, _hosts, _users, visibility, _settingsStore, repo, progress, aggregates,
+            handlingStore, issueStore, caseStore, _hosts, _users, visibility, _settingsStore, repo, progress, new DayTodoCalculator(handlingStore, issueStore, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
         var service = new ReportService(repo, _hosts, visibility, handling,
             new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None)),

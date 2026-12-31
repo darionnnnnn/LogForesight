@@ -57,17 +57,22 @@ public class IssueHandlingRollupQuery
         {
             if (!byKey.TryGetValue(r.Occurrence.IssueKey, out var sets))
             {
-                sets = new IssueHostStatusSets(new HashSet<long>(), new HashSet<long>());
+                sets = new IssueHostStatusSets(new HashSet<long>(), new HashSet<long>(), new HashSet<long>());
                 byKey[r.Occurrence.IssueKey] = sets;
             }
 
-            if (r.Status == HostIssueStatus.Open) sets.OpenHosts.Add(r.Occurrence.HostId);
-            if (r.Status == HostIssueStatus.Resolved) sets.ResolvedHosts.Add(r.Occurrence.HostId);
+            var hosts = r.Status switch
+            {
+                HostIssueStatus.Open => sets.OpenHosts,
+                HostIssueStatus.Processing => sets.ProcessingHosts,
+                _ => sets.ResolvedHosts
+            };
+            hosts.Add(r.Occurrence.HostId);
         }
 
         return byKey;
     }
 }
 
-/// <summary>單一完整簽章的未處理／已有結論主機 id 集合（供跨簽章聯集，見 <see cref="IssueHandlingRollupQuery.Build"/>）</summary>
-public sealed record IssueHostStatusSets(HashSet<long> OpenHosts, HashSet<long> ResolvedHosts);
+/// <summary>單一完整簽章的未處理／處理中／已有結論主機 id 集合（供跨簽章聯集，見 <see cref="IssueHandlingRollupQuery.Build"/>）</summary>
+public sealed record IssueHostStatusSets(HashSet<long> OpenHosts, HashSet<long> ProcessingHosts, HashSet<long> ResolvedHosts);

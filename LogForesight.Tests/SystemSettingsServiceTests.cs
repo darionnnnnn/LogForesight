@@ -35,7 +35,7 @@ public class SystemSettingsServiceTests : IDisposable
         new(_store, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(), new FakeUserStore(),
             new MailNotificationService(_store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 MailState, Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
     [Fact]
@@ -347,7 +347,7 @@ public class SystemSettingsServiceTests : IDisposable
         var service = new SystemSettingsService(_store, FakeCurrentUser.WithCapabilities(), audit, new FakeUserStore(),
             new MailNotificationService(_store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 MailState, Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
         // 存入不同的值以確認稽核抓到變更
@@ -2071,7 +2071,7 @@ public class SystemSettingsServiceTests : IDisposable
         var service = new SystemSettingsService(store, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(), new FakeUserStore(),
             new MailNotificationService(store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 new MailNotifyStateStore(_fx.Blob("mail_state_whitelist")), Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
         var request = ValidRequest();
@@ -2108,7 +2108,7 @@ public class SystemSettingsServiceTests : IDisposable
         var service = new SystemSettingsService(store, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(), new FakeUserStore(),
             new MailNotificationService(store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 new MailNotifyStateStore(_fx.Blob("mail_state_dto")), Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
         var request = ValidRequest();
@@ -2902,7 +2902,7 @@ public class SystemSettingsServiceTests : IDisposable
         var service = new SystemSettingsService(_store, FakeCurrentUser.WithCapabilities(), audit, new FakeUserStore(),
             new MailNotificationService(_store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 MailState, Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
         var req = ValidRequest();
@@ -2924,7 +2924,7 @@ public class SystemSettingsServiceTests : IDisposable
         var service = new SystemSettingsService(_store, FakeCurrentUser.WithCapabilities(), audit, new FakeUserStore(),
             new MailNotificationService(_store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 MailState, Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
         service.UpdatePrtg(new UpdatePrtgSettingsRequest
@@ -3129,7 +3129,7 @@ public class SystemSettingsServiceTests : IDisposable
         var service = new SystemSettingsService(_store, FakeCurrentUser.WithCapabilities(), audit, new FakeUserStore(),
             new MailNotificationService(_store, _mailSender, new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                _mailRecords, new FakeHandlingStore(),
+                _mailRecords,
                 new MailNotifyStateStore(_fx.Blob("mail_state_cat_overrides")), Freshness, Outbox, new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore()), new FakeReportUsageQuery(), new FakeSentinelStore());
 
         service.UpdatePrtg(new UpdatePrtgSettingsRequest

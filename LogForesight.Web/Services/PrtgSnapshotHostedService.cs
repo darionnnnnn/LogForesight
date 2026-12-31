@@ -520,7 +520,7 @@ public class PrtgSnapshotHostedService : BackgroundService
         // 1. PrtgEnabled 為 false → 不跑。
         if (!settings.PrtgEnabled)
         {
-            NoteSkip(PrtgSnapshotSkipReasonCodes.PrtgDisabled, "PRTG 擷取未啟用", trackPause: false);
+            NoteSkip(PrtgSnapshotSkipReasonCodes.PrtgDisabled, PrtgSnapshotAlert.ReasonLabel(PrtgSnapshotSkipReasonCodes.PrtgDisabled), trackPause: false);
             StartedAt = Now();
             return;
         }
@@ -528,7 +528,7 @@ public class PrtgSnapshotHostedService : BackgroundService
         // 2. 連線設定不齊（PrtgUrl 空 或 PrtgClientFactory.HasUsableCredentials(settings) 為 false）→ 不跑。
         if (string.IsNullOrWhiteSpace(settings.PrtgUrl) || !PrtgClientFactory.HasUsableCredentials(settings))
         {
-            NoteSkip(PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured, "PRTG 連線設定不齊", trackPause: false);
+            NoteSkip(PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured, PrtgSnapshotAlert.ReasonLabel(PrtgSnapshotSkipReasonCodes.ConnectionNotConfigured), trackPause: false);
             StartedAt = Now();
             return;
         }
@@ -537,10 +537,10 @@ public class PrtgSnapshotHostedService : BackgroundService
         // 已有採樣時以最近嘗試為期限起點；首次啟動則從首次等待開始。
         var maintenance = _exclusion.Current(includeProbe: false) switch
         {
-            PrtgExclusionKind.StructureSync => (PrtgSnapshotSkipReasonCodes.StructureSyncActive, "結構同步執行中，暫停快照"),
-            PrtgExclusionKind.Backfill => (PrtgSnapshotSkipReasonCodes.BackfillActive, "歷史回填執行中，暫停快照"),
-            PrtgExclusionKind.FetchPrtgPhase => (PrtgSnapshotSkipReasonCodes.NightlyFetchPrtgPhase, "夜間取數正在 PRTG 階段，暫停快照"),
-            _ => ((string, string)?)null
+            PrtgExclusionKind.StructureSync => PrtgSnapshotSkipReasonCodes.StructureSyncActive,
+            PrtgExclusionKind.Backfill => PrtgSnapshotSkipReasonCodes.BackfillActive,
+            PrtgExclusionKind.FetchPrtgPhase => PrtgSnapshotSkipReasonCodes.NightlyFetchPrtgPhase,
+            _ => null
         };
         if (maintenance is { } busy)
         {
@@ -549,7 +549,7 @@ public class PrtgSnapshotHostedService : BackgroundService
             var waitingFrom = _lastAttemptAt ?? _skipSince ?? Now();
             if (Now() - waitingFrom < interval)
             {
-                NoteSkip(busy.Item1, busy.Item2);
+                NoteSkip(busy, PrtgSnapshotAlert.ReasonLabel(busy));
                 return;
             }
         }

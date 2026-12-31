@@ -15,6 +15,7 @@ public class FocusFirstBehaviorTests
     [InlineData("layout-alerts.behavior.mjs", "fourAlertsExpandShowsAllAndSurvivesRerender")]
     [InlineData("layout-alerts.behavior.mjs", "setupGuideOnlyOnDashboard")]
     [InlineData("layout-alerts.behavior.mjs", "returnToWizardOnTargetPage")]
+    [InlineData("layout-alerts.behavior.mjs", "skippedStepsHintDoesNotSayDone")]
     [InlineData("host-detail-issues.behavior.mjs", "nineShowsAll")]
     [InlineData("host-detail-issues.behavior.mjs", "tenShowsAll")]
     [InlineData("host-detail-issues.behavior.mjs", "elevenShowsTenAndButton")]

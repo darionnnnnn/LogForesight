@@ -94,6 +94,31 @@ const cases = {
         assert.ok(issueGroupCell(group()).textContent.includes('分類-Storage'));
     },
 
+    issueCellWithoutExplanationSaysNone() {
+        const { issueGroupCell } = load(['function issueGroupCell'], base, ['issueGroupCell']);
+        for (const [category, sentence] of [['Other', '未命中任何規則的事件，分類為其他'], ['Storage', '這個問題的規則沒有填寫白話說明']]) {
+            const cell = issueGroupCell(group({ category, handlers: [] }));
+            const note = cell.find(n => n.classList.contains('lf-issue-explanation'));
+            assert.equal(note.textContent, '無說明');
+            assert.equal(note.title, sentence, '原句放提示');
+        }
+        const explained = issueGroupCell(group({ plainExplanation: '磁碟有壞軌' }));
+        assert.ok(explained.textContent.includes('磁碟有壞軌') && !explained.textContent.includes('無說明'));
+        assert.ok(!issueGroupCell(group({ knownIssue: '已知' })).textContent.includes('無說明'), '有規則描述就不補');
+    },
+
+    listProgressAndCoverageWording() {
+        const badge = text => elements.roleText('lf-badge', text);
+        const stubs = {
+            ...base, handlingBadge: () => badge('處理中'), statusBadge: text => badge(text),
+            aiStateBadge: () => badge('x'), hasNoAiSummary: () => false, renderAiText() { }, aiPlainText: t => t
+        };
+        const { handlingCell, headlineCell } = load(['function handlingCell', 'function headlineCell'], stubs, ['handlingCell', 'headlineCell']);
+        assert.ok(handlingCell({ handlingStatus: 'open', totalIssues: 5, closedIssues: 2 }).textContent.includes('結案 2/5'));
+        const gap = headlineCell({ headline: 'H', hasCoverageGap: true, aiAnalyzed: true }).textContent;
+        assert.ok(gap.includes('資料不完整') && !gap.includes('涵蓋不完整'), gap);
+    },
+
     evidenceLineHasMovedFields() {
         const { issueEvidenceLine } = load(['function issueEvidenceLine'], base, ['issueEvidenceLine']);
         const text = issueEvidenceLine(group()).textContent;
@@ -128,6 +153,34 @@ const cases = {
         for (const [name, value] of [['首見（機房）', '2026-05-06'], ['本期首見', '2026-11-03'], ['出現天數', 3], ['期間天數', 7],
             ['總次數', 42], ['基準台數／日', 2], ['偏離倍數', 2.5], ['分類', '分類-Storage']]) {
             assert.equal(row[header.indexOf(name)], value, name);
+        }
+    },
+
+    csvAiStateIsLastColumn() {
+        const codes = ['retry', 'pending', 'abandoned', 'done', 'not-needed', 'none'];
+        const quote = v => String(v ?? '');
+        const views = {
+            date: { title: 'AI 狀態', header: ['日期', '主機', '風險', '狀況', '類型', '處理狀態', '處理人'],
+                item: code => ({ date: 'd', hostName: 'h', riskLevel: '中', aiState: code, aiDegradedAttempts: 2 }) },
+            host: { title: '最新 AI 狀態', header: ['主機', '高風險', '中風險', '低風險', '關聯訊號', '類型', '最新日期', '最新狀況'],
+                item: code => ({ hostName: 'h', aiState: code, latestAiDegradedAttempts: 2 }) }
+        };
+        for (const [view, spec] of Object.entries(views)) {
+            const { csvHeader, csvRow } = load(['function csvHeader', 'function csvRow', 'function quote'], {
+                ...base, currentView: view === 'date' ? 'detail' : view, aiStateOf: format.aiStateOf,
+                formatUserName: quote, aiPlainText: quote
+            }, ['csvHeader', 'csvRow']);
+            assert.deepEqual(csvHeader(), [...spec.header, spec.title]);
+            const words = codes.map(code => {
+                const row = csvRow(spec.item(code));
+                assert.equal(row.length, csvHeader().length);
+                return row.at(-1);
+            });
+            assert.deepEqual(words, codes.map(code => format.aiStateText(code, 2).short), view);
+            assert.equal(new Set(words).size, 6);
+            assert(words.every(w => w && /[\u4e00-\u9fff]/.test(w)), words.join('｜'));
+            // 後端多了新代碼而前端還沒跟上時，欄位不能空著
+            assert.equal(csvRow(spec.item('someday')).at(-1), '未知', view);
         }
     },
 

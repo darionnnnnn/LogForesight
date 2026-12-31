@@ -21,6 +21,8 @@ public class RunsAiWindowBehaviorTests
     [InlineData("bothCallSitesUseTheSharedExit")]
     [InlineData("noWindowWithoutMaintainHasNoLink")]
     [InlineData("idleHintFollowsCapability")]
+    [InlineData("noWindowConsequenceSaidOnce")]
+    [InlineData("successfulRunSaysOnlyThat")]
     public void 背景補跑窗口列行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

@@ -672,7 +672,8 @@ AI 寫回時附帶的報告說明（例：本日風險事件暫存沒有合格�
    慢速趨勢／關聯比對全部是確定性計算（`LogAnalysisService.BuildStatisticalRecordAsync`），
    算完立刻寫入紀錄。需要 AI 的日子先寫入暫代內容（Headline/Summary 顯示「統計已完成，
    AI 分析排隊中」），並標記 `ai_pending = true`（`lf_daily_records` 的真實欄位，
-   全域待補查詢與強制重跑都以欄位為唯一事實來源）。取數排程**不執行任何 AI 呼叫**，
+   全域待補查詢與強制重跑都以欄位為唯一事實來源；讀取時暫代文字換成當日最重的問題、摘要留空，見
+   `NoAiSummary`）。取數排程**不執行任何 AI 呼叫**，
    也不會因 AI 慢而被拖住。
 2. **AI 分析**（`AiAnalysisHostedService`）：兩條觸發路徑。
    **跟隨取數**：取數路徑一發佈當日 PRTG finding，`SchedulerRunState` 就發出通知讓它立刻開跑
@@ -695,8 +696,8 @@ AI 寫回時附帶的報告說明（例：本日風險事件暫存沒有合格�
 
 **`AiPending` 三態**（`DailyAnalysisRecord`／`lf_daily_records.ai_pending`）：
 - `AiAnalyzed=false` 且 `AiPending=false`：AI 判定不需要（例如低風險日）或未排入待補的統計模式紀錄。需要 AI 但本次呼叫失敗者保留 `AiPending=true`，供後續補跑。
-- `AiPending=true`：統計已寫入，等待 AI 分析排程撿取——畫面顯示「AI 分析中」徽章，
-  與「統計模式（AI 未分析）」區分。
+- `AiPending=true`：統計已寫入，等待 AI 分析排程撿取——畫面顯示「AI 待補」徽章，
+  與「低風險，不需 AI」「沒有 AI 摘要」區分（代碼與徽章字見 docs/WEB-SPEC.md「AI 狀態代碼」）。
 - `AiAnalyzed=true`：AI 已完成並覆寫定案內容。
 
 **強制重新分析**（排程作業頁）：把全庫「該有 AI」的紀錄（`ai_analyzed=true` 或風險非低，
@@ -732,7 +733,7 @@ AI 的日子要等 AI 補寫完成才產出（暫代紀錄的 `ReportFile` 為 `
 | **AI JSON 容錯解析** | `AiJson`（`Models/AiAnalysisResult.cs`）用括號配對掃描（正確跳過字串內容中的括號）取出真正的 JSON 物件，比天真的「第一個 `{` 到最後一個 `}`」精準——前言文字混有大括號、或模型多回了一個陣列包裹都能正確抓出。若輸出被 `max_tokens` 攔腰截斷，另外用堆疊追蹤 `{}`/`[]` 的巢狀順序，依正確的後進先出順序補上缺少的收尾符號（只算深度不記順序的話，物件裡包陣列會補錯括號種類，产生語法仍不合法的「修復」）後再解析一次。全部候選都失敗時印出回覆預覽方便診斷，而非直接吞掉黑盒子 |
 | **AI JSON 格式/內容重試** | `response_format=json_object` 只保證輸出是「合法 JSON」，不保證是預期的物件形狀——模型可能回傳陣列包多個物件、或欄位塞入異常冗長的重複文字，兩者語法都合法但不符期望。`ChatJsonAsync<T>` 解析後再檢查內容合理性（必填欄位非空、長度未超出正常摘要範圍），檢查未過就重新請求（預設 2 次），失敗原因與嘗試次數皆印出；最終成功但途中有內容層失敗的呼叫，診斷行的 `endedBy` 為 `recovered`（首次失敗的類別分布，不是案例），第一次就成功不寫。帶文法時第一次常回空陣列的模型，連續 3 次後改為第一次就不帶文法（`AiGrammarMemory`，每 20 次探測一次，詳見 WEB-SPEC §9.10）；單次嘗試的 Warn 走 `AIServiceAttempt` logger、不計入趟次警告數 |
 | **System prompt 明確禁止前言** | 兩個系統提示都要求「直接以 `{` 開始輸出，不要有任何前言、推理過程或說明文字」，減少 MoE 模型在正式輸出前先寫一段推理文字、把 `max_tokens` 額度耗在 JSON 本體之外的情況 |
-| **失敗降級** | 網路層與 JSON 層重試皆耗盡仍失敗時，當日降級為統計模式紀錄（`AiAnalyzed=false`），規則與趨勢告警照常運作，不會整天沒有紀錄；若有拿到內容只是格式不合格，會保留原文（截斷）供人工參考，不遺失資訊 |
+| **失敗降級** | 網路層與 JSON 層重試皆耗盡仍失敗時，當日紀錄維持「AI 待補」（`AiPending=true`；完全沒有回覆時 `AiAnalyzed=false`，有回覆但格式不合格時 `AiAnalyzed=true`），之後補上，格式異常達次數上限則標「AI 已放棄」；規則與趨勢告警照常運作，不會整天沒有紀錄；若有拿到內容只是格式不合格，會保留原文（截斷）供人工參考，不遺失資訊 |
 | **結構化錯誤協定** | AI 呼叫回傳 `AiResponse { Success, Content, Error }` / `AiJsonResult<T> { Success, Value, RawContent, Error, Attempts }`，錯誤與正常內容分離，不靠字串前綴判斷 |
 | **單一執行個體** | 行程內以 `SchedulerRunState` 做單一執行 gate（排程與立即執行共用，重疊時後者直接拒絕、不排隊），另保留具名 Mutex（`Global\LogForesight`）防未來任何第二行程誤配置指向同一 `DataRoot` |
 | **執行結果可見** | 每次執行的成功/失敗與訊息寫入 `BatchRun` 紀錄（「排程作業」頁可查完整歷史），排程狀態卡另外顯示「上次執行」的即時結果，不需要翻 log 檔才知道有沒有跑成功 |

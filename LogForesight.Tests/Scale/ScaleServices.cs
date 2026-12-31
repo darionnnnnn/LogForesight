@@ -65,7 +65,7 @@ internal sealed class ScaleServices
         var progress = new HandlingProgressCalculator(IssueHandlings, recordHandling, Cases, settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var displayNames = new UserDisplayNameService(settingsStore);
         var handlingHistory = new HandlingHistoryQueryService(
-            recordHandling, IssueHandlings, Cases, Hosts, users, Visibility, settingsStore, Repository, progress, new FakeIssueAggregateQuery(), displayNames, new FixedIssueExclusionSource(IssueExclusion.None));
+            recordHandling, IssueHandlings, Cases, Hosts, users, Visibility, settingsStore, Repository, progress, new DayTodoCalculator(recordHandling, IssueHandlings, Hosts, settingsStore, recordStore, new FakeIssueAggregateQuery(), new FixedIssueExclusionSource(IssueExclusion.None)), displayNames, new FixedIssueExclusionSource(IssueExclusion.None));
 
         var permissionChanges = new PermissionChangeService(
             backend.PermissionChanges(),
@@ -125,7 +125,6 @@ internal sealed class ScaleServices
             userGroups,
             access,
             recordStore,
-            recordHandling,
             mailState,
             freshness,
             new WorkOrderOutboxStore(backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),

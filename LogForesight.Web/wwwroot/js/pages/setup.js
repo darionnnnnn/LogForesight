@@ -236,7 +236,7 @@ function renderProgress() {
     const skipped = status.steps.filter(s => s.skipped && !s.done).length;
     const settled = done + skipped;
 
-    document.getElementById('setup-progress-text').textContent = `${settled} / ${total} 步已完成`;
+    document.getElementById('setup-progress-text').textContent = `已處理 ${settled} / ${total} 步`;
     document.getElementById('setup-progress-detail').textContent =
         skipped > 0 ? `已完成 ${done} 步，跳過 ${skipped} 步` : `已完成 ${done} 步`;
 
@@ -896,7 +896,7 @@ function renderSettledCard() {
         checkbox.disabled = true;
         try {
             status = await api.post('/api/admin/setup/hidden', { hidden: wanted });
-            toast(wanted ? '已隱藏啟動精靈入口' : '已重新顯示啟動精靈入口', 'success');
+            toast(wanted ? '已隱藏初始設定精靈入口' : '已重新顯示初始設定精靈入口', 'success');
         } catch {
             checkbox.checked = !wanted;
         } finally {

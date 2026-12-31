@@ -247,7 +247,8 @@
                             <div class="mt-3 d-none" id="rule-prtg-trend-preview-container" data-platform-block="prtg">
                                 <section class="border rounded p-3 mt-3" aria-labelledby="rule-disk-preview-title" data-lf-view>
                                     <h3 class="h6" id="rule-disk-preview-title">未儲存門檻預覽</h3>
-                                    <p class="lf-text-meta mb-2" id="rule-disk-preview-description">預覽只讀已完成日資料，不會儲存或改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據，目前正式站真實 28 日證據仍待確認。</p>
+                                    <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="預覽只讀已完成日資料，不會改變規則狀態；最多選 730 日，每頁最多 100 組，評估會依預期歷史點數分批。候選以「完成日 × sensor」配對計數，同一 sensor 跨日會重複計入；本頁就緒與命中數只涵蓋目前頁面。6 日資料不等於已驗證；資料超過 28 日也不等於語意已驗證。啟用時後端會再次檢查 28 日證據。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+                                    <p class="lf-text-meta mb-2" id="rule-disk-preview-description">預覽不會儲存；啟用時會檢查是否有資料足夠的 sensor</p>
                                     <div class="row g-2 align-items-end">
                                         <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-days">日期範圍（日）</label><input class="form-control" type="number" id="rule-disk-preview-days" min="1" max="730" value="6" /></div>
                                         <div class="col-6 col-sm-3"><label class="form-label" for="rule-disk-preview-limit">每頁配對數</label><input class="form-control" type="number" id="rule-disk-preview-limit" min="1" max="100" value="25" /></div>
@@ -359,7 +360,7 @@
                                     停用只關掉這條規則命中的分類與知識庫顯示，趨勢層／關聯層對同一事件的偵測不受影響——
                                     不是把這個事件從分析中整個拿掉。
                                 </div>
-                                <div class="form-text d-none" id="rule-disk-enable-guard">啟用前請查看草稿預覽的候選數與時間。後端儲存時會再次守衛；正式站 28 日證據仍待確認，短期預覽不能替代該證據。</div>
+                                <div class="form-text d-none" id="rule-disk-enable-guard">啟用前請查看草稿預覽的候選數與時間。儲存時會檢查是否有資料足夠的 sensor，短期預覽不能替代這個檢查。</div>
                             </div>
                         </div>
                     </div>
@@ -478,7 +479,7 @@
                         連同已修改的內建規則一併覆蓋（保留原本的啟用/停用設定）
                     </label>
                     <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                            data-bs-content="預設只補上缺少的內建規則；若某條 builtin 規則的內容被你改過（且與新版種子不同），需要勾選這個才會覆蓋回種子最新內容。custom 規則永遠不受影響。">
+                            data-bs-content="預設只補上缺少的內建規則；若某條 builtin 規則的內容被你改過（且與新版內建規則不同），需要勾選這個才會覆蓋回內建規則最新內容。custom 規則永遠不受影響。">
                         <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                     </button>
                 </div>

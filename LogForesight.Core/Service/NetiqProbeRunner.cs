@@ -250,7 +250,7 @@ public static class NetiqProbeRunner
                 console.WriteLine("   [8b] Linux 樣本 msg 全文：略過（未提供樣本 IP）");
                 console.WriteLine("   [8c] sp 查詢行為實證：略過（未提供樣本 IP）");
                 console.WriteLine("   [8d] sev 分佈：略過（未提供樣本 IP）");
-                console.WriteLine("   [8e] 種子 program 量級：略過（未提供樣本 IP）");
+                console.WriteLine("   [8e] 內建規則 program 量級：略過（未提供樣本 IP）");
                 console.WriteLine("   [8f] sshd 樣本：略過（未提供樣本 IP）");
                 console.WriteLine("   [8g] msg 片語查詢行為：略過（未提供樣本 IP）");
             }
@@ -335,7 +335,7 @@ public static class NetiqProbeRunner
                     }
                 });
 
-                ok &= await Step(console, "8e", "種子 program 量級（KnownIssueCatalog 現取 17 條 Linux 種子的 program，逐一 sp:{program} found，近 24h）", async () =>
+                ok &= await Step(console, "8e", "內建規則 program 量級（KnownIssueCatalog 現取 17 條 Linux 內建規則的 program，逐一 sp:{program} found，近 24h）", async () =>
                 {
                     var programs = KnownIssueCatalog.Rules
                         .Where(r => r.Platform == "linux" && r.ProgramPattern.Length > 0)

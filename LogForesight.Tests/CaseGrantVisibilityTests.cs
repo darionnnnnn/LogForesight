@@ -144,7 +144,7 @@ public class CaseGrantVisibilityTests : IDisposable
             visibility: visibility,
             currentUser: FakeCurrentUser.ForUser(_user.UserId, Capability.Handle),
             audit: new RecordingAuditService(),
-            settings: _settings);
+            settings: _settings, records: _recordStore);
     }
 
     /// <summary>

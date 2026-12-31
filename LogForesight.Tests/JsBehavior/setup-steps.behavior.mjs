@@ -88,7 +88,21 @@ function load({ hash = '', done = [], skipped = [] } = {}) {
     return { status, render, form, toggle, isOpen, type, click, goTo, done: id => { status.steps.find(s => s.id === id).done = true; } };
 }
 
+/** 精靈頁頂端的進度文字 */
+function progressTexts(steps) {
+    const nodes = {};
+    const node = id => nodes[id] ??= { textContent: '', classList: { toggle() { } } };
+    new Function('document', 'status', 'setProgress', `${extract(setupSrc, 'function renderProgress')}\nreturn renderProgress;`)(
+        { getElementById: node }, { steps }, () => { })();
+    return [nodes['setup-progress-text'].textContent, nodes['setup-progress-detail'].textContent];
+}
+
 const cases = {
+    skippedStepsCountAsHandledNotDone() {
+        const [text, detail] = progressTexts([{ done: true }, { skipped: true }, {}]);
+        assert.equal(text, '已處理 2 / 3 步');
+        assert.equal(detail, '已完成 1 步，跳過 1 步');
+    },
     onlyFirstIncompleteStepIsOpen() {
         const s = load();
         assert.deepEqual(['ad', 'mail', 'ai'].map(s.isOpen), [true, false, false]);

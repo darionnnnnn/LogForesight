@@ -21,10 +21,12 @@ public sealed class PrtgOperationsController(StorageBackend backend, IVisibility
         var settingsRevision = new SystemSettingsStore(backend.Blob("system_settings")).Get().Revision;
         // 先授權才取前 100 筆；不回傳收件人地址、原始判定或不可見主機統計。
         var state = mailState.Get();
+        // 主機名只從可見範圍內的主機取
+        var names = visibility.GetVisibleHosts().ToDictionary(h => h.HostId, h => h.HostName);
         var intents = state.UrgentOutbox.Values.Where(i => visible.Contains(i.HostId))
             .OrderByDescending(i => i.UpdatedAtUtc).Take(100).Select(i => new
             {
-                i.HostId, i.RecordDate, Status = MailNotificationService.EffectiveUrgentStatusForRead(i, state.UrgentSentKeys), i.UpdatedAtUtc,
+                i.HostId, HostName = names.GetValueOrDefault(i.HostId), i.RecordDate, Status = MailNotificationService.EffectiveUrgentStatusForRead(i, state.UrgentSentKeys), i.UpdatedAtUtc,
                 AdoptedSettingsRevision = i.SettingsRevision, ExpectedSettingsRevision = settingsRevision,
                 Recipients = i.Recipients.Values.GroupBy(s => s).Select(g => new { Status = g.Key, Count = g.Count() })
             }).ToArray();

@@ -45,7 +45,7 @@ public sealed class IssueAggregate
     /// <summary>全部主機加總的事件次數</summary>
     public long TotalCount { get; init; }
 
-    /// <summary>期間內出現過的相異完整簽章（LogName|Source|EventId|EntryType）——
+    /// <summary>期間內出現過的相異完整簽章（LogName|Source|EventId|EntryType，EventKey 非空時加第五段）——
     /// 處理狀態以完整簽章為鍵，少了它就 join 不到「這個問題有沒有結論」（規劃 §8.1 缺陷 1）</summary>
     public IReadOnlyList<string> IssueKeys { get; init; } = Array.Empty<string>();
 }
@@ -410,6 +410,8 @@ public sealed class HostRiskAggregate
     public bool LatestAiPending { get; init; }
     /// <summary>最新一天的 AI 格式異常降級次數</summary>
     public int LatestAiDegradedAttempts { get; init; }
+    /// <summary>最新一天的 AI 狀態代碼（<c>HostDayAiStatus</c>，以原始標題判定）</summary>
+    public string? LatestAiState { get; init; }
 }
 
 /// <summary>單一（存活主機, 完整簽章）在期間內最近一次出現的快照</summary>

@@ -266,10 +266,8 @@ public class RunMonitorServiceTests : IDisposable
 
         var localRow = Assert.Single(rows, row => row.HostName == local.HostName);
         Assert.Equal("not-required", localRow.PrtgWorkflowState);
-        Assert.Equal("not-required", localRow.PrtgReadinessState);
         var offRow = Assert.Single(rows, row => row.HostName == off.HostName);
         Assert.Equal("disabled", offRow.PrtgWorkflowState);
-        Assert.Equal("not-required", offRow.PrtgReadinessState);
     }
 
     [Fact]

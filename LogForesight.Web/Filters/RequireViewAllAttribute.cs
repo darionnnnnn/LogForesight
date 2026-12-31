@@ -15,7 +15,7 @@ namespace LogForesight.Web.Filters;
 public sealed class RequireViewAllAttribute : TypeFilterAttribute
 {
     public const string DefaultMessage =
-        "全站 PRTG 對應、排除及搬運須由可檢視全部主機的管理者操作；受限角色請使用試點與驗收證據入口。";
+        "全站 PRTG 對應、排除及搬運須由可檢視全部主機的管理者操作。";
 
     public RequireViewAllAttribute(string message = DefaultMessage) : base(typeof(RequireViewAllFilter))
     {

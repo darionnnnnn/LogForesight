@@ -373,7 +373,7 @@ public class SetupUxF2Tests : IDisposable
         var progress = new HandlingProgressCalculator(issueHandlingStore, handlingStore, caseStore, settingsStore, exclusions);
         var aggregates = new EfIssueAggregateQuery(_fx.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            handlingStore, issueHandlingStore, caseStore, _hosts, _users, visibility, settingsStore, repository, progress, aggregates,
+            handlingStore, issueHandlingStore, caseStore, _hosts, _users, visibility, settingsStore, repository, progress, new DayTodoCalculator(handlingStore, issueHandlingStore, _hosts, settingsStore, recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(settingsStore), exclusions);
         var permissionChanges = new PermissionChangeService(new PermissionChangeStore(_fx.NewContext), _hosts, visibility, currentUser,
             new RecordingAuditService(), _users, new NullReportReader(), settingsStore);

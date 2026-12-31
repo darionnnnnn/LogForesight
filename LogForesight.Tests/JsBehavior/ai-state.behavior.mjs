@@ -1,15 +1,15 @@
 ﻿/**
- * 第 63-2 輪 B-b-6：AI 摘要狀態（aiStateOf）與清單／詳情徽章的行為測試。
+ * AI 狀態徽章的行為測試：清單、風險日詳情、主機彙總與儀表板的「最新狀況」、每一處放不放與寫什麼。
  *
- * 從 production 原始碼抽出 core/format.js 的 aiStateOf／aiDegradedBadge、records.js 的 headlineCell、
- * record-detail.js 的 aiStatusBadge 原文執行，只替換 DOM 與無關的徽章工廠；
+ * core/format.js 直接載入 production 版本；records.js 的 headlineCell、record-detail.js 的 aiStatusBadge 與
+ * aiSummaryBlock 抽出原文執行，只替換 DOM 與無關的徽章工廠；
  * 由 AiStateBehaviorTests 以 `node ai-state.behavior.mjs <案例名>` 逐案執行。
  */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installDom } from './mini-dom.mjs';
 import { loadButton } from './load-elements.mjs';
 
@@ -34,28 +34,16 @@ function extractFunction(source, declaration) {
     throw new Error(`production 函式未閉合：${declaration}`);
 }
 
-function extractLine(source, prefix) {
-    const start = source.indexOf(prefix);
-    assert(start >= 0, `找不到 production 宣告：${prefix}`);
-    return source.slice(start, source.indexOf('\n', start)).replace(/^export /, '');
-}
-
 const dom = installDom();
 const button = loadButton(dom);
 
-const formatSource = sourceOf('core', 'format.js');
-const { aiStateOf, aiDegradedBadge, latestStatusCell, maxAttempts } = new Function(`
-    ${extractLine(formatSource, 'export const AI_DEGRADED_MAX_ATTEMPTS')}
-    ${extractFunction(formatSource, 'function aiStateOf(')}
-    ${extractFunction(formatSource, 'function aiDegradedBadge(')}
-    ${extractFunction(formatSource, 'function latestStatusCell(')}
-    return { aiStateOf, aiDegradedBadge, latestStatusCell, maxAttempts: AI_DEGRADED_MAX_ATTEMPTS };
-`)();
+const format = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')).href);
+const { aiStateOf, aiStateText, aiStateBadge, hasNoAiSummary, latestStatusCell, AI_DEGRADED_MAX_ATTEMPTS } = format;
 
-const { headlineCell } = new Function('aiStateOf', 'aiDegradedBadge', 'aiPlainText', 'statusBadge', `
+const { headlineCell } = new Function('aiStateBadge', 'hasNoAiSummary', 'aiPlainText', 'statusBadge', `
     ${extractFunction(sourceOf('pages', 'records.js'), 'function headlineCell(')}
     return { headlineCell };
-`)(aiStateOf, aiDegradedBadge, String, (text) => {
+`)(aiStateBadge, hasNoAiSummary, String, (text) => {
     const node = document.createElement('span');
     node.className = 'lf-badge';
     node.textContent = text;
@@ -63,20 +51,20 @@ const { headlineCell } = new Function('aiStateOf', 'aiDegradedBadge', 'aiPlainTe
     return node;
 });
 
-const { aiStatusBadge } = new Function('aiStateOf', 'aiDegradedBadge', `
+const { aiStatusBadge } = new Function('aiStateBadge', `
     ${extractFunction(sourceOf('pages', 'record-detail.js'), 'function aiStatusBadge(')}
     return { aiStatusBadge };
-`)(aiStateOf, aiDegradedBadge);
+`)(aiStateBadge);
 
 // 第 66 輪 C：AI 摘要區塊（含重點速報）；renderAiInline 以 textContent 附加，等同 production 對純文字的行為
 const briefToasts = [];
-const { aiSummaryBlock } = new Function('renderAiInline', 'toast', 'button', 'copyText', `
+const { aiSummaryBlock } = new Function('renderAiInline', 'toast', 'button', 'copyText', 'aiStateText', 'hasNoAiSummary', `
     ${extractFunction(sourceOf('pages', 'record-detail.js'), 'function aiSummaryBlock(')}
     ${extractFunction(sourceOf('pages', 'record-detail.js'), 'function briefBlock(')}
     return { aiSummaryBlock };
-`)((el, text) => { el.appendChild(document.createTextNode(text)); }, (message, kind) => briefToasts.push([message, kind]), button, copyText);
+`)((el, text) => { el.appendChild(document.createTextNode(text)); }, (message, kind) => briefToasts.push([message, kind]), button, copyText, aiStateText, hasNoAiSummary);
 
-const briefDetail = (over) => ({ aiAnalyzed: true, headline: 'H', brief: 'X', summary: 'S', trendAssessment: '', action: 'A', ...over });
+const briefDetail = (over) => ({ aiAnalyzed: true, aiState: 'done', headline: 'H', brief: 'X', summary: 'S', trendAssessment: '', action: 'A', ...over });
 
 /** 只收「徽章」節點（class 含 lf-badge）的文字 */
 function badgeTexts(node) {
@@ -89,89 +77,81 @@ function badgeTexts(node) {
     return found.map((n) => n.textContent);
 }
 
-const QUEUED = '（統計已完成，AI 分析排隊中）';
-const FAILED = '今日分析摘要暫缺（AI 服務未回應，AI 待補）';
-const LEGACY_ANOMALY = 'AI 回覆格式異常，以下為原始內容';
 const RULE = '磁碟錯誤偏多';
+const ACTION = '更換磁碟';
 
-/** 紀錄形狀：aiAnalyzed／aiPending／aiDegradedAttempts／headline 四欄是徽章判定的全部輸入 */
-const rec = (aiAnalyzed, aiPending, aiDegradedAttempts, headline) => ({ aiAnalyzed, aiPending, aiDegradedAttempts, headline });
+/** 紀錄形狀：aiState 由後端判定；aiAnalyzed 只代表有沒有 AI 寫的內容可以顯示 */
+const rec = (aiState, over = {}) => ({ aiState, aiAnalyzed: true, aiDegradedAttempts: 0, headline: RULE, ...over });
+const retry = (attempts) => rec('retry', { aiDegradedAttempts: attempts });
 
-// 與改動前一致的現有狀態（徽章文字不得改變），以及新增的降級／放棄
 const LIST_TABLE = [
-    ['已完成', rec(true, false, 0, RULE), ['AI']],
-    ['排隊中', rec(false, true, 0, QUEUED), ['AI 分析中']],
-    ['強制重新分析中（舊結論保留）', rec(true, true, 0, RULE), ['AI']],
-    ['統計模式', rec(false, false, 0, '（統計模式紀錄，未呼叫 AI 分析）'), []],
-    ['歷史舊標題', rec(true, false, 0, LEGACY_ANOMALY), ['AI']],
-    ['降級後已補成功（次數保留）', rec(true, false, 1, RULE), ['AI']],
-    ['降級待補第 1 次', rec(true, true, 1, `${RULE}（AI 摘要待補，第 1 次）`), ['AI 摘要待補（第 1 次格式異常）']],
-    ['降級待補第 2 次', rec(true, true, 2, `${RULE}（AI 摘要待補，第 2 次）`), ['AI 摘要待補（第 2 次格式異常）']],
-    ['已放棄', rec(true, false, 3, `${RULE}（AI 摘要已放棄：連續 3 次格式異常）`), ['AI 摘要已放棄']]
+    ['已完成', rec('done'), ['AI']],
+    ['待補', rec('pending', { aiAnalyzed: false }), ['AI 待補']],
+    ['強制重新分析中（舊結論保留）', rec('pending'), ['AI 待補']],
+    ['格式異常待補第 1 次', retry(1), ['AI 待補（第 1 次格式異常）']],
+    ['格式異常待補第 2 次', retry(2), ['AI 待補（第 2 次格式異常）']],
+    ['已放棄', rec('abandoned', { aiDegradedAttempts: 3 }), ['AI 已放棄（格式異常）']],
+    ['低風險', rec('not-needed', { aiAnalyzed: false }), []],
+    ['沒有摘要', rec('none', { aiAnalyzed: false }), []],
+    ['只有 PRTG 的高風險日（AI 已分析旗標為真）', rec('none'), []]
 ];
 
 const DETAIL_TABLE = [
-    ['已完成', rec(true, false, 0, RULE), []],
-    ['排隊中', rec(false, true, 0, QUEUED), ['AI 分析中']],
-    ['強制重新分析中（舊結論保留）', rec(true, true, 0, RULE), ['AI 分析中']],
-    ['統計模式', rec(false, false, 0, '（統計模式紀錄，未呼叫 AI 分析）'), ['統計模式（AI 未分析）']],
-    ['歷史舊標題', rec(true, false, 0, LEGACY_ANOMALY), []],
-    ['降級後已補成功（次數保留）', rec(true, false, 2, RULE), []],
-    ['降級待補第 2 次', rec(true, true, 2, `${RULE}（AI 摘要待補，第 2 次）`), ['AI 摘要待補（第 2 次格式異常）']],
-    ['已放棄', rec(true, false, 3, `${RULE}（AI 摘要已放棄：連續 3 次格式異常）`), ['AI 摘要已放棄']]
+    ['已完成', rec('done'), ['AI 摘要']],
+    ['待補', rec('pending', { aiAnalyzed: false }), ['AI 待補']],
+    ['強制重新分析中（舊結論保留）', rec('pending'), ['AI 待補']],
+    ['格式異常待補第 2 次', retry(2), ['AI 待補（第 2 次格式異常）']],
+    ['已放棄', rec('abandoned', { aiDegradedAttempts: 3 }), ['AI 已放棄（格式異常）']],
+    ['低風險', rec('not-needed', { aiAnalyzed: false }), ['低風險，不需 AI']],
+    ['沒有摘要', rec('none', { aiAnalyzed: false }), ['沒有 AI 摘要']],
+    ['只有 PRTG 的高風險日（AI 已分析旗標為真）', rec('none'), ['沒有 AI 摘要']]
 ];
 
+/** 主機彙總與儀表板的主機列：格式異常次數的欄名是 latestAiDegradedAttempts */
+const LATEST_TABLE = [
+    ['done', 0, []],
+    ['pending', 0, ['AI 待補']],
+    ['retry', 2, ['AI 待補']],
+    ['abandoned', 3, ['AI 已放棄']],
+    ['not-needed', 0, []],
+    ['none', 0, []]
+];
+
+/** 風險日詳情頁首實際放出的徽章：狀態徽章與白話總覽的「AI 摘要」 */
+const detailHeader = (record) => aiSummaryBlock({ action: ACTION, ...record }, aiStatusBadge(record));
+
 const cases = {
-    aiStateOf四態() {
-        assert.equal(aiStateOf(rec(true, true, 1, 'x')), 'degraded');
-        assert.equal(aiStateOf(rec(true, true, 2, 'x')), 'degraded');
-        assert.equal(aiStateOf(rec(true, false, 3, 'x')), 'abandoned');
-        assert.equal(aiStateOf(rec(false, true, 0, 'x')), 'pending');
-        assert.equal(aiStateOf(rec(true, true, 0, 'x')), 'pending');
-        assert.equal(aiStateOf(rec(true, false, 0, 'x')), 'done');
-        // 降級後已補成功：次數保留、不待補、未達上限＝完成
-        assert.equal(aiStateOf(rec(true, false, 1, 'x')), 'done');
-        assert.equal(aiStateOf(rec(true, false, 2, 'x')), 'done');
-    },
-    aiStateOf完全失敗標題只看欄位不看文字() {
-        // AI 服務未回應：aiPending 且 aiAnalyzed=false、沒降級過 → 與排隊中同一態（pending），標題文字不參與判定
-        assert.equal(aiStateOf(rec(false, true, 0, FAILED)), 'pending');
-        assert.equal(aiStateOf(rec(false, true, 0, QUEUED)), 'pending');
-        // 標題文字寫了「AI 待補」但欄位是完成：不誤判
-        assert.equal(aiStateOf(rec(true, false, 0, FAILED)), 'done');
-    },
-    aiStateOf詳情已清除的列不再說會再試() {
-        assert.equal(aiStateOf({ aiPending: true, aiDegradedAttempts: 1, detailPruned: true }), 'done');
-        assert.equal(aiStateOf({ aiPending: true, aiDegradedAttempts: 0, detailPruned: true }), 'done');
-        assert.equal(aiStateOf({ aiPending: false, aiDegradedAttempts: 3, detailPruned: true }), 'abandoned');
-    },
-    aiStateOf歷史舊標題與缺欄位維持完成() {
-        assert.equal(aiStateOf(rec(true, false, 0, LEGACY_ANOMALY)), 'done');
-        assert.equal(aiStateOf({}), 'done');
-        assert.equal(aiStateOf(null), 'done');
-        assert.equal(aiStateOf({ aiPending: true }), 'pending');
-        assert.equal(aiStateOf({ aiPending: false, aiDegradedAttempts: '3' }), 'abandoned');
+    aiStateOf只把後端代碼換成文字() {
+        // 其他欄位寫什麼都不影響：狀態只由後端判定
+        const noise = { aiPending: true, aiAnalyzed: false, detailPruned: true, headline: '（統計已完成，AI 分析排隊中）' };
+        for (const code of ['retry', 'pending', 'abandoned', 'done', 'not-needed', 'none'])
+            assert.deepEqual(aiStateOf({ ...noise, aiState: code, aiDegradedAttempts: 2 }), aiStateText(code, 2), code);
+        assert.equal(aiStateOf({ aiState: 'retry', aiDegradedAttempts: '2' }).badge, 'AI 待補（第 2 次格式異常）');
+        for (const record of [{}, null, { aiPending: true }, { aiState: 'weird' }]) assert.equal(aiStateOf(record), null);
     },
     上限常數是3() {
-        assert.equal(maxAttempts, 3);
-        assert.equal(aiStateOf(rec(true, false, maxAttempts - 1, 'x')), 'done');
-        assert.equal(aiStateOf(rec(true, false, maxAttempts, 'x')), 'abandoned');
+        assert.equal(AI_DEGRADED_MAX_ATTEMPTS, 3);
+        assert(aiStateText('abandoned').short.includes('連續 3 次'));
     },
-    降級徽章文字與用色() {
-        const degraded = aiDegradedBadge(rec(true, true, 2, 'x'), 'me-1');
-        assert.equal(degraded.textContent, 'AI 摘要待補（第 2 次格式異常）');
+    徽章用色與說明() {
+        const degraded = aiStateBadge(retry(2), 'list', 'me-1');
         assert(degraded.className.includes('lf-badge--warning'), degraded.className);
         assert(degraded.className.includes('me-1'), degraded.className);
         assert(degraded.title.includes('下一次 AI 排程自動再試'), degraded.title);
         assert(degraded.title.includes('連續 3 次'), degraded.title);
 
-        const abandoned = aiDegradedBadge(rec(true, false, 3, 'x'));
-        assert.equal(abandoned.textContent, 'AI 摘要已放棄');
+        const abandoned = aiStateBadge(rec('abandoned'), 'detail');
         assert(abandoned.className.includes('lf-badge--danger'), abandoned.className);
         assert(abandoned.title.includes('不再自動補跑'), abandoned.title);
 
-        for (const r of [rec(true, false, 0, 'x'), rec(false, true, 0, 'x'), rec(true, false, 1, 'x')])
-            assert.equal(aiDegradedBadge(r), null);
+        const pending = aiStateBadge(rec('pending'), 'list');
+        assert(pending.className.includes('lf-badge--info'), pending.className);
+        assert.equal(pending.title, '統計已完成，AI 摘要還沒產生。一直沒有補上時，請管理員看「排程作業」的 AI 卡');
+        assert(!pending.title.includes('自動補'), pending.title);
+
+        assert.equal(aiStateBadge(rec('done'), 'list').title, 'AI 產出摘要');
+        assert.equal(aiStateBadge(rec('not-needed'), 'detail').title, '當天低風險，直接用規則判斷');
+        assert.equal(aiStateBadge(rec('none'), 'detail').title, '分析當時沒有設定 AI（統計模式），或詳細資料已清除');
     },
     清單徽章文字對照() {
         for (const [label, record, expected] of LIST_TABLE) {
@@ -180,26 +160,50 @@ const cases = {
         }
     },
     清單降級時標題文字照常顯示() {
-        const wrap = headlineCell(rec(true, true, 1, `${RULE}（AI 摘要待補，第 1 次）`));
-        assert(wrap.textContent.includes(`${RULE}（AI 摘要待補，第 1 次）`), wrap.textContent);
+        const wrap = headlineCell(retry(1));
+        assert(wrap.textContent.includes(RULE), wrap.textContent);
     },
-    最新狀況一格只有降級或放棄才加徽章() {
-        const text = `${RULE}（AI 摘要待補，第 2 次）`;
-        const degraded = latestStatusCell({ latestAiPending: true, latestAiDegradedAttempts: 2 }, text);
-        assert.deepEqual(badgeTexts(degraded), ['AI 摘要待補（第 2 次格式異常）']);
-        assert(degraded.textContent.includes(text), degraded.textContent);
-        const abandoned = latestStatusCell({ latestAiPending: false, latestAiDegradedAttempts: 3 }, RULE);
-        assert.deepEqual(badgeTexts(abandoned), ['AI 摘要已放棄']);
-        // 排隊中、完成、降級後已恢復：維持純文字，表格欄位不多一顆徽章
-        assert.equal(latestStatusCell({ latestAiPending: true, latestAiDegradedAttempts: 0 }, RULE), RULE);
-        assert.equal(latestStatusCell({ latestAiPending: false, latestAiDegradedAttempts: 0 }, RULE), RULE);
-        assert.equal(latestStatusCell({ latestAiPending: false, latestAiDegradedAttempts: 1 }, RULE), RULE);
+    清單沒有AI摘要的標題用淡字() {
+        const textOf = (record) => headlineCell(record).children.at(-1);
+        for (const code of ['not-needed', 'none']) assert.equal(textOf(rec(code)).className, 'lf-text-meta', code);
+        for (const code of ['done', 'pending', 'abandoned']) assert.notEqual(textOf(rec(code)).className, 'lf-text-meta', code);
+    },
+    最新狀況一格照矩陣加徽章() {
+        for (const [code, attempts, expected] of LATEST_TABLE) {
+            const cell = latestStatusCell({ aiState: code, latestAiDegradedAttempts: attempts }, RULE);
+            if (expected.length === 0) assert.equal(cell, RULE, `${code} 維持純文字`);
+            else {
+                assert.deepEqual(badgeTexts(cell), expected, code);
+                assert(cell.textContent.includes(RULE), cell.textContent);
+                // 窄欄只放短徽章，完整說明在 title
+                assert.equal(cell.children[0].title, aiStateText(code, attempts).hint, code);
+            }
+        }
     },
     詳情徽章文字對照() {
-        for (const [label, record, expected] of DETAIL_TABLE) {
-            const badge = aiStatusBadge(record);
-            assert.deepEqual(badge ? [badge.textContent] : [], expected, `詳情：${label}`);
+        for (const [label, record, expected] of DETAIL_TABLE)
+            assert.deepEqual(badgeTexts(detailHeader(record)), expected, `詳情：${label}`);
+    },
+    沒有AI摘要的日子沒有速報與底色() {
+        const tinted = (record) => detailHeader({ brief: 'X', ...record }).querySelectorAll('.lf-briefing__action--tinted').length;
+        const briefs = (record) => detailHeader({ brief: 'X', ...record }).querySelectorAll('.lf-briefing__brief').length;
+        for (const record of [rec('none'), rec('not-needed')]) {
+            assert.equal(briefs(record), 0, record.aiState);
+            assert.equal(tinted(record), 0, record.aiState);
         }
+    },
+    重新分析中仍顯示舊的AI內容() {
+        const block = detailHeader(rec('pending', { brief: '舊速報' }));
+        assert(block.textContent.includes('舊速報'), block.textContent);
+        assert.equal(block.querySelectorAll('.lf-briefing__action--tinted').length, 1);
+        assert.deepEqual(badgeTexts(block), ['AI 待補']);
+    },
+    已放棄的詳情常駐重新分析那一行() {
+        const line = '想再試一次，請管理員到「排程作業」重新分析';
+        assert(detailHeader(rec('abandoned')).textContent.includes(line));
+        for (const code of ['pending', 'retry', 'done', 'not-needed', 'none'])
+            assert(!detailHeader(rec(code)).textContent.includes(line), code);
+        assert.equal(aiSummaryBlock({ ...rec('abandoned'), caseGrantOnly: true, headline: '' }), null);
     },
     摘要區塊重點速報位置與複製鈕() {
         const block = aiSummaryBlock(briefDetail());
@@ -242,8 +246,8 @@ const cases = {
         })();
     },
     詳情案件授與檢視不顯示AI狀態() {
-        assert.equal(aiStatusBadge({ ...rec(true, true, 2, 'x'), caseGrantOnly: true }), null);
-        assert.equal(aiStatusBadge({ ...rec(false, false, 0, ''), caseGrantOnly: true }), null);
+        assert.equal(aiStatusBadge({ ...retry(2), caseGrantOnly: true }), null);
+        assert.equal(aiStatusBadge({ ...rec('none'), caseGrantOnly: true }), null);
     }
 };
 

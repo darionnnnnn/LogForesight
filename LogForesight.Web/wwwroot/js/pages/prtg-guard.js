@@ -9,6 +9,7 @@
 import { api } from '../core/api.js';
 import { withBusy, collectLines, numberOr, renderTable } from '../core/ui.js';
 import { statusNote } from '../core/elements.js';
+import { prtgCategoryShort } from '../core/prtg-sensor-categories.js';
 
 /**
  * 把已儲存的守門設定填進畫面欄位。
@@ -118,7 +119,7 @@ export function bindGuardPreview() {
                 container.appendChild(warnContainer);
             }
 
-            // 表格：Device／Sensor／分類／狀態／目前值／說明
+            // 表格：Device／Sensor／類別／狀態／目前值／說明
             const sensors = res.sensors || [];
             const tableResp = document.createElement('div');
             tableResp.className = 'mt-2';
@@ -126,7 +127,7 @@ export function bindGuardPreview() {
                 columns: [
                     { title: 'Device', truncate: true, render: s => s.device || '-' },
                     { title: 'Sensor', truncate: true, render: s => (s.sensor ? `${s.sensor} (#${s.objid})` : `#${s.objid}`) },
-                    { title: '分類', render: s => s.category || '-' },
+                    { title: '類別', render: s => prtgCategoryShort(s.category) || '—' },
                     { title: '狀態', render: s => s.status || '-' },
                     {
                         // 目前值：有百分比就顯示 xx.x %，沒有就顯示無法判定的原因（次要文字）

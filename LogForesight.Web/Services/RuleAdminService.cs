@@ -160,7 +160,7 @@ public class RuleAdminService
 
         _audit.Record(
             action: AuditActions.RuleSeedImport,
-            summary: $"匯入內建規則種子更新至 v{KnownIssueSeed.Version}：新增 {plan.Added} 條、更新 {plan.Updated} 條" +
+            summary: $"匯入內建規則更新至 v{KnownIssueSeed.Version}：新增 {plan.Added} 條、更新 {plan.Updated} 條" +
                      (overwriteBuiltin ? "（含覆蓋已修改的內建規則）" : ""),
             targetKind: "rule",
             detail: new { plan.Added, plan.Updated, OverwriteBuiltin = overwriteBuiltin, SeedVersion = KnownIssueSeed.Version });
@@ -1210,7 +1210,7 @@ public class RuleAdminService
 
         var snapshot = _seeds.Get(ruleId)
                        ?? throw DomainException.NotFound(
-                           "找不到這條規則的原廠備份。請先執行一次批次程式以同步內建種子。");
+                           "找不到這條規則的內建版本。重新啟動站台後會自動補上，之後再試一次。");
 
         var seedRule = RuleSeedStore.Deserialize(snapshot)
                        ?? throw DomainException.Conflict("原廠備份內容損毀，無法回復。");

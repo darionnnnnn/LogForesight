@@ -98,7 +98,8 @@ return renderActiveRows;`;
         const node = column.render(row);
         return typeof node === 'string' ? node : node.textContent;
     };
-    return { titles, cell };
+    const node = title => table.columns.find(c => c.title === title).render(row);
+    return { titles, cell, node };
 }
 
 const baseRow = (o = {}) => ({
@@ -164,9 +165,21 @@ const cases = {
         assert.equal(renderRows(baseRow({ dueDate: null, counts: { overdue: 1 } })).cell('期限'), '—逾期 1');
     },
     unreadReplyShowsInUnreplied() {
-        assert.equal(renderRows(baseRow({ unreadReply: true })).cell('未回覆'), '有新回覆');
-        assert.equal(renderRows(baseRow({ unrepliedDays: 4 })).cell('未回覆'), '4 天');
-        assert.equal(renderRows(baseRow()).cell('未回覆'), '—');
+        assert.equal(renderRows(baseRow({ unreadReply: true })).cell('回覆'), '新回覆');
+        assert.equal(renderRows(baseRow({ unrepliedDays: 3 })).cell('回覆'), '3 天未回');
+        const replied = renderRows(baseRow({ lastReplyAt: '2026-12-28T16:40:00' }));
+        assert.equal(replied.cell('回覆'), '12-28 回覆');
+        assert.equal(replied.node('回覆').title, '最近一次回覆：2026-12-28');
+        // 跨年一樣只寫月-日，完整日期在 title
+        const lastYear = renderRows(baseRow({ lastReplyAt: '2025-11-03T08:00:00' }));
+        assert.equal(lastYear.cell('回覆'), '11-03 回覆');
+        assert.equal(lastYear.node('回覆').title, '最近一次回覆：2025-11-03');
+        const closed = renderRows(baseRow({ closedAt: '2026-12-20T10:00:00' }), { status: 'closed' });
+        assert.equal(closed.cell('回覆'), '—');
+    },
+    escalatedCountSaysStillEscalated() {
+        const members = renderRows(baseRow({ counts: { escalated: 2 } })).cell('成員');
+        assert.equal(members, '3 台上報中 2');
     },
     lastAppendedShowsInMembers() {
         const members = renderRows(baseRow({ counts: { open: 1 }, lastAppendedAt: '2026-12-20T09:30:00' })).cell('成員');

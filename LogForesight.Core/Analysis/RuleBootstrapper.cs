@@ -104,7 +104,7 @@ public static class RuleBootstrapper
             DisabledCount = disabledCount,
             SeedVersion = content.SeedVersion,
             UsedFallbackSeed = usedFallback,
-            Source = usedFallback ? "內建種子" : store.Location,
+            Source = usedFallback ? "內建規則" : store.Location,
             UpdateHint = updateHint
         };
 

@@ -61,19 +61,6 @@ public sealed class EfRecordHandlingStore : IRecordHandlingStore
             .ToList();
     }
 
-    public List<RecordHandling> GetUnresolved()
-    {
-        // Unresolved 的定義在 Core 的 HandlingStatuses，下推成 IN 條件（EF 8：單一 JSON 參數）
-        var unresolved = HandlingStatuses.Unresolved.ToList();
-
-        using var ctx = _contextFactory();
-        return ctx.RecordHandlings.AsNoTracking()
-            .Where(h => unresolved.Contains(h.Status))
-            .ToList()
-            .Select(ToModel)
-            .ToList();
-    }
-
     public List<RecordHandling> GetByHandler(long userId)
     {
         using var ctx = _contextFactory();

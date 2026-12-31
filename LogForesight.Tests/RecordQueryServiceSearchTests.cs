@@ -79,7 +79,7 @@ public class RecordQueryServiceSearchTests : IDisposable
             visibility: visibility,
             currentUser: FakeCurrentUser.WithCapabilities(Capability.Assign, Capability.Handle),
             audit: new RecordingAuditService(),
-            settings: _settingsStore);
+            settings: _settingsStore, records: _recordStore);
     }
 
     public void Dispose() => _fixture.Dispose();

@@ -20,7 +20,9 @@ public sealed class NoAiSummaryTests : IDisposable
     private readonly EfAnalysisRecordStore _recordStore;
     private readonly FakeHostStore _hosts = new();
     private readonly RecordQueryServiceFacade _service;
+    private readonly Func<IssueExclusion, RecordQueryServiceFacade> _serviceWith;
     private readonly EfIssueAggregateQuery _aggregates;
+    private readonly FakeSystemSettingsService _severity = new();
 
     // 舊版統計模式寫進資料庫的佔位字（既有資料仍帶著它；測試資料用拼接避免在原始碼留下整句，見守門測試）
     private static readonly string LegacyPlaceholder = "（統計模式紀錄，" + "未呼叫 AI 分析）";
@@ -29,18 +31,19 @@ public sealed class NoAiSummaryTests : IDisposable
     {
         _recordStore = new EfAnalysisRecordStore(_fixture.NewContext, "test");
         var visibility = new AlwaysVisibleService(_hosts);
-        var severity = new FakeSystemSettingsService();
+        var severity = _severity;
         var settings = new FakeSystemSettingsStore();
         var issueHandlings = new FakeIssueHandlingStore();
         var cases = new FakeIssueCaseStore();
         var repository = new RecordRepository(_recordStore, _hosts, visibility, severity);
         _aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
-        _service = new RecordQueryServiceFacade(
+        _serviceWith = exclusion => new RecordQueryServiceFacade(
             repository, new NullReportReader(), _hosts, new FakeUserStore(), new FakeHostGroupStore(), visibility,
             new FakeHandlingStore(), issueHandlings, cases, new FakeNoiseMarkStore(), new FakeRuleStore(),
             FakeCurrentUser.WithCapabilities(), settings, _aggregates,
             new OccurrenceStatusResolver(_hosts, issueHandlings, cases, settings),
-            new FakeIssueOwnerStore(), severity);
+            new FakeIssueOwnerStore(), severity, exclusion: exclusion);
+        _service = _serviceWith(IssueExclusion.None);
     }
 
     public void Dispose() { _fixture.Dispose(); GC.SuppressFinalize(this); }
@@ -52,12 +55,16 @@ public sealed class NoAiSummaryTests : IDisposable
             ElevatesDayRisk = elevates, KnownIssue = known, Suppressed = suppressed, Category = IssueCategory.Other
         };
 
-    private WebHost AddRecord(string name, DateTime date, string headline, string summary, params LogIssueSignature[] issues)
+    private WebHost AddRecord(string name, DateTime date, string headline, string summary, params LogIssueSignature[] issues) =>
+        AddRecord(name, date, headline, summary, RiskLevels.High, issues);
+
+    private WebHost AddRecord(string name, DateTime date, string headline, string summary, string risk,
+        params LogIssueSignature[] issues)
     {
         var host = TestData.AddHost(_hosts, name);
         _recordStore.Append(new DailyAnalysisRecord
         {
-            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.High,
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = risk,
             Headline = headline, Summary = summary, TopIssues = issues.ToList()
         });
         return host;
@@ -156,7 +163,7 @@ public sealed class NoAiSummaryTests : IDisposable
         Assert.False(NoAiSummary.IsPlaceholder(headline));
         // 已存的是佔位字時，讀取端也依同一個判定改標題
         Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline,
-            NoAiSummary.ResolveHeadline("", Array.Empty<LogIssueSignature>(), coverageGap: true));
+            NoAiSummary.ResolveHeadline("", Array.Empty<LogIssueSignature>(), coverageGap: true, RiskLevels.High));
         // 有問題時標題仍是最重的問題，資料不完整不改它
         Assert.StartsWith("shown EventId 2", NoAiSummary.HeadlineFor(new[] { Issue("shown", 2, IssueSeverity.Low, 1) }, coverageGap: true));
     }
@@ -175,9 +182,9 @@ public sealed class NoAiSummaryTests : IDisposable
     public void 解析標題_有摘要原樣回傳_佔位字才改寫()
     {
         var issues = new[] { Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤") };
-        Assert.Equal("AI 寫的標題", NoAiSummary.ResolveHeadline("AI 寫的標題", issues));
-        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline(LegacyPlaceholder, issues));
-        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline("", issues));
+        Assert.Equal("AI 寫的標題", NoAiSummary.ResolveHeadline("AI 寫的標題", issues, coverageGap: false, RiskLevels.High));
+        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline(LegacyPlaceholder, issues, coverageGap: false, RiskLevels.High));
+        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline("", issues, coverageGap: false, RiskLevels.High));
         Assert.Equal("", NoAiSummary.ResolveSummary(LegacyPlaceholder));
         Assert.Equal("今日無異常訊號", NoAiSummary.ResolveSummary("今日無異常訊號"));
     }
@@ -200,7 +207,7 @@ public sealed class NoAiSummaryTests : IDisposable
     {
         AddRecord("HOST-A", Day, LegacyPlaceholder, LegacyPlaceholder,
             Issue("low", 1, IssueSeverity.Low, 9), Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"));
-        AddRecord("HOST-B", Day, "", "", Array.Empty<LogIssueSignature>());
+        AddRecord("HOST-B", Day, "", "", RiskLevels.Low);
         AddRecord("HOST-C", Day, "AI 寫的標題", "AI 寫的說明", Issue("x", 1, IssueSeverity.High, 1));
 
         var rows = _aggregates.AggregateByHost(IssueExclusion.None, Day, Day, null)
@@ -249,6 +256,39 @@ public sealed class NoAiSummaryTests : IDisposable
         Assert.Equal("disk EventId 153：磁碟錯誤", cell.Headline);
     }
 
+    [Theory]
+    [InlineData("資料不完整")]
+    [InlineData("最重的被隱藏")]
+    [InlineData("全部被隱藏")]
+    public void 待補日的清單與主機彙總寫同一句(string scenario)
+    {
+        const string queued = "（統計已完成，AI 分析排隊中）";
+        var issues = new List<LogIssueSignature>();
+        if (scenario != "資料不完整") issues.Add(Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"));
+        if (scenario == "最重的被隱藏") issues.Add(Issue("svc", 7, IssueSeverity.Low, 2));
+        if (scenario != "資料不完整") _severity.VisibleSeverities = new HashSet<string> { "Medium", "Low" };
+        var host = TestData.AddHost(_hosts, "HOST-A");
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Day,
+            // 沒有任何問題、又不是低風險又沒有缺口時留空，這裡的缺口情境用低風險
+            RiskLevel = scenario == "資料不完整" ? RiskLevels.Low : RiskLevels.High,
+            Headline = queued, Summary = queued, AiPending = true, DataIncomplete = scenario == "資料不完整", TopIssues = issues
+        });
+        var expected = scenario switch
+        {
+            "資料不完整" => NoAiSummary.NoIssueIncompleteHeadline,
+            "最重的被隱藏" => "svc EventId 7：今日出現 2 次",
+            _ => ""
+        };
+
+        var item = Assert.Single(_service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items);
+        var group = Assert.Single(_service.SearchByHost(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items);
+
+        Assert.Equal(expected, item.Headline);
+        Assert.Equal(expected, group.LatestHeadline);
+    }
+
     [Fact]
     public void 儀表板主機排行_記憶體聚合補最重問題()
     {
@@ -259,9 +299,136 @@ public sealed class NoAiSummaryTests : IDisposable
             TopIssues = new List<LogIssueSignature> { Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤") }
         };
 
-        var host = Assert.Single(RecordStatsBuilder.BuildHostRanking(new List<DailyAnalysisRecord> { record }, hostsByName));
+        var host = Assert.Single(RecordStatsBuilder.BuildHostRanking(new List<DailyAnalysisRecord> { record }, hostsByName, IssueExclusion.None));
 
         Assert.Equal("disk EventId 153：磁碟錯誤", host.LatestHeadline);
+    }
+
+    // ── 要換標題而沒有可見問題：不是低風險就不寫「沒有問題」────────
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(NoAiSummary.QueuedText)]
+    [InlineData(LogAnalysisService.LowRiskHeadline)]
+    [InlineData(NoAiSummary.NoIssueHeadline)]
+    [InlineData(NoAiSummary.NoIssueIncompleteHeadline)]
+    public void 非低風險且沒有可見問題_不寫沒有問題(string stored)
+    {
+        var none = Array.Empty<LogIssueSignature>();
+        Assert.Equal("", NoAiSummary.ResolveHeadline(stored, none, coverageGap: false, RiskLevels.High));
+        Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline,
+            NoAiSummary.ResolveHeadline(stored, none, coverageGap: true, RiskLevels.High));
+    }
+
+    [Fact]
+    public void 依主機聚合_高風險空標題零問題回空字串()
+    {
+        AddRecord("HOST-D", Day, "", "");
+
+        var row = Assert.Single(_aggregates.AggregateByHost(IssueExclusion.None, Day, Day, null));
+
+        Assert.Equal("", row.LatestHeadline);
+    }
+
+    // ── 存檔標題是低風險固定句或「沒有問題」────────────────────
+
+    [Theory]
+    [InlineData(LogAnalysisService.LowRiskHeadline, "高")]
+    [InlineData(NoAiSummary.NoIssueHeadline, "中")]
+    [InlineData(NoAiSummary.NoIssueIncompleteHeadline, "高")]
+    [InlineData(LogAnalysisService.LowRiskHeadline, "低")]
+    [InlineData(NoAiSummary.NoIssueHeadline, "低")]
+    public void 固定句遇到非低風險改寫問題名稱_低風險維持(string stored, string risk)
+    {
+        var host = AddRecord("HOST-A", Day, stored, "", risk, Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"));
+        var expected = risk == RiskLevels.Low ? stored : "disk EventId 153：磁碟錯誤";
+        var request = new RecordSearchRequest { Page = 1, PageSize = 50, RiskLevels = new List<string> { risk } };
+
+        Assert.Equal(expected, Assert.Single(_service.Search(request).Items).Headline);
+        Assert.Equal(expected, _service.GetDetail(host.HostId, Day).Headline);
+        Assert.Equal(expected, Assert.Single(_aggregates.AggregateByHost(IssueExclusion.None, Day, Day, null)).LatestHeadline);
+    }
+
+    // ── 詳情已清除：以資料列原標題為準 ───────────────────────────
+
+    [Fact]
+    public void 詳情已清除的高風險日_各處都是原標題_詳情仍標AI()
+    {
+        var host = AddRecord("HOST-A", Day, "AI 當時寫的標題", "AI 說明", Issue("disk", 153, IssueSeverity.High, 3));
+        using (var ctx = _fixture.NewContext())
+            ctx.DailyRecords.Where(r => r.HostId == host.HostId).ExecuteUpdate(s => s
+                .SetProperty(r => r.DetailPruned, true).SetProperty(r => r.ContentJson, "")
+                .SetProperty(r => r.AiAnalyzed, true));
+
+        var detail = _service.GetDetail(host.HostId, Day);
+
+        Assert.Equal("AI 當時寫的標題", Assert.Single(_service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items).Headline);
+        Assert.Equal("AI 當時寫的標題", detail.Headline);
+        Assert.True(detail.AiAnalyzed);
+        Assert.Equal("AI 當時寫的標題", _service.GetHostDetail(host.HostId, days: 7).Timeline.Single(t => t.HasRecord).Headline);
+        Assert.Equal("AI 當時寫的標題",
+            Assert.Single(_service.SearchByHost(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items).LatestHeadline);
+    }
+
+    // ── 靜音的問題不當標題 ───────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]    // 目前靜音中
+    [InlineData(false)]   // 靜音已到期，但紀錄日落在區間內
+    public void 最重的問題已靜音_各處標題都選下一個(bool current)
+    {
+        var host = AddRecord("HOST-A", Day, NoAiSummary.QueuedText, NoAiSummary.QueuedText,
+            Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"), Issue("svc", 7, IssueSeverity.Medium, 2));
+        var today = DateTime.Today;
+        var exclusion = IssueExclusion.From(new[]
+        {
+            new IssueProfile
+            {
+                SourceName = "DISK", EventId = 153,
+                Mutes = { new MuteInterval { From = Day, To = current ? today : Day } }
+            }
+        }, today);
+
+        const string expected = "svc EventId 7：今日出現 2 次";
+        var service = _serviceWith(exclusion);
+        var record = Assert.Single(_recordStore.QueryLightweight(new RecordQueryFilter { From = Day, To = Day }));
+
+        Assert.Equal(expected, Assert.Single(_aggregates.AggregateByHost(exclusion, Day, Day, null)).LatestHeadline);
+        Assert.Equal(expected, Assert.Single(service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items).Headline);
+        Assert.Equal(expected, Assert.Single(service.Search(new RecordSearchRequest
+        {
+            Page = 1, PageSize = 50, Statuses = new List<string> { "open" }
+        }).Items).Headline);
+        Assert.Equal(expected, service.GetDetail(host.HostId, Day).Headline);
+        Assert.Equal(expected, service.GetHostDetail(host.HostId, days: 7).Timeline.Single(t => t.HasRecord).Headline);
+        Assert.Equal(expected, Assert.Single(RecordStatsBuilder.BuildHostRanking(new List<DailyAnalysisRecord> { record },
+            new Dictionary<string, WebHost>(StringComparer.OrdinalIgnoreCase), exclusion)).LatestHeadline);
+    }
+
+    [Fact]
+    public void 同分時依名稱決勝_傳入順序與素材來源不影響標題()
+    {
+        var first = Issue("alpha", 1, IssueSeverity.High, 2, elevates: true);
+        var second = Issue("beta", 2, IssueSeverity.High, 2, elevates: true);
+        const string expected = "alpha EventId 1：今日出現 2 次";
+
+        Assert.Equal(expected, NoAiSummary.HeadlineFor(new[] { first, second }));
+        Assert.Equal(expected, NoAiSummary.HeadlineFor(new[] { second, first }));
+
+        // 資料庫子列那一路（NameOf 組名稱）同樣挑到這一個
+        var candidates = new[] { second, first }.Select(i => new NoAiSummary.Candidate(
+            NoAiSummary.NameOf(i.LogName, i.Source, i.EventId, i.EventKey), (int)i.Severity, i.ElevatesDayRisk,
+            i.Count, i.KnownIssue, i.Suppressed)).ToList();
+        Assert.Equal(expected, NoAiSummary.HeadlineFor(candidates));
+    }
+
+    [Fact]
+    public void 同分且同名時依白話說明決勝_傳入順序不影響標題()
+    {
+        var a = Issue("app", 1, IssueSeverity.Medium, 2, known: "甲說明");
+        var b = Issue("app", 1, IssueSeverity.Medium, 2, known: "乙說明");
+
+        Assert.Equal(NoAiSummary.HeadlineFor(new[] { a, b }), NoAiSummary.HeadlineFor(new[] { b, a }));
     }
 
     // ── 寫入端：統計模式紀錄不再寫佔位字 ─────────────────────────

@@ -44,7 +44,7 @@ public class WorkOrderDigestTests : IDisposable
             new ScheduleOptionsStore(_fx.Blob("schedule_options")));
         _mail = new MailNotificationService(
             _settingsStore, _sender, _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), _state, freshness, _outbox,
+            new FakeAnalysisRecordQuery(), _state, freshness, _outbox,
             _orders, _cases, _rules, new FakeIssueOwnerStore());
 
         _settingsStore.Update(s =>
@@ -158,7 +158,7 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
 
         var body = Assert.Single(_sender.Sent).Message.Body;
-        Assert.Contains($"單號 {id}：Schannel 36888（2 件）", body);
+        Assert.Contains($"單號 {id}：Schannel 36888（2 台）", body);
         Assert.Contains("主機：host-01、host-03", body);
         Assert.DoesNotContain("host-02", body);
     }
@@ -202,8 +202,45 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
 
         var body = Assert.Single(_sender.Sent).Message.Body;
-        Assert.Contains("（3 件）", body);
+        Assert.Contains("（3 台）", body);
         Assert.Contains("主機：h-228、h-229、h-230", body);
+    }
+
+    [Fact]
+    public async Task 單上的台數寫台_新增的成員數寫件()
+    {
+        var id = SeedOrder("Schannel 36888", 5, _alice.UserId);
+        _outbox.Enqueue(new WorkOrderOutboxItem
+        {
+            Kind = WorkOrderOutboxKinds.Appended, WorkOrderId = id, RecipientUserId = _alice.UserId,
+            ActorAccount = "admin", MemberDelta = 2, EnqueuedAt = At(0, 11, 30)
+        });
+
+        await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
+
+        var body = Assert.Single(_sender.Sent).Message.Body;
+        Assert.Contains("（5 台）", body);
+        Assert.Contains("新增 2 件", body);
+        Assert.DoesNotContain("（5 件）", body);
+        Assert.DoesNotContain("新增 2 台", body);
+    }
+
+    [Fact]
+    public async Task 同一台兩個進行中成員_信上只算一台()
+    {
+        var id = SeedOrder("Schannel 36888", 1, _alice.UserId);
+        _cases.Save(new IssueCase
+        {
+            CaseId = $"case-{id}-second", HostName = "HOST-01", IssueKey = $"key-{id}-second", IssueLabel = "Schannel 36888",
+            WorkOrderId = id, Status = IssueHandlingStatuses.Open
+        });
+        Enqueue(WorkOrderOutboxKinds.Created, id, _alice.UserId, At(0, 11, 30));
+
+        await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
+
+        var body = Assert.Single(_sender.Sent).Message.Body;
+        Assert.Contains("（1 台）", body);
+        Assert.Equal(1, body.Split("host-01", StringSplitOptions.None).Length - 1 + body.Split("HOST-01", StringSplitOptions.None).Length - 1);
     }
 
     // ── (b) 時刻之後入列的等下一個時刻 ──────────────────────────────────────
@@ -473,7 +510,7 @@ public class WorkOrderDigestTests : IDisposable
             (Item(WorkOrderOutboxKinds.Created, 7), (WorkOrderDigestOrder?)Order(7, hostCount: 25, hosts: names))
         });
 
-        Assert.Contains($"主機：{string.Join("、", names.Take(20))}…（共 25 件）", body);
+        Assert.Contains($"主機：{string.Join("、", names.Take(20))}…（共 25 台）", body);
         Assert.Contains("host-20", body);
         Assert.DoesNotContain("host-21", body);
     }
@@ -488,7 +525,7 @@ public class WorkOrderDigestTests : IDisposable
         });
 
         Assert.Contains("新交辦 1 張", summary);
-        Assert.Contains("單號 101：Schannel 36888（2 件）", body);
+        Assert.Contains("單號 101：Schannel 36888（2 台）", body);
         Assert.Contains("主機：host-a、host-b", body);
         Assert.Contains("說明：TLS 握手失敗", body);
         Assert.Contains("交辦說明：請優先排查", body);
@@ -553,7 +590,7 @@ public class WorkOrderDigestTests : IDisposable
         // 靜音暫停：另寫去哪裡看暫停的單（勾選框文字與處理人頁一致）
         var (_, paused) = WorkOrderDigestBuilder.Build(new[] { (Item(WorkOrderOutboxKinds.MutePaused, 402), (WorkOrderDigestOrder?)Order(402)) });
         Assert.Contains("這些單不需要你再回覆。", paused);
-        Assert.Contains("勾選「只看暫停的單」查看", paused);
+        Assert.Contains("勾選「只看靜音暫停的單」查看", paused);
     }
 
     [Fact]
@@ -653,8 +690,8 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 8));
 
         var sent = Assert.Single(_sender.Sent);
-        Assert.Contains("（25 件）", sent.Message.Body);
-        Assert.Contains("…（共 25 件）", sent.Message.Body);
+        Assert.Contains("（25 台）", sent.Message.Body);
+        Assert.Contains("…（共 25 台）", sent.Message.Body);
         Assert.Contains("host-20", sent.Message.Body);
         Assert.DoesNotContain("host-21", sent.Message.Body);
     }

@@ -61,7 +61,7 @@ public class ReportCoverageTests : IDisposable
         var progress = new HandlingProgressCalculator(issueHandling, handlingStore, caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fx.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            handlingStore, issueHandling, caseStore, _hosts, new FakeUserStore(), visibility, _settingsStore, repository, progress, aggregates,
+            handlingStore, issueHandling, caseStore, _hosts, new FakeUserStore(), visibility, _settingsStore, repository, progress, new DayTodoCalculator(handlingStore, issueHandling, _hosts, _settingsStore, _store, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
         var ranking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
         return new ReportService(repository, _hosts, visibility, handling, ranking, _settingsStore, aggregates, _severityVisibility,
@@ -317,6 +317,23 @@ public class ReportCoverageTests : IDisposable
         Assert.Null(c.DataThrough);
     }
 
+    /// <summary>儀表板的「收到但不完整」取 KPI 的缺口日數，不含整天沒收到的；報表的「沒收到或不完整」兩種都算</summary>
+    [Fact]
+    public void 一天沒收到一天有缺口_缺口日數一_沒收到或不完整二()
+    {
+        var host = AddHost("A");
+        Add(host, D(1));
+        Add(host, D(2), incomplete: true);
+        // 第 3 天沒有紀錄
+        Add(host, D(4));
+        Add(host, D(5));
+
+        var summary = Service().GetSummary(From, To);
+
+        Assert.Equal(1, summary.Kpi.CoverageGapDays);
+        Assert.Equal(2, summary.Coverage.MissingHostDays);
+    }
+
     [Fact]
     public void 既有缺口紀錄兩筆加缺漏一_總數三()
     {
@@ -515,7 +532,7 @@ public class ReportCoverageTests : IDisposable
         var byName = RecordStatsBuilder.BuildHostRanking(records, new Dictionary<string, WebHost>(StringComparer.OrdinalIgnoreCase)
         {
             ["10.0.0.7"] = named, ["PLAIN"] = plain
-        });
+        }, IssueExclusion.None);
 
         foreach (var ranking in new[] { byId, byName })
         {

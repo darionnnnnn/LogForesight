@@ -135,7 +135,7 @@ public class ReportAnalyticsTests : IDisposable
         var progress = new HandlingProgressCalculator(issueProxy, _handlingStore, _caseStore, _settingsStore, exclusions);
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, issueProxy, _caseStore, _hosts, _users, visibility, _settingsStore, repoProxy, progress, aggregates,
+            _handlingStore, issueProxy, _caseStore, _hosts, _users, visibility, _settingsStore, repoProxy, progress, new DayTodoCalculator(_handlingStore, issueProxy, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), exclusions);
         var ranking = new IssueRankingBuilder(aggregates, _hosts, exclusions);
 
@@ -241,6 +241,23 @@ public class ReportAnalyticsTests : IDisposable
         var eff = rig.Effectiveness.Get(D0, PeriodTo);
         Assert.Equal(30, eff.Buckets.Sum(b => b.Days));
         Assert.Equal(ReportBucketing.Build(D0, PeriodTo).Count, eff.Buckets.Count);
+    }
+
+    [Fact]
+    public void 只有誤報日_圖算已處理_再發生不列入_兩段說明各自成立()
+    {
+        var host = AddHost("H1");
+        var issue = Issue("disk", 7);
+        Rec(host, D0, "高", issue);
+        Mark(host, D0, issue, IssueHandlingStatuses.FalsePositive);
+
+        var eff = MakeRig().Effectiveness.Get(D0, D0.AddDays(6));
+
+        Assert.Equal(1, eff.Buckets.Sum(b => b.Resolved));
+        Assert.Equal(0, eff.Recurrence.Recurred + eff.Recurrence.NotRecurred);
+        Assert.Contains("已處理（含不處理、誤報、已知雜訊）", eff.Definitions.Resolution);
+        Assert.Contains("只算修好的；不處理、誤報、已知雜訊不列入", eff.Definitions.Recurrence);
+        Assert.DoesNotContain("已處理", eff.Definitions.Recurrence);
     }
 
     // ── 未結案三段（K3）────────────────────────────────────────────────────
@@ -833,6 +850,21 @@ public class ReportAnalyticsTests : IDisposable
             Mode = AiQuestionModes.Page, Page = "reports", Query = query,
             Messages = new() { new ChatMessageDto { Role = "user", Content = "跟前期比呢？" } }
         }, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    [Fact]
+    public void 問報表_一天的處理狀態用詞與畫面一致()
+    {
+        Rec(AddHost("HOST-A"), D0.AddDays(10), "高");
+        var period = $"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}";
+
+        var overview = AskReports($"{period}&handlingScope=all&compare=previous").UserPrompt;
+        var effectiveness = AskReports($"view=effectiveness&{period}").UserPrompt;
+
+        Assert.Contains("已處理的風險日（含不處理、誤報、已知雜訊）", overview);
+        Assert.DoesNotContain("已結案的風險日", overview);
+        Assert.Contains("：已處理 ", effectiveness);
+        Assert.DoesNotContain("：已結案 ", effectiveness);
     }
 
     /// <summary>畫面在這時會註明；不說的話，AI 會把整份排行講成「未處理的問題」</summary>

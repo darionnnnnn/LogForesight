@@ -431,157 +431,125 @@ public class IssueRankingBuilderTests : IDisposable
         Assert.Null(unknown.PlainExplanation);
     }
 
-    [Fact]
-    public void MarkedFalsePositive_PRTG問題最近一次出現被30日誤報窗涵蓋時為true()
+    // ── Linux／PRTG 的完整簽章帶第五段（EventKey），處理狀態要用同一把鍵才對得上 ──────────────
+
+    /// <summary>同一個問題（Source＋EventId）的兩個完整簽章：Windows 分記錄檔，PRTG 分 sensor</summary>
+    private static LogIssueSignature Signature(string kind, int index) => kind switch
     {
-        var dataRoot = Path.Combine(Path.GetTempPath(), "lf-ranking-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dataRoot);
-        try
+        "Windows" => Issue("disk", 153, severity: IssueSeverity.High,
+            logName: index == 1 ? "System" : "Application"),
+        "Linux" => new LogIssueSignature
         {
-            var dbPath = Path.Combine(dataRoot, "test.db");
-            var backend = new StorageBackend(new StorageSettings
-            {
-                Type = "Sqlite",
-                ConnectionString = $"Data Source={dbPath}"
-            }, dataRoot);
-
-            using (var initCtx = backend.CreateContext())
-            {
-                initCtx.Database.EnsureCreated();
-            }
-
-            var hosts = new FakeHostStore();
-            var host = hosts.Upsert(new WebHost { HostName = "host1" });
-
-            var records = new EfAnalysisRecordStore(backend.CreateContext, "test");
-            var aggregates = new EfIssueAggregateQuery(backend.CreateContext, hosts);
-
-            var day1 = new DateTime(2026, 8, 1);
-            var day5 = new DateTime(2026, 8, 5);
-
-            var prtgIssue = new LogIssueSignature
-            {
-                LogName = "PRTG",
-                Source = "PRTG:disk_free_trend",
-                EventId = 0,
-                EntryType = LogEntryType.Warning,
-                Category = IssueCategory.Storage,
-                Severity = IssueSeverity.High,
-                Count = 1,
-                EventKey = "prtg:disk_free_trend:sensor-1"
-            };
-
-            records.Append(new DailyAnalysisRecord
-            {
-                HostId = host.HostId,
-                Host = host.HostName,
-                Date = day5,
-                RiskLevel = RiskLevels.High,
-                TopIssues = new List<LogIssueSignature> { prtgIssue }
-            });
-
-            var issueKey = IssueSignatureKey.For("PRTG", "PRTG:disk_free_trend", 0, LogEntryType.Warning, "prtg:disk_free_trend:sensor-1");
-            backend.IssueHandlingStore().Save(new IssueHandling
-            {
-                HostName = host.HostName,
-                IssueKey = issueKey,
-                Date = day1,
-                Status = IssueHandlingStatuses.FalsePositive,
-                UpdatedAt = day1
-            });
-
-            var builder = new IssueRankingBuilder(aggregates, hosts, new FixedIssueExclusionSource(IssueExclusion.None), backend: backend);
-            var rows = builder.Build(day5, day5, null, totalHosts: 1);
-
-            var row = Assert.Single(rows);
-            Assert.Equal("PRTG:disk_free_trend", row.Source);
-            Assert.True(row.MarkedFalsePositive);
-        }
-        finally
+            LogName = "syslog", Source = "sshd", EventId = 0, EntryType = LogEntryType.Warning,
+            Category = IssueCategory.Security, Severity = IssueSeverity.High, Count = 1, EventKey = $"rule-{index}"
+        },
+        "PRTG" => new LogIssueSignature
         {
-            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
-        }
+            LogName = "PRTG", Source = "PRTG:disk_free_trend", EventId = 0, EntryType = LogEntryType.Warning,
+            Category = IssueCategory.Storage, Severity = IssueSeverity.High, Count = 1,
+            EventKey = $"prtg:disk_free_trend:sensor-{index}"
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private void Mark(string host, DateTime date, LogIssueSignature issue, string status) =>
+        _issueHandlings.Save(new IssueHandling
+        {
+            HostName = host, Date = date, IssueKey = IssueSignatureKey.For(issue), Status = status
+        });
+
+    [Theory]
+    [InlineData("Windows")]
+    [InlineData("Linux")]
+    [InlineData("PRTG")]
+    public void 未處理主機數_三台都沒人處理時是三台(string kind)
+    {
+        var d0 = new DateTime(2026, 8, 1);
+        foreach (var name in new[] { "A", "B", "C" })
+            Add(_hosts.Upsert(new WebHost { HostName = name }).HostId, name, d0, Signature(kind, 1));
+
+        var row = BuilderWithRollup().Build(d0, d0, null, totalHosts: 3).Single();
+
+        Assert.Equal(3, row.OpenHostCount);
+        Assert.Equal(0, row.ResolvedHostCount);
     }
 
-    [Fact]
-    public void MarkedFalsePositive_只有部分主機標誤報時為false()
+    [Theory]
+    [InlineData("Linux")]
+    [InlineData("PRTG")]
+    public void 未處理主機數_同一台一筆結案一筆沒處理仍算一台未處理(string kind)
     {
-        var dataRoot = Path.Combine(Path.GetTempPath(), "lf-ranking-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dataRoot);
-        try
+        var d0 = new DateTime(2026, 8, 1);
+        var a = _hosts.Upsert(new WebHost { HostName = "A" });
+        Add(a.HostId, "A", d0, Signature(kind, 1), Signature(kind, 2));
+        Mark("A", d0, Signature(kind, 1), IssueHandlingStatuses.Resolved);
+
+        var row = BuilderWithRollup().Build(d0, d0, null, totalHosts: 1).Single();
+
+        Assert.Equal(1, row.OpenHostCount);
+        Assert.Equal(0, row.ResolvedHostCount);
+    }
+
+    [Theory]
+    [InlineData("Windows")]
+    [InlineData("Linux")]
+    [InlineData("PRTG")]
+    public void 已有結論_同一台一筆結案一筆處理中仍留在清單(string kind)
+    {
+        var d0 = new DateTime(2026, 8, 1);
+        var a = _hosts.Upsert(new WebHost { HostName = "A" });
+        Add(a.HostId, "A", d0, Signature(kind, 1), Signature(kind, 2));
+        Mark("A", d0, Signature(kind, 1), IssueHandlingStatuses.Resolved);
+        Mark("A", d0, Signature(kind, 2), IssueHandlingStatuses.InProgress);
+
+        var ranked = BuilderWithRollup().Build(d0, d0, null, totalHosts: 1);
+        var (kept, concluded) = IssueRankingBuilder.ExcludeConcluded(ranked);
+
+        var row = Assert.Single(kept);
+        Assert.Equal(0, row.OpenHostCount);
+        Assert.Equal(0, row.ResolvedHostCount);
+        Assert.Equal(0, concluded);
+    }
+
+    [Theory]
+    [InlineData("Windows")]
+    [InlineData("Linux")]
+    [InlineData("PRTG")]
+    public void 已有結論_全部主機的每一筆都結案才離開清單(string kind)
+    {
+        var d0 = new DateTime(2026, 8, 1);
+        foreach (var name in new[] { "A", "B" })
         {
-            var dbPath = Path.Combine(dataRoot, "test.db");
-            var backend = new StorageBackend(new StorageSettings
-            {
-                Type = "Sqlite",
-                ConnectionString = $"Data Source={dbPath}"
-            }, dataRoot);
-
-            using (var initCtx = backend.CreateContext())
-            {
-                initCtx.Database.EnsureCreated();
-            }
-
-            var hosts = new FakeHostStore();
-            var host = hosts.Upsert(new WebHost { HostName = "host1" });
-            var host2 = hosts.Upsert(new WebHost { HostName = "host2" });
-
-            var records = new EfAnalysisRecordStore(backend.CreateContext, "test");
-            var aggregates = new EfIssueAggregateQuery(backend.CreateContext, hosts);
-
-            var day1 = new DateTime(2026, 8, 1);
-            var day5 = new DateTime(2026, 8, 5);
-
-            var prtgIssue = new LogIssueSignature
-            {
-                LogName = "PRTG",
-                Source = "PRTG:disk_free_trend",
-                EventId = 0,
-                EntryType = LogEntryType.Warning,
-                Category = IssueCategory.Storage,
-                Severity = IssueSeverity.High,
-                Count = 1,
-                EventKey = "prtg:disk_free_trend:sensor-1"
-            };
-
-            records.Append(new DailyAnalysisRecord
-            {
-                HostId = host.HostId,
-                Host = host.HostName,
-                Date = day5,
-                RiskLevel = RiskLevels.High,
-                TopIssues = new List<LogIssueSignature> { prtgIssue }
-            });
-            records.Append(new DailyAnalysisRecord
-            {
-                HostId = host2.HostId,
-                Host = host2.HostName,
-                Date = day5,
-                RiskLevel = RiskLevels.High,
-                TopIssues = new List<LogIssueSignature> { prtgIssue }
-            });
-
-            var issueKey = IssueSignatureKey.For("PRTG", "PRTG:disk_free_trend", 0, LogEntryType.Warning, "prtg:disk_free_trend:sensor-1");
-            backend.IssueHandlingStore().Save(new IssueHandling
-            {
-                HostName = host.HostName,
-                IssueKey = issueKey,
-                Date = day1,
-                Status = IssueHandlingStatuses.FalsePositive,
-                UpdatedAt = day1
-            });
-
-            var builder = new IssueRankingBuilder(aggregates, hosts, new FixedIssueExclusionSource(IssueExclusion.None), backend: backend);
-            var rows = builder.Build(day5, day5, null, totalHosts: 2);
-
-            var row = Assert.Single(rows);
-            Assert.Equal("PRTG:disk_free_trend", row.Source);
-            Assert.Equal(2, row.HostCount);
-            Assert.False(row.MarkedFalsePositive);
+            Add(_hosts.Upsert(new WebHost { HostName = name }).HostId, name, d0, Signature(kind, 1), Signature(kind, 2));
+            Mark(name, d0, Signature(kind, 1), IssueHandlingStatuses.Resolved);
+            Mark(name, d0, Signature(kind, 2), IssueHandlingStatuses.Resolved);
         }
-        finally
-        {
-            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
-        }
+
+        var ranked = BuilderWithRollup().Build(d0, d0, null, totalHosts: 2);
+        var (kept, concluded) = IssueRankingBuilder.ExcludeConcluded(ranked);
+
+        Assert.Empty(kept);
+        Assert.Equal(1, concluded);
+    }
+
+    /// <summary>30 日誤報窗內再出現視同已處理：全部主機都涵蓋才離開清單，只有部分主機時其餘仍是未處理</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void 已有結論_PRTG誤報窗涵蓋全部主機才離開清單(bool allMarked)
+    {
+        var marked = new DateTime(2026, 8, 1);
+        var seen = new DateTime(2026, 8, 5);
+        foreach (var name in new[] { "A", "B" })
+            Add(_hosts.Upsert(new WebHost { HostName = name }).HostId, name, seen, Signature("PRTG", 1));
+        Mark("A", marked, Signature("PRTG", 1), IssueHandlingStatuses.FalsePositive);
+        if (allMarked) Mark("B", marked, Signature("PRTG", 1), IssueHandlingStatuses.FalsePositive);
+
+        var ranked = BuilderWithRollup().Build(seen, seen, null, totalHosts: 2);
+        var (kept, concluded) = IssueRankingBuilder.ExcludeConcluded(ranked);
+
+        Assert.Equal(allMarked ? 1 : 0, concluded);
+        if (allMarked) Assert.Empty(kept);
+        else Assert.Equal(1, Assert.Single(kept).OpenHostCount);
     }
 }

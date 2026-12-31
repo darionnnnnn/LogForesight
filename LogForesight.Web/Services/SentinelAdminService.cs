@@ -142,7 +142,7 @@ public class SentinelAdminService
 
         _audit.Record(
             action: AuditActions.SentinelDelete,
-            summary: $"刪除 Sentinel「{sentinel.Name}」（轄下 {affected} 台主機已停用並標記孤兒，可於主機頁重新綁定）",
+            summary: $"刪除 Sentinel「{sentinel.Name}」（轄下 {affected} 台主機停用，標記為來源已移除，可於主機頁改綁）",
             targetKind: "sentinel",
             targetId: sentinelId.ToString(),
             detail: new { sentinel.Name, AffectedHostCount = affected });
@@ -177,8 +177,8 @@ public class SentinelAdminService
         _audit.Record(
             action: AuditActions.SentinelSetActive,
             summary: active
-                ? $"啟用 Sentinel「{saved.Name}」（恢復輪巡）"
-                : $"停用 Sentinel「{saved.Name}」（暫停輪巡，轄下主機不動、不標記孤兒）",
+                ? $"啟用 Sentinel「{saved.Name}」（恢復取數）"
+                : $"停用 Sentinel「{saved.Name}」（不取數，轄下主機不動、不標記來源已移除）",
             targetKind: "sentinel",
             targetId: sentinelId.ToString(),
             detail: new { saved.Name, Active = active });

@@ -476,7 +476,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | 詳情頁頁首卡 | `lf-entity-head`（`__title`／`__link`／`__badges`／`__actions`／`__facts`，layout.css） |
 | 可展開表格就地重繪保留展開 | `renderTable(..., { rowKey, expandedKeys })`；`toggleAllTableDetails` 走列自己的切換 |
 | 表格欄寬（短值欄、同卡多表對齊） | `lf-col-nowrap`、`lf-col-w-sm／md／lg`、容器 `lf-table-aligned`（§8.4a） |
-| 詳情頁側軌按鈕摘要 | `side-rail.js` `setSummary(key, 短摘要, 完整文字)`：直式按鈕只放得下約十個字，完整文字放提示 |
+| 詳情頁側軌按鈕摘要 | `side-rail.js` `setSummary(key, 短摘要, 完整文字)`：直式按鈕高度上限 16rem（放得下「逾期・處理中 結案 15/20」），完整文字放提示 |
 | KPI 數字語意色 | `kpiStrip` 的 `variant` → `lf-stat__value--danger／warning／secondary`：只有 `danger` 上色；`warning` 數字維持文字色、標籤前一顆警示色圓點；`secondary`（零或無事）淡化 |
 | 狀態、層級、旗標標記 | `format.js` `statusBadge`／`severityBadge`／`riskBadge`／`elevatesBadge`（形式見 §8.8） |
 | 複製文字到剪貼簿 | `clipboard.js` `copyText(文字)` → `{ ok, method }`／`{ ok: false, reason }`：優先 `navigator.clipboard`，http 等非安全來源退回隱藏 textarea＋`execCommand('copy')`；失敗時把 `reason` 顯示給使用者，頁面不直接呼叫 `navigator.clipboard` |
@@ -495,7 +495,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
 | 「清單有更新」提示（我的交辦、交辦單頁） | `list-update-notice.js` `createListUpdateNotice({ anchor, onReload })` 回傳 `{ rebase }`：訂閱 `lf:badges`、不另開輪詢；頁面自己重載清單後呼叫 `rebase()` |
 | 網址參數只認限定值（排序、狀態下拉） | `paths.js` `urlParamChoice(search, 名稱, 合法值清單)`：不在清單內回 `null`，沿用頁面預設 |
-| 交辦單的台數口徑文字 | `format.js` `hostCountText(列)` 回「進行中 N 台；歷來 M 台、K 件」（台＝不重複主機數、件＝成員數） |
+| 交辦單的台數口徑文字 | `format.js` `hostCountText(列)` 回「進行中 N 台」，累計台數或件數和它不同時接「；累計 M 台、K 件」（台＝不重複主機數、件＝成員數） |
 | 交辦單清單的嚴重度欄與標記（新、復發、退回、觀察到期） | `format.js` `workOrderSeverityCell(列)`、`workOrderFlagBadges(列, { recurrence })`：我的交辦與交辦總覽共用 |
 | 今天起第 N 天的日期（快捷「3／7／14 日」、觀察天數換算） | `format.js` `dateAfterDays(天數)`，回本地日期字串 |
 | 「不再顯示這個問題：選哪一種」比較表的文字 | `hide-guide.js` `HIDE_GUIDE_COLUMNS`／`HIDE_GUIDE_ROWS`／`HIDE_GUIDE_LEAD`：純資料，問題查詢與說明書 19 章共用同一份說法，頁面不另寫一份 |

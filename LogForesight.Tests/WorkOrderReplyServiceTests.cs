@@ -59,7 +59,7 @@ public class WorkOrderReplyServiceTests : IDisposable
             new ScheduleOptionsStore(_fx.Blob("schedule_options")));
         _mail = new MailNotificationService(
             _settings, _mailSender, _hosts, _users, groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), _handlingLog, new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
             freshness, new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), new FakeIssueOwnerStore());
 
         foreach (var host in new[] { "H1", "H2", "H3" })

@@ -541,7 +541,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 "今日有數項異常事件，其中以服務異常與磁碟相關訊息較值得留意。",
                 "與前幾日相比持續出現，尚未惡化。",
                 high ? "請今天內確認備份並安排檢查。" : "請本週內確認相關服務是否正常。");
-            r.RiskBasis = high ? "rule:disk EventId 153" : "medium";
+            r.RiskBasis = high ? "rule:disk EventId 153" : "trend";
         }
 
         return r;
@@ -651,7 +651,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 r.Summary = "統計模式：今日偵測到 3 類問題，其中服務異常 2 類。";
                 r.TrendAssessment = "與前七日相比略有增加。";
                 r.Action = "請確認相關服務是否持續異常。";
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("ai-not-generated", r);
             },
             [6] = () =>
@@ -662,7 +662,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 r.AiPending = true;   // 次數未達上限：仍會自動重試
                 r.Headline = AiDegradation.ComposeHeadline("服務意外終止", 2);
                 r.Summary = "規則層結論：服務意外終止。";
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("ai-degraded-2", r);
             },
             [7] = () =>
@@ -673,7 +673,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 r.AiPending = false;
                 r.Headline = AiDegradation.ComposeHeadline("Application Error 今日出現 11 次", 3);
                 r.Summary = "規則層結論：應用程式錯誤。";
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("ai-abandoned-3", r);
             },
             [8] = () =>
@@ -704,7 +704,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 var r = NewRecord("win", 10, RiskLevels.Medium);
                 Fill(r, new[] { Scm7034(6), Dcom(30) });
                 Ai(r, "服務反覆停止，需要確認是否有人為操作", "今日服務控制管理員記錄了 6 次服務意外終止。", "", "請本週內確認服務啟動帳號與相依性。");
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 r.WeeklyCheckup = new WeeklyCheckupResult
                 {
                     CheckupDate = DayOf(10), HasFindings = true,
@@ -718,7 +718,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 var r = NewRecord("win", 11, RiskLevels.Medium);
                 Fill(r, new[] { AppError(15) });
                 Ai(r, "應用程式錯誤增加", "今日應用程式錯誤事件共 15 次。", "", "");
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("ai-missing-two", r);
             },
             [12] = () => SaveDay("ai-800", LongAiDay(12)),
@@ -729,7 +729,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 Ai(r, "服務異常（含表格與清單）", UiFixtureText.Markdown, "與前一日相比增加 **3 次**。\n\n- 趨勢：上升\n- 基準：4 次",
                     "1. 先確認備份\n2. 再檢查服務帳號 $\\rightarrow$ 必要時重新啟動\n\n預估處理成本約 $100 元。",
                     brief: "重點：服務停止 9 次 $\\rightarrow$ 建議今天確認。\n\n- 風險：中\n- 成本：$100");
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("ai-markdown", r);
             },
             [14] = () =>
@@ -747,7 +747,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                     UiFixtureText.RepeatTo("很長的未涵蓋項目說明，", 120)
                 };
                 r.LatestNetiqAttemptStatus = "partial";
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("data-incomplete", r);
             },
             [15] = () =>
@@ -767,7 +767,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
                 var r = NewRecord("win", 16, RiskLevels.Medium, AnalysisLogSource.Local);
                 Fill(r, new[] { AppError(5) });
                 Ai(r, "本機事件日誌：應用程式錯誤", "本機直讀的事件日誌顯示應用程式錯誤。", "與前幾日相近。", "請確認相關應用程式。");
-                r.RiskBasis = "medium";
+                r.RiskBasis = "trend";
                 SaveDay("logsource-local", r);
             },
             [17] = () => SaveDay("logsource-prtg", PrtgDay(17)),
@@ -914,7 +914,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
         Fill(r, issues);
         Ai(r, "問題數量很多，但多為例行性的低風險紀錄", "今日共有 65 類事件，其中只有 7 類為中等嚴重度。",
             "與前一日相比類別數量增加。", "建議先處理中等嚴重度的 7 類。");
-        r.RiskBasis = "medium";
+        r.RiskBasis = "trend";
         return r;
     }
 
@@ -1150,7 +1150,7 @@ public sealed partial class UiFixtureDataSet : IDisposable
         _handlingIssues.Add(Sig("System", "Ui-Handle-long-note", 7102, IssueCategory.Service, IssueSeverity.Medium, 4));
         Fill(r, _handlingIssues);
         Ai(r, "這一天的問題涵蓋所有處理狀態", "每個問題標記了不同的處理狀態，用來檢查狀態徽章與逾期提示。", "—", "請依各問題的狀態追蹤。");
-        r.RiskBasis = "medium";
+        r.RiskBasis = "trend";
         return r;
     }
 

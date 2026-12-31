@@ -168,11 +168,11 @@ public class HelpContentServiceTests
     }
 
     /// <summary>
-    /// 篩選矩陣、PRTG 部分完成與 AI 跟隨取數是說明書必須交代的行為：
+    /// 篩選矩陣、PRTG 部分失敗與 AI 跟隨取數是說明書必須交代的行為：
     /// 程式改了（WEB-SPEC §10、PRTG-SPEC §9b、排程觸發文字）說明書沒跟上，使用者會照舊說明操作而找不到對應畫面。
     /// </summary>
     [Fact]
-    public void 說明書交代篩選矩陣_PRTG部分完成與AI跟隨取數()
+    public void 說明書交代篩選矩陣_PRTG部分失敗與AI跟隨取數()
     {
         var issues = _service.Chapters.Single(c => c.Id == "issues");
         var prtg = _service.Chapters.Single(c => c.Id == "prtg");
@@ -180,9 +180,33 @@ public class HelpContentServiceTests
 
         Assert.Contains("不支援", issues.Content);
         Assert.Contains("不支援的角度", issues.ContentForAi);
-        Assert.Contains("部分完成", prtg.Content);
-        Assert.Contains("部分完成", prtg.ContentForAi);
+        Assert.Contains("部分失敗", prtg.Content);
+        Assert.Contains("部分失敗", prtg.ContentForAi);
         Assert.Contains("AI 跟隨取數", scheduler.Content);
+    }
+
+    /// <summary>
+    /// 說明書沒有搜尋框：換掉名稱的詞要寫在「這次更新」那一章的對照表，讀者用瀏覽器的頁面搜尋找得到；
+    /// 同一批詞也要在章節關鍵字，詢問 AI 才選得到這一章。
+    /// </summary>
+    [Fact]
+    public void 更新說明的對照表列出換掉的名稱且關鍵字帶同一批詞()
+    {
+        string[] oldNames =
+        {
+            "整體工作流", "PRTG就緒度", "AI 停用", "AI 分析中", "統計模式（AI 未分析）", "AI 摘要已放棄", "本機停用",
+            "部分完成", "未回覆", "已標誤報", "涵蓋率缺口天數", "不處理（預設）", "只有 admin 看得到", "可復活",
+            "孤兒", "輪巡", "種子", "試點", "聚合欄", "啟動精靈",
+            "暫停中交辦單", "主流程失敗", "仍有待補", "無法讀取",
+        };
+        var chapter = new HelpContentService().Chapters.Single(c => c.Id == "whats-changed");
+
+        foreach (var content in new[] { chapter.Content, chapter.ContentForAi })
+        {
+            var rows = content.Split('\n').Where(line => line.StartsWith('|')).ToList();
+            Assert.All(oldNames, name => Assert.Contains(rows, row => row.Split('|')[1].Contains(name, StringComparison.Ordinal)));
+        }
+        Assert.All(oldNames, name => Assert.Contains(name, chapter.Keywords));
     }
 
     /// <summary>AI 版是詢問 AI 的依據：裡面寫 LaTeX，等於示範模型這樣回答。說明書沒有要用成對錢號的內容，成對出現就算。</summary>

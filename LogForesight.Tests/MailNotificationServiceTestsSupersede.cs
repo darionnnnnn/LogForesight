@@ -58,7 +58,7 @@ public class MailNotificationServiceTestsSupersede : IDisposable
     private int QueryCount => ((ThrowingQueryProxy)(object)_countingRecords).QueryCalls;
 
     private MailNotificationService Create() =>
-        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _countingRecords, new FakeHandlingStore(), _state, _freshness,
+        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _countingRecords, _state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()),
             new FakeIssueCaseStore(), new FakeRuleStore(), new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(),
             workflow: _workflow, clock: _clock);
@@ -388,7 +388,7 @@ public class MailNotificationServiceTestsSupersede : IDisposable
         var throwing = DispatchProxy.Create<IAnalysisRecordQuery, ThrowingQueryProxy>();
         ((ThrowingQueryProxy)(object)throwing).Inner = _records;
         var broken = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, throwing,
-            new FakeHandlingStore(), _state, _freshness, new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)),
+            _state, _freshness, new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)),
             new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(), workflow: _workflow, clock: _clock);
         await broken.NotifyAfterRunAsync();

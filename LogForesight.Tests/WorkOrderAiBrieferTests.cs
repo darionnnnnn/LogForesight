@@ -168,6 +168,7 @@ public sealed class WorkOrderAiBrieferTests : IDisposable
 
         var byDefault = await Ask(Alice, order, "現在狀況如何？");
         Assert.Equal("DC05、DC04、DC03（共 5 台）", Basis(byDefault, "帶給 AI 的主機"));
+        Assert.Equal("進行中 5 台", Basis(byDefault, "成員"));
         Assert.DoesNotContain("DC01 的說明", byDefault.UserPrompt);
 
         var byName = await Ask(Alice, order, "請問dc01的狀況？");
@@ -256,8 +257,8 @@ public sealed class WorkOrderAiBrieferTests : IDisposable
         var basis = brief.ToAnswer("第一種回答").Basis;
 
         var c = detail.Counts;
-        Assert.Equal($"進行中 {detail.ActiveHosts} 台；歷來 {detail.TotalHosts} 台、{c.Total} 件", Basis(brief, "成員"));
-        Assert.Equal($"處理中 {c.InProgress}、觀察中 {c.Observing}、未處理 {c.Open}、無法處理（待管理員決定） {c.Escalated}、已結案 {c.Closed}",
+        Assert.Equal("進行中 8 台；累計 8 台、9 件", Basis(brief, "成員"));
+        Assert.Equal($"處理中 {c.InProgress}、觀察中 {c.Observing}、未處理 {c.Open}、無法處理（上報管理者） {c.Escalated}、已結案 {c.Closed}",
             Basis(brief, "各狀態件數"));
         Assert.Equal($"{c.Overdue} 件", Basis(brief, "逾期"));
         Assert.EndsWith($"（共 {detail.TotalHosts} 台）", Basis(brief, "帶給 AI 的主機"));

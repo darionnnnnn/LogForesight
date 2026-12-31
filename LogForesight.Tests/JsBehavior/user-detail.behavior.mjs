@@ -101,7 +101,7 @@ const cases = {
         const page = load({ viewer: { capabilities: ['Maintain'] } });
         page.renderKpi(detail, workload);
         page.renderOpenWork(workload);
-        assert.deepEqual(page.spy.cards.filter(c => c.sub?.includes('可能不完整')).map(c => c.label), ['處理中案件', '逾期']);
+        assert.deepEqual(page.spy.cards.filter(c => c.sub?.includes('可能不完整')).map(c => c.label), ['進行中案件', '逾期']);
         assert.ok(page.spy.texts.some(t => t.includes('可能不完整')));
     }
 };

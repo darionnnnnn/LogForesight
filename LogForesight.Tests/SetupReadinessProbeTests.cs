@@ -79,7 +79,7 @@ public class SetupReadinessProbeTests : IDisposable
             _scheduleOptions);
         var mailService = new MailNotificationService(
             _settings, new FakeSmtpMailSender(), _hosts, _users,
-            _groups, _groupAccess, new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            _groups, _groupAccess, new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
         var health = new HealthService(_backend, new SchedulerRunState(), _backend.TopIssueBackfiller(), mailService, freshness);
         var identity = new IdentityService(
@@ -153,6 +153,26 @@ public class SetupReadinessProbeTests : IDisposable
         Assert.False(result.IsReady);
         Assert.Equal(AiProbeStatus.Failed, result.Status);
         Assert.DoesNotContain(body, result.Detail);
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("timeout")]
+    [InlineData("exception")]
+    public async Task 連線失敗三種訊息都寫AI摘要會待補(string failure)
+    {
+        var handler = new ProbeTestHttpMessageHandler { HandlerFunc = (_, _) => failure switch
+        {
+            "status" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)),
+            "timeout" => throw new TaskCanceledException(),
+            _ => throw new HttpRequestException("boom")
+        } };
+        using var client = new HttpClient(handler);
+
+        var result = await new AiProbeService(_settings, client).RefreshAsync();
+
+        Assert.Contains("規則判斷照常，AI 摘要會待補", result.Detail);
+        Assert.DoesNotContain("統計模式", result.Detail);
     }
 
     [Fact]
@@ -578,7 +598,7 @@ public class SetupReadinessProbeTests : IDisposable
             _scheduleOptions);
         var mailService = new MailNotificationService(
             countingSettings, new FakeSmtpMailSender(), _hosts, _users,
-            _groups, _groupAccess, new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            _groups, _groupAccess, new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
         var health = new HealthService(_backend, new SchedulerRunState(), _backend.TopIssueBackfiller(), mailService, freshness);
         var identity = new IdentityService(

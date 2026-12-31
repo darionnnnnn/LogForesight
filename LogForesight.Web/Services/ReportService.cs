@@ -214,7 +214,7 @@ public class ReportService
             // 同上：QueryLightweight 已套可見範圍（RecordRepository.ApplyVisibility），
             // 撈回來的紀錄其主機必然在 visibleHosts 裡，不必再載一次整份主機表
             var hostsByName = visibleHosts.ToDictionary(h => h.HostName, StringComparer.OrdinalIgnoreCase);
-            ranked = RecordStatsBuilder.BuildHostRanking(records, hostsByName);
+            ranked = RecordStatsBuilder.BuildHostRanking(records, hostsByName, exclusion);
             kpi = BuildKpi(exclusion, records, previousRecords);
             trend = BuildTrend(records, from, to);
             previousTrend = BuildTrend(previousRecords, previousFrom, previousTrendTo);

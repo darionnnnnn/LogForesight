@@ -96,7 +96,7 @@ public class SetupWizardV2Tests : IDisposable
             _scheduleOptions);
         return new(
             _settings, new FakeSmtpMailSender(), _hosts, _users,
-            _groups, _groupAccess, new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            _groups, _groupAccess, new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
     }
 

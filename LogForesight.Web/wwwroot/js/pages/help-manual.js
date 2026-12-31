@@ -36,9 +36,33 @@ async function loadManual() {
 
     renderNav();
 
-    const hashId = location.hash.replace(/^#/, '');
-    // 首次載入不捲動：頁面一開就跳到內文會讓人看不到頁首；只有換章（點擊、hashchange）才捲
-    selectChapter(chapterById.has(hashId) ? hashId : chapters[0]?.id, { scroll: false });
+    openHash(location.hash, { initial: true });
+}
+
+/**
+ * 網址 `#章節` 或 `#章節/小節`。location.hash 的中文是百分比編碼，以第一個 `/` 切開後各自解碼；
+ * 解碼失敗當作找不到。
+ */
+function parseHash(hash) {
+    const raw = hash.replace(/^#/, '');
+    const slash = raw.indexOf('/');
+    const decode = value => {
+        try { return decodeURIComponent(value); } catch { return null; }
+    };
+    return slash < 0
+        ? { id: decode(raw), section: null }
+        : { id: decode(raw.slice(0, slash)), section: decode(raw.slice(slash + 1)) };
+}
+
+/** 首次載入與換網址共用。首次載入認不得章節時開第一章；換網址時認不得就不動 */
+function openHash(hash, { initial = false } = {}) {
+    const { id, section } = parseHash(hash);
+    if (chapterById.has(id)) {
+        // 首次載入不捲動（指定小節除外）：頁面一開就跳到內文會讓人看不到頁首；換章才捲
+        if (initial || id !== currentId || section) selectChapter(id, { scroll: !initial, section });
+    } else if (initial) {
+        selectChapter(chapters[0]?.id, { scroll: false });
+    }
 }
 
 function renderNav() {
@@ -56,7 +80,7 @@ function renderNav() {
     }
 }
 
-function selectChapter(id, { scroll = true } = {}) {
+function selectChapter(id, { scroll = true, section = null } = {}) {
     const chapter = chapterById.get(id);
     if (!chapter) return;
 
@@ -71,7 +95,20 @@ function selectChapter(id, { scroll = true } = {}) {
     renderChapterContent(chapter);
     renderRelated(chapter);
 
+    if (section && focusSection(id, section)) return;
     if (scroll) scrollToElement(document.getElementById('help-chapter-content'));
+}
+
+/** 捲到小節標題並把焦點移過去（鍵盤與報讀軟體接著往下讀），網址保留小節。找不到回 false，停在章首 */
+function focusSection(id, section) {
+    const heading = [...document.getElementById('help-chapter-content').querySelectorAll('h3')]
+        .find(node => node.textContent.trim() === section);
+    if (!heading) return false;
+    history.replaceState(null, '', `#${id}/${section}`);
+    heading.setAttribute('tabindex', '-1');
+    heading.focus({ preventScroll: true });
+    scrollToElement(heading);
+    return true;
 }
 
 /** 章名已在卡片標題（h2）顯示，內文開頭的「# 章名」再印一次只會讓層次變平，渲染前拿掉 */
@@ -101,7 +138,7 @@ function renderChapterContent(chapter) {
     desc.textContent = '透過就緒度檢查一步步完成初始設定：儲存體、管理員帳號、郵件通知、AI 服務、NetIQ、群組授權、排程，每一步都可以跳過稍後再回來。';
     card.appendChild(desc);
 
-    card.appendChild(linkButton('開啟啟動精靈', appUrl(chapter.href), { variant: 'primary' }));
+    card.appendChild(linkButton('開啟初始設定精靈', appUrl(chapter.href), { variant: 'primary' }));
 
     container.appendChild(card);
 }
@@ -135,8 +172,5 @@ function renderRelated(chapter) {
     wrap.classList.remove('d-none');
 }
 
-window.addEventListener('hashchange', () => {
-    const hashId = location.hash.replace(/^#/, '');
-    if (chapterById.has(hashId) && hashId !== currentId) selectChapter(hashId);
-});
+window.addEventListener('hashchange', () => openHash(location.hash));
 load();

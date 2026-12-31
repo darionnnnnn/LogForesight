@@ -23,7 +23,7 @@ public static class DayHandlingDerivation
     /// </summary>
     /// <param name="unhandledSeverities">
     /// 未處理計算納入哪些嚴重度（「系統管理 > 設定」頁維護，見 <see cref="SystemSettings.UnhandledSeverities"/>）。
-    /// 未列在此集合的嚴重度，若從未被明確標記過，視同「不處理（預設）」——不計入 Total/Closed，
+    /// 未列在此集合的嚴重度，若從未被明確標記過，視同「預設不處理」——不計入 Total/Closed，
     /// 該問題本身也不會阻擋這一天推導成 resolved。**明確標記過的問題（含 open）一律尊重使用者的判斷，
     /// 不受這個集合影響**：曾標成結案的照樣算結案，曾被「調回未處理」的照樣算未結案。
     /// </param>

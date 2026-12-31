@@ -45,7 +45,9 @@ internal class HandlingServiceFacade
         IIssueOwnerStore? issueOwners = null,
         LogForesight.Web.Services.Mail.MailNotificationService? mail = null,
         IIssueAggregateQuery? issueAggregates = null,
-        IIssueExclusionSource? exclusions = null)
+        IIssueExclusionSource? exclusions = null,
+        // repository 是假倉儲時它本身就能查紀錄；給真倉儲的測試要另外傳紀錄 store
+        IAnalysisRecordQuery? records = null)
     {
         var progress = new HandlingProgressCalculator(issueStore, store, cases, settings, new FixedIssueExclusionSource(IssueExclusion.None));
         // 能力解析（體檢 H1 的指派前檢查）：預設給一份空的群組 store——
@@ -64,7 +66,8 @@ internal class HandlingServiceFacade
             store, issueStore, cases, caseCoordinator, workOrders, noiseMarks, repository, hosts, users, visibility, currentUser, audit, progress, capabilities,
             issueOwnerAdmin, displayNames, mail);
         _history = new HandlingHistoryQueryService(
-            store, issueStore, cases, hosts, users, visibility, settings, repository, progress, issueAggregates ?? new FakeIssueAggregateQuery(),
+            store, issueStore, cases, hosts, users, visibility, settings, repository, progress,
+            new DayTodoCalculator(store, issueStore, hosts, settings, records ?? (IAnalysisRecordQuery)repository, issueAggregates ?? new FakeIssueAggregateQuery(), new FixedIssueExclusionSource(IssueExclusion.None)),
             displayNames, new FixedIssueExclusionSource(IssueExclusion.None), currentUser: currentUser);
     }
 
@@ -580,9 +583,6 @@ internal class FakeHandlingStore : IRecordHandlingStore
         var names = hostNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return _handlings.Where(h => names.Contains(h.HostName)).ToList();
     }
-
-    public List<RecordHandling> GetUnresolved() =>
-        _handlings.Where(h => HandlingStatuses.Unresolved.Contains(h.Status)).ToList();
 
     public List<RecordHandling> GetByHandler(long userId) =>
         _handlings.Where(h => h.HandlerId == userId).ToList();

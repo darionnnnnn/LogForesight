@@ -1993,30 +1993,34 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// <summary>沒有 AI 摘要的紀錄所需的問題子列（只取顯示名稱與排序用到的欄位）</summary>
     internal sealed record NoSummaryIssueRow(
         long RecordId, string LogName, string SourceName, int EventId, string EventKey,
-        int SeverityRank, bool ElevatesDayRisk, int EventCount, string? KnownIssue);
+        int SeverityRank, bool ElevatesDayRisk, int EventCount, string? KnownIssue, DateTime RecordDate);
 
     /// <summary>沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）的問題子列：單一批次查詢（<c>WHERE record_id IN (…)</c>）</summary>
     internal static IQueryable<NoSummaryIssueRow> NoSummaryIssueRows(LfDbContext ctx, IReadOnlyCollection<long> recordIds) =>
         ctx.TopIssues.AsNoTracking()
             .Where(x => recordIds.Contains(x.RecordId))
             .Select(x => new NoSummaryIssueRow(x.RecordId, x.LogName, x.SourceName, x.EventId, x.EventKey,
-                x.SeverityRank, x.ElevatesDayRisk, x.EventCount, x.KnownIssue));
+                x.SeverityRank, x.ElevatesDayRisk, x.EventCount, x.KnownIssue, x.RecordDate));
 
-    /// <summary>沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）→ 當日最重問題的標題；一次批次查詢，沒有問題子列的紀錄也有標題（<see cref="NoAiSummary.NoIssueHeadline"/>）。</summary>
-    private static Dictionary<long, string> NoSummaryHeadlines(LfDbContext ctx, IReadOnlyCollection<long> recordIds)
+    /// <summary>
+    /// 沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）→ 排標題用的問題素材；一次批次查詢。
+    /// 全站隱藏的嚴重度不參與（<paramref name="visibleRanks"/>，null＝全部可見），與清單讀到的問題一致；
+    /// 靜音的問題（<paramref name="exclusion"/>）視同已抑制。
+    /// </summary>
+    private static Dictionary<long, List<NoAiSummary.Candidate>> NoSummaryCandidates(
+        LfDbContext ctx, IReadOnlyCollection<long> recordIds, IReadOnlyCollection<int>? visibleRanks, IssueExclusion exclusion)
     {
-        if (recordIds.Count == 0) return new Dictionary<long, string>();
-        var rows = NoSummaryIssueRows(ctx, recordIds)
+        if (recordIds.Count == 0) return new Dictionary<long, List<NoAiSummary.Candidate>>();
+        return NoSummaryIssueRows(ctx, recordIds)
             .ToList()
+            .Where(x => visibleRanks == null || visibleRanks.Contains(x.SeverityRank))
             .GroupBy(x => x.RecordId)
             .ToDictionary(
                 g => g.Key,
                 g => g.Select(x => new NoAiSummary.Candidate(
                     NoAiSummary.NameOf(x.LogName, x.SourceName, x.EventId, x.EventKey), LegacySeverityRank.Normalize(x.SeverityRank),
-                    x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank), x.EventCount, x.KnownIssue, Suppressed: false)).ToList());
-        return recordIds.ToDictionary(
-            id => id,
-            id => NoAiSummary.HeadlineFor(rows.TryGetValue(id, out var list) ? list : new List<NoAiSummary.Candidate>()));
+                    x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank), x.EventCount, x.KnownIssue,
+                    Suppressed: exclusion.IsMuted(x.SourceName, x.EventId, x.RecordDate))).ToList());
     }
 
     /// <summary>
@@ -2072,15 +2076,18 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         // 2. 每台主機最新一天的風險等級與標題：以相關子查詢取 MAX(RecordDate) 那列，同樣是主機數量級
         var latestRaw = recordsQuery
             .Where(r => r.RecordDate == recordsQuery.Where(x => x.HostId == r.HostId).Max(x => x.RecordDate))
-            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts })
+            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts, r.AiAnalyzed, r.DetailPruned,
+                r.DataIncomplete, r.SecurityLogAvailable })
             .ToList()
             .GroupBy(r => r.HostId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        // 2b. 沒有 AI 摘要的最新一天（空白或舊版佔位字）：標題改為當日最重的問題（NoAiSummary 唯一出口）。
+        // 2b. 最新一天的存檔標題要換掉的（NoAiSummary.NeedsReplacement）：標題改為當日最重的問題。
         //     只對這幾列、以一次批次查詢取問題子列，量級＝主機數，不逐列查
-        var noSummaryRecordIds = latestRaw.Values.Where(r => NoAiSummary.IsPlaceholder(r.Headline)).Select(r => r.RecordId).Distinct().ToList();
-        var noSummaryHeadlines = NoSummaryHeadlines(ctx, noSummaryRecordIds);
+        var noSummaryRecordIds = latestRaw.Values
+            .Where(r => NoAiSummary.NeedsReplacement(r.Headline, r.RiskLevel))
+            .Select(r => r.RecordId).Distinct().ToList();
+        var noSummaryCandidates = NoSummaryCandidates(ctx, noSummaryRecordIds, visibleRanks, exclusion);
 
         // 3. 類別：問題子列 join 篩選後的紀錄，SQL 端依 (HostId, Category) 分組，拉回主機 × 類別列
         if (riskLevels != null)
@@ -2135,10 +2142,13 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                     Categories = categoriesByHost.TryGetValue(g.Key, out var cats) ? cats : Array.Empty<string>(),
                     LatestDate = newest.MaxDate,
                     LatestRiskLevel = head?.RiskLevel ?? string.Empty,
-                    LatestHeadline = head == null ? string.Empty
-                        : noSummaryHeadlines.TryGetValue(head.RecordId, out var fallbackHeadline) ? fallbackHeadline : head.Headline,
+                    LatestHeadline = head == null ? string.Empty : NoAiSummary.ResolveHeadline(head.Headline,
+                        noSummaryCandidates.GetValueOrDefault(head.RecordId) ?? new List<NoAiSummary.Candidate>(),
+                        head.DataIncomplete || head.SecurityLogAvailable == false, head.RiskLevel),
                     LatestAiPending = head?.AiPending ?? false,
-                    LatestAiDegradedAttempts = head?.AiDegradedAttempts ?? 0
+                    LatestAiDegradedAttempts = head?.AiDegradedAttempts ?? 0,
+                    LatestAiState = head == null ? null : HostDayAiStatus.Of(head.RiskLevel, head.AiAnalyzed, head.AiPending,
+                        head.DetailPruned, head.AiDegradedAttempts, head.Headline)
                 };
             })
             .ToList();
@@ -2509,7 +2519,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
     /// <summary>
     /// 每個 (Source, EventId) 底下出現過的相異完整簽章。
-    /// 這是 join 處理狀態的鍵（處理狀態以 <c>IssueSignatureKey</c> 為鍵，含 LogName 與 EntryType），
+    /// 這是 join 處理狀態的鍵（處理狀態以 <c>IssueSignatureKey</c> 為鍵，含 LogName、EntryType 與 EventKey），
     /// 沒有它就答不出「這個問題是不是已經有結論」——§10.6 的前提。
     /// </summary>
     private Dictionary<(string, int), IReadOnlyList<string>> DistinctSignatures(
@@ -2526,15 +2536,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
 
         return q
-            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.LogName, x.EntryType })
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.LogName, x.EntryType, x.EventKey })
             .Distinct()
             .ToList()
             .GroupBy(x => (SourceUpper: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
             .ToDictionary(
                 g => g.Key,
                 g => (IReadOnlyList<string>)g
-                    .Select(x => IssueSignatureKey.For(x.LogName, x.SourceName, x.EventId,
-                        (LogForesight.Core.Models.LogEntryType)x.EntryType))
+                    .Select(x => IssueKeyFor(x.LogName, x.SourceName, x.EventId, x.EntryType, x.EventKey))
                     .Distinct(StringComparer.Ordinal)
                     .ToList());
     }

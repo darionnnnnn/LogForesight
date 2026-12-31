@@ -155,10 +155,10 @@ const cases = {
         installDom();
         let table = null;
         const render = new Function('renderTable', 'loadContainer', 'roleText', 'formatNumber', 'formatDate', 'statusBadge',
-            'handlerFilterLink', 'loadBoardActions', 'document',
+            'handlerFilterLink', 'loadBoardActions', 'headerWithHelp', 'document',
             `${extractFunction(listSource, 'function renderLoadBoardTable(')}\nreturn renderLoadBoardTable;`)(
             (_, options) => { table = options; }, {}, (_, text) => text, n => String(n), d => d, () => null,
-            () => null, () => null, document);
+            () => null, () => null, (title, help) => ({ title, help }), document);
         render({ rows: [{ userId: 1, todoMembers: 2, observingMembers: 0, activeMembers: 2 },
                         { userId: 2, todoMembers: 1, observingMembers: 3, activeMembers: 5 }] });
         assert.deepEqual(table.rows.map(r => r.userId), [1, 2]);
@@ -166,6 +166,10 @@ const cases = {
         assert.equal(cell('待處理'), '1');
         assert.equal(cell('觀察中'), '3');
         assert.equal(cell('進行中件數'), '5');
+        // 待處理比進行中少，差在哪裡要寫在欄名的說明
+        const header = table.columns.find(c => c.title === '待處理').renderHeader();
+        assert.equal(header.title, '待處理');
+        assert.ok(header.help.includes('扣掉觀察期內與上報中'), header.help);
     },
 
     // 預先全選：全部放得進一頁時勾好；超過一頁或超過上限時不勾並提示
@@ -410,7 +414,7 @@ Object.assign(cases, {
         assert.equal(e.asked[0], '/api/handlers/5/work-orders/summary');
         const dialog = e.asked[1];
         assert.ok(dialog.message.includes('4 張') && dialog.message.includes('12 件'), '張數含暫停單');
-        assert.ok(dialog.message.includes('1 張暫停中'));
+        assert.ok(dialog.message.includes('1 張靜音暫停'));
         assert.ok(dialog.title.includes('停用'));
     },
 

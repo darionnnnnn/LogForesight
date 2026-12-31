@@ -44,15 +44,15 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   併入順序：併 `dev` 並推送 → 看這次 CI 的結論 → 通過才刪除該 `feature/*` 分支；測試紅就在該分支修好再併一次。
   被取消且沒有執行任何步驟是 GitHub 配不到執行機，不是測試紅：重跑該工作，仍配不到時 macOS 以本機全量為準。
   註記寫「exceeded the maximum execution time」是跑到時間上限被切斷，也不是測試紅：先看有沒有失敗的測試，再比對歷次耗時（Windows 整份多半 35～60 分鐘）。
-- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 Windows **15,092 通過／19 略過**、macOS **15,076 通過／35 略過**，全量 Windows 約 30～45 分鐘、macOS 約 5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
-  Windows 沒有人登入桌面時 `CertificatePinningTests` 10 筆會紅（匯入測試憑證被拒），登入後再跑。Windows 略過的 19 筆是 18 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
+- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 macOS **15,460 通過／37 略過**、Windows **15,476 通過／21 略過**（Windows 是由 macOS 的總數推算，以併入 `dev` 後的 CI 為準），全量 Windows 約 30～45 分鐘、macOS 約 5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
+  Windows 沒有人登入桌面時 `CertificatePinningTests` 10 筆會紅（匯入測試憑證被拒），登入後再跑。Windows 略過的 21 筆是 20 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
   `dotnet test --filter "FullyQualifiedName~HelpContentServiceTests|FullyQualifiedName~HelpWritingGuide"`（後者是說明書句長守門，名稱不含 HelpContent，漏掉就是超長句一路帶到全量）與 JSON／Markdown 結構校驗；
   不把定向結果當成整合基線。**改前端的段落**定向篩選至少要含 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`——
   後三類名稱不含 UiTests，漏掉就是漏 import、`mini-dom` 缺方法這種整頁掛掉的退化一路帶到輪末全量才紅；改詢問 AI 或說明書的 AI 版加 `HelpSectionSelection|HelpAiOpenChapter|AiPrompts`，改篩選列的 markup 或選項加 `FindCatalog`；改 view markup 前先 `grep` 測試專案找被斷言的字串（斷言 markup 的測試不一定叫 UiTests），改 view（含註解）加跑 `HelpChapterPage`，新增或改 `*.behavior.mjs` 加跑 `NodeRuntimeTests`，改現行文件加跑 `DocNarrativeGuardTests`；新增或搬動端點、在 `IIssueAggregateQuery` 加方法時加跑 `Authorization|ControllerRouteSnapshot|IssueExclusionTests`（授權涵蓋清單與介面反射守門，名稱與被改的服務無關，定向篩選掃不到）；
   全量裡單一 Node 行為案例約 5 秒逾時而其餘全綠時，單獨重跑該測試類，通過即為負載下的偶發；
   `LogForesight.Tests/JsBehavior/*.behavior.mjs` 以切函式＋替身執行頁面模組，頁面新增匯入的共用函式要在替身補一份。SQL Server 驗證限 EF `ToQueryString` provider 翻譯，未連線實際 SQL Server；模擬整合／SQLite 結果也不代表正式站台或真實 PRTG 驗證。
   交辦與派工的整體行為另有三個工具（預設不跑）：`UsabilitySimulationTests`（`LF_USABILITY_SIM=<目錄>`，多日模擬，輸出 `metrics.tsv`）、
-  `LogForesight.Tests/tools/multi-user.mjs`（多個隔離工作階段同時操作站台，輸出逐步時間軸）、`tools/db-invariants.sql`（交辦資料十項一致性，應全為 0）。
+  `LogForesight.Tests/tools/multi-user.mjs`（多個隔離工作階段同時操作站台，輸出逐步時間軸；資料用 `LF_USABILITY_SIM` 產生的那份，情境中斷或前置不足即失敗）、`tools/db-invariants.sql`（交辦資料十項一致性，應全為 0）。
   部署前驗證＝跑測試（規則合法性、遮蔽偵測、關聯層覆蓋皆為自動化測試，非手動 CLI）。
 - **版號**：`1.0.<輪次>.<修訂>`，規則寫在 `Directory.Build.props` 註解。開新一輪的第一個提交就把輪次改成該輪 `FEEDBACK-N-PLAN` 的 N、修訂歸 0；
   實作方自查修正、換模型體檢修正、併 dev 後的實測補修各加 1 次修訂（同一批多個 commit 只加一次）；零星修補只加修訂。
@@ -107,6 +107,8 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   `IDispatchCandidateSource` 每趟算好快照交給 Core。複製一份就是兩套規則，改一邊另一邊靜默失準。
 - 不要建出不屬於交辦單的進行中案件：任何建案路徑（交辦、日層級指派、夜間派工）一律經 `WorkOrderCoordinator`。
   繞過它直接寫 `IssueCase` 會產生沒有單的散案，處理人清單、徽章、看板全都數不到（`IssueCaseCreationGuardTests` 守住 `new IssueCase` 只出現在 `WorkOrderCoordinator.cs`）。
+- 不要另寫 AI 狀態的判定，也不要直接顯示存檔標題：AI 狀態只看 `HostDayAiStatus`（前端只讀 `aiState`，字在 `core/format.js` 一張表），標題一律經 `NoAiSummary.DisplayHeadline`（主機彙總的 SQL 路徑經 `ResolveHeadline`）。
+  直接讀 `Headline` 會把待補暫代文字、「今日狀況正常」的舊固定句或已靜音的問題當成當天結論（WEB-SPEC §9.1「AI 無摘要出口」）。
 - 不要另拼問題名稱：畫面、通知信與建單一律走 `IssueNames`（`For`／`ForRules`／`Display`）或完整簽章的 `SourceEventLabel`，PRTG 規則短稱只有 `IssueNames.PrtgKindText` 一張表。
   各處自拼「來源＋事件編號」會讓 Linux 與 PRTG 問題顯示成「sshd 0」這種分不出來的名稱（`IssueNameParityTests` 守門）。
 - 不要新增不帶期限的自動建單路徑：夜間派工與立即派工的期限一律出自 `DefaultDueDays`（續掛成員用 `MemberDueDate`，單期限已過就自續掛日起算）。
@@ -205,5 +207,5 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 新增 `*.behavior.mjs` 案例要同時在 C# `InlineData` 登錄，前端行為測試一律經 `NodeRuntime.RunOrFail` 執行（`NodeRuntimeTests` 守門兩件事）。
 - K 的來源鍵就緒閘門必須分開：`IIssueAggregateQuery` 等 `lf_top_issues.source_key` 回填與
   `lf_issue_first_seen` 舊鍵重整完成；`IRiskyEventStore` 只等 `lf_risky_events.source_key`
-  回填完成。後者在前者回填後開始，但不是聯合讀取閘門；每批 500 列。啟動快判（`TopIssueBackfiller.TryFastReady`）只針對前者、在進背景閘門前以索引可 seek 的 EXISTS 判定；後者以版本化 blob `risky_events_source_key_done` 短路，不得改回每次啟動 `Count()` 全表。就緒旗標只升不降。索引完整鍵序列是
+  回填完成。後者在前者回填後開始，但不是聯合讀取閘門；每批 500 列。啟動快判（`TopIssueBackfiller.TryFastReady`）只針對前者、在進背景閘門前以索引可 seek 的 EXISTS 判定；後者在進閘門前只讀版本化 blob `risky_events_source_key_done`，回填本體同樣以它短路，不得改回每次啟動 `Count()` 全表。就緒旗標只升不降。索引完整鍵序列是
   top `(source_key, event_id, record_date)`、risky `(host_id, date, source_key, event_id)`。

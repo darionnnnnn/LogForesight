@@ -155,8 +155,13 @@ function makeChecklistHarness(alert) {
         settingsLoading: false, probe: true, sync: { isRunning: false, lastSuccess: true, lastCompletedAt: 'x' },
         rules: true, schedule: true, snapshotAlert: alert
     };
-    const deps = { document, setupState, appUrl: v => v, renderAcceptance: () => { } };
-    const factory = new Function(...Object.keys(deps), `${extractFunction('function renderSetupSummary(')}\nreturn renderSetupSummary;`);
+    const noop = () => { };
+    const deps = {
+        document, setupState, appUrl: v => v, renderAcceptance: noop,
+        refreshStructureSyncStatus: noop, refreshPrtgRuleBanner: noop, refreshScheduleWarning: noop,
+        refreshPrtgProbeStatus: noop, refreshPrtgMirror: noop
+    };
+    const factory = new Function(...Object.keys(deps), `${extractConst('ACCEPTANCE_STATE_TEXT')}\n${extractFunction('function renderSetupSummary(')}\nreturn renderSetupSummary;`);
     factory(...Object.values(deps))();
     return { summary, steps };
 }

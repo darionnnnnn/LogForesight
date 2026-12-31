@@ -181,14 +181,15 @@ public class RecordDetailQueryService
             PrtgSupplementEligible = record.CanSupplementWithPrtg(),
             HiddenIssueCount = record.HiddenIssueCount,
             // 沒有 AI 摘要：標題改為當日最重的（授與範圍內的）問題，「狀況」不重複同一句（NoAiSummary 唯一出口）
-            Headline = NoAiSummary.ResolveHeadline(record.Headline, visibleTopIssues, record.HasCoverageGap),
+            Headline = NoAiSummary.DisplayHeadline(record, visibleTopIssues, exclusion),
             Brief = record.Brief,
             Summary = NoAiSummary.ResolveSummary(record.Summary),
             TrendAssessment = record.TrendAssessment,
             Action = record.Action,
-            AiAnalyzed = record.AiAnalyzed,
+            AiAnalyzed = record.PrunedAiColumns?.AiAnalyzed ?? record.AiAnalyzed,
             AiPending = record.AiPending,
             AiDegradedAttempts = record.AiDegradedAttempts,
+            AiState = LogForesight.Core.Service.HostDayAiStatus.Of(record),
             DetailPruned = record.DetailPruned,
             ErrorCount = record.ErrorCount,
             WarningCount = record.WarningCount,
@@ -363,6 +364,7 @@ public class RecordDetailQueryService
 
         // 逐日填格：**沒有紀錄的日子也要有格子**——那代表「這天沒分析」，
         // 與「這天分析過、沒風險」是完全不同的意義，畫面上必須分得出來
+        var exclusion = _exclusions.Current();
         var timeline = new List<TimelineDayDto>();
         for (var date = from; date <= anchor; date = date.AddDays(1))
         {
@@ -372,7 +374,7 @@ public class RecordDetailQueryService
                 Date = date.ToString("yyyy-MM-dd"),
                 HasRecord = record != null,
                 RiskLevel = record?.RiskLevel,
-                Headline = record == null ? "" : RecordStatsBuilder.HeadlineOf(record),
+                Headline = record == null ? "" : RecordStatsBuilder.HeadlineOf(record, exclusion),
                 HasCoverageGap = record != null && record.HasCoverageGap,
                 RiskReportPending = caseGrantOnly ? null : record?.RiskReportPending
             });
@@ -479,7 +481,7 @@ public class RecordDetailQueryService
                 Count = issue.Count,
                 RiskLevel = record.RiskLevel,
                 StatusText = status.Length > 0 ? IssueStatusText(status)
-                    : isDefaultUnhandled ? "不處理（預設）"
+                    : isDefaultUnhandled ? "預設不處理"
                     : noiseMark != null ? "已知雜訊（自動）"
                     : "未處理",
                 FromCase = handling?.CaseId != null
@@ -585,7 +587,7 @@ public class RecordDetailQueryService
 
     /// <summary>
     /// 判定依據代碼 → 白話文字（docs/archive/HISTORY.md #11）：與 LogAnalysisService
-    /// 寫入的代碼格式對應（rule:.../correlation/trend/high_issue:.../medium/ai_raise）。
+    /// 寫入的代碼格式對應（rule:.../correlation/trend/high_issue:.../ai_raise）。
     /// null／未知代碼一律回 null，前端顯示通用說明，不強行湊一句解釋不出來的話。
     /// </summary>
     private static string? FormatRiskBasis(string? basis)
@@ -594,7 +596,6 @@ public class RecordDetailQueryService
         if (basis == "ai_raise") return "AI 判讀上調（程式判定較低）";
         if (basis == "trend") return "頻率異常規則命中";
         if (basis == "correlation") return "跨事件關聯訊號命中";
-        if (basis == "medium") return "問題嚴重度判定為中風險";
         if (basis.StartsWith("rule:", StringComparison.Ordinal)) return $"重大規則命中：{basis[5..]}";
         if (basis.StartsWith("high_issue:", StringComparison.Ordinal)) return $"高嚴重度問題：{basis[11..]}";
         return null;
@@ -619,7 +620,7 @@ public class RecordDetailQueryService
 
     /// <summary>
     /// 問題層級狀態判定的單點邏輯（docs/archive/FEEDBACK-4-PLAN.md §3）：未標記時看已知雜訊記憶／
-    /// 未處理計算等級推導出「不處理（預設）」「已知雜訊（自動）」；明確標記過（含 open）一律
+    /// 未處理計算等級推導出「預設不處理」「已知雜訊（自動）」；明確標記過（含 open）一律
     /// 尊重使用者的判斷，不再套自動推導。ToIssueDto（詳情頁）與主機詳情問題發生明細
     /// （GetHostIssueOccurrences）共用，避免兩處各自維護一份判定條件遲早漂移不一致。
     /// </summary>
@@ -759,7 +760,7 @@ public class RecordDetailQueryService
         // 無法處理（回饋十八輪批次G，體檢輪修正）：與 HandlingTextHelpers.IssueStatusText 用字一致——
         // 這裡是獨立的一份（Open 刻意映射成空字串而非「未處理」，不與共用版合併），
         // 新增狀態時兩處都要記得加，見 HandlingTextHelpers 的對照。
-        IssueHandlingStatuses.Escalated => "無法處理（待管理員決定）",
+        IssueHandlingStatuses.Escalated => "無法處理（上報管理者）",
         IssueHandlingStatuses.Open => string.Empty,
         _ => string.Empty
     };

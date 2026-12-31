@@ -238,7 +238,7 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 
 .lf-card__title .lf-icon { color: var(--lf-gray-400); }
 
-/* 整列可點的卡頭（docs/WEB-FEEDBACK-2-PLAN.md #10：報告全文展開/收合）——
+/* 整列可點的卡頭（docs/archive/HISTORY.md WEB-FEEDBACK-2-PLAN #10：報告全文展開/收合）——
    點空白處也能開合，不必精準點中標題文字 */
 .lf-card__header--clickable {
     cursor: pointer;
@@ -1120,7 +1120,7 @@ a.lf-badge:hover { text-decoration: underline; }
     cursor: not-allowed;
 }
 
-/* 處理歷程卡固定高度（docs/WEB-FEEDBACK-2-PLAN.md #13）：D4 改逐問題逐筆記錄後歷程
+/* 處理歷程卡固定高度（docs/archive/HISTORY.md WEB-FEEDBACK-2-PLAN #13）：D4 改逐問題逐筆記錄後歷程
    只會更長，不限高會把下方的程式偵測訊號／類型分布／資料涵蓋率卡推到很深的位置。
    逐筆明細改到「放大檢視」modal 看，不受這個高度限制。 */
 #handling-log {
@@ -1676,6 +1676,24 @@ a.lf-badge:hover { text-decoration: underline; }
     }
 }
 
+/* 同上，但整列在 992px 以下就改成堆疊。可展開列的首欄內容多包一層，省略號要落在那一層 */
+@media (min-width: 992px) {
+    .lf-table-wrap td.lf-truncate-lg,
+    .lf-table-wrap td.lf-truncate-lg .lf-row-expand-cell__body {
+        /* 字級調大時 rem 跟著變寬，以畫面比例封頂才不會把旁邊的欄擠出去 */
+        max-width: min(18rem, 24vw);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 991.98px) {
+    .lf-table-wrap td.lf-truncate-lg {
+        overflow-wrap: anywhere;
+    }
+}
+
 /* 還有內容在右邊看不到時的線索（體檢 M2／W1）：容器右緣的內陰影，捲到底自動消失（ui.js 切換類別）。
    1024×768 下依問題視角的內容寬 1512px、可視寬僅 709px，右側的動作欄整段在畫面外——
    沒有線索的話，第一次使用的人會認定「這個視角沒有指派功能」。
@@ -2214,11 +2232,22 @@ div:where(.lf-disclosure-target) { display: flow-root; }
         max-width: 100%;
     }
 
+    /* 建議清單與欄位同寬、長名稱換行：手機上超出畫面的部分看不到，也分不出同名的兩台 */
+    .lf-toolbar__field > .dropdown-menu {
+        width: 100%;
+    }
+
+    .lf-toolbar__field > .dropdown-menu > .dropdown-item {
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+
     :where(.lf-toolbar__row, .lf-card__header, #handler-wo-filters) > :where(:not(.lf-help)) {
         min-width: 0;
         max-width: 100%;
     }
 
+    #severity-display-mode > .btn,
     #handler-wo-reply {
         white-space: normal;
     }

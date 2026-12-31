@@ -88,7 +88,6 @@ public class MailNotificationService
     private readonly IUserGroupStore _userGroups;
     private readonly IGroupAccessStore _groupAccess;
     private readonly IAnalysisRecordQuery _records;
-    private readonly IRecordHandlingStore _handlings;
     private readonly MailNotifyStateStore _state;
     private readonly ScheduleFreshnessService _freshness;
 
@@ -115,6 +114,9 @@ public class MailNotificationService
 
     private readonly TimeProvider _clock;
 
+    /// <summary>週報「全站還沒結案」的計算，與報表同一份；沒注入時週報不寫那一句。</summary>
+    private readonly DayTodoCalculator? _dayTodo;
+
     /// <summary>上報信沒有收件人時寫系統稽核用；可為 null（測試不注入時只記 log）</summary>
     private readonly AuditLogStore? _audit;
 
@@ -126,7 +128,6 @@ public class MailNotificationService
         IUserGroupStore userGroups,
         IGroupAccessStore groupAccess,
         IAnalysisRecordQuery records,
-        IRecordHandlingStore handlings,
         MailNotifyStateStore state,
         ScheduleFreshnessService freshness,
         WorkOrderOutboxStore outbox,
@@ -137,8 +138,9 @@ public class MailNotificationService
         IIssueAggregateQuery? issueAggregates = null,
         MailIssueDigest? issueDigest = null, PrtgMonitoringPolicyStore? prtgMonitoring = null, StorageBackend? prtgBackend = null,
         HostDayWorkflowService? workflow = null, int acceptedMailContributionLimit = 12_000,
-        TimeProvider? clock = null, AuditLogStore? audit = null)
+        TimeProvider? clock = null, AuditLogStore? audit = null, DayTodoCalculator? dayTodo = null)
     {
+        _dayTodo = dayTodo;
         _clock = clock ?? TimeProvider.System;
         _audit = audit;
         if (acceptedMailContributionLimit < 1) throw new ArgumentOutOfRangeException(nameof(acceptedMailContributionLimit));
@@ -150,7 +152,6 @@ public class MailNotificationService
         _userGroups = userGroups;
         _groupAccess = groupAccess;
         _records = records;
-        _handlings = handlings;
         _issueAggregates = issueAggregates;
         _state = state;
         _freshness = freshness;
@@ -513,7 +514,7 @@ public class MailNotificationService
             }
 
             var dateText = _clock.LocalToday().ToString("yyyy-MM-dd");
-            var statsLine = $"負責人回覆無法處理：{notice.IssueLabel}";
+            var statsLine = $"處理人回覆無法處理：{notice.IssueLabel}";
             var subject = ExpandTemplate(settings.MailSubjectTemplate, notice.HostLabel, dateText, "-", "問題上報", statsLine);
 
             var body = new StringBuilder();
@@ -886,47 +887,31 @@ public class MailNotificationService
         var order = _workOrders.Get(workOrderId);
         if (order == null) return null;
 
-        // 台數與主機名單與畫面同口徑：進行中成員、排除已停用主機（WorkOrderQueries.DisabledHostKeys 是唯一一份）
-        var hostCount = _workOrders.CountMembers(new[] { workOrderId }, disabledKeys).TryGetValue(workOrderId, out var counts) ? counts.Active : 0;
+        // 台數與主機名單與畫面同口徑：進行中成員、排除已停用主機、同一台只算一次（主機名單依主機鍵排序取前 20）
         var disabled = disabledKeys.ToHashSet(StringComparer.Ordinal);
-        // 查詢就帶進行中條件，已結案的成員不佔名額；停用主機仍在查詢後濾掉，所以逐頁取到湊滿 20 台或取完
-        var hostNames = new List<string>();
-        for (var page = 1; hostNames.Count < 20; page++)
-        {
-            var members = _issueCases.QueryMembers(new WorkOrderMemberQuery
-            {
-                WorkOrderId = workOrderId, Status = WorkOrderQueries.StatusActive, Page = page, PageSize = 200
-            });
-            hostNames.AddRange(members.Items
-                .Where(c => !disabled.Contains(LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName)))
-                .Select(c => c.HostName).Take(20 - hostNames.Count));
-            if (members.Items.Count < 200 || page * 200 >= members.Total) break;
-        }
+        var active = _issueCases.GetActiveMemberSummaries(new[] { workOrderId })
+            .Where(c => !disabled.Contains(LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName)))
+            .ToList();
+        var hosts = active.GroupBy(c => LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToList();
+        var hostCount = hosts.Count;
+        var hostNames = hosts.Take(20).Select(g => g.First().HostName).ToList();
         string? plain = null;
         if (!string.IsNullOrWhiteSpace(order.SourceName) && order.EventId.HasValue)
             plain = KnownIssueCatalog.PlainExplanationFor(getRules(), order.SourceName, order.EventId.Value);
         return new WorkOrderDigestOrder(order.WorkOrderId, order.DisplayLabel(getRules()), plain, hostCount, hostNames, order.Note, order.DueDate)
         {
-            PriorDismissalCreatedAts = hostCount == 0 ? Array.Empty<DateTime>() : PriorDismissalCreatedAtsOf(workOrderId, getRules(), disabled)
+            PriorDismissalCreatedAts = hostCount == 0 ? Array.Empty<DateTime>() : PriorDismissalCreatedAtsOf(active, getRules())
         };
     }
 
     /// <summary>
-    /// 進行中成員裡帶「先前判定不處理」的成員建立時間（每台主機一筆）：全部進行中成員（排除停用主機）分頁取回，
+    /// 進行中成員裡帶「先前判定不處理」的成員建立時間（每台主機一筆）：<paramref name="active"/> 為排除停用主機後的進行中成員，
     /// 前案以生效日為下限一次取回，推導與畫面共用 <see cref="DismissalRelease.PriorDismissalsOf"/>。
     /// </summary>
-    private List<DateTime> PriorDismissalCreatedAtsOf(long workOrderId, List<KnownIssueRule> rules, HashSet<string> disabled)
+    private List<DateTime> PriorDismissalCreatedAtsOf(List<IssueCase> active, List<KnownIssueRule> rules)
     {
-        var active = new List<IssueCase>();
-        for (var page = 1; ; page++)
-        {
-            var members = _issueCases.QueryMembers(new WorkOrderMemberQuery
-            {
-                WorkOrderId = workOrderId, Status = WorkOrderQueries.StatusActive, Page = page, PageSize = 200
-            });
-            active.AddRange(members.Items.Where(c => !disabled.Contains(LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName))));
-            if (members.Items.Count < 200 || page * 200 >= members.Total) break;
-        }
         if (active.Count == 0) return new List<DateTime>();
 
         var issues = active.Where(c => c.SourceName != null && c.EventId != null)
@@ -1271,7 +1256,7 @@ public class MailNotificationService
         {
             var count = (view.ApprovedRecords ?? qualifying).Count(record => summaryKeys.Contains(RecordKey(record)) &&
                 RiskLevels.Rank(record.RiskLevel) >= RiskLevels.Rank(settings.MailMinRiskLevel));
-            var statsLine = $"執行摘要：{count} 台主機達 {settings.MailMinRiskLevel} 風險以上";
+            var statsLine = $"執行摘要：{count} 個主機日達 {settings.MailMinRiskLevel} 風險以上";
             var subject = ExpandTemplate(settings.MailSubjectTemplate, "全站", _clock.LocalToday().ToString("yyyy-MM-dd"),
                 settings.MailMinRiskLevel, "執行摘要", statsLine);
             var (rows, issueScope) = BuildRecipientIssueRows(issueRowsCache, "summary", view.Recipient ?? string.Empty,
@@ -1869,7 +1854,9 @@ public class MailNotificationService
         }
 
         var ordered = records.OrderByDescending(r => r.Date).ThenBy(r => ResolveHostDisplayName(r, ctx)).ToList();
-        var hostLabel = ordered.Count == 1 ? ResolveHostDisplayName(ordered[0], ctx) : $"{ordered.Count} 台主機";
+        // records 是主機日，主旨寫的是主機：同一台多天只算一台
+        var hostNames = ordered.Select(r => ResolveHostDisplayName(r, ctx)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var hostLabel = hostNames.Count == 1 ? hostNames[0] : $"{hostNames.Count} 台主機";
         var subject = ExpandTemplate(settings.MailSubjectTemplate, hostLabel, dateText, RiskLevels.High, "高風險即時通知", globalStatsLine);
 
         var body = new StringBuilder();
@@ -2023,6 +2010,34 @@ public class MailNotificationService
         return new MailIssueContributionScope(Flatten(ReadWindow(from, to)), Flatten(ReadWindow(previousFrom, previousTo)));
     }
 
+    /// <summary>
+    /// 週報的全站未結案句與下一行的連結。數字、風險等級、期間都和連結帶的條件一致，
+    /// 點進問題查詢（看得到全部主機的帳號）查到的筆數就是信上的數字。
+    /// 例外：管理者把某個嚴重度設成全站隱藏時兩邊可能不同——SQL 聚合仍計入有處理標記的隱藏問題，
+    /// 清單則先拿掉隱藏問題再推導（docs/BACKLOG.md「處理成效在嚴重度設為全站隱藏時與總覽數字不同」）。
+    /// </summary>
+    private string? BuildSiteUnresolvedLines(SystemSettings settings)
+    {
+        if (_dayTodo == null) return null;
+        var riskLevels = _dayTodo.EffectiveRiskLevels();
+        if (riskLevels.Count == 0) return null;
+
+        var to = _clock.LocalToday();
+        var from = to.AddDays(-settings.RetentionDays);
+        var activeHostIds = _hosts.GetAll().Where(h => h.Active).Select(h => h.HostId).ToList();
+        var todo = _dayTodo.GetTodoByRange(from, to, activeHostIds);
+
+        var text = new StringBuilder();
+        text.AppendLine($"全站還沒結案的風險共 {todo.OpenCount + todo.InProgressCount} 筆（一台主機一天算一筆；" +
+            $"{string.Join("、", riskLevels)}風險，{from:yyyy-MM-dd}～{to:yyyy-MM-dd}，含沒人處理過的日子，不含靜音中的問題）。" +
+            "你在站台上只會看到自己可見的主機，數字可能較小。");
+        AppendSiteLink(text, settings,
+            $"{MailLinks.RecordsPath}?view=detail&statuses={HandlingStatuses.Open},{HandlingStatuses.InProgress}" +
+            $"&riskLevels={string.Join(",", riskLevels.Select(Uri.EscapeDataString))}&from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}",
+            "還沒結案清單連結");
+        return text.ToString();
+    }
+
     private async Task<bool> SendDigestAsync(SystemSettings settings, DateTime now, int windowDays, bool isWeekly, CancellationToken ct)
     {
         // 窗口右移一天（回饋十七輪批次A-3）：分析永遠只產出到昨天，每日摘要的語意本來就是
@@ -2048,16 +2063,19 @@ public class MailNotificationService
         var type = isWeekly ? "週報" : "每日摘要";
         var dateText = now.ToString("yyyy-MM-dd");
 
-        // 週報附未處理數（docs/archive/FEEDBACK-15-PLAN.md D-3）：不限窗口——「還沒處理完」是當下狀態，
-        // 一個上上週就掛著沒人動的風險日正是週報最該提醒的東西，只看近 7 天反而幫忙藏爛帳。
-        // 這是全站統計，不受可見範圍過濾（同 statsLine 的粒度），所有收件人一律看得到。
-        string? unresolvedLine = null;
-        if (isWeekly)
+        // 週報附全站還沒結案數：「還沒處理完」是當下狀態，期間取整個保留期、含沒人動過的日子，
+        // 只看近 7 天會讓掛著沒人碰的舊風險日消失。這是全站統計，不受可見範圍過濾
+        // （同 statsLine 的粒度），所有收件人一律看得到。
+        string? unresolvedLines = null;
+        try
         {
-            var unresolved = _handlings.GetUnresolved();
-            unresolvedLine = unresolved.Count == 0
-                ? "目前沒有未處理（含處理中）的風險日。"
-                : $"目前未處理（含處理中）的風險日共 {unresolved.Count} 筆，請至站台的問題查詢頁檢視。";
+            if (isWeekly) unresolvedLines = BuildSiteUnresolvedLines(settings);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            // 這一段只是週報的附加資訊：算不出來就在信上寫明，其餘照寄
+            Log.Warn(ex, "[Mail] 週報的全站未結案統計失敗，其餘內容照寄");
+            unresolvedLines = "這次沒有算出全站還沒結案的數量，請到站台的問題查詢查看。" + Environment.NewLine;
         }
 
         // 週報附目前靜音中的問題（回饋第 47 輪 E-1）：不限窗口——「目前靜音中」是當下狀態。
@@ -2160,7 +2178,7 @@ public class MailNotificationService
             var body = new StringBuilder();
             if (freshnessAlert != null) body.AppendLine(freshnessAlert).AppendLine();
             body.Append(BuildDigestBody(settings, windowText, renderedRows, issueRows?.Count ?? 0));
-            if (unresolvedLine != null) body.AppendLine().AppendLine(unresolvedLine);
+            if (unresolvedLines != null) body.AppendLine().Append(unresolvedLines);
             if (mutedSection != null) body.AppendLine().AppendLine(mutedSection);
             return (subject, body.ToString());
         }

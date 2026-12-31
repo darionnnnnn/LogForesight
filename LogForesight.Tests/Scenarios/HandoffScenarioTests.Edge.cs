@@ -67,7 +67,7 @@ public sealed partial class HandoffScenarioTests
                 var reasonText = reason switch
                 {
                     "no_pool" => "派工池沒有人",
-                    "all_paused" => "派工池的人全部暫停接單",
+                    "all_paused" => "派工池成員全部暫停接單",
                     _ => "池內的人都看不到這些主機"
                 };
                 var ok = r.Unassignable == 1 && r.Detail is { } t && t.Contains("disk EventId 153", StringComparison.Ordinal) && t.Contains(reasonText, StringComparison.Ordinal);

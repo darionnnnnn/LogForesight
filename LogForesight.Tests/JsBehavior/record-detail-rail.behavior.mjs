@@ -135,13 +135,14 @@ const cases = {
         page.go();
         assert.deepEqual(page.log, ['close', 'scroll', 'focus']);
     },
-    // 側軌短寫法：0 個問題只有狀態；全部結案、部分結案都帶「已結／總數」
+    // 側軌短寫法同問題查詢清單：還沒全部結案才寫「結案 已結／總數」，其餘只有狀態
     statusShortLabelCombinations() {
         const src = extractFunction(handlingPanel, 'export function derivedStatusShortLabel').replace(/^export /, '');
         const shortLabel = new Function(`${src}\nreturn derivedStatusShortLabel;`)();
         assert.equal(shortLabel({ derivedStatusText: '未處理', totalIssues: 0, closedIssues: 0 }), '未處理');
-        assert.equal(shortLabel({ derivedStatusText: '已處理', totalIssues: 17, closedIssues: 17 }), '已處理 17/17');
-        assert.equal(shortLabel({ derivedStatusText: null, statusText: '處理中', totalIssues: 17, closedIssues: 3 }), '處理中 3/17');
+        assert.equal(shortLabel({ derivedStatusText: '已處理', totalIssues: 17, closedIssues: 17 }), '已處理');
+        assert.equal(shortLabel({ derivedStatusText: null, statusText: '處理中', totalIssues: 11, closedIssues: 5 }), '處理中 結案 5/11');
+        assert.equal(shortLabel({ derivedStatusText: '未處理', totalIssues: 17, closedIssues: 0 }), '未處理 結案 0/17');
     },
     pruneDropsHiddenSelectionAndNotifies() {
         const env = pruneEnv(['a', 'b', 'c'], ['a', 'x']);

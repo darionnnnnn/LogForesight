@@ -62,7 +62,7 @@ public class MailWorkflowWriteReductionTests : IDisposable
     }
 
     private MailNotificationService Create() =>
-        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, new FakeHandlingStore(), _state, _freshness,
+        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()),
             new FakeIssueCaseStore(), new FakeRuleStore(), new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(),
             workflow: _workflow, clock: _clock);
@@ -129,7 +129,7 @@ public class MailWorkflowWriteReductionTests : IDisposable
     // 改動前（cefb4470，固定時鐘 2026-11-18）實測的摘要；改動後必須逐項相同。
     private static readonly Dictionary<string, string> Golden = new()
     {
-        ["both-recipient"] = "939712BF9BF1D09F",
+        ["both-recipient"] = "C1E798081D6D74C5",
         ["both-norecipient"] = "18AB4E3E7BCEFE63",
         ["disabled"] = "FA1881780A51143F",
     };
@@ -185,7 +185,7 @@ public class MailWorkflowWriteReductionTests : IDisposable
         Assert.Equal(0, writes[2]);
     }
 
-    private const string GoldenA3 = "225A5601B9064DB8";
+    private const string GoldenA3 = "A5DBC27BF2B95F1B";
 
     /// <summary>A5：一次通知內，同一通道、同一筆紀錄物件的郵件內容意圖只算一次（其餘為記憶命中）。</summary>
     [Fact]

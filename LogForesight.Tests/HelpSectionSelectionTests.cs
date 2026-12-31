@@ -120,6 +120,20 @@ public class HelpSectionSelectionTests
         Assert.Contains(Select(followUp, previous), s => Matches(s, "faq#Q11:"));
     }
 
+    [Theory]
+    [InlineData("整體工作流是什麼")]
+    [InlineData("AI 停用是什麼")]
+    [InlineData("孤兒是什麼")]
+    [InlineData("暫停中交辦單是什麼")]
+    [InlineData("主流程失敗是什麼")]
+    [InlineData("仍有待補是什麼")]
+    public void 用換掉的舊名稱提問_選得到新舊名稱對照(string question)
+    {
+        var selected = Select(new Case(question, "", UserRole.User, false));
+
+        Assert.Contains(selected, s => Matches(s, "whats-changed#新舊名稱對照"));
+    }
+
     [Fact]
     public void 切段依標題_程式區塊裡的井號不算標題()
     {

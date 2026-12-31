@@ -560,7 +560,7 @@ public class HealthService
             else if (latest[^1].State == PrtgSnapshotHourState.OkCovered)
             {
                 output.State = "covered";
-                output.Message = "數值已由完整歷史資料覆蓋；這不單獨證明快照執行成功。";
+                output.Message = "數值由歷史資料補足；不代表快照本身執行成功。";
             }
             else
             {

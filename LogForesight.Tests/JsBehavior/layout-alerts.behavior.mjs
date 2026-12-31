@@ -21,7 +21,7 @@ function cut(start, end) {
     return source.slice(from, to);
 }
 
-function env({ path: pagePath = '/', fromSetup = false } = {}) {
+function env({ steps = [{ id: 'mail', title: '郵件', detail: '第二行說明', done: false }],  path: pagePath = '/', fromSetup = false } = {}) {
     const dom = installDom();
     const nodes = {};
     for (const id of ['lf-top-alerts', 'lf-setup-return-banner', 'lf-health-banner', 'lf-run-activity-banner', 'lf-alerts-summary']) {
@@ -40,7 +40,7 @@ function env({ path: pagePath = '/', fromSetup = false } = {}) {
         get: async url => {
             calls.push(url);
             return url.endsWith('/status')
-                ? { allSettled: false, steps: [{ id: 'mail', title: '郵件', detail: '第二行說明', done: false }] }
+                ? { allSettled: false, steps }
                 : { hidden: false };
         }
     };
@@ -123,10 +123,16 @@ const cases = {
         assert.ok(home.top.textContent.includes('下一步：郵件'));
         assert.ok(!home.top.textContent.includes('第二行說明'));
     },
+    async skippedStepsHintDoesNotSayDone() {
+        const home = env({ path: '/', steps: [{ id: 'ad', title: 'AD', skipped: true }, { id: 'mail', title: '郵件' }] });
+        await home.layout.loadSetupGuide({});
+        assert.ok(home.top.textContent.includes('已處理 1 / 2 步'), home.top.textContent);
+        assert.ok(!home.top.textContent.includes('完成'), home.top.textContent);
+    },
     async returnToWizardOnTargetPage() {
         const { layout, top } = env({ path: '/admin/users', fromSetup: true });
         await layout.loadSetupGuide({});
-        assert.ok(top.textContent.includes('返回啟動精靈'), top.textContent);
+        assert.ok(top.textContent.includes('返回初始設定精靈'), top.textContent);
     }
 };
 

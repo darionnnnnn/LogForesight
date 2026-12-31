@@ -37,7 +37,7 @@ public class SystemSettings
     /// 未處理計算納入哪些嚴重度（<see cref="IssueSeverity"/> 名稱：High/Medium/Low——
     /// docs/archive/HISTORY.md #1，B1 三級化後 Critical 不再是可選層級，
     /// 舊部署存的 "Critical" 由 <see cref="ParseUnhandledSeverities"/> 讀取時正規化為 "High"）。
-    /// 未列在此清單的嚴重度，若問題未被明確標記，視同「不處理（預設）」，不計入未處理／待辦統計
+    /// 未列在此清單的嚴重度，若問題未被明確標記，視同「預設不處理」，不計入未處理／待辦統計
     /// （一般化原本寫死「Low 一律預設不處理」的規則）。
     /// </summary>
     public List<string> UnhandledSeverities { get; set; } = new() { "High", "Medium" };

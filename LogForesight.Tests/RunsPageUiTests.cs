@@ -204,7 +204,7 @@ public class RunsPageUiTests
         var conservativeIdx = cell.IndexOf("strategy === 'conservative'", StringComparison.Ordinal);
         var sensorIdx = cell.IndexOf("`sensor ${fetched ?? 0}`", StringComparison.Ordinal);
         Assert.True(conservativeIdx >= 0 && conservativeIdx < sensorIdx, "保守策略必須在組 sensor 文字之前就返回");
-        Assert.Contains("保守策略（數值由快照供應）", cell);
+        Assert.DoesNotContain("數值由快照供應", cell);
         // 兩個呼叫點（清單與詳情）都要帶策略與趟次原因，漏一個就有一邊照舊顯示「sensor 0」或看不到早退原因
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(js, @"renderPrtgCell\([^)]*prtgStrategy, \w+\.prtgOutcomeNote\)").Count);
 
@@ -1176,10 +1176,23 @@ console.log('PASS operational status refresh');
     }
 
     [Fact]
+    public void PRTG停用提示的影響說明收進問號()
+    {
+        var cshtml = ReadRunsCshtml();
+        var start = cshtml.IndexOf("id=\"prtg-disabled-hint\"", StringComparison.Ordinal);
+        var end = cshtml.IndexOf("id=\"prtg-credential-hint\"", start, StringComparison.Ordinal);
+        var hint = cshtml[start..end];
+        var help = System.Text.RegularExpressions.Regex.Match(hint, "<button[^>]*class=\"lf-help\"[\\s\\S]*?</button>");
+        Assert.True(help.Success, "停用提示裡要有 ?");
+        Assert.Contains("停用時排程擷取與回填不執行", help.Value);
+        Assert.DoesNotContain("停用時排程擷取", hint.Replace(help.Value, ""));
+    }
+
+    [Fact]
     public void AI閒置原因backoff有文案_只在仍有待補時顯示並可帶重試時間()
     {
         var js = ReadRunsJs();
-        Assert.Contains("'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑」）'", js);
+        Assert.Contains("'backoff': '上一輪沒有進度，暫停自動重試中（可按「立即補跑 AI」）'", js);
 
         // 待補已是 0 件時沒有東西可以補跑，退避提示不出現（不放進「待補 0 件也顯示」的例外清單）
         var aiBody = ExtractBlock(js, "function applyAiScheduleStatus(");
