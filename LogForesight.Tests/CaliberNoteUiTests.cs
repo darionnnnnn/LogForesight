@@ -22,6 +22,7 @@ public class CaliberNoteUiTests
         var view = View("HandlerDetail.cshtml");
         Assert.Contains("id=\"handler-caliber-note\"", view);
         Assert.Contains("不含「問題靜音中而暫停」的單", view);
+        Assert.Contains("只看靜音暫停的單</label>", view);
     }
 
     [Fact]

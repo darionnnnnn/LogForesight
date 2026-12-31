@@ -61,13 +61,12 @@ const findAll = (node, predicate) => all(node).filter(predicate);
 const cases = {
     // ── 1. 台數口徑 ──────────────────────────────────────────────────────────
     hostCountTextShowsHostsThenMembers() {
-        assert.equal(hostCountText({ activeHosts: 60, totalHosts: 100, counts: { total: 247 } }), '進行中 60 台；歷來 100 台、247 件');
-        // 歷來台數等於進行中：不重複報同一個數字，寫「歷來同」
-        assert.equal(hostCountText({ activeHosts: 60, totalHosts: 60, counts: { total: 247 } }), '進行中 60 台；歷來同、247 件');
-        // 沒有進行中
-        assert.equal(hostCountText({ activeHosts: 0, totalHosts: 3, counts: { total: 5 } }), '進行中 0 台；歷來 3 台、5 件');
-        // 欄位缺漏（舊回應）不出 undefined／NaN
-        assert.equal(hostCountText({}), '進行中 0 台；歷來同、0 件');
+        // 累計台數或件數任一個和進行中台數不同，才補「累計」那一段
+        assert.equal(hostCountText({ activeHosts: 5, totalHosts: 5, counts: { total: 5 } }), '進行中 5 台');
+        assert.equal(hostCountText({ activeHosts: 5, totalHosts: 5, counts: { total: 8 } }), '進行中 5 台；累計 5 台、8 件');
+        assert.equal(hostCountText({ activeHosts: 3, totalHosts: 5, counts: { total: 5 } }), '進行中 3 台；累計 5 台、5 件');
+        assert.equal(hostCountText({ activeHosts: 60, totalHosts: 100, counts: { total: 247 } }), '進行中 60 台；累計 100 台、247 件');
+        assert.equal(hostCountText({}), '進行中 0 台');
     },
 
     // 交辦總覽與我的交辦、交辦單頁都不再自己拼「進行中／總數 台」
@@ -79,12 +78,20 @@ const cases = {
     },
 
     // ── 2. 復發上畫面 ────────────────────────────────────────────────────────
+    escalatedCountSaysStillEscalated() {
+        const { roleText, statusBadge } = elements();
+        const header = new Function('hostCountText', `${extract(detailSource, 'function memberSummaryText(')}\nreturn memberSummaryText;`)(hostCountText);
+        assert.ok(header({ activeHosts: 2, totalHosts: 2, counts: { total: 2, escalated: 2 } }).includes('上報中 2'));
+        const cell = new Function('document', 'hostCountText', 'roleText', 'statusBadge', `${extract(handlerSource, 'function orderHostsHeadline(')}\n${extract(handlerSource, 'function orderHostsCell(')}\nreturn orderHostsCell;`)(document, hostCountText, roleText, statusBadge);
+        assert.ok(cell({ activeHosts: 2, totalHosts: 2, counts: { total: 2, escalated: 2 } }, 'active').textContent.includes('上報中 2'));
+    },
+
     headerShowsRecurrenceOnlyWhenPositive() {
         const make = () => new Function('hostCountText', `${extract(detailSource, 'function memberSummaryText(')}\nreturn memberSummaryText;`)(hostCountText);
         const text = make();
         const base = { activeHosts: 60, totalHosts: 100, counts: { total: 247, active: 60, inProgress: 2, observing: 1 } };
         const withRec = text({ ...base, recurrenceHosts: 12 });
-        assert.ok(withRec.startsWith('進行中 60 台；歷來 100 台、247 件'), withRec);
+        assert.ok(withRec.startsWith('進行中 60 台；累計 100 台、247 件'), withRec);
         assert.ok(withRec.includes('其中 12 台是復發'), withRec);
         assert.ok(withRec.includes('處理中 2') && withRec.includes('觀察 1'), '原本的狀態分項仍在');
         assert.ok(!text({ ...base, recurrenceHosts: 0 }).includes('復發'));
@@ -198,7 +205,7 @@ const cases = {
         const cell = make();
         const row = { activeHosts: 60, totalHosts: 100, todoHosts: 40, recurrenceHosts: 7, counts: { total: 247, inProgress: 3, escalated: 1 } };
         const rec = cell(row, 'active');
-        assert.ok(rec.textContent.includes('進行中 60 台；歷來 100 台、247 件'), rec.textContent);
+        assert.ok(rec.textContent.includes('進行中 60 台；累計 100 台、247 件'), rec.textContent);
         assert.ok(rec.textContent.includes('復發 7'), rec.textContent);
         assert.ok(!cell({ ...row, recurrenceHosts: 0 }, 'active').textContent.includes('復發'));
         assert.ok(!cell({ ...row, recurrenceHosts: undefined }, 'active').textContent.includes('復發'));

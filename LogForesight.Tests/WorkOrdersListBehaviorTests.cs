@@ -24,6 +24,7 @@ public sealed class WorkOrdersListBehaviorTests
     [InlineData("work-orders-list.behavior.mjs", "unreadReplyShowsInUnreplied")]
     [InlineData("work-orders-list.behavior.mjs", "lastAppendedShowsInMembers")]
     [InlineData("work-orders-list.behavior.mjs", "exceptionalStatesStayVisibleWithoutStatusColumn")]
+    [InlineData("work-orders-list.behavior.mjs", "escalatedCountSaysStillEscalated")]
     public void 交辦清單的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

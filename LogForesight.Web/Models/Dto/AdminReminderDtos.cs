@@ -72,7 +72,7 @@ public sealed class AdminReminderDto
 
     public List<AdminReminderInactiveHandlerDto> InactiveHandlers { get; set; } = new();
 
-    /// <summary>未分組主機台數：啟用中、沒有任何主機群組的主機（一般使用者看不到）；判定同主機頁「未分組」（<c>NetiqHostList.Ungrouped</c>）</summary>
+    /// <summary>未分組主機台數：啟用中、沒有任何主機群組的主機（只有管理者與負責人看得到）；判定同主機頁「未分組」（<c>NetiqHostList.Ungrouped</c>）</summary>
     public int UngroupedHostCount { get; set; }
 
     /// <summary>各類（含今天新上報與新增的待辦類別）任一不是 0 就顯示提醒區</summary>

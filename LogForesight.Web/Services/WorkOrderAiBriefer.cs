@@ -168,7 +168,10 @@ public sealed class WorkOrderAiBriefer : IAiQuestionBriefer
         void Add(string label, string value) => basis.Add(new AiBasisItemDto { Label = label, Value = value });
 
         var c = detail.Counts;
-        Add("成員", $"進行中 {detail.ActiveHosts} 台；歷來 {detail.TotalHosts} 台、{c.Total} 件");
+        // 台數口徑與畫面一致（format.js 的 hostCountText）：累計台數或件數和進行中台數不同才補那一段
+        var history = detail.TotalHosts == detail.ActiveHosts && c.Total == detail.ActiveHosts
+            ? "" : $"；累計 {detail.TotalHosts} 台、{c.Total} 件";
+        Add("成員", $"進行中 {detail.ActiveHosts} 台{history}");
         Add("各狀態件數", $"處理中 {c.InProgress}、觀察中 {c.Observing}、未處理 {c.Open}、" +
                       $"無法處理（上報管理者） {c.Escalated}、已結案 {c.Closed}");
         Add("逾期", $"{c.Overdue} 件");

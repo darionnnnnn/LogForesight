@@ -26,7 +26,7 @@ function extractConst(name) {
 const FUNCTIONS = [
     'function gapSectionText(', 'function renderUnassignableSummary(', 'function renderUnseenGroups(', 'function renderGrantControl(',
     'async function grantHostGroup(', 'function renderGapSectionBody(', 'function renderGapSectionRows(', 'function gapColumns(',
-    'function dispatchPreviewText(', 'function dispatchResultNote(', 'function reloadAfterDispatch(', 'async function runDispatch(',
+    'function excludedReasonsHelp(', 'function dispatchPreviewText(', 'function dispatchResultNote(', 'function reloadAfterDispatch(', 'async function runDispatch(',
     'async function loadDismissedCount(', 'function openDismissed(', 'function setupDismissedToggle(',
     'async function loadMutedCount(', 'function updateMutedTabTitle(', 'async function fetchMutedIssues(', 'function loadTab(',
     'function buildGapSection(', 'function gapLandingTarget(', 'function consumeGapLanding(', 'async function landOnGapSection(',
@@ -34,7 +34,7 @@ const FUNCTIONS = [
 ].map(d => extract(source, d)).join('\n')
     // 替身的 loadGaps 只記次數；要驗重查本身的案例用這一份真的
     + '\n' + extract(source, 'async function loadGaps(').replace('loadGaps(', 'reloadGaps(');
-const CONSTS = ['SECTION_META', 'UNASSIGNABLE_HINTS', 'UNASSIGNABLE_HINTS_NO_MAINTAIN', 'UNASSIGNABLE_LABELS', 'EXCLUDED_LABELS'].map(extractConst).join('\n');
+const CONSTS = ['SECTION_META', 'UNASSIGNABLE_HINTS', 'UNASSIGNABLE_HINTS_NO_MAINTAIN', 'UNASSIGNABLE_LABELS', 'EXCLUDED_LABELS', 'EXCLUDED_HINTS'].map(extractConst).join('\n');
 
 const NAMES = [
     'document', 'Node', 'button', 'disclosure', 'roleText', 'linkButton', 'appUrl', 'formatNumber', 'renderTable', 'renderEmpty', 'renderPagination',
@@ -42,7 +42,7 @@ const NAMES = [
     'guardLoad', 'loadActive', 'loadLoadBoard', 'loadMuted', 'gapsContainer', 'gapsFromInput', 'gapsToInput', 'gapsAutoDispatchBtn', 'dismissedCountEl',
     'dismissedBody', 'dismissedToggleSlot', 'dismissedCard', 'dismissedContainer', 'dismissedPagerContainer', 'loadDismissed', 'mutedTabItem',
     'activeListContainer', 'activePagerContainer', 'loadContainer', 'mutedContainer', 'loadedTabs', 'currentUserRef', 'hasCapability', 'formatDate',
-    'urlParamChoice', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem',
+    'urlParamChoice', 'headerWithHelp', 'windowRef', 'historyRef', 'tabsEl', 'tabsRef', 'locationRef', 'showRangeProblem',
     'gapsGuard', 'gapsNoteEl', 'RANGE_BLOCKED', 'fetchSectionPage', 'loadReminders'
 ];
 
@@ -94,6 +94,7 @@ function env({ confirm = true, preview = null, result = null, canAssign = true, 
     const createSeqGuard = () => { let n = 0; return { next: () => ++n, isCurrent: v => v === n }; };
     const hasCapability = (user, cap) => user.capabilities.includes(cap);
     const args = {
+        headerWithHelp: (title, help) => { const s = el('span'); s.textContent = title; s.help = help; return s; },
         document, Node, button, disclosure, roleText, linkButton, appUrl: p => '/lf' + p, formatNumber: n => String(n), renderTable, renderEmpty,
         renderPagination: () => { }, renderLoading: () => { }, renderIssueCell: label => { const d = el('div'); d.textContent = label; return d; },
         confirmAction: async opts => { log.confirms.push(opts); return confirm; }, api, toast: (message, kind) => log.toasts.push({ message, kind }),
@@ -176,6 +177,32 @@ const NO_VIS = gapsData({
 });
 
 const cases = {
+    // 「不會派的原因」欄名帶說明：對照表裡的每一種原因各一行
+    excludedHelpListsEveryReason() {
+        const e = env();
+        const column = e.gapColumns('notDispatched')[1];
+        const header = column.renderHeader();
+        assert.ok(header.textContent.includes('不會派的原因'));
+        const labels = new Function(`${extractConst('EXCLUDED_LABELS')}\nreturn [...new Set(Object.values(EXCLUDED_LABELS))];`)();
+        const lines = header.help.split('\n');
+        assert.equal(lines.length, labels.length);
+        labels.forEach((label, i) => assert.ok(lines[i].startsWith(`${label}：`) && lines[i].length > label.length + 5, lines[i]));
+    },
+    // 派不出去：同一個原因只出現一次，下面只寫下一步
+    unassignableReasonAppearsOnce() {
+        for (const canGrantAccess of [true, false]) {
+            const e = env();
+            const body = document.createElement('div');
+            e.renderUnassignableSummary(state('unassignable', body), gapsData({
+                canGrantAccess,
+                unassignableReasons: [{ reason: 'no_pool', issues: 1, hosts: 1 }, { reason: 'all_paused', issues: 1, hosts: 2 }, { reason: 'no_visibility', issues: 1, hosts: 1 }]
+            }));
+            for (const phrase of ['沒有派工池成員', '全部暫停接單', '派工池成員都看不到這些主機'])
+                assert.equal(text(body).split(phrase).length - 1, 1, `${phrase}：${text(body)}`);
+            assert.ok(text(body).includes('派工池成員全部暫停接單'), text(body));
+            assert.ok(!text(body).includes('派工池裡沒有任何成員'), text(body));
+        }
+    },
     // A4：同一個無人授權的主機群組只在「派不出去」段出現一次（不隨問題重複），三個問題牽涉到它也一樣
     unseenGroupAppearsOnceInUnassignableSection() {
         const e = env();
@@ -185,7 +212,7 @@ const cases = {
         assert.equal(rows.length, 1);
         assert.ok(text(rows[0]).includes('機房A') && text(rows[0]).includes('4 台') && text(rows[0]).includes('3 個問題'));
         // 每個原因一組說明：no_visibility 的說明只出現一次
-        assert.equal(flat(body).filter(n => (n.textContent || '').includes('派工池成員都看不到這些主機。')).length >= 1, true);
+        assert.equal(text(body).split('派工池成員都看不到這些主機').length - 1, 1);
         assert.equal(flat(body).filter(n => n.dataset?.hostGroupId).length, 2, '兩個群組各一列');
     },
 

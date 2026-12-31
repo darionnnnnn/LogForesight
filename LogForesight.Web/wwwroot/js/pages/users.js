@@ -287,7 +287,7 @@ async function confirmBeforeAvailabilityChange(user, action, stillOpen = () => t
     const orders = (Number(summary?.activeWorkOrders) || 0) + paused;
     if (orders <= 0) return 'silent';
     const members = Number(summary?.activeMembers) || 0;
-    const pausedNote = paused > 0 ? `（其中 ${paused} 張暫停中，件數不含暫停單）` : '';
+    const pausedNote = paused > 0 ? `（其中 ${paused} 張靜音暫停，件數不含這些單）` : '';
     const choice = await askWorkOrderChoice({
         title: `${action}前先確認交辦單`,
         message: `${user.account} 名下還有 ${orders} 張進行中的交辦單、${members} 件${pausedNote}。\n` +

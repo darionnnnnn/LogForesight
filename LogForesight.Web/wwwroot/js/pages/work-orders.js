@@ -28,7 +28,8 @@ import {
     loadPageSize,
     savePageSize,
     showTab,
-    createPageSelection
+    createPageSelection,
+    headerWithHelp
 } from '../core/ui.js';
 import { formatDate, formatDateTime, formatNumber, statusBadge, todayLocal, workOrderClosedReasonText, renderIssueCell, hostCountText, workOrderSeverityCell, workOrderFlagBadges } from '../core/format.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
@@ -94,7 +95,7 @@ const mutedContainer = document.getElementById('wo-muted-list');
 const UNASSIGNABLE_LABELS = {
     no_pool: '沒有派工池成員',
     no_visibility: '派工池成員都看不到這些主機',
-    all_paused: '候選人全部暫停接單'
+    all_paused: '派工池成員全部暫停接單'
 };
 
 // 已排除原因對照
@@ -108,6 +109,15 @@ const EXCLUDED_LABELS = {
     gateSeverity: '嚴重度未達',
     gate_dismissed: '不再打擾',
     gateDismissed: '不再打擾'
+};
+
+// 「不會派的原因」欄名說明：每種原因要到哪裡改（原因清單本身取自 EXCLUDED_LABELS）
+const EXCLUDED_HINTS = {
+    muted: '到期自動恢復；要提前解除，到「系統管理 > 問題負責與靜音」。',
+    gate_suppressed: '到「系統管理 > 規則維護」的「告警抑制」頁籤解除。',
+    gate_noise: '到該主機的風險日詳情把問題調回未處理，並清除已知雜訊記憶。',
+    gate_severity: '到「系統管理 > 設定」的「層級與顯示」頁籤，勾選要處理的嚴重度。',
+    gate_dismissed: '到本頁下方的「不再自動派工」清單恢復。'
 };
 
 // URL 篩選參數（依問題／處理人篩選；群組只預選下拉）
@@ -498,7 +508,7 @@ function renderActiveRows(data = lastActiveData) {
             title: '成員',
             className: 'lf-minw-xs',
             render: r => {
-                // 限寬：台數分成進行中／歷來兩行、狀態彙總按項換行，讓整張表少橫捲
+                // 限寬：台數分成進行中／累計兩行、狀態彙總按項換行，讓整張表少橫捲
                 const wrap = document.createElement('div');
                 wrap.className = 'lf-maxw-sm';
                 const counts = r.counts || {};
@@ -513,7 +523,7 @@ function renderActiveRows(data = lastActiveData) {
                 if (counts.inProgress > 0) parts.push(`處理中 ${counts.inProgress}`);
                 if (counts.observing > 0) parts.push(`觀察 ${counts.observing}`);
                 if (counts.open > 0) parts.push(`未處理 ${counts.open}`);
-                if (counts.escalated > 0) parts.push(`上報 ${counts.escalated}`);
+                if (counts.escalated > 0) parts.push(`上報中 ${counts.escalated}`);
                 if (counts.daySyncPending > 0) parts.push(`逐日同步中 ${counts.daySyncPending}`);
                 // 停用主機上的進行中成員不計入左邊的台數（與處理人徽章、負載看板同一口徑）
                 if (counts.activeOnDisabledHosts > 0) parts.push(`主機已停用 ${counts.activeOnDisabledHosts}`);
@@ -534,11 +544,12 @@ function renderActiveRows(data = lastActiveData) {
             }
         },
         {
-            title: '未回覆',
+            title: '回覆',
             className: 'text-end text-nowrap',
             render: r => {
-                if (r.unreadReply) return statusBadge('有新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' });
-                return r.unrepliedDays == null ? '—' : roleText('lf-text-data', `${r.unrepliedDays} 天`);
+                if (r.closedAt) return '—';
+                if (r.unreadReply) return statusBadge('新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' });
+                return roleText('lf-text-data', r.unrepliedDays == null ? '已回覆' : `${r.unrepliedDays} 天未回`);
             }
         },
         {
@@ -669,6 +680,7 @@ function renderLoadBoardTable(data) {
         },
         {
             title: '待處理',
+            renderHeader: () => headerWithHelp('待處理', '進行中件數扣掉觀察期內與上報中的。一台主機的一個問題算一件。', '待處理'),
             className: 'text-end',
             render: r => roleText('lf-text-data', formatNumber(r.todoMembers))
         },
@@ -725,16 +737,16 @@ const GAP_PAGE_SIZE = 50;
 
 /** 派不出去的原因：一組一次說明（要做什麼、去哪裡） */
 const UNASSIGNABLE_HINTS = {
-    no_pool: '派工池裡沒有任何成員。到「系統管理 > 群組與授權」，把使用者群組設為派工池並加入成員。',
-    all_paused: '派工池成員全部暫停接單。請處理人到自己的頁面恢復接單。',
-    no_visibility: '派工池成員都看不到這些主機。把下列主機群組授權給派工池群組，就能派出去。'
+    no_pool: '到「系統管理 > 群組與授權」，把使用者群組設為派工池並加入成員。',
+    all_paused: '請處理人到自己的頁面恢復接單。',
+    no_visibility: '把下列主機群組授權給派工池群組，就能派出去。'
 };
 
 /** 沒有 Maintain 的檢視者（主管、開發維運）進不去「群組與授權」：只說明、請洽系統管理員，不給連結 */
 const UNASSIGNABLE_HINTS_NO_MAINTAIN = {
-    no_pool: '派工池裡沒有任何成員。請洽系統管理員，把使用者群組設為派工池並加入成員。',
+    no_pool: '請洽系統管理員，把使用者群組設為派工池並加入成員。',
     all_paused: UNASSIGNABLE_HINTS.all_paused,
-    no_visibility: '派工池成員都看不到這些主機。請洽系統管理員把這些主機群組授權給派工池群組。'
+    no_visibility: '請洽系統管理員把這些主機群組授權給派工池群組。'
 };
 
 const SECTION_META = {
@@ -1152,6 +1164,15 @@ async function reloadDispatchable(state) {
     renderGapSectionRows(state, data);
 }
 
+/** 一種原因一行：同一原因的兩種代碼寫法只列一次 */
+function excludedReasonsHelp() {
+    const lines = new Map();
+    for (const [code, label] of Object.entries(EXCLUDED_LABELS)) {
+        if (!lines.has(label)) lines.set(label, `${label}：${EXCLUDED_HINTS[code] ?? ''}`);
+    }
+    return [...lines.values()].join('\n');
+}
+
 function gapColumns(sectionName) {
     const issueColumn = {
         title: '問題',
@@ -1215,6 +1236,7 @@ function gapColumns(sectionName) {
         issueColumn,
         {
             title: '不會派的原因',
+            renderHeader: () => headerWithHelp('不會派的原因', excludedReasonsHelp(), '不會派的原因'),
             render: r => {
                 const wrap = document.createElement('div');
                 for (const [code, count] of Object.entries(r.excluded || {})) {
@@ -1527,7 +1549,7 @@ async function restoreDismissedIssue(group) {
 
 // ── 靜音中頁籤 ─────────────────────────────────────────────────────────────
 
-/** 暫停中交辦單張數只逐一查前幾個問題（docs/archive/FEEDBACK-47-PLAN.md 15.3 (1)：問題數通常個位數） */
+/** 靜音暫停的交辦單張數只逐一查前幾個問題（docs/archive/FEEDBACK-47-PLAN.md 15.3 (1)：問題數通常個位數） */
 const MUTED_PAUSED_LOOKUP_LIMIT = 20;
 
 /** 取靜音中的問題（currentMute 不為 null），並同步頁籤標題的數字 */
@@ -1638,7 +1660,7 @@ function renderMutedTable(rows, pausedCounts) {
             render: r => roleText('lf-text-data', r.currentMute.byAccount || '—')
         },
         {
-            title: '暫停中交辦單',
+            title: '靜音暫停的交辦單',
             className: 'text-end',
             render: r => {
                 const n = pausedCounts.get(r);
@@ -1806,7 +1828,7 @@ function renderReminders(data) {
             '看是哪些', rows, recurrence);
     }
     if (ungrouped > 0) {
-        addRow(`未分組主機：${formatNumber(ungrouped)} 台（一般使用者看不到）`, '看未分組主機', appUrl('/admin/hosts') + '?status=ungrouped');
+        addRow(`未分組主機：${formatNumber(ungrouped)} 台（只有管理者與負責人看得到）`, '看未分組主機', appUrl('/admin/hosts') + '?status=ungrouped');
     }
     remindersContainer.appendChild(list);
 }

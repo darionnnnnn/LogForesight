@@ -243,6 +243,23 @@ public class ReportAnalyticsTests : IDisposable
         Assert.Equal(ReportBucketing.Build(D0, PeriodTo).Count, eff.Buckets.Count);
     }
 
+    [Fact]
+    public void 只有誤報日_圖算已處理_再發生不列入_兩段說明各自成立()
+    {
+        var host = AddHost("H1");
+        var issue = Issue("disk", 7);
+        Rec(host, D0, "高", issue);
+        Mark(host, D0, issue, IssueHandlingStatuses.FalsePositive);
+
+        var eff = MakeRig().Effectiveness.Get(D0, D0.AddDays(6));
+
+        Assert.Equal(1, eff.Buckets.Sum(b => b.Resolved));
+        Assert.Equal(0, eff.Recurrence.Recurred + eff.Recurrence.NotRecurred);
+        Assert.Contains("已處理（含不處理、誤報、已知雜訊）", eff.Definitions.Resolution);
+        Assert.Contains("只算修好的；不處理、誤報、已知雜訊不列入", eff.Definitions.Recurrence);
+        Assert.DoesNotContain("已處理", eff.Definitions.Recurrence);
+    }
+
     // ── 未結案三段（K3）────────────────────────────────────────────────────
 
     /// <summary>

@@ -78,7 +78,7 @@ internal static class WorkOrderDigestBuilder
                 body.AppendLine("這些單不需要你再回覆。");
             }
             if (mutePaused.Count > 0)
-                body.AppendLine($"暫停中的單可至站台的「{MailLinks.MyWorkOrdersName}」，勾選「只看暫停的單」查看。");
+                body.AppendLine($"靜音暫停的單可至站台的「{MailLinks.MyWorkOrdersName}」，勾選「只看靜音暫停的單」查看。");
             // 取消通知也連到「我的交辦」：取消後主機已調回未處理，不連到已收回授與的單或主機
             AppendLink(body, MailLinks.Build(siteBaseUrl, MailLinks.MyWorkOrdersPath(recipientUserId)));
         }

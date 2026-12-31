@@ -38,7 +38,7 @@ public sealed class DashboardQuestionBriefer : PageQuestionBriefer
         data.Fact("監控主機數", dto.TotalHosts);
         data.Fact("高風險日", dto.HighRiskDays);
         if (!IsRiskHidden(_settings, RiskLevels.Medium)) data.Fact("中風險日", dto.MediumRiskDays);
-        data.Fact("涵蓋率缺口天數", dto.CoverageGapDays);
+        data.Fact("收到但不完整（主機日）", dto.CoverageGapDays);
         data.Fact("未處理問題", dto.IssueTodo.OpenIssueCount);
         data.Fact("未處理問題影響的主機", dto.IssueTodo.AffectedHostCount);
         data.Fact("逾期的問題", dto.IssueTodo.OverdueIssueCount);

@@ -317,6 +317,23 @@ public class ReportCoverageTests : IDisposable
         Assert.Null(c.DataThrough);
     }
 
+    /// <summary>儀表板的「收到但不完整」取 KPI 的缺口日數，不含整天沒收到的；報表的「沒收到或不完整」兩種都算</summary>
+    [Fact]
+    public void 一天沒收到一天有缺口_缺口日數一_沒收到或不完整二()
+    {
+        var host = AddHost("A");
+        Add(host, D(1));
+        Add(host, D(2), incomplete: true);
+        // 第 3 天沒有紀錄
+        Add(host, D(4));
+        Add(host, D(5));
+
+        var summary = Service().GetSummary(From, To);
+
+        Assert.Equal(1, summary.Kpi.CoverageGapDays);
+        Assert.Equal(2, summary.Coverage.MissingHostDays);
+    }
+
     [Fact]
     public void 既有缺口紀錄兩筆加缺漏一_總數三()
     {

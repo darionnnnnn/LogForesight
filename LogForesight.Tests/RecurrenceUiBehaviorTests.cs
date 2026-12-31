@@ -20,6 +20,7 @@ public sealed class RecurrenceUiBehaviorTests
     [InlineData("hostCountTextShowsHostsThenMembers")]
     [InlineData("hostCountTextIsTheOnlyFormatter")]
     [InlineData("headerShowsRecurrenceOnlyWhenPositive")]
+    [InlineData("escalatedCountSaysStillEscalated")]
     [InlineData("memberStatusCellShowsRecurrenceAndLastReply")]
     [InlineData("memberStatusCellShowsPriorDismissal")]
     [InlineData("headerShowsPriorDismissalOnlyWhenPositive")]

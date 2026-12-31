@@ -256,7 +256,9 @@ public sealed class WorkOrderAiBrieferTests : IDisposable
         var basis = brief.ToAnswer("第一種回答").Basis;
 
         var c = detail.Counts;
-        Assert.Equal($"進行中 {detail.ActiveHosts} 台；歷來 {detail.TotalHosts} 台、{c.Total} 件", Basis(brief, "成員"));
+        Assert.Equal(detail.TotalHosts == detail.ActiveHosts && c.Total == detail.ActiveHosts
+            ? $"進行中 {detail.ActiveHosts} 台"
+            : $"進行中 {detail.ActiveHosts} 台；累計 {detail.TotalHosts} 台、{c.Total} 件", Basis(brief, "成員"));
         Assert.Equal($"處理中 {c.InProgress}、觀察中 {c.Observing}、未處理 {c.Open}、無法處理（上報管理者） {c.Escalated}、已結案 {c.Closed}",
             Basis(brief, "各狀態件數"));
         Assert.Equal($"{c.Overdue} 件", Basis(brief, "逾期"));

@@ -155,10 +155,10 @@ const cases = {
         installDom();
         let table = null;
         const render = new Function('renderTable', 'loadContainer', 'roleText', 'formatNumber', 'formatDate', 'statusBadge',
-            'handlerFilterLink', 'loadBoardActions', 'document',
+            'handlerFilterLink', 'loadBoardActions', 'headerWithHelp', 'document',
             `${extractFunction(listSource, 'function renderLoadBoardTable(')}\nreturn renderLoadBoardTable;`)(
             (_, options) => { table = options; }, {}, (_, text) => text, n => String(n), d => d, () => null,
-            () => null, () => null, document);
+            () => null, () => null, () => null, document);
         render({ rows: [{ userId: 1, todoMembers: 2, observingMembers: 0, activeMembers: 2 },
                         { userId: 2, todoMembers: 1, observingMembers: 3, activeMembers: 5 }] });
         assert.deepEqual(table.rows.map(r => r.userId), [1, 2]);
@@ -410,7 +410,7 @@ Object.assign(cases, {
         assert.equal(e.asked[0], '/api/handlers/5/work-orders/summary');
         const dialog = e.asked[1];
         assert.ok(dialog.message.includes('4 張') && dialog.message.includes('12 件'), '張數含暫停單');
-        assert.ok(dialog.message.includes('1 張暫停中'));
+        assert.ok(dialog.message.includes('1 張靜音暫停'));
         assert.ok(dialog.title.includes('停用'));
     },
 

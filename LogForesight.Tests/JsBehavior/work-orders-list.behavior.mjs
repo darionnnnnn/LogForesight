@@ -164,9 +164,15 @@ const cases = {
         assert.equal(renderRows(baseRow({ dueDate: null, counts: { overdue: 1 } })).cell('期限'), '—逾期 1');
     },
     unreadReplyShowsInUnreplied() {
-        assert.equal(renderRows(baseRow({ unreadReply: true })).cell('未回覆'), '有新回覆');
-        assert.equal(renderRows(baseRow({ unrepliedDays: 4 })).cell('未回覆'), '4 天');
-        assert.equal(renderRows(baseRow()).cell('未回覆'), '—');
+        assert.equal(renderRows(baseRow({ unreadReply: true })).cell('回覆'), '新回覆');
+        assert.equal(renderRows(baseRow({ unrepliedDays: 3 })).cell('回覆'), '3 天未回');
+        assert.equal(renderRows(baseRow()).cell('回覆'), '已回覆');
+        const closed = renderRows(baseRow({ closedAt: '2026-12-20T10:00:00' }), { status: 'closed' });
+        assert.equal(closed.cell('回覆'), '—');
+    },
+    escalatedCountSaysStillEscalated() {
+        const members = renderRows(baseRow({ counts: { escalated: 2 } })).cell('成員');
+        assert.equal(members, '3 台上報中 2');
     },
     lastAppendedShowsInMembers() {
         const members = renderRows(baseRow({ counts: { open: 1 }, lastAppendedAt: '2026-12-20T09:30:00' })).cell('成員');

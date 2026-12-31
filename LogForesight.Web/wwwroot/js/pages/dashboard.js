@@ -8,7 +8,7 @@
 
 import { api, getAiAvailable, getCurrentUser, getDisplaySettings, hasCapability } from '../core/api.js';
 import { appUrl, recordsUrl } from '../core/paths.js';
-import { renderTable, renderLoading, renderEmpty, icon, kpiStrip, guardLoad, helpIcon } from '../core/ui.js';
+import { renderTable, renderLoading, renderEmpty, icon, kpiStrip, guardLoad, helpIcon, headerWithHelp } from '../core/ui.js';
 import { roleText } from '../core/elements.js';
 import { revealFirstRow } from '../core/reveal.js';
 import { categoryName, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell } from '../core/format.js';
@@ -363,7 +363,7 @@ function renderKpi(data, user, displaySettings, myBadge) {
         },
         {
             group: 'risk',
-            label: '涵蓋率缺口天數',
+            label: '收到但不完整（主機日）',
             value: data.coverageGapDays,
             variant: data.coverageGapDays > 0 ? 'warning' : 'secondary',
             title: '資料不完整或 Security log 未讀取的日子；整天沒收到的不算在內',
@@ -664,10 +664,13 @@ function renderTopIssues(data) {
         // 均攤時 2K 下欄與欄之間空 150～250px
         columns: [
             { title: '問題', className: 'lf-minw-lg', render: i => issueNameCell(i) },
-            { title: '分數', className: 'text-end lf-col-nowrap', render: i => issuePriorityScoreCell(i) },
+            {
+                title: '分數', className: 'text-end lf-col-nowrap', render: i => issuePriorityScoreCell(i),
+                renderHeader: () => headerWithHelp('分數', '嚴重度、影響率、異常擴散、新穎度、未處理比例、主機分級六項相乘，越高越優先。滑鼠移到分數上看各項加權。', '分數')
+            },
             { title: '嚴重度', className: 'lf-col-nowrap', render: i => severityCell(i.maxSeverity, i.elevatesDayRisk) },
             { title: '主機數', className: 'text-end lf-col-nowrap', render: i => issueHostCell(i) },
-            { title: '未處理', className: 'text-end lf-col-nowrap', render: i => issueOpenCell(i) },
+            { title: '未處理台數', className: 'text-end lf-col-nowrap', render: i => issueOpenCell(i) },
             { title: '首見', className: 'lf-col-nowrap', render: i => issueFirstSeenCell(i) },
             { title: '出現密度', className: 'text-end lf-col-nowrap', render: i => issueDensityCell(i, { layout: 'row' }) },
             { title: '變化', className: 'text-end lf-col-nowrap', render: i => issueChangeCell(i) },
@@ -928,7 +931,7 @@ function renderGroupRisk(data, user) {
             { title: '主機數', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.hostCount) },
             { title: '高風險日', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.highRiskDays) },
             { title: '中風險日', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.mediumRiskDays) },
-            { title: '未處理', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.unhandledCount) }
+            { title: '未處理問題', className: 'text-end lf-col-nowrap', render: g => formatNumber(g.unhandledCount) }
         ],
         rows: data.groupRisk,
         rowHref: g => recordsUrl({ groupIds: g.groupId, riskLevels: '高,中', from: data.from, to: data.to }),

@@ -2,7 +2,7 @@
  * 報表「處理成效」視角（docs/WEB-SPEC.md §9.6）：處理有沒有跟上、處理完還會不會再來。
  *
  * 三塊內容，資料來自 GET api/reports/effectiveness（延後載入，切到這個視角才打）：
- *   1. 各時段的處理狀態：直向堆疊條（已結案／處理中／未處理），一根一桶；點「未處理」段下鑽問題查詢；
+ *   1. 各時段的處理狀態：直向堆疊條（已處理／處理中／未處理），一根一桶；點「未處理」段下鑽問題查詢；
  *   2. 未結案帳齡：依比例分段的細條＋數字，五段由新到舊色階加深；
  *   3. 結案後再發生：一個大數字（N / M 組、x%）＋觀察中組數＋前 10 名表格。
  * 三個指標標題旁各有說明圖示，文字用後端的 definitions（主管會被問「這個數字怎麼算的」）。
@@ -18,7 +18,7 @@ import { bucketMode, bucketLabel } from './reports-common.js';
 
 /** 處理狀態的三個層級：資料欄位、畫面名稱、下鑽用的處理狀態值（與問題查詢的 statuses 同值域） */
 export const STATUS_SERIES = [
-    { key: 'resolved', label: '已結案', statuses: 'resolved' },
+    { key: 'resolved', label: '已處理', statuses: 'resolved' },
     { key: 'inProgress', label: '處理中', statuses: 'in_progress' },
     { key: 'open', label: '未處理', statuses: 'open' }
 ];
@@ -66,7 +66,7 @@ export function unresolvedBreakdownLines(unresolved, unresolvedTotal) {
 export function recurrenceSummary(recurrence) {
     const evaluated = recurrence.recurred + recurrence.notRecurred;
     if (recurrence.rate === null || recurrence.rate === undefined || evaluated === 0) {
-        return { empty: true, text: '期間內沒有可評估的已處理問題', percent: null };
+        return { empty: true, text: '期間內沒有修好的問題可以評估', percent: null };
     }
     const percent = Math.round(recurrence.rate * 100);
     return { empty: false, text: `${recurrence.recurred} / ${evaluated} 組`, percent: `（${percent}%）` };
@@ -137,7 +137,7 @@ export function createEffectivenessView(deps) {
         charts.attachToolbar(toolbar, {
             canvasWrapper: wrapper,
             title: '各時段的處理狀態',
-            tableColumns: ['時段', '已結案', '處理中', '未處理', '合計'],
+            tableColumns: ['時段', '已處理', '處理中', '未處理', '合計'],
             tableRows: buckets.map((b, i) => [labels[i], b.resolved, b.inProgress, b.open, b.total])
         });
     }
@@ -190,7 +190,7 @@ export function createEffectivenessView(deps) {
                         return link;
                     }
                 },
-                { key: 'hostCount', title: '已處理主機', className: 'lf-col-nowrap', render: item => formatNumber(item.hostCount) },
+                { key: 'hostCount', title: '修好的主機', className: 'lf-col-nowrap', render: item => formatNumber(item.hostCount) },
                 { key: 'recurredCount', title: '再發生', className: 'lf-col-nowrap', render: item => formatNumber(item.recurredCount) }
             ]
         });

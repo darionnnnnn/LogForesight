@@ -553,7 +553,7 @@ public class WorkOrderDigestTests : IDisposable
         // 靜音暫停：另寫去哪裡看暫停的單（勾選框文字與處理人頁一致）
         var (_, paused) = WorkOrderDigestBuilder.Build(new[] { (Item(WorkOrderOutboxKinds.MutePaused, 402), (WorkOrderDigestOrder?)Order(402)) });
         Assert.Contains("這些單不需要你再回覆。", paused);
-        Assert.Contains("勾選「只看暫停的單」查看", paused);
+        Assert.Contains("勾選「只看靜音暫停的單」查看", paused);
     }
 
     [Fact]

@@ -26,11 +26,23 @@ function columns() {
     const stubs = {
         document, renderTable: (_el, o) => { options = o; }, renderStatsPendingNote() { }, renderConcludedNote() { },
         issueNameCell() { }, issuePriorityScoreCell() { }, severityCell() { }, issueOpenCell() { }, issueChangeCell() { },
+        headerWithHelp: (title, help) => { const s = document.createElement('span'); s.textContent = title; s.help = help; return s; },
         issueDensityCell: format.issueDensityCell, formatNumber: String, recordsUrl() { }, EMPTY_SCOPE_HINT: '',
         issueBaselineBadge: format.issueBaselineBadge, issueBaselineText: format.issueBaselineText
     };
     const run = new Function(...Object.keys(stubs), `${names.map(extract).join('\n')}\nreturn renderTopIssues;`)(...Object.values(stubs));
     run({ topIssues: [] });
+    return options.columns;
+}
+
+function groupRiskColumns() {
+    let options;
+    const stubs = {
+        document, renderTable: (_el, o) => { options = o; }, hasCapability: () => true,
+        roleText() { }, formatNumber: String, recordsUrl() { }
+    };
+    const run = new Function(...Object.keys(stubs), `${extract('renderGroupRisk')}\nreturn renderGroupRisk;`)(...Object.values(stubs));
+    run({ groupRisk: [] }, {});
     return options.columns;
 }
 
@@ -43,7 +55,16 @@ const issue = (over = {}) => ({
 const cases = {
     columnsFitNarrowScreens() {
         assert.deepEqual(columns().map(c => c.title),
-            ['問題', '分數', '嚴重度', '主機數', '未處理', '首見', '出現密度', '變化', '總次數']);
+            ['問題', '分數', '嚴重度', '主機數', '未處理台數', '首見', '出現密度', '變化', '總次數']);
+    },
+    groupRiskCountsIssues() {
+        const titles = groupRiskColumns().map(c => c.title);
+        assert.ok(titles.includes('未處理問題') && !titles.includes('未處理'), titles.join('、'));
+    },
+    scoreColumnHasHelp() {
+        const header = columns().find(c => c.title === '分數').renderHeader();
+        assert.match(header.textContent, /分數/);
+        assert.match(header.help, /嚴重度.*影響率.*異常擴散.*新穎度.*未處理比例.*主機分級/);
     },
     hostCellShowsBaseline() {
         const node = cell('主機數', issue());

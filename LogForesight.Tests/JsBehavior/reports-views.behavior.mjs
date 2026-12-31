@@ -389,7 +389,7 @@ const cases = {
         const { view, rec } = makeEffectiveness();
         view.render(effectivenessData());
         const spec = rec.bar[0];
-        assert.deepEqual(spec.data.datasets.map(d => d.label), ['已結案', '處理中', '未處理']);
+        assert.deepEqual(spec.data.datasets.map(d => d.label), ['已處理', '處理中', '未處理']);
         assert.deepEqual(spec.data.datasets.map(d => d.backgroundColor), ['c-ok', 'c-prog', 'c-open'], '色用既有處理狀態色盤');
         assert.deepEqual(spec.data.datasets[2].data, [3, 3]);
         assert.deepEqual(spec.data.labels, ['11/01', '11/02'], '日桶寫 MM/DD');
@@ -403,7 +403,7 @@ const cases = {
         assert.equal(url.searchParams.get('to'), '2026-11-02');
         assert.equal(new URL(spec.drillTo({ index: 0, datasetIndex: 0 }), 'http://x').searchParams.get('statuses'), 'resolved');
         assert.equal(new URL(spec.drillTo({ index: 0, datasetIndex: 1 }), 'http://x').searchParams.get('statuses'), 'in_progress');
-        assert.deepEqual(rec.toolbar[0].tableColumns, ['時段', '已結案', '處理中', '未處理', '合計'], '保留表格切換');
+        assert.deepEqual(rec.toolbar[0].tableColumns, ['時段', '已處理', '處理中', '未處理', '合計'], '保留表格切換');
     },
     處理成效_桶標籤_日週月() {
         assert.equal(common.bucketMode([{ days: 1 }, { days: 1 }]), 'day');
@@ -454,11 +454,11 @@ const cases = {
         data.recurrence = { recurred: 0, notRecurred: 0, observing: 4, rate: null, topRecurring: [] };
         view.render(data);
         const text = byId('eff-recur-body').textContent;
-        assert(text.includes('期間內沒有可評估的已處理問題'), text);
+        assert(text.includes('期間內沒有修好的問題可以評估'), text);
         assert(!text.includes('0%'), `不得出現 0%：${text}`);
         assert(text.includes('另有 4 組仍在觀察期'), '觀察中的組數仍要寫出來');
         assert(text.includes('期間內沒有再發生的問題'), '沒有前 10 名時寫一句，不畫空表');
-        assert.deepEqual(recurrenceSummary(data.recurrence), { empty: true, text: '期間內沒有可評估的已處理問題', percent: null });
+        assert.deepEqual(recurrenceSummary(data.recurrence), { empty: true, text: '期間內沒有修好的問題可以評估', percent: null });
     },
     處理成效_再發生率大數字與前10名表格() {
         const { view, byId } = makeEffectiveness();
@@ -469,7 +469,7 @@ const cases = {
         assert(text.includes('（30%）'), text);
         assert(text.includes('另有 2 組仍在觀察期'));
         const headers = collect(body, n => n.tagName === 'TH').map(n => n.textContent);
-        assert.deepEqual(headers, ['問題', '已處理主機', '再發生']);
+        assert.deepEqual(headers, ['問題', '修好的主機', '再發生']);
         const link = collect(body, n => n.tagName === 'A')[0];
         const url = new URL(link.href, 'http://x');
         assert.equal(url.searchParams.get('view'), 'issue');

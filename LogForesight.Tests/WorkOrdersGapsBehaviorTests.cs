@@ -51,6 +51,8 @@ public sealed class WorkOrdersGapsBehaviorTests
     [InlineData("work-orders-gaps.behavior.mjs", "reminderClickRespectsNewTabModifiers")]
     [InlineData("work-orders-gaps.behavior.mjs", "emptyDispatchableWithOthersShowsOneLine")]
     [InlineData("work-orders-gaps.behavior.mjs", "noPoolOffersGroupsLinkOnlyWithMaintain")]
+    [InlineData("work-orders-gaps.behavior.mjs", "excludedHelpListsEveryReason")]
+    [InlineData("work-orders-gaps.behavior.mjs", "unassignableReasonAppearsOnce")]
     public void 待派頁的production行為(string scriptName, string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

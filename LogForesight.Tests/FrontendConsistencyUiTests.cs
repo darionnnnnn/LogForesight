@@ -597,7 +597,8 @@ public class FrontendConsistencyUiTests
         var orders = ReadJs("pages", "work-orders.js");
         Assert.Contains("unreadOnly", orders);
         Assert.Contains("lf:badges", orders);
-        Assert.Contains("有新回覆", orders);
+        Assert.Contains("新回覆", orders);
+        Assert.Contains("title: '靜音暫停的交辦單'", orders);
     }
 
     [Fact]

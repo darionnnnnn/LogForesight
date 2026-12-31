@@ -420,15 +420,15 @@ export function formatNumber(value) {
 /**
  * 交辦單的台數口徑（交辦單頁單頭、我的交辦清單列、交辦總覽清單列共用這一支）：
  * 「台」是不重複主機數，「件」是成員（主機×問題）數——同一台主機結案後再發生會是新的一件，所以件數會大於台數。
- * 歷來台數等於進行中台數時寫「歷來同」，不重複報同一個數字。
+ * 累計台數與件數都等於進行中台數時只寫進行中，任一個不同才補「累計」那一段。
  * @param {{activeHosts?: number, totalHosts?: number, counts?: {total?: number}}} row 單頭或清單列
  */
 export function hostCountText(row) {
     const active = row?.activeHosts ?? 0;
     const total = row?.totalHosts ?? active;
     const members = row?.counts?.total ?? 0;
-    const history = total === active ? '歷來同' : `歷來 ${total} 台`;
-    return `進行中 ${active} 台；${history}、${members} 件`;
+    const current = `進行中 ${active} 台`;
+    return total === active && members === active ? current : `${current}；累計 ${total} 台、${members} 件`;
 }
 
 /** 回覆對象的台數與件數：「台」是不重複主機、「件」是一台主機的一個問題；兩者相同時只寫台 */

@@ -298,7 +298,7 @@ function continuationStopNote(detail) {
 }
 
 /**
- * 頁首「成員」事實的文字：台數口徑（進行中台數、歷來台數與件數，見 hostCountText）、狀態分項（件數）、
+ * 頁首「成員」事實的文字：台數口徑（進行中台數、累計台數與件數，見 hostCountText）、狀態分項（件數）、
  * 有復發主機時補「其中 N 台是復發」。
  */
 function memberSummaryText(detail) {
@@ -307,7 +307,7 @@ function memberSummaryText(detail) {
     if (counts.inProgress > 0) memberParts.push(`處理中 ${counts.inProgress}`);
     if (counts.observing > 0) memberParts.push(`觀察 ${counts.observing}`);
     if (counts.open > 0) memberParts.push(`未處理 ${counts.open}`);
-    if (counts.escalated > 0) memberParts.push(`上報 ${counts.escalated}`);
+    if (counts.escalated > 0) memberParts.push(`上報中 ${counts.escalated}`);
     if (counts.daySyncPending > 0) memberParts.push(`逐日同步中 ${counts.daySyncPending} 件`);
     const recurrence = detail.recurrenceHosts > 0 ? `；其中 ${detail.recurrenceHosts} 台是復發` : '';
     const prior = detail.priorDismissalHosts > 0 ? `；其中 ${detail.priorDismissalHosts} 台先前判定不處理、已滿 30 天仍在發生` : '';
