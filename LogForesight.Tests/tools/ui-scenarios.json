@@ -17487,5 +17487,614 @@
         "evalAssert": "const t=document.querySelector('#help-chapter-title').textContent;const h=[...document.querySelectorAll('#help-chapter-content h2,#help-chapter-content h3,#help-chapter-content h4')].find(x=>x.textContent.trim()==='看懂執行結果');const top=h?Math.round(h.getBoundingClientRect().top):null;return h&&top>=0&&top<200&&document.activeElement===h&&decodeURIComponent(location.hash).includes('/')?null:'章名＝'+t+'；小節距畫面上緣＝'+top+'；焦點＝'+document.activeElement.tagName+'；網址＝'+decodeURIComponent(location.hash);"
       }
     ]
+  },
+  {
+    "name": "問題查詢-主機欄沒選就點近7天會先確認主機",
+    "role": "ui-admin",
+    "path": "/records?view=detail",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#filter-host-search"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "return (async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const r=await fetch('/api/hosts?query=');const j=await r.json();const items=(j.data??j).items??[];const h=items[0]?.hostName;if(!h)return '取不到主機名稱';const sent=[];const f=window.fetch;window.fetch=(i,o)=>{sent.push(typeof i==='string'?i:i.url);return f(i,o);};const el=document.querySelector('#filter-host-search');el.focus();el.value=h;el.dispatchEvent(new Event('input',{bubbles:true}));await wait(900);document.querySelector('[data-range=\"7\"]').click();await wait(1500);const q=sent.filter(u=>u.includes('/api/records?'));if(!q.length)return '沒有送出清單查詢：'+sent.join(' , ');return q.some(u=>u.includes('hostIds='))&&el.value===''?null:'打了 '+h+' 再點近 7 天，送出的查詢沒有主機條件，欄位仍是「'+el.value+'」：'+q[q.length-1];})();"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-主機欄對不上時換視角不送查詢",
+    "role": "ui-admin",
+    "path": "/records?view=detail",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#filter-host-search"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "return (async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const el=document.querySelector('#filter-host-search');el.value='zzz-沒有這台';el.dispatchEvent(new Event('input',{bubbles:true}));await wait(600);const sent=[];const f=window.fetch;window.fetch=(i,o)=>{sent.push(typeof i==='string'?i:i.url);return f(i,o);};document.querySelector('[data-view=\"hosts\"],[data-view=\"host\"]').click();await wait(1500);const q=sent.filter(u=>/api\\/records/.test(u));return q.length?'打了不存在的主機再換視角，仍送出查詢：'+q[0]:null;})();"
+      }
+    ]
+  },
+  {
+    "name": "PRTG維護-快照讀取失敗寫無法確認",
+    "role": "ui-admin",
+    "path": "/admin/prtg",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-setup-steps"
+      },
+      {
+        "patchApi": {
+          "/api/admin/settings": {
+            "prtgEnabled": true
+          }
+        }
+      },
+      {
+        "faultApi": {
+          "fail": {
+            "/prtg-mirror": 500
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 3000
+      },
+      {
+        "evalAssert": "const li=[...document.querySelectorAll('#prtg-setup-steps li')].map(x=>x.textContent.trim());const m=li.find(x=>x.includes('數值快照'));return m&&m.includes('無法確認')?null:'鏡像回 500 時：'+m+'；總結＝'+document.querySelector('#prtg-setup-summary').textContent.trim();"
+      }
+    ],
+    "allowStatus": [
+      500
+    ]
+  },
+  {
+    "name": "PRTG維護-沒啟用時快照寫待確認",
+    "role": "ui-admin",
+    "path": "/admin/prtg",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#prtg-setup-steps"
+      },
+      {
+        "patchApi": {
+          "/api/admin/settings": {
+            "prtgEnabled": false
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 3000
+      },
+      {
+        "evalAssert": "const li=[...document.querySelectorAll('#prtg-setup-steps li')].map(x=>x.textContent.trim());const m=li.find(x=>x.includes('數值快照'));const e=li.find(x=>x.includes('PRTG 擷取'));return m&&m.includes('待確認')?null:'未啟用時：'+m+'；'+e;"
+      }
+    ]
+  },
+  {
+    "name": "主機詳情-PRTG對應讀取失敗不寫沒有對應",
+    "role": "ui-admin",
+    "path": "/hosts/12",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#host-detail, main"
+      },
+      {
+        "faultApi": {
+          "fail": {
+            "/api/host-detail/12/prtg": 500
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 3000
+      },
+      {
+        "evalAssert": "const t=document.body.textContent;return t.includes('目前沒有對應到 PRTG')?'讀取失敗卻寫「目前沒有對應到 PRTG device」':null;"
+      }
+    ],
+    "allowStatus": [
+      500
+    ],
+    "allowStuck": true
+  },
+  {
+    "name": "儀表板-未處理欄名都寫清楚單位",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "main table"
+      },
+      {
+        "wait": 2000
+      },
+      {
+        "evalAssert": "const h=[...document.querySelectorAll('main th')].filter(x=>x.textContent.trim()==='未處理').map(x=>x.closest('section,.lf-card')?.querySelector('h2')?.textContent.trim());return h.length?'只叫「未處理」的欄：'+h.join('、'):null;"
+      }
+    ]
+  },
+  {
+    "name": "交辦總覽-負載看板口徑說明只有一行",
+    "role": "ui-admin",
+    "path": "/work-orders",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "[data-tab=\"load\"]"
+      },
+      {
+        "evalAssert": "return (async()=>{document.querySelector('[data-tab=\"load\"]').click();const n=document.querySelector('#wo-load-caliber-note');for(let i=0;i<60&&!n.getClientRects().length;i++)await new Promise(r=>setTimeout(r,100));if(!n.getClientRects().length)return '看不到口徑說明';const lines=new Set([...(()=>{const r=document.createRange();r.selectNodeContents(n);return r.getClientRects();})()].map(r=>Math.round(r.top))).size;return lines===1?null:'口徑說明有 '+lines+' 行';})();"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-明細-結案進度帶標籤",
+    "role": "ui-admin",
+    "path": "/records?view=detail",
+    "widths": [
+      375,
+      768,
+      1280,
+      1920,
+      2560
+    ],
+    "steps": [
+      {
+        "waitFor": "main table tbody tr"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "evalAssert": "const cells=[...document.querySelectorAll('main table tbody tr:not(.lf-row-detail) .lf-text-meta')].map(e=>e.textContent.trim());const bare=cells.filter(t=>/^\\d+\\/\\d+$/.test(t));if(bare.length)return '只寫數字：'+bare[0];return cells.some(t=>/^結案 \\d+\\/\\d+$/.test(t))?null:'前提不成立：沒有一列有結案進度';"
+      }
+    ]
+  },
+  {
+    "name": "風險日詳情-高中風險直接看得到判定依據",
+    "role": "ui-admin",
+    "path": "fixture:record.all-kinds",
+    "widths": [
+      375,
+      768,
+      1280,
+      1920,
+      2560
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-briefing__detail"
+      },
+      {
+        "evalAssert": "const n=[...document.querySelectorAll('main .lf-text-meta')].find(e=>e.textContent.startsWith('判定依據：'));if(!n||!n.getClientRects().length)return '看不到判定依據';if(n.scrollWidth>n.clientWidth+1)return '判定依據被截斷';return null;"
+      }
+    ]
+  },
+  {
+    "name": "主機-未回報直接寫天數",
+    "role": "ui-admin",
+    "path": "/admin/hosts?status=silent",
+    "widths": [
+      375,
+      768,
+      1280,
+      1920,
+      2560
+    ],
+    "steps": [
+      {
+        "waitFor": "#hosts-table tbody tr, main tbody tr"
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "const rows=[...document.querySelectorAll('main tbody tr')].filter(r=>r.getClientRects().length);if(!rows.length)return '前提不成立：沒有未回報的主機';const hit=[...document.querySelectorAll('main tbody *')].filter(e=>/^\\d+ 天未回報$/.test(e.textContent.trim())&&e.getClientRects().length);return hit.length?null:'看不到「N 天未回報」：'+rows[0].textContent.trim().slice(0,120);"
+      }
+    ]
+  },
+  {
+    "name": "互動-主機明細-說明",
+    "role": "ui-admin",
+    "path": "/runs",
+    "widths": [
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": "#runs-tabs"
+      },
+      {
+        "patchApi": {
+          "api/runs/day/": {
+            "items": [
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": "讀不到 Security 記錄檔，登入與權限類事件沒有分析",
+                "runId": 1,
+                "daysAnalyzed": 4,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "SITE-HOST01",
+                "status": "warning",
+                "prtgWorkflowState": "not-required",
+                "prtgReadinessState": "not-required",
+                "aiWorkflowState": "disabled",
+                "isLocal": true,
+                "aiDegradedAttempts": 0,
+                "aiState": "not-needed"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "pending",
+                "workflowComplete": true,
+                "workflowOutcome": "pending",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV01",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "waiting",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "pending"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "smtp-accepted",
+                "workflowComplete": true,
+                "workflowOutcome": "partial",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV02",
+                "status": "success",
+                "prtgWorkflowState": "degraded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "succeeded",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "done"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": "partial",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV03",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 3,
+                "aiState": "abandoned"
+              },
+              {
+                "decisionVersion": null,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "smtp-accepted",
+                "workflowComplete": true,
+                "workflowOutcome": null,
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV04",
+                "status": "failed",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "succeeded",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": null
+              },
+              {
+                "decisionVersion": null,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": null,
+                "legacy": false,
+                "statusNote": "空資料，約 03:10 複查",
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV05",
+                "status": "recheck",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": null
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "smtp-accepted",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV06",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "none"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "very-long-host-name-for-truncation-check.branch-office.example.local",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "not-needed"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "smtp-accepted",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV08",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "succeeded",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "done"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV09",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "not-needed"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "smtp-accepted",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV10",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "succeeded",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "done"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV11",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "not-needed"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "smtp-accepted",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV12",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "succeeded",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "done"
+              },
+              {
+                "decisionVersion": 1,
+                "parentWorkflowState": "succeeded",
+                "caseWorkflowState": "succeeded",
+                "mailWorkflowState": "none",
+                "workflowComplete": true,
+                "workflowOutcome": "complete",
+                "legacy": false,
+                "statusNote": null,
+                "runId": null,
+                "daysAnalyzed": 0,
+                "warnCount": 0,
+                "errorCount": 0,
+                "aiFailures": 0,
+                "runCount": 0,
+                "hostName": "APP-SRV13",
+                "status": "success",
+                "prtgWorkflowState": "succeeded",
+                "prtgReadinessState": "ready",
+                "aiWorkflowState": "disabled",
+                "isLocal": false,
+                "aiDegradedAttempts": 0,
+                "aiState": "not-needed"
+              }
+            ],
+            "page": 1,
+            "pageSize": 20,
+            "total": 14
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "wait": 1200
+      },
+      {
+        "evalAssert": "return (async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const row=document.querySelector('#run-summary tbody tr.lf-row-expandable');if(!row)return '前提不成立：沒有列';if(row.getAttribute('aria-expanded')!=='true')row.click();for(let i=0;i<50&&!row.nextElementSibling?.querySelector('table');i++)await wait(100);const helps=[...(row.nextElementSibling?.querySelectorAll('thead .lf-help')??[])].filter(e=>e.getClientRects().length&&/狀態|處理進度/.test(e.closest('th').textContent));if(helps.length!==2)return '「狀態」「處理進度」欄名旁的 ? 應有 2 個，實際 '+helps.length;for(const h of helps){h.focus();await wait(400);const p=document.querySelector('.popover .popover-body');if(!p)return h.getAttribute('aria-label')+'：鍵盤移到沒有出現說明';const cs=getComputedStyle(p);const lines=Math.round((p.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom))/parseFloat(cs.lineHeight));if(lines>3)return h.getAttribute('aria-label')+'：說明有 '+lines+' 行';h.blur();await wait(300);}return null;})();"
+      }
+    ]
   }
 ]
