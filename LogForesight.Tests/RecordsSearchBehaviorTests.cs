@@ -80,6 +80,9 @@ public class RecordsSearchBehaviorTests
     [InlineData("主機欄_已選的不算不只一台")]
     [InlineData("主機欄_打的字等於已選的那台時不改加別台")]
     [InlineData("主機欄_結果被截斷時扣掉已選剩一台也不自動加入")]
+    [InlineData("主機欄_結果被截斷而列出的全都已選時不照常查詢")]
+    [InlineData("主機欄_離開欄位後才到的清單不打開")]
+    [InlineData("找資料帶入條件時收起主機建議清單")]
     public void 查詢頁search行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

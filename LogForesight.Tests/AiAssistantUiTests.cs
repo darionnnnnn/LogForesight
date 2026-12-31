@@ -147,6 +147,7 @@ public class AiAssistantBehaviorTests
     [InlineData("experimentalOnlyWhenRegistered")]
     [InlineData("blockedPageExplainsAndSwitches")]
     [InlineData("blockedPageKeepsConversation")]
+    [InlineData("blockedPageStillResendsEarlierQuestions")]
     [InlineData("closingKeepsChosenTab")]
     [InlineData("redrawKeepsReadingPlace")]
     [InlineData("changingConditionsKeepsReadingPlace")]

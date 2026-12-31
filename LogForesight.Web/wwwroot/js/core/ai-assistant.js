@@ -118,7 +118,8 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     const pageQuery = () => (page.getQuery?.() ?? '').replace(/^\?/, '');
     const blocked = () => page.getBlocked?.() ?? null;
-    const refused = askMode => askMode === 'page' && !!blocked();   // 提問與重送共用
+    // 提問與重送共用。擋下說明講的是目前條件：先前條件與別頁的題目重送時帶自己的條件，不受影響
+    const refused = key => key === pageKey && !!blocked();
     const earlierThreads = () => state.threads.filter(t => earlierKeys.has(t.key) && t.key !== pageKey);
 
     function availableModes() {
@@ -265,7 +266,7 @@ function createShell(store, pageCode, capabilities, canFind) {
     function ask(content, askMode = activeMode()) {
         syncPage();
         const key = threadKey(askMode);
-        if (!content || state.pending || !key || refused(askMode)) return false;
+        if (!content || state.pending || !key || refused(key)) return false;
         const existing = store.get(key);
         if (askMode !== 'find' && turnsOf(existing) >= MAX_TURNS) {
             if (askMode !== activeMode()) setMode(askMode);   // 要清的是那一串，先切過去才不會清錯
@@ -307,7 +308,7 @@ function createShell(store, pageCode, capabilities, canFind) {
 
     function resend(thread, message) {
         if (state.pending) return;
-        if (refused(thread.mode)) { refresh(); return; }   // 畫面還沒重畫：換成擋下說明
+        if (refused(thread.key)) { refresh(); return; }   // 畫面還沒重畫：換成擋下說明
         thread.messages = thread.messages.filter(m => m !== message);
         if (ui.input.value.trim() === message.content) setInput('');
         submit(thread, message.content);
@@ -571,7 +572,7 @@ function createShell(store, pageCode, capabilities, canFind) {
                 const node = renderMessage(message, {
                     fresh: message === fresh,
                     // 不能問時只停用提問列的「重送」；回答列的「改用問操作」不受頁面條件限制
-                    locked: !!state.pending || (message.role === 'user' && refused(source.mode)),
+                    locked: !!state.pending || (message.role === 'user' && refused(source.key)),
                     resend: m => resend(source, m),
                     askManual: source.mode === 'manual' ? null : question => ask(question, 'manual'),
                     renderExtra: m => findNodes(m, source, onNavigate),

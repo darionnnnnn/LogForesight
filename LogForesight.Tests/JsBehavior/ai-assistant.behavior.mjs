@@ -305,6 +305,39 @@ const cases = {
         assert.equal(server.questions.length, sent + 1);
     },
 
+    // 重送帶的是當初那一頁、那組條件：擋下說明講的是目前條件，管不到它們
+    async blockedPageStillResendsEarlierQuestions() {
+        const first = await openPage({ script: 'dashboard', register: recordsPage({ value: 'days=7' }) });
+        first.open();
+        await first.ask('哪一台最嚴重');   // 還沒送到伺服器就下鑽到問題查詢
+        const query = { value: 'view=issue' };
+        let blocked = false;
+        const page = await openPage({
+            register: recordsPage(query, { getBlocked: () => (blocked ? { message: '明細不能問。' } : null) })
+        });
+        await advance(1500);
+        page.tab('問這頁');
+        (await page.ask('有幾筆')).reject('壞了');
+        await tick();
+        query.value = 'view=detail';
+        blocked = true;
+        page.handle.refresh();
+        assert(textOf(page.messages).includes('明細不能問。'), '先決條件：目前條件被擋下');
+        const resends = () => buttonsOf(page.messages).filter(b => textOf(b) === '重送');
+        assert.equal(resends().length, 2, '先決條件：先前兩題都看得到');
+        assert.deepEqual(resends().map(b => b.disabled), [false, false]);
+        for (const expected of [['dashboard', 'days=7'], ['records', 'view=issue']]) {
+            const sent = server.questions.length;
+            resends()[expected[0] === 'dashboard' ? 0 : 1].click();
+            await tick();
+            assert.equal(server.questions.length, sent + 1);
+            const { body } = server.questions.at(-1);
+            assert.deepEqual([body.page, body.query], expected);
+            server.questions.at(-1).reject('壞了');
+            await tick();
+        }
+    },
+
     async closingKeepsChosenTab() {
         const page = await openPage({ register: recordsPage() });
         page.open();

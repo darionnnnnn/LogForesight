@@ -501,6 +501,8 @@ async function openPage(search = '?view=detail', { hostsById = [] } = {}) {
             bubble(true);
         },
         clickOutside() { document.activeElement = null; bubble(false); },
+        /** 用鍵盤離開主機欄：只有 blur，沒有 click */
+        leaveHostField() { document.activeElement = null; input.dispatch('blur'); },
         bubbleOutside() { bubble(false); },
         range(from, to) { get('filter-from').value = from; get('filter-to').value = to; },
         submit() { get('filter-form').listeners.submit[0]({ preventDefault() { } }); },
@@ -854,6 +856,28 @@ const hostCases = {
         await debounce();
         assert.equal(p.hostRequests.length, sent + 1, '已有焦點時點一下也要重開');
     },
+    async 主機欄_離開欄位後才到的清單不打開() {
+        const p = await submitTyped('web', found(host(7, 'WEB01'), host(8, 'WEB02')));
+        p.clickOutside();
+        const sent = p.hostRequests.length;
+        p.input.focus();
+        p.leaveHostField();            // 防抖還沒到期就用 Tab 離開
+        await debounce();
+        assert.equal(p.hostRequests.length, sent, '人已經離開，不必再查');
+        p.input.focus();
+        await debounce();
+        assert.equal(p.hostRequests.length, sent + 1, '先決條件：查詢已送出');
+        p.leaveHostField();            // 查詢途中離開
+        await p.answer(found(host(7, 'WEB01'), host(8, 'WEB02')));
+        assert.deepEqual(p.suggested(), [], '清單會蓋住焦點所在的欄位');
+        assert.equal(p.suggestions().classList.contains('show'), false);
+        // 清單開著時按下清單項目，焦點會先離開主機欄：清單要留著才點得到
+        p.input.focus();
+        await debounce();
+        await p.answer(found(host(7, 'WEB01'), host(8, 'WEB02')));
+        p.leaveHostField();
+        assert.deepEqual(p.suggested(), ['WEB01', 'WEB02']);
+    },
     async 主機欄_不到兩個字時點它不查() {
         const p = await openPage();
         p.input.value = ' w ';
@@ -1003,6 +1027,26 @@ const hostCases = {
         await p.answer({ items: [host(7, 'WEB01'), host(8, 'WEB02')], total: 30, truncated: true });
         assertBlockedAfterResult(p, AMBIGUOUS);
         assert.deepEqual(p.suggested(), ['WEB02']);
+    },
+    async 主機欄_結果被截斷而列出的全都已選時不照常查詢() {
+        const p = await submitTyped('WEB01', found(host(7, 'WEB01')));
+        p.type('web');
+        p.submit();
+        await p.answer({ items: [host(7, 'WEB01')], total: 30, truncated: true });
+        assertBlockedAfterResult(p, AMBIGUOUS);
+        assert.equal(p.input.value, 'web', '沒列出的主機還沒選到，打的字不能清掉');
+    },
+    async 找資料帶入條件時收起主機建議清單() {
+        const p = await submitTyped('web', found(host(7, 'WEB01'), host(8, 'WEB02')), '?view=detail');
+        assert.deepEqual(p.suggested(), ['WEB01', 'WEB02'], '先決條件：清單開著');
+        await p.page.applyQuery('riskLevels=高&from=2026-12-01&to=2026-12-07');
+        assert.equal(p.input.value, '');
+        assert.deepEqual(p.suggested(), [], '舊字的清單會把主機加進剛帶入的條件');
+        p.type('web');                 // 等回覆時打字，防抖還沒到期就帶入
+        const sent = p.hostRequests.length;
+        await p.page.applyQuery('riskLevels=中&from=2026-12-01&to=2026-12-07');
+        await debounce();
+        assert.equal(p.hostRequests.length, sent);
     },
     async 主機欄_空白時不多送請求() {
         const p = await openPage();

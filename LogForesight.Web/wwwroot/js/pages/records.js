@@ -306,6 +306,8 @@ function setupHostAutocomplete() {
     // 回到欄位時清單要在（紅字叫人從清單選）；紅字不清掉
     input.addEventListener('focus', scheduleSuggestions);
     input.addEventListener('click', scheduleSuggestions);
+    // 人已經離開就不再打開清單（會蓋住後面的欄位）；已打開的留著，按清單項目時焦點會先離開主機欄
+    input.addEventListener('blur', cancelHostSuggestions);
 
     document.addEventListener('click', event => {
         if (!event.target.closest('#filter-host-search, #filter-host-suggestions')) hideHostSuggestions();
@@ -369,9 +371,14 @@ function showHostSuggestions(result) {
     suggestions.classList.add('show');
 }
 
-function hideHostSuggestions() {
+/** 取消還沒顯示的建議清單：等待中的查詢不送，已送出的回應丟掉 */
+function cancelHostSuggestions() {
     clearTimeout(hostSuggestTimer);
     hostSuggestGuard.next();
+}
+
+function hideHostSuggestions() {
+    cancelHostSuggestions();
     const suggestions = document.getElementById('filter-host-suggestions');
     suggestions.replaceChildren();
     suggestions.classList.remove('show');
@@ -525,6 +532,7 @@ async function applyQuery(query) {
     const hostInput = document.getElementById('filter-host-search');
     hostInput.value = '';
     clearFieldError(hostInput);   // 程式改值不會觸發輸入事件
+    hideHostSuggestions();
     applyUrlToForm();
     setChips('filter-group-chips', 'group', [...activeGroupIds]);
     refreshMoreFilters({ expand: true });

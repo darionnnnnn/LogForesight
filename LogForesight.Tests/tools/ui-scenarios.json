@@ -18206,6 +18206,8 @@
     "path": "/",
     "widths": [
       375,
+      992,
+      1100,
       1200,
       1280,
       {
@@ -18272,7 +18274,7 @@
         "wait": 600
       },
       {
-        "evalAssert": "const rows=[...document.querySelectorAll('#dashboard-hosts tbody tr')];\nif(rows.length!==4)return '主機列數 '+rows.length+'，預期 4';\nconst bad=[];\nrows.forEach((tr,i)=>{\n  const td=tr.lastElementChild,c=td.getBoundingClientRect(),cs=getComputedStyle(td),who='第 '+(i+1)+' 列';\n  if(c.width<112)bad.push(who+'最新狀況格寬 '+Math.round(c.width)+'px');\n  const badge=td.querySelector('.lf-badge');\n  if(!!badge!==(i<3))bad.push(who+'徽章有無不符');\n  if(!badge)return;\n  const b=badge.getBoundingClientRect();\n  if(b.left<c.left-0.5||b.right>c.right+0.5||badge.scrollWidth>badge.clientWidth+1)bad.push(who+'徽章「'+badge.textContent+'」被裁：寬 '+Math.round(b.width)+' / 格 '+Math.round(c.width));\n  if(!getComputedStyle(badge).display.endsWith('flex'))bad.push(who+'徽章版面是 '+getComputedStyle(badge).display+'，色點會被拉長');\n  const range=document.createRange();range.selectNodeContents(badge.nextSibling);\n  const t=range.getBoundingClientRect();\n  const seen=Math.min(t.right,c.right-parseFloat(cs.paddingRight))-Math.max(t.left,c.left+parseFloat(cs.paddingLeft));\n  if(seen<60)bad.push(who+'標題可見寬 '+Math.round(seen)+'px');\n  if(t.top<b.bottom-1)bad.push(who+'標題沒有排在徽章下一行');\n});\nconst wrap=document.querySelector('#dashboard-hosts table').parentElement;\nif(innerWidth>=1200&&parseFloat(getComputedStyle(document.documentElement).fontSize)<=16&&wrap.scrollWidth>wrap.clientWidth+1)bad.push('半寬面板要左右捲：'+wrap.scrollWidth+' / '+wrap.clientWidth);\nreturn bad.length?bad.join('；'):null;"
+        "evalAssert": "const rows=[...document.querySelectorAll('#dashboard-hosts tbody tr')];\nif(rows.length!==4)return '主機列數 '+rows.length+'，預期 4';\nconst bad=[];\nlet box=rows[0];\nwhile(box&&!/auto|scroll/.test(getComputedStyle(box).overflowX))box=box.parentElement;\nif(innerWidth>=992&&getComputedStyle(document.documentElement).fontSize==='16px'&&box.scrollWidth>box.clientWidth+1)bad.push('要左右捲才看得到：表格 '+box.scrollWidth+' / 卡片 '+box.clientWidth);\nrows.forEach((tr,i)=>{\n  const td=tr.lastElementChild,c=td.getBoundingClientRect(),cs=getComputedStyle(td),who='第 '+(i+1)+' 列';\n  if(c.width<112)bad.push(who+'最新狀況格寬 '+Math.round(c.width)+'px');\n  const badge=td.querySelector('.lf-badge');\n  if(!!badge!==(i<3))bad.push(who+'徽章有無不符');\n  if(!badge)return;\n  const b=badge.getBoundingClientRect();\n  if(b.left<c.left-0.5||b.right>c.right+0.5||badge.scrollWidth>badge.clientWidth+1)bad.push(who+'徽章「'+badge.textContent+'」被裁：寬 '+Math.round(b.width)+' / 格 '+Math.round(c.width));\n  if(!getComputedStyle(badge).display.endsWith('flex'))bad.push(who+'徽章版面是 '+getComputedStyle(badge).display+'，色點會被拉長');\n  const range=document.createRange();range.selectNodeContents(badge.nextSibling);\n  const t=range.getBoundingClientRect();\n  const seen=Math.min(t.right,c.right-parseFloat(cs.paddingRight))-Math.max(t.left,c.left+parseFloat(cs.paddingLeft));\n  if(seen<60)bad.push(who+'標題可見寬 '+Math.round(seen)+'px');\n  if(t.top<b.bottom-1)bad.push(who+'標題沒有排在徽章下一行');\n});\nconst wrap=document.querySelector('#dashboard-hosts table').parentElement;\nif(innerWidth>=1200&&parseFloat(getComputedStyle(document.documentElement).fontSize)<=16&&wrap.scrollWidth>wrap.clientWidth+1)bad.push('半寬面板要左右捲：'+wrap.scrollWidth+' / '+wrap.clientWidth);\nreturn bad.length?bad.join('；'):null;"
       }
     ]
   },
