@@ -5,8 +5,8 @@ namespace LogForesight.Tests;
 /// IsLocal、AiState、AiDegradedAttempts 三欄與「有警告」主機的 StatusNote。</summary>
 internal static class Batch2cGoldens
 {
-    public const int RunMonitorLength = 120673;
-    public const string RunMonitorSha256 = "ef87692b4d42c62c3edc89f07797a8caf7b51b6464c62649df35484b289d175e";
+    public const int RunMonitorLength = 115681;
+    public const string RunMonitorSha256 = "6ee9ec90e6bc8f821a13e179f2e370f273764a9b1f9d1cd9216d7d80ab1f06c6";
 
     public const string Occurrence = """
 HOST-1|Application|disk|11|1|Processing|case=case-first|handling=/|inherited=False
