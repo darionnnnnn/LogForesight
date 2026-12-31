@@ -18,6 +18,9 @@ public class RecordDetailScopeBehaviorTests
     [InlineData("countsEqualRows")]
     [InlineData("allEqualsPendingWhenNothingElse")]
     [InlineData("allSortsUnresolvedFirst")]
+    [InlineData("mutedOpenIssuesOnlyInAll")]
+    [InlineData("mutedOnlyDayPointsToAll")]
+    [InlineData("mutedIssueHandledByOthersStaysLocked")]
     [InlineData("noCollapsedRestSection")]
     public void 顯示範圍(string caseName)
     {

@@ -9,7 +9,7 @@ namespace LogForesight.Core.Service;
 /// <list type="bullet">
 /// <item>名稱走 <see cref="LogIssueSignature.SourceEventLabel"/>（它的 Windows 格式出自 <see cref="IssueNames.For"/>，Linux 規則與 PRTG 感測器各有顯示規則），
 /// 不在這裡另拼「來源＋事件編號」；白話說明取規則表的已知問題說明，沒有才寫「今日出現 N 次」。</item>
-/// <item>最重＝重大旗標優先、再依嚴重度、再依次數；已被抑制的問題不參與（全部被抑制時才使用）。</item>
+/// <item>最重＝重大旗標優先、再依嚴重度、再依次數，同分依名稱與白話說明決勝；已被抑制的問題不參與（全部被抑制時才使用）。</item>
 /// <item>當日沒有任何問題：寫「今日未偵測到需要處理的問題」。</item>
 /// <item>寫入端（<see cref="LogAnalysisService"/> 的統計模式紀錄）與讀取端（舊紀錄、資料庫聚合）用同一個函式；
 /// 讀取端對要換掉的存檔標題（<see cref="NeedsReplacement"/>）現場補，不必搬資料。</item>
@@ -115,6 +115,9 @@ public static class NoAiSummary
             .OrderByDescending(i => i.ElevatesDayRisk)
             .ThenByDescending(i => i.SeverityRank)
             .ThenByDescending(i => i.Count)
+            // 同分時各出口傳入的子列順序不一定相同，以名稱、白話說明決勝，標題才會一致
+            .ThenBy(i => i.Name, StringComparer.Ordinal)
+            .ThenBy(i => i.KnownIssue, StringComparer.Ordinal)
             .First();
 
         var name = worst.Name;

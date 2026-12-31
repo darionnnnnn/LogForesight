@@ -898,7 +898,7 @@
     align-items: center;
     gap: var(--lf-space-2);
     width: 100%;
-    max-height: 14rem;
+    max-height: 16rem;   /* 放得下最長的摘要「逾期・處理中 結案 15/20」 */
     padding: var(--lf-space-3) var(--lf-space-1);
     writing-mode: vertical-rl;
     text-align: start;

@@ -102,9 +102,11 @@ let aiAvailable = false;
  *   others     他人處理中：進行中案件的處理人是別人
  *   done       已完成：結案四態＋「預設不處理」＋「已知雜訊（自動）」
  *
- * 三個選項是這四個桶的組合，字面與內容一致、計數＝切過去實際列出的列數：
- *   待處理              pending＋mine（不含他人處理中、不含已完成）
- *   全部（含已完成）     四個桶全列；未處理與處理中排在每個分節的最前面，已完成排在後面，不收合
+ * 顯示範圍另把靜音中且未完成的問題歸到 muted 桶（scopeBucket）。
+ *
+ * 三個選項是這些桶的組合，字面與內容一致、計數＝切過去實際列出的列數：
+ *   待處理              pending＋mine（不含他人處理中、靜音中、已完成）
+ *   全部（含已完成）     全部的桶；未處理與處理中排在每個分節的最前面，已完成排在後面，不收合
  *   只看已完成          done
  * **預設不顯示他人處理中**（只有「全部」看得到）——同一個問題同時有兩個人在動，
  * 後標的會蓋掉先標的，那是這個功能要防的事（後端另有一道拒絕，見 IssueHandlingCommandService）。
@@ -112,7 +114,7 @@ let aiAvailable = false;
  */
 const SCOPE_OPTIONS = [
     { value: 'pending', label: '待處理', buckets: ['pending', 'mine'] },
-    { value: 'all', label: '全部（含已完成）', buckets: ['pending', 'mine', 'others', 'done'] },
+    { value: 'all', label: '全部（含已完成）', buckets: ['pending', 'mine', 'others', 'muted', 'done'] },
     { value: 'done-only', label: '只看已完成', buckets: ['done'] }
 ];
 
@@ -142,13 +144,19 @@ function isHandledByOthers(issue) {
     return issueBucket(issue) === 'others';
 }
 
+/** 顯示範圍用的桶：靜音中且還沒完成的只在「全部」；能不能勾選仍看 issueBucket */
+function scopeBucket(issue) {
+    const bucket = issueBucket(issue);
+    return issue.isMuted && bucket !== 'done' ? 'muted' : bucket;
+}
+
 function currentScopeOption() {
     return SCOPE_OPTIONS.find(o => o.value === currentScope) ?? SCOPE_OPTIONS[0];
 }
 
 /** 通過顯示範圍篩選（與嚴重度篩選是 AND 關係，兩者都在 visibleTopIssues 套用） */
 function inCurrentScope(issue) {
-    return currentScopeOption().buckets.includes(issueBucket(issue));
+    return currentScopeOption().buckets.includes(scopeBucket(issue));
 }
 
 /** 詢問 AI 的「指定問題」只列目前篩選後看得到的問題 */
@@ -1357,7 +1365,7 @@ function countIssues(issues, { severity = null, scoped = true, scopeValue = null
     return issues.filter(i => {
         if (!allowed.has(i.severity)) return false;
         if (severity !== null ? i.severity !== severity : !activeSeverities.has(i.severity)) return false;
-        if (buckets) return buckets.includes(issueBucket(i));
+        if (buckets) return buckets.includes(scopeBucket(i));
         return !scoped || inCurrentScope(i);
     }).length;
 }
@@ -1394,8 +1402,8 @@ function renderScopeFilter(detail) {
     // 只算嚴重度篩選後的問題：下拉顯示的數字要與切過去之後真正看得到的列數一致
     const allowed = allowedSeverities();
     const bySeverity = detail.topIssues.filter(i => allowed.has(i.severity) && activeSeverities.has(i.severity));
-    const counts = { pending: 0, mine: 0, others: 0, done: 0 };
-    for (const issue of bySeverity) counts[issueBucket(issue)]++;
+    const counts = { pending: 0, mine: 0, others: 0, muted: 0, done: 0 };
+    for (const issue of bySeverity) counts[scopeBucket(issue)]++;
 
     select.replaceChildren();
     for (const option of SCOPE_OPTIONS) {
@@ -1407,7 +1415,7 @@ function renderScopeFilter(detail) {
         select.appendChild(el);
     }
 
-    // 沒有任何他人處理中或已完成的問題時，「待處理」與「全部」看到的東西完全一樣——
+    // 沒有任何他人處理中、靜音中或已完成的問題時，「待處理」與「全部」看到的東西完全一樣——
     // 下拉仍保留（選項數固定比較好預期），但預設值不需要使用者操心
     select.onchange = () => changeScope(select.value);
 }

@@ -127,10 +127,11 @@ export function derivedStatusLabel(handling) {
     return handling.totalIssues > 0 ? `${text}（${handling.closedIssues}/${handling.totalIssues} 已結案）` : text;
 }
 
-/** 同上的短寫法（直式側軌放得下）：「未處理 0/17」；完整寫法留給提示文字與展開後的卡片 */
+/** 同上的短寫法（直式側軌用），寫法同問題查詢清單：「處理中 結案 5/11」，全部結案只寫狀態；完整寫法留給提示文字與展開後的卡片 */
 export function derivedStatusShortLabel(handling) {
     const text = handling.derivedStatusText ?? handling.statusText;
-    return handling.totalIssues > 0 ? `${text} ${handling.closedIssues}/${handling.totalIssues}` : text;
+    return handling.totalIssues > 0 && handling.closedIssues < handling.totalIssues
+        ? `${text} 結案 ${handling.closedIssues}/${handling.totalIssues}` : text;
 }
 
 /**
