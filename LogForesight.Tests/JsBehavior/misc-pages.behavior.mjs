@@ -7,6 +7,7 @@
  */
 
 import { motionSource } from './load-elements.mjs';
+import { installDom } from './mini-dom.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,6 +43,37 @@ function build(page, declarations, prelude, returns, args = {}) {
     const body = declarations.map((d) => extractFunction(source, d)).join('\n');
     const factory = new Function(...names, `${motionSource()}\n${prelude}\n${body}\nreturn ${returns};`);
     return factory(...names.map((n) => args[n]));
+}
+
+/** 說明書的網址解析與切章：production 原文；章節內文以標題元素代替 */
+function makeHelpHash() {
+    installDom();
+    const content = document.createElement('div');
+    const state = { url: '', shown: null, headings: [] };
+    const render = chapter => {
+        state.shown = chapter.id;
+        state.headings = chapter.sections.map(name => Object.assign(document.createElement('h3'), { textContent: name }));
+        content.replaceChildren(...state.headings);
+    };
+    const chapters = [{ id: 'overview', title: '總覽', sections: [] }, { id: 'scheduler', title: '排程作業', sections: ['看懂「AI 分析」卡', '常見狀況'] }];
+    const inst = build('help-manual.js',
+        ['function parseHash(', 'function openHash(', 'function selectChapter(', 'function focusSection('], `
+            let currentId = null;
+            const chapterById = new Map(chapters.map(c => [c.id, c]));
+            const history = { replaceState: (a, b, url) => { state.url = url; } };
+            const renderChapterContent = render;
+            const renderRelated = () => {};
+            const document = {
+                querySelectorAll: () => [],
+                getElementById: id => id === 'help-chapter-content' ? content : { set textContent(v) {} }
+            };
+        `, '{ openHash }', { chapters, state, render, content });
+    return {
+        open: (hash, options) => inst.openHash(hash, options),
+        shown: () => state.shown,
+        url: () => state.url,
+        heading: name => state.headings.find(h => h.textContent === name)
+    };
 }
 
 /** 稽核頁動作篩選的純函式：分組常數與三支函式的 production 原文 */
@@ -1094,6 +1126,40 @@ const cases = {
         assert.equal(scrolls.n, 0, '首次載入不得捲動');
         inst.selectChapter('a');
         assert.equal(scrolls.n, 1, '點擊／hashchange 切章要捲到內文');
+    },
+
+    說明書網址帶小節_百分比編碼也找得到並捲到標題() {
+        const help = makeHelpHash();
+        help.open(`#scheduler/${encodeURIComponent('看懂「AI 分析」卡')}`, { initial: true });
+        assert.equal(help.shown(), 'scheduler');
+        const heading = help.heading('看懂「AI 分析」卡');
+        assert.ok(heading.scrolledWith, '首次載入帶小節要捲到標題');
+        assert.equal(heading.focused, true);
+        assert.equal(heading.getAttribute('tabindex'), '-1');
+        assert.equal(help.url(), '#scheduler/看懂「AI 分析」卡');
+        // 同一章換到另一節
+        help.open(`#scheduler/${encodeURIComponent('常見狀況')}`);
+        assert.equal(help.heading('常見狀況').focused, true);
+    },
+    說明書小節名打錯停在章首() {
+        const help = makeHelpHash();
+        for (const hash of ['#scheduler/%E4%B8%8D%E5%AD%98%E5%9C%A8', '#scheduler/%E4%B8', '#scheduler']) {
+            help.open(hash, { initial: true });
+            assert.equal(help.shown(), 'scheduler', hash);
+            assert.equal(help.url(), '#scheduler', hash);
+            assert.ok(!help.heading('常見狀況').focused, hash);
+        }
+    },
+    說明書章名打錯開第一章() {
+        const help = makeHelpHash();
+        for (const hash of ['#nope/%E5%B8%B8%E8%A6%8B%E7%8B%80%E6%B3%81', '#%E4%B8', '']) {
+            help.open(hash, { initial: true });
+            assert.equal(help.shown(), 'overview', hash);
+        }
+        // 換網址時認不得的章不動
+        help.open('#scheduler');
+        help.open('#nope');
+        assert.equal(help.shown(), 'scheduler');
     },
 
     // ---- health：郵件貢獻帳本健康提示 ----

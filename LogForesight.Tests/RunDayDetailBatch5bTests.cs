@@ -12,8 +12,8 @@ using Xunit.Abstractions;
 namespace LogForesight.Tests;
 
 /// <summary>
-/// 第 78 輪批次 5b（5-8）：執行總表展開某日、以「整體工作流」排序時批次讀取工作流。
-/// 對帳：批次讀取（整體工作流排序）與逐台單筆讀取（其他排序只讀當頁）要得到逐欄相同的列。
+/// 第 78 輪批次 5b（5-8）：執行總表展開某日、以「處理進度」排序時批次讀取工作流。
+/// 對帳：批次讀取（處理進度排序）與逐台單筆讀取（其他排序只讀當頁）要得到逐欄相同的列。
 /// </summary>
 public sealed class RunDayDetailBatch5bTests : IDisposable
 {
@@ -110,7 +110,7 @@ public sealed class RunDayDetailBatch5bTests : IDisposable
             if (status == null) Assert.Equal(30, result.Total);
         }
 
-        // 整體工作流：升冪依「沒有紀錄(-1)＜有問題(0)＜還沒做完(1)＜做完(2)」非遞減，降冪恰為升冪反轉，兩頁接續
+        // 處理進度：升冪依「沒有紀錄(-1)＜有問題(0)＜還沒做完(1)＜做完(2)」非遞減，降冪恰為升冪反轉，兩頁接續
         int Key(RunDayHostStatusDto d) => d.WorkflowOutcome switch { "failed" or "partial" => 0, "pending" => 1, "complete" => 2, _ => -1 };
         var asc = service.GetDayDetailPage(DataDate, 1, 200, "workflowComplete", "asc").Items;
         var desc = service.GetDayDetailPage(DataDate, 1, 200, "workflowComplete", "desc").Items;
@@ -127,7 +127,7 @@ public sealed class RunDayDetailBatch5bTests : IDisposable
     }
 
     [Fact]
-    public void A6_整體工作流排序_工作流讀取往返數不隨主機數成長()
+    public void A6_處理進度排序_工作流讀取往返數不隨主機數成長()
     {
         long Measure(Action action)
         {
@@ -200,7 +200,7 @@ public sealed class RunDayDetailBatch5bTests : IDisposable
         var batch = Assert.Throws<InvalidDataException>(() => _store.GetMany(hosts.Select(h => (h.HostId, DataDate))));
         Assert.Equal(single.Message, batch.Message);
 
-        // 執行總表：整體工作流排序（批次）與該主機在當頁的其他排序（單筆）都因同一份超限內容失敗
+        // 執行總表：處理進度排序（批次）與該主機在當頁的其他排序（單筆）都因同一份超限內容失敗
         var service = Service();
         Assert.Throws<InvalidDataException>(() => service.GetDayDetailPage(DataDate, 1, 50, "workflowComplete", "asc"));
         Assert.Throws<InvalidDataException>(() => service.GetDayDetailPage(DataDate, 1, 50, "hostName", "asc"));

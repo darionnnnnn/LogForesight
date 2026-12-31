@@ -211,6 +211,40 @@ const HANDLING_STATUS = {
 export const AI_DEGRADED_MAX_ATTEMPTS = 3;
 
 /**
+ * AI 狀態代碼（後端 HostDayAiStatus）→ 短詞、徽章字、徽章說明。全站唯一一張表。
+ * attempts 是回覆格式異常的次數。
+ */
+const AI_STATE_TEXT = {
+    retry: attempts => ({
+        short: `待補（第 ${attempts} 次格式異常）`,
+        badge: `AI 待補（第 ${attempts} 次格式異常）`,
+        hint: `AI 回覆的格式不合格，目前顯示的是規則判定的結論；系統會在下一次 AI 排程自動再試，連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次不合格就會放棄。`
+    }),
+    pending: () => ({
+        short: '待補',
+        badge: 'AI 待補',
+        hint: '統計已完成，AI 摘要還沒產生。一直沒有補上時，請管理員看「排程作業」的 AI 卡'
+    }),
+    abandoned: () => ({
+        short: `已放棄（連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次格式異常）`,
+        badge: 'AI 已放棄（格式異常）',
+        hint: `AI 連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次回覆格式不合格，已不再自動補跑；規則判定的結論與處置建議照常可用。想再試一次，可到排程作業頁選「重新分析」類的執行模式。`
+    }),
+    done: () => ({ short: '完成', badge: 'AI 摘要', hint: null }),
+    'not-needed': () => ({ short: '不需要（當天低風險，不送 AI）', badge: '低風險，不需 AI', hint: '當天低風險，直接用規則判斷' }),
+    none: () => ({
+        short: '沒有摘要（分析當時沒有設定 AI，或詳細資料已清除）',
+        badge: '沒有 AI 摘要',
+        hint: '分析當時沒有設定 AI（統計模式），或詳細資料已清除'
+    })
+};
+
+/** 不認得的代碼回 null，由呼叫端決定怎麼寫 */
+export function aiStateText(code, attempts = 0) {
+    return Object.hasOwn(AI_STATE_TEXT, code) ? AI_STATE_TEXT[code](Number(attempts) || 0) : null;
+}
+
+/**
  * 泛用淡色徽章工廠（§8.2「顏色＋文字」）——各頁面自訂狀態徽章（啟用/停用/IP衝突…）
  * 統一走這裡，不手寫 Bootstrap 的實心徽章類別（DESIGN-SYSTEM §8.8，守門測試禁止）。variant 對應樣式表的 lf-badge--*：
  * success | danger | warning | info | primary | neutral | dark。

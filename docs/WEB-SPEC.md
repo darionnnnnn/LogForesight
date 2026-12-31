@@ -3219,6 +3219,9 @@ Touch 之後再用主機頁批次分組。兩千台情境主力是 NetIQ 掃描�
     不得只在 manifest 與 manifest 互相比對而放過舊名稱。`issue-owners` 的 manifest 標題是
     「問題負責與靜音」，須與 I5 導覽與頁面標題一致。
   - 網址 hash＝章節 id 時直接開該章（`/help/manual#alert-tools` 是規則頁與設定頁決策表的「完整說明」出口）。
+    `#章節/小節` 指到小節（`##` 標題文字）：捲到該標題並把焦點移過去（含首次載入），網址保留小節；
+    章節與小節各自 `decodeURIComponent`，小節找不到停在章首，章節找不到開第一章。
+    前端帶小節的連結要有對應標題（`RunsProgressGuardTests`）。
 - 精靈入口的 Hidden 過濾在 `HelpController` 層做（`GetManual(hideSetupWizard)`，讀
   `SetupWizardStateStore.Hidden`）——章節快取本身維持與狀態無關。
 - **頁面版面**：左側章節目錄（`list-group`，每項含圖示）＋右側內容（單一 `GET /api/help/manual`
@@ -3455,7 +3458,7 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   與 `/admin/prtg`、`/admin/netiq`、設定頁「頁籤置頂 → 平行卡片」同一套骨架。
   排程設定自成一個頁籤，與即時狀態卡分離。
   - **`#runs-tabs` 與四個 `[data-panel]` 必須是同層手足**（`bindTabs` 用 `tabsEl.parentElement`
-    找面板）；天數與圖例工具列插在中間不影響，切到「排程設定」時由 `runs.js` 整組隱藏。
+    找面板）；天數工具列插在中間不影響，切到「排程設定」時由 `runs.js` 整組隱藏。
   - **三卡等高**由 grid `align-items: stretch` 達成，**不寫死 `min-height`**——寫死的話內容一改就要回頭調數字。
     按鈕列 `.lf-run-actions` 跟在內容後面、不貼卡底（動作靠近它作用的資訊）：空白留在卡片最下方，不夾在內容與按鈕之間。
   - **鍵值列**（`.lf-kv`）標籤固定寬、值緊跟其後靠左（DESIGN-SYSTEM §8.4a）；PRTG 卡「結構同步」的值分「時間（來源）」「已對應／未對應主機」兩段，窄卡片換行時整段換。
@@ -3753,19 +3756,22 @@ API：`GET api/admin/calibration/status`、`GET api/admin/calibration/export`
   過程累積的警告（涵蓋範圍不完整、頻道疑慮等）執行完成後彙整成一則里程碑，取前 2 則＋
   「…（完整清單見執行詳情）」，不必到單次執行詳情逐條翻找。
 - **四頁籤**：執行總表／
-  異常彙總／執行紀錄／排程設定，沿用設定頁既有的 `nav-tabs`＋`bindTabs` 模式；天數篩選與圖例移到頁籤列
+  異常彙總／執行紀錄／排程設定，沿用設定頁既有的 `nav-tabs`＋`bindTabs` 模式；天數篩選移到頁籤列
   下方（切到排程設定時整組隱藏），前三個報表頁籤共用同一次 API 抓回的資料（`load()` 一次 `Promise.all` 三支端點），切頁籤只是
   切換面板可見度，不重打 API。頁籤 `<ul>` 與面板必須是同一層手足元素（比照 `#settings-tabs`）：
   `bindTabs` 用 `tabsEl.parentElement` 找 `[data-panel]`，頁籤若被包進日期篩選的 flex 容器就找不到面板。
   - **執行總表**（**每個資料日一列彙總**：成功/**已回補**/有警告/失敗/**已停止**/異常中斷/執行中/
-    未執行計數、空資料待複查計數＋失敗主機清單）＋單日主機明細（**點列就地展開**該資料日逐主機狀態，§2——懶載入 `onRowExpand`，`GET api/runs/day/{資料日}?page=&pageSize=&sort=&dir=&status=`，排序、狀態篩選與分頁在後端（`RunMonitorService.GetDayDetailPage`；排序鍵 hostName／status／workflowComplete／daysAnalyzed／errorCount，沒跑過的值排最前、降冪為整體反轉；`status` 只列該狀態、總數跟著篩選，展開區上方的「狀態」下拉選單帶入，換狀態回到第 1 頁），工作流各腿狀態只讀當頁主機，以「整體工作流」排序時才讀全部；該日的風險與 AI 欄位一頁一次查詢。AI 步驟以 `aiState` 換算後（`HostDayAiStatus.ToLeg`，不寫回資料庫）再判定是否做完與是否需注意，查不到分析紀錄時由工作流反推。任一步有問題（分析、PRTG、案件失敗或部分失敗，AI 已放棄，郵件部分寄出或寄送失敗，恢復原因是內容無效或主機識別無效）時 `workflowOutcome` 是 `partial` 或 `failed`。郵件狀態 `failed`＝有失敗而且一封都沒寄到。`workflowComplete` 排序鍵依 `workflowOutcome` 分三級：有問題、還沒做完、做完（沒有紀錄的排最前）。「有警告」的列一律帶 `statusNote` 說明原因；PRTG 腿不適用於該主機日（本機來源、詳情已清除）時顯示「不適用」，與全站未啟用 PRTG 的「停用」分開（PRTG-SPEC「PRTG 腿適用性」）；各列排序／篩選／分頁狀態獨立、可同時展開多天）。
+    未執行計數、空資料待複查計數＋失敗主機清單）＋單日主機明細（**點列就地展開**該資料日逐主機狀態，§2——懶載入 `onRowExpand`，`GET api/runs/day/{資料日}?page=&pageSize=&sort=&dir=&status=`，排序、狀態篩選與分頁在後端（`RunMonitorService.GetDayDetailPage`；排序鍵 hostName／status／workflowComplete／daysAnalyzed／errorCount，沒跑過的值排最前、降冪為整體反轉；`status` 只列該狀態、總數跟著篩選，展開區上方的「狀態」下拉選單帶入，換狀態回到第 1 頁），工作流各腿狀態只讀當頁主機，以「處理進度」排序時才讀全部；該日的風險與 AI 欄位一頁一次查詢。AI 步驟以 `aiState` 換算後（`HostDayAiStatus.ToLeg`，不寫回資料庫）再判定是否做完與是否需注意，查不到分析紀錄時由工作流反推。任一步有問題（分析、PRTG、案件失敗或部分失敗，AI 已放棄，郵件部分寄出或寄送失敗，恢復原因是內容無效或主機識別無效）時 `workflowOutcome` 是 `partial` 或 `failed`。郵件狀態 `failed`＝有失敗而且一封都沒寄到。`workflowComplete` 排序鍵依 `workflowOutcome` 分三級：有問題、還沒做完、做完（沒有紀錄的排最前）。「有警告」的列一律帶 `statusNote` 說明原因；PRTG 腿不適用於該主機日（本機來源、詳情已清除）時顯示「不適用」，與全站未啟用 PRTG 的「未啟用」分開（PRTG-SPEC「PRTG 腿適用性」）；各列排序／篩選／分頁狀態獨立、可同時展開多天）。
+    **主機表**三欄：「主機、狀態、處理進度」（992px 以下只留主機欄，狀態、原因、進度排在主機名下面）。「狀態」下面一行寫 `statusNote`。「處理進度」每一步都做完或不需要做寫「完成」（`aiState` 為 `none` 寫「完成（沒有 AI 摘要）」）；否則只列步驟，有問題的在前（橘點）、還沒做完的在後（藍點）。資料等待恢復：原因是內容無效或主機識別無效寫「資料需檢查」，其他寫「資料排隊恢復中」。`workflowOutcome` 是 `partial`／`failed` 而看不出哪一步寫「需注意」；`pending` 而看不出哪一步寫「待補」；沒有進度紀錄寫「—」。
+    點一列展開每一步（「本機分析」或「NetIQ 分析」依 `isLocal`、PRTG、AI 摘要、案件、郵件）、升級前紀錄的「無階段資料（升級前紀錄）」、「檢視執行」與說明書連結（`/help/manual#scheduler/主機表的狀態與處理進度怎麼看`，另開分頁）；沒有進度紀錄也沒有執行可檢視的列不能展開。AI 步驟的短詞在 `core/format.js` `aiStateText`，其他步驟的詞只在 `runs.js`，不認得的代碼寫「未知」。
+    主機表與「執行紀錄」的「狀態」欄名有同一段 `?`（已回補、異常中斷、空資料待複查），「處理進度」欄名另有一段；全部狀態的定義在說明書。
     **列是資料日**（`Date`，表頭「資料日」）：主機狀態、PRTG 都是這一天的資料，之後任何一趟補跑都歸在同一列。
     **列哪些主機**：啟用中的登記主機，加上有執行紀錄的站台機器名；停用或已併入別台的主機只在當天真的跑過本機分析時才算入。
     **加入前的日子不列**：資料日早於主機加入日（主機清單的建立日期），而且那天沒有任何分析紀錄（只有 PRTG 紀錄不算）、取數回執或執行紀錄的主機，不列入台數、「未執行」、單日明細，也不在「補跑這些主機」裡；有任何一種紀錄的日子照算（含事後回補），回執讀不到時照算。沒有加入日的主機與只出現在執行紀錄的名稱照算；停用後又啟用的期間沒有歷史可查，仍算「未執行」。
     排程處理日是資料日的隔天（`RunDate`），「執行日與時間」欄以它開頭；`RunMonitorService` 內部仍以處理日 D 計算（NetIQ／本機核對 D-1），輸出時標成資料日，換算只在 `GetDaySummaries` 與 `GetDayDetailPage`。
     **今天處理的那一列**：今天已有取數趟時，第 1 頁多一列（資料日＝昨天，`IsToday`，執行中再帶 `InProgress`），日期旁標「今日處理」（執行中為「今日處理・執行中」），不佔 `days`、`TotalDays` 不含它；今天還沒處理到的主機是「尚未處理」，不是漏跑。今天沒有趟就不出現。
     **空資料待複查**：NetIQ 帳本最新狀態為 `EmptyOnce` 的主機日，主機狀態值是 `recheck`（畫面「空資料待複查」），
-    計入 `RecheckCount`、不計入 `NotRunCount`，在獨立的「空資料待複查」欄（緊接「未執行」，表頭說明寫明它不是漏跑）。「未執行」格只放未執行數（數字用次要文字色，圖例色塊維持淺灰）：今天的列寫「N（尚未處理）」、其他日期只寫 N。
+    計入 `RecheckCount`、不計入 `NotRunCount`，在獨立的「空資料待複查」欄（緊接「未執行」，表頭說明寫明它不是漏跑）。「未執行」格只放未執行數（數字用次要文字色）：今天的列寫「N（尚未處理）」、其他日期只寫 N。
     「空資料待複查」格寫台數；「還在進行的那一天」的列在數字下方寫何時再查（`RecheckNote`，由 `RunMonitorService.RecheckTiming` 產生：「約 HH:mm 複查」／「下一窗口複查」／「排程未啟用，不會自動複查」），過去的列只寫台數。主機明細說明與續跑規則同一判定：
     自動重查還沒用完（`NetiqAttemptStatus.AutoRetryExhausted` 為 false）時依 `RunMonitorService.EmptyRecheckNote`（「空資料，」＋`RecheckTiming`）寫三種之一——排程未啟用「空資料，排程未啟用，不會自動複查」、
     今天的格子且窗口內排得進「空資料，約 HH:mm 複查」（時刻只由 `ScheduleCalculator.NextEmptyRecheckAt` 算）、其餘「空資料，下一窗口複查」。「還在進行的那一天」由 `ScheduleCalculator.LiveRunDay` 判定（跨午夜窗口過了午夜仍是開跑日那一列）。空資料待複查不受自動重查上限限制，不會出現已用完文字。

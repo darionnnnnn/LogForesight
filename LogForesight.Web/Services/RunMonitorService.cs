@@ -307,7 +307,7 @@ public class RunMonitorService
     /// <summary>
     /// 單日逐主機狀態的一頁（執行總表展開某日）：排序與分頁在伺服器端，工作流狀態只讀當頁主機——
     /// 3000 台時整份回傳約數 MB、逐台讀工作流是 3000 次往返。排序鍵與語意同前端原本的表頭排序
-    /// （null／沒跑過的排最前、降冪為整體反轉）；以「整體工作流」排序時才需要讀全部主機的工作流。
+    /// （null／沒跑過的排最前、降冪為整體反轉）；以「處理進度」排序時才需要讀全部主機的工作流。
     /// 風險與 AI 欄位一頁只查一次（排序時查當天全部主機，同樣一次）。
     /// <paramref name="status"/> 只列該狀態的主機（總數跟著篩選）；不帶時列全部。
     /// 內部以排程處理日（隔天）計算、輸出標資料日，與總表同一套換算。
@@ -371,7 +371,7 @@ public class RunMonitorService
 
         var shown = hosts.Where(host => CountsOnDate(
             host, RunsForHostOnDate(runsIndex, host.HostName, dateStr), recordDate, recordDates, attempts, attemptsAvailable)).ToList();
-        // 以整體工作流排序時要每台主機的工作流：分段批次讀取（3000 台約 6 次往返），不是逐台各一次；
+        // 以處理進度排序時要每台主機的工作流：分段批次讀取（3000 台約 6 次往返），不是逐台各一次；
         // 其他排序不需要全部主機的工作流，維持只讀當頁（見 GetDayDetailPage）
         var workflows = withWorkflow && _workflow != null
             ? _workflow.GetMany(shown.Where(host => host.HostId > 0).Select(host => (host.HostId, recordDate)))
