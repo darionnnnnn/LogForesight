@@ -60,7 +60,7 @@ public sealed class PrtgEffectivenessServiceTests
         Assert.Equal(0, result.MutedPrtgProfiles);
         Assert.Equal(0, result.PrtgOnlyHostDays);
         Assert.Equal(1, result.CorroboratedHostDays);
-        Assert.Contains("separate denominators", result.MetricSemantics);
+        Assert.Null(result.Limitations);
     }
 
     [Fact]
@@ -125,8 +125,24 @@ public sealed class PrtgEffectivenessServiceTests
         var result = new PrtgEffectivenessService(fixture.NewContext, new FakeIssueOwnerStore()).Get(from, through);
 
         Assert.Equal(2, result.LowCoverageSampledHours);
-        Assert.Contains("observed lf_prtg_values hourly rows", result.MetricSemantics);
-        Assert.Contains("missing hourly periods", result.MetricSemantics);
+    }
+
+    [Fact]
+    public void 分析內容缺漏時以一句中文說明哪些數字未計()
+    {
+        using var fixture = new EfSqliteFixture();
+        var day = new DateTime(2026, 9, 10);
+        using (var db = fixture.NewContext())
+        {
+            db.DailyRecords.Add(new DailyRecordRow { RecordId = 9, HostId = 9, HostName = "broken", RecordDate = day, ContentJson = "{" });
+            db.TopIssues.Add(Finding(9, day, "PRTG", "PRTG:down", "prtg:down:11"));
+            db.SaveChanges();
+        }
+
+        var result = new PrtgEffectivenessService(fixture.NewContext, new FakeIssueOwnerStore()).Get(day, day);
+
+        Assert.Null(result.SuppressedFindings);
+        Assert.Equal("部分分析內容缺漏或超過上限，抑制與佐證未計", result.Limitations);
     }
 
     [Fact]
@@ -163,7 +179,6 @@ public sealed class PrtgEffectivenessServiceTests
 
         Assert.Equal(1, result.MutedPrtgProfiles);
         Assert.Equal(0, result.PrtgFindings);
-        Assert.Contains("does not imply any finding occurred", result.MetricSemantics);
     }
 
     [Fact]

@@ -487,7 +487,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 
 同一前綴下另有：`POST prtg-backfill/selected/preview`、`POST prtg-backfill/selected/start`（指定主機補值，§5）、`POST prtg-scope-purge/confirm`、`GET prtg-scope-purge/jobs/{jobId}`（範圍外資料清除，§3c）、
 `GET prtg-export`、`prtg-import-transfers`（§10）。其他前綴（皆 Maintain）：`api/prtg/value-readiness`（§6）、`api/prtg/effectiveness`（§11）、`api/prtg/monitoring`（監看範圍）、
-`api/prtg/operations`（通知處理狀態：可見主機〔不含案件授與〕的緊急信通知意圖前 100 筆與各收件狀態，並附 `PrtgOperationScope` 版本號；不限 PRTG 來源）、`api/prtg/risk-review`（待重評清單）、`api/prtg-snapshot-diagnostics`（快照診斷）；
+`api/prtg/operations`（通知處理狀態：可見主機〔不含案件授與〕的緊急信通知意圖前 100 筆與各收件狀態，並附 `PrtgOperationScope` 版本號；不限 PRTG 來源；每筆通知附可見範圍內的主機名 `hostName`）、`api/prtg/risk-review`（待重評清單）、`api/prtg-snapshot-diagnostics`（快照診斷）；
 主機詳情 `GET api/host-detail/{hostId}/prtg`（device、sensor 與數值資料狀態，§9b；可見性在 controller 檢查，案件授與回 403）。
 連線失敗不是例外，回 `Success=false` 讓畫面就地顯示。
 
@@ -737,5 +737,5 @@ PRTG 獨立主機日、佐證主機日（低涵蓋取樣小時只算最新對應
 | 3 | 排程作業 → 立即執行（回望 1 天） | 狀態卡 PRTG 軌、執行詳情 `[PRTG]` 行 | 三個同步階段有進度；「PRTG 規則評估完成」行存在並列出 finding 數與涉及主機數（站台正常時可為 0，不得缺行）；就緒度行有分組計數 | 「規則庫尚無啟用中的 PRTG 規則」：規則維護頁套用內建規則；「無主機對應可用」：回到第 2 步 |
 | 4 | 同一趟結束後看 AI 卡 | 排程作業 AI 分析卡 | 待補歸零、上次執行正常結束；提示列沒有「取數執行中，最近兩天的待補要等…」殘留 | 待補列寫「0 件（AI 服務未設定）」：設定 AI 服務；待補不減：看 AI 執行紀錄的失敗原因 |
 | 5 | 隔晚排程後 | 執行總表 PRTG 徽章、PRTG 卡「待補評估」 | 昨日徽章「成功」、待補評估為空 | 「部分失敗」／「失敗」：執行詳情找第一個 ✗；待補評估有日期：下一晚會自動補，連續出現就查該日原因 |
-| 6 | 快照 | 鏡像狀態 → 快照最近 24 個完整小時（表的「品質達標列／目標」欄與驗收段同一個數） | 有目標的小時中 ≥75% 品質達標、最近一小時有成功 | 原因欄是「結構同步執行中，暫停快照」／回填執行中屬正常讓路；狀態連續「數值不足」：看快照卡是否寫「已自動拉長間隔」 |
+| 6 | 快照 | 鏡像狀態 → 快照最近 24 個完整小時（表的「品質達標列／目標」欄與驗收段同一個數） | 有目標的小時中 ≥75% 品質達標、最近一小時有成功 | 原因欄是「結構同步執行中，暫停快照」／回填執行中屬正常讓路；狀態連續「未達標」：看快照卡是否寫「已自動拉長間隔」 |
 | 7 | 回頭看維護頁 | 啟用準備與最近一次排程驗收（段內「重新確認」重抓） | 七項已確認、三項已確認（AI 未設定時第二項為「不適用」） | 哪一項「待確認」就回到對應的步；「無法確認」是狀態讀取失敗，點「重試」；驗收的「進行中」等跑完，「待補」「未通過」回到對應的步 |

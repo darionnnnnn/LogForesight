@@ -9,11 +9,12 @@ import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { renderError, renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
+import { renderError, renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit, headerWithHelp } from '../core/ui.js';
 import { metaLine, roleText, statusNote, fact } from '../core/elements.js';
 import { categoryName, formatDateTime, formatNumber, severityBadge, riskBadge, statusBadge, SEVERITY_ORDER } from '../core/format.js';
 import { renderAiInline, aiPlainText } from '../core/markdown-lite.js';
 import { createHostOrders } from './host-orders.js';
+import { prtgCategoryShort } from '../core/prtg-sensor-categories.js';
 
 const root = document.getElementById('host-detail');
 const hostId = Number(root.dataset.hostId);
@@ -28,7 +29,7 @@ const LEGEND = [
     { key: 'high', label: '高風險', color: 'var(--lf-risk-high)' },
     { key: 'mid', label: '中風險', color: 'var(--lf-timeline-mid)' },
     { key: 'low', label: '低風險', color: 'var(--lf-timeline-low)' },
-    { key: 'gap', label: '涵蓋不完整', color: 'var(--lf-timeline-gap)' },
+    { key: 'gap', label: '資料不完整', color: 'var(--lf-timeline-gap)' },
     { key: 'none', label: '無分析紀錄', color: 'var(--lf-timeline-none)' }
 ];
 
@@ -759,6 +760,15 @@ async function loadPrtgMapping() {
     }
 }
 
+// 「數值資料」欄各原因的意思（原因名稱與後端 PrtgValueReasonText 一致）
+const PRTG_VALUE_REASON_HELP = '就緒：有效日已滿 28 天，可以判斷趨勢。'
+    + '有效日不足：有效日還沒滿 28 天，欄內寫「資料累積中」。'
+    + '品質不足：有些小時取樣太少不採用，有效日湊不滿。'
+    + '值不合理：有超出合理範圍的數值不採用，有效日湊不滿。'
+    + '固定值：最近 7 個有效日每小時的值完全相同。'
+    + '單位未知：系統不知道這種 sensor 類型量的是什麼。'
+    + '對應無效：這顆 sensor 的裝置沒有對應到這台主機。';
+
 // PRTG sensor 狀態徽章：暫停優先；其餘依狀態字串前綴（不分大小寫）判定色系，
 // 文字顯示原字串（保留「Down (Acknowledged)」這類括號變體），空值顯示「未知」。
 function prtgSensorStatusBadge(sensor) {
@@ -800,7 +810,8 @@ function renderPrtgDevices(container, data) {
             : `PRTG Device: ${device.deviceObjid}${device.ip ? ` (${device.ip})` : ''}`);
 
         const devMeta = metaLine([
-            device.mapStatus ? `對應狀態：${device.mapStatus}` : null,
+            // 正常對應不必說；衝突＝同一個 IP 對到多台主機
+            device.mapStatus === 'conflict' ? 'IP 共用' : null,
             data.mapDate ? `基準日：${data.mapDate.split('T')[0]}` : null,
             device.note ? `備註：${device.note}` : null
         ]);
@@ -818,7 +829,7 @@ function renderPrtgDevices(container, data) {
                     { title: 'Sensor ID', render: s => roleText('lf-text-data', String(s.objid)) },
                     { title: '名稱', truncate: true, render: s => s.name ?? '' },
                     { title: '類型', render: s => s.sensorType || '-' },
-                    { title: '分類', render: s => s.category || '—' },
+                    { title: '類別', render: s => prtgCategoryShort(s.category) || '—' },
                     {
                         title: '狀態',
                         render: s => {
@@ -828,6 +839,7 @@ function renderPrtgDevices(container, data) {
                     },
                     {
                         title: '數值資料',
+                        renderHeader: () => headerWithHelp('數值資料', PRTG_VALUE_REASON_HELP, '數值資料'),
                         render: s => {
                             const valueTd = document.createElement('span');
                             if (!s.valueReasonCode) {

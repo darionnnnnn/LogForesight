@@ -2544,6 +2544,9 @@ public class MailNotificationServiceTests : IDisposable
             Assert.Equal(visibleHost.HostId, visibleRow.GetProperty("HostId").GetInt64());
             Assert.Equal("smtp-accepted", visibleRow.GetProperty("Status").GetString());
             Assert.DoesNotContain(notifications, row => row.GetProperty("HostId").GetInt64() == privateHost.HostId);
+            // 主機名只補可見範圍內的主機：範圍外的名稱不得出現在回應任何地方
+            Assert.Equal("VISIBLE-MAIL", visibleRow.GetProperty("HostName").GetString());
+            Assert.DoesNotContain("PRIVATE-MAIL", json.RootElement.GetRawText());
 
             Assert.Equal(beforeRawState, backend.Blob("mail_notify_state").Read());
             Assert.Empty(_sender.Attempts);

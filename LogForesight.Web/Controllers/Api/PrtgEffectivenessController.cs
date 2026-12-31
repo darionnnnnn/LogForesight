@@ -23,9 +23,9 @@ public sealed class PrtgEffectivenessController : ControllerBase
         _currentUser = currentUser;
     }
 
-    // 此舊統計以全站資源為分母；受限角色使用已授權的試點證據包
+    // 此統計以全站資源為分母，限可檢視全部主機者
     [HttpGet]
-    [RequireViewAll("此統計以全站資源為分母，須由可檢視全部主機的管理者查看；受限角色請使用試點證據包。")]
+    [RequireViewAll("此統計以全站資源為分母，須由可檢視全部主機的管理者查看。")]
     public ActionResult<ApiResponse<PrtgEffectivenessSummary>> Get([FromQuery] DateTime? from = null,
         [FromQuery] DateTime? through = null)
     {
