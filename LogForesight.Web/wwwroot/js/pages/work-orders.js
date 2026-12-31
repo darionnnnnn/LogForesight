@@ -1692,7 +1692,7 @@ function renderMutedTable(rows, pausedCounts) {
     if (rows.length > MUTED_PAUSED_LOOKUP_LIMIT) {
         const note = document.createElement('div');
         note.className = 'lf-text-meta mt-2';
-        note.textContent = `只統計前 ${MUTED_PAUSED_LOOKUP_LIMIT} 個問題的暫停交辦單張數`;
+        note.textContent = `只統計前 ${MUTED_PAUSED_LOOKUP_LIMIT} 個問題的靜音暫停交辦單張數`;
         mutedContainer.appendChild(note);
     }
 }

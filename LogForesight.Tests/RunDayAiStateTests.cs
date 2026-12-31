@@ -155,9 +155,12 @@ public sealed class RunDayAiStateTests : IDisposable
         { "PRTG部分失敗", "partial" }, { "PRTG失敗", "partial" },
         { "PRTG等待", "pending" }, { "PRTG延後", "pending" }, { "PRTG執行中", "pending" }, { "PRTG逾期", "pending" },
         { "案件部分失敗", "partial" }, { "案件失敗", "partial" }, { "案件等待", "pending" },
+        { "案件執行中", "pending" }, { "案件延後", "pending" }, { "案件逾期", "pending" },
         { "郵件部分寄出", "partial" }, { "郵件寄送失敗", "partial" }, { "郵件待寄", "pending" },
         { "資料內容無效", "partial" }, { "主機識別無效", "partial" }, { "內容過大", "partial" },
-        { "內容過大而PRTG失敗", "partial" }
+        { "內容過大而PRTG失敗", "partial" },
+        // 系統排隊恢復本身只是等，其他步驟的失敗仍要看得到
+        { "排隊恢復", "pending" }, { "排隊恢復而PRTG失敗", "partial" }
     };
 
     private static Action<HostDayWorkflowState> Apply(string name) => s =>
@@ -180,6 +183,9 @@ public sealed class RunDayAiStateTests : IDisposable
             case "案件部分失敗": s.CaseState = WorkflowLegState.Degraded; break;
             case "案件失敗": s.CaseState = WorkflowLegState.Failed; break;
             case "案件等待": s.CasePlanClosed = false; break;
+            case "案件執行中": s.CasePlanClosed = false; s.CaseState = WorkflowLegState.Running; break;
+            case "案件延後": s.CasePlanClosed = false; s.CaseState = WorkflowLegState.Deferred; break;
+            case "案件逾期": s.CasePlanClosed = false; s.CaseState = WorkflowLegState.Overdue; break;
             case "郵件部分寄出": SendMail(s, ["p2"], ["p1"]); break;
             case "郵件寄送失敗": SendMail(s, [], ["p1", "p2"]); break;
             case "郵件待寄": SendMail(s, [], []); break;
@@ -187,6 +193,8 @@ public sealed class RunDayAiStateTests : IDisposable
             case "主機識別無效": Waiting("recovery-host-id-invalid"); break;
             case "內容過大": Waiting("recovery-payload-over-limit"); break;
             case "內容過大而PRTG失敗": Waiting("recovery-payload-over-limit"); s.Prtg = WorkflowLegState.Failed; break;
+            case "排隊恢復": Waiting("recovery-queued"); break;
+            case "排隊恢復而PRTG失敗": Waiting("recovery-queued"); s.Prtg = WorkflowLegState.Failed; break;
             default: throw new ArgumentOutOfRangeException(nameof(name), name, null);
         }
     };

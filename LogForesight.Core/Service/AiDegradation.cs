@@ -22,7 +22,7 @@ public static class AiDegradation
     /// <summary>放棄後綴（已達上限不再重試）</summary>
     public static readonly string AbandonedSuffix = $"（AI 摘要已放棄：連續 {MaxAttempts} 次格式異常）";
 
-    /// <summary>AI 服務完全沒回應時的後綴：這種主機日維持待補，前端徽章是「AI 分析中」，失敗要靠標題講清楚</summary>
+    /// <summary>AI 服務完全沒回應時的後綴：這種主機日維持待補，前端徽章是「AI 待補」，失敗要靠標題講清楚</summary>
     public const string ServiceFailedSuffix = "（AI 服務未回應，AI 待補）";
 
     /// <summary>次數是否已達放棄上限</summary>

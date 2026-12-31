@@ -42,7 +42,7 @@ public class RecordListItemDto
 
     /// <summary>統計已完成、AI 分析還在排隊或執行中（docs/archive/FEEDBACK-12-PLAN.md §3.5）——
     /// 與 AiAnalyzed=false 不同：那是「AI 已定案不需要或已嘗試但失敗」，這是「還沒定案」。
-    /// 前端顯示「AI 分析中」而非「統計模式」，避免看起來像失敗。</summary>
+    /// 前端的徽章是「AI 待補」，避免看起來像失敗。</summary>
     public bool AiPending { get; set; }
 
     /// <summary>AI 回覆格式異常而降級的次數（0＝沒降級過）。前端以 <c>aiStateOf</c> 搭配 <see cref="AiPending"/> 判定

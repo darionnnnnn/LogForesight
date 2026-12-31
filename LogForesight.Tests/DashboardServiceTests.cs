@@ -7,6 +7,7 @@ using LogForesight.Web.Models.Dto;
 using LogForesight.Web.Repositories;
 using LogForesight.Web.Services;
 using LogForesight.Web.Services.Mail;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace LogForesight.Tests;
@@ -841,15 +842,22 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(1, summary.HighRiskDays);
     }
 
-    [Fact]
-    public void 問這頁的主機列寫得出AI摘要待補()
+    [Theory]
+    [InlineData(true, false, 0, "AI 摘要：待補")]
+    [InlineData(true, false, 2, "AI 摘要：待補（第 2 次格式異常）")]
+    [InlineData(false, true, 3, "AI 摘要：已放棄（連續 3 次格式異常）")]
+    [InlineData(false, true, 0, null)]
+    public void 問這頁的主機列寫得出AI摘要待補或已放棄(bool pending, bool analyzed, int attempts, string? expected)
     {
         _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
         var host = AddHost("SRV-AIQ", 1);
         _recordStore.Append(new DailyAnalysisRecord
         {
-            HostId = host.HostId, Host = host.HostName, Date = Anchor, RiskLevel = RiskLevels.High, AiPending = true
+            HostId = host.HostId, Host = host.HostName, Date = Anchor, RiskLevel = RiskLevels.High, Headline = "磁碟錯誤偏多",
+            AiPending = pending, AiAnalyzed = analyzed
         });
+        using (var ctx = _fixture.NewContext())
+            ctx.DailyRecords.ExecuteUpdate(s => s.SetProperty(r => r.AiDegradedAttempts, attempts));
         var user = FakeCurrentUser.WithCapabilities();
         var briefer = new DashboardQuestionBriefer(
             ServiceFor(user, new SummaryCache(new DataVersionStamp()), (_, _, _) => new GapsDto()), user, new FakeSystemSettingsService());
@@ -860,7 +868,9 @@ public class DashboardServiceTests : IDisposable
             Messages = new List<ChatMessageDto> { new() { Role = "user", Content = "哪台要先看？" } }
         }, CancellationToken.None).GetAwaiter().GetResult();
 
-        Assert.Contains("AI 摘要：待補", brief.UserPrompt);
+        Assert.Contains("SRV-AIQ", brief.UserPrompt);
+        if (expected == null) Assert.DoesNotContain("AI 摘要：", brief.UserPrompt);
+        else Assert.Contains(expected, brief.UserPrompt);
     }
 
     /// <summary>以指定使用者與共用的快取組一個儀表板服務（其餘相依同建構子）；回報每次 gaps 呼叫的參數</summary>

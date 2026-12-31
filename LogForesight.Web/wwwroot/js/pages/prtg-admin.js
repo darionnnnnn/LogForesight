@@ -1689,7 +1689,7 @@ function renderConflictPagination(totalPages) {
 let unmappedPage = 1;
 let unmappedPageSize = loadPageSize('prtg-unmatched');
 
-// 主機頁「無 PRTG 對應」徽章帶來的定位（?focus=unmatched&hostId=N）。一次性：
+// 主機頁「沒有對應 PRTG」徽章帶來的定位（?focus=unmatched&hostId=N）。一次性：
 // 只有進頁後第一次載入清單會帶 pinHostId，之後翻頁、重新整理都不再釘住
 let unmatchedPinHostId = readUnmatchedFocusHostId();
 let unmatchedPinApplied = false;   // 第一頁已跳轉高亮過；之後的翻頁只帶 pin 維持順序，不再捲動

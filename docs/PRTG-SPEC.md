@@ -478,7 +478,7 @@ blob `prtg_monitoring_policy`（`PrtgMonitoringPolicyStore`），由維護頁「
 | `POST prtg-structure-sync/start`、`POST prtg-structure-sync/cancel`、`GET prtg-structure-sync/status` | 同步結構與對應（§5a） |
 | `GET／PUT／DELETE prtg-manual-map`、`prtg-ip-excludes` | 人工對應（§4a）、IP 排除（§4b） |
 | `GET prtg-host-map?status=conflict&page=&pageSize=` | 衝突清單分頁（只接受 `conflict`）；衝突列帶 `conflictKind`（`multi-host`／`hostname-multi`） |
-| `GET prtg-unmapped-hosts?page=&pageSize=&pinHostId=` | 未對應到 PRTG 的清單主機與原因（`no-ip`／`ip-excluded`／`conflict`／`not-in-prtg`，§4a）；全站可見者限定。`pinHostId`（選用）：該台在未對應集合內就排在整份清單最前面（第一頁第一筆），其餘順序與總數不變，不在集合內當沒給；主機頁「無 PRTG 對應」徽章的跳轉用 |
+| `GET prtg-unmapped-hosts?page=&pageSize=&pinHostId=` | 未對應到 PRTG 的清單主機與原因（`no-ip`／`ip-excluded`／`conflict`／`not-in-prtg`，§4a）；全站可見者限定。`pinHostId`（選用）：該台在未對應集合內就排在整份清單最前面（第一頁第一筆），其餘順序與總數不變，不在集合內當沒給；主機頁「沒有對應 PRTG」徽章的跳轉用 |
 | `GET prtg-name-mismatch` | IP 已對上但 PRTG 名稱與主機清單不同的主機（§4）；全站可見者限定 |
 | `GET prtg-devices/search?q=` | 人工指派用的裝置搜尋（至少 2 字、最多 20 筆＋`hasMore`，每筆帶目前對應與同 IP 裝置，§4a）；全站可見者限定 |
 | `GET prtg-estimate?days=&segment=` | 立即執行「一併補齊」的估算：`hosts`／`sensors`／`queries`／`minutes`／`large`／`blockedReason`（§5） |
