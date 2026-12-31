@@ -5,7 +5,9 @@
 // 期間送出的 API（方法、路徑、狀態、毫秒、錯誤碼）、提示訊息、彈窗、主控台錯誤與畫面觀察值。
 //
 // 用法：node multi-user.mjs --base http://localhost:5099 --out <目錄> [--only MU01,MU04] [--chrome <路徑>] [--headed]
-// 情境定義在 multi-user-scenarios.mjs。站台需以 Stub 登入（測試資料集）。
+// 情境定義在 multi-user-scenarios.mjs。站台需以 Stub 登入，資料用多日模擬產生的 <目錄>/data
+//（`LF_USABILITY_SIM=<目錄>` 跑 UsabilitySimulationTests；畫面量測的資料集沒有這些帳號）。
+// 有任何情境中斷、或 --only 沒有對到情境時，結束碼為 1。
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs';
@@ -309,9 +311,11 @@ async function main() {
         const apiErr = run.records.reduce((n, r) => n + r.api.filter(a => a.status >= 400).length, 0);
         const slow = Math.max(0, ...run.records.flatMap(r => r.api.map(a => a.ms || 0)));
         summary.push({ id: scenario.id, title: scenario.title, steps: run.records.length, fails, apiErr, slowestMs: slow, crashed: !!crashed });
-        console.log(`${scenario.id} ${scenario.title}：步驟 ${run.records.length}、失敗 ${fails}、API 錯誤 ${apiErr}、最慢 ${slow}ms${crashed ? '、情境中斷' : ''}`);
+        console.log(`${scenario.id} ${scenario.title}：步驟 ${run.records.length}、失敗 ${fails}、API 錯誤 ${apiErr}、最慢 ${slow}ms${crashed ? `、情境中斷：${crashed.split('\n')[0]}` : ''}`);
     }
     writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
+    if (summary.length === 0) console.error('沒有對到任何情境：確認 --only 的編號');
+    if (summary.length === 0 || summary.some(s => s.crashed)) process.exitCode = 1;
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

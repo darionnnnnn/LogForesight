@@ -17,6 +17,12 @@ async function activeOrders(u, handlerId) {
         .sort((a, b) => b.active - a.active);
 }
 
+/** 沒有可用的對象就中斷並寫明原因，不讓情境看起來跑過了 */
+function need(value, what) {
+    if (!value) throw new Error(`前置不足：${what}（前面的情境可能已用掉，換一份全新的資料單獨跑）`);
+    return value;
+}
+
 const orderState = async (u, id) => {
     const d = await get(u, `/api/work-orders/${id}`);
     return d ? { 處理人: d.handlerName || d.handlerId, 結案: d.closedReason || (d.closedAt ? '已結案' : '進行中'), 進行中: d.counts?.active, 總數: d.counts?.total, 處理中: d.counts?.inProgress, 觀察: d.counts?.observing, 已結: d.counts?.closed } : '（讀不到）';
@@ -88,8 +94,8 @@ async function findHostDayForIssue(admin, handler, source, eventId) {
             const it = det?.topIssues?.find(i => i.source === source && i.eventId === eventId);
             // 低嚴重度在風險日預設不列出，勾不到
             if (it?.severity === 'Low') continue;
-            // 只挑「真的待處理」的：沒有標記時，嚴重度預設已處理的問題（isDefaultUnhandled 為 false）面板上已是已結案，標不了
-            if (det?.canHandle && it && !it.caseStatus && it.isDefaultUnhandled && (!it.handlingStatus || it.handlingStatus === 'open'))
+            // 只挑「真的待處理」的：沒有標記時，嚴重度預設不處理的問題（isDefaultUnhandled 為 true）面板上已是已結案，標不了
+            if (det?.canHandle && it && !it.caseStatus && !it.isDefaultUnhandled && (!it.handlingStatus || it.handlingStatus === 'open'))
                 return { hostId: row.hostId, hostName: row.hostName, date, dates: row.dates || [date], issueKey: it.issueKey };
         }
     }
@@ -199,7 +205,7 @@ export const scenarios = [
     async run(run) {
         const [h, a] = await Promise.all([run.user('h-wu'), run.user('a-admin')]);
         const orders = await activeOrders(h, h.userId);
-        const o = orders.find(x => x.active <= 25) || orders[0];
+        const o = need(orders.find(x => x.active <= 25) || orders[0], 'h-wu 沒有進行中的單');
         await prepareMemberReply(h, o.id, 3, '已處理', '已重啟服務');
         await prepareReassign(a, o.id, 'h-chen');
         await submitModal(a, '確定改派', '管理員確定改派');
@@ -215,7 +221,7 @@ export const scenarios = [
     async run(run) {
         const [h, a] = await Promise.all([run.user('h-wu'), run.user('a-admin')]);
         const orders = await activeOrders(h, h.userId);
-        const o = orders.find(x => x.active >= 10 && x.active <= 25) || orders[0];
+        const o = need(orders.find(x => x.active >= 10 && x.active <= 25) || orders[0], 'h-wu 沒有進行中的單');
         await run.together(() => prepareMemberReply(h, o.id, 5, '已處理', '這 5 台已修好'), () => prepareAdminClose(a, o.id, '不處理', '評估後不處理'));
         await run.together(() => submitModal(h, '送出', '處理人送出'), () => submitModal(a, '代為結案', '管理員代為結案'));
         await serverCheck(run, a, `最終狀態 #${o.id}`, () => orderState(a, o.id));
@@ -299,13 +305,15 @@ export const scenarios = [
         const [h, a] = await Promise.all([run.user('h-wu'), run.user('a-admin')]);
         await h.step('處理人開我的交辦', `開啟 ${h.landing}`, () => h.goto(h.landing), KPI);
         const orders = await activeOrders(h, h.userId);
-        const o = orders[orders.length - 1];
+        const o = need(orders[orders.length - 1], 'h-wu 沒有進行中的單');
         await prepareAdminClose(a, o.id, '已處理', '管理員已自行處理');
         await submitModal(a, '代為結案', '管理員代為結案');
         await h.step('處理人看舊清單', '不重新整理', async () => { }, ROW('#' + o.id));
-        await prepareOrderReplyFromList(h, o.id, '已處理', '我也處理好了');
-        await submitModal(h, '送出', '處理人在舊清單送出');
-        await h.step('處理人之後的清單', '送出後畫面', async () => { }, ROW('#' + o.id));
+        // 單已結案時，開回覆視窗之前就會被擋下，清單跟著更新，不會讓人白填一次
+        await h.step('在舊清單上回覆', `勾選 #${o.id} → 回覆選取的單`, () => h.inPage(
+            `__mu.checkRow(${J('#' + o.id)}); __mu.click('回覆選取的單'); await __mu.waitFor(() => !__mu.row(${J('#' + o.id)}));
+             if (__mu.modal()) throw new Error('單已結案，卻開了回覆視窗');`));
+        await h.step('處理人之後的清單', '被擋下後的畫面', async () => { }, ROW('#' + o.id));
         await serverCheck(run, a, `最終狀態 #${o.id}`, () => orderState(a, o.id));
     }
 },
@@ -315,7 +323,7 @@ export const scenarios = [
     async run(run) {
         const [h1, h2, a] = await Promise.all([run.user('h-wu', 'h-wu（視窗 1）'), run.user('h-wu', 'h-wu（視窗 2）'), run.user('a-admin')]);
         const orders = await activeOrders(h1, h1.userId);
-        const o = orders[0];
+        const o = need(orders[0], 'h-wu 沒有進行中的單');
         await run.together(() => prepareMemberReply(h1, o.id, 3, '已處理', '視窗 1：已處理'), () => prepareMemberReply(h2, o.id, 3, '觀察中', '視窗 2：觀察'));
         await run.together(() => submitModal(h1, '送出', '視窗 1 送出'), () => submitModal(h2, '送出', '視窗 2 送出'));
         await serverCheck(run, a, `最終狀態 #${o.id}`, () => orderState(a, o.id));
@@ -488,7 +496,7 @@ export const scenarios = [
             ctx = await findHostDayForIssue(a, h, src, eid);
             if (ctx) { SRC = src; EID = eid; LABEL = `${src} EventId ${eid}`; break; }
         }
-        if (!ctx) { run.note('前置不足', `候選問題中找不到 h-chen 能處理、尚無案件也沒標過狀態的（主機, 日期），略過`); return; }
+        need(ctx, '候選問題中找不到 h-chen 能處理、尚無案件也沒標過狀態的（主機, 日期）');
         run.note('選用的主機日', `${ctx.hostName}（#${ctx.hostId}）${ctx.date}；問題 ${LABEL}；issueKey=${ctx.issueKey}；此主機出現該問題的日期：${ctx.dates.join('、')}`);
         const before = await hostIssueState(a, ctx, SRC, EID);
         run.note('送出前（主機, 問題）的案件', before.parts.join('；') || '沒有案件');
