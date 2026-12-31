@@ -197,6 +197,7 @@ public class HelpContentServiceTests
             "整體工作流", "PRTG就緒度", "AI 停用", "AI 分析中", "統計模式（AI 未分析）", "AI 摘要已放棄", "本機停用",
             "部分完成", "未回覆", "已標誤報", "涵蓋率缺口天數", "不處理（預設）", "只有 admin 看得到", "可復活",
             "孤兒", "輪巡", "種子", "試點", "聚合欄", "啟動精靈",
+            "暫停中交辦單", "主流程失敗", "仍有待補", "無法讀取",
         };
         var chapter = new HelpContentService().Chapters.Single(c => c.Id == "whats-changed");
 

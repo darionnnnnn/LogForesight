@@ -30,16 +30,30 @@ public class HandlerFacingWordingUiTests
         return dir!.FullName;
     }
 
-    /// <summary>抽出 JS 原始碼中所有字串字面量的內容（略過 // 與 /* */ 註解；單雙引號字串遇換行即重置）</summary>
+    /// <summary>
+    /// 抽出 JS 原始碼中所有字串字面量的內容（略過 // 與 /* */ 註解；單雙引號字串遇換行即重置）。
+    /// 樣板字串 ${ } 裡的字串另外列一筆。
+    /// </summary>
     internal static List<(int Line, string Text)> ExtractStringLiterals(string src)
     {
         var result = new List<(int, string)>();
         var line = 1;
         var i = 0;
+        ScanCode(src, ref i, ref line, result, null);
+        return result;
+    }
+
+    /// <summary>
+    /// 掃一段程式碼。<paramref name="interpolation"/> 非 null 時是樣板的 ${ } 內層：
+    /// 停在對應的 } 上，註解以外的原文收進它。
+    /// </summary>
+    private static void ScanCode(
+        string src, ref int i, ref int line, List<(int Line, string Text)> result, StringBuilder? interpolation)
+    {
+        var depth = 0;
         while (i < src.Length)
         {
             var c = src[i];
-            if (c == '\n') { line++; i++; continue; }
             if (c == '/' && i + 1 < src.Length && src[i + 1] == '/')
             {
                 while (i < src.Length && src[i] != '\n') i++;
@@ -58,29 +72,60 @@ public class HandlerFacingWordingUiTests
             }
             if (c == '\'' || c == '"' || c == '`')
             {
-                var quote = c;
+                var start = i;
                 var startLine = line;
-                var sb = new StringBuilder();
-                i++;
-                while (i < src.Length)
+                var text = ReadString(src, ref i, ref line, result, out var closed);
+                // 內層沒收尾的引號多半在正規表示式裡：當一般字元，否則會吃掉樣板的結尾
+                if (interpolation != null && !closed && c != '`')
                 {
-                    var d = src[i];
-                    if (d == '\\' && i + 1 < src.Length) { sb.Append(src[i + 1]); i += 2; continue; }
-                    if (d == quote) { i++; break; }
-                    if (d == '\n')
-                    {
-                        if (quote != '`') break; // 單雙引號字串不跨行：視為誤判（如正規表示式內的引號），重置
-                        line++;
-                    }
-                    sb.Append(d);
-                    i++;
+                    interpolation.Append(c);
+                    i = start + 1;
+                    continue;
                 }
-                result.Add((startLine, sb.ToString()));
+                result.Add((startLine, text));
+                interpolation?.Append(src, start, i - start);
                 continue;
             }
+            if (interpolation != null)
+            {
+                if (c == '{') depth++;
+                else if (c == '}' && depth-- == 0) return;
+                interpolation.Append(c);
+            }
+            if (c == '\n') line++;
             i++;
         }
-        return result;
+    }
+
+    /// <summary>從引號讀到對應的引號，回傳內容</summary>
+    private static string ReadString(
+        string src, ref int i, ref int line, List<(int Line, string Text)> result, out bool closed)
+    {
+        var quote = src[i++];
+        var sb = new StringBuilder();
+        closed = false;
+        while (i < src.Length)
+        {
+            var d = src[i];
+            if (d == '\\' && i + 1 < src.Length) { sb.Append(src[i + 1]); i += 2; continue; }
+            if (d == quote) { i++; closed = true; break; }
+            if (quote == '`' && d == '$' && i + 1 < src.Length && src[i + 1] == '{')
+            {
+                i += 2;
+                sb.Append("${");
+                ScanCode(src, ref i, ref line, result, sb);
+                if (i < src.Length) { sb.Append('}'); i++; }
+                continue;
+            }
+            if (d == '\n')
+            {
+                if (quote != '`') break; // 單雙引號字串不跨行：視為誤判（如正規表示式內的引號），重置
+                line++;
+            }
+            sb.Append(d);
+            i++;
+        }
+        return sb.ToString();
     }
 
     [Fact]
@@ -92,6 +137,23 @@ public class HandlerFacingWordingUiTests
         Assert.DoesNotContain(literals, l => l.Text.Contains("註解") || l.Text.Contains("區塊"));
         Assert.Contains(literals, l => l.Text == "乙");
         Assert.Contains(literals, l => l.Text.StartsWith("丙"));
+    }
+
+    [Fact]
+    public void 掃描器能抽出巢狀樣板裡的字串()
+    {
+        var src = "const a = `甲${ok ? `孤兒 ${n} 台` : { k: '子' }.k}乙`;\n"
+            + "const b = `${s.replace(/'/g, '')}丙`; // 註解\n"
+            + "const c = `${x /* 區塊 */}丁`;\nconst d = '戊';";
+        var literals = ExtractStringLiterals(src);
+
+        Assert.Contains(literals, l => l.Text == "孤兒 ${n} 台" && l.Line == 1);
+        Assert.Contains(literals, l => l.Text == "子");
+        Assert.Contains(literals, l => l.Text.StartsWith("甲") && l.Text.EndsWith("乙"));
+        Assert.Contains(literals, l => l.Text.EndsWith("丙") && l.Line == 2);
+        Assert.Contains(literals, l => l.Text.EndsWith("丁") && l.Line == 3);
+        Assert.Contains(literals, l => l.Text == "戊" && l.Line == 4);
+        Assert.DoesNotContain(literals, l => l.Text.Contains("註解") || l.Text.Contains("區塊"));
     }
 
     [Fact]

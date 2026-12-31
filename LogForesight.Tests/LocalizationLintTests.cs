@@ -112,7 +112,10 @@ public class LocalizationLintTests
         ("試點", "先找幾台試點", "先找幾台試用"),
         ("聚合欄", "聚合欄回填中", "統計欄位回填中"),
         ("涵蓋不完整", "涵蓋不完整", "資料不完整"),
-        ("涵蓋率缺口", "涵蓋率缺口天數", "資料涵蓋率"),
+        ("涵蓋率?缺口", "涵蓋缺口天數", "資料涵蓋率"),
+        ("歷史資料(已)?覆蓋", "歷史資料已覆蓋 80%", "歷史值補足"),
+        ("以統計模式照常執行", "分析仍以統計模式照常執行", "站台以統計模式運作"),
+        ("只有管理者與負責人看得到", "未分組（只有管理者與負責人看得到）", "一般使用者看不到，負責人除外"),
         ("PRTG就緒度", "PRTG就緒度", "PRTG 資料就緒"),
         ("整體工作流", "整體工作流", "處理進度"),
         ("啟動精靈", "首次啟動精靈", "初始設定"),
@@ -120,7 +123,7 @@ public class LocalizationLintTests
         ("批次程式", "請執行批次程式", "請到排程作業執行"),
         ("AI 分析中", "AI 分析中", "AI 待補"),
         ("統計模式（AI 未分析）", "統計模式（AI 未分析）", "站台以統計模式運作"),
-        ("(只有|僅) ?admin ?(看得到|可見)", "未分組（僅 admin 可見）", "未分組時只有管理者與負責人看得到"),
+        ("(只有|僅) ?admin ?(看得到|可見)", "未分組（僅 admin 可見）", "未分組時一般使用者看不到，負責人除外"),
         ("不處理（預設）", "不處理（預設）", "預設不處理"),
         ("映射", "主機或映射已變更", "主機或對應已變更"),
         ("可復活|、復活", "可復活 3 台", "站台重啟也不會復活"),
@@ -154,6 +157,9 @@ public class LocalizationLintTests
         "LogForesight.Web/Services/AdminReminderService.cs",
         "LogForesight.Web/Services/RecordDetailQueryService.cs",
         "LogForesight.Core/Service/NetiqProbeRunner.cs",
+        "LogForesight.Web/Services/HealthService.cs",
+        "LogForesight.Web/Services/HealthAttention.cs",
+        "LogForesight.Web/Services/AiProbeService.cs",
     };
 
     [Fact]
@@ -337,8 +343,9 @@ public class LocalizationLintTests
         Assert.All(words, word => Assert.Matches($@"(?m)^\s*\| {word} \|", section));
 
         var oldNames = new Regex(
-            "整體工作流|PRTG ?就緒度|啟動精靈|AI 分析中|統計模式（AI 未分析）|只有 admin 看得到|不處理（預設）|涵蓋率缺口|種子有新版|可復活");
+            "整體工作流|PRTG ?就緒度|啟動精靈|AI 分析中|統計模式（AI 未分析）|只有 admin 看得到|不處理（預設）|涵蓋率缺口|種子有新版|可復活|歷來 M 台|只看暫停的單|有新回覆|已處理主機");
         var offenders = Directory.EnumerateFiles(docs, "*-SPEC.md")
+            .Append(Path.Combine(docs, "DESIGN-SYSTEM.md"))
             .SelectMany(file => File.ReadAllText(file).Replace(section, new string('\n', section.Count(c => c == '\n')))
                 .Split('\n')
                 .Select((text, i) => (File: Path.GetFileName(file), Line: i + 1, Hit: oldNames.Match(text))))

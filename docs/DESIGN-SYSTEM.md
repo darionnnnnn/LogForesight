@@ -495,7 +495,7 @@ skill 對 dashboard/analytics 情境的一致首選配對：**Fira Sans（UI/正
 | KPI 卡就地套用條件（不換頁） | `kpiStrip` 卡片的 `onClick`：一般點擊攔下改走它，同時保留 `url` 讓中鍵與新分頁可用 |
 | 「清單有更新」提示（我的交辦、交辦單頁） | `list-update-notice.js` `createListUpdateNotice({ anchor, onReload })` 回傳 `{ rebase }`：訂閱 `lf:badges`、不另開輪詢；頁面自己重載清單後呼叫 `rebase()` |
 | 網址參數只認限定值（排序、狀態下拉） | `paths.js` `urlParamChoice(search, 名稱, 合法值清單)`：不在清單內回 `null`，沿用頁面預設 |
-| 交辦單的台數口徑文字 | `format.js` `hostCountText(列)` 回「進行中 N 台；歷來 M 台、K 件」（台＝不重複主機數、件＝成員數） |
+| 交辦單的台數口徑文字 | `format.js` `hostCountText(列)` 回「進行中 N 台」，累計台數或件數和它不同時接「；累計 M 台、K 件」（台＝不重複主機數、件＝成員數） |
 | 交辦單清單的嚴重度欄與標記（新、復發、退回、觀察到期） | `format.js` `workOrderSeverityCell(列)`、`workOrderFlagBadges(列, { recurrence })`：我的交辦與交辦總覽共用 |
 | 今天起第 N 天的日期（快捷「3／7／14 日」、觀察天數換算） | `format.js` `dateAfterDays(天數)`，回本地日期字串 |
 | 「不再顯示這個問題：選哪一種」比較表的文字 | `hide-guide.js` `HIDE_GUIDE_COLUMNS`／`HIDE_GUIDE_ROWS`／`HIDE_GUIDE_LEAD`：純資料，問題查詢與說明書 19 章共用同一份說法，頁面不另寫一份 |

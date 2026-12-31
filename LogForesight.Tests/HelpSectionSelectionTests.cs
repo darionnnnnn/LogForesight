@@ -124,6 +124,9 @@ public class HelpSectionSelectionTests
     [InlineData("整體工作流是什麼")]
     [InlineData("AI 停用是什麼")]
     [InlineData("孤兒是什麼")]
+    [InlineData("暫停中交辦單是什麼")]
+    [InlineData("主流程失敗是什麼")]
+    [InlineData("仍有待補是什麼")]
     public void 用換掉的舊名稱提問_選得到新舊名稱對照(string question)
     {
         var selected = Select(new Case(question, "", UserRole.User, false));
