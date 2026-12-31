@@ -316,6 +316,40 @@ public class LogAnalysisServiceSplitTests : IDisposable
         Assert.Equal(0, ai.Calls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 低風險但資料不完整且沒有任何事件_標題寫資料不完整_不寫今日正常(bool useAi)
+    {
+        var history = new EfAnalysisRecordStore(_fx.NewContext, "test");
+        var service = new LogAnalysisService(new EventLogService(), new FakeAiService(), history, new FakeSuppressionStore(), host: "GAP-HOST", hostId: 78);
+
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-1), new List<EventLogEntryData>(), useAi: useAi, dataIncomplete: true);
+
+        Assert.Equal("低", record.RiskLevel);
+        Assert.True(record.HasCoverageGap);
+        Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline, record.Headline);
+        Assert.Equal("", record.Summary);
+    }
+
+    [Fact]
+    public async Task 低風險但資料不完整且有低風險事件_標題仍寫資料不完整_不改成事件名稱()
+    {
+        var history = new EfAnalysisRecordStore(_fx.NewContext, "test");
+        var service = new LogAnalysisService(new EventLogService(), new FakeAiService(), history, new FakeSuppressionStore(), host: "GAP-HOST", hostId: 78);
+        var events = new List<EventLogEntryData>
+        {
+            new() { TimeGenerated = DateTime.Today.AddHours(-1), EntryType = LogEntryType.Information,
+                    LogName = "Application", Source = "QuietZqApp", EventId = 7000, Message = "例行訊息" }
+        };
+
+        var record = await service.AnalyzeDayStatisticalAsync(DateTime.Today.AddDays(-1), events, useAi: true, securityLogAvailable: false);
+
+        Assert.Equal("低", record.RiskLevel);
+        Assert.Single(record.TopIssues);
+        Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline, record.Headline);
+    }
+
     [Fact]
     public void 時序過濾_成功在失敗之後_判定得手保留帳號()
     {

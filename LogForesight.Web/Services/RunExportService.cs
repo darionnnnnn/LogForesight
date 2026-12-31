@@ -1481,7 +1481,7 @@ public sealed class RunExportService : IRunExportService
                             && c.AiDegradedAttempts == 0
                             && !string.IsNullOrEmpty(c.Headline)
                             && c.Headline != LogAnalysisService.AiFormatAnomalyHeadline
-                            && c.Headline != LogAnalysisService.LowRiskHeadline
+                            && c.RiskLevel != RiskLevels.Low
                             && Math.Abs((c.Date.Date - rec.Date.Date).TotalDays) <= _l.ComparisonWindowDays)
                 .OrderBy(c => Math.Abs((c.Date.Date - rec.Date.Date).TotalDays))
                 .ThenByDescending(c => c.Date)

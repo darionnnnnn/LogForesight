@@ -16,7 +16,7 @@ public class CaseGrantDetailViewTests
     {
         "RiskLevel", "RiskBasisText", "RiskReview", "LogSource", "LatestNetiqAttemptStatus", "LatestNetiqAttemptAtUtc",
         "PrtgSupplementEligible", "HiddenIssueCount", "Headline", "Brief", "Summary", "TrendAssessment", "Action",
-        "AiAnalyzed", "AiPending", "AiDegradedAttempts", "ErrorCount", "WarningCount", "AuditEventCount",
+        "AiAnalyzed", "AiPending", "AiState", "AiDegradedAttempts", "ErrorCount", "WarningCount", "AuditEventCount",
         "TrendAlerts", "CorrelationAlerts", "TrendAlertRefs", "CorrelationAlertRefs", "SuppressedTrendAlerts",
         "SuppressedCorrelationAlerts", "DeepDives", "DataIncomplete", "SecurityLogAvailable", "UncoveredChecks",
         "HasReport", "RiskReportPending", "WeeklyCheckup"

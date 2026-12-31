@@ -12,7 +12,8 @@ namespace LogForesight.Core.Service;
 /// <item>最重＝重大旗標優先、再依嚴重度、再依次數；已被抑制的問題不參與（全部被抑制時才使用）。</item>
 /// <item>當日沒有任何問題：寫「今日未偵測到需要處理的問題」。</item>
 /// <item>寫入端（<see cref="LogAnalysisService"/> 的統計模式紀錄）與讀取端（舊紀錄、資料庫聚合）用同一個函式；
-/// 讀取端對「空白或舊版佔位字」現場補（<see cref="IsPlaceholder"/>），不必搬資料。</item>
+/// 讀取端對「空白或舊版佔位字」（<see cref="IsPlaceholder"/>）與待補暫代文字（<see cref="QueuedText"/>）現場補，不必搬資料。</item>
+/// <item>AI 待補、已放棄等狀態由徽章表達，顯示用標題不帶降級／放棄後綴。</item>
 /// </list>
 /// </summary>
 public static class NoAiSummary
@@ -25,6 +26,9 @@ public static class NoAiSummary
     /// 不寫「未偵測到」，改明說資料不完整（判定同 <see cref="DailyAnalysisRecord.HasCoverageGap"/>）。
     /// </summary>
     public const string NoIssueIncompleteHeadline = "資料不完整，尚未偵測到需要處理的問題";
+
+    /// <summary>需要 AI 的主機日在 AI 補上之前，標題與摘要欄存的暫代文字（寫入端與讀取端共用）</summary>
+    public const string QueuedText = "（統計已完成，AI 分析排隊中）";
 
     /// <summary>
     /// 一個問題的排序與顯示素材（資料庫聚合列沒有完整簽章，用這個最小形狀）。
@@ -40,7 +44,7 @@ public static class NoAiSummary
     /// <summary>
     /// 這段文字算不算「沒有摘要」：空白，或舊版統計模式寫進資料庫的佔位括號字
     /// （以「（統計模式…未呼叫 AI…）」的結構辨認，不比對整句，舊資料不必搬）。
-    /// 「AI 分析排隊中」等待補狀態的文字不算——那是另一種狀態，畫面以徽章表達。
+    /// <see cref="QueuedText"/> 不算——那是待補，不是沒有摘要。
     /// </summary>
     public static bool IsPlaceholder(string? text)
     {
@@ -50,19 +54,34 @@ public static class NoAiSummary
             && t.Contains("未呼叫 AI", StringComparison.Ordinal);
     }
 
-    /// <summary>已存的標題是佔位字或空白時，回當日最重問題的標題；否則原樣回傳。</summary>
-    public static string ResolveHeadline(string? stored, IReadOnlyList<LogIssueSignature> issues, bool coverageGap = false) =>
-        IsPlaceholder(stored) ? HeadlineFor(issues, coverageGap) : stored!;
+    /// <summary>
+    /// 顯示用標題：待補暫代文字、佔位字或空白換成當日最重問題的標題；其他原樣回傳，只拿掉降級／放棄後綴。
+    /// 待補日沒有任何可見的問題、當天又不是低風險時（例如問題全屬全站隱藏的嚴重度）回空字串，不能寫成沒有問題。
+    /// </summary>
+    public static string ResolveHeadline(
+        string? stored, IReadOnlyList<LogIssueSignature> issues, bool coverageGap, string? riskLevel) =>
+        ResolveHeadline(stored, ToCandidates(issues), coverageGap, riskLevel);
 
-    /// <summary>已存的摘要是佔位字時回空字串（標題已經說了，不重複）；否則原樣回傳。</summary>
+    /// <inheritdoc cref="ResolveHeadline(string?, IReadOnlyList{LogIssueSignature}, bool, string?)"/>
+    public static string ResolveHeadline(
+        string? stored, IReadOnlyList<Candidate> issues, bool coverageGap, string? riskLevel)
+    {
+        if (stored == QueuedText)
+            return issues.Count == 0 && riskLevel != RiskLevels.Low ? string.Empty : HeadlineFor(issues, coverageGap);
+        return IsPlaceholder(stored) ? HeadlineFor(issues, coverageGap) : AiDegradation.StripSuffix(stored!);
+    }
+
+    /// <summary>已存的摘要是佔位字或待補暫代文字時回空字串（不重複標題與徽章）；否則原樣回傳。</summary>
     public static string ResolveSummary(string? stored) =>
-        IsPlaceholder(stored) ? string.Empty : stored!;
+        stored == QueuedText || IsPlaceholder(stored) ? string.Empty : stored!;
 
     /// <param name="issues">當日問題</param>
     /// <param name="coverageGap">當日資料不完整或有涵蓋缺口（<see cref="DailyAnalysisRecord.HasCoverageGap"/>）；只影響零問題時的標題</param>
     public static string HeadlineFor(IReadOnlyList<LogIssueSignature> issues, bool coverageGap = false) =>
-        HeadlineFor(issues.Select(i => new Candidate(
-            i.SourceEventLabel, (int)i.Severity, i.ElevatesDayRisk, i.Count, i.KnownIssue, i.Suppressed)).ToList(), coverageGap);
+        HeadlineFor(ToCandidates(issues), coverageGap);
+
+    private static List<Candidate> ToCandidates(IReadOnlyList<LogIssueSignature> issues) => issues.Select(i => new Candidate(
+        i.SourceEventLabel, (int)i.Severity, i.ElevatesDayRisk, i.Count, i.KnownIssue, i.Suppressed)).ToList();
 
     public static string HeadlineFor(IReadOnlyList<Candidate> issues, bool coverageGap = false)
     {

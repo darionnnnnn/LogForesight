@@ -121,6 +121,8 @@ public sealed class RecordDetailAiBriefer : IAiQuestionBriefer
             if (!string.IsNullOrWhiteSpace(value)) header.AppendLine($"{label}：{value.Trim()}");
         }
         Field("標題", detail.Headline);
+        if (LogForesight.Core.Service.HostDayAiStatus.UnfinishedNote(detail.AiState, detail.AiDegradedAttempts) is { } aiNote)
+            header.AppendLine(aiNote);
         Field("重點速報", detail.Brief);
         Field("狀況", detail.Summary);
         Field("趨勢", detail.TrendAssessment);

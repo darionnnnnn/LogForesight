@@ -1,5 +1,6 @@
 using LogForesight.Core.Analysis;
 using LogForesight.Core.Models;
+using LogForesight.Core.Service;
 using LogForesight.Web.Auth;
 using LogForesight.Web.Controllers.Api;
 using LogForesight.Web.Models.Dto;
@@ -62,7 +63,7 @@ public sealed class DashboardQuestionBriefer : PageQuestionBriefer
 
         // 重點問題與主機排行的總數服務沒有提供，只寫「前 N 筆」
         data.List("重點問題（分數高的在前）", dto.TopIssues.Select(i => IssueRow(i, previousComparable: true)), null);
-        data.List("主機排行（高風險日多的在前）", dto.HostRanking.Select(HostRow), null);
+        data.List("主機排行（高風險日多的在前）", dto.HostRanking.Select(HostRowWithAiState), null);
         data.List("風險類型", dto.Categories.Select(c =>
             $"{IssueCategoryNames.Zh(c.Category)}：問題 {PageBriefData.Number(c.IssueTypeCount)} 種" +
             $"（高 {PageBriefData.Number(c.HighTypeCount)}、中 {PageBriefData.Number(c.MediumTypeCount)}、低 {PageBriefData.Number(c.LowTypeCount)}）" +
@@ -74,6 +75,12 @@ public sealed class DashboardQuestionBriefer : PageQuestionBriefer
             $"、中風險日 {PageBriefData.Number(g.MediumRiskDays)}、未處理問題 {PageBriefData.Number(g.UnhandledCount)}"), dto.GroupRisk.Count);
         return data;
     }
+
+    /// <summary>儀表板的主機列另寫 AI 摘要有沒有做完（標題不帶狀態字樣）；報表的主機排行只回答哪台風險高，不寫。</summary>
+    private static string HostRowWithAiState(DashboardHostDto host) =>
+        HostDayAiStatus.UnfinishedNote(host.AiState, host.LatestAiDegradedAttempts) is { } note
+            ? $"{HostRow(host)}、{note}"
+            : HostRow(host);
 
     /// <summary>
     /// 因人而異的幾項。服務對沒有能力的人不填待派、需要你處理與登入失敗；

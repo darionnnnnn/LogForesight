@@ -40,6 +40,24 @@ public class RecordDetailChatPromptTests
         string? reportText, LiveEventFetchResult? liveEvents = null) =>
         RecordDetailAiBriefer.Compose(detail, focus, ChatFocusResolver.SourceManual, messages, reportText, liveEvents);
 
+    [Theory]
+    [InlineData("pending", 0, "AI 摘要：待補")]
+    [InlineData("retry", 2, "AI 摘要：待補（第 2 次格式異常）")]
+    [InlineData("abandoned", 3, "AI 摘要：已放棄（連續 3 次格式異常）")]
+    [InlineData("done", 0, null)]
+    [InlineData(null, 0, null)]
+    public void 對話_整日摘要寫得出AI摘要是待補或已放棄(string? state, int attempts, string? expected)
+    {
+        var detail = Detail();
+        detail.AiState = state;
+        detail.AiDegradedAttempts = attempts;
+
+        var prompt = Compose(detail, Focus(), Messages("整天？"), null).UserPrompt;
+
+        if (expected == null) Assert.DoesNotContain("AI 摘要：", prompt);
+        else Assert.Contains(expected, prompt);
+    }
+
     [Fact]
     public void 對話_嚴重度一律中文()
     {

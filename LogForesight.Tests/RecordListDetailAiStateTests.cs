@@ -113,6 +113,40 @@ public sealed class RecordListDetailAiStateTests : IDisposable
         Assert.Equal(pending, detail.AiPending);
     }
 
+    [Theory]
+    [InlineData("磁碟錯誤偏多（AI 摘要待補，第 2 次）", 2, true, "磁碟錯誤偏多")]
+    [InlineData("磁碟錯誤偏多（AI 摘要已放棄：連續 3 次格式異常）", 3, false, "磁碟錯誤偏多")]
+    [InlineData("（統計已完成，AI 分析排隊中）", 0, true, "disk EventId 153：今日出現 0 次")]
+    [InlineData("舊結論：磁碟錯誤偏多", 0, true, "舊結論：磁碟錯誤偏多")]   // 強制重新分析中：舊標題照樣看得到
+    public void 顯示用標題沒有AI狀態字樣_存的內容不變(string stored, int attempts, bool pending, string expected)
+    {
+        var host = _hosts.Upsert(new WebHost { HostName = "SRV-TITLE" });
+        var summary = pending && attempts == 0 ? stored : "狀況";
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Day, RiskLevel = "中",
+            Headline = stored, Summary = summary, AiPending = pending,
+            TopIssues = new List<LogIssueSignature> { TestData.Issue("disk", 153) }
+        });
+        using (var ctx = _fixture.NewContext())
+            ctx.DailyRecords.Where(r => r.HostId == host.HostId)
+                .ExecuteUpdate(s => s.SetProperty(r => r.AiDegradedAttempts, attempts).SetProperty(r => r.AiPending, pending));
+
+        var page = Assert.Single(_list.Search(new RecordSearchRequest { HostIds = new List<long> { host.HostId } }).Items);
+        var lite = Assert.Single(_list.Search(new RecordSearchRequest
+        {
+            HostIds = new List<long> { host.HostId }, Statuses = new List<string> { "open" }
+        }).Items);
+        var detail = _detail.GetDetail(host.HostId, Day);
+
+        Assert.Equal(expected, page.Headline);
+        Assert.Equal(expected, lite.Headline);
+        Assert.Equal(expected, detail.Headline);
+        Assert.Equal(summary.Contains("排隊中") ? "" : summary, detail.Summary);
+        using var read = _fixture.NewContext();
+        Assert.Equal(stored, read.DailyRecords.Single(r => r.HostId == host.HostId).Headline);
+    }
+
     /// <summary>詳情頁的「本次未能檢查的項目」含 AI 段的報告說明；舊列（說明已在未涵蓋檢查內）不重複。</summary>
     [Fact]
     public void 詳情_未涵蓋檢查含報告說明且不重複()

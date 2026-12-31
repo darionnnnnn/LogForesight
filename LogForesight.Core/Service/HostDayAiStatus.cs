@@ -30,6 +30,15 @@ public static class HostDayAiStatus
         record.PrunedAiColumns?.AiAnalyzed ?? record.AiAnalyzed, record.AiPending, record.DetailPruned,
         record.AiDegradedAttempts, record.PrunedAiColumns?.Headline ?? record.Headline);
 
+    /// <summary>詢問 AI 的備料要寫的那一行：只有 AI 還沒做完或已放棄時有，其他回 null。</summary>
+    public static string? UnfinishedNote(string? code, int degradedAttempts) => code switch
+    {
+        Pending => "AI 摘要：待補",
+        Retry => $"AI 摘要：待補（第 {degradedAttempts} 次格式異常）",
+        Abandoned => $"AI 摘要：已放棄（連續 {AiDegradation.MaxAttempts} 次格式異常）",
+        _ => null
+    };
+
     /// <summary>代碼換回工作流的 AI 步驟，讓整體是否做完、是否需注意沿用工作流既有的判斷。</summary>
     public static WorkflowLegState ToLeg(string code) => code switch
     {

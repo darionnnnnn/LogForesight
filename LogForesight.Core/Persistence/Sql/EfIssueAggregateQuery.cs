@@ -2002,21 +2002,23 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             .Select(x => new NoSummaryIssueRow(x.RecordId, x.LogName, x.SourceName, x.EventId, x.EventKey,
                 x.SeverityRank, x.ElevatesDayRisk, x.EventCount, x.KnownIssue));
 
-    /// <summary>沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）→ 當日最重問題的標題；一次批次查詢，沒有問題子列的紀錄也有標題（<see cref="NoAiSummary.NoIssueHeadline"/>）。</summary>
-    private static Dictionary<long, string> NoSummaryHeadlines(LfDbContext ctx, IReadOnlyCollection<long> recordIds)
+    /// <summary>
+    /// 沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）→ 排標題用的問題素材；一次批次查詢。
+    /// 全站隱藏的嚴重度不參與（<paramref name="visibleRanks"/>，null＝全部可見），與清單讀到的問題一致。
+    /// </summary>
+    private static Dictionary<long, List<NoAiSummary.Candidate>> NoSummaryCandidates(
+        LfDbContext ctx, IReadOnlyCollection<long> recordIds, IReadOnlyCollection<int>? visibleRanks)
     {
-        if (recordIds.Count == 0) return new Dictionary<long, string>();
-        var rows = NoSummaryIssueRows(ctx, recordIds)
+        if (recordIds.Count == 0) return new Dictionary<long, List<NoAiSummary.Candidate>>();
+        return NoSummaryIssueRows(ctx, recordIds)
             .ToList()
+            .Where(x => visibleRanks == null || visibleRanks.Contains(x.SeverityRank))
             .GroupBy(x => x.RecordId)
             .ToDictionary(
                 g => g.Key,
                 g => g.Select(x => new NoAiSummary.Candidate(
                     NoAiSummary.NameOf(x.LogName, x.SourceName, x.EventId, x.EventKey), LegacySeverityRank.Normalize(x.SeverityRank),
                     x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank), x.EventCount, x.KnownIssue, Suppressed: false)).ToList());
-        return recordIds.ToDictionary(
-            id => id,
-            id => NoAiSummary.HeadlineFor(rows.TryGetValue(id, out var list) ? list : new List<NoAiSummary.Candidate>()));
     }
 
     /// <summary>
@@ -2072,15 +2074,18 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         // 2. 每台主機最新一天的風險等級與標題：以相關子查詢取 MAX(RecordDate) 那列，同樣是主機數量級
         var latestRaw = recordsQuery
             .Where(r => r.RecordDate == recordsQuery.Where(x => x.HostId == r.HostId).Max(x => x.RecordDate))
-            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts, r.AiAnalyzed, r.DetailPruned })
+            .Select(r => new { r.RecordId, r.HostId, r.RiskLevel, r.Headline, r.AiPending, r.AiDegradedAttempts, r.AiAnalyzed, r.DetailPruned,
+                r.DataIncomplete, r.SecurityLogAvailable })
             .ToList()
             .GroupBy(r => r.HostId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        // 2b. 沒有 AI 摘要的最新一天（空白或舊版佔位字）：標題改為當日最重的問題（NoAiSummary 唯一出口）。
+        // 2b. 沒有 AI 摘要的最新一天（空白、舊版佔位字、待補暫代文字）：標題改為當日最重的問題（NoAiSummary 唯一出口）。
         //     只對這幾列、以一次批次查詢取問題子列，量級＝主機數，不逐列查
-        var noSummaryRecordIds = latestRaw.Values.Where(r => NoAiSummary.IsPlaceholder(r.Headline)).Select(r => r.RecordId).Distinct().ToList();
-        var noSummaryHeadlines = NoSummaryHeadlines(ctx, noSummaryRecordIds);
+        var noSummaryRecordIds = latestRaw.Values
+            .Where(r => r.Headline == NoAiSummary.QueuedText || NoAiSummary.IsPlaceholder(r.Headline))
+            .Select(r => r.RecordId).Distinct().ToList();
+        var noSummaryCandidates = NoSummaryCandidates(ctx, noSummaryRecordIds, visibleRanks);
 
         // 3. 類別：問題子列 join 篩選後的紀錄，SQL 端依 (HostId, Category) 分組，拉回主機 × 類別列
         if (riskLevels != null)
@@ -2135,8 +2140,9 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                     Categories = categoriesByHost.TryGetValue(g.Key, out var cats) ? cats : Array.Empty<string>(),
                     LatestDate = newest.MaxDate,
                     LatestRiskLevel = head?.RiskLevel ?? string.Empty,
-                    LatestHeadline = head == null ? string.Empty
-                        : noSummaryHeadlines.TryGetValue(head.RecordId, out var fallbackHeadline) ? fallbackHeadline : head.Headline,
+                    LatestHeadline = head == null ? string.Empty : NoAiSummary.ResolveHeadline(head.Headline,
+                        noSummaryCandidates.GetValueOrDefault(head.RecordId) ?? new List<NoAiSummary.Candidate>(),
+                        head.DataIncomplete || head.SecurityLogAvailable == false, head.RiskLevel),
                     LatestAiPending = head?.AiPending ?? false,
                     LatestAiDegradedAttempts = head?.AiDegradedAttempts ?? 0,
                     LatestAiState = head == null ? null : HostDayAiStatus.Of(head.RiskLevel, head.AiAnalyzed, head.AiPending,

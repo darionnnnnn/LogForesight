@@ -58,12 +58,32 @@ public class LogAnalysisServiceRetryAiTests : IDisposable
         Assert.True(outcome.Skipped);
         Assert.False(outcome.AiAnalyzed);
         Assert.Equal("今日狀況正常，無需處理", outcome.Headline);
-        Assert.Equal("今日無異常訊號，規則/趨勢/慢速趨勢/關聯四層檢查全數通過。", outcome.Summary);
+        Assert.Equal("", outcome.Summary);
         Assert.Equal("低", outcome.RiskLevel);
         Assert.Equal("無異常訊號", outcome.RiskBasis);
         Assert.Null(outcome.ReportFile);
         Assert.Null(outcome.ReportDraft);
         Assert.Empty(outcome.DeepDives);
+    }
+
+    [Fact]
+    public async Task 低風險但資料不完整的紀錄補跑時_標題寫資料不完整_父指紋與郵件去重鍵不受標題與狀況影響()
+    {
+        var service = NewService(_riskyEvents);
+        var pending = PendingRecord(new List<LogIssueSignature>(), riskLevel: "低");
+        pending.DataIncomplete = true;
+
+        var outcome = await service.RetryAiAsync(pending, historyDays: 14);
+
+        Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline, outcome.Headline);
+        Assert.Equal("", outcome.Summary);
+
+        var parent = HostDayWorkflowFingerprint.ForParentRecord(pending);
+        var mail = HostDayWorkflowFingerprint.ForMailContent(pending);
+        pending.Headline = outcome.Headline;
+        pending.Summary = outcome.Summary;
+        Assert.Equal(parent, HostDayWorkflowFingerprint.ForParentRecord(pending));
+        Assert.Equal(mail, HostDayWorkflowFingerprint.ForMailContent(pending));
     }
 
     [Fact]

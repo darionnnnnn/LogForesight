@@ -21,6 +21,7 @@ public sealed class NoAiSummaryTests : IDisposable
     private readonly FakeHostStore _hosts = new();
     private readonly RecordQueryServiceFacade _service;
     private readonly EfIssueAggregateQuery _aggregates;
+    private readonly FakeSystemSettingsService _severity = new();
 
     // 舊版統計模式寫進資料庫的佔位字（既有資料仍帶著它；測試資料用拼接避免在原始碼留下整句，見守門測試）
     private static readonly string LegacyPlaceholder = "（統計模式紀錄，" + "未呼叫 AI 分析）";
@@ -29,7 +30,7 @@ public sealed class NoAiSummaryTests : IDisposable
     {
         _recordStore = new EfAnalysisRecordStore(_fixture.NewContext, "test");
         var visibility = new AlwaysVisibleService(_hosts);
-        var severity = new FakeSystemSettingsService();
+        var severity = _severity;
         var settings = new FakeSystemSettingsStore();
         var issueHandlings = new FakeIssueHandlingStore();
         var cases = new FakeIssueCaseStore();
@@ -156,7 +157,7 @@ public sealed class NoAiSummaryTests : IDisposable
         Assert.False(NoAiSummary.IsPlaceholder(headline));
         // 已存的是佔位字時，讀取端也依同一個判定改標題
         Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline,
-            NoAiSummary.ResolveHeadline("", Array.Empty<LogIssueSignature>(), coverageGap: true));
+            NoAiSummary.ResolveHeadline("", Array.Empty<LogIssueSignature>(), coverageGap: true, RiskLevels.High));
         // 有問題時標題仍是最重的問題，資料不完整不改它
         Assert.StartsWith("shown EventId 2", NoAiSummary.HeadlineFor(new[] { Issue("shown", 2, IssueSeverity.Low, 1) }, coverageGap: true));
     }
@@ -175,9 +176,9 @@ public sealed class NoAiSummaryTests : IDisposable
     public void 解析標題_有摘要原樣回傳_佔位字才改寫()
     {
         var issues = new[] { Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤") };
-        Assert.Equal("AI 寫的標題", NoAiSummary.ResolveHeadline("AI 寫的標題", issues));
-        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline(LegacyPlaceholder, issues));
-        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline("", issues));
+        Assert.Equal("AI 寫的標題", NoAiSummary.ResolveHeadline("AI 寫的標題", issues, coverageGap: false, RiskLevels.High));
+        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline(LegacyPlaceholder, issues, coverageGap: false, RiskLevels.High));
+        Assert.Equal("disk EventId 153：磁碟錯誤", NoAiSummary.ResolveHeadline("", issues, coverageGap: false, RiskLevels.High));
         Assert.Equal("", NoAiSummary.ResolveSummary(LegacyPlaceholder));
         Assert.Equal("今日無異常訊號", NoAiSummary.ResolveSummary("今日無異常訊號"));
     }
@@ -247,6 +248,39 @@ public sealed class NoAiSummaryTests : IDisposable
         var cell = _service.GetHostDetail(host.HostId, days: 7).Timeline.Single(t => t.HasRecord);
 
         Assert.Equal("disk EventId 153：磁碟錯誤", cell.Headline);
+    }
+
+    [Theory]
+    [InlineData("資料不完整")]
+    [InlineData("最重的被隱藏")]
+    [InlineData("全部被隱藏")]
+    public void 待補日的清單與主機彙總寫同一句(string scenario)
+    {
+        const string queued = "（統計已完成，AI 分析排隊中）";
+        var issues = new List<LogIssueSignature>();
+        if (scenario != "資料不完整") issues.Add(Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"));
+        if (scenario == "最重的被隱藏") issues.Add(Issue("svc", 7, IssueSeverity.Low, 2));
+        if (scenario != "資料不完整") _severity.VisibleSeverities = new HashSet<string> { "Medium", "Low" };
+        var host = TestData.AddHost(_hosts, "HOST-A");
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Day,
+            // 沒有任何問題時只有低風險日寫得出「資料不完整」那一句，其他風險等級留空
+            RiskLevel = scenario == "資料不完整" ? RiskLevels.Low : RiskLevels.High,
+            Headline = queued, Summary = queued, AiPending = true, DataIncomplete = scenario == "資料不完整", TopIssues = issues
+        });
+        var expected = scenario switch
+        {
+            "資料不完整" => NoAiSummary.NoIssueIncompleteHeadline,
+            "最重的被隱藏" => "svc EventId 7：今日出現 2 次",
+            _ => ""
+        };
+
+        var item = Assert.Single(_service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items);
+        var group = Assert.Single(_service.SearchByHost(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items);
+
+        Assert.Equal(expected, item.Headline);
+        Assert.Equal(expected, group.LatestHeadline);
     }
 
     [Fact]

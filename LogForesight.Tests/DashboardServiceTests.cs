@@ -841,6 +841,28 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(1, summary.HighRiskDays);
     }
 
+    [Fact]
+    public void 問這頁的主機列寫得出AI摘要待補()
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        var host = AddHost("SRV-AIQ", 1);
+        _recordStore.Append(new DailyAnalysisRecord
+        {
+            HostId = host.HostId, Host = host.HostName, Date = Anchor, RiskLevel = RiskLevels.High, AiPending = true
+        });
+        var user = FakeCurrentUser.WithCapabilities();
+        var briefer = new DashboardQuestionBriefer(
+            ServiceFor(user, new SummaryCache(new DataVersionStamp()), (_, _, _) => new GapsDto()), user, new FakeSystemSettingsService());
+
+        var brief = briefer.BriefAsync(new AskAiRequest
+        {
+            Mode = AiQuestionModes.Page, Page = "dashboard", Query = "days=7",
+            Messages = new List<ChatMessageDto> { new() { Role = "user", Content = "哪台要先看？" } }
+        }, CancellationToken.None).GetAwaiter().GetResult();
+
+        Assert.Contains("AI 摘要：待補", brief.UserPrompt);
+    }
+
     /// <summary>以指定使用者與共用的快取組一個儀表板服務（其餘相依同建構子）；回報每次 gaps 呼叫的參數</summary>
     private DashboardService ServiceFor(FakeCurrentUser user, SummaryCache cache, PendingDispatchGapsProvider gaps,
         Func<AdminTodoService>? adminTodo = null, AuditLogStore? auditStore = null, DashboardBodyTimings? timings = null)

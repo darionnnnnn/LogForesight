@@ -672,7 +672,8 @@ AI 寫回時附帶的報告說明（例：本日風險事件暫存沒有合格�
    慢速趨勢／關聯比對全部是確定性計算（`LogAnalysisService.BuildStatisticalRecordAsync`），
    算完立刻寫入紀錄。需要 AI 的日子先寫入暫代內容（Headline/Summary 顯示「統計已完成，
    AI 分析排隊中」），並標記 `ai_pending = true`（`lf_daily_records` 的真實欄位，
-   全域待補查詢與強制重跑都以欄位為唯一事實來源）。取數排程**不執行任何 AI 呼叫**，
+   全域待補查詢與強制重跑都以欄位為唯一事實來源；讀取時暫代文字換成當日最重的問題、摘要留空，見
+   `NoAiSummary`）。取數排程**不執行任何 AI 呼叫**，
    也不會因 AI 慢而被拖住。
 2. **AI 分析**（`AiAnalysisHostedService`）：兩條觸發路徑。
    **跟隨取數**：取數路徑一發佈當日 PRTG finding，`SchedulerRunState` 就發出通知讓它立刻開跑

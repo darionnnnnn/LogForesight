@@ -1481,6 +1481,23 @@ public class RunExportServiceTests
     }
 
     [Fact]
+    public void AI案例_對照組不選低風險日_不管標題寫什麼()
+    {
+        using var h = new RunExportHarness();
+        var y = RunExportHarness.Y;
+        var host = h.AddHost("SRV-AI-L");
+        h.AddRecord(host, y.AddDays(-10), Anomaly, LogAnalysisService.BuildAiFormatAnomalySummary(3, "{"));
+        h.AddRecord(host, y.AddDays(-9), "資料不完整，尚未偵測到需要處理的問題", risk: "低");
+
+        var (root, _, doc) = h.Export(45);
+        using (doc)
+        {
+            var only = Assert.Single(root.G("aiFormatAnomalies").G("cases").L());
+            Assert.Equal(JsonValueKind.Null, only.G("control").ValueKind);
+        }
+    }
+
+    [Fact]
     public void AI案例_對照組_同主機最接近日期_同距離取較新_不選自己不跨主機_超過7天為null()
     {
         using var h = new RunExportHarness();
