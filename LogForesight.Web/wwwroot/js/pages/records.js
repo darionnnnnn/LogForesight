@@ -68,7 +68,7 @@ let currentUser = null;
 
 // 主機篩選（§5.4 D-4）：兩千台規模下不能把全部主機灌進一個 <select>，
 // 改成搜尋式 autocomplete＋已選主機顯示為可移除 chip。key 用字串，與 URL/DOM dataset 一致
-const selectedHosts = new Map();   // hostId(string) → hostName
+const selectedHosts = new Map();   // hostId(string) → 條件標籤文字（hostLabel，與建議清單同一個寫法）
 let hostGroups = [];
 const activeGroupIds = new Set();  // groupId(string)
 let refreshMoreFilters;
@@ -106,7 +106,9 @@ function askBlocked() {
         // 先收起面板：窄螢幕才看得到欄位，焦點也不會被面板拿回去
         onAction: () => {
             aiPage.close();
-            document.getElementById(onHost ? 'filter-host-search' : 'filter-to').focus();
+            const field = document.getElementById(onHost ? 'filter-host-search' : 'filter-to');
+            // 這次 click 接著會冒泡到 document 把主機清單收起：聚焦延到下一個工作，清單才開得起來
+            setTimeout(() => field.focus());
         }
     };
 }
@@ -245,7 +247,7 @@ async function resolveSelectedHostsFromUrl() {
             const { items } = await api.get(`/api/hosts?ids=${encodeURIComponent(ids.join(','))}`, { silent: true });
             for (const host of items) {
                 const id = String(host.hostId);
-                if (selectedHosts.has(id)) selectedHosts.set(id, host.hostName);   // 等的期間可能已換成別的主機
+                if (selectedHosts.has(id)) selectedHosts.set(id, hostLabel(host));   // 等的期間可能已換成別的主機
             }
         } catch { /* 留著編號 */ }
     }
@@ -258,7 +260,8 @@ function renderHostChips() {
 
     for (const [id, name] of selectedHosts) {
         const chip = document.createElement('span');
-        chip.className = 'lf-badge lf-badge--primary d-inline-flex align-items-center gap-1';
+        // 名稱加顯示名稱長度不定，窄螢幕要能換行
+        chip.className = 'lf-badge lf-badge--wrap lf-badge--primary d-inline-flex align-items-center gap-1';
 
         const text = document.createElement('span');
         text.textContent = name;
@@ -283,28 +286,40 @@ function renderHostChips() {
 let hostSuggestTimer = null;
 const hostSuggestGuard = createSeqGuard();
 
-/** 搜尋式主機 autocomplete：輸入 2 字元後查伺服器（防抖 250ms），點建議項加入 chip */
+/** 搜尋式主機 autocomplete：欄位有 2 字元以上時查伺服器（打字、點欄位或焦點回到欄位；防抖 250ms），點建議項加入 chip */
 function setupHostAutocomplete() {
     const input = document.getElementById('filter-host-search');
 
-    input.addEventListener('input', () => {
-        clearFieldError(input);
+    // 打字、聚焦、點擊共用同一個防抖計時器：一次點擊同時觸發 focus 與 click，只送一個請求
+    const scheduleSuggestions = () => {
         clearTimeout(hostSuggestTimer);
         const value = input.value.trim();
-        if (value.length < 2) {
-            hideHostSuggestions();
-            return;
-        }
+        if (value.length < 2) return false;
         hostSuggestTimer = setTimeout(() => loadHostSuggestions(value), 250);
+        return true;
+    };
+
+    input.addEventListener('input', () => {
+        clearFieldError(input);
+        if (!scheduleSuggestions()) hideHostSuggestions();
     });
+    // 回到欄位時清單要在（紅字叫人從清單選）；紅字不清掉
+    input.addEventListener('focus', scheduleSuggestions);
+    input.addEventListener('click', scheduleSuggestions);
 
     document.addEventListener('click', event => {
         if (!event.target.closest('#filter-host-search, #filter-host-suggestions')) hideHostSuggestions();
     });
 }
 
-function fetchHosts(query) {
-    return api.get(`/api/hosts?query=${encodeURIComponent(query)}`, { silent: true });
+/** 全文查不到而文字含「（」時，再用「（」之前的字查一次：站台顯示的「名稱（顯示名稱）」整串不是任何一個欄位 */
+async function fetchHosts(query) {
+    const get = text => api.get(`/api/hosts?query=${encodeURIComponent(text)}`, { silent: true });
+    const result = await get(query);
+    const head = query.split('（')[0].trim();
+    // head 是空字串時不查：伺服器會回全部主機
+    if (result.items.length > 0 || head === '' || head === query) return result;
+    return get(head);
 }
 
 async function loadHostSuggestions(query) {
@@ -364,7 +379,7 @@ function hideHostSuggestions() {
 
 /** 把主機加進條件，主機欄清空 */
 function selectHost(host) {
-    selectedHosts.set(String(host.hostId), host.hostName);
+    selectedHosts.set(String(host.hostId), hostLabel(host));
     renderHostChips();
     hideHostSuggestions();
     const input = document.getElementById('filter-host-search');
@@ -373,21 +388,28 @@ function selectHost(host) {
 }
 
 const HOST_UNSELECTED_MESSAGE = '主機還沒選定，請從清單選，或清空主機欄';
+const HOST_NO_SUCH_IP_MESSAGE = '沒有這個 IP 的主機，請從清單選，或清空主機欄';
+const HOST_NO_EXACT_MESSAGE = '沒有完全相符的主機，請從清單選，或清空主機欄';
 
 /** 主機欄的字沒有選定而沒有送出查詢時，清單區顯示的說明 */
 const HOST_BLOCKED = { title: '主機還沒選定', hint: '請從清單選主機，或清空主機欄後再查詢。' };
 
-/** 打的字指的是哪一台：名稱、顯示名稱或 IP 完全相同的那一台；都沒有完全相同時，唯一符合的那一台 */
-function typedHostMatch(result, text) {
-    const needle = text.toLowerCase();
-    const exact = result.items.filter(host =>
-        [host.hostName, host.displayName, host.ipAddress].some(value => value?.toLowerCase() === needle));
-    if (exact.length === 1) return exact[0];
-    return exact.length === 0 && result.total === 1 ? result.items[0] : null;
+/** 完整的 IP：四段十進位，或含冒號而整串是合法的 IPv6 */
+function isFullIp(text) {
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(text)) return true;
+    if (!text.includes(':')) return false;
+    try {
+        new URL(`http://[${text}]`);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 /**
  * 主機欄有字、但沒有從清單選：查詢之前先查出是哪一台。
+ * 名稱、顯示名稱、IP 或站台顯示的寫法完全相同的那一台；沒有完全相同時，唯一符合的那一台（完整的 IP 除外）。
+ * 已選的主機不算台數。
  * @returns 'ready' 照常查詢；'superseded' 較新的查詢接手，停下；'blocked' 不能查詢
  */
 async function resolveTypedHost(seq) {
@@ -398,32 +420,57 @@ async function resolveTypedHost(seq) {
         result = await fetchHosts(text);
     } catch { /* result 留 null */ }
     if (!searchGuard.isCurrent(seq)) return 'superseded';
-    // 等的期間改了字：這次的查詢結果不再代表欄位內容，不加條件也不顯示錯誤
-    if (input.value.trim() !== text) return 'blocked';
+    const current = input.value.trim();
+    // 等的期間清空了欄位：就是不限主機，這次查詢照常進行
+    if (current === '') return 'ready';
+    // 改成別的字：這次的查詢結果不再代表欄位內容，不加條件也不顯示錯誤
+    if (current !== text) return 'blocked';
 
     if (!result) {
         setFieldError(input, '主機清單讀取失敗，請再試一次');
         return 'blocked';
     }
-    const host = typedHostMatch(result, text);
-    if (host) {
-        selectHost(host);
+    if (result.items.length === 0) {
+        setFieldError(input, '找不到這台主機。已停用或你沒有權限的主機不會列出');
+        return 'blocked';
+    }
+
+    const needle = text.toLowerCase();
+    const fields = host => [host.hostName, host.displayName, host.ipAddress];
+    // 清單的寫法是 hostLabel，報表的寫法是「顯示名稱（名稱）」
+    const isExact = host => [...fields(host), hostLabel(host), host.displayName && `${host.displayName}（${host.hostName}）`]
+        .some(value => value?.toLowerCase() === needle);
+    // 打的字真的在那台的欄位裡；用「（」前段退回查到的不算
+    const contains = host => fields(host).some(value => value?.toLowerCase().includes(needle));
+
+    const unselected = result.items.filter(host => !selectedHosts.has(String(host.hostId)));
+    const exact = unselected.filter(isExact);
+    const fullIp = isFullIp(text);
+    let match = exact.length === 1 ? exact[0] : null;
+    if (exact.length === 0) {
+        // 打的就是已選的那台，或符合的全都已經是條件：沒有東西要加，清空欄位照常查詢
+        if (result.items.some(isExact)
+            || (!fullIp && !result.truncated && unselected.length === 0 && result.items.every(contains))) {
+            hideHostSuggestions();
+            input.value = '';
+            clearFieldError(input);
+            return 'ready';
+        }
+        // 完整的 IP 只認完全相同：10.1.1.1 不能自動換成 10.1.1.10
+        if (!fullIp && !result.truncated && unselected.length === 1 && contains(unselected[0])) match = unselected[0];
+    }
+    if (match) {
+        selectHost(match);
         currentPage = 1;
         return 'ready';
     }
-    // 符合的全都已經是條件：沒有東西可以再選，清空欄位照常查詢
-    if (result.items.length > 0 && !result.truncated && result.items.every(h => selectedHosts.has(String(h.hostId)))) {
-        input.value = '';
-        clearFieldError(input);
-        return 'ready';
-    }
-    if (result.items.length === 0) {
-        setFieldError(input, '找不到這台主機。已停用或你沒有權限的主機不會列出');
-    } else {
-        setFieldError(input, '符合的主機不只一台，請從清單選');
-        hideHostSuggestions();
-        showHostSuggestions(result);
-    }
+
+    let message = '符合的主機不只一台，請從清單選';
+    if (exact.length === 0 && fullIp) message = HOST_NO_SUCH_IP_MESSAGE;
+    else if (exact.length === 0 && !result.items.some(contains)) message = HOST_NO_EXACT_MESSAGE;
+    setFieldError(input, message);
+    hideHostSuggestions();
+    showHostSuggestions(result);
     return 'blocked';
 }
 

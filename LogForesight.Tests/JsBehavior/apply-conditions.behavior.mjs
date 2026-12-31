@@ -101,6 +101,7 @@ async function openRecords(search, { hosts = {}, holdHosts = null } = {}) {
     const page = runPage('records.js', {
         ...format, api,
         createSeqGuard: (await load('core', 'async-guards.js')).createSeqGuard,
+        hostLabel: new Function(`${extract(read('core', 'host-quick-search.js'), 'export function hostLabel(')}\nreturn hostLabel;`)(),
         renderChips: new Function('document', `${extract(ui, 'export function renderChips(')}\nreturn renderChips;`)(document),
         filterDisclosure: (_target, count) => ({ button: dom.newElement('button'), refresh({ expand } = {}) { expandedWith.push(expand === true && count() > 0); } }),
         showRangeProblem: () => null, bindRangeChips() { }, loadPageSize: () => 20, PAGE_SIZE_OPTIONS: [20, 50, 100],

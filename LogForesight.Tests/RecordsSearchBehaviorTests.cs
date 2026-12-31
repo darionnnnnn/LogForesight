@@ -64,6 +64,22 @@ public class RecordsSearchBehaviorTests
     [InlineData("主機欄_查詢擋下後不能問AI_到下一次查詢為止")]
     [InlineData("主機欄_擋下後清空還沒查詢不能歸納")]
     [InlineData("日期有誤被擋下時不能問AI")]
+    [InlineData("主機欄_點欄位或焦點回來時以現值重開清單")]
+    [InlineData("主機欄_不到兩個字時點它不查")]
+    [InlineData("主機欄_按到主機欄後焦點在主機欄且清單打開")]
+    [InlineData("主機欄_完整IP只有相近的主機時不自動換台")]
+    [InlineData("主機欄_完整IP相近的都已選過時也不照常查詢")]
+    [InlineData("主機欄_完整IP完全相同自動加入")]
+    [InlineData("主機欄_半截IP只有一台符合自動加入")]
+    [InlineData("主機欄_站台顯示的寫法貼回來認得")]
+    [InlineData("主機欄_全文查得到時不再查第二次")]
+    [InlineData("主機欄_只靠前段查到的不自動採用")]
+    [InlineData("主機欄_建議清單貼全名也查得到")]
+    [InlineData("主機欄_條件標籤與清單同寫法")]
+    [InlineData("主機欄_查詢中清空欄位照常查詢")]
+    [InlineData("主機欄_已選的不算不只一台")]
+    [InlineData("主機欄_打的字等於已選的那台時不改加別台")]
+    [InlineData("主機欄_結果被截斷時扣掉已選剩一台也不自動加入")]
     public void 查詢頁search行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");
