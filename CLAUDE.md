@@ -44,7 +44,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   併入順序：併 `dev` 並推送 → 看這次 CI 的結論 → 通過才刪除該 `feature/*` 分支；測試紅就在該分支修好再併一次。
   被取消且沒有執行任何步驟是 GitHub 配不到執行機，不是測試紅：重跑該工作，仍配不到時 macOS 以本機全量為準。
   註記寫「exceeded the maximum execution time」是跑到時間上限被切斷，也不是測試紅：先看有沒有失敗的測試，再比對歷次耗時（Windows 整份多半 35～60 分鐘）。
-- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 macOS **15,416 通過／37 略過**、Windows **15,432 通過／21 略過**（Windows 是由 macOS 的總數推算，以併入 `dev` 後的 CI 為準），全量 Windows 約 30～45 分鐘、macOS 約 5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
+- **測試**：`dotnet test`（根目錄）。改動需維持全綠——目前基線 macOS **15,460 通過／37 略過**、Windows **15,476 通過／21 略過**（Windows 是由 macOS 的總數推算，以併入 `dev` 後的 CI 為準），全量 Windows 約 30～45 分鐘、macOS 約 5 分鐘（耗時分析用 `LogForesight.Tests/tools/test-timing.py`）。前端行為測試需要 Node.js 22.7 以上；CI 在 Windows 與 macOS 各跑一次全量。環境變數由 `LogForesight.Tests/test.runsettings` 帶入，
   Windows 沒有人登入桌面時 `CertificatePinningTests` 10 筆會紅（匯入測試憑證被拒），登入後再跑。Windows 略過的 21 筆是 20 筆規模壓測（設 `LF_SCALE_BENCH=1` 才跑）與 1 筆 `FindSentenceTests` 的真實模型案例（設 `LF_FIND_AI_URL` 才跑）；macOS 另略過 `[WindowsFact]`／`[WindowsTheory]`。文件／說明書批次可先跑定向的
   `dotnet test --filter "FullyQualifiedName~HelpContentServiceTests|FullyQualifiedName~HelpWritingGuide"`（後者是說明書句長守門，名稱不含 HelpContent，漏掉就是超長句一路帶到全量）與 JSON／Markdown 結構校驗；
   不把定向結果當成整合基線。**改前端的段落**定向篩選至少要含 `UiTests|JsModuleImport|BehaviorTests|ApiTimeout`——
@@ -52,7 +52,7 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
   全量裡單一 Node 行為案例約 5 秒逾時而其餘全綠時，單獨重跑該測試類，通過即為負載下的偶發；
   `LogForesight.Tests/JsBehavior/*.behavior.mjs` 以切函式＋替身執行頁面模組，頁面新增匯入的共用函式要在替身補一份。SQL Server 驗證限 EF `ToQueryString` provider 翻譯，未連線實際 SQL Server；模擬整合／SQLite 結果也不代表正式站台或真實 PRTG 驗證。
   交辦與派工的整體行為另有三個工具（預設不跑）：`UsabilitySimulationTests`（`LF_USABILITY_SIM=<目錄>`，多日模擬，輸出 `metrics.tsv`）、
-  `LogForesight.Tests/tools/multi-user.mjs`（多個隔離工作階段同時操作站台，輸出逐步時間軸）、`tools/db-invariants.sql`（交辦資料十項一致性，應全為 0）。
+  `LogForesight.Tests/tools/multi-user.mjs`（多個隔離工作階段同時操作站台，輸出逐步時間軸；資料用 `LF_USABILITY_SIM` 產生的那份，情境中斷或前置不足即失敗）、`tools/db-invariants.sql`（交辦資料十項一致性，應全為 0）。
   部署前驗證＝跑測試（規則合法性、遮蔽偵測、關聯層覆蓋皆為自動化測試，非手動 CLI）。
 - **版號**：`1.0.<輪次>.<修訂>`，規則寫在 `Directory.Build.props` 註解。開新一輪的第一個提交就把輪次改成該輪 `FEEDBACK-N-PLAN` 的 N、修訂歸 0；
   實作方自查修正、換模型體檢修正、併 dev 後的實測補修各加 1 次修訂（同一批多個 commit 只加一次）；零星修補只加修訂。
