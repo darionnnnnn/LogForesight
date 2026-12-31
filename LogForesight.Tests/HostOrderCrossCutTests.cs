@@ -432,4 +432,45 @@ public class HostOrderCrossCutTests
         Assert.Equal(HostsController.AutocompleteLimit, capped.Items.Count);
         Assert.Equal(30, capped.Total);
     }
+
+    [Theory]
+    [InlineData("zz-target")]
+    [InlineData("訂單主機")]
+    [InlineData("10.1.1.1")]
+    public void 主機搜尋_名稱顯示名稱或IP完全相同的排第一筆且一定回傳(string query)
+    {
+        // 30 台名稱排在前面、三個欄位都只是「包含」查詢字串
+        var others = Enumerable.Range(10, 30)
+            .Select(i => AddDisplayHost($"AA-ZZ-TARGET-{i}", $"訂單主機備援{i}", $"10.1.1.1{i}")).ToArray();
+        var target = AddDisplayHost("ZZ-TARGET", "訂單主機", "10.1.1.1");
+
+        var result = Controller(others.Append(target).ToArray()).GetVisibleHosts(query.ToUpperInvariant()).Data!;
+
+        Assert.Equal(target.HostId, result.Items[0].HostId);
+        Assert.Equal(HostsController.AutocompleteLimit, result.Items.Count);
+        Assert.Equal(31, result.Total);
+    }
+
+    [Fact]
+    public void 主機搜尋_完全相同但看不到的主機不回傳()
+    {
+        var shown = AddHost("WEB-010", "10.1.1.10");
+        var hidden = AddHost("WEB-01", "10.1.1.1");
+
+        foreach (var query in new[] { "web-01", "10.1.1.1" })
+            Assert.DoesNotContain(Controller(shown).GetVisibleHosts(query).Data!.Items, h => h.HostId == hidden.HostId);
+    }
+
+    [Fact]
+    public void 主機搜尋_完全相同但停用的主機不回傳()
+    {
+        var shown = AddHost("WEB-010", "10.1.1.10");
+        var stopped = _hosts.Upsert(new WebHost { HostName = "WEB-01", IpAddress = "10.1.1.1", Active = false });
+
+        foreach (var query in new[] { "web-01", "10.1.1.1" })
+            Assert.DoesNotContain(Controller(shown, stopped).GetVisibleHosts(query).Data!.Items, h => h.HostId == stopped.HostId);
+    }
+
+    private WebHost AddDisplayHost(string name, string displayName, string ip) =>
+        _hosts.Upsert(new WebHost { HostName = name, DisplayName = displayName, IpAddress = ip, Active = true });
 }

@@ -33,6 +33,8 @@ import { openIssueStatusReplyModal } from './issue-status-reply.js';
 import { openIssueMuteModal } from './issue-mute-modal.js';
 import { openHideTriage, HIDE_TRIAGE_ACTION } from './hide-triage-panel.js';
 import { bindRangeChips, showRangeProblem, RANGE_BLOCKED } from '../core/date-range.js';
+import { setFieldError, clearFieldError } from '../core/field-errors.js';
+import { hostLabel } from '../core/host-quick-search.js';
 import { createSeqGuard } from '../core/async-guards.js';
 import { fadeIn, reveal, watchChanges, swap } from '../core/motion.js';
 import { registerAiPage } from '../core/ai-assistant.js';
@@ -81,9 +83,10 @@ async function init() {
     await Promise.all([resolveSelectedHostsFromUrl(), loadGroupOptions(), applyDayRiskVisibility()]);
     // 條件的選項到齊才開放由對話帶入
     aiPage = registerAiPage({ getQuery: () => location.search, applyQuery, askPage: true, experimental: true, getBlocked: askBlocked });
+    // 先掛主機欄：首次查詢要等回應，這段期間打的字也要有清單與清錯誤
+    setupHostAutocomplete();
     await search();
     initAiSummary();
-    setupHostAutocomplete();
 }
 
 /** 只有「依問題」有全部結果的總數；其他檢視只交得出目前這一頁，AI 會把「這頁沒有」說成「沒有」 */
@@ -154,6 +157,12 @@ function showAiSummaryNotice(area, text) {
 
 async function runAiSummary() {
     if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) return;
+    // 歸納用的是網址上的條件；主機欄還有沒選定的字時，網址不含它
+    const hostInput = document.getElementById('filter-host-search');
+    if (hostInput.value.trim()) {
+        if (hostInput.getAttribute('aria-invalid') !== 'true') setFieldError(hostInput, HOST_UNSELECTED_MESSAGE);
+        return;
+    }
     const area = document.getElementById('ai-summary');
     const button = document.getElementById('btn-ai-summary');
     const restore = withBusy(button, '歸納中');
@@ -247,74 +256,150 @@ function renderHostChips() {
     }
 }
 
+let hostSuggestTimer = null;
+const hostSuggestGuard = createSeqGuard();
+
 /** 搜尋式主機 autocomplete：輸入 2 字元後查伺服器（防抖 250ms），點建議項加入 chip */
 function setupHostAutocomplete() {
     const input = document.getElementById('filter-host-search');
-    const suggestions = document.getElementById('filter-host-suggestions');
-    let debounceTimer = null;
 
     input.addEventListener('input', () => {
-        clearTimeout(debounceTimer);
+        clearFieldError(input);
+        clearTimeout(hostSuggestTimer);
         const value = input.value.trim();
         if (value.length < 2) {
             hideHostSuggestions();
             return;
         }
-        debounceTimer = setTimeout(() => loadHostSuggestions(value), 250);
+        hostSuggestTimer = setTimeout(() => loadHostSuggestions(value), 250);
     });
 
     document.addEventListener('click', event => {
         if (!event.target.closest('#filter-host-search, #filter-host-suggestions')) hideHostSuggestions();
     });
+}
 
-    async function loadHostSuggestions(query) {
-        let result;
-        try {
-            result = await api.get(`/api/hosts?query=${encodeURIComponent(query)}`, { silent: true });
-        } catch {
-            return;
-        }
+function fetchHosts(query) {
+    return api.get(`/api/hosts?query=${encodeURIComponent(query)}`, { silent: true });
+}
 
-        const candidates = result.items.filter(h => !selectedHosts.has(String(h.hostId)));
-        suggestions.replaceChildren();
-
-        if (candidates.length === 0) {
-            suggestions.classList.remove('show');
-            return;
-        }
-
-        for (const host of candidates) {
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'dropdown-item small';
-            item.textContent = host.hostName;
-            item.addEventListener('click', () => {
-                selectedHosts.set(String(host.hostId), host.hostName);
-                renderHostChips();
-                hideHostSuggestions();
-                input.value = '';
-                currentPage = 1;
-                search();
-            });
-            suggestions.appendChild(item);
-        }
-
-        // 截斷要說出來（體檢 X4）：2000 台環境輸入常見前綴可能有數百台符合，
-        // 只出現 20 筆而不說明，使用者會合理地認為「就只有這 20 台」
-        if (result.truncated) {
-            const note = document.createElement('div');
-            note.className = 'dropdown-item-text lf-text-meta border-top';
-            note.textContent = `顯示前 ${result.items.length} 筆，共 ${result.total} 筆符合，請再輸入以縮小範圍`;
-            suggestions.appendChild(note);
-        }
-
-        suggestions.classList.add('show');
+async function loadHostSuggestions(query) {
+    const seq = hostSuggestGuard.next();
+    let result;
+    try {
+        result = await fetchHosts(query);
+    } catch {
+        return;
     }
+    // 清單已收起（選了主機、點到別處）：晚到的回應不再打開它
+    if (hostSuggestGuard.isCurrent(seq)) showHostSuggestions(result);
+}
 
-    function hideHostSuggestions() {
-        suggestions.replaceChildren();
+function showHostSuggestions(result) {
+    const suggestions = document.getElementById('filter-host-suggestions');
+    const candidates = result.items.filter(h => !selectedHosts.has(String(h.hostId)));
+    suggestions.replaceChildren();
+
+    if (candidates.length === 0) {
         suggestions.classList.remove('show');
+        return;
     }
+
+    for (const host of candidates) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'dropdown-item small';
+        item.textContent = hostLabel(host);
+        item.addEventListener('click', () => {
+            selectHost(host);
+            currentPage = 1;
+            search();
+        });
+        suggestions.appendChild(item);
+    }
+
+    // 截斷要說出來（體檢 X4）：2000 台環境輸入常見前綴可能有數百台符合，
+    // 只出現 20 筆而不說明，使用者會合理地認為「就只有這 20 台」
+    if (result.truncated) {
+        const note = document.createElement('div');
+        note.className = 'dropdown-item-text lf-text-meta border-top';
+        note.textContent = `顯示前 ${result.items.length} 筆，共 ${result.total} 筆符合，請再輸入以縮小範圍`;
+        suggestions.appendChild(note);
+    }
+
+    suggestions.classList.add('show');
+}
+
+function hideHostSuggestions() {
+    clearTimeout(hostSuggestTimer);
+    hostSuggestGuard.next();
+    const suggestions = document.getElementById('filter-host-suggestions');
+    suggestions.replaceChildren();
+    suggestions.classList.remove('show');
+}
+
+/** 把主機加進條件，主機欄清空 */
+function selectHost(host) {
+    selectedHosts.set(String(host.hostId), host.hostName);
+    renderHostChips();
+    hideHostSuggestions();
+    const input = document.getElementById('filter-host-search');
+    input.value = '';
+    clearFieldError(input);
+}
+
+const HOST_UNSELECTED_MESSAGE = '主機還沒選定，請從清單選，或清空主機欄';
+
+/** 主機欄的字沒有選定而沒有送出查詢時，清單區顯示的說明 */
+const HOST_BLOCKED = { title: '主機還沒選定', hint: '請從清單選主機，或清空主機欄後再查詢。' };
+
+/** 打的字指的是哪一台：名稱、顯示名稱或 IP 完全相同的那一台；都沒有完全相同時，唯一符合的那一台 */
+function typedHostMatch(result, text) {
+    const needle = text.toLowerCase();
+    const exact = result.items.filter(host =>
+        [host.hostName, host.displayName, host.ipAddress].some(value => value?.toLowerCase() === needle));
+    if (exact.length === 1) return exact[0];
+    return exact.length === 0 && result.total === 1 ? result.items[0] : null;
+}
+
+/**
+ * 主機欄有字、但沒有從清單選：查詢之前先查出是哪一台。
+ * @returns 'ready' 照常查詢；'superseded' 較新的查詢接手，停下；'blocked' 不能查詢
+ */
+async function resolveTypedHost(seq) {
+    const input = document.getElementById('filter-host-search');
+    const text = input.value.trim();
+    let result = null;
+    try {
+        result = await fetchHosts(text);
+    } catch { /* result 留 null */ }
+    if (!searchGuard.isCurrent(seq)) return 'superseded';
+    // 等的期間改了字：這次的查詢結果不再代表欄位內容，不加條件也不顯示錯誤
+    if (input.value.trim() !== text) return 'blocked';
+
+    if (!result) {
+        setFieldError(input, '主機清單讀取失敗，請再試一次');
+        return 'blocked';
+    }
+    const host = typedHostMatch(result, text);
+    if (host) {
+        selectHost(host);
+        currentPage = 1;
+        return 'ready';
+    }
+    // 符合的全都已經是條件：沒有東西可以再選，清空欄位照常查詢
+    if (result.items.length > 0 && !result.truncated && result.items.every(h => selectedHosts.has(String(h.hostId)))) {
+        input.value = '';
+        return 'ready';
+    }
+    if (result.items.length === 0) {
+        setFieldError(input, '找不到這台主機。已停用或你沒有權限的主機不會列出');
+    } else {
+        setFieldError(input, '符合的主機不只一台，請從清單選');
+        hideHostSuggestions();
+        showHostSuggestions(result);
+    }
+    return 'blocked';
 }
 
 /** 主機群組 chip（§5.4 D-4）：只列出目前使用者看得到主機所屬的群組，選了不限的角色不會看到空群組 */
@@ -365,7 +450,9 @@ async function applyQuery(query) {
     const flashChanges = watchChanges(document.querySelectorAll('.lf-toolbar__field, .lf-toolbar__group'));
     history.replaceState(null, '', query ? `?${query}` : location.pathname);
     arrivalSearch = location.search;
-    document.getElementById('filter-host-search').value = '';
+    const hostInput = document.getElementById('filter-host-search');
+    hostInput.value = '';
+    clearFieldError(hostInput);   // 程式改值不會觸發輸入事件
     applyUrlToForm();
     setChips('filter-group-chips', 'group', [...activeGroupIds]);
     refreshMoreFilters({ expand: true });
@@ -534,14 +621,30 @@ const ENDPOINT = {
 // 查詢序號守門：視角切換、連續篩選都會重發查詢，舊回應晚到不得蓋掉新結果
 const searchGuard = createSeqGuard();
 
+/** 條件有問題、不送查詢時：清掉上一次的結果、筆數、分頁與 AI 歸納，清單位置說明原因 */
+function clearResults(reason) {
+    lastResult = null;
+    for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
+    renderHideGuide(false);
+    renderEmpty(listContainer, reason);
+}
+
 async function search() {
     const seq = searchGuard.next();
     const view = currentView;
+    const hostInput = document.getElementById('filter-host-search');
+    if (hostInput.value.trim()) {
+        const outcome = await resolveTypedHost(seq);
+        if (outcome === 'superseded') return;
+        if (outcome === 'blocked') {
+            clearResults(HOST_BLOCKED);
+            return;
+        }
+    } else {
+        clearFieldError(hostInput);
+    }
     if (showRangeProblem(document.getElementById('filter-from'), document.getElementById('filter-to'))) {
-        lastResult = null;
-        for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
-        renderHideGuide(false);
-        renderEmpty(listContainer, RANGE_BLOCKED);
+        clearResults(RANGE_BLOCKED);
         return;
     }
     const filters = collectFilters();

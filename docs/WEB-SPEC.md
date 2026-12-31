@@ -1299,8 +1299,13 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   卡片標頭的檢視切換、筆數說明與動作鈕在窄螢幕各自換行，筆數說明不被擠成窄欄。
 - **主機篩選為 autocomplete**：兩千台規模下不能把全部主機灌進一個
   `<select multiple>`。輸入 2 字元後查 `GET api/hosts?query=`（伺服器端包含比對、上限 20 筆），
-  已選主機顯示為可移除 chip；URL 帶入的 `hostIds` 以 `GET api/hosts?ids=`（精確取回、不受上限）
+  清單每項寫「主機名稱（顯示名稱）」（與頁頂主機快速搜尋同一個 `hostLabel`），已選主機顯示為可移除 chip；URL 帶入的 `hostIds` 以 `GET api/hosts?ids=`（精確取回、不受上限）
   解析回顯示名稱，下鑽連結才能正確還原成 chip。
+- **主機欄有字但沒有從清單選**：任何一種查詢（套用、風險與狀態按鈕、期間快捷、換視角、換頁）送出前先查一次主機。
+  主機名稱、顯示名稱或 IP 完全相同（不分大小寫）的剛好一台，或沒有完全相同而只有一台符合，就加入條件、清空欄位、回到第 1 頁照常查詢。
+  其他情況不查詢，欄位下方（`core/field-errors.js`）說明原因：兩台以上（同時打開清單）、一台都沒有（含停用與沒有權限）、主機清單讀取失敗；
+  清掉上一次的結果、筆數、分頁與 AI 歸納，清單位置寫「主機還沒選定」。查詢期間改了字，不加條件也不顯示錯誤，清單一樣清掉。
+  欄位還有字時「AI 歸納」不送請求。改字、選了主機或由詢問 AI 的找資料代為清空時，錯誤消失。欄位空白時不多查。
 - **主機群組 chip**：`GET api/hosts/groups`（只列出使用者看得到主機所屬的
   群組，不洩漏看不到的部門）；`GroupIds` 於 `RecordSearchRequest` 展開為主機集合後與 `HostIds` 取聯集。
 - **處理狀態對外一律三態**：清單、CSV、儀表板／
@@ -1314,6 +1319,7 @@ JSON 回覆在**解析之前**先把 `$…$` 裡認得的指令補成兩個反�
   詳細結論（不處理/誤報/已知雜訊）只在風險日詳情頁的問題層級呈現。
 - 主機篩選與頁頂主機快速搜尋共用 `GET api/hosts?query=&limit=`：`query` 比對主機名稱、Sentinel 回報的顯示名與最近已知 IP（包含、不分大小寫、可見範圍內、僅啟用主機），
   `limit` 限縮筆數（1 到 20，預設 20；快速搜尋要 10），回應列另帶 `displayName`、`ipAddress`。
+  主機名稱、顯示名稱或 IP 與 `query` 完全相同的排最前面（截斷時不會被只是包含的擠掉），其餘依主機名稱排序。
 - API：`GET api/records?hostIds=&groupIds=&from=&to=&riskLevels=&categories=&severity=&eventId=&statuses=&overdue=&sort=&dir=&page=&pageSize=`
   （`severity`/`overdue` 為下鑽用選用參數，§10.3；三視角端點 `api/records`、`api/records/by-host`、`api/records/by-date` 皆支援 `groupIds`／`sort`/`dir`——
   明細視角 `sort` 為 `date`/`host`/`risk`，依主機視角為 `host`/`highRisk`/`mediumRisk`/`lowRisk`/`correlation`，

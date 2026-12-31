@@ -125,9 +125,10 @@ const cases = {
 
     async recordsSearchBlocksReversedRange() {
         await assertPageGuard((from, to) => {
-            const { page, calls } = buildPage('records.js', ['async function search('], {
-                inputs: { 'filter-from': from, 'filter-to': to },
+            const { page, calls } = buildPage('records.js', ['function clearResults(', 'async function search('], {
+                inputs: { 'filter-from': from, 'filter-to': to, 'filter-host-search': dateInput('') },
                 prelude: `
+                    const clearFieldError = () => {};
                     let currentView = 'detail', currentPage = 1, lastResult = null, lastRiskLevels = [];
                     const listContainer = {};
                     const ENDPOINT = { detail: '/api/records' };
