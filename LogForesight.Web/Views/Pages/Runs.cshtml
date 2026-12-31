@@ -120,8 +120,12 @@
             </div>
             @* 未啟用時指路到真正的啟用核取方塊；數值取數對象不是模組開關。 *@
             <div class="lf-text-meta d-none" id="prtg-disabled-hint">
-                <span class="d-none" data-maintain-only data-maintain-action>要啟用自動擷取，請到 <a href="@Url.Content("~/admin/prtg")#params">PRTG 維護頁「擷取參數」</a>勾選「啟用 PRTG 擷取」並儲存；</span>
-                停用時排程擷取與回填不執行；維護者仍可手動同步結構。
+                <span class="d-none" data-maintain-only data-maintain-action>要啟用自動擷取，請到 <a href="@Url.Content("~/admin/prtg")#params">PRTG 維護頁「擷取參數」</a>勾選「啟用 PRTG 擷取」並儲存。</span>
+                停用的影響
+                <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" aria-label="PRTG 停用的影響說明"
+                        data-bs-content="停用時排程擷取與回填不執行；維護者仍可手動同步結構。">
+                    <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
+                </button>
             </div>
             @* 已啟用但認證密文解不開（金鑰檔與資料庫不相符）：夜間會略過 PRTG，指路到「連線」頁籤重新輸入。 *@
             <div class="lf-text-alert d-none" id="prtg-credential-hint">

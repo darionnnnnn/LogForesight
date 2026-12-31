@@ -32,7 +32,7 @@ const enumMembers = (file, name) => new RegExp(`enum ${name} \\{([^}]*)\\}`).exe
 const stringConstants = file => [...readRepo(file).matchAll(/public const string \w+ = "([^"]+)";/g)].map(m => m[1]);
 
 const { fact, metaLine } = await import(pathToFileURL(path.join(jsRoot, 'core', 'elements.js')));
-const { aiStateText } = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')));
+const { aiStateText, recoveryReasonText } = await import(pathToFileURL(path.join(jsRoot, 'core', 'format.js')));
 
 /** 單日主機明細的欄位與展開內容：production 原文，畫面元件為替身 */
 function loadColumns() {
@@ -43,7 +43,8 @@ function loadColumns() {
     const listStart = src.indexOf('const RUN_LIST_COLUMNS');
     const list = src.slice(listStart, src.indexOf('\n];', listStart) + 3);
     const stubs = {
-        document, fact, metaLine, aiStateText,
+        document, fact, metaLine, aiStateText, recoveryReasonText,
+        runTriggerText: r => r.triggerText,
         STATUS_META: { success: { label: '成功' }, warning: { label: '有警告' }, none: { label: '未執行' } },
         appUrl: value => `/lf${value}`,
         headerWithHelp: (title, content) => Object.assign(document.createElement('span'), { help: { title, content } }),
@@ -58,7 +59,8 @@ function loadColumns() {
         columns: made.DAY_DETAIL_COLUMNS,
         progress: row => made.DAY_DETAIL_COLUMNS[2].render(row),
         detail: row => made.progressDetail(row),
-        runListStatus: made.RUN_LIST_COLUMNS.find(c => c.title === '狀態')
+        runListStatus: made.RUN_LIST_COLUMNS.find(c => c.title === '狀態'),
+        runListTrigger: made.RUN_LIST_COLUMNS.find(c => c.title === '觸發來源')
     };
 }
 
@@ -270,6 +272,24 @@ const cases = {
     },
 
     /** 資料等待恢復：內容過大與認不得的代碼是系統自己排隊，內容或主機識別無效要人看 */
+    resumeSummarySitsUnderStatus() {
+        const ui = loadColumns();
+        const run = { status: 'warning', triggerText: '排程', resumeSummary: '3 台裝置待補' };
+        assert.ok(text(ui.runListStatus.render(run)).includes('仍待補：3 台裝置待補'));
+        assert.equal(text(ui.runListTrigger.render(run)), '排程');
+        assert.equal(text(ui.runListStatus.render({ ...run, resumeSummary: null })), '有警告');
+    },
+
+    // 展開區的恢復原因寫中文；不認得的代碼只寫狀態，不印出英文
+    recoveryReasonInChinese() {
+        const ui = loadColumns();
+        const shown = reason => facts(ui.detail(host({ workflowRecoveryState: 'waiting', workflowRecoveryReason: reason, workflowOutcome: 'pending' })))['資料'];
+        assert.equal(shown('recovery-payload-invalid'), '需檢查（內容無法解析）');
+        assert.equal(shown('recovery-host-id-invalid'), '需檢查（主機編號無效）');
+        assert.equal(shown('recovery-payload-over-limit'), '排隊恢復中（內容過大）');
+        assert.equal(shown('recovery-something-new'), '排隊恢復中');
+    },
+
     recoveryStates() {
         const ui = loadColumns();
         const recovery = (reason, outcome) => host({ workflowRecoveryState: 'waiting', workflowRecoveryReason: reason, workflowOutcome: outcome });

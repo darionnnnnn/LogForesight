@@ -35,8 +35,8 @@ export function logSourceName(value) {
 const NETIQ_ATTEMPT_STATUS_NAMES = {
     'running': '執行中',
     'success': '成功',
-    'partial': '部分完成',
-    'retained-incomplete': '保留不完整結果',
+    'partial': '部分取得',
+    'retained-incomplete': '部分取得，保留上次結果',
     'failed': '失敗',
     'stopped': '已停止',
     'empty-once': '查無資料待複查'
@@ -44,6 +44,16 @@ const NETIQ_ATTEMPT_STATUS_NAMES = {
 
 export function netiqAttemptStatusName(value) {
     return NETIQ_ATTEMPT_STATUS_NAMES[value] ?? '未知';
+}
+
+/** 主機日恢復原因碼的中文（健康頁與排程作業共用）；不認得的回 null，由呼叫端決定怎麼寫 */
+export function recoveryReasonText(code) {
+    const reasons = {
+        'recovery-payload-over-limit': '內容過大',
+        'recovery-payload-invalid': '內容無法解析',
+        'recovery-host-id-invalid': '主機編號無效'
+    };
+    return Object.hasOwn(reasons, code) ? reasons[code] : null;
 }
 
 /**

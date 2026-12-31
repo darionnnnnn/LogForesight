@@ -5,7 +5,7 @@
 import { api } from '../core/api.js';
 import { toast, withBusy, renderTable, renderError, button as uiButton } from '../core/ui.js';
 import { statusNote } from '../core/elements.js';
-import { formatDate, formatDateTime, formatNumber, prtgFreshnessLabel, statusBadge, toLocalDateString } from '../core/format.js';
+import { formatDate, formatDateTime, formatNumber, prtgFreshnessLabel, recoveryReasonText, statusBadge, toLocalDateString } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
 import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 
@@ -421,13 +421,8 @@ function mailLedgerNotice(ledger) {
  */
 export function hostDayRecoveryStatus(recovery) {
     if (!recovery.waiting) return '正常';
-    const reasons = {
-        'recovery-payload-over-limit': '內容過大',
-        'recovery-payload-invalid': '內容無法解析',
-        'recovery-host-id-invalid': '主機編號無效'
-    };
     const breakdown = Object.entries(recovery.byReason ?? {})
-        .map(([code, count]) => `${reasons[code] ?? code} ${formatNumber(count)}`).join('、');
+        .map(([code, count]) => `${recoveryReasonText(code) ?? code} ${formatNumber(count)}`).join('、');
     return recovery.needsAttention > 0
         ? `需要檢查 ${formatNumber(recovery.needsAttention)} 筆（共 ${formatNumber(recovery.waiting)} 筆等待：${breakdown}）`
         : `排隊處理中 ${formatNumber(recovery.waiting)} 筆（${breakdown}）`;

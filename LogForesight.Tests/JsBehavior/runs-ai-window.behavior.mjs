@@ -48,6 +48,12 @@ function loadHint(canMaintain) {
     return new Function('canMaintainSchedule', 'formatDateTime', body)(canMaintain, v => v);
 }
 
+function loadOutcome() {
+    const helpIcon = content => Object.assign(document.createElement('button'), { className: 'lf-help', help: content });
+    const body = `${extract('function setMessageTone')}\n${extract('function renderLastRunOutcome')}\nreturn renderLastRunOutcome;`;
+    return new Function('document', 'helpIcon', 'formatDateTime', body)(document, helpIcon, v => v);
+}
+
 const render = (...args) => {
     const render = load();
     const el = dom.newElement('span');
@@ -59,7 +65,7 @@ const cases = {
     // 空窗口：後端 nextTriggerTime 為 null、aiWindowConfigured 為 false → 說明不會自動執行，並連到窗口設定
     async noWindowSaysNotAutomaticAndLinks() {
         const el = render(true, null, false);
-        assert.ok(el.textContent.includes('未設定窗口，AI 不會自動執行'), el.textContent);
+        assert.equal(el.textContent, '未設定　前往設定窗口');
         assert.ok(!el.textContent.includes('窗口內，隨時可跑'), '沒有窗口不能說隨時可跑');
         const link = el.children.find(c => c.tagName?.toLowerCase() === 'a');
         assert.ok(link, '要有連結');
@@ -69,19 +75,47 @@ const cases = {
     async noWindowWithoutMaintainHasNoLink() {
         const el = dom.newElement('span');
         load(false)(el, true, null, false);
-        assert.ok(el.textContent.includes('未設定窗口，AI 不會自動執行；請管理員'), el.textContent);
+        assert.equal(el.textContent, '未設定');
         assert.ok(!el.children.some(c => c.tagName?.toLowerCase() === 'a'), '不得給連結');
         assert.ok(!el.textContent.includes('前往設定窗口'), el.textContent);
     },
     // 閒置提示：有維護權限指向設定與按鈕；沒有的只請管理員，不提看不到的按鈕
     async idleHintFollowsCapability() {
-        assert.ok(loadHint(true)({ idleReason: 'no-window' }).includes('按「立即補跑」'));
+        assert.ok(loadHint(true)({ idleReason: 'no-window' }).includes('按「立即補跑 AI」'));
+        assert.ok(loadHint(true)({ idleReason: 'backoff' }).includes('可按「立即補跑 AI」'));
         for (const reason of ['no-window', 'disabled', 'backoff']) {
             const hint = loadHint(false)({ idleReason: reason });
             assert.ok(hint && !hint.includes('立即補跑') && !hint.includes('設定 >'), `${reason}：${hint}`);
         }
         for (const reason of ['no-window', 'disabled']) assert.ok(loadHint(false)({ idleReason: reason }).includes('請管理員'), reason);
         assert.equal(loadHint(false)({ idleReason: 'outside-window' }), loadHint(true)({ idleReason: 'outside-window' }));
+    },
+    // 沒有窗口時整張 AI 卡（窗口列＋閒置原因）「不會自動執行」只說一次
+    async noWindowConsequenceSaidOnce() {
+        for (const canMaintain of [true, false]) {
+            const row = dom.newElement('span');
+            load(canMaintain)(row, true, null, false);
+            const card = row.textContent + loadHint(canMaintain)({ idleReason: 'no-window' });
+            assert.equal(card.split('不會自動執行').length - 1, 1, card);
+        }
+    },
+    // 正常結束只寫一句，延伸說明收進 ?；輪詢重畫不換掉已掛上的 ?
+    async successfulRunSaysOnlyThat() {
+        const outcome = loadOutcome();
+        for (const operation of ['主程序', 'AI 分析']) {
+            const el = dom.newElement('div');
+            const status = { lastRunEndedAt: '2026-11-26T01:00:00', lastRunSuccess: true, lastRunTriggerText: '手動' };
+            outcome(el, status, operation);
+            assert.equal(el.textContent, `上次${operation}：正常結束（手動，2026-11-26T01:00:00）`);
+            const help = el.querySelector('.lf-help');
+            assert.equal(help.help, '正常結束不代表 PRTG 與 AI 待補都做完');
+            outcome(el, status, operation);
+            assert.equal(el.querySelector('.lf-help'), help);
+            outcome(el, { ...status, lastRunSuccess: null }, operation);
+            assert.equal(el.querySelector('.lf-help'), null);
+            outcome(el, status, operation);
+            assert.equal(el.textContent, `上次${operation}：正常結束（手動，2026-11-26T01:00:00）`);
+        }
     },
     // 窗口內：有窗口、下一次時間為 null → 隨時可跑
     async inWindowSaysAnytime() {

@@ -318,6 +318,39 @@ return [notRunCell, recheckCell];`)(document, STATUS_META);
         assert.equal(statusMeta('成功', '--lf-success').textColor, 'VAR(--lf-success)');
     },
 
+    // 保守策略的說明：清單只留 PRTG 狀態，詳情收在「PRTG 逐日」旁的 ?
+    async conservativeExplanationOnlyInDetailHelp() {
+        const src = fs.readFileSync(path.join(jsRoot, 'pages', 'runs.js'), 'utf8').replaceAll('\r\n', '\n');
+        const extract = decl => {
+            const start = src.indexOf(decl);
+            assert(start >= 0, `找不到 ${decl}`);
+            const open = src.indexOf('{', src.indexOf(')', start));
+            let depth = 0;
+            for (let i = open; i < src.length; i++) {
+                if (src[i] === '{') depth++;
+                else if (src[i] === '}' && --depth === 0) return src.slice(start, i + 1);
+            }
+            throw new Error(`未閉合 ${decl}`);
+        };
+        const badge = text => Object.assign(document.createElement('span'), { textContent: text });
+        const cell = new Function('document', 'renderPrtgBadge', `${extract('function renderPrtgCell')}\nreturn renderPrtgCell;`)(document, () => badge('成功'));
+        assert.equal(cell('success', 0, 0, 0, 'conservative').textContent, '成功');
+
+        const body = document.createElement('div');
+        const stubs = {
+            document, api: { get: async () => ({ prtgStrategy: 'conservative', logs: [], prtgDays: [{ date: '2026-11-12' }] }) },
+            renderLoading: () => { }, renderError: () => { }, showDetailModal: () => { }, renderStats: () => { },
+            renderPhaseTimeline: () => null, runMemoryText: () => '', renderTable: () => { }, renderPrtgBadge: () => null,
+            formatNumber: String, formatDateTime: String,
+            helpIcon: content => Object.assign(document.createElement('button'), { className: 'lf-help', help: content })
+        };
+        const names = Object.keys(stubs);
+        const showDetail = new Function(...names, `${extract('async function showDetail')}\nreturn showDetail;`)(...names.map(n => stubs[n]));
+        await showDetail(1, body);
+        assert.ok(body.querySelector('.lf-help').help.includes('由快照供應'));
+        assert.ok(!body.textContent.includes('由快照供應'), body.textContent);
+    },
+
     // PRTG 欄：備註與徽章說的是同一件事（PRTG 未啟用）時不重印；其他原因照印
     prtgNoteNotRepeatedWhenSameAsBadge() {
         const src = fs.readFileSync(path.join(jsRoot, 'pages', 'runs.js'), 'utf8').replaceAll('\r\n', '\n');

@@ -238,7 +238,7 @@ const cases = {
     來源與狀態中文名稱() {
         assert.deepEqual(['Netiq', 'Local', 'Prtg', '', null, 'x'].map(logSourceName), ['NetIQ', '本機', 'PRTG', '未知', '未知', '未知']);
         const expected = {
-            'running': '執行中', 'success': '成功', 'partial': '部分完成', 'retained-incomplete': '保留不完整結果',
+            'running': '執行中', 'success': '成功', 'partial': '部分取得', 'retained-incomplete': '部分取得，保留上次結果',
             'failed': '失敗', 'stopped': '已停止', 'empty-once': '查無資料待複查'
         };
         for (const [k, v] of Object.entries(expected)) assert.equal(netiqAttemptStatusName(k), v);

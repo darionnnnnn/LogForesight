@@ -360,6 +360,24 @@ public sealed class RunDayAiStateTests : IDisposable
         Assert.Equal(expected, row.PrtgNote);
     }
 
+    [Theory]
+    [InlineData("數值由快照供應", null)]
+    [InlineData("數值由快照供應；沿用本日 09:00 的結構同步", "沿用本日 09:00 的結構同步")]
+    [InlineData("3 台待補（下一個窗口續補）", "3 台待補（下一個窗口續補）")]
+    public void 執行詳情的PRTG逐日說明略過快照供應(string stored, string? expected)
+    {
+        var runs = Runs();
+        var run = new BatchRun { HostName = "SITE-DETAIL", StartedAt = DateTime.Today.AddMinutes(1) };
+        run.RunId = runs.StartRun(run);
+        run.FinishedAt = run.StartedAt.AddMinutes(1);
+        run.PrtgDays = [new PrtgDayStat(Day, BatchRun.PrtgOutcomeSuccess, 0, 0, true, 0, 0, 0, stored)];
+        runs.FinishRun(run);
+
+        var day = Assert.Single(Service().GetDetail(run.RunId).PrtgDays!);
+
+        Assert.Equal(expected, day.Note);
+    }
+
     // ── 五個 DTO 一致 ─────────────────────────
 
     [Theory]

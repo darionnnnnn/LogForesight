@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { installDom } from './mini-dom.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.join(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'pages', 'health.js'), 'utf8')
@@ -16,7 +17,9 @@ for (let i = open; i < source.length; i++) {
     else if (source[i] === '}' && --depth === 0) { end = i + 1; break; }
 }
 const body = source.slice(start, end).replace(/^export /, '');
-const status = new Function('formatNumber', `${body}\nreturn hostDayRecoveryStatus;`)(n => String(n));
+installDom();
+const { recoveryReasonText } = await import(pathToFileURL(path.join(scriptDir, '..', '..', 'LogForesight.Web', 'wwwroot', 'js', 'core', 'format.js')));
+const status = new Function('formatNumber', 'recoveryReasonText', `${body}\nreturn hostDayRecoveryStatus;`)(n => String(n), recoveryReasonText);
 
 const cases = {
     noneWaitingIsNormal() {

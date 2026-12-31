@@ -245,12 +245,16 @@ public class RunMonitorService
     /// 資料日列的 PRTG 說明拿掉兩段每天都一樣的例行句（快照供應、沿用本日結構同步），其餘原樣；
     /// 拿掉後沒有字回 null（空字串會讓畫面多一行空白）。借用別天主機對應的那一段要保留。
     /// </summary>
-    private static string? WithoutRoutineNotes(string? note)
+    private static string? WithoutRoutineNotes(string? note) => WithoutNoteParts(note, part =>
+        part == PrtgDailyPipeline.NoteSnapshotValues ||
+        (part.StartsWith(PrtgDailyPipeline.NoteReusedSyncHead, StringComparison.Ordinal) &&
+         part.EndsWith(PrtgDailyPipeline.NoteReusedSyncTail, StringComparison.Ordinal)));
+
+    /// <summary>逐日說明以「；」分段：拿掉符合條件的段落，沒有剩下的回 null</summary>
+    private static string? WithoutNoteParts(string? note, Func<string, bool> drop)
     {
         if (note == null) return null;
-        var kept = note.Split('；').Where(part => part != PrtgDailyPipeline.NoteSnapshotValues &&
-            !(part.StartsWith(PrtgDailyPipeline.NoteReusedSyncHead, StringComparison.Ordinal) &&
-              part.EndsWith(PrtgDailyPipeline.NoteReusedSyncTail, StringComparison.Ordinal))).ToList();
+        var kept = note.Split('；').Where(part => !drop(part)).ToList();
         return kept.Count == 0 ? null : string.Join("；", kept);
     }
 
@@ -780,7 +784,8 @@ public class RunMonitorService
                 TriggerHosts = d.TriggerHosts,
                 TargetSensors = d.TargetSensors,
                 FailedSensors = d.FailedSensors,
-                Note = d.Note
+                // 快照供應那一句由畫面的 ? 說明，不逐日重複
+                Note = WithoutNoteParts(d.Note, part => part == PrtgDailyPipeline.NoteSnapshotValues)
             }).ToList(),
             Logs = logs.Select(l => new RunLogDto
             {

@@ -22,6 +22,8 @@ public class RunsDayDetailBehaviorTests
     [InlineData("aiLastFailureOnlyInDetail")]
     [InlineData("flaggedWithoutStepSaysAttention")]
     [InlineData("recoveryStates")]
+    [InlineData("recoveryReasonInChinese")]
+    [InlineData("resumeSummarySitsUnderStatus")]
     [InlineData("everyStepCodeHasExactWords")]
     [InlineData("firstStepNamedBySource")]
     [InlineData("rowsWithoutProgress")]
