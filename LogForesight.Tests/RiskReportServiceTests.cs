@@ -49,6 +49,18 @@ public class RiskReportServiceTests
     };
 
     [Fact]
+    public async Task 高風險日的低風險固定句在報告改寫最重問題()
+    {
+        var record = MakeRecord(MakeStorageIssue());
+        record.Headline = LogAnalysisService.LowRiskHeadline;
+
+        var draft = await MakeService(new FakeReportSink()).PrepareAsync(record, new List<EventLogEntryData>());
+
+        Assert.DoesNotContain(LogAnalysisService.LowRiskHeadline, draft.Content);
+        Assert.Contains("  disk EventId 153：磁碟 I/O 錯誤", draft.Content);
+    }
+
+    [Fact]
     public async Task 風險報告的嚴重度寫中文()
     {
         var sink = new FakeReportSink();

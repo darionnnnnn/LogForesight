@@ -35,18 +35,19 @@ internal class RecordQueryServiceFacade
         OccurrenceStatusResolver statusResolver,
         IIssueOwnerStore? issueOwners = null,
         ISystemSettingsService? settingsService = null,
-        NextUnhandledSequenceCache? nextUnhandledCache = null)
+        NextUnhandledSequenceCache? nextUnhandledCache = null,
+        IssueExclusion? exclusion = null)
     {
         _list = new RecordListQueryService(
             repository, hosts, users, handlings, issueHandlings, cases, settings,
             settingsService ?? new FakeSystemSettingsService(), visibility, aggregates, statusResolver,
             new UserDisplayNameService(settings),
             nextUnhandledCache ?? new NextUnhandledSequenceCache(new DataVersionStamp()),
-            new FixedIssueExclusionSource(IssueExclusion.None),
+            new FixedIssueExclusionSource(exclusion ?? IssueExclusion.None),
             issueOwners, rules);
         _detail = new RecordDetailQueryService(
             repository, reports, hosts, users, hostGroups, visibility, issueHandlings, cases, noiseMarks, rules, currentUser, settings,
-            new FixedIssueExclusionSource(IssueExclusion.None), new FakeIssueOwnerStore());
+            new FixedIssueExclusionSource(exclusion ?? IssueExclusion.None), new FakeIssueOwnerStore());
     }
 
     public PagedResult<RecordListItemDto> Search(RecordSearchRequest request) => _list.Search(request);

@@ -181,12 +181,12 @@ public class RecordDetailQueryService
             PrtgSupplementEligible = record.CanSupplementWithPrtg(),
             HiddenIssueCount = record.HiddenIssueCount,
             // 沒有 AI 摘要：標題改為當日最重的（授與範圍內的）問題，「狀況」不重複同一句（NoAiSummary 唯一出口）
-            Headline = NoAiSummary.ResolveHeadline(record.Headline, visibleTopIssues, record.HasCoverageGap, record.RiskLevel),
+            Headline = NoAiSummary.DisplayHeadline(record, visibleTopIssues, exclusion),
             Brief = record.Brief,
             Summary = NoAiSummary.ResolveSummary(record.Summary),
             TrendAssessment = record.TrendAssessment,
             Action = record.Action,
-            AiAnalyzed = record.AiAnalyzed,
+            AiAnalyzed = record.PrunedAiColumns?.AiAnalyzed ?? record.AiAnalyzed,
             AiPending = record.AiPending,
             AiDegradedAttempts = record.AiDegradedAttempts,
             AiState = LogForesight.Core.Service.HostDayAiStatus.Of(record),
@@ -364,6 +364,7 @@ public class RecordDetailQueryService
 
         // 逐日填格：**沒有紀錄的日子也要有格子**——那代表「這天沒分析」，
         // 與「這天分析過、沒風險」是完全不同的意義，畫面上必須分得出來
+        var exclusion = _exclusions.Current();
         var timeline = new List<TimelineDayDto>();
         for (var date = from; date <= anchor; date = date.AddDays(1))
         {
@@ -373,7 +374,7 @@ public class RecordDetailQueryService
                 Date = date.ToString("yyyy-MM-dd"),
                 HasRecord = record != null,
                 RiskLevel = record?.RiskLevel,
-                Headline = record == null ? "" : RecordStatsBuilder.HeadlineOf(record),
+                Headline = record == null ? "" : RecordStatsBuilder.HeadlineOf(record, exclusion),
                 HasCoverageGap = record != null && record.HasCoverageGap,
                 RiskReportPending = caseGrantOnly ? null : record?.RiskReportPending
             });

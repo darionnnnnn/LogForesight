@@ -136,7 +136,7 @@ public class RecordListQueryService
             return new PagedResult<RecordListItemDto>
             {
                 Items = paged.Items
-                    .Select(r => ToListItem(r, pageLookup, FindHandling(pageHandlings, pageLookup, r), pageProgress(r), PageIsOverdue(r), pageOpenCases))
+                    .Select(r => ToListItem(r, pageLookup, FindHandling(pageHandlings, pageLookup, r), pageProgress(r), PageIsOverdue(r), exclusion, pageOpenCases))
                     .ToList(),
                 Page = page,
                 PageSize = pageSize,
@@ -170,7 +170,7 @@ public class RecordListQueryService
         return new PagedResult<RecordListItemDto>
         {
             Items = pageItems
-                .Select(r => ToListItem(r, lookup, FindHandling(handlings, lookup, r), progress(r), isOverdue(r), openCases))
+                .Select(r => ToListItem(r, lookup, FindHandling(handlings, lookup, r), progress(r), isOverdue(r), exclusion, openCases))
                 .ToList(),
             Page = page,
             PageSize = pageSize,
@@ -1255,6 +1255,7 @@ public class RecordListQueryService
         RecordHandling? handling,
         DayHandlingDerivation.DayProgress progress,
         bool isOverdue,
+        IssueExclusion exclusion,
         List<IssueCase>? openCases = null)
     {
         // 顯示與連結一律指向**存活**主機：合併之後，舊識別的紀錄若還掛著舊 id，
@@ -1289,7 +1290,7 @@ public class RecordListQueryService
             HostName = hostName,
             Date = record.Date.ToString("yyyy-MM-dd"),
             RiskLevel = record.RiskLevel,
-            Headline = RecordStatsBuilder.HeadlineOf(record),
+            Headline = RecordStatsBuilder.HeadlineOf(record, exclusion),
             ErrorCount = record.ErrorCount,
             WarningCount = record.WarningCount,
             Categories = CategoryAggregator.Aggregate(record.TopIssues)

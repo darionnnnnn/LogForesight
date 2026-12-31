@@ -1993,21 +1993,22 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
     /// <summary>沒有 AI 摘要的紀錄所需的問題子列（只取顯示名稱與排序用到的欄位）</summary>
     internal sealed record NoSummaryIssueRow(
         long RecordId, string LogName, string SourceName, int EventId, string EventKey,
-        int SeverityRank, bool ElevatesDayRisk, int EventCount, string? KnownIssue);
+        int SeverityRank, bool ElevatesDayRisk, int EventCount, string? KnownIssue, DateTime RecordDate);
 
     /// <summary>沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）的問題子列：單一批次查詢（<c>WHERE record_id IN (…)</c>）</summary>
     internal static IQueryable<NoSummaryIssueRow> NoSummaryIssueRows(LfDbContext ctx, IReadOnlyCollection<long> recordIds) =>
         ctx.TopIssues.AsNoTracking()
             .Where(x => recordIds.Contains(x.RecordId))
             .Select(x => new NoSummaryIssueRow(x.RecordId, x.LogName, x.SourceName, x.EventId, x.EventKey,
-                x.SeverityRank, x.ElevatesDayRisk, x.EventCount, x.KnownIssue));
+                x.SeverityRank, x.ElevatesDayRisk, x.EventCount, x.KnownIssue, x.RecordDate));
 
     /// <summary>
     /// 沒有 AI 摘要的紀錄（<paramref name="recordIds"/>）→ 排標題用的問題素材；一次批次查詢。
-    /// 全站隱藏的嚴重度不參與（<paramref name="visibleRanks"/>，null＝全部可見），與清單讀到的問題一致。
+    /// 全站隱藏的嚴重度不參與（<paramref name="visibleRanks"/>，null＝全部可見），與清單讀到的問題一致；
+    /// 靜音的問題（<paramref name="exclusion"/>）視同已抑制。
     /// </summary>
     private static Dictionary<long, List<NoAiSummary.Candidate>> NoSummaryCandidates(
-        LfDbContext ctx, IReadOnlyCollection<long> recordIds, IReadOnlyCollection<int>? visibleRanks)
+        LfDbContext ctx, IReadOnlyCollection<long> recordIds, IReadOnlyCollection<int>? visibleRanks, IssueExclusion exclusion)
     {
         if (recordIds.Count == 0) return new Dictionary<long, List<NoAiSummary.Candidate>>();
         return NoSummaryIssueRows(ctx, recordIds)
@@ -2018,7 +2019,8 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
                 g => g.Key,
                 g => g.Select(x => new NoAiSummary.Candidate(
                     NoAiSummary.NameOf(x.LogName, x.SourceName, x.EventId, x.EventKey), LegacySeverityRank.Normalize(x.SeverityRank),
-                    x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank), x.EventCount, x.KnownIssue, Suppressed: false)).ToList());
+                    x.ElevatesDayRisk || LegacySeverityRank.ForcesElevate(x.SeverityRank), x.EventCount, x.KnownIssue,
+                    Suppressed: exclusion.IsMuted(x.SourceName, x.EventId, x.RecordDate))).ToList());
     }
 
     /// <summary>
@@ -2080,12 +2082,12 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
             .GroupBy(r => r.HostId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        // 2b. 沒有 AI 摘要的最新一天（空白、舊版佔位字、待補暫代文字）：標題改為當日最重的問題（NoAiSummary 唯一出口）。
+        // 2b. 最新一天的存檔標題要換掉的（NoAiSummary.NeedsReplacement）：標題改為當日最重的問題。
         //     只對這幾列、以一次批次查詢取問題子列，量級＝主機數，不逐列查
         var noSummaryRecordIds = latestRaw.Values
-            .Where(r => r.Headline == NoAiSummary.QueuedText || NoAiSummary.IsPlaceholder(r.Headline))
+            .Where(r => NoAiSummary.NeedsReplacement(r.Headline, r.RiskLevel))
             .Select(r => r.RecordId).Distinct().ToList();
-        var noSummaryCandidates = NoSummaryCandidates(ctx, noSummaryRecordIds, visibleRanks);
+        var noSummaryCandidates = NoSummaryCandidates(ctx, noSummaryRecordIds, visibleRanks, exclusion);
 
         // 3. 類別：問題子列 join 篩選後的紀錄，SQL 端依 (HostId, Category) 分組，拉回主機 × 類別列
         if (riskLevels != null)

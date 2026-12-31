@@ -12,7 +12,7 @@ namespace LogForesight.Core.Service;
 /// <item>最重＝重大旗標優先、再依嚴重度、再依次數；已被抑制的問題不參與（全部被抑制時才使用）。</item>
 /// <item>當日沒有任何問題：寫「今日未偵測到需要處理的問題」。</item>
 /// <item>寫入端（<see cref="LogAnalysisService"/> 的統計模式紀錄）與讀取端（舊紀錄、資料庫聚合）用同一個函式；
-/// 讀取端對「空白或舊版佔位字」（<see cref="IsPlaceholder"/>）與待補暫代文字（<see cref="QueuedText"/>）現場補，不必搬資料。</item>
+/// 讀取端對要換掉的存檔標題（<see cref="NeedsReplacement"/>）現場補，不必搬資料。</item>
 /// <item>AI 待補、已放棄等狀態由徽章表達，顯示用標題不帶降級／放棄後綴。</item>
 /// </list>
 /// </summary>
@@ -55,20 +55,41 @@ public static class NoAiSummary
     }
 
     /// <summary>
-    /// 顯示用標題：待補暫代文字、佔位字或空白換成當日最重問題的標題；其他原樣回傳，只拿掉降級／放棄後綴。
-    /// 待補日沒有任何可見的問題、當天又不是低風險時（例如問題全屬全站隱藏的嚴重度）回空字串，不能寫成沒有問題。
+    /// 存檔標題要不要換成當日最重的問題：待補暫代文字、空白或舊佔位字；
+    /// 或當天不是低風險、存的卻是「正常／沒有問題」的固定句（風險在標題寫入後被拉高）。
+    /// </summary>
+    public static bool NeedsReplacement(string? stored, string? riskLevel) =>
+        stored == QueuedText || IsPlaceholder(stored) ||
+        (riskLevel != RiskLevels.Low &&
+         stored is LogAnalysisService.LowRiskHeadline or NoIssueHeadline or NoIssueIncompleteHeadline);
+
+    /// <summary>
+    /// 一筆紀錄的顯示用標題。詳情已清除的紀錄以資料列原標題為準（還原的骨架不帶標題與問題）。
+    /// </summary>
+    /// <param name="visibleIssues">呼叫端可見的當日問題</param>
+    /// <param name="exclusion">靜音區間：靜音的問題視同已抑制（分析之後才靜音的也算）</param>
+    public static string DisplayHeadline(
+        DailyAnalysisRecord record, IReadOnlyList<LogIssueSignature> visibleIssues, IssueExclusion exclusion) =>
+        ResolveHeadline(record.PrunedAiColumns?.Headline ?? record.Headline,
+            ToCandidates(visibleIssues, i => i.Suppressed || exclusion.IsMuted(i.Source, i.EventId, record.Date)),
+            record.HasCoverageGap, record.RiskLevel);
+
+    /// <summary>
+    /// 顯示用標題：要換掉的（<see cref="NeedsReplacement"/>）換成當日最重問題的標題；其他原樣回傳，只拿掉降級／放棄後綴。
+    /// 要換而沒有任何可見的問題、當天又不是低風險時（例如問題全屬全站隱藏的嚴重度），
+    /// 回空字串，有涵蓋缺口則寫資料不完整——不能寫成沒有問題。
     /// </summary>
     public static string ResolveHeadline(
         string? stored, IReadOnlyList<LogIssueSignature> issues, bool coverageGap, string? riskLevel) =>
-        ResolveHeadline(stored, ToCandidates(issues), coverageGap, riskLevel);
+        ResolveHeadline(stored, ToCandidates(issues, i => i.Suppressed), coverageGap, riskLevel);
 
     /// <inheritdoc cref="ResolveHeadline(string?, IReadOnlyList{LogIssueSignature}, bool, string?)"/>
     public static string ResolveHeadline(
         string? stored, IReadOnlyList<Candidate> issues, bool coverageGap, string? riskLevel)
     {
-        if (stored == QueuedText)
-            return issues.Count == 0 && riskLevel != RiskLevels.Low ? string.Empty : HeadlineFor(issues, coverageGap);
-        return IsPlaceholder(stored) ? HeadlineFor(issues, coverageGap) : AiDegradation.StripSuffix(stored!);
+        if (!NeedsReplacement(stored, riskLevel)) return AiDegradation.StripSuffix(stored!);
+        if (issues.Count == 0 && riskLevel != RiskLevels.Low && !coverageGap) return string.Empty;
+        return HeadlineFor(issues, coverageGap);
     }
 
     /// <summary>已存的摘要是佔位字或待補暫代文字時回空字串（不重複標題與徽章）；否則原樣回傳。</summary>
@@ -78,10 +99,11 @@ public static class NoAiSummary
     /// <param name="issues">當日問題</param>
     /// <param name="coverageGap">當日資料不完整或有涵蓋缺口（<see cref="DailyAnalysisRecord.HasCoverageGap"/>）；只影響零問題時的標題</param>
     public static string HeadlineFor(IReadOnlyList<LogIssueSignature> issues, bool coverageGap = false) =>
-        HeadlineFor(ToCandidates(issues), coverageGap);
+        HeadlineFor(ToCandidates(issues, i => i.Suppressed), coverageGap);
 
-    private static List<Candidate> ToCandidates(IReadOnlyList<LogIssueSignature> issues) => issues.Select(i => new Candidate(
-        i.SourceEventLabel, (int)i.Severity, i.ElevatesDayRisk, i.Count, i.KnownIssue, i.Suppressed)).ToList();
+    private static List<Candidate> ToCandidates(IReadOnlyList<LogIssueSignature> issues, Func<LogIssueSignature, bool> suppressed) =>
+        issues.Select(i => new Candidate(
+            i.SourceEventLabel, (int)i.Severity, i.ElevatesDayRisk, i.Count, i.KnownIssue, suppressed(i))).ToList();
 
     public static string HeadlineFor(IReadOnlyList<Candidate> issues, bool coverageGap = false)
     {

@@ -532,7 +532,7 @@ public class ReportCoverageTests : IDisposable
         var byName = RecordStatsBuilder.BuildHostRanking(records, new Dictionary<string, WebHost>(StringComparer.OrdinalIgnoreCase)
         {
             ["10.0.0.7"] = named, ["PLAIN"] = plain
-        });
+        }, IssueExclusion.None);
 
         foreach (var ranking in new[] { byId, byName })
         {

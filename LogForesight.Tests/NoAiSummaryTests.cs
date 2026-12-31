@@ -20,6 +20,7 @@ public sealed class NoAiSummaryTests : IDisposable
     private readonly EfAnalysisRecordStore _recordStore;
     private readonly FakeHostStore _hosts = new();
     private readonly RecordQueryServiceFacade _service;
+    private readonly Func<IssueExclusion, RecordQueryServiceFacade> _serviceWith;
     private readonly EfIssueAggregateQuery _aggregates;
     private readonly FakeSystemSettingsService _severity = new();
 
@@ -36,12 +37,13 @@ public sealed class NoAiSummaryTests : IDisposable
         var cases = new FakeIssueCaseStore();
         var repository = new RecordRepository(_recordStore, _hosts, visibility, severity);
         _aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
-        _service = new RecordQueryServiceFacade(
+        _serviceWith = exclusion => new RecordQueryServiceFacade(
             repository, new NullReportReader(), _hosts, new FakeUserStore(), new FakeHostGroupStore(), visibility,
             new FakeHandlingStore(), issueHandlings, cases, new FakeNoiseMarkStore(), new FakeRuleStore(),
             FakeCurrentUser.WithCapabilities(), settings, _aggregates,
             new OccurrenceStatusResolver(_hosts, issueHandlings, cases, settings),
-            new FakeIssueOwnerStore(), severity);
+            new FakeIssueOwnerStore(), severity, exclusion: exclusion);
+        _service = _serviceWith(IssueExclusion.None);
     }
 
     public void Dispose() { _fixture.Dispose(); GC.SuppressFinalize(this); }
@@ -53,12 +55,16 @@ public sealed class NoAiSummaryTests : IDisposable
             ElevatesDayRisk = elevates, KnownIssue = known, Suppressed = suppressed, Category = IssueCategory.Other
         };
 
-    private WebHost AddRecord(string name, DateTime date, string headline, string summary, params LogIssueSignature[] issues)
+    private WebHost AddRecord(string name, DateTime date, string headline, string summary, params LogIssueSignature[] issues) =>
+        AddRecord(name, date, headline, summary, RiskLevels.High, issues);
+
+    private WebHost AddRecord(string name, DateTime date, string headline, string summary, string risk,
+        params LogIssueSignature[] issues)
     {
         var host = TestData.AddHost(_hosts, name);
         _recordStore.Append(new DailyAnalysisRecord
         {
-            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = RiskLevels.High,
+            HostId = host.HostId, Host = host.HostName, Date = date, RiskLevel = risk,
             Headline = headline, Summary = summary, TopIssues = issues.ToList()
         });
         return host;
@@ -201,7 +207,7 @@ public sealed class NoAiSummaryTests : IDisposable
     {
         AddRecord("HOST-A", Day, LegacyPlaceholder, LegacyPlaceholder,
             Issue("low", 1, IssueSeverity.Low, 9), Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"));
-        AddRecord("HOST-B", Day, "", "", Array.Empty<LogIssueSignature>());
+        AddRecord("HOST-B", Day, "", "", RiskLevels.Low);
         AddRecord("HOST-C", Day, "AI 寫的標題", "AI 寫的說明", Issue("x", 1, IssueSeverity.High, 1));
 
         var rows = _aggregates.AggregateByHost(IssueExclusion.None, Day, Day, null)
@@ -265,7 +271,7 @@ public sealed class NoAiSummaryTests : IDisposable
         _recordStore.Append(new DailyAnalysisRecord
         {
             HostId = host.HostId, Host = host.HostName, Date = Day,
-            // 沒有任何問題時只有低風險日寫得出「資料不完整」那一句，其他風險等級留空
+            // 沒有任何問題、又不是低風險又沒有缺口時留空，這裡的缺口情境用低風險
             RiskLevel = scenario == "資料不完整" ? RiskLevels.Low : RiskLevels.High,
             Headline = queued, Summary = queued, AiPending = true, DataIncomplete = scenario == "資料不完整", TopIssues = issues
         });
@@ -293,9 +299,110 @@ public sealed class NoAiSummaryTests : IDisposable
             TopIssues = new List<LogIssueSignature> { Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤") }
         };
 
-        var host = Assert.Single(RecordStatsBuilder.BuildHostRanking(new List<DailyAnalysisRecord> { record }, hostsByName));
+        var host = Assert.Single(RecordStatsBuilder.BuildHostRanking(new List<DailyAnalysisRecord> { record }, hostsByName, IssueExclusion.None));
 
         Assert.Equal("disk EventId 153：磁碟錯誤", host.LatestHeadline);
+    }
+
+    // ── 要換標題而沒有可見問題：不是低風險就不寫「沒有問題」────────
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(NoAiSummary.QueuedText)]
+    [InlineData(LogAnalysisService.LowRiskHeadline)]
+    [InlineData(NoAiSummary.NoIssueHeadline)]
+    [InlineData(NoAiSummary.NoIssueIncompleteHeadline)]
+    public void 非低風險且沒有可見問題_不寫沒有問題(string stored)
+    {
+        var none = Array.Empty<LogIssueSignature>();
+        Assert.Equal("", NoAiSummary.ResolveHeadline(stored, none, coverageGap: false, RiskLevels.High));
+        Assert.Equal(NoAiSummary.NoIssueIncompleteHeadline,
+            NoAiSummary.ResolveHeadline(stored, none, coverageGap: true, RiskLevels.High));
+    }
+
+    [Fact]
+    public void 依主機聚合_高風險空標題零問題回空字串()
+    {
+        AddRecord("HOST-D", Day, "", "");
+
+        var row = Assert.Single(_aggregates.AggregateByHost(IssueExclusion.None, Day, Day, null));
+
+        Assert.Equal("", row.LatestHeadline);
+    }
+
+    // ── 存檔標題是低風險固定句或「沒有問題」────────────────────
+
+    [Theory]
+    [InlineData(LogAnalysisService.LowRiskHeadline, "高")]
+    [InlineData(NoAiSummary.NoIssueHeadline, "中")]
+    [InlineData(NoAiSummary.NoIssueIncompleteHeadline, "高")]
+    [InlineData(LogAnalysisService.LowRiskHeadline, "低")]
+    [InlineData(NoAiSummary.NoIssueHeadline, "低")]
+    public void 固定句遇到非低風險改寫問題名稱_低風險維持(string stored, string risk)
+    {
+        var host = AddRecord("HOST-A", Day, stored, "", risk, Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"));
+        var expected = risk == RiskLevels.Low ? stored : "disk EventId 153：磁碟錯誤";
+        var request = new RecordSearchRequest { Page = 1, PageSize = 50, RiskLevels = new List<string> { risk } };
+
+        Assert.Equal(expected, Assert.Single(_service.Search(request).Items).Headline);
+        Assert.Equal(expected, _service.GetDetail(host.HostId, Day).Headline);
+        Assert.Equal(expected, Assert.Single(_aggregates.AggregateByHost(IssueExclusion.None, Day, Day, null)).LatestHeadline);
+    }
+
+    // ── 詳情已清除：以資料列原標題為準 ───────────────────────────
+
+    [Fact]
+    public void 詳情已清除的高風險日_各處都是原標題_詳情仍標AI()
+    {
+        var host = AddRecord("HOST-A", Day, "AI 當時寫的標題", "AI 說明", Issue("disk", 153, IssueSeverity.High, 3));
+        using (var ctx = _fixture.NewContext())
+            ctx.DailyRecords.Where(r => r.HostId == host.HostId).ExecuteUpdate(s => s
+                .SetProperty(r => r.DetailPruned, true).SetProperty(r => r.ContentJson, "")
+                .SetProperty(r => r.AiAnalyzed, true));
+
+        var detail = _service.GetDetail(host.HostId, Day);
+
+        Assert.Equal("AI 當時寫的標題", Assert.Single(_service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items).Headline);
+        Assert.Equal("AI 當時寫的標題", detail.Headline);
+        Assert.True(detail.AiAnalyzed);
+        Assert.Equal("AI 當時寫的標題", _service.GetHostDetail(host.HostId, days: 7).Timeline.Single(t => t.HasRecord).Headline);
+        Assert.Equal("AI 當時寫的標題",
+            Assert.Single(_service.SearchByHost(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items).LatestHeadline);
+    }
+
+    // ── 靜音的問題不當標題 ───────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]    // 目前靜音中
+    [InlineData(false)]   // 靜音已到期，但紀錄日落在區間內
+    public void 最重的問題已靜音_各處標題都選下一個(bool current)
+    {
+        var host = AddRecord("HOST-A", Day, NoAiSummary.QueuedText, NoAiSummary.QueuedText,
+            Issue("disk", 153, IssueSeverity.High, 3, known: "磁碟錯誤"), Issue("svc", 7, IssueSeverity.Medium, 2));
+        var today = DateTime.Today;
+        var exclusion = IssueExclusion.From(new[]
+        {
+            new IssueProfile
+            {
+                SourceName = "DISK", EventId = 153,
+                Mutes = { new MuteInterval { From = Day, To = current ? today : Day } }
+            }
+        }, today);
+
+        const string expected = "svc EventId 7：今日出現 2 次";
+        var service = _serviceWith(exclusion);
+        var record = Assert.Single(_recordStore.QueryLightweight(new RecordQueryFilter { From = Day, To = Day }));
+
+        Assert.Equal(expected, Assert.Single(_aggregates.AggregateByHost(exclusion, Day, Day, null)).LatestHeadline);
+        Assert.Equal(expected, Assert.Single(service.Search(new RecordSearchRequest { Page = 1, PageSize = 50 }).Items).Headline);
+        Assert.Equal(expected, Assert.Single(service.Search(new RecordSearchRequest
+        {
+            Page = 1, PageSize = 50, Statuses = new List<string> { "open" }
+        }).Items).Headline);
+        Assert.Equal(expected, service.GetDetail(host.HostId, Day).Headline);
+        Assert.Equal(expected, service.GetHostDetail(host.HostId, days: 7).Timeline.Single(t => t.HasRecord).Headline);
+        Assert.Equal(expected, Assert.Single(RecordStatsBuilder.BuildHostRanking(new List<DailyAnalysisRecord> { record },
+            new Dictionary<string, WebHost>(StringComparer.OrdinalIgnoreCase), exclusion)).LatestHeadline);
     }
 
     // ── 寫入端：統計模式紀錄不再寫佔位字 ─────────────────────────

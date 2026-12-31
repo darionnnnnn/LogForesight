@@ -363,9 +363,10 @@ public class RiskReportService
     {
         sb.AppendLine();
         sb.AppendLine(record.AiAnalyzed ? "■ 白話總覽（AI 產出）" : "■ 白話總覽");
-        if (record.Headline.Length > 0)
+        var headline = NoAiSummary.DisplayHeadline(record, record.TopIssues, IssueExclusion.None);
+        if (headline.Length > 0)
         {
-            sb.AppendLine($"  {record.Headline}");
+            sb.AppendLine($"  {headline}");
         }
         // AI 結果失效（AiAnalyzed=false）後 Brief 是舊的，不印
         if (record.AiAnalyzed && record.Brief.Length > 0)

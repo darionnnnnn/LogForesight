@@ -422,7 +422,7 @@ public sealed class RunDayAiStateTests : IDisposable
         Assert.Equal(expected, detail.GetDetail(host.HostId, Day).AiState);
         Assert.Equal(expected, Assert.Single(list.SearchByHost(new RecordSearchRequest { HostIds = ids, RiskLevels = levels }).Items).AiState);
         Assert.Equal(expected, Assert.Single(RecordStatsBuilder.BuildHostRanking(
-            _records.QueryLightweight(new RecordQueryFilter { From = Day.AddDays(-7), To = Day }), byName)).AiState);
+            _records.QueryLightweight(new RecordQueryFilter { From = Day.AddDays(-7), To = Day }), byName, IssueExclusion.None)).AiState);
         Assert.Equal(expected, Assert.Single(RecordStatsBuilder.BuildHostRanking(
             aggregates.AggregateByHost(IssueExclusion.None, Day.AddDays(-7), Day, ids, null, null, null, null, null, null), byId)).AiState);
         Assert.Equal(expected, Row(host).AiState);
