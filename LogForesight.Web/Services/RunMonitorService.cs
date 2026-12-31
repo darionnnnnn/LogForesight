@@ -461,14 +461,13 @@ public class RunMonitorService
         dto.WorkflowOutcome = workflow.WorkflowOutcome != "failed" && HasProblem(workflow, dto.MailWorkflowState)
             ? "partial" : workflow.WorkflowOutcome;
 
-        // 非本機主機的第一步要和「狀態」欄說同一件事（只改回給畫面的值）：取數失敗時工作流的 Parent 可能是
+        // 非本機主機的第一步（只改回給畫面的值）：取數失敗時跟著「狀態」欄寫失敗，因為工作流的 Parent 可能是
         // PRTG 紀錄恢復出來的成功，或孤兒清掃重設的待補；只有 PRTG 資料的主機日沒有日誌分析可以寫「完成」
         // （只取代成功，待補與失敗是真的）
         if (dto.IsLocal) return;
         if (dto.Status == BatchRunStatus.Failed)
             dto.ParentWorkflowState = dto.WorkflowOutcome = "failed";
-        else if (record?.LogSource == AnalysisLogSource.Prtg && workflow.Parent == WorkflowLegState.Succeeded
-                 && dto.Status is not (BatchRunStatus.Success or "backfilled"))
+        else if (record?.LogSource == AnalysisLogSource.Prtg && workflow.Parent == WorkflowLegState.Succeeded)
             dto.ParentWorkflowState = "disabled";
     }
 

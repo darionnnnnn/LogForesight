@@ -431,57 +431,6 @@ public sealed class NoAiSummaryTests : IDisposable
         Assert.Equal(NoAiSummary.HeadlineFor(new[] { a, b }), NoAiSummary.HeadlineFor(new[] { b, a }));
     }
 
-    // ── 判定依據：中風險指名那天看得到的中嚴重度問題 ──────────────
-
-    private RecordDetailDto DetailWithMediumBasis(IssueExclusion exclusion, params LogIssueSignature[] issues)
-    {
-        var host = TestData.AddHost(_hosts, "HOST-M");
-        _recordStore.Append(new DailyAnalysisRecord
-        {
-            HostId = host.HostId, Host = host.HostName, Date = Day, RiskLevel = RiskLevels.Medium,
-            RiskBasis = "medium", Headline = "AI 標題", TopIssues = issues.ToList()
-        });
-        return _serviceWith(exclusion).GetDetail(host.HostId, Day);
-    }
-
-    [Fact]
-    public void 判定依據medium_指名次數最多的中嚴重度問題_略過靜音與抑制()
-    {
-        var exclusion = IssueExclusion.From(new[]
-        {
-            new IssueProfile { SourceName = "muted", EventId = 1, Mutes = { new MuteInterval { From = Day, To = Day } } }
-        }, DateTime.Today);
-
-        var detail = DetailWithMediumBasis(exclusion,
-            Issue("muted", 1, IssueSeverity.Medium, 90),
-            Issue("suppressed", 2, IssueSeverity.Medium, 80, suppressed: true),
-            Issue("low", 3, IssueSeverity.Low, 70),
-            Issue("few", 4, IssueSeverity.Medium, 2),
-            Issue("many", 5, IssueSeverity.Medium, 9));
-
-        Assert.Equal("中嚴重度問題：many EventId 5", detail.RiskBasisText);
-    }
-
-    [Fact]
-    public void 判定依據medium_沒有可指名的中嚴重度問題時不給依據()
-    {
-        var detail = DetailWithMediumBasis(IssueExclusion.None,
-            Issue("low", 3, IssueSeverity.Low, 70),
-            Issue("suppressed", 2, IssueSeverity.Medium, 80, suppressed: true));
-
-        Assert.Null(detail.RiskBasisText);
-    }
-
-    [Fact]
-    public void 判定依據medium_不露出被顯示設定隱藏的嚴重度()
-    {
-        _severity.VisibleSeverities = new HashSet<string> { "Critical", "High" };
-
-        var detail = DetailWithMediumBasis(IssueExclusion.None, Issue("hidden", 5, IssueSeverity.Medium, 9));
-
-        Assert.Null(detail.RiskBasisText);
-    }
-
     // ── 寫入端：統計模式紀錄不再寫佔位字 ─────────────────────────
 
     [Fact]

@@ -173,7 +173,7 @@ public class RecordDetailQueryService
             HostRoleDesc = host?.RoleDesc ?? "",
             Date = record.Date.ToString("yyyy-MM-dd"),
             RiskLevel = record.RiskLevel,
-            RiskBasisText = FormatRiskBasis(record.RiskBasis, visibleTopIssues, record.Date, exclusion),
+            RiskBasisText = FormatRiskBasis(record.RiskBasis),
             RiskReview = record.RiskReview,
             LogSource = record.LogSource.ToString(),
             LatestNetiqAttemptStatus = record.LatestNetiqAttemptStatus,
@@ -587,27 +587,15 @@ public class RecordDetailQueryService
 
     /// <summary>
     /// 判定依據代碼 → 白話文字（docs/archive/HISTORY.md #11）：與 LogAnalysisService
-    /// 寫入的代碼格式對應（rule:.../correlation/trend/high_issue:.../medium/ai_raise）。
+    /// 寫入的代碼格式對應（rule:.../correlation/trend/high_issue:.../ai_raise）。
     /// null／未知代碼一律回 null，前端顯示通用說明，不強行湊一句解釋不出來的話。
-    /// medium 只有代碼、沒有問題名稱：指名當日可見、未靜音未抑制的中嚴重度問題中次數最多的一個，沒有就回 null。
     /// </summary>
-    private static string? FormatRiskBasis(
-        string? basis, IReadOnlyList<LogIssueSignature> visibleIssues, DateTime recordDate, IssueExclusion exclusion)
+    private static string? FormatRiskBasis(string? basis)
     {
         if (string.IsNullOrEmpty(basis)) return null;
         if (basis == "ai_raise") return "AI 判讀上調（程式判定較低）";
         if (basis == "trend") return "頻率異常規則命中";
         if (basis == "correlation") return "跨事件關聯訊號命中";
-        if (basis == "medium")
-        {
-            var medium = visibleIssues
-                .Where(i => i.Severity == IssueSeverity.Medium && !i.Suppressed
-                            && !exclusion.IsMuted(i.Source, i.EventId, recordDate))
-                .OrderByDescending(i => i.Count)
-                .ThenBy(i => i.SourceEventLabel, StringComparer.Ordinal)
-                .FirstOrDefault();
-            return medium == null ? null : $"中嚴重度問題：{medium.SourceEventLabel}";
-        }
         if (basis.StartsWith("rule:", StringComparison.Ordinal)) return $"重大規則命中：{basis[5..]}";
         if (basis.StartsWith("high_issue:", StringComparison.Ordinal)) return $"高嚴重度問題：{basis[11..]}";
         return null;

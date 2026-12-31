@@ -1130,7 +1130,7 @@ public class LogAnalysisService
             if (trendAlerts.Count > 0) return "trend";
             if (correlations.Count > 0) return "correlation";
             var high = issues.FirstOrDefault(i => !i.Suppressed && i.Severity == IssueSeverity.High);
-            return high != null ? $"high_issue:{high.Source} EventId {high.EventId}" : "medium";
+            return high != null ? $"high_issue:{high.Source} EventId {high.EventId}" : null;
         }
 
         return null;   // 低風險：沒有明確依據可講
