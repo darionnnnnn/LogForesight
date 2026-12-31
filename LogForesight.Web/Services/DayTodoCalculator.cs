@@ -133,7 +133,7 @@ public class DayTodoCalculator
 
     /// <summary>
     /// 逐筆算出風險日現在的對外三態與是否逾期——待辦統計（<see cref="GetTodo"/>）與報表處理成效共用的唯一推導，
-    /// 不另寫第二份判定。母體強制只取高＋中風險日（同 GetTodo）。
+    /// 不另寫第二份判定。
     /// </summary>
     /// <param name="issueHandlings">
     /// 呼叫端已載入的問題層級處理列（須涵蓋這批紀錄的主機與日期範圍）；null 時自行依紀錄範圍查一次。

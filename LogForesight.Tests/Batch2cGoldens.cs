@@ -2,7 +2,8 @@ namespace LogForesight.Tests;
 
 /// <summary>改動前（HEAD 8225380d）的乾淨副本跑 <see cref="Batch2cScenarios"/> 取得的輸出。
 /// 執行總表輸出約 100 KB，只記長度與 SHA-256；其餘直接記全文。執行總表的值取自 fadbd2f0：與 8225380d 逐欄比對，只多
-/// IsLocal、AiState、AiDegradedAttempts 三欄與「有警告」主機的 StatusNote。</summary>
+/// IsLocal、AiState、AiDegradedAttempts 三欄與「有警告」主機的 StatusNote。
+/// 現在記的長度與 SHA-256：每列不含 PrtgReadinessState 欄（移除未使用欄位後，其餘逐字相同）。</summary>
 internal static class Batch2cGoldens
 {
     public const int RunMonitorLength = 115681;

@@ -99,7 +99,7 @@ public static class RuleImportPlanner
                 {
                     Id = seedRule.Id,
                     Action = RuleImportAction.SkippedModifiedBuiltin,
-                    Detail = "此規則曾被修改過，需勾選才會以原廠版本覆蓋"
+                    Detail = "此規則曾被修改過，需勾選才會以內建版本覆蓋"
                 });
                 continue;
             }

@@ -2013,6 +2013,8 @@ public class MailNotificationService
     /// <summary>
     /// 週報的全站未結案句與下一行的連結。數字、風險等級、期間都和連結帶的條件一致，
     /// 點進問題查詢（看得到全部主機的帳號）查到的筆數就是信上的數字。
+    /// 例外：管理者把某個嚴重度設成全站隱藏時兩邊可能不同——SQL 聚合仍計入有處理標記的隱藏問題，
+    /// 清單則先拿掉隱藏問題再推導（docs/BACKLOG.md「處理成效在嚴重度設為全站隱藏時與總覽數字不同」）。
     /// </summary>
     private string? BuildSiteUnresolvedLines(SystemSettings settings)
     {
@@ -2064,7 +2066,17 @@ public class MailNotificationService
         // 週報附全站還沒結案數：「還沒處理完」是當下狀態，期間取整個保留期、含沒人動過的日子，
         // 只看近 7 天會讓掛著沒人碰的舊風險日消失。這是全站統計，不受可見範圍過濾
         // （同 statsLine 的粒度），所有收件人一律看得到。
-        var unresolvedLines = isWeekly ? BuildSiteUnresolvedLines(settings) : null;
+        string? unresolvedLines = null;
+        try
+        {
+            if (isWeekly) unresolvedLines = BuildSiteUnresolvedLines(settings);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            // 這一段只是週報的附加資訊：算不出來就在信上寫明，其餘照寄
+            Log.Warn(ex, "[Mail] 週報的全站未結案統計失敗，其餘內容照寄");
+            unresolvedLines = "這次沒有算出全站還沒結案的數量，請到站台的問題查詢查看。" + Environment.NewLine;
+        }
 
         // 週報附目前靜音中的問題（回饋第 47 輪 E-1）：不限窗口——「目前靜音中」是當下狀態。
         // 靜音以問題為單位、不綁主機，所有收件人看到同一份清單；只列問題與到期日——

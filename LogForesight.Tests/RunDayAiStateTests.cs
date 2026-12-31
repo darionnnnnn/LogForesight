@@ -275,6 +275,101 @@ public sealed class RunDayAiStateTests : IDisposable
         Assert.Single(many, name => name == nameof(IAnalysisRecordQuery.QueryDayStatusLightweight));
     }
 
+    // ── 第一步與狀態欄一致 ─────────────────────────
+
+    private void SeedPrtgOnly(WebHost host)
+    {
+        var rule = KnownIssueSeed.CreateRules().Single(r => r.Id == "builtin-prtg-down-availability");
+        var finding = PrtgFindingMapper.ToSignature(new PrtgFinding(10, 2001, "down", "Ping down", 90, rule), Day);
+        Assert.True(_records.AppendPrtgOnlyIfAbsent(host.HostId, host.HostName, Day, [finding], aiConfigured: false));
+    }
+
+    private void Attempt(WebHost host, string status)
+    {
+        // 回執要指向一趟真的執行，RunId 為 0 的回執會被判成不可信
+        var runId = Runs().StartRun(new BatchRun { HostName = host.HostName, StartedAt = Day.AddDays(1).AddHours(1) });
+        NetiqSourceAttempt.RecordBatch(_backend, new[] { host.HostId }, Day, runId, status);
+    }
+
+    [Theory]
+    [InlineData(NetiqAttemptStatus.Failed, "failed", "failed", "failed")]
+    [InlineData(null, "none", "disabled", "complete")]
+    [InlineData(NetiqAttemptStatus.Success, "warning", "disabled", "complete")]
+    [InlineData(NetiqAttemptStatus.EmptyOnce, "recheck", "disabled", "complete")]
+    public void 只有PRTG資料的主機日第一步跟著狀態欄(string? attempt, string status, string step, string outcome)
+    {
+        var host = Host("10.9.5.1");
+        SeedPrtgOnly(host);
+        Workflow(host);   // 恢復時 PRTG 紀錄也會把第一步寫成成功
+        if (attempt != null) Attempt(host, attempt);
+
+        foreach (var row in BothPaths(host))
+        {
+            Assert.Equal(status, row.Status);
+            Assert.Equal(step, row.ParentWorkflowState);
+            Assert.Equal(outcome, row.WorkflowOutcome);
+        }
+        // 只改回給畫面的值，工作流不動
+        Assert.Equal(WorkflowLegState.Succeeded, _workflows.Get(host.HostId, Day)!.Parent);
+    }
+
+    [Fact]
+    public void 只有PRTG資料而第一步真的還沒做完時照工作流寫()
+    {
+        var waiting = Host("10.9.5.6");
+        SeedPrtgOnly(waiting);
+        Workflow(waiting);
+        new HostDayWorkflowService(_workflows).ParentDeleted(waiting.HostId, Day);
+        var failed = Host("10.9.5.7");
+        SeedPrtgOnly(failed);
+        Workflow(failed);
+        new HostDayWorkflowService(_workflows).ParentFailed(failed.HostId, failed.HostName, Day, runId: null);
+
+        foreach (var (host, step) in new[] { (waiting, "waiting"), (failed, "failed") })
+            foreach (var row in BothPaths(host))
+                Assert.Equal(("none", step), (row.Status, row.ParentWorkflowState));
+    }
+
+    [Fact]
+    public void 取數失敗而工作流重設為待補時第一步仍是失敗_排序歸在有問題()
+    {
+        var waiting = Host("10.9.5.2");
+        var done = Host("10.9.5.3");
+        var failed = Host("10.9.5.4");
+        var workflow = new HostDayWorkflowService(_workflows);
+        workflow.ParentFailed(failed.HostId, failed.HostName, Day, runId: null);
+        workflow.ParentDeleted(failed.HostId, Day);   // 沒有分析紀錄的工作流被孤兒清掃重設
+        Attempt(failed, NetiqAttemptStatus.Failed);
+        Workflow(waiting, Apply("分析等待"));
+        Workflow(done);
+
+        foreach (var row in BothPaths(failed))
+            Assert.Equal(("failed", "failed", "failed"), (row.Status, row.ParentWorkflowState, row.WorkflowOutcome));
+        var sorted = Service().GetDayDetailPage(Day, 1, 200, "workflowComplete", "asc").Items;
+        Assert.Equal(new[] { failed.HostName, waiting.HostName, done.HostName }, sorted.Select(r => r.HostName));
+        Assert.Equal(WorkflowLegState.Waiting, _workflows.Get(failed.HostId, Day)!.Parent);
+    }
+
+    [Fact]
+    public void 有日誌分析的成功主機與本機主機第一步照工作流()
+    {
+        var analyzed = Host("10.9.5.5");
+        Seed(analyzed, "低");
+        Workflow(analyzed);
+        Attempt(analyzed, NetiqAttemptStatus.Success);
+        var localFailed = Host("SITE-FAILED", "local");
+        SeedPrtgOnly(localFailed);
+        Workflow(localFailed);
+        Run(localFailed.HostName, localPhase: RunPhaseOutcomes.Failed);
+        var localIdle = Host("SITE-IDLE", "local");
+        SeedPrtgOnly(localIdle);
+        Workflow(localIdle);
+
+        foreach (var (host, status) in new[] { (analyzed, "success"), (localFailed, "failed"), (localIdle, "none") })
+            foreach (var row in BothPaths(host))
+                Assert.Equal((status, "succeeded", "complete"), (row.Status, row.ParentWorkflowState, row.WorkflowOutcome));
+    }
+
     // ── 警告的原因 ─────────────────────────
 
     private void Run(string host, int warn = 0, int localFailed = 0, string? localPhase = null)

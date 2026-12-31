@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.RegularExpressions;
 using LogForesight.Core.Models;
 using LogForesight.Core.Persistence;
@@ -51,8 +52,8 @@ public sealed class DayTodoMailTests : IDisposable
 
     public void Dispose() { _fx.Dispose(); GC.SuppressFinalize(this); }
 
-    private DayTodoCalculator Calculator() =>
-        new(_handlings, _issueHandlings, _hosts, _settings, _records, _aggregates, _exclusions);
+    private DayTodoCalculator Calculator(IIssueAggregateQuery? aggregates = null) =>
+        new(_handlings, _issueHandlings, _hosts, _settings, _records, aggregates ?? _aggregates, _exclusions);
 
     private static LogIssueSignature Issue(string source, int eventId) => new()
     {
@@ -96,6 +97,13 @@ public sealed class DayTodoMailTests : IDisposable
 
     private async Task<string> SendWeekly(Action<SystemSettings>? configure = null)
     {
+        await Mail(configure).CheckAndSendDailyWeeklyAsync(Today.AddHours(9));
+        return Assert.Single(_sender.Sent).Message.Body;
+    }
+
+    /// <summary>週報今天到期的通知信服務；給 aggregates 時待辦計算器改用它做聚合查詢。</summary>
+    private MailNotificationService Mail(Action<SystemSettings>? configure = null, IIssueAggregateQuery? aggregates = null)
+    {
         _users.Upsert(new WebUser { Account = "ops", Email = "ops@test.local", Active = true });
         var now = Today.AddHours(9);
         _settings.Update(s =>
@@ -111,14 +119,33 @@ public sealed class DayTodoMailTests : IDisposable
             configure?.Invoke(s);
         });
         var batchRuns = new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs"));
-        var mail = new MailNotificationService(_settings, _sender, _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
+        return new MailNotificationService(_settings, _sender, _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
             _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
             new ScheduleFreshnessService(batchRuns, new ScheduleOptionsStore(_fx.Blob("schedule_options"))),
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(_cases), _cases,
-            new FakeRuleStore(), dayTodo: Calculator());
-        await mail.CheckAndSendDailyWeeklyAsync(now);
-        return Assert.Single(_sender.Sent).Message.Body;
+            new FakeRuleStore(), dayTodo: Calculator(aggregates));
     }
+
+    public class FailingDayTodo : DispatchProxy
+    {
+        public IIssueAggregateQuery Target = null!;
+        public Func<Exception> Failure = null!;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            method!.Name == nameof(IIssueAggregateQuery.AggregateDayTodo) ? throw Failure() : method.Invoke(Target, args);
+    }
+
+    /// <summary>只有全站待辦聚合會擲例外的查詢。</summary>
+    private IIssueAggregateQuery Failing(Func<Exception> failure)
+    {
+        var proxy = DispatchProxy.Create<IIssueAggregateQuery, FailingDayTodo>();
+        ((FailingDayTodo)proxy).Target = _aggregates;
+        ((FailingDayTodo)proxy).Failure = failure;
+        return proxy;
+    }
+
+    private string? LastWeeklySentDate() =>
+        new MailNotifyStateStore(_fx.Blob("mail_notify_state")).Get().LastWeeklySentDate;
 
     private static string Sentence(string body) =>
         Assert.Single(body.Split('\n'), line => line.Contains("全站還沒結案")).TrimEnd('\r');
@@ -220,6 +247,45 @@ public sealed class DayTodoMailTests : IDisposable
         var query = QueryHelpers.ParseQuery(new Uri(Link(body)).Query);
         Assert.Equal(inLink, query["riskLevels"].ToString());
         Assert.Equal("open,in_progress", query["statuses"].ToString());
+    }
+
+    [Theory]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(TaskCanceledException))]   // 查詢自己逾時也是取消型別，執行權杖沒被取消就照寄
+    public async Task 全站未結案統計算不出來時週報照寄_當天不重寄(Type failure)
+    {
+        SeedMixed();
+        var mail = Mail(aggregates: Failing(() => (Exception)Activator.CreateInstance(failure)!));
+
+        await mail.CheckAndSendDailyWeeklyAsync(Today.AddHours(9));
+        await mail.CheckAndSendDailyWeeklyAsync(Today.AddHours(9).AddMinutes(1));
+
+        var body = Assert.Single(_sender.Sent).Message.Body;
+        Assert.Equal("這次沒有算出全站還沒結案的數量，請到站台的問題查詢查看。", Sentence(body));
+        Assert.DoesNotContain("statuses=", body);
+        Assert.Contains("個主機日達", body);   // 週報其他內容照寫
+        Assert.Equal(Today.ToString("yyyy-MM-dd"), LastWeeklySentDate());
+    }
+
+    [Fact]
+    public async Task 統計途中執行被取消時週報不寄也不記為已寄()
+    {
+        SeedMixed();
+        // 排程已啟用又沒有執行紀錄：寄得下去的週報會在統計之後記下「已警示過排程逾期」
+        new ScheduleOptionsStore(_fx.Blob("schedule_options")).Update(o => o.Enabled = true);
+        using var cts = new CancellationTokenSource();
+        var mail = Mail(aggregates: Failing(() =>
+        {
+            cts.Cancel();
+            return new OperationCanceledException(cts.Token);
+        }));
+
+        await mail.CheckAndSendDailyWeeklyAsync(Today.AddHours(9), cts.Token);
+
+        Assert.Empty(_sender.Sent);
+        Assert.Null(LastWeeklySentDate());
+        // 取消在統計那一步就往外擲，後面的步驟都不做
+        Assert.False(new MailNotifyStateStore(_fx.Blob("mail_notify_state")).Get().FreshnessAlertActive);
     }
 
     [Fact]
