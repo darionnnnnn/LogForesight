@@ -463,6 +463,9 @@ public class RunMonitorService
             ? "partial" : workflow.WorkflowOutcome;
     }
 
+    /// <summary>郵件步驟要人注意的狀態（郵件自己的代碼，與 NetIQ 取數狀態無關）</summary>
+    private static readonly string[] MailProblemStates = ["partial", "failed"];
+
     /// <summary>有沒有任何一步需要人注意。工作流自己的判斷在恢復等待時一律待補，也不看分析部分失敗與郵件，這裡補上。
     /// 恢復原因只有「內容無效、主機識別無效」要人檢查；內容過大是系統自己排隊恢復。</summary>
     private static bool HasProblem(HostDayWorkflowState workflow, string mailState) =>
@@ -470,7 +473,7 @@ public class RunMonitorService
         workflow.Prtg is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
         workflow.Ai == WorkflowLegState.Failed ||
         workflow.CaseState is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
-        mailState is "partial" or "failed" ||
+        MailProblemStates.Contains(mailState) ||
         workflow.IsRecoveryWaiting && workflow.RecoveryWaitingReason is "recovery-payload-invalid" or "recovery-host-id-invalid";
 
     /// <summary>處理進度的排序層級：沒有紀錄、有問題、還沒做完、做完。</summary>
