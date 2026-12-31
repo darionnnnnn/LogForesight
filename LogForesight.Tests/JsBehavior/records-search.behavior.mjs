@@ -748,13 +748,10 @@ const hostCases = {
         const block = p.ai.options.getBlocked();
         assert.equal(block.message, HOST_UNSELECTED);
         assert(block.actionText);
-        let focused = 0;
-        p.input.focus = () => { focused++; };
+        let closedAtFocus = null;
+        p.input.focus = () => { closedAtFocus = p.ai.closed; };
         block.onAction();
-        assert.equal(focused, 0, '面板在 onAction 之後會把焦點移回自己，要等它做完');
-        await settle();
-        assert.equal(focused, 1, '焦點移到主機欄');
-        assert.equal(p.ai.closed, 1, '面板收起，才不會蓋住主機欄');
+        assert.equal(closedAtFocus, 1, '先收起面板再把焦點移到主機欄');
         p.input.value = '';
         p.submit();
         await settle();

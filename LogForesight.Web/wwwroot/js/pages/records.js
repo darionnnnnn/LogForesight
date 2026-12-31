@@ -104,11 +104,11 @@ function askBlocked() {
     return {
         message: HOST_UNSELECTED_MESSAGE,
         actionText: '到主機欄',
-        // 面板在 onAction 之後會把焦點移回自己，所以晚一步做；收起面板，窄螢幕才看得到主機欄
-        onAction: () => setTimeout(() => {
+        // 先收起面板：窄螢幕才看得到主機欄，焦點也不會被面板拿回去
+        onAction: () => {
             aiPage.close();
             hostInput.focus();
-        })
+        }
     };
 }
 

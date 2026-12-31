@@ -203,7 +203,7 @@
    | 每一步都做完或不需要做 | 「完成」，純文字、沒有色點 |
    | 都做完了，但中、高風險而沒有 AI 摘要（A2 的 `none`） | 「完成（沒有 AI 摘要）」，純文字、沒有色點。只寫「完成」的話，AI 沒設定好時整排看起來都正常 |
    | 有問題或沒做完 | 只列那幾步，一步一行：先列有問題的（橘點），再列等系統自己做的（藍點） |
-   | 資料等待恢復 | 內容過大：「資料排隊恢復中」（藍點）；內容無效或主機識別無效：「資料需檢查」（橘點） |
+   | 資料等待恢復 | 系統排隊恢復：「資料排隊恢復中」（藍點）；內容無效、主機識別無效或內容過大：「資料需檢查」（橘點） |
    | 整體判定為需注意，但看不出是哪一步 | 「需注意」（橘點）；展開區寫「案件或郵件的紀錄不完整」 |
    | 沒有進度紀錄（這天沒跑、或還沒建立） | 「—」 |
 
@@ -559,7 +559,7 @@
 
 | # | 位置 | 現在 | 問題 | 改成 | 要同步 |
 |---|---|---|---|---|---|
-| E1-01 | NetIQ 匯入精靈、群組頁、主機頁（`Netiq.cshtml:330`、`netiq-import-wizard.js:494、807`、`groups.js:727`、`hosts.js:185、996`、`Hosts.cshtml:158`） | 「未分組時只有 admin 看得到」「一般使用者看不到（Admin、Manager、Dev 仍看得到）」 | 不對。這台主機或問題的負責人也看得到 | 「未分組（只有管理者與負責人看得到）」 | WEB-SPEC 1016、說明書 17。**`ui-scenarios.json` 約 10801 有一條「不得含舊句」的斷言，改字後永遠成立，要一起改成檢查新句** |
+| E1-01 | NetIQ 匯入精靈、群組頁、主機頁（`Netiq.cshtml:330`、`netiq-import-wizard.js:494、807`、`groups.js:727`、`hosts.js:185、996`、`Hosts.cshtml:158`） | 「未分組時只有 admin 看得到」「一般使用者看不到（Admin、Manager、Dev 仍看得到）」 | 不對。這台主機或問題的負責人也看得到 | 「未分組（一般使用者看不到，負責人除外）」 | WEB-SPEC 1016、說明書 17。**`ui-scenarios.json` 約 10801 有一條「不得含舊句」的斷言，改字後永遠成立，要一起改成檢查新句** |
 | E1-02 | 規則頁「種子」（`rules.js:550、551、1849`、`Rules.cshtml:481`、`RuleImportPlanner.cs:86、119`、`RuleAdminService.cs:163`、`RuleBootstrapper.cs:107`） | 「種子有新版」「內建種子」 | 規格規定畫面不得出現 seed 的直譯 | 「內建有新版」「內建規則」。NetIQ 診斷的輸出（`NetiqProbeRunner.cs:253、338`）一起改 | `RuleImporterTests.cs:285`、`RuleBootstrapperTests.cs:60`、WEB-SPEC 2453、說明書 `06-rules.ai.md` |
 | E1-03 | 規則「回復預設」失敗的訊息（`RuleAdminService.cs:1213`） | 「請先執行一次批次程式以同步內建種子」 | 批次程式已經不存在，照做不到 | 「找不到這條規則的內建版本。重新啟動站台後會自動補上，之後再試一次」。內建規則在站台啟動時與每次取數時同步（`Program.cs:172`、`AnalysisOrchestrator.cs:295`） | 掃：「批次程式」在回給使用者的字串零命中 |
 | E1-04 | 健康頁（`health.js:461`） | 執行階段顯示英文代碼 | 對照表已經有，沒有用 | 用 `core/run-phases.js` 的中文 | 替身要補匯入 |
@@ -859,12 +859,12 @@ D2-14a | Views/Pages/HandlerDetail.cshtml | 只看暫停的單 | 只看靜音暫
 D2-14b | js/pages/handler-detail.js | 「只看暫停」 | 「只看靜音暫停的單」
 D2-14c | Services/Mail/WorkOrderDigestBuilder.cs | 「只看暫停的單」 | 「只看靜音暫停的單」
 D2-14d | js/pages/work-orders.js | 暫停中交辦單 | 靜音暫停的交辦單
-E1-01a | Views/Pages/Netiq.cshtml | 只有 admin 看得到 | 只有管理者與負責人看得到
-E1-01b | js/pages/groups.js | 只有 admin 看得到 | 只有管理者與負責人看得到
-E1-01c | js/pages/netiq-import-wizard.js | 只有 admin 看得到 | 只有管理者與負責人看得到
-E1-01d | js/pages/hosts.js | 一般使用者會看不到 | 只有管理者與負責人看得到
+E1-01a | Views/Pages/Netiq.cshtml | 只有 admin 看得到 | 一般使用者看不到，負責人除外
+E1-01b | js/pages/groups.js | 只有 admin 看得到 | 一般使用者看不到，負責人除外
+E1-01c | js/pages/netiq-import-wizard.js | 只有 admin 看得到 | 一般使用者看不到，負責人除外
+E1-01d | js/pages/hosts.js | 一般使用者會看不到 | 一般使用者看不到，負責人除外
 E1-01e | js/pages/hosts.js | 一般使用者看不到未分組的主機 | -
-E1-01f | Views/Pages/Hosts.cshtml | 未分組時一般使用者看不到 | 只有管理者與負責人看得到
+E1-01f | Views/Pages/Hosts.cshtml | Admin、Manager、Dev 仍看得到 | 一般使用者看不到，負責人除外
 E1-02a | js/pages/rules.js | 種子 | 內建有新版
 E1-02b | Core/Analysis/RuleBootstrapper.cs | "內建種子" | "內建規則"
 E1-02c | Core/Analysis/RuleImportPlanner.cs | 內建種子 | 已用內建規則最新內容覆蓋
