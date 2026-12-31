@@ -9,7 +9,7 @@ import { holdOpening, reportSaveFailure } from '../core/modal-guard.js';
 import { api, getCurrentUser, hasCapability, canViewHandlerPage } from '../core/api.js';
 import { appUrl } from '../core/paths.js';
 import { createSeqGuard } from '../core/async-guards.js';
-import { renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
+import { renderError, renderLoading, renderSpinner, renderTable, button, toast, withBusy, guardLoad, sortRows, applyBackfillDaysLimit } from '../core/ui.js';
 import { metaLine, roleText, statusNote, fact } from '../core/elements.js';
 import { categoryName, formatDateTime, formatNumber, severityBadge, riskBadge, statusBadge, SEVERITY_ORDER } from '../core/format.js';
 import { renderAiInline, aiPlainText } from '../core/markdown-lite.js';
@@ -754,7 +754,8 @@ async function loadPrtgMapping() {
 
         renderPrtgDevices(container, data);
     } catch {
-        container.replaceChildren(roleText('lf-text-meta', '這台主機目前沒有對應到 PRTG device'));
+        // 讀不到不等於沒有對應
+        renderError(container, { message: 'PRTG 對應讀取失敗。', onRetry: loadPrtgMapping });
     }
 }
 
