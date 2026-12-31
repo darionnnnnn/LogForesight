@@ -45,7 +45,7 @@ public sealed class IssueAggregate
     /// <summary>全部主機加總的事件次數</summary>
     public long TotalCount { get; init; }
 
-    /// <summary>期間內出現過的相異完整簽章（LogName|Source|EventId|EntryType）——
+    /// <summary>期間內出現過的相異完整簽章（LogName|Source|EventId|EntryType，EventKey 非空時加第五段）——
     /// 處理狀態以完整簽章為鍵，少了它就 join 不到「這個問題有沒有結論」（規劃 §8.1 缺陷 1）</summary>
     public IReadOnlyList<string> IssueKeys { get; init; } = Array.Empty<string>();
 }

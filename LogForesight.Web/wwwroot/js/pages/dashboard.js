@@ -11,7 +11,7 @@ import { appUrl, recordsUrl } from '../core/paths.js';
 import { renderTable, renderLoading, renderEmpty, icon, kpiStrip, guardLoad, helpIcon } from '../core/ui.js';
 import { roleText } from '../core/elements.js';
 import { revealFirstRow } from '../core/reveal.js';
-import { categoryName, statusBadge, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell } from '../core/format.js';
+import { categoryName, formatNumber, toLocalDateString, formatDateTime, latestStatusCell, SEVERITY_ORDER, severityCountBadge, severityBadge, issueBaselineBadge, issueBaselineText, severityCell, issueDensityCell } from '../core/format.js';
 import { categoryColors } from '../core/charts.js';
 import { renderAiInline, aiPlainText } from '../core/markdown-lite.js';
 import { bindRangeChips, setActiveChip } from '../core/date-range.js';
@@ -745,10 +745,6 @@ function issueNameCell(issue) {
         badge.textContent = '新';
         badge.title = '前一個等長期間完全沒有出現過';
         title.appendChild(badge);
-    }
-
-    if (issue.markedFalsePositive) {
-        title.appendChild(statusBadge('已標誤報', 'neutral'));
     }
     wrap.appendChild(title);
 

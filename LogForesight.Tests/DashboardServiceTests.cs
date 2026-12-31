@@ -55,12 +55,13 @@ public class DashboardServiceTests : IDisposable
         var handling = new HandlingHistoryQueryService(
             _handlingStore, _issueHandlingStore, _caseStore, _hosts, _users, visibility, _settingsStore, repository, progress, aggregates,
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
-        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
+        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
+        var issueRanking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None),
+            new IssueHandlingRollupQuery(aggregates, statusResolver));
         var audit = new AuditLogStore(new EfJsonLogStore(_fixture.NewContext, "audit"));
         var currentUser = FakeCurrentUser.WithCapabilities();
         var permStore = new PermissionChangeStore(_fixture.NewContext);
         var permissionChanges = new PermissionChangeService(permStore, _hosts, visibility, currentUser, new RecordingAuditService(), _users, new NullReportReader(), new FakeSystemSettingsStore());
-        var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore);
         var issueTodo = new IssueTodoQuery(aggregates, statusResolver, new FixedIssueExclusionSource(IssueExclusion.None));
 
         var dashboard = new DashboardService(
@@ -472,6 +473,57 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(1, summary.IssueTodo.OpenIssueCount);
         Assert.Equal(2, summary.IssueTodo.AffectedHostCount);   // HOST-A（未處理）＋HOST-B（已處理）；ntfs 的 HOST-C 不算
         Assert.Equal(drill.DistinctHostCount, summary.IssueTodo.AffectedHostCount);
+    }
+
+    /// <summary>Linux 與 PRTG 的處理狀態鍵帶 EventKey 第五段，儀表板重點問題與問題查詢要給出同一個未處理主機數</summary>
+    [Theory]
+    [InlineData("syslog", "sshd", "rule-open", "rule-done")]
+    [InlineData("PRTG", "PRTG:disk_free_trend", "prtg:disk_free_trend:1", "prtg:disk_free_trend:2")]
+    public void 重點問題未處理主機數與問題查詢一致_全部結案的離開清單(string logName, string source, string openKey, string doneKey)
+    {
+        _hostGroups.Upsert(new HostGroup { GroupId = 1, GroupName = "G1", Active = true });
+        LogIssueSignature Signature(int eventId, string eventKey) => new()
+        {
+            LogName = logName, Source = source, EventId = eventId, EntryType = LogForesight.Core.Models.LogEntryType.Warning,
+            Category = IssueCategory.Storage, Severity = IssueSeverity.High, EventKey = eventKey
+        };
+        var open = Signature(0, openKey);
+        var done = Signature(1, doneKey);   // 另一個問題（EventId 不同），全部主機都結案
+        foreach (var name in new[] { "HOST-A", "HOST-B", "HOST-C" })
+        {
+            var host = AddHost(name, 1);
+            _recordStore.Append(new DailyAnalysisRecord
+            {
+                HostId = host.HostId, Host = name, Date = Anchor, RiskLevel = RiskLevels.High, TopIssues = new() { open, done }
+            });
+            _issueHandlingStore.Save(new IssueHandling
+            {
+                HostName = name, Date = Anchor, IssueKey = IssueSignatureKey.For(done),
+                Status = IssueHandlingStatuses.Resolved, UpdatedAt = DateTime.Now
+            });
+        }
+
+        var summary = _service.GetSummary(7);
+
+        var visibility = new AlwaysVisibleService(_hosts);
+        var repository = new RecordRepository(_recordStore, _hosts, visibility, _severityVisibility);
+        var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
+        var listService = new RecordListQueryService(
+            repository, _hosts, _users, _handlingStore, _issueHandlingStore, _caseStore, _settingsStore,
+            _severityVisibility, visibility, aggregates,
+            new OccurrenceStatusResolver(_hosts, _issueHandlingStore, _caseStore, _settingsStore),
+            new UserDisplayNameService(_settingsStore),
+            new NextUnhandledSequenceCache(new DataVersionStamp()), new FixedIssueExclusionSource(IssueExclusion.None));
+        var listed = listService.SearchByIssue(new RecordSearchRequest
+        {
+            From = DateTime.Parse(summary.From), To = DateTime.Parse(summary.To)
+        }).Items.Single(i => i.EventId == 0);
+
+        var top = Assert.Single(summary.TopIssues);
+        Assert.Equal(0, top.EventId);
+        Assert.Equal(3, top.OpenHostCount);
+        Assert.Equal(listed.UnhandledCount, top.OpenHostCount);
+        Assert.Equal(1, summary.ConcludedTopIssueCount);
     }
 
     [Fact]

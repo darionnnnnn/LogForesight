@@ -2509,7 +2509,7 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
 
     /// <summary>
     /// 每個 (Source, EventId) 底下出現過的相異完整簽章。
-    /// 這是 join 處理狀態的鍵（處理狀態以 <c>IssueSignatureKey</c> 為鍵，含 LogName 與 EntryType），
+    /// 這是 join 處理狀態的鍵（處理狀態以 <c>IssueSignatureKey</c> 為鍵，含 LogName、EntryType 與 EventKey），
     /// 沒有它就答不出「這個問題是不是已經有結論」——§10.6 的前提。
     /// </summary>
     private Dictionary<(string, int), IReadOnlyList<string>> DistinctSignatures(
@@ -2526,15 +2526,14 @@ public sealed class EfIssueAggregateQuery : IIssueAggregateQuery
         if (visibleRanks != null) q = q.Where(x => visibleRanks.Contains(x.SeverityRank));
 
         return q
-            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.LogName, x.EntryType })
+            .Select(x => new { x.SourceKey, x.SourceName, x.EventId, x.LogName, x.EntryType, x.EventKey })
             .Distinct()
             .ToList()
             .GroupBy(x => (SourceUpper: SourceKeyOf(x.SourceKey, x.SourceName, sourceKeyReady), x.EventId))
             .ToDictionary(
                 g => g.Key,
                 g => (IReadOnlyList<string>)g
-                    .Select(x => IssueSignatureKey.For(x.LogName, x.SourceName, x.EventId,
-                        (LogForesight.Core.Models.LogEntryType)x.EntryType))
+                    .Select(x => IssueKeyFor(x.LogName, x.SourceName, x.EventId, x.EntryType, x.EventKey))
                     .Distinct(StringComparer.Ordinal)
                     .ToList());
     }

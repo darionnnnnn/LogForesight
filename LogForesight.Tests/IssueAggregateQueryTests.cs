@@ -269,6 +269,20 @@ public class IssueAggregateQueryTests : IDisposable
         Assert.Contains(IssueSignatureKey.For("Application", "disk", 153, LogEntryType.Error), agg.IssueKeys);
     }
 
+    /// <summary>處理狀態以帶 EventKey 第五段的完整簽章為鍵，聚合給出的鍵少一段就對不到任何一列</summary>
+    [Fact]
+    public void 相異簽章帶EventKey第五段()
+    {
+        var d0 = new DateTime(2026, 8, 1);
+        Add(1, "A", d0, PrtgIssue("prtg:down:1"), PrtgIssue("prtg:down:2"));
+
+        var agg = Query().Aggregate(IssueExclusion.None, d0, d0, null).Single();
+
+        Assert.Equal(
+            new[] { "PRTG|PRTG|0|2|prtg:down:1", "PRTG|PRTG|0|2|prtg:down:2" },
+            agg.IssueKeys.OrderBy(k => k, StringComparer.Ordinal));
+    }
+
     [Fact]
     public void 多個問題各自聚合()
     {
