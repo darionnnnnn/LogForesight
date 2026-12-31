@@ -23,7 +23,7 @@ LogForesight 將授權嚴格拆分為兩個正交維度：
   5. `Maintain`：維護規則、抑制、主機、使用者、群組、Sentinel 與系統設定。
   6. `DevMonitor`：檢視排程作業、AI 分析狀態、執行監控與除錯日誌。
   7. `ViewAudit`：檢視稽核紀錄與安全性稽核日誌。
-- 四大角色映射：
+- 四大角色對應：
   - `user`：`Handle`、`ConfirmPermission`。
   - `dev`：`ViewAll`、`DevMonitor`。
   - `manager`：`ViewAll`。

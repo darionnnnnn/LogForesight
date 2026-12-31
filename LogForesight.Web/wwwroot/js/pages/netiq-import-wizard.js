@@ -466,7 +466,7 @@ function renderWizardPane() {
     if (document.activeElement?.closest('.d-none')) focusWizard();   // 這一步用不到的按鈕與欄位藏起來了（例如「上一步」）
 }
 
-/** 這次新增的主機全部沒有分組：只有 admin 看得到，要先加進主機群組，授權才有對象 */
+/** 這次新增的主機全部沒有分組：只有管理者與負責人看得到，要先加進主機群組，授權才有對象 */
 function addedButUngrouped(result) {
     return result.added > 0 && result.assignedGroupIds.length === 0;
 }
@@ -804,7 +804,7 @@ function fillGroupAssignment({ hostGroups, userGroups }, selected) {
             select.appendChild(new Option(group.groupName, `existing:${group.groupId}`));
         }
         select.appendChild(new Option('＋ 建立新群組…', 'new'));
-        select.appendChild(new Option('未分組（僅 admin 可見）', 'skip'));
+        select.appendChild(new Option('未分組（只有管理者與負責人看得到）', 'skip'));
         selectCol.appendChild(select);
         row.appendChild(selectCol);
 

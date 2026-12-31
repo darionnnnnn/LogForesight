@@ -77,7 +77,7 @@
 - **額外監控權限異動資料夾（`WatchedFolders`）**：一行一個路徑，自動監控 Windows 目錄權限變更（站台目錄自動納入）。
 - **要掃描的 Event Log 頻道（`AnalysisChannels`）**：自訂掃描頻道清單，留空使用預設六頻道。
 - **CSV 匯入上限**：「CSV 匯入檔案大小上限（KB）」（`ImportMaxFileSizeKb`，預設 2048，範圍 1～102400）與「CSV 匯入資料列上限」（`ImportMaxRows`，預設 5000，範圍 1～1000000）。
-- **權限異動欄位對應（`PermissionFieldMappings`）**：當自訂日誌來源使用非標準欄位名稱時，自訂操作者、成員、群組、物件的欄位名稱映射。
+- **權限異動欄位對應（`PermissionFieldMappings`）**：當自訂日誌來源使用非標準欄位名稱時，自訂操作者、成員、群組、物件的欄位名稱對應。
 
 ### 5. 資料保留（`data-panel="retention"`）
 - 保留項目：「歷史資料保留天數」（`RetentionDays`，預設 180）、「原始事件內容保留天數」（`RawEventRetentionDays`，預設 120，不得大於歷史）、「執行歷程保留天數」（`RunLogRetentionDays`，預設 120）、「稽核與追責紀錄保留天數」（`AuditRetentionDays`，預設 730）、「報告保留天數」（`ReportRetentionDays`，預設 180，不得大於歷史）、「首次執行回補天數」（`InitialHistoryDays`，預設 120）。

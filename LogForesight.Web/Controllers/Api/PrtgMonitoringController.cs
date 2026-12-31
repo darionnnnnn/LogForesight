@@ -78,7 +78,7 @@ public sealed class PrtgMonitoringController(StorageBackend backend, IHostStore 
         if (eligible.Count > HostLimit)
             return Conflict(ApiResponse.Fail(ApiErrorCodes.ScopeLimitExceeded, $"NetIQ 可選主機超過 {HostLimit:N0} 台；目前操作已拒絕，未截斷候選範圍。"));
         var store = backend.PrtgStore();
-        if (!FenceMatches(token!, Store().Get(), visible, store)) return Conflict(ApiResponse.Fail(ApiErrorCodes.CatalogueChanged, "主機、映射或可見範圍已變更；請重新載入目錄。"));
+        if (!FenceMatches(token!, Store().Get(), visible, store)) return Conflict(ApiResponse.Fail(ApiErrorCodes.CatalogueChanged, "主機、對應或可見範圍已變更；請重新載入目錄。"));
         var page = store.GetMonitoringHostPage(eligible.Keys.ToArray(), token!.Search, token.Offset, PageSize,
             string.IsNullOrWhiteSpace(cursor) ? null : token.Total);
         if (!FenceMatches(token, Store().Get(), VisibleHostIds(sourceSnapshot), store)) return Conflict(ApiResponse.Fail(ApiErrorCodes.CatalogueChanged, "目錄在查詢期間已變更，請重新查詢。"));
