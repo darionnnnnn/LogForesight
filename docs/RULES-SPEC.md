@@ -189,7 +189,7 @@ Web DI 以 `StorageBackend.Blob("rules")`/`Blob("suppressions")` 組出兩個 st
       而「連同已修改的內建規則一併覆蓋」這個選項的語意是保護使用者的手動修改，
       不該連帶擋住使用者根本沒碰過的規則的原廠修正。
     - `ModifiedBy` 有值（使用者曾手動修改）→ 維持預設**略過並提示**，
-      需要 `--overwrite-builtin`／勾選覆蓋才會以原廠版本蓋掉。
+      需要 `--overwrite-builtin`／勾選覆蓋才會以內建版本蓋掉。
     - 兩條路徑都**保留使用者原本的 `Enabled` 設定**（使用者停用某條 builtin 是操作決定，
       不是「內容被改過」，匯入不該把它悄悄打開）；套用時 `CloneForSeedOverwrite`
       一併清空 `ModifiedBy`／`ModifiedAt`（回到未修改狀態）。

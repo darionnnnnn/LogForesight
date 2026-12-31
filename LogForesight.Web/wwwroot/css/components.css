@@ -238,7 +238,7 @@ details[open] > summary.lf-card__header::after { transform: rotate(180deg); }
 
 .lf-card__title .lf-icon { color: var(--lf-gray-400); }
 
-/* 整列可點的卡頭（docs/WEB-FEEDBACK-2-PLAN.md #10：報告全文展開/收合）——
+/* 整列可點的卡頭（docs/archive/HISTORY.md WEB-FEEDBACK-2-PLAN #10：報告全文展開/收合）——
    點空白處也能開合，不必精準點中標題文字 */
 .lf-card__header--clickable {
     cursor: pointer;
@@ -1120,7 +1120,7 @@ a.lf-badge:hover { text-decoration: underline; }
     cursor: not-allowed;
 }
 
-/* 處理歷程卡固定高度（docs/WEB-FEEDBACK-2-PLAN.md #13）：D4 改逐問題逐筆記錄後歷程
+/* 處理歷程卡固定高度（docs/archive/HISTORY.md WEB-FEEDBACK-2-PLAN #13）：D4 改逐問題逐筆記錄後歷程
    只會更長，不限高會把下方的程式偵測訊號／類型分布／資料涵蓋率卡推到很深的位置。
    逐筆明細改到「放大檢視」modal 看，不受這個高度限制。 */
 #handling-log {

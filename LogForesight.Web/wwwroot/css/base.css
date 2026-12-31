@@ -209,7 +209,7 @@
     --lf-risk-mid-text: #92400e;
     --lf-risk-low: #64748b;
 
-    /* docs/WEB-FEEDBACK-2-PLAN.md #1（B1 三級化）：Critical 收斂進 High，token 剩三級 */
+    /* docs/archive/HISTORY.md WEB-FEEDBACK-2-PLAN #1（B1 三級化）：Critical 收斂進 High，token 剩三級 */
     --lf-severity-high: #ea580c;
     --lf-severity-medium: #0284c7;
     --lf-severity-low: #94a3b8;
@@ -390,7 +390,7 @@ code {
     justify-content: center;
     gap: .4em;
     /* withBusy() 把按鈕內容換成「spinner＋⋯中」文字後，Bootstrap 按鈕預設不禁止換行，
-       在窄容器（如聊天輸入列）裡會醜陋地折成兩行（docs/WEB-FEEDBACK-2-PLAN.md #9） */
+       在窄容器（如聊天輸入列）裡會醜陋地折成兩行（docs/archive/HISTORY.md WEB-FEEDBACK-2-PLAN #9） */
     white-space: nowrap;
     transition: color var(--lf-transition), background-color var(--lf-transition), border-color var(--lf-transition), box-shadow var(--lf-transition);
 }
