@@ -73,7 +73,7 @@
 
 ### 4. 分析參數（`data-panel="analysis"`）
 - **伺服器角色描述（`ServerDescription`）**：補充說明伺服器之業務定位（例如「網域控制站」），此文字會注入 AI Prompt 輔助風險情境判讀。
-- **體檢間隔天數（`CheckupIntervalDays`）**：定期體檢週期（1～365 天），採 Due-Date 輪巡推進。
+- **體檢間隔天數（`CheckupIntervalDays`）**：定期體檢週期（1～365 天），到期就執行，不固定星期幾。
 - **額外監控權限異動資料夾（`WatchedFolders`）**：一行一個路徑，自動監控 Windows 目錄權限變更（站台目錄自動納入）。
 - **要掃描的 Event Log 頻道（`AnalysisChannels`）**：自訂掃描頻道清單，留空使用預設六頻道。
 - **CSV 匯入上限**：「CSV 匯入檔案大小上限（KB）」（`ImportMaxFileSizeKb`，預設 2048，範圍 1～102400）與「CSV 匯入資料列上限」（`ImportMaxRows`，預設 5000，範圍 1～1000000）。

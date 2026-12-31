@@ -81,7 +81,7 @@ function renderDiscoverBadge(sentinel) {
 function renderSentinelActiveBadge(active) {
     const span = document.createElement('span');
     span.className = `lf-badge lf-badge--${active ? 'success' : 'secondary'}`;
-    span.textContent = active ? '啟用' : '停用（暫停輪巡）';
+    span.textContent = active ? '啟用' : '停用（不取數）';
     return span;
 }
 
@@ -99,7 +99,7 @@ function renderSentinelActions(sentinel) {
 async function onToggleSentinelActive(sentinel) {
     try {
         await api.put(`/api/admin/sentinels/${sentinel.sentinelId}/active`, { active: !sentinel.active });
-        toast(sentinel.active ? `已停用「${sentinel.name}」（暫停輪巡）` : `已啟用「${sentinel.name}」`, 'success');
+        toast(sentinel.active ? `已停用「${sentinel.name}」（不取數）` : `已啟用「${sentinel.name}」`, 'success');
         await reloadSentinels();
     } catch {
         // 錯誤已由 api.js 顯示
@@ -110,7 +110,7 @@ async function onDeleteSentinel(sentinel) {
     const confirmed = await confirmAction({
         title: '刪除 Sentinel',
         message: sentinel.hostCount > 0
-            ? `「${sentinel.name}」轄下有 ${sentinel.hostCount} 台使用中的主機，刪除後這些主機會停用並標記為孤兒（可於主機頁重新綁定到其他 Sentinel，歷史紀錄不受影響）。確定要刪除嗎？`
+            ? `「${sentinel.name}」轄下有 ${sentinel.hostCount} 台使用中的主機，這些主機會停用；可在主機頁改綁其他 Sentinel，或之後匯入時重新啟用。歷史紀錄不受影響。確定要刪除嗎？`
             : `將刪除 Sentinel「${sentinel.name}」。此操作無法復原。`,
         confirmText: '刪除'
     });

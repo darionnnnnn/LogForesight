@@ -264,6 +264,8 @@ public class FrontendMiscBehaviorTests
     [InlineData("hosts徽章有ViewAll時無PRTG對應是連結")]
     [InlineData("hosts徽章沒有ViewAll時無PRTG對應維持span")]
     [InlineData("hosts徽章其他prtgHint不因ViewAll變連結")]
+    [InlineData("hosts徽章四種現況與資料較舊")]
+    [InlineData("hosts未回報直接寫出天數")]
     [InlineData("hosts載入時依ViewAll能力決定徽章連結")]
     [InlineData("prtg未對應帶參數載入用pin跳轉高亮並清網址")]
     [InlineData("prtg未對應跳轉等初次載入全部結束才做")]

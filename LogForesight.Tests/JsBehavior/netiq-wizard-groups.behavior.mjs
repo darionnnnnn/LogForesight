@@ -77,7 +77,7 @@ class El {
 
 const SUBNET = { cidr: '10.1.2.0/24', hosts: [{ ipAddress: '10.1.2.11' }] };
 
-function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added = 1, selected = ['10.1.2.11'], subnet = SUBNET, put = async () => { }, accessGet = null, post = null, loadLogs = () => { } } = {}) {
+function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added = 1, selected = ['10.1.2.11'], subnet = SUBNET, put = async () => { }, counts = { updated: 0, revived: 0 }, accessGet = null, post = null, loadLogs = () => { } } = {}) {
     const byId = new Map();
     const el = id => byId.get(id) ?? byId.set(id, new El('div')).get(id);
     const spy = { errors: [], posts: [], puts: [], toasts: [], gets: 0, shown: 0, cleared: 0 };
@@ -105,7 +105,7 @@ function load({ hostGroups = [], userGroups = [], assignedGroupIds = [31], added
                 if (url === '/api/admin/netiq/scan') return { jobId: 'j1' };
                 spy.posts.push(body);
                 if (post) await post();
-                return { importedCount: 1, groupCount: 1, ungroupedCount: 0, added, updated: 0, revived: 0, assignedGroupIds, assignedGroupNames: assignedGroupIds.map(id => `群組${id}`) };
+                return { importedCount: 1, groupCount: 1, ungroupedCount: 0, added, ...counts, assignedGroupIds, assignedGroupNames: assignedGroupIds.map(id => `群組${id}`) };
             },
             put: async (url, body) => { spy.puts.push({ url, body }); return put(url); }
         },
@@ -532,6 +532,18 @@ const cases = {
         page.press(0);
         await settle();
         assert.equal(page.spy.posts.length, 1, '鍵盤觸發（detail 為 0）照常送出');
+    },
+    async resultCountsReactivatedSeparately() {
+        const page = load({ userGroups: USERS, counts: { updated: 1, revived: 1 } });
+        await page.render();
+        await page.submit();
+        assert.match(page.done.textContent, /更新 1、來源移除後重新啟用 1/);
+    },
+    async removedSourceHostCarriesBadge() {
+        const page = load();
+        const row = page.hostRow({ ipAddress: '10.1.2.13', hostName: 'ORPHAN', orphanOverlap: true, orphanedFrom: 'S0' });
+        const badges = row.all().filter(e => e.className.includes('lf-badge')).map(e => e.textContent);
+        assert.deepEqual(badges, ['停用（來源已移除）']);
     },
     async grantFailureSaysImportedButNotGranted() {
         const page = load({ userGroups: USERS, put: async url => { if (url.endsWith('/8')) throw new Error('x'); } });

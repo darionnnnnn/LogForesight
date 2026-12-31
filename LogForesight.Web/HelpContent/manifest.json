@@ -1,6 +1,6 @@
 {
   "chapters": [
-    { "id": "setup-wizard", "pages": ["setup"], "title": "首次啟動精靈", "type": "link", "href": "/setup", "icon": "activity", "requires": "Maintain",
+    { "id": "setup-wizard", "pages": ["setup"], "title": "初始設定精靈", "type": "link", "href": "/setup", "icon": "activity", "requires": "Maintain",
       "keywords": ["啟動精靈", "初始設定", "就緒度", "設定精靈"],
       "related": ["overview", "settings"] },
     { "id": "overview", "pages": ["help-manual"], "title": "系統總覽與登入", "file": "01-overview.md", "aiFile": "01-overview.ai.md", "icon": "info-circle",

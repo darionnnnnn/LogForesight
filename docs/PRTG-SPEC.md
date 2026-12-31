@@ -584,8 +584,8 @@ PRTG finding 追加時判定（`PrtgCorroboration`），寫進 `CorrelationAlert
 ### 未回報主機的 PRTG 提示
 
 主機清單的「未回報」主機（`HostAdminService.IsSilent`）只讀鏡像標出 PRTG 現況（`ok` 對應的全部 device、未暫停 sensor）：
-`down`＝有 availability 時看它們、否則看全部，任一 Down（「PRTG 鏡像：監測項目異常，請查感測器」）；`unknown`＝全部 Unknown 或無狀態（「PRTG：無資料」）；
-`up`＝其餘（「有監測項目正常，未回報原因待查」）；`no-map`＝沒有 `ok` 對應。鏡像結構同步超過 2 天時加「（鏡像過期）」。
+`down`＝有 availability 時看它們、否則看全部，任一 Down（「PRTG 監測異常」）；`unknown`＝全部 Unknown 或無狀態（「PRTG 無資料」）；
+`up`＝其餘（「PRTG 有回應，原因待查」）；`no-map`＝沒有 `ok` 對應（「沒有對應 PRTG」）。鏡像結構同步超過 2 天時加「（資料較舊）」。
 
 ### finding 對日風險與 AI 的影響
 

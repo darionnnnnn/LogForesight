@@ -60,7 +60,7 @@ public class SetupController : ControllerBase
         _service.SetHidden(request.Hidden);
         _audit.Record(
             action: AuditActions.SettingsUpdate,
-            summary: request.Hidden ? "隱藏教學文件裡的啟動精靈入口" : "重新顯示教學文件裡的啟動精靈入口",
+            summary: request.Hidden ? "隱藏教學文件裡的初始設定精靈入口" : "重新顯示教學文件裡的初始設定精靈入口",
             targetKind: "setup_wizard");
         _service.RequestBackgroundProbe();
         return ApiResponse<SetupStatusDto>.Ok(_service.GetStatus());

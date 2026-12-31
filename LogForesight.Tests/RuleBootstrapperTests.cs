@@ -57,7 +57,7 @@ public class RuleBootstrapperContractTests : IDisposable
         var result = RuleBootstrapper.Run(store);
 
         Assert.True(result.UsedFallbackSeed);
-        Assert.Equal("內建種子", result.Source);
+        Assert.Equal("內建規則", result.Source);
         Assert.Equal(corrupted, Blob.Read()); // 原檔完全沒被動過
     }
 

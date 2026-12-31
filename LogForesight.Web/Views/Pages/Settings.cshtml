@@ -282,7 +282,7 @@
             <div class="mb-3">
                 <label for="checkup-interval-days" class="form-label">體檢間隔天數</label>
                 <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover"
-                        data-bs-content="距上次體檢達此天數即到期執行（due-date 輪巡，不綁固定星期幾）。漏跑時下次執行自動補上，體檢不會因此消失。">
+                        data-bs-content="距上次體檢達此天數，到期就執行，不固定星期幾。漏跑時下次執行自動補上，體檢不會因此消失。">
                     <svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg>
                 </button>
                 <input type="number" class="form-control lf-maxw-sm" id="checkup-interval-days" min="1" max="365" />

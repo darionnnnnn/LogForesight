@@ -65,7 +65,7 @@ let searchDebounce = null;
  * 前端重算一次就會出現「畫面說會查、批次其實沒查」的分歧。
  */
 let conflictIds = new Set();   // 衝突組涵蓋的全部主機（處置時要看到整組）
-let unpolledIds = new Set();   // 其中今晚不會被輪巡的那些
+let unpolledIds = new Set();   // 其中今晚不取數的那些
 
 /**
  * 批次改群組的勾選狀態（docs/archive/FEEDBACK-5-PLAN.md §8）：hostId → host 物件。
@@ -170,19 +170,19 @@ function renderQueues() {
             key: 'pending',
             count: overview.pendingAssignmentCount,
             title: '待歸屬 Sentinel',
-            hint: '尚未確定在哪一台 Sentinel 上，確認前不會被輪巡'
+            hint: '尚未確定在哪一台 Sentinel 上，確認前不會取數'
         },
         {
             key: 'conflict',
             count: overview.ipConflictCount,
             title: 'IP 衝突',
-            hint: '同一 IP 有多台登錄，每組只有最早建立的那台會被輪巡'
+            hint: '同一 IP 有多台登錄，每組只有最早建立的那台會取數'
         },
         {
             key: 'ungrouped',
             count: overview.ungroupedCount,
             title: '未分組',
-            hint: '一般使用者看不到未分組的主機（Admin、Manager、Dev 仍看得到），請補上主機群組'
+            hint: '未分組（只有管理者與負責人看得到），請補上主機群組'
         }
     ];
 
@@ -421,7 +421,7 @@ function render() {
             { title: 'OS', sortKey: 'os', render: h => roleText('lf-text-meta', h.os === 'linux' ? 'Linux' : 'Windows') },
             { title: '分級', render: tierCell },
             { title: '角色描述', sortKey: 'roleDesc', render: h => roleText('lf-text-meta', h.roleDesc ?? '') },
-            { title: '主機群組', render: h => badges(h.groupNames, '未分組（一般使用者看不到）') },
+            { title: '主機群組', render: h => badges(h.groupNames, '未分組') },
             { title: '負責人', render: h => badges(h.ownerNames, '未指定') },
             { title: '最近回報', sortKey: 'lastReport', sortDefaultDir: 'desc', render: lastReportCell },
             { title: '', className: 'text-end', render: actionsCell }
@@ -486,7 +486,7 @@ function statusBadges(host) {
             badges.push(badge('待歸屬 Sentinel', 'warning'));
         }
         if (unpolledIds.has(host.hostId)) {
-            badges.push(badge('IP 衝突：今晚不會輪巡', 'danger'));
+            badges.push(badge('IP 衝突：今晚不取數', 'danger'));
         } else if (conflictIds.has(host.hostId)) {
             badges.push(badge('IP 衝突', 'warning'));
         }
@@ -506,18 +506,18 @@ function prtgHintBadge(host) {
     let text;
     let variant;
     switch (host.prtgHint) {
-        case 'down': text = 'PRTG 鏡像：監測項目異常，請查感測器'; variant = 'danger'; break;
-        case 'up': text = 'PRTG 鏡像：有監測項目正常，未回報原因待查'; variant = 'warning'; break;
-        case 'unknown': text = 'PRTG：無資料'; variant = 'secondary'; break;
-        case 'no-map': text = '無 PRTG 對應'; variant = 'secondary'; break;
+        case 'down': text = 'PRTG 監測異常'; variant = 'danger'; break;
+        case 'up': text = 'PRTG 有回應，原因待查'; variant = 'warning'; break;
+        case 'unknown': text = 'PRTG 無資料'; variant = 'secondary'; break;
+        case 'no-map': text = '沒有對應 PRTG'; variant = 'secondary'; break;
         default: return null;
     }
-    if (host.prtgHintStale) text += '（鏡像過期）';
+    if (host.prtgHintStale) text += '（資料較舊）';
     if (host.prtgHint === 'no-map' && canViewAll) return prtgUnmatchedLink(host, text, variant);
     return badge(text, variant);
 }
 
-/** 「無 PRTG 對應」徽章的連結版：落到 PRTG 維護頁「鏡像狀態」的未對應清單，並把該台釘在最上面 */
+/** 「沒有對應 PRTG」徽章的連結版：落到 PRTG 維護頁「鏡像狀態」的未對應清單，並把該台釘在最上面 */
 function prtgUnmatchedLink(host, text, variant) {
     const link = document.createElement('a');
     link.className = `lf-badge lf-badge--${variant} me-1 lf-touch-36`;
@@ -573,7 +573,10 @@ function lastReportCell(host) {
     span.textContent = formatDateTime(host.lastReportAt);
     span.className = host.isSilent ? 'lf-text-alert text-nowrap' : 'lf-text-data text-nowrap';
     if (host.isSilent) {
-        span.title = `已 ${Math.floor(days)} 天沒有回報`;
+        const note = document.createElement('span');
+        note.className = 'd-block';
+        note.textContent = `${Math.floor(days)} 天未回報`;
+        span.appendChild(note);
     }
     return span;
 }
@@ -993,7 +996,7 @@ function updateReplaceWarning() {
         return;
     }
 
-    warning.replaceChildren(statusNote('error', `${batchTargets.length} 台將變成未分組，一般使用者會看不到。`));
+    warning.replaceChildren(statusNote('error', `${batchTargets.length} 台將變成未分組，只有管理者與負責人看得到。`));
     reveal(warning, true);
 }
 
@@ -1035,7 +1038,7 @@ document.getElementById('batch-groups-form').addEventListener('submit', async ev
     }
     const hostIds = batchTargets;
     if (mode === 'replace' && groupIds.length === 0 &&
-        !await confirmAction({ message: `${hostIds.length} 台將變成未分組，一般使用者會看不到。確定取代？` })) return;
+        !await confirmAction({ message: `${hostIds.length} 台將變成未分組，只有管理者與負責人看得到。確定取代？` })) return;
 
     const saveButton = document.getElementById('batch-groups-save');
     const modalElement = document.getElementById('batch-groups-modal');

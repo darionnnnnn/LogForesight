@@ -101,7 +101,7 @@ function renderChapterContent(chapter) {
     desc.textContent = '透過就緒度檢查一步步完成初始設定：儲存體、管理員帳號、郵件通知、AI 服務、NetIQ、群組授權、排程，每一步都可以跳過稍後再回來。';
     card.appendChild(desc);
 
-    card.appendChild(linkButton('開啟啟動精靈', appUrl(chapter.href), { variant: 'primary' }));
+    card.appendChild(linkButton('開啟初始設定精靈', appUrl(chapter.href), { variant: 'primary' }));
 
     container.appendChild(card);
 }

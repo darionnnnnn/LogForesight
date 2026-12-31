@@ -282,7 +282,7 @@ public class RuleImporterTests
         Assert.Equal(1, plan.Updated);
         Assert.Equal(0, plan.Skipped);
         Assert.Equal(RuleImportAction.UpdatedBuiltin, plan.Items[0].Action);
-        Assert.Contains("已用內建種子最新內容覆蓋", plan.Items[0].Detail);
+        Assert.Contains("已用內建規則最新內容覆蓋", plan.Items[0].Detail);
         var resulting = Assert.Single(plan.ResultingRules);
         Assert.Equal("原廠最新版", resulting.Description);
         Assert.Null(resulting.ModifiedBy);

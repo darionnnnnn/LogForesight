@@ -667,10 +667,10 @@ async function loadSetupGuide(user) {
     content.className = 'lf-setup-bar__content';
     if (isFromSetup) {
         const text = document.createElement('span');
-        text.textContent = '設定完成後可回到啟動精靈';
+        text.textContent = '設定完成後可回到初始設定精靈';
         content.appendChild(text);
     } else {
-        // 進度細條：裝飾性（文字已寫出 N/M），寬度以 style.setProperty 設定（CSP 不放行 style 屬性）
+        // 進度細條：裝飾性（文字已寫出 N / M），寬度以 style.setProperty 設定（CSP 不放行 style 屬性）
         const progress = document.createElement('span');
         progress.className = 'lf-setup-bar__progress';
         progress.setAttribute('aria-hidden', 'true');
@@ -681,7 +681,7 @@ async function loadSetupGuide(user) {
         content.appendChild(progress);
 
         const titleSpan = document.createElement('span');
-        titleSpan.textContent = `初始設定 ${settledCount}/${totalCount} 完成——下一步：${nextStep.title}`;
+        titleSpan.textContent = `初始設定：已處理 ${settledCount} / ${totalCount} 步——下一步：${nextStep.title}`;
         content.appendChild(titleSpan);
     }
     bar.appendChild(content);
@@ -689,7 +689,7 @@ async function loadSetupGuide(user) {
     const actions = document.createElement('div');
     actions.className = 'd-flex align-items-center gap-2';
 
-    const link = linkButton(isFromSetup ? '返回啟動精靈' : '繼續設定',
+    const link = linkButton(isFromSetup ? '返回初始設定精靈' : '繼續設定',
         appUrl(isFromSetup || !nextStep?.id ? '/setup' : `/setup#${encodeURIComponent(nextStep.id)}`), { variant: 'primary' });
     actions.appendChild(link);
 
@@ -828,7 +828,7 @@ function caseDaySyncBar(activity) {
     bar.setAttribute('aria-live', 'polite');
 
     const text = document.createElement('span');
-    text.textContent = `交辦逐日同步：待處理 ${formatNumber(pending)} 件，背景處理中，儀表板與報表數字稍後會更新。`;
+    text.textContent = `交辦逐日同步：同步中 ${formatNumber(pending)} 件，背景處理中，儀表板與報表數字稍後會更新。`;
     bar.appendChild(text);
     return bar;
 }

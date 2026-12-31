@@ -315,7 +315,7 @@ const cases = {
         assert.equal(env.cell('負責人').textContent, 'Bob');
         assert(env.cell('最近回報').classList.contains('lf-text-alert'), '指派負責人不會讓主機變成有回報');
         assert(env.cell('主機').textContent.includes('PRTG'), `PRTG 提示要留著：${env.cell('主機').textContent}`);
-        assert(env.cell('主機').textContent.includes('（鏡像過期）'), `鏡像過期的標記要留著：${env.cell('主機').textContent}`);
+        assert(env.cell('主機').textContent.includes('（資料較舊）'), `資料較舊的標記要留著：${env.cell('主機').textContent}`);
     },
     // 全選選到別頁時手上只有編號：名單不得寫成「#2 未分組」，只報台數；三個批次視窗同一套
     async hostsBatchListCountsOtherPages() {

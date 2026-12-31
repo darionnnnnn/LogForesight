@@ -547,8 +547,8 @@ function statusCell(rule) {
     }
 
     if (rule.seedHasNewerVersion) {
-        wrap.appendChild(statusBadge('種子有新版', 'primary', {
-            title: '程式內建種子有更新的內容，可用「回復預設」套用'
+        wrap.appendChild(statusBadge('內建有新版', 'primary', {
+            title: '內建規則有更新的內容，可用「回復預設」套用'
         }));
     }
 
@@ -1846,7 +1846,7 @@ async function loadRuleImportPreview() {
             { title: '說明', render: i => i.detail }
         ],
         rows: preview.items,
-        empty: { title: '目前規則庫已與內建種子完全一致', hint: '沒有任何規則需要新增或更新。' }
+        empty: { title: '目前規則庫已與內建規則完全一致', hint: '沒有任何規則需要新增或更新。' }
     });
 
     applyButton.disabled = preview.added === 0 && preview.updated === 0;

@@ -842,15 +842,48 @@ const cases = {
         assert.equal(el.title, '前往 PRTG 維護頁的未對應主機清單');
         assert.match(el.className, /\blf-touch-36\b/);
         assert.match(el.className, /\blf-badge\b/);
-        assert.equal(el.textContent, '無 PRTG 對應');
+        assert.equal(el.textContent, '沒有對應 PRTG');
     },
     hosts徽章沒有ViewAll時無PRTG對應維持span() {
         const inst = makeHostBadge(false);
         const el = inst.prtgHintBadge({ hostId: 7, prtgHint: 'no-map' });
         assert.equal(el.tag, 'span');
         assert.equal(el.href, undefined);
-        assert.equal(el.textContent, '無 PRTG 對應');
+        assert.equal(el.textContent, '沒有對應 PRTG');
         assert.doesNotMatch(el.className, /lf-touch-36/);
+    },
+    hosts徽章四種現況與資料較舊() {
+        const inst = makeHostBadge(false);
+        const expected = {
+            down: 'PRTG 監測異常', up: 'PRTG 有回應，原因待查', unknown: 'PRTG 無資料', 'no-map': '沒有對應 PRTG'
+        };
+        const seen = [];
+        for (const [hint, text] of Object.entries(expected)) {
+            const el = inst.prtgHintBadge({ hostId: 7, prtgHint: hint });
+            assert.equal(el.textContent, text, hint);
+            seen.push(el.textContent);
+        }
+        const stale = inst.prtgHintBadge({ hostId: 7, prtgHint: 'down', prtgHintStale: true });
+        assert.equal(stale.textContent, 'PRTG 監測異常（資料較舊）');
+        seen.push(stale.textContent);
+        for (const text of seen) assert.doesNotMatch(text, /正常|中斷/);
+    },
+    hosts未回報直接寫出天數() {
+        const element = (tag) => ({
+            tag, className: '', title: '', children: [], _text: '',
+            appendChild(c) { this.children.push(c); return c; },
+            get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+            set textContent(v) { this._text = v; this.children = []; }
+        });
+        const inst = build('hosts.js', ['function lastReportCell('], '', '{ lastReportCell }',
+            { document: { createElement: element }, formatDateTime: () => '(時間)' });
+        const lastReportAt = new Date(Date.now() - 12.5 * 86400000).toISOString();
+        const silent = inst.lastReportCell({ lastReportAt, isSilent: true });
+        assert.match(silent.textContent, /12 天未回報/);
+        // 要不要標紅由後端決定：沒判定未回報就不寫天數、不標紅
+        const fine = inst.lastReportCell({ lastReportAt, isSilent: false });
+        assert.doesNotMatch(fine.textContent, /未回報/);
+        assert.doesNotMatch(fine.className, /lf-text-alert/);
     },
     hosts徽章其他prtgHint不因ViewAll變連結() {
         const inst = makeHostBadge(true);

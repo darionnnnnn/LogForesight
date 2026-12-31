@@ -119,7 +119,37 @@ function cardEnv() {
     return { cards: () => list, open };
 }
 
+/** 背景工作表的「分析執行」列文字；階段對照表取自 core/run-phases.js 原文 */
+function analysisStatus(analysisPhase) {
+    let rows;
+    const phases = read('core/run-phases.js').replaceAll('export ', '');
+    const stubs = {
+        document: { getElementById: () => ({ appendChild: () => { } }) },
+        renderTable: (_, spec) => { rows = spec.rows; },
+        formatNumber: n => String(n), jobStateText: s => s ?? '', cryptoStatus: () => '', aiProbeStatusText: () => '',
+        aiQuestionRows: () => [], hostDayRecoveryStatus: () => '', mailLedgerNotice: () => null, prtgFreshnessLabel: s => s
+    };
+    new Function(...Object.keys(stubs),
+        `${phases}\n${extractFunction(read('pages/health.js'), 'function renderBackgroundJobs(')}\nreturn renderBackgroundJobs;`)(
+        ...Object.values(stubs))({ analysisRunning: true, analysisPhase });
+    return rows.find(r => r.item === '分析執行').status;
+}
+
 const cases = {
+    analysisPhaseIsChinese() {
+        const source = read('core/run-phases.js');
+        const table = source.slice(source.indexOf('PROGRESS_PHASE_LABEL = {'), source.indexOf('};', source.indexOf('PROGRESS_PHASE_LABEL = {')));
+        const codes = [...table.matchAll(/^\s*'?([a-z-]+)'?:/gm)].map(m => m[1]);
+        assert(codes.includes('netiq') && codes.includes('prtg-sync-devices'), `代碼清單沒抓到：${codes}`);
+        for (const code of codes) {
+            const status = analysisStatus(code);
+            assert.match(status, /^執行中（.*[\u4e00-\u9fff].*）$/, code);
+            assert(!status.includes(code), `${code} 原樣露出：${status}`);
+        }
+        assert.equal(analysisStatus('brand-new-phase'), '執行中', '沒有對照的代碼不露出英文');
+        assert.equal(analysisStatus(null), '執行中');
+        assert.match(read('pages/health.js'), /import \{ PROGRESS_PHASE_LABEL \} from '\.\.\/core\/run-phases\.js';/);
+    },
     // 每一種 data-health-alert 發生時，宣告它的卡片展開、其他維持收合
     healthCardsOpenForEveryReason() {
         const { cards, open } = cardEnv();
@@ -264,10 +294,10 @@ const cases = {
         const source = read('pages/health.js');
         const tables = [];
         const names = ['renderBackgroundJobs', 'jobStateText', 'aiProbeStatusText', 'aiQuestionRows'];
-        const render = new Function('document', 'renderTable', 'formatNumber', 'cryptoStatus', 'mailLedgerNotice',
+        const render = new Function('document', 'renderTable', 'formatNumber', 'cryptoStatus', 'mailLedgerNotice', 'PROGRESS_PHASE_LABEL',
             `${names.map(n => extractFunction(source, `function ${n}(`)).join('\n')}\nreturn renderBackgroundJobs;`)(
             { getElementById: () => ({ appendChild() {} }) }, (host, spec) => tables.push(spec),
-            v => Number(v).toLocaleString('en-US'), () => '正常', () => null);
+            v => Number(v).toLocaleString('en-US'), () => '正常', () => null, {});
 
         render({ aiQuestions: { asked: 1200, queued: 4, rejectedFull: 2, failed: 1, within15Seconds: 1190, within30Seconds: 7, over30Seconds: 2 } });
         const rows = tables[0].rows;

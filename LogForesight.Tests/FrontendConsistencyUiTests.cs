@@ -409,11 +409,11 @@ public class FrontendConsistencyUiTests
         var js = ReadJs("pages", "hosts.js");
         Assert.Contains("host.prtgHint", js);
         Assert.Contains("host.prtgHintStale", js);
-        Assert.Contains("case 'down': text = 'PRTG 鏡像：監測項目異常，請查感測器'; variant = 'danger'", js);
-        Assert.Contains("case 'up': text = 'PRTG 鏡像：有監測項目正常，未回報原因待查'; variant = 'warning'", js);
-        Assert.Contains("case 'unknown': text = 'PRTG：無資料'; variant = 'secondary'", js);
-        Assert.Contains("case 'no-map': text = '無 PRTG 對應'; variant = 'secondary'", js);
-        Assert.Contains("（鏡像過期）", js);
+        Assert.Contains("case 'down': text = 'PRTG 監測異常'; variant = 'danger'", js);
+        Assert.Contains("case 'up': text = 'PRTG 有回應，原因待查'; variant = 'warning'", js);
+        Assert.Contains("case 'unknown': text = 'PRTG 無資料'; variant = 'secondary'", js);
+        Assert.Contains("case 'no-map': text = '沒有對應 PRTG'; variant = 'secondary'", js);
+        Assert.Contains("（資料較舊）", js);
         Assert.Contains("prtgHintBadge(host)", js);
     }
 

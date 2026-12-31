@@ -20,6 +20,7 @@ public class SetupStepsBehaviorTests
     [InlineData("typedInputSurvivesRerender")]
     [InlineData("untouchedFormIsRebuiltWithLatestSettings")]
     [InlineData("directLinkOpensThatStep")]
+    [InlineData("skippedStepsCountAsHandledNotDone")]
     public void 精靈步驟表單行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

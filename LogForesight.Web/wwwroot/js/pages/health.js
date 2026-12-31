@@ -7,6 +7,7 @@ import { toast, withBusy, renderTable, renderError, button as uiButton } from '.
 import { statusNote } from '../core/elements.js';
 import { formatDate, formatDateTime, formatNumber, prtgFreshnessLabel, statusBadge, toLocalDateString } from '../core/format.js';
 import { appUrl } from '../core/paths.js';
+import { PROGRESS_PHASE_LABEL } from '../core/run-phases.js';
 
 /** 慢查詢清單的長度上限，與後端 SqlPerformanceMonitor.TopSlowCapacity 同值 */
 const SLOW_QUERY_TOP_N = 10;
@@ -256,7 +257,7 @@ function renderSiteContinuity(site, reasons) {
     });
 }
 
-/** 初始設定引導偏好：hidden 時顯示「重新顯示初始設定引導」按鈕，未 hidden 顯示提示文字 */
+/** 初始設定提示偏好：hidden 時顯示「重新顯示初始設定提示」按鈕，未 hidden 顯示提示文字 */
 async function loadSetupGuideHealth() {
     const host = document.getElementById('health-setup-guide');
     if (!host) return;
@@ -275,12 +276,12 @@ function renderSetupGuideHealth(guide) {
     const host = document.getElementById('health-setup-guide');
     if (!host) return;
     if (guide?.hidden) {
-        const btn = uiButton('重新顯示初始設定引導', { variant: 'outline-secondary' });
+        const btn = uiButton('重新顯示初始設定提示', { variant: 'outline-secondary' });
         btn.addEventListener('click', async () => {
             const restore = withBusy(btn, '更新中…');
             try {
                 await api.put('/api/me/setup-guide', { hidden: false });
-                toast('已重新顯示初始設定引導', 'success');
+                toast('已重新顯示初始設定提示', 'success');
                 await loadSetupGuideHealth();
             } catch {
                 // api.js 已顯示錯誤
@@ -292,7 +293,7 @@ function renderSetupGuideHealth(guide) {
     } else {
         const text = document.createElement('span');
         text.className = 'lf-text-meta';
-        text.textContent = '引導會在初始設定完成前顯示在儀表板';
+        text.textContent = '初始設定提示會在設定完成前顯示在儀表板';
         host.replaceChildren(text);
     }
 }
@@ -455,11 +456,13 @@ function cacheName(name) {
 function renderBackgroundJobs(detail) {
     const withError = (state, error) => (error ? `${jobStateText(state)}（錯誤：${error}）` : jobStateText(state));
     const suspended = detail.suspendedMailRecipients ?? [];
+    // 沒有中文對照的階段代碼不顯示，只說執行中
+    const phaseLabel = PROGRESS_PHASE_LABEL[detail.analysisPhase];
     const rows = [
         {
             item: '分析執行',
             status: detail.analysisRunning
-                ? `執行中${detail.analysisPhase ? `（${detail.analysisPhase}）` : ''}`
+                ? `執行中${phaseLabel ? `（${phaseLabel}）` : ''}`
                 : '未執行'
         },
         {

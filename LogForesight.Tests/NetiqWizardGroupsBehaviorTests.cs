@@ -36,6 +36,8 @@ public class NetiqWizardGroupsBehaviorTests
     [InlineData("mergedHostCannotBePicked")]
     [InlineData("inactiveHostIsLabelledAndPickingItSaysSo")]
     [InlineData("secondPressOfDoubleClickIsIgnored")]
+    [InlineData("resultCountsReactivatedSeparately")]
+    [InlineData("removedSourceHostCarriesBadge")]
     public void 匯入精靈群組與授權(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

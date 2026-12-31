@@ -149,7 +149,7 @@ async function loadImportLogs() {
             {
                 title: '結果',
                 render: l => `新增 ${l.addedCount}、更新 ${l.updatedCount}` +
-                             (l.revivedCount > 0 ? `、復活 ${l.revivedCount}` : '') +
+                             (l.revivedCount > 0 ? `、來源移除後重新啟用 ${l.revivedCount}` : '') +
                              (l.createdGroups?.length ? `（新建群組：${l.createdGroups.join('、')}）` : '')
             }
         ],
@@ -484,14 +484,14 @@ function renderImportDone(result, { granted, failed, noTarget, failReason }) {
     summary.textContent = `已匯入 ${result.importedCount} 台，分入 ${result.groupCount} 個群組（未分組 ${result.ungroupedCount} 台）`;
 
     const detail = wizardNote(`新增 ${result.added}、更新 ${result.updated}` +
-        (result.revived > 0 ? `、復活 ${result.revived}` : '') + '。既有主機的群組維持原樣。');
+        (result.revived > 0 ? `、來源移除後重新啟用 ${result.revived}` : '') + '。既有主機的群組維持原樣。');
 
     const access = [];
     if (granted.length > 0) access.push(statusNote('success', `已授權使用者群組「${granted.join('、')}」檢視主機群組「${result.assignedGroupNames.join('、')}」。`));
     if (failed.length > 0) access.push(statusNote('error', `已匯入，但授權未完成：使用者群組「${failed.join('、')}」還看不到這些主機。${failReason ? `原因：${failReason}` : ''}`));
 
     if (noTarget.length > 0) access.push(statusNote('warning', `沒有授權使用者群組「${noTarget.join('、')}」：` +
-        (addedButUngrouped(result) ? '這次新增的主機都沒有分組，只有 admin 看得到。' : '這次沒有新增主機，既有主機的群組與授權都不變。')));
+        (addedButUngrouped(result) ? '這次新增的主機都沒有分組，只有管理者與負責人看得到。' : '這次沒有新增主機，既有主機的群組與授權都不變。')));
 
     const next = document.createElement('p');
     next.className = 'mb-0 mt-2';
@@ -651,7 +651,7 @@ function renderSubnetSelection() {
         label.textContent = `${subnet.cidr}（${subnet.totalCount} 台` +
             (subnet.existingCount > 0 ? `，${subnet.existingCount} 台已登錄` : '') +
             (inactiveCount > 0 ? `（其中 ${inactiveCount} 台停用中）` : '') +
-            (subnet.orphanOverlapCount > 0 ? `，${subnet.orphanOverlapCount} 台可復活` : '') +
+            (subnet.orphanOverlapCount > 0 ? `，${subnet.orphanOverlapCount} 台停用（來源已移除）` : '') +
             (mergedCount > 0 ? `，${mergedCount} 台已併入` : '') + '）';
         summary.appendChild(label);
         details.appendChild(summary);
@@ -673,7 +673,7 @@ function wizardHostRow(host) {
     row.className = 'd-flex align-items-center gap-1 py-1 text-truncate';
     // title 掛在整列而非只掛名稱 span：名稱常被截斷但可視寬度只佔一小塊，
     // 掛在單一 span 上要滑鼠精準停在文字正上方才會出現，掛整列讓滑到 checkbox 旁邊
-    // 空白處也看得到完整「IP＋主機名稱」（子元素如「可復活」徽章自己的 title 仍優先顯示，不受影響）。
+    // 空白處也看得到完整「IP＋主機名稱」（子元素如「停用（來源已移除）」徽章自己的 title 仍優先顯示，不受影響）。
     row.title = `${host.ipAddress}　${host.hostName}`;
 
     const box = document.createElement('input');
@@ -681,7 +681,7 @@ function wizardHostRow(host) {
     box.className = 'form-check-input lf-wizard-host flex-shrink-0';
     box.dataset.ip = host.ipAddress;
     box.setAttribute('aria-label', `選取 ${host.ipAddress} ${host.hostName}`);
-    // 新主機與可復活的預設勾選；使用中的既有主機預設不勾（再勾＝更新歸屬）；已併入別台的不能匯入
+    // 新主機與來源已移除而停用的預設勾選；使用中的既有主機預設不勾（再勾＝更新歸屬）；已併入別台的不能匯入
     box.disabled = host.merged;
     box.checked = !host.merged && (host.orphanOverlap || !host.exists);
     box.addEventListener('change', updateSubnetSelectionHint);
@@ -701,7 +701,7 @@ function wizardHostRow(host) {
     };
     if (host.exists && !host.inactive) badge('已登錄', 'secondary');
     if (host.inactive) badge('停用中', 'secondary', '已登錄，目前停用；勾選匯入會重新啟用');
-    if (host.orphanOverlap) badge('可復活', 'primary', `原屬 ${host.orphanedFrom}，因移除而停用`);
+    if (host.orphanOverlap) badge('停用（來源已移除）', 'primary', `原屬 ${host.orphanedFrom}，因移除而停用`);
     if (host.merged) badge('已併入', 'secondary', '已併入別台主機；要分開使用請先到主機清單解除合併');
     return row;
 }
