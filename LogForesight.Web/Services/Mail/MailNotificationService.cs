@@ -115,6 +115,9 @@ public class MailNotificationService
 
     private readonly TimeProvider _clock;
 
+    /// <summary>週報「全站還沒結案」的計算，與報表同一份；沒注入時週報不寫那一句。</summary>
+    private readonly DayTodoCalculator? _dayTodo;
+
     /// <summary>上報信沒有收件人時寫系統稽核用；可為 null（測試不注入時只記 log）</summary>
     private readonly AuditLogStore? _audit;
 
@@ -137,8 +140,9 @@ public class MailNotificationService
         IIssueAggregateQuery? issueAggregates = null,
         MailIssueDigest? issueDigest = null, PrtgMonitoringPolicyStore? prtgMonitoring = null, StorageBackend? prtgBackend = null,
         HostDayWorkflowService? workflow = null, int acceptedMailContributionLimit = 12_000,
-        TimeProvider? clock = null, AuditLogStore? audit = null)
+        TimeProvider? clock = null, AuditLogStore? audit = null, DayTodoCalculator? dayTodo = null)
     {
+        _dayTodo = dayTodo;
         _clock = clock ?? TimeProvider.System;
         _audit = audit;
         if (acceptedMailContributionLimit < 1) throw new ArgumentOutOfRangeException(nameof(acceptedMailContributionLimit));
@@ -513,7 +517,7 @@ public class MailNotificationService
             }
 
             var dateText = _clock.LocalToday().ToString("yyyy-MM-dd");
-            var statsLine = $"負責人回覆無法處理：{notice.IssueLabel}";
+            var statsLine = $"處理人回覆無法處理：{notice.IssueLabel}";
             var subject = ExpandTemplate(settings.MailSubjectTemplate, notice.HostLabel, dateText, "-", "問題上報", statsLine);
 
             var body = new StringBuilder();
@@ -1271,7 +1275,7 @@ public class MailNotificationService
         {
             var count = (view.ApprovedRecords ?? qualifying).Count(record => summaryKeys.Contains(RecordKey(record)) &&
                 RiskLevels.Rank(record.RiskLevel) >= RiskLevels.Rank(settings.MailMinRiskLevel));
-            var statsLine = $"執行摘要：{count} 台主機達 {settings.MailMinRiskLevel} 風險以上";
+            var statsLine = $"執行摘要：{count} 個主機日達 {settings.MailMinRiskLevel} 風險以上";
             var subject = ExpandTemplate(settings.MailSubjectTemplate, "全站", _clock.LocalToday().ToString("yyyy-MM-dd"),
                 settings.MailMinRiskLevel, "執行摘要", statsLine);
             var (rows, issueScope) = BuildRecipientIssueRows(issueRowsCache, "summary", view.Recipient ?? string.Empty,
@@ -1869,7 +1873,9 @@ public class MailNotificationService
         }
 
         var ordered = records.OrderByDescending(r => r.Date).ThenBy(r => ResolveHostDisplayName(r, ctx)).ToList();
-        var hostLabel = ordered.Count == 1 ? ResolveHostDisplayName(ordered[0], ctx) : $"{ordered.Count} 台主機";
+        // records 是主機日，主旨寫的是主機：同一台多天只算一台
+        var hostNames = ordered.Select(r => ResolveHostDisplayName(r, ctx)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var hostLabel = hostNames.Count == 1 ? hostNames[0] : $"{hostNames.Count} 台主機";
         var subject = ExpandTemplate(settings.MailSubjectTemplate, hostLabel, dateText, RiskLevels.High, "高風險即時通知", globalStatsLine);
 
         var body = new StringBuilder();
@@ -2023,6 +2029,32 @@ public class MailNotificationService
         return new MailIssueContributionScope(Flatten(ReadWindow(from, to)), Flatten(ReadWindow(previousFrom, previousTo)));
     }
 
+    /// <summary>
+    /// 週報的全站未結案句與下一行的連結。數字、風險等級、期間都和連結帶的條件一致，
+    /// 點進問題查詢（看得到全部主機的帳號）查到的筆數就是信上的數字。
+    /// </summary>
+    private string? BuildSiteUnresolvedLines(SystemSettings settings)
+    {
+        if (_dayTodo == null) return null;
+        var riskLevels = _dayTodo.EffectiveRiskLevels();
+        if (riskLevels.Count == 0) return null;
+
+        var to = _clock.LocalToday();
+        var from = to.AddDays(-settings.RetentionDays);
+        var activeHostIds = _hosts.GetAll().Where(h => h.Active).Select(h => h.HostId).ToList();
+        var todo = _dayTodo.GetTodoByRange(from, to, activeHostIds);
+
+        var text = new StringBuilder();
+        text.AppendLine($"全站還沒結案的風險共 {todo.OpenCount + todo.InProgressCount} 筆（一台主機一天算一筆；" +
+            $"{string.Join("、", riskLevels)}風險，{from:yyyy-MM-dd}～{to:yyyy-MM-dd}，含沒人處理過的日子，不含靜音中的問題）。" +
+            "你在站台上只會看到自己可見的主機，數字可能較小。");
+        AppendSiteLink(text, settings,
+            $"{MailLinks.RecordsPath}?view=detail&statuses={HandlingStatuses.Open},{HandlingStatuses.InProgress}" +
+            $"&riskLevels={string.Join(",", riskLevels.Select(Uri.EscapeDataString))}&from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}",
+            "還沒結案清單連結");
+        return text.ToString();
+    }
+
     private async Task<bool> SendDigestAsync(SystemSettings settings, DateTime now, int windowDays, bool isWeekly, CancellationToken ct)
     {
         // 窗口右移一天（回饋十七輪批次A-3）：分析永遠只產出到昨天，每日摘要的語意本來就是
@@ -2048,17 +2080,10 @@ public class MailNotificationService
         var type = isWeekly ? "週報" : "每日摘要";
         var dateText = now.ToString("yyyy-MM-dd");
 
-        // 週報附未處理數（docs/archive/FEEDBACK-15-PLAN.md D-3）：不限窗口——「還沒處理完」是當下狀態，
-        // 一個上上週就掛著沒人動的風險日正是週報最該提醒的東西，只看近 7 天反而幫忙藏爛帳。
-        // 這是全站統計，不受可見範圍過濾（同 statsLine 的粒度），所有收件人一律看得到。
-        string? unresolvedLine = null;
-        if (isWeekly)
-        {
-            var unresolved = _handlings.GetUnresolved();
-            unresolvedLine = unresolved.Count == 0
-                ? "目前沒有未處理（含處理中）的風險日。"
-                : $"目前未處理（含處理中）的風險日共 {unresolved.Count} 筆，請至站台的問題查詢頁檢視。";
-        }
+        // 週報附全站還沒結案數：「還沒處理完」是當下狀態，期間取整個保留期、含沒人動過的日子，
+        // 只看近 7 天會讓掛著沒人碰的舊風險日消失。這是全站統計，不受可見範圍過濾
+        // （同 statsLine 的粒度），所有收件人一律看得到。
+        var unresolvedLines = isWeekly ? BuildSiteUnresolvedLines(settings) : null;
 
         // 週報附目前靜音中的問題（回饋第 47 輪 E-1）：不限窗口——「目前靜音中」是當下狀態。
         // 靜音以問題為單位、不綁主機，所有收件人看到同一份清單；只列問題與到期日——
@@ -2160,7 +2185,7 @@ public class MailNotificationService
             var body = new StringBuilder();
             if (freshnessAlert != null) body.AppendLine(freshnessAlert).AppendLine();
             body.Append(BuildDigestBody(settings, windowText, renderedRows, issueRows?.Count ?? 0));
-            if (unresolvedLine != null) body.AppendLine().AppendLine(unresolvedLine);
+            if (unresolvedLines != null) body.AppendLine().Append(unresolvedLines);
             if (mutedSection != null) body.AppendLine().AppendLine(mutedSection);
             return (subject, body.ToString());
         }

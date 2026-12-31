@@ -495,20 +495,6 @@ public class HandlingStoreContractTests : IDisposable
         Assert.Equal(2, store.Get("SRV-01", date)!.HandlerId);
     }
 
-    [Fact]
-    public void 日狀態_GetUnresolved只回未結案()
-    {
-        var store = Days();
-        var date = DateTime.Today;
-        store.Save(new RecordHandling { HostName = "SRV-01", Date = date, Status = HandlingStatuses.InProgress, UpdatedAt = DateTime.Now });
-        store.Save(new RecordHandling { HostName = "SRV-02", Date = date, Status = HandlingStatuses.Resolved, UpdatedAt = DateTime.Now });
-
-        var unresolved = store.GetUnresolved();
-
-        Assert.Single(unresolved);
-        Assert.Equal("SRV-01", unresolved[0].HostName);
-    }
-
     /// <summary>
     /// 歷程序號續號：改版後不再於建構式整份讀取（N4），改為第一次寫入時只讀最後一行。
     /// 這條測試釘住「新的 store 實例接續既有序號，不會從 1 重新開始」——

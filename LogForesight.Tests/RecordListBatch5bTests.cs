@@ -31,7 +31,6 @@ public sealed class RecordListBatch5bTests
             var names = hostNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
             return items.Where(h => names.Contains(h.HostName)).ToList();
         }
-        public List<RecordHandling> GetUnresolved() => throw new NotSupportedException();
         public List<RecordHandling> GetByHandler(long userId) => throw new NotSupportedException();
         public void Save(RecordHandling handling) => throw new NotSupportedException();
         public void AppendLog(RecordHandlingLog log) => throw new NotSupportedException();

@@ -151,7 +151,7 @@ public class ReportEffectivenessService
     /// 分成待派與不需處理，所以三段相加＝未結案主機日。待派的判定完全沿用待派試跑（<see cref="PendingDispatchGapsProvider"/>），這裡不另寫。
     /// </summary>
     private void FillUnresolvedBreakdown(
-        ReportEffectivenessDto dto, List<HandlingHistoryQueryService.ClassifiedDay> classified,
+        ReportEffectivenessDto dto, List<DayTodoCalculator.ClassifiedDay> classified,
         Func<DailyAnalysisRecord, string> nameOf, DateTime from, DateTime to)
     {
         var breakdown = dto.Unresolved;

@@ -158,7 +158,7 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
 
         var body = Assert.Single(_sender.Sent).Message.Body;
-        Assert.Contains($"單號 {id}：Schannel 36888（2 件）", body);
+        Assert.Contains($"單號 {id}：Schannel 36888（2 台）", body);
         Assert.Contains("主機：host-01、host-03", body);
         Assert.DoesNotContain("host-02", body);
     }
@@ -202,8 +202,27 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
 
         var body = Assert.Single(_sender.Sent).Message.Body;
-        Assert.Contains("（3 件）", body);
+        Assert.Contains("（3 台）", body);
         Assert.Contains("主機：h-228、h-229、h-230", body);
+    }
+
+    [Fact]
+    public async Task 單上的台數寫台_新增的成員數寫件()
+    {
+        var id = SeedOrder("Schannel 36888", 5, _alice.UserId);
+        _outbox.Enqueue(new WorkOrderOutboxItem
+        {
+            Kind = WorkOrderOutboxKinds.Appended, WorkOrderId = id, RecipientUserId = _alice.UserId,
+            ActorAccount = "admin", MemberDelta = 2, EnqueuedAt = At(0, 11, 30)
+        });
+
+        await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
+
+        var body = Assert.Single(_sender.Sent).Message.Body;
+        Assert.Contains("（5 台）", body);
+        Assert.Contains("新增 2 件", body);
+        Assert.DoesNotContain("（5 件）", body);
+        Assert.DoesNotContain("新增 2 台", body);
     }
 
     // ── (b) 時刻之後入列的等下一個時刻 ──────────────────────────────────────
@@ -473,7 +492,7 @@ public class WorkOrderDigestTests : IDisposable
             (Item(WorkOrderOutboxKinds.Created, 7), (WorkOrderDigestOrder?)Order(7, hostCount: 25, hosts: names))
         });
 
-        Assert.Contains($"主機：{string.Join("、", names.Take(20))}…（共 25 件）", body);
+        Assert.Contains($"主機：{string.Join("、", names.Take(20))}…（共 25 台）", body);
         Assert.Contains("host-20", body);
         Assert.DoesNotContain("host-21", body);
     }
@@ -488,7 +507,7 @@ public class WorkOrderDigestTests : IDisposable
         });
 
         Assert.Contains("新交辦 1 張", summary);
-        Assert.Contains("單號 101：Schannel 36888（2 件）", body);
+        Assert.Contains("單號 101：Schannel 36888（2 台）", body);
         Assert.Contains("主機：host-a、host-b", body);
         Assert.Contains("說明：TLS 握手失敗", body);
         Assert.Contains("交辦說明：請優先排查", body);
@@ -653,8 +672,8 @@ public class WorkOrderDigestTests : IDisposable
         await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 8));
 
         var sent = Assert.Single(_sender.Sent);
-        Assert.Contains("（25 件）", sent.Message.Body);
-        Assert.Contains("…（共 25 件）", sent.Message.Body);
+        Assert.Contains("（25 台）", sent.Message.Body);
+        Assert.Contains("…（共 25 台）", sent.Message.Body);
         Assert.Contains("host-20", sent.Message.Body);
         Assert.DoesNotContain("host-21", sent.Message.Body);
     }

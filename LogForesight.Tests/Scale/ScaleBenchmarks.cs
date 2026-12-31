@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using LogForesight.Web.Models.Dto;
+using LogForesight.Web.Services;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -30,6 +31,35 @@ public class ScaleBenchmarks
 
     [ScaleFact]
     public void 基準_6000台90天() => RunProfile(ScaleProfile.Target6000);
+
+    /// <summary>週報的全站未結案數：3000 台、保留期全量，寄一次信的這一段要在 10 秒內。</summary>
+    [ScaleFact]
+    public void 週報全站未結案_3000台保留期全量在10秒內()
+    {
+        var retentionDays = new SystemSettings().RetentionDays;
+        using var data = ScaleDataSet.Generate(
+            // 要量的是主機日數；每天的問題數與處理列刻意調低，否則光灌資料就超過一小時
+            ScaleProfile.Baseline2000 with
+            {
+                Name = $"3000x{retentionDays}", HostCount = 3000, Days = retentionDays, IssuesPerRecord = 3,
+                HandlingRowsPerHostDay = 0.1, OpenCaseCount = 4500, TombstoneCount = 90
+            },
+            _out.WriteLine);
+        var backend = data.Backend;
+        var hosts = new HostStore(backend.Blob("hosts"));
+        var calculator = new DayTodoCalculator(
+            backend.RecordHandlingStore(), backend.IssueHandlingStore(), hosts, new SystemSettingsStore(backend.Blob("system_settings")),
+            backend.RecordStore(), backend.IssueAggregateQuery(hosts), new FixedIssueExclusionSource(IssueExclusion.None));
+        var activeHostIds = hosts.GetAll().Where(h => h.Active).Select(h => h.HostId).ToList();
+
+        var sw = Stopwatch.StartNew();
+        var todo = calculator.GetTodoByRange(DateTime.Today.AddDays(-retentionDays), DateTime.Today, activeHostIds);
+        sw.Stop();
+
+        _out.WriteLine($"全站待辦：{todo.TotalCount:N0} 個主機日、{sw.ElapsedMilliseconds:N0} ms");
+        Assert.True(todo.OpenCount + todo.InProgressCount > 0);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"{sw.ElapsedMilliseconds} ms");
+    }
 
     /// <summary>
     /// 「標記一個問題」的成長曲線（規劃 §8.5.1 的**改版後**對照）。

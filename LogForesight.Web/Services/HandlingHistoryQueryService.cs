@@ -11,7 +11,7 @@ namespace LogForesight.Web.Services;
 /// <see cref="IssueHandlingCommandService"/>。
 ///
 /// <see cref="GetTodo"/>：全站待辦（儀表板 KPI／報表處理進度共用，docs/archive/HISTORY.md S3）：
-/// 未處理與逾期。**母體（高＋中風險日）由本方法內部強制套用**——呼叫端傳整批候選紀錄即可，
+/// 未處理與逾期。**母體（高＋中風險日）由 <see cref="DayTodoCalculator"/> 內部強制套用**——呼叫端傳整批候選紀錄即可，
 /// 不必（也不應該）自己先過濾，否則「待辦只算高＋中風險日」這條規則遲早在某個新呼叫端漏掉。
 /// 低風險日全站一律不進待辦（全塞進來待辦永遠爆量，等於沒有待辦）。
 /// **沒有 handling 列的風險日也要算未處理**（與問題查詢清單同一套語意），
@@ -28,7 +28,7 @@ public class HandlingHistoryQueryService
     private readonly ISystemSettingsStore _settings;
     private readonly IRecordRepository _repository;
     private readonly HandlingProgressCalculator _progress;
-    private readonly IIssueAggregateQuery _aggregateQuery;
+    private readonly DayTodoCalculator _dayTodo;
     private readonly IUserDisplayNameService _displayNameService;
     private readonly IIssueExclusionSource _exclusions;
 
@@ -45,7 +45,7 @@ public class HandlingHistoryQueryService
         ISystemSettingsStore settings,
         IRecordRepository repository,
         HandlingProgressCalculator progress,
-        IIssueAggregateQuery aggregateQuery,
+        DayTodoCalculator dayTodo,
         IUserDisplayNameService displayNameService,
         IIssueExclusionSource exclusions,
         TimeProvider? clock = null,
@@ -62,7 +62,7 @@ public class HandlingHistoryQueryService
         _settings = settings;
         _repository = repository;
         _progress = progress;
-        _aggregateQuery = aggregateQuery;
+        _dayTodo = dayTodo;
         _displayNameService = displayNameService;
         _exclusions = exclusions;
     }
@@ -255,172 +255,27 @@ public class HandlingHistoryQueryService
     }
 
     /// <summary>
-    /// 全站待辦（儀表板 KPI／報表處理進度共用）。
-    /// 為什麼要分兩段：處理狀態以主機名稱為鍵，合併後紀錄帶舊名稱、狀態掛存活名稱，
-    /// SQL 經 host_name 橋接對墓碑必然落空。
+    /// 全站待辦（儀表板 KPI／報表處理進度共用）：範圍＝目前登入者看得到的主機，計算在 <see cref="DayTodoCalculator"/>。
     /// </summary>
     public HandlingTodoDto GetTodoByRange(DateTime from, DateTime to, IReadOnlySet<string>? riskLevels = null) =>
         GetTodoByRange(_exclusions.Current(), from, to, riskLevels);
 
     /// <summary>呼叫端已在同一次請求取得靜音排除條件時用這個（儀表板／報表）。SQL 段與墓碑記憶體段共用同一份。</summary>
-    public HandlingTodoDto GetTodoByRange(IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlySet<string>? riskLevels)
-    {
-        var visibleHostIds = _visibility.GetVisibleHostIds();
-        if (visibleHostIds.Count == 0) return new HandlingTodoDto();
-
-        var allHosts = _hosts.GetAll();
-        var aliasIndex = new HostAliasIndex(allHosts);
-        var unhandledSeverities = _settings.Get().ParseUnhandledSeverities();
-
-        var tombstoneHostKeys = new List<HostKey>();
-        var tombstoneHostIds = new List<long>();
-        var survivingHostIds = new List<long>();
-
-        foreach (var hostId in visibleHostIds)
-        {
-            var aliases = aliasIndex.Aliases(hostId);
-            if (aliases.Count > 0)
-            {
-                survivingHostIds.Add(aliases[0].HostId);
-                for (int i = 1; i < aliases.Count; i++)
-                {
-                    tombstoneHostKeys.Add(aliases[i]);
-                    tombstoneHostIds.Add(aliases[i].HostId);
-                }
-            }
-        }
-
-        var sqlTodo = _aggregateQuery.AggregateDayTodo(
-            exclusion, from, to, survivingHostIds, unhandledSeverities, tombstoneHostIds, _clock.LocalToday(), riskLevels);
-
-        var todo = new HandlingTodoDto
-        {
-            TotalCount = sqlTodo.TotalCount,
-            OpenCount = sqlTodo.OpenCount,
-            InProgressCount = sqlTodo.InProgressCount,
-            ResolvedCount = sqlTodo.ResolvedCount,
-            OverdueCount = sqlTodo.OverdueCount
-        };
-
-        if (tombstoneHostKeys.Count > 0)
-        {
-            var tombstoneRecords = _repository.QueryLightweight(new RecordQueryFilter
-            {
-                From = from,
-                To = to,
-                Hosts = tombstoneHostKeys
-            });
-            var memTodo = GetTodo(exclusion, tombstoneRecords);
-
-            todo.TotalCount += memTodo.TotalCount;
-            todo.OpenCount += memTodo.OpenCount;
-            todo.InProgressCount += memTodo.InProgressCount;
-            todo.ResolvedCount += memTodo.ResolvedCount;
-            todo.OverdueCount += memTodo.OverdueCount;
-        }
-
-        return todo;
-    }
+    public HandlingTodoDto GetTodoByRange(IssueExclusion exclusion, DateTime from, DateTime to, IReadOnlySet<string>? riskLevels) =>
+        _dayTodo.GetTodoByRange(exclusion, from, to, _visibility.GetVisibleHostIds(), riskLevels);
 
     public HandlingTodoDto GetTodo(IReadOnlyCollection<DailyAnalysisRecord> records) =>
         GetTodo(_exclusions.Current(), records);
 
-    /// <summary>單一風險日在「現在」的對外三態與是否逾期（<see cref="ClassifyDays"/> 的輸出）</summary>
-    internal readonly record struct ClassifiedDay(DailyAnalysisRecord Record, string External, bool Overdue);
-
-    /// <summary>
-    /// 逐筆算出風險日現在的對外三態與是否逾期——待辦統計（<see cref="GetTodo"/>）與報表處理成效共用的唯一推導，
-    /// 不另寫第二份判定。母體強制只取高＋中風險日（同 GetTodo）。
-    /// </summary>
-    /// <param name="issueHandlings">
-    /// 呼叫端已載入的問題層級處理列（須涵蓋這批紀錄的主機與日期範圍）；null 時自行依紀錄範圍查一次。
-    /// 報表處理成效把同一份也拿去算再發生率，整個請求因此只查一次 <see cref="IIssueHandlingStore.GetMany"/>。
-    /// </param>
-    internal List<ClassifiedDay> ClassifyDays(
-        IssueExclusion exclusion, IReadOnlyCollection<DailyAnalysisRecord> records,
-        IReadOnlyCollection<IssueHandling>? issueHandlings = null)
-    {
-        // 待辦母體＝高＋中風險日，全站唯一定義（S3）：呼叫端不必也不應該自己先過濾
-        var actionable = records.Where(r => RiskLevels.IsActionable(r.RiskLevel)).ToList();
-        var result = new List<ClassifiedDay>(actionable.Count);
-        if (actionable.Count == 0) return result;
-
-        // 紀錄 → 現行主機名稱：handling 以現行名稱為鍵（與 RecordListQueryService 同一套規則）。
-        // 可見範圍不在這裡過濾——傳入的紀錄已經過 RecordRepository 的可見範圍交集
-        var lookup = new HostLookup(_hosts.GetAll());
-        string NameOf(DailyAnalysisRecord record) => lookup.For(record)?.HostName ?? record.Host;
-
-        var hostNames = actionable.Select(NameOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var from = actionable.Min(r => r.Date);
-        var to = actionable.Max(r => r.Date);
-        var handlings = _store.GetMany(hostNames, from, to);
-        var issueHandlingRows = issueHandlings ?? _issueStore.GetMany(hostNames, from, to);
-        var unhandledSeverities = _settings.Get().ParseUnhandledSeverities();
-
-        // 迴圈外先建索引：3000 台 × 366 天下，迴圈內線性搜尋是 10^10 次字串比對。
-        // 鍵一律走 HostNameKey.Of——原本是 OrdinalIgnoreCase 比對，改用字典後若自己寫大小寫
-        // 轉換，兩套正規化規則遲早漂移，症狀是「名稱大小寫不同的主機處理狀態突然全部對不上」。
-        // ToDictionary 不怕撞鍵：lf_record_handling 對 (host_name_key, record_date) 有 unique 索引。
-        var handlingDict = handlings.ToDictionary(h => (HostNameKey.Of(h.HostName), h.Date.Date));
-        var issueHandlingDict = issueHandlingRows
-            .GroupBy(h => (HostNameKey.Of(h.HostName), h.Date.Date))
-            .ToDictionary(g => g.Key, g => g.ToList());
-
-        foreach (var record in actionable)
-        {
-            var name = NameOf(record);
-            var key = (HostNameKey.Of(name), record.Date.Date);
-
-            handlingDict.TryGetValue(key, out var handling);
-
-            if (!issueHandlingDict.TryGetValue(key, out var forDay))
-            {
-                forDay = new List<IssueHandling>();
-            }
-
-            // 日狀態由問題層級推導（方案 B，與問題清單同一套規則）——
-            // 全部問題結案的風險日不再算未處理，即使日層級從沒被人動過
-            var progress = DayHandlingDerivation.Derive(record.TopIssues, forDay, handling?.Status, unhandledSeverities, exclusion, record.Date);
-
-            // 對外三態（#12）：日層級 fallback 出來的狀態可能是 wont_fix/false_positive/known_noise
-            // （使用者把整天標成這些狀態、當天沒有問題層級標記時），改看 ExternalOf 前這三種狀態
-            // 誰都不算，會讓 OpenCount+InProgressCount+ResolvedCount 加總小於 TotalCount，
-            // 「未完成」（Total－Resolved）因此把已結案的日子誤算成未完成
-            var external = HandlingStatuses.ExternalOf(progress.DayStatus);
-
-            // 逾期兩層都看：日層級 DueDate 過期且未結案，或任一問題層級「處理中」過期
-            // （與問題查詢清單的 IsOverdue 同一套語意，來源同為 DayHandlingDerivation.HasOverdueIssue）
-            var dayOverdue = handling?.DueDate.HasValue == true &&
-                             handling.DueDate.Value.Date < _clock.LocalToday() &&
-                             progress.IsUnresolved;
-            var overdue = dayOverdue || DayHandlingDerivation.HasOverdueIssue(forDay, _clock.LocalToday(), exclusion, record.Date);
-
-            result.Add(new ClassifiedDay(record, external, overdue));
-        }
-
-        return result;
-    }
-
     /// <summary>呼叫端已在同一次請求取得靜音排除條件時用這個。</summary>
-    public HandlingTodoDto GetTodo(IssueExclusion exclusion, IReadOnlyCollection<DailyAnalysisRecord> records)
-    {
-        var days = ClassifyDays(exclusion, records);
-        if (days.Count == 0) return new HandlingTodoDto();
+    public HandlingTodoDto GetTodo(IssueExclusion exclusion, IReadOnlyCollection<DailyAnalysisRecord> records) =>
+        _dayTodo.GetTodo(exclusion, records);
 
-        var todo = new HandlingTodoDto { TotalCount = days.Count };
-        foreach (var day in days)
-        {
-            switch (day.External)
-            {
-                case HandlingStatuses.Open: todo.OpenCount++; break;
-                case HandlingStatuses.InProgress: todo.InProgressCount++; break;
-                default: todo.ResolvedCount++; break;
-            }
-            if (day.Overdue) todo.OverdueCount++;
-        }
-
-        return todo;
-    }
+    /// <summary>逐日推導，見 <see cref="DayTodoCalculator.ClassifyDays"/>。</summary>
+    internal List<DayTodoCalculator.ClassifiedDay> ClassifyDays(
+        IssueExclusion exclusion, IReadOnlyCollection<DailyAnalysisRecord> records,
+        IReadOnlyCollection<IssueHandling>? issueHandlings = null) =>
+        _dayTodo.ClassifyDays(exclusion, records, issueHandlings);
 
     // ── 處理人員工作頁（docs/archive/FEEDBACK-4-PLAN.md §6）────────────────────────────
 

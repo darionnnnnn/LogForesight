@@ -135,7 +135,7 @@ public class ReportAnalyticsTests : IDisposable
         var progress = new HandlingProgressCalculator(issueProxy, _handlingStore, _caseStore, _settingsStore, exclusions);
         var aggregates = new EfIssueAggregateQuery(_fixture.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            _handlingStore, issueProxy, _caseStore, _hosts, _users, visibility, _settingsStore, repoProxy, progress, aggregates,
+            _handlingStore, issueProxy, _caseStore, _hosts, _users, visibility, _settingsStore, repoProxy, progress, new DayTodoCalculator(_handlingStore, issueProxy, _hosts, _settingsStore, _recordStore, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), exclusions);
         var ranking = new IssueRankingBuilder(aggregates, _hosts, exclusions);
 

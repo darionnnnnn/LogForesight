@@ -61,7 +61,7 @@ public class ReportCoverageTests : IDisposable
         var progress = new HandlingProgressCalculator(issueHandling, handlingStore, caseStore, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
         var aggregates = new EfIssueAggregateQuery(_fx.NewContext, _hosts);
         var handling = new HandlingHistoryQueryService(
-            handlingStore, issueHandling, caseStore, _hosts, new FakeUserStore(), visibility, _settingsStore, repository, progress, aggregates,
+            handlingStore, issueHandling, caseStore, _hosts, new FakeUserStore(), visibility, _settingsStore, repository, progress, new DayTodoCalculator(handlingStore, issueHandling, _hosts, _settingsStore, _store, aggregates, new FixedIssueExclusionSource(IssueExclusion.None)),
             new UserDisplayNameService(_settingsStore), new FixedIssueExclusionSource(IssueExclusion.None));
         var ranking = new IssueRankingBuilder(aggregates, _hosts, new FixedIssueExclusionSource(IssueExclusion.None));
         return new ReportService(repository, _hosts, visibility, handling, ranking, _settingsStore, aggregates, _severityVisibility,

@@ -482,6 +482,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<DismissedIssueService>();
         services.AddScoped<IssueHideSummaryService>();
         services.AddScoped<AdminTodoService>();
+        // 風險日待辦的計算不依賴登入者：報表／儀表板與週報（Singleton）共用同一份
+        services.AddSingleton<DayTodoCalculator>();
         services.AddScoped<HandlingHistoryQueryService>();
 
         services.AddScoped<PermissionChangeService>();

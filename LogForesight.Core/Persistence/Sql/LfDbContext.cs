@@ -520,7 +520,7 @@ public class LfDbContext : DbContext
 
             e.HasIndex(x => new { x.HostNameKey, x.RecordDate }).IsUnique().HasDatabaseName("IX_lf_record_handling_unique");
             e.HasIndex(x => x.HandlerId).HasDatabaseName("IX_lf_record_handling_handler");   // GetByHandler
-            e.HasIndex(x => x.Status).HasDatabaseName("IX_lf_record_handling_status");      // GetUnresolved
+            e.HasIndex(x => x.Status).HasDatabaseName("IX_lf_record_handling_status");      // 依狀態查詢
         });
 
         b.Entity<IssueFirstSeenRow>(e =>

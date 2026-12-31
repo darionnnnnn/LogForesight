@@ -201,11 +201,19 @@ public class RecordRepository : IRecordRepository
     /// 同一個咽喉點也是舊資料嚴重度正規化的落點（見 NormalizeLegacySeverity）——正規化必須
     /// 先做，過濾條件（GetVisibleSeverities）比對的才是正規化後的層級名稱。
     /// </summary>
-    private List<DailyAnalysisRecord> ApplySeverityVisibility(List<DailyAnalysisRecord> records)
+    private List<DailyAnalysisRecord> ApplySeverityVisibility(List<DailyAnalysisRecord> records) =>
+        ApplySeverityVisibility(records, _settings.GetVisibleSeverities());
+
+    /// <summary>
+    /// 清單結果的嚴重度處理（舊資料 Critical 當 High，再拿掉全站隱藏的嚴重度）。不依賴登入者：
+    /// 直接讀 <see cref="IAnalysisRecordQuery"/> 的呼叫端（<see cref="Services.DayTodoCalculator"/>）套同一份。
+    /// <paramref name="visible"/> 為 null＝不隱藏任何嚴重度。
+    /// </summary>
+    public static List<DailyAnalysisRecord> ApplySeverityVisibility(
+        List<DailyAnalysisRecord> records, IReadOnlySet<string>? visible)
     {
         foreach (var record in records) NormalizeLegacySeverity(record);
 
-        var visible = _settings.GetVisibleSeverities();
         if (visible == null) return records;
 
         foreach (var record in records)

@@ -15,9 +15,6 @@ public interface IRecordHandlingStore
     /// <summary>批次取得多筆（清單頁避免 N 次查詢）</summary>
     List<RecordHandling> GetMany(IEnumerable<string> hostNames, DateTime from, DateTime to);
 
-    /// <summary>所有未結案的處理狀態（儀表板待辦與逾期清單）</summary>
-    List<RecordHandling> GetUnresolved();
-
     /// <summary>指定處理人名下的全部日層級指派（不論結案與否；「近 N 天已結案」等篩選由呼叫端
     /// 在記憶體處理——docs/archive/FEEDBACK-4-PLAN.md §6 處理人員工作頁）</summary>
     List<RecordHandling> GetByHandler(long userId);
