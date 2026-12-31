@@ -104,7 +104,7 @@ public sealed class DiskFreeTrendRuleEditorUiTests
         Assert.Contains("沒有足夠資料，無法判斷是否命中", js);
         Assert.Contains("已評估，未達命中條件", js);
         Assert.Contains("exclusionReasonLabel", js);
-        Assert.Contains("目前正式站真實 28 日證據仍待確認", view);
+        Assert.Contains("啟用時會檢查是否有資料足夠的 sensor", view);
         Assert.Contains("rule: collectRule()", js);
         Assert.Contains("document.createElement('li')", js);
         Assert.Contains("item.textContent =", js);

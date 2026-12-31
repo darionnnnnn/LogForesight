@@ -119,23 +119,57 @@ function cardEnv() {
     return { cards: () => list, open };
 }
 
-/** 背景工作表的「分析執行」列文字；階段對照表取自 core/run-phases.js 原文 */
-function analysisStatus(analysisPhase) {
+/** 背景工作表的每一列；階段對照表取自 core/run-phases.js 原文 */
+function backgroundRows(detail) {
     let rows;
     const phases = read('core/run-phases.js').replaceAll('export ', '');
     const stubs = {
         document: { getElementById: () => ({ appendChild: () => { } }) },
         renderTable: (_, spec) => { rows = spec.rows; },
-        formatNumber: n => String(n), jobStateText: s => s ?? '', cryptoStatus: () => '', aiProbeStatusText: () => '',
+        formatNumber: n => String(n), cryptoStatus: () => '', aiProbeStatusText: () => '',
         aiQuestionRows: () => [], hostDayRecoveryStatus: () => '', mailLedgerNotice: () => null, prtgFreshnessLabel: s => s
     };
-    new Function(...Object.keys(stubs),
-        `${phases}\n${extractFunction(read('pages/health.js'), 'function renderBackgroundJobs(')}\nreturn renderBackgroundJobs;`)(
-        ...Object.values(stubs))({ analysisRunning: true, analysisPhase });
-    return rows.find(r => r.item === '分析執行').status;
+    const source = read('pages/health.js');
+    const functions = ['function jobStateText(', 'function upgradeRows(', 'function renderBackgroundJobs('].map(d => extractFunction(source, d)).join('\n');
+    new Function(...Object.keys(stubs), `${phases}\n${functions}\nreturn renderBackgroundJobs;`)(...Object.values(stubs))(detail);
+    return rows;
 }
 
+const analysisStatus = analysisPhase => backgroundRows({ analysisRunning: true, analysisPhase }).find(r => r.item === '分析執行').status;
+
+/** 升級期的六項全部做完時後端回的值 */
+const UPGRADE_DONE = {
+    backfillInProgress: false, sourceKeyBackfillComplete: true, riskySourceKeyBackfillComplete: true,
+    migrationState: 'completed', permissionChangeMigrationState: 'completed',
+    issueFirstSeenSeedState: 'completed', issueFirstSeenSeedFailures: 0
+};
+const UPGRADE_ITEMS = ['升級資料整理', '問題排行資料整理', '來源名稱鍵回填', '處理狀態遷移', '權限異動遷移', '首見日合併', '風險事件資料整理'];
+const upgradeRows = overrides => backgroundRows({ ...UPGRADE_DONE, ...overrides })
+    .filter(r => UPGRADE_ITEMS.includes(r.item)).map(r => [r.item, r.status]);
+
 const cases = {
+    upgradeAllDoneIsOneRow() {
+        assert.deepEqual(upgradeRows({ permissionChangeMigrationState: 'skipped', issueFirstSeenSeedState: 'skipped' }),
+            [['升級資料整理', '完成']]);
+    },
+    upgradeRunningItemExpands() {
+        assert.deepEqual(upgradeRows({ backfillInProgress: true, backfillDone: 3, backfillTotal: 9, sourceKeyBackfillComplete: false,
+            sourceKeyBackfillDone: 0, sourceKeyBackfillTotal: 0, migrationState: 'running' }),
+            [['問題排行資料整理', '進行中（3 / 9）'], ['來源名稱鍵回填', '進行中（0 / 0）'], ['處理狀態遷移', '進行中']]);
+    },
+    upgradeCompletedWithFailuresExpands() {
+        assert.deepEqual(upgradeRows({ issueFirstSeenSeedFailures: 2 }), [['首見日合併', '完成，失敗 2 次']]);
+    },
+    upgradeRiskyEventsStillRunningExpands() {
+        const rows = upgradeRows({ riskySourceKeyBackfillComplete: false, riskySourceKeyBackfillDone: 0, riskySourceKeyBackfillTotal: 0 });
+        assert.deepEqual(rows, [['風險事件資料整理', '尚未完成']]);
+        assert(!JSON.stringify(rows).includes('"完成'), '前五項做完、第六項還在跑時不得出現「完成」');
+    },
+    snapshotStateWords() {
+        const words = { healthy: '正常', covered: '歷史值補足', insufficient: '未達標', unknown: '資料未知', other: '資料未知' };
+        for (const [state, word] of Object.entries(words))
+            assert.equal(snapshotLines({ state, message: '', recentHours: [] })[0], word, state);
+    },
     analysisPhaseIsChinese() {
         const source = read('core/run-phases.js');
         const table = source.slice(source.indexOf('PROGRESS_PHASE_LABEL = {'), source.indexOf('};', source.indexOf('PROGRESS_PHASE_LABEL = {')));
@@ -293,7 +327,7 @@ const cases = {
     backgroundShowsAiQuestionCounts() {
         const source = read('pages/health.js');
         const tables = [];
-        const names = ['renderBackgroundJobs', 'jobStateText', 'aiProbeStatusText', 'aiQuestionRows'];
+        const names = ['renderBackgroundJobs', 'upgradeRows', 'jobStateText', 'aiProbeStatusText', 'aiQuestionRows'];
         const render = new Function('document', 'renderTable', 'formatNumber', 'cryptoStatus', 'mailLedgerNotice', 'PROGRESS_PHASE_LABEL',
             `${names.map(n => extractFunction(source, `function ${n}(`)).join('\n')}\nreturn renderBackgroundJobs;`)(
             { getElementById: () => ({ appendChild() {} }) }, (host, spec) => tables.push(spec),

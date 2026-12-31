@@ -37,11 +37,8 @@
             <hr />
 
             <span class="form-label d-inline-block" id="day-risk-level-label">日風險等級顯示</span>
-            <p class="lf-text-meta mb-2">
-                未勾選等級的風險日整批從儀表板 KPI、報表趨勢、問題查詢的統計與清單中消失
-                （上方說明的判定結果本身不受影響）。風險日詳情的直接連結與主機詳情頁的時間軸
-                不受此設定影響，兩處仍顯示完整證據。
-            </p>
+            <button type="button" class="lf-help" tabindex="0" data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-content="未勾選的等級，其風險日不列入儀表板 KPI、報表趨勢、問題查詢的統計與清單，判定結果本身不受影響。風險日詳情的直接連結與主機詳情頁的時間軸不受此設定影響，兩處仍顯示完整證據。"><svg class="lf-icon" aria-hidden="true"><use href="@Url.Content("~/img/icons.svg")#question-circle"></use></svg></button>
+            <p class="lf-text-meta mb-2" id="day-risk-level-note">未勾選等級的風險日不會出現在儀表板、報表與問題查詢。</p>
             <div class="d-flex flex-wrap gap-2 mb-1" id="day-risk-level-checks" role="group" aria-labelledby="day-risk-level-label"></div>
 
             <hr />

@@ -7977,7 +7977,7 @@
         "click": "#btn-toggle-expand"
       },
       {
-        "evalAssert": "return window.__v.open('confirm-modal', () => [...document.querySelectorAll('#perm-list button')].find(b => b.checkVisibility() && b.textContent.trim() === '標記可疑'));"
+        "evalAssert": "return window.__v.open('confirm-modal', () => [...document.querySelectorAll('#perm-list button')].find(b => b.checkVisibility() && b.textContent.trim() === '標記為可疑'));"
       },
       {
         "evalAssert": "window.__v.opener.click(); return null;"
@@ -7992,7 +7992,7 @@
         "evalAssert": "return window.__v.closed('confirm-modal');"
       },
       {
-        "evalAssert": "return window.__v.open('confirm-modal', () => [...document.querySelectorAll('#perm-list button')].find(b => b.checkVisibility() && b.textContent.trim() === '標記可疑'));"
+        "evalAssert": "return window.__v.open('confirm-modal', () => [...document.querySelectorAll('#perm-list button')].find(b => b.checkVisibility() && b.textContent.trim() === '標記為可疑'));"
       },
       {
         "evalAssert": "window.__v.opener.click(); return null;"

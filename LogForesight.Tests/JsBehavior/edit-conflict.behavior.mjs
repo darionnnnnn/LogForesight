@@ -587,7 +587,7 @@ const cases = {
         assert.equal(page.spy.hides, hides, '不得關掉後開的視窗');
         assert.deepEqual([...checked.keys()], [2], '只取消甲的勾選');
         assert.ok(page.spy.toasts.some(t => t.message.includes('甲主機') && t.message.includes('授權')), JSON.stringify(page.spy.toasts));
-        assert.equal(page.el('#confirm-submit').textContent, '標記可疑', '後開視窗的按鈕文字不能被蓋掉');
+        assert.equal(page.el('#confirm-submit').textContent, '標記為可疑', '後開視窗的按鈕文字不能被蓋掉');
         // 後開的那一筆還能送出
         page.el('#confirm-note').value = '可疑';
         const later = page.el('#confirm-form').listeners.submit[0]({ preventDefault() { } });
@@ -639,9 +639,9 @@ const cases = {
         const btn = dom.newElement('button');
         btn.replaceChildren('授權');
         const restore = withBusy(btn, '處理中');
-        btn.textContent = '標記可疑';
+        btn.textContent = '標記為可疑';
         restore();
-        assert.equal(btn.textContent, '標記可疑');
+        assert.equal(btn.textContent, '標記為可疑');
         assert.equal(btn.disabled, false);
         assert.equal(btn.dataset.lfBusy, undefined);
     },
@@ -654,7 +654,7 @@ const cases = {
         release({ updatedCount: 2 });
         await sending;
         await settle();
-        assert.equal(page.el('#batch-confirm-submit').textContent, '標記可疑');
+        assert.equal(page.el('#batch-confirm-submit').textContent, '標記為可疑');
     },
 
     async permissionBatchSkippedAfterCloseIsToastNotModal() {

@@ -193,8 +193,8 @@ function renderPrtgSnapshotHealth(snapshot) {
         host.replaceChildren();
         return;
     }
-    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '可用', covered: '歷史資料覆蓋', insufficient: '資料不足', unknown: '待確認', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣', 'low-sampling': '取樣不足' };
-    const badge = statusBadge(labels[snapshot.state] ?? '待確認',
+    const labels = { disabled: '未啟用', 'no-targets': '無目標', healthy: '正常', covered: '歷史值補足', insufficient: '未達標', unknown: '資料未知', paused: '預期暫停', stopped: '已停止：待寫檔無法使用', 'no-recent-success': '逾時無成功取樣', 'low-sampling': '取樣不足' };
+    const badge = statusBadge(labels[snapshot.state] ?? '資料未知',
         snapshot.warning ? 'warning' : snapshot.state === 'healthy' ? 'success' : 'neutral');
     badge.classList.add('me-2');
     const message = document.createElement('span');
@@ -452,9 +452,32 @@ function cacheName(name) {
     return texts[name] ?? name ?? '';
 }
 
-/** 背景工作：分析、回填、兩項遷移、首見日合併、暫停的郵件收件人（兩欄表） */
-function renderBackgroundJobs(detail) {
+/**
+ * 升級期的六項一次性資料整理：全部完成或略過、而且沒有失敗件數時併成一列，否則只列還沒好的那幾項。
+ * 風險事件那一項在其他五項完成後才開始跑，進度整批跑完才更新，所以未完成時不附筆數。
+ */
+function upgradeRows(detail) {
+    const settled = state => state === 'completed' || state === 'skipped';
+    const progress = (done, total) => `進行中（${formatNumber(done ?? 0)} / ${formatNumber(total ?? 0)}）`;
     const withError = (state, error) => (error ? `${jobStateText(state)}（錯誤：${error}）` : jobStateText(state));
+    const failures = detail.issueFirstSeenSeedFailures ?? 0;
+    const unfinished = [];
+    const add = (pending, item, status) => { if (pending) unfinished.push({ item, status }); };
+
+    add(detail.backfillInProgress, '問題排行資料整理', progress(detail.backfillDone, detail.backfillTotal));
+    add(!detail.sourceKeyBackfillComplete, '來源名稱鍵回填', progress(detail.sourceKeyBackfillDone, detail.sourceKeyBackfillTotal));
+    add(!settled(detail.migrationState), '處理狀態遷移', withError(detail.migrationState, detail.migrationError));
+    add(!settled(detail.permissionChangeMigrationState), '權限異動遷移',
+        withError(detail.permissionChangeMigrationState, detail.permissionChangeMigrationError));
+    add(!settled(detail.issueFirstSeenSeedState) || failures > 0, '首見日合併',
+        `${withError(detail.issueFirstSeenSeedState, detail.issueFirstSeenSeedError)}，失敗 ${formatNumber(failures)} 次`);
+    add(!detail.riskySourceKeyBackfillComplete, '風險事件資料整理', '尚未完成');
+
+    return unfinished.length > 0 ? unfinished : [{ item: '升級資料整理', status: '完成' }];
+}
+
+/** 背景工作：分析、升級資料整理、暫停的郵件收件人等（兩欄表） */
+function renderBackgroundJobs(detail) {
     const suspended = detail.suspendedMailRecipients ?? [];
     // 沒有中文對照的階段代碼不顯示，只說執行中
     const phaseLabel = PROGRESS_PHASE_LABEL[detail.analysisPhase];
@@ -465,23 +488,7 @@ function renderBackgroundJobs(detail) {
                 ? `執行中${phaseLabel ? `（${phaseLabel}）` : ''}`
                 : '未執行'
         },
-        {
-            item: '問題聚合欄回填',
-            status: detail.backfillInProgress
-                ? `進行中（${formatNumber(detail.backfillDone)} / ${formatNumber(detail.backfillTotal)}）`
-                : '無進行中的回填'
-        },
-        {
-            item: '來源名稱鍵回填',
-            status: detail.sourceKeyBackfillComplete ? '完成' :
-                `進行中（${formatNumber(detail.sourceKeyBackfillDone ?? 0)} / ${formatNumber(detail.sourceKeyBackfillTotal ?? 0)}）`
-        },
-        { item: '處理狀態遷移', status: withError(detail.migrationState, detail.migrationError) },
-        { item: '權限異動遷移', status: withError(detail.permissionChangeMigrationState, detail.permissionChangeMigrationError) },
-        {
-            item: '首見日合併',
-            status: `${withError(detail.issueFirstSeenSeedState, detail.issueFirstSeenSeedError)}，失敗 ${formatNumber(detail.issueFirstSeenSeedFailures ?? 0)} 次`
-        },
+        ...upgradeRows(detail),
         { item: '被暫停的郵件收件人', status: suspended.length > 0 ? suspended.join('、') : '無' },
         {
             item: '最近一趟分析',
