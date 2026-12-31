@@ -4000,6 +4000,9 @@
       },
       {
         "evalAssert": "const btns = [...document.querySelectorAll('.lf-side-rail__btn')].filter(b => b.getBoundingClientRect().width > 0);\nif (!btns.length) return null;\nfor (const b of btns) {\n  const label = b.querySelector('.lf-side-rail__label').textContent.trim();\n  const s = b.querySelector('.lf-side-rail__summary');\n  if (s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1) return label + ' 的摘要被截斷：' + s.textContent;\n  const title = b.getAttribute('title') || '';\n  if (!title.startsWith(label + '：')) return label + ' 的提示文字沒有完整摘要：' + title;\n}\nreturn null;"
+      },
+      {
+        "evalAssert": "const btn = [...document.querySelectorAll('.lf-side-rail__btn')].find(b => b.getBoundingClientRect().width > 0);\nif (!btn) return null;\nconst s = btn.querySelector('.lf-side-rail__summary');\nconst before = s.textContent;\ns.textContent = '逾期・處理中 結案 15/20';\nconst cut = s.scrollHeight > s.clientHeight + 1;\nconst msg = '最長的摘要被截斷：需要 ' + s.scrollHeight + 'px，只有 ' + s.clientHeight + 'px';\ns.textContent = before;\nreturn cut ? msg : null;"
       }
     ]
   },
@@ -18194,6 +18197,105 @@
       },
       {
         "wait": 600
+      }
+    ]
+  },
+  {
+    "name": "版面-儀表板-高風險主機最新狀況徽章與標題都看得到",
+    "role": "ui-admin",
+    "path": "/",
+    "widths": [
+      375,
+      1200,
+      1280,
+      {
+        "width": 1280,
+        "scale": "xxlarge"
+      }
+    ],
+    "steps": [
+      {
+        "patchApi": {
+          "/api/dashboard/summary": {
+            "hostRanking": [
+              {
+                "hostId": 1,
+                "hostName": "UI-WIN-PENDING",
+                "highRiskDays": 3,
+                "mediumRiskDays": 2,
+                "correlationDays": 1,
+                "latestHeadline": "磁碟錯誤偏多，建議盡快更換硬碟",
+                "aiState": "pending",
+                "latestAiDegradedAttempts": 0
+              },
+              {
+                "hostId": 2,
+                "hostName": "UI-WIN-RETRY",
+                "highRiskDays": 3,
+                "mediumRiskDays": 2,
+                "correlationDays": 1,
+                "latestHeadline": "登入失敗暴增，疑似遭到密碼猜測",
+                "aiState": "retry",
+                "latestAiDegradedAttempts": 1
+              },
+              {
+                "hostId": 3,
+                "hostName": "ui-linux-db01",
+                "highRiskDays": 3,
+                "mediumRiskDays": 2,
+                "correlationDays": 1,
+                "latestHeadline": "記憶體回報錯誤，請安排停機檢查",
+                "aiState": "abandoned",
+                "latestAiDegradedAttempts": 3
+              },
+              {
+                "hostId": 4,
+                "hostName": "UI-WIN-DONE",
+                "highRiskDays": 3,
+                "mediumRiskDays": 2,
+                "correlationDays": 1,
+                "latestHeadline": "服務反覆重新啟動，請檢查相依元件",
+                "aiState": "done",
+                "latestAiDegradedAttempts": 0
+              }
+            ]
+          }
+        }
+      },
+      {
+        "reload": true
+      },
+      {
+        "waitFor": "#dashboard-hosts tbody a"
+      },
+      {
+        "wait": 600
+      },
+      {
+        "evalAssert": "const rows=[...document.querySelectorAll('#dashboard-hosts tbody tr')];\nif(rows.length!==4)return '主機列數 '+rows.length+'，預期 4';\nconst bad=[];\nrows.forEach((tr,i)=>{\n  const td=tr.lastElementChild,c=td.getBoundingClientRect(),cs=getComputedStyle(td),who='第 '+(i+1)+' 列';\n  if(c.width<112)bad.push(who+'最新狀況格寬 '+Math.round(c.width)+'px');\n  const badge=td.querySelector('.lf-badge');\n  if(!!badge!==(i<3))bad.push(who+'徽章有無不符');\n  if(!badge)return;\n  const b=badge.getBoundingClientRect();\n  if(b.left<c.left-0.5||b.right>c.right+0.5||badge.scrollWidth>badge.clientWidth+1)bad.push(who+'徽章「'+badge.textContent+'」被裁：寬 '+Math.round(b.width)+' / 格 '+Math.round(c.width));\n  if(!getComputedStyle(badge).display.endsWith('flex'))bad.push(who+'徽章版面是 '+getComputedStyle(badge).display+'，色點會被拉長');\n  const range=document.createRange();range.selectNodeContents(badge.nextSibling);\n  const t=range.getBoundingClientRect();\n  const seen=Math.min(t.right,c.right-parseFloat(cs.paddingRight))-Math.max(t.left,c.left+parseFloat(cs.paddingLeft));\n  if(seen<60)bad.push(who+'標題可見寬 '+Math.round(seen)+'px');\n  if(t.top<b.bottom-1)bad.push(who+'標題沒有排在徽章下一行');\n});\nconst wrap=document.querySelector('#dashboard-hosts table').parentElement;\nif(innerWidth>=1200&&parseFloat(getComputedStyle(document.documentElement).fontSize)<=16&&wrap.scrollWidth>wrap.clientWidth+1)bad.push('半寬面板要左右捲：'+wrap.scrollWidth+' / '+wrap.clientWidth);\nreturn bad.length?bad.join('；'):null;"
+      }
+    ]
+  },
+  {
+    "name": "問題查詢-主機欄擋下後回來從清單選到加入條件",
+    "role": "ui-admin",
+    "path": "/records?view=issue",
+    "widths": [
+      375,
+      1280
+    ],
+    "steps": [
+      {
+        "waitFor": ".lf-ai__toggle"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "evalAssert": "return (async () => {\n  const wait = ms => new Promise(r => setTimeout(r, ms));\n  const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { const v = f(); if (v) return v; await wait(50); } return null; };\n  const input = document.querySelector('#filter-host-search');\n  const menu = () => document.querySelector('#filter-host-suggestions.show');\n  const error = () => [...document.querySelectorAll('#filter-form .invalid-feedback')].find(e => e.getClientRects().length > 0)?.textContent ?? '';\n  const type = text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); };\n  const submit = () => document.querySelector('#filter-form [type=submit]').click();\n  const j = await (await fetch('/api/hosts?query=')).json();\n  const hosts = (j.data ?? j).items;\n  type('UI'); submit();\n  if (!await until(() => error().includes('不只一台'))) return '沒有擋下：' + error();\n  document.querySelector('h1').click();\n  if (!await until(() => !menu())) return '點外面清單沒有收起';\n  input.click();\n  if (!await until(menu)) return '點主機欄清單沒有重開';\n  if (!error().includes('不只一台')) return '重開清單時紅字不見了';\n  document.querySelector('h1').click();\n  document.querySelector('.lf-ai__toggle').click(); await wait(500);\n  [...document.querySelectorAll('.lf-ai__tabs .btn')].find(b => b.textContent === '問這頁').click();\n  const go = await until(() => [...document.querySelectorAll('.lf-ai__messages .btn')].find(b => b.textContent === '到主機欄'));\n  if (!go) return '沒有「到主機欄」';\n  go.click();\n  if (!await until(menu)) return '按「到主機欄」後清單沒有打開';\n  if (document.activeElement !== input) return '焦點沒有到主機欄';\n  const ips = hosts.map(h => h.ipAddress).filter(Boolean);\n  const near = ips.map(ip => ip.slice(0, -1)).find(ip => /^\\d+(\\.\\d+){3}$/.test(ip) && !ips.includes(ip));\n  if (!near) return '先決條件：資料集沒有可用的相近 IP';\n  type(near); submit();\n  if (!await until(() => error().includes('沒有這個 IP 的主機'))) return '打 ' + near + ' 沒有擋下：' + error();\n  const named = hosts.filter(h => h.displayName && h.displayName !== h.hostName).sort((a, b) => (b.hostName + b.displayName).length - (a.hostName + a.displayName).length)[0];\n  if (!named) return '先決條件：資料集沒有顯示名稱';\n  const label = named.hostName + '（' + named.displayName + '）';\n  type(label); submit();\n  const chip = await until(() => document.querySelector('#filter-host-chips .lf-badge'));\n  if (!chip) return '貼「' + label + '」沒有加入條件：' + error();\n  if (!chip.textContent.includes(label)) return '條件標籤寫法不同：' + chip.textContent;\n  const r = chip.getBoundingClientRect();\n  if (r.right > innerWidth || chip.scrollWidth > chip.clientWidth + 1) return '條件標籤超出畫面：' + Math.round(r.right) + ' / ' + innerWidth;\n  return null;\n})();"
+      },
+      {
+        "evalAssert": "Object.keys(sessionStorage).filter(k => k.startsWith('lf.ai.chat.')).forEach(k => sessionStorage.removeItem(k)); return null;"
       }
     ]
   }

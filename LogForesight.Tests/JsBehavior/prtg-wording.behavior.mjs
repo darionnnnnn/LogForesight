@@ -161,6 +161,7 @@ const cases = {
         assert.equal(help.length, 1, '欄名要有 ?');
         for (const word of ['就緒', '有效日不足', '品質不足', '值不合理', '固定值', '單位未知', '對應無效'])
             assert.ok(help[0].attributes['data-bs-content'].includes(word), word);
+        assert.ok(help[0].attributes['data-bs-content'].includes('單位未知：系統不知道這種 sensor 的數值代表什麼，例如百分比是已用還是可用。'), '單位未知的意思');
     },
     async monitoringLoadFailureKeepsReason() {
         const source = read('prtg-admin.js');

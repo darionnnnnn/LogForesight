@@ -111,8 +111,8 @@ const DETAIL_TABLE = [
 const LATEST_TABLE = [
     ['done', 0, []],
     ['pending', 0, ['AI 待補']],
-    ['retry', 2, ['AI 待補（第 2 次格式異常）']],
-    ['abandoned', 3, ['AI 已放棄（格式異常）']],
+    ['retry', 2, ['AI 待補']],
+    ['abandoned', 3, ['AI 已放棄']],
     ['not-needed', 0, []],
     ['none', 0, []]
 ];
@@ -138,6 +138,7 @@ const cases = {
         assert(degraded.className.includes('lf-badge--warning'), degraded.className);
         assert(degraded.className.includes('me-1'), degraded.className);
         assert(degraded.title.includes('下一次 AI 排程自動再試'), degraded.title);
+        assert(degraded.title.includes('連續 3 次'), degraded.title);
 
         const abandoned = aiStateBadge(rec('abandoned'), 'detail');
         assert(abandoned.className.includes('lf-badge--danger'), abandoned.className);
@@ -174,6 +175,8 @@ const cases = {
             else {
                 assert.deepEqual(badgeTexts(cell), expected, code);
                 assert(cell.textContent.includes(RULE), cell.textContent);
+                // 窄欄只放短徽章，完整說明在 title
+                assert.equal(cell.children[0].title, aiStateText(code, attempts).hint, code);
             }
         }
     },

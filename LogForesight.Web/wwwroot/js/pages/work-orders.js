@@ -549,7 +549,12 @@ function renderActiveRows(data = lastActiveData) {
             render: r => {
                 if (r.closedAt) return '—';
                 if (r.unreadReply) return statusBadge('新回覆', 'info', { title: '處理人回覆後尚未開啟過這張單的詳情' });
-                return roleText('lf-text-data', r.unrepliedDays == null ? '已回覆' : `${r.unrepliedDays} 天未回`);
+                if (r.unrepliedDays != null) return roleText('lf-text-data', `${r.unrepliedDays} 天未回`);
+                // 寫日期不寫「已回覆」：改派後最近一次回覆可能出自前一位處理人
+                const date = String(r.lastReplyAt || '').slice(0, 10);
+                const replied = roleText('lf-text-data', `${date.slice(5)} 回覆`);
+                replied.title = `最近一次回覆：${date}`;
+                return replied;
             }
         },
         {

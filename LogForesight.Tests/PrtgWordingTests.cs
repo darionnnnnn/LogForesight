@@ -119,6 +119,15 @@ public sealed class PrtgWordingTests
         Assert.Matches("<button[^>]*id=\"prtg-mirror-map-unmatched\"", panel);
     }
 
+    [Fact]
+    public void 鏡像摘要的數字在讀到之前不寫0()
+    {
+        var view = Web("Views", "Pages", "Prtg.cshtml");
+
+        foreach (var id in new[] { "map-conflict", "map-unmatched", "map-name-mismatch", "ip-exclude-count", "whitelist-count", "whitelist-mapped" })
+            Assert.Matches($"id=\"prtg-mirror-{id}\"[^>]*>-<", view);
+    }
+
     [NodeTheory]
     [InlineData("effectivenessPartialContent")]
     [InlineData("effectivenessCompleteHidesLimitation")]

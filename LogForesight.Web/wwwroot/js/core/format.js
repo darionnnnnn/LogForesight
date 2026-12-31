@@ -228,6 +228,7 @@ const AI_STATE_TEXT = {
     retry: attempts => ({
         short: `待補（第 ${attempts} 次格式異常）`,
         badge: `AI 待補（第 ${attempts} 次格式異常）`,
+        latestBadge: 'AI 待補',
         hint: `AI 回覆的格式不合格，目前顯示的是規則判定的結論；系統會在下一次 AI 排程自動再試，連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次不合格就會放棄。`
     }),
     pending: () => ({
@@ -238,6 +239,7 @@ const AI_STATE_TEXT = {
     abandoned: () => ({
         short: `已放棄（連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次格式異常）`,
         badge: 'AI 已放棄（格式異常）',
+        latestBadge: 'AI 已放棄',
         hint: `AI 連續 ${AI_DEGRADED_MAX_ATTEMPTS} 次回覆格式不合格，已不再自動補跑；規則判定的結論與處置建議照常可用。想再試一次，可到排程作業頁選「重新分析」類的執行模式。`
     }),
     // 清單欄位窄，完成的日子只寫「AI」
@@ -292,7 +294,8 @@ export function aiStateBadge(record, place, extraClass = '') {
     const state = aiStateOf(record);
     const badge = document.createElement('span');
     badge.className = `lf-badge lf-badge--${AI_STATE_VARIANT[code]}${extraClass ? ` ${extraClass}` : ''}`;
-    badge.textContent = (place === 'list' && state.listBadge) || state.badge;
+    // 清單與「最新狀況」欄位窄，有短版的用短版；完整說明在 title
+    badge.textContent = (place === 'list' && state.listBadge) || (place === 'latest' && state.latestBadge) || state.badge;
     badge.title = (place === 'list' && state.listHint) || state.hint;
     return badge;
 }

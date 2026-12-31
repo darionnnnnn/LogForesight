@@ -276,13 +276,33 @@ const cases = {
         page.open();
         page.tab('問這頁');
         await askAndAnswer(page, '有幾筆');
+        (await page.ask('哪一台最多')).reject('壞了');
+        await tick();
         const before = page.bubbles.length;
-        assert(before >= 2, '先決條件：一問一答');
+        assert(before >= 3, '先決條件：一問一答加一題失敗');
+        const sent = server.questions.length;
+        const resend = () => page.messageButton('重送');
+        assert.equal(resend().disabled, false, '先決條件：能問時可以重送');
         blocked = true;
+        // 畫面還沒重畫就按下：不送出，並換成擋下說明
+        resend().click();
+        await tick();
+        assert.equal(server.questions.length, sent, '不能問時按「重送」不送出');
         page.handle.refresh();
         assert.equal(page.bubbles.length, before, '問過的留在畫面上');
         assert(textOf(page.messages).endsWith('條件還沒查詢。到主機欄'), '說明接在後面');
         assert(page.byClass('lf-ai__form').classList.contains('d-none'), '不能問時沒有輸入框');
+        assert.equal(resend().disabled, true, '不能問時「重送」停用');
+        assert.equal(page.messageButton('改用問操作再問一次').disabled, false, '問操作不受這頁的條件限制');
+        resend().click();
+        await tick();
+        assert.equal(server.questions.length, sent);
+        blocked = false;
+        page.handle.refresh();
+        assert.equal(resend().disabled, false, '恢復可問後可以重送');
+        resend().click();
+        await tick();
+        assert.equal(server.questions.length, sent + 1);
     },
 
     async closingKeepsChosenTab() {

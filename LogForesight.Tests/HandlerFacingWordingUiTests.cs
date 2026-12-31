@@ -103,9 +103,17 @@ public class HandlerFacingWordingUiTests
     {
         var before = start - 1;
         while (before >= 0 && char.IsWhiteSpace(src[before])) before--;
-        // 前面是值（名稱、數字、右括號）就是除號；return 之後例外
+        // 前面是值（名稱、數字、右括號、後置的 ++ 與 --）就是除號；return 之後例外。
+        // } 之後當成區塊結束；> 只有 => 之後才是
         var afterReturn = before >= 5 && src.AsSpan(before - 5, 6).SequenceEqual("return");
-        if (before >= 0 && !afterReturn && !"(,=:?&|![{;+".Contains(src[before])) return null;
+        if (before >= 0 && !afterReturn)
+        {
+            var prev = src[before];
+            var doubled = before > 0 && src[before - 1] == prev;
+            var arrow = prev == '>' && before > 0 && src[before - 1] == '=';
+            if (!arrow && !"(,=:?&|![{};+".Contains(prev)) return null;
+            if (doubled && prev == '+') return null;   // -- 不必判：- 本來就不在清單
+        }
 
         var inClass = false;
         for (var i = start + 1; i < src.Length && src[i] != '\n'; i++)
@@ -187,6 +195,19 @@ public class HandlerFacingWordingUiTests
         Assert.Contains(literals, l => l.Text.EndsWith("已複製，見 http://help/") && l.Line == 3);
         Assert.Contains(literals, l => l.Text.EndsWith("乙") && l.Line == 4);
         Assert.Contains(literals, l => l.Text == "丙" && l.Line == 5);
+    }
+
+    [Theory]
+    [InlineData("i++ / 2; go('甲', a / 3);")]
+    [InlineData("i-- / 2; go('甲', a / 3);")]
+    [InlineData("a > b / c; go('甲', d / e);")]
+    [InlineData("a + /'/.source; go('甲');")]
+    [InlineData("s => /`/.test(s); go(`甲`);")]
+    [InlineData("s => /[/*]/.test(s); go('甲');")]
+    [InlineData("if (x) { y(); }\n/'/.test(s); go('甲');")]
+    public void 掃描器分得出除號與正規表示式(string src)
+    {
+        Assert.Contains(ExtractStringLiterals(src), l => l.Text == "甲");
     }
 
     [Fact]
