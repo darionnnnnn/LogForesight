@@ -139,6 +139,7 @@ const cases = {
                     const aiPage = null;
                     const renderActiveConditions = () => {};
                     const searchGuard = createSeqGuard();
+                    let blockedQuery = null;
                     const aiSummaryGuard = createSeqGuard();`,
                 exportsExpr: 'search'
             });

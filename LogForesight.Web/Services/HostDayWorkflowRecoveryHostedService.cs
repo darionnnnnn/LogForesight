@@ -361,17 +361,21 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
                 }
                 else if (oversizedAttempts >= MaxOversizedRecoveriesPerPage)
                 {
-                    // 每頁額度用完：排進下一輪優先處理，但不標成恢復等待（標了會把它排除在通知之外）
-                    _waiting[waiting.RecordId] = new WaitingEntry(waiting, _sliceNowUtc);
-                    stillWaiting++;
+                    // 每頁額度用完
+                    RetryNextRound(waiting);
                     continue;
                 }
                 else
                 {
                     oversizedAttempts++;
-                    if (TryRecoverOversized(waiting, prtgEnabled, aiEnabled) is { } record)
+                    if (TryRecoverOversized(waiting, prtgEnabled, aiEnabled, out var readFailed) is { } record)
                     {
                         recovered.Add(record);
+                        continue;
+                    }
+                    if (readFailed)
+                    {
+                        RetryNextRound(waiting);
                         continue;
                     }
                 }
@@ -402,6 +406,13 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
         RetryPendingReports(recovered.Count == 0 ? page.Records : page.Records.Concat(recovered).ToList(),
             cancellationToken, retryPassNumber);
         return stillWaiting;
+
+        // 排進下一輪優先處理，但不標成恢復等待：標了會把它排除在通知之外，執行總表也會寫成要人檢查
+        void RetryNextRound(WorkflowRecoveryWaitingHostDay row)
+        {
+            _waiting[row.RecordId] = new WaitingEntry(row, _sliceNowUtc);
+            stillWaiting++;
+        }
     }
 
     /// <summary>
@@ -413,8 +424,10 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
         waiting.ReasonCode == "recovery-payload-over-limit" && waiting.HostId > 0 &&
         waiting.ReportedPayloadCharacters <= WorkflowRecoveryPage.MaximumOversizedPayloadBytes;
 
-    private DailyAnalysisRecord? TryRecoverOversized(WorkflowRecoveryWaitingHostDay waiting, bool prtgEnabled, bool aiEnabled)
+    private DailyAnalysisRecord? TryRecoverOversized(WorkflowRecoveryWaitingHostDay waiting, bool prtgEnabled, bool aiEnabled,
+        out bool readFailed)
     {
+        readFailed = false;
         WorkflowRecoveryPage single;
         try { single = _records.QueryWorkflowRecoveryRecord(waiting.RecordId, WorkflowRecoveryPage.MaximumOversizedPayloadBytes); }
         catch (NotSupportedException) { return null; }
@@ -422,6 +435,7 @@ public sealed class HostDayWorkflowRecoveryHostedService : BackgroundService
         {
             // 單列讀取失敗（逾時、連線中斷）不得讓整頁游標停住：這一輪當成讀不到，不記結果，下一輪再試
             Log.Warn(ex, "Workflow recovery could not read an oversized row; it will be retried on a later pass: recordId={RecordId}", waiting.RecordId);
+            readFailed = true;
             return null;
         }
         if (single.Records.Count != 1 || single.CapturedWriteRevisions == null ||

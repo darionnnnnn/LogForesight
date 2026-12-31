@@ -588,6 +588,7 @@ function createShell(store, pageCode, capabilities, canFind) {
         if (earlier.length > 0 && !readOnly) nodes.push(roleText('lf-ai__divider lf-text-meta', '以下依目前的條件'));
 
         if (block) {
+            if (thread) append(thread);   // 問過的留著看，說明接在後面
             nodes.push(roleText('lf-ai__intro', block.message));
             if (block.actionText) nodes.push(button(block.actionText, { onClick: () => { block.onAction(); refresh(); focusInput(); } }));
         } else if (thread) {

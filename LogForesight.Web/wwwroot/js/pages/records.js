@@ -98,16 +98,15 @@ function askBlocked() {
             onAction: () => document.querySelector('#view-toggle [data-view="issue"]').click()
         };
     }
-    // 主機欄有未選定的字時，查詢條件不含它：回答的會是另一組條件
-    const hostInput = document.getElementById('filter-host-search');
-    if (!hostInput.value.trim()) return null;
+    if (!blockedQuery) return null;
+    const onHost = blockedQuery === HOST_BLOCKED;
     return {
-        message: HOST_UNSELECTED_MESSAGE,
-        actionText: '到主機欄',
-        // 先收起面板：窄螢幕才看得到主機欄，焦點也不會被面板拿回去
+        message: `${blockedQuery.title}。${blockedQuery.hint}`,
+        actionText: onHost ? '到主機欄' : '到日期欄',
+        // 先收起面板：窄螢幕才看得到欄位，焦點也不會被面板拿回去
         onAction: () => {
             aiPage.close();
-            hostInput.focus();
+            document.getElementById(onHost ? 'filter-host-search' : 'filter-to').focus();
         }
     };
 }
@@ -181,6 +180,10 @@ async function runAiSummary() {
         return;
     }
     const area = document.getElementById('ai-summary');
+    if (blockedQuery) {
+        showAiSummaryNotice(area, `${blockedQuery.title}。${blockedQuery.hint}`);
+        return;
+    }
     const button = document.getElementById('btn-ai-summary');
     const restore = withBusy(button, '歸納中');
     // 等回應期間條件變了（含被擋下而網址沒變），這份歸納就是別組條件的，回來時直接丟棄
@@ -286,7 +289,6 @@ function setupHostAutocomplete() {
 
     input.addEventListener('input', () => {
         clearFieldError(input);
-        aiPage?.refresh();   // 欄位有沒有字決定能不能問 AI
         clearTimeout(hostSuggestTimer);
         const value = input.value.trim();
         if (value.length < 2) {
@@ -644,8 +646,12 @@ const ENDPOINT = {
 // 查詢序號守門：視角切換、連續篩選都會重發查詢，舊回應晚到不得蓋掉新結果
 const searchGuard = createSeqGuard();
 
+/** 最近一次查詢被擋下的原因；查詢送出後才清掉。這段期間網址還是更早的條件，拿它問 AI 會答成另一組 */
+let blockedQuery = null;
+
 /** 條件有問題、不送查詢時：清掉上一次的結果、筆數、分頁與 AI 歸納，清單位置說明原因 */
 function clearResults(reason) {
+    blockedQuery = reason;
     lastResult = null;
     for (const id of ['ai-summary', 'result-count', 'pager']) document.getElementById(id).replaceChildren();
     renderHideGuide(false);
@@ -680,6 +686,7 @@ async function search() {
     // 目前視角不支援的條件仍保留在網址（只是不送給 API），切回支援的視角時自動恢復
     const urlQuery = buildQueryString(filters, currentPage, { keepUnsupported: true });
     history.replaceState(null, '', urlQuery ? `?${urlQuery}` : location.pathname);
+    blockedQuery = null;
     aiPage?.refresh();
 
     renderActiveConditions(filters);

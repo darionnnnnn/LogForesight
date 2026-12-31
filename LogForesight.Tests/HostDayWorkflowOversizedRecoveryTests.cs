@@ -1,3 +1,4 @@
+using System.Reflection;
 using LogForesight.Core.Analysis;
 using LogForesight.Core.Configuration;
 using LogForesight.Core.Models;
@@ -122,6 +123,42 @@ public sealed class HostDayWorkflowOversizedRecoveryTests : IDisposable
         // 第三輪：全部都已在同一個寫入版本恢復過，不再重讀也不再延後
         var third = await service.RunSliceAsync(CancellationToken.None, Day.AddDays(1));
         Assert.Equal(0, third.WaitingRows);
+    }
+
+    [Fact]
+    public async Task 逐列讀取暫時失敗_不標成恢復等待_下一輪自己恢復()
+    {
+        var record = AppendSized(450, WorkflowRecoveryPage.MaximumPayloadBytes + 10);
+        Prepare(record);
+        var records = DispatchProxy.Create<IAnalysisRecordQuery, FailFirstSingleReadProxy>();
+        ((FailFirstSingleReadProxy)(object)records).Target = (IAnalysisRecordQuery)_backend.RecordStore();
+        var service = Service(records: records);
+
+        await service.RunSliceAsync(CancellationToken.None, Day.AddDays(1));
+        // 標成恢復等待的話，執行總表會寫「資料需檢查」，系統健康卻寫排隊中
+        Assert.False(_workflow.Get(record.HostId, Day)!.IsRecoveryWaiting);
+        Assert.Equal((1, 0), (service.GetWaitingSummary().Waiting, service.GetWaitingSummary().NeedsAttention));
+
+        await service.RunSliceAsync(CancellationToken.None, Day.AddDays(1));
+        Assert.Equal(0, service.GetWaitingSummary().Waiting);
+        Assert.Equal(WorkflowLegState.Succeeded, _workflow.Get(record.HostId, Day)!.Prtg);
+    }
+
+    /// <summary>第一次逐列讀取逾時，其餘照常</summary>
+    public class FailFirstSingleReadProxy : DispatchProxy
+    {
+        public IAnalysisRecordQuery Target = null!;
+        private bool _failed;
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(IAnalysisRecordQuery.QueryWorkflowRecoveryRecord) && !_failed)
+            {
+                _failed = true;
+                throw new TimeoutException("模擬逾時");
+            }
+            try { return targetMethod.Invoke(Target, args); }
+            catch (TargetInvocationException ex) { throw ex.InnerException!; }
+        }
     }
 
     [Fact]
@@ -283,14 +320,14 @@ public sealed class HostDayWorkflowOversizedRecoveryTests : IDisposable
         _backend.RecordStore().QueryWorkflowRecoveryRecord(recordId, WorkflowRecoveryPage.MaximumOversizedPayloadBytes)
             .CapturedWriteRevisions![recordId];
 
-    private HostDayWorkflowRecoveryHostedService Service(FakeSystemSettingsStore? settings = null)
+    private HostDayWorkflowRecoveryHostedService Service(FakeSystemSettingsStore? settings = null, IAnalysisRecordQuery? records = null)
     {
         if (settings == null)
         {
             settings = new FakeSystemSettingsStore();
             settings.Update(value => { value.RetentionDays = 10; value.PrtgEnabled = true; });
         }
-        return new HostDayWorkflowRecoveryHostedService((IAnalysisRecordQuery)_backend.RecordStore(), _backend, settings,
+        return new HostDayWorkflowRecoveryHostedService(records ?? (IAnalysisRecordQuery)_backend.RecordStore(), _backend, settings,
             new FakeWebAi(), _workflow,
             new HostDayWorkflowRecoveryHostedService.RecoveryBudget(10, 3, 0, 0, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60)),
             NullAiRequestGate.Instance);

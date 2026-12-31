@@ -60,8 +60,10 @@ public class RecordsSearchBehaviorTests
     [InlineData("主機欄_查主機期間離開明細後AI歸納丟掉")]
     [InlineData("主機欄_先讀取失敗再成功且全部已選時清掉錯誤")]
     [InlineData("主機欄_換視角查主機期間顯示重查中且不能複製舊列")]
-    [InlineData("主機欄_有未選定的字時依問題不能問AI")]
-    [InlineData("主機欄_查詢擋下時更新AI面板")]
+    [InlineData("主機欄_只打字還沒查詢時照常能問AI")]
+    [InlineData("主機欄_查詢擋下後不能問AI_到下一次查詢為止")]
+    [InlineData("主機欄_擋下後清空還沒查詢不能歸納")]
+    [InlineData("日期有誤被擋下時不能問AI")]
     public void 查詢頁search行為(string caseName)
     {
         var scriptDir = Path.Combine(FindRepoRoot(), "LogForesight.Tests", "JsBehavior");

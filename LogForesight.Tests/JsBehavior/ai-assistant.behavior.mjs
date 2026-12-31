@@ -266,6 +266,25 @@ const cases = {
         assert.equal(page.messages.scrollTop, page.bubbles.at(-1).offsetTop, '又能問了，從最新一則看起');
     },
 
+    async blockedPageKeepsConversation() {
+        let blocked = false;
+        const page = await openPage({
+            register: recordsPage(undefined, {
+                getBlocked: () => (blocked ? { message: '條件還沒查詢。', actionText: '到主機欄', onAction: () => { } } : null)
+            })
+        });
+        page.open();
+        page.tab('問這頁');
+        await askAndAnswer(page, '有幾筆');
+        const before = page.bubbles.length;
+        assert(before >= 2, '先決條件：一問一答');
+        blocked = true;
+        page.handle.refresh();
+        assert.equal(page.bubbles.length, before, '問過的留在畫面上');
+        assert(textOf(page.messages).endsWith('條件還沒查詢。到主機欄'), '說明接在後面');
+        assert(page.byClass('lf-ai__form').classList.contains('d-none'), '不能問時沒有輸入框');
+    },
+
     async closingKeepsChosenTab() {
         const page = await openPage({ register: recordsPage() });
         page.open();

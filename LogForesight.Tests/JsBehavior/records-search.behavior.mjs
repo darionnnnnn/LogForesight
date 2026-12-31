@@ -51,6 +51,7 @@ function makeContext() {
         const renderActiveConditions = () => {};
         const render = () => onRender(currentView, lastResult);
         const searchGuard = createSeqGuard();
+        let blockedQuery = null;
         const aiSummaryGuard = createSeqGuard();
         const aiPage = null;
         const resolveTypedHost = () => { throw new Error('主機欄空白時不得查主機'); };
@@ -121,6 +122,7 @@ function makeAiContext() {
     const api = { get: (url, options) => new Promise((resolve, reject) => pending.push({ url, options, resolve, reject })) };
     const loc = { search: '?q=1' };
     const factory = new Function('api', 'document', 'location', 'withBusy', 'toast', 'renderAiText', 'fadeIn', 'createSeqGuard', `
+        let blockedQuery = null;
         const aiSummaryGuard = createSeqGuard();
         const showRangeProblem = () => null;
         ${extractFunction('function showAiSummaryNotice')}
@@ -478,6 +480,7 @@ async function openPage(search = '?view=detail') {
         page, input, hostRequests, queries, summaries, list, toasts, pager, control, ai,
         summaryArea: () => get('ai-summary'),
         type(text) { input.value = text; input.dispatch('input'); },
+        range(from, to) { get('filter-from').value = from; get('filter-to').value = to; },
         submit() { get('filter-form').listeners.submit[0]({ preventDefault() { } }); },
         week() { week.click(); },
         view(name) { get('view-toggle').listeners.click[0]({ target: { closest: () => views[name] } }); },
@@ -738,35 +741,58 @@ const hostCases = {
         await p.answer(found(host(7, 'WEB01')));
         assert.equal(p.list.kind, 'table');
     },
-    async 主機欄_有未選定的字時依問題不能問AI() {
+    async 主機欄_只打字還沒查詢時照常能問AI() {
         const p = await openPage();
         p.view('issue');
         await settle();
-        assert.equal(p.ai.options.getBlocked(), null, '先決條件');
         p.type('nobody');
-        assert.equal(p.ai.refreshed.at(-1), HOST_UNSELECTED, '打字就更新面板');
+        assert.equal(p.ai.options.getBlocked(), null, '畫面還是上一次的結果，問的就是它');
+    },
+    async 主機欄_查詢擋下後不能問AI_到下一次查詢為止() {
+        const p = await openPage();
+        p.view('issue');
+        await settle();
+        p.type('nobody');
+        p.submit();
+        await p.answer(found());
+        assert(p.ai.refreshed.at(-1).startsWith(NOT_SELECTED), '擋下時更新面板');
         const block = p.ai.options.getBlocked();
-        assert.equal(block.message, HOST_UNSELECTED);
-        assert(block.actionText);
+        assert.equal(block.actionText, '到主機欄');
         let closedAtFocus = null;
         p.input.focus = () => { closedAtFocus = p.ai.closed; };
         block.onAction();
         assert.equal(closedAtFocus, 1, '先收起面板再把焦點移到主機欄');
-        p.input.value = '';
+        p.type('');
+        assert.notEqual(p.ai.options.getBlocked(), null, '清空了但還沒查詢，網址仍是上一次的條件');
         p.submit();
         await settle();
         assert.equal(p.ai.options.getBlocked(), null);
         assert.equal(p.ai.refreshed.at(-1), null, '解除時更新面板');
     },
-    async 主機欄_查詢擋下時更新AI面板() {
+    async 主機欄_擋下後清空還沒查詢不能歸納() {
+        const p = await openPage();
+        p.type('nobody');
+        p.submit();
+        await p.answer(found());
+        p.type('');
+        await p.summarize();
+        assert.equal(p.summaries.length, 0, '不得用上一次的條件歸納');
+        assert(p.summaryArea().children.length > 0, '要說明原因');
+        p.submit();
+        await settle();
+        await p.summarize();
+        assert.equal(p.summaries.length, 1);
+    },
+    async 日期有誤被擋下時不能問AI() {
         const p = await openPage();
         p.view('issue');
         await settle();
-        p.ai.refreshed.length = 0;
-        p.input.value = 'nobody';   // 不經 input 事件
+        p.range('2026-12-20', '2026-12-10');
         p.submit();
-        await p.answer(found());
-        assert.equal(p.ai.refreshed.at(-1), HOST_UNSELECTED);
+        await settle();
+        const block = p.ai.options.getBlocked();
+        assert.equal(block?.actionText, '到日期欄');
+        assert(block.message.startsWith('日期範圍有誤'));
     },
     async 主機欄_空白時不多送請求() {
         const p = await openPage();

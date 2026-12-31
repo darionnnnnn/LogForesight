@@ -70,19 +70,17 @@ public class HandlerFacingWordingUiTests
                 i += 2;
                 continue;
             }
+            if (c == '/' && RegexEnd(src, i) is { } end)
+            {
+                interpolation?.Append(src, i, end - i);
+                i = end;
+                continue;
+            }
             if (c == '\'' || c == '"' || c == '`')
             {
                 var start = i;
                 var startLine = line;
-                var text = ReadString(src, ref i, ref line, result, out var closed);
-                // 內層沒收尾的引號多半在正規表示式裡：當一般字元，否則會吃掉樣板的結尾
-                if (interpolation != null && !closed && c != '`')
-                {
-                    interpolation.Append(c);
-                    i = start + 1;
-                    continue;
-                }
-                result.Add((startLine, text));
+                result.Add((startLine, ReadString(src, ref i, ref line, result)));
                 interpolation?.Append(src, start, i - start);
                 continue;
             }
@@ -97,18 +95,39 @@ public class HandlerFacingWordingUiTests
         }
     }
 
+    /// <summary>
+    /// <paramref name="start"/> 的斜線開始一段正規表示式時回傳結尾斜線的下一個位置，是除號就回 null。
+    /// 正規表示式裡的引號、大括號與 // 不是字串、不是巢狀、也不是註解，要整段略過。
+    /// </summary>
+    private static int? RegexEnd(string src, int start)
+    {
+        var before = start - 1;
+        while (before >= 0 && char.IsWhiteSpace(src[before])) before--;
+        // 前面是值（名稱、數字、右括號）就是除號；return 之後例外
+        var afterReturn = before >= 5 && src.AsSpan(before - 5, 6).SequenceEqual("return");
+        if (before >= 0 && !afterReturn && !"(,=:?&|![{;+".Contains(src[before])) return null;
+
+        var inClass = false;
+        for (var i = start + 1; i < src.Length && src[i] != '\n'; i++)
+        {
+            if (src[i] == '\\') i++;
+            else if (src[i] == '[') inClass = true;
+            else if (src[i] == ']') inClass = false;
+            else if (src[i] == '/' && !inClass) return i + 1;
+        }
+        return null;
+    }
+
     /// <summary>從引號讀到對應的引號，回傳內容</summary>
-    private static string ReadString(
-        string src, ref int i, ref int line, List<(int Line, string Text)> result, out bool closed)
+    private static string ReadString(string src, ref int i, ref int line, List<(int Line, string Text)> result)
     {
         var quote = src[i++];
         var sb = new StringBuilder();
-        closed = false;
         while (i < src.Length)
         {
             var d = src[i];
             if (d == '\\' && i + 1 < src.Length) { sb.Append(src[i + 1]); i += 2; continue; }
-            if (d == quote) { i++; closed = true; break; }
+            if (d == quote) { i++; break; }
             if (quote == '`' && d == '$' && i + 1 < src.Length && src[i + 1] == '{')
             {
                 i += 2;
@@ -119,7 +138,7 @@ public class HandlerFacingWordingUiTests
             }
             if (d == '\n')
             {
-                if (quote != '`') break; // 單雙引號字串不跨行：視為誤判（如正規表示式內的引號），重置
+                if (quote != '`') break; // 單雙引號字串不跨行：視為誤判，重置
                 line++;
             }
             sb.Append(d);
@@ -154,6 +173,20 @@ public class HandlerFacingWordingUiTests
         Assert.Contains(literals, l => l.Text.EndsWith("丁") && l.Line == 3);
         Assert.Contains(literals, l => l.Text == "戊" && l.Line == 4);
         Assert.DoesNotContain(literals, l => l.Text.Contains("註解") || l.Text.Contains("區塊"));
+    }
+
+    [Fact]
+    public void 掃描器略過正規表示式()
+    {
+        var src = "const a = `\"${s.replace(/\"/g, '\"\"')}\"`;\n// 孤兒註解\n"
+            + "const b = `${s.replace(/[/{]/g, '')}已複製，見 http://help/`;\n"
+            + "const c = `${u.replace(/^https?:\\/\\//, '')}乙`;\nconst d = n / 2 / '丙'.length;";
+        var literals = ExtractStringLiterals(src);
+
+        Assert.DoesNotContain(literals, l => l.Text.Contains("孤兒"));
+        Assert.Contains(literals, l => l.Text.EndsWith("已複製，見 http://help/") && l.Line == 3);
+        Assert.Contains(literals, l => l.Text.EndsWith("乙") && l.Line == 4);
+        Assert.Contains(literals, l => l.Text == "丙" && l.Line == 5);
     }
 
     [Fact]
