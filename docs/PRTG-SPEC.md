@@ -528,7 +528,7 @@ Warning 與 Down 的持續時間一樣截到評估時刻（`asOf`）。
 - **母體**＝鏡像中未暫停的 sensor（即取數範圍內），不受數值白名單限制（白名單預設不含 Traffic 等，拿來過濾會讓 Ping Down 永遠命中不了）。
 - **依分類挑規則**：分類相符的規則優先，沒有才用不限分類的；候選多條取 Id 字典序最小並警告一次。silent 不可指定分類（`RuleValidator` 把關）。
 - `Down (Acknowledged)` 仍算 Down，finding 標「已於 PRTG 確認」，不降低風險或重大旗標；`Down (Partial)` 不算確認（`PrtgSensorStatuses.IsAcknowledged`）。
-- 狀態字串是 PRTG 原值，一律前綴比對且不分大小寫（`PrtgSensorStatuses`）；`prev_status` 恆為 null，持續時間只靠同 sensor 依時間排序的相鄰列推導。
+- 狀態字串是 PRTG 原值，一律前綴比對且不分大小寫（`PrtgSensorStatuses`）；`prev_status` 只有現況對帳補的觀測列有值（PRTG messages 不提供），沒有判定讀它，持續時間只靠同 sensor 依時間排序的相鄰列推導。
 - 規則庫沒有啟用中的 PRTG 規則時輸出「規則庫尚無啟用中的 PRTG 規則」並跳過評估。新增或修改內建規則必須遞增 `KnownIssueSeed.Version`；
   seed 比對（`RuleImportPlanner.ContentEqualExceptEnabled`）涵蓋全部內容欄位，由反射測試守住。
 
