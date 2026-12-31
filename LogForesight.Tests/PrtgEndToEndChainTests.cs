@@ -410,7 +410,8 @@ public sealed class PrtgEndToEndChainTests : IDisposable
 
         // ── 6. 畫面資料：主機詳情的 PRTG 區塊與前面各層一致 ──
         var detailService = new HostPrtgDetailService(store,
-            new FixedVisibilityService([_hostApp.HostId, _hostDb.HostId, _hostWeb.HostId]), assessment, new FakeRuleStore());
+            new FixedVisibilityService([_hostApp.HostId, _hostDb.HostId, _hostWeb.HostId]), assessment, new FakeRuleStore(),
+            FakeCurrentUser.WithCapabilities(LogForesight.Web.Auth.Capability.ViewAll));
         var detail = detailService.GetForHost(_hostApp.HostId);
         Assert.Equal(Today, detail.MapDate);   // 「最近一次」對應是手動同步算的今天；夜間重算的昨天那份較舊
         var detailDevice = Assert.Single(detail.Devices);

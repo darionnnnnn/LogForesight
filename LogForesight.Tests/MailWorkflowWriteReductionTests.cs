@@ -62,7 +62,7 @@ public class MailWorkflowWriteReductionTests : IDisposable
     }
 
     private MailNotificationService Create() =>
-        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, new FakeHandlingStore(), _state, _freshness,
+        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()),
             new FakeIssueCaseStore(), new FakeRuleStore(), new FakeIssueOwnerStore(), new FakeIssueAggregateQuery(),
             workflow: _workflow, clock: _clock);

@@ -126,7 +126,6 @@ public class RunDayHostStatusDto
     public string? ParentWorkflowState { get; set; }
     /// <summary>PRTG 腿狀態；永遠不會併入 PRTG 的主機日（本機來源等）為 <c>not-required</c>，全站未啟用為 <c>disabled</c>。</summary>
     public string? PrtgWorkflowState { get; set; }
-    public string? PrtgReadinessState { get; set; }
     public string? WorkflowRecoveryState { get; set; }
     public string? WorkflowRecoveryReason { get; set; }
     /// <summary>工作流的 AI 步驟原值；只用來分辨「上次沒有成功」，AI 狀態看 <see cref="AiState"/>。</summary>

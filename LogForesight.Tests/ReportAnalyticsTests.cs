@@ -852,6 +852,21 @@ public class ReportAnalyticsTests : IDisposable
         }, CancellationToken.None).GetAwaiter().GetResult();
     }
 
+    [Fact]
+    public void 問報表_一天的處理狀態用詞與畫面一致()
+    {
+        Rec(AddHost("HOST-A"), D0.AddDays(10), "高");
+        var period = $"from={F(D0.AddDays(10))}&to={F(D0.AddDays(19))}";
+
+        var overview = AskReports($"{period}&handlingScope=all&compare=previous").UserPrompt;
+        var effectiveness = AskReports($"view=effectiveness&{period}").UserPrompt;
+
+        Assert.Contains("已處理的風險日（含不處理、誤報、已知雜訊）", overview);
+        Assert.DoesNotContain("已結案的風險日", overview);
+        Assert.Contains("：已處理 ", effectiveness);
+        Assert.DoesNotContain("：已結案 ", effectiveness);
+    }
+
     /// <summary>畫面在這時會註明；不說的話，AI 會把整份排行講成「未處理的問題」</summary>
     [Theory]
     [InlineData("all", false)]

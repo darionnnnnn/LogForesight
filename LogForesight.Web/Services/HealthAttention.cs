@@ -195,7 +195,7 @@ public static class HealthAttention
                 $"交辦通知佇列已滿，近期丟棄了 {input.OutboxRecentDropped} 筆最舊的待寄通知（最近一次 {droppedAt:MM/dd HH:mm}）；請檢查郵件是否停擺。");
 
         if (input.AiUnreachable)
-            Add(HealthAttentionKeys.AiUnreachable, "AI 服務連線失敗，白話摘要與互動問答暫時無法使用（分析仍以統計模式照常執行）；請到「設定 > AI 服務」確認位址後按「測試連線」。");
+            Add(HealthAttentionKeys.AiUnreachable, $"AI 服務連線失敗，白話摘要與互動問答暫時無法使用（{AiProbeService.FailureImpact}）；請到「設定 > AI 服務」確認位址後按「測試連線」。");
 
         foreach (var failure in input.DispatchReadinessFailures)
             Add(HealthAttentionKeys.DispatchReadiness, Sentence($"派工就緒：{PrtgSyncWarning.Truncate(failure, 200)}"));

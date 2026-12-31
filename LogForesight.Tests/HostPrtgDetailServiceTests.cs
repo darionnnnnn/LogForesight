@@ -75,11 +75,12 @@ public class HostPrtgDetailServiceTests : IDisposable
         return dir!.FullName;
     }
 
-    private HostDetailController CreateController(IVisibilityService visibility, EfPrtgStore? store = null)
+    private HostDetailController CreateController(IVisibilityService visibility, EfPrtgStore? store = null, ICurrentUser? user = null)
     {
+        user ??= FakeCurrentUser.WithCapabilities();
         store ??= new EfPrtgStore(_fx.NewContext);
         var assessment = new PrtgValueAssessment(store, new Dictionary<string, PrtgValueSemantic>());
-        return new HostDetailController(null!, new HostPrtgDetailService(store, visibility, assessment, new FakeRuleStore()));
+        return new HostDetailController(null!, new HostPrtgDetailService(store, visibility, assessment, new FakeRuleStore(), user));
     }
 
     private void SeedGolden()
@@ -178,6 +179,28 @@ public class HostPrtgDetailServiceTests : IDisposable
         CreateController(visibility).Prtg(10);
 
         Assert.Equal(new[] { "EnsureVisible", "IsCaseGrantOnly", "GetVisibleHosts" }, visibility.Calls);
+    }
+
+    [Theory]
+    [InlineData(false, "這個 IP 由多台主機共用，已對應到編號最小的那台")]
+    [InlineData(true, "IP 由 2 台主機共用，已對應到 HostId 最小者：SRV-10（SRV-10、SECRET-11）")]
+    public void 共用IP的備註_沒有全站檢視看不到其他主機名稱(bool viewAll, string expected)
+    {
+        var now = new DateTime(2026, 3, 3, 8, 0, 0);
+        using (var ctx = _fx.NewContext())
+        {
+            ctx.PrtgHostMaps.Add(new PrtgHostMapRow
+            {
+                MapDate = DateTime.Today.AddDays(-1), DeviceObjid = 1001, Ip = "10.0.0.5", HostId = 10, HostName = "SRV-10",
+                MapStatus = PrtgMapStatus.Conflict, Note = "IP 由 2 台主機共用，已對應到 HostId 最小者：SRV-10（SRV-10、SECRET-11）", CreatedAt = now
+            });
+            ctx.SaveChanges();
+        }
+        var user = viewAll ? FakeCurrentUser.WithCapabilities(Capability.ViewAll) : FakeCurrentUser.WithCapabilities();
+
+        var dto = CreateController(new RecordingVisibility(10), user: user).Prtg(10);
+
+        Assert.Equal(expected, Assert.Single(dto.Data!.Devices).Note);
     }
 
     [Fact]

@@ -44,7 +44,7 @@ public class WorkOrderDigestTests : IDisposable
             new ScheduleOptionsStore(_fx.Blob("schedule_options")));
         _mail = new MailNotificationService(
             _settingsStore, _sender, _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), _state, freshness, _outbox,
+            new FakeAnalysisRecordQuery(), _state, freshness, _outbox,
             _orders, _cases, _rules, new FakeIssueOwnerStore());
 
         _settingsStore.Update(s =>
@@ -223,6 +223,24 @@ public class WorkOrderDigestTests : IDisposable
         Assert.Contains("新增 2 件", body);
         Assert.DoesNotContain("（5 件）", body);
         Assert.DoesNotContain("新增 2 台", body);
+    }
+
+    [Fact]
+    public async Task 同一台兩個進行中成員_信上只算一台()
+    {
+        var id = SeedOrder("Schannel 36888", 1, _alice.UserId);
+        _cases.Save(new IssueCase
+        {
+            CaseId = $"case-{id}-second", HostName = "HOST-01", IssueKey = $"key-{id}-second", IssueLabel = "Schannel 36888",
+            WorkOrderId = id, Status = IssueHandlingStatuses.Open
+        });
+        Enqueue(WorkOrderOutboxKinds.Created, id, _alice.UserId, At(0, 11, 30));
+
+        await _mail.CheckAndSendWorkOrderDigestAsync(At(0, 12));
+
+        var body = Assert.Single(_sender.Sent).Message.Body;
+        Assert.Contains("（1 台）", body);
+        Assert.Equal(1, body.Split("host-01", StringSplitOptions.None).Length - 1 + body.Split("HOST-01", StringSplitOptions.None).Length - 1);
     }
 
     // ── (b) 時刻之後入列的等下一個時刻 ──────────────────────────────────────

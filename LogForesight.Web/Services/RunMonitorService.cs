@@ -446,7 +446,6 @@ public class RunMonitorService
         dto.PrtgWorkflowState = workflow.Prtg == WorkflowLegState.Disabled &&
             workflow.PrtgFailure == HostDayWorkflowState.PrtgNotApplicableReason
             ? "not-required" : workflow.Prtg.ToString().ToLowerInvariant();
-        dto.PrtgReadinessState = workflow.PrtgReadinessState;
         dto.WorkflowRecoveryState = workflow.IsRecoveryWaiting ? "waiting" : null;
         dto.WorkflowRecoveryReason = workflow.RecoveryWaitingReason;
         dto.AiWorkflowState = workflow.Ai.ToString().ToLowerInvariant();
@@ -467,14 +466,15 @@ public class RunMonitorService
     private static readonly string[] MailProblemStates = ["partial", "failed"];
 
     /// <summary>有沒有任何一步需要人注意。工作流自己的判斷在恢復等待時一律待補，也不看分析部分失敗與郵件，這裡補上。
-    /// 恢復原因只有「內容無效、主機識別無效」要人檢查；內容過大是系統自己排隊恢復。</summary>
+    /// 恢復原因「內容無效、主機識別無效、內容過大」要人檢查；其他代碼是系統排隊恢復。</summary>
     private static bool HasProblem(HostDayWorkflowState workflow, string mailState) =>
         workflow.Parent is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
         workflow.Prtg is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
         workflow.Ai == WorkflowLegState.Failed ||
         workflow.CaseState is WorkflowLegState.Failed or WorkflowLegState.Degraded ||
         MailProblemStates.Contains(mailState) ||
-        workflow.IsRecoveryWaiting && workflow.RecoveryWaitingReason is "recovery-payload-invalid" or "recovery-host-id-invalid";
+        workflow.IsRecoveryWaiting &&
+        workflow.RecoveryWaitingReason is "recovery-payload-invalid" or "recovery-host-id-invalid" or "recovery-payload-over-limit";
 
     /// <summary>處理進度的排序層級：沒有紀錄、有問題、還沒做完、做完。</summary>
     private static int ProgressRank(string? outcome) => outcome switch

@@ -99,7 +99,6 @@ public class RecordHostGroupDto
     public string LatestDate { get; set; } = string.Empty;
     public string LatestRiskLevel { get; set; } = string.Empty;
     public string LatestHeadline { get; set; } = string.Empty;
-    public bool LatestAiPending { get; set; }
     public int LatestAiDegradedAttempts { get; set; }
 
     /// <summary>最新一天的 AI 狀態代碼，見 <see cref="RecordListItemDto.AiState"/>。</summary>

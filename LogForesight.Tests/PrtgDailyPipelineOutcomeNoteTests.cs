@@ -206,7 +206,7 @@ public class PrtgCredentialStateDtoTests : IDisposable
     private SystemSettingsService SettingsService() => new(_store, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(),
         new FakeUserStore(),
         new LogForesight.Web.Services.Mail.MailNotificationService(_store, new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
-            new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")),
             new ScheduleFreshnessService(new BatchRunStore(_backend.LogStore("batch_runs"), _backend.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_backend.Blob("schedule_options"))),

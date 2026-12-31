@@ -985,7 +985,7 @@ public class DashboardServiceTests : IDisposable
     {
         var mail = new MailNotificationService(
             _settingsStore, new FakeSmtpMailSender(), _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
             new ScheduleFreshnessService(
                 new BatchRunStore(_fixture.LogStore("batch_runs"), _fixture.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_fixture.Blob("schedule_options"))),

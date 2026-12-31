@@ -57,7 +57,7 @@ public class MailNotificationServiceTests : IDisposable
     /// ——MailIssueDigest 為 null 時該區塊靜默留空，不影響其餘欄位（見 MailNotificationService
     /// 的既有慣例，同 _issueOwners／_issueAggregates 選填）。</summary>
     private MailNotificationService Create() =>
-        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+        new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records,
             new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates);
 
@@ -68,7 +68,7 @@ public class MailNotificationServiceTests : IDisposable
     {
         var statusResolver = new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore);
         var issueDigest = new MailIssueDigest(_issueAggregates, statusResolver, _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
-        return new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+        return new(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records,
             new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates, issueDigest, dayTodo: dayTodo);
     }
@@ -126,7 +126,7 @@ public class MailNotificationServiceTests : IDisposable
         _records.Add(Record(host1.HostId, host1.HostName, Yesterday, RiskLevels.High));
         _records.Add(Record(host2.HostId, host2.HostName, Yesterday.AddDays(-2), RiskLevels.Low));
         var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
-        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records, _handlings,
+        var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess, _records,
             state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates);
 
@@ -190,7 +190,7 @@ public class MailNotificationServiceTests : IDisposable
                 new OccurrenceStatusResolver(_hosts, _issueHandlings, _cases, _settingsStore),
                 _settingsStore, new FixedIssueExclusionSource(IssueExclusion.None));
             var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups,
-                _groupAccess, _records, _handlings, state, _freshness,
+                _groupAccess, _records, state, _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), _issueOwners, _issueAggregates,
                 issueDigest: digest, workflow: workflow);
             Task Send() => lane == "daily" ? service.CheckAndSendDailyWeeklyAsync(DateTime.Today.AddHours(9)) : service.NotifyAfterRunAsync();
@@ -257,7 +257,7 @@ public class MailNotificationServiceTests : IDisposable
                 Yesterday, "replacement", 0, "changed", false, false, parentRecordId: 4002);
             if (scenario == "statistics-only-failed") _sender.ThrowOnSendForRecipient = "a@test.local";
             var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-                _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+                _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, workflow: workflow);
             await service.NotifyAfterRunAsync(cts.Token);
@@ -359,7 +359,7 @@ public class MailNotificationServiceTests : IDisposable
                 page.CapturedWriteRevisions![record.RecordId], DateTime.UtcNow)));
 
             var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups,
-                _groupAccess, _records, _handlings,
+                _groupAccess, _records,
                 new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, workflow: workflow);
@@ -2053,7 +2053,7 @@ public class MailNotificationServiceTests : IDisposable
         Assert.Equal(3, state.Get().AcceptedMailContributionReceipts.Count);
 
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, state, _freshness,
+            _records, state, _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow, acceptedMailContributionLimit: 3);
 
@@ -2129,11 +2129,11 @@ public class MailNotificationServiceTests : IDisposable
         }
         var service = limit is { } l
             ? new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-                _records, _handlings, state, _freshness,
+                _records, state, _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow, acceptedMailContributionLimit: l)
             : new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-                _records, _handlings, state, _freshness,
+                _records, state, _freshness,
                 new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
                 _issueOwners, _issueAggregates, issueDigest: digest, workflow: workflow);
         return (service, state);
@@ -2318,7 +2318,7 @@ public class MailNotificationServiceTests : IDisposable
         var workflow = new HostDayWorkflowService(new HostDayWorkflowStore(backend));
         workflow.RestoreFromRecord(record, aiEnabled: false, prtgEnabled: false);
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, workflow: workflow);
 
@@ -2449,7 +2449,7 @@ public class MailNotificationServiceTests : IDisposable
         _sender.OnSend = _ => workflow.ParentSucceeded(host.HostId, host.HostName, Yesterday,
             "replacement", 0, "changed", false, false, parentRecordId: record.RecordId + 1);
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, workflow: workflow);
         try
@@ -2493,7 +2493,7 @@ public class MailNotificationServiceTests : IDisposable
         workflow.RestoreFromRecord(prtgRecord, aiEnabled: false, prtgEnabled: false);
         workflow.RestoreFromRecord(netiqRecord, aiEnabled: false, prtgEnabled: false);
         var service = new MailNotificationService(_settingsStore, _sender, _hosts, _users, _userGroups, _groupAccess,
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")), _freshness,
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             _issueOwners, _issueAggregates, workflow: workflow);
         try

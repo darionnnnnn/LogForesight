@@ -53,7 +53,7 @@ public class HandlingNoteBackendTests : IDisposable
             new ScheduleOptionsStore(_fx.Blob("schedule_options")));
         _mail = new MailNotificationService(
             _settings, new FakeSmtpMailSender(), _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), _handlingLog, new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
             freshness, new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(), new FakeIssueOwnerStore());
 
         foreach (var host in new[] { "H1", "H2", "H3" })

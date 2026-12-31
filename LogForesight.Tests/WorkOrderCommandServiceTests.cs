@@ -67,7 +67,7 @@ public class WorkOrderCommandServiceTests : IDisposable
         _outbox = new WorkOrderOutboxStore(_fixture.Blob(WorkOrderOutboxStore.BlobKey));
         _mail = new MailNotificationService(
             _settingsStore, _mailSender, _hosts, _users, _userGroups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), _handlingStore, new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
             new ScheduleFreshnessService(new BatchRunStore(_fixture.LogStore("batch_runs"), _fixture.LogStore("batch_run_logs")), new ScheduleOptionsStore(_fixture.Blob("schedule_options"))),
             new WorkOrderOutboxStore(_fixture.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             new FakeIssueOwnerStore());

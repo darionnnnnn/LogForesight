@@ -803,7 +803,6 @@ public class PrtgRequestBudgetTests
                     new FakeUserGroupStore(),
                     new FakeGroupAccessStore(),
                     new FakeAnalysisRecordQuery(),
-                    new FakeHandlingStore(),
                     new MailNotifyStateStore(fx.Blob("mail_notify_state")),
                     new ScheduleFreshnessService(
                         new BatchRunStore(fx.LogStore("batch_runs"), fx.LogStore("batch_run_logs")),

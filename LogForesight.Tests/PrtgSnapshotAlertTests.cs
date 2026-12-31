@@ -176,6 +176,15 @@ public sealed class PrtgSnapshotAlertTests
     }
 
     [Fact]
+    public void 歷史值補足的說明與徽章同詞()
+    {
+        var health = HealthService.BuildPrtgSnapshotHealth(true, Day(0), Low(Day(0)));
+
+        Assert.Equal("covered", health.State);
+        Assert.Equal("數值由歷史資料補足；不代表快照本身執行成功。", health.Message);
+    }
+
+    [Fact]
     public void C2_4_被歷史值覆蓋但成功輪數為0的小時算不足()
     {
         Assert.True(PrtgSnapshotAlert.IsLowSampling(Hour(0, 0, PrtgSnapshotHourState.OkCovered), 4));

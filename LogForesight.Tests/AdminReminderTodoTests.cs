@@ -45,7 +45,7 @@ public sealed class AdminReminderTodoTests : IDisposable
         _outbox = new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey));
         _mail = new MailNotificationService(
             _settings, new FakeSmtpMailSender(), _hosts, _users, _groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), _state,
+            new FakeAnalysisRecordQuery(), _state,
             new ScheduleFreshnessService(
                 new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_fx.Blob("schedule_options"))),

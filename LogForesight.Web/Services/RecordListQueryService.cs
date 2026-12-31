@@ -362,7 +362,6 @@ public class RecordListQueryService
                 LatestDate = a.LatestDate.ToString("yyyy-MM-dd"),
                 LatestRiskLevel = a.LatestRiskLevel,
                 LatestHeadline = a.LatestHeadline,
-                LatestAiPending = a.LatestAiPending,
                 LatestAiDegradedAttempts = a.LatestAiDegradedAttempts,
                 AiState = a.LatestAiState
             })

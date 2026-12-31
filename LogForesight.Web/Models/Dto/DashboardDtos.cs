@@ -267,7 +267,6 @@ public class DashboardHostDto
     public int CorrelationDays { get; set; }
     public string LatestRiskLevel { get; set; } = string.Empty;
     public string LatestHeadline { get; set; } = string.Empty;
-    public bool LatestAiPending { get; set; }
     public int LatestAiDegradedAttempts { get; set; }
 
     /// <summary>最新一天的 AI 狀態代碼（<c>HostDayAiStatus</c>）</summary>

@@ -112,7 +112,7 @@ public sealed class DayTodoMailTests : IDisposable
         });
         var batchRuns = new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs"));
         var mail = new MailNotificationService(_settings, _sender, _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-            _records, _handlings, new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
+            _records, new MailNotifyStateStore(_fx.Blob("mail_notify_state")),
             new ScheduleFreshnessService(batchRuns, new ScheduleOptionsStore(_fx.Blob("schedule_options"))),
             new WorkOrderOutboxStore(_fx.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(_cases), _cases,
             new FakeRuleStore(), dayTodo: Calculator());

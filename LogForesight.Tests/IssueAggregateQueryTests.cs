@@ -561,7 +561,6 @@ public class IssueAggregateQueryTests : IDisposable
         Assert.Equal(2, agg.LatestAiDegradedAttempts);
 
         var row = LogForesight.Web.Services.RecordStatsBuilder.BuildHostRanking(new List<HostRiskAggregate> { agg }, new Dictionary<long, WebHost>()).Single();
-        Assert.True(row.LatestAiPending);
         Assert.Equal(2, row.LatestAiDegradedAttempts);
     }
 

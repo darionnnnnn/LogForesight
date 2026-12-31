@@ -491,7 +491,7 @@ public sealed class IssueMuteTests : IDisposable
 
     private MailNotificationService NewMail(EfSqliteFixture fx, FakeSystemSettingsStore settings, WorkOrderOutboxStore outbox) => new(
         settings, new FakeSmtpMailSender(), _hosts, _users, new FakeUserGroupStore(), new FakeGroupAccessStore(),
-        new FakeAnalysisRecordQuery(), _handlings, new MailNotifyStateStore(fx.Blob("mail_notify_state")),
+        new FakeAnalysisRecordQuery(), new MailNotifyStateStore(fx.Blob("mail_notify_state")),
         new ScheduleFreshnessService(
             new BatchRunStore(fx.LogStore("batch_runs"), fx.LogStore("batch_run_logs")),
             new ScheduleOptionsStore(fx.Blob("schedule_options"))),

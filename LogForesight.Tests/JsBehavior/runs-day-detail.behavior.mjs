@@ -271,7 +271,7 @@ const cases = {
         assert.deepEqual(lines(ui.progress(host({ workflowOutcome: 'pending' }))), ['待補']);
     },
 
-    /** 資料等待恢復：內容過大與認不得的代碼是系統自己排隊，內容或主機識別無效要人看 */
+    /** 資料等待恢復：認不得的代碼是系統自己排隊，內容無效、主機識別無效與內容過大要人看 */
     resumeSummarySitsUnderStatus() {
         const ui = loadColumns();
         const run = { status: 'warning', triggerText: '排程', resumeSummary: '3 台裝置待補' };
@@ -286,20 +286,20 @@ const cases = {
         const shown = reason => facts(ui.detail(host({ workflowRecoveryState: 'waiting', workflowRecoveryReason: reason, workflowOutcome: 'pending' })))['資料'];
         assert.equal(shown('recovery-payload-invalid'), '需檢查（內容無法解析）');
         assert.equal(shown('recovery-host-id-invalid'), '需檢查（主機編號無效）');
-        assert.equal(shown('recovery-payload-over-limit'), '排隊恢復中（內容過大）');
+        assert.equal(shown('recovery-payload-over-limit'), '需檢查（內容過大）');
         assert.equal(shown('recovery-something-new'), '排隊恢復中');
     },
 
     recoveryStates() {
         const ui = loadColumns();
         const recovery = (reason, outcome) => host({ workflowRecoveryState: 'waiting', workflowRecoveryReason: reason, workflowOutcome: outcome });
-        for (const reason of ['recovery-payload-over-limit', 'recovery-something-new']) {
+        for (const reason of ['recovery-something-new']) {
             const cell = ui.progress(recovery(reason, 'pending'));
             assert.deepEqual(lines(cell), ['資料排隊恢復中']);
             assert.deepEqual(swatches(cell), ['var(--lf-info)']);
             assert.ok(!ui.detail(recovery(reason, 'pending')).textContent.includes('recovery-'));
         }
-        for (const reason of ['recovery-payload-invalid', 'recovery-host-id-invalid']) {
+        for (const reason of ['recovery-payload-invalid', 'recovery-host-id-invalid', 'recovery-payload-over-limit']) {
             const cell = ui.progress(recovery(reason, 'partial'));
             assert.deepEqual(lines(cell), ['資料需檢查']);
             assert.deepEqual(swatches(cell), ['var(--lf-warning)']);

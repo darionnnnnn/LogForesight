@@ -473,8 +473,8 @@ const MAIL_LEG_TEXT = {
 };
 const AI_STATE_KIND = { retry: 'wait', pending: 'wait', abandoned: 'problem', done: 'done', 'not-needed': 'done', none: 'done' };
 const UNKNOWN_STEP = ['problem', '未知'];
-// 要人檢查的恢復原因；其他（內容過大、認不得的代碼）是系統排隊恢復。與後端 HasProblem 相同
-const RECOVERY_NEEDS_CHECK = ['recovery-payload-invalid', 'recovery-host-id-invalid'];
+// 要人檢查的恢復原因；其他（認不得的代碼）是系統排隊恢復。與後端 HasProblem 相同
+const RECOVERY_NEEDS_CHECK = ['recovery-payload-invalid', 'recovery-host-id-invalid', 'recovery-payload-over-limit'];
 
 const STATUS_HELP = '已回補：之後的執行補上了。異常中斷：跑到一半站台停了。空資料待複查：查回 0 筆，會再查一次。';
 const PROGRESS_HELP = '完成＝該做的步驟都跑完；資料有沒有收齊看「狀態」。';

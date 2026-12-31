@@ -72,7 +72,7 @@ public class SetupReadinessServiceTests : IDisposable
         var freshness = new ScheduleFreshnessService(new BatchRunStore(_backend.LogStore("batch_runs"), _backend.LogStore("batch_run_logs")), new ScheduleOptionsStore(_backend.Blob("schedule_options")));
         return new(
             _settings, new FakeSmtpMailSender(), _hosts, _users,
-            _groups, _groupAccess, new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            _groups, _groupAccess, new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
     }
 

@@ -31,7 +31,7 @@ public sealed class AdminReminderNewEscalatedTests : IDisposable
         var state = new MailNotifyStateStore(_fx.Blob("mail_notify_state"));
         var mail = new MailNotificationService(
             _settings, new FakeSmtpMailSender(), _hosts, users, groups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), new FakeHandlingStore(), state,
+            new FakeAnalysisRecordQuery(), state,
             new ScheduleFreshnessService(
                 new BatchRunStore(_fx.LogStore("batch_runs"), _fx.LogStore("batch_run_logs")),
                 new ScheduleOptionsStore(_fx.Blob("schedule_options"))),

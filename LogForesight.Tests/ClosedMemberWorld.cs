@@ -58,7 +58,7 @@ internal sealed class ClosedMemberWorld : IDisposable
 
         var mail = new MailNotificationService(
             SettingsStore, new FakeSmtpMailSender(), Hosts, Users, UserGroups, new FakeGroupAccessStore(),
-            new FakeAnalysisRecordQuery(), HandlingStore, new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
+            new FakeAnalysisRecordQuery(), new MailNotifyStateStore(_fixture.Blob("mail_notify_state")),
             new ScheduleFreshnessService(new BatchRunStore(_fixture.LogStore("batch_runs"), _fixture.LogStore("batch_run_logs")), new ScheduleOptionsStore(_fixture.Blob("schedule_options"))),
             new WorkOrderOutboxStore(_fixture.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),
             new FakeIssueOwnerStore());

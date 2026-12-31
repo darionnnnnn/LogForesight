@@ -84,7 +84,7 @@ public class SecurityHardeningTests
         var service = new SystemSettingsService(store, FakeCurrentUser.WithCapabilities(), new RecordingAuditService(), new FakeUserStore(),
             new MailNotificationService(store, new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
                 new FakeUserGroupStore(), new FakeGroupAccessStore(),
-                new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+                new FakeAnalysisRecordQuery(),
                 new MailNotifyStateStore(fx.Blob("mail_state")),
                 new ScheduleFreshnessService(new BatchRunStore(fx.LogStore("batch_runs"), fx.LogStore("batch_run_logs")),
                     new ScheduleOptionsStore(fx.Blob("schedule_options"))),

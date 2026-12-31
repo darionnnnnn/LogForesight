@@ -125,7 +125,6 @@ internal sealed class ScaleServices
             userGroups,
             access,
             recordStore,
-            recordHandling,
             mailState,
             freshness,
             new WorkOrderOutboxStore(backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore(),

@@ -88,7 +88,6 @@ public class MailNotificationService
     private readonly IUserGroupStore _userGroups;
     private readonly IGroupAccessStore _groupAccess;
     private readonly IAnalysisRecordQuery _records;
-    private readonly IRecordHandlingStore _handlings;
     private readonly MailNotifyStateStore _state;
     private readonly ScheduleFreshnessService _freshness;
 
@@ -129,7 +128,6 @@ public class MailNotificationService
         IUserGroupStore userGroups,
         IGroupAccessStore groupAccess,
         IAnalysisRecordQuery records,
-        IRecordHandlingStore handlings,
         MailNotifyStateStore state,
         ScheduleFreshnessService freshness,
         WorkOrderOutboxStore outbox,
@@ -154,7 +152,6 @@ public class MailNotificationService
         _userGroups = userGroups;
         _groupAccess = groupAccess;
         _records = records;
-        _handlings = handlings;
         _issueAggregates = issueAggregates;
         _state = state;
         _freshness = freshness;
@@ -890,47 +887,31 @@ public class MailNotificationService
         var order = _workOrders.Get(workOrderId);
         if (order == null) return null;
 
-        // 台數與主機名單與畫面同口徑：進行中成員、排除已停用主機（WorkOrderQueries.DisabledHostKeys 是唯一一份）
-        var hostCount = _workOrders.CountMembers(new[] { workOrderId }, disabledKeys).TryGetValue(workOrderId, out var counts) ? counts.Active : 0;
+        // 台數與主機名單與畫面同口徑：進行中成員、排除已停用主機、同一台只算一次（主機名單依主機鍵排序取前 20）
         var disabled = disabledKeys.ToHashSet(StringComparer.Ordinal);
-        // 查詢就帶進行中條件，已結案的成員不佔名額；停用主機仍在查詢後濾掉，所以逐頁取到湊滿 20 台或取完
-        var hostNames = new List<string>();
-        for (var page = 1; hostNames.Count < 20; page++)
-        {
-            var members = _issueCases.QueryMembers(new WorkOrderMemberQuery
-            {
-                WorkOrderId = workOrderId, Status = WorkOrderQueries.StatusActive, Page = page, PageSize = 200
-            });
-            hostNames.AddRange(members.Items
-                .Where(c => !disabled.Contains(LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName)))
-                .Select(c => c.HostName).Take(20 - hostNames.Count));
-            if (members.Items.Count < 200 || page * 200 >= members.Total) break;
-        }
+        var active = _issueCases.GetActiveMemberSummaries(new[] { workOrderId })
+            .Where(c => !disabled.Contains(LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName)))
+            .ToList();
+        var hosts = active.GroupBy(c => LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToList();
+        var hostCount = hosts.Count;
+        var hostNames = hosts.Take(20).Select(g => g.First().HostName).ToList();
         string? plain = null;
         if (!string.IsNullOrWhiteSpace(order.SourceName) && order.EventId.HasValue)
             plain = KnownIssueCatalog.PlainExplanationFor(getRules(), order.SourceName, order.EventId.Value);
         return new WorkOrderDigestOrder(order.WorkOrderId, order.DisplayLabel(getRules()), plain, hostCount, hostNames, order.Note, order.DueDate)
         {
-            PriorDismissalCreatedAts = hostCount == 0 ? Array.Empty<DateTime>() : PriorDismissalCreatedAtsOf(workOrderId, getRules(), disabled)
+            PriorDismissalCreatedAts = hostCount == 0 ? Array.Empty<DateTime>() : PriorDismissalCreatedAtsOf(active, getRules())
         };
     }
 
     /// <summary>
-    /// 進行中成員裡帶「先前判定不處理」的成員建立時間（每台主機一筆）：全部進行中成員（排除停用主機）分頁取回，
+    /// 進行中成員裡帶「先前判定不處理」的成員建立時間（每台主機一筆）：<paramref name="active"/> 為排除停用主機後的進行中成員，
     /// 前案以生效日為下限一次取回，推導與畫面共用 <see cref="DismissalRelease.PriorDismissalsOf"/>。
     /// </summary>
-    private List<DateTime> PriorDismissalCreatedAtsOf(long workOrderId, List<KnownIssueRule> rules, HashSet<string> disabled)
+    private List<DateTime> PriorDismissalCreatedAtsOf(List<IssueCase> active, List<KnownIssueRule> rules)
     {
-        var active = new List<IssueCase>();
-        for (var page = 1; ; page++)
-        {
-            var members = _issueCases.QueryMembers(new WorkOrderMemberQuery
-            {
-                WorkOrderId = workOrderId, Status = WorkOrderQueries.StatusActive, Page = page, PageSize = 200
-            });
-            active.AddRange(members.Items.Where(c => !disabled.Contains(LogForesight.Core.Persistence.Sql.HostNameKey.Of(c.HostName))));
-            if (members.Items.Count < 200 || page * 200 >= members.Total) break;
-        }
         if (active.Count == 0) return new List<DateTime>();
 
         var issues = active.Where(c => c.SourceName != null && c.EventId != null)

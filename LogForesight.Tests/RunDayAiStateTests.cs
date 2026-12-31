@@ -156,7 +156,7 @@ public sealed class RunDayAiStateTests : IDisposable
         { "PRTG等待", "pending" }, { "PRTG延後", "pending" }, { "PRTG執行中", "pending" }, { "PRTG逾期", "pending" },
         { "案件部分失敗", "partial" }, { "案件失敗", "partial" }, { "案件等待", "pending" },
         { "郵件部分寄出", "partial" }, { "郵件寄送失敗", "partial" }, { "郵件待寄", "pending" },
-        { "資料內容無效", "partial" }, { "主機識別無效", "partial" }, { "內容過大", "pending" },
+        { "資料內容無效", "partial" }, { "主機識別無效", "partial" }, { "內容過大", "partial" },
         { "內容過大而PRTG失敗", "partial" }
     };
 
@@ -226,7 +226,7 @@ public sealed class RunDayAiStateTests : IDisposable
 
         var rows = Service().GetDayDetailPage(Day, 1, 200, "workflowComplete", "asc").Items;
 
-        Assert.Equal(new string?[] { null, "partial", "partial", "failed", "pending", "pending", "pending", "complete", "complete" },
+        Assert.Equal(new string?[] { null, "partial", "partial", "failed", "partial", "pending", "pending", "complete", "complete" },
             rows.Select(r => r.WorkflowOutcome));
     }
 

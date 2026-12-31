@@ -229,6 +229,29 @@ public sealed class SourceKeyFastReadyTests : IDisposable
         Assert.False(b.RiskySourceKeyProgress.Completed);
     }
 
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData(null, false)]
+    public async Task HostedService_取數執行中_風險事件完成標記也在排隊前讀(string? marker, bool completed)
+    {
+        SeedIssue("DISK");
+        SetRekeyBlob("1");
+        if (marker != null) SetRiskyBlob(_fx.NewContext, marker);
+        var backfiller = new TopIssueBackfiller(_fx.NewContext);
+        var runState = new SchedulerRunState();
+        Assert.True(runState.TryBeginRun("test", out _));
+        var gate = new BackgroundWorkGate(runState, TimeSpan.FromMilliseconds(20));
+        // 閘門不放行，回填本體不會執行，用不到 backend
+        var svc = new TopIssueBackfillHostedService(backfiller, null!, new DataVersionStamp(), gate)
+        { InitialDelay = TimeSpan.Zero };
+
+        await svc.StartAsync(CancellationToken.None);
+        for (var i = 0; i < (completed ? 100 : 10) && !backfiller.RiskySourceKeyProgress.Completed; i++) await Task.Delay(20);
+        Assert.True(backfiller.IssueSourceKeyReady);
+        Assert.Equal(completed, backfiller.RiskySourceKeyProgress.Completed);
+        await svc.StopAsync(CancellationToken.None);
+    }
+
     // ── 驗收 6、7：HostedService ──
     [Fact]
     public async Task HostedService_取數執行中gate不放行_快判仍先執行()

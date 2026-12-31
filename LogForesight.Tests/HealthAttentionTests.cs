@@ -65,6 +65,15 @@ public class HealthAttentionTests
         [HealthAttentionKeys.SecurityLog] = (new() { SecurityLogUnreadableDate = new DateTime(2026, 11, 3) }, "讀不到 Security 記錄檔"),
     };
 
+    [Fact]
+    public void AI連線失敗的說明寫待補_不寫統計模式()
+    {
+        var message = Assert.Single(HealthAttention.Evaluate(Cases[HealthAttentionKeys.AiUnreachable].Input, Now)).Text;
+
+        Assert.Contains("規則判斷照常，AI 摘要會待補", message);
+        Assert.DoesNotContain("統計模式", message);
+    }
+
     public static IEnumerable<object[]> AllKeys() => HealthAttentionKeys.All.Select(k => new object[] { k });
 
     [Fact]
@@ -195,7 +204,7 @@ public class HealthAttentionServiceWiringTests : IDisposable
         var freshness = NewFreshnessService();
         var mail = new MailNotificationService(
             new FakeSystemSettingsStore(), new FakeSmtpMailSender(), new FakeHostStore(), new FakeUserStore(),
-            new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(), new FakeHandlingStore(),
+            new FakeUserGroupStore(), new FakeGroupAccessStore(), new FakeAnalysisRecordQuery(),
             new MailNotifyStateStore(_backend.Blob("mail_notify_state")), freshness, new WorkOrderOutboxStore(_backend.Blob(WorkOrderOutboxStore.BlobKey)),
             new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
         return new HealthService(_backend, new SchedulerRunState(), _backend.TopIssueBackfiller(), mail, freshness, clock: clock, aiProbe: aiProbe, readiness: readiness);

@@ -205,5 +205,5 @@ LogForesight：分析 Windows Server 與 Linux 主機的日誌（Windows Event L
 - 新增 `*.behavior.mjs` 案例要同時在 C# `InlineData` 登錄，前端行為測試一律經 `NodeRuntime.RunOrFail` 執行（`NodeRuntimeTests` 守門兩件事）。
 - K 的來源鍵就緒閘門必須分開：`IIssueAggregateQuery` 等 `lf_top_issues.source_key` 回填與
   `lf_issue_first_seen` 舊鍵重整完成；`IRiskyEventStore` 只等 `lf_risky_events.source_key`
-  回填完成。後者在前者回填後開始，但不是聯合讀取閘門；每批 500 列。啟動快判（`TopIssueBackfiller.TryFastReady`）只針對前者、在進背景閘門前以索引可 seek 的 EXISTS 判定；後者以版本化 blob `risky_events_source_key_done` 短路，不得改回每次啟動 `Count()` 全表。就緒旗標只升不降。索引完整鍵序列是
+  回填完成。後者在前者回填後開始，但不是聯合讀取閘門；每批 500 列。啟動快判（`TopIssueBackfiller.TryFastReady`）只針對前者、在進背景閘門前以索引可 seek 的 EXISTS 判定；後者在進閘門前只讀版本化 blob `risky_events_source_key_done`，回填本體同樣以它短路，不得改回每次啟動 `Count()` 全表。就緒旗標只升不降。索引完整鍵序列是
   top `(source_key, event_id, record_date)`、risky `(host_id, date, source_key, event_id)`。

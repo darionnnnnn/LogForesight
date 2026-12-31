@@ -152,7 +152,6 @@ public class SchedulerTriggerQueryTests
                 new FakeUserGroupStore(),
                 new FakeGroupAccessStore(),
                 new FakeAnalysisRecordQuery(),
-                new FakeHandlingStore(),
                 mailState,
                 freshness,
                 new WorkOrderOutboxStore(backend.Blob(WorkOrderOutboxStore.BlobKey)), new FakeWorkOrderStore(new FakeIssueCaseStore()), new FakeIssueCaseStore(), new FakeRuleStore());
